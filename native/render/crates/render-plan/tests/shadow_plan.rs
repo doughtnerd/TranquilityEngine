@@ -712,6 +712,69 @@ fn four_suns_take_their_rows_main_first_then_in_light_order_with_their_layers() 
     assert_eq!(r.flags & cascade_flags::CACHED, 0, "drawn this frame");
 }
 
+/// Whether a box (centre, half size) is kept by a row's first `n` planes: its corner furthest along each plane's
+/// normal within a millimetre of it (`vis-cull`'s rule, as the casters stage runs it).
+fn kept_by(r: &ViewOut, n: usize, centre: [f32; 3], half: f32) -> bool {
+    (0..n).all(|i| {
+        let p = &r.planes[i * 4..i * 4 + 4];
+        let reach = half * (p[0].abs() + p[1].abs() + p[2].abs());
+        p[0] * centre[0] + p[1] * centre[1] + p[2] * centre[2] + p[3] + reach >= -0.001
+    })
+}
+
+#[test]
+fn a_cascades_shadowed_sides_leave_out_a_caster_behind_the_camera_and_keep_one_whose_shadow_falls_in(
+) {
+    // Babylon's `shadowedSides` (task C18): the camera's sides the light does not shine in through, 2 m out
+    let t = tables(8, 64, 32);
+    t.main_camera(0.0);
+    t.sun(1, light_flags::MAIN, [0.3, -1.0, 0.2]);
+    let s = settings();
+    let mut p = planner(&t);
+    let out = run(&mut p, &t, &s, 0);
+    assert_eq!(out.cascades, 4);
+    let rows: Vec<ViewOut> = (0..4).map(|i| t.view_row(i)).collect();
+    for r in &rows {
+        assert_eq!(r.plane_count, 8, "the right and bottom sides");
+    }
+    // a caster behind the camera: whichever cascade's box reaches it, its sides leave it out, and some box reaches it
+    let mut boxed = false;
+    for k in 6..14 {
+        let behind = [0.0, 2.0, -10.0 - k as f32];
+        for r in &rows {
+            boxed |= kept_by(r, 6, behind, 0.5);
+            assert!(!kept_by(r, 8, behind, 0.5), "{k} m behind");
+        }
+    }
+    assert!(
+        boxed,
+        "a box reaches a caster behind the camera: the sides do the leaving out"
+    );
+    // a caster beside the view (left of it and above it, the sides the light shines in through) whose shadow falls in
+    let beside = [-40.0, 60.0, 20.0];
+    let mut reached = false;
+    for r in &rows {
+        if kept_by(r, 6, beside, 0.5) {
+            reached = true;
+            assert!(kept_by(r, 8, beside, 0.5), "beside, kept");
+        }
+    }
+    assert!(
+        reached,
+        "a cascade's box reaches the caster beside the view"
+    );
+    // a caster inside the view
+    let inside = [0.0, 1.0, 10.0];
+    let mut reached = false;
+    for r in &rows {
+        if kept_by(r, 6, inside, 0.5) {
+            reached = true;
+            assert!(kept_by(r, 8, inside, 0.5), "inside, kept");
+        }
+    }
+    assert!(reached);
+}
+
 #[test]
 fn a_lights_own_cascade_count_and_map_size_replace_the_tiers() {
     let t = tables(4, 64, 32);

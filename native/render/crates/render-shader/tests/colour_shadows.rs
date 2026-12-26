@@ -349,6 +349,60 @@ fn each_filter_and_quality_calls_babylons_function_with_its_taps() {
 }
 
 #[test]
+fn a_sun_that_is_not_cascaded_is_shadowed_by_babylons_plain_receiver() {
+    // task C18: a plain map's slot (`ShadowLight.light.y` 1) reads Babylon's `ShadowGenerator` functions
+    // (shadowsFragmentFunctions' `computeShadowWithPCF1/3/5` and `computeShadowWithPCSS`), one matrix, one layer
+    let text = module_text();
+    let sun = body_of(&text, "sun_shadow");
+    assert!(sun.contains("if (shadows.lights[slot].light.y == 1u) {"));
+    assert!(sun.contains("return plain_shadow(slot, position);"));
+    let plain = body_of(&text, "plain_shadow");
+    assert!(plain.contains("shadows.lights[slot].matrices[0] * world"));
+    assert!(plain
+        .contains("let depth_metric = (position_from_light.z + depth_values.x) / depth_values.y;"));
+    assert!(plain.contains("let layer = i32(params.y);"));
+    for taps in ["16, 16, false", "16, 32, false", "32, 64, true"] {
+        assert!(
+            plain.contains(&format!(
+                "plain_pcss(layer, position_from_light, depth_metric, info.y, info.z, info.x, info.w, {taps})"
+            )),
+            "PCSS with {taps}"
+        );
+    }
+    assert!(plain.contains("plain_pcf1(layer, position_from_light, depth_metric, info.x, info.w)"));
+    assert!(plain
+        .contains("plain_pcf3(layer, position_from_light, depth_metric, info.yz, info.x, info.w)"));
+    assert!(plain
+        .contains("plain_pcf5(layer, position_from_light, depth_metric, info.yz, info.x, info.w)"));
+    // a pixel outside the map or its depth range reads lit; the depth is not clamped (Babylon's plain functions)
+    let outside = body_of(&text, "plain_outside");
+    assert!(outside.contains("depth_metric < 0.0 || depth_metric > 1.0 || uv_depth.x < 0.0 || uv_depth.x > 1.0 || uv_depth.y < 0.0 || uv_depth.y > 1.0"));
+    for function in ["plain_pcf1", "plain_pcf3", "plain_pcf5", "plain_pcss"] {
+        let body = body_of(&text, function);
+        assert!(
+            body.contains("if (plain_outside(uv_depth, depth_metric)) {\n        return 1.0;"),
+            "{function}"
+        );
+        assert!(
+            !body.contains("GREATEST_LESS_THAN_ONE"),
+            "{function} clamps the depth"
+        );
+        assert!(
+            !body.contains("bias") && !body.contains("normal"),
+            "{function}"
+        );
+    }
+    assert!(body_of(&text, "plain_pcf3").contains("shadow = shadow / 16.0;"));
+    assert!(body_of(&text, "plain_pcf5").contains("shadow = shadow / 144.0;"));
+    let pcss = body_of(&text, "plain_pcss");
+    // no blocker: lit, before the filter; the penumbra lightened by the depth difference alone
+    assert!(pcss.contains("if (num_blocker < 1.0) {\n        return 1.0;"));
+    assert!(pcss.contains("light_size_uv * map_size_inverse * POISSON_32[i].xy"));
+    assert!(pcss.contains("let penumbra_ratio = ((depth_metric - avg_blocker_depth) + aa_offset);"));
+    assert!(pcss.contains("shadow = mix(shadow, 1.0, depth_metric - avg_blocker_depth);"));
+}
+
+#[test]
 fn no_bias_is_applied_at_the_lookup() {
     // Babylon applies the depth bias and the normal bias where the map is drawn (the cascade pass's `caster.wgsl`), none
     // in the receiver's functions: neither the receiver's text nor its functions name a bias

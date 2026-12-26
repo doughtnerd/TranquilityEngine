@@ -37,6 +37,8 @@ pub(super) const CLUSTERED: u8 = 2;
 
 /// The planes a cascade view holds.
 const MOST_PLANES: usize = 16;
+/// The planes of a cascade view's box (the plan's six, before any shadowed side).
+const BOX_PLANES: usize = 6;
 
 /// The casters pass's part of table 10, as the row loop and this one both walk it.
 #[derive(Clone, Copy)]
@@ -155,8 +157,8 @@ pub(super) fn build(
     let mut built = Built::default();
     let range_room = tables.range_pass.len();
     let entry_room = tables.world.to.len();
-    // the cascade view the answer in `cull` is of
-    let mut culled = usize::MAX;
+    // the cascade view and the planes of it the answer in `cull` is of
+    let mut culled = (usize::MAX, 0usize);
     for pass in 0..tables.kind.len().min(spans.len()) {
         let kind = tables.kind[pass];
         if !kinds.contains(&kind) {
@@ -179,15 +181,21 @@ pub(super) fn build(
             spans[pass] = span;
             continue;
         }
-        if culled != view {
-            let planes = (tables.plane_count[view] as usize).min(MOST_PLANES) * 4;
+        // A still pass tests the view's six box planes only; the planes after them, the camera's shadowed sides (task
+        // C18: `shadowPasses.ts`' `shadowedSides`, which `cascadeCasterList` adds unless `which` is "still"), only the
+        // passes of every caster and of the moving ones.
+        let mut planes = (tables.plane_count[view] as usize).min(MOST_PLANES);
+        if tables.which[pass] == pass_which::STILL {
+            planes = planes.min(BOX_PLANES);
+        }
+        if culled != (view, planes) {
             let [x, y, z, threshold] = tables.caster_size[view];
             let size = (threshold > 0.0).then_some(vis_cull::Size {
                 eye: [x, y, z],
                 threshold,
             });
-            cull.cull(0, slots as usize, &tables.planes[view][..planes], size);
-            culled = view;
+            cull.cull(0, slots as usize, &tables.planes[view][..planes * 4], size);
+            culled = (view, planes);
         }
         let inside = cull.inside(0);
         let (mut reject, require) = match tables.which[pass] {

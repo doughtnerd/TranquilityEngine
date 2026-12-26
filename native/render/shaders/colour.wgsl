@@ -110,7 +110,8 @@ struct ShadowLight {
     // x cascades (1 to 4), y the first layer in `shadow_cascades`, z the filter (0 PCF, 1 PCSS), w PCF's kernel (0
     // PCF1, 1 PCF3, 2 PCF5).
     params: vec4u,
-    // x the light's row in the light table; y, z, w 0.
+    // x the light's row in the light table; y 1 for a plain map (one row, `matrices[0]`, layer `params.y`: "A plain
+    // directional map" below), 0 for cascades; z, w 0.
     light: vec4u,
 }
 
@@ -496,10 +497,163 @@ fn cascade_shadow(slot: u32, cascade: i32, world: vec4f) -> f32 {
     return csm_pcf5(layer, position_from_light, info.yz, info.x, info.w);
 }
 
-// The sun's shadow at `world` (lightFragment 226-290): 1 when the sun has no cascades (`lighting.ambient_direction.w`
-// 0: Babylon's `shadow = 1.` for a light without a generator, 343); else the cascade `cascade_choice` picks, blended
-// into the next over the cascade's blend share. It multiplies the sun's diffuse and specular terms only
-// (lightFragment 349-356).
+// ---------------------------------------------------------------------------------------------------------------------
+// A plain directional map (task C18): Babylon's `ShadowGenerator` receiver (lightFragment 292-341 without SHADOWCSM,
+// shadowsFragmentFunctions' `computeShadowWithPCF1/3/5` and `computeShadowWithPCSS`), for a sun that is not cascaded
+// (`ShadowLight.light.y` 1): one matrix (`lightMatrix{X}`, `matrices[0]`), one layer (`params.y`). What differs from
+// the cascaded functions above, as Babylon's do: a pixel whose depth metric is outside [0, 1] or whose map position is
+// outside the map reads 1 (lit); the depth is not clamped; PCSS has no per-cascade correction, returns 1 where no
+// blocker is found and lightens the penumbra by the depth difference alone. The rest is as "The sun's shadow" says.
+
+// Whether a plain map has no answer at a pixel (shadowsFragmentFunctions' plain functions' first test): 1 there.
+fn plain_outside(uv_depth: vec3f, depth_metric: f32) -> bool {
+    return depth_metric < 0.0 || depth_metric > 1.0 || uv_depth.x < 0.0 || uv_depth.x > 1.0 || uv_depth.y < 0.0 || uv_depth.y > 1.0;
+}
+
+// `computeShadowWithPCF1`.
+fn plain_pcf1(layer: i32, position_from_light: vec4f, depth_metric: f32, darkness: f32, frustum_edge_falloff: f32) -> f32 {
+    let clip_space = position_from_light.xyz / position_from_light.w;
+    let uv_depth = vec3f(0.5 * clip_space.xyz + vec3f(0.5));
+    let z = clip_space.z;
+    if (plain_outside(uv_depth, depth_metric)) {
+        return 1.0;
+    }
+    var shadow = textureSampleCompareLevel(shadow_cascades, shadow_compare, uv_depth.xy, layer, z);
+    shadow = mix(darkness, 1.0, shadow);
+    return shadow_fall_off(shadow, clip_space.xy, frustum_edge_falloff);
+}
+
+// `computeShadowWithPCF3`: four bilinear comparisons weighted to a 3x3 tent.
+fn plain_pcf3(layer: i32, position_from_light: vec4f, depth_metric: f32, size_and_inverse: vec2f, darkness: f32, frustum_edge_falloff: f32) -> f32 {
+    let clip_space = position_from_light.xyz / position_from_light.w;
+    let uv_depth = vec3f(0.5 * clip_space.xyz + vec3f(0.5));
+    let z = clip_space.z;
+    if (plain_outside(uv_depth, depth_metric)) {
+        return 1.0;
+    }
+    var uv = uv_depth.xy * size_and_inverse.x;
+    uv += 0.5;
+    let st = fract(uv);
+    var base_uv = floor(uv) - 0.5;
+    base_uv *= size_and_inverse.y;
+    let uvw0 = 3.0 - 2.0 * st;
+    let uvw1 = 1.0 + 2.0 * st;
+    let u = vec2f((2.0 - st.x) / uvw0.x - 1.0, st.x / uvw1.x + 1.0) * size_and_inverse.y;
+    let v = vec2f((2.0 - st.y) / uvw0.y - 1.0, st.y / uvw1.y + 1.0) * size_and_inverse.y;
+    var shadow = 0.0;
+    shadow += uvw0.x * uvw0.y * textureSampleCompareLevel(shadow_cascades, shadow_compare, base_uv.xy + vec2f(u[0], v[0]), layer, z);
+    shadow += uvw1.x * uvw0.y * textureSampleCompareLevel(shadow_cascades, shadow_compare, base_uv.xy + vec2f(u[1], v[0]), layer, z);
+    shadow += uvw0.x * uvw1.y * textureSampleCompareLevel(shadow_cascades, shadow_compare, base_uv.xy + vec2f(u[0], v[1]), layer, z);
+    shadow += uvw1.x * uvw1.y * textureSampleCompareLevel(shadow_cascades, shadow_compare, base_uv.xy + vec2f(u[1], v[1]), layer, z);
+    shadow = shadow / 16.0;
+    shadow = mix(darkness, 1.0, shadow);
+    return shadow_fall_off(shadow, clip_space.xy, frustum_edge_falloff);
+}
+
+// `computeShadowWithPCF5`: nine bilinear comparisons weighted to a 5x5 tent.
+fn plain_pcf5(layer: i32, position_from_light: vec4f, depth_metric: f32, size_and_inverse: vec2f, darkness: f32, frustum_edge_falloff: f32) -> f32 {
+    let clip_space = position_from_light.xyz / position_from_light.w;
+    let uv_depth = vec3f(0.5 * clip_space.xyz + vec3f(0.5));
+    let z = clip_space.z;
+    if (plain_outside(uv_depth, depth_metric)) {
+        return 1.0;
+    }
+    var uv = uv_depth.xy * size_and_inverse.x;
+    uv += 0.5;
+    let st = fract(uv);
+    var base_uv = floor(uv) - 0.5;
+    base_uv *= size_and_inverse.y;
+    let uvw0 = 4.0 - 3.0 * st;
+    let uvw1 = vec2f(7.0);
+    let uvw2 = 1.0 + 3.0 * st;
+    let u = vec3f((3.0 - 2.0 * st.x) / uvw0.x - 2.0, (3.0 + st.x) / uvw1.x, st.x / uvw2.x + 2.0) * size_and_inverse.y;
+    let v = vec3f((3.0 - 2.0 * st.y) / uvw0.y - 2.0, (3.0 + st.y) / uvw1.y, st.y / uvw2.y + 2.0) * size_and_inverse.y;
+    var shadow = 0.0;
+    shadow += uvw0.x * uvw0.y * textureSampleCompareLevel(shadow_cascades, shadow_compare, base_uv.xy + vec2f(u[0], v[0]), layer, z);
+    shadow += uvw1.x * uvw0.y * textureSampleCompareLevel(shadow_cascades, shadow_compare, base_uv.xy + vec2f(u[1], v[0]), layer, z);
+    shadow += uvw2.x * uvw0.y * textureSampleCompareLevel(shadow_cascades, shadow_compare, base_uv.xy + vec2f(u[2], v[0]), layer, z);
+    shadow += uvw0.x * uvw1.y * textureSampleCompareLevel(shadow_cascades, shadow_compare, base_uv.xy + vec2f(u[0], v[1]), layer, z);
+    shadow += uvw1.x * uvw1.y * textureSampleCompareLevel(shadow_cascades, shadow_compare, base_uv.xy + vec2f(u[1], v[1]), layer, z);
+    shadow += uvw2.x * uvw1.y * textureSampleCompareLevel(shadow_cascades, shadow_compare, base_uv.xy + vec2f(u[2], v[1]), layer, z);
+    shadow += uvw0.x * uvw2.y * textureSampleCompareLevel(shadow_cascades, shadow_compare, base_uv.xy + vec2f(u[0], v[2]), layer, z);
+    shadow += uvw1.x * uvw2.y * textureSampleCompareLevel(shadow_cascades, shadow_compare, base_uv.xy + vec2f(u[1], v[2]), layer, z);
+    shadow += uvw2.x * uvw2.y * textureSampleCompareLevel(shadow_cascades, shadow_compare, base_uv.xy + vec2f(u[2], v[2]), layer, z);
+    shadow = shadow / 144.0;
+    shadow = mix(darkness, 1.0, shadow);
+    return shadow_fall_off(shadow, clip_space.xy, frustum_edge_falloff);
+}
+
+// `computeShadowWithPCSS`, with the tap counts and disc of `computeShadowWithPCSS16` (16, 16, `PoissonSamplers32`),
+// `32` (16, 32, `PoissonSamplers32`) or `64` (32, 64, `PoissonSamplers64`: `disc_64`).
+fn plain_pcss(layer: i32, position_from_light: vec4f, depth_metric: f32, map_size_inverse: f32, light_size_uv: f32, darkness: f32, frustum_edge_falloff: f32, search_tap_count: i32, pcf_tap_count: i32, disc_64: bool) -> f32 {
+    let clip_space = position_from_light.xyz / position_from_light.w;
+    let uv_depth = vec3f(0.5 * clip_space.xyz + vec3f(0.5));
+    let z = clip_space.z;
+    if (plain_outside(uv_depth, depth_metric)) {
+        return 1.0;
+    }
+    var blocker_depth = 0.0;
+    var sum_blocker_depth = 0.0;
+    var num_blocker = 0.0;
+    for (var i: i32 = 0; i < search_tap_count; i++) {
+        blocker_depth = textureSampleLevel(shadow_cascades, shadow_depth_sampler, uv_depth.xy + (light_size_uv * map_size_inverse * POISSON_32[i].xy), layer, 0);
+        num_blocker += select(0.0, 1.0, blocker_depth < depth_metric);
+        sum_blocker_depth += select(0.0, blocker_depth, blocker_depth < depth_metric);
+    }
+    if (num_blocker < 1.0) {
+        return 1.0;
+    }
+    let avg_blocker_depth = sum_blocker_depth / num_blocker;
+    let aa_offset = map_size_inverse * 10.0;
+    let penumbra_ratio = ((depth_metric - avg_blocker_depth) + aa_offset);
+    let filter_radius = penumbra_ratio * light_size_uv * map_size_inverse;
+    let random = shadow_rand(position_from_light.xy);
+    let rotation_angle = random * 3.1415926;
+    let rotation_vector = vec2f(cos(rotation_angle), sin(rotation_angle));
+    var shadow = 0.0;
+    for (var i: i32 = 0; i < pcf_tap_count; i++) {
+        var offset = select(POISSON_32[min(i, 31)], POISSON_64[i], disc_64);
+        offset = vec3f(offset.x * rotation_vector.x - offset.y * rotation_vector.y, offset.y * rotation_vector.x + offset.x * rotation_vector.y, 0.0);
+        let coords = vec3f(uv_depth.xy, z) + offset * filter_radius;
+        shadow += textureSampleCompareLevel(shadow_cascades, shadow_compare, coords.xy, layer, coords.z);
+    }
+    shadow /= f32(pcf_tap_count);
+    shadow = mix(shadow, 1.0, depth_metric - avg_blocker_depth);
+    shadow = mix(darkness, 1.0, shadow);
+    return shadow_fall_off(shadow, clip_space.xy, frustum_edge_falloff);
+}
+
+// A plain map's shadow of light `slot` at `world` (lightFragment 292-341): its light-space position and depth metric
+// as a cascade's (`cascade_shadow`), the filter and kernel of the light, `shadowsInfo` as Babylon passes it.
+fn plain_shadow(slot: u32, world: vec4f) -> f32 {
+    let position_from_light = shadows.lights[slot].matrices[0] * world;
+    let depth_values = shadows.lights[slot].depth_values;
+    let depth_metric = (position_from_light.z + depth_values.x) / depth_values.y;
+    let info = shadows.lights[slot].info;
+    let params = shadows.lights[slot].params;
+    let layer = i32(params.y);
+    if (params.z == SHADOW_FILTER_PCSS) {
+        if (params.w == 0u) {
+            return plain_pcss(layer, position_from_light, depth_metric, info.y, info.z, info.x, info.w, 16, 16, false);
+        }
+        if (params.w == 1u) {
+            return plain_pcss(layer, position_from_light, depth_metric, info.y, info.z, info.x, info.w, 16, 32, false);
+        }
+        return plain_pcss(layer, position_from_light, depth_metric, info.y, info.z, info.x, info.w, 32, 64, true);
+    }
+    if (params.w == 0u) {
+        return plain_pcf1(layer, position_from_light, depth_metric, info.x, info.w);
+    }
+    if (params.w == 1u) {
+        return plain_pcf3(layer, position_from_light, depth_metric, info.yz, info.x, info.w);
+    }
+    return plain_pcf5(layer, position_from_light, depth_metric, info.yz, info.x, info.w);
+}
+
+// The sun's shadow at `world` (lightFragment 226-290): 1 when the sun has no map (`lighting.ambient_direction.w`
+// 0: Babylon's `shadow = 1.` for a light without a generator, 343); a plain map's (`plain_shadow`) when the sun is not
+// cascaded; else the cascade `cascade_choice` picks, blended into the next over the cascade's blend share. It
+// multiplies the sun's diffuse and specular terms only (lightFragment 349-356).
 fn sun_shadow(world: vec3f) -> f32 {
     let sun = u32(lighting.ambient_direction.w);
     if (sun == 0u || sun > min(shadows.counts.x, 4u)) {
@@ -507,6 +661,9 @@ fn sun_shadow(world: vec3f) -> f32 {
     }
     let slot = sun - 1u;
     let position = vec4f(world, 1.0);
+    if (shadows.lights[slot].light.y == 1u) {
+        return plain_shadow(slot, position);
+    }
     let view_z = (view.view * position).z;
     let count = min(shadows.lights[slot].params.x, 4u);
     let choice = cascade_choice(view_z, shadows.lights[slot].view_frustum_z, shadows.lights[slot].frustum_lengths, count, shadows.lights[slot].depth_values.z);
