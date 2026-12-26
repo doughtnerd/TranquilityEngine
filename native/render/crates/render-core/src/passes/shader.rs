@@ -8,8 +8,19 @@
 //!
 //! The text itself is `native/render/shaders/caster.wgsl`, built into the module; `shader_register` replaces it
 //! (class A1), which is how a changed shader is tried without building the module again.
+//!
+//! **A kind's hooks** (seam S0c; [`render_shader::kind`]). A conditional whose name starts with `KIND_` is a hook
+//! conditional: it holds when the kind's [`Hooks`] fill the hook of that define (never, for a `KIND_` name that is no
+//! hook's), whatever `defined` says; its `#ifdef`, `#else` and `#endif` lines and the lines of its branch not taken give
+//! **no line at all** (not an empty one), so a text resolved with no hook filled is the text it was before the hooks.
+//! `#include <kind/...>` gives no line of its own: where lines are kept it gives the hook's chunk, its lines resolved by
+//! the same rules (an `#ifdef` of an ordinary name inside it works as anywhere else, and counts toward its own
+//! [`DEPTH`]), once per resolution as the composer includes a module once; it gives nothing when the hook is not
+//! filled or where an ordinary conditional cuts the lines around it. An `#include` of any other name fails the text.
 
 use alloc::string::String;
+
+use render_shader::kind::{Hook, Hooks};
 
 /// The caster shader as built in.
 pub(super) const CASTER: &str = include_str!("../../../../shaders/caster.wgsl");
@@ -23,37 +34,123 @@ const DEPTH: usize = 8;
 /// `source` with its conditional lines resolved for the names in `defined`: a line inside an `#ifdef` of a name
 /// that is not defined (or inside the `#else` of one that is) becomes an empty line, and so does each conditional
 /// line itself. `None` for text whose conditional lines do not pair, or nest deeper than [`DEPTH`], and when there
-/// is no memory for the result.
+/// is no memory for the result. With no kind: [`resolve_with`] of [`Hooks::NONE`].
 pub(super) fn resolve(source: &str, defined: &[&str]) -> Option<String> {
+    resolve_with(source, defined, &Hooks::NONE)
+}
+
+/// [`resolve`] for a kind whose chunks are `hooks`: the `KIND_` conditionals and `#include <kind/...>` lines resolved
+/// by the rule of this file's head.
+// The caster passes call it once a kind draws through them (milestone CM3); until then only `resolve` does.
+#[allow(dead_code)]
+pub(super) fn resolve_with(source: &str, defined: &[&str], hooks: &Hooks) -> Option<String> {
     let mut out = String::new();
-    out.try_reserve_exact(source.len() + 1).ok()?;
-    // Whether each open `#ifdef` holds, innermost last.
-    let mut open = [false; DEPTH];
+    let chunks: usize = Hook::ALL
+        .iter()
+        .filter_map(|&hook| hooks.get(hook))
+        .map(|text| text.len() + 1)
+        .sum();
+    out.try_reserve_exact(source.len() + 1 + chunks).ok()?;
+    let mut included = [false; Hook::ALL.len()];
+    resolve_into(source, defined, hooks, &mut included, &mut out)?;
+    Some(out)
+}
+
+/// What a line gives where it stands.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Gives {
+    /// The line itself.
+    Line,
+    /// An empty line: an ordinary conditional cuts it.
+    Empty,
+    /// No line: a hook conditional's branch not taken holds it.
+    Nothing,
+}
+
+/// One open `#ifdef`: whether it is a hook's, and whether its current branch holds.
+#[derive(Clone, Copy)]
+struct Open {
+    hook: bool,
+    holds: bool,
+}
+
+/// What a line inside the conditionals `open` gives.
+fn gives(open: &[Open]) -> Gives {
+    if open.iter().any(|o| o.hook && !o.holds) {
+        Gives::Nothing
+    } else if open.iter().any(|o| !o.holds) {
+        Gives::Empty
+    } else {
+        Gives::Line
+    }
+}
+
+/// Resolves `source` onto `out`; `included` marks the hooks whose chunks were given already.
+fn resolve_into(
+    source: &str,
+    defined: &[&str],
+    hooks: &Hooks,
+    included: &mut [bool; Hook::ALL.len()],
+    out: &mut String,
+) -> Option<()> {
+    let mut open = [Open {
+        hook: false,
+        holds: false,
+    }; DEPTH];
     let mut depth = 0usize;
     for line in source.lines() {
         let trimmed = line.trim();
-        if let Some(name) = trimmed.strip_prefix("#ifdef") {
+        // What the line gives: a directive's empty line, or the line; `None` for no line.
+        let given = if let Some(name) = trimmed.strip_prefix("#ifdef") {
             if depth == DEPTH {
                 return None;
             }
-            open[depth] = defined.contains(&name.trim());
+            let name = name.trim();
+            let hook = name.starts_with("KIND_");
+            let holds = if hook {
+                Hook::of_define(name).is_some_and(|hook| hooks.get(hook).is_some())
+            } else {
+                defined.contains(&name)
+            };
+            let around = gives(&open[..depth]);
+            open[depth] = Open { hook, holds };
             depth += 1;
-        } else if trimmed == "#else" {
+            (!hook && around != Gives::Nothing).then_some("")
+        } else if trimmed == "#else" || trimmed == "#endif" {
             if depth == 0 {
                 return None;
             }
-            open[depth - 1] = !open[depth - 1];
-        } else if trimmed == "#endif" {
-            if depth == 0 {
-                return None;
+            let this = open[depth - 1];
+            let around = gives(&open[..depth - 1]);
+            if trimmed == "#else" {
+                open[depth - 1].holds = !this.holds;
+            } else {
+                depth -= 1;
             }
-            depth -= 1;
-        } else if open[..depth].iter().all(|&holds| holds) {
-            out.push_str(line);
+            (!this.hook && around != Gives::Nothing).then_some("")
+        } else if let Some(argument) = trimmed.strip_prefix("#include") {
+            let name = argument.trim().strip_prefix('<')?.strip_suffix('>')?;
+            let hook = Hook::of_module(name)?;
+            if gives(&open[..depth]) == Gives::Line && !included[hook.index()] {
+                if let Some(chunk) = hooks.get(hook) {
+                    included[hook.index()] = true;
+                    resolve_into(chunk, defined, hooks, included, out)?;
+                }
+            }
+            None
+        } else {
+            match gives(&open[..depth]) {
+                Gives::Line => Some(line),
+                Gives::Empty => Some(""),
+                Gives::Nothing => None,
+            }
+        };
+        if let Some(text) = given {
+            out.push_str(text);
+            out.push('\n');
         }
-        out.push('\n');
     }
-    (depth == 0).then_some(out)
+    (depth == 0).then_some(())
 }
 
 /// The shader text the passes compile: the built-in one until the host registers another.
@@ -151,5 +248,159 @@ mod tests {
             ifdef_names(CASTER),
             ifdef_names(LOCAL_CASTER)
         );
+    }
+
+    // A kind's caster hooks (the chunks of `render-shader/tests/kind_hooks.rs`'s test kind, which that test validates
+    // with naga through the composer).
+    const VERTEX_INPUTS: &str = "    @location(4) kind_offset: vec3f,
+    @location(5) kind_weight: f32,
+";
+    const CASTER_VERTEX: &str =
+        "fn kind_caster_vertex(in: ptr<function, VertexIn>, world: mat4x4f) {
+    (*in).position = (*in).position + (*in).kind_offset * (*in).kind_weight;
+#ifdef NORMAL
+    (*in).normal = normalize((*in).normal + (*in).kind_offset);
+#endif
+}
+";
+    const KIND: Hooks = Hooks::NONE
+        .with(Hook::VertexInputs, VERTEX_INPUTS)
+        .with(Hook::CasterVertex, CASTER_VERTEX);
+
+    /// `text`'s lines that are not empty.
+    fn filled_lines(text: &str) -> Vec<&str> {
+        text.lines()
+            .filter(|line| !line.trim().is_empty())
+            .collect()
+    }
+
+    #[test]
+    fn a_kinds_caster_hooks_give_the_composers_lines_less_the_empty_ones() {
+        let cascades: [&[&str]; 4] = [
+            &[],
+            &["NORMAL"],
+            &["NORMAL", "CUTOUT", "TURN", "FRAGMENT"],
+            &["CUTOUT", "CLAMP", "FADE", "FRAGMENT"],
+        ];
+        let local: [&[&str]; 4] = [
+            &[],
+            &["NORMAL"],
+            &["NORMAL", "POINT", "OVER", "FRAGMENT"],
+            &["CUTOUT", "FADE", "POINT", "FRAGMENT"],
+        ];
+        for (module, text, sets) in [
+            ("caster", CASTER, cascades),
+            ("local_caster", LOCAL_CASTER, local),
+        ] {
+            for names in sets {
+                for hooks in [
+                    KIND,
+                    Hooks::NONE.with(Hook::VertexInputs, VERTEX_INPUTS),
+                    Hooks::NONE,
+                ] {
+                    let resolved = resolve_with(text, names, &hooks).expect("pairs");
+                    let mut defines: Vec<render_shader::Define<'_>> = names
+                        .iter()
+                        .map(|name| render_shader::Define::on(name))
+                        .collect();
+                    let mut kind = [render_shader::Define::on(""); 6];
+                    let count = hooks.defines(&mut kind);
+                    defines.extend_from_slice(&kind[..count]);
+                    let composed =
+                        render_shader::compose(module, text, &defines, &hooks).expect("composes");
+                    assert_eq!(
+                        filled_lines(&resolved),
+                        filled_lines(composed.text()),
+                        "{module} {names:?}"
+                    );
+                    let caster_vertex = hooks.get(Hook::CasterVertex).is_some();
+                    assert_eq!(
+                        resolved.contains(
+                            "fn kind_caster_vertex(in: ptr<function, VertexIn>, world: mat4x4f) {"
+                        ),
+                        caster_vertex
+                    );
+                    assert_eq!(
+                        resolved.contains("    kind_caster_vertex(&in, world);"),
+                        caster_vertex
+                    );
+                    assert_eq!(
+                        resolved.contains("fn project(vertex: VertexIn, world: mat4x4f)"),
+                        caster_vertex
+                    );
+                    assert_eq!(
+                        resolved.contains("fn project(in: VertexIn, world: mat4x4f)"),
+                        !caster_vertex
+                    );
+                    assert_eq!(
+                        resolved.contains("@location(4) kind_offset: vec3f,"),
+                        !hooks.is_empty()
+                    );
+                    assert_eq!(
+                        resolved.contains("(*in).normal = normalize"),
+                        caster_vertex && names.contains(&"NORMAL"),
+                        "the chunk's own conditional"
+                    );
+                    assert!(!resolved.contains("KIND_"));
+                    assert!(!resolved.contains("#include"));
+                    if hooks.is_empty() {
+                        assert_eq!(Some(resolved), resolve(text, names));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn hook_lines_give_no_line_and_ordinary_cut_lines_an_empty_one() {
+        let text = "a
+#ifdef KIND_SURFACE
+#include <kind/surface>
+#ifdef X
+x
+#endif
+#else
+plain
+#ifdef X
+y
+#endif
+#endif
+#ifdef KIND_NO_HOOK
+never
+#endif
+b
+";
+        // no hook: the `#else` branch's lines, its ordinary conditional's lines as empty lines
+        assert_eq!(resolve(text, &[]).unwrap(), "a\nplain\n\n\n\nb\n");
+        assert_eq!(resolve(text, &["X"]).unwrap(), "a\nplain\n\ny\n\nb\n");
+        let hooks = Hooks::NONE.with(Hook::Surface, "s1\n#ifdef X\nsx\n#endif\n");
+        assert_eq!(
+            resolve_with(text, &[], &hooks).unwrap(),
+            "a\ns1\n\n\n\n\n\n\nb\n"
+        );
+        assert_eq!(
+            resolve_with(text, &["X"], &hooks).unwrap(),
+            "a\ns1\n\nsx\n\n\nx\n\nb\n"
+        );
+        // a chunk is given once, as the composer includes a module once
+        let twice =
+            "#ifdef KIND_SURFACE\n#include <kind/surface>\n#include <kind/surface>\n#endif\n";
+        assert_eq!(
+            resolve_with(twice, &[], &Hooks::NONE.with(Hook::Surface, "s")).unwrap(),
+            "s\n"
+        );
+        // the pairing rules hold for hook conditionals and inside chunks; other includes fail the text
+        assert_eq!(resolve_with("#ifdef KIND_SURFACE\n", &[], &hooks), None);
+        let unpaired = Hooks::NONE.with(Hook::Surface, "#ifdef X\n");
+        assert_eq!(
+            resolve_with(
+                "#ifdef KIND_SURFACE\n#include <kind/surface>\n#endif\n",
+                &[],
+                &unpaired
+            ),
+            None
+        );
+        assert_eq!(resolve("#include <common/view>\n", &[]), None);
+        assert_eq!(resolve("#include <kind/nothing>\n", &[]), None);
     }
 }

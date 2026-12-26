@@ -3,7 +3,8 @@
 //! ([`crate::geometry::bind`]); this module gives the rest.
 //!
 //! - [`MODULE`], [`SOURCE`], [`compose`]: the module composed with the template included as a library, for a
-//!   [`GeometryVariant`] (every variant the geometry pass draws has its colour twin).
+//!   [`GeometryVariant`] (every variant the geometry pass draws has its colour twin); [`compose_with`] for a kind's
+//!   hooks ([`crate::kind`]).
 //! - [`entry`]: the fragment entry (the vertex stages are the template's, [`crate::geometry::entry`]).
 //! - [`bind`] and [`GROUP_LIGHTING_ENTRIES`]: group 3, its seven bindings and what a bind group layout entry says of
 //!   each, in this crate's own terms ([`BindingKind`]) as `geometry` gives its formats (no GPU dependency here).
@@ -19,8 +20,9 @@
 //! The constants are checked against naga's reflection of the composed module (`tests/colour_constants.rs`); where
 //! they and the shader disagree, the shader is right.
 
-use crate::compose::{compose as compose_text, ComposeError, Composed};
+use crate::compose::{compose as compose_text, ComposeError, Composed, Includes};
 use crate::geometry::{self, GeometryVariant, TargetFormat};
+use crate::kind::Hooks;
 
 /// The colour module's name (the composer's root).
 pub const MODULE: &str = "colour";
@@ -33,6 +35,26 @@ pub const SOURCE: &str = crate::COLOUR_SOURCE;
 pub fn compose(variant: GeometryVariant) -> Result<Composed, ComposeError> {
     let includes: [(&str, &str); 1] = [(geometry::MODULE, geometry::SOURCE)];
     compose_text(MODULE, SOURCE, &variant.defines(), &includes[..])
+}
+
+/// The colour module of `variant` for a kind ([`crate::kind`]): as [`compose`], with the defines of the hooks `hooks`
+/// fills and their chunks as modules beside the geometry template. [`Hooks::NONE`] gives [`compose`]'s bytes.
+pub fn compose_with(variant: GeometryVariant, hooks: &Hooks) -> Result<Composed, ComposeError> {
+    let defines = geometry::with_hooks(&variant.defines(), hooks);
+    compose_text(MODULE, SOURCE, &defines, &WithGeometry(hooks))
+}
+
+/// The geometry template and a kind's chunks.
+struct WithGeometry<'h>(&'h Hooks);
+
+impl Includes for WithGeometry<'_> {
+    fn source(&self, name: &str) -> Option<&str> {
+        if name == geometry::MODULE {
+            Some(geometry::SOURCE)
+        } else {
+            self.0.source(name)
+        }
+    }
 }
 
 /// The entry points of the colour module's own.

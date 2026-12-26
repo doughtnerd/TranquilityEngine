@@ -52,6 +52,31 @@
 // each `let` statements and one `return` over their parameters, calling no other function of this file:
 // `render-shader/tests/geometry_outputs.rs` evaluates them with naga's constant evaluator against oracles written in
 // the test. Keep them so.
+#ifdef KIND_HOOKS_CONTRACT
+// (No kind defines KIND_HOOKS_CONTRACT: these lines document the hooks and never reach a composed text, so a variant
+// with no kind keeps its bytes.)
+//
+// A KIND'S HOOKS (seam S0c; `render_shader::kind`). A kind (skinned meshes, terrain, crowds, clusters, impostors, static
+// blocks with a crossfade) fills hooks with chunk files of its own and never edits this file. Each hook is a
+// conditional on its define around an `#include` of its module and, where the hook is called, the call; a variant with
+// no kind composes to the text it had before the hooks. What each chunk gives:
+//   KIND_VERTEX_INPUTS  `kind/vertex_inputs`: members added at the end of `struct VertexIn`, the kind's vertex streams
+//                       at `@location`s from 4 on (the built-in ones use 0 to 3).
+//   KIND_VERTEX         `kind/vertex`: module-scope declarations of the kind's vertex stage (bindings, helpers), among
+//                       them `fn kind_vertex(in: ptr<function, VertexIn>, instance: Instance) -> vec3f`, which moves
+//                       the vertex (writes `(*in).position`, and `(*in).normal` under NORMAL) and returns the previous
+//                       frame's local position, which `out.previous` is made from. `project` copies its vertex to a
+//                       `var in`, calls it first, and reads the moved vertex from then on.
+//   KIND_VARYINGS       `kind/varyings`: ONLY members added at the end of `struct VertexOut`, at `@location`s from 8 on.
+//                       A kind that fills it fills KIND_VERTEX too, whose chunk declares
+//                       `fn kind_varyings(in: VertexIn, instance: Instance, out: ptr<function, VertexOut>)`; `project`
+//                       calls it after the built-in members are written.
+//   KIND_COVERAGE       `kind/coverage`: declares `fn kind_keeps(in: VertexOut) -> bool`; `evaluate_surface` discards
+//                       a pixel it does not keep (a crossfade's dither in the scene passes).
+//   KIND_SURFACE        `kind/surface`: declares `fn kind_surface(in: VertexOut, front: bool, surface: ptr<function,
+//                       Surface>)`, called at the end of `evaluate_surface`, just before `fragment.beforeLights`.
+// (KIND_CASTER_VERTEX is the casters' hook: `caster.wgsl`.) A chunk may use this file's conditionals (`#ifdef NORMAL`).
+#endif
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Bindings. Group 0: the view. Group 1: the material. Group 2: the instances.
@@ -127,6 +152,9 @@ struct Instance {
 @group(2) @binding(0) var<storage, read> instances: array<Instance>;
 
 //@slot vertex.definitions
+#ifdef KIND_VERTEX
+#include <kind/vertex>
+#endif
 
 // ---------------------------------------------------------------------------------------------------------------------
 // The vertex stage.
@@ -142,6 +170,9 @@ struct VertexIn {
 #endif
 #ifdef VERTEX_COLOR
     @location(3) colour: vec4f,
+#endif
+#ifdef KIND_VERTEX_INPUTS
+#include <kind/vertex_inputs>
 #endif
 }
 
@@ -163,6 +194,9 @@ struct VertexOut {
 #endif
 #ifdef VERTEX_COLOR
     @location(7) colour: vec4f,
+#endif
+#ifdef KIND_VARYINGS
+#include <kind/varyings>
 #endif
 }
 
@@ -202,7 +236,13 @@ fn transform_uv(uv: vec2f, transform: vec4f, turn: vec2f) -> vec2f {
     return turned * scale + transform.zw;
 }
 
+#ifdef KIND_VERTEX
+fn project(vertex: VertexIn, instance: Instance) -> VertexOut {
+    var in = vertex;
+    let kind_previous = kind_vertex(&in, instance);
+#else
 fn project(in: VertexIn, instance: Instance) -> VertexOut {
+#endif
     var out: VertexOut;
     let world_position = instance.world * vec4f(in.position, 1.0);
     //@slot vertex.world
@@ -210,7 +250,11 @@ fn project(in: VertexIn, instance: Instance) -> VertexOut {
     out.world_position = world_position.xyz;
     out.view_z = view_depth(view.view, world_position.xyz);
     out.current = clip_position(view.view_projection, instance.world, in.position);
+#ifdef KIND_VERTEX
+    out.previous = clip_position(view.prev_view_projection, instance.prev_world, kind_previous);
+#else
     out.previous = clip_position(view.prev_view_projection, instance.prev_world, in.position);
+#endif
     out.flags = instance.tags.x;
 #ifdef NORMAL
     out.normal = world_normal(instance.world, in.normal);
@@ -220,6 +264,9 @@ fn project(in: VertexIn, instance: Instance) -> VertexOut {
 #endif
 #ifdef VERTEX_COLOR
     out.colour = in.colour;
+#endif
+#ifdef KIND_VARYINGS
+    kind_varyings(in, instance, &out);
 #endif
     return out;
 }
@@ -376,10 +423,21 @@ struct Surface {
 }
 
 //@slot fragment.definitions
+#ifdef KIND_COVERAGE
+#include <kind/coverage>
+#endif
+#ifdef KIND_SURFACE
+#include <kind/surface>
+#endif
 
 // The surface of the pixel `in` (pbr.fragment 50-187 for a basic material): reads the material and its textures,
 // discards a cutout's pixel that fails the test. Fragment stage only (screen derivatives, `discard`).
 fn evaluate_surface(in: VertexOut, front: bool) -> Surface {
+#ifdef KIND_COVERAGE
+    if (!kind_keeps(in)) {
+        discard;
+    }
+#endif
     var surface: Surface;
     let dp1 = dpdx(in.world_position);
     // Babylon draws its targets the other way up (its rows are turned round before a comparison), so its `dFdy` runs
@@ -463,6 +521,9 @@ fn evaluate_surface(in: VertexOut, front: bool) -> Surface {
     surface.f0 = surface_f0(surface.base_colour, surface.metal, material.extra.y);
     surface.f90 = vec3f(1.0);
     surface.emissive = material.emissive.rgb * emissive_texel.rgb;
+#ifdef KIND_SURFACE
+    kind_surface(in, front, &surface);
+#endif
     //@slot fragment.beforeLights
     return surface;
 }

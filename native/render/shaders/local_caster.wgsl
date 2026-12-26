@@ -29,6 +29,10 @@
 // still casters, keeping the nearer distance: Babylon blends them by the minimum, `localShadows.ts` head; here the
 // still casters' distance is read from the face's cache layer and a farther mover's fragment is discarded, which leaves
 // the same texel), FRAGMENT (the variant has a fragment stage: CUTOUT, FADE or POINT).
+#ifdef KIND_HOOKS_CONTRACT
+// (No kind defines KIND_HOOKS_CONTRACT: these lines give no line in a resolved text.) A kind's hooks here are the
+// cascades' caster's, KIND_VERTEX_INPUTS and KIND_CASTER_VERTEX, with the same contract: see `caster.wgsl`'s head.
+#endif
 
 struct LocalView {
     view_projection: mat4x4f,
@@ -68,6 +72,9 @@ struct VertexIn {
 #ifdef CUTOUT
     @location(2) uv: vec2f,
 #endif
+#ifdef KIND_VERTEX_INPUTS
+#include <kind/vertex_inputs>
+#endif
 }
 
 struct VertexOut {
@@ -91,7 +98,15 @@ fn distance_metric(world: vec3f, light: vec3f, depth_values: vec2f, depth_bias: 
     return (distance + depth_values.x) / depth_values.y + depth_bias;
 }
 
+#ifdef KIND_CASTER_VERTEX
+#include <kind/caster_vertex>
+
+fn project(vertex: VertexIn, world: mat4x4f) -> VertexOut {
+    var in = vertex;
+    kind_caster_vertex(&in, world);
+#else
 fn project(in: VertexIn, world: mat4x4f) -> VertexOut {
+#endif
     var at = world * vec4f(in.position, 1.0);
 #ifdef NORMAL
     if (local_view.bias.y != 0.0) {
