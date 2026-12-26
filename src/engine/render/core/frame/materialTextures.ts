@@ -36,7 +36,7 @@
  * from bytes fetched again: the handle stays (the table keeps it across an attach) and its level 0 is written again.
  *
  * **Without a texture table** (a module whose export list has no `texture_stage` and `texture_free`: before layout
- * revision 9 lists them) every texture answers 0 and the first asked warns once (`materialTextures`), as before.
+ * revision 9 lists them) every texture answers 0 and the first asked warns once.
  */
 import { Assets, fetchAssetBytes } from "../../../scene/Assets";
 import { normalizeAssetPath } from "../../../scene/assetPath";
@@ -131,6 +131,8 @@ export class MaterialTextures implements MaterialTextureSource {
   private nextObject = 1;
   private nextRefetch = 1;
   private readonly calls: TextureCalls | null;
+  /** Whether the missing texture table was said (once a source). */
+  private saidNoTable = false;
 
   constructor(
     private readonly context: CoreFrameContext,
@@ -142,7 +144,10 @@ export class MaterialTextures implements MaterialTextureSource {
 
   textureId(texture: MaterialTextureRef, usage: TextureUsage): number {
     if (this.calls === null) {
-      this.context.cannotDraw.warnOnce("materialTextures");
+      if (!this.saidNoTable) {
+        this.saidNoTable = true;
+        console.warn("[render] this render core module has no texture table; the core frame draws materials without their textures");
+      }
       return 0;
     }
     const key = this.keyOf(texture, usage);

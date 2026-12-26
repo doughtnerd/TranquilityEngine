@@ -9,6 +9,7 @@ import { ChangeLog } from "../core/changeLog";
 import { Material } from "./Material";
 import { meshesIfLoaded, modelVariantsIfLoaded, type ModelMesh } from "../scene/models";
 import { registerLodMemberType } from "./visibility/lodMember";
+import { coreVisibilityOf } from "./visibility/coreAnswer";
 import { visibilityService } from "./visibility/service";
 import type { LodMember, LodVisibility, OcclusionRole } from "./visibility/types";
 
@@ -375,12 +376,13 @@ export class LODGroup extends Component implements FieldWriteObserver {
    * headless World.
    */
   get currentLevel(): number {
-    return visibilityService(this._world)?.levelOf(this) ?? 0;
+    // A World on the core frame answers from the core's tables; any other from its visibility service.
+    return coreVisibilityOf(this._world)?.groupLevel(this) ?? visibilityService(this._world)?.levelOf(this) ?? 0;
   }
 
   /** Why the group is or isn't drawn for the main camera: "drawn", "lodCulled", "offScreen" or "occluded"; "drawn" with no camera. */
   get visibility(): LodVisibility {
-    return visibilityService(this._world)?.visibilityOf(this) ?? "drawn";
+    return coreVisibilityOf(this._world)?.groupVisibility(this) ?? visibilityService(this._world)?.visibilityOf(this) ?? "drawn";
   }
 }
 

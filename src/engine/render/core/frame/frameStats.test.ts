@@ -63,6 +63,31 @@ describe("the core frame's statistics (C9)", () => {
     expect(stats.gpuMs).toBeCloseTo(0.03, 6);
   });
 
+  it("reports the shader modules made since the last frame: a count on the frames that made them, 0 after", async () => {
+    undo.push(registerFrameStats(() => import("./frameStats").then((m) => m.frameStats)));
+    const stats = Graphics._frameStats;
+    const before = stats.shadersMade;
+    undo.push(() => void (Graphics._frameStats.shadersMade = before));
+    stats.shadersMade = 99; // what Babylon's frame left there
+    const world = new World("runtime", {}, { name: "shaders" });
+    const surface = new CoreSurface(fakeDom(), world.settings, "runtime", { device: "null" });
+    undo.push(() => surface.dispose());
+    expect(await surface.started).toBe(true);
+    const counts: number[] = [];
+    for (let i = 0; i < 8; i++) {
+      surface.sync(world);
+      surface.render(world);
+      counts.push(stats.shadersMade);
+    }
+    // the frame's passes make their pipelines' modules on the frame that first draws them, reported by that frame
+    // alone (on the null device, the first: [1, 0, 0, ...] today); every later frame made none
+    const made = counts.filter((c) => c !== 0);
+    expect(made).toHaveLength(1);
+    expect(made[0]).toBeGreaterThan(0);
+    expect(made[0]).toBeLessThan(99);
+    expect(counts.slice(-3)).toEqual([0, 0, 0]);
+  });
+
   describe("on the host", () => {
     let host: CoreHost;
     beforeEach(async () => {

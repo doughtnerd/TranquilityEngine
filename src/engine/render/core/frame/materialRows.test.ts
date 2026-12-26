@@ -10,6 +10,7 @@ import { Assets, Engine, SceneManager } from "../../../index";
 import { DEFAULT_SLOT, type SurfaceInfo, type TextureInfo } from "../../../scene/models";
 import { allocationsIn } from "../../../tests/allocationProfile";
 import { MATERIAL, MATERIAL_SAMPLER, MATERIAL_SURFACE_OPAQUE, SURFACE_FLAGS } from "../abi";
+import { GEOMETRY_FLAG_RECEIVES_DECALS } from "../../geometryFlags";
 import { MeshWriter } from "../MeshWriter";
 import { CoreSurface } from "./CoreSurface";
 import { registerRowWriter, type CoreFrameContext } from "./hooks";
@@ -31,14 +32,32 @@ function fakeDom(): HTMLElement {
 
 const tick = (): Promise<void> => new Promise((done) => setTimeout(done, 0));
 
-/** A texture source that loads on demand: a texture has no handle until `load` gives it one. */
+/**
+ * A texture source that loads on demand: a texture has no handle until `load` gives it one. It counts references as
+ * the engine's source does (`materialTextures.ts`): a texture is "sent" when first asked with no reference held, and
+ * "freed" when its last reference is given back.
+ */
 class FakeTextures implements MaterialTextureSource {
   version = 0;
   readonly ids = new Map<MaterialTextureRef, number>();
   readonly asked: [MaterialTextureRef, string][] = [];
+  readonly refs = new Map<string, number>();
+  readonly sent: string[] = [];
+  readonly freed: string[] = [];
   textureId(texture: MaterialTextureRef, usage: "color" | "data"): number {
     this.asked.push([texture, usage]);
+    const key = `${String(texture)}:${usage}`, n = this.refs.get(key) ?? 0;
+    if (n === 0) this.sent.push(key);
+    this.refs.set(key, n + 1);
     return this.ids.get(texture) ?? 0;
+  }
+  release(texture: MaterialTextureRef, usage: "color" | "data"): void {
+    const key = `${String(texture)}:${usage}`, n = this.refs.get(key) ?? 0;
+    expect(n).toBeGreaterThan(0); // never given back more than taken
+    if (n === 1) {
+      this.refs.delete(key);
+      this.freed.push(key);
+    } else this.refs.set(key, n - 1);
   }
   load(texture: MaterialTextureRef, id: number): void {
     this.ids.set(texture, id);
@@ -164,6 +183,8 @@ function columns(handle: number) {
     surfaceFlags: t.surfaceFlags[row]!,
     reactive: t.reactive[row]!,
     f0Factor: t.f0Factor[row]!,
+    geometryFlags: t.geometryFlags[row]!,
+    uvRotation: t.uvRotation[row]!,
   };
 }
 
@@ -420,14 +441,131 @@ describe("the core frame's material rows (task C15's host half)", () => {
     expect(sampled).toEqual([]);
   });
 
-  it("with the engine's texture source, writes every texture as the fallback's and says once that none load", async () => {
+  it("with the engine's texture source in Node (no image decoder), writes the fallback's handle and says once a texture that it can't load", async () => {
+    // `materialTextures.ts`: the page's decoder rejects without `createImageBitmap`; the source then keeps the texture's
+    // handle 0 (the fallback's) and warns once a texture (its `fail`), however many rows name it.
+    expect(typeof (globalThis as { createImageBitmap?: unknown }).createImageBitmap).toBe("undefined");
     files["m/a.material.json"] = material({ texture: "t/a.png", normalMap: "t/n.png" });
     register(materialRows);
     const r = run(["m/a.material.json", "m/a.material.json"]);
     const world = World.require();
     const s = await start(world);
     await settle(s, world);
-    expect(columns(r.handles[0]!).textures).toEqual([0, 0, 0, 0]);
-    expect(said().filter((l) => l.includes("a material's textures yet (task C15)"))).toHaveLength(1);
+    frames(s, world, 3);
+    for (const h of r.handles) expect(columns(h).textures).toEqual([0, 0, 0, 0]);
+    for (const image of ["t/a.png", "t/n.png"]) {
+      const lines = said().filter((l) => l.includes(`couldn't load the texture ${image} for the core frame`));
+      expect(lines).toEqual([`[render] couldn't load the texture ${image} for the core frame (this platform can't decode images (no createImageBitmap)); it draws as the fallback`]);
+    }
+    // the textures are drawn now: the table no longer says the core frame does not draw them
+    expect(said().filter((l) => l.includes("does not draw a material's textures"))).toEqual([]);
+  });
+
+  it("frees only the texture a rewritten row stopped naming, sends none it kept, and frees the rest with the last row", async () => {
+    files["m/a.material.json"] = material({ texture: "t/keep.png", normalMap: "t/old.png" });
+    register();
+    const a = run(["m/a.material.json"]);
+    const other = run(["", ""], [{ ...DEFAULT_SLOT, map: { image: null, src: "blob:x" } }, DEFAULT_SLOT]);
+    const world = World.require();
+    const s = await start(world);
+    await settle(s, world);
+    expect(textures.sent.sort()).toEqual(["[object Object]:color", "t/keep.png:color", "t/old.png:data"].sort());
+    textures.sent.length = 0;
+
+    // A hot reload that changes the normal map and keeps the base texture: the new one is taken before the old ones are
+    // given back, so the kept texture is neither freed nor sent again.
+    files["m/a.material.json"] = material({ texture: "t/keep.png", normalMap: "t/new.png", color: "#808080" });
+    Assets.notifyChanged("m/a.material.json");
+    frames(s, world, 1);
+    expect(textures.freed).toEqual(["t/old.png:data"]);
+    expect(textures.sent).toEqual(["t/new.png:data"]);
+    expect(textures.refs.get("t/keep.png:color")).toBe(1);
+
+    // A reload that changes no texture sends and frees nothing.
+    files["m/a.material.json"] = material({ texture: "t/keep.png", normalMap: "t/new.png", color: "#ff0000" });
+    Assets.notifyChanged("m/a.material.json");
+    frames(s, world, 1);
+    expect(textures.freed).toEqual(["t/old.png:data"]);
+    expect(textures.sent).toEqual(["t/new.png:data"]);
+
+    // The last row naming them is freed: every texture it held goes.
+    a.freed = true;
+    frames(s, world, 1);
+    expect(textures.freed.sort()).toEqual(["t/keep.png:color", "t/new.png:data", "t/old.png:data"]);
+    expect([...textures.refs.keys()]).toEqual(["[object Object]:color"]);
+    expect(other.handles).toHaveLength(2);
+  });
+
+  it("frees a texture two rows share only with the last of them, keeps one reference a row through its rewrites, and frees all with the World", async () => {
+    files["m/a.material.json"] = material({ texture: "t/shared.png" });
+    files["m/b.material.json"] = material({ texture: "t/late.png" });
+    register();
+    const one = run(["m/a.material.json"]);
+    const two = run(["m/a.material.json", "m/b.material.json"]);
+    const world = World.require();
+    const s = await start(world);
+    await settle(s, world);
+    expect(textures.refs.get("t/shared.png:color")).toBe(2);
+    // a waiting row rewritten when its texture arrives holds it once still
+    textures.load("t/late.png", 7);
+    frames(s, world, 1);
+    expect(columns(two.handles[1]!).textures[0]).toBe(7);
+    expect(textures.refs.get("t/late.png:color")).toBe(1);
+
+    one.freed = true;
+    frames(s, world, 1);
+    expect(textures.freed).toEqual([]);
+    expect(textures.refs.get("t/shared.png:color")).toBe(1);
+
+    s.releaseWorld();
+    expect(textures.freed.sort()).toEqual(["t/late.png:color", "t/shared.png:color"]);
+    expect(textures.refs.size).toBe(0);
+  });
+
+  it("writes the geometry flags Babylon's path writes for each surface on a mesh at its defaults", async () => {
+    files["m/opaque.material.json"] = material({ color: "#ffffff" });
+    files["m/cut.material.json"] = material({ alphaMode: "cutout" });
+    files["m/glass.material.json"] = material({ color: "#ffffff80" });
+    files["m/prepass.material.json"] = material({ color: "#ffffff80", depthPrepass: true });
+    files["g/water.shadergraph.json"] = { format: "myco.shadergraph@1" };
+    const glass: SurfaceInfo = { ...DEFAULT_SLOT, opacity: 0.5, transparent: true };
+    register();
+    const r = run(
+      ["m/opaque.material.json", "m/cut.material.json", "m/glass.material.json", "m/prepass.material.json", "m/missing.material.json", "g/water.shadergraph.json", "", ""],
+      [DEFAULT_SLOT, DEFAULT_SLOT, DEFAULT_SLOT, DEFAULT_SLOT, DEFAULT_SLOT, DEFAULT_SLOT, DEFAULT_SLOT, glass],
+    );
+    const world = World.require();
+    const s = await start(world);
+    await settle(s, world);
+    // babylon/geometryFlags.ts 51 and 74 to 79: receives decals unless the mesh turns it off; a transparent surface
+    // (with or without its depth prepass) never; the default surface (missing, graph) and a model's opaque surface do.
+    expect(r.handles.map((h) => columns(h).geometryFlags)).toEqual([
+      GEOMETRY_FLAG_RECEIVES_DECALS,
+      GEOMETRY_FLAG_RECEIVES_DECALS,
+      0,
+      0,
+      GEOMETRY_FLAG_RECEIVES_DECALS,
+      GEOMETRY_FLAG_RECEIVES_DECALS,
+      GEOMETRY_FLAG_RECEIVES_DECALS,
+      0,
+    ]);
+  });
+
+  it("writes a model surface's animated texture transform as Babylon's live one, its rotation as `wAng`", async () => {
+    const live = { offset: [0.1, 0.2] as const, scale: [2, 3] as const, rotation: 0.5 };
+    files["m/tiled.material.json"] = material({ tiling: [2, 2] });
+    register();
+    const r = run(["", "m/tiled.material.json"], [{ ...DEFAULT_SLOT, animatedTextureTransform: live }, DEFAULT_SLOT]);
+    const world = World.require();
+    const s = await start(world);
+    await settle(s, world);
+    const c = columns(r.handles[0]!);
+    // babylon/textureTransform.ts 40 to 52 (`babylonUv`, unflipped), set live by modelMaterials.ts 139.
+    near(c.uvTransform, [2, 3, 2 * Math.sin(0.5) + 0.1, 1 - 3 * Math.cos(0.5) - 0.2]);
+    expect(c.uvRotation).toBeCloseTo(0.5, 6);
+    // a material asset has tiling only: Babylon's builtin material sets no `wAng`
+    const t = columns(r.handles[1]!);
+    near(t.uvTransform, [2, 2, 0, 0]);
+    expect(t.uvRotation).toBe(0);
   });
 });

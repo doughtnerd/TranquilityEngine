@@ -47,8 +47,13 @@
  * {@link MaterialTextureSource} answers; 0 while a texture is not there yet, which the template reads as "no texture":
  * for the base colour, the metal and roughness and the emissive texture that is a white one (the factor alone), for the
  * normal map a flat one, so 0 is the fallback's handle. When the source's `version` moves, the rows still waiting for a
- * texture are written again. The core's texture table is not built (`texture_alloc` and `texture_write` are refused):
- * the engine's source ({@link noTextureTable}) answers 0 and warns once (`materialTextures`).
+ * texture are written again. Each `textureId` is a reference a row holds (`Row.held`): a row rewritten takes its new
+ * textures before giving back the old ones (a texture both name is neither freed nor sent again), and a row forgotten
+ * (`runFreed`, the World let go, the writer disposed) gives back all it holds; the source frees a texture with its
+ * last reference (`materialTextures.ts`).
+ *
+ * **Geometry flags** as Babylon's path writes them for a mesh at its defaults ({@link geometryFlagsOf}); the base
+ * texture's rotation (`uvRotation`) where Babylon sets `wAng`: a model surface's animated transform.
  *
  * **Cost.** A steady frame compares two numbers (`Assets._version`, the texture source's `version`) and writes nothing.
  * When the assets moved, each material path in use is read once (`Assets.json`, compared by identity, and its textures'
@@ -64,6 +69,7 @@ import type { SurfaceInfo, TextureInfo } from "../../../scene/models";
 import { isShaderAssetPath } from "../../../scene/shaderAsset";
 import { isShaderGraphPath } from "../../../scene/shaderGraph";
 import type { TextureUsage } from "../../feature/services";
+import { GEOMETRY_FLAG_RECEIVES_DECALS } from "../../geometryFlags";
 import { materialAssetRule } from "../../materialSurface";
 import { readAsset, samplingOf, samplingSource } from "../../materialResolution";
 import { resolveSurface, surfaceRule } from "../../surfaceRules";
@@ -99,24 +105,17 @@ export interface MaterialTextureSource {
    * none (loading, failed, or no table). Called when a row is written, never in a steady frame.
    */
   textureId(texture: MaterialTextureRef, usage: TextureUsage): number;
+  /**
+   * Gives back one reference {@link textureId} gave for `texture` read as `usage`; the last frees the core's texture.
+   * Each `textureId` a row took is given back once, when the row is rewritten (after the new ones are taken) or forgotten.
+   */
+  release(texture: MaterialTextureRef, usage: TextureUsage): void;
   /** Moves whenever a texture this source was asked for gets (or loses) its handle. */
   readonly version: number;
 }
 
 /** A source's maker, given the surface's context. */
 export type MaterialTextureSourceFactory = (context: CoreFrameContext) => MaterialTextureSource;
-
-/**
- * The engine's texture source while the core has no texture table (`texture_alloc` refused): every texture answers 0,
- * the fallback, and the first one asked warns once (`materialTextures`).
- */
-export const noTextureTable: MaterialTextureSourceFactory = (context) => ({
-  version: 0,
-  textureId(): number {
-    context.cannotDraw.warnOnce("materialTextures");
-    return 0;
-  },
-});
 
 /**
  * What a material row's draw columns hold (`MeshWriter.writeMaterial`'s surface kind, flags and cutoff), as the
@@ -204,6 +203,8 @@ interface Row {
   readonly entry: PathEntry | null;
   /** A texture it names had no handle when last written. */
   waiting: boolean;
+  /** The textures it holds a reference to, one a slot (null: none), as last written. */
+  readonly held: (MaterialTextureRef | null)[];
 }
 
 const TEXTURE_SLOTS = [MATERIAL_TEXTURE_BASE_COLOR, MATERIAL_TEXTURE_NORMAL, MATERIAL_TEXTURE_METAL_ROUGH, MATERIAL_TEXTURE_EMISSIVE] as const;
@@ -246,6 +247,18 @@ function rowStateOf(surface: Surface, doubleSided: boolean, cutoff: number, out:
   out.alphaCutoff = kind === MATERIAL_SURFACE_CUTOUT || prepass ? cutoff : 0;
 }
 
+/**
+ * The geometry flags a draw of a material resolving to `surface` writes on a mesh that leaves them at their default,
+ * as Babylon's path writes them (`babylon/geometryFlags.ts` 74 to 79, `geometryFlagsOf`): the mesh's flags (receives
+ * decals unless `MeshRenderer.receiveDecals` turns it off: 51, `flagsOfMesh`; the planar receiver's bit off) through the
+ * material's mask (only water refuses decals, and water is not a material row: `refuseGeometryFlags` has no product
+ * caller), and a transparent surface never receives decals (77: the DBuffer is read by the opaque queues only). The
+ * mesh's own part (`receiveDecals`, the planar receiver) has no drawable column yet.
+ */
+function geometryFlagsOf(surface: Surface): number {
+  return surface.kind === "transparent" ? 0 : GEOMETRY_FLAG_RECEIVES_DECALS;
+}
+
 /** See the file's header. */
 class MaterialRows implements RowWriter, MaterialRuns {
   private readonly textures: MaterialTextureSource;
@@ -272,7 +285,10 @@ class MaterialRows implements RowWriter, MaterialRuns {
     geometryFlags: 0,
     reactive: 0,
     f0Factor: 1,
+    uvRotation: 0,
   };
+  /** The textures the row being written takes, one a slot (null: none): its `held` once written. */
+  private readonly taking: (MaterialTextureRef | null)[] = [null, null, null, null];
   private readonly defaults = defaultMaterialSettings();
 
   constructor(
@@ -306,7 +322,7 @@ class MaterialRows implements RowWriter, MaterialRuns {
       const old = this.byHandle.get(handle);
       if (old !== undefined) this.forget(old);
       const path = paths[j] ?? "";
-      const row: Row = { handle, surface: surfaces[j]!, entry: path === "" ? null : this.entryOf(path), waiting: false };
+      const row: Row = { handle, surface: surfaces[j]!, entry: path === "" ? null : this.entryOf(path), waiting: false, held: [null, null, null, null] };
       this.byHandle.set(handle, row);
       row.entry?.rows.push(row);
       this.writeRow(row);
@@ -350,6 +366,7 @@ class MaterialRows implements RowWriter, MaterialRuns {
   }
 
   releaseWorld(): void {
+    for (const row of this.byHandle.values()) this.releaseHeld(row);
     this.byHandle.clear();
     this.byPath.clear();
     this.waiting = 0;
@@ -424,7 +441,25 @@ class MaterialRows implements RowWriter, MaterialRuns {
     }
     row.waiting = waiting;
     if (waiting !== wasWaiting) this.waiting += waiting ? 1 : -1;
+    // The new references are taken (above); the old ones are given back now, so a texture both hold is never freed.
+    const held = row.held, taking = this.taking;
+    for (let t = 0; t < 4; t++) {
+      const old = held[t]!;
+      if (old !== null) this.textures.release(old, USAGE[t]!);
+      held[t] = taking[t]!;
+      taking[t] = null;
+    }
     this.context.host.meshes.writeMaterialSurface(row.handle, out);
+  }
+
+  /** Gives back every texture reference `row` holds. */
+  private releaseHeld(row: Row): void {
+    const held = row.held;
+    for (let t = 0; t < 4; t++) {
+      const old = held[t]!;
+      if (old !== null) this.textures.release(old, USAGE[t]!);
+      held[t] = null;
+    }
   }
 
   /** The default surface's values, or a material asset's (`entry` names its textures): see the header. */
@@ -451,7 +486,8 @@ class MaterialRows implements RowWriter, MaterialRuns {
     emissive[2] = linear(e.b) * k;
     out.f0Factor = shader === "physical" || shader === "skin" || shader === "eye" || shader === "subsurface" ? s.specularIntensity : 1;
     out.reactive = surface.reactive;
-    out.geometryFlags = 0;
+    out.geometryFlags = geometryFlagsOf(surface);
+    out.uvRotation = 0; // builtinMaterials.ts sets no `wAng`: a material asset has tiling only (liveTextureTransforms.ts 89 to 97)
     let flags = SURFACE_FLAGS.CORE_COMPOSES;
     if (blended && surface.depthPrepass) flags |= SURFACE_FLAGS.DEPTH_PREPASS_TRANSPARENT;
     const uv = out.uvTransform as Float32Array, tiled = s.tiling[0] !== 1 || s.tiling[1] !== 1;
@@ -465,6 +501,7 @@ class MaterialRows implements RowWriter, MaterialRuns {
       let id = 0;
       if (image !== "") {
         id = this.textures.textureId(image, USAGE[t]!);
+        this.taking[t] = image;
         if (id === 0) waiting = true;
         const settings = Assets.importSettings(image);
         const sampling = samplingOf(settings, "surface");
@@ -505,13 +542,27 @@ class MaterialRows implements RowWriter, MaterialRuns {
     emissive[2] = e ? e[2] : 0;
     out.f0Factor = s.physical ? s.physical.specularIntensity : 1;
     out.reactive = 0;
-    out.geometryFlags = 0;
+    out.geometryFlags = geometryFlagsOf(surface);
     out.surfaceFlags = SURFACE_FLAGS.CORE_COMPOSES | (s.vertexColors ? SURFACE_FLAGS.VERTEX_COLOR : 0);
-    const uv = out.uvTransform as Float32Array;
-    uv[0] = 1;
-    uv[1] = 1;
-    uv[2] = 0;
-    uv[3] = 0;
+    const uv = out.uvTransform as Float32Array, live = s.animatedTextureTransform;
+    if (live === undefined) {
+      uv[0] = 1;
+      uv[1] = 1;
+      uv[2] = 0;
+      uv[3] = 0;
+      out.uvRotation = 0;
+    } else {
+      // A transform an animation drives is live on Babylon's textures (`modelMaterials.ts` 139): `babylonUv`
+      // (`babylon/textureTransform.ts` 40 to 52; not imported: nothing under `render/babylon/`), unflipped (a
+      // compressed image, whose flip is in its matrix, is the fallback here), with `wAng` the rotation (50, set at
+      // `liveTextureTransforms.ts` 57, centre 0).
+      const c = Math.cos(live.rotation), sn = Math.sin(live.rotation), sx = live.scale[0], sy = live.scale[1];
+      uv[0] = sx;
+      uv[1] = sy;
+      uv[2] = sx * sn + live.offset[0];
+      uv[3] = 1 - sy * c - live.offset[1];
+      out.uvRotation = live.rotation;
+    }
     out.sampler = 0;
     let waiting = false;
     for (let t = 0; t < 4; t++) {
@@ -519,6 +570,7 @@ class MaterialRows implements RowWriter, MaterialRuns {
       let id = 0;
       if (info) {
         id = this.textures.textureId(info, USAGE[t]!);
+        this.taking[t] = info;
         if (id === 0) waiting = true;
       }
       this.setTexture(t, id);
@@ -536,6 +588,7 @@ class MaterialRows implements RowWriter, MaterialRuns {
 
   /** Forgets `row` (its handle is freed by its maker). */
   private forget(row: Row): void {
+    this.releaseHeld(row);
     this.byHandle.delete(row.handle);
     if (row.waiting) this.waiting--;
     const entry = row.entry;
@@ -551,5 +604,5 @@ export function materialRowsWith(textures: MaterialTextureSourceFactory): RowWri
   return (context) => new MaterialRows(context, textures);
 }
 
-/** The row writer for the material rows' surface columns (registered in `parts.ts`), while the core has no texture table. */
+/** The row writer for the material rows' surface columns (registered in `parts.ts`), with the engine's texture source. */
 export const materialRows: RowWriterFactory = materialRowsWith(materialTextures);

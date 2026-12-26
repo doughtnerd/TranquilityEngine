@@ -22,12 +22,15 @@
  *
  * **Where callers find it.** {@link coreVisibility}`(world)`: the answer of the core frame drawing that World, or null
  * (no core frame draws it, or it has planned no frame yet). `worldRows.ts` binds it when it takes a World and unbinds
- * it when it lets the World go.
+ * it when it lets the World go. Scripts reach it through the port `visibility/coreAnswer.ts` (`LODGroup.currentLevel`
+ * and `visibility`), which this module fills the first time it binds a World, so the scripts' module never imports the
+ * core frame.
  *
  * Reads only, on demand: nothing a frame but {@link VisibilityAnswer.apply}'s look for the main row.
  */
 import type { World } from "../../../core/World";
 import type { LODGroup, MeshRenderer } from "../../meshRenderer";
+import { registerCoreVisibility } from "../../visibility/coreAnswer";
 import type { LodVisibility } from "../../visibility/types";
 import { DRAWABLE, DRAWABLE_FLAGS, HIDDEN_OCCLUDED, HIDDEN_OFF_SCREEN, LEVEL_CULLED, LOD_GROUP, VIEW, VIEW_FLAGS, VIEW_PARAMS } from "../abi";
 import type { CoreHost } from "../CoreHost";
@@ -87,6 +90,7 @@ export class VisibilityAnswer implements CoreVisibility {
   /** `world` asks this answer from now on (one World at a time: another bound before is let go). */
   bind(world: World): void {
     if (this.world === world) return;
+    registerCoreVisibility(coreVisibility); // scripts' `LODGroup` reads ask the core from now on (`visibility/coreAnswer.ts`)
     this.unbind();
     this.world = world;
     answers.set(world, this);

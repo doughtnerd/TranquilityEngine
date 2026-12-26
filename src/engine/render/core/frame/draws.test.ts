@@ -87,13 +87,10 @@ function cameras(): { left: Camera; right: Camera } {
 const drawn = (s: CoreSurface): CoreDraw[] => [...((s.diagnostics().draws ?? []) as readonly CoreDraw[])];
 
 /**
- * The tone map's triangles in a frame of `cameras` canvas cameras: one a camera by design, but `passes/tonemap.rs`
- * checks room for the pipeline and the bind group again before every view's two commands (line 317,
- * `capacity - len < FIXED_COMMANDS + 2`, against the `FIXED_COMMANDS + 2 * views` it reserved), so the second view's
- * triangle is passed over: one at most until that check is fixed (reported by F10; this log found it). Then this
- * answers `cameras`.
+ * The tone map's triangles in a frame of `cameras` canvas cameras: one a camera (layout revision 9 fixed the room check
+ * that passed over the second view's triangle, which this log found).
  */
-const tonemapDraws = (cameras: number): number => Math.min(cameras, 1);
+const tonemapDraws = (cameras: number): number => cameras;
 
 /** What a frame of `cameras` canvas cameras draws: the tone map's triangles, then present's, one a camera. */
 function oneFrame(cameras: number): Partial<CoreDraw>[] {

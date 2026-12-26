@@ -11,6 +11,7 @@
  * | `drawCalls`, `triangles` | the plan's summary (`PlanSummary.draw_calls`, `.triangles`); 0 for a frame whose `execute_frame` did not answer `STATUS_OK` (no pass drew it whole) |
  * | `drawListsMs` | the plan's list stages (`Lists`, `Streams`, `Casters` of `stageUs`), ms (ADR 0830: the core fills it from its own plan time) |
  * | `pipelinesMade` | `PipelineDone` records with `STATUS_OK` in the ring since the frame began |
+ * | `shadersMade` | the shader modules the core made since the last frame this part filled: the difference of `Diagnostics.shaders_made`, a running count (layout revision 9), between two frames (`Results.diagnostics`) |
  * | `coreSeamMs` | 0: the core frame has no seams (ADR 0831) |
  * | `backend` | the core's device: `"webgpu"` on a GPU, `"none"` on the null device |
  *
@@ -21,9 +22,8 @@
  * null, as with Babylon's frame (`FrameStats.gpuMs`: "NaN when unavailable").
  *
  * A frame the core refused (`summary.refused`) leaves every stat as it was. The page's own clock (`cpuMs`, `frameMs`,
- * `syncMs`, `syncParts`, `prepareMs`, `passesMs`, `submitMs`), the sizes (`internalWidth` and the rest, `scale`) and
- * `shadersMade` are not this part's: the surface's clock, the presenter's configured size (D23) and a shader count the
- * layout does not carry yet fill them.
+ * `syncMs`, `syncParts`, `prepareMs`, `passesMs`, `submitMs`) and the sizes (`internalWidth` and the rest, `scale`) are
+ * not this part's: the surface's clock and the presenter's configured size (D23) fill them.
  *
  * Allocates nothing a frame: the ring is read by the writer's visitor, made once.
  */
@@ -37,6 +37,8 @@ import type { CoreFrameContext, FrameStatsFactory, FrameStatsPart } from "./hook
 class CoreFrameStats implements FrameStatsPart {
   private readonly writer = new FrameStatsWriter("passes");
   private readonly backend: MutableFrameStats["backend"];
+  /** `Diagnostics.shaders_made` at the last frame this part filled (0 before: the first frame counts all made since start). */
+  private shadersSeen = 0;
 
   constructor(private readonly host: CoreHost) {
     this.backend = host.device === "gpu" ? "webgpu" : "none";
@@ -49,6 +51,10 @@ class CoreFrameStats implements FrameStatsPart {
     this.host.readResults(writer.visit);
     writer.finish(out, summary);
     if (status !== STATUS_OK) out.drawCalls = out.triangles = 0;
+    // `Diagnostics.shaders_made` is a running count (wrapping past 2^32): the frame's is the difference
+    const made = this.host.diagnostics().shadersMade;
+    out.shadersMade = (made - this.shadersSeen) >>> 0;
+    this.shadersSeen = made;
     out.coreSeamMs = 0;
     out.backend = this.backend;
   }

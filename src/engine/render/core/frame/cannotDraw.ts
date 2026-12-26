@@ -61,7 +61,6 @@ export const CANNOT_DRAW: readonly CannotDrawEntry[] = [
   { key: "featureMaterials", what: "materials a render feature resolves", task: "C15" },
   { key: "featureTextures", what: "textures a render feature fills", task: "C15" },
   // What the material writer (`materialRows.ts`, C15's host half) meets and writes as the default surface.
-  { key: "materialTextures", what: "a material's textures", task: "C15" },
   { key: "unlitMaterials", what: "unlit materials", task: "F5" },
   { key: "graphMaterials", what: "shader graph materials", task: "D6" },
   { key: "physicalMaterials", what: "physical material layers", task: "D4" },
