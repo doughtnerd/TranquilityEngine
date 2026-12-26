@@ -308,7 +308,7 @@ pub enum Call {
 }
 
 /// One draw, kind-neutral: what a pass needs to draw it and nothing of the kind that made it. Made with
-/// [`DrawRecord::mesh`] or [`DrawRecord::own`] and the `with_*` methods; plain data, 72 bytes.
+/// [`DrawRecord::mesh`] or [`DrawRecord::own`] and the `with_*` methods; plain data, 80 bytes.
 ///
 /// **Units and ids.** `mesh_row` is a row of the mesh table and `mesh_handle` its handle (index and generation);
 /// `material` a row of the material table (0: the default material; for a caster 0: drawn solid, else the cutout
@@ -326,6 +326,9 @@ pub struct DrawRecord {
     pub mesh_handle: u32,
     pub index_start: u32,
     pub index_count: u32,
+    /// Added to each index before the vertex is read (an indexed direct draw): 0 for a mesh of the mesh table; a
+    /// kind that keeps many meshes in one vertex buffer of its own names each one's first vertex.
+    pub base_vertex: i32,
     pub first_instance: u32,
     pub instances: u32,
     pub material: u32,
@@ -398,6 +401,12 @@ impl DrawRecord {
     /// The index range (or, not indexed, the vertex range).
     pub fn with_indices(mut self, start: u32, count: u32) -> Self {
         (self.index_start, self.index_count) = (start, count);
+        self
+    }
+
+    /// The first vertex of an indexed draw's mesh in its vertex buffer.
+    pub fn with_base_vertex(mut self, base_vertex: i32) -> Self {
+        self.base_vertex = base_vertex;
         self
     }
 

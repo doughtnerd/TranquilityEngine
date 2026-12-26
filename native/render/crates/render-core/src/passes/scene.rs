@@ -1311,7 +1311,7 @@ pub(super) fn draw(
         (true, true) => PassCommand::DrawIndexed {
             first_index: record.index_start,
             index_count: record.index_count,
-            base_vertex: 0,
+            base_vertex: record.base_vertex,
             first_instance: record.first_instance,
             instance_count: record.instances,
         },

@@ -12,7 +12,8 @@ mod gbuffer_host;
 mod kinds_host;
 
 use kinds_host::{
-    Blocks, Culled, Extra, Greedy, Scene, BLOCKS_SKIN, BLOCKS_STREAM, BLOCKS_STREAM_STRIDE, CASCADE,
+    Blocks, Culled, Extra, Greedy, Own, Scene, OWN_BASE_VERTEX, OWN_CASTER_INDICES, OWN_STREAM_STRIDE,
+    OWN_VIEW_ARGS, BLOCKS_SKIN, BLOCKS_STREAM, BLOCKS_STREAM_STRIDE, CASCADE,
     COLOUR, CUBE_INDICES, CUBE_TRIANGLES, CULLED_ARGS, CULLED_CULL, CULLED_INSTANCES,
     CULLED_PYRAMID, EXTRA_INSTANCES, EXTRA_KERNEL, EXTRA_WORLDS, GEOMETRY, POINT, SPOT,
 };
@@ -22,7 +23,7 @@ use render_core::passes::{self};
 use render_core::Status;
 use render_core::pipeline::keys::{self, Pass};
 use render_core::pipeline::PipelineSource;
-use render_device::{BindingResource, BufferId, PipelineId};
+use render_device::{BindingResource, BufferId, IndexFormat, PipelineId};
 use render_null::{DrawLog, DrawRecord};
 
 /// Frames before the one asserted on: the pipelines (the kinds' too) are ready and every buffer is made.
@@ -435,4 +436,115 @@ fn the_shadow_passes_leave_the_graphs_room_to_the_passes_a_kind_says_it_will_dec
     scene.host.plan();
     assert_ne!(scene.execute(&mut kinds), Status::Ok);
     assert_eq!(kinds.0.performed, 0);
+}
+
+#[test]
+fn a_kind_draws_from_buffers_of_its_own_indexed_or_not_direct_or_indirect_in_views_and_shadow_rows(
+) {
+    let mut scene = Scene::new();
+    let own = Own::new(&mut scene);
+    let b = own.buffers;
+    let mut kinds: render_core::kinds![Own; BuiltIn] = And(own, BuiltIn::default());
+    assert!(kinds.reserve(&scene.host.capacities));
+    scene.end(&mut kinds);
+    for _ in 0..WARM {
+        scene.frame(&mut kinds);
+    }
+    scene.device.inner.take_log();
+    let (views, rows, stated_rows) = (kinds.0.stated_views, kinds.0.rows, kinds.0.stated_rows);
+    scene.frame(&mut kinds);
+    let log = scene.device.inner.log();
+    let mut stated = 0;
+
+    // the views: after the batch stage's ranges, a draw of three vertices and an indirect one, not indexed, from
+    // its vertices and its stream, with its own instance record
+    assert_eq!(kinds.0.stated_views - views, 1, "one view planned");
+    for (label, pass) in [(GEOMETRY, Pass::Gbuffer), (COLOUR, Pass::Colour)] {
+        let own: Vec<&DrawRecord> = draws_of(log, label)
+            .filter(|draw| draw.vertex_buffers[0] == b.vertices.id)
+            .collect();
+        assert_eq!(own.len(), 2, "{label}");
+        for draw in &own {
+            assert_eq!(draw.vertex_buffers[1], b.stream.id, "{label}");
+            assert!(draw.index_buffer.is_null(), "{label}: not indexed");
+            assert_eq!(draw.index_format, None, "{label}");
+            assert_eq!(bound_buffer(&scene, draw, 2, 0), Some(b.instances.id));
+            let key = key_of(&scene, draw.pipeline);
+            assert_eq!(keys::pass_of(key), Some(pass), "{label}");
+            assert!(text_of(&scene, &kinds, key).contains("The own-buffer kind's vertex stage."));
+            let record = scene.device.inner.pipeline(draw.pipeline).expect("made");
+            assert_eq!(record.vertex_strides, [12, OWN_STREAM_STRIDE], "{label}");
+        }
+        assert_eq!(own[0].indirect, None);
+        assert_eq!(
+            (own[0].first, own[0].count, own[0].first_instance, own[0].instance_count),
+            (3, 3, 0, 1),
+            "{label}"
+        );
+        assert_eq!(own[1].indirect, Some((b.args.id, u64::from(OWN_VIEW_ARGS))));
+        stated += 1;
+        // the draws before them are the meshes', with the packed instances
+        let before: Vec<&DrawRecord> = draws_of(log, label)
+            .take_while(|draw| draw.vertex_buffers[0] != b.vertices.id)
+            .filter(|draw| draw.count == CUBE_INDICES)
+            .collect();
+        assert_eq!(before.len(), 3, "{label}: the mover, the floor and the special batch");
+        for draw in before {
+            assert_ne!(bound_buffer(&scene, draw, 2, 0), Some(b.instances.id));
+            assert!(!draw.index_buffer.is_null(), "{label}");
+        }
+    }
+
+    // the shadow rows: an indexed draw (16-bit) of six indices and an indirect indexed one, from its buffers and
+    // its stream, its worlds and its fades in the instances' group
+    let mut added = 0;
+    for (label, pass) in [
+        (CASCADE, Pass::Shadows),
+        (SPOT, Pass::LocalShadows),
+        (POINT, Pass::LocalShadows),
+    ] {
+        let mut passes = 0;
+        for device_pass in log.passes.iter().filter(|pass| pass.label == label) {
+            passes += 1;
+            let own: Vec<&DrawRecord> = device_pass
+                .draws
+                .iter()
+                .filter(|draw| draw.vertex_buffers[0] == b.vertices.id)
+                .collect();
+            assert_eq!(own.len(), 2, "{label}");
+            for draw in &own {
+                assert_eq!(draw.vertex_buffers[1], b.stream.id, "{label}");
+                assert_eq!(draw.index_buffer, b.indices.id, "{label}");
+                assert_eq!(draw.index_format, Some(IndexFormat::Uint16), "{label}");
+                assert_eq!(bound_buffer(&scene, draw, 2, 0), Some(b.worlds.id), "{label}");
+                assert_eq!(bound_buffer(&scene, draw, 2, 1), Some(b.fades.id), "{label}");
+                let key = key_of(&scene, draw.pipeline);
+                assert_eq!(keys::pass_of(key), Some(pass), "{label}");
+                assert!(text_of(&scene, &kinds, key).contains("The own-buffer kind's caster stage."));
+                let record = scene.device.inner.pipeline(draw.pipeline).expect("made");
+                assert_eq!(record.vertex_strides, [12, OWN_STREAM_STRIDE], "{label}");
+            }
+            assert_eq!(own[0].indirect, None);
+            assert_eq!(
+                (own[0].first, own[0].count, own[0].base_vertex, own[0].instance_count),
+                (0, OWN_CASTER_INDICES, OWN_BASE_VERTEX, 1),
+                "{label}"
+            );
+            assert_eq!(own[1].indirect, Some((b.args.id, 0)), "{label}");
+            added += 1;
+            // the stage's casters in the row read the pass's own worlds
+            let others = device_pass
+                .draws
+                .iter()
+                .filter(|draw| draw.vertex_buffers[0] != b.vertices.id);
+            for draw in others {
+                assert_ne!(bound_buffer(&scene, draw, 2, 0), Some(b.worlds.id), "{label}");
+            }
+        }
+        assert!(passes > 0, "{label}: a row drawn this frame");
+    }
+    assert_eq!(added, kinds.0.rows - rows);
+    stated += kinds.0.stated_rows - stated_rows;
+    assert_eq!(log.indirect_draw_count() as u32, 2 + added);
+    assert_counts(&scene, log, stated);
 }

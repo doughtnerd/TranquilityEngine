@@ -10,6 +10,8 @@
 //!   its passes sit **before the geometry pass** (the cull) **and after it** (a pass that reads the depth).
 //! - [`Extra`]: **adds casters** to every shadow row (cascade, spot map, point face), from a buffer its kernel
 //!   writes before the shadow maps, with its own caster chunk.
+//! - [`Own`]: draws from **buffers of its own** (no mesh), not indexed and indexed, direct and indirect, with a
+//!   stream, in the views and in every shadow row (its casters fade: their worlds and fades are its own).
 //! - [`Greedy`]: declares many passes after the shadow maps, and tells the frame ahead or does not (the shadow
 //!   passes' share of the graph's room).
 //!
@@ -25,7 +27,7 @@ use render_abi::tables::{
     mesh_streams, mesh_vertex_layout, pass_kind, shadow_filter, shadow_quality, view_flags,
 };
 use render_abi::{drawable_flags, Drawable, Light, Pass as PassRow, View};
-use render_core::gpu::Label;
+use render_core::gpu::{Label, PooledBuffer};
 use render_core::graph::{names, BufferDecl, PassWork};
 use render_core::passes::kinds::{
     Buffer, BufferSlot, Call, CasterPlan, DrawRecord, Hook, Hooks, Instances, Kind, Kinds, Range,
@@ -513,6 +515,178 @@ impl Kind for Extra {
     }
 
     kernel_pipelines!();
+}
+
+// --- (d) Own: buffers of its own, not indexed and indexed, direct and indirect, in views and in shadow rows --------
+
+/// The buffers [`Own`] draws from, taken from the GPU context's pool by the test: its vertices (positions alone, 12
+/// bytes each), its 16-bit indices, its stream (a float a vertex, vertex buffer 1), a view's instance record, a
+/// caster's world matrix and fade, and its indirect arguments.
+#[derive(Clone, Copy, Debug)]
+pub struct OwnBuffers {
+    pub vertices: PooledBuffer,
+    pub indices: PooledBuffer,
+    pub stream: PooledBuffer,
+    pub instances: PooledBuffer,
+    pub worlds: PooledBuffer,
+    pub fades: PooledBuffer,
+    pub args: PooledBuffer,
+}
+
+/// The stream mask of [`Own`]'s draws, and its stream's stride.
+pub const OWN_STREAMS: u16 = mesh_streams::MORPHS;
+pub const OWN_STREAM_STRIDE: u32 = 4;
+/// Its view draws: three vertices direct, and an indirect draw whose arguments are at this byte and which states
+/// one triangle.
+pub const OWN_VIEW_ARGS: u32 = 20;
+/// Its casters: six indices direct, and an indirect indexed draw (arguments at byte 0) that states two triangles.
+pub const OWN_CASTER_INDICES: u32 = 6;
+/// The first vertex of the direct caster's mesh in its vertex buffer.
+pub const OWN_BASE_VERTEX: i32 = 2;
+
+const OWN_INPUTS: &str = "    @location(4) kind_lift: f32,
+";
+
+const OWN_VERTEX: &str = "// The own-buffer kind's vertex stage.
+fn kind_vertex(in: ptr<function, VertexIn>, instance: Instance) -> vec3f {
+    let previous = (*in).position;
+    (*in).position = (*in).position + vec3f(0.0, (*in).kind_lift, 0.0);
+    return previous;
+}
+";
+
+const OWN_CASTER: &str = "// The own-buffer kind's caster stage.
+fn kind_caster_vertex(in: ptr<function, VertexIn>, world: mat4x4f) {
+    (*in).position = (*in).position + vec3f(0.0, (*in).kind_lift, 0.0);
+}
+";
+
+#[derive(Debug)]
+pub struct Own {
+    pub buffers: OwnBuffers,
+    /// The triangles its indirect draws stated: in the views planned, and in the shadow rows.
+    pub stated_views: u32,
+    pub stated_rows: u32,
+    /// Shadow rows it added its casters to.
+    pub rows: u32,
+}
+
+impl Own {
+    /// Takes the kind's buffers from the context's pool on `device`.
+    pub fn new(scene: &mut Scene) -> Own {
+        use render_device::buffer_usage::{INDEX, INDIRECT, STORAGE, VERTEX};
+        let mut take = |asset: &'static str, size: u64, usage: u32| {
+            scene
+                .host
+                .core
+                .gpu
+                .context
+                .buffer(&mut scene.device, Label::new("own", "buffer", asset), size, usage)
+                .expect("a buffer")
+        };
+        Own {
+            buffers: OwnBuffers {
+                vertices: take("vertices", 8 * 12, VERTEX),
+                indices: take("indices", 6 * 2, INDEX),
+                stream: take("stream", 8 * u64::from(OWN_STREAM_STRIDE), VERTEX),
+                instances: take("instances", 144, STORAGE),
+                worlds: take("worlds", 64, STORAGE),
+                fades: take("fades", 16, STORAGE),
+                args: take("args", 64, INDIRECT),
+            },
+            stated_views: 0,
+            stated_rows: 0,
+            rows: 0,
+        }
+    }
+}
+
+impl Kind for Own {
+    const NAME: &'static str = "own";
+    const KEY: u8 = 43;
+
+    fn view_draws(&mut self, plan: &mut ViewPlan<'_>) {
+        let b = self.buffers;
+        let vertices = plan.buffer(Buffer::Pooled(b.vertices));
+        let stream = plan.buffer(Buffer::Pooled(b.stream));
+        let instances = plan.buffer(Buffer::Pooled(b.instances));
+        let args = plan.buffer(Buffer::Pooled(b.args));
+        // not indexed, of the default material, one instance of its own
+        let record = DrawRecord::own(Self::KEY, vertices, BufferSlot::NONE)
+            .with_vertices(mesh_vertex_layout::POSITION, OWN_STREAMS, false)
+            .with_stream(stream)
+            .with_instances(Instances::Buffers {
+                buffers: [instances, BufferSlot::NONE],
+                first: 0,
+                count: 1,
+            });
+        // direct: vertices 3 to 5
+        plan.push(record.with_indices(3, 3));
+        // indirect
+        if plan.push(record.with_call(Call::Indirect {
+            buffer: args,
+            offset: OWN_VIEW_ARGS,
+            triangles: 1,
+        })) {
+            self.stated_views += 1;
+        }
+    }
+
+    fn caster_draws(&mut self, plan: &mut CasterPlan<'_>) {
+        let b = self.buffers;
+        let vertices = plan.buffer(Buffer::Pooled(b.vertices));
+        let indices = plan.buffer(Buffer::Pooled(b.indices));
+        let stream = plan.buffer(Buffer::Pooled(b.stream));
+        let worlds = plan.buffer(Buffer::Pooled(b.worlds));
+        let fades = plan.buffer(Buffer::Pooled(b.fades));
+        let args = plan.buffer(Buffer::Pooled(b.args));
+        // indexed (16-bit), fading: its worlds and its fades are its own
+        let record = DrawRecord::own(Self::KEY, vertices, indices)
+            .with_vertices(mesh_vertex_layout::POSITION, OWN_STREAMS, false)
+            .with_stream(stream)
+            .with_instances(Instances::Buffers {
+                buffers: [worlds, fades],
+                first: 0,
+                count: 1,
+            })
+            .with_surface(0, caster_key::FADE as u16, 0);
+        let direct = plan.push(
+            record
+                .with_indices(0, OWN_CASTER_INDICES)
+                .with_base_vertex(OWN_BASE_VERTEX),
+        );
+        let indirect = plan.push(record.with_call(Call::Indirect {
+            buffer: args,
+            offset: 0,
+            triangles: 2,
+        }));
+        if direct && indirect {
+            self.rows += 1;
+            self.stated_rows += 2;
+        }
+    }
+
+    fn hooks(&self) -> Hooks {
+        Hooks::NONE
+            .with(Hook::VertexInputs, OWN_INPUTS)
+            .with(Hook::Vertex, OWN_VERTEX)
+            .with(Hook::CasterVertex, OWN_CASTER)
+    }
+
+    fn stream_layout(&self, streams: u16) -> StreamLayout {
+        if streams & OWN_STREAMS == 0 {
+            return StreamLayout::NONE;
+        }
+        let mut layout = StreamLayout::NONE;
+        layout.stride = OWN_STREAM_STRIDE;
+        layout.attributes[0] = VertexAttribute {
+            location: 4,
+            format: VertexFormat::Float32,
+            offset: 0,
+        };
+        layout.count = 1;
+        layout
+    }
 }
 
 // --- Greedy: many passes of its own, told ahead or not ------------------------------------------------------------
