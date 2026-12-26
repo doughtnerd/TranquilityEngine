@@ -602,6 +602,34 @@ table is full at 32 columns and needs no split:** later per-view inputs go to `V
   clock lacked the colour), a third smoke case (not run yet). **Left for W5′:** the fallback when a worker fails
   to start after its canvas was handed over leaves input on a removed canvas (`CoreSurface` needs to adopt a
   canvas).
+- **S0b merged** (the device and the graph learn layers; one Opus agent, about 3 human-days, est.): layer, mip and
+  cube-face views and a texture-to-texture copy in the device trait (wgpu, the null device logging them), the graph's
+  `Subresource`, copy passes and `graph::copy`, a persistent texture kept through frames no pass uses it, the shadow
+  targets' names (`shadow.cascades` and its saved layers, `shadow.spot`, `shadow.point` with its depth and saved
+  layers), `Caps.float32_filterable`. Noted: 4,096² × 16 layers of `Depth32Float` is 1 GiB on the top tier with four
+  cascaded suns, as Babylon's path allocates.
+- **S0a merged** (layout revision 10 and the stubs; one Opus agent, about 4 human-days, est.): ABI `0xfa850107`; the
+  pass and cascade view rows written by both sides (the host's on the hybrid, the plan's on the core frame),
+  `graph_target`, cascade `split`, `PlanSummary.cascade_count`, the tier's shadow settings in `FrameSettings`,
+  `max_frames_in_flight`, `tier_flags::SOFT_SHADOWS`, `light_flags::CASCADED`, pass names 16 to 79 as `shadow<i>`;
+  pass ids 5 and 6 with stubs before the geometry pass (CM1's four passes are now indices 2 to 5); group 3's `Shadows`
+  block (1,616 bytes, four lights) with the depth array and two samplers, bound to a 1 × 1 fallback.
+- **The seams' check batch:** modules 1,345,477 / 1,214,213 / 50,522 bytes, hash ok; cargo 853 pass, 0 fail, 162
+  targets; null-device 37; node 164; tsc clean; Vitest render and guards 2,798. **The smoke spec 3 of 3: the worker's
+  case passed on its first run** (a played World's core frame in a worker, the canvas lit, no error), and the
+  fallback depth array binds on a GPU.
+- **W8′ merged with W10's script** (one Opus agent, about 1.5 human-days, est.): the exported player already ships
+  the worker's chunk with its own glue and the shared wasm, found relative to the chunk; no header is needed (no
+  shared memory); a node check of a built export and `tools/render-core-frame/worker-build.mjs`. Not run in a browser
+  on an export yet (wave 3).
+- **Rulings at wave 1's launch:** **R86** the cache's decisions are the plan's (F8 writes the save, restore and
+  redraw rows from a port of `cachedCascade.ts`; C17 performs them): amends R82. **R87** a pass module performs the
+  copy passes it declares; the dispatcher performs none for a pass with a module. **R88** a task F8h (one Sonnet
+  agent) writes the host's new frame settings, the cascaded flag and the shadow pass names. **R89** D1b is the single
+  writer of `passes/mod.rs` and the device crates this wave.
+- **ADR 0835 proposed** for the `worker` switch (built, off by default; the owner accepts or it is removed).
+- **Wave 1 running (nine agents):** F7, H1, F9 (from `241e1525e`), F8, C17, D1b, V1, W4′ with W9′, F8h (from
+  `ce06be127`).
 
 ## Lessons
 
