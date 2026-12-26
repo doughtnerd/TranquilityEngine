@@ -44,6 +44,7 @@
  * Imports nothing of Babylon and nothing under `render/babylon/` (`src/engine/tests/coreFramePath.test.ts`).
  */
 import type { Component } from "../../../core/Component";
+import { parseHex } from "../../../core/colorSpace";
 import { SHADOW_MAP_SIZE } from "../../../core/graphics";
 import type { ProjectSettings } from "../../../core/settings";
 import type { World, WorldKind } from "../../../core/World";
@@ -151,8 +152,8 @@ export class CoreSurface implements RenderSurface {
   private draws: DrawsPart | null = null;
   /** The parts whose throw was already said (`said`). */
   private readonly partsSaid = new Set<object>();
-  /** "The core frame draws no geometry yet" was said for this surface. */
-  private nothingSaid = false;
+  /** The project's background as last parsed into the clock's clear colour (`settings.display.backgroundColor`). */
+  private background = "";
   /** This frame's `sync`: when it began (-1 before the first), what it took, and the time since the frame before's. */
   private syncBegan = -1;
   private syncMs = 0;
@@ -171,7 +172,7 @@ export class CoreSurface implements RenderSurface {
   /** Settles when the surface is disposed: a start waiting for the core stops waiting then. */
   private readonly disposal: Promise<void>;
   private settleDisposal!: () => void;
-  private readonly clock = { frame: 0, dt: 0, time: 0, origin: [0, 0, 0] };
+  private readonly clock = { frame: 0, dt: 0, time: 0, origin: [0, 0, 0], clearColor: new Float32Array(3) };
 
   /** The one feed the core's host runs each frame: the row writers' steps around `frame_begin` and `plan`. */
   private readonly feed: CoreFeed = {
@@ -524,9 +525,15 @@ export class CoreSurface implements RenderSurface {
     this.claim(world);
     const host = this.host;
     if (!host || !this.attached) return;
-    if (!this.nothingSaid) {
-      this.nothingSaid = true;
-      console.warn("[myco] Graphics.renderCore.frame is on: the core frame draws no geometry yet (its geometry and colour passes come with the tasks of milestone CM1); this World's canvas shows the cleared frame.");
+    // The project's background (Babylon's path: `BabylonRenderer.clearColor`), parsed again only when it changes.
+    const background = this.settings.display.backgroundColor;
+    if (background !== this.background) {
+      this.background = background;
+      const rgb = parseHex(background);
+      const into = this.clock.clearColor;
+      into[0] = rgb?.[0] ?? 0;
+      into[1] = rgb?.[1] ?? 0;
+      into[2] = rgb?.[2] ?? 0;
     }
     const clock = this.clock, time = world.time, origin = renderSpace(world).frame;
     clock.frame = time.frameCount;

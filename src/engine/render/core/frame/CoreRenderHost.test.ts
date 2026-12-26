@@ -56,19 +56,23 @@ const OPTIONS: { readonly [K in BuiltinFeatureKey]: BuiltinFeatures[K] } = {
   water: {},
 };
 
+/** The built-in drawers the core frame draws itself (their rows have left the table: mesh renderers, by `worldRows` and task F5). */
+const DRAWN_BY_THE_CORE: readonly BuiltinFeatureKey[] = ["meshes"];
+
 describe("the core frame's render host (task F2)", () => {
-  it("routes every built-in drawer to the table: a row each, warned once with its task when the feature syncs", () => {
+  it("routes every built-in drawer to the table: a row each, warned once with its task when the feature syncs; a drawer the core draws is silent", () => {
     const { host: h } = host();
     for (const key of Object.keys(OPTIONS) as BuiltinFeatureKey[]) {
-      expect(CANNOT_DRAW.some((e) => e.key === key)).toBe(true);
+      const drawn = DRAWN_BY_THE_CORE.includes(key);
+      expect(CANNOT_DRAW.some((e) => e.key === key)).toBe(!drawn);
       // A lazy feature is built for a World that needs it, so its drawer holds from its first sync.
       const view = h.forFeature({ spec: spec(`f.${key}`, true), builtins: [key] });
       if (key === "sky") GameObject.create("sky").addBehavior(Environment as never, { map: "a.sky.json" } as never);
       const feature = view.makeBuiltin(key, OPTIONS[key] as never);
       warn.mockClear();
       for (let i = 0; i < 3; i++) feature.sync(world, ctx);
-      const entry = CANNOT_DRAW.find((e) => e.key === key)!;
-      expect(warnings()).toEqual([`[myco] the core frame does not draw ${entry.what} yet (task ${entry.task}); drawn without it.`]);
+      const entry = CANNOT_DRAW.find((e) => e.key === key);
+      expect(warnings()).toEqual(entry ? [`[myco] the core frame does not draw ${entry.what} yet (task ${entry.task}); drawn without it.`] : []);
       feature.dispose();
     }
   });

@@ -81,7 +81,7 @@ test("with the switch off, a played World loads nothing of the render core and s
   expect(fetched).toEqual([]);
   expect(seen.cannot).toEqual([]);
   expect(seen.errors).toEqual([]);
-  expect(await blackShare(page)).toBeLessThan(0.5); // the control for the black canvas below: Babylon shows the scene
+  expect(await blackShare(page)).toBeLessThan(0.5); // Babylon shows the scene, as the core frame does below
 });
 
 test("with the switch on, a played World runs its frames in the core: the GPU build is loaded, each missing thing is named once, and no error is raised", async ({ page }) => {
@@ -105,9 +105,10 @@ test("with the switch on, a played World runs its frames in the core: the GPU bu
   expect(seen.cannot.length).toBe(said);
   expect(seen.errors).toEqual([]);
 
-  // Wave 2: the frame presents. The scene colour is cleared to black, tone-mapped and drawn over the canvas.
+  // Wave 4: the frame shows the lit scene (the colour pass over the geometry pass's depth, tone-mapped and drawn over
+  // the canvas): not the black canvas of a frame that only clears.
   expect(await page.evaluate((k) => (globalThis as unknown as Record<string, Myco>)[k].Graphics.deviceState, myco)).toBe("ready");
-  await expect.poll(() => blackShare(page), { timeout: 30_000 }).toBeGreaterThan(0.99);
+  await expect.poll(() => blackShare(page), { timeout: 30_000 }).toBeLessThan(0.5);
 
   // The core's passes are timed on the GPU (`Graphics.frameStats`): read over a second of frames, since a timing
   // arrives a few frames after its pass. Each pass has a timing (its key is there) and gpuMs is a number, their sum.

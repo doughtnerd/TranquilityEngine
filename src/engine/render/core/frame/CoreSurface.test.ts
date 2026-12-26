@@ -124,18 +124,6 @@ describe("the core frame's surface (seam T12)", () => {
     expect([stats.internalWidth, stats.internalHeight, stats.outputWidth, stats.outputHeight, stats.scale]).toEqual([canvas.width, canvas.height, canvas.width, canvas.height, 1]);
   });
 
-  it("draws no geometry yet and says so once for the surface", async () => {
-    const world = new World();
-    const s = surface(world);
-    await s.started;
-    for (let i = 0; i < 3; i++) {
-      s.sync(world);
-      s.render(world);
-    }
-    const said = warn.mock.calls.filter((c) => String(c[0]).includes("the core frame draws no geometry yet"));
-    expect(said).toHaveLength(1);
-  });
-
   it("runs no frame before it has started", () => {
     const log: string[] = [];
     logHooks(log);

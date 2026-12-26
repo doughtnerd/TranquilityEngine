@@ -168,7 +168,7 @@ describe("the World's scan for what the core frame cannot draw yet (task F2)", (
       expect(scanned(scan, warnings, SCAN_EVERY * 3)).toBe(true);
       const said = vi.mocked(console.warn).mock.calls.filter((c) => String(c[0]).includes("overlapping rectangles"));
       expect(said).toHaveLength(1);
-      expect(String(said[0]![0])).toContain("(task CM2: targets a camera when rectangles overlap)");
+      expect(String(said[0]![0])).toContain("(task CM2)");
     });
 
     it("does not warn for split-screen cameras that only touch, and does for one that overlaps them", () => {

@@ -39,7 +39,6 @@ export interface CannotDrawEntry {
  */
 export const CANNOT_DRAW: readonly CannotDrawEntry[] = [
   // The engine's built-in drawers (`RenderHost.makeBuiltin`; `feature/host.ts`'s `BuiltinFeatures`), by key.
-  { key: "meshes", what: "mesh renderers", task: "F3" },
   { key: "skinning", what: "skinned meshes", task: "D14" },
   { key: "sprites", what: "sprites", task: "D16" },
   { key: "particles", what: "particle systems", task: "D15b" },
@@ -87,7 +86,7 @@ export const CANNOT_DRAW: readonly CannotDrawEntry[] = [
   { key: "motionBlur", what: "motion blur", task: "D11b′" },
   { key: "renderTextures", what: "cameras drawing into render textures", task: "F27" },
   { key: "crowds", what: "crowds", task: "D8c′" },
-  { key: "overlappingCameras", what: "cameras with overlapping rectangles (they share one depth buffer and one set of G-buffers there)", task: "CM2: targets a camera when rectangles overlap" },
+  { key: "overlappingCameras", what: "cameras with overlapping rectangles (they share one depth buffer and one set of G-buffers there)", task: "CM2" },
   { key: "vertexColours", what: "vertex colours on meshes (the core is sent none)", task: "CM3" },
   // The passes the quality tier asks for (`worldScan.ts`).
   { key: "msaa", what: "MSAA", task: "F21" },

@@ -201,6 +201,11 @@ export interface FrameClock {
   readonly time: number;
   /** The frame's render origin in world space: x, y, z. */
   readonly origin: ArrayLike<number>;
+  /**
+   * The frame's clear colour (`FrameSettings.clear_color`: r, g, b in sRGB, 0 to 1): the project's background, which a
+   * camera with no background of its own is cleared to. Unset, black.
+   */
+  readonly clearColor?: ArrayLike<number>;
 }
 
 /** What `plan` returned (`PlanSummary`). One object, filled again by every `plan`. */
@@ -352,6 +357,8 @@ export class CoreHost {
   /** The capacities `frame` hands the feeds: zero at the start of each frame. */
   readonly capacities: FrameCapacities = noCapacities();
   /** The settings `frame` hands the feeds. */
+  /** The frame's clear colour as `frame` was told it (`FrameClock.clearColor`); black before the first. */
+  private readonly clearColor = new Float32Array(3);
   readonly settings: FrameInputs = { frame: 0, dt: 0, time: 0, viewCount: 0, passCount: 0, cascadeCount: 0, renderOrigin: new Float64Array(3), settleFrames: 0, fullResync: false };
   /**
    * What the last `beginFrame` asked the core for, which is what the tables hold from then on (a refused frame
@@ -449,6 +456,7 @@ export class CoreHost {
     s.lodBias = s.lodFirstLevel = s.shadowDistance = s.tierFlags = 0;
     s.occlusionBuffer = s.occluderBudget = s.occlusionViews = 0;
     for (let i = 0; i < 3; i++) s.renderOrigin[i] = clock.origin[i]!;
+    for (let i = 0; i < 3; i++) this.clearColor[i] = clock.clearColor?.[i] ?? 0;
     const feeds = this.feeds;
     let i = 0;
     try {
@@ -583,6 +591,7 @@ export class CoreHost {
     data.setFloat64(settingsAt + f.time.offset, settings.time, true);
     for (let i = 0; i < 3; i++) data.setFloat64(settingsAt + f.renderOrigin.offset + i * 8, settings.renderOrigin[i]!, true);
     data.setUint16(settingsAt + f.settleFrames.offset, settings.settleFrames, true);
+    for (let i = 0; i < 3; i++) data.setFloat32(settingsAt + f.clearColor.offset + i * 4, this.clearColor[i]!, true);
     data.setFloat64(settingsAt + f.lodBias.offset, settings.lodBias ?? 0, true);
     data.setFloat64(settingsAt + f.shadowDistance.offset, settings.shadowDistance ?? 0, true);
     data.setUint8(settingsAt + f.lodFirstLevel.offset, settings.lodFirstLevel ?? 0);

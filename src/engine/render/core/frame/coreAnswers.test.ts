@@ -114,6 +114,27 @@ describe("layout revision 9 on the core frame's path", () => {
     expect(v.exposure[3]).toBeLessThan(1e-37);
   });
 
+  it("clears a camera with no background of its own to the project's background, and one with its own to that", async () => {
+    const world = World.require();
+    const was = world.settings.display.backgroundColor;
+    world.settings.display.backgroundColor = "#336699";
+    try {
+      camera("plain", 0, -10);
+      camera("own", 1, -10).backgroundColor = { r: 1, g: 0.5, b: 0.25 } as never;
+      await frames(world, 2);
+      const clear = host!.table(VIEW).clear;
+      const row = (i: number): number[] => [0, 1, 2].map((c) => Math.round(clear[i * 4 + c]! * 1000) / 1000);
+      expect(row(0)).toEqual([0.2, 0.4, 0.6]);
+      expect(row(1)).toEqual([1, 0.5, 0.25]);
+      // the project's background changed while the World runs is followed
+      world.settings.display.backgroundColor = "#ff0000";
+      await frames(world, 1);
+      expect(row(0)).toEqual([1, 0, 0]);
+    } finally {
+      world.settings.display.backgroundColor = was;
+    }
+  });
+
   it("answers a group's level and why it is hidden from the LOD stage's answer in the main view", async () => {
     const world = World.require();
     camera("main", 0, -10);
