@@ -62,7 +62,9 @@ pub(super) struct Store {
 
 /// Room for `extra` more entries in `values`, or [`Status::MemoryRefused`].
 fn room<T>(values: &mut Vec<T>, extra: usize) -> Result<(), Status> {
-    values.try_reserve(extra).map_err(|_| Status::MemoryRefused)
+    values
+        .try_reserve(extra)
+        .map_err(|_| Status::MemoryRefused)
 }
 
 /// `values` replaced from `first` (an old place of `old_len` entries) with `new`: in place when it fits, else appended.
@@ -156,13 +158,7 @@ impl Store {
 
     /// Occluder `id`: the geometries of the renderer's meshes, in order (each an id [`Self::set_geometry`] set; one
     /// not set counts no triangles), the model-space box of every mesh it draws, and whether its material is opaque.
-    pub fn set_occluder(
-        &mut self,
-        id: u32,
-        geometries: &[u32],
-        local: [f32; 6],
-        opaque: bool,
-    ) -> Status {
+    pub fn set_occluder(&mut self, id: u32, geometries: &[u32], local: [f32; 6], opaque: bool) -> Status {
         if id == 0 || u32::try_from(geometries.len()).is_err() {
             return Status::BadArgument;
         }
@@ -172,13 +168,7 @@ impl Store {
         }
     }
 
-    fn try_set_occluder(
-        &mut self,
-        id: u32,
-        geometries: &[u32],
-        local: [f32; 6],
-        opaque: bool,
-    ) -> Result<(), Status> {
+    fn try_set_occluder(&mut self, id: u32, geometries: &[u32], local: [f32; 6], opaque: bool) -> Result<(), Status> {
         let at = id as usize;
         if at >= self.occluders.len() {
             let extra = at + 1 - self.occluders.len();
@@ -186,12 +176,7 @@ impl Store {
             self.occluders.resize(at + 1, Occluder::default());
         }
         let old = self.occluders[at];
-        let geo_first = place(
-            &mut self.occluder_geometries,
-            old.geo_first,
-            old.geo_count,
-            geometries,
-        )?;
+        let geo_first = place(&mut self.occluder_geometries, old.geo_first, old.geo_count, geometries)?;
         self.occluders[at] = Occluder {
             geo_first,
             geo_count: geometries.len() as u32,
@@ -222,11 +207,7 @@ impl Store {
         let first = occluder.geo_first as usize;
         self.occluder_geometries[first..first + occluder.geo_count as usize]
             .iter()
-            .any(|&g| {
-                self.geometries
-                    .get(g as usize)
-                    .is_some_and(|g| g.pos_len > 0 || g.tri_count > 0)
-            })
+            .any(|&g| self.geometries.get(g as usize).is_some_and(|g| g.pos_len > 0 || g.tri_count > 0))
     }
 
     /// `worldOccluder` then `copyOccluder`: occluder `occluder`'s triangles through the column-major matrix `m` into
@@ -301,16 +282,8 @@ pub(super) fn max_scale(m: &[f32; 16]) -> f64 {
 pub(super) fn renderer_bounds(local: &[f32; 6], m: &[f32; 16]) -> ([f32; 6], [f32; 4]) {
     let f = |i: usize| f64::from(m[i]);
     let l = |i: usize| f64::from(local[i]);
-    let (cx, cy, cz) = (
-        (l(0) + l(3)) / 2.0,
-        (l(1) + l(4)) / 2.0,
-        (l(2) + l(5)) / 2.0,
-    );
-    let (ex, ey, ez) = (
-        (l(3) - l(0)) / 2.0,
-        (l(4) - l(1)) / 2.0,
-        (l(5) - l(2)) / 2.0,
-    );
+    let (cx, cy, cz) = ((l(0) + l(3)) / 2.0, (l(1) + l(4)) / 2.0, (l(2) + l(5)) / 2.0);
+    let (ex, ey, ez) = ((l(3) - l(0)) / 2.0, (l(4) - l(1)) / 2.0, (l(5) - l(2)) / 2.0);
     let mut world = [0f32; 6];
     for r in 0..3 {
         let c = f(r) * cx + f(4 + r) * cy + f(8 + r) * cz + f(12 + r);

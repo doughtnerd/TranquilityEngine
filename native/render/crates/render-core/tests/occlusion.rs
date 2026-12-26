@@ -33,12 +33,7 @@ struct Scene {
 
 impl Scene {
     /// `boxes`: each cube's centre, scale and role; `views` views looking along +z from each eye. Every slot drawn.
-    fn new(
-        boxes: &[([f32; 3], [f32; 3], u8)],
-        eyes: &[[f64; 3]],
-        budget: u32,
-        views: u32,
-    ) -> Scene {
+    fn new(boxes: &[([f32; 3], [f32; 3], u8)], eyes: &[[f64; 3]], budget: u32, views: u32) -> Scene {
         let mut host = Host::new(
             capacities(boxes.len() as u32, eyes.len() as u32, boxes.len() as u32),
             true,
@@ -128,8 +123,7 @@ fn reference(
                 .max(f64::from(scale[1]).abs())
                 .max(f64::from(scale[2]).abs())) as f32;
         let c = at.map(f64::from);
-        let d =
-            ((c[0] - eye[0]).powi(2) + (c[1] - eye[1]).powi(2) + (c[2] - eye[2]).powi(2)).sqrt();
+        let d = ((c[0] - eye[0]).powi(2) + (c[1] - eye[1]).powi(2) + (c[2] - eye[2]).powi(2)).sqrt();
         let d = (d - f64::from(radius)).max(input.near);
         sizes.push((f64::from(radius) / d, k));
     }
@@ -225,10 +219,7 @@ fn off_unless_turned_on_it_publishes_nothing() {
     host.all_drawn(0);
     host.plan();
     let out = host.core.frame.occlusion;
-    assert_eq!(
-        (out.views, out.rows, out.tested, out.occluded_count),
-        (0, 0, 0, 0)
-    );
+    assert_eq!((out.views, out.rows, out.tested, out.occluded_count), (0, 0, 0, 0));
     assert!(host.occluded(0).is_empty());
 
     // turned on, the next frame_begin reserves and the frame occludes; turned off again, nothing
@@ -262,16 +253,8 @@ fn seeded_scenes_occlude_what_vis_raster_proves_hidden() {
         // walls near, boxes beyond: some in front of their wall, some behind, some beside, some inside
         for _ in 0..4 {
             boxes.push((
-                [
-                    r.between(-6.0, 6.0),
-                    r.between(-3.0, 3.0),
-                    r.between(4.0, 10.0),
-                ],
-                [
-                    r.between(4.0, 12.0),
-                    r.between(3.0, 8.0),
-                    r.between(0.2, 0.8),
-                ],
+                [r.between(-6.0, 6.0), r.between(-3.0, 3.0), r.between(4.0, 10.0)],
+                [r.between(4.0, 12.0), r.between(3.0, 8.0), r.between(0.2, 0.8)],
                 role::OCCLUDER,
             ));
         }
@@ -279,11 +262,7 @@ fn seeded_scenes_occlude_what_vis_raster_proves_hidden() {
             let s = r.between(0.3, 2.0);
             let roles = [role::AUTO, role::OCCLUDER, role::OCCLUDEE, role::AUTO];
             boxes.push((
-                [
-                    r.between(-10.0, 10.0),
-                    r.between(-5.0, 5.0),
-                    r.between(2.0, 30.0),
-                ],
+                [r.between(-10.0, 10.0), r.between(-5.0, 5.0), r.between(2.0, 30.0)],
                 [s, s * r.between(0.7, 1.3), s * r.between(0.7, 1.3)],
                 roles[(r.next() * 4.0) as usize % 4],
             ));
@@ -305,10 +284,7 @@ fn seeded_scenes_occlude_what_vis_raster_proves_hidden() {
             let expected = reference(&mut scene, &boxes, *eye, v as u32, budget);
             assert_eq!(scene.occluded(v as u32), expected, "seed {seed} view {v}");
             let occluders = scene.occluders(v as u32).len() as u32;
-            assert!(
-                occluders * 12 <= budget,
-                "seed {seed} view {v}: {occluders} occluders"
-            );
+            assert!(occluders * 12 <= budget, "seed {seed} view {v}: {occluders} occluders");
             hidden_total += expected.len();
             checked += 1;
         }
@@ -320,13 +296,13 @@ fn seeded_scenes_occlude_what_vis_raster_proves_hidden() {
 #[test]
 fn a_box_behind_a_wall_is_hidden_and_one_in_front_inside_beside_or_at_the_near_plane_is_not() {
     let boxes = [
-        ([0.0, 0.0, 6.0], [14.0, 9.0, 0.5], role::AUTO), // 0 the wall
-        ([0.5, 0.3, 12.0], [1.0, 1.0, 1.0], role::AUTO), // 1 behind it
-        ([0.0, 0.0, 3.0], [0.5, 0.5, 0.5], role::OCCLUDEE), // 2 in front of it
-        ([0.0, 0.0, 6.0], [1.0, 1.0, 0.3], role::OCCLUDEE), // 3 inside it
+        ([0.0, 0.0, 6.0], [14.0, 9.0, 0.5], role::AUTO),     // 0 the wall
+        ([0.5, 0.3, 12.0], [1.0, 1.0, 1.0], role::AUTO),     // 1 behind it
+        ([0.0, 0.0, 3.0], [0.5, 0.5, 0.5], role::OCCLUDEE),  // 2 in front of it
+        ([0.0, 0.0, 6.0], [1.0, 1.0, 0.3], role::OCCLUDEE),  // 3 inside it
         ([13.5, 0.0, 12.0], [1.0, 1.0, 1.0], role::OCCLUDEE), // 4 behind its edge: partly covered
         ([0.05, 0.0, 0.12], [0.1, 0.1, 0.1], role::OCCLUDEE), // 5 at the near plane
-        ([0.0, 0.0, 20.0], [3.0, 3.0, 3.0], role::NONE), // 6 behind it, never hidden
+        ([0.0, 0.0, 20.0], [3.0, 3.0, 3.0], role::NONE),     // 6 behind it, never hidden
         ([12.0, 0.0, 6.0], [1.0, 1.0, 1.0], role::OCCLUDEE), // 7 beside it
     ];
     let mut scene = Scene::new(&boxes, &[[0.0; 3]], 10_000, 1);
@@ -353,10 +329,7 @@ fn an_occluder_behind_what_it_would_hide_hides_nothing_and_an_empty_list_hides_n
     scene.plan();
     assert!(scene.occluded(0).is_empty());
     assert!(scene.occluded(1).is_empty());
-    assert!(
-        scene.occluders(1).is_empty(),
-        "nothing in front of the second eye"
-    );
+    assert!(scene.occluders(1).is_empty(), "nothing in front of the second eye");
 }
 
 #[test]
@@ -372,10 +345,7 @@ fn the_budget_takes_the_biggest_first_and_skips_what_does_not_fit() {
     assert_eq!(scene.occluders(0), vec![0, 1]);
     let mut scene = Scene::new(&boxes, &[[0.0; 3]], 11, 1);
     scene.plan();
-    assert!(
-        scene.occluders(0).is_empty(),
-        "no cube fits in 11 triangles"
-    );
+    assert!(scene.occluders(0).is_empty(), "no cube fits in 11 triangles");
     assert!(scene.occluded(0).is_empty());
 }
 
@@ -523,79 +493,21 @@ fn a_row_set_for_an_earlier_generation_reads_as_an_occludee() {
     scene.handles[0] = again;
     scene.host.all_drawn(0);
     scene.plan();
-    assert!(
-        scene.occluded(0).is_empty(),
-        "no occluder: the new wall has none set"
-    );
+    assert!(scene.occluded(0).is_empty(), "no occluder: the new wall has none set");
 }
 
 #[test]
 fn the_setters_refuse_what_they_cannot_hold() {
     let mut state = occlusion::OcclusionState::default();
     let view = OcclusionView::default();
-    assert_eq!(
-        occlusion::set_view(&mut state, occlusion::MAX_VIEWS, view),
-        Status::BadArgument
-    );
+    assert_eq!(occlusion::set_view(&mut state, occlusion::MAX_VIEWS, view), Status::BadArgument);
     assert_eq!(occlusion::set_view(&mut state, 0, view), Status::Ok);
-    assert_eq!(
-        occlusion::set_geometry(
-            &mut state,
-            0,
-            &[0.0; 3],
-            &[0, 0, 0],
-            &[0.0],
-            &[u32::MAX; 3],
-            0.0
-        ),
-        Status::BadArgument
-    );
-    assert_eq!(
-        occlusion::set_geometry(
-            &mut state,
-            1,
-            &[0.0; 3],
-            &[0, 0, 1],
-            &[0.0],
-            &[u32::MAX; 3],
-            0.0
-        ),
-        Status::BadArgument,
-        "an index past the positions"
-    );
-    assert_eq!(
-        occlusion::set_geometry(
-            &mut state,
-            1,
-            &[0.0; 3],
-            &[0, 0, 0],
-            &[0.0, 0.0],
-            &[u32::MAX; 3],
-            0.0
-        ),
-        Status::BadArgument,
-        "lengths that disagree"
-    );
-    assert_eq!(
-        occlusion::set_geometry(
-            &mut state,
-            1,
-            &[0.0; 3],
-            &[0, 0, 0],
-            &[0.0],
-            &[u32::MAX; 3],
-            0.0
-        ),
-        Status::Ok
-    );
-    assert_eq!(
-        occlusion::set_occluder(&mut state, 0, &[1], UNIT, true),
-        Status::BadArgument
-    );
-    assert_eq!(
-        occlusion::set_occluder(&mut state, 2, &[1], UNIT, true),
-        Status::Ok
-    );
+    assert_eq!(occlusion::set_geometry(&mut state, 0, &[0.0; 3], &[0, 0, 0], &[0.0], &[u32::MAX; 3], 0.0), Status::BadArgument);
+    assert_eq!(occlusion::set_geometry(&mut state, 1, &[0.0; 3], &[0, 0, 1], &[0.0], &[u32::MAX; 3], 0.0), Status::BadArgument, "an index past the positions");
+    assert_eq!(occlusion::set_geometry(&mut state, 1, &[0.0; 3], &[0, 0, 0], &[0.0, 0.0], &[u32::MAX; 3], 0.0), Status::BadArgument, "lengths that disagree");
+    assert_eq!(occlusion::set_geometry(&mut state, 1, &[0.0; 3], &[0, 0, 0], &[0.0], &[u32::MAX; 3], 0.0), Status::Ok);
+    assert_eq!(occlusion::set_occluder(&mut state, 0, &[1], UNIT, true), Status::BadArgument);
+    assert_eq!(occlusion::set_occluder(&mut state, 2, &[1], UNIT, true), Status::Ok);
     let mut host = Host::new(capacities(2, 1, 2), true);
     host.begin(1);
     let h = host.drawable(UNIT, placed([0.0; 3], [1.0; 3]), 0, 0);
@@ -603,12 +515,6 @@ fn the_setters_refuse_what_they_cannot_hold() {
         role: 4,
         ..OcclusionRow::default()
     };
-    assert_eq!(
-        occlusion::set_row(&mut host.core.occlusion, h, bad),
-        Status::BadArgument
-    );
-    assert_eq!(
-        occlusion::set_row(&mut host.core.occlusion, 0, OcclusionRow::default()),
-        Status::BadArgument
-    );
+    assert_eq!(occlusion::set_row(&mut host.core.occlusion, h, bad), Status::BadArgument);
+    assert_eq!(occlusion::set_row(&mut host.core.occlusion, 0, OcclusionRow::default()), Status::BadArgument);
 }

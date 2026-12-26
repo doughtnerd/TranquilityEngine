@@ -357,37 +357,17 @@ fn a_frame_whose_cascades_alone_the_core_draws_lists_no_view_pass_and_the_caster
     assert_eq!(both(&mut host), (views.clone(), casters.clone()));
     // the core draws the cascades and the host its views: the view pass draws nothing, twice (the second frame has
     // nothing new, and keeps what the first listed)
-    for flags in [
-        frame_flags::CASCADES,
-        frame_flags::CASCADES,
-        frame_flags::CASCADES | frame_flags::CASTER_FEED,
-    ] {
+    for flags in [frame_flags::CASCADES, frame_flags::CASCADES, frame_flags::CASCADES | frame_flags::CASTER_FEED] {
         assert_eq!(host.begin_with(flags), render_core::Status::Ok);
         let summary = host.plan();
-        assert_eq!(
-            both(&mut host),
-            ((rows(&[]), rows(&[])), casters.clone()),
-            "flags {flags:#b}"
-        );
-        assert_eq!(
-            (summary.range_count, summary.instance_count),
-            (2, 2),
-            "flags {flags:#b}"
-        );
+        assert_eq!(both(&mut host), ((rows(&[]), rows(&[])), casters.clone()), "flags {flags:#b}");
+        assert_eq!((summary.range_count, summary.instance_count), (2, 2), "flags {flags:#b}");
     }
     // the frame the views are drawn from the core's lists again lists them, though no row changed
-    for flags in [
-        frame_flags::EXTRACTION | frame_flags::CASCADES,
-        frame_flags::EXTRACTION,
-        0,
-    ] {
+    for flags in [frame_flags::EXTRACTION | frame_flags::CASCADES, frame_flags::EXTRACTION, 0] {
         assert_eq!(host.begin_with(flags), render_core::Status::Ok);
         host.plan();
-        assert_eq!(
-            both(&mut host),
-            (views.clone(), casters.clone()),
-            "flags {flags:#b}"
-        );
+        assert_eq!(both(&mut host), (views.clone(), casters.clone()), "flags {flags:#b}");
     }
 }
 

@@ -74,35 +74,12 @@ fn view(host: &mut Host, view: usize, eye: f32, occlude: bool) {
     let s = 0.5f32.sqrt();
     // near, far, left, right, bottom, top: inside where at least 0
     let planes = [
-        0.0,
-        0.0,
-        1.0,
-        -n,
-        0.0,
-        0.0,
-        -1.0,
-        f,
-        s,
-        0.0,
-        s,
-        s * eye,
-        -s,
-        0.0,
-        s,
-        -s * eye,
-        0.0,
-        s,
-        s,
-        0.0,
-        0.0,
-        -s,
-        s,
-        0.0,
+        0.0, 0.0, 1.0, -n, 0.0, 0.0, -1.0, f, s, 0.0, s, s * eye, -s, 0.0, s, -s * eye, 0.0, s, s,
+        0.0, 0.0, -s, s, 0.0,
     ];
     // SAFETY (each write): `cell` checked the row.
     unsafe {
-        common::cell::<u32>(&mut host.core, VIEW, View::key_hash.index(), view)
-            .write(view as u32 + 1);
+        common::cell::<u32>(&mut host.core, VIEW, View::key_hash.index(), view).write(view as u32 + 1);
         common::cell::<[f32; 16]>(&mut host.core, VIEW, View::view_projection.index(), view)
             .write(matrix);
         common::cell::<[f32; 24]>(&mut host.core, VIEW, View::planes.index(), view).write(planes);
@@ -186,15 +163,7 @@ fn a_view_that_occludes_lists_no_occluded_drawable() {
     );
     let (positions, indices, neighbors) = cube();
     assert_eq!(
-        occlusion::set_geometry(
-            &mut host.core.occlusion,
-            1,
-            &positions,
-            &indices,
-            &[0.0; 12],
-            &neighbors,
-            0.0
-        ),
+        occlusion::set_geometry(&mut host.core.occlusion, 1, &positions, &indices, &[0.0; 12], &neighbors, 0.0),
         render_core::Status::Ok
     );
     assert_eq!(

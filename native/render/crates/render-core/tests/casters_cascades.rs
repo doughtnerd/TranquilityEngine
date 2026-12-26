@@ -358,10 +358,7 @@ fn a_batch_the_host_casts_gives_a_cascade_none_of_its_instances() {
     host.begin();
     host.set_batch_flags(given, 0);
     host.run();
-    assert_eq!(
-        host.drawn(all),
-        [row(a) as u32, row(c) as u32, row(b) as u32]
-    );
+    assert_eq!(host.drawn(all), [row(a) as u32, row(c) as u32, row(b) as u32]);
 }
 
 #[test]
