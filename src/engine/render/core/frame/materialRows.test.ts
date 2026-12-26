@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } fr
 import { World } from "../../../core/World";
 import { Assets, Engine, SceneManager } from "../../../index";
 import { DEFAULT_SLOT, type SurfaceInfo, type TextureInfo } from "../../../scene/models";
-import { allocationsIn } from "../../../tests/allocationProfile";
+import { steadyAllocations } from "../../../tests/allocationProfile";
 import { MATERIAL, MATERIAL_SAMPLER, MATERIAL_SURFACE_OPAQUE, SURFACE_FLAGS } from "../abi";
 import { GEOMETRY_FLAG_RECEIVES_DECALS } from "../../geometryFlags";
 import { MeshWriter } from "../MeshWriter";
@@ -517,7 +517,7 @@ describe("the core frame's material rows (task C15's host half)", () => {
     const s = await start(world);
     await settle(s, world);
     frames(s, world, 5);
-    const sampled = await allocationsIn(/materialRows\.ts/, () => frames(s, world, 4), { tries: 40 });
+    const sampled = await steadyAllocations(/materialRows\.ts/, () => frames(s, world, 1), { tries: 40 });
     expect(sampled).toEqual([]);
   });
 

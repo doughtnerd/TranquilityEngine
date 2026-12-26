@@ -20,7 +20,7 @@ import { memoryLodCache, setLodHost } from "../../models/lod/cache";
 import { generateLods } from "../../models/lod/generate";
 import { DEFAULT_LOD_SETTINGS } from "../../scene/lod/types";
 import { loadMeshes } from "../../scene/models";
-import { allocationsIn } from "../../tests/allocationProfile";
+import { allocationsIn, steadyAllocations } from "../../tests/allocationProfile";
 import { Camera, LODGroup, MeshRenderer } from "../components";
 import { VISIBILITY_SERVICE_ID, type VisibilityService } from "../visibility/service";
 import { cameraView, makeView } from "../visibility/views";
@@ -177,17 +177,7 @@ describe("a steady frame of classic, decal-refusing, probe-reflecting and animat
     const materials = scene.materials.length;
 
     const files = FILES;
-    const measure = () => allocationsIn(files, () => {
-      for (let i = 0; i < 240; i++) frame();
-    });
-    // Measured again while a run shows something: V8 optimising mid-run allocates once, a per-frame allocation every time.
-    let found = await measure();
-    for (let i = 0; i < 4 && found.length; i++) {
-      await new Promise((r) => setTimeout(r, 50)); // a busy machine optimises later
-      for (let j = 0; j < 2000; j++) frame();
-      found = await measure();
-    }
-    expect(found).toEqual([]);
+    expect(await steadyAllocations(files, frame, { tries: 40 })).toEqual([]);
     expect(drawn()).toBe(before);
     expect(scene.materials.length).toBe(materials); // nothing made or remade
 

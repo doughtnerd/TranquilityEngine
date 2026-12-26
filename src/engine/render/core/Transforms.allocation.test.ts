@@ -2,7 +2,7 @@
 // feedback first: moved and still drawables written from doubles and through the writer's part, and the origin moving
 // back and forth, with no sampled byte in the transform columns' or the mesh writer's functions.
 import { describe, expect, it } from "vitest";
-import { allocationsIn } from "../../tests/allocationProfile";
+import { steadyAllocations } from "../../tests/allocationProfile";
 import { CoreHost, type FrameCapacities, type FrameInputs } from "./CoreHost";
 
 const DRAWABLES = 64;
@@ -45,9 +45,7 @@ describe("Transforms allocates nothing in a steady frame", () => {
         host.beginFrame(caps, settings);
       };
       for (let i = 0; i < 4000; i++) frame();
-      const allocated = await allocationsIn(/render\/core\/(Transforms|MeshWriter)\.ts/, () => {
-        for (let i = 0; i < 400; i++) frame();
-      }, { tries: 40 });
+      const allocated = await steadyAllocations(/render\/core\/(Transforms|MeshWriter)\.ts/, frame, { tries: 40 });
       expect(allocated).toEqual([]);
     } finally {
       host.dispose();

@@ -28,7 +28,7 @@ import { BabylonMeshes } from "./meshes";
 import { CULL_FLAGS, CULL_PARAM_WORDS } from "../crowds/culling";
 import { CrowdDraws } from "./crowdDraws";
 import { shadowMoves } from "./movingShadows";
-import { allocationsIn } from "../../tests/allocationProfile";
+import { steadyAllocations } from "../../tests/allocationProfile";
 import { BabylonMaterialLibrary } from "./materialLibrary";
 import { meshesInto, viewFor } from "./featureIds.testSupport";
 import { drawableOf } from "./drawableIds";
@@ -378,12 +378,10 @@ describe("crowd draws (ADR 0786 §4.5, T19)", () => {
     gpu.steps.push = () => 0;
     let t = 0;
     const run = (): void => {
-      for (let i = 0; i < 200; i++) {
-        frame.f32[0] = Math.sin(t++) * 0.01; // the casting agent walks: its box moves
-        draws.sync(engine.world, camera);
-      }
+      frame.f32[0] = Math.sin(t++) * 0.01; // the casting agent walks: its box moves
+      draws.sync(engine.world, camera);
     };
-    for (let i = 0; i < 25; i++) run();
-    expect(await allocationsIn(/crowdDraws\.ts|crowds\/(agents|shadows|culling|palette|view|fill)\.ts/, run, { tries: 40 })).toEqual([]);
+    for (let i = 0; i < 5000; i++) run();
+    expect(await steadyAllocations(/crowdDraws\.ts|crowds\/(agents|shadows|culling|palette|view|fill)\.ts/, run, { tries: 40 })).toEqual([]);
   });
 });

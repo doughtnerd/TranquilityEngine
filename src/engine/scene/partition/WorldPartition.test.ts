@@ -6,7 +6,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Assets, Engine, GameBehavior, SceneManager, WorldPartition, type PartitionCell } from "../../index";
 import { World } from "../../core/World";
-import { allocationsIn } from "../../tests/allocationProfile";
+import { steadyAllocations } from "../../tests/allocationProfile";
 import { registerComponent } from "../../core/registry";
 import { DRAW_FLAGS, DRAW_ROW, NO_INDEX, writeCellArchive, writeCellEntry } from "./cellFile";
 import { staticBlockRoute } from "../../render/staticBlocks";
@@ -239,17 +239,15 @@ describe("WorldPartition (ADR 0786 §1.7, T28)", () => {
     const player = World.require().activeScene!.children.find((n) => n.name === "Player")!.transform!;
     let i = 0;
     const run = () => {
-      for (let k = 0; k < 200; k++, i++) {
-        player.position.x = (i % 10) * 0.5;
-        engine.step(1 / 60);
-      }
+      player.position.x = (i++ % 10) * 0.5;
+      engine.step(1 / 60);
     };
-    for (let w = 0; w < 8; w++) run(); // warm: the tick and what it calls reach optimised code
+    for (let w = 0; w < 1600; w++) run(); // warm: the tick and what it calls reach optimised code
     // The streaming glue (sources, stats, activation, residency, the loader, the tier's budgets) allocates nothing. Not
     // counted: the clock's reads (`performance.now()`'s double is boxed when the call isn't inlined, 16 bytes a read) and
     // the service's own double arithmetic (`service.ts`, `grid.ts`), whose steady-tick test runs on whole-number positions.
     const ours = /scene\/partition\/(runtime|sources|stats|activation|assetResidency|bufferPool|cellLoader|hlodLoader)\.ts|render\/(partitionPorts|hlod\/(selection|proxies))\.ts/;
-    expect(await allocationsIn(ours, run, { tries: 40, ignore: /^runtime\.ts:now:/ })).toEqual([]);
+    expect(await steadyAllocations(ours, run, { tries: 40, ignore: /^runtime\.ts:now:/ })).toEqual([]);
   });
 
   it("counts recycled instances in stats: a vendor parked by one cell comes back for the next (T35)", async () => {

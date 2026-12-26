@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { CrowdFrame } from "../../../engine/render/crowds/frames";
 import { AGENT_FLAGS, readAgentRow, type AgentRowValues } from "../../../engine/render/crowds/layout";
-import { allocationsIn } from "../../../engine/tests/allocationProfile";
+import { steadyAllocations } from "../../../engine/tests/allocationProfile";
 import { TIER_NOT_DRAWN } from "./sim";
 import { AGENT_STATE, createCrowdAgents } from "./types";
 import { CrowdUpload } from "./upload";
@@ -115,11 +115,9 @@ describe("CrowdUpload", () => {
     const origin = Float64Array.of(1024, 0, 0);
     const up = new CrowdUpload(4000);
     const run = () => {
-      for (let k = 0; k < 60; k++) up.write(a, frame, origin, 1);
+      up.write(a, frame, origin, 1);
     };
-    for (let k = 0; k < 20; k++) run();
-    const runs: string[] = [];
-    for (let k = 0; k < 5; k++) runs.push(JSON.stringify(await allocationsIn(/crowds\/runtime\/upload\.ts|render\/crowds\/layout\.ts/, run)));
-    expect(runs, runs.join("\n")).toContain("[]");
+    for (let k = 0; k < 1200; k++) run();
+    expect(await steadyAllocations(/crowds\/runtime\/upload\.ts|render\/crowds\/layout\.ts/, run, { tries: 5 })).toEqual([]);
   });
 });

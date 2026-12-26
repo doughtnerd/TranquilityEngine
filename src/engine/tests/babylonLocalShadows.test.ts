@@ -18,7 +18,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LocalCasters, localShadowFrame, markThinInstancesChanged, type LocalBatchCasters, type LocalShadowClusters } from "../render/babylon/localShadows";
 import type { CascadeExpander, ReachPlane } from "../render/babylon/shadowCulling";
 import { markWarmDraw } from "../render/babylon/warmDraws";
-import { allocationsIn } from "./allocationProfile";
+import { steadyAllocations } from "./allocationProfile";
 import { framesUntil, halfFloatCubeMaps, inEveryFace, mapDraws } from "./splitShadowMaps";
 
 describe("point and spot shadow maps drawn on change", () => {
@@ -451,14 +451,7 @@ describe("point and spot shadow maps drawn on change", () => {
       map.render();
       expect(scene.textures.some((x) => x.name === `${map.name}_static`)).toBe(true);
       run(20000);
-      const measure = () => allocationsIn(/render\/babylon\/localShadows\.ts/, () => run(400));
-      let found = await measure();
-      for (let i = 0; i < 4 && found.length; i++) {
-        await new Promise((r) => setTimeout(r, 50));
-        run(2000);
-        found = await measure();
-      }
-      expect(found).toEqual([]);
+      expect(await steadyAllocations(/render\/babylon\/localShadows\.ts/, () => run(1), { tries: 40 })).toEqual([]);
     });
   });
 
@@ -484,16 +477,7 @@ describe("point and spot shadow maps drawn on change", () => {
     };
     run(20000); // to the optimised state (CPU pass 4)
     expect(generator.getShadowMap()!.getCustomRenderList!(0, [], 0)!.length + generator.getShadowMap()!.getCustomRenderList!(1, [], 0)!.length).toBeGreaterThan(0);
-    // Measured again while a run shows something: V8 optimising mid-run allocates once, a per-frame allocation every time.
-    const measure = () => allocationsIn(/render\/babylon\/localShadows\.ts/, () => run(400));
-    let found = await measure();
-    for (let i = 0; i < 4 && found.length; i++) {
-      // A busy machine (other test files in parallel) optimises later: give V8's concurrent compiler time, and more frames.
-      await new Promise((r) => setTimeout(r, 50));
-      run(2000);
-      found = await measure();
-    }
-    expect(found).toEqual([]);
+    expect(await steadyAllocations(/render\/babylon\/localShadows\.ts/, () => run(1), { tries: 40 })).toEqual([]);
   });
 
   // ADR 0781 wave 5: the scene's cluster casters in point and spot lights' maps (`clusterShadows.ts` is the real port).
@@ -704,14 +688,7 @@ describe("point and spot shadow maps drawn on change", () => {
         }
       };
       run(20000);
-      const measure = () => allocationsIn(/render\/babylon\/localShadows\.ts/, () => run(400));
-      let found = await measure();
-      for (let i = 0; i < 4 && found.length; i++) {
-        await new Promise((r) => setTimeout(r, 50));
-        run(2000);
-        found = await measure();
-      }
-      expect(found).toEqual([]);
+      expect(await steadyAllocations(/render\/babylon\/localShadows\.ts/, () => run(1), { tries: 40 })).toEqual([]);
     });
 
     it("culls and draws the cluster casters of the face the map draws, only while it renders, and not when it keeps it", () => {

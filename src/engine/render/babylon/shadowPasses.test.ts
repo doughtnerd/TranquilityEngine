@@ -18,7 +18,7 @@ import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Graphics } from "../../index";
-import { allocationsIn } from "../../tests/allocationProfile";
+import { steadyAllocations } from "../../tests/allocationProfile";
 import { framesUntil, halfFloatCubeMaps, inEveryFace, mapDraws } from "../../tests/splitShadowMaps";
 import { CoreHost } from "../core/CoreHost";
 import { coreCascadeSeamsOf, coreFeedsOf, offerCascadeFeed } from "./coreFeeds";
@@ -71,13 +71,7 @@ describe("the shadow maps' per-frame update (CPU pass 3, zero allocation)", () =
 
     // Measured twice when the first shows something: V8 optimising the code mid-run allocates once (a busy machine
     // optimises later), while code that allocates every frame shows both times.
-    const measure = () =>
-      allocationsIn(/render\/babylon\/(shadowPasses|cascadeBias)\.ts/, () => {
-        for (let i = 0; i < 400; i++) frame();
-      });
-    let found = await measure();
-    if (found.length) found = await measure();
-    expect(found).toEqual([]);
+    expect(await steadyAllocations(/render\/babylon\/(shadowPasses|cascadeBias)\.ts/, frame, { tries: 40 })).toEqual([]);
     expect(tasks.map((t) => t.shadowGenerator?.getShadowMap()?.getCustomRenderList)).toEqual(lists);
   });
 });

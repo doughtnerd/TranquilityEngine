@@ -8,7 +8,7 @@ import { Scene } from "@babylonjs/core/scene.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { World } from "../../core/World";
 import { Assets, Engine, GameObject, Graphics, ReflectionProbe, SceneManager, Vector3 } from "../../index";
-import { allocationsIn } from "../../tests/allocationProfile";
+import { steadyAllocations } from "../../tests/allocationProfile";
 import { PROBE_RESOLUTION } from "../probeBoxes";
 import { BabylonProbes, probeView } from "./probes";
 
@@ -134,16 +134,7 @@ describe("probe captures' own selections (ADR 0542 §3)", () => {
     expect(new Set(keys).size).toBe(3);
     const version = probes.version;
     views = 0;
-    const measure = () => allocationsIn(/render\/babylon\/probes\.ts/, () => {
-      for (let i = 0; i < 400; i++) frame();
-    });
-    let found = await measure();
-    for (let i = 0; i < 4 && found.length; i++) {
-      await new Promise((r) => setTimeout(r, 50)); // a busy machine optimises later
-      for (let j = 0; j < 2000; j++) frame();
-      found = await measure();
-    }
-    expect(found).toEqual([]);
+    expect(await steadyAllocations(/render\/babylon\/probes\.ts/, frame, { tries: 40 })).toEqual([]);
     expect(views).toBeGreaterThanOrEqual(1200);
     expect(probes.captures().map((c) => c.key)).toEqual(keys); // the same captures, the same records
     expect(probes.captures()[0]).toBe(probes.captures()[0]);

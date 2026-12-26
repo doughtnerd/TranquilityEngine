@@ -6,7 +6,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { World } from "../../../core/World";
 import { Assets, Engine, GameObject, SceneManager } from "../../../index";
-import { allocationsIn } from "../../../tests/allocationProfile";
+import { steadyAllocations } from "../../../tests/allocationProfile";
 import { Color } from "../../../core/color";
 import { Light } from "../../components";
 import { renderSpace } from "../../renderOrigin";
@@ -446,7 +446,7 @@ describe("the core frame's light rows (task F4)", () => {
     const s = await start(world);
     await settle(s, world);
     frames(s, world, 5);
-    const sampled = await allocationsIn(/lightRows/, () => frames(s, world, 4), { tries: 40 });
+    const sampled = await steadyAllocations(/lightRows/, () => frames(s, world, 1), { tries: 40 });
     expect(sampled).toEqual([]);
   });
 

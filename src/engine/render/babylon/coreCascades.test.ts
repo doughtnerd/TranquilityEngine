@@ -25,7 +25,7 @@ import {
   STATUS_OK,
   STATUS_PARTIAL,
 } from "../core/abi";
-import { allocationsIn } from "../../tests/allocationProfile";
+import { steadyAllocations } from "../../tests/allocationProfile";
 import { CoreHost } from "../core/CoreHost";
 import type { CoreFeed } from "../core/feeds";
 import type { DeviceFailure } from "../core/gpu/DeviceOwner";
@@ -521,9 +521,7 @@ describe("the render core's cascade seams and depth group in an engine that shar
     const walks = { ...run.meshRows.walks };
     for (let f = 0; f < 8; f++) expect(run(frame)).toMatchObject({ drew: true, held: true, seams: [SEAM_CASCADES_BEFORE, SEAM_CASCADES_AFTER] });
     expect(run.meshRows.walks).toEqual(walks);
-    const allocated = await allocationsIn(/render\/babylon\/(coreCascades|casterGeometry|coreMeshRows)\.ts/, () => {
-      for (let f = 0; f < 400; f++) run(frame);
-    }, { tries: 20 });
+    const allocated = await steadyAllocations(/render\/babylon\/(coreCascades|casterGeometry|coreMeshRows)\.ts/, () => run(frame), { tries: 20 });
     expect(allocated).toEqual([]);
     // A mesh row made or freed: the geometry is walked once more; an alpha texture named or let go: the textures.
     run.meshRows.geometryVersion++;
@@ -549,9 +547,7 @@ describe("the render core's cascade seams and depth group in an engine that shar
     const frame = [{ pass: 0, count: 2, batch: 3 }, { pass: 1, count: 1, batch: 3 }, { pass: 2, count: 1, batch: 3 }];
     for (let f = 0; f < 4; f++) run(frame);
     for (let f = 0; f < 4; f++) expect(run(frame)).toMatchObject({ drew: true, held: true, groups: 1, seams: [] });
-    const allocated = await allocationsIn(/render\/babylon\/(coreCascades|coreDepthGroup|casterGeometry|coreMeshRows)\.ts/, () => {
-      for (let f = 0; f < 400; f++) run(frame);
-    }, { tries: 20 });
+    const allocated = await steadyAllocations(/render\/babylon\/(coreCascades|coreDepthGroup|casterGeometry|coreMeshRows)\.ts/, () => run(frame), { tries: 20 });
     expect(allocated).toEqual([]);
     scene.dispose();
     engine.dispose();
@@ -681,9 +677,7 @@ describe("the render core's cascade seams and depth group in an engine that shar
     run.material(5, 1);
     run.material(6, 2);
     for (let f = 0; f < 8; f++) run(frame);
-    const allocated = await allocationsIn(/render\/(babylon\/coreCascades|core\/ImportSlots)\.ts/, () => {
-      for (let f = 0; f < 400; f++) run(frame);
-    }, { tries: 20 });
+    const allocated = await steadyAllocations(/render\/(babylon\/coreCascades|core\/ImportSlots)\.ts/, () => run(frame), { tries: 20 });
     expect(allocated).toEqual([]);
   });
 

@@ -12,7 +12,7 @@ import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { allocationsIn } from "../../tests/allocationProfile";
+import { steadyAllocations } from "../../tests/allocationProfile";
 import { Graphics } from "../../index";
 import type { ClusterScene } from "../clusters/index";
 import { ClusterShadows, type ClusterShadowDevice } from "./clusterShadows";
@@ -55,19 +55,7 @@ describe("the shadow maps' per-frame update with cluster casters (W1-A, zero all
       const frame = (): void => updateShadowTasks(tasks, shadows, expander, false, true);
       for (let i = 0; i < 20000; i++) frame();
       expect(views).toBe(2); // the sun's two cascades followed
-      const measure = () =>
-        allocationsIn(/render\/babylon\/(shadowPasses|clusterShadows)\.ts/, () => {
-          for (let i = 0; i < 400; i++) frame();
-        });
-      // Measured again while a run shows something: V8 optimising mid-run allocates once, a per-frame allocation every time.
-      let found = await measure();
-      for (let i = 0; i < 4 && found.length; i++) {
-        // A busy machine (other test files in parallel) optimises later: give V8's concurrent compiler time, and more frames.
-        await new Promise((r) => setTimeout(r, 50));
-        for (let j = 0; j < 2000; j++) frame();
-        found = await measure();
-      }
-      expect(found).toEqual([]);
+      expect(await steadyAllocations(/render\/babylon\/(shadowPasses|clusterShadows)\.ts/, frame, { tries: 40 })).toEqual([]);
       clusters.dispose();
     } finally {
       Graphics.quality = Graphics.defaultQuality;

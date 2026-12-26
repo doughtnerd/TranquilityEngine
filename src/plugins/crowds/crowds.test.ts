@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { Assets, Crowd, Engine, GameObject, Graphics, SceneManager } from "../../myco";
 import { crowdFramesOf } from "../../engine/render/crowds/frames";
 import { AGENT_FLAGS, readAgentRow, type AgentRowValues } from "../../engine/render/crowds/layout";
-import { allocationsIn } from "../../engine/tests/allocationProfile";
+import { steadyAllocations } from "../../engine/tests/allocationProfile";
 import { CROWD_LANES_FORMAT, CROWD_SET_FORMAT } from "./runtime/types";
 import { crowdTableRows } from "./editor/crowdStats";
 import { crowdsOverlay } from "./editor/crowdsOverlay";
@@ -187,9 +187,8 @@ describe("the Crowd component", () => {
     steps(engine, 3000);
     const runner = crowdFramesOf(world);
     expect(runner.list[0]!.count).toBeGreaterThan(100);
-    const run = () => steps(engine, 60);
-    run();
+    const run = () => steps(engine, 1);
     // Up to 40 sampled runs: under a loaded machine V8 can take longer to optimise the frame.
-    expect(await allocationsIn(/crowds\/runtime\/(crowdService|upload|api|sim|grid|heroes)\.ts|render\/crowds\/layout\.ts/, run, { tries: 40 })).toEqual([]);
+    expect(await steadyAllocations(/crowds\/runtime\/(crowdService|upload|api|sim|grid|heroes)\.ts|render\/crowds\/layout\.ts/, run, { tries: 40 })).toEqual([]);
   });
 });

@@ -14,7 +14,7 @@ import { Scene } from "@babylonjs/core/scene.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { attachLods } from "../../models/lod/meshLods";
 import { meshesIfLoaded, type ModelMesh } from "../../scene/models";
-import { allocationsIn } from "../../tests/allocationProfile";
+import { steadyAllocations } from "../../tests/allocationProfile";
 import { CascadeCache } from "./cascadeCache";
 import { BOUNDS_TIGHTEN_FRAMES, InstanceBounds } from "./instanceBounds";
 import { CASTERS_PASS, MeshBatches, type CoreStreams, type DrawKey, type Drawable } from "./meshBatches";
@@ -253,9 +253,7 @@ describe("the box an instanced casters' source gives the cascade fit (render cor
       for (let f = 0; f < 20; f++) run();
       expect([take.mock.calls.length, rebuild.mock.calls.length, refresh.mock.calls.length]).toEqual([0, 0, 0]);
       vi.restoreAllMocks();
-      const allocated = await allocationsIn(/meshBatches\.ts|instanceBounds\.ts/, () => {
-        for (let f = 0; f < 40; f++) run();
-      }, { tries: 40 });
+      const allocated = await steadyAllocations(/meshBatches\.ts|instanceBounds\.ts/, run, { tries: 40 });
       expect(allocated).toEqual([]);
     };
 

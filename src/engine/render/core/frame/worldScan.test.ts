@@ -8,7 +8,7 @@ import { World } from "../../../core/World";
 import { Assets, Color, Engine, GameObject, Material, SceneManager } from "../../../index";
 import { loadModel } from "../../../scene/models";
 import { MeshRenderer } from "../../meshRenderer";
-import { allocationsIn } from "../../../tests/allocationProfile";
+import { steadyAllocations } from "../../../tests/allocationProfile";
 import { Camera } from "../../camera";
 import { Environment, Fog, Light, PostProcessing, ReflectionProbe } from "../../components";
 import { Graphics } from "../../Graphics";
@@ -141,9 +141,7 @@ describe("the World's scan for what the core frame cannot draw yet (task F2)", (
     expect(warnings.saidKeys()).toEqual(expect.arrayContaining(["localLights", "environmentMap", "fog", "reflectionProbes", "post", "ambientOcclusion"]));
     // The scan goes on (not every key it can say is said), so every 30th sync below is a whole scan.
     expect(warnings.saidKeys().length).toBeLessThan(26);
-    const sampled = await allocationsIn(/render\/(core\/frame\/(worldScan|cannotDraw)|postEffects)\.ts/, () => {
-      for (let i = 0; i < SCAN_EVERY * 200; i++) scan.sync(world);
-    }, { tries: 40 });
+    const sampled = await steadyAllocations(/render\/(core\/frame\/(worldScan|cannotDraw)|postEffects)\.ts/, () => scan.sync(world), { frames: SCAN_EVERY * 200, tries: 40 });
     expect(sampled).toEqual([]);
   });
 
@@ -434,9 +432,7 @@ describe("the World's scan for what the core frame cannot draw yet (task F2)", (
       const scan = new WorldScan(warnings);
       for (let i = 0; i < SCAN_EVERY * 3; i++) scan.sync(World.require());
       expect(warnings.hasSaid("materialOverrides")).toBe(false); // the renderer walk runs every scan
-      const sampled = await allocationsIn(/render\/core\/frame\/(worldScan|cannotDraw)\.ts/, () => {
-        for (let i = 0; i < SCAN_EVERY * 200; i++) scan.sync(World.require());
-      }, { tries: 40 });
+      const sampled = await steadyAllocations(/render\/core\/frame\/(worldScan|cannotDraw)\.ts/, () => scan.sync(World.require()), { frames: SCAN_EVERY * 200, tries: 40 });
       expect(sampled).toEqual([]);
     });
   });

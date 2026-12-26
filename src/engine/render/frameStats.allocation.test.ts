@@ -2,7 +2,7 @@
 // field each frame; its comment says it allocates nothing). In a file of its own so no other test has shaped the code's
 // feedback first. The object must stay in V8's fast mode: in dictionary mode each number stored into it is a heap box.
 import { describe, expect, it } from "vitest";
-import { allocationsIn } from "../tests/allocationProfile";
+import { steadyAllocations } from "../tests/allocationProfile";
 import { createFrameStats, takeGpuMsRead, takeLightEnergyRead, writeLightStats, type MutableFrameStats } from "./frameStats";
 
 /** The many-lights counters the renderer reads from its feature: one object, as the feature keeps its own. */
@@ -53,9 +53,7 @@ describe("the renderer's stores into the frame stats", () => {
       takeLightEnergyRead(stats);
     };
     for (let i = 0; i < 4000; i++) frame();
-    const allocated = await allocationsIn(/render\/(frameStats|frameStats\.allocation\.test)\.ts/, () => {
-      for (let i = 0; i < 400; i++) frame();
-    }, { tries: 40 });
+    const allocated = await steadyAllocations(/render\/(frameStats|frameStats\.allocation\.test)\.ts/, frame, { tries: 40 });
     expect(allocated).toEqual([]);
     expect(stats.cpuMs).toBeGreaterThan(0);
   }, 120_000);

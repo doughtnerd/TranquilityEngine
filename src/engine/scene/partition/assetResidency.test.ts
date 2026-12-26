@@ -2,7 +2,7 @@
 // budget is passed, then evicted oldest first after their grace period; failures; a tick that allocates nothing.
 import { describe, expect, it } from "vitest";
 import { AssetResidency, type AssetLoadPort } from "./assetResidency";
-import { allocationsIn } from "../../tests/allocationProfile";
+import { steadyAllocations } from "../../tests/allocationProfile";
 
 const paths = ["a.glb", "b.glb", "tex.png", "c.glb", "d.glb"];
 
@@ -116,13 +116,10 @@ describe("asset residency (ADR 0786 §1.5)", () => {
     expect(r.stats.idle).toBe(0);
     r.release(one);
     const run = () => {
-      for (let k = 0; k < 20_000; k++) r.tick();
+      r.tick();
     };
-    run();
-    // V8's tiering may show a few KB in one run; code that allocates each tick shows in every run.
-    const runs: string[] = [];
-    for (let k = 0; k < 5; k++) runs.push(JSON.stringify(await allocationsIn(/assetResidency\.ts/, run)));
-    expect(runs).toContain("[]");
+    for (let k = 0; k < 20_000; k++) run();
+    expect(await steadyAllocations(/assetResidency\.ts/, run, { frames: 20_000, tries: 5 })).toEqual([]);
     expect(r.isResident(1)).toBe(true); // within budget
   });
 });

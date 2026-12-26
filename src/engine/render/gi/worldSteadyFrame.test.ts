@@ -1,9 +1,9 @@
 // ADR 0784: a steady frame of the world's global illumination (`encodeFrame`: the materials, lights, probe schedule,
 // params, light grid and passes) allocates nothing in `render/gi/`, while the eye walks back and forth so the probe
-// clipmaps scroll and the light grid moves. Sampled by V8's heap profiler (`allocationsIn`), which sees GI's own
+// clipmaps scroll and the light grid moves. Sampled by V8's heap profiler (`steadyAllocations`), which sees GI's own
 // functions, not the test runner's heap. Its own file: V8's feedback from the other GI tests changes what inlines here.
 import { describe, expect, it } from "vitest";
-import { allocationsIn } from "../../tests/allocationProfile";
+import { steadyAllocations } from "../../tests/allocationProfile";
 import type { GpuBuffer } from "../gpuKernels/webgpu";
 import type { GpuEncoder } from "../gpuKernels/commands";
 import type { DistanceField } from "../distanceField/index";
@@ -72,13 +72,7 @@ describe("a steady frame of the world's global illumination (ADR 0784, zero allo
       gi.encodeFrame(quiet, kept);
     };
     for (let i = 0; i < 20000; i++) frame();
-    const sampled = await allocationsIn(
-      /render\/gi\/(?!.*\.test\.ts)/,
-      () => {
-        for (let i = 0; i < 2000; i++) frame();
-      },
-      { tries: 40 },
-    );
+    const sampled = await steadyAllocations(/render\/gi\/(?!.*\.test\.ts)/, frame, { frames: 2000, tries: 40 });
     expect(sampled).toEqual([]);
   });
 });

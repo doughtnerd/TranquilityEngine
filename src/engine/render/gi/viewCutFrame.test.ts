@@ -1,9 +1,9 @@
 // ADR 0784 §6, ADR 0821 gap 14: a view's frames (`encodeView`: the uniform block, the gather's passes, the outputs)
 // allocate nothing in `render/gi/`, through cuts as well: the frames after one, which record the diffuse's bilateral
 // (`bilateral.ts`), and the settled ones, which copy the temporal filter's output instead. Sampled by V8's heap profiler
-// (`allocationsIn`). Its own file: V8's feedback from the other GI tests changes what inlines here.
+// (`steadyAllocations`). Its own file: V8's feedback from the other GI tests changes what inlines here.
 import { describe, expect, it } from "vitest";
-import { allocationsIn } from "../../tests/allocationProfile";
+import { steadyAllocations } from "../../tests/allocationProfile";
 import type { GpuBuffer } from "../gpuKernels/webgpu";
 import type { GpuEncoder } from "../gpuKernels/commands";
 import type { DistanceField } from "../distanceField/index";
@@ -118,13 +118,7 @@ describe("a view's frames of global illumination, cuts included (ADR 0784, ADR 0
     // reflections' bilateral writes the specular, so only the diffuse is ever copied).
     expect(recorded.filters).toBe((20000 / period) * (GI_BILATERAL_FRAMES - 1));
     expect(recorded.copies).toBe(20000 - recorded.filters);
-    const sampled = await allocationsIn(
-      /render\/gi\/(?!.*\.test\.ts)/,
-      () => {
-        for (let i = 0; i < 2000; i++) frame();
-      },
-      { tries: 40 },
-    );
+    const sampled = await steadyAllocations(/render\/gi\/(?!.*\.test\.ts)/, frame, { frames: 2000, tries: 40 });
     expect(sampled).toEqual([]);
   });
 });

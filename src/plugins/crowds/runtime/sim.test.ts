@@ -6,7 +6,7 @@ import { CrowdHashGrid } from "./grid";
 import { CrowdSim, TIER_NOT_DRAWN, type SimArchetype } from "./sim";
 import { AGENT_STATE, CROWD_LANES_FORMAT, LANE_FLAGS, createCrowdAgents, type CrowdLanesAsset } from "./types";
 import { mulberry32 } from "../../../engine/core/random";
-import { allocationsIn } from "../../../engine/tests/allocationProfile";
+import { steadyAllocations } from "../../../engine/tests/allocationProfile";
 
 /** A block's sidewalk: a square loop of `side` metres, 4 m wide, its corners joined across a road by crossings. */
 function blocks(side = 100, n = 3): CrowdLanesAsset {
@@ -240,11 +240,8 @@ describe("the crowd simulation (ADR 0786 §4.3)", () => {
     for (let k = 0; k < 1500; k++) sim.step(1 / 60, centre, 1);
     expect(sim.stats.agents).toBeGreaterThan(500);
     const run = () => {
-      for (let k = 0; k < 60; k++) sim.step(1 / 60, centre, 1);
+      sim.step(1 / 60, centre, 1);
     };
-    run();
-    const runs: string[] = [];
-    for (let k = 0; k < 5; k++) runs.push(JSON.stringify(await allocationsIn(/crowds\/runtime\/(sim|grid|lanes)\.ts/, run)));
-    expect(runs, runs.join("\n")).toContain("[]");
+    expect(await steadyAllocations(/crowds\/runtime\/(sim|grid|lanes)\.ts/, run, { tries: 5 })).toEqual([]);
   });
 });

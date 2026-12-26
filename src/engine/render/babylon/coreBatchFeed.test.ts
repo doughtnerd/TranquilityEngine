@@ -33,7 +33,7 @@ import { memoryLodCache, setLodHost } from "../../models/lod/cache";
 import { generateLods } from "../../models/lod/generate";
 import { DEFAULT_LOD_SETTINGS } from "../../scene/lod/types";
 import { loadMeshes } from "../../scene/models";
-import { allocationsIn } from "../../tests/allocationProfile";
+import { steadyAllocations } from "../../tests/allocationProfile";
 import { Camera, LODGroup, MeshRenderer } from "../components";
 import { CoreHost, type FrameCapacities, type FrameInputs } from "../core/CoreHost";
 import type { CoreFeed } from "../core/feeds";
@@ -745,15 +745,13 @@ describe("the batch feed: thin batches drawn from the render core's lists (ADR 0
     const early = made.early;
     // Everything of the adapter and the core's host, but two places that are neither the feed's nor the batches': the
     // view rows' `prepare` empties and refills its lists, and the core's clock boxes the time it reads.
-    const allocated = await allocationsIn(
+    const allocated = await steadyAllocations(
       /render\/(babylon|core)\//,
-      () => {
-        for (let f = 0; f < 240; f++) made.frame(views, shots);
-      },
+      () => made.frame(views, shots),
       { tries: 40, ignore: /coreViewRows\.ts:prepare:|myco_render\.js:__wbg_now_/ },
     );
     expect(allocated).toEqual([]);
-    expect(made.early - early, "every sampled frame's lists were the core's").toBeGreaterThanOrEqual(240);
+    expect(made.early - early, "every sampled frame's lists were the core's").toBeGreaterThanOrEqual(400);
     expect(made.written.length).toBe(0);
     expect(warnings).toEqual([]);
   }, 240_000);

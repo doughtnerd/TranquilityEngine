@@ -9,7 +9,7 @@ import { Scene } from "@babylonjs/core/scene.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { World } from "../../core/World";
 import { Assets, Engine, GameObject, Graphics, Light, SceneManager } from "../../index";
-import { allocationsIn } from "../../tests/allocationProfile";
+import { steadyAllocations } from "../../tests/allocationProfile";
 import { BabylonLighting } from "./lighting";
 
 describe("a steady frame of the lighting rig under virtual shadow maps (ADR 0782 T24, zero allocation)", () => {
@@ -59,12 +59,6 @@ describe("a steady frame of the lighting rig under virtual shadow maps (ADR 0782
     const frame = (): void => lighting.sync(world, camera, 1000);
     for (let i = 0; i < 20000; i++) frame();
     expect(lighting.shadows()).toEqual([]); // no Babylon map: every caster is virtual
-    const measure = () =>
-      allocationsIn(/render\/babylon\/(lighting|virtualShadowTask)\.ts/, () => {
-        for (let i = 0; i < 400; i++) frame();
-      });
-    let found = await measure();
-    if (found.length) found = await measure(); // V8 optimising mid-run allocates once; every frame's shows both times
-    expect(JSON.stringify(found)).toBe("[]");
+    expect(await steadyAllocations(/render\/babylon\/(lighting|virtualShadowTask)\.ts/, frame, { tries: 40 })).toEqual([]);
   });
 });

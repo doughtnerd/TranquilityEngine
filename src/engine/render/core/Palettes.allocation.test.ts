@@ -1,7 +1,7 @@
 // What the frame's palette copy allocates (task B8: `reserve` allocates, the frame's copy nothing), in a file of its
 // own so no other test has shaped the code's feedback first.
 import { afterEach, describe, expect, it } from "vitest";
-import { allocationsIn } from "../../tests/allocationProfile";
+import { steadyAllocations } from "../../tests/allocationProfile";
 import { CoreHost, type FrameCapacities, type FrameInputs } from "./CoreHost";
 import { PALETTE_JOINT_FLOATS } from "./Palettes";
 
@@ -35,9 +35,7 @@ describe("the palette copy allocates nothing in a steady frame", () => {
       if (p.writePalette(other, padded, 0, 60)) sum++;
     };
     for (let i = 0; i < 2000; i++) copy();
-    const allocated = await allocationsIn(/render\/core\/Palettes\.ts/, () => {
-      for (let i = 0; i < 300; i++) copy();
-    }, { tries: 20 });
+    const allocated = await steadyAllocations(/render\/core\/Palettes\.ts/, copy, { tries: 20 });
     expect(allocated).toEqual([]);
     expect(sum).toBeGreaterThan(0);
   }, 120_000);

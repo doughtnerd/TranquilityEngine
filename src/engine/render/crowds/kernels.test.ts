@@ -2,7 +2,7 @@
 // entry points, the parameters each frame writes, the dispatches in order with their sizes, and no allocation a frame.
 // (The WGSL itself is validated by naga; the decisions are `rules.test.ts`'.)
 import { describe, expect, it } from "vitest";
-import { allocationsIn } from "../../tests/allocationProfile";
+import { steadyAllocations } from "../../tests/allocationProfile";
 import type { GpuBuffer, GpuDevice } from "../gpuKernels/webgpu";
 import { CROWD_CULL_KERNEL, CROWD_PLANES, CROWD_PREFIX_KERNEL, CULL_FLAGS, CULL_PARAM_WORDS, CULL_PARAMS, CrowdCulling, PREFIX_WORKGROUP, WORKGROUP } from "./culling";
 import { CROWD_PALETTE_KERNEL, CrowdPalettes, PALETTE_WORKGROUP } from "./palette";
@@ -109,15 +109,11 @@ describe("crowd culling (ADR 0786 §4.5 step 2, T18)", () => {
     const pass = { setPipeline: () => {}, setBindGroup: () => {}, dispatchWorkgroups: () => {}, end: () => {} };
     const quietEncoder = { beginComputePass: () => pass };
     const run = (): void => {
-      for (let i = 0; i < 200; i++) {
-        culling.prepare(view, counts);
-        culling.encode(quietEncoder);
-      }
+      culling.prepare(view, counts);
+      culling.encode(quietEncoder);
     };
-    for (let i = 0; i < 10; i++) run();
-    const runs: number[] = [];
-    for (let k = 0; k < 5; k++) runs.push((await allocationsIn(/crowds\/culling\.ts/, run)).reduce((n, [, b]) => n + b, 0));
-    expect(Math.min(...runs)).toBe(0);
+    for (let i = 0; i < 2000; i++) run();
+    expect(await steadyAllocations(/crowds\/culling\.ts/, run, { tries: 5 })).toEqual([]);
   });
 });
 
@@ -146,14 +142,10 @@ describe("the crowd palette pass (ADR 0786 §4.5 step 1, T18)", () => {
     const enc = { beginComputePass: () => pass };
     let frame = 0;
     const run = (): void => {
-      for (let i = 0; i < 200; i++) {
-        palettes.prepare(300, frame++);
-        palettes.encode(enc);
-      }
+      palettes.prepare(300, frame++);
+      palettes.encode(enc);
     };
-    for (let i = 0; i < 10; i++) run();
-    const runs: number[] = [];
-    for (let k = 0; k < 5; k++) runs.push((await allocationsIn(/crowds\/palette\.ts/, run)).reduce((n, [, b]) => n + b, 0));
-    expect(Math.min(...runs)).toBe(0);
+    for (let i = 0; i < 2000; i++) run();
+    expect(await steadyAllocations(/crowds\/palette\.ts/, run, { tries: 5 })).toEqual([]);
   });
 });

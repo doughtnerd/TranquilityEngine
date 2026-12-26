@@ -11,7 +11,7 @@ import type { CellActorGroup } from "./cellSections";
 import { WorldCellActors } from "./cellActors";
 import { cellKey } from "./grid";
 import { InstanceRecycler } from "./recycle";
-import { allocationsIn } from "../../tests/allocationProfile";
+import { steadyAllocations } from "../../tests/allocationProfile";
 
 const calls: string[] = [];
 let made = 0;
@@ -218,13 +218,7 @@ describe("recycling prefab instances (ADR 0786 wave 4, T35)", () => {
       k++;
     };
     for (let i = 0; i < 200; i++) lap();
-    const sampled = await allocationsIn(
-      /recycle\.ts/,
-      () => {
-        for (let i = 0; i < 500; i++) lap();
-      },
-      { tries: 40 },
-    );
+    const sampled = await steadyAllocations(/recycle\.ts/, lap, { frames: 500, tries: 40 });
     expect(made).toBe(2);
     expect(sampled).toEqual([]);
   });

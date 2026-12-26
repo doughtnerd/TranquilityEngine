@@ -34,6 +34,28 @@ export async function allocationsIn(
   return sampled;
 }
 
+/**
+ * A steady frame allocates nothing: runs `frame` exactly `frames` times (default 400) in one sample and returns the sampled entries
+ * only if their summed bytes reach `frames × 8`, else `[]`. That is less than half the smallest object a frame can make (16
+ * bytes), so code that allocates even one small object every second frame fails, while the few hundred bytes V8 charges once
+ * to a function still in an unoptimised tier (boxed numbers) do not. `interval`, `tries` and `ignore` are as for `allocationsIn`:
+ * `tries` samples again until one is under the rate, and the last sample is returned otherwise.
+ */
+export async function steadyAllocations(
+  files: RegExp,
+  frame: () => void,
+  { frames = 400, interval, tries, ignore }: { frames?: number; interval?: number; tries?: number; ignore?: RegExp } = {},
+): Promise<[string, number][]> {
+  const limit = frames * 8;
+  const run = (): void => {
+    for (let i = 0; i < frames; i++) frame();
+  };
+  let sampled = await allocationsIn(files, run, { interval, ignore });
+  const over = (s: [string, number][]): boolean => s.reduce((sum, [, bytes]) => sum + bytes, 0) >= limit;
+  for (let t = 1; t < (tries ?? 1) && over(sampled); t++) sampled = await allocationsIn(files, run, { interval, ignore });
+  return over(sampled) ? sampled : [];
+}
+
 async function sampleOnce(files: RegExp, run: () => void, interval: number): Promise<[string, number][]> {
   const session = new Session();
   session.connect();

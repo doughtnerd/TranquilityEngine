@@ -10,7 +10,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { World } from "../../../core/World";
 import { Assets, Engine, GameObject, SceneManager } from "../../../index";
-import { allocationsIn } from "../../../tests/allocationProfile";
+import { steadyAllocations } from "../../../tests/allocationProfile";
 import { Camera } from "../../camera";
 import { Graphics } from "../../Graphics";
 import { CoreHost } from "../CoreHost";
@@ -182,13 +182,11 @@ describe("the core frame's draws (F10)", () => {
     const s = await start(world);
     await frames(s, world, 3);
     const steady = (): void => {
-      for (let i = 0; i < 4; i++) {
-        world.advanceClock(1 / 60);
-        s.sync(world);
-        s.render(world);
-      }
+      world.advanceClock(1 / 60);
+      s.sync(world);
+      s.render(world);
     };
-    expect(await allocationsIn(/DrawLog|frame[\\/]draws/, steady, { tries: 40 })).toEqual([]);
+    expect(await steadyAllocations(/DrawLog|frame[\\/]draws/, steady, { tries: 40 })).toEqual([]);
     expect(drawn(s)).toMatchObject(oneFrame(2)); // the log was kept for whoever reads it
   });
 
