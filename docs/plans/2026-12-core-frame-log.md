@@ -1222,6 +1222,18 @@ their own entries above.
 - **B2 on the GPU (the player rebuilt; `clusters3d` with no LOD group, `1ce8e7932`): clean.** Babylon draws
   182 clusters, 15,849 triangles, 2 instances at every load and station; the first load is idle after 38 frames
   with no tier switch (it was not after 600), the second after 37; no problems, noise floor near zero.
+- **B1's second fix merged and seen on the GPU** (`ba27c892a`; B1 in all about 3 human-days, est.): the crowd
+  caster's depth wrapper is now standalone over a depth-only material (unlit, no lights, no environment
+  lookup, the crowd's fill plugin and the part's cut-out), the pattern of the graph and terrain wrappers; the
+  shadow pass asks that material itself. The agent could not reproduce the missing bindings headless (its test
+  pins that the depth effect declares no light blocks and no lighting defines, and failed on the remap-only
+  source); **the GPU run decided: no page errors, 10 draw calls and 510 triangles on the shadow tier, the near
+  agents' shadows on the ground in the picture and in cascades 1 to 3 (cascade 0 does not reach the crowd), the
+  crowd still drawn after the tier goes back, noise floor near zero.** The branch is no longer worse off than
+  `master`: crowds now cast on WebGPU for the first time. Still open from B1's list: the baked-animation and
+  impostor tiers of a crowd cast no shadow.
+- **S0c merged** (`b6e4d5454`; the strongest model; 12–14 human-days against 7 planned, est.), no conflicts;
+  its checks are below.
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.
