@@ -15,11 +15,21 @@
  * normals are kept per positions array, as `modelVertices.ts` keeps them (lines 39 to 57): the meshes that share one (a
  * model's levels share LOD0's) take the normals of the first of them asked for, whatever its own indices.
  *
+ * **The streams (task D24, layout revision 11's `MESH_STREAMS`; the contract the worker carries).** After the
+ * interleaved vertices a mesh's bytes hold the streams it has beside them, each its own run of `vertexCount` entries,
+ * in bit order: `TANGENT` (f32 × 4, 16 bytes a vertex; the engine's `MeshData` carries none yet), `UV2` (f32 × 2, 8
+ * bytes: `uvs2`, v up as `uvs`) and `COLOR` (f32 × 4, 16 bytes: `colors`, linear rgba; the interleaved layouts here
+ * hold no colour, so a mesh's colours are always this stream). {@link meshStreams} says which a mesh has,
+ * {@link meshLayoutWord} the one `layout` word `mesh_alloc` takes (the vertex layout in its low 16 bits, the streams'
+ * bits in its high 16), {@link meshVertexBytes} the vertex bytes in all and {@link fillMesh} writes them. The indices
+ * follow from the next 4-byte boundary (`worldRows.ts`: 32-bit). The core's reader is
+ * `native/render/crates/render-core/src/passes/geometry.rs`, whose header states the same layout.
+ *
  * Pure functions over the engine's `MeshData`: nothing of the renderer, no core call. `worldRows.ts` hands the bytes to
  * the core (`CoreHost.meshAlloc`, `meshCommit`).
  */
 import type { MeshData } from "../../../scene/models";
-import { MESH_VERTEX_LAYOUT_POSITION_NORMAL, MESH_VERTEX_LAYOUT_POSITION_NORMAL_UV } from "../abi";
+import { MESH_STREAMS, MESH_VERTEX_LAYOUT_POSITION_NORMAL, MESH_VERTEX_LAYOUT_POSITION_NORMAL_UV } from "../abi";
 
 /** The normals computed for a positions array with no normals of its own (see the file's header). */
 const computed = new WeakMap<ArrayLike<number>, Float32Array>();
@@ -80,6 +90,49 @@ export function vertexLayout(data: MeshData): number {
 /** The 32-bit floats a vertex of `data` takes in {@link vertexLayout}'s layout: 8 with UVs, else 6. */
 export function vertexFloats(data: MeshData): number {
   return data.uvs ? 8 : 6;
+}
+
+/**
+ * The `MESH_STREAMS` bits of the streams `data` has beside its interleaved vertices (the file's header): `UV2` when it
+ * has a second UV set of two numbers a vertex, `COLOR` when it has colours of four. A set of another length (a broken
+ * import) is left out rather than read past its end.
+ */
+export function meshStreams(data: MeshData): number {
+  const n = data.positions.length / 3;
+  let streams = 0;
+  if (data.uvs2 && data.uvs2.length === n * 2) streams |= MESH_STREAMS.UV2;
+  if (data.colors && data.colors.length === n * 4) streams |= MESH_STREAMS.COLOR;
+  return streams;
+}
+
+/** `mesh_alloc`'s `layout` word for `data`: {@link vertexLayout} in the low 16 bits, {@link meshStreams} in the high 16. */
+export function meshLayoutWord(data: MeshData): number {
+  return (vertexLayout(data) | (meshStreams(data) << 16)) >>> 0;
+}
+
+/** The 32-bit floats one vertex of each stream takes, by `MESH_STREAMS` bit (the vertex-buffer streams only). */
+function streamFloats(streams: number): number {
+  return (streams & MESH_STREAMS.TANGENT ? 4 : 0) + (streams & MESH_STREAMS.UV2 ? 2 : 0) + (streams & MESH_STREAMS.COLOR ? 4 : 0);
+}
+
+/** `data`'s vertex bytes in all: the interleaved vertices, then its streams (the file's header). */
+export function meshVertexBytes(data: MeshData): number {
+  return (data.positions.length / 3) * (vertexFloats(data) + streamFloats(meshStreams(data))) * 4;
+}
+
+/**
+ * `data`'s vertex bytes into `out` (at least {@link meshVertexBytes} / 4 floats): the interleaved vertices
+ * ({@link fillVertices}), then each stream {@link meshStreams} names, in bit order, `vertexCount` entries each.
+ */
+export function fillMesh(data: MeshData, out: Float32Array): void {
+  fillVertices(data, out);
+  const n = data.positions.length / 3, streams = meshStreams(data);
+  let o = n * vertexFloats(data);
+  if (streams & MESH_STREAMS.UV2) {
+    out.set(data.uvs2!, o);
+    o += n * 2;
+  }
+  if (streams & MESH_STREAMS.COLOR) out.set(data.colors!, o);
 }
 
 /** `data`'s vertices interleaved into `out` (at least `vertexFloats(data)` floats a vertex): position, normal, UV. */

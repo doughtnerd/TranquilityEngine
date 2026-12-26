@@ -422,14 +422,16 @@ export class MeshWriter {
   /**
    * A mesh's row (table 3), whole: bits of `MESH_FLAGS`; its vertex layout; `MESH_INDEX_FORMAT_U16` or `_U32`; its
    * counts; its model-space bounds (`[min x, y, z, max x, y, z]`); its submeshes' rows. The columns the core writes
-   * (its GPU buffers) and those the proof leaves unused are not touched.
+   * (its GPU buffers) and those the proof leaves unused are not touched. `streams`: the `MESH_STREAMS` bits of the
+   * streams its bytes hold after the interleaved vertices (task D24; `meshBytes.ts`'s header), 0 for none.
    */
-  writeMesh(handle: number, flags: number, vertexLayout: number, indexFormat: number, vertexCount: number, indexCount: number, bounds: ArrayLike<number>, submeshFirst: number, submeshCount: number): void {
+  writeMesh(handle: number, flags: number, vertexLayout: number, indexFormat: number, vertexCount: number, indexCount: number, bounds: ArrayLike<number>, submeshFirst: number, submeshCount: number, streams = 0): void {
     const row = this.touchSmall(MESH, handle);
     if (row === 0) return;
     const t = this.memory.views(MESH);
     t.flags[row] = flags;
     t.vertexLayout[row] = vertexLayout;
+    t.streams[row] = streams;
     t.indexFormat[row] = indexFormat;
     t.vertexCount[row] = vertexCount;
     t.indexCount[row] = indexCount;

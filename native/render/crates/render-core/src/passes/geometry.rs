@@ -1,31 +1,51 @@
-//! The geometry the passes draw with (`api-and-models.md` section 5.3, `mesh_alloc` and `mesh_commit`): for a mesh
-//! row, the vertex and index bytes the host decoded, then the device's two buffers.
+//! The geometry the passes draw with (`api-and-models.md` section 5.3, `mesh_alloc`, `mesh_commit` and, task D24,
+//! `mesh_free`): for a mesh row, the vertex and index bytes the host decoded, then the device's buffers, taken from
+//! the core's mesh arena.
 //!
-//! **The two calls.** `mesh_alloc(mesh, vertex_bytes, index_bytes, layout)` makes room in the module's memory and
+//! **The calls.** `mesh_alloc(mesh, vertex_bytes, index_bytes, layout)` makes room in the module's memory and
 //! returns where it is: the vertex bytes first, then the index bytes from the next 4-byte boundary, so the host can
-//! lay a `Float32Array` on the one and a `Uint16Array` or `Uint32Array` on the other. `mesh_commit(mesh)` makes the
-//! two buffers on the device, writes the bytes, and gives the room back: the core keeps no copy. A mesh is drawn
-//! from the commit on.
+//! lay a `Float32Array` on the one and a `Uint16Array` or `Uint32Array` on the other. `mesh_commit(mesh)` puts the
+//! bytes on the device and gives the room back: the core keeps no copy. A mesh is drawn from the commit on.
+//! `mesh_free(mesh)` gives its buffers back to the arena when the host frees the mesh row.
 //!
-//! **A vertex** is 32-bit floats, interleaved, in the order its layout names (`render_abi`'s `mesh_vertex_layout`):
-//! position, normal, UV. **An index** is 16 or 32 bits, as the mesh row's `index_format` says; the index bytes
-//! are a whole number of 16-bit values either way.
+//! # The bytes at the boundary (what the host writes, and what the worker carries: task D24, read by W12a)
 //!
-//! **A mesh of several streams** (CM3's seam S0e; `layouts.md` section 12, "Meshes of several streams"). The
-//! `layout` argument's low 16 bits are the `mesh_vertex_layout`, its high 16 the `mesh_streams` bits of the streams
-//! that follow the interleaved vertices in the vertex bytes, in bit order, one entry a vertex each: the streams a
-//! draw binds as vertex buffers (`kinds::streams::VERTEX_BUFFERS`: tangents, a second UV set, colours). The commit
-//! gives each a buffer of its own, and a committed mesh says where each is ([`Mesh::streams`]: a buffer and a byte
-//! offset, so task D24's arena, which keeps many meshes in one buffer, changes this file and no pass). The streams a
-//! compute kernel reads as storage (joints, morphs) are not taken here yet: task D14 says how they cross.
+//! - **`layout`**, one 32-bit word: its low 16 bits are the `mesh_vertex_layout` (`render_abi`: position, then normal,
+//!   UV and colour as the layout names them, interleaved, 32-bit floats: 12 to 48 bytes a vertex), its high 16 the
+//!   `mesh_streams` bits of the streams that follow the interleaved vertices. Only the streams a draw binds as vertex
+//!   buffers are taken here (`kinds::streams::VERTEX_BUFFERS`: `TANGENT` f32×4, 16 bytes a vertex; `UV2` f32×2, 8;
+//!   `COLOR` f32×4, 16, linear rgba, for a mesh whose layout holds no colour); a `layout` naming any other stream
+//!   (joints, morphs: task D14's kernel reads those as storage) is refused.
+//! - **`vertex_bytes`**: the interleaved vertices (`vertex_count × stride`), then each stream the high bits name, **in
+//!   bit order**, `vertex_count` entries each, back to back. Every stride is a multiple of 4, so each stream starts on
+//!   4 bytes. `vertex_bytes` must be a whole number of (stride + the streams' bytes) vertices.
+//! - **`index_bytes`**: the indices, 16 or 32 bits as the mesh row's `index_format` says (a whole number of 16-bit
+//!   values either way), from the first 4-byte boundary at or after `vertex_bytes`.
+//!
+//! The host's writer of these bytes is `src/engine/render/core/frame/meshBytes.ts` (`meshLayoutWord`, `fillMesh`).
+//!
+//! # The arena (task D24)
+//!
+//! A committed mesh has **a buffer a part**: its interleaved vertices (bound whole at slot 0), its indices, and one
+//! for each stream it has (bound at the stream's slot: [`Mesh::streams`], `kinds::streams::At`). Every pass binds a
+//! mesh's vertex and index buffers whole (`Mesh::vertex` and `Mesh::index` are buffers, not byte ranges:
+//! `passes/scene.rs`, `caster_draws.rs`, `cascades.rs`), so a part starts its own buffer; what the arena pools is the
+//! **buffers**. A mesh given back (`mesh_free`, [`Geometry::free`], or the row allocated again for another handle)
+//! returns each of its buffers to the arena's **free list** of that part, and the next commit of that part takes the
+//! smallest free buffer that holds its bytes with at most a quarter to spare ([`fits`]) instead of asking the device:
+//! rows and bytes are freed and reused. A part no free buffer fits is made at its own size, so a scene that never
+//! frees is exactly as it was. The free lists hold at most [`POOL_BYTES_MOST`] bytes; a buffer given back past that
+//! is destroyed. A buffer reused is written from byte 0 (a queue write is ordered after the work submitted before
+//! it, so a frame in flight still reads what it was given), and a draw reads only the mesh's own counts of it.
+//! Unreal and Unity also keep a vertex and an index buffer a static mesh and pool the allocations, as this does.
 //!
 //! **A row used again.** The entry is the mesh row's, and remembers the handle it was filled for: a batch that
 //! names the row under another handle (the row was freed and given out again) finds no geometry until the host
-//! allocates and commits for the new handle. The buffers of the handle before are destroyed by that commit.
+//! allocates and commits for the new handle. The buffers of the handle before go back to the arena at that commit.
 //!
 //! **A new device.** Every buffer is the device's that made it. When a commit or a seam is handed another device
-//! ([`Geometry::attach`]) each mesh is as it was before its commit, without its bytes: the host allocates and
-//! commits its meshes again, as it did for the first device.
+//! ([`Geometry::attach`]) each mesh is as it was before its commit, without its bytes, and the arena is empty: the host
+//! allocates and commits its meshes again, as it did for the first device.
 //!
 //! **A commit with no device** ([`Geometry::unstage`], task C8b): the bytes are given back, not kept for a device
 //! that may never come. The queries have taken their copy by then (`mesh_commit` copies a mesh marked for picking
@@ -41,8 +61,105 @@ use render_device::{buffer_usage, BufferDesc, BufferId, Device};
 use super::kinds::streams::{self, At, MESH_STREAMS};
 use crate::scene::handles::index_of;
 
-/// The buffers a mesh row has at most: its vertices, its indices, and one a stream.
+/// The buffers a mesh row has at most: its vertices, its indices, and one a stream (the parts, in this order).
 const BUFFERS: usize = 2 + MESH_STREAMS;
+/// Bytes the arena's free lists hold at most; a buffer given back past it is destroyed.
+pub const POOL_BYTES_MOST: u64 = 64 << 20;
+
+/// Whether a free buffer of `size` bytes takes a part of `bytes`: it holds them, with at most a quarter of them to
+/// spare (so a buffer reused is never more than a quarter larger than a buffer made for the part would be).
+pub const fn fits(size: u64, bytes: u64) -> bool {
+    size >= bytes && size - bytes <= bytes / 4
+}
+
+/// Part `part`'s label and usage (the vertices, the indices, then each stream of `streams::MESH`).
+fn part_of(part: usize) -> (&'static str, u32) {
+    match part {
+        0 => ("cascades/casters/vertices", buffer_usage::VERTEX),
+        1 => ("cascades/casters/indices", buffer_usage::INDEX),
+        _ => (streams::MESH[part - 2].label, buffer_usage::VERTEX),
+    }
+}
+
+/// A buffer of the arena: its id and size (null: none).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Held {
+    buffer: BufferId,
+    size: u64,
+}
+
+impl Held {
+    const NONE: Held = Held {
+        buffer: BufferId::NULL,
+        size: 0,
+    };
+}
+
+/// The arena's free lists: buffers given back, by part, for the next commit to take.
+#[derive(Debug, Default)]
+struct Arena {
+    free: [Vec<Held>; BUFFERS],
+    /// The bytes `free` holds.
+    pooled: u64,
+}
+
+impl Arena {
+    /// A buffer of part `part` for `bytes` bytes: the smallest free one that [`fits`], else a new one of `bytes`.
+    fn take<D: Device>(&mut self, device: &mut D, part: usize, bytes: u64) -> Option<Held> {
+        let list = &mut self.free[part];
+        let mut best: Option<usize> = None;
+        for (at, held) in list.iter().enumerate() {
+            if fits(held.size, bytes) && best.is_none_or(|b| held.size < list[b].size) {
+                best = Some(at);
+            }
+        }
+        if let Some(at) = best {
+            let held = list.swap_remove(at);
+            self.pooled -= held.size;
+            return Some(held);
+        }
+        let (label, usage) = part_of(part);
+        let buffer = device
+            .buffer_create(&BufferDesc {
+                label,
+                size: bytes,
+                usage: usage | buffer_usage::COPY_DST,
+            })
+            .ok()?;
+        Some(Held {
+            buffer,
+            size: bytes,
+        })
+    }
+
+    /// `held` given back: kept for a later commit of its part, or destroyed past [`POOL_BYTES_MOST`] (or when the
+    /// list has no room).
+    fn give<D: Device>(&mut self, device: &mut D, part: usize, held: Held) {
+        if held.buffer.is_null() {
+            return;
+        }
+        let list = &mut self.free[part];
+        if self.pooled + held.size > POOL_BYTES_MOST || list.try_reserve(1).is_err() {
+            device.buffer_destroy(held.buffer);
+            return;
+        }
+        list.push(held);
+        self.pooled += held.size;
+    }
+
+    /// Every buffer of `held` given back.
+    fn give_all<D: Device>(&mut self, device: &mut D, held: [Held; BUFFERS]) {
+        for (part, held) in held.into_iter().enumerate() {
+            self.give(device, part, held);
+        }
+    }
+
+    /// Forgets every buffer: they were another device's.
+    fn forget(&mut self) {
+        self.free.iter_mut().for_each(Vec::clear);
+        self.pooled = 0;
+    }
+}
 
 /// One mesh row's geometry.
 #[derive(Debug, Default)]
@@ -57,12 +174,10 @@ struct Entry {
     index_bytes: u32,
     /// The room `mesh_alloc` made, in 4-byte words so both parts are aligned. Empty once committed.
     staged: Vec<u32>,
-    vertex: BufferId,
-    index: BufferId,
-    /// The streams' buffers, by index of `streams::MESH`; null for a stream the mesh has not.
-    stream_buffers: [BufferId; MESH_STREAMS],
-    /// The buffers of what the row held before, until the next commit destroys them.
-    old: [BufferId; BUFFERS],
+    /// The buffers, by part (the vertices, the indices, each stream); null: none.
+    held: [Held; BUFFERS],
+    /// The buffers of what the row held before, until the next commit (or a free) gives them back.
+    old: [Held; BUFFERS],
 }
 
 /// A committed mesh, as a draw needs it.
@@ -72,8 +187,8 @@ pub(super) struct Mesh {
     pub vertex: BufferId,
     pub index: BufferId,
     pub index_bytes: u32,
-    /// Where each of the mesh's vertex-buffer streams is, by index of `streams::MESH`; none for a stream the mesh
-    /// has not.
+    /// Where each of the mesh's vertex-buffer streams is, by index of `streams::MESH`: its buffer and a byte offset
+    /// (0: each its own buffer); none for a stream the mesh has not.
     pub streams: [At; MESH_STREAMS],
 }
 
@@ -107,10 +222,11 @@ fn vertex_bytes_of(layout: u16, mask: u16) -> Option<u32> {
     Some(bytes)
 }
 
-/// Every mesh row's geometry, by row.
+/// Every mesh row's geometry, by row, and the arena its buffers come from.
 #[derive(Debug, Default)]
 pub(super) struct Geometry {
     entries: Vec<Entry>,
+    arena: Arena,
     /// The epoch of the device the buffers are of; 0 before the first.
     epoch: u32,
 }
@@ -163,15 +279,9 @@ impl Geometry {
             return core::ptr::null_mut();
         }
         entry.staged.resize(total, 0);
-        // What the row drew with is destroyed by the commit; until then the row has no geometry.
-        if !entry.vertex.is_null() {
-            entry.old = [BufferId::NULL; BUFFERS];
-            entry.old[0] = entry.vertex;
-            entry.old[1] = entry.index;
-            entry.old[2..].copy_from_slice(&entry.stream_buffers);
-            entry.vertex = BufferId::NULL;
-            entry.index = BufferId::NULL;
-            entry.stream_buffers = [BufferId::NULL; MESH_STREAMS];
+        // What the row drew with goes back to the arena at the commit; until then the row has no geometry.
+        if !entry.held[0].buffer.is_null() {
+            entry.old = core::mem::replace(&mut entry.held, [Held::NONE; BUFFERS]);
         }
         entry.handle = mesh;
         entry.layout = layout as u16;
@@ -181,8 +291,8 @@ impl Geometry {
         entry.staged.as_mut_ptr().cast()
     }
 
-    /// `mesh_commit`: `mesh`'s bytes to the device. False when nothing was allocated for the handle, or the device
-    /// refused a buffer; the bytes then stay, for another try.
+    /// `mesh_commit`: `mesh`'s bytes to the device, a buffer of the arena a part. False when nothing was allocated
+    /// for the handle, or the device refused a buffer; the bytes then stay, for another try.
     pub fn commit<D: Device>(&mut self, device: &mut D, mesh: u32) -> bool {
         self.attach(device.epoch());
         let Some(entry) = self.entries.get_mut(index_of(mesh) as usize) else {
@@ -191,11 +301,8 @@ impl Geometry {
         if entry.handle != mesh || entry.staged.is_empty() {
             return false;
         }
-        for old in core::mem::take(&mut entry.old) {
-            if !old.is_null() {
-                device.buffer_destroy(old);
-            }
-        }
+        self.arena
+            .give_all(device, core::mem::replace(&mut entry.old, [Held::NONE; BUFFERS]));
         let split = words(entry.vertex_bytes);
         // SAFETY: the words are plain bytes, and the slice is the vector's own length.
         let bytes: &[u8] = unsafe {
@@ -207,51 +314,58 @@ impl Geometry {
         let count = (entry.vertex_bytes / each) as usize;
         let interleaved = count * mesh_vertex_layout::stride(entry.layout).unwrap_or(0) as usize;
         let (vertices, mut rest) = vertices.split_at(interleaved.min(vertices.len()));
-        // what the mesh's buffers are made of, in the order of `made`: the vertices, the indices, each stream
-        let mut parts: [(&'static str, u32, &[u8]); BUFFERS] = [("", 0, &[]); BUFFERS];
-        parts[0] = ("cascades/casters/vertices", buffer_usage::VERTEX, vertices);
-        parts[1] = ("cascades/casters/indices", buffer_usage::INDEX, indices);
+        // the bytes of each part, in the order of `held`: the vertices, the indices, each stream
+        let mut parts: [&[u8]; BUFFERS] = [&[]; BUFFERS];
+        parts[0] = vertices;
+        parts[1] = indices;
         for (at, stream) in streams::MESH.iter().enumerate() {
             if entry.streams & stream.bit != 0 {
                 let bytes = (count * stream.stride as usize).min(rest.len());
                 let (part, after) = rest.split_at(bytes);
-                parts[2 + at] = (stream.label, buffer_usage::VERTEX, part);
+                parts[2 + at] = part;
                 rest = after;
             }
         }
-        let mut made = [BufferId::NULL; BUFFERS];
+        let mut made = [Held::NONE; BUFFERS];
         let mut refused = false;
-        for (buffer, (label, usage, bytes)) in made.iter_mut().zip(parts) {
+        for (part, (held, bytes)) in made.iter_mut().zip(parts).enumerate() {
             if bytes.is_empty() {
                 continue;
             }
-            let created = device
-                .buffer_create(&BufferDesc {
-                    label,
-                    size: bytes.len() as u64,
-                    usage: usage | buffer_usage::COPY_DST,
-                })
-                .and_then(|id| {
-                    *buffer = id;
-                    device.buffer_write(id, 0, bytes)
-                });
-            if created.is_err() {
+            let Some(taken) = self.arena.take(device, part, bytes.len() as u64) else {
+                refused = true;
+                break;
+            };
+            *held = taken;
+            if device.buffer_write(taken.buffer, 0, bytes).is_err() {
                 refused = true;
                 break;
             }
         }
         if refused {
-            for buffer in made {
-                if !buffer.is_null() {
-                    device.buffer_destroy(buffer);
-                }
-            }
+            self.arena.give_all(device, made);
             return false;
         }
-        entry.vertex = made[0];
-        entry.index = made[1];
-        entry.stream_buffers.copy_from_slice(&made[2..]);
+        entry.held = made;
         entry.staged = Vec::new();
+        true
+    }
+
+    /// `mesh_free`: mesh `mesh`'s geometry given back, its buffers to the arena (and those of what its row held
+    /// before, if not committed over yet) and its staged room to the module. False when the row holds nothing for
+    /// that handle (another generation, or nothing allocated). The row draws nothing after it until the host
+    /// allocates and commits again.
+    pub fn free<D: Device>(&mut self, device: &mut D, mesh: u32) -> bool {
+        self.attach(device.epoch());
+        let Some(entry) = self.entries.get_mut(index_of(mesh) as usize) else {
+            return false;
+        };
+        if entry.handle != mesh || mesh == 0 {
+            return false;
+        }
+        let entry = core::mem::take(entry);
+        self.arena.give_all(device, entry.held);
+        self.arena.give_all(device, entry.old);
         true
     }
 
@@ -271,29 +385,38 @@ impl Geometry {
     /// The committed geometry of mesh row `row`, if it is the one of `handle`.
     pub fn get(&self, row: u32, handle: u32) -> Option<Mesh> {
         let entry = self.entries.get(row as usize)?;
-        (entry.handle == handle && handle != 0 && !entry.vertex.is_null()).then_some(Mesh {
+        if entry.handle != handle || handle == 0 || entry.held[0].buffer.is_null() {
+            return None;
+        }
+        let mut streams = [At::NONE; MESH_STREAMS];
+        for (at, out) in streams.iter_mut().enumerate() {
+            let buffer = entry.held[2 + at].buffer;
+            if !buffer.is_null() {
+                *out = At { buffer, offset: 0 };
+            }
+        }
+        Some(Mesh {
             layout: entry.layout,
-            vertex: entry.vertex,
-            index: entry.index,
+            vertex: entry.held[0].buffer,
+            index: entry.held[1].buffer,
             index_bytes: entry.index_bytes,
-            streams: entry.stream_buffers.map(At::whole),
+            streams,
         })
     }
 
     /// Says which device the buffers are asked of from now on (its `Device::epoch`). When it is another than the
     /// one before, no buffer made on that one is this one's, and none is destroyed here (its id may name something
-    /// else now): every mesh is uncommitted again. A commit and a seam both say it, whichever comes first on a
-    /// device.
+    /// else now): every mesh is uncommitted again and the arena is empty. A commit and a seam both say it, whichever
+    /// comes first on a device.
     pub fn attach(&mut self, epoch: u32) {
         if epoch == self.epoch {
             return;
         }
         self.epoch = epoch;
+        self.arena.forget();
         for entry in &mut self.entries {
-            entry.vertex = BufferId::NULL;
-            entry.index = BufferId::NULL;
-            entry.stream_buffers = [BufferId::NULL; MESH_STREAMS];
-            entry.old = [BufferId::NULL; BUFFERS];
+            entry.held = [Held::NONE; BUFFERS];
+            entry.old = [Held::NONE; BUFFERS];
         }
     }
 }
@@ -304,12 +427,21 @@ impl super::PassesState {
     pub fn mesh_unstage(&mut self, mesh: u32) -> bool {
         self.geometry.unstage(mesh)
     }
+
+    /// `mesh_free` (class A2; task D24): mesh `mesh`'s geometry given back to the arena ([`Geometry::free`]), for a
+    /// mesh row the host frees. Returns whether the row held anything for that handle. Called between frames, as
+    /// `mesh_commit` is.
+    pub fn mesh_free<D: Device>(&mut self, device: &mut D, mesh: u32) -> bool {
+        self.geometry.free(device, mesh)
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::Geometry;
+    use super::{fits, Geometry, POOL_BYTES_MOST};
+    use alloc::vec::Vec;
     use render_abi::tables::mesh_vertex_layout::POSITION;
+    use render_device::Device;
     use render_null::{MadeKind, NullDevice};
 
     use crate::scene::handles::handle;
@@ -321,6 +453,25 @@ mod tests {
     fn stage(geometry: &mut Geometry, mesh: u32) {
         let at = geometry.alloc(mesh, VERTEX_BYTES, INDEX_BYTES, u32::from(POSITION));
         assert!(!at.is_null());
+    }
+
+    /// Stages `vertices` positions' bytes for `mesh` (three floats a vertex) and three 32-bit indices.
+    fn stage_sized(geometry: &mut Geometry, mesh: u32, vertices: u32) {
+        let at = geometry.alloc(mesh, vertices * 12, INDEX_BYTES, u32::from(POSITION));
+        assert!(!at.is_null());
+    }
+
+    fn buffers(device: &NullDevice) -> usize {
+        device.log().made_of(MadeKind::Buffer).count()
+    }
+
+    #[test]
+    fn a_free_buffer_fits_a_part_it_holds_with_at_most_a_quarter_to_spare() {
+        assert!(fits(100, 100));
+        assert!(fits(125, 100));
+        assert!(!fits(126, 100));
+        assert!(!fits(99, 100));
+        assert!(fits(12, 12) && !fits(16, 12));
     }
 
     #[test]
@@ -340,7 +491,7 @@ mod tests {
         let mut device = NullDevice::new();
         assert!(!geometry.commit(&mut device, mesh));
         assert!(device.log().writes.is_empty());
-        assert_eq!(device.log().made_of(MadeKind::Buffer).count(), 0);
+        assert_eq!(buffers(&device), 0);
         assert!(geometry.get(3, mesh).is_none());
     }
 
@@ -376,11 +527,11 @@ mod tests {
         stage(&mut geometry, mesh);
         let mut device = NullDevice::new();
         assert!(geometry.commit(&mut device, mesh));
-        assert_eq!(device.log().made_of(MadeKind::Buffer).count(), 2);
+        assert_eq!(buffers(&device), 2);
     }
 
     #[test]
-    fn a_mesh_of_several_streams_commits_a_buffer_a_stream_and_names_each_by_its_bit() {
+    fn a_mesh_of_several_streams_commits_a_buffer_a_stream_and_refuses_what_no_draw_binds() {
         use render_abi::tables::mesh_streams::{COLOR, JOINTS, TANGENT, UV2};
         let mut geometry = Geometry::default();
         let mesh = handle(5, 1);
@@ -391,36 +542,136 @@ mod tests {
         // a size that is not whole vertices of the layout and its streams, and a stream no draw binds: refused
         assert!(geometry.alloc(mesh, 3 * 12, INDEX_BYTES, layout).is_null());
         let skinned = u32::from(POSITION) | u32::from(JOINTS) << 16;
-        assert!(geometry.alloc(mesh, 3 * (12 + 24), INDEX_BYTES, skinned).is_null());
-        let at = geometry.alloc(mesh, vertex_bytes, INDEX_BYTES, layout);
-        assert!(!at.is_null());
+        assert!(geometry
+            .alloc(mesh, 3 * (12 + 24), INDEX_BYTES, skinned)
+            .is_null());
+        assert!(!geometry.alloc(mesh, vertex_bytes, INDEX_BYTES, layout).is_null());
         let mut device = NullDevice::new();
         assert!(geometry.commit(&mut device, mesh));
-        let sizes: alloc::vec::Vec<u64> = device
+        // the parts in order: the vertices, the indices, the tangents, the colours, each its own buffer from byte 0
+        let writes: alloc::vec::Vec<(u64, u64)> = device
             .log()
             .writes
             .iter()
-            .map(|write| write.bytes)
+            .map(|write| (write.offset, write.bytes))
             .collect();
-        assert_eq!(sizes, [36, u64::from(INDEX_BYTES), 48, 48]);
+        assert_eq!(writes, [(0, 36), (0, 12), (0, 48), (0, 48)]);
+        assert_eq!(buffers(&device), 4);
         let got = geometry.get(5, mesh).expect("committed");
-        assert_eq!(device.buffer(got.vertex).expect("made").size, 36);
         let [tangents, uv2, colours] = got.streams;
         assert!(uv2.is_none(), "the mesh has no second UV set");
         assert_eq!(device.buffer(tangents.buffer).expect("made").size, 48);
         assert_eq!(device.buffer(colours.buffer).expect("made").size, 48);
-        assert_ne!(tangents.buffer, colours.buffer);
         // a draw's mask: the streams the mesh has, or the draw is left out
         assert_eq!(got.streams_of(streams), Some([tangents, uv2, colours]));
-        assert_eq!(got.streams_of(TANGENT).expect("has it")[2], uv2, "not named: none");
         assert_eq!(got.streams_of(UV2), None);
-        assert_eq!(got.streams_of(JOINTS), Some([uv2; 3]), "a storage read binds nothing");
-        // allocated again with fewer streams: the old buffers are destroyed by the commit, the streams' too
-        let layout = u32::from(POSITION);
-        assert!(!geometry.alloc(mesh, 36, INDEX_BYTES, layout).is_null());
+        assert_eq!(
+            got.streams_of(JOINTS),
+            Some([uv2; 3]),
+            "a storage read binds nothing"
+        );
+    }
+
+    #[test]
+    fn filling_freeing_and_refilling_reuses_the_rows_and_the_bytes() {
+        let mut geometry = Geometry::default();
+        let mut device = NullDevice::new();
+        // fill: eight meshes of 10 to 80 vertices, each part a buffer of its own size
+        let meshes: alloc::vec::Vec<u32> = (1..=8).map(|row| handle(row, 1)).collect();
+        for (k, &mesh) in meshes.iter().enumerate() {
+            stage_sized(&mut geometry, mesh, 10 * (k as u32 + 1));
+            assert!(geometry.commit(&mut device, mesh));
+            let got = geometry.get(k as u32 + 1, mesh).expect("committed");
+            assert_eq!(
+                device.buffer(got.vertex).expect("made").size,
+                u64::from(10 * (k as u32 + 1) * 12),
+                "made at its size"
+            );
+        }
+        let made = buffers(&device);
+        assert_eq!(made, 16, "two buffers a mesh");
+        let held: alloc::vec::Vec<_> = (1..=8u32)
+            .map(|row| geometry.get(row, meshes[row as usize - 1]).expect("committed"))
+            .collect();
+        // free them all: nothing is destroyed, every buffer waits in the arena, and the rows draw nothing
+        for &mesh in &meshes {
+            assert!(geometry.free(&mut device, mesh));
+            // a second free, or a free of another generation, holds nothing
+            assert!(!geometry.free(&mut device, mesh));
+        }
+        assert!(!geometry.free(&mut device, handle(1, 2)));
+        for (row, mesh) in (1..=8u32).zip(&meshes) {
+            assert!(geometry.get(row, *mesh).is_none());
+            assert!(device.buffer(held[row as usize - 1].vertex).is_some(), "kept");
+        }
+        assert_eq!(
+            geometry.arena.pooled,
+            (1..=8u64).map(|k| 10 * k * 12 + 12).sum::<u64>()
+        );
+        // refill the rows under new generations, in the other order and each a vertex smaller (the same index
+        // bytes): no buffer is made, each part takes the smallest free buffer that fits it, written from byte 0
+        let writes_before = device.log().writes.len();
+        for (k, row) in (1..=8u32).rev().enumerate() {
+            let mesh = handle(row, 2);
+            let vertices = 10 * (8 - k as u32) - 1;
+            stage_sized(&mut geometry, mesh, vertices);
+            assert!(geometry.commit(&mut device, mesh));
+            let got = geometry.get(row, mesh).expect("committed");
+            assert_eq!(
+                got.vertex,
+                held[7 - k].vertex,
+                "the buffer of the mesh a vertex larger"
+            );
+        }
+        assert_eq!(buffers(&device), made, "the arena gave every buffer");
+        let refilled = &device.log().writes[writes_before..];
+        assert_eq!(refilled.len(), 16);
+        assert!(refilled.iter().all(|write| write.offset == 0));
+        assert_eq!(geometry.arena.pooled, 0);
+        // a part no free buffer fits (here, more than a quarter smaller than any) is made at its own size
+        assert!(geometry.free(&mut device, handle(8, 2)));
+        let small = handle(9, 1);
+        stage_sized(&mut geometry, small, 10);
+        assert!(geometry.commit(&mut device, small));
+        assert_eq!(buffers(&device), made + 1, "a vertex buffer; the indices fit");
+        let vertex = geometry.get(9, small).expect("committed").vertex;
+        assert_eq!(device.buffer(vertex).expect("made").size, 120);
+    }
+
+    #[test]
+    fn a_row_committed_over_gives_its_old_buffers_to_the_arena_and_a_full_arena_destroys() {
+        let mut geometry = Geometry::default();
+        let mut device = NullDevice::new();
+        let mesh = handle(2, 1);
+        stage(&mut geometry, mesh);
         assert!(geometry.commit(&mut device, mesh));
-        assert!(device.buffer(tangents.buffer).is_none());
-        assert!(device.buffer(colours.buffer).is_none());
-        assert_eq!(geometry.get(5, mesh).expect("committed").streams, [uv2; 3]);
+        let first = geometry.get(2, mesh).expect("committed");
+        // the row's next mesh of the same sizes takes the buffers its own commit gave back
+        let next = handle(2, 2);
+        stage(&mut geometry, next);
+        assert!(geometry.get(2, next).is_none(), "nothing drawn between the alloc and the commit");
+        assert!(geometry.commit(&mut device, next));
+        let second = geometry.get(2, next).expect("committed");
+        assert_eq!((second.vertex, second.index), (first.vertex, first.index));
+        assert_eq!(buffers(&device), 2);
+        // past the arena's bytes a buffer given back is destroyed
+        geometry.arena.pooled = POOL_BYTES_MOST;
+        assert!(geometry.free(&mut device, next));
+        assert!(device.buffer(second.vertex).is_none());
+        assert!(device.buffer(second.index).is_none());
+    }
+
+    #[test]
+    fn another_device_empties_the_arena() {
+        let mut geometry = Geometry::default();
+        let mut device = NullDevice::new();
+        let mesh = handle(1, 1);
+        stage(&mut geometry, mesh);
+        assert!(geometry.commit(&mut device, mesh));
+        assert!(geometry.free(&mut device, mesh));
+        assert_eq!(geometry.arena.free.iter().map(Vec::len).sum::<usize>(), 2);
+        geometry.attach(device.epoch() + 1);
+        assert!(geometry.arena.free.iter().all(Vec::is_empty));
+        assert_eq!(geometry.arena.pooled, 0);
     }
 }

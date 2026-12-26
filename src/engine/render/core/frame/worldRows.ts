@@ -71,7 +71,7 @@ import { DRAWABLE_LEVELS, HANDLE_INDEX_MASK, NO_VIS_SLOT } from "../MeshWriter";
 import { materialRunsOf, type MaterialRowState } from "./materialRows";
 import type { CoreFrameContext, RowWriter, RowWriterFactory } from "./hooks";
 import { LodRows } from "./lodRows";
-import { fillVertices, vertexFloats, vertexLayout } from "./meshBytes";
+import { fillMesh, meshLayoutWord, meshStreams, meshVertexBytes, vertexLayout } from "./meshBytes";
 import { ViewRows } from "./viewRows";
 import { VisibilityAnswer } from "./visibilityAnswer";
 
@@ -622,7 +622,7 @@ class WorldRows implements RowWriter {
         const b = meshBounds(m.src), bounds = this.bounds;
         for (let k = 0; k < 6; k++) bounds[k] = b[k]!;
         // No CPU copy (`gpuOnly`): the bytes go to the device and their room is given back at the commit.
-        w.writeMesh(handle, MESH_FLAGS.LIVE, vertexLayout(data), MESH_INDEX_FORMAT_U32, data.positions.length / 3, data.indices.length, bounds, m.submeshes[0]! & HANDLE_INDEX_MASK, count);
+        w.writeMesh(handle, MESH_FLAGS.LIVE, vertexLayout(data), MESH_INDEX_FORMAT_U32, data.positions.length / 3, data.indices.length, bounds, m.submeshes[0]! & HANDLE_INDEX_MASK, count, meshStreams(data));
       }
       if (!m.sent && !(m.sent = this.send(m))) list[kept++] = m;
     }
@@ -641,12 +641,12 @@ class WorldRows implements RowWriter {
   /** Hands mesh `m`'s bytes to the core (`meshBytes.ts`'s layout, 32-bit indices after the vertices). False when refused. */
   private send(m: MeshRow): boolean {
     const host = this.host, data = m.src.data;
-    const vertexBytes = (data.positions.length / 3) * vertexFloats(data) * 4, indexBytes = data.indices.length * 4;
+    const vertexBytes = meshVertexBytes(data), indexBytes = data.indices.length * 4;
     if (vertexBytes === 0 || indexBytes === 0) return true; // nothing to draw: nothing to hand over
-    const at = host.meshAlloc(m.handle, vertexBytes, indexBytes, vertexLayout(data));
+    const at = host.meshAlloc(m.handle, vertexBytes, indexBytes, meshLayoutWord(data));
     if (at === 0) return false;
     const buffer = host.buffer();
-    fillVertices(data, new Float32Array(buffer, at, vertexBytes / 4));
+    fillMesh(data, new Float32Array(buffer, at, vertexBytes / 4));
     new Uint32Array(buffer, at + Math.ceil(vertexBytes / 4) * 4, data.indices.length).set(data.indices);
     host.meshCommit(m.handle);
     return true;
