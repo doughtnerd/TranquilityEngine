@@ -67,7 +67,7 @@ describe("the core host over the null device (seam T15)", () => {
     }
   });
 
-  it("attaches, sizes, presents on and releases a present surface (D23); the draw log answers its stub's value", async () => {
+  it("attaches, sizes, presents on and releases a present surface (D23); with no view the draw log is empty", async () => {
     const h = await host("null");
     expect(h.presentAttach(undefined)).toBe(0); // no device to make a surface for
     h.attachNullDevice();
@@ -84,7 +84,7 @@ describe("the core host over the null device (seam T15)", () => {
     expect(h.presentRelease(surface)).toBe(STATUS_BAD_ARGUMENT); // the handle means nothing after its release
     expect(h.presentConfigure(surface, 640, 360)).toBe(STATUS_BAD_ARGUMENT);
     const scratch = h.memory.call.args_ptr() >>> 0;
-    expect(h.drawLog(scratch, 16)).toBe(0); // until task F10
+    expect(h.drawLog(scratch, 16)).toBe(0); // no view row: the passes drew nothing, so nothing is logged (F10's draws: frame/draws.test.ts)
   });
 
   it("warms (C4b): a key no pass owns is counted failed, and every request waits for a frame drawn after it", async () => {
