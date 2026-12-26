@@ -1155,18 +1155,19 @@ fn a_face_whose_list_finds_the_tables_full_is_never_kept_empty_and_the_core_says
 
 /// Point lights in a row 4 m apart over a casting floor, every face a row on the first frames: 12 × 6 = 72 faces, more
 /// than the graph's 64 passes less the scene's.
-const MANY_POINTS: usize = 12;
+/// More point lights than the graph has passes for in one frame (`graph::MAX_PASSES`, 256): 264 faces.
+const MANY_POINTS: usize = 44;
 
 fn many_points() -> Scene {
     let mut scene = Scene::with(|c| {
-        c.lights = 16;
-        c.cascades = 128;
-        c.passes = 300;
-        c.instances = 512;
-        c.ranges = 512;
+        c.lights = 64;
+        c.cascades = 320;
+        c.passes = 400;
+        c.instances = 2048;
+        c.ranges = 2048;
     });
     for light in 0..MANY_POINTS {
-        scene.point([light as f32 * 4.0 - 22.0, 3.0, 0.0]);
+        scene.point([light as f32 * 0.5 - 11.0, 3.0, 0.0]);
     }
     let material = scene.opaque();
     scene.caster(material, [0.0, -1.0, 0.0], 60.0);

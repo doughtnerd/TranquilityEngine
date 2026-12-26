@@ -246,8 +246,10 @@ pub const MAX_PASSES: usize = 256;
 const _: () = assert!(MAX_PASSES < u16::MAX as usize && MAX_RESOURCES <= 64);
 /// The resources a frame declares at most (the GPU context's texture pool holds as many without growing).
 pub const MAX_RESOURCES: usize = crate::gpu::TEXTURE_SLOTS;
-/// The accesses (attachments and reads) a frame declares at most, over every pass.
-pub const MAX_ACCESSES: usize = 512;
+/// The accesses (attachments and reads) a frame declares at most, over every pass. Sized for a frame of
+/// [`MAX_PASSES`] shadow rows: a layer's restore, draw and save declare about seven between them, so a tier's first
+/// frame on Ultra (64 layers) and the scene's passes with their own target sets come to several hundred.
+pub const MAX_ACCESSES: usize = 1024;
 /// The colour attachments of one pass at most (WebGPU's `maxColorAttachments`).
 pub const MAX_COLOUR_ATTACHMENTS: usize = 8;
 
