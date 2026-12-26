@@ -1,0 +1,44 @@
+{
+  "format": "myco.terrain@1",
+  "size": [128, 128],
+  "height": 30,
+  "heightmap": "asset:terrain/tile-1-1.heightmap.png",
+  "splat": [
+    "asset:terrain/tile-1-1.splat.png"
+  ],
+  "layers": [
+    {
+      "albedo": "asset:textures/grass-mips.png",
+      "normal": "",
+      "mask": "",
+      "tiling": 6,
+      "tint": "#ffffff",
+      "details": [
+        {
+          "mesh": "builtin:grass",
+          "material": "",
+          "density": 6,
+          "minWeight": 0.35,
+          "scale": [0.8, 1.2],
+          "maxSlope": 32,
+          "alignToGround": 0.3,
+          "distance": 30,
+          "colors": [
+            "#7fae4a",
+            "#b9b565"
+          ],
+          "castShadows": false,
+          "wind": 0
+        }
+      ]
+    },
+    {
+      "albedo": "asset:textures/rock-mips.png",
+      "normal": "",
+      "mask": "",
+      "tiling": 4,
+      "tint": "#ffffff"
+    }
+  ],
+  "triplanarAngle": 45
+}
