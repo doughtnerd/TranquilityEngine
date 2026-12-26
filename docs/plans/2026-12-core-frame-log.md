@@ -1107,6 +1107,32 @@ their own entries above.
   guards 460 pass in two runs of three, **one run with `pageFrame.test.ts`'s steady-frame test failing while
   an agent's cargo build ran** (alone 3 of 3; its output was not kept: the next occurrence is captured, since
   under T1's rule a failure means at least 1,600 sampled bytes).
+- **S0b merged** (`5009eb609`, modules `feaafc29a`; Fable; about 12 human-days, est., against 8): on the device,
+  compute pipelines (requested and polled like render pipelines) and compute passes, `DrawIndirect` and
+  `DrawIndexedIndirect`, buffer copies, readbacks (a device-owned ring of 16, at most 16 MiB, answered a later
+  frame, dropped after 8 frames or with their buffer); compute pipelines in the render key space
+  (`Pipelines::resolve_compute`); in the graph, buffers as resources, buffer copies, **256 resources**
+  (`MAX_OWN` now from `gpu::TEXTURE_SLOTS`); `compute_pass` and `Drawn::indirect(n)` (the pass states an
+  indirect draw's triangles) in `passes/mod.rs`; host buffers (`HostBuffers.ts`, six exports) and **worker
+  protocol 5** (the worker's end of buffer uploads and readback answers; the page sends none yet: W12). No
+  multi-draw (the pinned wgpu loops it on the web), no texture-to-buffer copy (the pyramid and cluster readbacks
+  are buffers). **Open from it:** no GPU has run any of the new calls (the first kernel will); no diagnostics
+  counter for dropped readbacks or dispatches, and an indirect draw logs zero counts in the exported draw log
+  (rows for the next revision); the design's "3 slots a kind" for readbacks is 16 shared; its
+  resource-limit "fails before" showing was weak (the test's opening assertion on the constant).
+- **Wave 0, step 1's checks on the merged tree (quiet machine, 2026-12-26):** modules rebuilt (`myco_render.wasm`
+  1,590,240 bytes; hash ok; the generated layout files unchanged by regeneration); cargo workspace **1,089 pass,
+  0 fail**; null-device 45; tsc clean; Vitest core and guards **469 pass**; node tests 340 pass, 2 skipped, 1
+  failed: `static3d`'s size check counted the export's ignored build cache (`.myco/`, 2.7 MB) the coordinator's
+  GPU run had left in the fixture's folder; the check now leaves it out (5 of 5). **On the GPU:** the smoke spec
+  and `render-core-device.spec.ts`, 12 pass, 1 skipped (2.2 min): the worker runs on protocol 5.
+- **Wave 0, step 2, running:** S0c (Fable): the kind table and its draw records in all four passes, the
+  dispatcher pass by pass, the pipeline key frozen, the kinds' stubs, the shaders' hooks, the shadow budget's
+  pass count; three pilot kinds in tests (a second stream with its own vertex chunk; GPU-written instances
+  drawn indirect with passes either side of the geometry pass; casters into all three shadow passes). Beside
+  it, on other files: **H5a** (Opus): the harness holds the seven kind fixtures still (the impostor's fade
+  clock, streamed kinds' idle wait, the crowd's times), reports which path drew, fixes `viewAt`, and gets a
+  fixture registry.
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.
