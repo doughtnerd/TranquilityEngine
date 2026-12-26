@@ -673,8 +673,9 @@ pub fn plan_shadows(
     let mut sig = Key::new()
         .word(input.epoch)
         .word(s.shadow_map_log2 as u32)
-        .word(tier_cascades as u32)
-        .word(most_suns as u32)
+        // the raw values, as the cascade pass reads them to remake its arrays
+        .word(s.shadow_cascades as u32)
+        .word(s.cascaded_lights as u32)
         .word(s.cascade_lambda.to_bits())
         .word((s.shadow_distance as f32).to_bits())
         .word(s.shadow_quality as u32)
