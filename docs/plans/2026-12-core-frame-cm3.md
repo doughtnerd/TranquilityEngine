@@ -170,6 +170,9 @@ passes; diagnostics counters (decoded in `Results.ts`); the new tables in the wo
 
 ## Waves (every task lead is Opus unless it says otherwise; day figures are estimates)
 
+**Status (2026-12-26): wave 0 is closed** (S0a, S0b, S0c, S0d, T1, R97, H5a, S0e, T2 and the Babylon fixes B1, B2
+merged; the checks in the log). **Wave 1 is next.**
+
 **Wave 0, the seams.**
 - *Step 1, in parallel:* **S0a** revision 11 (about 3). **S0b** (about 8; the strongest model: one trait across wgpu
   and the null device): compute passes and compute pipelines (device and pipeline manager), indirect draws, buffer

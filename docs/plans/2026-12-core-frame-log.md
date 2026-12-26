@@ -1297,6 +1297,20 @@ their own entries above.
   are guarded once a frame, two items narrowed that were public only for a test. Its own counts: cargo 1,129,
   null 45, Vitest 527, goldens and the pinned draw log unchanged. Slips it reported: `sed -i` twice and one
   heredoc on test files; two small additions in `graph/mod.rs`. The coordinator's checks follow.
+- **Wave 0 closed (2026-12-26), on a quiet machine with no agent running, at `2ad341aa1` (the modules rebuilt
+  and committed, `myco_render.wasm` 1,620,740 bytes):** generated check ok; cargo **1,129 passed, 0 failed** (3
+  ignored, as before: the 2 GB run and two timings); null-device **45**; node tests 385 pass, 2 skipped; tsc
+  clean; Vitest core + guards **533**; **the smoke and device specs 12 pass, 1 skipped (2.2 min)**; the core's
+  rows on `instances3d`, `terrain3d` and `skinned3d` unchanged, character for character; **`npm test`: 2,042
+  files, 20,331 passed, 0 failed** (8 skipped, 1 todo): the first full run with no sampled allocation test
+  failing, which is what T1's rule was for.
+  **Wave 0 in human-days (est.), against the plan's about 30:** S0a 5, S0b 12, S0c 13, S0d 11, T1 1, R97 <1,
+  H5a 7, S0e 4, T2 <1, B1 3, B2 3.5, the review 1, the coordinator about 4: **about 65.** The overrun is the
+  two seams (S0b, S0c) at nearly twice their estimate, the fixtures, and about 11 days nobody planned: four
+  defects of Babylon's path that the fixtures exposed, and the review's fixes.
+  **Lessons for wave 1's briefs:** a fixture is merged after its picture is looked at; a fix of a draw that never
+  ran is seen on the GPU before it is called done; a changed row is traced to the side that changed; a thrown
+  frame is a problem of the run; R107 for every comparison; edit tools only (three agents slipped to scripts).
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.
