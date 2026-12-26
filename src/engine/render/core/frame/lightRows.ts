@@ -1,0 +1,301 @@
+/**
+ * @internal The core frame's light rows (ADR 0834; `docs/design/0827-render-core/core-frame.md` §5.4, task F4): the row
+ * writer that mirrors a World's `Light` components (directional, point, spot and ambient) into the core's light table
+ * (14) from the engine's components and the render host's records, without Babylon. It is the hybrid path's light
+ * writer (`render/core/LightWriter.ts`, ADR 0827 task B24) fed from the components instead of Babylon's lights.
+ *
+ * **What a row holds** is what Babylon's lighting rig hands its lights (`render/babylon/lighting.ts`, read as the oracle
+ * of this file's tests, each rule with its line there):
+ * - the position and the way it shines: the node's render-space world matrix, its +Z axis normalised (`pose`, 1131 to 1158);
+ * - the colour in linear space, a 2.2 power of each channel (`mirror`, 985: `toLinearSpaceToRef`);
+ * - the intensity in the shader's scale: `intensity × lightIntensityScale` for a physical unit, the intensity itself for
+ *   `legacy`, never below 0 (`intensityOf`, 994; an IES profile's peak candela waits for D9″);
+ * - the reach (`range`; a range of 0 or less is "no limit", as Babylon's `lightRange`, 193) and a spot's cone: the full
+ *   angle clamped to 1° to 179°, the inner angle `angle × (1 − softness)` with the softness clamped to 0 to 1 (1164);
+ * - the layers it lights: `cullingMask` as a bit set (all ones for Everything), 0 lights nothing (`setLightLayers`,
+ *   `layerMasks.ts` 44);
+ * - the World's sun (`worldSun`: the flagged directional light, else the brightest) carries `MAIN`, and while a feature
+ *   contributes a sun to the lighting rig (`CoreRenderHost.contributed`, ADR 0252) that light shines as the sky has it:
+ *   along `−direction`, with the contributed linear colour and intensity (`applySun`, 853 to 859);
+ * - the flags: `ENABLED` while the component is active and enabled (a light that is off keeps its row, as Babylon keeps
+ *   its light at zero intensity), `CASTS_SHADOWS`, `CONTACT_SHADOWS` and `BAKED` as columns only (shadows are CM2: the core
+ *   frame draws none), and `MAIN`.
+ * - its `importance`: its brightness (intensity in the shader's scale times the colour's luminance), the order a view
+ *   keeps its non-clustered lights in.
+ *
+ * **Not here**: area lights (task D9″ warns them: `cannotDraw.ts`'s `areaLights`), cookies and IES profiles (the
+ * columns stay 0), the area, tangent and shadow columns, and the default sun and ambient a World with no light gets on
+ * Babylon's side (`addDefaultLights`): the row of the lighting rig that sets them waits for the colour pass (F5).
+ *
+ * **Cost.** A steady frame reads each light's version, node transform version, render origin and colour (a map
+ * lookup a light) and writes nothing: a light is rewritten only when one of them moved. Nothing is allocated a frame.
+ * A removed light's row is given back (`release`, or the sweep of a light that left the World unannounced).
+ *
+ * Imports nothing of Babylon and nothing under `render/babylon/` (`src/engine/tests/coreFramePath.test.ts`).
+ */
+import type { Component } from "../../../core/Component";
+import type { World } from "../../../core/World";
+import { Light } from "../../components";
+import { effectiveLightUnit, lightIntensityScale } from "../../exposure";
+import { renderSpace } from "../../renderOrigin";
+import { LIGHT, LIGHT_FLAGS, LIGHT_KIND_AMBIENT, LIGHT_KIND_DIRECTIONAL, LIGHT_KIND_POINT, LIGHT_KIND_SPOT } from "../abi";
+import type { FrameCapacities } from "../CoreHost";
+import { LightWriter, lightRow, type LightRow } from "../LightWriter";
+import type { CoreFrameContext, RowWriter, RowWriterFactory } from "./hooks";
+
+/** What the writer last wrote for one light, to leave a light that did not change alone. */
+interface Mirrored {
+  /** The row's handle (0: none yet, or the host refused it). */
+  handle: number;
+  /** The row the handle named at the last write (0: not written). */
+  row: number;
+  /** What the row was written from. */
+  version: number;
+  transform: number;
+  origin: number;
+  active: boolean;
+  main: boolean;
+  /** The sky's sun contribution the row was written with (the writer's `sunEpoch`), −1 for a light that is not main. */
+  sun: number;
+  r: number;
+  g: number;
+  b: number;
+  /** The frame this light was last seen in the World's list. */
+  seen: number;
+}
+
+const DEG = Math.PI / 180;
+
+/** Babylon's `toLinearSpace` (`Color3.toLinearSpaceToRef`, a 2.2 power: `lighting.ts` 985). */
+const linear = (c: number): number => Math.pow(Math.max(0, c), 2.2);
+
+/**
+ * How bright a light looks, to pick the sun: `worldSun`'s measure (`sunLight.ts`: intensity × the colour's Rec. 709
+ * luminance in linear space), here for the light as written.
+ */
+function brightness(l: Light): number {
+  const { r, g, b } = l.color;
+  return Math.max(0, l.intensity) * (0.2126 * r ** 2.2 + 0.7152 * g ** 2.2 + 0.0722 * b ** 2.2);
+}
+
+/** The kind column of a light's type, or −1 for the types the core frame has no rows for yet (area lights). */
+function kindOf(type: string): number {
+  switch (type) {
+    case "directional":
+      return LIGHT_KIND_DIRECTIONAL;
+    case "point":
+      return LIGHT_KIND_POINT;
+    case "spot":
+      return LIGHT_KIND_SPOT;
+    case "ambient":
+      return LIGHT_KIND_AMBIENT;
+    default:
+      return -1;
+  }
+}
+
+/** The writer of one surface: see the file's header. */
+class LightRows implements RowWriter {
+  private readonly writer = new LightWriter();
+  private readonly row: LightRow = lightRow();
+  private readonly mirrored = new Map<Light, Mirrored>();
+  private world: World | null = null;
+  /** Lights the World holds that have rows (area lights have none). */
+  private wanted = 0;
+  /** Counts the frames written, to tell the lights a frame saw from those that left. */
+  private stamp = 0;
+  /** The sky's sun contribution as last seen, and a counter that moves when it changes. */
+  private sunEpoch = 0;
+  private sunSeen = false;
+  private sunD0 = 0;
+  private sunD1 = 0;
+  private sunD2 = 0;
+  private sunR = 0;
+  private sunG = 0;
+  private sunB = 0;
+  private sunI = 0;
+
+  constructor(private readonly context: CoreFrameContext) {}
+
+  sync(world: World): void {
+    this.world = world;
+    const lights = world._componentsOfType(Light);
+    let wanted = 0;
+    for (let i = 0; i < lights.length; i++) if (kindOf(lights[i]!.type) >= 0) wanted++;
+    this.wanted = wanted;
+  }
+
+  prepare(capacities: FrameCapacities): void {
+    const host = this.context.host;
+    capacities.lights = Math.max(capacities.lights ?? 0, this.wanted);
+    this.writer.request(host); // the core's lists, where the host serves them to a core frame (a `CoreHost.ts` line, see the report)
+    this.writer.reserve(host, this.wanted);
+  }
+
+  write(): void {
+    const world = this.world;
+    if (world === null) return;
+    const host = this.context.host, writer = this.writer, row = this.row, map = this.mirrored;
+    const lights = world._componentsOfType(Light);
+    const stamp = ++this.stamp;
+    const space = renderSpace(world), origin = space.frame.epoch;
+    const contributed = this.context.renderHost.contributed.sun ?? null;
+    this.watchSun(contributed);
+    // The sun: the flagged directional light, else the brightest (`worldSun`'s rule, without its allocation).
+    let sun: Light | null = null, flagged: Light | null = null, brightest: Light | null = null;
+    for (let i = 0; i < lights.length; i++) {
+      const l = lights[i]!;
+      if (l.type !== "directional" || !l.isActiveAndEnabled) continue;
+      if (!brightest || brightness(l) > brightness(brightest)) brightest = l;
+      if (l.sun && (!flagged || brightness(l) > brightness(flagged))) flagged = l;
+    }
+    sun = flagged ?? brightest;
+    for (let i = 0; i < lights.length; i++) {
+      const l = lights[i]!;
+      const kind = kindOf(l.type);
+      let m = map.get(l);
+      if (kind < 0) {
+        // An area light has no row: one that was a point light before gives its row back.
+        if (m !== undefined) this.drop(l, m);
+        continue;
+      }
+      if (m === undefined) {
+        m = { handle: 0, row: 0, version: -1, transform: -1, origin: -1, active: false, main: false, sun: -1, r: NaN, g: NaN, b: NaN, seen: stamp };
+        map.set(l, m);
+      }
+      m.seen = stamp;
+      const e = l.node.entity;
+      const active = l.isActiveAndEnabled, main = l === sun;
+      const c = l.color;
+      const sunEpoch = main && contributed !== null ? this.sunEpoch : -1;
+      if (m.handle !== 0 && m.row !== 0 && m.version === l._version && m.transform === world.tVersion[e] && m.origin === origin && m.active === active && m.main === main && m.sun === sunEpoch && m.r === c.r && m.g === c.g && m.b === c.b) continue;
+      if (m.handle === 0) {
+        m.handle = writer.alloc(host);
+        if (m.handle === 0) continue; // the table is full: reserved for the next frame (`prepare`)
+      }
+      const matrix = space.matrix(world, e), o = e * 16;
+      const unit = effectiveLightUnit(l.type, l.unit ?? "legacy");
+      let intensity = Math.max(0, l.intensity);
+      if (unit !== "legacy") intensity *= lightIntensityScale(l.type, unit, l.width, l.height, l.areaShape);
+      let r = linear(c.r), g = linear(c.g), b = linear(c.b);
+      row.kind = kind;
+      row.flags = (active ? LIGHT_FLAGS.ENABLED : 0) | (main ? LIGHT_FLAGS.MAIN : 0) | (kind !== LIGHT_KIND_AMBIENT && l.castShadows ? LIGHT_FLAGS.CASTS_SHADOWS : 0) | (kind !== LIGHT_KIND_AMBIENT && l.contactShadows ? LIGHT_FLAGS.CONTACT_SHADOWS : 0) | (l.bakeMode === "baked" ? LIGHT_FLAGS.BAKED : 0);
+      row.x = matrix[o + 12]!;
+      row.y = matrix[o + 13]!;
+      row.z = matrix[o + 14]!;
+      // The reach only point and spot lights have; 0 (no limit) is written after the row, below.
+      const reach = kind === LIGHT_KIND_POINT || kind === LIGHT_KIND_SPOT ? l.range : 0;
+      row.range = reach > 0 ? reach : 1;
+      row.layerMask = l.cullingMask >>> 0;
+      row.spotOuter = 0;
+      row.spotInner = 0;
+      if (kind === LIGHT_KIND_AMBIENT) {
+        row.dx = 0;
+        row.dy = 1;
+        row.dz = 0;
+      } else {
+        // +Z, where cameras look too; a node scaled to nothing along it has no direction and shines along +Z (Babylon's keeps its last one: `pose`, 1157).
+        row.dx = 0;
+        row.dy = 0;
+        row.dz = 1;
+        const x = matrix[o + 8]!, y = matrix[o + 9]!, z = matrix[o + 10]!, len = Math.sqrt(x * x + y * y + z * z);
+        if (len > 1e-12 && Number.isFinite(len)) {
+          row.dx = x / len;
+          row.dy = y / len;
+          row.dz = z / len;
+        }
+        if (kind === LIGHT_KIND_SPOT) {
+          const angle = (Math.min(Math.max(l.spotAngle, 1), 179) * Math.PI) / 180;
+          row.spotOuter = angle;
+          row.spotInner = angle * (1 - Math.min(Math.max(l.spotSoftness, 0), 1));
+        }
+      }
+      if (main && contributed !== null && kind === LIGHT_KIND_DIRECTIONAL) {
+        // The sky drives the sun (`applySun`, 853 to 859): along minus the direction toward it, in its colour and intensity.
+        row.dx = -contributed.direction[0]!;
+        row.dy = -contributed.direction[1]!;
+        row.dz = -contributed.direction[2]!;
+        r = contributed.color[0]!;
+        g = contributed.color[1]!;
+        b = contributed.color[2]!;
+        intensity = Math.max(0, contributed.intensity);
+      }
+      row.r = r;
+      row.g = g;
+      row.b = b;
+      row.intensity = intensity;
+      row.importance = intensity * (0.2126 * r + 0.7152 * g + 0.0722 * b);
+      const at = writer.write(host, m.handle, row);
+      if (at === 0) {
+        // A stale handle (the host was replaced under it): a new row the next frame.
+        m.handle = 0;
+        m.row = 0;
+        continue;
+      }
+      // "No limit" is a 0 reach in the table; the writer gives a non-positive reach the least positive one.
+      if (reach <= 0) host.table(LIGHT).positionRange[at * 4 + 3] = 0;
+      m.row = at;
+      m.version = l._version;
+      m.transform = world.tVersion[e]!;
+      m.origin = origin;
+      m.active = active;
+      m.main = main;
+      m.sun = sunEpoch;
+      m.r = c.r;
+      m.g = c.g;
+      m.b = c.b;
+    }
+    // A light that left the World without being released: its row goes back.
+    if (map.size > lights.length) {
+      for (const [l, m] of map) if (m.seen !== stamp) this.drop(l, m);
+    }
+  }
+
+  release(component: Component): void {
+    if (!(component instanceof Light)) return;
+    const m = this.mirrored.get(component);
+    if (m !== undefined) this.drop(component, m);
+  }
+
+  releaseWorld(): void {
+    for (const [l, m] of this.mirrored) this.drop(l, m);
+    this.world = null;
+    this.wanted = 0;
+  }
+
+  dispose(): void {
+    this.mirrored.clear();
+    this.world = null;
+  }
+
+  /** Gives back `l`'s row and forgets it. */
+  private drop(l: Light, m: Mirrored): void {
+    this.writer.free(this.context.host, m.handle);
+    this.mirrored.delete(l);
+  }
+
+  /** Moves `sunEpoch` when the contribution's values changed since the last frame (a main light is then rewritten). */
+  private watchSun(c: { readonly direction: readonly number[]; readonly color: readonly number[]; readonly intensity: number } | null): void {
+    if (c === null) {
+      if (this.sunSeen) {
+        this.sunSeen = false;
+        this.sunEpoch++;
+      }
+      return;
+    }
+    const d = c.direction, k = c.color;
+    if (this.sunSeen && this.sunD0 === d[0] && this.sunD1 === d[1] && this.sunD2 === d[2] && this.sunR === k[0] && this.sunG === k[1] && this.sunB === k[2] && this.sunI === c.intensity) return;
+    this.sunSeen = true;
+    this.sunD0 = d[0]!;
+    this.sunD1 = d[1]!;
+    this.sunD2 = d[2]!;
+    this.sunR = k[0]!;
+    this.sunG = k[1]!;
+    this.sunB = k[2]!;
+    this.sunI = c.intensity;
+    this.sunEpoch++;
+  }
+}
+
+/** The row writer for a World's lights (registered in `hooks.ts`). */
+export const lightRows: RowWriterFactory = (context) => new LightRows(context);
