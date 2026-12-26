@@ -362,11 +362,14 @@ export function rowVerdict(row, results, errors = [], prior = null) {
 /**
  * What differs between the scenes the captures held (`held` of each capture: holdStation's answer), as lines: the clock
  * (`Time.time`, which the paused start keeps at 0), the camera poses at a station, and the mesh renderers' world poses.
- * Empty when every capture of a station held the same scene, which is what makes the floor near zero possible.
+ * Empty when every capture of a station in a set held the same scene, which is what makes the floor near zero possible.
  */
 export function heldDifferences(captures) {
   const lines = [];
-  for (const [station, group] of by(captures, (c) => c.station)) {
+  // Like with like: a station's captures in one set (a set may change what the scene holds, and the shadows set's cache
+  // sequence moves the movers between its own steps, each its own station).
+  for (const [, group] of by(captures, (c) => `${c.station}\n${c.set}`)) {
+    const station = group[0].station;
     const first = group[0];
     for (const c of group.slice(1)) {
       const where = `${c.arm} load ${c.load} ${c.set} capture ${c.capture} at ${station}`;

@@ -10,19 +10,26 @@
 //   `DepthStencilForCSMShadowGenerator-light:<name>` (`cascadedShadowGenerator.pure.js` `_createTargetRenderTexture`),
 //   which the WebGPU texture helper wraps as `BabylonWebGPUDevice<n>_Texture2D_<label>_InternalUniqueId<id>_<w>x<h>x<l>_…`
 //   (`webgpuTextureManager.js` `createTexture`); a spot light's (and a directional light's plain) map is the depth of its
-//   `ShadowGenerator`, `DepthStencilForShadowGenerator-light:<name>` (`shadowGenerator.js` 694), one layer; a point
-//   light's faces are its generator's cube colour target `light:<name>_shadowMap` (six layers, half float). The caches
-//   are `myco cascade <n> depth|color` (`cascadeCopy.ts` `layer`) and `light:<name>_shadowMap_static` (`localShadows.ts`
-//   391 to 400).
+//   `ShadowGenerator`, `DepthStencilForShadowGenerator-light:<name>` (`shadowGenerator.js` 694), one layer. A point
+//   light's faces are its generator's cube colour target (six layers, half float, red the distance), whose texture
+//   carries no name: `createRenderTargetCubeTexture` (`engine.renderTargetCube.pure.js`) labels no texture, so Babylon's
+//   helper calls it `…_TextureCube_InternalUniqueId<id>_…`. Its depth cube is labelled
+//   `DepthStencilForShadowGenerator-light:<name>` (six layers), so the 6-layer colour target a render pass draws with
+//   that depth is the light's point map, face k its layer k (`webgpuEngine.pure.js` `bindFramebuffer`: `baseArrayLayer`
+//   the face). A label `light:<name>_shadowMap` on a 6-layer texture is taken as well. The caches: `myco cascade <n>
+//   depth|color` (`cascadeCopy.ts` `layer`) and the point map's static cube (`localShadows.ts` `fillCache`, unnamed as
+//   well): the 6-layer colour target a pass draws while sampling a point map.
 // - The core's path: the frame graph labels each target `<creating pass>/target/<name>` (`graph/compile.rs` `allocate`),
-//   with the names of `graph/names.rs`: `shadow.cascades`, `shadow.spot`, `shadow.point`; its caches
-//   `shadow.cascades.saved` and `shadow.point.saved`.
+//   with the names of `graph/names.rs`: `shadow.cascades`, `shadow.spot`, `shadow.point` (`shadow.point.depth` is the
+//   point faces' depth buffer, not a map); its caches `shadow.cascades.saved` and `shadow.point.saved`.
 //
 // WHAT A LAYER DID IN THE FRAME: while armed, every render pass that draws into a layer of a map (the attachment's view
-// names the layer: `baseArrayLayer`), and every copy into or out of one (`copyTextureToTexture`, whose origin's z is the
-// layer), is recorded with the engine frame it ran in (`Time.frameCount`, the public clock). A pass that samples one of
-// the map's caches (or Babylon's cascade restore pass, `myco cascade restore`) restores the layer; a copy into the layer
-// restores it; a copy out of it saves it. shadows/lib.mjs `layerState` reads the events.
+// names the layer: `baseArrayLayer`; a view of a whole one-layer texture, as the core's one-light spot array is drawn,
+// is its layer 0), and every copy into or out of one (`copyTextureToTexture`, whose origin's z is the layer), is
+// recorded with the engine frame it ran in (`Time.frameCount`, the public clock). A pass that samples one of the map's
+// caches (or Babylon's cascade restore pass, `myco cascade restore`) restores the layer; a copy into the layer restores
+// it; a copy out of it, or Babylon's pass that fills the point cache from it, saves it. shadows/lib.mjs `layerState`
+// reads the events.
 //
 // WHAT IS READ: at `stop` (the end of the one armed frame, `captureOneFrame`), every layer of every live map, copied on
 // an encoder of its own and submitted then: the maps as that frame left them, whether it drew them or kept them.
@@ -54,8 +61,13 @@ export function installShadowCapture(g, arm) {
   const CORE_CACHE = /^[^/]+\/target\/shadow\.[a-z.]*saved$/;
   const RESTORE_PASS = /^myco cascade restore$/;
 
+  // A point light's cube colour target carries no name (`createRenderTargetCubeTexture` labels no texture); its depth
+  // texture does, so a 6-layer colour target drawn with that depth is the light's point map.
+  const POINT_DEPTH = new RegExp(`DepthStencilForShadowGenerator-light:(.*?)${END}`);
+
   const maps = new Map(); // GPUTexture -> { map, light, label }
   const caches = new WeakSet();
+  const pointDepths = new WeakMap(); // Babylon: a point light's depth cube -> the light's name
   const viewOf = new WeakMap(); // GPUTextureView -> { texture, base, count }
   const textureDevice = new WeakMap();
   const encoderDevice = new WeakMap();
@@ -89,6 +101,8 @@ export function installShadowCapture(g, arm) {
       return m ? { map: m[1], light: null } : null;
     }
     if (BABYLON_CACHES.some((re) => re.test(label))) return "cache";
+    const depth = POINT_DEPTH.exec(label);
+    if (depth && layers === 6) return { pointDepth: depth[1] };
     for (const rule of BABYLON_MAPS) {
       const m = rule.re.exec(label);
       if (m) return rule.layers(layers) ? { map: rule.map, light: m[1] } : null;
@@ -103,6 +117,7 @@ export function installShadowCapture(g, arm) {
       textureDevice.set(texture, this);
       const kind = classify(descriptor?.label ?? "", layersOf(texture));
       if (kind === "cache") caches.add(texture);
+      else if (kind?.pointDepth !== undefined) pointDepths.set(texture, kind.pointDepth);
       else if (kind) maps.set(texture, { ...kind, label: descriptor?.label ?? "" });
       return texture;
     },
@@ -160,17 +175,29 @@ export function installShadowCapture(g, arm) {
   wrap(g.GPUCommandEncoder.prototype, "beginRenderPass", (original) =>
     function (descriptor) {
       const pass = original.call(this, descriptor);
-      if (!state.armed) return pass;
+      const colour = (descriptor?.colorAttachments ?? []).filter(Boolean).map((a) => ({ v: viewOf.get(a.view), loadOp: a.loadOp })).filter((a) => a.v);
+      const ds = descriptor?.depthStencilAttachment;
+      const depth = ds ? viewOf.get(ds.view) : null;
+      // Babylon's point map: the 6-layer colour target drawn with a point light's depth cube (found armed or not).
+      const light = depth ? pointDepths.get(depth.texture) : undefined;
+      if (light !== undefined) {
+        for (const a of colour) {
+          const t = a.v.texture;
+          if (!maps.has(t) && !caches.has(t) && layersOf(t) === 6) maps.set(t, { map: "shadow.point", light, label: t.label ?? "", foundBy: `drawn with DepthStencilForShadowGenerator-light:${light}` });
+        }
+      }
+      // A 6-layer colour target that is no map: Babylon's point cache when the pass samples a point map (`end`).
+      const candidates = arm === "babylon" ? colour.filter((a) => !maps.has(a.v.texture) && layersOf(a.v.texture) === 6).map((a) => a.v) : [];
       const layers = [];
-      const attach = (view, loadOp) => {
-        const v = view && viewOf.get(view);
+      const attach = (v, loadOp) => {
         if (!v || !maps.has(v.texture)) return;
         for (let k = 0; k < v.count; k++) layers.push({ texture: v.texture, layer: v.base + k, clear: loadOp === "clear" });
       };
-      for (const a of descriptor?.colorAttachments ?? []) if (a) attach(a.view, a.loadOp);
-      const ds = descriptor?.depthStencilAttachment;
-      if (ds) attach(ds.view, ds.depthLoadOp);
-      if (layers.length) passes.set(pass, { label: descriptor?.label ?? "", layers, sampled: new Set() });
+      if (state.armed) {
+        for (const a of colour) attach(a.v, a.loadOp);
+        if (ds) attach(depth, ds.depthLoadOp);
+      }
+      if (layers.length || candidates.length) passes.set(pass, { label: descriptor?.label ?? "", layers, candidates, sampled: new Set() });
       return pass;
     },
   );
@@ -187,6 +214,15 @@ export function installShadowCapture(g, arm) {
       const info = passes.get(this);
       if (info) {
         passes.delete(this);
+        // Babylon's point cache: a pass into a 6-layer colour target that samples a point map copies the map's face (the
+        // target's layer) into it: the target is a cache, and the face is saved.
+        const sampledPoint = [...info.sampled].find((t) => maps.get(t)?.map === "shadow.point");
+        if (sampledPoint) {
+          for (const v of info.candidates) {
+            caches.add(v.texture);
+            if (state.armed) for (let k = 0; k < v.count; k++) record(sampledPoint, v.base + k, { op: "save", into: v.texture.label ?? "", intoCache: true, pass: info.label });
+          }
+        }
         if (state.armed) {
           const restores = RESTORE_PASS.test(info.label) || [...info.sampled].some((t) => caches.has(t));
           for (const l of info.layers) record(l.texture, l.layer, { op: restores ? "restore" : "draw", clear: l.clear, pass: info.label });
@@ -236,7 +272,7 @@ export function installShadowCapture(g, arm) {
         const buffer = device.createBuffer({ label: `h1 capture ${key}`, size: bytesPerRow * height, usage: MAP_READ | COPY_DST });
         encoder.copyTextureToBuffer({ texture, aspect, origin: { x: 0, y: 0, z: layer } }, { buffer, bytesPerRow, rowsPerImage: height }, { width, height, depthOrArrayLayers: 1 });
         const events = state.events.get(texture)?.get(layer) ?? [];
-        state.slots.set(key, { key, map: info.map, light: info.light, layer, layers: layersOf(texture), width, height, gpuFormat: format, bytesPerRow, textureLabel: info.label, events, buffer, device });
+        state.slots.set(key, { key, map: info.map, light: info.light, layer, layers: layersOf(texture), width, height, gpuFormat: format, bytesPerRow, textureLabel: info.label, foundBy: info.foundBy ?? "label", events, buffer, device });
       }
     }
     for (const [device, encoder] of encoders) device.queue.submit([encoder.finish()]);
@@ -282,7 +318,7 @@ export function installShadowCapture(g, arm) {
         await s.buffer.mapAsync(g.GPUMapMode?.READ ?? 1);
         state.bytes.set(s.key, new Uint8Array(s.buffer.getMappedRange().slice(0)));
         s.buffer.unmap();
-        layers.push({ key: s.key, map: s.map, light: s.light, layer: s.layer, layers: s.layers, width: s.width, height: s.height, gpuFormat: s.gpuFormat, bytesPerRow: s.bytesPerRow, textureLabel: s.textureLabel, events: s.events });
+        layers.push({ key: s.key, map: s.map, light: s.light, layer: s.layer, layers: s.layers, width: s.width, height: s.height, gpuFormat: s.gpuFormat, bytesPerRow: s.bytesPerRow, textureLabel: s.textureLabel, foundBy: s.foundBy, events: s.events });
       }
       const labelled = [...maps.values()].map((m) => m.label).sort();
       return { layers, frames: [...state.frames].sort((a, b) => (a ?? -1) - (b ?? -1)), notes: state.notes.slice(), labelled };
@@ -385,7 +421,77 @@ export function applyStep(engine, a) {
  * layers by light from it (shadows/lib.mjs `resolveLayers`).
  */
 export function shadowScene(engine) {
-  const lights = engine.GameObject.findObjectsOfType(engine.Light).map((l) => ({ name: l.gameObject.name ?? "", type: l.type, castShadows: !!l.castShadows, enabled: l.enabled !== false }));
+  const colour = (c) => (c && typeof c.r === "number" ? { r: c.r, g: c.g, b: c.b } : { r: 1, g: 1, b: 1 });
+  const lights = engine.GameObject.findObjectsOfType(engine.Light).map((l) => ({ name: l.gameObject.name ?? "", type: l.type, castShadows: !!l.castShadows, enabled: (l.isActiveAndEnabled ?? l.enabled) !== false, sun: !!l.sun, intensity: typeof l.intensity === "number" ? l.intensity : 1, color: colour(l.color) }));
   const t = engine.Graphics.tier ?? {};
   return { lights, tier: { name: t.name ?? null, shadows: t.shadows ?? null, shadowCascades: t.shadowCascades ?? null, cascadedLights: t.cascadedLights ?? null, shadowDistance: t.shadowDistance ?? null, virtualShadows: t.virtualShadows ?? null, softShadows: t.softShadows ?? null } };
+}
+
+/**
+ * Installs the frame log on the page's global object `g` (an init script, before any page script): after each engine
+ * frame (the first animation frame callback that sees the public clock's `Time.frameCount` move), what the public
+ * figures say of it, `{ frame, pipelinesMade, shadersMade, drawCalls, deviceState }` (`Graphics.frameStats`, made in
+ * that frame; `Graphics.deviceState`); and every `[myco]` warning the page logs (`console.warn`), with the frame it came
+ * in. `g.__mycoFrameLog.drain()` reads the figures once more (the frame just drawn), returns `{ frames, warnings }`
+ * since the last drain, and empties both. Nothing public says whether pipelines are still compiling or a frame was not
+ * ready; the log reads only what is.
+ */
+export function installFrameLog(g) {
+  const KEY = "__mycoFrameLog";
+  const state = { frames: [], warnings: [], last: null };
+  const LIMIT = 4096;
+  const read = () => {
+    try {
+      const m = g.__myco;
+      if (!m?.Time) return;
+      const frame = m.Time.frameCount;
+      if (typeof frame !== "number" || frame === state.last) return;
+      state.last = frame;
+      const s = m.Graphics?.frameStats ?? {};
+      state.frames.push({ frame, pipelinesMade: s.pipelinesMade ?? null, shadersMade: s.shadersMade ?? null, drawCalls: s.drawCalls ?? null, deviceState: m.Graphics?.deviceState ?? null });
+      if (state.frames.length > LIMIT) state.frames.shift();
+    } catch {
+      // no World yet
+    }
+  };
+  const tick = () => {
+    read();
+    g.requestAnimationFrame(tick);
+  };
+  if (typeof g.requestAnimationFrame === "function") g.requestAnimationFrame(tick);
+  const console = g.console;
+  if (console && typeof console.warn === "function") {
+    const original = console.warn;
+    const text = (a) => {
+      if (typeof a === "string") return a;
+      if (a instanceof Error) return a.message;
+      try {
+        return JSON.stringify(a);
+      } catch {
+        return String(a);
+      }
+    };
+    console.warn = function (...args) {
+      const line = args.map(text).join(" ");
+      if (line.startsWith("[myco]") && state.warnings.length < LIMIT) {
+        let frame = null;
+        try {
+          frame = g.__myco?.Time?.frameCount ?? null;
+        } catch {
+          // no World yet
+        }
+        state.warnings.push({ text: line, frame });
+      }
+      return original.apply(this, args);
+    };
+  }
+  g[KEY] = {
+    drain() {
+      read();
+      const out = { frames: state.frames, warnings: state.warnings };
+      state.frames = [];
+      state.warnings = [];
+      return out;
+    },
+  };
 }

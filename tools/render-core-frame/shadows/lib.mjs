@@ -1,57 +1,68 @@
-// The reference harness's shadow maps (task H1, ruling R83; core-frame.md §3 f2's exit, §4.1): the pure parts. Which
-// light, cascade or face a captured layer belongs to, what the layer did in the frame (redrawn, restored from the
-// cache, left), the cache sequence's steps, and the comparison of the `shadows` set: the pairs, each pair's numbers
-// under the depth-step rule, and each row's verdict. shadows/page.mjs is the code the page runs; run.mjs does the
-// browser and the files; results.mjs runs the pairs this plans.
+// The reference harness's shadow maps (task H1, ruling R83; core-frame.md §3 f2's exit, §4.1; corrected by H3 once the
+// core drew its maps): the pure parts. Which light, cascade or face a captured layer belongs to, what the layer did in
+// the frame (its passes in order, and in a word: redrawn, restored from the cache, left), the cache sequence's steps
+// and what each recorded, and the comparison of the `shadows` set: the pairs, each pair's numbers under the depth-step
+// rule, and each row's verdict. shadows/page.mjs is the code the page runs; run.mjs does the browser and the files;
+// results.mjs runs the pairs this plans.
 //
-// THE MAPS (`render-core/src/graph/names.rs`, with Babylon's counterpart of each, read by label: shadows/page.mjs):
-// - `shadow.cascades`, depth32float: one layer a cascade of a cascaded sun, light-major (`cascade_layer`: layer `light *
-//   cascades + cascade`). Babylon: one depth array a sun, a layer a cascade.
-// - `shadow.spot`, depth32float: one layer a shadowed spot light. Babylon: one 2D depth map a light.
-// - `shadow.point`, rgba16float: six layers a shadowed point light, faces in WebGPU's order (+X, -X, +Y, -Y, +Z, -Z).
-//   Babylon: one cube colour target a light, the same order (a cube's layers), half float.
-// The core numbers its lights; Babylon names them (`light:<node name>`). A core layer's light is the `n`th light of its
-// kind that casts (in the World's order, `GameObject.findObjectsOfType(Light)`), cascaded suns the first
-// `Graphics.tier.cascadedLights` of the directional ones (`resolveLayers`): an assumption the report repeats.
+// THE MAPS (`render-core/src/graph/names.rs`, `passes/shadows.rs` and `passes/local_shadows.rs`; Babylon's counterpart
+// of each found as shadows/page.mjs says):
+// - `shadow.cascades`, depth32float, `Graphics.tier.cascadedLights × shadowCascades` layers: layer `slot × cascades +
+//   cascade`, a slot a cascaded light. Babylon: one depth array a cascaded sun, a layer a cascade.
+// - `shadow.spot`, depth32float, no colour target: a layer a shadowed spot light (an array of one layer is drawn
+//   through a view of the whole texture). Babylon: one 2D depth map a light.
+// - `shadow.point`, rgba16float, six layers a shadowed point light, cleared to 1, with its own depth buffer
+//   (`shadow.point.depth`, not compared): red = (distance + near) / (near + far) + bias. Babylon: one cube colour target
+//   a light, the same value in red (`shadowMapFragment`: `depthSM = (length(vPositionWSM - lightDataSM) + depthValuesSM.x)
+//   / depthValuesSM.y + biasAndScaleSM.x`, cleared to 1). Layer k pairs with Babylon's layer k: the face Babylon draws
+//   looking along `PointLight.getShadowDirection(k)` (+X, -X, -Y, +Y, +Z, -Z: its ±Y swapped against WebGPU's cube
+//   order, and sampled with y negated), which the core keeps as Babylon does. A face is named `face<k>(<direction>)`.
+//
+// WHICH LIGHT A CORE LAYER IS (`render-plan/src/shadows/mod.rs`): the cascaded lights take slots in the core's order:
+// the frame's main light first when it is cascaded (`light_flags::MAIN`: the World's sun, `sunLight.ts` `worldSun`:
+// the enabled directional light flagged `sun`, the brightest of them, else the brightest enabled directional light),
+// then the other cascaded lights in light row order; the cascaded lights are the first `cascadedLights` directional
+// lights that cast and are on, in the World's order (`lightRows.ts`). Local maps: the n-th shadowed spot (point) light
+// in light row order. The harness cannot see light rows: it takes the World's order (`GameObject.findObjectsOfType(
+// Light)`) for it, which holds while no light was removed and another added (a freed row is reused); a light the core
+// leaves out of the local maps (its budget, `SHADOW_LEFT`) shifts the rest, and the harness cannot see that either.
+// A slot with no light the harness can name is `slot<s>`.
 //
 // THE RULE: a depth map's layers compare by `depthCompare.mjs` within one depth step of depth32float (2^-24), the exit
-// check's rule; a point face compares its red channel alone, the distance metric both renderers keep there (Babylon's
-// shadow depth shader writes `vec4(depthSM, 1, 1, 1)` and clears to 1: `ShadersWGSL/ShadersInclude/shadowMapFragment.js`,
-// `shadowGenerator.js` 792 to 803; what the core keeps in green, blue and alpha is not defined), within one step of
-// half float between 0.5 and 1 (2^-11). Babylon's layers are its render targets, which it draws upside down on WebGPU
-// (compare.mjs ORIENTATION), so they are turned before they are compared, as its other targets are; a pair that reads
-// better unturned, or with one side's depth inverted (1 - d: a reversed depth), is noted.
+// check's rule; a point face compares its red channel alone within one step of half float between 0.5 and 1 (2^-11).
+// Both renderers store a map's rows the same way (the core's rows carry `cascade_flags::FLIP_Y` as Babylon's draw is
+// flipped on WebGPU): neither side is turned. A pair that reads better with one side mirrored top to bottom, or with one
+// side's depth inverted (1 - d: a reversed depth), is noted.
 import { compareTargets, FLOAT_TOLERANCE } from "../babylon/lib.mjs";
 import { depthCompare, depthStep } from "../../render-core-proof/depthCompare.mjs";
 import { flipRows, rowVerdict } from "../compare.mjs";
 
 /** The core's shadow maps the harness compares, in the order the report lists them. */
 export const SHADOW_MAPS = Object.freeze(["shadow.cascades", "shadow.spot", "shadow.point"]);
-/** A point light's faces, in WebGPU's (and a cube's) layer order. */
-export const FACES = Object.freeze(["+x", "-x", "+y", "-y", "+z", "-z"]);
+/** The direction Babylon draws a point light's layer k looking along (`PointLight.getShadowDirection`). */
+export const FACE_DIRECTIONS = Object.freeze(["+x", "-x", "-y", "+y", "+z", "-z"]);
 /** One step of depth32float, the depth maps' rule. */
 export const DEPTH_STEP = depthStep("depth32float");
 /** One step of half float between 0.5 and 1 (the widest spacing of a distance in 0 to 1), the point faces' rule. */
 export const POINT_STEP = 2 ** -11;
 
 /**
- * What the comparison assumes of the core's maps, written while their passes were being built (C17, C7a), repeated in
- * every report of the set so a row that fails for one of them is read as such.
+ * What the comparison still assumes of the two sides, repeated in every report of the set so a row that fails for one
+ * of them is read as such. What the core's authors stated (the maps, their layers, the stored rows) is no longer here.
  */
 export const SHADOW_ASSUMPTIONS = Object.freeze([
-  "the core's maps are the frame graph's targets labelled <pass>/target/shadow.cascades, shadow.spot and shadow.point (graph/names.rs), one texture each, layered as names.rs says (cascades light-major, six point faces a light in WebGPU's order)",
-  "the core numbers its shadowed lights of a kind in the World's order (GameObject.findObjectsOfType(Light)), its cascaded suns the first Graphics.tier.cascadedLights directional lights that cast",
-  "the core stores a map's rows as its other targets, row 0 at the top of the light's view (Babylon's layers, drawn upside down on WebGPU, are turned to match)",
-  "the core writes the depth convention Babylon's maps hold (depth32float, the same near and far; not reversed unless Babylon's is) and a point face's normalised distance in red as Babylon's depth shader does",
-  "the core restores a kept layer by a copy into it from shadow.cascades.saved or shadow.point.saved (ruling R80), or by a pass that samples one, and clears a layer it draws again",
-  "the core draws a local light's map whether or not its light reaches the camera's view, as Babylon's path does",
+  "a core layer's light: the cascaded lights take slots main light first (the World's sun, flagged or brightest), then light row order; the local maps go in light row order; the harness takes the World's order (GameObject.findObjectsOfType(Light)) for light row order, which a removed and re-added light, or a local light the core's budget leaves out, would break",
+  "a point light's layer k pairs with Babylon's layer k (Babylon draws it looking along +X, -X, -Y, +Y, +Z, -Z), the core keeping its faces as Babylon does",
+  "Babylon's point map is the 6-layer colour target its render passes draw with the depth texture DepthStencilForShadowGenerator-light:<name> (the cube's own label carries no name); its cache cube is the 6-layer colour target a pass draws while sampling the map",
+  "the core restores a kept layer by a copy into it from a *.saved array (or a pass that samples one) and clears a layer it draws again",
+  "the frame figures are what Graphics.frameStats says after each engine frame (pipelinesMade, shadersMade, drawCalls) and Graphics.deviceState; nothing public says whether pipelines are still compiling or a frame was not ready",
 ]);
 
-/** A layer's row name: `shadow.cascades/<light>/cascade<k>`, `shadow.spot/<light>`, `shadow.point/<light>/<face>`. */
+/** A layer's row name: `shadow.cascades/<light>/cascade<k>`, `shadow.spot/<light>`, `shadow.point/<light>/face<k>(<dir>)`. */
 export function shadowTarget(map, light, { cascade = 0, face = 0 } = {}) {
   if (map === "shadow.cascades") return `${map}/${light}/cascade${cascade}`;
   if (map === "shadow.spot") return `${map}/${light}`;
-  if (map === "shadow.point") return `${map}/${light}/${FACES[face]}`;
+  if (map === "shadow.point") return `${map}/${light}/face${face}(${FACE_DIRECTIONS[face] ?? "?"})`;
   throw new Error(`"${map}" is not one of the shadow maps (${SHADOW_MAPS.join(", ")})`);
 }
 
@@ -60,40 +71,66 @@ export function shadowFileName(target) {
   return `${target.replace(/[^A-Za-z0-9_.+-]/g, "_")}.mtgt`;
 }
 
-/** The lights that cast, by kind, from shadows/page.mjs `shadowScene`'s answer. */
+/** How bright a light looks, as `sunLight.ts` picks the sun: intensity × the luminance of its colour in linear space. */
+function brightness(l) {
+  const c = l.color ?? { r: 1, g: 1, b: 1 };
+  return Math.max(0, l.intensity ?? 1) * (0.2126 * c.r ** 2.2 + 0.7152 * c.g ** 2.2 + 0.0722 * c.b ** 2.2);
+}
+
+/**
+ * The World's sun as the core's light rows mark it (`MAIN`): of the enabled directional lights, the brightest flagged
+ * `sun`, else the brightest; ties to the first. Null when there is none.
+ */
+export function mainLight(scene) {
+  let flagged = null, brightest = null;
+  for (const l of scene?.lights ?? []) {
+    if (l.type !== "directional" || !l.enabled) continue;
+    if (!brightest || brightness(l) > brightness(brightest)) brightest = l;
+    if (l.sun && (!flagged || brightness(l) > brightness(flagged))) flagged = l;
+  }
+  return flagged ?? brightest;
+}
+
+/**
+ * The lights that cast, by kind, from shadows/page.mjs `shadowScene`'s answer: `cascadedSuns` in the core's slot order
+ * (the main light first when it is one of them, then the World's order), the first `Graphics.tier.cascadedLights` of the
+ * casting directional lights; `plainSuns` the rest; `spots` and `points` in the World's order; `main` the sun.
+ */
 export function castingLights(scene) {
   const casting = (scene?.lights ?? []).filter((l) => l.castShadows && l.enabled);
   const of = (type) => casting.filter((l) => l.type === type);
   const suns = of("directional");
-  const cascaded = Math.max(0, scene?.tier?.cascadedLights ?? 1);
-  return { suns, cascadedSuns: suns.slice(0, cascaded), plainSuns: suns.slice(cascaded), spots: of("spot"), points: of("point") };
+  const n = Math.max(0, scene?.tier?.cascadedLights ?? 1);
+  const cascaded = suns.slice(0, n);
+  const main = mainLight(scene);
+  const slots = main && cascaded.includes(main) ? [main, ...cascaded.filter((l) => l !== main)] : cascaded;
+  return { main, suns, cascadedSuns: slots, plainSuns: suns.slice(n), spots: of("spot"), points: of("point") };
 }
 
 /**
  * The captured layers of one arm (shadows/page.mjs `collect`'s `layers`) given their light and place: `{ layers,
- * notes }`, each layer `{ ...layer, light, lightIndex, cascade, face, target }` (`cascade` and `face` null where they
- * don't apply). Babylon's layers carry their light's name; the core's are numbered by light as the head of this file
- * says, with the cascades a light from `Graphics.tier.shadowCascades` (or the layer count over the cascaded suns). A
- * layer that is no light's (a spot array of no light is one layer: `names.rs` `shadow_array`), a directional light's
- * plain map (past the tier's cascaded lights: the core has no such map) or a light the World doesn't list is said in
- * `notes`; the last is kept under its own name.
+ * notes }`, each layer `{ ...layer, light, lightIndex, slot, cascade, face, unlit, target }` (`cascade` and `face` null
+ * where they don't apply; `slot` the core's slot or place; `unlit` true for a core layer of a slot no light the harness
+ * knows takes: it is named `slot<s>`). Babylon's layers carry their light's name; the core's are placed as the head of
+ * this file says, `Graphics.tier.shadowCascades` layers a cascaded light. A spot or point array of no light (one
+ * light's room), a directional light's plain map on Babylon's side (past the tier's cascaded lights: the core has none)
+ * and a light the World doesn't list are said in `notes`.
  */
 export function resolveLayers(arm, layers, scene) {
   const lights = castingLights(scene);
   const notes = [];
   const out = [];
   const byName = new Map((scene?.lights ?? []).map((l) => [l.name, l]));
-  const cascadesOf = (map) => {
-    const n = lights.cascadedSuns.length;
-    const count = layers.find((l) => l.map === map)?.layers ?? 0;
-    const tier = scene?.tier?.shadowCascades ?? null;
-    if (!n) return tier ?? count;
-    if (count % n || (tier && count / n !== tier)) notes.push(`core: shadow.cascades has ${count} layer(s) for ${n} cascaded sun(s) at ${tier ?? "?"} cascade(s) each`);
-    return count % n === 0 ? count / n : (tier ?? count);
+  const tier = scene?.tier ?? {};
+  const perLight = (count) => {
+    const cascades = tier.shadowCascades ?? (tier.cascadedLights ? count / tier.cascadedLights : count);
+    const want = tier.cascadedLights && tier.shadowCascades ? tier.cascadedLights * tier.shadowCascades : null;
+    if (want !== null && count !== want) notes.push(`core: shadow.cascades has ${count} layer(s), not ${tier.cascadedLights} cascaded light(s) × ${tier.shadowCascades} cascade(s)`);
+    return Math.max(1, Math.round(cascades));
   };
-  let perLight = null;
+  let cascades = null;
   for (const layer of layers) {
-    const at = { ...layer, lightIndex: null, cascade: null, face: null };
+    const at = { ...layer, lightIndex: null, slot: null, cascade: null, face: null, unlit: false };
     if (arm === "babylon") {
       const light = byName.get(layer.light);
       if (!light) notes.push(`babylon: ${layer.map} of "${layer.light}", a light the World doesn't list`);
@@ -103,28 +140,30 @@ export function resolveLayers(arm, layers, scene) {
       }
       const list = layer.map === "shadow.cascades" ? lights.cascadedSuns : layer.map === "shadow.spot" ? lights.spots : lights.points;
       const index = list.findIndex((l) => l.name === layer.light);
-      Object.assign(at, { lightIndex: index >= 0 ? index : null });
+      Object.assign(at, { lightIndex: index >= 0 ? index : null, slot: index >= 0 ? index : null });
       if (layer.map === "shadow.cascades") at.cascade = layer.layer;
       if (layer.map === "shadow.point") at.face = layer.layer;
     } else {
+      const name = (list, slot) => list[slot]?.name ?? null;
       if (layer.map === "shadow.cascades") {
-        perLight ??= cascadesOf("shadow.cascades");
-        const index = Math.floor(layer.layer / perLight);
-        Object.assign(at, { lightIndex: index, cascade: layer.layer % perLight, light: lights.cascadedSuns[index]?.name ?? `#${index}` });
+        cascades ??= perLight(layer.layers);
+        const slot = Math.floor(layer.layer / cascades);
+        Object.assign(at, { slot, lightIndex: slot, cascade: layer.layer % cascades, light: name(lights.cascadedSuns, slot) });
       } else if (layer.map === "shadow.spot") {
-        if (!lights.spots.length) {
+        if (!lights.spots.length && layer.layers === 1) {
           notes.push("core: shadow.spot holds no light's map (an array of no lights is one layer)");
           continue;
         }
-        Object.assign(at, { lightIndex: layer.layer, light: lights.spots[layer.layer]?.name ?? `#${layer.layer}` });
+        Object.assign(at, { slot: layer.layer, lightIndex: layer.layer, light: name(lights.spots, layer.layer) });
       } else {
-        if (!lights.points.length) {
-          notes.push("core: shadow.point holds no light's faces (an array of no lights is one layer)");
+        if (!lights.points.length && layer.layers <= 6) {
+          notes.push("core: shadow.point holds no light's faces (an array of no lights is one light's room)");
           continue;
         }
-        const index = Math.floor(layer.layer / 6);
-        Object.assign(at, { lightIndex: index, face: layer.layer % 6, light: lights.points[index]?.name ?? `#${index}` });
+        const slot = Math.floor(layer.layer / 6);
+        Object.assign(at, { slot, lightIndex: slot, face: layer.layer % 6, light: name(lights.points, slot) });
       }
+      if (at.light === null) Object.assign(at, { unlit: true, light: `slot${at.slot}` });
     }
     at.target = shadowTarget(at.map, at.light, { cascade: at.cascade ?? 0, face: at.face ?? 0 });
     out.push(at);
@@ -167,6 +206,31 @@ export function describeState(s) {
   return parts.join(", ");
 }
 
+/** A texture's label without Babylon's WebGPU wrapping (`BabylonWebGPUDevice0_Texture2D_…_InternalUniqueId12_…`). */
+export function shortLabel(label) {
+  return String(label ?? "").replace(/^BabylonWebGPUDevice\d+_Texture(?:2D|3D|Cube)_/, "").replace(/_InternalUniqueId\d+.*$/, "") || "?";
+}
+
+/**
+ * A layer's passes in the order the GPU got them, one phrase each: `clear, draw "<pass>"`, `load, draw "<pass>"`,
+ * `load, restore by "<pass>"` (a pass that samples a cache), `copy in from <texture>`, `copy out to <texture>`,
+ * `sampled into <texture> by "<pass>"` (Babylon's point cache filled by a pass), each `(cache)` when the other texture
+ * is a cache; prefixed `frame <n>:` when the events span more than one engine frame. Empty: nothing touched it.
+ */
+export function passList(events = []) {
+  const frames = new Set(events.map((e) => e.frame));
+  return events.map((e) => {
+    const cache = (flag) => (flag ? " (cache)" : "");
+    let s;
+    if (e.op === "draw") s = `${e.clear ? "clear" : "load"}, draw "${e.pass}"`;
+    else if (e.op === "restore" && e.copy) s = `copy in from ${shortLabel(e.from)}${cache(e.fromCache)}`;
+    else if (e.op === "restore") s = `${e.clear ? "clear" : "load"}, restore by "${e.pass}"`;
+    else if (e.op === "save" && e.pass) s = `sampled into ${shortLabel(e.into)} by "${e.pass}"${cache(e.intoCache)}`;
+    else s = `copy out to ${shortLabel(e.into)}${cache(e.intoCache)}`;
+    return frames.size > 1 ? `frame ${e.frame}: ${s}` : s;
+  });
+}
+
 // --- The cache sequence -----------------------------------------------------------------------------------------------
 
 /** Where the cameras and the shadowed point and spot lights go while away (metres), and a mover's step. */
@@ -174,64 +238,161 @@ export const SEQUENCE_OFFSETS = Object.freeze({ camera: Object.freeze([0, 0, -60
 export const MOVER_DELTA = Object.freeze([0.15, 0, 0.1]);
 /** The name prefix of the nodes a sequence moves (the fixture's `mover-*`). */
 export const MOVERS = "mover";
+/**
+ * Presented frames the World is left to settle once a sequence has put the movers back where they stood (past a
+ * mover's doubled settle frames, 60, and the cascades' and local maps' caches with them), before the next set.
+ */
+export const SEQUENCE_SETTLE_FRAMES = 150;
 
 /**
  * The steps of the cache sequence, each one armed engine frame (shadows/page.mjs `captureOneFrame`), in one page load,
- * on the run's first station, through the public Transform API (shadows/page.mjs `applyStep`):
+ * on the run's first station, through the public Transform API (shadows/page.mjs `applyStep`). A step may be named more
+ * than once; a step that `advance`s moves the movers one step further than the last such step did. Afterwards the
+ * movers are put back where they stood and the World settles (`SEQUENCE_SETTLE_FRAMES`), so a set after it finds the
+ * scene its stations held.
  * - `drawn`: the cameras and the shadowed point and spot lights are moved away (`prepare`) and held there
  *   `prepareFrames` frames; the captured frame puts them back. Every cascade's box no longer holds the view
  *   (`cachedCascade.ts` `place`) and every local map's light moved (`localShadows.ts` head): every layer is redrawn.
  * - `enter`: after `wait` frames (every mover still: `casterMotion.ts`, 30 frames), the movers take one step. A still
  *   caster that starts to move takes its box out of what each layer keeps (`cascadeCache.ts` `CasterWatch.read`), so
  *   the layers it was in are redrawn without it, saved, and it is drawn over them.
- * - `restore`: a few frames on (it still moves), the movers take another step: the layers it is in are restored from
+ * - `restore`: `wait` frames on (it still moves), the movers take another step: the layers it is in are restored from
  *   what was saved (the cascades' copy, the point faces' cache cube) and it is drawn over them; the rest are left.
+ * - `next`: as `restore`, on the first frame the harness reaches after the last capture (no wait): repeated, it shows
+ *   whether the restore holds frame after frame.
+ * - `still`: nothing moves, on the first frame the harness reaches: a mover is moving until it has stood still for its
+ *   settle frames, so its layers are restored and it is drawn over them as at `restore`.
  * - `settled`: `wait` frames later it has stood still past its settle frames (60 once it moved again): it was cached
  *   where it stopped (its layers redrawn then) and the layers are left since.
- * The `expect` line is what Babylon's rules say; the report shows what each side did.
+ * The `expect` line is what Babylon's rules say; the report shows what each side did, and how many engine frames ran
+ * between the steps (the harness's waits are presented frames, and reading a capture back lets the engine run on).
  */
 export const SEQUENCE_STEPS = Object.freeze({
   drawn: Object.freeze({ expect: "every layer redrawn", prepare: Object.freeze({ away: true }), prepareFrames: 10, wait: 0, act: Object.freeze({ away: false }), hold: true }),
-  enter: Object.freeze({ expect: "the layers a mover was kept in redrawn and saved, the mover drawn over them; the rest left", wait: 40, act: Object.freeze({ move: 1 }) }),
-  restore: Object.freeze({ expect: "the layers the mover is in restored from the cache, the mover drawn over them; the rest left", wait: 2, act: Object.freeze({ move: 2 }) }),
+  enter: Object.freeze({ expect: "the layers a mover was kept in redrawn and saved, the mover drawn over them; the rest left", wait: 40, act: Object.freeze({ advance: true }) }),
+  restore: Object.freeze({ expect: "the layers the mover is in restored from the cache, the mover drawn over them; the rest left", wait: 2, act: Object.freeze({ advance: true }) }),
+  next: Object.freeze({ expect: "as restore, on the next frame the harness reaches", wait: 0, act: Object.freeze({ advance: true }) }),
+  still: Object.freeze({ expect: "as restore (the mover inside its settle frames), nothing moved this frame", wait: 0, act: null }),
   settled: Object.freeze({ expect: "the mover kept where it stopped; every layer left (or redrawn by a periodic refresh)", wait: 150, act: null }),
 });
 /** The sequence when none is named. */
 export const DEFAULT_SEQUENCE = Object.freeze(["drawn", "enter", "restore", "settled"]);
 
-/** `--sequence`: a comma-separated list of steps, each once, in the order given; `none` for no sequence. */
+/** `--sequence`: a comma-separated list of steps in the order given, a step as often as wanted; `none` for no sequence. */
 export function parseSequence(list) {
   const names = String(list).split(",").map((s) => s.trim()).filter(Boolean);
   if (names.length === 1 && names[0] === "none") return [];
   const bad = names.filter((n) => !Object.hasOwn(SEQUENCE_STEPS, n));
   if (!names.length || bad.length) throw new Error(`--sequence wants none or some of ${Object.keys(SEQUENCE_STEPS).join(", ")}, not "${list}"`);
-  if (new Set(names).size !== names.length) throw new Error(`--sequence names a step twice: ${list}`);
   return names;
 }
 
-/** What `applyStep` gets for a step's action (`act` or `prepare`). */
-export function stepAction(a) {
-  return { away: a?.away ?? null, move: a?.move ?? null, delta: [...MOVER_DELTA], movers: MOVERS, offsets: { camera: [...SEQUENCE_OFFSETS.camera], light: [...SEQUENCE_OFFSETS.light] } };
+/**
+ * The steps of a sequence as run: `{ name, label, index, move }` each, `label` the name with `#<n>` from its second
+ * time on (`restore`, `restore#2`), `move` the movers' step count a step that advances puts them at (null otherwise).
+ */
+export function sequencePlan(names) {
+  const seen = new Map();
+  let moves = 0;
+  return names.map((name, index) => {
+    const n = (seen.get(name) ?? 0) + 1;
+    seen.set(name, n);
+    const advance = !!SEQUENCE_STEPS[name]?.act?.advance;
+    if (advance) moves++;
+    return { name, label: n > 1 ? `${name}#${n}` : name, index, move: advance ? moves : null };
+  });
 }
 
-/** The station name a step's captures are filed under: `<station>@<step>`. */
-export const stepStation = (station, step) => `${station}@${step}`;
+/**
+ * What `applyStep` gets for an action (a step's `act` or `prepare`): `move` the step count of an action that advances;
+ * `{ home: true }` puts the movers back where they first stood (move 0).
+ */
+export function stepAction(a, move = null) {
+  const m = a?.home ? 0 : a?.advance ? move : null;
+  return { away: a?.away ?? null, move: m, delta: [...MOVER_DELTA], movers: MOVERS, offsets: { camera: [...SEQUENCE_OFFSETS.camera], light: [...SEQUENCE_OFFSETS.light] } };
+}
+
+/** The station name a step's captures are filed under: `<station>@<step label>`. */
+export const stepStation = (station, label) => `${station}@${label}`;
+
+/**
+ * What one sequence step's capture recorded of the frames around it (`record`: run.mjs's capture record with `frame`,
+ * shadows/page.mjs `captureOneFrame`'s answer, and `frameLog`, `installFrameLog`'s drain; `previous` the same arm and
+ * load's previous step record, or null): `{ framesBefore, armed, logged, pipelinesMade, shadersMade,
+ * framesWithPipelines, armedPipelines, armedShaders, deviceStates, warnings }`. `framesBefore`: engine frames run
+ * between the previous step's armed frame and this one's (null for the first step); `armed`: the frames the armed
+ * capture spanned (1 when it held one engine frame); the sums are over the frames logged since the previous step's
+ * capture, this one's armed frame included; `warnings` the `[myco]` warnings the page logged in that time.
+ */
+export function stepFrames(record, previous = null) {
+  const f = record?.frame ?? {};
+  const log = record?.frameLog ?? { frames: [], warnings: [] };
+  const after = f.after ?? null, before = f.before ?? null;
+  const prevAfter = previous?.frame?.after ?? null;
+  const frames = log.frames ?? [];
+  const sum = (k) => frames.reduce((s, e) => s + (Number.isFinite(e[k]) ? e[k] : 0), 0);
+  const armedEntry = frames.find((e) => e.frame === after) ?? null;
+  return {
+    framesBefore: prevAfter !== null && after !== null ? after - prevAfter - 1 : null,
+    armed: before !== null && after !== null ? after - before : null,
+    logged: frames.length,
+    pipelinesMade: sum("pipelinesMade"),
+    shadersMade: sum("shadersMade"),
+    framesWithPipelines: frames.filter((e) => e.pipelinesMade > 0).length,
+    armedPipelines: armedEntry ? armedEntry.pipelinesMade : null,
+    armedShaders: armedEntry ? armedEntry.shadersMade : null,
+    deviceStates: [...new Set(frames.map((e) => e.deviceState).filter(Boolean))],
+    warnings: [...new Set((log.warnings ?? []).map((w) => w.text))],
+  };
+}
+
+/**
+ * The sequence's frames for the report: every capture record of a step (`step` set), grouped by arm and load in step
+ * order, each with `stepFrames` against the step before it: `[{ arm, load, label, frames }]`.
+ */
+export function sequenceTimeline(captures) {
+  const steps = captures.filter((c) => c.step && c.set === "shadows").sort((a, b) => a.arm.localeCompare(b.arm) || a.load - b.load || (a.stepIndex ?? 0) - (b.stepIndex ?? 0));
+  const out = [];
+  let prev = null;
+  for (const c of steps) {
+    if (prev && (prev.arm !== c.arm || prev.load !== c.load)) prev = null;
+    out.push({ arm: c.arm, load: c.load, label: c.stepLabel ?? c.step, frames: stepFrames(c, prev) });
+    prev = c;
+  }
+  return out;
+}
 
 // --- The comparison ---------------------------------------------------------------------------------------------------
 
 const order = (a, b) => a.load - b.load || a.capture - b.capture;
 
 /**
+ * The core layers the report leaves out: a layer Babylon has nowhere in the run and no captured frame of the core drew,
+ * restored or saved (a light slot with no light, at a tier with room for more cascaded lights than the World has):
+ * `{ count, targets }` (each target once, whatever the stations).
+ */
+export function idleShadowLayers(captures) {
+  const shadows = captures.filter((c) => c.set === "shadows" && Array.isArray(c.shadowLayers));
+  const of = (arm, keep = () => true) => new Set(shadows.filter((c) => c.arm === arm).flatMap((c) => c.shadowLayers.filter(keep).map((l) => l.target)));
+  const babylon = of("babylon");
+  const touched = of("core", (l) => l.events?.length);
+  const targets = [...of("core")].filter((t) => !babylon.has(t) && !touched.has(t)).sort();
+  return { count: targets.length, targets };
+}
+
+/**
  * The `shadows` set's comparisons for a run's captures (run.mjs's records; a capture of the set carries `shadowLayers`:
- * `{ key, target, map, light, cascade, face, file, gpuFormat, state }`), as compare.mjs `planComparisons` makes them for
- * the other sets: one row a station (a sequence step's station is `<station>@<step>`) and layer, its `jobs` (`change`:
- * core load k's capture against Babylon load k's; `floor`, `coreFloor`: each arm's first capture against its others)
- * with each ref `{ capture, key, file, crop: null, flip, channel }` (`flip`: Babylon's, drawn upside down; `channel`: 0
- * for a point face, null for a depth layer), and `missing` (`babylon`, `core`: a layer one side has and the other
- * lacks is a row that says so). Rows are ordered by station, map, light and layer.
+ * `{ key, target, map, light, cascade, face, file, gpuFormat, state, events }`), as compare.mjs `planComparisons` makes
+ * them for the other sets: one row a station (a sequence step's station is `<station>@<step>`) and layer, its `jobs`
+ * (`change`: core load k's capture against Babylon load k's; `floor`, `coreFloor`: each arm's first capture against its
+ * others) with each ref `{ capture, key, file, crop: null, flip: false, channel }` (`channel`: 0 for a point face, null
+ * for a depth layer), `missing` (`babylon`, `core`: a layer one side has and the other lacks is a row that says so), and
+ * `states` (each side's capture's layer state and its passes in order). A layer `idleShadowLayers` names is no row.
+ * Rows are ordered by station, map, light and layer.
  */
 export function planShadowComparisons(captures) {
   const indexed = captures.map((c, i) => ({ ...c, i })).filter((c) => c.set === "shadows" && Array.isArray(c.shadowLayers));
+  const idle = new Set(idleShadowLayers(captures).targets);
   const rows = [];
   const stations = [...new Set(indexed.map((c) => c.station))];
   for (const station of stations) {
@@ -239,20 +400,20 @@ export function planShadowComparisons(captures) {
     const babylon = group.filter((c) => c.arm === "babylon").sort(order);
     const core = group.filter((c) => c.arm === "core").sort(order);
     const layers = new Map();
-    for (const c of group) for (const l of c.shadowLayers) if (!layers.has(l.target)) layers.set(l.target, l);
+    for (const c of group) for (const l of c.shadowLayers) if (!layers.has(l.target) && !idle.has(l.target)) layers.set(l.target, l);
     const sorted = [...layers.values()].sort((a, b) => SHADOW_MAPS.indexOf(a.map) - SHADOW_MAPS.indexOf(b.map) || String(a.light).localeCompare(String(b.light)) || (a.cascade ?? a.face ?? 0) - (b.cascade ?? b.face ?? 0));
     for (const l of sorted) {
       const row = { station, set: "shadows", camera: 0, target: l.target, babylonTarget: l.target, map: l.map, light: l.light, cascade: l.cascade ?? null, face: l.face ?? null, jobs: [], missing: [], states: { babylon: [], core: [] } };
-      const ref = (arm) => (c) => {
+      const ref = (c) => {
         const t = c.shadowLayers.find((x) => x.target === l.target && x.file);
         if (!t) return null;
-        return { capture: c.i, key: t.key, file: t.file, crop: null, flip: arm === "babylon", channel: l.map === "shadow.point" ? 0 : null };
+        return { capture: c.i, key: t.key, file: t.file, crop: null, flip: false, channel: l.map === "shadow.point" ? 0 : null };
       };
-      const b = babylon.map((c) => ({ c, ref: ref("babylon")(c) })), k = core.map((c) => ({ c, ref: ref("core")(c) }));
+      const b = babylon.map((c) => ({ c, ref: ref(c) })), k = core.map((c) => ({ c, ref: ref(c) }));
       for (const [arm, list] of [["babylon", babylon], ["core", core]]) {
         for (const c of list) {
           const t = c.shadowLayers.find((x) => x.target === l.target);
-          if (t) row.states[arm].push({ load: c.load, capture: c.capture, ...(t.state ?? { state: "?" }) });
+          if (t) row.states[arm].push({ load: c.load, capture: c.capture, ...(t.state ?? { state: "?" }), passes: passList(t.events ?? []) });
         }
       }
       if (!b.some((x) => x.ref)) row.missing.push("babylon");
@@ -285,12 +446,22 @@ export function channelOf(image, channel) {
   return { width: image.width, height: image.height, channels: 1, sample: image.sample, data };
 }
 
-/** The image a ref names, decoded (`read(file)` → `{ header, image }`), turned (`flip`) and cut to its channel. */
+/** The image a ref names, decoded (`read(file)` → `{ header, image }`), turned if `flip` says so, cut to its channel. */
 export function refImage(ref, read) {
   const got = read(ref.file);
   let image = ref.flip ? flipRows(got.image) : got.image;
   if (ref.channel !== null && ref.channel !== undefined) image = channelOf(image, ref.channel);
   return { header: got.header, image };
+}
+
+/**
+ * The kind of value a pair compares, for the format check: a depth layer's format as it is; a point face's red channel
+ * as its sample type (`rgba16float` and `r16float` both hold a half float in red, which is all that is compared).
+ */
+export function comparedFormat(map, gpuFormat) {
+  if (map !== "shadow.point") return gpuFormat;
+  const m = /(8unorm|16float|32float)$/.exec(String(gpuFormat));
+  return m ? `red ${m[1]}` : gpuFormat;
 }
 
 const meanAbs = (a, b, f = (v) => v) => {
@@ -309,8 +480,8 @@ const meanAbs = (a, b, f = (v) => v) => {
  * One pair of a shadow row compared (`a` Babylon's or the reference, `b` the other, both one-channel f32 images as
  * `refImage` makes them): `{ target, gpuFormat, samples, depth, picture: null }` as babylon/lib.mjs `compareCapture`
  * answers, so compare.mjs folds and judges it as any row: the samples within FLOAT_TOLERANCE for a depth layer and
- * POINT_STEP for a point face, the depth rule within DEPTH_STEP or POINT_STEP. A change pair adds `flippedMeanAbs`
- * (Babylon's unturned) and `invertedMeanAbs` (the core's depth as 1 - d).
+ * POINT_STEP for a point face, the depth rule within DEPTH_STEP or POINT_STEP. A change pair adds `mirroredMeanAbs`
+ * (Babylon's mirrored top to bottom) and `invertedMeanAbs` (the core's depth as 1 - d).
  */
 export function compareShadowPair(job, row, a, b) {
   const point = row.map === "shadow.point";
@@ -319,7 +490,7 @@ export function compareShadowPair(job, row, a, b) {
   const v = depthCompare({ format: "depth32float", width: a.width, height: a.height, step, a: a.data, b: b.data, places: 4 });
   const out = { target: row.target, gpuFormat: point ? "rgba16float (red)" : "depth32float", samples, depth: { step, different: v.different, largest: v.largest, steps: v.largest / step }, picture: null };
   if (job.kind === "change") {
-    out.flippedMeanAbs = meanAbs(flipRows(a), b);
+    out.mirroredMeanAbs = meanAbs(flipRows(a), b);
     out.invertedMeanAbs = meanAbs(a, b, (x) => 1 - x);
   }
   return out;
@@ -328,12 +499,14 @@ export function compareShadowPair(job, row, a, b) {
 /**
  * A shadow row's verdict: compare.mjs `rowVerdict` (the same statuses: `equal within §10.2 (i)` is within one depth step
  * here), with the row's map, light, cascade or face, each side's layer states (`states`), and notes for a change that
- * reads better with one side's depth inverted, and for layer states that differ between the two sides.
+ * reads better with one side mirrored or its depth inverted, and for layer states that differ between the two sides.
  */
 export function shadowVerdict(row, results, errors = [], prior = null) {
   const v = rowVerdict(row, results, errors, prior);
   const changes = results.filter((r) => r.job.kind === "change").map((r) => r.comparison);
-  if (changes.length && changes.every((c) => c.invertedMeanAbs !== undefined && c.invertedMeanAbs < 0.5 * c.samples.meanAbs)) v.notes.push("the layers look inverted to each other (the mean difference halves or better with the core's depth as 1 - d): a reversed depth on one side");
+  const better = (k) => changes.length && changes.every((c) => c[k] !== undefined && c.samples.meanAbs > 0 && c[k] < 0.5 * c.samples.meanAbs);
+  if (better("mirroredMeanAbs")) v.notes.push("the layers look mirrored top to bottom to each other (the mean difference halves or better with one side's rows reversed): one side no longer stores a map's rows as Babylon does");
+  if (better("invertedMeanAbs")) v.notes.push("the layers look inverted to each other (the mean difference halves or better with the core's depth as 1 - d): a reversed depth on one side");
   const words = (arm) => [...new Set(row.states[arm].map((s) => describeState(s)))];
   const [bw, kw] = [words("babylon"), words("core")];
   if (bw.length && kw.length && bw.join("; ") !== kw.join("; ")) v.notes.push(`the two sides did different things to the layer: Babylon ${bw.join("; ")}; the core ${kw.join("; ")}`);

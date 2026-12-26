@@ -33,14 +33,15 @@ import { holdStation, installFrameSwitch } from "./page.mjs";
 import { HARNESS_SHADOW_TIER, HARNESS_SHADOW_TIER_VALUES, HARNESS_TIER, HARNESS_TIER_VALUES, harnessProject } from "./project.mjs";
 import { floorsNotNearZero, reportText } from "./report.mjs";
 import { compareCaptures, pruneTargets, recompareRun, relativeFiles } from "./results.mjs";
-import { DEFAULT_SEQUENCE, SEQUENCE_STEPS, SHADOW_ASSUMPTIONS, layerState, parseSequence, resolveLayers, shadowFileName, stepAction, stepStation } from "./shadows/lib.mjs";
-import { applyStep, captureOneFrame, installShadowCapture, shadowScene } from "./shadows/page.mjs";
+import { DEFAULT_SEQUENCE, SEQUENCE_SETTLE_FRAMES, SEQUENCE_STEPS, SHADOW_ASSUMPTIONS, idleShadowLayers, layerState, parseSequence, resolveLayers, sequencePlan, shadowFileName, stepAction, stepStation } from "./shadows/lib.mjs";
+import { applyStep, captureOneFrame, installFrameLog, installShadowCapture, shadowScene } from "./shadows/page.mjs";
 import { DEFAULT_STATIONS, parseStations } from "./stations.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const PREFIX = "[render-core-frame]";
 const CAPTURE = { babylon: "__mycoTargetCapture", core: "__mycoCoreCapture" };
 const SHADOW_CAPTURE = "__mycoShadowCapture";
+const FRAME_LOG = "__mycoFrameLog";
 const ARMS = ["babylon", "core"];
 
 export function usage() {
@@ -66,7 +67,9 @@ node tools/render-core-frame/run.mjs --compare RUN_DIR [--out DIR]
                      layer and the lit picture, on the harness's shadow tier (${HARNESS_SHADOW_TIER}), each capture one
                      armed engine frame
   --sequence LIST    with the shadows set: the cache sequence after the stations, at the first station, in each load
-                     (${Object.keys(SEQUENCE_STEPS).join(", ")}; default ${DEFAULT_SEQUENCE.join(",")}; none for no sequence)
+                     (${Object.keys(SEQUENCE_STEPS).join(", ")}, a step as often as wanted, e.g.
+                     drawn,enter,restore,next,next,still,settled; default ${DEFAULT_SEQUENCE.join(",")}; none for no
+                     sequence); the movers are put back and the World settles before the next set
   --tier NAME        harness (default: the harness tier added to the served project and made its default) or a tier of
                      the project's, set at run time (then anti-aliasing, shadows and the rest are the tier's)
   --no-pause         serve the project's bootstrap as it is and stop the clock after --warm frames instead
@@ -211,11 +214,11 @@ const engineCall = (f, value) => call(f, "globalThis.__myco", JSON.stringify(val
 /**
  * The function a cache sequence step's armed frame runs before the engine draws it (shadows/page.mjs `captureOneFrame`'s
  * `act`), as source text: the step's action (`applyStep`), then, for a step that holds the station again (`drawn`), the
- * cameras put back at it. "null" for none.
+ * cameras put back at it. A step that advances the movers carries `move` (shadows/lib.mjs `sequencePlan`). "null" for none.
  */
 export function actSource(step, station) {
   if (!step || (!step.act && !step.hold)) return "null";
-  const moved = step.act ? call(applyStep, "globalThis.__myco", JSON.stringify(stepAction(step.act))) : "[]";
+  const moved = step.act ? call(applyStep, "globalThis.__myco", JSON.stringify(stepAction(step.act, step.move ?? null))) : "[]";
   const hold = step.hold ? `${call(holdStation, "globalThis.__myco", JSON.stringify(station))};` : "";
   return `() => { const moved = ${moved}; ${hold} return moved; }`;
 }
@@ -231,11 +234,16 @@ async function readShadowLayers(page, o, at, folder, stationName, setName) {
   const resolved = resolveLayers(at.arm, found.layers, scene);
   const layers = [];
   for (const l of resolved.layers) {
+    const state = layerState(l.events);
+    // A slot no light takes and nothing touched this frame is listed, not read (a 1024² depth layer is 4 MB).
+    if (l.unlit && !l.events.length) {
+      layers.push({ key: l.key, target: l.target, map: l.map, light: l.light, layer: l.layer, cascade: l.cascade, face: l.face, gpuFormat: l.gpuFormat, textureLabel: l.textureLabel, state, width: l.width, height: l.height, events: l.events, file: null, unread: true });
+      continue;
+    }
     const bytes = Buffer.from(await page.evaluate(([k, name]) => globalThis[k].read(name), [SHADOW_CAPTURE, l.key]), "base64");
     const image = decodeTexels(l.gpuFormat, bytes, l.width, l.height, l.bytesPerRow);
-    const state = layerState(l.events);
     const file = join(folder, shadowFileName(l.target));
-    const facts = { target: l.target, map: l.map, light: l.light, layer: l.layer, cascade: l.cascade, face: l.face, gpuFormat: l.gpuFormat, textureLabel: l.textureLabel, state };
+    const facts = { target: l.target, map: l.map, light: l.light, layer: l.layer, cascade: l.cascade, face: l.face, gpuFormat: l.gpuFormat, textureLabel: l.textureLabel, foundBy: l.foundBy, state };
     writeFileSync(file, encodeTargetFile(image, { ...facts, sample: o.sample, station: stationName, set: setName, load: at.load, capture: at.capture, renderer: at.arm }));
     layers.push({ key: l.key, ...facts, width: l.width, height: l.height, events: l.events, file });
   }
@@ -251,13 +259,14 @@ async function readShadowLayers(page, o, at, folder, stationName, setName) {
 async function capture(page, o, at, station, setName, step = null) {
   const key = CAPTURE[at.arm];
   const shadows = !!SETS[setName].shadows;
-  const stationName = step ? stepStation(station.name, step.name) : station.name;
+  const stationName = step ? stepStation(station.name, step.label ?? step.name) : station.name;
   const frameNotes = [];
-  let held, frame = null;
+  let held, frame = null, frameLog = null;
   if (shadows) {
     if (!step) held = await page.evaluate(engineCall(holdStation, station));
     frame = await page.evaluate(call(captureOneFrame, "globalThis", JSON.stringify([key, SHADOW_CAPTURE]), actSource(step, station)));
     if (step) held = await page.evaluate(engineCall(holdStation, station));
+    if (step) frameLog = await page.evaluate((k) => globalThis[k]?.drain() ?? null, FRAME_LOG);
     if (frame.before !== null && frame.after !== null && frame.after - frame.before !== 1) frameNotes.push(`one armed engine frame was asked for: the clock moved ${frame.after - frame.before} frame(s) between the two callbacks`);
   } else {
     held = await page.evaluate(engineCall(holdStation, station));
@@ -284,7 +293,9 @@ async function capture(page, o, at, station, setName, step = null) {
     targets.push({ key: t.key, camera: t.camera, ...own, target: t.target, gpuFormat: t.gpuFormat, width: t.width, height: t.height, pass: t.pass, textureLabel: t.textureLabel, identifiedBy: t.identifiedBy, file: join(folder, file) });
   }
   await page.evaluate((k) => globalThis[k].forget(), key);
-  const notes = [...found.notes, ...held.notes, ...frameNotes];
+  // The core capture reads every frame graph target; the shadow maps are the shadow capture's (read after the armed
+  // frame, each layer with its passes), so its "read after the frame" notes for them are dropped.
+  const notes = [...found.notes.filter((n) => !/^(?:surface|own\d+)\.shadow\./.test(n)), ...held.notes, ...frameNotes];
   // The core: which of its targets each camera drew into (compare.mjs `coreViews`: present's draws, checked against
   // the core's rule), recorded with the capture; the targets themselves are listed whatever the set compares.
   let cameraTargets = null;
@@ -300,9 +311,9 @@ async function capture(page, o, at, station, setName, step = null) {
     if (shadow.frames.length > 1) notes.push(`the shadow maps were drawn in ${shadow.frames.length} engine frames of one capture (${shadow.frames.join(", ")}): each layer's state is its last frame's`);
   }
   if (o.pngs) await page.locator("canvas").first().screenshot({ path: join(folder, "canvas.png") }).catch((err) => notes.push(`the canvas screenshot failed: ${err.message.split("\n")[0]}`));
-  const record = { arm: at.arm, load: at.load, station: stationName, set: setName, capture: at.capture, step: step?.name ?? null, held, targets, notCompared: skipped, passes: found.passes, labelled: found.labelled ?? null, notes };
+  const record = { arm: at.arm, load: at.load, station: stationName, set: setName, capture: at.capture, step: step?.name ?? null, stepLabel: step?.label ?? null, stepIndex: step?.index ?? null, held, targets, notCompared: skipped, passes: found.passes, labelled: found.labelled ?? null, notes };
   if (at.arm === "core") Object.assign(record, { views: found.views ?? null, cameraTargets });
-  if (shadow) Object.assign(record, { frame, shadowLayers: shadow.layers, shadowFrames: shadow.frames, shadowLabelled: shadow.labelled, shadowScene: shadow.scene });
+  if (shadow) Object.assign(record, { frame, frameLog, shadowLayers: shadow.layers, shadowFrames: shadow.frames, shadowLabelled: shadow.labelled, shadowScene: shadow.scene });
   writeFileSync(join(folder, "capture.json"), JSON.stringify(record, null, 2));
   const listed = [...targets.map((t) => t.key), ...(shadow?.layers ?? []).map((l) => `${l.target} (${layerWord(l.state)})`)];
   console.log(`${PREFIX} ${at.arm} load ${at.load + 1} ${setName} ${stationName} capture ${at.capture + 1}: ${listed.join(", ") || "no targets"}${notes.length ? `; ${notes.length} note(s)` : ""}`);
@@ -311,13 +322,18 @@ async function capture(page, o, at, station, setName, step = null) {
 
 const layerWord = (s) => s.state + (s.saved ? ", saved" : "") + (s.movers && s.state !== "drawn over" ? ", movers" : "");
 
-/** The cache sequence (shadows/lib.mjs `SEQUENCE_STEPS`) at `station`, in the page as it is: one capture a step. */
+/**
+ * The cache sequence (shadows/lib.mjs `SEQUENCE_STEPS`, `sequencePlan`) at `station`, in the page as it is: one capture a
+ * step. Afterwards the movers go back where they stood and the World settles (`SEQUENCE_SETTLE_FRAMES`), so a set run
+ * after it finds the scene its stations held.
+ */
 async function captureSequence(page, o, at, station, setName) {
   const records = [];
   await page.evaluate(engineCall(holdStation, station));
   await presented(page, o.between);
-  for (const name of o.sequence) {
-    const step = { name, ...SEQUENCE_STEPS[name] };
+  await page.evaluate((k) => globalThis[k]?.drain(), FRAME_LOG); // the first step's frames start here
+  for (const planned of sequencePlan(o.sequence)) {
+    const step = { ...planned, ...SEQUENCE_STEPS[planned.name] };
     if (step.prepare) {
       await page.evaluate(call(applyStep, "globalThis.__myco", JSON.stringify(stepAction(step.prepare))));
       await presented(page, step.prepareFrames);
@@ -325,6 +341,10 @@ async function captureSequence(page, o, at, station, setName) {
     if (step.wait) await presented(page, step.wait);
     records.push(await capture(page, o, { ...at, capture: 0 }, station, setName, step));
   }
+  await page.evaluate(call(applyStep, "globalThis.__myco", JSON.stringify(stepAction({ home: true }))));
+  await page.evaluate(engineCall(holdStation, station));
+  await presented(page, SEQUENCE_SETTLE_FRAMES);
+  await page.evaluate((k) => globalThis[k]?.drain(), FRAME_LOG);
   return records;
 }
 
@@ -333,6 +353,7 @@ async function load(browser, url, o, at, facts) {
   const [width, height] = o.size.split("x").map(Number);
   const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1 });
   const errors = [];
+  const warnings = new Map(); // the page's [myco] warnings, once each, with how often
   const tier = o.tier === "harness" ? HARNESS_TIER_VALUES : null;
   const withShadows = o.sets.some((s) => SETS[s].shadows);
   try {
@@ -346,10 +367,14 @@ async function load(browser, url, o, at, facts) {
     });
     const page = await context.newPage();
     page.on("pageerror", (err) => errors.push(`uncaught: ${err.message}`));
-    page.on("console", (msg) => msg.type() === "error" && errors.push(`console: ${msg.text()}`));
+    page.on("console", (msg) => {
+      if (msg.type() === "error") errors.push(`console: ${msg.text()}`);
+      else if (msg.type() === "warning" && msg.text().startsWith("[myco]")) warnings.set(msg.text(), (warnings.get(msg.text()) ?? 0) + 1);
+    });
     await page.addInitScript({ content: `${call(installFrameSwitch, "globalThis", JSON.stringify(at.arm === "core"))};` });
     await page.addInitScript({ content: `${call(at.arm === "core" ? installCoreCapture : installTargetCapture, "globalThis")};` });
     if (withShadows) await page.addInitScript({ content: `${call(installShadowCapture, "globalThis", JSON.stringify(at.arm))};` });
+    if (withShadows) await page.addInitScript({ content: `${call(installFrameLog, "globalThis")};` });
     console.log(`${PREFIX} ${at.arm} load ${at.load + 1} / ${o.loads}: ${url}`);
     await page.goto(url, { waitUntil: "load", timeout: o.timeout * 1000 });
     if (!(await page.evaluate((k) => globalThis[k]?.supported === true, CAPTURE[at.arm]))) throw new Error("the page has no WebGPU: the frame can't be captured (is the browser on a GPU?)");
@@ -389,7 +414,7 @@ async function load(browser, url, o, at, facts) {
     }
     if (errors.length) records[0]?.notes.push(...errors.map((e) => `${at.arm} load ${at.load}: ${e}`));
     if (!facts.browserVersion) facts.browserVersion = browser.version();
-    return { records, arm };
+    return { records, arm, warnings: [...warnings].map(([text, count]) => ({ text, count })) };
   } finally {
     await context.close();
   }
@@ -463,9 +488,14 @@ export async function main(argv) {
   try {
     for (const at of loadOrder(o.arms, o.loads)) {
       try {
-        const { records, arm } = await load(browser, `${server.url}index.html`, o, at, facts);
+        const { records, arm, warnings } = await load(browser, `${server.url}index.html`, o, at, facts);
         captures.push(...records);
-        const a = arms.get(at.arm) ?? { arm: at.arm, loads: 0, quality: arm.quality, qualities: arm.qualities, switches: arm.switches };
+        const a = arms.get(at.arm) ?? { arm: at.arm, loads: 0, quality: arm.quality, qualities: arm.qualities, switches: arm.switches, warnings: [] };
+        for (const w of warnings) {
+          const seen = a.warnings.find((x) => x.text === w.text);
+          if (seen) Object.assign(seen, { count: seen.count + w.count, loads: [...seen.loads, at.load] });
+          else a.warnings.push({ ...w, loads: [at.load] });
+        }
         a.loads++;
         arms.set(at.arm, a);
       } catch (err) {
@@ -519,6 +549,7 @@ export async function main(argv) {
     rows,
     captures: captures.map((c) => relativeFiles(c, o.out)),
     sequence: o.sets.some((s) => SETS[s].shadows) ? o.sequence : [],
+    shadowIdle: idleShadowLayers(captures),
     shadowAssumptions: o.sets.some((s) => SETS[s].shadows) ? SHADOW_ASSUMPTIONS : [],
     problems,
   };
