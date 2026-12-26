@@ -27,8 +27,9 @@ export function reportText(run) {
     `held: ${run.projectNotes.length ? run.projectNotes.join("; ") : "the project as exported"}`,
     `arms: ${run.arms.map((a) => `${a.arm} ${a.loads} load(s), Graphics.quality ${a.quality ?? "?"}, renderCore ${a.switches ? Object.entries(a.switches).map(([k, v]) => `${k}=${v}`).join(" ") : "?"}`).join("; ")}`,
     `stations: ${run.stations.join(", ")}; sets: ${run.sets.join(", ")}; ${run.perStation} capture(s) a station and set in each load; ${run.hold} presented frames held before a set's first capture, ${run.between} between captures`,
-    "",
   ];
+  if (run.recompared) lines.push(`compared again ${run.recompared.when} from the kept captures of ${run.recompared.from} (--compare), under the current rules`);
+  lines.push("");
   const held = run.heldDifferences ?? [];
   lines.push(held.length ? `scene held: NO, it differs between captures:\n${held.map((l) => `  ${l}`).join("\n")}` : "scene held: the same clock, camera poses and mesh renderer poses in every capture of a station");
   const notNear = floorsNotNearZero(run.rows);

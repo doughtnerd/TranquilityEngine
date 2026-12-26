@@ -2,7 +2,10 @@
 // coordinator (the brief: no browser here).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { call, coreFileName, loadOrder, parseArgs, usage } from "./run.mjs";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { call, coreFileName, loadOrder, parseArgs, recompare, usage } from "./run.mjs";
 
 test("the defaults: both arms, two loads each, two captures, two stations, both sets, the harness tier, the paused start", () => {
   const o = parseArgs(["--build", "out/pg"]);
@@ -28,6 +31,33 @@ test("options and the usage errors", () => {
   assert.throws(() => parseArgs(["--build", "b", "--size", "big"]), /WxH/);
   assert.throws(() => parseArgs(["--build", "b", "--frobnicate"]), /unknown option/);
   assert.match(usage(), /--stations LIST/);
+});
+
+test("--compare: no build, an output folder of its own, never the run it reads", () => {
+  const o = parseArgs(["--compare", "test-results/render-core-frame"]);
+  assert.equal(o.compare, "test-results/render-core-frame");
+  assert.equal(o.build, null);
+  assert.match(o.out.replaceAll("\\", "/"), /test-results\/render-core-frame-recompared$/);
+  assert.equal(parseArgs(["--compare", "a", "--out", "b"]).out, "b");
+  assert.throws(() => parseArgs(["--compare", "a", "--out", "a"]), /--out must not be the run --compare reads/);
+  assert.throws(() => parseArgs(["--compare", "a", "--build", "b"]), /leave --build out/);
+  assert.match(usage(), /--compare RUN_DIR/);
+});
+
+test("--compare over a folder with no report says so and exits 2", () => {
+  const dir = mkdtempSync(join(tmpdir(), "f6-recompare-"));
+  try {
+    const errors = [], was = console.error;
+    console.error = (m) => errors.push(String(m));
+    try {
+      assert.equal(recompare(parseArgs(["--compare", dir, "--out", join(dir, "out")])), 2);
+    } finally {
+      console.error = was;
+    }
+    assert.match(errors.join("\n"), /has no readable report\.json/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("the arms' loads alternate, Babylon first", () => {

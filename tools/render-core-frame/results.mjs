@@ -2,10 +2,10 @@
 // judges each target; this reads the target files (babylon/lib.mjs's format), cuts a camera's part out of the core's
 // shared targets, compares each pair, and writes a difference image for the first core-against-Babylon pair of each
 // target. run.mjs calls it after the page loads; it can as well be run again over a run's report.json.
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join, relative } from "node:path";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join, relative, resolve } from "node:path";
 import { decodeTargetFile } from "./babylon/lib.mjs";
-import { comparePair, planComparisons, rowVerdict } from "./compare.mjs";
+import { comparePair, flipRows, planComparisons, rowVerdict } from "./compare.mjs";
 import { diffImage, encodePng } from "./png.mjs";
 import { cropImage } from "./stations.mjs";
 
@@ -14,14 +14,20 @@ import { cropImage } from "./stations.mjs";
  * difference images written under `<out>/diff/` and named in each row's `diff` (relative to `out`). One row's images
  * are held at a time.
  */
-export function compareCaptures(captures, out) {
+export function compareCaptures(captures, out, priorRows = []) {
   const rows = [];
   mkdirSync(join(out, "diff"), { recursive: true });
+  const priorOf = (row) => priorRows.find((p) => p.station === row.station && p.set === row.set && p.camera === row.camera && p.target === row.target) ?? null;
   for (const row of planComparisons(captures)) {
     const cache = new Map();
+    // Turned the right way up (compare.mjs ORIENTATION), then a camera's part cut out (its rectangle is in the canvas's rows).
     const image = (ref) => {
-      if (!cache.has(ref.file)) cache.set(ref.file, decodeTargetFile(readFileSync(ref.file)));
-      const { header, image: full } = cache.get(ref.file);
+      const key = `${ref.flip ? "flip" : "as is"}\n${ref.file}`;
+      if (!cache.has(key)) {
+        const read = decodeTargetFile(readFileSync(ref.file));
+        cache.set(key, ref.flip ? { header: read.header, image: flipRows(read.image) } : read);
+      }
+      const { header, image: full } = cache.get(key);
       return { header, image: ref.crop ? cropImage(full, ref.crop) : full };
     };
     const results = [], errors = [];
@@ -42,9 +48,29 @@ export function compareCaptures(captures, out) {
         errors.push(`a ${job.kind === "change" ? "core-against-Babylon" : job.kind === "floor" ? "Babylon-against-Babylon" : "core-against-core"} pair can't be compared: ${err.message}`);
       }
     }
-    rows.push({ ...rowVerdict(row, results, [...new Set(errors)]), diff });
+    rows.push({ ...rowVerdict(row, results, [...new Set(errors)], priorOf(row)), diff });
   }
   return rows;
+}
+
+/**
+ * A run compared again offline, from its folder (`runDir`, holding report.json and the target files it names) into
+ * `out`: the captures' target files that are still on disk (pruned ones are left out of the plan), compared under the
+ * comparison's current rules, with each row's floor taken from the earlier report where no floor pair is left (the
+ * pruned run keeps one capture of each arm). Returns the new run record (report.json's shape); writes the difference
+ * images under `<out>/diff/`. The caller writes the report.
+ */
+export function recompareRun(run, runDir, out) {
+  const captures = run.captures.map((c) => ({ ...c, targets: c.targets.filter((t) => t.file).map((t) => ({ ...t, file: resolve(runDir, t.file) })) }));
+  const missing = captures.flatMap((c) => c.targets.filter((t) => !existsSync(t.file)).map((t) => relative(runDir, t.file)));
+  if (missing.length) throw new Error(`${missing.length} target file(s) the report names are not in ${runDir}: ${missing.slice(0, 3).join(", ")}${missing.length > 3 ? " ..." : ""}`);
+  const rows = compareCaptures(captures, out, run.rows ?? []);
+  return {
+    ...run,
+    recompared: { when: new Date().toISOString(), from: resolve(runDir) },
+    rows,
+    captures: captures.map((c) => ({ ...c, targets: c.targets.map((t) => ({ ...t, file: relative(out, t.file).replaceAll("\\", "/") })) })),
+  };
 }
 
 /**

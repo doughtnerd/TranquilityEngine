@@ -13,6 +13,22 @@
 // draws its finish straight into the canvas when nothing follows it (`postChain.ts`: `finishToLdr` only with FXAA or
 // SMAA), so the core's `finish` is compared with Babylon's `finish` where Babylon made one and else with its canvas at
 // the camera's rectangle; the row says which.
+//
+// ORIENTATION: both sides are compared as the canvas shows them, row 0 the top of the picture (`storedUpsideDown`).
+// - Babylon on WebGPU draws every render target upside down and the canvas upright: its draw binds the internals UBO
+//   with `yFactor_ = -1` whenever a render target is bound (`@babylonjs/core/Engines/webgpuEngine.pure.js` 2879-2883,
+//   `gl_Position.y *= yFactor_`, webgpuShaderProcessorsWGSL.pure.js 418) and turns the front face round to match (2847-
+//   2852), so an RTT sampled later reads as in WebGL's bottom-up texture space. Its read-back target files therefore
+//   hold the picture's bottom row first; its canvas, top row first. The first run's data say the same: Babylon's
+//   `scene_colour` against its own canvas correlates 0.12 straight and 0.89 flipped, its geometry targets against its
+//   canvas screenshot likewise (depth 0.09 straight, 0.73 flipped).
+// - The core draws every target upright: its geometry pass projects straight into its targets (WebGPU's NDC, y up, row 0
+//   at the top), and its tone map and present read a texel at the pixel's own position (`shaders/tonemap.wgsl`
+//   `fs_tonemap`, `shaders/present.wgsl` `finish_at`), so `finish` row 0 is the canvas's top row. Its geometry targets
+//   against Babylon's canvas screenshot correlate straight (depth 0.69 straight, 0.09 flipped).
+// So every Babylon target but its canvas is flipped before it is compared (and before a camera's part is cut out, a
+// rectangle being in the canvas's rows); the core's are taken as they are. `flippedMeanAbs` stays as the check that the
+// rule holds: a change pair that still reads better flipped is noted.
 import { compareCapture } from "./babylon/lib.mjs";
 import { median, round } from "../render-core-proof/stats.mjs";
 import { cameraOrder, cameraRect } from "./stations.mjs";
@@ -39,6 +55,14 @@ export function targetKey(arm, camera, target) {
   return target === "canvas" ? "cam0.canvas" : `cam${camera}.${target}`;
 }
 
+/**
+ * Whether an arm's target file holds the picture's bottom row first (see ORIENTATION above): Babylon's render targets
+ * do, its canvas does not; none of the core's do.
+ */
+export function storedUpsideDown(arm, target) {
+  return arm === "babylon" && target !== "canvas";
+}
+
 /** The camera rectangles of a capture, in the renderers' camera order: `[{ index, rect }]` (stations.mjs). */
 export function cameraRects(held) {
   if (!held?.canvas || !held.cameras?.length) return [];
@@ -60,7 +84,8 @@ const order = (a, b) => a.load - b.load || a.capture - b.capture;
  * The comparisons to make for a run's captures (`{ arm, load, station, set, capture, held, targets }`, `targets`
  * holding `{ key, target, camera, file, width, height, gpuFormat }`), as rows: one a station, set, camera and target, each
  * with its `jobs` (`{ kind: "change" | "floor" | "coreFloor", sameLoad, a, b }`, `a` and `b` being `{ capture, key, file,
- * crop }` with `capture` the capture's place in the list and `crop` a rectangle or null) and what is missing.
+ * crop, flip }` with `capture` the capture's place in the list, `crop` a rectangle or null, and `flip` whether the image
+ * is turned the right way up before it is cut and compared: `storedUpsideDown`) and what is missing.
  */
 export function planComparisons(captures) {
   const indexed = captures.map((c, i) => ({ ...c, i }));
@@ -82,13 +107,13 @@ export function planComparisons(captures) {
           const t = find(c, targetKey("core", camera, target));
           if (!t) return null;
           const rect = target === "canvas" ? null : cameraRects(c.held)[camera]?.rect ?? null;
-          return { capture: c.i, key: t.key, file: t.file, crop: rect };
+          return { capture: c.i, key: t.key, file: t.file, crop: rect, flip: storedUpsideDown("core", target) };
         };
         const babylonRef = (c) => {
           const t = find(c, targetKey("babylon", camera, row.babylonTarget));
           if (!t) return null;
           const rect = row.babylonTarget === "canvas" && target !== "canvas" ? cameraRects(c.held)[camera]?.rect ?? null : null;
-          return { capture: c.i, key: t.key, file: t.file, crop: rect };
+          return { capture: c.i, key: t.key, file: t.file, crop: rect, flip: storedUpsideDown("babylon", row.babylonTarget) };
         };
         const b = babylon.map((c) => ({ c, ref: babylonRef(c) }));
         const k = core.map((c) => ({ c, ref: coreRef(c) }));
@@ -149,21 +174,28 @@ export const floorNearZero = (f) => !!f && f.share === 0 && (f.depthSteps === nu
 
 /**
  * A row's verdict from its pairs' results (`results`: `{ job, comparison }` for the jobs that ran, `errors`: lines for
- * those that could not): `{ ...row, status, change, floor: { within, across }, coreFloor, notes }`. `status` is
+ * those that could not): `{ ...row, status, change, floor: { within, across }, coreFloor, notes }`. `prior` (`{ floor,
+ * coreFloor }`, a row of an earlier report of the same captures) stands for a floor no pair measured here: comparing a
+ * run's kept captures again, once the later captures' files are pruned, leaves no floor pair. `status` is
  * `missing on the core's side`, `missing on Babylon's side`, `missing on both sides`, `not comparable` (every change pair
  * failed: a size or format that differs), `equal within §10.2 (i)` (no texel over the tolerance in the median pair),
  * `within the noise floor` (the median change no higher than the largest floor in mean difference and in share) or
  * `above the noise floor`. Not a gate: CM1 records, and the exit check is judged at wave 4.
  */
-export function rowVerdict(row, results, errors = []) {
+export function rowVerdict(row, results, errors = [], prior = null) {
   const of = (kind, sameLoad) => results.filter((r) => r.job.kind === kind && (sameLoad === undefined || r.job.sameLoad === sameLoad)).map((r) => r.comparison);
   const changes = of("change");
-  const floor = { within: largest(of("floor", true)), across: largest(of("floor", false)) };
-  const coreFloor = largest(of("coreFloor"));
-  const change = middle(changes);
   const notes = [...errors];
+  let floor = { within: largest(of("floor", true)), across: largest(of("floor", false)) };
+  let coreFloor = largest(of("coreFloor"));
+  if (prior && !floor.within && !floor.across && (prior.floor?.within || prior.floor?.across)) {
+    floor = { within: prior.floor.within ?? null, across: prior.floor.across ?? null };
+    notes.push("the noise floor is the earlier report's (no floor pair was compared here)");
+  }
+  if (prior && !coreFloor && prior.coreFloor) coreFloor = prior.coreFloor;
+  const change = middle(changes);
   if (row.babylonTarget !== row.target) notes.push(`Babylon drew no ${row.target} texture: its ${row.babylonTarget} at the camera's rectangle stands for it`);
-  if (changes.length && changes.every((c) => c.flippedMeanAbs !== undefined && c.flippedMeanAbs < 0.5 * c.samples.meanAbs)) notes.push("the images look upside down to each other (the mean difference halves or better with one flipped)");
+  if (changes.length && changes.every((c) => c.flippedMeanAbs !== undefined && c.flippedMeanAbs < 0.5 * c.samples.meanAbs)) notes.push("the images look upside down to each other even after the orientation rule (the mean difference halves or better with one flipped)");
   let status;
   if (row.missing.includes("core") && row.missing.includes("babylon")) status = "missing on both sides";
   else if (row.missing.includes("core")) status = "missing on the core's side";
