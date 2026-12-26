@@ -7,7 +7,7 @@
 mod batch_host;
 
 use batch_host::common;
-use batch_host::{capacities, row, translation, Host, Input, FADES, KIND_CASTERS, KIND_VIEW, SEEN_ONLY};
+use batch_host::{capacities, row, translation, Host, Input, FADES, KIND_CASTERS, KIND_VIEW, SEEN_ONLY, THIN};
 use render_abi::tables::{batch_flags, static_block_flags};
 use render_abi::{Drawable, StaticBlock};
 use render_core::scene;
@@ -179,6 +179,84 @@ fn a_block_written_alone_changes_its_rows_lists_that_frame_and_the_frames_after(
     scene::free(&mut host.core.scene, STATIC_BLOCKS, cell);
     host.plan();
     assert_eq!(host.rows_of(0, b), [row(other) as u32]);
+}
+
+/// Every range of the last plan as its pass, batch row and instances (the drawable row, and the fade value in a
+/// range of `twin`, whose batch has `fade`; the stream is not written for another).
+fn lists(host: &mut Host, twin: u32) -> Vec<(u16, u32, Vec<(u32, u32)>)> {
+    let twin = row(twin) as u32;
+    host.ranges()
+        .into_iter()
+        .map(|r| {
+            let instances = (r.first..r.first + r.count)
+                .map(|at| (host.inst_row(at), if r.batch == twin { host.inst_fade(at).to_bits() } else { 0 }))
+                .collect();
+            (r.pass, r.batch, instances)
+        })
+        .collect()
+}
+
+#[test]
+fn lists_made_after_block_writes_are_the_walk_s_frame_after_frame() {
+    // Two cores, the same scene and changes; the second's batch row is written every frame (with what it holds), so
+    // it walks every row each time while the first makes its lists from last frame's where it can.
+    let mut hosts: Vec<(Host, u32, u32, Vec<u32>, Vec<u32>)> = (0..2)
+        .map(|_| {
+            let mut caps = capacities(48, 4, 1, 2, 4, 512, 32);
+            caps.static_blocks = 9;
+            let mut host = Host::new(caps, 1, 2);
+            passes(&mut host);
+            let (b, twin) = host.fading_batch(batch_flags::CAST_SHADOW);
+            let blocks: Vec<u32> = (0..6).map(|_| block(&mut host, LIVE, ALL_LAYERS, 0.0)).collect();
+            let rows: Vec<u32> = (0..40).map(|i| host.drawable(FADES, b, translation(i as f32, 0.0, 0.0))).collect();
+            for (i, &r) in rows.iter().enumerate().skip(10) {
+                set_drawable_block(&mut host, r, blocks[i % 6]);
+            }
+            host.plan();
+            (host, b, twin, blocks, rows)
+        })
+        .collect();
+    let mut random = batch_host::Sequence::new(7);
+    let mut made_from_last = 0;
+    for frame in 0..2000 {
+        let what = random.below(10);
+        let (pick, value) = (random.below(6) as usize, random.below(8));
+        let row_pick = random.below(40) as usize;
+        for (k, (host, b, _, blocks, rows)) in hosts.iter_mut().enumerate() {
+            host.begin();
+            passes(host);
+            if k == 1 {
+                host.set_batch_flags(*b, THIN | batch_flags::CAST_SHADOW);
+            }
+            let blk = blocks[pick];
+            match what {
+                // a proxy's fade moving, ending, starting
+                0..=2 => set_block(host, blk, LIVE | static_block_flags::PROXY, ALL_LAYERS, -(value as f32) / 8.0),
+                // a layer hidden or shown
+                3 => set_block(host, blk, LIVE, if value < 4 { 0 } else { ALL_LAYERS }, 0.0),
+                4 => set_block(host, blk, if value < 2 { 0 } else { LIVE }, 0b10 << (value % 2), 0.0),
+                // a render-origin move: every block's bounds, nothing else
+                5 | 6 => {
+                    for (i, &other) in blocks.iter().enumerate() {
+                        write_bounds(host, other, value as f32 + i as f32);
+                    }
+                }
+                // a row given another block, or none
+                7 => set_drawable_block(host, rows[row_pick], if value < 2 { 0 } else { blocks[value as usize % 6] }),
+                // a row's own layers
+                8 => host.set_layers(rows[row_pick], if value < 4 { 0b01 } else { 0b11 }),
+                _ => {}
+            }
+            host.plan();
+        }
+        let (a, b) = hosts.split_at_mut(1);
+        let (first, second) = (&mut a[0], &mut b[0]);
+        if first.0.core.frame.batch.writes.asked < 40 {
+            made_from_last += 1;
+        }
+        assert_eq!(lists(&mut first.0, first.2), lists(&mut second.0, second.2), "frame {frame} (change {what})");
+    }
+    assert!(made_from_last > 1000, "only {made_from_last} frames were made from last frame's lists");
 }
 
 /// Rows the list rules were asked about in the last plan, every pass's (`Writes::asked`).
