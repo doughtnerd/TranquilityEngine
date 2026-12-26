@@ -64,20 +64,23 @@ use render_abi::tables::pass_name;
 use render_abi::{Capacities, Status};
 use render_device::{
     BindGroupId, BindGroupLayoutId, ColorAttachment, ColorLoad, ColorTarget, CompareFunction,
-    DepthAttachment, DepthLoad, DepthState, Device, IndexFormat, PassCommand, PipelineId,
+    DepthAttachment, DepthLoad, DepthState, Device, PassCommand,
     RenderPassDesc, RenderPipelineDesc, ShaderId, TextureFormat, Topology, VertexAttribute,
     VertexBufferLayout, VertexFormat, VertexStep,
 };
 use render_shader::geometry::{bind, entry, GeometryVariant};
 
+use super::kinds::Run;
+use super::kinds::{DrawRecord, End, Kinds};
 use super::scene::{
     self, draws_of, feature, own_targets, raster, room, vertex_layout, OwnTargets, SceneState,
-    ViewDraws, GENERATION_SHIFT, KEY_COLOUR_BYTES, KEY_SHARED, MAX_OWN, VARIANT_BITS,
+    ViewDraws, KEY_COLOUR_BYTES, MAX_OWN, VARIANT_BITS,
 };
 use super::CoreFrame;
 use crate::gpu::Label;
 use crate::graph::{names, GraphState, PassId, PassKind, Size, TextureDecl};
-use crate::pipeline::{keys, PipelineSource, Pipelines, NO_SLOT};
+use crate::pipeline::keys::{self, KeyTable};
+use crate::pipeline::{PipelineSource, Pipelines, NO_SLOT};
 use crate::FrameContext;
 
 /// The colour targets, by location (the template's `GeometryOut`, `render_shader::geometry::TARGETS`).
@@ -114,7 +117,7 @@ const CLEAR_DEPTH: f32 = 1.0;
 const PASS_LABEL: &str = "gbuffer/draw/scene";
 
 /// A key's bit (task C-f): the view depth target is `R16Float`, not `R32Float` ([`view_depth_format`]). The pass's
-/// own bit beyond [`KEY_SHARED`]'s three (`scene::PASS_KEY_BITS`).
+/// own bit beyond the three both scene passes share (`scene::PASS_KEY_BITS`).
 const KEY_HALF_VIEW_DEPTH: u32 = 1 << (VARIANT_BITS + 3);
 
 /// The view depth target's format on a device of `caps` (task C-f): `R32Float` (`graph::names`' format) where the device
@@ -131,13 +134,13 @@ fn view_depth_format(caps: render_device::Caps) -> TextureFormat {
     }
 }
 
-/// The generations a key holds.
-const GENERATIONS: u32 = 1 << (keys::LOCAL_BITS - GENERATION_SHIFT);
+/// The full keys the pass's table has room for before it grows (a frame that asks for a new pipeline).
+const KEYS_ROOM: usize = 256;
 
 /// The commands one device pass takes; a frame with more is drawn in several, the later ones loading.
 const COMMANDS: usize = 4096;
-/// The most commands one draw adds (pipeline, material group, vertex and index buffers, the draw).
-const DRAW_COMMANDS: usize = 5;
+/// The most commands one draw of a mesh adds (`scene::RECORD_COMMANDS`).
+const DRAW_COMMANDS: usize = scene::RECORD_COMMANDS;
 /// The commands a view, or a device pass, starts with (the instances' group, the viewport, the scissor, the view's
 /// group).
 const VIEW_COMMANDS: usize = 4;
@@ -158,6 +161,8 @@ pub struct GbufferState {
     slots: Vec<u32>,
     /// The last key asked for and its slot: a run of draws with one key asks the manager once.
     asked: (u32, u32),
+    /// The full keys asked for so far (`pipeline::keys`: a key's number names one of these).
+    keys: KeyTable,
     /// The device pass's commands.
     commands: Vec<PassCommand>,
     /// This frame's rule (`scene::own_targets`) and the pass of each own set ([`PassId::NONE`] for a set it does not
@@ -183,6 +188,7 @@ impl Default for GbufferState {
             epoch: 0,
             slots: Vec::new(),
             asked: (u32::MAX, NO_SLOT),
+            keys: KeyTable::default(),
             commands: Vec::new(),
             targets: OwnTargets::default(),
             own: [PassId::NONE; MAX_OWN],
@@ -193,24 +199,53 @@ impl Default for GbufferState {
     }
 }
 
-/// The pass's key of `generation` and `local` (the variant and the handedness bits).
-fn key(generation: u32, local: u32) -> Option<u32> {
-    keys::key(keys::Pass::Gbuffer, generation << GENERATION_SHIFT | local)
+/// What a draw's key is of beyond its local value: its kind and its streams (`pipeline::keys::FullKey`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Of {
+    kind: u8,
+    streams: u16,
 }
 
-/// A key's generation, bits beyond the variant ([`KEY_SHARED`] and [`KEY_HALF_VIEW_DEPTH`]) and variant.
-fn parts(key: u32) -> (u32, u32, GeometryVariant) {
-    let local = keys::local(key);
-    (
-        local >> GENERATION_SHIFT,
-        local & (KEY_SHARED | KEY_HALF_VIEW_DEPTH),
-        GeometryVariant::new((local & ((1 << VARIANT_BITS) - 1)) as u16),
+impl Of {
+    fn record(record: &DrawRecord) -> Self {
+        Of {
+            kind: record.kind,
+            streams: record.streams,
+        }
+    }
+}
+
+/// The pass's key of `generation` and `local` (the variant, the handedness bits and the pass's own) for a draw of
+/// `of`'s kind and streams: its number in `table`.
+fn key(table: &mut KeyTable, generation: u32, local: u32, of: Of) -> Option<u32> {
+    table.key(
+        keys::Pass::Gbuffer.id(),
+        &scene::full_key(generation, local, of.kind, of.streams),
     )
+}
+
+/// A key's generation, bits beyond the variant (the scene passes' shared three and [`KEY_HALF_VIEW_DEPTH`]), variant, and kind
+/// and streams; `None` for a number the table did not give.
+fn parts(table: &KeyTable, key: u32) -> Option<(u32, u32, GeometryVariant, Of)> {
+    let full = table.full(key)?;
+    let (generation, extra, variant) = scene::key_parts(full);
+    Some((
+        generation,
+        extra,
+        variant,
+        Of {
+            kind: full.kind,
+            streams: full.streams,
+        },
+    ))
 }
 
 /// Grows the pass's scratch to `capacities`. The only place the pass allocates.
 pub fn reserve(state: &mut GbufferState, capacities: &Capacities) -> Status {
-    if room(&mut state.slots, draws_of(capacities)) && room(&mut state.commands, COMMANDS) {
+    if room(&mut state.slots, draws_of(capacities))
+        && room(&mut state.commands, COMMANDS)
+        && state.keys.reserve(KEYS_ROOM)
+    {
         Status::Ok
     } else {
         Status::MemoryRefused
@@ -225,18 +260,25 @@ fn slot_of(
     pipelines: &mut Pipelines,
     local: u32,
     fallback: Option<u32>,
+    of: Of,
 ) -> u32 {
     if state.generation == 0 {
         return NO_SLOT;
     }
-    let Some(key) = key(state.generation, local) else {
+    let Some(key) = key(&mut state.keys, state.generation, local, of) else {
         return NO_SLOT;
     };
     if state.asked.0 != key || state.asked.1 == NO_SLOT {
         let fallback = match fallback {
-            Some(other) if other != local => {
-                key_slot(state.generation, state.epoch, pipelines, other, NO_SLOT)
-            }
+            Some(other) if other != local => key_slot(
+                &mut state.keys,
+                state.generation,
+                state.epoch,
+                pipelines,
+                other,
+                of,
+                NO_SLOT,
+            ),
             _ => NO_SLOT,
         };
         state.asked = (key, pipelines.request_on(key, fallback, state.epoch));
@@ -247,13 +289,16 @@ fn slot_of(
 /// The slot of the key of `generation` and `local`, asked for with `fallback` on the device of `epoch` (the
 /// layouts'); [`NO_SLOT`] for no key.
 fn key_slot(
+    table: &mut KeyTable,
     generation: u32,
     epoch: u32,
     pipelines: &mut Pipelines,
     local: u32,
+    of: Of,
     fallback: u32,
 ) -> u32 {
-    key(generation, local).map_or(NO_SLOT, |key| pipelines.request_on(key, fallback, epoch))
+    key(table, generation, local, of)
+        .map_or(NO_SLOT, |key| pipelines.request_on(key, fallback, epoch))
 }
 
 /// Declares what the pass writes this frame (`depth` and the five colour targets, made at the surface's size and
@@ -291,8 +336,14 @@ pub fn setup(
         if state.slots.len() == state.slots.capacity() {
             break;
         }
-        let fallback = draw.fallback().map(|local| local | half);
-        let slot = slot_of(state, pipelines, draw.planned() | half, fallback);
+        let fallback = scene::fallback(draw).map(|local| local | half);
+        let slot = slot_of(
+            state,
+            pipelines,
+            scene::planned(draw) | half,
+            fallback,
+            Of::record(draw),
+        );
         state.slots.push(slot);
     }
     // the rule (`scene::own_sets`): the views over an earlier view draw into targets of their own
@@ -304,6 +355,7 @@ pub fn setup(
     if shared.clone().next().is_some() {
         state.pass = declare(
             graph,
+            scene,
             0,
             Size::Surface,
             view_depth,
@@ -320,6 +372,7 @@ pub fn setup(
         let [width, height] = targets.size(k);
         state.own[k - 1] = declare(
             graph,
+            scene,
             OwnTargets::view(k),
             Size::Fixed { width, height },
             view_depth,
@@ -330,9 +383,11 @@ pub fn setup(
 
 /// Declares one geometry pass in the graph's view `view` (0: the shared targets; `k`: own set `k`'s instances of the
 /// same names, task V1b): `depth` and the five colour targets made at `size` and cleared once, the view depth in
-/// `view_depth`'s format, cleared to `clear`.
+/// `view_depth`'s format, cleared to `clear`; and the reads of the graph buffers the frame's records name (a kind's
+/// own, `scene::SceneState::declare_buffers`).
 fn declare(
     graph: &mut GraphState,
+    scene: &SceneState,
     view: u16,
     size: Size,
     view_depth: TextureFormat,
@@ -358,8 +413,15 @@ fn declare(
         builder.colour(name, ColorLoad::Clear(clear), true);
     }
     builder.depth(names::DEPTH, DepthLoad::Clear(CLEAR_DEPTH), true);
+    scene.declare_buffers(&mut builder);
     builder.kind(PassKind::Geometry);
     builder.id()
+}
+
+/// The graph passes [`setup`] declares at most on a frame with `sets` own target sets: the shared targets' and one
+/// each own set (what the shadow passes leave of the graph's room, `passes::passes_after`).
+pub(super) fn passes_wanted(sets: usize) -> usize {
+    1 + sets
 }
 
 /// Draws every view's G-buffer: one render pass (more when the commands outgrow their room), cleared once, each view
@@ -368,6 +430,7 @@ fn declare(
 pub fn execute<D: Device>(
     state: &mut GbufferState,
     scene: &mut SceneState,
+    run: &Run<'_>,
     frame: &mut CoreFrame<'_, D>,
 ) -> Status {
     // the view depth's format for the frames after, chosen once a device (task C-f)
@@ -380,6 +443,12 @@ pub fn execute<D: Device>(
     let mut passes = [PassId::NONE; 1 + MAX_OWN];
     passes[0] = state.pass;
     passes[1..].copy_from_slice(&state.own);
+    // of them, the ones of this run (`passes::schedule`: the passes the graph's order puts here)
+    for pass in &mut passes {
+        if !run.has(*pass) {
+            *pass = PassId::NONE;
+        }
+    }
     if passes
         .iter()
         .all(|&pass| frame.graph.targets(pass).is_none())
@@ -395,8 +464,17 @@ pub fn execute<D: Device>(
     let generation = state.generation;
     {
         let (pipelines, epoch, half) = (&mut *frame.pipelines, state.epoch, state.half);
-        scene::follow_bindings(scene, generation, &mut state.slots, |local, planned| {
-            key_slot(generation, epoch, pipelines, local | half, planned)
+        let GbufferState { slots, keys, .. } = &mut *state;
+        scene::follow_bindings(scene, generation, slots, |draw, local, planned| {
+            key_slot(
+                keys,
+                generation,
+                epoch,
+                pipelines,
+                local | half,
+                Of::record(draw),
+                planned,
+            )
         });
     }
     let timing = super::timing_tag(frame.frame.settings.frame, pass_name::GEOMETRY);
@@ -467,11 +545,14 @@ fn draw_set<D: Device>(
     let draws = scene.draws();
     let mut result = Ok(());
     // Sends the commands recorded so far as one device pass; the next one loads what it drew.
+    // the triangles the indirect draws recorded since the last device pass state
+    let mut stated = 0u32;
     let mut flush = |device: &mut D,
                      drawn: &mut super::Drawn,
                      commands: &mut Vec<PassCommand>,
                      colour: &mut [ColorAttachment; COLOUR_TARGETS.len()],
-                     depth: &mut DepthAttachment| {
+                     depth: &mut DepthAttachment,
+                     stated: &mut u32| {
         let sent = super::render_pass(
             device,
             drawn,
@@ -485,6 +566,10 @@ fn draw_set<D: Device>(
             commands,
             offsets,
         );
+        if sent.is_ok() {
+            drawn.indirect(*stated);
+        }
+        *stated = 0;
         commands.clear();
         for attachment in colour.iter_mut() {
             attachment.load = ColorLoad::Load;
@@ -533,6 +618,7 @@ fn draw_set<D: Device>(
                 commands,
                 &mut colour,
                 &mut depth,
+                &mut stated,
             );
             if result.is_err() {
                 break;
@@ -540,7 +626,7 @@ fn draw_set<D: Device>(
         }
         begin_view(commands, view, rect);
         // what the device pass has set: a draw sets only what differs
-        let mut bound = (PipelineId::NULL, u32::MAX, render_device::BufferId::NULL);
+        let mut bound = scene::Bound::new(groups[1]);
         for at in view.first as usize..(view.first + view.count) as usize {
             let draw = &draws[at];
             // resolved once a draw, so each draw skipped is counted
@@ -550,71 +636,25 @@ fn draw_set<D: Device>(
             if pipeline.is_null() {
                 continue;
             }
-            let Some(mesh) = frame.geometry.get(draw.mesh_row, draw.mesh_handle) else {
+            let Some(ready) = scene::ready(scene, frame, pass, groups[1], draw) else {
                 continue;
             };
-            let material_group = scene.material_group(draw.material);
-            if material_group == BindGroupId::NULL {
-                continue;
-            }
-            let index_bytes = if draw.index_u32 { 4 } else { 2 };
-            let end = (u64::from(draw.index_start) + u64::from(draw.index_count)) * index_bytes;
-            if end > u64::from(mesh.index_bytes) {
-                continue;
-            }
-            if commands.len() + DRAW_COMMANDS > commands.capacity() {
+            if commands.len() + ready.commands(&bound) > commands.capacity() {
                 result = flush(
                     frame.device,
                     &mut frame.drawn,
                     commands,
                     &mut colour,
                     &mut depth,
+                    &mut stated,
                 );
                 if result.is_err() {
                     break 'views;
                 }
                 begin_view(commands, view, rect);
-                bound = (PipelineId::NULL, u32::MAX, render_device::BufferId::NULL);
+                bound = scene::Bound::new(groups[1]);
             }
-            if bound.0 != pipeline {
-                commands.push(PassCommand::SetPipeline(pipeline));
-                bound.0 = pipeline;
-            }
-            if bound.1 != draw.material {
-                commands.push(PassCommand::SetBindGroup {
-                    index: bind::GROUP_MATERIAL,
-                    group: material_group,
-                    offset_first: draw.material,
-                    offset_count: 1,
-                });
-                bound.1 = draw.material;
-            }
-            if bound.2 != mesh.vertex {
-                commands.push(PassCommand::SetVertexBuffer {
-                    slot: 0,
-                    buffer: mesh.vertex,
-                    offset: 0,
-                    size: 0,
-                });
-                commands.push(PassCommand::SetIndexBuffer {
-                    buffer: mesh.index,
-                    format: if draw.index_u32 {
-                        IndexFormat::Uint32
-                    } else {
-                        IndexFormat::Uint16
-                    },
-                    offset: 0,
-                    size: 0,
-                });
-                bound.2 = mesh.vertex;
-            }
-            commands.push(PassCommand::DrawIndexed {
-                first_index: draw.index_start,
-                index_count: draw.index_count,
-                base_vertex: 0,
-                first_instance: draw.first_instance,
-                instance_count: draw.instances,
-            });
+            stated = stated.saturating_add(scene::draw(commands, &mut bound, pipeline, draw, &ready));
         }
     }
     if result.is_ok() {
@@ -625,26 +665,37 @@ fn draw_set<D: Device>(
             commands,
             &mut colour,
             &mut depth,
+            &mut stated,
         );
     }
     result
 }
 
-/// The pass's pipelines: the keys of [`keys::Pass::Gbuffer`]'s range whose generation the shared layouts have, each
-/// the template's variant of its low bits. Any other key answers "no such pipeline" (`module_text` false), which fails
-/// it in the manager.
-impl PipelineSource for GbufferState {
-    fn module_key(&self, key: u32) -> u64 {
-        // the variant: the handedness and the generation choose an entry point and a layout, not a module
-        u64::from(parts(key).2.bits())
+/// The pass's pipelines: the keys of [`keys::Pass::Gbuffer`]'s range that its table gave, whose generation the
+/// shared layouts have, each the template's variant of its full key with the chunks of the key's kind. Any other key
+/// answers "no such pipeline" (`module_text` false), which fails it in the manager. The kinds are the frame's
+/// (`passes::CorePipelines` hands them in); [`PipelineSource`] for the state alone knows none, so it answers for the
+/// mesh kinds' keys.
+impl GbufferState {
+    pub(super) fn module_key_with<K: Kinds>(&self, key: u32, kinds: &K) -> u64 {
+        match parts(&self.keys, key) {
+            // the variant, and the kind's chunks: the handedness and the generation choose an entry point and a
+            // layout, not a module
+            Some((_, _, variant, of)) => {
+                u64::from(variant.bits()) ^ kinds.hooks(of.kind).hash() << VARIANT_BITS
+            }
+            None => u64::from(keys::local(key)),
+        }
     }
 
-    fn module_text(&self, key: u32, text: &mut String) -> bool {
-        let (generation, _, variant) = parts(key);
-        if generation == 0 || generation > self.generation || generation >= GENERATIONS {
+    pub(super) fn module_text_with<K: Kinds>(&self, key: u32, text: &mut String, kinds: &K) -> bool {
+        let Some((generation, _, variant, of)) = parts(&self.keys, key) else {
+            return false;
+        };
+        if generation == 0 || generation > self.generation {
             return false;
         }
-        match variant.compose() {
+        match variant.compose_with(&kinds.hooks(of.kind)) {
             Ok(composed) => {
                 text.push_str(composed.text());
                 true
@@ -653,20 +704,24 @@ impl PipelineSource for GbufferState {
         }
     }
 
-    fn label(&self, key: u32) -> Label<'_> {
-        Label::new(keys::Pass::Gbuffer.name(), feature(parts(key).1), "scene")
+    pub(super) fn label_of(&self, key: u32) -> Label<'_> {
+        let extra = parts(&self.keys, key).map_or(0, |parts| parts.1);
+        Label::new(keys::Pass::Gbuffer.name(), feature(extra), "scene")
     }
 
-    fn describe<R>(
+    pub(super) fn describe_with<K: Kinds, R>(
         &self,
         key: u32,
         shader: ShaderId,
+        kinds: &K,
         make: impl FnOnce(&RenderPipelineDesc<'_>) -> R,
     ) -> R {
+        let Some((_, handed, variant, of)) = parts(&self.keys, key) else {
+            return make(&keys::unmade(shader));
+        };
         if self.layouts[0].is_null() {
             return make(&keys::unmade(shader));
         }
-        let (_, handed, variant) = parts(key);
         let mut attributes = [VertexAttribute {
             location: 0,
             offset: 0,
@@ -674,11 +729,21 @@ impl PipelineSource for GbufferState {
         }; 4];
         let (stride, count) =
             vertex_layout(variant, handed & KEY_COLOUR_BYTES != 0, &mut attributes);
-        let buffers = [VertexBufferLayout {
-            stride,
-            step: VertexStep::Vertex,
-            attributes: &attributes[..count],
-        }];
+        // vertex buffer 1: the kind's own stream, when it reads one
+        let stream = kinds.stream_layout(of.kind, of.streams);
+        let buffers = [
+            VertexBufferLayout {
+                stride,
+                step: VertexStep::Vertex,
+                attributes: &attributes[..count],
+            },
+            VertexBufferLayout {
+                stride: stream.stride,
+                step: VertexStep::Vertex,
+                attributes: stream.attributes(),
+            },
+        ];
+        let buffers = &buffers[..if stream.stride == 0 { 1 } else { 2 }];
         let mut targets = [ColorTarget {
             format: TextureFormat::Rgba8Unorm,
             blend: None,
@@ -698,7 +763,7 @@ impl PipelineSource for GbufferState {
             vertex_entry,
             fragment_entry: Some(entry::FRAGMENT),
             layouts: &self.layouts,
-            vertex_buffers: &buffers,
+            vertex_buffers: buffers,
             topology: Topology::TriangleList,
             cull,
             front_face,
@@ -716,24 +781,72 @@ impl PipelineSource for GbufferState {
     }
 }
 
+impl PipelineSource for GbufferState {
+    fn module_key(&self, key: u32) -> u64 {
+        self.module_key_with(key, &End)
+    }
+
+    fn module_text(&self, key: u32, text: &mut String) -> bool {
+        self.module_text_with(key, text, &End)
+    }
+
+    fn label(&self, key: u32) -> Label<'_> {
+        self.label_of(key)
+    }
+
+    fn describe<R>(
+        &self,
+        key: u32,
+        shader: ShaderId,
+        make: impl FnOnce(&RenderPipelineDesc<'_>) -> R,
+    ) -> R {
+        self.describe_with(key, shader, &End, make)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::scene::{KEY_MIRRORED, KEY_SPLIT};
-    use super::{key, parts, view_depth_format, KEY_HALF_VIEW_DEPTH};
+    use super::{key, parts, view_depth_format, Of, KEY_HALF_VIEW_DEPTH};
+    use crate::pipeline::keys::{self, KeyTable};
     use render_device::{Caps, TextureFormat};
     use render_shader::geometry::GeometryVariant;
 
     #[test]
-    fn a_key_keeps_its_generation_handedness_and_variant() {
+    fn a_key_keeps_its_generation_handedness_variant_kind_and_streams() {
+        let mut table = KeyTable::default();
         let variant = GeometryVariant::new(GeometryVariant::NORMAL | GeometryVariant::CUTOUT);
         let local = u32::from(variant.bits()) | KEY_SPLIT | KEY_MIRRORED;
-        let key = key(5, local).unwrap();
-        assert_eq!(parts(key), (5, KEY_SPLIT | KEY_MIRRORED, variant));
-        let key = super::key(5, local | KEY_HALF_VIEW_DEPTH).unwrap();
+        let mesh = Of::default();
+        let plain = key(&mut table, 5, local, mesh).unwrap();
         assert_eq!(
-            parts(key),
-            (5, KEY_SPLIT | KEY_MIRRORED | KEY_HALF_VIEW_DEPTH, variant)
+            parts(&table, plain),
+            Some((5, KEY_SPLIT | KEY_MIRRORED, variant, mesh))
         );
+        // the key's number repeats the variant, in the pass's range
+        assert_eq!(keys::pass_of(plain), Some(keys::Pass::Gbuffer));
+        assert_eq!(keys::local(plain) & 0x3ff, u32::from(variant.bits()));
+        let half = key(&mut table, 5, local | KEY_HALF_VIEW_DEPTH, mesh).unwrap();
+        assert_eq!(
+            parts(&table, half),
+            Some((
+                5,
+                KEY_SPLIT | KEY_MIRRORED | KEY_HALF_VIEW_DEPTH,
+                variant,
+                mesh
+            ))
+        );
+        // a kind and a stream mask are keys of their own, and each is the same key asked again
+        let skinned = Of {
+            kind: 3,
+            streams: 8,
+        };
+        let other = key(&mut table, 5, local, skinned).unwrap();
+        assert!(other != plain && other != half);
+        assert_eq!(parts(&table, other).unwrap().3, skinned);
+        assert_eq!(key(&mut table, 5, local, mesh), Some(plain));
+        // a number the table never gave is no key of the pass's
+        assert_eq!(parts(&table, keys::key(keys::Pass::Gbuffer, 7).unwrap()), None);
     }
 
     #[test]

@@ -29,7 +29,7 @@
 //! `render_core::frame::execute_frame`, sets up the passes of [`CORE_FRAME`] in that order (the cascades, the local
 //! shadow maps, geometry, colour, tone map, present) and runs them in the order the frame graph gives their passes
 //! (D1b; a module whose passes were all culled, or that declared none, does not run). Each is a module of its own
-//! file, filled by its task without opening this one:
+//! file, filled by its task without opening this one (and the kinds, below, each a file of `passes/kinds`):
 //!
 //! | Module | Task | State |
 //! |---|---|---|
@@ -52,11 +52,33 @@
 //! gives the colour pass the cascade pass's receiver values (`shadows::receiver` to `colour::receive_shadows`), so the
 //! colour pass's group 3 holds the frame's `Shadows` block.
 //!
+//! # The kinds, and the dispatcher's rule (CM3, seam S0c)
+//!
+//! **What is drawn comes from the kinds** ([`kinds`]): a kind is one source of draws, the four passes that draw
+//! (`gbuffer`, `colour`, `shadows`, `local_shadows`) draw the kinds' records and know no kind, and a kind may declare
+//! passes of its own at any place of the frame. The core frame is generic over the table of kinds
+//! ([`execute_core_frame_with`]); [`execute_core_frame`] runs it with the engine's ([`kinds::BuiltIn`]), which the
+//! passes' state holds.
+//!
+//! **The dispatcher steps pass by pass.** After the graph is compiled, the frame is the graph's order of running
+//! passes, cut into *runs*: consecutive passes that one module, or one kind, declared ([`schedule`]). Each run is
+//! performed where the order puts it, by one call of its owner's `execute` with the run's passes ([`kinds::Run`]),
+//! so a module (or a kind) whose passes sit at several places of the frame is called once at each place and draws
+//! there only the passes of that run. A kind's passes are declared in its `setup` before a module of [`CORE_FRAME`]
+//! (`Kind::setup`, called before that module's own): a pass that names no graph kind and no phase runs where the
+//! pass declared before it does, so "before the geometry pass" is `setup(Pass::Gbuffer)` and "after the geometry
+//! pass" is `setup(Pass::Colour)`; a pass that names a kind, a phase or a pass to follow goes where the graph puts
+//! it. What a module does once a frame (its uploads, its first-frame clears) it does in its first run
+//! ([`kinds::Run::first`]). Timings are the device passes' own tags ([`timing_tag`]), whoever recorded them.
+//!
+//! **The shadow passes' room** counts what every module and every kind after them will declare
+//! ([`passes_after`]: each module's own count, and `Kind::passes_wanted`).
+//!
 //! # Compute passes, indirect draws and buffer copies (CM3, seam S0b)
 //!
 //! A pass records a device pass through one of two wrappers, which count what the device recorded into the frame's
 //! [`Drawn`]: [`render_pass`] its draws, [`compute_pass`] its dispatches. A copy pass no module declared is the
-//! dispatcher's ([`Step::Copy`]): its texture copies and its buffer copies (`graph::copy` records both).
+//! dispatcher's ([`Who::Copy`]): its texture copies and its buffer copies (`graph::copy` records both).
 //!
 //! **What an indirect draw counts** (ruling R102: F12 reads the frame's draw counts, indirect draws included). An
 //! indirect draw (`PassCommand::DrawIndirect`, `DrawIndexedIndirect`) is **one draw call**, as a direct draw is
@@ -68,10 +90,12 @@
 //! triangles before the GPU's cull: an upper bound). A pass that states nothing adds none, and the frame's
 //! `triangles` are then the direct draws' alone. Stated counts are added, never checked: nothing on the CPU could.
 
+mod caster_draws;
 mod cascades;
 mod colour;
 mod gbuffer;
 mod geometry;
+pub mod kinds;
 mod local_shadows;
 mod present;
 mod rect;
@@ -88,6 +112,7 @@ use render_device::{
 
 use crate::gpu::GpuContext;
 use crate::graph::{self, GraphState, PassId, PassSpan, PassWork};
+use kinds::{Kinds, Run};
 use crate::pipeline::keys::Pass;
 use crate::pipeline::{self, PipelineState, Pipelines};
 use crate::{Capacities, FrameContext};
@@ -113,6 +138,21 @@ pub struct PassesState {
     colour: colour::ColourState,
     tonemap: tonemap::TonemapState,
     present: present::PresentState,
+    /// The engine's kinds ([`kinds::BuiltIn`]): what [`execute_core_frame`] draws the frame with.
+    kinds: kinds::BuiltIn,
+}
+
+impl PassesState {
+    /// Takes the engine's kinds out of the state for a frame drawn through [`execute_core_frame_with`] (they are a
+    /// field of the state the frame also borrows); [`Self::put_kinds`] puts them back. Moves, allocates nothing.
+    pub fn take_kinds(&mut self) -> kinds::BuiltIn {
+        core::mem::take(&mut self.kinds)
+    }
+
+    /// Puts back the kinds [`Self::take_kinds`] took.
+    pub fn put_kinds(&mut self, kinds: kinds::BuiltIn) {
+        self.kinds = kinds;
+    }
 }
 
 /// The core frame's passes, in the order [`execute_core_frame`] sets them up (the order they declare in): the shadow
@@ -282,9 +322,19 @@ pub fn compute_pass<D: Device>(
     recorded
 }
 
-/// The core frame's dispatching pipeline source over `state`'s passes: what the manager is serviced with for the
-/// core frame ([`execute_core_frame`]). Routes each key to the source in its pass's own file by its range.
+/// The core frame's dispatching pipeline source over `state`'s passes and the engine's kinds: what the manager is
+/// serviced with for the core frame ([`execute_core_frame`]). Routes each key to the source in its pass's own file
+/// (or its kind's) by its range.
 pub fn core_pipelines(state: &PassesState) -> CorePipelines<'_> {
+    core_pipelines_with(state, &state.kinds)
+}
+
+/// [`core_pipelines`] with the table of kinds `kinds` (the one the frame is drawn with,
+/// [`execute_core_frame_with`]).
+pub fn core_pipelines_with<'a, K: Kinds>(
+    state: &'a PassesState,
+    kinds: &'a K,
+) -> CorePipelines<'a, K> {
     CorePipelines {
         shadows: &state.shadows,
         local_shadows: &state.local_shadows,
@@ -292,7 +342,39 @@ pub fn core_pipelines(state: &PassesState) -> CorePipelines<'_> {
         colour: &state.colour,
         tonemap: &state.tonemap,
         present: &state.present,
+        kinds,
     }
+}
+
+/// The graph passes the modules of [`CORE_FRAME`] after `after`, and the kinds at the places after it, declare at
+/// most this frame: what the shadow passes leave of the graph's room ([`graph::MAX_PASSES`]). The geometry, colour
+/// and tone map passes one each and one more each for every own target set the frame has (`scene::own_targets`),
+/// the present pass one, and what each kind says it will declare before each of those modules
+/// (`Kind::passes_wanted`). The local shadow maps' own rows are not counted here: the cascade pass gives them a
+/// share of the room (`shadows::setup`).
+pub(super) fn passes_after<K: Kinds>(
+    after: Pass,
+    kinds: &K,
+    graph: &GraphState,
+    frame: &FrameContext,
+) -> usize {
+    let sets = scene::own_targets(frame, graph.surface_size()).count();
+    let mut total = 0;
+    let mut later = false;
+    for pass in CORE_FRAME {
+        if later {
+            total += kinds.passes_wanted(pass, graph, frame);
+            total += match pass {
+                Pass::Gbuffer => gbuffer::passes_wanted(sets),
+                Pass::Colour => colour::passes_wanted(sets),
+                Pass::Tonemap => tonemap::passes_wanted(sets),
+                Pass::Present => present::passes_wanted(),
+                _ => 0,
+            };
+        }
+        later |= pass == after;
+    }
+    total
 }
 
 /// The core frame's passes for one frame (class A2; seam T14), on `device`, after `plan`: the mesh geometry told which
@@ -318,6 +400,28 @@ pub fn execute_core_frame<D: Device>(
     device: &mut D,
     surface: u32,
 ) -> Status {
+    let mut kinds = state.take_kinds();
+    let status =
+        execute_core_frame_with(state, &mut kinds, graph, pipeline, gpu, frame, device, surface);
+    state.put_kinds(kinds);
+    status
+}
+
+/// [`execute_core_frame`] with the table of kinds `kinds` (the module's notes, "The kinds"): the frame's draws are
+/// what these kinds give, and their passes run where the graph's order puts them. The engine's frame is this
+/// function with [`kinds::BuiltIn`]; a table of another crate's (a test's kinds before the engine's) is drawn the
+/// same way, after `Kinds::reserve` has sized it as [`reserve`] sizes the engine's.
+#[allow(clippy::too_many_arguments)]
+pub fn execute_core_frame_with<D: Device, K: Kinds>(
+    state: &mut PassesState,
+    kinds: &mut K,
+    graph: &mut GraphState,
+    pipeline: &mut PipelineState,
+    gpu: &mut GpuContext,
+    frame: &mut FrameContext,
+    device: &mut D,
+    surface: u32,
+) -> Status {
     // S1: the summary's counts are the draws this call records; a frame that stops before its passes drew none
     frame.summary.draw_calls = 0;
     frame.summary.triangles = 0;
@@ -330,15 +434,28 @@ pub fn execute_core_frame<D: Device>(
     tonemap::begin(&mut state.tonemap, graph, gpu, device);
     graph::begin(graph, frame);
     let pipelines = &mut pipeline.pipelines;
-    scene::plan(&mut state.scene, graph, frame);
-    // each module's passes, as the graph numbers them: what tells the dispatcher whose a pass is
+    scene::plan(&mut state.scene, kinds, graph, frame);
+    // each module's passes, and each kind's at each place, as the graph numbers them: what tells the dispatcher
+    // whose a pass is
     let mut spans = [PassSpan::default(); CORE_FRAME.len()];
+    let mut owners = kinds::Owners::default();
     for (span, pass) in spans.iter_mut().zip(CORE_FRAME) {
+        // the kinds' passes that sit before this module's
+        kinds.setup(
+            0,
+            pass,
+            &mut kinds::Setup {
+                graph: &mut *graph,
+                frame: &*frame,
+                pipelines: &mut *pipelines,
+            },
+            &mut owners,
+        );
         let mark = graph.mark();
         match pass {
-            Pass::Shadows => shadows::setup(&mut state.shadows, graph, frame, pipelines),
+            Pass::Shadows => shadows::setup(&mut state.shadows, kinds, graph, frame, pipelines),
             Pass::LocalShadows => {
-                local_shadows::setup(&mut state.local_shadows, graph, frame, pipelines)
+                local_shadows::setup(&mut state.local_shadows, kinds, graph, frame, pipelines)
             }
             Pass::Gbuffer => {
                 gbuffer::setup(&mut state.gbuffer, &state.scene, graph, frame, pipelines)
@@ -351,7 +468,7 @@ pub fn execute_core_frame<D: Device>(
             }
             Pass::Tonemap => tonemap::setup(&mut state.tonemap, graph, frame, pipelines),
             Pass::Present => present::setup(&mut state.present, graph, frame, pipelines),
-            Pass::Cascades => {}
+            _ => {}
         }
         *span = graph.since(mark);
     }
@@ -360,11 +477,20 @@ pub fn execute_core_frame<D: Device>(
         frame.shadow_plan.forget_all(); // no shadow pass runs: nothing the plan kept as drawn was
         return status;
     }
-    if pipeline::service(pipeline, gpu, frame, device, &core_pipelines(state)).is_err() {
+    if pipeline::service(
+        pipeline,
+        gpu,
+        frame,
+        device,
+        &core_pipelines_with(state, &*kinds),
+    )
+    .is_err()
+    {
         return Status::Device;
     }
-    let mut steps = [Step::Module(0); graph::MAX_PASSES];
-    let count = schedule(graph, &spans, &mut steps);
+    let mut order = [PassId::NONE; graph::MAX_PASSES];
+    let mut steps = [Step::default(); graph::MAX_PASSES];
+    let count = schedule(graph, &spans, owners.as_slice(), &mut order, &mut steps);
     let steps = &steps[..count];
 
     let PassesState {
@@ -389,18 +515,23 @@ pub fn execute_core_frame<D: Device>(
         geometry,
     };
     let mut first = Status::Ok;
-    for &step in steps {
-        let status = match step {
-            Step::Module(at) => match CORE_FRAME[at] {
-                Pass::Shadows => shadows::execute(shadows, &mut context),
-                Pass::LocalShadows => local_shadows::execute(local_shadows, &mut context),
-                Pass::Gbuffer => gbuffer::execute(gbuffer, scene, &mut context),
-                Pass::Colour => colour::execute(colour, scene, &mut context),
-                Pass::Tonemap => tonemap::execute(tonemap, &mut context),
+    for step in steps {
+        let run = Run {
+            passes: &order[usize::from(step.from)..usize::from(step.from + step.count)],
+            first: step.first,
+        };
+        let status = match step.who {
+            Who::Module(at) => match CORE_FRAME[at] {
+                Pass::Shadows => shadows::execute(shadows, &run, &mut context),
+                Pass::LocalShadows => local_shadows::execute(local_shadows, &run, &mut context),
+                Pass::Gbuffer => gbuffer::execute(gbuffer, scene, &run, &mut context),
+                Pass::Colour => colour::execute(colour, scene, &run, &mut context),
+                Pass::Tonemap => tonemap::execute(tonemap, &run, &mut context),
                 Pass::Present => present::execute(present, &mut context),
-                Pass::Cascades => Status::Ok,
+                _ => Status::Ok,
             },
-            Step::Copy(pass) => copy_pass(&mut context, pass),
+            Who::Kind(at) => kinds.execute(at, &run, &mut context),
+            Who::Copy => copy_pass(&mut context, run.passes[0]),
         };
         if first.is_ok() {
             first = status;
@@ -414,43 +545,79 @@ pub fn execute_core_frame<D: Device>(
     first
 }
 
-/// One step of the core frame's execution, in the graph's order ([`schedule`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Step {
-    /// The `execute` of [`CORE_FRAME`]'s module at this index: once a frame, where the first of its passes that runs
-    /// runs. The module draws all its passes in that one call, in its own order.
+/// Who performs a run of the core frame ([`schedule`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Who {
+    /// [`CORE_FRAME`]'s module at this index.
     Module(usize),
-    /// A copy pass no module declared, which the dispatcher performs itself ([`copy_pass`]).
-    Copy(PassId),
+    /// The kind at this place of the frame's table.
+    Kind(usize),
+    /// The dispatcher: a copy pass no module and no kind declared ([`copy_pass`]).
+    #[default]
+    Copy,
 }
 
-/// The core frame's steps for this frame, into `out`; how many. The graph's order ([`GraphState::order`]) decides:
-/// each module of [`CORE_FRAME`] runs at the place of the first of its passes (`spans`, what each module's `setup`
-/// declared) that runs, so a module whose passes the graph culled, or that declared none (the shadow stubs on a frame
-/// without shadows), does not run at all, and a module whose pass the graph orders before another's runs first. A
-/// running copy pass outside every module's span (none is declared today; a later pass of the dispatcher's own) is a
-/// [`Step::Copy`]; a copy pass a module declared is that module's to perform in its `execute` (`graph::copy`).
-fn schedule(graph: &GraphState, spans: &[PassSpan], out: &mut [Step]) -> usize {
-    let mut count = 0;
-    let mut started = 0u64;
+/// One step of the core frame's execution: a run, in the graph's order ([`schedule`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Step {
+    who: Who,
+    /// The run's passes: `count` of the scheduled order from `from` on.
+    from: u16,
+    count: u16,
+    /// The owner's first run of the frame.
+    first: bool,
+}
+
+/// The core frame's steps for this frame, into `out`, and the running passes they perform, in order, into `order`;
+/// how many steps. The graph's order ([`GraphState::order`]) decides (the module's notes, "The dispatcher steps pass
+/// by pass"): consecutive running passes of one owner are one run, performed there by its `execute`. A pass's owner
+/// is the module of [`CORE_FRAME`] whose `setup` declared it (`spans`), else the kind whose `setup` did (`owners`);
+/// a module whose passes the graph culled, or that declared none (the shadow stubs on a frame without shadows), has
+/// no run, and one whose passes sit at two places of the order has two. A running copy pass nobody declared (none is
+/// declared today; a later pass of the dispatcher's own) is a [`Who::Copy`] step of its own; a copy pass a module
+/// declared is that module's to perform in its `execute` (`graph::copy`).
+fn schedule(
+    graph: &GraphState,
+    spans: &[PassSpan],
+    owners: &[kinds::Owner],
+    order: &mut [PassId],
+    out: &mut [Step],
+) -> usize {
+    let mut count = 0usize;
+    let mut placed = 0usize;
     for (pass, _) in graph.order() {
-        let step = match spans.iter().position(|span| span.contains(pass)) {
-            Some(at) if started & (1 << at) == 0 => {
-                started |= 1 << at;
-                Step::Module(at)
-            }
-            Some(_) => continue,
-            None if graph
-                .targets(pass)
-                .is_some_and(|targets| targets.work == PassWork::Copy) =>
-            {
-                Step::Copy(pass)
-            }
-            None => continue,
+        let who = if let Some(at) = spans.iter().position(|span| span.contains(pass)) {
+            Who::Module(at)
+        } else if let Some(owner) = owners.iter().find(|owner| owner.span.contains(pass)) {
+            Who::Kind(usize::from(owner.kind))
+        } else if graph
+            .targets(pass)
+            .is_some_and(|targets| targets.work == PassWork::Copy)
+        {
+            Who::Copy
+        } else {
+            continue;
         };
-        if let Some(slot) = out.get_mut(count) {
-            *slot = step;
-            count += 1;
+        let Some(place) = order.get_mut(placed) else {
+            break;
+        };
+        *place = pass;
+        placed += 1;
+        // one more pass of the run before it, or a run of its own
+        match out[..count].last_mut() {
+            Some(last) if last.who == who && who != Who::Copy => last.count += 1,
+            _ => {
+                let first = who == Who::Copy || !out[..count].iter().any(|step| step.who == who);
+                if let Some(slot) = out.get_mut(count) {
+                    *slot = Step {
+                        who,
+                        from: (placed - 1) as u16,
+                        count: 1,
+                        first,
+                    };
+                    count += 1;
+                }
+            }
         }
     }
     count
@@ -492,6 +659,9 @@ pub fn reserve(state: &mut PassesState, capacities: &Capacities) -> Status {
     if status.is_ok() {
         status = scene::reserve(&mut state.scene, capacities);
     }
+    if status.is_ok() && !state.kinds.reserve(capacities) {
+        status = Status::MemoryRefused;
+    }
     for pass in CORE_FRAME {
         if !status.is_ok() {
             break;
@@ -503,7 +673,7 @@ pub fn reserve(state: &mut PassesState, capacities: &Capacities) -> Status {
             Pass::Colour => colour::reserve(&mut state.colour, capacities),
             Pass::Tonemap => tonemap::reserve(&mut state.tonemap, capacities),
             Pass::Present => present::reserve(&mut state.present, capacities),
-            Pass::Cascades => Status::Ok,
+            _ => Status::Ok,
         };
     }
     status
@@ -669,8 +839,10 @@ mod tests {
     use render_device::Device;
     use render_null::{MadeKind, NullDevice};
 
+    use super::kinds::{BuiltIn, Owner};
     use super::{
         colour, gbuffer, local_shadows, mesh_alloc, mesh_commit, present, scene, shadows, tonemap,
+        Step, Who,
     };
     use crate::graph::GraphState;
     use crate::pipeline::Pipelines;
@@ -737,10 +909,17 @@ mod tests {
             tonemap::setup;
         let _: fn(&mut present::PresentState, &mut GraphState, &FrameContext, &mut Pipelines) =
             present::setup;
-        let _: fn(&mut shadows::ShadowsState, &mut GraphState, &FrameContext, &mut Pipelines) =
-            shadows::setup;
+        // the shadow passes plan their rows through the frame's kinds (seam S0c)
+        let _: fn(
+            &mut shadows::ShadowsState,
+            &mut BuiltIn,
+            &mut GraphState,
+            &FrameContext,
+            &mut Pipelines,
+        ) = shadows::setup;
         let _: fn(
             &mut local_shadows::LocalShadowsState,
+            &mut BuiltIn,
             &mut GraphState,
             &FrameContext,
             &mut Pipelines,
@@ -764,9 +943,35 @@ mod tests {
         );
     }
 
+    /// A run, as the tests below write one: who performs it, its passes' names in order, and whether it is the
+    /// owner's first.
+    type Told = (Who, alloc::vec::Vec<&'static str>, bool);
+
+    /// The steps of a compiled graph for the modules' `spans` and the kinds' `owners`, each with its passes' names.
+    fn told(graph: &GraphState, spans: &[crate::graph::PassSpan], owners: &[Owner]) -> alloc::vec::Vec<Told> {
+        let mut order = [crate::graph::PassId::NONE; crate::graph::MAX_PASSES];
+        let mut out = [Step::default(); crate::graph::MAX_PASSES];
+        let count = super::schedule(graph, spans, owners, &mut order, &mut out);
+        out[..count]
+            .iter()
+            .map(|step| {
+                let passes = &order[usize::from(step.from)..usize::from(step.from + step.count)];
+                let names = passes
+                    .iter()
+                    .map(|&pass| graph.targets(pass).expect("a running pass").name)
+                    .collect();
+                (step.who, names, step.first)
+            })
+            .collect()
+    }
+
     /// Compiles a frame whose modules each declare what `modules[n]` declares, as `execute_core_frame` brackets each
-    /// module's `setup`, and answers its steps.
-    fn steps_of(modules: &[fn(&mut GraphState)]) -> alloc::vec::Vec<super::Step> {
+    /// module's `setup`, with a kind (kind `n` of a table) declaring what `kinds[n]` declares before module `n`'s,
+    /// and answers its steps.
+    fn steps_of(
+        modules: &[fn(&mut GraphState)],
+        kinds: &[fn(&mut GraphState)],
+    ) -> alloc::vec::Vec<Told> {
         use crate::gpu::GpuState;
         use crate::graph::{self, PassSpan};
         let mut graph = GraphState::default();
@@ -778,85 +983,171 @@ mod tests {
         graph.set_surface_size(64, 64);
         graph::begin(&mut graph, &frame);
         let mut spans = [PassSpan::default(); 8];
-        for (span, setup) in spans.iter_mut().zip(modules) {
+        let mut owners = alloc::vec::Vec::new();
+        for (at, (span, setup)) in spans.iter_mut().zip(modules).enumerate() {
+            if let Some(kind) = kinds.get(at) {
+                let mark = graph.mark();
+                kind(&mut graph);
+                owners.push(Owner {
+                    kind: at as u16,
+                    span: graph.since(mark),
+                });
+            }
             let mark = graph.mark();
             setup(&mut graph);
             *span = graph.since(mark);
         }
         let status = graph::compile(&mut graph, &mut frame, &mut gpu.context, &mut device);
         assert_eq!(status, Status::Ok, "{:?}", graph.error());
-        let mut out = [super::Step::Module(0); graph::MAX_PASSES];
-        let count = super::schedule(&graph, &spans[..modules.len()], &mut out);
-        out[..count].to_vec()
+        told(&graph, &spans[..modules.len()], &owners)
     }
 
     #[test]
     fn a_module_whose_passes_the_graph_culled_or_that_declared_none_does_not_run() {
-        use super::Step;
         use crate::graph::TextureDecl;
         use render_device::{ColorLoad, TextureFormat};
         const TARGET: TextureDecl = TextureDecl::surface(TextureFormat::Rgba8Unorm);
-        let steps = steps_of(&[
-            // nothing reads what it draws: culled
-            |graph| {
-                graph.add_pass("unread").create("unread", TARGET).colour(
-                    "unread",
-                    ColorLoad::Clear([0.0; 4]),
-                    true,
-                );
-            },
-            // a stub: no pass
-            |_| {},
-            |graph| {
-                graph.add_pass("draw").create("picture", TARGET).colour(
-                    "picture",
-                    ColorLoad::Clear([0.0; 4]),
-                    true,
-                );
-            },
-            // writes nothing of the graph's: a root, as present is
-            |graph| {
-                graph.add_pass("show").sample("picture");
-            },
-        ]);
-        assert_eq!(steps, [Step::Module(2), Step::Module(3)]);
+        let steps = steps_of(
+            &[
+                // nothing reads what it draws: culled
+                |graph| {
+                    graph.add_pass("unread").create("unread", TARGET).colour(
+                        "unread",
+                        ColorLoad::Clear([0.0; 4]),
+                        true,
+                    );
+                },
+                // a stub: no pass
+                |_| {},
+                |graph| {
+                    graph.add_pass("draw").create("picture", TARGET).colour(
+                        "picture",
+                        ColorLoad::Clear([0.0; 4]),
+                        true,
+                    );
+                },
+                // writes nothing of the graph's: a root, as present is
+                |graph| {
+                    graph.add_pass("show").sample("picture");
+                },
+            ],
+            &[],
+        );
+        assert_eq!(
+            steps,
+            [
+                (Who::Module(2), alloc::vec!["draw"], true),
+                (Who::Module(3), alloc::vec!["show"], true)
+            ]
+        );
     }
 
     #[test]
-    fn modules_run_in_the_order_the_graph_gives_their_passes() {
-        use super::Step;
+    fn each_pass_runs_where_the_graphs_order_puts_it_whichever_module_declared_it() {
         use crate::graph::{PassKind, Phase, TextureDecl};
         use render_device::{ColorLoad, TextureFormat};
         const TARGET: TextureDecl = TextureDecl::surface(TextureFormat::Rgba8Unorm);
         // declared post first, then the geometry it reads: the graph runs the geometry first, and so the modules
-        let steps = steps_of(&[
-            |graph| {
-                graph.add_pass("finish").kind(PassKind::Finish).sample("g");
-            },
-            |graph| {
-                graph
-                    .add_pass("geometry")
-                    .phase(Phase::Geometry)
-                    .create("g", TARGET)
-                    .colour("g", ColorLoad::Clear([0.0; 4]), true);
-            },
-            // two passes of one module around another module's: the module runs once, at its first
-            |graph| {
-                graph
-                    .add_pass("shadow")
-                    .phase(Phase::Shadows)
-                    .create("s", TARGET)
-                    .colour("s", ColorLoad::Clear([0.0; 4]), true);
-                graph.add_pass("overlay").phase(Phase::Overlay).sample("s");
-            },
-        ]);
-        assert_eq!(steps, [Step::Module(2), Step::Module(1), Step::Module(0)]);
+        let steps = steps_of(
+            &[
+                |graph| {
+                    graph.add_pass("finish").kind(PassKind::Finish).sample("g");
+                },
+                |graph| {
+                    graph
+                        .add_pass("geometry")
+                        .phase(Phase::Geometry)
+                        .create("g", TARGET)
+                        .colour("g", ColorLoad::Clear([0.0; 4]), true);
+                },
+                // two passes of one module around the other modules': the module runs twice, each time the passes
+                // that are there (before seam S0c it ran once, at its first, and drew both)
+                |graph| {
+                    graph
+                        .add_pass("shadow")
+                        .phase(Phase::Shadows)
+                        .create("s", TARGET)
+                        .colour("s", ColorLoad::Clear([0.0; 4]), true);
+                    graph.add_pass("overlay").phase(Phase::Overlay).sample("s");
+                },
+            ],
+            &[],
+        );
+        assert_eq!(
+            steps,
+            [
+                (Who::Module(2), alloc::vec!["shadow"], true),
+                (Who::Module(1), alloc::vec!["geometry"], true),
+                (Who::Module(0), alloc::vec!["finish"], true),
+                (Who::Module(2), alloc::vec!["overlay"], false),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_kinds_passes_run_before_and_after_a_modules_and_consecutive_ones_are_one_run() {
+        use crate::graph::{BufferDecl, Phase, TextureDecl};
+        use render_device::{ColorLoad, TextureFormat};
+        const TARGET: TextureDecl = TextureDecl::surface(TextureFormat::Rgba8Unorm);
+        const BYTES: BufferDecl = BufferDecl::new(64);
+        let steps = steps_of(
+            &[
+                // the geometry: reads what the kind's cull wrote
+                |graph| {
+                    graph
+                        .add_pass("geometry")
+                        .phase(Phase::Geometry)
+                        .storage_read("culled")
+                        .create("g", TARGET)
+                        .colour("g", ColorLoad::Clear([0.0; 4]), true);
+                },
+                // the colour: reads the geometry and what the kind made of it
+                |graph| {
+                    graph
+                        .add_pass("colour")
+                        .phase(Phase::Opaque)
+                        .sample("g")
+                        .storage_read("pyramid");
+                },
+            ],
+            &[
+                // kind 0, before the geometry: two passes that name no phase, so they run where the pass before
+                // them does (the frame's start), one run
+                |graph| {
+                    graph
+                        .add_pass("cull.reset")
+                        .create_buffer("args", BYTES)
+                        .storage_write("args");
+                    graph
+                        .add_pass("cull")
+                        .storage_read("args")
+                        .create_buffer("culled", BYTES)
+                        .storage_write("culled");
+                },
+                // kind 1, before the colour and so after the geometry
+                |graph| {
+                    graph
+                        .add_pass("pyramid")
+                        .sample("g")
+                        .create_buffer("pyramid", BYTES)
+                        .storage_write("pyramid");
+                },
+            ],
+        );
+        assert_eq!(
+            steps,
+            [
+                (Who::Kind(0), alloc::vec!["cull.reset", "cull"], true),
+                (Who::Module(0), alloc::vec!["geometry"], true),
+                (Who::Kind(1), alloc::vec!["pyramid"], true),
+                (Who::Module(1), alloc::vec!["colour"], true),
+            ]
+        );
     }
 
     #[test]
     fn a_copy_pass_no_module_declared_is_the_dispatchers_and_one_a_module_declared_is_the_modules()
     {
-        use super::Step;
         use crate::graph::{PassWork, Subresource, TextureDecl};
         use render_device::{ColorLoad, TextureFormat};
         const ARRAY: TextureDecl = TextureDecl::surface(TextureFormat::Rgba8Unorm).layers(2);
@@ -880,19 +1171,24 @@ mod tests {
             );
         let module = graph.since(mark);
         // declared outside every module's span
-        let copy = graph
+        graph
             .add_pass("save")
             .work(PassWork::Copy)
-            .copy_layer("array", 0, 1)
-            .id();
+            .copy_layer("array", 0, 1);
         let status = crate::graph::compile(&mut graph, &mut frame, &mut gpu.context, &mut device);
         assert_eq!(status, Status::Ok, "{:?}", graph.error());
-        let mut out = [Step::Module(0); 4];
-        let count = super::schedule(&graph, &[module], &mut out);
-        assert_eq!(&out[..count], [Step::Module(0), Step::Copy(copy)]);
+        assert_eq!(
+            told(&graph, &[module], &[]),
+            [
+                (Who::Module(0), alloc::vec!["draw"], true),
+                (Who::Copy, alloc::vec!["save"], true)
+            ]
+        );
         // the same copy inside the module's span is the module's
-        let count = super::schedule(&graph, &[graph.since(mark)], &mut out);
-        assert_eq!(&out[..count], [Step::Module(0)]);
+        assert_eq!(
+            told(&graph, &[graph.since(mark)], &[]),
+            [(Who::Module(0), alloc::vec!["draw", "save"], true)]
+        );
     }
 
     #[test]

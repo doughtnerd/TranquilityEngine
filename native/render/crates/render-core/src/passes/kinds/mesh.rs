@@ -1,0 +1,280 @@
+//! What the two mesh kinds share ([`super::Objects`], [`super::Instanced`]): a range of a batch's instances drawn
+//! once for each submesh of its mesh, for a camera view ([`view_range`]) and for a shadow row ([`caster_range`]). The
+//! plain mesh template: no hook, no stream beside the mesh's layout ([`super::KEY_MESH`]).
+//!
+//! **What is drawn in a view.** A submesh whose material row is opaque or a cutout and says the core frame can draw it
+//! (`surface_flags::CORE_COMPOSES`); a submesh with no material row draws with the template's default material. A
+//! transmissive or transparent surface is in neither scene pass (CM5). Only the instances the view sees are packed, so
+//! a range is one instanced draw; a range whose visible instances mirror and do not is drawn twice, each draw leaving
+//! the other handedness out in the vertex stage. A cutout whose row names a base colour texture (on a mesh with a UV
+//! set) cannot be drawn without it ([`DrawRecord::required`]).
+//!
+//! **What casts.** A submesh whose material casts (`material_flags::CASTS`), is opaque or a cutout and whose shadow
+//! does not move (`SHADOW_MOVES`: the host's, ruling R48); a submesh with no material row is a solid caster. A cutout
+//! with a base colour texture on a mesh with a UV set tests it.
+
+use render_abi::tables::{
+    batch_flags, caster_key, material_flags, material_surface, mesh_index_format,
+    mesh_vertex_layout, surface_flags,
+};
+use render_shader::geometry::GeometryVariant;
+
+use super::{
+    handed, mirrors, raster, CasterPlan, DrawRecord, Instances, Range, ViewPlan, BASE_MAP,
+    CASTER_COLOUR, CASTER_TURN,
+};
+use crate::scene::handles::index_of;
+
+/// Plans `range`'s draws in a view, as draws of kind `kind`.
+pub(super) fn view_range(kind: u8, range: &Range, plan: &mut ViewPlan<'_>) {
+    let c = plan.tables;
+    let (first, count) = (range.first, range.count);
+    let batch = range.batch as usize;
+    if count == 0 || batch == 0 || batch >= c.batch_mesh.len() {
+        return;
+    }
+    let mesh_handle = c.batch_mesh[batch];
+    let mesh_row = index_of(mesh_handle) as usize;
+    if mesh_row == 0 || mesh_row >= c.mesh_layout.len() {
+        return;
+    }
+    let layout = c.mesh_layout[mesh_row];
+    if mesh_vertex_layout::stride(layout).is_none() {
+        return;
+    }
+    let mut of_mesh = 0u16;
+    if mesh_vertex_layout::has_normal(layout) {
+        of_mesh |= GeometryVariant::NORMAL;
+    }
+    if mesh_vertex_layout::has_uv(layout) {
+        of_mesh |= GeometryVariant::UV;
+    }
+    let has_colour = mesh_vertex_layout::has_color(layout);
+    let index_u32 = c.mesh_index_format[mesh_row] == mesh_index_format::U32;
+    let material_base = index_of(c.batch_material[batch]);
+    let material_count = u32::from(c.batch_material_count[batch]).max(1);
+    let submesh_first = c.batch_submesh_first[batch] as usize;
+    // the range's records, once packed, and the geometry flags they carry
+    let mut packed: Option<(u32, u32, u8, u32)> = None;
+    for submesh in submesh_first..submesh_first + c.batch_submesh_count[batch] as usize {
+        let (Some(&index_start), Some(&index_count), Some(&slot)) = (
+            c.submesh_start.get(submesh),
+            c.submesh_count.get(submesh),
+            c.submesh_slot.get(submesh),
+        ) else {
+            continue;
+        };
+        if index_count == 0 {
+            continue;
+        }
+        let mut material = 0u32;
+        if material_base != 0 && u32::from(slot) < material_count {
+            let row = material_base + u32::from(slot);
+            if (row as usize) < c.material_flags.len() {
+                material = row;
+            }
+        }
+        let mut variant = of_mesh;
+        let mut flags = 0u32;
+        let mut maps = 0u8;
+        let mut needs_base = false;
+        if material != 0 {
+            let at = material as usize;
+            let surface = c.material_surface[at];
+            if (surface != material_surface::OPAQUE && surface != material_surface::CUTOUT)
+                || c.material_surface_flags[at] & surface_flags::CORE_COMPOSES == 0
+            {
+                continue;
+            }
+            if surface == material_surface::CUTOUT {
+                variant |= GeometryVariant::CUTOUT;
+            }
+            if c.material_flags[at] & material_flags::DOUBLE_SIDED != 0 {
+                variant |= GeometryVariant::TWO_SIDED;
+            }
+            flags = u32::from(c.material_geometry_flags[at]);
+            if c.material_surface_flags[at] & surface_flags::NORMAL_MAP_GREEN_DOWN != 0 {
+                variant |= GeometryVariant::NORMAL_MAP_GREEN_DOWN;
+            }
+            // the mesh's colours multiply the base colour where the material says so (Babylon's VERTEXCOLOR)
+            if has_colour && c.material_surface_flags[at] & surface_flags::VERTEX_COLOR != 0 {
+                variant |= GeometryVariant::VERTEX_COLOR;
+            }
+            // the maps the row's last binding bound, of the textures it still names
+            maps = plan.maps(material);
+            for (texture, handles) in c.material_textures.iter().enumerate() {
+                if handles.get(at).is_none_or(|&handle| handle == 0) {
+                    maps &= !(1 << texture);
+                }
+            }
+            // a cutout reads its alpha from its base colour texture: it is planned with it, and drawn only when
+            // it is bound
+            needs_base = surface == material_surface::CUTOUT
+                && variant & GeometryVariant::UV != 0
+                && c.material_textures[0]
+                    .get(at)
+                    .is_some_and(|&handle| handle != 0);
+            if needs_base {
+                maps |= BASE_MAP;
+            }
+        }
+        // the records: this range's, packed again only for a submesh whose geometry flags differ
+        let (first_instance, instances, kinds) = match packed {
+            Some((start, packed_count, kinds, packed_flags)) if packed_flags == flags => {
+                (start, packed_count, kinds)
+            }
+            _ => {
+                let (start, packed_count, kinds) = plan.pack_range(first, count, flags);
+                packed = Some((start, packed_count, kinds, flags));
+                (start, packed_count, kinds)
+            }
+        };
+        if instances == 0 {
+            continue;
+        }
+        let split = if kinds == handed::PLAIN | handed::MIRRORED {
+            raster::SPLIT
+        } else {
+            0
+        };
+        for side in [handed::PLAIN, handed::MIRRORED] {
+            if kinds & side == 0 {
+                continue;
+            }
+            let mirrored = if side == handed::MIRRORED {
+                raster::MIRRORED
+            } else {
+                0
+            };
+            plan.push(
+                DrawRecord::mesh(kind, mesh_row as u32, mesh_handle)
+                    .with_vertices(layout, 0, index_u32)
+                    .with_indices(index_start, index_count)
+                    .with_instances(Instances::Packed {
+                        first: first_instance,
+                        count: instances,
+                    })
+                    .with_surface(material, variant, split | mirrored)
+                    .with_maps(maps, if needs_base { BASE_MAP } else { 0 }),
+            );
+        }
+    }
+}
+
+/// Plans `range`'s casters in a shadow row, as draws of kind `kind`.
+pub(super) fn caster_range(kind: u8, range: &Range, plan: &mut CasterPlan<'_>) {
+    let c = plan.tables;
+    let (first, count) = (range.first, range.count);
+    let batch = range.batch as usize;
+    if count == 0 || batch >= c.batch_flags.len() {
+        return;
+    }
+    let mesh_handle = c.batch_mesh[batch];
+    let mesh_row = index_of(mesh_handle) as usize;
+    if mesh_row == 0 || mesh_row >= c.mesh_layout.len() {
+        return;
+    }
+    let layout = c.mesh_layout[mesh_row];
+    if mesh_vertex_layout::stride(layout).is_none() {
+        return;
+    }
+    let mut of_mesh = 0u32;
+    if mesh_vertex_layout::has_normal(layout) {
+        of_mesh |= caster_key::NORMAL;
+    }
+    if mesh_vertex_layout::has_uv(layout) {
+        of_mesh |= caster_key::UV;
+    }
+    if mesh_vertex_layout::has_color(layout) {
+        of_mesh |= u32::from(CASTER_COLOUR);
+    }
+    if c.batch_flags[batch] & batch_flags::FADE != 0 {
+        of_mesh |= caster_key::FADE;
+    }
+    // the range's handedness, once for all its submeshes
+    let from = (first as usize).min(c.inst_world.len());
+    let to = (from + count as usize).min(c.inst_world.len());
+    let mut kinds = 0u8;
+    for world in &c.inst_world[from..to] {
+        kinds |= if mirrors(world) {
+            handed::MIRRORED
+        } else {
+            handed::PLAIN
+        };
+    }
+    let index_u32 = c.mesh_index_format[mesh_row] == mesh_index_format::U32;
+    let material_base = index_of(c.batch_material[batch]);
+    let material_count = u32::from(c.batch_material_count[batch]).max(1);
+    let submesh_first = c.batch_submesh_first[batch] as usize;
+    for submesh in submesh_first..submesh_first + c.batch_submesh_count[batch] as usize {
+        let (Some(&index_start), Some(&index_count), Some(&slot)) = (
+            c.submesh_start.get(submesh),
+            c.submesh_count.get(submesh),
+            c.submesh_slot.get(submesh),
+        ) else {
+            continue;
+        };
+        if index_count == 0 {
+            continue;
+        }
+        // no material row: a solid one that casts, as the casters stage has it
+        let mut material = 0usize;
+        if material_base != 0 && u32::from(slot) < material_count {
+            let row = (material_base + u32::from(slot)) as usize;
+            if row < c.material_flags.len() {
+                material = row;
+            }
+        }
+        let mut of_material = 0u32;
+        let mut tested = 0u32;
+        if material != 0 {
+            let bits = c.material_flags[material];
+            let surface = c.material_surface[material];
+            if bits & material_flags::CASTS == 0
+                || (surface != material_surface::OPAQUE && surface != material_surface::CUTOUT)
+                || bits & material_flags::SHADOW_MOVES != 0
+            {
+                // not a caster here: a blended surface's prepass and a moving shadow are the host's (R48)
+                continue;
+            }
+            if bits & material_flags::DOUBLE_SIDED != 0 {
+                of_material |= caster_key::DOUBLE_SIDED;
+            }
+            if surface == material_surface::CUTOUT
+                && c.material_texture[material] != 0
+                && of_mesh & caster_key::UV != 0
+            {
+                of_material |= caster_key::CUTOUT;
+                let radians = c.material_rotation[material];
+                if radians != 0.0 && radians.is_finite() {
+                    of_material |= u32::from(CASTER_TURN);
+                }
+                tested = material as u32;
+            }
+        }
+        let record = DrawRecord::mesh(kind, mesh_row as u32, mesh_handle)
+            .with_vertices(layout, 0, index_u32)
+            .with_indices(index_start, index_count)
+            .with_instances(Instances::Packed { first, count });
+        let variant = (of_mesh | of_material) as u16;
+        let sides: [Option<u8>; 2] = if of_material & caster_key::DOUBLE_SIDED != 0 {
+            // nothing is culled, so the winding does not matter
+            [Some(0), None]
+        } else {
+            let split = if kinds == handed::PLAIN | handed::MIRRORED {
+                raster::SPLIT
+            } else {
+                0
+            };
+            [
+                (kinds & handed::PLAIN != 0).then_some(split),
+                (kinds & handed::MIRRORED != 0).then_some(split | raster::MIRRORED),
+            ]
+        };
+        for side in sides.into_iter().flatten() {
+            if !plan.push(record.with_surface(tested, variant, side)) {
+                return;
+            }
+        }
+    }
+}

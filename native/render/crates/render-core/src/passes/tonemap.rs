@@ -45,6 +45,7 @@ use render_device::{
     TextureViewDimension, Topology,
 };
 
+use super::kinds::Run;
 use super::rect::view_pixels;
 use super::scene::{own_targets, OwnTargets, MAX_OWN};
 use super::CoreFrame;
@@ -365,14 +366,30 @@ fn hold_values<D: Device>(
     }
 }
 
+/// The graph passes [`setup`] declares at most on a frame with `sets` own target sets: the shared targets' and one
+/// each own set (what the shadow passes leave of the graph's room, `passes::passes_after`).
+pub(super) fn passes_wanted(sets: usize) -> usize {
+    1 + sets
+}
+
 /// Tone-maps and encodes every shown view's colour into the finish: one render pass, cleared, with one full-screen
 /// draw a view in its rectangle, with the view's curve's pipeline and the view's slot of the uniform (its exposure,
 /// written here). A draw whose pipeline is not ready is skipped and counted. Allocates nothing on the core's heap.
-pub fn execute<D: Device>(state: &mut TonemapState, frame: &mut CoreFrame<'_, D>) -> Status {
+pub fn execute<D: Device>(
+    state: &mut TonemapState,
+    run: &Run<'_>,
+    frame: &mut CoreFrame<'_, D>,
+) -> Status {
     // the shared finish's pass first, then each own set's: the passes the graph kept
     let mut passes = [PassId::NONE; 1 + MAX_OWN];
     passes[0] = state.pass;
     passes[1..].copy_from_slice(&state.own);
+    // of them, the ones of this run (`passes::schedule`: the passes the graph's order puts here)
+    for pass in &mut passes {
+        if !run.has(*pass) {
+            *pass = PassId::NONE;
+        }
+    }
     if passes
         .iter()
         .all(|&pass| frame.graph.targets(pass).is_none())
