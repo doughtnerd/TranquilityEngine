@@ -1,0 +1,381 @@
+{
+  "format": "myco.scene@5",
+  "nodes": [
+    {
+      "id": "camera",
+      "name": "Camera",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              2.5,
+              -8
+            ],
+            "rotation": [
+              0.1045285,
+              0,
+              0,
+              0.9945219
+            ]
+          }
+        },
+        {
+          "type": "engine.Camera",
+          "data": {
+            "projection": "perspective",
+            "fieldOfView": 55
+          }
+        },
+        {
+          "type": "engine.PostProcessing",
+          "data": {}
+        }
+      ]
+    },
+    {
+      "id": "sun",
+      "name": "Sun",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              6,
+              0
+            ],
+            "rotation": [
+              0.7071068,
+              0,
+              0,
+              0.7071068
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "directional",
+            "color": [
+              1,
+              0.96,
+              0.9,
+              1
+            ],
+            "intensity": 1.4,
+            "castShadows": true,
+            "shadowQuality": "pcf",
+            "shadowBias": 0,
+            "shadowNormalBias": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "spot",
+      "name": "Spot",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -8,
+              4,
+              -30
+            ],
+            "rotation": [
+              0.7071068,
+              0,
+              0,
+              0.7071068
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "spot",
+            "color": [
+              1,
+              0.85,
+              0.7,
+              1
+            ],
+            "intensity": 3,
+            "range": 7,
+            "spotAngle": 90,
+            "castShadows": true,
+            "shadowQuality": "pcf",
+            "shadowBias": 0,
+            "shadowNormalBias": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "bulb",
+      "name": "Bulb",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              8,
+              2,
+              -30
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "color": [
+              0.8,
+              0.9,
+              1,
+              1
+            ],
+            "intensity": 3,
+            "range": 3.5,
+            "castShadows": true,
+            "shadowBias": 0,
+            "shadowNormalBias": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "ambient",
+      "name": "Ambient Light",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {}
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "ambient",
+            "intensity": 0.3
+          }
+        }
+      ]
+    },
+    {
+      "id": "environment",
+      "name": "Environment",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {}
+        },
+        {
+          "type": "engine.Environment",
+          "data": {
+            "map": "",
+            "intensity": 0,
+            "skybox": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "sun-bay",
+      "name": "sun-bay",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {}
+        }
+      ]
+    },
+    {
+      "id": "spot-bay",
+      "name": "spot-bay",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {}
+        }
+      ]
+    },
+    {
+      "id": "point-bay",
+      "name": "point-bay",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {}
+        }
+      ]
+    },
+    {
+      "id": "sun-bay-plane",
+      "name": "sun-bay-plane",
+      "parent": "sun-bay",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {}
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:plane",
+            "material": "asset:materials/plane.material.json",
+            "castShadows": true,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "sun-bay-box",
+      "name": "sun-bay-box",
+      "parent": "sun-bay",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0.25,
+              0
+            ],
+            "scale": [
+              1,
+              0.5,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/box.material.json",
+            "castShadows": true,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "spot-bay-plane",
+      "name": "spot-bay-plane",
+      "parent": "spot-bay",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -8,
+              0,
+              -30
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:plane",
+            "material": "asset:materials/plane.material.json",
+            "castShadows": true,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "spot-bay-box",
+      "name": "spot-bay-box",
+      "parent": "spot-bay",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -8,
+              0.25,
+              -30
+            ],
+            "scale": [
+              1,
+              0.5,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/box.material.json",
+            "castShadows": true,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "point-bay-plane",
+      "name": "point-bay-plane",
+      "parent": "point-bay",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              8,
+              0,
+              -30
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:plane",
+            "material": "asset:materials/plane.material.json",
+            "castShadows": true,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "point-bay-box",
+      "name": "point-bay-box",
+      "parent": "point-bay",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              8,
+              0.25,
+              -30
+            ],
+            "scale": [
+              1,
+              0.5,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/box.material.json",
+            "castShadows": true,
+            "receiveShadows": true
+          }
+        }
+      ]
+    }
+  ]
+}
