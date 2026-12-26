@@ -1342,6 +1342,22 @@ their own entries above.
   error code once, so limited lights after the first are hidden (a counter at the next layout revision);
   `Light` has no map-size field, so every light takes its tier's size (**a public API proposal for the
   owner**); the plan's `target_layer` now names a face within a class.
+- **D21′ merged (`161972373`; about 5 human-days, est., against 10).** `frame/materialRows.ts` resolves every
+  slot in the library's order (the slot's material, the renderer's, the import settings' map, the model's own
+  surface), then layers a script Material's values, an instance's, the renderer's overrides and the slot's;
+  a slot that draws an asset unchanged shares the asset's rows, an overridden or instanced one has its own
+  key (`port.slotPath`). `materialValues.ts` (how values layer, renderer-neutral), `materialResolvers.ts`
+  (the port D6, D5a and D18′ register through; its contract in the header). Coordinator: 26 files, 206 tests
+  pass with the three guards; **13 of its 15 new tests fail on the old `materialRows.ts`** (verified).
+  **Where it follows the engine's meaning and not Babylon's (R107):** an overridden emission colour keeps the
+  asset's emission intensity (Babylon's path drops it: `materialOverrides.ts` 145 against
+  `builtinMaterials.ts` 175: **a Babylon defect for the owner's list**). **Not live in a real World yet:**
+  `worldRows.ts` (D24's this wave) must take the slot's path from `port.slotPath` (asked of D24); the
+  `materialOverrides` cannot-draw row and `worldScan.ts`'s detection go when that merges, and its browser
+  case `tests/e2e/render-core-d21.spec.ts` runs then. **Open:** lightmaps (need `Batch.lightmap` and the
+  RGBD decode: D24's batch files, D5a); anisotropy and mip bias have no column (hard-coded 4: a sampler
+  column at the next layout revision); a per-texture transform (the core has one for a material's four
+  textures); `HASHED_ALPHA` is D18′'s; two renderers sharing one instance do not share rows.
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.
