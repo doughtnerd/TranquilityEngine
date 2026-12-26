@@ -76,7 +76,8 @@ fn every_variant_composes_and_validates() {
 #[test]
 fn a_variant_is_canonical() {
     // A map without UV is dropped; a bit that is no variant's is dropped.
-    let v = GeometryVariant::new(GeometryVariant::BASE_COLOUR_MAP | GeometryVariant::NORMAL | 0x8000);
+    let v =
+        GeometryVariant::new(GeometryVariant::BASE_COLOUR_MAP | GeometryVariant::NORMAL | 0x8000);
     assert_eq!(v.bits(), GeometryVariant::NORMAL);
     let v = GeometryVariant::new(GeometryVariant::UV | GeometryVariant::NORMAL_MAP);
     assert_eq!(v.bits(), GeometryVariant::UV | GeometryVariant::NORMAL_MAP);
@@ -88,7 +89,11 @@ fn a_variant_is_canonical() {
 fn each_variant_declares_the_bindings_it_says_and_no_others() {
     for variant in GeometryVariant::all() {
         let module = variant_module(variant);
-        assert_eq!(bindings_in(&module, bind::GROUP_VIEW), 1 << bind::VIEW, "{variant:?}");
+        assert_eq!(
+            bindings_in(&module, bind::GROUP_VIEW),
+            1 << bind::VIEW,
+            "{variant:?}"
+        );
         assert_eq!(
             bindings_in(&module, bind::GROUP_MATERIAL),
             variant.material_bindings(),
@@ -175,7 +180,11 @@ fn the_entry_points_and_the_outputs_are_the_ones_named() {
     let bytes: u32 = TARGETS
         .iter()
         .filter(|t| t.location.is_some())
-        .map(|t| t.format.bytes().max(t.otherwise.map_or(0, |(f, _)| f.bytes())))
+        .map(|t| {
+            t.format
+                .bytes()
+                .max(t.otherwise.map_or(0, |(f, _)| f.bytes()))
+        })
         .sum();
     assert!(bytes <= 32, "{bytes} bytes a sample");
 }
@@ -222,7 +231,10 @@ fn the_records_lay_out_as_written() {
     assert_eq!(written[at("view_projection")], 1.0);
     assert_eq!(written[at("prev_view_projection")], 2.0);
     assert_eq!(written[at("view")], 3.0);
-    assert_eq!(&written[at("jitter")..at("jitter") + 4], &[4.0, 5.0, 6.0, 7.0]);
+    assert_eq!(
+        &written[at("jitter")..at("jitter") + 4],
+        &[4.0, 5.0, 6.0, 7.0]
+    );
     assert_eq!(&written[at("eye")..at("eye") + 4], &[8.0, 9.0, 10.0, -1.0]);
 
     let (material, span) = struct_layout(&module, "Material");
@@ -240,11 +252,23 @@ fn the_records_lay_out_as_written() {
     let mut written = [0f32; MATERIAL_BYTES / 4];
     values.write(&mut written);
     let at = |name: &str| floats(material.iter().find(|(n, _)| n == name).unwrap().1) as usize;
-    assert_eq!(&written[at("base_colour")..at("base_colour") + 4], &[1.0, 2.0, 3.0, 4.0]);
-    assert_eq!(&written[at("emissive")..at("emissive") + 4], &[5.0, 6.0, 7.0, 0.0]);
+    assert_eq!(
+        &written[at("base_colour")..at("base_colour") + 4],
+        &[1.0, 2.0, 3.0, 4.0]
+    );
+    assert_eq!(
+        &written[at("emissive")..at("emissive") + 4],
+        &[5.0, 6.0, 7.0, 0.0]
+    );
     // surface: x metal, y roughness, z normal strength, w cutoff; extra: x reactive, y dielectric F0.
-    assert_eq!(&written[at("surface")..at("surface") + 4], &[8.0, 9.0, 10.0, 11.0]);
-    assert_eq!(&written[at("extra")..at("extra") + 4], &[12.0, 13.0, 0.0, 0.0]);
+    assert_eq!(
+        &written[at("surface")..at("surface") + 4],
+        &[8.0, 9.0, 10.0, 11.0]
+    );
+    assert_eq!(
+        &written[at("extra")..at("extra") + 4],
+        &[12.0, 13.0, 0.0, 0.0]
+    );
 
     let (instance, span) = struct_layout(&module, "Instance");
     assert_eq!(span as usize, INSTANCE_STRIDE);
@@ -283,12 +307,19 @@ fn the_library_gives_the_vertex_stage_and_the_surface_without_the_geometry_outpu
         let composed = compose("colour", colour, &variant.defines(), &includes[..])
             .unwrap_or_else(|e| panic!("{variant:?}: {e}"));
         let module = validated(&format!("colour {variant:?}"), composed.text());
-        let names: Vec<&str> = module.entry_points.iter().map(|ep| ep.name.as_str()).collect();
+        let names: Vec<&str> = module
+            .entry_points
+            .iter()
+            .map(|ep| ep.name.as_str())
+            .collect();
         assert!(names.contains(&entry::VERTEX_ALL), "{variant:?}");
         assert!(names.contains(&"colour"), "{variant:?}");
         assert!(!names.contains(&entry::FRAGMENT), "{variant:?}");
         assert!(
-            module.types.iter().all(|(_, t)| t.name.as_deref() != Some("GeometryOut")),
+            module
+                .types
+                .iter()
+                .all(|(_, t)| t.name.as_deref() != Some("GeometryOut")),
             "{variant:?}"
         );
     }
@@ -299,7 +330,10 @@ fn the_library_gives_the_vertex_stage_and_the_surface_without_the_geometry_outpu
     assert!(defines.contains(&Define::on(LIBRARY_DEFINE)));
     let composed = compose(MODULE, SOURCE, &defines, &render_shader::NoIncludes).unwrap();
     let module = validated("library", composed.text());
-    assert!(module.entry_points.iter().all(|ep| ep.name != entry::FRAGMENT));
+    assert!(module
+        .entry_points
+        .iter()
+        .all(|ep| ep.name != entry::FRAGMENT));
 }
 
 #[test]
@@ -323,6 +357,10 @@ fn the_targets_are_the_frame_graphs_names() {
     ))
     .unwrap();
     for t in TARGETS {
-        assert!(names_rs.contains(&format!("&str = \"{}\";", t.name)), "{}", t.name);
+        assert!(
+            names_rs.contains(&format!("&str = \"{}\";", t.name)),
+            "{}",
+            t.name
+        );
     }
 }

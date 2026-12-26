@@ -62,7 +62,10 @@ fn split_top(text: &str, at: u8) -> Vec<&str> {
         }
     }
     out.push(&text[start..]);
-    out.into_iter().map(str::trim).filter(|s| !s.is_empty()).collect()
+    out.into_iter()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect()
 }
 
 /// A WGSL text that evaluates `function` of the template for `args` (WGSL constant expressions, one a parameter) into
@@ -301,7 +304,10 @@ fn view_depth_is_the_view_space_z() {
     let view = invert_rigid(&camera);
     let point = [3.0, -1.0, 4.0];
     let forward = [30f64.to_radians().sin(), 0.0, 30f64.to_radians().cos()];
-    let want = dot(forward, [point[0] - eye[0], point[1] - eye[1], point[2] - eye[2]]);
+    let want = dot(
+        forward,
+        [point[0] - eye[0], point[1] - eye[1], point[2] - eye[2]],
+    );
 
     let got = eval("view_depth", &[m4(&view), v3(to32(point))]);
     assert_close(&got, &[want], 1e-6, "view depth");
@@ -338,8 +344,9 @@ fn the_world_normal_is_the_inverse_transpose_of_the_instance_matrix() {
     let cof = |r: usize, c: usize| {
         let rows: Vec<usize> = (0..3).filter(|&i| i != r).collect();
         let cols: Vec<usize> = (0..3).filter(|&i| i != c).collect();
-        let minor = m3(rows[0], cols[0]) * m3(rows[1], cols[1]) - m3(rows[0], cols[1]) * m3(rows[1], cols[0]);
-        if (r + c) % 2 == 0 {
+        let minor = m3(rows[0], cols[0]) * m3(rows[1], cols[1])
+            - m3(rows[0], cols[1]) * m3(rows[1], cols[0]);
+        if (r + c).is_multiple_of(2) {
             minor
         } else {
             -minor
@@ -370,10 +377,18 @@ fn the_normal_texel_is_the_view_space_normal_with_the_flags_in_alpha() {
     assert_close(&got, &want_direction, 1e-6, "view normal");
 
     for (flags, alpha) in [(0u32, 0.0), (1, 1.0), (2, 2.0), (3, 3.0)] {
-        let texel = eval("encode_normal", &[v3(to32(want_direction)), u(flags), f(1.0)]);
+        let texel = eval(
+            "encode_normal",
+            &[v3(to32(want_direction)), u(flags), f(1.0)],
+        );
         assert_close(
             &texel,
-            &[want_direction[0], want_direction[1], want_direction[2], alpha],
+            &[
+                want_direction[0],
+                want_direction[1],
+                want_direction[2],
+                alpha,
+            ],
             1e-6,
             "normal texel",
         );
@@ -404,17 +419,24 @@ fn a_normal_map_tilts_the_normal_through_babylons_cotangent_frame() {
     let j = dot(cross(tangent, bitangent), normal);
     let grad_u = scale(cross(bitangent, normal), 1.0 / j);
     let grad_v = scale(cross(normal, tangent), 1.0 / j);
-    let s = det_uv.signum() * j.signum() * -1.0;
+    let s = -(det_uv.signum() * j.signum());
     let m = dot(grad_u, grad_u).sqrt().max(dot(grad_v, grad_v).sqrt());
 
-    for (texel, strength) in [([0.6, 0.5, 0.9], 1.0), ([0.6, 0.5, 0.9], 0.5), ([0.3, 0.8, 0.7], 2.0)] {
+    for (texel, strength) in [
+        ([0.6, 0.5, 0.9], 1.0),
+        ([0.6, 0.5, 0.9], 0.5),
+        ([0.3, 0.8, 0.7], 2.0),
+    ] {
         let mapped = normalize([
             (texel[0] * 2.0 - 1.0) * strength,
             (texel[1] * 2.0 - 1.0) * strength,
             texel[2] * 2.0 - 1.0,
         ]);
         let want = normalize(add(
-            add(scale(grad_u, s * mapped[0] / m), scale(grad_v, s * mapped[1] / m)),
+            add(
+                scale(grad_u, s * mapped[0] / m),
+                scale(grad_v, s * mapped[1] / m),
+            ),
             scale(normal, mapped[2]),
         ));
         let got = eval(
@@ -446,7 +468,10 @@ fn a_normal_map_tilts_the_normal_through_babylons_cotangent_frame() {
             v2([-1.0, -1.0]),
         ],
     );
-    assert!(dot([got[0], got[1], got[2]], grad_u) > 0.0 && got[1] > 0.0, "{got:?}");
+    assert!(
+        dot([got[0], got[1], got[2]], grad_u) > 0.0 && got[1] > 0.0,
+        "{got:?}"
+    );
     // A flat texel leaves the normal as it was.
     let got = eval(
         "perturb_normal",
@@ -468,8 +493,18 @@ fn a_normal_map_tilts_the_normal_through_babylons_cotangent_frame() {
 fn a_back_face_of_a_two_sided_material_turns_its_normal_round() {
     // Babylon: pbrBlockNormalFinal 12 `normalW = select(-normalW, normalW, frontFacing)`.
     let n = [0.0f32, 0.6, 0.8];
-    assert_close(&eval("two_sided_normal", &[v3(n), b(true)]), &[0.0, 0.6, 0.8], 1e-7, "front");
-    assert_close(&eval("two_sided_normal", &[v3(n), b(false)]), &[0.0, -0.6, -0.8], 1e-7, "back");
+    assert_close(
+        &eval("two_sided_normal", &[v3(n), b(true)]),
+        &[0.0, 0.6, 0.8],
+        1e-7,
+        "front",
+    );
+    assert_close(
+        &eval("two_sided_normal", &[v3(n), b(false)]),
+        &[0.0, -0.6, -0.8],
+        1e-7,
+        "back",
+    );
 }
 
 #[test]
@@ -498,15 +533,34 @@ fn the_albedo_texel_is_the_base_colour_less_its_reflectance() {
     let want_base = [0.8 * 0.5, 0.6 * 1.0, 0.4 * 0.25];
     assert_close(&base, &want_base, 1e-6, "base colour");
     // Without a texture the texel is 1: the material's colour.
-    assert_close(&eval("surface_base_colour", &[v4(colour), v4([1.0; 4])]), &[0.8, 0.6, 0.4], 1e-7, "untextured");
+    assert_close(
+        &eval("surface_base_colour", &[v4(colour), v4([1.0; 4])]),
+        &[0.8, 0.6, 0.4],
+        1e-7,
+        "untextured",
+    );
 
     for metal in [0.0f64, 0.3, 1.0] {
-        let want: Vec<f64> = want_base.iter().map(|c| c * (1.0 - 0.04) * (1.0 - metal)).collect();
+        let want: Vec<f64> = want_base
+            .iter()
+            .map(|c| c * (1.0 - 0.04) * (1.0 - metal))
+            .collect();
         let base32 = [base[0] as f32, base[1] as f32, base[2] as f32];
         let albedo = eval("surface_albedo", &[v3(base32), f(metal as f32), f(0.04)]);
         assert_close(&albedo, &want, 1e-6, "albedo");
-        let texel = eval("encode_albedo", &[v3([albedo[0] as f32, albedo[1] as f32, albedo[2] as f32]), f(1.0)]);
-        assert_close(&texel, &[want[0], want[1], want[2], 1.0], 1e-6, "albedo texel");
+        let texel = eval(
+            "encode_albedo",
+            &[
+                v3([albedo[0] as f32, albedo[1] as f32, albedo[2] as f32]),
+                f(1.0),
+            ],
+        );
+        assert_close(
+            &texel,
+            &[want[0], want[1], want[2], 1.0],
+            1e-6,
+            "albedo texel",
+        );
     }
 }
 
@@ -524,33 +578,67 @@ fn the_reflectivity_texel_is_f0_and_the_microsurface() {
     ] {
         let want_metal = metal as f64 * texel[2] as f64;
         let want_roughness = roughness as f64 * texel[1] as f64;
-        let mr = eval("surface_metal_roughness", &[f(metal), f(roughness), v4(texel)]);
-        assert_close(&mr, &[want_metal, want_roughness], 1e-7, "metal and roughness");
+        let mr = eval(
+            "surface_metal_roughness",
+            &[f(metal), f(roughness), v4(texel)],
+        );
+        assert_close(
+            &mr,
+            &[want_metal, want_roughness],
+            1e-7,
+            "metal and roughness",
+        );
 
         let want_micro = (1.0 - want_roughness).clamp(0.0, 1.0);
         let micro = eval("surface_micro_surface", &[f(mr[1] as f32)]);
         assert_close(&micro, &[want_micro], 1e-6, "microsurface");
 
-        let want_f0: Vec<f64> = base.iter().map(|&c| 0.04 * (1.0 - want_metal) + c as f64 * want_metal).collect();
+        let want_f0: Vec<f64> = base
+            .iter()
+            .map(|&c| 0.04 * (1.0 - want_metal) + c as f64 * want_metal)
+            .collect();
         let f0 = eval("surface_f0", &[v3(base), f(mr[0] as f32), f(0.04)]);
         assert_close(&f0, &want_f0, 1e-6, "F0");
 
         let texel = eval(
             "encode_reflectivity",
-            &[v3([f0[0] as f32, f0[1] as f32, f0[2] as f32]), f(micro[0] as f32), f(1.0)],
+            &[
+                v3([f0[0] as f32, f0[1] as f32, f0[2] as f32]),
+                f(micro[0] as f32),
+                f(1.0),
+            ],
         );
-        assert_close(&texel, &[want_f0[0], want_f0[1], want_f0[2], want_micro], 1e-6, "reflectivity texel");
+        assert_close(
+            &texel,
+            &[want_f0[0], want_f0[1], want_f0[2], want_micro],
+            1e-6,
+            "reflectivity texel",
+        );
     }
 }
 
 #[test]
 fn a_cutout_keeps_what_reaches_its_cutoff() {
     // Babylon: pbrBlockAlbedoOpacity 32 (`alpha *= albedoTexture.a`) and 72 (`if (alpha < ALPHATESTVALUE) discard`).
-    let alpha = eval("surface_alpha", &[v4([1.0, 1.0, 1.0, 0.8]), v4([0.2, 0.2, 0.2, 0.5])]);
+    let alpha = eval(
+        "surface_alpha",
+        &[v4([1.0, 1.0, 1.0, 0.8]), v4([0.2, 0.2, 0.2, 0.5])],
+    );
     assert_close(&alpha, &[0.4], 1e-7, "alpha");
-    for (alpha, cutoff, keeps) in [(0.39f32, 0.4f32, false), (0.4, 0.4, true), (0.41, 0.4, true), (0.0, 0.0, true), (1.0, 1.0, true), (0.99, 1.0, false)] {
+    for (alpha, cutoff, keeps) in [
+        (0.39f32, 0.4f32, false),
+        (0.4, 0.4, true),
+        (0.41, 0.4, true),
+        (0.0, 0.0, true),
+        (1.0, 1.0, true),
+        (0.99, 1.0, false),
+    ] {
         let got = eval("cutout_keeps", &[f(alpha), f(cutoff)]);
-        assert_eq!(got, [if keeps { 1.0 } else { 0.0 }], "alpha {alpha} at {cutoff}");
+        assert_eq!(
+            got,
+            [if keeps { 1.0 } else { 0.0 }],
+            "alpha {alpha} at {cutoff}"
+        );
     }
 }
 
@@ -559,16 +647,50 @@ fn a_cutout_keeps_what_reaches_its_cutoff() {
 
 /// This frame's and the previous frame's clip positions of the local point `position`, as the vertex stage makes
 /// them (`clip_position`), evaluated by the template.
-fn clips(view_projection: &M4, world: &M4, prev_view_projection: &M4, prev_world: &M4, position: [f32; 3]) -> (Vec<f64>, Vec<f64>) {
-    let current = eval("clip_position", &[m4(view_projection), m4(world), v3(position)]);
-    let previous = eval("clip_position", &[m4(prev_view_projection), m4(prev_world), v3(position)]);
+fn clips(
+    view_projection: &M4,
+    world: &M4,
+    prev_view_projection: &M4,
+    prev_world: &M4,
+    position: [f32; 3],
+) -> (Vec<f64>, Vec<f64>) {
+    let current = eval(
+        "clip_position",
+        &[m4(view_projection), m4(world), v3(position)],
+    );
+    let previous = eval(
+        "clip_position",
+        &[m4(prev_view_projection), m4(prev_world), v3(position)],
+    );
     (current, previous)
 }
 
-fn velocity(current: &[f64], previous: &[f64], jitter: [f32; 2], prev_jitter: [f32; 2]) -> Vec<f64> {
-    let c = [current[0] as f32, current[1] as f32, current[2] as f32, current[3] as f32];
-    let p = [previous[0] as f32, previous[1] as f32, previous[2] as f32, previous[3] as f32];
-    eval("linear_velocity", &[v4(c), v4(p), v4([jitter[0], jitter[1], prev_jitter[0], prev_jitter[1]])])
+fn velocity(
+    current: &[f64],
+    previous: &[f64],
+    jitter: [f32; 2],
+    prev_jitter: [f32; 2],
+) -> Vec<f64> {
+    let c = [
+        current[0] as f32,
+        current[1] as f32,
+        current[2] as f32,
+        current[3] as f32,
+    ];
+    let p = [
+        previous[0] as f32,
+        previous[1] as f32,
+        previous[2] as f32,
+        previous[3] as f32,
+    ];
+    eval(
+        "linear_velocity",
+        &[
+            v4(c),
+            v4(p),
+            v4([jitter[0], jitter[1], prev_jitter[0], prev_jitter[1]]),
+        ],
+    )
 }
 
 #[test]
@@ -581,15 +703,24 @@ fn a_still_object_seen_by_a_still_camera_has_no_velocity_whatever_the_jitter() {
     let world = trs(10f64.to_radians(), [1.0, 2.0, 1.0], [1.0, 0.0, 3.0]);
     let jitter = [0.0011f32, -0.0023];
     let prev_jitter = [-0.0031f32, 0.0007];
-    let vp = mul(&jittered(&projection, [jitter[0] as f64, jitter[1] as f64]), &view);
-    let prev_vp = mul(&jittered(&projection, [prev_jitter[0] as f64, prev_jitter[1] as f64]), &view);
+    let vp = mul(
+        &jittered(&projection, [jitter[0] as f64, jitter[1] as f64]),
+        &view,
+    );
+    let prev_vp = mul(
+        &jittered(&projection, [prev_jitter[0] as f64, prev_jitter[1] as f64]),
+        &view,
+    );
     let (current, previous) = clips(&vp, &world, &prev_vp, &world, [0.3, 0.7, -0.2]);
     let got = velocity(&current, &previous, jitter, prev_jitter);
     assert_close(&got, &[0.0, 0.0], 1e-6, "still");
     // And without jitter, exactly.
     let vp = mul(&projection, &view);
     let (current, previous) = clips(&vp, &world, &vp, &world, [0.3, 0.7, -0.2]);
-    assert_eq!(velocity(&current, &previous, [0.0; 2], [0.0; 2]), [0.0, 0.0]);
+    assert_eq!(
+        velocity(&current, &previous, [0.0; 2], [0.0; 2]),
+        [0.0, 0.0]
+    );
 }
 
 #[test]
@@ -602,9 +733,18 @@ fn a_moved_object_has_the_velocity_worked_by_hand() {
     let view = identity();
     let world = translation([1.0, 0.0, 10.0]);
     let prev_world = translation([0.5, 0.0, 10.0]);
-    for (jitter, prev_jitter) in [([0.0f32, 0.0], [0.0f32, 0.0]), ([0.002, -0.001], [-0.0015, 0.0025])] {
-        let vp = mul(&jittered(&projection, [jitter[0] as f64, jitter[1] as f64]), &view);
-        let prev_vp = mul(&jittered(&projection, [prev_jitter[0] as f64, prev_jitter[1] as f64]), &view);
+    for (jitter, prev_jitter) in [
+        ([0.0f32, 0.0], [0.0f32, 0.0]),
+        ([0.002, -0.001], [-0.0015, 0.0025]),
+    ] {
+        let vp = mul(
+            &jittered(&projection, [jitter[0] as f64, jitter[1] as f64]),
+            &view,
+        );
+        let prev_vp = mul(
+            &jittered(&projection, [prev_jitter[0] as f64, prev_jitter[1] as f64]),
+            &view,
+        );
         let (current, previous) = clips(&vp, &world, &prev_vp, &prev_world, [0.0, 0.0, 0.0]);
         let got = velocity(&current, &previous, jitter, prev_jitter);
         assert_close(&got, &[-0.025, 0.0], 1e-6, "moved object");
@@ -635,7 +775,15 @@ fn the_velocity_texel_carries_the_reactive_value_in_blue() {
     // Babylon: pbrBlockPrePass 24 `vec4f(velocity, 0.0, writeGeometryInfo)`, blue made `writeGeometryInfo * reactive` by
     // the engine (geometryFlags.ts 117).
     for reactive in [0.0f32, 0.35, 1.0] {
-        let texel = eval("encode_velocity", &[v2([-0.025, 0.125]), f(reactive), f(1.0)]);
-        assert_close(&texel, &[-0.025, 0.125, reactive as f64, 1.0], 1e-7, "velocity texel");
+        let texel = eval(
+            "encode_velocity",
+            &[v2([-0.025, 0.125]), f(reactive), f(1.0)],
+        );
+        assert_close(
+            &texel,
+            &[-0.025, 0.125, reactive as f64, 1.0],
+            1e-7,
+            "velocity texel",
+        );
     }
 }

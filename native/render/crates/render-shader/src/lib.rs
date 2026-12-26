@@ -12,6 +12,8 @@
 //! - [`check`](mod@check): the composer's own check of what it gives out, short of a WGSL validator.
 //! - [`slots`]: the slot table of `src/engine/render/feature/slots.ts` (the contract), for the `//@slot` markers and
 //!   the pack's stamp.
+//! - [`geometry`]: the PBR surface template's geometry outputs (task C15, `native/render/shaders/geometry.wgsl`): its
+//!   variants, entry points, bindings, records and targets, the contract the geometry pass draws it by.
 //!
 //! `no_std` with `alloc`, and **no GPU dependency**: it composes text, the device compiles it. Composition and loading
 //! are not per-frame paths (section 6.6: at start, and when a pipeline is first asked for). Its users are the core's
