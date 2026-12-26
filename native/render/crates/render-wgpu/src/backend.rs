@@ -277,6 +277,10 @@ impl WgpuDevice {
             .features()
             .contains(wgpu::Features::TIMESTAMP_QUERY)
             .then(|| Timing::new(&device));
+        // Asked for with every other feature the adapter has: `R32Float` filters where this is set.
+        let float32_filterable = device
+            .features()
+            .contains(wgpu::Features::FLOAT32_FILTERABLE);
         let lost = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&lost);
         device
@@ -290,9 +294,7 @@ impl WgpuDevice {
                 timestamps: timing.is_some(),
                 max_texture_size: limits.max_texture_dimension_2d,
                 max_array_layers: limits.max_texture_array_layers,
-                float32_filterable: device
-                    .features()
-                    .contains(wgpu::Features::FLOAT32_FILTERABLE),
+                float32_filterable,
             },
             // Never 0, and never a number an earlier device had: the count only goes up.
             epoch: EPOCHS
