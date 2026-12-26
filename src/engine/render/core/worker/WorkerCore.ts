@@ -1,0 +1,285 @@
+/**
+ * @internal The worker's half of the core frame in a worker (ADR 0834 decision 7; task W1): the render core, its GPU
+ * device and the present surface on the transferred canvas, all in the worker; `execute_frame` run here, once a packet
+ * from the page. The messages and their order are `protocol.ts`'s; this class is the worker's logic with the worker
+ * itself left out (`coreWorker.ts` wires it to the worker's global scope), so a unit test drives it as the page would,
+ * over the core's null-device build.
+ *
+ * **Starting** (`start`): the core's module, a device of the worker's own (`gpu/DeviceOwner.ts`: `navigator.gpu` is
+ * there in a dedicated worker), the core (`CoreHost.create`, a whole-frame host with no feed: nothing in the worker
+ * writes rows) attached to it. Then `ready`, or `failed` with the reason. **The canvas** (`canvas`): the core's present
+ * surface on it (`present_surface_attach`, then `present_surface_configure` at its size), then `presenting`.
+ *
+ * **A frame** (`frame`), one a packet, in arrival order (W4′ paces them): the packet's `Capacities` and
+ * `FrameSettings` copied into the arguments area and `frame_begin` called with them (the packet's frame, and where
+ * the worker's `prev_world` copy happens, R36), the packet copied into the frame arena the page's capacities sized
+ * (the page packed it into an arena of the same size), `packet_apply`, `plan`, then each canvas camera's view row given
+ * the present surface (what `frame/present.ts` does on the page: the page's rows carry 0 there), and `execute_frame` on
+ * the present surface. The results ring is acknowledged after each frame, as `CoreHost.beginFrame` does on the page.
+ * `framed` answers with `execute_frame`'s status (-1 for a frame the core refused) and hands the buffer back.
+ *
+ * **A lost device:** frames answer `STATUS_NO_DEVICE` while the device's owner is not `"ready"`; when its replacement
+ * is ready the core is attached to it and the present surface made again on the same canvas (what `CoreSurface` does on
+ * the page). A worker restarted whole is task W5′'s.
+ *
+ * Calls the module's `frame_begin`, `arena_ptr`, `packet_apply` and `results_ack` through `CoreHost.memory.call`:
+ * `CoreHost.beginFrame` writes its records from the page's own objects, and the worker's records are the packet's.
+ */
+import { CAPACITIES, FRAME_SETTINGS, PACKET_HEADER, PACKET_SECTION, STATUS_BAD_ARGUMENT, STATUS_NO_DEVICE, STATUS_NOT_INITIALISED, STATUS_OK, VIEW, VIEW_KIND_CAMERA, VIEW_KIND_PREVIEW } from "../abi";
+import { CoreHost } from "../CoreHost";
+import type { CoreDevice } from "../CoreMemory";
+import { createDeviceProvider, type DeviceProvider, type DeviceState } from "../gpu/DeviceOwner";
+import { WORKER_PROTOCOL, type FromWorker, type ToWorker } from "./protocol";
+
+/** Where the page's `Capacities` and `FrameSettings` are in a packet (`render_core::scene::packet::CAPACITIES_AT`, `SETTINGS_AT`). */
+export const PACKET_CAPACITIES_AT = PACKET_HEADER.stride + PACKET_SECTION.stride;
+export const PACKET_SETTINGS_AT = PACKET_CAPACITIES_AT + CAPACITIES.stride;
+/** The shortest packet: its header and frame section. */
+const PACKET_FRAME_END = PACKET_SETTINGS_AT + FRAME_SETTINGS.stride;
+/** What `framed` says of a frame `execute_frame` did not run for. */
+export const NOT_RUN = -1;
+
+/** How the worker answers the page: `postMessage` of the worker's global scope, or a test's. */
+export type PostToPage = (message: FromWorker, transfer?: Transferable[]) => void;
+
+/** See the file's header. One a worker. */
+export class WorkerCore {
+  private host: CoreHost | null = null;
+  private provider: DeviceProvider | null = null;
+  /** The core has a device to draw on: false before the attach and while the owner's device is lost. */
+  private attached = false;
+  /** The canvas the page sent (null for the null build, which presents to none). */
+  private canvas: OffscreenCanvas | null = null;
+  /** The canvas was sent: the present surface is (re)made on it after a device is replaced. */
+  private presenting = false;
+  /** The present surface's handle; 0 while none. */
+  private surface = 0;
+  private width = 0;
+  private height = 0;
+  private disposed = false;
+  /** The `start` running, which a `canvas` or `dispose` arriving meanwhile waits for. */
+  private starting: Promise<boolean> | null = null;
+
+  constructor(private readonly post: PostToPage) {}
+
+  /** Takes one message from the page. Messages are handled in arrival order; a `canvas` waits for `start`. */
+  handle(message: ToWorker): Promise<void> | void {
+    switch (message.type) {
+      case "start":
+        this.starting ??= this.start(message.protocol, message.device);
+        return void this.starting;
+      case "canvas":
+        return this.attachCanvas(message.canvas, message.width, message.height);
+      case "resize":
+        return this.resize(message.width, message.height);
+      case "frame":
+        return this.frame(message.buffer, message.length);
+      case "dispose":
+        return this.dispose();
+    }
+  }
+
+  /** Step 1 of `protocol.ts`: the module, the device and the core. True when `ready` was sent. */
+  private async start(protocol: number, device: CoreDevice): Promise<boolean> {
+    if (protocol !== WORKER_PROTOCOL) return this.fail("start", `the page speaks protocol ${protocol} and this worker ${WORKER_PROTOCOL}`);
+    let host: CoreHost | null = null;
+    try {
+      if (device === "gpu") {
+        this.provider = await createDeviceProvider();
+        if (this.disposed) return false;
+      }
+      host = this.host = await CoreHost.create([], { device, wholeFrame: true });
+      if (this.disposed) return false;
+      const core = host;
+      const provider = this.provider;
+      const status = provider ? await provider.attachCore((d, q) => core.attachDevice(d, q)) : core.attachNullDevice();
+      if (this.disposed) return false;
+      if (status !== STATUS_OK) return this.fail("start", `the core's device attach returned status ${status}`);
+      this.attached = true;
+      provider?.onStateChange((state) => this.deviceState(state));
+      this.post({ type: "ready", protocol: WORKER_PROTOCOL });
+      return true;
+    } catch (err) {
+      return this.fail("start", String((err as Error)?.stack ?? err));
+    }
+  }
+
+  /** Step 3: the canvas as the core's present surface, sized. */
+  private async attachCanvas(canvas: OffscreenCanvas | null, width: number, height: number): Promise<void> {
+    if (!(await this.starting) || this.disposed) return;
+    this.canvas = canvas;
+    this.presenting = true;
+    this.width = width;
+    this.height = height;
+    if (!this.attachPresent()) {
+      this.fail("present", "the core could not make a present surface on the canvas (present_surface_attach returned 0)");
+      return;
+    }
+    this.post({ type: "presenting" });
+  }
+
+  /** The present surface on the canvas, sized; false when the core refused it. */
+  private attachPresent(): boolean {
+    const host = this.host;
+    if (!host) return false;
+    const surface = host.presentAttach(this.canvas ?? undefined);
+    this.surface = surface;
+    if (surface === 0) return false;
+    this.configure();
+    return true;
+  }
+
+  private resize(width: number, height: number): void {
+    this.width = width;
+    this.height = height;
+    this.configure();
+  }
+
+  /** Sizes the canvas's drawing buffer and the present surface to the page's last size. */
+  private configure(): void {
+    const host = this.host, surface = this.surface;
+    const width = Math.max(1, this.width >>> 0), height = Math.max(1, this.height >>> 0);
+    const canvas = this.canvas;
+    if (canvas) {
+      if (canvas.width !== width) canvas.width = width;
+      if (canvas.height !== height) canvas.height = height;
+    }
+    if (host && surface !== 0) host.presentConfigure(surface, width, height);
+  }
+
+  /** What `run` found, for the `framed` answer: one object, filled again each frame. */
+  private readonly ran = { frame: 0, code: 0, dropped: false, drawCalls: 0, triangles: 0 };
+
+  /** Step 5: one packet, one frame of the core (the file's header, "A frame"). */
+  private frame(buffer: ArrayBuffer, length: number): void {
+    const r = this.ran;
+    r.dropped = false;
+    r.drawCalls = r.triangles = 0;
+    r.code = this.run(buffer, length);
+    this.post({ type: "framed", frame: r.frame, status: r.code, dropped: r.dropped, drawCalls: r.drawCalls, triangles: r.triangles, buffer }, [buffer]);
+  }
+
+  /** The frame `buffer`'s packet describes, drawn: `execute_frame`'s status (and `ran`'s other fields filled). */
+  private run(buffer: ArrayBuffer, length: number): number {
+    const host = this.host;
+    const r = this.ran;
+    const bytes = new Uint8Array(buffer, 0, Math.min(length >>> 0, buffer.byteLength));
+    r.frame = bytes.length >= PACKET_HEADER.stride ? new DataView(buffer).getUint32(PACKET_HEADER.fields.frame.offset, true) : 0;
+    if (!host || this.disposed) return STATUS_NOT_INITIALISED;
+    if (!this.attached) return STATUS_NO_DEVICE;
+    if (bytes.length < PACKET_FRAME_END) return STATUS_BAD_ARGUMENT;
+    const memory = host.memory;
+    const call = memory.call;
+    // The packet's two records, laid out in the arguments area as `CoreHost.beginFrame` lays out its own.
+    const at = call.args_ptr() >>> 0;
+    const settingsAt = at + Math.ceil(CAPACITIES.stride / 8) * 8;
+    memory.sync();
+    let heap = new Uint8Array(memory.memory.buffer);
+    heap.set(bytes.subarray(PACKET_CAPACITIES_AT, PACKET_CAPACITIES_AT + CAPACITIES.stride), at);
+    heap.set(bytes.subarray(PACKET_SETTINGS_AT, PACKET_SETTINGS_AT + FRAME_SETTINGS.stride), settingsAt);
+    if (call.frame_begin(at, settingsAt) !== STATUS_OK) {
+      host.plan(); // a refused frame is planned as refused (R35), which closes it
+      this.acknowledge(host);
+      r.dropped = true; // the packet's rows never reached the tables
+      return NOT_RUN;
+    }
+    // The frame arena is the page's size: the page packed into one as large (`packetFeed.ts`).
+    const arena = call.arena_ptr() >>> 0;
+    const room = new DataView(bytes.buffer, bytes.byteOffset).getUint32(PACKET_CAPACITIES_AT + CAPACITIES.fields.arenaBytes.offset, true);
+    const droppedBefore = host.diagnostics().packetsDropped;
+    if (arena !== 0 && room >= bytes.length) {
+      memory.sync();
+      heap = new Uint8Array(memory.memory.buffer);
+      heap.set(bytes, arena);
+      call.packet_apply(arena, bytes.length);
+    }
+    r.dropped = arena === 0 || room < bytes.length || host.diagnostics().packetsDropped !== droppedBefore;
+    const summary = host.plan();
+    if (summary.refused) {
+      this.acknowledge(host);
+      return NOT_RUN;
+    }
+    this.showViews(host, summary.viewCount);
+    const code = host.executeFrame(this.surface);
+    this.acknowledge(host);
+    if (code === STATUS_OK) {
+      r.drawCalls = summary.drawCalls;
+      r.triangles = summary.triangles;
+    }
+    return code;
+  }
+
+  /** Every canvas camera's view row (kinds camera and preview) is shown on the present surface, as `frame/present.ts` has it. */
+  private showViews(host: CoreHost, count: number): void {
+    const { kind, presentSurface } = host.table(VIEW);
+    if (!kind || !presentSurface) return;
+    const surface = this.surface;
+    const rows = Math.min(count, kind.length, presentSurface.length);
+    for (let row = 0; row < rows; row++) {
+      const k = kind[row];
+      if (k === VIEW_KIND_CAMERA || k === VIEW_KIND_PREVIEW) presentSurface[row] = surface;
+    }
+  }
+
+  /** Acknowledges the results ring's records (nothing in the worker reads them yet: the worker's frame stats are W4′'s and ADR 0832 decision 9's). */
+  private acknowledge(host: CoreHost): void {
+    const read = host.readResults(ignore);
+    if (read) host.memory.call.results_ack(read);
+  }
+
+  /** The device's owner changed state: frames stop while it is lost, and the core follows a replacement. */
+  private deviceState(state: DeviceState): void {
+    const host = this.host, provider = this.provider;
+    if (state !== "ready") {
+      this.attached = false;
+      const surface = this.surface;
+      this.surface = 0;
+      if (surface !== 0) host?.presentRelease(surface);
+      return;
+    }
+    if (!host || !provider || this.disposed) return;
+    void provider.attachCore((d, q) => host.attachDevice(d, q)).then(
+      (status) => {
+        if (this.disposed || this.host !== host || status !== STATUS_OK) {
+          if (status !== STATUS_OK) console.error(`[myco] the core frame's worker could not attach the render core to the replacement GPU device: status ${status}.`);
+          return;
+        }
+        this.attached = true;
+        if (this.presenting && !this.attachPresent()) console.error("[myco] the core frame's worker could not make its present surface again on the replacement GPU device.");
+      },
+      () => {}, // lost again before the attach: the owner's next "ready" tries again
+    );
+  }
+
+  /** Lets go of the present surface, the core and the device, then says `disposed`. */
+  private async dispose(): Promise<void> {
+    if (this.disposed) return;
+    this.disposed = true;
+    await this.starting?.catch(() => false);
+    const host = this.host;
+    if (host && this.surface !== 0) host.presentRelease(this.surface);
+    this.surface = 0;
+    this.host = null;
+    this.attached = false;
+    host?.dispose();
+    this.provider?.dispose();
+    this.provider = null;
+    this.canvas = null;
+    this.post({ type: "disposed" });
+  }
+
+  /** Says `failed` and lets go of what was made. False: what a failed start returns. */
+  private fail(stage: "start" | "present", reason: string): false {
+    this.post({ type: "failed", stage, reason });
+    if (stage === "start") {
+      this.host?.dispose();
+      this.host = null;
+      this.provider?.dispose();
+      this.provider = null;
+      this.attached = false;
+    }
+    return false;
+  }
+}
+
+function ignore(): void {}
