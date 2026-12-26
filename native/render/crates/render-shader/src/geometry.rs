@@ -1,0 +1,476 @@
+//! The PBR surface template's geometry outputs (task C15; `core-frame.md` section 3, f1): the template text
+//! (`native/render/shaders/geometry.wgsl`), its variants, and the contract the geometry pass (C7b) and the material
+//! rows' host half (`frame/materialRows.ts`, wave 2) draw it by: entry points, bindings, the byte layout of its three
+//! records, and its targets.
+//!
+//! - [`GeometryVariant`]: the variant bits, their defines ([`GeometryVariant::defines`]) and the composed module
+//!   ([`GeometryVariant::compose`]). Every variant validates (`tests/geometry_variants.rs`, naga as `tests/naga.rs`).
+//! - [`entry`]: the stages' entry points. [`bind`]: the groups and bindings. [`MaterialTexture`] and
+//!   [`MATERIAL_TEXTURES`]: the textures a material binds and the formats they are expected in.
+//! - [`ViewValues`], [`MaterialValues`], [`write_instance`]: the three records, written as the shader reads them
+//!   (their offsets are checked against naga's layout of the shader's structs).
+//! - [`TARGETS`]: the geometry outputs, by location, with their formats (Babylon's).
+//! - [`LIBRARY_DEFINE`]: what the colour pass (F5) defines to include the template without its geometry fragment stage
+//!   and use its vertex stage and `evaluate_surface`.
+//!
+//! The encodings are Babylon's, each cited in the template; the template's pure functions are evaluated against
+//! oracles in `tests/geometry_outputs.rs` (naga's constant evaluator runs the shader's own expressions).
+//!
+//! Not a per-frame path: composing happens when a pipeline is first asked for. The record writers allocate nothing.
+
+use crate::compose::{compose, ComposeError, Composed, Define, NoIncludes};
+
+/// The template's module name (the pack's and `#include`'s: `#include <geometry>`).
+pub const MODULE: &str = "geometry";
+
+/// The template's text as built in.
+pub const SOURCE: &str = include_str!("../../../shaders/geometry.wgsl");
+
+/// Defined by a module that includes the template as a library: the bindings, the vertex stage and
+/// `evaluate_surface(in: VertexOut, front: bool) -> Surface`, without the geometry fragment stage and its outputs.
+pub const LIBRARY_DEFINE: &str = "GEOMETRY_LIBRARY";
+
+/// The stages' entry points.
+pub mod entry {
+    /// Every instance of the draw's range.
+    pub const VERTEX_ALL: &str = "vertex_all";
+    /// Of a range with mirrored and plain instances, the plain ones (the others land on a point and draw nothing).
+    pub const VERTEX_PLAIN: &str = "vertex_plain";
+    /// Of a range with mirrored and plain instances, the mirrored ones: drawn with the pipeline whose front face is
+    /// turned round, as Babylon turns a mirrored mesh's side orientation round.
+    pub const VERTEX_MIRRORED: &str = "vertex_mirrored";
+    /// The geometry outputs (not in the library).
+    pub const FRAGMENT: &str = "fragment";
+}
+
+/// The groups and bindings. A variant that does not read a binding does not declare it, so one pipeline layout
+/// (every binding below) serves every variant.
+pub mod bind {
+    /// Group 0: the view.
+    pub const GROUP_VIEW: u32 = 0;
+    /// The view's values, a uniform of [`super::VIEW_BYTES`] ([`super::ViewValues`]).
+    pub const VIEW: u32 = 0;
+    /// Group 1: the material.
+    pub const GROUP_MATERIAL: u32 = 1;
+    /// The material's values, a uniform of [`super::MATERIAL_BYTES`] ([`super::MaterialValues`]).
+    pub const MATERIAL: u32 = 0;
+    /// The one sampler every material texture is read with (the material's sampler choice). Declared by a variant with
+    /// any map.
+    pub const SAMPLER: u32 = 1;
+    /// The base colour texture, `texture_2d<f32>`.
+    pub const BASE_COLOUR_TEXTURE: u32 = 2;
+    /// The normal map, `texture_2d<f32>`.
+    pub const NORMAL_TEXTURE: u32 = 3;
+    /// The metal-roughness texture, `texture_2d<f32>`.
+    pub const METAL_ROUGHNESS_TEXTURE: u32 = 4;
+    /// The emissive texture, `texture_2d<f32>`.
+    pub const EMISSIVE_TEXTURE: u32 = 5;
+    /// Group 2: the draw's instances.
+    pub const GROUP_INSTANCES: u32 = 2;
+    /// The instances, a read-only storage array of [`super::INSTANCE_STRIDE`]-byte records ([`super::write_instance`]),
+    /// indexed by `instance_index` (the draw's first instance and on).
+    pub const INSTANCES: u32 = 0;
+}
+
+/// The vertex buffer's locations: 32-bit floats, interleaved in this order (`render_abi`'s `mesh_vertex_layout`).
+pub mod location {
+    /// Position, `vec3f`.
+    pub const POSITION: u32 = 0;
+    /// Normal, `vec3f` (variant [`super::GeometryVariant::NORMAL`]).
+    pub const NORMAL: u32 = 1;
+    /// UV, `vec2f` (variant [`super::GeometryVariant::UV`]).
+    pub const UV: u32 = 2;
+}
+
+/// One variant of the template: a set of the bits below, made canonical by [`GeometryVariant::new`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct GeometryVariant(u16);
+
+/// The defines of the variant bits, bit `i`'s at index `i`.
+const DEFINE_NAMES: [&str; 8] = [
+    "NORMAL",
+    "UV",
+    "CUTOUT",
+    "TWO_SIDED",
+    "BASE_COLOUR_MAP",
+    "NORMAL_MAP",
+    "METAL_ROUGHNESS_MAP",
+    "EMISSIVE_MAP",
+];
+
+impl GeometryVariant {
+    /// The mesh has normals (vertex location 1).
+    pub const NORMAL: u16 = 1 << 0;
+    /// The mesh has a UV set (vertex location 2).
+    pub const UV: u16 = 1 << 1;
+    /// The material tests alpha at its cutoff (Babylon's ALPHATEST; a cutout surface).
+    pub const CUTOUT: u16 = 1 << 2;
+    /// Drawn from both sides: a back face's normal turns round. The pipeline culls nothing.
+    pub const TWO_SIDED: u16 = 1 << 3;
+    /// A base colour texture (sRGB format). Needs [`Self::UV`].
+    pub const BASE_COLOUR_MAP: u16 = 1 << 4;
+    /// A tangent-space normal map (linear format). Needs [`Self::UV`].
+    pub const NORMAL_MAP: u16 = 1 << 5;
+    /// A metal-roughness texture: roughness in green, metal in blue (linear format). Needs [`Self::UV`].
+    pub const METAL_ROUGHNESS_MAP: u16 = 1 << 6;
+    /// An emissive texture (sRGB format): the surface evaluation reads it; no geometry output does. Needs
+    /// [`Self::UV`].
+    pub const EMISSIVE_MAP: u16 = 1 << 7;
+
+    /// Every bit a variant has.
+    pub const ALL_BITS: u16 = (1 << DEFINE_NAMES.len()) - 1;
+    /// The maps, every one of which needs [`Self::UV`].
+    pub const MAPS: u16 =
+        Self::BASE_COLOUR_MAP | Self::NORMAL_MAP | Self::METAL_ROUGHNESS_MAP | Self::EMISSIVE_MAP;
+
+    /// The variant of `bits`, canonical: a bit that is no variant's is dropped, and so is a map without
+    /// [`Self::UV`] (nothing to read it at). Two inputs that give the same variant draw the same.
+    pub const fn new(bits: u16) -> Self {
+        let mut bits = bits & Self::ALL_BITS;
+        if bits & Self::UV == 0 {
+            bits &= !Self::MAPS;
+        }
+        GeometryVariant(bits)
+    }
+
+    /// The variant's bits (canonical): at most [`Self::ALL_BITS`], so they fit a pipeline key's local bits.
+    pub const fn bits(self) -> u16 {
+        self.0
+    }
+
+    /// Whether the variant has every bit of `bits`.
+    pub const fn has(self, bits: u16) -> bool {
+        self.0 & bits == bits
+    }
+
+    /// The variant's defines, in bit order.
+    pub fn defines(self) -> Defines {
+        let mut out = Defines {
+            list: [Define::on(""); DEFINE_NAMES.len() + 1],
+            len: 0,
+        };
+        for (bit, name) in DEFINE_NAMES.iter().enumerate() {
+            if self.0 & (1 << bit) != 0 {
+                out.list[out.len] = Define::on(name);
+                out.len += 1;
+            }
+        }
+        out
+    }
+
+    /// The variant's module: the template composed with [`Self::defines`].
+    pub fn compose(self) -> Result<Composed, ComposeError> {
+        compose(MODULE, SOURCE, &self.defines(), &NoIncludes)
+    }
+
+    /// Every canonical variant, once each, in increasing bits.
+    pub fn all() -> impl Iterator<Item = GeometryVariant> {
+        (0..=Self::ALL_BITS).filter_map(|bits| {
+            let variant = Self::new(bits);
+            (variant.0 == bits).then_some(variant)
+        })
+    }
+
+    /// The material bindings the variant declares (group [`bind::GROUP_MATERIAL`]), as a bit set of binding numbers:
+    /// bit `b` for binding `b`.
+    pub const fn material_bindings(self) -> u32 {
+        let mut set = 1 << bind::MATERIAL;
+        if self.0 & Self::MAPS != 0 {
+            set |= 1 << bind::SAMPLER;
+        }
+        if self.0 & Self::BASE_COLOUR_MAP != 0 {
+            set |= 1 << bind::BASE_COLOUR_TEXTURE;
+        }
+        if self.0 & Self::NORMAL_MAP != 0 {
+            set |= 1 << bind::NORMAL_TEXTURE;
+        }
+        if self.0 & Self::METAL_ROUGHNESS_MAP != 0 {
+            set |= 1 << bind::METAL_ROUGHNESS_TEXTURE;
+        }
+        if self.0 & Self::EMISSIVE_MAP != 0 {
+            set |= 1 << bind::EMISSIVE_TEXTURE;
+        }
+        set
+    }
+}
+
+/// A variant's defines, held in place (no allocation); derefs to the slice [`compose`] takes. One spare place, for a
+/// caller that adds [`LIBRARY_DEFINE`] with [`Defines::with`].
+#[derive(Clone, Copy, Debug)]
+pub struct Defines {
+    list: [Define<'static>; DEFINE_NAMES.len() + 1],
+    len: usize,
+}
+
+impl Defines {
+    /// These defines and `name` (value 1), when there is room (one place is kept for it).
+    pub fn with(mut self, name: &'static str) -> Self {
+        if self.len < self.list.len() {
+            self.list[self.len] = Define::on(name);
+            self.len += 1;
+        }
+        self
+    }
+}
+
+impl core::ops::Deref for Defines {
+    type Target = [Define<'static>];
+    fn deref(&self) -> &Self::Target {
+        &self.list[..self.len]
+    }
+}
+
+/// A material texture the template reads: its binding, the variant bit that declares it, what it holds, and whether
+/// it is expected in an sRGB format (the hardware decodes it, as Babylon's `decode: "srgb"` textures).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MaterialTexture {
+    pub name: &'static str,
+    pub binding: u32,
+    pub variant: u16,
+    pub srgb: bool,
+    pub holds: &'static str,
+}
+
+/// The material textures, by binding.
+pub const MATERIAL_TEXTURES: [MaterialTexture; 4] = [
+    MaterialTexture {
+        name: "base_colour",
+        binding: bind::BASE_COLOUR_TEXTURE,
+        variant: GeometryVariant::BASE_COLOUR_MAP,
+        srgb: true,
+        holds: "rgb the base colour (times the material's); a its alpha, read by a cutout",
+    },
+    MaterialTexture {
+        name: "normal",
+        binding: bind::NORMAL_TEXTURE,
+        variant: GeometryVariant::NORMAL_MAP,
+        srgb: false,
+        holds: "a tangent-space normal, xyz * 0.5 + 0.5, +X along u and +Y along v (glTF's)",
+    },
+    MaterialTexture {
+        name: "metal_roughness",
+        binding: bind::METAL_ROUGHNESS_TEXTURE,
+        variant: GeometryVariant::METAL_ROUGHNESS_MAP,
+        srgb: false,
+        holds: "g the roughness, b the metal (times the material's; glTF's)",
+    },
+    MaterialTexture {
+        name: "emissive",
+        binding: bind::EMISSIVE_TEXTURE,
+        variant: GeometryVariant::EMISSIVE_MAP,
+        srgb: true,
+        holds: "rgb the emissive colour (times the material's)",
+    },
+];
+
+/// Bytes of the view's uniform (`struct View`).
+pub const VIEW_BYTES: usize = 224;
+/// Bytes of the material's uniform (`struct Material`).
+pub const MATERIAL_BYTES: usize = 64;
+/// Bytes of one instance record (`struct Instance`), the storage array's stride.
+pub const INSTANCE_STRIDE: usize = 144;
+
+/// The view's values (C7b writes them from the view row, layout revision 8). Matrices are column-major, as the view
+/// row holds them; world positions are origin-relative.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ViewValues {
+    /// `View.view_projection`: this frame's, depth 0 to 1, with this frame's jitter.
+    pub view_projection: [f32; 16],
+    /// Revision 8's `prev_view_projection`: the previous frame's `view_projection`, with its jitter, in the previous
+    /// frame's origin (as `Drawable.prev_world` is: the two meet, so an origin shift moves nothing).
+    pub prev_view_projection: [f32; 16],
+    /// `View.view_matrix`: world to view, left-handed, +Z forward.
+    pub view: [f32; 16],
+    /// This frame's jitter in NDC: what the projection adds to x/w and y/w (Babylon's `taa_jitter`, `2 * pixels /
+    /// size`). Zero unjittered.
+    pub jitter: [f32; 2],
+    /// The previous frame's, likewise (revision 8's `prev_jitter`).
+    pub prev_jitter: [f32; 2],
+    /// The camera's position, origin-relative.
+    pub eye: [f32; 3],
+    /// Babylon's `vEyePosition.w`: -1 for a left-handed view that is not a mirror (the faces of a mesh without
+    /// normals face the camera with it).
+    pub eye_w: f32,
+}
+
+impl ViewValues {
+    /// The uniform's 56 floats.
+    pub fn write(&self, out: &mut [f32; VIEW_BYTES / 4]) {
+        out[0..16].copy_from_slice(&self.view_projection);
+        out[16..32].copy_from_slice(&self.prev_view_projection);
+        out[32..48].copy_from_slice(&self.view);
+        out[48..50].copy_from_slice(&self.jitter);
+        out[50..52].copy_from_slice(&self.prev_jitter);
+        out[52..55].copy_from_slice(&self.eye);
+        out[55] = self.eye_w;
+    }
+}
+
+/// A material's values: what the template reads of layout revision 8's material columns.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MaterialValues {
+    /// The base colour, linear rgb, and its alpha (1 unless the surface blends).
+    pub base_colour: [f32; 4],
+    /// The emissive colour, linear, times its intensity.
+    pub emissive: [f32; 3],
+    pub metal: f32,
+    pub roughness: f32,
+    /// The normal map's strength (Babylon's bump texture level).
+    pub normal_scale: f32,
+    /// The cutout's alpha cutoff (read by [`GeometryVariant::CUTOUT`]).
+    pub alpha_cutoff: f32,
+    /// The upscaler's reactive value (`Surface.reactive`), written in the velocity target's blue.
+    pub reactive: f32,
+    /// The dielectric F0: [`Self::DIELECTRIC_F0`] times the material's F0 factor (1 for a basic material).
+    pub dielectric_f0: f32,
+}
+
+impl MaterialValues {
+    /// Babylon's dielectric F0 for its IOR of 1.5: `((1.5 - 1) / (1.5 + 1))²` (pbrBaseMaterial.pure.js 1653-1660).
+    pub const DIELECTRIC_F0: f32 = 0.04;
+
+    /// The uniform's 16 floats.
+    pub fn write(&self, out: &mut [f32; MATERIAL_BYTES / 4]) {
+        out[0..4].copy_from_slice(&self.base_colour);
+        out[4..7].copy_from_slice(&self.emissive);
+        out[7] = 0.0;
+        out[8] = self.metal;
+        out[9] = self.roughness;
+        out[10] = self.normal_scale;
+        out[11] = self.alpha_cutoff;
+        out[12] = self.reactive;
+        out[13] = self.dielectric_f0;
+        out[14] = 0.0;
+        out[15] = 0.0;
+    }
+}
+
+impl Default for MaterialValues {
+    /// A white, dielectric, fully rough material: Babylon's defaults for a material that sets nothing.
+    fn default() -> Self {
+        MaterialValues {
+            base_colour: [1.0; 4],
+            emissive: [0.0; 3],
+            metal: 1.0,
+            roughness: 1.0,
+            normal_scale: 1.0,
+            alpha_cutoff: 0.4,
+            reactive: 0.0,
+            dielectric_f0: Self::DIELECTRIC_F0,
+        }
+    }
+}
+
+/// One instance record, as 36 words: `world`, `prev_world` (column-major, origin-relative), then the geometry flags
+/// (`render/geometryFlags.ts`: bit 0 receives decals, bit 1 planar receiver) and three zero words.
+pub fn write_instance(
+    world: &[f32; 16],
+    prev_world: &[f32; 16],
+    flags: u32,
+    out: &mut [u32; INSTANCE_STRIDE / 4],
+) {
+    for i in 0..16 {
+        out[i] = world[i].to_bits();
+        out[16 + i] = prev_world[i].to_bits();
+    }
+    out[32] = flags;
+    out[33] = 0;
+    out[34] = 0;
+    out[35] = 0;
+}
+
+/// A target's texel format (WebGPU's names).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TargetFormat {
+    R32Float,
+    R16Float,
+    Rg16Float,
+    Rgba16Float,
+    Rgba8Unorm,
+    Depth32Float,
+}
+
+impl TargetFormat {
+    /// WebGPU's name of the format.
+    pub const fn webgpu_name(self) -> &'static str {
+        match self {
+            TargetFormat::R32Float => "r32float",
+            TargetFormat::R16Float => "r16float",
+            TargetFormat::Rg16Float => "rg16float",
+            TargetFormat::Rgba16Float => "rgba16float",
+            TargetFormat::Rgba8Unorm => "rgba8unorm",
+            TargetFormat::Depth32Float => "depth32float",
+        }
+    }
+
+    /// Bytes a texel takes (a colour target's share of the device's colour attachment bytes per sample).
+    pub const fn bytes(self) -> u32 {
+        match self {
+            TargetFormat::R16Float => 2,
+            TargetFormat::R32Float | TargetFormat::Rg16Float | TargetFormat::Rgba8Unorm => 4,
+            TargetFormat::Depth32Float => 4,
+            TargetFormat::Rgba16Float => 8,
+        }
+    }
+}
+
+/// One output of the geometry pass.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GeometryTarget {
+    /// The frame graph's name (`render-core`'s `graph/names.rs`).
+    pub name: &'static str,
+    /// The fragment output's location; `None` for the depth attachment.
+    pub location: Option<u32>,
+    /// The format Babylon makes it in.
+    pub format: TargetFormat,
+    /// The format Babylon makes it in otherwise, and when: `None` if it has one format.
+    pub otherwise: Option<(TargetFormat, &'static str)>,
+}
+
+/// The geometry outputs, by location, then the depth attachment. Babylon's formats
+/// (`src/engine/render/babylon/geometryPasses.ts` 223 to 238; the depth attachment `geometryFlags.ts`'s
+/// "depth32float with no stencil").
+pub const TARGETS: [GeometryTarget; 6] = [
+    GeometryTarget {
+        name: "gbuffer.view_depth",
+        location: Some(0),
+        format: TargetFormat::R32Float,
+        otherwise: Some((
+            TargetFormat::R16Float,
+            "the device cannot filter 32-bit floats (ADR 0759)",
+        )),
+    },
+    GeometryTarget {
+        name: "gbuffer.normal",
+        location: Some(1),
+        format: TargetFormat::Rgba16Float,
+        otherwise: None,
+    },
+    GeometryTarget {
+        name: "gbuffer.velocity",
+        location: Some(2),
+        format: TargetFormat::Rg16Float,
+        otherwise: Some((
+            TargetFormat::Rgba16Float,
+            "the camera upscales: blue holds the reactive value (ADR 0780 section 1.4)",
+        )),
+    },
+    GeometryTarget {
+        name: "gbuffer.reflectivity",
+        location: Some(3),
+        format: TargetFormat::Rgba8Unorm,
+        otherwise: None,
+    },
+    GeometryTarget {
+        name: "gbuffer.albedo",
+        location: Some(4),
+        format: TargetFormat::Rgba8Unorm,
+        otherwise: None,
+    },
+    GeometryTarget {
+        name: "depth",
+        location: None,
+        format: TargetFormat::Depth32Float,
+        otherwise: None,
+    },
+];

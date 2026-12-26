@@ -24,6 +24,7 @@ extern crate alloc;
 pub mod check;
 pub mod compose;
 mod expr;
+pub mod geometry;
 pub mod pack;
 pub mod slots;
 mod text;
