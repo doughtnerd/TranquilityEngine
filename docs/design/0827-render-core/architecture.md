@@ -425,6 +425,8 @@ planner one frame later still, which the controller's smoothing absorbs (it alre
 
 ### 3.2 A staged frame, Babylon as guest
 
+*(2026-12-25, ADR 0834: no hybrid stage is built after (b); the stages after it are revised by [core-frame.md](core-frame.md), and this section is kept as the record of the hybrid design.)*
+
 Stage (c): Babylon still hosts the frame graph and presents; the core draws passes at seams. Stage (d): the core
 hosts the frame graph and presents; Babylon draws the content not yet ported, into textures the core made and
 Babylon wraps (`wrapWebGPUTexture`, which the engine already calls, `virtualShadowTask.ts`). *(Revised 2026-12, ADR
