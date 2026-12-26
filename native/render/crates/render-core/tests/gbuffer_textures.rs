@@ -1,0 +1,258 @@
+//! The geometry pass binds a material's textures (C7b × C15's texture half, `render-core/src/passes/gbuffer.rs`), on
+//! the null device through the interface `render-wasm` uses, over `gbuffer_host`'s World-less scene, with textures made
+//! through the texture table's own interface (`GpuContext::texture_alloc`, `texture_write`, `texture_free`, the
+//! exports' bodies): a material row's group binds its texture's view and the sampler its bits name, and its draw asks
+//! for the textured variant; before the texture is whole the row binds the fallback and draws the untextured variant,
+//! and the frame it is whole it binds it with no draw skipped; a texture freed and its slot reused (a new generation)
+//! is bound again, and a steady frame keeps its group.
+//!
+//! What was bound is read from the null device's records (`DrawRecord::bind_groups`, `NullDevice::bind_group`); which
+//! variant a draw asked for from its pipeline's key (`Pipelines::key_of`) and the template's variant bits.
+
+mod gbuffer_host;
+
+use gbuffer_host::{at_x, Host, ViewRow, Watched, PASS_LABEL};
+use render_abi::tables::{material_sampler, material_surface};
+use render_abi::Status;
+use render_core::gpu::texture_format;
+use render_core::pipeline::keys;
+use render_device::{BindGroupId, BindingResource};
+use render_null::DrawRecord;
+use render_shader::geometry::{bind, GeometryVariant};
+
+/// The base colour texture's sampler bits: clamped along u, read at the nearest texel.
+const BASE_SAMPLER: u16 = (material_sampler::CLAMP_U | material_sampler::NEAREST) as u16;
+
+/// A host over one whole-canvas view in its first frame (begun, not planned) with one opaque cube drawn, and the
+/// cube's material.
+fn scene(device: &mut Watched) -> (Host, u32) {
+    let mut host = Host::new();
+    host.views = vec![ViewRow::camera([0.0, 0.0, 1.0, 1.0])];
+    host.begin();
+    let mesh = host.cube(device);
+    let material = host.material(material_surface::OPAQUE, 0);
+    host.material_sampler(material, BASE_SAMPLER);
+    let batch = host.batch(mesh, material);
+    host.drawable(batch, at_x(0.0));
+    (host, material)
+}
+
+/// Ends the first frame and runs two more, as `gbuffer_pass.rs` settles: the layouts, then the keys, then the draws.
+fn settle(host: &mut Host, device: &mut Watched) {
+    host.plan();
+    host.execute(device);
+    for _ in 0..2 {
+        host.frame(device);
+    }
+    device.inner.take_log();
+}
+
+/// A colour texture of 4 × 4 with `mips` levels, allocated in the table.
+fn texture(host: &mut Host, device: &mut Watched, mips: u32) -> u32 {
+    let handle = host.core.gpu.context.texture_alloc(
+        Some(device),
+        [4, 4, 1],
+        texture_format::RGBA8_SRGB,
+        mips,
+    );
+    assert_ne!(handle, 0, "allocated");
+    handle
+}
+
+/// Writes level `mip` of 4 × 4 texture `handle`.
+fn write(host: &mut Host, device: &mut Watched, handle: u32, mip: u32) {
+    let side = 4usize >> mip;
+    let bytes = vec![200u8; side * side * 4];
+    assert_eq!(
+        host.core
+            .gpu
+            .context
+            .texture_write(device, handle, mip, &bytes),
+        Status::Ok
+    );
+}
+
+/// One frame; the geometry pass's draws in it, from the null device's log.
+fn frame(host: &mut Host, device: &mut Watched) -> Vec<DrawRecord> {
+    host.frame(device);
+    device
+        .inner
+        .take_log()
+        .passes
+        .into_iter()
+        .filter(|pass| pass.label == PASS_LABEL)
+        .flat_map(|pass| pass.draws)
+        .collect()
+}
+
+/// What `group` binds at `binding`.
+fn bound(device: &Watched, group: BindGroupId, binding: u32) -> BindingResource {
+    device
+        .inner
+        .bind_group(group)
+        .expect("a live group")
+        .iter()
+        .find(|entry| entry.binding == binding)
+        .expect("the binding")
+        .resource
+}
+
+/// The variant a draw's pipeline was made for: its key's variant bits, through the manager.
+fn variant(host: &Host, draw: &DrawRecord) -> GeometryVariant {
+    let key = host
+        .core
+        .pipeline
+        .pipelines
+        .key_of(draw.pipeline)
+        .expect("a pipeline the manager made");
+    GeometryVariant::new((keys::local(key) & 0x3ff) as u16)
+}
+
+/// What the table binds for texture `which` of a row holding `handle` with the scene's sampler bits.
+fn binding(
+    host: &mut Host,
+    device: &mut Watched,
+    which: u32,
+    handle: u32,
+) -> render_core::gpu::MaterialBinding {
+    host.core
+        .gpu
+        .context
+        .material_binding(device, which, handle, u32::from(BASE_SAMPLER))
+        .expect("bound")
+}
+
+#[test]
+fn a_material_with_a_base_texture_binds_its_view_and_sampler_and_asks_for_the_textured_variant() {
+    let mut device = Watched::new();
+    let (mut host, material) = scene(&mut device);
+    let base = texture(&mut host, &mut device, 1);
+    write(&mut host, &mut device, base, 0);
+    host.material_texture(material, 0, base);
+    settle(&mut host, &mut device);
+
+    let draws = frame(&mut host, &mut device);
+    assert_eq!(draws.len(), 1, "{draws:?}");
+    let group = draws[0].bind_groups[bind::GROUP_MATERIAL as usize];
+    let own = binding(&mut host, &mut device, 0, base);
+    assert!(own.textured, "the texture is whole");
+    assert_eq!(
+        bound(&device, group, bind::BASE_COLOUR_TEXTURE),
+        BindingResource::TextureView(own.view)
+    );
+    assert_eq!(
+        bound(&device, group, bind::BASE_COLOUR_SAMPLER),
+        BindingResource::Sampler(own.sampler)
+    );
+    // the sampler its bits name: clamped along u, nearest, no mips
+    let sampler = binding(&mut host, &mut device, 0, 0).sampler;
+    assert_eq!(sampler, own.sampler, "one sampler a combination of bits");
+    // the textures it does not name: the table's fallbacks (a flat normal for the normal map)
+    let flat = binding(&mut host, &mut device, 1, 0);
+    assert!(!flat.textured);
+    assert_eq!(
+        bound(&device, group, bind::NORMAL_TEXTURE),
+        BindingResource::TextureView(flat.view)
+    );
+    let drawn = variant(&host, &draws[0]);
+    assert!(drawn.has(GeometryVariant::BASE_COLOUR_MAP), "{drawn:?}");
+    assert!(!drawn.has(GeometryVariant::NORMAL_MAP), "{drawn:?}");
+}
+
+#[test]
+fn a_texture_not_whole_binds_the_fallback_untextured_and_switches_the_frame_it_is_whole_with_no_draw_skipped(
+) {
+    let mut device = Watched::new();
+    let (mut host, material) = scene(&mut device);
+    // two levels the host sends: whole only once both are written
+    let base = texture(&mut host, &mut device, 2);
+    write(&mut host, &mut device, base, 0);
+    host.material_texture(material, 0, base);
+    settle(&mut host, &mut device);
+
+    let draws = frame(&mut host, &mut device);
+    assert_eq!(draws.len(), 1);
+    let group = draws[0].bind_groups[bind::GROUP_MATERIAL as usize];
+    let white = binding(&mut host, &mut device, 0, base);
+    assert!(!white.textured, "not whole yet");
+    assert_eq!(white, binding(&mut host, &mut device, 0, 0), "the fallback");
+    assert_eq!(
+        bound(&device, group, bind::BASE_COLOUR_TEXTURE),
+        BindingResource::TextureView(white.view)
+    );
+    assert!(!variant(&host, &draws[0]).has(GeometryVariant::BASE_COLOUR_MAP));
+
+    write(&mut host, &mut device, base, 1);
+    let own = binding(&mut host, &mut device, 0, base);
+    assert!(own.textured, "whole");
+    let mut seen = Vec::new();
+    for _ in 0..4 {
+        host.begin();
+        host.plan();
+        // the plan publishes the frame before's count
+        let skipped = host.core.frame.pipeline.skipped_draws;
+        host.execute(&mut device);
+        let draws: Vec<_> = device
+            .inner
+            .take_log()
+            .passes
+            .into_iter()
+            .filter(|pass| pass.label == PASS_LABEL)
+            .flat_map(|pass| pass.draws)
+            .collect();
+        assert_eq!(draws.len(), 1, "drawn every frame");
+        let group = draws[0].bind_groups[bind::GROUP_MATERIAL as usize];
+        seen.push((
+            bound(&device, group, bind::BASE_COLOUR_TEXTURE)
+                == BindingResource::TextureView(own.view),
+            variant(&host, &draws[0]).has(GeometryVariant::BASE_COLOUR_MAP),
+            skipped,
+        ));
+    }
+    // the texture is bound from the first frame it is whole; its variant draws once its pipeline is ready (asked for
+    // that frame, with the untextured one drawing in its place until then); nothing is skipped
+    assert_eq!(seen[0], (true, false, 0), "{seen:?}");
+    assert!(
+        seen.iter()
+            .all(|&(texture, _, skipped)| texture && skipped == 0),
+        "{seen:?}"
+    );
+    assert_eq!(seen[3], (true, true, 0), "{seen:?}");
+}
+
+#[test]
+fn a_texture_freed_and_its_slot_reused_is_bound_again_and_a_steady_frame_keeps_its_group() {
+    let mut device = Watched::new();
+    let (mut host, material) = scene(&mut device);
+    let first = texture(&mut host, &mut device, 1);
+    write(&mut host, &mut device, first, 0);
+    host.material_texture(material, 0, first);
+    settle(&mut host, &mut device);
+    let before = frame(&mut host, &mut device)[0].bind_groups[bind::GROUP_MATERIAL as usize];
+    let first_view = binding(&mut host, &mut device, 0, first).view;
+    assert_eq!(
+        frame(&mut host, &mut device)[0].bind_groups[bind::GROUP_MATERIAL as usize],
+        before,
+        "a steady frame binds the group it made"
+    );
+
+    // freed, and its slot given to another texture with the next generation
+    assert_eq!(
+        host.core.gpu.context.texture_free(Some(&mut device), first),
+        Status::Ok
+    );
+    let second = texture(&mut host, &mut device, 1);
+    assert_ne!(second, first);
+    assert_eq!(second & 0xffff, first & 0xffff, "the same slot");
+    write(&mut host, &mut device, second, 0);
+    host.material_texture(material, 0, second);
+    let after = frame(&mut host, &mut device)[0].bind_groups[bind::GROUP_MATERIAL as usize];
+    let own = binding(&mut host, &mut device, 0, second);
+    assert!(own.textured);
+    assert_ne!(own.view, first_view);
+    assert_ne!(after, before, "a new group");
+    assert_eq!(
+        bound(&device, after, bind::BASE_COLOUR_TEXTURE),
+        BindingResource::TextureView(own.view)
+    );
+}

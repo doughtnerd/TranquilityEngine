@@ -26,14 +26,26 @@
 //! instanced draw. A view at or past `CullOut::views` has no bit: every instance of its lists is drawn.
 //!
 //! **Which pipeline.** The key's low ten bits are the template's variant ([`GeometryVariant`]): the mesh's vertex layout
-//! (`NORMAL`, `UV`), the material's surface (`CUTOUT`) and `DOUBLE_SIDED` (`TWO_SIDED`), its maps (none until C15's
-//! texture half gives the core a texture table: a texture handle names nothing the core can bind yet, so a map's bit is
-//! never set and the layout's texture slots hold the pass's white fallback). Two bits say the handedness: a mirroring
+//! (`NORMAL`, `UV`), the material's surface (`CUTOUT`) and `DOUBLE_SIDED` (`TWO_SIDED`), its maps (below) and
+//! `NORMAL_MAP_GREEN_DOWN` from its surface flags. Two bits say the handedness: a mirroring
 //! matrix turns a triangle's winding, so a range whose visible instances all mirror is drawn with the front face turned
 //! round, and a range with both kinds twice, each draw leaving the other kind out in the vertex stage (`vertex_plain`,
 //! `vertex_mirrored`), as the cascades' pass does. The bits above are the generation of the pass's bind-group layouts:
 //! the layouts are the device's, made in [`execute`] the first frame the pass draws on a device, so a key is asked for
 //! from the frame after, described with the layouts it names (as `passes/tonemap.rs`).
+//!
+//! **A material's textures** (C15's texture half, `gpu/textures.rs`). A material row's bind group (group 1) binds its
+//! uniform record at the row's dynamic offset and, for each of its four textures (`base_color_texture`,
+//! `normal_texture`, `metal_rough_texture`, `emissive_texture`), what [`crate::gpu::GpuContext::material_binding`]
+//! answers for the handle and the row's `sampler` bits: the texture once it is whole, else the table's fallback (white,
+//! or a flat normal), each with its own sampler. Asked once a frame a material row drawn ([`execute`]); the group comes
+//! from the context's cache, so it is made again only when a texture's view changed (a texture whole, freed, its slot
+//! reused) and never in a steady frame. A map's variant bit follows whether its texture is bound (`textured`): `setup`
+//! plans with what the row's last binding answered (and a handle that is not 0); when `execute` finds the binding
+//! changed (a texture whole this frame, or gone), the draw takes the variant of what is bound now, asked for with the
+//! planned pipeline as its fallback, so the frame a texture is whole it draws textured if that pipeline is ready and
+//! with the planned one if not: never a skipped draw, never a wrong picture (the fallback textures are what "no
+//! texture" reads: a factor times white, the geometric normal).
 //!
 //! **Not ready is not an error.** A draw whose pipeline is not ready is skipped and counted by the manager
 //! ([`Pipelines::resolve`]: `Diagnostics.pipeline_skipped_draws`) and drawn the frame it is; nothing waits. A pass the
@@ -58,13 +70,12 @@ use render_abi::{
     Batch, Capacities, Drawable, Instance, Material, Mesh, Pass, PassRange, Status, Submesh, View,
 };
 use render_device::{
-    buffer_usage, shader_stage, texture_usage, AddressMode, BindGroupLayoutDesc,
-    BindGroupLayoutEntry, BindGroupLayoutId, BindingResource, BindingType, ColorAttachment,
-    ColorLoad, ColorTarget, CompareFunction, CullMode, DepthAttachment, DepthLoad, DepthState,
-    Device, FilterMode, FrontFace, IndexFormat, PassCommand, PipelineId, RenderPassDesc,
-    RenderPipelineDesc, SamplerBinding, SamplerDesc, SamplerId, ShaderId, TextureDimension,
-    TextureFormat, TextureSampleType, TextureViewDimension, TextureWrite, Topology,
-    VertexAttribute, VertexBufferLayout, VertexFormat, VertexStep,
+    buffer_usage, shader_stage, BindGroupId, BindGroupLayoutDesc, BindGroupLayoutEntry,
+    BindGroupLayoutId, BindingResource, BindingType, ColorAttachment, ColorLoad, ColorTarget,
+    CompareFunction, CullMode, DepthAttachment, DepthLoad, DepthState, Device, FrontFace,
+    IndexFormat, PassCommand, PipelineId, RenderPassDesc, RenderPipelineDesc, SamplerBinding,
+    ShaderId, TextureFormat, TextureSampleType, TextureViewDimension, Topology, VertexAttribute,
+    VertexBufferLayout, VertexFormat, VertexStep,
 };
 use render_shader::geometry::{
     bind, entry, GeometryVariant, MaterialValues, ViewValues, INSTANCE_STRIDE, MATERIAL_BYTES,
@@ -72,7 +83,7 @@ use render_shader::geometry::{
 };
 
 use super::CoreFrame;
-use crate::gpu::{BindEntry, Label, PooledBuffer, PooledTexture, TextureSpec};
+use crate::gpu::{BindEntry, Label, PooledBuffer};
 use crate::graph::{names, GraphState, PassId, PassKind, TextureDecl};
 use crate::pipeline::{keys, PipelineSource, Pipelines, NO_SLOT};
 use crate::scene::handles::index_of;
@@ -154,6 +165,11 @@ struct Draw {
     instances: u32,
     /// The material row whose values the draw reads; 0: the default material.
     material: u32,
+    /// The variant's bits but the maps, and the key's handedness bits.
+    variant: u16,
+    handed: u32,
+    /// The maps the draw was planned with (bit `t`: `MATERIAL_TEXTURES[t]` bound).
+    maps: u8,
 }
 
 /// One view's part of the frame's draws.
@@ -178,10 +194,11 @@ pub struct GbufferState {
     generation: u32,
     /// Groups 0 (the view), 1 (the material) and 2 (the instances).
     layouts: [BindGroupLayoutId; 3],
-    /// The texture every texture slot of the material group holds until the core has a texture table, and its
-    /// sampler.
-    white: Option<PooledTexture>,
-    sampler: SamplerId,
+    /// By material row: the maps its last binding bound (bit `t`: `MATERIAL_TEXTURES[t]`), what `setup` plans with.
+    material_maps: Vec<u8>,
+    /// By material row: this frame's group, and the plan it was made in (`serial`).
+    material_groups: Vec<BindGroupId>,
+    material_bound: Vec<u32>,
     /// The device buffers.
     view_buffer: Option<PooledBuffer>,
     material_buffer: Option<PooledBuffer>,
@@ -224,8 +241,9 @@ impl Default for GbufferState {
             epoch: 0,
             generation: 0,
             layouts: [BindGroupLayoutId::NULL; 3],
-            white: None,
-            sampler: SamplerId::NULL,
+            material_maps: Vec::new(),
+            material_groups: Vec::new(),
+            material_bound: Vec::new(),
             view_buffer: None,
             material_buffer: None,
             instance_buffer: None,
@@ -338,6 +356,13 @@ pub fn reserve(state: &mut GbufferState, capacities: &Capacities) -> Status {
     let grown = fill(&mut state.views, views as usize * stride, 0)
         && fill(&mut state.materials, materials as usize * stride, 0)
         && fill(&mut state.material_frame, materials as usize, 0)
+        && fill(&mut state.material_maps, materials as usize, 0)
+        && fill(
+            &mut state.material_groups,
+            materials as usize,
+            BindGroupId::NULL,
+        )
+        && fill(&mut state.material_bound, materials as usize, 0)
         && fill(
             &mut state.instances,
             instances as usize * (INSTANCE_STRIDE / 4),
@@ -389,6 +414,8 @@ struct Columns<'a> {
     material_flags: &'a [u8],
     material_surface_flags: &'a [u16],
     material_geometry_flags: &'a [u8],
+    /// The four textures' handles, in `MATERIAL_TEXTURE_*` order.
+    material_textures: [&'a [u32]; 4],
     inst_world: &'a [[f32; 16]],
     inst_prev: &'a [[f32; 16]],
     inst_row: &'a [u32],
@@ -481,6 +508,12 @@ fn columns(rows: &Rows) -> Columns<'_> {
             material_flags: materials.column(Material::flags),
             material_surface_flags: materials.column(Material::surface_flags),
             material_geometry_flags: materials.column(Material::geometry_flags),
+            material_textures: [
+                materials.column(Material::base_color_texture),
+                materials.column(Material::normal_texture),
+                materials.column(Material::metal_rough_texture),
+                materials.column(Material::emissive_texture),
+            ],
             inst_world: instances.column(Instance::inst_world),
             inst_prev: instances.column(Instance::inst_prev),
             inst_row: instances.column(Instance::inst_row),
@@ -597,8 +630,31 @@ fn pack(
     (start, state.instance_count - start, kinds)
 }
 
-/// The slot of `key` in the manager, asked for once a run of draws with the same key.
-fn slot_of(state: &mut GbufferState, pipelines: &mut Pipelines, local: u32) -> u32 {
+/// The variant bits of `MATERIAL_TEXTURES`' maps that `maps` holds (bit `t`: texture `t`).
+fn map_bits(maps: u8) -> u16 {
+    let mut bits = 0;
+    for (at, texture) in MATERIAL_TEXTURES.iter().enumerate() {
+        if maps & (1 << at) != 0 {
+            bits |= texture.variant;
+        }
+    }
+    bits
+}
+
+/// A key's local value but the generation: the canonical variant of `variant` with the maps `maps`, and `handed`.
+fn local_of(variant: u16, maps: u8, handed: u32) -> u32 {
+    u32::from(GeometryVariant::new(variant | map_bits(maps)).bits()) | handed
+}
+
+/// The slot of the key of `local` in the manager, asked for once a run of draws with the same key; with `fallback`
+/// (another local value) the key of that one is asked for too and named its fallback, which draws in its place until
+/// it is ready.
+fn slot_of(
+    state: &mut GbufferState,
+    pipelines: &mut Pipelines,
+    local: u32,
+    fallback: Option<u32>,
+) -> u32 {
     if state.generation == 0 {
         return NO_SLOT;
     }
@@ -606,9 +662,18 @@ fn slot_of(state: &mut GbufferState, pipelines: &mut Pipelines, local: u32) -> u
         return NO_SLOT;
     };
     if state.asked.0 != key || state.asked.1 == NO_SLOT {
-        state.asked = (key, pipelines.request(key, NO_SLOT));
+        let fallback = match fallback {
+            Some(other) if other != local => key_slot(state.generation, pipelines, other, NO_SLOT),
+            _ => NO_SLOT,
+        };
+        state.asked = (key, pipelines.request(key, fallback));
     }
     state.asked.1
+}
+
+/// The slot of the key of `generation` and `local`, asked for with `fallback`; [`NO_SLOT`] for no key.
+fn key_slot(generation: u32, pipelines: &mut Pipelines, local: u32, fallback: u32) -> u32 {
+    key(generation, local).map_or(NO_SLOT, |key| pipelines.request(key, fallback))
 }
 
 /// Plans the draws of one geometry pass row (`pass`, of view `view`) into the state's lists.
@@ -681,6 +746,7 @@ fn plan_pass(
             }
             let mut variant = of_mesh;
             let mut flags = 0u32;
+            let mut maps = 0u8;
             if material != 0 {
                 let at = material as usize;
                 let surface = c.material_surface[at];
@@ -696,6 +762,16 @@ fn plan_pass(
                     variant |= GeometryVariant::TWO_SIDED;
                 }
                 flags = u32::from(c.material_geometry_flags[at]);
+                if c.material_surface_flags[at] & surface_flags::NORMAL_MAP_GREEN_DOWN != 0 {
+                    variant |= GeometryVariant::NORMAL_MAP_GREEN_DOWN;
+                }
+                // the maps the row's last binding bound, of the textures it still names
+                maps = state.material_maps.get(at).copied().unwrap_or(0);
+                for (texture, handles) in c.material_textures.iter().enumerate() {
+                    if handles.get(at).is_none_or(|&handle| handle == 0) {
+                        maps &= !(1 << texture);
+                    }
+                }
             }
             // the records: this range's, packed again only for a submesh whose geometry flags differ
             let (first_instance, instances, kinds) = match packed {
@@ -712,7 +788,6 @@ fn plan_pass(
                 continue;
             }
             write_material(state, frame, material);
-            let variant = u32::from(GeometryVariant::new(variant).bits());
             let split = if kinds == PLAIN | MIRRORED {
                 KEY_SPLIT
             } else {
@@ -723,7 +798,9 @@ fn plan_pass(
                     continue;
                 }
                 let handed = split | if kind == MIRRORED { KEY_MIRRORED } else { 0 };
-                let slot = slot_of(state, pipelines, variant | handed);
+                let local = local_of(variant, maps, handed);
+                let fallback = (maps != 0).then(|| local_of(variant, 0, handed));
+                let slot = slot_of(state, pipelines, local, fallback);
                 state.draws.push(Draw {
                     slot,
                     mesh_row: mesh_row as u32,
@@ -734,6 +811,9 @@ fn plan_pass(
                     first_instance,
                     instances,
                     material,
+                    variant,
+                    handed,
+                    maps,
                 });
             }
         }
@@ -817,8 +897,8 @@ pub fn setup(
 }
 
 /// Makes what the pass keeps on `frame`'s device the first time it draws on it: the layouts (a new generation, whose
-/// keys [`setup`] asks for from the next frame), the white fallback texture and its sampler. The ids of the device
-/// before are dead with it: nothing is destroyed here.
+/// keys [`setup`] asks for from the next frame). The ids of the device before are dead with it: nothing is destroyed
+/// here.
 fn attach<D: Device>(state: &mut GbufferState, frame: &mut CoreFrame<'_, D>) -> Status {
     let epoch = frame.device.epoch();
     if state.epoch == epoch {
@@ -888,49 +968,10 @@ fn attach<D: Device>(state: &mut GbufferState, frame: &mut CoreFrame<'_, D>) -> 
             }
         }
     }
-    let spec = TextureSpec {
-        width: 1,
-        height: 1,
-        format: TextureFormat::Rgba8Unorm,
-        dimension: TextureDimension::D2,
-        usage: texture_usage::TEXTURE_BINDING | texture_usage::COPY_DST,
-        ..TextureSpec::default()
-    };
-    let label = Label::new(keys::Pass::Gbuffer.name(), "fallback", "white");
-    let Ok(white) = frame.gpu.texture(frame.device, label, &spec) else {
-        return Status::Device;
-    };
-    let write = TextureWrite {
-        mip: 0,
-        origin: [0; 3],
-        size: [1, 1, 1],
-        bytes_per_row: 4,
-        rows_per_image: 1,
-    };
-    let Ok(sampler) = frame.device.sampler_create(&SamplerDesc {
-        label: "gbuffer/fallback/sampler",
-        address: [AddressMode::Repeat; 3],
-        mag: FilterMode::Linear,
-        min: FilterMode::Linear,
-        mip: FilterMode::Linear,
-        compare: None,
-        lod_min: 0.0,
-        lod_max: 32.0,
-        anisotropy: 1,
-    }) else {
-        return Status::Device;
-    };
-    if frame
-        .device
-        .texture_write(white.texture, &write, &[255; 4])
-        .is_err()
-    {
-        return Status::Device;
-    }
     state.epoch = epoch;
     state.layouts = layouts;
-    state.white = Some(white);
-    state.sampler = sampler;
+    // the textures are made again on this device: none is bound until the table says so
+    state.material_maps.fill(0);
     state.view_buffer = None;
     state.material_buffer = None;
     state.instance_buffer = None;
@@ -979,11 +1020,12 @@ struct Held {
     instances: u64,
 }
 
-/// The pass's buffers at the sizes [`reserve`] asked for, this frame's records in them, and the three bind groups.
+/// The pass's buffers at the sizes [`reserve`] asked for, this frame's records in them, and the view's and the
+/// instances' bind groups (a material row's is [`bind_materials`]').
 fn upload<D: Device>(
     state: &mut GbufferState,
     frame: &mut CoreFrame<'_, D>,
-) -> Option<[render_device::BindGroupId; 3]> {
+) -> Option<[BindGroupId; 2]> {
     let stride = u64::from(UNIFORM_STRIDE);
     let mut held = state.held;
     // a buffer is made again, larger, when the capacities grew
@@ -1045,7 +1087,6 @@ fn upload<D: Device>(
         return None;
     }
 
-    let white = state.white?;
     let label = |feature| Label::new(keys::Pass::Gbuffer.name(), feature, "scene");
     let view_group = frame
         .gpu
@@ -1064,31 +1105,6 @@ fn upload<D: Device>(
             }],
         )
         .ok()?;
-    let mut entries = [BindEntry {
-        binding: bind::MATERIAL,
-        resource: BindingResource::Buffer {
-            buffer: materials.id,
-            offset: 0,
-            size: MATERIAL_BYTES as u64,
-        },
-        generation: materials.generation,
-    }; 1 + 2 * MATERIAL_TEXTURES.len()];
-    for (at, held) in MATERIAL_TEXTURES.iter().enumerate() {
-        entries[1 + 2 * at] = BindEntry {
-            binding: held.binding,
-            resource: BindingResource::TextureView(white.view),
-            generation: white.generation,
-        };
-        entries[2 + 2 * at] = BindEntry {
-            binding: held.sampler,
-            resource: BindingResource::Sampler(state.sampler),
-            generation: state.generation,
-        };
-    }
-    let material_group = frame
-        .gpu
-        .bind_group(frame.device, label("material"), state.layouts[1], &entries)
-        .ok()?;
     let instance_group = frame
         .gpu
         .bind_group(
@@ -1106,7 +1122,111 @@ fn upload<D: Device>(
             }],
         )
         .ok()?;
-    Some([view_group, material_group, instance_group])
+    Some([view_group, instance_group])
+}
+
+/// Material row `row`'s group: its uniform record (read at the row's dynamic offset) in `materials`, and for each of its
+/// four textures what the texture table binds for its handle and its `sampler` bits; with the maps bound (bit `t`:
+/// texture `t` is the row's own, whole). Row 0, the default material, binds the fallbacks. `None` when the device
+/// refused a fallback, a sampler or the group.
+fn bind_material<D: Device>(
+    state: &GbufferState,
+    frame: &mut CoreFrame<'_, D>,
+    materials: PooledBuffer,
+    row: usize,
+) -> Option<(BindGroupId, u8)> {
+    let (handles, sampler) = if row == 0 {
+        ([0u32; 4], 0u32)
+    } else {
+        let table = frame.frame.scene.materials();
+        // SAFETY: as `columns`'; the row is one `plan_pass` took inside the table.
+        unsafe {
+            (
+                [
+                    *table.column(Material::base_color_texture).get(row)?,
+                    *table.column(Material::normal_texture).get(row)?,
+                    *table.column(Material::metal_rough_texture).get(row)?,
+                    *table.column(Material::emissive_texture).get(row)?,
+                ],
+                u32::from(*table.column(Material::sampler).get(row)?),
+            )
+        }
+    };
+    let mut entries = [BindEntry {
+        binding: bind::MATERIAL,
+        resource: BindingResource::Buffer {
+            buffer: materials.id,
+            offset: 0,
+            size: MATERIAL_BYTES as u64,
+        },
+        generation: materials.generation,
+    }; 1 + 2 * MATERIAL_TEXTURES.len()];
+    let mut maps = 0u8;
+    for (at, texture) in MATERIAL_TEXTURES.iter().enumerate() {
+        let bound = frame
+            .gpu
+            .material_binding(frame.device, at as u32, handles[at], sampler)
+            .ok()?;
+        if bound.textured {
+            maps |= 1 << at;
+        }
+        entries[1 + 2 * at] = BindEntry {
+            binding: texture.binding,
+            resource: BindingResource::TextureView(bound.view),
+            generation: bound.generation,
+        };
+        // the table makes a sampler once a device: the layouts' generation steps with the device
+        entries[2 + 2 * at] = BindEntry {
+            binding: texture.sampler,
+            resource: BindingResource::Sampler(bound.sampler),
+            generation: state.generation,
+        };
+    }
+    let label = Label::new(keys::Pass::Gbuffer.name(), "material", "scene");
+    let group = frame
+        .gpu
+        .bind_group(frame.device, label, state.layouts[1], &entries)
+        .ok()?;
+    Some((group, maps))
+}
+
+/// Binds each material row the frame draws, once ([`bind_material`]: from the context's cache, so a group is made only
+/// when a texture's view changed), and keeps the maps it bound for the next `setup`. A draw planned with other maps
+/// than its row binds now takes the key of what is bound, asked for with its planned slot as the fallback: the frame a
+/// texture is whole it draws textured when that pipeline is ready and with the planned one until then. A row the device
+/// refused keeps a null group (its draws are skipped). Allocates nothing.
+fn bind_materials<D: Device>(state: &mut GbufferState, frame: &mut CoreFrame<'_, D>) {
+    let Some(materials) = state.material_buffer else {
+        return;
+    };
+    for at in 0..state.draws.len() {
+        let draw = state.draws[at];
+        let row = draw.material as usize;
+        if row >= state.material_bound.len() {
+            continue;
+        }
+        if state.material_bound[row] != state.serial {
+            state.material_bound[row] = state.serial;
+            match bind_material(state, frame, materials, row) {
+                Some((group, maps)) => {
+                    state.material_groups[row] = group;
+                    state.material_maps[row] = maps;
+                }
+                None => state.material_groups[row] = BindGroupId::NULL,
+            }
+        }
+        let maps = state.material_maps[row];
+        if maps == draw.maps || draw.slot == NO_SLOT {
+            continue;
+        }
+        let bound = local_of(draw.variant, maps, draw.handed);
+        if bound != local_of(draw.variant, draw.maps, draw.handed) {
+            let slot = key_slot(state.generation, frame.pipelines, bound, draw.slot);
+            if slot != NO_SLOT {
+                state.draws[at].slot = slot;
+            }
+        }
+    }
 }
 
 /// Draws every view's G-buffer: one render pass (more when the commands outgrow their room), cleared once, each view
@@ -1134,6 +1254,7 @@ pub fn execute<D: Device>(state: &mut GbufferState, frame: &mut CoreFrame<'_, D>
     let Some(groups) = upload(state, frame) else {
         return Status::Device;
     };
+    bind_materials(state, frame);
     let timing = super::timing_tag(frame.frame.settings.frame, pass_name::GEOMETRY);
     let Ok(encoder) = frame.device.encoder_begin(PASS_LABEL) else {
         return Status::Device;
@@ -1144,6 +1265,7 @@ pub fn execute<D: Device>(state: &mut GbufferState, frame: &mut CoreFrame<'_, D>
         offsets,
         draws,
         view_draws,
+        material_groups,
         ..
     } = state;
     let mut first_pass = true;
@@ -1177,7 +1299,7 @@ pub fn execute<D: Device>(state: &mut GbufferState, frame: &mut CoreFrame<'_, D>
         let [x, y, width, height] = view.rect;
         commands.push(PassCommand::SetBindGroup {
             index: bind::GROUP_INSTANCES,
-            group: groups[2],
+            group: groups[1],
             offset_first: 0,
             offset_count: 0,
         });
@@ -1221,6 +1343,13 @@ pub fn execute<D: Device>(state: &mut GbufferState, frame: &mut CoreFrame<'_, D>
             let Some(mesh) = frame.geometry.get(draw.mesh_row, draw.mesh_handle) else {
                 continue;
             };
+            let material_group = material_groups
+                .get(draw.material as usize)
+                .copied()
+                .unwrap_or(BindGroupId::NULL);
+            if material_group.is_null() {
+                continue;
+            }
             let index_bytes = if draw.index_u32 { 4 } else { 2 };
             let end = (u64::from(draw.index_start) + u64::from(draw.index_count)) * index_bytes;
             if end > u64::from(mesh.index_bytes) {
@@ -1241,7 +1370,7 @@ pub fn execute<D: Device>(state: &mut GbufferState, frame: &mut CoreFrame<'_, D>
             if set.1 != draw.material {
                 commands.push(PassCommand::SetBindGroup {
                     index: bind::GROUP_MATERIAL,
-                    group: groups[1],
+                    group: material_group,
                     offset_first: draw.material,
                     offset_count: 1,
                 });

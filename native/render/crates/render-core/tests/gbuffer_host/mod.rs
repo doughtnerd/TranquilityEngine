@@ -267,6 +267,23 @@ impl Host {
         material
     }
 
+    /// `material`'s texture `which` (`MATERIAL_TEXTURE_*`: 0 base colour, 1 normal, 2 metal and roughness, 3 emissive)
+    /// set to the texture table's handle `handle` (0: none), as the host's material writer sets it.
+    pub fn material_texture(&mut self, material: u32, which: usize, handle: u32) {
+        let column = [
+            Material::base_color_texture.index(),
+            Material::normal_texture.index(),
+            Material::metal_rough_texture.index(),
+            Material::emissive_texture.index(),
+        ][which];
+        self.write(MATERIAL, column, material, handle, ALL);
+    }
+
+    /// `material`'s `sampler` column (`material_sampler` bits, four a texture).
+    pub fn material_sampler(&mut self, material: u32, bits: u16) {
+        self.write(MATERIAL, Material::sampler.index(), material, bits, ALL);
+    }
+
     /// A batch of `mesh`'s whole cube (one submesh) drawn with `material`.
     pub fn batch(&mut self, mesh: u32, material: u32) -> u32 {
         let submesh = self.alloc(SUBMESH);

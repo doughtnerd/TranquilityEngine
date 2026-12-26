@@ -1,5 +1,7 @@
 //! The geometry pass allocates nothing in a steady frame (task C7b): `execute_frame` of a frame that draws two views
-//! of three batches, its pipelines ready, touches no heap of the core's. The test binary counts its own thread's
+//! of three batches, its pipelines ready, one material with a whole base texture and one naming a texture not whole
+//! yet (each material row's textures asked of the texture table and its group found in the cache every frame), touches
+//! no heap of the core's. The test binary counts its own thread's
 //! allocations with its own global allocator, as `graph_allocations.rs` does, leaving out what happens inside the
 //! device (`gbuffer_host::Watched` marks its calls: the null device's log allocates for each pass and draw it records,
 //! which a GPU device does not). One test in the file.
@@ -11,6 +13,8 @@ use std::cell::Cell;
 
 use gbuffer_host::{at_x, Host, ViewRow, Watched, IN_DEVICE};
 use render_abi::tables::{material_flags, material_surface};
+use render_abi::Status;
+use render_core::gpu::texture_format;
 
 thread_local! {
     static ALLOCATIONS: Cell<u64> = const { Cell::new(0) };
@@ -67,8 +71,34 @@ fn a_steady_frame_of_the_geometry_pass_allocates_nothing() {
         (material_surface::CUTOUT, 0),
         (material_surface::OPAQUE, material_flags::DOUBLE_SIDED),
     ];
+    // a texture the first material binds (its own group, from the context's cache) and the second names before it
+    // is whole (the fallback)
+    let whole = host.core.gpu.context.texture_alloc(
+        Some(&mut device),
+        [4, 4, 1],
+        texture_format::RGBA8_SRGB,
+        1,
+    );
+    let bytes = [200u8; 64];
+    assert_eq!(
+        host.core
+            .gpu
+            .context
+            .texture_write(&mut device, whole, 0, &bytes),
+        Status::Ok
+    );
+    let waiting =
+        host.core
+            .gpu
+            .context
+            .texture_alloc(Some(&mut device), [4, 4, 1], texture_format::RGBA8, 2);
     for (at, (surface, flags)) in kinds.into_iter().enumerate() {
         let material = host.material(surface, flags);
+        match at {
+            0 => host.material_texture(material, 0, whole),
+            1 => host.material_texture(material, 1, waiting),
+            _ => {}
+        }
         let batch = host.batch(mesh, material);
         for i in 0..3 {
             host.drawable(batch, at_x(2.0 * (3 * at + i) as f32 - 9.0));
@@ -80,6 +110,7 @@ fn a_steady_frame_of_the_geometry_pass_allocates_nothing() {
         host.frame(&mut device);
     }
     device.take();
+    device.inner.take_log();
 
     host.begin();
     host.plan();
@@ -95,5 +126,17 @@ fn a_steady_frame_of_the_geometry_pass_allocates_nothing() {
         })
         .sum();
     assert_eq!(draws, 6, "three batches in each of two views");
+    // the textured material's group, and one the two others share (every texture the fallback)
+    let mut groups: Vec<_> = device
+        .inner
+        .log()
+        .passes
+        .iter()
+        .filter(|pass| pass.label == gbuffer_host::PASS_LABEL)
+        .flat_map(|pass| pass.draws.iter().map(|draw| draw.bind_groups[1]))
+        .collect();
+    groups.sort_by_key(|group| group.0);
+    groups.dedup();
+    assert_eq!(groups.len(), 2, "{groups:?}");
     assert_eq!(counted, 0, "allocations in a steady frame");
 }
