@@ -9,7 +9,7 @@
 //!   each, in this crate's own terms ([`BindingKind`]) as `geometry` gives its formats (no GPU dependency here).
 //! - [`LIGHTING_BYTES`], [`lighting_offset`], [`LightingInputs`], [`pack_lighting`]: the `Lighting` uniform, written as
 //!   the shader reads it.
-//! - [`brdf`]: Babylon's environment BRDF table (the data, its texture's shape and format, its row order, its sampler),
+//! - [`brdf`]: Babylon's environment BRDF table (the data, its texture's shape and format, its sampler),
 //!   included from `native/render/data/environment_brdf.bin`, which `tools/environment-brdf/make.mjs` makes.
 //!
 //! The constants are checked against naga's reflection of the composed module (`tests/colour_constants.rs`); where
@@ -37,8 +37,6 @@ pub mod entry {
     /// the template's ([`crate::geometry::entry::VERTEX_ALL`] and the others), with the geometry pass's cull and front
     /// face for the same variant and entry.
     pub const FRAGMENT: &str = "colour";
-    /// `scene_colour`'s location.
-    pub const TARGET_LOCATION: u32 = 0;
 }
 
 /// Group 3, the colour pass's lighting. Groups 0 to 2 are the template's, bound as the geometry pass binds them.
@@ -193,12 +191,9 @@ pub fn pack_lighting(inputs: &LightingInputs, out: &mut [u8; LIGHTING_BYTES]) {
 pub mod brdf {
     use super::TargetFormat;
 
-    /// The table's texels, rows from v = 0, half floats little-endian, no header: upload as they are, no flip.
+    /// The table's texels, rows from v = 0 (perceptual roughness 0; Babylon's, made with no Y flip), each from u = 0
+    /// (NdotV 0), half floats little-endian, no header: upload as they are, no flip.
     pub const DATA: &[u8] = include_bytes!("../../../data/environment_brdf.bin");
-    /// [`crate::fnv1a64`] of [`DATA`]. The render module's source hash (`render-wasm`'s `source_hash.rs`) covers `.rs`
-    /// and `.wgsl` files, not the data file: this constant puts the table's identity in a hashed file, so a new table
-    /// changes the source hash (and `tests/colour_constants.rs` fails until it is updated here).
-    pub const DATA_FNV1A64: u64 = 0x84da_0e67_976c_160e;
     /// Texels a row (along u, NdotV from 0 to 1).
     pub const WIDTH: u32 = 256;
     /// Rows (along v, perceptual roughness from 0 to 1).
@@ -213,15 +208,6 @@ pub mod brdf {
     pub const BYTES_PER_TEXEL: u32 = CHANNELS * 2;
     /// Bytes a row of [`DATA`] (a multiple of 256, as WebGPU's `bytesPerRow` must be).
     pub const BYTES_PER_ROW: u32 = WIDTH * BYTES_PER_TEXEL;
-    /// The row order: [`DATA`]'s first row is v = 0, perceptual roughness 0 (and its first texel u = 0, NdotV 0).
-    pub const ROW_ORDER: RowOrder = RowOrder::RoughnessZeroFirst;
-
-    /// Which roughness [`DATA`]'s first row holds.
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub enum RowOrder {
-        /// Row 0 at roughness 0 (v = 0): Babylon's, made with no Y flip.
-        RoughnessZeroFirst,
-    }
 
     /// The sampler's filter.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]

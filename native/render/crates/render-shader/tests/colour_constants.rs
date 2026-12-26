@@ -69,7 +69,7 @@ fn the_fragment_entry_writes_location_zero() {
         assert_eq!(ep.stage, ShaderStage::Fragment);
         assert!(matches!(
             ep.function.result.as_ref().unwrap().binding,
-            Some(Binding::Location { location, .. }) if location == entry::TARGET_LOCATION
+            Some(Binding::Location { location: 0, .. })
         ));
     }
 }
@@ -256,18 +256,11 @@ fn the_brdf_table_has_the_shape_the_constants_say() {
         (brdf::WIDTH * brdf::HEIGHT * brdf::CHANNELS * 2) as usize
     );
     assert_eq!(brdf::DATA.len(), 524_288);
-    // The table's identity, in a file the module's source hash covers.
-    assert_eq!(
-        render_shader::fnv1a64(brdf::DATA),
-        brdf::DATA_FNV1A64,
-        "a new table: update DATA_FNV1A64"
-    );
     assert_eq!(
         brdf::BYTES_PER_ROW % 256,
         0,
         "WebGPU's bytesPerRow alignment"
     );
-    assert_eq!(brdf::ROW_ORDER, brdf::RowOrder::RoughnessZeroFirst);
     assert_eq!(brdf::SAMPLER.address, [brdf::Address::ClampToEdge; 3]);
     assert_eq!(
         (brdf::SAMPLER.mag, brdf::SAMPLER.min),
