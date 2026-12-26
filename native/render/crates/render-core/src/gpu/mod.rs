@@ -11,8 +11,8 @@
 //! [`GpuContext::texture`], [`GpuContext::bind_group`], [`GpuContext::collect`]) belong to `execute`, where the core
 //! is handed its device.
 //!
-//! **Memory**, the frame's rule: [`reserve`] makes room for [`BUFFER_SLOTS`], [`TEXTURE_SLOTS`] and
-//! [`GROUP_SLOTS`]; [`run`] allocates nothing. A pool grows past its room only when every slot is live or was freed
+//! **Memory**, the frame's rule: [`reserve`] makes room for [`BUFFER_SLOTS`], [`TEXTURE_SLOTS`] and the groups a frame
+//! can ask for ([`reserve`]: [`GROUP_SLOTS`] and one a material row); [`run`] allocates nothing. A pool grows past its room only when every slot is live or was freed
 //! this frame, so a frame that asks for what the last one freed allocates nothing either.
 //!
 //! **Attaches.** Ids are the device's that made them (`render-device`'s module notes). Every device-taking call first
@@ -47,7 +47,8 @@ use pool::Slots;
 pub const BUFFER_SLOTS: usize = 64;
 /// Textures the pool holds without allocating.
 pub const TEXTURE_SLOTS: usize = 64;
-/// Bind groups the cache holds without allocating.
+/// Bind groups the cache holds without allocating for the passes' own groups (views, instances, targets, the finish),
+/// beside the material rows' ([`GpuContext::reserve`]).
 pub const GROUP_SLOTS: usize = 128;
 /// The frames a free object or an unasked group waits before `execute`'s [`GpuContext::collect`] destroys it: enough
 /// for a pass that skips a frame (a cascade updated every other frame) to find its objects again.
@@ -151,7 +152,8 @@ pub struct GpuContext {
 }
 
 impl GpuContext {
-    /// Room for the default slots ([`BUFFER_SLOTS`], [`TEXTURE_SLOTS`], [`GROUP_SLOTS`]) without allocating.
+    /// Room for the default slots ([`BUFFER_SLOTS`], [`TEXTURE_SLOTS`], [`GROUP_SLOTS`]) without allocating; the
+    /// stage's [`reserve`] adds the groups of its capacities' material rows.
     pub fn reserve(&mut self) {
         self.buffers.reserve(BUFFER_SLOTS);
         self.textures.reserve(TEXTURE_SLOTS);
@@ -489,9 +491,16 @@ pub struct GpuOut {
     pub attaches: u32,
 }
 
-/// Makes room in the context's columns. The only place the stage allocates.
-pub fn reserve(state: &mut GpuState, _capacities: &Capacities) -> Status {
+/// Makes room in the context's columns, the bind-group cache's for every group a frame of `capacities` can ask for:
+/// [`GROUP_SLOTS`] for the passes' own, and one a material row (the geometry pass binds each row it draws with a group
+/// of its own textures, `passes/gbuffer.rs`; a pass that adds groups a row or a view adds its share here). The only
+/// place the stage allocates.
+pub fn reserve(state: &mut GpuState, capacities: &Capacities) -> Status {
     state.context.reserve();
+    state
+        .context
+        .groups
+        .reserve(GROUP_SLOTS + capacities.materials as usize);
     Status::Ok
 }
 
