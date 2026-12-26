@@ -49,7 +49,7 @@ use render_abi::{Capacities, Material, Pass, Status, View};
 use render_device::{
     buffer_usage, shader_stage, BindGroupId, BindGroupLayoutDesc, BindGroupLayoutEntry,
     BindGroupLayoutId, BindingResource, BindingType, BufferId, CullMode, Device, FrontFace,
-    IndexFormat, PassCommand, PipelineId, SamplerBinding, TextureSampleType, TextureViewDimension,
+    PassCommand, PipelineId, SamplerBinding, TextureSampleType, TextureViewDimension,
     VertexAttribute, VertexFormat,
 };
 use render_shader::geometry::{
@@ -59,8 +59,8 @@ use render_shader::geometry::{
 
 use super::kinds::tables::{self, Tables};
 use super::kinds::{
-    self, handed, raster as record_raster, Buffer, BufferSlot, Buffers, DrawRecord, Kinds, Range,
-    ViewPlan,
+    self, handed, raster as record_raster, streams, Buffer, BufferSlot, Buffers, DrawRecord,
+    Kinds, Range, ViewPlan,
 };
 use super::rect::{view_pixels, view_target_size};
 use super::CoreFrame;
@@ -1110,8 +1110,8 @@ pub(super) fn follow_bindings(
 }
 
 /// The most commands a record of a mesh adds to a device pass (pipeline, material group, vertex and index buffers,
-/// the draw): what a scene pass keeps room for before it begins a view. A record with a stream or instances of its
-/// kind's own adds more ([`Ready::commands`]).
+/// the draw): what a scene pass keeps room for before it begins a view. A record with streams (the mesh's, or its
+/// kind's own) or instances of its kind's own adds more ([`Ready::commands`]).
 pub(super) const RECORD_COMMANDS: usize = 5;
 
 /// What a device pass has set, of what a record's draw sets: a draw sets only what differs.
@@ -1119,8 +1119,8 @@ pub(super) const RECORD_COMMANDS: usize = 5;
 pub(super) struct Bound {
     pipeline: PipelineId,
     material: u32,
-    vertex: BufferId,
-    stream: BufferId,
+    /// The vertex buffers, each at its slot, and the index buffer with its format (`kinds::streams`).
+    buffers: streams::Bound,
     instances: BindGroupId,
 }
 
@@ -1130,8 +1130,7 @@ impl Bound {
         Bound {
             pipeline: PipelineId::NULL,
             material: u32::MAX,
-            vertex: BufferId::NULL,
-            stream: BufferId::NULL,
+            buffers: streams::Bound::new(),
             instances,
         }
     }
@@ -1141,11 +1140,10 @@ impl Bound {
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Ready {
     material: BindGroupId,
-    vertex: BufferId,
-    /// Null: not indexed.
-    index: BufferId,
-    /// Null: no stream of the kind's own.
-    stream: BufferId,
+    /// Its vertices, its indices (none: not indexed), the mesh's streams its mask names, and its kind's own stream.
+    buffers: streams::Sources,
+    /// The record's stream mask (`DrawRecord::streams`): which of the mesh's streams the draw binds.
+    mask: u16,
     instances: BindGroupId,
     /// Null: a direct draw.
     indirect: BufferId,
@@ -1155,7 +1153,7 @@ impl Ready {
     /// The commands the record adds at most to a device pass that has set `bound`.
     pub(super) fn commands(&self, bound: &Bound) -> usize {
         RECORD_COMMANDS
-            + usize::from(!self.stream.is_null())
+            + self.buffers.more_commands(self.mask)
             + usize::from(self.instances != bound.instances)
     }
 }
@@ -1163,7 +1161,8 @@ impl Ready {
 /// Finds what `record` draws with in a scene pass whose graph pass is `pass` and whose view starts set `packed` as
 /// the instances' group: its mesh's buffers (or its kind's own), its material row's group, its stream, the group of
 /// its instances (the packed records', or one over the buffer its kind names, from the context's cache) and its
-/// indirect arguments. `None` leaves the draw out: a mesh not committed yet, a material row the device refused, an
+/// indirect arguments. `None` leaves the draw out: a mesh not committed yet or without a stream the record's mask
+/// names, a record of buffers of its kind's own that names a mesh stream, a material row the device refused, an
 /// index range past the mesh's, a buffer the pass does not have.
 pub(super) fn ready<D: Device>(
     scene: &SceneState,
@@ -1172,12 +1171,19 @@ pub(super) fn ready<D: Device>(
     packed: BindGroupId,
     record: &DrawRecord,
 ) -> Option<Ready> {
-    let (vertex, index) = match record.geometry() {
+    let (vertex, index, mesh_streams) = match record.geometry() {
         kinds::Geometry::Mesh { row, handle } => {
             let mesh = frame.geometry.get(row, handle)?;
-            (mesh.vertex, Some((mesh.index, u64::from(mesh.index_bytes))))
+            (
+                mesh.vertex,
+                Some((mesh.index, u64::from(mesh.index_bytes))),
+                mesh.streams_of(record.streams)?,
+            )
         }
         kinds::Geometry::Own { vertex, index } => {
+            if record.streams & streams::VERTEX_BUFFERS != 0 {
+                return None;
+            }
             let targets = frame.graph.targets(pass)?;
             let vertex = scene.buffers.resolve(vertex, &targets)?.id;
             (
@@ -1186,6 +1192,7 @@ pub(super) fn ready<D: Device>(
                     .buffers
                     .resolve(index, &targets)
                     .map(|index| (index.id, u64::MAX)),
+                [streams::At::NONE; streams::MESH_STREAMS],
             )
         }
     };
@@ -1202,9 +1209,13 @@ pub(super) fn ready<D: Device>(
     }
     let mut ready = Ready {
         material,
-        vertex,
-        index: index.map_or(BufferId::NULL, |(index, _)| index),
-        stream: BufferId::NULL,
+        buffers: streams::Sources {
+            vertex: streams::At::whole(vertex),
+            index: index.map_or(streams::At::NONE, |(index, _)| streams::At::whole(index)),
+            mesh: mesh_streams,
+            own: streams::At::NONE,
+        },
+        mask: record.streams,
         instances: packed,
         indirect: BufferId::NULL,
     };
@@ -1214,7 +1225,8 @@ pub(super) fn ready<D: Device>(
     }
     let targets = frame.graph.targets(pass)?;
     if !record.stream.is_none() {
-        ready.stream = scene.buffers.resolve(record.stream, &targets)?.id;
+        ready.buffers.own =
+            streams::At::whole(scene.buffers.resolve(record.stream, &targets)?.id);
     }
     if !record.indirect.is_none() {
         ready.indirect = scene.buffers.resolve(record.indirect, &targets)?.id;
@@ -1276,37 +1288,14 @@ pub(super) fn draw(
         });
         bound.instances = ready.instances;
     }
-    if bound.vertex != ready.vertex {
-        commands.push(PassCommand::SetVertexBuffer {
-            slot: 0,
-            buffer: ready.vertex,
-            offset: 0,
-            size: 0,
-        });
-        if !ready.index.is_null() {
-            commands.push(PassCommand::SetIndexBuffer {
-                buffer: ready.index,
-                format: if record.index_u32 {
-                    IndexFormat::Uint32
-                } else {
-                    IndexFormat::Uint16
-                },
-                offset: 0,
-                size: 0,
-            });
-        }
-        bound.vertex = ready.vertex;
-    }
-    if !ready.stream.is_null() && bound.stream != ready.stream {
-        commands.push(PassCommand::SetVertexBuffer {
-            slot: 1,
-            buffer: ready.stream,
-            offset: 0,
-            size: 0,
-        });
-        bound.stream = ready.stream;
-    }
-    let indexed = !ready.index.is_null();
+    streams::bind(
+        commands,
+        &mut bound.buffers,
+        &ready.buffers,
+        ready.mask,
+        record.index_u32,
+    );
+    let indexed = !ready.buffers.index.is_none();
     commands.push(match (ready.indirect.is_null(), indexed) {
         (true, true) => PassCommand::DrawIndexed {
             first_index: record.index_start,

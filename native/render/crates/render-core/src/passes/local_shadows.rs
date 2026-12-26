@@ -1624,21 +1624,15 @@ impl LocalShadowsState {
             return make(&keys::unmade(shader));
         }
         let (stride, attributes, count) = caster::vertex_attributes(bits);
-        // vertex buffer 1: the kind's own stream, when it reads one
+        // the vertex buffers: slot 0, the mesh's streams the key names, the kind's own (`kinds::streams`)
         let stream = kinds.stream_layout(of.kind, of.streams);
-        let buffers = [
-            VertexBufferLayout {
-                stride,
-                step: VertexStep::Vertex,
-                attributes: &attributes[..count],
-            },
-            VertexBufferLayout {
-                stride: stream.stride,
-                step: VertexStep::Vertex,
-                attributes: stream.attributes(),
-            },
-        ];
-        let buffers = &buffers[..if stream.stride == 0 { 1 } else { 2 }];
+        let first = VertexBufferLayout {
+            stride,
+            step: VertexStep::Vertex,
+            attributes: &attributes[..count],
+        };
+        let (buffers, slots) = kinds::streams::layouts(of.streams, first, &stream);
+        let buffers = &buffers[..slots];
         let (vertex_entry, cull, front_face) = caster::raster(bits);
         let point = bits & key::POINT != 0;
         let distance = [ColorTarget {

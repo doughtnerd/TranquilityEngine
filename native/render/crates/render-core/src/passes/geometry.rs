@@ -11,6 +11,14 @@
 //! position, normal, UV. **An index** is 16 or 32 bits, as the mesh row's `index_format` says; the index bytes
 //! are a whole number of 16-bit values either way.
 //!
+//! **A mesh of several streams** (CM3's seam S0e; `layouts.md` section 12, "Meshes of several streams"). The
+//! `layout` argument's low 16 bits are the `mesh_vertex_layout`, its high 16 the `mesh_streams` bits of the streams
+//! that follow the interleaved vertices in the vertex bytes, in bit order, one entry a vertex each: the streams a
+//! draw binds as vertex buffers (`kinds::streams::VERTEX_BUFFERS`: tangents, a second UV set, colours). The commit
+//! gives each a buffer of its own, and a committed mesh says where each is ([`Mesh::streams`]: a buffer and a byte
+//! offset, so task D24's arena, which keeps many meshes in one buffer, changes this file and no pass). The streams a
+//! compute kernel reads as storage (joints, morphs) are not taken here yet: task D14 says how they cross.
+//!
 //! **A row used again.** The entry is the mesh row's, and remembers the handle it was filled for: a batch that
 //! names the row under another handle (the row was freed and given out again) finds no geometry until the host
 //! allocates and commits for the new handle. The buffers of the handle before are destroyed by that commit.
@@ -30,7 +38,11 @@ use alloc::vec::Vec;
 use render_abi::tables::mesh_vertex_layout;
 use render_device::{buffer_usage, BufferDesc, BufferId, Device};
 
+use super::kinds::streams::{self, At, MESH_STREAMS};
 use crate::scene::handles::index_of;
+
+/// The buffers a mesh row has at most: its vertices, its indices, and one a stream.
+const BUFFERS: usize = 2 + MESH_STREAMS;
 
 /// One mesh row's geometry.
 #[derive(Debug, Default)]
@@ -38,14 +50,19 @@ struct Entry {
     /// The mesh handle the bytes are of; 0: the row has none.
     handle: u32,
     layout: u16,
+    /// The `mesh_streams` bits of the streams that follow the interleaved vertices in the vertex bytes.
+    streams: u16,
+    /// All the vertex bytes: the interleaved vertices, then the streams.
     vertex_bytes: u32,
     index_bytes: u32,
     /// The room `mesh_alloc` made, in 4-byte words so both parts are aligned. Empty once committed.
     staged: Vec<u32>,
     vertex: BufferId,
     index: BufferId,
+    /// The streams' buffers, by index of `streams::MESH`; null for a stream the mesh has not.
+    stream_buffers: [BufferId; MESH_STREAMS],
     /// The buffers of what the row held before, until the next commit destroys them.
-    old: [BufferId; 2],
+    old: [BufferId; BUFFERS],
 }
 
 /// A committed mesh, as a draw needs it.
@@ -55,6 +72,39 @@ pub(super) struct Mesh {
     pub vertex: BufferId,
     pub index: BufferId,
     pub index_bytes: u32,
+    /// Where each of the mesh's vertex-buffer streams is, by index of `streams::MESH`; none for a stream the mesh
+    /// has not.
+    pub streams: [At; MESH_STREAMS],
+}
+
+impl Mesh {
+    /// Where the streams `mask` names are (`mesh_streams` bits; the others none), for a record's
+    /// `streams::Sources`. `None` when the mask names a vertex-buffer stream the mesh has not: the draw is left
+    /// out, as one of a mesh not committed is.
+    pub fn streams_of(&self, mask: u16) -> Option<[At; MESH_STREAMS]> {
+        let mut out = [At::NONE; MESH_STREAMS];
+        for (at, stream) in streams::MESH.iter().enumerate() {
+            if mask & stream.bit != 0 {
+                if self.streams[at].is_none() {
+                    return None;
+                }
+                out[at] = self.streams[at];
+            }
+        }
+        Some(out)
+    }
+}
+
+/// The bytes a vertex of a mesh in `layout` with the streams `mask` takes in all: the interleaved vertex, then each
+/// stream's entry. `None` for a layout that is none.
+fn vertex_bytes_of(layout: u16, mask: u16) -> Option<u32> {
+    let mut bytes = mesh_vertex_layout::stride(layout)?;
+    for stream in &streams::MESH {
+        if mask & stream.bit != 0 {
+            bytes += stream.stride;
+        }
+    }
+    Some(bytes)
 }
 
 /// Every mesh row's geometry, by row.
@@ -71,8 +121,10 @@ const fn words(bytes: u32) -> usize {
 }
 
 impl Geometry {
-    /// `mesh_alloc`: room for `mesh`'s bytes. Null when the handle names no row, the layout is none, a size is 0
-    /// or not whole vertices (16-bit indices), or there is no memory.
+    /// `mesh_alloc`: room for `mesh`'s bytes. `layout`'s low 16 bits are the `mesh_vertex_layout`, its high 16 the
+    /// `mesh_streams` bits of the streams after the interleaved vertices (the module's notes). Null when the handle
+    /// names no row, the layout is none, a stream is named that no draw binds as a vertex buffer, a size is 0 or not
+    /// whole vertices (16-bit indices), or there is no memory.
     pub fn alloc(
         &mut self,
         mesh: u32,
@@ -81,10 +133,12 @@ impl Geometry {
         layout: u32,
     ) -> *mut u8 {
         let row = index_of(mesh) as usize;
-        let stride = u16::try_from(layout)
-            .ok()
-            .and_then(mesh_vertex_layout::stride);
-        let Some(stride) = stride else {
+        let mask = (layout >> 16) as u16;
+        let layout = layout & 0xFFFF;
+        if mask & !streams::VERTEX_BUFFERS != 0 {
+            return core::ptr::null_mut();
+        }
+        let Some(stride) = vertex_bytes_of(layout as u16, mask) else {
             return core::ptr::null_mut();
         };
         if row == 0
@@ -111,12 +165,17 @@ impl Geometry {
         entry.staged.resize(total, 0);
         // What the row drew with is destroyed by the commit; until then the row has no geometry.
         if !entry.vertex.is_null() {
-            entry.old = [entry.vertex, entry.index];
+            entry.old = [BufferId::NULL; BUFFERS];
+            entry.old[0] = entry.vertex;
+            entry.old[1] = entry.index;
+            entry.old[2..].copy_from_slice(&entry.stream_buffers);
             entry.vertex = BufferId::NULL;
             entry.index = BufferId::NULL;
+            entry.stream_buffers = [BufferId::NULL; MESH_STREAMS];
         }
         entry.handle = mesh;
         entry.layout = layout as u16;
+        entry.streams = mask;
         entry.vertex_bytes = vertex_bytes;
         entry.index_bytes = index_bytes;
         entry.staged.as_mut_ptr().cast()
@@ -143,38 +202,55 @@ impl Geometry {
             core::slice::from_raw_parts(entry.staged.as_ptr().cast(), entry.staged.len() * 4)
         };
         let (vertices, indices) = bytes.split_at(split * 4);
-        let made = (|| {
-            let vertex = device.buffer_create(&BufferDesc {
-                label: "cascades/casters/vertices",
-                size: vertices.len() as u64,
-                usage: buffer_usage::VERTEX | buffer_usage::COPY_DST,
-            })?;
-            let index = match device.buffer_create(&BufferDesc {
-                label: "cascades/casters/indices",
-                size: indices.len() as u64,
-                usage: buffer_usage::INDEX | buffer_usage::COPY_DST,
-            }) {
-                Ok(index) => index,
-                Err(error) => {
-                    device.buffer_destroy(vertex);
-                    return Err(error);
-                }
-            };
-            let written = device
-                .buffer_write(vertex, 0, vertices)
-                .and_then(|()| device.buffer_write(index, 0, indices));
-            if let Err(error) = written {
-                device.buffer_destroy(vertex);
-                device.buffer_destroy(index);
-                return Err(error);
+        // the vertex bytes: the interleaved vertices, then each stream the mesh has, one entry a vertex
+        let each = vertex_bytes_of(entry.layout, entry.streams).unwrap_or(u32::MAX);
+        let count = (entry.vertex_bytes / each) as usize;
+        let interleaved = count * mesh_vertex_layout::stride(entry.layout).unwrap_or(0) as usize;
+        let (vertices, mut rest) = vertices.split_at(interleaved.min(vertices.len()));
+        // what the mesh's buffers are made of, in the order of `made`: the vertices, the indices, each stream
+        let mut parts: [(&'static str, u32, &[u8]); BUFFERS] = [("", 0, &[]); BUFFERS];
+        parts[0] = ("cascades/casters/vertices", buffer_usage::VERTEX, vertices);
+        parts[1] = ("cascades/casters/indices", buffer_usage::INDEX, indices);
+        for (at, stream) in streams::MESH.iter().enumerate() {
+            if entry.streams & stream.bit != 0 {
+                let bytes = (count * stream.stride as usize).min(rest.len());
+                let (part, after) = rest.split_at(bytes);
+                parts[2 + at] = (stream.label, buffer_usage::VERTEX, part);
+                rest = after;
             }
-            Ok((vertex, index))
-        })();
-        let Ok((vertex, index)) = made else {
+        }
+        let mut made = [BufferId::NULL; BUFFERS];
+        let mut refused = false;
+        for (buffer, (label, usage, bytes)) in made.iter_mut().zip(parts) {
+            if bytes.is_empty() {
+                continue;
+            }
+            let created = device
+                .buffer_create(&BufferDesc {
+                    label,
+                    size: bytes.len() as u64,
+                    usage: usage | buffer_usage::COPY_DST,
+                })
+                .and_then(|id| {
+                    *buffer = id;
+                    device.buffer_write(id, 0, bytes)
+                });
+            if created.is_err() {
+                refused = true;
+                break;
+            }
+        }
+        if refused {
+            for buffer in made {
+                if !buffer.is_null() {
+                    device.buffer_destroy(buffer);
+                }
+            }
             return false;
-        };
-        entry.vertex = vertex;
-        entry.index = index;
+        }
+        entry.vertex = made[0];
+        entry.index = made[1];
+        entry.stream_buffers.copy_from_slice(&made[2..]);
         entry.staged = Vec::new();
         true
     }
@@ -200,6 +276,7 @@ impl Geometry {
             vertex: entry.vertex,
             index: entry.index,
             index_bytes: entry.index_bytes,
+            streams: entry.stream_buffers.map(At::whole),
         })
     }
 
@@ -215,7 +292,8 @@ impl Geometry {
         for entry in &mut self.entries {
             entry.vertex = BufferId::NULL;
             entry.index = BufferId::NULL;
-            entry.old = [BufferId::NULL; 2];
+            entry.stream_buffers = [BufferId::NULL; MESH_STREAMS];
+            entry.old = [BufferId::NULL; BUFFERS];
         }
     }
 }

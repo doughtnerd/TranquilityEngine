@@ -729,21 +729,15 @@ impl GbufferState {
         }; 4];
         let (stride, count) =
             vertex_layout(variant, handed & KEY_COLOUR_BYTES != 0, &mut attributes);
-        // vertex buffer 1: the kind's own stream, when it reads one
+        // the vertex buffers: slot 0, the mesh's streams the key names, the kind's own (`kinds::streams`)
         let stream = kinds.stream_layout(of.kind, of.streams);
-        let buffers = [
-            VertexBufferLayout {
-                stride,
-                step: VertexStep::Vertex,
-                attributes: &attributes[..count],
-            },
-            VertexBufferLayout {
-                stride: stream.stride,
-                step: VertexStep::Vertex,
-                attributes: stream.attributes(),
-            },
-        ];
-        let buffers = &buffers[..if stream.stride == 0 { 1 } else { 2 }];
+        let first = VertexBufferLayout {
+            stride,
+            step: VertexStep::Vertex,
+            attributes: &attributes[..count],
+        };
+        let (buffers, slots) = super::kinds::streams::layouts(of.streams, first, &stream);
+        let buffers = &buffers[..slots];
         let mut targets = [ColorTarget {
             format: TextureFormat::Rgba8Unorm,
             blend: None,

@@ -52,6 +52,7 @@
 mod instanced;
 mod mesh;
 mod objects;
+pub mod streams;
 pub mod tables;
 
 mod cluster_shadow_cull;
@@ -341,8 +342,8 @@ pub struct DrawRecord {
     /// The kind's own vertex buffer 0 and index buffer (with `mesh_row` 0).
     pub vertex: BufferSlot,
     pub index: BufferSlot,
-    /// Vertex buffer 1: the kind's own stream beside the mesh's vertices (a skinned stream), laid out as
-    /// [`Kind::stream_layout`] says.
+    /// The kind's own stream beside the mesh's vertices (a skinned stream), laid out as [`Kind::stream_layout`]
+    /// says: the last vertex buffer of the draw, after the mesh's streams ([`streams::own_slot`]).
     pub stream: BufferSlot,
     /// The instances' buffers a GPU pass wrote ([`Instances::Buffers`]).
     pub instance_buffers: [BufferSlot; 2],
@@ -350,7 +351,11 @@ pub struct DrawRecord {
     pub indirect: BufferSlot,
     /// The layout of vertex buffer 0 (`mesh_vertex_layout`, one of eight).
     pub layout: u16,
-    /// The streams the draw reads beside it (`mesh_streams` bits): in the pipeline's key.
+    /// The streams the draw reads beside it (`mesh_streams` bits): in the pipeline's key. The passes bind the
+    /// mesh's vertex-buffer streams it names ([`streams::VERTEX_BUFFERS`]), each at its slot, from the mesh's
+    /// committed geometry; the other bits bind nothing (a kernel reads those streams as storage) and tell the
+    /// kind's [`Kind::stream_layout`] what its own stream holds. A record of buffers of its kind's own names no
+    /// vertex-buffer stream.
     pub streams: u16,
     /// The template's variant bits the kind states: for a view the geometry template's but the maps
     /// (`GeometryVariant`); for a shadow row the caster's (`caster_key`'s mesh and material bits, [`CASTER_TURN`],
@@ -410,7 +415,7 @@ impl DrawRecord {
         self
     }
 
-    /// The kind's own stream in vertex buffer 1.
+    /// The kind's own stream (the draw's last vertex buffer).
     pub fn with_stream(mut self, stream: BufferSlot) -> Self {
         self.stream = stream;
         self
@@ -609,9 +614,10 @@ impl Run<'_> {
     }
 }
 
-/// The vertex buffer a kind's own stream is read from (vertex buffer 1, [`DrawRecord::stream`]): its stride and its
-/// attributes (at the locations the kind's `VertexInputs` chunk declares, from 4 on). `stride` 0: the kind reads no
-/// buffer of its own.
+/// The vertex buffer a kind's own stream is read from ([`DrawRecord::stream`]; the draw's last vertex buffer,
+/// [`streams::own_slot`]): its stride and its attributes, at the locations the kind's `VertexInputs` chunk declares,
+/// which are in the kinds' band ([`streams::location::KIND_FIRST`] to `KIND_MOST`, 8 to 15: the locations under it
+/// are the mesh's). `stride` 0: the kind reads no buffer of its own.
 #[derive(Clone, Copy, Debug)]
 pub struct StreamLayout {
     pub stride: u32,

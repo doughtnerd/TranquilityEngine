@@ -12,8 +12,9 @@
 //! # What each hook's chunk gives
 //!
 //! - [`Hook::VertexInputs`] (`kind/vertex_inputs`; all four templates, the colour pass through the geometry one):
-//!   members added at the end of `struct VertexIn`, the kind's own vertex streams, at `@location`s from 4 on (the
-//!   built-in ones use 0 to 3).
+//!   members added at the end of `struct VertexIn`, the kind's own vertex streams, at `@location`s 8 to 15 (the
+//!   built-in ones use 0 to 3, and 4 to 7 are the mesh's own streams': the tangents at 4, the second UV set at 5;
+//!   `render-core`'s `passes/kinds/streams.rs` holds the table).
 //! - [`Hook::Vertex`] (`kind/vertex`; geometry, so colour too): module-scope declarations of the kind's vertex stage
 //!   (its bindings, its helpers), among them
 //!   `fn kind_vertex(in: ptr<function, VertexIn>, instance: Instance) -> vec3f`, which moves the vertex to the kind's
@@ -21,12 +22,15 @@
 //!   which the velocity's previous clip position is made from. `project` copies its vertex to a `var in`, calls it
 //!   first and reads the moved vertex from then on.
 //! - [`Hook::Varyings`] (`kind/varyings`; geometry): members added at the end of `struct VertexOut`, at `@location`s
-//!   from 8 on (the built-in ones use 0 to 7). **Only the members**: a kind that fills it fills [`Hook::Vertex`] too,
+//!   from 9 on (the built-in ones use 0 to 7, and 8 is the crossfade's, the template's `FADE`). **Only the members**:
+//!   a kind that fills it fills [`Hook::Vertex`] too,
 //!   whose chunk declares `fn kind_varyings(in: VertexIn, instance: Instance, out: ptr<function, VertexOut>)`, which
 //!   `project` calls after it has written the built-in members.
 //! - [`Hook::Coverage`] (`kind/coverage`; geometry's fragment side, so both scene passes): declares
 //!   `fn kind_keeps(in: VertexOut) -> bool`; `evaluate_surface` begins by discarding a pixel it does not keep (a
-//!   crossfade's dither).
+//!   coverage of the kind's own: an impostor's hashed edge, a cluster's hole). **Not the LOD crossfade:** that is a
+//!   feature of the templates every kind has (`GeometryVariant::FADE`, the casters' `FADE`), because one pipeline
+//!   takes one kind's chunks and a fading draw is of any kind.
 //! - [`Hook::Surface`] (`kind/surface`; geometry): declares
 //!   `fn kind_surface(in: VertexOut, front: bool, surface: ptr<function, Surface>)`, called at the end of
 //!   `evaluate_surface`, just before the `fragment.beforeLights` slot (an impostor card's texels, a terrain's splat).
