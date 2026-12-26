@@ -32,11 +32,26 @@
  * `FrameSettings.max_frames_in_flight` (byte 63), which the ABI names for this; 0 there would mean the worker's own
  * default, the same two.
  *
+ * **When the worker cannot answer** (task W5′): its device was lost, or it died and another takes its place. The frames
+ * in flight are dropped ({@link PagePacer.dropInFlight}): there is room again at once, an answer that still comes for
+ * one of them changes nothing, and ids go on from where they were (never one again, across workers too). **A hang** is
+ * counted in the page's own frames: page frames that found no room since the last answer ({@link PagePacer.stalls});
+ * at {@link HANG_FRAMES} the surface takes the worker for hung.
+ *
  * Allocates nothing a frame: the times of the frames in flight sit in typed arrays sized at construction.
  */
 
 /** The most frames sent to the worker and not yet answered (the file's header says why two). */
 export const MAX_FRAMES_IN_FLIGHT = 2;
+
+/**
+ * Page frames in a row that find no room, with no answer meanwhile and the page shown, after which the worker is taken
+ * for hung and replaced (`WorkerSurface.ts`). Ten seconds at 60 Hz: a worker's first frames make their pipelines as
+ * they ask for them, which on a cold shader cache takes seconds, and a slow GPU frame is an answer late, not a hang.
+ * Counted in frames, not milliseconds, so a page whose frames stop (a paused game, a hidden tab) never counts time it
+ * did not ask the worker for anything.
+ */
+export const HANG_FRAMES = 600;
 
 /**
  * The page's half of the rule: whether there is room, the ids of the frames sent, and how old a frame was when its
@@ -46,8 +61,11 @@ export const MAX_FRAMES_IN_FLIGHT = 2;
 export class PagePacer {
   private nextId = 1;
   private lastAnswered = 0;
+  /** Frames up to this id were dropped (`dropInFlight`): an answer to one changes nothing. */
+  private dropped = 0;
   private flying = 0;
   private waitCount = 0;
+  private stallCount = 0;
   /** When each frame in flight was sent, by `id % (most + 1)`, in the page clock's ms. */
   private readonly sentAt: Float64Array;
   private age = 0;
@@ -89,9 +107,30 @@ export class PagePacer {
     return this.age;
   }
 
-  /** A page frame found no room and built nothing. */
-  waited(): void {
+  /** Page frames that found no room since the last answer, the last drop or the last {@link clearStalls}: a hang's count (the file's header). */
+  get stalls(): number {
+    return this.stallCount;
+  }
+
+  /** A page frame found no room and built nothing. `stalled`: the page was shown, so it counts toward a hang. */
+  waited(stalled = true): void {
     this.waitCount++;
+    if (stalled) this.stallCount++;
+  }
+
+  /** The stalls counted so far do not count toward a hang (the page was hidden meanwhile: the worker drew nothing). */
+  clearStalls(): void {
+    this.stallCount = 0;
+  }
+
+  /**
+   * The frames in flight will not be answered, or their answers no longer count (the worker's device was lost, or a new
+   * worker takes its place): there is room again, and the ids go on from the next.
+   */
+  dropInFlight(): void {
+    this.dropped = this.nextId - 1;
+    this.flying = 0;
+    this.stallCount = 0;
   }
 
   /** A frame is being sent: its id (from 1, never repeated, never going back). Call only with {@link room}. */
@@ -103,14 +142,15 @@ export class PagePacer {
   }
 
   /**
-   * The worker answered frame `id`. False for an id that is not in flight (answered already, or never sent), which
-   * changes nothing. The worker answers in order, so an answer also stands for any earlier frame still counted (none,
-   * from a worker that keeps the order).
+   * The worker answered frame `id`. False for an id that is not in flight (answered already, dropped, or never sent),
+   * which changes nothing. The worker answers in order, so an answer also stands for any earlier frame still counted
+   * (none, from a worker that keeps the order).
    */
   answered(id: number): boolean {
-    if (!(id > this.lastAnswered && id < this.nextId)) return false;
+    if (!(id > this.lastAnswered && id > this.dropped && id < this.nextId)) return false;
     this.flying = Math.max(0, this.nextId - 1 - id);
     this.lastAnswered = id;
+    this.stallCount = 0;
     this.age = this.now() - this.sentAt[id % this.sentAt.length]!;
     return true;
   }

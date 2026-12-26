@@ -94,6 +94,13 @@ export interface CoreSurfaceOptions {
    * logs its draws, for unit tests and headless runs: no device is made or followed.
    */
   readonly device?: CoreDevice;
+  /**
+   * A canvas to draw on instead of one of the surface's own (task W5′: a worker surface's fallback to the page, which
+   * hands over the canvas input already listens to, or one laid over it). It is taken as it is, already placed in the
+   * page (appended to the container only when it has no parent), with its tab order and style but the size the
+   * surface gives it; it is the surface's from then on, and goes with it.
+   */
+  readonly canvas?: HTMLCanvasElement;
 }
 
 /** The core's status for a call that did what it was asked (`STATUS_OK`). */
@@ -222,13 +229,16 @@ export class CoreSurface implements RenderSurface {
     kind: WorldKind = "runtime",
     options: CoreSurfaceOptions = {},
   ) {
-    this.canvas = document.createElement("canvas");
+    const adopted = options.canvas;
+    this.canvas = adopted ?? document.createElement("canvas");
     this.surface = surfaceOf(this.canvas);
-    this.canvas.tabIndex = 0;
-    this.canvas.style.display = "block";
-    this.canvas.style.outline = "none";
-    this.canvas.style.touchAction = "none";
-    container.appendChild(this.canvas);
+    if (!adopted) {
+      this.canvas.tabIndex = 0;
+      this.canvas.style.display = "block";
+      this.canvas.style.outline = "none";
+      this.canvas.style.touchAction = "none";
+    }
+    if (!adopted?.parentNode) container.appendChild(this.canvas);
     this.cssSize = new CanvasCssSize(this.canvas);
     // As Babylon's surface: editor Worlds fill their panel; games keep the reference aspect ratio, letterboxed.
     this.fill = kind === "editor";

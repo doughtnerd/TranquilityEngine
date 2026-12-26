@@ -47,12 +47,9 @@ export function createRenderSurface(container: HTMLElement, settings: ProjectSet
       if (renderCoreSwitches.worker) {
         const missing = workerMissing();
         if (!missing) {
-          // A worker that cannot start leaves the page's canvas the page's; `CoreSurface` makes a canvas of its own (it has
-          // no option to adopt one yet), so the worker surface's is taken off the page for it.
-          const fallback = (canvas: HTMLCanvasElement): RenderSurface => {
-            canvas.remove();
-            return new CoreSurface(container, settings, kind);
-          };
+          // The page's core frame on the canvas the worker surface gives it (task W5′): its own canvas when the worker
+          // could not start (the one input already listens to), or one laid over it once the restarts ran out.
+          const fallback = (canvas: HTMLCanvasElement): RenderSurface => new CoreSurface(container, settings, kind, { canvas });
           return new WorkerSurface(container, settings, kind, { fallback });
         }
         console.warn(`[myco] Graphics.renderCore.worker is on, and this browser cannot host the core frame's worker (${missing}): this World draws the core frame on the page.`);
