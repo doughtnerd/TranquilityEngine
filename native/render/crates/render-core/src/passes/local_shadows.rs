@@ -511,6 +511,12 @@ fn parts(key: u32) -> (u32, u32) {
 /// The slot of `bits`' key, asked for once a run of draws with the same key. [`NO_SLOT`] before the layouts. Asked
 /// on the epoch of the device the layouts are of ([`Pipelines::request_on`], the cascade pass's rule): a key of the
 /// generation made on a lost device is never described with its dead layouts on the new one.
+///
+/// A point face's key asks for its [`key::OVER`] twin too: the pipeline its movers are drawn with over the restored
+/// still casters, a module of its own that is compiled some frames after it is first asked for. Asked only in the
+/// frame a mover first moves, its draws would be skipped then, and the face would hold its still casters alone in the
+/// frame the mover first moves; Babylon makes its movers' pipelines before any mover with its warm-up draws
+/// (`localShadows.ts`, ADR 0816 §3), so the core makes them with the face's own.
 fn slot_of(state: &mut LocalShadowsState, pipelines: &mut Pipelines, bits: u32) -> u32 {
     if state.generation == 0 || !key::bits_are_valid(bits) {
         return NO_SLOT;
@@ -520,6 +526,11 @@ fn slot_of(state: &mut LocalShadowsState, pipelines: &mut Pipelines, bits: u32) 
     };
     if state.asked.0 != key || state.asked.1 == NO_SLOT {
         state.asked = (key, pipelines.request_on(key, NO_SLOT, state.epoch));
+        if bits & (key::POINT | key::OVER) == key::POINT {
+            if let Some(over) = key_of(state.generation, bits | key::OVER) {
+                pipelines.request_on(over, NO_SLOT, state.epoch);
+            }
+        }
     }
     state.asked.1
 }

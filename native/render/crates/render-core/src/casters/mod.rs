@@ -462,6 +462,12 @@ pub fn run(state: &mut CastersState, frame: &mut FrameContext) {
     run_with(state, frame, |_| {});
 }
 
+/// The local maps' mover rule (`localShadows.ts`' `SETTLE_FRAMES`, task C19): `owner` moved within `settle` frames of
+/// `tick`, never doubled (one first seen counts as settled). Skinned and fading casters are movers by the caller.
+fn local_moving(owner: &owners::Owner, tick: u32, settle: u16) -> bool {
+    owner.moved_at != 0 && tick.wrapping_sub(owner.moved_at) < u32::from(settle)
+}
+
 /// [`run`], with `between` run after the caster rows are classified and before the cascade passes' ranges are built:
 /// on a core frame with shadows on, the frame's caster feed is in the shadow plan's feed ([`motion`]) by then, and
 /// `between` is where the plan writes the shadow rows from it (`frame.rs`), so the cascade cache decides on the frame
@@ -782,14 +788,22 @@ pub fn run_with(
                 } else {
                     0
                 };
-                let moving = always || owner.bits & owners::ALWAYS != 0 || tick < owner.quiet_from;
+                let ever = always || owner.bits & owners::ALWAYS != 0;
+                let moving = ever || tick < owner.quiet_from;
+                let local_moving = ever || local_moving(&owner, tick, settings.settle_frames);
                 let bounds = d_bounds.get(at).copied().unwrap_or([0.0; 8]);
                 if fill_boxes {
                     let s = slot as usize + j;
                     for (axis, column) in boxes.iter_mut().enumerate() {
                         column[s] = bounds[axis + axis / 3];
                     }
-                    split[s] = u8::from(moving) | clustered;
+                    split[s] = u8::from(moving)
+                        | if local_moving {
+                            cascades::LOCAL_MOVING
+                        } else {
+                            0
+                        }
+                        | clustered;
                 }
                 if let Some(feed) = feed.as_deref_mut() {
                     // a caster whose material does not cast is in no shadow list: gone, for the feed
@@ -798,8 +812,11 @@ pub fn run_with(
                             drawable,
                             batch: batch_row,
                             moving,
+                            local_moving,
+                            always: ever,
                             // moved to another place this frame and still at once: a settle time of 0
                             moved: owner.quiet_from == tick && owner.changed == tick,
+                            moved_now: owner.moved_at == tick,
                             rewritten,
                             bounds: [
                                 bounds[0], bounds[1], bounds[2], bounds[4], bounds[5], bounds[6],

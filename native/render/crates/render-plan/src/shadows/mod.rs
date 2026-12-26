@@ -95,14 +95,31 @@ const ROW_PLANES: usize = 10;
 /// Layer masks of a pass that draws every layer.
 const EVERY_LAYER: u16 = 0xFFFF;
 
-/// The casters' changes the cache reads, fed by the caller once a frame ([`ShadowPlanner::feed`]): the boxes of still
-/// casters that changed (came, moved, settled) and of the casters that move, world-space `min xyz, max xyz`.
+/// The casters' changes the caches read, fed by the caller once a frame ([`ShadowPlanner::feed`]), world-space
+/// `min xyz, max xyz`: for the cascades, the boxes of still casters that changed (came, moved, settled) and of the
+/// casters that move, by the cascades' mover rule (`casterMotion.ts`: settle times that double); for a point light's
+/// faces, the same by the local maps' rule (`localShadows.ts`' `SETTLE_FRAMES`, never doubled); for a map that keeps no
+/// still casters apart (a spot light's), the boxes where a caster was touched this frame (came, went, moved, rewritten,
+/// or always moves), what changes such a map's key in Babylon.
 #[derive(Debug, Default)]
 pub struct CasterFeed {
     changed: Vec<[f32; 6]>,
     movers: Vec<[f32; 6]>,
+    local_changed: Vec<[f32; 6]>,
+    local_movers: Vec<[f32; 6]>,
+    touched: Vec<[f32; 6]>,
     /// More than the reserve held: every layer is drawn again (nothing is known about the boxes left out).
     overflow: bool,
+}
+
+/// Pushes `b` onto `list` within its reserve; false when it has no room.
+fn note(list: &mut Vec<[f32; 6]>, b: [f32; 6]) -> bool {
+    if list.len() < list.capacity() {
+        list.push(b);
+        true
+    } else {
+        false
+    }
 }
 
 impl CasterFeed {
@@ -110,25 +127,35 @@ impl CasterFeed {
     pub fn clear(&mut self) {
         self.changed.clear();
         self.movers.clear();
+        self.local_changed.clear();
+        self.local_movers.clear();
+        self.touched.clear();
         self.overflow = false;
     }
 
-    /// A still caster whose box changed.
+    /// A still caster whose box changed (the cascades' rule).
     pub fn changed(&mut self, b: [f32; 6]) {
-        if self.changed.len() < self.changed.capacity() {
-            self.changed.push(b);
-        } else {
-            self.overflow = true;
-        }
+        self.overflow |= !note(&mut self.changed, b);
     }
 
-    /// A moving caster's box.
+    /// A moving caster's box (the cascades' rule).
     pub fn mover(&mut self, b: [f32; 6]) {
-        if self.movers.len() < self.movers.capacity() {
-            self.movers.push(b);
-        } else {
-            self.overflow = true;
-        }
+        self.overflow |= !note(&mut self.movers, b);
+    }
+
+    /// A still caster whose box changed, by the local maps' rule.
+    pub fn local_changed(&mut self, b: [f32; 6]) {
+        self.overflow |= !note(&mut self.local_changed, b);
+    }
+
+    /// A moving caster's box, by the local maps' rule.
+    pub fn local_mover(&mut self, b: [f32; 6]) {
+        self.overflow |= !note(&mut self.local_movers, b);
+    }
+
+    /// Where a caster was touched this frame: came, went, moved, rewritten, or always moves.
+    pub fn touched(&mut self, b: [f32; 6]) {
+        self.overflow |= !note(&mut self.touched, b);
     }
 }
 
@@ -201,7 +228,13 @@ impl ShadowPlanner {
             self.locals.resize(lights, Local::default());
         }
         let boxes = capacities.casters as usize;
-        for list in [&mut self.feed.changed, &mut self.feed.movers] {
+        for list in [
+            &mut self.feed.changed,
+            &mut self.feed.movers,
+            &mut self.feed.local_changed,
+            &mut self.feed.local_movers,
+            &mut self.feed.touched,
+        ] {
             if list.capacity() < boxes && list.try_reserve_exact(boxes - list.len()).is_err() {
                 return Status::MemoryRefused;
             }
@@ -402,6 +435,28 @@ fn box_in_planes(b: &[f32; 6], planes: &[[f64; 4]]) -> bool {
         let z = if p[2] >= 0.0 { b[5] } else { b[2] } as f64;
         p[0] * x + p[1] * y + p[2] * z + p[3] >= 0.0
     })
+}
+
+/// Whether box `b` is big enough to cast from where `size` looks (a cascade view's `caster_size`: the eye, then the
+/// threshold; none above 0 is no rule): its bounding sphere's radius at least the threshold times its centre's distance
+/// from the eye. `shadowCulling.ts`' `bigEnough`, in `vis-cull`'s single precision, so a mover the plan counts is one the
+/// cascade's moving list draws.
+fn big_enough(b: &[f32; 6], size: [f32; 4]) -> bool {
+    let t = size[3];
+    if t <= 0.0 {
+        return true;
+    }
+    let (ex, ey, ez) = (
+        (b[3] - b[0]) * 0.5,
+        (b[4] - b[1]) * 0.5,
+        (b[5] - b[2]) * 0.5,
+    );
+    let (dx, dy, dz) = (
+        b[0] + ex - size[0],
+        b[1] + ey - size[1],
+        b[2] + ez - size[2],
+    );
+    ex * ex + ey * ey + ez * ez >= t * t * (dx * dx + dy * dy + dz * dz)
 }
 
 /// The pass rows' writer: the columns of table 8 and the next row.
@@ -890,6 +945,11 @@ pub fn plan_shadow_rows(
         }
     }
     let (changed, movers) = (&planner.feed.changed[..], &planner.feed.movers[..]);
+    let (local_changed, local_movers, touched) = (
+        &planner.feed.local_changed[..],
+        &planner.feed.local_movers[..],
+        &planner.feed.touched[..],
+    );
     let soft = s.tier_flags & tier_flags::SOFT_SHADOWS != 0;
     let threshold = s.shadow_caster_threshold;
 
@@ -1007,7 +1067,11 @@ pub fn plan_shadow_rows(
                     plane_count += 1;
                 }
                 let tested = &planes[..plane_count as usize];
-                let (first, draw) = decide(cache, movers, |b| box_in_planes(b, tested));
+                // the movers the cascade's moving list takes: inside its planes and big enough to see (Babylon's
+                // moving list applies the small-caster rule as its other lists do, and notes only what it lists)
+                let (first, draw) = decide(cache, movers, |b| {
+                    box_in_planes(b, tested) && big_enough(b, caster_size)
+                });
                 let layer = (slot * tier_cascades + i) as u8;
                 let row = v.push(&ViewRow {
                     light: sun,
@@ -1243,7 +1307,14 @@ pub fn plan_shadow_rows(
             let (planes, plane_count) = six(frustum_planes(&view.transform));
             let tested = &planes[..6];
             let reaches = |boxes: &[[f32; 6]]| boxes.iter().any(|b| box_in_planes(b, tested));
-            let draw = kept.faces[face].decide(reaches(changed), reaches(movers), !spot);
+            // `localShadowFrame`'s rules (task C19): a point face by the local maps' mover rule (moved within the
+            // settle frames, never doubled); a spot map, which keeps no still casters apart, drawn whole on a frame a
+            // caster within its reach came, went or moved (its key), and not on one a mover only stands in it
+            let draw = if spot {
+                kept.faces[face].decide(reaches(touched), false, false)
+            } else {
+                kept.faces[face].decide(reaches(local_changed), reaches(local_movers), true)
+            };
             let layer = place as usize * faces + face;
             let row = v.push(&ViewRow {
                 light: r as u32,

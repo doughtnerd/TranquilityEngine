@@ -1013,6 +1013,46 @@ fn the_cache_draws_keeps_saves_restores_and_redraws_as_babylons_does() {
 }
 
 #[test]
+fn a_mover_too_small_to_see_from_the_camera_gives_a_cascade_no_movers_pass() {
+    // Babylon's moving list (`shadowCulling.ts`' `cascadeCasterList`) leaves out a caster too small for the tier's
+    // threshold as its other lists do, and notes only the boxes it lists: a cascade whose only mover is too small has
+    // no movers, so nothing is saved, restored or drawn over it
+    let t = tables(4, 32, 8);
+    t.main_camera(0.0);
+    t.sun(0, light_flags::MAIN, [0.3, -1.0, 0.2]);
+    let mut s = settings();
+    s.shadow_cascades = 2;
+    s.cascaded_lights = 1;
+    let mut p = planner(&t);
+    run(&mut p, &t, &s, 0);
+    let out = run(&mut p, &t, &s, 0);
+    assert_eq!(layer0(&t, &out), vec![], "kept");
+    // 10 cm across, 15 m from the camera: under the threshold of 0.02
+    let small = [0.0, 0.0, 5.0, 0.1, 0.1, 5.1];
+    p.feed().clear();
+    p.feed().mover(small);
+    let out = run(&mut p, &t, &s, 0);
+    assert_eq!(layer0(&t, &out), vec![], "a small mover: kept");
+    // a mover big enough to see is drawn over the layer
+    p.feed().clear();
+    p.feed().mover([0.0, 0.0, 5.0, 1.0, 2.0, 6.0]);
+    let out = run(&mut p, &t, &s, 0);
+    let save = (pass_kind::CACHE_SAVE, pass_which::ALL, 0, 0);
+    let moving = (pass_kind::CASCADE, pass_which::MOVING, 0, 1);
+    assert_eq!(layer0(&t, &out), vec![save, moving]);
+    // with no threshold every mover is listed, the small one too
+    s.shadow_caster_threshold = 0.0;
+    let mut p = planner(&t);
+    run(&mut p, &t, &s, 0);
+    run(&mut p, &t, &s, 0);
+    p.feed().clear();
+    p.feed().mover(small);
+    let out = run(&mut p, &t, &s, 0);
+    assert_eq!(layer0(&t, &out), vec![save, moving]);
+    p.feed().clear();
+}
+
+#[test]
 fn a_layer_the_pass_could_not_draw_whole_is_drawn_again_alone() {
     let t = tables(4, 32, 8);
     t.main_camera(0.0);
@@ -1110,8 +1150,15 @@ fn a_point_face_keeps_its_casters_until_one_within_reach_changes() {
     assert_eq!(out.passes, 1 + 6, "every face drawn the first frame");
     let out = run(&mut p, &t, &s, 0);
     assert_eq!(out.passes, 1, "kept");
-    // a still caster changes on the +X side: face 0 alone draws again
+    // the cascades' changes and movers are not a point face's: kept
     p.feed().changed([4.0, 1.0, -0.5, 5.0, 3.0, 0.5]);
+    p.feed().mover([4.0, 1.0, -0.5, 5.0, 3.0, 0.5]);
+    p.feed().touched([4.0, 1.0, -0.5, 5.0, 3.0, 0.5]);
+    let out = run(&mut p, &t, &s, 0);
+    assert_eq!(out.passes, 1, "kept");
+    // a still caster changes on the +X side (the local maps' rule): face 0 alone draws again
+    p.feed().clear();
+    p.feed().local_changed([4.0, 1.0, -0.5, 5.0, 3.0, 0.5]);
     let out = run(&mut p, &t, &s, 0);
     assert_eq!(
         t.pass_rows(1, out.passes as usize - 1),
@@ -1127,7 +1174,7 @@ fn a_point_face_keeps_its_casters_until_one_within_reach_changes() {
     );
     // out of reach: nothing
     p.feed().clear();
-    p.feed().changed([40.0, 1.0, -0.5, 41.0, 3.0, 0.5]);
+    p.feed().local_changed([40.0, 1.0, -0.5, 41.0, 3.0, 0.5]);
     let out = run(&mut p, &t, &s, 0);
     assert_eq!(out.passes, 1);
     // the light moves: every face draws again
