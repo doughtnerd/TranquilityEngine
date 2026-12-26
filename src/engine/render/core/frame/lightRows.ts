@@ -44,6 +44,7 @@ import type { World } from "../../../core/World";
 import { Light } from "../../components";
 import { effectiveLightUnit, lightIntensityScale } from "../../exposure";
 import { Graphics } from "../../Graphics";
+import { CASTER_SETTLE_FRAMES } from "../../lights/casterMotion";
 import { CASCADE_BLEND, CASCADE_LAMBDA, SMALL_CASTER, cascadedLightLimit, pickCascadedLights } from "../../lights/cascadedLights";
 import { renderSpace } from "../../renderOrigin";
 import {
@@ -148,6 +149,9 @@ class LightRows implements RowWriter {
   private world: World | null = null;
   /** Lights the World holds that have rows (area lights have none). */
   private wanted = 0;
+  /** The directional lights that cast, and the shadow views of the spot and point lights that cast (one, six). */
+  private casting = 0;
+  private localViews = 0;
   /** Counts the frames written, to tell the lights a frame saw from those that left. */
   private stamp = 0;
   /** The sky's sun contribution as last seen, and a counter that moves when it changes. */
@@ -178,17 +182,62 @@ class LightRows implements RowWriter {
   sync(world: World): void {
     this.world = world;
     const lights = world._componentsOfType(Light);
-    let wanted = 0;
-    for (let i = 0; i < lights.length; i++) if (kindOf(lights[i]!.type) >= 0) wanted++;
+    let wanted = 0, suns = 0, spots = 0, points = 0;
+    for (let i = 0; i < lights.length; i++) {
+      const l = lights[i]!;
+      if (kindOf(l.type) < 0) continue;
+      wanted++;
+      if (!l.castShadows) continue;
+      if (l.type === "directional") suns++;
+      else if (l.type === "spot") spots++;
+      else if (l.type === "point") points++;
+    }
     this.wanted = wanted;
+    this.casting = suns;
+    this.localViews = spots + 6 * points;
   }
 
   prepare(capacities: FrameCapacities, settings: FrameInputs): void {
     const host = this.context.host;
     this.tierShadows(settings);
     capacities.lights = Math.max(capacities.lights ?? 0, this.wanted);
+    this.shadowRoom(capacities, settings);
     this.writer.request(host); // the core's lists, where the host serves them to a core frame (a `CoreHost.ts` line, see the report)
     this.writer.reserve(host, this.wanted);
+  }
+
+  /**
+   * Room for the rows the core's shadow plan writes on a core frame (layout revision 10, `layouts.md` section 11): the
+   * host writes none of them, but the tables are as long as the host's capacities say, and the plan writes nothing past
+   * a table (a light whose rows do not fit is left out whole, `render_plan::shadows`). So, with shadows on:
+   * - **cascade view rows** (table 9): each cascaded light's cascades (the lights `CASCADED` can go to: at most the
+   *   tier's `cascadedLights`, a casting directional light each), a spot light's view, a point light's six faces;
+   * - **pass rows** (table 8) after the host's (`settings.passCount`, every writer before this one counted: `parts.ts`
+   *   registers the light rows after the World's rows, whose views count the geometry rows): the casters' row, then
+   *   at most three a layer (a draw, a save or a restore, a draw over it);
+   * - the casters' pass's and each cascade's **instances and ranges** after batching's: at most every drawable and
+   *   every batch each (a cascade lists the casters' pass's instances it keeps);
+   * - the **caster feed** the cascade cache reads (`Capacities.casters`: the planner's lists of changed and moving
+   *   boxes): two boxes a drawable (a still caster that moved: where it stood and where it stands). With less, every
+   *   change is an overflow and the cache draws every cascade again.
+   * Capacities only grow (`CoreHost.beginFrame` keeps the largest asked), so a steady frame reserves nothing new.
+   *
+   * And the frames a caster stays a mover after it last moved (`settle_frames`, ADR 0741's rule: `CASTER_SETTLE_FRAMES`,
+   * as the hybrid frame's caster feed sets it): at 0 no caster is ever a mover, so a caster that moves is a still one
+   * that changed every frame and the cascades it reaches are drawn again whole, never restored with it drawn over.
+   */
+  private shadowRoom(capacities: FrameCapacities, settings: FrameInputs): void {
+    if (this.mapLog2 === 0) return;
+    if (settings.settleFrames < CASTER_SETTLE_FRAMES) settings.settleFrames = CASTER_SETTLE_FRAMES;
+    const cascadeViews = this.cascading ? Math.min(this.casting, this.lightLimit) * this.cascades : 0;
+    const views = cascadeViews + this.localViews;
+    if (views === 0) return;
+    capacities.cascades = Math.max(capacities.cascades, views);
+    capacities.passes = Math.max(capacities.passes, settings.passCount + 1 + 3 * views);
+    const lists = 1 + cascadeViews;
+    capacities.instances += capacities.drawables * lists;
+    capacities.ranges += capacities.batches * lists;
+    capacities.casters = Math.max(capacities.casters, 2 * capacities.drawables);
   }
 
   write(): void {
@@ -328,7 +377,7 @@ class LightRows implements RowWriter {
   releaseWorld(): void {
     for (const [l, m] of this.mirrored) this.drop(l, m);
     this.world = null;
-    this.wanted = 0;
+    this.wanted = this.casting = this.localViews = 0;
   }
 
   dispose(): void {

@@ -91,17 +91,24 @@ async function frame(s: CoreSurface, world: World): Promise<CoreDraw[]> {
   return [...((s.diagnostics().draws ?? []) as readonly CoreDraw[])];
 }
 
-/** The sun's cascades a frame drew: the places of its shadow passes that drew (the first shadowed light's name). */
-function cascadesDrawn(draws: readonly CoreDraw[]): number {
-  return new Set(draws.filter((d) => d.passName === PASS_NAME_SHADOW_FIRST).map((d) => d.passIndex)).size;
-}
+/** The sun's draws in a frame: its shadow passes' (the first shadowed light's name). */
+const sunDraws = (draws: readonly CoreDraw[]): CoreDraw[] => draws.filter((d) => d.passName === PASS_NAME_SHADOW_FIRST);
+
+/** The render passes the sun's shadows drew in: one a cascade drawn whole, two a cascade drawn with its movers apart. */
+const sunPasses = (draws: readonly CoreDraw[]): number => new Set(sunDraws(draws).map((d) => d.passIndex)).size;
 
 const at = (node: GameObject, x: number, y: number, z: number): GameObject => {
   node.transform!.position.set(x, y, z);
   return node;
 };
 
-/** `shadows3d`'s layout, cut down: the camera 2.5 m up at z −8 looking along +Z; the sun from its upper left. */
+/**
+ * `shadows3d`'s layout, cut down: the camera 2.5 m up at z −8 looking along +Z; the sun from its upper left; the spot
+ * and point lights in a bay behind the camera with their casters; casting cubes along the view. Below the floor, which
+ * casts nothing, a block of ground 400 m deep that casts: the cascade cache keeps a cascade only while the casters'
+ * depth range reaches past its ball (`cachedCascade.ts`' `holds`, `render_plan::shadows::cache`, the same rule on both
+ * paths), as the fixture's pillar and far casters make it there.
+ */
 function shadows3d(): { mover: GameObject } {
   const camera = at(GameObject.create("camera"), 0, 2.5, -8);
   camera.transform!.eulerAngles = [0.21, 0, 0];
@@ -116,6 +123,9 @@ function shadows3d(): { mover: GameObject } {
   const floor = at(GameObject.create("floor"), 0, -0.5, 0);
   floor.transform!.scale.set(40, 1, 40);
   floor.addBehavior(MeshRenderer, { mesh: "builtin:cube", castShadows: false } as never);
+  const ground = at(GameObject.create("ground"), 0, -201, 0);
+  ground.transform!.scale.set(400, 400, 400);
+  ground.addBehavior(MeshRenderer, { mesh: "builtin:cube" } as never);
   const cube = (name: string, x: number, y: number, z: number): GameObject => {
     const node = at(GameObject.create(name), x, y, z);
     node.addBehavior(MeshRenderer, { mesh: "builtin:cube" } as never);
@@ -141,13 +151,22 @@ describe("a World's shadows on the core frame", () => {
     // The cascades' pipelines are asked on the first frame and ready from the next (the null device's rule): a layer
     // drawn without its casters is drawn again the frame after (`ShadowPlanner::forget_layers`), every cascade.
     let drawn = 0;
-    for (let i = 0; i < 3 && drawn === 0; i++) drawn = cascadesDrawn(await frame(s, world));
+    for (let i = 0; i < 3 && drawn === 0; i++) drawn = sunPasses(await frame(s, world));
     expect(drawn).toBe(cascades);
     // still: every cascade kept whole by the cache, nothing drawn into it
-    for (let i = 0; i < 3; i++) expect(cascadesDrawn(await frame(s, world))).toBe(0);
-    // a caster moves: the cascades it is in are drawn again
+    for (let i = 0; i < 3; i++) expect(sunPasses(await frame(s, world))).toBe(0);
+    // a caster moves: the cascades it is in are drawn again, the still casters apart from the mover (which is drawn
+    // over a copy of them), as a mover's settle frames make it
     mover.transform!.position.set(1.5, 0.5, 2.5);
-    expect(cascadesDrawn(await frame(s, world))).toBeGreaterThan(0);
+    const moved = sunDraws(await frame(s, world));
+    expect(moved.length).toBeGreaterThan(0);
+    expect(moved.some((d) => d.instances === 1)).toBe(true);
+    // it moves on: those cascades are restored from their copies and the mover alone is drawn over them (no still
+    // caster drawn again: the plan kept its caches, with the caster feed's boxes in the room it has)
+    mover.transform!.position.set(2, 0.5, 3);
+    const over = sunDraws(await frame(s, world));
+    expect(over.length).toBeGreaterThan(0);
+    expect(over.every((d) => d.instances === 1)).toBe(true);
   });
 
   it("plans the casters' row, the sun's cascades, the spot light's map and the point light's six faces on the first frame", async () => {
