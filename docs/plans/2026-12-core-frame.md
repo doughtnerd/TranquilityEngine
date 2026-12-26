@@ -81,8 +81,8 @@ from that milestone's baseline and the files as they then are, by the same audit
 - **The next two chains start in CM1 and are not on its exit:** the kernels (C6 → D1 → D8a → D8b′ → D8b″ → D8b‴, 45
   raw days) and the composer (C16 → D2 → D5a → D5b, 42.5). **D1 and D2 therefore start in CM1's wave 2,** as soon as C6
   and C16 merge, though they belong to CM2 and CM3; they merge when done and gate no CM1 exit.
-- **E6** (Babylon's audio separated, 5 days, no dependency) starts in CM1's wave 1: it settles whether a page of
-  core-frame Worlds still loads Babylon.
+- **E6** (Babylon's audio separated) stays in stage (e): removing the dependency waits on the owner's record about
+  players without WebGPU. Until then a page of core-frame Worlds that plays sound still loads Babylon's audio.
 - **The staffing queue** is the coordinator's: the wiring at each merge (section 9), the wave review's fixes, the
   smoke cases and the gates. F1 is taken as a seam in wave 0 so F2 starts in wave 1 rather than wave 2; the seams are
   the one place the path waits on a single writer.
@@ -126,7 +126,7 @@ from that milestone's baseline and the files as they then are, by the same audit
 | `tools/render-core-frame/**` (the rest) | wave 3: F6. The coordinator runs it |
 | `tools/render-core-frame/isolation/**` | wave 1: C26 |
 | `src/engine/render/core/worker/**` | wave 3: W1 (CM2's, started early) |
-| `src/plugins/audio/**` | wave 1: E6 |
+| `src/engine/render/core/frame/materialRows.ts` | wave 2: C15's host half |
 | `tests/e2e/render-core-frame.spec.ts` (new, seam T13) | the coordinator |
 | Everything under `src/engine/render/babylon/`, `src/engine/render/visibility/service.ts`, and the hybrid switches' code | nobody (ADR 0834 decision 6) |
 | `native/nav/`, `src/engine/nav/`, `src/plugins/navigation/`, the navigation samples | nobody (frozen) |
@@ -170,7 +170,11 @@ with none has its reason.
 2. **The TypeScript seam agent** (Opus, alone): T12 (task F1) and T15's `CoreMemory.ts` choice.
 3. **The coordinator:** T13, run once.
 
-### Wave 1, the pilot: F2, C6, C15, C16, C4b, F28, C24, C26, E6 (6 + 5 + 6 + 5 + 4 + 3 + 2 + 1 + 5 raw days)
+### Wave 1, the pilot: F2, C6, C15, C16, C4b, F28, C24, C26 (6 + 5 + 6 + 5 + 4 + 3 + 2 + 1 raw days)
+
+The briefs are [the wave 1 page](2026-12-core-frame-wave1.md). C6, C15, C16, F28, C24 and C26 touch no file of the
+TypeScript seams and launch beside that agent; F2 and C4b launch after its merge. E6 is not started early after all:
+removing Babylon's audio waits on the owner's record about players without WebGPU (`api-and-models.md`, E6's row).
 
 | Task | Lead keeps | Leaves | Files | The coordinator's smoke case |
 |---|---|---|---|---|
@@ -182,7 +186,6 @@ with none has its reason.
 | F28 | all | none: one trait and its two backends | `render-device/**`, `render-wgpu/src/backend.rs`, `render-null/**` | GPU time non-zero (with C9, wave 2) |
 | C24 | a read-only review; a report | none | none | – |
 | C26 (Sonnet) | all | none | `tools/render-core-frame/isolation/**` | the coordinator runs its script |
-| E6 | all; it reports if audio needs Babylon's scene from the renderer | none: one plugin | `src/plugins/audio/**` | the audio specs at CM1's exit |
 
 ### Wave 2 (after wave 1 and T17): F3, F4, D23, D11a′, C9, C10; early starts D1, D2 (8 + 3 + 4.9 + 2 + 3 + 4; 15 + 17.5)
 
@@ -190,6 +193,7 @@ with none has its reason.
 |---|---|---|---|---|
 | F3 | the mesh renderer rows, the G7 measurement, the core's visibility answer read on the core frame's path | two: mesh bytes with the normals rule; view and LOD group rows | `frame/worldRows.ts`, `meshBytes.ts`, `viewRows.ts`, `lodRows.ts`, `visibilityAnswer.ts` | the playground (no LOD group) is listed |
 | F4 | all | none: 3 days | `frame/lightRows.ts` | – |
+| C15, the host half | material rows for the basic materials, from C16's columns and C15's report; the first caller of `assetsTextures.ts` | none | `frame/materialRows.ts` | – |
 | D23 | all | none: one path from canvas to present | `frame/present.ts`, `passes/present.rs`, `exports/present.rs` | a cleared, tone-mapped canvas presents; a split-screen sample presents in camera order; a resize keeps the picture |
 | D11a′ | all | none: 2 days | `passes/tonemap.rs`, `shaders/tonemap.wgsl` | with D23's |
 | C9 | all | none: 3 days | `frame/frameStats.ts`, `FrameStatsWriter.ts`, `Results.ts` | `Graphics.frameStats` has Babylon's keys, `gpuMs` above zero |
