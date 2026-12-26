@@ -550,7 +550,56 @@ table is full at 32 columns and needs no split:** later per-view inputs go to `V
   `NODE_OPTIONS=--max-old-space-size=8192` it builds. Playwright empties `test-results/` when it starts, so
   the harness's output is copied out before a spec runs.
 
+### CM1's exit (2026-12-26)
+
+- **Checks, on a quiet machine:** modules 1,333,066 / 1,201,058 / 50,455 bytes (320,865 brotli), hash ok; cargo
+  workspace **816 pass, 0 fail**, 1 ignored, 158 targets; `render-wasm` with `null-device` 37; node tests 140;
+  the BRDF table matches the installed Babylon; tsc clean; **`npm test` 2,031 files, 20,157 pass**, 8 skipped,
+  1 todo (the baseline was 2,006 files, 19,971); the smoke spec 2 of 2.
+- **The isolation run (C26):** the game and the editor run with the core's 8 files deleted (4.91 MB of the
+  editor's 364 MB) and every switch off: frames step, no console error, no failed request.
+- **The exported build with the switch on:** the harness's core arm is the exported player with
+  `Graphics.renderCore.frame` on, on both projects; every load ran.
+- **Both browser projects, every default off.** *Regular:* 315 pass, 1 skipped, **1 failed**:
+  `lod-fade.spec.ts:92` (the crossfade's silhouette at 0.1 s is 4,653 to 4,728 pixels against a floor of about
+  4,725). **Not CM1's:** run alone, one worker, it fails 5 of 5 on `master` (`891e3c2c0`, a scratch worktree)
+  and 3 of 5 here; nothing CM1 changed reaches Babylon's crossfade with the switches off. It passed in the
+  baseline run by a few pixels. An open item for the owner (a floor a few pixels too tight, or a real thinning of
+  the fade's first frames: not looked into). *Slow:* 52 pass, 5 fail, 2 on their retry, 4 not run, as the
+  baseline but for which render bench case fails: `lighting.spec.ts:59`, `navsample.spec.ts:60`,
+  `techdemo-sample.spec.ts:146`, `ui-css.spec.ts:717` as before; `render-bench` forest-auto-lod failed and
+  forest-thin passed on its retry (the baseline had forest-thin failing: the same assertion, a reading with
+  triangles and no draw calls, on either case from run to run); `export.spec.ts:449` passed on its retry.
+- **Night City, four views (scene, yaw 90, 180, -90), geometry outputs:** depth differs on 0 to 0.0065 % of texels
+  (silhouettes), velocity 0, reflectivity on about 0.01 %, the normal's xyz equal where sampled; the albedo on 9 to
+  13 % (colour textures: the decode and the mips, as on the fixture). **One named difference:** the geometry flags
+  in the normal's alpha read 3 on Babylon and 1 on the core over 98 % of the frame: the planar-receiver bit
+  (`geometryFlags.ts` `GEOMETRY_FLAG_PLANAR_RECEIVER`), which belongs with planar reflections (cannot-draw row
+  `planarReflections`, D13) and the per-mesh geometry flags column already carried. The lit targets differ
+  everywhere (the sky, fog, local lights, the environment, post: CM3 to CM6), and Babylon against Babylon is not
+  still there in colour (something animates while the clock is held: looked into when Night City is first judged
+  lit, CM4). Night City draws on the core without an error.
+- **Human-days, wave 4 whole (est.):** F5's pass 4 to 5, the core fixes 1.5, the host rows 2, the fixture 3, the
+  coordinator's joins and fixes about 1.5: about 12 to 13 against the plan's 5 (3 of F5 and 2 of exit). CM1 whole,
+  from the waves' entries: about 95 to 105 against the table's 77.4 raw days.
+- **Carried into CM2** (its plan: `2026-12-core-frame-cm2.md`): the worker's switch, a camera's own targets where
+  rectangles overlap, view depth without `float32-filterable`, the lost-device items. **Carried further:**
+  coverage-keeping mips for cutouts (before the cut-over), per-mesh geometry flags, renderer overrides of the
+  texture transform, auto exposure (CM6), the default sun from the sky and the default rig's condition (CM4), the
+  editor's background (CM8), the reactive value in velocity (CM6).
+
 ## Lessons
+
+- **A fixture that uses only what a milestone draws** (the studio light off, no post) turned a comparison that
+  could not tell a missing feature from a defect into one that found two defects in an hour (the clear colour's
+  space, the normal map's frame). Each later milestone gets its fixture with its first wave, not at its exit.
+- **Babylon draws its targets the other way up:** anything that reads the direction of a screen-space y derivative
+  (cotangent frames, face normals, later parallax and anisotropy) is negated against it. Briefs for shader ports
+  say so.
+- **Playwright empties `test-results/` when it starts:** harness output is copied to the design's data folder
+  before any spec runs. `npm run build` needs `NODE_OPTIONS=--max-old-space-size=8192`.
+- **A browser failure is checked on `master` in a scratch worktree before it is called pre-existing** (20
+  minutes for `lod-fade`).
 
 - **Check that every test target printed a result.** A target that aborts (an allocation refused, a stack
   overflow) prints an error line and no `test result`, so a sum of the result lines looks clean. Every brief from
