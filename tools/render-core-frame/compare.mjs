@@ -8,11 +8,22 @@
 // - **floor**: Babylon against Babylon, the noise floor every figure is read beside. Babylon's first capture against each
 //   of its others, split within a load and across loads; the floor is the largest over the pairs.
 // - **core floor**: the core against itself the same way (a deterministic core reads 0).
-// The core's targets are the surface's size, shared by the canvas's views; a camera's part is cut out at its rectangle
-// (stations.mjs `cameraRect`). Babylon's are the camera's own size. The canvas is compared whole on both sides. Babylon
-// draws its finish straight into the canvas when nothing follows it (`postChain.ts`: `finishToLdr` only with FXAA or
-// SMAA), so the core's `finish` is compared with Babylon's `finish` where Babylon made one and else with its canvas at
-// the camera's rectangle; the row says which.
+// WHICH OF THE CORE'S TARGETS A CAMERA DREW (task V1b; `coreViews`). Babylon gives every camera targets of its own, the
+// camera's texture's size (`cameraView.ts` `viewSize`). The core shares the surface's targets among the canvas's cameras
+// but gives a camera whose rectangle shares a pixel with an earlier camera's a set of its own (`scene.rs` `own_sets`),
+// the same size as Babylon's. So, for each camera:
+// - **shares the surface's targets**: its part is cut out of the core's target at its rectangle (stations.mjs
+//   `cameraRect`) and compared with Babylon's whole;
+// - **own targets (set k)**: the core's `own<k>.<target>` is compared whole with Babylon's whole. Both are the camera's
+//   texture's size; where they still differ (a pixel of rounding), the row says `sizes differ` and gives both sizes: it is
+//   never cropped to fit.
+// The canvas is compared whole on both sides. Babylon draws its finish straight into the canvas when nothing follows it
+// (`postChain.ts`: `finishToLdr` only with FXAA or SMAA), so the core's `finish` is compared with Babylon's `finish` where
+// Babylon made one and else with its canvas at the camera's rectangle; the row says which. Against Babylon's canvas, a
+// camera with its own set stands on the core's canvas at the same rectangle too (present stretched its finish there, as
+// Babylon's finish pass did), since its finish is the texture's size and the rectangle a pixel smaller; so does a camera a
+// later camera draws over (Babylon's canvas holds the later camera there, the core's shared finish does not).
+// Any size check that fails turns a row's change pairs into the `sizes differ` status, a shared camera's crop included.
 //
 // ORIENTATION: both sides are compared as the canvas shows them, row 0 the top of the picture (`storedUpsideDown`).
 // - Babylon on WebGPU draws every render target upside down and the canvas upright: its draw binds the internals UBO
@@ -31,7 +42,7 @@
 // rule holds: a change pair that still reads better flipped is noted.
 import { compareCapture } from "./babylon/lib.mjs";
 import { median, round } from "../render-core-proof/stats.mjs";
-import { cameraOrder, cameraRect } from "./stations.mjs";
+import { cameraOrder, cameraRect, cameraTextureSize, ownSets, rectsOverlap } from "./stations.mjs";
 
 /** The geometry targets f1 makes (`graph/names.rs`), compared in the `geometry` set. */
 export const GEOMETRY_TARGETS = Object.freeze(["depth", "gbuffer.view_depth", "gbuffer.normal", "gbuffer.velocity", "gbuffer.reflectivity", "gbuffer.albedo"]);
@@ -56,11 +67,104 @@ export const SETS = Object.freeze({
 /** The sets a run captures when `--sets` names none. */
 export const DEFAULT_SETS = Object.freeze(["geometry", "colour"]);
 
-/** The key a capture files a target under: Babylon's `cam<i>.<target>` (its canvas `cam0.canvas`), the core's `surface.<target>`. */
-export function targetKey(arm, camera, target) {
-  if (arm === "core") return `surface.${target}`;
+/**
+ * The key a capture files a target under: Babylon's `cam<i>.<target>` (its canvas `cam0.canvas`); the core's
+ * `surface.<target>` for its shared set (`set` 0, and always its canvas) and `own<k>.<target>` for own set k.
+ */
+export function targetKey(arm, camera, target, set = 0) {
+  if (arm === "core") return set && target !== "canvas" ? `own${set}.${target}` : `surface.${target}`;
   return target === "canvas" ? "cam0.canvas" : `cam${camera}.${target}`;
 }
+
+/** The own set a core target key is (`own<k>.<name>` → k), 0 for the shared set's, null for none. */
+export function ownSetOf(key) {
+  if (String(key).startsWith("surface.")) return 0;
+  const m = /^own([1-9]\d*)\./.exec(String(key));
+  return m ? Number(m[1]) : null;
+}
+
+const sameRect = (rect, viewport) => !!rect && rect.x === viewport[0] && rect.y === viewport[1] && rect.width === viewport[2] && rect.height === viewport[3];
+const size = (s) => (s ? `${s.width}x${s.height}` : "?");
+
+/**
+ * Which of the core's targets each camera of a core capture drew into (`capture`: `{ held, targets, views }`, `views`
+ * core/page.mjs's draws into the canvas), as `{ cameras, notes }`: one entry a camera in the renderers' order (`camera`,
+ * its place, Babylon's `cam<i>`), `{ camera, index, rect, set, size, expectedSize, how, notes }` with `set` 0 (the
+ * surface's shared targets), k (own set k) or null (not paired: the comparison compares nothing of the core's for it).
+ *
+ * THE PAIRING is what present drew: each draw into the canvas binds the finish its view reads and sets a viewport of the
+ * view's rectangle in whole pixels (`passes/present.rs`), so a camera is the set whose finish was drawn at exactly its
+ * rectangle (`cameraRect`, the same rounding as the core's `view_pixels`). Cameras with the same rectangle take the draws
+ * at it in order (present draws in the cameras' order). It is checked against the core's rule applied to the held
+ * rectangles (stations.mjs `ownSets`) and each own set's texture against the camera's texture size (`cameraTextureSize`);
+ * a disagreement is a note on every row of the camera, never silent. Pairing by the order of own sets alone (the k-th
+ * camera over an earlier one is set k) would take a different camera order, or a camera the rule skips, for a pairing
+ * without a sign; matching the viewport to the rectangle cannot pair a camera with a set drawn elsewhere. Where the capture
+ * recorded no draw at a camera's rectangle (an older capture, or present skipped a draw), the rule pairs it and says so.
+ * Two cameras paired with one own set are both left unpaired.
+ */
+export function coreViews(capture) {
+  const held = capture.held;
+  const rects = cameraRects(held);
+  if (!rects.length) return { cameras: [{ camera: 0, index: 0, rect: null, set: 0, size: null, expectedSize: null, how: "no camera was held: the surface's targets whole", notes: [] }], notes: [] };
+  const W = held.canvas.width, H = held.canvas.height;
+  const predicted = ownSets(rects.map((r) => r.rect));
+  const finishes = (d) => (d.reads ?? []).filter((k) => k.endsWith(".finish") && ownSetOf(k) !== null);
+  // The last render pass into the canvas that drew a finish: the frame the captured targets were left by (a capture
+  // can hold more than one frame).
+  const all = Array.isArray(capture.views) ? capture.views : null;
+  const last = all ? Math.max(-1, ...all.filter((d) => finishes(d).length).map((d) => d.canvasPass ?? 0)) : -1;
+  const draws = all ? all.filter((d) => (d.canvasPass ?? 0) === last) : null;
+  const used = new Set();
+  const notes = [];
+  const cameras = rects.map((r, camera) => {
+    const c = held.cameras[r.index];
+    const entry = { camera, index: r.index, rect: r.rect, set: null, size: null, expectedSize: cameraTextureSize(c.viewportPosition, c.viewportSize, W, H), how: "", notes: [] };
+    const at = draws ? draws.findIndex((d, i) => !used.has(i) && sameRect(r.rect, d.viewport ?? [0, 0, W, H]) && finishes(d).length) : -1;
+    if (at >= 0) {
+      used.add(at);
+      const read = finishes(draws[at]);
+      if (read.length > 1) {
+        entry.notes.push(`present drew at this camera's rectangle with ${read.join(" and ")} bound: not paired`);
+        return entry;
+      }
+      entry.set = ownSetOf(read[0]);
+      entry.how = `present drew ${read[0]} at its rectangle`;
+      if (entry.set !== predicted[camera]) entry.notes.push(`the core's rule over the held rectangles gives ${predicted[camera] ? `own set ${predicted[camera]}` : "the shared targets"}, but present drew ${read[0]} at this camera's rectangle: paired by what present drew`);
+    } else {
+      entry.set = predicted[camera];
+      entry.how = "the core's rule over the held rectangles";
+      // The first camera always shares (the rule's first clause): nothing to pair.
+      if (camera > 0) entry.notes.push(draws ? "present drew no finish at this camera's rectangle: paired by the core's rule over the held rectangles alone" : "the capture recorded no draw into the canvas: paired by the core's rule over the held rectangles alone");
+    }
+    return entry;
+  });
+  // One own set, one camera.
+  for (const e of cameras) {
+    if (!e.set) continue;
+    const same = cameras.filter((o) => o.set === e.set);
+    if (same.length > 1) {
+      e.notes.push(`own set ${e.set} is paired with cameras ${same.map((o) => o.camera).join(" and ")}: not paired`);
+      e.unpair = true;
+    }
+  }
+  for (const e of cameras) {
+    if (e.unpair) e.set = null;
+    delete e.unpair;
+    if (e.set) {
+      const t = capture.targets.find((x) => ownSetOf(x.key) === e.set && x.target === "finish") ?? capture.targets.find((x) => ownSetOf(x.key) === e.set);
+      e.size = t ? { width: t.width, height: t.height } : null;
+      if (e.size && e.expectedSize && (e.size.width !== e.expectedSize.width || e.size.height !== e.expectedSize.height)) e.notes.push(`own set ${e.set}'s targets are ${size(e.size)}, the camera's texture ${size(e.expectedSize)} (rect.rs view_target_size, Babylon's viewSize)`);
+    } else if (e.set === 0) e.size = e.rect ? { width: e.rect.width, height: e.rect.height } : null;
+  }
+  const paired = new Set(cameras.map((e) => e.set).filter(Boolean));
+  const seen = [...new Set(capture.targets.map((t) => ownSetOf(t.key)).filter((k) => k > 0))].sort((a, b) => a - b);
+  for (const k of seen) if (!paired.has(k)) notes.push(`own set ${k}'s targets were captured, but no camera is paired with it: they are not compared`);
+  return { cameras, notes };
+}
+
+/** A camera's targets in words, for the report: "own targets (set k)", "shares the surface's targets" or "not paired". */
+export const coreSetWords = (set) => (set === null || set === undefined ? "not paired with the core's targets" : set ? `own targets (set ${set})` : "shares the surface's targets");
 
 /**
  * Whether an arm's target file holds the picture's bottom row first (see ORIENTATION above): Babylon's render targets
@@ -88,11 +192,14 @@ const by = (list, f) => {
 const order = (a, b) => a.load - b.load || a.capture - b.capture;
 
 /**
- * The comparisons to make for a run's captures (`{ arm, load, station, set, capture, held, targets }`, `targets`
- * holding `{ key, target, camera, file, width, height, gpuFormat }`), as rows: one a station, set, camera and target, each
- * with its `jobs` (`{ kind: "change" | "floor" | "coreFloor", sameLoad, a, b }`, `a` and `b` being `{ capture, key, file,
- * crop, flip }` with `capture` the capture's place in the list, `crop` a rectangle or null, and `flip` whether the image
- * is turned the right way up before it is cut and compared: `storedUpsideDown`) and what is missing.
+ * The comparisons to make for a run's captures (`{ arm, load, station, set, capture, held, targets, views }`, `targets`
+ * holding `{ key, target, camera, file, width, height, gpuFormat }`, `views` the core's draws into the canvas), as rows:
+ * one a station, set, camera and target, each with its `jobs` (`{ kind: "change" | "floor" | "coreFloor", sameLoad, a, b
+ * }`, `a` and `b` being `{ capture, key, file, crop, flip, size }` with `capture` the capture's place in the list, `crop`
+ * a rectangle or null, `flip` whether the image is turned the right way up before it is cut and compared:
+ * `storedUpsideDown`, and `size` what is compared, `{ width, height }`), what is missing, the camera's targets on the
+ * core (`coreSet`: 0, k or null, `coreViews`), the notes of its pairing, and `sizes` (a line, when a change pair's two
+ * sides differ in size: no change pair is made then).
  */
 export function planComparisons(captures) {
   const indexed = captures.map((c, i) => ({ ...c, i }));
@@ -104,33 +211,64 @@ export function planComparisons(captures) {
     const core = group.filter((c) => c.arm === "core").sort(order);
     const rects = cameraRects((core[0] ?? babylon[0])?.held);
     const cameras = rects.length ? rects : [{ index: 0, rect: null }];
+    const views = new Map(core.map((c) => [c.i, coreViews(c)]));
     cameras.forEach((cam, camera) => {
+      // Whether a later camera draws over part of this one's rectangle on the canvas.
+      const overdrawn = !!cam.rect && cameras.slice(camera + 1).some((later) => later.rect && rectsOverlap(later.rect, cam.rect));
+      const first = core.length ? views.get(core[0].i).cameras[camera] ?? null : null;
+      const pairingNotes = [...new Set(core.flatMap((c) => views.get(c.i).cameras[camera]?.notes ?? []))];
+      // A capture whose pairing differs from the first core capture's is said (the same scene was held).
+      if (core.some((c) => (views.get(c.i).cameras[camera]?.set ?? null) !== (first?.set ?? null))) pairingNotes.push("the core's captures pair this camera with different sets");
       for (const target of targets) {
-        const row = { station, set, camera, target, babylonTarget: target, jobs: [], missing: [] };
+        const row = { station, set, camera, target, babylonTarget: target, coreSet: core.length ? (first?.set ?? null) : undefined, coreHow: first?.how ?? null, pairingNotes, jobs: [], missing: [], sizes: null, coreNotes: [] };
         const find = (c, key) => c.targets.find((t) => t.key === key) ?? null;
         // Babylon's finish is its canvas at the camera's rectangle when it drew no finish texture.
         if (target === "finish" && babylon.length && !babylon.some((c) => find(c, targetKey("babylon", camera, "finish"))) && babylon.some((c) => find(c, "cam0.canvas"))) row.babylonTarget = "canvas";
+        const whole = (t) => (Number.isInteger(t.width) && Number.isInteger(t.height) ? { width: t.width, height: t.height } : null);
         const coreRef = (c) => {
-          const t = find(c, targetKey("core", camera, target));
-          if (!t) return null;
-          const rect = target === "canvas" ? null : cameraRects(c.held)[camera]?.rect ?? null;
-          return { capture: c.i, key: t.key, file: t.file, crop: rect, flip: storedUpsideDown("core", target) };
+          const pairing = views.get(c.i).cameras[camera];
+          if (!pairing || pairing.set === null) return null;
+          const rect = cameraRects(c.held)[camera]?.rect ?? null;
+          let key = targetKey("core", camera, target, pairing.set), crop = null;
+          if (target === "canvas") crop = null;
+          else if (row.babylonTarget === "canvas" && (pairing.set || overdrawn)) {
+            // Babylon's canvas at the rectangle stands for its finish, with the later cameras drawn over it: the core's
+            // canvas at the same rectangle stands for its finish (an own set's is the texture's size; a shared finish under
+            // a later camera with its own set lacks that camera).
+            key = targetKey("core", camera, "canvas");
+            crop = rect;
+          } else if (pairing.set === 0) crop = rect;
+          const t = find(c, key);
+          if (!t) {
+            if (pairing.set) row.coreNotes.push(`own set ${pairing.set} has no ${target} (the core drew none, or into the shared one)`);
+            return null;
+          }
+          return { capture: c.i, key: t.key, file: t.file, crop, flip: storedUpsideDown("core", t.target ?? target), size: crop ? { width: crop.width, height: crop.height } : whole(t) };
         };
         const babylonRef = (c) => {
           const t = find(c, targetKey("babylon", camera, row.babylonTarget));
           if (!t) return null;
           const rect = row.babylonTarget === "canvas" && target !== "canvas" ? cameraRects(c.held)[camera]?.rect ?? null : null;
-          return { capture: c.i, key: t.key, file: t.file, crop: rect, flip: storedUpsideDown("babylon", row.babylonTarget) };
+          return { capture: c.i, key: t.key, file: t.file, crop: rect, flip: storedUpsideDown("babylon", row.babylonTarget), size: rect ? { width: rect.width, height: rect.height } : whole(t) };
         };
         const b = babylon.map((c) => ({ c, ref: babylonRef(c) }));
         const k = core.map((c) => ({ c, ref: coreRef(c) }));
+        if (row.babylonTarget === "canvas" && target === "finish" && k.some((x) => x.ref?.key === "surface.canvas")) row.coreNotes.push(row.coreSet ? `the core's canvas at the camera's rectangle stands for own set ${row.coreSet}'s finish (the texture's size; Babylon's finish is its canvas there)` : "the core's canvas at the camera's rectangle stands for its finish (a later camera is drawn over it there, as on Babylon's canvas)");
+        row.coreNotes = [...new Set(row.coreNotes)];
         if (!b.some((x) => x.ref)) row.missing.push("babylon");
         if (!k.some((x) => x.ref)) row.missing.push("core");
         const firsts = (list) => [...by(list.filter((x) => x.ref), (x) => x.c.load).values()].map((l) => l.sort((p, q) => order(p.c, q.c))[0]);
         const bFirst = firsts(b), kFirst = firsts(k);
         kFirst.forEach((x, n) => {
           const y = bFirst[n] ?? bFirst[0];
-          if (y) row.jobs.push({ kind: "change", sameLoad: false, a: y.ref, b: x.ref });
+          if (!y) return;
+          const [p, q] = [y.ref.size, x.ref.size];
+          if (p && q && (p.width !== q.width || p.height !== q.height)) {
+            const what = (ref, side) => `${side}'s ${ref.key}${ref.crop ? ` at the camera's rectangle` : ""} is ${size(ref.size)}`;
+            row.sizes ??= `${what(y.ref, "Babylon")}, ${what(x.ref, "the core")}: not cropped to fit`;
+            return;
+          }
+          row.jobs.push({ kind: "change", sameLoad: false, a: y.ref, b: x.ref });
         });
         for (const [kind, list] of [["floor", b], ["coreFloor", k]]) {
           const present = list.filter((x) => x.ref).sort((p, q) => order(p.c, q.c));
@@ -202,11 +340,14 @@ export function rowVerdict(row, results, errors = [], prior = null) {
   if (prior && !coreFloor && prior.coreFloor) coreFloor = prior.coreFloor;
   const change = middle(changes);
   if (row.babylonTarget !== row.target) notes.push(`Babylon drew no ${row.target} texture: its ${row.babylonTarget} at the camera's rectangle stands for it`);
+  notes.push(...(row.coreNotes ?? []), ...(row.pairingNotes ?? []));
+  if (row.sizes) notes.push(`sizes differ: ${row.sizes}`);
   if (changes.length && changes.every((c) => c.flippedMeanAbs !== undefined && c.flippedMeanAbs < 0.5 * c.samples.meanAbs)) notes.push("the images look upside down to each other even after the orientation rule (the mean difference halves or better with one flipped)");
   let status;
   if (row.missing.includes("core") && row.missing.includes("babylon")) status = "missing on both sides";
   else if (row.missing.includes("core")) status = "missing on the core's side";
   else if (row.missing.includes("babylon")) status = "missing on Babylon's side";
+  else if (!change && row.sizes) status = "sizes differ";
   else if (!change) status = "not comparable";
   else if (change.share === 0 && (change.depthSteps === null || change.depthSteps <= 1)) status = "equal within §10.2 (i)";
   else {
@@ -215,7 +356,7 @@ export function rowVerdict(row, results, errors = [], prior = null) {
     const ok = fl.length && change.meanAbs <= top((f) => f.meanAbs) && change.share <= top((f) => f.share);
     status = ok ? "within the noise floor" : "above the noise floor";
   }
-  return { station: row.station, set: row.set, camera: row.camera, target: row.target, babylonTarget: row.babylonTarget, status, change, floor, coreFloor, notes };
+  return { station: row.station, set: row.set, camera: row.camera, target: row.target, babylonTarget: row.babylonTarget, coreSet: row.coreSet, coreHow: row.coreHow ?? undefined, status, change, floor, coreFloor, notes };
 }
 
 /**

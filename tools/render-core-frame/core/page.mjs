@@ -34,8 +34,9 @@
  * collect(), read(key), forget() }`, as Babylon's (`babylon/page.mjs`): `collect` returns `{ targets, passes, notes,
  * labelled, views }` with `targets`: `{ key, camera: null, set, target, gpuFormat, width, height, bytesPerRow, pass,
  * textureLabel, identifiedBy }`, keys `surface.<name>` (set 0; `surface.canvas` for the canvas) and `own<k>.<name>` (set
- * k), and `views`: the draws of the render passes into the canvas, `{ pass, viewport: [x, y, width, height], reads }`,
- * `reads` the keys of the targets bound when it drew.
+ * k), and `views`: the draws of the render passes into the canvas, `{ pass, canvasPass, viewport: [x, y, width, height], reads }`,
+ * `canvasPass` the render pass into the canvas it was in (0 the first of the capture), `reads` the keys of the targets
+ * bound when it drew.
  */
 export function installCoreCapture(g) {
   const KEY = "__mycoCoreCapture";
@@ -57,7 +58,7 @@ export function installCoreCapture(g) {
   const passes = new WeakMap(); // GPURenderPassEncoder -> its attachments (and, into the canvas, its draws' state)
   const canvasTextures = new WeakSet();
   const targets = new Map(); // key (`surface.<name>`, `own<k>.<name>`) -> { texture, set, name }: the live texture so labelled
-  const state = { armed: false, passes: [], notes: [], slots: new Map(), bytes: new Map(), views: [] };
+  const state = { armed: false, passes: [], notes: [], slots: new Map(), bytes: new Map(), views: [], canvasPasses: 0 };
 
   const wrap = (proto, name, make) => {
     if (!proto || typeof proto[name] !== "function") return;
@@ -130,7 +131,7 @@ export function installCoreCapture(g) {
         const depth = textureOf(descriptor?.depthStencilAttachment?.view);
         const attachments = [...colour, depth].filter(Boolean);
         const canvas = attachments.some((t) => canvasTextures.has(t));
-        passes.set(pass, { encoder: this, label: descriptor?.label ?? "", attachments, canvas, groups: canvas ? [] : null, viewport: null });
+        passes.set(pass, { encoder: this, label: descriptor?.label ?? "", attachments, canvas, groups: canvas ? [] : null, viewport: null, ordinal: canvas ? state.canvasPasses++ : null });
       }
       return pass;
     },
@@ -185,7 +186,7 @@ export function installCoreCapture(g) {
       const target = targetOf(t);
       if (target && !reads.includes(target.key)) reads.push(target.key);
     }
-    state.views.push({ pass: info.label || "(unlabelled)", viewport: info.viewport ? info.viewport.slice() : null, reads });
+    state.views.push({ pass: info.label || "(unlabelled)", canvasPass: info.ordinal, viewport: info.viewport ? info.viewport.slice() : null, reads });
   }
 
   /** Copy `texture` on `encoder` into the target's buffer, made or remade to its size. */
@@ -244,6 +245,7 @@ export function installCoreCapture(g) {
       state.passes = [];
       state.notes = [];
       state.views = [];
+      state.canvasPasses = 0;
       state.armed = true;
     },
     async collect() {

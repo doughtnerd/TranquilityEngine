@@ -263,9 +263,9 @@ test("own sets: each name's instances are filed by set, and present's draws say 
   assert.deepEqual([byKey["surface.finish"].set, byKey["surface.finish"].width], [0, 4]);
   assert.equal(await firstByte(capture, "surface.finish"), 4);
   assert.deepEqual(found.views, [
-    { pass: "present/canvas/surface", viewport: [0, 0, 40, 20], reads: ["surface.finish"] },
-    { pass: "present/canvas/surface", viewport: [26, 1, 13, 7], reads: ["own1.finish"] },
-    { pass: "present/canvas/surface", viewport: [0, 13, 12, 6], reads: ["own2.finish"] },
+    { pass: "present/canvas/surface", canvasPass: 1, viewport: [0, 0, 40, 20], reads: ["surface.finish"] },
+    { pass: "present/canvas/surface", canvasPass: 1, viewport: [26, 1, 13, 7], reads: ["own1.finish"] },
+    { pass: "present/canvas/surface", canvasPass: 1, viewport: [0, 13, 12, 6], reads: ["own2.finish"] },
   ]);
   assert.ok(!found.notes.some((n) => /own\d/.test(n)), "every own target was drawn in the capture");
   // Not armed: no draw is recorded.

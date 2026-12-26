@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { encodeTargetFile } from "./babylon/lib.mjs";
-import { SETS, cameraRects, comparePair, flipRows, floorNearZero, heldDifferences, planComparisons, rowVerdict, storedUpsideDown, targetKey } from "./compare.mjs";
+import { SETS, cameraRects, comparePair, coreSetWords, coreViews, flipRows, floorNearZero, heldDifferences, ownSetOf, planComparisons, rowVerdict, storedUpsideDown, targetKey } from "./compare.mjs";
 import { compareCaptures, pruneTargets, recompareRun } from "./results.mjs";
 
 const SAMPLE = { r32float: ["f32", 1], rgba16float: ["f32", 4], depth32float: ["f32", 1], rgba8unorm: ["u8", 4], bgra8unorm: ["u8", 4] };
@@ -133,16 +133,155 @@ test("on disk: split screen, each camera's part of the core's shared target is c
   }
 });
 
-test("on disk: a target of another size is not comparable, said in the row", () => {
+test("on disk: a target of another size is not cropped to fit: the row says the sizes differ and gives both", () => {
   const dir = scratch();
   try {
     const caps = run(dir, "colour", () => ({ "cam0.scene_colour": ["rgba16float", image("rgba16float", 4, 2)] }), () => ({ "surface.scene_colour": ["rgba16float", image("rgba16float", 2, 2)] }), { coreHeld: { ...fullCamera, canvas: { width: 2, height: 2 } } });
     const row = compareCaptures(caps, join(dir, "out")).find((r) => r.target === "scene_colour");
-    assert.equal(row.status, "not comparable");
-    assert.match(row.notes[0], /core-against-Babylon pair can't be compared: a 4x2x4 f32 image and a 2x2x4 f32 one/);
+    assert.equal(row.status, "sizes differ");
+    assert.equal(row.change, null);
+    assert.match(row.notes.join("\n"), /sizes differ: Babylon's cam0.scene_colour is 4x2, the core's surface.scene_colour at the camera's rectangle is 2x2: not cropped to fit/);
+    assert.ok(row.floor.across, "the floors are still measured");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Own targets (task V1b): which camera drew which of the core's sets, and what is compared for each.
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** The cameras3d fixture's main scene as held on 1280 x 720: the main view, the inset (depth 1), the overlay (depth 2). */
+const cameras3d = {
+  ...fullCamera,
+  canvas: { width: 1280, height: 720 },
+  cameras: [
+    { index: 0, depth: 0, viewportPosition: [0, 0], viewportSize: [1, 1] },
+    { index: 1, depth: 1, viewportPosition: [0.66, 0.62], viewportSize: [0.32, 0.34] },
+    { index: 2, depth: 2, viewportPosition: [0.02, 0.04], viewportSize: [0.3, 0.34] },
+  ],
+};
+/** Present's draws for it (core/page.mjs `views`): each camera's finish at its rectangle, in the cameras' order. */
+const cameras3dDraws = (pass = 0) => [
+  { pass: "present/canvas/surface", canvasPass: pass, viewport: [0, 0, 1280, 720], reads: ["surface.finish"] },
+  { pass: "present/canvas/surface", canvasPass: pass, viewport: [844, 30, 409, 244], reads: ["own1.finish"] },
+  { pass: "present/canvas/surface", canvasPass: pass, viewport: [25, 448, 384, 244], reads: ["own2.finish"] },
+];
+const t = (key, width, height) => ({ key, target: key.slice(key.indexOf(".") + 1), width, height });
+const cameras3dTargets = [t("surface.finish", 1280, 720), t("surface.canvas", 1280, 720), t("own1.finish", 410, 245), t("own1.depth", 410, 245), t("own2.finish", 384, 245)];
+
+test("keys: an own set's targets are own<k>.<name>; the canvas is always the surface's", () => {
+  assert.equal(targetKey("core", 1, "depth", 2), "own2.depth");
+  assert.equal(targetKey("core", 1, "canvas", 2), "surface.canvas");
+  assert.equal(targetKey("core", 0, "finish", 0), "surface.finish");
+  assert.deepEqual(["surface.finish", "own1.finish", "own12.gbuffer.normal", "own0.depth", "cam1.depth"].map(ownSetOf), [0, 1, 12, null, null]);
+});
+
+test("pairing: a camera is the set whose finish present drew at its rectangle, checked against the core's rule and its texture's size", () => {
+  const { cameras, notes } = coreViews({ held: cameras3d, targets: cameras3dTargets, views: cameras3dDraws() });
+  assert.deepEqual(cameras.map((c) => [c.camera, c.set]), [[0, 0], [1, 1], [2, 2]]);
+  assert.deepEqual(cameras.map((c) => c.size), [{ width: 1280, height: 720 }, { width: 410, height: 245 }, { width: 384, height: 245 }]);
+  assert.deepEqual(cameras.map((c) => c.notes), [[], [], []], "the draws, the rule and the sizes agree");
+  assert.match(cameras[1].how, /present drew own1.finish at its rectangle/);
+  assert.equal(coreSetWords(1), "own targets (set 1)");
+  assert.equal(coreSetWords(0), "shares the surface's targets");
+  assert.deepEqual(notes, []);
+});
+
+test("pairing: what present drew wins over the order of the sets, and every disagreement is said", () => {
+  // The core numbered the sets the other way round: the overlay's finish is own1, the inset's own2.
+  const swapped = cameras3dDraws().map((d) => ({ ...d, reads: d.reads.map((k) => (k === "own1.finish" ? "own2.finish" : k === "own2.finish" ? "own1.finish" : k)) }));
+  const targets = [t("surface.finish", 1280, 720), t("own1.finish", 384, 245), t("own2.finish", 410, 245)];
+  const { cameras } = coreViews({ held: cameras3d, targets, views: swapped });
+  assert.deepEqual(cameras.map((c) => c.set), [0, 2, 1], "each camera paired with the finish drawn at its rectangle");
+  assert.deepEqual(cameras.map((c) => c.size), [{ width: 1280, height: 720 }, { width: 410, height: 245 }, { width: 384, height: 245 }]);
+  assert.match(cameras[1].notes.join(), /the core's rule over the held rectangles gives own set 1, but present drew own2.finish/);
+  // A set's texture of another size than the camera's is said.
+  const small = coreViews({ held: cameras3d, targets: [t("surface.finish", 1280, 720), t("own1.finish", 409, 244), t("own2.finish", 384, 245)], views: cameras3dDraws() });
+  assert.match(small.cameras[1].notes.join(), /own set 1's targets are 409x244, the camera's texture 410x245/);
+  // A draw at no camera's rectangle pairs nothing: that camera falls back to the rule, and says so.
+  const off = cameras3dDraws().map((d, i) => (i === 1 ? { ...d, viewport: [845, 30, 409, 244] } : d));
+  const fallback = coreViews({ held: cameras3d, targets: cameras3dTargets, views: off }).cameras[1];
+  assert.equal(fallback.set, 1);
+  assert.match(fallback.notes.join(), /present drew no finish at this camera's rectangle: paired by the core's rule over the held rectangles alone/);
+  // Two cameras on one own set are neither paired.
+  const twice = cameras3dDraws().map((d, i) => (i === 2 ? { ...d, reads: ["own1.finish"] } : d));
+  const both = coreViews({ held: cameras3d, targets: cameras3dTargets, views: twice });
+  assert.deepEqual(both.cameras.map((c) => c.set), [0, null, null]);
+  assert.match(both.cameras[2].notes.join(), /own set 1 is paired with cameras 1 and 2: not paired/);
+  assert.match(both.notes.join(), /own set 2's targets were captured, but no camera is paired with it/);
+});
+
+test("pairing: the last frame of a capture is read; equal rectangles take present's draws in order; an older capture uses the rule", () => {
+  // Two frames in one capture: the second numbers the sets otherwise, and is the one the targets were left by.
+  const frames = [...cameras3dDraws(0).map((d) => ({ ...d, reads: d.reads.map((k) => k.replace("own1", "ownX")) })), ...cameras3dDraws(1)];
+  assert.deepEqual(coreViews({ held: cameras3d, targets: cameras3dTargets, views: frames }).cameras.map((c) => c.set), [0, 1, 2]);
+  // Two whole-canvas cameras: the second is over the first.
+  const stacked = { ...fullCamera, canvas: { width: 4, height: 2 }, cameras: [{ depth: 0, viewportPosition: [0, 0], viewportSize: [1, 1] }, { depth: 1, viewportPosition: [0, 0], viewportSize: [1, 1] }] };
+  const draws = [{ canvasPass: 0, viewport: [0, 0, 4, 2], reads: ["surface.finish"] }, { canvasPass: 0, viewport: null, reads: ["own1.finish"] }];
+  assert.deepEqual(coreViews({ held: stacked, targets: [t("surface.finish", 4, 2), t("own1.finish", 4, 2)], views: draws }).cameras.map((c) => [c.set, c.notes.length]), [[0, 0], [1, 0]]);
+  // A capture made before the page recorded present's draws: the rule, said for every camera after the first.
+  const old = coreViews({ held: cameras3d, targets: cameras3dTargets }).cameras;
+  assert.deepEqual(old.map((c) => c.set), [0, 1, 2]);
+  assert.deepEqual(old.map((c) => c.notes.length), [0, 1, 1]);
+  assert.match(old[1].notes[0], /the capture recorded no draw into the canvas/);
+});
+
+test("the plan for a three-camera capture: the main view cut from the shared targets, the inset and the overlay whole from their own sets", () => {
+  const indexed = (arm, load, capture, targets, extra = {}) => ({ arm, load, capture, station: "scene", set: "colour", held: cameras3d, targets: targets.map((x) => ({ ...x, file: `${arm}-${load}-${capture}-${x.key}` })), notes: [], ...extra });
+  const babylonTargets = [t("cam0.scene_colour", 1280, 720), t("cam1.scene_colour", 410, 245), t("cam2.scene_colour", 384, 245), t("cam0.canvas", 1280, 720)];
+  const coreTargets = [t("surface.scene_colour", 1280, 720), t("own1.scene_colour", 410, 245), t("own2.scene_colour", 384, 245), ...cameras3dTargets];
+  const caps = [indexed("babylon", 0, 0, babylonTargets), indexed("babylon", 0, 1, babylonTargets), indexed("core", 0, 0, coreTargets, { views: cameras3dDraws() }), indexed("core", 0, 1, coreTargets, { views: cameras3dDraws() })];
+  const rows = planComparisons(caps);
+  const at = (camera, target) => rows.find((r) => r.camera === camera && r.target === target);
+  const change = (r) => r.jobs.find((j) => j.kind === "change");
+  assert.deepEqual([0, 1, 2].map((c) => at(c, "scene_colour").coreSet), [0, 1, 2]);
+  // Camera 0 shares: the core's target cut at its rectangle (all of the canvas), Babylon's whole.
+  assert.deepEqual([change(at(0, "scene_colour")).b.key, change(at(0, "scene_colour")).b.crop], ["surface.scene_colour", { x: 0, y: 0, width: 1280, height: 720 }]);
+  // The inset and the overlay: own set k's target whole against Babylon's camera target whole.
+  for (const [camera, k, w] of [[1, 1, 410], [2, 2, 384]]) {
+    const j = change(at(camera, "scene_colour"));
+    assert.deepEqual([j.a.key, j.a.crop, j.b.key, j.b.crop, j.b.size], [`cam${camera}.scene_colour`, null, `own${k}.scene_colour`, null, { width: w, height: 245 }]);
+    assert.equal(at(camera, "scene_colour").sizes, null);
+  }
+  // Babylon drew no finish texture: its canvas at the rectangle stands for it, and the core's canvas at the same rectangle for the own set's finish.
+  const finish = change(at(1, "finish"));
+  assert.deepEqual([finish.a.key, finish.a.crop, finish.b.key, finish.b.crop], ["cam0.canvas", { x: 844, y: 30, width: 409, height: 244 }, "surface.canvas", { x: 844, y: 30, width: 409, height: 244 }]);
+  assert.match(at(1, "finish").coreNotes.join(), /the core's canvas at the camera's rectangle stands for own set 1's finish/);
+  // The main view's finish: Babylon's canvas holds the inset and the overlay over it, the core's shared finish does not,
+  // so the core's canvas stands for it too.
+  assert.deepEqual([change(at(0, "finish")).b.key, change(at(0, "finish")).b.crop.width], ["surface.canvas", 1280]);
+  assert.match(at(0, "finish").coreNotes.join(), /a later camera is drawn over it there/);
+  // The canvas is compared whole.
+  assert.deepEqual([change(at(2, "canvas")).a.crop, change(at(2, "canvas")).b.key, change(at(2, "canvas")).b.crop], [null, "surface.canvas", null]);
+  // A Babylon target a pixel off the core's own set's: a row that says so, no change pair, no crop.
+  const off = babylonTargets.map((x) => (x.key === "cam1.scene_colour" ? t("cam1.scene_colour", 409, 245) : x));
+  const offRows = planComparisons([indexed("babylon", 0, 0, off), indexed("babylon", 0, 1, off), ...caps.slice(2)]);
+  const row = offRows.find((r) => r.camera === 1 && r.target === "scene_colour");
+  assert.equal(row.jobs.filter((j) => j.kind === "change").length, 0);
+  assert.equal(row.sizes, "Babylon's cam1.scene_colour is 409x245, the core's own1.scene_colour is 410x245: not cropped to fit");
+  assert.equal(rowVerdict(row, []).status, "sizes differ");
+});
+
+test("the plan for split screen: both halves share the surface's targets and are cut at their floored rectangles", () => {
+  const split = { ...fullCamera, canvas: { width: 1281, height: 720 }, cameras: [{ depth: 0, viewportPosition: [0, 0], viewportSize: [0.5, 1] }, { depth: 1, viewportPosition: [0.5, 0], viewportSize: [0.5, 1] }] };
+  const draws = [{ canvasPass: 0, viewport: [0, 0, 640, 720], reads: ["surface.finish"] }, { canvasPass: 0, viewport: [640, 0, 640, 720], reads: ["surface.finish"] }];
+  const mk = (arm, capture, targets, extra = {}) => ({ arm, load: 0, capture, station: "scene", set: "geometry", held: split, targets: targets.map((x) => ({ ...x, file: x.key })), notes: [], ...extra });
+  // Babylon's halves: each its texture's size, 640.5 rounded half up to 641 across.
+  const babylon = [t("cam0.depth", 641, 720), t("cam1.depth", 641, 720)];
+  const core = [t("surface.depth", 1281, 720), t("surface.finish", 1281, 720)];
+  const rows = planComparisons([mk("babylon", 0, babylon), mk("babylon", 1, babylon), mk("core", 0, core, { views: draws }), mk("core", 1, core, { views: draws })]).filter((r) => r.target === "depth");
+  assert.deepEqual(rows.map((r) => r.coreSet), [0, 0]);
+  assert.deepEqual(rows.map((r) => r.pairingNotes), [[], []]);
+  // The core's crops are the floored rectangles (640 each), Babylon's textures the rounded size (641): said, not cropped.
+  assert.deepEqual(rows.map((r) => r.sizes), ["Babylon's cam0.depth is 641x720, the core's surface.depth at the camera's rectangle is 640x720: not cropped to fit", "Babylon's cam1.depth is 641x720, the core's surface.depth at the camera's rectangle is 640x720: not cropped to fit"]);
+  // On an even width they agree and are compared, each half cut from the shared target.
+  const even = { ...split, canvas: { width: 1280, height: 720 } };
+  const evenDraws = [{ canvasPass: 0, viewport: [0, 0, 640, 720], reads: ["surface.finish"] }, { canvasPass: 0, viewport: [640, 0, 640, 720], reads: ["surface.finish"] }];
+  const b2 = [t("cam0.depth", 640, 720), t("cam1.depth", 640, 720)], k2 = [t("surface.depth", 1280, 720)];
+  const mk2 = (arm, capture, targets, extra) => ({ ...mk(arm, capture, targets, extra), held: even });
+  const rows2 = planComparisons([mk2("babylon", 0, b2), mk2("babylon", 1, b2), mk2("core", 0, k2, { views: evenDraws }), mk2("core", 1, k2, { views: evenDraws })]).filter((r) => r.target === "depth");
+  assert.deepEqual(rows2.map((r) => r.jobs.find((j) => j.kind === "change").b.crop), [{ x: 0, y: 0, width: 640, height: 720 }, { x: 640, y: 0, width: 640, height: 720 }]);
 });
 
 test("once compared, only each arm's first capture at a station and set keeps its target files", () => {
