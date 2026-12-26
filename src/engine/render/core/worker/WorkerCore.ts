@@ -52,12 +52,45 @@ import { FrameStatsWriter } from "../FrameStatsWriter";
 import { createDeviceProvider, type DeviceFailure, type DeviceProvider, type DeviceState } from "../gpu/DeviceOwner";
 import type { Gpu } from "../gpu/webgpu";
 import { WorkerPacer, workerClock, type WorkerClock } from "./pacing";
-import { WORKER_PROTOCOL, type FrameAnswers, type FromWorker, type ToWorker, type Upload, type WorkerDraw, type WorkerReadback } from "./protocol";
+import { WORKER_PROTOCOL, type FrameAnswers, type FromWorker, type ToWorker, type Upload, type WorkerDraw } from "./protocol";
+import { RING, ReusedList } from "./reuse";
 import { WorkerAssets } from "./workerAssets";
-import { WorkerBuffers } from "./workerBuffers";
+import { WorkerBuffers, type WorkerBufferAnswer } from "./workerBuffers";
 
 /** A `frame` message, as the pacer holds it until its animation frame. */
 type FrameMessage = Extract<ToWorker, { type: "frame" }>;
+
+type Mutable<T> = { -readonly [K in keyof T]: T[K] };
+/** A `framed` answer, as the worker fills it. */
+type Answer = Mutable<Extract<FromWorker, { type: "framed" }>>;
+
+function blankAnswer(): Answer {
+  return {
+    type: "framed",
+    id: 0,
+    frame: 0,
+    status: 0,
+    dropped: false,
+    views: 0,
+    ranges: 0,
+    instances: 0,
+    drawCalls: 0,
+    triangles: 0,
+    queuedMs: 0,
+    workerMs: 0,
+    gpuDoneMs: 0,
+    gpuMs: 0,
+    passMs: null,
+    drawListsMs: 0,
+    pipelinesMade: 0,
+    shadersMade: 0,
+    buffer: new ArrayBuffer(0),
+    answers: null,
+    draws: null,
+    readbacks: null,
+    spares: null,
+  };
+}
 
 /** Where the page's `Capacities` and `FrameSettings` are in a packet (`render_core::scene::packet::CAPACITIES_AT`, `SETTINGS_AT`). */
 const PACKET_CAPACITIES_AT = PACKET_HEADER.stride + PACKET_SECTION.stride;
@@ -110,10 +143,10 @@ export class WorkerCore {
   private readonly assets = new WorkerAssets();
   /** The page's buffers on the core's device, and the readbacks asked of them (CM3, seam S0b; `workerBuffers.ts`). */
   private readonly buffers = new WorkerBuffers();
-  /** The readbacks the core answered, drained after the frame just run, for its `framed`; null: none. */
-  private readbacks: readonly WorkerReadback[] | null = null;
   /** The null build's draw log, whose draws each answer carries (null on the GPU build, which keeps none). */
   private drawLog: DrawLog | null = null;
+  /** A view of each packet buffer received, while it lives (`run`). */
+  private readonly packetViews = new WeakMap<ArrayBuffer, Uint8Array>();
 
   /**
    * @param post how the worker answers the page
@@ -247,10 +280,13 @@ export class WorkerCore {
     r.views = r.ranges = r.instances = r.drawCalls = r.triangles = r.drawListsMs = r.pipelinesMade = r.shadersMade = 0;
     // The frame's own size, given the canvas and the present surface in this task, just before the draw (W9′).
     if (message.width > 0 && message.height > 0 && (message.width !== this.width || message.height !== this.height)) this.resize(message.width, message.height);
+    // The readbacks' buffers the page is done with, for the readbacks to come (W12a).
+    this.buffers.given(message.spares);
     r.code = this.run(message.buffer, message.length, message.uploads);
     this.takeAnswers(message);
-    // The readbacks answered by now, and this frame's asked for after its draw (while the core has a device).
-    this.readbacks = this.host && this.attached && !this.disposed ? this.buffers.after(this.host, message.uploads) : null;
+    // The readbacks answered by now, and this frame's asked for after its draw (while the core has a device); the
+    // frame's write buffers handed back either way.
+    this.bufferAnswer = this.host && this.attached && !this.disposed ? this.buffers.after(this.host, message.uploads) : this.buffers.skipped();
     const drawn = clock.now();
     const queuedMs = began - arrivedAt, workerMs = drawn - began;
     const done = r.executed ? clock.workDone(this.queue) : null;
@@ -275,42 +311,82 @@ export class WorkerCore {
   /** Ends the wait for the GPU of the frame on it, when there is one. */
   private gpuWaitEnd: (() => void) | null = null;
 
-  /** The `framed` answer for `message` from what `run` found (the stats' `passMs` record is copied as the message is posted). */
-  private answerOf(message: FrameMessage, queuedMs: number, workerMs: number): { -readonly [K in keyof Extract<FromWorker, { type: "framed" }>]: Extract<FromWorker, { type: "framed" }>[K] } {
+  /**
+   * The `framed` answer for `message` from what `run` found: one of {@link RING} answer objects, each filled again
+   * {@link RING} answers later (`reuse.ts`: `postMessage` clones it as it is posted; an in-process stand-in reads it
+   * later), its `passMs` record copied into the object's own.
+   */
+  private answerOf(message: FrameMessage, queuedMs: number, workerMs: number): Answer {
     const r = this.ran, s = this.stats;
-    return {
-      type: "framed",
-      id: message.id,
-      frame: r.frame,
-      status: r.code,
-      dropped: r.dropped,
-      views: r.views,
-      ranges: r.ranges,
-      instances: r.instances,
-      drawCalls: r.drawCalls,
-      triangles: r.triangles,
-      queuedMs,
-      workerMs,
-      gpuDoneMs: 0,
-      gpuMs: s.gpuMs,
-      passMs: s.passMs ? { ...s.passMs } : null,
-      drawListsMs: r.drawListsMs,
-      pipelinesMade: r.pipelinesMade,
-      shadersMade: r.shadersMade,
-      buffer: message.buffer,
-      answers: this.answers,
-      draws: this.draws,
-      readbacks: this.readbacks,
-    };
+    const slot = this.answerRing[this.answerAt]!;
+    this.answerAt = (this.answerAt + 1) % RING;
+    const a = slot.answer;
+    a.id = message.id;
+    a.frame = r.frame;
+    a.status = r.code;
+    a.dropped = r.dropped;
+    a.views = r.views;
+    a.ranges = r.ranges;
+    a.instances = r.instances;
+    a.drawCalls = r.drawCalls;
+    a.triangles = r.triangles;
+    a.queuedMs = queuedMs;
+    a.workerMs = workerMs;
+    a.gpuDoneMs = 0;
+    a.gpuMs = s.gpuMs;
+    a.passMs = null;
+    if (s.passMs) {
+      const into = slot.passMs;
+      for (const name in into) into[name] = 0;
+      for (const name in s.passMs) into[name] = s.passMs[name]!;
+      a.passMs = into;
+    }
+    a.drawListsMs = r.drawListsMs;
+    a.pipelinesMade = r.pipelinesMade;
+    a.shadersMade = r.shadersMade;
+    a.buffer = message.buffer;
+    a.answers = null;
+    const taken = this.taken;
+    if (taken.buffer) {
+      const into = slot.answers;
+      into.buffer = taken.buffer;
+      into.planned = taken.planned;
+      into.drawables = taken.drawables;
+      into.groups = taken.groups;
+      a.answers = into;
+    }
+    a.draws = this.draws;
+    a.readbacks = this.bufferAnswer.readbacks;
+    a.spares = this.bufferAnswer.spares;
+    // What it transfers: the packet's buffer, the answers' when it has one, each readback's and each spare's.
+    const transfer = slot.transfer;
+    transfer.clear();
+    transfer.push(a.buffer);
+    if (a.answers) transfer.push(a.answers.buffer);
+    const readbacks = a.readbacks, spares = a.spares;
+    if (readbacks) for (let i = 0; i < readbacks.length; i++) transfer.push(readbacks[i]!.bytes);
+    if (spares) for (let i = 0; i < spares.length; i++) transfer.push(spares[i]!);
+    slot.list = transfer.posted()!;
+    return a;
   }
 
-  /** What a `framed` answer transfers: the packet's buffer, the answers' when it has one, and each readback's. */
-  private transferOf(answer: Extract<FromWorker, { type: "framed" }>): Transferable[] {
-    const transfer: Transferable[] = answer.answers ? [answer.buffer, answer.answers.buffer] : [answer.buffer];
-    const readbacks = answer.readbacks;
-    if (readbacks) for (let i = 0; i < readbacks.length; i++) transfer.push(readbacks[i]!.bytes);
-    return transfer;
+  /** What `answer` (an object of {@link answerRing}) transfers. */
+  private transferOf(answer: Answer): Transferable[] {
+    for (let i = 0; i < RING; i++) if (this.answerRing[i]!.answer === answer) return this.answerRing[i]!.list;
+    return [answer.buffer];
   }
+
+  /** The answer objects, with the list each transfers (the file's notes on {@link answerOf}). */
+  private readonly answerRing = Array.from({ length: RING }, () => ({
+    answer: blankAnswer(),
+    answers: { buffer: new ArrayBuffer(0), planned: false, drawables: 0, groups: 0 } as Mutable<FrameAnswers>,
+    passMs: {} as Record<string, number>,
+    transfer: new ReusedList<Transferable>(),
+    list: [] as Transferable[],
+  }));
+  private answerAt = 0;
+  /** The frame's readbacks and handed-back write buffers, for its answer (`workerBuffers.ts`). */
+  private bufferAnswer: WorkerBufferAnswer = { readbacks: null, spares: null };
 
   private answer(message: FrameMessage, queuedMs: number, workerMs: number, gpuDoneMs: number): void {
     const answer = this.answerOf(message, queuedMs, workerMs);
@@ -318,8 +394,8 @@ export class WorkerCore {
     this.post(answer, this.transferOf(answer));
   }
 
-  /** The planned frame's answers for its `framed` (`protocol.ts`' `FrameAnswers`), made by {@link takeAnswers}; null: none. */
-  private answers: FrameAnswers | null = null;
+  /** The planned frame's answers for its `framed` (`protocol.ts`' `FrameAnswers`), filled by {@link takeAnswers}; a null buffer: none. */
+  private readonly taken: { buffer: ArrayBuffer | null; planned: boolean; drawables: number; groups: number } = { buffer: null, planned: false, drawables: 0, groups: 0 };
   /** The frame's draws from the draw log (the null build's), made by {@link takeAnswers}; null: none kept. */
   private draws: readonly WorkerDraw[] | null = null;
   /** The frame `run` planned (and did not refuse): its answers are read. */
@@ -333,9 +409,12 @@ export class WorkerCore {
   private takeAnswers(message: FrameMessage): void {
     const host = this.host;
     const given = message.answers;
+    const taken = this.taken;
     this.draws = null;
     if (!host || !this.planned) {
-      this.answers = given ? { buffer: given, planned: false, drawables: 0, groups: 0 } : null;
+      taken.buffer = given;
+      taken.planned = false;
+      taken.drawables = taken.groups = 0;
       return;
     }
     const visMask = host.table(DRAWABLE).visMask, groups = host.table(LOD_GROUP);
@@ -347,7 +426,10 @@ export class WorkerCore {
     const at = drawables * 4;
     bytes.set(groups.level, at);
     bytes.set(groups.hidden, at + count);
-    this.answers = { buffer, planned: true, drawables, groups: count };
+    taken.buffer = buffer;
+    taken.planned = true;
+    taken.drawables = drawables;
+    taken.groups = count;
     this.draws = this.drawLog?.last() ?? null;
   }
 
@@ -374,7 +456,8 @@ export class WorkerCore {
     r.code = status;
     this.planned = false;
     this.takeAnswers(message);
-    this.readbacks = null;
+    this.buffers.given(message.spares);
+    this.bufferAnswer = this.buffers.skipped();
     this.answer(message, 0, 0, 0);
   }
 
@@ -383,9 +466,12 @@ export class WorkerCore {
     const host = this.host;
     const r = this.ran;
     this.planned = false;
-    // The one object a frame allocates of its own: a view of the buffer it received (each transfer arrives as a new
-    // `ArrayBuffer` object, so no view of an earlier one can be kept).
-    const bytes = new Uint8Array(buffer, 0, Math.min(length >>> 0, buffer.byteLength));
+    // A view of the packet's bytes: made for each buffer a transfer brings (a new `ArrayBuffer` object each time, in a
+    // browser: the one object a frame makes of its own there), kept while the same buffer comes back with the same
+    // length (in process).
+    const wanted = Math.min(length >>> 0, buffer.byteLength);
+    let bytes = this.packetViews.get(buffer);
+    if (!bytes || bytes.length !== wanted) this.packetViews.set(buffer, (bytes = new Uint8Array(buffer, 0, wanted)));
     r.frame = bytes.length >= PACKET_HEADER.stride ? u32At(bytes, PACKET_HEADER.fields.frame.offset) : 0;
     if (!host || this.disposed) return STATUS_NOT_INITIALISED;
     if (!this.attached) {

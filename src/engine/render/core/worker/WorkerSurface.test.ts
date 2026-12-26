@@ -15,7 +15,10 @@ import { LODGroup, MeshRenderer } from "../../meshRenderer";
 import type { RenderSurface } from "../../RenderSurface";
 import { CAPACITIES, FRAME_SETTINGS, PACKET_FLAGS, PACKET_HEADER, PACKET_SECTION } from "../abi";
 import { STATUS_OK } from "../abi";
+import { coreBuffers } from "../coreBuffers";
+import type { CoreHost } from "../CoreHost";
 import type { CoreDraw } from "../DrawLog";
+import { registerRowWriter } from "../frame/hooks";
 import "../frame/parts";
 import type { Gpu, GpuDeviceDescriptor } from "../gpu/webgpu";
 import { HANG_MIN_FRAMES, HANG_MS, workerClock, type WorkerClock } from "./pacing";
@@ -1527,27 +1530,42 @@ describe("the core frame in a worker: mesh bytes, texture levels and answers (W1
   });
 });
 
-describe("the core frame in a worker: readbacks with a frame's answer (S0b)", { timeout: 30_000 }, () => {
-  it("hands the surface's reader each readback a frame's answer carries, once, and lets them go while nobody reads", async () => {
+describe("the core frame in a worker: readbacks with a frame's answer (S0b, W12a)", { timeout: 30_000 }, () => {
+  it("hands the page's buffers port each readback a frame's answer carries, once, for its reader's drain", async () => {
     const world = World.require();
     const worker = new FakeWorker();
-    const s = surface(world, worker);
-    expect(await s.started).toBe(true);
-    // The worker's answers to the second and the fourth frame carry a readback each (what its core answered then).
-    let answer = 0;
-    worker.rewrite = (m) => {
-      if (m.type !== "framed") return m;
-      answer++;
-      if (answer !== 2 && answer !== 4) return m;
-      return { ...m, readbacks: [{ channel: answer, frame: m.frame - 1, bytes: Uint8Array.of(answer, 2, 3, 4).buffer }] };
-    };
-    const seen: number[][] = [];
-    await frames(s, world, 3); // nobody reads: frame 2's is let go
-    s.onReadback((channel, frame, heap, at, length) => void seen.push([channel, frame, ...heap.subarray(at, at + length)]));
-    await frames(s, world, 3);
-    expect(seen).toHaveLength(1);
-    expect(seen[0]!.slice(0, 1)).toEqual([4]);
-    expect(seen[0]!.slice(2)).toEqual([4, 2, 3, 4]);
-    expect(error).not.toHaveBeenCalled();
+    let host: CoreHost | null = null;
+    const stop = registerRowWriter(() => (context) => ((host = context.host), { sync: () => {} }));
+    try {
+      const s = surface(world, worker);
+      expect(await s.started).toBe(true);
+      // The worker's answers to the second and the fourth frame carry a readback each (what its core answered then).
+      let answer = 0;
+      worker.rewrite = (m) => {
+        if (m.type !== "framed") return m;
+        answer++;
+        if (answer !== 2 && answer !== 4) return m;
+        return { ...m, readbacks: [{ channel: answer, frame: m.frame - 1, bytes: Uint8Array.of(answer, 2, 3, 4).buffer }] };
+      };
+      const seen: number[][] = [];
+      const read = (channel: number, frame: number, heap: Uint8Array, at: number, length: number) => void seen.push([channel, frame, ...heap.subarray(at, at + length)]);
+      await frames(s, world, 3);
+      await frames(s, world, 3);
+      expect(host).not.toBeNull();
+      // both waited in the port's inbox, oldest first; a drain hands them once
+      expect(coreBuffers(host!).drain(read)).toBe(2);
+      expect(seen.map((r) => [r[0], ...r.slice(2)])).toEqual([
+        [2, 2, 2, 3, 4],
+        [4, 4, 2, 3, 4],
+      ]);
+      expect(coreBuffers(host!).drain(read)).toBe(0);
+      // the buffers went back to the worker with the next frame sent, to be answered into again
+      await frames(s, world, 1);
+      const spares = worker.frames().at(-1)!.spares!;
+      expect(spares.map((b) => b.byteLength)).toEqual([4, 4]);
+      expect(error).not.toHaveBeenCalled();
+    } finally {
+      stop();
+    }
   });
 });

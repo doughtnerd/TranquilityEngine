@@ -42,15 +42,17 @@ import { CoreRenderHost } from "../frame/CoreRenderHost";
 import { coreFrameHooks, type CoreFrameContext, type RowWriter, type RowWriterFactory } from "../frame/hooks";
 import { WorldScan, WorldWarnings } from "../frame/worldScan";
 import { DRAWABLE, LOD_GROUP } from "../abi";
+import { provideBuffers } from "../coreBuffers";
 import { PacketFeed, type Packet, type PacketSink } from "./packetFeed";
-import { PageUploads } from "./pageUploads";
-import type { FrameAnswers, Upload } from "./protocol";
+import { PageBuffers } from "./pageBuffers";
+import { PageUploads, type TakenUploads } from "./pageUploads";
+import type { FrameAnswers, WorkerReadback } from "./protocol";
 
 /** A frame of the page half: its summary, the packet to send (null: none) and the uploads that go with it (null: none). */
 export interface PageFrameResult {
   summary: PlanResult;
   packet: Packet | null;
-  uploads: { readonly uploads: readonly Upload[]; readonly transfer: ArrayBuffer[] } | null;
+  uploads: TakenUploads | null;
 }
 
 /** What the page half is made with: the surface's. */
@@ -106,8 +108,10 @@ export class PageFrame {
   private readonly scan: WorldScan;
   private rowWriters: RowWriter[] = [];
   private readonly packets: PacketFeed;
-  /** The bytes the row writers handed the page module, for the next packet sent (`pageUploads.ts`). */
+  /** The bytes the row writers handed the page module, and the buffers' calls, for the next packet sent (`pageUploads.ts`). */
   private readonly uploads = new PageUploads();
+  /** The host's buffers in the worker (`pageBuffers.ts`), the port `coreBuffers(host)` answers for this half's host. */
+  private buffers: PageBuffers | null = null;
   /** A view of each answers buffer the worker handed back, while the buffer lives: its bytes and its words. */
   private readonly answerBytes = new WeakMap<ArrayBuffer, Uint8Array>();
   private readonly answerWords = new WeakMap<ArrayBuffer, Uint32Array>();
@@ -172,6 +176,8 @@ export class PageFrame {
   private begin(host: CoreHost, factories: (RowWriterFactory | null)[]): void {
     this.host = host;
     host.memory.tap = this.uploads; // before any writer hands the module a byte
+    // before any writer asks for the host's buffers: theirs are the worker's (`coreBuffers.ts`)
+    provideBuffers(host, (this.buffers = new PageBuffers(host, this.uploads)));
     const parts = this.parts;
     const renderHost = (this.renderHost = new CoreRenderHost({ core: host, settings: parts.settings, cannotDraw: this.cannotDraw, pixelGrid: parts.pixelGrid, world: parts.world }));
     const context: CoreFrameContext = { host, renderHost, cannotDraw: this.cannotDraw, settings: parts.settings, pixelGrid: parts.pixelGrid };
@@ -266,6 +272,17 @@ export class PageFrame {
     this.writers.apply(host, summary);
   }
 
+  /**
+   * A `framed` answer's buffers: the readbacks the worker's core answered (into the buffers' inbox, for their reader's
+   * drain) and the bytes of this half's buffer writes, handed back for its next writes (`pageBuffers.ts`).
+   */
+  answeredBuffers(readbacks: readonly WorkerReadback[] | null, spares: readonly ArrayBuffer[] | null): void {
+    const buffers = this.buffers;
+    if (!buffers) return;
+    if (spares) buffers.handedBack(spares);
+    if (readbacks) buffers.received(readbacks);
+  }
+
   release(c: Component): void {
     for (const w of this.rowWriters) if (w.release) this.step(w, "row writer's release", () => w.release!(c));
     this.renderHost?.release(c);
@@ -297,6 +314,8 @@ export class PageFrame {
     this.renderHost?.dispose();
     this.renderHost = null;
     if (this.host.memory.tap === this.uploads) this.host.memory.tap = null;
+    provideBuffers(this.host, null);
+    this.buffers = null;
     this.uploads.clear();
     this.host.dispose();
   }
