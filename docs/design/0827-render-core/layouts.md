@@ -1227,6 +1227,14 @@ Every export of the module, in declaration order, with its allocation class (`ap
 | `batch_writes` | A0 |
 | `batch_written` | A0 |
 | `skin_palette_ptr` | A0 |
+| `execute_frame` | A2 |
+| `present_surface_attach` | A2 |
+| `present_surface_configure` | A2 |
+| `present_surface_release` | A2 |
+| `warm_request` | A1 |
+| `warm_progress` | A0 |
+| `draw_log` | A0 |
+| `device_attach_null` | A2 |
 
 
 ## 7. The blocks the exports write (not declared as tables or records)
