@@ -41,6 +41,10 @@ Code from these projects is compiled into Myco Engine's own modules. Libraries u
 
 - **Babylon.js area light LTC tables** (`areaLightsLTC.bin`, 64 KB: the two 64×64 linearly-transformed-cosine fit tables `RectAreaLight` shades with, as half floats) — Apache-2.0, copyright The Babylon.js contributors. Downloaded unmodified from https://assets.babylonjs.com/core/areaLights/areaLightsLTC.bin (SHA-256 `44d531d71dc6aa7b0192a1d9f8270c3b0f1e74ea0c95df1bdd587ec37db70891`), the file Babylon's `Lights/LTC/ltcTextureTool` fetches. The fits follow Heitz, Dupuy, Hill and Neubelt, "Real-Time Polygonal-Light Shading with Linearly Transformed Cosines" (2016).
 
+## Render core (`native/render`, compiled to `src/engine/render/core/wasm/`; ADR 0827)
+
+- **Babylon.js environment BRDF table** (`native/render/data/environment_brdf.bin`, 512 KB, compiled into the module: the 256×256 split-sum lookup table the lit colour pass samples, as rgba16float half floats) — Apache-2.0, copyright 2023 The Babylon.js team (Babylon.js's `NOTICE.md`: "Babylon.js / Copyright 2023 The Babylon.js team"). Taken from `@babylonjs/core` 9.32.0's `Misc/brdfTextureTools.js` (`_environmentBRDFBase64Texture`, an RGBD-encoded PNG, SHA-256 `f10818901fccd58cd708fef7979daa3a37294b0bca53f450dc37e1589419813d`) and decoded from RGBD to half floats by `tools/environment-brdf/make.mjs`, as Babylon's own `RGBDTextureTools.ExpandRGBDTexture` decodes it; the values are otherwise unmodified. `native/render/data/environment_brdf.json` records the source, version and the output's SHA-256. https://github.com/BabylonJS/Babylon.js
+
 ## Fonts (`src/engine/ui/fonts/`; ADR 0076)
 
 - **Inter** (variable, weights 100–900, the Latin subset as Google Fonts publishes it through `@fontsource-variable/inter` 5.3.0) — SIL Open Font License 1.1, copyright 2016 The Inter Project Authors. https://github.com/rsms/inter. The licence text is `src/engine/ui/fonts/Inter-OFL.txt`; in builds the font file carries its copyright and licence notice in its own name table, as the OFL allows. 230 characters, 48 KB as WOFF2.
