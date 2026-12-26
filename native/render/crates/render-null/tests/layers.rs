@@ -134,6 +134,15 @@ fn views_of_a_range_a_cube_and_a_face_are_made_inside_the_texture_and_refused_pa
         TextureViewDesc::layer("past", 4),
         TextureViewDesc::layers("past", 2, 3),
         TextureViewDesc::cube("four layers", 0),
+        // inside the texture, of a shape its dimension cannot have
+        TextureViewDesc {
+            layer_count: 2,
+            ..TextureViewDesc::layer("a 2D view of two layers", 0)
+        },
+        TextureViewDesc {
+            dimension: TextureViewDimension::Cube,
+            ..TextureViewDesc::layers("a cube of four layers", 0, 4)
+        },
     ] {
         assert_eq!(
             device.texture_view_create(cascades, &refused),

@@ -386,6 +386,19 @@ fn a_tier_change_and_a_new_device_make_the_array_again() {
     // the old texture went back with the views of its layers
     assert!(device.texture(medium.texture).is_none());
     assert!(device.view(layer_view).is_none());
+    // back to medium: a new texture (perhaps in the old one's pool slot), whose layer 2 is drawn through a view of its
+    // own, never the old texture's
+    let passes = host.frame(&mut device, shadow_frame(MEDIUM, Some(2)));
+    let back = host.graph.texture(names::SHADOW_CASCADES).unwrap();
+    let view = host
+        .graph
+        .targets(passes.shadow)
+        .unwrap()
+        .depth
+        .unwrap()
+        .view;
+    let shown = device.view(view).expect("a live view");
+    assert_eq!((shown.texture, shown.base_layer), (back.texture, 2));
 
     // a new device: every id is dead, the array is made on the new one and starts empty
     let mut replacement = NullDevice::new();
