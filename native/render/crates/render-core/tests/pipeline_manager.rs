@@ -235,13 +235,15 @@ impl Device for Timed {
 }
 
 /// A pass's shaders: key `k` is module `k` (named `k<k>`), but for the keys `shared` maps onto another's text, the
-/// keys whose text is `large`, and the keys with no text (`broken`), whose pipelines fail.
+/// keys whose text is `large`, the keys with no text (`broken`), whose pipelines fail, and the keys the pass can no
+/// longer describe (`dead`: a key of a generation of layouts made on a device since replaced), which fail as asked.
 #[derive(Default)]
 struct Shaders {
     names: HashMap<u32, String>,
     shared: HashMap<u32, u32>,
     large: Vec<u32>,
     broken: Vec<u32>,
+    dead: Vec<u32>,
 }
 
 impl Shaders {
@@ -259,6 +261,9 @@ impl PipelineSource for Shaders {
         u64::from(key)
     }
     fn module_text(&self, key: u32, text: &mut String) -> bool {
+        if self.dead.contains(&key) {
+            return false;
+        }
         if self.broken.contains(&key) {
             return true; // no text: the device fails what is made of it
         }
@@ -775,4 +780,227 @@ fn a_made_pipeline_answers_the_key_it_was_asked_under() {
         Some(5),
         "the new device's pipeline of key 5"
     );
+}
+
+// --- A lost device (task F7) --------------------------------------------------------------------------------------
+
+/// One frame as the core frame runs a pass: `plan`'s stages, the pass's `setup` asking for `keys` (each with the
+/// fallback `fallbacks` names for it, if any), then the manager's service, then one draw of each key asked. Returns the
+/// frame and the slots asked.
+fn pass_frame(
+    core: &mut Core,
+    device: &mut Timed,
+    source: &Shaders,
+    keys: &[u32],
+    fallbacks: &[(u32, u32)],
+) -> (Frame, Vec<u32>) {
+    let gap = FRAME + std::mem::take(&mut device.busy);
+    advance(gap);
+    gpu::run(&mut core.gpu, &mut core.frame);
+    pipeline::run(&mut core.pipeline, &mut core.frame);
+    let out = core.frame.pipeline;
+    let slots: Vec<u32> = keys
+        .iter()
+        .map(|&key| {
+            let fallback = fallbacks
+                .iter()
+                .find(|(of, _)| *of == key)
+                .map_or(NO_SLOT, |&(_, fallback)| {
+                    core.pipeline.pipelines.request(fallback, NO_SLOT)
+                });
+            core.pipeline.pipelines.request(key, fallback)
+        })
+        .collect();
+    device.poll();
+    pipeline::service(
+        &mut core.pipeline,
+        &mut core.gpu.context,
+        &mut core.frame,
+        device,
+        source,
+    )
+    .expect("the device is not lost");
+    let drawn = slots
+        .iter()
+        .map(|&slot| core.pipeline.pipelines.resolve(slot))
+        .collect();
+    (Frame { gap, out, drawn }, slots)
+}
+
+/// The keys `device` made pipelines of, by their labels (`test/shaders/k<key>`), in the order made.
+fn pipelines_made(device: &Timed) -> Vec<u32> {
+    device
+        .made
+        .iter()
+        .filter(|(kind, _)| *kind == "pipeline")
+        .map(|(_, label)| label.trim_start_matches("test/shaders/k").parse().unwrap())
+        .collect()
+}
+
+#[test]
+fn a_key_of_a_dead_generation_is_forgotten_on_the_new_device_and_fails_nothing() {
+    // Keys 1 to 3 are a pass's of the first device's layouts (generation 1); on the replacement the pass makes new
+    // layouts (generation 2) and asks for keys 11 to 13 in their place, and for key 0 (no generation: a present key)
+    // again. It can no longer describe 1 to 3 (`dead`): asked again, each would fail and post an error.
+    let mut device = Timed::new();
+    let mut shaders = Shaders::with_keys([0, 1, 2, 3, 11, 12, 13]);
+    let mut core = Core::new();
+    let old = [0, 1, 2, 3];
+    let mut slots = Vec::new();
+    for _ in 0..40 {
+        slots = pass_frame(&mut core, &mut device, &shaders, &old, &[]).1;
+    }
+    assert_eq!(core.pipeline.pipelines.stats(), &[0, 4, 0]);
+
+    shaders.dead = vec![1, 2, 3];
+    let mut replaced = Timed::new();
+    let new = [0, 11, 12, 13];
+    let (first, _) = pass_frame(&mut core, &mut replaced, &shaders, &new, &[]);
+    assert!(
+        first.drawn.iter().all(|id| id.is_null()),
+        "no id of the old device is drawn with"
+    );
+    let mut failed = 0;
+    for _ in 0..40 {
+        let (frame, _) = pass_frame(&mut core, &mut replaced, &shaders, &new, &[]);
+        failed += frame.out.failed;
+    }
+    for &slot in &slots[1..] {
+        assert_eq!(
+            core.pipeline.pipelines.state(slot),
+            Some(KeyState::Forgotten),
+            "a key nothing asked for on the new device"
+        );
+    }
+    let mut made = pipelines_made(&replaced);
+    made.sort_unstable();
+    assert_eq!(
+        made,
+        [0, 11, 12, 13],
+        "made on the new device: what it asked for, once each"
+    );
+    assert_eq!(failed, 0, "no key failed");
+    assert_eq!(
+        core.pipeline.pipelines.stats(),
+        &[0, 4, 0],
+        "the forgotten keys count as neither pending nor failed"
+    );
+    // A forgotten key asked for later is made then.
+    shaders.dead.clear();
+    for _ in 0..40 {
+        pass_frame(&mut core, &mut replaced, &shaders, &[0, 11, 12, 13, 2], &[]);
+    }
+    assert_eq!(
+        core.pipeline.pipelines.state(slots[2]),
+        Some(KeyState::Ready)
+    );
+    assert_eq!(
+        pipelines_made(&replaced)
+            .iter()
+            .filter(|&&k| k == 2)
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn a_key_a_pass_only_draws_with_is_made_again_on_the_new_device_with_its_fallback() {
+    // A pass that keeps its slots across frames and draws with them (`resolve`), without asking again, still has its
+    // pipeline on the new device: the draw asks for it. Its fallback, asked for nowhere, comes with it.
+    let mut device = Timed::new();
+    let shaders = Shaders::with_keys([0, 1]);
+    let mut core = Core::new();
+    let mut slots = Vec::new();
+    for _ in 0..40 {
+        slots = pass_frame(&mut core, &mut device, &shaders, &[1], &[(1, 0)]).1;
+    }
+    let fallback = core.pipeline.pipelines.request(0, NO_SLOT);
+    assert_eq!(core.pipeline.pipelines.stats(), &[0, 2, 0]);
+    let mut replaced = Timed::new();
+    let mut last = Frame::default();
+    for _ in 0..40 {
+        last = core.frame(&mut replaced, &shaders, &slots);
+    }
+    assert!(!last.drawn[0].is_null());
+    assert_eq!(core.pipeline.pipelines.key_of(last.drawn[0]), Some(1));
+    assert_eq!(
+        core.pipeline.pipelines.state(fallback),
+        Some(KeyState::Ready)
+    );
+    let mut made = pipelines_made(&replaced);
+    made.sort_unstable();
+    assert_eq!(made, [0, 1]);
+}
+
+#[test]
+fn the_warm_up_asked_before_a_loss_drains_on_the_new_device_and_a_dead_key_does_not_hold_it() {
+    // The host asked for keys 0 to 5 behind its loading screen and does not ask again; the device is lost with some
+    // of them made. On the replacement they are all made, the warm-up counts them once each and drains; a pass's key
+    // of the dead generation (9) neither holds the drain nor fails.
+    let mut device = Timed::new();
+    let mut shaders = Shaders::with_keys([0, 1, 2, 3, 4, 5, 9]);
+    let mut core = Core::new();
+    pipeline::warm_request(
+        &mut core.pipeline,
+        &[0u32, 1, 2, 3, 4, 5]
+            .iter()
+            .flat_map(|key| key.to_le_bytes())
+            .collect::<Vec<u8>>(),
+    );
+    for _ in 0..4 {
+        pass_frame(&mut core, &mut device, &shaders, &[9], &[]);
+    }
+    let midway = pipeline::warm_progress(&core.pipeline);
+    assert_eq!(midway.asked, 6);
+    assert!(!midway.drained, "lost in the middle of the warm-up");
+
+    shaders.dead = vec![9];
+    let mut replaced = Timed::new();
+    let mut failed = 0;
+    let mut frames = 0;
+    while !pipeline::warm_progress(&core.pipeline).drained {
+        let (frame, _) = pass_frame(&mut core, &mut replaced, &shaders, &[], &[]);
+        failed += frame.out.failed;
+        frames += 1;
+        assert!(frames < 200, "the warm-up drains on the new device");
+    }
+    let done = pipeline::warm_progress(&core.pipeline);
+    assert_eq!((done.asked, done.ready, done.failed), (6, 6, 0));
+    assert_eq!(failed, 0);
+    let mut made = pipelines_made(&replaced);
+    made.sort_unstable();
+    assert_eq!(made, [0, 1, 2, 3, 4, 5]);
+}
+
+#[test]
+fn two_losses_in_a_row_make_each_key_once_on_the_last_device() {
+    let mut first = Timed::new();
+    let shaders = Shaders::with_keys([0, 1, 2, 3]);
+    let mut core = Core::new();
+    for _ in 0..40 {
+        pass_frame(&mut core, &mut first, &shaders, &[0, 1, 2], &[]);
+    }
+    // The second device is lost after one frame (its keys started, none ready), the third keeps going.
+    let mut second = Timed::new();
+    let (on_second, _) = pass_frame(&mut core, &mut second, &shaders, &[0, 3], &[]);
+    assert!(on_second.drawn.iter().all(|id| id.is_null()));
+    let mut third = Timed::new();
+    let mut last = Frame::default();
+    let mut slots = Vec::new();
+    for _ in 0..40 {
+        (last, slots) = pass_frame(&mut core, &mut third, &shaders, &[0, 3], &[]);
+    }
+    assert!(last.drawn.iter().all(|id| !id.is_null()));
+    let mut made = pipelines_made(&third);
+    made.sort_unstable();
+    assert_eq!(
+        made,
+        [0, 3],
+        "each key the third device was asked for, once; 1 and 2 forgotten"
+    );
+    assert_eq!(
+        core.pipeline.pipelines.state(slots[1]),
+        Some(KeyState::Ready)
+    );
+    assert_eq!(core.pipeline.pipelines.stats(), &[0, 2, 0]);
 }
