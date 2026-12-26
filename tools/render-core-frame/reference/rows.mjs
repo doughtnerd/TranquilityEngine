@@ -8,8 +8,9 @@
 // - A row whose target is "not the reference" drops its core-against-Babylon figures (`change` null, kept as
 //   `babylonChange` for the record) and takes the status "equal to the scene" when every core capture is, else
 //   "<n> texel(s) off the scene" (the worst capture), or "not judged against the scene" when no reference was made.
-// - The proof (`referenceProof`): where both renderers agree (the sun's cascades and plain map), both must be equal to
-//   the scene; a Babylon layer off there says the reference is wrong, not the core.
+// - The proof (`referenceProof`): where both renderers agree (the sun's cascades and plain map, less any target of
+//   the "not the reference" table), both must be equal to the scene; a Babylon layer off there says the reference is
+//   wrong, not the core.
 import { channelOf } from "../shadows/lib.mjs";
 import { judgeLayer } from "./judge.mjs";
 import { notReferenceEntry } from "./notReference.mjs";
@@ -57,15 +58,7 @@ export function judgeShadowRows(rows, captures, scene, { read, sample = null } =
         const image = layer.map === "shadow.point" ? channelOf(got.image, 0) : got.image;
         const j = judgeLayer(image.data, made.reference, image.width, image.height, made.encoding, made.names);
         const notes = [...made.notes];
-        let verdict = j.verdict;
-        if (j.off && made.alternate) {
-          const alt = judgeLayer(image.data, made.alternate.reference, image.width, image.height, made.encoding, made.names);
-          if (alt.off < j.off) {
-            notes.push(`${alt.verdict} ${made.alternate.label} (${j.verdict} as its list of every caster draws it)`);
-            Object.assign(j, alt);
-            verdict = `${alt.verdict} (${made.alternate.label})`;
-          }
-        }
+        const verdict = j.verdict;
         if (j.mirroredOff < j.off) notes.push(`${j.mirroredOff} texel(s) off with the reference's rows reversed: the stored row order is not the one the reference assumes (FLIP_Y)`);
         side.push({ load: c.load, capture: c.capture, verdict, off: j.off, silhouette: j.silhouette, acceptedAtSilhouette: j.acceptedAtSilhouette, snapped: j.snapped ?? 0, largest: j.largest, offBy: j.offBy, missing: j.missing, extra: j.extra, mirroredOff: j.mirroredOff, notes });
       }
@@ -94,7 +87,8 @@ export function judgeShadowRows(rows, captures, scene, { read, sample = null } =
 export function referenceProof(rows) {
   let checked = 0, babylonOff = 0, coreOff = 0;
   for (const r of rows) {
-    if (!PROVEN_ON.includes(r.map) || !r.scene) continue;
+    // a target where Babylon is not the reference proves nothing of the reference: the two renderers need not agree
+    if (!PROVEN_ON.includes(r.map) || !r.scene || r.notReference) continue;
     for (const s of r.scene.babylon) {
       checked++;
       if (s.off !== 0) babylonOff++;

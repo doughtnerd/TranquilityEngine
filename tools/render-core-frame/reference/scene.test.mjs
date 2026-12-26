@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { CAMERA, yawPitch } from "../fixtures/basic3d.mjs";
 import { BULB, objects } from "../fixtures/shadows3d.mjs";
-import { cascadeHistory, heldPoses, layerReference, lightRow, loadScene } from "./scene.mjs";
+import { cascadeHistory, heldPoses, layerReference, lightRow, loadScene, movingAt } from "./scene.mjs";
 import { spotView } from "./views.mjs";
 
 const DIR = fileURLToPath(new URL("../fixtures/shadows3d/", import.meta.url));
@@ -97,6 +97,30 @@ test("each layer kind holds the casters the README puts in it", () => {
   assert.ok(Math.abs(t - ((d + 0.05) / (0.05 + BULB.range) + 0.0005)) < 2 ** -10, `${t}`);
   const plain = at({ map: "shadow.plain", light: "Sun", width: 1024, height: 1024 });
   assert.ok(plain.reference.id.some((i) => i >= 0));
+});
+
+test("R113: cascade 3 holds the local bays' casters its box holds, though the camera's shadowed sides leave them out", () => {
+  // H6's GPU run: the core's cascade 3 was 2 texels off with them and 1,147 off without them, by cache history; the
+  // reference expects the one map, whatever drew it, and says nothing of two lists
+  const c = capture();
+  const history = cascadeHistory(scene, [c]);
+  const c3 = layerReference(scene, c, { map: "shadow.cascades", light: "Sun", cascade: 3, width: 1024, height: 1024 }, history);
+  for (const name of ["spot-caster", "spot-caster-2", "point-caster-px"]) assert.ok(count(c3, name) > 0, `${name} in cascade 3`);
+  assert.deepEqual(c3.notes, []);
+  assert.equal("alternate" in c3, false);
+});
+
+test("a mover at a moving step is drawn by the moving pass (the box and the camera's shadowed sides), else as a still caster", () => {
+  const mover = { name: "mover-sun" };
+  for (const step of ["enter", "restore", "next", "still"]) assert.equal(movingAt({ step }, mover), true, step);
+  for (const step of [null, "drawn", "settled"]) assert.equal(movingAt({ step }, mover), false, String(step));
+  assert.equal(movingAt({ step: "restore" }, { name: "spot-caster" }), false, "only the sequence's movers move");
+  // the sun's mover, in view, is inside the sides: in cascade 2 while it moves and once it has settled
+  const layer = { map: "shadow.cascades", light: "Sun", cascade: 2, width: 1024, height: 1024 };
+  for (const step of ["restore", "settled"]) {
+    const c = capture({ step, moved: 1 });
+    assert.ok(count(layerReference(scene, c, layer, cascadeHistory(scene, [c])), "mover-sun") > 0, step);
+  }
 });
 
 test("the movers are where the capture held them: the point face's mover texels move", () => {

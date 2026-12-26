@@ -213,11 +213,26 @@ export function cascadeHistory(scene, captures, sizeOf = () => 1024) {
 }
 
 /**
+ * The cache sequence's steps at which the movers are moving by the core's rule (moved within their settle frames:
+ * shadows/lib.mjs `SEQUENCE_STEPS`; `still` is the first frame after they stopped, inside the settle frames).
+ */
+export const MOVING_STEPS = Object.freeze(["enter", "restore", "next", "still"]);
+
+/**
+ * Whether the caster `c` is a mover at `capture` (the core's caster rows' `moving` bit): a node the sequence moves
+ * (shadows/lib.mjs `MOVERS`, the name prefix "mover") at a step of `MOVING_STEPS`. A cascade draws it in its moving
+ * pass, which tests the camera's shadowed sides; at the stations and at `drawn` and `settled` it is still.
+ */
+export function movingAt(capture, c) {
+  return c.name.startsWith("mover") && MOVING_STEPS.includes(capture.step);
+}
+
+/**
  * The reference of one captured layer (`layer`: a resolved shadow layer, shadows/lib.mjs: `map`, `light`, `cascade`,
- * `face`, `width`, `height`) of `capture`: `{ reference: { depth, id }, alternate, encoding, names, view, notes }`
- * (`alternate`: `{ label, reference }` for a cascade whose still caster list holds more than its list of every caster,
- * the map that list draws), or null when the
- * reference does not judge it (an unlit slot, a light the scene file does not list). `cascades`: `cascadeHistory`'s.
+ * `face`, `width`, `height`) of `capture`: `{ reference: { depth, id }, encoding, names, view, notes }`, or null when
+ * the reference does not judge it (an unlit slot, a light the scene file does not list). `cascades`:
+ * `cascadeHistory`'s. A cascade holds one map whatever the cache's history (R113): every still caster its box holds,
+ * and the movers its moving pass draws over it (the box and the camera's shadowed sides).
  */
 export function layerReference(scene, capture, layer, cascades) {
   const light = scene.lights.find((l) => l.name === layer.light);
@@ -229,7 +244,7 @@ export function layerReference(scene, capture, layer, cascades) {
   const depthBias = f32(light.depthBias), nb = f32(light.normalBias);
   const size = layer.width;
   const notes = [];
-  let view, objects, stillList = null;
+  let view, objects;
   if (layer.map === "shadow.cascades") {
     const drawn = cascades?.get(capture)?.[layer.cascade];
     if (!drawn) return null;
@@ -237,14 +252,11 @@ export function layerReference(scene, capture, layer, cascades) {
     const sides = shadowedSides(cam, row.direction);
     const box = cascadePlanes(drawn.transform);
     const big = (c) => bigEnough(c.box, cam.eye, tier.threshold);
-    // the lists of every caster and of the movers test the sides; the still list does not (mod.rs 1017, cascades.rs 188)
-    objects = placed.filter((c) => boxInPlanes(c.box, [...box, ...sides]) && big(c));
-    const still = placed.filter((c) => boxInPlanes(c.box, box) && big(c));
-    const only = still.filter((c) => !objects.includes(c)).map((c) => c.name);
-    if (only.length) {
-      notes.push(`the camera's shadowed sides leave out ${only.join(", ")}, which the still caster list keeps: what the layer holds depends on whether its list of every caster or its still list drew it (a finding on the core: the same scene, two maps by cache history)`);
-      stillList = still;
-    }
+    // R113, one scene, one map: what a layer keeps (drawn by its still list or its list of every caster) is every
+    // caster its box holds and the small-caster rule keeps (cascades.rs 220 to 229: the box's six planes alone); the
+    // camera's shadowed sides cull only the movers drawn over it in their own frame (the moving pass)
+    const moving = (c) => movingAt(capture, c);
+    objects = placed.filter((c) => big(c) && boxInPlanes(c.box, box) && (!moving(c) || boxInPlanes(c.box, sides)));
     const texels = kernelTexels(light.softness);
     view = { transform: drawn.transform, encoding: "cascade", depthBias, normalBias: f32(cascadeNormalBias(nb, drawn.projection[0], size, texels)), light: { direction: lightDirection(row.direction) } };
   } else if (layer.map === "shadow.plain") {
@@ -265,6 +277,5 @@ export function layerReference(scene, capture, layer, cascades) {
     view = { transform: face.transform, encoding: "point", depthBias, normalBias: nb, light: { position: row.position }, near: LOCAL_SHADOW_NEAR, far: row.range };
   } else return null;
   const reference = castMap(view, objects, layer.width, layer.height);
-  const alternate = stillList ? { label: "as its still caster list draws it", reference: castMap(view, stillList, layer.width, layer.height) } : null;
-  return { reference, alternate, encoding: view.encoding, names, view, notes };
+  return { reference, encoding: view.encoding, names, view, notes };
 }

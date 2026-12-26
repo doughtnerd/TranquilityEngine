@@ -17,8 +17,9 @@
 //
 // Which casters each view draws (mod.rs 1017 to 1100, `big_enough` 445): a cascade's and a plain map's casters are
 // those whose box meets the view's planes (the near plane dropped: `cascade_planes`, views.rs 397) and that are big
-// enough (radius over distance from the camera at least the tier's threshold); a cascade's lists of every caster and of
-// the movers also test the camera's shadowed sides (`shadowed_sides`, views.rs 546), its still list does not.
+// enough (radius over distance from the camera at least the tier's threshold); a cascade's moving list alone also tests
+// the camera's shadowed sides (`shadowed_sides`, views.rs 546): its still list and its list of every caster, whose
+// layers the cache keeps, test the box alone (R113, render-core `casters/cascades.rs`).
 import { HALF_Z, UP, add, dot, fromValues, frustumPlanes, invert, lookAtLH, multiply, normalize, orthoOffCenterLH, perspectiveFovLH, round, scale, sub, transformCoordinates, translation } from "./matrix.mjs";
 
 const f32 = Math.fround;
