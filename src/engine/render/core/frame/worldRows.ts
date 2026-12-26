@@ -540,7 +540,7 @@ class WorldRows implements RowWriter {
    * kind, flags and cutoff are the material writer's answer (`rowState`) and part of the run's key, so a material that
    * resolves to another kind gets a run of its own.
    */
-  private runFor(r: StaticPaths, src: ModelMesh, slots: readonly { readonly surface: SurfaceInfo }[]): MaterialRun {
+  private runFor(r: MeshRenderer | StaticPaths, src: ModelMesh, slots: readonly { readonly surface: SurfaceInfo }[]): MaterialRun {
     const surfaces = src.surfaces.length ? src.surfaces : [DEFAULT_SLOT];
     const port = materialRunsOf(this.host), state = this.state;
     const paths: string[] = [];
@@ -551,7 +551,9 @@ class WorldRows implements RowWriter {
       const surface = surfaces[j]!;
       let slot = 0;
       while (slot < slots.length && slots[slot]!.surface !== surface) slot++;
-      const path = r.materials[slot] || r.material || "";
+      // A renderer's slot: the port's key (an override or instance has its own); a static row's: its asset's path, as
+      // streamed rows have no override.
+      const path = r instanceof MeshRenderer ? port.slotPath(r, slot, surface) : r.materials[slot] || r.material || "";
       paths.push(path);
       port.rowState(surface, path, state);
       states.push({ kind: state.kind, flags: state.flags, alphaCutoff: state.alphaCutoff });
