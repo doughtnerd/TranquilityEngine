@@ -80,7 +80,9 @@ function cascadeCase(r: Sequence, index: number, out: string[]): void {
   const camera = new FreeCamera("eye", new Vector3(r.in(-200, 200), r.in(1, 60), r.in(-200, 200)), scene);
   camera.rotation.set(r.in(-1.2, 1.2), r.in(-3.1, 3.1), 0);
   camera.fov = r.in(0.5, 1.4);
-  camera.minZ = Math.fround([0.1, 0.3, 1, 0.05][r.below(4)]!);
+  // The near plane as the engine gives it to Babylon (a camera's `near`, a short decimal), which the core reads back from
+  // its row's f32 (`Followed::of_row`, task C21); the other inputs are the f32s the core's columns hold.
+  camera.minZ = [0.1, 0.3, 1, 0.05][r.below(4)]!;
   camera.maxZ = [1000, 500, 2000, 300][r.below(4)]!;
   scene.activeCamera = camera;
   const viewMatrix = camera.getViewMatrix(true);

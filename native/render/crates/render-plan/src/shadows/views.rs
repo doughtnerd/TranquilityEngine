@@ -94,6 +94,71 @@ pub fn splits(near: f64, camera_far: f64, max_z: f64, lambda: f64, count: usize)
     out
 }
 
+/// The casters' box Babylon's cascaded generator fits each cascade's depth range to (`_shadowCastersBoundingInfo`),
+/// as the engine makes it (task C21): `instanceBounds.ts`' `InstanceBounds.take` for every casting drawable (its mesh's
+/// own box under its `f32` world matrix, Arvo's centre and half-extents summed in `f64` in that order, `min = centre −
+/// half`, `max = centre + half`, no rounding), the union over the casters (`_computeShadowCastersBoundingInfo`'s
+/// `minimizeInPlace` and `maximizeInPlace` of each batch source's box). Not the cull's `world_bounds`: those are summed
+/// in `f32` and rounded outwards (`render-core/src/cull/bounds.rs`), a few float steps wider, which moved the far
+/// cascades' depth ranges and so their depth.
+#[derive(Clone, Copy, Debug)]
+pub struct CasterBox {
+    lo: Vec3,
+    hi: Vec3,
+}
+
+impl Default for CasterBox {
+    fn default() -> Self {
+        CasterBox {
+            lo: [f64::INFINITY; 3],
+            hi: [f64::NEG_INFINITY; 3],
+        }
+    }
+}
+
+impl CasterBox {
+    /// Takes in a caster: `local` its mesh's box (min `x, y, z`, max `x, y, z`), `world` its matrix (Babylon's layout,
+    /// the translation at `[12..14]`).
+    pub fn take(&mut self, local: &[f32; 6], world: &[f32; 16]) {
+        let l = local.map(|v| v as f64);
+        let m = world.map(|v| v as f64);
+        let (cx, cy, cz) = (
+            (l[0] + l[3]) / 2.0,
+            (l[1] + l[4]) / 2.0,
+            (l[2] + l[5]) / 2.0,
+        );
+        let (ex, ey, ez) = (
+            (l[3] - l[0]) / 2.0,
+            (l[4] - l[1]) / 2.0,
+            (l[5] - l[2]) / 2.0,
+        );
+        let centre = [
+            m[0] * cx + m[4] * cy + m[8] * cz + m[12],
+            m[1] * cx + m[5] * cy + m[9] * cz + m[13],
+            m[2] * cx + m[6] * cy + m[10] * cz + m[14],
+        ];
+        let half = [
+            m[0].abs() * ex + m[4].abs() * ey + m[8].abs() * ez,
+            m[1].abs() * ex + m[5].abs() * ey + m[9].abs() * ez,
+            m[2].abs() * ex + m[6].abs() * ey + m[10].abs() * ez,
+        ];
+        for a in 0..3 {
+            let (lo, hi) = (centre[a] - half[a], centre[a] + half[a]);
+            if lo < self.lo[a] {
+                self.lo[a] = lo;
+            }
+            if hi > self.hi[a] {
+                self.hi[a] = hi;
+            }
+        }
+    }
+
+    /// The union's min and max; `None` when it took no caster.
+    pub fn get(&self) -> Option<(Vec3, Vec3)> {
+        (self.lo[0] <= self.hi[0]).then_some((self.lo, self.hi))
+    }
+}
+
 /// The camera the cascades follow: the first view row with `view_flags::MAIN`, read from its row.
 #[derive(Clone, Copy, Debug)]
 pub struct Followed {
@@ -102,6 +167,9 @@ pub struct Followed {
     pub view: Mat,
     /// Its place, origin-relative.
     pub eye: Vec3,
+    /// `minZ` and `maxZ` as Babylon's camera holds them: the row's `f32` read as the shortest decimal that rounds to
+    /// it (`super::decimal`), the number the engine gave both (a camera's `near` of `0.1`, not `0.100000001490116`),
+    /// which the splits, the frustum's corners and a local light's camera depth are worked out from (task C21).
     pub near: f64,
     /// 0: an infinite far plane (Babylon's `maxZ` 0).
     pub far: f64,
@@ -131,8 +199,8 @@ impl Followed {
         Followed {
             view: *view,
             eye,
-            near: near as f64,
-            far: far as f64,
+            near: super::decimal(near),
+            far: super::decimal(far),
             sx: projection[0],
             sy: projection[5],
             orthographic: ortho,

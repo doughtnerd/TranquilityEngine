@@ -5,7 +5,9 @@
 //!
 //! - a cascaded light's cascades are `CascadedShadowGenerator`'s as the engine configures it (`babylon/shadowPasses.ts`:
 //!   stabilised, `lambda` from `FrameSettings.cascade_lambda`, `shadowMaxZ` the tier's `shadow_distance`, the depth clamp
-//!   on unless the light's filter is PCSS, WebGPU's half-Z depth), with the cascade cache's guard ([`views`]); the row's
+//!   on unless the light's filter is PCSS, WebGPU's half-Z depth), with the cascade cache's guard ([`views`]), fitted to
+//!   the casters' box the engine gives Babylon ([`CasterBox`]) and the camera's planes as the engine gives them, so every
+//!   cascade's matrix is Babylon's to the bit (task C21, `tests/cascade_bits.rs`); the row's
 //!   other values are the hybrid writer's (`babylon/coreCascades.ts`' `writeRows`: the near plane opened, the camera's
 //!   position and the small-caster threshold, the normal bias grown by the cascade's texel, `light_dir`);
 //!   a cascade's planes are its six, then the followed camera's sides the light does not shine in through on a frame
@@ -51,6 +53,8 @@ mod babylon;
 mod cache;
 mod pow;
 mod views;
+
+pub use views::CasterBox;
 
 use babylon::{frustum_planes, Mat};
 use cache::{decide, CachedCascade, Draw, FaceCache, Wanted};
@@ -292,7 +296,8 @@ pub struct ShadowIn<'a> {
     pub view_rows: u32,
     /// The first pass row after the host's (`FrameSettings.pass_count`).
     pub pass_first: u32,
-    /// The casters' box in the world, origin-relative (`min`, `max`); `None` when nothing casts.
+    /// The casters' box in the world, origin-relative (`min`, `max`), as [`CasterBox`] makes it from the casting
+    /// drawables (the box Babylon's cascades are fitted to, to the bit); `None` when nothing casts.
     pub casters: Option<([f64; 3], [f64; 3])>,
     /// The device the maps live on (a new one holds none of them).
     pub epoch: u32,
