@@ -335,3 +335,73 @@ fn a_draw_waiting_for_its_pipeline_is_skipped_and_counted_then_drawn_the_frame_i
     // passes' draws, frame 2 the geometry pass's alone)
     assert_eq!(skipped, [0, 2, 1, 0, 1, 0]);
 }
+
+/// The material uniform as the frame's writes left it: the bytes of the buffer labelled `gbuffer/materials/scene`.
+fn material_bytes(device: &mut Watched) -> Vec<u8> {
+    let id = device
+        .inner
+        .log()
+        .made_of(render_null::MadeKind::Buffer)
+        .filter(|made| made.label == "gbuffer/materials/scene")
+        .last()
+        .expect("the material buffer")
+        .id;
+    let mut bytes = Vec::new();
+    for (buffer, offset, data) in device.take_writes() {
+        if buffer.0 != id {
+            continue;
+        }
+        let end = offset as usize + data.len();
+        if bytes.len() < end {
+            bytes.resize(end, 0);
+        }
+        bytes[offset as usize..end].copy_from_slice(&data);
+    }
+    bytes
+}
+
+/// Float `at` of material row `row`'s record (256 bytes a row).
+fn record_float(bytes: &[u8], row: usize, at: usize) -> f32 {
+    let from = row * 256 + 4 * at;
+    f32::from_le_bytes(bytes[from..from + 4].try_into().unwrap())
+}
+
+#[test]
+fn a_rotated_rows_record_carries_its_rotations_cosine_and_sine_and_an_unrotated_one_zeros() {
+    // the template's `transform_uv` reads `extra.zw` (floats 14 and 15 of the record): Babylon's `wAng` as its cosine
+    // and sine; a rotation of 0 leaves them 0, the record as before the column had a rotation
+    let mut device = Watched::new();
+    let mut host = Host::new();
+    host.views = vec![ViewRow::camera(WHOLE)];
+    host.begin();
+    let mesh = host.cube(&mut device);
+    let rotated = host.material(material_surface::OPAQUE, 0);
+    host.material_uv_rotation(rotated, 0.5);
+    let plain = host.material(material_surface::OPAQUE, 0);
+    for (at, material) in [rotated, plain].into_iter().enumerate() {
+        let batch = host.batch(mesh, material);
+        host.drawable(batch, at_x(2.0 * at as f32));
+    }
+    host.plan();
+    device.take_writes();
+    host.execute(&mut device);
+    let bytes = material_bytes(&mut device);
+    let row = |handle| gbuffer_host::common::row(handle);
+    let turn = [(0.5f64).cos() as f32, (0.5f64).sin() as f32];
+    assert_eq!(
+        [
+            record_float(&bytes, row(rotated), 14),
+            record_float(&bytes, row(rotated), 15)
+        ],
+        turn
+    );
+    assert_eq!(
+        [
+            record_float(&bytes, row(plain), 14),
+            record_float(&bytes, row(plain), 15)
+        ],
+        [0.0, 0.0]
+    );
+    // the scale and offset beside it, as written
+    assert_eq!(record_float(&bytes, row(rotated), 16), 1.0);
+}

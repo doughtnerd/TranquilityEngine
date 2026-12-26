@@ -521,6 +521,8 @@ thread_local! {
 pub struct Watched {
     pub inner: NullDevice,
     pub passes: Vec<SeenPass>,
+    /// Every buffer write's buffer, offset and bytes, since the last [`Watched::take_writes`].
+    pub writes: Vec<(BufferId, u64, Vec<u8>)>,
 }
 
 impl Watched {
@@ -528,7 +530,13 @@ impl Watched {
         Watched {
             inner: NullDevice::new(),
             passes: Vec::new(),
+            writes: Vec::new(),
         }
+    }
+
+    /// The buffer writes since the last call.
+    pub fn take_writes(&mut self) -> Vec<(BufferId, u64, Vec<u8>)> {
+        std::mem::take(&mut self.writes)
     }
 
     /// The geometry passes recorded since the last call.
@@ -559,7 +567,10 @@ impl Device for Watched {
         quiet(|| self.inner.buffer_create(desc))
     }
     fn buffer_write(&mut self, buffer: BufferId, offset: u64, data: &[u8]) -> DeviceResult<()> {
-        quiet(|| self.inner.buffer_write(buffer, offset, data))
+        quiet(|| {
+            self.writes.push((buffer, offset, data.to_vec()));
+            self.inner.buffer_write(buffer, offset, data)
+        })
     }
     fn buffer_destroy(&mut self, buffer: BufferId) {
         quiet(|| self.inner.buffer_destroy(buffer))

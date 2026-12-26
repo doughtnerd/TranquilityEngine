@@ -555,7 +555,10 @@ class MaterialRows implements RowWriter, MaterialRuns {
       // A transform an animation drives is live on Babylon's textures (`modelMaterials.ts` 139): `babylonUv`
       // (`babylon/textureTransform.ts` 40 to 52; not imported: nothing under `render/babylon/`), unflipped (a
       // compressed image, whose flip is in its matrix, is the fallback here), with `wAng` the rotation (50, set at
-      // `liveTextureTransforms.ts` 57, centre 0).
+      // `liveTextureTransforms.ts` 57, centre 0). Babylon's matrix then rotates about the UV origin, scales and
+      // offsets, which the geometry template's `transform_uv` does with these columns (`uvRotation` as its cosine and
+      // sine, `native/render/shaders/geometry.wgsl`):
+      //   u' = uScale * (cos * u - sin * v) + uOffset,   v' = vScale * (sin * u + cos * v) + vOffset.
       const c = Math.cos(live.rotation), sn = Math.sin(live.rotation), sx = live.scale[0], sy = live.scale[1];
       uv[0] = sx;
       uv[1] = sy;

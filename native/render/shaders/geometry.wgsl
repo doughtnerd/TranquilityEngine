@@ -83,7 +83,9 @@ struct Material {
     surface: vec4f,
     // x: the reactive value (the upscaler's mask, geometryFlags.ts); y: the dielectric F0, 0.04 for Babylon's IOR of 1.5
     // times the material's F0 factor (the material's `f0_factor` column, Babylon's `metallicF0Factor`, the material's
-    // specular intensity: builtinMaterials.ts 115; pbrBaseMaterial.pure.js 1653-1662); zw: 0.
+    // specular intensity: builtinMaterials.ts 115; pbrBaseMaterial.pure.js 1653-1662); zw: the
+    // cosine and sine of the UV rotation (the material's `uv_rotation` column, Babylon's `wAng`), both 0 for none
+    // (`transform_uv`).
     extra: vec4f,
     // The UV transform of every texture (the material's `uv_transform` column): xy the scale, zw the offset, a zero
     // scale read as 1 (`transform_uv`).
@@ -184,12 +186,20 @@ fn clip_position(view_projection: mat4x4f, world: mat4x4f, position: vec3f) -> v
 }
 
 // The UV a texture is read at: Babylon's texture matrix times the UV (samplerVertexImplementation 3: `(matrix *
-// vec4f(uv, 1, 0)).xy`, made in the vertex stage), for the matrix a texture with no rotation has (texture.pure.js
-// 420-430 and 482-487, `getTextureMatrix`'s rows: `u * uScale + uOffset`, `v * vScale + vOffset`, no V flip), xy the
-// scale and zw the offset. A zero scale is read as 1 (the column's rule for a row the host has not given it).
-fn transform_uv(uv: vec2f, transform: vec4f) -> vec2f {
+// vec4f(uv, 1, 0)).xy`, made in the vertex stage), `transform` xy the scale and zw the offset, `turn` the cosine and
+// sine of the rotation. With no rotation that is `getTextureMatrix`'s rows (texture.pure.js 482-487: `u * uScale +
+// uOffset`, `v * vScale + vOffset`, no V flip); with one it is the matrix the engine's textures are given for a live
+// transform (`babylon/liveTextureTransforms.ts`: `homogeneousRotationInUVTransform`, the rotation centre at 0;
+// texture.pure.js 468-479: rotation about Z by `wAng`, then the scale, then the offset):
+//   u' = uScale * (cos * u - sin * v) + uOffset,   v' = vScale * (sin * u + cos * v) + vOffset.
+// The host writes the offsets for that order (`frame/materialRows.ts`, as `babylon/textureTransform.ts`'s `babylonUv`).
+// A zero scale is read as 1 and a zero `turn` as no rotation (the columns' rule for a row the host has not given
+// them); a rotation of 0 (`turn` (1, 0)) gives the unrotated UV exactly.
+fn transform_uv(uv: vec2f, transform: vec4f, turn: vec2f) -> vec2f {
     let scale = select(transform.xy, vec2f(1.0), transform.xy == vec2f(0.0));
-    return uv * scale + transform.zw;
+    let cs = select(turn, vec2f(1.0, 0.0), all(turn == vec2f(0.0)));
+    let turned = vec2f(uv.x * cs.x - uv.y * cs.y, uv.x * cs.y + uv.y * cs.x);
+    return turned * scale + transform.zw;
 }
 
 fn project(in: VertexIn, instance: Instance) -> VertexOut {
@@ -206,7 +216,7 @@ fn project(in: VertexIn, instance: Instance) -> VertexOut {
     out.normal = world_normal(instance.world, in.normal);
 #endif
 #ifdef UV
-    out.uv = transform_uv(in.uv, material.uv_transform);
+    out.uv = transform_uv(in.uv, material.uv_transform, material.extra.zw);
 #endif
 #ifdef VERTEX_COLOR
     out.colour = in.colour;

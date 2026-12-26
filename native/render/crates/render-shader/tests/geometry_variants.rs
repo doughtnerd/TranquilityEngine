@@ -269,6 +269,7 @@ fn the_records_lay_out_as_written() {
         reactive: 12.0,
         dielectric_f0: 13.0,
         uv_transform: [14.0, 15.0, 16.0, 17.0],
+        uv_turn: [18.0, 19.0],
     };
     let mut written = [0f32; MATERIAL_BYTES / 4];
     values.write(&mut written);
@@ -281,14 +282,15 @@ fn the_records_lay_out_as_written() {
         &written[at("emissive")..at("emissive") + 4],
         &[5.0, 6.0, 7.0, 0.0]
     );
-    // surface: x metal, y roughness, z normal strength, w cutoff; extra: x reactive, y dielectric F0.
+    // surface: x metal, y roughness, z normal strength, w cutoff; extra: x reactive, y dielectric F0, zw the UV
+    // rotation's cosine and sine.
     assert_eq!(
         &written[at("surface")..at("surface") + 4],
         &[8.0, 9.0, 10.0, 11.0]
     );
     assert_eq!(
         &written[at("extra")..at("extra") + 4],
-        &[12.0, 13.0, 0.0, 0.0]
+        &[12.0, 13.0, 18.0, 19.0]
     );
     assert_eq!(
         &written[at("uv_transform")..at("uv_transform") + 4],
@@ -483,6 +485,19 @@ fn the_default_material_is_dielectric_with_untransformed_uvs() {
     let mut written = [0f32; MATERIAL_BYTES / 4];
     m.write(&mut written);
     assert_eq!(written[8], 0.0, "surface.x, metal");
+    // no rotation: the record's zw of `extra` stay 0, as before the column had a rotation
+    assert_eq!(&written[14..16], &[0.0, 0.0]);
+    // a rotation's cosine and sine, the caller's; none for 0 and for one that is not a number
+    assert_eq!(MaterialValues::uv_turn_of(0.0, 1.0, 0.0), [0.0, 0.0]);
+    assert_eq!(MaterialValues::uv_turn_of(f32::NAN, 1.0, 0.0), [0.0, 0.0]);
+    let turn = MaterialValues::uv_turn_of(0.5, 0.5f32.cos(), 0.5f32.sin());
+    assert_eq!(turn, [0.5f32.cos(), 0.5f32.sin()]);
+    let rotated = MaterialValues {
+        uv_turn: turn,
+        ..MaterialValues::default()
+    };
+    rotated.write(&mut written);
+    assert_eq!(&written[14..16], &turn);
     // The F0 factor (the material's `f0_factor` column; skin's specular intensity 0.7, builtinMaterials.ts 115): F0
     // 0.04 times it; a zero column reads 1.
     assert!((MaterialValues::dielectric_f0_of(0.7) - 0.028).abs() < 1e-7);
@@ -509,7 +524,10 @@ fn the_flag_variants_call_their_code() {
             "{variant:?}"
         );
         assert_eq!(
-            calls(&text, "transform_uv(in.uv, material.uv_transform)"),
+            calls(
+                &text,
+                "transform_uv(in.uv, material.uv_transform, material.extra.zw)"
+            ),
             usize::from(variant.has(GeometryVariant::UV)),
             "{variant:?}"
         );

@@ -826,7 +826,7 @@ fn babylon_texture_uv(
 #[test]
 fn the_uv_is_tiled_and_offset_as_babylons_texture_matrix_does() {
     // A material tiled 3 by 2 and offset (0.25, -0.5) (`uScale`, `vScale`, `uOffset`, `vOffset`); a mirrored tiling;
-    // the identity.
+    // the identity. No rotation: `turn` zero (none), or the cosine and sine of 0.
     for (transform, uv) in [
         ([3.0f32, 2.0, 0.25, -0.5], [0.3f32, 0.8]),
         ([3.0, 2.0, 0.25, -0.5], [1.7, -0.4]),
@@ -840,17 +840,128 @@ fn the_uv_is_tiled_and_offset_as_babylons_texture_matrix_does() {
             transform[3] as f64,
             [uv[0] as f64, uv[1] as f64],
         );
-        let got = eval("transform_uv", &[v2(uv), v4(transform)]);
+        let got = eval("transform_uv", &[v2(uv), v4(transform), v2([0.0, 0.0])]);
         assert_close(&got, &want, 1e-6, "transformed uv");
+        // a rotation of 0 is the unrotated UV bit for bit: `uv * scale + offset` in f32, as before the rotation
+        let before = [
+            (uv[0] * transform[0] + transform[2]) as f64,
+            (uv[1] * transform[1] + transform[3]) as f64,
+        ];
+        assert_eq!(got, before, "no rotation");
+        let turned_by_zero = eval("transform_uv", &[v2(uv), v4(transform), v2([1.0, 0.0])]);
+        assert_eq!(turned_by_zero, before, "a rotation of 0");
     }
     // The column's zero (a row the host has not given it) reads as scale 1, offset 0: the UV as it was.
-    let got = eval("transform_uv", &[v2([0.42, 0.13]), v4([0.0; 4])]);
+    let got = eval(
+        "transform_uv",
+        &[v2([0.42, 0.13]), v4([0.0; 4]), v2([0.0, 0.0])],
+    );
     assert_close(
         &got,
         &[0.42f32 as f64, 0.13f32 as f64],
         1e-7,
         "zero transform",
     );
+}
+
+/// A 4 × 4 matrix in Babylon's layout (`m[row * 4 + column]`, a row vector times it), and its product `a × b`.
+fn babylon_multiply(a: &[f64; 16], b: &[f64; 16]) -> [f64; 16] {
+    let mut out = [0.0; 16];
+    for row in 0..4 {
+        for column in 0..4 {
+            out[row * 4 + column] = (0..4).map(|k| a[row * 4 + k] * b[k * 4 + column]).sum();
+        }
+    }
+    out
+}
+
+/// Babylon's texture matrix for a texture the engine gives a live transform (`babylon/liveTextureTransforms.ts`:
+/// `homogeneousRotationInUVTransform`, the rotation centres 0): `getTextureMatrix`'s homogeneous branch
+/// (texture.pure.js 468-479): `RotationYawPitchRoll(vAng 0, uAng 0, wAng)` (a quaternion of a roll about Z, made a
+/// matrix), between the translations by minus and plus the centre, then `Scaling(uScale, vScale, 0)`, then
+/// `Translation(uOffset, vOffset, 0)`, the translation row copied to row 2; applied as the vertex stage applies it
+/// (samplerVertexImplementation 3: `(matrix * vec4f(uv, 1, 0)).xy`, which with the matrix's rows uploaded as WGSL's
+/// columns is the row vector `(u, v, 1, 0)` times Babylon's matrix).
+fn babylon_rotated_texture_uv(w_ang: f64, transform: [f64; 4], uv: [f64; 2]) -> [f64; 2] {
+    let identity = |m: &mut [f64; 16]| {
+        for i in 0..4 {
+            m[i * 5] = 1.0;
+        }
+    };
+    // the quaternion of a roll (x 0, y 0, z sin(w/2), w cos(w/2)) as Babylon's `Matrix.FromQuaternionToRef`
+    let (z, w) = ((w_ang / 2.0).sin(), (w_ang / 2.0).cos());
+    let mut rotation = [0.0; 16];
+    identity(&mut rotation);
+    rotation[0] = 1.0 - 2.0 * z * z;
+    rotation[1] = 2.0 * z * w;
+    rotation[4] = -2.0 * z * w;
+    rotation[5] = 1.0 - 2.0 * z * z;
+    let mut centre_out = [0.0; 16];
+    identity(&mut centre_out);
+    let centre_back = centre_out; // the centres are 0: translations by nothing
+    let mut scaling = [0.0; 16];
+    scaling[0] = transform[0];
+    scaling[5] = transform[1];
+    scaling[15] = 1.0;
+    let mut translation = [0.0; 16];
+    identity(&mut translation);
+    translation[12] = transform[2];
+    translation[13] = transform[3];
+    let mut m = babylon_multiply(&centre_out, &rotation);
+    m = babylon_multiply(&m, &centre_back);
+    m = babylon_multiply(&m, &scaling);
+    m = babylon_multiply(&m, &translation);
+    let (m12, m13, m14) = (m[12], m[13], m[14]);
+    m[8] = m12;
+    m[9] = m13;
+    m[10] = m14;
+    m[11] = 1.0;
+    let row = [uv[0], uv[1], 1.0, 0.0];
+    [
+        (0..4).map(|k| row[k] * m[k * 4]).sum(),
+        (0..4).map(|k| row[k] * m[k * 4 + 1]).sum(),
+    ]
+}
+
+#[test]
+fn a_rotated_uv_is_babylons_texture_matrix_of_wang_with_the_centre_at_the_origin() {
+    // A model surface's animated transform (`frame/materialRows.ts`): Babylon's `wAng` and the scale and offsets the
+    // host writes for it (`babylon/textureTransform.ts`'s `babylonUv`: rotation 0.6 rad, scale (2, 3), offset
+    // (0.1, 0.2) in the file's space).
+    let (rotation, sx, sy, ox, oy) = (0.6f64, 2.0f64, 3.0f64, 0.1f64, 0.2f64);
+    let transform = [
+        sx,
+        sy,
+        sx * rotation.sin() + ox,
+        1.0 - sy * rotation.cos() - oy,
+    ];
+    let turn = [rotation.cos() as f32, rotation.sin() as f32];
+    for (w_ang, transform, uv) in [
+        (rotation, transform, [0.3, 0.8]),
+        (rotation, transform, [1.7, -0.4]),
+        (-1.2, [1.0, 1.0, 0.0, 0.0], [0.6, 0.35]),
+        (
+            core::f64::consts::FRAC_PI_2,
+            [1.5, 0.5, 0.25, -0.75],
+            [0.2, 0.9],
+        ),
+    ] {
+        let want = babylon_rotated_texture_uv(w_ang, transform, uv);
+        let turn = if w_ang == rotation {
+            turn
+        } else {
+            [w_ang.cos() as f32, w_ang.sin() as f32]
+        };
+        let got = eval(
+            "transform_uv",
+            &[
+                v2([uv[0] as f32, uv[1] as f32]),
+                v4(transform.map(|x| x as f32)),
+                v2(turn),
+            ],
+        );
+        assert_close(&got, &want, 2e-6, "rotated uv");
+    }
 }
 
 #[test]

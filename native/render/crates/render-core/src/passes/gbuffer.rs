@@ -553,6 +553,16 @@ fn write_material(state: &mut GbufferState, frame: &FrameContext, row: u32) {
                     materials.column(Material::f0_factor)[at],
                 ),
                 uv_transform: materials.column(Material::uv_transform)[at],
+                // Babylon's `wAng` (the host writes the offsets for a rotation before the scale and the offset)
+                uv_turn: {
+                    let radians = materials.column(Material::uv_rotation)[at];
+                    let turn = f64::from(radians);
+                    MaterialValues::uv_turn_of(
+                        radians,
+                        libm::cos(turn) as f32,
+                        libm::sin(turn) as f32,
+                    )
+                },
             }
         }
     };
