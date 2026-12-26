@@ -18,8 +18,8 @@
 // the core against Babylon beside Babylon against Babylon (the noise floor) and the core against itself.
 // Exit 0 when every load ran, the scene was held and the noise floor is near zero; 1 otherwise (the rows themselves are
 // recorded, not gated: a target the core does not make yet is a row); 2 on a usage error.
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join, relative, resolve } from "node:path";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { basename, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMainModule } from "../isMainModule.mjs";
 import { launchBrowser, serve } from "../nightcity-bench/run.mjs";
@@ -41,11 +41,15 @@ const ARMS = ["babylon", "core"];
 export function usage() {
   return `node tools/render-core-frame/run.mjs --build DIR [options]
 node tools/render-core-frame/run.mjs --compare RUN_DIR [--out DIR]
-  --build DIR        a built export of the sample (npm run export -- samples/<name> --out DIR); required but with --compare
+  --build DIR        a built export of the project (npm run export -- <projectDir> --out DIR: a sample, samples/<name>,
+                     or a fixture, tools/render-core-frame/fixtures/<name>); required but with --compare
   --compare RUN_DIR  no browser: compare a finished run's kept captures again (RUN_DIR holds its report.json) under the
                      comparison's current rules, writing the new report and difference images to --out (default
                      test-results/render-core-frame-recompared; never RUN_DIR itself)
-  --sample NAME      the sample's name, for the report (default playground3d)
+  --project DIR      the project folder --build was exported from: the run refuses a build of another project (by
+                     project.json's name), notes a project.json or scene the build holds otherwise than the folder
+                     (a stale export), and names the report after the folder unless --sample is given
+  --sample NAME      the sample's or fixture's name, for the report (default: --project's folder name, else playground3d)
   --out DIR          where the captures and the report go (default test-results/render-core-frame)
   --browser NAME     msedge | chrome | chromium (default msedge); --headless
   --size WxH         the page's size in CSS pixels at scale 1 (default 1280x720)
@@ -65,7 +69,7 @@ node tools/render-core-frame/run.mjs --compare RUN_DIR [--out DIR]
 }
 
 export function parseArgs(argv) {
-  const o = { build: null, compare: null, sample: "playground3d", out: null, browser: "msedge", headless: false, size: "1280x720", arms: ARMS, loads: 2, captures: 2, stations: parseStations(DEFAULT_STATIONS.join(",")), sets: Object.keys(SETS), tier: "harness", pause: true, warm: 30, hold: 120, between: 30, timeout: 180, port: 0, pngs: true, keepTargets: false };
+  const o = { build: null, compare: null, project: null, sample: null, out: null, browser: "msedge", headless: false, size: "1280x720", arms: ARMS, loads: 2, captures: 2, stations: parseStations(DEFAULT_STATIONS.join(",")), sets: Object.keys(SETS), tier: "harness", pause: true, warm: 30, hold: 120, between: 30, timeout: 180, port: 0, pngs: true, keepTargets: false };
   const num = (flag, v, min = 0) => {
     const n = Number(v);
     if (!Number.isInteger(n) || n < min) throw new Error(`${flag} wants a whole number of ${min} or more, not "${v}"`);
@@ -85,6 +89,7 @@ export function parseArgs(argv) {
     };
     if (a === "--build") o.build = value();
     else if (a === "--compare") o.compare = value();
+    else if (a === "--project") o.project = value();
     else if (a === "--sample") o.sample = value();
     else if (a === "--out") o.out = value();
     else if (a === "--browser") o.browser = value();
@@ -106,18 +111,58 @@ export function parseArgs(argv) {
     else if (a === "--keep-targets") o.keepTargets = true;
     else throw new Error(`unknown option ${a}`);
   }
+  o.sample ??= o.project ? basename(resolve(o.project)) : "playground3d";
   if (o.compare) {
     if (o.build) throw new Error("--compare runs no browser: leave --build out");
+    if (o.project) throw new Error("--compare reads a finished run: leave --project out");
     o.out ??= join(root, "test-results/render-core-frame-recompared");
     if (resolve(o.out) === resolve(o.compare)) throw new Error("--out must not be the run --compare reads: its report would be overwritten");
     return o;
   }
   o.out ??= join(root, "test-results/render-core-frame");
-  if (!o.build) throw new Error("--build DIR is required: the sample's export, from `npm run export -- samples/<name> --out DIR`");
+  if (!o.build) throw new Error("--build DIR is required: the project's export, from `npm run export -- <projectDir> --out DIR`");
   if (!["msedge", "chrome", "chromium"].includes(o.browser)) throw new Error(`--browser wants msedge, chrome or chromium, not "${o.browser}"`);
   if (!/^\d+x\d+$/.test(o.size)) throw new Error(`--size wants WxH, not "${o.size}"`);
   if (o.loads * o.captures < 2) throw new Error("the noise floor needs two captures of an arm at least: --loads 2, or --captures 2");
   return o;
+}
+
+const readJson = (path) => {
+  try {
+    return JSON.parse(readFileSync(path, "utf8"));
+  } catch {
+    return undefined;
+  }
+};
+
+/** Whether two parsed JSON values are equal (keys in any order). */
+function sameJson(a, b) {
+  if (a === b) return true;
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null || Array.isArray(a) !== Array.isArray(b)) return false;
+  const ka = Object.keys(a), kb = Object.keys(b);
+  return ka.length === kb.length && ka.every((k) => Object.hasOwn(b, k) && sameJson(a[k], b[k]));
+}
+
+/**
+ * Whether the export at `build` (its files under `project/`, as `npm run export` writes them) is of the project folder
+ * `project`: `{ refused, notes }`. Refused (a sentence) when the build's project.json is missing or names another
+ * project; a note for project.json and each scene the build holds otherwise than the folder (an export made before
+ * the folder last changed: export it again). A scene the build does not hold is not checked.
+ */
+export function checkBuildProject(build, project) {
+  const mine = readJson(join(project, "project.json"));
+  if (mine === undefined) return { refused: `${project} has no readable project.json: is it a project folder?`, notes: [] };
+  const built = readJson(join(build, "project", "project.json"));
+  if (built === undefined) return { refused: `${build} has no readable project/project.json: is it an export (npm run export -- ${project} --out DIR)?`, notes: [] };
+  if (built.name !== mine.name) return { refused: `${build} is an export of "${built.name}", not of ${project} ("${mine.name}")`, notes: [] };
+  const notes = [];
+  if (!sameJson(built, mine)) notes.push(`the build's project.json differs from ${project}'s: export it again`);
+  const scenes = join(project, "scenes");
+  for (const name of existsSync(scenes) ? readdirSync(scenes).filter((n) => n.endsWith(".scene.json")) : []) {
+    const inBuild = readJson(join(build, "project", "scenes", name));
+    if (inBuild !== undefined && !sameJson(inBuild, readJson(join(scenes, name)))) notes.push(`the build's scenes/${name} differs from ${project}'s: export it again`);
+  }
+  return { refused: null, notes };
 }
 
 /** The order of the page loads: the arms alternate, so the two sides share the machine's state (the balanced-run rule). */
@@ -289,8 +334,18 @@ export async function main(argv) {
   o.build = resolve(o.build);
   o.out = resolve(o.out);
   if (!existsSync(join(o.build, "index.html"))) {
-    console.error(`${PREFIX} ${o.build} has no index.html: export the sample first (npm run build, then npm run export -- samples/${o.sample} --out DIR)`);
+    console.error(`${PREFIX} ${o.build} has no index.html: export the project first (npm run build, then npm run export -- ${o.project ?? `samples/${o.sample}`} --out DIR)`);
     return 2;
+  }
+  let buildNotes = [];
+  if (o.project) {
+    const checked = checkBuildProject(o.build, resolve(o.project));
+    if (checked.refused) {
+      console.error(`${PREFIX} ${checked.refused}`);
+      return 2;
+    }
+    buildNotes = checked.notes;
+    for (const n of buildNotes) console.warn(`${PREFIX} ${n}`);
   }
   mkdirSync(o.out, { recursive: true });
   const browser = await launchBrowser({ browser: o.browser, headless: o.headless, software: false });
@@ -329,13 +384,14 @@ export async function main(argv) {
   const run = {
     when: new Date().toISOString(),
     sample: o.sample,
+    project: o.project ? resolve(o.project) : null,
     build: o.build,
     browser: o.browser,
     browserVersion: facts.browserVersion ?? null,
     headless: o.headless,
     size: o.size,
     tier: o.tier,
-    projectNotes: facts.projectNotes,
+    projectNotes: [...buildNotes, ...facts.projectNotes],
     clockSeeded: facts.held,
     arms: [...arms.values()],
     stations: o.stations.map((s) => s.name),
