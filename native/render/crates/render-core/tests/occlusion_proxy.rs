@@ -93,7 +93,8 @@ impl Scene {
 
 #[test]
 fn a_proxy_outside_the_selection_occludes_while_its_block_shows_it_whole() {
-    let mut s = Scene::new(role::PROXY, NO_SLOT);
+    // the layout's constant, which the stage's `role::PROXY` equals
+    let mut s = Scene::new(render_abi::tables::occlusion_role::PROXY, NO_SLOT);
     assert_eq!(s.plan(), (true, true), "whole: the proxy occludes the cube behind it");
     s.set_block(LIVE, u32::MAX, -0.5);
     assert_eq!(s.plan(), (false, false), "mid-crossfade (dissolving): no occluder");
