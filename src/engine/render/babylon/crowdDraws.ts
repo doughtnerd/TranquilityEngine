@@ -85,6 +85,7 @@ import { depthPyramidOf } from "./gpuDraws";
 import type { BabylonMaterialLibrary } from "./materialLibrary";
 import { meshOf } from "./modelVertices";
 import { markShadowMoves } from "./movingShadows";
+import { shadowRemappedVariables } from "./graphMaterial";
 import type { DrawableId } from "../feature/ids";
 import { meshOfDrawable } from "./drawableIds";
 
@@ -571,7 +572,10 @@ export class CrowdDraws {
     let m = this.casterMaterials.get(material);
     if (m) return m;
     m = material.clone(`${material.name}:crowd caster`)!;
-    m.shadowDepthWrapper = new ShadowDepthWrapper(m, this.scene);
+    // Babylon's injected normal bias reads `vNormalW`; in WGSL the world normal is the varying `vertexOutputs.vNormalW`,
+    // so the name is remapped (as the graph, terrain and detail wrappers do), else the caster's shader doesn't compile
+    // wherever a cascade has a normal bias (every Light: `shadowNormalBias` is 0.02 m by default).
+    m.shadowDepthWrapper = new ShadowDepthWrapper(m, this.scene, { remappedVariables: shadowRemappedVariables(this.scene) });
     markShadowMoves(m);
     this.casterMaterials.set(material, m);
     return m;

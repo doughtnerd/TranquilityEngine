@@ -600,6 +600,34 @@ describe("kept materials (ADR 0735)", () => {
     });
   });
 
+  it("holds the impostor's dither still without a temporal resolve, and moves it each frame under TAA (Unreal's DitherTemporalAA)", () => {
+    withView({ mycoImpostorTick: 4 }, (next) => {
+      const s = shader({ ...VALUES, mycoImpostorA: 4, mycoImpostorB: 4 }, "#define FOG", ["mycoImpostorColor", "mycoImpostorNormal"]);
+      const a = thing(s);
+      const atlas = (name: string) => {
+        const t = new BaseTexture(scene);
+        t.name = name;
+        return t;
+      };
+      new MycoImpostorPlugin(a.material, { center: [0, 1, 0], radius: 2, frames: 8, resolution: 1024, layout: "hemisphere" } as unknown as ModelImpostor, atlas("colour"), atlas("normal"));
+      const ticks = (): number[] => {
+        const seen: number[] = [];
+        for (let i = 0; i < 3; i++) seen.push(next(a).read(0, "mycoImpostorTick", 1)[0]!);
+        return seen;
+      };
+      // Medium (SMAA) and Low (no anti-aliasing): nothing accumulates frames, so one pattern, frame after frame.
+      for (const tier of ["Medium", "Low"]) {
+        Graphics._apply(tier);
+        expect(ticks()).toEqual([0, 0, 0]);
+      }
+      // High (TAA): a new pattern each frame, for TAA to blend.
+      Graphics._apply("High");
+      const moving = ticks();
+      const last = scene.getFrameId() % 64;
+      expect(moving).toEqual([(last + 62) % 64, (last + 63) % 64, last]);
+    });
+  });
+
   it("keeps a skin draw in a plain material's view, and tells the subsurface pass that skin drew (ADR 0821, gap 27)", () => {
     // Skin's shader: its defines are the material's alone, so a wall's draw leads the view for it.
     const skin = shader({ ...VALUES, mycoSkinScatter: 4, mycoSkinLobes: 4, mycoSssParams: 4 }, "#define FOG\n#define MYCO_SKIN\n#define MYCO_SKIN_DUAL\n#define MYCO_SSS_POWER\n#define MYCO_SSS_THICK");
