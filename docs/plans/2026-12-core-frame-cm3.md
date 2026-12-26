@@ -138,6 +138,18 @@ smoke spec with a case a kind, on the page and in the worker; both browser proje
   depend on the view count and loops the views inside `execute` (about 20 kind passes plus 4 a target set in the
   worst frame; a pass a view would reach about 180 with 16 views and starve the shadow rows of `MAX_PASSES` 256).
   The pyramid is one dispatch a view inside one pass. If kinds ever cost shadow rows, `MAX_PASSES` is raised.
+- **R113. One scene, one shadow map (R107 applied to the core itself; found by H6 on the GPU, 2026-12-26).** What
+  a kept shadow layer holds is a function of its box and its casters, never of the frame's history. Today a
+  cascade is drawn from one of two lists: the still list tests the box's planes alone; the list of every caster
+  (`draw.all`, when the cache decides a moved, short-lived view) also drops casters by the camera's shadowed
+  sides (`render_plan` `shadows/mod.rs` `shadowed_sides`; `render-core` `casters/cascades.rs`). So
+  `shadows3d`'s cascade 3 is 2 texels off the scene one way and 1,147 the other. **The rule:** a pass whose
+  result may be kept, saved or read by another view tests the box's planes alone; the camera's shadowed sides
+  are a cull for a layer drawn and used in that frame only (the movers' pass, an uncached view), where it
+  cannot change a pixel the camera sees. A cascade drawn whole by its box is then marked drawn (kept), not
+  forgotten, which saves the still redraw the next frame pays today. **Task C21** (Opus, about 1 day, est.),
+  after D24 merges (`casters/**` is D24's this wave): the fix with a test of both histories giving one map,
+  and H6's scene reference then expects one map, its two-list note removed.
 
 **Wave 1's grants in the coordinator's files (R96), by name:** **C20:** `graph/names.rs` (the local map sizes and
 formats and their tests) and `local_shadows.rs`; nothing in `colour.rs` (no local map is read there until CM4);
