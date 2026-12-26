@@ -1040,8 +1040,24 @@ their own entries above.
   `navsample.spec.ts:60`, `techdemo-sample.spec.ts:146`, `ui-css.spec.ts:717`, a render bench case,
   `audio-mix-listening.spec.ts:156` under load), 6 not run; `npm test` 20,235 pass, one sampled allocation test
   failing a run; cargo workspace 1,040; smoke 9 of 9.
-- **Running:** the independent review of the CM3 plan (Opus, read-only); T1 (Sonnet: one rule for the sampled
-  zero-allocation tests). Wave 0's seams start when the review's findings are answered.
+- **The plan's independent review (Opus, read-only): fourteen findings, all taken** (the plan's last section lists
+  them). The largest: the kind table did not carry F25's indirect draws or name `gbuffer.rs` and `colour.rs`; the
+  graph's 64 resources are nearly all used (62); the dispatcher runs a module once, so a kind with passes either
+  side of another cannot be one module; pipeline keys have no free bits and compute pipelines no home; no task
+  carried the kinds' bytes to the worker (the gap R90 found once already: now W12, R105); the `render-scene` crate
+  move sat on the critical path for no CM3 task (off the plan, R106). The coordinator checked four claims in the
+  code before taking them (`LOCAL_BITS` 24, the dispatcher's `match`, `MAX_OWN`, `scene/mod.rs`'s imports). The
+  estimate rose to about 200 to 240 human-days.
+- **T1 merged** (`19529a1d8`; Sonnet; about 1 human-day, est., as planned): `steadyAllocations` in
+  `src/engine/tests/allocationProfile.ts` (a steady frame's sampled bytes under 8 a frame, half the smallest
+  object); 49 test files converted, three left on `allocationsIn` (they allow a bounded residue); the rule shown
+  to catch a real per-frame allocation in three files (23 KB, 67 KB, 117 KB reported). Engine source unchanged.
+  After the merge: the helper's test and three converted files, 13 tests pass. The full suite's verdict waits for
+  wave 0's quiet run.
+- **Wave 0, step 1, running (2026-12-26):** S0a layout revision 11 (Opus), S0b the device's compute, indirect
+  draws, copies and readbacks with the graph's room (Fable), S0d-1 fixtures `instances3d`, `skinned3d`,
+  `terrain3d` (Sonnet), S0d-2 fixtures `clusters3d`, `crowds3d`, `static3d`, `impostor3d` (Opus). S0a and S0b
+  are told each other's files; S0c follows both.
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.
