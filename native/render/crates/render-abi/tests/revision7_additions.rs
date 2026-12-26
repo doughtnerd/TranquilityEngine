@@ -523,7 +523,7 @@ const fn field(
 
 /// Every record field revision 7 added, and the reserved words around them that keep the strides.
 const FIELDS: &[Field] = &[
-    // #9: two of the four reserved words; two stay reserved
+    // #9: two of the four reserved words; two stayed reserved, which revision 8 took (revision8_additions.rs)
     field(9, &Diagnostics::DESC, "seams_last_frame", U32, 1, 116),
     field(
         9,
@@ -533,7 +533,6 @@ const FIELDS: &[Field] = &[
         1,
         120,
     ),
-    field(9, &Diagnostics::DESC, "reserved", U32, 2, 124),
     field(26, &Capacities::DESC, "lod_groups", U32, 1, 88),
     // `FrameSettings`' new fields, in its reserved words (#38 to #40, #44, #49 to #51, #60)
     field(38, &FrameSettings::DESC, "lod_bias", F64, 1, 224),
@@ -555,7 +554,7 @@ const FIELDS: &[Field] = &[
     field(50, &FrameSettings::DESC, "particle_quality", U8, 1, 256),
     field(50, &FrameSettings::DESC, "reserved_bytes", U8, 3, 257),
     field(51, &FrameSettings::DESC, "fog_light", F32, 4, 260),
-    field(51, &FrameSettings::DESC, "reserved", U32, 60, 276),
+    // revision 7 left 60 reserved words at 276; revision 8 took the first (revision8_additions.rs)
     // #45: the two records the occlusion exports read
     field(45, &OccluderGeometry::DESC, "positions", U32, 1, 4),
     field(45, &OccluderGeometry::DESC, "vertex_count", U32, 1, 8),

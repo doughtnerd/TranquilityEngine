@@ -23,7 +23,7 @@ extern "C" {
 #define RENDER_FAMILY_ID 32u
 #define RENDER_FAMILY_VERSION 1u
 /** The 32-bit FNV-1a hash of every descriptor below; the core's abi_version() returns the same number. */
-#define RENDER_ABI_VERSION 0x6ef91016u
+#define RENDER_ABI_VERSION 0x28a6d418u
 /** The header every record starts with: the opcode (uint16_t, the family id in the high byte), then the family's version (uint16_t). */
 #define RENDER_WIRE_HEADER_BYTES 4u
 #define RENDER_WIRE_HEADER_OPCODE 0u
@@ -508,6 +508,51 @@ typedef char render_check_scalars[(sizeof(float) == 4 && sizeof(double) == 8 && 
 /** Revision 7. The most runs `batch_written` writes for a stream. */
 #define RENDER_BATCH_RUNS_MOST 64u
 
+/** Revision 8. The core frame's geometry pass of a view: its G-buffer. */
+#define RENDER_PASS_KIND_GEOMETRY 7u
+
+/** Revision 8. `PassTime.pass_name` of the core frame's geometry pass (`core / geometry`). */
+#define RENDER_PASS_NAME_GEOMETRY 3u
+
+/** Revision 8. `PassTime.pass_name` of the core frame's colour pass (`core / colour`). */
+#define RENDER_PASS_NAME_COLOUR 4u
+
+/** Revision 8. `PassTime.pass_name` of the core frame's tone map (`core / tonemap`). */
+#define RENDER_PASS_NAME_TONEMAP 5u
+
+/** Revision 8. `PassTime.pass_name` of the core frame's present (`core / present`). */
+#define RENDER_PASS_NAME_PRESENT 6u
+
+/** Revision 8. `Mesh.residency`: nothing kept on the CPU. */
+#define RENDER_MESH_RESIDENCY_GPU_ONLY 0u
+
+/** Revision 8. `Mesh.residency`: positions and indices kept for picking. */
+#define RENDER_MESH_RESIDENCY_KEPT_FOR_PICKING 1u
+
+/** Revision 8. `Mesh.residency`: kept, for generated content. */
+#define RENDER_MESH_RESIDENCY_KEPT_GENERATED 2u
+
+/** Revision 8. `Material.sampler`'s texture 0: the base colour texture. */
+#define RENDER_MATERIAL_TEXTURE_BASE_COLOR 0u
+
+/** Revision 8. `Material.sampler`'s texture 1: the normal map. */
+#define RENDER_MATERIAL_TEXTURE_NORMAL 1u
+
+/** Revision 8. `Material.sampler`'s texture 2: the metal and roughness texture. */
+#define RENDER_MATERIAL_TEXTURE_METAL_ROUGH 2u
+
+/** Revision 8. `Material.sampler`'s texture 3: the emissive texture. */
+#define RENDER_MATERIAL_TEXTURE_EMISSIVE 3u
+
+/** Revision 8. Bits of `Material.sampler` a texture's `material_sampler` bits take. */
+#define RENDER_MATERIAL_SAMPLER_BITS 4u
+
+/** Revision 8. Bytes of the queries' own argument block at `query_args_ptr`. */
+#define RENDER_QUERY_ARGS_BYTES 4096u
+
+/** Revision 8. `RayHit.flags`: a hit on the mesh's local box (the core keeps no copy of its geometry). */
+#define RENDER_RAY_HIT_BOX 1u
+
 /* ------------------------------------------------------------------------------------------------------------------
  * Flag bits
  */
@@ -597,6 +642,12 @@ typedef char render_check_scalars[(sizeof(float) == 4 && sizeof(double) == 8 && 
  * need the light stage's run). Clear: none.
  */
 #define RENDER_FRAME_FLAGS_LOCAL_CASTERS 0x200u
+/**
+ * Revision 8. The frame is the core's own (ADR 0834, `Graphics.renderCore.frame`): `execute_frame` draws it
+ * whole (geometry, colour, tone map, present) and nothing of Babylon's draws in it. Clear: the hybrid frame,
+ * whose host draws and calls the seams or the group.
+ */
+#define RENDER_FRAME_FLAGS_CORE_FRAME 0x400u
 
 /** Bits of `PlanSummary.flags`. */
 /** A reserve of this frame's `frame_begin` was refused; the frame is skipped: no stage ran and the lists are empty (R35). */
@@ -930,6 +981,84 @@ typedef char render_check_scalars[(sizeof(float) == 4 && sizeof(double) == 8 && 
 /** The row holds a LOD group. */
 #define RENDER_LOD_GROUP_FLAGS_LIVE 0x1u
 
+/**
+ * Revision 8. Bits of `View.geometry_targets`: which geometry outputs the view's geometry pass writes (pass kind
+ * 7; `api-and-models.md` section 4.5, from the host's pass plan). Bits 0 to 5 are colour targets; the geometry
+ * pass's colour target `i` is the `i`-th set bit of 0 to 5, and its `Pass.load_mask` bit `1 + i` (bit 0 the depth
+ * buffer, which the pass always has). `REACTIVE` is no target of its own: the reactive mask goes into the
+ * velocity target's blue.
+ */
+/** Linear view depth (a colour target beside the depth buffer). */
+#define RENDER_GEOMETRY_TARGETS_VIEW_DEPTH 0x1u
+/** The shading normal, world space, and the geometry flags in its alpha (ADR 0785 section 6.6). */
+#define RENDER_GEOMETRY_TARGETS_NORMAL 0x2u
+/** Linear (screen-space) velocity. */
+#define RENDER_GEOMETRY_TARGETS_VELOCITY 0x4u
+/** The motion blur's velocity. */
+#define RENDER_GEOMETRY_TARGETS_BLUR_VELOCITY 0x8u
+/** Reflectivity, from metal and roughness, as Babylon's geometry renderer writes it. */
+#define RENDER_GEOMETRY_TARGETS_REFLECTIVITY 0x10u
+/** Albedo. */
+#define RENDER_GEOMETRY_TARGETS_ALBEDO 0x20u
+/** The reactive mask, in the velocity target's blue (`Material.reactive`); read with `VELOCITY`. */
+#define RENDER_GEOMETRY_TARGETS_REACTIVE 0x40u
+
+/**
+ * Revision 8. Bits of `Pass.load_mask` (revision 7's column, named here): bit 0 the depth target, bits 1 to 6 the
+ * colour targets in the pass's order; a bit set loads what the target holds, clear clears it. For a geometry pass
+ * (kind 7) colour target `i` is the `i`-th output its view's `geometry_targets` names.
+ */
+/** The depth target. */
+#define RENDER_LOAD_MASK_DEPTH 0x1u
+/** Colour target 0. */
+#define RENDER_LOAD_MASK_COLOR_0 0x2u
+/** Colour target 1. */
+#define RENDER_LOAD_MASK_COLOR_1 0x4u
+/** Colour target 2. */
+#define RENDER_LOAD_MASK_COLOR_2 0x8u
+/** Colour target 3. */
+#define RENDER_LOAD_MASK_COLOR_3 0x10u
+/** Colour target 4. */
+#define RENDER_LOAD_MASK_COLOR_4 0x20u
+/** Colour target 5. */
+#define RENDER_LOAD_MASK_COLOR_5 0x40u
+
+/**
+ * Revision 8. Bits of `Material.surface_flags` (`api-and-models.md` section 4.5): what the core frame reads of a
+ * material's surface beside its values.
+ */
+/**
+ * The core frame can draw this surface (`core-frame.md` section 5.2, C16): a built-in PBR or unlit surface
+ * with no slot contribution and no shader graph or asset, whose values are the material row's surface
+ * columns. The plan skips a batch whose material slots do not all have it, and counts it (`core-frame.md`
+ * section 2's warning). Clear: the core frame cannot draw it.
+ */
+#define RENDER_SURFACE_FLAGS_CORE_COMPOSES 0x1u
+/** The mesh's vertex colours multiply the base colour. */
+#define RENDER_SURFACE_FLAGS_VERTEX_COLOR 0x2u
+/** The normal map's green channel points down (DirectX's convention): it is negated when read. */
+#define RENDER_SURFACE_FLAGS_NORMAL_MAP_GREEN_DOWN 0x4u
+/** A transparent surface that also lays depth first (Babylon's `needDepthPrePass`). */
+#define RENDER_SURFACE_FLAGS_DEPTH_PREPASS_TRANSPARENT 0x8u
+
+/**
+ * Revision 8. The bits of one texture's sampler in `Material.sampler`, which holds four of these, one a texture,
+ * `MATERIAL_SAMPLER_BITS` (4) apart, in the order of the `MATERIAL_TEXTURE_*` constants (texture `t` at bits
+ * `4t` to `4t + 3`). All clear: repeated along u and v, filtered between texels and between mip levels.
+ */
+/** Not repeated along u: its edge texel goes on. */
+#define RENDER_MATERIAL_SAMPLER_CLAMP_U 0x1u
+/** Not repeated along v. */
+#define RENDER_MATERIAL_SAMPLER_CLAMP_V 0x2u
+/** Read at the nearest texel, with no mip levels. */
+#define RENDER_MATERIAL_SAMPLER_NEAREST 0x4u
+
+/** Revision 8. Bits of `DrawLogEntry.flags`. */
+/** An indexed draw: `first` and `count` are indices. */
+#define RENDER_DRAW_LOG_FLAGS_INDEXED 0x1u
+/** With `INDEXED`: the indices are 32-bit; clear, 16-bit. */
+#define RENDER_DRAW_LOG_FLAGS_INDEX_U32 0x2u
+
 /* ------------------------------------------------------------------------------------------------------------------
  * Records
  */
@@ -941,7 +1070,7 @@ typedef char render_check_scalars[(sizeof(float) == 4 && sizeof(double) == 8 && 
 #define RENDER_FRAME_SETTINGS_OPCODE 0x2001u
 #define RENDER_FRAME_SETTINGS_VERSION 1u
 #define RENDER_FRAME_SETTINGS_STRIDE 520u
-#define RENDER_FRAME_SETTINGS_FIELD_COUNT 44u
+#define RENDER_FRAME_SETTINGS_FIELD_COUNT 45u
 #define RENDER_FRAME_SETTINGS_FRAME_OFFSET 4u
 #define RENDER_FRAME_SETTINGS_FRAME_SIZE 4u
 #define RENDER_FRAME_SETTINGS_FRAME_LANES 1u
@@ -1114,9 +1243,13 @@ typedef char render_check_scalars[(sizeof(float) == 4 && sizeof(double) == 8 && 
 #define RENDER_FRAME_SETTINGS_FOG_LIGHT_SIZE 16u
 #define RENDER_FRAME_SETTINGS_FOG_LIGHT_LANES 4u
 #define RENDER_FRAME_SETTINGS_FOG_LIGHT_TYPE RENDER_SCALAR_F32
-#define RENDER_FRAME_SETTINGS_RESERVED_OFFSET 276u
-#define RENDER_FRAME_SETTINGS_RESERVED_SIZE 240u
-#define RENDER_FRAME_SETTINGS_RESERVED_LANES 60u
+#define RENDER_FRAME_SETTINGS_PALETTE_BYTES_OFFSET 276u
+#define RENDER_FRAME_SETTINGS_PALETTE_BYTES_SIZE 4u
+#define RENDER_FRAME_SETTINGS_PALETTE_BYTES_LANES 1u
+#define RENDER_FRAME_SETTINGS_PALETTE_BYTES_TYPE RENDER_SCALAR_U32
+#define RENDER_FRAME_SETTINGS_RESERVED_OFFSET 280u
+#define RENDER_FRAME_SETTINGS_RESERVED_SIZE 236u
+#define RENDER_FRAME_SETTINGS_RESERVED_LANES 59u
 #define RENDER_FRAME_SETTINGS_RESERVED_TYPE RENDER_SCALAR_U32
 typedef struct RenderFrameSettings {
     /** RENDER_FRAME_SETTINGS_OPCODE. */
@@ -1257,8 +1390,16 @@ typedef struct RenderFrameSettings {
      * `IndoorFog` share (0: outside every zone, the fog whole).
      */
     float fog_light[4];
-    /** Reserved: the rest of the 512 payload bytes (revision 6 took 41 of the 114 words, revision 7 13 more). */
-    uint32_t reserved[60];
+    /**
+     * Revision 8 (B8's collected item). Bytes of skin palettes the page copied into the palette arena
+     * (`skin_palette_ptr`) this frame, which the skin stage reports back as its `copied_bytes`.
+     */
+    uint32_t palette_bytes;
+    /**
+     * Reserved: the rest of the 512 payload bytes (revision 6 took 41 of the 114 words, revision 7 13 more,
+     * revision 8 one).
+     */
+    uint32_t reserved[59];
     uint8_t pad_1_[4];
 } RenderFrameSettings;
 typedef char render_check_frame_settings[(sizeof(RenderFrameSettings) == RENDER_FRAME_SETTINGS_STRIDE) ? 1 : -1];
@@ -1784,7 +1925,7 @@ typedef char render_check_error[(sizeof(RenderError) == RENDER_ERROR_STRIDE) ? 1
 #define RENDER_DIAGNOSTICS_OPCODE 0x200bu
 #define RENDER_DIAGNOSTICS_VERSION 1u
 #define RENDER_DIAGNOSTICS_STRIDE 200u
-#define RENDER_DIAGNOSTICS_FIELD_COUNT 18u
+#define RENDER_DIAGNOSTICS_FIELD_COUNT 19u
 #define RENDER_DIAGNOSTICS_STALE_WRITES_OFFSET 4u
 #define RENDER_DIAGNOSTICS_STALE_WRITES_SIZE 4u
 #define RENDER_DIAGNOSTICS_STALE_WRITES_LANES 1u
@@ -1845,10 +1986,14 @@ typedef char render_check_error[(sizeof(RenderError) == RENDER_ERROR_STRIDE) ? 1
 #define RENDER_DIAGNOSTICS_GROUP_PASSES_LEFT_LAST_FRAME_SIZE 4u
 #define RENDER_DIAGNOSTICS_GROUP_PASSES_LEFT_LAST_FRAME_LANES 1u
 #define RENDER_DIAGNOSTICS_GROUP_PASSES_LEFT_LAST_FRAME_TYPE RENDER_SCALAR_U32
-#define RENDER_DIAGNOSTICS_RESERVED_OFFSET 124u
-#define RENDER_DIAGNOSTICS_RESERVED_SIZE 8u
-#define RENDER_DIAGNOSTICS_RESERVED_LANES 2u
-#define RENDER_DIAGNOSTICS_RESERVED_TYPE RENDER_SCALAR_U32
+#define RENDER_DIAGNOSTICS_PIPELINE_FALLBACK_DRAWS_OFFSET 124u
+#define RENDER_DIAGNOSTICS_PIPELINE_FALLBACK_DRAWS_SIZE 4u
+#define RENDER_DIAGNOSTICS_PIPELINE_FALLBACK_DRAWS_LANES 1u
+#define RENDER_DIAGNOSTICS_PIPELINE_FALLBACK_DRAWS_TYPE RENDER_SCALAR_U32
+#define RENDER_DIAGNOSTICS_PIPELINE_SKIPPED_DRAWS_OFFSET 128u
+#define RENDER_DIAGNOSTICS_PIPELINE_SKIPPED_DRAWS_SIZE 4u
+#define RENDER_DIAGNOSTICS_PIPELINE_SKIPPED_DRAWS_LANES 1u
+#define RENDER_DIAGNOSTICS_PIPELINE_SKIPPED_DRAWS_TYPE RENDER_SCALAR_U32
 #define RENDER_DIAGNOSTICS_ROWS_LIVE_HIGH_OFFSET 132u
 #define RENDER_DIAGNOSTICS_ROWS_LIVE_HIGH_SIZE 64u
 #define RENDER_DIAGNOSTICS_ROWS_LIVE_HIGH_LANES 16u
@@ -1905,8 +2050,16 @@ typedef struct RenderDiagnostics {
     uint32_t seams_last_frame;
     /** Revision 7. Pass rows of the last group call the host left to Babylon (`leave` bits set). */
     uint32_t group_passes_left_last_frame;
-    /** Reserved, to 128 B. */
-    uint32_t reserved[2];
+    /**
+     * Revision 8 (C4a's collected item; the first of the two reserved words left). Draws of the last frame
+     * drawn with their pipeline's fallback (`Pipelines::resolve`), their own not ready yet.
+     */
+    uint32_t pipeline_fallback_draws;
+    /**
+     * Revision 8 (the last reserved word). Draws of the last frame skipped and counted: neither their pipeline
+     * nor a fallback was ready (a pass that is not ready skips its draws and counts them).
+     */
+    uint32_t pipeline_skipped_draws;
     /**
      * Revision 6, appended: live rows of the tables whose id is 16 to 31, by id less 16 (`rows_live` holds ids
      * 0 to 15). As `rows_live`: a row table's live handles, a list's rows filled in the last frame.
@@ -2148,8 +2301,8 @@ typedef char render_check_device_restored[(sizeof(RenderDeviceRestored) == RENDE
  */
 #define RENDER_VIEW_REQUEST_OPCODE 0x2012u
 #define RENDER_VIEW_REQUEST_VERSION 1u
-#define RENDER_VIEW_REQUEST_STRIDE 152u
-#define RENDER_VIEW_REQUEST_FIELD_COUNT 19u
+#define RENDER_VIEW_REQUEST_STRIDE 160u
+#define RENDER_VIEW_REQUEST_FIELD_COUNT 22u
 #define RENDER_VIEW_REQUEST_KEY_HASH_OFFSET 4u
 #define RENDER_VIEW_REQUEST_KEY_HASH_SIZE 4u
 #define RENDER_VIEW_REQUEST_KEY_HASH_LANES 1u
@@ -2226,6 +2379,18 @@ typedef char render_check_device_restored[(sizeof(RenderDeviceRestored) == RENDE
 #define RENDER_VIEW_REQUEST_WORLD_SIZE 64u
 #define RENDER_VIEW_REQUEST_WORLD_LANES 16u
 #define RENDER_VIEW_REQUEST_WORLD_TYPE RENDER_SCALAR_F32
+#define RENDER_VIEW_REQUEST_PRESENT_SURFACE_OFFSET 152u
+#define RENDER_VIEW_REQUEST_PRESENT_SURFACE_SIZE 4u
+#define RENDER_VIEW_REQUEST_PRESENT_SURFACE_LANES 1u
+#define RENDER_VIEW_REQUEST_PRESENT_SURFACE_TYPE RENDER_SCALAR_U32
+#define RENDER_VIEW_REQUEST_GEOMETRY_TARGETS_OFFSET 156u
+#define RENDER_VIEW_REQUEST_GEOMETRY_TARGETS_SIZE 2u
+#define RENDER_VIEW_REQUEST_GEOMETRY_TARGETS_LANES 1u
+#define RENDER_VIEW_REQUEST_GEOMETRY_TARGETS_TYPE RENDER_SCALAR_U16
+#define RENDER_VIEW_REQUEST_RESERVED_OFFSET 158u
+#define RENDER_VIEW_REQUEST_RESERVED_SIZE 2u
+#define RENDER_VIEW_REQUEST_RESERVED_LANES 1u
+#define RENDER_VIEW_REQUEST_RESERVED_TYPE RENDER_SCALAR_U16
 typedef struct RenderViewRequest {
     /** RENDER_VIEW_REQUEST_OPCODE. */
     uint16_t wire_opcode;
@@ -2284,6 +2449,18 @@ typedef struct RenderViewRequest {
      * has subtracted the render origin, as for `Drawable.world`).
      */
     float world[16];
+    /**
+     * Revision 8, appended. The present surface the view is shown on (`present_surface_attach`'s handle), which
+     * `plan_views` copies into `View.present_surface`; 0: none.
+     */
+    uint32_t present_surface;
+    /**
+     * Revision 8. Bits of `geometry_targets` (the host's pass plan), which `plan_views` copies into
+     * `View.geometry_targets`; 0: no geometry pass.
+     */
+    uint16_t geometry_targets;
+    /** Revision 8. Reserved, to the next word. */
+    uint16_t reserved;
 } RenderViewRequest;
 typedef char render_check_view_request[(sizeof(RenderViewRequest) == RENDER_VIEW_REQUEST_STRIDE) ? 1 : -1];
 
@@ -2392,6 +2569,269 @@ typedef struct RenderOccluder {
     uint32_t opaque;
 } RenderOccluder;
 typedef char render_check_occluder[(sizeof(RenderOccluder) == RENDER_OCCLUDER_STRIDE) ? 1 : -1];
+
+/**
+ * Revision 8. `QueryRay` (kind 21): `query_ray(ray_ptr, mask, out_ptr, cap)`'s ray, at the start of the queries'
+ * block. Origin-relative metres (the caller subtracts the render origin).
+ */
+#define RENDER_QUERY_RAY_OPCODE 0x2015u
+#define RENDER_QUERY_RAY_VERSION 1u
+#define RENDER_QUERY_RAY_STRIDE 32u
+#define RENDER_QUERY_RAY_FIELD_COUNT 3u
+#define RENDER_QUERY_RAY_ORIGIN_OFFSET 4u
+#define RENDER_QUERY_RAY_ORIGIN_SIZE 12u
+#define RENDER_QUERY_RAY_ORIGIN_LANES 3u
+#define RENDER_QUERY_RAY_ORIGIN_TYPE RENDER_SCALAR_F32
+#define RENDER_QUERY_RAY_LENGTH_OFFSET 16u
+#define RENDER_QUERY_RAY_LENGTH_SIZE 4u
+#define RENDER_QUERY_RAY_LENGTH_LANES 1u
+#define RENDER_QUERY_RAY_LENGTH_TYPE RENDER_SCALAR_F32
+#define RENDER_QUERY_RAY_DIRECTION_OFFSET 20u
+#define RENDER_QUERY_RAY_DIRECTION_SIZE 12u
+#define RENDER_QUERY_RAY_DIRECTION_LANES 3u
+#define RENDER_QUERY_RAY_DIRECTION_TYPE RENDER_SCALAR_F32
+typedef struct RenderQueryRay {
+    /** RENDER_QUERY_RAY_OPCODE. */
+    uint16_t wire_opcode;
+    /** RENDER_QUERY_RAY_VERSION. */
+    uint16_t wire_version;
+    /** Where the ray starts. */
+    float origin[3];
+    /** How far along it to look, metres; infinity for no limit. */
+    float length;
+    /** Its direction (need not be unit length; the distance is measured along the world ray). */
+    float direction[3];
+} RenderQueryRay;
+typedef char render_check_query_ray[(sizeof(RenderQueryRay) == RENDER_QUERY_RAY_STRIDE) ? 1 : -1];
+
+/** Revision 8. `RayHit` (kind 22): one hit `query_ray` writes, nearest first, after the ray in the queries' block. */
+#define RENDER_RAY_HIT_OPCODE 0x2016u
+#define RENDER_RAY_HIT_VERSION 1u
+#define RENDER_RAY_HIT_STRIDE 16u
+#define RENDER_RAY_HIT_FIELD_COUNT 4u
+#define RENDER_RAY_HIT_DRAWABLE_OFFSET 4u
+#define RENDER_RAY_HIT_DRAWABLE_SIZE 4u
+#define RENDER_RAY_HIT_DRAWABLE_LANES 1u
+#define RENDER_RAY_HIT_DRAWABLE_TYPE RENDER_SCALAR_U32
+#define RENDER_RAY_HIT_DISTANCE_OFFSET 8u
+#define RENDER_RAY_HIT_DISTANCE_SIZE 4u
+#define RENDER_RAY_HIT_DISTANCE_LANES 1u
+#define RENDER_RAY_HIT_DISTANCE_TYPE RENDER_SCALAR_F32
+#define RENDER_RAY_HIT_SUBMESH_OFFSET 12u
+#define RENDER_RAY_HIT_SUBMESH_SIZE 2u
+#define RENDER_RAY_HIT_SUBMESH_LANES 1u
+#define RENDER_RAY_HIT_SUBMESH_TYPE RENDER_SCALAR_U16
+#define RENDER_RAY_HIT_FLAGS_OFFSET 14u
+#define RENDER_RAY_HIT_FLAGS_SIZE 2u
+#define RENDER_RAY_HIT_FLAGS_LANES 1u
+#define RENDER_RAY_HIT_FLAGS_TYPE RENDER_SCALAR_U16
+typedef struct RenderRayHit {
+    /** RENDER_RAY_HIT_OPCODE. */
+    uint16_t wire_opcode;
+    /** RENDER_RAY_HIT_VERSION. */
+    uint16_t wire_version;
+    /** The drawable's handle. */
+    uint32_t drawable;
+    /** Metres along the ray. */
+    float distance;
+    /** The submesh hit, from 0 in its mesh's order (`Mesh.submesh_count` is a `u16`); 0 for a box hit. */
+    uint16_t submesh;
+    /** Bit 0 (`RAY_HIT_BOX`): the hit is on the mesh's local box, because the core keeps no copy of its geometry. */
+    uint16_t flags;
+} RenderRayHit;
+typedef char render_check_ray_hit[(sizeof(RenderRayHit) == RENDER_RAY_HIT_STRIDE) ? 1 : -1];
+
+/**
+ * Revision 8. `QueryRect` (kind 23): `query_rect(rect_ptr, mask, out_ptr, cap)`'s box select, at the start of the
+ * queries' block; the handles (`u32`) follow it.
+ */
+#define RENDER_QUERY_RECT_OPCODE 0x2017u
+#define RENDER_QUERY_RECT_VERSION 1u
+#define RENDER_QUERY_RECT_STRIDE 32u
+#define RENDER_QUERY_RECT_FIELD_COUNT 4u
+#define RENDER_QUERY_RECT_VIEW_OFFSET 4u
+#define RENDER_QUERY_RECT_VIEW_SIZE 4u
+#define RENDER_QUERY_RECT_VIEW_LANES 1u
+#define RENDER_QUERY_RECT_VIEW_TYPE RENDER_SCALAR_U32
+#define RENDER_QUERY_RECT_RECT_OFFSET 8u
+#define RENDER_QUERY_RECT_RECT_SIZE 16u
+#define RENDER_QUERY_RECT_RECT_LANES 4u
+#define RENDER_QUERY_RECT_RECT_TYPE RENDER_SCALAR_F32
+#define RENDER_QUERY_RECT_FIRST_ROW_OFFSET 24u
+#define RENDER_QUERY_RECT_FIRST_ROW_SIZE 4u
+#define RENDER_QUERY_RECT_FIRST_ROW_LANES 1u
+#define RENDER_QUERY_RECT_FIRST_ROW_TYPE RENDER_SCALAR_U32
+#define RENDER_QUERY_RECT_RESERVED_OFFSET 28u
+#define RENDER_QUERY_RECT_RESERVED_SIZE 4u
+#define RENDER_QUERY_RECT_RESERVED_LANES 1u
+#define RENDER_QUERY_RECT_RESERVED_TYPE RENDER_SCALAR_U32
+typedef struct RenderQueryRect {
+    /** RENDER_QUERY_RECT_OPCODE. */
+    uint16_t wire_opcode;
+    /** RENDER_QUERY_RECT_VERSION. */
+    uint16_t wire_version;
+    /** The planned view's row in the view table. */
+    uint32_t view;
+    /** x, y, width, height in fractions of the view's target, from the bottom left (ADR 0056). */
+    float rect[4];
+    /**
+     * The drawable row to start at (0 or 1 for the first): a caller whose list filled asks again from the row
+     * after the last handle it got.
+     */
+    uint32_t first_row;
+    /** Reserved. */
+    uint32_t reserved;
+} RenderQueryRect;
+typedef char render_check_query_rect[(sizeof(RenderQueryRect) == RENDER_QUERY_RECT_STRIDE) ? 1 : -1];
+
+/**
+ * Revision 8. `DownGrid` (kind 24): `query_probe_ray_down(grid_ptr, out_ptr)`'s grid of downward rays
+ * (`castRaysDown`), at the start of the queries' block. Ray (i, j) starts at `(origin[0] + i?i_step[0] +
+ * j?j_step[0], top, origin[1] + i?i_step[1] + j?j_step[1])` and ends at `bottom`, for `i` in `0..columns` and `j`
+ * in `row_start..row_start + rows`. Origin-relative metres.
+ */
+#define RENDER_DOWN_GRID_OPCODE 0x2018u
+#define RENDER_DOWN_GRID_VERSION 1u
+#define RENDER_DOWN_GRID_STRIDE 48u
+#define RENDER_DOWN_GRID_FIELD_COUNT 9u
+#define RENDER_DOWN_GRID_ORIGIN_OFFSET 4u
+#define RENDER_DOWN_GRID_ORIGIN_SIZE 8u
+#define RENDER_DOWN_GRID_ORIGIN_LANES 2u
+#define RENDER_DOWN_GRID_ORIGIN_TYPE RENDER_SCALAR_F32
+#define RENDER_DOWN_GRID_I_STEP_OFFSET 12u
+#define RENDER_DOWN_GRID_I_STEP_SIZE 8u
+#define RENDER_DOWN_GRID_I_STEP_LANES 2u
+#define RENDER_DOWN_GRID_I_STEP_TYPE RENDER_SCALAR_F32
+#define RENDER_DOWN_GRID_J_STEP_OFFSET 20u
+#define RENDER_DOWN_GRID_J_STEP_SIZE 8u
+#define RENDER_DOWN_GRID_J_STEP_LANES 2u
+#define RENDER_DOWN_GRID_J_STEP_TYPE RENDER_SCALAR_F32
+#define RENDER_DOWN_GRID_TOP_OFFSET 28u
+#define RENDER_DOWN_GRID_TOP_SIZE 4u
+#define RENDER_DOWN_GRID_TOP_LANES 1u
+#define RENDER_DOWN_GRID_TOP_TYPE RENDER_SCALAR_F32
+#define RENDER_DOWN_GRID_BOTTOM_OFFSET 32u
+#define RENDER_DOWN_GRID_BOTTOM_SIZE 4u
+#define RENDER_DOWN_GRID_BOTTOM_LANES 1u
+#define RENDER_DOWN_GRID_BOTTOM_TYPE RENDER_SCALAR_F32
+#define RENDER_DOWN_GRID_MASK_OFFSET 36u
+#define RENDER_DOWN_GRID_MASK_SIZE 4u
+#define RENDER_DOWN_GRID_MASK_LANES 1u
+#define RENDER_DOWN_GRID_MASK_TYPE RENDER_SCALAR_U32
+#define RENDER_DOWN_GRID_ROW_START_OFFSET 40u
+#define RENDER_DOWN_GRID_ROW_START_SIZE 4u
+#define RENDER_DOWN_GRID_ROW_START_LANES 1u
+#define RENDER_DOWN_GRID_ROW_START_TYPE RENDER_SCALAR_I32
+#define RENDER_DOWN_GRID_COLUMNS_OFFSET 44u
+#define RENDER_DOWN_GRID_COLUMNS_SIZE 2u
+#define RENDER_DOWN_GRID_COLUMNS_LANES 1u
+#define RENDER_DOWN_GRID_COLUMNS_TYPE RENDER_SCALAR_U16
+#define RENDER_DOWN_GRID_ROWS_OFFSET 46u
+#define RENDER_DOWN_GRID_ROWS_SIZE 2u
+#define RENDER_DOWN_GRID_ROWS_LANES 1u
+#define RENDER_DOWN_GRID_ROWS_TYPE RENDER_SCALAR_U16
+typedef struct RenderDownGrid {
+    /** RENDER_DOWN_GRID_OPCODE. */
+    uint16_t wire_opcode;
+    /** RENDER_DOWN_GRID_VERSION. */
+    uint16_t wire_version;
+    /** x and z of ray (0, 0). */
+    float origin[2];
+    /** x and z from one column to the next. */
+    float i_step[2];
+    /** x and z from one row to the next. */
+    float j_step[2];
+    /** Where the rays start, y. */
+    float top;
+    /** Where they end, y. */
+    float bottom;
+    /** The layers of the drawables cast against. */
+    uint32_t mask;
+    /** The first row. */
+    int32_t row_start;
+    /** Columns (rays a row). */
+    uint16_t columns;
+    /** Rows from `row_start`. */
+    uint16_t rows;
+} RenderDownGrid;
+typedef char render_check_down_grid[(sizeof(RenderDownGrid) == RENDER_DOWN_GRID_STRIDE) ? 1 : -1];
+
+/**
+ * Revision 8. `DrawLogEntry` (kind 25): one draw of the null device's log, which `draw_log(out_ptr, cap)` copies
+ * out, `cap` records back to back, oldest first (G8; F10 reads them as `diagnostics().draws`). The core's ids,
+ * not labels: the pass by name id, the pipeline by its key.
+ */
+#define RENDER_DRAW_LOG_ENTRY_OPCODE 0x2019u
+#define RENDER_DRAW_LOG_ENTRY_VERSION 1u
+#define RENDER_DRAW_LOG_ENTRY_STRIDE 40u
+#define RENDER_DRAW_LOG_ENTRY_FIELD_COUNT 10u
+#define RENDER_DRAW_LOG_ENTRY_FRAME_OFFSET 4u
+#define RENDER_DRAW_LOG_ENTRY_FRAME_SIZE 4u
+#define RENDER_DRAW_LOG_ENTRY_FRAME_LANES 1u
+#define RENDER_DRAW_LOG_ENTRY_FRAME_TYPE RENDER_SCALAR_U32
+#define RENDER_DRAW_LOG_ENTRY_PASS_NAME_OFFSET 8u
+#define RENDER_DRAW_LOG_ENTRY_PASS_NAME_SIZE 4u
+#define RENDER_DRAW_LOG_ENTRY_PASS_NAME_LANES 1u
+#define RENDER_DRAW_LOG_ENTRY_PASS_NAME_TYPE RENDER_SCALAR_U32
+#define RENDER_DRAW_LOG_ENTRY_PIPELINE_KEY_OFFSET 12u
+#define RENDER_DRAW_LOG_ENTRY_PIPELINE_KEY_SIZE 4u
+#define RENDER_DRAW_LOG_ENTRY_PIPELINE_KEY_LANES 1u
+#define RENDER_DRAW_LOG_ENTRY_PIPELINE_KEY_TYPE RENDER_SCALAR_U32
+#define RENDER_DRAW_LOG_ENTRY_FIRST_OFFSET 16u
+#define RENDER_DRAW_LOG_ENTRY_FIRST_SIZE 4u
+#define RENDER_DRAW_LOG_ENTRY_FIRST_LANES 1u
+#define RENDER_DRAW_LOG_ENTRY_FIRST_TYPE RENDER_SCALAR_U32
+#define RENDER_DRAW_LOG_ENTRY_COUNT_OFFSET 20u
+#define RENDER_DRAW_LOG_ENTRY_COUNT_SIZE 4u
+#define RENDER_DRAW_LOG_ENTRY_COUNT_LANES 1u
+#define RENDER_DRAW_LOG_ENTRY_COUNT_TYPE RENDER_SCALAR_U32
+#define RENDER_DRAW_LOG_ENTRY_BASE_VERTEX_OFFSET 24u
+#define RENDER_DRAW_LOG_ENTRY_BASE_VERTEX_SIZE 4u
+#define RENDER_DRAW_LOG_ENTRY_BASE_VERTEX_LANES 1u
+#define RENDER_DRAW_LOG_ENTRY_BASE_VERTEX_TYPE RENDER_SCALAR_I32
+#define RENDER_DRAW_LOG_ENTRY_FIRST_INSTANCE_OFFSET 28u
+#define RENDER_DRAW_LOG_ENTRY_FIRST_INSTANCE_SIZE 4u
+#define RENDER_DRAW_LOG_ENTRY_FIRST_INSTANCE_LANES 1u
+#define RENDER_DRAW_LOG_ENTRY_FIRST_INSTANCE_TYPE RENDER_SCALAR_U32
+#define RENDER_DRAW_LOG_ENTRY_INSTANCE_COUNT_OFFSET 32u
+#define RENDER_DRAW_LOG_ENTRY_INSTANCE_COUNT_SIZE 4u
+#define RENDER_DRAW_LOG_ENTRY_INSTANCE_COUNT_LANES 1u
+#define RENDER_DRAW_LOG_ENTRY_INSTANCE_COUNT_TYPE RENDER_SCALAR_U32
+#define RENDER_DRAW_LOG_ENTRY_FLAGS_OFFSET 36u
+#define RENDER_DRAW_LOG_ENTRY_FLAGS_SIZE 2u
+#define RENDER_DRAW_LOG_ENTRY_FLAGS_LANES 1u
+#define RENDER_DRAW_LOG_ENTRY_FLAGS_TYPE RENDER_SCALAR_U16
+#define RENDER_DRAW_LOG_ENTRY_PASS_INDEX_OFFSET 38u
+#define RENDER_DRAW_LOG_ENTRY_PASS_INDEX_SIZE 2u
+#define RENDER_DRAW_LOG_ENTRY_PASS_INDEX_LANES 1u
+#define RENDER_DRAW_LOG_ENTRY_PASS_INDEX_TYPE RENDER_SCALAR_U16
+typedef struct RenderDrawLogEntry {
+    /** RENDER_DRAW_LOG_ENTRY_OPCODE. */
+    uint16_t wire_opcode;
+    /** RENDER_DRAW_LOG_ENTRY_VERSION. */
+    uint16_t wire_version;
+    /** The frame it was drawn in (the core's frame number). */
+    uint32_t frame;
+    /** The pass it was drawn in, one of the `PASS_NAME_*` constants (a group pass: its row's `key_hash`). */
+    uint32_t pass_name;
+    /** The pipeline it was drawn with: its key (`pass << 24 | local`, `render_core::pipeline::keys`); 0: none. */
+    uint32_t pipeline_key;
+    /** The first vertex, or the first index of an indexed draw. */
+    uint32_t first;
+    /** Vertices, or indices of an indexed draw. */
+    uint32_t count;
+    /** Added to each index (indexed draws). */
+    int32_t base_vertex;
+    /** The first instance. */
+    uint32_t first_instance;
+    /** Instances drawn. */
+    uint32_t instance_count;
+    /** Bits of `draw_log_flags`. */
+    uint16_t flags;
+    /** The pass's place among the frame's passes the log recorded, from 0: draws of one pass share it. */
+    uint16_t pass_index;
+} RenderDrawLogEntry;
+typedef char render_check_draw_log_entry[(sizeof(RenderDrawLogEntry) == RENDER_DRAW_LOG_ENTRY_STRIDE) ? 1 : -1];
 
 /* ------------------------------------------------------------------------------------------------------------------
  * Tables
@@ -3205,7 +3645,7 @@ static inline uint64_t render_submesh_column_offset(uint32_t column, uint32_t ca
 #define RENDER_MATERIAL_KIND RENDER_TABLE_KIND_ROW
 #define RENDER_MATERIAL_ROWS_TYPE RENDER_SCALAR_U32
 #define RENDER_MATERIAL_ALIGNMENT 16u
-#define RENDER_MATERIAL_COLUMN_COUNT 8u
+#define RENDER_MATERIAL_COLUMN_COUNT 22u
 #define RENDER_MATERIAL_GROUP_ALL 0x1u
 /** Mask of the dirty groups written since the log was last read; the core clears it. */
 /*   hot, written by both, read by: log; dirty group: none. */
@@ -3300,12 +3740,196 @@ typedef float RenderMaterialAlphaUv[4];
 #define RENDER_MATERIAL_COL_VERSION_HEAT RENDER_HEAT_COLD
 #define RENDER_MATERIAL_COL_VERSION_CHECK_OFFSET 29024u
 typedef uint32_t RenderMaterialVersion;
-#define RENDER_MATERIAL_CHECK_BYTES 33024u
+/**
+ * Revision 8. The base colour: linear rgb (0 to 1), and alpha in w (the opacity a cutout tests against
+ * `alpha_cutoff`, and a transparent surface blends by). Multiplied by `base_color_texture`'s sample.
+ */
+/*   cold, written by ts, read by: -; dirty group: ALL. */
+#define RENDER_MATERIAL_COL_BASE_COLOR 8u
+#define RENDER_MATERIAL_COL_BASE_COLOR_TYPE RENDER_SCALAR_F32
+#define RENDER_MATERIAL_COL_BASE_COLOR_LANES 4u
+#define RENDER_MATERIAL_COL_BASE_COLOR_SIZE 16u
+#define RENDER_MATERIAL_COL_BASE_COLOR_ALIGN 16u
+#define RENDER_MATERIAL_COL_BASE_COLOR_WRITER RENDER_WRITER_TS
+#define RENDER_MATERIAL_COL_BASE_COLOR_HEAT RENDER_HEAT_COLD
+#define RENDER_MATERIAL_COL_BASE_COLOR_CHECK_OFFSET 33024u
+typedef float RenderMaterialBaseColor[4];
+/** Revision 8. Metallic, 0 to 1; multiplied by `metal_rough_texture`'s blue. */
+/*   cold, written by ts, read by: -; dirty group: ALL. */
+#define RENDER_MATERIAL_COL_METALLIC 9u
+#define RENDER_MATERIAL_COL_METALLIC_TYPE RENDER_SCALAR_F32
+#define RENDER_MATERIAL_COL_METALLIC_LANES 1u
+#define RENDER_MATERIAL_COL_METALLIC_SIZE 4u
+#define RENDER_MATERIAL_COL_METALLIC_ALIGN 16u
+#define RENDER_MATERIAL_COL_METALLIC_WRITER RENDER_WRITER_TS
+#define RENDER_MATERIAL_COL_METALLIC_HEAT RENDER_HEAT_COLD
+#define RENDER_MATERIAL_COL_METALLIC_CHECK_OFFSET 49024u
+typedef float RenderMaterialMetallic;
+/** Revision 8. Perceptual roughness, 0 to 1; multiplied by `metal_rough_texture`'s green. */
+/*   cold, written by ts, read by: -; dirty group: ALL. */
+#define RENDER_MATERIAL_COL_ROUGHNESS 10u
+#define RENDER_MATERIAL_COL_ROUGHNESS_TYPE RENDER_SCALAR_F32
+#define RENDER_MATERIAL_COL_ROUGHNESS_LANES 1u
+#define RENDER_MATERIAL_COL_ROUGHNESS_SIZE 4u
+#define RENDER_MATERIAL_COL_ROUGHNESS_ALIGN 16u
+#define RENDER_MATERIAL_COL_ROUGHNESS_WRITER RENDER_WRITER_TS
+#define RENDER_MATERIAL_COL_ROUGHNESS_HEAT RENDER_HEAT_COLD
+#define RENDER_MATERIAL_COL_ROUGHNESS_CHECK_OFFSET 53024u
+typedef float RenderMaterialRoughness;
+/** Revision 8. How strongly `normal_texture` bends the normal (Babylon's `bumpTexture.level`; 1: as drawn). */
+/*   cold, written by ts, read by: -; dirty group: ALL. */
+#define RENDER_MATERIAL_COL_NORMAL_SCALE 11u
+#define RENDER_MATERIAL_COL_NORMAL_SCALE_TYPE RENDER_SCALAR_F32
+#define RENDER_MATERIAL_COL_NORMAL_SCALE_LANES 1u
+#define RENDER_MATERIAL_COL_NORMAL_SCALE_SIZE 4u
+#define RENDER_MATERIAL_COL_NORMAL_SCALE_ALIGN 16u
+#define RENDER_MATERIAL_COL_NORMAL_SCALE_WRITER RENDER_WRITER_TS
+#define RENDER_MATERIAL_COL_NORMAL_SCALE_HEAT RENDER_HEAT_COLD
+#define RENDER_MATERIAL_COL_NORMAL_SCALE_CHECK_OFFSET 57024u
+typedef float RenderMaterialNormalScale;
+/**
+ * Revision 8. Emitted light: linear rgb, already times its intensity; w unused. Multiplied by
+ * `emissive_texture`'s sample.
+ */
+/*   cold, written by ts, read by: -; dirty group: ALL. */
+#define RENDER_MATERIAL_COL_EMISSIVE 12u
+#define RENDER_MATERIAL_COL_EMISSIVE_TYPE RENDER_SCALAR_F32
+#define RENDER_MATERIAL_COL_EMISSIVE_LANES 4u
+#define RENDER_MATERIAL_COL_EMISSIVE_SIZE 16u
+#define RENDER_MATERIAL_COL_EMISSIVE_ALIGN 16u
+#define RENDER_MATERIAL_COL_EMISSIVE_WRITER RENDER_WRITER_TS
+#define RENDER_MATERIAL_COL_EMISSIVE_HEAT RENDER_HEAT_COLD
+#define RENDER_MATERIAL_COL_EMISSIVE_CHECK_OFFSET 61024u
+typedef float RenderMaterialEmissive[4];
+/**
+ * Revision 8. The base colour texture (sRGB colour, alpha the opacity), a `TextureId` of the core's texture
+ * table; 0: none.
+ */
+/*   cold, written by ts, read by: -; dirty group: ALL. */
+#define RENDER_MATERIAL_COL_BASE_COLOR_TEXTURE 13u
+#define RENDER_MATERIAL_COL_BASE_COLOR_TEXTURE_TYPE RENDER_SCALAR_U32
+#define RENDER_MATERIAL_COL_BASE_COLOR_TEXTURE_LANES 1u
+#define RENDER_MATERIAL_COL_BASE_COLOR_TEXTURE_SIZE 4u
+#define RENDER_MATERIAL_COL_BASE_COLOR_TEXTURE_ALIGN 16u
+#define RENDER_MATERIAL_COL_BASE_COLOR_TEXTURE_WRITER RENDER_WRITER_TS
+#define RENDER_MATERIAL_COL_BASE_COLOR_TEXTURE_HEAT RENDER_HEAT_COLD
+#define RENDER_MATERIAL_COL_BASE_COLOR_TEXTURE_CHECK_OFFSET 77024u
+typedef uint32_t RenderMaterialBaseColorTexture;
+/**
+ * Revision 8. The normal map (tangent space, xy in red and green), a `TextureId`; 0: none (the
+ * interpolated normal is the shading normal).
+ */
+/*   cold, written by ts, read by: -; dirty group: ALL. */
+#define RENDER_MATERIAL_COL_NORMAL_TEXTURE 14u
+#define RENDER_MATERIAL_COL_NORMAL_TEXTURE_TYPE RENDER_SCALAR_U32
+#define RENDER_MATERIAL_COL_NORMAL_TEXTURE_LANES 1u
+#define RENDER_MATERIAL_COL_NORMAL_TEXTURE_SIZE 4u
+#define RENDER_MATERIAL_COL_NORMAL_TEXTURE_ALIGN 16u
+#define RENDER_MATERIAL_COL_NORMAL_TEXTURE_WRITER RENDER_WRITER_TS
+#define RENDER_MATERIAL_COL_NORMAL_TEXTURE_HEAT RENDER_HEAT_COLD
+#define RENDER_MATERIAL_COL_NORMAL_TEXTURE_CHECK_OFFSET 81024u
+typedef uint32_t RenderMaterialNormalTexture;
+/**
+ * Revision 8. The metal and roughness texture (glTF's: roughness in green, metal in blue), a `TextureId`;
+ * 0: none.
+ */
+/*   cold, written by ts, read by: -; dirty group: ALL. */
+#define RENDER_MATERIAL_COL_METAL_ROUGH_TEXTURE 15u
+#define RENDER_MATERIAL_COL_METAL_ROUGH_TEXTURE_TYPE RENDER_SCALAR_U32
+#define RENDER_MATERIAL_COL_METAL_ROUGH_TEXTURE_LANES 1u
+#define RENDER_MATERIAL_COL_METAL_ROUGH_TEXTURE_SIZE 4u
+#define RENDER_MATERIAL_COL_METAL_ROUGH_TEXTURE_ALIGN 16u
+#define RENDER_MATERIAL_COL_METAL_ROUGH_TEXTURE_WRITER RENDER_WRITER_TS
+#define RENDER_MATERIAL_COL_METAL_ROUGH_TEXTURE_HEAT RENDER_HEAT_COLD
+#define RENDER_MATERIAL_COL_METAL_ROUGH_TEXTURE_CHECK_OFFSET 85024u
+typedef uint32_t RenderMaterialMetalRoughTexture;
+/** Revision 8. The emissive texture (sRGB colour), a `TextureId`; 0: none. */
+/*   cold, written by ts, read by: -; dirty group: ALL. */
+#define RENDER_MATERIAL_COL_EMISSIVE_TEXTURE 16u
+#define RENDER_MATERIAL_COL_EMISSIVE_TEXTURE_TYPE RENDER_SCALAR_U32
+#define RENDER_MATERIAL_COL_EMISSIVE_TEXTURE_LANES 1u
+#define RENDER_MATERIAL_COL_EMISSIVE_TEXTURE_SIZE 4u
+#define RENDER_MATERIAL_COL_EMISSIVE_TEXTURE_ALIGN 16u
+#define RENDER_MATERIAL_COL_EMISSIVE_TEXTURE_WRITER RENDER_WRITER_TS
+#define RENDER_MATERIAL_COL_EMISSIVE_TEXTURE_HEAT RENDER_HEAT_COLD
+#define RENDER_MATERIAL_COL_EMISSIVE_TEXTURE_CHECK_OFFSET 89024u
+typedef uint32_t RenderMaterialEmissiveTexture;
+/**
+ * Revision 8. Scale x, y, then offset x, y of the UV set the four textures are read with (the material's
+ * tiling; zero is read as scale 1, offset 0).
+ */
+/*   cold, written by ts, read by: -; dirty group: ALL. */
+#define RENDER_MATERIAL_COL_UV_TRANSFORM 17u
+#define RENDER_MATERIAL_COL_UV_TRANSFORM_TYPE RENDER_SCALAR_F32
+#define RENDER_MATERIAL_COL_UV_TRANSFORM_LANES 4u
+#define RENDER_MATERIAL_COL_UV_TRANSFORM_SIZE 16u
+#define RENDER_MATERIAL_COL_UV_TRANSFORM_ALIGN 16u
+#define RENDER_MATERIAL_COL_UV_TRANSFORM_WRITER RENDER_WRITER_TS
+#define RENDER_MATERIAL_COL_UV_TRANSFORM_HEAT RENDER_HEAT_COLD
+#define RENDER_MATERIAL_COL_UV_TRANSFORM_CHECK_OFFSET 93024u
+typedef float RenderMaterialUvTransform[4];
+/**
+ * Revision 8. The four textures' samplers: bits of `material_sampler`, `MATERIAL_SAMPLER_BITS` a texture, in
+ * the order of the `MATERIAL_TEXTURE_*` constants.
+ */
+/*   cold, written by ts, read by: -; dirty group: ALL. */
+#define RENDER_MATERIAL_COL_SAMPLER 18u
+#define RENDER_MATERIAL_COL_SAMPLER_TYPE RENDER_SCALAR_U16
+#define RENDER_MATERIAL_COL_SAMPLER_LANES 1u
+#define RENDER_MATERIAL_COL_SAMPLER_SIZE 2u
+#define RENDER_MATERIAL_COL_SAMPLER_ALIGN 16u
+#define RENDER_MATERIAL_COL_SAMPLER_WRITER RENDER_WRITER_TS
+#define RENDER_MATERIAL_COL_SAMPLER_HEAT RENDER_HEAT_COLD
+#define RENDER_MATERIAL_COL_SAMPLER_CHECK_OFFSET 109024u
+typedef uint16_t RenderMaterialSampler;
+/**
+ * Revision 8. Bits of `surface_flags`: `CORE_COMPOSES` (the core frame can draw it), vertex colour, the
+ * normal map's convention, a transparent depth prepass.
+ */
+/*   cold, written by ts, read by: -; dirty group: ALL. */
+#define RENDER_MATERIAL_COL_SURFACE_FLAGS 19u
+#define RENDER_MATERIAL_COL_SURFACE_FLAGS_TYPE RENDER_SCALAR_U16
+#define RENDER_MATERIAL_COL_SURFACE_FLAGS_LANES 1u
+#define RENDER_MATERIAL_COL_SURFACE_FLAGS_SIZE 2u
+#define RENDER_MATERIAL_COL_SURFACE_FLAGS_ALIGN 16u
+#define RENDER_MATERIAL_COL_SURFACE_FLAGS_WRITER RENDER_WRITER_TS
+#define RENDER_MATERIAL_COL_SURFACE_FLAGS_HEAT RENDER_HEAT_COLD
+#define RENDER_MATERIAL_COL_SURFACE_FLAGS_CHECK_OFFSET 111024u
+typedef uint16_t RenderMaterialSurfaceFlags;
+/**
+ * Revision 8. The geometry flags its pixels carry in the normal target's alpha (`render/geometryFlags.ts`,
+ * ADR 0785 section 6.6: receives decals, planar receiver).
+ */
+/*   cold, written by ts, read by: -; dirty group: ALL. */
+#define RENDER_MATERIAL_COL_GEOMETRY_FLAGS 20u
+#define RENDER_MATERIAL_COL_GEOMETRY_FLAGS_TYPE RENDER_SCALAR_U8
+#define RENDER_MATERIAL_COL_GEOMETRY_FLAGS_LANES 1u
+#define RENDER_MATERIAL_COL_GEOMETRY_FLAGS_SIZE 1u
+#define RENDER_MATERIAL_COL_GEOMETRY_FLAGS_ALIGN 16u
+#define RENDER_MATERIAL_COL_GEOMETRY_FLAGS_WRITER RENDER_WRITER_TS
+#define RENDER_MATERIAL_COL_GEOMETRY_FLAGS_HEAT RENDER_HEAT_COLD
+#define RENDER_MATERIAL_COL_GEOMETRY_FLAGS_CHECK_OFFSET 113024u
+typedef uint8_t RenderMaterialGeometryFlags;
+/**
+ * Revision 8. The reactive mask its pixels write into the velocity target's blue (0 to 1; with
+ * `geometry_targets::REACTIVE`).
+ */
+/*   cold, written by ts, read by: -; dirty group: ALL. */
+#define RENDER_MATERIAL_COL_REACTIVE 21u
+#define RENDER_MATERIAL_COL_REACTIVE_TYPE RENDER_SCALAR_F32
+#define RENDER_MATERIAL_COL_REACTIVE_LANES 1u
+#define RENDER_MATERIAL_COL_REACTIVE_SIZE 4u
+#define RENDER_MATERIAL_COL_REACTIVE_ALIGN 16u
+#define RENDER_MATERIAL_COL_REACTIVE_WRITER RENDER_WRITER_TS
+#define RENDER_MATERIAL_COL_REACTIVE_HEAT RENDER_HEAT_COLD
+#define RENDER_MATERIAL_COL_REACTIVE_CHECK_OFFSET 114032u
+typedef float RenderMaterialReactive;
+#define RENDER_MATERIAL_CHECK_BYTES 118032u
 /** Where column `column` of the table starts for `capacity` rows; `column == RENDER_MATERIAL_COLUMN_COUNT` gives the block's size. */
 static inline uint64_t render_material_column_offset(uint32_t column, uint32_t capacity) {
-    static const uint32_t stride[8] = {1u, 2u, 1u, 1u, 4u, 4u, 16u, 4u};
-    static const uint32_t align[8] = {16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u};
-    return render_column_offset(stride, align, 8u, column, capacity);
+    static const uint32_t stride[22] = {1u, 2u, 1u, 1u, 4u, 4u, 16u, 4u, 16u, 4u, 4u, 4u, 16u, 4u, 4u, 4u, 4u, 16u, 2u, 2u, 1u, 4u};
+    static const uint32_t align[22] = {16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u};
+    return render_column_offset(stride, align, 22u, column, capacity);
 }
 
 /**
@@ -3390,7 +4014,7 @@ static inline uint64_t render_view_inputs_column_offset(uint32_t column, uint32_
 #define RENDER_VIEW_KIND RENDER_TABLE_KIND_ROW
 #define RENDER_VIEW_ROWS_TYPE RENDER_SCALAR_U32
 #define RENDER_VIEW_ALIGNMENT 16u
-#define RENDER_VIEW_COLUMN_COUNT 24u
+#define RENDER_VIEW_COLUMN_COUNT 30u
 /** Mask of the dirty groups written since the log was last read; the core clears it. */
 /*   hot, written by both, read by: log; dirty group: none. */
 #define RENDER_VIEW_COL_DIRTY 0u
@@ -3673,12 +4297,96 @@ typedef float RenderViewBackdrop[4];
 #define RENDER_VIEW_COL_POST_HEAT RENDER_HEAT_COLD
 #define RENDER_VIEW_COL_POST_CHECK_OFFSET 427024u
 typedef uint32_t RenderViewPost;
-#define RENDER_VIEW_CHECK_BYTES 431024u
+/**
+ * Revision 8. The view's `view_projection` of the frame before (velocity); this frame's own for a view new
+ * this frame, so a still camera has no motion. Origin-relative to the frame before's render origin (see
+ * `origin_shift`).
+ */
+/*   cold, written by ts, read by: -; dirty group: none. */
+#define RENDER_VIEW_COL_PREV_VIEW_PROJECTION 24u
+#define RENDER_VIEW_COL_PREV_VIEW_PROJECTION_TYPE RENDER_SCALAR_F32
+#define RENDER_VIEW_COL_PREV_VIEW_PROJECTION_LANES 16u
+#define RENDER_VIEW_COL_PREV_VIEW_PROJECTION_SIZE 64u
+#define RENDER_VIEW_COL_PREV_VIEW_PROJECTION_ALIGN 16u
+#define RENDER_VIEW_COL_PREV_VIEW_PROJECTION_WRITER RENDER_WRITER_TS
+#define RENDER_VIEW_COL_PREV_VIEW_PROJECTION_HEAT RENDER_HEAT_COLD
+#define RENDER_VIEW_COL_PREV_VIEW_PROJECTION_CHECK_OFFSET 431024u
+typedef float RenderViewPrevViewProjection[16];
+/**
+ * Revision 8. Where the view draws in its allocated targets: u0, v0, u1, v1 as fractions of the targets'
+ * size (`ViewportScale`, ADR 0780 section 2.1): the drawn size over the allocated, in texture coordinates (u
+ * from the left, v from the top). 0, 0, 1, 1 at full resolution.
+ */
+/*   cold, written by ts, read by: -; dirty group: none. */
+#define RENDER_VIEW_COL_VIEWPORT 25u
+#define RENDER_VIEW_COL_VIEWPORT_TYPE RENDER_SCALAR_F32
+#define RENDER_VIEW_COL_VIEWPORT_LANES 4u
+#define RENDER_VIEW_COL_VIEWPORT_SIZE 16u
+#define RENDER_VIEW_COL_VIEWPORT_ALIGN 16u
+#define RENDER_VIEW_COL_VIEWPORT_WRITER RENDER_WRITER_TS
+#define RENDER_VIEW_COL_VIEWPORT_HEAT RENDER_HEAT_COLD
+#define RENDER_VIEW_COL_VIEWPORT_CHECK_OFFSET 495024u
+typedef float RenderViewViewport[4];
+/** Revision 8. The view's `jitter` of the frame before (velocity); this frame's own for a view new this frame. */
+/*   cold, written by ts, read by: -; dirty group: none. */
+#define RENDER_VIEW_COL_PREV_JITTER 26u
+#define RENDER_VIEW_COL_PREV_JITTER_TYPE RENDER_SCALAR_F32
+#define RENDER_VIEW_COL_PREV_JITTER_LANES 2u
+#define RENDER_VIEW_COL_PREV_JITTER_SIZE 8u
+#define RENDER_VIEW_COL_PREV_JITTER_ALIGN 16u
+#define RENDER_VIEW_COL_PREV_JITTER_WRITER RENDER_WRITER_TS
+#define RENDER_VIEW_COL_PREV_JITTER_HEAT RENDER_HEAT_COLD
+#define RENDER_VIEW_COL_PREV_JITTER_CHECK_OFFSET 511024u
+typedef float RenderViewPrevJitter[2];
+/**
+ * Revision 8. How far the render origin moved since the frame before (ADR 0786): x, y, z in metres, this
+ * frame's `FrameSettings.render_origin` less the frame before's; w unused. A point's place in the frame
+ * before's origin-relative space is its place now plus this.
+ */
+/*   cold, written by ts, read by: -; dirty group: none. */
+#define RENDER_VIEW_COL_ORIGIN_SHIFT 27u
+#define RENDER_VIEW_COL_ORIGIN_SHIFT_TYPE RENDER_SCALAR_F32
+#define RENDER_VIEW_COL_ORIGIN_SHIFT_LANES 4u
+#define RENDER_VIEW_COL_ORIGIN_SHIFT_SIZE 16u
+#define RENDER_VIEW_COL_ORIGIN_SHIFT_ALIGN 16u
+#define RENDER_VIEW_COL_ORIGIN_SHIFT_WRITER RENDER_WRITER_TS
+#define RENDER_VIEW_COL_ORIGIN_SHIFT_HEAT RENDER_HEAT_COLD
+#define RENDER_VIEW_COL_ORIGIN_SHIFT_CHECK_OFFSET 519024u
+typedef float RenderViewOriginShift[4];
+/**
+ * Revision 8. Bits of `geometry_targets`: the outputs the view's geometry pass writes (the host's pass plan;
+ * a pipeline key's part). 0: the view has no geometry pass.
+ */
+/*   cold, written by ts, read by: -; dirty group: none. */
+#define RENDER_VIEW_COL_GEOMETRY_TARGETS 28u
+#define RENDER_VIEW_COL_GEOMETRY_TARGETS_TYPE RENDER_SCALAR_U16
+#define RENDER_VIEW_COL_GEOMETRY_TARGETS_LANES 1u
+#define RENDER_VIEW_COL_GEOMETRY_TARGETS_SIZE 2u
+#define RENDER_VIEW_COL_GEOMETRY_TARGETS_ALIGN 16u
+#define RENDER_VIEW_COL_GEOMETRY_TARGETS_WRITER RENDER_WRITER_TS
+#define RENDER_VIEW_COL_GEOMETRY_TARGETS_HEAT RENDER_HEAT_COLD
+#define RENDER_VIEW_COL_GEOMETRY_TARGETS_CHECK_OFFSET 535024u
+typedef uint16_t RenderViewGeometryTargets;
+/**
+ * Revision 8. The present surface the view's finish is drawn onto (`present_surface_attach`'s handle, the
+ * core's); 0: none (a render-texture camera's view, or a frame that presents nothing).
+ */
+/*   cold, written by ts, read by: -; dirty group: none. */
+#define RENDER_VIEW_COL_PRESENT_SURFACE 29u
+#define RENDER_VIEW_COL_PRESENT_SURFACE_TYPE RENDER_SCALAR_U32
+#define RENDER_VIEW_COL_PRESENT_SURFACE_LANES 1u
+#define RENDER_VIEW_COL_PRESENT_SURFACE_SIZE 4u
+#define RENDER_VIEW_COL_PRESENT_SURFACE_ALIGN 16u
+#define RENDER_VIEW_COL_PRESENT_SURFACE_WRITER RENDER_WRITER_TS
+#define RENDER_VIEW_COL_PRESENT_SURFACE_HEAT RENDER_HEAT_COLD
+#define RENDER_VIEW_COL_PRESENT_SURFACE_CHECK_OFFSET 537024u
+typedef uint32_t RenderViewPresentSurface;
+#define RENDER_VIEW_CHECK_BYTES 541024u
 /** Where column `column` of the table starts for `capacity` rows; `column == RENDER_VIEW_COLUMN_COUNT` gives the block's size. */
 static inline uint64_t render_view_column_offset(uint32_t column, uint32_t capacity) {
-    static const uint32_t stride[24] = {1u, 2u, 4u, 4u, 1u, 1u, 2u, 2u, 2u, 4u, 4u, 4u, 4u, 8u, 64u, 96u, 32u, 16u, 64u, 64u, 16u, 16u, 16u, 4u};
-    static const uint32_t align[24] = {16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u};
-    return render_column_offset(stride, align, 24u, column, capacity);
+    static const uint32_t stride[30] = {1u, 2u, 4u, 4u, 1u, 1u, 2u, 2u, 2u, 4u, 4u, 4u, 4u, 8u, 64u, 96u, 32u, 16u, 64u, 64u, 16u, 16u, 16u, 4u, 64u, 16u, 8u, 16u, 2u, 4u};
+    static const uint32_t align[30] = {16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u};
+    return render_column_offset(stride, align, 30u, column, capacity);
 }
 
 /** The pass table (id 8), written by TypeScript each frame: what lists to build (`proof-layouts.md` 2.6). */

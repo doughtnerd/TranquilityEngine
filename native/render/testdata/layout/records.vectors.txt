@@ -1,4 +1,4 @@
-record FRAME_SETTINGS 8193 1 520 44
+record FRAME_SETTINGS 8193 1 520 45
 field 0 frame 4 u32 1
 field 1 flags 8 u32 1
 field 2 dt 12 f32 1
@@ -42,19 +42,20 @@ field 39 occlusionViews 255 u8 1
 field 40 particleQuality 256 u8 1
 field 41 reservedBytes 257 u8 3
 field 42 fogLight 260 f32 4
-field 43 reserved 276 u32 60
-hash e2f4bf8f
+field 43 paletteBytes 276 u32 1
+field 44 reserved 280 u32 59
+hash c1f10573
 w 2 0 85015a45
-w 42 3 7c4f46c6
-w 20 0 bc495308
-w 25 0 8c5b00bf
-w 36 0 12
+w 43 0 b220c16f
+w 42 1 09b7603f
+w 26 0 8c5b00bf
+w 37 0 12
 w 14 0 76
 w 32 0 01fcc4bc508c60c1
 w 5 0 dc8e
 w 12 0 42
 w 30 1 bb79eb45
-w 9 0 45
+w 10 0 45
 w 25 0 81ab7a3f
 end
 record CAPACITIES 8194 1 96 23
@@ -255,7 +256,7 @@ w 1 0 4e2a
 w 1 0 b3a3
 w 1 0 572d
 end
-record DIAGNOSTICS 8203 1 200 18
+record DIAGNOSTICS 8203 1 200 19
 field 0 staleWrites 4 u32 1
 field 1 createRefused 8 u32 1
 field 2 logOverflows 12 u32 1
@@ -271,19 +272,20 @@ field 11 packetsDropped 108 u32 1
 field 12 packetsMerged 112 u32 1
 field 13 seamsLastFrame 116 u32 1
 field 14 groupPassesLeftLastFrame 120 u32 1
-field 15 reserved 124 u32 2
-field 16 rowsLiveHigh 132 u32 16
-field 17 shadersMade 196 u32 1
-hash dac30dcc
+field 15 pipelineFallbackDraws 124 u32 1
+field 16 pipelineSkippedDraws 128 u32 1
+field 17 rowsLiveHigh 132 u32 16
+field 18 shadersMade 196 u32 1
+hash 84ebf423
 w 1 0 124bff3a
 w 5 4 38db481f
-w 16 11 4afbb644
+w 17 11 4afbb644
 w 5 13 9790c2c5
 w 7 0 cf0ab98b
 w 2 0 f4d7f125
-w 2 0 cbd22fa3
-w 10 0 0e6edd5e
-w 1 0 16e55363
+w 3 0 cbd22fa3
+w 11 0 0e6edd5e
+w 2 0 16e55363
 w 1 0 896bcfdd
 w 6 0 0161e3e6
 w 6 0 9f125f81
@@ -399,7 +401,7 @@ w 0 0 e6c7d612
 w 0 0 6418047a
 w 0 0 ae058a79
 end
-record VIEW_REQUEST 8210 1 152 19
+record VIEW_REQUEST 8210 1 160 22
 field 0 keyHash 4 u32 1
 field 1 owner 8 u32 1
 field 2 target 12 u32 1
@@ -419,19 +421,22 @@ field 15 far 52 f32 1
 field 16 rect 56 f32 4
 field 17 background 72 f32 4
 field 18 world 88 f32 16
-hash 2ac051fb
+field 19 presentSurface 152 u32 1
+field 20 geometryTargets 156 u16 1
+field 21 reserved 158 u16 1
+hash 556d35f8
 w 1 0 fbbe0a85
-w 9 0 a8a7
-w 4 0 fe900306
-w 15 0 5b75eabf
-w 15 0 505b2d3f
-w 3 0 195457c6
-w 10 0 ec36b0c3
+w 11 0 1b4c4640
+w 10 0 7c562444
+w 8 0 47d6
+w 20 0 ed22
+w 4 0 195457c6
+w 12 0 ec36b0c3
 w 0 0 f2f82008
-w 12 0 ddbcab45
-w 12 0 e7146b40
-w 15 0 d2f693c2
-w 8 0 e3bc
+w 14 0 ddbcab45
+w 14 0 e7146b40
+w 17 3 d2f693c2
+w 9 0 e3bc
 end
 record OCCLUDER_GEOMETRY 8211 1 40 7
 field 0 positions 4 u32 1
@@ -473,4 +478,109 @@ w 0 0 f0c7cc2f
 w 0 0 b6e7982b
 w 1 0 89ee55b4
 w 1 0 8fca95a4
+end
+record QUERY_RAY 8213 1 32 3
+field 0 origin 4 f32 3
+field 1 length 16 f32 1
+field 2 direction 20 f32 3
+hash bfb3129b
+w 0 0 3dd65f47
+w 1 0 522275c3
+w 0 1 7c401e47
+w 2 2 28d6a7c2
+w 0 0 f779c047
+w 2 1 28c592c5
+w 1 0 2a5ac0c3
+w 1 0 b4dedac5
+w 1 0 6bb494c4
+w 2 1 bce75bc3
+w 2 2 a4aeb9c0
+w 2 2 d4716d3e
+end
+record RAY_HIT 8214 1 16 4
+field 0 drawable 4 u32 1
+field 1 distance 8 f32 1
+field 2 submesh 12 u16 1
+field 3 flags 14 u16 1
+hash 21f7765d
+w 0 0 c925c88a
+w 1 0 73d7c440
+w 0 0 37394491
+w 0 0 6365a28c
+w 3 0 17f5
+w 3 0 4b60
+w 0 0 fed2ab26
+w 3 0 326a
+w 0 0 beca544a
+w 0 0 b6c41360
+w 2 0 9edf
+w 0 0 5c22427e
+end
+record QUERY_RECT 8215 1 32 4
+field 0 view 4 u32 1
+field 1 rect 8 f32 4
+field 2 firstRow 24 u32 1
+field 3 reserved 28 u32 1
+hash d32384ab
+w 0 0 7c7f374c
+w 3 0 fd5dedbf
+w 1 3 570d20c3
+w 1 0 ac1b75be
+w 0 0 342d007e
+w 0 0 6231e61b
+w 2 0 e2617071
+w 2 0 d7e14bb8
+w 1 3 2d20a7bf
+w 1 1 b441afc7
+w 3 0 44bc3620
+w 3 0 988cd641
+end
+record DOWN_GRID 8216 1 48 9
+field 0 origin 4 f32 2
+field 1 iStep 12 f32 2
+field 2 jStep 20 f32 2
+field 3 top 28 f32 1
+field 4 bottom 32 f32 1
+field 5 mask 36 u32 1
+field 6 rowStart 40 i32 1
+field 7 columns 44 u16 1
+field 8 rows 46 u16 1
+hash cfd113e5
+w 0 1 71ef0ec1
+w 1 1 d8881442
+w 0 0 ca883044
+w 1 0 b6b604bf
+w 1 0 137de4c0
+w 0 1 3229bbc2
+w 0 0 be152743
+w 7 0 2932
+w 1 0 e9386a44
+w 6 0 fd42262b
+w 3 0 ee7bab43
+w 3 0 d007f140
+end
+record DRAW_LOG_ENTRY 8217 1 40 10
+field 0 frame 4 u32 1
+field 1 passName 8 u32 1
+field 2 pipelineKey 12 u32 1
+field 3 first 16 u32 1
+field 4 count 20 u32 1
+field 5 baseVertex 24 i32 1
+field 6 firstInstance 28 u32 1
+field 7 instanceCount 32 u32 1
+field 8 flags 36 u16 1
+field 9 passIndex 38 u16 1
+hash 6b8453a8
+w 0 0 e33216cf
+w 7 0 1ec90830
+w 5 0 b1265047
+w 3 0 f229590b
+w 0 0 644e544b
+w 5 0 d0f588c1
+w 5 0 fadf74fb
+w 2 0 b4a28c65
+w 9 0 eeac
+w 2 0 6198e0ae
+w 1 0 e90c8593
+w 0 0 c449c319
 end

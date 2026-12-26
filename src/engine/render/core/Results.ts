@@ -67,6 +67,10 @@ export interface CoreDiagnostics {
   packetsDropped: number;
   /** Unread packets the page merged into the next one (filled by task B17; 0 until then). */
   packetsMerged: number;
+  /** Layout revision 8: draws of the last frame made with a fallback pipeline, their own not ready. */
+  pipelineFallbackDraws: number;
+  /** Layout revision 8: draws of the last frame skipped, their pipeline not ready and no fallback for it. */
+  pipelineSkippedDraws: number;
 }
 
 /**
@@ -103,6 +107,8 @@ export class Results {
     errorsLost: 0,
     packetsDropped: 0,
     packetsMerged: 0,
+    pipelineFallbackDraws: 0,
+    pipelineSkippedDraws: 0,
   };
   private readonly decoder = new ResultDecoder();
   private readonly stats = new FrameStatsWriter();
@@ -184,6 +190,8 @@ export class Results {
     out.errorsLost = data.getUint32(at + f.errorsLost.offset, true);
     out.packetsDropped = data.getUint32(at + f.packetsDropped.offset, true);
     out.packetsMerged = data.getUint32(at + f.packetsMerged.offset, true);
+    out.pipelineFallbackDraws = data.getUint32(at + f.pipelineFallbackDraws.offset, true);
+    out.pipelineSkippedDraws = data.getUint32(at + f.pipelineSkippedDraws.offset, true);
     for (let i = 0; i < out.rowsLiveHigh.length; i++) out.rowsLiveHigh[i] = data.getUint32(at + f.rowsLiveHigh.offset + i * 4, true);
     return out;
   }

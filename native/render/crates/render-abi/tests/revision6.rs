@@ -282,8 +282,8 @@ fn every_table_has_at_most_32_columns_so_a_packet_section_can_name_them() {
     for t in FAMILY.tables {
         assert!(t.columns.len() <= 32, "{}", t.name);
     }
-    // the view table has room for revision 8's six columns (section 4.5)
-    assert!(View::DESC.columns.len() + 6 <= 32);
+    // the view table had room for revision 8's six columns (section 4.5), which it took (revision8_additions.rs)
+    assert!(View::DESC.columns.len() <= 32);
 }
 
 #[test]
@@ -314,8 +314,9 @@ fn the_view_table_gains_six_columns_after_its_last() {
             "lod_counts",
         ]
     );
+    // revision 6's six; revision 8's come after them (revision8_additions.rs)
     assert_eq!(
-        all[18..],
+        all[18..24],
         [
             "view_matrix",
             "projection",
@@ -325,7 +326,7 @@ fn the_view_table_gains_six_columns_after_its_last() {
             "post"
         ]
     );
-    for c in &d.columns[18..] {
+    for c in &d.columns[18..24] {
         assert_eq!(
             (c.writer, c.heat, c.group),
             (Writer::Ts, Heat::Cold, None),
@@ -353,8 +354,9 @@ fn the_view_table_gains_six_columns_after_its_last() {
 #[test]
 fn the_material_column_is_renamed_in_its_place_and_the_alpha_slot_constant_is_retired() {
     let d = &Material::DESC;
+    // revision 6's columns in their places; revision 8's surface comes after them (revision8_additions.rs)
     assert_eq!(
-        names(d),
+        names(d)[..8],
         [
             "dirty",
             "gen",
@@ -416,13 +418,12 @@ fn diagnostics_take_two_reserved_words_and_grow_after_their_last() {
     assert_eq!(at(d, "packets_dropped"), 108);
     assert_eq!(at(d, "packets_merged"), 112);
     assert_eq!(at(d, "seams_last_frame"), 116);
-    assert_eq!(at(d, "reserved"), 124);
+    // revision 8 took the last two (revision8_additions.rs)
+    assert_eq!(at(d, "pipeline_fallback_draws"), 124);
+    assert_eq!(at(d, "pipeline_skipped_draws"), 128);
+    assert!(d.fields.iter().all(|f| *f != "reserved"));
     assert_eq!(
-        d.lanes(d.fields.iter().position(|f| *f == "reserved").unwrap()),
-        2
-    );
-    assert_eq!(
-        124 + 2 * 4,
+        128 + 4,
         4 + 128,
         "the payload before the appended fields is still 128 bytes"
     );
@@ -474,7 +475,9 @@ fn frame_settings_keep_their_size_and_the_fields_before() {
         ("environment", 208),
         // revision 7 took 13 words from 224, where revision 6's reserved words began (revision7.rs)
         ("lod_bias", 224),
-        ("reserved", 276),
+        // and revision 8 one more (revision8_additions.rs)
+        ("palette_bytes", 276),
+        ("reserved", 280),
     ] {
         assert_eq!(at(d, name), offset, "{name}");
     }
@@ -525,7 +528,9 @@ fn the_new_ring_records_have_their_opcodes_and_strides() {
 #[test]
 fn the_view_request_holds_what_plan_frame_consumes() {
     let d = &ViewRequest::DESC;
-    assert_eq!(ViewRequest::STRIDE, 152);
+    // 152 at revision 6; revision 8 appended two fields and a reserved u16 (revision8_additions.rs)
+    assert_eq!(at(d, "present_surface"), 152);
+    assert_eq!(ViewRequest::STRIDE, 160);
     for (name, offset) in [
         ("key_hash", 4),
         ("owner", 8),

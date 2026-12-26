@@ -56,9 +56,10 @@ fn the_new_columns_come_after_the_last_of_revision_6() {
     );
     assert_eq!(tail(&CascadeView::DESC, 2), ["light_dir", "light_pos"]);
     assert_eq!(tail(&Light::DESC, 2), ["owner", "shadow_caster_budget"]);
-    // the view table did not grow: revision 8 needs six of its eight free columns (a section's mask is 32 bits)
-    assert_eq!(View::DESC.columns.last().unwrap().name, "post");
-    assert!(View::DESC.columns.len() + 6 <= 32);
+    // the view table did not grow: revision 8 needed six of its eight free columns (a section's mask is 32 bits),
+    // and took them after `post` (revision8_additions.rs)
+    assert_eq!(View::DESC.columns[23].name, "post");
+    assert!(View::DESC.columns.len() <= 32);
 
     let role = &Drawable::DESC.columns[Drawable::occlusion_role.index()];
     assert_eq!(
@@ -178,12 +179,14 @@ fn frame_settings_keep_their_stride_and_take_reserved_words() {
         ("particle_quality", 256),
         ("reserved_bytes", 257),
         ("fog_light", 260),
-        ("reserved", 276),
+        // revision 8 took the next word (revision8_additions.rs)
+        ("palette_bytes", 276),
+        ("reserved", 280),
     ] {
         assert_eq!(at(d, name), offset, "{name}");
     }
     let reserved = d.fields.iter().position(|f| *f == "reserved").unwrap();
-    assert_eq!(276 + d.lanes(reserved) * 4, 4 + 512);
+    assert_eq!(280 + d.lanes(reserved) * 4, 4 + 512);
     let settings = FrameSettings {
         lod_bias: 1.25,
         shadow_distance: 1.0e5,
@@ -208,7 +211,8 @@ fn the_records_grow_after_their_last_field() {
     assert_eq!(at(d, "packets_merged"), 112);
     assert_eq!(at(d, "seams_last_frame"), 116);
     assert_eq!(at(d, "group_passes_left_last_frame"), 120);
-    assert_eq!(at(d, "reserved"), 124);
+    // the two reserved words revision 7 left, which revision 8 took (revision8_additions.rs)
+    assert_eq!(at(d, "pipeline_fallback_draws"), 124);
     assert_eq!(at(d, "rows_live_high"), 132);
     assert_eq!(at(d, "shaders_made"), 196);
     assert_eq!(Diagnostics::STRIDE, 200);
@@ -221,7 +225,13 @@ fn the_records_grow_after_their_last_field() {
 
 #[test]
 fn the_occluder_records_follow_the_last_record() {
-    let n = FAMILY.records.len();
+    // revision 6's last record, then these two; revision 8's come after them (revision8_additions.rs)
+    let n = FAMILY
+        .records
+        .iter()
+        .position(|r| r.name == "ViewRequest")
+        .unwrap()
+        + 3;
     assert_eq!(FAMILY.records[n - 2].name, "OccluderGeometry");
     assert_eq!(FAMILY.records[n - 1].name, "Occluder");
     assert_eq!(OccluderGeometry::OPCODE & 0xff, 19);
@@ -274,7 +284,8 @@ fn the_new_bits_take_free_bits() {
         (1 << 5, 1 << 6, 1 << 7, 1 << 8)
     );
     let flags: Vec<&str> = FAMILY.flags.iter().map(|f| f.name).collect();
-    assert_eq!(flags[23..], ["tier_flags", "lod_group_flags"]);
+    // revision 8's sets come after these two (revision8_additions.rs)
+    assert_eq!(flags[23..25], ["tier_flags", "lod_group_flags"]);
 }
 
 #[test]

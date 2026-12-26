@@ -5,7 +5,7 @@
 export const ABI_FAMILY = { name: "render", id: 32, version: 1 } as const;
 
 /** The 32-bit FNV-1a hash of every descriptor below (api-and-models.md section 4.1). The module's `abi_version()` returns the same number. */
-export const ABI_VERSION = 0x6ef91016;
+export const ABI_VERSION = 0x28a6d418;
 
 /** The header every record starts with: the opcode (`u16`, the family id in the high byte), then the family's version (`u16`). */
 export const WIRE_HEADER = { bytes: 4, opcode: 0, version: 2 } as const;
@@ -574,6 +574,51 @@ export const LOCAL_RANGE_STRIDE = 12;
 /** Revision 7. The most runs `batch_written` writes for a stream. */
 export const BATCH_RUNS_MOST = 64;
 
+/** Revision 8. The core frame's geometry pass of a view: its G-buffer. */
+export const PASS_KIND_GEOMETRY = 7;
+
+/** Revision 8. `PassTime.pass_name` of the core frame's geometry pass (`core / geometry`). */
+export const PASS_NAME_GEOMETRY = 3;
+
+/** Revision 8. `PassTime.pass_name` of the core frame's colour pass (`core / colour`). */
+export const PASS_NAME_COLOUR = 4;
+
+/** Revision 8. `PassTime.pass_name` of the core frame's tone map (`core / tonemap`). */
+export const PASS_NAME_TONEMAP = 5;
+
+/** Revision 8. `PassTime.pass_name` of the core frame's present (`core / present`). */
+export const PASS_NAME_PRESENT = 6;
+
+/** Revision 8. `Mesh.residency`: nothing kept on the CPU. */
+export const MESH_RESIDENCY_GPU_ONLY = 0;
+
+/** Revision 8. `Mesh.residency`: positions and indices kept for picking. */
+export const MESH_RESIDENCY_KEPT_FOR_PICKING = 1;
+
+/** Revision 8. `Mesh.residency`: kept, for generated content. */
+export const MESH_RESIDENCY_KEPT_GENERATED = 2;
+
+/** Revision 8. `Material.sampler`'s texture 0: the base colour texture. */
+export const MATERIAL_TEXTURE_BASE_COLOR = 0;
+
+/** Revision 8. `Material.sampler`'s texture 1: the normal map. */
+export const MATERIAL_TEXTURE_NORMAL = 1;
+
+/** Revision 8. `Material.sampler`'s texture 2: the metal and roughness texture. */
+export const MATERIAL_TEXTURE_METAL_ROUGH = 2;
+
+/** Revision 8. `Material.sampler`'s texture 3: the emissive texture. */
+export const MATERIAL_TEXTURE_EMISSIVE = 3;
+
+/** Revision 8. Bits of `Material.sampler` a texture's `material_sampler` bits take. */
+export const MATERIAL_SAMPLER_BITS = 4;
+
+/** Revision 8. Bytes of the queries' own argument block at `query_args_ptr`. */
+export const QUERY_ARGS_BYTES = 4096;
+
+/** Revision 8. `RayHit.flags`: a hit on the mesh's local box (the core keeps no copy of its geometry). */
+export const RAY_HIT_BOX = 1;
+
 /** Bits of `Drawable.flags` (`api-and-models.md` section 3.3, `proof-layouts.md` section 2.1). */
 export const DRAWABLE_FLAGS = {
   /** The row holds a drawable. */
@@ -662,6 +707,12 @@ export const FRAME_FLAGS = {
    * need the light stage's run). Clear: none.
    */
   LOCAL_CASTERS: 0x200,
+  /**
+   * Revision 8. The frame is the core's own (ADR 0834, `Graphics.renderCore.frame`): `execute_frame` draws it
+   * whole (geometry, colour, tone map, present) and nothing of Babylon's draws in it. Clear: the hybrid frame,
+   * whose host draws and calls the seams or the group.
+   */
+  CORE_FRAME: 0x400,
 } as const;
 
 /** Bits of `PlanSummary.flags`. */
@@ -1043,6 +1094,94 @@ export const LOD_GROUP_FLAGS = {
 } as const;
 
 /**
+ * Revision 8. Bits of `View.geometry_targets`: which geometry outputs the view's geometry pass writes (pass kind
+ * 7; `api-and-models.md` section 4.5, from the host's pass plan). Bits 0 to 5 are colour targets; the geometry
+ * pass's colour target `i` is the `i`-th set bit of 0 to 5, and its `Pass.load_mask` bit `1 + i` (bit 0 the depth
+ * buffer, which the pass always has). `REACTIVE` is no target of its own: the reactive mask goes into the
+ * velocity target's blue.
+ */
+export const GEOMETRY_TARGETS = {
+  /** Linear view depth (a colour target beside the depth buffer). */
+  VIEW_DEPTH: 0x1,
+  /** The shading normal, world space, and the geometry flags in its alpha (ADR 0785 section 6.6). */
+  NORMAL: 0x2,
+  /** Linear (screen-space) velocity. */
+  VELOCITY: 0x4,
+  /** The motion blur's velocity. */
+  BLUR_VELOCITY: 0x8,
+  /** Reflectivity, from metal and roughness, as Babylon's geometry renderer writes it. */
+  REFLECTIVITY: 0x10,
+  /** Albedo. */
+  ALBEDO: 0x20,
+  /** The reactive mask, in the velocity target's blue (`Material.reactive`); read with `VELOCITY`. */
+  REACTIVE: 0x40,
+} as const;
+
+/**
+ * Revision 8. Bits of `Pass.load_mask` (revision 7's column, named here): bit 0 the depth target, bits 1 to 6 the
+ * colour targets in the pass's order; a bit set loads what the target holds, clear clears it. For a geometry pass
+ * (kind 7) colour target `i` is the `i`-th output its view's `geometry_targets` names.
+ */
+export const LOAD_MASK = {
+  /** The depth target. */
+  DEPTH: 0x1,
+  /** Colour target 0. */
+  COLOR_0: 0x2,
+  /** Colour target 1. */
+  COLOR_1: 0x4,
+  /** Colour target 2. */
+  COLOR_2: 0x8,
+  /** Colour target 3. */
+  COLOR_3: 0x10,
+  /** Colour target 4. */
+  COLOR_4: 0x20,
+  /** Colour target 5. */
+  COLOR_5: 0x40,
+} as const;
+
+/**
+ * Revision 8. Bits of `Material.surface_flags` (`api-and-models.md` section 4.5): what the core frame reads of a
+ * material's surface beside its values.
+ */
+export const SURFACE_FLAGS = {
+  /**
+   * The core frame can draw this surface (`core-frame.md` section 5.2, C16): a built-in PBR or unlit surface
+   * with no slot contribution and no shader graph or asset, whose values are the material row's surface
+   * columns. The plan skips a batch whose material slots do not all have it, and counts it (`core-frame.md`
+   * section 2's warning). Clear: the core frame cannot draw it.
+   */
+  CORE_COMPOSES: 0x1,
+  /** The mesh's vertex colours multiply the base colour. */
+  VERTEX_COLOR: 0x2,
+  /** The normal map's green channel points down (DirectX's convention): it is negated when read. */
+  NORMAL_MAP_GREEN_DOWN: 0x4,
+  /** A transparent surface that also lays depth first (Babylon's `needDepthPrePass`). */
+  DEPTH_PREPASS_TRANSPARENT: 0x8,
+} as const;
+
+/**
+ * Revision 8. The bits of one texture's sampler in `Material.sampler`, which holds four of these, one a texture,
+ * `MATERIAL_SAMPLER_BITS` (4) apart, in the order of the `MATERIAL_TEXTURE_*` constants (texture `t` at bits
+ * `4t` to `4t + 3`). All clear: repeated along u and v, filtered between texels and between mip levels.
+ */
+export const MATERIAL_SAMPLER = {
+  /** Not repeated along u: its edge texel goes on. */
+  CLAMP_U: 0x1,
+  /** Not repeated along v. */
+  CLAMP_V: 0x2,
+  /** Read at the nearest texel, with no mip levels. */
+  NEAREST: 0x4,
+} as const;
+
+/** Revision 8. Bits of `DrawLogEntry.flags`. */
+export const DRAW_LOG_FLAGS = {
+  /** An indexed draw: `first` and `count` are indices. */
+  INDEXED: 0x1,
+  /** With `INDEXED`: the indices are 32-bit; clear, 16-bit. */
+  INDEX_U32: 0x2,
+} as const;
+
+/**
  * `FrameSettings` (kind 1; proof-layouts.md 2.8): written once a frame, in the args block, latched by
  * `frame_begin`. Its stride is 520: the header, a padded `f64`, 512 payload bytes.
  */
@@ -1184,8 +1323,16 @@ export const FRAME_SETTINGS = {
      * `IndoorFog` share (0: outside every zone, the fog whole).
      */
     fogLight: { offset: 260, type: "f32", lanes: 4 },
-    /** Reserved: the rest of the 512 payload bytes (revision 6 took 41 of the 114 words, revision 7 13 more). */
-    reserved: { offset: 276, type: "u32", lanes: 60 },
+    /**
+     * Revision 8 (B8's collected item). Bytes of skin palettes the page copied into the palette arena
+     * (`skin_palette_ptr`) this frame, which the skin stage reports back as its `copied_bytes`.
+     */
+    paletteBytes: { offset: 276, type: "u32", lanes: 1 },
+    /**
+     * Reserved: the rest of the 512 payload bytes (revision 6 took 41 of the 114 words, revision 7 13 more,
+     * revision 8 one).
+     */
+    reserved: { offset: 280, type: "u32", lanes: 59 },
   },
 } as const;
 
@@ -1466,8 +1613,16 @@ export const DIAGNOSTICS = {
     seamsLastFrame: { offset: 116, type: "u32", lanes: 1 },
     /** Revision 7. Pass rows of the last group call the host left to Babylon (`leave` bits set). */
     groupPassesLeftLastFrame: { offset: 120, type: "u32", lanes: 1 },
-    /** Reserved, to 128 B. */
-    reserved: { offset: 124, type: "u32", lanes: 2 },
+    /**
+     * Revision 8 (C4a's collected item; the first of the two reserved words left). Draws of the last frame
+     * drawn with their pipeline's fallback (`Pipelines::resolve`), their own not ready yet.
+     */
+    pipelineFallbackDraws: { offset: 124, type: "u32", lanes: 1 },
+    /**
+     * Revision 8 (the last reserved word). Draws of the last frame skipped and counted: neither their pipeline
+     * nor a fallback was ready (a pass that is not ready skips its draws and counts them).
+     */
+    pipelineSkippedDraws: { offset: 128, type: "u32", lanes: 1 },
     /**
      * Revision 6, appended: live rows of the tables whose id is 16 to 31, by id less 16 (`rows_live` holds ids
      * 0 to 15). As `rows_live`: a row table's live handles, a list's rows filled in the last frame.
@@ -1602,7 +1757,7 @@ export const DEVICE_RESTORED = {
 export const VIEW_REQUEST = {
   opcode: 0x2012,
   version: 1,
-  stride: 152,
+  stride: 160,
   fields: {
     /**
      * FNV-1a (32 bits) of the view's key string, which the host owns and keeps from frame to frame; the core
@@ -1657,6 +1812,18 @@ export const VIEW_REQUEST = {
      * has subtracted the render origin, as for `Drawable.world`).
      */
     world: { offset: 88, type: "f32", lanes: 16 },
+    /**
+     * Revision 8, appended. The present surface the view is shown on (`present_surface_attach`'s handle), which
+     * `plan_views` copies into `View.present_surface`; 0: none.
+     */
+    presentSurface: { offset: 152, type: "u32", lanes: 1 },
+    /**
+     * Revision 8. Bits of `geometry_targets` (the host's pass plan), which `plan_views` copies into
+     * `View.geometry_targets`; 0: no geometry pass.
+     */
+    geometryTargets: { offset: 156, type: "u16", lanes: 1 },
+    /** Revision 8. Reserved, to the next word. */
+    reserved: { offset: 158, type: "u16", lanes: 1 },
   },
 } as const;
 
@@ -1710,6 +1877,129 @@ export const OCCLUDER = {
     local: { offset: 12, type: "f32", lanes: 6 },
     /** Non-zero when its material is opaque (only an opaque occluder occludes). */
     opaque: { offset: 36, type: "u32", lanes: 1 },
+  },
+} as const;
+
+/**
+ * Revision 8. `QueryRay` (kind 21): `query_ray(ray_ptr, mask, out_ptr, cap)`'s ray, at the start of the queries'
+ * block. Origin-relative metres (the caller subtracts the render origin).
+ */
+export const QUERY_RAY = {
+  opcode: 0x2015,
+  version: 1,
+  stride: 32,
+  fields: {
+    /** Where the ray starts. */
+    origin: { offset: 4, type: "f32", lanes: 3 },
+    /** How far along it to look, metres; infinity for no limit. */
+    length: { offset: 16, type: "f32", lanes: 1 },
+    /** Its direction (need not be unit length; the distance is measured along the world ray). */
+    direction: { offset: 20, type: "f32", lanes: 3 },
+  },
+} as const;
+
+/** Revision 8. `RayHit` (kind 22): one hit `query_ray` writes, nearest first, after the ray in the queries' block. */
+export const RAY_HIT = {
+  opcode: 0x2016,
+  version: 1,
+  stride: 16,
+  fields: {
+    /** The drawable's handle. */
+    drawable: { offset: 4, type: "u32", lanes: 1 },
+    /** Metres along the ray. */
+    distance: { offset: 8, type: "f32", lanes: 1 },
+    /** The submesh hit, from 0 in its mesh's order (`Mesh.submesh_count` is a `u16`); 0 for a box hit. */
+    submesh: { offset: 12, type: "u16", lanes: 1 },
+    /** Bit 0 (`RAY_HIT_BOX`): the hit is on the mesh's local box, because the core keeps no copy of its geometry. */
+    flags: { offset: 14, type: "u16", lanes: 1 },
+  },
+} as const;
+
+/**
+ * Revision 8. `QueryRect` (kind 23): `query_rect(rect_ptr, mask, out_ptr, cap)`'s box select, at the start of the
+ * queries' block; the handles (`u32`) follow it.
+ */
+export const QUERY_RECT = {
+  opcode: 0x2017,
+  version: 1,
+  stride: 32,
+  fields: {
+    /** The planned view's row in the view table. */
+    view: { offset: 4, type: "u32", lanes: 1 },
+    /** x, y, width, height in fractions of the view's target, from the bottom left (ADR 0056). */
+    rect: { offset: 8, type: "f32", lanes: 4 },
+    /**
+     * The drawable row to start at (0 or 1 for the first): a caller whose list filled asks again from the row
+     * after the last handle it got.
+     */
+    firstRow: { offset: 24, type: "u32", lanes: 1 },
+    /** Reserved. */
+    reserved: { offset: 28, type: "u32", lanes: 1 },
+  },
+} as const;
+
+/**
+ * Revision 8. `DownGrid` (kind 24): `query_probe_ray_down(grid_ptr, out_ptr)`'s grid of downward rays
+ * (`castRaysDown`), at the start of the queries' block. Ray (i, j) starts at `(origin[0] + i·i_step[0] +
+ * j·j_step[0], top, origin[1] + i·i_step[1] + j·j_step[1])` and ends at `bottom`, for `i` in `0..columns` and `j`
+ * in `row_start..row_start + rows`. Origin-relative metres.
+ */
+export const DOWN_GRID = {
+  opcode: 0x2018,
+  version: 1,
+  stride: 48,
+  fields: {
+    /** x and z of ray (0, 0). */
+    origin: { offset: 4, type: "f32", lanes: 2 },
+    /** x and z from one column to the next. */
+    iStep: { offset: 12, type: "f32", lanes: 2 },
+    /** x and z from one row to the next. */
+    jStep: { offset: 20, type: "f32", lanes: 2 },
+    /** Where the rays start, y. */
+    top: { offset: 28, type: "f32", lanes: 1 },
+    /** Where they end, y. */
+    bottom: { offset: 32, type: "f32", lanes: 1 },
+    /** The layers of the drawables cast against. */
+    mask: { offset: 36, type: "u32", lanes: 1 },
+    /** The first row. */
+    rowStart: { offset: 40, type: "i32", lanes: 1 },
+    /** Columns (rays a row). */
+    columns: { offset: 44, type: "u16", lanes: 1 },
+    /** Rows from `row_start`. */
+    rows: { offset: 46, type: "u16", lanes: 1 },
+  },
+} as const;
+
+/**
+ * Revision 8. `DrawLogEntry` (kind 25): one draw of the null device's log, which `draw_log(out_ptr, cap)` copies
+ * out, `cap` records back to back, oldest first (G8; F10 reads them as `diagnostics().draws`). The core's ids,
+ * not labels: the pass by name id, the pipeline by its key.
+ */
+export const DRAW_LOG_ENTRY = {
+  opcode: 0x2019,
+  version: 1,
+  stride: 40,
+  fields: {
+    /** The frame it was drawn in (the core's frame number). */
+    frame: { offset: 4, type: "u32", lanes: 1 },
+    /** The pass it was drawn in, one of the `PASS_NAME_*` constants (a group pass: its row's `key_hash`). */
+    passName: { offset: 8, type: "u32", lanes: 1 },
+    /** The pipeline it was drawn with: its key (`pass << 24 | local`, `render_core::pipeline::keys`); 0: none. */
+    pipelineKey: { offset: 12, type: "u32", lanes: 1 },
+    /** The first vertex, or the first index of an indexed draw. */
+    first: { offset: 16, type: "u32", lanes: 1 },
+    /** Vertices, or indices of an indexed draw. */
+    count: { offset: 20, type: "u32", lanes: 1 },
+    /** Added to each index (indexed draws). */
+    baseVertex: { offset: 24, type: "i32", lanes: 1 },
+    /** The first instance. */
+    firstInstance: { offset: 28, type: "u32", lanes: 1 },
+    /** Instances drawn. */
+    instanceCount: { offset: 32, type: "u32", lanes: 1 },
+    /** Bits of `draw_log_flags`. */
+    flags: { offset: 36, type: "u16", lanes: 1 },
+    /** The pass's place among the frame's passes the log recorded, from 0: draws of one pass share it. */
+    passIndex: { offset: 38, type: "u16", lanes: 1 },
   },
 } as const;
 
@@ -2053,6 +2343,64 @@ export const MATERIAL = {
     { name: "alphaUv", scalar: "f32", lanes: 4, stride: 16, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
     /** Bumped by TypeScript on any change. */
     { name: "version", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+    /**
+     * Revision 8. The base colour: linear rgb (0 to 1), and alpha in w (the opacity a cutout tests against
+     * `alpha_cutoff`, and a transparent surface blends by). Multiplied by `base_color_texture`'s sample.
+     */
+    { name: "baseColor", scalar: "f32", lanes: 4, stride: 16, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+    /** Revision 8. Metallic, 0 to 1; multiplied by `metal_rough_texture`'s blue. */
+    { name: "metallic", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+    /** Revision 8. Perceptual roughness, 0 to 1; multiplied by `metal_rough_texture`'s green. */
+    { name: "roughness", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+    /** Revision 8. How strongly `normal_texture` bends the normal (Babylon's `bumpTexture.level`; 1: as drawn). */
+    { name: "normalScale", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+    /**
+     * Revision 8. Emitted light: linear rgb, already times its intensity; w unused. Multiplied by
+     * `emissive_texture`'s sample.
+     */
+    { name: "emissive", scalar: "f32", lanes: 4, stride: 16, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+    /**
+     * Revision 8. The base colour texture (sRGB colour, alpha the opacity), a `TextureId` of the core's texture
+     * table; 0: none.
+     */
+    { name: "baseColorTexture", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+    /**
+     * Revision 8. The normal map (tangent space, xy in red and green), a `TextureId`; 0: none (the
+     * interpolated normal is the shading normal).
+     */
+    { name: "normalTexture", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+    /**
+     * Revision 8. The metal and roughness texture (glTF's: roughness in green, metal in blue), a `TextureId`;
+     * 0: none.
+     */
+    { name: "metalRoughTexture", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+    /** Revision 8. The emissive texture (sRGB colour), a `TextureId`; 0: none. */
+    { name: "emissiveTexture", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+    /**
+     * Revision 8. Scale x, y, then offset x, y of the UV set the four textures are read with (the material's
+     * tiling; zero is read as scale 1, offset 0).
+     */
+    { name: "uvTransform", scalar: "f32", lanes: 4, stride: 16, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+    /**
+     * Revision 8. The four textures' samplers: bits of `material_sampler`, `MATERIAL_SAMPLER_BITS` a texture, in
+     * the order of the `MATERIAL_TEXTURE_*` constants.
+     */
+    { name: "sampler", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+    /**
+     * Revision 8. Bits of `surface_flags`: `CORE_COMPOSES` (the core frame can draw it), vertex colour, the
+     * normal map's convention, a transparent depth prepass.
+     */
+    { name: "surfaceFlags", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+    /**
+     * Revision 8. The geometry flags its pixels carry in the normal target's alpha (`render/geometryFlags.ts`,
+     * ADR 0785 section 6.6: receives decals, planar receiver).
+     */
+    { name: "geometryFlags", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+    /**
+     * Revision 8. The reactive mask its pixels write into the velocity target's blue (0 to 1; with
+     * `geometry_targets::REACTIVE`).
+     */
+    { name: "reactive", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
   ],
   /** A column's index: what `table_column_ptr` takes. */
   column: {
@@ -2064,9 +2412,23 @@ export const MATERIAL = {
     alphaSlot: 5,
     alphaUv: 6,
     version: 7,
+    baseColor: 8,
+    metallic: 9,
+    roughness: 10,
+    normalScale: 11,
+    emissive: 12,
+    baseColorTexture: 13,
+    normalTexture: 14,
+    metalRoughTexture: 15,
+    emissiveTexture: 16,
+    uvTransform: 17,
+    sampler: 18,
+    surfaceFlags: 19,
+    geometryFlags: 20,
+    reactive: 21,
   },
   /** What Rust's layout rule gives at 1000 rows, for the test of `columnOffsets`. */
-  check: { capacity: 1000, offsets: [0, 1008, 3008, 4016, 5024, 9024, 13024, 29024], bytes: 33024 },
+  check: { capacity: 1000, offsets: [0, 1008, 3008, 4016, 5024, 9024, 13024, 29024, 33024, 49024, 53024, 57024, 61024, 77024, 81024, 85024, 89024, 93024, 109024, 111024, 113024, 114032], bytes: 118032 },
 } as const;
 
 /**
@@ -2188,6 +2550,36 @@ export const VIEW = {
      * host owns the id and what it names); 0: none.
      */
     { name: "post", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
+    /**
+     * Revision 8. The view's `view_projection` of the frame before (velocity); this frame's own for a view new
+     * this frame, so a still camera has no motion. Origin-relative to the frame before's render origin (see
+     * `origin_shift`).
+     */
+    { name: "prevViewProjection", scalar: "f32", lanes: 16, stride: 64, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
+    /**
+     * Revision 8. Where the view draws in its allocated targets: u0, v0, u1, v1 as fractions of the targets'
+     * size (`ViewportScale`, ADR 0780 section 2.1): the drawn size over the allocated, in texture coordinates (u
+     * from the left, v from the top). 0, 0, 1, 1 at full resolution.
+     */
+    { name: "viewport", scalar: "f32", lanes: 4, stride: 16, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
+    /** Revision 8. The view's `jitter` of the frame before (velocity); this frame's own for a view new this frame. */
+    { name: "prevJitter", scalar: "f32", lanes: 2, stride: 8, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
+    /**
+     * Revision 8. How far the render origin moved since the frame before (ADR 0786): x, y, z in metres, this
+     * frame's `FrameSettings.render_origin` less the frame before's; w unused. A point's place in the frame
+     * before's origin-relative space is its place now plus this.
+     */
+    { name: "originShift", scalar: "f32", lanes: 4, stride: 16, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
+    /**
+     * Revision 8. Bits of `geometry_targets`: the outputs the view's geometry pass writes (the host's pass plan;
+     * a pipeline key's part). 0: the view has no geometry pass.
+     */
+    { name: "geometryTargets", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
+    /**
+     * Revision 8. The present surface the view's finish is drawn onto (`present_surface_attach`'s handle, the
+     * core's); 0: none (a render-texture camera's view, or a frame that presents nothing).
+     */
+    { name: "presentSurface", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
   ],
   /** A column's index: what `table_column_ptr` takes. */
   column: {
@@ -2215,9 +2607,15 @@ export const VIEW = {
     clear: 21,
     backdrop: 22,
     post: 23,
+    prevViewProjection: 24,
+    viewport: 25,
+    prevJitter: 26,
+    originShift: 27,
+    geometryTargets: 28,
+    presentSurface: 29,
   },
   /** What Rust's layout rule gives at 1000 rows, for the test of `columnOffsets`. */
-  check: { capacity: 1000, offsets: [0, 1008, 3008, 7008, 11008, 12016, 13024, 15024, 17024, 19024, 23024, 27024, 31024, 35024, 43024, 107024, 203024, 235024, 251024, 315024, 379024, 395024, 411024, 427024], bytes: 431024 },
+  check: { capacity: 1000, offsets: [0, 1008, 3008, 7008, 11008, 12016, 13024, 15024, 17024, 19024, 23024, 27024, 31024, 35024, 43024, 107024, 203024, 235024, 251024, 315024, 379024, 395024, 411024, 427024, 431024, 495024, 511024, 519024, 535024, 537024], bytes: 541024 },
 } as const;
 
 /** The pass table (id 8), written by TypeScript each frame: what lists to build (`proof-layouts.md` 2.6). */

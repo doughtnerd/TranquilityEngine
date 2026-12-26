@@ -2,8 +2,9 @@
 
 The successor of [`proof-layouts.md`](proof-layouts.md), which stays as the record of layout revisions 1 to 5 and
 of why each table and record has the shape it has. `api-and-models.md` §4.5 names this file: each layout revision is
-written into it in the commit that makes it. This text was written by task C19 from the declarations as they stand at
-**layout revision 7**, `ABI_VERSION` `0x6ef91016`.
+written into it in the commit that makes it. This text was written by task C19 from the declarations as they stood at
+layout revision 7 (`ABI_VERSION` `0x6ef91016`), and brought to **layout revision 8** by task C16,
+`ABI_VERSION` `0x28a6d418`.
 
 - **Authority.** The declarations in `native/render/crates/render-abi/src/tables.rs` (and `exports.rs`) are the
   layout; the generated `src/engine/render/core/abi.generated.ts` and `native/render/include/render.h` are written
@@ -12,12 +13,14 @@ written into it in the commit that makes it. This text was written by task C19 f
   a field exists, who reads it, the blocks the exports write) is in the prose, and in the documents it cites.
 - **The specifications.** Revision 6 is `api-and-models.md` §4.5's first table (task B1, seam T1); revision 7 is
   [its specification](../../plans/2026-12-render-core-stages-rev7.md) (seam T10), 66 additions numbered `#1` to
-  `#66`, each with a layout test in `render-abi/tests/revision7_additions.rs`.
+  `#66`, each with a layout test in `render-abi/tests/revision7_additions.rs`; revision 8 is `api-and-models.md`
+  §4.5's third table as [the core frame's wave 1](../../plans/2026-12-core-frame-wave1.md) gives it (task C16),
+  section 9, with a layout test a row in `render-abi/tests/revision8_additions.rs`.
 - **Additive.** Every revision after the proof only adds: a new column goes after its table's last, a new record
   field after its record's last or into its reserved words, a new bit takes a free bit, a meaning that changes takes
   a new name. So every offset, index and bit of a revision is where the revision before put it. `ABI_VERSION` is a
   hash over every descriptor's names, types and order, so no module built for one revision is read as another.
-- **The `Rev` column** names the revision that added a row: 6 or 7. Empty: one of the proof's revisions, 1 to 5,
+- **The `Rev` column** names the revision that added a row: 6, 7 or 8. Empty: one of the proof's revisions, 1 to 5,
   which `proof-layouts.md` marks one by one.
 
 ## 1. The rules every layout follows
@@ -141,7 +144,7 @@ A row table, 6 columns, dirty groups ALL; 15 bytes a row, 15008 bytes at 1,000 r
 
 ### Table 5: `Material`
 
-A row table, 8 columns, dirty groups ALL; 33 bytes a row, 33024 bytes at 1,000 rows.
+A row table, 22 columns, dirty groups ALL; 118 bytes a row, 118032 bytes at 1,000 rows.
 
 | # | Column | Type | Writer | Heat | Group | At 1,000 rows | Rev |
 |---|---|---|---|---|---|---|---|
@@ -153,6 +156,20 @@ A row table, 8 columns, dirty groups ALL; 33 bytes a row, 33024 bytes at 1,000 r
 | 5 | `alpha_slot` | u32 | Ts | cold | ALL | 9024 | 6 |
 | 6 | `alpha_uv` | f32×4 | Ts | cold | ALL | 13024 |  |
 | 7 | `version` | u32 | Ts | cold | ALL | 29024 |  |
+| 8 | `base_color` | f32×4 | Ts | cold | ALL | 33024 | 8 |
+| 9 | `metallic` | f32 | Ts | cold | ALL | 49024 | 8 |
+| 10 | `roughness` | f32 | Ts | cold | ALL | 53024 | 8 |
+| 11 | `normal_scale` | f32 | Ts | cold | ALL | 57024 | 8 |
+| 12 | `emissive` | f32×4 | Ts | cold | ALL | 61024 | 8 |
+| 13 | `base_color_texture` | u32 | Ts | cold | ALL | 77024 | 8 |
+| 14 | `normal_texture` | u32 | Ts | cold | ALL | 81024 | 8 |
+| 15 | `metal_rough_texture` | u32 | Ts | cold | ALL | 85024 | 8 |
+| 16 | `emissive_texture` | u32 | Ts | cold | ALL | 89024 | 8 |
+| 17 | `uv_transform` | f32×4 | Ts | cold | ALL | 93024 | 8 |
+| 18 | `sampler` | u16 | Ts | cold | ALL | 109024 | 8 |
+| 19 | `surface_flags` | u16 | Ts | cold | ALL | 111024 | 8 |
+| 20 | `geometry_flags` | u8 | Ts | cold | ALL | 113024 | 8 |
+| 21 | `reactive` | f32 | Ts | cold | ALL | 114032 | 8 |
 
 ### Table 6: `ViewInputs`
 
@@ -168,7 +185,7 @@ A list, 5 columns, no dirty group; 8 bytes a row, 8032 bytes at 1,000 rows.
 
 ### Table 7: `View`
 
-A row table, 24 columns, no dirty group; 431 bytes a row, 431024 bytes at 1,000 rows.
+A row table, 30 columns, no dirty group; 541 bytes a row, 541024 bytes at 1,000 rows.
 
 | # | Column | Type | Writer | Heat | Group | At 1,000 rows | Rev |
 |---|---|---|---|---|---|---|---|
@@ -196,6 +213,12 @@ A row table, 24 columns, no dirty group; 431 bytes a row, 431024 bytes at 1,000 
 | 21 | `clear` | f32×4 | Ts | cold |  | 395024 | 6 |
 | 22 | `backdrop` | f32×4 | Ts | cold |  | 411024 | 6 |
 | 23 | `post` | u32 | Ts | cold |  | 427024 | 6 |
+| 24 | `prev_view_projection` | f32×16 | Ts | cold |  | 431024 | 8 |
+| 25 | `viewport` | f32×4 | Ts | cold |  | 495024 | 8 |
+| 26 | `prev_jitter` | f32×2 | Ts | cold |  | 511024 | 8 |
+| 27 | `origin_shift` | f32×4 | Ts | cold |  | 519024 | 8 |
+| 28 | `geometry_targets` | u16 | Ts | cold |  | 535024 | 8 |
+| 29 | `present_surface` | u32 | Ts | cold |  | 537024 | 8 |
 
 ### Table 8: `Pass`
 
@@ -485,7 +508,8 @@ Opcode `0x2001`, 520 bytes (the 4-byte header included).
 | `particle_quality` | u8 | 256 | 7 |
 | `reserved_bytes` | u8×3 | 257 | 7 |
 | `fog_light` | f32×4 | 260 | 7 |
-| `reserved` | u32×60 | 276 |  |
+| `palette_bytes` | u32 | 276 | 8 |
+| `reserved` | u32×59 | 280 |  |
 
 ### Record 2: `Capacities`
 
@@ -634,7 +658,8 @@ Opcode `0x200b`, 200 bytes (the 4-byte header included).
 | `packets_merged` | u32 | 112 | 6 |
 | `seams_last_frame` | u32 | 116 | 7 |
 | `group_passes_left_last_frame` | u32 | 120 | 7 |
-| `reserved` | u32×2 | 124 |  |
+| `pipeline_fallback_draws` | u32 | 124 | 8 |
+| `pipeline_skipped_draws` | u32 | 128 | 8 |
 | `rows_live_high` | u32×16 | 132 | 6 |
 | `shaders_made` | u32 | 196 | 7 |
 
@@ -703,7 +728,7 @@ Opcode `0x2011`, 8 bytes (the 4-byte header included).
 
 ### Record 18: `ViewRequest`
 
-Opcode `0x2012`, 152 bytes (the 4-byte header included).
+Opcode `0x2012`, 160 bytes (the 4-byte header included).
 
 | Field | Type | Offset | Rev |
 |---|---|---|---|
@@ -726,6 +751,9 @@ Opcode `0x2012`, 152 bytes (the 4-byte header included).
 | `rect` | f32×4 | 56 | 6 |
 | `background` | f32×4 | 72 | 6 |
 | `world` | f32×16 | 88 | 6 |
+| `present_surface` | u32 | 152 | 8 |
+| `geometry_targets` | u16 | 156 | 8 |
+| `reserved` | u16 | 158 | 8 |
 
 ### Record 19: `OccluderGeometry`
 
@@ -751,6 +779,71 @@ Opcode `0x2014`, 40 bytes (the 4-byte header included).
 | `geometry_count` | u32 | 8 | 7 |
 | `local` | f32×6 | 12 | 7 |
 | `opaque` | u32 | 36 | 7 |
+
+### Record 21: `QueryRay`
+
+Opcode `0x2015`, 32 bytes (the 4-byte header included).
+
+| Field | Type | Offset | Rev |
+|---|---|---|---|
+| `origin` | f32×3 | 4 | 8 |
+| `length` | f32 | 16 | 8 |
+| `direction` | f32×3 | 20 | 8 |
+
+### Record 22: `RayHit`
+
+Opcode `0x2016`, 16 bytes (the 4-byte header included).
+
+| Field | Type | Offset | Rev |
+|---|---|---|---|
+| `drawable` | u32 | 4 | 8 |
+| `distance` | f32 | 8 | 8 |
+| `submesh` | u16 | 12 | 8 |
+| `flags` | u16 | 14 | 8 |
+
+### Record 23: `QueryRect`
+
+Opcode `0x2017`, 32 bytes (the 4-byte header included).
+
+| Field | Type | Offset | Rev |
+|---|---|---|---|
+| `view` | u32 | 4 | 8 |
+| `rect` | f32×4 | 8 | 8 |
+| `first_row` | u32 | 24 | 8 |
+| `reserved` | u32 | 28 | 8 |
+
+### Record 24: `DownGrid`
+
+Opcode `0x2018`, 48 bytes (the 4-byte header included).
+
+| Field | Type | Offset | Rev |
+|---|---|---|---|
+| `origin` | f32×2 | 4 | 8 |
+| `i_step` | f32×2 | 12 | 8 |
+| `j_step` | f32×2 | 20 | 8 |
+| `top` | f32 | 28 | 8 |
+| `bottom` | f32 | 32 | 8 |
+| `mask` | u32 | 36 | 8 |
+| `row_start` | i32 | 40 | 8 |
+| `columns` | u16 | 44 | 8 |
+| `rows` | u16 | 46 | 8 |
+
+### Record 25: `DrawLogEntry`
+
+Opcode `0x2019`, 40 bytes (the 4-byte header included).
+
+| Field | Type | Offset | Rev |
+|---|---|---|---|
+| `frame` | u32 | 4 | 8 |
+| `pass_name` | u32 | 8 | 8 |
+| `pipeline_key` | u32 | 12 | 8 |
+| `first` | u32 | 16 | 8 |
+| `count` | u32 | 20 | 8 |
+| `base_vertex` | i32 | 24 | 8 |
+| `first_instance` | u32 | 28 | 8 |
+| `instance_count` | u32 | 32 | 8 |
+| `flags` | u16 | 36 | 8 |
+| `pass_index` | u16 | 38 | 8 |
 
 ## 4. Flag sets
 
@@ -792,6 +885,7 @@ Each set's bits, by bit number; `Value` is the mask (`1 << bit`). A set's width 
 | 7 | `OCCLUSION` | `0x80` | 7 |
 | 8 | `LIGHTS` | `0x100` | 7 |
 | 9 | `LOCAL_CASTERS` | `0x200` | 7 |
+| 10 | `CORE_FRAME` | `0x400` | 8 |
 
 ### `plan_flags`
 
@@ -1007,9 +1101,55 @@ Each set's bits, by bit number; `Value` is the mask (`1 << bit`). A set's width 
 |---|---|---|---|
 | 0 | `LIVE` | `0x1` | 7 |
 
-## 5. Constants
+### `geometry_targets`
 
-Every constant of `CONSTS`, in declaration order: the status codes, table ids, kinds and the values columns and exports take. The generated files name each with its name here (TypeScript `export const NAME`, C `RENDER_NAME`).
+| Bit | Name | Value | Rev |
+|---|---|---|---|
+| 0 | `VIEW_DEPTH` | `0x1` | 8 |
+| 1 | `NORMAL` | `0x2` | 8 |
+| 2 | `VELOCITY` | `0x4` | 8 |
+| 3 | `BLUR_VELOCITY` | `0x8` | 8 |
+| 4 | `REFLECTIVITY` | `0x10` | 8 |
+| 5 | `ALBEDO` | `0x20` | 8 |
+| 6 | `REACTIVE` | `0x40` | 8 |
+
+### `load_mask`
+
+| Bit | Name | Value | Rev |
+|---|---|---|---|
+| 0 | `DEPTH` | `0x1` | 8 |
+| 1 | `COLOR_0` | `0x2` | 8 |
+| 2 | `COLOR_1` | `0x4` | 8 |
+| 3 | `COLOR_2` | `0x8` | 8 |
+| 4 | `COLOR_3` | `0x10` | 8 |
+| 5 | `COLOR_4` | `0x20` | 8 |
+| 6 | `COLOR_5` | `0x40` | 8 |
+
+### `surface_flags`
+
+| Bit | Name | Value | Rev |
+|---|---|---|---|
+| 0 | `CORE_COMPOSES` | `0x1` | 8 |
+| 1 | `VERTEX_COLOR` | `0x2` | 8 |
+| 2 | `NORMAL_MAP_GREEN_DOWN` | `0x4` | 8 |
+| 3 | `DEPTH_PREPASS_TRANSPARENT` | `0x8` | 8 |
+
+### `material_sampler`
+
+| Bit | Name | Value | Rev |
+|---|---|---|---|
+| 0 | `CLAMP_U` | `0x1` | 8 |
+| 1 | `CLAMP_V` | `0x2` | 8 |
+| 2 | `NEAREST` | `0x4` | 8 |
+
+### `draw_log_flags`
+
+| Bit | Name | Value | Rev |
+|---|---|---|---|
+| 0 | `INDEXED` | `0x1` | 8 |
+| 1 | `INDEX_U32` | `0x2` | 8 |
+
+## 5. Constants
 
 | Name | Value | Rev |
 |---|---|---|
@@ -1162,10 +1302,23 @@ Every constant of `CONSTS`, in declaration order: the status codes, table ids, k
 | `LOCAL_FACE_STRIDE` | 24 | 7 |
 | `LOCAL_RANGE_STRIDE` | 12 | 7 |
 | `BATCH_RUNS_MOST` | 64 | 7 |
+| `PASS_KIND_GEOMETRY` | 7 | 8 |
+| `PASS_NAME_GEOMETRY` | 3 | 8 |
+| `PASS_NAME_COLOUR` | 4 | 8 |
+| `PASS_NAME_TONEMAP` | 5 | 8 |
+| `PASS_NAME_PRESENT` | 6 | 8 |
+| `MESH_RESIDENCY_GPU_ONLY` | 0 | 8 |
+| `MESH_RESIDENCY_KEPT_FOR_PICKING` | 1 | 8 |
+| `MESH_RESIDENCY_KEPT_GENERATED` | 2 | 8 |
+| `MATERIAL_TEXTURE_BASE_COLOR` | 0 | 8 |
+| `MATERIAL_TEXTURE_NORMAL` | 1 | 8 |
+| `MATERIAL_TEXTURE_METAL_ROUGH` | 2 | 8 |
+| `MATERIAL_TEXTURE_EMISSIVE` | 3 | 8 |
+| `MATERIAL_SAMPLER_BITS` | 4 | 8 |
+| `QUERY_ARGS_BYTES` | 4096 | 8 |
+| `RAY_HIT_BOX` | 1 | 8 |
 
 ## 6. Exports
-
-Every export of the module, in declaration order, with its allocation class (`api-and-models.md` §5.1; ruling R2): A0 never grows memory; A1 and A2 can, so they are the generated `MAY_GROW` list, after which the host makes its views again.
 
 | Export | Class |
 |---|---|
@@ -1270,6 +1423,11 @@ byte offset into the module's memory, valid until the next `frame_begin` (re-rea
   many.
 - **`skin_palette_ptr()`** (`#63`): the address of the skin palette arena, `Capacities.palette_joints × 12` `f32`
   (12 floats a joint, the header joint first), 0 while there is none.
+- **`query_args_ptr()`** (revision 8's block; the export is declared with its body when task C16 is merged, since
+  the committed module and the host's typing of its exports are the coordinator's): the address of the queries' own
+  block, `QUERY_ARGS_BYTES` (4,096) bytes, static (its address never moves, so no `MAY_GROW` call stales it). A
+  query reads its argument record at the start (`QueryRay`, `QueryRect` or `DownGrid`) and writes its answers after
+  it (`RayHit` records, or `u32` handles), so the view requests' block (`args_ptr`) is never shared with a query.
 
 Which of these exports have bodies, and which still answer what "not built" answers, is
 `docs/architecture/implementation-status.md`'s to say, not this file's.
@@ -1302,15 +1460,56 @@ columns are declared in the order of section 2 (`layer_mask` after `sy`, the tar
 order the specification numbers them (a new table has no earlier order to keep); and the specification's §3 says
 revision 7's per-view inputs are "fourteen columns", where its §1 lists, and the table declares, fifteen.
 
-## 9. What revision 8 will add
+## 9. Revision 8
 
-`api-and-models.md` §4.5's third table (stage c2, tasks C7b, C15, C16): pass kind 7 `geometry`; the view table's
-`prev_view_projection`, `viewport`, `prev_jitter`, `origin_shift`, `geometry_targets` and `target_slots` (six of the
-eight columns the view table has left, which is why revision 7's per-view inputs went into table 20); the material
-table's surface columns and `surface_flags`. And what the build log keeps for it: the queries' own argument block,
-with its four records (`QueryRay` 32 bytes, `RayHit` 16, `QueryRect` 32, `DownGrid` 48; B10), and the records and
-exports wave 5's tasks name in their reports. Revision 8 appends after everything above, and is written here in the
-commit that declares it.
+Task C16 of the core frame (stage c2, `api-and-models.md` §4.5's third table, `core-frame.md` section 5.2;
+`ABI_VERSION` `0x6ef91016` → `0x28a6d418`). It only adds: every column, field and bit of revision 7 keeps its name,
+type, place and index. So nothing of the core frame's f1 needs another revision, it carries what the frame's passes
+and the build log's collected items read:
+
+- **The view.** Six columns after `post` (24 to 29, cold, the host's): `prev_view_projection` (f32×16, last frame's
+  `view_projection` of the same view id, unjittered as `view_projection` is; this frame's on a view's first frame),
+  `viewport` (u0, v0, u1, v1 in fractions of the allocated targets: the part dynamic resolution draws into),
+  `prev_jitter` (last frame's `jitter`), `origin_shift` (how far the render origin moved since last frame, xyz in
+  metres, so last frame's positions can be put in this frame's space; 0 on the first), `geometry_targets` (bits of
+  [`geometry_targets`](#geometry_targets): which G-buffer targets the view's geometry pass writes) and
+  `present_surface` (the present surface handle the view is shown on, 0 none). `plan_views` writes all six;
+  `ViewRequest` gains `present_surface` and `geometry_targets` after `world` (152 → 160 bytes), which it copies. The
+  first form's `target_slots` is not carried: the frame graph owns its targets, and a view names only its surface.
+  The pass table's `load_mask` (revision 7's column) now has its bits named, [`load_mask`](#load_mask); pass kind 7
+  `PASS_KIND_GEOMETRY` is the view's G-buffer pass.
+- **The material's surface.** Fourteen columns after `version` (8 to 21, cold, the host's, dirty group `ALL`):
+  `base_color` (linear rgb and alpha), `metallic`, `roughness`, `normal_scale`, `emissive` (linear rgb, already
+  times its intensity), four texture handles of the core's texture table (`base_color_texture`, `normal_texture`,
+  `metal_rough_texture`, `emissive_texture`; 0 none), `uv_transform` (scale xy, offset xy), `sampler` (four bits a
+  texture, `MATERIAL_SAMPLER_BITS`, at `MATERIAL_TEXTURE_*` × 4: [`material_sampler`](#material_sampler)),
+  `surface_flags` ([`surface_flags`](#surface_flags); `CORE_COMPOSES` says the core composes the material's
+  shader from these columns rather than from `surface`'s template), `geometry_flags` (the flags its pixels carry
+  in the normal target's alpha, ADR 0785 §6.6) and `reactive` (the upscaler's reactive mask value, written into the
+  velocity target's blue). `alpha_cutoff` (revision 1) is the cutoff. These are the values C15's template reads.
+- **The build log's collected items.** `FrameSettings.palette_bytes` (the first of revision 7's reserved words, at
+  276; 59 stay, the stride stays 520): the bytes of the skin palette the host wrote this frame. The live queries' four
+  records, each the stride B10 gave it with the record's header where a pad was: [`QueryRay`](#record-21-queryray)
+  32 bytes, [`RayHit`](#record-22-rayhit) 16 (`submesh` a `u16`, `RAY_HIT_BOX` in `flags`),
+  [`QueryRect`](#record-23-queryrect) 32, [`DownGrid`](#record-24-downgrid) 48 (rows as `row_start` and a count),
+  read and written in the queries' own block, `QUERY_ARGS_BYTES` (4,096) at the export `query_args_ptr` (A0, declared
+  with its body at C16's merge, section 7), so a query never shares the view requests' block.
+  `Diagnostics.pipeline_fallback_draws` and `pipeline_skipped_draws` take its last two reserved words (124, 128;
+  the stride stays 200): draws made with a fallback pipeline, and draws skipped because their pipeline was not
+  ready. `Mesh.residency`'s three values are constants
+  (`MESH_RESIDENCY_*`). The null device's draw log has a record, [`DrawLogEntry`](#record-25-drawlogentry) (40
+  bytes, ids not labels: the pass by name id, the pipeline by its key) with
+  [`draw_log_flags`](#draw_log_flags).
+- **The frame.** `frame_flags` bit 10 `CORE_FRAME`: the frame is the core's own (ADR 0834,
+  `Graphics.renderCore.frame`), not Babylon's with stages. The core frame's passes have name ids for the frame's
+  timings (`PassTime.pass_name`, `passMs`): `PASS_NAME_GEOMETRY` 3, `PASS_NAME_COLOUR` 4, `PASS_NAME_TONEMAP` 5 and
+  `PASS_NAME_PRESENT` 6, after revision 6's two cascade names.
+
+Not in it: gap G9's LOD seed (ruling R70); vertex layouts with tangents (the mesh's layout is the importer's, and
+C15's template reads tangents from the vertex stream it is given). Revision 8 took reserved words of `FrameSettings`
+and `Diagnostics`, so `revision7_additions.rs`'s two rows for those reserved words (and `revision6.rs` and
+`revision7.rs`' facts about them) were changed to say so, with a comment naming revision 8; every other row of the
+earlier revisions' tests stands as it was.
 
 ## 10. How this file is kept true
 

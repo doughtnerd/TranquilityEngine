@@ -183,12 +183,19 @@ fn what_later_tasks_fill_is_zero() {
     // tables 14 to 18 are declared and not held
     assert_eq!(record.rows_live[14..], [0, 0]);
     assert_eq!(record.rows_live_high, [0; 16]);
-    // layout revision 7's two words, filled by task C2, and the two still reserved
+    // layout revision 7's two words, filled by task C2, and revision 8's two in the words it left reserved (filled
+    // when the core frame's pipelines count them)
     assert_eq!(
         (record.seams_last_frame, record.group_passes_left_last_frame),
         (0, 0)
     );
-    assert_eq!(record.reserved, [0; 2]);
+    assert_eq!(
+        (
+            record.pipeline_fallback_draws,
+            record.pipeline_skipped_draws
+        ),
+        (0, 0)
+    );
     assert_eq!(record.shaders_made, 0);
     // a core without a pass that ran has no pipelines
     assert_eq!(

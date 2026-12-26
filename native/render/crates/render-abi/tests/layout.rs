@@ -40,6 +40,12 @@ fn the_family_lists_the_records_and_tables_in_the_order_the_plan_fixes() {
             // revision 7
             "OccluderGeometry",
             "Occluder",
+            // revision 8
+            "QueryRay",
+            "RayHit",
+            "QueryRect",
+            "DownGrid",
+            "DrawLogEntry",
         ]
     );
     for (i, r) in FAMILY.records.iter().enumerate() {
@@ -308,13 +314,19 @@ fn the_proof_tables_have_the_rows_the_layouts_give() {
         12 + 3,
         "the spec's 12 B is the payload"
     );
-    assert_eq!(row_bytes(&Material::DESC), 30 + 3);
+    assert_eq!(
+        row_bytes(&Material::DESC),
+        30 + 3 + 85,
+        "revision 8 added the surface: three f32x4 (48), three f32 and the reactive mask (16), four texture handles \
+         (16), two u16 (4) and a u8 (1)"
+    );
     assert_eq!(row_bytes(&ViewInputs::DESC), 8);
     assert_eq!(
         row_bytes(&View::DESC),
-        248 + 3 + 64 + 64 + 16 + 16 + 16 + 4,
+        248 + 3 + 64 + 64 + 16 + 16 + 16 + 4 + 64 + 16 + 8 + 16 + 2 + 4,
         "the spec's 256 B less the 4 B header is 252: see the report; revision 6 added view_matrix, projection, rect, \
-         clear, backdrop (176) and post (4)"
+         clear, backdrop (176) and post (4); revision 8 prev_view_projection (64), viewport (16), prev_jitter (8), \
+         origin_shift (16), geometry_targets (2) and present_surface (4)"
     );
     assert_eq!(
         row_bytes(&Pass::DESC),
@@ -425,13 +437,15 @@ fn frame_settings_offsets() {
     // revision 7 took 13 more words, from offset 224, where revision 6's reserved words began
     assert_eq!(at("lod_bias"), 224);
     assert_eq!(at("fog_light"), 260);
-    assert_eq!(at("reserved"), 276);
+    // revision 8 took one more, at 276
+    assert_eq!(at("palette_bytes"), 276);
+    assert_eq!(at("reserved"), 280);
     assert_eq!(
         d.lanes(d.fields.iter().position(|f| *f == "reserved").unwrap()),
-        60
+        59
     );
-    // 276 + 60 * 4 = 516 = 4 + 512: the payload is still 512 bytes and the stride 520.
-    assert_eq!(276 + 60 * 4, 4 + 512);
+    // 280 + 59 * 4 = 516 = 4 + 512: the payload is still 512 bytes and the stride 520.
+    assert_eq!(280 + 59 * 4, 4 + 512);
     assert_eq!(FrameSettings::STRIDE, 520);
 }
 
@@ -495,8 +509,8 @@ fn the_records_round_trip_and_default_to_zero() {
         settle_frames: 6,
         ..FrameSettings::default()
     };
-    // the last reserved word (revision 7 took 13 of revision 6's 73)
-    settings.reserved[59] = 0xFFFF_FFFF;
+    // the last reserved word (revision 7 took 13 of revision 6's 73, revision 8 one more)
+    settings.reserved[58] = 0xFFFF_FFFF;
     settings.fog_color = [0.7, 0.75, 0.8, 0.0];
     settings.height_fog = [0.05, -12.5, 0.2, 0.0];
     let bytes = settings.encode();

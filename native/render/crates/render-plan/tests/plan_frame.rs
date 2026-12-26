@@ -136,6 +136,8 @@ fn cases() -> Vec<Case> {
                     rect: l.f32s("rect"),
                     background: l.f32s("background"),
                     world: l.f32s("world"),
+                    // revision 8's fields: planFrame() has no such inputs, the vectors none
+                    ..ViewRequest::default()
                 };
                 case.as_mut().unwrap().requests.push((ok, r));
             }
@@ -467,4 +469,137 @@ fn a_views_id_is_kept_by_its_key_and_freed_in_a_call_that_does_not_name_it() {
     // Two rows of one key in a call get two ids.
     let twice = frame(&mut planner, &[40, 40]);
     assert_ne!(twice[0], twice[1]);
+}
+
+/// Revision 8's columns of each row, after one call: `(view_id, view_projection, prev_view_projection, prev_jitter,
+/// viewport, origin_shift, geometry_targets, present_surface)`.
+type Rev8 = (
+    u32,
+    [f32; 16],
+    [f32; 16],
+    [f32; 2],
+    [f32; 4],
+    [f32; 4],
+    u16,
+    u32,
+);
+
+/// One canvas camera a `(key, x)`, at `x` along +X, presenting to surface `key + 1` with targets `key as u16`, at
+/// `origin`.
+fn frame8(planner: &mut ViewPlanner, cameras: &[(u32, f32)], origin: [f64; 3]) -> Vec<Rev8> {
+    let t = table(8, 0xab);
+    let requests: Vec<_> = cameras
+        .iter()
+        .enumerate()
+        .map(|(i, &(key, x))| {
+            let mut r = ViewRequest {
+                key_hash: key,
+                depth: i as f32,
+                target_width: 64,
+                target_height: 32,
+                rect: [0.0, 0.0, 1.0, 1.0],
+                fov_y: 1.0,
+                near: 0.1,
+                far: 10.0,
+                present_surface: key + 1,
+                geometry_targets: key as u16,
+                ..ViewRequest::default()
+            };
+            r.world[0] = 1.0;
+            r.world[5] = 1.0;
+            r.world[10] = 1.0;
+            r.world[15] = 1.0;
+            r.world[12] = x;
+            (true, r)
+        })
+        .collect();
+    let mut block = requests_block(&requests);
+    let settings = FrameSettings {
+        render_origin: origin,
+        ..FrameSettings::default()
+    };
+    let n = cameras.len() as u32;
+    assert_eq!(
+        plan_block(planner, &mut block, n, &settings, &[], &t.views),
+        Status::Ok
+    );
+    let v = &t.views;
+    // SAFETY: the table's own columns, after the call that wrote them.
+    unsafe {
+        (0..cameras.len())
+            .map(|row| {
+                (
+                    v.column(View::view_id)[row],
+                    v.column(View::view_projection)[row],
+                    v.column(View::prev_view_projection)[row],
+                    v.column(View::prev_jitter)[row],
+                    v.column(View::viewport)[row],
+                    v.column(View::origin_shift)[row],
+                    v.column(View::geometry_targets)[row],
+                    v.column(View::present_surface)[row],
+                )
+            })
+            .collect()
+    }
+}
+
+#[test]
+fn revision_8s_columns_carry_the_previous_call_the_origins_move_and_the_requests_targets() {
+    let mut planner = ViewPlanner::default();
+    let first = frame8(&mut planner, &[(10, 0.0), (20, 0.0)], [5.0, 0.0, 0.0]);
+    for (row, r) in first.iter().enumerate() {
+        assert_eq!(
+            bits(&r.2),
+            bits(&r.1),
+            "row {row}: a view's first call has no motion"
+        );
+        assert_eq!(r.3, [0.0, 0.0], "row {row}: prev_jitter");
+        assert_eq!(
+            r.4,
+            [0.0, 0.0, 1.0, 1.0],
+            "row {row}: viewport at dr_scale 1"
+        );
+        assert_eq!(
+            r.5, [0.0; 4],
+            "row {row}: no origin shift on the first call"
+        );
+    }
+    assert_eq!(
+        (first[0].6, first[0].7),
+        (10, 11),
+        "the request's targets and surface"
+    );
+    assert_eq!((first[1].6, first[1].7), (20, 21));
+
+    // the camera of key 10 moves; key 20 is not named (freed); key 30 is new; the origin moves
+    let second = frame8(&mut planner, &[(10, 2.0), (30, 0.0)], [105.5, -1.0, 0.25]);
+    assert_eq!(second[0].0, first[0].0, "key 10 keeps its id");
+    assert_ne!(bits(&second[0].1), bits(&first[0].1), "it moved");
+    assert_eq!(
+        bits(&second[0].2),
+        bits(&first[0].1),
+        "prev_view_projection is the previous call's view_projection of the same id"
+    );
+    assert_eq!(
+        bits(&second[1].2),
+        bits(&second[1].1),
+        "a new id has no motion"
+    );
+    assert_eq!(
+        second[0].5,
+        [100.5, -1.0, 0.25, 0.0],
+        "origin_shift: this origin less the last"
+    );
+    assert_eq!(second[1].5, second[0].5, "one shift a call");
+    assert_eq!((second[1].6, second[1].7), (30, 31));
+
+    // key 20 comes back with a new id, and nothing of its old history
+    let third = frame8(&mut planner, &[(20, 3.0)], [105.5, -1.0, 0.25]);
+    assert_ne!(third[0].0, first[1].0);
+    assert_eq!(
+        bits(&third[0].2),
+        bits(&third[0].1),
+        "a freed id's history went with it"
+    );
+    assert_eq!(third[0].5, [0.0; 4], "the origin did not move");
 }
