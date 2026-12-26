@@ -1655,7 +1655,10 @@ name, type, place and index; one record grew at its end (`PlanSummary`), one too
   **`PlanSummary.cascade_count`** (u32, byte 96; the record grows from 96 to 100 bytes) its cascade view rows.
 - **The frame graph's targets.** A core frame's shadow row draws into the frame graph's targets, not an import slot.
   **`Pass.graph_target`** (15, u8, cold) names which, one of [`SHADOW_TARGET_*`](#5-constants): 1 `shadow.cascades`
-  (the cascaded lights' depth array, a layer a cascade), 2 `shadow.spot` (a layer a spot light), 3 `shadow.point` (a
+  (the cascaded lights' depth array, a layer a cascade; *task C18, no layout change:* after the cascades' layers, a
+  layer for each casting directional light not cascaded, its plain map: a kind 2 row, `which` all, cascade view row
+  flags `FLIP_Y` alone, six planes; a cascade's row may hold up to four more planes after its six, the camera's
+  shadowed sides, `plane_count` up to 10), 2 `shadow.spot` (a layer a spot light), 3 `shadow.point` (a
   layer a point light's face); 0 `IMPORT` for every hybrid row (whose `target_slot` and `source_slot` stay import
   slots) and rows of kinds 0, 1 and 7. On a core frame `target_slot` and `source_slot` are 0 and `target_layer` and
   `source_layer` are the named target's layer and its cache's (kind 5, `CACHE_RESTORE`, copies the cache's `source_layer` back into `target_layer`; kind 6,
