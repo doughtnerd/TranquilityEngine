@@ -1090,6 +1090,23 @@ their own entries above.
   finds out which before comparing); `clusters3d`'s ridge shades in streaks (its generated normals: D8b′); a
   picture cannot say whether the cluster path, the static blocks or the proxies were the ones drawn (Babylon's
   draw counts by kind: H5). The exported player predates R97, so the new warnings were not seen in these runs.
+- **S0a merged** (`e44940b06`, modules after it; Opus; about 5 human-days, est., against 3): **layout revision
+  11**, `ABI_VERSION` 0x2f5aa420, `layouts.md` section 12. Mesh stream flags, morph target counts and the mesh's
+  GPU streams; tables 21 to 31: skin instances, morph weights, static blocks (with a 32nd drawable column
+  `block` and an occluder role for proxies), cluster models and pages (the core writes back wanted and drawn),
+  crowd archetypes and agents, terrain, its patches and details, lightmaps; `frame_flags::GPU_CULLING`,
+  `batch_flags::INDIRECT`; the material's shading model and eight parameters; pass names 80 to 90; eight
+  diagnostics counters decoded by `Results.ts`; the new tables in the packet's list. All zero by default.
+  Handles for cluster data, crowd clips and detail instances are reserved, not shaped (their tasks decide how
+  they cross). **Found against the plan:** instance groups are batches (no table); glass and cloth are not
+  shading models; material overrides need no column; **the drawable table is full (32 columns) and table ids end
+  at 31 in `rows_live_high`**: the next revision that needs either widens them first; the host's
+  `ROW_TABLE_IDS` (`CoreMemory.ts`) does not list the new tables (W12, a kind at a time); `PassRecord.ts` does
+  not name passes 80 to 90 (S0c). **After the merge:** modules rebuilt (`myco_render.wasm` 1,573,318 bytes;
+  hash ok); cargo workspace 1,051 pass, 0 fail; null-device 37; layout node tests 40; tsc clean; Vitest core and
+  guards 460 pass in two runs of three, **one run with `pageFrame.test.ts`'s steady-frame test failing while
+  an agent's cargo build ran** (alone 3 of 3; its output was not kept: the next occurrence is captured, since
+  under T1's rule a failure means at least 1,600 sampled bytes).
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.
