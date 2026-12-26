@@ -228,6 +228,14 @@ pub struct PipelineRecord {
     pub state: PipelineState,
 }
 
+/// What a buffer was made as: its size and usage (bits of `render_device::buffer_usage`); the label is in
+/// [`DrawLog::made`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BufferRecord {
+    pub size: u64,
+    pub usage: u32,
+}
+
 /// What a texture was made as: its descriptor without the label (the label is in [`DrawLog::made`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TextureRecord {
@@ -367,7 +375,7 @@ pub struct NullDevice {
     pipelines: Vec<(PipelineId, PipelineRecord)>,
     /// The live buffers, textures (with what each was made as; `None` for one imported without a descriptor) and
     /// shaders (a shader with whether it has text), views and bind groups.
-    buffers: Vec<BufferId>,
+    buffers: Vec<(BufferId, BufferRecord)>,
     textures: Vec<(TextureId, Option<TextureRecord>)>,
     shaders: Vec<(ShaderId, bool)>,
     views: Vec<(TextureViewId, ViewRecord)>,
@@ -532,7 +540,16 @@ impl NullDevice {
 
     /// Whether `buffer` is one this device made and has not destroyed.
     pub fn buffer_alive(&self, buffer: BufferId) -> bool {
-        self.buffers.contains(&buffer)
+        self.buffers.iter().any(|&(id, _)| id == buffer)
+    }
+
+    /// What a live buffer was made as (D1b: a frame graph's buffer is checked against what its passes declared);
+    /// `None` for an id that is no live buffer.
+    pub fn buffer(&self, buffer: BufferId) -> Option<BufferRecord> {
+        self.buffers
+            .iter()
+            .find(|&&(id, _)| id == buffer)
+            .map(|&(_, record)| record)
     }
 
     /// Whether a pass can draw into `view`: a surface's view of the frame under way, or a live view of a live
@@ -753,7 +770,13 @@ impl Device for NullDevice {
             return Err(DeviceError::BadDescriptor);
         }
         let buffer = BufferId(self.make(MadeKind::Buffer, desc.label));
-        self.buffers.push(buffer);
+        self.buffers.push((
+            buffer,
+            BufferRecord {
+                size: desc.size,
+                usage: desc.usage,
+            },
+        ));
         Ok(buffer)
     }
 
@@ -770,7 +793,7 @@ impl Device for NullDevice {
     }
 
     fn buffer_destroy(&mut self, buffer: BufferId) {
-        self.buffers.retain(|&held| held != buffer);
+        self.buffers.retain(|&(held, _)| held != buffer);
     }
 
     /// Any format is made; what it was made as is [`NullDevice::texture`].

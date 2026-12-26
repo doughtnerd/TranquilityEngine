@@ -676,11 +676,13 @@ impl PassBuilder<'_> {
         let at = usize::from(self.pass.0);
         let first = self.graph.passes[at].first as usize;
         // a read and a write of one name in a pass is a history resource's previous frame read beside its write;
-        // `compile` refuses it for any other resource whose parts overlap
+        // `compile` refuses it for any other resource whose parts overlap. Two reads of different kinds (a buffer's
+        // indirect arguments and vertices) are two read-only usages, as WebGPU allows.
         if self.graph.accesses[first..].iter().any(|other| {
             other.name == name
                 && other.view == view
                 && other.access.reads_only() == access.reads_only()
+                && !(access.reads_only() && other.access != access)
                 && other.sub.overlaps(&sub)
         }) {
             self.fail(GraphErrorKind::UsedTwice, name);

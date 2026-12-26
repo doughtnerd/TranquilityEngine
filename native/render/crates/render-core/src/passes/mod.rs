@@ -610,6 +610,129 @@ mod tests {
         );
     }
 
+    /// Compiles a frame whose modules each declare what `modules[n]` declares, as `execute_core_frame` brackets each
+    /// module's `setup`, and answers its steps.
+    fn steps_of(modules: &[fn(&mut GraphState)]) -> alloc::vec::Vec<super::Step> {
+        use crate::gpu::GpuState;
+        use crate::graph::{self, PassSpan};
+        let mut graph = GraphState::default();
+        let mut gpu = GpuState::default();
+        let mut frame = FrameContext::new(clock);
+        let mut device = NullDevice::new();
+        assert!(graph::reserve(&mut graph, &Capacities::default()).is_ok());
+        gpu.context.reserve();
+        graph.set_surface_size(64, 64);
+        graph::begin(&mut graph, &frame);
+        let mut spans = [PassSpan::default(); 8];
+        for (span, setup) in spans.iter_mut().zip(modules) {
+            let mark = graph.mark();
+            setup(&mut graph);
+            *span = graph.since(mark);
+        }
+        let status = graph::compile(&mut graph, &mut frame, &mut gpu.context, &mut device);
+        assert_eq!(status, Status::Ok, "{:?}", graph.error());
+        let mut out = [super::Step::Module(0); graph::MAX_PASSES];
+        let count = super::schedule(&graph, &spans[..modules.len()], &mut out);
+        out[..count].to_vec()
+    }
+
+    #[test]
+    fn a_module_whose_passes_the_graph_culled_or_that_declared_none_does_not_run() {
+        use super::Step;
+        use crate::graph::TextureDecl;
+        use render_device::{ColorLoad, TextureFormat};
+        const TARGET: TextureDecl = TextureDecl::surface(TextureFormat::Rgba8Unorm);
+        let steps = steps_of(&[
+            // nothing reads what it draws: culled
+            |graph| {
+                graph
+                    .add_pass("unread")
+                    .create("unread", TARGET)
+                    .colour("unread", ColorLoad::Clear([0.0; 4]), true);
+            },
+            // a stub: no pass
+            |_| {},
+            |graph| {
+                graph
+                    .add_pass("draw")
+                    .create("picture", TARGET)
+                    .colour("picture", ColorLoad::Clear([0.0; 4]), true);
+            },
+            // writes nothing of the graph's: a root, as present is
+            |graph| {
+                graph.add_pass("show").sample("picture");
+            },
+        ]);
+        assert_eq!(steps, [Step::Module(2), Step::Module(3)]);
+    }
+
+    #[test]
+    fn modules_run_in_the_order_the_graph_gives_their_passes() {
+        use super::Step;
+        use crate::graph::{PassKind, Phase, TextureDecl};
+        use render_device::{ColorLoad, TextureFormat};
+        const TARGET: TextureDecl = TextureDecl::surface(TextureFormat::Rgba8Unorm);
+        // declared post first, then the geometry it reads: the graph runs the geometry first, and so the modules
+        let steps = steps_of(&[
+            |graph| {
+                graph.add_pass("finish").kind(PassKind::Finish).sample("g");
+            },
+            |graph| {
+                graph
+                    .add_pass("geometry")
+                    .phase(Phase::Geometry)
+                    .create("g", TARGET)
+                    .colour("g", ColorLoad::Clear([0.0; 4]), true);
+            },
+            // two passes of one module around another module's: the module runs once, at its first
+            |graph| {
+                graph
+                    .add_pass("shadow")
+                    .phase(Phase::Shadows)
+                    .create("s", TARGET)
+                    .colour("s", ColorLoad::Clear([0.0; 4]), true);
+                graph.add_pass("overlay").phase(Phase::Overlay).sample("s");
+            },
+        ]);
+        assert_eq!(steps, [Step::Module(2), Step::Module(1), Step::Module(0)]);
+    }
+
+    #[test]
+    fn a_copy_pass_no_module_declared_is_the_dispatchers_and_one_a_module_declared_is_the_modules() {
+        use super::Step;
+        use crate::graph::{PassWork, Subresource, TextureDecl};
+        use render_device::{ColorLoad, TextureFormat};
+        const ARRAY: TextureDecl = TextureDecl::surface(TextureFormat::Rgba8Unorm).layers(2);
+        let mut graph = GraphState::default();
+        let mut gpu = crate::gpu::GpuState::default();
+        let mut frame = FrameContext::new(clock);
+        let mut device = NullDevice::new();
+        assert!(crate::graph::reserve(&mut graph, &Capacities::default()).is_ok());
+        gpu.context.reserve();
+        graph.set_surface_size(64, 64);
+        crate::graph::begin(&mut graph, &frame);
+        let mark = graph.mark();
+        graph
+            .add_pass("draw")
+            .create("array", ARRAY.persistent())
+            .colour_at("array", Subresource::layer(0), ColorLoad::Clear([0.0; 4]), true);
+        let module = graph.since(mark);
+        // declared outside every module's span
+        let copy = graph
+            .add_pass("save")
+            .work(PassWork::Copy)
+            .copy_layer("array", 0, 1)
+            .id();
+        let status = crate::graph::compile(&mut graph, &mut frame, &mut gpu.context, &mut device);
+        assert_eq!(status, Status::Ok, "{:?}", graph.error());
+        let mut out = [Step::Module(0); 4];
+        let count = super::schedule(&graph, &[module], &mut out);
+        assert_eq!(&out[..count], [Step::Module(0), Step::Copy(copy)]);
+        // the same copy inside the module's span is the module's
+        let count = super::schedule(&graph, &[graph.since(mark)], &mut out);
+        assert_eq!(&out[..count], [Step::Module(0)]);
+    }
+
     #[test]
     fn a_key_asked_for_before_the_service_is_decided_in_the_same_frame() {
         // Where `setup` asks: before `pipeline::service`. Until the passes' tasks a key of theirs has no text, so the

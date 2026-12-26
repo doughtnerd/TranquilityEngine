@@ -304,7 +304,10 @@ impl GraphState {
                     .iter()
                     .zip(&self.resolved[start..start + offset])
                     .any(|(other, &resource)| {
-                        usize::from(resource) == at && other.sub.overlaps(part)
+                        let two_reads = other.access.reads_only()
+                            && access.access.reads_only()
+                            && other.access != access.access;
+                        usize::from(resource) == at && other.sub.overlaps(part) && !two_reads
                     });
                 if twice && (lifetime != Lifetime::History || (written != NONE && written != index))
                 {
