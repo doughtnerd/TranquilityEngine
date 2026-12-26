@@ -1587,6 +1587,15 @@ their own entries above.
 - **C22 launched (Opus) from `cc39b63b4`:** the plain map's snap and bias on the drawn texel (R107: the core is
   built right, not like Babylon), the 0.6 boundary, the design's sentence, and the constants written down with
   "right on first principles" or "Babylon's value" for each.
+- **E1 merged (`97220a00d`; about 1 human-day, est.).** The selection is `src/engine/render/hlod/selection.ts`
+  with the streaming service (`scene/partition/service.ts`): a leaving cell stays active and shown until its
+  proxy is opaque (a `deactivation` gate), and `cellFade` is the complement of the proxy's opacity. Under ADR
+  0786 §2.1 and 0542 §4, no contradiction; `onCellDeactivating` fires up to `hlodFadeFrames` frames later (the
+  status row says so). Six tests fail on the base. No renderer edited: **neither reads `cellFade` yet, so the
+  cell draws opaque while the proxy dithers in (no hole; the cell's side does not dither).** The core's reader
+  (block rows' fade twins) goes to D24b's follow-up in wave 3 with D14's dither; Babylon's is not built (R107's
+  default: its path is removed at the cut-over). Its `vitest related` run of 2,048 files had three timeouts
+  under load that pass alone (`babylonFrame`, `volumetricFog`, `WorkerSurface`).
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.
