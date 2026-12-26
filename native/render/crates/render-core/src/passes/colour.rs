@@ -24,7 +24,10 @@
 //! **A view's background.** The targets are shared by the canvas's views and a target is cleared once a frame, so each
 //! view fills its own rectangle with its background as Babylon's path clears each camera's (`frameGraph.ts`: the clear
 //! task's colour is the view's `clear`, transparent under the editor's backdrop): `View.clear` (rgb as sRGB numbers,
-//! put into the HDR target as they are, as Babylon's clear puts them; w 1 to clear, 0 to draw over the views before),
+//! put into the HDR target as each one's 2.2 power, as Babylon's clear task converts them: `geometryPasses.ts` 81 sets
+//! `convertColorToLinearSpace`, `clearTextureTask.js` 83-85 calls `Color4.toLinearSpaceToRef`, whose non-exact path
+//! is `Math.pow(c, ToLinearSpace)` with `ToLinearSpace` 2.2, `math.color.pure.js` 6-7 and `math.constants.js` 10;
+//! not the exact sRGB curve. w 1 to clear, 0 to draw over the views before),
 //! `View.backdrop` (w 1: transparent black, the backdrop is drawn after the tone map). The first view, when it covers the
 //! whole surface, is the render pass's clear (no draw); every other view that clears is a full-viewport triangle of its
 //! colour in its viewport and scissor (the fill pipeline, depth test always, no depth write), drawn before its draws. A
@@ -348,13 +351,31 @@ pub(super) fn lighting_of(frame: &FrameContext) -> LightingInputs {
     }
 }
 
+/// Babylon's `ToLinearSpace` (`Maths/math.constants.js` 10): the power `Color4.toLinearSpaceToRef` raises each
+/// channel to when not `exact` (`Maths/math.color.pure.js` 1475-1485, `ColorChannelToLinearSpace` 6-7).
+const TO_LINEAR_SPACE: f64 = 2.2;
+
+/// An sRGB channel as Babylon's clear task puts it into a camera's HDR colour (`geometryPasses.ts` 81:
+/// `convertColorToLinearSpace`, so `clearTextureTask.js` 83-85 calls `toLinearSpaceToRef` with no `exact`): its 2.2
+/// power, in doubles as the TypeScript computes it, not the exact sRGB curve.
+fn to_linear(channel: f32) -> f64 {
+    libm::pow(f64::from(channel), TO_LINEAR_SPACE)
+}
+
 /// A view's fill from its `clear` and `backdrop` columns: transparent black under a backdrop, its colour (alpha 1)
-/// when it clears, `None` when it draws over the views before.
-fn background_of(clear: [f32; 4], backdrop: [f32; 4]) -> Option<[f32; 4]> {
+/// when it clears, `None` when it draws over the views before. The colour is linear: `clear` holds sRGB numbers (the
+/// camera's background or the frame's clear colour, `render_plan::views`), each raised to [`TO_LINEAR_SPACE`] as
+/// Babylon's clear task does; alpha is not converted (`toLinearSpaceToRef` copies it).
+fn background_of(clear: [f32; 4], backdrop: [f32; 4]) -> Option<[f64; 4]> {
     if backdrop[3] >= 0.5 {
         Some([0.0; 4])
     } else if clear[3] >= 0.5 {
-        Some([clear[0], clear[1], clear[2], 1.0])
+        Some([
+            to_linear(clear[0]),
+            to_linear(clear[1]),
+            to_linear(clear[2]),
+            1.0,
+        ])
     } else {
         None
     }
@@ -440,10 +461,10 @@ pub fn setup(
         let fill = match background {
             // the first view over the whole surface is the render pass's clear
             Some(colour) if at == 0 && whole => {
-                state.clear = colour.map(f64::from);
+                state.clear = colour;
                 None
             }
-            other => other,
+            other => other.map(|colour| colour.map(|c| c as f32)),
         };
         if let Some(colour) = fill {
             let from = (1 + at) * UNIFORM_STRIDE as usize;
@@ -1099,10 +1120,16 @@ mod tests {
 
     #[test]
     fn a_view_fills_with_its_clear_or_transparent_under_a_backdrop_or_not_at_all() {
-        assert_eq!(
-            background_of([0.2, 0.3, 0.4, 1.0], [0.0; 4]),
-            Some([0.2, 0.3, 0.4, 1.0])
-        );
+        // each channel's 2.2 power: 0.5^2.2 = 0.217637640824031, 0.25^2.2 = 0.04736614270344993, 0^2.2 = 0; alpha 1
+        let linear = background_of([0.5, 0.25, 0.0, 1.0], [0.0; 4]).expect("a fill");
+        for (got, want) in linear
+            .iter()
+            .zip([0.217637640824031, 0.04736614270344993, 0.0, 1.0])
+        {
+            assert!((got - want).abs() < 1e-12, "{linear:?}");
+        }
+        let white = background_of([1.0, 1.0, 1.0, 1.0], [0.0; 4]);
+        assert_eq!(white, Some([1.0; 4]));
         assert_eq!(
             background_of([0.2, 0.3, 0.4, 1.0], [0.5, 0.5, 0.5, 1.0]),
             Some([0.0; 4])

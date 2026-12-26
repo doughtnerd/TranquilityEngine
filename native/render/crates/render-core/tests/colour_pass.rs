@@ -327,15 +327,16 @@ fn each_view_fills_its_rectangle_with_its_background_the_first_whole_view_by_the
     // the log since the first frame: the frame's pass is the last of its label
     let log = device.inner.log();
     let colour_pass = pass(&log.passes, COLOUR_LABEL);
-    // the first view covers the surface: the pass's clear, its alpha 1
-    assert_eq!(
-        colour_pass.color_load,
-        [ColorLoad::Clear([
-            0.1f32 as f64,
-            0.2f32 as f64,
-            0.4f32 as f64,
-            1.0
-        ])]
+    // the first view covers the surface: the pass's clear, each channel's 2.2 power (0.1, 0.2 and 0.4 as f32,
+    // raised: 0.006309573651645868, 0.028991187497512977, 0.13320851755121507), its alpha 1
+    assert_clear(
+        colour_pass,
+        [
+            0.006309573651645868,
+            0.028991187497512977,
+            0.13320851755121507,
+            1.0,
+        ],
     );
     let fills: Vec<_> = colour_pass
         .draws
@@ -363,24 +364,104 @@ fn each_view_fills_its_rectangle_with_its_background_the_first_whole_view_by_the
         .position(|draw| draw.index_format.is_none())
         .unwrap();
     assert!(filled < second);
-    // its colour: the fill's row of the pass's uniform (row 1 + the view's place)
-    let id = log
+    // its colour: the fill's row of the pass's uniform (row 1 + the view's place); 0.5^2.2 = 0.217637640824031, as f32
+    assert_eq!(fill_colour(&mut device, 1), [0.21763764, 0.0, 0.0, 1.0]);
+}
+
+/// The pass's clear, each channel within 1e-12 of `want`.
+fn assert_clear(pass: &PassRecord, want: [f64; 4]) {
+    let [ColorLoad::Clear(got)] = pass.color_load[..] else {
+        panic!("not a clear: {:?}", pass.color_load)
+    };
+    for (g, w) in got.iter().zip(want) {
+        assert!((g - w).abs() < 1e-12, "the clear {got:?}, not {want:?}");
+    }
+}
+
+/// The fill colour of the view at `place` (the shared plan's order) as the frame's last write of the pass's uniform
+/// left it: row `1 + place`.
+fn fill_colour(device: &mut Watched, place: usize) -> [f32; 4] {
+    let id = device
+        .inner
+        .log()
         .made_of(MadeKind::Buffer)
         .filter(|made| made.label == "colour/lighting/scene")
         .last()
-        .unwrap()
+        .expect("the pass's uniform")
         .id;
     let bytes = device
         .take_writes()
         .into_iter()
-        .filter(|(buffer, _, _)| buffer.0 == id)
+        .filter(|(buffer, offset, _)| buffer.0 == id && *offset == 0)
         .last()
-        .unwrap()
+        .expect("a write of the uniform")
         .2;
-    let red: Vec<f32> = (0..4)
-        .map(|i| f32::from_le_bytes(bytes[512 + 4 * i..516 + 4 * i].try_into().unwrap()))
-        .collect();
-    assert_eq!(red, [0.5, 0.0, 0.0, 1.0]);
+    let from = 256 * (1 + place);
+    let mut out = [0.0f32; 4];
+    for (i, value) in out.iter_mut().enumerate() {
+        *value = f32::from_le_bytes(bytes[from + 4 * i..from + 4 * i + 4].try_into().unwrap());
+    }
+    out
+}
+
+/// The non-indexed draws of a pass: its fills.
+fn fills(pass: &PassRecord) -> Vec<DrawRecord> {
+    pass.draws
+        .iter()
+        .copied()
+        .filter(|draw| draw.index_format.is_none())
+        .collect()
+}
+
+/// The playground's background, `#9ec5e8` as the host parses it (bytes over 255, as f32).
+const PLAYGROUND: [f32; 4] = [158.0 / 255.0, 197.0 / 255.0, 232.0 / 255.0, 1.0];
+/// Its 2.2 power, by hand (158/255 = 0.6196078658103943 as f32, ^2.2 = 0.3488648621678924; 197/255 = 0.772549033164978,
+/// ^2.2 = 0.566809756779386; 232/255 = 0.9098039269447327, ^2.2 = 0.8122415004576116).
+const PLAYGROUND_LINEAR: [f64; 4] = [
+    0.3488648621678924,
+    0.566809756779386,
+    0.8122415004576116,
+    1.0,
+];
+/// What Babylon's path held in the HDR scene colour for a background texel of the playground, measured on a GPU
+/// (2026-12-26): a half float each.
+const BABYLON_MEASURED: [f64; 3] = [0.3486, 0.5664, 0.8120];
+
+#[test]
+fn the_clear_and_a_fill_are_the_backgrounds_srgb_numbers_raised_to_2_2() {
+    let mut device = Watched::new();
+    let (mut host, mesh) = host_with(
+        &mut device,
+        &[ViewRow::camera(WHOLE), ViewRow::camera(RIGHT)],
+        0,
+    );
+    let material = host.material(material_surface::OPAQUE, 0);
+    let batch = host.batch(mesh, material);
+    host.drawable(batch, at_x(0.0));
+    // the frame's clear colour (the first view), and the same colour as the second camera's own background
+    let backgrounds = Backgrounds {
+        clear: vec![PLAYGROUND, PLAYGROUND],
+        backdrop: vec![[0.0; 4]; 2],
+    };
+    settle(&mut host, &mut device, &backgrounds);
+    device.take_writes();
+    frame(&mut host, &mut device, &backgrounds);
+
+    let log = device.inner.log();
+    let colour_pass = pass(&log.passes, COLOUR_LABEL);
+    assert_clear(colour_pass, PLAYGROUND_LINEAR);
+    let [ColorLoad::Clear(clear)] = colour_pass.color_load[..] else {
+        unreachable!()
+    };
+    // within a half float's step there of what Babylon's path holds (the exact sRGB curve would give 0.342 for red)
+    for (got, babylon) in clear.iter().zip(BABYLON_MEASURED) {
+        assert!((got - babylon).abs() < 5e-4, "{clear:?}");
+    }
+    assert_eq!(fills(colour_pass).len(), 1, "the second view's fill");
+    assert_eq!(
+        fill_colour(&mut device, 1),
+        PLAYGROUND_LINEAR.map(|c| c as f32)
+    );
 }
 
 #[test]
