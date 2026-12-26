@@ -212,6 +212,52 @@ The log of [the core frame's plan](2026-12-core-frame.md). The log of stages (a)
   - *C10:* Babylon's scene colour is found by a rule (the largest half-float texture the finish samples), not a
     label; its run needs `npm run build` and an exported playground first.
 
+### Wave 2, second batch and the wave's review (2026-12-25)
+
+- **Merged:** C15's host half (`frame/materialRows.ts`: a material asset's surface columns, written into the rows
+  the World's rows make, through the port `materialRunsOf(host).runMade/runFreed`; about 2.5 human-days of C15's 6)
+  and D2's first part, started early (the shader composer in `render-shader`: variant keys, layouts from one table,
+  contexts, chunks, slot filling, the variant cache; about 6.5 human-days of D2's 17.5; new files only).
+- **The coordinator's part:** the surface writes `syncMs`, `prepareMs`, `passesMs`, `cpuMs`, `frameMs` and the
+  sizes into `Graphics.frameStats` from its own clock (a test with a controlled clock); the "draws nothing yet"
+  warning now says the frame is the cleared one; the material writer's five things are rows of the cannot-draw
+  table (the smoke spec failed on a warning that named no task).
+- **Checks:** tsc clean; Vitest `render/core/frame` 15 files, 93 pass; `render-shader` 17 targets, 114 pass; the
+  modules rebuilt (the same sizes: the composer is not linked into the core yet), hash ok; **smoke spec 2 passed
+  on the GPU**.
+- **Gaps found, given tasks in wave 3 (the plan's table):** (1) the core has no texture table and no task built
+  material textures on the core's path ("C15's texture half", about 5 days, an estimate); (2) the layout items
+  waves 1 and 2 collected ("layout revision 9", about 2 days, an estimate).
+- **Scripts' visibility** (`LODGroup.currentLevel`, a renderer's `visibility`) stays with the World's own
+  visibility service on a core-frame World until the core's LOD answer has an export (layout revision 9).
+- **C10's capture run (Edge, playground3d, Ultra, GI off, 2 loads × 2 captures):** all nine targets were captured;
+  it ended with 4 problems, all the same: the finish pass samples no `rgba16float` texture, so the scene colour
+  was taken from the main pass's upscale output. Babylon against Babylon differs a lot between captures (view
+  depth up to 993 apart, 20 % of texels over 1e-5): the scene moves and the jitter differs. Both go to F6 (wave 3):
+  the scene colour's rule, and holding the scene still (the clock stopped, the jitter index pinned) before any
+  comparison means something.
+- **D2's measured cost of linking the composer into the core:** about 121 KB raw, 45 KB gzip (an upper bound);
+  composing takes 39 µs a lit variant, 84 µs a geometry variant. A build-time table of the geometry template's
+  400 variants would be 9.9 MB of text, so the core composes at first use.
+- **The wave's independent review** (a fresh agent, read-only) found two things to fix before wave 3 and five
+  lesser ones; sound: the presenter's write after the plan, the timing tags, present's device epochs and sRGB
+  decode, the tone map's maths against Babylon's, the surface's waiting, and the hybrid path unchanged with the
+  flag clear.
+  1. *A material asset's surface kind never reached the row or the batch* (the World's rows took kind, casting,
+     cutoff and transparency from the model's surface even under an overriding asset). Fix: the material writer
+     resolves, the World's rows ask it (branch `cm1/w2-fixes-ts`).
+  2. *The planner and the passes disagreed on where a view draws.* **Ruling for wave 3 (the coordinator's, as
+     Babylon and Unreal do for split screen):** the frame's targets are surface-sized and shared by the canvas's
+     views; each view draws at its `View.rect` in canvas pixels with a viewport and a scissor, rounded as present
+     rounds; a target is cleared once a frame, not once a view. The planner's `View.viewport` stays the dynamic
+     resolution's part of a view's rectangle. C7b's brief states it.
+  3. The tone map could describe a pipeline with a dead device's layout (it gets a `begin`, as present has);
+     the surface ignored a failed attach or configure of the present surface; the light rows' sweep missed a
+     leaver when another arrived the same frame; a comment in `parts.ts`; present's failed bind group after
+     acquire. (`materialRowsWith` is called by the engine once C15's texture half lands, wave 3.)
+  - Later: a new World resets the frame count, so one late timing can be mis-dated; no writer makes a scene view
+    (kind 2) yet, and present stamps only camera and preview views.
+
 ## Lessons
 
 - **Check that every test target printed a result.** A target that aborts (an allocation refused, a stack
