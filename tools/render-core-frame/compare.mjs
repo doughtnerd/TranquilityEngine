@@ -47,7 +47,14 @@ export const COLOUR_TARGETS = Object.freeze(["scene_colour", "finish", "canvas"]
 export const SETS = Object.freeze({
   geometry: Object.freeze({ post: "targets", targets: GEOMETRY_TARGETS }),
   colour: Object.freeze({ post: "flat", targets: COLOUR_TARGETS }),
+  // Task H1: the shadow maps, layer by layer (shadows/lib.mjs plans and judges them), on the harness's shadow tier
+  // (project.mjs `HARNESS_SHADOW_TIER`), each capture one armed engine frame; the colour targets beside them are the
+  // lit picture with the sun's shadows (the core receives no spot or point light before CM4: ruling R78).
+  shadows: Object.freeze({ post: "flat", targets: COLOUR_TARGETS, shadows: true }),
 });
+
+/** The sets a run captures when `--sets` names none. */
+export const DEFAULT_SETS = Object.freeze(["geometry", "colour"]);
 
 /** The key a capture files a target under: Babylon's `cam<i>.<target>` (its canvas `cam0.canvas`), the core's `surface.<target>`. */
 export function targetKey(arm, camera, target) {

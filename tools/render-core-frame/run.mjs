@@ -26,16 +26,19 @@ import { launchBrowser, serve } from "../nightcity-bench/run.mjs";
 import { decodeTexels, encodeTargetFile, targetFileName } from "./babylon/lib.mjs";
 import { configureEngine, installTargetCapture } from "./babylon/page.mjs";
 import { installCoreCapture } from "./core/page.mjs";
-import { SETS, heldDifferences } from "./compare.mjs";
+import { DEFAULT_SETS, SETS, heldDifferences } from "./compare.mjs";
 import { holdStation, installFrameSwitch } from "./page.mjs";
-import { HARNESS_TIER, HARNESS_TIER_VALUES, harnessProject } from "./project.mjs";
+import { HARNESS_SHADOW_TIER, HARNESS_SHADOW_TIER_VALUES, HARNESS_TIER, HARNESS_TIER_VALUES, harnessProject } from "./project.mjs";
 import { floorsNotNearZero, reportText } from "./report.mjs";
-import { compareCaptures, pruneTargets, recompareRun } from "./results.mjs";
+import { compareCaptures, pruneTargets, recompareRun, relativeFiles } from "./results.mjs";
+import { DEFAULT_SEQUENCE, SEQUENCE_STEPS, SHADOW_ASSUMPTIONS, layerState, parseSequence, resolveLayers, shadowFileName, stepAction, stepStation } from "./shadows/lib.mjs";
+import { applyStep, captureOneFrame, installShadowCapture, shadowScene } from "./shadows/page.mjs";
 import { DEFAULT_STATIONS, parseStations } from "./stations.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const PREFIX = "[render-core-frame]";
 const CAPTURE = { babylon: "__mycoTargetCapture", core: "__mycoCoreCapture" };
+const SHADOW_CAPTURE = "__mycoShadowCapture";
 const ARMS = ["babylon", "core"];
 
 export function usage() {
@@ -57,7 +60,11 @@ node tools/render-core-frame/run.mjs --compare RUN_DIR [--out DIR]
   --loads N          page loads of each arm, alternating (default 2)
   --captures N       captures a station and set in each load (default 2)
   --stations LIST    scene, yaw<deg>, pitch<deg>, yaw<deg>pitch<deg> (default ${DEFAULT_STATIONS.join(",")})
-  --sets LIST        ${Object.keys(SETS).join(",")} (default both)
+  --sets LIST        ${Object.keys(SETS).join(",")} (default ${DEFAULT_SETS.join(",")}); shadows (task H1): the shadow maps layer by
+                     layer and the lit picture, on the harness's shadow tier (${HARNESS_SHADOW_TIER}), each capture one
+                     armed engine frame
+  --sequence LIST    with the shadows set: the cache sequence after the stations, at the first station, in each load
+                     (${Object.keys(SEQUENCE_STEPS).join(", ")}; default ${DEFAULT_SEQUENCE.join(",")}; none for no sequence)
   --tier NAME        harness (default: the harness tier added to the served project and made its default) or a tier of
                      the project's, set at run time (then anti-aliasing, shadows and the rest are the tier's)
   --no-pause         serve the project's bootstrap as it is and stop the clock after --warm frames instead
@@ -69,7 +76,7 @@ node tools/render-core-frame/run.mjs --compare RUN_DIR [--out DIR]
 }
 
 export function parseArgs(argv) {
-  const o = { build: null, compare: null, project: null, sample: null, out: null, browser: "msedge", headless: false, size: "1280x720", arms: ARMS, loads: 2, captures: 2, stations: parseStations(DEFAULT_STATIONS.join(",")), sets: Object.keys(SETS), tier: "harness", pause: true, warm: 30, hold: 120, between: 30, timeout: 180, port: 0, pngs: true, keepTargets: false };
+  const o = { build: null, compare: null, project: null, sample: null, out: null, browser: "msedge", headless: false, size: "1280x720", arms: ARMS, loads: 2, captures: 2, stations: parseStations(DEFAULT_STATIONS.join(",")), sets: [...DEFAULT_SETS], sequence: [...DEFAULT_SEQUENCE], tier: "harness", pause: true, warm: 30, hold: 120, between: 30, timeout: 180, port: 0, pngs: true, keepTargets: false };
   const num = (flag, v, min = 0) => {
     const n = Number(v);
     if (!Number.isInteger(n) || n < min) throw new Error(`${flag} wants a whole number of ${min} or more, not "${v}"`);
@@ -100,6 +107,7 @@ export function parseArgs(argv) {
     else if (a === "--captures") o.captures = num(a, value(), 1);
     else if (a === "--stations") o.stations = parseStations(value());
     else if (a === "--sets") o.sets = list(a, value(), Object.keys(SETS));
+    else if (a === "--sequence") o.sequence = parseSequence(value());
     else if (a === "--tier") o.tier = value();
     else if (a === "--no-pause") o.pause = false;
     else if (a === "--warm") o.warm = num(a, value());
@@ -194,14 +202,65 @@ const presented = (page, n) =>
 export const call = (f, ...args) => `(${f.toString()})(${args.join(", ")})`;
 const engineCall = (f, value) => call(f, "globalThis.__myco", JSON.stringify(value));
 
-/** One capture: the station held again (its state recorded), armed, one whole frame, collected, each target written. */
-async function capture(page, o, at, station, setName) {
+/**
+ * The function a cache sequence step's armed frame runs before the engine draws it (shadows/page.mjs `captureOneFrame`'s
+ * `act`), as source text: the step's action (`applyStep`), then, for a step that holds the station again (`drawn`), the
+ * cameras put back at it. "null" for none.
+ */
+export function actSource(step, station) {
+  if (!step || (!step.act && !step.hold)) return "null";
+  const moved = step.act ? call(applyStep, "globalThis.__myco", JSON.stringify(stepAction(step.act))) : "[]";
+  const hold = step.hold ? `${call(holdStation, "globalThis.__myco", JSON.stringify(station))};` : "";
+  return `() => { const moved = ${moved}; ${hold} return moved; }`;
+}
+
+/**
+ * The shadow maps of the frame just captured (shadows/page.mjs `installShadowCapture`), each layer given its light and
+ * place (shadows/lib.mjs `resolveLayers`) and what it did (`layerState`), read and written as `<target>.mtgt` beside the
+ * capture's other targets.
+ */
+async function readShadowLayers(page, o, at, folder, stationName, setName) {
+  const found = await page.evaluate((k) => globalThis[k].collect(), SHADOW_CAPTURE);
+  const scene = await page.evaluate(call(shadowScene, "globalThis.__myco"));
+  const resolved = resolveLayers(at.arm, found.layers, scene);
+  const layers = [];
+  for (const l of resolved.layers) {
+    const bytes = Buffer.from(await page.evaluate(([k, name]) => globalThis[k].read(name), [SHADOW_CAPTURE, l.key]), "base64");
+    const image = decodeTexels(l.gpuFormat, bytes, l.width, l.height, l.bytesPerRow);
+    const state = layerState(l.events);
+    const file = join(folder, shadowFileName(l.target));
+    const facts = { target: l.target, map: l.map, light: l.light, layer: l.layer, cascade: l.cascade, face: l.face, gpuFormat: l.gpuFormat, textureLabel: l.textureLabel, state };
+    writeFileSync(file, encodeTargetFile(image, { ...facts, sample: o.sample, station: stationName, set: setName, load: at.load, capture: at.capture, renderer: at.arm }));
+    layers.push({ key: l.key, ...facts, width: l.width, height: l.height, events: l.events, file });
+  }
+  await page.evaluate((k) => globalThis[k].forget(), SHADOW_CAPTURE);
+  return { layers, notes: [...found.notes, ...resolved.notes], frames: found.frames, labelled: found.labelled, scene };
+}
+
+/**
+ * One capture: the station held again (its state recorded), armed, one whole frame, collected, each target written. In
+ * a set with shadow maps (SETS' `shadows`) the capture is one armed engine frame (shadows/page.mjs `captureOneFrame`),
+ * with a cache sequence `step`'s action run before it, filed under the station `<station>@<step>`, and the maps read.
+ */
+async function capture(page, o, at, station, setName, step = null) {
   const key = CAPTURE[at.arm];
-  const held = await page.evaluate(engineCall(holdStation, station));
-  await page.evaluate((k) => globalThis[k].arm(), key);
-  await presented(page, 2); // armed between frames: two animation frames hold at least one whole engine frame
+  const shadows = !!SETS[setName].shadows;
+  const stationName = step ? stepStation(station.name, step.name) : station.name;
+  const frameNotes = [];
+  let held, frame = null;
+  if (shadows) {
+    if (!step) held = await page.evaluate(engineCall(holdStation, station));
+    frame = await page.evaluate(call(captureOneFrame, "globalThis", JSON.stringify([key, SHADOW_CAPTURE]), actSource(step, station)));
+    if (step) held = await page.evaluate(engineCall(holdStation, station));
+    if (frame.before !== null && frame.after !== null && frame.after - frame.before !== 1) frameNotes.push(`one armed engine frame was asked for: the clock moved ${frame.after - frame.before} frame(s) between the two callbacks`);
+  } else {
+    held = await page.evaluate(engineCall(holdStation, station));
+    await page.evaluate((k) => globalThis[k].arm(), key);
+    await presented(page, 2); // armed between frames: two animation frames hold at least one whole engine frame
+  }
+  if (step) held = { ...held, station: stationName };
   const found = await page.evaluate((k) => globalThis[k].collect(), key);
-  const folder = join(o.out, at.arm, `load-${at.load}`, setName, station.name, `capture-${at.capture}`);
+  const folder = join(o.out, at.arm, `load-${at.load}`, setName, stationName, `capture-${at.capture}`);
   mkdirSync(folder, { recursive: true });
   const targets = [], skipped = [];
   for (const t of found.targets) {
@@ -213,17 +272,44 @@ async function capture(page, o, at, station, setName) {
     const bytes = Buffer.from(await page.evaluate(([k, name]) => globalThis[k].read(name), [key, t.key]), "base64");
     const image = decodeTexels(t.gpuFormat, bytes, t.width, t.height, t.bytesPerRow);
     const file = at.arm === "core" ? coreFileName(t.target) : targetFileName(t.camera, t.target);
-    const header = { target: t.target, camera: t.camera, gpuFormat: t.gpuFormat, pass: t.pass, textureLabel: t.textureLabel, identifiedBy: t.identifiedBy, sample: o.sample, station: station.name, set: setName, load: at.load, capture: at.capture, renderer: at.arm };
+    const header = { target: t.target, camera: t.camera, gpuFormat: t.gpuFormat, pass: t.pass, textureLabel: t.textureLabel, identifiedBy: t.identifiedBy, sample: o.sample, station: stationName, set: setName, load: at.load, capture: at.capture, renderer: at.arm };
     writeFileSync(join(folder, file), encodeTargetFile(image, header));
     targets.push({ key: t.key, camera: t.camera, target: t.target, gpuFormat: t.gpuFormat, width: t.width, height: t.height, pass: t.pass, textureLabel: t.textureLabel, identifiedBy: t.identifiedBy, file: join(folder, file) });
   }
   await page.evaluate((k) => globalThis[k].forget(), key);
-  const notes = [...found.notes, ...held.notes];
+  const notes = [...found.notes, ...held.notes, ...frameNotes];
+  let shadow = null;
+  if (shadows) {
+    shadow = await readShadowLayers(page, o, at, folder, stationName, setName);
+    notes.push(...shadow.notes);
+    if (shadow.frames.length > 1) notes.push(`the shadow maps were drawn in ${shadow.frames.length} engine frames of one capture (${shadow.frames.join(", ")}): each layer's state is its last frame's`);
+  }
   if (o.pngs) await page.locator("canvas").first().screenshot({ path: join(folder, "canvas.png") }).catch((err) => notes.push(`the canvas screenshot failed: ${err.message.split("\n")[0]}`));
-  const record = { arm: at.arm, load: at.load, station: station.name, set: setName, capture: at.capture, held, targets, notCompared: skipped, passes: found.passes, labelled: found.labelled ?? null, notes };
+  const record = { arm: at.arm, load: at.load, station: stationName, set: setName, capture: at.capture, step: step?.name ?? null, held, targets, notCompared: skipped, passes: found.passes, labelled: found.labelled ?? null, notes };
+  if (shadow) Object.assign(record, { frame, shadowLayers: shadow.layers, shadowFrames: shadow.frames, shadowLabelled: shadow.labelled, shadowScene: shadow.scene });
   writeFileSync(join(folder, "capture.json"), JSON.stringify(record, null, 2));
-  console.log(`${PREFIX} ${at.arm} load ${at.load + 1} ${setName} ${station.name} capture ${at.capture + 1}: ${targets.map((t) => t.key).join(", ") || "no targets"}${notes.length ? `; ${notes.length} note(s)` : ""}`);
+  const listed = [...targets.map((t) => t.key), ...(shadow?.layers ?? []).map((l) => `${l.target} (${layerWord(l.state)})`)];
+  console.log(`${PREFIX} ${at.arm} load ${at.load + 1} ${setName} ${stationName} capture ${at.capture + 1}: ${listed.join(", ") || "no targets"}${notes.length ? `; ${notes.length} note(s)` : ""}`);
   return record;
+}
+
+const layerWord = (s) => s.state + (s.saved ? ", saved" : "") + (s.movers && s.state !== "drawn over" ? ", movers" : "");
+
+/** The cache sequence (shadows/lib.mjs `SEQUENCE_STEPS`) at `station`, in the page as it is: one capture a step. */
+async function captureSequence(page, o, at, station, setName) {
+  const records = [];
+  await page.evaluate(engineCall(holdStation, station));
+  await presented(page, o.between);
+  for (const name of o.sequence) {
+    const step = { name, ...SEQUENCE_STEPS[name] };
+    if (step.prepare) {
+      await page.evaluate(call(applyStep, "globalThis.__myco", JSON.stringify(stepAction(step.prepare))));
+      await presented(page, step.prepareFrames);
+    }
+    if (step.wait) await presented(page, step.wait);
+    records.push(await capture(page, o, { ...at, capture: 0 }, station, setName, step));
+  }
+  return records;
 }
 
 /** One page load of one arm: served, switched, warmed, then each set and station's captures. */
@@ -232,11 +318,12 @@ async function load(browser, url, o, at, facts) {
   const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1 });
   const errors = [];
   const tier = o.tier === "harness" ? HARNESS_TIER_VALUES : null;
+  const withShadows = o.sets.some((s) => SETS[s].shadows);
   try {
     // The served project (project.mjs): the export on disk is not touched.
     await context.route("**/project/project.json", async (route) => {
       const response = await route.fetch();
-      const patched = harnessProject(await response.json(), { tier, pause: o.pause });
+      const patched = harnessProject(await response.json(), { tier, pause: o.pause, shadowTier: tier && withShadows ? HARNESS_SHADOW_TIER_VALUES : null });
       facts.projectNotes = patched.notes;
       facts.held = patched.held;
       await route.fulfill({ response, json: patched.project });
@@ -246,6 +333,7 @@ async function load(browser, url, o, at, facts) {
     page.on("console", (msg) => msg.type() === "error" && errors.push(`console: ${msg.text()}`));
     await page.addInitScript({ content: `${call(installFrameSwitch, "globalThis", JSON.stringify(at.arm === "core"))};` });
     await page.addInitScript({ content: `${call(at.arm === "core" ? installCoreCapture : installTargetCapture, "globalThis")};` });
+    if (withShadows) await page.addInitScript({ content: `${call(installShadowCapture, "globalThis", JSON.stringify(at.arm))};` });
     console.log(`${PREFIX} ${at.arm} load ${at.load + 1} / ${o.loads}: ${url}`);
     await page.goto(url, { waitUntil: "load", timeout: o.timeout * 1000 });
     if (!(await page.evaluate((k) => globalThis[k]?.supported === true, CAPTURE[at.arm]))) throw new Error("the page has no WebGPU: the frame can't be captured (is the browser on a GPU?)");
@@ -265,10 +353,13 @@ async function load(browser, url, o, at, facts) {
     if (!switched?.set) throw new Error(`Graphics.renderCore.frame could not be set to ${at.arm === "core"} before the World: ${switched?.error ?? "the player never published the engine"}`);
     if (!facts.held) await page.evaluate(() => void (globalThis.__myco.Time.timeScale = 0));
     const records = [];
-    const arm = { arm: at.arm, quality: null, switches: null };
+    const arm = { arm: at.arm, quality: null, switches: null, qualities: {} };
     for (const setName of o.sets) {
-      const configured = await page.evaluate(engineCall(configureEngine, { tier: tier ? null : o.tier, gi: false, post: SETS[setName].post }));
-      Object.assign(arm, { quality: configured.quality, switches: configured.switches });
+      // The harness tier for every set but the shadows set, which runs on the shadow tier (a tier the page already runs is not set again).
+      const setTier = tier ? (SETS[setName].shadows ? HARNESS_SHADOW_TIER : HARNESS_TIER) : o.tier;
+      const configured = await page.evaluate(engineCall(configureEngine, { tier: setTier, gi: false, post: SETS[setName].post }));
+      Object.assign(arm, { quality: arm.quality ?? configured.quality, switches: configured.switches });
+      arm.qualities[setName] = configured.quality;
       for (const n of configured.notes) console.log(`${PREFIX} ${n}`);
       for (const station of o.stations) {
         await page.evaluate(engineCall(holdStation, station));
@@ -278,6 +369,7 @@ async function load(browser, url, o, at, facts) {
           records.push(await capture(page, o, { ...at, capture: c }, station, setName));
         }
       }
+      if (SETS[setName].shadows && o.sequence.length) records.push(...(await captureSequence(page, o, at, o.stations[0], setName)));
     }
     if (errors.length) records[0]?.notes.push(...errors.map((e) => `${at.arm} load ${at.load}: ${e}`));
     if (!facts.browserVersion) facts.browserVersion = browser.version();
@@ -357,7 +449,7 @@ export async function main(argv) {
       try {
         const { records, arm } = await load(browser, `${server.url}index.html`, o, at, facts);
         captures.push(...records);
-        const a = arms.get(at.arm) ?? { arm: at.arm, loads: 0, quality: arm.quality, switches: arm.switches };
+        const a = arms.get(at.arm) ?? { arm: at.arm, loads: 0, quality: arm.quality, qualities: arm.qualities, switches: arm.switches };
         a.loads++;
         arms.set(at.arm, a);
       } catch (err) {
@@ -376,7 +468,12 @@ export async function main(argv) {
   const captureNotes = [...new Set(captures.flatMap((c) => c.notes.map((n) => `${c.arm} ${c.set}: ${n}`)))];
   for (const a of arms.values()) {
     for (const [k, v] of Object.entries(a.switches ?? {})) if (v !== (k === "frame" && a.arm === "core")) problems.push(`${a.arm}: Graphics.renderCore.${k} reads ${v}`);
-    if (o.tier === "harness" && a.quality !== HARNESS_TIER) problems.push(`${a.arm}: Graphics.quality reads ${a.quality}, not ${HARNESS_TIER}`);
+    if (o.tier === "harness") {
+      for (const [setName, quality] of Object.entries(a.qualities ?? {})) {
+        const want = SETS[setName].shadows ? HARNESS_SHADOW_TIER : HARNESS_TIER;
+        if (quality !== want) problems.push(`${a.arm}: Graphics.quality reads ${quality} in the ${setName} set, not ${want}`);
+      }
+    }
   }
   if (held.length) problems.push(`the scene was not held: ${held.length} difference(s) between captures (listed above)`);
   const notNear = floorsNotNearZero(rows);
@@ -404,7 +501,9 @@ export async function main(argv) {
     captureNotes,
     pruned,
     rows,
-    captures: captures.map((c) => ({ ...c, targets: c.targets.map((t) => ({ ...t, file: t.file && relative(o.out, t.file).replaceAll("\\", "/") })) })),
+    captures: captures.map((c) => relativeFiles(c, o.out)),
+    sequence: o.sets.some((s) => SETS[s].shadows) ? o.sequence : [],
+    shadowAssumptions: o.sets.some((s) => SETS[s].shadows) ? SHADOW_ASSUMPTIONS : [],
     problems,
   };
   const text = reportText(run);

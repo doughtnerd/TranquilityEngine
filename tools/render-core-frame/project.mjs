@@ -60,6 +60,30 @@ export const HARNESS_TIER_VALUES = Object.freeze({
   hlodFadeFrames: 0,
 });
 
+/** The harness's shadow tier's name (task H1): the `shadows` set runs on it. */
+export const HARNESS_SHADOW_TIER = "HarnessShadows";
+
+/**
+ * The shadow tier (task H1): the harness tier with shadow maps on, and nothing else of shadows that the core does not
+ * draw at CM2 or that moves between frames. Medium maps (`SHADOW_MAP_SIZE` 1024: cascades 1024 wide, spot maps 512,
+ * point faces 256, `graph/names.rs` `cascade_size`, `spot_size`, `point_size`), four cascades (Babylon's and the core's
+ * most) over 40 m, up to four cascaded suns (C17's scope), PCF (no soft shadows: PCSS is D7′'s and the picture's), no
+ * contact shadows, no virtual shadow maps (under them Babylon makes no spot or point map: `lighting.ts` 551 to 556),
+ * no many-lights pass (a clustered light has no map).
+ */
+export const HARNESS_SHADOW_TIER_VALUES = Object.freeze({
+  ...HARNESS_TIER_VALUES,
+  name: HARNESS_SHADOW_TIER,
+  shadows: "medium",
+  shadowCascades: 4,
+  cascadedLights: 4,
+  shadowDistance: 40,
+  softShadows: false,
+  contactShadows: false,
+  virtualShadows: false,
+  manyLights: "off",
+});
+
 const isObject = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /**
@@ -69,7 +93,7 @@ const isObject = (v) => typeof v === "object" && v !== null && !Array.isArray(v)
  * reach: the runner then stops the clock after its warm frames, as wave 2 did, and the report says so). The value given
  * is not changed.
  */
-export function harnessProject(project, { tier = HARNESS_TIER_VALUES, pause = true } = {}) {
+export function harnessProject(project, { tier = HARNESS_TIER_VALUES, pause = true, shadowTier = null } = {}) {
   const out = structuredClone(isObject(project) ? project : {});
   const notes = [];
   let held = false;
@@ -90,11 +114,13 @@ export function harnessProject(project, { tier = HARNESS_TIER_VALUES, pause = tr
   }
   if (tier) {
     const g = isObject(out.graphics) ? out.graphics : {};
-    const tiers = Array.isArray(g.tiers) ? g.tiers.filter((t) => !(isObject(t) && t.name === tier.name)) : null;
+    const added = shadowTier ? [tier, shadowTier] : [tier];
+    const tiers = Array.isArray(g.tiers) ? g.tiers.filter((t) => !(isObject(t) && added.some((a) => a.name === t.name))) : null;
     // Without a tier list of its own the project has the default tiers; the harness's alone is enough (none other is set).
-    out.graphics = { ...g, tiers: [...(tiers ?? []), { ...tier }], defaultTier: tier.name, autoDetect: false };
+    out.graphics = { ...g, tiers: [...(tiers ?? []), ...added.map((t) => ({ ...t }))], defaultTier: tier.name, autoDetect: false };
     delete out.graphics.platformDefaults; // a platform's default would win over defaultTier
     notes.push(`the tier "${tier.name}" is the default (no anti-aliasing, shadows, GI, dynamic resolution, crossfade, volumetrics or occlusion culling)`);
+    if (shadowTier) notes.push(`the tier "${shadowTier.name}" is added for the shadows set (shadow maps ${shadowTier.shadows}, ${shadowTier.shadowCascades} cascade(s) over ${shadowTier.shadowDistance} m, PCF, no virtual shadow maps)`);
   }
   return { project: out, notes, held };
 }
