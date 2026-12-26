@@ -364,3 +364,38 @@ fn the_frame_with_host_passes_is_the_engine_s_frame_with_them_added() {
     assert_eq!(labels[0], labels[1], "the engine's render passes, unchanged");
     assert_eq!(HOST_KEYS, 255);
 }
+
+#[test]
+fn a_draw_over_the_finished_frame_waits_while_no_pass_finishes_one() {
+    let mut scene = Scene::new();
+    let data = buffer(&mut scene, buffer_usage::STORAGE);
+    let mut none: Table = And(HostPasses::default(), BuiltIn::default());
+    assert!(none.reserve(&scene.host.capacities));
+    scene.end(&mut none);
+    for _ in 0..8 {
+        frame(&mut scene, &mut none, data);
+    }
+    // no surface size (no present surface of this frame): the tone map declares no finished frame, so the draw has no
+    // target. It is left out of the frame (a use of a name no pass created would refuse the whole frame), and the
+    // kernel beside it still runs
+    scene.host.core.graph.set_surface_size(0, 0);
+    let mut passes = HostPasses::default();
+    let kernel = declare_kernel(&mut passes, 7).unwrap();
+    let draw = declare_draw(&mut passes, 7).unwrap();
+    let mut log = DrawLog::default();
+    for _ in 0..8 {
+        passes.give(|_| Given {
+            buffer: data,
+            generation: 1,
+        });
+        scene.device.inner.take_log();
+        scene.begin_moved();
+        let status = host::execute_frame(&mut scene.host.core, &mut passes, &mut scene.device, 0);
+        assert_eq!(status, Status::Ok, "{:?}", scene.host.core.graph.error());
+        log = scene.device.inner.take_log();
+    }
+    assert!(passes.ran(kernel));
+    assert!(!passes.ran(draw));
+    assert!(log.computes.iter().any(|p| p.label == KERNEL_LABEL));
+    assert!(log.passes.iter().all(|p| p.label != DRAW_LABEL));
+}

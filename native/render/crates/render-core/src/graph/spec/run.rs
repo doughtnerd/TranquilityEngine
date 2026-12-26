@@ -589,19 +589,18 @@ impl SpecRun {
     /// work, when a pipeline is not ready or a resource is not there ([`Self::ran`] says which frame ran). On a new
     /// device it makes its layout and runs from the next frame. Allocates nothing on the core's heap.
     ///
-    /// [`Status::BadArgument`] for a spec that is not valid, [`Status::Device`] for the device's refusal.
+    /// `Ok` for a spec that declared nothing this frame ([`Self::idle`], or a spec that is not valid, which
+    /// [`Self::setup`] answered for), also in a `run` of the kind's other specs; [`Status::Device`] for the
+    /// device's refusal.
     pub fn execute<D: Device>(
         &mut self,
         spec: &PassSpec<'_>,
         run: &Run<'_>,
         frame: &mut CoreFrame<'_, D>,
     ) -> Status {
-        if !self.valid {
-            return Status::BadArgument;
-        }
         let works = run.has(self.work) && frame.graph.targets(self.work).is_some();
         let reads = run.has(self.read) && frame.graph.targets(self.read).is_some();
-        if !works && !(reads && self.ran) {
+        if !self.valid || (!works && !(reads && self.ran)) {
             return Status::Ok;
         }
         if self.epoch != frame.device.epoch() {
