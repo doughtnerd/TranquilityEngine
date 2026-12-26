@@ -1,8 +1,10 @@
 /**
  * @internal The World's scan for what the core frame cannot draw yet (ADR 0834 decision 2; `core-frame.md` §2; task F2):
  * the things a World holds that no render feature owns (the engine's own components: lights and their shadows, the
- * environment, fog, probes, lens flares, post-processing, cameras drawing into textures, crowds) and the passes the
- * quality tier and the main view's post-processing ask for. Each one found is said once through the surface's
+ * environment, fog, probes, lens flares, post-processing, cameras drawing into textures, crowds), how Babylon's path
+ * lights what the core lights with one sun (the studio room, more directional lights, light layers, lightmaps), what a
+ * drawn renderer asks for that the World's rows do not read (vertex colours, material overrides and variants), and the
+ * passes the quality tier and the main view's post-processing ask for. Each one found is said once through the surface's
  * {@link CannotDraw} (`cannotDraw.ts`'s rows). What render features draw is said by the render host
  * (`CoreRenderHost.ts`), not here.
  *
@@ -29,7 +31,9 @@ import { Graphics } from "../../Graphics";
 import { addPlannedPasses, clearPlannedPasses, noPlannedPasses, type PostSettings } from "../../postEffects";
 import type { ComponentClass } from "../../renderFeatures";
 import { viewportRectInto, type ViewportRect } from "../../viewportRect";
+import { normalizeAssetPath } from "../../../scene/assetPath";
 import { beginMeshLookups, endMeshLookups, meshesIfLoaded } from "../../../scene/models";
+import { worldLightmaps, type WorldLightmaps } from "../../lightmaps/worldLightmaps";
 import { MeshRenderer } from "../../meshRenderer";
 import { CannotDraw } from "./cannotDraw";
 
@@ -58,6 +62,12 @@ const KEYS = [
   "crowds",
   "overlappingCameras",
   "vertexColours",
+  "studioLight",
+  "extraDirectionalLights",
+  "lightmaps",
+  "lightLayers",
+  "materialOverrides",
+  "materialVariants",
   "msaa",
   "taa",
   "fxaa",
@@ -67,6 +77,9 @@ const KEYS = [
   "ssgi",
   "halfResParticles",
 ] as const;
+
+/** Every layer, as a culling mask's bits (`EVERYTHING`, -1, read unsigned). */
+const ALL_LAYERS = 0xffffffff;
 
 /** Overlap of two camera rectangles, in canvas fractions, at or under which they only touch (see `WorldScan.overlaps`). */
 const TOUCHING = 1e-5;
@@ -113,6 +126,10 @@ export class WorldScan {
   private readonly drawing: Camera[] = [];
   private readonly rectA: ViewportRect = { x: 0, y: 0, width: 0, height: 0 };
   private readonly rectB: ViewportRect = { x: 0, y: 0, width: 0, height: 0 };
+  /** This scan's: the layers every light the core lights with lights (the AND of their culling masks, as bits). */
+  private lightMask = ALL_LAYERS;
+  /** This scan's: whether Babylon would light the World's lit materials with the studio room (`environment`). */
+  private studio = false;
 
   constructor(private readonly said: WorldWarnings) {}
 
@@ -124,7 +141,7 @@ export class WorldScan {
     this.lights(world);
     this.environment(world);
     this.cameras(world);
-    this.meshes(world);
+    this.renderers(world);
     this.tier(world);
     const said = this.said;
     for (let i = 0; i < KEYS.length; i++) if (!said.hasSaid(KEYS[i]!)) return;
@@ -146,10 +163,14 @@ export class WorldScan {
     const tier = Graphics.tier;
     const shadows = tier.shadows !== "off";
     const lights = world._componentsOfType(Light);
+    let directional = 0, mask = ALL_LAYERS;
     for (let i = 0; i < lights.length; i++) {
       const light = lights[i]!;
       if (!light.isActiveAndEnabled) continue;
       const type = light.type;
+      // The core lights with the sun and the ambient lights (`passes/colour.rs`' `lighting_of`), every layer alike.
+      if (type === "directional" || type === "ambient") mask &= light.cullingMask >>> 0;
+      if (type === "directional" && ++directional > 1) this.say("extraDirectionalLights");
       const casts = shadows && light.castShadows && (type === "directional" || type === "point" || type === "spot");
       if (casts && type === "directional") {
         this.say("sunShadows");
@@ -163,14 +184,22 @@ export class WorldScan {
       }
       if (type === "area" || light.cookie !== "" || light.iesProfile !== "") this.say("areaLights");
     }
+    this.lightMask = mask >>> 0;
   }
 
   private environment(world: World): void {
     const envs = world._componentsOfType(Environment);
+    let first: Environment | null = null;
     for (let i = 0; i < envs.length; i++) {
       const env = envs[i]!;
-      if (env.isActiveAndEnabled && env.map !== "" && !SKY_ASSET.test(env.map)) this.say("environmentMap");
+      if (!env.isActiveAndEnabled) continue;
+      first ??= env;
+      if (env.map !== "" && !SKY_ASSET.test(env.map)) this.say("environmentMap");
     }
+    // `render/babylon/environmentRig.ts` (`BabylonEnvironment.sync`, 95 to 110): the first active Environment's map lights
+    // the scene (a sky's bake for a `*.sky.json`); without one, or with one whose map is empty, the studio room lights lit
+    // materials at `DEFAULT_RIG.studio` times the Environment's intensity (never below 0), at the rig's alone without one.
+    this.studio = first === null || (normalizeAssetPath(first.map) === "" && first.intensity > 0);
     const fogs = world._componentsOfType(Fog);
     for (let i = 0; i < fogs.length; i++) {
       const fog = fogs[i]!;
@@ -187,14 +216,37 @@ export class WorldScan {
   }
 
   /**
-   * A drawn model mesh whose vertex colours the material asks for: the mesh has a colour stream
-   * (`MeshData.colors`, which `render/babylon/modelVertices.ts` uploads when it holds RGBA for every vertex) and a
-   * surface that uses it (`SurfaceInfo.vertexColors`, which `materialRows.ts` writes as `SURFACE_FLAGS.VERTEX_COLOR`).
-   * `meshBytes.ts` sends the core no colour stream. Stops at the first one found.
+   * What the drawn renderers (active and enabled, their model loaded: what `worldRows.ts` draws) ask for that the core
+   * does not draw, in one walk that ends once each of its keys is said or cannot be:
+   * - `vertexColours`: a model mesh whose vertex colours the material asks for: the mesh has a colour stream
+   *   (`MeshData.colors`, which `render/babylon/modelVertices.ts` uploads when it holds RGBA for every vertex) and a
+   *   surface that uses it (`SurfaceInfo.vertexColors`, which `materialRows.ts` writes as `SURFACE_FLAGS.VERTEX_COLOR`).
+   *   `meshBytes.ts` sends the core no colour stream.
+   * - `materialOverrides`: what `worldRows.ts` does not read (it reads `material` and `materials` alone): a property
+   *   override (`setMaterialProperty`, the renderer's or a slot's), or a slot drawing a Material that sets values (an
+   *   instance from `getMaterialInstance` or `setSharedMaterial`, or an asset's shared Material a script changed:
+   *   `_drawMaterial`, what Babylon's path draws a slot with). An assigned Material that sets nothing draws its asset,
+   *   which the core draws too. Assigned slots are at most `materials.length` (a slot past 0 extends the list), and
+   *   every slot past the list draws `material`, so the slots up to the list's length are each one to look at.
+   * - `materialVariants`: a `variant`, which changes the model's own materials on Babylon's path (`modelMaterials.ts`)
+   *   and is not read by `worldRows.ts`.
+   * - `lightmaps`: a renderer drawn with a lightmap (`WorldLightmaps.slotsOf`, as `render/babylon/meshes.ts` asks it):
+   *   Babylon's path then draws the lightmaps and turns its `baked` lights off (`lighting.ts` 501, 977). The World's
+   *   `active` is counted by Babylon's mesh feature, which a World on the core frame does not run, so it is asked here.
+   * - `studioLight`: a lit renderer (a surface of its own that is not unlit, or a material asset) while Babylon would
+   *   light lit materials with the studio room (`environment`).
+   * - `lightLayers`: a renderer on a layer a light the core lights with leaves out (`lights`' mask): the core lights
+   *   every layer alike.
    */
-  private meshes(world: World): void {
-    if (this.said.hasSaid("vertexColours")) return;
+  private renderers(world: World): void {
+    const said = this.said;
+    const studio = this.studio && !said.hasSaid("studioLight");
+    const mask = said.hasSaid("lightLayers") ? ALL_LAYERS : this.lightMask;
+    if (!studio && mask === ALL_LAYERS && said.hasSaid("vertexColours") && said.hasSaid("materialOverrides") && said.hasSaid("materialVariants") && said.hasSaid("lightmaps")) return;
     const renderers = world._componentsOfType(MeshRenderer);
+    const layers = world.layers;
+    let lightmaps: WorldLightmaps | null = null;
+    let lit = false;
     beginMeshLookups();
     try {
       for (let i = 0; i < renderers.length; i++) {
@@ -202,14 +254,32 @@ export class WorldScan {
         if (!renderer.isActiveAndEnabled) continue;
         const meshes = meshesIfLoaded(renderer.mesh);
         if (meshes === null) continue;
+        if (mask !== ALL_LAYERS && ((1 << layers[renderer.node.entity]!) & ~mask) !== 0) this.say("lightLayers");
+        if (renderer.variant !== "") this.say("materialVariants");
+        if (overrides(renderer)) this.say("materialOverrides");
+        if (renderer.contributeGI && !said.hasSaid("lightmaps") && meshes.length > 0) {
+          lightmaps ??= worldLightmaps(world);
+          if (lightmaps.slotsOf(renderer) !== null) this.say("lightmaps");
+        }
+        let plain = renderer.material === "";
+        const paths = renderer.materials;
+        for (let p = 0; plain && p < paths.length; p++) if (paths[p]) plain = false;
+        if (!plain) lit = true;
         for (let m = 0; m < meshes.length; m++) {
-          const mesh = meshes[m]!, colors = mesh.data.colors;
+          const mesh = meshes[m]!, surfaces = mesh.surfaces;
+          if (surfaces.length === 0) lit = true; // the default slot: the default lit material
+          for (let s = 0; s < surfaces.length; s++) if (!surfaces[s]!.unlit) lit = true;
+          if (said.hasSaid("vertexColours")) continue;
+          const colors = mesh.data.colors;
           if (!colors || colors.length < (mesh.data.positions.length / 3) * 4) continue;
-          const surfaces = mesh.surfaces;
           for (let s = 0; s < surfaces.length; s++) {
-            if (surfaces[s]!.vertexColors) return this.say("vertexColours");
+            if (surfaces[s]!.vertexColors) {
+              this.say("vertexColours");
+              break;
+            }
           }
         }
+        if (lit && studio) this.say("studioLight");
       }
     } finally {
       endMeshLookups();
@@ -320,6 +390,20 @@ function imageEffects(s: PostSettings, tier: Readonly<QualityTier>): boolean {
 /** A finite number, else `fallback` (`postEffects.ts`' own reading of a field a settings object may lack). */
 function finiteOr(n: number | undefined, fallback: number): number {
   return n !== undefined && Number.isFinite(n) ? n : fallback;
+}
+
+/**
+ * Whether `r` draws a material change `worldRows.ts` does not read (see `WorldScan.renderers`): a property override,
+ * or a slot drawing a Material that sets values.
+ */
+function overrides(r: MeshRenderer): boolean {
+  if (r._materialProperties.size > 0 || r._slotMaterialProperties.size > 0) return true;
+  const slots = r.materials.length;
+  for (let slot = 0; slot <= slots; slot++) {
+    const m = r._drawMaterial(slot);
+    if (m !== null && !m._empty) return true;
+  }
+  return false;
 }
 
 /** Whether `world` holds an enabled component of `type`. */

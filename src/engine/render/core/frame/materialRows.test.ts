@@ -373,6 +373,57 @@ describe("the core frame's material rows (task C15's host half)", () => {
     }
   });
 
+  describe("transparent and transmissive surfaces (neither scene pass plans them: passes/scene.rs)", () => {
+    const transparentLines = (): string[] => said().filter((l) => l.includes("transparent and transmissive materials"));
+
+    it("says them once, in the table's words, for a blended asset, a depth-prepassed one, glass and a model's own", async () => {
+      files["m/fade.material.json"] = material({ color: "#ffffff80" });
+      files["m/prepass.material.json"] = material({ color: "#ffffff80", depthPrepass: true });
+      files["m/glass.material.json"] = material({ shader: "physical", transmission: 1 });
+      const own: SurfaceInfo = { ...DEFAULT_SLOT, name: "own", opacity: 0.5, transparent: true, alphaMode: "blend" };
+      register();
+      run(["m/fade.material.json", "m/prepass.material.json", "m/glass.material.json", ""], [DEFAULT_SLOT, DEFAULT_SLOT, DEFAULT_SLOT, own]);
+      const world = World.require();
+      const s = await start(world);
+      await settle(s, world);
+      frames(s, world, 3);
+      expect(transparentLines()).toEqual(["[myco] the core frame does not draw transparent and transmissive materials (glass, fading meshes: neither scene pass plans them) yet (task CM5); drawn without it."]);
+    });
+
+    it.each([
+      ["a blended asset", "m/fade.material.json", DEFAULT_SLOT],
+      ["a blended asset with a depth prepass", "m/prepass.material.json", DEFAULT_SLOT],
+      ["glass (transmissive)", "m/glass.material.json", DEFAULT_SLOT],
+      ["a model's own blended surface", "", { ...DEFAULT_SLOT, name: "own", opacity: 0.5, transparent: true, alphaMode: "blend" } as SurfaceInfo],
+    ])("says them for %s alone", async (_, path, surface) => {
+      files["m/fade.material.json"] = material({ color: "#ffffff80" });
+      files["m/prepass.material.json"] = material({ color: "#ffffff80", depthPrepass: true });
+      files["m/glass.material.json"] = material({ shader: "physical", transmission: 1 });
+      register();
+      run([path], [surface]);
+      const world = World.require();
+      const s = await start(world);
+      await settle(s, world);
+      expect(transparentLines()).toHaveLength(1);
+    });
+
+    it("says nothing for opaque and cutout surfaces, and says a file that starts to blend when it is read again", async () => {
+      files["m/solid.material.json"] = material({ color: "#ff0000" });
+      files["m/cut.material.json"] = material({ color: "#ffffff80", alphaMode: "cutout" });
+      register();
+      run(["m/solid.material.json", "m/cut.material.json", ""]);
+      const world = World.require();
+      const s = await start(world);
+      await settle(s, world);
+      frames(s, world, 3);
+      expect(transparentLines()).toEqual([]);
+      files["m/solid.material.json"] = material({ color: "#ff000080" });
+      Assets.notifyChanged("m/solid.material.json");
+      frames(s, world, 2);
+      expect(transparentLines()).toHaveLength(1);
+    });
+  });
+
   it("rewrites the rows of a material file that changed, and nothing in a steady frame", async () => {
     files["m/a.material.json"] = material({ color: "#ff0000" });
     files["m/b.material.json"] = material({ color: "#00ff00" });
