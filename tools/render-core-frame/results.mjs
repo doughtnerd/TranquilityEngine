@@ -7,7 +7,7 @@ import { join, relative, resolve } from "node:path";
 import { decodeTargetFile } from "./babylon/lib.mjs";
 import { comparePair, flipRows, planComparisons, rowVerdict } from "./compare.mjs";
 import { diffImage, encodePng } from "./png.mjs";
-import { compareShadowPair, planShadowComparisons, refImage, shadowVerdict } from "./shadows/lib.mjs";
+import { compareShadowPair, comparedFormat, idleShadowLayers, planShadowComparisons, refImage, shadowVerdict } from "./shadows/lib.mjs";
 import { cropImage } from "./stations.mjs";
 
 /**
@@ -59,9 +59,9 @@ export function compareCaptures(captures, out, priorRows = []) {
 const safe = (s) => String(s).replace(/[\\/:*?"<>|]/g, "_");
 
 /**
- * The `shadows` set's layer rows (shadows/lib.mjs plans and judges them): each pair's two layers read, Babylon's turned
- * the right way up, a point face cut to its red channel, compared by the depth-step rule; a difference image for the
- * first core-against-Babylon pair of each layer.
+ * The `shadows` set's layer rows (shadows/lib.mjs plans and judges them): each pair's two layers read as stored (both
+ * sides store a map's rows alike), a point face cut to its red channel, compared by the depth-step rule; a difference
+ * image for the first core-against-Babylon pair of each layer.
  */
 function compareShadowRows(captures, out, priorOf) {
   const rows = [];
@@ -76,7 +76,7 @@ function compareShadowRows(captures, out, priorOf) {
     for (const job of row.jobs) {
       try {
         const a = refImage(job.a, read), b = refImage(job.b, read);
-        if (job.kind === "change" && a.header.gpuFormat !== b.header.gpuFormat) errors.push(`Babylon's is ${a.header.gpuFormat}, the core's ${b.header.gpuFormat}`);
+        if (job.kind === "change" && comparedFormat(row.map, a.header.gpuFormat) !== comparedFormat(row.map, b.header.gpuFormat)) errors.push(`Babylon's is ${a.header.gpuFormat}, the core's ${b.header.gpuFormat}`);
         if (a.image.width !== b.image.width || a.image.height !== b.image.height) throw new Error(`a ${a.image.width}x${a.image.height} layer and a ${b.image.width}x${b.image.height} one`);
         const comparison = compareShadowPair(job, row, a.image, b.image);
         results.push({ job, comparison });
@@ -104,14 +104,17 @@ function compareShadowRows(captures, out, priorOf) {
  */
 export function recompareRun(run, runDir, out) {
   const kept = (list) => list.filter((t) => t.file).map((t) => ({ ...t, file: resolve(runDir, t.file) }));
-  const captures = run.captures.map((c) => ({ ...c, targets: kept(c.targets), ...(c.shadowLayers ? { shadowLayers: kept(c.shadowLayers) } : {}) }));
-  const missing = captures.flatMap((c) => [...c.targets, ...(c.shadowLayers ?? [])].filter((t) => !existsSync(t.file)).map((t) => relative(runDir, t.file)));
+  // A shadow layer without a file (pruned, or a slot no light takes left unread) keeps its entry: its state and passes.
+  const layers = (list) => list.map((t) => ({ ...t, file: t.file ? resolve(runDir, t.file) : null }));
+  const captures = run.captures.map((c) => ({ ...c, targets: kept(c.targets), ...(c.shadowLayers ? { shadowLayers: layers(c.shadowLayers) } : {}) }));
+  const missing = captures.flatMap((c) => [...c.targets, ...(c.shadowLayers ?? [])].filter((t) => t.file && !existsSync(t.file)).map((t) => relative(runDir, t.file)));
   if (missing.length) throw new Error(`${missing.length} target file(s) the report names are not in ${runDir}: ${missing.slice(0, 3).join(", ")}${missing.length > 3 ? " ..." : ""}`);
   const rows = compareCaptures(captures, out, run.rows ?? []);
   return {
     ...run,
     recompared: { when: new Date().toISOString(), from: resolve(runDir) },
     rows,
+    shadowIdle: idleShadowLayers(captures),
     captures: captures.map((c) => relativeFiles(c, out)),
   };
 }

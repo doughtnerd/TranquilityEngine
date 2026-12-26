@@ -15,18 +15,31 @@ no sun caster is under the small-caster rule).
 ```sh
 npm run build                      # the player in dist/player/, if it is not current
 npm run export -- tools/render-core-frame/fixtures/shadows3d --out test-results/shadows3d-export   # --out must be empty or new
-node tools/render-core-frame/run.mjs --build test-results/shadows3d-export --project tools/render-core-frame/fixtures/shadows3d --sets shadows --out test-results/render-core-frame-shadows3d
+node tools/render-core-frame/run.mjs --build test-results/shadows3d-export --project tools/render-core-frame/fixtures/shadows3d --sets shadows,colour --sequence drawn,enter,restore,restore,restore,next,still,settled --out test-results/render-core-frame-shadows3d
 ```
 
 The shadows set runs on the harness's shadow tier, `HarnessShadows` (`project.mjs`: the harness tier with shadows
 medium, 4 cascades, 4 cascaded lights, a 40 m shadow distance, no soft, contact or virtual shadows; maps of 1024 for
-the cascades, 512 for the spot light, 256 a point face). Each capture is one armed engine frame. After the stations,
-the cache sequence runs at the first station in each load (`--sequence`, default `drawn,enter,restore,settled`;
-`--sequence none` skips it): its captures are the stations `scene@drawn` (every layer drawn), `scene@enter` (the movers
-start: the layers they are in redrawn), `scene@restore` (they move again: those layers restored from their caches with
-the movers drawn over them) and `scene@settled` (still again: kept). The report says, per layer, what each side did
-to it that frame (redrawn, restored, drawn over, left) and whether each sequence step was seen on each side. Add
-`--keep-targets` to keep every capture's layers, and `--sets geometry,colour,shadows` to run all three.
+the cascades, 512 for the spot light, 256 a point face). Each capture is one armed engine frame, and every layer is
+read after it, as that frame left it. Both renderers store a map's rows the same way, so neither is turned; a pair
+that reads better mirrored is noted.
+
+A layer is named by its light: `shadow.cascades/Sun/cascade<k>`, `shadow.spot/Spot`, `shadow.point/Bulb/face<k>(<dir>)`
+(layer k of both cubes, the direction Babylon draws it looking along: +x, -x, -y, +y, +z, -z). The core's cascade array
+has room for the tier's 4 cascaded lights; a slot the World's lights don't fill is `slot<s>`, and a layer no captured
+frame touched that Babylon has no pair for is counted in one line, not listed (`shadows/lib.mjs` head: how a slot is
+mapped to a light, and what the harness can't see).
+
+After the stations, the cache sequence runs at the first station in each load (`--sequence`, default
+`drawn,enter,restore,settled`; `--sequence none` skips it; a step may be named again, its later stations
+`scene@restore#2`…): `drawn` (every layer drawn), `enter` (the movers start: the layers they are in redrawn), `restore`
+(they move again: those layers restored from their caches with the movers drawn over them), `next` (as `restore`, on
+the next frame the harness reaches), `still` (nothing moves, the movers inside their settle frames) and `settled` (still
+again: kept). Afterwards the movers go back and the World settles, so a set run after it holds the stations' scene. The
+report gives, per layer and step, what each side did to it (redrawn, restored, drawn over, left) and its passes in
+order; per step and side, the engine frames since the previous step, the pipelines and shaders `Graphics.frameStats`
+says were made, and the `[myco]` warnings logged meanwhile (nothing public says whether pipelines are still compiling);
+and each side's `[myco]` warnings once each. Add `--keep-targets` to keep every capture's layers.
 
 ## The scene
 

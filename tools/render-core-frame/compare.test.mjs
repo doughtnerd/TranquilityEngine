@@ -410,4 +410,7 @@ test("what differs between the scenes held: the clock, a camera's pose, a mesh r
   assert.match(lines[2], /2 mesh renderer pose\(s\) differ/);
   // Stations are compared each with its own captures only.
   assert.deepEqual(heldDifferences([same, { ...moved, station: "yaw15" }]), []);
+  // Like with like: a station's captures in one set (a set run after the shadows set's sequence is not compared with it).
+  assert.deepEqual(heldDifferences([{ ...same, set: "shadows" }, moved]), []);
+  assert.equal(heldDifferences([{ ...same, set: "shadows" }, same, moved]).length, 3);
 });

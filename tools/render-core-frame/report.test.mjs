@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { expectedDifference } from "./expected.mjs";
-import { figures, floorsNotNearZero, reportText } from "./report.mjs";
+import { figures, floorsNotNearZero, reportText, stepFramesText } from "./report.mjs";
 
 const zero = { pairs: 1, maxAbs: 0, meanAbs: 0, share: 0, tolerance: 1e-5, depthSteps: null, pictureMae: null, pictureShare: null };
 const row = (target, status, extra = {}) => ({ station: "scene", set: "colour", camera: 0, target, babylonTarget: target, status, change: null, floor: { within: zero, across: { ...zero, pairs: 2 } }, coreFloor: null, notes: [], diff: null, ...extra });
@@ -112,4 +112,15 @@ test("a floor that is not near zero, a scene that moved and the problems are sai
   assert.match(text, /scene held: NO, it differs between captures:\n {2}core load 1/);
   assert.match(text, /noise floor near zero: NO, Babylon against Babylon differs at scene\/colour cam0.scene_colour/);
   assert.match(text, /PROBLEM: the scene was not held\nDONE WITH 1 PROBLEM\(S\)\n$/);
+});
+
+test("the cache sequence's frames: each step on each side, the frames between, what the public figures said, the warnings", () => {
+  const f = { framesBefore: 4, armed: 1, logged: 5, pipelinesMade: 3, shadersMade: 1, framesWithPipelines: 2, armedPipelines: 0, armedShaders: 0, deviceStates: ["ready"], warnings: ["[myco] cannot draw yet: x"] };
+  assert.equal(stepFramesText(f), "4 engine frame(s) since the previous step; armed 1 frame(s); 3 pipeline(s) and 1 shader(s) made over 5 logged frame(s) (2 making pipelines; the armed frame 0); warnings: [myco] cannot draw yet: x");
+  assert.match(stepFramesText({ ...f, framesBefore: null, deviceStates: ["ready", "lost"], warnings: [] }), /^\? engine frame\(s\) since the previous step; .*; device ready, lost$/);
+  const shadowRow = { ...row("shadow.cascades/Sun/cascade0", "equal within §10.2 (i)"), station: "scene@enter", set: "shadows", map: "shadow.cascades", states: { babylon: [], core: [] } };
+  const step = (arm, label, index, before) => ({ arm, load: 0, set: "shadows", station: `scene@${label}`, step: label.split("#")[0], stepLabel: label, stepIndex: index, frame: { before, after: before + 1 }, frameLog: { frames: [{ frame: before + 1, pipelinesMade: 0, shadersMade: 0, deviceState: "ready" }], warnings: [] } });
+  const text = reportText(run([shadowRow], { captures: [step("core", "enter", 0, 10), step("core", "restore#2", 1, 20)] }));
+  assert.match(text, /cache sequence frames \(Graphics.frameStats after each engine frame; nothing public says pipelines pending or a frame not ready\):\n  enter core load 0: \? engine frame/);
+  assert.match(text, /  restore#2 core load 0: 9 engine frame\(s\) since the previous step/);
 });

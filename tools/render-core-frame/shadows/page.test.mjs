@@ -3,7 +3,7 @@
 // fills it with the source texture's `fill` byte plus the layer, so what was read back says which layer it came from.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { applyStep, captureOneFrame, installShadowCapture, shadowScene } from "./page.mjs";
+import { applyStep, captureOneFrame, installFrameLog, installShadowCapture, shadowScene } from "./page.mjs";
 import { layerState } from "./lib.mjs";
 
 const RENDER_ATTACHMENT = 0x10, TEXTURE_BINDING = 0x04, COPY_SRC = 0x01, COPY_DST = 0x02;
@@ -260,9 +260,9 @@ test("applyStep moves the shadowed local lights away and back, the cameras away,
 
 test("shadowScene lists the World's lights and the tier's shadow settings through the public API", () => {
   class Light {}
-  const l = Object.assign(new Light(), { type: "spot", castShadows: true, enabled: true, gameObject: { name: "Spot" } });
+  const l = Object.assign(new Light(), { type: "spot", castShadows: true, enabled: true, isActiveAndEnabled: true, sun: false, intensity: 2, color: { r: 1, g: 0.5, b: 0.25, a: 1 }, gameObject: { name: "Spot" } });
   const engine = { Light, GameObject: { findObjectsOfType: () => [l] }, Graphics: { tier: { name: "HarnessShadows", shadows: "medium", shadowCascades: 4, cascadedLights: 4, shadowDistance: 40, virtualShadows: false, softShadows: false } } };
-  assert.deepEqual(shadowScene(engine), { lights: [{ name: "Spot", type: "spot", castShadows: true, enabled: true }], tier: { name: "HarnessShadows", shadows: "medium", shadowCascades: 4, cascadedLights: 4, shadowDistance: 40, virtualShadows: false, softShadows: false } });
+  assert.deepEqual(shadowScene(engine), { lights: [{ name: "Spot", type: "spot", castShadows: true, enabled: true, sun: false, intensity: 2, color: { r: 1, g: 0.5, b: 0.25 } }], tier: { name: "HarnessShadows", shadows: "medium", shadowCascades: 4, cascadedLights: 4, shadowDistance: 40, virtualShadows: false, softShadows: false } });
 });
 
 test("the capture works from its source text alone, as the page gets it (no outer name)", async () => {
@@ -272,4 +272,87 @@ test("the capture works from its source text alone, as the page gets it (no oute
   device.createTexture({ label: "s/target/shadow.spot", format: "depth32float", size: { width: 4, height: 4, depthOrArrayLayers: 2 }, usage });
   g.__mycoShadowCapture.arm();
   assert.equal((await g.__mycoShadowCapture.collect()).layers.length, 2);
+});
+
+test("Babylon's point map is the unnamed 6-layer colour target drawn with the light's depth cube; its cache is the target a pass fills while sampling it", async () => {
+  const { device, capture } = setUp("babylon");
+  const tex = (label, format, layers) => device.createTexture({ label, format, size: [8, 8, layers], usage });
+  // As Babylon's helper labels them: the cube RTT's texture carries no name; its depth cube does.
+  const cube = tex("BabylonWebGPUDevice0_TextureCube_InternalUniqueId30_8x8x6_womips_rgba16float_samples1", "rgba16float", 6);
+  const depth = tex("BabylonWebGPUDevice0_TextureCube_DepthStencilForShadowGenerator-light:Bulb_InternalUniqueId31_8x8x6_womips_depth32float_samples1", "depth32float", 6);
+  const cache = tex("BabylonWebGPUDevice0_TextureCube_InternalUniqueId32_8x8x6_womips_rgba16float_samples1", "rgba16float", 6);
+  const other = tex("BabylonWebGPUDevice0_TextureCube_InternalUniqueId33_8x8x6_womips_rgba16float_samples1", "rgba16float", 6); // an environment cube
+  const face = (t, f) => t.createView({ dimension: "2d", baseArrayLayer: f, arrayLayerCount: 1 });
+  const e = device.createCommandEncoder();
+  // Before anything draws it nothing names it.
+  capture.arm();
+  assert.equal((await capture.collect()).layers.length, 0);
+  // Warm-up, unarmed: face 2 drawn with its depth: found.
+  e.beginRenderPass({ label: "light:Bulb_shadowMap", colorAttachments: [{ view: face(cube, 2), loadOp: "clear" }], depthStencilAttachment: { view: face(depth, 2), depthLoadOp: "clear" } }).end();
+  e.beginRenderPass({ label: "sky", colorAttachments: [{ view: face(other, 0), loadOp: "clear" }] }).end();
+  capture.arm();
+  // The cache filled from face 4 (a pass into the cache cube sampling the map), then face 4 restored from it.
+  const fill = e.beginRenderPass({ label: "copy face", colorAttachments: [{ view: face(cache, 4), loadOp: "load" }] });
+  fill.setBindGroup(0, device.createBindGroup({ entries: [{ binding: 0, resource: cube.createView({ dimension: "cube" }) }] }));
+  fill.end();
+  const restore = e.beginRenderPass({ label: "restore face", colorAttachments: [{ view: face(cube, 4), loadOp: "load" }], depthStencilAttachment: { view: face(depth, 4), depthLoadOp: "clear" } });
+  restore.setBindGroup(0, device.createBindGroup({ entries: [{ binding: 0, resource: cache.createView({ dimension: "cube" }) }] }));
+  restore.end();
+  const found = await capture.collect();
+  assert.deepEqual(found.layers.map((l) => l.key), [0, 1, 2, 3, 4, 5].map((n) => `shadow.point.light:Bulb.layer${n}`), "the map's six faces; neither the cache nor another cube");
+  const four = found.layers.find((l) => l.layer === 4);
+  assert.equal(four.foundBy, "drawn with DepthStencilForShadowGenerator-light:Bulb");
+  assert.deepEqual(four.events.map((x) => [x.op, x.pass]), [["save", "copy face"], ["restore", "restore face"]]);
+  assert.equal(four.events[0].intoCache, true);
+  assert.equal(layerState(four.events).state, "restored");
+});
+
+test("the core's one-light spot array, drawn through a view of the whole texture, and its point faces through layer views: each layer's state", async () => {
+  const { device, capture } = setUp("core");
+  const tex = (label, format, layers) => device.createTexture({ label, format, size: { width: 4, height: 4, depthOrArrayLayers: layers }, usage });
+  const spot = tex("local_shadows/target/shadow.spot", "depth32float", 1);
+  const point = tex("local_shadows/target/shadow.point", "rgba16float", 6);
+  const pointDepth = tex("local_shadows/target/shadow.point.depth", "depth32float", 1);
+  const e = device.createCommandEncoder();
+  capture.arm();
+  e.beginRenderPass({ label: "local_shadows/spot0", colorAttachments: [], depthStencilAttachment: { view: spot.createView(), depthLoadOp: "clear" } }).end();
+  e.beginRenderPass({ label: "local_shadows/point0.face3", colorAttachments: [{ view: point.createView({ dimension: "2d", baseArrayLayer: 3, arrayLayerCount: 1 }), loadOp: "clear" }], depthStencilAttachment: { view: pointDepth.createView(), depthLoadOp: "clear" } }).end();
+  const found = await capture.collect();
+  const state = (key) => layerState(found.layers.find((l) => l.key === key).events).state;
+  assert.equal(state("shadow.spot.layer0"), "redrawn", "a whole-texture view of one layer is layer 0");
+  assert.equal(state("shadow.point.layer3"), "redrawn");
+  assert.equal(state("shadow.point.layer2"), "left");
+  assert.ok(!found.layers.some((l) => /depth/.test(l.textureLabel)), "the point faces' depth buffer is no map");
+});
+
+test("the frame log reads the public figures once an engine frame and the page's [myco] warnings with their frame; drain empties it", () => {
+  const callbacks = [];
+  const warned = [];
+  const clock = { n: 3 };
+  const stats = { pipelinesMade: 0, shadersMade: 0, drawCalls: 5 };
+  const g = {
+    requestAnimationFrame: (f) => callbacks.push(f),
+    console: { warn: (...a) => warned.push(a.join(" ")) },
+    __myco: { Time: { get frameCount() { return clock.n; } }, Graphics: { frameStats: stats, deviceState: "ready" } },
+  };
+  installFrameLog(g);
+  const run = () => callbacks.shift()();
+  run(); // frame 3
+  run(); // still frame 3: not logged twice
+  clock.n = 4;
+  stats.pipelinesMade = 2;
+  g.console.warn("[myco] render core: cannot draw yet:", { feature: "spot shadows" });
+  g.console.warn("something else");
+  run();
+  clock.n = 5;
+  stats.pipelinesMade = 0;
+  const out = g.__mycoFrameLog.drain(); // reads frame 5 itself
+  assert.deepEqual(out.frames.map((f) => [f.frame, f.pipelinesMade, f.drawCalls, f.deviceState]), [[3, 0, 5, "ready"], [4, 2, 5, "ready"], [5, 0, 5, "ready"]]);
+  assert.deepEqual(out.warnings, [{ text: '[myco] render core: cannot draw yet: {"feature":"spot shadows"}', frame: 4 }]);
+  assert.equal(warned.length, 2, "every warning still reaches the console");
+  assert.deepEqual(g.__mycoFrameLog.drain(), { frames: [], warnings: [] });
+  // Its source text alone works, as the page gets it.
+  const h = { requestAnimationFrame: () => {}, console: { warn() {} } };
+  new Function("g", `(${installFrameLog.toString()})(g);`)(h);
+  assert.deepEqual(h.__mycoFrameLog.drain(), { frames: [], warnings: [] });
 });

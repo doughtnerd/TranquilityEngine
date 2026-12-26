@@ -139,4 +139,12 @@ test("a sequence step's action runs in the page as one function: the step, then 
   assert.match(drawn, /"away":false/);
   assert.equal(typeof new Function(`return ${drawn}`)(), "function", "it parses as a function");
   assert.doesNotMatch(actSource({ name: "enter", act: { move: 1 } }, { name: "scene" }), /holdStation/);
+  // A step that advances puts the movers at its planned step count (shadows/lib.mjs sequencePlan).
+  assert.match(actSource({ name: "restore", act: { advance: true }, move: 3 }, { name: "scene" }), /"move":3/);
+});
+
+test("--sequence takes a step more than once, and the steps that show whether a restore holds", () => {
+  assert.deepEqual(parseArgs(["--build", "b", "--sets", "shadows", "--sequence", "drawn,enter,restore,restore,restore,settled"]).sequence, ["drawn", "enter", "restore", "restore", "restore", "settled"]);
+  assert.deepEqual(parseArgs(["--build", "b", "--sequence", "drawn,enter,restore,next,next,still,settled"]).sequence, ["drawn", "enter", "restore", "next", "next", "still", "settled"]);
+  assert.match(usage(), /a step as often as wanted/);
 });
