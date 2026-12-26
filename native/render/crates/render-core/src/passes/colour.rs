@@ -116,7 +116,7 @@ use render_shader::colour::{
 use render_shader::geometry::{bind, GeometryVariant};
 
 use super::kinds::Run;
-use super::kinds::{End, Kinds};
+use super::kinds::{data, End, Kinds};
 use super::scene::{
     self, draws_of, feature, fill, own_targets, raster, room, vertex_layout, OwnTargets,
     SceneState, ViewDraws, KEY_COLOUR_BYTES, MAX_OWN, UNIFORM_STRIDE, VARIANT_BITS,
@@ -201,6 +201,9 @@ pub struct ColourState {
     /// with: the shared three and group 3.
     generation: u32,
     layouts: [BindGroupLayoutId; 4],
+    /// Group 2's layout for each key kind, of the same generation (`kinds::data`): a kind with data of its own has
+    /// its layout in place of the third above.
+    kind_groups: data::Groups,
     /// The fill's layout (one uniform at a dynamic offset).
     fill_layout: BindGroupLayoutId,
     /// The epoch of the device group 3's layout, the fill's, the table and the sampler are of; 0 before the first.
@@ -256,6 +259,7 @@ impl Default for ColourState {
             pass: PassId::NONE,
             generation: 0,
             layouts: [BindGroupLayoutId::NULL; 4],
+            kind_groups: data::Groups::default(),
             fill_layout: BindGroupLayoutId::NULL,
             epoch: 0,
             made_for: 0,
@@ -551,6 +555,7 @@ pub fn setup(
     state.generation = scene.generation();
     let shared = scene.layouts();
     state.layouts[..3].copy_from_slice(&shared);
+    state.kind_groups = scene.kind_groups();
     let size = graph.surface_size();
     if size.contains(&0) {
         state.targets = OwnTargets::default();
@@ -1464,6 +1469,16 @@ impl ColourState {
         if self.layouts.iter().any(|layout| layout.is_null()) {
             return make(&keys::unmade(shader));
         }
+        // group 2 as the key's kind has it: the instances, then the kind's own data (`kinds::data`)
+        let Some((instances, _)) = self.kind_groups.of(of.kind) else {
+            return make(&keys::unmade(shader));
+        };
+        let layouts = [
+            self.layouts[0],
+            self.layouts[1],
+            instances,
+            self.layouts[3],
+        ];
         let mut attributes = [VertexAttribute {
             location: 0,
             offset: 0,
@@ -1487,7 +1502,7 @@ impl ColourState {
             shader,
             vertex_entry,
             fragment_entry: Some(colour_entry::FRAGMENT),
-            layouts: &self.layouts,
+            layouts: &layouts,
             vertex_buffers: buffers,
             topology: Topology::TriangleList,
             cull,

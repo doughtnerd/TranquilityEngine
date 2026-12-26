@@ -9,16 +9,17 @@
 //!   into a [`ViewPlan`]: the geometry and colour passes draw them) and for a shadow row
 //!   ([`Kind::caster_range_draws`], [`Kind::caster_draws`], into a [`CasterPlan`]: the cascade, spot and point passes
 //!   draw them). A record says which buffers, which vertex layout and streams, where the instances come from, a
-//!   direct or an indirect draw, the material row, the pipeline key's kind and bits, what may be missing, a sort key
-//!   and a bind group of the draw's own.
+//!   direct or an indirect draw, the material row, the pipeline key's kind and bits, what may be missing, the
+//!   kind's own data buffers ([`data`]) and a sort key.
 //! - **Passes of its own**, at any place of the frame ([`Kind::setup`] before each module of
 //!   [`super::CORE_FRAME`], [`Kind::execute`] for each run of its passes where the graph's order puts them): a cull
 //!   before the geometry pass and a pyramid after it, a skin kernel before the shadow maps. With their pipelines
 //!   ([`Kind::KEYS`], the `pipeline_*` methods) and the passes it will declare, told ahead ([`Kind::passes_wanted`]:
 //!   the shadow passes budget the graph's room with it).
 //! - **Shader chunks** ([`Kind::hooks`]): its vertex stage and fragment pieces, composed into the four templates
-//!   behind their hooks (`render_shader::kind`), and the vertex buffer its own stream is read from
-//!   ([`Kind::stream_layout`]).
+//!   behind their hooks (`render_shader::kind`), the vertex buffer its own stream is read from
+//!   ([`Kind::stream_layout`]), and the storage buffers its chunks read at bindings 8 to 11 of group 2
+//!   ([`Kind::data_layout`], [`data`]).
 //!
 //! # The table, and how a kind registers
 //!
@@ -65,6 +66,7 @@
 //!   carries the fade ([`ViewPlan::pack_fading`], or the kind's own instance buffer).
 //! - **A mesh's streams** ([`streams`]): one table of slots and locations, bound by the passes from the key's mask.
 
+pub mod data;
 mod instanced;
 mod mesh;
 mod objects;
@@ -87,9 +89,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use render_abi::{Capacities, Status};
-use render_device::{
-    BindGroupId, ComputePipelineDesc, Device, RenderPipelineDesc, ShaderId, VertexAttribute,
-};
+use render_device::{ComputePipelineDesc, Device, RenderPipelineDesc, ShaderId, VertexAttribute};
 
 use super::CoreFrame;
 use crate::gpu::{Label, PooledBuffer};
@@ -98,6 +98,7 @@ use crate::pipeline::keys::{self, Pass};
 use crate::pipeline::Pipelines;
 use crate::FrameContext;
 
+pub use data::DataLayout;
 pub use render_shader::kind::{Hook, Hooks};
 pub use tables::{CasterTables, Tables};
 
@@ -247,7 +248,8 @@ impl BufferSlot {
 mod buffer_use {
     pub const VERTEX: u8 = 1 << 0;
     pub const INDEX: u8 = 1 << 1;
-    pub const INSTANCES: u8 = 1 << 2;
+    /// Read as storage: the instances, and the kind's data.
+    pub const STORAGE: u8 = 1 << 2;
     pub const INDIRECT: u8 = 1 << 3;
 }
 
@@ -290,9 +292,9 @@ impl Buffers {
     }
 
     /// Declares, in the pass `builder` declares, the reads of the graph buffers `records` name: a vertex or index
-    /// buffer, the instances (read as storage) and the indirect arguments, each name once. What a pass that draws
-    /// records adds to its declaration, whichever kinds made them; a pass a kind declared wrote the buffer earlier in
-    /// the frame, and the graph orders the two and keeps the writer.
+    /// buffer, the instances and the kind's data (read as storage) and the indirect arguments, each name once. What
+    /// a pass that draws records adds to its declaration, whichever kinds made them; a pass a kind declared wrote
+    /// the buffer earlier in the frame, and the graph orders the two and keeps the writer.
     pub fn declare(&self, builder: &mut PassBuilder<'_>, records: &[DrawRecord]) {
         if self.list.is_empty() {
             return;
@@ -303,8 +305,12 @@ impl Buffers {
                 (record.vertex, buffer_use::VERTEX),
                 (record.stream, buffer_use::VERTEX),
                 (record.index, buffer_use::INDEX),
-                (record.instance_buffers[0], buffer_use::INSTANCES),
-                (record.instance_buffers[1], buffer_use::INSTANCES),
+                (record.instance_buffers[0], buffer_use::STORAGE),
+                (record.instance_buffers[1], buffer_use::STORAGE),
+                (record.data[0], buffer_use::STORAGE),
+                (record.data[1], buffer_use::STORAGE),
+                (record.data[2], buffer_use::STORAGE),
+                (record.data[3], buffer_use::STORAGE),
                 (record.indirect, buffer_use::INDIRECT),
             ] {
                 if let Some(used) = usize::from(slot.0)
@@ -325,7 +331,7 @@ impl Buffers {
             if used & buffer_use::INDEX != 0 {
                 builder.index(name);
             }
-            if used & buffer_use::INSTANCES != 0 {
+            if used & buffer_use::STORAGE != 0 {
                 builder.storage_read(name);
             }
             if used & buffer_use::INDIRECT != 0 {
@@ -432,9 +438,10 @@ pub struct DrawRecord {
     /// An indirect draw's byte offset in `indirect` and its stated triangles.
     pub indirect_offset: u32,
     pub triangles: u32,
-    /// A bind group of the draw's own: unused by today's passes; a lightmap's, or a sorted queue's per-draw data
-    /// (CM5).
-    pub group: BindGroupId,
+    /// The kind's own data ([`data`]): the storage buffers its chunks read at bindings 8 to 11 of group 2, in the
+    /// order of [`Kind::data_layout`], each one the kind holds or one of the graph. The pass binds them with the
+    /// draw's instances; a record that leaves one of its kind's layout unnamed is left out.
+    pub data: [BufferSlot; data::MOST],
     /// The kind's own vertex buffer 0 and index buffer (with `mesh_row` 0).
     pub vertex: BufferSlot,
     pub index: BufferSlot,
@@ -567,9 +574,19 @@ impl DrawRecord {
         self
     }
 
-    /// The sort key and the draw's own bind group.
-    pub fn with_order(mut self, sort: u64, group: BindGroupId) -> Self {
-        (self.sort, self.group) = (sort, group);
+    /// The kind's own data buffers, in the order of its layout ([`Kind::data_layout`]): the first
+    /// [`data::MOST`] of `buffers`, the rest none.
+    pub fn with_data(mut self, buffers: &[BufferSlot]) -> Self {
+        self.data = [BufferSlot::NONE; data::MOST];
+        for (slot, buffer) in self.data.iter_mut().zip(buffers) {
+            *slot = *buffer;
+        }
+        self
+    }
+
+    /// The sort key.
+    pub fn with_order(mut self, sort: u64) -> Self {
+        self.sort = sort;
         self
     }
 
@@ -808,6 +825,14 @@ pub trait Kind {
         StreamLayout::NONE
     }
 
+    /// The storage buffers the kind's chunks read at bindings 8 to 11 of group 2 ([`data`]): how many, and which
+    /// the fragment stage reads too. Every pipeline of its draws is built with it, in every pass, and its records
+    /// name the buffers ([`DrawRecord::with_data`]). It never changes while the kind draws. **A layout past the
+    /// limit fails the frame** with the graph's error `TooMany` naming the kind ([`Self::NAME`]) and `data_layout`.
+    fn data_layout(&self) -> DataLayout {
+        DataLayout::NONE
+    }
+
     /// The kind's own pipelines ([`Self::KEYS`]), as `pipeline::PipelineSource` has them.
     fn pipeline_module_key(&self, key: u32) -> u64 {
         u64::from(keys::local(key))
@@ -912,6 +937,8 @@ pub trait Kinds {
     fn hooks(&self, key: u8) -> Hooks;
     /// That kind's stream layout.
     fn stream_layout(&self, key: u8, streams: u16) -> StreamLayout;
+    /// Each kind's key kind and data layout ([`Kind::data_layout`]), in table order.
+    fn each_data(&self, each: &mut impl FnMut(u8, DataLayout));
     /// Whether a kind's own pipelines are in key range `range`.
     fn owns(&self, range: u8) -> bool;
     fn pipeline_module_key(&self, key: u32) -> u64;
@@ -973,6 +1000,7 @@ impl Kinds for End {
     fn stream_layout(&self, _key: u8, _streams: u16) -> StreamLayout {
         StreamLayout::NONE
     }
+    fn each_data(&self, _each: &mut impl FnMut(u8, DataLayout)) {}
     fn owns(&self, _range: u8) -> bool {
         false
     }
@@ -1031,6 +1059,14 @@ impl<K: Kind, Rest: Kinds> Kinds for And<K, Rest> {
                 resource: "passes_wanted",
             });
         }
+        // a kind's data past the limit (`data`): no pass binds it, and the frame says whose it is
+        if !self.0.data_layout().fits() {
+            setup.graph.refuse(GraphError {
+                kind: GraphErrorKind::TooMany,
+                pass: K::NAME,
+                resource: "data_layout",
+            });
+        }
         owners.push(Owner {
             kind: base as u16,
             span,
@@ -1076,6 +1112,10 @@ impl<K: Kind, Rest: Kinds> Kinds for And<K, Rest> {
         } else {
             self.1.stream_layout(key, streams)
         }
+    }
+    fn each_data(&self, each: &mut impl FnMut(u8, DataLayout)) {
+        each(K::KEY, self.0.data_layout());
+        self.1.each_data(each);
     }
     fn owns(&self, range: u8) -> bool {
         K::KEYS == Some(range) || self.1.owns(range)

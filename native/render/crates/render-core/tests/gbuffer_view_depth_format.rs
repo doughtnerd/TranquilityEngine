@@ -21,9 +21,7 @@ fn device(float32_filterable: bool) -> Watched {
             float32_filterable,
             ..DEFAULT_CAPS
         }),
-        passes: Vec::new(),
-        writes: Vec::new(),
-        shaders: Vec::new(),
+        ..Watched::new()
     }
 }
 

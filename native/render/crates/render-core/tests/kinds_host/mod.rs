@@ -83,13 +83,13 @@ impl Kernel {
         keys::key_in(range, 1).expect("a key")
     }
 
-    fn ask(&mut self, range: u8, pipelines: &mut Pipelines) {
+    pub fn ask(&mut self, range: u8, pipelines: &mut Pipelines) {
         self.slot = pipelines.request(Self::key(range), NO_SLOT);
     }
 
     /// One compute pass labelled `label` that dispatches the kernel once, in an encoder of its own; nothing until the
     /// pipeline is ready.
-    fn dispatch<D: Device>(&self, frame: &mut CoreFrame<'_, D>, label: &'static str) -> Status {
+    pub fn dispatch<D: Device>(&self, frame: &mut CoreFrame<'_, D>, label: &'static str) -> Status {
         let pipeline = frame.pipelines.resolve_compute(self.slot);
         if pipeline.is_null() {
             return Status::Ok;
@@ -119,14 +119,14 @@ impl Kernel {
         }
     }
 
-    fn text(text: &mut String, name: &str) -> bool {
+    pub fn text(text: &mut String, name: &str) -> bool {
         text.push_str("// ");
         text.push_str(name);
         text.push_str("\n@compute @workgroup_size(64) fn kernel() {}\n");
         true
     }
 
-    fn describe<R>(
+    pub fn describe<R>(
         shader: ShaderId,
         make: impl FnOnce(&ComputePipelineDesc<'_>) -> R,
     ) -> Option<R> {
@@ -908,6 +908,29 @@ impl Scene {
         self.begin_moved();
         let status = self.execute(kinds);
         assert_eq!(status, Status::Ok, "{:?}", self.host.core.graph.error());
+    }
+
+    /// The device is lost and the host attaches its replacement (`device_attach_web`): a new device with the present
+    /// surface attached and configured again. The meshes are not committed to it again (the host's part of a
+    /// restore), so the frames after make their layouts and their pipelines and draw no mesh. Call between frames.
+    pub fn restore(&mut self) {
+        self.device = Watched::new();
+        self.surface = passes::present_surface_attach(
+            &mut self.host.core.passes,
+            &mut self.device,
+            Box::new(()),
+        );
+        assert_ne!(self.surface, 0);
+        let configured = passes::present_surface_configure(
+            &mut self.host.core.passes,
+            &mut self.host.core.graph,
+            Some(&mut self.device),
+            self.surface,
+            640,
+            360,
+        );
+        assert_eq!(configured, Status::Ok);
+        frame::device_attached(&mut self.host.core, self.device.epoch());
     }
 
     fn light(&mut self, kind: u8, flags: u16) -> usize {

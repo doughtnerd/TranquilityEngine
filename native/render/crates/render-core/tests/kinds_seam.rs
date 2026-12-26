@@ -105,8 +105,9 @@ fn kind_caster_vertex(in: ptr<function, VertexIn>, world: mat4x4f) {
 #[derive(Debug)]
 struct Lifted {
     made: Made,
-    /// The mesh of several streams: its row, handle and layout.
+    /// The mesh of several streams: its row, handle and layout, and the streams it has beside its vertices.
     mesh: (u32, u32, u16),
+    streams: u16,
     stream: PooledBuffer,
     worlds: PooledBuffer,
 }
@@ -125,7 +126,7 @@ impl Kind for Lifted {
             let (row, handle, layout) = self.mesh;
             plan.push(
                 DrawRecord::mesh(Self::KEY, row, handle)
-                    .with_vertices(layout, MESH_STREAMS | LIFTED_OWN, true)
+                    .with_vertices(layout, self.streams | LIFTED_OWN, true)
                     .with_indices(0, CUBE_INDICES)
                     .with_stream(stream)
                     .with_instances(Instances::Packed { first, count })
@@ -141,7 +142,7 @@ impl Kind for Lifted {
         let (row, handle, layout) = self.mesh;
         plan.push(
             DrawRecord::mesh(Self::KEY, row, handle)
-                .with_vertices(layout, MESH_STREAMS | LIFTED_OWN, true)
+                .with_vertices(layout, self.streams | LIFTED_OWN, true)
                 .with_indices(0, CUBE_INDICES)
                 .with_stream(stream)
                 .with_instances(Instances::Buffers {
@@ -187,6 +188,7 @@ fn a_meshs_streams_are_bound_at_their_slots_for_the_mesh_kind_and_for_a_kind_wit
         Lifted {
             made: scene.made,
             mesh,
+            streams: MESH_STREAMS,
             stream,
             worlds,
         },
@@ -277,7 +279,7 @@ fn a_meshs_streams_are_bound_at_their_slots_for_the_mesh_kind_and_for_a_kind_wit
         assert!(!lifted.is_empty(), "{label}: the kind's casters");
         for draw in &lifted {
             assert_eq!(
-                draw.vertex_buffers,
+                draw.vertex_buffers[..4],
                 [vertices, tangents, uv2, stream.id],
                 "{label}: the mesh's buffers, each at its slot, then the kind's own"
             );
@@ -300,6 +302,58 @@ fn a_meshs_streams_are_bound_at_their_slots_for_the_mesh_kind_and_for_a_kind_wit
                 .all(|draw| matches!(slots(&scene, draw), 1 | 4)),
             "{label}: no caster of the mesh kinds names a stream"
         );
+    }
+}
+
+#[test]
+fn a_mesh_with_all_three_streams_drawn_by_a_kind_with_a_stream_of_its_own_binds_five_vertex_buffers() {
+    use render_device::buffer_usage::{STORAGE, VERTEX};
+    // the most a draw binds (`kinds::streams::BUFFERS_MOST`): the layout, the tangents, the second UV set, the
+    // colours, and the kind's own stream last, at slot 4
+    let all = mesh_streams::TANGENT | mesh_streams::UV2 | mesh_streams::COLOR;
+    const COLOUR_BYTES: u64 = 24 * 16;
+    let mut scene = Scene::new();
+    let mesh = scene.streamed(all);
+    let stream = take(&mut scene, "stream", 24 * u64::from(LIFTED_STRIDE), VERTEX);
+    let worlds = take(&mut scene, "worlds", 64, STORAGE);
+    let mut kinds: render_core::kinds![Lifted; BuiltIn] = And(
+        Lifted {
+            made: scene.made,
+            mesh,
+            streams: all,
+            stream,
+            worlds,
+        },
+        BuiltIn::default(),
+    );
+    assert!(kinds.reserve(&scene.host.capacities));
+    scene.end(&mut kinds);
+    for _ in 0..WARM {
+        scene.frame(&mut kinds);
+    }
+    scene.device.inner.take_log();
+    scene.frame(&mut kinds);
+    let log = scene.device.inner.log();
+    for label in [GEOMETRY, COLOUR, CASCADE, SPOT, POINT] {
+        let lifted: Vec<&Drawn> = draws_of(log, label)
+            .filter(|draw| slots(&scene, draw) == 5)
+            .collect();
+        assert!(!lifted.is_empty(), "{label}: the kind's draw");
+        for draw in lifted {
+            let sizes: Vec<u64> = draw.vertex_buffers[..4]
+                .iter()
+                .map(|&buffer| bytes_of(&scene, buffer))
+                .collect();
+            assert_eq!(sizes, [VERTEX_BYTES, TANGENT_BYTES, UV2_BYTES, COLOUR_BYTES], "{label}");
+            assert_eq!(
+                draw.vertex_buffers.get(4),
+                Some(&stream.id),
+                "{label}: its own stream is the last, slot 4"
+            );
+            let record = scene.device.inner.pipeline(draw.pipeline).expect("made");
+            assert_eq!(record.vertex_strides, [32, 16, 8, 16, LIFTED_STRIDE], "{label}");
+            assert_eq!(record.vertex_attributes[1..], [1, 1, 1, 1], "{label}");
+        }
     }
 }
 

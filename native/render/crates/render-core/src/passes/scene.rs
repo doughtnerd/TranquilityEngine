@@ -59,7 +59,7 @@ use render_shader::geometry::{
 
 use super::kinds::tables::{self, Tables};
 use super::kinds::{
-    self, handed, raster as record_raster, streams, Buffer, BufferSlot, Buffers, DrawRecord,
+    self, data, handed, raster as record_raster, streams, Buffer, BufferSlot, Buffers, DrawRecord,
     Kinds, Range, ViewPlan,
 };
 use super::rect::{view_pixels, view_target_size};
@@ -151,6 +151,9 @@ pub struct SceneState {
     generation: u32,
     /// Groups 0 (the view), 1 (the material) and 2 (the instances).
     layouts: [BindGroupLayoutId; 3],
+    /// Group 2 of the kinds with data of their own (`kinds::data`): the instances, then the kind's buffers. Made
+    /// with the layouts above, so of the same generation.
+    kind_groups: data::Groups,
     /// By material row: the maps its last binding bound (bit `t`: `MATERIAL_TEXTURES[t]`), what `plan` plans with.
     material_maps: Vec<u8>,
     /// By material row: this frame's group, and the plan it was made in (`serial`).
@@ -198,6 +201,7 @@ impl Default for SceneState {
             epoch: 0,
             generation: 0,
             layouts: [BindGroupLayoutId::NULL; 3],
+            kind_groups: data::Groups::default(),
             material_maps: Vec::new(),
             material_groups: Vec::new(),
             material_bound: Vec::new(),
@@ -236,6 +240,12 @@ impl SceneState {
     /// Groups 0 to 2's layouts, of the current generation.
     pub(super) fn layouts(&self) -> [BindGroupLayoutId; 3] {
         self.layouts
+    }
+
+    /// Group 2's layout for each key kind (`kinds::data`), of the current generation: what a pass describes a
+    /// pipeline's third layout from, in place of [`Self::layouts`]' for a kind with data of its own.
+    pub(super) fn kind_groups(&self) -> data::Groups {
+        self.kind_groups
     }
 
     /// The epoch of the device the layouts are of (0 before the first): what both passes ask their keys on.
@@ -688,6 +698,8 @@ pub fn plan<K: Kinds>(
     state.material_low = 0;
     state.material_high = 0;
     state.serial = state.serial.wrapping_add(1).max(1);
+    // the data each kind states: before any pass asks for a key or draws (`kinds::data`)
+    state.kind_groups.note(kinds);
     let size = graph.surface_size();
     if size.contains(&0) {
         return;
@@ -731,6 +743,21 @@ pub fn plan<K: Kinds>(
     }
 }
 
+/// Group 2's own entries: the instance records, read by the vertex stage. The one storage buffer the scene
+/// templates bind themselves (`kinds::data`, "The limit").
+const fn instance_entries() -> [BindGroupLayoutEntry; 1] {
+    [BindGroupLayoutEntry {
+        binding: bind::INSTANCES,
+        visibility: shader_stage::VERTEX,
+        ty: BindingType::StorageBuffer {
+            read_only: true,
+            dynamic_offset: false,
+            min_size: INSTANCE_STRIDE as u64,
+        },
+    }]
+}
+const _: () = assert!(instance_entries().len() <= data::OWN_STORAGE_MOST);
+
 /// Makes the layouts on `frame`'s device the first time a scene pass draws on it (a new generation, whose keys the
 /// passes ask for from the next frame). The ids of the device before are dead with it: nothing is destroyed here.
 fn attach<D: Device>(state: &mut SceneState, frame: &mut CoreFrame<'_, D>) -> Status {
@@ -771,15 +798,7 @@ fn attach<D: Device>(state: &mut SceneState, frame: &mut CoreFrame<'_, D>) -> St
             ty: BindingType::Sampler(SamplerBinding::Filtering),
         };
     }
-    let instance_entries = [BindGroupLayoutEntry {
-        binding: bind::INSTANCES,
-        visibility: shader_stage::VERTEX,
-        ty: BindingType::StorageBuffer {
-            read_only: true,
-            dynamic_offset: false,
-            min_size: INSTANCE_STRIDE as u64,
-        },
-    }];
+    let instance_entries = instance_entries();
     let mut layouts = [BindGroupLayoutId::NULL; 3];
     for (at, (label, entries)) in [
         ("gbuffer/layout/view", &view_entries[..]),
@@ -804,6 +823,7 @@ fn attach<D: Device>(state: &mut SceneState, frame: &mut CoreFrame<'_, D>) -> St
     }
     state.epoch = epoch;
     state.layouts = layouts;
+    state.kind_groups.attach(layouts[2]);
     // the textures are made again on this device: none is bound until the table says so
     state.material_maps.fill(0);
     state.view_buffer = None;
@@ -1060,6 +1080,14 @@ pub(super) fn prepare<D: Device>(state: &mut SceneState, frame: &mut CoreFrame<'
     if attach(state, frame) != Status::Ok {
         return Status::Device;
     }
+    // group 2 of the kinds with data of their own, beside the layouts of the same device
+    if !state.kind_groups.make(
+        frame.device,
+        "gbuffer/layout/kind",
+        &instance_entries(),
+    ) {
+        return Status::Device;
+    }
     let Some(groups) = upload(state, frame) else {
         return Status::Device;
     };
@@ -1160,10 +1188,11 @@ impl Ready {
 
 /// Finds what `record` draws with in a scene pass whose graph pass is `pass` and whose view starts set `packed` as
 /// the instances' group: its mesh's buffers (or its kind's own), its material row's group, its stream, the group of
-/// its instances (the packed records', or one over the buffer its kind names, from the context's cache) and its
-/// indirect arguments. `None` leaves the draw out: a mesh not committed yet or without a stream the record's mask
-/// names, a record of buffers of its kind's own that names a mesh stream, a material row the device refused, an
-/// index range past the mesh's, a buffer the pass does not have.
+/// its instances (the packed records', or one over the buffer its kind names and its kind's data, with the layout
+/// of its kind, from the context's cache: `kinds::data`) and its indirect arguments. `None` leaves the draw out: a
+/// mesh not committed yet or without a stream the record's mask names, a record of buffers of its kind's own that
+/// names a mesh stream, a material row the device refused, an index range past the mesh's, a buffer the pass does
+/// not have (one of its kind's data the record does not name is one), a kind whose data layout was refused.
 pub(super) fn ready<D: Device>(
     scene: &SceneState,
     frame: &mut CoreFrame<'_, D>,
@@ -1219,7 +1248,12 @@ pub(super) fn ready<D: Device>(
         instances: packed,
         indirect: BufferId::NULL,
     };
-    if record.stream.is_none() && record.instance_buffers[0].is_none() && record.indirect.is_none()
+    // group 2 as the record's kind has it: the layout, and how many buffers of the kind's it binds
+    let (layout, own) = scene.kind_groups.of(record.kind)?;
+    if record.stream.is_none()
+        && record.instance_buffers[0].is_none()
+        && record.indirect.is_none()
+        && own == 0
     {
         return Some(ready);
     }
@@ -1231,25 +1265,37 @@ pub(super) fn ready<D: Device>(
     if !record.indirect.is_none() {
         ready.indirect = scene.buffers.resolve(record.indirect, &targets)?.id;
     }
-    if !record.instance_buffers[0].is_none() {
-        let instances = scene
-            .buffers
-            .resolve(record.instance_buffers[0], &targets)?;
+    if !record.instance_buffers[0].is_none() || own != 0 {
+        // the instances: the kind's own buffer, or the packed records' beside the kind's data
+        let instances = if record.instance_buffers[0].is_none() {
+            scene.instance_buffer?
+        } else {
+            scene
+                .buffers
+                .resolve(record.instance_buffers[0], &targets)?
+        };
+        let whole = |buffer: PooledBuffer, binding| BindEntry {
+            binding,
+            resource: BindingResource::Buffer {
+                buffer: buffer.id,
+                offset: 0,
+                size: 0,
+            },
+            generation: buffer.generation,
+        };
+        let mut entries = [BindEntry::default(); 1 + data::MOST];
+        entries[0] = whole(instances, bind::INSTANCES);
+        for (at, slot) in record.data[..own].iter().enumerate() {
+            let buffer = scene.buffers.resolve(*slot, &targets)?;
+            entries[1 + at] = whole(buffer, data::FIRST + at as u32);
+        }
         ready.instances = frame
             .gpu
             .bind_group(
                 frame.device,
                 Label::new(keys::Pass::Gbuffer.name(), "instances", "kind"),
-                scene.layouts[2],
-                &[BindEntry {
-                    binding: bind::INSTANCES,
-                    resource: BindingResource::Buffer {
-                        buffer: instances.id,
-                        offset: 0,
-                        size: 0,
-                    },
-                    generation: instances.generation,
-                }],
+                layout,
+                &entries[..1 + own],
             )
             .ok()?;
     }

@@ -45,7 +45,12 @@ use render_shader::geometry::GeometryVariant;
 /// Task C20 moved it from `0x931f_5908_f903_c188` by the local maps' texture labels alone (the arrays a size class:
 /// `shadow.spot` → `shadow.spot.512`, `shadow.point` → `shadow.point.256`, its `.depth` and `.saved` likewise): the
 /// new log with those four labels put back hashes to the old digest, so nothing a device does moved.
-const GOLDEN: u64 = 0x3143_e602_087b_c6eb;
+///
+/// Task S0f pinned it again for the null device, not for a pass: the vertex buffer slots a draw's record keeps went
+/// from four to eight (`render_null::VERTEX_SLOTS`), so each of the log's draws prints four more null slots. The
+/// text was compared before and after: the same but for those slots (the digest with four was C20's
+/// `0x3143_e602_087b_c6eb`).
+const GOLDEN: u64 = 0x7425_79a0_e0d6_9a0b;
 /// Render passes recorded.
 const PASSES_RECORDED: usize = 317;
 /// Draws over every pass (`DrawLog::draw_count`).

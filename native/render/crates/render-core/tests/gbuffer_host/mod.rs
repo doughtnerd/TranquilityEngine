@@ -545,6 +545,8 @@ pub struct Watched {
     pub writes: Vec<(BufferId, u64, Vec<u8>)>,
     /// Every shader module made, with the text the device was given for it.
     pub shaders: Vec<(ShaderId, String)>,
+    /// Every bind group layout made, with the label and the entries the device was given for it.
+    pub layouts: Vec<(BindGroupLayoutId, String, Vec<render_device::BindGroupLayoutEntry>)>,
 }
 
 impl Watched {
@@ -554,7 +556,18 @@ impl Watched {
             passes: Vec::new(),
             writes: Vec::new(),
             shaders: Vec::new(),
+            layouts: Vec::new(),
         }
+    }
+
+    /// The label and the entries the device was given for the bind group layout `layout`.
+    pub fn layout(&self, layout: BindGroupLayoutId) -> (&str, &[render_device::BindGroupLayoutEntry]) {
+        self.layouts
+            .iter()
+            .rev()
+            .find(|(id, _, _)| *id == layout)
+            .map(|(_, label, entries)| (label.as_str(), entries.as_slice()))
+            .expect("a layout the device made")
     }
 
     /// The module text the device was given for the pipeline `pipeline`: what the frame's own pipeline source
@@ -665,7 +678,12 @@ impl Device for Watched {
         &mut self,
         desc: &BindGroupLayoutDesc<'_>,
     ) -> DeviceResult<BindGroupLayoutId> {
-        quiet(|| self.inner.bind_group_layout_create(desc))
+        quiet(|| {
+            let layout = self.inner.bind_group_layout_create(desc)?;
+            self.layouts
+                .push((layout, String::from(desc.label), desc.entries.to_vec()));
+            Ok(layout)
+        })
     }
     fn bind_group_layout_destroy(&mut self, layout: BindGroupLayoutId) {
         quiet(|| self.inner.bind_group_layout_destroy(layout))
