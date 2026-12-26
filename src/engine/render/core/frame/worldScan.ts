@@ -33,7 +33,9 @@ import type { ComponentClass } from "../../renderFeatures";
 import { normalizeAssetPath } from "../../../scene/assetPath";
 import { beginMeshLookups, endMeshLookups, meshesIfLoaded } from "../../../scene/models";
 import { worldLightmaps, type WorldLightmaps } from "../../lightmaps/worldLightmaps";
-import { MeshRenderer } from "../../meshRenderer";
+import { hlodProxiesOf } from "../../hlod/proxies";
+import { LODGroup, MeshRenderer } from "../../meshRenderer";
+import { staticBlockRoute } from "../../staticBlocks";
 import { CannotDraw } from "./cannotDraw";
 
 /** Syncs between two scans of the World's components. */
@@ -65,6 +67,12 @@ const KEYS = [
   "lightLayers",
   "materialOverrides",
   "materialVariants",
+  "clusters",
+  "impostors",
+  "morphTargets",
+  "staticBlocks",
+  "hlodProxies",
+  "lodCrossfade",
   "msaa",
   "taa",
   "fxaa",
@@ -132,6 +140,7 @@ export class WorldScan {
     this.environment(world);
     this.cameras(world);
     this.renderers(world);
+    this.partition(world);
     this.tier(world);
     const said = this.said;
     for (let i = 0; i < KEYS.length; i++) if (!said.hasSaid(KEYS[i]!)) return;
@@ -223,6 +232,8 @@ export class WorldScan {
    *   `active` is counted by Babylon's mesh feature, which a World on the core frame does not run, so it is asked here.
    * - `studioLight`: a lit renderer (a surface of its own that is not unlit, or a material asset) while Babylon would
    *   light lit materials with the studio room (`environment`).
+   * - `clusters`, `impostors`, `morphTargets`: a mesh with a cluster mesh (`ModelLods.clusters`, which Babylon's
+   *   `meshes.ts` `syncCluster` reads), a baked impostor (`ModelLods.impostor`) or morph targets (`ModelMesh.morphTargets`).
    * - `lightLayers`: a renderer on a layer a light the core lights with leaves out (`lights`' mask): the core lights
    *   every layer alike.
    */
@@ -230,7 +241,7 @@ export class WorldScan {
     const said = this.said;
     const studio = this.studio && !said.hasSaid("studioLight");
     const mask = said.hasSaid("lightLayers") ? ALL_LAYERS : this.lightMask;
-    if (!studio && mask === ALL_LAYERS && said.hasSaid("vertexColours") && said.hasSaid("materialOverrides") && said.hasSaid("materialVariants") && said.hasSaid("lightmaps")) return;
+    if (!studio && mask === ALL_LAYERS && said.hasSaid("vertexColours") && said.hasSaid("materialOverrides") && said.hasSaid("materialVariants") && said.hasSaid("lightmaps") && said.hasSaid("clusters") && said.hasSaid("impostors") && said.hasSaid("morphTargets")) return;
     const renderers = world._componentsOfType(MeshRenderer);
     const layers = world.layers;
     let lightmaps: WorldLightmaps | null = null;
@@ -255,6 +266,13 @@ export class WorldScan {
         if (!plain) lit = true;
         for (let m = 0; m < meshes.length; m++) {
           const mesh = meshes[m]!, surfaces = mesh.surfaces;
+          const lods = mesh.lods;
+          if (lods !== undefined) {
+            if (lods.clusters !== undefined) this.say("clusters");
+            if (lods.impostor !== undefined) this.say("impostors");
+          }
+          const morphs = mesh.morphTargets;
+          if (morphs !== undefined && morphs.length > 0) this.say("morphTargets");
           if (surfaces.length === 0) lit = true; // the default slot: the default lit material
           for (let s = 0; s < surfaces.length; s++) if (!surfaces[s]!.unlit) lit = true;
           if (said.hasSaid("vertexColours")) continue;
@@ -271,6 +289,40 @@ export class WorldScan {
       }
     } finally {
       endMeshLookups();
+    }
+  }
+
+  /**
+   * What a streamed or LOD-grouped World holds that the core does not draw (task D24):
+   * - `staticBlocks`: a streamed cell's block (`staticBlockRoute(world)`, `render/staticBlocks.ts`): one the apply half
+   *   holds, or one it refused and waits (with no apply half attached, as on the core frame, each block waits).
+   * - `hlodProxies`: a decoded HLOD proxy (`hlodProxiesOf(world).decoded`, `render/hlod/proxies.ts`).
+   * - `lodCrossfade`: an active `LODGroup` set to crossfade, on a tier that allows it (`Graphics.tier.lodCrossfade`).
+   */
+  private partition(world: World): void {
+    const said = this.said;
+    if (!said.hasSaid("staticBlocks")) {
+      const blocks = staticBlockRoute(world).blocks;
+      if (blocks.stats.blocks > 0 || blocks.waitingBlocks > 0) this.say("staticBlocks");
+    }
+    if (!said.hasSaid("hlodProxies")) {
+      const decoded = hlodProxiesOf(world).decoded;
+      for (let i = 0; i < decoded.length; i++) {
+        if (decoded[i]) {
+          this.say("hlodProxies");
+          break;
+        }
+      }
+    }
+    if (!said.hasSaid("lodCrossfade") && Graphics.tier.lodCrossfade) {
+      const groups = world._componentsOfType(LODGroup);
+      for (let i = 0; i < groups.length; i++) {
+        const group = groups[i]!;
+        if (group.isActiveAndEnabled && group.fade === "crossfade") {
+          this.say("lodCrossfade");
+          break;
+        }
+      }
     }
   }
 
