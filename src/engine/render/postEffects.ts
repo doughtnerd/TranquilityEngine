@@ -301,9 +301,8 @@ export interface ResolvedPost {
 export function resolvePostEffects(s: PostSettings | null, tier: QualityTier, orthographic = false): ResolvedPost {
   const on = !!s?.enabled;
   const toneMapping: ToneMappingName = on ? s!.toneMapping : "none";
-  const mode = on ? (s!.exposureMode ?? "manual") : "manual";
   const autoExposure = on && runsAutoExposure(s!) ? autoExposureOf(s!) : null;
-  const exposure = on ? exposureOf(s!, mode) : 1;
+  const exposure = finishExposure(s);
   const post = on && tier.postProcessing;
   const temperature = finiteOr(s?.temperature, 0), tint = finiteOr(s?.tint, 0);
   const grading = post && (s!.brightness !== 0 || s!.contrast !== 0 || s!.saturation !== 0 || s!.hue !== 0 || temperature !== 0 || tint !== 0);
@@ -331,6 +330,15 @@ export function resolvePostEffects(s: PostSettings | null, tier: QualityTier, or
   const anyEffect = !!(effects.bloom || effects.ambientOcclusion || effects.colorGrading || effects.lut || effects.vignette || effects.depthOfField || effects.chromaticAberration || effects.motionBlur || effects.ssr || effects.ssgi || effects.panini || effects.filmGrain);
   const needsComposer = (post && anyEffect) || !!autoExposure || effects.antialias === "smaa" || effects.antialias === "fxaa" || effects.antialias === "taa";
   return { composer: needsComposer ? effects : null, toneMapping, exposure };
+}
+
+/**
+ * The finish pass's exposure multiplier for a camera with these settings (null: no PostProcessing component, or one
+ * not enabled): {@link resolvePostEffects}' `exposure`, without its allocations, for a writer that reads it every frame
+ * (the core frame's view rows). 1 without settings.
+ */
+export function finishExposure(s: PostSettings | null): number {
+  return s?.enabled ? exposureOf(s, s.exposureMode ?? "manual") : 1;
 }
 
 /**

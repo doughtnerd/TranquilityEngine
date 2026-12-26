@@ -71,4 +71,36 @@ describe("a material's surface (layout revision 8)", () => {
     host.plan();
     expect(host.diagnostics().rowsLive[MATERIAL.id]).toBe(2);
   });
+
+  it("carries the UV rotation (layout revision 9), 0 when the surface names none", async () => {
+    const host = await CoreHost.create([]);
+    made.push(host);
+    host.beginFrame(capacities({ materials: 2 }), settings(1));
+    const [a, b] = [...host.allocRun(MATERIAL.id, 2)];
+    const surface: MaterialSurface = {
+      baseColor: [1, 1, 1, 1],
+      metallic: 0,
+      roughness: 1,
+      normalScale: 1,
+      emissive: [0, 0, 0],
+      baseColorTexture: 0,
+      normalTexture: 0,
+      metalRoughTexture: 0,
+      emissiveTexture: 0,
+      uvTransform: [1, 1, 0, 0],
+      sampler: 0,
+      surfaceFlags: 0,
+      geometryFlags: 0,
+      reactive: 0,
+      uvRotation: Math.PI / 4,
+    };
+    host.meshes.writeMaterialSurface(a!, surface);
+    delete surface.uvRotation;
+    host.meshes.writeMaterialSurface(b!, surface);
+    const m = host.memory.views(MATERIAL);
+    expect(m.uvRotation[row(a!)]).toBeCloseTo(Math.PI / 4, 6);
+    expect(m.uvRotation[row(b!)]).toBe(0);
+    // the column is the table's last, after the F0 factor
+    expect(MATERIAL.column.uvRotation).toBe(MATERIAL.column.f0Factor + 1);
+  });
 });

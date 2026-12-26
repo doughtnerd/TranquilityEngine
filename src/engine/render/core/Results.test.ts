@@ -269,6 +269,7 @@ describe("Results.diagnostics: the whole record", () => {
       ["packetsMerged", 12],
       ["pipelineFallbackDraws", 13], // layout revision 8
       ["pipelineSkippedDraws", 14],
+      ["shadersMade", 15], // layout revision 9 fills it
     ];
     for (const [name, value] of fields) u32(r, ARGS + f[name].offset, value);
     for (let i = 0; i < 16; i++) u32(r, ARGS + f.rowsLive.offset + i * 4, 100 + i);
@@ -276,7 +277,7 @@ describe("Results.diagnostics: the whole record", () => {
     const results = new Results(r.memory);
     const a = results.diagnostics();
     expect(r.diagnosticsCalls).toBe(1);
-    expect(a).toMatchObject({ staleWrites: 1, createRefused: 2, logOverflows: 3, memoryBytes: 0xfffffff0, growCount: 5, pipelinesPending: 6, pipelinesDone: 7, pipelinesFailed: 8, resultsLost: 9, errorsLost: 10, packetsDropped: 11, packetsMerged: 12, pipelineFallbackDraws: 13, pipelineSkippedDraws: 14 });
+    expect(a).toMatchObject({ staleWrites: 1, createRefused: 2, logOverflows: 3, memoryBytes: 0xfffffff0, growCount: 5, pipelinesPending: 6, pipelinesDone: 7, pipelinesFailed: 8, resultsLost: 9, errorsLost: 10, packetsDropped: 11, packetsMerged: 12, pipelineFallbackDraws: 13, pipelineSkippedDraws: 14, shadersMade: 15 });
     expect([...a.rowsLive]).toEqual(Array.from({ length: 16 }, (_, i) => 100 + i));
     expect([...a.rowsLiveHigh]).toEqual(Array.from({ length: 16 }, (_, i) => 200 + i));
     u32(r, ARGS + f.packetsDropped.offset, 99);
