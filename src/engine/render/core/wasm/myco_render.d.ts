@@ -9,6 +9,14 @@
 export function device_attach_web(device: any, queue: any, canvas: any): Promise<any>;
 
 /**
+ * `present_surface_attach(canvas) -> u32` (A2; D23): makes a present surface on `canvas` (an `HTMLCanvasElement`
+ * or an `OffscreenCanvas`) for the attached device (`Device::surface_create`), and returns its handle; 0 when
+ * refused: no core, no device, a `canvas` that is not a canvas or already has a context of another kind. The
+ * surface draws nothing until `present_surface_configure` has sized it. **Until D23:** 0.
+ */
+export function present_surface_attach(canvas: any): number;
+
+/**
  * `seam_texture_import(slot, texture, desc_ptr) -> u32` (A2; architecture.md section 3.2): makes a slot hold a
  * `GPUTexture` that Babylon created on the shared device, read from the texture itself (size, format, usage; R37): `desc_ptr` is 0 on the web. The host calls
  * it only when the texture a slot should hold has changed. Returns a status.
@@ -38,17 +46,19 @@ export interface InitOutput {
     readonly batch_written: (a: number, b: number) => number;
     readonly core_dispose: () => void;
     readonly core_init: (a: number, b: number) => number;
+    readonly device_attach_null: () => number;
     readonly device_attach_web: (a: any, b: any, c: any) => any;
     readonly diagnostics: (a: number, b: number) => number;
+    readonly draw_log: (a: number, b: number) => number;
     readonly errors_ack: (a: number) => void;
     readonly errors_ptr: () => number;
     readonly execute: () => number;
+    readonly execute_frame: (a: number) => number;
     readonly execute_group: (a: number) => number;
     readonly execute_seam: (a: number, b: number) => number;
     readonly frame_begin: (a: number, b: number) => number;
     readonly frame_open: () => void;
     readonly lights_block: (a: number, b: number) => number;
-    readonly local_casters: (a: number) => number;
     readonly log_ptr: (a: number) => number;
     readonly mesh_alloc: (a: number, b: number, c: number, d: number) => number;
     readonly mesh_commit: (a: number) => void;
@@ -63,6 +73,8 @@ export interface InitOutput {
     readonly pipeline_stats: () => number;
     readonly plan: () => number;
     readonly plan_views: (a: number, b: number) => number;
+    readonly present_surface_attach: (a: any) => number;
+    readonly present_surface_configure: (a: number, b: number, c: number) => number;
     readonly query_bounds: (a: number, b: number) => number;
     readonly query_probe_ray_down: (a: number, b: number) => number;
     readonly query_ray: (a: number, b: number, c: number, d: number) => number;
@@ -87,13 +99,17 @@ export interface InitOutput {
     readonly texture_alloc: (a: number, b: number, c: number, d: number, e: number) => number;
     readonly texture_import: (a: number, b: any) => void;
     readonly texture_write: (a: number, b: number, c: number, d: number) => void;
+    readonly warm_request: (a: number, b: number) => number;
+    readonly local_casters: (a: number) => number;
+    readonly present_surface_release: (a: number) => number;
+    readonly warm_progress: (a: number) => number;
     readonly surface_create: (a: number) => number;
     readonly wasm_bindgen_192ba869b3f139ce___convert__closures_____invoke___js_sys_77cd5802827abf88___Function_fn_wasm_bindgen_192ba869b3f139ce___JsValue_____wasm_bindgen_192ba869b3f139ce___sys__Undefined___js_sys_77cd5802827abf88___Function_fn_wasm_bindgen_192ba869b3f139ce___JsValue_____wasm_bindgen_192ba869b3f139ce___sys__Undefined_______true_: (a: number, b: number, c: any, d: any) => void;
     readonly wasm_bindgen_192ba869b3f139ce___convert__closures_____invoke___wasm_bindgen_192ba869b3f139ce___JsValue__core_37ee0ce0c4cd57d5___result__Result_____wasm_bindgen_192ba869b3f139ce___JsError___true_: (a: number, b: number, c: any) => [number, number];
     readonly wasm_bindgen_192ba869b3f139ce___convert__closures_____invoke___wasm_bindgen_192ba869b3f139ce___sys__JsNullable_wgpu_94cb1a65e013e9eb___backend__webgpu__webgpu_sys__gen_GpuError__GpuError___core_37ee0ce0c4cd57d5___result__Result_____wasm_bindgen_192ba869b3f139ce___JsError___true_: (a: number, b: number, c: any) => [number, number];
     readonly wasm_bindgen_192ba869b3f139ce___convert__closures_____invoke___wasm_bindgen_192ba869b3f139ce___sys__JsNullable_wgpu_94cb1a65e013e9eb___backend__webgpu__webgpu_sys__gen_GpuError__GpuError___core_37ee0ce0c4cd57d5___result__Result_____wasm_bindgen_192ba869b3f139ce___JsError___true__10: (a: number, b: number, c: any) => [number, number];
     readonly wasm_bindgen_192ba869b3f139ce___convert__closures_____invoke___wasm_bindgen_192ba869b3f139ce___sys__JsNullable_wgpu_94cb1a65e013e9eb___backend__webgpu__webgpu_sys__gen_GpuError__GpuError___core_37ee0ce0c4cd57d5___result__Result_____wasm_bindgen_192ba869b3f139ce___JsError___true__11: (a: number, b: number, c: any) => [number, number];
-    readonly wasm_bindgen_192ba869b3f139ce___convert__closures_____invoke___wasm_bindgen_192ba869b3f139ce___sys__JsNullable_wgpu_94cb1a65e013e9eb___backend__webgpu__webgpu_sys__gen_GpuError__GpuError___core_37ee0ce0c4cd57d5___result__Result_____wasm_bindgen_192ba869b3f139ce___JsError___true__9: (a: number, b: number, c: any) => [number, number];
+    readonly wasm_bindgen_192ba869b3f139ce___convert__closures_____invoke___wasm_bindgen_192ba869b3f139ce___sys__JsNullable_wgpu_94cb1a65e013e9eb___backend__webgpu__webgpu_sys__gen_GpuError__GpuError___core_37ee0ce0c4cd57d5___result__Result_____wasm_bindgen_192ba869b3f139ce___JsError___true__12: (a: number, b: number, c: any) => [number, number];
     readonly wasm_bindgen_192ba869b3f139ce___convert__closures_____invoke___wasm_bindgen_192ba869b3f139ce___JsValue__wasm_bindgen_192ba869b3f139ce___JsValue__true_: (a: number, b: number, c: any) => any;
     readonly wasm_bindgen_192ba869b3f139ce___convert__closures_____invoke___wgpu_94cb1a65e013e9eb___backend__webgpu__webgpu_sys__gen_GpuDeviceLostInfo__GpuDeviceLostInfo______true_: (a: number, b: number, c: any) => void;
     readonly __wbindgen_malloc: (a: number, b: number) => number;

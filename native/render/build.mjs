@@ -32,6 +32,10 @@ const OUT_NAME = "myco_render";
 // The page-side module (task B18): the views and the queries with no GPU crate, and no glue (it imports nothing).
 const PAGE_CRATE = "render-page";
 const PAGE_OUT_NAME = "myco_render_page";
+// The same module over the null device (seam T15 of docs/plans/2026-12-core-frame.md): what unit tests load to run the
+// core and read its draw log. Built with render-wasm's `null-device` feature, in its own target directory.
+const NULL_OUT_NAME = "myco_render_null";
+const NULL_FEATURE = "null-device";
 const SIMD = "+simd128";
 
 /**
@@ -299,6 +303,27 @@ function buildWasm(dir, { scalar }) {
   console.log(`[build:render] cargo build: ${((performance.now() - started) / 1000).toFixed(1)} s`);
 
   const keepNames = process.env.MYCO_RENDER_KEEP_NAMES === "1";
+  mkdirSync(dir, { recursive: true });
+  const features = [...WASM_FEATURES, ...(scalar ? [] : ["simd"])].map((f) => `--enable-${f}`);
+  const wasm = bindgenAndOptimise(dir, targetDir, OUT_NAME, features, keepNames);
+  if (!scalar) {
+    // The null build: its own target directory, so neither build throws the other's cache away.
+    const nullDir = `${targetDir}/null`;
+    const nullStarted = performance.now();
+    run("cargo", ["build", "-p", CRATE, "--features", NULL_FEATURE, "--target", TARGET, "--release", "--locked", "--target-dir", nullDir], wasmBuildEnv(flags));
+    console.log(`[build:render] cargo build (${NULL_FEATURE}): ${((performance.now() - nullStarted) / 1000).toFixed(1)} s`);
+    bindgenAndOptimise(dir, nullDir, NULL_OUT_NAME, features, keepNames);
+  }
+  // The page-side module has no wasm-bindgen glue: cargo's output goes straight to wasm-opt.
+  run(process.execPath, [wasmOptScript(), "-O3", ...features, ...(keepNames ? ["-g"] : ["--strip-debug", "--strip-producers"]), `${targetDir}/${TARGET}/release/${PAGE_CRATE.replace(/-/g, "_")}.wasm`, "-o", `${dir}${PAGE_OUT_NAME}.wasm`]);
+  return wasm;
+}
+
+/**
+ * Runs wasm-bindgen and wasm-opt on render-wasm's output in `targetDir` and writes `<name>.wasm` with its glue into
+ * `dir`. Returns the wasm's path.
+ */
+function bindgenAndOptimise(dir, targetDir, name, features, keepNames) {
   const staging = resolve(root, targetDir, "bindgen");
   rmSync(staging, { recursive: true, force: true });
   mkdirSync(staging, { recursive: true });
@@ -309,21 +334,16 @@ function buildWasm(dir, { scalar }) {
     "--out-dir",
     staging,
     "--out-name",
-    OUT_NAME,
+    name,
     "--omit-default-module-path",
     ...(keepNames ? [] : ["--remove-name-section", "--remove-producers-section"]),
   ]);
-
-  mkdirSync(dir, { recursive: true });
-  const wasm = `${dir}${OUT_NAME}.wasm`;
-  const features = [...WASM_FEATURES, ...(scalar ? [] : ["simd"])].map((f) => `--enable-${f}`);
-  run(process.execPath, [wasmOptScript(), "-O3", ...features, ...(keepNames ? ["-g"] : ["--strip-debug", "--strip-producers"]), join(staging, `${OUT_NAME}_bg.wasm`), "-o", wasm]);
+  const wasm = `${dir}${name}.wasm`;
+  run(process.execPath, [wasmOptScript(), "-O3", ...features, ...(keepNames ? ["-g"] : ["--strip-debug", "--strip-producers"]), join(staging, `${name}_bg.wasm`), "-o", wasm]);
   // The glue names no wasm file (--omit-default-module-path): the host passes the module, so the design's name is free.
-  copyFileSync(join(staging, `${OUT_NAME}.js`), `${dir}${OUT_NAME}.js`);
-  copyFileSync(join(staging, `${OUT_NAME}.d.ts`), `${dir}${OUT_NAME}.d.ts`);
-  copyFileSync(join(staging, `${OUT_NAME}_bg.wasm.d.ts`), `${dir}${OUT_NAME}.wasm.d.ts`);
-  // The page-side module has no wasm-bindgen glue: cargo's output goes straight to wasm-opt.
-  run(process.execPath, [wasmOptScript(), "-O3", ...features, ...(keepNames ? ["-g"] : ["--strip-debug", "--strip-producers"]), `${targetDir}/${TARGET}/release/${PAGE_CRATE.replace(/-/g, "_")}.wasm`, "-o", `${dir}${PAGE_OUT_NAME}.wasm`]);
+  copyFileSync(join(staging, `${name}.js`), `${dir}${name}.js`);
+  copyFileSync(join(staging, `${name}.d.ts`), `${dir}${name}.d.ts`);
+  copyFileSync(join(staging, `${name}_bg.wasm.d.ts`), `${dir}${name}.wasm.d.ts`);
   return wasm;
 }
 
@@ -337,9 +357,9 @@ function report(path, name = OUT_NAME) {
 }
 
 /** Loads the built module through its glue and returns the source hash it embeds. */
-async function readSourceHash(dir, wasm) {
+async function readSourceHash(dir, wasm, name = OUT_NAME) {
   // the query makes a second build in one process load the new glue, not the cached one
-  const glue = await import(`${pathToFileURL(`${dir}${OUT_NAME}.js`).href}?t=${Date.now()}`);
+  const glue = await import(`${pathToFileURL(`${dir}${name}.js`).href}?t=${Date.now()}`);
   glue.initSync({ module: readFileSync(wasm) });
   return glue.source_hash();
 }
@@ -352,6 +372,8 @@ function check() {
   const pageWasm = `${out}${PAGE_OUT_NAME}.wasm`;
   if (!existsSync(hashFile) || !existsSync(wasm)) fail(`${existsSync(hashFile) ? wasm : hashFile} is missing: ${rebuild}.`);
   if (!existsSync(pageWasm)) fail(`${pageWasm} is missing: ${rebuild}.`);
+  const nullWasm = `${out}${NULL_OUT_NAME}.wasm`;
+  if (!existsSync(nullWasm)) fail(`${nullWasm} is missing: ${rebuild}.`);
   const recorded = JSON.parse(readFileSync(hashFile, "utf8"));
   const live = sourceHash(root);
   if (recorded.sourceHash !== live) {
@@ -366,7 +388,7 @@ function check() {
   }
   const bytes = statSync(wasm).size;
   const moduleSha = sha256(wasm);
-  for (const [name, path] of [[OUT_NAME, wasm], [PAGE_OUT_NAME, pageWasm]]) {
+  for (const [name, path] of [[OUT_NAME, wasm], [PAGE_OUT_NAME, pageWasm], [NULL_OUT_NAME, nullWasm]]) {
     const size = statSync(path).size;
     if (recorded.bytes?.[`${name}.wasm`] !== size) {
       fail(`${name}.wasm is ${size} bytes, hash.json records ${recorded.bytes?.[`${name}.wasm`]}: they are not of one build; ${rebuild}.`);
@@ -410,13 +432,17 @@ async function main() {
   // The C side, for native hosts (task C14): native/render/include/render.h, committed; tests/c_header.rs fails when
   // the committed file differs.
   run("cargo", ["run", "--quiet", "--locked", "-p", "render-abi", "--bin", "render-abi-gen", "--", "--c-header"]);
+  const nullWasm = `${dir}${NULL_OUT_NAME}.wasm`;
+  const nullBytes = report(nullWasm, NULL_OUT_NAME);
+  const nullEmbedded = await readSourceHash(dir, nullWasm, NULL_OUT_NAME);
+  if (nullEmbedded !== live) fail(`${NULL_OUT_NAME}.wasm embeds source hash ${nullEmbedded}, this script computes ${live}: the two modules are not of one source.`);
   const tools = toolsHash(root, lockedBinaryen());
   const moduleSha = sha256(wasm);
   const record = {
     sourceHash: embedded,
     toolsHash: tools,
-    bytes: { [`${OUT_NAME}.wasm`]: bytes, [`${PAGE_OUT_NAME}.wasm`]: pageBytes },
-    sha256: { [`${OUT_NAME}.wasm`]: moduleSha, [`${PAGE_OUT_NAME}.wasm`]: sha256(pageWasm) },
+    bytes: { [`${OUT_NAME}.wasm`]: bytes, [`${PAGE_OUT_NAME}.wasm`]: pageBytes, [`${NULL_OUT_NAME}.wasm`]: nullBytes },
+    sha256: { [`${OUT_NAME}.wasm`]: moduleSha, [`${PAGE_OUT_NAME}.wasm`]: sha256(pageWasm), [`${NULL_OUT_NAME}.wasm`]: sha256(nullWasm) },
   };
   writeFileSync(`${dir}hash.json`, JSON.stringify(record, null, 2) + "\n");
   console.log(`[build:render] source hash ${embedded}, tools hash ${tools}, SHA-256 ${moduleSha}; wrote ${dir}`);
