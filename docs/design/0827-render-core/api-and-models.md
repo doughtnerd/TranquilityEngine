@@ -698,7 +698,7 @@ ADR 0711 §2 needs a bit a face.
 | 5 material | `reactive` | f32 | TS | velocity's blue | yes |
 | 5 material | `geometry_flags` (the bits of `render/geometryFlags.ts`, ADR 0785 §6.6, written to normal alpha) | u8 | TS | surface template | yes |
 | 5 material | `surface_flags`: bit 0 `core_composes`, bit 1 `vertex_color`, bit 2 `normal_map_green_down`, bit 3 `depth_prepass_transparent` | u16 | TS | `plan` (held or leftover), template | yes |
-| constants | `PASS_KIND_GEOMETRY` (7); `MESH_VERTEX_LAYOUT_*` 4 to 7 (with tangents, with vertex colours, with a second UV set); `GEOMETRY_KEY` flag set (the outputs, cutout, double-sided, normal map, vertex colour, second UV) | | | | yes |
+| constants | `PASS_KIND_GEOMETRY` (7); `MESH_VERTEX_LAYOUT_*` 4 to 7 (as built at CM1, 2026-12-26: layouts 0 to 3, which are position alone, with a UV set, with a normal, with both, each with a vertex colour after them; no layout carries tangents, the normal map's frame coming from screen derivatives as on Babylon's path, and none a second UV set, which is a later revision's); `GEOMETRY_KEY` flag set (the outputs, cutout, double-sided, normal map, vertex colour, second UV) | | | | yes |
 
 **`core_composes`.** TypeScript sets it for a material whose surface the core can compose for the geometry outputs: a
 built-in PBR or unlit surface with no slot contribution in the vertex or surface half (§6.3) and no shader graph or
