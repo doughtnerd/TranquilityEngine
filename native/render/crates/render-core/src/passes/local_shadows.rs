@@ -1304,7 +1304,15 @@ fn perform<D: Device>(state: &mut LocalShadowsState, frame: &mut CoreFrame<'_, D
         let forget = |frame: &mut CoreFrame<'_, D>| {
             frame.frame.shadow_plan.forget_local(step.light, step.face);
         };
-        if (step.kept == Kept::Restored || step.over) && !saved_held {
+        // a restore, or movers drawn over a face, read the face's cache layer: what an earlier frame saved, unless this
+        // frame saved it first
+        let saved_now = step.over
+            && state.steps[..at].iter().any(|before| {
+                before.work == Work::Copy
+                    && before.kept == Kept::Nothing
+                    && (before.light, before.face) == (step.light, step.face)
+            });
+        if (step.kept == Kept::Restored || step.over) && !saved_now && !saved_held {
             forget(frame);
         }
         if step.work == Work::Copy {
