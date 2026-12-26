@@ -58,7 +58,7 @@ import { CLUSTER_STREAM, type ClusterMesh } from "../../models/clusters/types";
 import { MeshRenderer } from "../components";
 import type { DrawnMaterial } from "../RenderSurface";
 import type { SceneVisibilityTools } from "../renderPolicy";
-import { type VisibilityService, visibilityService } from "../visibility/service";
+import { requireVisibilityService, type VisibilityService, visibilityService } from "../visibility/service";
 import { outgoingOf } from "../visibility/select";
 import { LOD_CULLED, type OcclusionRole, type ViewKey, type VisibilityResult } from "../visibility/types";
 import { canFade } from "./lodFade";
@@ -281,6 +281,13 @@ const NO_LIGHTMAP_ST: readonly number[] = [1, 1, 0, 0];
 /** The materials of a cluster mesh's surfaces, and what else picks its bins, refilled per renderer mesh (ADR 0781). */
 const clusterMaterials: BabylonMaterial[] = [];
 const clusterLook = { receiveShadows: true, applyFog: true, layer: 0, lightmap: null as LightmapSlot["atlas"] | null };
+/** A node-space part's model-space path, by the part's (ADR 0118): looked up, not concatenated, at each renderer sync. */
+const modelSpacePaths = new Map<string, string>();
+function modelSpacePath(part: string): string {
+  let path = modelSpacePaths.get(part);
+  if (path === undefined) modelSpacePaths.set(part, (path = part + MODEL_SPACE_SUFFIX));
+  return path;
+}
 
 /**
  * Whether a surface's material can draw from a cluster bin (ADR 0781 §1, "What qualifies"; §5): the cluster variant is
@@ -776,6 +783,9 @@ export class BabylonMeshes implements BabylonFeature {
     other = keepAt(listedFor, 3, views.length) || other;
     for (let k = 0; k < views.length; k++) other = keepAt(listedFor, 4 + k, views[k]!.visibility.key) || other;
     other = keepAt(listedFor, 4 + views.length, this.statics.version) || other; // ADR 0786 T14: static blocks shown or hidden
+    // Whether each view draws clusters: it turns on when the cluster culling has compiled, which nothing else reports,
+    // and a renderer's clusters replace its classic meshes in that view's list.
+    for (let k = 0; k < views.length; k++) other = keepAt(listedFor, 5 + views.length + k, clusterViews[k]) || other;
     if (tinting) listedFor.length = 0; // tinted lists are made again next frame
     const kept = !tinting && !other;
     if (!kept) this.batches.beginPasses();
@@ -1796,11 +1806,13 @@ export class BabylonMeshes implements BabylonFeature {
     let mesh: ClusterMesh | null = null;
     let pose: NodePose | null = null;
     // A renderer refusing decals (ADR 0785 §6.3) draws classic: a cluster bin's draw carries no per-renderer decal bit.
-    if (clusters?.ready && this.perView && !this.lightmapDebug && r.receiveDecals) {
+    // Clusters draw only with levels per view: without the visibility stage, a renderer that would draw them asks for it
+    // below and draws classic until it runs (next frame), so a scene needs no `LODGroup` for its clusters.
+    if (clusters?.ready && !this.lightmapDebug && r.receiveDecals) {
       mesh = src.lods?.clusters?.mesh ?? null;
       if (!mesh && r.mesh.includes("#") && !r.mesh.endsWith(MODEL_SPACE_SUFFIX)) {
         // A node-space part (ADR 0118): its cluster mesh is the model-space part's.
-        const twin = meshesIfLoaded(r.mesh + MODEL_SPACE_SUFFIX)?.[i];
+        const twin = meshesIfLoaded(modelSpacePath(r.mesh))?.[i];
         if (twin?.pose && twin.lods?.clusters) {
           mesh = twin.lods.clusters.mesh;
           pose = twin.pose;
@@ -1820,6 +1832,10 @@ export class BabylonMeshes implements BabylonFeature {
       }
     }
     if (mesh && key.lightmap && (mesh.streams & CLUSTER_STREAM.LIGHTMAP_UV) === 0) mesh = null;
+    if (mesh && !this.perView) {
+      if (this.world) requireVisibilityService(this.world);
+      mesh = null;
+    }
     const look = clusterLook;
     look.receiveShadows = key.receiveShadows;
     look.applyFog = key.applyFog;
