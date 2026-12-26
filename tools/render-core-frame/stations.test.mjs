@@ -8,7 +8,7 @@ test("stations: the scene's camera, a yaw, a pitch or both; anything else is ref
   assert.deepEqual(parseStation("pitch-7.5"), { name: "pitch-7.5", yaw: 0, pitch: -7.5 });
   assert.deepEqual(parseStation("yaw-30pitch10"), { name: "yaw-30pitch10", yaw: -30, pitch: 10 });
   for (const bad of ["", "yaw", "left", "pitch10yaw5", "yaw200", "pitch90"]) assert.throws(() => parseStation(bad), /station/, bad);
-  assert.deepEqual(parseStations(DEFAULT_STATIONS.join(",")).map((s) => s.name), ["scene", "yaw15", "yaw-15"]);
+  assert.deepEqual(parseStations(DEFAULT_STATIONS.join(",")).map((s) => s.name), ["scene", "yaw15"]);
   assert.throws(() => parseStations("scene,scene"), /twice/);
   assert.throws(() => parseStations(" , "), /no station/);
 });

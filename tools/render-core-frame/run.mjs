@@ -30,7 +30,7 @@ import { SETS, heldDifferences } from "./compare.mjs";
 import { holdStation, installFrameSwitch } from "./page.mjs";
 import { HARNESS_TIER, HARNESS_TIER_VALUES, harnessProject } from "./project.mjs";
 import { floorsNotNearZero, reportText } from "./report.mjs";
-import { compareCaptures } from "./results.mjs";
+import { compareCaptures, pruneTargets } from "./results.mjs";
 import { DEFAULT_STATIONS, parseStations } from "./stations.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -55,11 +55,13 @@ export function usage() {
   --no-pause         serve the project's bootstrap as it is and stop the clock after --warm frames instead
   --warm N           frames before the first set (default 30); --hold N presented frames before a set's or station's
                      first capture (default 120); --between N frames between captures (default 30)
-  --timeout SECONDS  for a page to load and draw (default 180); --port N; --no-pngs (no canvas screenshots)`;
+  --timeout SECONDS  for a page to load and draw (default 180); --port N; --no-pngs (no canvas screenshots)
+  --keep-targets     keep every capture's target files (default: only each arm's first capture at each station and
+                     set is kept once compared; a run at 1280x720 writes about a gigabyte)`;
 }
 
 export function parseArgs(argv) {
-  const o = { build: null, sample: "playground3d", out: join(root, "test-results/render-core-frame"), browser: "msedge", headless: false, size: "1280x720", arms: ARMS, loads: 2, captures: 2, stations: parseStations(DEFAULT_STATIONS.join(",")), sets: Object.keys(SETS), tier: "harness", pause: true, warm: 30, hold: 120, between: 30, timeout: 180, port: 0, pngs: true };
+  const o = { build: null, sample: "playground3d", out: join(root, "test-results/render-core-frame"), browser: "msedge", headless: false, size: "1280x720", arms: ARMS, loads: 2, captures: 2, stations: parseStations(DEFAULT_STATIONS.join(",")), sets: Object.keys(SETS), tier: "harness", pause: true, warm: 30, hold: 120, between: 30, timeout: 180, port: 0, pngs: true, keepTargets: false };
   const num = (flag, v, min = 0) => {
     const n = Number(v);
     if (!Number.isInteger(n) || n < min) throw new Error(`${flag} wants a whole number of ${min} or more, not "${v}"`);
@@ -96,6 +98,7 @@ export function parseArgs(argv) {
     else if (a === "--timeout") o.timeout = num(a, value(), 1);
     else if (a === "--port") o.port = num(a, value());
     else if (a === "--no-pngs") o.pngs = false;
+    else if (a === "--keep-targets") o.keepTargets = true;
     else throw new Error(`unknown option ${a}`);
   }
   if (!o.build) throw new Error("--build DIR is required: the sample's export, from `npm run export -- samples/<name> --out DIR`");
@@ -143,8 +146,13 @@ async function capture(page, o, at, station, setName) {
   const found = await page.evaluate((k) => globalThis[k].collect(), key);
   const folder = join(o.out, at.arm, `load-${at.load}`, setName, station.name, `capture-${at.capture}`);
   mkdirSync(folder, { recursive: true });
-  const targets = [];
+  const targets = [], skipped = [];
   for (const t of found.targets) {
+    // Only what the set compares is read and written (a 1280x720 half-float target is 15 MB as f32): the rest is listed.
+    if (!SETS[setName].targets.includes(t.target)) {
+      skipped.push(t.key);
+      continue;
+    }
     const bytes = Buffer.from(await page.evaluate(([k, name]) => globalThis[k].read(name), [key, t.key]), "base64");
     const image = decodeTexels(t.gpuFormat, bytes, t.width, t.height, t.bytesPerRow);
     const file = at.arm === "core" ? coreFileName(t.target) : targetFileName(t.camera, t.target);
@@ -155,7 +163,7 @@ async function capture(page, o, at, station, setName) {
   await page.evaluate((k) => globalThis[k].forget(), key);
   const notes = [...found.notes, ...held.notes];
   if (o.pngs) await page.locator("canvas").first().screenshot({ path: join(folder, "canvas.png") }).catch((err) => notes.push(`the canvas screenshot failed: ${err.message.split("\n")[0]}`));
-  const record = { arm: at.arm, load: at.load, station: station.name, set: setName, capture: at.capture, held, targets, passes: found.passes, labelled: found.labelled ?? null, notes };
+  const record = { arm: at.arm, load: at.load, station: station.name, set: setName, capture: at.capture, held, targets, notCompared: skipped, passes: found.passes, labelled: found.labelled ?? null, notes };
   writeFileSync(join(folder, "capture.json"), JSON.stringify(record, null, 2));
   console.log(`${PREFIX} ${at.arm} load ${at.load + 1} ${setName} ${station.name} capture ${at.capture + 1}: ${targets.map((t) => t.key).join(", ") || "no targets"}${notes.length ? `; ${notes.length} note(s)` : ""}`);
   return record;
@@ -263,7 +271,10 @@ export async function main(argv) {
     await server.close();
   }
   const rows = compareCaptures(captures, o.out);
+  const pruned = o.keepTargets ? 0 : pruneTargets(captures);
   const held = heldDifferences(captures);
+  // What the captures said (a target named by its place, a size that changed, a target read after the frame), once each.
+  const captureNotes = [...new Set(captures.flatMap((c) => c.notes.map((n) => `${c.arm} ${c.set}: ${n}`)))];
   for (const a of arms.values()) {
     for (const [k, v] of Object.entries(a.switches ?? {})) if (v !== (k === "frame" && a.arm === "core")) problems.push(`${a.arm}: Graphics.renderCore.${k} reads ${v}`);
     if (o.tier === "harness" && a.quality !== HARNESS_TIER) problems.push(`${a.arm}: Graphics.quality reads ${a.quality}, not ${HARNESS_TIER}`);
@@ -290,8 +301,10 @@ export async function main(argv) {
     hold: o.hold,
     between: o.between,
     heldDifferences: held,
+    captureNotes,
+    pruned,
     rows,
-    captures: captures.map((c) => ({ ...c, targets: c.targets.map((t) => ({ ...t, file: relative(o.out, t.file) })) })),
+    captures: captures.map((c) => ({ ...c, targets: c.targets.map((t) => ({ ...t, file: t.file && relative(o.out, t.file).replaceAll("\\", "/") })) })),
     problems,
   };
   const text = reportText(run);

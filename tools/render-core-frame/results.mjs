@@ -2,7 +2,7 @@
 // judges each target; this reads the target files (babylon/lib.mjs's format), cuts a camera's part out of the core's
 // shared targets, compares each pair, and writes a difference image for the first core-against-Babylon pair of each
 // target. run.mjs calls it after the page loads; it can as well be run again over a run's report.json.
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { decodeTargetFile } from "./babylon/lib.mjs";
 import { comparePair, planComparisons, rowVerdict } from "./compare.mjs";
@@ -45,4 +45,32 @@ export function compareCaptures(captures, out) {
     rows.push({ ...rowVerdict(row, results, [...new Set(errors)]), diff });
   }
   return rows;
+}
+
+/**
+ * Once compared, the target files of every capture but each arm's reference at each station and set (its first load's
+ * first capture: the one the core is compared with and the floor is measured from) are deleted, since a run at the
+ * playground's size writes about a gigabyte. Their records say `file: null, pruned: true`. Returns how many were
+ * deleted. run.mjs skips this with --keep-targets.
+ */
+export function pruneTargets(captures) {
+  const reference = new Map();
+  for (const c of captures) {
+    const k = `${c.arm}\n${c.station}\n${c.set}`;
+    const r = reference.get(k);
+    if (!r || c.load < r.load || (c.load === r.load && c.capture < r.capture)) reference.set(k, c);
+  }
+  const keep = new Set(reference.values());
+  let deleted = 0;
+  for (const c of captures) {
+    if (keep.has(c)) continue;
+    for (const t of c.targets) {
+      if (!t.file) continue;
+      rmSync(t.file, { force: true });
+      t.file = null;
+      t.pruned = true;
+      deleted++;
+    }
+  }
+  return deleted;
 }

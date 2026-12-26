@@ -58,6 +58,9 @@ test("a floor that is not near zero, a scene that moved and the problems are sai
   assert.deepEqual(floorsNotNearZero([moving, row("canvas", "equal within §10.2 (i)")]), ["scene/colour cam0.scene_colour"]);
   const depthOnly = row("depth", "x", { floor: { within: { ...zero, depthSteps: 2 }, across: null } });
   assert.deepEqual(floorsNotNearZero([depthOnly]), ["scene/colour cam0.depth"], "more than one depth step is not near zero");
+  const noted = reportText(run([moving], { captureNotes: ["core colour: surface.finish: drawn in no render pass of the capture; read after the frame"], pruned: 12 }));
+  assert.match(noted, /capture note: core colour: surface.finish: drawn in no render pass/);
+  assert.match(noted, /12 target file\(s\) of later captures deleted once compared/);
   const text = reportText(run([moving], { heldDifferences: ["core load 1 colour capture 0 at scene: Time.time 0.5 (the first capture's 0)"], problems: ["the scene was not held"] }));
   assert.match(text, /scene held: NO, it differs between captures:\n {2}core load 1/);
   assert.match(text, /noise floor near zero: NO, Babylon against Babylon differs at scene\/colour cam0.scene_colour/);

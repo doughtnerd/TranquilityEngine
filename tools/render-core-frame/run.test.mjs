@@ -4,12 +4,12 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { call, coreFileName, loadOrder, parseArgs, usage } from "./run.mjs";
 
-test("the defaults: both arms, two loads each, two captures, three stations, both sets, the harness tier, the paused start", () => {
+test("the defaults: both arms, two loads each, two captures, two stations, both sets, the harness tier, the paused start", () => {
   const o = parseArgs(["--build", "out/pg"]);
   assert.equal(o.build, "out/pg");
   assert.deepEqual(o.arms, ["babylon", "core"]);
   assert.deepEqual([o.loads, o.captures, o.warm, o.hold, o.between], [2, 2, 30, 120, 30]);
-  assert.deepEqual(o.stations.map((s) => s.name), ["scene", "yaw15", "yaw-15"]);
+  assert.deepEqual(o.stations.map((s) => s.name), ["scene", "yaw15"]);
   assert.deepEqual(o.sets, ["geometry", "colour"]);
   assert.equal(o.tier, "harness");
   assert.equal(o.pause, true);

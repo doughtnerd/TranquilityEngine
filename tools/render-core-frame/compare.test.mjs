@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { encodeTargetFile } from "./babylon/lib.mjs";
 import { SETS, cameraRects, comparePair, flipRows, floorNearZero, heldDifferences, planComparisons, rowVerdict, targetKey } from "./compare.mjs";
-import { compareCaptures } from "./results.mjs";
+import { compareCaptures, pruneTargets } from "./results.mjs";
 
 const SAMPLE = { r32float: ["f32", 1], rgba16float: ["f32", 4], depth32float: ["f32", 1], rgba8unorm: ["u8", 4], bgra8unorm: ["u8", 4] };
 const image = (format, width, height, f = () => 0.5) => {
@@ -140,6 +140,21 @@ test("on disk: a target of another size is not comparable, said in the row", () 
     const row = compareCaptures(caps, join(dir, "out")).find((r) => r.target === "scene_colour");
     assert.equal(row.status, "not comparable");
     assert.match(row.notes[0], /core-against-Babylon pair can't be compared: a 4x2x4 f32 image and a 2x2x4 f32 one/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("once compared, only each arm's first capture at a station and set keeps its target files", () => {
+  const dir = scratch();
+  try {
+    const caps = run(dir, "colour", () => ({ "cam0.scene_colour": ["rgba16float", image("rgba16float", 4, 2)] }), () => ({ "surface.scene_colour": ["rgba16float", image("rgba16float", 4, 2)] }));
+    compareCaptures(caps, join(dir, "out"));
+    assert.equal(pruneTargets(caps), 6);
+    const kept = caps.filter((c) => c.targets[0].file);
+    assert.deepEqual(kept.map((c) => [c.arm, c.load, c.capture]), [["babylon", 0, 0], ["core", 0, 0]]);
+    assert.ok(kept.every((c) => existsSync(c.targets[0].file)));
+    assert.ok(caps.filter((c) => !c.targets[0].file).every((c) => c.targets[0].pruned === true));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

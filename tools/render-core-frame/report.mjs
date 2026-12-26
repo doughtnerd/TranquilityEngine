@@ -33,6 +33,8 @@ export function reportText(run) {
   lines.push(held.length ? `scene held: NO, it differs between captures:\n${held.map((l) => `  ${l}`).join("\n")}` : "scene held: the same clock, camera poses and mesh renderer poses in every capture of a station");
   const notNear = floorsNotNearZero(run.rows);
   lines.push(notNear.length ? `noise floor near zero: NO, Babylon against Babylon differs at ${notNear.join(", ")}` : "noise floor near zero: yes, Babylon against Babylon is within §10.2 (i) at every target it made");
+  for (const n of run.captureNotes ?? []) lines.push(`capture note: ${n}`);
+  if (run.pruned) lines.push(`${run.pruned} target file(s) of later captures deleted once compared (--keep-targets keeps them)`);
   let group = "";
   for (const r of run.rows) {
     const g = `${r.station} / ${r.set} / camera ${r.camera}`;
