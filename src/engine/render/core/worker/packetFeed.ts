@@ -1,0 +1,105 @@
+/**
+ * @internal The page's end of a frame for the core frame in a worker (ADR 0834 decision 7; task W1): a feed of the
+ * page core's host (`feeds.ts`), whose frames end with the worker's packet in place of `plan`
+ * (`CoreHostOptions.packets`; `render_core::scene::packet`, `protocol.ts` says what travels), and the copy of that
+ * packet out of the core's memory into a buffer the surface transfers to the worker.
+ *
+ * **Before `frame_begin`** ({@link PacketFeed.prepare}) it asks the frame arena, where the host packs, for the room a
+ * packet needs, and asks for a full resync (`FrameInputs.fullResync`) when the worker must be brought whole to the
+ * page's rows: the first packet, after one that did not fit, after one that was not sent, and after one the worker
+ * dropped. **After the frame** ({@link PacketFeed.collect}) it copies the packet out, unless the worker holds as many
+ * as it may: the packet is then not sent (`packet_merge` is B17's and the page-side store's) and the next is whole, so
+ * nothing written meanwhile is lost.
+ *
+ * **Room:** the arena is asked for {@link FIRST_ROOM} bytes, doubled after a packet that did not fit (up to
+ * {@link MOST_ROOM}); the host keeps the largest capacity a frame asked for.
+ *
+ * A frame allocates two typed-array views (the buffer handed back arrives as a new object; the packet's bytes) and no
+ * buffer once the surface's pool holds them (it hands them back after the worker has taken them).
+ */
+import type { CoreHost, FrameCapacities, FrameInputs, PlanResult } from "../CoreHost";
+import type { CoreFeed } from "../feeds";
+
+/** The arena's first size for a packet: a mid-sized scene's whole tables (`render_core::scene::packet::pack`'s rule). */
+const FIRST_ROOM = 1 << 20;
+/** The most the arena is grown to for a packet. */
+const MOST_ROOM = 1 << 28;
+
+/** A packet copied out of the core's memory: its first `length` bytes of `buffer`. The feed's one object, filled again each frame. */
+export interface Packet {
+  buffer: ArrayBuffer;
+  length: number;
+}
+
+/** Where the feed takes its buffers and whether it may send: the surface's. */
+export interface PacketSink {
+  /** The worker may take another packet now (it holds fewer than the surface lets it). */
+  sending(): boolean;
+  /** A buffer of at least `length` bytes: one the worker handed back, or a new one. */
+  buffer(length: number): ArrayBuffer;
+}
+
+/** See the file's header. */
+export class PacketFeed implements CoreFeed {
+  readonly part = null;
+  private room = FIRST_ROOM;
+  /** The next frame is a full resync. */
+  private resync = true;
+  private readonly packet: Packet = { buffer: new ArrayBuffer(0), length: 0 };
+  /** The core's memory as bytes: made again only when the memory grew. */
+  private heap: Uint8Array | null = null;
+
+  constructor(private readonly sink: PacketSink) {}
+
+  prepare(_host: CoreHost, capacities: FrameCapacities, settings: FrameInputs): void {
+    if (capacities.arenaBytes < this.room) capacities.arenaBytes = this.room;
+    if (this.resync) settings.fullResync = true;
+  }
+
+  write(): void {}
+
+  apply(): void {}
+
+  detach(): void {}
+
+  /**
+   * After the host's frame (`summary`): the frame's packet, copied out of the core's memory, or null when there is none
+   * to send (the frame was refused, the packet did not fit, or the worker holds as many as it may). The object is the
+   * feed's and is filled again by the next frame: post its buffer before then.
+   */
+  collect(host: CoreHost, summary: PlanResult): Packet | null {
+    const length = host.packetLength;
+    if (summary.refused) {
+      // Refused by the core: nothing was read, and the next frame packs what this one wrote. A feed that threw after
+      // the packet was made (the host refuses that frame too): its rows were read, so the next packet is whole.
+      if (length !== 0) this.resync = true;
+      return null;
+    }
+    if (length === 0) {
+      // Did not fit: the next frame asks for more and resyncs, since this frame's rows were read.
+      this.room = Math.min(MOST_ROOM, Math.max(this.room, host.sent.arenaBytes) * 2);
+      this.resync = true;
+      return null;
+    }
+    if (!this.sink.sending()) {
+      this.resync = true;
+      return null;
+    }
+    this.resync = false;
+    const memory = host.memory;
+    const at = memory.call.arena_ptr() >>> 0;
+    const heap = memory.memory.buffer;
+    if (this.heap?.buffer !== heap) this.heap = new Uint8Array(heap);
+    const buffer = this.sink.buffer(length);
+    // A view of the buffer the worker handed back (each arrives as a new object), and one of the packet's bytes.
+    new Uint8Array(buffer, 0, length).set(this.heap.subarray(at, at + length));
+    this.packet.buffer = buffer;
+    this.packet.length = length;
+    return this.packet;
+  }
+
+  /** The next packet brings the worker whole to the page's rows (a worker that dropped one). */
+  resyncNext(): void {
+    this.resync = true;
+  }
+}

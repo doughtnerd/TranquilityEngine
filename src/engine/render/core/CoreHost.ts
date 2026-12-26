@@ -289,6 +289,13 @@ export interface CoreHostOptions {
    * The core frame's own flag (layout revision 8, task C16) is set here once declared. Default false.
    */
   readonly wholeFrame?: boolean;
+  /**
+   * Task W1: the host's frames end with the worker's packet in place of `plan` (`packet_pack` into the frame arena;
+   * `render_core::scene::packet`): the page's core of a core frame drawn in a worker (`worker/pageFrame.ts`), whose
+   * worker plans. A frame's summary then holds its number and whether it was refused, nothing planned; no feed
+   * applies; {@link CoreHost.packetLength} says how long the packet is. Default false.
+   */
+  readonly packets?: boolean;
 }
 
 /** See the file's header. */
@@ -319,7 +326,7 @@ export class CoreHost {
     const status = memory.call.core_init(config, CORE_CONFIG.stride);
     if (status !== STATUS_OK) throw new Error(`The render core did not start: core_init returned status ${status}.`);
     slot.released = new Promise((done) => (slot.release = done));
-    return (slot.current = new CoreHost(feeds, memory, device, options.wholeFrame === true));
+    return (slot.current = new CoreHost(feeds, memory, device, options.wholeFrame === true, options.packets === true));
   }
 
   /** The scene's rows: tables 1 to 5. */
@@ -401,6 +408,8 @@ export class CoreHost {
     readonly device: CoreDevice,
     /** The host serves the core frame and ignores the hybrid switches (`CoreHostOptions.wholeFrame`). */
     private readonly wholeFrame: boolean,
+    /** The host's frames end with the worker's packet (`CoreHostOptions.packets`). */
+    private readonly packets: boolean,
   ) {
     this.meshes = new MeshWriter(memory, this.open);
     this.handles = new Handles(memory);
@@ -428,6 +437,7 @@ export class CoreHost {
    */
   frame(clock: FrameClock): PlanResult {
     const c = this.capacities, s = this.settings;
+    this.packed = 0;
     c.drawables = c.batches = c.meshes = c.submeshes = c.materials = 0;
     c.views = c.passes = c.cascades = c.visSlots = c.instances = c.ranges = c.casters = c.arenaBytes = c.logRows = 0;
     c.lights = c.lodGroups = c.paletteJoints = 0;
@@ -460,9 +470,9 @@ export class CoreHost {
         threw = true;
       }
     }
-    const summary = this.plan();
+    const summary = this.packets ? this.pack() : this.plan();
     if (threw) summary.refused = true;
-    else if (!summary.refused) {
+    else if (!summary.refused && !this.packets) {
       try {
         for (i = 0; i < feeds.length; i++) if (runs(feeds[i]!)) feeds[i]!.apply(this, summary);
       } catch (err) {
@@ -646,6 +656,45 @@ export class CoreHost {
     out.drawCalls = data.getUint32(at + f.drawCalls.offset, true);
     out.triangles = data.getUint32(at + f.triangles.offset, true);
     for (let i = 0; i < out.stageUs.length; i++) out.stageUs[i] = data.getUint32(at + f.stageUs.offset + i * 4, true);
+    this.readErrors();
+    return out;
+  }
+
+  /**
+   * Task W1: the length in bytes of the last frame's worker packet, at `memory.call.arena_ptr()` (`CoreHostOptions.packets`).
+   * 0 when that frame made none: refused, or the packet did not fit the arena (`sent.arenaBytes`; a feed asks for more
+   * room in `prepare`, and for a full resync, since the frame's rows were read). It holds until the next call on the
+   * may-grow list.
+   */
+  get packetLength(): number {
+    return this.packed;
+  }
+
+  private packed = 0;
+
+  /**
+   * Task W1: `packet_pack` in place of {@link plan} (`CoreHostOptions.packets`): the scene's own stage reads the frees
+   * and the logs into the worker's packet, in the frame arena, and no other stage runs. Closes the write window as
+   * `plan` does. The summary holds the frame's number and whether it was refused, every count 0.
+   */
+  private pack(): PlanResult {
+    const memory = this.memory;
+    for (let i = 0; i < ROW_TABLE_IDS.length; i++) {
+      const t = ROW_TABLE_IDS[i]!;
+      const stale = this.meshes.takeStale(t);
+      if (stale) memory.call.table_stale(t, stale);
+    }
+    const at = this.refused ? 0 : memory.call.arena_ptr() >>> 0;
+    this.packed = at === 0 ? 0 : memory.call.packet_pack(at, this.sent.arenaBytes) >>> 0;
+    this.opened = false;
+    this.meshes.close();
+    memory.sync();
+    const out = this.summary;
+    out.frame = this.settings.frame;
+    out.refused = this.refused;
+    out.fullResync = false;
+    out.viewCount = out.passCount = out.rangeCount = out.instanceCount = out.casterCount = out.movedCount = out.drawCalls = out.triangles = 0;
+    out.stageUs.fill(0);
     this.readErrors();
     return out;
   }
