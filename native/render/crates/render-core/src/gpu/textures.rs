@@ -1,0 +1,866 @@
+//! The core's texture table (`core-frame.md` §5.2, task C15's texture half): the textures a material row names
+//! (`Material.base_color_texture`, `normal_texture`, `metal_rough_texture`, `emissive_texture`, layout revision 8), made
+//! from bytes the host sends (`texture_alloc`, `texture_stage`, `texture_write`, `texture_free`; `render-wasm`'s
+//! `exports/textures.rs`), and what a pass binds for one ([`GpuContext::material_binding`]).
+//!
+//! **A handle** is a `TextureId` of the table, never 0: the slot's index plus one in the low 16 bits and the slot's
+//! generation in the high 16. A freed handle's slot is given to a later texture with the next generation, so a handle
+//! kept past its free names nothing (it resolves to the fallback), never another texture.
+//!
+//! **Formats by use** ([`texture_format`]): a colour texture (base colour, emissive) is `rgba8unorm-srgb`, which the
+//! hardware decodes to linear when it is sampled, as Babylon's `gammaSpace` textures are (the template's
+//! `MaterialTexture::srgb`); a data texture (normals, metal and roughness) is `rgba8unorm`, read as it is.
+//!
+//! **Mips** ([`GENERATE_MIPS`]): a texture allocated with `mips` 0 has the full chain (`floor(log2(max(w, h))) + 1`
+//! levels); the host writes level 0 and the core makes the rest on the GPU, each level drawn from the one above with a
+//! linear sampler at the new level's texel centres: a 2 × 2 box filter of the level above, in linear light for an sRGB
+//! texture (sampling an `-srgb` view decodes, writing one encodes). That is Babylon's WebGPU mip generation
+//! (`@babylonjs/core/Engines/WebGPU/webgpuTextureManager.js`, `generateMipmaps`, 910 to 990: a fullscreen draw per level
+//! that samples the level above through a `minFilter: "linear"` sampler, 488) and what WebGL's `generateMipmap` does
+//! in the browsers. A texture allocated with `mips` n ≥ 1 has n levels, every one of them the host's to write (an asset
+//! that already has its mips). The draws run where the context collects ([`GpuContext::collect`], once a frame, after
+//! the passes), once the pipeline of the texture's format is ready; the texture is drawn from the frame after.
+//!
+//! **Ready.** A texture is bound once it is whole: its level 0 written and its chain made, or every level written. Until
+//! then, and for handle 0, [`GpuContext::material_binding`] answers the fallback: a white texel (the factor alone) for
+//! the base colour, the metal and roughness and the emissive texture, a flat normal for the normal map.
+//!
+//! **Samplers** from a material's `sampler` column (`material_sampler`'s bits, `MATERIAL_SAMPLER_BITS` a texture): one
+//! sampler a combination, made once a device. Clear bits read repeated and trilinear with anisotropy 4, Babylon's
+//! `TRILINEAR_SAMPLINGMODE` with its default level (`baseTexture.pure.js` 882: `DEFAULT_ANISOTROPIC_FILTERING_LEVEL = 4`,
+//! applied to trilinear sampling, `webgpuCacheSampler.js` 225 to 239); `CLAMP_U`, `CLAMP_V` clamp to the edge;
+//! `NEAREST` reads the nearest texel of level 0 (Babylon's `NEAREST_SAMPLINGMODE` with no mips).
+//!
+//! **A replaced device.** The table keeps every handle and what it describes across an attach; the texture itself is
+//! dead with its device, so on a new one every texture is not ready (the fallback is bound) until the host writes its
+//! bytes again, as `api-and-models.md` §5.4 has it ("texture bytes are dropped after upload and fetched again through
+//! the host after a lost device"). The host's side of that is `frame/materialTextures.ts` (its re-fetch: task F7).
+//!
+//! **Memory.** The slots grow when a texture is allocated (class A2, between frames); the staging block grows to the
+//! largest level the host sends and is given back after each write. A frame allocates nothing here: the mip draws use
+//! a fixed array, and a frame with nothing to draw touches nothing.
+
+use alloc::vec::Vec;
+
+use render_abi::Status;
+use render_device::{
+    shader_stage, AddressMode, BindGroupDesc, BindGroupEntry, BindGroupId, BindGroupLayoutDesc,
+    BindGroupLayoutEntry, BindGroupLayoutId, BindingResource, BindingType, ColorAttachment,
+    ColorLoad, ColorTarget, CullMode, Device, DeviceResult, FilterMode, FrontFace, PassCommand,
+    PipelineId, PipelineState, RenderPassDesc, RenderPipelineDesc, SamplerBinding, SamplerDesc,
+    SamplerId, ShaderId, TextureAspect, TextureDesc, TextureDimension, TextureFormat, TextureId,
+    TextureSampleType, TextureViewDesc, TextureViewDimension, TextureViewId, TextureWrite,
+    Topology,
+};
+
+use super::bind::Resource;
+use super::{GpuContext, Label};
+
+/// The formats `texture_alloc` takes (its `fmt`). Not yet in `render-abi` (a constant for layout revision 9).
+pub mod texture_format {
+    /// `rgba8unorm-srgb`: a colour texture (base colour, emissive), decoded to linear when sampled.
+    pub const RGBA8_SRGB: u32 = 1;
+    /// `rgba8unorm`: a data texture (normals, metal and roughness), read as it is.
+    pub const RGBA8: u32 = 2;
+}
+
+/// `texture_alloc`'s `mips` for the full chain, made by the core from level 0.
+pub const GENERATE_MIPS: u32 = 0;
+
+/// Bits of a handle that hold the slot (its index plus one).
+const INDEX_BITS: u32 = 16;
+const INDEX_MASK: u32 = (1 << INDEX_BITS) - 1;
+/// The most slots: every index plus one fits in [`INDEX_BITS`].
+pub const MAX_TEXTURES: usize = INDEX_MASK as usize;
+/// The most levels a texture has (a side of 32768).
+const MAX_LEVELS: usize = 16;
+/// Bytes of a texel of both formats.
+const TEXEL: u32 = 4;
+
+/// The mip pass's WGSL: a fullscreen triangle that samples the level above at the new level's texel centres.
+const MIPS_WGSL: &str = r"
+@group(0) @binding(0) var source: texture_2d<f32>;
+@group(0) @binding(1) var source_sampler: sampler;
+
+struct Varyings {
+    @builtin(position) position: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+};
+
+@vertex
+fn vs_main(@builtin(vertex_index) index: u32) -> Varyings {
+    let uv = vec2<f32>(f32((index << 1u) & 2u), f32(index & 2u));
+    var out: Varyings;
+    out.position = vec4<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, 0.0, 1.0);
+    out.uv = uv;
+    return out;
+}
+
+@fragment
+fn fs_main(in: Varyings) -> @location(0) vec4<f32> {
+    return textureSampleLevel(source, source_sampler, in.uv, 0.0);
+}
+";
+
+/// What a pass binds for one texture of a material row ([`GpuContext::material_binding`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MaterialBinding {
+    /// The view to bind: the texture's whole view, or the fallback's.
+    pub view: TextureViewId,
+    /// The view's generation, for the bind-group cache ([`super::BindEntry::generation`]).
+    pub generation: u32,
+    /// The sampler the row's `sampler` bits of this texture name.
+    pub sampler: SamplerId,
+    /// Whether `view` is the row's texture (whole and on this device); false for the fallback. A pass may leave the
+    /// texture's variant bit off when it is false (the fallback is drawn as "no texture").
+    pub textured: bool,
+}
+
+/// One texture of the table.
+#[derive(Clone, Copy, Debug, Default)]
+struct Slot {
+    /// The handle's high bits while live; stepped at each free.
+    generation: u32,
+    live: bool,
+    width: u32,
+    height: u32,
+    levels: u32,
+    srgb: bool,
+    /// The core makes levels 1 and up.
+    generate: bool,
+    /// On the context's device; null until made there.
+    texture: TextureId,
+    view: TextureViewId,
+    view_generation: u32,
+    /// Bit `m`: level `m` written on this device.
+    written: u32,
+    ready: bool,
+    /// Waiting for its chain to be made.
+    pending: bool,
+}
+
+impl Slot {
+    fn format(&self) -> TextureFormat {
+        if self.srgb {
+            TextureFormat::Rgba8UnormSrgb
+        } else {
+            TextureFormat::Rgba8Unorm
+        }
+    }
+
+    /// Width and height of level `level`.
+    fn level_size(&self, level: u32) -> (u32, u32) {
+        ((self.width >> level).max(1), (self.height >> level).max(1))
+    }
+}
+
+/// A texture of the table's own (a fallback) on the current device.
+#[derive(Clone, Copy, Debug, Default)]
+struct Own {
+    texture: TextureId,
+    view: TextureViewId,
+    generation: u32,
+}
+
+/// The mip pass's objects on the current device.
+#[derive(Clone, Copy, Debug, Default)]
+struct MipPass {
+    shader: ShaderId,
+    layout: BindGroupLayoutId,
+    sampler: SamplerId,
+    /// `rgba8unorm-srgb`, then `rgba8unorm`.
+    pipelines: [PipelineId; 2],
+}
+
+/// The table: its slots and the device objects it shares.
+#[derive(Debug, Default)]
+pub(crate) struct TextureTable {
+    slots: Vec<Slot>,
+    free: Vec<u32>,
+    /// Slots whose chain waits to be made.
+    pending: Vec<u32>,
+    /// What the host writes a level into before `texture_write` (`texture_stage`).
+    staging: Vec<u8>,
+    /// Counts every view the table made: a view's generation.
+    views_made: u32,
+    live: u32,
+    /// By `material_sampler` bits (3 used): the sampler of each combination, null until made.
+    samplers: [SamplerId; 8],
+    white: Own,
+    flat: Own,
+    mips: MipPass,
+}
+
+impl TextureTable {
+    /// The slot `handle` names, live.
+    fn resolve(&self, handle: u32) -> Option<usize> {
+        let index = (handle & INDEX_MASK).checked_sub(1)? as usize;
+        let slot = self.slots.get(index)?;
+        (slot.live && slot.generation == handle >> INDEX_BITS).then_some(index)
+    }
+
+    fn next_view_generation(&mut self) -> u32 {
+        self.views_made = self.views_made.wrapping_add(1).max(1);
+        self.views_made
+    }
+
+    /// Every id of the device before forgotten, nothing destroyed: the context met another device.
+    pub(crate) fn forget_device(&mut self) {
+        for slot in &mut self.slots {
+            slot.texture = TextureId::NULL;
+            slot.view = TextureViewId::NULL;
+            slot.written = 0;
+            slot.ready = false;
+            slot.pending = false;
+        }
+        self.pending.clear();
+        self.samplers = [SamplerId::NULL; 8];
+        self.white = Own::default();
+        self.flat = Own::default();
+        self.mips = MipPass::default();
+    }
+
+    /// Textures allocated and not freed.
+    pub(crate) fn live(&self) -> u32 {
+        self.live
+    }
+}
+
+/// Levels of the full chain of a `width` × `height` texture.
+pub fn full_chain(width: u32, height: u32) -> u32 {
+    32 - width.max(height).max(1).leading_zeros()
+}
+
+impl GpuContext {
+    /// `texture_alloc`'s body: a texture of `width` × `height` (`depth` 1: material textures are 2D) in `format`
+    /// ([`texture_format`]) with `mips` levels ([`GENERATE_MIPS`]: the full chain, made by the core). Returns its
+    /// handle; 0 when refused: a size of 0 or past the device's largest, a depth other than 1, an unknown format, more
+    /// levels than the chain has, or no room. Without a device the handle is given and the texture is made on the
+    /// device its first write finds.
+    pub fn texture_alloc<D: Device>(
+        &mut self,
+        device: Option<&mut D>,
+        size: [u32; 3],
+        format: u32,
+        mips: u32,
+    ) -> u32 {
+        let [width, height, depth] = size;
+        let srgb = match format {
+            texture_format::RGBA8_SRGB => true,
+            texture_format::RGBA8 => false,
+            _ => return 0,
+        };
+        let chain = full_chain(width, height);
+        if width == 0 || height == 0 || depth != 1 || mips > chain || chain as usize > MAX_LEVELS {
+            return 0;
+        }
+        let table = &mut self.table;
+        let index = match table.free.pop() {
+            Some(index) => index as usize,
+            None => {
+                if table.slots.len() >= MAX_TEXTURES || table.slots.try_reserve(1).is_err() {
+                    return 0;
+                }
+                table.slots.push(Slot::default());
+                table.slots.len() - 1
+            }
+        };
+        // room to give it back and to wait for its chain, so neither ever allocates
+        let slots = table.slots.len();
+        if table
+            .free
+            .try_reserve(slots.saturating_sub(table.free.len()))
+            .is_err()
+            || table
+                .pending
+                .try_reserve(slots.saturating_sub(table.pending.len()))
+                .is_err()
+        {
+            table.free.push(index as u32);
+            return 0;
+        }
+        let generation = table.slots[index].generation.max(1);
+        table.slots[index] = Slot {
+            generation,
+            live: true,
+            width,
+            height,
+            levels: if mips == GENERATE_MIPS { chain } else { mips },
+            srgb,
+            generate: mips == GENERATE_MIPS && chain > 1,
+            ..Slot::default()
+        };
+        table.live += 1;
+        let handle = (generation << INDEX_BITS) | (index as u32 + 1);
+        if let Some(device) = device {
+            self.sync(device);
+            if width.max(height) > device.caps().max_texture_size.max(1)
+                || self.make_slot(device, index).is_err()
+            {
+                self.texture_free(Some(device), handle);
+                return 0;
+            }
+        }
+        handle
+    }
+
+    /// `texture_stage`'s body: room for `len` bytes, where the host writes one level before `texture_write` names it.
+    /// Valid until the next `texture_stage`, `texture_write` or `texture_free`. Null when refused.
+    pub fn texture_stage(&mut self, len: u32) -> *mut u8 {
+        let staging = &mut self.table.staging;
+        staging.clear();
+        if staging.try_reserve_exact(len as usize).is_err() {
+            return core::ptr::null_mut();
+        }
+        staging.resize(len as usize, 0);
+        staging.as_mut_ptr()
+    }
+
+    /// `texture_write`'s body: `data` into level `mip` of texture `handle`: the level's texels, rows top to bottom as
+    /// the texture is sampled, tightly packed (`width × 4` bytes a row). Returns `Ok`; `BadArgument` for a handle that
+    /// is not live, a level the texture has not (or one the core makes), or a length that is not the level's;
+    /// `Device` when the device refused. Gives the staging block back.
+    pub fn texture_write<D: Device>(
+        &mut self,
+        device: &mut D,
+        handle: u32,
+        mip: u32,
+        data: &[u8],
+    ) -> Status {
+        self.sync(device);
+        let status = self.write_level(device, handle, mip, data);
+        self.table.staging = Vec::new();
+        status
+    }
+
+    fn write_level<D: Device>(
+        &mut self,
+        device: &mut D,
+        handle: u32,
+        mip: u32,
+        data: &[u8],
+    ) -> Status {
+        let Some(index) = self.table.resolve(handle) else {
+            return Status::BadArgument;
+        };
+        let slot = self.table.slots[index];
+        if mip >= slot.levels || (slot.generate && mip != 0) {
+            return Status::BadArgument;
+        }
+        let (width, height) = slot.level_size(mip);
+        if data.len() as u64 != u64::from(width) * u64::from(height) * u64::from(TEXEL) {
+            return Status::BadArgument;
+        }
+        if slot.texture.is_null() && self.make_slot(device, index).is_err() {
+            return Status::Device;
+        }
+        let texture = self.table.slots[index].texture;
+        let write = TextureWrite {
+            mip,
+            origin: [0, 0, 0],
+            size: [width, height, 1],
+            bytes_per_row: width * TEXEL,
+            rows_per_image: height,
+        };
+        if device.texture_write(texture, &write, data).is_err() {
+            return Status::Device;
+        }
+        let table = &mut self.table;
+        let slot = &mut table.slots[index];
+        slot.written |= 1 << mip;
+        if slot.generate {
+            if !slot.pending {
+                slot.pending = true;
+                table.pending.push(index as u32);
+            }
+        } else if slot.written == (1u32 << slot.levels) - 1 {
+            slot.ready = true;
+        }
+        Status::Ok
+    }
+
+    /// `texture_free`'s body: ends texture `handle`; its slot goes to a later texture with the next generation. What it
+    /// was on `device` is destroyed (with the cached groups that bind its view); without a device its ids are only
+    /// forgotten (they are dead with the device they were of). Returns `Ok`, or `BadArgument` for a handle that is not
+    /// live.
+    pub fn texture_free<D: Device>(&mut self, device: Option<&mut D>, handle: u32) -> Status {
+        let Some(index) = self.table.resolve(handle) else {
+            return Status::BadArgument;
+        };
+        let slot = self.table.slots[index];
+        if let Some(device) = device {
+            self.sync(device);
+            // the sync may have forgotten the ids: read them again
+            let slot = self.table.slots[index];
+            if !slot.view.is_null() {
+                self.forget(device, Resource::View(slot.view.0));
+                device.texture_view_destroy(slot.view);
+            }
+            device.texture_destroy(slot.texture);
+        }
+        let table = &mut self.table;
+        if slot.pending {
+            table.pending.retain(|&waiting| waiting as usize != index);
+        }
+        let next = (slot.generation + 1) & INDEX_MASK;
+        table.slots[index] = Slot {
+            generation: next.max(1),
+            ..Slot::default()
+        };
+        table.free.push(index as u32);
+        table.live -= 1;
+        Status::Ok
+    }
+
+    /// Textures allocated and not freed.
+    pub fn textures_allocated(&self) -> u32 {
+        self.table.live()
+    }
+
+    /// What a pass binds for texture `which` (`MATERIAL_TEXTURE_*`: 0 base colour, 1 normal, 2 metal and roughness,
+    /// 3 emissive) of a material row whose column holds `handle` and whose `sampler` column holds `sampler_column`: the
+    /// texture's view when it is whole on `device`, else the fallback (white, or a flat normal for `which` 1), with the
+    /// sampler that texture's bits name. Refused with the device's refusal when a fallback or a sampler can't be made.
+    pub fn material_binding<D: Device>(
+        &mut self,
+        device: &mut D,
+        which: u32,
+        handle: u32,
+        sampler_column: u32,
+    ) -> DeviceResult<MaterialBinding> {
+        self.sync(device);
+        let bits = (sampler_column >> (which * 4)) & 0x7;
+        let sampler = self.material_sampler(device, bits)?;
+        if let Some(index) = self.table.resolve(handle) {
+            let slot = &self.table.slots[index];
+            if slot.ready && !slot.view.is_null() {
+                return Ok(MaterialBinding {
+                    view: slot.view,
+                    generation: slot.view_generation,
+                    sampler,
+                    textured: true,
+                });
+            }
+        }
+        let own = self.fallback(device, which == 1)?;
+        Ok(MaterialBinding {
+            view: own.view,
+            generation: own.generation,
+            sampler,
+            textured: false,
+        })
+    }
+
+    /// The sampler of `bits` (`material_sampler`'s three), made on first use on this device.
+    fn material_sampler<D: Device>(
+        &mut self,
+        device: &mut D,
+        bits: u32,
+    ) -> DeviceResult<SamplerId> {
+        let held = self.table.samplers[bits as usize];
+        if !held.is_null() {
+            return Ok(held);
+        }
+        let axis = |clamp: u32| {
+            if bits & (1 << clamp) != 0 {
+                AddressMode::ClampToEdge
+            } else {
+                AddressMode::Repeat
+            }
+        };
+        let nearest = bits & 4 != 0;
+        let text = Label::new(
+            "frame",
+            "material",
+            if nearest { "nearest" } else { "trilinear" },
+        )
+        .text()?;
+        let sampler = device.sampler_create(&SamplerDesc {
+            label: text.as_str(),
+            address: [axis(0), axis(1), AddressMode::Repeat],
+            mag: if nearest {
+                FilterMode::Nearest
+            } else {
+                FilterMode::Linear
+            },
+            min: if nearest {
+                FilterMode::Nearest
+            } else {
+                FilterMode::Linear
+            },
+            mip: if nearest {
+                FilterMode::Nearest
+            } else {
+                FilterMode::Linear
+            },
+            compare: None,
+            lod_min: 0.0,
+            lod_max: if nearest { 0.0 } else { 32.0 },
+            anisotropy: if nearest { 1 } else { 4 },
+        })?;
+        self.made += 1;
+        self.table.samplers[bits as usize] = sampler;
+        Ok(sampler)
+    }
+
+    /// The fallback texture (a flat normal when `flat`, else white), made on first use on this device.
+    fn fallback<D: Device>(&mut self, device: &mut D, flat: bool) -> DeviceResult<Own> {
+        let held = if flat {
+            self.table.flat
+        } else {
+            self.table.white
+        };
+        if !held.view.is_null() {
+            return Ok(held);
+        }
+        let (name, texel) = if flat {
+            ("flat-normal", [128u8, 128, 255, 255])
+        } else {
+            ("white", [255u8; 4])
+        };
+        let text = Label::new("frame", "material", name).text()?;
+        let texture = device.texture_create(&TextureDesc {
+            label: text.as_str(),
+            width: 1,
+            height: 1,
+            depth_or_layers: 1,
+            mip_levels: 1,
+            samples: 1,
+            dimension: TextureDimension::D2,
+            format: TextureFormat::Rgba8Unorm,
+            usage: render_device::texture_usage::TEXTURE_BINDING
+                | render_device::texture_usage::COPY_DST,
+        })?;
+        let write = TextureWrite {
+            mip: 0,
+            origin: [0, 0, 0],
+            size: [1, 1, 1],
+            bytes_per_row: TEXEL,
+            rows_per_image: 1,
+        };
+        let view = device
+            .texture_write(texture, &write, &texel)
+            .and_then(|()| device.texture_view_create(texture, &whole_view(text.as_str(), 0)));
+        let view = match view {
+            Ok(view) => view,
+            Err(error) => {
+                device.texture_destroy(texture);
+                return Err(error);
+            }
+        };
+        self.made += 2;
+        let own = Own {
+            texture,
+            view,
+            generation: self.table.next_view_generation(),
+        };
+        if flat {
+            self.table.flat = own;
+        } else {
+            self.table.white = own;
+        }
+        Ok(own)
+    }
+
+    /// Makes slot `index`'s texture and whole view on `device` (the context is in its epoch).
+    fn make_slot<D: Device>(&mut self, device: &mut D, index: usize) -> DeviceResult<()> {
+        let slot = self.table.slots[index];
+        let text = Label::new(
+            "frame",
+            "material",
+            if slot.srgb { "colour" } else { "data" },
+        )
+        .text()?;
+        let mut usage =
+            render_device::texture_usage::TEXTURE_BINDING | render_device::texture_usage::COPY_DST;
+        if slot.generate {
+            usage |= render_device::texture_usage::RENDER_ATTACHMENT;
+        }
+        let texture = device.texture_create(&TextureDesc {
+            label: text.as_str(),
+            width: slot.width,
+            height: slot.height,
+            depth_or_layers: 1,
+            mip_levels: slot.levels,
+            samples: 1,
+            dimension: TextureDimension::D2,
+            format: slot.format(),
+            usage,
+        })?;
+        let view = match device.texture_view_create(texture, &whole_view(text.as_str(), 0)) {
+            Ok(view) => view,
+            Err(error) => {
+                device.texture_destroy(texture);
+                return Err(error);
+            }
+        };
+        self.made += 2;
+        let generation = self.table.next_view_generation();
+        let slot = &mut self.table.slots[index];
+        slot.texture = texture;
+        slot.view = view;
+        slot.view_generation = generation;
+        slot.written = 0;
+        slot.ready = false;
+        Ok(())
+    }
+
+    /// The mip pass's objects on `device`, made on first use.
+    fn mip_pass<D: Device>(&mut self, device: &mut D) -> DeviceResult<MipPass> {
+        let held = self.table.mips;
+        if !held.pipelines[1].is_null() {
+            return Ok(held);
+        }
+        let layout = device.bind_group_layout_create(&BindGroupLayoutDesc {
+            label: "frame/mips/source",
+            entries: &[
+                BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: shader_stage::FRAGMENT,
+                    ty: BindingType::Texture {
+                        sample: TextureSampleType::Float { filterable: true },
+                        dimension: TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                },
+                BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: shader_stage::FRAGMENT,
+                    ty: BindingType::Sampler(SamplerBinding::Filtering),
+                },
+            ],
+        })?;
+        let shader = self.shader(device, Label::new("frame", "mips", "downsample"), MIPS_WGSL)?;
+        let sampler = device.sampler_create(&SamplerDesc {
+            label: "frame/mips/linear",
+            address: [AddressMode::ClampToEdge; 3],
+            mag: FilterMode::Linear,
+            min: FilterMode::Linear,
+            mip: FilterMode::Nearest,
+            compare: None,
+            lod_min: 0.0,
+            lod_max: 0.0,
+            anisotropy: 1,
+        })?;
+        self.made += 1;
+        let mut pipelines = [PipelineId::NULL; 2];
+        for (at, (format, name)) in [
+            (TextureFormat::Rgba8UnormSrgb, "rgba8unorm-srgb"),
+            (TextureFormat::Rgba8Unorm, "rgba8unorm"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let layouts = [layout];
+            let targets = [ColorTarget {
+                format,
+                blend: None,
+                write_mask: 0xf,
+            }];
+            pipelines[at] = self.render_pipeline(
+                device,
+                Label::new("frame", "mips", name),
+                &RenderPipelineDesc {
+                    label: "mips",
+                    shader,
+                    vertex_entry: "vs_main",
+                    fragment_entry: Some("fs_main"),
+                    layouts: &layouts,
+                    vertex_buffers: &[],
+                    topology: Topology::TriangleList,
+                    cull: CullMode::None,
+                    front_face: FrontFace::Ccw,
+                    depth: None,
+                    color_targets: &targets,
+                    samples: 1,
+                },
+            )?;
+        }
+        let pass = MipPass {
+            shader,
+            layout,
+            sampler,
+            pipelines,
+        };
+        self.table.mips = pass;
+        Ok(pass)
+    }
+
+    /// Makes the chains that wait, on `device` (from [`GpuContext::collect`]): each texture whose pipeline is ready gets
+    /// its levels drawn and is whole from the next frame; one whose pipeline failed, or whose draws the device refused,
+    /// is bound with its level 0 alone. Allocates nothing.
+    pub(crate) fn make_chains<D: Device>(&mut self, device: &mut D) {
+        if self.table.pending.is_empty() {
+            return;
+        }
+        let Ok(pass) = self.mip_pass(device) else {
+            return;
+        };
+        let mut at = 0;
+        while at < self.table.pending.len() {
+            let index = self.table.pending[at] as usize;
+            let slot = self.table.slots[index];
+            let pipeline = pass.pipelines[usize::from(!slot.srgb)];
+            let made = match device.render_pipeline_state(pipeline) {
+                PipelineState::Pending => {
+                    at += 1;
+                    continue;
+                }
+                PipelineState::Ready => draw_chain(device, &pass, pipeline, &slot).is_ok(),
+                PipelineState::Failed => false,
+            };
+            if !made {
+                self.level_zero_only(device, index);
+            }
+            let slot = &mut self.table.slots[index];
+            slot.pending = false;
+            slot.ready = true;
+            self.table.pending.swap_remove(at);
+        }
+    }
+
+    /// Slot `index` bound with its level 0 alone: its chain could not be made.
+    fn level_zero_only<D: Device>(&mut self, device: &mut D, index: usize) {
+        let slot = self.table.slots[index];
+        let mut desc = whole_view("frame/material/level0", 0);
+        desc.mip_count = 1;
+        if let Ok(view) = device.texture_view_create(slot.texture, &desc) {
+            if !slot.view.is_null() {
+                self.forget(device, Resource::View(slot.view.0));
+                device.texture_view_destroy(slot.view);
+            }
+            let generation = self.table.next_view_generation();
+            let slot = &mut self.table.slots[index];
+            slot.view = view;
+            slot.view_generation = generation;
+        }
+    }
+
+    /// The table's part of the core's teardown: every texture and object it made destroyed; handles stay (not ready).
+    pub(crate) fn clear_textures<D: Device>(&mut self, device: &mut D) {
+        let table = &mut self.table;
+        for slot in &table.slots {
+            if !slot.view.is_null() {
+                device.texture_view_destroy(slot.view);
+            }
+            device.texture_destroy(slot.texture);
+        }
+        for own in [table.white, table.flat] {
+            device.texture_view_destroy(own.view);
+            device.texture_destroy(own.texture);
+        }
+        for sampler in table.samplers {
+            device.sampler_destroy(sampler);
+        }
+        let pass = table.mips;
+        device.sampler_destroy(pass.sampler);
+        for pipeline in pass.pipelines {
+            device.render_pipeline_destroy(pipeline);
+        }
+        device.shader_destroy(pass.shader);
+        device.bind_group_layout_destroy(pass.layout);
+        table.forget_device();
+    }
+}
+
+/// A view of every level from `base` (mip count 0: to the last).
+fn whole_view(label: &str, base: u32) -> TextureViewDesc<'_> {
+    TextureViewDesc {
+        label,
+        dimension: TextureViewDimension::D2,
+        aspect: TextureAspect::All,
+        base_mip: base,
+        mip_count: 0,
+        base_layer: 0,
+        layer_count: 1,
+    }
+}
+
+/// A view of level `level` alone.
+fn level_view(label: &str, level: u32) -> TextureViewDesc<'_> {
+    TextureViewDesc {
+        mip_count: 1,
+        ..whole_view(label, level)
+    }
+}
+
+/// Draws `slot`'s levels 1 and up, each from the one above, into one encoder, submitted; the views and groups made for
+/// it are destroyed after the submit.
+fn draw_chain<D: Device>(
+    device: &mut D,
+    pass: &MipPass,
+    pipeline: PipelineId,
+    slot: &Slot,
+) -> DeviceResult<()> {
+    let mut made = [(TextureViewId::NULL, TextureViewId::NULL, BindGroupId::NULL); MAX_LEVELS];
+    let encoder = device.encoder_begin("frame/mips/downsample")?;
+    let mut result = Ok(());
+    for level in 1..slot.levels.min(MAX_LEVELS as u32) {
+        let step = (|| -> DeviceResult<()> {
+            let source = device
+                .texture_view_create(slot.texture, &level_view("frame/mips/source", level - 1))?;
+            made[level as usize].0 = source;
+            let target = device
+                .texture_view_create(slot.texture, &level_view("frame/mips/target", level))?;
+            made[level as usize].1 = target;
+            let group = device.bind_group_create(&BindGroupDesc {
+                label: "frame/mips/source",
+                layout: pass.layout,
+                entries: &[
+                    BindGroupEntry {
+                        binding: 0,
+                        resource: BindingResource::TextureView(source),
+                    },
+                    BindGroupEntry {
+                        binding: 1,
+                        resource: BindingResource::Sampler(pass.sampler),
+                    },
+                ],
+            })?;
+            made[level as usize].2 = group;
+            let colour = [ColorAttachment {
+                view: target,
+                load: ColorLoad::Clear([0.0; 4]),
+                store: true,
+            }];
+            let commands = [
+                PassCommand::SetPipeline(pipeline),
+                PassCommand::SetBindGroup {
+                    index: 0,
+                    group,
+                    offset_first: 0,
+                    offset_count: 0,
+                },
+                PassCommand::Draw {
+                    first_vertex: 0,
+                    vertex_count: 3,
+                    first_instance: 0,
+                    instance_count: 1,
+                },
+            ];
+            device.render_pass(
+                encoder,
+                &RenderPassDesc {
+                    label: "frame/mips/level",
+                    color: &colour,
+                    depth: None,
+                    timestamp: None,
+                },
+                &commands,
+                &[],
+            )
+        })();
+        if step.is_err() {
+            result = step;
+            break;
+        }
+    }
+    // an encoder is submitted whatever was recorded: it is dead afterwards either way
+    let sent = device.submit(encoder);
+    for (source, target, group) in made {
+        device.bind_group_destroy(group);
+        device.texture_view_destroy(source);
+        device.texture_view_destroy(target);
+    }
+    result.and(sent)
+}

@@ -1,0 +1,297 @@
+/**
+ * @internal The engine's material texture source on the core frame's path (ADR 0834; `core-frame.md` §5.2, C15's
+ * texture half): what {@link MaterialTextureSource} answers for `materialRows.ts`, the core's `TextureId` of an image a
+ * material names, from the core's texture table (`render-core/src/gpu/textures.rs`, through `texture_alloc`,
+ * `texture_stage`, `texture_write` and `texture_free`). No Babylon.
+ *
+ * **Decoded on the page** as Babylon's path decodes the same asset, with no new dependency: a material asset's image is
+ * read through the engine's asset layer (`Assets.url`, `fetchAssetBytes`), a model's own texture from what the model
+ * gives (its URL, its bytes or its decoded image, as `babylon/modelMaterials.ts` 34 to 42 reads them), and decoded by the
+ * platform's `createImageBitmap` with no premultiplied alpha and no colour-space conversion, read back through a 2D
+ * canvas, as the engine's own decoder for coverage mips does (`render/textures/coverageBuilder.ts` 43 to 87). The rows go
+ * bottom first, as Babylon uploads an `invertY` texture (`materialTextures.ts` 116 and `modelMaterials.ts` 31:
+ * `invertY: true`), so the UVs read the same texels. A compressed (KTX2) image has no pixels the page can read: it stays
+ * the fallback (compressed formats are CM5's).
+ *
+ * **Formats by use:** a colour texture (`"color"`: base colour, emissive) is the table's sRGB format, which the GPU
+ * decodes when it samples, as Babylon's `gammaSpace` textures; a data texture (`"data"`: normals, metal and roughness)
+ * is linear. **Mips:** the table makes the full chain on the GPU from level 0 (a 2 × 2 box filter in linear light, as
+ * Babylon's WebGPU `generateMipmaps` does); nothing here builds levels.
+ *
+ * **Shared** by path and use, as Babylon's material textures are kept "once per path and use" (`materialTextures.ts`'s
+ * header): two materials naming one image as colour read one texture; a model's own texture is shared by its project
+ * path when it has one, else by the texture object. An image's import settings choose its sampler, which is a column of
+ * the material row (`materialRows.ts`), not the texture. Sent once: the bytes are dropped after the upload.
+ *
+ * **Counted and freed with their last material:** each {@link MaterialTextureSource.textureId} is a reference, each
+ * {@link MaterialTextures.release} gives one back, and the last frees the core's texture (`texture_free`; its slot is
+ * reused with a new generation). A load still on its way when the last reference goes is dropped when it lands.
+ *
+ * **Until it arrives** a texture answers 0, which the template reads as the fallback; when it arrives the source's
+ * `version` moves and `materialRows.ts` writes the rows still waiting again. A texture that fails to load stays 0 and
+ * warns once.
+ *
+ * **A replaced device** (task F7 wires it): every texture is declared in {@link MaterialTextures.assets}
+ * (`assetsTextures.ts`) with a re-fetch key, so `assets.watch(provider, source.refetch)` makes the core's textures again
+ * from bytes fetched again: the handle stays (the table keeps it across an attach) and its level 0 is written again.
+ *
+ * **Without a texture table** (a module whose export list has no `texture_stage` and `texture_free`: before layout
+ * revision 9 lists them) every texture answers 0 and the first asked warns once (`materialTextures`), as before.
+ */
+import { Assets, fetchAssetBytes } from "../../../scene/Assets";
+import { normalizeAssetPath } from "../../../scene/assetPath";
+import type { TextureInfo } from "../../../scene/models";
+import type { TextureUsage } from "../../feature/services";
+import { TextureAssets } from "../assetsTextures";
+import type { CoreHost } from "../CoreHost";
+import type { CoreFrameContext } from "./hooks";
+import type { MaterialTextureRef, MaterialTextureSource, MaterialTextureSourceFactory } from "./materialRows";
+
+/** An image decoded: RGBA8 with straight alpha, `width × 4` bytes a row, rows bottom to top (Babylon's `invertY`). */
+export interface DecodedImage {
+  readonly width: number;
+  readonly height: number;
+  readonly data: Uint8Array;
+}
+
+/** Decodes the image of a material texture; rejects when it can't (no file, not an image, a compressed one). */
+export type ImageDecoder = (texture: MaterialTextureRef) => Promise<DecodedImage>;
+
+/**
+ * `texture_alloc`'s formats (`render_core::gpu::texture_format`): sRGB colour and linear data. Mirrored here until layout
+ * revision 9 generates them.
+ */
+const FORMAT_SRGB = 1;
+const FORMAT_LINEAR = 2;
+/** `texture_alloc`'s `mips` for the full chain, made by the core (`GENERATE_MIPS`). */
+const GENERATE_MIPS = 0;
+
+/** The texture table's exports (`render-wasm/src/exports/textures.rs`). */
+interface TextureCalls {
+  texture_alloc(width: number, height: number, depth: number, format: number, mips: number): number;
+  texture_stage(length: number): number;
+  texture_write(texture: number, mip: number, ptr: number, length: number): void;
+  texture_free(texture: number): number;
+}
+
+/**
+ * The table's calls on `host`, or null where its module has none. `texture_stage` and `texture_free` are not in the
+ * generated export list until layout revision 9 (`render-abi`'s `EXPORTS`), so the host's calls are read as a partial
+ * record here.
+ */
+function textureCalls(host: CoreHost): TextureCalls | null {
+  const call = host.memory.call as unknown as Partial<TextureCalls>;
+  return call.texture_alloc && call.texture_stage && call.texture_write && call.texture_free ? (call as TextureCalls) : null;
+}
+
+/** One texture asked for: its image, its use, its core handle once sent, and who holds it. */
+interface Entry {
+  readonly key: string;
+  readonly texture: MaterialTextureRef;
+  readonly usage: TextureUsage;
+  /** The core's `TextureId`; 0 until sent (and after a failure). */
+  handle: number;
+  /** References given out by `textureId` and not given back. */
+  refs: number;
+  /** Its id in {@link MaterialTextures.assets} once sent, else 0. */
+  asset: number;
+  /** Its re-fetch key (the asset's re-fetch handle). */
+  readonly refetch: number;
+  failed: boolean;
+}
+
+/** GPU bytes of a `width` × `height` RGBA8 texture with its full chain. */
+function chainBytes(width: number, height: number): number {
+  let bytes = 0;
+  for (;;) {
+    bytes += width * height * 4;
+    if (width === 1 && height === 1) return bytes;
+    width = Math.max(1, width >> 1);
+    height = Math.max(1, height >> 1);
+  }
+}
+
+/** The material writer of each core's texture source: the last one made for it. */
+const sources = new WeakMap<CoreHost, MaterialTextures>();
+
+/** The engine's texture source of core `host`'s material writer, or undefined (for its re-fetch, task F7). */
+export function materialTexturesOf(host: CoreHost): MaterialTextures | undefined {
+  return sources.get(host);
+}
+
+/** See the file's header. One per surface, made by the material writer's factory. */
+export class MaterialTextures implements MaterialTextureSource {
+  version = 0;
+  /** Every texture sent to the core, with its GPU bytes and re-fetch key (`assetsTextures.ts`). */
+  readonly assets = new TextureAssets();
+  private readonly byKey = new Map<string, Entry>();
+  private readonly byRefetch = new Map<number, Entry>();
+  /** A key for each model texture shared by object (one with no project path). */
+  private readonly objects = new WeakMap<TextureInfo, number>();
+  private nextObject = 1;
+  private nextRefetch = 1;
+  private readonly calls: TextureCalls | null;
+
+  constructor(
+    private readonly context: CoreFrameContext,
+    private readonly decode: ImageDecoder,
+  ) {
+    this.calls = textureCalls(context.host);
+    sources.set(context.host, this);
+  }
+
+  textureId(texture: MaterialTextureRef, usage: TextureUsage): number {
+    if (this.calls === null) {
+      this.context.cannotDraw.warnOnce("materialTextures");
+      return 0;
+    }
+    const key = this.keyOf(texture, usage);
+    let entry = this.byKey.get(key);
+    if (entry === undefined) {
+      entry = { key, texture: this.loadable(texture), usage, handle: 0, refs: 0, asset: 0, refetch: this.nextRefetch++, failed: false };
+      this.byKey.set(key, entry);
+      this.byRefetch.set(entry.refetch, entry);
+      this.load(entry);
+    }
+    entry.refs++;
+    return entry.handle;
+  }
+
+  /** Gives back one reference to `texture` read as `usage`; the last frees the core's texture. */
+  release(texture: MaterialTextureRef, usage: TextureUsage): void {
+    const entry = this.byKey.get(this.keyOf(texture, usage));
+    if (entry === undefined || --entry.refs > 0) return;
+    this.byKey.delete(entry.key);
+    this.byRefetch.delete(entry.refetch);
+    if (entry.asset !== 0) this.assets.free(entry.asset);
+    if (entry.handle !== 0) {
+      this.calls?.texture_free(entry.handle);
+      entry.handle = 0;
+      this.version++;
+    }
+  }
+
+  /**
+   * The re-fetch of a texture after a lost device (`TextureAssets.watch`'s `Refetch`): its image decoded again and
+   * written into its handle, which the core kept. Resolves to the handle, or null when it can't.
+   */
+  readonly refetch = async (key: number): Promise<number | null> => {
+    const entry = this.byRefetch.get(key);
+    if (entry === undefined || entry.handle === 0) return null;
+    const handle = entry.handle;
+    const image = await this.decode(entry.texture);
+    if (this.byRefetch.get(key) !== entry || entry.handle !== handle) return null;
+    return this.write(handle, image) ? handle : null;
+  };
+
+  /** The key of `texture` read as `usage`: its project path, or the model texture object's own number. */
+  private keyOf(texture: MaterialTextureRef, usage: TextureUsage): string {
+    if (typeof texture === "string") return `p:${normalizeAssetPath(texture)}:${usage}`;
+    if (texture.path) return `p:${normalizeAssetPath(texture.path)}:${usage}`;
+    let id = this.objects.get(texture);
+    if (id === undefined) this.objects.set(texture, (id = this.nextObject++));
+    return `m:${id}:${usage}`;
+  }
+
+  /** What to decode for `texture`: a model texture with a project path is read as that path. */
+  private loadable(texture: MaterialTextureRef): MaterialTextureRef {
+    return typeof texture !== "string" && texture.path && !texture.src && !texture.bytes && !texture.image ? texture.path : texture;
+  }
+
+  /** Decodes `entry`'s image and sends it; the rows waiting are written again when it lands. */
+  private load(entry: Entry): void {
+    this.decode(entry.texture).then(
+      (image) => {
+        if (this.byKey.get(entry.key) !== entry) return; // released meanwhile
+        const calls = this.calls!;
+        const handle = calls.texture_alloc(image.width, image.height, 1, entry.usage === "color" ? FORMAT_SRGB : FORMAT_LINEAR, GENERATE_MIPS) >>> 0;
+        if (handle === 0 || !this.write(handle, image)) {
+          if (handle !== 0) calls.texture_free(handle);
+          return this.fail(entry, "the core refused it");
+        }
+        entry.handle = handle;
+        entry.asset = this.assets.declare(handle, chainBytes(image.width, image.height), entry.refetch);
+        this.version++;
+      },
+      (err: unknown) => {
+        if (this.byKey.get(entry.key) === entry) this.fail(entry, (err as Error)?.message ?? String(err));
+      },
+    );
+  }
+
+  /** Stages `image` in the core's memory and writes it into level 0 of `handle`. Whether it was staged. */
+  private write(handle: number, image: DecodedImage): boolean {
+    const calls = this.calls!;
+    const length = image.width * image.height * 4;
+    if (image.data.length !== length) return false;
+    const at = calls.texture_stage(length) >>> 0;
+    if (at === 0) return false;
+    // the staging call may grow the memory: its buffer is read after it
+    new Uint8Array(this.context.host.memory.memory.buffer, at, length).set(image.data);
+    calls.texture_write(handle, 0, at, length);
+    return true;
+  }
+
+  private fail(entry: Entry, why: string): void {
+    if (entry.failed) return;
+    entry.failed = true;
+    const name = typeof entry.texture === "string" ? entry.texture : (entry.texture.path ?? entry.texture.src ?? "a model's texture");
+    console.warn(`[render] couldn't load the texture ${name} for the core frame (${why}); it draws as the fallback`);
+  }
+}
+
+/** The engine's source with images decoded by `decode`. */
+export function materialTexturesWith(decode: ImageDecoder): MaterialTextureSourceFactory {
+  return (context) => new MaterialTextures(context, decode);
+}
+
+const BITMAP_OPTIONS: ImageBitmapOptions = { premultiplyAlpha: "none", colorSpaceConversion: "none" };
+
+/** The encoded or decoded image of `texture`, as the platform's decoder takes it. */
+async function imageSource(texture: MaterialTextureRef): Promise<ImageBitmapSource> {
+  if (typeof texture === "string") return new Blob([(await fetchAssetBytes(Assets.url(normalizeAssetPath(texture)))) as BlobPart]);
+  if (texture.mimeType === "image/ktx2") throw new Error("a compressed image (CM5)");
+  if (texture.src) return new Blob([(await fetchAssetBytes(texture.src)) as BlobPart]);
+  if (texture.bytes) return new Blob([texture.bytes as BlobPart], texture.mimeType ? { type: texture.mimeType } : {});
+  if (texture.image) return texture.image as ImageBitmapSource;
+  throw new Error("the model gives no image");
+}
+
+/** A 2D context of `width` × `height` to read pixels back through: an OffscreenCanvas's, else a document canvas's. */
+function readback(width: number, height: number): OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D {
+  const settings: CanvasRenderingContext2DSettings = { willReadFrequently: true };
+  if (typeof OffscreenCanvas !== "undefined") {
+    const ctx = new OffscreenCanvas(width, height).getContext("2d", settings);
+    if (ctx) return ctx;
+  }
+  if (typeof document !== "undefined") {
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d", settings);
+    if (ctx) return ctx;
+  }
+  throw new Error("no canvas to decode the image with");
+}
+
+/** The page's decoder (see the file's header). */
+export const decodeOnPage: ImageDecoder = async (texture) => {
+  if (typeof createImageBitmap === "undefined") throw new Error("this platform can't decode images (no createImageBitmap)");
+  const bitmap = await createImageBitmap(await imageSource(texture), BITMAP_OPTIONS);
+  try {
+    const { width, height } = bitmap;
+    if (!width || !height) throw new Error("the image is empty");
+    const ctx = readback(width, height);
+    // bottom row first: Babylon's `invertY`
+    ctx.translate(0, height);
+    ctx.scale(1, -1);
+    ctx.drawImage(bitmap, 0, 0);
+    const pixels = ctx.getImageData(0, 0, width, height).data;
+    return { width, height, data: new Uint8Array(pixels.buffer, pixels.byteOffset, pixels.byteLength) };
+  } finally {
+    bitmap.close();
+  }
+};
+
+/** The engine's texture source (`materialRows.ts`'s): images decoded on the page. */
+export const materialTextures: MaterialTextureSourceFactory = materialTexturesWith(decodeOnPage);

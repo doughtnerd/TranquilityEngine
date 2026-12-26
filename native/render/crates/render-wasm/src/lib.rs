@@ -78,6 +78,7 @@ mod exports {
     pub(crate) mod present;
     pub(crate) mod queries;
     pub(crate) mod skin;
+    pub(crate) mod textures;
     pub(crate) mod warm;
 }
 
@@ -87,6 +88,7 @@ pub use exports::lights::lights_block;
 pub use exports::lists::{batch_writes, batch_written, local_casters};
 pub use exports::occlusion::{occlusion_block, occlusion_geometry, occlusion_occluder};
 pub use exports::skin::skin_palette_ptr;
+pub use exports::textures::{texture_alloc, texture_free, texture_stage, texture_write};
 
 // The core frame's exports (ADR 0834; seam T11 of `docs/plans/2026-12-core-frame.md`), stubs in their tasks' files
 // until each task fills its own: the frame (C6), present surfaces (D23; the attach, which takes a canvas, is in
@@ -537,29 +539,6 @@ pub extern "C" fn mesh_commit(mesh: u32) {
             passes::mesh_commit(&mut i.core.passes, device, mesh);
         } else {
             i.core.passes.mesh_unstage(mesh);
-        }
-    });
-}
-
-/// `texture_alloc(w, h, d, fmt, mips) -> u32` (A2): a texture. Returns its handle, 0 when refused or without a
-/// device.
-#[cfg_attr(target_arch = "wasm32", no_mangle)]
-pub extern "C" fn texture_alloc(w: u32, h: u32, d: u32, fmt: u32, mips: u32) -> u32 {
-    with(0, |i| match i.device.device_mut() {
-        Some(device) => passes::texture_alloc(&mut i.core.passes, device, [w, h, d], fmt, mips),
-        None => 0,
-    })
-}
-
-/// `texture_write(tex, mip, ptr, len)` (A2): `len` bytes at `ptr` into one mip of a texture. Does nothing without
-/// a device.
-#[cfg_attr(target_arch = "wasm32", no_mangle)]
-pub extern "C" fn texture_write(tex: u32, mip: u32, ptr: u32, len: u32) {
-    // SAFETY: the boundary's contract (see `bytes`).
-    let data = unsafe { bytes(ptr, len) };
-    with((), |i| {
-        if let Some(device) = i.device.device_mut() {
-            passes::texture_write(&mut i.core.passes, device, tex, mip, data);
         }
     });
 }

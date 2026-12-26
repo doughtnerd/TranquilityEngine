@@ -38,8 +38,13 @@
 //!   ([`render_device::timing::TimingRing`]), so a frame with every slot on its way back is not timed here either. A
 //!   device made [`NullDevice::with_caps`] without [`Caps::timestamps`] times nothing.
 //!
-//! What it does not: it keeps no buffer or texture contents and checks no descriptor but a surface's size and the
-//! match of a pass's pipelines and targets. A surface here always has a frame: nothing makes it lost or outdated.
+//! - texture writes and levels (C15's texture half): each write's texture, level and size
+//!   ([`DrawLog::texture_writes`]), refused for a level the texture has not, a region past the level or too few bytes;
+//!   a view's levels ([`ViewRecord::base_mip`], [`ViewRecord::mip_count`]), refused past the texture's.
+//!
+//! What it does not: it keeps no buffer or texture contents and checks no descriptor but a surface's size, the levels
+//! of a texture write or view, and the match of a pass's pipelines and targets. A surface here always has a frame:
+//! nothing makes it lost or outdated.
 //!
 //! **Surfaces without a canvas.** [`Device::surface_create`] takes any target (`&()`, or the `undefined` the null
 //! build's `present_surface_attach` is given), [`Device::surface_format`] answers `Bgra8Unorm`, and
@@ -146,6 +151,20 @@ pub struct ViewRecord {
     pub base_layer: u32,
     /// 0: every layer from `base_layer` on.
     pub layer_count: u32,
+    /// The first level it shows (C15's texture half: a mip pass draws one level from the one above).
+    pub base_mip: u32,
+    /// 0: every level from `base_mip` on.
+    pub mip_count: u32,
+}
+
+/// One [`Device::texture_write`] (C15's texture half): the texture, its level and the size written. The bytes are
+/// not kept.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TextureWriteRecord {
+    pub texture: TextureId,
+    pub mip: u32,
+    pub size: [u32; 3],
+    pub bytes: u64,
 }
 
 /// What a pipeline was asked for.
@@ -242,6 +261,8 @@ pub struct DrawLog {
     pub passes: Vec<PassRecord>,
     /// Every buffer write, in call order.
     pub writes: Vec<WriteRecord>,
+    /// Every texture write, in call order.
+    pub texture_writes: Vec<TextureWriteRecord>,
     /// [`Device::poll`] calls.
     pub polls: u32,
     /// Encoders submitted.
@@ -688,18 +709,60 @@ impl Device for NullDevice {
         Ok(texture)
     }
 
+    /// Refused, as WebGPU refuses it, for a level the texture has not, a region past the level's size, or fewer bytes
+    /// than the region needs (for the 4-byte and 1-byte formats; other formats' lengths are not checked).
     fn texture_write(
         &mut self,
         texture: TextureId,
-        _write: &TextureWrite,
-        _data: &[u8],
+        write: &TextureWrite,
+        data: &[u8],
     ) -> DeviceResult<()> {
         if !self.texture_alive(texture) {
             return Err(DeviceError::BadHandle);
         }
+        if let Some(record) = self.texture(texture) {
+            let level = |side: u32| (side >> write.mip).max(1);
+            let fits = |origin: u32, size: u32, side: u32| {
+                origin.checked_add(size).is_some_and(|end| end <= side)
+            };
+            if write.mip >= record.mip_levels.max(1)
+                || !fits(write.origin[0], write.size[0], level(record.width))
+                || !fits(write.origin[1], write.size[1], level(record.height))
+                || !fits(
+                    write.origin[2],
+                    write.size[2],
+                    record.depth_or_layers.max(1),
+                )
+            {
+                return Err(DeviceError::BadDescriptor);
+            }
+            let texel = match record.format {
+                TextureFormat::R8Unorm => Some(1u64),
+                TextureFormat::Rgba8Unorm
+                | TextureFormat::Rgba8UnormSrgb
+                | TextureFormat::Bgra8Unorm
+                | TextureFormat::Bgra8UnormSrgb => Some(4),
+                _ => None,
+            };
+            let [width, height, depth] = write.size.map(u64::from);
+            if let (Some(texel), true) = (texel, width * height * depth != 0) {
+                let row = u64::from(write.bytes_per_row).max(width * texel);
+                let image = u64::from(write.rows_per_image).max(height) * row;
+                if (data.len() as u64) < (depth - 1) * image + (height - 1) * row + width * texel {
+                    return Err(DeviceError::BadDescriptor);
+                }
+            }
+        }
+        self.log.texture_writes.push(TextureWriteRecord {
+            texture,
+            mip: write.mip,
+            size: write.size,
+            bytes: data.len() as u64,
+        });
         Ok(())
     }
 
+    /// Refused for levels past the texture's (when this device knows them).
     fn texture_view_create(
         &mut self,
         texture: TextureId,
@@ -708,6 +771,22 @@ impl Device for NullDevice {
         if !self.texture_alive(texture) {
             return Err(DeviceError::BadHandle);
         }
+        if let Some(record) = self.texture(texture) {
+            let levels = record.mip_levels.max(1);
+            let count = if desc.mip_count == 0 {
+                levels.saturating_sub(desc.base_mip)
+            } else {
+                desc.mip_count
+            };
+            if count == 0
+                || desc
+                    .base_mip
+                    .checked_add(count)
+                    .is_none_or(|end| end > levels)
+            {
+                return Err(DeviceError::BadDescriptor);
+            }
+        }
         let view = TextureViewId(self.make(MadeKind::View, desc.label));
         self.views.push((
             view,
@@ -715,6 +794,8 @@ impl Device for NullDevice {
                 texture,
                 base_layer: desc.base_layer,
                 layer_count: desc.layer_count,
+                base_mip: desc.base_mip,
+                mip_count: desc.mip_count,
             },
         ));
         Ok(view)
