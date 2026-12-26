@@ -26,9 +26,10 @@
 //! # The core frame (ADR 0834; seam T14 of `docs/plans/2026-12-core-frame.md`)
 //!
 //! With `Graphics.renderCore.frame` on, the core draws the whole frame: [`execute_core_frame`], called once a frame by
-//! `render_core::frame::execute_frame`, runs the passes of [`CORE_FRAME`] in that order (the cascades, the local shadow
-//! maps, geometry, colour, tone map, present). Each is a module of its own file, filled by its task without opening
-//! this one:
+//! `render_core::frame::execute_frame`, sets up the passes of [`CORE_FRAME`] in that order (the cascades, the local
+//! shadow maps, geometry, colour, tone map, present) and runs them in the order the frame graph gives their passes
+//! (D1b; a module whose passes were all culled, or that declared none, does not run). Each is a module of its own
+//! file, filled by its task without opening this one:
 //!
 //! | Module | Task | State |
 //! |---|---|---|
@@ -96,8 +97,8 @@ pub struct PassesState {
     present: present::PresentState,
 }
 
-/// The core frame's passes, in the order [`execute_core_frame`] sets them up and executes them: the shadow maps first
-/// (seam S0a), so the colour pass that receives them runs after.
+/// The core frame's passes, in the order [`execute_core_frame`] sets them up (the order they declare in): the shadow
+/// maps first (seam S0a). They execute in the graph's order ([`graph::GraphState::order`]), which today is this one.
 pub const CORE_FRAME: [Pass; 6] = [
     Pass::Shadows,
     Pass::LocalShadows,
@@ -162,8 +163,8 @@ pub fn core_pipelines(state: &PassesState) -> CorePipelines<'_> {
 /// The core frame's passes for one frame (class A2; seam T14), on `device`, after `plan`: the mesh geometry told which
 /// device it draws on ([`geometry::Geometry::attach`]), the graph's [`graph::begin`], each pass's `setup` in
 /// [`CORE_FRAME`] order (each may ask the pipelines for its keys), [`graph::compile`], the pipeline manager moved along with
-/// [`core_pipelines`] ([`pipeline::service`]), then each pass's `execute` in the same order. The device's frame is
-/// polled before and ended after, by the caller (`render_core::frame::execute_frame`).
+/// [`core_pipelines`] ([`pipeline::service`]), then each pass's `execute` in the graph's order (`schedule`). The
+/// device's frame is polled before and ended after, by the caller (`render_core::frame::execute_frame`).
 ///
 /// Returns `Ok`, or the first status that was not: the graph's (and no pass runs), [`Status::Device`] when the
 /// device was lost while the pipelines moved along (and no pass runs), or the first pass's that was not `Ok` (the

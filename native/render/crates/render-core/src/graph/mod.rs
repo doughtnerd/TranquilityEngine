@@ -6,10 +6,17 @@
 //! # A frame of the graph, as the dispatcher drives it (`render_core::passes::execute_core_frame`)
 //!
 //! 1. [`begin`]: forget the last frame's declarations (the textures stay held);
-//! 2. each pass's `setup(&mut State, &mut GraphState, &FrameContext)`, in frame order, declares itself with
-//!    [`GraphState::add_pass`] and keeps the [`PassId`] it gets;
-//! 3. [`compile`]: check the declarations, size and take the textures, lay out each pass's targets;
-//! 4. each pass's `execute`, in the same order, asks [`GraphState::targets`] for its [`PassTargets`].
+//! 2. each pass module's `setup(&mut State, &mut GraphState, &FrameContext)`, in `CORE_FRAME`'s order (the order
+//!    passes declare in, nothing more), declares its passes with [`GraphState::add_pass`] and keeps the [`PassId`]s
+//!    it gets; the dispatcher brackets each module's setup with [`GraphState::mark`] and [`GraphState::since`], so it
+//!    knows which passes ([`PassSpan`]) are whose;
+//! 3. [`compile`]: check the declarations, size and take the textures and buffers, lay out each pass's targets;
+//! 4. **the modules run in the graph's order** (D1b): walking [`GraphState::order`], a module's `execute` runs once,
+//!    at the first of its passes that runs; a module whose passes were all culled, or that declared none (a stub),
+//!    does not run. Within `execute` a module asks [`GraphState::targets`] for each pass's [`PassTargets`] and
+//!    performs its passes, its copy passes included ([`copy`]). A running copy pass no module declared is the
+//!    dispatcher's own: it records it ([`copy`]) in an encoder of its own at its place in the order (none is declared
+//!    today).
 //!
 //! # The declaration API (frozen at C6's merge, seam T17)
 //!
@@ -73,8 +80,7 @@
 //! by phase, then the kinds in their order, then the passes naming only a phase; **a pass that names neither runs
 //! where the pass declared before it does**, so a frame of passes that name nothing keeps declaration order (the
 //! f1 passes today). Reads are checked, culling walks and lifetimes are measured in the order passes run
-//! ([`GraphState::order`]). The core frame's dispatcher (`passes/mod.rs`) runs its passes in its own fixed order:
-//! a pass that names a kind out of that order needs the dispatcher to follow [`GraphState::order`].
+//! ([`GraphState::order`]), and the core frame's dispatcher (`passes/mod.rs`) runs its modules in it (above).
 //!
 //! **Work and accesses.** [`PassBuilder::work`] ([`PassWork`]: raster, the default; full-screen; compute; copy) and
 //! the storage and copy accesses ([`PassBuilder::storage_read`], [`PassBuilder::storage_write`],
@@ -89,8 +95,36 @@
 //!
 //! **Multisampling.** A multisampled attachment ([`TextureDecl::samples`]) is resolved into a single-sampled
 //! texture of its format and size with [`PassBuilder::resolve`] ([`Access::Resolve`], in [`PassTargets::bound`];
-//! [`GraphErrorKind::BadResolve`] otherwise). The device's render pass takes no resolve target yet
-//! (`render_device::ColorAttachment`): until it does, a pass can declare the resolve and not perform it.
+//! [`GraphErrorKind::BadResolve`] otherwise), or in one call with [`PassBuilder::colour_resolved_to`]`(name, load,
+//! store, into)`. Since D1b the resolve is performed: [`PassTargets::resolve`] holds, beside each colour attachment,
+//! the view it resolves into (the null id for one not resolved), which a pass hands to
+//! `Device::render_pass_resolved` (wgpu sets `resolve_target`; the null device checks and logs it). What WebGPU
+//! asks is checked in the declaration: a texture has 1 or 4 samples, and a multisampled one has one level, one layer
+//! and no storage usage ([`GraphErrorKind::BadSamples`]); a resolve's format resolves (not `R32Float`, not depth)
+//! and its target is one layer of one level ([`GraphErrorKind::BadResolve`]).
+//!
+//! **Buffers** (D1b; clustered lights, GPU-driven culling, indirect arguments). [`PassBuilder::create_buffer`]`(name,
+//! `[`BufferDecl`]`)` makes a buffer of a size in bytes ([`BufferDecl::new`], [`BufferDecl::array`]) with extra usage
+//! bits ([`BufferDecl::usage`]) and a lifetime ([`BufferDecl::history`], [`BufferDecl::persistent`]); a pass writes
+//! it with [`PassBuilder::storage_write`] or [`PassBuilder::upload`] (a queue write before the pass) and reads it with
+//! [`PassBuilder::uniform`], [`PassBuilder::vertex`], [`PassBuilder::index`], [`PassBuilder::indirect`] or
+//! [`PassBuilder::storage_read`]. The graph adds the usages the accesses need and takes the buffer from the GPU
+//! context's buffer pool; lifetimes, culling, aliasing (same size and usage, uses not overlapping), the steady frame
+//! that makes nothing and a new device's epoch work as for textures. A pass reads its buffers in
+//! [`PassTargets::buffers`] ([`BufferUse`]) or [`PassTargets::buffer`]; [`GraphState::buffer`] and
+//! [`GraphState::previous_buffer`] answer outside a pass. A buffer is labelled `<creating pass>/buffer/<name>`. A
+//! texture access of a buffer, a buffer access of a texture, a buffer copy or a size like a buffer's is
+//! [`GraphErrorKind::WrongResourceKind`]; a buffer of no bytes is [`GraphErrorKind::BadDescription`]; vertices or
+//! indices in a compute pass are [`GraphErrorKind::WrongAccessForWork`]. Two reads of different kinds of one buffer
+//! in one pass (indirect arguments and vertices) are allowed.
+//!
+//! **Views** (D1b, for V1's per-camera targets). [`PassBuilder::view`]`(n)` puts a pass in view `n` (below
+//! [`MAX_VIEWS`]; view 0, the default, is the frame's). A name a view-`n` pass creates is view `n`'s own instance,
+//! beside view 0's and any other view's (created once per view); a name it uses is its view's instance, or view 0's
+//! when its view has none (a camera drawing over the frame's picture). [`PassBuilder::access_view`] names a view
+//! outright. Each instance has its own texture or buffer, lifetime and history ([`GraphState::texture_in`],
+//! [`GraphState::history_valid_in`], [`GraphState::buffer_in`]); a view-`n` instance is labelled
+//! `<pass>/target.<n>/<name>` (`buffer.<n>`), and [`PassTargets::view`] says the pass's view.
 //!
 //! **Parts of a resource** (CM2, seam S0b; ruling R80). An access may name a part of a texture
 //! ([`Subresource`]): [`PassBuilder::colour_at`] and [`PassBuilder::depth_at`] draw one layer of one level (a
@@ -106,8 +140,16 @@
 //! keeps its texture in a frame no running pass uses it, so a cache survives frames that do not draw it; a size,
 //! format or layer change (a tier change) or a new device makes it again, with nothing to read.
 //!
-//! **Still to come** (D1's remaining list): buffers as graph resources (indirect arguments, readbacks), the resolve
-//! target in the device's colour attachment (F28's crate).
+//! **Still to come.**
+//! - Buffer copies and readbacks (a GPU timing or picking readback, a buffer copied into a history): the device has
+//!   no buffer-to-buffer copy or map yet; the graph refuses a buffer copy until it does (CM2 task D8a, or the
+//!   milestone that first reads a buffer back).
+//! - Compute dispatch and indirect draws through the device (`PassCommand` has neither): buffers can be declared and
+//!   bound, not yet consumed by a dispatch or a `draw_indirect` (the GPU-driven milestone after CM2).
+//! - A resolve into a part at a level above 0: refused today (one layer of one level, and the wgpu backend compares
+//!   level-0 sizes); a later milestone that resolves into a mip chain lifts it.
+//! - Per-view labels in the harness's timings (`passMs` keyed by `target.<n>`): V1/H1 decide how a view's passes
+//!   are reported.
 //!
 //! # Example: a pass that draws to a colour target and depth, and a later pass that samples it
 //!
