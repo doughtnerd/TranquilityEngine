@@ -92,12 +92,16 @@ const drawn = (s: CoreSurface): CoreDraw[] => [...((s.diagnostics().draws ?? [])
  */
 const tonemapDraws = (cameras: number): number => cameras;
 
-/** What a frame of `cameras` canvas cameras draws: the tone map's triangles, then present's, one a camera. */
-function oneFrame(cameras: number): Partial<CoreDraw>[] {
+/**
+ * What a frame of `cameras` canvas cameras draws: the tone map's triangles, then present's, one a camera. The pipeline
+ * is the pass's own key (the manager answers a pipeline's key since revision 9): the range's name and the key's local
+ * bits.
+ */
+function oneFrame(cameras: number): Record<string, unknown>[] {
   const triangle = { count: 3, first: 0, firstInstance: 0, instances: 1, indexed: false };
   return [
-    ...Array.from({ length: tonemapDraws(cameras) }, () => ({ pass: "tonemap", pipeline: "tonemap", ...triangle })),
-    ...Array.from({ length: cameras }, () => ({ pass: "present", pipeline: "present", ...triangle })),
+    ...Array.from({ length: tonemapDraws(cameras) }, () => ({ pass: "tonemap", pipeline: expect.stringMatching(/^tonemap\/[0-9a-f]+$/), ...triangle })),
+    ...Array.from({ length: cameras }, () => ({ pass: "present", pipeline: expect.stringMatching(/^present\/[0-9a-f]+$/), ...triangle })),
   ];
 }
 
@@ -117,6 +121,23 @@ describe("the core frame's draws (F10)", () => {
     expect(new Set(got.map((d) => d.frame))).toEqual(new Set([world.time.frameCount]));
     const tonemaps = tonemapDraws(2);
     expect(got.map((d) => d.passIndex)).toEqual([...Array<number>(tonemaps).fill(2), 3, 3]);
+    // the cameras of one pass share its pipeline
+    expect(new Set(got.map((d) => d.pipeline)).size).toBe(2);
+    // each camera's present draw in its own rectangle: side by side, the scissor the viewport's rectangle
+    const present = got.filter((d) => d.pass === "present");
+    const [a, b] = present.map((d) => d.viewport);
+    expect(a && b && [a.x, b.x, a.width === b.width, a.width > 0, a.y === b.y, a.height === b.height]).toEqual([
+      0,
+      a?.width,
+      true,
+      true,
+      true,
+      true,
+    ]);
+    expect(present.map((d) => d.scissor && [d.scissor.x, d.scissor.width])).toEqual([
+      [0, a?.width],
+      [a?.width, a?.width],
+    ]);
   });
 
   it("follows the cameras: one disabled draws one triangle in each pass", async () => {
