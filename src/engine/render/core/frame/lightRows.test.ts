@@ -461,13 +461,14 @@ describe("the core frame's light rows (task F4)", () => {
 });
 
 /** The shadow values `frame_begin` was handed, read from the settings block's bytes as the core reads them. */
-function watchSettings(): () => { log2: number; cascades: number; lights: number; lambda: number; blend: number; threshold: number; distance: number; tierFlags: number } {
+function watchSettings(): () => { quality: number; log2: number; cascades: number; lights: number; lambda: number; blend: number; threshold: number; distance: number; tierFlags: number } {
   const host = context.host;
   const begin = host.memory.call.frame_begin;
   let last: ReturnType<ReturnType<typeof watchSettings>> | null = null;
   vi.spyOn(host.memory.call, "frame_begin").mockImplementation((at: number, settingsAt: number) => {
     const f = FRAME_SETTINGS.fields, d = host.memory.data;
     last = {
+      quality: d.getUint8(settingsAt + f.shadowQuality.offset),
       log2: d.getUint8(settingsAt + f.shadowMapLog2.offset),
       cascades: d.getUint8(settingsAt + f.shadowCascades.offset),
       lights: d.getUint8(settingsAt + f.cascadedLights.offset),
@@ -505,19 +506,19 @@ describe("the core frame's shadow inputs (layout revision 10, task F8h)", () => 
     expect(Graphics._apply("Medium")).toBe(true);
     frames(s, world, 1);
     const medium = read();
-    expect([medium.log2, medium.cascades, medium.lights, medium.threshold, medium.distance]).toEqual([10, 2, 1, Math.fround(0.04), 50]);
+    expect([medium.quality, medium.log2, medium.cascades, medium.lights, medium.threshold, medium.distance]).toEqual([2, 10, 2, 1, Math.fround(0.04), 50]);
     expect(medium.tierFlags & TIER_FLAGS.SOFT_SHADOWS).toBe(0);
     expect([medium.lambda, medium.blend]).toEqual([Math.fround(0.8), Math.fround(0.1)]);
     expect(Graphics._apply("Ultra")).toBe(true);
     frames(s, world, 1);
     const ultra = read();
-    expect([ultra.log2, ultra.cascades, ultra.lights, ultra.threshold, ultra.distance]).toEqual([12, 4, 4, Math.fround(0.01), 200]);
+    expect([ultra.quality, ultra.log2, ultra.cascades, ultra.lights, ultra.threshold, ultra.distance]).toEqual([4, 12, 4, 4, Math.fround(0.01), 200]);
     expect(ultra.tierFlags & TIER_FLAGS.SOFT_SHADOWS).toBe(TIER_FLAGS.SOFT_SHADOWS);
     expect([ultra.lambda, ultra.blend]).toEqual([Math.fround(0.8), Math.fround(0.1)]);
     expect(Graphics._apply("Low")).toBe(true);
     frames(s, world, 1);
     const low = read();
-    expect([low.log2, low.cascades, low.lights, low.threshold]).toEqual([9, 1, 1, Math.fround(0.06)]);
+    expect([low.quality, low.log2, low.cascades, low.lights, low.threshold]).toEqual([1, 9, 1, 1, Math.fround(0.06)]);
   });
 
   it("gives the first cascaded lights that cast and are on the CASCADED flag, as many as the tier allows, in the World's order", async () => {
@@ -591,7 +592,7 @@ describe("the core frame's shadow inputs (layout revision 10, task F8h)", () => 
     const read = watchSettings();
     await settle(s, world);
     const v = read();
-    expect([v.log2, v.cascades, v.lights, v.threshold]).toEqual([0, 0, 0, 0]);
+    expect([v.quality, v.log2, v.cascades, v.lights, v.threshold]).toEqual([0, 0, 0, 0, 0]);
     expect(shadowRows().get(1)!.flags & LIGHT_FLAGS.CASCADED).toBe(0);
     expect(shadowRows().get(1)!.flags & LIGHT_FLAGS.CASTS_SHADOWS).toBeTruthy();
   });

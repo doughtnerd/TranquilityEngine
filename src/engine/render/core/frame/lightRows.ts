@@ -39,7 +39,7 @@
  * Imports nothing of Babylon and nothing under `render/babylon/` (`src/engine/tests/coreFramePath.test.ts`).
  */
 import type { Component } from "../../../core/Component";
-import { SHADOW_MAP_SIZE } from "../../../core/graphics";
+import { SHADOW_MAP_SIZE, type ShadowQuality } from "../../../core/graphics";
 import type { World } from "../../../core/World";
 import { Light } from "../../components";
 import { effectiveLightUnit, lightIntensityScale } from "../../exposure";
@@ -59,12 +59,26 @@ import {
   SHADOW_METHOD_AUTO,
   SHADOW_METHOD_MAP,
   SHADOW_METHOD_TRACED,
+  SHADOW_QUALITY_HIGH,
+  SHADOW_QUALITY_LOW,
+  SHADOW_QUALITY_MEDIUM,
+  SHADOW_QUALITY_OFF,
+  SHADOW_QUALITY_ULTRA,
   TIER_FLAGS,
   type TableViews,
 } from "../abi";
 import type { FrameCapacities, FrameInputs } from "../CoreHost";
 import { LightWriter, lightRow, type LightRow } from "../LightWriter";
 import type { CoreFrameContext, RowWriter, RowWriterFactory } from "./hooks";
+
+/** The tier's `shadows` as `FrameSettings.shadow_quality` (off: the plan writes no shadow row). */
+const SHADOW_QUALITY: Record<ShadowQuality, number> = {
+  off: SHADOW_QUALITY_OFF,
+  low: SHADOW_QUALITY_LOW,
+  medium: SHADOW_QUALITY_MEDIUM,
+  high: SHADOW_QUALITY_HIGH,
+  ultra: SHADOW_QUALITY_ULTRA,
+};
 
 /** What the writer last wrote for one light, to leave a light that did not change alone. */
 interface Mirrored {
@@ -148,6 +162,7 @@ class LightRows implements RowWriter {
   private sunI = 0;
   /** What `tierShadows` last worked out, and for which tier. */
   private tier: object | null = null;
+  private quality = 0;
   private mapLog2 = 0;
   private cascades = 0;
   private lightLimit = 0;
@@ -341,6 +356,8 @@ class LightRows implements RowWriter {
       this.tier = tier;
       const size = SHADOW_MAP_SIZE[tier.shadows];
       const on = size > 0;
+      // `| 0`: a small integer in the field, so reading it each frame makes no number object (the table's value is boxed)
+      this.quality = SHADOW_QUALITY[tier.shadows] | 0;
       this.mapLog2 = on ? Math.round(Math.log2(size)) : 0;
       this.cascades = on ? Math.min(CASCADES_MOST, Math.max(1, Math.floor(tier.shadowCascades))) : 0;
       this.lightLimit = on ? cascadedLightLimit(tier.cascadedLights ?? 1, false) : 0;
@@ -350,6 +367,7 @@ class LightRows implements RowWriter {
       this.cascading = on && tier.shadowCascades > 1;
     }
     settings.shadowDistance = this.distance;
+    settings.shadowQuality = this.quality;
     settings.shadowMapLog2 = this.mapLog2;
     settings.shadowCascades = this.cascades;
     settings.cascadedLights = this.lightLimit;

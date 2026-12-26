@@ -188,8 +188,10 @@ export interface FrameInputs {
    * The tier's shadow values (layout revision 10; the light rows' `prepare` sets them, `core/frame/lightRows.ts`): the
    * shadow map size as a power of two (0: no shadows), the cascades, the most cascaded lights, the split blend, the
    * cascade blend share and the small-caster threshold. Unset, 0 (the core reads 0.8 and 0.1 for a lambda and a blend
-   * of 0). The host clears them before each frame's `prepare`.
+   * of 0). `shadowQuality` is one of `SHADOW_QUALITY_*`, the tier's `shadows`: 0, off, and the plan writes no
+   * shadow row whatever the others hold. The host clears them before each frame's `prepare`.
    */
+  shadowQuality?: number;
   shadowMapLog2?: number;
   shadowCascades?: number;
   cascadedLights?: number;
@@ -478,7 +480,7 @@ export class CoreHost {
     s.fullResync = false;
     s.lodBias = s.lodFirstLevel = s.shadowDistance = s.tierFlags = 0;
     s.occlusionBuffer = s.occluderBudget = s.occlusionViews = 0;
-    s.shadowMapLog2 = s.shadowCascades = s.cascadedLights = s.cascadeLambda = s.cascadeBlend = s.shadowCasterThreshold = 0;
+    s.shadowQuality = s.shadowMapLog2 = s.shadowCascades = s.cascadedLights = s.cascadeLambda = s.cascadeBlend = s.shadowCasterThreshold = 0;
     for (let i = 0; i < 3; i++) s.renderOrigin[i] = clock.origin[i]!;
     for (let i = 0; i < 3; i++) this.clearColor[i] = clock.clearColor?.[i] ?? 0;
     const feeds = this.feeds;
@@ -623,6 +625,7 @@ export class CoreHost {
     data.setUint8(settingsAt + f.occlusionBuffer.offset, settings.occlusionBuffer ?? 0);
     data.setUint32(settingsAt + f.occluderBudget.offset, settings.occluderBudget ?? 0, true);
     data.setUint8(settingsAt + f.occlusionViews.offset, settings.occlusionViews ?? 0);
+    data.setUint8(settingsAt + f.shadowQuality.offset, settings.shadowQuality ?? 0);
     data.setUint8(settingsAt + f.shadowMapLog2.offset, settings.shadowMapLog2 ?? 0);
     data.setUint8(settingsAt + f.shadowCascades.offset, settings.shadowCascades ?? 0);
     data.setUint8(settingsAt + f.cascadedLights.offset, settings.cascadedLights ?? 0);
