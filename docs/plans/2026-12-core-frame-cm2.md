@@ -151,3 +151,10 @@ section 9 of the plan. Checks and readings go to [the log](2026-12-core-frame-lo
 5. The timing station's A/A run and the two timed rows, recorded.
 6. The independent review, the smoke spec, both browser projects against CM1's exit with every default off, `npm test`.
 7. The status row, the log with human-day figures, merge to local `master`.
+
+## The exit's ruling
+
+- **R103. A map is judged against the scene where Babylon's lacks casters the scene has.** While a caster keeps
+  moving Babylon's point face reads without it, and at first load Babylon's point and spot maps are empty; the
+  core's hold the casters in both. The core is not changed to match; both are reported to the owner as findings on
+  Babylon's path (or, for the first, on the harness's read of it, which the held task H4 would decide).

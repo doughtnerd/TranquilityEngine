@@ -985,8 +985,51 @@ Human-days are estimates of a person's time, not agent time.
   Babylon's generator and sat in `core/frame/`; moved to `render/babylon/`, where tests may import Babylon; Vitest
   core, the moved test and the guards pass. **Lesson: every brief that may add a test names the import guards
   (`babylonImports`, `domainImports`, `coreFramePath`) among its checks.**
-- **Running:** the smoke spec and the shadow fixture (harness tier and Low) after C21.
-- **Held for the owner:** H4's commit.
+- **After C21 on a GPU:** the smoke spec 9 of 9 (2.4 min); **all four cascade layers equal Babylon's bit for bit
+  (0 texels differ) at both stations and at every step of the cache sequence**; the sequence's states as after C19;
+  the Low tier's picture as before (`cm2-data/report-shadows3d.txt`, `report-shadows3d-low-tier.txt`,
+  `shadows3d-local-map-texels.txt`, replaced). After the late fix, as the rule asks: every render-core browser
+  spec of the regular project, 13 pass, 1 skipped; `npm test` again: 2,039 files, 20,235 pass, **1 failed**, a
+  third sampled zero-allocation test (`babylon/lightingSteadyFrame.test.ts`: 96 bytes once under
+  `lighting.ts:syncLights`; alone 5 of 5; CM2 moved one loop of that file into `pickCascadedLights`, which would
+  show alone if it allocated a frame).
+
+### CM2's exit (2026-12-26)
+
+Against the plan's seven points (`2026-12-core-frame-cm2.md`, "CM2's exit"):
+
+1. **Each cascade layer and local face within one depth step: met, with one ruling.** Cascades: 0 steps, every
+   layer, both stations, every step. The spot map: equal at every step. The point light's faces: equal at `drawn`,
+   `enter`, `still` and `settled`. **R103:** at the steps where a caster keeps moving Babylon's face reads the
+   still caster alone (2,500 drawn texels) and the core's holds the mover too, and at first load Babylon's point
+   face and spot map are empty where the core's are drawn; in both the scene has the casters, so the core's map is
+   the right one whichever of Babylon's path or the harness's read is at fault, and it is not changed to match.
+2. **The picture:** the fixture with shadows on agrees but for the striped sphere's texture (0.07 % of pixels, the
+   owner's decision on colour textures); the Low tier the same.
+3. **`GPUDevice.destroy()` recovers,** page and worker: the smoke spec's cases 3 and 7.
+4. **The worker runs an exported game, paced:** W10's check, PASS (211 frames).
+5. **The timing station and the two rows:** recorded above; the A/A control ran once on Night City and cannot run
+   on the tech demo (open for F13).
+6. **Review, smoke, both browser projects, `npm test`:** the wave's review and its nine findings' fixes (R1, R3);
+   smoke 9 of 9; regular 321 pass and one flaky; slow as the baseline plus one audio timing case that passes
+   alone; `npm test` twice, each time one failure of about 20,240, **a different sampled zero-allocation test each
+   time, three today, each passing alone**: read as load (V8's optimiser starved while the suite's workers run, so
+   a few boxed numbers are charged once), not as CM2's; **T1, first in CM3's wave 0, gives those tests one rule.**
+   This is the one check that is not plainly green.
+7. **The status row** (0834) is updated; the merge to local `master` follows this entry.
+
+**Human-days (est.), this milestone's tasks since the last figures:** W11 3.5, H3 2, R3 1.5, R1 4, G1 2, C18 3,
+C19 4, S1 1.5, C21 2, the coordinator's fixes and exit about 3; H4 about 2 (not merged). Earlier CM2 tasks are in
+their own entries above.
+
+**Open at the exit:**
+- **For the owner:** H4's commit (refused to its agent by the permission system; its work is staged in the agent's
+  worktree, branch `cm2/h4-harness-plain`); ADR 0835 (the worker switch) is still Proposed; three Babylon findings
+  (a point light's face without a moving caster while it moves; local maps empty at first load; two large Worlds
+  in one page lose their devices); the flaky `render-core-device.spec.ts:124`.
+- **For CM3 (in its plan):** the core draws three times Babylon's triangles on Night City (F12); each local light's
+  map at its own size (C20); skinned casters; T1.
+- **For CM7:** the timing station's control on a large scene.
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.
