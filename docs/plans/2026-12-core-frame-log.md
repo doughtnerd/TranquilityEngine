@@ -1563,6 +1563,30 @@ their own entries above.
   beside a browser run; a browser case's baseline is taken after a cycle, not at the first steady frame; every
   browser case written unseen was wrong somewhere (the rules are in wave 2's briefs); a ruling of the
   coordinator's is checked on the GPU like anyone's code (R113a's first form was wrong).
+- **Wave 2, step 0 launched from `bb1e1f70e`:** S0g (the strongest model), R97b (Sonnet), H7, D24b, E1 (Opus).
+- **R97b merged (`5dc318fbb`; about 0.5 human-days, est.).** The four rows and what only served them are gone
+  from `cannotDraw.ts` and `worldScan.ts`; five tests fail on the base. `coreFrameWorld.test.ts` failed once
+  under load in its worktree and passed alone and on rerun (first sighting).
+- **H7 merged (`cc39b63b4`; about 2 human-days, est.). An agent that did not read the core wrote the design's
+  formulas and found what a self-agreeing reference could not:**
+  - *The plain sun map snaps and sizes on the wrong texel:* drawn 1.2 times wider than the fitted box
+    (`SHADOW_ORTHO_SCALE`, Babylon's `shadowOrthoScale`, copied into `render-plan`), but snapped and biased
+    on the fitted box's texel: the step is 0.833 of a drawn texel (the map shimmers as the camera moves) and
+    the normal bias a quarter texel short. ADR 0719 says the map's own texels. Babylon's defect, inherited.
+  - *Softness exactly 0.6* takes the wide kernel by an f32 comparison; ADR 0688 puts it in medium.
+  - *A design sentence is wrong* (`proof-layouts.md`: the normal bias "along light_dir"; it is against the
+    normal by bias × sine, as Babylon's).
+  - *Constants with no written source:* the depth-bias factors (1.5, 0.5, 1), the cascade radius rounded up
+    to 1/16 m, the cascade depth range, the local near plane 0.05 m, the point face's near term.
+  - Equal: the kernels at the fixtures' softness, every cascade's normal bias, the spot's, the plain map's reach.
+  - A new fixture, `shadowplane3d`: a sun, a spot and a point light each straight over a plane and a box, zero
+    bias, the depths worked by hand in its README (0.5 and 0 for the sun; 0.9946… and 0.9928… for the spot;
+    the point face by formula). The report's header gains "the reference's bias and fit checked against the
+    design: yes / NO". Node tests 335 (333 pass, 2 skipped). **To run on the GPU: every `shadowplane3d` row
+    equal to the scene.**
+- **C22 launched (Opus) from `cc39b63b4`:** the plain map's snap and bias on the drawn texel (R107: the core is
+  built right, not like Babylon), the 0.6 boundary, the design's sentence, and the constants written down with
+  "right on first principles" or "Babylon's value" for each.
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.

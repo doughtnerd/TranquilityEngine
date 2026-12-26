@@ -273,6 +273,10 @@ review; day figures are estimates):*
 - **E1 (Opus, about 1), the engine, both renderers:** the HLOD fade-in hole (a cell's objects hide at once
   while its proxy's opacity ramps; Unreal dithers the two in complement): the selection keeps the cell's
   objects drawn, fading out, until the proxy is opaque. Outside `src/engine/render/`; not navigation.
+- **C22 (Opus, about 1), from H7's findings:** the plain sun map snaps and sizes its normal bias on the drawn
+  texel (it is drawn 1.2 times wider than the box it was snapped on: a shimmer inherited from Babylon); softness
+  0.6 falls in the kernel ADR 0688 names; the shadow constants the design never stated are written down, each
+  judged "right on first principles" or "Babylon's value".
 - **To see, not to build:** C20's map sizes at Low, High and Ultra (a harness run a tier at the wave's close);
   the two tests that failed once under load (`worker/pageFrame.test.ts`'s sampled allocation case, the
   worker's device-loss case) get a task at their next sighting.
