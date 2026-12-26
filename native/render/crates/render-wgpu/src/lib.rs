@@ -11,7 +11,7 @@
 //! made on the same device ([`render_device::Device::texture_import`]), samplers, shader modules, bind groups, render
 //! pipelines made asynchronously and polled, and render passes recorded and submitted. Proof task P8 added surfaces:
 //! one on a canvas (an `OffscreenCanvas` in a worker, or a page's canvas), configured, a frame's texture acquired,
-//! and presented by `frame_end`. Not built: pass timings (`Caps::timestamps` is false), and the record that tells the
+//! and presented by `frame_end`. Task F28 added pass timings (`Caps::timestamps` where the device has `timestamp-query`). Not built: the record that tells the
 //! core a frame's GPU work has finished (the host waits on its own `GPUQueue.onSubmittedWorkDone` meanwhile).
 //!
 //! The files:

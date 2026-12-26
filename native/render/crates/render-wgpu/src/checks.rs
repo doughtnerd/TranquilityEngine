@@ -35,6 +35,8 @@ pub(crate) fn format_named(name: &str) -> Option<TextureFormat> {
         "bgra8unorm-srgb" => TextureFormat::Bgra8UnormSrgb,
         "rgba16float" => TextureFormat::Rgba16Float,
         "r32float" => TextureFormat::R32Float,
+        "r16float" => TextureFormat::R16Float,
+        "rg16float" => TextureFormat::Rg16Float,
         "depth16unorm" => TextureFormat::Depth16Unorm,
         "depth24plus" => TextureFormat::Depth24Plus,
         "depth24plus-stencil8" => TextureFormat::Depth24PlusStencil8,
@@ -48,12 +50,13 @@ pub(crate) fn format_named(name: &str) -> Option<TextureFormat> {
 pub(crate) fn texel_bytes(format: TextureFormat) -> Option<u32> {
     match format {
         TextureFormat::R8Unorm => Some(1),
-        TextureFormat::Depth16Unorm => Some(2),
+        TextureFormat::Depth16Unorm | TextureFormat::R16Float => Some(2),
         TextureFormat::Rgba8Unorm
         | TextureFormat::Rgba8UnormSrgb
         | TextureFormat::Bgra8Unorm
         | TextureFormat::Bgra8UnormSrgb
         | TextureFormat::R32Float
+        | TextureFormat::Rg16Float
         | TextureFormat::Depth32Float => Some(4),
         TextureFormat::Rgba16Float => Some(8),
         TextureFormat::Depth24Plus | TextureFormat::Depth24PlusStencil8 => None,
@@ -126,6 +129,8 @@ mod tests {
             ("bgra8unorm-srgb", TextureFormat::Bgra8UnormSrgb),
             ("rgba16float", TextureFormat::Rgba16Float),
             ("r32float", TextureFormat::R32Float),
+            ("r16float", TextureFormat::R16Float),
+            ("rg16float", TextureFormat::Rg16Float),
             ("depth16unorm", TextureFormat::Depth16Unorm),
             ("depth24plus", TextureFormat::Depth24Plus),
             ("depth24plus-stencil8", TextureFormat::Depth24PlusStencil8),
