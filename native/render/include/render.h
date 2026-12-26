@@ -23,7 +23,7 @@ extern "C" {
 #define RENDER_FAMILY_ID 32u
 #define RENDER_FAMILY_VERSION 1u
 /** The 32-bit FNV-1a hash of every descriptor below; the core's abi_version() returns the same number. */
-#define RENDER_ABI_VERSION 0x28a6d418u
+#define RENDER_ABI_VERSION 0xd0f4312bu
 /** The header every record starts with: the opcode (uint16_t, the family id in the high byte), then the family's version (uint16_t). */
 #define RENDER_WIRE_HEADER_BYTES 4u
 #define RENDER_WIRE_HEADER_OPCODE 0u
@@ -983,14 +983,19 @@ typedef char render_check_scalars[(sizeof(float) == 4 && sizeof(double) == 8 && 
 
 /**
  * Revision 8. Bits of `View.geometry_targets`: which geometry outputs the view's geometry pass writes (pass kind
- * 7; `api-and-models.md` section 4.5, from the host's pass plan). Bits 0 to 5 are colour targets; the geometry
- * pass's colour target `i` is the `i`-th set bit of 0 to 5, and its `Pass.load_mask` bit `1 + i` (bit 0 the depth
- * buffer, which the pass always has). `REACTIVE` is no target of its own: the reactive mask goes into the
- * velocity target's blue.
+ * 7; `api-and-models.md` section 4.5, from the host's pass plan). Bits 0 to 5 are colour targets. Each has a
+ * fixed location (the geometry template's fragment output and the pass's colour attachment), whatever else is
+ * set: view depth 0, normal 1, velocity 2, reflectivity 3, albedo 4, blur velocity 5 (motion blur's, task D11b?,
+ * when set). The core frame's f1 always writes the first five. A target at location `l` is the pass's
+ * `Pass.load_mask` bit `1 + l` (bit 0 the depth buffer, which the pass always has). `REACTIVE` is no target of
+ * its own: the reactive mask goes into the velocity target's blue.
  */
 /** Linear view depth (a colour target beside the depth buffer). */
 #define RENDER_GEOMETRY_TARGETS_VIEW_DEPTH 0x1u
-/** The shading normal, world space, and the geometry flags in its alpha (ADR 0785 section 6.6). */
+/**
+ * The shading normal, view space (as Babylon's geometry renderer writes it), and the geometry flags in its
+ * alpha (ADR 0785 section 6.6).
+ */
 #define RENDER_GEOMETRY_TARGETS_NORMAL 0x2u
 /** Linear (screen-space) velocity. */
 #define RENDER_GEOMETRY_TARGETS_VELOCITY 0x4u
@@ -1006,7 +1011,8 @@ typedef char render_check_scalars[(sizeof(float) == 4 && sizeof(double) == 8 && 
 /**
  * Revision 8. Bits of `Pass.load_mask` (revision 7's column, named here): bit 0 the depth target, bits 1 to 6 the
  * colour targets in the pass's order; a bit set loads what the target holds, clear clears it. For a geometry pass
- * (kind 7) colour target `i` is the `i`-th output its view's `geometry_targets` names.
+ * (kind 7) colour target `i` is the output at location `i` (`geometry_targets`' fixed locations: view depth 0,
+ * normal 1, velocity 2, reflectivity 3, albedo 4, blur velocity 5).
  */
 /** The depth target. */
 #define RENDER_LOAD_MASK_DEPTH 0x1u
@@ -1034,9 +1040,15 @@ typedef char render_check_scalars[(sizeof(float) == 4 && sizeof(double) == 8 && 
  * section 2's warning). Clear: the core frame cannot draw it.
  */
 #define RENDER_SURFACE_FLAGS_CORE_COMPOSES 0x1u
-/** The mesh's vertex colours multiply the base colour. */
+/**
+ * The mesh's vertex colours multiply the base colour's rgb (linear, as Babylon's `VERTEXCOLOR` without
+ * vertex alpha).
+ */
 #define RENDER_SURFACE_FLAGS_VERTEX_COLOR 0x2u
-/** The normal map's green channel points down (DirectX's convention): it is negated when read. */
+/**
+ * The normal map's green channel points down (DirectX's convention): it is turned round when read (`1 - g`,
+ * the tangent-space y negated).
+ */
 #define RENDER_SURFACE_FLAGS_NORMAL_MAP_GREEN_DOWN 0x4u
 /** A transparent surface that also lays depth first (Babylon's `needDepthPrePass`). */
 #define RENDER_SURFACE_FLAGS_DEPTH_PREPASS_TRANSPARENT 0x8u
@@ -3645,7 +3657,7 @@ static inline uint64_t render_submesh_column_offset(uint32_t column, uint32_t ca
 #define RENDER_MATERIAL_KIND RENDER_TABLE_KIND_ROW
 #define RENDER_MATERIAL_ROWS_TYPE RENDER_SCALAR_U32
 #define RENDER_MATERIAL_ALIGNMENT 16u
-#define RENDER_MATERIAL_COLUMN_COUNT 22u
+#define RENDER_MATERIAL_COLUMN_COUNT 23u
 #define RENDER_MATERIAL_GROUP_ALL 0x1u
 /** Mask of the dirty groups written since the log was last read; the core clears it. */
 /*   hot, written by both, read by: log; dirty group: none. */
@@ -3856,7 +3868,8 @@ typedef uint32_t RenderMaterialMetalRoughTexture;
 typedef uint32_t RenderMaterialEmissiveTexture;
 /**
  * Revision 8. Scale x, y, then offset x, y of the UV set the four textures are read with (the material's
- * tiling; zero is read as scale 1, offset 0).
+ * tiling): `uv x scale + offset`, as Babylon's texture matrix with no rotation (`uScale`, `vScale`,
+ * `uOffset`, `vOffset`); a scale of zero is read as 1 (a row the host has not given it).
  */
 /*   cold, written by ts, read by: -; dirty group: ALL. */
 #define RENDER_MATERIAL_COL_UV_TRANSFORM 17u
@@ -3870,7 +3883,7 @@ typedef uint32_t RenderMaterialEmissiveTexture;
 typedef float RenderMaterialUvTransform[4];
 /**
  * Revision 8. The four textures' samplers: bits of `material_sampler`, `MATERIAL_SAMPLER_BITS` a texture, in
- * the order of the `MATERIAL_TEXTURE_*` constants.
+ * the order of the `MATERIAL_TEXTURE_*` constants; each texture is read with its own sampler.
  */
 /*   cold, written by ts, read by: -; dirty group: ALL. */
 #define RENDER_MATERIAL_COL_SAMPLER 18u
@@ -3924,12 +3937,27 @@ typedef uint8_t RenderMaterialGeometryFlags;
 #define RENDER_MATERIAL_COL_REACTIVE_HEAT RENDER_HEAT_COLD
 #define RENDER_MATERIAL_COL_REACTIVE_CHECK_OFFSET 114032u
 typedef float RenderMaterialReactive;
-#define RENDER_MATERIAL_CHECK_BYTES 118032u
+/**
+ * Revision 8. The dielectric F0 factor (Babylon's `metallicF0Factor`, the material's specular intensity,
+ * `builtinMaterials.ts`): the dielectric F0 is 0.04 (IOR 1.5) times it. 1 for a basic material; zero is
+ * read as 1 (a row the host has not given it).
+ */
+/*   cold, written by ts, read by: -; dirty group: ALL. */
+#define RENDER_MATERIAL_COL_F0_FACTOR 22u
+#define RENDER_MATERIAL_COL_F0_FACTOR_TYPE RENDER_SCALAR_F32
+#define RENDER_MATERIAL_COL_F0_FACTOR_LANES 1u
+#define RENDER_MATERIAL_COL_F0_FACTOR_SIZE 4u
+#define RENDER_MATERIAL_COL_F0_FACTOR_ALIGN 16u
+#define RENDER_MATERIAL_COL_F0_FACTOR_WRITER RENDER_WRITER_TS
+#define RENDER_MATERIAL_COL_F0_FACTOR_HEAT RENDER_HEAT_COLD
+#define RENDER_MATERIAL_COL_F0_FACTOR_CHECK_OFFSET 118032u
+typedef float RenderMaterialF0Factor;
+#define RENDER_MATERIAL_CHECK_BYTES 122032u
 /** Where column `column` of the table starts for `capacity` rows; `column == RENDER_MATERIAL_COLUMN_COUNT` gives the block's size. */
 static inline uint64_t render_material_column_offset(uint32_t column, uint32_t capacity) {
-    static const uint32_t stride[22] = {1u, 2u, 1u, 1u, 4u, 4u, 16u, 4u, 16u, 4u, 4u, 4u, 16u, 4u, 4u, 4u, 4u, 16u, 2u, 2u, 1u, 4u};
-    static const uint32_t align[22] = {16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u};
-    return render_column_offset(stride, align, 22u, column, capacity);
+    static const uint32_t stride[23] = {1u, 2u, 1u, 1u, 4u, 4u, 16u, 4u, 16u, 4u, 4u, 4u, 16u, 4u, 4u, 4u, 4u, 16u, 2u, 2u, 1u, 4u, 4u};
+    static const uint32_t align[23] = {16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u};
+    return render_column_offset(stride, align, 23u, column, capacity);
 }
 
 /**
@@ -4158,7 +4186,7 @@ typedef float RenderViewFar;
 #define RENDER_VIEW_COL_FOV_Y_HEAT RENDER_HEAT_HOT
 #define RENDER_VIEW_COL_FOV_Y_CHECK_OFFSET 31024u
 typedef float RenderViewFovY;
-/** Jitter, x and y. */
+/** Jitter, x and y, in NDC units (`2 x pixels / size`): what the projection adds to x/w and y/w. */
 /*   hot, written by ts, read by: views; dirty group: none. */
 #define RENDER_VIEW_COL_JITTER 13u
 #define RENDER_VIEW_COL_JITTER_TYPE RENDER_SCALAR_F32
@@ -4169,7 +4197,7 @@ typedef float RenderViewFovY;
 #define RENDER_VIEW_COL_JITTER_HEAT RENDER_HEAT_HOT
 #define RENDER_VIEW_COL_JITTER_CHECK_OFFSET 35024u
 typedef float RenderViewJitter[2];
-/** The view's projection times view, depth 0 to 1. */
+/** The view's projection times view, depth 0 to 1, with this frame's `jitter` already in it. */
 /*   hot, written by ts, read by: cull; dirty group: none. */
 #define RENDER_VIEW_COL_VIEW_PROJECTION 14u
 #define RENDER_VIEW_COL_VIEW_PROJECTION_TYPE RENDER_SCALAR_F32
@@ -4298,8 +4326,8 @@ typedef float RenderViewBackdrop[4];
 #define RENDER_VIEW_COL_POST_CHECK_OFFSET 427024u
 typedef uint32_t RenderViewPost;
 /**
- * Revision 8. The view's `view_projection` of the frame before (velocity); this frame's own for a view new
- * this frame, so a still camera has no motion. Origin-relative to the frame before's render origin (see
+ * Revision 8. The view's `view_projection` of the frame before (velocity), with that frame's jitter in it;
+ * this frame's own for a view new this frame, so a still camera has no motion. Origin-relative to the frame before's render origin (see
  * `origin_shift`).
  */
 /*   cold, written by ts, read by: -; dirty group: none. */
@@ -4327,7 +4355,10 @@ typedef float RenderViewPrevViewProjection[16];
 #define RENDER_VIEW_COL_VIEWPORT_HEAT RENDER_HEAT_COLD
 #define RENDER_VIEW_COL_VIEWPORT_CHECK_OFFSET 495024u
 typedef float RenderViewViewport[4];
-/** Revision 8. The view's `jitter` of the frame before (velocity); this frame's own for a view new this frame. */
+/**
+ * Revision 8. The view's `jitter` of the frame before (velocity), in NDC units as `jitter` is; this frame's
+ * own for a view new this frame.
+ */
 /*   cold, written by ts, read by: -; dirty group: none. */
 #define RENDER_VIEW_COL_PREV_JITTER 26u
 #define RENDER_VIEW_COL_PREV_JITTER_TYPE RENDER_SCALAR_F32

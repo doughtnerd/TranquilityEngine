@@ -3,8 +3,9 @@
 The successor of [`proof-layouts.md`](proof-layouts.md), which stays as the record of layout revisions 1 to 5 and
 of why each table and record has the shape it has. `api-and-models.md` §4.5 names this file: each layout revision is
 written into it in the commit that makes it. This text was written by task C19 from the declarations as they stood at
-layout revision 7 (`ABI_VERSION` `0x6ef91016`), and brought to **layout revision 8** by task C16,
-`ABI_VERSION` `0x28a6d418`.
+layout revision 7 (`ABI_VERSION` `0x6ef91016`), and brought to **layout revision 8** by task C16 (`0x28a6d418`),
+amended in place by wave 1's review (the material's `f0_factor`; nothing read revision 8 yet):
+`ABI_VERSION` `0xd0f4312b`.
 
 - **Authority.** The declarations in `native/render/crates/render-abi/src/tables.rs` (and `exports.rs`) are the
   layout; the generated `src/engine/render/core/abi.generated.ts` and `native/render/include/render.h` are written
@@ -144,7 +145,7 @@ A row table, 6 columns, dirty groups ALL; 15 bytes a row, 15008 bytes at 1,000 r
 
 ### Table 5: `Material`
 
-A row table, 22 columns, dirty groups ALL; 118 bytes a row, 118032 bytes at 1,000 rows.
+A row table, 23 columns, dirty groups ALL; 122 bytes a row, 122032 bytes at 1,000 rows.
 
 | # | Column | Type | Writer | Heat | Group | At 1,000 rows | Rev |
 |---|---|---|---|---|---|---|---|
@@ -170,6 +171,7 @@ A row table, 22 columns, dirty groups ALL; 118 bytes a row, 118032 bytes at 1,00
 | 19 | `surface_flags` | u16 | Ts | cold | ALL | 111024 | 8 |
 | 20 | `geometry_flags` | u8 | Ts | cold | ALL | 113024 | 8 |
 | 21 | `reactive` | f32 | Ts | cold | ALL | 114032 | 8 |
+| 22 | `f0_factor` | f32 | Ts | cold | ALL | 118032 | 8 |
 
 ### Table 6: `ViewInputs`
 
@@ -1463,30 +1465,42 @@ revision 7's per-view inputs are "fourteen columns", where its §1 lists, and th
 ## 9. Revision 8
 
 Task C16 of the core frame (stage c2, `api-and-models.md` §4.5's third table, `core-frame.md` section 5.2;
-`ABI_VERSION` `0x6ef91016` → `0x28a6d418`). It only adds: every column, field and bit of revision 7 keeps its name,
+`ABI_VERSION` `0x6ef91016` → `0x28a6d418`; wave 1's review amended it in place, before anything read it, to
+`0xd0f4312b`: the material's `f0_factor` and the doc corrections below). It only adds: every column, field and bit of revision 7 keeps its name,
 type, place and index. So nothing of the core frame's f1 needs another revision, it carries what the frame's passes
 and the build log's collected items read:
 
 - **The view.** Six columns after `post` (24 to 29, cold, the host's): `prev_view_projection` (f32×16, last frame's
-  `view_projection` of the same view id, unjittered as `view_projection` is; this frame's on a view's first frame),
+  `view_projection` of the same view id, with last frame's jitter in it as `view_projection` has this frame's; this
+  frame's on a view's first frame),
   `viewport` (u0, v0, u1, v1 in fractions of the allocated targets: the part dynamic resolution draws into),
-  `prev_jitter` (last frame's `jitter`), `origin_shift` (how far the render origin moved since last frame, xyz in
+  `prev_jitter` (last frame's `jitter`; both in NDC units, `2 × pixels / size`, what the projection adds to x/w and
+  y/w), `origin_shift` (how far the render origin moved since last frame, xyz in
   metres, so last frame's positions can be put in this frame's space; 0 on the first), `geometry_targets` (bits of
-  [`geometry_targets`](#geometry_targets): which G-buffer targets the view's geometry pass writes) and
+  [`geometry_targets`](#geometry_targets): which G-buffer targets the view's geometry pass writes; each target's
+  location is fixed whatever else is set: view depth 0, normal (view space) 1, velocity 2, reflectivity 3, albedo 4,
+  blur velocity 5 (task D11b′'s, when set), and f1 always writes the first five) and
   `present_surface` (the present surface handle the view is shown on, 0 none). `plan_views` writes all six;
   `ViewRequest` gains `present_surface` and `geometry_targets` after `world` (152 → 160 bytes), which it copies. The
   first form's `target_slots` is not carried: the frame graph owns its targets, and a view names only its surface.
-  The pass table's `load_mask` (revision 7's column) now has its bits named, [`load_mask`](#load_mask); pass kind 7
+  The pass table's `load_mask` (revision 7's column) now has its bits named, [`load_mask`](#load_mask) (a geometry
+  pass's colour bit `1 + l` is the target at location `l`); pass kind 7
   `PASS_KIND_GEOMETRY` is the view's G-buffer pass.
-- **The material's surface.** Fourteen columns after `version` (8 to 21, cold, the host's, dirty group `ALL`):
+- **The material's surface.** Fifteen columns after `version` (8 to 22, cold, the host's, dirty group `ALL`):
   `base_color` (linear rgb and alpha), `metallic`, `roughness`, `normal_scale`, `emissive` (linear rgb, already
   times its intensity), four texture handles of the core's texture table (`base_color_texture`, `normal_texture`,
-  `metal_rough_texture`, `emissive_texture`; 0 none), `uv_transform` (scale xy, offset xy), `sampler` (four bits a
-  texture, `MATERIAL_SAMPLER_BITS`, at `MATERIAL_TEXTURE_*` × 4: [`material_sampler`](#material_sampler)),
+  `metal_rough_texture`, `emissive_texture`; 0 none), `uv_transform` (scale xy, offset xy: `uv × scale + offset`,
+  Babylon's texture matrix with no rotation; a zero scale reads 1), `sampler` (four bits a texture,
+  `MATERIAL_SAMPLER_BITS`, at `MATERIAL_TEXTURE_*` × 4: [`material_sampler`](#material_sampler); each texture is
+  read with its own sampler),
   `surface_flags` ([`surface_flags`](#surface_flags); `CORE_COMPOSES` says the core composes the material's
   shader from these columns rather than from `surface`'s template), `geometry_flags` (the flags its pixels carry
-  in the normal target's alpha, ADR 0785 §6.6) and `reactive` (the upscaler's reactive mask value, written into the
-  velocity target's blue). `alpha_cutoff` (revision 1) is the cutoff. These are the values C15's template reads.
+  in the normal target's alpha, ADR 0785 §6.6), `reactive` (the upscaler's reactive mask value, written into the
+  velocity target's blue) and `f0_factor` (the dielectric F0 factor, Babylon's `metallicF0Factor` from the material's
+  specular intensity, `builtinMaterials.ts`: the dielectric F0 is 0.04 times it; 1 for a basic material, zero reads
+  1; added by wave 1's review). `surface_flags`' `VERTEX_COLOR` multiplies the base colour's rgb by the mesh's
+  vertex colour (linear) and `NORMAL_MAP_GREEN_DOWN` turns the normal map's green round; each is a variant of the
+  template. `alpha_cutoff` (revision 1) is the cutoff. These are the values C15's template reads.
 - **The build log's collected items.** `FrameSettings.palette_bytes` (the first of revision 7's reserved words, at
   276; 59 stay, the stride stays 520): the bytes of the skin palette the host wrote this frame. The live queries' four
   records, each the stride B10 gave it with the record's header where a pad was: [`QueryRay`](#record-21-queryray)

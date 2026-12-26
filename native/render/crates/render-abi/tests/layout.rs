@@ -316,9 +316,9 @@ fn the_proof_tables_have_the_rows_the_layouts_give() {
     );
     assert_eq!(
         row_bytes(&Material::DESC),
-        30 + 3 + 85,
-        "revision 8 added the surface: three f32x4 (48), three f32 and the reactive mask (16), four texture handles \
-         (16), two u16 (4) and a u8 (1)"
+        30 + 3 + 89,
+        "revision 8 added the surface: three f32x4 (48), three f32, the reactive mask and the F0 factor (20), four \
+         texture handles (16), two u16 (4) and a u8 (1)"
     );
     assert_eq!(row_bytes(&ViewInputs::DESC), 8);
     assert_eq!(
