@@ -1,0 +1,61 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { HARNESS_TIER, HARNESS_TIER_VALUES, harnessProject } from "./project.mjs";
+
+// The playground's project.json as exported (samples/playground3d/project.json): no bootstrap, no graphics section.
+const playground = { name: "3D Playground", display: { width: 1280, height: 720 }, time: { fixedDeltaTime: 1 / 60 }, autoload: [] };
+
+test("a project with the default bootstrap and tiers: its World starts paused and the harness tier is its only and default tier", () => {
+  const { project, held, notes } = harnessProject(playground);
+  assert.equal(held, true);
+  assert.deepEqual(project.bootstrap, { worlds: [{ name: "Default", timeScale: 0 }] });
+  assert.deepEqual(project.graphics, { tiers: [HARNESS_TIER_VALUES], defaultTier: HARNESS_TIER, autoDetect: false });
+  assert.equal(project.name, "3D Playground");
+  assert.equal(notes.length, 2);
+  assert.equal(playground.bootstrap, undefined, "the value given is not changed");
+});
+
+test("the harness tier turns off everything the core frame does not draw at CM1 and everything that moves between frames", () => {
+  const t = HARNESS_TIER_VALUES;
+  assert.equal(t.antialias, "off", "TAA's and the upscaler's jitter");
+  assert.equal(t.shadows, "off");
+  assert.equal(t.globalIllumination, "off");
+  assert.equal(t.dynamicResolution, false);
+  assert.equal(t.renderScale, 1);
+  assert.equal(t.lodCrossfade, false);
+  assert.equal(t.occlusionBuffer, "off");
+  assert.deepEqual([t.volumetricFog, t.volumetricClouds], ["off", "off"]);
+  assert.equal(t.postProcessing, true, "a camera can still ask for AO, SSR and SSGI: what makes Babylon write every geometry target");
+  assert.deepEqual([t.bloom, t.depthOfField, t.motionBlur], [false, false, false]);
+});
+
+test("a project's own tiers are kept, the harness tier added (replacing one of its name) and made the default; a platform default goes", () => {
+  const own = { graphics: { tiers: [{ name: "Low" }, { name: HARNESS_TIER, antialias: "taa" }, { name: "High" }], defaultTier: "High", autoDetect: true, platformDefaults: { web: "Low" }, textureMipBias: 0.5 } };
+  const { project } = harnessProject(own);
+  assert.deepEqual(project.graphics.tiers.map((t) => t.name), ["Low", "High", HARNESS_TIER]);
+  assert.equal(project.graphics.tiers[2].antialias, "off");
+  assert.equal(project.graphics.defaultTier, HARNESS_TIER);
+  assert.equal(project.graphics.autoDetect, false);
+  assert.equal("platformDefaults" in project.graphics, false);
+  assert.equal(project.graphics.textureMipBias, 0.5);
+});
+
+test("a declarative bootstrap's every start-up World starts paused; a code bootstrap can't be, and says so", () => {
+  const two = { bootstrap: { worlds: [{ name: "Game", scenes: ["main.scene.json"] }, { name: "UI", timeScale: 1 }], links: [] } };
+  const a = harnessProject(two);
+  assert.equal(a.held, true);
+  assert.deepEqual(a.project.bootstrap.worlds.map((w) => w.timeScale), [0, 0]);
+  assert.deepEqual(a.project.bootstrap.worlds[0].scenes, ["main.scene.json"]);
+  const code = harnessProject({ bootstrap: "scripts/Bootstrap.ts" });
+  assert.equal(code.held, false);
+  assert.equal(code.project.bootstrap, "scripts/Bootstrap.ts");
+  assert.match(code.notes[0], /a script \(scripts\/Bootstrap\.ts\).*stopped after the warm frames/);
+});
+
+test("without a tier the graphics section is left alone; without the pause the bootstrap is", () => {
+  const { project, held } = harnessProject(playground, { tier: null, pause: false });
+  assert.equal(held, false);
+  assert.equal(project.graphics, undefined);
+  assert.equal(project.bootstrap, undefined);
+  assert.deepEqual(harnessProject(null, { tier: null }).project, { bootstrap: { worlds: [{ name: "Default", timeScale: 0 }] } });
+});
