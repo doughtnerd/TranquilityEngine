@@ -94,7 +94,8 @@ fn indexed(pass: &PassRecord) -> Vec<DrawRecord> {
         .collect()
 }
 
-/// A light row: allocated, then each column written as the lighting writer writes it.
+/// A light row: allocated, then each column written as the lighting writer writes it, its layer mask Everything (all
+/// ones).
 fn light(
     host: &mut Host,
     flags: u16,
@@ -102,6 +103,19 @@ fn light(
     direction: [f32; 3],
     colour: [f32; 3],
     intensity: f32,
+) -> u32 {
+    light_on_layers(host, flags, kind, direction, colour, intensity, u32::MAX)
+}
+
+/// A light row as [`light`] writes it, with the layer mask `mask`.
+fn light_on_layers(
+    host: &mut Host,
+    flags: u16,
+    kind: u8,
+    direction: [f32; 3],
+    colour: [f32; 3],
+    intensity: f32,
+    mask: u32,
 ) -> u32 {
     let handle = render_core::scene::try_alloc(&mut host.core.scene, LIGHTS);
     assert_ne!(handle, 0, "a light row");
@@ -111,6 +125,7 @@ fn light(
     unsafe {
         common::cell::<u16>(core, LIGHTS, Light::flags.index(), row).write(flags);
         common::cell::<u8>(core, LIGHTS, Light::kind.index(), row).write(kind);
+        common::cell::<u32>(core, LIGHTS, Light::layer_mask.index(), row).write(mask);
         let d = [direction[0], direction[1], direction[2], 0.0];
         common::cell::<[f32; 4]>(core, LIGHTS, Light::direction.index(), row).write(d);
         let c = [colour[0], colour[1], colour[2], 0.0];
@@ -327,15 +342,16 @@ fn each_view_fills_its_rectangle_with_its_background_the_first_whole_view_by_the
     // the log since the first frame: the frame's pass is the last of its label
     let log = device.inner.log();
     let colour_pass = pass(&log.passes, COLOUR_LABEL);
-    // the first view covers the surface: the pass's clear, its alpha 1
-    assert_eq!(
-        colour_pass.color_load,
-        [ColorLoad::Clear([
-            0.1f32 as f64,
-            0.2f32 as f64,
-            0.4f32 as f64,
-            1.0
-        ])]
+    // the first view covers the surface: the pass's clear, each channel's 2.2 power (0.1, 0.2 and 0.4 as f32,
+    // raised: 0.006309573651645868, 0.028991187497512977, 0.13320851755121507), its alpha 1
+    assert_clear(
+        colour_pass,
+        [
+            0.006309573651645868,
+            0.028991187497512977,
+            0.13320851755121507,
+            1.0,
+        ],
     );
     let fills: Vec<_> = colour_pass
         .draws
@@ -363,24 +379,178 @@ fn each_view_fills_its_rectangle_with_its_background_the_first_whole_view_by_the
         .position(|draw| draw.index_format.is_none())
         .unwrap();
     assert!(filled < second);
-    // its colour: the fill's row of the pass's uniform (row 1 + the view's place)
-    let id = log
+    // its colour: the fill's row of the pass's uniform (row 1 + the view's place); 0.5^2.2 = 0.217637640824031, as f32
+    assert_eq!(fill_colour(&mut device, 1), [0.21763764, 0.0, 0.0, 1.0]);
+}
+
+/// The pass's clear, each channel within 1e-12 of `want`.
+fn assert_clear(pass: &PassRecord, want: [f64; 4]) {
+    let [ColorLoad::Clear(got)] = pass.color_load[..] else {
+        panic!("not a clear: {:?}", pass.color_load)
+    };
+    for (g, w) in got.iter().zip(want) {
+        assert!((g - w).abs() < 1e-12, "the clear {got:?}, not {want:?}");
+    }
+}
+
+/// The fill colour of the view at `place` (the shared plan's order) as the frame's last write of the pass's uniform
+/// left it: row `1 + place`.
+fn fill_colour(device: &mut Watched, place: usize) -> [f32; 4] {
+    let id = device
+        .inner
+        .log()
         .made_of(MadeKind::Buffer)
         .filter(|made| made.label == "colour/lighting/scene")
         .last()
-        .unwrap()
+        .expect("the pass's uniform")
         .id;
     let bytes = device
         .take_writes()
         .into_iter()
-        .filter(|(buffer, _, _)| buffer.0 == id)
+        .filter(|(buffer, offset, _)| buffer.0 == id && *offset == 0)
         .last()
-        .unwrap()
+        .expect("a write of the uniform")
         .2;
-    let red: Vec<f32> = (0..4)
-        .map(|i| f32::from_le_bytes(bytes[512 + 4 * i..516 + 4 * i].try_into().unwrap()))
+    let from = 256 * (1 + place);
+    let mut out = [0.0f32; 4];
+    for (i, value) in out.iter_mut().enumerate() {
+        *value = f32::from_le_bytes(bytes[from + 4 * i..from + 4 * i + 4].try_into().unwrap());
+    }
+    out
+}
+
+/// The non-indexed draws of a pass: its fills.
+fn fills(pass: &PassRecord) -> Vec<DrawRecord> {
+    pass.draws
+        .iter()
+        .copied()
+        .filter(|draw| draw.index_format.is_none())
+        .collect()
+}
+
+/// The playground's background, `#9ec5e8` as the host parses it (bytes over 255, as f32).
+const PLAYGROUND: [f32; 4] = [158.0 / 255.0, 197.0 / 255.0, 232.0 / 255.0, 1.0];
+/// Its 2.2 power, by hand (158/255 = 0.6196078658103943 as f32, ^2.2 = 0.3488648621678924; 197/255 = 0.772549033164978,
+/// ^2.2 = 0.566809756779386; 232/255 = 0.9098039269447327, ^2.2 = 0.8122415004576116).
+const PLAYGROUND_LINEAR: [f64; 4] = [
+    0.3488648621678924,
+    0.566809756779386,
+    0.8122415004576116,
+    1.0,
+];
+/// What Babylon's path held in the HDR scene colour for a background texel of the playground, measured on a GPU
+/// (2026-12-26): a half float each.
+const BABYLON_MEASURED: [f64; 3] = [0.3486, 0.5664, 0.8120];
+
+#[test]
+fn the_clear_and_a_fill_are_the_backgrounds_srgb_numbers_raised_to_2_2() {
+    let mut device = Watched::new();
+    let (mut host, mesh) = host_with(
+        &mut device,
+        &[ViewRow::camera(WHOLE), ViewRow::camera(RIGHT)],
+        0,
+    );
+    let material = host.material(material_surface::OPAQUE, 0);
+    let batch = host.batch(mesh, material);
+    host.drawable(batch, at_x(0.0));
+    // the frame's clear colour (the first view), and the same colour as the second camera's own background
+    let backgrounds = Backgrounds {
+        clear: vec![PLAYGROUND, PLAYGROUND],
+        backdrop: vec![[0.0; 4]; 2],
+    };
+    settle(&mut host, &mut device, &backgrounds);
+    device.take_writes();
+    frame(&mut host, &mut device, &backgrounds);
+
+    let log = device.inner.log();
+    let colour_pass = pass(&log.passes, COLOUR_LABEL);
+    assert_clear(colour_pass, PLAYGROUND_LINEAR);
+    let [ColorLoad::Clear(clear)] = colour_pass.color_load[..] else {
+        unreachable!()
+    };
+    // within a half float's step there of what Babylon's path holds (the exact sRGB curve would give 0.342 for red)
+    for (got, babylon) in clear.iter().zip(BABYLON_MEASURED) {
+        assert!((got - babylon).abs() < 5e-4, "{clear:?}");
+    }
+    assert_eq!(fills(colour_pass).len(), 1, "the second view's fill");
+    assert_eq!(
+        fill_colour(&mut device, 1),
+        PLAYGROUND_LINEAR.map(|c| c as f32)
+    );
+}
+
+#[test]
+fn two_cameras_side_by_side_with_no_background_of_their_own_the_second_draws_over_transparent_black(
+) {
+    let mut device = Watched::new();
+    let (mut host, mesh) = host_with(
+        &mut device,
+        &[ViewRow::camera(LEFT), ViewRow::camera(RIGHT)],
+        0,
+    );
+    let material = host.material(material_surface::OPAQUE, 0);
+    let batch = host.batch(mesh, material);
+    host.drawable(batch, at_x(0.0));
+    // as `render_plan::views` writes them: the first canvas view clears to the frame's clear colour, the second (no
+    // background of its own) draws over the views before
+    let backgrounds = Backgrounds {
+        clear: vec![PLAYGROUND, [0.0; 4]],
+        backdrop: vec![[0.0; 4]; 2],
+    };
+    settle(&mut host, &mut device, &backgrounds);
+    device.take_writes();
+    frame(&mut host, &mut device, &backgrounds);
+
+    let log = device.inner.log();
+    let colour_pass = pass(&log.passes, COLOUR_LABEL);
+    // Babylon's path has nothing in the second camera's half but its own transparent clear
+    assert_eq!(colour_pass.color_load, [ColorLoad::Clear([0.0; 4])]);
+    // the draw log: the first view's fill, its draw, then the second view's draw (no fill)
+    let order: Vec<_> = colour_pass
+        .draws
+        .iter()
+        .map(|draw| (draw.index_format.is_some(), draw.scissor))
         .collect();
-    assert_eq!(red, [0.5, 0.0, 0.0, 1.0]);
+    assert_eq!(
+        order,
+        [
+            (false, Some([0, 0, 320, 360])),
+            (true, Some([0, 0, 320, 360])),
+            (true, Some([320, 0, 320, 360])),
+        ]
+    );
+    assert_eq!(
+        fill_colour(&mut device, 0),
+        PLAYGROUND_LINEAR.map(|c| c as f32)
+    );
+}
+
+#[test]
+fn outside_a_view_smaller_than_the_surface_is_transparent_black() {
+    let mut device = Watched::new();
+    let (mut host, mesh) = host_with(&mut device, &[ViewRow::camera([0.25, 0.25, 0.5, 0.5])], 0);
+    let material = host.material(material_surface::OPAQUE, 0);
+    let batch = host.batch(mesh, material);
+    host.drawable(batch, at_x(0.0));
+    let backgrounds = Backgrounds {
+        clear: vec![PLAYGROUND],
+        backdrop: vec![[0.0; 4]],
+    };
+    settle(&mut host, &mut device, &backgrounds);
+    device.take_writes();
+    frame(&mut host, &mut device, &backgrounds);
+
+    let log = device.inner.log();
+    let colour_pass = pass(&log.passes, COLOUR_LABEL);
+    // no camera draws there on Babylon's path, and nothing clears the canvas first
+    assert_eq!(colour_pass.color_load, [ColorLoad::Clear([0.0; 4])]);
+    let filled = fills(colour_pass);
+    assert_eq!(filled.len(), 1, "{filled:?}");
+    assert_eq!(filled[0].scissor, Some([160, 90, 320, 180]));
+    assert_eq!(
+        fill_colour(&mut device, 0),
+        PLAYGROUND_LINEAR.map(|c| c as f32)
+    );
 }
 
 #[test]
@@ -514,6 +684,85 @@ fn ambient_light_alone_has_no_sun_and_no_specular_term() {
     );
     assert_eq!(block[lighting_offset::SUN_SPECULAR / 4], 0.0);
     assert_eq!(vec3(&block, lighting_offset::AMBIENT_RADIANCE), [0.5; 3]);
+}
+
+#[test]
+fn a_light_whose_layer_mask_is_0_lights_nothing_and_a_dimmer_one_with_a_mask_is_the_sun() {
+    let mut device = Watched::new();
+    let (mut host, mesh) = host_with(&mut device, &[ViewRow::camera(WHOLE)], 8);
+    let material = host.material(material_surface::OPAQUE, 0);
+    let batch = host.batch(mesh, material);
+    host.drawable(batch, at_x(0.0));
+    let on = light_flags::LIVE | light_flags::ENABLED;
+    // the World's sun, flagged and brighter, on no layer; an ambient on no layer
+    light_on_layers(
+        &mut host,
+        on | light_flags::MAIN,
+        light_kind::DIRECTIONAL,
+        [1.0, 0.0, 0.0],
+        [1.0, 1.0, 1.0],
+        10.0,
+        0,
+    );
+    light_on_layers(
+        &mut host,
+        on,
+        light_kind::AMBIENT,
+        [0.0, 1.0, 0.0],
+        [1.0, 1.0, 1.0],
+        0.5,
+        0,
+    );
+    // a dimmer one on layer 0 only
+    light_on_layers(
+        &mut host,
+        on,
+        light_kind::DIRECTIONAL,
+        [0.0, -0.6, 0.8],
+        [1.0, 0.5, 0.25],
+        2.0,
+        1,
+    );
+    let backgrounds = Backgrounds::default();
+    settle(&mut host, &mut device, &backgrounds);
+    device.take_writes();
+    frame(&mut host, &mut device, &backgrounds);
+
+    let block = lighting(&mut device);
+    assert_eq!(
+        vec3(&block, lighting_offset::SUN_DIRECTION),
+        [0.0, -0.6, 0.8]
+    );
+    assert_eq!(vec3(&block, lighting_offset::SUN_RADIANCE), [2.0, 1.0, 0.5]);
+    assert_eq!(vec3(&block, lighting_offset::AMBIENT_RADIANCE), [0.0; 3]);
+}
+
+#[test]
+fn a_world_whose_every_light_is_on_no_layer_is_unlit_not_lit_by_the_default_rig() {
+    let mut device = Watched::new();
+    let (mut host, mesh) = host_with(&mut device, &[ViewRow::camera(WHOLE)], 4);
+    let material = host.material(material_surface::OPAQUE, 0);
+    let batch = host.batch(mesh, material);
+    host.drawable(batch, at_x(0.0));
+    light_on_layers(
+        &mut host,
+        light_flags::LIVE | light_flags::ENABLED | light_flags::MAIN,
+        light_kind::DIRECTIONAL,
+        [1.0, 0.0, 0.0],
+        [1.0, 1.0, 1.0],
+        3.0,
+        0,
+    );
+    let backgrounds = Backgrounds::default();
+    settle(&mut host, &mut device, &backgrounds);
+    device.take_writes();
+    frame(&mut host, &mut device, &backgrounds);
+
+    // Babylon's default lights are off while a Light is on, whatever its mask: nothing lights the mesh
+    let block = lighting(&mut device);
+    assert_eq!(vec3(&block, lighting_offset::SUN_RADIANCE), [0.0; 3]);
+    assert_eq!(vec3(&block, lighting_offset::AMBIENT_RADIANCE), [0.0; 3]);
+    assert_eq!(block[lighting_offset::SUN_SPECULAR / 4], 0.0);
 }
 
 #[test]

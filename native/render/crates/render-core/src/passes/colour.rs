@@ -24,12 +24,29 @@
 //! **A view's background.** The targets are shared by the canvas's views and a target is cleared once a frame, so each
 //! view fills its own rectangle with its background as Babylon's path clears each camera's (`frameGraph.ts`: the clear
 //! task's colour is the view's `clear`, transparent under the editor's backdrop): `View.clear` (rgb as sRGB numbers,
-//! put into the HDR target as they are, as Babylon's clear puts them; w 1 to clear, 0 to draw over the views before),
+//! put into the HDR target as each one's 2.2 power, as Babylon's clear task converts them: `geometryPasses.ts` 81 sets
+//! `convertColorToLinearSpace`, `clearTextureTask.js` 83-85 calls `Color4.toLinearSpaceToRef`, whose non-exact path
+//! is `Math.pow(c, ToLinearSpace)` with `ToLinearSpace` 2.2, `math.color.pure.js` 6-7 and `math.constants.js` 10;
+//! not the exact sRGB curve. w 1 to clear, 0 to draw over the views before),
 //! `View.backdrop` (w 1: transparent black, the backdrop is drawn after the tone map). The first view, when it covers the
 //! whole surface, is the render pass's clear (no draw); every other view that clears is a full-viewport triangle of its
 //! colour in its viewport and scissor (the fill pipeline, depth test always, no depth write), drawn before its draws. A
-//! frame with no view clears to opaque black. A view whose `geometry_targets` is 0 is filled and nothing is drawn in it
-//! (it has no depth to test against).
+//! view whose `geometry_targets` is 0 is filled and nothing is drawn in it (it has no depth to test against).
+//!
+//! **Behind and beside the views: transparent black**, the render pass's clear when the first view does not cover
+//! the surface with a background of its own (and in a frame with no view). Babylon's path writes nothing there: each
+//! camera draws into targets of its own (`geometryPasses.ts` 65-82), and a camera that does not clear (a second
+//! canvas camera with no background, `render_plan::views`) clears its own to transparent black (`frameGraph.ts`
+//! 868-869) and its finish blends over what the canvas holds in its rectangle (`postChain.ts` 233, `ALPHA_COMBINE`).
+//! Nothing clears the canvas before the cameras draw: with a frame graph Babylon's `Scene.render` runs
+//! `_renderWithFrameGraph` (`scene.pure.js` 4385-4497), which never calls `_clearFrameBuffer` (the classic path's
+//! clear, 4629), and `BabylonRenderer.ts` 991 clears to `scene.clearColor` only a frame that draws no view (none, held,
+//! or not kept). The canvas there is the swap chain's fresh texture, transparent black (the main pass loads it,
+//! `webgpuEngine.pure.js` 2565-2571), over the page (`player.html`'s black). So the project's background is not
+//! behind a second camera without one, nor outside every camera's rectangle. What stays different (the known gap of
+//! overlapping rectangles, warned of elsewhere): a camera that does not clear drawn over another shares this pass's
+//! target and depth here, so its draws are depth tested against the camera's before it and nothing is blended;
+//! Babylon draws it into a cleared target and depth of its own and blends the result over.
 //!
 //! **Pipelines.** The keys of [`keys::Pass::Colour`]'s range: a draw's key has the geometry pass's local value for the
 //! same draw (the variant, the handedness and colour-bytes bits, the shared layouts' generation), so the colour twin of
@@ -52,8 +69,12 @@
 //! seen by every reader of the table (the lights stage's lists, the editor's owner column, the shadow work) as lights
 //! the World has. Babylon's SPECULARTERM is on while any live light but an ambient one has a colour that is not black
 //! (a point, spot or directional light's specular is its colour, `lighting.ts` 1138; an ambient's is black, 1136), or
-//! while the default rig lights the World. The BRDF table is Babylon's ([`render_shader::colour::brdf`]), uploaded once a
-//! device.
+//! while the default rig lights the World. **A row whose `layer_mask` is 0 lights nothing**: it is passed over when the
+//! sun is chosen, the ambients summed and the specular term judged (Babylon's light then excludes every mesh,
+//! `layerMasks.ts` 44-50, `Lights/light.js` 429-430), but it still counts as a Light that is on, so the default rig
+//! stays off (Babylon's `on`, `lighting.ts` 527, 566 and 645-651, reads no mask: a World whose every light is masked
+//! off draws unlit). Any other mask lights every draw until the core applies masks a draw (a later milestone). The BRDF
+//! table is Babylon's ([`render_shader::colour::brdf`]), uploaded once a device.
 //!
 //! The dispatcher (`super::execute_core_frame`) calls, every frame of the core frame and second of its passes:
 //! [`setup`] (declare into the graph, ask for the keys), then, after the graph compiled, [`execute`]. [`reserve`] is
@@ -90,8 +111,8 @@ use crate::pipeline::{keys, PipelineSource, Pipelines, NO_SLOT};
 use crate::FrameContext;
 
 /// What `scene_colour` is cleared to in a frame with no view, or whose first view does not cover the surface or does
-/// not clear: opaque black, linear.
-const CLEAR: [f64; 4] = [0.0, 0.0, 0.0, 1.0];
+/// not clear: transparent black, what Babylon's path has there (the module's notes).
+const CLEAR: [f64; 4] = [0.0; 4];
 /// The render pass, as the device labels it (`<pass>/<feature>/<view>`).
 const PASS_LABEL: &str = "colour/draw/scene";
 
@@ -243,10 +264,11 @@ pub(super) fn lighting_of(frame: &FrameContext) -> LightingInputs {
     let lights = scene.lights();
     // SAFETY: inside `execute_frame`, after the `plan` that published the scene's tables; the light rows are the host's
     // and nothing writes them before the next `frame_begin`.
-    let (flags, kinds, directions, colours, intensities) = unsafe {
+    let (flags, kinds, masks, directions, colours, intensities) = unsafe {
         (
             lights.column(Light::flags),
             lights.column(Light::kind),
+            lights.column(Light::layer_mask),
             lights.column(Light::direction),
             lights.column(Light::color),
             lights.column(Light::intensity),
@@ -255,6 +277,7 @@ pub(super) fn lighting_of(frame: &FrameContext) -> LightingInputs {
     let rows = rows
         .min(flags.len())
         .min(kinds.len())
+        .min(masks.len())
         .min(directions.len())
         .min(colours.len())
         .min(intensities.len());
@@ -266,6 +289,13 @@ pub(super) fn lighting_of(frame: &FrameContext) -> LightingInputs {
     for row in 1..rows {
         let bits = flags[row];
         if bits & light_flags::LIVE == 0 {
+            continue;
+        }
+        // a light whose layer mask is 0 lights no mesh (Babylon excludes every layer, `layerMasks.ts` 46-47, so
+        // `canAffectMesh` is false, `Lights/light.js` 429-430, and no material counts it, its specular included); it
+        // is still a Light that is on, so the default rig stays off (`lighting.ts` 527 and 566: `on` reads no mask)
+        if masks[row] == 0 {
+            any |= bits & light_flags::ENABLED != 0;
             continue;
         }
         let kind = kinds[row];
@@ -348,13 +378,31 @@ pub(super) fn lighting_of(frame: &FrameContext) -> LightingInputs {
     }
 }
 
+/// Babylon's `ToLinearSpace` (`Maths/math.constants.js` 10): the power `Color4.toLinearSpaceToRef` raises each
+/// channel to when not `exact` (`Maths/math.color.pure.js` 1475-1485, `ColorChannelToLinearSpace` 6-7).
+const TO_LINEAR_SPACE: f64 = 2.2;
+
+/// An sRGB channel as Babylon's clear task puts it into a camera's HDR colour (`geometryPasses.ts` 81:
+/// `convertColorToLinearSpace`, so `clearTextureTask.js` 83-85 calls `toLinearSpaceToRef` with no `exact`): its 2.2
+/// power, in doubles as the TypeScript computes it, not the exact sRGB curve.
+fn to_linear(channel: f32) -> f64 {
+    libm::pow(f64::from(channel), TO_LINEAR_SPACE)
+}
+
 /// A view's fill from its `clear` and `backdrop` columns: transparent black under a backdrop, its colour (alpha 1)
-/// when it clears, `None` when it draws over the views before.
-fn background_of(clear: [f32; 4], backdrop: [f32; 4]) -> Option<[f32; 4]> {
+/// when it clears, `None` when it draws over the views before. The colour is linear: `clear` holds sRGB numbers (the
+/// camera's background or the frame's clear colour, `render_plan::views`), each raised to [`TO_LINEAR_SPACE`] as
+/// Babylon's clear task does; alpha is not converted (`toLinearSpaceToRef` copies it).
+fn background_of(clear: [f32; 4], backdrop: [f32; 4]) -> Option<[f64; 4]> {
     if backdrop[3] >= 0.5 {
         Some([0.0; 4])
     } else if clear[3] >= 0.5 {
-        Some([clear[0], clear[1], clear[2], 1.0])
+        Some([
+            to_linear(clear[0]),
+            to_linear(clear[1]),
+            to_linear(clear[2]),
+            1.0,
+        ])
     } else {
         None
     }
@@ -440,10 +488,10 @@ pub fn setup(
         let fill = match background {
             // the first view over the whole surface is the render pass's clear
             Some(colour) if at == 0 && whole => {
-                state.clear = colour.map(f64::from);
+                state.clear = colour;
                 None
             }
-            other => other,
+            other => other.map(|colour| colour.map(|c| c as f32)),
         };
         if let Some(colour) = fill {
             let from = (1 + at) * UNIFORM_STRIDE as usize;
@@ -1099,10 +1147,16 @@ mod tests {
 
     #[test]
     fn a_view_fills_with_its_clear_or_transparent_under_a_backdrop_or_not_at_all() {
-        assert_eq!(
-            background_of([0.2, 0.3, 0.4, 1.0], [0.0; 4]),
-            Some([0.2, 0.3, 0.4, 1.0])
-        );
+        // each channel's 2.2 power: 0.5^2.2 = 0.217637640824031, 0.25^2.2 = 0.04736614270344993, 0^2.2 = 0; alpha 1
+        let linear = background_of([0.5, 0.25, 0.0, 1.0], [0.0; 4]).expect("a fill");
+        for (got, want) in linear
+            .iter()
+            .zip([0.217637640824031, 0.04736614270344993, 0.0, 1.0])
+        {
+            assert!((got - want).abs() < 1e-12, "{linear:?}");
+        }
+        let white = background_of([1.0, 1.0, 1.0, 1.0], [0.0; 4]);
+        assert_eq!(white, Some([1.0; 4]));
         assert_eq!(
             background_of([0.2, 0.3, 0.4, 1.0], [0.5, 0.5, 0.5, 1.0]),
             Some([0.0; 4])
