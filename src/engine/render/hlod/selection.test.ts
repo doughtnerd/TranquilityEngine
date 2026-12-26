@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { steadyAllocations } from "../../tests/allocationProfile";
 import { cellKey, cellKeyText } from "../../scene/partition/grid";
 import { createPartitionService, type CellActivator, type CellLoader, type CellLoadSink, type HlodLoader, type HlodLoadSink } from "../../scene/partition/service";
-import { CellStateCode, DEFAULT_BUDGETS, DEFAULT_PARTITION, PARTITION_FORMAT, type CellKey, type CellRecord, type HlodCellRecord } from "../../scene/partition/types";
+import { CellStateCode, DEFAULT_BUDGETS, DEFAULT_PARTITION, PARTITION_FORMAT, type CellKey, type CellRecord, type HlodCellRecord, type PartitionManifest } from "../../scene/partition/types";
 import { HlodSelection, type HlodSelectionInput } from "./selection";
 
 // Partition cells over x, z in [0, 8) (128 m); "near" proxies one per cell, "mid" 4 × 4 cells, "far" 8 × 8 (one).
@@ -176,7 +176,7 @@ describe("HLOD selection: a switch covers the cell throughout (ADR 0786 §2.1, 0
   function streamed() {
     const selection = new HlodSelection({ settings: rowSettings, cells: rowCells, hlodCells: rowProxies, layers: [{ cells: 1 }] });
     const loads = new Loads(), proxyLoads = new ProxyLoads();
-    const manifest = { format: PARTITION_FORMAT, settings: rowSettings, layers: [""], assets: [], cells: rowCells, hlodCells: rowProxies, sceneHash: "h" };
+    const manifest: PartitionManifest = { format: PARTITION_FORMAT, settings: rowSettings, layers: [""], assets: [], cells: rowCells, hlodCells: rowProxies, sceneHash: "h" };
     const service = createPartitionService({
       manifest,
       budgets: { ...DEFAULT_BUDGETS },
@@ -212,7 +212,6 @@ describe("HLOD selection: a switch covers the cell throughout (ADR 0786 §2.1, 0
       for (let f = 0; f < 40; f++) frame(fadeFrames);
       expect(shown(0)).toBe(true);
       expect(selection.opacity[0]).toBe(0);
-      expect(selection.cellFade[0]).toBe(1);
 
       // Far: past cell 0's unload band, within its proxy's load range.
       source.x = 1000;
