@@ -10,6 +10,11 @@
 //! - `#include <name>`: the module `name` (a pack name: `common/view`, no `.wgsl`), **once per composition**: a module
 //!   included again, from anywhere, adds nothing (a diamond gives each module once). Including a module that is being
 //!   included (a cycle) and naming a module the source does not have are errors at the `#include` line.
+//! - `#include <name>[count]`, the **unrolled include** (section 6.4; task D2): the module `name` `count` times in a
+//!   row (`count` an integer or a define's name, 0 to [`UNROLL_MOST`]), each copy with every [`UNROLL_INDEX`] of its
+//!   text written as the copy's index from 0 (in its directives too: `#ifdef LIGHT{X}`). It is given every time it is
+//!   asked for (not once per composition), and each copy's lines map to the module's own. The frame's templates loop
+//!   over the view's lights (section 6.3); this is for a feature that unrolls the loop where a measurement says so.
 //! - `#define NAME [value]`: `value` is an integer (decimal, or hexadecimal after `0x`; 1 when left out). Defines
 //!   live in one table for the whole composition, so a define made in an included module holds after the `#include`.
 //!   Defining a name again with the same value is allowed; with another value it is an error (the variant's own
@@ -21,7 +26,7 @@
 //!
 //! Where section 6.4 is silent, the plainest form was chosen: **defines are not substituted into WGSL text** (they
 //! select lines; a value a shader needs is written as a WGSL `const` in a branch), there is no `#undef`, and no
-//! arithmetic in conditions. Section 6.4's per-light unrolled include is task D2's, with the slots' code.
+//! arithmetic in conditions. The one substitution is the unrolled include's index.
 //!
 //! # Slots
 //!
@@ -47,6 +52,11 @@ use crate::check::{check, FaultKind};
 use crate::expr::{evaluate, parse_integer, ExprError, Values};
 use crate::slots::{slot, SLOT_MARKER};
 use crate::text::{fnv1a64, needs_normalising, normalise};
+
+/// What an unrolled include's text names its copy's index by (Babylon's, whose per-light includes are written so).
+pub const UNROLL_INDEX: &str = "{X}";
+/// The most copies an unrolled include gives.
+pub const UNROLL_MOST: i64 = 64;
 
 /// How deep includes may nest (a module including a module ...). Far past what a shader needs; it bounds recursion.
 pub const INCLUDE_DEPTH: usize = 32;
@@ -611,6 +621,13 @@ impl<I: Includes + ?Sized> Composer<'_, I> {
                 self.define(name, value, Some((module, line)), module, line)?;
             }
             "include" if taking => {
+                // `<name>`, or `<name>[count]`: the unrolled include
+                let (argument, times) = match argument.split_once('>') {
+                    Some((name, times)) if !times.trim().is_empty() => {
+                        (&argument[..=name.len()], Some(times.trim()))
+                    }
+                    _ => (argument, None),
+                };
                 let Some(name) = argument.strip_prefix('<').and_then(|a| a.strip_suffix('>'))
                 else {
                     return malformed(self, "`#include` takes a module name in angle brackets: `#include <common/view>`");
@@ -618,7 +635,21 @@ impl<I: Includes + ?Sized> Composer<'_, I> {
                 if !is_module_name(name) {
                     return malformed(self, "`#include <...>` names no valid module name");
                 }
-                self.include(module, line, name)?;
+                match times {
+                    None => self.include(module, line, name)?,
+                    Some(times) => {
+                        let count = times
+                            .strip_prefix('[')
+                            .and_then(|t| t.strip_suffix(']'))
+                            .map(str::trim)
+                            .and_then(|count| parse_integer(count).or_else(|| self.value(count)));
+                        let Some(count) = count.filter(|count| (0..=UNROLL_MOST).contains(count))
+                        else {
+                            return malformed(self, "an unrolled `#include <...>[count]` takes an integer or a define's name, from 0 to 64");
+                        };
+                        self.unroll(module, line, name, count as u32)?;
+                    }
+                }
             }
             // In a branch not taken: read only to pair conditionals.
             "define" | "include" => {}
@@ -669,6 +700,65 @@ impl<I: Includes + ?Sized> Composer<'_, I> {
         self.stack.push(index);
         self.module(index, text)?;
         self.stack.pop();
+        Ok(())
+    }
+
+    /// The unrolled include (the module's notes): `name`'s text `count` times, [`UNROLL_INDEX`] in copy `i` written
+    /// as `i`.
+    fn unroll(&mut self, module: u32, line: u32, name: &str, count: u32) -> Result<(), ComposeError> {
+        if let Some(from) = self
+            .stack
+            .iter()
+            .position(|&m| self.modules[m as usize] == name)
+        {
+            let mut chain: Vec<String> = self.stack[from..]
+                .iter()
+                .map(|&m| self.modules[m as usize].clone())
+                .collect();
+            chain.push(name.to_owned());
+            return Err(self.error(module, line, ComposeErrorKind::IncludeCycle(chain)));
+        }
+        if self.stack.len() >= INCLUDE_DEPTH {
+            return Err(self.error(module, line, ComposeErrorKind::IncludeTooDeep));
+        }
+        let includes = self.includes;
+        let Some(text) = includes.source(name) else {
+            return Err(self.error(
+                module,
+                line,
+                ComposeErrorKind::MissingInclude(name.to_owned()),
+            ));
+        };
+        let index = match self.modules.iter().position(|m| m == name) {
+            Some(index) => index as u32,
+            None => {
+                self.modules.push(name.to_owned());
+                self.modules.len() as u32 - 1
+            }
+        };
+        let mut copy = String::new();
+        let mut number = [0u8; 2];
+        for i in 0..count {
+            // `i` in decimal (at most two digits: `UNROLL_MOST`)
+            let digits = if i < 10 {
+                number[0] = b'0' + i as u8;
+                &number[..1]
+            } else {
+                number = [b'0' + (i / 10) as u8, b'0' + (i % 10) as u8];
+                &number[..]
+            };
+            copy.clear();
+            let mut rest = text;
+            while let Some(at) = rest.find(UNROLL_INDEX) {
+                copy.push_str(&rest[..at]);
+                copy.push_str(core::str::from_utf8(digits).unwrap_or("0"));
+                rest = &rest[at + UNROLL_INDEX.len()..];
+            }
+            copy.push_str(rest);
+            self.stack.push(index);
+            self.module(index, &copy)?;
+            self.stack.pop();
+        }
         Ok(())
     }
 }
