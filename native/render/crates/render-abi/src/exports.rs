@@ -143,6 +143,14 @@ pub const EXPORTS: &[ExportDesc] = &[
     // memory: A1), and the end of a texture (destroyed on the device: A2)
     export("texture_stage", Class::A1),
     export("texture_free", Class::A2),
+    // CM3, seam S0b (`render-wasm/src/exports/buffers.rs`): the host's buffers on the device (made, written and
+    // destroyed there: A2), a readback of one asked for (an encoder recorded and submitted: A2), and an answered
+    // readback's bytes copied out (allocates nothing)
+    export("buffer_alloc", Class::A2),
+    export("buffer_write", Class::A2),
+    export("buffer_free", Class::A2),
+    export("readback_request", Class::A2),
+    export("readback_take", Class::A0),
 ];
 
 /// The TypeScript for [`EXPORTS`], appended to the generated file: every export's class, and `MAY_GROW`.

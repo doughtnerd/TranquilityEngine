@@ -136,6 +136,40 @@ fn every_slot_can_be_alive_at_once_and_no_more() {
 }
 
 #[test]
+fn each_range_of_channels_takes_its_own_answers_oldest_first() {
+    let mut ring = ReadbackRing::new();
+    let mut ask = |ring: &mut ReadbackRing, channel: u32| {
+        let slot = ring.free_slot().unwrap();
+        let id = ring.request(
+            slot,
+            ENCODER,
+            &ReadbackDesc {
+                channel,
+                ..desc(1, 0)
+            },
+        );
+        (slot, id)
+    };
+    // Asked in this order: a pass's, a host's, a pass's, a host's.
+    let asked = [7, 0x8000_0001, 9, 0x8000_0000].map(|channel| ask(&mut ring, channel));
+    ring.submitted(ENCODER, |_, _| {});
+    assert_eq!(ring.next_in(0x8000_0000, u32::MAX), None); // none answered yet
+    for (slot, _) in asked {
+        assert!(ring.answered(slot));
+    }
+    // The host's range does not wait behind the pass's answer asked before it, nor the pass's behind the host's.
+    let host = ring.next_in(0x8000_0000, u32::MAX).unwrap();
+    assert_eq!((host.id, host.channel), (asked[1].1, 0x8000_0001));
+    assert_eq!(ring.next().unwrap().id, asked[0].1);
+    ring.take(host.id).unwrap();
+    assert_eq!(ring.next_in(0x8000_0000, u32::MAX).unwrap().id, asked[3].1);
+    assert_eq!(ring.next_in(0, 0x7FFF_FFFF).unwrap().id, asked[0].1);
+    // One channel alone, and a range nothing was asked under.
+    assert_eq!(ring.next_in(9, 9).unwrap().id, asked[2].1);
+    assert_eq!(ring.next_in(10, 0x7FFF_FFFF), None);
+}
+
+#[test]
 fn a_buffer_copy_an_indirect_call_and_a_readback_are_checked_as_webgpu_checks_them() {
     let shape = |size, usage| BufferShape { size, usage };
     let source = shape(64, buffer_usage::COPY_SRC);

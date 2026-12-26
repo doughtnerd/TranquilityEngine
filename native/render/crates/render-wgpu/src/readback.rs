@@ -182,8 +182,8 @@ impl Readbacks {
         self.ring.state(id)
     }
 
-    pub(crate) fn next(&self) -> Option<Readback> {
-        self.ring.next()
+    pub(crate) fn next_in(&self, first: u32, last: u32) -> Option<Readback> {
+        self.ring.next_in(first, last)
     }
 
     pub(crate) fn cancel(&mut self, id: ReadbackId) {

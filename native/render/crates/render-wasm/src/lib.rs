@@ -52,6 +52,10 @@
 //! null build's `device_attach_null` in `device.rs` (seam T15: the `null-device` feature builds the module over
 //! `render-null`). Each is a stub until its task fills its own file.
 //!
+//! **Host buffers and readbacks** (CM3, seam S0b; in no section of the design): `buffer_alloc`, `buffer_write`,
+//! `buffer_free`, `readback_request` (each A2) and `readback_take` (A0), in `exports/buffers.rs`, which says why the
+//! host has them.
+//!
 //! Not in section 5.1 and added here: `args_ptr`, `table_capacity`, `table_stale` and `frame_open` (below). In section 5.1 and not here:
 //! `device_attach_native`, which is the native host's (`render-capi`, section 5.3), not this module's.
 
@@ -69,6 +73,7 @@ mod seam;
 
 /// The export groups' glue, one file a group (seam T3; see the module's documentation).
 mod exports {
+    pub(crate) mod buffers;
     pub(crate) mod drawlog;
     pub(crate) mod graph;
     pub(crate) mod group;
@@ -101,6 +106,12 @@ pub use exports::graph::execute_frame;
 pub use exports::present::{present_surface_configure, present_surface_release};
 pub use exports::warm::{warm_progress, warm_request};
 
+// Host buffers and their readbacks (CM3, seam S0b).
+pub use exports::buffers::{
+    buffer_alloc, buffer_free, buffer_write, readback_request, readback_take, HOST_BUFFERS,
+    HOST_BUFFER_BYTES_MOST, HOST_CHANNEL, READBACK_HEADER_BYTES,
+};
+
 /// The source hash `build.rs` embedded.
 static SOURCE_HASH: [u8; 16] = *include_bytes!(concat!(env!("OUT_DIR"), "/source_hash.bin"));
 
@@ -113,6 +124,8 @@ pub(crate) struct Instance {
     pub(crate) device: device::Slot,
     /// What view planning keeps from frame to frame (`plan_views`; task B16).
     pub(crate) views: render_plan::views::ViewPlanner,
+    /// The host's buffers on the device (`exports/buffers.rs`; seam S0b).
+    pub(crate) buffers: exports::buffers::HostBuffers,
 }
 
 thread_local! {
@@ -236,6 +249,7 @@ pub extern "C" fn core_init(cfg_ptr: u32, cfg_len: u32) -> u32 {
                         core,
                         device: device::Slot::default(),
                         views: render_plan::views::ViewPlanner::default(),
+                        buffers: exports::buffers::HostBuffers::default(),
                     });
                     Status::Ok
                 }

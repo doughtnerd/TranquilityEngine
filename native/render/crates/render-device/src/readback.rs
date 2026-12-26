@@ -243,9 +243,15 @@ impl ReadbackRing {
 
     /// The answered readback that was asked for first and not taken yet.
     pub fn next(&self) -> Option<Readback> {
+        self.next_in(0, u32::MAX)
+    }
+
+    /// As [`Self::next`], among the readbacks whose channel is in `first..=last`.
+    pub fn next_in(&self, first: u32, last: u32) -> Option<Readback> {
         let mut oldest: Option<(usize, u32)> = None;
         for (at, slot) in self.slots.iter().enumerate() {
-            if slot.state != SlotState::Ready {
+            let channel = slot.desc.channel;
+            if slot.state != SlotState::Ready || channel < first || channel > last {
                 continue;
             }
             // Serials wrap: the oldest is the one furthest behind the next serial.

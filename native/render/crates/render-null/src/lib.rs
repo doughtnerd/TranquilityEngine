@@ -1556,8 +1556,8 @@ impl Device for NullDevice {
         self.readbacks.state(readback)
     }
 
-    fn readback_next(&self) -> Option<Readback> {
-        self.readbacks.next()
+    fn readback_next_in(&self, first: u32, last: u32) -> Option<Readback> {
+        self.readbacks.next_in(first, last)
     }
 
     fn readback_take(&mut self, readback: ReadbackId, out: &mut [u8]) -> DeviceResult<usize> {

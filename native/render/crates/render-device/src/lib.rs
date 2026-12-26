@@ -60,7 +60,7 @@
 //!   is no texture-to-buffer copy: nothing the frame reads back is a texture (the depth pyramid is one `f32` buffer
 //!   a compute kernel writes, `src/engine/render/visibility/pyramid.ts`; the clusters' counters and marks are
 //!   buffers), and a capture of a target is the harness's, through the browser.
-//! - **Readbacks** ([`Device::readback_request`], [`Device::readback_next`], [`Device::readback_take`]): the bytes of
+//! - **Readbacks** ([`Device::readback_request`], [`Device::readback_next_in`], [`Device::readback_take`]): the bytes of
 //!   a range of a buffer, asked for while a frame is recorded and answered at a later [`Device::poll`]. The staging
 //!   buffer is the backend's; the bookkeeping every backend shares is [`readback`].
 //! - **Storage and indirect buffers** were already nameable ([`buffer_usage::STORAGE`], [`buffer_usage::INDIRECT`],
@@ -1329,8 +1329,14 @@ pub trait Device {
         ReadbackState::Gone
     }
     /// The answered readback that was asked for first and has not been taken, for whoever hands answers on without
-    /// having kept their ids (the host's export). `None` when no answer waits.
+    /// having kept their ids. `None` when no answer waits.
     fn readback_next(&self) -> Option<Readback> {
+        self.readback_next_in(0, u32::MAX)
+    }
+    /// As [`Device::readback_next`], among the readbacks whose [`ReadbackDesc::channel`] is in `first..=last`: the
+    /// core's passes and the host each number their channels in a range of their own and take only their own
+    /// answers, so neither waits behind an answer the other has not taken.
+    fn readback_next_in(&self, _first: u32, _last: u32) -> Option<Readback> {
         None
     }
     /// Copies an answered readback's bytes into `out` and ends it; returns how many bytes (its
