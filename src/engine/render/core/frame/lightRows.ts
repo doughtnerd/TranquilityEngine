@@ -134,6 +134,9 @@ function kindOf(type: string): number {
   }
 }
 
+/** The most plain directional maps the core's shadow plan draws a frame (`render_plan::shadows::PLAIN_MAPS_MOST`). */
+const PLAIN_MAPS_MOST = 4;
+
 /** What `pickCascadedLights` fills: the chosen lights, in order (at most `CASCADED_LIGHTS_MAX`). */
 interface Picked {
   readonly items: Light[];
@@ -211,7 +214,9 @@ class LightRows implements RowWriter {
    * host writes none of them, but the tables are as long as the host's capacities say, and the plan writes nothing past
    * a table (a light whose rows do not fit is left out whole, `render_plan::shadows`). So, with shadows on:
    * - **cascade view rows** (table 9): each cascaded light's cascades (the lights `CASCADED` can go to: at most the
-   *   tier's `cascadedLights`, a casting directional light each), a spot light's view, a point light's six faces;
+   *   tier's `cascadedLights`, a casting directional light each), a plain map for each casting directional light not
+   *   cascaded (task C18: Babylon's `ShadowGenerator`, at most `PLAIN_MAPS_MOST`), a spot light's view, a point light's
+   *   six faces;
    * - **pass rows** (table 8) after the host's (`settings.passCount`, every writer before this one counted: `parts.ts`
    *   registers the light rows after the World's rows, whose views count the geometry rows): the casters' row, then
    *   at most three a layer (a draw, a save or a restore, a draw over it);
@@ -231,8 +236,12 @@ class LightRows implements RowWriter {
   private shadowRoom(capacities: FrameCapacities, settings: FrameInputs): void {
     if (this.mapLog2 === 0) return;
     if (settings.settleFrames < CASTER_SETTLE_FRAMES) settings.settleFrames = CASTER_SETTLE_FRAMES;
-    const cascadeViews = this.cascading ? Math.min(this.casting, this.lightLimit) * this.cascades : 0;
-    const views = cascadeViews + this.localViews;
+    const cascaded = this.cascading ? Math.min(this.casting, this.lightLimit) | 0 : 0;
+    const cascadeViews = cascaded * this.cascades;
+    // the casting suns not cascaded, a plain map each (task C18; every casting sun when no view is followed, which
+    // the cascades' room covers)
+    const plainViews = Math.min(PLAIN_MAPS_MOST, this.casting - cascaded) | 0;
+    const views = cascadeViews + plainViews + this.localViews;
     if (views === 0) return;
     capacities.cascades = Math.max(capacities.cascades, views);
     capacities.passes = Math.max(capacities.passes, settings.passCount + 1 + 3 * views);

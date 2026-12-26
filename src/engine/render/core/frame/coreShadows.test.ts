@@ -183,6 +183,44 @@ describe("a World's shadows on the core frame", () => {
     expect([count(PASS_KIND_CASTERS), count(PASS_KIND_CASCADE), count(PASS_KIND_LOCAL_SPOT), count(PASS_KIND_LOCAL_POINT_FACE)]).toEqual([1, cascades, 1, 6]);
   });
 
+  it("gives the suns past the tier's cascaded lights room for their plain maps: one planned each, at most four", async () => {
+    // High: two cascaded lights of three cascades; six casting suns, so four plain maps (task C18) after the cascades
+    expect([Graphics.tier.cascadedLights, Graphics.tier.shadowCascades]).toEqual([2, 3]);
+    const world = World.require();
+    // no local light: the cascade view rows are the suns' alone
+    const camera = at(GameObject.create("camera"), 0, 2, -10);
+    camera.addBehavior(Camera, { projection: "perspective", fieldOfView: 60, near: 0.1, far: 200 } as never);
+    at(GameObject.create("cube"), 0, 0.5, 0).addBehavior(MeshRenderer, { mesh: "builtin:cube" } as never);
+    for (let i = 0; i < 6; i++) {
+      const sun = GameObject.create(`Sun ${i}`);
+      sun.transform!.eulerAngles = [0.8 + 0.05 * i, 0.3 * i, 0];
+      sun.addBehavior(Light, { type: "directional", intensity: 0.2, castShadows: true } as never);
+    }
+    const s = await start(world);
+    await frame(s, world);
+    const kinds = planned[0]!;
+    expect(kinds.filter((x) => x === PASS_KIND_CASCADE).length).toBe(2 * 3 + 4);
+  });
+
+  it("draws the sun's plain map on a tier of one cascade, every frame", async () => {
+    const defaults = parseGraphics(undefined).graphics;
+    const high = defaults.tiers.find((t) => t.name === "High")!;
+    Graphics._configure({ ...defaults, tiers: [...defaults.tiers, { ...high, name: "OneCascade", shadowCascades: 1 }] });
+    try {
+      expect(Graphics._apply("OneCascade")).toBe(true);
+      const world = World.require();
+      shadows3d();
+      const s = await start(world);
+      let drawn = 0;
+      for (let i = 0; i < 3 && drawn === 0; i++) drawn = sunPasses(await frame(s, world));
+      expect(drawn).toBe(1);
+      // Babylon's `ShadowGenerator` keeps no cache: drawn again on a still frame
+      for (let i = 0; i < 2; i++) expect(sunPasses(await frame(s, world))).toBe(1);
+    } finally {
+      Graphics._configure(defaults);
+    }
+  });
+
   it("gives the local lights' views room for their casters' lists: on a tier of one cascade, every point face and the spot map draw their casters", async () => {
     // High with one cascade: no light is cascaded, so the room for the casters stage's lists is the local views' alone
     const defaults = parseGraphics(undefined).graphics;
