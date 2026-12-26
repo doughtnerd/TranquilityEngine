@@ -127,6 +127,8 @@ from that milestone's baseline and the files as they then are, by the same audit
 | `tools/render-core-frame/isolation/**` | wave 1: C26 |
 | `src/engine/render/core/worker/**` | wave 3: W1 (CM2's, started early) |
 | `src/engine/render/core/frame/materialRows.ts` | wave 2: C15's host half |
+| `render-core/src/batch/**`, `render-core/src/cull/**` | wave 2: C7b's lists half |
+| `render-core/src/gpu/**`, `render-core/src/passes/geometry.rs` | the coordinator (wave 1: C24's fixes, `gpu/bind.rs`) |
 | `tests/e2e/render-core-frame.spec.ts` (new, seam T13) | the coordinator |
 | Everything under `src/engine/render/babylon/`, `src/engine/render/visibility/service.ts`, and the hybrid switches' code | nobody (ADR 0834 decision 6) |
 | `native/nav/`, `src/engine/nav/`, `src/plugins/navigation/`, the navigation samples | nobody (frozen) |
@@ -193,6 +195,7 @@ removing Babylon's audio waits on the owner's record about players without WebGP
 |---|---|---|---|---|
 | F3 | the mesh renderer rows, the G7 measurement, the core's visibility answer read on the core frame's path | two: mesh bytes with the normals rule; view and LOD group rows | `frame/worldRows.ts`, `meshBytes.ts`, `viewRows.ts`, `lodRows.ts`, `visibilityAnswer.ts` | the playground (no LOD group) is listed |
 | F4 | all | none: 3 days | `frame/lightRows.ts` | – |
+| C7b, the lists half (C24's finding 3) | pass kind 7 as a view pass in the batch walk and its delta; the lists and the cull under the core-frame flag | none | `render-core/src/batch/**`, `cull/**` | – |
 | C15, the host half | material rows for the basic materials, from C16's columns and C15's report; the first caller of `assetsTextures.ts` | none | `frame/materialRows.ts` | – |
 | D23 | all | none: one path from canvas to present | `frame/present.ts`, `passes/present.rs`, `exports/present.rs` | a cleared, tone-mapped canvas presents; a split-screen sample presents in camera order; a resize keeps the picture |
 | D11a′ | all | none: 2 days | `passes/tonemap.rs`, `shaders/tonemap.wgsl` | with D23's |

@@ -34,6 +34,32 @@ The log of [the core frame's plan](2026-12-core-frame.md). The log of stages (a)
 - **Totals:** 583.4 raw days, 163.9 calibrated person-weeks, 182.7 with the class changes undone. Estimates.
 - **Human-days (est.):** the re-plan about 3 (the design 1.5, the audit 0.5, the plan and its review 1).
 
+## CM1, wave 0 and wave 1 (2026-12-25)
+
+- **Wave 0, the Rust seams** (one Opus agent; merged `6c2cadc6b`): the exports (`execute_frame`, three
+  `present_surface_*`, `warm_request`, `warm_progress`, `draw_log`, `device_attach_null`), the pass modules and
+  `execute_core_frame`, the key ranges (`pipeline/keys.rs`), the dispatching source, the `null-device` feature.
+  `cargo test`: 520 pass. About 2 human-days against 4 planned (est.).
+- **Seam T15:** `build.mjs` builds, hashes and commits a third module, `myco_render_null.wasm` (466,022 bytes;
+  149,800 brotli); the page's module is 586,976 bytes (188,547 brotli) with the new exports. `--check` ok; the
+  module's Node tests 39 pass; the core host's unit tests 192 pass; `tsc` clean.
+- **C26** (Sonnet; merged): the isolation check's script, 14 unit tests. Its browser part is the coordinator's, at
+  CM1's exit. 1 human-day against 1.
+- **C24, the review of the Rust side** (Opus, read-only). Twelve findings, checked against the code:
+  - *Must fix, taken at once* (one agent, `cm1/c24-fixes`, the coordinator's files granted): 1, published addresses
+    stay readable after `frame_begin` and `execute_frame` does not check `plan` ran; 2, the core frame never
+    attaches the mesh geometry to the device's epoch; with 7 (a pass's `setup` gets the pipelines), 4 (the
+    bind-group cache's linear scan) and 8, 11 (a late attach landing in a new core; a stale comment).
+  - *Must fix, a wave 2 task:* 3, batching and culling decide by the hybrid frame's flags and list only pass kinds
+    0 and 1, so the geometry pass would get no ranges: **C7b's lists half** (`render-core/src/batch/**`,
+    `cull/**`), after C16's flag and pass kind.
+  - *Into briefs:* 5, the null device's `ended_views` grows a frame (sent to F28, running) and `draw_log` drains
+    the log (F10); 6, a present surface's handle must keep its epoch, id and canvas and be made again on a new
+    device (D23).
+  - *Later, with their tasks:* 9, one vertex and one index buffer a mesh, labelled as the cascades' (a mesh arena:
+    with D24's scale, CM3); 10, two pipeline counts (C17); 12, the per-view walk costs passes times rows when the
+    delta path is not taken (F12's profile).
+
 ## Lessons
 
 - **A task table made from a design's pass list inherits the list's holes.** The old group of screen-space passes had
