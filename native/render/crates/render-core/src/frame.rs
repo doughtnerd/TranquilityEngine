@@ -948,6 +948,23 @@ pub fn execute<D: Device>(core: &mut Core, device: &mut D) -> Status {
 /// Not called by the hybrid frame, whose [`execute`], [`execute_seam`] and [`execute_group`] it leaves as they are;
 /// `render-wasm`'s `exports/graph.rs` calls it once C6 fills that file.
 pub fn execute_frame<D: Device>(core: &mut Core, device: &mut D, surface: u32) -> Status {
+    // the engine's kinds, a field of the passes' state the frame also borrows: taken for the frame, put back after
+    let mut kinds = core.passes.take_kinds();
+    let status = execute_frame_with(core, &mut kinds, device, surface);
+    core.passes.put_kinds(kinds);
+    status
+}
+
+/// [`execute_frame`] with the table of kinds `kinds` (`passes::kinds`, CM3's seam S0c): the frame's draws are what
+/// these kinds give and their passes run where the graph's order puts them. The engine's frame is this function
+/// with the engine's own table ([`passes::kinds::BuiltIn`]); a table made elsewhere (other kinds before the
+/// engine's, `passes::kinds::And`) is reserved by its maker (`Kinds::reserve`) and drawn the same way.
+pub fn execute_frame_with<D: Device, K: passes::kinds::Kinds>(
+    core: &mut Core,
+    kinds: &mut K,
+    device: &mut D,
+    surface: u32,
+) -> Status {
     device.poll();
     pass_times(core, device);
     // the shadow plan's caches hold nothing of a new device's maps: a device handed over without `device_attached`
@@ -964,8 +981,9 @@ pub fn execute_frame<D: Device>(core: &mut Core, device: &mut D, surface: u32) -
         frame,
         ..
     } = core;
-    let status = passes::execute_core_frame(
+    let status = passes::execute_core_frame_with(
         passes,
+        kinds,
         graph,
         pipeline,
         &mut gpu.context,

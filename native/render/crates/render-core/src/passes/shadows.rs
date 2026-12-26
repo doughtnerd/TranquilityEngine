@@ -78,7 +78,7 @@
 //!
 //! **Room.** The graph holds [`graph::MAX_PASSES`] passes a frame (64: its pass sets are bit masks), and a row is a
 //! pass, so a frame with many maps to draw (a tier's first frame, every cascade and face at once) has more rows than
-//! room. The pass declares only the rows that fit beside the passes after it ([`passes_after_shadows`]) and the local
+//! room. The pass declares only the rows that fit beside the passes after it ([`super::passes_after`]) and the local
 //! shadow pass's share (its rows, at most half the room, and one pass for its arrays), in whole layers (a layer's
 //! rows, its save and restore with them, or none), the nearest cascade of every cascaded light first, the main light
 //! first ([`choose_layers`]). A layer left out is told to the plan (`ShadowPlanner::forget_layers`, in [`execute`]) as
@@ -140,28 +140,30 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use render_abi::tables::{
-    batch_flags, cascade_flags, caster_key, gpu, light_flags, material_flags, material_surface,
-    mesh_index_format, mesh_vertex_layout, pass_kind, pass_name, shadow_target,
+    cascade_flags, caster_key, gpu, light_flags, pass_kind, pass_name, shadow_target,
 };
 use render_abi::{
-    Batch, Capacities, CascadeView, Instance, Light, Material, Mesh, Pass, PassRange, Status,
-    Submesh,
+    Capacities, CascadeView, Instance, Light, Material, Pass, Status,
 };
 use render_device::{
     buffer_usage, shader_stage, BindGroupId, BindGroupLayoutDesc, BindGroupLayoutEntry,
     BindGroupLayoutId, BindingResource, BindingType, CompareFunction, DepthLoad, DepthState,
-    Device, IndexFormat, PassCommand, PipelineId, RenderPassDesc, RenderPipelineDesc,
+    Device, PassCommand, RenderPassDesc, RenderPipelineDesc,
     SamplerBinding, ShaderId, TextureFormat, TextureSampleType, TextureViewDimension, Topology,
     VertexBufferLayout, VertexStep,
 };
 use render_shader::colour::{ShadowsInputs, SHADOW_CASCADES, SHADOW_LIGHTS};
 
+use super::kinds::Run;
+use super::caster_draws::{self, Of};
+use super::kinds::tables::{self, CasterTables};
+use super::kinds::{self, DrawRecord, End, Kinds};
 use super::scene::{bytes_of, draws_of, fill, room};
 use super::{shader, CoreFrame};
 use crate::gpu::{BindEntry, Label, PooledBuffer};
 use crate::graph::{self, names, GraphState, PassId, PassWork, Phase, Subresource};
-use crate::pipeline::{keys, PipelineSource, Pipelines, NO_SLOT};
-use crate::scene::handles::index_of;
+use crate::pipeline::keys::{self, KeyTable};
+use crate::pipeline::{PipelineSource, Pipelines, NO_SLOT};
 use crate::FrameContext;
 
 mod caster;
@@ -188,13 +190,10 @@ const UNIFORM_STRIDE: u32 = 256;
 const GENERATIONS: u32 = 1 << (keys::LOCAL_BITS - GENERATION_SHIFT);
 /// The commands one device pass takes; a cascade with more is drawn in several, the later ones loading.
 const COMMANDS: usize = 4096;
-/// The most commands one draw adds (pipeline, material group, vertex and index buffers, the draw).
-const DRAW_COMMANDS: usize = 5;
+/// The full keys the pass's table has room for before it grows (a frame that asks for a new pipeline).
+const KEYS_ROOM: usize = 256;
 /// `Pass.load_mask`'s depth bit: 1 loads what the layer holds, 0 clears it.
 const LOAD_DEPTH: u8 = 1;
-/// A range's instances: some do not mirror, some do.
-const PLAIN: u8 = 1;
-const MIRRORED: u8 = 2;
 /// The largest map a tier names (`1 << 15`): a larger `shadow_map_log2` is read as this.
 const LARGEST_LOG2: u8 = 15;
 
@@ -230,24 +229,6 @@ enum Kept {
     Restored,
 }
 
-/// One draw of a cascade, planned in `setup`.
-#[derive(Clone, Copy, Debug)]
-struct Draw {
-    /// The pipeline's slot in the manager ([`NO_SLOT`] before the layouts are on the device).
-    slot: u32,
-    mesh_row: u32,
-    mesh_handle: u32,
-    layout: u16,
-    index_u32: bool,
-    /// The cutout material row whose base colour texture the draw tests; 0: none (drawn solid).
-    material: u32,
-    index_start: u32,
-    index_count: u32,
-    /// The first instance's place in the pass's instance buffers.
-    first_instance: u32,
-    instances: u32,
-}
-
 /// What the pass keeps on the device: its buffers and the bytes each holds.
 #[derive(Clone, Copy, Debug, Default)]
 struct Buffers {
@@ -276,7 +257,13 @@ pub struct ShadowsState {
 
     /// This frame's rows, draws and slots.
     steps: Vec<Step>,
-    draws: Vec<Draw>,
+    /// The rows' casters (the kinds' records, `passes/kinds`), each one's pipeline slot in the manager ([`NO_SLOT`]
+    /// before the layouts are on the device), and the kinds' own buffers the records name.
+    draws: Vec<DrawRecord>,
+    slots: Vec<u32>,
+    kind_buffers: kinds::Buffers,
+    /// The full keys asked for so far (`pipeline::keys`: a key's number names one of these).
+    keys: KeyTable,
     /// The last key asked for and its slot: a run of draws with one key asks the manager once.
     asked: (u32, u32),
     /// The cascade rows' uniform records (`gpu::CascadeUniforms`), a row each.
@@ -315,6 +302,9 @@ impl Default for ShadowsState {
             buffers: Buffers::default(),
             steps: Vec::new(),
             draws: Vec::new(),
+            slots: Vec::new(),
+            kind_buffers: kinds::Buffers::default(),
+            keys: KeyTable::default(),
             asked: (u32::MAX, NO_SLOT),
             uniforms: Vec::new(),
             uniform_rows: 0,
@@ -340,6 +330,9 @@ pub fn reserve(state: &mut ShadowsState, capacities: &Capacities) -> Status {
     state.want = [passes, materials, capacities.instances.max(1)];
     let fits = room(&mut state.steps, passes as usize)
         && room(&mut state.draws, draws_of(capacities))
+        && room(&mut state.slots, draws_of(capacities))
+        && state.kind_buffers.reserve()
+        && state.keys.reserve(KEYS_ROOM)
         && fill(&mut state.uniforms, (passes * UNIFORM_STRIDE) as usize, 0)
         && fill(
             &mut state.materials,
@@ -378,20 +371,6 @@ struct Columns<'a> {
     light_params: &'a [[f32; 4]],
     light_source: &'a [f32],
     light_flags: &'a [u16],
-    batch_flags: &'a [u16],
-    batch_mesh: &'a [u32],
-    batch_material: &'a [u32],
-    batch_submesh_first: &'a [u32],
-    batch_submesh_count: &'a [u16],
-    batch_material_count: &'a [u16],
-    mesh_layout: &'a [u16],
-    mesh_index_format: &'a [u8],
-    submesh_start: &'a [u32],
-    submesh_count: &'a [u32],
-    submesh_slot: &'a [u16],
-    material_surface: &'a [u8],
-    material_flags: &'a [u8],
-    material_texture: &'a [u32],
     material_cutoff: &'a [f32],
     material_uv: &'a [[f32; 4]],
     material_rotation: &'a [f32],
@@ -403,9 +382,6 @@ struct Rows {
     passes: Pass,
     views: CascadeView,
     lights: Light,
-    batches: Batch,
-    meshes: Mesh,
-    submeshes: Submesh,
     materials: Material,
     pass_rows: usize,
     view_rows: usize,
@@ -423,9 +399,6 @@ impl Rows {
             passes,
             views,
             lights: scene.lights(),
-            batches: scene.batches(),
-            meshes: scene.meshes(),
-            submeshes: scene.submeshes(),
             materials: scene.materials(),
         }
     }
@@ -438,9 +411,6 @@ fn columns(rows: &Rows) -> Columns<'_> {
         passes,
         views,
         lights,
-        batches,
-        meshes,
-        submeshes,
         materials,
         ..
     } = rows;
@@ -469,20 +439,6 @@ fn columns(rows: &Rows) -> Columns<'_> {
             light_params: lights.column(Light::shadow_params),
             light_source: lights.column(Light::source_size),
             light_flags: lights.column(Light::flags),
-            batch_flags: batches.column(Batch::flags),
-            batch_mesh: batches.column(Batch::mesh),
-            batch_material: batches.column(Batch::material),
-            batch_submesh_first: batches.column(Batch::submesh_first),
-            batch_submesh_count: batches.column(Batch::submesh_count),
-            batch_material_count: batches.column(Batch::material_count),
-            mesh_layout: meshes.column(Mesh::vertex_layout),
-            mesh_index_format: meshes.column(Mesh::index_format),
-            submesh_start: submeshes.column(Submesh::index_start),
-            submesh_count: submeshes.column(Submesh::index_count),
-            submesh_slot: submeshes.column(Submesh::material_slot),
-            material_surface: materials.column(Material::surface),
-            material_flags: materials.column(Material::flags),
-            material_texture: materials.column(Material::base_color_texture),
             material_cutoff: materials.column(Material::alpha_cutoff),
             material_uv: materials.column(Material::uv_transform),
             material_rotation: materials.column(Material::uv_rotation),
@@ -518,40 +474,30 @@ fn light_place(c: &Columns<'_>, light: u32) -> u32 {
     place
 }
 
-/// Whether a matrix mirrors: the determinant of its three axes is negative.
-#[inline]
-fn mirrors(m: &[f32; 16]) -> bool {
-    let det = m[0] * (m[5] * m[10] - m[6] * m[9]) - m[4] * (m[1] * m[10] - m[2] * m[9])
-        + m[8] * (m[1] * m[6] - m[2] * m[5]);
-    det < 0.0
-}
-
-/// The pass's key of `generation` and a draw's `bits` ([`caster::encode`]).
-fn key(generation: u32, bits: u32) -> Option<u32> {
-    keys::key(
-        keys::Pass::Shadows,
-        generation << GENERATION_SHIFT | caster::encode(bits),
+/// The pass's key of `generation` and a draw's `bits` ([`caster::encode`]) for a draw of `of`'s kind and streams:
+/// its number in `table`.
+fn key(table: &mut KeyTable, generation: u32, bits: u32, of: Of) -> Option<u32> {
+    table.key(
+        keys::Pass::Shadows.id(),
+        &caster_draws::full_key(generation, caster::encode(bits), of),
     )
 }
 
-/// A key's generation and the draw's bits.
-fn parts(key: u32) -> (u32, u32) {
-    let local = keys::local(key);
-    (
-        local >> GENERATION_SHIFT,
-        caster::decode(local & ((1 << GENERATION_SHIFT) - 1)),
-    )
+/// A key's generation, the draw's bits, and its kind and streams; `None` for a number the table did not give.
+fn parts(table: &KeyTable, key: u32) -> Option<(u32, u32, Of)> {
+    let (generation, local, of) = caster_draws::key_parts(table.full(key)?);
+    Some((generation, caster::decode(local), of))
 }
 
 /// The slot of `bits`' key, asked for once a run of draws with the same key. [`NO_SLOT`] before the layouts. Asked
 /// on the epoch of the device the layouts are of ([`Pipelines::request_on`]): in the frame a new device is first
 /// serviced, `setup` still holds the generation of the device before (the layouts are made in `execute`, after the
 /// service), and such a key is never described with those dead layouts on the new device (the manager's notes).
-fn slot_of(state: &mut ShadowsState, pipelines: &mut Pipelines, bits: u32) -> u32 {
+fn slot_of(state: &mut ShadowsState, pipelines: &mut Pipelines, bits: u32, of: Of) -> u32 {
     if state.generation == 0 || !caster::bits_are_valid(bits) {
         return NO_SLOT;
     }
-    let Some(key) = key(state.generation, bits) else {
+    let Some(key) = key(&mut state.keys, state.generation, bits, of) else {
         return NO_SLOT;
     };
     if state.asked.0 != key || state.asked.1 == NO_SLOT {
@@ -564,6 +510,9 @@ fn slot_of(state: &mut ShadowsState, pipelines: &mut Pipelines, bits: u32) -> u3
 /// UV set's scale and offset), once a frame.
 fn write_material(state: &mut ShadowsState, c: &Columns<'_>, row: u32) {
     let at = row as usize;
+    if at >= c.material_cutoff.len() {
+        return;
+    }
     let Some(stamp) = state.material_frame.get_mut(at) else {
         return;
     };
@@ -596,33 +545,20 @@ fn write_material(state: &mut ShadowsState, c: &Columns<'_>, row: u32) {
     }
 }
 
-/// Plans cascade row `row`'s draws (its ranges, each a submesh, a range of both handednesses twice) into
-/// `state.draws`, asking for their keys. Returns how many it planned.
-fn plan_draws(
+/// Plans cascade row `row`'s casters into `state.draws` through the frame's kinds (`caster_draws::plan_row`: each
+/// range of its list, each a submesh, a range of both handednesses twice; then the kinds' casters that are not
+/// ranges), asking for their keys. Returns how many it planned.
+#[allow(clippy::too_many_arguments)]
+fn plan_draws<K: Kinds>(
     state: &mut ShadowsState,
+    kinds: &mut K,
     c: &Columns<'_>,
+    tables: &CasterTables<'_>,
     frame: &FrameContext,
     pipelines: &mut Pipelines,
     row: usize,
     view: usize,
 ) -> u32 {
-    let scene = &frame.scene;
-    let span = frame.casters.spans().get(row).copied().unwrap_or_default();
-    let (Some(ranges), Some(instances)) = (
-        scene.pass_ranges(frame.casters.ranges),
-        scene.instances(frame.casters.instances),
-    ) else {
-        return 0;
-    };
-    // SAFETY: as `columns`'.
-    let (range_batch, range_first, range_count, inst_world) = unsafe {
-        (
-            ranges.column(PassRange::batch),
-            ranges.column(PassRange::first),
-            ranges.column(PassRange::count),
-            instances.column(Instance::inst_world),
-        )
-    };
     let flags = c.view_flags[view];
     let mut of_view = 0;
     if flags & cascade_flags::DEPTH_CLAMP != 0 {
@@ -631,137 +567,26 @@ fn plan_draws(
     if flags & cascade_flags::FLIP_Y != 0 {
         of_view |= caster_key::FLIP_Y;
     }
-    let first_range = span.first_range.min(frame.casters.ranges);
-    let last_range = first_range + span.ranges.min(frame.casters.ranges - first_range);
-    let mut planned = 0u32;
-    for range in first_range..last_range {
-        let at = range as usize;
-        let (Some(&batch), Some(&first), Some(&count)) = (
-            range_batch.get(at),
-            range_first.get(at),
-            range_count.get(at),
-        ) else {
-            continue;
-        };
-        let batch = batch as usize;
-        if count == 0 || first < state.instance_base || batch >= c.batch_flags.len() {
-            continue;
+    let before = state.draws.len();
+    let planned = caster_draws::plan_row(
+        kinds,
+        frame,
+        tables,
+        row,
+        view,
+        state.instance_base,
+        &mut state.draws,
+        &mut state.kind_buffers,
+    );
+    for at in before..state.draws.len() {
+        let record = state.draws[at];
+        // a cutout's record, which its draw tests
+        if record.material != 0 {
+            write_material(state, c, record.material);
         }
-        let mesh_handle = c.batch_mesh[batch];
-        let mesh_row = index_of(mesh_handle) as usize;
-        if mesh_row == 0 || mesh_row >= c.mesh_layout.len() {
-            continue;
-        }
-        let layout = c.mesh_layout[mesh_row];
-        if mesh_vertex_layout::stride(layout).is_none() {
-            continue;
-        }
-        let mut of_mesh = of_view;
-        if mesh_vertex_layout::has_normal(layout) {
-            of_mesh |= caster_key::NORMAL;
-        }
-        if mesh_vertex_layout::has_uv(layout) {
-            of_mesh |= caster_key::UV;
-        }
-        if mesh_vertex_layout::has_color(layout) {
-            of_mesh |= caster::COLOUR;
-        }
-        if c.batch_flags[batch] & batch_flags::FADE != 0 {
-            of_mesh |= caster_key::FADE;
-        }
-        // the range's handedness, once for all its submeshes
-        let from = (first as usize).min(inst_world.len());
-        let to = (from + count as usize).min(inst_world.len());
-        let mut kinds = 0u8;
-        for world in &inst_world[from..to] {
-            kinds |= if mirrors(world) { MIRRORED } else { PLAIN };
-        }
-        let material_base = index_of(c.batch_material[batch]);
-        let material_count = u32::from(c.batch_material_count[batch]).max(1);
-        let submesh_first = c.batch_submesh_first[batch] as usize;
-        for submesh in submesh_first..submesh_first + c.batch_submesh_count[batch] as usize {
-            let (Some(&index_start), Some(&index_count), Some(&slot)) = (
-                c.submesh_start.get(submesh),
-                c.submesh_count.get(submesh),
-                c.submesh_slot.get(submesh),
-            ) else {
-                continue;
-            };
-            if index_count == 0 {
-                continue;
-            }
-            // no material row: a solid one that casts, as the casters stage has it
-            let mut material = 0usize;
-            if material_base != 0 && u32::from(slot) < material_count {
-                let row = (material_base + u32::from(slot)) as usize;
-                if row < c.material_flags.len() {
-                    material = row;
-                }
-            }
-            let mut of_material = 0;
-            let mut tested = 0u32;
-            if material != 0 {
-                let bits = c.material_flags[material];
-                let surface = c.material_surface[material];
-                if bits & material_flags::CASTS == 0
-                    || (surface != material_surface::OPAQUE && surface != material_surface::CUTOUT)
-                    || bits & material_flags::SHADOW_MOVES != 0
-                {
-                    // not a caster here: a blended surface's prepass and a moving shadow are the host's (R48)
-                    continue;
-                }
-                if bits & material_flags::DOUBLE_SIDED != 0 {
-                    of_material |= caster_key::DOUBLE_SIDED;
-                }
-                if surface == material_surface::CUTOUT
-                    && c.material_texture[material] != 0
-                    && of_mesh & caster_key::UV != 0
-                {
-                    of_material |= caster_key::CUTOUT;
-                    let radians = c.material_rotation[material];
-                    if radians != 0.0 && radians.is_finite() {
-                        of_material |= caster::TURN;
-                    }
-                    tested = material as u32;
-                    write_material(state, c, tested);
-                }
-            }
-            let mut draw = Draw {
-                slot: NO_SLOT,
-                mesh_row: mesh_row as u32,
-                mesh_handle,
-                layout,
-                index_u32: c.mesh_index_format[mesh_row] == mesh_index_format::U32,
-                material: tested,
-                index_start,
-                index_count,
-                first_instance: first - state.instance_base,
-                instances: count,
-            };
-            let bits = of_mesh | of_material;
-            let handed: [Option<u32>; 2] = if of_material & caster_key::DOUBLE_SIDED != 0 {
-                // nothing is culled, so the winding does not matter
-                [Some(bits), None]
-            } else {
-                let split = if kinds == PLAIN | MIRRORED {
-                    caster_key::SPLIT
-                } else {
-                    0
-                };
-                [
-                    (kinds & PLAIN != 0).then_some(bits | split),
-                    (kinds & MIRRORED != 0).then_some(bits | split | caster_key::MIRRORED),
-                ]
-            };
-            for bits in handed.into_iter().flatten() {
-                if state.draws.len() == state.draws.capacity() {
-                    return planned;
-                }
-                draw.slot = slot_of(state, pipelines, bits);
-                state.draws.push(draw);
-                planned += 1;
-            }
-        }
+        let bits = of_view | caster_draws::bits_of(&record);
+        let slot = slot_of(state, pipelines, bits, Of::record(&record));
+        state.slots.push(slot);
     }
     planned
 }
@@ -866,8 +691,9 @@ fn fill_receiver(
 /// module's notes), plans their draws and asks
 /// for their pipeline keys, before the pipeline manager is serviced; first of the core frame's passes. Fills the
 /// receiver. Allocates nothing. A frame with no row of the pass's (and no cascade kept whole) declares nothing.
-pub fn setup(
+pub fn setup<K: Kinds>(
     state: &mut ShadowsState,
+    kinds: &mut K,
     graph: &mut GraphState,
     frame: &FrameContext,
     pipelines: &mut Pipelines,
@@ -875,6 +701,8 @@ pub fn setup(
     state.serial = state.serial.wrapping_add(1).max(1);
     state.steps.clear();
     state.draws.clear();
+    state.slots.clear();
+    state.kind_buffers.clear();
     state.asked = (u32::MAX, NO_SLOT);
     state.uniform_rows = 0;
     state.material_low = 0;
@@ -886,6 +714,11 @@ pub fn setup(
     state.layers = 0;
     let rows = Rows::of(frame);
     let c = columns(&rows);
+    // the casters stage's lists, for the kinds: none on a frame the stage published none
+    let caster_rows = tables::CasterRows::of(frame);
+    let caster_tables = caster_rows
+        .as_ref()
+        .map_or(caster_draws::NO_TABLES, tables::caster_tables);
     let ours = (0..c.pass_kind.len()).any(|row| is_ours(&c, row));
     let kept = (0..c.view_flags.len())
         .any(|view| is_cascade(&c, view) && c.view_flags[view] & cascade_flags::CACHED != 0);
@@ -944,7 +777,11 @@ pub fn setup(
         }
     }
     let room = graph::MAX_PASSES
-        .saturating_sub(usize::from(graph.mark()) + passes_after_shadows(graph, frame));
+        .saturating_sub(
+            usize::from(graph.mark())
+                + super::passes_after(keys::Pass::LocalShadows, &*kinds, graph, frame)
+                + kinds.passes_wanted(keys::Pass::LocalShadows, graph, frame),
+        );
     let local = super::local_shadows::rows_wanted(frame);
     let local_share = if local == 0 {
         0
@@ -1034,15 +871,28 @@ pub fn setup(
                 );
             }
         }
-        step.pass = builder.id();
         if !step.copy {
             step.first = state.draws.len() as u32;
             step.uniform = write_uniform(state, &c, view);
-            step.count = plan_draws(state, &c, frame, pipelines, row, view);
+            step.count = plan_draws(
+                state,
+                kinds,
+                &c,
+                &caster_tables,
+                frame,
+                pipelines,
+                row,
+                view,
+            );
             step.full = state.draws.len() == state.draws.capacity();
             let place = light_place(&c, c.view_light[view]);
             step.name = pass_name::SHADOW_FIRST + place.min(pass_name::SHADOW_MOST - 1);
+            // the graph buffers the row's records name (a kind's own)
+            state
+                .kind_buffers
+                .declare(&mut builder, &state.draws[step.first as usize..]);
         }
+        step.pass = builder.id();
         state.steps.push(step);
     }
     if !created {
@@ -1360,7 +1210,11 @@ fn material_group<D: Device>(
 /// Performs the frame's rows in order (the module's notes): a copy row's copy, a cascade row's draws into its layer.
 /// A draw whose pipeline is not ready, or whose cutout texture is not bound, is skipped. Allocates nothing on the
 /// core's heap. A frame that declared nothing does nothing.
-pub fn execute<D: Device>(state: &mut ShadowsState, frame: &mut CoreFrame<'_, D>) -> Status {
+pub fn execute<D: Device>(
+    state: &mut ShadowsState,
+    run: &Run<'_>,
+    frame: &mut CoreFrame<'_, D>,
+) -> Status {
     // the layers left for a later frame (the module's notes, "Room"): the plan draws them again rather than keep them
     let deferred = core::mem::take(&mut state.deferred);
     if deferred != 0 {
@@ -1370,7 +1224,8 @@ pub fn execute<D: Device>(state: &mut ShadowsState, frame: &mut CoreFrame<'_, D>
     // a layer never drawn reads as lit (`clear`): on the array's first frame, every layer this frame does not clear by
     // drawing it is cleared to the far depth, and forgotten
     let layers = state.layers.min(LAYERS as u32);
-    let cleared = if layers != 0 && !frame.graph.history_valid(names::SHADOW_CASCADES) {
+    let cleared = if run.first && layers != 0 && !frame.graph.history_valid(names::SHADOW_CASCADES)
+    {
         let mut drawn = 0u32;
         for step in &state.steps {
             if step.kept == Kept::Drawn {
@@ -1397,7 +1252,7 @@ pub fn execute<D: Device>(state: &mut ShadowsState, frame: &mut CoreFrame<'_, D>
         }
         return cleared;
     }
-    let status = perform(state, frame, &mut forget);
+    let status = perform(state, run, frame, &mut forget);
     let status = if cleared != Status::Ok {
         cleared
     } else {
@@ -1455,9 +1310,6 @@ fn performed(c: &Columns<'_>, row: usize, layers: u32, cascade_layers: u32) -> O
 /// The graph passes the core frame's modules after the shadow passes declare at most this frame: the geometry, colour
 /// and tone map passes one each and one more each for every own target set the frame has (`scene::own_targets`), the
 /// present pass one. What the shadow passes leave them of [`graph::MAX_PASSES`] (the module's notes, "Room").
-pub(super) fn passes_after_shadows(graph: &GraphState, frame: &FrameContext) -> usize {
-    4 + 3 * super::scene::own_targets(frame, graph.surface_size()).count()
-}
 
 /// The layers whose rows the frame declares, and those it leaves for a later frame, each a mask (bit `n` layer `n`),
 /// from `wanted` (the rows each layer has this frame; 0: none) and `room` graph passes: whole layers, the nearest
@@ -1494,6 +1346,7 @@ fn choose_layers(
 /// holds (made again since: a new device, a tier change).
 fn perform<D: Device>(
     state: &mut ShadowsState,
+    run: &Run<'_>,
     frame: &mut CoreFrame<'_, D>,
     forget: &mut u32,
 ) -> Status {
@@ -1519,6 +1372,10 @@ fn perform<D: Device>(
     let saved_held = frame.graph.history_valid(names::SHADOW_CASCADES_SAVED);
     for at in 0..state.steps.len() {
         let step = state.steps[at];
+        // the rows of this run (`passes::schedule`: the passes the graph's order puts here)
+        if !run.has(step.pass) {
+            continue;
+        }
         if step.copy {
             if step.kept == Kept::Restored && !saved_held {
                 // the saved array was made since the save (zeroed): copied, it would read as shadow everywhere
@@ -1564,31 +1421,32 @@ fn perform<D: Device>(
         let mut commands = core::mem::take(&mut state.commands);
         begin(&mut commands);
         // what the device pass has set: a draw sets only what differs
-        let mut set = (
-            PipelineId::NULL,
-            BindGroupId::NULL,
-            render_device::BufferId::NULL,
-        );
-        // the last cutout row asked for and its group
+        let mut set = caster_draws::Bound::new(groups[1]);
+        // the pass's own instances, for a record whose instances are a buffer of its kind's
+        let own = caster_draws::Instances {
+            group: groups[1],
+            layout: state.layouts[2],
+            fades: state.buffers.fades,
+            label: Label::new(NAME, "instances", "kind"),
+        };
+        // the triangles the indirect draws recorded since the last device pass state
+        let mut stated = 0u32;
         let mut cutout = (0u32, None);
         for draw_at in step.first as usize..(step.first + step.count) as usize {
             let draw = state.draws[draw_at];
+            let slot = state.slots.get(draw_at).copied().unwrap_or(NO_SLOT);
             // resolved once a draw, so each draw skipped is counted
-            let pipeline = frame.pipelines.resolve(draw.slot);
+            let pipeline = frame.pipelines.resolve(slot);
             if pipeline.is_null() {
                 complete = false;
                 continue;
             }
-            let Some(mesh) = frame.geometry.get(draw.mesh_row, draw.mesh_handle) else {
+            let Some(ready) =
+                caster_draws::ready(&state.kind_buffers, frame, step.pass, &own, &draw)
+            else {
                 complete = false;
                 continue;
             };
-            let index_bytes = if draw.index_u32 { 4 } else { 2 };
-            let end = (u64::from(draw.index_start) + u64::from(draw.index_count)) * index_bytes;
-            if mesh.layout != draw.layout || end > u64::from(mesh.index_bytes) {
-                complete = false;
-                continue;
-            }
             let group = if draw.material == 0 {
                 groups[2]
             } else {
@@ -1609,7 +1467,7 @@ fn perform<D: Device>(
                     }
                 }
             };
-            if commands.len() + DRAW_COMMANDS > commands.capacity() {
+            if commands.len() + ready.commands(&set) > commands.capacity() {
                 // full: this much is one device pass, and the rest loads what it drew
                 let sent = super::render_pass(
                     frame.device,
@@ -1628,54 +1486,21 @@ fn perform<D: Device>(
                     result = Err(error);
                     break;
                 }
+                frame.drawn.indirect(stated);
+                stated = 0;
                 first_pass = false;
                 depth.load = DepthLoad::Load;
                 begin(&mut commands);
-                set = (
-                    PipelineId::NULL,
-                    BindGroupId::NULL,
-                    render_device::BufferId::NULL,
-                );
+                set = caster_draws::Bound::new(groups[1]);
             }
-            if set.0 != pipeline {
-                commands.push(PassCommand::SetPipeline(pipeline));
-                set.0 = pipeline;
-            }
-            if set.1 != group {
-                commands.push(PassCommand::SetBindGroup {
-                    index: 1,
-                    group,
-                    offset_first: 0,
-                    offset_count: 0,
-                });
-                set.1 = group;
-            }
-            if set.2 != mesh.vertex {
-                commands.push(PassCommand::SetVertexBuffer {
-                    slot: 0,
-                    buffer: mesh.vertex,
-                    offset: 0,
-                    size: 0,
-                });
-                commands.push(PassCommand::SetIndexBuffer {
-                    buffer: mesh.index,
-                    format: if draw.index_u32 {
-                        IndexFormat::Uint32
-                    } else {
-                        IndexFormat::Uint16
-                    },
-                    offset: 0,
-                    size: 0,
-                });
-                set.2 = mesh.vertex;
-            }
-            commands.push(PassCommand::DrawIndexed {
-                first_index: draw.index_start,
-                index_count: draw.index_count,
-                base_vertex: 0,
-                first_instance: draw.first_instance,
-                instance_count: draw.instances,
-            });
+            stated = stated.saturating_add(caster_draws::draw(
+                &mut commands,
+                &mut set,
+                pipeline,
+                group,
+                &draw,
+                &ready,
+            ));
         }
         if result.is_ok() {
             // the row's last device pass, or its only one (which clears the layer with nothing drawn)
@@ -1692,6 +1517,9 @@ fn perform<D: Device>(
                 &commands,
                 &offsets,
             );
+            if result.is_ok() {
+                frame.drawn.indirect(stated);
+            }
         }
         state.commands = commands;
         if step.kept == Kept::Drawn && !complete {
@@ -1716,20 +1544,37 @@ pub fn receiver(state: &ShadowsState) -> &ShadowsInputs {
 
 /// The pass's pipelines: the keys of [`keys::Pass::Shadows`]' range whose generation the layouts have, each the caster
 /// shader's variant of its bits ([`caster`]). Any other key answers "no such pipeline" (`module_text` false).
-impl PipelineSource for ShadowsState {
-    fn module_key(&self, key: u32) -> u64 {
-        // the low bits of the local value: the generation and the bits that change no text share a module
-        u64::from(caster::module_of(keys::local(key)))
+///
+/// The kinds are the frame's (`passes::CorePipelines` hands them in: a caster's module is resolved with the chunks of
+/// its key's kind, and reads the kind's stream as vertex buffer 1); [`PipelineSource`] for the state alone knows none.
+impl ShadowsState {
+    pub(super) fn module_key_with<K: Kinds>(&self, key: u32, kinds: &K) -> u64 {
+        match self.keys.full(key) {
+            // the low bits of the bits' local value, and the kind's chunks: the generation and the bits that change
+            // no text share a module
+            Some(full) => {
+                let (_, local, of) = caster_draws::key_parts(full);
+                u64::from(caster::module_of(local)) ^ kinds.hooks(of.kind).hash() << 16
+            }
+            None => u64::from(keys::local(key)),
+        }
     }
 
-    fn module_text(&self, key: u32, text: &mut String) -> bool {
-        let (generation, bits) = parts(key);
+    pub(super) fn module_text_with<K: Kinds>(
+        &self,
+        key: u32,
+        text: &mut String,
+        kinds: &K,
+    ) -> bool {
+        let Some((generation, bits, of)) = parts(&self.keys, key) else {
+            return false;
+        };
         if generation == 0 || generation > self.generation || !caster::bits_are_valid(bits) {
             return false;
         }
         let mut names = [""; 6];
         let count = caster::defines(bits, &mut names);
-        match shader::resolve(shader::CASTER, &names[..count]) {
+        match shader::resolve_with(shader::CASTER, &names[..count], &kinds.hooks(of.kind)) {
             Some(resolved) => {
                 text.push_str(&resolved);
                 true
@@ -1738,26 +1583,40 @@ impl PipelineSource for ShadowsState {
         }
     }
 
-    fn label(&self, key: u32) -> Label<'_> {
-        Label::new(NAME, caster::feature(parts(key).1), "cascades")
+    pub(super) fn label_of(&self, key: u32) -> Label<'_> {
+        let bits = parts(&self.keys, key).map_or(0, |parts| parts.1);
+        Label::new(NAME, caster::feature(bits), "cascades")
     }
 
-    fn describe<R>(
+    pub(super) fn describe_with<K: Kinds, R>(
         &self,
         key: u32,
         shader: ShaderId,
+        kinds: &K,
         make: impl FnOnce(&RenderPipelineDesc<'_>) -> R,
     ) -> R {
+        let Some((_, bits, of)) = parts(&self.keys, key) else {
+            return make(&keys::unmade(shader));
+        };
         if self.layouts[0].is_null() {
             return make(&keys::unmade(shader));
         }
-        let bits = parts(key).1;
         let (stride, attributes, count) = caster::vertex_attributes(bits);
-        let buffers = [VertexBufferLayout {
-            stride,
-            step: VertexStep::Vertex,
-            attributes: &attributes[..count],
-        }];
+        // vertex buffer 1: the kind's own stream, when it reads one
+        let stream = kinds.stream_layout(of.kind, of.streams);
+        let buffers = [
+            VertexBufferLayout {
+                stride,
+                step: VertexStep::Vertex,
+                attributes: &attributes[..count],
+            },
+            VertexBufferLayout {
+                stride: stream.stride,
+                step: VertexStep::Vertex,
+                attributes: stream.attributes(),
+            },
+        ];
+        let buffers = &buffers[..if stream.stride == 0 { 1 } else { 2 }];
         let (vertex_entry, cull, front_face) = caster::raster(bits);
         make(&RenderPipelineDesc {
             label: "",
@@ -1765,7 +1624,7 @@ impl PipelineSource for ShadowsState {
             vertex_entry,
             fragment_entry: caster::has_fragment(bits).then_some("fragment"),
             layouts: &self.layouts,
-            vertex_buffers: &buffers,
+            vertex_buffers: buffers,
             topology: Topology::TriangleList,
             cull,
             front_face,
@@ -1780,6 +1639,29 @@ impl PipelineSource for ShadowsState {
             color_targets: &[],
             samples: 1,
         })
+    }
+}
+
+impl PipelineSource for ShadowsState {
+    fn module_key(&self, key: u32) -> u64 {
+        self.module_key_with(key, &End)
+    }
+
+    fn module_text(&self, key: u32, text: &mut String) -> bool {
+        self.module_text_with(key, text, &End)
+    }
+
+    fn label(&self, key: u32) -> Label<'_> {
+        self.label_of(key)
+    }
+
+    fn describe<R>(
+        &self,
+        key: u32,
+        shader: ShaderId,
+        make: impl FnOnce(&RenderPipelineDesc<'_>) -> R,
+    ) -> R {
+        self.describe_with(key, shader, &End, make)
     }
 }
 
@@ -1825,9 +1707,25 @@ mod tests {
 
     #[test]
     fn a_key_keeps_its_generation_and_bits_inside_the_passs_range() {
+        let mut table = keys::KeyTable::default();
         let most = GENERATIONS - 1;
-        let key = key(most, super::caster::KEY_BITS).unwrap();
+        let mesh = super::Of::default();
+        let key = key(&mut table, most, super::caster::KEY_BITS, mesh).unwrap();
         assert_eq!(keys::pass_of(key), Some(keys::Pass::Shadows));
-        assert_eq!(parts(key), (most, super::caster::KEY_BITS));
+        assert_eq!(
+            parts(&table, key),
+            Some((most, super::caster::KEY_BITS, mesh))
+        );
+        // a kind's caster of the same bits is another key
+        let kind = super::Of {
+            kind: 4,
+            streams: 8,
+        };
+        let other = super::key(&mut table, most, super::caster::KEY_BITS, kind).unwrap();
+        assert!(other != key);
+        assert_eq!(
+            parts(&table, other),
+            Some((most, super::caster::KEY_BITS, kind))
+        );
     }
 }

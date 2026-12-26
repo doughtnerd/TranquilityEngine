@@ -1,0 +1,1046 @@
+//! The kinds (CM3, seam S0c; ruling R96): **a kind is one source of draws**, and the passes draw what the kinds hand
+//! them without knowing which kind a draw is of. Today's two are the per-object meshes ([`objects`]) and the instanced
+//! batches ([`instanced`]); the skinned stream, the static blocks, the GPU-culled batches, the clusters, the crowds,
+//! the terrain and hair each add a file here and nothing in the pass files.
+//!
+//! # What a kind gives
+//!
+//! - **Draw records** ([`DrawRecord`]), kind-neutral: for a camera view ([`Kind::range_draws`], [`Kind::view_draws`],
+//!   into a [`ViewPlan`]: the geometry and colour passes draw them) and for a shadow row
+//!   ([`Kind::caster_range_draws`], [`Kind::caster_draws`], into a [`CasterPlan`]: the cascade, spot and point passes
+//!   draw them). A record says which buffers, which vertex layout and streams, where the instances come from, a
+//!   direct or an indirect draw, the material row, the pipeline key's kind and bits, what may be missing, a sort key
+//!   and a bind group of the draw's own.
+//! - **Passes of its own**, at any place of the frame ([`Kind::setup`] before each module of
+//!   [`super::CORE_FRAME`], [`Kind::execute`] for each run of its passes where the graph's order puts them): a cull
+//!   before the geometry pass and a pyramid after it, a skin kernel before the shadow maps. With their pipelines
+//!   ([`Kind::KEYS`], the `pipeline_*` methods) and the passes it will declare, told ahead ([`Kind::passes_wanted`]:
+//!   the shadow passes budget the graph's room with it).
+//! - **Shader chunks** ([`Kind::hooks`]): its vertex stage and fragment pieces, composed into the four templates
+//!   behind their hooks (`render_shader::kind`), and the vertex buffer its own stream is read from
+//!   ([`Kind::stream_layout`]).
+//!
+//! # The table, and how a kind registers
+//!
+//! The frame's kinds are a **static table**: a list type built with [`kinds!`](crate::kinds), each kind a field of
+//! it, every call dispatched at compile time (a kind's `execute` is generic over the device, as every pass's is, and
+//! its pipelines are described through closures: neither goes through a `dyn`). [`BuiltIn`] is the engine's table,
+//! one line a kind, in the order kinds are asked (below). **Registering a kind is adding its line to [`BuiltIn`]**;
+//! nothing else in `passes/` changes.
+//!
+//! The core frame is generic over the table: `passes::execute_core_frame_with` (and
+//! `render_core::frame::execute_frame_with` over it) takes any [`Kinds`], and the engine's own
+//! `execute_core_frame` calls it with the [`BuiltIn`] table the passes' state holds. A test supplies its own table
+//! the same way: `kinds![MyKind, ..BuiltIn]`-style lists are `And(my_kind, BuiltIn::default())`, reserved with
+//! [`Kinds::reserve`] as `passes::reserve` reserves the engine's, and handed to `execute_frame_with`. There is no
+//! other path: the engine's table goes through the same function.
+//!
+//! **Order.** Kinds are asked in table order: the first that claims a range draws it
+//! ([`Kind::range_draws`], [`Kind::caster_range_draws`]), so a kind that takes ranges away from the mesh kinds (a
+//! GPU-culled batch) sits before them; a view's and a row's further draws, and each place's passes, are declared in
+//! table order.
+//!
+//! # A kind's checklist
+//!
+//! One file here with a `struct` that implements [`Kind`]; its line in [`BuiltIn`]; its chunk files under
+//! `native/render/shaders/kinds/` named by [`Kind::hooks`]; a [`Kind::KEY`] no other kind has (0 only for a kind
+//! that fills no hook and adds no stream: it then shares the mesh kinds' pipelines); for passes of its own, a range
+//! of pipeline keys ([`Kind::KEYS`], a `pipeline::keys::Pass`), pass names (`render_abi::tables::pass_name`, which
+//! `PassRecord.ts` reports under) and [`Kind::passes_wanted`]. Scratch is reserved in [`Kind::reserve`], from
+//! `frame_begin`: nothing else of a kind allocates.
+
+mod instanced;
+mod mesh;
+mod objects;
+pub mod tables;
+
+mod cluster_shadow_cull;
+mod clusters_early;
+mod clusters_late;
+mod crowd_shadow_cull;
+mod crowds;
+mod hair_prepass;
+mod instance_cull;
+mod pyramid;
+mod skin;
+mod terrain;
+mod terrain_details;
+
+use alloc::string::String;
+use alloc::vec::Vec;
+
+use render_abi::{Capacities, Status};
+use render_device::{
+    BindGroupId, ComputePipelineDesc, Device, RenderPipelineDesc, ShaderId, VertexAttribute,
+};
+
+use super::CoreFrame;
+use crate::gpu::{Label, PooledBuffer};
+use crate::graph::{GraphState, PassBuilder, PassId, PassTargets};
+use crate::pipeline::keys::{self, Pass};
+use crate::pipeline::Pipelines;
+use crate::FrameContext;
+
+pub use render_shader::kind::{Hook, Hooks};
+pub use tables::{CasterTables, Tables};
+
+pub use cluster_shadow_cull::ClusterShadowCull;
+pub use clusters_early::ClustersEarly;
+pub use clusters_late::ClustersLate;
+pub use crowd_shadow_cull::CrowdShadowCull;
+pub use crowds::Crowds;
+pub use hair_prepass::HairPrepass;
+pub use instance_cull::InstanceCull;
+pub use instanced::Instanced;
+pub use objects::Objects;
+pub use pyramid::Pyramid;
+pub use skin::Skin;
+pub use terrain::Terrain;
+pub use terrain_details::TerrainDetails;
+
+/// The key kind of the plain mesh template: no hook filled, no stream beside the layout. The mesh kinds' ([`Objects`],
+/// [`Instanced`]), which therefore share their pipelines.
+pub const KEY_MESH: u8 = 0;
+
+/// The raster bits a record states ([`DrawRecord::raster`]).
+pub mod raster {
+    /// The draw's instances mirror: the front face is turned round.
+    pub const MIRRORED: u8 = 1 << 0;
+    /// The range has instances that mirror and instances that do not, and this draw takes one of the two (the
+    /// template's `vertex_plain`, or with [`MIRRORED`] `vertex_mirrored`).
+    pub const SPLIT: u8 = 1 << 1;
+}
+
+/// The maps' bit of the base colour texture (`MATERIAL_TEXTURE_BASE_COLOR`): [`DrawRecord::maps`],
+/// [`DrawRecord::required`].
+pub const BASE_MAP: u8 = 1 << 0;
+
+/// A caster record's variant bits beyond `render_abi`'s `caster_key`: the cutout's UV set is turned by the material's
+/// rotation, and the mesh's vertices carry a colour (its bytes are in the vertex buffer's stride).
+pub const CASTER_TURN: u16 = 1 << 9;
+pub const CASTER_COLOUR: u16 = 1 << 10;
+
+/// The buffers of their own the kinds name in one plan, at most.
+pub const BUFFERS_MOST: usize = 64;
+
+/// A buffer of a kind's own, as a record names it: one the kind holds (taken from the GPU context's pool in its own
+/// `execute`, alive while the frame draws), or one of the frame graph by name (a pass wrote it this frame; the pass
+/// that draws the record declares its read of it and finds it in its targets).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Buffer {
+    Pooled(PooledBuffer),
+    Graph(&'static str),
+}
+
+/// A [`Buffer`]'s place in its plan's list ([`ViewPlan::buffer`], [`CasterPlan::buffer`]); [`BufferSlot::NONE`]: no
+/// buffer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BufferSlot(pub u16);
+
+impl BufferSlot {
+    pub const NONE: BufferSlot = BufferSlot(0);
+
+    #[inline]
+    pub const fn is_none(self) -> bool {
+        self.0 == 0
+    }
+}
+
+/// How a record uses a buffer of its kind's own: what the pass that draws it declares of a graph buffer.
+mod buffer_use {
+    pub const VERTEX: u8 = 1 << 0;
+    pub const INDEX: u8 = 1 << 1;
+    pub const INSTANCES: u8 = 1 << 2;
+    pub const INDIRECT: u8 = 1 << 3;
+}
+
+/// The kinds' own buffers of one plan, each once: what the records' [`BufferSlot`]s name.
+#[derive(Debug, Default)]
+pub struct Buffers {
+    list: Vec<Buffer>,
+}
+
+impl Buffers {
+    /// Takes the list's room ([`BUFFERS_MOST`]): from a pass's `reserve`. False when there is no memory.
+    pub fn reserve(&mut self) -> bool {
+        self.list
+            .try_reserve_exact(BUFFERS_MOST.saturating_sub(self.list.len()))
+            .is_ok()
+    }
+
+    /// Forgets the frame's buffers.
+    pub fn clear(&mut self) {
+        self.list.clear();
+    }
+
+    /// `buffer`'s slot, added when it is not in the list; [`BufferSlot::NONE`] when the list is full.
+    pub fn slot(&mut self, buffer: Buffer) -> BufferSlot {
+        if let Some(at) = self.list.iter().position(|held| *held == buffer) {
+            return BufferSlot(at as u16 + 1);
+        }
+        if self.list.len() == self.list.capacity() || self.list.len() >= BUFFERS_MOST {
+            return BufferSlot::NONE;
+        }
+        self.list.push(buffer);
+        BufferSlot(self.list.len() as u16)
+    }
+
+    /// The buffer of `slot`.
+    pub fn get(&self, slot: BufferSlot) -> Option<Buffer> {
+        self.list
+            .get(usize::from(slot.0).checked_sub(1)?)
+            .copied()
+    }
+
+    /// Declares, in the pass `builder` declares, the reads of the graph buffers `records` name: a vertex or index
+    /// buffer, the instances (read as storage) and the indirect arguments, each name once. What a pass that draws
+    /// records adds to its declaration, whichever kinds made them; a pass a kind declared wrote the buffer earlier in
+    /// the frame, and the graph orders the two and keeps the writer.
+    pub fn declare(&self, builder: &mut PassBuilder<'_>, records: &[DrawRecord]) {
+        if self.list.is_empty() {
+            return;
+        }
+        let mut uses = [0u8; BUFFERS_MOST];
+        for record in records {
+            for (slot, usage) in [
+                (record.vertex, buffer_use::VERTEX),
+                (record.stream, buffer_use::VERTEX),
+                (record.index, buffer_use::INDEX),
+                (record.instance_buffers[0], buffer_use::INSTANCES),
+                (record.instance_buffers[1], buffer_use::INSTANCES),
+                (record.indirect, buffer_use::INDIRECT),
+            ] {
+                if let Some(used) = usize::from(slot.0)
+                    .checked_sub(1)
+                    .and_then(|at| uses.get_mut(at))
+                {
+                    *used |= usage;
+                }
+            }
+        }
+        for (buffer, used) in self.list.iter().zip(uses) {
+            let Buffer::Graph(name) = *buffer else {
+                continue;
+            };
+            if used & buffer_use::VERTEX != 0 {
+                builder.vertex(name);
+            }
+            if used & buffer_use::INDEX != 0 {
+                builder.index(name);
+            }
+            if used & buffer_use::INSTANCES != 0 {
+                builder.storage_read(name);
+            }
+            if used & buffer_use::INDIRECT != 0 {
+                builder.indirect(name);
+            }
+        }
+    }
+
+    /// The device buffer of `slot` for a pass whose targets are `targets`: the kind's own, or the graph's by name
+    /// (which the pass declared, [`Self::declare`]). `None` for no slot and for a graph buffer the pass does not use.
+    pub fn resolve(&self, slot: BufferSlot, targets: &PassTargets<'_>) -> Option<PooledBuffer> {
+        match self.get(slot)? {
+            Buffer::Pooled(buffer) => Some(buffer),
+            Buffer::Graph(name) => targets.buffer(name),
+        }
+    }
+}
+
+/// Which handedness a range's instances have: bits of [`ViewPlan::pack_range`]'s answer.
+pub mod handed {
+    /// Some do not mirror.
+    pub const PLAIN: u8 = 1;
+    /// Some mirror.
+    pub const MIRRORED: u8 = 2;
+}
+
+/// Whether a matrix (column-major) mirrors: the determinant of its three axes is negative.
+#[inline]
+pub fn mirrors(m: &[f32; 16]) -> bool {
+    let det = m[0] * (m[5] * m[10] - m[6] * m[9]) - m[4] * (m[1] * m[10] - m[2] * m[9])
+        + m[8] * (m[1] * m[6] - m[2] * m[5]);
+    det < 0.0
+}
+
+/// Where a record's vertices and indices are ([`DrawRecord::geometry`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Geometry {
+    /// A mesh of the mesh table (`mesh_alloc`, `mesh_commit`): its row and handle.
+    Mesh { row: u32, handle: u32 },
+    /// The kind's own vertex and index buffers ([`BufferSlot::NONE`] index: not indexed).
+    Own {
+        vertex: BufferSlot,
+        index: BufferSlot,
+    },
+}
+
+/// Where a record's instances come from ([`DrawRecord::instances`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Instances {
+    /// Packed on the CPU into the family's own instance buffers: the scene passes' records
+    /// ([`ViewPlan::pack_range`], [`ViewPlan::pack`]), or for a caster entries of the casters stage's instance
+    /// streams. `first` and `count` are the draw's.
+    Packed { first: u32, count: u32 },
+    /// A buffer a GPU pass wrote, bound in place of the family's own: the scene's instance records
+    /// (`render_shader::geometry::INSTANCE_STRIDE` bytes each) in the first; for a caster the worlds in the first and
+    /// the fades in the second ([`BufferSlot::NONE`]: the pass's own fades).
+    Buffers {
+        buffers: [BufferSlot; 2],
+        first: u32,
+        count: u32,
+    },
+}
+
+/// How a record is drawn ([`DrawRecord::call`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Call {
+    /// With the record's index range and instances.
+    Direct,
+    /// With the arguments the GPU reads at byte `offset` of `buffer` (the first instance they name is 0);
+    /// `triangles` is what the kind states the draw draws, every instance counted (`passes::Drawn::indirect`: the
+    /// last answered count, or the triangles before the GPU's cull).
+    Indirect {
+        buffer: BufferSlot,
+        offset: u32,
+        triangles: u32,
+    },
+}
+
+/// One draw, kind-neutral: what a pass needs to draw it and nothing of the kind that made it. Made with
+/// [`DrawRecord::mesh`] or [`DrawRecord::own`] and the `with_*` methods; plain data, 80 bytes.
+///
+/// **Units and ids.** `mesh_row` is a row of the mesh table and `mesh_handle` its handle (index and generation);
+/// `material` a row of the material table (0: the default material; for a caster 0: drawn solid, else the cutout
+/// row whose base colour's alpha it tests); `index_start` and `index_count` count indices; `first_instance` and
+/// `instances` count instance records of the family's instance source; `layout` is a `mesh_vertex_layout`, `streams`
+/// `mesh_streams` bits.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DrawRecord {
+    /// The sort key: unused by the opaque passes, which draw in the order records were given; CM5's sorted queues
+    /// read it.
+    pub sort: u64,
+    /// The mesh whose buffers the draw reads (vertex buffer 0 and the index buffer); row 0: the kind's own
+    /// (`vertex`, `index`).
+    pub mesh_row: u32,
+    pub mesh_handle: u32,
+    pub index_start: u32,
+    pub index_count: u32,
+    /// Added to each index before the vertex is read (an indexed direct draw): 0 for a mesh of the mesh table; a
+    /// kind that keeps many meshes in one vertex buffer of its own names each one's first vertex.
+    pub base_vertex: i32,
+    pub first_instance: u32,
+    pub instances: u32,
+    pub material: u32,
+    /// An indirect draw's byte offset in `indirect` and its stated triangles.
+    pub indirect_offset: u32,
+    pub triangles: u32,
+    /// A bind group of the draw's own: unused by today's passes; a lightmap's, or a sorted queue's per-draw data
+    /// (CM5).
+    pub group: BindGroupId,
+    /// The kind's own vertex buffer 0 and index buffer (with `mesh_row` 0).
+    pub vertex: BufferSlot,
+    pub index: BufferSlot,
+    /// Vertex buffer 1: the kind's own stream beside the mesh's vertices (a skinned stream), laid out as
+    /// [`Kind::stream_layout`] says.
+    pub stream: BufferSlot,
+    /// The instances' buffers a GPU pass wrote ([`Instances::Buffers`]).
+    pub instance_buffers: [BufferSlot; 2],
+    /// The indirect arguments' buffer ([`Call::Indirect`]).
+    pub indirect: BufferSlot,
+    /// The layout of vertex buffer 0 (`mesh_vertex_layout`, one of eight).
+    pub layout: u16,
+    /// The streams the draw reads beside it (`mesh_streams` bits): in the pipeline's key.
+    pub streams: u16,
+    /// The template's variant bits the kind states: for a view the geometry template's but the maps
+    /// (`GeometryVariant`); for a shadow row the caster's (`caster_key`'s mesh and material bits, [`CASTER_TURN`],
+    /// [`CASTER_COLOUR`]). The pass adds its own (the maps bound, the view's, its options).
+    pub variant: u16,
+    /// The pipeline key's kind ([`Kind::KEY`]): whose chunks fill the template's hooks.
+    pub kind: u8,
+    /// [`raster`] bits.
+    pub raster: u8,
+    /// The maps the draw is planned with (bit `t`: material texture `t` bound).
+    pub maps: u8,
+    /// **The fallback.** The maps the draw cannot be drawn without ([`BASE_MAP`] for a cutout that reads its alpha
+    /// from its base colour): until they are bound the draw is skipped and counted. The other maps of `maps` may be
+    /// missing: the draw is then drawn with the pipeline of `required` alone (the white fallback bound in their
+    /// place), and a pass asks for that pipeline beside the planned one.
+    pub required: u8,
+    /// The index buffer holds 32-bit indices (16-bit otherwise).
+    pub index_u32: bool,
+}
+
+impl DrawRecord {
+    /// A draw of mesh `row` (handle `handle`), of kind `kind`: a direct draw of no index and no instance yet.
+    pub fn mesh(kind: u8, row: u32, handle: u32) -> Self {
+        DrawRecord {
+            kind,
+            mesh_row: row,
+            mesh_handle: handle,
+            ..DrawRecord::default()
+        }
+    }
+
+    /// A draw of the kind's own buffers (`index` [`BufferSlot::NONE`]: not indexed).
+    pub fn own(kind: u8, vertex: BufferSlot, index: BufferSlot) -> Self {
+        DrawRecord {
+            kind,
+            vertex,
+            index,
+            ..DrawRecord::default()
+        }
+    }
+
+    /// The vertex layout, the streams beside it, and whether the indices are 32-bit.
+    pub fn with_vertices(mut self, layout: u16, streams: u16, index_u32: bool) -> Self {
+        (self.layout, self.streams, self.index_u32) = (layout, streams, index_u32);
+        self
+    }
+
+    /// The index range (or, not indexed, the vertex range).
+    pub fn with_indices(mut self, start: u32, count: u32) -> Self {
+        (self.index_start, self.index_count) = (start, count);
+        self
+    }
+
+    /// The first vertex of an indexed draw's mesh in its vertex buffer.
+    pub fn with_base_vertex(mut self, base_vertex: i32) -> Self {
+        self.base_vertex = base_vertex;
+        self
+    }
+
+    /// The kind's own stream in vertex buffer 1.
+    pub fn with_stream(mut self, stream: BufferSlot) -> Self {
+        self.stream = stream;
+        self
+    }
+
+    /// Where the instances come from.
+    pub fn with_instances(mut self, instances: Instances) -> Self {
+        match instances {
+            Instances::Packed { first, count } => {
+                self.instance_buffers = [BufferSlot::NONE; 2];
+                (self.first_instance, self.instances) = (first, count);
+            }
+            Instances::Buffers {
+                buffers,
+                first,
+                count,
+            } => {
+                self.instance_buffers = buffers;
+                (self.first_instance, self.instances) = (first, count);
+            }
+        }
+        self
+    }
+
+    /// A direct or an indirect draw.
+    pub fn with_call(mut self, call: Call) -> Self {
+        match call {
+            Call::Direct => {
+                self.indirect = BufferSlot::NONE;
+                (self.indirect_offset, self.triangles) = (0, 0);
+            }
+            Call::Indirect {
+                buffer,
+                offset,
+                triangles,
+            } => {
+                self.indirect = buffer;
+                (self.indirect_offset, self.triangles) = (offset, triangles);
+            }
+        }
+        self
+    }
+
+    /// The material row, the template's variant bits and the raster bits.
+    pub fn with_surface(mut self, material: u32, variant: u16, raster: u8) -> Self {
+        (self.material, self.variant, self.raster) = (material, variant, raster);
+        self
+    }
+
+    /// The maps planned and those the draw cannot do without (the fallback).
+    pub fn with_maps(mut self, maps: u8, required: u8) -> Self {
+        (self.maps, self.required) = (maps, required);
+        self
+    }
+
+    /// The sort key and the draw's own bind group.
+    pub fn with_order(mut self, sort: u64, group: BindGroupId) -> Self {
+        (self.sort, self.group) = (sort, group);
+        self
+    }
+
+    /// Where the vertices and indices are.
+    pub fn geometry(&self) -> Geometry {
+        if self.mesh_row != 0 {
+            Geometry::Mesh {
+                row: self.mesh_row,
+                handle: self.mesh_handle,
+            }
+        } else {
+            Geometry::Own {
+                vertex: self.vertex,
+                index: self.index,
+            }
+        }
+    }
+
+    /// Where the instances come from.
+    pub fn instances(&self) -> Instances {
+        if self.instance_buffers[0].is_none() {
+            Instances::Packed {
+                first: self.first_instance,
+                count: self.instances,
+            }
+        } else {
+            Instances::Buffers {
+                buffers: self.instance_buffers,
+                first: self.first_instance,
+                count: self.instances,
+            }
+        }
+    }
+
+    /// How it is drawn.
+    pub fn call(&self) -> Call {
+        if self.indirect.is_none() {
+            Call::Direct
+        } else {
+            Call::Indirect {
+                buffer: self.indirect,
+                offset: self.indirect_offset,
+                triangles: self.triangles,
+            }
+        }
+    }
+
+    /// Whether the planned maps are more than the fallback's: the pass asks for the fallback's pipeline too.
+    pub fn has_fallback(&self) -> bool {
+        self.maps != self.required
+    }
+}
+
+/// One range of a pass row's list: a batch and its entries of the instance streams (the batch stage's for a view,
+/// the casters stage's for a shadow row).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Range {
+    /// The range's row in its list.
+    pub index: u32,
+    /// The batch's row.
+    pub batch: u32,
+    /// The batch's `batch_flags`.
+    pub flags: u16,
+    /// The first entry of the instance streams, and how many.
+    pub first: u32,
+    pub count: u32,
+}
+
+/// What the kinds plan one camera view's draws into (the scene passes' shared plan, `passes/scene.rs`): the view,
+/// the tables, and the plan's lists through its methods (`push`, `pack_range`, `pack`, `maps`, `buffer`, defined
+/// beside the state they write).
+pub struct ViewPlan<'a> {
+    pub frame: &'a FrameContext,
+    pub tables: &'a Tables<'a>,
+    /// The geometry pass row and its view row.
+    pub pass: usize,
+    pub view: usize,
+    /// The view's bit of the drawables' `vis_mask`; 0: the view has none, and every instance is drawn.
+    pub bit: u32,
+    pub(in crate::passes) scene: &'a mut super::scene::SceneState,
+}
+
+/// What the kinds plan one shadow row's casters into (a cascade, a spot map, a point face): the row, the tables, and
+/// the pass's list.
+pub struct CasterPlan<'a> {
+    pub frame: &'a FrameContext,
+    pub tables: &'a CasterTables<'a>,
+    /// The pass row and its cascade view row.
+    pub row: usize,
+    pub view: usize,
+    pub(in crate::passes) records: &'a mut Vec<DrawRecord>,
+    pub(in crate::passes) buffers: &'a mut Buffers,
+}
+
+impl CasterPlan<'_> {
+    /// Adds a caster's record. False when the frame's list is full (the row is then drawn again later: the pass
+    /// tells the shadow plan).
+    pub fn push(&mut self, record: DrawRecord) -> bool {
+        if self.records.len() == self.records.capacity() {
+            return false;
+        }
+        self.records.push(record);
+        true
+    }
+
+    /// Whether the list has no room left.
+    pub fn is_full(&self) -> bool {
+        self.records.len() == self.records.capacity()
+    }
+
+    /// The slot of a buffer of the kind's own, for a record to name.
+    pub fn buffer(&mut self, buffer: Buffer) -> BufferSlot {
+        self.buffers.slot(buffer)
+    }
+}
+
+/// What a kind's `setup` declares with: the graph, the frame, and the pipeline manager to ask its keys of.
+pub struct Setup<'a> {
+    pub graph: &'a mut GraphState,
+    pub frame: &'a FrameContext,
+    pub pipelines: &'a mut Pipelines,
+}
+
+/// A run: consecutive passes of the graph's order that one module (or one kind) declared, which its `execute`
+/// performs now (the dispatcher's rule, `passes/mod.rs`).
+#[derive(Clone, Copy, Debug)]
+pub struct Run<'a> {
+    /// The run's passes, in the order they run.
+    pub passes: &'a [PassId],
+    /// The module's first run of the frame: what it does once a frame (its uploads) it does now.
+    pub first: bool,
+}
+
+impl Run<'_> {
+    /// Whether `pass` runs in this run.
+    pub fn has(&self, pass: PassId) -> bool {
+        self.passes.contains(&pass)
+    }
+}
+
+/// The vertex buffer a kind's own stream is read from (vertex buffer 1, [`DrawRecord::stream`]): its stride and its
+/// attributes (at the locations the kind's `VertexInputs` chunk declares, from 4 on). `stride` 0: the kind reads no
+/// buffer of its own.
+#[derive(Clone, Copy, Debug)]
+pub struct StreamLayout {
+    pub stride: u32,
+    pub attributes: [VertexAttribute; 4],
+    pub count: u8,
+}
+
+impl StreamLayout {
+    /// No stream.
+    pub const NONE: StreamLayout = StreamLayout {
+        stride: 0,
+        attributes: [VertexAttribute {
+            location: 0,
+            format: render_device::VertexFormat::Float32x3,
+            offset: 0,
+        }; 4],
+        count: 0,
+    };
+
+    /// The attributes.
+    pub fn attributes(&self) -> &[VertexAttribute] {
+        &self.attributes[..usize::from(self.count).min(4)]
+    }
+}
+
+/// One source of draws (the module's notes). Every method has a default that does nothing, so a kind's file holds
+/// only what the kind has.
+pub trait Kind {
+    /// The kind's name: the feature part of its labels.
+    const NAME: &'static str;
+    /// The pipeline key's kind of its draws ([`DrawRecord::kind`]): which hooks and stream a pipeline is built with.
+    /// [`KEY_MESH`] for a kind that fills none.
+    const KEY: u8 = KEY_MESH;
+    /// The range of pipeline keys its own passes' pipelines are in (a `pipeline::keys::Pass` id, or a number from
+    /// `keys::FIRST_FREE_ID` on for a kind outside the engine's table); `None`: it has no pipeline of its own.
+    const KEYS: Option<u8> = None;
+
+    /// Grows the kind's scratch to `capacities` (from `frame_begin`): the only place it allocates. False when there
+    /// is no memory.
+    fn reserve(&mut self, _capacities: &Capacities) -> bool {
+        true
+    }
+
+    /// The graph passes the kind will declare this frame in its `setup` before `before`, at most: what the shadow
+    /// passes leave of the graph's room for the modules after them.
+    fn passes_wanted(&self, _before: Pass, _graph: &GraphState, _frame: &FrameContext) -> usize {
+        0
+    }
+
+    /// Declares the kind's passes that sit before module `before`'s (called once for each module of
+    /// `passes::CORE_FRAME`, in that order, before that module's own `setup`), and asks for their pipeline keys. A
+    /// pass that names no kind and no phase runs where the pass declared before it does, so it runs before
+    /// `before`'s.
+    fn setup(&mut self, _before: Pass, _setup: &mut Setup<'_>) {}
+
+    /// Performs the passes of `run` (some of those the kind declared, consecutive in the graph's order).
+    fn execute<D: Device>(&mut self, _run: &Run<'_>, _frame: &mut CoreFrame<'_, D>) -> Status {
+        Status::Ok
+    }
+
+    /// The draws of one range of a view's list, when the range is the kind's: true when it claimed it (whether or
+    /// not it drew anything), and no later kind is asked.
+    fn range_draws(&mut self, _range: &Range, _plan: &mut ViewPlan<'_>) -> bool {
+        false
+    }
+
+    /// The kind's draws in a view beyond the batch stage's ranges, after them.
+    fn view_draws(&mut self, _plan: &mut ViewPlan<'_>) {}
+
+    /// The casters of one range of a shadow row's list, when the range is the kind's (as [`Self::range_draws`]).
+    fn caster_range_draws(&mut self, _range: &Range, _plan: &mut CasterPlan<'_>) -> bool {
+        false
+    }
+
+    /// The kind's casters in a shadow row beyond the casters stage's ranges, after them.
+    fn caster_draws(&mut self, _plan: &mut CasterPlan<'_>) {}
+
+    /// The kind's chunks, by hook: composed into the templates of the pipelines of its draws.
+    fn hooks(&self) -> Hooks {
+        Hooks::NONE
+    }
+
+    /// The vertex buffer of the kind's own stream, for a draw with the stream mask `streams`.
+    fn stream_layout(&self, _streams: u16) -> StreamLayout {
+        StreamLayout::NONE
+    }
+
+    /// The kind's own pipelines ([`Self::KEYS`]), as `pipeline::PipelineSource` has them.
+    fn pipeline_module_key(&self, key: u32) -> u64 {
+        u64::from(keys::local(key))
+    }
+
+    fn pipeline_module_text(&self, _key: u32, _text: &mut String) -> bool {
+        false
+    }
+
+    fn pipeline_label(&self, _key: u32) -> Label<'_> {
+        Label::new(Self::NAME, "none", "none")
+    }
+
+    fn pipeline_describe<R>(
+        &self,
+        _key: u32,
+        shader: ShaderId,
+        make: impl FnOnce(&RenderPipelineDesc<'_>) -> R,
+    ) -> R {
+        make(&keys::unmade(shader))
+    }
+
+    fn pipeline_is_compute(&self, _key: u32) -> bool {
+        false
+    }
+
+    fn pipeline_describe_compute<R>(
+        &self,
+        _key: u32,
+        _shader: ShaderId,
+        _make: impl FnOnce(&ComputePipelineDesc<'_>) -> R,
+    ) -> Option<R> {
+        None
+    }
+}
+
+/// A kind's passes at one place, as the dispatcher keeps them: which kind of the table, and the graph passes it
+/// declared there.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Owner {
+    /// The kind's place in the table.
+    pub kind: u16,
+    pub span: crate::graph::PassSpan,
+}
+
+/// The owners the dispatcher keeps at most: every kind at every place.
+pub const OWNERS_MOST: usize = 128;
+
+/// The list of [`Owner`]s a frame's kinds declared passes as.
+#[derive(Debug)]
+pub struct Owners {
+    pub(in crate::passes) list: [Owner; OWNERS_MOST],
+    pub(in crate::passes) count: usize,
+}
+
+impl Default for Owners {
+    fn default() -> Self {
+        Owners {
+            list: [Owner::default(); OWNERS_MOST],
+            count: 0,
+        }
+    }
+}
+
+impl Owners {
+    fn push(&mut self, owner: Owner) {
+        if !owner.span.is_empty() && self.count < OWNERS_MOST {
+            self.list[self.count] = owner;
+            self.count += 1;
+        }
+    }
+
+    /// The owners.
+    pub fn as_slice(&self) -> &[Owner] {
+        &self.list[..self.count]
+    }
+}
+
+/// A table of kinds (the module's notes): what the core frame is generic over. Implemented by [`End`] (no kind) and
+/// [`And`] (a kind, then the rest), which [`kinds!`](crate::kinds) builds; every method asks the kinds in table
+/// order. `at` and `base` count kinds from the table's first.
+pub trait Kinds {
+    /// How many kinds the table holds.
+    const COUNT: usize;
+
+    fn reserve(&mut self, capacities: &Capacities) -> bool;
+    fn passes_wanted(&self, before: Pass, graph: &GraphState, frame: &FrameContext) -> usize;
+    /// Each kind's `setup` before `before`, its passes kept in `owners`.
+    fn setup(&mut self, base: usize, before: Pass, setup: &mut Setup<'_>, owners: &mut Owners);
+    /// Kind `at`'s `execute`.
+    fn execute<D: Device>(
+        &mut self,
+        at: usize,
+        run: &Run<'_>,
+        frame: &mut CoreFrame<'_, D>,
+    ) -> Status;
+    fn range_draws(&mut self, range: &Range, plan: &mut ViewPlan<'_>) -> bool;
+    fn view_draws(&mut self, plan: &mut ViewPlan<'_>);
+    fn caster_range_draws(&mut self, range: &Range, plan: &mut CasterPlan<'_>) -> bool;
+    fn caster_draws(&mut self, plan: &mut CasterPlan<'_>);
+    /// The chunks of the kind whose key kind is `key` (the first in the table); none for a key kind no kind has.
+    fn hooks(&self, key: u8) -> Hooks;
+    /// That kind's stream layout.
+    fn stream_layout(&self, key: u8, streams: u16) -> StreamLayout;
+    /// Whether a kind's own pipelines are in key range `range`.
+    fn owns(&self, range: u8) -> bool;
+    fn pipeline_module_key(&self, key: u32) -> u64;
+    fn pipeline_module_text(&self, key: u32, text: &mut String) -> bool;
+    fn pipeline_label(&self, key: u32) -> Label<'_>;
+    fn pipeline_describe<R>(
+        &self,
+        key: u32,
+        shader: ShaderId,
+        make: impl FnOnce(&RenderPipelineDesc<'_>) -> R,
+    ) -> R;
+    fn pipeline_is_compute(&self, key: u32) -> bool;
+    fn pipeline_describe_compute<R>(
+        &self,
+        key: u32,
+        shader: ShaderId,
+        make: impl FnOnce(&ComputePipelineDesc<'_>) -> R,
+    ) -> Option<R>;
+}
+
+/// The table's end: no kind.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct End;
+
+/// A kind, then the rest of the table.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct And<K, Rest>(pub K, pub Rest);
+
+impl Kinds for End {
+    const COUNT: usize = 0;
+
+    fn reserve(&mut self, _capacities: &Capacities) -> bool {
+        true
+    }
+    fn passes_wanted(&self, _before: Pass, _graph: &GraphState, _frame: &FrameContext) -> usize {
+        0
+    }
+    fn setup(&mut self, _base: usize, _before: Pass, _setup: &mut Setup<'_>, _owners: &mut Owners) {
+    }
+    fn execute<D: Device>(
+        &mut self,
+        _at: usize,
+        _run: &Run<'_>,
+        _frame: &mut CoreFrame<'_, D>,
+    ) -> Status {
+        Status::Ok
+    }
+    fn range_draws(&mut self, _range: &Range, _plan: &mut ViewPlan<'_>) -> bool {
+        false
+    }
+    fn view_draws(&mut self, _plan: &mut ViewPlan<'_>) {}
+    fn caster_range_draws(&mut self, _range: &Range, _plan: &mut CasterPlan<'_>) -> bool {
+        false
+    }
+    fn caster_draws(&mut self, _plan: &mut CasterPlan<'_>) {}
+    fn hooks(&self, _key: u8) -> Hooks {
+        Hooks::NONE
+    }
+    fn stream_layout(&self, _key: u8, _streams: u16) -> StreamLayout {
+        StreamLayout::NONE
+    }
+    fn owns(&self, _range: u8) -> bool {
+        false
+    }
+    fn pipeline_module_key(&self, key: u32) -> u64 {
+        u64::from(keys::local(key))
+    }
+    fn pipeline_module_text(&self, _key: u32, _text: &mut String) -> bool {
+        false
+    }
+    fn pipeline_label(&self, key: u32) -> Label<'_> {
+        match keys::pass_of(key) {
+            Some(pass) => Label::new(pass.name(), "none", "none"),
+            None => Label::new("frame", "unrouted", "none"),
+        }
+    }
+    fn pipeline_describe<R>(
+        &self,
+        _key: u32,
+        shader: ShaderId,
+        make: impl FnOnce(&RenderPipelineDesc<'_>) -> R,
+    ) -> R {
+        make(&keys::unmade(shader))
+    }
+    fn pipeline_is_compute(&self, _key: u32) -> bool {
+        false
+    }
+    fn pipeline_describe_compute<R>(
+        &self,
+        _key: u32,
+        _shader: ShaderId,
+        _make: impl FnOnce(&ComputePipelineDesc<'_>) -> R,
+    ) -> Option<R> {
+        None
+    }
+}
+
+impl<K: Kind, Rest: Kinds> Kinds for And<K, Rest> {
+    const COUNT: usize = 1 + Rest::COUNT;
+
+    fn reserve(&mut self, capacities: &Capacities) -> bool {
+        self.0.reserve(capacities) && self.1.reserve(capacities)
+    }
+    fn passes_wanted(&self, before: Pass, graph: &GraphState, frame: &FrameContext) -> usize {
+        self.0.passes_wanted(before, graph, frame) + self.1.passes_wanted(before, graph, frame)
+    }
+    fn setup(&mut self, base: usize, before: Pass, setup: &mut Setup<'_>, owners: &mut Owners) {
+        let mark = setup.graph.mark();
+        self.0.setup(before, setup);
+        owners.push(Owner {
+            kind: base as u16,
+            span: setup.graph.since(mark),
+        });
+        self.1.setup(base + 1, before, setup, owners);
+    }
+    fn execute<D: Device>(
+        &mut self,
+        at: usize,
+        run: &Run<'_>,
+        frame: &mut CoreFrame<'_, D>,
+    ) -> Status {
+        if at == 0 {
+            self.0.execute(run, frame)
+        } else {
+            self.1.execute(at - 1, run, frame)
+        }
+    }
+    fn range_draws(&mut self, range: &Range, plan: &mut ViewPlan<'_>) -> bool {
+        self.0.range_draws(range, plan) || self.1.range_draws(range, plan)
+    }
+    fn view_draws(&mut self, plan: &mut ViewPlan<'_>) {
+        self.0.view_draws(plan);
+        self.1.view_draws(plan);
+    }
+    fn caster_range_draws(&mut self, range: &Range, plan: &mut CasterPlan<'_>) -> bool {
+        self.0.caster_range_draws(range, plan) || self.1.caster_range_draws(range, plan)
+    }
+    fn caster_draws(&mut self, plan: &mut CasterPlan<'_>) {
+        self.0.caster_draws(plan);
+        self.1.caster_draws(plan);
+    }
+    fn hooks(&self, key: u8) -> Hooks {
+        if K::KEY == key {
+            self.0.hooks()
+        } else {
+            self.1.hooks(key)
+        }
+    }
+    fn stream_layout(&self, key: u8, streams: u16) -> StreamLayout {
+        if K::KEY == key {
+            self.0.stream_layout(streams)
+        } else {
+            self.1.stream_layout(key, streams)
+        }
+    }
+    fn owns(&self, range: u8) -> bool {
+        K::KEYS == Some(range) || self.1.owns(range)
+    }
+    fn pipeline_module_key(&self, key: u32) -> u64 {
+        if K::KEYS == Some(keys::range_of(key)) {
+            self.0.pipeline_module_key(key)
+        } else {
+            self.1.pipeline_module_key(key)
+        }
+    }
+    fn pipeline_module_text(&self, key: u32, text: &mut String) -> bool {
+        if K::KEYS == Some(keys::range_of(key)) {
+            self.0.pipeline_module_text(key, text)
+        } else {
+            self.1.pipeline_module_text(key, text)
+        }
+    }
+    fn pipeline_label(&self, key: u32) -> Label<'_> {
+        if K::KEYS == Some(keys::range_of(key)) {
+            self.0.pipeline_label(key)
+        } else {
+            self.1.pipeline_label(key)
+        }
+    }
+    fn pipeline_describe<R>(
+        &self,
+        key: u32,
+        shader: ShaderId,
+        make: impl FnOnce(&RenderPipelineDesc<'_>) -> R,
+    ) -> R {
+        if K::KEYS == Some(keys::range_of(key)) {
+            self.0.pipeline_describe(key, shader, make)
+        } else {
+            self.1.pipeline_describe(key, shader, make)
+        }
+    }
+    fn pipeline_is_compute(&self, key: u32) -> bool {
+        if K::KEYS == Some(keys::range_of(key)) {
+            self.0.pipeline_is_compute(key)
+        } else {
+            self.1.pipeline_is_compute(key)
+        }
+    }
+    fn pipeline_describe_compute<R>(
+        &self,
+        key: u32,
+        shader: ShaderId,
+        make: impl FnOnce(&ComputePipelineDesc<'_>) -> R,
+    ) -> Option<R> {
+        if K::KEYS == Some(keys::range_of(key)) {
+            self.0.pipeline_describe_compute(key, shader, make)
+        } else {
+            self.1.pipeline_describe_compute(key, shader, make)
+        }
+    }
+}
+
+/// The type of a table of kinds, in order: `kinds![A, B]` is `And<A, And<B, End>>`; `kinds![A; Rest]` puts `A`
+/// before the table `Rest` (a test's kind before the engine's: `kinds![Mine; BuiltIn]`).
+#[macro_export]
+macro_rules! kinds {
+    () => { $crate::passes::kinds::End };
+    ($kind:ty; $rest:ty) => { $crate::passes::kinds::And<$kind, $rest> };
+    ($kind:ty $(, $more:ty)* $(,)?) => {
+        $crate::passes::kinds::And<$kind, $crate::kinds![$($more),*]>
+    };
+}
+
+/// **The engine's kinds, one line each** (the module's notes say what the order means). The modules from `Skin` on
+/// are seam S0c's stubs: each holds its place, its pass name and its key range, and declares and draws nothing until
+/// its task fills its file.
+pub type BuiltIn = kinds![
+    Skin,              // D14: the skin kernel, before the shadow maps
+    ClusterShadowCull, // D8b′: before the shadow passes
+    CrowdShadowCull,   // D8c′: before the shadow passes
+    InstanceCull,      // F25: before the geometry pass; claims the GPU-culled ranges before the mesh kinds
+    ClustersEarly,     // D8b′: with the geometry pass, before the pyramid
+    Pyramid,           // D8a: after the geometry pass
+    ClustersLate,      // D8b′: after the pyramid
+    Crowds,            // D8c′
+    Terrain,           // D17a
+    TerrainDetails,    // D17b
+    HairPrepass,       // D18′: before the colour pass
+    Objects,           // the per-object meshes
+    Instanced,         // the instanced batches
+];

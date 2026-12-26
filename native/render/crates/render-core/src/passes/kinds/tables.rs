@@ -1,0 +1,205 @@
+//! The table columns the kinds plan their draws from (seam S0c): for a camera view the batch stage's lists
+//! ([`Tables`]), for a shadow row the casters stage's ([`CasterTables`]). Read only, as the frame's `plan` left them;
+//! a kind that needs a column these do not hold reads it from `frame.scene` itself, by the same rule.
+
+use render_abi::{Batch, Drawable, Instance, Material, Mesh, PassRange, Submesh};
+
+use crate::FrameContext;
+
+/// The scene's accessors a view's columns are taken from ([`tables`]).
+pub struct Rows {
+    drawables: Drawable,
+    ranges: PassRange,
+    batches: Batch,
+    meshes: Mesh,
+    submeshes: Submesh,
+    materials: Material,
+    instances: Instance,
+}
+
+impl Rows {
+    /// The tables as the frame's plan left them, with the batch stage's lists. `None` once the scene has reserved
+    /// again, and on a skipped frame.
+    pub fn of(frame: &FrameContext) -> Option<Rows> {
+        let scene = &frame.scene;
+        Some(Rows {
+            drawables: scene.drawables(),
+            ranges: scene.pass_ranges(frame.batch.ranges)?,
+            batches: scene.batches(),
+            meshes: scene.meshes(),
+            submeshes: scene.submeshes(),
+            materials: scene.materials(),
+            instances: scene.instances(frame.batch.instances)?,
+        })
+    }
+}
+
+/// What a kind reads to plan a view's draws: the batch stage's ranges and instance streams, and every row of the
+/// batch, mesh, submesh and material tables. Rows are indices into the tables (row 0 is never a row).
+pub struct Tables<'a> {
+    /// By drawable row: the views that see it (bit `v`: view `v`).
+    pub vis_mask: &'a [u32],
+    pub range_batch: &'a [u32],
+    pub range_first: &'a [u32],
+    pub range_count: &'a [u32],
+    pub batch_flags: &'a [u16],
+    pub batch_mesh: &'a [u32],
+    pub batch_material: &'a [u32],
+    pub batch_submesh_first: &'a [u32],
+    pub batch_submesh_count: &'a [u16],
+    pub batch_material_count: &'a [u16],
+    pub mesh_layout: &'a [u16],
+    pub mesh_streams: &'a [u16],
+    pub mesh_index_format: &'a [u8],
+    pub submesh_start: &'a [u32],
+    pub submesh_count: &'a [u32],
+    pub submesh_slot: &'a [u16],
+    pub material_surface: &'a [u8],
+    pub material_flags: &'a [u8],
+    pub material_surface_flags: &'a [u16],
+    pub material_geometry_flags: &'a [u8],
+    /// The four textures' handles, in `MATERIAL_TEXTURE_*` order.
+    pub material_textures: [&'a [u32]; 4],
+    /// The instance streams: an entry's world matrix, the frame before's, and its drawable row.
+    pub inst_world: &'a [[f32; 16]],
+    pub inst_prev: &'a [[f32; 16]],
+    pub inst_row: &'a [u32],
+}
+
+/// The columns of `rows`.
+pub fn tables(rows: &Rows) -> Tables<'_> {
+    let Rows {
+        drawables,
+        ranges,
+        batches,
+        meshes,
+        submeshes,
+        materials,
+        instances,
+    } = rows;
+    // SAFETY: the passes only read these columns, inside `execute_frame` after the `plan` that published them; nothing
+    // writes a table between `plan` and the frame's last seam, and no `&mut` of them is alive here.
+    unsafe {
+        Tables {
+            vis_mask: drawables.column(Drawable::vis_mask),
+            range_batch: ranges.column(PassRange::batch),
+            range_first: ranges.column(PassRange::first),
+            range_count: ranges.column(PassRange::count),
+            batch_flags: batches.column(Batch::flags),
+            batch_mesh: batches.column(Batch::mesh),
+            batch_material: batches.column(Batch::material),
+            batch_submesh_first: batches.column(Batch::submesh_first),
+            batch_submesh_count: batches.column(Batch::submesh_count),
+            batch_material_count: batches.column(Batch::material_count),
+            mesh_layout: meshes.column(Mesh::vertex_layout),
+            mesh_streams: meshes.column(Mesh::streams),
+            mesh_index_format: meshes.column(Mesh::index_format),
+            submesh_start: submeshes.column(Submesh::index_start),
+            submesh_count: submeshes.column(Submesh::index_count),
+            submesh_slot: submeshes.column(Submesh::material_slot),
+            material_surface: materials.column(Material::surface),
+            material_flags: materials.column(Material::flags),
+            material_surface_flags: materials.column(Material::surface_flags),
+            material_geometry_flags: materials.column(Material::geometry_flags),
+            material_textures: [
+                materials.column(Material::base_color_texture),
+                materials.column(Material::normal_texture),
+                materials.column(Material::metal_rough_texture),
+                materials.column(Material::emissive_texture),
+            ],
+            inst_world: instances.column(Instance::inst_world),
+            inst_prev: instances.column(Instance::inst_prev),
+            inst_row: instances.column(Instance::inst_row),
+        }
+    }
+}
+
+/// The scene's accessors a shadow row's columns are taken from ([`caster_tables`]).
+pub struct CasterRows {
+    ranges: PassRange,
+    batches: Batch,
+    meshes: Mesh,
+    submeshes: Submesh,
+    materials: Material,
+    instances: Instance,
+}
+
+impl CasterRows {
+    /// The tables with the casters stage's lists. `None` when the stage published none this frame.
+    pub fn of(frame: &FrameContext) -> Option<CasterRows> {
+        let scene = &frame.scene;
+        Some(CasterRows {
+            ranges: scene.pass_ranges(frame.casters.ranges)?,
+            batches: scene.batches(),
+            meshes: scene.meshes(),
+            submeshes: scene.submeshes(),
+            materials: scene.materials(),
+            instances: scene.instances(frame.casters.instances)?,
+        })
+    }
+}
+
+/// What a kind reads to plan a shadow row's casters: the casters stage's ranges and instance streams, and every row
+/// of the batch, mesh, submesh and material tables.
+pub struct CasterTables<'a> {
+    pub range_batch: &'a [u32],
+    pub range_first: &'a [u32],
+    pub range_count: &'a [u32],
+    pub batch_flags: &'a [u16],
+    pub batch_mesh: &'a [u32],
+    pub batch_material: &'a [u32],
+    pub batch_submesh_first: &'a [u32],
+    pub batch_submesh_count: &'a [u16],
+    pub batch_material_count: &'a [u16],
+    pub mesh_layout: &'a [u16],
+    pub mesh_streams: &'a [u16],
+    pub mesh_index_format: &'a [u8],
+    pub submesh_start: &'a [u32],
+    pub submesh_count: &'a [u32],
+    pub submesh_slot: &'a [u16],
+    pub material_surface: &'a [u8],
+    pub material_flags: &'a [u8],
+    /// The base colour texture's handle: what a cutout tests.
+    pub material_texture: &'a [u32],
+    /// The UV set's rotation, radians.
+    pub material_rotation: &'a [f32],
+    /// The casters' instance streams: an entry's world matrix.
+    pub inst_world: &'a [[f32; 16]],
+}
+
+/// The columns of `rows`.
+pub fn caster_tables(rows: &CasterRows) -> CasterTables<'_> {
+    let CasterRows {
+        ranges,
+        batches,
+        meshes,
+        submeshes,
+        materials,
+        instances,
+    } = rows;
+    // SAFETY: as `tables`'.
+    unsafe {
+        CasterTables {
+            range_batch: ranges.column(PassRange::batch),
+            range_first: ranges.column(PassRange::first),
+            range_count: ranges.column(PassRange::count),
+            batch_flags: batches.column(Batch::flags),
+            batch_mesh: batches.column(Batch::mesh),
+            batch_material: batches.column(Batch::material),
+            batch_submesh_first: batches.column(Batch::submesh_first),
+            batch_submesh_count: batches.column(Batch::submesh_count),
+            batch_material_count: batches.column(Batch::material_count),
+            mesh_layout: meshes.column(Mesh::vertex_layout),
+            mesh_streams: meshes.column(Mesh::streams),
+            mesh_index_format: meshes.column(Mesh::index_format),
+            submesh_start: submeshes.column(Submesh::index_start),
+            submesh_count: submeshes.column(Submesh::index_count),
+            submesh_slot: submeshes.column(Submesh::material_slot),
+            material_surface: materials.column(Material::surface),
+            material_flags: materials.column(Material::flags),
+            material_texture: materials.column(Material::base_color_texture),
+            material_rotation: materials.column(Material::uv_rotation),
+            inst_world: instances.column(Instance::inst_world),
+        }
+    }
+}

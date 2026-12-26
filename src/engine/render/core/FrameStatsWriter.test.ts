@@ -5,7 +5,26 @@
 import { describe, expect, it } from "vitest";
 import { frameDone, passTime, pipelineDone, plan, rig, type Rig } from "../../tests/resultsRig";
 import { createFrameStats } from "../frameStats";
-import { PASS_NAME_COLOUR, PASS_NAME_GEOMETRY, PASS_NAME_PRESENT, PASS_NAME_SHADOW_FIRST, PASS_NAME_SHADOW_MOST, PASS_NAME_TONEMAP, STATUS_OK } from "./abi";
+import {
+  PASS_NAME_CLUSTER_SHADOW_CULL,
+  PASS_NAME_CLUSTERS_EARLY,
+  PASS_NAME_CLUSTERS_LATE,
+  PASS_NAME_COLOUR,
+  PASS_NAME_CROWD_SHADOW_CULL,
+  PASS_NAME_CROWDS,
+  PASS_NAME_GEOMETRY,
+  PASS_NAME_HAIR_PREPASS,
+  PASS_NAME_INSTANCE_CULL,
+  PASS_NAME_PRESENT,
+  PASS_NAME_PYRAMID,
+  PASS_NAME_SHADOW_FIRST,
+  PASS_NAME_SHADOW_MOST,
+  PASS_NAME_SKIN,
+  PASS_NAME_TERRAIN,
+  PASS_NAME_TERRAIN_DETAILS,
+  PASS_NAME_TONEMAP,
+  STATUS_OK,
+} from "./abi";
 import { FrameStatsWriter } from "./FrameStatsWriter";
 import { readRing } from "./rings";
 
@@ -122,15 +141,66 @@ describe("FrameStatsWriter on the core frame: the shadow maps' names (layout rev
     passTime(r, PASS_NAME_SHADOW_FIRST + 2, 500, 3);
     passTime(r, PASS_NAME_SHADOW_FIRST, 100, 3); // a second pass of the same light's map sums into it
     passTime(r, PASS_NAME_SHADOW_FIRST + PASS_NAME_SHADOW_MOST - 1, 200, 3); // the last name the layout holds
-    passTime(r, PASS_NAME_SHADOW_FIRST + PASS_NAME_SHADOW_MOST, 700, 3); // one past it is no shadow map
+    passTime(r, PASS_NAME_SHADOW_FIRST + PASS_NAME_SHADOW_MOST, 700, 3); // one past it is no shadow map (revision 11: the skin kernel)
     passTime(r, PASS_NAME_SHADOW_FIRST - 1, 900, 3); // nor the one before
     writer.write(stats, plan(), r.data, ring(r));
     expect(stats.passMs).toEqual({
       "core / shadow0": 0.4,
       "core / shadow2": 0.5,
       "core / shadow63": 0.2,
-      [`core / pass ${PASS_NAME_SHADOW_FIRST + PASS_NAME_SHADOW_MOST}`]: 0.7,
+      "core / skin": 0.7,
       [`core / pass ${PASS_NAME_SHADOW_FIRST - 1}`]: 0.9,
     });
+  });
+});
+
+describe("FrameStatsWriter on the core frame: the kinds' passes (layout revision 11, names 80 to 90)", () => {
+  it("reads each of the kinds' pass names under the name its key range has, and the ids around them as pass <id>", () => {
+    const r = rig();
+    const writer = new FrameStatsWriter("passes");
+    const stats = createFrameStats();
+    const named: [number, string][] = [
+      [PASS_NAME_SKIN, "skin"],
+      [PASS_NAME_INSTANCE_CULL, "instanceCull"],
+      [PASS_NAME_PYRAMID, "pyramid"],
+      [PASS_NAME_CLUSTERS_EARLY, "clustersEarly"],
+      [PASS_NAME_CLUSTERS_LATE, "clustersLate"],
+      [PASS_NAME_CLUSTER_SHADOW_CULL, "clusterShadowCull"],
+      [PASS_NAME_CROWD_SHADOW_CULL, "crowdShadowCull"],
+      [PASS_NAME_CROWDS, "crowds"],
+      [PASS_NAME_TERRAIN, "terrain"],
+      [PASS_NAME_TERRAIN_DETAILS, "terrainDetails"],
+      [PASS_NAME_HAIR_PREPASS, "hairPrepass"],
+    ];
+    expect(named.map(([id]) => id)).toEqual([80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90]);
+    const expected: Record<string, number> = {};
+    named.forEach(([id, name], at) => {
+      passTime(r, id, 100 * (at + 1), 5);
+      expected[`core / ${name}`] = 0.1 * (at + 1);
+    });
+    passTime(r, PASS_NAME_INSTANCE_CULL, 50, 5); // a module's second pass of the frame (the cull, then its draw) sums into its name
+    expected["core / instanceCull"] = 0.25;
+    passTime(r, PASS_NAME_HAIR_PREPASS + 1, 900, 5); // one past the last is no kind's
+    expected[`core / pass ${PASS_NAME_HAIR_PREPASS + 1}`] = 0.9;
+    writer.write(stats, plan(), r.data, ring(r));
+    const got = stats.passMs!;
+    expect(Object.keys(got).sort()).toEqual(Object.keys(expected).sort());
+    for (const key of Object.keys(expected)) expect(got[key]).toBeCloseTo(expected[key]!, 12);
+  });
+
+  it("keeps a name of its own for every pass the core can name at once: the fixed six, the kinds' eleven and every shadow map", () => {
+    const r = rig(4096); // room for 79 records
+    const writer = new FrameStatsWriter("passes");
+    const stats = createFrameStats();
+    const ids = [PASS_NAME_GEOMETRY, PASS_NAME_COLOUR, PASS_NAME_TONEMAP, PASS_NAME_PRESENT];
+    for (let id = PASS_NAME_SKIN; id <= PASS_NAME_HAIR_PREPASS; id++) ids.push(id);
+    for (let light = 0; light < PASS_NAME_SHADOW_MOST; light++) ids.push(PASS_NAME_SHADOW_FIRST + light);
+    for (const id of ids) passTime(r, id, 100, 7);
+    writer.write(stats, plan(), r.data, ring(r));
+    const keys = Object.keys(stats.passMs!);
+    expect(keys).toHaveLength(ids.length);
+    expect(keys).not.toContain("core / other");
+    expect(keys).toContain("core / hairPrepass");
+    expect(keys).toContain("core / shadow63");
   });
 });

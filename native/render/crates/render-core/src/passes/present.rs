@@ -537,6 +537,11 @@ pub fn setup(
     state.pass = pass.id();
 }
 
+/// The graph passes [`setup`] declares at most: the one that presents (`passes::passes_after`).
+pub(super) fn passes_wanted() -> usize {
+    1
+}
+
 /// Draws every camera's finish over the frame's present surface, in camera order (see the module's notes). Returns
 /// `Ok` (also when nothing is presented this frame: no surface, no texture from the surface this frame), or `Device`
 /// when the device refused. Allocates nothing on the core's heap.

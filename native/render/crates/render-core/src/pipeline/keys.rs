@@ -4,8 +4,7 @@
 //! so a pass adds pipelines by editing its own file only.
 //!
 //! **A key is `pass << 24 | local`.** The high byte is the pass's [`Pass::id`], the low 24 bits are the pass's own
-//! ([`local`]): its variant bits or a hash of them, as the cascade pass's `caster_key` is today. A pass makes its keys
-//! with [`key`] and reads them back with [`local`]; [`pass_of`] routes them.
+//! ([`local`]). A pass makes its keys with [`key`] and reads them back with [`local`]; [`pass_of`] routes them.
 //!
 //! | Id | Pass | Keys | Who fills it |
 //! |---|---|---|---|
@@ -16,20 +15,61 @@
 //! | 4 | [`Pass::Present`] | `0x0400_0000..0x0500_0000` | D23, in `passes/present.rs` |
 //! | 5 | [`Pass::Shadows`] | `0x0500_0000..0x0600_0000` | C17, in `passes/shadows.rs` (seam S0a made the id and the stub) |
 //! | 6 | [`Pass::LocalShadows`] | `0x0600_0000..0x0700_0000` | C7a, in `passes/local_shadows.rs` (seam S0a made the id and the stub) |
-//! | 7 to 255 | none yet | | later passes ([`FIRST_FREE_ID`]): a variant of [`Pass`] and a line in the dispatching source each |
+//! | 7 | [`Pass::Skin`] | `0x0700_0000..` | D14, in `passes/kinds/skin.rs` (CM3's seam S0c made ids 7 to 17 and their stubs) |
+//! | 8 | [`Pass::InstanceCull`] | `0x0800_0000..` | F25, in `passes/kinds/instance_cull.rs` |
+//! | 9 | [`Pass::Pyramid`] | `0x0900_0000..` | D8a, in `passes/kinds/pyramid.rs` |
+//! | 10 | [`Pass::ClustersEarly`] | `0x0a00_0000..` | D8b′, in `passes/kinds/clusters_early.rs` |
+//! | 11 | [`Pass::ClustersLate`] | `0x0b00_0000..` | D8b′, in `passes/kinds/clusters_late.rs` |
+//! | 12 | [`Pass::ClusterShadowCull`] | `0x0c00_0000..` | D8b′, in `passes/kinds/cluster_shadow_cull.rs` |
+//! | 13 | [`Pass::CrowdShadowCull`] | `0x0d00_0000..` | D8c′, in `passes/kinds/crowd_shadow_cull.rs` |
+//! | 14 | [`Pass::Crowds`] | `0x0e00_0000..` | D8c′, in `passes/kinds/crowds.rs` |
+//! | 15 | [`Pass::Terrain`] | `0x0f00_0000..` | D17a, in `passes/kinds/terrain.rs` |
+//! | 16 | [`Pass::TerrainDetails`] | `0x1000_0000..` | D17b, in `passes/kinds/terrain_details.rs` |
+//! | 17 | [`Pass::HairPrepass`] | `0x1100_0000..` | D18′, in `passes/kinds/hair_prepass.rs` |
+//! | 18 to 255 | none yet | | later passes ([`FIRST_FREE_ID`]): a variant of [`Pass`] and a kind's file each; a kind registered from outside the table (a test's) takes a range by its number ([`key_in`], [`range_of`]) |
 //!
-//! Pure data: no state, nothing allocated, no device.
+//! # The key of a draw, frozen for CM3 (seam S0c)
+//!
+//! A pass that draws the kinds' draw records (`passes/kinds`: the geometry, colour, cascade and local shadow passes,
+//! and any pass a kind adds that draws them) needs more than 24 bits to say which pipeline a draw is of: the
+//! template's variant, the pass's own raster bits and the layouts' generation filled all 24 before the kinds, and a
+//! draw now also names its **kind** (whose chunks fill the template's hooks), its **vertex streams**
+//! (`mesh_streams`, beside the eight layouts) and, from D2's link next wave, the composer's **shader key**
+//! (`render_shader::key::ShaderKey`: a shader id and a 256-bit feature mask, 36 bytes packed). So such a pass's
+//! `local` is not the bits themselves:
+//!
+//! **`local = index << 10 | echo`.** `index` (14 bits, from 1; 0 and `0x3fff` are never a draw's) is the place of the
+//! draw's [`FullKey`] in the pass's own [`KeyTable`], which holds every full key the pass has asked for, each once;
+//! `echo` (10 bits) repeats the low ten bits of the full key's first feature word (the template's variant bits
+//! today), so a log or a test reads a draw's variant from the key alone, as before.
+//!
+//! **Why a table and not a wider key.** (1) Nothing wider than a table holds the 36-byte shader key: a `u64` key
+//! would still need a table for it, and then be two mechanisms. (2) The 32-bit key is the ABI's: `warm_request`
+//! takes 4-byte keys, `PipelineDone.key_hash` and the error ring's argument are `u32`, the draw log's `pipeline_key`
+//! is `u32`, and layout revision 11 is frozen for this wave; a wider key would change four records and every
+//! `PipelineSource`. (3) The manager, its index and its tests are untouched: it still holds `u32`s it never reads.
+//! (4) Compute pipelines (seam S0b put them in the render key space) and the passes that draw no records (tone map,
+//! present, a kind's compute passes) keep `local` as their own bits; nothing of theirs changed.
+//!
+//! **What follows from it.** An index is given in the order keys are first asked for, so a key's number is not the
+//! same from run to run (it never was across devices: it held the layouts' generation); a recorded warm-up set must
+//! name full keys, not numbers (D19 asks through the pass, which interns them). A table grows only when a key is
+//! first asked for (a frame that makes a pipeline, never a steady one), from the room [`KeyTable::reserve`] took.
+//!
+//! Pure data but the table: no device.
 
+use alloc::vec::Vec;
 use core::ops::Range;
 
 use render_device::{CullMode, FrontFace, RenderPipelineDesc, ShaderId, Topology};
+use render_shader::key::ShaderKey;
 
 /// Bits of a key that are the pass's own.
 pub const LOCAL_BITS: u32 = 24;
 /// The mask of a key's own bits.
 pub const LOCAL_MASK: u32 = (1 << LOCAL_BITS) - 1;
 /// The first pass id no pass has: room for the passes after f1 (D1's pass kinds).
-pub const FIRST_FREE_ID: u8 = 7;
+pub const FIRST_FREE_ID: u8 = 18;
 
 /// A pass that owns a range of pipeline keys.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -50,10 +90,32 @@ pub enum Pass {
     /// The core frame's local shadow maps: spot lights into `shadow.spot`, point lights' faces into `shadow.point`
     /// (C7a).
     LocalShadows = 6,
+    /// The skin kernel: skinned and morphed vertices, written before the shadow maps (D14).
+    Skin = 7,
+    /// The GPU instance cull and its indirect arguments (F25).
+    InstanceCull = 8,
+    /// The depth pyramid, built after the geometry pass (D8a).
+    Pyramid = 9,
+    /// The clusters' early pass: what last frame saw (D8b′).
+    ClustersEarly = 10,
+    /// The clusters' late pass: what the pyramid uncovers (D8b′).
+    ClustersLate = 11,
+    /// The clusters' cull for the shadow maps (D8b′).
+    ClusterShadowCull = 12,
+    /// The crowds' cull for the shadow maps (D8c′).
+    CrowdShadowCull = 13,
+    /// The crowds: their animation and their draws (D8c′).
+    Crowds = 14,
+    /// The terrain's patches (D17a).
+    Terrain = 15,
+    /// The terrain's details (D17b).
+    TerrainDetails = 16,
+    /// Hair's depth prepass (D18′; `PassKind::HairPrepass`).
+    HairPrepass = 17,
 }
 
 /// Every pass with a range, by id.
-pub const PASSES: [Pass; 7] = [
+pub const PASSES: [Pass; 18] = [
     Pass::Cascades,
     Pass::Gbuffer,
     Pass::Colour,
@@ -61,6 +123,17 @@ pub const PASSES: [Pass; 7] = [
     Pass::Present,
     Pass::Shadows,
     Pass::LocalShadows,
+    Pass::Skin,
+    Pass::InstanceCull,
+    Pass::Pyramid,
+    Pass::ClustersEarly,
+    Pass::ClustersLate,
+    Pass::ClusterShadowCull,
+    Pass::CrowdShadowCull,
+    Pass::Crowds,
+    Pass::Terrain,
+    Pass::TerrainDetails,
+    Pass::HairPrepass,
 ];
 
 impl Pass {
@@ -80,20 +153,26 @@ impl Pass {
             Pass::Present => "present",
             Pass::Shadows => "shadows",
             Pass::LocalShadows => "localShadows",
+            Pass::Skin => "skin",
+            Pass::InstanceCull => "instanceCull",
+            Pass::Pyramid => "pyramid",
+            Pass::ClustersEarly => "clustersEarly",
+            Pass::ClustersLate => "clustersLate",
+            Pass::ClusterShadowCull => "clusterShadowCull",
+            Pass::CrowdShadowCull => "crowdShadowCull",
+            Pass::Crowds => "crowds",
+            Pass::Terrain => "terrain",
+            Pass::TerrainDetails => "terrainDetails",
+            Pass::HairPrepass => "hairPrepass",
         }
     }
 
     /// The pass of id `id`; `None` for an id no pass has.
     pub const fn from_id(id: u8) -> Option<Pass> {
-        match id {
-            0 => Some(Pass::Cascades),
-            1 => Some(Pass::Gbuffer),
-            2 => Some(Pass::Colour),
-            3 => Some(Pass::Tonemap),
-            4 => Some(Pass::Present),
-            5 => Some(Pass::Shadows),
-            6 => Some(Pass::LocalShadows),
-            _ => None,
+        if (id as usize) < PASSES.len() {
+            Some(PASSES[id as usize])
+        } else {
+            None
         }
     }
 
@@ -114,6 +193,23 @@ pub const fn key(pass: Pass, local: u32) -> Option<u32> {
     }
 }
 
+/// The key of range `id`'s own value `local`: [`key`] for a range by its number, which a kind registered from
+/// outside the table (a test's, from [`FIRST_FREE_ID`] on) names its keys with. `None` when `local` does not fit.
+#[inline]
+pub const fn key_in(id: u8, local: u32) -> Option<u32> {
+    if local > LOCAL_MASK {
+        None
+    } else {
+        Some(((id as u32) << LOCAL_BITS) | local)
+    }
+}
+
+/// The number of the range that holds `key`: its high byte.
+#[inline]
+pub const fn range_of(key: u32) -> u8 {
+    (key >> LOCAL_BITS) as u8
+}
+
 /// The pass whose range holds `key`; `None` for a key in no pass's range.
 #[inline]
 pub const fn pass_of(key: u32) -> Option<Pass> {
@@ -124,6 +220,154 @@ pub const fn pass_of(key: u32) -> Option<Pass> {
 #[inline]
 pub const fn local(key: u32) -> u32 {
     key & LOCAL_MASK
+}
+
+/// Bits of a draw's `local` that repeat its full key's first feature bits (the module's notes).
+pub const ECHO_BITS: u32 = 10;
+/// The mask of a draw's echo.
+pub const ECHO_MASK: u32 = (1 << ECHO_BITS) - 1;
+/// Bits of a draw's `local` that are its full key's place in the pass's table.
+pub const INDEX_BITS: u32 = LOCAL_BITS - ECHO_BITS;
+/// The full keys a table holds at most: the indices from 1 that are not all ones (a `local` of every bit set is
+/// the draw log's "unknown").
+pub const FULL_KEYS_MOST: usize = (1 << INDEX_BITS) - 2;
+
+/// What a draw's pipeline is of, whole (the module's notes): the layout frozen for CM3.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct FullKey {
+    /// The shader and its features: the composer's key (36 bytes packed, `ShaderKey::bytes`). Until D2 links the
+    /// composer, a pass writes its template's variant bits as the first features and leaves the shader id 0.
+    pub shader: ShaderKey,
+    /// The generation of the layouts the pipeline is described with (a pass's own count; never 0 in a key asked
+    /// for).
+    pub generation: u32,
+    /// The pass's own bits: the raster state the draw states (its handedness, the entry point of a split range) and
+    /// the pass's options. Each pass's file says which.
+    pub state: u32,
+    /// The vertex streams the draw reads beside its mesh's layout (`mesh_streams` bits).
+    pub streams: u16,
+    /// The draw's kind (`passes::kinds`: [`crate::passes::kinds::Kind::KEY`]); 0 is the plain mesh template, no hook
+    /// filled.
+    pub kind: u8,
+}
+
+impl FullKey {
+    /// The low [`ECHO_BITS`] of the first feature word: what the key's number repeats.
+    #[inline]
+    pub const fn echo(&self) -> u32 {
+        self.shader.features[0] as u32 & ECHO_MASK
+    }
+
+    /// FNV-1a 64 over the key's fields: where the table looks for it.
+    fn hash(&self) -> u64 {
+        let mut hash = self.shader.hash();
+        for word in [
+            self.generation,
+            self.state,
+            u32::from(self.streams) | u32::from(self.kind) << 16,
+        ] {
+            for byte in word.to_le_bytes() {
+                hash = (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
+            }
+        }
+        hash
+    }
+}
+
+/// A pass's table of the full keys it has asked for (the module's notes): each once, at an index from 1 that the
+/// key's number holds. Never forgets a key (a key the manager holds must keep its meaning).
+#[derive(Debug, Default)]
+pub struct KeyTable {
+    /// The full keys; index `i` at `i - 1`.
+    keys: Vec<FullKey>,
+    /// Open addressing over `keys`: an index, or 0 for an empty place. A power of two long, at most half full.
+    places: Vec<u32>,
+}
+
+impl KeyTable {
+    /// Takes room for `keys` full keys (at most [`FULL_KEYS_MOST`]) without forgetting any: from a pass's `reserve`.
+    /// False when there is no memory.
+    pub fn reserve(&mut self, keys: usize) -> bool {
+        let keys = keys.min(FULL_KEYS_MOST);
+        if self.keys.try_reserve_exact(keys.saturating_sub(self.keys.len())).is_err() {
+            return false;
+        }
+        let places = (keys.max(8) * 2).next_power_of_two();
+        if places <= self.places.len() {
+            return true;
+        }
+        let mut grown = Vec::new();
+        if grown.try_reserve_exact(places).is_err() {
+            return false;
+        }
+        grown.resize(places, 0);
+        self.places = grown;
+        for at in 0..self.keys.len() {
+            self.place(at as u32 + 1);
+        }
+        true
+    }
+
+    /// How many full keys the table holds.
+    pub fn len(&self) -> usize {
+        self.keys.len()
+    }
+
+    /// Whether it holds none.
+    pub fn is_empty(&self) -> bool {
+        self.keys.is_empty()
+    }
+
+    /// Puts index `index` at the first free place from its key's hash on.
+    fn place(&mut self, index: u32) {
+        let mask = self.places.len() - 1;
+        let mut at = self.keys[index as usize - 1].hash() as usize & mask;
+        while self.places[at] != 0 {
+            at = (at + 1) & mask;
+        }
+        self.places[at] = index;
+    }
+
+    /// The key (range `id`'s) of `full`: its number, the same every time it is asked for. A full key not yet in the
+    /// table is added (the table grows when it has no room left: a frame that asks for a new pipeline, never a steady
+    /// one). `None` when the table is full ([`FULL_KEYS_MOST`]) or there is no memory.
+    pub fn key(&mut self, id: u8, full: &FullKey) -> Option<u32> {
+        if self.places.is_empty() && !self.reserve(8) {
+            return None;
+        }
+        let mask = self.places.len() - 1;
+        let mut at = full.hash() as usize & mask;
+        loop {
+            match self.places[at] {
+                0 => break,
+                index if self.keys[index as usize - 1] == *full => {
+                    return key_in(id, index << ECHO_BITS | full.echo());
+                }
+                _ => at = (at + 1) & mask,
+            }
+        }
+        if self.keys.len() >= FULL_KEYS_MOST {
+            return None;
+        }
+        if self.keys.len() == self.keys.capacity() || (self.keys.len() + 1) * 2 > self.places.len()
+        {
+            if !self.reserve((self.keys.len() * 2).max(16)) {
+                return None;
+            }
+        }
+        self.keys.push(*full);
+        let index = self.keys.len() as u32;
+        self.place(index);
+        key_in(id, index << ECHO_BITS | full.echo())
+    }
+
+    /// The full key `key` names; `None` for a number the table did not give (another index, or another echo).
+    pub fn full(&self, key: u32) -> Option<&FullKey> {
+        let local = local(key);
+        let index = (local >> ECHO_BITS) as usize;
+        let full = self.keys.get(index.checked_sub(1)?)?;
+        (full.echo() == local & ECHO_MASK).then_some(full)
+    }
 }
 
 /// What a source answers in `describe` for a key it has no pipeline for. Never reached through the manager: such a
@@ -179,7 +423,59 @@ mod tests {
             (Pass::Shadows.name(), Pass::LocalShadows.name()),
             ("shadows", "localShadows")
         );
-        assert_eq!(FIRST_FREE_ID, 7);
+        // seam S0c (CM3): the kinds' modules took 7 to 17
+        assert_eq!(FIRST_FREE_ID, 18);
+        assert_eq!((Pass::Skin.id(), Pass::HairPrepass.id()), (7, 17));
+        assert_eq!(pass_of(0x1100_0000), Some(Pass::HairPrepass));
+    }
+
+    #[test]
+    fn a_full_key_keeps_its_number_and_reads_back_whole() {
+        let mut table = KeyTable::default();
+        assert!(table.reserve(4));
+        let full = |variant: u64, kind: u8, streams: u16, generation: u32| FullKey {
+            shader: ShaderKey {
+                shader: 0,
+                features: [variant, 0, 0, 0],
+            },
+            generation,
+            state: 3,
+            streams,
+            kind,
+        };
+        let id = Pass::Gbuffer.id();
+        let plain = table.key(id, &full(0x2a, 0, 0, 1)).unwrap();
+        // the first key: index 1, the variant's bits echoed below it
+        assert_eq!(plain, key(Pass::Gbuffer, 1 << ECHO_BITS | 0x2a).unwrap());
+        assert_eq!(table.key(id, &full(0x2a, 0, 0, 1)), Some(plain), "asked again");
+        // a kind, a stream mask, a generation and features past the echo each make another key
+        let mut seen = alloc::vec![plain];
+        for other in [
+            full(0x2a, 1, 0, 1),
+            full(0x2a, 0, 8, 1),
+            full(0x2a, 0, 0, 2),
+            full(0x2a | 1 << 40, 0, 0, 1),
+        ] {
+            let key = table.key(id, &other).unwrap();
+            assert!(!seen.contains(&key), "{other:?}");
+            assert_eq!(local(key) & ECHO_MASK, 0x2a);
+            assert_eq!(table.full(key), Some(&other));
+            seen.push(key);
+        }
+        // past its first room the table grows and keeps every number
+        for variant in 0..200u64 {
+            let key = table.key(id, &full(variant, 7, 0, 1)).unwrap();
+            assert_eq!(table.full(key).unwrap().shader.features[0], variant);
+        }
+        assert_eq!(table.full(plain), Some(&full(0x2a, 0, 0, 1)));
+        assert_eq!(table.len(), 205);
+        // numbers the table never gave: a bare local (index 0), another echo, an index past the last
+        assert_eq!(table.full(key(Pass::Gbuffer, 7).unwrap()), None);
+        assert_eq!(table.full(plain ^ 1), None);
+        assert_eq!(table.full(key(Pass::Gbuffer, 4000 << ECHO_BITS).unwrap()), None);
+        // a kind from outside the table names its range by number
+        assert_eq!(range_of(key_in(FIRST_FREE_ID, 5).unwrap()), FIRST_FREE_ID);
+        assert_eq!(pass_of(key_in(FIRST_FREE_ID, 5).unwrap()), None);
     }
 
     #[test]

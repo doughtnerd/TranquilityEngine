@@ -12,6 +12,22 @@
 // mesh has a UV set), CLAMP (the fragment stage writes the depth), FADE (the batch crossfades), TURN (with CUTOUT, the
 // core frame's: the UV set turns before its scale and offset; the hybrid never defines it). One pipeline layout
 // serves every variant: a variant that does not read a binding does not declare it.
+#ifdef KIND_HOOKS_CONTRACT
+// (No kind defines KIND_HOOKS_CONTRACT: these lines document the hooks and give no line in a resolved text, so a
+// variant with no kind keeps its bytes.)
+//
+// A KIND'S HOOKS (seam S0c; `render_shader::kind`; this file's and `local_caster.wgsl`'s). A kind fills hooks with chunk
+// files of its own and never edits this file. A conditional on a `KIND_` define is a hook's: the resolver
+// (`passes/shader.rs`) gives no line at all for its directive lines and for its branch not taken, and its
+// `#include <kind/...>` gives the kind's chunk there. What each chunk gives:
+//   KIND_VERTEX_INPUTS  `kind/vertex_inputs`: members added at the end of `struct VertexIn`, the kind's vertex streams
+//                       at `@location`s from 4 on (the built-in ones use 0 to 2 here, 0 to 3 in the scene passes).
+//   KIND_CASTER_VERTEX  `kind/caster_vertex`: module-scope declarations, among them
+//                       `fn kind_caster_vertex(in: ptr<function, VertexIn>, world: mat4x4f)`, which moves the vertex as
+//                       the scene passes' `kind_vertex` does (writes `(*in).position`, and `(*in).normal` under NORMAL).
+//                       `project` copies its vertex to a `var in` and calls it first.
+// A chunk may use this file's conditionals (`#ifdef NORMAL`), resolved with the same defines.
+#endif
 
 struct Cascade {
     view_projection: mat4x4f,
@@ -48,6 +64,9 @@ struct VertexIn {
 #ifdef CUTOUT
     @location(2) uv: vec2f,
 #endif
+#ifdef KIND_VERTEX_INPUTS
+#include <kind/vertex_inputs>
+#endif
 }
 
 struct VertexOut {
@@ -63,7 +82,15 @@ struct VertexOut {
 #endif
 }
 
+#ifdef KIND_CASTER_VERTEX
+#include <kind/caster_vertex>
+
+fn project(vertex: VertexIn, world: mat4x4f) -> VertexOut {
+    var in = vertex;
+    kind_caster_vertex(&in, world);
+#else
 fn project(in: VertexIn, world: mat4x4f) -> VertexOut {
+#endif
     var at = world * vec4f(in.position, 1.0);
 #ifdef NORMAL
     if (cascade.bias.y != 0.0) {

@@ -8,7 +8,11 @@ const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
 
 /// The FNV-1a 64-bit hash of `bytes`. Stable across platforms and runs: no seed, no pointer, no platform word size.
 pub fn fnv1a64(bytes: &[u8]) -> u64 {
-    let mut hash = FNV_OFFSET;
+    fnv1a64_extend(FNV_OFFSET, bytes)
+}
+
+/// [`fnv1a64`] continued over `bytes` from `hash`: `fnv1a64_extend(fnv1a64(a), b)` is `fnv1a64` of `a` then `b`.
+pub(crate) fn fnv1a64_extend(mut hash: u64, bytes: &[u8]) -> u64 {
     for &byte in bytes {
         hash ^= byte as u64;
         hash = hash.wrapping_mul(FNV_PRIME);

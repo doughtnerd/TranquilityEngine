@@ -1,0 +1,356 @@
+//! Seam S0c of milestone CM3: the kinds' hooks in the geometry and colour templates. The goldens below were pinned on
+//! the templates before they had hooks: a variant with no kind composes to exactly those bytes, so they must never be
+//! pinned again for a change that only adds hooks.
+//!
+//! Then a kind written here (its chunks as constants) that fills every hook: the geometry and colour modules of a
+//! spread of variants composed with it, and with each hook alone where that makes sense, validate with naga (every
+//! check, every capability, as `tests/geometry_variants.rs` and `colour_variants.rs`); so do the two casters composed
+//! with its caster hooks (render-core's caster resolver gives the same lines as the composer, less empty ones: its own
+//! tests compare them).
+
+use naga::valid::{Capabilities, ValidationFlags, Validator};
+use render_shader::fnv1a64;
+use render_shader::geometry::GeometryVariant;
+use render_shader::kind::{Hook, Hooks};
+use render_shader::{compose, Define};
+
+/// How many canonical geometry variants there are.
+const VARIANT_COUNT: usize = 400;
+/// FNV-1a 64 over every variant's geometry text, in variant order, each preceded by its bits (2 bytes, LE).
+const GEOMETRY_DIGEST: u64 = 0x5d08_dc25_8618_b1c9;
+/// The same over every variant's colour text.
+const COLOUR_DIGEST: u64 = 0x7bc1_64d4_ccdb_5341;
+
+fn digest(texts: &[(GeometryVariant, String)]) -> u64 {
+    let mut bytes = Vec::new();
+    for (variant, text) in texts {
+        bytes.extend_from_slice(&variant.bits().to_le_bytes());
+        bytes.extend_from_slice(text.as_bytes());
+    }
+    fnv1a64(&bytes)
+}
+
+fn geometry_texts() -> Vec<(GeometryVariant, String)> {
+    GeometryVariant::all()
+        .map(|v| {
+            let text = v
+                .compose()
+                .unwrap_or_else(|e| panic!("{v:?}: {e}"))
+                .into_text();
+            (v, text)
+        })
+        .collect()
+}
+
+fn colour_texts() -> Vec<(GeometryVariant, String)> {
+    GeometryVariant::all()
+        .map(|v| {
+            let text = render_shader::colour::compose(v)
+                .unwrap_or_else(|e| panic!("{v:?}: {e}"))
+                .into_text();
+            (v, text)
+        })
+        .collect()
+}
+
+#[test]
+fn every_variant_without_a_kind_composes_to_the_text_pinned_before_the_hooks() {
+    let geometry = geometry_texts();
+    let colour = colour_texts();
+    let (g, c) = (digest(&geometry), digest(&colour));
+    println!(
+        "variants {} geometry {g:#018x} colour {c:#018x}",
+        geometry.len()
+    );
+    assert_eq!(
+        geometry.len(),
+        VARIANT_COUNT,
+        "the canonical variants moved"
+    );
+    assert_eq!(g, GEOMETRY_DIGEST, "the geometry texts moved");
+    assert_eq!(c, COLOUR_DIGEST, "the colour texts moved");
+}
+
+#[test]
+fn composing_with_no_hook_gives_composes_bytes_for_every_variant() {
+    for variant in GeometryVariant::all() {
+        assert_eq!(
+            variant.compose_with(&Hooks::NONE).unwrap().text(),
+            variant.compose().unwrap().text(),
+            "{variant:?}"
+        );
+        assert_eq!(
+            render_shader::colour::compose_with(variant, &Hooks::NONE)
+                .unwrap()
+                .text(),
+            render_shader::colour::compose(variant).unwrap().text(),
+            "{variant:?}"
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// A kind of the test's own: a vertex stream (an offset and a weight) that moves the position, a fade varying written
+// from the weight, a coverage test on it, and a surface that darkens back faces.
+
+const VERTEX_INPUTS: &str = "    @location(4) kind_offset: vec3f,
+    @location(5) kind_weight: f32,
+";
+
+const VERTEX: &str = "// The test kind's vertex stage.
+fn kind_vertex(in: ptr<function, VertexIn>, instance: Instance) -> vec3f {
+    let previous = (*in).position + (*in).kind_offset * 0.5;
+    (*in).position = (*in).position + (*in).kind_offset * (*in).kind_weight;
+#ifdef NORMAL
+    (*in).normal = normalize((*in).normal + (*in).kind_offset);
+#endif
+    return previous;
+}
+#ifdef KIND_VARYINGS
+
+fn kind_varyings(in: VertexIn, instance: Instance, out: ptr<function, VertexOut>) {
+    (*out).kind_fade = in.kind_weight;
+}
+#endif
+";
+
+const VARYINGS: &str = "    @location(8) kind_fade: f32,
+";
+
+const COVERAGE: &str = "fn kind_keeps(in: VertexOut) -> bool {
+#ifdef KIND_VARYINGS
+    return in.kind_fade > 0.5;
+#else
+    return in.view_z > 0.0;
+#endif
+}
+";
+
+const SURFACE: &str =
+    "fn kind_surface(in: VertexOut, front: bool, surface: ptr<function, Surface>) {
+    (*surface).base_colour = (*surface).base_colour * select(0.5, 1.0, front);
+}
+";
+
+const CASTER_VERTEX: &str = "fn kind_caster_vertex(in: ptr<function, VertexIn>, world: mat4x4f) {
+    (*in).position = (*in).position + (*in).kind_offset * (*in).kind_weight;
+#ifdef NORMAL
+    (*in).normal = normalize((*in).normal + (*in).kind_offset);
+#endif
+}
+";
+
+/// Every scene hook the test kind fills.
+const SCENE_KIND: Hooks = Hooks::NONE
+    .with(Hook::VertexInputs, VERTEX_INPUTS)
+    .with(Hook::Vertex, VERTEX)
+    .with(Hook::Varyings, VARYINGS)
+    .with(Hook::Coverage, COVERAGE)
+    .with(Hook::Surface, SURFACE);
+
+/// The variants the kind is tried with.
+fn spread() -> Vec<GeometryVariant> {
+    use GeometryVariant as V;
+    [
+        0,
+        V::NORMAL,
+        V::NORMAL | V::UV,
+        V::UV | V::CUTOUT | V::BASE_COLOUR_MAP,
+        V::NORMAL | V::TWO_SIDED,
+        V::TWO_SIDED,
+        V::VERTEX_COLOR,
+        V::NORMAL | V::UV | V::MAPS | V::NORMAL_MAP_GREEN_DOWN,
+        V::ALL_BITS,
+    ]
+    .into_iter()
+    .map(V::new)
+    .collect()
+}
+
+/// Parse, then validate with every check and every capability on.
+fn validated(name: &str, text: &str) {
+    let module = naga::front::wgsl::parse_str(text)
+        .unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(text)));
+    Validator::new(ValidationFlags::all(), Capabilities::all())
+        .validate(&module)
+        .unwrap_or_else(|e| panic!("{name}: {e:?}"));
+}
+
+fn geometry_with(variant: GeometryVariant, hooks: &Hooks) -> String {
+    variant
+        .compose_with(hooks)
+        .unwrap_or_else(|e| panic!("{variant:?}: {e}"))
+        .into_text()
+}
+
+fn colour_with(variant: GeometryVariant, hooks: &Hooks) -> String {
+    render_shader::colour::compose_with(variant, hooks)
+        .unwrap_or_else(|e| panic!("{variant:?}: {e}"))
+        .into_text()
+}
+
+#[test]
+fn a_kind_filling_every_scene_hook_composes_and_validates_in_both_scene_passes() {
+    for variant in spread() {
+        for (pass, text) in [
+            ("geometry", geometry_with(variant, &SCENE_KIND)),
+            ("colour", colour_with(variant, &SCENE_KIND)),
+        ] {
+            validated(&format!("{pass} {variant:?}"), &text);
+            for needle in [
+                "    @location(4) kind_offset: vec3f,",
+                "    @location(8) kind_fade: f32,",
+                "fn kind_vertex(in: ptr<function, VertexIn>, instance: Instance) -> vec3f {",
+                "fn project(vertex: VertexIn, instance: Instance) -> VertexOut {",
+                "    let kind_previous = kind_vertex(&in, instance);",
+                "instance.prev_world, kind_previous);",
+                "fn kind_varyings(",
+                "    kind_varyings(in, instance, &out);",
+                "fn kind_keeps(in: VertexOut) -> bool {",
+                "    return in.kind_fade > 0.5;",
+                "    if (!kind_keeps(in)) {",
+                "fn kind_surface(",
+                "    kind_surface(in, front, &surface);",
+            ] {
+                assert!(text.contains(needle), "{pass} {variant:?}: no `{needle}`");
+            }
+            assert!(!text.contains("KIND_"), "{pass} {variant:?}");
+            assert!(
+                !text.contains("fn project(in: VertexIn"),
+                "{pass} {variant:?}"
+            );
+            assert_eq!(
+                text.contains("(*in).normal = normalize"),
+                variant.has(GeometryVariant::NORMAL),
+                "{pass} {variant:?}: the chunk's own conditional"
+            );
+        }
+    }
+}
+
+#[test]
+fn each_hook_alone_composes_and_validates() {
+    let alone = [
+        ("coverage", Hooks::NONE.with(Hook::Coverage, COVERAGE)),
+        ("surface", Hooks::NONE.with(Hook::Surface, SURFACE)),
+        (
+            "vertex inputs and vertex",
+            Hooks::NONE
+                .with(Hook::VertexInputs, VERTEX_INPUTS)
+                .with(Hook::Vertex, VERTEX),
+        ),
+        (
+            "vertex inputs, vertex and varyings",
+            Hooks::NONE
+                .with(Hook::VertexInputs, VERTEX_INPUTS)
+                .with(Hook::Vertex, VERTEX)
+                .with(Hook::Varyings, VARYINGS),
+        ),
+    ];
+    for variant in spread() {
+        for (name, hooks) in &alone {
+            for (pass, text) in [
+                ("geometry", geometry_with(variant, hooks)),
+                ("colour", colour_with(variant, hooks)),
+            ] {
+                validated(&format!("{name}: {pass} {variant:?}"), &text);
+                for hook in Hook::ALL {
+                    if let Some(chunk) = hooks.get(hook) {
+                        let first = chunk.lines().find(|l| !l.starts_with("//")).unwrap();
+                        assert!(text.contains(first), "{name}: {pass} {variant:?}: {hook:?}");
+                    }
+                }
+                assert_eq!(
+                    text.contains("kind_keeps"),
+                    hooks.get(Hook::Coverage).is_some(),
+                    "{name}: {pass}"
+                );
+                assert_eq!(
+                    text.contains("kind_surface"),
+                    hooks.get(Hook::Surface).is_some(),
+                    "{name}: {pass}"
+                );
+                assert_eq!(
+                    text.contains("kind_varyings"),
+                    hooks.get(Hook::Varyings).is_some(),
+                    "{name}: {pass}"
+                );
+            }
+        }
+    }
+}
+
+/// The casters' kind: its vertex stream and its caster vertex stage.
+const CASTER_KIND: Hooks = Hooks::NONE
+    .with(Hook::VertexInputs, VERTEX_INPUTS)
+    .with(Hook::CasterVertex, CASTER_VERTEX);
+
+const CASTER: &str = include_str!("../../../shaders/caster.wgsl");
+const LOCAL_CASTER: &str = include_str!("../../../shaders/local_caster.wgsl");
+
+/// `text` composed for `names` and the hooks `hooks` fills (the composer drops the lines render-core's resolver
+/// empties; otherwise the two give the same lines).
+fn caster_with(module: &str, text: &str, names: &[&str], hooks: &Hooks) -> String {
+    let mut defines: Vec<Define<'_>> = names.iter().map(|name| Define::on(name)).collect();
+    for hook in Hook::ALL {
+        if hooks.get(hook).is_some() {
+            defines.push(Define::on(hook.define()));
+        }
+    }
+    compose(module, text, &defines, hooks)
+        .unwrap_or_else(|e| panic!("{module} {names:?}: {e}"))
+        .into_text()
+}
+
+#[test]
+fn the_casters_with_a_kinds_caster_hooks_compose_and_validate() {
+    let cascades: [&[&str]; 5] = [
+        &[],
+        &["NORMAL"],
+        &["NORMAL", "CUTOUT", "TURN", "FRAGMENT"],
+        &["NORMAL", "CLAMP", "FADE", "FRAGMENT"],
+        &["CUTOUT", "CLAMP", "FADE", "FRAGMENT"],
+    ];
+    let local: [&[&str]; 5] = [
+        &[],
+        &["NORMAL"],
+        &["NORMAL", "CUTOUT", "TURN", "FRAGMENT"],
+        &["NORMAL", "POINT", "OVER", "FRAGMENT"],
+        &["CUTOUT", "FADE", "POINT", "FRAGMENT"],
+    ];
+    for (module, text, sets) in [
+        ("caster", CASTER, cascades),
+        ("local_caster", LOCAL_CASTER, local),
+    ] {
+        for names in sets {
+            let hooked = caster_with(module, text, names, &CASTER_KIND);
+            validated(&format!("{module} {names:?}"), &hooked);
+            for needle in [
+                "    @location(4) kind_offset: vec3f,",
+                "fn kind_caster_vertex(in: ptr<function, VertexIn>, world: mat4x4f) {",
+                "fn project(vertex: VertexIn, world: mat4x4f) -> VertexOut {",
+                "    kind_caster_vertex(&in, world);",
+            ] {
+                assert!(hooked.contains(needle), "{module} {names:?}: no `{needle}`");
+            }
+            assert!(!hooked.contains("KIND_"), "{module} {names:?}");
+            // the vertex stream alone: no caster vertex stage, the plain `project`
+            let inputs = Hooks::NONE.with(Hook::VertexInputs, VERTEX_INPUTS);
+            let streamed = caster_with(module, text, names, &inputs);
+            validated(&format!("{module} {names:?}, inputs alone"), &streamed);
+            assert!(streamed.contains("fn project(in: VertexIn, world: mat4x4f)"));
+            assert!(!streamed.contains("kind_caster_vertex"));
+            // the scene passes' own hooks leave the casters as they are
+            let scene_only = Hooks::NONE
+                .with(Hook::Vertex, VERTEX)
+                .with(Hook::Varyings, VARYINGS)
+                .with(Hook::Coverage, COVERAGE)
+                .with(Hook::Surface, SURFACE);
+            assert_eq!(
+                caster_with(module, text, names, &scene_only),
+                caster_with(module, text, names, &Hooks::NONE),
+                "{module} {names:?}"
+            );
+        }
+    }
+}

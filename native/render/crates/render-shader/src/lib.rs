@@ -14,6 +14,8 @@
 //!   the pack's stamp.
 //! - [`geometry`]: the PBR surface template's geometry outputs (task C15, `native/render/shaders/geometry.wgsl`): its
 //!   variants, entry points, bindings, records and targets, the contract the geometry pass draws it by.
+//! - [`kind`]: a kind's hooks, the places of the four templates a source of draws fills with chunks of its own (seam
+//!   S0c), and what each chunk gives.
 //!
 //! `no_std` with `alloc`, and **no GPU dependency**: it composes text, the device compiles it. Composition and loading
 //! are not per-frame paths (section 6.6: at start, and when a pipeline is first asked for). Its users are the core's
@@ -32,6 +34,7 @@ mod expr;
 pub mod fill;
 pub mod geometry;
 pub mod key;
+pub mod kind;
 pub mod layout;
 pub mod pack;
 pub mod slots;

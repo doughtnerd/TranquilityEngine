@@ -4,7 +4,8 @@
 //! records, and its targets.
 //!
 //! - [`GeometryVariant`]: the variant bits, their defines ([`GeometryVariant::defines`]) and the composed module
-//!   ([`GeometryVariant::compose`]). Every variant validates (`tests/geometry_variants.rs`, naga as `tests/naga.rs`).
+//!   ([`GeometryVariant::compose`], and [`GeometryVariant::compose_with`] for a kind's hooks, [`crate::kind`]). Every
+//!   variant validates (`tests/geometry_variants.rs`, naga as `tests/naga.rs`).
 //! - [`entry`]: the stages' entry points. [`bind`]: the groups and bindings. [`MaterialTexture`] and
 //!   [`MATERIAL_TEXTURES`]: the textures a material binds and the formats they are expected in.
 //! - [`ViewValues`], [`MaterialValues`], [`write_instance`]: the three records, written as the shader reads them
@@ -18,7 +19,10 @@
 //!
 //! Not a per-frame path: composing happens when a pipeline is first asked for. The record writers allocate nothing.
 
+use alloc::vec::Vec;
+
 use crate::compose::{compose, ComposeError, Composed, Define, NoIncludes};
+use crate::kind::Hooks;
 
 /// The template's module name (the pack's and `#include`'s: `#include <geometry>`).
 pub const MODULE: &str = "geometry";
@@ -179,9 +183,16 @@ impl GeometryVariant {
         out
     }
 
-    /// The variant's module: the template composed with [`Self::defines`].
+    /// The variant's module: the template composed with [`Self::defines`]. The same bytes as
+    /// [`Self::compose_with`] of [`Hooks::NONE`].
     pub fn compose(self) -> Result<Composed, ComposeError> {
         compose(MODULE, SOURCE, &self.defines(), &NoIncludes)
+    }
+
+    /// The variant's module for a kind ([`crate::kind`]): the template composed with [`Self::defines`] and the
+    /// defines of the hooks `hooks` fills, the hooks' chunks as the modules it includes.
+    pub fn compose_with(self, hooks: &Hooks) -> Result<Composed, ComposeError> {
+        compose(MODULE, SOURCE, &with_hooks(&self.defines(), hooks), hooks)
     }
 
     /// Every canonical variant, once each, in increasing bits.
@@ -229,6 +240,16 @@ impl Defines {
         }
         self
     }
+}
+
+/// `defines`, then the defines of the hooks `hooks` fills.
+pub(crate) fn with_hooks(defines: &[Define<'static>], hooks: &Hooks) -> Vec<Define<'static>> {
+    let mut kind = [Define::on(""); 6];
+    let count = hooks.defines(&mut kind);
+    let mut out = Vec::with_capacity(defines.len() + count);
+    out.extend_from_slice(defines);
+    out.extend_from_slice(&kind[..count]);
+    out
 }
 
 impl core::ops::Deref for Defines {
