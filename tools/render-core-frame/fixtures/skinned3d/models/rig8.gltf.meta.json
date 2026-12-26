@@ -1,0 +1,9 @@
+{
+  "format": "myco.import@1",
+  "occluder": "none",
+  "lightmapUVs": "off",
+  "distanceField": "off",
+  "animation": {
+    "influences": 8
+  }
+}

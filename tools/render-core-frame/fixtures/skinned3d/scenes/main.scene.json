@@ -1,0 +1,250 @@
+{
+  "format": "myco.scene@5",
+  "nodes": [
+    {
+      "id": "camera",
+      "name": "Camera",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [0, 2.5, -8],
+            "rotation": [0.1045285, 0, 0, 0.9945219]
+          }
+        },
+        {
+          "type": "engine.Camera",
+          "data": {
+            "projection": "perspective",
+            "fieldOfView": 55
+          }
+        },
+        {
+          "type": "engine.PostProcessing",
+          "data": {}
+        }
+      ]
+    },
+    {
+      "id": "sun",
+      "name": "Sun",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [0, 6, 0],
+            "rotation": [0.2849746, -0.4703967, 0.163681, 0.818978]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "directional",
+            "color": [1, 0.96, 0.9, 1],
+            "intensity": 1.4,
+            "castShadows": true,
+            "shadowQuality": "pcf"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ambient",
+      "name": "Ambient Light",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {}
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "ambient",
+            "intensity": 0.3
+          }
+        }
+      ]
+    },
+    {
+      "id": "environment",
+      "name": "Environment",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {}
+        },
+        {
+          "type": "engine.Environment",
+          "data": {
+            "map": "",
+            "intensity": 0,
+            "skybox": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "floor",
+      "name": "floor",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "scale": [4, 1, 4]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:plane",
+            "material": "asset:materials/floor.material.json",
+            "castShadows": false,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rig4-a",
+      "name": "rig4-a",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [6, 0.05, 1]
+          }
+        },
+        {
+          "type": "engine.Skeleton",
+          "data": {
+            "skeleton": "asset:models/rig4.gltf#Skeleton"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rig4-a-body",
+      "name": "rig4-a-body",
+      "parent": "rig4-a",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {}
+        },
+        {
+          "type": "engine.SkinnedMeshRenderer",
+          "data": {
+            "mesh": "asset:models/rig4.gltf",
+            "material": "asset:materials/rig-a.material.json",
+            "castShadows": true,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rig4-b",
+      "name": "rig4-b",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [3.2, 0.05, 1]
+          }
+        },
+        {
+          "type": "engine.Skeleton",
+          "data": {
+            "skeleton": "asset:models/rig4.gltf#Skeleton"
+          }
+        },
+        {
+          "type": "engine.Animator",
+          "data": {
+            "defaultClip": "asset:clips/pose-b.anim.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rig4-b-body",
+      "name": "rig4-b-body",
+      "parent": "rig4-b",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {}
+        },
+        {
+          "type": "engine.SkinnedMeshRenderer",
+          "data": {
+            "mesh": "asset:models/rig4.gltf",
+            "material": "asset:materials/rig-b.material.json",
+            "castShadows": true,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "rig8",
+      "name": "rig8",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [0.4, 0.05, 1]
+          }
+        },
+        {
+          "type": "engine.Skeleton",
+          "data": {
+            "skeleton": "asset:models/rig8.gltf#Skeleton"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rig8-body",
+      "name": "rig8-body",
+      "parent": "rig8",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {}
+        },
+        {
+          "type": "engine.SkinnedMeshRenderer",
+          "data": {
+            "mesh": "asset:models/rig8.gltf",
+            "material": "asset:materials/rig8.material.json",
+            "castShadows": true,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "morph",
+      "name": "morph",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [-2.4, 0.05, 1]
+          }
+        },
+        {
+          "type": "engine.SkinnedMeshRenderer",
+          "data": {
+            "mesh": "asset:models/morph.gltf",
+            "material": "asset:materials/morph.material.json",
+            "morphWeights": [0.7, 0.45],
+            "castShadows": true,
+            "receiveShadows": true
+          }
+        }
+      ]
+    }
+  ]
+}

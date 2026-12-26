@@ -1,0 +1,68 @@
+# skinned3d: the reference harness's skinned and morphed mesh fixture
+
+A project for the reference harness (`tools/render-core-frame/`, task S0d-1) whose picture on Babylon's path uses only
+what the core frame draws at this milestone: one cascaded sun that casts, a plain ground that receives, lit opaque
+materials, and skinned and morphed meshes held still. It serves the core-frame task **D14** (skinned and morphed
+draws: the skin palette, 4 and 8 influences, morph deltas). Every file here but this README is made by `node
+tools/render-core-frame/fixtures/skinned3d.mjs`; change the script and run it again, never the files. `node --test
+tools/render-core-frame/` checks that the files are the script's, that the layout holds (every posed vertex of every
+mesh is in the frame at `scene` and `yaw15`, each caster's shadow falls in it), and that the models are well formed.
+
+## How the kind is authored
+
+A model enters a project as a file the engine's importer reads (glTF through three.js's loader, ADR 0044; `models/bake.ts`
+bakes its meshes, `models/rig.ts` its skeleton, skins and morph targets, ADR 0371), so the script writes **`.gltf` files**
+(JSON with the buffer as a data URI, as `samples/animation/tools/generate.mjs` writes that sample's sprout): three
+models, generated from numbers, no binary made by hand. In the scene (`src/plugins/animation/runtime/components/`):
+
+- a node with a **`Skeleton`** (`asset:models/rig4.gltf#Skeleton`: the model's bones, rest pose and inverse binds) and a
+  child node with a **`SkinnedMeshRenderer`** (`mesh: asset:models/rig4.gltf`, a `material` asset for the whole mesh);
+  the renderer is placed by the skeleton node's transform;
+- the 8-influence rig's sidecar says `"animation": { "influences": 8 }` (`animation/import/clips.ts`): the importer then
+  reads `JOINTS_1` and `WEIGHTS_1` beside `JOINTS_0` and `WEIGHTS_0` (`models/rig.ts` `meshSkin`);
+- a morphed mesh is a glTF mesh with `targets` (`POSITION` and `NORMAL` deltas); `SkinnedMeshRenderer.morphWeights` sets
+  their weights, and with no skeleton the mesh draws at the bind pose, morphed (`render/skinning/skinData.ts`).
+
+## Holding a pose still
+
+Two ways, both without anything that depends on the frame the clock reaches (the harness starts its World paused:
+`Time.time` is 0). A skeleton nobody animates draws its **rest pose**, which is the glTF's node rotations; here they are
+not the bind pose (the inverse bind matrices are those of the straight chain), so `rig4-a` and `rig8` have no Animator
+and stand in a bent pose. `rig4-b` shares `rig4-a`'s mesh and skeleton asset with an **Animator** whose `defaultClip`
+(`clips/pose-b.anim.json`, `myco.anim-source@1`, each bone's absolute local rotation, the same at every key) is one pose
+at every time: sampled at any instant it is the same pose.
+
+## Running the harness on it
+
+```sh
+npm run build                      # the player in dist/player/, if it is not current
+npm run export -- tools/render-core-frame/fixtures/skinned3d --out test-results/skinned3d-export   # --out must be empty or new
+node tools/render-core-frame/run.mjs --build test-results/skinned3d-export --project tools/render-core-frame/fixtures/skinned3d --sets shadows,colour --sequence none --out test-results/render-core-frame-skinned3d
+```
+
+The stations are `scene` and `yaw15`. The shadows set runs on the harness's shadow tier (`HarnessShadows`: 4 cascades
+over 40 m, PCF): a skinned caster is drawn into every cascade it reaches.
+
+## The scene
+
+The camera stands as basic3d's: 2.5 m up at z −8, looking along +Z, 12° down; +X is the screen's left. The sun comes
+from the camera's upper left, intensity 1.4, cascaded PCF shadows; an ambient light of 0.3; no image-based light. `floor`
+is an 80 × 80 m plane that receives and casts nothing. The four objects stand in a row 9 m from the camera (z = 1), 2.8 m
+apart, left to right on the screen: `rig4-a` (x = 6), `rig4-b` (3.2), `rig8` (0.4), `morph` (−2.4).
+
+| Object | Model | What it tests |
+|---|---|---|
+| `rig4-a` | `rig4.gltf`: 5 bones 0.5 m apart, a tapered 2.1 m octagonal tube, 194 vertices | 4 influences a vertex (the heaviest four of the bones within 1.1 m, normalised), held in the model's rest pose (bends of 8°, 22°, 24°, 20°, 12° and twists of 25° and −20°), not the bind pose; no Animator |
+| `rig4-b` | `rig4.gltf` (the same mesh and skeleton asset) | another pose of the same mesh: an Animator whose clip holds the pose `[−6, −24, −20, 18, 22]°` bends (with twists) at every time |
+| `rig8` | `rig8.gltf`: 8 bones 0.3 m apart, the same tube | 8 influences a vertex (`JOINTS_1`, `WEIGHTS_1`, sidecar `influences: 8`: up to 8 live on a vertex, most with 6 or more), an S-shaped rest pose |
+| `morph` | `morph.gltf`: a 1.6 m tube of 12 sides, two targets | `bulge` (radial, a sine up the tube) and `lean` (a shear growing with the square of the height) at weights 0.7 and 0.45; the targets' normals are the rest normals moved by each target's displacement (inverse transpose of its Jacobian); no skin and no skeleton |
+
+The layout check poses each mesh on the CPU as the engine does (skin matrices from the rest pose times the inverse bind,
+the import's mirror in x) and refuses a layout in which a posed vertex is outside the frame, a caster's shadow lands
+outside it, the two rigs are posed alike or a rig is in its bind pose, or two objects come within 0.15 m.
+
+## What is left out, and why
+
+Nothing the core frame does not draw at this milestone: no transparency, no cutout, no textures (the models have a plain
+material the scene's material assets replace), no post effects, no particles, no sky, no water, no UI, no local lights.
+The project has no `bootstrap` and no `graphics`: the harness starts the default World paused and adds its tiers.
