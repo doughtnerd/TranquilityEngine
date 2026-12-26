@@ -2,6 +2,10 @@
 // same record), lines out. Every figure of the core against Babylon stands beside Babylon against Babylon on the same
 // station (the noise floor) and the core against itself.
 import { floorNearZero, fmt } from "./compare.mjs";
+import { describeState, sequenceSummary } from "./shadows/lib.mjs";
+
+/** Each capture's layer state in words (`load 0: redrawn, saved`), or "none" when the side has no such layer. */
+const statesText = (list) => (list?.length ? list.map((s) => `load ${s.load}: ${describeState(s)}`).join("; ") : "none");
 
 const pct = (s) => (s === null || s === undefined ? "-" : `${fmt(s * 100)} %`);
 
@@ -38,7 +42,7 @@ export function reportText(run) {
   if (run.pruned) lines.push(`${run.pruned} target file(s) of later captures deleted once compared (--keep-targets keeps them)`);
   let group = "";
   for (const r of run.rows) {
-    const g = `${r.station} / ${r.set} / camera ${r.camera}`;
+    const g = r.map ? `${r.station} / ${r.set} / shadow maps` : `${r.station} / ${r.set} / camera ${r.camera}`;
     if (g !== group) {
       lines.push("", `${g}:`);
       group = g;
@@ -47,8 +51,19 @@ export function reportText(run) {
     if (r.change) lines.push(`    core vs Babylon:    ${figures(r.change)}`);
     lines.push(`    Babylon vs Babylon: within a load ${figures(r.floor.within)}; across loads ${figures(r.floor.across)}`);
     if (r.coreFloor || r.change) lines.push(`    core vs core:       ${figures(r.coreFloor)}`);
+    if (r.states) lines.push(`    the layer this frame: Babylon ${statesText(r.states.babylon)}; the core ${statesText(r.states.core)}`);
     if (r.diff) lines.push(`    difference image:   ${r.diff}`);
     for (const n of r.notes) lines.push(`    note: ${n}`);
+  }
+  const shadowRows = run.rows.filter((r) => r.map);
+  if (shadowRows.length) {
+    const summary = sequenceSummary(shadowRows);
+    if (summary.steps.length) {
+      lines.push("", "cache sequence (layer captures in each state, each step one armed engine frame):");
+      for (const s of summary.steps) lines.push(`  ${s.step} ${s.arm}: ${Object.entries(s.counts).map(([k, v]) => `${v} ${k}`).join(", ") || "no layer"}`);
+      for (const [state, by] of Object.entries(summary.exercised)) lines.push(`  ${state}: ${["babylon", "core"].map((a) => `${a} ${by[a] ? "seen" : "NOT SEEN"}`).join(", ")}`);
+    }
+    if (run.shadowAssumptions?.length) for (const a of run.shadowAssumptions) lines.push(`assumed: ${a}`);
   }
   const counts = {};
   for (const r of run.rows) counts[r.status] = (counts[r.status] ?? 0) + 1;

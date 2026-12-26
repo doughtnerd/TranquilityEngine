@@ -7,6 +7,7 @@ import { join, relative, resolve } from "node:path";
 import { decodeTargetFile } from "./babylon/lib.mjs";
 import { comparePair, flipRows, planComparisons, rowVerdict } from "./compare.mjs";
 import { diffImage, encodePng } from "./png.mjs";
+import { compareShadowPair, planShadowComparisons, refImage, shadowVerdict } from "./shadows/lib.mjs";
 import { cropImage } from "./stations.mjs";
 
 /**
@@ -50,6 +51,47 @@ export function compareCaptures(captures, out, priorRows = []) {
     }
     rows.push({ ...rowVerdict(row, results, [...new Set(errors)], priorOf(row)), diff });
   }
+  rows.push(...compareShadowRows(captures, out, priorOf));
+  return rows;
+}
+
+/** A row's file name part: the characters a path can't hold (a shadow row's `/`) turned to `_`. */
+const safe = (s) => String(s).replace(/[\\/:*?"<>|]/g, "_");
+
+/**
+ * The `shadows` set's layer rows (shadows/lib.mjs plans and judges them): each pair's two layers read, Babylon's turned
+ * the right way up, a point face cut to its red channel, compared by the depth-step rule; a difference image for the
+ * first core-against-Babylon pair of each layer.
+ */
+function compareShadowRows(captures, out, priorOf) {
+  const rows = [];
+  for (const row of planShadowComparisons(captures)) {
+    const cache = new Map();
+    const read = (file) => {
+      if (!cache.has(file)) cache.set(file, decodeTargetFile(readFileSync(file)));
+      return cache.get(file);
+    };
+    const results = [], errors = [];
+    let diff = null;
+    for (const job of row.jobs) {
+      try {
+        const a = refImage(job.a, read), b = refImage(job.b, read);
+        if (job.kind === "change" && a.header.gpuFormat !== b.header.gpuFormat) errors.push(`Babylon's is ${a.header.gpuFormat}, the core's ${b.header.gpuFormat}`);
+        if (a.image.width !== b.image.width || a.image.height !== b.image.height) throw new Error(`a ${a.image.width}x${a.image.height} layer and a ${b.image.width}x${b.image.height} one`);
+        const comparison = compareShadowPair(job, row, a.image, b.image);
+        results.push({ job, comparison });
+        if (job.kind === "change" && !diff) {
+          const d = diffImage(a.image, b.image, comparison.samples.tolerance);
+          const file = join(out, "diff", `${safe(row.station)}.${row.set}.${safe(row.target)}.png`);
+          writeFileSync(file, encodePng(d.width, d.height, d.rgba));
+          diff = relative(out, file).replaceAll("\\", "/");
+        }
+      } catch (err) {
+        errors.push(`a ${job.kind === "change" ? "core-against-Babylon" : job.kind === "floor" ? "Babylon-against-Babylon" : "core-against-core"} pair can't be compared: ${err.message}`);
+      }
+    }
+    rows.push({ ...shadowVerdict(row, results, [...new Set(errors)], priorOf(row)), diff });
+  }
   return rows;
 }
 
@@ -61,16 +103,23 @@ export function compareCaptures(captures, out, priorRows = []) {
  * images under `<out>/diff/`. The caller writes the report.
  */
 export function recompareRun(run, runDir, out) {
-  const captures = run.captures.map((c) => ({ ...c, targets: c.targets.filter((t) => t.file).map((t) => ({ ...t, file: resolve(runDir, t.file) })) }));
-  const missing = captures.flatMap((c) => c.targets.filter((t) => !existsSync(t.file)).map((t) => relative(runDir, t.file)));
+  const kept = (list) => list.filter((t) => t.file).map((t) => ({ ...t, file: resolve(runDir, t.file) }));
+  const captures = run.captures.map((c) => ({ ...c, targets: kept(c.targets), ...(c.shadowLayers ? { shadowLayers: kept(c.shadowLayers) } : {}) }));
+  const missing = captures.flatMap((c) => [...c.targets, ...(c.shadowLayers ?? [])].filter((t) => !existsSync(t.file)).map((t) => relative(runDir, t.file)));
   if (missing.length) throw new Error(`${missing.length} target file(s) the report names are not in ${runDir}: ${missing.slice(0, 3).join(", ")}${missing.length > 3 ? " ..." : ""}`);
   const rows = compareCaptures(captures, out, run.rows ?? []);
   return {
     ...run,
     recompared: { when: new Date().toISOString(), from: resolve(runDir) },
     rows,
-    captures: captures.map((c) => ({ ...c, targets: c.targets.map((t) => ({ ...t, file: relative(out, t.file).replaceAll("\\", "/") })) })),
+    captures: captures.map((c) => relativeFiles(c, out)),
   };
+}
+
+/** A capture record with its target and shadow layer files relative to `dir` (forward slashes), as report.json keeps them. */
+export function relativeFiles(c, dir) {
+  const rel = (t) => ({ ...t, file: t.file && relative(dir, t.file).replaceAll("\\", "/") });
+  return { ...c, targets: c.targets.map(rel), ...(c.shadowLayers ? { shadowLayers: c.shadowLayers.map(rel) } : {}) };
 }
 
 /**
@@ -90,7 +139,7 @@ export function pruneTargets(captures) {
   let deleted = 0;
   for (const c of captures) {
     if (keep.has(c)) continue;
-    for (const t of c.targets) {
+    for (const t of [...c.targets, ...(c.shadowLayers ?? [])]) {
       if (!t.file) continue;
       rmSync(t.file, { force: true });
       t.file = null;

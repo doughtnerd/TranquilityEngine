@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { HARNESS_TIER, HARNESS_TIER_VALUES, harnessProject } from "./project.mjs";
+import { HARNESS_SHADOW_TIER, HARNESS_SHADOW_TIER_VALUES, HARNESS_TIER, HARNESS_TIER_VALUES, harnessProject } from "./project.mjs";
 
 // The playground's project.json as exported (samples/playground3d/project.json): no bootstrap, no graphics section.
 const playground = { name: "3D Playground", display: { width: 1280, height: 720 }, time: { fixedDeltaTime: 1 / 60 }, autoload: [] };
@@ -58,4 +58,16 @@ test("without a tier the graphics section is left alone; without the pause the b
   assert.equal(project.graphics, undefined);
   assert.equal(project.bootstrap, undefined);
   assert.deepEqual(harnessProject(null, { tier: null }).project, { bootstrap: { worlds: [{ name: "Default", timeScale: 0 }] } });
+});
+
+test("the shadow tier is added beside the harness tier when the shadows set asks for it, the harness tier still the default", () => {
+  const { project, notes } = harnessProject(playground, { shadowTier: HARNESS_SHADOW_TIER_VALUES });
+  assert.deepEqual(project.graphics.tiers.map((t) => t.name), [HARNESS_TIER, HARNESS_SHADOW_TIER]);
+  assert.equal(project.graphics.defaultTier, HARNESS_TIER);
+  assert.match(notes.at(-1), /HarnessShadows" is added for the shadows set/);
+  const t = HARNESS_SHADOW_TIER_VALUES;
+  assert.deepEqual([t.shadows, t.shadowCascades, t.cascadedLights, t.softShadows, t.virtualShadows, t.contactShadows, t.manyLights], ["medium", 4, 4, false, false, false, "off"]);
+  assert.deepEqual([t.antialias, t.dynamicResolution, t.globalIllumination], ["off", false, "off"], "the rest is the harness tier's");
+  const own = harnessProject({ graphics: { tiers: [{ name: HARNESS_SHADOW_TIER, shadows: "ultra" }, { name: "Low" }] } }, { shadowTier: t }).project;
+  assert.deepEqual(own.graphics.tiers.map((x) => [x.name, x.shadows]), [["Low", undefined], [HARNESS_TIER, "off"], [HARNESS_SHADOW_TIER, "medium"]]);
 });
