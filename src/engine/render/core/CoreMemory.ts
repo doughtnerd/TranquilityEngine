@@ -4,7 +4,8 @@
  * The committed module (`./wasm/myco_render.wasm`) is instantiated once a page or process, and only when
  * {@link CoreMemory.load} is called: nothing here runs, and the module is not fetched, until then. The first thing
  * asked of it is `abi_version()` (`checkAbiVersion`). Its null-device build (`./wasm/myco_render_null.wasm`, a
- * {@link CoreDevice} of `"null"`) is a second instance, loaded only by `load("null")`.
+ * {@link CoreDevice} of `"null"`) is a second instance, loaded only by `load("null")`; the worker build's page-side
+ * module (`./wasm/myco_render_page.wasm`, {@link CoreBuild} `"page"`, task W2) a third, loaded only by `load("page")`.
  *
  * **Views.** The core's tables are columns in the module's linear memory; TypeScript reads and writes them through
  * typed arrays over that memory ({@link CoreMemory.views}, {@link CoreMemory.log}). Two things end a view's life:
@@ -113,14 +114,38 @@ for (let slot = 0; slot < ROW_TABLES; slot++) ROW_SLOT[ROW_TABLE_IDS[slot]!] = s
 
 const NO_LOG = new Uint32Array(0);
 
-/** Each build's one instance, by {@link CoreDevice}: made on the first `load` that asks for it. */
-const loading: Partial<Record<CoreDevice, Promise<CoreMemory>>> = {};
+/**
+ * A build of the module, as {@link CoreMemory.load} takes it: a {@link CoreDevice}, or `"page"`, the page-side module
+ * of the worker build (`myco_render_page.wasm`, `native/render/crates/render-page`, about 80 KB): the staging store
+ * (every table, the row tables' handles, dirty masks and logs, the write window), the worker's packet writer
+ * (`packet_pack`), view planning and the queries, with no planner, no device and no glue. Its exports of the core's names
+ * have the core's contract, so a host, its writers and its views run over it as over the core; the exports it lacks (the
+ * device's, the plan's, the textures') are absent from {@link CoreMemory.call}.
+ */
+export type CoreBuild = CoreDevice | "page";
+
+/** Each build's one instance, by {@link CoreBuild}: made on the first `load` that asks for it. */
+const loading: Partial<Record<CoreBuild, Promise<CoreMemory>>> = {};
 
 /** The null build's glue and module: reached only by `load("null")`, so a page bundles its fetch in a chunk it never loads. */
 async function nullModule(): Promise<{ glue: Glue; source: URL | Uint8Array }> {
   const glue = (await import("./wasm/myco_render_null.js")) as unknown as Glue;
   return { glue, source: await wasmModuleSource(new URL("./wasm/myco_render_null.wasm", import.meta.url)) };
 }
+
+/**
+ * The page-side module, instantiated: it imports nothing and has no glue, so it is compiled and instantiated as it is.
+ * Reached only by `load("page")`.
+ */
+async function pageModule(): Promise<Raw> {
+  const source = await wasmModuleSource(new URL("./wasm/myco_render_page.wasm", import.meta.url));
+  const bytes = source instanceof URL ? await (await fetch(source)).arrayBuffer() : source;
+  const instance = await WebAssembly.instantiate(await WebAssembly.compile(bytes as BufferSource), {});
+  return instance.exports as unknown as Raw;
+}
+
+/** The page-side module's stand-in for the glue: it has none of the glue's calls. */
+const NO_GLUE = {} as Glue;
 
 /** The module, its memory and the current views of every table. */
 export class CoreMemory {
@@ -129,8 +154,13 @@ export class CoreMemory {
    * that build. Rejects when the module was built for another layout than this engine (`checkAbiVersion`: the message
    * names both and the command to rebuild).
    */
-  static load(device: CoreDevice = "gpu"): Promise<CoreMemory> {
+  static load(device: CoreBuild = "gpu"): Promise<CoreMemory> {
     return (loading[device] ??= (async () => {
+      if (device === "page") {
+        const raw = await pageModule();
+        checkAbiVersion(raw.abi_version());
+        return new CoreMemory(NO_GLUE, raw);
+      }
       let glue: Glue, source: URL | Uint8Array;
       if (device === "null") ({ glue, source } = await nullModule());
       else {
@@ -177,7 +207,10 @@ export class CoreMemory {
     const settled = <T>(out: T): T => (this.refresh(), out);
     const call: Record<string, unknown> = {};
     for (const name of Object.keys(EXPORT_CLASS)) {
-      const fn = (fromGlue.has(name) ? glue[name as keyof GlueCalls] : raw[name as keyof Raw]) as (...args: unknown[]) => unknown;
+      const fn = (fromGlue.has(name) ? glue[name as keyof GlueCalls] : raw[name as keyof Raw]) as ((...args: unknown[]) => unknown) | undefined;
+      // A build without the export (the page-side module has no device, plan or texture calls): absent, as a caller
+      // that asks whether the module has it (`frame/materialTextures.ts`) expects.
+      if (typeof fn !== "function") continue;
       // Five arguments is the most an export takes; a WebAssembly function ignores those past its own.
       call[name] = !grows.has(name)
         ? fn
