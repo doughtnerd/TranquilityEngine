@@ -108,6 +108,27 @@
 //! **The receiver** ([`receiver`], [`receiver::light_values`]): a slot a cascaded light, in cascade view row order (a
 //! light's consecutive cascade rows), filled in `setup` whenever the pass declares the arrays; count 0 otherwise.
 //!
+//! **Plain directional maps** (task C18). Every casting directional light the frame does not cascade (the sun on a
+//! tier of `shadow_cascades` 1; each one past the tier's `cascaded_lights`) has one map, Babylon's `ShadowGenerator`
+//! (`fitShadowArea`; no depth clamp, no cache: drawn whole every frame), at most
+//! `render_plan::shadows::PLAIN_MAPS_MOST` (4) of them, the main light first. **Where it lives:** a layer of
+//! `shadow.cascades` after the cascades' layers, from `shadows_plan::cascade_layers(settings)` (0 on a tier of one
+//! cascade, so Low's array is the plain map alone), the array grown to them ([`names::shadow_cascades_with_plain`]).
+//! A row is plain by its layer alone: no layout changes, the cascade contract keeps its rows, kinds and targets, the
+//! receiver keeps its one array binding, and the local pass's arrays are untouched. A second array (or the spot
+//! array, whose maps are perspective and half the size) would have added a binding to the colour pass, a graph
+//! target and a pass kind for four maps at most. The saved array keeps the cascades' layers only (a plain map saves
+//! nothing), and is declared only on a tier with cascades. Worst frame: four extra full caster passes at the
+//! directional map size (Ultra: 4,096², 64 MiB a layer, 256 MiB more), every frame. Its receiver slot is flagged plain
+//! (`light.y` 1, [`receiver::LightInputs::plain`]); the colour shader reads it with Babylon's plain functions.
+//!
+//! **A layer never drawn reads as lit.** WebGPU makes a texture zeroed, and depth 0 reads as shadow everywhere. On
+//! the frame `shadow.cascades` is made (`GraphState::history_valid` false), [`execute`] clears every layer the frame
+//! does not clear by drawing it (a layer left for want of room, one the plan restores or keeps) to the far depth
+//! ([`clear::clear_layers`], render passes labelled `shadows/clear/cascades`) and tells the plan to forget it. A
+//! restore from a saved array made since the save is skipped (it would copy zeros) and forgotten. The local pass
+//! does the same for `shadow.spot` (far depth) and `shadow.point` (the farthest distance).
+//!
 //! **Left to the host or to later work:** skinned and morphed casters are drawn in their bind pose (as the geometry
 //! pass draws them); a blended surface's depth prepass casters and a `SHADOW_MOVES` material are not drawn (the
 //! hybrid's rule: their shaders are the host's).

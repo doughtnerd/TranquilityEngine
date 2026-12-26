@@ -450,6 +450,91 @@ fn instances(pass: &PassRecord) -> u32 {
     pass.draws.iter().map(|d| d.instance_count).sum()
 }
 
+/// The layers of `name`'s array that `log`'s clears of a new array cleared (`localShadows/clear/<target>`).
+fn cleared(log: &render_null::DrawLog, target: &str) -> Vec<u32> {
+    labelled(log, &format!("localShadows/clear/{target}"))
+        .iter()
+        .map(|pass| {
+            if target == "spot" {
+                assert_eq!(pass.depth_load, Some(DepthLoad::Clear(1.0)));
+                spot_layer(pass).1
+            } else {
+                assert_eq!(pass.color_load[0], ColorLoad::Clear([1.0; 4]));
+                point_layer(pass).1
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn a_frame_whose_faces_exceed_the_graphs_room_clears_every_layer_it_does_not_draw() {
+    // a layer never drawn reads as lit (task C18): a spot, ten point lights and a spot want more rows on their arrays'
+    // first frame than the graph's 64 passes hold (whole faces in row order, as many as fit: the last spot's map and
+    // the last point faces are left out); every layer the frame does not draw is cleared (a spot map to the far depth,
+    // a point face to the farthest distance), and the plan draws it on a later frame
+    let mut scene = Scene::with(|c| {
+        c.lights = 16;
+        c.passes = 128;
+        c.cascades = 128;
+    });
+    scene.spot(SPOT_AT);
+    for i in 0..10 {
+        scene.point([i as f32 * 3.0, 3.0, 0.0]);
+    }
+    scene.spot([5.0, 10.0, 0.0]);
+    let material = scene.opaque();
+    scene.caster(material, [0.0, 0.0, 0.0], 2.0);
+    let log = scene.end();
+    let points = scene.array(names::SHADOW_POINT).expect("the point array");
+    let spots = scene.array(names::SHADOW_SPOT).expect("the spot array");
+    let drawn = |label: &str| -> Vec<u32> {
+        labelled(&log, label)
+            .iter()
+            .map(|pass| {
+                if label == SPOT {
+                    assert_eq!(spot_layer(pass).0, spots);
+                    spot_layer(pass).1
+                } else {
+                    assert_eq!(point_layer(pass).0, points);
+                    point_layer(pass).1
+                }
+            })
+            .collect()
+    };
+    let (point_drawn, spot_drawn) = (drawn(POINT), drawn(SPOT));
+    assert!(
+        point_drawn.len() + spot_drawn.len() < 62,
+        "the graph had no room for every face"
+    );
+    for (mut layers, done, count) in [
+        (cleared(&log, "point"), &point_drawn, 60u32),
+        (cleared(&log, "spot"), &spot_drawn, 2),
+    ] {
+        layers.extend(done);
+        layers.sort_unstable();
+        assert_eq!(
+            layers,
+            (0..count).collect::<Vec<u32>>(),
+            "each layer drawn or cleared, once"
+        );
+    }
+    assert!(!cleared(&log, "point").is_empty(), "some face cleared");
+    assert_eq!(cleared(&log, "spot"), [1], "the last spot's map cleared");
+    // nothing is cleared on a later frame of the same arrays, and the faces left out are drawn
+    let mut later = point_drawn.clone();
+    let mut later_spots = spot_drawn.clone();
+    for _ in 0..PATIENCE {
+        let log = scene.frame();
+        assert!(cleared(&log, "point").is_empty() && cleared(&log, "spot").is_empty());
+        later.extend(labelled(&log, POINT).iter().map(|pass| point_layer(pass).1));
+        later_spots.extend(labelled(&log, SPOT).iter().map(|pass| spot_layer(pass).1));
+    }
+    for layer in 0..60 {
+        assert!(later.contains(&layer), "face {layer} drawn");
+    }
+    assert!(later_spots.contains(&1), "the last spot's map drawn");
+}
+
 #[test]
 fn a_spot_light_draws_its_map_into_one_layer_depth_only_cleared_and_timed() {
     let mut scene = Scene::new();

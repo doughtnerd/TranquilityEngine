@@ -32,7 +32,9 @@ use render_device::{
     TextureViewId,
 };
 use render_null::{MadeKind, PassRecord};
-use render_shader::colour::{pack_shadows, ShadowLightInputs, ShadowsInputs, SHADOWS_BYTES};
+use render_shader::colour::{
+    pack_shadows, shadows_offset, ShadowLightInputs, ShadowsInputs, SHADOWS_BYTES,
+};
 
 const DRAWABLE: u32 = 1;
 const VIEWS: u32 = 7;
@@ -906,6 +908,110 @@ fn the_receiver_block_holds_babylons_values_for_the_frames_cascaded_light() {
     let mut want = [0u8; SHADOWS_BYTES];
     pack_shadows(&ShadowsInputs { count: 1, lights }, &mut want);
     assert!(near(&block.2, &want), "the block, word for word");
+}
+
+#[test]
+fn a_sun_on_a_tier_of_one_cascade_draws_its_plain_map_every_frame_and_the_receiver_reads_it_plain()
+{
+    // task C18: Babylon's `ShadowGenerator` for a sun that is not cascaded (`shadowCascades` 1): one map, layer 0 of
+    // `shadow.cascades` (no cascade layer before it), drawn whole every frame (no cache), no saved array
+    let mut scene = Scene::new(Tier::of(1, 1, 10));
+    let sun = scene.sun(shadow_filter::PCF, 0.3, true);
+    let material = scene.opaque();
+    scene.caster(material, 0.0, 400.0);
+    let log = scene.until("draws the plain map", |log| {
+        ours(log).len() == 1 && ours(log)[0].draws.len() == 1
+    });
+    let (texture, layer, _) = layer_of(ours(&log)[0]);
+    assert_eq!(layer, 0);
+    let made = scene.device.inner.texture(texture).unwrap();
+    assert_eq!((made.width, made.depth_or_layers), (1024, 1));
+    assert!(scene
+        .host
+        .core
+        .graph
+        .texture(names::SHADOW_CASCADES_SAVED)
+        .is_none());
+    // no depth clamp (only Babylon's cascaded generator clamps), drawn upside down as every target
+    let (_, split, min_z, max_z, flags) = scene.cascade_row(0);
+    assert_eq!(flags, cascade_flags::FLIP_Y);
+    assert_eq!((split, min_z, max_z), ([0.0, 0.0], 0.0, 1.0));
+    for _ in 0..3 {
+        let log = scene.frame();
+        assert_eq!(ours(&log).len(), 1, "drawn again");
+        assert!(log.copies.is_empty());
+    }
+    // the receiver: the sun's slot is plain (`light.y` 1), its one matrix the plain view's
+    scene.device.take_writes();
+    scene.tier.blend = 0.3;
+    scene.frame();
+    let writes = scene.device.take_writes();
+    let block = writes
+        .iter()
+        .rev()
+        .find(|(_, _, data)| data.len() == SHADOWS_BYTES)
+        .expect("the colour pass wrote its Shadows block");
+    let row = scene.cascade_row(0);
+    let mut light = ShadowLightInputs {
+        cascade_count: 1,
+        first_layer: 0,
+        filter: 0,
+        kernel: 1,
+        light: sun,
+        plain: 1,
+        penumbra_darkness: 1.0,
+        cascade_blend_factor: 1.0 / 0.3,
+        depth_values: [0.0, 1.0],
+        info: [0.0, 1024.0, 1.0 / 1024.0, 0.0],
+        ..ShadowLightInputs::default()
+    };
+    light.matrices[0] = row.0;
+    light.view_frustum_z[0] = row.1[1];
+    light.frustum_lengths[0] = row.1[1] - row.1[0];
+    light.light_size_uv_correction[0] = [1.0, 1.0];
+    light.depth_correction[0] = 1.0;
+    let mut lights = [ShadowLightInputs::default(); 4];
+    lights[0] = light;
+    let mut want = [0u8; SHADOWS_BYTES];
+    pack_shadows(&ShadowsInputs { count: 1, lights }, &mut want);
+    assert!(near(&block.2, &want), "the block, word for word");
+    // the integer words exactly (`near` reads every word as a float): the light's row and the plain flag
+    let at = shadows_offset::LIGHTS + shadows_offset::LIGHT;
+    let word = |k: usize| u32::from_le_bytes(block.2[at + k..at + k + 4].try_into().unwrap());
+    assert_eq!([word(0), word(4)], [sun, 1], "slot 0: the sun's row, plain");
+}
+
+#[test]
+fn a_sun_past_the_tiers_cascaded_lights_takes_a_plain_layer_after_the_cascades() {
+    // task C18: a tier of one cascaded light and two cascades: the second sun's plain map is layer 2, the array grows
+    // to three layers; every layer of the new array drawn, none cleared
+    let mut scene = Scene::new(Tier::of(1, 2, 10));
+    scene.sun(shadow_filter::PCF, 0.3, true);
+    let material = scene.opaque();
+    scene.caster(material, 0.0, 400.0);
+    scene.settle();
+    let before = cascades_texture(&scene);
+    scene.begin();
+    scene.sun(shadow_filter::PCF, 0.3, false);
+    let log = scene.end();
+    let texture = cascades_texture(&scene);
+    assert_ne!(
+        texture, before,
+        "the array is made again with the plain layer"
+    );
+    let made = scene.device.inner.texture(texture).unwrap();
+    assert_eq!(made.depth_or_layers, 3);
+    let mut layers: Vec<u32> = ours(&log).iter().map(|pass| layer_of(pass).1).collect();
+    layers.sort_unstable();
+    assert_eq!(layers, [0, 1, 2]);
+    assert!(log
+        .passes
+        .iter()
+        .all(|pass| pass.label != "shadows/clear/cascades"));
+    // the plain layer is drawn again each frame, the cascades kept
+    let log = scene.frame();
+    let layers: Vec<u32> = ours(&log).iter().map(|pass| layer_of(pass).1).collect();
+    assert_eq!(layers, [2]);
 }
 
 #[test]
