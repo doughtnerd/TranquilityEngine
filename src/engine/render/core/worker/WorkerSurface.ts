@@ -84,7 +84,7 @@ import type { SurfaceHandle } from "../../feature/surfaceHandle";
 import { Graphics } from "../../Graphics";
 import { renderSpace } from "../../renderOrigin";
 import type { RenderPolicyPort } from "../../renderPolicy";
-import { appliedPixelRatio, noRenderDiagnostics, type ObjectCounts, type PixelGrid, type ReadinessReport, type RenderDiagnostics, type RenderSurface } from "../../RenderSurface";
+import { appliedPixelRatio, noRenderDiagnostics, type ObjectCounts, type PixelGrid, type ReadinessReport, type RenderDiagnostics, type RenderDraw, type RenderSurface } from "../../RenderSurface";
 import { surfaceOf } from "../../webSurface";
 import type { CoreDevice } from "../CoreMemory";
 import { CanvasStandIn } from "./canvasStandIn";
@@ -273,6 +273,12 @@ export class WorkerSurface implements RenderSurface {
   /** What `start` waits for next. */
   private answer: ((answer: StartAnswer) => void) | null = null;
   private readonly pool: ArrayBuffer[] = [];
+  /** A frame message's transfer list, filled again for each. */
+  private readonly transfer: Transferable[] = [];
+  /** The answers buffers the worker handed back, for the next frames to hand it (W11). */
+  private readonly answerPool: ArrayBuffer[] = [];
+  /** The worker's draws of the last frame it answered, from its draw log (the null build's; W11): `diagnostics().draws`. */
+  private draws: readonly RenderDraw[] | null = null;
   /** The worker's statuses already said (`frameFailed`). */
   private readonly failuresSaid = new Set<number>();
   /** The page canvas and the canvases drawn in its place after a restart (`canvasStandIn.ts`). */
@@ -454,7 +460,7 @@ export class WorkerSurface implements RenderSurface {
       if (this.disposed) return;
       if (failed === null) {
         this.followed.set("ready");
-        this.page?.resyncNext(); // the new worker's core holds nothing: its first packet brings the World whole
+        this.page?.deviceReplaced(); // the new worker's core holds nothing: its first packet brings the World whole, and its bytes
         this.owe();
         return;
       }
@@ -566,7 +572,8 @@ export class WorkerSurface implements RenderSurface {
     if (data.state === "ready") {
       if (!this.deviceHeld) return;
       this.deviceHeld = false;
-      this.page?.resyncNext(); // the frames answered while the device was lost applied nothing
+      // The frames answered while the device was lost applied nothing, and the core on the replacement holds no bytes.
+      this.page?.deviceReplaced();
       this.owe();
       return;
     }
@@ -577,7 +584,12 @@ export class WorkerSurface implements RenderSurface {
   /** The worker drew a frame and the GPU has done its work: there is room again (the pacing rule). */
   private framed(data: Extract<FromWorker, { type: "framed" }>): void {
     if (this.pool.length < POOLED) this.pool.push(data.buffer);
+    const answers = data.answers;
+    if (answers && this.answerPool.length < POOLED) this.answerPool.push(answers.buffer);
     if (!this.pacer.answered(data.id)) return; // not a frame in flight (or one dropped): changes nothing
+    // The plan's answers a game reads (W11), into the page module's columns, then the row writers' `apply`.
+    if (answers?.planned && !data.dropped) this.page?.answered(answers, data.frame, data.views);
+    if (data.draws) this.draws = data.draws;
     if (++this.healthy >= HEALTHY_FRAMES) this.attempts = 0; // a worker that lasted: its restart no longer counts
     const status = data.status, a = this.answered;
     a.workerMs = data.workerMs;
@@ -767,13 +779,20 @@ export class WorkerSurface implements RenderSurface {
     clock.origin[1] = origin.y;
     clock.origin[2] = origin.z;
     const began = this.clock.now();
-    const { summary, packet } = page.frame(clock);
+    const { summary, packet, uploads } = page.frame(clock);
     const planned = this.clock.now();
     if (packet) {
       const buffer = packet.buffer;
       // The size the frame's views were built for (this frame's pixel grid): the worker sizes its buffer to it (W9′).
       const width = this.bufferWidth, height = this.bufferHeight;
-      worker.postMessage({ type: "frame", id: this.pacer.sent(), buffer, length: packet.length, width, height }, [buffer]);
+      // The bytes the frame's rows name ride with it (W11), and a buffer for its answers: all transferred.
+      const answers = this.answerPool.pop() ?? null;
+      const transfer = this.transfer;
+      transfer.length = 0;
+      transfer.push(buffer);
+      if (answers) transfer.push(answers);
+      if (uploads) for (let i = 0; i < uploads.transfer.length; i++) transfer.push(uploads.transfer[i]!);
+      worker.postMessage({ type: "frame", id: this.pacer.sent(), buffer, length: packet.length, width, height, uploads: uploads?.uploads ?? null, answers }, transfer);
       this.sentWidth = width;
       this.sentHeight = height;
       this.owed = false;
@@ -843,6 +862,7 @@ export class WorkerSurface implements RenderSurface {
       const p = this.pacer;
       out.features.coreWorker = { ...this.answered, maxInFlight: p.most, inFlight: p.inFlight, waits: p.waits, presented: p.presented, presentedAgeMs: p.presentedAgeMs, restarts: this.restarts };
     }
+    if (this.draws) out.draws = this.draws;
     const device = deviceReportOf(this);
     if (device) out.device = device;
     return out;

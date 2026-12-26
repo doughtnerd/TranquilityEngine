@@ -23,7 +23,7 @@ import { WorldScan, WorldWarnings } from "../frame/worldScan";
 import { PacketFeed, type PacketSink } from "./packetFeed";
 import { PageFrame } from "./pageFrame";
 import { workerClock } from "./pacing";
-import { WORKER_PROTOCOL, type FromWorker } from "./protocol";
+import { WORKER_PROTOCOL, type FrameAnswers, type FromWorker } from "./protocol";
 import { WorkerCore } from "./WorkerCore";
 
 /** Where a packet's `FrameSettings.max_frames_in_flight` is. */
@@ -188,7 +188,7 @@ describe("the page half of a World drawn in a worker, through the page-side modu
     await worker.handle({ type: "canvas", canvas: null, width: GRID.width, height: GRID.height });
     for (const [i, p] of after.entries()) {
       const buffer = p.slice().buffer;
-      await worker.handle({ type: "frame", id: i + 1, buffer, length: p.length, width: GRID.width, height: GRID.height });
+      await worker.handle({ type: "frame", id: i + 1, buffer, length: p.length, width: GRID.width, height: GRID.height, uploads: null, answers: null });
       for (let k = 0; k < 4; k++) await tick();
     }
     await worker.handle({ type: "dispose" });
@@ -199,7 +199,7 @@ describe("the page half of a World drawn in a worker, through the page-side modu
     expect(framed[0]).toMatchObject({ views: 2, instances: 2 * 8 });
   }, 60_000);
 
-  it("a steady frame allocates nothing in the packet's path", async () => {
+  it("a steady frame allocates nothing in the packet's path, takes no upload, and copies the worker's answers in place (W11)", async () => {
     await SceneManager.load("s.json");
     const world = WorldClass.require();
     cameras();
@@ -208,14 +208,22 @@ describe("the page half of a World drawn in a worker, through the page-side modu
     try {
       let n = 0;
       let sent = 0;
+      let uploads = 0;
+      // the worker's answers to each frame (W11), one buffer handed back each time, as the surface's pool does
+      const answers: FrameAnswers = { buffer: new ArrayBuffer(4096), planned: true, drawables: 512, groups: 0 };
+      new Uint32Array(answers.buffer).fill(0xffffffff);
       const frame = (): void => {
         n++;
         // the same cubes move every frame: the same rows, the same packet length
         for (let i = 0; i < moving.length; i++) moving[i]!.transform!.position.y = (n & 1) * 0.5;
         page.sync(world);
-        sent += page.frame(clock(n)).packet ? 1 : 0;
+        const made = page.frame(clock(n));
+        sent += made.packet ? 1 : 0;
+        if (made.uploads && n > 1) uploads++;
+        page.answered(answers, n, 2);
       };
       for (let i = 0; i < 400; i++) frame();
+      expect(uploads).toBe(0); // the cubes' mesh went with the first packet; a steady frame carries none
       // The packet's copy, in one sample: what the builtins `collect` calls allocate for it (a typed array's constructor,
       // `subarray`: builtins have no script, so their bytes are their own, under their caller's name). One sample, because
       // an optimised frame elides a view that does not escape, so a later sample would not see one made each frame.
@@ -224,7 +232,7 @@ describe("the page half of a World drawn in a worker, through the page-side modu
       });
       expect(copy.filter(([at]) => /^:[^:]*:[0-9]+ <- packetFeed\.ts:collect:/.test(at))).toEqual([]);
       // The page half's own code, once optimised (as the engine's other zero-allocation tests sample).
-      const allocated = await allocationsIn(/render\/core\/worker\/(packetFeed|pageFrame)\.ts/, () => {
+      const allocated = await allocationsIn(/render\/core\/worker\/(packetFeed|pageFrame|pageUploads)\.ts/, () => {
         for (let i = 0; i < 200; i++) frame();
       }, { tries: 40 });
       expect(allocated).toEqual([]);

@@ -147,6 +147,19 @@ async function pageModule(): Promise<Raw> {
 /** The page-side module's stand-in for the glue: it has none of the glue's calls. */
 const NO_GLUE = {} as Glue;
 
+/**
+ * Task W11: who takes the bytes the page's writers hand the page-side module ({@link CoreMemory.tap}): each is the
+ * caller's bytes copied out of the module's memory into a buffer of its own, the tap's to keep. Called for what the
+ * module took: a mesh's room committed, a texture allocated, a level taken (`texture_write` answered 1), a texture freed.
+ */
+export interface UploadTap {
+  /** Mesh `mesh`'s bytes as its room held them at the commit: vertices in `layout`, then indices from the next 4-byte boundary. */
+  meshCommitted(mesh: number, layout: number, vertexBytes: number, indexBytes: number, bytes: ArrayBuffer): void;
+  textureAllocated(texture: number, width: number, height: number, format: number, mips: number): void;
+  textureWritten(texture: number, mip: number, bytes: ArrayBuffer): void;
+  textureFreed(texture: number): void;
+}
+
 /** The module, its memory and the current views of every table. */
 export class CoreMemory {
   /**
@@ -244,9 +257,66 @@ export class CoreMemory {
       this.logCapacity = this.maskWords = 0;
       this.refresh();
     };
+    if (glue === NO_GLUE) this.tapBytes(call);
     this.call = call as unknown as CoreCalls;
     this.refresh();
   }
+
+  /**
+   * Task W11: the page-side module's bytes calls, watched for {@link CoreMemory.tap}. The module keeps no bytes (a mesh
+   * marked for picking keeps its own copy of positions and indices there), so while a tap is set the bytes a caller
+   * hands it are copied out first, into a buffer of their own the tap is given. Nothing is copied while none is set.
+   */
+  private tapBytes(call: Record<string, unknown>): void {
+    type Fn = (...args: number[]) => number;
+    const mesh_alloc = call.mesh_alloc as Fn | undefined, mesh_commit = call.mesh_commit as Fn | undefined;
+    const texture_alloc = call.texture_alloc as Fn | undefined, texture_write = call.texture_write as Fn | undefined, texture_free = call.texture_free as Fn | undefined;
+    /** Each mesh handle's room from `mesh_alloc` until its commit: address, vertex bytes, index bytes, layout. */
+    const rooms = new Map<number, readonly [number, number, number, number]>();
+    if (mesh_alloc && mesh_commit) {
+      call.mesh_alloc = (mesh: number, vertexBytes: number, indexBytes: number, layout: number): number => {
+        const at = mesh_alloc(mesh, vertexBytes, indexBytes, layout) >>> 0;
+        if (at !== 0 && this.tap) rooms.set(mesh, [at, vertexBytes, indexBytes, layout]);
+        return at;
+      };
+      call.mesh_commit = (mesh: number): number => {
+        const room = rooms.get(mesh);
+        if (room) {
+          rooms.delete(mesh);
+          const [at, vertexBytes, indexBytes, layout] = room;
+          // vertices, then indices from the next 4-byte boundary: the room as `mesh_alloc` laid it out
+          const length = Math.ceil(vertexBytes / 4) * 4 + indexBytes;
+          this.tap?.meshCommitted(mesh, layout, vertexBytes, indexBytes, new Uint8Array(this.memory.buffer, at, length).slice().buffer);
+        }
+        return mesh_commit(mesh);
+      };
+    }
+    if (texture_alloc && texture_write && texture_free) {
+      call.texture_alloc = (width: number, height: number, depth: number, format: number, mips: number): number => {
+        const texture = texture_alloc(width, height, depth, format, mips) >>> 0;
+        if (texture !== 0) this.tap?.textureAllocated(texture, width, height, format, mips);
+        return texture;
+      };
+      call.texture_write = (texture: number, mip: number, ptr: number, length: number): number => {
+        // copied before the call, which gives the staging block back
+        const bytes = this.tap ? new Uint8Array(this.memory.buffer, ptr >>> 0, length >>> 0).slice().buffer : null;
+        const taken = texture_write(texture, mip, ptr, length) >>> 0;
+        if (taken === 1 && bytes) this.tap?.textureWritten(texture, mip, bytes);
+        return taken;
+      };
+      call.texture_free = (texture: number): number => {
+        const status = texture_free(texture) >>> 0;
+        if (status === STATUS_OK) this.tap?.textureFreed(texture);
+        return status;
+      };
+    }
+  }
+
+  /**
+   * Task W11, the page-side module only: who is handed the bytes the page's writers give the module (`UploadTap`), the
+   * worker surface's page half while it lives; null: nobody, and nothing is copied.
+   */
+  tap: UploadTap | null = null;
 
   /** Grows by one each time a view was made again: views taken at another epoch are not the tables' any more. */
   get epoch(): number {

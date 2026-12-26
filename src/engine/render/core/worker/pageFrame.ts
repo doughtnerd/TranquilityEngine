@@ -12,20 +12,25 @@
  * writer's `sync`, `prepare` and `write` around `frame_begin`, `release` and `releaseWorld`, and the core's reserve for
  * a loader (`reserveObjects`). A part's throw is said once and the frame goes on without that step.
  *
- * **What does not run here:** `plan`, so no row writer's `apply`: the plan's answers (the visibility answer scripts
- * read, `frame/visibilityAnswer.ts`) are the worker's and do not come back yet (when they do, they ride the `framed` answer); the
- * presenter (the worker shows each canvas camera's view on its own present surface, `WorkerCore.ts`); the frame stats
- * part, the warm-up wait and the draws (the page module has no device: no pass timings, no pipelines, no draw log; the
- * worker reads its own frame stats and sends them with each answer, task W4′, `protocol.ts`); the render features (`coreFeatures.ts`: what they draw goes through the
- * render host's device-side services, which the worker does not receive yet: said once on the console). Mesh bytes
- * (`CoreHost.meshAlloc`, `meshCommit`) stay on the page, which has no device to take them: the worker's geometry pass
- * (C7b) needs them sent (not yet: they ride neither the packet nor a message).
+ * **What does not run here:** `plan`; the presenter (the worker shows each canvas camera's view on its own present
+ * surface, `WorkerCore.ts`); the frame stats part, the warm-up wait and the draws (the page module has no device: no
+ * pass timings, no pipelines, no draw log; the worker reads its own frame stats and draws and sends them with each
+ * answer, `protocol.ts`); the render features (`coreFeatures.ts`: what they draw goes through the render host's
+ * device-side services, which the worker does not receive yet: said once on the console).
+ *
+ * **The bytes** (task W11): the mesh bytes and texture levels the row writers hand the page module (`CoreHost.meshAlloc`
+ * and `meshCommit`, the `texture_*` calls) are copied out of it for the worker (`CoreMemory.tap`, `pageUploads.ts`) and
+ * ride the next packet sent, applied in the worker before its rows ({@link PageFrame.frame}'s `uploads`). After a device
+ * replaced in the worker or a worker started again ({@link PageFrame.deviceReplaced}) the writers hand them over again.
+ *
+ * **The answers** (task W11): the row writers' `apply` runs when the worker answers a frame ({@link PageFrame.answered}),
+ * after the worker's plan's answers (the drawables' `vis_mask`, the LOD groups' `level` and `hidden`) are copied into
+ * the page module's own columns, where `frame/visibilityAnswer.ts` reads them: the answer of the frame the worker drew
+ * last, one or two page frames before the one the page builds (the frames in flight, `pacing.ts`).
  *
  * The page-side module holds one staging store (`CoreBusyError`): a second World drawn in a worker waits for the first,
  * as `CoreSurface` does for the browser build, which a World drawn on the page (or a worker that could not start)
- * keeps; the two do not wait for each other. Mesh bytes and texture levels stay on the page (the module has no
- * texture calls, so `frame/materialTextures.ts` sends none): the worker's geometry and textures need them sent (see
- * the task's report).
+ * keeps; the two do not wait for each other.
  */
 import type { Component } from "../../../core/Component";
 import type { ProjectSettings } from "../../../core/settings";
@@ -36,7 +41,17 @@ import type { CoreFeed } from "../feeds";
 import { CoreRenderHost } from "../frame/CoreRenderHost";
 import { coreFrameHooks, type CoreFrameContext, type RowWriter, type RowWriterFactory } from "../frame/hooks";
 import { WorldScan, WorldWarnings } from "../frame/worldScan";
+import { DRAWABLE, LOD_GROUP } from "../abi";
 import { PacketFeed, type Packet, type PacketSink } from "./packetFeed";
+import { PageUploads } from "./pageUploads";
+import type { FrameAnswers, Upload } from "./protocol";
+
+/** A frame of the page half: its summary, the packet to send (null: none) and the uploads that go with it (null: none). */
+export interface PageFrameResult {
+  summary: PlanResult;
+  packet: Packet | null;
+  uploads: { readonly uploads: readonly Upload[]; readonly transfer: ArrayBuffer[] } | null;
+}
 
 /** What the page half is made with: the surface's. */
 export interface PageFrameParts {
@@ -91,6 +106,13 @@ export class PageFrame {
   private readonly scan: WorldScan;
   private rowWriters: RowWriter[] = [];
   private readonly packets: PacketFeed;
+  /** The bytes the row writers handed the page module, for the next packet sent (`pageUploads.ts`). */
+  private readonly uploads = new PageUploads();
+  /** A view of each answers buffer the worker handed back, while the buffer lives: its bytes and its words. */
+  private readonly answerBytes = new WeakMap<ArrayBuffer, Uint8Array>();
+  private readonly answerWords = new WeakMap<ArrayBuffer, Uint32Array>();
+  /** The summary the row writers' `apply` is given for a frame the worker answered. */
+  private readonly answeredSummary: PlanResult = { frame: 0, refused: false, fullResync: false, viewCount: 0, passCount: 0, rangeCount: 0, instanceCount: 0, casterCount: 0, movedCount: 0, drawCalls: 0, triangles: 0, stageUs: new Uint32Array(6) };
   /** "The worker build runs no render feature yet" was said. */
   private featuresSaid = false;
 
@@ -149,6 +171,7 @@ export class PageFrame {
 
   private begin(host: CoreHost, factories: (RowWriterFactory | null)[]): void {
     this.host = host;
+    host.memory.tap = this.uploads; // before any writer hands the module a byte
     const parts = this.parts;
     const renderHost = (this.renderHost = new CoreRenderHost({ core: host, settings: parts.settings, cannotDraw: this.cannotDraw, pixelGrid: parts.pixelGrid, world: parts.world }));
     const context: CoreFrameContext = { host, renderHost, cannotDraw: this.cannotDraw, settings: parts.settings, pixelGrid: parts.pixelGrid };
@@ -166,7 +189,7 @@ export class PageFrame {
   sync(world: World): void {
     if (!this.featuresSaid) {
       this.featuresSaid = true;
-      console.warn("[myco] Graphics.renderCore.worker is on: the core frame's worker build draws the World's rows only; its render features (particles, sprites, UI and the rest) and mesh bytes do not reach the worker yet (task W2).");
+      console.warn("[myco] Graphics.renderCore.worker is on: the core frame's worker build draws the World's meshes only; its render features (particles, sprites, UI and the rest) do not reach the worker yet (task W2).");
     }
     this.scan.sync(world);
     const writers = this.rowWriters;
@@ -184,19 +207,63 @@ export class PageFrame {
    * The page's frame: the row writers' rows, packed for the worker (null when there is no packet to send: the frame
    * was refused, the worker holds as many as it may, or the packet did not fit), and the frame's summary (its number
    * and whether it was refused: the page plans nothing). The packet is the feed's object, filled again by the next frame.
+   * With a packet, `uploads` are the bytes handed the page module since the last packet, to post with it (their lists
+   * are handed over); without one they wait for the next.
    */
-  frame(clock: FrameClock): { summary: PlanResult; packet: Packet | null } {
+  frame(clock: FrameClock): PageFrameResult {
     const summary = this.host.frame(clock);
-    this.result.summary = summary;
-    this.result.packet = this.packets.collect(this.host, summary);
-    return this.result;
+    const result = this.result;
+    result.summary = summary;
+    result.packet = this.packets.collect(this.host, summary);
+    result.uploads = result.packet ? this.uploads.take() : null;
+    return result;
   }
 
-  private readonly result: { summary: PlanResult; packet: Packet | null } = { summary: null as unknown as PlanResult, packet: null };
+  private readonly result: PageFrameResult = { summary: null as unknown as PlanResult, packet: null, uploads: null };
 
   /** The worker missed a packet (it dropped one, or one was lost): the next packet brings it whole. */
   resyncNext(): void {
     this.packets.resyncNext();
+  }
+
+  /**
+   * The worker's core is on another device, or a new worker took the old one's place: it holds none of the bytes the
+   * writers handed over, so they hand them over again (`CoreHost.deviceReplacedElsewhere`), and the next packet brings
+   * the tables whole.
+   */
+  deviceReplaced(): void {
+    this.host.deviceReplacedElsewhere();
+    this.packets.resyncNext();
+  }
+
+  /**
+   * The worker answered frame `frame` it planned with `views` view rows: its `answers` copied into the page module's
+   * own columns (the drawables' `vis_mask`, the LOD groups' `level` and `hidden`: columns only a plan writes, which no
+   * packet carries), then every row writer's `apply`, as after a plan on the page.
+   */
+  answered(answers: FrameAnswers, frame: number, views: number): void {
+    if (!answers.planned) return;
+    const host = this.host, buffer = answers.buffer;
+    let words = this.answerWords.get(buffer), bytes = this.answerBytes.get(buffer);
+    if (!words || !bytes) {
+      words = new Uint32Array(buffer, 0, buffer.byteLength >>> 2);
+      bytes = new Uint8Array(buffer);
+      this.answerWords.set(buffer, words);
+      this.answerBytes.set(buffer, bytes);
+    }
+    const visMask = host.table(DRAWABLE).visMask;
+    const rows = Math.min(answers.drawables, visMask.length, words.length);
+    for (let i = 0; i < rows; i++) visMask[i] = words[i]!;
+    const groups = host.table(LOD_GROUP), at = answers.drawables * 4, n = answers.groups;
+    const count = Math.min(n, groups.level.length, Math.max(0, (bytes.length - at) >> 1));
+    for (let i = 0; i < count; i++) {
+      groups.level[i] = bytes[at + i]!;
+      groups.hidden[i] = bytes[at + n + i]!;
+    }
+    const summary = this.answeredSummary;
+    summary.frame = frame;
+    summary.viewCount = views;
+    this.writers.apply(host, summary);
   }
 
   release(c: Component): void {
@@ -229,6 +296,8 @@ export class PageFrame {
     this.rowWriters = [];
     this.renderHost?.dispose();
     this.renderHost = null;
+    if (this.host.memory.tap === this.uploads) this.host.memory.tap = null;
+    this.uploads.clear();
     this.host.dispose();
   }
 

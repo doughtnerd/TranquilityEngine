@@ -1,0 +1,118 @@
+// Task W11: the worker's end of a frame's uploads (`workerAssets.ts`), driven as `WorkerCore.run` drives it over the
+// core's null-device build: the uploads handed the core before `frame_begin`, the material rows mapped after the packet
+// is applied (here: written by the test, as `packet_apply` writes the page's rows by their handles). A page texture's
+// level makes the worker's core a texture of its own, whose handle the material rows that name the page's texture get,
+// marked written so the core reads them that frame; a free gives the fallback back. What the page sends and when is
+// `WorkerSurface.test.ts`' (W11 cases).
+import { afterEach, describe, expect, it } from "vitest";
+import { MATERIAL, MATERIAL_SURFACE_OPAQUE, STATUS_OK } from "../abi";
+import { CoreHost, type FrameCapacities, type FrameInputs } from "../CoreHost";
+import { HANDLE_INDEX_MASK } from "../MeshWriter";
+import type { Upload } from "./protocol";
+import { WorkerAssets } from "./workerAssets";
+
+function capacities(over: Partial<FrameCapacities> = {}): FrameCapacities {
+  return { drawables: 0, batches: 0, meshes: 0, submeshes: 0, materials: 4, views: 0, passes: 0, cascades: 0, visSlots: 0, instances: 0, ranges: 0, casters: 0, arenaBytes: 0, logRows: 0, ...over };
+}
+
+function settings(frame: number): FrameInputs {
+  return { frame, dt: 1 / 60, time: frame / 60, viewCount: 0, passCount: 0, cascadeCount: 0, renderOrigin: new Float64Array(3), settleFrames: 0, fullResync: false };
+}
+
+/** Page texture handles (the page module's, `render-page`'s `textures.rs`), chosen apart from the worker core's first. */
+const PAGE_ALBEDO = (3 << 16) | 7;
+const PAGE_NORMAL = (2 << 16) | 9;
+
+/** Level 0 of a 4 × 2 page texture (32 bytes), as the page sends it. */
+const level = (texture: number, format = 1): Upload => ({ kind: "texture", texture, width: 4, height: 2, format, mips: 0, mip: 0, bytes: new Uint8Array(32).fill(9).buffer });
+
+const made: CoreHost[] = [];
+afterEach(() => {
+  for (const host of made.splice(0)) host.dispose();
+});
+
+async function workerHost(): Promise<CoreHost> {
+  const host = await CoreHost.create([], { device: "null", wholeFrame: true });
+  made.push(host);
+  expect(host.attachNullDevice()).toBe(STATUS_OK);
+  return host;
+}
+
+/** The material row's four texture columns as the worker's core reads them. */
+function columns(host: CoreHost, handle: number): number[] {
+  const t = host.memory.views(MATERIAL), row = handle & HANDLE_INDEX_MASK;
+  return [t.baseColorTexture[row]!, t.normalTexture[row]!, t.metalRoughTexture[row]!, t.emissiveTexture[row]!];
+}
+
+/** The page's packet writing material row `handle` with these page texture handles (as `packet_apply` does). */
+function packetWrites(host: CoreHost, handle: number, base: number, normal: number): void {
+  host.meshes.writeMaterial(handle, MATERIAL_SURFACE_OPAQUE, 0, 0, 0, [1, 1, 0, 0], 1);
+  const t = host.memory.views(MATERIAL), row = handle & HANDLE_INDEX_MASK;
+  t.baseColorTexture[row] = base;
+  t.normalTexture[row] = normal;
+}
+
+/** Whether row `handle` is in the material table's log this frame: what the core reads as written. */
+function logged(host: CoreHost, handle: number): boolean {
+  const log = host.memory.log(MATERIAL.id);
+  const rows = Array.from(log.subarray(1, 1 + Math.min(log[0]!, host.memory.logRows)));
+  return rows.includes(handle & HANDLE_INDEX_MASK);
+}
+
+describe("the worker's uploads and texture handles (W11)", () => {
+  it("binds a page texture's handle in a material row once its level has made the core's texture, and the fallback after its free", async () => {
+    const host = await workerHost();
+    const assets = new WorkerAssets();
+    // Frame 1: the packet names page textures the worker has no level of yet: the fallback (0).
+    expect(host.beginFrame(capacities(), settings(1))).toBe(true);
+    const material = host.alloc(MATERIAL.id);
+    packetWrites(host, material, PAGE_ALBEDO, PAGE_NORMAL);
+    assets.mapRows(host, false);
+    expect(columns(host, material)).toEqual([0, 0, 0, 0]);
+    expect(host.plan().refused).toBe(false);
+
+    // Frame 2: the albedo's level arrives before the packet (which writes no material row): the row gets the core's
+    // handle and is marked written, so the core reads it this frame.
+    assets.apply(host, [level(PAGE_ALBEDO)]);
+    expect(host.beginFrame(capacities(), settings(2))).toBe(true);
+    assets.mapRows(host, false);
+    const [albedo, normal] = columns(host, material);
+    expect(albedo).not.toBe(0);
+    expect(albedo).not.toBe(PAGE_ALBEDO); // the core's own handle, not the page's
+    expect(normal).toBe(0);
+    expect(logged(host, material)).toBe(true);
+    expect(host.plan().refused).toBe(false);
+
+    // Frame 3: the normal's level (a data texture): bound beside the albedo, which keeps its handle.
+    assets.apply(host, [level(PAGE_NORMAL, 2)]);
+    expect(host.beginFrame(capacities(), settings(3))).toBe(true);
+    assets.mapRows(host, false);
+    const both = columns(host, material);
+    expect(both[0]).toBe(albedo);
+    expect(both[1]).not.toBe(0);
+    expect(both[1]).not.toBe(albedo);
+    expect(host.plan().refused).toBe(false);
+
+    // Frame 4: nothing arrives and the packet writes nothing: the row is left as it is, not written again.
+    expect(host.beginFrame(capacities(), settings(4))).toBe(true);
+    assets.mapRows(host, false);
+    expect(columns(host, material)).toEqual(both);
+    expect(logged(host, material)).toBe(false);
+    expect(host.plan().refused).toBe(false);
+
+    // Frame 5: the page rewrites the row (a resync brings every row whole): mapped from the page's handles again.
+    expect(host.beginFrame(capacities(), settings(5))).toBe(true);
+    packetWrites(host, material, PAGE_ALBEDO, PAGE_NORMAL);
+    assets.mapRows(host, true);
+    expect(columns(host, material)).toEqual(both);
+    expect(host.plan().refused).toBe(false);
+
+    // Frame 6: the page frees its albedo: the core's texture is freed and the row falls back, marked written.
+    assets.apply(host, [{ kind: "textureFree", texture: PAGE_ALBEDO }]);
+    expect(host.beginFrame(capacities(), settings(6))).toBe(true);
+    assets.mapRows(host, false);
+    expect(columns(host, material)).toEqual([0, both[1], 0, 0]);
+    expect(logged(host, material)).toBe(true);
+    expect(host.plan().refused).toBe(false);
+  });
+});

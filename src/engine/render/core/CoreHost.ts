@@ -393,6 +393,15 @@ export class CoreHost {
     return this.attaches;
   }
 
+  /**
+   * Task W11, the page host of a World drawn in a worker: the core that draws this host's rows is on another device (a
+   * device replaced in the worker, or a worker started again), so {@link deviceAttaches} moves as for an attach here and
+   * the writers hand their bytes over again.
+   */
+  deviceReplacedElsewhere(): void {
+    if (!this.disposed) this.attaches++;
+  }
+
   private attaches = 0;
   private disposed = false;
   private refused = false;

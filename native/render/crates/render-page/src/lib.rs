@@ -38,6 +38,8 @@
 //! | `plan_views` | A0 | [`Page::plan_views`] (`render_plan::views::plan_block`) |
 //! | `mesh_alloc`, `mesh_commit` | A1 | [`Page::mesh_alloc`], [`Page::mesh_commit`] (the geometry store) |
 //! | `query_ray`, `query_bounds`, `query_rect`, `query_probe_ray_down` | A0 | [`Page`]'s queries (`render_plan::query`) |
+//! | `texture_alloc`, `texture_stage` | A1 | the page's texture handles, the staging block a level is written into (`textures.rs`, task W11) |
+//! | `texture_write`, `texture_free` | A0 | whether a level is taken; a handle ended (`textures.rs`) |
 //!
 //! **The addresses are 32 bits because the module is wasm32.** The crate also builds for the host, where the native
 //! tests call [`Page`]; there an export's address means nothing but 0.
@@ -61,6 +63,7 @@ mod page;
 #[allow(dead_code, unused_imports, clippy::all)]
 #[path = "../../render-core/src/scene/mod.rs"]
 mod scene;
+mod textures;
 
 use frame::{Core, FrameContext, Stage};
 pub use page::Page;
@@ -351,6 +354,42 @@ pub extern "C" fn mesh_alloc(mesh: u32, vertex_bytes: u32, index_bytes: u32, lay
 #[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub extern "C" fn mesh_commit(mesh: u32) {
     with((), |p| p.mesh_commit(mesh));
+}
+
+/// `texture_alloc(w, h, d, fmt, mips) -> u32` (A1: its slots may grow the memory; no table moves): a handle for a material texture, as the core's (`textures.rs`); 0 when refused. Nothing is made: the worker's core
+/// makes the texture from the levels the host sends it.
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn texture_alloc(w: u32, h: u32, d: u32, fmt: u32, mips: u32) -> u32 {
+    with(0, |p| p.textures.alloc(w, h, d, fmt, mips))
+}
+
+/// `texture_stage(len) -> u32` (A1): the address of `len` bytes where the host writes one level before
+/// `texture_write` names it. Valid until the next `texture_stage`, `texture_write` or `texture_free`; 0 when refused.
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn texture_stage(len: u32) -> u32 {
+    with(0, |p| address(p.textures.stage(len)))
+}
+
+/// `texture_write(tex, mip, ptr, len) -> u32` (A0): 1 when level `mip` of `tex` takes `len` bytes (as the core with a
+/// device answers), 0 when not. The bytes are not read: the host copies them out for the worker first. Gives the
+/// staging block back.
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn texture_write(tex: u32, mip: u32, _ptr: u32, len: u32) -> u32 {
+    with(0, |p| p.textures.write(tex, mip, len))
+}
+
+/// `texture_free(tex) -> u32` (A0): ends `tex`; its slot goes to a later texture with the next generation. A status:
+/// `NotInitialised` without a page, `BadArgument` for a handle that is not live, `Ok`.
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn texture_free(tex: u32) -> u32 {
+    with(Status::NotInitialised, |p| {
+        if p.textures.free(tex) {
+            Status::Ok
+        } else {
+            Status::BadArgument
+        }
+    })
+    .code()
 }
 
 /// `query_ray(ray_ptr, mask, out_ptr, cap) -> u32` (A0): the hits of the `QueryRay` at `ray_ptr`, nearest first, into

@@ -16,7 +16,9 @@
 //! - `mesh_alloc` and `mesh_commit` give the decoder room for a mesh's bytes and, at the commit, keep a copy of its
 //!   positions and indices when the mesh row has `mesh_flags::HAS_CPU_COPY` (and drop the copy when it has not), so
 //!   the queries test rays against triangles; the room is given back at the commit (there is no device to upload to);
-//! - the queries are `render_plan::query`'s, over a `Scene` made of the scene's columns as they are when asked.
+//! - the queries are `render_plan::query`'s, over a `Scene` made of the scene's columns as they are when asked;
+//! - `texture_alloc`, `texture_stage`, `texture_write` and `texture_free` hand out and check texture handles as the
+//!   core's table does, with no texture behind them (`textures.rs`; the worker's core makes the textures, task W11).
 //!
 //! **World boxes.** `world_bounds` is a column only the core's plan writes, and the page runs no plan: every query
 //! recomputes a drawable's box from its matrix and its mesh's local box (the queries' rule for a row written since the
@@ -36,6 +38,7 @@ use render_plan::views::{self, ViewPlanner};
 
 use crate::frame::Core;
 use crate::scene::{self, packet, SceneOut, SceneState};
+use crate::textures::Textures;
 
 /// The room `mesh_alloc` gave a mesh row, until its commit.
 #[derive(Debug, Default)]
@@ -72,6 +75,8 @@ pub struct Page {
     /// A non-zero byte for each mesh row: the queries read every mesh row as written since the last plan, so they
     /// recompute every world box (see the module's doc).
     recompute: Vec<u8>,
+    /// The texture handles the page's material texture source is given (`textures.rs`, task W11).
+    pub(crate) textures: Textures,
 }
 
 /// Column `column` of table `table` in `scene` as a slice of its rows (empty before the table has any).

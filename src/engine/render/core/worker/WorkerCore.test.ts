@@ -104,7 +104,7 @@ async function pageCore(): Promise<{ host: CoreHost; feed: PacketFeed; frame: (n
 }
 
 /** A `frame` message of `packet` with the page's id, built for 640 × 360 unless said. */
-const frameOf = (id: number, packet: { buffer: ArrayBuffer; length: number }, width = 640, height = 360): ToWorker => ({ type: "frame", id, buffer: packet.buffer, length: packet.length, width, height });
+const frameOf = (id: number, packet: { buffer: ArrayBuffer; length: number }, width = 640, height = 360): ToWorker => ({ type: "frame", id, buffer: packet.buffer, length: packet.length, width, height, uploads: null, answers: null });
 
 const framed = (said: FromWorker[]) => said.filter((m): m is Extract<FromWorker, { type: "framed" }> => m.type === "framed");
 
