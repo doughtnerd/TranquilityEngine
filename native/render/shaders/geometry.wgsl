@@ -382,7 +382,11 @@ struct Surface {
 fn evaluate_surface(in: VertexOut, front: bool) -> Surface {
     var surface: Surface;
     let dp1 = dpdx(in.world_position);
-    let dp2 = dpdy(in.world_position);
+    // Babylon draws its targets the other way up (its rows are turned round before a comparison), so its `dFdy` runs
+    // against this frame's: the derivative along y is negated wherever its direction is read (the face normal and the
+    // normal map's frame), so both come out as Babylon's. Measured on a GPU, 2026-12-26: a flat normal-map texel gave
+    // the tangent-space x and y negated without it.
+    let dp2 = -dpdy(in.world_position);
 #ifdef UV
     let uv = in.uv;
 #endif
@@ -405,7 +409,7 @@ fn evaluate_surface(in: VertexOut, front: bool) -> Surface {
 #endif
     let tbn_uv = select(-uv, uv, front);
     let duv1 = dpdx(tbn_uv);
-    let duv2 = dpdy(tbn_uv);
+    let duv2 = -dpdy(tbn_uv); // as `dp2`: along Babylon's y
 #endif
 #ifdef EMISSIVE_MAP
     let emissive_texel = textureSample(emissive_texture, emissive_sampler, uv);

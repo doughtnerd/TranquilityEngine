@@ -1,0 +1,114 @@
+The reference harness, the core frame against Babylon's (task F6): 2026-12-26T07:34:12.442Z
+sample playground3d; build C:\Users\chris\git\tranquility_engine\.claude\worktrees\scripting-gaps-a49e1a\test-results\render-core-frame\player-playground3d; browser msedge 159.0.4402.78; page 1280x720
+held: the default World starts paused (bootstrap.worlds[0].timeScale 0): Time.time is 0 in every frame; the tier "Harness" is the default (no anti-aliasing, shadows, GI, dynamic resolution, crossfade, volumetrics or occlusion culling)
+arms: babylon 2 load(s), Graphics.quality Harness, renderCore extraction=false casterFeed=false cascades=false frame=false; core 2 load(s), Graphics.quality Harness, renderCore extraction=false casterFeed=false cascades=false frame=true
+stations: scene, yaw15; sets: geometry, colour; 2 capture(s) a station and set in each load; 120 presented frames held before a set's first capture, 30 between captures
+
+scene held: the same clock, camera poses and mesh renderer poses in every capture of a station
+noise floor near zero: yes, Babylon against Babylon is within §10.2 (i) at every target it made
+102 target file(s) of later captures deleted once compared (--keep-targets keeps them)
+
+scene / geometry / camera 0:
+  depth: ABOVE THE NOISE FLOOR
+    core vs Babylon:    mean 2.60e-8, max 2.38e-7, 0 % over 1.00e-5, depth 4 steps (2 pairs)
+    Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair); across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (2 pairs)
+    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (3 pairs)
+    difference image:   diff/scene.geometry.cam0.depth.png
+  gbuffer.view_depth: ABOVE THE NOISE FLOOR
+    core vs Babylon:    mean 5.92e-8, max 1.46e-4, 1.30e-3 % over 1.00e-5 (2 pairs)
+    Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1.00e-5 (1 pair); across loads mean 0, max 0, 0 % over 1.00e-5 (2 pairs)
+    core vs core:       mean 0, max 0, 0 % over 1.00e-5 (3 pairs)
+    difference image:   diff/scene.geometry.cam0.gbuffer.view_depth.png
+  gbuffer.normal: ABOVE THE NOISE FLOOR
+    core vs Babylon:    mean 2.43e-9, max 7.32e-4, 4.77e-3 % over 1.00e-5 (2 pairs)
+    Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1.00e-5 (1 pair); across loads mean 0, max 0, 0 % over 1.00e-5 (2 pairs)
+    core vs core:       mean 0, max 0, 0 % over 1.00e-5 (3 pairs)
+    difference image:   diff/scene.geometry.cam0.gbuffer.normal.png
+  gbuffer.velocity: EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 0, max 0, 0 % over 1.00e-5 (2 pairs)
+    Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1.00e-5 (1 pair); across loads mean 0, max 0, 0 % over 1.00e-5 (2 pairs)
+    core vs core:       mean 0, max 0, 0 % over 1.00e-5 (3 pairs)
+    difference image:   diff/scene.geometry.cam0.gbuffer.velocity.png
+  gbuffer.reflectivity: ABOVE THE NOISE FLOOR
+    core vs Babylon:    mean 0.0497, max 38, 0.523 % over 1 (2 pairs)
+    Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1 (1 pair); across loads mean 0, max 0, 0 % over 1 (2 pairs)
+    core vs core:       mean 0, max 0, 0 % over 1 (3 pairs)
+    difference image:   diff/scene.geometry.cam0.gbuffer.reflectivity.png
+  gbuffer.albedo: ABOVE THE NOISE FLOOR
+    core vs Babylon:    mean 0.5439, max 219, 0.523 % over 1 (2 pairs)
+    Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1 (1 pair); across loads mean 0, max 0, 0 % over 1 (2 pairs)
+    core vs core:       mean 0, max 0, 0 % over 1 (3 pairs)
+    difference image:   diff/scene.geometry.cam0.gbuffer.albedo.png
+
+yaw15 / geometry / camera 0:
+  depth: EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 3.25e-10, max 5.96e-8, 0 % over 1.00e-5, depth 1 steps (2 pairs)
+    Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair); across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (2 pairs)
+    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (3 pairs)
+    difference image:   diff/yaw15.geometry.cam0.depth.png
+  gbuffer.view_depth: EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 5.65e-8, max 7.63e-6, 0 % over 1.00e-5 (2 pairs)
+    Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1.00e-5 (1 pair); across loads mean 0, max 0, 0 % over 1.00e-5 (2 pairs)
+    core vs core:       mean 0, max 0, 0 % over 1.00e-5 (3 pairs)
+    difference image:   diff/yaw15.geometry.cam0.gbuffer.view_depth.png
+  gbuffer.normal: ABOVE THE NOISE FLOOR
+    core vs Babylon:    mean 8.40e-10, max 2.44e-4, 2.82e-3 % over 1.00e-5 (2 pairs)
+    Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1.00e-5 (1 pair); across loads mean 0, max 0, 0 % over 1.00e-5 (2 pairs)
+    core vs core:       mean 0, max 0, 0 % over 1.00e-5 (3 pairs)
+    difference image:   diff/yaw15.geometry.cam0.gbuffer.normal.png
+  gbuffer.velocity: EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 0, max 0, 0 % over 1.00e-5 (2 pairs)
+    Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1.00e-5 (1 pair); across loads mean 0, max 0, 0 % over 1.00e-5 (2 pairs)
+    core vs core:       mean 0, max 0, 0 % over 1.00e-5 (3 pairs)
+    difference image:   diff/yaw15.geometry.cam0.gbuffer.velocity.png
+  gbuffer.reflectivity: ABOVE THE NOISE FLOOR
+    core vs Babylon:    mean 0.0616, max 38, 0.648 % over 1 (2 pairs)
+    Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1 (1 pair); across loads mean 0, max 0, 0 % over 1 (2 pairs)
+    core vs core:       mean 0, max 0, 0 % over 1 (3 pairs)
+    difference image:   diff/yaw15.geometry.cam0.gbuffer.reflectivity.png
+  gbuffer.albedo: ABOVE THE NOISE FLOOR
+    core vs Babylon:    mean 0.6739, max 219, 0.648 % over 1 (2 pairs)
+    Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1 (1 pair); across loads mean 0, max 0, 0 % over 1 (2 pairs)
+    core vs core:       mean 0, max 0, 0 % over 1 (3 pairs)
+    difference image:   diff/yaw15.geometry.cam0.gbuffer.albedo.png
+
+scene / colour / camera 0:
+  scene_colour: ABOVE THE NOISE FLOOR
+    core vs Babylon:    mean 0.0224, max 1.1523, 22.285 % over 1.00e-5 (2 pairs)
+    Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1.00e-5 (1 pair); across loads mean 0, max 0, 0 % over 1.00e-5 (2 pairs)
+    core vs core:       mean 0, max 0, 0 % over 1.00e-5 (3 pairs)
+    difference image:   diff/scene.colour.cam0.scene_colour.png
+  finish: ABOVE THE NOISE FLOOR
+    core vs Babylon:    mean 4.5203, max 70, 22.285 % over 1, picture MAE 6.0271 levels and 22.2566 % over 8 (2 pairs)
+    Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (1 pair); across loads mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (2 pairs)
+    core vs core:       mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (3 pairs)
+    difference image:   diff/scene.colour.cam0.finish.png
+    note: Babylon's is bgra8unorm, the core's rgba8unorm
+    note: Babylon drew no finish texture: its canvas at the camera's rectangle stands for it
+  canvas: ABOVE THE NOISE FLOOR
+    core vs Babylon:    mean 4.5203, max 70, 22.285 % over 1, picture MAE 6.0271 levels and 22.2566 % over 8 (2 pairs)
+    Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (1 pair); across loads mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (2 pairs)
+    core vs core:       mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (3 pairs)
+    difference image:   diff/scene.colour.cam0.canvas.png
+
+yaw15 / colour / camera 0:
+  scene_colour: ABOVE THE NOISE FLOOR
+    core vs Babylon:    mean 0.025, max 1.2559, 24.1682 % over 1.00e-5 (2 pairs)
+    Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1.00e-5 (1 pair); across loads mean 0, max 0, 0 % over 1.00e-5 (2 pairs)
+    core vs core:       mean 0, max 0, 0 % over 1.00e-5 (3 pairs)
+    difference image:   diff/yaw15.colour.cam0.scene_colour.png
+  finish: ABOVE THE NOISE FLOOR
+    core vs Babylon:    mean 4.9593, max 70, 24.1682 % over 1, picture MAE 6.6124 levels and 24.1276 % over 8 (2 pairs)
+    Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (1 pair); across loads mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (2 pairs)
+    core vs core:       mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (3 pairs)
+    difference image:   diff/yaw15.colour.cam0.finish.png
+    note: Babylon's is bgra8unorm, the core's rgba8unorm
+    note: Babylon drew no finish texture: its canvas at the camera's rectangle stands for it
+  canvas: ABOVE THE NOISE FLOOR
+    core vs Babylon:    mean 4.9593, max 70, 24.1682 % over 1, picture MAE 6.6124 levels and 24.1276 % over 8 (2 pairs)
+    Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (1 pair); across loads mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (2 pairs)
+    core vs core:       mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (3 pairs)
+    difference image:   diff/yaw15.colour.cam0.canvas.png
+
+targets: 14 above the noise floor, 4 equal within §10.2 (i)
+DONE: every load ran; the rows above are recorded, not gated (CM1's exit check is judged at wave 4)
