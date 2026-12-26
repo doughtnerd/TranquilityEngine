@@ -327,6 +327,41 @@ The log of [the core frame's plan](2026-12-core-frame.md). The log of stages (a)
     (visibility) do not come back to the page until W2; a frame skipped while the worker is busy makes the next
     packet a full resync (the alternative, merging packets, is B17's).
 
+### Wave 3, second batch: the last merges and the first comparison (2026-12-26)
+
+- **Merged:** the harness's conventions (`cm1/f6-conventions`: every Babylon target but its canvas is flipped top
+  to bottom before it is compared, since Babylon draws its render targets with y turned round; `--compare RUN_DIR`
+  re-compares a kept run offline; 90 tool tests), layout revision 9 (`cm1/rev9`, ABI `0xfede68a0`: view
+  `tone_curve` and `exposure`, material `uv_rotation`, vertex layouts with a colour, the LOD group's `level`
+  and `hidden`, the draw log's viewport and scissor, `shaders_made`, `key_of`, the tone map drawing every
+  camera; the View table is full at 32 columns), C15's texture half (`cm1/c15-textures`) and the TypeScript joins
+  (`cm1/w3-join-ts`). All seven of wave 3's tasks are in.
+- **The first comparison against Babylon** (playground, held scene, Edge): Babylon against Babylon 0 and core
+  against core 0 at every target. The geometry pass's differences from Babylon, ranked: (1) **the front face was
+  inverted** (back faces drawn, the single-sided ground culled): fixed by the coordinator (`gbuffer.rs`: a plain
+  instance is counter-clockwise in framebuffer space, as the cascades pass's unflipped target), expectations
+  swapped; (2) view depth cleared to 0 where Babylon clears the far plane (the Rust join); (3) the geometry flags
+  0 where Babylon writes receives-decals (the TypeScript join, merged); (4) the Pillar's shader-graph material
+  draws the default surface (D6, expected). Depth range, view-space normals, linear albedo and reflectivity and
+  velocity already agreed.
+- **Checks on the merged whole** (before the joins): cargo 769 pass, 0 fail, 1 ignored, 153 targets; modules
+  761,620 / 628,892 / 50,455 bytes, hash ok; then 6 unit tests and 1 module test failed at joins, all expected
+  (the tone map's second camera in the draws' expectations, the texture source's Node test, the export lists).
+  **After the TypeScript joins:** tsc clean; Vitest `src/engine/render` and the guards 337 files, 2,763 pass,
+  0 fail, 1 skipped.
+- **Human-days (est.):** layout revision 9: 6 to 7; C15's texture half: 5 to 6; harness conventions: 1; the
+  TypeScript joins: 2.
+- **Carried:**
+  - *Per-mesh geometry flags* need a drawable column `geometryFlags` (u8, written by TS, read an instance by
+    the geometry pass; default receives-decals; `MeshRenderer.receiveDecals === false` clears bit 0, the planar
+    receiver sets bit 1): the next layout revision. Until then every opaque row writes receives-decals.
+  - *uv rotation* is written for a model surface's animated texture transform only (Babylon's builtin material
+    never sets it); renderer overrides of `textureTransform.*` are not written to rows; the template does not
+    read `uv_rotation` yet.
+  - *Exposure:* the view column holds the compensation multiplier; automatic exposure is not modelled (CM6).
+  - *Vertex layouts 4 to 7* differ from `api-and-models.md:701`: the design file is corrected at CM1's exit.
+  - *The LOD answer* is tested for near, culled and behind only, not against Babylon's level numbers.
+
 ## Lessons
 
 - **Check that every test target printed a result.** A target that aborts (an allocation refused, a stack
