@@ -32,6 +32,12 @@
 //! | 9 | [`gpu`] | the GPU context: buffer and texture pools, the bind-group cache, labels (R24) | C3 |
 //! | 10 | [`pipeline`] | the pipeline manager (stub until C4a) | C4a |
 //! | 11 | [`passes`] | what the core draws (the main light's cascades), and drawing it | P7b |
+//! | 12 | [`graph`] | the frame graph: the core frame's passes declared, their targets by name (reserve only; it runs in `execute_frame`) | C6 |
+//!
+//! **The core frame** (ADR 0834; seam T14): [`frame::execute_frame`] draws a whole frame alone, once a frame after
+//! `plan`, through [`passes::execute_core_frame`]: the [`graph`] and the core frame's passes (`passes::CORE_FRAME`:
+//! geometry, colour, tone map, present), each in its own file. The hybrid frame's [`frame::execute`],
+//! [`frame::execute_seam`] and [`frame::execute_group`] are unchanged beside it.
 //!
 //! The order is `architecture.md` section 3.1's: views and sizes (`render-plan`, before `plan`), visibility (the cull),
 //! LOD, then occlusion over the levels LOD chose (layout revision 7; the TypeScript's order, and the wave 2 review's
@@ -63,6 +69,7 @@ pub mod casters;
 pub mod cull;
 pub mod frame;
 pub mod gpu;
+pub mod graph;
 pub mod lights;
 pub mod lod;
 pub mod occlusion;
@@ -94,6 +101,8 @@ pub struct Core {
     pub gpu: gpu::GpuState,
     pub pipeline: pipeline::PipelineState,
     pub passes: passes::PassesState,
+    /// The frame graph of the core frame (C6).
+    pub graph: graph::GraphState,
     /// What the stages share for one frame, and the frame arena.
     pub frame: FrameContext,
 }
@@ -129,6 +138,7 @@ impl Core {
             gpu: gpu::GpuState::default(),
             pipeline: pipeline::PipelineState::default(),
             passes: passes::PassesState::default(),
+            graph: graph::GraphState::default(),
             frame,
         })
     }
