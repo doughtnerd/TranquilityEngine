@@ -5,56 +5,62 @@ Check the repository before you rely on anything here: a handoff is a claim.
 
 ## Where things are
 
-- **The proof stage is built, measured and decided;** the owner said go (ADR 0831) and accepted the revised stages and
-  their calibrated estimate (ADR 0832): about 237 person-weeks remaining (219 to 281) plus 28 of reserve, estimates.
-- **The fix round after the proof is done.** `npm test`: 1,940 files, 19,472 tests, none failing. The browser suite:
-  309 pass, 1 skipped, none flaky, 6.2 minutes. `npx tsc --noEmit` clean. All on `48f9ddb28`.
-- **Milestone SM1 (wave 1, the pilot) is done** and on local `master`: A1, B1 with layout revision 6, B22, seams T3
-  and T4, and the smoke spec (T7). Its checks and readings are in [the build log](2026-12-render-core-stages-log.md).
-- **Milestone SM2 (waves 2 and 3, thirty tasks) is done** and on local `master`: `npm test` 1,982 files, 19,829
-  tests, none failing; the browser suite 314 pass, 1 skipped, none flaky, 6.4 minutes; both reviews' findings fixed or
-  answered in the log. What it built is in the status document's 0832 row.
-- **Branch:** `claude/zen-neumann-0c5df7`. Local `master` is fast-forwarded to the branch after each round (check with
-  `git log master -1`). **Nothing is pushed**, and the owner has not asked for a push or a pull request.
-- **In the product:** every `Graphics.renderCore` switch is off by default (ADR 0829).
-- **The build plan for what is next is written and reviewed:** [the plan](2026-12-render-core-stages.md),
-  [the tree](2026-12-render-core-stages-tree.md), [the ground rules](2026-12-render-core-stages-ground-rules.md).
-  **Seam T10 (layout revision 7), then wave 4, is next** (the log says what has been launched and merged since).
+*(Rewritten at milestone SM3's exit, 2026-12-25.)*
+
+- **Stages (a) and (b) are built: milestones SM1, SM2 and SM3 are done and on local `master`.** Stage (a): plugins
+  import only the render interface (audio excepted until task E6). Stage (b): the core's scene tables, lists, LOD,
+  occlusion and light lists, behind `Graphics.renderCore` (ADR 0829), every switch off by default. What each wave
+  built is in the status document's 0832 row; the readings and reviews are in
+  [the build log](2026-12-render-core-stages-log.md).
+- **The staging changed on 2026-12-25: [ADR 0834](../decisions/0834-the-render-cores-frame-is-built-whole-behind-one-switch-and-cut-over-once-with-no-further-hand-over-stages.md).**
+  No further hand-over stage with Babylon is built. The rest of the core is built as a frame the core draws alone,
+  behind `Graphics.renderCore.frame`, checked against Babylon by captured pictures, and cut over once. Milestones SM4
+  to SM9 of [the plan](2026-12-render-core-stages.md) are withdrawn; ADR 0832 is partly superseded.
+- **The owner's cuts of the same day** (the plan's section 3) bind every later milestone: two timed rows a milestone,
+  every default stays off until the cut-over, merge checks once a batch, both browser projects baselined at a
+  milestone's start.
+- **SM3's exit, on the branch's head:** `npm run typecheck` exit 0; `npm test` 2,006 files, 19,971 tests, none
+  failing; `cargo test --workspace` in `native/render` 507 pass, 1 ignored (the 2 GB run, which passes when run);
+  `npm run build` exit 0; the browser suite 310 pass, 3 on their retry, 2 skipped; the slow project 52 pass, 5 fail,
+  1 on its retry, **the five failing on the commit before the render core's first too** (the log names them).
+- **Stage (b)'s two timed rows:** the core's lists are not faster in a frame Babylon draws (Night City at High
+  +0.10 ms of renderer CPU, within noise; the tech demo at High +1.63 ms), with the same picture. The data is in
+  `docs/design/0827-render-core/stage-b-data/`. No default is on, and under ADR 0834 none will be for the hybrid
+  switches.
+- **Branch:** `claude/zen-neumann-0c5df7`. Local `master` is fast-forwarded to the branch after each milestone (check
+  with `git log master -1`). **Nothing is pushed**, and the owner has not asked for a push or a pull request.
 
 ## Read, in this order
 
-1. [ADR 0832](../decisions/0832-the-render-cores-stages-after-the-proof-are-c1-c2-d1-to-d4-then-the-worker-on-an-estimate-that-carries-the-proofs-overruns.md).
-2. [The plan](2026-12-render-core-stages.md): section 2 (state), 3 (shippable and the default flips), 5 (the two
-   chains), 7 and 8 (who writes which file, the seams), 10 (waves 1 to 6).
-3. [The tree](2026-12-render-core-stages-tree.md) section 2 (the collision audit) before you write any brief.
-4. Both ground-rules files. Every brief points at the stages one.
-5. `api-and-models.md` §11.3 to §11.5 for the tasks you are about to launch; `architecture.md` §3.2 and §11.1 for
-   what a gate measures.
-6. [The proof's log](2026-12-render-core-proof-log.md), only its "Lessons" lines and its last section (the browser
-   suite's round), for what went wrong last time.
+1. [ADR 0834](../decisions/0834-the-render-cores-frame-is-built-whole-behind-one-switch-and-cut-over-once-with-no-further-hand-over-stages.md),
+   then [ADR 0832](../decisions/0832-the-render-cores-stages-after-the-proof-are-c1-c2-d1-to-d4-then-the-worker-on-an-estimate-that-carries-the-proofs-overruns.md)
+   for what still stands of it (its decisions 2, 3, 5, 8 and 9).
+2. [The build log](2026-12-render-core-stages-log.md): "Owner decisions", "The owner's cuts and option C" (the sizing
+   and which tasks are scaffolding), "Milestone SM3's exit", and "Lessons".
+3. [The plan](2026-12-render-core-stages.md) section 3 (the cuts, the checks) and section 12 (gaps G7 to G9).
+4. `api-and-models.md` §11.5 and §11.6.1 (the task tables the re-plan reorders) and `architecture.md` §3.2 and §11,
+   both still written for the hybrid stages.
+5. Both ground-rules files. Every brief points at the stages one.
 
 ## The next step
 
-`run-milestone-build` on the plan, from **seam T10** (layout revision 7, the coordinator's, before wave 4), then
-**wave 4** (B3, C2, B14's rows, B8, B10, B12, A10, C3; B8 edits the skinning folder after A8). Revision 7 carries what
-waves 2 and 3 asked for:
+**Re-plan the work after SM3 on ADR 0834** (`plan-milestone-build`), in its own plan document:
 
-- C18: `frame_flags::LOCAL_CASTERS`; `light_flags` `SHADOW_SPLIT`, `SHADOW_CLUSTERS`, `SHADOW_LEFT`;
-  `Light.shadow_caster_budget: u32`; an export `local_casters(out_ptr)`; pass kinds 3 and 4.
-- B6b: `batch_writes() -> *const Writes` and `batch_written(stream, out) -> u32`.
-- Wave 2's list in the log's "Wave 2's end checks" and review entries (B4, B6a, T3, B16, B11, B17, B9, B5, the stage
-  order with occlusion after LOD, B20's `alpha_slot`).
-
-The steps below were wave 1's and are done:
-
-1. Start the build log, `docs/plans/2026-12-render-core-stages-log.md`, with the baseline above.
-2. Write the three briefs from the tree's rows and the ground rules; name each agent's model (Opus for A1 and B1,
-   Sonnet for B22), its base commit, its files and its scratch directory.
-3. After the merge: seams T3 and T4 (the module stubs with the stage outputs; the handle pools and results reader
-   moved out of `CoreHost.ts`, then its signatures), the smoke spec's first case (T7), the pilot's measures (plan
-   §11), then wave 2.
-4. Record 0833 (`Graphics.deviceState`, a field and no event) was **accepted by the owner on 2026-12-25**. Nothing of
-   it is built; the owner asked whether it is needed now, and it is not: build C13 beside the loss recovery (C22).
+1. Revise `architecture.md` §3.2 and §11 and `api-and-models.md` §11.5 on to the core frame: the scaffolding-only
+   tasks go (C11a, C20, C21, C23, C28, C29, C30, C11b, D30, D25, D28, the gates of d1 to d3); the mixed tasks keep
+   their core part (C7a, C9, C17, C22, C24, C16, C7b, D23, D14, D29, W10); class I tasks that were class I only for
+   being drawn beside Babylon's leftovers are classed again.
+2. Add what ADR 0834 adds: the switch `Graphics.renderCore.frame`; the whole-frame reference harness (Babylon's
+   frame against the core frame at seeded views, and a piece's own target where it is not visible yet); the cut-over
+   gate; how two timed rows compare the two frames in one page (ADR 0834's first open question).
+3. Order it so the core frame is viewable first: frame graph, geometry outputs, a basic opaque PBR colour pass, tone
+   map, present; then shadow maps, object kinds, lighting inputs, materials and transparency, anti-aliasing,
+   upscaling, post and UI; the worker as soon as the frame graph exists; the editor last.
+4. Carry in: layout revision 8's collected items (the log), gaps G7 (lists only in a World with an LOD group), G8 (no
+   TypeScript test reaches the null device) and G9 (the core's LOD state cannot be seeded), the core's list-building
+   cost to profile once the TypeScript passes are out of the frame, and the few extra draw calls the core's lists
+   made on Night City.
+5. Baseline both browser projects on the new milestone's base before its first wave.
 
 ## Settled: do not reopen
 

@@ -1,0 +1,34 @@
+{
+  "schema": "render-core-stage-index",
+  "version": 1,
+  "stage": "b",
+  "generated": "2026-12-26T00:49:29.353Z",
+  "started": "2026-12-26T00:35:57.183Z",
+  "commit": {
+    "sha": "26b4a903fb770a9d5ce0f495e45a8c6a3ca3f24e",
+    "dirty": false
+  },
+  "lists": [
+    "extraction",
+    "casterFeed"
+  ],
+  "runs": 5,
+  "control": 1,
+  "rows": [
+    {
+      "id": "techdemo-High",
+      "sample": "techdemo",
+      "tier": "High",
+      "status": "measured",
+      "why": null,
+      "hold": [],
+      "tries": 1,
+      "seconds": 812.1,
+      "ab": "techdemo-High/ab/result.json",
+      "aa": "techdemo-High/aa/result.json"
+    }
+  ],
+  "nulls": {
+    "rows[].why": "the row measured, or has not run yet: nothing to explain"
+  }
+}

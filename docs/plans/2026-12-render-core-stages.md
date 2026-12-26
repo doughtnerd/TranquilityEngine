@@ -395,6 +395,12 @@ Wave 1 measures, and the log records:
   (`render-wasm`, `build.mjs`: the coordinator's), and the `diagnostics().draws` reader in the host. First group to
   move: the cases of `coreCascades.test.ts` whose rig answers the group call as the core does. Estimated 2 days; for
   SM4's plan, before the first pass that draws through the core alone.
+- **G9, the core's LOD state cannot be seeded** (found at wave 6, from B23's in-step rule). The core selects LOD only
+  while it has run every frame the visibility service selected; a frame it missed (the switch off, a refused frame, a
+  feed that threw) leaves it on the service's levels until the next host, because nothing writes the service's
+  current levels and fades into the core. It made B14's in-page A/B time the following path, not the core's own
+  selection. In the core frame of ADR 0834 the core is the only selector, so the gap matters only while the hybrid
+  switches exist. **For the re-plan; a layout revision 8 item if it is kept.**
 - **G7, found by the browser check of C2 (2026-12-25): the core's lists run only in a World with an LOD group.**
   `VisibilityService` is made for a World that has an `engine.LODGroup` (`neededBy`); without it
   `viewVisibility.apply` returns before the features' `prepareViews`, so the mesh feature records no view and offers
