@@ -4,7 +4,9 @@
 //! exports' bodies): a material row's group binds its texture's view and the sampler its bits name, and its draw asks
 //! for the textured variant; before the texture is whole the row binds the fallback and draws the untextured variant,
 //! and the frame it is whole it binds it with no draw skipped; a texture freed and its slot reused (a new generation)
-//! is bound again, and a steady frame keeps its group.
+//! is bound again, and a steady frame keeps its group. A cutout reads its alpha from its base texture: until that is
+//! whole its draw is skipped and counted (never a solid card with the white fallback), then drawn textured; an opaque
+//! surface draws with the fallback meanwhile.
 //!
 //! What was bound is read from the null device's records (`DrawRecord::bind_groups`, `NullDevice::bind_group`); which
 //! variant a draw asked for from its pipeline's key (`Pipelines::key_of`) and the template's variant bits.
@@ -255,4 +257,76 @@ fn a_texture_freed_and_its_slot_reused_is_bound_again_and_a_steady_frame_keeps_i
         bound(&device, after, bind::BASE_COLOUR_TEXTURE),
         BindingResource::TextureView(own.view)
     );
+}
+
+/// One frame: its geometry draws, and the draws the frame before skipped (the plan publishes them).
+fn frame_counted(host: &mut Host, device: &mut Watched) -> (Vec<DrawRecord>, u32) {
+    host.begin();
+    host.plan();
+    let skipped = host.core.frame.pipeline.skipped_draws;
+    host.execute(device);
+    let draws = device
+        .inner
+        .take_log()
+        .passes
+        .into_iter()
+        .filter(|pass| pass.label == PASS_LABEL)
+        .flat_map(|pass| pass.draws)
+        .collect();
+    (draws, skipped)
+}
+
+#[test]
+fn a_cutout_whose_base_texture_is_not_whole_draws_nothing_and_is_counted_then_draws_textured() {
+    let mut device = Watched::new();
+    let mut host = Host::new();
+    host.views = vec![ViewRow::camera([0.0, 0.0, 1.0, 1.0])];
+    host.begin();
+    let mesh = host.cube(&mut device);
+    let material = host.material(material_surface::CUTOUT, 0);
+    let batch = host.batch(mesh, material);
+    host.drawable(batch, at_x(0.0));
+    // two levels the host sends: whole only once both are written
+    let base = texture(&mut host, &mut device, 2);
+    write(&mut host, &mut device, base, 0);
+    host.material_texture(material, 0, base);
+    settle(&mut host, &mut device);
+
+    // not whole: the white fallback would make its alpha 1 (a solid card): not drawn, one skipped a frame
+    for _ in 0..2 {
+        let (draws, _) = frame_counted(&mut host, &mut device);
+        assert!(draws.is_empty(), "{draws:?}");
+    }
+    let (draws, skipped) = frame_counted(&mut host, &mut device);
+    assert!(draws.is_empty());
+    assert_eq!(skipped, 1, "the frame before's cutout, counted");
+
+    // whole: drawn with the textured cutout variant from the first frame (its pipeline was asked for meanwhile)
+    write(&mut host, &mut device, base, 1);
+    for _ in 0..3 {
+        let (draws, _) = frame_counted(&mut host, &mut device);
+        assert_eq!(draws.len(), 1, "drawn");
+        let drawn = variant(&host, &draws[0]);
+        assert!(
+            drawn.has(GeometryVariant::CUTOUT | GeometryVariant::BASE_COLOUR_MAP),
+            "{drawn:?}"
+        );
+    }
+    let (_, skipped) = frame_counted(&mut host, &mut device);
+    assert_eq!(skipped, 0);
+}
+
+#[test]
+fn an_opaque_surface_whose_base_texture_is_not_whole_still_draws_with_the_fallback() {
+    let mut device = Watched::new();
+    let (mut host, material) = scene(&mut device);
+    let base = texture(&mut host, &mut device, 2);
+    write(&mut host, &mut device, base, 0);
+    host.material_texture(material, 0, base);
+    settle(&mut host, &mut device);
+    let (draws, _) = frame_counted(&mut host, &mut device);
+    assert_eq!(draws.len(), 1);
+    assert!(!variant(&host, &draws[0]).has(GeometryVariant::BASE_COLOUR_MAP));
+    let (_, skipped) = frame_counted(&mut host, &mut device);
+    assert_eq!(skipped, 0);
 }

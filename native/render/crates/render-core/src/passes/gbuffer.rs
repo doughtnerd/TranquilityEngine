@@ -46,8 +46,16 @@
 //! plans with what the row's last binding answered (and a handle that is not 0); when `execute` finds the binding
 //! changed (a texture whole this frame, or gone), the draw takes the variant of what is bound now, asked for with the
 //! planned pipeline as its fallback, so the frame a texture is whole it draws textured if that pipeline is ready and
-//! with the planned one if not: never a skipped draw, never a wrong picture (the fallback textures are what "no
-//! texture" reads: a factor times white, the geometric normal).
+//! with the planned one if not. For an opaque surface that is never a skipped draw and never a wrong picture: the
+//! fallback textures are what "no texture" reads (a factor times white, the geometric normal).
+//!
+//! **A cutout waits for its base colour.** A cutout's alpha is its base colour texture's: with the white fallback it
+//! is 1 and nothing is discarded, so the cutout would draw as a solid card. A cutout draw whose row names a base colour
+//! texture (a handle that is not 0, on a mesh with a UV set) is planned with the base map's variant, and its fallback
+//! keeps the base map (only the other maps may be missing from it); a frame whose binding has not bound the base
+//! texture (still streaming in, freed, or a device that replaced the one before) skips the draw and counts it with
+//! the draws whose pipeline is not ready (`Diagnostics.pipeline_skipped_draws`), as does a frame whose textured
+//! pipeline is not ready yet. It is never drawn with the fallback.
 //!
 //! **Not ready is not an error.** A draw whose pipeline is not ready is skipped and counted by the manager
 //! ([`Pipelines::resolve`]: `Diagnostics.pipeline_skipped_draws`) and drawn the frame it is; nothing waits. A pass the
@@ -179,7 +187,12 @@ struct Draw {
     handed: u32,
     /// The maps the draw was planned with (bit `t`: `MATERIAL_TEXTURES[t]` bound).
     maps: u8,
+    /// A cutout whose row names a base colour texture: drawn only with that texture bound ([`BASE_MAP`]).
+    needs_base: bool,
 }
+
+/// The maps' bit of the base colour texture (`MATERIAL_TEXTURE_BASE_COLOR`, `MATERIAL_TEXTURES[0]`).
+const BASE_MAP: u8 = 1 << 0;
 
 /// One view's part of the frame's draws.
 #[derive(Clone, Copy, Debug, Default)]
@@ -743,6 +756,7 @@ fn plan_pass(
             let mut variant = of_mesh;
             let mut flags = 0u32;
             let mut maps = 0u8;
+            let mut needs_base = false;
             if material != 0 {
                 let at = material as usize;
                 let surface = c.material_surface[at];
@@ -774,6 +788,16 @@ fn plan_pass(
                         maps &= !(1 << texture);
                     }
                 }
+                // a cutout reads its alpha from its base colour texture: it is planned with it, and drawn only when
+                // it is bound (`bind_materials`)
+                needs_base = surface == material_surface::CUTOUT
+                    && variant & GeometryVariant::UV != 0
+                    && c.material_textures[0]
+                        .get(at)
+                        .is_some_and(|&handle| handle != 0);
+                if needs_base {
+                    maps |= BASE_MAP;
+                }
             }
             // the records: this range's, packed again only for a submesh whose geometry flags differ
             let (first_instance, instances, kinds) = match packed {
@@ -801,7 +825,9 @@ fn plan_pass(
                 }
                 let handed = colour_bytes | split | if kind == MIRRORED { KEY_MIRRORED } else { 0 };
                 let local = local_of(variant, maps, handed);
-                let fallback = (maps != 0).then(|| local_of(variant, 0, handed));
+                // the fallback leaves out the maps that may be missing: every one, but a cutout's base colour
+                let floor = if needs_base { BASE_MAP } else { 0 };
+                let fallback = (maps != floor).then(|| local_of(variant, floor, handed));
                 let slot = slot_of(state, pipelines, local, fallback);
                 state.draws.push(Draw {
                     slot,
@@ -816,6 +842,7 @@ fn plan_pass(
                     variant,
                     handed,
                     maps,
+                    needs_base,
                 });
             }
         }
@@ -1195,8 +1222,9 @@ fn bind_material<D: Device>(
 /// Binds each material row the frame draws, once ([`bind_material`]: from the context's cache, so a group is made only
 /// when a texture's view changed), and keeps the maps it bound for the next `setup`. A draw planned with other maps
 /// than its row binds now takes the key of what is bound, asked for with its planned slot as the fallback: the frame a
-/// texture is whole it draws textured when that pipeline is ready and with the planned one until then. A row the device
-/// refused keeps a null group (its draws are skipped). Allocates nothing.
+/// texture is whole it draws textured when that pipeline is ready and with the planned one until then. A cutout draw
+/// whose base colour texture is not bound this frame is skipped and counted (its slot is none: the manager counts it
+/// when it is resolved). A row the device refused keeps a null group (its draws are skipped). Allocates nothing.
 fn bind_materials<D: Device>(state: &mut GbufferState, frame: &mut CoreFrame<'_, D>) {
     let Some(materials) = state.material_buffer else {
         return;
@@ -1218,6 +1246,11 @@ fn bind_materials<D: Device>(state: &mut GbufferState, frame: &mut CoreFrame<'_,
             }
         }
         let maps = state.material_maps[row];
+        if draw.needs_base && maps & BASE_MAP == 0 {
+            // a cutout with the white fallback for its alpha would draw as a solid card: skipped, counted
+            state.draws[at].slot = NO_SLOT;
+            continue;
+        }
         if maps == draw.maps || draw.slot == NO_SLOT {
             continue;
         }
