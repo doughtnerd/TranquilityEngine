@@ -3109,6 +3109,14 @@ export const EXPORT_CLASS = {
   batch_writes: "A0",
   batch_written: "A0",
   skin_palette_ptr: "A0",
+  execute_frame: "A2",
+  present_surface_attach: "A2",
+  present_surface_configure: "A2",
+  present_surface_release: "A2",
+  warm_request: "A1",
+  warm_progress: "A0",
+  draw_log: "A0",
+  device_attach_null: "A2",
 } as const;
 
 /** The name of an export of the module. */
@@ -3144,4 +3152,10 @@ export const MAY_GROW = [
   "execute_group",
   "occlusion_geometry",
   "occlusion_occluder",
+  "execute_frame",
+  "present_surface_attach",
+  "present_surface_configure",
+  "present_surface_release",
+  "warm_request",
+  "device_attach_null",
 ] as const satisfies readonly ExportName[];
