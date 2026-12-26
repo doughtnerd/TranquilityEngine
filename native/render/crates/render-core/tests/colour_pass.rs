@@ -94,7 +94,8 @@ fn indexed(pass: &PassRecord) -> Vec<DrawRecord> {
         .collect()
 }
 
-/// A light row: allocated, then each column written as the lighting writer writes it.
+/// A light row: allocated, then each column written as the lighting writer writes it, its layer mask Everything (all
+/// ones).
 fn light(
     host: &mut Host,
     flags: u16,
@@ -102,6 +103,19 @@ fn light(
     direction: [f32; 3],
     colour: [f32; 3],
     intensity: f32,
+) -> u32 {
+    light_on_layers(host, flags, kind, direction, colour, intensity, u32::MAX)
+}
+
+/// A light row as [`light`] writes it, with the layer mask `mask`.
+fn light_on_layers(
+    host: &mut Host,
+    flags: u16,
+    kind: u8,
+    direction: [f32; 3],
+    colour: [f32; 3],
+    intensity: f32,
+    mask: u32,
 ) -> u32 {
     let handle = render_core::scene::try_alloc(&mut host.core.scene, LIGHTS);
     assert_ne!(handle, 0, "a light row");
@@ -111,6 +125,7 @@ fn light(
     unsafe {
         common::cell::<u16>(core, LIGHTS, Light::flags.index(), row).write(flags);
         common::cell::<u8>(core, LIGHTS, Light::kind.index(), row).write(kind);
+        common::cell::<u32>(core, LIGHTS, Light::layer_mask.index(), row).write(mask);
         let d = [direction[0], direction[1], direction[2], 0.0];
         common::cell::<[f32; 4]>(core, LIGHTS, Light::direction.index(), row).write(d);
         let c = [colour[0], colour[1], colour[2], 0.0];
@@ -669,6 +684,85 @@ fn ambient_light_alone_has_no_sun_and_no_specular_term() {
     );
     assert_eq!(block[lighting_offset::SUN_SPECULAR / 4], 0.0);
     assert_eq!(vec3(&block, lighting_offset::AMBIENT_RADIANCE), [0.5; 3]);
+}
+
+#[test]
+fn a_light_whose_layer_mask_is_0_lights_nothing_and_a_dimmer_one_with_a_mask_is_the_sun() {
+    let mut device = Watched::new();
+    let (mut host, mesh) = host_with(&mut device, &[ViewRow::camera(WHOLE)], 8);
+    let material = host.material(material_surface::OPAQUE, 0);
+    let batch = host.batch(mesh, material);
+    host.drawable(batch, at_x(0.0));
+    let on = light_flags::LIVE | light_flags::ENABLED;
+    // the World's sun, flagged and brighter, on no layer; an ambient on no layer
+    light_on_layers(
+        &mut host,
+        on | light_flags::MAIN,
+        light_kind::DIRECTIONAL,
+        [1.0, 0.0, 0.0],
+        [1.0, 1.0, 1.0],
+        10.0,
+        0,
+    );
+    light_on_layers(
+        &mut host,
+        on,
+        light_kind::AMBIENT,
+        [0.0, 1.0, 0.0],
+        [1.0, 1.0, 1.0],
+        0.5,
+        0,
+    );
+    // a dimmer one on layer 0 only
+    light_on_layers(
+        &mut host,
+        on,
+        light_kind::DIRECTIONAL,
+        [0.0, -0.6, 0.8],
+        [1.0, 0.5, 0.25],
+        2.0,
+        1,
+    );
+    let backgrounds = Backgrounds::default();
+    settle(&mut host, &mut device, &backgrounds);
+    device.take_writes();
+    frame(&mut host, &mut device, &backgrounds);
+
+    let block = lighting(&mut device);
+    assert_eq!(
+        vec3(&block, lighting_offset::SUN_DIRECTION),
+        [0.0, -0.6, 0.8]
+    );
+    assert_eq!(vec3(&block, lighting_offset::SUN_RADIANCE), [2.0, 1.0, 0.5]);
+    assert_eq!(vec3(&block, lighting_offset::AMBIENT_RADIANCE), [0.0; 3]);
+}
+
+#[test]
+fn a_world_whose_every_light_is_on_no_layer_is_unlit_not_lit_by_the_default_rig() {
+    let mut device = Watched::new();
+    let (mut host, mesh) = host_with(&mut device, &[ViewRow::camera(WHOLE)], 4);
+    let material = host.material(material_surface::OPAQUE, 0);
+    let batch = host.batch(mesh, material);
+    host.drawable(batch, at_x(0.0));
+    light_on_layers(
+        &mut host,
+        light_flags::LIVE | light_flags::ENABLED | light_flags::MAIN,
+        light_kind::DIRECTIONAL,
+        [1.0, 0.0, 0.0],
+        [1.0, 1.0, 1.0],
+        3.0,
+        0,
+    );
+    let backgrounds = Backgrounds::default();
+    settle(&mut host, &mut device, &backgrounds);
+    device.take_writes();
+    frame(&mut host, &mut device, &backgrounds);
+
+    // Babylon's default lights are off while a Light is on, whatever its mask: nothing lights the mesh
+    let block = lighting(&mut device);
+    assert_eq!(vec3(&block, lighting_offset::SUN_RADIANCE), [0.0; 3]);
+    assert_eq!(vec3(&block, lighting_offset::AMBIENT_RADIANCE), [0.0; 3]);
+    assert_eq!(block[lighting_offset::SUN_SPECULAR / 4], 0.0);
 }
 
 #[test]

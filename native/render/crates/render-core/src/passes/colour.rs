@@ -69,8 +69,12 @@
 //! seen by every reader of the table (the lights stage's lists, the editor's owner column, the shadow work) as lights
 //! the World has. Babylon's SPECULARTERM is on while any live light but an ambient one has a colour that is not black
 //! (a point, spot or directional light's specular is its colour, `lighting.ts` 1138; an ambient's is black, 1136), or
-//! while the default rig lights the World. The BRDF table is Babylon's ([`render_shader::colour::brdf`]), uploaded once a
-//! device.
+//! while the default rig lights the World. **A row whose `layer_mask` is 0 lights nothing**: it is passed over when the
+//! sun is chosen, the ambients summed and the specular term judged (Babylon's light then excludes every mesh,
+//! `layerMasks.ts` 44-50, `Lights/light.js` 429-430), but it still counts as a Light that is on, so the default rig
+//! stays off (Babylon's `on`, `lighting.ts` 527, 566 and 645-651, reads no mask: a World whose every light is masked
+//! off draws unlit). Any other mask lights every draw until the core applies masks a draw (a later milestone). The BRDF
+//! table is Babylon's ([`render_shader::colour::brdf`]), uploaded once a device.
 //!
 //! The dispatcher (`super::execute_core_frame`) calls, every frame of the core frame and second of its passes:
 //! [`setup`] (declare into the graph, ask for the keys), then, after the graph compiled, [`execute`]. [`reserve`] is
@@ -260,10 +264,11 @@ pub(super) fn lighting_of(frame: &FrameContext) -> LightingInputs {
     let lights = scene.lights();
     // SAFETY: inside `execute_frame`, after the `plan` that published the scene's tables; the light rows are the host's
     // and nothing writes them before the next `frame_begin`.
-    let (flags, kinds, directions, colours, intensities) = unsafe {
+    let (flags, kinds, masks, directions, colours, intensities) = unsafe {
         (
             lights.column(Light::flags),
             lights.column(Light::kind),
+            lights.column(Light::layer_mask),
             lights.column(Light::direction),
             lights.column(Light::color),
             lights.column(Light::intensity),
@@ -272,6 +277,7 @@ pub(super) fn lighting_of(frame: &FrameContext) -> LightingInputs {
     let rows = rows
         .min(flags.len())
         .min(kinds.len())
+        .min(masks.len())
         .min(directions.len())
         .min(colours.len())
         .min(intensities.len());
@@ -283,6 +289,13 @@ pub(super) fn lighting_of(frame: &FrameContext) -> LightingInputs {
     for row in 1..rows {
         let bits = flags[row];
         if bits & light_flags::LIVE == 0 {
+            continue;
+        }
+        // a light whose layer mask is 0 lights no mesh (Babylon excludes every layer, `layerMasks.ts` 46-47, so
+        // `canAffectMesh` is false, `Lights/light.js` 429-430, and no material counts it, its specular included); it
+        // is still a Light that is on, so the default rig stays off (`lighting.ts` 527 and 566: `on` reads no mask)
+        if masks[row] == 0 {
+            any |= bits & light_flags::ENABLED != 0;
             continue;
         }
         let kind = kinds[row];
