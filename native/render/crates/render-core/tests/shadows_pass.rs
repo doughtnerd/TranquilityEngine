@@ -482,6 +482,54 @@ fn one_sun_draws_each_cascade_into_its_layer_cleared_and_timed_under_the_first_n
 }
 
 #[test]
+fn the_summary_counts_the_cascade_draws_with_the_scene_passes() {
+    // task S1: `PlanSummary.draw_calls` and `.triangles` after `execute_frame`, read as the host reads them (the
+    // record's bytes), are the draws every pass issued, the cascades' added
+    use render_abi::{PlanSummary, WireRecord};
+    let mut scene = Scene::new(Tier::of(1, 4, 10));
+    scene.sun(shadow_filter::PCF, 0.3, true);
+    let material = scene.opaque();
+    scene.caster(material, 0.0, 400.0);
+    // the first frame whose cascades drew (the layouts, then the keys, then the draws): the cascade cache keeps them
+    // after it, so it is the frame that draws them
+    let log = scene.until("drawing the cascades", |log| {
+        ours(log).iter().any(|pass| !pass.draws.is_empty())
+    });
+    let summary = PlanSummary::decode(scene.host.core.frame.summary_bytes()).unwrap();
+    let mut drawn: Vec<(&str, usize, u32)> = Vec::new();
+    for pass in log.passes.iter().filter(|pass| !pass.draws.is_empty()) {
+        let triangles = pass
+            .draws
+            .iter()
+            .map(|draw| draw.count / 3 * draw.instance_count)
+            .sum();
+        drawn.push((pass.label.as_str(), pass.draws.len(), triangles));
+    }
+    // the cube (12 triangles) once in each of the four cascades and once in the geometry pass, and the tone map's
+    // fullscreen triangle. The colour pass's pipeline is ready a frame later (its cube skipped, not counted), and the
+    // view is shown on no surface (present draws nothing).
+    assert_eq!(
+        drawn,
+        [
+            (LABEL, 1, 12),
+            (LABEL, 1, 12),
+            (LABEL, 1, 12),
+            (LABEL, 1, 12),
+            ("gbuffer/draw/scene", 1, 12),
+            ("tonemap/draw/finish", 1, 1),
+        ]
+    );
+    // 4 cascade draws + geometry + tone map = 6 draws; 5 × 12 + 1 = 61 triangles
+    assert_eq!((summary.draw_calls, summary.triangles), (6, 61));
+
+    // the next frame: the cascades kept (nothing drawn into them), the colour pass drawing: 3 draws, 2 × 12 + 1
+    let log = scene.frame();
+    assert!(ours(&log).is_empty());
+    let summary = PlanSummary::decode(scene.host.core.frame.summary_bytes()).unwrap();
+    assert_eq!((summary.draw_calls, summary.triangles), (3, 25));
+}
+
+#[test]
 fn the_cascade_passes_run_though_no_pass_reads_the_array_yet() {
     // the colour pass does not sample `shadow.cascades` yet (the receiver's sampling is a later task): the passes that
     // write it are kept by the graph because the array is persistent (a later frame reads it), not because a pass

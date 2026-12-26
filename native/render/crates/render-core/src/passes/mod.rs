@@ -66,7 +66,7 @@ mod sources;
 mod tonemap;
 
 use render_abi::Status;
-use render_device::Device;
+use render_device::{Device, DeviceResult, EncoderId, PassCommand, RenderPassDesc};
 
 use crate::gpu::GpuContext;
 use crate::graph::{self, GraphState, PassId, PassSpan, PassWork};
@@ -142,9 +142,71 @@ pub struct CoreFrame<'a, D: Device> {
     /// The present surface the frame finishes on (`execute_frame`'s argument; `exports/present.rs`' handle), 0 for
     /// none: the frame draws its targets and presents nothing.
     pub surface: u32,
+    /// What the frame's device passes drew so far (task S1): each pass records through [`render_pass`], which counts
+    /// a device pass's draws once the device recorded it. The summary's `draw_calls` and `triangles` at the end.
+    pub drawn: Drawn,
     /// The meshes' vertex and index buffers (`mesh_alloc`, `mesh_commit`), for the passes' own files.
     #[allow(dead_code)]
     geometry: &'a geometry::Geometry,
+}
+
+/// The device draws a core frame issued and the triangles they drew (task S1): what `Graphics.frameStats.drawCalls`
+/// and `.triangles` mean on Babylon's frame (`FrameStats` in `src/engine/render/frameStats.ts`: "in every pass this
+/// frame"), counted the way Babylon counts them (`babylon/drawCounter.ts`, Babylon's `_reportDrawCall`): one draw a
+/// draw command whatever its instance count, and its triangles a third of its indices (or vertices) times its
+/// instances. Every pass that records a draw counts: the shadow maps, geometry, colour (its background fills too),
+/// tone map, present. A draw a pass skipped (its pipeline not ready, its mesh not committed) was never recorded and
+/// is not counted; a device pass the device refused recorded nothing and counts nothing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Drawn {
+    /// Draw commands recorded.
+    pub calls: u32,
+    /// Their triangles, every instance counted (saturating).
+    pub triangles: u32,
+}
+
+impl Drawn {
+    /// Adds the draws of `commands`, one device pass the device recorded. Every pipeline of the core draws triangle
+    /// lists.
+    pub fn add(&mut self, commands: &[PassCommand]) {
+        for command in commands {
+            let (count, instances) = match *command {
+                PassCommand::Draw {
+                    vertex_count,
+                    instance_count,
+                    ..
+                } => (vertex_count, instance_count),
+                PassCommand::DrawIndexed {
+                    index_count,
+                    instance_count,
+                    ..
+                } => (index_count, instance_count),
+                _ => continue,
+            };
+            self.calls = self.calls.saturating_add(1);
+            let triangles = u64::from(count / 3) * u64::from(instances);
+            self.triangles = self
+                .triangles
+                .saturating_add(u32::try_from(triangles).unwrap_or(u32::MAX));
+        }
+    }
+}
+
+/// [`Device::render_pass`] for a pass of the core frame: records the device pass and, when the device recorded it,
+/// counts its draws into `drawn` ([`Drawn::add`]).
+pub fn render_pass<D: Device>(
+    device: &mut D,
+    drawn: &mut Drawn,
+    encoder: EncoderId,
+    desc: &RenderPassDesc<'_>,
+    commands: &[PassCommand],
+    dynamic_offsets: &[u32],
+) -> DeviceResult<()> {
+    let recorded = device.render_pass(encoder, desc, commands, dynamic_offsets);
+    if recorded.is_ok() {
+        drawn.add(commands);
+    }
+    recorded
 }
 
 /// The core frame's dispatching pipeline source over `state`'s passes: what the manager is serviced with for the
@@ -170,6 +232,10 @@ pub fn core_pipelines(state: &PassesState) -> CorePipelines<'_> {
 /// device was lost while the pipelines moved along (and no pass runs), or the first pass's that was not `Ok` (the
 /// passes after it still run, but after [`Status::Device`]). A pass not ready skips its draws and counts them; it
 /// answers `Ok`.
+///
+/// **The frame's draws** (task S1): the summary's `draw_calls` and `triangles` are set to what the passes recorded
+/// ([`Drawn`]), replacing the plan's (the cascade planner's, which plans nothing on a core frame); 0 when the frame
+/// stops before its passes. The caller publishes the summary again (`render_core::frame::execute_frame`).
 pub fn execute_core_frame<D: Device>(
     state: &mut PassesState,
     graph: &mut GraphState,
@@ -179,6 +245,9 @@ pub fn execute_core_frame<D: Device>(
     device: &mut D,
     surface: u32,
 ) -> Status {
+    // S1: the summary's counts are the draws this call records; a frame that stops before its passes drew none
+    frame.summary.draw_calls = 0;
+    frame.summary.triangles = 0;
     // The meshes' buffers are the device's that made them: on another device every mesh is uncommitted before a pass
     // reads one, so no draw gets an id of the device before (the cascades' service says the same on its path).
     state.geometry.attach(device.epoch());
@@ -243,6 +312,7 @@ pub fn execute_core_frame<D: Device>(
         gpu,
         pipelines: &mut pipeline.pipelines,
         surface,
+        drawn: Drawn::default(),
         geometry,
     };
     let mut first = Status::Ok;
@@ -266,6 +336,8 @@ pub fn execute_core_frame<D: Device>(
             break;
         }
     }
+    context.frame.summary.draw_calls = context.drawn.calls;
+    context.frame.summary.triangles = context.drawn.triangles;
     first
 }
 
@@ -363,7 +435,8 @@ pub fn reserve(state: &mut PassesState, capacities: &Capacities) -> Status {
 }
 
 /// Decides this frame's passes from the plan. Allocates nothing and calls no device. Timed in the summary's
-/// `pass_us`; the draws and triangles it counts are the summary's `draw_calls` and `triangles`.
+/// `pass_us`; the draws and triangles it counts are the summary's `draw_calls` and `triangles` (on a core frame,
+/// until [`execute_core_frame`] replaces them with the draws it recorded).
 pub fn run(state: &mut PassesState, frame: &mut FrameContext) {
     let started = frame.now_micros();
     let (draws, triangles) = state.cascades.plan(frame);
@@ -651,18 +724,20 @@ mod tests {
         let steps = steps_of(&[
             // nothing reads what it draws: culled
             |graph| {
-                graph
-                    .add_pass("unread")
-                    .create("unread", TARGET)
-                    .colour("unread", ColorLoad::Clear([0.0; 4]), true);
+                graph.add_pass("unread").create("unread", TARGET).colour(
+                    "unread",
+                    ColorLoad::Clear([0.0; 4]),
+                    true,
+                );
             },
             // a stub: no pass
             |_| {},
             |graph| {
-                graph
-                    .add_pass("draw")
-                    .create("picture", TARGET)
-                    .colour("picture", ColorLoad::Clear([0.0; 4]), true);
+                graph.add_pass("draw").create("picture", TARGET).colour(
+                    "picture",
+                    ColorLoad::Clear([0.0; 4]),
+                    true,
+                );
             },
             // writes nothing of the graph's: a root, as present is
             |graph| {
@@ -704,7 +779,8 @@ mod tests {
     }
 
     #[test]
-    fn a_copy_pass_no_module_declared_is_the_dispatchers_and_one_a_module_declared_is_the_modules() {
+    fn a_copy_pass_no_module_declared_is_the_dispatchers_and_one_a_module_declared_is_the_modules()
+    {
         use super::Step;
         use crate::graph::{PassWork, Subresource, TextureDecl};
         use render_device::{ColorLoad, TextureFormat};
@@ -721,7 +797,12 @@ mod tests {
         graph
             .add_pass("draw")
             .create("array", ARRAY.persistent())
-            .colour_at("array", Subresource::layer(0), ColorLoad::Clear([0.0; 4]), true);
+            .colour_at(
+                "array",
+                Subresource::layer(0),
+                ColorLoad::Clear([0.0; 4]),
+                true,
+            );
         let module = graph.since(mark);
         // declared outside every module's span
         let copy = graph

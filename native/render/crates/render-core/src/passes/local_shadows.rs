@@ -1623,7 +1623,9 @@ fn perform<D: Device>(state: &mut LocalShadowsState, frame: &mut CoreFrame<'_, D
             };
             if commands.len() + DRAW_COMMANDS > commands.capacity() {
                 // full: this much is one device pass, and the rest loads what it drew
-                let sent = frame.device.render_pass(
+                let sent = super::render_pass(
+                    frame.device,
+                    &mut frame.drawn,
                     encoder,
                     &RenderPassDesc {
                         label,
@@ -1690,7 +1692,9 @@ fn perform<D: Device>(state: &mut LocalShadowsState, frame: &mut CoreFrame<'_, D
         }
         if result.is_ok() {
             // the row's last device pass, or its only one (which clears the layer with nothing drawn)
-            result = frame.device.render_pass(
+            result = super::render_pass(
+                frame.device,
+                &mut frame.drawn,
                 encoder,
                 &RenderPassDesc {
                     label,
