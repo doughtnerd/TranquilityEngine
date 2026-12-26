@@ -6,8 +6,10 @@
 //! `CUTOUT` and `DOUBLE_SIDED`, the batch's `FADE`, the handedness `MIRRORED` and `SPLIT`), then two bits of the core
 //! frame's own: [`TURN`] (a cutout whose UV set turns, the material's `uv_rotation`: the geometry pass's
 //! `transform_uv`) and [`COLOUR`] (the mesh's vertices carry a colour after the UV set, revision 9's layouts, which the
-//! shader does not read but the vertex stride counts), then the generation of the pass's layouts from
-//! [`GENERATION_SHIFT`], so a key names the layouts it is described with.
+//! shader does not read but the vertex stride counts). They are held in the local value in their own order
+//! ([`encode`]), the five that change the shader's text lowest, so a key's module is its low bits ([`module_of`]);
+//! then the generation of the pass's layouts from [`GENERATION_SHIFT`], so a key names the layouts it is described
+//! with.
 //!
 //! **The shader** is the hybrid's (`native/render/shaders/caster.wgsl`, `passes/shader.rs`' built-in text): the same
 //! arithmetic, line for line Babylon's shadow map shader, with one variant added for [`TURN`] (`#ifdef TURN`, a cutout's
@@ -30,10 +32,50 @@ pub(super) const CASTER_BITS: u32 = caster_key::NORMAL
 pub(super) const TURN: u32 = 1 << 9;
 /// The mesh's vertices carry a colour after the UV set: the vertex stride is 16 bytes longer.
 pub(super) const COLOUR: u32 = 1 << 10;
-/// Every bit of a key's local value below the generation.
+/// Every bit a draw's bits may have.
 pub(super) const KEY_BITS: u32 = CASTER_BITS | TURN | COLOUR;
 /// Where a key's generation starts.
 pub(super) const GENERATION_SHIFT: u32 = 11;
+
+/// A key's local value holds the bits in this order, the five that change the shader's text first, so a key's module
+/// is its low [`MODULE_BITS`] bits (the dispatcher keeps a pass's module key as the pass gives it).
+const ORDER: [u32; GENERATION_SHIFT as usize] = [
+    caster_key::NORMAL,
+    caster_key::CUTOUT,
+    caster_key::CLAMP,
+    caster_key::FADE,
+    TURN,
+    caster_key::UV,
+    caster_key::DOUBLE_SIDED,
+    caster_key::MIRRORED,
+    caster_key::FLIP_Y,
+    caster_key::SPLIT,
+    COLOUR,
+];
+/// The low bits of a key's local value that choose its module.
+pub(super) const MODULE_BITS: u32 = 5;
+
+/// A draw's bits as a key's local value below the generation.
+pub(super) fn encode(bits: u32) -> u32 {
+    let mut local = 0;
+    for (at, &bit) in ORDER.iter().enumerate() {
+        if bits & bit != 0 {
+            local |= 1 << at;
+        }
+    }
+    local
+}
+
+/// The draw's bits of a key's local value below the generation.
+pub(super) fn decode(local: u32) -> u32 {
+    let mut bits = 0;
+    for (at, &bit) in ORDER.iter().enumerate() {
+        if local & (1 << at) != 0 {
+            bits |= bit;
+        }
+    }
+    bits
+}
 
 /// Whether `bits` (a key's local value below the generation) is one a draw can have.
 pub(super) fn bits_are_valid(bits: u32) -> bool {
@@ -74,9 +116,9 @@ pub(super) fn has_fragment(bits: u32) -> bool {
     bits & (caster_key::CLAMP | caster_key::CUTOUT | caster_key::FADE) != 0
 }
 
-/// The module a key is made of: the bits that change the shader's text.
-pub(super) fn module_bits(bits: u32) -> u32 {
-    bits & (caster_key::NORMAL | caster_key::CUTOUT | caster_key::CLAMP | caster_key::FADE | TURN)
+/// The module a key's local value is made of: its low [`MODULE_BITS`] bits, the bits that change the shader's text.
+pub(super) fn module_of(local: u32) -> u32 {
+    local & ((1 << MODULE_BITS) - 1)
 }
 
 /// The vertex buffer `bits`' pipeline reads: the stride of the mesh's layout (position, then the normal, the UV set
@@ -202,10 +244,26 @@ mod tests {
         assert_eq!(&names[..count], &["CUTOUT", "TURN", "FRAGMENT"]);
         let count = defines(caster_key::NORMAL | caster_key::FLIP_Y, &mut names);
         assert_eq!(&names[..count], &["NORMAL"]);
-        assert_eq!(
-            module_bits(caster_key::FLIP_Y | caster_key::SPLIT | COLOUR),
-            0
+        // the bits that change no text share a module
+        let text = caster_key::NORMAL | caster_key::CUTOUT | caster_key::UV | TURN;
+        let other = caster_key::FLIP_Y | caster_key::SPLIT | caster_key::MIRRORED | COLOUR;
+        assert_eq!(module_of(encode(text | other)), module_of(encode(text)));
+        assert_ne!(
+            module_of(encode(text)),
+            module_of(encode(caster_key::NORMAL))
         );
+        assert_eq!(module_of(encode(other)), 0);
+    }
+
+    #[test]
+    fn a_keys_local_value_holds_every_bit_once_the_texts_bits_lowest() {
+        for bits in 0..=KEY_BITS {
+            if bits & !KEY_BITS == 0 {
+                assert_eq!(decode(encode(bits)), bits);
+                assert!(encode(bits) < 1 << GENERATION_SHIFT);
+            }
+        }
+        assert_eq!(encode(caster_key::NORMAL | caster_key::CUTOUT), 0b11);
     }
 
     #[test]

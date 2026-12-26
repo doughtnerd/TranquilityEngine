@@ -116,7 +116,7 @@ use crate::FrameContext;
 mod caster;
 mod receiver;
 
-use caster::{GENERATION_SHIFT, KEY_BITS};
+use caster::GENERATION_SHIFT;
 use receiver::{CascadeRow, LightInputs};
 
 /// The pass's name: its graph passes', its labels' first part.
@@ -440,15 +440,21 @@ fn mirrors(m: &[f32; 16]) -> bool {
     det < 0.0
 }
 
-/// The pass's key of `generation` and `bits`.
+/// The pass's key of `generation` and a draw's `bits` ([`caster::encode`]).
 fn key(generation: u32, bits: u32) -> Option<u32> {
-    keys::key(keys::Pass::Shadows, generation << GENERATION_SHIFT | bits)
+    keys::key(
+        keys::Pass::Shadows,
+        generation << GENERATION_SHIFT | caster::encode(bits),
+    )
 }
 
-/// A key's generation and bits.
+/// A key's generation and the draw's bits.
 fn parts(key: u32) -> (u32, u32) {
     let local = keys::local(key);
-    (local >> GENERATION_SHIFT, local & KEY_BITS)
+    (
+        local >> GENERATION_SHIFT,
+        caster::decode(local & ((1 << GENERATION_SHIFT) - 1)),
+    )
 }
 
 /// The slot of `bits`' key, asked for once a run of draws with the same key. [`NO_SLOT`] before the layouts.
@@ -1389,16 +1395,13 @@ pub fn receiver(state: &ShadowsState) -> &ShadowsInputs {
 /// shader's variant of its bits ([`caster`]). Any other key answers "no such pipeline" (`module_text` false).
 impl PipelineSource for ShadowsState {
     fn module_key(&self, key: u32) -> u64 {
-        u64::from(caster::module_bits(parts(key).1))
+        // the low bits of the local value: the generation and the bits that change no text share a module
+        u64::from(caster::module_of(keys::local(key)))
     }
 
     fn module_text(&self, key: u32, text: &mut String) -> bool {
         let (generation, bits) = parts(key);
-        if generation == 0
-            || generation > self.generation
-            || keys::local(key) & !(KEY_BITS | (GENERATIONS - 1) << GENERATION_SHIFT) != 0
-            || !caster::bits_are_valid(bits)
-        {
+        if generation == 0 || generation > self.generation || !caster::bits_are_valid(bits) {
             return false;
         }
         let mut names = [""; 6];
