@@ -40,7 +40,7 @@ import { Camera } from "../../camera";
 import { Environment } from "../../components";
 import type { DecalBatch, DecalHost, DecalLook } from "../../decals";
 import type { DynamicMesh, DynamicMeshHost } from "../../dynamicMeshes";
-import type { Handle, MaterialId, MeshId, PassId, TextureId } from "../../feature/ids";
+import type { DrawableId, Handle, MaterialId, MeshId, PassId, TextureId } from "../../feature/ids";
 import type { BuiltinFeatureKey, BuiltinFeatures, RenderFeature, RenderHost, WarmItem } from "../../feature/host";
 import type { PassHost } from "../../feature/passes";
 import type { DrawableHost, LightDesc, LightingContribution, LightingHost, MaterialHost, MeshHost, ProbeLookup, ScreenLayersHook, TextureHost } from "../../feature/services";
@@ -164,7 +164,7 @@ export class CoreRenderHost implements RenderHost {
     const said = parts.cannotDraw;
     const handles = this.handles;
     this.drawables = {
-      create: () => (said.warnOnce("featureDrawables"), handles.next()),
+      create: () => (said.warnOnce("featureDrawables"), handles.next<DrawableId>()),
       setMatrix: nothing,
       setMesh: nothing,
       setMaterials: nothing,
