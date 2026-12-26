@@ -5,7 +5,7 @@
 import { describe, expect, it } from "vitest";
 import { frameDone, passTime, pipelineDone, plan, rig, type Rig } from "../../tests/resultsRig";
 import { createFrameStats } from "../frameStats";
-import { PASS_NAME_COLOUR, PASS_NAME_GEOMETRY, PASS_NAME_PRESENT, PASS_NAME_TONEMAP, STATUS_OK } from "./abi";
+import { PASS_NAME_COLOUR, PASS_NAME_GEOMETRY, PASS_NAME_PRESENT, PASS_NAME_SHADOW_FIRST, PASS_NAME_SHADOW_MOST, PASS_NAME_TONEMAP, STATUS_OK } from "./abi";
 import { FrameStatsWriter } from "./FrameStatsWriter";
 import { readRing } from "./rings";
 
@@ -110,5 +110,27 @@ describe("FrameStatsWriter on the core frame: gpuMs and passMs from the passes",
     readRing(r.data, ring(r), writer.visit); // the ring walked by its reader, as `CoreHost.readResults` walks it
     writer.finish(stats, plan());
     expect(stats.gpuMs).toBeCloseTo(0.042, 12);
+  });
+});
+
+describe("FrameStatsWriter on the core frame: the shadow maps' names (layout revision 10)", () => {
+  it("reads the pass names from PASS_NAME_SHADOW_FIRST on as shadow<i>, the order of the frame's shadowed lights, summed by light", () => {
+    const r = rig();
+    const writer = new FrameStatsWriter("passes");
+    const stats = createFrameStats();
+    passTime(r, PASS_NAME_SHADOW_FIRST, 300, 3); // the first shadowed light's map: `shadow0`, as Babylon's frame graph names its task
+    passTime(r, PASS_NAME_SHADOW_FIRST + 2, 500, 3);
+    passTime(r, PASS_NAME_SHADOW_FIRST, 100, 3); // a second pass of the same light's map sums into it
+    passTime(r, PASS_NAME_SHADOW_FIRST + PASS_NAME_SHADOW_MOST - 1, 200, 3); // the last name the layout holds
+    passTime(r, PASS_NAME_SHADOW_FIRST + PASS_NAME_SHADOW_MOST, 700, 3); // one past it is no shadow map
+    passTime(r, PASS_NAME_SHADOW_FIRST - 1, 900, 3); // nor the one before
+    writer.write(stats, plan(), r.data, ring(r));
+    expect(stats.passMs).toEqual({
+      "core / shadow0": 0.4,
+      "core / shadow2": 0.5,
+      "core / shadow63": 0.2,
+      [`core / pass ${PASS_NAME_SHADOW_FIRST + PASS_NAME_SHADOW_MOST}`]: 0.7,
+      [`core / pass ${PASS_NAME_SHADOW_FIRST - 1}`]: 0.9,
+    });
   });
 });

@@ -18,13 +18,18 @@
  *   contributes a sun to the lighting rig (`CoreRenderHost.contributed`, ADR 0252) that light shines as the sky has it:
  *   along `−direction`, with the contributed linear colour and intensity (`applySun`, 853 to 859);
  * - the flags: `ENABLED` while the component is active and enabled (a light that is off keeps its row, as Babylon keeps
- *   its light at zero intensity), `CASTS_SHADOWS`, `CONTACT_SHADOWS` and `BAKED` as columns only (shadows are CM2: the core
- *   frame draws none), and `MAIN`.
+ *   its light at zero intensity), `CASTS_SHADOWS`, `CONTACT_SHADOWS`, `BAKED` and `MAIN`; and `CASCADED` on the first directional lights that cast and are on, in
+ *   the World's order, up to the tier's `cascadedLights` (`lights/cascadedLights.ts`, the rule `syncLights` applies), on a
+ *   tier with shadows and more than one cascade.
+ * - the shadow columns of a light that is not ambient (layout revision 10; `shadowColumns`): bias, normal bias, softness,
+ *   a directional light's `shadowArea`, the filter it asks for, the emitter's size, the method; the map size and the
+ *   cascade count stay 0 (the tier's: the component has none of its own). The tier's own shadow values go to the frame's
+ *   settings in `prepare` (`tierShadows`).
  * - its `importance`: its brightness (intensity in the shader's scale times the colour's luminance), the order a view
  *   keeps its non-clustered lights in.
  *
  * **Not here**: area lights (task D9″ warns them: `cannotDraw.ts`'s `areaLights`), cookies and IES profiles (the
- * columns stay 0), the area, tangent and shadow columns, and the default sun and ambient a World with no light gets on
+ * columns stay 0), the area and tangent columns, and the default sun and ambient a World with no light gets on
  * Babylon's side (`addDefaultLights`): the row of the lighting rig that sets them waits for the colour pass (F5).
  *
  * **Cost.** A steady frame reads each light's version, node transform version, render origin and colour (a map
@@ -34,12 +39,30 @@
  * Imports nothing of Babylon and nothing under `render/babylon/` (`src/engine/tests/coreFramePath.test.ts`).
  */
 import type { Component } from "../../../core/Component";
+import { SHADOW_MAP_SIZE } from "../../../core/graphics";
 import type { World } from "../../../core/World";
 import { Light } from "../../components";
 import { effectiveLightUnit, lightIntensityScale } from "../../exposure";
+import { Graphics } from "../../Graphics";
+import { CASCADE_BLEND, CASCADE_LAMBDA, SMALL_CASTER, cascadedLightLimit, pickCascadedLights } from "../../lights/cascadedLights";
 import { renderSpace } from "../../renderOrigin";
-import { LIGHT, LIGHT_FLAGS, LIGHT_KIND_AMBIENT, LIGHT_KIND_DIRECTIONAL, LIGHT_KIND_POINT, LIGHT_KIND_SPOT } from "../abi";
-import type { FrameCapacities } from "../CoreHost";
+import {
+  CASCADES_MOST,
+  LIGHT,
+  LIGHT_FLAGS,
+  LIGHT_KIND_AMBIENT,
+  LIGHT_KIND_DIRECTIONAL,
+  LIGHT_KIND_POINT,
+  LIGHT_KIND_SPOT,
+  SHADOW_FILTER_PCF,
+  SHADOW_FILTER_PCSS,
+  SHADOW_METHOD_AUTO,
+  SHADOW_METHOD_MAP,
+  SHADOW_METHOD_TRACED,
+  TIER_FLAGS,
+  type TableViews,
+} from "../abi";
+import type { FrameCapacities, FrameInputs } from "../CoreHost";
 import { LightWriter, lightRow, type LightRow } from "../LightWriter";
 import type { CoreFrameContext, RowWriter, RowWriterFactory } from "./hooks";
 
@@ -55,6 +78,8 @@ interface Mirrored {
   origin: number;
   active: boolean;
   main: boolean;
+  /** The row carried `CASCADED` (the first lights of the World's order that cast, on a tier with cascades). */
+  cascaded: boolean;
   /** The sky's sun contribution the row was written with (the writer's `sunEpoch`), −1 for a light that is not main. */
   sun: number;
   r: number;
@@ -94,6 +119,13 @@ function kindOf(type: string): number {
   }
 }
 
+/** What `pickCascadedLights` fills: the chosen lights, in order (at most `CASCADED_LIGHTS_MAX`). */
+interface Picked {
+  readonly items: Light[];
+  count: number;
+  push(l: Light): void;
+}
+
 /** The writer of one surface: see the file's header. */
 class LightRows implements RowWriter {
   private readonly writer = new LightWriter();
@@ -114,6 +146,8 @@ class LightRows implements RowWriter {
   private sunG = 0;
   private sunB = 0;
   private sunI = 0;
+  /** The lights chosen for cascades this frame. */
+  private readonly picked: Picked = { items: [], count: 0, push(l) { this.items[this.count++] = l; } };
 
   constructor(private readonly context: CoreFrameContext) {}
 
@@ -125,8 +159,9 @@ class LightRows implements RowWriter {
     this.wanted = wanted;
   }
 
-  prepare(capacities: FrameCapacities): void {
+  prepare(capacities: FrameCapacities, settings: FrameInputs): void {
     const host = this.context.host;
+    this.tierShadows(settings);
     capacities.lights = Math.max(capacities.lights ?? 0, this.wanted);
     this.writer.request(host); // the core's lists, where the host serves them to a core frame (a `CoreHost.ts` line, see the report)
     this.writer.reserve(host, this.wanted);
@@ -150,6 +185,7 @@ class LightRows implements RowWriter {
       if (l.sun && (!flagged || brightness(l) > brightness(flagged))) flagged = l;
     }
     sun = flagged ?? brightest;
+    const picked = this.pickCascaded(lights);
     /** The lights given (or keeping) an entry this frame: those with rows, area lights left out. */
     let seen = 0;
     for (let i = 0; i < lights.length; i++) {
@@ -162,7 +198,7 @@ class LightRows implements RowWriter {
         continue;
       }
       if (m === undefined) {
-        m = { handle: 0, row: 0, version: -1, transform: -1, origin: -1, active: false, main: false, sun: -1, r: NaN, g: NaN, b: NaN, seen: -1 };
+        m = { handle: 0, row: 0, version: -1, transform: -1, origin: -1, active: false, main: false, cascaded: false, sun: -1, r: NaN, g: NaN, b: NaN, seen: -1 };
         map.set(l, m);
       }
       if (m.seen !== stamp) seen++; // a light listed twice counts once
@@ -171,7 +207,8 @@ class LightRows implements RowWriter {
       const active = l.isActiveAndEnabled, main = l === sun;
       const c = l.color;
       const sunEpoch = main && contributed !== null ? this.sunEpoch : -1;
-      if (m.handle !== 0 && m.row !== 0 && m.version === l._version && m.transform === world.tVersion[e] && m.origin === origin && m.active === active && m.main === main && m.sun === sunEpoch && m.r === c.r && m.g === c.g && m.b === c.b) continue;
+      const cascaded = kind === LIGHT_KIND_DIRECTIONAL && this.isPicked(l, picked);
+      if (m.handle !== 0 && m.row !== 0 && m.version === l._version && m.transform === world.tVersion[e] && m.origin === origin && m.active === active && m.main === main && m.cascaded === cascaded && m.sun === sunEpoch && m.r === c.r && m.g === c.g && m.b === c.b) continue;
       if (m.handle === 0) {
         m.handle = writer.alloc(host);
         if (m.handle === 0) continue; // the table is full: reserved for the next frame (`prepare`)
@@ -182,7 +219,7 @@ class LightRows implements RowWriter {
       if (unit !== "legacy") intensity *= lightIntensityScale(l.type, unit, l.width, l.height, l.areaShape);
       let r = linear(c.r), g = linear(c.g), b = linear(c.b);
       row.kind = kind;
-      row.flags = (active ? LIGHT_FLAGS.ENABLED : 0) | (main ? LIGHT_FLAGS.MAIN : 0) | (kind !== LIGHT_KIND_AMBIENT && l.castShadows ? LIGHT_FLAGS.CASTS_SHADOWS : 0) | (kind !== LIGHT_KIND_AMBIENT && l.contactShadows ? LIGHT_FLAGS.CONTACT_SHADOWS : 0) | (l.bakeMode === "baked" ? LIGHT_FLAGS.BAKED : 0);
+      row.flags = (active ? LIGHT_FLAGS.ENABLED : 0) | (main ? LIGHT_FLAGS.MAIN : 0) | (kind !== LIGHT_KIND_AMBIENT && l.castShadows ? LIGHT_FLAGS.CASTS_SHADOWS : 0) | (kind !== LIGHT_KIND_AMBIENT && l.contactShadows ? LIGHT_FLAGS.CONTACT_SHADOWS : 0) | (l.bakeMode === "baked" ? LIGHT_FLAGS.BAKED : 0) | (cascaded ? LIGHT_FLAGS.CASCADED : 0);
       row.x = matrix[o + 12]!;
       row.y = matrix[o + 13]!;
       row.z = matrix[o + 14]!;
@@ -236,13 +273,16 @@ class LightRows implements RowWriter {
         continue;
       }
       // "No limit" is a 0 reach in the table; the writer gives a non-positive reach the least positive one.
-      if (reach <= 0) host.table(LIGHT).positionRange[at * 4 + 3] = 0;
+      const table = host.table(LIGHT);
+      if (reach <= 0) table.positionRange[at * 4 + 3] = 0;
+      if (kind !== LIGHT_KIND_AMBIENT) this.shadowColumns(table, at, l, kind);
       m.row = at;
       m.version = l._version;
       m.transform = world.tVersion[e]!;
       m.origin = origin;
       m.active = active;
       m.main = main;
+      m.cascaded = cascaded;
       m.sun = sunEpoch;
       m.r = c.r;
       m.g = c.g;
@@ -276,6 +316,60 @@ class LightRows implements RowWriter {
   private drop(l: Light, m: Mirrored): void {
     this.writer.free(this.context.host, m.handle);
     this.mirrored.delete(l);
+  }
+
+  /**
+   * The tier's shadow values into the frame's settings (layout revision 10), as `lighting.ts`'s `syncLights` and
+   * `shadowPasses.ts` read them for the same tier: the map size as a power of two (`SHADOW_MAP_SIZE`; 0 with shadows
+   * off), the cascades, the most cascaded lights (the device's inter-stage limit is the Babylon path's alone: the core
+   * frame's device is WebGPU's), the small-caster threshold of the tier, the shared lambda and blend, and the soft
+   * shadows bit. `shadowDistance` is also the cascades' reach, so it is set here as the LOD rows set it.
+   */
+  private tierShadows(settings: FrameInputs): void {
+    const tier = Graphics.tier;
+    const size = SHADOW_MAP_SIZE[tier.shadows];
+    const on = size > 0;
+    settings.shadowDistance = tier.shadowDistance;
+    settings.shadowMapLog2 = on ? Math.round(Math.log2(size)) : 0;
+    settings.shadowCascades = on ? Math.min(CASCADES_MOST, Math.max(1, Math.floor(tier.shadowCascades))) : 0;
+    settings.cascadedLights = on ? cascadedLightLimit(tier.cascadedLights ?? 1, Infinity) : 0;
+    settings.cascadeLambda = CASCADE_LAMBDA;
+    settings.cascadeBlend = CASCADE_BLEND;
+    settings.shadowCasterThreshold = SMALL_CASTER[tier.shadows];
+    settings.tierFlags = ((settings.tierFlags ?? 0) & ~TIER_FLAGS.SOFT_SHADOWS) | (tier.softShadows ? TIER_FLAGS.SOFT_SHADOWS : 0);
+  }
+
+  /** The lights `CASCADED` goes to this frame: `lighting.ts`' rule (`pickCascadedLights`), on a tier with shadows and cascades. */
+  private pickCascaded(lights: readonly Light[]): Picked {
+    const picked = this.picked, tier = Graphics.tier;
+    picked.count = 0;
+    if (SHADOW_MAP_SIZE[tier.shadows] > 0 && tier.shadowCascades > 1) pickCascadedLights(lights, cascadedLightLimit(tier.cascadedLights ?? 1, Infinity), picked);
+    return picked;
+  }
+
+  private isPicked(l: Light, picked: Picked): boolean {
+    for (let i = 0; i < picked.count; i++) if (picked.items[i] === l) return true;
+    return false;
+  }
+
+  /**
+   * A shadow-casting light's shadow columns (what the plan reads, `passes/shadows.rs`), from the component as
+   * `syncLights` reads it: depth bias, normal bias, softness and a directional light's shadowed distance; the filter
+   * the light asks for (the tier's soft shadows decide in the core); the emitter's size for PCSS (a directional
+   * light's angular diameter in radians, a spot or point light's radius); the many-lights method. The map size and
+   * cascade count are the tier's (0): the component has no map size or cascade count of its own.
+   */
+  private shadowColumns(t: TableViews<typeof LIGHT>, row: number, l: Light, kind: number): void {
+    const p = row * 4;
+    t.shadowParams[p] = l.shadowBias;
+    t.shadowParams[p + 1] = l.shadowNormalBias;
+    t.shadowParams[p + 2] = l.shadowSoftness;
+    t.shadowParams[p + 3] = kind === LIGHT_KIND_DIRECTIONAL ? l.shadowArea : 0;
+    t.shadowFilter[row] = l.shadowQuality === "pcss" ? SHADOW_FILTER_PCSS : SHADOW_FILTER_PCF;
+    t.shadowMethod[row] = l.shadowMethod === "shadowMap" ? SHADOW_METHOD_MAP : l.shadowMethod === "traced" ? SHADOW_METHOD_TRACED : SHADOW_METHOD_AUTO;
+    t.shadowSizeLog2[row] = 0;
+    t.cascadeCount[row] = 0;
+    t.sourceSize[row] = kind === LIGHT_KIND_DIRECTIONAL ? l.lightSize * DEG : Math.max(0, l.sourceRadius);
   }
 
   /** Moves `sunEpoch` when the contribution's values changed since the last frame (a main light is then rewritten). */
