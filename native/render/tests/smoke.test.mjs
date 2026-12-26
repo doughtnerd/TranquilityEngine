@@ -62,6 +62,9 @@ const PLAIN_EXPORTS = [
   "mesh_commit",
   "texture_alloc",
   "texture_write",
+  // the core's texture table (C15's texture half; listed by layout revision 9)
+  "texture_stage",
+  "texture_free",
   "shader_register",
   "shader_layout",
   "pipeline_request",

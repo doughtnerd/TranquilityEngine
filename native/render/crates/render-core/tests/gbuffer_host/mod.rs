@@ -56,13 +56,17 @@ pub fn at_x(x: f32) -> [f32; 16] {
 }
 
 /// A camera view: its rectangle (fractions from the bottom left), its planes (six of `a, b, c, d`, inside where
-/// `a·x + b·y + c·z + d ≥ 0`; zeros keep everything) and what targets it wants.
+/// `a·x + b·y + c·z + d ≥ 0`; zeros keep everything), what targets it wants and its far plane (metres).
 #[derive(Clone, Copy, Debug)]
 pub struct ViewRow {
     pub rect: [f32; 4],
     pub planes: [f32; 24],
     pub targets: u16,
+    pub far: f32,
 }
+
+/// The far plane of [`ViewRow::camera`].
+pub const FAR: f32 = 100.0;
 
 impl ViewRow {
     pub fn camera(rect: [f32; 4]) -> ViewRow {
@@ -70,6 +74,7 @@ impl ViewRow {
             rect,
             planes: [0.0; 24],
             targets: F1_TARGETS,
+            far: FAR,
         }
     }
 }
@@ -161,6 +166,7 @@ impl Host {
             self.put(VIEWS, View::projection.index(), row, identity);
             self.put(VIEWS, View::planes.index(), row, view.planes);
             self.put(VIEWS, View::geometry_targets.index(), row, view.targets);
+            self.put(VIEWS, View::far.index(), row, view.far);
             self.put(PASSES, Pass::kind.index(), row, pass_kind::GEOMETRY);
             self.put(PASSES, Pass::which.index(), row, 0u8);
             self.put(PASSES, Pass::flags.index(), row, 0u16);
@@ -259,6 +265,23 @@ impl Host {
             ALL,
         );
         material
+    }
+
+    /// `material`'s texture `which` (`MATERIAL_TEXTURE_*`: 0 base colour, 1 normal, 2 metal and roughness, 3 emissive)
+    /// set to the texture table's handle `handle` (0: none), as the host's material writer sets it.
+    pub fn material_texture(&mut self, material: u32, which: usize, handle: u32) {
+        let column = [
+            Material::base_color_texture.index(),
+            Material::normal_texture.index(),
+            Material::metal_rough_texture.index(),
+            Material::emissive_texture.index(),
+        ][which];
+        self.write(MATERIAL, column, material, handle, ALL);
+    }
+
+    /// `material`'s `sampler` column (`material_sampler` bits, four a texture).
+    pub fn material_sampler(&mut self, material: u32, bits: u16) {
+        self.write(MATERIAL, Material::sampler.index(), material, bits, ALL);
     }
 
     /// A batch of `mesh`'s whole cube (one submesh) drawn with `material`.

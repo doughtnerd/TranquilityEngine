@@ -20,7 +20,7 @@
 //!
 //! A cutout's alpha texture is not allocated here in the proof: it is the host's own texture, imported into the slot
 //! its material row's `alpha_slot` names (layout revision 6), as the cascade map is; [`texture_release`] ends a
-//! slot's hold on one (task B20). [`texture_alloc`] and [`texture_write`] stay refused.
+//! slot's hold on one (task B20). Material textures are the core's texture table's (`gpu/textures.rs`).
 
 //!
 //! # The core frame (ADR 0834; seam T14 of `docs/plans/2026-12-core-frame.md`)
@@ -363,28 +363,6 @@ pub fn texture_release<D: Device>(state: &mut PassesState, device: &mut D, slot:
         state.cascades.texture_released(device, texture);
         device.texture_destroy(texture);
     }
-}
-
-/// `texture_alloc` (class A2): a texture of the given size, format and mip count. Returns its handle, 0 when
-/// refused. Not in the proof.
-pub fn texture_alloc<D: Device>(
-    _state: &mut PassesState,
-    _device: &mut D,
-    _size: [u32; 3],
-    _format: u32,
-    _mips: u32,
-) -> u32 {
-    0
-}
-
-/// `texture_write` (class A2): `data` into mip `mip` of `texture`. Not in the proof.
-pub fn texture_write<D: Device>(
-    _state: &mut PassesState,
-    _device: &mut D,
-    _texture: u32,
-    _mip: u32,
-    _data: &[u8],
-) {
 }
 
 /// `shader_register` (class A1): one WGSL module, by name. The proof has one, `caster`, whose text this replaces

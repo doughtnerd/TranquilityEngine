@@ -85,7 +85,29 @@ fn two_views_side_by_side_draw_in_their_own_rectangles_of_one_pass_cleared_once(
         .map(|name| host.core.graph.texture(name).expect(name).view)
         .collect();
     assert_eq!(pass.color, views_of);
-    assert_eq!(pass.color_load, [ColorLoad::Clear([0.0; 4]); 5]);
+    // the null device's own record of each draw: the viewport and scissor in force are its view's rectangle
+    let rects: Vec<_> = pass
+        .draws
+        .iter()
+        .map(|draw| (draw.viewport, draw.scissor))
+        .collect();
+    assert_eq!(
+        rects,
+        [
+            (
+                Some([0.0, 0.0, 320.0, 360.0, 0.0, 1.0]),
+                Some([0, 0, 320, 360])
+            ),
+            (
+                Some([320.0, 0.0, 320.0, 360.0, 0.0, 1.0]),
+                Some([320, 0, 320, 360])
+            ),
+        ]
+    );
+    // the view depth is cleared to the far plane (Babylon's `maxZ`), the others to zero
+    let mut cleared = [ColorLoad::Clear([0.0; 4]); 5];
+    cleared[0] = ColorLoad::Clear([f64::from(gbuffer_host::FAR), 0.0, 0.0, 0.0]);
+    assert_eq!(pass.color_load, cleared);
     assert_eq!(pass.color_store, [true; 5]);
     let depth = host.core.graph.texture(names::DEPTH).expect("depth");
     assert_eq!(pass.depth, Some(depth.view));
@@ -127,6 +149,43 @@ fn two_views_side_by_side_draw_in_their_own_rectangles_of_one_pass_cleared_once(
     assert_eq!(
         pipeline.depth.map(|depth| depth.format),
         Some(TextureFormat::Depth32Float)
+    );
+}
+
+#[test]
+fn the_view_depth_is_cleared_to_the_far_plane_and_to_the_farthest_of_two_views() {
+    let mut device = Watched::new();
+    let mut left = ViewRow::camera(LEFT);
+    left.far = 250.0;
+    let mut right = ViewRow::camera(RIGHT);
+    right.far = 40.0;
+    let (mut host, batch) = scene(&mut device, &[left, right]);
+    host.drawable(batch, at_x(0.0));
+    settle(&mut host, &mut device);
+    let clears = |device: &mut Watched| -> Vec<ColorLoad> {
+        let log = device.inner.take_log();
+        log.passes
+            .into_iter()
+            .find(|pass| pass.label == gbuffer_host::PASS_LABEL)
+            .expect("the geometry pass")
+            .color_load
+    };
+    device.inner.take_log();
+    host.frame(&mut device);
+    let seen = clears(&mut device);
+    assert_eq!(
+        seen[0],
+        ColorLoad::Clear([250.0, 0.0, 0.0, 0.0]),
+        "the larger far"
+    );
+    assert_eq!(&seen[1..], [ColorLoad::Clear([0.0; 4]); 4]);
+
+    // one view: its own far
+    host.views = vec![right];
+    host.frame(&mut device);
+    assert_eq!(
+        clears(&mut device)[0],
+        ColorLoad::Clear([40.0, 0.0, 0.0, 0.0])
     );
 }
 

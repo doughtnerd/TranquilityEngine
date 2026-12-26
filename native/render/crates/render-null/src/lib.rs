@@ -102,6 +102,12 @@ pub struct DrawRecord {
     pub base_vertex: i32,
     pub first_instance: u32,
     pub instance_count: u32,
+    /// The viewport in force at the draw (`PassCommand::SetViewport`: x, y, width, height, min depth, max depth);
+    /// `None` when the pass set none before it (the whole target, as WebGPU begins a pass).
+    pub viewport: Option<[f32; 6]>,
+    /// The scissor in force at the draw (`PassCommand::SetScissor`: x, y, width, height); `None` when the pass set
+    /// none before it.
+    pub scissor: Option<[u32; 4]>,
 }
 
 /// One recorded render pass.
@@ -583,7 +589,20 @@ fn record(
                 state.index_buffer = buffer;
                 state.index_format = Some(format);
             }
-            PassCommand::SetViewport { .. } | PassCommand::SetScissor { .. } => {}
+            PassCommand::SetViewport {
+                x,
+                y,
+                width,
+                height,
+                min_depth,
+                max_depth,
+            } => state.viewport = Some([x, y, width, height, min_depth, max_depth]),
+            PassCommand::SetScissor {
+                x,
+                y,
+                width,
+                height,
+            } => state.scissor = Some([x, y, width, height]),
             PassCommand::Draw {
                 first_vertex,
                 vertex_count,

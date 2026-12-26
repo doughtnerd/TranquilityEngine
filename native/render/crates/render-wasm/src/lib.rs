@@ -30,7 +30,8 @@
 //! |---|---|
 //! | `frame_open`, `frame_begin`, `plan`, `execute`, `arena_ptr` | `render_core::frame` |
 //! | `scene_create`, `surface_create`, `table_*`, `scene_reserve`, `log_ptr` | `render_core::scene` (P3) |
-//! | `asset_declare`, `mesh_*`, `texture_alloc`, `texture_write`, `shader_*`, `pipeline_*` | `render_core::passes` (P7b) |
+//! | `asset_declare`, `mesh_*`, `shader_*`, `pipeline_*` | `render_core::passes` (P7b) |
+//! | `texture_alloc`, `texture_stage`, `texture_write`, `texture_free` | `exports/textures.rs`, over `render_core::gpu`'s texture table (C15) |
 //! | `results_*`, `errors_*`, `diagnostics` | `render_core::results` |
 //! | `plan_views` | `render_plan` (stage b; B16) |
 //! | `query_*` | `exports/queries.rs`, over `render_plan::query` (B10) |
