@@ -52,6 +52,16 @@ on the host `frame/lightRows.ts` only for the ambient and default-light inputs i
 the smallest honest path and the column in the report). `passes/gbuffer.rs` may be edited **only** to move what
 both passes need into the shared module. Lead keeps all of it.
 
+- **Built before you (F5's first piece, `cm1/f5a-data`):** `render_shader::colour` (group 3's bindings, the entry's
+  name, the `Lighting` block's offsets and `pack_lighting`) and Babylon's BRDF table as committed data with its
+  script and notice. Use them; do not redo them.
+- **What the review said must move** (wave 3's review, finding 3): today the geometry pass's `execute` owns
+  `attach` (the layouts and their generation), `upload` and `bind_materials`, and `bind_materials` writes
+  `Draw.slot`, which is the geometry pass's own. The shared module owns the layouts and generation, the records,
+  the material groups and the maps after binding; `Draw` keeps its local value (variant, maps, handedness); each
+  pass keeps its own array of slots; the colour pass's keys carry the shared layout generation; a frame whose
+  geometry pass is culled still has the buffers and groups the colour pass needs. A cutout whose base texture is
+  asked for and not bound is skipped in both passes (the review's finding 1).
 - **One draw plan, two passes.** The colour pass draws the geometry pass's draws again (the same lists, visible
   instances, view, material and instance records, bind groups 0 to 2) with its own pipelines and group 3. Do not
   plan, pack or upload twice: move the plan and the records into a module both passes use (a `passes/scene.rs` or

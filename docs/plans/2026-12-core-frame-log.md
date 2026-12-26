@@ -383,6 +383,40 @@ The log of [the core frame's plan](2026-12-core-frame.md). The log of stages (a)
   texture sets would allocate): it should follow `capacities.materials`; the texture table's mip draws log key 0
   and pass name 0; the textured variant appears 1 to 3 frames after its texture is whole.
 
+### Wave 3's review (2026-12-26)
+
+An independent reviewer (read only) on where the pieces meet. **Must fix:**
+
+1. **A cutout drew as a solid card while its base texture was not bound** (the fallback texel is 1 and a cutout's
+   base alpha is forced to 1, so nothing was discarded): while a texture streams, on the frame it becomes whole
+   with its pipeline not ready, after a device loss. *Ruling:* a cutout draw whose base texture is asked for and
+   not bound is skipped and counted; an opaque draw keeps the fallback (as a streaming engine shows a low level).
+2. **Cameras whose rectangles overlap share one depth buffer and one set of G-buffers** (the wave 2 ruling's hole:
+   a minimap or overlay over a full-screen camera; Babylon gives each camera its own targets). *Ruling for CM1:*
+   the World says so (cannot-draw row `overlappingCameras`); **targets a camera when rectangles overlap is a CM2
+   task** (a scissored clear a view is not enough: the first camera's later passes would read the second's
+   G-buffer in the overlap).
+3. **What must move for one plan and two passes** (wave 4): the layouts and their generation, the records, the
+   material groups and the maps after binding leave the geometry pass for a shared module; `Draw` keeps its local
+   value and each pass its own slots; the colour pass's keys carry the shared layout generation. In F5's brief.
+
+**Should fix in CM1 (all assigned):** `texture_write` without a device dropped the bytes for good (it answers a
+status now and the host offers them again); `uv_rotation` written and never read; vertex layouts 4 to 7 read with
+the wrong stride, and vertex colours dropped silently (cannot-draw row `vertexColours`, CM3); samplers that do not
+match Babylon's (mirror, point with mips, linear without); two test-only members (`materialTexturesOf`,
+`GpuContext::textures_allocated`); the tone map's viewport not rounded or scissored as the ruling says (one
+rounding function in `passes/rect.rs`); the group cache's fixed 128 slots.
+
+**Later:** view depth is `R32Float`, so a filtered sample of it needs `float32-filterable` (CM2, SSAO);
+`Rg16Float` velocity drops the reactive value (CM6); cutout textures get box mips, not ADR 0760's
+coverage-preserving mips or ADR 0766's dilation (must match before the cut-over: CM5 or sooner).
+
+**Found sound:** the binding indices and fallback kinds, sRGB against linear a slot, no stale view after a free,
+take-before-release and a release mid-decode, the draw log's decode and its absence from the default build, the
+visibility port (nothing of the core frame loaded by `meshRenderer.ts`), no Babylon import under `render/core/`,
+allocation-free plan and execute, no panic reachable from host input, mirrored normals and velocity. **The View
+table is full at 32 columns and needs no split:** later per-view inputs go to `ViewParams` (15 of 32 used).
+
 ## Lessons
 
 - **Check that every test target printed a result.** A target that aborts (an allocation refused, a stack
