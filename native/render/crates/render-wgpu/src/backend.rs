@@ -16,11 +16,20 @@
 //! ([`Device::frame_end`]) **in one task**: nothing may be awaited between [`Device::surface_acquire`] and
 //! `frame_end`. `frame_end` itself has nothing to tell the browser; it ends this device's hold on the texture, so
 //! the next frame acquires a new one.
+//!
+//! # Pass timings (task F28)
+//!
+//! On a device with `timestamp-query`, a pass given [`RenderPassDesc::timestamp`] writes its begin and end into the
+//! query set of its frame's slot ([`Timing`], the bookkeeping in `render_device::timing`). [`Device::frame_end`]
+//! resolves the frame's queries, copies them to a mappable buffer and maps it; the map's callback marks the slot, and
+//! a later [`Device::poll`] reads it, turns each pair into a time and frees the slot. Times are nanoseconds as WebGPU
+//! gives them (wgpu's timestamp period is 1 on the web). Nothing awaits a map: with every slot out, a pass is drawn
+//! untimed. Without the feature [`Caps::timestamps`] is false and nothing is made.
 
 use core::any::Any;
 use core::num::NonZeroU64;
 use std::borrow::Cow;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
@@ -37,6 +46,8 @@ use render_device::{
     VertexStep,
 };
 use wasm_bindgen::{JsCast, JsValue};
+
+use render_device::timing::{TimingRing, QUERIES_PER_FRAME, QUERY_BYTES, TIMING_FRAMES};
 
 use crate::checks;
 use crate::pool::Pool;
@@ -125,6 +136,117 @@ pub struct WgpuDevice {
     surfaces: Pool<Surface>,
     /// The surface on the canvas the device was attached with.
     attached: Option<SurfaceId>,
+    /// Pass timings; `None` on a device without `timestamp-query` ([`Caps::timestamps`] false).
+    timing: Option<Timing>,
+}
+
+/// Where a slot's read-back is: [`READ_IDLE`] until its frame ends, [`READ_PENDING`] while `mapAsync` runs, then
+/// [`READ_DONE`] or [`READ_FAILED`], which the next [`Device::poll`] reads.
+const READ_IDLE: u8 = 0;
+const READ_PENDING: u8 = 1;
+const READ_DONE: u8 = 2;
+const READ_FAILED: u8 = 3;
+
+/// One slot of the timing ring on the GPU: the query set a frame's timed passes write into, the buffer it is resolved
+/// into, and the buffer that is copied to and mapped for reading (WebGPU lets `MAP_READ` go only with `COPY_DST`).
+struct TimingSlot {
+    set: wgpu::QuerySet,
+    resolve: wgpu::Buffer,
+    read: wgpu::Buffer,
+    /// Set by the map's callback.
+    state: Rc<Cell<u8>>,
+}
+
+/// Pass timings (task F28): a ring of [`TIMING_FRAMES`] query sets, so a frame's timings are resolved at its end and
+/// read back asynchronously while later frames record into the other slots. Nothing waits on a read-back: with
+/// every slot still out, a frame's passes are not timed ([`TimingRing::begin_pass`]).
+struct Timing {
+    ring: TimingRing,
+    slots: Vec<TimingSlot>,
+}
+
+impl Timing {
+    fn new(device: &wgpu::Device) -> Self {
+        let bytes = u64::from(QUERIES_PER_FRAME) * QUERY_BYTES;
+        let slots = (0..TIMING_FRAMES)
+            .map(|_| TimingSlot {
+                set: device.create_query_set(&wgpu::QuerySetDescriptor {
+                    label: Some("device/timings"),
+                    ty: wgpu::QueryType::Timestamp,
+                    count: QUERIES_PER_FRAME,
+                }),
+                resolve: device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("device/timings/resolve"),
+                    size: bytes,
+                    usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
+                    mapped_at_creation: false,
+                }),
+                read: device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("device/timings/read"),
+                    size: bytes,
+                    usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                }),
+                state: Rc::new(Cell::new(READ_IDLE)),
+            })
+            .collect();
+        Timing {
+            ring: TimingRing::new(),
+            slots,
+        }
+    }
+
+    /// Resolves the frame that ends into its slot and starts reading it back. Called by [`Device::frame_end`], after
+    /// the frame's last submit.
+    fn end_frame(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
+        let Some((slot, queries)) = self.ring.end_frame() else {
+            return;
+        };
+        let held = &self.slots[slot];
+        let bytes = u64::from(queries) * QUERY_BYTES;
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("device/timings"),
+        });
+        encoder.resolve_query_set(&held.set, 0..queries, &held.resolve, 0);
+        encoder.copy_buffer_to_buffer(&held.resolve, 0, &held.read, 0, bytes);
+        queue.submit([encoder.finish()]);
+        held.state.set(READ_PENDING);
+        let state = Rc::clone(&held.state);
+        // The map resolves once the copy above has run: a few frames later, never waited for.
+        held.read.map_async(wgpu::MapMode::Read, 0..bytes, move |result| {
+            state.set(if result.is_ok() { READ_DONE } else { READ_FAILED });
+        });
+    }
+
+    /// Takes in the read-backs that have arrived. Called by [`Device::poll`].
+    fn poll(&mut self) {
+        for (slot, held) in self.slots.iter().enumerate() {
+            match held.state.get() {
+                READ_DONE => {
+                    let bytes = u64::from(self.ring.queries(slot)) * QUERY_BYTES;
+                    match held.read.get_mapped_range(0..bytes) {
+                        Ok(view) => self.ring.resolved(slot, &view),
+                        Err(_) => self.ring.failed(slot),
+                    }
+                    held.read.unmap();
+                    held.state.set(READ_IDLE);
+                }
+                READ_FAILED => {
+                    self.ring.failed(slot);
+                    held.state.set(READ_IDLE);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn destroy(&mut self) {
+        for held in self.slots.drain(..) {
+            held.set.destroy();
+            held.resolve.destroy();
+            held.read.destroy();
+        }
+    }
 }
 
 impl core::fmt::Debug for WgpuDevice {
@@ -149,6 +271,12 @@ impl WgpuDevice {
         queue: wgpu::Queue,
     ) -> Self {
         let limits = device.limits();
+        // The host asks for every feature the adapter has (`DeviceOwner.ts`, as Babylon's `enableAllFeatures`), so
+        // timings are on wherever the adapter can time passes.
+        let timing = device
+            .features()
+            .contains(wgpu::Features::TIMESTAMP_QUERY)
+            .then(|| Timing::new(&device));
         let lost = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&lost);
         device
@@ -159,7 +287,7 @@ impl WgpuDevice {
             device,
             queue,
             caps: Caps {
-                timestamps: false,
+                timestamps: timing.is_some(),
                 max_texture_size: limits.max_texture_dimension_2d,
                 max_array_layers: limits.max_texture_array_layers,
             },
@@ -182,6 +310,7 @@ impl WgpuDevice {
             encoders: Pool::default(),
             surfaces: Pool::default(),
             attached: None,
+            timing,
         }
     }
 
@@ -233,6 +362,9 @@ impl WgpuDevice {
 
 impl Drop for WgpuDevice {
     fn drop(&mut self) {
+        if let Some(timing) = &mut self.timing {
+            timing.destroy();
+        }
         for buffer in self.buffers.drain() {
             buffer.destroy();
         }
@@ -256,6 +388,8 @@ fn format(format: TextureFormat) -> DeviceResult<wgpu::TextureFormat> {
         TextureFormat::Rgba8UnormSrgb => wgpu::TextureFormat::Rgba8UnormSrgb,
         TextureFormat::Bgra8Unorm => wgpu::TextureFormat::Bgra8Unorm,
         TextureFormat::Bgra8UnormSrgb => wgpu::TextureFormat::Bgra8UnormSrgb,
+        TextureFormat::R16Float => wgpu::TextureFormat::R16Float,
+        TextureFormat::Rg16Float => wgpu::TextureFormat::Rg16Float,
         TextureFormat::Rgba16Float => wgpu::TextureFormat::Rgba16Float,
         TextureFormat::R32Float => wgpu::TextureFormat::R32Float,
         TextureFormat::Depth16Unorm => wgpu::TextureFormat::Depth16Unorm,
@@ -551,6 +685,9 @@ impl Device for WgpuDevice {
                     Err(message) => Pipeline::Failed(message),
                 };
             }
+        }
+        if let Some(timing) = &mut self.timing {
+            timing.poll();
         }
     }
 
@@ -1134,12 +1271,27 @@ impl Device for WgpuDevice {
             .encoders
             .get_mut(encoder.0)
             .ok_or(DeviceError::BadHandle)?;
+        // Asked for last, so a refused pass takes no query. Without room (every slot still being read back, or the
+        // frame's share of timed passes used) the pass is drawn untimed.
+        let timestamp_writes = match (desc.timestamp, &mut self.timing) {
+            (Some(tag), Some(timing)) => {
+                timing
+                    .ring
+                    .begin_pass(tag)
+                    .map(|(slot, query)| wgpu::RenderPassTimestampWrites {
+                        query_set: &timing.slots[slot].set,
+                        beginning_of_pass_write_index: Some(query),
+                        end_of_pass_write_index: Some(query + 1),
+                    })
+            }
+            _ => None,
+        };
 
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: label(desc.label),
             color_attachments: &color[..desc.color.len()],
             depth_stencil_attachment,
-            timestamp_writes: None,
+            timestamp_writes,
             occlusion_query_set: None,
             multiview_mask: None,
         });
@@ -1255,7 +1407,11 @@ impl Device for WgpuDevice {
         for frame in frames {
             self.end_surface_frame(frame, true);
         }
-        self.alive()
+        self.alive()?;
+        if let Some(timing) = &mut self.timing {
+            timing.end_frame(&self.device, &self.queue);
+        }
+        Ok(())
     }
 
     /// `target` is a `JsValue` holding an `OffscreenCanvas` or an `HTMLCanvasElement`. The surface is the canvas's
@@ -1386,7 +1542,12 @@ impl Device for WgpuDevice {
         }
     }
 
-    fn timestamps_take(&mut self, _out: &mut [Timestamp]) -> usize {
-        0
+    /// The timings read back so far ([`Timing`]); 0 on a device without `timestamp-query`. A frame's timings
+    /// arrive at a [`Device::poll`] one to a few frames after its [`Device::frame_end`].
+    fn timestamps_take(&mut self, out: &mut [Timestamp]) -> usize {
+        match &mut self.timing {
+            Some(timing) => timing.ring.take(out),
+            None => 0,
+        }
     }
 }

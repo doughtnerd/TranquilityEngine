@@ -25,26 +25,55 @@
 //!   [`Device::frame_end`] presents what was acquired and kills its view, as does a configure in the middle of a
 //!   frame. A pass that names a surface's view of a frame that is over is refused.
 //!
-//! What it does not: it keeps no buffer or texture contents, checks no descriptor but a surface's size, and reports
-//! no timings ([`Caps::timestamps`] is false). A surface here always has a frame: nothing makes it lost or outdated.
+//! - textures: what each live texture was made as, its format, size, layers, mips and samples
+//!   ([`NullDevice::texture`]), so a frame's targets can be checked against what its passes declared (task F28);
+//! - colour passes as depth passes: each colour target's view, load and store ([`PassRecord::color`],
+//!   [`PassRecord::color_load`], [`PassRecord::color_store`]) and the draws (task F28). A pass whose pipeline's
+//!   targets do not match its attachments (the count, a format, a depth target, the samples) is refused with
+//!   [`DeviceError::BadDescriptor`], as WebGPU refuses it; a format this device cannot know (a texture imported without
+//!   a descriptor) matches anything;
+//! - timings, on a clock of its own (task F28): a timed pass whose encoder is submitted before the frame ends takes
+//!   [`PASS_NANOS`] plus [`DRAW_NANOS`] a draw, and its [`Timestamp`] is readable at the [`TIMESTAMP_LATENCY`]th
+//!   [`Device::poll`] after the frame ended, as a GPU's arrive frames late; through the ring every backend shares
+//!   ([`render_device::timing::TimingRing`]), so a frame with every slot on its way back is not timed here either. A
+//!   device made [`NullDevice::with_caps`] without [`Caps::timestamps`] times nothing.
+//!
+//! What it does not: it keeps no buffer or texture contents and checks no descriptor but a surface's size and the
+//! match of a pass's pipelines and targets. A surface here always has a frame: nothing makes it lost or outdated.
+//!
+//! **Surfaces without a canvas.** [`Device::surface_create`] takes any target (`&()`, or the `undefined` the null
+//! build's `present_surface_attach` is given), [`Device::surface_format`] answers `Bgra8Unorm`, and
+//! [`Device::surface_acquire`] answers a fresh view id each frame (once configured), which a pass can draw into and
+//! [`Device::frame_end`] presents into [`DrawLog::presents`].
 
 #![no_std]
 
 extern crate alloc;
 
 use alloc::string::String;
+use alloc::vec;
 use alloc::vec::Vec;
 use core::any::Any;
 use core::sync::atomic::{AtomicU32, Ordering};
 
+use render_device::timing::{TimingRing, QUERIES_PER_FRAME, QUERY_BYTES, TIMING_FRAMES};
 use render_device::{
     BindGroupDesc, BindGroupEntry, BindGroupId, BindGroupLayoutDesc, BindGroupLayoutId,
-    BindingResource, BufferDesc, BufferId, Caps, CullMode, DepthLoad, DepthState, Device,
-    DeviceError, DeviceResult, EncoderId, FrontFace, IndexFormat, PassCommand, PipelineId,
+    BindingResource, BufferDesc, BufferId, Caps, ColorLoad, CullMode, DepthLoad, DepthState,
+    Device, DeviceError, DeviceResult, EncoderId, FrontFace, IndexFormat, PassCommand, PipelineId,
     PipelineState, RenderPassDesc, RenderPipelineDesc, SamplerDesc, SamplerId, ShaderDesc,
-    ShaderId, SurfaceDesc, SurfaceId, TextureDesc, TextureFormat, TextureId, TextureViewDesc,
-    TextureViewId, TextureWrite, Timestamp,
+    ShaderId, SurfaceDesc, SurfaceId, TextureDesc, TextureDimension, TextureFormat, TextureId,
+    TextureViewDesc, TextureViewId, TextureWrite, Timestamp,
 };
+
+/// What a timed pass takes on this device's clock before its draws.
+pub const PASS_NANOS: u64 = 10_000;
+/// What each draw of a timed pass adds to its time.
+pub const DRAW_NANOS: u64 = 1_000;
+/// The [`Device::poll`] after a frame's end, counting from 1, at which its timings are readable.
+pub const TIMESTAMP_LATENCY: u32 = 2;
+/// Where this device's clock starts, so a pass's begin is never 0 (which reads as "never ran").
+const CLOCK_START: u64 = 1_000_000;
 
 /// How many devices have been made: the next one's [`Device::epoch`] is one more.
 static EPOCHS: AtomicU32 = AtomicU32::new(0);
@@ -76,10 +105,17 @@ pub struct DrawRecord {
 pub struct PassRecord {
     pub label: String,
     pub encoder: EncoderId,
+    /// Each colour target's view, in attachment order.
     pub color: Vec<TextureViewId>,
+    /// How each colour target was begun: loaded, or cleared to a colour.
+    pub color_load: Vec<ColorLoad>,
+    /// Whether each colour target was stored at the pass's end (or discarded).
+    pub color_store: Vec<bool>,
     pub depth: Option<TextureViewId>,
     /// How the depth target was begun: loaded, or cleared to a depth. `None` without a depth target.
     pub depth_load: Option<DepthLoad>,
+    /// Whether the depth target was stored. `None` without a depth target.
+    pub depth_store: Option<bool>,
     pub timestamp: Option<u32>,
     pub draws: Vec<DrawRecord>,
     /// Whether the pass's encoder has been submitted.
@@ -129,7 +165,38 @@ pub struct PipelineRecord {
     pub front_face: FrontFace,
     pub depth: Option<DepthState>,
     pub color_targets: u32,
+    /// Each colour target's format, in order.
+    pub color_formats: Vec<TextureFormat>,
+    pub samples: u32,
     pub state: PipelineState,
+}
+
+/// What a texture was made as: its descriptor without the label (the label is in [`DrawLog::made`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TextureRecord {
+    pub format: TextureFormat,
+    pub width: u32,
+    pub height: u32,
+    pub depth_or_layers: u32,
+    pub mip_levels: u32,
+    pub samples: u32,
+    pub dimension: TextureDimension,
+    pub usage: u32,
+}
+
+impl TextureRecord {
+    fn of(desc: &TextureDesc<'_>) -> Self {
+        TextureRecord {
+            format: desc.format,
+            width: desc.width,
+            height: desc.height,
+            depth_or_layers: desc.depth_or_layers,
+            mip_levels: desc.mip_levels,
+            samples: desc.samples.max(1),
+            dimension: desc.dimension,
+            usage: desc.usage,
+        }
+    }
 }
 
 /// The kinds of object a [`MadeRecord`] names: every `*_create` and `*_request` of [`Device`] that takes a label.
@@ -219,22 +286,43 @@ struct Surface {
 /// The recording device.
 #[derive(Debug)]
 pub struct NullDevice {
+    caps: Caps,
     epoch: u32,
     last_id: u32,
     pipelines: Vec<(PipelineId, PipelineRecord)>,
-    /// The live buffers, textures and shaders (a shader with whether it has text), views and bind groups.
+    /// The live buffers, textures (with what each was made as; `None` for one imported without a descriptor) and
+    /// shaders (a shader with whether it has text), views and bind groups.
     buffers: Vec<BufferId>,
-    textures: Vec<TextureId>,
+    textures: Vec<(TextureId, Option<TextureRecord>)>,
     shaders: Vec<(ShaderId, bool)>,
     views: Vec<(TextureViewId, ViewRecord)>,
     groups: Vec<(BindGroupId, Vec<BindGroupEntry>)>,
     open: Vec<EncoderId>,
     imported: Vec<(u32, TextureId)>,
+    /// The surfaces. A surface's view is a target only while its surface holds it as the frame's: ids are never used
+    /// again, so a view of a frame that is over is no live view and no surface's, and a pass naming it is refused
+    /// with no list of ended views kept (which grew by one a frame, and made each pass cost more each frame).
     surfaces: Vec<Surface>,
-    /// The surface views whose frame is over, oldest first: a pass that names one is refused. A view's id is never
-    /// used again, so the list only needs the ids themselves.
-    ended_views: Vec<TextureViewId>,
     log: DrawLog,
+    /// The timing slots, shared with every backend.
+    timing: TimingRing,
+    /// This device's clock: where the next submitted timed pass begins.
+    clock: u64,
+    /// The timed passes recorded and not yet submitted: their encoder, slot, begin query and time.
+    timed: Vec<TimedPass>,
+    /// Every slot's queries, [`QUERIES_PER_FRAME`] a slot: what the GPU would have written into its query set.
+    queries: Vec<u64>,
+    /// The slots on their way back, with the polls left before they arrive.
+    returning: Vec<(usize, u32)>,
+}
+
+/// A timed pass recorded into an encoder not yet submitted.
+#[derive(Clone, Copy, Debug)]
+struct TimedPass {
+    encoder: EncoderId,
+    slot: usize,
+    query: u32,
+    nanos: u64,
 }
 
 impl Default for NullDevice {
@@ -243,10 +331,29 @@ impl Default for NullDevice {
     }
 }
 
+/// What [`NullDevice::new`] can do: timings, and WebGPU's default limits for 2D textures and layers.
+pub const DEFAULT_CAPS: Caps = Caps {
+    timestamps: true,
+    max_texture_size: 8192,
+    max_array_layers: 256,
+};
+
 impl NullDevice {
-    /// A device of its own epoch, whose ids start from 1.
+    /// A device of its own epoch, whose ids start from 1, with [`DEFAULT_CAPS`].
     pub fn new() -> Self {
+        NullDevice::with_caps(DEFAULT_CAPS)
+    }
+
+    /// A device that can do what `caps` says, as GPUs differ: one without [`Caps::timestamps`] times nothing and
+    /// its [`Device::timestamps_take`] answers 0, as a backend on an adapter without timestamp queries does.
+    pub fn with_caps(caps: Caps) -> Self {
         NullDevice {
+            caps,
+            timing: TimingRing::new(),
+            clock: CLOCK_START,
+            timed: Vec::new(),
+            queries: vec![0; TIMING_FRAMES * QUERIES_PER_FRAME as usize],
+            returning: Vec::new(),
             epoch: EPOCHS
                 .fetch_add(1, Ordering::Relaxed)
                 .wrapping_add(1)
@@ -261,7 +368,6 @@ impl NullDevice {
             open: Vec::new(),
             imported: Vec::new(),
             surfaces: Vec::new(),
-            ended_views: Vec::new(),
             log: DrawLog::default(),
         }
     }
@@ -270,8 +376,62 @@ impl NullDevice {
     pub fn view(&self, view: TextureViewId) -> Option<ViewRecord> {
         self.views
             .iter()
-            .find(|(id, record)| *id == view && self.textures.contains(&record.texture))
+            .find(|(id, record)| *id == view && self.texture_alive(record.texture))
             .map(|&(_, record)| record)
+    }
+
+    /// What a live texture was made as; `None` for an id that is no live texture, and for one imported without a
+    /// descriptor (this device can't know what it is).
+    pub fn texture(&self, texture: TextureId) -> Option<TextureRecord> {
+        self.textures
+            .iter()
+            .find(|(id, _)| *id == texture)
+            .and_then(|&(_, record)| record)
+    }
+
+    fn texture_alive(&self, texture: TextureId) -> bool {
+        self.textures.iter().any(|&(id, _)| id == texture)
+    }
+
+    /// The format and samples a pass's target has: a live view's texture's, or a surface's frame's. `None` where
+    /// this device can't know (an import without a descriptor).
+    fn target_shape(&self, view: TextureViewId) -> Option<(TextureFormat, u32)> {
+        if let Some(record) = self.view(view) {
+            return self
+                .texture(record.texture)
+                .map(|texture| (texture.format, texture.samples));
+        }
+        self.surfaces
+            .iter()
+            .find(|surface| surface.acquired == Some(view))
+            .and_then(|surface| surface.desc)
+            .map(|desc| (desc.format, 1))
+    }
+
+    /// Whether `pipeline` can draw into a pass begun with `desc`, as WebGPU asks: as many colour targets, each of the
+    /// same format, a depth target exactly when the pipeline tests depth and of its format, and the same samples. What
+    /// this device can't know matches.
+    fn pipeline_fits(&self, pipeline: &PipelineRecord, desc: &RenderPassDesc<'_>) -> bool {
+        if pipeline.color_formats.len() != desc.color.len()
+            || pipeline.depth.is_some() != desc.depth.is_some()
+        {
+            return false;
+        }
+        let samples = pipeline.samples.max(1);
+        let fits = |view: TextureViewId, format: TextureFormat| match self.target_shape(view) {
+            Some((held, held_samples)) => held == format && held_samples == samples,
+            None => true,
+        };
+        let colors = desc
+            .color
+            .iter()
+            .zip(&pipeline.color_formats)
+            .all(|(target, &format)| fits(target.view, format));
+        let depth = match (desc.depth, pipeline.depth) {
+            (Some(target), Some(state)) => fits(target.view, state.format),
+            _ => true,
+        };
+        colors && depth
     }
 
     /// What a pipeline was asked for, and its state.
@@ -357,17 +517,22 @@ impl NullDevice {
 }
 
 /// Runs `commands` as a pass would on `device` and returns its draws, or the reason the pass is refused.
-fn record(device: &NullDevice, commands: &[PassCommand]) -> DeviceResult<Vec<DrawRecord>> {
+fn record(
+    device: &NullDevice,
+    desc: &RenderPassDesc<'_>,
+    commands: &[PassCommand],
+) -> DeviceResult<Vec<DrawRecord>> {
     let mut state = DrawRecord::default();
     let mut draws = Vec::new();
     for command in commands {
         match *command {
             PassCommand::SetPipeline(pipeline) => {
-                let ready = device
+                let record = device
                     .pipeline(pipeline)
-                    .is_some_and(|record| record.state == PipelineState::Ready);
-                if !ready {
-                    return Err(DeviceError::BadHandle);
+                    .filter(|record| record.state == PipelineState::Ready)
+                    .ok_or(DeviceError::BadHandle)?;
+                if !device.pipeline_fits(record, desc) {
+                    return Err(DeviceError::BadDescriptor);
                 }
                 state.pipeline = pipeline;
             }
@@ -443,11 +608,7 @@ fn record(device: &NullDevice, commands: &[PassCommand]) -> DeviceResult<Vec<Dra
 
 impl Device for NullDevice {
     fn caps(&self) -> Caps {
-        Caps {
-            timestamps: false,
-            max_texture_size: 8192,
-            max_array_layers: 256,
-        }
+        self.caps
     }
 
     fn epoch(&self) -> u32 {
@@ -456,6 +617,27 @@ impl Device for NullDevice {
 
     fn poll(&mut self) {
         self.log.polls += 1;
+        // The slots whose read-back arrives at this poll.
+        let mut at = 0;
+        while at < self.returning.len() {
+            let (slot, left) = &mut self.returning[at];
+            *left -= 1;
+            if *left > 0 {
+                at += 1;
+                continue;
+            }
+            let slot = *slot;
+            self.returning.swap_remove(at);
+            let mut bytes = [0u8; QUERIES_PER_FRAME as usize * QUERY_BYTES as usize];
+            let first = slot * QUERIES_PER_FRAME as usize;
+            let written = self.timing.queries(slot) as usize;
+            for (query, value) in self.queries[first..first + written].iter().enumerate() {
+                let at = query * QUERY_BYTES as usize;
+                bytes[at..at + QUERY_BYTES as usize].copy_from_slice(&value.to_le_bytes());
+            }
+            self.timing
+                .resolved(slot, &bytes[..written * QUERY_BYTES as usize]);
+        }
         let shaders = &self.shaders;
         for (_, record) in &mut self.pipelines {
             if record.state == PipelineState::Pending {
@@ -498,9 +680,10 @@ impl Device for NullDevice {
         self.buffers.retain(|&held| held != buffer);
     }
 
+    /// Any format is made; what it was made as is [`NullDevice::texture`].
     fn texture_create(&mut self, desc: &TextureDesc<'_>) -> DeviceResult<TextureId> {
         let texture = TextureId(self.make(MadeKind::Texture, desc.label));
-        self.textures.push(texture);
+        self.textures.push((texture, Some(TextureRecord::of(desc))));
         Ok(texture)
     }
 
@@ -510,7 +693,7 @@ impl Device for NullDevice {
         _write: &TextureWrite,
         _data: &[u8],
     ) -> DeviceResult<()> {
-        if !self.textures.contains(&texture) {
+        if !self.texture_alive(texture) {
             return Err(DeviceError::BadHandle);
         }
         Ok(())
@@ -521,7 +704,7 @@ impl Device for NullDevice {
         texture: TextureId,
         desc: &TextureViewDesc<'_>,
     ) -> DeviceResult<TextureViewId> {
-        if !self.textures.contains(&texture) {
+        if !self.texture_alive(texture) {
             return Err(DeviceError::BadHandle);
         }
         let view = TextureViewId(self.make(MadeKind::View, desc.label));
@@ -540,15 +723,15 @@ impl Device for NullDevice {
         &mut self,
         slot: u32,
         _source: &dyn Any,
-        _desc: Option<&TextureDesc<'_>>,
+        desc: Option<&TextureDesc<'_>>,
     ) -> DeviceResult<TextureId> {
         let texture = TextureId(self.next_id());
-        self.textures.push(texture);
+        self.textures.push((texture, desc.map(TextureRecord::of)));
         match self.imported.iter_mut().find(|(s, _)| *s == slot) {
             Some(entry) => {
                 // The texture the slot held is gone, and its views with it.
                 let old = core::mem::replace(&mut entry.1, texture);
-                self.textures.retain(|&held| held != old);
+                self.textures.retain(|&(held, _)| held != old);
             }
             None => self.imported.push((slot, texture)),
         }
@@ -567,7 +750,7 @@ impl Device for NullDevice {
     }
 
     fn texture_destroy(&mut self, texture: TextureId) {
-        self.textures.retain(|&held| held != texture);
+        self.textures.retain(|&(held, _)| held != texture);
         self.imported.retain(|&(_, held)| held != texture);
     }
 
@@ -644,6 +827,8 @@ impl Device for NullDevice {
                 front_face: desc.front_face,
                 depth: desc.depth,
                 color_targets: desc.color_targets.len() as u32,
+                color_formats: desc.color_targets.iter().map(|t| t.format).collect(),
+                samples: desc.samples,
                 state: PipelineState::Pending,
             },
         ));
@@ -687,17 +872,34 @@ impl Device for NullDevice {
         let targets = desc.color.iter().map(|target| target.view);
         if targets
             .chain(desc.depth.map(|target| target.view))
-            .any(|view| self.ended_views.contains(&view) || !self.target_alive(view))
+            .any(|view| !self.target_alive(view))
         {
             return Err(DeviceError::BadHandle);
         }
-        let draws = record(self, commands)?;
+        let draws = record(self, desc, commands)?;
+        if let (Some(tag), true) = (desc.timestamp, self.caps.timestamps) {
+            if let Some((slot, query)) = self.timing.begin_pass(tag) {
+                let first = slot * QUERIES_PER_FRAME as usize + query as usize;
+                // Not written until the encoder runs: a pass that never does reads 0 and 0.
+                self.queries[first] = 0;
+                self.queries[first + 1] = 0;
+                self.timed.push(TimedPass {
+                    encoder,
+                    slot,
+                    query,
+                    nanos: PASS_NANOS + DRAW_NANOS * draws.len() as u64,
+                });
+            }
+        }
         self.log.passes.push(PassRecord {
             label: String::from(desc.label),
             encoder,
             color: desc.color.iter().map(|a| a.view).collect(),
+            color_load: desc.color.iter().map(|a| a.load).collect(),
+            color_store: desc.color.iter().map(|a| a.store).collect(),
             depth: desc.depth.map(|a| a.view),
             depth_load: desc.depth.map(|a| a.load),
+            depth_store: desc.depth.map(|a| a.store),
             timestamp: desc.timestamp,
             draws,
             submitted: false,
@@ -715,17 +917,33 @@ impl Device for NullDevice {
                 pass.submitted = true;
             }
         }
+        // The encoder's timed passes run, in the order they were recorded, on this device's clock.
+        let (queries, clock) = (&mut self.queries, &mut self.clock);
+        self.timed.retain(|pass| {
+            if pass.encoder != encoder {
+                return true;
+            }
+            let first = pass.slot * QUERIES_PER_FRAME as usize + pass.query as usize;
+            queries[first] = *clock;
+            *clock += pass.nanos;
+            queries[first + 1] = *clock;
+            false
+        });
         self.log.submits += 1;
         Ok(())
     }
 
     fn frame_end(&mut self) -> DeviceResult<()> {
         self.log.frames += 1;
+        // The frame's slot is resolved now: a pass of it whose encoder runs later writes nothing it reads.
+        if let Some((slot, _)) = self.timing.end_frame() {
+            self.timed.retain(|pass| pass.slot != slot);
+            self.returning.push((slot, TIMESTAMP_LATENCY));
+        }
         for surface in &mut self.surfaces {
             let (Some(view), Some(desc)) = (surface.acquired.take(), surface.desc) else {
                 continue;
             };
-            self.ended_views.push(view);
             self.log.presents.push(PresentRecord {
                 surface: surface.id,
                 view,
@@ -765,7 +983,7 @@ impl Device for NullDevice {
         }
         held.desc = Some(*desc);
         // The frame under way is given up: it is not presented, and its view is dead.
-        self.ended_views.extend(held.acquired.take());
+        held.acquired = None;
         Ok(())
     }
 
@@ -785,12 +1003,11 @@ impl Device for NullDevice {
 
     fn surface_destroy(&mut self, surface: SurfaceId) {
         if let Some(at) = self.surfaces.iter().position(|held| held.id == surface) {
-            let held = self.surfaces.remove(at);
-            self.ended_views.extend(held.acquired);
+            self.surfaces.remove(at);
         }
     }
 
-    fn timestamps_take(&mut self, _out: &mut [Timestamp]) -> usize {
-        0
+    fn timestamps_take(&mut self, out: &mut [Timestamp]) -> usize {
+        self.timing.take(out)
     }
 }
