@@ -1,0 +1,43 @@
+// "Babylon is not the reference" (ruling R107, task H6): the one table of targets where Babylon is shown wrong or not
+// repeatable. Such a target is no longer a "core vs Babylon" row: the core's layer is judged against the scene
+// (reference/scene.mjs), and its verdict is "equal to the scene" or the count of texels off. The report prints the
+// table in its header. An entry: `sample` (the fixture it holds for, or null for every one), `target` (a pattern of row
+// names), `evidence` (the run and what Babylon did), `date` (when it was recorded). A later finding is a new entry here
+// with its evidence, never a tolerance in the comparison.
+
+export const NOT_REFERENCE = Object.freeze([
+  Object.freeze({
+    sample: null,
+    target: "^shadow\\.point/",
+    evidence: "a point light's faces: Babylon decides from load to load whether a face is redrawn and saved at the cache sequence's restore steps (shadows3d --sets plain after S0c, and again with B2 reverted: face 0 \"redrawn, saved, movers drawn over it\" in one load, \"drawn over\" without its static casters in the other, 97 % of texels differ; the core against itself 0 at every step; log, wave 0, \"S0c on the GPU\"); and a caster Babylon's map lacks (R103, CM2's exit: while a caster keeps moving Babylon's face holds the still caster alone, 2,500 drawn texels, and at first load it is empty)",
+    date: "2026-12-26",
+  }),
+  Object.freeze({
+    sample: null,
+    target: "^shadow\\.spot/",
+    evidence: "a spot or point map at first load: empty in Babylon (CM2's local shadow runs; plan R107 item 3); the spot map is judged against the scene at every step of the cache sequence (H6's brief)",
+    date: "2026-12-26",
+  }),
+  Object.freeze({
+    sample: "crowds3d",
+    target: "^shadow\\.",
+    evidence: "the shadows of a crowd's baked-animation and impostor tiers: Babylon casts none, the core casts them as Unreal's vertex-animated and impostor meshes do (plan R107 item 3, D8c′); the scene reference knows only built-in shapes, so these rows say \"not judged\" until a reference for the kind exists",
+    date: "2026-12-26",
+  }),
+  Object.freeze({
+    sample: "impostor3d",
+    target: "^shadow\\.",
+    evidence: "an impostor's shadow and its dither under a non-temporal view: Babylon casts no impostor shadow and dithered by tier until B1, the core decides the dither by view (plan R107 item 3, D14); not judged by the scene reference (not built-in shapes)",
+    date: "2026-12-26",
+  }),
+]);
+
+/** The entry that holds for a row `target` of a run of `sample`, or null. */
+export function notReferenceEntry(sample, target, table = NOT_REFERENCE) {
+  return table.find((e) => (e.sample === null || e.sample === sample) && new RegExp(e.target).test(target)) ?? null;
+}
+
+/** The table as the report's header prints it: one line an entry. */
+export function notReferenceLines(table = NOT_REFERENCE) {
+  return ["Babylon is not the reference (R107): these targets are judged against the scene, not against Babylon:", ...table.map((e) => `  ${e.target}${e.sample ? ` (${e.sample})` : ""}, ${e.date}: ${e.evidence}`)];
+}

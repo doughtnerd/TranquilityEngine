@@ -95,6 +95,57 @@ The cache sequence moves the nodes whose names start with `mover` (`shadows/lib.
 0.1 m in z a step, through the public API (`Transform.position`); for `drawn` it first moves the camera 60 m back and
 the local lights 30 m up for 10 frames, so every layer's caster boxes change and every layer is drawn again.
 
+## The scene reference (H6, ruling R107)
+
+Babylon is not a reference where it is wrong: its point map is not the same from one restore step to the next, and its
+spot and point maps are empty at a first load (`reference/notReference.mjs` holds the one table of such targets,
+printed at the head of every report). For those targets the harness compares the core's captured layer with the depth
+each texel must hold, worked out in Node from this folder's scene (`reference/`):
+
+- **Views** (`reference/views.mjs`, `matrix.mjs`): each map's view and projection as the core states them, ported
+  line by line from `native/render/src/render_plan/` (`views.rs`, `babylon.rs`, `mod.rs`; each function cites its
+  lines), in f32 as the core stores them. The port matches the core's own test vectors
+  (`native/render/testdata/shadows/vectors.txt`) bit for bit for the cascades, the spot view and the six point faces
+  (`views.test.mjs`). The cascades' kept views follow `cache.rs`: a capture's cascades are placed capture by capture
+  in the order the run made them, with the `drawn` step's away pose put in, so a kept cascade is the one the core holds.
+  A capture holds what the reference needs (the camera, the canvas, every caster's pose after the armed frame, the
+  tier); nothing more is asked of it.
+- **Rays** (`reference/rays.mjs`): one ray a texel centre through every caster triangle of the built-in shapes
+  (`src/engine/scene/builtinMeshes.ts`), its vertices moved by the normal bias as the caster shaders move them
+  (`caster.wgsl`, `local_caster.wgsl`), back faces culled unless two-sided, a cutout's texels discarded under its
+  cutoff. Stored row r is clip y `(r + 0.5)·2/H − 1` (FLIP_Y). Encodings: a cascade `clamp(z + 1.5·bias, 0, 1)`
+  (depth clamp), a plain or spot map `z/w + 0.5·bias` (clipped), a point face's red channel
+  `half((|p − L| + near)/(near + far) + bias)`, near 0.05 m.
+- **Judgement** (`reference/judge.mjs`): equal within 2⁻¹⁶ (a point face: one half-float step at the value), and at a
+  silhouette (a 3×3 window holding more than one caster) equal to any value of the window: one texel of tolerance.
+  The verdict is "equal to the scene" or "N texel(s) off", with the casters the texels belong to, the ones missing and
+  the ones extra, and how many would be off with the rows reversed (an orientation check).
+- **Proof**: on the sun's cascades and plain map, where the two renderers agree, both must be equal to the scene; a
+  Babylon layer off there makes the run fail ("the scene reference is not proven"). Every shadow row says how each
+  renderer stands against the scene; a not-the-reference row drops its core-against-Babylon figures and takes the
+  core's verdict.
+- **Cascade 3's two lists**: the local bays' casters (`spot-caster`, `spot-caster-2`, `point-caster-*`) fall inside
+  cascade 3's box but outside the sun's shadowed sides, so the still-caster list draws them and the list of every
+  caster does not: the same scene gives two maps, by cache history. The reference makes both, and a capture equal to
+  the second is noted as such.
+
+What the engines do for cached local shadow maps, which the core follows (the map is a pure function of the light and
+its casters, redrawn when either changes, and identical when neither has):
+
+- Unreal, [Virtual Shadow Maps](https://dev.epicgames.com/documentation/en-us/unreal-engine/virtual-shadow-maps-in-unreal-engine)
+  (caching): moving or rotating a light drops all its cached pages; a caster moved, added or removed invalidates the
+  pages its bounds overlap; static and dynamic depth are kept apart and composited, so a cached page is the same depth
+  as a redrawn one.
+- Unity HDRP, [Shadow update mode](https://docs.unity3d.com/Packages/com.unity.render-pipelines.high-definition@16.0/manual/shadow-update-mode.html)
+  and [Shadows in HDRP](https://docs.unity3d.com/Packages/com.unity.render-pipelines.high-definition@15.0/manual/Shadows-in-HDRP)
+  (mixed cached shadow maps): a punctual light's map is cached in an atlas and redrawn on enable, on request, or when
+  the light moves past a threshold; with mixed caching the static casters are cached and the dynamic ones drawn over
+  them every frame.
+- Godot, `servers/rendering/renderer_scene_cull.cpp` (master at 1d0a6fe97e): a light's transform change
+  (`make_shadow_dirty`, line 1656) or a shadow-casting geometry's move (line 1746) marks its shadow dirty; an omni or
+  spot light's atlas slot is redrawn only when its version changed (`shadow_atlas_update_light`, lines 3652–3686),
+  and a light past the per-frame update cap stays dirty until drawn.
+
 ## No image-based light, no post effects
 
 As basic3d (its README cites the lines): an `Environment` with no map, intensity 0 and no skybox turns the studio

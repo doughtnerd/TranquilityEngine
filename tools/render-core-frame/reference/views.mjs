@@ -1,0 +1,309 @@
+// The scene reference's shadow views (task H6, ruling R107): each map's projection **as the core states it**, ported
+// from `native/render/crates/render-plan/src/shadows/` (views.rs, mod.rs, cache.rs; the line numbers are those files'
+// at the commit "CM3 wave 1: the briefs"). The capture holds no matrix (nothing public says one), so the reference
+// works each view out from what the scene and the held camera say, with the core's stated arithmetic:
+//
+// - a cascade (views.rs `cascade`, 312 to 393): the camera's frustum corners (`Followed::corners`, 253 to 264) cut at
+//   the splits (`splits`, 60 to 95; lambda 0.8, `shadow_max_z` 49), the slice's bounding sphere (radius rounded up to
+//   1/16 m, widened by the guard 0.1), the light's look-at, the casters' box giving the depth range under the depth
+//   clamp (min, at least min + 1), the orthographic projection, the texel snap of the world origin; and the cascade
+//   cache's placement (cache.rs `place` and `holds`, 99 to 142: a kept view stays while its radius, turn, centre slack
+//   and depth range hold), so a view kept from an earlier camera pose is the one the reference uses;
+// - a plain map (views.rs `fit_directional_shadow` 427 to 500, `plain_view` 510 to 540): the box around the camera's
+//   frustum out to the shadow distance, snapped to texels, widened by 0.1 a side, depth 0 to twice the reach;
+// - a spot map (views.rs `spot_view` 590, `local_view` 577): from the light along its direction, the cone's whole
+//   angle as a square perspective, near 0.05 (mod.rs `LOCAL_SHADOW_NEAR`), far the range;
+// - a point face (views.rs `point_face` 605, `POINT_FACES`): a quarter-turn perspective along +X, -X, -Y, +Y, +Z, -Z.
+//
+// Which casters each view draws (mod.rs 1017 to 1100, `big_enough` 445): a cascade's and a plain map's casters are
+// those whose box meets the view's planes (the near plane dropped: `cascade_planes`, views.rs 397) and that are big
+// enough (radius over distance from the camera at least the tier's threshold); a cascade's lists of every caster and of
+// the movers also test the camera's shadowed sides (`shadowed_sides`, views.rs 546), its still list does not.
+import { HALF_Z, UP, add, dot, fromValues, frustumPlanes, invert, lookAtLH, multiply, normalize, orthoOffCenterLH, perspectiveFovLH, round, scale, sub, transformCoordinates, translation } from "./matrix.mjs";
+
+const f32 = Math.fround;
+
+/** `CASCADE_GUARD` (views.rs 30, cache.rs `GUARD`). */
+export const CASCADE_GUARD = 0.1;
+/** `DEFAULT_LAMBDA` and the engine's `CASCADE_LAMBDA` (mod.rs). */
+export const CASCADE_LAMBDA = 0.8;
+/** `LOCAL_SHADOW_NEAR` (mod.rs): a local view's near plane, metres. */
+export const LOCAL_SHADOW_NEAR = 0.05;
+/** `SHADOW_ORTHO_SCALE` (views.rs 504). */
+export const SHADOW_ORTHO_SCALE = 0.1;
+/** `VIEW_MARGIN` (views.rs 566). */
+export const VIEW_MARGIN = 2;
+/** `POINT_FACES` (views.rs 595). */
+export const POINT_FACES = Object.freeze([[1, 0, 0], [-1, 0, 0], [0, -1, 0], [0, 1, 0], [0, 0, 1], [0, 0, -1]]);
+
+/** `shadow_max_z` (views.rs 49). */
+export function shadowMaxZ(distance, near, far) {
+  if (distance >= near && (distance <= far || far === 0)) return distance;
+  return far !== 0 ? far : 10000;
+}
+
+/** `splits` (views.rs 60 to 95): `[{ prev, brk, farZ, length }]` for `count` cascades. */
+export function splits(near, cameraFar, maxZ, lambda, count) {
+  const far = cameraFar !== 0 ? cameraFar : maxZ;
+  const range0 = far - near;
+  const maxDistance = maxZ < far && maxZ >= near ? Math.min((maxZ - near) / (far - near), 1) : 1;
+  const minZ = near, maxZZ = near + maxDistance * range0;
+  const range = maxZZ - minZ, ratio = maxZZ / minZ;
+  const out = [];
+  const n = Math.min(4, Math.max(1, count));
+  for (let i = 0; i < n; i++) {
+    const p = (i + 1) / n;
+    const d = lambda * (minZ * ratio ** p - (minZ + range * p)) + minZ + range * p;
+    const prev = i === 0 ? 0 : out[i - 1].brk;
+    const brk = (d - near) / range0;
+    out.push({ prev, brk, farZ: d, length: (brk - prev) * range0 });
+  }
+  return out;
+}
+
+/**
+ * The camera the cascades follow (views.rs `Followed`, 162 to 264), from a held pose: `position`, `rotation` (a unit
+ * quaternion), the vertical field of view in degrees, the drawing buffer's aspect, near and far. The view matrix is
+ * the engine's (rows right, up, forward of the turned camera, each with minus its dot with the eye in the
+ * translation), stored as f32; `sx`, `sy` the projection's scales as f32 (`1 / tan(fov / 2)` over the aspect).
+ */
+export function followedCamera({ position, rotation, fov, aspect, near = 0.1, far = 1000 }) {
+  const q = rotation;
+  const turn = (v) => rotateBy(q, v);
+  const x = turn([1, 0, 0]), y = turn([0, 1, 0]), z = turn([0, 0, 1]);
+  const view = fromValues([x[0], y[0], z[0], 0, x[1], y[1], z[1], 0, x[2], y[2], z[2], 0, -dot(x, position), -dot(y, position), -dot(z, position), 1]);
+  const sy = 1 / Math.tan((fov * Math.PI) / 180 / 2);
+  const e = (i) => view[i];
+  const [tx, ty, tz] = [e(12), e(13), e(14)];
+  const eye = [-(tx * e(0) + ty * e(1) + tz * e(2)), -(tx * e(4) + ty * e(5) + tz * e(6)), -(tx * e(8) + ty * e(9) + tz * e(10))];
+  return { view, eye, near, far, sx: f32(sy / aspect), sy: f32(sy), orthographic: false };
+}
+
+function rotateBy(q, v) {
+  const [qx, qy, qz, qw] = q;
+  const tx = 2 * (qy * v[2] - qz * v[1]), ty = 2 * (qz * v[0] - qx * v[2]), tz = 2 * (qx * v[1] - qy * v[0]);
+  return [v[0] + qw * tx + (qy * tz - qz * ty), v[1] + qw * ty + (qz * tx - qx * tz), v[2] + qw * tz + (qx * ty - qy * tx)];
+}
+
+/** `Followed::projection` (views.rs 212 to 247): `PerspectiveFovLH` from the scales, half-Z, as far as `far`. */
+export function cameraProjection(cam, far) {
+  const n = cam.near;
+  const c = far !== 0 ? (far + n) / (far - n) : 1;
+  const d = far !== 0 ? (-2 * far * n) / (far - n) : -2 * n;
+  return multiply(fromValues([cam.sx, 0, 0, 0, 0, cam.sy, 0, 0, 0, 0, c, 1, 0, 0, d, 0]), HALF_Z);
+}
+
+/** `Followed::corners` (views.rs 253 to 264): NDC corners (near top left, top right, bottom right, bottom left, then far) through the inverse view-projection. */
+export function cameraCorners(cam, far) {
+  const inverse = invert(multiply(cam.view, cameraProjection(cam, far)));
+  const out = [];
+  for (const z of [0, 1]) for (const [x, y] of [[-1, 1], [1, 1], [1, -1], [-1, -1]]) out.push(transformCoordinates([x, y, z], inverse));
+  return out;
+}
+
+/** `light_direction` (views.rs 269 to 275). */
+export function lightDirection(direction) {
+  const d = normalize(direction);
+  if (Math.abs(d[1]) === 1) return [d[0], d[1], 1e-13];
+  return d;
+}
+
+/**
+ * `CasterBox::take` (views.rs 122 to 154) over `casters` (`[{ local: [minx, miny, minz, maxx, maxy, maxz], world }]`):
+ * the union of each caster's Arvo box, `[lo, hi]`, or null when none casts.
+ */
+export function casterBox(casters) {
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (const { local: l, world: m } of casters) {
+    const c = [(l[0] + l[3]) / 2, (l[1] + l[4]) / 2, (l[2] + l[5]) / 2], e = [(l[3] - l[0]) / 2, (l[4] - l[1]) / 2, (l[5] - l[2]) / 2];
+    for (let a = 0; a < 3; a++) {
+      const centre = m[a] * c[0] + m[4 + a] * c[1] + m[8 + a] * c[2] + m[12 + a];
+      const half = Math.abs(m[a]) * e[0] + Math.abs(m[4 + a]) * e[1] + Math.abs(m[8 + a]) * e[2];
+      lo[a] = Math.min(lo[a], centre - half);
+      hi[a] = Math.max(hi[a], centre + half);
+    }
+  }
+  return lo[0] <= hi[0] ? [lo, hi] : null;
+}
+
+/** `cascade` (views.rs 312 to 393): `{ view, projection, transform, min, max, centre }`. */
+export function cascade(corners, { split, lightDir, mapSize, casters, pcss = false, guard = true }) {
+  const slice = corners.map((p) => [...p]);
+  for (let k = 0; k < 4; k++) {
+    const ray = sub(corners[k + 4], corners[k]);
+    slice[k + 4] = add(scale(ray, split.brk), corners[k]);
+    slice[k] = add(corners[k], scale(ray, split.prev));
+  }
+  let centre = [0, 0, 0];
+  for (const p of slice) centre = add(centre, p);
+  centre = scale(centre, 1 / 8);
+  let radius = 0;
+  for (const p of slice) {
+    const d = sub(p, centre);
+    radius = Math.max(radius, Math.sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]));
+  }
+  radius = Math.ceil(radius * 16) / 16;
+  let min = [-radius, -radius, -radius], max = [radius, radius, radius];
+  if (guard) {
+    min = scale(min, 1 + CASCADE_GUARD);
+    max = scale(max, 1 + CASCADE_GUARD);
+  }
+  const extents = sub(max, min);
+  const view = lookAtLH(add(centre, scale(lightDir, min[2])), centre, UP);
+  let viewMinZ = 0, viewMaxZ = extents[2];
+  if (casters) {
+    const [lo, hi] = casters;
+    let cmin = Number.MAX_VALUE, cmax = -Number.MAX_VALUE;
+    for (let k = 0; k < 8; k++) {
+      const z = transformCoordinates([k & 1 ? hi[0] : lo[0], k & 2 ? hi[1] : lo[1], k & 4 ? hi[2] : lo[2]], view)[2];
+      cmin = Math.min(cmin, z);
+      cmax = Math.max(cmax, z);
+    }
+    if (cmin > viewMaxZ) {
+      // every caster beyond the cascade: the extents stay
+    } else if (pcss) viewMinZ = Math.min(cmin, viewMinZ);
+    else {
+      viewMaxZ = Math.min(cmax, viewMaxZ);
+      viewMinZ = Math.max(cmin, viewMinZ);
+      viewMaxZ = Math.max(viewMinZ + 1, viewMaxZ);
+    }
+  }
+  let projection = orthoOffCenterLH(min[0], max[0], min[1], max[1], viewMinZ, viewMaxZ);
+  min[2] = viewMinZ;
+  max[2] = viewMaxZ;
+  const origin = scale(transformCoordinates([0, 0, 0], multiply(view, projection)), mapSize / 2);
+  const offset = scale(sub([round(origin[0]), round(origin[1]), round(origin[2])], origin), 2 / mapSize);
+  projection = multiply(projection, translation(offset[0], offset[1], 0));
+  return { view, projection, transform: multiply(view, projection), min, max, centre };
+}
+
+/** `cascade_planes` (views.rs 397): the cascade's six planes, its near one replaced by one every point is in front of. */
+export function cascadePlanes(transform) {
+  const planes = frustumPlanes(transform);
+  planes[0] = [0, 0, 0, 1];
+  return planes;
+}
+
+/** `shadowed_sides` (views.rs 546 to 563): the camera's sides the light does not shine in through, moved out by the margin. */
+export function shadowedSides(cam, direction) {
+  const planes = frustumPlanes(multiply(cam.view, cameraProjection(cam, cam.far)));
+  const out = [];
+  for (const p of planes.slice(2, 6)) {
+    const len = Math.hypot(p[0], p[1], p[2]);
+    if (!(len > 0) || p[0] * direction[0] + p[1] * direction[1] + p[2] * direction[2] > 0) continue;
+    out.push([p[0], p[1], p[2], p[3] + VIEW_MARGIN * len]);
+  }
+  return out;
+}
+
+/** `box_in_planes` (mod.rs, before `big_enough`): box `[minx, miny, minz, maxx, maxy, maxz]` has its far corner inside every plane. */
+export function boxInPlanes(b, planes) {
+  return planes.every((p) => p[0] * (p[0] >= 0 ? b[3] : b[0]) + p[1] * (p[1] >= 0 ? b[4] : b[1]) + p[2] * (p[2] >= 0 ? b[5] : b[2]) + p[3] >= 0);
+}
+
+/** `big_enough` (mod.rs 445 to 465): the box's half-diagonal at least `threshold` times its centre's distance from `eye`. */
+export function bigEnough(b, eye, threshold) {
+  if (!(threshold > 0)) return true;
+  const t = f32(threshold);
+  const ex = (b[3] - b[0]) * 0.5, ey = (b[4] - b[1]) * 0.5, ez = (b[5] - b[2]) * 0.5;
+  const dx = b[0] + ex - f32(eye[0]), dy = b[1] + ey - f32(eye[1]), dz = b[2] + ez - f32(eye[2]);
+  return ex * ex + ey * ey + ez * ez >= t * t * (dx * dx + dy * dy + dz * dz);
+}
+
+/** `kernel_texels` (mod.rs 371): the normal bias's texels by softness (PCSS 1.5). */
+export function kernelTexels(softness, pcss = false) {
+  if (pcss) return 1.5;
+  const s = f32(softness);
+  return s < 0.15 ? 1 : s <= 0.6 ? 1.5 : 2;
+}
+
+/** `cascade_normal_bias` (mod.rs 385 to 391): the normal bias grown by the kernel's texels at the map's scale. */
+export function cascadeNormalBias(normalBias, scaleX, size, texels) {
+  const s = Math.abs(scaleX);
+  if (!(s > 0) || !(size > 0)) return normalBias;
+  return normalBias + (texels * 2) / (s * size);
+}
+
+/** `fit_directional_shadow` (views.rs 427 to 500): `{ centre, half }`. */
+export function fitDirectionalShadow({ eye, forward, tanV, aspect, distance, maxWidth, direction, mapSize }) {
+  const d = Math.max(distance, 1);
+  const tanH = tanV * Math.max(aspect, 0.01);
+  const k = tanH * tanH + tanV * tanV;
+  const along = Math.min(d, (d * (1 + k)) / 2);
+  const radius = Math.sqrt(d * d * k + (d - along) * (d - along));
+  const widest = Math.max(maxWidth, 1) / 2;
+  const half = Math.max(Math.min(radius, widest), 0.5);
+  const cx = eye[0] + forward[0] * along, cy = eye[1] + forward[1] * along, cz = eye[2] + forward[2] * along;
+  let dl = Math.hypot(direction[0], direction[1], direction[2]);
+  if (!(dl !== 0) || Number.isNaN(dl)) dl = 1;
+  const [dx, dy, dz] = [direction[0] / dl, direction[1] / dl, direction[2] / dl];
+  const straight = Math.abs(dy) > 0.999;
+  const [ux, uy, uz] = [0, straight ? 0 : 1, straight ? 1 : 0];
+  let [rx, ry, rz] = [uy * dz - uz * dy, uz * dx - ux * dz, ux * dy - uy * dx];
+  let rl = Math.sqrt(rx * rx + ry * ry + rz * rz);
+  if (!(rl !== 0) || Number.isNaN(rl)) rl = 1;
+  [rx, ry, rz] = [rx / rl, ry / rl, rz / rl];
+  const [vx, vy, vz] = [dy * rz - dz * ry, dz * rx - dx * rz, dx * ry - dy * rx];
+  const texel = (half * 2) / Math.max(mapSize, 1);
+  const x = round((cx * rx + cy * ry + cz * rz) / texel) * texel;
+  const y = round((cx * vx + cy * vy + cz * vz) / texel) * texel;
+  const z = cx * dx + cy * dy + cz * dz;
+  return { centre: [rx * x + vx * y + dx * z, ry * x + vy * y + dy * z, rz * x + vz * y + dz * z], half };
+}
+
+/** `plain_view` (views.rs 510 to 540): `{ view, projection, transform, direction }`. */
+export function plainView(centre, half, area, direction) {
+  const reach = Math.max(half * 2, area / 2);
+  const position = sub(centre, scale(direction, reach));
+  const dir = lightDirection(direction);
+  const view = lookAtLH(position, add(position, dir), UP);
+  const w = 2 * half;
+  const projection = orthoOffCenterLH(-half - w * SHADOW_ORTHO_SCALE, half + w * SHADOW_ORTHO_SCALE, -half - w * SHADOW_ORTHO_SCALE, half + w * SHADOW_ORTHO_SCALE, 0, reach * 2);
+  return { view, projection, transform: multiply(view, projection), direction: dir };
+}
+
+/** `local_view` (views.rs 577): from `position` along `direction`, a square perspective of `fov`. */
+function localView(position, direction, fov, minZ, maxZ) {
+  const dir = lightDirection(direction);
+  const view = lookAtLH(position, add(position, dir), UP);
+  const projection = perspectiveFovLH(fov, 1, minZ, maxZ);
+  return { view, projection, transform: multiply(view, projection), direction: dir };
+}
+
+/** `spot_view` (views.rs 590). */
+export const spotView = (position, direction, angle, minZ, maxZ) => localView(position, direction, angle, minZ, maxZ);
+/** `point_face` (views.rs 605). */
+export const pointFace = (position, face, minZ, maxZ) => localView(position, POINT_FACES[face % 6], Math.PI / 2, minZ, maxZ);
+
+/**
+ * A cascade's cache placement (cache.rs `CachedCascade::place` and `holds`, 99 to 142), the view part only: whether
+ * the drawn view stays for this frame's `want` (`{ view, centre, radius, near, far }`), and the view it keeps.
+ */
+export class CascadePlacement {
+  constructor() {
+    this.view = null;
+    this.radius = 0;
+    this.near = 0;
+    this.far = 0;
+  }
+
+  /** True when the kept view holds `want` (it stays), false when `want` replaces it. */
+  place(want) {
+    if (this.holds(want)) return true;
+    Object.assign(this, { view: want.view, radius: want.radius, near: want.near, far: want.far });
+    return false;
+  }
+
+  holds(want) {
+    const v = this.view;
+    if (!v || want.radius !== this.radius) return false;
+    for (const i of [0, 1, 2, 4, 5, 6, 8, 9, 10]) if (Math.abs(v[i] - want.view[i]) > 1e-5) return false;
+    const [x, y, z] = want.centre;
+    const slack = this.radius * CASCADE_GUARD;
+    const along = (m, a) => x * m[a] + y * m[4 + a] + z * m[8 + a] + m[12 + a];
+    if (Math.abs(along(v, 0)) > slack || Math.abs(along(v, 1)) > slack) return false;
+    const depth = along(v, 2);
+    if (depth + this.radius > this.far + 1e-3) return false;
+    return want.near >= 0 || want.near + depth - along(want.view, 2) >= this.near - slack;
+  }
+}
