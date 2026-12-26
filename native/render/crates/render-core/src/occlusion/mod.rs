@@ -42,7 +42,9 @@
 //!    `auto` or `occluder`, with bounds, an occluder with geometry and an opaque material; an `auto` one only while its
 //!    narrowest world side covers at least [`MIN_OCCLUDER_PIXELS`] buffer pixels. Biggest on screen first (its world
 //!    sphere's radius over its distance; ties by row), each taken while its triangles fit in what is left of the
-//!    budget. Their triangles go to the rasteriser in world space, errors doubled and scaled, neighbours rebased.
+//!    budget. Then each HLOD proxy (`proxy`, whatever its width) whose static block shows it whole, the same way,
+//!    within what the renderers left. Their triangles go to the rasteriser in world space, errors doubled and scaled,
+//!    neighbours rebased.
 //! 3. **Occludees**, only with at least one occluder triangle: each group drawn in the view once, with the union of
 //!    its drawables' `world_bounds`, unless one of them is `none` or none of them has bounds. A group is the
 //!    drawables of one `LODGroup` (the drawable table's `lod_group`, not 0) or else of one renderer (its `vis_slot`).
@@ -76,7 +78,9 @@
 //!   group). They still occlude and are still tested, as in the TypeScript, but get no bit: the TypeScript's `hidden`
 //!   2 for them is a drawable the core's lists leave out anyway.
 //! - **Ties** in the size order go by drawable row, the TypeScript's by membership order.
-//! - **Not here:** HLOD proxies as occluders (the core has no proxy rows), the coarse tier of the view the GPU depth
+//! - **HLOD proxies** (role [`role::PROXY`], task D24b) are drawable rows the cull keeps, taken after the renderers
+//!   biggest first; the TypeScript takes them in proxy order, with no frustum test.
+//! - **Not here:** the coarse tier of the view the GPU depth
 //!   tests (`setDepthTested`), the worker's one-frame latency (ADR 0795) and the lazy load (the module is loaded).
 //!
 //! # Memory
@@ -116,9 +120,10 @@ pub mod role {
     pub const OCCLUDEE: u8 = 2;
     /// Neither: its group is never hidden.
     pub const NONE: u8 = 3;
-    /// An HLOD proxy (task D24): occludes as [`AUTO`] does, with its occluder geometry, only while its static block
-    /// shows it whole (live, on a shown layer, fade 0: never mid-crossfade, when it is half dissolved), whether or not
-    /// it is a member of the selection; tested as [`AUTO`] when it is one.
+    /// An HLOD proxy (task D24): occludes with its occluder geometry, whatever its width, after the other occluders
+    /// and within the budget they left (task D24b), only while its static block shows it whole (live, on a shown
+    /// layer, fade 0: never mid-crossfade, when it is half dissolved and the cell's own objects fade in), whether or
+    /// not it is a member of the selection; tested as [`AUTO`] when it is one.
     pub const PROXY: u8 = 4;
 }
 
@@ -999,8 +1004,9 @@ fn occlude_view(
             f64::from(s[2]) - ez,
         );
         let d = (libm::sqrt(dx * dx + dy * dy + dz * dz) - f64::from(s[3])).max(input.near);
-        if role != role::OCCLUDER {
-            // `occluderWidthPx` (a proxy is an `auto` occluder)
+        if role == role::AUTO {
+            // `occluderWidthPx` (an `occluder` and an HLOD proxy occlude whatever their width: `layouts.md` §12,
+            // `occlusion_role` 4; `OcclusionPass.gatherProxyOccluders` tests no width)
             let narrowest = (f64::from(w[3]) - f64::from(w[0]))
                 .min(f64::from(w[4]) - f64::from(w[1]))
                 .min(f64::from(w[5]) - f64::from(w[2]));
@@ -1016,7 +1022,16 @@ fn occlude_view(
         state.candidates[nc] = (f64::from(s[3]) / d, row as u32);
         nc += 1;
     }
-    state.candidates[..nc].sort_unstable_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+    // The renderers first, then the HLOD proxies within what they left of the budget (as `gatherProxyOccluders`
+    // appends them after the renderers); each biggest first, ties by row.
+    let roles = &state.row_role;
+    let proxy = |row: u32| roles[row as usize] == role::PROXY;
+    state.candidates[..nc].sort_unstable_by(|a, b| {
+        proxy(a.1)
+            .cmp(&proxy(b.1))
+            .then(b.0.total_cmp(&a.0))
+            .then(a.1.cmp(&b.1))
+    });
 
     // The budget, biggest first; each occluder's triangles into the view's list.
     let mut left = budget;

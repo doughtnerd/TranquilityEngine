@@ -7,6 +7,8 @@ import { hlodProxiesOf } from "../../hlod/proxies";
 import { LODGroup, MeshRenderer } from "../../meshRenderer";
 import { BATCH, BATCH_FLAGS, DRAWABLE, DRAWABLE_FLAGS, MATERIAL, OCCLUSION_ROLE_PROXY, STATIC_BLOCK, STATIC_BLOCK_FLAGS, TABLE_BATCH, TABLE_DRAWABLE } from "../abi";
 import type { CoreHost } from "../CoreHost";
+import { renderCoreSwitches } from "../flags";
+import { Occluders } from "../Occluders";
 import { CoreSurface } from "./CoreSurface";
 import { registerRowWriter, type RowWriter } from "./hooks";
 import "./parts";
@@ -131,6 +133,35 @@ describe("a World's HLOD proxies on the core frame (task D24)", () => {
     expect(live(TABLE_DRAWABLE)).toBe(drawables - 1);
     expect(live(TABLE_BATCH)).toBe(0); // the batch and its twin went with their last user
   });
+
+  it("names each proxy mesh's occluder in its drawable, declared to the core, and gives it back with the proxy (task D24b)", async () => {
+    const was = renderCoreSwitches.extraction;
+    renderCoreSwitches.extraction = true; // the declarations' switch (`Occluders`), reported for the core frame
+    try {
+      const world = World.require();
+      const proxies = hlodProxiesOf(world);
+      const header = { cell: "1,0,0", layer: "hlod", origin: [0, 0, 20], bounds: [-0.5, -0.5, 19.5, 0.5, 0.5, 20.5], triangles: 12, sourceTriangles: 48, materials: ["red.material.json"], casterTexel: 0 };
+      proxies.decoded.push({ header: header as never, meshes: meshesIfLoaded("builtin:cube")! });
+      proxies.opacity = new Float32Array([1]);
+      proxies.version++;
+      const s = await start(world);
+      await frames(s, world, 3);
+      const d = host!.table(DRAWABLE);
+      const row = blockDrawables()[0]!;
+      expect(d.occlusionRole[row]).toBe(OCCLUSION_ROLE_PROXY);
+      const id = d.occluder[row]!;
+      expect(id).not.toBe(0); // its stand-in (the cube's own 12 triangles), opaque
+      const flush = vi.spyOn(Occluders.prototype, "flush");
+      await frames(s, world, 2);
+      for (const result of flush.mock.results) expect(result.value).toBe(true); // nothing left to declare
+      proxies.decoded[0] = null;
+      proxies.version++;
+      await frames(s, world, 2);
+      expect(blockDrawables()).toEqual([]);
+    } finally {
+      renderCoreSwitches.extraction = was;
+    }
+  });
 });
 
 describe("a crossfading LOD group's rows on the core frame (task D24, R109)", () => {
@@ -167,5 +198,33 @@ describe("a crossfading LOD group's rows on the core frame (task D24, R109)", ()
     b = host!.table(BATCH);
     expect(d.flags[rowOf(r)]! & DRAWABLE_FLAGS.FADE).toBe(0);
     expect(b.fadeBatch[d.levelBatch[rowOf(r) * 8]!]).toBe(0);
+  });
+
+  it("follows the group's `fade` changed alone, and the tier's switch, with no other change in the World (task D24b)", async () => {
+    const world = World.require();
+    const node = GameObject.create("group");
+    const group = node.addBehavior(LODGroup, { levels: [0.5, 0.2, 0.05], size: 2 }) as LODGroup;
+    group.fade = "crossfade";
+    const r = GameObject.create("m", { parent: node }).addBehavior(MeshRenderer, { mesh: "builtin:cube" }) as MeshRenderer;
+    const s = await start(world);
+    await frames(s, world, 3);
+    const fades = (): boolean => {
+      const t = host!.table(DRAWABLE);
+      for (let row = 1; row < t.owner.length; row++) if (t.owner[row] === r.node.entity && t.flags[row]! & DRAWABLE_FLAGS.LIVE) return (t.flags[row]! & DRAWABLE_FLAGS.FADE) !== 0;
+      throw new Error("no row");
+    };
+    expect(fades()).toBe(true);
+    group.fade = "none"; // alone: no membership change
+    await frames(s, world, 2);
+    expect(fades()).toBe(false);
+    group.fade = "crossfade";
+    await frames(s, world, 2);
+    expect(fades()).toBe(true);
+    Graphics._apply("Low"); // the tier's switch alone
+    await frames(s, world, 2);
+    expect(fades()).toBe(false);
+    Graphics._apply("High");
+    await frames(s, world, 2);
+    expect(fades()).toBe(true);
   });
 });

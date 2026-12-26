@@ -42,7 +42,7 @@ impl Scene {
         let mut host = Host::new(
             Capacities {
                 static_blocks: 2,
-                ..capacities(2, 1, 2)
+                ..capacities(3, 1, 2)
             },
             true,
         );
@@ -104,6 +104,40 @@ fn a_proxy_outside_the_selection_occludes_while_its_block_shows_it_whole() {
     assert_eq!(s.plan(), (false, false), "its block not live");
     s.set_block(LIVE, u32::MAX, 0.0);
     assert_eq!(s.plan(), (true, true), "whole again");
+}
+
+#[test]
+fn a_proxy_occludes_whatever_its_width_on_screen() {
+    // A wall far thinner than two buffer pixels on its narrowest side (its depth): an `auto` row is no occluder, a
+    // proxy is (`layouts.md` §12, `occlusion_role` 4: "whatever its width").
+    for (r, slot, occludes) in [(role::AUTO, 1, false), (role::PROXY, NO_SLOT, true)] {
+        let mut s = Scene::new(r, slot);
+        let wall = s.wall;
+        let thin = placed([0.0, 0.0, 6.0], [14.0, 9.0, 0.001]);
+        write_drawable(&mut s.host, wall, Drawable::world.index(), thin, "TRANSFORM");
+        assert_eq!(s.plan(), (occludes, occludes), "role {r}");
+    }
+}
+
+#[test]
+fn proxies_take_what_the_renderers_left_of_the_budget() {
+    // Room for one cube: the renderer nearer the eye's edge (smaller on screen than the proxy) is taken, the proxy
+    // after it finds no room (`OcclusionPass.gatherProxyOccluders` appends proxies after the renderers).
+    let mut s = Scene::new(role::PROXY, NO_SLOT);
+    s.host.tier(OcclusionTier {
+        buffer: Buffer::Low,
+        budget: 12,
+        views: 1,
+    });
+    assert_eq!(s.plan(), (true, true), "alone, the proxy fits the budget");
+    let small = s.host.drawable(UNIT, placed([0.0, 0.0, 8.0], [3.0, 3.0, 0.5]), 1, 0);
+    write_drawable(&mut s.host, small, Drawable::layer_mask.index(), 1u32, "FLAGS");
+    s.host.row(small, OcclusionRow { role: role::AUTO, bounds: true, occluder: 1 });
+    s.host.all_drawn(0);
+    s.host.plan();
+    let occluders = s.host.occluders(0);
+    assert!(occluders.contains(&(common::row(small) as u32)), "the renderer is taken: {occluders:?}");
+    assert!(!occluders.contains(&(common::row(s.wall) as u32)), "the proxy finds no room: {occluders:?}");
 }
 
 #[test]

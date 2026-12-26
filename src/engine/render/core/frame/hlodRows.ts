@@ -10,20 +10,35 @@
  * that value, as Babylon's `mycoLodFade`; occlusion takes the proxy as an occluder only whole); `caster_texel` its
  * header's (`casterTexel`: it casts into the cascades at least that coarse); its world bounds less the render origin.
  *
+ * **Occlusion** (ADR 0786 §2.4; `layouts.md` §12, `occlusion_role` 4; as `OcclusionPass.gatherProxyOccluders`): each
+ * mesh's drawable names an occluder declared through an `Occluders` writer (one of its own, or the World's shared one
+ * when given): the mesh's occluder geometry (`occluderGeometry`: its generated stand-in, else its own triangles up to
+ * 512), its model-space box, opaque when the proxy is approximate (its baked surface is opaque) or its material asset
+ * is. A mesh with no geometry, or not opaque, names none. The core then takes it as an occluder whatever its width, only
+ * while its block is whole (`fade` 0): never while it dissolves and the cell's own objects fade in.
+ *
  * **The drawables**: flagged live, visible, occludable, casting, receiving and `FADE`; occlusion role `PROXY`; on
  * layer 0 (a proxy is a node of no layer); their batches have crossfade twins; owner 0; their world matrix the proxy's
  * origin (its meshes are relative to it), in doubles. A merged proxy's mesh draws its material asset (the header's
- * `materials`); an approximate proxy's one mesh draws its model's own surface (the baked atlases are not bound yet:
- * the material rows bind no texture of a proxy's own, reported).
+ * `materials`); an approximate proxy's one mesh draws its model's own surface, the baked material, through the
+ * material rows' model-surface path: the albedo atlas as `baseColorTexture`, the ORM atlas as `metalRoughTexture`
+ * (glTF's packing: roughness G, metalness B), the emissive atlas as `emissiveTexture` times `emissiveScale`. Not bound
+ * (task D24b, reported): the ORM's occlusion (R), which the material table has no column for, and the normal atlas,
+ * which is in object space where the row's `normalTexture` is tangent space; the proxy shades with its own normals
+ * until the layout carries an object-space normal flag (as Babylon's proxy, which binds no normal atlas either).
  *
  * A steady frame reads each proxy's opacity and writes the block rows whose opacity moved. Allocates only when a
  * proxy is decoded or dropped (`HlodProxies.version`).
  */
 import type { World } from "../../../core/World";
+import type { ModelMesh } from "../../../scene/models";
 import { hlodProxiesOf, type HlodProxies, type HlodProxyDecoded } from "../../hlod/proxies";
 import { BATCH_FLAGS, DRAWABLE_FLAGS, OCCLUSION_ROLE_PROXY, STATIC_BLOCK, STATIC_BLOCK_FLAGS } from "../abi";
+import { meshBounds } from "../../visibility/bounds";
+import { occluderGeometry, opaqueMaterial } from "../../visibility/occlusion/occluders";
 import type { CoreHost, FrameCapacities } from "../CoreHost";
 import { DRAWABLE_LEVELS, HANDLE_INDEX_MASK, NO_VIS_SLOT } from "../MeshWriter";
+import { Occluders } from "../Occluders";
 import type { StaticBatch, StaticShared } from "./staticBlockRows";
 
 const ALL_LAYERS = 0xffffffff;
@@ -31,11 +46,27 @@ const NO_PATHS: readonly string[] = [];
 const DRAW_FLAGS = DRAWABLE_FLAGS.LIVE | DRAWABLE_FLAGS.VISIBLE | DRAWABLE_FLAGS.OCCLUDABLE | DRAWABLE_FLAGS.CAST_SHADOW | DRAWABLE_FLAGS.RECEIVE_SHADOW | DRAWABLE_FLAGS.FADE;
 const BATCH_BITS = BATCH_FLAGS.LIVE | BATCH_FLAGS.THIN | BATCH_FLAGS.CAST_SHADOW | BATCH_FLAGS.RECEIVE_SHADOW;
 
+/**
+ * An approximate proxy's mesh as the core draws it: its surfaces without the normal atlas, which is in object space
+ * (`HlodBakedMaterial.normalSpace`, the cell's axes) where the material row's `normalTexture` is read in tangent space.
+ * Made once a decode; its vertex arrays are the mesh's own.
+ */
+function withoutNormalAtlas(mesh: ModelMesh): ModelMesh {
+  return { ...mesh, surfaces: mesh.surfaces.map((s) => (s.normalMap ? { ...s, normalMap: null } : s)) };
+}
+
+/** A proxy mesh's occluder owner: the drawable that names it (0 until made). */
+interface ProxyOccluder {
+  handle: number;
+}
+
 /** One decoded proxy's rows. */
 interface Entry {
   readonly proxy: HlodProxyDecoded;
   readonly batches: StaticBatch[];
   readonly handles: number[];
+  /** Each mesh's occluder owner, or null for a mesh that occludes with nothing. */
+  readonly occluders: (ProxyOccluder | null)[];
   readonly sortIds: number[];
   /** The proxy's origin as a world matrix (doubles). */
   readonly matrix: Float64Array;
@@ -58,11 +89,23 @@ export class HlodRows {
   private originMoved = false;
   private readonly levelRows = new Uint32Array(DRAWABLE_LEVELS);
   private readonly box = new Float32Array(6);
+  private readonly occluders: Occluders;
+  /** The writer is this one's own (a new core declares everything again): not the World's shared one. */
+  private readonly ownsOccluders: boolean;
+  /** A drawable names its occluder once the core holds it. */
+  private readonly declared = (owner: object, id: number): void => {
+    const handle = (owner as ProxyOccluder).handle;
+    if (handle !== 0) this.host.drawables.setOcclusion(handle, OCCLUSION_ROLE_PROXY, id);
+  };
 
   constructor(
     private readonly host: CoreHost,
     private readonly shared: StaticShared,
-  ) {}
+    occluders?: Occluders,
+  ) {
+    this.occluders = occluders ?? new Occluders();
+    this.ownsOccluders = occluders === undefined;
+  }
 
   /** The World's proxies as they were decoded or dropped since the last call. */
   sync(world: World): void {
@@ -89,6 +132,11 @@ export class HlodRows {
   prepare(capacities: FrameCapacities, others: number, otherBlocks: number, origin: ArrayLike<number>): void {
     capacities.drawables = Math.max(capacities.drawables, others + this.drawables);
     capacities.staticBlocks = Math.max(capacities.staticBlocks ?? 0, otherBlocks + this.blockRows);
+    if (this.drawables > 0) {
+      // the occlusion stage, and the arena room the declarations waiting need
+      this.occluders.request(this.host);
+      this.occluders.prepare(capacities);
+    }
     const o = this.origin;
     if (origin[0] !== o[0] || origin[1] !== o[1] || origin[2] !== o[2]) {
       o[0] = origin[0]!;
@@ -112,16 +160,23 @@ export class HlodRows {
       e.opacity = o;
       this.writeBlock(e, o);
     }
+    // the occluders waiting, after the drawables that name them were made
+    if (this.drawables > 0 || this.occluders.pending) this.occluders.flush(this.host, this.declared);
   }
 
   /** Every proxy's rows given back (the World goes). */
   release(): void {
     for (let h = 0; h < this.entries.length; h++) this.free(h);
-    this.forget();
+    this.clear();
   }
 
-  /** Every proxy forgotten without a call (the core's rows went with it). */
+  /** Every proxy forgotten without a call (the core's rows went with it, and its occluders). */
   forget(): void {
+    this.clear();
+    if (this.ownsOccluders) this.occluders.reset();
+  }
+
+  private clear(): void {
     this.entries.length = 0;
     this.proxies = null;
     this.version = -1;
@@ -131,12 +186,21 @@ export class HlodRows {
   private hold(proxy: HlodProxyDecoded): Entry {
     const { header, meshes } = proxy;
     const approximate = header.baked !== undefined;
-    const batches: StaticBatch[] = [], handles: number[] = [], sortIds: number[] = [];
+    const batches: StaticBatch[] = [], handles: number[] = [], sortIds: number[] = [], occluders: (ProxyOccluder | null)[] = [];
+    // the meshes as drawn: an object-space normal atlas is not bound as a tangent-space one (see the file's header)
+    const drawn = header.baked?.normalSpace === "object" ? meshes.map(withoutNormalAtlas) : meshes;
     for (let i = 0; i < meshes.length; i++) {
-      const paths = { material: approximate ? "" : (header.materials[i] ?? ""), materials: NO_PATHS };
-      batches.push(this.shared.hold(meshes[i]!, meshes, paths, BATCH_BITS, true));
+      const mesh = meshes[i]!, material = approximate ? "" : (header.materials[i] ?? "");
+      batches.push(this.shared.hold(drawn[i]!, drawn, { material, materials: NO_PATHS }, BATCH_BITS, true));
       handles.push(0);
       sortIds.push(this.shared.sortId());
+      // as `OcclusionPass.proxyOccluder`: an approximate proxy's baked surface is opaque
+      const geometry = occluderGeometry(mesh);
+      if (geometry && (approximate || opaqueMaterial(material, [mesh]))) {
+        const owner: ProxyOccluder = { handle: 0 };
+        this.occluders.occluder(owner, [geometry], meshBounds(mesh), true);
+        occluders.push(owner);
+      } else occluders.push(null);
     }
     const matrix = new Float64Array(16);
     matrix[0] = matrix[5] = matrix[10] = matrix[15] = 1;
@@ -145,7 +209,7 @@ export class HlodRows {
     matrix[14] = header.origin[2];
     this.drawables += meshes.length;
     this.blockRows++;
-    return { proxy, batches, handles, sortIds, matrix, block: 0, made: false, opacity: NaN };
+    return { proxy, batches, handles, occluders, sortIds, matrix, block: 0, made: false, opacity: NaN };
   }
 
   private make(e: Entry): boolean {
@@ -170,7 +234,10 @@ export class HlodRows {
       d.setLevels(handle, levelRows, levelRows, batch.mesh.handle & HANDLE_INDEX_MASK);
       d.setMaterials(handle, batch.run.handles[0]! & HANDLE_INDEX_MASK, batch.run.handles.length);
       d.setFlags(handle, DRAW_FLAGS, 1, NO_VIS_SLOT, e.sortIds[i]!, 0, 0);
-      d.setOcclusion(handle, OCCLUSION_ROLE_PROXY, 0);
+      // its occluder once the core holds it (else `declared` names it when a flush declares it)
+      const owner = e.occluders[i];
+      if (owner) owner.handle = handle;
+      d.setOcclusion(handle, OCCLUSION_ROLE_PROXY, owner ? this.occluders.idOf(owner) : 0);
       host.meshes.setBlock(handle, e.block & HANDLE_INDEX_MASK);
       host.transforms.writeWorld(handle, e.matrix, 0);
     }
@@ -195,6 +262,11 @@ export class HlodRows {
     for (let i = 0; i < e.handles.length; i++) {
       if (e.handles[i] !== 0) host.drawables.release(e.handles[i]!);
       this.shared.drop(e.batches[i]!);
+      const owner = e.occluders[i];
+      if (owner) {
+        owner.handle = 0;
+        this.occluders.release(owner);
+      }
     }
     if (e.block !== 0) host.free(STATIC_BLOCK.id, e.block);
     this.drawables -= e.handles.length;
