@@ -278,8 +278,8 @@ fn the_generated_strides_are_the_truth() {
     );
     assert_eq!(
         PlanSummary::STRIDE,
-        96,
-        "4 + 64, revision 3's pass_us (4) and revision 7's stage_us_more (24)"
+        100,
+        "4 + 64, revision 3's pass_us (4), revision 7's stage_us_more (24) and revision 10's cascade_count (4)"
     );
     assert_eq!(
         FrameSettings::STRIDE,
@@ -330,13 +330,15 @@ fn the_proof_tables_have_the_rows_the_layouts_give() {
     );
     assert_eq!(
         row_bytes(&Pass::DESC),
-        14 + 3 + 10,
-        "the spec's 16 B is 14 of columns, 2 of padding; revision 7 added four u16 slots and layers and two u8 (10)"
+        14 + 3 + 10 + 1,
+        "the spec's 16 B is 14 of columns, 2 of padding; revision 7 added four u16 slots and layers and two u8 (10), \
+         revision 10 graph_target (1)"
     );
     assert_eq!(
         row_bytes(&CascadeView::DESC),
-        364 + 16 + 3 + 16,
-        "the spec's 400 B is 364 of columns: see the report; revision 3 added light_dir (16), revision 7 light_pos (16)"
+        364 + 16 + 3 + 16 + 8,
+        "the spec's 400 B is 364 of columns: see the report; revision 3 added light_dir (16), revision 7 light_pos \
+         (16), revision 10 split (8)"
     );
     assert_eq!(row_bytes(&PassRange::DESC), 16, "the spec's 16 B");
     assert_eq!(row_bytes(&Caster::DESC), 48, "the spec's 48 B");
@@ -429,7 +431,8 @@ fn frame_settings_offsets() {
     assert_eq!(at("settle_frames"), 56);
     // revision 6 took 41 of the 114 reserved words, from offset 58; the bytes before keep their offsets
     assert_eq!(at("shadow_quality"), 58);
-    assert_eq!(at("reserved_byte"), 63);
+    // revision 10 named the reserved byte `max_frames_in_flight`, at the same offset
+    assert_eq!(at("max_frames_in_flight"), 63);
     assert_eq!(at("dr_scale_min"), 64);
     assert_eq!(at("fog_material"), 92);
     assert_eq!(at("clear_color"), 96);
@@ -439,13 +442,16 @@ fn frame_settings_offsets() {
     assert_eq!(at("fog_light"), 260);
     // revision 8 took one more, at 276
     assert_eq!(at("palette_bytes"), 276);
-    assert_eq!(at("reserved"), 280);
+    // revision 10 took four more, from 280
+    assert_eq!(at("shadow_map_log2"), 280);
+    assert_eq!(at("shadow_caster_threshold"), 292);
+    assert_eq!(at("reserved"), 296);
     assert_eq!(
         d.lanes(d.fields.iter().position(|f| *f == "reserved").unwrap()),
-        59
+        55
     );
-    // 280 + 59 * 4 = 516 = 4 + 512: the payload is still 512 bytes and the stride 520.
-    assert_eq!(280 + 59 * 4, 4 + 512);
+    // 296 + 55 * 4 = 516 = 4 + 512: the payload is still 512 bytes and the stride 520.
+    assert_eq!(296 + 55 * 4, 4 + 512);
     assert_eq!(FrameSettings::STRIDE, 520);
 }
 
@@ -454,8 +460,8 @@ fn plan_summary_has_counts_and_timers_and_no_addresses() {
     let d = &PlanSummary::DESC;
     assert_eq!(
         d.fields.len(),
-        13,
-        "revision 3 added pass_us, revision 7 stage_us_more, last"
+        14,
+        "revision 3 added pass_us, revision 7 stage_us_more, revision 10 cascade_count, last"
     );
     assert!(d.fields.iter().all(|f| !f.ends_with("_ptr")));
     assert_eq!(d.fields[10], "stage_us");
@@ -465,6 +471,8 @@ fn plan_summary_has_counts_and_timers_and_no_addresses() {
     assert_eq!(d.offset(11), 68);
     assert_eq!(d.fields[12], "stage_us_more");
     assert_eq!((d.offset(12), d.lanes(12)), (72, 6));
+    assert_eq!(d.fields[13], "cascade_count");
+    assert_eq!(d.offset(13), 96);
 }
 
 #[test]
@@ -509,8 +517,8 @@ fn the_records_round_trip_and_default_to_zero() {
         settle_frames: 6,
         ..FrameSettings::default()
     };
-    // the last reserved word (revision 7 took 13 of revision 6's 73, revision 8 one more)
-    settings.reserved[58] = 0xFFFF_FFFF;
+    // the last reserved word (revision 7 took 13 of revision 6's 73, revision 8 one more, revision 10 four)
+    settings.reserved[54] = 0xFFFF_FFFF;
     settings.fog_color = [0.7, 0.75, 0.8, 0.0];
     settings.height_fog = [0.05, -12.5, 0.2, 0.0];
     let bytes = settings.encode();

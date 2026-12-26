@@ -7,11 +7,12 @@ layout revision 7 (`ABI_VERSION` `0x6ef91016`), and brought to **layout revision
 amended in place by wave 1's review (the material's `f0_factor`; nothing read revision 8 yet):
 `ABI_VERSION` `0xd0f4312b`; then to **layout revision 9** by the core frame's wave 3 (section 10):
 `ABI_VERSION` `0xfede68a0`, amended in place by wave 3's review (the sampler bit `MIRROR`; nothing shipped revision 9
-yet): `ABI_VERSION` `0xffbc4a4b`.
+yet): `ABI_VERSION` `0xffbc4a4b`; then to **layout revision 10** by milestone CM2's seam S0a (section 11):
+`ABI_VERSION` `0xfa850107`.
 
 - **Authority.** The declarations in `native/render/crates/render-abi/src/tables.rs` (and `exports.rs`) are the
   layout; the generated `src/engine/render/core/abi.generated.ts` and `native/render/include/render.h` are written
-  from them. Sections 2 to 6 below are written from the same declarations, and a test keeps them so (section 10): a
+  from them. Sections 2 to 6 below are written from the same declarations, and a test keeps them so (section 12): a
   row here that differs from the declarations fails `cargo test -p render-abi`. What the declarations cannot say (why
   a field exists, who reads it, the blocks the exports write) is in the prose, and in the documents it cites.
 - **The specifications.** Revision 6 is `api-and-models.md` §4.5's first table (task B1, seam T1); revision 7 is
@@ -20,12 +21,13 @@ yet): `ABI_VERSION` `0xffbc4a4b`.
   §4.5's third table as [the core frame's wave 1](../../plans/2026-12-core-frame-wave1.md) gives it (task C16),
   section 9, with a layout test a row in `render-abi/tests/revision8_additions.rs`; revision 9 is the core frame's
   [wave 3](../../plans/2026-12-core-frame-wave3.md) section "Layout revision 9", section 10, with a layout test a row
-  in `render-abi/tests/revision9_additions.rs`.
+  in `render-abi/tests/revision9_additions.rs`; revision 10 is [milestone CM2](../../plans/2026-12-core-frame-cm2.md)'s
+  seam S0a, section 11, with a layout test a row in `render-abi/tests/revision10_additions.rs`.
 - **Additive.** Every revision after the proof only adds: a new column goes after its table's last, a new record
   field after its record's last or into its reserved words, a new bit takes a free bit, a meaning that changes takes
   a new name. So every offset, index and bit of a revision is where the revision before put it. `ABI_VERSION` is a
   hash over every descriptor's names, types and order, so no module built for one revision is read as another.
-- **The `Rev` column** names the revision that added a row: 6, 7, 8 or 9. Empty: one of the proof's revisions, 1 to 5,
+- **The `Rev` column** names the revision that added a row: 6, 7, 8, 9 or 10. Empty: one of the proof's revisions, 1 to 5,
   which `proof-layouts.md` marks one by one.
 
 ## 1. The rules every layout follows
@@ -231,49 +233,51 @@ A row table, 32 columns, no dirty group; 546 bytes a row, 546032 bytes at 1,000 
 
 ### Table 8: `Pass`
 
-A row table, 15 columns, no dirty group; 27 bytes a row, 27032 bytes at 1,000 rows.
+A row table, 16 columns, no dirty group; 28 bytes a row, 28040 bytes at 1,000 rows.
 
 | # | Column | Type | Writer | Heat | Group | At 1,000 rows | Rev |
 |---|---|---|---|---|---|---|---|
 | 0 | `dirty` | u8 | Both | hot |  | 0 |  |
 | 1 | `gen` | u16 | Core | cold |  | 1008 |  |
-| 2 | `kind` | u8 | Ts | hot |  | 3008 |  |
-| 3 | `which` | u8 | Ts | hot |  | 4016 |  |
-| 4 | `flags` | u16 | Ts | hot |  | 5024 |  |
-| 5 | `view` | u16 | Ts | hot |  | 7024 |  |
-| 6 | `layer_mask_lo` | u16 | Ts | hot |  | 9024 |  |
-| 7 | `layer_mask_hi` | u16 | Ts | hot |  | 11024 |  |
-| 8 | `key_hash` | u32 | Ts | cold |  | 13024 |  |
-| 9 | `target_slot` | u16 | Ts | cold |  | 17024 | 7 |
-| 10 | `target_layer` | u16 | Ts | cold |  | 19024 | 7 |
-| 11 | `source_slot` | u16 | Ts | cold |  | 21024 | 7 |
-| 12 | `source_layer` | u16 | Ts | cold |  | 23024 | 7 |
-| 13 | `load_mask` | u8 | Ts | cold |  | 25024 | 7 |
-| 14 | `group` | u8 | Ts | hot |  | 26032 | 7 |
+| 2 | `kind` | u8 | Both | hot |  | 3008 |  |
+| 3 | `which` | u8 | Both | hot |  | 4016 |  |
+| 4 | `flags` | u16 | Both | hot |  | 5024 |  |
+| 5 | `view` | u16 | Both | hot |  | 7024 |  |
+| 6 | `layer_mask_lo` | u16 | Both | hot |  | 9024 |  |
+| 7 | `layer_mask_hi` | u16 | Both | hot |  | 11024 |  |
+| 8 | `key_hash` | u32 | Both | cold |  | 13024 |  |
+| 9 | `target_slot` | u16 | Both | cold |  | 17024 | 7 |
+| 10 | `target_layer` | u16 | Both | cold |  | 19024 | 7 |
+| 11 | `source_slot` | u16 | Both | cold |  | 21024 | 7 |
+| 12 | `source_layer` | u16 | Both | cold |  | 23024 | 7 |
+| 13 | `load_mask` | u8 | Both | cold |  | 25024 | 7 |
+| 14 | `group` | u8 | Both | hot |  | 26032 | 7 |
+| 15 | `graph_target` | u8 | Both | cold |  | 27040 | 10 |
 
 ### Table 9: `CascadeView`
 
-A row table, 17 columns, no dirty group; 399 bytes a row, 399024 bytes at 1,000 rows.
+A row table, 18 columns, no dirty group; 407 bytes a row, 407024 bytes at 1,000 rows.
 
 | # | Column | Type | Writer | Heat | Group | At 1,000 rows | Rev |
 |---|---|---|---|---|---|---|---|
 | 0 | `dirty` | u8 | Both | hot |  | 0 |  |
 | 1 | `gen` | u16 | Core | cold |  | 1008 |  |
-| 2 | `light` | u32 | Ts | cold |  | 3008 |  |
-| 3 | `layer` | u8 | Ts | cold |  | 7008 |  |
-| 4 | `plane_count` | u8 | Ts | hot |  | 8016 |  |
-| 5 | `flags` | u16 | Ts | cold |  | 9024 |  |
-| 6 | `map_size` | u16 | Ts | cold |  | 11024 |  |
-| 7 | `texture_slot` | u16 | Ts | cold |  | 13024 |  |
-| 8 | `view_projection` | f32×16 | Ts | hot |  | 15024 |  |
-| 9 | `planes` | f32×64 | Ts | hot |  | 79024 |  |
-| 10 | `caster_size` | f32×4 | Ts | hot |  | 335024 |  |
-| 11 | `depth_bias` | f32 | Ts | cold |  | 351024 |  |
-| 12 | `normal_bias` | f32 | Ts | cold |  | 355024 |  |
-| 13 | `min_z` | f32 | Ts | cold |  | 359024 |  |
-| 14 | `max_z` | f32 | Ts | cold |  | 363024 |  |
-| 15 | `light_dir` | f32×4 | Ts | cold |  | 367024 |  |
-| 16 | `light_pos` | f32×4 | Ts | cold |  | 383024 | 7 |
+| 2 | `light` | u32 | Both | cold |  | 3008 |  |
+| 3 | `layer` | u8 | Both | cold |  | 7008 |  |
+| 4 | `plane_count` | u8 | Both | hot |  | 8016 |  |
+| 5 | `flags` | u16 | Both | cold |  | 9024 |  |
+| 6 | `map_size` | u16 | Both | cold |  | 11024 |  |
+| 7 | `texture_slot` | u16 | Both | cold |  | 13024 |  |
+| 8 | `view_projection` | f32×16 | Both | hot |  | 15024 |  |
+| 9 | `planes` | f32×64 | Both | hot |  | 79024 |  |
+| 10 | `caster_size` | f32×4 | Both | hot |  | 335024 |  |
+| 11 | `depth_bias` | f32 | Both | cold |  | 351024 |  |
+| 12 | `normal_bias` | f32 | Both | cold |  | 355024 |  |
+| 13 | `min_z` | f32 | Both | cold |  | 359024 |  |
+| 14 | `max_z` | f32 | Both | cold |  | 363024 |  |
+| 15 | `light_dir` | f32×4 | Both | cold |  | 367024 |  |
+| 16 | `light_pos` | f32×4 | Both | cold |  | 383024 | 7 |
+| 17 | `split` | f32×2 | Both | cold |  | 399024 | 10 |
 
 ### Table 10: `PassRange`
 
@@ -490,7 +494,7 @@ Opcode `0x2001`, 520 bytes (the 4-byte header included).
 | `fog_mode` | u8 | 60 | 6 |
 | `fog_flags` | u8 | 61 | 6 |
 | `environment_flags` | u8 | 62 | 6 |
-| `reserved_byte` | u8 | 63 | 6 |
+| `max_frames_in_flight` | u8 | 63 | 6 |
 | `dr_scale_min` | f32 | 64 | 6 |
 | `dr_scale_max` | f32 | 68 | 6 |
 | `exposure` | f32 | 72 | 6 |
@@ -520,7 +524,14 @@ Opcode `0x2001`, 520 bytes (the 4-byte header included).
 | `reserved_bytes` | u8×3 | 257 | 7 |
 | `fog_light` | f32×4 | 260 | 7 |
 | `palette_bytes` | u32 | 276 | 8 |
-| `reserved` | u32×59 | 280 |  |
+| `shadow_map_log2` | u8 | 280 | 10 |
+| `shadow_cascades` | u8 | 281 | 10 |
+| `cascaded_lights` | u8 | 282 | 10 |
+| `reserved_shadow` | u8 | 283 | 10 |
+| `cascade_lambda` | f32 | 284 | 10 |
+| `cascade_blend` | f32 | 288 | 10 |
+| `shadow_caster_threshold` | f32 | 292 | 10 |
+| `reserved` | u32×55 | 296 |  |
 
 ### Record 2: `Capacities`
 
@@ -554,7 +565,7 @@ Opcode `0x2002`, 96 bytes (the 4-byte header included).
 
 ### Record 3: `PlanSummary`
 
-Opcode `0x2003`, 96 bytes (the 4-byte header included).
+Opcode `0x2003`, 100 bytes (the 4-byte header included).
 
 | Field | Type | Offset | Rev |
 |---|---|---|---|
@@ -571,6 +582,7 @@ Opcode `0x2003`, 96 bytes (the 4-byte header included).
 | `stage_us` | u32×6 | 44 |  |
 | `pass_us` | u32 | 68 |  |
 | `stage_us_more` | u32×6 | 72 | 7 |
+| `cascade_count` | u32 | 96 | 10 |
 
 ### Record 4: `PacketHeader`
 
@@ -1056,6 +1068,7 @@ Each set's bits, by bit number; `Value` is the mask (`1 << bit`). A set's width 
 | 6 | `SHADOW_SPLIT` | `0x40` | 7 |
 | 7 | `SHADOW_CLUSTERS` | `0x80` | 7 |
 | 8 | `SHADOW_LEFT` | `0x100` | 7 |
+| 9 | `CASCADED` | `0x200` | 10 |
 
 ### `probe_flags`
 
@@ -1107,6 +1120,7 @@ Each set's bits, by bit number; `Value` is the mask (`1 << bit`). A set's width 
 | 1 | `CONTACT_SHADOWS` | `0x2` | 7 |
 | 2 | `COOKIES` | `0x4` | 7 |
 | 3 | `MANY_LIGHTS` | `0x8` | 7 |
+| 4 | `SOFT_SHADOWS` | `0x10` | 10 |
 
 ### `lod_group_flags`
 
@@ -1347,6 +1361,14 @@ Each set's bits, by bit number; `Value` is the mask (`1 << bit`). A set's width 
 | `TEXTURE_FORMAT_RGBA8` | 2 | 9 |
 | `TEXTURE_GENERATE_MIPS` | 0 | 9 |
 | `HIDDEN_OCCLUDED` | 2 | 9 |
+| `SHADOW_TARGET_IMPORT` | 0 | 10 |
+| `SHADOW_TARGET_CASCADES` | 1 | 10 |
+| `SHADOW_TARGET_SPOT` | 2 | 10 |
+| `SHADOW_TARGET_POINT` | 3 | 10 |
+| `PASS_NAME_SHADOW_FIRST` | 16 | 10 |
+| `PASS_NAME_SHADOW_MOST` | 64 | 10 |
+| `CASCADES_MOST` | 4 | 10 |
+| `CASCADED_LIGHTS_MOST` | 4 | 10 |
 
 ## 6. Exports
 
@@ -1616,13 +1638,64 @@ Revision 8's tests that counted the view's and the material's columns, the mater
 LOD group table's columns, the vertex layout one past the last and the draw log entry's stride (`revision8_additions.rs`, `layout.rs`,
 `revision7.rs`) were changed to say so, with a comment naming revision 9; every other row stands as it was.
 
-## 11. How this file is kept true
+## 11. Revision 10
+
+Milestone CM2's seam S0a ([the plan](../../plans/2026-12-core-frame-cm2.md), ruling R79: the core writes the shadow
+passes; `ABI_VERSION` `0xffbc4a4b` → `0xfa850107`). What the core frame's shadow passes need of the layout, frozen
+before task F8 writes the rows and tasks C17 and C7a draw them. Every column, field and bit of revision 9 keeps its
+name, type, place and index; one record grew at its end (`PlanSummary`), one took reserved words (`FrameSettings`).
+
+- **Who writes the shadow rows.** Every column of the pass table (8) and the cascade view table (9) is now `Both`
+  (R79). On the hybrid frame the host writes every row, as before. On a core frame (`frame_flags::CORE_FRAME`) the
+  host writes the views' geometry rows (kind 7) from row 0, `FrameSettings.pass_count` of them, and no cascade view
+  row (`cascade_count` 0); the core's plan (F8, before batching) appends the casters' row (kind 1) and the shadow
+  rows (kinds 2 to 6) after the host's, and writes the cascade view rows from row 0: a cascaded light's cascades one
+  after another, nearest first, the main light first when it is cascaded, then the local lights' shadow views.
+  `PlanSummary.pass_count` counts the frame's pass rows, the core's included, and the new
+  **`PlanSummary.cascade_count`** (u32, byte 96; the record grows from 96 to 100 bytes) its cascade view rows.
+- **The frame graph's targets.** A core frame's shadow row draws into the frame graph's targets, not an import slot.
+  **`Pass.graph_target`** (15, u8, cold) names which, one of [`SHADOW_TARGET_*`](#5-constants): 1 `shadow.cascades`
+  (the cascaded lights' depth array, a layer a cascade), 2 `shadow.spot` (a layer a spot light), 3 `shadow.point` (a
+  layer a point light's face); 0 `IMPORT` for every hybrid row (whose `target_slot` and `source_slot` stay import
+  slots) and rows of kinds 0, 1 and 7. On a core frame `target_slot` and `source_slot` are 0 and `target_layer` and
+  `source_layer` are the named target's layer and its cache's (kind 5 saves `target_layer` into `source_layer`, kind 6
+  restores it). The cascade view row's `light` is the light table row on a core frame, its `layer` the graph target's
+  layer, its `texture_slot` 0.
+- **The cascade's split.** **`CascadeView.split`** (17, f32×2, cold): the cascade's near and far distance in metres
+  along the view space +Z of the view the cascades follow (the frame's first view row with `view_flags::MAIN`), so `y`
+  is the receiver's `viewFrustumZ` and `y − x` its `frustumLengths`, as Babylon's `CascadedShadowGenerator` gives
+  them. 0 for a local shadow view and on the hybrid frame.
+- **The tier's shadow values** (`FrameSettings`, four of the reserved words from byte 280; the reserved words go from
+  59 to 55 and the record keeps its 520 bytes): `shadow_map_log2` (u8, the tier's map size as a power of two, 9 to 12;
+  0 no shadows), `shadow_cascades` (u8, 1 to 4), `cascaded_lights` (u8, 1 to 4, after the device's `cascadeLimit`), a
+  reserved byte, `cascade_lambda` (f32, the split blend, 0.8 when not in (0, 1]), `cascade_blend` (f32, the cascade
+  blend share, 0.1 when not in (0, 1]) and `shadow_caster_threshold` (f32, the small-caster rule's threshold for a
+  directional light, `SMALL_CASTER` of the tier). `shadow_distance` (revision 7) is also the cascades' reach
+  (`shadowMaxZ`). The kernel, the PCSS light size, a local light's map size and the filter are derived from the light
+  table's columns and these, as `babylon/lighting.ts` derives them, so the layout has no column for them.
+- **The bits.** [`tier_flags`](#tier_flags) bit 4 `SOFT_SHADOWS` (the tier's `softShadows`: PCSS where a light asks
+  for it); [`light_flags`](#light_flags) bit 9 `CASCADED` (the light has cascades this frame: a directional light with
+  shadows, among the first `cascaded_lights` with the main light first, when `shadow_cascades` is above 1).
+- **The worker's frames in flight.** `FrameSettings.reserved_byte` (byte 63, revision 6's byte for stage (w)) is named
+  `max_frames_in_flight` (0: the worker's default); the page build reads nothing of it.
+- **The names and limits.** `PASS_NAME_SHADOW_FIRST` 16 and `PASS_NAME_SHADOW_MOST` 64: the core frame times the map
+  of its shadowed light `i` (cascaded and local alike, in light row order) as pass name `16 + i`, which the host reads
+  `shadow<i>`, Babylon's task name for the same map. `CASCADES_MOST` 4, `CASCADED_LIGHTS_MOST` 4.
+
+The tests that held revision 7's pass and cascade view columns to the writer `Ts` (`revision7_additions.rs`), the
+pass and cascade view tables' last columns and row bytes, `FrameSettings`' reserved words and the reserved byte's
+name, and `PlanSummary`'s stride (`layout.rs`, `revision6.rs`, `revision7.rs`, `revision8_additions.rs`) were changed
+to say so, with a comment naming revision 10; every other row stands as it was. R79 changes who writes revision 7's
+pass and cascade view columns, the one change to an earlier revision's rows here, so `revision7_additions.rs` was
+edited where section 12 says a later revision leaves it alone.
+
+## 12. How this file is kept true
 
 `native/render/crates/render-abi/tests/layouts_doc.rs` writes sections 2 to 6 from the declarations and compares them
 with this file, line by line, section by section (a heading, its summary line, its table's header and rows, in
 order); the prose between them is not compared. It also checks that the `ABI_VERSION` named at the top is the
 declarations'. When a revision changes the layout, the test fails and its message gives each stale section as it
 should read: paste it, then write the revision's prose (what it added, for whom, its new `ABI_VERSION`) in sections 7
-to 10. `render-abi/tests/revision7_additions.rs` holds each of revision 7's additions to its offset, stride or value in
+to 11. `render-abi/tests/revision7_additions.rs` holds each of revision 7's additions to its offset, stride or value in
 the declarations, the generated TypeScript and the C header; a revision 8 adds its own file beside it and never edits
 revision 7's.

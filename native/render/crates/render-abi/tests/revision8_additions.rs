@@ -336,7 +336,8 @@ const FIELDS: &[Field] = &[
     (5, &ViewRequest::DESC, "geometry_targets", U16, 1, 156),
     (6, &ViewRequest::DESC, "reserved", U16, 1, 158),
     (25, &FrameSettings::DESC, "palette_bytes", U32, 1, 276),
-    (25, &FrameSettings::DESC, "reserved", U32, 59, 280),
+    // revision 10 took four of the reserved words (revision10_additions.rs)
+    (25, &FrameSettings::DESC, "reserved", U32, 55, 296),
     (26, &QueryRay::DESC, "origin", F32, 3, 4),
     (26, &QueryRay::DESC, "length", F32, 1, 16),
     (26, &QueryRay::DESC, "direction", F32, 3, 20),

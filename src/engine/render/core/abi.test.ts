@@ -109,13 +109,15 @@ describe("the generated layout", () => {
     // The cascade view's new column followed the ones before it, which kept their index (layout revision 7 appended
     // `lightPos` after it).
     expect(CASCADE_VIEW.column.lightDir).toBe(CASCADE_VIEW.column.maxZ + 1);
-    expect(CASCADE_VIEW.columns[CASCADE_VIEW.column.lightDir]).toMatchObject({ scalar: "f32", lanes: 4, writer: "ts" });
+    // (layout revision 10 made the table's writer both: the core's plan writes a core frame's rows, ruling R79)
+    expect(CASCADE_VIEW.columns[CASCADE_VIEW.column.lightDir]).toMatchObject({ scalar: "f32", lanes: 4, writer: "both" });
     expect(CASCADE_VIEW.column.lightPos).toBe(CASCADE_VIEW.column.lightDir + 1);
-    // The summary's new field follows the six stage timers (layout revision 7 appended `stageUsMore` after it).
-    expect(Object.keys(PLAN_SUMMARY.fields).slice(-2)).toEqual(["passUs", "stageUsMore"]);
+    // The summary's new field follows the six stage timers (layout revision 7 appended `stageUsMore` after it, layout
+    // revision 10 `cascadeCount`).
+    expect(Object.keys(PLAN_SUMMARY.fields).slice(-3)).toEqual(["passUs", "stageUsMore", "cascadeCount"]);
     expect(PLAN_SUMMARY.fields.passUs.offset).toBe(PLAN_SUMMARY.fields.stageUs.offset + 6 * 4);
     expect(PLAN_SUMMARY.fields.stageUsMore.offset).toBe(72);
-    expect(PLAN_SUMMARY.stride).toBe(96);
+    expect(PLAN_SUMMARY.stride).toBe(100);
     // New bits sit above the old ones.
     expect([CASCADE_FLAGS.CACHED, CASCADE_FLAGS.REVERSE_Z, CASCADE_FLAGS.DEPTH_CLAMP, CASCADE_FLAGS.FLIP_Y]).toEqual([1, 2, 4, 8]);
     expect([MATERIAL_FLAGS.CASTS, MATERIAL_FLAGS.ALPHA_CLAMP_U, MATERIAL_FLAGS.ALPHA_CLAMP_V, MATERIAL_FLAGS.ALPHA_NEAREST]).toEqual([8, 16, 32, 64]);
