@@ -37,7 +37,12 @@ function fakeGpu() {
   }
   class GPURenderPassEncoder {
     end() {}
+    setBindGroup() {}
+    setViewport() {}
+    setPipeline() {}
+    draw() {}
   }
+  class GPUBindGroup {}
   class GPUCommandEncoder {
     constructor(label) {
       this.label = label;
@@ -66,6 +71,9 @@ function fakeGpu() {
     }
     createCommandEncoder(d) {
       return new GPUCommandEncoder(d?.label);
+    }
+    createBindGroup() {
+      return new GPUBindGroup();
     }
   }
   class GPUCanvasContext {
@@ -143,7 +151,9 @@ test("the core's targets are found by label, copied at the end of the passes tha
   assert.equal(copies.find((c) => c.texture === t.depth).aspect, "depth-only");
   assert.equal(copies.filter((c) => c.texture === t.other).length, 0, "a label of another feature is not a target");
   assert.deepEqual(found.passes, ["gbuffer", "colour", "tonemap", "present"]);
-  assert.deepEqual(found.labelled, ["depth", "finish", "gbuffer.normal", "scene_colour"]);
+  assert.deepEqual(found.labelled, ["surface.depth", "surface.finish", "surface.gbuffer.normal", "surface.scene_colour"]);
+  assert.ok(found.targets.every((x) => x.set === 0), "every target the shared set's");
+  assert.deepEqual(found.views, [], "present drew nothing (no draw call) in this frame");
   assert.equal(device.waits, 1);
   assert.equal(await firstByte(capture, "surface.scene_colour"), 3);
   assert.equal(await firstByte(capture, "surface.finish"), 4);
@@ -196,6 +206,72 @@ test("a frame the core does not make a target for yet (the geometry pass before 
   const found = await capture.collect();
   assert.deepEqual(found.targets.map((x) => x.key), ["surface.scene_colour"]);
   assert.equal(copies.length, 1);
+});
+
+test("labels: `<pass>/target/<name>` is the shared set's, `<pass>/target.<k>/<name>` own set k's; anything else is no target", async () => {
+  const { device, capture } = setUp();
+  const tex = (label) => device.createTexture({ label, format: "rgba8unorm", size: { width: 1, height: 1 }, usage: RENDER_ATTACHMENT });
+  for (const label of ["tonemap/target.2/finish", "gbuffer/target.12/gbuffer.normal", "tonemap/target.0/finish", "tonemap/target./finish", "tonemap/targets/finish", "tonemap/target.1x/finish", "target.1/finish"]) tex(label);
+  capture.arm();
+  const found = await capture.collect();
+  assert.deepEqual(found.labelled, ["own12.gbuffer.normal", "own2.finish", "surface.depth", "surface.finish", "surface.gbuffer.normal", "surface.scene_colour"]);
+  const own = found.targets.find((x) => x.key === "own12.gbuffer.normal");
+  assert.deepEqual([own.set, own.target], [12, "gbuffer.normal"]);
+});
+
+/**
+ * The cameras3d frame on a 40 x 20 canvas: the main view shares the surface's targets, the inset (own set 1) and the
+ * overlay (own set 2) have their own, each the size of the camera's texture; present draws the three in the cameras'
+ * order, each with the finish it reads bound and a viewport of the camera's rectangle.
+ */
+function ownSetFrame(g, device, context) {
+  const shared = coreTargets(device);
+  const tex = (label, format, w, h, fill) => device.createTexture({ label, format, size: { width: w, height: h }, usage: RENDER_ATTACHMENT | TEXTURE_BINDING, fill });
+  const own = [1, 2].map((k) => ({ depth: tex(`gbuffer/target.${k}/depth`, "depth32float", 13, 7, 10 * k + 1), scene: tex(`colour/target.${k}/scene_colour`, "rgba16float", 13, 7, 10 * k + 3), finish: tex(`tonemap/target.${k}/finish`, "rgba8unorm", 13, 7, 10 * k + 4) }));
+  const e = device.createCommandEncoder();
+  drawFrame(device, shared, context).finish();
+  for (const o of own) {
+    e.beginRenderPass({ label: "gbuffer", colorAttachments: [], depthStencilAttachment: { view: o.depth.createView() } }).end();
+    e.beginRenderPass({ label: "colour", colorAttachments: [{ view: o.scene.createView() }], depthStencilAttachment: { view: o.depth.createView() } }).end();
+    e.beginRenderPass({ label: "tonemap", colorAttachments: [{ view: o.finish.createView() }] }).end();
+  }
+  const group = (t) => device.createBindGroup({ label: "present/canvas/finish", entries: [{ binding: 0, resource: t.createView() }] });
+  const pass = e.beginRenderPass({ label: "present/canvas/surface", colorAttachments: [{ view: context.getCurrentTexture().createView() }] });
+  for (const [finish, viewport] of [[shared.finish, [0, 0, 40, 20]], [own[0].finish, [26.4, 0.6, 12.8, 6.8]], [own[1].finish, [0, 13, 12, 6]]]) {
+    pass.setBindGroup(0, group(finish));
+    pass.setViewport(...viewport, 0, 1);
+    pass.draw(3);
+  }
+  pass.end();
+  return { shared, own };
+}
+
+test("own sets: each name's instances are filed by set, and present's draws say which finish each viewport read", async () => {
+  const { g, device, context, capture } = setUp();
+  capture.arm();
+  ownSetFrame(g, device, context);
+  const found = await capture.collect();
+  const byKey = Object.fromEntries(found.targets.map((x) => [x.key, x]));
+  for (const k of [1, 2]) {
+    for (const name of ["depth", "scene_colour", "finish"]) {
+      const t = byKey[`own${k}.${name}`];
+      assert.ok(t, `own${k}.${name}`);
+      assert.deepEqual([t.set, t.target, t.width, t.height], [k, name, 13, 7]);
+    }
+    assert.equal(await firstByte(capture, `own${k}.finish`), 10 * k + 4, "its own texture, not the shared one");
+  }
+  assert.deepEqual([byKey["surface.finish"].set, byKey["surface.finish"].width], [0, 4]);
+  assert.equal(await firstByte(capture, "surface.finish"), 4);
+  assert.deepEqual(found.views, [
+    { pass: "present/canvas/surface", viewport: [0, 0, 40, 20], reads: ["surface.finish"] },
+    { pass: "present/canvas/surface", viewport: [26, 1, 13, 7], reads: ["own1.finish"] },
+    { pass: "present/canvas/surface", viewport: [0, 13, 12, 6], reads: ["own2.finish"] },
+  ]);
+  assert.ok(!found.notes.some((n) => /own\d/.test(n)), "every own target was drawn in the capture");
+  // Not armed: no draw is recorded.
+  ownSetFrame(g, device, context);
+  capture.arm();
+  assert.deepEqual((await capture.collect()).views, []);
 });
 
 test("the capture works from its source text alone, as the page gets it (no outer name)", async () => {
