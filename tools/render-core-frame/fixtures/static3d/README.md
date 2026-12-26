@@ -36,7 +36,8 @@ partition` runs it) for its check and the test: 6 cells, 24 draw rows, 24 static
 
 ## The scene
 
-The camera stands 7 m up at x −1.5, z −15, looking along +Z, 20° down; +X is the screen's left. The sun is basic3d's,
+The camera stands 7 m up at x −1.5, z −15, looking along +Z, 20° down; +X is the screen's right (left-handed:
+instances3d.mjs `viewAt`). The sun is basic3d's,
 casting; an ambient light of 0.3; no image-based light (an `Environment` with no map and intensity 0, as basic3d). The
 floor (60 × 60 m) is kept with the persistent part (`engine.Streaming` `always`: it is larger than any cell).
 

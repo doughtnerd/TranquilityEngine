@@ -46,7 +46,7 @@ over 40 m, PCF): a skinned caster is drawn into every cascade it reaches.
 ## The scene
 
 The camera stands as basic3d's: 2.5 m up at z −8, looking along +Z, 12° down; +X is the screen's **right** (the camera's right vector, up × forward in the engine's left-handed space). The sun comes
-from the camera's upper left, intensity 1.4, cascaded PCF shadows; an ambient light of 0.3; no image-based light. `floor`
+from the camera's upper right (it travels to −X), intensity 1.4, cascaded PCF shadows; an ambient light of 0.3; no image-based light. `floor`
 is an 80 × 80 m plane that receives and casts nothing. The four objects stand in a row 9 m from the camera (z = 1), 2.5 m
 apart, left to right on the screen: `morph` (x = −3.1), `rig8` (−0.6), `rig4-b` (1.9), `rig4-a` (4.4) (the test checks the order).
 

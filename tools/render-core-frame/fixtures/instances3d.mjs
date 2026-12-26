@@ -70,11 +70,15 @@ export const stations = () => parseStations(DEFAULT_STATIONS.join(","));
 /**
  * The camera at `station` (stations.mjs: the authored camera turned about the vertical by `yaw`, about its own x by
  * `pitch`; page.mjs `holdStation`) as a test: `inFrame(point, margin)` says whether a world point is inside its frame
- * (a margin is a share of the half-size; negative widens the frame). The camera's right is world -X.
+ * (a margin is a share of the half-size; negative widens the frame). `right` is the screen's right: the camera node's
+ * own +X (world +X for the unturned camera), as the engine's view takes it (`src/engine/render/visibility/views.ts`
+ * `cameraView`: the node's world matrix column 0 is the view's right, and clip x is `sx · right · (q − p)`; the engine
+ * is left-handed, +Y up, +Z forward, ADR 0164). A positive yaw turns the camera to its right (`Transform.rotateY`).
+ * Pinned by instances3d.test.mjs against the engine's own view matrix.
  */
 export function viewAt(station, camera = CAMERA) {
   const yaw = station.yaw, pitch = camera.pitch + station.pitch;
-  const forward = turn([0, 0, 1], yaw, pitch), up = turn([0, 1, 0], yaw, pitch), right = turn([-1, 0, 0], yaw, pitch);
+  const forward = turn([0, 0, 1], yaw, pitch), up = turn([0, 1, 0], yaw, pitch), right = turn([1, 0, 0], yaw, pitch);
   const tanV = Math.tan(deg(camera.fieldOfView) / 2), tanH = tanV * camera.aspect;
   const inFrame = (p, margin = 0.03) => {
     const v = sub(p, camera.position), z = dot(v, forward);
@@ -239,15 +243,15 @@ export function objects() {
   }
   // The mirrored one: scaled -1 in x (a thin batch holds it apart, ruling R54), in view, near the middle of the field.
   addA({ id: "crate-mirrored", name: "crate-mirrored", kind: "mirrored", position: [2.4, 0.5, 1.1], rotation: [25, 0], scale: [-0.9, 1, 0.9], seen: true, tests: "scale x negative: the winding turned round, drawn with the other face culling" });
-  // The pillars: tall thin instances beyond the frame's left edge whose shadows run into the view.
+  // The pillars: tall thin instances beyond the frame's right edge (+X) whose shadows run into the view (the sun travels to -X).
   for (let i = 0; i < 12; i++) {
     const height = r3(6.5 + (i % 4) * 0.9);
     addA({ kind: "pillar", position: [r3(20.5 + 1.8 * (i % 3)), r3(height / 2), r3(-3 + 1.5 * Math.floor(i / 3) + (i % 3) * 0.4)], rotation: [r3(pick(0, 90)), 0], scale: [0.7, height, 0.7], seen: false, tests: "outside the view, its shadow inside it" });
   }
-  // Behind the camera and out at the right: instances in no frame.
+  // Behind the camera and out at the left (-X): instances in no frame.
   for (let i = 0; i < 24; i++) {
     const behind = i < 14;
-    addA({ kind: "behind", position: behind ? [r3(-6.6 + 2.2 * (i % 7)), 0.5, r3(-26 + 3 * Math.floor(i / 7))] : [r3(-24 - 2 * (i % 5)), 0.5, r3(-1 + 3 * Math.floor((i - 14) / 5))], rotation: [r3(pick(0, 360)), 0], scale: [r3(pick(0.6, 1.4)), 1, r3(pick(0.6, 1.4))], seen: false, tests: behind ? "behind the camera" : "beyond the frame's right edge" });
+    addA({ kind: "behind", position: behind ? [r3(-6.6 + 2.2 * (i % 7)), 0.5, r3(-26 + 3 * Math.floor(i / 7))] : [r3(-24 - 2 * (i % 5)), 0.5, r3(-1 + 3 * Math.floor((i - 14) / 5))], rotation: [r3(pick(0, 360)), 0], scale: [r3(pick(0.6, 1.4)), 1, r3(pick(0.6, 1.4))], seen: false, tests: behind ? "behind the camera" : "beyond the frame's left edge" });
   }
   // Group B: spheres of another material on a looser grid in front, stretched on their own axes; and outside the frame.
   for (let iz = 0; iz < 5; iz++) {

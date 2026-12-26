@@ -43,8 +43,8 @@ and each side's `[myco]` warnings once each. Add `--keep-targets` to keep every 
 
 ## The scene
 
-The camera stands as basic3d's: 2.5 m up at z −8, looking along +Z, 12° down; +X is the screen's left. The sun comes
-from the camera's upper left (it travels right, down and away), intensity 1.4, PCF shadows; an ambient light of 0.3.
+The camera stands as basic3d's: 2.5 m up at z −8, looking along +Z, 12° down; +X is the screen's right (left-handed:
+instances3d.mjs `viewAt`). The sun comes from the camera's upper right (it travels left, down and away), intensity 1.4, PCF shadows; an ambient light of 0.3.
 The spot light (`Spot`, at 2.5, 4, −16, pointing down, 90°, range 7) and the point light (`Bulb`, at −2.5, 1.5, −16,
 range 3.5) stand in a bay 8 m behind the camera with their casters: both cast and their maps are compared, but their
 light never reaches the view (the core draws local lights' light at CM4, ruling R78), so the lit picture holds the
@@ -65,7 +65,7 @@ sun's shadows alone. Cascade boundaries, by Babylon's split (lambda 0.8 from the
 | `straddle-2-3` | cascades | yes | yes | a block across the boundary of cascades 2 and 3 (13.16 m) |
 | `far-caster` | cascades | yes | yes | cascade 3: a 2 m cube 21 m out |
 | `far-caster-2` | cascades | yes | yes | cascade 3: a 4 m sphere 31 m out, near the shadow distance |
-| `offscreen-pillar` | cascades | yes | yes | a 10 m pillar beyond the frame's left edge whose shadow falls into the view: a caster outside the camera's view kept in the cascades it shadows |
+| `offscreen-pillar` | cascades | yes | yes | a 10 m pillar beyond the frame's right edge whose shadow falls into the view: a caster outside the camera's view kept in the cascades it shadows |
 | `non-caster` | cascades | no | no | a cube that neither casts nor receives: in no map |
 | `receiver-wall` | cascades | no | yes | a wall at the back that receives and casts nothing |
 | `spot-caster` | local-bay | yes | yes | the spot light's map: a cube under it |

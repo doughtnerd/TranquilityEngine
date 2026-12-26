@@ -53,7 +53,8 @@ plugin is not active to guess the bones' roles: with seven bones every one is ke
 
 ## The scene
 
-The camera stands as basic3d's: 2.5 m up at z −8, looking along +Z, 12° down; +X is the screen's left. The sun is
+The camera stands as basic3d's: 2.5 m up at z −8, looking along +Z, 12° down; +X is the screen's right (left-handed:
+instances3d.mjs `viewAt`). The sun is
 basic3d's, casting; an ambient light of 0.3; no image-based light (an `Environment` with no map and intensity 0, as
 basic3d). The floor is 40 × 60 m.
 

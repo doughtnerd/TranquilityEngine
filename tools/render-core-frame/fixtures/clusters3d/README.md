@@ -30,15 +30,16 @@ classic level and `meshClusters.ts` warns. The build gives 9 levels and 22 pages
 
 ## The scene
 
-The camera stands as basic3d's: 2.5 m up at z −8, looking along +Z, 12° down; +X is the screen's left. The sun is
+The camera stands as basic3d's: 2.5 m up at z −8, looking along +Z, 12° down; +X is the screen's right (left-handed:
+instances3d.mjs `viewAt`). The sun is
 basic3d's, casting; an ambient light of 0.3; no image-based light (an `Environment` with no map and intensity 0, as
 basic3d).
 
 | Object | What it tests |
 |---|---|
 | `floor` | a 60 × 100 m plane that receives and casts nothing |
-| `ridge-near` | the cluster mesh from 4 m behind the camera to 40 m out, on the screen's left: level 0 near, level 1 beyond about 30 m, level-0 clusters from several pages; its first metres lie below the frame's bottom edge, so part of its cut is culled |
-| `ridge-far` | a second instance of the same mesh, turned round, from 28 m to 76 m out on the right: levels 1 and 2 only |
+| `ridge-near` | the cluster mesh from 4 m behind the camera to 40 m out, on the screen's right (x 1.4): level 0 near, level 1 beyond about 30 m, level-0 clusters from several pages; its first metres lie below the frame's bottom edge, so part of its cut is culled |
+| `ridge-far` | a second instance of the same mesh, turned round, from 28 m to 76 m out on the left (x −6): levels 1 and 2 only |
 
 At both stations (`scene`, `yaw15`), every page resident, the cut is (`node tools/render-core-frame/fixtures/clusters3d.mjs --cut` prints it): `ridge-near` 116 or 118 clusters of level 0 from 8 pages and 10 of level 1, 16 to 18 culled; `ridge-far` 47 of level 1 and 9 of level 2.
 

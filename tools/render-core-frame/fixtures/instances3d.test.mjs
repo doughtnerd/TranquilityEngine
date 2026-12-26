@@ -10,6 +10,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HARNESS_SHADOW_TIER_VALUES, HARNESS_TIER, harnessProject } from "../project.mjs";
 import { FIXTURE_DIR, GROUPS, differences, files, layoutProblems, objects, shadowTip, stations, viewAt, writeFiles } from "./instances3d.mjs";
+import { CAMERA, yawPitch } from "./basic3d.mjs";
+import { engine } from "./clusters3d.mjs";
 
 const read = (path) => readFileSync(join(FIXTURE_DIR, path), "utf8");
 const json = (path) => JSON.parse(read(path));
@@ -146,4 +148,43 @@ test("instances3d: the README names the groups and the special instances and giv
   assert.match(readme, /node tools\/render-core-frame\/run\.mjs --build test-results\/instances3d-export --project tools\/render-core-frame\/fixtures\/instances3d/);
   assert.match(readme, /D24/);
   assert.match(readme, /F25/);
+});
+
+test("viewAt: the screen's right and a positive yaw are the engine's, by its own quaternion and view matrix (views.ts makeView)", async () => {
+  const src = await engine();
+  const { Quaternion } = await src("engine/core/quaternion.ts");
+  const { makeView } = await src("engine/render/visibility/views.ts");
+  const rad = (d) => (d * Math.PI) / 180;
+  for (const s of [{ name: "scene", yaw: 0, pitch: 0 }, { name: "yaw15", yaw: 15, pitch: 0 }, { name: "yaw-30pitch5", yaw: -30, pitch: 5 }]) {
+    // The camera node as the scene authors it (basic3d.mjs `yawPitch`), turned as page.mjs `holdStation` turns it:
+    // `rotateY(yaw, "parent")` premultiplies, `rotateX(pitch, "self")` multiplies (Transform.ts `rotate`).
+    let q = new Quaternion(...yawPitch(0, CAMERA.pitch));
+    q = Quaternion.mul(Quaternion.rotateY(rad(s.yaw)), q);
+    q = Quaternion.mul(q, Quaternion.rotateX(rad(s.pitch)));
+    const axis = (v) => {
+      const r = Quaternion.rotate(q, v);
+      return [r.x, r.y, r.z];
+    };
+    // The engine's view of that node (views.ts `cameraView` takes the world matrix's columns 0, 1, 2 as right, up, forward).
+    const view = makeView({ key: "pin", kind: "camera", position: CAMERA.position, right: axis([1, 0, 0]), up: axis([0, 1, 0]), forward: axis([0, 0, 1]), projection: "perspective", fovY: rad(CAMERA.fieldOfView), orthoHalfHeight: 0, near: CAMERA.near, far: 500, widthPx: 1280, heightPx: 720, persistent: false, occlusion: false });
+    const m = view.viewProjection;
+    const v = viewAt(s);
+    for (const [k, want] of [["right", axis([1, 0, 0])], ["up", axis([0, 1, 0])], ["forward", axis([0, 0, 1])]]) {
+      v[k].forEach((c, i) => assert.ok(Math.abs(c - want[i]) < 1e-6, `${s.name}: viewAt's ${k} [${v[k]}] is not the engine's [${want}]`));
+    }
+    // Points ahead of the camera: clip x (column-major) has the sign of the point's offset along viewAt's right, and the
+    // engine's frame and viewAt's agree on which are inside it.
+    for (const dx of [-6, -2, -0.5, 0.5, 2, 6]) {
+      for (const dy of [-1.5, 0.3, 2]) {
+        const p = [CAMERA.position[0] + dx, CAMERA.position[1] + dy, CAMERA.position[2] + 10];
+        const clip = [0, 1, 3].map((r) => m[r] * p[0] + m[4 + r] * p[1] + m[8 + r] * p[2] + m[12 + r]);
+        const x = clip[0] / clip[2], y = clip[1] / clip[2];
+        const along = (p[0] - CAMERA.position[0]) * v.right[0] + (p[1] - CAMERA.position[1]) * v.right[1] + (p[2] - CAMERA.position[2]) * v.right[2];
+        assert.equal(Math.sign(x), Math.sign(along), `${s.name}: ${p} is on the screen's ${x > 0 ? "right" : "left"} by the engine`);
+        if (Math.abs(Math.abs(x) - 1) > 0.02 && Math.abs(Math.abs(y) - 1) > 0.02) assert.equal(v.inFrame(p, 0), Math.abs(x) <= 1 && Math.abs(y) <= 1, `${s.name}: ${p} in the frame`);
+      }
+    }
+  }
+  // A positive yaw turns the view toward world +X, the screen's right: the camera turns right (Transform.ts: "positive yaws right").
+  assert.ok(viewAt({ name: "yaw15", yaw: 15, pitch: 0 }).forward[0] > 0);
 });

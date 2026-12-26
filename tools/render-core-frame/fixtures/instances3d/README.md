@@ -25,13 +25,14 @@ npm run export -- tools/render-core-frame/fixtures/instances3d --out test-result
 node tools/render-core-frame/run.mjs --build test-results/instances3d-export --project tools/render-core-frame/fixtures/instances3d --sets shadows,colour --sequence none --out test-results/render-core-frame-instances3d
 ```
 
-The stations are `scene` and `yaw15` (the authored camera, and the same camera turned 15° to the left). The shadows set
+The stations are `scene` and `yaw15` (the authored camera, and the same camera turned 15° to its right). The shadows set
 runs on the harness's shadow tier (`HarnessShadows`, `project.mjs`: 4 cascades over 40 m, PCF).
 
 ## The scene
 
-The camera stands as basic3d's: 2.5 m up at z −8, looking along +Z, 12° down; +X is the screen's left. The sun comes
-from the camera's upper left (it travels right, down and away), intensity 1.4, PCF shadows, cascaded; an ambient light
+The camera stands as basic3d's: 2.5 m up at z −8, looking along +Z, 12° down; +X is the screen's right (the engine is
+left-handed: `viewAt`, pinned against the engine's view matrix by the test). The sun comes from the camera's upper
+right (it travels left, down and away), intensity 1.4, PCF shadows, cascaded; an ambient light
 of 0.3; no image-based light (an `Environment` with no map and intensity 0). `floor` is an 80 × 80 m plane that receives
 and casts nothing. The two groups are Transform-only parents at the origin: `instances-a` and `instances-b`. Instances
 are named `crate-000`… and `orb-000`…, by the order the script makes them; every position, turn and scale comes from a
@@ -41,7 +42,7 @@ the frame at either, so each instance is seen at both stations or at neither.
 
 | Group | Mesh | Material | Batch | Instances | What it tests |
 |---|---|---|---|---|---|
-| `instances-a` | `builtin:cube` | `crate` (`"instancing": "thin"`) | one thin-instance buffer (and a second batch for the mirrored one) | 307 | 270 in view on a jittered grid of 22 × 16, each turned about the vertical (0–360°) and scaled on each axis (0.4–0.8 m wide, 0.4–1.7 m tall), about one in eight tipped 15–40°; 12 tall pillars (6.5–9.2 m, 0.7 m wide) beyond the frame's left edge whose shadows run into the view; 24 behind the camera and beyond its right edge; `crate-mirrored`, scaled −0.9 in x |
+| `instances-a` | `builtin:cube` | `crate` (`"instancing": "thin"`) | one thin-instance buffer (and a second batch for the mirrored one) | 307 | 270 in view on a jittered grid of 22 × 16, each turned about the vertical (0–360°) and scaled on each axis (0.4–0.8 m wide, 0.4–1.7 m tall), about one in eight tipped 15–40°; 12 tall pillars (6.5–9.2 m, 0.7 m wide) beyond the frame's right edge whose shadows run into the view; 24 behind the camera and beyond its left edge; `crate-mirrored`, scaled −0.9 in x |
 | `instances-b` | `builtin:sphere` | `orb` (default, `auto`) | one Babylon `InstancedMesh` each | 38 | 25 in view on a loose grid in front of the field, stretched on each axis; 6 ellipsoid pillars and 6 spheres behind the camera, outside the view; `orb-mirrored`, scaled −0.8 in x |
 
 Counts are printed by the test of the same name; the layout check (`layoutProblems`) refuses a layout in which an

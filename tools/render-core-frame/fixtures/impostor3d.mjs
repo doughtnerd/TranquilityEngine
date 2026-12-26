@@ -23,7 +23,7 @@ import { STATIONS, baseNodes, baseProject, deg, differencesOf, engine, inFrame, 
 /** Where the fixture's files go. */
 export const FIXTURE_DIR = fileURLToPath(new URL("./impostor3d/", import.meta.url));
 
-/** The camera: 2 m up, 6 m behind the origin, looking along +Z, 6° down (+X is the screen's left). */
+/** The camera: 2 m up, 6 m behind the origin, looking along +Z, 6° down (+X is the screen's right). */
 export const CAMERA = Object.freeze({ position: [0, 2, -6], pitch: 6, fieldOfView: 55, aspect: 16 / 9, near: 0.1 });
 
 /** The model: a vertical capsule standing on y 0, `radius` round, `height` tall, `segments` around, `rings` a cap. */

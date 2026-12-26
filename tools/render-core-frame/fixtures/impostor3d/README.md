@@ -54,7 +54,8 @@ levels, so the mesh is level 0 and the impostor level 1 (`src/engine/models/impo
 
 ## The scene
 
-The camera stands 2 m up, 6 m behind the origin, looking along +Z, 6° down; +X is the screen's left. The sun is
+The camera stands 2 m up, 6 m behind the origin, looking along +Z, 6° down; +X is the screen's right (left-handed:
+instances3d.mjs `viewAt`). The sun is
 basic3d's, casting; an ambient light of 0.3; no image-based light. A floor of 20 × 40 m. Three nodes, each a
 `MeshRenderer` of the capsule (lit, `#c8743c`, roughness 0.8) and an `LODGroup` with `levels` [0.2, 0] (the mesh while
 its screen height is at least 0.2, the impostor below and never culled) and `size` 2.5 (the capsule's height):

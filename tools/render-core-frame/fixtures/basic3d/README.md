@@ -20,14 +20,14 @@ scene that differs from this folder's: export again after running the script).
 
 ## The scene
 
-The camera stands 2.5 m up, 8 m in front of the middle, looking along +Z, 12° down; +X is the screen's left. The sun
-comes from the camera's upper left (it travels right, down and away), white-warm, intensity 1.4, no shadows; an ambient
+The camera stands 2.5 m up, 8 m in front of the middle, looking along +Z, 12° down; +X is the screen's right (left-handed:
+instances3d.mjs `viewAt`). The sun comes from the camera's upper right (it travels left, down and away), white-warm, intensity 1.4, no shadows; an ambient
 light of 0.3; the background is the project's colour. Groups are Transform-only nodes at the origin.
 
 | Object | What it tests |
 |---|---|
 | `grazing-floor` | the 10 × 20 m plain floor seen down to grazing angles at the back: the specular lobe and the visibility term as N·V falls to 0 |
-| `dielectric-r0.05` … `dielectric-r1` (`dielectric-r0.25`, `dielectric-r0.5`, `dielectric-r0.75`) | `metal-rough-steps`, lower row: metalness 0, roughness 0.05, 0.25, 0.5, 0.75, 1 (left to right on screen) |
+| `dielectric-r0.05` … `dielectric-r1` (`dielectric-r0.25`, `dielectric-r0.5`, `dielectric-r0.75`) | `metal-rough-steps`, lower row: metalness 0, roughness 0.05, 0.25, 0.5, 0.75, 1 (right to left on screen: x 3 down to −3) |
 | `metal-r0.05` … `metal-r1` (`metal-r0.25`, `metal-r0.5`, `metal-r0.75`) | upper row: the same roughness steps at metalness 1 |
 | `base-colour-map-nomips`, `base-colour-map-mips` | base colour texture (sRGB, a hue ramp in a checker) times the colour |
 | `normal-map-nomips`, `normal-map-mips` | tangent-space normal map (domes, green up) |
@@ -46,9 +46,9 @@ light of 0.3; the background is the project's colour. Groups are Transform-only 
 | `mirrored-scale-reference` | the same cube and material unmirrored, beside it |
 | `grazing-card` | a glossy card turned so the scene's camera sees it at N·V 0.1 (about 84° off its normal) while the sun lights its face: the lobe and the geometry term at N·V near 0 |
 
-**Mips.** Every textured surface comes twice: the lower texture tier (`*-nomips`, y 0.45) and the left three wrap
+**Mips.** Every textured surface comes twice: the lower texture tier (`*-nomips`, y 0.45) and the right three wrap
 quads read images whose import settings turn mips off (`textures/*-nomips.png`: level 0 alone, bilinear or point), so
-they should **compare exactly**; the upper tier (`*-mips`, y 1.15) and the right three wrap quads read the same pixels
+they should **compare exactly**; the upper tier (`*-mips`, y 1.15) and the left three wrap quads read the same pixels
 with mips on (trilinear, or point with nearest mips), so **the difference the mip chains make is seen and measured**
 there. The quads are drawn about 2× minified (128-pixel images on about 60 pixels), so the mip level is about 1. The
 mirrored cubes read the mips-off images.

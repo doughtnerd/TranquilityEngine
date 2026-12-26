@@ -39,8 +39,9 @@ The ground is 256 × 256 m: four tiles of 128 m, each a heightmap of 129 samples
 patches of 32 cells a tile) with a height range of 30 m, the same function sampled on one global grid, so tiles share
 their edge samples. The relief is a sum of sines: hills 40 to 55 m across, swells 20 m, and ripples of 3 to 9 m (the
 detail a coarse patch loses, so the patch errors are not zero). The camera stands at the middle of the south edge of
-`tile-0-0` and `tile-1-0` (x = 128, z = 6), 2.5 m over the ground, looking along +Z, 10° down; +X is the screen's left.
-The sun comes from the camera's upper left, intensity 1.4, cascaded PCF shadows (it casts onto the relief; the terrain
+`tile-0-0` and `tile-1-0` (x = 128, z = 6), 2.5 m over the ground, looking along +Z, 10° down; +X is the screen's right
+(the engine is left-handed: instances3d.mjs `viewAt`, pinned by its test). The sun comes from the camera's upper right
+(it travels to −X), intensity 1.4, cascaded PCF shadows (it casts onto the relief; the terrain
 casts too); an ambient light of 0.3; no image-based light. A tile's splat map weighs the first layer (grass, with the grass
 detail: 6 clumps a square metre where it weighs at least 0.35, to 30 m, no wind) against the second (rock) by a smooth
 function of the world position, so the blend crosses the tiles' edges.
@@ -54,8 +55,8 @@ them, and level 0 (the whole tile one patch) for the far tiles.
 
 | Object | Kind | What it tests |
 |---|---|---|
-| `tile-0-0` | `Terrain`, key [0, 0], at (0, 0, 0) | the near tile at x 0 to 128 (the screen's right half): the finest patches near the camera, grass and rock |
-| `tile-1-0` | `Terrain`, key [1, 0], at (128, 0, 0) | the near tile at x 128 to 256 (the left half); it shares an edge with `tile-0-0` that runs away from the camera |
+| `tile-0-0` | `Terrain`, key [0, 0], at (0, 0, 0) | the near tile at x 0 to 128 (the screen's left half): the finest patches near the camera, grass and rock |
+| `tile-1-0` | `Terrain`, key [1, 0], at (128, 0, 0) | the near tile at x 128 to 256 (the right half); it shares an edge with `tile-0-0` that runs away from the camera |
 | `tile-0-1` | `Terrain`, key [0, 1], at (0, 0, 128) | the far tile, patches coarse and one level: the stitched edges against the near tiles |
 | `tile-1-1` | `Terrain`, key [1, 1], at (128, 0, 128) | the farthest tile |
 | `near-block` | cube, tipped 30° | a 1.4 m block 9 m out |

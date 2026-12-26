@@ -58,12 +58,13 @@ export const STATIONS = parseStations(DEFAULT_STATIONS.join(","));
 
 /**
  * The camera's view at a station (page.mjs `holdStation`: the authored camera turned about the world's vertical by the
- * station's yaw, its pitch added): `{ eye, forward, up, right, tanV, tanH, near }`. `camera` defaults to basic3d's.
+ * station's yaw, its pitch added): `{ eye, forward, up, right, tanV, tanH, near }`, `right` the screen's right (the
+ * camera's +X: left-handed, instances3d.mjs `viewAt`). `camera` defaults to basic3d's.
  */
 export function view(station, camera = CAMERA) {
   const yaw = (camera.yaw ?? 0) + station.yaw, pitch = camera.pitch + station.pitch;
   const tanV = Math.tan(deg(camera.fieldOfView) / 2);
-  return { eye: camera.position, forward: turn([0, 0, 1], yaw, pitch), up: turn([0, 1, 0], yaw, pitch), right: turn([-1, 0, 0], yaw, pitch), tanV, tanH: tanV * camera.aspect, near: camera.near, fieldOfView: camera.fieldOfView };
+  return { eye: camera.position, forward: turn([0, 0, 1], yaw, pitch), up: turn([0, 1, 0], yaw, pitch), right: turn([1, 0, 0], yaw, pitch), tanV, tanH: tanV * camera.aspect, near: camera.near, fieldOfView: camera.fieldOfView };
 }
 
 /** Whether the world point `p` is in the frame of view `v`, with `margin` (a share of the half-size) to spare. */
@@ -262,14 +263,14 @@ export const RIDGE_BOX = Object.freeze([-RIDGE.width / 2, 0, 0, RIDGE.width / 2,
 
 /**
  * The cluster mesh's instances: `{ id, name, position, rotation (yaw, pitch), scale, tests }`. `ridge-near` runs from
- * 4 m behind the camera to 40 m in front of it, on the screen's left: its far end coarser than its near end, and its
- * first metres below the frame's bottom edge (out of view, culled). `ridge-far` is the same mesh turned round and
- * further out on the right.
+ * 4 m behind the camera to 40 m in front of it, on the screen's right (+X): its far end coarser than its near end, and
+ * its first metres below the frame's bottom edge (out of view, culled). `ridge-far` is the same mesh turned round and
+ * further out on the left.
  */
 export function instances() {
   return [
     { id: "ridge-near", name: "ridge-near", position: [1.4, 0.01, -12], rotation: [0, 0], scale: [1, 1, 1], tests: "the cluster mesh from 4 m behind the camera to 40 m out: level 0 near, coarser levels far (several pages of each), its first metres below the frame (culled)" },
-    { id: "ridge-far", name: "ridge-far", position: [-6, 0.01, 76], rotation: [180, 0], scale: [1, 1, 1], tests: "a second instance of the same mesh, turned round, from 28 m to 76 m out on the right: coarser levels only" },
+    { id: "ridge-far", name: "ridge-far", position: [-6, 0.01, 76], rotation: [180, 0], scale: [1, 1, 1], tests: "a second instance of the same mesh, turned round, from 28 m to 76 m out on the left: coarser levels only" },
   ];
 }
 
