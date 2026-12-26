@@ -33,18 +33,68 @@
 //! size ([`GraphState::set_surface_size`]). A frame with an error runs no pass ([`Status::BadArgument`]); a device
 //! refusal is [`Status::Device`].
 //!
-//! **Order.** Passes run in the order they were added; v0 adds no reordering. **Textures** live across frames: a
-//! resource declared again with the same description, by the same pass, keeps its texture (a steady frame makes
-//! nothing); a changed description (a resize) gives the old one back to the pool and takes a new one; a resource no
-//! longer declared is given back, and the context destroys it after its keep-frames ([`crate::gpu::KEEP_FRAMES`])
-//! unless a frame asks for it again. Each texture and its view are labelled `<creating pass>/target/<name>`.
+//! **Order.** Passes run in the order they were added. **Textures** live across frames: a resource declared again
+//! with the same description, by the same pass, keeps its texture (a steady frame makes nothing; a usage it no
+//! longer needs keeps it too); a changed description (a resize) gives the old one back to the pool and takes a new
+//! one; a resource no longer declared, or used only by culled passes, is given back, and the context destroys it
+//! after its keep-frames ([`crate::gpu::KEEP_FRAMES`]) unless a frame asks for it again. Each texture and its view
+//! are labelled `<creating pass>/target/<name>`. A new device (another epoch) makes everything again.
 //!
-//! **What D1 adds without changing a call a pass makes** (`architecture.md` §10): a phase and `after` on the builder
-//! (passes that make neither keep declaration order), pass kinds (compute, copy, full-screen: raster stays the
-//! default), more [`Access`] kinds (storage, copy), more [`Size`] sources (the view's internal size), history and
-//! persistent lifetimes on [`TextureDecl`] (frame stays the default), aliasing of textures whose lifetimes do not
-//! overlap, and culling of a pass nothing reads. **The culling rule is fixed here**: a pass that writes no graph
-//! resource (present, which draws to the surface; a readback) is a root of the frame and never culled.
+//! # What D1 added without changing a call a pass makes (`architecture.md` §10)
+//!
+//! **Lifetimes** ([`Lifetime`], on [`TextureDecl`]; frame stays the default). [`TextureDecl::history`]: two
+//! textures swapped each frame; a read before the frame's first write (and the first writer's own read) sees what
+//! the frame before wrote, so TAA declares `.create(h, decl.history()).sample(h).colour(h, Clear, true)` and reads
+//! last frame's while drawing this frame's. [`TextureDecl::persistent`]: one texture whose contents survive; it may
+//! be loaded or read before the frame writes it. [`GraphState::history_valid`] says whether there is anything to
+//! read (not on the first frame, after a resize, a new device, or a frame that did not write it);
+//! [`GraphState::previous`] is the texture such a read sees.
+//!
+//! **Culling.** The roots of a frame are the passes that write no graph resource (present, which draws to the
+//! surface; a readback; **this rule was fixed by C6**) and the passes that write a history or persistent resource.
+//! From the last pass back, a pass runs when it is a root or writes what a running pass after it reads (a cleared
+//! attachment ends the need for the writes before it). A culled pass gets no targets ([`GraphState::targets`] is
+//! `None`, so its `execute` does nothing), is not in [`GraphState::order`], and what only culled passes use is not
+//! made ([`GraphState::culled`], [`GraphState::culled_count`]). **A frame with no root culls nothing**, and keeps
+//! every resource to its end: its results are read outside the graph (the core frame with no present surface, as
+//! the tone map's tests run it).
+//!
+//! **Aliasing.** A frame resource lives from its first use to its last by a running pass (to its last write if
+//! nothing reads it). One whose texture is not its own yet borrows a held texture of the same description (the
+//! same in all but usage, which must cover the borrower's) whose uses this frame do not overlap its own; history and
+//! persistent resources never lend or borrow. So a frame resource's contents before its first write are undefined
+//! (a cleared attachment, as every f1 pass declares, is always safe). An aliased texture keeps the label of the
+//! resource that made it. The lending is the same every frame the declarations are, so a steady frame makes
+//! nothing.
+//!
+//! **Kinds, phases and order.** [`PassBuilder::kind`] declares a pass as one of the 36 kinds of a camera's frame
+//! ([`PassKind`], `render/passPlan.ts`'s, whose index is a pipeline key's pass byte); [`PassBuilder::phase`] names a
+//! place in ADR 0779's order ([`Phase`]); [`PassBuilder::after`] runs a pass behind another of its phase. Passes run
+//! by phase, then the kinds in their order, then the passes naming only a phase; **a pass that names neither runs
+//! where the pass declared before it does**, so a frame of passes that name nothing keeps declaration order (the
+//! f1 passes today). Reads are checked, culling walks and lifetimes are measured in the order passes run
+//! ([`GraphState::order`]). The core frame's dispatcher (`passes/mod.rs`) runs its passes in its own fixed order:
+//! a pass that names a kind out of that order needs the dispatcher to follow [`GraphState::order`].
+//!
+//! **Work and accesses.** [`PassBuilder::work`] ([`PassWork`]: raster, the default; full-screen; compute; copy) and
+//! the storage and copy accesses ([`PassBuilder::storage_read`], [`PassBuilder::storage_write`],
+//! [`Access::StorageReadWrite`] through [`PassBuilder::access`], [`PassBuilder::copy_from`],
+//! [`PassBuilder::copy_to`]): the graph adds the usages they need, checks a compute pass makes no attachment or
+//! copy and a copy pass only copies ([`GraphErrorKind::WrongAccessForWork`]), and gives them in
+//! [`PassTargets::bound`]. A pass with no attachment gets the size of the first texture it writes (a dispatch's).
+//!
+//! **Sizes.** Beside the surface's ([`Size::Surface`], [`Size::Scaled`]) and fixed sizes: the camera's internal
+//! size ([`Size::Internal`], [`Size::InternalScaled`]; [`GraphState::set_internal_size`], the upscaler's largest,
+//! so dynamic resolution moves a viewport and makes nothing), and another resource's ([`Size::Like`]).
+//!
+//! **Multisampling.** A multisampled attachment ([`TextureDecl::samples`]) is resolved into a single-sampled
+//! texture of its format and size with [`PassBuilder::resolve`] ([`Access::Resolve`], in [`PassTargets::bound`];
+//! [`GraphErrorKind::BadResolve`] otherwise). The device's render pass takes no resolve target yet
+//! (`render_device::ColorAttachment`): until it does, a pass can declare the resolve and not perform it.
+//!
+//! **Still to come** (D1's remaining list): mip and layer views (a mip chain's passes, a cube's faces), buffers as
+//! graph resources (indirect arguments, readbacks), the resolve target in the device's colour attachment (F28's
+//! crate).
 //!
 //! # Example: a pass that draws to a colour target and depth, and a later pass that samples it
 //!
@@ -117,16 +167,19 @@ use crate::FrameContext;
 
 mod compile;
 mod declare;
+mod kinds;
 pub mod names;
 
 pub use compile::TARGET_FEATURE;
-pub use declare::{Access, PassBuilder, PassId, Size, TextureDecl};
+pub use declare::{Access, Lifetime, PassBuilder, PassId, Size, TextureDecl};
+pub use kinds::{PassKind, PassWork, Phase};
 
 use compile::Compiled;
 use declare::{AccessDecl, PassDecl, ResourceDecl};
 
-/// The passes a frame declares at most.
+/// The passes a frame declares at most (the graph keeps a frame's passes as the bits of a `u64`).
 pub const MAX_PASSES: usize = 64;
+const _: () = assert!(MAX_PASSES <= 64 && MAX_RESOURCES <= 64);
 /// The resources a frame declares at most (the GPU context's texture pool holds as many without growing).
 pub const MAX_RESOURCES: usize = crate::gpu::TEXTURE_SLOTS;
 /// The accesses (attachments and reads) a frame declares at most, over every pass.
@@ -163,6 +216,14 @@ pub enum GraphErrorKind {
     BadDescription,
     /// The device refused a texture.
     Device(DeviceError),
+    /// An access the pass's work cannot make ([`PassWork`]): an attachment or a copy in a compute pass, anything but
+    /// a copy in a copy pass, a copy in a render pass.
+    WrongAccessForWork,
+    /// A pass `after` a pass of a later phase, or passes `after` each other in a cycle.
+    BadOrder,
+    /// A resolve ([`Access::Resolve`]) from what is not a multisampled colour attachment of the pass, into a
+    /// multisampled texture, or between textures of different formats or sizes.
+    BadResolve,
 }
 
 /// The first error of a frame's declarations: what, in which pass, of which resource (empty for none).
@@ -184,14 +245,34 @@ impl GraphError {
     }
 }
 
-/// A texture the graph holds across frames.
+/// A texture the graph holds across frames: made for one resource (its owner, by name and creating pass), and lent
+/// this frame to every resource of the same description whose uses do not overlap (aliasing). An entry whose
+/// `name` is empty holds nothing.
 #[derive(Clone, Copy, Debug)]
 struct Held {
     name: &'static str,
     creator: &'static str,
     spec: TextureSpec,
+    lifetime: Lifetime,
+    /// What this frame's writes go to.
     texture: PooledTexture,
+    /// A history resource's other texture: what a read before this frame's first write sees. `texture` otherwise.
+    previous: PooledTexture,
+    /// Whether a resource uses it this frame.
     used: bool,
+    /// The passes (bits, by index) between the first and last use of each resource lent it this frame.
+    busy: u64,
+    /// The graph's frame in which a pass last wrote it (0: never): history and persistent resources.
+    written: u32,
+    /// Whether what a read before this frame's first write sees was written by an earlier frame
+    /// ([`GraphState::history_valid`]).
+    valid: bool,
+}
+
+impl Held {
+    const fn is_empty(&self) -> bool {
+        self.name.is_empty()
+    }
 }
 
 /// What a pass samples: the resource's name and its texture (`view` for a bind group, `generation` for the
@@ -199,6 +280,14 @@ struct Held {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ReadView {
     pub name: &'static str,
+    pub texture: PooledTexture,
+}
+
+/// What a pass uses as a storage texture or in a copy: the resource's name, how, and its texture.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BoundView {
+    pub name: &'static str,
+    pub access: Access,
     pub texture: PooledTexture,
 }
 
@@ -213,9 +302,15 @@ pub struct PassTargets<'a> {
     pub depth: Option<DepthAttachment>,
     /// What it samples, in declaration order.
     pub reads: &'a [ReadView],
-    /// The attachments' size in pixels and sample count; zero for a pass without one.
+    /// The attachments' size in pixels and sample count; for a pass without one, the size and sample count of the
+    /// first texture it writes (a compute pass's dispatch); zero for a pass that writes nothing.
     pub size: [u32; 2],
     pub samples: u32,
+    /// What it uses as a storage texture or in a copy, in declaration order (D1).
+    pub bound: &'a [BoundView],
+    /// The kind it declared itself as ([`PassBuilder::kind`]), and its work ([`PassBuilder::work`]).
+    pub kind: Option<PassKind>,
+    pub work: PassWork,
 }
 
 impl PassTargets<'_> {
@@ -226,6 +321,14 @@ impl PassTargets<'_> {
             .find(|read| read.name == name)
             .map(|read| read.texture)
     }
+
+    /// The texture of `name`, if the pass uses it as a storage texture or in a copy.
+    pub fn bound(&self, name: &str) -> Option<PooledTexture> {
+        self.bound
+            .iter()
+            .find(|bound| bound.name == name)
+            .map(|bound| bound.texture)
+    }
 }
 
 /// The graph's state across frames: the declarations, the textures held, the compiled targets.
@@ -233,6 +336,8 @@ impl PassTargets<'_> {
 pub struct GraphState {
     /// The surface's size in pixels: what [`Size::Surface`] resolves to.
     surface: [u32; 2],
+    /// The camera's internal size, or 0 for the surface's: what [`Size::Internal`] resolves to.
+    internal: [u32; 2],
     passes: Vec<PassDecl>,
     resources: Vec<ResourceDecl>,
     accesses: Vec<AccessDecl>,
@@ -247,14 +352,26 @@ pub struct GraphState {
     written: Vec<u16>,
     /// An access's resource index.
     resolved: Vec<u16>,
-    /// A resource's index in `held`.
+    /// A resource's index in `held`, or `u16::MAX` for one no pass that runs uses.
     slots: Vec<u16>,
+    /// A resource's passes this frame, bits by pass index, from its first to its last use by a pass that runs (every
+    /// bit for a history or persistent resource): what aliasing compares.
+    spans: Vec<u64>,
+    /// The passes that run this frame (bits by index); the rest are culled.
+    live: u64,
     held: Vec<Held>,
     /// The epoch of the device `held` is of.
     epoch: u32,
+    /// The frames compiled, the first 1: what [`Held::written`] counts in.
+    frames: u32,
     compiled: Vec<Compiled>,
     colour: Vec<ColorAttachment>,
     reads: Vec<ReadView>,
+    bound: Vec<BoundView>,
+    /// The passes in the order they run: a pass's index at each position.
+    order: Vec<u16>,
+    /// A pass's position in `order`, by index.
+    rank: Vec<u16>,
 }
 
 impl GraphState {
@@ -270,31 +387,92 @@ impl GraphState {
         self.surface
     }
 
-    /// `pass`'s targets for this frame: `None` before [`compile`], after a compile that failed, and for
-    /// [`PassId::NONE`] or a pass not declared this frame.
+    /// Sets the camera's internal size, what [`Size::Internal`] and [`Size::InternalScaled`] resolve to from the next
+    /// [`compile`]: the output size times the upscaler's largest scale (ADR 0780 §1.8 `maxScale`). 0 (the default)
+    /// makes it the surface's size.
+    pub fn set_internal_size(&mut self, width: u32, height: u32) {
+        self.internal = [width, height];
+    }
+
+    /// The internal size [`Size::Internal`] resolves to: as set, or the surface's.
+    pub fn internal_size(&self) -> [u32; 2] {
+        if self.internal.contains(&0) {
+            self.surface
+        } else {
+            self.internal
+        }
+    }
+
+    /// `pass`'s targets for this frame: `None` before [`compile`], after a compile that failed, for
+    /// [`PassId::NONE`] or a pass not declared this frame, and for a pass culled this frame ([`Self::culled`]): its
+    /// `execute` then does nothing.
     pub fn targets(&self, pass: PassId) -> Option<PassTargets<'_>> {
-        if !self.ok {
+        if !self.ok || !self.runs(usize::from(pass.0)) {
             return None;
         }
         self.targets_of(usize::from(pass.0))
     }
 
-    /// The passes that run this frame, in order, with their names; none before [`compile`] or after it failed.
+    /// The passes that run this frame, in the order they run (their phases, kinds and `after`s; declaration order
+    /// for passes that name none), with their names; none before [`compile`] or after it failed. A culled pass is
+    /// not among them.
     pub fn order(&self) -> impl Iterator<Item = (PassId, &'static str)> + '_ {
-        let count = if self.ok { self.passes.len() } else { 0 };
-        self.passes[..count]
+        let count = if self.ok { self.order.len() } else { 0 };
+        self.order[..count]
             .iter()
-            .enumerate()
-            .map(|(at, pass)| (PassId(at as u16), pass.name))
+            .map(|&at| usize::from(at))
+            .filter(|&at| self.runs(at))
+            .map(|at| (PassId(at as u16), self.passes[at].name))
     }
 
-    /// The texture of resource `name` this frame, after [`compile`].
-    pub fn texture(&self, name: &str) -> Option<PooledTexture> {
+    /// Whether `pass` was declared this frame and culled by its compile: nothing it writes is read by a pass that
+    /// runs, and it is not a root (see the module's notes).
+    pub fn culled(&self, pass: PassId) -> bool {
+        let at = usize::from(pass.0);
+        self.ok && at < self.passes.len() && !self.runs(at)
+    }
+
+    /// The passes declared this frame that its compile culled.
+    pub fn culled_count(&self) -> u32 {
+        if !self.ok {
+            return 0;
+        }
+        self.passes.len() as u32 - self.live.count_ones()
+    }
+
+    /// Whether the pass at `at` runs this frame.
+    fn runs(&self, at: usize) -> bool {
+        at < 64 && self.live & (1 << at) != 0
+    }
+
+    /// The held entry of resource `name` this frame, after [`compile`]; `None` for a resource no pass that runs uses.
+    fn held_of(&self, name: &str) -> Option<&Held> {
         if !self.ok {
             return None;
         }
         let at = self.resources.iter().position(|r| r.name == name)?;
-        Some(self.held[usize::from(self.slots[at])].texture)
+        self.held.get(usize::from(self.slots[at]))
+    }
+
+    /// The texture of resource `name` this frame, after [`compile`]: what its writes go to. `None` for a resource
+    /// only culled passes use.
+    pub fn texture(&self, name: &str) -> Option<PooledTexture> {
+        self.held_of(name).map(|held| held.texture)
+    }
+
+    /// The texture a read of resource `name` before this frame's first write sees: for a history resource, what the
+    /// frame before wrote ([`Lifetime::History`]); for any other, [`Self::texture`]'s.
+    pub fn previous(&self, name: &str) -> Option<PooledTexture> {
+        self.held_of(name).map(|held| held.previous)
+    }
+
+    /// Whether a read of history or persistent resource `name` before this frame's first write sees what an earlier
+    /// frame wrote: for a history resource, that the frame before wrote it into a texture of this description, on
+    /// this device; for a persistent one, that a frame wrote it since it was made. False on its first frame, after a
+    /// resize or a new device, for a frame resource, and before [`compile`]. A pass reading a history that is not
+    /// valid starts it again (TAA's reset).
+    pub fn history_valid(&self, name: &str) -> bool {
+        self.held_of(name).is_some_and(|held| held.valid)
     }
 
     /// The frame's first declaration error, or that of its compile; `None` when it compiled.
@@ -326,10 +504,14 @@ pub fn reserve(state: &mut GraphState, _capacities: &Capacities) -> Status {
         && room(&mut state.specs, MAX_RESOURCES)
         && room(&mut state.written, MAX_RESOURCES)
         && room(&mut state.slots, MAX_RESOURCES)
+        && room(&mut state.spans, MAX_RESOURCES)
         && room(&mut state.held, MAX_RESOURCES)
         && room(&mut state.accesses, MAX_ACCESSES)
         && room(&mut state.resolved, MAX_ACCESSES)
         && room(&mut state.reads, MAX_ACCESSES)
+        && room(&mut state.bound, MAX_ACCESSES)
+        && room(&mut state.order, MAX_PASSES)
+        && room(&mut state.rank, MAX_PASSES)
         && room(&mut state.colour, MAX_PASSES * MAX_COLOUR_ATTACHMENTS);
     if grown {
         Status::Ok
@@ -346,6 +528,7 @@ pub fn begin(state: &mut GraphState, _frame: &FrameContext) {
     state.accesses.clear();
     state.error = None;
     state.ok = false;
+    state.live = 0;
 }
 
 /// Compiles the frame's declarations, after every pass's `setup`: checks them (the rules in the module's notes),

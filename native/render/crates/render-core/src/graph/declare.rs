@@ -3,6 +3,7 @@
 
 use render_device::{ColorLoad, DepthLoad, TextureFormat};
 
+use super::kinds::{PassKind, PassWork, Phase};
 use super::{GraphError, GraphErrorKind, GraphState, MAX_ACCESSES, MAX_PASSES, MAX_RESOURCES};
 
 /// The size of a resource: relative to the surface the frame presents to, or absolute.
@@ -18,6 +19,39 @@ pub enum Size {
     Scaled(f32),
     /// A fixed size in pixels; 0 in either axis is a declaration error.
     Fixed { width: u32, height: u32 },
+    /// The camera's internal size ([`GraphState::set_internal_size`]; the surface's when none is set): what the passes
+    /// before an upscaler draw at. Under dynamic resolution it is the largest internal size, and a pass draws the
+    /// frame's share of it in a viewport (ADR 0780 §2), so a moving scale makes nothing again (D1).
+    Internal,
+    /// The internal size times a factor, as [`Size::Scaled`] is the surface's.
+    InternalScaled(f32),
+    /// The size of resource `name`, created before this one this frame (D1).
+    Like(&'static str),
+}
+
+/// How long a resource's contents live ([`TextureDecl::lifetime`]).
+///
+/// - [`Lifetime::Frame`], the default: from its first write to its last read in one frame. Its contents before its
+///   first write are undefined (its texture may be another resource's, earlier in the frame, whose uses ended:
+///   aliasing), and a read before this frame's first write is a declaration error.
+/// - [`Lifetime::History`]: two textures, swapped each frame. A read before this frame's first write, and a read in
+///   the pass that first writes it, see what the frame before wrote (TAA's history, the previous frame's depth or
+///   exposure); writes go to the other texture, which later reads in the frame see. A load before the frame's first
+///   write is an error (it would begin from two frames ago). [`super::GraphState::history_valid`] says whether the
+///   previous frame's contents are there (not on the first frame, after a resize or a new device, or after a frame
+///   that did not write it).
+/// - [`Lifetime::Persistent`]: one texture whose contents survive from frame to frame (a cache, an accumulation): a
+///   read or a load before this frame's first write sees the last write. [`super::GraphState::history_valid`] says
+///   whether it was ever written since it was made.
+///
+/// A pass that writes a history or persistent resource is a root of the frame (a later frame reads it), never culled.
+/// A history or persistent resource no longer declared is given back as a frame one is, and its contents are lost.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Lifetime {
+    #[default]
+    Frame,
+    History,
+    Persistent,
 }
 
 /// A texture a pass makes ([`PassBuilder::create`]): format, size, samples, mips and layers. The graph adds the
@@ -45,6 +79,8 @@ pub struct TextureDecl {
     pub layers: u32,
     /// Usage bits beyond those the accesses imply.
     pub usage: u32,
+    /// How long its contents live: [`Lifetime::Frame`] unless [`Self::history`] or [`Self::persistent`] says.
+    pub lifetime: Lifetime,
 }
 
 impl TextureDecl {
@@ -57,6 +93,7 @@ impl TextureDecl {
             mips: 1,
             layers: 1,
             usage: 0,
+            lifetime: Lifetime::Frame,
         }
     }
 
@@ -89,10 +126,26 @@ impl TextureDecl {
             ..self
         }
     }
+
+    /// A history resource: what the frame before wrote is readable this frame ([`Lifetime::History`]).
+    pub const fn history(self) -> Self {
+        TextureDecl {
+            lifetime: Lifetime::History,
+            ..self
+        }
+    }
+
+    /// A persistent resource: its contents survive from frame to frame ([`Lifetime::Persistent`]).
+    pub const fn persistent(self) -> Self {
+        TextureDecl {
+            lifetime: Lifetime::Persistent,
+            ..self
+        }
+    }
 }
 
-/// How a pass uses a resource. D1 adds kinds (storage read and write, copy source and destination); a pass that uses
-/// one of these keeps its call.
+/// How a pass uses a resource. A read (sampled, storage read, copy source, a load) needs what an earlier pass wrote
+/// (or, for a history or persistent resource, an earlier frame).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Access {
     /// Sampled in a shader: written by an earlier pass.
@@ -102,12 +155,67 @@ pub enum Access {
     Colour { load: ColorLoad, store: bool },
     /// The depth attachment, as [`Access::Colour`]. `DepthLoad::Load` with `store` false is a read-only depth test.
     Depth { load: DepthLoad, store: bool },
+    /// Read as a storage texture (D1).
+    StorageRead,
+    /// Written as a storage texture: the texels it does not write keep what they held (undefined for a frame
+    /// resource's first write).
+    StorageWrite,
+    /// Read and written as a storage texture: needs an earlier write.
+    StorageReadWrite,
+    /// The source of a copy.
+    CopySource,
+    /// The destination of a copy: the texels it does not copy keep what they held.
+    CopyDestination,
+    /// The single-sampled texture a multisampled colour attachment of the pass, `from`, is resolved into at the
+    /// pass's end (a render pass's resolve target; D1).
+    Resolve { from: &'static str },
 }
 
 impl Access {
-    /// Whether the access writes the resource (an attachment).
+    /// Whether the access writes the resource.
     pub(crate) const fn writes(&self) -> bool {
+        matches!(
+            self,
+            Access::Colour { .. }
+                | Access::Depth { .. }
+                | Access::StorageWrite
+                | Access::StorageReadWrite
+                | Access::CopyDestination
+                | Access::Resolve { .. }
+        )
+    }
+
+    /// Whether the access is an attachment of a render pass.
+    pub(crate) const fn attaches(&self) -> bool {
         matches!(self, Access::Colour { .. } | Access::Depth { .. })
+    }
+
+    /// Whether the access is a copy's.
+    pub(crate) const fn copies(&self) -> bool {
+        matches!(self, Access::CopySource | Access::CopyDestination)
+    }
+
+    /// Whether the access reads the resource without writing it (a sampled or storage read, a copy's source).
+    pub(crate) const fn reads_only(&self) -> bool {
+        matches!(
+            self,
+            Access::Sampled | Access::StorageRead | Access::CopySource
+        )
+    }
+
+    /// Whether the access writes every texel without reading any (a cleared attachment): what an earlier pass wrote
+    /// is not needed by a reader after it.
+    pub(crate) const fn overwrites(&self) -> bool {
+        matches!(
+            self,
+            Access::Colour {
+                load: ColorLoad::Clear(_),
+                ..
+            } | Access::Depth {
+                load: DepthLoad::Clear(_),
+                ..
+            } | Access::Resolve { .. }
+        )
     }
 
     /// Whether the access needs what an earlier pass wrote.
@@ -115,6 +223,9 @@ impl Access {
         matches!(
             self,
             Access::Sampled
+                | Access::StorageRead
+                | Access::StorageReadWrite
+                | Access::CopySource
                 | Access::Colour {
                     load: ColorLoad::Load,
                     ..
@@ -150,6 +261,12 @@ pub(crate) struct PassDecl {
     /// Its accesses: `accesses[first..first + count]`.
     pub first: u32,
     pub count: u32,
+    /// What it declared itself as ([`PassBuilder::kind`]), and the phase it named ([`PassBuilder::phase`]).
+    pub kind: Option<PassKind>,
+    pub phase: Option<Phase>,
+    pub work: PassWork,
+    /// The pass it runs after ([`PassBuilder::after`]); empty for none.
+    pub after: &'static str,
 }
 
 /// A resource as declared: its name, description and the pass that made it.
@@ -230,10 +347,11 @@ impl PassBuilder<'_> {
         }
         let at = usize::from(self.pass.0);
         let first = self.graph.passes[at].first as usize;
-        if self.graph.accesses[first..]
-            .iter()
-            .any(|other| other.name == name)
-        {
+        // a read and a write of one name in a pass is a history resource's previous frame read beside its write;
+        // `compile` refuses it for any other resource
+        if self.graph.accesses[first..].iter().any(|other| {
+            other.name == name && other.access.reads_only() == access.reads_only()
+        }) {
             self.fail(GraphErrorKind::UsedTwice, name);
             return self;
         }
@@ -261,6 +379,75 @@ impl PassBuilder<'_> {
     /// Samples `name`, which an earlier pass wrote.
     pub fn sample(&mut self, name: &'static str) -> &mut Self {
         self.access(name, Access::Sampled)
+    }
+
+    /// Reads `name` as a storage texture ([`Access::StorageRead`]).
+    pub fn storage_read(&mut self, name: &'static str) -> &mut Self {
+        self.access(name, Access::StorageRead)
+    }
+
+    /// Writes `name` as a storage texture ([`Access::StorageWrite`]).
+    pub fn storage_write(&mut self, name: &'static str) -> &mut Self {
+        self.access(name, Access::StorageWrite)
+    }
+
+    /// Copies from `name` ([`Access::CopySource`]).
+    pub fn copy_from(&mut self, name: &'static str) -> &mut Self {
+        self.access(name, Access::CopySource)
+    }
+
+    /// Copies into `name` ([`Access::CopyDestination`]).
+    pub fn copy_to(&mut self, name: &'static str) -> &mut Self {
+        self.access(name, Access::CopyDestination)
+    }
+
+    /// Resolves the pass's multisampled colour attachment `from` into the single-sampled `into` at the pass's end
+    /// ([`Access::Resolve`]): of `from`'s format and size; `from` may then be dropped (`store` false) and is often
+    /// never read. A raster or full-screen pass's.
+    pub fn resolve(&mut self, from: &'static str, into: &'static str) -> &mut Self {
+        self.access(into, Access::Resolve { from })
+    }
+
+    /// Declares the pass as one of the frame's 36 kinds: it runs in the kind's phase, in the kinds' order
+    /// ([`PassKind::ALL`]), and its targets say its kind (the pipeline key's pass byte). A pass that names no kind
+    /// and no phase runs where the pass declared before it does (so passes that say neither keep declaration order).
+    pub fn kind(&mut self, kind: PassKind) -> &mut Self {
+        if let Some(pass) = self.decl() {
+            pass.kind = Some(kind);
+        }
+        self
+    }
+
+    /// Runs the pass in `phase`: after the kinds of the phase, in declaration order among the passes that name only
+    /// the phase. With [`Self::kind`], it moves the kind to another phase.
+    pub fn phase(&mut self, phase: Phase) -> &mut Self {
+        if let Some(pass) = self.decl() {
+            pass.phase = Some(phase);
+        }
+        self
+    }
+
+    /// Runs the pass after the pass named `pass` (within its phase: naming a pass of a later phase, or a cycle, is a
+    /// declaration error). A name no pass has this frame (a disabled pass) changes nothing.
+    pub fn after(&mut self, pass: &'static str) -> &mut Self {
+        if let Some(decl) = self.decl() {
+            decl.after = pass;
+        }
+        self
+    }
+
+    /// What the pass does with the device ([`PassWork`]): raster unless said. A compute pass makes no attachment and
+    /// no copy; a copy pass only copies; a render pass (raster, full-screen) makes no copy.
+    pub fn work(&mut self, work: PassWork) -> &mut Self {
+        if let Some(pass) = self.decl() {
+            pass.work = work;
+        }
+        self
+    }
+
+    /// The pass's record, unless the graph had no room for it.
+    fn decl(&mut self) -> Option<&mut PassDecl> {
+        self.graph.passes.get_mut(usize::from(self.pass.0))
     }
 }
 
@@ -295,6 +482,10 @@ impl GraphState {
             name,
             first: self.accesses.len() as u32,
             count: 0,
+            kind: None,
+            phase: None,
+            work: PassWork::Raster,
+            after: "",
         });
         PassBuilder { graph: self, pass }
     }
