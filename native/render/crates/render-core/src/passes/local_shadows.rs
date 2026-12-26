@@ -1,74 +1,1660 @@
 //! The core frame's local shadow maps (task C7a; design row C7a of `docs/design/0827-render-core/core-frame.md` §5,
 //! milestone CM2): each shadowed spot light's map into the frame graph's `shadow.spot` and each shadowed point light's
-//! six faces into `shadow.point`, from the plan's shadow rows. **Seam S0a made this file a stub with its final entry
-//! points**: it declares nothing, draws nothing and costs nothing. C7a fills it without opening the dispatcher.
+//! six faces into `shadow.point`, from the plan's shadow rows, with the point faces' cache. Nothing receives them in
+//! CM2 (ruling R78: the colour pass lights with one sun until the light lists, CM4); CM2's exit judges them against
+//! Babylon's maps (task H1).
 //!
-//! The rows it reads are task F8's (the contract is at the head of `passes/shadows.rs`): pass rows of kind 3 (a spot
-//! map) and kind 4 (a point face), with kinds 5 and 6 for the local cache, whose `graph_target` is
-//! `SHADOW_TARGET_SPOT` or `SHADOW_TARGET_POINT` and whose `target_layer` is the layer of that target; their cascade
-//! view rows (`cascade_flags::LOCAL_SPOT`, `LOCAL_POINT`: `light_pos` gives a point face's depth as the distance to the
-//! light over its range); the casters stage's local lists for them. In [`setup`] it declares one graph pass that
-//! writes `shadow.spot` and `shadow.point` and asks for the keys of `keys::Pass::LocalShadows`' range; in [`execute`]
-//! it draws them, timed under `PASS_NAME_SHADOW_FIRST + i` for the frame's shadowed light `i` (Babylon's `shadow<i>`).
-//! Nothing receives them in CM2 (ruling R78: the colour pass lights with one sun until the light lists, CM4); CM2's
-//! exit judges them by depth against Babylon's maps (task H1).
+//! # The rows (the contract at the head of `passes/shadows.rs`; `layouts.md` section 11)
+//!
+//! Task F8 (`render_plan::shadows`) writes, after the cascades, a cascade view row for each local light's view: one
+//! a spot light (`cascade_flags::LOCAL_SPOT`), six a point light (`LOCAL_POINT`, a face each in `PointLight.
+//! getShadowDirection`'s order, +X, -X, -Y, +Y, +Z, -Z), each with Babylon's `ShadowGenerator.getTransformMatrix`
+//! (near 0.05 m, far the light's range), the light's map size, its biases, `min_z` and `max_z` the depth range, and
+//! `light_pos` the light's place; and pass rows `graph_target` `SHADOW_TARGET_SPOT` (kind 3, `LOCAL_SPOT`, always
+//! `which` all: a spot map keeps no cache layer) or `SHADOW_TARGET_POINT` (kind 4, `LOCAL_POINT_FACE`, still or
+//! moving, and kinds 5 `CACHE_RESTORE` and 6 `CACHE_SAVE` between them), `target_layer` the layer of the light's map
+//! (its place among the frame's spot or point lights, times six for a point light, plus the face), `source_layer` the
+//! cache layer (the same layer of `shadow.point.saved`), `load_mask` bit 0 on a moving pass. The casters stage builds
+//! each kind 3 and kind 4 row's ranges as it builds a cascade's (`casters::cascades::build`, over the view's frustum
+//! planes, no size rule).
+//!
+//! # What this pass does
+//!
+//! **The graph** ([`setup`]): one graph pass a row, in row order, in `Phase::Shadows` (after the cascade pass's).
+//! - a **spot row** draws layer `target_layer` of `shadow.spot` (`Depth32Float`), cleared to the far depth (1);
+//! - a **point row** draws layer `target_layer` of `shadow.point` (`Rgba16Float`, cleared to 1, 1, 1, 1: Babylon's
+//!   `clearOne`, `shadowGenerator.js` 792 to 803) with `shadow.point.depth` cleared to 1; a moving row (`load_mask` bit
+//!   0) loads the layer (what the restore or the still pass left) and samples its cache layer (`shadow.point.saved`,
+//!   the same layer) to keep the nearer distance (below);
+//! - a **restore** copies layer `source_layer` of `shadow.point.saved` into layer `target_layer` of `shadow.point`; a
+//!   **save** copies the other way ([`graph::copy`], `Device::texture_copy`, ruling R80).
+//!
+//! The first pass that uses each array makes it, persistent: `shadow.spot` a layer a spot light of the frame,
+//! `shadow.point` and `shadow.point.saved` six a point light, each at the largest map size the plan wrote for its
+//! kind; `shadow.point.depth` (the frame's) at the faces' size. A tier change, another number of lights or a new device
+//! remakes them (the graph's rule) and loses what they held; the plan's cache starts again on the same frame (its
+//! signature holds the tier, the shadowed lights and the device). A frame whose local maps are all kept (no row of the
+//! pass, every local view `CACHED`) declares one pass that makes the arrays, so what they hold survives. A frame with no
+//! local view declares nothing, and the arrays go.
+//!
+//! **Executing** ([`execute`]): one encoder, the rows in order; a draw row's draws are the casters stage's ranges for
+//! the row, each submesh whose material casts and is opaque or a cutout, as the cascade pass draws them (cutouts
+//! alpha-tested with their base colour texture, two-sided materials uncull, a range of both handednesses drawn twice,
+//! `FLIP_Y`'s winding), with the local caster shader (`native/render/shaders/local_caster.wgsl`, [`key`]).
+//!
+//! **What each map holds, as Babylon's** (Babylon.js 9.32; the shader's header has the define each line follows):
+//! - a spot map: the clip depth of `view_projection` (the plan's), plus the depth bias times w times 0.5 (PCF and PCSS
+//!   make `SM_DEPTHTEXTURE` 1; WebGPU's half-Z `BIASFACTOR`), after the normal bias that leans a vertex along its
+//!   normal by `normal_bias` times the sine of its angle to the light's **position**; depth only (PCF turns colour
+//!   writes off), tested less-or-equal, no clamp;
+//! - a point face: red holds `(|p - light| + near) / (near + far) + depth bias` (`depthValuesSM` is `(minZ, minZ +
+//!   maxZ)`, `shadowGenerator.js` 956), `p` the normal-biased world position, unclamped, in half float; the depth
+//!   buffer holds the face's clip depth with no bias (Poisson makes `SM_DEPTHTEXTURE` 0);
+//! - both: back faces culled unless the material is two-sided (Babylon's generator keeps `forceBackFacesOnly` false and
+//!   draws with the material's culling), drawn upside down (`FLIP_Y`, as every render target on WebGPU: the winding
+//!   turns), the face order and each face's up vector and handedness the plan's matrices (`LookAtLH` with `Vector3.Up`,
+//!   the direction nudged off the up axis for the ±Y faces, `PerspectiveFovLH` at a quarter turn: the same
+//!   arithmetic), into layer `6 * light + face`.
+//!
+//! **A face's movers** (`localShadows.ts` head): Babylon draws them over the face's restored still casters blended by
+//! the minimum, so the nearer distance stays and no depth buffer is restored. The device has no minimum blend: the
+//! moving pass reads the face's cache layer (what the still casters drew, which the restore copied back) and discards
+//! a mover's fragment that is no nearer, the depth test keeping the nearest mover: the same texel.
+//!
+//! **Timing.** A draw row's first render pass is timed under `PASS_NAME_SHADOW_FIRST + i`, `i` the light's place among
+//! the frame's shadowed lights (every light a cascade view row names, cascaded or local) in light row order, as the
+//! cascade pass counts them; the last name takes the lights past `SHADOW_MOST`. Copies are not timed.
+//!
+//! **What this pass tells the plan** ([`execute`]): the faces its cache must not keep
+//! (`ShadowPlanner::forget_local`): a face drawn on a clear with some of its casters skipped (a pipeline or a
+//! cutout's texture not ready, a mesh not committed, no room), as Babylon's map draws such a face again; a face restored
+//! from a cache array that does not hold what was saved (made again); every face the frame drew or restored when the
+//! device refused it.
+//!
+//! **Left out:** skinned and morphed casters are drawn in their bind pose (as the geometry and cascade passes draw
+//! them); a blended surface's depth prepass casters (Babylon's soft transparent shadow) and `SHADOW_MOVES` materials are
+//! not drawn (their shaders are the host's); a light whose own map is smaller than another's of its kind is drawn at the
+//! array's size.
+//!
+//! **Memory.** [`reserve`] sizes every list; `setup` and `execute` allocate nothing on the core's heap.
 
 use alloc::string::String;
+use alloc::vec::Vec;
 
-use render_abi::{Capacities, Status};
-use render_device::{Device, RenderPipelineDesc, ShaderId};
+use render_abi::tables::{
+    batch_flags, cascade_flags, caster_key, gpu, material_flags, material_surface,
+    mesh_index_format, mesh_vertex_layout, pass_kind, pass_name, shadow_target,
+};
+use render_abi::{
+    Batch, Capacities, CascadeView, Instance, Material, Mesh, Pass, PassRange, Status, Submesh,
+};
+use render_device::{
+    buffer_usage, shader_stage, BindGroupId, BindGroupLayoutDesc, BindGroupLayoutEntry,
+    BindGroupLayoutId, BindingResource, BindingType, ColorAttachment, ColorLoad, ColorTarget,
+    CompareFunction, DepthLoad, DepthState, Device, IndexFormat, PassCommand, PipelineId,
+    RenderPassDesc, RenderPipelineDesc, SamplerBinding, ShaderId, TextureFormat,
+    TextureSampleType, TextureViewDimension, Topology, VertexBufferLayout, VertexStep,
+};
 
-use super::CoreFrame;
-use crate::gpu::Label;
-use crate::graph::GraphState;
-use crate::pipeline::{keys, PipelineSource, Pipelines};
+use super::scene::{bytes_of, draws_of, fill, room};
+use super::{shader, CoreFrame};
+use crate::gpu::{BindEntry, Label, PooledBuffer};
+use crate::graph::{self, names, GraphState, PassId, PassWork, Phase, Subresource};
+use crate::pipeline::{keys, PipelineSource, Pipelines, NO_SLOT};
+use crate::scene::handles::index_of;
 use crate::FrameContext;
 
-/// The pass's state across frames. S0a's stub holds nothing.
-#[derive(Debug, Default)]
-pub struct LocalShadowsState {}
+// The cascade pass's caster key and raster rules, the same file compiled into this pass (the cascade pass keeps its
+// own copy private): a local map's draws are the cascades' with a perspective view and the bits of [`key`].
+#[allow(dead_code)]
+#[path = "shadows/caster.rs"]
+mod caster;
+mod key;
+
+/// The local caster shader, built in.
+const LOCAL_CASTER: &str = include_str!("../../../../shaders/local_caster.wgsl");
+
+/// The pass's name: its graph passes', its labels' first part.
+const NAME: &str = keys::Pass::LocalShadows.name();
+/// The render passes and the encoder, as the device labels them.
+const SPOT_LABEL: &str = "localShadows/casters/spot";
+const POINT_LABEL: &str = "localShadows/casters/point";
+const ENCODER_LABEL: &str = "localShadows/casters/maps";
+/// What a drawn layer's depth is cleared to: the far depth (depth 0 to 1, tested less-or-equal).
+const CLEAR_DEPTH: f32 = 1.0;
+/// What a drawn point face is cleared to: Babylon's `clearOne` (the farthest distance in red).
+const CLEAR_DISTANCE: [f64; 4] = [1.0; 4];
+/// The bytes between two rows of a uniform buffer read at an offset (WebGPU's `minUniformBufferOffsetAlignment`).
+const UNIFORM_STRIDE: u32 = 256;
+/// The commands one device pass takes; a row with more is drawn in several, the later ones loading.
+const COMMANDS: usize = 4096;
+/// The most commands one draw adds (pipeline, material group, vertex and index buffers, the draw).
+const DRAW_COMMANDS: usize = 5;
+/// `Pass.load_mask`'s bit 0: 1 loads what the layer holds, 0 clears it.
+const LOAD: u8 = 1;
+/// A range's instances: some do not mirror, some do.
+const PLAIN: u8 = 1;
+const MIRRORED: u8 = 2;
+/// The largest map a tier names (`1 << 15`).
+const LARGEST: u32 = 1 << 15;
+/// A point light's faces.
+const FACES: u32 = 6;
+
+/// What a row does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Work {
+    /// A save or a restore of a point face: the graph's copy.
+    Copy,
+    /// A spot light's map.
+    Spot,
+    /// A point light's face.
+    Point,
+}
+
+/// What a [`Step`] leaves in its layer that the plan's cache keeps from frame to frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kept {
+    /// Nothing the cache counts on (a moving pass, drawn again each frame; a save).
+    Nothing,
+    /// The layer's casters, drawn on a cleared layer.
+    Drawn,
+    /// The layer restored from its save.
+    Restored,
+}
+
+/// One row the frame performs, in row order.
+#[derive(Clone, Copy, Debug)]
+struct Step {
+    pass: PassId,
+    work: Work,
+    /// A draw row: its draws, `draws[first..first + count]`, its uniform record's row and its timing's name.
+    first: u32,
+    count: u32,
+    uniform: u32,
+    name: u32,
+    /// The light's row and the face (0 for a spot light): what the plan forgets.
+    light: u32,
+    face: u8,
+    kept: Kept,
+    /// Some of its draws had no room in the frame's list.
+    full: bool,
+    /// A point face's movers over its restored still casters (they read its cache layer).
+    over: bool,
+}
+
+/// One draw of a row, planned in `setup`.
+#[derive(Clone, Copy, Debug)]
+struct Draw {
+    /// The pipeline's slot in the manager ([`NO_SLOT`] before the layouts are on the device).
+    slot: u32,
+    mesh_row: u32,
+    mesh_handle: u32,
+    layout: u16,
+    index_u32: bool,
+    /// The cutout material row whose base colour texture the draw tests; 0: none (drawn solid).
+    material: u32,
+    index_start: u32,
+    index_count: u32,
+    /// The first instance's place in the pass's instance buffers.
+    first_instance: u32,
+    instances: u32,
+}
+
+/// What the pass keeps on the device: its buffers and the bytes each holds.
+#[derive(Clone, Copy, Debug, Default)]
+struct Buffers {
+    views: Option<PooledBuffer>,
+    materials: Option<PooledBuffer>,
+    worlds: Option<PooledBuffer>,
+    fades: Option<PooledBuffer>,
+    held: [u64; 4],
+}
+
+/// The pass's state across frames.
+#[derive(Debug)]
+pub struct LocalShadowsState {
+    /// What the buffers hold at most, from the last `reserve`: uniform rows, material rows, instances.
+    want: [u32; 3],
+    /// The device the layouts and buffers are of; 0 before the first.
+    epoch: u32,
+    /// The layouts made so far (wrapping inside [`key::GENERATIONS`], never 0 after the first): the keys' generation.
+    generation: u32,
+    /// The view's, the material's, the instances' and a point face's cache layer's.
+    layouts: [BindGroupLayoutId; 4],
+    buffers: Buffers,
+
+    steps: Vec<Step>,
+    draws: Vec<Draw>,
+    /// The last key asked for and its slot.
+    asked: (u32, u32),
+    /// The draw rows' uniform records (`gpu::CascadeUniforms`), a row each.
+    uniforms: Vec<u8>,
+    uniform_rows: u32,
+    /// The cutout materials' records (`gpu::CasterMaterial`) at their row's place, the rows written this frame and
+    /// the frame each was last written in.
+    materials: Vec<u8>,
+    material_frame: Vec<u32>,
+    material_low: u32,
+    material_high: u32,
+    /// Counts setups, never 0 after the first.
+    serial: u32,
+    /// The instances the frame's rows draw: from `instance_base`, `instance_count` of them.
+    instance_base: u32,
+    instance_count: u32,
+    commands: Vec<PassCommand>,
+}
+
+impl Default for LocalShadowsState {
+    fn default() -> Self {
+        LocalShadowsState {
+            want: [1; 3],
+            epoch: 0,
+            generation: 0,
+            layouts: [BindGroupLayoutId::NULL; 4],
+            buffers: Buffers::default(),
+            steps: Vec::new(),
+            draws: Vec::new(),
+            asked: (u32::MAX, NO_SLOT),
+            uniforms: Vec::new(),
+            uniform_rows: 0,
+            materials: Vec::new(),
+            material_frame: Vec::new(),
+            material_low: 0,
+            material_high: 0,
+            serial: 0,
+            instance_base: 0,
+            instance_count: 0,
+            commands: Vec::new(),
+        }
+    }
+}
 
 /// Grows the pass's scratch to `capacities`: called from `frame_begin` (`super::reserve`), the only place the pass
-/// allocates. The stub has nothing to grow.
-pub fn reserve(_state: &mut LocalShadowsState, _capacities: &Capacities) -> Status {
-    Status::Ok
+/// allocates.
+pub fn reserve(state: &mut LocalShadowsState, capacities: &Capacities) -> Status {
+    let passes = capacities.passes.max(1);
+    let materials = capacities.materials.max(1);
+    state.want = [passes, materials, capacities.instances.max(1)];
+    let fits = room(&mut state.steps, passes as usize)
+        && room(&mut state.draws, draws_of(capacities))
+        && fill(&mut state.uniforms, (passes * UNIFORM_STRIDE) as usize, 0)
+        && fill(
+            &mut state.materials,
+            (materials * UNIFORM_STRIDE) as usize,
+            0,
+        )
+        && fill(&mut state.material_frame, materials as usize, 0)
+        && room(&mut state.commands, COMMANDS);
+    if fits {
+        Status::Ok
+    } else {
+        Status::MemoryRefused
+    }
 }
 
-/// Declares the frame's local shadow pass into the graph and asks for its pipeline keys, before the pipeline manager
-/// is serviced; second of the core frame's passes. The stub declares nothing and asks for nothing.
+/// The columns the pass reads, for the rows the frame holds.
+struct Columns<'a> {
+    pass_kind: &'a [u8],
+    pass_view: &'a [u16],
+    pass_target: &'a [u8],
+    pass_target_layer: &'a [u16],
+    pass_source_layer: &'a [u16],
+    pass_load: &'a [u8],
+    view_light: &'a [u32],
+    view_flags: &'a [u16],
+    view_map_size: &'a [u16],
+    view_projection: &'a [[f32; 16]],
+    view_depth_bias: &'a [f32],
+    view_normal_bias: &'a [f32],
+    view_min_z: &'a [f32],
+    view_max_z: &'a [f32],
+    view_light_pos: &'a [[f32; 4]],
+    batch_flags: &'a [u16],
+    batch_mesh: &'a [u32],
+    batch_material: &'a [u32],
+    batch_submesh_first: &'a [u32],
+    batch_submesh_count: &'a [u16],
+    batch_material_count: &'a [u16],
+    mesh_layout: &'a [u16],
+    mesh_index_format: &'a [u8],
+    submesh_start: &'a [u32],
+    submesh_count: &'a [u32],
+    submesh_slot: &'a [u16],
+    material_surface: &'a [u8],
+    material_flags: &'a [u8],
+    material_texture: &'a [u32],
+    material_cutoff: &'a [f32],
+    material_uv: &'a [[f32; 4]],
+    material_rotation: &'a [f32],
+}
+
+/// The scene's accessors the columns are taken from, and the frame's pass and cascade view rows (the larger of the
+/// host's and the plan's counts).
+struct Rows {
+    passes: Pass,
+    views: CascadeView,
+    batches: Batch,
+    meshes: Mesh,
+    submeshes: Submesh,
+    materials: Material,
+    pass_rows: usize,
+    view_rows: usize,
+}
+
+impl Rows {
+    fn of(frame: &FrameContext) -> Rows {
+        let scene = &frame.scene;
+        let (passes, views) = (scene.passes(), scene.cascade_views());
+        Rows {
+            pass_rows: (u32::from(frame.settings.pass_count).max(frame.summary.pass_count))
+                .min(passes.capacity()) as usize,
+            view_rows: (u32::from(frame.settings.cascade_count).max(frame.summary.cascade_count))
+                .min(views.capacity()) as usize,
+            passes,
+            views,
+            batches: scene.batches(),
+            meshes: scene.meshes(),
+            submeshes: scene.submeshes(),
+            materials: scene.materials(),
+        }
+    }
+}
+
+/// The frame's rows of `rows`' tables, and every row of the row tables.
+fn columns(rows: &Rows) -> Columns<'_> {
+    let (pass_rows, view_rows) = (rows.pass_rows, rows.view_rows);
+    let Rows {
+        passes,
+        views,
+        batches,
+        meshes,
+        submeshes,
+        materials,
+        ..
+    } = rows;
+    // SAFETY: the passes only read these columns, inside `execute_frame` after the `plan` that published them; nothing
+    // writes a table between `plan` and the frame's end, and no `&mut` of them is alive here.
+    unsafe {
+        Columns {
+            pass_kind: &passes.column(Pass::kind)[..pass_rows],
+            pass_view: &passes.column(Pass::view)[..pass_rows],
+            pass_target: &passes.column(Pass::graph_target)[..pass_rows],
+            pass_target_layer: &passes.column(Pass::target_layer)[..pass_rows],
+            pass_source_layer: &passes.column(Pass::source_layer)[..pass_rows],
+            pass_load: &passes.column(Pass::load_mask)[..pass_rows],
+            view_light: &views.column(CascadeView::light)[..view_rows],
+            view_flags: &views.column(CascadeView::flags)[..view_rows],
+            view_map_size: &views.column(CascadeView::map_size)[..view_rows],
+            view_projection: &views.column(CascadeView::view_projection)[..view_rows],
+            view_depth_bias: &views.column(CascadeView::depth_bias)[..view_rows],
+            view_normal_bias: &views.column(CascadeView::normal_bias)[..view_rows],
+            view_min_z: &views.column(CascadeView::min_z)[..view_rows],
+            view_max_z: &views.column(CascadeView::max_z)[..view_rows],
+            view_light_pos: &views.column(CascadeView::light_pos)[..view_rows],
+            batch_flags: batches.column(Batch::flags),
+            batch_mesh: batches.column(Batch::mesh),
+            batch_material: batches.column(Batch::material),
+            batch_submesh_first: batches.column(Batch::submesh_first),
+            batch_submesh_count: batches.column(Batch::submesh_count),
+            batch_material_count: batches.column(Batch::material_count),
+            mesh_layout: meshes.column(Mesh::vertex_layout),
+            mesh_index_format: meshes.column(Mesh::index_format),
+            submesh_start: submeshes.column(Submesh::index_start),
+            submesh_count: submeshes.column(Submesh::index_count),
+            submesh_slot: submeshes.column(Submesh::material_slot),
+            material_surface: materials.column(Material::surface),
+            material_flags: materials.column(Material::flags),
+            material_texture: materials.column(Material::base_color_texture),
+            material_cutoff: materials.column(Material::alpha_cutoff),
+            material_uv: materials.column(Material::uv_transform),
+            material_rotation: materials.column(Material::uv_rotation),
+        }
+    }
+}
+
+/// Which local view cascade view row `view` is: a spot light's map, a point light's face, or neither.
+fn view_kind(c: &Columns<'_>, view: usize) -> Option<Work> {
+    let flags = c.view_flags.get(view).copied()?;
+    match (
+        flags & cascade_flags::LOCAL_SPOT != 0,
+        flags & cascade_flags::LOCAL_POINT != 0,
+    ) {
+        (true, false) => Some(Work::Spot),
+        (false, true) => Some(Work::Point),
+        _ => None,
+    }
+}
+
+/// What pass row `row` is to this pass: a spot map, a point face, a point face's save or restore, or none of its.
+fn row_work(c: &Columns<'_>, row: usize) -> Option<Work> {
+    match (c.pass_target[row], c.pass_kind[row]) {
+        (shadow_target::SPOT, pass_kind::LOCAL_SPOT) => Some(Work::Spot),
+        (shadow_target::POINT, pass_kind::LOCAL_POINT_FACE) => Some(Work::Point),
+        (shadow_target::POINT, pass_kind::CACHE_RESTORE | pass_kind::CACHE_SAVE) => Some(Work::Copy),
+        _ => None,
+    }
+}
+
+/// Light `light`'s place among the frame's shadowed lights (every light a cascade view row names), in light row order:
+/// the cascade pass's rule.
+fn light_place(c: &Columns<'_>, light: u32) -> u32 {
+    let mut place = 0;
+    for (at, &other) in c.view_light.iter().enumerate() {
+        if other < light && !c.view_light[..at].contains(&other) {
+            place += 1;
+        }
+    }
+    place
+}
+
+/// Whether a matrix mirrors: the determinant of its three axes is negative.
+#[inline]
+fn mirrors(m: &[f32; 16]) -> bool {
+    let det = m[0] * (m[5] * m[10] - m[6] * m[9]) - m[4] * (m[1] * m[10] - m[2] * m[9])
+        + m[8] * (m[1] * m[6] - m[2] * m[5]);
+    det < 0.0
+}
+
+/// The pass's key of `generation` and a draw's `bits` ([`key::encode`]).
+fn key_of(generation: u32, bits: u32) -> Option<u32> {
+    keys::key(
+        keys::Pass::LocalShadows,
+        generation << key::GENERATION_SHIFT | key::encode(bits),
+    )
+}
+
+/// A key's generation and the draw's bits.
+fn parts(key: u32) -> (u32, u32) {
+    let local = keys::local(key);
+    (
+        local >> key::GENERATION_SHIFT,
+        key::decode(local & ((1 << key::GENERATION_SHIFT) - 1)),
+    )
+}
+
+/// The slot of `bits`' key, asked for once a run of draws with the same key. [`NO_SLOT`] before the layouts.
+fn slot_of(state: &mut LocalShadowsState, pipelines: &mut Pipelines, bits: u32) -> u32 {
+    if state.generation == 0 || !key::bits_are_valid(bits) {
+        return NO_SLOT;
+    }
+    let Some(key) = key_of(state.generation, bits) else {
+        return NO_SLOT;
+    };
+    if state.asked.0 != key || state.asked.1 == NO_SLOT {
+        state.asked = (key, pipelines.request(key, NO_SLOT));
+    }
+    state.asked.1
+}
+
+/// Writes cutout material row `row`'s record (`gpu::CasterMaterial`), once a frame: the cascade pass's.
+fn write_material(state: &mut LocalShadowsState, c: &Columns<'_>, row: u32) {
+    let at = row as usize;
+    let Some(stamp) = state.material_frame.get_mut(at) else {
+        return;
+    };
+    if *stamp == state.serial {
+        return;
+    }
+    *stamp = state.serial;
+    let uv = c.material_uv[at];
+    let radians = c.material_rotation[at];
+    let turn = if radians != 0.0 && radians.is_finite() {
+        let turn = f64::from(radians);
+        [libm::cos(turn) as f32, libm::sin(turn) as f32]
+    } else {
+        [1.0, 0.0]
+    };
+    let scale = |s: f32| if s == 0.0 { 1.0 } else { s };
+    let record = gpu::CasterMaterial {
+        alpha: [c.material_cutoff[at], 0.0, turn[0], turn[1]],
+        uv: [scale(uv[0]), scale(uv[1]), uv[2], uv[3]],
+    };
+    let from = at * UNIFORM_STRIDE as usize;
+    let bytes = bytes_of(core::slice::from_ref(&record));
+    state.materials[from..from + bytes.len()].copy_from_slice(bytes);
+    if state.material_low >= state.material_high {
+        (state.material_low, state.material_high) = (row, row + 1);
+    } else {
+        state.material_low = state.material_low.min(row);
+        state.material_high = state.material_high.max(row + 1);
+    }
+}
+
+/// Plans draw row `row`'s draws (its ranges, each a submesh, a range of both handednesses twice) into `state.draws`
+/// with the view's bits `of_view`, asking for their keys. Returns how many it planned.
+fn plan_draws(
+    state: &mut LocalShadowsState,
+    c: &Columns<'_>,
+    frame: &FrameContext,
+    pipelines: &mut Pipelines,
+    row: usize,
+    of_view: u32,
+) -> u32 {
+    let scene = &frame.scene;
+    let span = frame.casters.spans().get(row).copied().unwrap_or_default();
+    let (Some(ranges), Some(instances)) = (
+        scene.pass_ranges(frame.casters.ranges),
+        scene.instances(frame.casters.instances),
+    ) else {
+        return 0;
+    };
+    // SAFETY: as `columns`'.
+    let (range_batch, range_first, range_count, inst_world) = unsafe {
+        (
+            ranges.column(PassRange::batch),
+            ranges.column(PassRange::first),
+            ranges.column(PassRange::count),
+            instances.column(Instance::inst_world),
+        )
+    };
+    let first_range = span.first_range.min(frame.casters.ranges);
+    let last_range = first_range + span.ranges.min(frame.casters.ranges - first_range);
+    let mut planned = 0u32;
+    for range in first_range..last_range {
+        let at = range as usize;
+        let (Some(&batch), Some(&first), Some(&count)) = (
+            range_batch.get(at),
+            range_first.get(at),
+            range_count.get(at),
+        ) else {
+            continue;
+        };
+        let batch = batch as usize;
+        if count == 0 || first < state.instance_base || batch >= c.batch_flags.len() {
+            continue;
+        }
+        let mesh_handle = c.batch_mesh[batch];
+        let mesh_row = index_of(mesh_handle) as usize;
+        if mesh_row == 0 || mesh_row >= c.mesh_layout.len() {
+            continue;
+        }
+        let layout = c.mesh_layout[mesh_row];
+        if mesh_vertex_layout::stride(layout).is_none() {
+            continue;
+        }
+        let mut of_mesh = of_view;
+        if mesh_vertex_layout::has_normal(layout) {
+            of_mesh |= caster_key::NORMAL;
+        }
+        if mesh_vertex_layout::has_uv(layout) {
+            of_mesh |= caster_key::UV;
+        }
+        if mesh_vertex_layout::has_color(layout) {
+            of_mesh |= caster::COLOUR;
+        }
+        if c.batch_flags[batch] & batch_flags::FADE != 0 {
+            of_mesh |= caster_key::FADE;
+        }
+        let from = (first as usize).min(inst_world.len());
+        let to = (from + count as usize).min(inst_world.len());
+        let mut kinds = 0u8;
+        for world in &inst_world[from..to] {
+            kinds |= if mirrors(world) { MIRRORED } else { PLAIN };
+        }
+        let material_base = index_of(c.batch_material[batch]);
+        let material_count = u32::from(c.batch_material_count[batch]).max(1);
+        let submesh_first = c.batch_submesh_first[batch] as usize;
+        for submesh in submesh_first..submesh_first + c.batch_submesh_count[batch] as usize {
+            let (Some(&index_start), Some(&index_count), Some(&slot)) = (
+                c.submesh_start.get(submesh),
+                c.submesh_count.get(submesh),
+                c.submesh_slot.get(submesh),
+            ) else {
+                continue;
+            };
+            if index_count == 0 {
+                continue;
+            }
+            let mut material = 0usize;
+            if material_base != 0 && u32::from(slot) < material_count {
+                let row = (material_base + u32::from(slot)) as usize;
+                if row < c.material_flags.len() {
+                    material = row;
+                }
+            }
+            let mut of_material = 0;
+            let mut tested = 0u32;
+            if material != 0 {
+                let bits = c.material_flags[material];
+                let surface = c.material_surface[material];
+                if bits & material_flags::CASTS == 0
+                    || (surface != material_surface::OPAQUE && surface != material_surface::CUTOUT)
+                    || bits & material_flags::SHADOW_MOVES != 0
+                {
+                    continue;
+                }
+                if bits & material_flags::DOUBLE_SIDED != 0 {
+                    of_material |= caster_key::DOUBLE_SIDED;
+                }
+                if surface == material_surface::CUTOUT
+                    && c.material_texture[material] != 0
+                    && of_mesh & caster_key::UV != 0
+                {
+                    of_material |= caster_key::CUTOUT;
+                    let radians = c.material_rotation[material];
+                    if radians != 0.0 && radians.is_finite() {
+                        of_material |= caster::TURN;
+                    }
+                    tested = material as u32;
+                    write_material(state, c, tested);
+                }
+            }
+            let mut draw = Draw {
+                slot: NO_SLOT,
+                mesh_row: mesh_row as u32,
+                mesh_handle,
+                layout,
+                index_u32: c.mesh_index_format[mesh_row] == mesh_index_format::U32,
+                material: tested,
+                index_start,
+                index_count,
+                first_instance: first - state.instance_base,
+                instances: count,
+            };
+            let bits = of_mesh | of_material;
+            let handed: [Option<u32>; 2] = if of_material & caster_key::DOUBLE_SIDED != 0 {
+                [Some(bits), None]
+            } else {
+                let split = if kinds == PLAIN | MIRRORED {
+                    caster_key::SPLIT
+                } else {
+                    0
+                };
+                [
+                    (kinds & PLAIN != 0).then_some(bits | split),
+                    (kinds & MIRRORED != 0).then_some(bits | split | caster_key::MIRRORED),
+                ]
+            };
+            for bits in handed.into_iter().flatten() {
+                if state.draws.len() == state.draws.capacity() {
+                    return planned;
+                }
+                draw.slot = slot_of(state, pipelines, bits);
+                state.draws.push(draw);
+                planned += 1;
+            }
+        }
+    }
+    planned
+}
+
+/// Writes local view row `view`'s uniform record (`gpu::CascadeUniforms` as the local caster shader reads it: the
+/// light's position, the flip, the biases and the depth range) as the next uniform row. Returns its row.
+fn write_uniform(state: &mut LocalShadowsState, c: &Columns<'_>, view: usize) -> u32 {
+    let row = state.uniform_rows;
+    let position = c.view_light_pos[view];
+    let flip = if c.view_flags[view] & cascade_flags::FLIP_Y != 0 {
+        -1.0
+    } else {
+        1.0
+    };
+    let record = gpu::CascadeUniforms {
+        view_projection: c.view_projection[view],
+        light: [position[0], position[1], position[2], flip],
+        bias: [
+            c.view_depth_bias[view],
+            c.view_normal_bias[view],
+            c.view_min_z[view],
+            c.view_min_z[view] + c.view_max_z[view],
+        ],
+    };
+    let from = row as usize * UNIFORM_STRIDE as usize;
+    let bytes = bytes_of(core::slice::from_ref(&record));
+    state.uniforms[from..from + bytes.len()].copy_from_slice(bytes);
+    state.uniform_rows += 1;
+    row
+}
+
+/// The frame's local maps: how many lights of each kind, and each kind's map size (the largest the plan wrote).
+#[derive(Clone, Copy, Debug, Default)]
+struct Maps {
+    spots: u32,
+    points: u32,
+    spot_size: u32,
+    point_size: u32,
+}
+
+impl Maps {
+    fn of(c: &Columns<'_>) -> Maps {
+        let mut maps = Maps::default();
+        let (mut spot_views, mut point_views) = (0u32, 0u32);
+        for view in 0..c.view_flags.len() {
+            let size = u32::from(c.view_map_size[view]).min(LARGEST);
+            match view_kind(c, view) {
+                Some(Work::Spot) => {
+                    spot_views += 1;
+                    maps.spot_size = maps.spot_size.max(size);
+                }
+                Some(Work::Point) => {
+                    point_views += 1;
+                    maps.point_size = maps.point_size.max(size);
+                }
+                _ => {}
+            }
+        }
+        maps.spots = spot_views;
+        maps.points = point_views.div_ceil(FACES);
+        maps.spot_size = maps.spot_size.max(names::LOCAL_MIN_SIZE);
+        maps.point_size = maps.point_size.max(names::LOCAL_MIN_SIZE);
+        maps
+    }
+
+    // The graph's declarations take the tier's map size: a spot map is half of it, a point face a quarter.
+    fn spot(&self) -> graph::TextureDecl {
+        names::shadow_spot(self.spot_size * 2, self.spots)
+    }
+
+    fn point(&self) -> graph::TextureDecl {
+        names::shadow_point(self.point_size * 4, self.points)
+    }
+
+    fn point_saved(&self) -> graph::TextureDecl {
+        names::shadow_point_saved(self.point_size * 4, self.points)
+    }
+
+    fn point_depth(&self) -> graph::TextureDecl {
+        names::shadow_point_depth(self.point_size * 4)
+    }
+}
+
+/// Declares the frame's local shadow rows into the graph (one pass a row, the module's notes), plans their draws and
+/// asks for their pipeline keys, before the pipeline manager is serviced. Allocates nothing. A frame with no local
+/// view declares nothing.
 pub fn setup(
-    _state: &mut LocalShadowsState,
-    _graph: &mut GraphState,
-    _frame: &FrameContext,
-    _pipelines: &mut Pipelines,
+    state: &mut LocalShadowsState,
+    graph: &mut GraphState,
+    frame: &FrameContext,
+    pipelines: &mut Pipelines,
 ) {
+    state.serial = state.serial.wrapping_add(1).max(1);
+    state.steps.clear();
+    state.draws.clear();
+    state.asked = (u32::MAX, NO_SLOT);
+    state.uniform_rows = 0;
+    state.material_low = 0;
+    state.material_high = 0;
+    state.instance_base = 0;
+    state.instance_count = 0;
+    let rows = Rows::of(frame);
+    let c = columns(&rows);
+    let maps = Maps::of(&c);
+    if maps.spots == 0 && maps.points == 0 {
+        return;
+    }
+    let (spot_layers, point_layers) = (maps.spots, maps.points * FACES);
+
+    // the instances the draw rows draw, uploaded once
+    let spans = frame.casters.spans();
+    let total = frame.casters.instances;
+    let (mut low, mut high) = (u32::MAX, 0u32);
+    for row in 0..c.pass_kind.len() {
+        if matches!(row_work(&c, row), Some(Work::Spot | Work::Point)) {
+            let span = spans.get(row).copied().unwrap_or_default();
+            if span.ranges != 0 && span.first_instance < total {
+                low = low.min(span.first_instance);
+                high =
+                    high.max(span.first_instance + span.instances.min(total - span.first_instance));
+            }
+        }
+    }
+    if low < high {
+        state.instance_base = low;
+        state.instance_count = high - low;
+    }
+
+    let (mut spot_made, mut point_made, mut depth_made) = (false, false, false);
+    for row in 0..c.pass_kind.len() {
+        let Some(work) = row_work(&c, row) else {
+            continue;
+        };
+        if state.steps.len() == state.steps.capacity() {
+            break;
+        }
+        let point = c.pass_target[row] == shadow_target::POINT;
+        let layers = if point { point_layers } else { spot_layers };
+        let target = u32::from(c.pass_target_layer[row]);
+        let source = u32::from(c.pass_source_layer[row]);
+        let view = c.pass_view[row] as usize;
+        if target >= layers || (work == Work::Copy && source >= layers) {
+            continue;
+        }
+        let drawn = work != Work::Copy;
+        let Some(light) = c.view_light.get(view).copied() else {
+            continue;
+        };
+        if drawn
+            && (view_kind(&c, view) != Some(work)
+                || c.view_flags[view] & cascade_flags::REVERSE_Z != 0)
+        {
+            continue;
+        }
+        let mut builder = graph.add_pass(NAME);
+        if !point && !spot_made {
+            builder.create(names::SHADOW_SPOT, maps.spot());
+            spot_made = true;
+        }
+        if point && !point_made {
+            builder
+                .create(names::SHADOW_POINT, maps.point())
+                .create(names::SHADOW_POINT_SAVED, maps.point_saved());
+            point_made = true;
+        }
+        if work == Work::Point && !depth_made {
+            builder.create(names::SHADOW_POINT_DEPTH, maps.point_depth());
+            depth_made = true;
+        }
+        builder.phase(Phase::Shadows);
+        let loads = c.pass_load[row] & LOAD != 0;
+        let mut step = Step {
+            pass: PassId::NONE,
+            work,
+            first: 0,
+            count: 0,
+            uniform: 0,
+            name: 0,
+            light,
+            face: if point { (target % FACES) as u8 } else { 0 },
+            kept: Kept::Nothing,
+            full: false,
+            over: false,
+        };
+        match work {
+            Work::Spot => {
+                let load = if loads {
+                    DepthLoad::Load
+                } else {
+                    step.kept = Kept::Drawn;
+                    DepthLoad::Clear(CLEAR_DEPTH)
+                };
+                builder.depth_at(names::SHADOW_SPOT, Subresource::layer(target), load, true);
+            }
+            Work::Point => {
+                let load = if loads {
+                    step.over = true;
+                    ColorLoad::Load
+                } else {
+                    step.kept = Kept::Drawn;
+                    ColorLoad::Clear(CLEAR_DISTANCE)
+                };
+                builder
+                    .colour_at(names::SHADOW_POINT, Subresource::layer(target), load, true)
+                    .depth(
+                        names::SHADOW_POINT_DEPTH,
+                        DepthLoad::Clear(CLEAR_DEPTH),
+                        true,
+                    );
+                if step.over {
+                    builder.sample_at(names::SHADOW_POINT_SAVED, Subresource::layer(target));
+                }
+            }
+            Work::Copy => {
+                builder.work(PassWork::Copy);
+                let (map, saved) = (names::SHADOW_POINT, names::SHADOW_POINT_SAVED);
+                if c.pass_kind[row] == pass_kind::CACHE_RESTORE {
+                    step.kept = Kept::Restored;
+                    builder.copy(
+                        saved,
+                        Subresource::layer(source),
+                        map,
+                        Subresource::layer(target),
+                    );
+                } else {
+                    builder.copy(
+                        map,
+                        Subresource::layer(target),
+                        saved,
+                        Subresource::layer(source),
+                    );
+                }
+            }
+        }
+        step.pass = builder.id();
+        if drawn {
+            let mut of_view = 0;
+            if c.view_flags[view] & cascade_flags::FLIP_Y != 0 {
+                of_view |= caster_key::FLIP_Y;
+            }
+            if work == Work::Point {
+                of_view |= key::POINT;
+                if step.over {
+                    of_view |= key::OVER;
+                }
+            }
+            step.first = state.draws.len() as u32;
+            step.uniform = write_uniform(state, &c, view);
+            step.count = plan_draws(state, &c, frame, pipelines, row, of_view);
+            step.full = state.draws.len() == state.draws.capacity();
+            let place = light_place(&c, light);
+            step.name = pass_name::SHADOW_FIRST + place.min(pass_name::SHADOW_MOST - 1);
+        }
+        state.steps.push(step);
+    }
+    // the arrays no row made this frame (every face of that kind kept whole): made, so what they hold survives
+    let spot_missing = maps.spots != 0 && !spot_made;
+    let point_missing = maps.points != 0 && !point_made;
+    if spot_missing || point_missing {
+        let mut builder = graph.add_pass(NAME);
+        if spot_missing {
+            builder.create(names::SHADOW_SPOT, maps.spot());
+        }
+        if point_missing {
+            builder
+                .create(names::SHADOW_POINT, maps.point())
+                .create(names::SHADOW_POINT_SAVED, maps.point_saved());
+        }
+        builder.phase(Phase::Shadows);
+    }
 }
 
-/// Draws the frame's local shadow maps (the module's notes). The stub draws nothing.
-pub fn execute<D: Device>(_state: &mut LocalShadowsState, _frame: &mut CoreFrame<'_, D>) -> Status {
+/// Makes the pass's layouts on `frame`'s device the first time it draws there (a new generation, whose keys `setup`
+/// asks for from the next frame). The ids of the device before are dead with it: nothing is destroyed here.
+fn attach<D: Device>(state: &mut LocalShadowsState, frame: &mut CoreFrame<'_, D>) -> Status {
+    let epoch = frame.device.epoch();
+    if state.epoch == epoch {
+        return Status::Ok;
+    }
+    let both = shader_stage::VERTEX | shader_stage::FRAGMENT;
+    let storage = |min_size| BindingType::StorageBuffer {
+        read_only: true,
+        dynamic_offset: false,
+        min_size,
+    };
+    let view = [BindGroupLayoutEntry {
+        binding: 0,
+        visibility: both,
+        ty: BindingType::UniformBuffer {
+            dynamic_offset: true,
+            min_size: core::mem::size_of::<gpu::CascadeUniforms>() as u64,
+        },
+    }];
+    let material = [
+        BindGroupLayoutEntry {
+            binding: 0,
+            visibility: both,
+            ty: BindingType::UniformBuffer {
+                dynamic_offset: false,
+                min_size: core::mem::size_of::<gpu::CasterMaterial>() as u64,
+            },
+        },
+        BindGroupLayoutEntry {
+            binding: 1,
+            visibility: shader_stage::FRAGMENT,
+            ty: BindingType::Texture {
+                sample: TextureSampleType::Float { filterable: true },
+                dimension: TextureViewDimension::D2,
+                multisampled: false,
+            },
+        },
+        BindGroupLayoutEntry {
+            binding: 2,
+            visibility: shader_stage::FRAGMENT,
+            ty: BindingType::Sampler(SamplerBinding::Filtering),
+        },
+    ];
+    let instances = [
+        BindGroupLayoutEntry {
+            binding: 0,
+            visibility: shader_stage::VERTEX,
+            ty: storage(u64::from(gpu::INSTANCE_WORLD_BYTES)),
+        },
+        BindGroupLayoutEntry {
+            binding: 1,
+            visibility: shader_stage::VERTEX,
+            ty: storage(u64::from(gpu::INSTANCE_FADE_BYTES)),
+        },
+    ];
+    let kept = [BindGroupLayoutEntry {
+        binding: 0,
+        visibility: shader_stage::FRAGMENT,
+        ty: BindingType::Texture {
+            sample: TextureSampleType::Float { filterable: false },
+            dimension: TextureViewDimension::D2,
+            multisampled: false,
+        },
+    }];
+    let mut layouts = [BindGroupLayoutId::NULL; 4];
+    for (at, (label, entries)) in [
+        ("localShadows/layout/view", &view[..]),
+        ("localShadows/layout/material", &material[..]),
+        ("localShadows/layout/instances", &instances[..]),
+        ("localShadows/layout/kept", &kept[..]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        match frame
+            .device
+            .bind_group_layout_create(&BindGroupLayoutDesc { label, entries })
+        {
+            Ok(layout) => layouts[at] = layout,
+            Err(_) => {
+                for made in &layouts[..at] {
+                    frame.device.bind_group_layout_destroy(*made);
+                }
+                return Status::Device;
+            }
+        }
+    }
+    state.epoch = epoch;
+    state.layouts = layouts;
+    state.buffers = Buffers::default();
+    state.generation = if state.generation + 1 >= key::GENERATIONS {
+        1
+    } else {
+        state.generation + 1
+    };
     Status::Ok
 }
 
-/// The keys of `keys::Pass::LocalShadows`' range: none yet. Every key fails (`module_text` false), never described.
+/// `held`, or a buffer of `bytes` from the pool when it holds fewer (the one held given back).
+fn buffer<D: Device>(
+    frame: &mut CoreFrame<'_, D>,
+    held: Option<PooledBuffer>,
+    feature: &'static str,
+    bytes: u64,
+    usage: u32,
+    held_bytes: &mut u64,
+) -> Option<PooledBuffer> {
+    if let Some(buffer) = held {
+        if *held_bytes >= bytes {
+            return Some(buffer);
+        }
+        frame.gpu.buffer_release(buffer);
+    }
+    let made = frame
+        .gpu
+        .buffer(
+            frame.device,
+            Label::new(NAME, feature, "maps"),
+            bytes,
+            usage | buffer_usage::COPY_DST,
+        )
+        .ok()?;
+    *held_bytes = bytes;
+    Some(made)
+}
+
+/// The groups every draw row draws with: the view's (read at each row's offset), the instances', and the solid
+/// draws' material group. `None` when the device refused something.
+fn upload<D: Device>(
+    state: &mut LocalShadowsState,
+    frame: &mut CoreFrame<'_, D>,
+) -> Option<[BindGroupId; 3]> {
+    let stride = u64::from(UNIFORM_STRIDE);
+    let [views, materials, instances] = state.want.map(u64::from);
+    let mut b = state.buffers;
+    let views = buffer(
+        frame,
+        b.views.take(),
+        "views",
+        views * stride,
+        buffer_usage::UNIFORM,
+        &mut b.held[0],
+    );
+    b.views = views;
+    let materials = buffer(
+        frame,
+        b.materials.take(),
+        "materials",
+        materials * stride,
+        buffer_usage::UNIFORM,
+        &mut b.held[1],
+    );
+    b.materials = materials;
+    let worlds = buffer(
+        frame,
+        b.worlds.take(),
+        "worlds",
+        instances * u64::from(gpu::INSTANCE_WORLD_BYTES),
+        buffer_usage::STORAGE,
+        &mut b.held[2],
+    );
+    b.worlds = worlds;
+    let fades = buffer(
+        frame,
+        b.fades.take(),
+        "fades",
+        instances * u64::from(gpu::INSTANCE_FADE_BYTES),
+        buffer_usage::STORAGE,
+        &mut b.held[3],
+    );
+    b.fades = fades;
+    state.buffers = b;
+    let (views, materials, worlds, fades) = (views?, materials?, worlds?, fades?);
+
+    let device = &mut *frame.device;
+    let uniform_bytes = state.uniform_rows as usize * UNIFORM_STRIDE as usize;
+    let material_from = state.material_low as usize * UNIFORM_STRIDE as usize;
+    let material_to = state.material_high as usize * UNIFORM_STRIDE as usize;
+    let mut written = uniform_bytes == 0
+        || device
+            .buffer_write(views.id, 0, &state.uniforms[..uniform_bytes])
+            .is_ok();
+    written = written
+        && (material_to <= material_from
+            || device
+                .buffer_write(
+                    materials.id,
+                    material_from as u64,
+                    &state.materials[material_from..material_to],
+                )
+                .is_ok());
+    if state.instance_count != 0 {
+        let scene = &frame.frame.scene;
+        let from = state.instance_base as usize;
+        let to = from + state.instance_count as usize;
+        let streams = scene.instances(frame.frame.casters.instances)?;
+        // SAFETY: as `columns`'.
+        let (world, fade) = unsafe {
+            (
+                streams.column(Instance::inst_world),
+                streams.column(Instance::inst_fade),
+            )
+        };
+        if to > world.len() || to > fade.len() {
+            return None;
+        }
+        written = written
+            && device
+                .buffer_write(worlds.id, 0, bytes_of(&world[from..to]))
+                .is_ok()
+            && device
+                .buffer_write(fades.id, 0, bytes_of(&fade[from..to]))
+                .is_ok();
+    }
+    if !written {
+        return None;
+    }
+
+    let label = |feature| Label::new(NAME, feature, "maps");
+    let view_group = frame
+        .gpu
+        .bind_group(
+            frame.device,
+            label("view"),
+            state.layouts[0],
+            &[BindEntry {
+                binding: 0,
+                resource: BindingResource::Buffer {
+                    buffer: views.id,
+                    offset: 0,
+                    size: core::mem::size_of::<gpu::CascadeUniforms>() as u64,
+                },
+                generation: views.generation,
+            }],
+        )
+        .ok()?;
+    let whole = |buffer: PooledBuffer, binding| BindEntry {
+        binding,
+        resource: BindingResource::Buffer {
+            buffer: buffer.id,
+            offset: 0,
+            size: 0,
+        },
+        generation: buffer.generation,
+    };
+    let instance_group = frame
+        .gpu
+        .bind_group(
+            frame.device,
+            label("instances"),
+            state.layouts[2],
+            &[whole(worlds, 0), whole(fades, 1)],
+        )
+        .ok()?;
+    let solid = material_group(state, frame, 0, 0, 0)?;
+    Some([view_group, instance_group, solid])
+}
+
+/// The material group of cutout row `row` (its record, its base colour texture `handle` with the sampler its
+/// `sampler` bits name), or row 0's solid group (the white fallback). `None` for a cutout whose texture is not bound
+/// yet (the draw waits), and when the device refused something.
+fn material_group<D: Device>(
+    state: &LocalShadowsState,
+    frame: &mut CoreFrame<'_, D>,
+    row: u32,
+    handle: u32,
+    sampler: u32,
+) -> Option<BindGroupId> {
+    let materials = state.buffers.materials?;
+    let bound = frame
+        .gpu
+        .material_binding(frame.device, 0, handle, sampler)
+        .ok()?;
+    if row != 0 && !bound.textured {
+        return None;
+    }
+    let entries = [
+        BindEntry {
+            binding: 0,
+            resource: BindingResource::Buffer {
+                buffer: materials.id,
+                offset: u64::from(row) * u64::from(UNIFORM_STRIDE),
+                size: core::mem::size_of::<gpu::CasterMaterial>() as u64,
+            },
+            generation: materials.generation,
+        },
+        BindEntry {
+            binding: 1,
+            resource: BindingResource::TextureView(bound.view),
+            generation: bound.generation,
+        },
+        BindEntry {
+            binding: 2,
+            resource: BindingResource::Sampler(bound.sampler),
+            generation: state.generation,
+        },
+    ];
+    let feature = if row == 0 { "solid" } else { "cutout" };
+    frame
+        .gpu
+        .bind_group(
+            frame.device,
+            Label::new(NAME, feature, "maps"),
+            state.layouts[1],
+            &entries,
+        )
+        .ok()
+}
+
+/// Performs the frame's rows in order (the module's notes): a copy row's copy, a draw row's draws into its layer. A
+/// draw whose pipeline is not ready, or whose cutout texture is not bound, is skipped, and its face forgotten by the
+/// plan's cache. Allocates nothing on the core's heap. A frame that declared nothing does nothing.
+pub fn execute<D: Device>(state: &mut LocalShadowsState, frame: &mut CoreFrame<'_, D>) -> Status {
+    if state.steps.is_empty() {
+        return Status::Ok;
+    }
+    let status = perform(state, frame);
+    if status != Status::Ok {
+        // a refused device: nothing the frame drew or restored is counted on
+        for step in &state.steps {
+            if step.kept != Kept::Nothing {
+                frame.frame.shadow_plan.forget_local(step.light, step.face);
+            }
+        }
+    }
+    status
+}
+
+/// [`execute`]'s work. Tells the plan the faces its cache must not keep: a cleared face some of whose draws were
+/// skipped, a face restored (or drawn over) from a cache array that no longer holds what was saved.
+fn perform<D: Device>(state: &mut LocalShadowsState, frame: &mut CoreFrame<'_, D>) -> Status {
+    if attach(state, frame) != Status::Ok {
+        return Status::Device;
+    }
+    let Some(groups) = upload(state, frame) else {
+        return Status::Device;
+    };
+    let Ok(encoder) = frame.device.encoder_begin(ENCODER_LABEL) else {
+        return Status::Device;
+    };
+    let number = frame.frame.settings.frame;
+    let materials = frame.frame.scene.materials();
+    // SAFETY: as `columns`'.
+    let (handles, samplers) = unsafe {
+        (
+            materials.column(Material::base_color_texture),
+            materials.column(Material::sampler),
+        )
+    };
+    let mut result = Ok(());
+    let saved_held = frame.graph.history_valid(names::SHADOW_POINT_SAVED);
+    for at in 0..state.steps.len() {
+        let step = state.steps[at];
+        let forget = |frame: &mut CoreFrame<'_, D>| {
+            frame.frame.shadow_plan.forget_local(step.light, step.face);
+        };
+        if (step.kept == Kept::Restored || step.over) && !saved_held {
+            forget(frame);
+        }
+        if step.work == Work::Copy {
+            if let Err(error) = graph::copy(frame.graph, step.pass, frame.device, encoder) {
+                result = Err(error);
+                break;
+            }
+            continue;
+        }
+        let mut complete = !step.full;
+        let Some(targets) = frame.graph.targets(step.pass) else {
+            if step.kept == Kept::Drawn {
+                forget(frame);
+            }
+            continue;
+        };
+        let Some(mut depth) = targets.depth else {
+            if step.kept == Kept::Drawn {
+                forget(frame);
+            }
+            continue;
+        };
+        let point = step.work == Work::Point;
+        let mut colour = [ColorAttachment {
+            view: render_device::TextureViewId::NULL,
+            load: ColorLoad::Load,
+            store: true,
+        }];
+        let colours = if point {
+            match targets.colour.first() {
+                Some(&attachment) => {
+                    colour[0] = attachment;
+                    1
+                }
+                None => {
+                    if step.kept == Kept::Drawn {
+                        forget(frame);
+                    }
+                    continue;
+                }
+            }
+        } else {
+            0
+        };
+        let kept_view = targets
+            .reads
+            .first()
+            .map(|read| (read.texture.view, read.texture.generation));
+        // a face's movers read its cache layer: their group (made once a texture and kept by the cache)
+        let kept_group = if step.over {
+            let group = kept_view.and_then(|(view, generation)| {
+                frame
+                    .gpu
+                    .bind_group(
+                        frame.device,
+                        Label::new(NAME, "kept", "maps"),
+                        state.layouts[3],
+                        &[BindEntry {
+                            binding: 0,
+                            resource: BindingResource::TextureView(view),
+                            generation,
+                        }],
+                    )
+                    .ok()
+            });
+            match group {
+                Some(group) => Some(group),
+                None => {
+                    result = Err(render_device::DeviceError::BadDescriptor);
+                    break;
+                }
+            }
+        } else {
+            None
+        };
+        let label = if point { POINT_LABEL } else { SPOT_LABEL };
+        let offsets = [step.uniform * UNIFORM_STRIDE];
+        let timing = super::timing_tag(number, step.name);
+        let mut first_pass = true;
+        let begin = |commands: &mut Vec<PassCommand>| {
+            commands.clear();
+            commands.push(PassCommand::SetBindGroup {
+                index: 0,
+                group: groups[0],
+                offset_first: 0,
+                offset_count: 1,
+            });
+            commands.push(PassCommand::SetBindGroup {
+                index: 2,
+                group: groups[1],
+                offset_first: 0,
+                offset_count: 0,
+            });
+            if let Some(group) = kept_group {
+                commands.push(PassCommand::SetBindGroup {
+                    index: 3,
+                    group,
+                    offset_first: 0,
+                    offset_count: 0,
+                });
+            }
+        };
+        let mut commands = core::mem::take(&mut state.commands);
+        begin(&mut commands);
+        let mut set = (
+            PipelineId::NULL,
+            BindGroupId::NULL,
+            render_device::BufferId::NULL,
+        );
+        let mut cutout = (0u32, None);
+        for draw_at in step.first as usize..(step.first + step.count) as usize {
+            let draw = state.draws[draw_at];
+            let pipeline = frame.pipelines.resolve(draw.slot);
+            if pipeline.is_null() {
+                complete = false;
+                continue;
+            }
+            let Some(mesh) = frame.geometry.get(draw.mesh_row, draw.mesh_handle) else {
+                complete = false;
+                continue;
+            };
+            let index_bytes = if draw.index_u32 { 4 } else { 2 };
+            let end = (u64::from(draw.index_start) + u64::from(draw.index_count)) * index_bytes;
+            if mesh.layout != draw.layout || end > u64::from(mesh.index_bytes) {
+                complete = false;
+                continue;
+            }
+            let group = if draw.material == 0 {
+                groups[2]
+            } else {
+                if cutout.0 != draw.material {
+                    let row = draw.material as usize;
+                    let handle = handles.get(row).copied().unwrap_or(0);
+                    let sampler = u32::from(samplers.get(row).copied().unwrap_or(0));
+                    cutout = (
+                        draw.material,
+                        material_group(state, frame, draw.material, handle, sampler),
+                    );
+                }
+                match cutout.1 {
+                    Some(group) => group,
+                    None => {
+                        complete = false;
+                        continue;
+                    }
+                }
+            };
+            if commands.len() + DRAW_COMMANDS > commands.capacity() {
+                // full: this much is one device pass, and the rest loads what it drew
+                let sent = frame.device.render_pass(
+                    encoder,
+                    &RenderPassDesc {
+                        label,
+                        color: &colour[..colours],
+                        depth: Some(depth),
+                        timestamp: first_pass.then_some(timing),
+                    },
+                    &commands,
+                    &offsets,
+                );
+                if let Err(error) = sent {
+                    result = Err(error);
+                    break;
+                }
+                first_pass = false;
+                depth.load = DepthLoad::Load;
+                colour[0].load = ColorLoad::Load;
+                begin(&mut commands);
+                set = (
+                    PipelineId::NULL,
+                    BindGroupId::NULL,
+                    render_device::BufferId::NULL,
+                );
+            }
+            if set.0 != pipeline {
+                commands.push(PassCommand::SetPipeline(pipeline));
+                set.0 = pipeline;
+            }
+            if set.1 != group {
+                commands.push(PassCommand::SetBindGroup {
+                    index: 1,
+                    group,
+                    offset_first: 0,
+                    offset_count: 0,
+                });
+                set.1 = group;
+            }
+            if set.2 != mesh.vertex {
+                commands.push(PassCommand::SetVertexBuffer {
+                    slot: 0,
+                    buffer: mesh.vertex,
+                    offset: 0,
+                    size: 0,
+                });
+                commands.push(PassCommand::SetIndexBuffer {
+                    buffer: mesh.index,
+                    format: if draw.index_u32 {
+                        IndexFormat::Uint32
+                    } else {
+                        IndexFormat::Uint16
+                    },
+                    offset: 0,
+                    size: 0,
+                });
+                set.2 = mesh.vertex;
+            }
+            commands.push(PassCommand::DrawIndexed {
+                first_index: draw.index_start,
+                index_count: draw.index_count,
+                base_vertex: 0,
+                first_instance: draw.first_instance,
+                instance_count: draw.instances,
+            });
+        }
+        if result.is_ok() {
+            // the row's last device pass, or its only one (which clears the layer with nothing drawn)
+            result = frame.device.render_pass(
+                encoder,
+                &RenderPassDesc {
+                    label,
+                    color: &colour[..colours],
+                    depth: Some(depth),
+                    timestamp: first_pass.then_some(timing),
+                },
+                &commands,
+                &offsets,
+            );
+        }
+        state.commands = commands;
+        if step.kept == Kept::Drawn && !complete {
+            forget(frame);
+        }
+        if result.is_err() {
+            break;
+        }
+    }
+    let sent = frame.device.submit(encoder);
+    if result.is_ok() && sent.is_ok() {
+        Status::Ok
+    } else {
+        Status::Device
+    }
+}
+
+/// The pass's pipelines: the keys of [`keys::Pass::LocalShadows`]' range whose generation the layouts have, each the
+/// local caster shader's variant of its bits ([`key`]). Any other key answers "no such pipeline".
 impl PipelineSource for LocalShadowsState {
     fn module_key(&self, key: u32) -> u64 {
-        u64::from(keys::local(key))
+        u64::from(key::module_of(keys::local(key)))
     }
 
-    fn module_text(&self, _key: u32, _text: &mut String) -> bool {
-        false
+    fn module_text(&self, key: u32, text: &mut String) -> bool {
+        let (generation, bits) = parts(key);
+        if generation == 0 || generation > self.generation || !key::bits_are_valid(bits) {
+            return false;
+        }
+        let mut names = [""; 7];
+        let count = key::defines(bits, &mut names);
+        match shader::resolve(LOCAL_CASTER, &names[..count]) {
+            Some(resolved) => {
+                text.push_str(&resolved);
+                true
+            }
+            None => false,
+        }
     }
 
-    fn label(&self, _key: u32) -> Label<'_> {
-        Label::new(keys::Pass::LocalShadows.name(), "none", "none")
+    fn label(&self, key: u32) -> Label<'_> {
+        let bits = parts(key).1;
+        Label::new(NAME, caster::feature(bits), key::map(bits))
     }
 
     fn describe<R>(
         &self,
-        _key: u32,
+        key: u32,
         shader: ShaderId,
         make: impl FnOnce(&RenderPipelineDesc<'_>) -> R,
     ) -> R {
-        make(&keys::unmade(shader))
+        if self.layouts[0].is_null() {
+            return make(&keys::unmade(shader));
+        }
+        let bits = parts(key).1;
+        let (stride, attributes, count) = caster::vertex_attributes(bits);
+        let buffers = [VertexBufferLayout {
+            stride,
+            step: VertexStep::Vertex,
+            attributes: &attributes[..count],
+        }];
+        let (vertex_entry, cull, front_face) = caster::raster(bits);
+        let point = bits & key::POINT != 0;
+        let distance = [ColorTarget {
+            format: TextureFormat::Rgba16Float,
+            blend: None,
+            write_mask: 0xF,
+        }];
+        let layouts = if bits & key::OVER != 0 {
+            &self.layouts[..]
+        } else {
+            &self.layouts[..3]
+        };
+        make(&RenderPipelineDesc {
+            label: "",
+            shader,
+            vertex_entry,
+            fragment_entry: key::has_fragment(bits).then_some("fragment"),
+            layouts,
+            vertex_buffers: &buffers,
+            topology: Topology::TriangleList,
+            cull,
+            front_face,
+            depth: Some(DepthState {
+                format: TextureFormat::Depth32Float,
+                write: true,
+                compare: CompareFunction::LessEqual,
+                bias: 0,
+                bias_slope_scale: 0.0,
+                bias_clamp: 0.0,
+            }),
+            color_targets: if point { &distance } else { &[] },
+            samples: 1,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{key, key_of, parts, LOCAL_CASTER};
+    use crate::passes::shader;
+    use crate::pipeline::keys;
+
+    #[test]
+    fn a_key_keeps_its_generation_and_bits_inside_the_passs_range() {
+        let most = key::GENERATIONS - 1;
+        let bits = key::KEY_BITS & !render_abi::tables::caster_key::DOUBLE_SIDED;
+        let key = key_of(most, bits).unwrap();
+        assert_eq!(keys::pass_of(key), Some(keys::Pass::LocalShadows));
+        assert_eq!(parts(key), (most, bits));
+    }
+
+    #[test]
+    fn every_variant_of_the_local_caster_resolves() {
+        let names = ["NORMAL", "CUTOUT", "FADE", "TURN", "POINT", "OVER", "FRAGMENT"];
+        for mask in 0..(1u32 << names.len()) {
+            let defined: alloc::vec::Vec<&str> = names
+                .iter()
+                .enumerate()
+                .filter(|(at, _)| mask & (1 << at) != 0)
+                .map(|(_, name)| *name)
+                .collect();
+            assert!(shader::resolve(LOCAL_CASTER, &defined).is_some());
+        }
     }
 }

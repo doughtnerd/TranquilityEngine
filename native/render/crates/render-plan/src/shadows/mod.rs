@@ -129,6 +129,9 @@ struct Local {
     /// for a row that had no map.
     key: u32,
     faces: [FaceCache; 6],
+    /// The faces (bit `n`: face `n`) the local shadow pass could not finish ([`ShadowPlanner::forget_local`]): their
+    /// caches let go at the next [`plan_shadow_rows`].
+    forget: u8,
 }
 
 /// What the shadow plan keeps from frame to frame: the cascades' and faces' caches and the caster feed.
@@ -179,6 +182,16 @@ impl ShadowPlanner {
     /// kept: Babylon's `CachedCascade.drew(false)`. Their caches are let go at the next plan, which draws them again.
     pub fn forget_layers(&mut self, layers: u32) {
         self.forget |= layers;
+    }
+
+    /// The local shadow pass (task C7a) drew face `face` of light row `light`'s map (0 for a spot light, a point
+    /// light's in `POINT_FACES`' order) without all its casters, or what a restore copied into it was not kept, or the
+    /// device refused the frame: as [`Self::forget_layers`] for a cascade, the face's cache is let go at the next plan,
+    /// which draws it again. A row or face the plan keeps nothing for is passed over.
+    pub fn forget_local(&mut self, light: u32, face: u8) {
+        if let Some(kept) = self.locals.get_mut(light as usize) {
+            kept.forget |= 1u8.checked_shl(u32::from(face)).unwrap_or(0) & 0x3F;
+        }
     }
 }
 
@@ -976,6 +989,13 @@ pub fn plan_shadow_rows(
         if kept.key != key {
             kept.key = key;
             for f in kept.faces.iter_mut() {
+                f.forget();
+            }
+        }
+        // the faces the local shadow pass could not finish last frame (`forget_local`): drawn again
+        let forgotten = core::mem::take(&mut kept.forget);
+        for (face, f) in kept.faces.iter_mut().enumerate() {
+            if forgotten & (1 << face) != 0 {
                 f.forget();
             }
         }

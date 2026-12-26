@@ -112,7 +112,10 @@ pub(super) struct Tables<'a> {
 /// What the loop wrote and what it left out.
 #[derive(Clone, Copy, Default)]
 pub(super) struct Built {
+    /// Passes of the first kind built (the cascades).
     pub passes: u32,
+    /// Passes of the other kinds built (task C7a: the local lights' views, kinds 3 and 4).
+    pub local_passes: u32,
     /// Rows of table 10 and entries of the streams written here, after batching's.
     pub ranges: u32,
     pub instances: u32,
@@ -120,12 +123,20 @@ pub(super) struct Built {
     pub instances_left_out: u32,
 }
 
-/// Builds every pass of kind `cascade`: its span into `spans`, its ranges and its instances. Batching wrote
-/// `base.0` rows of table 10 and `base.1` entries of the streams, which the spans and the ranges' `first` count.
-/// `slots` instances have their boxes in `cull` and their bits in `split`.
+/// Builds every pass of the kinds `kinds` (the first counted as [`Built::passes`], the rest as
+/// [`Built::local_passes`]): its span into `spans`, its ranges and its instances. Batching wrote `base.0` rows of
+/// table 10 and `base.1` entries of the streams, which the spans and the ranges' `first` count. `slots` instances have
+/// their boxes in `cull` and their bits in `split`.
+///
+/// *(Task C7a.)* A local light's view (a spot map, kind 3; a point light's face, kind 4) is built by the same rule
+/// over its cascade view row: the plan writes the view's six frustum planes (the near plane at `LOCAL_SHADOW_NEAR`,
+/// the far plane at the light's range: inside the range and the face's frustum) and no size rule (`caster_size` 0: a
+/// local light's `casterThreshold` is 0, `lighting.ts`), so a face draws the casters pass's instances whose box reaches
+/// its frustum, split by `which`. A box outside the frustum draws nothing in Babylon's map either (no depth clamp on a
+/// local map), so the map is the same as with `localShadows.ts`' reach planes (C18's lists, [`super::local`]).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn build(
-    cascade: u8,
+    kinds: &[u8],
     tables: &mut Tables<'_>,
     source: Source<'_>,
     base: (u32, u32),
@@ -141,10 +152,15 @@ pub(super) fn build(
     // the cascade view the answer in `cull` is of
     let mut culled = usize::MAX;
     for pass in 0..tables.kind.len().min(spans.len()) {
-        if tables.kind[pass] != cascade {
+        let kind = tables.kind[pass];
+        if !kinds.contains(&kind) {
             continue;
         }
-        built.passes += 1;
+        if kinds.first() == Some(&kind) {
+            built.passes += 1;
+        } else {
+            built.local_passes += 1;
+        }
         let mut span = PassSpan {
             first_range: base.0 + built.ranges,
             ranges: 0,
