@@ -25,8 +25,11 @@ its own section. The sections "First", "Read before you write", "Rules", "Checks
   plugin draws through is `frame/CoreRenderHost.ts`; what the frame cannot draw yet warns once from
   `frame/cannotDraw.ts`'s table, naming the task.
 - **The hooks** (`frame/hooks.ts`, the coordinator's): a task's TypeScript half is a new file under
-  `src/engine/render/core/frame/` and one registration line at the bottom of `hooks.ts`, which the coordinator
-  uncomments at merge. Slots: `registerRowWriter` (many; `sync(world)`, `prepare?(capacities, settings)`, `write?()`,
+  `src/engine/render/core/frame/` and one registration line in `frame/parts.ts` (since wave 2's first merges; it
+  was the bottom of `hooks.ts`), which the coordinator uncomments at merge. `parts.ts` is imported where a World's
+  surface is chosen (`render/createRenderSurface.ts`), so a test that loads the engine gets every registered part and
+  must not register one again (a one-part slot throws, a row writer would run twice); a test of a `CoreSurface` made
+  alone fills the slots itself. Slots: `registerRowWriter` (many; `sync(world)`, `prepare?(capacities, settings)`, `write?()`,
   `apply?(summary)`, `release?(component)`, `releaseWorld?()`), `registerPresenter` (`configured?(surface, w, h)`,
   `frame?(world)`, `released?(surface)`), `registerFrameStats` (`frame(out, summary, status)`), `registerWarmWait`,
   `registerDraws`. Each factory gets a `CoreFrameContext { host, renderHost, cannotDraw, settings, pixelGrid() }`.

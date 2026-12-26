@@ -7,7 +7,11 @@ import type { PassMs } from "./passTimes";
 export interface FrameStats {
   /** The renderer's own frame work, frame start to submit, on its thread (ms). */
   readonly cpuMs: number;
-  /** GPU time (WebGPU timestamps or a WebGL timer query), or NaN when unavailable (ms). */
+  /**
+   * GPU time (WebGPU timestamps or a WebGL timer query), or NaN when unavailable (ms). A browser may round WebGPU
+   * timestamps (Chrome: to 100 µs, unless its WebGPU developer features are on), so a small pass can read 0 and is
+   * still timed.
+   */
   readonly gpuMs: number;
   /**
    * The GPU time of each render and compute pass of a frame, by name, in ms (ADR 0825; Unreal's `stat gpu`): a frame
