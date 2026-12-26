@@ -6,14 +6,24 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defaultGraphics } from "../../../core/graphics";
 import { World } from "../../../core/World";
 import { Assets, Color, Engine, GameObject, Material, SceneManager } from "../../../index";
-import { loadModel } from "../../../scene/models";
-import { MeshRenderer } from "../../meshRenderer";
+import { loadModel, type ModelMesh } from "../../../scene/models";
+import { hlodProxiesOf } from "../../hlod/proxies";
+import { LODGroup, MeshRenderer } from "../../meshRenderer";
+import { staticBlockRoute } from "../../staticBlocks";
 import { steadyAllocations } from "../../../tests/allocationProfile";
 import { Camera } from "../../camera";
 import { Environment, Fog, Light, PostProcessing, ReflectionProbe } from "../../components";
 import { Graphics } from "../../Graphics";
 import { resolvePostEffects } from "../../postEffects";
 import { SCAN_EVERY, WorldScan, WorldWarnings } from "./worldScan";
+
+/** Meshes a test says a reference holds (its model's data, as the import pipeline would have made it), by reference. */
+const injected = vi.hoisted(() => new Map<string, readonly unknown[]>());
+
+vi.mock("../../../scene/models", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../../../scene/models")>();
+  return { ...original, meshesIfLoaded: (ref: string) => (injected.get(ref) as readonly ModelMesh[] | undefined) ?? original.meshesIfLoaded(ref) };
+});
 
 let tier = "";
 
@@ -27,6 +37,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  injected.clear();
   Graphics._apply(tier);
   Assets.clearSources();
   vi.restoreAllMocks();
@@ -209,7 +220,7 @@ describe("the World's scan for what the core frame cannot draw yet (task F2)", (
       expect(await said("coloured.gltf", { "coloured.gltf": triangle(true) })).toBe(true);
       const said1 = vi.mocked(console.warn).mock.calls.filter((c) => String(c[0]).includes("vertex colours"));
       expect(said1).toHaveLength(1);
-      expect(String(said1[0]![0])).toContain("(task CM3)");
+      expect(String(said1[0]![0])).toContain("(task D3′)");
     });
 
     it("says nothing for a mesh without colours", async () => {
@@ -374,7 +385,7 @@ describe("the World's scan for what the core frame cannot draw yet (task F2)", (
         expect(said()).toBe(false);
         drawn.setMaterialProperty("color", Color.from("#ff0000"));
         expect(scanOnce(SCAN_EVERY * 2).hasSaid("materialOverrides")).toBe(true);
-        expect(lines("material changes")).toEqual(["[myco] the core frame does not draw per-renderer and script material changes (material instances, shared Material values, property overrides) yet (task CM5); drawn without it."]);
+        expect(lines("material changes")).toEqual(["[myco] the core frame does not draw per-renderer and script material changes (material instances, shared Material values, property overrides) yet (task D21′); drawn without it."]);
         drawn.clearMaterialProperties();
         expect(said()).toBe(false);
         drawn.setMaterialProperty("roughness", 0.2, 1);
@@ -434,6 +445,108 @@ describe("the World's scan for what the core frame cannot draw yet (task F2)", (
       expect(warnings.hasSaid("materialOverrides")).toBe(false); // the renderer walk runs every scan
       const sampled = await steadyAllocations(/render\/core\/frame\/(worldScan|cannotDraw)\.ts/, () => scan.sync(World.require()), { frames: SCAN_EVERY * 200, tries: 40 });
       expect(sampled).toEqual([]);
+    });
+  });
+
+  describe("meshes, partition and LOD groups the core does not draw yet (D8b′, D14, D24)", () => {
+    const NEW_KEYS = ["clusters", "impostors", "staticBlocks", "hlodProxies", "lodCrossfade", "morphTargets"];
+    /** The keys among the six that a scan of the World says. */
+    const newKeysSaid = (syncs = 1): string[] => {
+      const warnings = new WorldWarnings();
+      const scan = new WorldScan(warnings);
+      for (let i = 0; i < syncs; i++) scan.sync(World.require());
+      return warnings.saidKeys().filter((k) => NEW_KEYS.includes(k));
+    };
+    /** A drawn renderer on a model whose one mesh has `extra` (its LOD data or morph targets). */
+    const drawnWith = (extra: Record<string, unknown>): void => {
+      const mesh = { name: "m", data: { positions: new Float32Array(9), normals: null, uvs: null, indices: new Uint32Array([0, 1, 2]), groups: [] }, surfaces: [], ...extra };
+      injected.set("fake.glb", [mesh]);
+      GameObject.create("drawn").addBehavior(MeshRenderer, { mesh: "fake.glb" } as never);
+    };
+    const lodsOf = (more: Record<string, unknown>) => ({ levels: [], occluder: null, bounds: [0, 0, 0, 1, 1, 1], pixelError: 1, ...more });
+
+    it("says nothing for a World holding none of the six", () => {
+      Graphics._apply("High");
+      drawnWith({ lods: lodsOf({}) });
+      GameObject.create("group").addBehavior(LODGroup, { fade: "none" } as never);
+      expect(newKeysSaid(SCAN_EVERY * 2)).toEqual([]);
+      expect(vi.mocked(console.warn).mock.calls.filter((c) => /cluster|impostor|morph|static blocks|HLOD|crossfade/.test(String(c[0])))).toHaveLength(0);
+    });
+
+    it("says clusters once, for a drawn mesh with a cluster mesh", () => {
+      Graphics._apply("Low");
+      drawnWith({ lods: lodsOf({ clusters: { key: "k", mesh: {} } }) });
+      expect(newKeysSaid(SCAN_EVERY * 2)).toEqual(["clusters"]);
+      const lines = vi.mocked(console.warn).mock.calls.map((c) => String(c[0])).filter((l) => l.includes("cluster-rendered meshes"));
+      expect(lines).toEqual(["[myco] the core frame does not draw cluster-rendered meshes (virtualised geometry: nothing is drawn for them) yet (task D8b′); drawn without it."]);
+    });
+
+    it("says impostors once, for a drawn mesh whose model has a baked impostor", () => {
+      Graphics._apply("Low");
+      drawnWith({ lods: lodsOf({ impostor: { level: 1 } }) });
+      expect(newKeysSaid(SCAN_EVERY * 2)).toEqual(["impostors"]);
+    });
+
+    it("says morph targets once, for a drawn mesh that has some, and not for an empty list", () => {
+      Graphics._apply("Low");
+      drawnWith({ morphTargets: [] });
+      expect(newKeysSaid()).toEqual([]);
+      injected.clear();
+      drawnWith({ morphTargets: [{ name: "smile", positions: null, normals: null }] });
+      expect(newKeysSaid(SCAN_EVERY * 2)).toEqual(["morphTargets"]);
+    });
+
+    it("says static blocks once, for a streamed cell's block (held or waiting for an apply half)", () => {
+      Graphics._apply("Low");
+      expect(newKeysSaid()).toEqual([]);
+      const cell = { key: 7, header: { origin: [0, 0, 0] as const }, json: { statics: null }, draws: { words: new Uint32Array(0), floats: new Float32Array(0), rows: 0 } };
+      staticBlockRoute(World.require()).blocks.show(cell, 1); // no apply half attached: the block waits
+      expect(newKeysSaid(SCAN_EVERY * 2)).toEqual(["staticBlocks"]);
+    });
+
+    it("says HLOD proxies once, for a decoded proxy", () => {
+      Graphics._apply("Low");
+      const proxies = hlodProxiesOf(World.require());
+      proxies.decoded.push(null);
+      expect(newKeysSaid()).toEqual([]); // a proxy not decoded yet
+      proxies.decoded.push({ header: {} as never, meshes: [] });
+      expect(newKeysSaid(SCAN_EVERY * 2)).toEqual(["hlodProxies"]);
+    });
+
+    it("says LOD crossfade for an enabled group set to crossfade on a tier that allows it, and not otherwise", () => {
+      const group = GameObject.create("group").addBehavior(LODGroup, {} as never) as LODGroup;
+      Graphics._apply("Low");
+      expect(Graphics.tier.lodCrossfade).toBe(false);
+      expect(newKeysSaid()).toEqual([]);
+      Graphics._apply("High");
+      group.fade = "none";
+      expect(newKeysSaid()).toEqual([]);
+      group.fade = "crossfade";
+      group.enabled = false;
+      expect(newKeysSaid()).toEqual([]);
+      group.enabled = true;
+      expect(newKeysSaid(SCAN_EVERY * 2)).toEqual(["lodCrossfade"]);
+    });
+
+    it("says all six, and allocates nothing in a steady scan of a World holding none of them or a few", async () => {
+      Graphics._apply("Low"); // crossfade is off on this tier: the group is looked at and not said
+      drawnWith({ lods: lodsOf({}), morphTargets: [] });
+      GameObject.create("group").addBehavior(LODGroup, {} as never);
+      hlodProxiesOf(World.require()).decoded.push(null);
+      const warnings = new WorldWarnings();
+      const scan = new WorldScan(warnings);
+      for (let i = 0; i < SCAN_EVERY * 3; i++) scan.sync(World.require());
+      expect(warnings.saidKeys().filter((k) => NEW_KEYS.includes(k))).toEqual([]);
+      const sampled = await steadyAllocations(/render\/core\/frame\/(worldScan|cannotDraw)\.ts/, () => scan.sync(World.require()), { frames: SCAN_EVERY * 200, tries: 40 });
+      expect(sampled).toEqual([]);
+      // Once each is held, the six are said (a World holding every one).
+      injected.clear();
+      drawnWith({ lods: lodsOf({ clusters: { key: "k", mesh: {} }, impostor: { level: 1 } }), morphTargets: [{ name: "a", positions: null, normals: null }] });
+      Graphics._apply("High");
+      staticBlockRoute(World.require()).blocks.show({ key: 1, header: { origin: [0, 0, 0] }, json: { statics: null }, draws: { words: new Uint32Array(0), floats: new Float32Array(0), rows: 0 } }, 1);
+      hlodProxiesOf(World.require()).decoded.push({ header: {} as never, meshes: [] });
+      for (let i = 0; i < SCAN_EVERY * 3; i++) scan.sync(World.require());
+      expect(warnings.saidKeys().filter((k) => NEW_KEYS.includes(k)).sort()).toEqual([...NEW_KEYS].sort());
     });
   });
 

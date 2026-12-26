@@ -24,6 +24,13 @@ describe("the core frame's 'cannot draw yet' warnings", () => {
     expect(warn).toHaveBeenCalledTimes(2);
   });
 
+  it("lists the mesh, partition and LOD rows and the retasked ones, each naming its task", () => {
+    const task = (key: string): string | undefined => CANNOT_DRAW.find((e) => e.key === key)?.task;
+    expect(["clusters", "impostors", "staticBlocks", "hlodProxies", "lodCrossfade", "morphTargets"].map(task)).toEqual(["D8b′", "D14", "D24", "D24", "D24", "D14"]);
+    expect([task("vertexColours"), task("materialOverrides")]).toEqual(["D3′", "D21′"]);
+    for (const entry of CANNOT_DRAW) expect(entry.task).not.toBe("");
+  });
+
   it("names a table entry's thing and task in the design's words, each entry's key unique", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const keys = CANNOT_DRAW.map((e) => e.key);
