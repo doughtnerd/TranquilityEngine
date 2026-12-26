@@ -37,7 +37,8 @@
 //! frees is exactly as it was. The free lists hold at most [`POOL_BYTES_MOST`] bytes; a buffer given back past that
 //! is destroyed. A buffer reused is written from byte 0 (a queue write is ordered after the work submitted before
 //! it, so a frame in flight still reads what it was given), and a draw reads only the mesh's own counts of it.
-//! Unreal and Unity also keep a vertex and an index buffer a static mesh and pool the allocations, as this does.
+//! Unreal and Unity also keep a vertex and an index buffer a static mesh and pool the allocations, as this does
+//! (from memory, not re-read: no source in this repository's docs confirms it).
 //!
 //! **A row used again.** The entry is the mesh row's, and remembers the handle it was filled for: a batch that
 //! names the row under another handle (the row was freed and given out again) finds no geometry until the host
