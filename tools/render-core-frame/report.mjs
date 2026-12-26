@@ -7,6 +7,7 @@ import { kindLines } from "./kinds/lib.mjs";
 import { describeState, isShadowSet, sequenceSummary, sequenceTimeline } from "./shadows/lib.mjs";
 import { notReferenceLines } from "./reference/notReference.mjs";
 import { referenceProof, sceneLines } from "./reference/rows.mjs";
+import { designCheckLine } from "./reference/independent.mjs";
 
 /** Each capture's layer state in words (`load 0: redrawn, saved`), or "none" when the side has no such layer. */
 const statesText = (list) => (list?.length ? list.map((s) => `load ${s.load}: ${describeState(s)}`).join("; ") : "none");
@@ -53,6 +54,8 @@ export function reportText(run) {
   if (run.reference) {
     lines.push(...notReferenceLines(), `the scene reference: ${run.reference.scene} of ${run.reference.sample ?? run.sample} (reference/scene.mjs; its views as the core states them, its tolerance reference/judge.mjs)${run.reference.notes?.length ? `; ${run.reference.notes.join("; ")}` : ""}`);
     const p = referenceProof(run.rows);
+    // H7: the reference's copied bias and fit against the design's text (reference/independent.mjs)
+    lines.push(designCheckLine());
     lines.push(p.checked ? `the scene reference proven on the cascades and plain map (both renderers equal to the scene there): ${p.proven ? "yes" : `NO: ${p.babylonOff} of Babylon's layer captures and ${p.coreOff} of the core's are off the scene`}` : "the scene reference proven on the cascades and plain map: not checked (no such layer was captured)");
   }
   for (const a of run.arms) if (a.warnings) lines.push(`[myco] warnings, ${a.arm === "core" ? "the core's" : "Babylon's"} side: ${a.warnings.length ? a.warnings.map((w) => `"${w.text}" (${w.count}x, load ${w.loads.join(", ")})`).join("; ") : "none"}`);
