@@ -14,7 +14,7 @@ cameras overlap as below.
 ```sh
 npm run build
 npm run export -- tools/render-core-frame/fixtures/cameras3d --out test-results/cameras3d-export
-node tools/render-core-frame/run.mjs --build test-results/cameras3d-export --project tools/render-core-frame/fixtures/cameras3d --out test-results/render-core-frame-cameras3d
+node tools/render-core-frame/run.mjs --project cameras3d   # the rest from its entry in fixtures/index.mjs
 ```
 
 The harness's stations turn every camera, so the inset and the overlay turn with the main camera.

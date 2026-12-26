@@ -84,16 +84,28 @@ export const HARNESS_SHADOW_TIER_VALUES = Object.freeze({
   manyLights: "off",
 });
 
+/** The harness's crossfade tier's name (task H5a): a kind's fade step runs on it, and only that step. */
+export const HARNESS_FADE_TIER = "HarnessFade";
+
+/**
+ * The crossfade tier: the harness tier with `lodCrossfade` on, nothing else changed, so a group whose `fadeDuration` is
+ * above 0 crossfades (`select.ts`: a fade needs the tier's `lodCrossfade` and the group's duration). The fade step sets
+ * it, holds one group part-way (kinds/page.mjs `fadeTo`), captures, and sets the set's own tier back before anything
+ * else, so every other group snaps as on the harness tier.
+ */
+export const HARNESS_FADE_TIER_VALUES = Object.freeze({ ...HARNESS_TIER_VALUES, name: HARNESS_FADE_TIER, lodCrossfade: true });
+
 const isObject = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /**
  * `project` (project.json's parsed value) as the harness serves it: `{ project, notes, held }`. `tier` is the harness
  * tier's values (HARNESS_TIER_VALUES), or null to leave the project's tiers as they are; `pause` starts the start-up
  * Worlds paused. `held` says whether the clock is seeded (false for a code bootstrap, whose Worlds the harness cannot
- * reach: the runner then stops the clock after its warm frames, as wave 2 did, and the report says so). The value given
- * is not changed.
+ * reach: the runner then stops the clock after its warm frames, as wave 2 did, and the report says so). `extraTiers`
+ * (tier values, with `tier`) are added beside it and never made the default (a kind's fade tier). The value given is not
+ * changed.
  */
-export function harnessProject(project, { tier = HARNESS_TIER_VALUES, pause = true, shadowTier = null } = {}) {
+export function harnessProject(project, { tier = HARNESS_TIER_VALUES, pause = true, shadowTier = null, extraTiers = [] } = {}) {
   const out = structuredClone(isObject(project) ? project : {});
   const notes = [];
   let held = false;
@@ -114,13 +126,14 @@ export function harnessProject(project, { tier = HARNESS_TIER_VALUES, pause = tr
   }
   if (tier) {
     const g = isObject(out.graphics) ? out.graphics : {};
-    const added = shadowTier ? [tier, shadowTier] : [tier];
+    const added = [tier, ...(shadowTier ? [shadowTier] : []), ...extraTiers];
     const tiers = Array.isArray(g.tiers) ? g.tiers.filter((t) => !(isObject(t) && added.some((a) => a.name === t.name))) : null;
     // Without a tier list of its own the project has the default tiers; the harness's alone is enough (none other is set).
     out.graphics = { ...g, tiers: [...(tiers ?? []), ...added.map((t) => ({ ...t }))], defaultTier: tier.name, autoDetect: false };
     delete out.graphics.platformDefaults; // a platform's default would win over defaultTier
     notes.push(`the tier "${tier.name}" is the default (no anti-aliasing, shadows, GI, dynamic resolution, crossfade, volumetrics or occlusion culling)`);
     if (shadowTier) notes.push(`the tier "${shadowTier.name}" is added for the shadows set (shadow maps ${shadowTier.shadows}, ${shadowTier.shadowCascades} cascade(s) over ${shadowTier.shadowDistance} m, PCF, no virtual shadow maps)`);
+    for (const t of extraTiers) notes.push(`the tier "${t.name}" is added for a step of the fixture's kind${t.lodCrossfade && !tier.lodCrossfade ? " (the harness tier with LOD crossfade on)" : ""}`);
   }
   return { project: out, notes, held };
 }

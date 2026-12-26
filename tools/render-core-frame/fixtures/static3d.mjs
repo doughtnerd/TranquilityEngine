@@ -25,7 +25,7 @@ import { STATIONS, baseNodes, baseProject, boxCorners, differencesOf, engine, in
 /** Where the fixture's files go. */
 export const FIXTURE_DIR = fileURLToPath(new URL("./static3d/", import.meta.url));
 
-/** The camera: 7 m up, 15 m before the grid and 1.5 m to the right of its middle, looking along +Z, 20° down (+X is the screen's left). */
+/** The camera: 7 m up, 15 m before the grid and 1.5 m to the left of its middle, looking along +Z, 20° down (+X is the screen's right). */
 export const CAMERA = Object.freeze({ position: [-1.5, 7, -15], pitch: 20, fieldOfView: 55, aspect: 16 / 9, near: 0.1 });
 
 /**

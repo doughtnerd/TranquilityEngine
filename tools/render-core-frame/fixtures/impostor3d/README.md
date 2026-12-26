@@ -13,7 +13,7 @@ tools/render-core-frame/fixtures/impostor3d.mjs`; change the script and run it a
 ```sh
 npm run build                      # the player in dist/player/, if it is not current
 npm run export -- tools/render-core-frame/fixtures/impostor3d --out test-results/impostor3d-export
-node tools/render-core-frame/run.mjs --build test-results/impostor3d-export --project tools/render-core-frame/fixtures/impostor3d --sets shadows,colour --out test-results/render-core-frame-impostor3d
+node tools/render-core-frame/run.mjs --project impostor3d   # the rest from its entry in fixtures/index.mjs
 ```
 
 ## The crossfade: a still capture cannot hold one
@@ -35,6 +35,13 @@ past the threshold, with a crossfade 8 s long, and the harness must start the fa
 
 Without that step `fade` draws the impostor, steady, like `card`.
 
+The harness now runs this step itself (`kinds/impostor3d.mjs`, task H5a): in the colour set, at the first station, on
+the tier `HarnessFade` (`project.mjs`), it forces `fade` to level 0 with a 16 s crossfade, works out the progress from
+`Time.realtimeSinceStartup` (the fade clock), and once it reaches 0.375 (rank 6 of 16, the shadow casters still the
+card's) sets `fadeDuration` to 1e9, which stops the fade; it captures `scene@fade0.375` and puts the tier and the group
+back. Every capture of this fixture is taken at `Time.frameCount` 0 modulo 64: Babylon's impostor material dithers on
+the scene's frame id modulo 64 (`impostorMaterial.ts` 242), which no public control sets.
+
 ## What is baked, and how
 
 The impostor's atlases are **procedural** (route 2: the editor's baker, `src/engine/render/babylon/previews/
@@ -54,7 +61,8 @@ levels, so the mesh is level 0 and the impostor level 1 (`src/engine/models/impo
 
 ## The scene
 
-The camera stands 2 m up, 6 m behind the origin, looking along +Z, 6° down; +X is the screen's left. The sun is
+The camera stands 2 m up, 6 m behind the origin, looking along +Z, 6° down; +X is the screen's right (left-handed:
+instances3d.mjs `viewAt`). The sun is
 basic3d's, casting; an ambient light of 0.3; no image-based light. A floor of 20 × 40 m. Three nodes, each a
 `MeshRenderer` of the capsule (lit, `#c8743c`, roughness 0.8) and an `LODGroup` with `levels` [0.2, 0] (the mesh while
 its screen height is at least 0.2, the impostor below and never culled) and `size` 2.5 (the capsule's height):
@@ -82,4 +90,4 @@ empty, and the side views 1 m wide and covering the capsule's height.
 ## Not verified without a GPU
 
 The draws themselves: the impostor material's reading of these atlases (that the procedural card lines up with the
-mesh), its shadow, and the crossfade step above, which the harness doesn't have yet.
+mesh), its shadow, and the crossfade step above (run by the harness, tested only on a stand-in page).

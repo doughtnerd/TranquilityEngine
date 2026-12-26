@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { HARNESS_SHADOW_TIER, HARNESS_SHADOW_TIER_VALUES, HARNESS_TIER, HARNESS_TIER_VALUES, harnessProject } from "./project.mjs";
+import { HARNESS_FADE_TIER, HARNESS_FADE_TIER_VALUES, HARNESS_SHADOW_TIER, HARNESS_SHADOW_TIER_VALUES, HARNESS_TIER, HARNESS_TIER_VALUES, harnessProject } from "./project.mjs";
 
 // The playground's project.json as exported (samples/playground3d/project.json): no bootstrap, no graphics section.
 const playground = { name: "3D Playground", display: { width: 1280, height: 720 }, time: { fixedDeltaTime: 1 / 60 }, autoload: [] };
@@ -70,4 +70,15 @@ test("the shadow tier is added beside the harness tier when the shadows set asks
   assert.deepEqual([t.antialias, t.dynamicResolution, t.globalIllumination], ["off", false, "off"], "the rest is the harness tier's");
   const own = harnessProject({ graphics: { tiers: [{ name: HARNESS_SHADOW_TIER, shadows: "ultra" }, { name: "Low" }] } }, { shadowTier: t }).project;
   assert.deepEqual(own.graphics.tiers.map((x) => [x.name, x.shadows]), [["Low", undefined], [HARNESS_TIER, "off"], [HARNESS_SHADOW_TIER, "medium"]]);
+});
+
+test("a kind's fade tier is the harness tier with LOD crossfade on, added beside it and never the default", () => {
+  const { project, notes } = harnessProject(playground, { shadowTier: HARNESS_SHADOW_TIER_VALUES, extraTiers: [HARNESS_FADE_TIER_VALUES] });
+  assert.deepEqual(project.graphics.tiers.map((t) => t.name), [HARNESS_TIER, HARNESS_SHADOW_TIER, HARNESS_FADE_TIER]);
+  assert.equal(project.graphics.defaultTier, HARNESS_TIER);
+  assert.match(notes.at(-1), /HarnessFade" is added for a step of the fixture's kind \(the harness tier with LOD crossfade on\)/);
+  const { name, lodCrossfade, ...rest } = HARNESS_FADE_TIER_VALUES;
+  const { name: _n, lodCrossfade: off, ...harness } = HARNESS_TIER_VALUES;
+  assert.deepEqual([name, lodCrossfade, off], [HARNESS_FADE_TIER, true, false]);
+  assert.deepEqual(rest, harness, "nothing else changes");
 });

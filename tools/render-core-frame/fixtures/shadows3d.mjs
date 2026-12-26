@@ -48,19 +48,22 @@ function aim(d) {
   return { yaw: (Math.atan2(d[0], d[2]) * 180) / Math.PI, pitch: (Math.asin(-d[1]) * 180) / Math.PI };
 }
 
-/** The scene camera's axes (the `scene` station): forward, up, and the screen's right (world -X). */
+/**
+ * The scene camera's axes (the `scene` station): forward, up, and the screen's right (world +X for the unturned camera:
+ * the engine is left-handed, instances3d.mjs `viewAt`, pinned against the engine's view matrix by its test).
+ */
 export function cameraAxes(yaw = 0, pitch = CAMERA.pitch) {
-  return { forward: turn([0, 0, 1], yaw, pitch), up: turn([0, 1, 0], yaw, pitch), right: turn([-1, 0, 0], yaw, pitch) };
+  return { forward: turn([0, 0, 1], yaw, pitch), up: turn([0, 1, 0], yaw, pitch), right: turn([1, 0, 0], yaw, pitch) };
 }
 
 /**
- * The world point at height `y` whose view depth from the scene camera is `depth`, `right` metres to the screen's right
- * (world -X: the camera looks along +Z, unturned).
+ * The world point at height `y` whose view depth from the scene camera is `depth`, `left` metres to the screen's left
+ * (world -X: the camera looks along +Z, unturned, and its right is +X).
  */
-export function atDepth(depth, right, y) {
+export function atDepth(depth, left, y) {
   const p = deg(CAMERA.pitch);
   const z = CAMERA.position[2] + (depth + (y - CAMERA.position[1]) * Math.sin(p)) / Math.cos(p);
-  return [r3(-right), y, r3(z)];
+  return [r3(-left), y, r3(z)];
 }
 
 // --- the cascades -------------------------------------------------------------------------------------------------------

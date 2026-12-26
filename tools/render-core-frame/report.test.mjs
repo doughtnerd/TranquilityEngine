@@ -100,6 +100,14 @@ test("expected differences: none for another sample, a camera whose rectangle ha
   assert.equal(expectedDifference("cameras3d", { ...r, camera: 0 }, cameras3dHeld), null, "the first camera projects right on both paths");
 });
 
+test("the kind's lines (kinds/lib.mjs): its waits and each station's draws, before the targets' count; none for a run without", () => {
+  const kinds = { fixture: "clusters3d", what: "cluster meshes", dither: null, waits: [{ line: "babylon load 1 warm: idle after 44 frame(s)" }], fades: [], stations: [{ arm: "babylon", load: 0, set: "colour", station: "scene", values: { "frame.drawCalls": 12, "frame.triangles": 300 }, checks: [{ key: "frame.clusterTriangles", op: ">", value: 0, was: 0, ok: false }] }] };
+  const text = reportText(run([row("canvas", "equal within §10.2 (i)")], { kinds, problems: ["clusters3d: Babylon did not draw cluster meshes as expected: load 1 colour scene: frame.clusterTriangles reads 0, wanted > 0"] }));
+  assert.match(text, /\nKind: clusters3d \(cluster meshes\)\n {2}wait: babylon load 1 warm: idle after 44 frame\(s\)\n {2}babylon load 1 colour scene: 12 draw calls, 300 triangles; FAILED frame.clusterTriangles 0 > 0\n\ntargets:/);
+  assert.match(text, /PROBLEM: clusters3d: Babylon did not draw cluster meshes as expected/);
+  assert.doesNotMatch(reportText(run([row("canvas", "x")])), /Kind:|Draws/);
+});
+
 test("a floor that is not near zero, a scene that moved and the problems are said", () => {
   const moving = row("scene_colour", "within the noise floor", { floor: { within: zero, across: { ...zero, share: 0.2, maxAbs: 993 } } });
   assert.deepEqual(floorsNotNearZero([moving, row("canvas", "equal within §10.2 (i)")]), ["scene/colour cam0.scene_colour"]);

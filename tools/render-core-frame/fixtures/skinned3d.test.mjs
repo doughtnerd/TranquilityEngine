@@ -9,7 +9,7 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HARNESS_SHADOW_TIER_VALUES, HARNESS_TIER, harnessProject } from "../project.mjs";
-import { writeFiles } from "./instances3d.mjs";
+import { viewAt, writeFiles } from "./instances3d.mjs";
 import { FIXTURE_DIR, MORPH, POSE_8, POSE_A, POSE_B, REST, differences, files, layoutProblems, morphedPoints, objects, posedRig } from "./skinned3d.mjs";
 
 const read = (path) => readFileSync(join(FIXTURE_DIR, path), "utf8");
@@ -212,7 +212,7 @@ test("skinned3d: every asset the scene names is there; the fixture is small; eve
 test("skinned3d: the README names every object and gives the harness's command", () => {
   const readme = read("README.md");
   assert.deepEqual(objects().filter((o) => !readme.includes(`\`${o.name}\``)).map((o) => o.name), []);
-  assert.match(readme, /node tools\/render-core-frame\/run\.mjs --build test-results\/skinned3d-export --project tools\/render-core-frame\/fixtures\/skinned3d/);
+  assert.match(readme, /node tools\/render-core-frame\/run\.mjs --project skinned3d/);
   assert.match(readme, /D14/);
 });
 
@@ -222,6 +222,8 @@ test("skinned3d: left to right on the screen the objects stand morph, rig8, rig4
   const forward = [0, 0, 1], up = [0, 1, 0];
   const right = [up[1] * forward[2] - up[2] * forward[1], up[2] * forward[0] - up[0] * forward[2], up[0] * forward[1] - up[1] * forward[0]];
   assert.deepEqual(right, [1, 0, 0]);
+  // The shared helper agrees (instances3d.test.mjs pins it against the engine's view matrix).
+  assert.deepEqual(viewAt({ name: "scene", yaw: 0, pitch: 0 }).right.map((c) => Math.round(c * 1e9) / 1e9 + 0), [1, 0, 0]);
   const order = objects().map((o) => [o.name, o.position[0] * right[0] + o.position[2] * right[2]]).sort((a, b) => a[1] - b[1]).map(([n]) => n);
   assert.deepEqual(order, ["morph", "rig8", "rig4-b", "rig4-a"]);
   const readme = read("README.md");

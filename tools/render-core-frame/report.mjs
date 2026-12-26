@@ -3,6 +3,7 @@
 // station (the noise floor) and the core against itself.
 import { coreSetWords, floorNearZero, fmt } from "./compare.mjs";
 import { expectedDifference } from "./expected.mjs";
+import { kindLines } from "./kinds/lib.mjs";
 import { describeState, sequenceSummary, sequenceTimeline } from "./shadows/lib.mjs";
 
 /** Each capture's layer state in words (`load 0: redrawn, saved`), or "none" when the side has no such layer. */
@@ -92,6 +93,8 @@ export function reportText(run) {
     }
     if (run.shadowAssumptions?.length) for (const a of run.shadowAssumptions) lines.push(`assumed: ${a}`);
   }
+  const kinds = kindLines(run.kinds ?? null); // what drew, each load and station (kinds/lib.mjs)
+  if (kinds.length) lines.push("", ...kinds);
   const counts = {};
   for (const r of run.rows) counts[r.status] = (counts[r.status] ?? 0) + 1;
   lines.push("", `targets: ${Object.entries(counts).map(([k, v]) => `${v} ${k}`).join(", ") || "none"}`);

@@ -30,12 +30,15 @@ import { configureEngine, installTargetCapture } from "./babylon/page.mjs";
 import { installCoreCapture } from "./core/page.mjs";
 import { DEFAULT_SETS, SETS, coreSetWords, coreViews, heldDifferences } from "./compare.mjs";
 import { holdStation, installFrameSwitch } from "./page.mjs";
-import { HARNESS_SHADOW_TIER, HARNESS_SHADOW_TIER_VALUES, HARNESS_TIER, HARNESS_TIER_VALUES, harnessProject } from "./project.mjs";
+import { HARNESS_FADE_TIER, HARNESS_FADE_TIER_VALUES, HARNESS_SHADOW_TIER, HARNESS_SHADOW_TIER_VALUES, HARNESS_TIER, HARNESS_TIER_VALUES, harnessProject } from "./project.mjs";
+import { kindProblems } from "./kinds/lib.mjs";
+import { kindSession, phaseCapture } from "./kinds/steps.mjs";
 import { floorsNotNearZero, reportText } from "./report.mjs";
 import { compareCaptures, pruneTargets, recompareRun, relativeFiles } from "./results.mjs";
 import { DEFAULT_SEQUENCE, SEQUENCE_SETTLE_FRAMES, SEQUENCE_STEPS, SHADOW_ASSUMPTIONS, idleShadowLayers, layerState, parseSequence, resolveLayers, sequencePlan, shadowFileName, stepAction, stepStation } from "./shadows/lib.mjs";
 import { applyStep, captureOneFrame, installFrameLog, installShadowCapture, shadowScene } from "./shadows/page.mjs";
 import { DEFAULT_STATIONS, parseStations } from "./stations.mjs";
+import { FIXTURES, defaultBuild, defaultOut, fixtureOf } from "./fixtures/index.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const PREFIX = "[render-core-frame]";
@@ -46,15 +49,20 @@ const ARMS = ["babylon", "core"];
 
 export function usage() {
   return `node tools/render-core-frame/run.mjs --build DIR [options]
+node tools/render-core-frame/run.mjs --project FIXTURE [options]
 node tools/render-core-frame/run.mjs --compare RUN_DIR [--out DIR]
   --build DIR        a built export of the project (npm run export -- <projectDir> --out DIR: a sample, samples/<name>,
-                     or a fixture, tools/render-core-frame/fixtures/<name>); required but with --compare
+                     or a fixture, tools/render-core-frame/fixtures/<name>); required but with --compare or a fixture
   --compare RUN_DIR  no browser: compare a finished run's kept captures again (RUN_DIR holds its report.json) under the
                      comparison's current rules, writing the new report and difference images to --out (default
                      test-results/render-core-frame-recompared; never RUN_DIR itself)
   --project DIR      the project folder --build was exported from: the run refuses a build of another project (by
                      project.json's name), notes a project.json or scene the build holds otherwise than the folder
-                     (a stale export), and names the report after the folder unless --sample is given
+                     (a stale export), and names the report after the folder unless --sample is given. A registered
+                     fixture (its folder or its bare name: ${Object.keys(FIXTURES).join(", ")}; fixtures/index.mjs)
+                     needs no other flag: its build is test-results/<name>-export, its output
+                     test-results/render-core-frame-<name>, and its sets, sequence, stations, tier and its kind's waits
+                     and checks are its entry's (a flag given wins)
   --sample NAME      the sample's or fixture's name, for the report (default: --project's folder name, else playground3d)
   --out DIR          where the captures and the report go (default test-results/render-core-frame)
   --browser NAME     msedge | chrome | chromium (default msedge); --headless
@@ -81,7 +89,8 @@ node tools/render-core-frame/run.mjs --compare RUN_DIR [--out DIR]
 }
 
 export function parseArgs(argv) {
-  const o = { build: null, compare: null, project: null, sample: null, out: null, browser: "msedge", headless: false, size: "1280x720", arms: ARMS, loads: 2, captures: 2, stations: parseStations(DEFAULT_STATIONS.join(",")), sets: [...DEFAULT_SETS], sequence: [...DEFAULT_SEQUENCE], tier: "harness", pause: true, warm: 30, hold: 120, between: 30, timeout: 180, port: 0, pngs: true, keepTargets: false };
+  const o = { build: null, compare: null, project: null, sample: null, out: null, browser: "msedge", headless: false, size: "1280x720", arms: ARMS, loads: 2, captures: 2, stations: parseStations(DEFAULT_STATIONS.join(",")), sets: [...DEFAULT_SETS], sequence: [...DEFAULT_SEQUENCE], tier: "harness", pause: true, warm: 30, hold: 120, between: 30, timeout: 180, port: 0, pngs: true, keepTargets: false, fixture: null, kind: null };
+  const given = new Set(); // the options the command line set: a registered fixture's entry fills the others
   const num = (flag, v, min = 0) => {
     const n = Number(v);
     if (!Number.isInteger(n) || n < min) throw new Error(`${flag} wants a whole number of ${min} or more, not "${v}"`);
@@ -95,6 +104,7 @@ export function parseArgs(argv) {
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
+    given.add(a);
     const value = () => {
       if (i + 1 >= argv.length) throw new Error(`${a} wants a value`);
       return argv[++i];
@@ -124,19 +134,40 @@ export function parseArgs(argv) {
     else if (a === "--keep-targets") o.keepTargets = true;
     else throw new Error(`unknown option ${a}`);
   }
-  o.sample ??= o.project ? basename(resolve(o.project)) : "playground3d";
   if (o.compare) {
+    o.sample ??= "playground3d";
     if (o.build) throw new Error("--compare runs no browser: leave --build out");
     if (o.project) throw new Error("--compare reads a finished run: leave --project out");
     o.out ??= join(root, "test-results/render-core-frame-recompared");
     if (resolve(o.out) === resolve(o.compare)) throw new Error("--out must not be the run --compare reads: its report would be overwritten");
     return o;
   }
+  applyFixture(o, given);
+  o.sample ??= o.project ? basename(resolve(o.project)) : "playground3d";
   o.out ??= join(root, "test-results/render-core-frame");
   if (!o.build) throw new Error("--build DIR is required: the project's export, from `npm run export -- <projectDir> --out DIR`");
   if (!["msedge", "chrome", "chromium"].includes(o.browser)) throw new Error(`--browser wants msedge, chrome or chromium, not "${o.browser}"`);
   if (!/^\d+x\d+$/.test(o.size)) throw new Error(`--size wants WxH, not "${o.size}"`);
   if (o.loads * o.captures < 2) throw new Error("the noise floor needs two captures of an arm at least: --loads 2, or --captures 2");
+  return o;
+}
+
+/**
+ * A registered fixture's entry (fixtures/index.mjs) applied to `o`: when `--project` names one (its folder, or its bare
+ * name), the project becomes its folder, and its build, output, sets, sequence, stations and tier fill every option the
+ * command line did not give (`given`: the flags it had); its kind (kinds/<fixture>.mjs) goes to `o.kind`.
+ */
+export function applyFixture(o, given) {
+  const f = fixtureOf(o.project);
+  if (!f) return o;
+  const { name, dir, entry } = f;
+  Object.assign(o, { project: dir, fixture: name, kind: entry.kind ?? null });
+  if (!given.has("--build")) o.build = defaultBuild(name);
+  if (!given.has("--out")) o.out = defaultOut(name);
+  if (!given.has("--sets") && entry.sets) o.sets = [...entry.sets];
+  if (!given.has("--sequence") && entry.sequence) o.sequence = [...entry.sequence];
+  if (!given.has("--stations") && entry.stations) o.stations = parseStations(entry.stations.join(","));
+  if (!given.has("--tier") && entry.tier) o.tier = entry.tier;
   return o;
 }
 
@@ -262,7 +293,13 @@ async function capture(page, o, at, station, setName, step = null) {
   const stationName = step ? stepStation(station.name, step.label ?? step.name) : station.name;
   const frameNotes = [];
   let held, frame = null, frameLog = null;
-  if (shadows) {
+  // A kind with a temporal dither (kinds/<fixture>.mjs `dither`): one armed engine frame at its phase, for every set.
+  const dither = o.kind?.dither && !step?.act ? o.kind.dither : null;
+  if (dither) {
+    held = await page.evaluate(engineCall(holdStation, station));
+    frame = await page.evaluate(phaseCapture(shadows ? [key, SHADOW_CAPTURE] : [key], dither));
+    if (frame.after - frame.before !== 1) frameNotes.push(`one armed engine frame at frame ${dither.phase} modulo ${dither.period} was asked for: the clock moved ${frame.after - frame.before} frame(s) between the two callbacks`);
+  } else if (shadows) {
     if (!step) held = await page.evaluate(engineCall(holdStation, station));
     frame = await page.evaluate(call(captureOneFrame, "globalThis", JSON.stringify([key, SHADOW_CAPTURE]), actSource(step, station)));
     if (step) held = await page.evaluate(engineCall(holdStation, station));
@@ -313,6 +350,7 @@ async function capture(page, o, at, station, setName, step = null) {
   if (o.pngs) await page.locator("canvas").first().screenshot({ path: join(folder, "canvas.png") }).catch((err) => notes.push(`the canvas screenshot failed: ${err.message.split("\n")[0]}`));
   const record = { arm: at.arm, load: at.load, station: stationName, set: setName, capture: at.capture, step: step?.name ?? null, stepLabel: step?.label ?? null, stepIndex: step?.index ?? null, held, targets, notCompared: skipped, passes: found.passes, labelled: found.labelled ?? null, notes };
   if (at.arm === "core") Object.assign(record, { views: found.views ?? null, cameraTargets });
+  if (dither) record.phase = { ...dither, ...frame };
   if (shadow) Object.assign(record, { frame, frameLog, shadowLayers: shadow.layers, shadowFrames: shadow.frames, shadowLabelled: shadow.labelled, shadowScene: shadow.scene });
   writeFileSync(join(folder, "capture.json"), JSON.stringify(record, null, 2));
   const listed = [...targets.map((t) => t.key), ...(shadow?.layers ?? []).map((l) => `${l.target} (${layerWord(l.state)})`)];
@@ -356,11 +394,14 @@ async function load(browser, url, o, at, facts) {
   const warnings = new Map(); // the page's [myco] warnings, once each, with how often
   const tier = o.tier === "harness" ? HARNESS_TIER_VALUES : null;
   const withShadows = o.sets.some((s) => SETS[s].shadows);
+  // A kind's fade step runs in its set on the harness's crossfade tier (only with the harness tiers).
+  const fades = !!(o.kind?.fade && o.sets.includes(o.kind.fade.set));
+  const kinds = kindSession(o.kind ?? null, at, (line) => console.log(`${PREFIX} ${line}`));
   try {
     // The served project (project.mjs): the export on disk is not touched.
     await context.route("**/project/project.json", async (route) => {
       const response = await route.fetch();
-      const patched = harnessProject(await response.json(), { tier, pause: o.pause, shadowTier: tier && withShadows ? HARNESS_SHADOW_TIER_VALUES : null });
+      const patched = harnessProject(await response.json(), { tier, pause: o.pause, shadowTier: tier && withShadows ? HARNESS_SHADOW_TIER_VALUES : null, extraTiers: tier && fades ? [HARNESS_FADE_TIER_VALUES] : [] });
       facts.projectNotes = patched.notes;
       facts.held = patched.held;
       await route.fulfill({ response, json: patched.project });
@@ -393,6 +434,7 @@ async function load(browser, url, o, at, facts) {
     const switched = await page.evaluate(() => globalThis.__mycoHarnessSwitch);
     if (!switched?.set) throw new Error(`Graphics.renderCore.frame could not be set to ${at.arm === "core"} before the World: ${switched?.error ?? "the player never published the engine"}`);
     if (!facts.held) await page.evaluate(() => void (globalThis.__myco.Time.timeScale = 0));
+    await kinds.settle(page, "warm"); // the kind idle (kinds/<fixture>.mjs `idle`): streamed, spawned, levels chosen
     const records = [];
     const arm = { arm: at.arm, quality: null, switches: null, qualities: {} };
     for (const setName of o.sets) {
@@ -405,16 +447,31 @@ async function load(browser, url, o, at, facts) {
       for (const station of o.stations) {
         await page.evaluate(engineCall(holdStation, station));
         await presented(page, o.hold);
+        await kinds.settle(page, `${setName} ${station.name}`);
         for (let c = 0; c < o.captures; c++) {
           if (c > 0) await presented(page, o.between);
           records.push(await capture(page, o, { ...at, capture: c }, station, setName));
         }
+        await kinds.read(page, setName, station.name);
       }
       if (SETS[setName].shadows && o.sequence.length) records.push(...(await captureSequence(page, o, at, o.stations[0], setName)));
+      if (fades && tier && o.kind.fade.set === setName) {
+        const station = o.stations[0];
+        const faded = await kinds.fade(page, {
+          set: setName,
+          station,
+          tier: setTier,
+          fadeTier: HARNESS_FADE_TIER,
+          hold: () => page.evaluate(engineCall(holdStation, station)),
+          wait: () => presented(page, o.hold),
+          capture: (step) => capture(page, o, { ...at, capture: 0 }, station, setName, step),
+        });
+        if (faded) records.push(faded);
+      }
     }
     if (errors.length) records[0]?.notes.push(...errors.map((e) => `${at.arm} load ${at.load}: ${e}`));
     if (!facts.browserVersion) facts.browserVersion = browser.version();
-    return { records, arm, warnings: [...warnings].map(([text, count]) => ({ text, count })) };
+    return { records, arm, kinds: kinds.record, warnings: [...warnings].map(([text, count]) => ({ text, count })) };
   } finally {
     await context.close();
   }
@@ -485,11 +542,13 @@ export async function main(argv) {
   const server = await serve(o.build, o.port, null, null, null);
   const facts = { projectNotes: [], held: false };
   const captures = [], arms = new Map(), problems = [];
+  const kinds = { fixture: o.kind?.fixture ?? null, what: o.kind?.what ?? null, dither: o.kind?.dither ?? null, waits: [], fades: [], stations: [] };
   try {
     for (const at of loadOrder(o.arms, o.loads)) {
       try {
-        const { records, arm, warnings } = await load(browser, `${server.url}index.html`, o, at, facts);
+        const { records, arm, warnings, kinds: seen } = await load(browser, `${server.url}index.html`, o, at, facts);
         captures.push(...records);
+        for (const k of ["waits", "fades", "stations"]) kinds[k].push(...seen[k]);
         const a = arms.get(at.arm) ?? { arm: at.arm, loads: 0, quality: arm.quality, qualities: arm.qualities, switches: arm.switches, warnings: [] };
         for (const w of warnings) {
           const seen = a.warnings.find((x) => x.text === w.text);
@@ -522,6 +581,7 @@ export async function main(argv) {
     }
   }
   if (held.length) problems.push(`the scene was not held: ${held.length} difference(s) between captures (listed above)`);
+  problems.push(...kindProblems(kinds));
   const notNear = floorsNotNearZero(rows);
   if (notNear.length) problems.push(`the noise floor is not near zero at ${notNear.length} target(s): something still moves between frames or loads`);
   const run = {
@@ -551,6 +611,7 @@ export async function main(argv) {
     sequence: o.sets.some((s) => SETS[s].shadows) ? o.sequence : [],
     shadowIdle: idleShadowLayers(captures),
     shadowAssumptions: o.sets.some((s) => SETS[s].shadows) ? SHADOW_ASSUMPTIONS : [],
+    kinds,
     problems,
   };
   const text = reportText(run);

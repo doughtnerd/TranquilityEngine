@@ -2,12 +2,13 @@
 // a camera draws. Pure. A station is the camera as the scene places it, turned by a yaw and a pitch in degrees, set
 // through the public Transform API in the page (page.mjs `holdStation`), so both renderers draw the same views.
 
-/** The stations when none are named: the scene's camera, and the same camera turned 15° to the left. */
+/** The stations when none are named: the scene's camera, and the same camera turned 15° to its right. */
 export const DEFAULT_STATIONS = Object.freeze(["scene", "yaw15"]);
 
 /**
  * A station from its name: `scene` (the camera as authored), or the authored camera turned: `yaw<deg>` about the
- * vertical (positive turns left, the engine's right-handed y-up rotation), `pitch<deg>` about the camera's own x axis,
+ * vertical (positive turns right: `Transform.rotateY`, "positive yaws right"; the engine is left-handed, +Y up, +Z
+ * forward, its screen's right the camera's +X, fixtures/instances3d.mjs `viewAt`), `pitch<deg>` about the camera's own x axis,
  * or both, `yaw15pitch-5`. Throws for a name that is neither.
  */
 export function parseStation(name) {

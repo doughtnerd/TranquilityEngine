@@ -23,7 +23,7 @@ export const FIXTURE_DIR = fileURLToPath(new URL("./basic3d/", import.meta.url))
 /** The camera as the scene places it: 2.5 m up, 8 m in front of the middle, looking along +Z, pitched 12° down. */
 export const CAMERA = Object.freeze({ position: [0, 2.5, -8], pitch: 12, fieldOfView: 55, aspect: 16 / 9, near: 0.1 });
 
-/** The way the sun's light travels (unit): from the camera's upper left, to the right, down and away. */
+/** The way the sun's light travels (unit): from the camera's upper right, to the left (-X: the screen's right is +X), down and away. */
 export const SUN_TRAVELS = unit([-0.6, -0.55, 0.35]);
 
 // --- small maths ----------------------------------------------------------------------------------------------------
@@ -404,7 +404,8 @@ export function layoutProblems(list = objects(), stations = parseStations(DEFAUL
   for (const s of stations) {
     // The station turns the camera about the world's vertical (page.mjs `holdStation`: `rotateY(yaw, "parent")`).
     const yaw = s.yaw, pitch = CAMERA.pitch + s.pitch;
-    const forward = turn([0, 0, 1], yaw, pitch), up = turn([0, 1, 0], yaw, pitch), right = turn([-1, 0, 0], yaw, pitch);
+    // The screen's right is the camera's +X (left-handed: instances3d.mjs `viewAt`); the test below is symmetric anyway.
+    const forward = turn([0, 0, 1], yaw, pitch), up = turn([0, 1, 0], yaw, pitch), right = turn([1, 0, 0], yaw, pitch);
     for (const o of drawn) {
       const out = new Set();
       for (const c of corners(SHAPE[o.mesh])) {
