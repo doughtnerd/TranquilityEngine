@@ -51,8 +51,8 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use render_abi::tables::{
-    geometry_targets, material_flags, material_surface, mesh_index_format, mesh_vertex_layout,
-    pass_kind, pass_name, surface_flags,
+    material_flags, material_surface, mesh_index_format, mesh_vertex_layout, pass_kind, pass_name,
+    surface_flags,
 };
 use render_abi::{
     Batch, Capacities, Drawable, Instance, Material, Mesh, Pass, PassRange, Status, Submesh, View,
@@ -165,10 +165,12 @@ pub struct GbufferState {
     /// sampler.
     white: Option<PooledTexture>,
     sampler: SamplerId,
-    /// The device buffers and the bytes each holds.
+    /// The device buffers.
     view_buffer: Option<PooledBuffer>,
     material_buffer: Option<PooledBuffer>,
     instance_buffer: Option<PooledBuffer>,
+    /// The bytes each holds.
+    held: Held,
     /// What [`reserve`] asked them to hold.
     want_views: u32,
     want_materials: u32,
@@ -210,6 +212,7 @@ impl Default for GbufferState {
             view_buffer: None,
             material_buffer: None,
             instance_buffer: None,
+            held: Held::default(),
             want_views: 1,
             want_materials: 1,
             want_instances: 1,
@@ -392,7 +395,7 @@ impl Rows {
     /// The tables as the frame's plan left them. `None` once the scene has reserved again, and on a skipped frame.
     fn of(frame: &FrameContext) -> Option<Rows> {
         let scene = &frame.scene;
-        if scene.rows(u32::from(Pass::DESC.id)) == 0 || scene.rows(u32::from(View::DESC.id)) == 0 {
+        if scene.rows(Pass::DESC.id) == 0 || scene.rows(View::DESC.id) == 0 {
             return None;
         }
         let passes = scene.passes();
@@ -785,9 +788,6 @@ pub fn setup(
     }
     builder.depth(names::DEPTH, DepthLoad::Clear(CLEAR_DEPTH), true);
     state.pass = builder.id();
-    // the view rows the frame names: `geometry_targets` beyond the five f1 writes (blur velocity, D11b′; the
-    // reactive value rides in the velocity's blue on an upscaling camera, CM6) change nothing yet
-    let _ = geometry_targets::BLUR_VELOCITY;
 }
 
 /// Makes what the pass keeps on `frame`'s device the first time it draws on it: the layouts (a new generation, whose
@@ -908,6 +908,7 @@ fn attach<D: Device>(state: &mut GbufferState, frame: &mut CoreFrame<'_, D>) -> 
     state.view_buffer = None;
     state.material_buffer = None;
     state.instance_buffer = None;
+    state.held = Held::default();
     state.generation = if state.generation + 1 >= GENERATIONS {
         1
     } else {
@@ -958,24 +959,8 @@ fn upload<D: Device>(
     frame: &mut CoreFrame<'_, D>,
 ) -> Option<[render_device::BindGroupId; 3]> {
     let stride = u64::from(UNIFORM_STRIDE);
-    let mut held = Held {
-        views: if state.view_buffer.is_some() {
-            u64::from(state.want_views) * stride
-        } else {
-            0
-        },
-        materials: if state.material_buffer.is_some() {
-            u64::from(state.want_materials) * stride
-        } else {
-            0
-        },
-        instances: if state.instance_buffer.is_some() {
-            u64::from(state.want_instances) * INSTANCE_STRIDE as u64
-        } else {
-            0
-        },
-    };
-    // a buffer held is as large as the last `reserve` it was made after: grown when the capacities grew
+    let mut held = state.held;
+    // a buffer is made again, larger, when the capacities grew
     let views = buffer(
         frame,
         state.view_buffer.take(),
@@ -1003,6 +988,7 @@ fn upload<D: Device>(
         &mut held.instances,
     )?;
     state.instance_buffer = Some(instances);
+    state.held = held;
 
     let device = &mut *frame.device;
     let view_bytes = state.view_rows as usize * UNIFORM_STRIDE as usize;
