@@ -37,19 +37,19 @@ impl PassSet {
     pub(super) fn range(first: usize, last: usize) -> PassSet {
         let mut set = PassSet::EMPTY;
         for (at, word) in set.0.iter_mut().enumerate() {
-            let (low, high) = (at * 64, at * 64 + 63);
-            if last < low || first > high {
-                continue;
-            }
-            let from = first.saturating_sub(low);
-            let to = last.min(high) - low;
-            // bits `from..=to` of the word
-            let below_to = if to == 63 {
-                u64::MAX
-            } else {
-                (1 << (to + 1)) - 1
+            let low = at * 64;
+            // the word's bits at `first` and above, and at `last` and below
+            let from = match first.checked_sub(low) {
+                None => u64::MAX,
+                Some(shift) if shift < 64 => u64::MAX << shift,
+                Some(_) => 0,
             };
-            *word = below_to & !((1 << from) - 1);
+            let to = match last.checked_sub(low) {
+                None => 0,
+                Some(above) if above < 64 => u64::MAX >> (63 - above),
+                Some(_) => u64::MAX,
+            };
+            *word = from & to;
         }
         set
     }

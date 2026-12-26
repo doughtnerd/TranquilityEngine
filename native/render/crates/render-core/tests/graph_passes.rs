@@ -537,20 +537,36 @@ fn a_typical_frame_compiles_as_it_did_with_room_for_64() {
 #[test]
 #[ignore]
 fn time_the_compile_of_a_30_pass_frame() {
+    let posts = names("post", 20);
+    time_compile("30 passes", 10_000, 29, |graph| {
+        typical_frame(graph, &posts);
+    });
+}
+
+/// The shadow frame's compile, timed as [`time_the_compile_of_a_30_pass_frame`] is (1,000 runs of 215 passes).
+#[test]
+#[ignore]
+fn time_the_compile_of_the_215_pass_shadow_frame() {
+    let posts = names("post", 18);
+    time_compile("215 passes", 1_000, 214, |graph| {
+        shadow_frame(graph, &posts);
+    });
+}
+
+/// `runs` steady frames of `setup`'s passes (`running` of them run), only `graph::compile` timed; prints the time a
+/// compile.
+fn time_compile(what: &str, runs: u32, running: usize, setup: impl Fn(&mut GraphState)) {
     use render_core::gpu;
     use render_device::Device;
-    let posts = names("post", 20);
     let mut host = Host::new(1280, 720);
     let mut device = NullDevice::new();
-    host.frame(&mut device, |graph| typical_frame(graph, &posts));
-    let running: Vec<_> = host.graph.order().map(|(_, name)| name).collect();
-    assert_eq!(running.len(), 29, "{running:?}");
+    host.frame(&mut device, &setup);
+    assert_eq!(host.graph.order().count(), running);
     let mut compiling = std::time::Duration::ZERO;
-    const RUNS: u32 = 10_000;
-    for _ in 0..RUNS {
+    for _ in 0..runs {
         gpu::run(&mut host.gpu, &mut host.frame);
         render_core::graph::begin(&mut host.graph, &host.frame);
-        typical_frame(&mut host.graph, &posts);
+        setup(&mut host.graph);
         let started = std::time::Instant::now();
         let status = render_core::graph::compile(
             &mut host.graph,
@@ -565,8 +581,8 @@ fn time_the_compile_of_a_30_pass_frame() {
         device.take_log();
     }
     println!(
-        "graph::compile of 30 passes: {:.3} us a compile over {RUNS} runs ({:.1} ms in all)",
-        compiling.as_secs_f64() * 1e6 / f64::from(RUNS),
+        "graph::compile of {what}: {:.3} us a compile over {runs} runs ({:.1} ms in all)",
+        compiling.as_secs_f64() * 1e6 / f64::from(runs),
         compiling.as_secs_f64() * 1e3
     );
 }
