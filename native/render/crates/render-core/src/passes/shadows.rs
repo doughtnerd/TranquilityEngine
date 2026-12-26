@@ -76,6 +76,15 @@
 //! (`CACHED`, nothing to draw): then one pass makes the arrays and draws nothing, so the kept layers survive and the
 //! colour pass still reads them.
 //!
+//! **Room.** The graph holds [`graph::MAX_PASSES`] passes a frame (64: its pass sets are bit masks), and a row is a
+//! pass, so a frame with many maps to draw (a tier's first frame, every cascade and face at once) has more rows than
+//! room. The pass declares only the rows that fit beside the passes after it ([`passes_after_shadows`]) and the local
+//! shadow pass's share (its rows, at most half the room, and one pass for its arrays), in whole layers (a layer's
+//! rows, its save and restore with them, or none), the nearest cascade of every cascaded light first, the main light
+//! first ([`choose_layers`]). A layer left out is told to the plan (`ShadowPlanner::forget_layers`, in [`execute`]) as
+//! one drawn without its casters is, so it is never kept as drawn and is drawn on a later frame, once the layers drawn
+//! before it are kept; until then the colour pass samples what the layer held.
+//!
 //! **Executing** ([`execute`]): one encoder, the rows in order. A copy row is the graph's copy ([`graph::copy`],
 //! `Device::texture_copy`, ruling (b)). A cascade row is one render pass (more when its commands outgrow their room,
 //! the later ones loading), its draws the casters stage's ranges for the row (`PassSpan`, table 10, the instance
@@ -259,6 +268,9 @@ pub struct ShadowsState {
     instance_count: u32,
     /// The device pass's commands.
     commands: Vec<PassCommand>,
+    /// The layers whose rows `setup` left out of the graph this frame for want of room (the module's notes, "Room"),
+    /// bit `n` layer `n`: what `execute` tells the plan to forget.
+    deferred: u32,
 }
 
 impl Default for ShadowsState {
@@ -283,6 +295,7 @@ impl Default for ShadowsState {
             instance_base: 0,
             instance_count: 0,
             commands: Vec::new(),
+            deferred: 0,
         }
     }
 }
@@ -788,7 +801,8 @@ fn fill_receiver(state: &mut ShadowsState, c: &Columns<'_>, frame: &FrameContext
     state.receiver.count = count as u32;
 }
 
-/// Declares the frame's cascade rows into the graph (one pass a row, the module's notes), plans their draws and asks
+/// Declares the frame's cascade rows into the graph (one pass a row, as many layers' rows as there is room for: the
+/// module's notes), plans their draws and asks
 /// for their pipeline keys, before the pipeline manager is serviced; first of the core frame's passes. Fills the
 /// receiver. Allocates nothing. A frame with no row of the pass's (and no cascade kept whole) declares nothing.
 pub fn setup(
@@ -807,6 +821,7 @@ pub fn setup(
     state.instance_base = 0;
     state.instance_count = 0;
     state.receiver = ShadowsInputs::default();
+    state.deferred = 0;
     let rows = Rows::of(frame);
     let c = columns(&rows);
     let ours = (0..c.pass_kind.len()).any(|row| is_ours(&c, row));
@@ -851,23 +866,45 @@ pub fn setup(
         state.instance_count = high - low;
     }
 
+    // The room (the module's notes): whole layers, nearest cascades and the main light first, as many as fit.
+    let mut wanted = [0u8; LAYERS];
+    for row in 0..c.pass_kind.len() {
+        if let Some(target) = performed(&c, row, layers) {
+            wanted[target as usize] = wanted[target as usize].saturating_add(1);
+        }
+    }
+    let room = graph::MAX_PASSES
+        .saturating_sub(usize::from(graph.mark()) + passes_after_shadows(graph, frame));
+    let local = super::local_shadows::rows_wanted(frame);
+    let local_share = if local == 0 {
+        0
+    } else {
+        1 + local.min(room / 2)
+    };
+    let (chosen, deferred) = choose_layers(
+        &wanted,
+        lights as usize,
+        cascades as usize,
+        room.saturating_sub(local_share),
+    );
+    state.deferred = deferred;
+
     let mut created = false;
     for row in 0..c.pass_kind.len() {
-        if !is_ours(&c, row) || state.steps.len() == state.steps.capacity() {
+        let Some(target) = performed(&c, row, layers) else {
+            continue;
+        };
+        let bit = layer_bit(target as u16);
+        if chosen & bit == 0 {
+            continue;
+        }
+        if state.steps.len() == state.steps.capacity() {
+            state.deferred |= bit;
             continue;
         }
         let kind = c.pass_kind[row];
-        let target = u32::from(c.pass_target_layer[row]);
         let source = u32::from(c.pass_source_layer[row]);
-        if target >= layers || (kind != pass_kind::CASCADE && source >= layers) {
-            continue;
-        }
         let view = c.pass_view[row] as usize;
-        if kind == pass_kind::CASCADE
-            && (!is_cascade(&c, view) || c.view_flags[view] & cascade_flags::REVERSE_Z != 0)
-        {
-            continue;
-        }
         let mut builder = graph.add_pass(NAME);
         if !created {
             builder
@@ -1246,6 +1283,11 @@ fn material_group<D: Device>(
 /// A draw whose pipeline is not ready, or whose cutout texture is not bound, is skipped. Allocates nothing on the
 /// core's heap. A frame that declared nothing does nothing.
 pub fn execute<D: Device>(state: &mut ShadowsState, frame: &mut CoreFrame<'_, D>) -> Status {
+    // the layers left for a later frame (the module's notes, "Room"): the plan draws them again rather than keep them
+    let deferred = core::mem::take(&mut state.deferred);
+    if deferred != 0 {
+        frame.frame.shadow_plan.forget_layers(deferred);
+    }
     if state.steps.is_empty() {
         return Status::Ok;
     }
@@ -1268,6 +1310,61 @@ pub fn execute<D: Device>(state: &mut ShadowsState, frame: &mut CoreFrame<'_, D>
 /// Layer `layer`'s bit in a mask of `shadow.cascades`' layers (at most 16 of them).
 fn layer_bit(layer: u16) -> u32 {
     1u32.checked_shl(u32::from(layer)).unwrap_or(0)
+}
+
+/// The layers `shadow.cascades` has at most: a cascade each of every cascaded light.
+const LAYERS: usize = (names::MAX_CASCADED_LIGHTS * names::MAX_CASCADES) as usize;
+
+/// Pass row `row`'s layer of `shadow.cascades` (of `layers`) when the pass performs it (the module's notes, "Which
+/// rows"): one of its kinds, inside the arrays, a cascade's view a cascade that is not reverse-Z.
+fn performed(c: &Columns<'_>, row: usize, layers: u32) -> Option<u32> {
+    if !is_ours(c, row) {
+        return None;
+    }
+    let kind = c.pass_kind[row];
+    let target = u32::from(c.pass_target_layer[row]);
+    let source = u32::from(c.pass_source_layer[row]);
+    if target >= layers || (kind != pass_kind::CASCADE && source >= layers) {
+        return None;
+    }
+    let view = c.pass_view[row] as usize;
+    if kind == pass_kind::CASCADE
+        && (!is_cascade(c, view) || c.view_flags[view] & cascade_flags::REVERSE_Z != 0)
+    {
+        return None;
+    }
+    Some(target)
+}
+
+/// The graph passes the core frame's modules after the shadow passes declare at most this frame: the geometry, colour
+/// and tone map passes one each and one more each for every own target set the frame has (`scene::own_targets`), the
+/// present pass one. What the shadow passes leave them of [`graph::MAX_PASSES`] (the module's notes, "Room").
+pub(super) fn passes_after_shadows(graph: &GraphState, frame: &FrameContext) -> usize {
+    4 + 3 * super::scene::own_targets(frame, graph.surface_size()).count()
+}
+
+/// The layers whose rows the frame declares, and those it leaves for a later frame, each a mask (bit `n` layer `n`),
+/// from `wanted` (the rows each layer has this frame; 0: none) and `room` graph passes: whole layers, the nearest
+/// cascade of every light first (in slot order: the main light first), then the next cascade of each, a layer taken
+/// whenever its rows still fit.
+fn choose_layers(wanted: &[u8; LAYERS], lights: usize, cascades: usize, room: usize) -> (u32, u32) {
+    let (mut chosen, mut deferred, mut taken) = (0u32, 0u32, 0usize);
+    for cascade in 0..cascades {
+        for slot in 0..lights {
+            let layer = slot * cascades + cascade;
+            let rows = usize::from(wanted.get(layer).copied().unwrap_or(0));
+            if rows == 0 {
+                continue;
+            }
+            if taken + rows <= room {
+                taken += rows;
+                chosen |= layer_bit(layer as u16);
+            } else {
+                deferred |= layer_bit(layer as u16);
+            }
+        }
+    }
+    (chosen, deferred)
 }
 
 /// [`execute`]'s work. Adds to `forget` the layers the plan's cache must not keep: a cleared layer some of whose draws
@@ -1564,8 +1661,32 @@ mod tests {
     use render_abi::tables::{CASCADED_LIGHTS_MOST, CASCADES_MOST};
     use render_shader::colour::{SHADOW_CASCADES, SHADOW_LIGHTS};
 
-    use super::{key, parts, receiver, ShadowsState, GENERATIONS};
+    use super::{choose_layers, key, parts, receiver, ShadowsState, GENERATIONS, LAYERS};
     use crate::pipeline::keys;
+
+    #[test]
+    fn rows_past_the_room_leave_whole_layers_for_later_the_nearest_cascades_and_main_light_first() {
+        // four lights of four cascades, every layer drawn whole (one row) but the main light's nearest, drawn over a
+        // restore with its save (three rows): 18 rows in 10 passes of room
+        let mut wanted = [1u8; LAYERS];
+        wanted[0] = 3;
+        let (chosen, deferred) = choose_layers(&wanted, 4, 4, 10);
+        // the nearest cascade of each light (layers 0, 4, 8, 12: 6 rows), then the next of each (1, 5, 9, 13: 4 rows)
+        let nearest_two = 0b0011_0011_0011_0011;
+        assert_eq!(chosen, nearest_two);
+        assert_eq!(deferred, 0xFFFF & !nearest_two);
+        // a layer that does not fit is passed over whole, and a later one that does is still taken
+        let (chosen, deferred) = choose_layers(&wanted, 4, 4, 2);
+        assert_eq!(
+            (chosen, deferred),
+            (0b0001_0001_0000, 0xFFFF & !0b0001_0001_0000)
+        );
+        // a layer with no row is neither
+        let none = [0u8; LAYERS];
+        assert_eq!(choose_layers(&none, 4, 4, 0), (0, 0));
+        // room for all: all
+        assert_eq!(choose_layers(&wanted, 4, 4, 18), (0xFFFF, 0));
+    }
 
     #[test]
     fn the_receiver_holds_the_layouts_limits_and_no_light_before_a_frame() {

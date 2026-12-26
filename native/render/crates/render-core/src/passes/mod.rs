@@ -215,6 +215,7 @@ pub fn execute_core_frame<D: Device>(
     }
     let status = graph::compile(graph, frame, gpu, device);
     if !status.is_ok() {
+        frame.shadow_plan.forget_all(); // no shadow pass runs: nothing the plan kept as drawn was
         return status;
     }
     if pipeline::service(pipeline, gpu, frame, device, &core_pipelines(state)).is_err() {

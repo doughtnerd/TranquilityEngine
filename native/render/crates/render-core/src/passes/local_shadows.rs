@@ -37,6 +37,13 @@
 //! pass, every local view `CACHED`) declares one pass that makes the arrays, so what they hold survives. A frame with no
 //! local view declares nothing, and the arrays go.
 //!
+//! **Room.** A row is a graph pass and the graph holds 64 a frame (`passes/shadows.rs`' notes, "Room"): the pass
+//! declares whole faces (a face's rows, its save and restore with them, or none) in row order (the plan's light
+//! order) while they fit in what the cascade pass left beside the passes after this one and one pass for the arrays;
+//! the cascade pass leaves it at least its rows or half the room. A face left out is told to the plan
+//! (`ShadowPlanner::forget_local`, in [`execute`]) as one drawn without its casters is, so it is never kept as drawn
+//! and is drawn on a later frame, once the faces drawn before it are kept.
+//!
 //! **Executing** ([`execute`]): one encoder, the rows in order; a draw row's draws are the casters stage's ranges for
 //! the row, each submesh whose material casts and is opaque or a cutout, as the cascade pass draws them (cutouts
 //! alpha-tested with their base colour texture, two-sided materials uncull, a range of both handednesses drawn twice,
@@ -242,6 +249,9 @@ pub struct LocalShadowsState {
     instance_base: u32,
     instance_count: u32,
     commands: Vec<PassCommand>,
+    /// The faces (light row, face) whose rows `setup` left out of the graph this frame for want of room (the module's
+    /// notes, "Room"): what `execute` tells the plan to forget.
+    deferred: Vec<(u32, u8)>,
 }
 
 impl Default for LocalShadowsState {
@@ -265,6 +275,7 @@ impl Default for LocalShadowsState {
             instance_base: 0,
             instance_count: 0,
             commands: Vec::new(),
+            deferred: Vec::new(),
         }
     }
 }
@@ -276,6 +287,7 @@ pub fn reserve(state: &mut LocalShadowsState, capacities: &Capacities) -> Status
     let materials = capacities.materials.max(1);
     state.want = [passes, materials, capacities.instances.max(1)];
     let fits = room(&mut state.steps, passes as usize)
+        && room(&mut state.deferred, passes as usize)
         && room(&mut state.draws, draws_of(capacities))
         && fill(&mut state.uniforms, (passes * UNIFORM_STRIDE) as usize, 0)
         && fill(
@@ -435,6 +447,16 @@ fn row_work(c: &Columns<'_>, row: usize) -> Option<Work> {
         }
         _ => None,
     }
+}
+
+/// The frame's pass rows this pass would perform with room for all (spot maps, point faces, their saves and restores):
+/// the share of the graph's room the cascade pass leaves it (`shadows::setup`, the module's notes, "Room").
+pub(super) fn rows_wanted(frame: &FrameContext) -> usize {
+    let rows = Rows::of(frame);
+    let c = columns(&rows);
+    (0..c.pass_kind.len())
+        .filter(|&row| row_work(&c, row).is_some())
+        .count()
 }
 
 /// Light `light`'s place among the frame's shadowed lights (every light a cascade view row names), in light row order:
@@ -779,6 +801,7 @@ pub fn setup(
     state.material_high = 0;
     state.instance_base = 0;
     state.instance_count = 0;
+    state.deferred.clear();
     let rows = Rows::of(frame);
     let c = columns(&rows);
     let maps = Maps::of(&c);
@@ -806,13 +829,45 @@ pub fn setup(
         state.instance_count = high - low;
     }
 
+    // The room (the module's notes): the graph's passes left after the cascade pass's, less the passes after this one
+    // and one for the arrays no row makes; whole faces in row order, as many as fit.
+    let room = graph::MAX_PASSES.saturating_sub(
+        usize::from(graph.mark()) + super::shadows::passes_after_shadows(graph, frame) + 1,
+    );
+    let (mut used, mut run_end, mut run_taken) = (0usize, 0usize, false);
     let (mut spot_made, mut point_made, mut depth_made) = (false, false, false);
     for row in 0..c.pass_kind.len() {
         let Some(work) = row_work(&c, row) else {
             continue;
         };
-        if state.steps.len() == state.steps.capacity() {
-            break;
+        if row >= run_end {
+            // a face's rows, one after another (the plan writes a layer's together): all declared, or none
+            run_end = row + 1;
+            while run_end < c.pass_kind.len()
+                && row_work(&c, run_end).is_some()
+                && c.pass_target[run_end] == c.pass_target[row]
+                && c.pass_target_layer[run_end] == c.pass_target_layer[row]
+            {
+                run_end += 1;
+            }
+            let rows = run_end - row;
+            run_taken = used + rows <= room && state.steps.len() + rows <= state.steps.capacity();
+            if run_taken {
+                used += rows;
+            } else if let Some(&light) = c.view_light.get(c.pass_view[row] as usize) {
+                let point = c.pass_target[row] == shadow_target::POINT;
+                let face = if point {
+                    (u32::from(c.pass_target_layer[row]) % FACES) as u8
+                } else {
+                    0
+                };
+                if state.deferred.len() < state.deferred.capacity() {
+                    state.deferred.push((light, face));
+                }
+            }
+        }
+        if !run_taken {
+            continue;
         }
         let point = c.pass_target[row] == shadow_target::POINT;
         let layers = if point { point_layers } else { spot_layers };
@@ -1265,6 +1320,11 @@ fn material_group<D: Device>(
 /// draw whose pipeline is not ready, or whose cutout texture is not bound, is skipped, and its face forgotten by the
 /// plan's cache. Allocates nothing on the core's heap. A frame that declared nothing does nothing.
 pub fn execute<D: Device>(state: &mut LocalShadowsState, frame: &mut CoreFrame<'_, D>) -> Status {
+    // the faces left for a later frame (the module's notes, "Room"): the plan draws them again rather than keep them
+    for &(light, face) in &state.deferred {
+        frame.frame.shadow_plan.forget_local(light, face);
+    }
+    state.deferred.clear();
     if state.steps.is_empty() {
         return Status::Ok;
     }

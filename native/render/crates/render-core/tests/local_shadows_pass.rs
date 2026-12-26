@@ -1150,3 +1150,319 @@ fn a_face_whose_list_finds_the_tables_full_is_never_kept_empty_and_the_core_says
     assert_eq!(said.len(), 1, "said once: {said:?}");
     assert_eq!(said[0].arg, 1, "in the first frame cut short");
 }
+
+// --- More rows than the graph's passes -------------------------------------------------------------------------------
+
+/// Point lights in a row 4 m apart over a casting floor, every face a row on the first frames: 12 × 6 = 72 faces, more
+/// than the graph's 64 passes less the scene's.
+const MANY_POINTS: usize = 12;
+
+fn many_points() -> Scene {
+    let mut scene = Scene::with(|c| {
+        c.lights = 16;
+        c.cascades = 128;
+        c.passes = 300;
+        c.instances = 512;
+        c.ranges = 512;
+    });
+    for light in 0..MANY_POINTS {
+        scene.point([light as f32 * 4.0 - 22.0, 3.0, 0.0]);
+    }
+    let material = scene.opaque();
+    scene.caster(material, [0.0, -1.0, 0.0], 60.0);
+    scene
+}
+
+/// The point faces (place × 6 + face) whose render passes `log` holds.
+fn faces_drawn(log: &render_null::DrawLog) -> Vec<u32> {
+    labelled(log, POINT)
+        .iter()
+        .map(|pass| point_layer(pass).1)
+        .collect()
+}
+
+#[test]
+fn more_face_rows_than_the_graph_holds_draw_the_first_lights_first_and_the_rest_over_the_next_frames(
+) {
+    let mut scene = many_points();
+    let faces = (MANY_POINTS * 6) as u32;
+    // every frame compiles (`end` asserts `Ok`): no frame declares more passes than the graph holds
+    let mut log = scene.end();
+    let first = faces_drawn(&log);
+    assert!(
+        !first.is_empty() && first.len() < faces as usize,
+        "{first:?}"
+    );
+    // the first lights' faces, in row order
+    assert_eq!(first, (0..first.len() as u32).collect::<Vec<_>>());
+    assert!(errors(&mut scene.host).is_empty());
+
+    let mut drawn = vec![false; faces as usize];
+    for frame in 0..PATIENCE * 2 {
+        // no face is kept before a frame drew it
+        for row in 0..faces as usize {
+            let (_, layer, flags) = scene.view_row(row);
+            assert!(flags & cascade_flags::LOCAL_POINT != 0);
+            if flags & cascade_flags::CACHED != 0 {
+                assert!(
+                    drawn[usize::from(layer)],
+                    "frame {frame}: face {layer} kept before it was drawn"
+                );
+            }
+        }
+        for face in faces_drawn(&log) {
+            drawn[face as usize] = true;
+        }
+        if drawn.iter().all(|&d| d) && faces_drawn(&log).is_empty() {
+            break;
+        }
+        log = scene.frame();
+    }
+    assert!(
+        drawn.iter().all(|&d| d),
+        "every face drawn over the frames: {drawn:?}"
+    );
+    assert!(
+        faces_drawn(&log).is_empty(),
+        "and then kept: {:?}",
+        faces_drawn(&log)
+    );
+}
+
+/// The test device that refuses every texture: a frame that makes one has its graph refused (`GraphErrorKind::Device`).
+struct NoTextures<'a>(&'a mut Watched);
+
+impl Device for NoTextures<'_> {
+    fn caps(&self) -> render_device::Caps {
+        self.0.caps()
+    }
+    fn epoch(&self) -> u32 {
+        self.0.epoch()
+    }
+    fn poll(&mut self) {
+        self.0.poll()
+    }
+    fn buffer_create(
+        &mut self,
+        desc: &render_device::BufferDesc<'_>,
+    ) -> render_device::DeviceResult<render_device::BufferId> {
+        self.0.buffer_create(desc)
+    }
+    fn buffer_write(
+        &mut self,
+        buffer: render_device::BufferId,
+        offset: u64,
+        data: &[u8],
+    ) -> render_device::DeviceResult<()> {
+        self.0.buffer_write(buffer, offset, data)
+    }
+    fn buffer_destroy(&mut self, buffer: render_device::BufferId) {
+        self.0.buffer_destroy(buffer)
+    }
+    fn texture_create(
+        &mut self,
+        _: &render_device::TextureDesc<'_>,
+    ) -> render_device::DeviceResult<TextureId> {
+        Err(render_device::DeviceError::OutOfMemory)
+    }
+    fn texture_write(
+        &mut self,
+        texture: TextureId,
+        write: &render_device::TextureWrite,
+        data: &[u8],
+    ) -> render_device::DeviceResult<()> {
+        self.0.texture_write(texture, write, data)
+    }
+    fn texture_view_create(
+        &mut self,
+        texture: TextureId,
+        desc: &render_device::TextureViewDesc<'_>,
+    ) -> render_device::DeviceResult<render_device::TextureViewId> {
+        self.0.texture_view_create(texture, desc)
+    }
+    fn texture_import(
+        &mut self,
+        slot: u32,
+        source: &dyn std::any::Any,
+        desc: Option<&render_device::TextureDesc<'_>>,
+    ) -> render_device::DeviceResult<TextureId> {
+        self.0.texture_import(slot, source, desc)
+    }
+    fn texture_imported(&self, slot: u32) -> Option<TextureId> {
+        self.0.texture_imported(slot)
+    }
+    fn texture_view_destroy(&mut self, view: render_device::TextureViewId) {
+        self.0.texture_view_destroy(view)
+    }
+    fn texture_destroy(&mut self, texture: TextureId) {
+        self.0.texture_destroy(texture)
+    }
+    fn sampler_create(
+        &mut self,
+        desc: &render_device::SamplerDesc<'_>,
+    ) -> render_device::DeviceResult<render_device::SamplerId> {
+        self.0.sampler_create(desc)
+    }
+    fn sampler_destroy(&mut self, sampler: render_device::SamplerId) {
+        self.0.sampler_destroy(sampler)
+    }
+    fn shader_create(
+        &mut self,
+        desc: &render_device::ShaderDesc<'_>,
+    ) -> render_device::DeviceResult<render_device::ShaderId> {
+        self.0.shader_create(desc)
+    }
+    fn shader_destroy(&mut self, shader: render_device::ShaderId) {
+        self.0.shader_destroy(shader)
+    }
+    fn bind_group_layout_create(
+        &mut self,
+        desc: &render_device::BindGroupLayoutDesc<'_>,
+    ) -> render_device::DeviceResult<render_device::BindGroupLayoutId> {
+        self.0.bind_group_layout_create(desc)
+    }
+    fn bind_group_layout_destroy(&mut self, layout: render_device::BindGroupLayoutId) {
+        self.0.bind_group_layout_destroy(layout)
+    }
+    fn bind_group_create(
+        &mut self,
+        desc: &render_device::BindGroupDesc<'_>,
+    ) -> render_device::DeviceResult<render_device::BindGroupId> {
+        self.0.bind_group_create(desc)
+    }
+    fn bind_group_destroy(&mut self, group: render_device::BindGroupId) {
+        self.0.bind_group_destroy(group)
+    }
+    fn render_pipeline_request(
+        &mut self,
+        desc: &render_device::RenderPipelineDesc<'_>,
+    ) -> render_device::DeviceResult<render_device::PipelineId> {
+        self.0.render_pipeline_request(desc)
+    }
+    fn render_pipeline_state(
+        &self,
+        pipeline: render_device::PipelineId,
+    ) -> render_device::PipelineState {
+        self.0.render_pipeline_state(pipeline)
+    }
+    fn pipeline_error(&self, pipeline: render_device::PipelineId) -> Option<&str> {
+        self.0.pipeline_error(pipeline)
+    }
+    fn render_pipeline_destroy(&mut self, pipeline: render_device::PipelineId) {
+        self.0.render_pipeline_destroy(pipeline)
+    }
+    fn encoder_begin(
+        &mut self,
+        label: &str,
+    ) -> render_device::DeviceResult<render_device::EncoderId> {
+        self.0.encoder_begin(label)
+    }
+    fn render_pass(
+        &mut self,
+        encoder: render_device::EncoderId,
+        desc: &render_device::RenderPassDesc<'_>,
+        commands: &[render_device::PassCommand],
+        dynamic_offsets: &[u32],
+    ) -> render_device::DeviceResult<()> {
+        self.0.render_pass(encoder, desc, commands, dynamic_offsets)
+    }
+    fn texture_copy(
+        &mut self,
+        encoder: render_device::EncoderId,
+        copy: &render_device::TextureCopy,
+    ) -> render_device::DeviceResult<()> {
+        self.0.texture_copy(encoder, copy)
+    }
+    fn submit(&mut self, encoder: render_device::EncoderId) -> render_device::DeviceResult<()> {
+        self.0.submit(encoder)
+    }
+    fn frame_end(&mut self) -> render_device::DeviceResult<()> {
+        self.0.frame_end()
+    }
+    fn surface_create(
+        &mut self,
+        target: &dyn std::any::Any,
+    ) -> render_device::DeviceResult<render_device::SurfaceId> {
+        self.0.surface_create(target)
+    }
+    fn surface_format(
+        &self,
+        surface: render_device::SurfaceId,
+    ) -> render_device::DeviceResult<TextureFormat> {
+        self.0.surface_format(surface)
+    }
+    fn surface_configure(
+        &mut self,
+        surface: render_device::SurfaceId,
+        desc: &render_device::SurfaceDesc,
+    ) -> render_device::DeviceResult<()> {
+        self.0.surface_configure(surface, desc)
+    }
+    fn surface_acquire(
+        &mut self,
+        surface: render_device::SurfaceId,
+    ) -> render_device::DeviceResult<render_device::TextureViewId> {
+        self.0.surface_acquire(surface)
+    }
+    fn surface_destroy(&mut self, surface: render_device::SurfaceId) {
+        self.0.surface_destroy(surface)
+    }
+    fn timestamps_take(&mut self, out: &mut [render_device::Timestamp]) -> usize {
+        self.0.timestamps_take(out)
+    }
+}
+
+#[test]
+fn a_frame_whose_graph_does_not_compile_keeps_none_of_the_faces_it_planned() {
+    let mut scene = Scene::new();
+    let light = scene.point(POINT_AT);
+    let material = scene.opaque();
+    scene.caster(material, [0.0, 0.0, 0.0], 2.0);
+    let (_, last) = scene.settle();
+    assert!(!ours(&last).is_empty());
+    // a still frame: every face kept
+    let still = scene.frame();
+    assert!(ours(&still).is_empty());
+
+    // the light moves, so the plan plans every face drawn again (and the cache counts on them), and the graph is
+    // refused: the surface grows, and the device refuses the scene's larger targets
+    let configured = passes::present_surface_configure(
+        &mut scene.host.core.passes,
+        &mut scene.host.core.graph,
+        Some(&mut scene.device),
+        scene.surface,
+        800,
+        450,
+    );
+    assert_eq!(configured, Status::Ok);
+    scene.begin();
+    scene.light_write(
+        light as usize,
+        Light::position_range.index(),
+        [0.0f32, 3.5, 0.0, 20.0],
+    );
+    scene.host.plan();
+    let status = frame::execute_frame(
+        &mut scene.host.core,
+        &mut NoTextures(&mut scene.device),
+        scene.surface,
+    );
+    assert_ne!(status, Status::Ok, "the graph is refused");
+    assert!(ours(&scene.device.inner.take_log()).is_empty());
+
+    // the frame after, on the surface again: no face is kept (none was drawn where the light stands), each is drawn
+    scene.begin();
+    let log = scene.end();
+    for face in 0..6 {
+        let (_, layer, flags) = scene.view_row(face);
+        assert_eq!(usize::from(layer), face);
+        assert_eq!(
+            flags & cascade_flags::CACHED,
+            0,
+            "face {face}, never drawn where the light stands, is not kept"
+        );
+    }
+    let mut drawn = faces_drawn(&log);
+    drawn.sort_unstable();
+    assert_eq!(drawn, [0, 1, 2, 3, 4, 5]);
+}

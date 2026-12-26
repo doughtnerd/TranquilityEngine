@@ -198,6 +198,16 @@ impl ShadowPlanner {
         }
     }
 
+    /// The frame the last [`plan_shadow_rows`] planned was not drawn (its graph did not compile, so no shadow pass ran):
+    /// every cascade and every local face it planned is let go at the next plan, as [`Self::forget_layers`] and
+    /// [`Self::forget_local`] let one go, so none is kept as drawn without having been.
+    pub fn forget_all(&mut self) {
+        self.forget = u32::MAX;
+        for kept in self.locals.iter_mut() {
+            kept.forget = 0x3F;
+        }
+    }
+
     /// How many shadowed lights the last [`plan_shadow_rows`] left out whole because their rows did not fit the cascade
     /// view table or the pass table ([`ShadowOut::left_out`]); 0 before the first.
     pub fn left_out(&self) -> u32 {
