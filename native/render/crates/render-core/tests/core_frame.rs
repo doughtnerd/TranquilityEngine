@@ -78,7 +78,7 @@ fn with_a_surface_size_the_stubs_make_the_scene_colour_and_the_finish_and_clear_
     let clears: Vec<_> = log
         .passes
         .iter()
-        .filter(|pass| pass.label == "colour/clear/scene")
+        .filter(|pass| pass.label == "colour/draw/scene")
         .collect();
     assert_eq!(clears.len(), 3, "one clear a frame");
     for pass in &clears {
@@ -116,7 +116,7 @@ fn with_a_surface_size_the_stubs_make_the_scene_colour_and_the_finish_and_clear_
     assert!(finishes.iter().all(|pass| pass.color == finishes[0].color));
     assert_ne!(finishes[0].color, clears[0].color);
     let order: Vec<&str> = log.passes.iter().map(|pass| pass.label.as_str()).collect();
-    assert_eq!(&order[..2], ["colour/clear/scene", "tonemap/draw/finish"]);
+    assert_eq!(&order[..2], ["colour/draw/scene", "tonemap/draw/finish"]);
 }
 
 /// Every `PassTime` on the results ring, oldest first.

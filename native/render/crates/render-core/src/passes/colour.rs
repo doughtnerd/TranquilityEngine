@@ -714,19 +714,19 @@ pub fn execute<D: Device>(
     };
     let mut colour = [first];
     let mut depth = targets.depth;
-    let views_planned = !scene.view_draws().is_empty();
-    // the shared records and groups, whichever scene pass draws first
-    if views_planned && scene::prepare(scene, frame) != Status::Ok {
-        return Status::Device;
-    }
-    if attach(state, frame) != Status::Ok {
-        return Status::Device;
-    }
-    if scene.groups().is_some() {
+    // a frame with no view is the clear alone: nothing is made or written for it
+    let (lighting, fill_group) = if scene.view_draws().is_empty() {
+        (BindGroupId::NULL, BindGroupId::NULL)
+    } else {
+        // the shared records and groups, whichever scene pass draws first
+        if scene::prepare(scene, frame) != Status::Ok || attach(state, frame) != Status::Ok {
+            return Status::Device;
+        }
         state.made_for = scene.generation();
-    }
-    let Some((lighting, fill_group)) = upload(state, frame) else {
-        return Status::Device;
+        let Some(groups) = upload(state, frame) else {
+            return Status::Device;
+        };
+        groups
     };
     let scene_groups = scene.groups();
     let generation = state.generation;

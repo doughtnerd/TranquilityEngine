@@ -299,7 +299,8 @@ fn a_cutout_whose_base_texture_is_not_whole_draws_nothing_and_is_counted_then_dr
     }
     let (draws, skipped) = frame_counted(&mut host, &mut device);
     assert!(draws.is_empty());
-    assert_eq!(skipped, 1, "the frame before's cutout, counted");
+    // counted by each scene pass: the colour pass draws the same plan and skips the cutout by the same rule (F5)
+    assert_eq!(skipped, 2, "the frame before's cutout, counted by both passes");
 
     // whole: drawn with the textured cutout variant from the first frame (its pipeline was asked for meanwhile)
     write(&mut host, &mut device, base, 1);
