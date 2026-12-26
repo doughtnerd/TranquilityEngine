@@ -2,10 +2,10 @@
 // coordinator (the brief: no browser here).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { call, coreFileName, loadOrder, parseArgs, recompare, usage } from "./run.mjs";
+import { dirname, join } from "node:path";
+import { call, checkBuildProject, coreFileName, loadOrder, parseArgs, recompare, usage } from "./run.mjs";
 
 test("the defaults: both arms, two loads each, two captures, two stations, both sets, the harness tier, the paused start", () => {
   const o = parseArgs(["--build", "out/pg"]);
@@ -74,4 +74,44 @@ test("a page call is the function's source applied to expressions of the page", 
   const f = (a, b) => a + b;
   assert.equal(new Function(`return ${call(f, "1", "2")};`)(), 3);
   assert.equal(call(f, "globalThis", '"x"'), `(${f.toString()})(globalThis, "x")`);
+});
+
+test("--project: the report is named after the folder unless --sample says otherwise; not with --compare", () => {
+  assert.equal(parseArgs(["--build", "b"]).sample, "playground3d");
+  const o = parseArgs(["--build", "b", "--project", "tools/render-core-frame/fixtures/basic3d"]);
+  assert.equal(o.project, "tools/render-core-frame/fixtures/basic3d");
+  assert.equal(o.sample, "basic3d");
+  assert.equal(parseArgs(["--build", "b", "--project", "p/basic3d", "--sample", "mine"]).sample, "mine");
+  assert.throws(() => parseArgs(["--compare", "a", "--project", "p"]), /leave --project out/);
+  assert.match(usage(), /--project DIR/);
+});
+
+test("a build of another project is refused; a stale one is noted; a scene the build lacks is not checked", () => {
+  const dir = mkdtempSync(join(tmpdir(), "f6-project-"));
+  const write = (path, value) => {
+    mkdirSync(dirname(join(dir, path)), { recursive: true });
+    writeFileSync(join(dir, path), typeof value === "string" ? value : JSON.stringify(value));
+  };
+  try {
+    write("proj/project.json", { name: "Fixture", display: { width: 1280 } });
+    write("proj/scenes/main.scene.json", { format: "myco.scene@5", nodes: [{ id: "a" }] });
+    write("proj/scenes/other.scene.json", { format: "myco.scene@5", nodes: [] });
+    const proj = join(dir, "proj"), build = join(dir, "build");
+    assert.match(checkBuildProject(build, proj).refused, /no readable project\/project\.json/);
+    assert.match(checkBuildProject(build, join(dir, "nowhere")).refused, /no readable project\.json/);
+    write("build/project/project.json", { name: "Other" });
+    assert.match(checkBuildProject(build, proj).refused, /an export of "Other"/);
+    write("build/project/project.json", { display: { width: 1280 }, name: "Fixture" }); // keys in another order
+    write("build/project/scenes/main.scene.json", "{\n  \"nodes\": [{ \"id\": \"a\" }],\n  \"format\": \"myco.scene@5\"\n}\n");
+    assert.deepEqual(checkBuildProject(build, proj), { refused: null, notes: [] });
+    write("build/project/project.json", { name: "Fixture", display: { width: 640 } });
+    write("build/project/scenes/main.scene.json", { format: "myco.scene@5", nodes: [] });
+    const { refused, notes } = checkBuildProject(build, proj);
+    assert.equal(refused, null);
+    assert.equal(notes.length, 2);
+    assert.match(notes[0], /project\.json differs/);
+    assert.match(notes[1], /scenes\/main\.scene\.json differs/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
