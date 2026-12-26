@@ -1,7 +1,7 @@
 //! The declaration half of the graph: what a pass's `setup` says ([`PassBuilder`]), and the records it is kept in.
 //! Everything here writes into columns [`super::reserve`] made room for; nothing allocates.
 
-use render_device::{ColorLoad, DepthLoad, TextureFormat};
+use render_device::{ColorLoad, DepthLoad, TextureFormat, TextureViewDimension};
 
 use super::kinds::{PassKind, PassWork, Phase};
 use super::{GraphError, GraphErrorKind, GraphState, MAX_ACCESSES, MAX_PASSES, MAX_RESOURCES};
@@ -144,6 +144,138 @@ impl TextureDecl {
     }
 }
 
+/// Which part of a resource an access uses (CM2, seam S0b): its layers and mip levels, and for a sampled read how
+/// the layers are seen. [`Subresource::WHOLE`], what [`PassBuilder::access`] and the calls built on it use, is the
+/// view the pool makes of the whole texture (`gpu::TextureSpec::whole_view`), as every access was before.
+///
+/// A render pass attaches one layer of one level ([`Subresource::layer`], [`Subresource::layer_mip`],
+/// [`Subresource::face`]); a shader samples a range ([`Subresource::layers`]: a `D2Array`) or a cube
+/// ([`Subresource::cube`], [`Subresource::cubes`]); a copy copies whole layers of one level. Two accesses of one name
+/// in a pass are allowed when their parts do not overlap (a copy from layer 0 into layer 4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Subresource {
+    pub base_layer: u32,
+    /// 0: every layer from `base_layer`.
+    pub layer_count: u32,
+    pub base_mip: u32,
+    /// 0: every level from `base_mip`.
+    pub mip_count: u32,
+    /// How the view reads the layers; `None`: as the pool's whole view does (`D2Array` of a layered texture, `D2` of
+    /// one layer).
+    pub dimension: Option<TextureViewDimension>,
+}
+
+impl Subresource {
+    /// Every layer and level, through the pool's whole view.
+    pub const WHOLE: Subresource = Subresource {
+        base_layer: 0,
+        layer_count: 0,
+        base_mip: 0,
+        mip_count: 0,
+        dimension: None,
+    };
+
+    /// Layer `layer` of level 0, as a `D2` view: what a pass draws one cascade into.
+    pub const fn layer(layer: u32) -> Self {
+        Subresource::layer_mip(layer, 0)
+    }
+
+    /// Layer `layer` of level `mip`, as a `D2` view.
+    pub const fn layer_mip(layer: u32, mip: u32) -> Self {
+        Subresource {
+            base_layer: layer,
+            layer_count: 1,
+            base_mip: mip,
+            mip_count: 1,
+            dimension: Some(TextureViewDimension::D2),
+        }
+    }
+
+    /// Level `mip` of layer 0, as a `D2` view: one level of a chain.
+    pub const fn mip(mip: u32) -> Self {
+        Subresource::layer_mip(0, mip)
+    }
+
+    /// `count` layers from `first`, every level, as a `D2Array` view: what a shader samples an array's range through.
+    pub const fn layers(first: u32, count: u32) -> Self {
+        Subresource {
+            base_layer: first,
+            layer_count: count,
+            base_mip: 0,
+            mip_count: 0,
+            dimension: Some(TextureViewDimension::D2Array),
+        }
+    }
+
+    /// Face `face` (0 to 5, WebGPU's order +X, -X, +Y, -Y, +Z, -Z) of cube `cube`: layer `6 * cube + face`.
+    pub const fn face(cube: u32, face: u32) -> Self {
+        Subresource::layer(cube * 6 + face)
+    }
+
+    /// Cube `cube` (layers `6 * cube` to `6 * cube + 5`), every level, as a `Cube` view.
+    pub const fn cube(cube: u32) -> Self {
+        Subresource {
+            base_layer: cube * 6,
+            layer_count: 6,
+            base_mip: 0,
+            mip_count: 0,
+            dimension: Some(TextureViewDimension::Cube),
+        }
+    }
+
+    /// `count` cubes from `first`, every level, as a `CubeArray` view.
+    pub const fn cubes(first: u32, count: u32) -> Self {
+        Subresource {
+            base_layer: first * 6,
+            layer_count: count * 6,
+            base_mip: 0,
+            mip_count: 0,
+            dimension: Some(TextureViewDimension::CubeArray),
+        }
+    }
+
+    /// Whether this is [`Self::WHOLE`].
+    pub(crate) fn is_whole(&self) -> bool {
+        *self == Subresource::WHOLE
+    }
+
+    /// The layers and levels it covers of a texture of `layers` layers and `mips` levels, `[first layer, layers,
+    /// first level, levels]`, or `None` when they are not inside it (or are none).
+    pub(crate) fn resolve(&self, layers: u32, mips: u32) -> Option<[u32; 4]> {
+        let rest = |base: u32, count: u32, whole: u32| {
+            let count = if count == 0 {
+                whole.saturating_sub(base)
+            } else {
+                count
+            };
+            (count > 0 && base.checked_add(count).is_some_and(|end| end <= whole)).then_some(count)
+        };
+        let layer_count = rest(self.base_layer, self.layer_count, layers.max(1))?;
+        let mip_count = rest(self.base_mip, self.mip_count, mips.max(1))?;
+        Some([self.base_layer, layer_count, self.base_mip, mip_count])
+    }
+
+    /// Whether it covers every layer and level of a texture of `layers` layers and `mips` levels.
+    pub(crate) fn covers(&self, layers: u32, mips: u32) -> bool {
+        self.resolve(layers, mips) == Some([0, layers.max(1), 0, mips.max(1)])
+    }
+
+    /// Whether two parts share a layer of a level (a count of 0 reaching to the end).
+    pub(crate) fn overlaps(&self, other: &Subresource) -> bool {
+        let end = |base: u32, count: u32| {
+            if count == 0 {
+                u32::MAX
+            } else {
+                base.saturating_add(count)
+            }
+        };
+        self.base_layer < end(other.base_layer, other.layer_count)
+            && other.base_layer < end(self.base_layer, self.layer_count)
+            && self.base_mip < end(other.base_mip, other.mip_count)
+            && other.base_mip < end(self.base_mip, self.mip_count)
+    }
+}
+
 /// How a pass uses a resource. A read (sampled, storage read, copy source, a load) needs what an earlier pass wrote
 /// (or, for a history or persistent resource, an earlier frame).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -283,6 +415,8 @@ pub(crate) struct ResourceDecl {
 pub(crate) struct AccessDecl {
     pub name: &'static str,
     pub access: Access,
+    /// The part of the resource it uses.
+    pub sub: Subresource,
 }
 
 /// Declares one pass into the graph: what it makes, writes and reads, in calls that chain. Dropping it ends the pass's
@@ -340,17 +474,27 @@ impl PassBuilder<'_> {
         self
     }
 
-    /// Uses `name` as `access`: the general form of [`Self::colour`], [`Self::depth`] and [`Self::sample`].
+    /// Uses `name` as `access`: the general form of [`Self::colour`], [`Self::depth`] and [`Self::sample`]. The whole
+    /// resource ([`Subresource::WHOLE`]); [`Self::access_at`] uses a part of it.
     pub fn access(&mut self, name: &'static str, access: Access) -> &mut Self {
+        self.access_at(name, access, Subresource::WHOLE)
+    }
+
+    /// Uses part `sub` of `name` as `access` (CM2, seam S0b): one layer of a persistent array drawn while the others
+    /// keep what they held, a range of it sampled, a layer copied. Two accesses of one name in a pass are allowed when
+    /// their parts do not overlap.
+    pub fn access_at(&mut self, name: &'static str, access: Access, sub: Subresource) -> &mut Self {
         if self.pass == PassId::NONE {
             return self;
         }
         let at = usize::from(self.pass.0);
         let first = self.graph.passes[at].first as usize;
         // a read and a write of one name in a pass is a history resource's previous frame read beside its write;
-        // `compile` refuses it for any other resource
+        // `compile` refuses it for any other resource whose parts overlap
         if self.graph.accesses[first..].iter().any(|other| {
-            other.name == name && other.access.reads_only() == access.reads_only()
+            other.name == name
+                && other.access.reads_only() == access.reads_only()
+                && other.sub.overlaps(&sub)
         }) {
             self.fail(GraphErrorKind::UsedTwice, name);
             return self;
@@ -361,9 +505,57 @@ impl PassBuilder<'_> {
             self.fail(GraphErrorKind::TooMany, name);
             return self;
         }
-        self.graph.accesses.push(AccessDecl { name, access });
+        self.graph.accesses.push(AccessDecl { name, access, sub });
         self.graph.passes[at].count += 1;
         self
+    }
+
+    /// Draws into part `sub` of `name` (one layer of one level) as a colour attachment.
+    pub fn colour_at(
+        &mut self,
+        name: &'static str,
+        sub: Subresource,
+        load: ColorLoad,
+        store: bool,
+    ) -> &mut Self {
+        self.access_at(name, Access::Colour { load, store }, sub)
+    }
+
+    /// Draws with part `sub` of `name` (one layer of one level) as the depth attachment: a shadow pass's
+    /// `.depth_at(names::SHADOW_CASCADES, Subresource::layer(2), DepthLoad::Clear(1.0), true)` draws layer 2 and
+    /// leaves the others as they were.
+    pub fn depth_at(
+        &mut self,
+        name: &'static str,
+        sub: Subresource,
+        load: DepthLoad,
+        store: bool,
+    ) -> &mut Self {
+        self.access_at(name, Access::Depth { load, store }, sub)
+    }
+
+    /// Samples part `sub` of `name` (a range of layers, a cube) through a view of that part.
+    pub fn sample_at(&mut self, name: &'static str, sub: Subresource) -> &mut Self {
+        self.access_at(name, Access::Sampled, sub)
+    }
+
+    /// Copies part `from_sub` of `from` into part `to_sub` of `to`: whole layers of one level each, as many layers,
+    /// of one format and size ([`super::copy`] performs it through `Device::texture_copy`). A copy pass's
+    /// ([`PassWork::Copy`]); a pass's copies pair its sources and destinations in declaration order.
+    pub fn copy(
+        &mut self,
+        from: &'static str,
+        from_sub: Subresource,
+        to: &'static str,
+        to_sub: Subresource,
+    ) -> &mut Self {
+        self.access_at(from, Access::CopySource, from_sub)
+            .access_at(to, Access::CopyDestination, to_sub)
+    }
+
+    /// Copies layer `from` of `name` into its layer `to` (level 0): a cache's save or restore within one array.
+    pub fn copy_layer(&mut self, name: &'static str, from: u32, to: u32) -> &mut Self {
+        self.copy(name, Subresource::layer(from), name, Subresource::layer(to))
     }
 
     /// Draws into `name` as a colour attachment, in the order of these calls (the shader's `@location`s).

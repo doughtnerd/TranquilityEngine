@@ -160,7 +160,9 @@
 use alloc::vec::Vec;
 
 use render_abi::{Capacities, Status};
-use render_device::{ColorAttachment, DepthAttachment, Device, DeviceError};
+use render_device::{
+    ColorAttachment, DepthAttachment, Device, DeviceError, EncoderId, TextureCopy,
+};
 
 use crate::gpu::{GpuContext, PooledTexture, TextureSpec};
 use crate::FrameContext;
@@ -171,7 +173,7 @@ mod kinds;
 pub mod names;
 
 pub use compile::TARGET_FEATURE;
-pub use declare::{Access, Lifetime, PassBuilder, PassId, Size, TextureDecl};
+pub use declare::{Access, Lifetime, PassBuilder, PassId, Size, Subresource, TextureDecl};
 pub use kinds::{PassKind, PassWork, Phase};
 
 use compile::Compiled;
@@ -224,6 +226,14 @@ pub enum GraphErrorKind {
     /// A resolve ([`Access::Resolve`]) from what is not a multisampled colour attachment of the pass, into a
     /// multisampled texture, or between textures of different formats or sizes.
     BadResolve,
+    /// A part of a resource ([`Subresource`]) it has not (layers or levels past its own, none), an attachment of more
+    /// than one layer or level, a cube view of other than six layers (a cube array's not a multiple of six), a `D2`
+    /// view of more than one layer (CM2, seam S0b).
+    BadSubresource,
+    /// A copy pass whose sources and destinations do not pair (as many of each, in declaration order), or a pair of
+    /// different formats, level sizes or layer counts, of more than one level, or of overlapping layers of one
+    /// resource (CM2, seam S0b).
+    BadCopy,
 }
 
 /// The first error of a frame's declarations: what, in which pass, of which resource (empty for none).
@@ -276,19 +286,24 @@ impl Held {
 }
 
 /// What a pass samples: the resource's name and its texture (`view` for a bind group, `generation` for the
-/// context's bind-group cache).
+/// context's bind-group cache). For a part of the resource, `texture.view` is the view of that part.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ReadView {
     pub name: &'static str,
     pub texture: PooledTexture,
+    /// The part it samples ([`Subresource::WHOLE`] unless the pass said).
+    pub sub: Subresource,
 }
 
-/// What a pass uses as a storage texture or in a copy: the resource's name, how, and its texture.
+/// What a pass uses as a storage texture or in a copy: the resource's name, how, its texture (with the view of the
+/// part it uses), and the part.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BoundView {
     pub name: &'static str,
     pub access: Access,
     pub texture: PooledTexture,
+    /// The part it uses, resolved against the texture: a copy's first layer, layer count and level.
+    pub sub: Subresource,
 }
 
 /// A pass's targets for this frame, after [`compile`]: what its `execute` begins its render pass with and binds.
@@ -329,6 +344,48 @@ impl PassTargets<'_> {
             .find(|bound| bound.name == name)
             .map(|bound| bound.texture)
     }
+
+    /// A copy pass's copies, in declaration order: its n-th copy source into its n-th copy destination, whole layers
+    /// of one level each ([`PassBuilder::copy`]; [`compile`] checked that they pair). What [`copy`] performs.
+    pub fn copies(&self) -> impl Iterator<Item = TextureCopy> + '_ {
+        let of = |wanted: fn(&Access) -> bool| {
+            self.bound
+                .iter()
+                .filter(move |bound| wanted(&bound.access))
+        };
+        of(|access| matches!(access, Access::CopySource))
+            .zip(of(|access| matches!(access, Access::CopyDestination)))
+            .map(|(source, destination)| TextureCopy {
+                source: source.texture.texture,
+                source_mip: source.sub.base_mip,
+                source_layer: source.sub.base_layer,
+                destination: destination.texture.texture,
+                destination_mip: destination.sub.base_mip,
+                destination_layer: destination.sub.base_layer,
+                layers: source.sub.layer_count,
+            })
+    }
+}
+
+/// Records `pass`'s copies ([`PassTargets::copies`]) into `encoder` through [`Device::texture_copy`], in declaration
+/// order: the work of a copy pass ([`PassWork::Copy`]), which the dispatcher runs where the pass's `execute` would
+/// begin a render pass. Returns how many it recorded: 0 for a culled pass, one not declared this frame, or a frame
+/// whose compile failed. A device's refusal stops at the copy it refused (the ones before it are recorded).
+pub fn copy<D: Device>(
+    state: &GraphState,
+    pass: PassId,
+    device: &mut D,
+    encoder: EncoderId,
+) -> Result<u32, DeviceError> {
+    let Some(targets) = state.targets(pass) else {
+        return Ok(0);
+    };
+    let mut count = 0;
+    for copy in targets.copies() {
+        device.texture_copy(encoder, &copy)?;
+        count += 1;
+    }
+    Ok(count)
 }
 
 /// The graph's state across frames: the declarations, the textures held, the compiled targets.

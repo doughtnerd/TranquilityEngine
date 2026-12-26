@@ -15,6 +15,9 @@
 //! can ask for ([`reserve`]: [`GROUP_SLOTS`] and one a material row); [`run`] allocates nothing. A pool grows past its room only when every slot is live or was freed
 //! this frame, so a frame that asks for what the last one freed allocates nothing either.
 //!
+//! **Views of parts** (CM2, seam S0b): [`GpuContext::texture_view`] makes a view of one layer and level, a range of
+//! layers or a cube of a pooled texture ([`ViewSpec`]) once, and keeps it with the texture.
+//!
 //! **Attaches.** Ids are the device's that made them (`render-device`'s module notes). Every device-taking call first
 //! compares the device's [`Device::epoch`] with the one the context's ids were made in; on a new one it drops every
 //! id unasked (they are dead, and the new device may use the same numbers), steps every slot's generation, counts the
@@ -50,6 +53,9 @@ pub const TEXTURE_SLOTS: usize = 64;
 /// Bind groups the cache holds without allocating for the passes' own groups (views, instances, targets, the finish),
 /// beside the material rows' ([`GpuContext::reserve`]).
 pub const GROUP_SLOTS: usize = 128;
+/// Views of part of a pooled texture ([`GpuContext::texture_view`]) the context keeps without allocating: a layer
+/// of each of 4 cascades of 4 suns, their saved copies, and the faces of a few point lights, with room.
+pub const VIEW_SLOTS: usize = 256;
 /// The frames a free object or an unasked group waits before `execute`'s [`GpuContext::collect`] destroys it: enough
 /// for a pass that skips a frame (a cascade updated every other frame) to find its objects again.
 pub const KEEP_FRAMES: u32 = 3;
@@ -104,6 +110,43 @@ impl TextureSpec {
     }
 }
 
+/// Which part of a pooled texture a view shows ([`GpuContext::texture_view`]; CM2, seam S0b): one layer of one level
+/// (a render pass's attachment, a cube's face), a range of layers (a `D2Array` a shader samples), a cube.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ViewSpec {
+    pub dimension: TextureViewDimension,
+    pub base_layer: u32,
+    /// At least 1.
+    pub layer_count: u32,
+    pub base_mip: u32,
+    /// At least 1.
+    pub mip_count: u32,
+}
+
+impl ViewSpec {
+    /// Whether this is the view the pool already made of a texture of `spec`: every layer and level, as
+    /// [`TextureSpec::whole_view`] reads them.
+    pub fn is_whole(&self, spec: &TextureSpec) -> bool {
+        let layers = match spec.dimension {
+            TextureDimension::D2 => spec.depth_or_layers.max(1),
+            TextureDimension::D3 => 1,
+        };
+        self.dimension == spec.whole_view()
+            && self.base_layer == 0
+            && self.layer_count == layers
+            && self.base_mip == 0
+            && self.mip_count == spec.mip_levels.max(1)
+    }
+}
+
+/// A view the context made of part of a pooled texture: the slot it is of, what it shows, and the device's id.
+#[derive(Clone, Copy, Debug)]
+struct SubView {
+    slot: u32,
+    spec: ViewSpec,
+    view: u32,
+}
+
 /// What a texture must match to be handed out again.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct TextureKey {
@@ -143,6 +186,8 @@ pub struct GpuContext {
     frame: u32,
     buffers: Slots<BufferKey>,
     textures: Slots<TextureKey>,
+    /// The views of parts of pooled textures, each kept until its texture is destroyed.
+    views: alloc::vec::Vec<SubView>,
     groups: Groups,
     /// The material textures the host sends (`textures.rs`, C15's texture half).
     table: textures::TextureTable,
@@ -157,6 +202,8 @@ impl GpuContext {
     pub fn reserve(&mut self) {
         self.buffers.reserve(BUFFER_SLOTS);
         self.textures.reserve(TEXTURE_SLOTS);
+        self.views
+            .reserve(VIEW_SLOTS.saturating_sub(self.views.len()));
         self.groups.reserve(GROUP_SLOTS);
     }
 
@@ -182,6 +229,7 @@ impl GpuContext {
         for slot in 0..self.textures.len() {
             self.textures.empty(slot);
         }
+        self.views.clear();
         for slot in 0..self.groups.len() {
             self.groups.empty(slot);
         }
@@ -206,6 +254,17 @@ impl GpuContext {
     }
 
     fn destroy_texture<D: Device>(&mut self, device: &mut D, slot: usize) {
+        // the views of its parts go first, with the groups that bind them
+        let mut at = 0;
+        while at < self.views.len() {
+            if self.views[at].slot as usize == slot {
+                let view = self.views.swap_remove(at).view;
+                self.forget(device, Resource::View(view));
+                device.texture_view_destroy(TextureViewId(view));
+            } else {
+                at += 1;
+            }
+        }
         let (id, view) = self.textures.empty(slot);
         if view != 0 {
             self.forget(device, Resource::View(view));
@@ -346,6 +405,68 @@ impl GpuContext {
             slot: slot as u32,
             generation: self.textures.generations[slot],
             lease: self.textures.leases[slot],
+        })
+    }
+
+    /// `texture` with `view` in place of its whole view: a view of one layer and level, of a range of layers or of a
+    /// cube, labelled `label` (CM2, seam S0b). Made once and kept with the texture: asked again while the texture is
+    /// the slot's (its generation unchanged), the same view answers, so a steady frame makes nothing; destroyed with
+    /// the texture, and the bind groups that bind it with it. The whole view ([`ViewSpec::is_whole`]) is the one the
+    /// pool made. Refused with [`DeviceError::BadHandle`] for a texture the pool no longer holds (released and
+    /// destroyed, or of a device since replaced), with [`DeviceError::BadDescriptor`] for a bad label, and with the
+    /// device's refusal (a part the texture has not). The context keeps [`VIEW_SLOTS`] such views without allocating.
+    pub fn texture_view<D: Device>(
+        &mut self,
+        device: &mut D,
+        texture: &PooledTexture,
+        label: Label<'_>,
+        view: &ViewSpec,
+    ) -> DeviceResult<PooledTexture> {
+        self.sync(device);
+        let slot = texture.slot as usize;
+        let held = slot < self.textures.len()
+            && self.textures.ids[slot] == texture.texture.0
+            && self.textures.generations[slot] == texture.generation
+            && texture.texture.0 != 0;
+        if !held {
+            return Err(DeviceError::BadHandle);
+        }
+        if view.is_whole(&self.textures.keys[slot].spec) {
+            return Ok(*texture);
+        }
+        let found = self
+            .views
+            .iter()
+            .find(|sub| sub.slot == texture.slot && sub.spec == *view)
+            .map(|sub| sub.view);
+        let id = match found {
+            Some(id) => id,
+            None => {
+                let text = label.text()?;
+                let id = device.texture_view_create(
+                    texture.texture,
+                    &TextureViewDesc {
+                        label: text.as_str(),
+                        dimension: view.dimension,
+                        aspect: TextureAspect::All,
+                        base_mip: view.base_mip,
+                        mip_count: view.mip_count,
+                        base_layer: view.base_layer,
+                        layer_count: view.layer_count,
+                    },
+                )?;
+                self.made += 1;
+                self.views.push(SubView {
+                    slot: texture.slot,
+                    spec: *view,
+                    view: id.0,
+                });
+                id.0
+            }
+        };
+        Ok(PooledTexture {
+            view: TextureViewId(id),
+            ..*texture
         })
     }
 
