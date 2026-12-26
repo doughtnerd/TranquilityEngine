@@ -6,7 +6,7 @@
 
 use render_abi::tables::pass_name;
 
-use super::Kind;
+use super::{key, Kind};
 use crate::pipeline::keys::Pass;
 
 /// The clusters' cull for the shadow maps.
@@ -14,14 +14,13 @@ use crate::pipeline::keys::Pass;
 pub struct ClusterShadowCull;
 
 impl ClusterShadowCull {
-    /// The name its passes' timings are reported under (`render_abi::tables::pass_name`).
-    pub const PASS_NAME: u32 = pass_name::CLUSTER_SHADOW_CULL;
     /// The module of the core frame its passes are declared before.
     pub const BEFORE: Pass = Pass::Shadows;
 }
 
 impl Kind for ClusterShadowCull {
     const NAME: &'static str = Pass::ClusterShadowCull.name();
-    const KEY: u8 = 2;
+    const KEY: u8 = key::CLUSTER_SHADOW_CULL;
+    const PASS_NAME: u32 = pass_name::CLUSTER_SHADOW_CULL;
     const KEYS: Option<u8> = Some(Pass::ClusterShadowCull.id());
 }

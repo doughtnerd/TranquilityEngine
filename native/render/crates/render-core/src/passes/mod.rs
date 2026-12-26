@@ -101,6 +101,7 @@ mod present;
 mod rect;
 mod scene;
 mod shader;
+mod shader_key;
 mod shadows;
 mod sources;
 mod tonemap;
@@ -145,12 +146,12 @@ pub struct PassesState {
 impl PassesState {
     /// Takes the engine's kinds out of the state for a frame drawn through [`execute_core_frame_with`] (they are a
     /// field of the state the frame also borrows); [`Self::put_kinds`] puts them back. Moves, allocates nothing.
-    pub fn take_kinds(&mut self) -> kinds::BuiltIn {
+    pub(crate) fn take_kinds(&mut self) -> kinds::BuiltIn {
         core::mem::take(&mut self.kinds)
     }
 
     /// Puts back the kinds [`Self::take_kinds`] took.
-    pub fn put_kinds(&mut self, kinds: kinds::BuiltIn) {
+    pub(crate) fn put_kinds(&mut self, kinds: kinds::BuiltIn) {
         self.kinds = kinds;
     }
 }
@@ -331,7 +332,7 @@ pub fn core_pipelines(state: &PassesState) -> CorePipelines<'_> {
 
 /// [`core_pipelines`] with the table of kinds `kinds` (the one the frame is drawn with,
 /// [`execute_core_frame_with`]).
-pub fn core_pipelines_with<'a, K: Kinds>(
+pub(crate) fn core_pipelines_with<'a, K: Kinds>(
     state: &'a PassesState,
     kinds: &'a K,
 ) -> CorePipelines<'a, K> {

@@ -103,7 +103,8 @@ use render_device::{
 };
 
 use super::kinds::Run;
-use super::caster_draws::{self, Of};
+use super::caster_draws;
+use super::shader_key::{self, Of};
 use super::kinds::tables::{self, CasterTables};
 use super::kinds::{self, DrawRecord, End, Kinds};
 use super::scene::{bytes_of, draws_of, fill, room};
@@ -239,6 +240,11 @@ pub struct LocalShadowsState {
     material_high: u32,
     /// Counts setups, never 0 after the first.
     serial: u32,
+    /// The setup whose records were uploaded (`serial` then), and the groups the upload gave (none: the device
+    /// refused something): once a frame, whichever run of the pass comes first (a kind's pass may sit between two
+    /// of its rows), as `scene::prepare` is.
+    uploaded: u32,
+    groups: Option<[BindGroupId; 3]>,
     /// The instances the frame's rows draw: from `instance_base`, `instance_count` of them.
     instance_base: u32,
     instance_count: u32,
@@ -272,6 +278,8 @@ impl Default for LocalShadowsState {
             material_low: 0,
             material_high: 0,
             serial: 0,
+            uploaded: 0,
+            groups: None,
             instance_base: 0,
             instance_count: 0,
             commands: Vec::new(),
@@ -443,13 +451,13 @@ fn light_place(c: &Columns<'_>, light: u32) -> u32 {
 fn key_of(table: &mut KeyTable, generation: u32, bits: u32, of: Of) -> Option<u32> {
     table.key(
         keys::Pass::LocalShadows.id(),
-        &caster_draws::full_key(generation, key::encode(bits), of),
+        &shader_key::caster(generation, key::encode(bits), of),
     )
 }
 
 /// A key's generation, the draw's bits, and its kind and streams; `None` for a number the table did not give.
 fn parts(table: &KeyTable, key: u32) -> Option<(u32, u32, Of)> {
-    let (generation, local, of) = caster_draws::key_parts(table.full(key)?);
+    let (generation, local, of) = shader_key::caster_parts(table.full(key)?);
     Some((generation, key::decode(local), of))
 }
 
@@ -1203,6 +1211,10 @@ pub fn execute<D: Device>(
     run: &Run<'_>,
     frame: &mut CoreFrame<'_, D>,
 ) -> Status {
+    // a key the table had no room for is a caster skipped: said once (`KeyTable`'s notes)
+    state
+        .keys
+        .say_refused(keys::Pass::LocalShadows.id(), &mut frame.frame.results);
     // the faces left for a later frame (the module's notes, "Room"): the plan draws them again rather than keep them
     for &(light, face) in &state.deferred {
         frame.frame.shadow_plan.forget_local(light, face);
@@ -1305,7 +1317,12 @@ fn perform<D: Device>(
     if attach(state, frame) != Status::Ok {
         return Status::Device;
     }
-    let Some(groups) = upload(state, frame) else {
+    // the records and the groups once a frame: the pass's first run uploads, a later run finds it done
+    if state.uploaded != state.serial {
+        state.uploaded = state.serial;
+        state.groups = upload(state, frame);
+    }
+    let Some(groups) = state.groups else {
         return Status::Device;
     };
     let Ok(encoder) = frame.device.encoder_begin(ENCODER_LABEL) else {
@@ -1575,7 +1592,7 @@ impl LocalShadowsState {
             // the low bits of the bits' local value, and the kind's chunks: the generation and the bits that change
             // no text share a module
             Some(full) => {
-                let (_, local, of) = caster_draws::key_parts(full);
+                let (_, local, of) = shader_key::caster_parts(full);
                 u64::from(key::module_of(local)) ^ kinds.hooks(of.kind).hash() << 16
             }
             None => u64::from(keys::local(key)),
@@ -1624,21 +1641,15 @@ impl LocalShadowsState {
             return make(&keys::unmade(shader));
         }
         let (stride, attributes, count) = caster::vertex_attributes(bits);
-        // vertex buffer 1: the kind's own stream, when it reads one
+        // the vertex buffers: slot 0, the mesh's streams the key names, the kind's own (`kinds::streams`)
         let stream = kinds.stream_layout(of.kind, of.streams);
-        let buffers = [
-            VertexBufferLayout {
-                stride,
-                step: VertexStep::Vertex,
-                attributes: &attributes[..count],
-            },
-            VertexBufferLayout {
-                stride: stream.stride,
-                step: VertexStep::Vertex,
-                attributes: stream.attributes(),
-            },
-        ];
-        let buffers = &buffers[..if stream.stride == 0 { 1 } else { 2 }];
+        let first = VertexBufferLayout {
+            stride,
+            step: VertexStep::Vertex,
+            attributes: &attributes[..count],
+        };
+        let (buffers, slots) = kinds::streams::layouts(of.streams, first, &stream);
+        let buffers = &buffers[..slots];
         let (vertex_entry, cull, front_face) = caster::raster(bits);
         let point = bits & key::POINT != 0;
         let distance = [ColorTarget {

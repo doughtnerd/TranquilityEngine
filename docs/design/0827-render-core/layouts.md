@@ -2100,6 +2100,21 @@ The additions, with the task that reads each:
   `mesh_stream_bytes(bit, joints_8)` in `tables.rs` gives a stream's bytes a vertex. These are the importer's formats
   (`models/animation/skinWeights.ts`, `render/skinning/skinData.ts`), so D24 copies them as they come. Where the
   streams sit on the GPU is the core's: `gpu_streams` (D24 says how). 0: none, every mesh of revision 10.
+
+  *Note (seam S0e; no layout change, the table is `render-core/src/passes/kinds/streams.rs`): how a stream reaches
+  a draw.* Each stream that a vertex stage reads has **one fixed `@location`**, and the vertex buffer slots are in
+  **one fixed order without holes**: slot 0 the interleaved vertices (locations 0 position, 1 normal, 2 UV, 3
+  colour); then one slot for each of `TANGENT` (`@location(4)`, f32×4), `UV2` (`@location(5)`, f32×2) and `COLOR`
+  (`@location(3)`, the layout's colour location, f32×4: a mesh has its colours in its layout or in this stream) that
+  the draw's `streams` mask names, in bit order; locations 6 and 7 are kept for a stream a later revision adds; then
+  the kind's own stream, last, at **locations 8 to 15** (a kind's varyings start at 9: 8 is the LOD crossfade's). A
+  slot is a function of the key's `streams` alone (WebGPU wants a buffer at every slot a pipeline lists, so no slot
+  is left empty). `JOINTS`, `JOINTS_8` and `MORPHS` are **storage reads** of D14's kernel (R93), never a vertex
+  buffer of a draw; a draw's mask may still name them (they are in the key) and binds nothing for them. The worst
+  draw, a mesh with all three vertex-buffer streams drawn by a kind with a stream of its own, uses 5 vertex buffers
+  (of WebGPU's default 8) and 10 attributes (of 16). `mesh_alloc`'s `layout` argument carries the stream bits in its
+  high 16 bits, and the core keeps a buffer and a byte offset a stream, so D24's arena changes `passes/geometry.rs`
+  alone.
 - **Skinning and morphs** (D14, ruling R93: the kernel runs once a skinned mesh instance a frame and every pass reads
   its output). Table 21 `SkinInstance`, one row a skinned mesh instance, as Babylon's `skinRuns.ts` keeps one run a
   mesh instance whose LOD levels share it: `mesh` (the level-0 `MeshId` whose streams the kernel reads), `palette`

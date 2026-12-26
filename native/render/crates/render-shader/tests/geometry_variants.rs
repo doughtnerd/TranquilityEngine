@@ -10,7 +10,7 @@ use naga::{AddressSpace, Binding, BuiltIn, Module, ShaderStage, TypeInner};
 use render_shader::geometry::{
     bind, entry, location, write_instance, GeometryVariant, MaterialValues, ViewValues,
     INSTANCE_STRIDE, LIBRARY_DEFINE, MATERIAL_BYTES, MATERIAL_TEXTURES, MODULE, SOURCE, TARGETS,
-    VIEW_BYTES,
+    VIEW_BYTES, VIEW_RECORD_BYTES,
 };
 use render_shader::{compose, Define};
 
@@ -71,8 +71,9 @@ fn every_variant_composes_and_validates() {
         count += 1;
     }
     // Without UV: NORMAL, CUTOUT, TWO_SIDED and VERTEX_COLOR, 2^4 = 16 (no maps). With UV: those four and three maps
-    // free (2^7 = 128), times the normal map's three states (none, green up, green down): 384. 16 + 384 = 400.
-    assert_eq!(count, 16 + 384);
+    // free (2^7 = 128), times the normal map's three states (none, green up, green down): 384. 16 + 384 = 400. Each
+    // with the crossfade and without: 800.
+    assert_eq!(count, 2 * (16 + 384));
 }
 
 #[test]
@@ -97,7 +98,13 @@ fn a_variant_is_canonical() {
         GeometryVariant::UV | GeometryVariant::NORMAL_MAP | GeometryVariant::NORMAL_MAP_GREEN_DOWN,
     );
     assert!(v.has(GeometryVariant::NORMAL_MAP_GREEN_DOWN));
-    assert_eq!(GeometryVariant::ALL_BITS, 0x3ff);
+    assert_eq!(GeometryVariant::ALL_BITS, 0x7ff);
+    // the crossfade stands alone: it needs no other bit and no other bit needs it
+    assert!(GeometryVariant::new(GeometryVariant::FADE).has(GeometryVariant::FADE));
+    assert_eq!(
+        GeometryVariant::all().filter(|v| v.has(GeometryVariant::FADE)).count(),
+        GeometryVariant::all().filter(|v| !v.has(GeometryVariant::FADE)).count()
+    );
     assert!(GeometryVariant::all().all(|v| GeometryVariant::new(v.bits()) == v));
     assert!(GeometryVariant::all().all(|v| v.bits() <= GeometryVariant::ALL_BITS));
 }
@@ -235,10 +242,19 @@ fn the_records_lay_out_as_written() {
     let module = variant_module(GeometryVariant::new(GeometryVariant::ALL_BITS));
     let floats = |bytes: u32| bytes / 4;
 
+    // every variant is bound the whole record; one without the crossfade declares it up to the dither's index
     let (view, span) = struct_layout(&module, "View");
+    assert_eq!(span as usize, VIEW_RECORD_BYTES);
+    let plain = variant_module(GeometryVariant::new(
+        GeometryVariant::ALL_BITS & !GeometryVariant::FADE,
+    ));
+    let (without, span) = struct_layout(&plain, "View");
     assert_eq!(span as usize, VIEW_BYTES);
-    let mut written = [0f32; VIEW_BYTES / 4];
+    assert_eq!(without[..], view[..without.len()], "the same members first");
+    assert_eq!(view.len(), without.len() + 1);
+    let mut written = [0f32; VIEW_RECORD_BYTES / 4];
     let mut values = ViewValues::default();
+    values.dither = 11;
     values.view_projection[0] = 1.0;
     values.prev_view_projection[0] = 2.0;
     values.view[0] = 3.0;
@@ -256,6 +272,12 @@ fn the_records_lay_out_as_written() {
         &[4.0, 5.0, 6.0, 7.0]
     );
     assert_eq!(&written[at("eye")..at("eye") + 4], &[8.0, 9.0, 10.0, -1.0]);
+    let dither: Vec<u32> = written[at("dither")..at("dither") + 4]
+        .iter()
+        .map(|word| word.to_bits())
+        .collect();
+    assert_eq!(dither, [11, 0, 0, 0], "x the dither's index, an integer");
+    assert_eq!(at("dither") * 4, VIEW_BYTES, "after the members every variant has");
 
     let (material, span) = struct_layout(&module, "Material");
     assert_eq!(span as usize, MATERIAL_BYTES);
@@ -306,11 +328,15 @@ fn the_records_lay_out_as_written() {
     let mut prev = [0f32; 16];
     prev[0] = 2.5;
     let mut written = [0u32; INSTANCE_STRIDE / 4];
-    write_instance(&world, &prev, 3, &mut written);
+    write_instance(&world, &prev, 3, -0.25, &mut written);
     let at = |name: &str| floats(instance.iter().find(|(n, _)| n == name).unwrap().1) as usize;
     assert_eq!(f32::from_bits(written[at("world")]), 1.5);
     assert_eq!(f32::from_bits(written[at("prev_world")]), 2.5);
-    assert_eq!(written[at("tags")], 3);
+    // tags: x the geometry flags, y the crossfade as a float's bits, zw 0
+    assert_eq!(
+        written[at("tags")..at("tags") + 4],
+        [3, (-0.25f32).to_bits(), 0, 0]
+    );
 
     // The storage array's stride is the record's.
     let instances = module

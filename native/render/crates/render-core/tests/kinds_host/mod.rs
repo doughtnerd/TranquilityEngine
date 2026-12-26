@@ -2,10 +2,10 @@
 //! engine's own are (a table of kinds, `kinds![Mine; BuiltIn]`, drawn by `frame::execute_frame_with`: the function
 //! the engine's `execute_frame` calls with its own table), and the scene they are drawn in.
 //!
-//! - [`Blocks`] (as D24's static blocks and D14's skinned stream will): claims one batch's ranges in a view and draws
+//! - [`Blocks`] (as D14's skinned stream will): claims one batch's ranges in a view and draws
 //!   them from **a second mesh's buffers**, with **another stream mask** (a stream of its own in vertex buffer 1,
 //!   which a kernel of its own writes before the shadow maps) and **its own vertex chunk**.
-//! - [`Culled`] (as F25's instance cull and D8a's depth pyramid will): claims one batch's ranges and draws them
+//! - [`Culled`] (as F25's instance cull and depth pyramid will): claims one batch's ranges and draws them
 //!   **indirect**, with a stated triangle count, with **instances from a buffer a compute pass wrote this frame**;
 //!   its passes sit **before the geometry pass** (the cull) **and after it** (a pass that reads the depth).
 //! - [`Extra`]: **adds casters** to every shadow row (cascade, spot map, point face), from a buffer its kernel
@@ -23,10 +23,11 @@
 
 use crate::gbuffer_host::{self, common, Host, ViewRow, Watched, FAR};
 use render_abi::tables::{
-    caster_key, frame_flags, light_flags, light_kind, material_flags, material_surface,
-    mesh_streams, mesh_vertex_layout, pass_kind, shadow_filter, shadow_quality, view_flags,
+    batch_flags, caster_key, frame_flags, light_flags, light_kind, material_flags,
+    material_surface, mesh_streams, mesh_vertex_layout, pass_kind, shadow_filter, shadow_quality,
+    view_flags,
 };
-use render_abi::{drawable_flags, Drawable, Light, Pass as PassRow, View};
+use render_abi::{drawable_flags, Batch, Drawable, Instance, Light, Pass as PassRow, View};
 use render_core::gpu::{Label, PooledBuffer};
 use render_core::graph::{names, BufferDecl, PassWork};
 use render_core::passes::kinds::{
@@ -172,8 +173,8 @@ pub const BLOCKS_SKIN: &str = "blocksSkin/kernel/stream";
 /// The stream mask of its draws.
 pub const BLOCKS_STREAMS: u16 = mesh_streams::JOINTS;
 
-const BLOCKS_INPUTS: &str = "    @location(4) kind_offset: vec3f,
-    @location(5) kind_weight: f32,
+const BLOCKS_INPUTS: &str = "    @location(8) kind_offset: vec3f,
+    @location(9) kind_weight: f32,
 ";
 
 const BLOCKS_VERTEX: &str = "// The blocks' vertex stage.
@@ -187,9 +188,10 @@ fn kind_vertex(in: ptr<function, VertexIn>, instance: Instance) -> vec3f {
 /// What the test tells a kind of the scene: rows and handles of the tables.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Made {
-    /// The special batch's row, and its material's row.
+    /// The special batch's row, and its material's row and handle.
     pub batch: u32,
     pub material: u32,
+    pub material_handle: u32,
     /// The cube every batch draws: its mesh row, handle and `mesh_vertex_layout`.
     pub first: (u32, u32, u16),
     /// The second cube, in no batch.
@@ -276,12 +278,12 @@ impl Kind for Blocks {
         let mut layout = StreamLayout::NONE;
         layout.stride = BLOCKS_STREAM_STRIDE;
         layout.attributes[0] = VertexAttribute {
-            location: 4,
+            location: 8,
             format: VertexFormat::Float32x3,
             offset: 0,
         };
         layout.attributes[1] = VertexAttribute {
-            location: 5,
+            location: 9,
             format: VertexFormat::Float32,
             offset: 12,
         };
@@ -293,7 +295,7 @@ impl Kind for Blocks {
 }
 
 /// The geometry template's variant bits of a mesh in `layout`.
-fn variant_of(layout: u16) -> u16 {
+pub fn variant_of(layout: u16) -> u16 {
     let mut variant = 0;
     if mesh_vertex_layout::has_normal(layout) {
         variant |= GeometryVariant::NORMAL;
@@ -544,7 +546,7 @@ pub const OWN_CASTER_INDICES: u32 = 6;
 /// The first vertex of the direct caster's mesh in its vertex buffer.
 pub const OWN_BASE_VERTEX: i32 = 2;
 
-const OWN_INPUTS: &str = "    @location(4) kind_lift: f32,
+const OWN_INPUTS: &str = "    @location(8) kind_lift: f32,
 ";
 
 const OWN_VERTEX: &str = "// The own-buffer kind's vertex stage.
@@ -680,7 +682,7 @@ impl Kind for Own {
         let mut layout = StreamLayout::NONE;
         layout.stride = OWN_STREAM_STRIDE;
         layout.attributes[0] = VertexAttribute {
-            location: 4,
+            location: 8,
             format: VertexFormat::Float32,
             offset: 0,
         };
@@ -942,6 +944,40 @@ impl Scene {
         drawable
     }
 
+    /// Adds, to the frame begun, a cube with the streams `streams` beside its vertices (`mesh_streams`' bits; the
+    /// first cube's layout) and a batch of its own with one drawable that casts, beside the mover: the mesh's row,
+    /// handle and layout.
+    pub fn streamed(&mut self, streams: u16) -> (u32, u32, u16) {
+        let layout = mesh_vertex_layout::POSITION_NORMAL_UV;
+        let mesh = self.host.cube_streams(&mut self.device, layout, streams);
+        let batch = self.host.batch(mesh, self.made.material_handle);
+        self.cast(batch, cube_at([0.0, 0.0, 3.0], 1.0));
+        (common::row(mesh) as u32, mesh, layout)
+    }
+
+    /// Adds, to the frame begun, a batch of the first cube that crossfades (`batch_flags::FADE`: the fade variant a
+    /// level's batch names, whose instances carry `inst_fade`) with one drawable, away from the others: the batch's
+    /// row.
+    pub fn fading(&mut self) -> u32 {
+        let batch = self.host.batch(self.made.first.1, self.made.material_handle);
+        let flags = batch_flags::LIVE | batch_flags::FADE;
+        let row = common::row(batch);
+        self.write(Batch::DESC.id, Batch::flags.index(), row, flags, ALL);
+        self.host.drawable(batch, cube_at([0.0, 3.0, 3.0], 1.0));
+        row as u32
+    }
+
+    /// Gives every entry of the instance streams the crossfade `fade`, as the batch stage does for the entries of a
+    /// fading batch's ranges (the only ones it writes it for, and the only ones a draw may read it for): between a
+    /// frame's plan ([`Scene::begin_moved`]) and its execution.
+    pub fn set_fades(&mut self, fade: f32) {
+        let table = Instance::DESC.id;
+        let column = Instance::inst_fade.index();
+        for entry in 0..render_core::scene::capacity(&self.host.core.scene, table) as usize {
+            self.put(table, column, entry, fade);
+        }
+    }
+
     fn build(&mut self) {
         // the main directional light, cascaded
         let flags = light_flags::LIVE
@@ -997,6 +1033,7 @@ impl Scene {
         self.made = Made {
             batch: common::row(special) as u32,
             material: common::row(opaque) as u32,
+            material_handle: opaque,
             first: (
                 common::row(first) as u32,
                 first,

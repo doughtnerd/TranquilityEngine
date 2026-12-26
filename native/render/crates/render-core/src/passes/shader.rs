@@ -250,8 +250,8 @@ mod tests {
 
     // A kind's caster hooks (the chunks of `render-shader/tests/kind_hooks.rs`'s test kind, which that test validates
     // with naga through the composer).
-    const VERTEX_INPUTS: &str = "    @location(4) kind_offset: vec3f,
-    @location(5) kind_weight: f32,
+    const VERTEX_INPUTS: &str = "    @location(8) kind_offset: vec3f,
+    @location(9) kind_weight: f32,
 ";
     const CASTER_VERTEX: &str =
         "fn kind_caster_vertex(in: ptr<function, VertexIn>, world: mat4x4f) {
@@ -331,7 +331,7 @@ mod tests {
                         !caster_vertex
                     );
                     assert_eq!(
-                        resolved.contains("@location(4) kind_offset: vec3f,"),
+                        resolved.contains("@location(8) kind_offset: vec3f,"),
                         !hooks.is_empty()
                     );
                     assert_eq!(

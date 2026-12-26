@@ -21,7 +21,8 @@
 // (`passes/shader.rs`) gives no line at all for its directive lines and for its branch not taken, and its
 // `#include <kind/...>` gives the kind's chunk there. What each chunk gives:
 //   KIND_VERTEX_INPUTS  `kind/vertex_inputs`: members added at the end of `struct VertexIn`, the kind's vertex streams
-//                       at `@location`s from 4 on (the built-in ones use 0 to 2 here, 0 to 3 in the scene passes).
+//                       at `@location`s 8 to 15 (the built-in ones use 0 to 2 here, 0 to 3 in the scene passes; 4 to
+//                       7 are the mesh's own streams': `passes/kinds/streams.rs`).
 //   KIND_CASTER_VERTEX  `kind/caster_vertex`: module-scope declarations, among them
 //                       `fn kind_caster_vertex(in: ptr<function, VertexIn>, world: mat4x4f)`, which moves the vertex as
 //                       the scene passes' `kind_vertex` does (writes `(*in).position`, and `(*in).normal` under NORMAL).

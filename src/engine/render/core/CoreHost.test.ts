@@ -2,7 +2,7 @@
 // memory's views, the handles and their pools, the writer's rows and the log, the rings, and the frame the feeds run
 // in. Everything goes through what a renderer calls: `CoreHost`, `CoreMemory`, `MeshWriter` and a list of feeds.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { BATCH, CAPACITIES, DRAWABLE, DRAWABLE_FLAGS, GROUP_DEPTH, MATERIAL, MESH, STATUS_NO_DEVICE, STATUS_OK, SUBMESH, VIEW_INPUTS } from "./abi";
+import { BATCH, CAPACITIES, DRAWABLE, DRAWABLE_FLAGS, FRAME_SETTINGS, GROUP_DEPTH, MATERIAL, MESH, STATUS_NO_DEVICE, STATUS_OK, SUBMESH, VIEW_INPUTS } from "./abi";
 import { CoreBusyError, CoreHost, type FrameCapacities, type FrameInputs } from "./CoreHost";
 import { CoreMemory } from "./CoreMemory";
 import type { CoreFeed } from "./feeds";
@@ -720,6 +720,49 @@ describe("layout revision 7's capacities", () => {
     ]);
     host.frame({ frame: 1, dt: 1 / 60, time: 0, origin: [0, 0, 0] });
     expect([host.sent.lodGroups, host.sent.paletteJoints]).toEqual([3, 0]);
+  });
+});
+
+describe("layout revision 11's lists (tables 22, 27, 29)", () => {
+  it("writes each list's capacity, never lower, and its rows this frame; 0 unless asked", async () => {
+    const host = await makeHost();
+    // what the core is handed, read as frame_begin is called (the argument block is reused after it)
+    const sent: number[][] = [];
+    const frameBegin = host.memory.call.frame_begin;
+    vi.spyOn(host.memory.call, "frame_begin").mockImplementation((at: number, settingsAt: number) => {
+      const data = host.memory.data;
+      const c = CAPACITIES.fields, f = FRAME_SETTINGS.fields;
+      sent.push([
+        data.getUint32(at + c.morphWeights.offset, true), data.getUint32(at + c.crowdAgents.offset, true), data.getUint32(at + c.terrainPatches.offset, true),
+        data.getUint32(settingsAt + f.morphWeightCount.offset, true), data.getUint32(settingsAt + f.crowdAgentCount.offset, true), data.getUint32(settingsAt + f.terrainPatchCount.offset, true),
+      ]);
+      return frameBegin(at, settingsAt);
+    });
+    expect(host.beginFrame(capacities({ drawables: 4 }), settings(1))).toBe(true);
+    expect(sent[0]).toEqual([0, 0, 0, 0, 0, 0]);
+    expect([host.sent.morphWeights, host.sent.crowdAgents, host.sent.terrainPatches]).toEqual([0, 0, 0]);
+    host.plan();
+    expect(host.beginFrame(capacities({ drawables: 4, morphWeights: 48, crowdAgents: 1000, terrainPatches: 256 }), settings(2, { morphWeightCount: 12, crowdAgentCount: 900, terrainPatchCount: 70 }))).toBe(true);
+    expect(sent[1]).toEqual([48, 1000, 256, 12, 900, 70]);
+    expect([host.sent.morphWeights, host.sent.crowdAgents, host.sent.terrainPatches]).toEqual([48, 1000, 256]);
+    // the tables hold the rows asked for
+    expect([22, 27, 29].map((table) => host.memory.capacity(table))).toEqual([48, 1000, 256]);
+    expect(host.plan().refused).toBe(false);
+    // a smaller frame keeps the capacities and writes its own counts
+    expect(host.beginFrame(capacities({ drawables: 4, crowdAgents: 10 }), settings(3, { crowdAgentCount: 10 }))).toBe(true);
+    expect(sent[2]).toEqual([48, 1000, 256, 0, 10, 0]);
+    host.plan();
+  });
+
+  it("a frame run through the feeds starts each from 0", async () => {
+    let frames = 0;
+    const host = await makeHost([
+      { part: null, prepare: (_host, c, s) => { if (frames++ === 0) { c.terrainPatches = 64; s.terrainPatchCount = 5; } }, write() {}, apply() {}, detach() {} },
+    ]);
+    host.frame({ frame: 1, dt: 1 / 60, time: 0, origin: [0, 0, 0] });
+    expect([host.sent.terrainPatches, host.settings.terrainPatchCount]).toEqual([64, 5]);
+    host.frame({ frame: 2, dt: 1 / 60, time: 0, origin: [0, 0, 0] });
+    expect([host.sent.terrainPatches, host.capacities.terrainPatches, host.settings.terrainPatchCount]).toEqual([64, 0, 0]);
   });
 });
 

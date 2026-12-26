@@ -6,7 +6,7 @@
 
 use render_abi::tables::pass_name;
 
-use super::Kind;
+use super::{key, Kind};
 use crate::pipeline::keys::Pass;
 
 /// Hair's depth prepass (`PassKind.
@@ -14,14 +14,13 @@ use crate::pipeline::keys::Pass;
 pub struct HairPrepass;
 
 impl HairPrepass {
-    /// The name its passes' timings are reported under (`render_abi::tables::pass_name`).
-    pub const PASS_NAME: u32 = pass_name::HAIR_PREPASS;
     /// The module of the core frame its passes are declared before.
     pub const BEFORE: Pass = Pass::Colour;
 }
 
 impl Kind for HairPrepass {
     const NAME: &'static str = Pass::HairPrepass.name();
-    const KEY: u8 = 11;
+    const KEY: u8 = key::HAIR_PREPASS;
+    const PASS_NAME: u32 = pass_name::HAIR_PREPASS;
     const KEYS: Option<u8> = Some(Pass::HairPrepass.id());
 }

@@ -23,6 +23,7 @@ fn device(float32_filterable: bool) -> Watched {
         }),
         passes: Vec::new(),
         writes: Vec::new(),
+        shaders: Vec::new(),
     }
 }
 

@@ -6,7 +6,7 @@
 
 use render_abi::tables::pass_name;
 
-use super::Kind;
+use super::{key, Kind};
 use crate::pipeline::keys::Pass;
 
 /// The crowds' cull for the shadow maps.
@@ -14,14 +14,13 @@ use crate::pipeline::keys::Pass;
 pub struct CrowdShadowCull;
 
 impl CrowdShadowCull {
-    /// The name its passes' timings are reported under (`render_abi::tables::pass_name`).
-    pub const PASS_NAME: u32 = pass_name::CROWD_SHADOW_CULL;
     /// The module of the core frame its passes are declared before.
     pub const BEFORE: Pass = Pass::Shadows;
 }
 
 impl Kind for CrowdShadowCull {
     const NAME: &'static str = Pass::CrowdShadowCull.name();
-    const KEY: u8 = 3;
+    const KEY: u8 = key::CROWD_SHADOW_CULL;
+    const PASS_NAME: u32 = pass_name::CROWD_SHADOW_CULL;
     const KEYS: Option<u8> = Some(Pass::CrowdShadowCull.id());
 }

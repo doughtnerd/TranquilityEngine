@@ -6,7 +6,7 @@
 
 use render_abi::tables::pass_name;
 
-use super::Kind;
+use super::{key, Kind};
 use crate::pipeline::keys::Pass;
 
 /// The crowds.
@@ -14,14 +14,13 @@ use crate::pipeline::keys::Pass;
 pub struct Crowds;
 
 impl Crowds {
-    /// The name its passes' timings are reported under (`render_abi::tables::pass_name`).
-    pub const PASS_NAME: u32 = pass_name::CROWDS;
     /// The module of the core frame its passes are declared before.
     pub const BEFORE: Pass = Pass::Gbuffer;
 }
 
 impl Kind for Crowds {
     const NAME: &'static str = Pass::Crowds.name();
-    const KEY: u8 = 8;
+    const KEY: u8 = key::CROWDS;
+    const PASS_NAME: u32 = pass_name::CROWDS;
     const KEYS: Option<u8> = Some(Pass::Crowds.id());
 }

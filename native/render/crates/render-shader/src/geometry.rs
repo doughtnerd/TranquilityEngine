@@ -100,7 +100,7 @@ pub mod location {
 pub struct GeometryVariant(u16);
 
 /// The defines of the variant bits, bit `i`'s at index `i`.
-const DEFINE_NAMES: [&str; 10] = [
+const DEFINE_NAMES: [&str; 11] = [
     "NORMAL",
     "UV",
     "CUTOUT",
@@ -111,6 +111,7 @@ const DEFINE_NAMES: [&str; 10] = [
     "EMISSIVE_MAP",
     "VERTEX_COLOR",
     "NORMAL_MAP_GREEN_DOWN",
+    "FADE",
 ];
 
 impl GeometryVariant {
@@ -137,6 +138,14 @@ impl GeometryVariant {
     /// The normal map's green points down (DirectX's; the material's `surface_flags::NORMAL_MAP_GREEN_DOWN`): it is
     /// turned round when read. Needs [`Self::NORMAL_MAP`].
     pub const NORMAL_MAP_GREEN_DOWN: u16 = 1 << 9;
+    /// **The LOD crossfade** (CM3's seam S0e; the batch's `batch_flags::FADE`): the draw's instances fade in or out
+    /// through a dither, as the casters' `FADE` does in the shadow maps. A feature of the template, so a draw of any
+    /// kind has it (one pipeline takes one kind's chunks, and a fading draw is of any kind). Each instance's fade is
+    /// its record's second tag word ([`write_instance`]: `inst_fade`, |f| the progress in sixteenths, negative for
+    /// the level coming in); the pattern is Babylon's 4×4 Bayer rank (`render/babylon/lodFade.ts`) moved by the
+    /// view's dither index ([`ViewValues::dither`], [`dither_index`]). The fragment stage discards before anything
+    /// else, in the geometry pass and in the colour pass alike (`evaluate_surface`).
+    pub const FADE: u16 = 1 << 10;
 
     /// Every bit a variant has.
     pub const ALL_BITS: u16 = (1 << DEFINE_NAMES.len()) - 1;
@@ -309,8 +318,28 @@ pub const MATERIAL_TEXTURES: [MaterialTexture; 4] = [
     },
 ];
 
-/// Bytes of the view's uniform (`struct View`).
+/// Bytes of the view's uniform (`struct View`) as a variant without [`GeometryVariant::FADE`] declares it.
 pub const VIEW_BYTES: usize = 224;
+/// Bytes of a view's record as it is written and bound ([`ViewValues::write`]): `struct View` with the member a
+/// [`GeometryVariant::FADE`] variant adds after the others (the dither's index). Every variant is bound this many
+/// bytes; one without the feature declares the first [`VIEW_BYTES`] and reads no more.
+pub const VIEW_RECORD_BYTES: usize = 240;
+/// The frames the crossfade's dither pattern repeats after under a temporal resolve: the sixteen ranks of the 4×4
+/// pattern.
+pub const DITHER_PERIOD: u32 = 16;
+
+/// The crossfade dither's index for frame `frame`: the engine's rule (`src/engine/render/babylon/temporalDither.ts`,
+/// `temporalDitherIndex`; Unreal's `DitherTemporalAA`). The pattern moves each frame only while a temporal resolve
+/// accumulates the view's frames (`temporal`: TAA, or the temporal upscaler in its place); without one it holds one
+/// pattern (index 0), since a pattern that moves with nothing to blend it is visible noise and a still picture must
+/// stay still. The core has no temporal resolve before CM6, so its views pass `false` until then.
+pub const fn dither_index(frame: u32, temporal: bool) -> u32 {
+    if temporal {
+        frame % DITHER_PERIOD
+    } else {
+        0
+    }
+}
 /// Bytes of the material's uniform (`struct Material`).
 pub const MATERIAL_BYTES: usize = 80;
 /// Bytes of one instance record (`struct Instance`), the storage array's stride.
@@ -337,11 +366,15 @@ pub struct ViewValues {
     /// Babylon's `vEyePosition.w`: -1 for a left-handed view that is not a mirror (the faces of a mesh without
     /// normals face the camera with it).
     pub eye_w: f32,
+    /// The crossfade dither's index for this view this frame ([`dither_index`]; 0 to [`DITHER_PERIOD`] − 1): read
+    /// by a [`GeometryVariant::FADE`] variant alone.
+    pub dither: u32,
 }
 
 impl ViewValues {
-    /// The uniform's 56 floats.
-    pub fn write(&self, out: &mut [f32; VIEW_BYTES / 4]) {
+    /// The record's 60 words ([`VIEW_RECORD_BYTES`]), as floats: the uniform's 56 floats, then the dither's index
+    /// as an integer's bits and three zero words.
+    pub fn write(&self, out: &mut [f32; VIEW_RECORD_BYTES / 4]) {
         out[0..16].copy_from_slice(&self.view_projection);
         out[16..32].copy_from_slice(&self.prev_view_projection);
         out[32..48].copy_from_slice(&self.view);
@@ -349,6 +382,10 @@ impl ViewValues {
         out[50..52].copy_from_slice(&self.prev_jitter);
         out[52..55].copy_from_slice(&self.eye);
         out[55] = self.eye_w;
+        out[56] = f32::from_bits(self.dither);
+        out[57] = 0.0;
+        out[58] = 0.0;
+        out[59] = 0.0;
     }
 }
 
@@ -438,11 +475,14 @@ impl Default for MaterialValues {
 }
 
 /// One instance record, as 36 words: `world`, `prev_world` (column-major, origin-relative), then the geometry flags
-/// (`render/geometryFlags.ts`: bit 0 receives decals, bit 1 planar receiver) and three zero words.
+/// (`render/geometryFlags.ts`: bit 0 receives decals, bit 1 planar receiver), the instance's crossfade `fade` as a
+/// float's bits (the instance table's `inst_fade`: |f| the progress in sixteenths, negative for the level coming in,
+/// 0 for none; read by a [`GeometryVariant::FADE`] variant alone) and two zero words.
 pub fn write_instance(
     world: &[f32; 16],
     prev_world: &[f32; 16],
     flags: u32,
+    fade: f32,
     out: &mut [u32; INSTANCE_STRIDE / 4],
 ) {
     for i in 0..16 {
@@ -450,7 +490,7 @@ pub fn write_instance(
         out[16 + i] = prev_world[i].to_bits();
     }
     out[32] = flags;
-    out[33] = 0;
+    out[33] = fade.to_bits();
     out[34] = 0;
     out[35] = 0;
 }

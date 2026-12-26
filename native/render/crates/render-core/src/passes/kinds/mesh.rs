@@ -1,6 +1,11 @@
 //! What the two mesh kinds share ([`super::Objects`], [`super::Instanced`]): a range of a batch's instances drawn
 //! once for each submesh of its mesh, for a camera view ([`view_range`]) and for a shadow row ([`caster_range`]). The
-//! plain mesh template: no hook, no stream beside the mesh's layout ([`super::KEY_MESH`]).
+//! plain mesh template: no hook, no stream of a kind's own ([`super::KEY_MESH`]).
+//!
+//! **The mesh's streams.** A view's draw names the streams the mesh has that a vertex stage reads (`Mesh.streams`'
+//! tangents, second UV set and colours: [`super::streams::VERTEX_BUFFERS`]), and the passes bind each at its slot;
+//! a caster names none (a shadow reads the position, the normal for its bias and the UV set for a cutout). A mesh
+//! of revision 10 has none, and draws as it did.
 //!
 //! **What is drawn in a view.** A submesh whose material row is opaque or a cutout and says the core frame can draw it
 //! (`surface_flags::CORE_COMPOSES`); a submesh with no material row draws with the template's default material. A
@@ -14,11 +19,12 @@
 //! with a base colour texture on a mesh with a UV set tests it.
 
 use render_abi::tables::{
-    batch_flags, caster_key, material_flags, material_surface, mesh_index_format,
+    batch_flags, caster_key, material_flags, material_surface, mesh_index_format, mesh_streams,
     mesh_vertex_layout, surface_flags,
 };
 use render_shader::geometry::GeometryVariant;
 
+use super::streams::VERTEX_BUFFERS;
 use super::{
     handed, mirrors, raster, CasterPlan, DrawRecord, Instances, Range, ViewPlan, BASE_MAP,
     CASTER_COLOUR, CASTER_TURN,
@@ -50,6 +56,20 @@ pub(super) fn view_range(kind: u8, range: &Range, plan: &mut ViewPlan<'_>) {
         of_mesh |= GeometryVariant::UV;
     }
     let has_colour = mesh_vertex_layout::has_color(layout);
+    // a batch that crossfades: the template's dither, by each instance's fade (the casters' `caster_key::FADE`)
+    let fades = c
+        .batch_flags
+        .get(batch)
+        .is_some_and(|&flags| flags & batch_flags::FADE != 0);
+    if fades {
+        of_mesh |= GeometryVariant::FADE;
+    }
+    // the mesh's streams a vertex stage reads, each bound at its slot (`streams`): the tangents, the second UV set,
+    // and the colours unless the layout holds them
+    let mut stream_mask = c.mesh_streams.get(mesh_row).copied().unwrap_or(0) & VERTEX_BUFFERS;
+    if has_colour {
+        stream_mask &= !mesh_streams::COLOR;
+    }
     let index_u32 = c.mesh_index_format[mesh_row] == mesh_index_format::U32;
     let material_base = index_of(c.batch_material[batch]);
     let material_count = u32::from(c.batch_material_count[batch]).max(1);
@@ -124,7 +144,11 @@ pub(super) fn view_range(kind: u8, range: &Range, plan: &mut ViewPlan<'_>) {
                 (start, packed_count, kinds)
             }
             _ => {
-                let (start, packed_count, kinds) = plan.pack_range(first, count, flags);
+                let (start, packed_count, kinds) = if fades {
+                    plan.pack_fading(first, count, flags)
+                } else {
+                    plan.pack_range(first, count, flags)
+                };
                 packed = Some((start, packed_count, kinds, flags));
                 (start, packed_count, kinds)
             }
@@ -148,7 +172,7 @@ pub(super) fn view_range(kind: u8, range: &Range, plan: &mut ViewPlan<'_>) {
             };
             plan.push(
                 DrawRecord::mesh(kind, mesh_row as u32, mesh_handle)
-                    .with_vertices(layout, 0, index_u32)
+                    .with_vertices(layout, stream_mask, index_u32)
                     .with_indices(index_start, index_count)
                     .with_instances(Instances::Packed {
                         first: first_instance,
