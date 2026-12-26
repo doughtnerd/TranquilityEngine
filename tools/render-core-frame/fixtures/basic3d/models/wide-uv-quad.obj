@@ -1,0 +1,12 @@
+# A 1 m quad facing -Z with UVs from -1 to 2 (the render-core-frame basic3d fixture; made by fixtures/basic3d.mjs)
+o WideUvQuad
+v 0.5 -0.5 0
+v -0.5 -0.5 0
+v -0.5 0.5 0
+v 0.5 0.5 0
+vt -1 -1
+vt 2 -1
+vt 2 2
+vt -1 2
+vn 0 0 -1
+f 1/1/1 2/2/1 3/3/1 4/4/1

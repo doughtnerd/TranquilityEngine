@@ -1,0 +1,6 @@
+{
+  "format": "myco.material@1",
+  "texture": "asset:textures/glyph-nomips.png",
+  "normalMap": "asset:textures/bumps-nomips.png",
+  "roughness": 0.4
+}

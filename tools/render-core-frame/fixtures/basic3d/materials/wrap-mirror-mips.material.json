@@ -1,0 +1,5 @@
+{
+  "format": "myco.material@1",
+  "texture": "asset:textures/ramp-mirror-mips.png",
+  "roughness": 0.6
+}
