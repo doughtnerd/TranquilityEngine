@@ -47,6 +47,10 @@
 //!   [`PassRecord::depth_view`]: the layer or face a shadow pass drew); every texture-to-texture copy, checked as
 //!   WebGPU checks it, with where it falls among the passes ([`DrawLog::copies`]: a cache's save and restore).
 //!
+//! - resolve targets (CM2, task D1b): a pass's resolves ([`Device::render_pass_resolved`]) are checked as WebGPU
+//!   checks them ([`render_device::resolve_check`]: format, samples, size, one level and layer) where this device
+//!   knows both textures, and logged ([`PassRecord::color_resolve`]).
+//!
 //! What it does not: it keeps no buffer or texture contents and checks no descriptor but a surface's size, the levels
 //! of a texture write or view, and the match of a pass's pipelines and targets. A surface here always has a frame:
 //! nothing makes it lost or outdated.
@@ -141,6 +145,9 @@ pub struct PassRecord {
     pub draws: Vec<DrawRecord>,
     /// Whether the pass's encoder has been submitted.
     pub submitted: bool,
+    /// The view each colour target was resolved into at the pass's end, in attachment order; the null id for one
+    /// not resolved (every one, for a pass recorded with [`Device::render_pass`]; D1b).
+    pub color_resolve: Vec<TextureViewId>,
 }
 
 /// One presented frame of a surface.
@@ -219,6 +226,14 @@ pub struct PipelineRecord {
     pub color_formats: Vec<TextureFormat>,
     pub samples: u32,
     pub state: PipelineState,
+}
+
+/// What a buffer was made as: its size and usage (bits of `render_device::buffer_usage`); the label is in
+/// [`DrawLog::made`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BufferRecord {
+    pub size: u64,
+    pub usage: u32,
 }
 
 /// What a texture was made as: its descriptor without the label (the label is in [`DrawLog::made`]).
@@ -360,7 +375,7 @@ pub struct NullDevice {
     pipelines: Vec<(PipelineId, PipelineRecord)>,
     /// The live buffers, textures (with what each was made as; `None` for one imported without a descriptor) and
     /// shaders (a shader with whether it has text), views and bind groups.
-    buffers: Vec<BufferId>,
+    buffers: Vec<(BufferId, BufferRecord)>,
     textures: Vec<(TextureId, Option<TextureRecord>)>,
     shaders: Vec<(ShaderId, bool)>,
     views: Vec<(TextureViewId, ViewRecord)>,
@@ -525,7 +540,16 @@ impl NullDevice {
 
     /// Whether `buffer` is one this device made and has not destroyed.
     pub fn buffer_alive(&self, buffer: BufferId) -> bool {
-        self.buffers.contains(&buffer)
+        self.buffers.iter().any(|&(id, _)| id == buffer)
+    }
+
+    /// What a live buffer was made as (D1b: a frame graph's buffer is checked against what its passes declared);
+    /// `None` for an id that is no live buffer.
+    pub fn buffer(&self, buffer: BufferId) -> Option<BufferRecord> {
+        self.buffers
+            .iter()
+            .find(|&&(id, _)| id == buffer)
+            .map(|&(_, record)| record)
     }
 
     /// Whether a pass can draw into `view`: a surface's view of the frame under way, or a live view of a live
@@ -746,7 +770,13 @@ impl Device for NullDevice {
             return Err(DeviceError::BadDescriptor);
         }
         let buffer = BufferId(self.make(MadeKind::Buffer, desc.label));
-        self.buffers.push(buffer);
+        self.buffers.push((
+            buffer,
+            BufferRecord {
+                size: desc.size,
+                usage: desc.usage,
+            },
+        ));
         Ok(buffer)
     }
 
@@ -763,7 +793,7 @@ impl Device for NullDevice {
     }
 
     fn buffer_destroy(&mut self, buffer: BufferId) {
-        self.buffers.retain(|&held| held != buffer);
+        self.buffers.retain(|&(held, _)| held != buffer);
     }
 
     /// Any format is made; what it was made as is [`NullDevice::texture`].
@@ -1038,47 +1068,20 @@ impl Device for NullDevice {
         commands: &[PassCommand],
         _dynamic_offsets: &[u32],
     ) -> DeviceResult<()> {
-        if !self.open.contains(&encoder) {
-            return Err(DeviceError::BadHandle);
-        }
-        let targets = desc.color.iter().map(|target| target.view);
-        if targets
-            .chain(desc.depth.map(|target| target.view))
-            .any(|view| !self.target_alive(view))
-        {
-            return Err(DeviceError::BadHandle);
-        }
-        let draws = record(self, desc, commands)?;
-        if let (Some(tag), true) = (desc.timestamp, self.caps.timestamps) {
-            if let Some((slot, query)) = self.timing.begin_pass(tag) {
-                let first = slot * QUERIES_PER_FRAME as usize + query as usize;
-                // Not written until the encoder runs: a pass that never does reads 0 and 0.
-                self.queries[first] = 0;
-                self.queries[first + 1] = 0;
-                self.timed.push(TimedPass {
-                    encoder,
-                    slot,
-                    query,
-                    nanos: PASS_NANOS + DRAW_NANOS * draws.len() as u64,
-                });
-            }
-        }
-        self.log.passes.push(PassRecord {
-            label: String::from(desc.label),
-            encoder,
-            color: desc.color.iter().map(|a| a.view).collect(),
-            color_load: desc.color.iter().map(|a| a.load).collect(),
-            color_store: desc.color.iter().map(|a| a.store).collect(),
-            depth: desc.depth.map(|a| a.view),
-            color_views: desc.color.iter().map(|a| self.view(a.view)).collect(),
-            depth_view: desc.depth.and_then(|a| self.view(a.view)),
-            depth_load: desc.depth.map(|a| a.load),
-            depth_store: desc.depth.map(|a| a.store),
-            timestamp: desc.timestamp,
-            draws,
-            submitted: false,
-        });
-        Ok(())
+        self.pass(encoder, desc, &[], commands)
+    }
+
+    /// Checks each resolve as WebGPU does ([`render_device::resolve_check`]) where this device knows both textures,
+    /// and logs it ([`PassRecord::color_resolve`]).
+    fn render_pass_resolved(
+        &mut self,
+        encoder: EncoderId,
+        desc: &RenderPassDesc<'_>,
+        resolve: &[TextureViewId],
+        commands: &[PassCommand],
+        _dynamic_offsets: &[u32],
+    ) -> DeviceResult<()> {
+        self.pass(encoder, desc, resolve, commands)
     }
 
     /// Checks the copy as WebGPU would ([`TextureCopy::extent`]) where this device knows both textures (an import
@@ -1213,5 +1216,115 @@ impl Device for NullDevice {
 
     fn timestamps_take(&mut self, out: &mut [Timestamp]) -> usize {
         self.timing.take(out)
+    }
+}
+
+impl NullDevice {
+    /// What a resolve checks of a pass's target `view` ([`render_device::ResolveShape`]): its texture's format and
+    /// samples and the size of the level it shows. `None` where this device can't know (a surface's frame, an import
+    /// without a descriptor).
+    fn resolve_shape(&self, view: TextureViewId) -> Option<render_device::ResolveShape> {
+        let record = self.view(view)?;
+        let texture = self.texture(record.texture)?;
+        Some(render_device::ResolveShape {
+            format: texture.format,
+            samples: texture.samples,
+            size: [
+                (texture.width >> record.base_mip).max(1),
+                (texture.height >> record.base_mip).max(1),
+            ],
+        })
+    }
+
+    /// A render pass, with the resolve targets of its colour attachments (`resolve`, empty for none): checked, then
+    /// logged.
+    fn pass(
+        &mut self,
+        encoder: EncoderId,
+        desc: &RenderPassDesc<'_>,
+        resolve: &[TextureViewId],
+        commands: &[PassCommand],
+    ) -> DeviceResult<()> {
+        if !self.open.contains(&encoder) {
+            return Err(DeviceError::BadHandle);
+        }
+        let targets = desc.color.iter().map(|target| target.view);
+        if targets
+            .chain(desc.depth.map(|target| target.view))
+            .chain(resolve.iter().copied().filter(|view| !view.is_null()))
+            .any(|view| !self.target_alive(view))
+        {
+            return Err(DeviceError::BadHandle);
+        }
+        if resolve.len() > desc.color.len() {
+            return Err(DeviceError::BadDescriptor);
+        }
+        for (attachment, &target) in desc.color.iter().zip(resolve) {
+            if target.is_null() {
+                continue;
+            }
+            // a resolve target is one level of one layer, as an attachment is
+            let one = match (
+                self.view(target),
+                self.view(target).and_then(|v| self.texture(v.texture)),
+            ) {
+                (Some(view), Some(texture)) => {
+                    let count = |count: u32, base: u32, whole: u32| {
+                        if count == 0 {
+                            whole.max(1).saturating_sub(base)
+                        } else {
+                            count
+                        }
+                    };
+                    count(view.layer_count, view.base_layer, texture.depth_or_layers) == 1
+                        && count(view.mip_count, view.base_mip, texture.mip_levels) == 1
+                }
+                _ => true,
+            };
+            if !one {
+                return Err(DeviceError::BadDescriptor);
+            }
+            if let (Some(from), Some(into)) = (
+                self.resolve_shape(attachment.view),
+                self.resolve_shape(target),
+            ) {
+                render_device::resolve_check(&from, &into)?;
+            }
+        }
+        let draws = record(self, desc, commands)?;
+        let color_resolve = (0..desc.color.len())
+            .map(|at| resolve.get(at).copied().unwrap_or(TextureViewId::NULL))
+            .collect();
+        if let (Some(tag), true) = (desc.timestamp, self.caps.timestamps) {
+            if let Some((slot, query)) = self.timing.begin_pass(tag) {
+                let first = slot * QUERIES_PER_FRAME as usize + query as usize;
+                // Not written until the encoder runs: a pass that never does reads 0 and 0.
+                self.queries[first] = 0;
+                self.queries[first + 1] = 0;
+                self.timed.push(TimedPass {
+                    encoder,
+                    slot,
+                    query,
+                    nanos: PASS_NANOS + DRAW_NANOS * draws.len() as u64,
+                });
+            }
+        }
+        self.log.passes.push(PassRecord {
+            label: String::from(desc.label),
+            encoder,
+            color: desc.color.iter().map(|a| a.view).collect(),
+            color_load: desc.color.iter().map(|a| a.load).collect(),
+            color_store: desc.color.iter().map(|a| a.store).collect(),
+            depth: desc.depth.map(|a| a.view),
+            color_views: desc.color.iter().map(|a| self.view(a.view)).collect(),
+            depth_view: desc.depth.and_then(|a| self.view(a.view)),
+            depth_load: desc.depth.map(|a| a.load),
+            depth_store: desc.depth.map(|a| a.store),
+            timestamp: desc.timestamp,
+            draws,
+            submitted: false,
+            color_resolve,
+        });
+        Ok(())
     }
 }

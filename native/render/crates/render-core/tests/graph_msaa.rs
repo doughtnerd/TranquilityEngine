@@ -2,8 +2,8 @@
 //! targets and resolve"): a pass draws into a multisampled attachment and resolves it into a single-sampled texture
 //! a later pass samples, through `TextureDecl::samples` and `PassBuilder::resolve`.
 //!
-//! The device's render pass has no resolve target yet (`render_device::ColorAttachment`): the graph declares, checks
-//! and hands over the resolve (`PassTargets::bound`); the pass gives it to the device once the device takes it.
+//! Since D1b the device takes the resolve (`Device::render_pass_resolved`, with `PassTargets::resolve`): see
+//! `graph_resolve.rs`.
 
 mod graph_host;
 

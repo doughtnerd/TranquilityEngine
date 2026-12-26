@@ -6,10 +6,17 @@
 //! # A frame of the graph, as the dispatcher drives it (`render_core::passes::execute_core_frame`)
 //!
 //! 1. [`begin`]: forget the last frame's declarations (the textures stay held);
-//! 2. each pass's `setup(&mut State, &mut GraphState, &FrameContext)`, in frame order, declares itself with
-//!    [`GraphState::add_pass`] and keeps the [`PassId`] it gets;
-//! 3. [`compile`]: check the declarations, size and take the textures, lay out each pass's targets;
-//! 4. each pass's `execute`, in the same order, asks [`GraphState::targets`] for its [`PassTargets`].
+//! 2. each pass module's `setup(&mut State, &mut GraphState, &FrameContext)`, in `CORE_FRAME`'s order (the order
+//!    passes declare in, nothing more), declares its passes with [`GraphState::add_pass`] and keeps the [`PassId`]s
+//!    it gets; the dispatcher brackets each module's setup with [`GraphState::mark`] and [`GraphState::since`], so it
+//!    knows which passes ([`PassSpan`]) are whose;
+//! 3. [`compile`]: check the declarations, size and take the textures and buffers, lay out each pass's targets;
+//! 4. **the modules run in the graph's order** (D1b): walking [`GraphState::order`], a module's `execute` runs once,
+//!    at the first of its passes that runs; a module whose passes were all culled, or that declared none (a stub),
+//!    does not run. Within `execute` a module asks [`GraphState::targets`] for each pass's [`PassTargets`] and
+//!    performs its passes, its copy passes included ([`copy`]). A running copy pass no module declared is the
+//!    dispatcher's own: it records it ([`copy`]) in an encoder of its own at its place in the order (none is declared
+//!    today).
 //!
 //! # The declaration API (frozen at C6's merge, seam T17)
 //!
@@ -73,8 +80,7 @@
 //! by phase, then the kinds in their order, then the passes naming only a phase; **a pass that names neither runs
 //! where the pass declared before it does**, so a frame of passes that name nothing keeps declaration order (the
 //! f1 passes today). Reads are checked, culling walks and lifetimes are measured in the order passes run
-//! ([`GraphState::order`]). The core frame's dispatcher (`passes/mod.rs`) runs its passes in its own fixed order:
-//! a pass that names a kind out of that order needs the dispatcher to follow [`GraphState::order`].
+//! ([`GraphState::order`]), and the core frame's dispatcher (`passes/mod.rs`) runs its modules in it (above).
 //!
 //! **Work and accesses.** [`PassBuilder::work`] ([`PassWork`]: raster, the default; full-screen; compute; copy) and
 //! the storage and copy accesses ([`PassBuilder::storage_read`], [`PassBuilder::storage_write`],
@@ -89,8 +95,36 @@
 //!
 //! **Multisampling.** A multisampled attachment ([`TextureDecl::samples`]) is resolved into a single-sampled
 //! texture of its format and size with [`PassBuilder::resolve`] ([`Access::Resolve`], in [`PassTargets::bound`];
-//! [`GraphErrorKind::BadResolve`] otherwise). The device's render pass takes no resolve target yet
-//! (`render_device::ColorAttachment`): until it does, a pass can declare the resolve and not perform it.
+//! [`GraphErrorKind::BadResolve`] otherwise), or in one call with [`PassBuilder::colour_resolved_to`]`(name, load,
+//! store, into)`. Since D1b the resolve is performed: [`PassTargets::resolve`] holds, beside each colour attachment,
+//! the view it resolves into (the null id for one not resolved), which a pass hands to
+//! `Device::render_pass_resolved` (wgpu sets `resolve_target`; the null device checks and logs it). What WebGPU
+//! asks is checked in the declaration: a texture has 1 or 4 samples, and a multisampled one has one level, one layer
+//! and no storage usage ([`GraphErrorKind::BadSamples`]); a resolve's format resolves (not `R32Float`, not depth)
+//! and its target is one layer of one level ([`GraphErrorKind::BadResolve`]).
+//!
+//! **Buffers** (D1b; clustered lights, GPU-driven culling, indirect arguments). [`PassBuilder::create_buffer`]`(name,
+//! `[`BufferDecl`]`)` makes a buffer of a size in bytes ([`BufferDecl::new`], [`BufferDecl::array`]) with extra usage
+//! bits ([`BufferDecl::usage`]) and a lifetime ([`BufferDecl::history`], [`BufferDecl::persistent`]); a pass writes
+//! it with [`PassBuilder::storage_write`] or [`PassBuilder::upload`] (a queue write before the pass) and reads it with
+//! [`PassBuilder::uniform`], [`PassBuilder::vertex`], [`PassBuilder::index`], [`PassBuilder::indirect`] or
+//! [`PassBuilder::storage_read`]. The graph adds the usages the accesses need and takes the buffer from the GPU
+//! context's buffer pool; lifetimes, culling, aliasing (same size and usage, uses not overlapping), the steady frame
+//! that makes nothing and a new device's epoch work as for textures. A pass reads its buffers in
+//! [`PassTargets::buffers`] ([`BufferUse`]) or [`PassTargets::buffer`]; [`GraphState::buffer`] and
+//! [`GraphState::previous_buffer`] answer outside a pass. A buffer is labelled `<creating pass>/buffer/<name>`. A
+//! texture access of a buffer, a buffer access of a texture, a buffer copy or a size like a buffer's is
+//! [`GraphErrorKind::WrongResourceKind`]; a buffer of no bytes is [`GraphErrorKind::BadDescription`]; vertices or
+//! indices in a compute pass are [`GraphErrorKind::WrongAccessForWork`]. Two reads of different kinds of one buffer
+//! in one pass (indirect arguments and vertices) are allowed.
+//!
+//! **Views** (D1b, for V1's per-camera targets). [`PassBuilder::view`]`(n)` puts a pass in view `n` (below
+//! [`MAX_VIEWS`]; view 0, the default, is the frame's). A name a view-`n` pass creates is view `n`'s own instance,
+//! beside view 0's and any other view's (created once per view); a name it uses is its view's instance, or view 0's
+//! when its view has none (a camera drawing over the frame's picture). [`PassBuilder::access_view`] names a view
+//! outright. Each instance has its own texture or buffer, lifetime and history ([`GraphState::texture_in`],
+//! [`GraphState::history_valid_in`], [`GraphState::buffer_in`]); a view-`n` instance is labelled
+//! `<pass>/target.<n>/<name>` (`buffer.<n>`), and [`PassTargets::view`] says the pass's view.
 //!
 //! **Parts of a resource** (CM2, seam S0b; ruling R80). An access may name a part of a texture
 //! ([`Subresource`]): [`PassBuilder::colour_at`] and [`PassBuilder::depth_at`] draw one layer of one level (a
@@ -106,8 +140,16 @@
 //! keeps its texture in a frame no running pass uses it, so a cache survives frames that do not draw it; a size,
 //! format or layer change (a tier change) or a new device makes it again, with nothing to read.
 //!
-//! **Still to come** (D1's remaining list): buffers as graph resources (indirect arguments, readbacks), the resolve
-//! target in the device's colour attachment (F28's crate).
+//! **Still to come.**
+//! - Buffer copies and readbacks (a GPU timing or picking readback, a buffer copied into a history): the device has
+//!   no buffer-to-buffer copy or map yet; the graph refuses a buffer copy until it does (CM2 task D8a, or the
+//!   milestone that first reads a buffer back).
+//! - Compute dispatch and indirect draws through the device (`PassCommand` has neither): buffers can be declared and
+//!   bound, not yet consumed by a dispatch or a `draw_indirect` (the GPU-driven milestone after CM2).
+//! - A resolve into a part at a level above 0: refused today (one layer of one level, and the wgpu backend compares
+//!   level-0 sizes); a later milestone that resolves into a mip chain lifts it.
+//! - Per-view labels in the harness's timings (`passMs` keyed by `target.<n>`): V1/H1 decide how a view's passes
+//!   are reported.
 //!
 //! # Example: a pass that draws to a colour target and depth, and a later pass that samples it
 //!
@@ -174,10 +216,10 @@ use alloc::vec::Vec;
 
 use render_abi::{Capacities, Status};
 use render_device::{
-    ColorAttachment, DepthAttachment, Device, DeviceError, EncoderId, TextureCopy,
+    ColorAttachment, DepthAttachment, Device, DeviceError, EncoderId, TextureCopy, TextureViewId,
 };
 
-use crate::gpu::{GpuContext, PooledTexture, TextureSpec};
+use crate::gpu::{GpuContext, PooledBuffer, PooledTexture, TextureSpec};
 use crate::FrameContext;
 
 mod compile;
@@ -185,8 +227,10 @@ mod declare;
 mod kinds;
 pub mod names;
 
-pub use compile::TARGET_FEATURE;
-pub use declare::{Access, Lifetime, PassBuilder, PassId, Size, Subresource, TextureDecl};
+pub use compile::{BUFFER_FEATURE, TARGET_FEATURE};
+pub use declare::{
+    Access, BufferDecl, Lifetime, PassBuilder, PassId, Size, Subresource, TextureDecl, MAX_VIEWS,
+};
 pub use kinds::{PassKind, PassWork, Phase};
 
 use compile::Compiled;
@@ -247,6 +291,13 @@ pub enum GraphErrorKind {
     /// different formats, level sizes or layer counts, of more than one level, or of overlapping layers of one
     /// resource (CM2, seam S0b).
     BadCopy,
+    /// A texture's access of a buffer (sampled, an attachment, a resolve) or a buffer's access of a texture (uniform,
+    /// vertex, index, indirect, an upload); a copy of a buffer (the device has no buffer copy yet); a part of a
+    /// buffer (D1b).
+    WrongResourceKind,
+    /// A sample count WebGPU does not give (1 or 4), or a multisampled texture of more than one level or layer, of a
+    /// format that does not multisample, or with storage usage (D1b).
+    BadSamples,
 }
 
 /// The first error of a frame's declarations: what, in which pass, of which resource (empty for none).
@@ -268,19 +319,39 @@ impl GraphError {
     }
 }
 
-/// A texture the graph holds across frames: made for one resource (its owner, by name and creating pass), and lent
-/// this frame to every resource of the same description whose uses do not overlap (aliasing). An entry whose
-/// `name` is empty holds nothing.
+/// What a buffer resource is made as: its size and usage (bits of `render_device::buffer_usage`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct BufferSpec {
+    pub size: u64,
+    pub usage: u32,
+}
+
+/// The object a [`Held`] entry holds, with what it was made as: `now` is what this frame's writes go to, `previous` a
+/// history resource's other object (what a read before this frame's first write sees; `now` otherwise).
+#[derive(Clone, Copy, Debug)]
+enum Object {
+    Texture {
+        spec: TextureSpec,
+        now: PooledTexture,
+        previous: PooledTexture,
+    },
+    Buffer {
+        spec: BufferSpec,
+        now: PooledBuffer,
+        previous: PooledBuffer,
+    },
+}
+
+/// A texture or buffer the graph holds across frames: made for one resource (its owner, by name, view and creating
+/// pass), and lent this frame to every resource of the same description whose uses do not overlap (aliasing). An
+/// entry whose `name` is empty holds nothing.
 #[derive(Clone, Copy, Debug)]
 struct Held {
     name: &'static str,
     creator: &'static str,
-    spec: TextureSpec,
+    view: u16,
     lifetime: Lifetime,
-    /// What this frame's writes go to.
-    texture: PooledTexture,
-    /// A history resource's other texture: what a read before this frame's first write sees. `texture` otherwise.
-    previous: PooledTexture,
+    object: Object,
     /// Whether a resource uses it this frame.
     used: bool,
     /// The passes (bits, by index) between the first and last use of each resource lent it this frame.
@@ -296,6 +367,57 @@ impl Held {
     const fn is_empty(&self) -> bool {
         self.name.is_empty()
     }
+
+    /// The texture this frame's writes go to; `None` for a buffer.
+    fn texture(&self) -> Option<PooledTexture> {
+        match self.object {
+            Object::Texture { now, .. } => Some(now),
+            Object::Buffer { .. } => None,
+        }
+    }
+
+    /// The texture a read before this frame's first write sees; `None` for a buffer.
+    fn previous_texture(&self) -> Option<PooledTexture> {
+        match self.object {
+            Object::Texture { previous, .. } => Some(previous),
+            Object::Buffer { .. } => None,
+        }
+    }
+
+    /// The buffer this frame's writes go to, and the one a read before them sees; `None` for a texture.
+    fn buffers(&self) -> Option<(PooledBuffer, PooledBuffer)> {
+        match self.object {
+            Object::Buffer { now, previous, .. } => Some((now, previous)),
+            Object::Texture { .. } => None,
+        }
+    }
+
+    /// Gives its objects back to `gpu`'s pools (both of a history resource's).
+    fn release(&self, gpu: &mut GpuContext) {
+        let history = self.lifetime == Lifetime::History;
+        match self.object {
+            Object::Texture { now, previous, .. } => {
+                gpu.texture_release(now);
+                if history {
+                    gpu.texture_release(previous);
+                }
+            }
+            Object::Buffer { now, previous, .. } => {
+                gpu.buffer_release(now);
+                if history {
+                    gpu.buffer_release(previous);
+                }
+            }
+        }
+    }
+
+    /// Swaps a history resource's two objects (a new frame).
+    fn swap(&mut self) {
+        match &mut self.object {
+            Object::Texture { now, previous, .. } => core::mem::swap(now, previous),
+            Object::Buffer { now, previous, .. } => core::mem::swap(now, previous),
+        }
+    }
 }
 
 /// What a pass samples: the resource's name and its texture (`view` for a bind group, `generation` for the
@@ -306,6 +428,8 @@ pub struct ReadView {
     pub texture: PooledTexture,
     /// The part it samples ([`Subresource::WHOLE`] unless the pass said).
     pub sub: Subresource,
+    /// The view of the instance it samples ([`PassBuilder::view`]; 0, the frame's, unless a view has its own).
+    pub view: u16,
 }
 
 /// What a pass uses as a storage texture or in a copy: the resource's name, how, its texture (with the view of the
@@ -317,6 +441,40 @@ pub struct BoundView {
     pub texture: PooledTexture,
     /// The part it uses, resolved against the texture: a copy's first layer, layer count and level.
     pub sub: Subresource,
+    /// The view of the instance it uses.
+    pub view: u16,
+}
+
+/// A buffer a pass uses (D1b): the resource's name, how, the buffer (`id` for a bind group's entry or a draw's
+/// vertex, index or indirect buffer, `generation` for the bind-group cache), and the view of its instance.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BufferUse {
+    pub name: &'static str,
+    pub access: Access,
+    pub buffer: PooledBuffer,
+    /// Its size in bytes, as declared.
+    pub size: u64,
+    pub view: u16,
+}
+
+/// The passes one part of the frame declared ([`GraphState::mark`], [`GraphState::since`]): a pass module's
+/// `setup`, so the dispatcher knows which of the frame's passes are a module's own (D1b).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PassSpan {
+    first: u16,
+    end: u16,
+}
+
+impl PassSpan {
+    /// Whether the span holds `pass`.
+    pub fn contains(&self, pass: PassId) -> bool {
+        (self.first..self.end).contains(&pass.0)
+    }
+
+    /// Whether the part declared no pass.
+    pub fn is_empty(&self) -> bool {
+        self.first >= self.end
+    }
 }
 
 /// A pass's targets for this frame, after [`compile`]: what its `execute` begins its render pass with and binds.
@@ -339,9 +497,30 @@ pub struct PassTargets<'a> {
     /// The kind it declared itself as ([`PassBuilder::kind`]), and its work ([`PassBuilder::work`]).
     pub kind: Option<PassKind>,
     pub work: PassWork,
+    /// Each colour attachment's resolve target, beside [`Self::colour`]: the view of the texture it is resolved into
+    /// ([`PassBuilder::resolve`]), the null id for none. What `Device::render_pass_resolved` takes (D1b).
+    pub resolve: &'a [TextureViewId],
+    /// The buffers it uses, in declaration order (D1b).
+    pub buffers: &'a [BufferUse],
+    /// The view it declared itself in ([`PassBuilder::view`]; 0 unless it said).
+    pub view: u16,
 }
 
 impl PassTargets<'_> {
+    /// The buffer `name` (of the instance the pass uses), if the pass uses it (D1b).
+    pub fn buffer(&self, name: &str) -> Option<PooledBuffer> {
+        self.buffers
+            .iter()
+            .find(|used| used.name == name)
+            .map(|used| used.buffer)
+    }
+
+    /// Whether any colour attachment is resolved ([`Self::resolve`]): the pass begins its render pass with
+    /// `Device::render_pass_resolved` (or `render_pass` when not).
+    pub fn resolves(&self) -> bool {
+        self.resolve.iter().any(|view| !view.is_null())
+    }
+
     /// The texture of `name`, if the pass samples it.
     pub fn read(&self, name: &str) -> Option<PooledTexture> {
         self.reads
@@ -414,8 +593,10 @@ pub struct GraphState {
     /// Whether this frame's declarations compiled.
     ok: bool,
     // compile's columns
-    /// A spec a resource.
+    /// A spec a resource (a placeholder for a buffer).
     specs: Vec<TextureSpec>,
+    /// A buffer resource's size and usage (empty for a texture).
+    buffer_specs: Vec<BufferSpec>,
     /// A resource's first writer (pass index), or `u16::MAX`.
     written: Vec<u16>,
     /// An access's resource index.
@@ -434,8 +615,11 @@ pub struct GraphState {
     frames: u32,
     compiled: Vec<Compiled>,
     colour: Vec<ColorAttachment>,
+    /// Each colour attachment's resolve target, beside `colour`.
+    resolve: Vec<TextureViewId>,
     reads: Vec<ReadView>,
     bound: Vec<BoundView>,
+    buffer_uses: Vec<BufferUse>,
     /// The passes in the order they run: a pass's index at each position.
     order: Vec<u16>,
     /// A pass's position in `order`, by index.
@@ -513,25 +697,74 @@ impl GraphState {
         at < 64 && self.live & (1 << at) != 0
     }
 
-    /// The held entry of resource `name` this frame, after [`compile`]; `None` for a resource no pass that runs uses.
-    fn held_of(&self, name: &str) -> Option<&Held> {
+    /// The held entry of view `view`'s instance of resource `name` this frame, after [`compile`]; `None` for a
+    /// resource no pass that runs uses.
+    fn held_of(&self, name: &str, view: u16) -> Option<&Held> {
         if !self.ok {
             return None;
         }
-        let at = self.resources.iter().position(|r| r.name == name)?;
+        let at = self
+            .resources
+            .iter()
+            .position(|r| r.name == name && r.view == view)?;
         self.held.get(usize::from(self.slots[at]))
     }
 
     /// The texture of resource `name` this frame, after [`compile`]: what its writes go to. `None` for a resource
-    /// only culled passes use.
+    /// only culled passes use, and for a buffer. The frame's instance (view 0); [`Self::texture_in`] another view's.
     pub fn texture(&self, name: &str) -> Option<PooledTexture> {
-        self.held_of(name).map(|held| held.texture)
+        self.texture_in(name, 0)
+    }
+
+    /// The texture of view `view`'s instance of `name` ([`PassBuilder::view`]; D1b).
+    pub fn texture_in(&self, name: &str, view: u16) -> Option<PooledTexture> {
+        self.held_of(name, view).and_then(Held::texture)
     }
 
     /// The texture a read of resource `name` before this frame's first write sees: for a history resource, what the
     /// frame before wrote ([`Lifetime::History`]); for any other, [`Self::texture`]'s.
     pub fn previous(&self, name: &str) -> Option<PooledTexture> {
-        self.held_of(name).map(|held| held.previous)
+        self.previous_in(name, 0)
+    }
+
+    /// [`Self::previous`] of view `view`'s instance of `name` (D1b).
+    pub fn previous_in(&self, name: &str, view: u16) -> Option<PooledTexture> {
+        self.held_of(name, view).and_then(Held::previous_texture)
+    }
+
+    /// The buffer of resource `name` this frame, after [`compile`]: what its writes go to (D1b). `None` for a buffer
+    /// only culled passes use, and for a texture. The frame's instance; [`Self::buffer_in`] another view's.
+    pub fn buffer(&self, name: &str) -> Option<PooledBuffer> {
+        self.buffer_in(name, 0)
+    }
+
+    /// The buffer of view `view`'s instance of `name` (D1b).
+    pub fn buffer_in(&self, name: &str, view: u16) -> Option<PooledBuffer> {
+        self.held_of(name, view)
+            .and_then(Held::buffers)
+            .map(|(now, _)| now)
+    }
+
+    /// The buffer a read of `name` before this frame's first write sees: a history buffer's of the frame before, any
+    /// other's [`Self::buffer`] (D1b).
+    pub fn previous_buffer(&self, name: &str) -> Option<PooledBuffer> {
+        self.held_of(name, 0)
+            .and_then(Held::buffers)
+            .map(|(_, previous)| previous)
+    }
+
+    /// Where the passes declared so far this frame end: what a part of the frame (the dispatcher, around a pass
+    /// module's `setup`) keeps before it declares, to ask [`Self::since`] after (D1b).
+    pub fn mark(&self) -> u16 {
+        self.passes.len() as u16
+    }
+
+    /// The passes declared since `mark` ([`Self::mark`]).
+    pub fn since(&self, mark: u16) -> PassSpan {
+        PassSpan {
+            first: mark,
+            end: self.passes.len() as u16,
+        }
     }
 
     /// Whether a read of history or persistent resource `name` before this frame's first write sees what an earlier
@@ -540,7 +773,12 @@ impl GraphState {
     /// resize or a new device, for a frame resource, and before [`compile`]. A pass reading a history that is not
     /// valid starts it again (TAA's reset).
     pub fn history_valid(&self, name: &str) -> bool {
-        self.held_of(name).is_some_and(|held| held.valid)
+        self.history_valid_in(name, 0)
+    }
+
+    /// [`Self::history_valid`] of view `view`'s instance of `name` (D1b): each camera's TAA history is its own.
+    pub fn history_valid_in(&self, name: &str, view: u16) -> bool {
+        self.held_of(name, view).is_some_and(|held| held.valid)
     }
 
     /// The frame's first declaration error, or that of its compile; `None` when it compiled.
@@ -570,6 +808,9 @@ pub fn reserve(state: &mut GraphState, _capacities: &Capacities) -> Status {
         && room(&mut state.compiled, MAX_PASSES)
         && room(&mut state.resources, MAX_RESOURCES)
         && room(&mut state.specs, MAX_RESOURCES)
+        && room(&mut state.buffer_specs, MAX_RESOURCES)
+        && room(&mut state.buffer_uses, MAX_ACCESSES)
+        && room(&mut state.resolve, MAX_PASSES * MAX_COLOUR_ATTACHMENTS)
         && room(&mut state.written, MAX_RESOURCES)
         && room(&mut state.slots, MAX_RESOURCES)
         && room(&mut state.spans, MAX_RESOURCES)

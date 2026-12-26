@@ -1268,22 +1268,54 @@ impl Device for WgpuDevice {
         commands: &[PassCommand],
         dynamic_offsets: &[u32],
     ) -> DeviceResult<()> {
+        self.render_pass_resolved(encoder, desc, &[], commands, dynamic_offsets)
+    }
+
+    /// Each resolve is checked first ([`render_device::resolve_check`], on the textures' formats, sample counts and
+    /// level-0 sizes), so the browser never sees a resolve it would refuse.
+    fn render_pass_resolved(
+        &mut self,
+        encoder: EncoderId,
+        desc: &RenderPassDesc<'_>,
+        resolve: &[TextureViewId],
+        commands: &[PassCommand],
+        dynamic_offsets: &[u32],
+    ) -> DeviceResult<()> {
         self.alive()?;
         // Everything is checked before the pass begins: a refused pass records nothing.
-        if desc.color.len() > COLOR_TARGETS {
+        if desc.color.len() > COLOR_TARGETS || resolve.len() > desc.color.len() {
             return Err(DeviceError::BadDescriptor);
         }
         for command in commands {
             self.check(command, dynamic_offsets)?;
         }
+        let shape = |texture: &Texture| render_device::ResolveShape {
+            format: texture.format,
+            samples: texture.texture.sample_count(),
+            size: [texture.texture.width(), texture.texture.height()],
+        };
+        for (target, &into) in desc.color.iter().zip(resolve) {
+            if into.is_null() {
+                continue;
+            }
+            let (_, from) = live_view(&self.views, &self.textures, target.view)?;
+            let (_, into) = live_view(&self.views, &self.textures, into)?;
+            render_device::resolve_check(&shape(from), &shape(into))?;
+        }
         let mut color: [Option<wgpu::RenderPassColorAttachment<'_>>; COLOR_TARGETS] =
             Default::default();
-        for (attachment, target) in color.iter_mut().zip(desc.color) {
+        for (at, (attachment, target)) in color.iter_mut().zip(desc.color).enumerate() {
             let (view, _) = live_view(&self.views, &self.textures, target.view)?;
+            let resolve_target = match resolve.get(at) {
+                Some(&into) if !into.is_null() => {
+                    Some(live_view(&self.views, &self.textures, into)?.0)
+                }
+                _ => None,
+            };
             *attachment = Some(wgpu::RenderPassColorAttachment {
                 view,
                 depth_slice: None,
-                resolve_target: None,
+                resolve_target,
                 ops: wgpu::Operations {
                     load: match target.load {
                         ColorLoad::Load => wgpu::LoadOp::Load,

@@ -36,6 +36,12 @@
 //! [`TextureViewDesc::cube`], [`TextureViewDesc::face`]), a copy of whole layers between textures
 //! ([`Device::texture_copy`], whose rules are [`TextureCopy::extent`], shared by every backend), and
 //! [`Caps::float32_filterable`].
+//!
+//! **Resolve targets (CM2, task D1b)** added what anti-aliasing will draw with: a render pass whose multisampled
+//! colour attachments are resolved into single-sampled views at its end ([`Device::render_pass_resolved`]), with the
+//! rules every backend checks before it records ([`resolve_check`], [`sample_count_valid`],
+//! [`TextureFormat::resolves`]). The resolve is a slice beside [`RenderPassDesc`], not a field of
+//! [`ColorAttachment`], so a pass that resolves nothing keeps its calls.
 
 #![no_std]
 
@@ -411,6 +417,60 @@ impl TextureCopy {
         } else {
             Err(DeviceError::BadDescriptor)
         }
+    }
+}
+
+/// The sample counts WebGPU's core gives a texture and a render pass: 1, or 4 (a multisampled target). Any other is
+/// refused, by the device and by the core's frame graph before it.
+pub const fn sample_count_valid(samples: u32) -> bool {
+    matches!(samples, 1 | 4)
+}
+
+impl TextureFormat {
+    /// Whether a texture of this format can be multisampled (WebGPU's core format table: every colour format the
+    /// interface names and every depth format).
+    pub const fn multisamples(self) -> bool {
+        true
+    }
+
+    /// Whether a multisampled attachment of this format can be resolved into a texture of it (WebGPU's core table:
+    /// not `R32Float`, not a depth format).
+    pub const fn resolves(self) -> bool {
+        !matches!(
+            self,
+            TextureFormat::R32Float
+                | TextureFormat::Depth16Unorm
+                | TextureFormat::Depth24Plus
+                | TextureFormat::Depth24PlusStencil8
+                | TextureFormat::Depth32Float
+        )
+    }
+}
+
+/// What a resolve checks of a multisampled colour attachment or of its resolve target ([`resolve_check`]): the view's
+/// texture's format and sample count, and the size of the level the view shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ResolveShape {
+    pub format: TextureFormat,
+    pub samples: u32,
+    pub size: [u32; 2],
+}
+
+/// Whether WebGPU resolves `attachment` into `target` at a render pass's end ([`Device::render_pass_resolved`]): a
+/// multisampled attachment of a format that resolves ([`TextureFormat::resolves`]) into a single-sampled target of
+/// the same format and size. [`DeviceError::BadDescriptor`] otherwise. Every backend checks a resolve with it before
+/// the pass begins, so a refused pass records nothing.
+pub fn resolve_check(attachment: &ResolveShape, target: &ResolveShape) -> DeviceResult<()> {
+    let fits = attachment.samples > 1
+        && sample_count_valid(attachment.samples)
+        && target.samples.max(1) == 1
+        && attachment.format.resolves()
+        && attachment.format == target.format
+        && attachment.size == target.size;
+    if fits {
+        Ok(())
+    } else {
+        Err(DeviceError::BadDescriptor)
     }
 }
 
@@ -926,6 +986,32 @@ pub trait Device {
         commands: &[PassCommand],
         dynamic_offsets: &[u32],
     ) -> DeviceResult<()>;
+    /// [`Device::render_pass`] with resolve targets (D1b): `resolve[n]` is the single-sampled view colour attachment
+    /// `n` is resolved into at the pass's end, [`TextureViewId::NULL`] for none (an attachment past the slice's end
+    /// has none). Each resolve is checked as WebGPU checks it ([`resolve_check`]: a multisampled attachment of a
+    /// format that resolves, into a live view of one level and layer of a single-sampled texture of its format and
+    /// size), before anything is recorded; a slice longer than the attachments is refused
+    /// ([`DeviceError::BadDescriptor`]), a dead resolve view too ([`DeviceError::BadHandle`]).
+    ///
+    /// The provided body records a pass with no resolve through [`Device::render_pass`] and refuses one with a
+    /// resolve ([`DeviceError::NotImplemented`]): a backend that resolves (`render-wgpu`, `render-null`) implements
+    /// it, so a recording wrapper that forwards `render_pass` alone keeps working.
+    fn render_pass_resolved(
+        &mut self,
+        encoder: EncoderId,
+        desc: &RenderPassDesc<'_>,
+        resolve: &[TextureViewId],
+        commands: &[PassCommand],
+        dynamic_offsets: &[u32],
+    ) -> DeviceResult<()> {
+        if resolve.len() > desc.color.len() {
+            return Err(DeviceError::BadDescriptor);
+        }
+        if resolve.iter().any(|view| !view.is_null()) {
+            return Err(DeviceError::NotImplemented);
+        }
+        self.render_pass(encoder, desc, commands, dynamic_offsets)
+    }
     /// Records into `encoder`, in call order with its passes, a copy of whole layers of one mip level of a texture
     /// into another texture or into other layers of the same one (R80: a cascade cache saves and restores a layer
     /// this way). Refused, recording nothing, for an encoder that is not open, a dead texture

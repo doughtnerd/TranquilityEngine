@@ -4,20 +4,73 @@
 //! `execute`. Allocates nothing on the core's heap: every column was reserved.
 
 use render_device::{
-    texture_usage, ColorAttachment, DepthAttachment, Device, TextureDimension, TextureFormat,
-    TextureViewDimension,
+    buffer_usage, sample_count_valid, texture_usage, ColorAttachment, DepthAttachment, Device,
+    TextureDimension, TextureFormat, TextureViewDimension, TextureViewId,
 };
 
-use super::declare::{Access, Lifetime, Size, Subresource};
+use super::declare::{Access, Lifetime, Size, Subresource, MAX_VIEWS, PASS_VIEW};
 use super::kinds::{PassWork, Phase};
 use super::{
-    BoundView, GraphError, GraphErrorKind, GraphState, Held, PassTargets, ReadView,
-    MAX_COLOUR_ATTACHMENTS,
+    BoundView, BufferSpec, BufferUse, GraphError, GraphErrorKind, GraphState, Held, Object,
+    PassTargets, ReadView, MAX_COLOUR_ATTACHMENTS,
 };
 use crate::gpu::{GpuContext, Label, TextureSpec, ViewSpec};
 
 /// The second part of every graph target's label: `<creating pass>/target/<resource name>`.
 pub const TARGET_FEATURE: &str = "target";
+/// The second part of every graph buffer's label: `<creating pass>/buffer/<resource name>` (D1b).
+pub const BUFFER_FEATURE: &str = "buffer";
+
+/// The second part of a view's targets' labels, by view: `target` for view 0 (the frame's), `target.<view>` for the
+/// others ([`super::PassBuilder::view`]; D1b).
+const TARGET_FEATURES: [&str; MAX_VIEWS as usize] = [
+    TARGET_FEATURE,
+    "target.1",
+    "target.2",
+    "target.3",
+    "target.4",
+    "target.5",
+    "target.6",
+    "target.7",
+    "target.8",
+    "target.9",
+    "target.10",
+    "target.11",
+    "target.12",
+    "target.13",
+    "target.14",
+    "target.15",
+];
+
+/// The second part of a view's buffers' labels, as [`TARGET_FEATURES`] is its targets'.
+const BUFFER_FEATURES: [&str; MAX_VIEWS as usize] = [
+    BUFFER_FEATURE,
+    "buffer.1",
+    "buffer.2",
+    "buffer.3",
+    "buffer.4",
+    "buffer.5",
+    "buffer.6",
+    "buffer.7",
+    "buffer.8",
+    "buffer.9",
+    "buffer.10",
+    "buffer.11",
+    "buffer.12",
+    "buffer.13",
+    "buffer.14",
+    "buffer.15",
+];
+
+/// The label of a resource's object: `<creator>/<feature of its kind and view>/<name>`.
+fn label(creator: &'static str, view: u16, buffer: bool, name: &'static str) -> Label<'static> {
+    let features = if buffer {
+        &BUFFER_FEATURES
+    } else {
+        &TARGET_FEATURES
+    };
+    Label::new(creator, features[usize::from(view) % features.len()], name)
+}
 
 /// What a pass's targets resolve to, laid out by `compile`.
 #[derive(Clone, Copy, Debug, Default)]
@@ -32,6 +85,9 @@ pub(crate) struct Compiled {
     /// Its storage and copy uses: `bound[bound_first..bound_first + bound_count]`.
     pub bound_first: u32,
     pub bound_count: u32,
+    /// Its buffers: `buffer_uses[buffers_first..buffers_first + buffers_count]`.
+    pub buffers_first: u32,
+    pub buffers_count: u32,
     /// The attachments' size and sample count; zero without an attachment.
     pub size: [u32; 2],
     pub samples: u32,
@@ -51,7 +107,23 @@ pub(crate) const fn is_depth(format: TextureFormat) -> bool {
 /// Whether a texture made as `held` serves a resource of `spec`: the same in all but usage, and its usage holds every
 /// bit `spec` needs (a history sampled but not drawn this frame keeps the texture it was drawn into before).
 fn fits(held: &TextureSpec, spec: &TextureSpec) -> bool {
-    held.usage & spec.usage == spec.usage && TextureSpec { usage: held.usage, ..*spec } == *held
+    held.usage & spec.usage == spec.usage
+        && TextureSpec {
+            usage: held.usage,
+            ..*spec
+        } == *held
+}
+
+/// Whether the object `held` holds serves a resource of `texture`'s spec (or `buffer`'s, for a buffer): of the same
+/// kind, and [`fits`] (a buffer: the same size, its usage holding every bit needed).
+fn object_fits(held: &Object, buffer: Option<&BufferSpec>, texture: &TextureSpec) -> bool {
+    match (held, buffer) {
+        (Object::Texture { spec, .. }, None) => fits(spec, texture),
+        (Object::Buffer { spec, .. }, Some(buffer)) => {
+            spec.size == buffer.size && spec.usage & buffer.usage == buffer.usage
+        }
+        _ => false,
+    }
 }
 
 /// Not a resource or pass index.
@@ -75,7 +147,7 @@ const fn bits(first: u32, last: u32) -> u64 {
 impl GraphState {
     /// `size` resolved against the surface, the internal size and the resources before this one (whose specs are
     /// `specs`), or the error it is.
-    fn extent(&self, size: Size) -> Result<[u32; 2], GraphErrorKind> {
+    fn extent(&self, size: Size, view: u16) -> Result<[u32; 2], GraphErrorKind> {
         let scaled = |[width, height]: [u32; 2], factor: f32| {
             if !(factor.is_finite() && factor > 0.0) {
                 return Err(GraphErrorKind::BadDescription);
@@ -87,8 +159,17 @@ impl GraphState {
             Size::Fixed { width, height } if width > 0 && height > 0 => Ok([width, height]),
             Size::Fixed { .. } => Err(GraphErrorKind::BadDescription),
             Size::Like(name) => {
+                // the same view's instance, else the frame's; a buffer has no size of a texture
                 let earlier = &self.resources[..self.specs.len()];
-                match earlier.iter().position(|r| r.name == name) {
+                let of = |view: u16| {
+                    earlier
+                        .iter()
+                        .position(|r| r.name == name && r.view == view)
+                };
+                match of(view).or_else(|| of(0)) {
+                    Some(at) if earlier[at].buffer.is_some() => {
+                        Err(GraphErrorKind::WrongResourceKind)
+                    }
                     Some(at) => Ok([self.specs[at].width, self.specs[at].height]),
                     None => Err(GraphErrorKind::NeverCreated),
                 }
@@ -109,6 +190,7 @@ impl GraphState {
     /// resource index (`resolved`).
     fn check(&mut self) -> Result<(), GraphError> {
         self.specs.clear();
+        self.buffer_specs.clear();
         self.written.clear();
         for resource in &self.resources {
             let fail = |kind| GraphError {
@@ -120,7 +202,17 @@ impl GraphState {
             if decl.samples == 0 || decl.mips == 0 || decl.layers == 0 {
                 return Err(fail(GraphErrorKind::BadDescription));
             }
-            let [width, height] = self.extent(decl.size).map_err(fail)?;
+            let buffer = resource
+                .buffer
+                .map_or(BufferSpec::default(), |buffer| BufferSpec {
+                    size: buffer.size,
+                    usage: buffer.usage,
+                });
+            if resource.buffer.is_some() && buffer.size == 0 {
+                return Err(fail(GraphErrorKind::BadDescription));
+            }
+            self.buffer_specs.push(buffer);
+            let [width, height] = self.extent(decl.size, resource.view).map_err(fail)?;
             self.specs.push(TextureSpec {
                 width,
                 height,
@@ -151,7 +243,7 @@ impl GraphState {
                     pass: pass.name,
                     resource: access.name,
                 };
-                let Some(at) = self.resources.iter().position(|r| r.name == access.name) else {
+                let Some(at) = self.find(access.name, access.view, pass.view) else {
                     return Err(fail(GraphErrorKind::NeverCreated));
                 };
                 if self.rank[usize::from(self.resources[at].creator)] > index {
@@ -161,18 +253,32 @@ impl GraphState {
                 let wrong_for_work = match pass.work {
                     PassWork::Raster | PassWork::Fullscreen => access.access.copies(),
                     PassWork::Compute => {
-                        access.access.attaches() || access.access.copies() || resolves
+                        access.access.attaches()
+                            || access.access.copies()
+                            || resolves
+                            || matches!(access.access, Access::Vertex | Access::Index)
                     }
                     PassWork::Copy => !access.access.copies(),
                 };
                 if wrong_for_work {
                     return Err(fail(GraphErrorKind::WrongAccessForWork));
                 }
-                let lifetime = self.resources[at].decl.lifetime;
+                let part = &access.sub;
+                // a buffer is used whole, by a buffer's access (its copies wait for the device's buffer copy); a
+                // texture by a texture's
+                let is_buffer = self.resources[at].buffer.is_some();
+                let wrong_kind = if is_buffer {
+                    access.access.texture_only() || access.access.copies() || !part.is_whole()
+                } else {
+                    access.access.buffer_only()
+                };
+                if wrong_kind {
+                    return Err(fail(GraphErrorKind::WrongResourceKind));
+                }
+                let lifetime = self.resources[at].lifetime();
                 let written = self.written[at];
                 // the part it uses: inside the texture, of a shape its view can have, one layer of one level for an
                 // attachment, one level for a copy
-                let part = &access.sub;
                 if !part.is_whole() {
                     let spec = &self.specs[at];
                     let Some([_, layers, _, mips]) =
@@ -196,7 +302,13 @@ impl GraphState {
                 // this frame
                 let twice = self.accesses[start..start + offset]
                     .iter()
-                    .any(|other| other.name == access.name && other.sub.overlaps(part));
+                    .zip(&self.resolved[start..start + offset])
+                    .any(|(other, &resource)| {
+                        let two_reads = other.access.reads_only()
+                            && access.access.reads_only()
+                            && other.access != access.access;
+                        usize::from(resource) == at && other.sub.overlaps(part) && !two_reads
+                    });
                 if twice && (lifetime != Lifetime::History || (written != NONE && written != index))
                 {
                     return Err(fail(GraphErrorKind::UsedTwice));
@@ -211,8 +323,32 @@ impl GraphState {
                         return Err(fail(GraphErrorKind::ReadBeforeWrite));
                     }
                 }
+                if is_buffer {
+                    let usage = match access.access {
+                        Access::Uniform => buffer_usage::UNIFORM,
+                        Access::Vertex => buffer_usage::VERTEX,
+                        Access::Index => buffer_usage::INDEX,
+                        Access::Indirect => buffer_usage::INDIRECT,
+                        Access::Upload => buffer_usage::COPY_DST,
+                        Access::StorageRead | Access::StorageWrite | Access::StorageReadWrite => {
+                            buffer_usage::STORAGE
+                        }
+                        _ => 0,
+                    };
+                    self.buffer_specs[at].usage |= usage;
+                    if access.access.writes() && written == NONE {
+                        self.written[at] = index;
+                    }
+                    self.resolved[start + offset] = at as u16;
+                    continue;
+                }
                 let spec = &mut self.specs[at];
                 match access.access {
+                    Access::Uniform
+                    | Access::Vertex
+                    | Access::Index
+                    | Access::Indirect
+                    | Access::Upload => {}
                     Access::Sampled => spec.usage |= texture_usage::TEXTURE_BINDING,
                     Access::Colour { .. } if is_depth(spec.format) => {
                         return Err(fail(GraphErrorKind::WrongFormatForAttachment))
@@ -232,20 +368,29 @@ impl GraphState {
                 }
                 let spec = self.specs[at];
                 if let Access::Resolve { from } = access.access {
-                    // `from`: a colour attachment of this pass, multisampled, of this texture's format and size
+                    // `from`: a colour attachment of this pass, multisampled, of a format that resolves (not
+                    // `R32Float`, WebGPU's core table), of this texture's format and size; into one level of one layer
                     let into = spec;
-                    let attached = self.accesses[start..start + pass.count as usize]
-                        .iter()
-                        .any(|a| a.name == from && matches!(a.access, Access::Colour { .. }));
-                    let source = self.resources.iter().position(|r| r.name == from);
+                    let source = self.find(from, PASS_VIEW, pass.view);
+                    let attached = source.is_some_and(|source| {
+                        self.accesses[start..start + pass.count as usize]
+                            .iter()
+                            .any(|a| {
+                                matches!(a.access, Access::Colour { .. })
+                                    && self.find(a.name, a.view, pass.view) == Some(source)
+                            })
+                    });
+                    let one = part.is_whole() && into.depth_or_layers == 1 && into.mip_levels == 1
+                        || !part.is_whole();
                     let fits = source.is_some_and(|source| {
                         let source = &self.specs[source];
                         source.samples > 1
                             && into.samples == 1
                             && source.format == into.format
+                            && source.format.resolves()
                             && [source.width, source.height] == [into.width, into.height]
                     });
-                    if !attached || !fits {
+                    if !attached || !fits || !one {
                         return Err(fail(GraphErrorKind::BadResolve));
                     }
                 }
@@ -281,6 +426,26 @@ impl GraphState {
             }
             if pass.work == PassWork::Copy {
                 self.check_copies(usize::from(pass_index))?;
+            }
+        }
+        // what WebGPU asks of a multisampled texture (D1b): 4 samples (1 is single-sampled), one level and one layer,
+        // a format that multisamples, no storage use; after the passes, so a pass whose attachments differ in samples
+        // says so first
+        for (resource, spec) in self.resources.iter().zip(&self.specs) {
+            if resource.buffer.is_some() || spec.samples == 1 {
+                continue;
+            }
+            let fits = sample_count_valid(spec.samples)
+                && spec.mip_levels == 1
+                && spec.depth_or_layers == 1
+                && spec.format.multisamples()
+                && spec.usage & texture_usage::STORAGE_BINDING == 0;
+            if !fits {
+                return Err(GraphError {
+                    kind: GraphErrorKind::BadSamples,
+                    pass: self.passes[usize::from(resource.creator)].name,
+                    resource: resource.name,
+                });
             }
         }
         Ok(())
@@ -448,8 +613,7 @@ impl GraphState {
             {
                 if access.access.writes() {
                     writes = true;
-                    keeps |=
-                        self.resources[usize::from(resource)].decl.lifetime != Lifetime::Frame;
+                    keeps |= self.resources[usize::from(resource)].lifetime() != Lifetime::Frame;
                 }
             }
             if !writes || keeps {
@@ -519,10 +683,14 @@ impl GraphState {
             if *span == 0 {
                 continue;
             }
-            *span = if resource.decl.lifetime != Lifetime::Frame {
+            *span = if resource.lifetime() != Lifetime::Frame {
                 u64::MAX
             } else {
-                let last = if rooted { 63 - span.leading_zeros() } else { 63 };
+                let last = if rooted {
+                    63 - span.leading_zeros()
+                } else {
+                    63
+                };
                 bits(span.trailing_zeros(), last)
             };
         }
@@ -548,22 +716,24 @@ impl GraphState {
             held.busy = 0;
         }
         let frames = self.frames;
-        // each resource takes back the texture it made
+        // each resource takes back the object it made
         self.slots.clear();
         for (at, resource) in self.resources.iter().enumerate() {
             let span = self.spans[at];
             let spec = self.specs[at];
+            let buffer = resource.buffer.map(|_| self.buffer_specs[at]);
             let creator = self.passes[usize::from(resource.creator)].name;
-            let lifetime = resource.decl.lifetime;
+            let lifetime = resource.lifetime();
             let mut slot = NONE;
-            // a persistent resource still declared keeps its texture in a frame no running pass uses it (a cache no
+            // a persistent resource still declared keeps its object in a frame no running pass uses it (a cache no
             // pass draws or reads this frame); a frame or history one is given back
             if span != 0 || lifetime == Lifetime::Persistent {
                 if let Some(at) = self.held.iter().position(|held| {
                     !held.used
                         && held.name == resource.name
+                        && held.view == resource.view
                         && held.creator == creator
-                        && fits(&held.spec, &spec)
+                        && object_fits(&held.object, buffer.as_ref(), &spec)
                         && held.lifetime == lifetime
                 }) {
                     let held = &mut self.held[at];
@@ -572,7 +742,7 @@ impl GraphState {
                     held.valid = match lifetime {
                         Lifetime::Frame => false,
                         Lifetime::History => {
-                            core::mem::swap(&mut held.texture, &mut held.previous);
+                            held.swap();
                             held.written != 0 && held.written == frames.wrapping_sub(1)
                         }
                         Lifetime::Persistent => held.written != 0,
@@ -585,10 +755,7 @@ impl GraphState {
         // what no resource took goes back
         for held in &mut self.held {
             if !held.used && !held.is_empty() {
-                gpu.texture_release(held.texture);
-                if held.lifetime == Lifetime::History {
-                    gpu.texture_release(held.previous);
-                }
+                held.release(gpu);
                 held.name = "";
             }
         }
@@ -599,12 +766,13 @@ impl GraphState {
                 continue;
             }
             let spec = self.specs[at];
-            let lifetime = resource.decl.lifetime;
+            let buffer = resource.buffer.map(|_| self.buffer_specs[at]);
+            let lifetime = resource.lifetime();
             if lifetime == Lifetime::Frame {
                 if let Some(lender) = self.held.iter().position(|held| {
                     held.used
                         && held.lifetime == Lifetime::Frame
-                        && fits(&held.spec, &spec)
+                        && object_fits(&held.object, buffer.as_ref(), &spec)
                         && held.busy & span == 0
                 }) {
                     self.held[lender].busy |= span;
@@ -618,26 +786,56 @@ impl GraphState {
                 pass: creator,
                 resource: resource.name,
             };
-            let label = Label::new(creator, TARGET_FEATURE, resource.name);
-            let texture = gpu.texture(device, label, &spec).map_err(refused)?;
-            let previous = if lifetime == Lifetime::History {
-                match gpu.texture(device, label, &spec) {
-                    Ok(previous) => previous,
-                    Err(error) => {
-                        gpu.texture_release(texture);
-                        return Err(refused(error));
+            let label = label(creator, resource.view, buffer.is_some(), resource.name);
+            let history = lifetime == Lifetime::History;
+            let object = match buffer {
+                Some(buffer) => {
+                    let now = gpu
+                        .buffer(device, label, buffer.size, buffer.usage)
+                        .map_err(refused)?;
+                    let previous = if history {
+                        match gpu.buffer(device, label, buffer.size, buffer.usage) {
+                            Ok(previous) => previous,
+                            Err(error) => {
+                                gpu.buffer_release(now);
+                                return Err(refused(error));
+                            }
+                        }
+                    } else {
+                        now
+                    };
+                    Object::Buffer {
+                        spec: buffer,
+                        now,
+                        previous,
                     }
                 }
-            } else {
-                texture
+                None => {
+                    let now = gpu.texture(device, label, &spec).map_err(refused)?;
+                    let previous = if history {
+                        match gpu.texture(device, label, &spec) {
+                            Ok(previous) => previous,
+                            Err(error) => {
+                                gpu.texture_release(now);
+                                return Err(refused(error));
+                            }
+                        }
+                    } else {
+                        now
+                    };
+                    Object::Texture {
+                        spec,
+                        now,
+                        previous,
+                    }
+                }
             };
             let entry = Held {
                 name: resource.name,
                 creator,
-                spec,
+                view: resource.view,
                 lifetime,
-                texture,
-                previous,
+                object,
                 used: true,
                 busy: span,
                 written: 0,
@@ -668,8 +866,10 @@ impl GraphState {
         device: &mut D,
     ) -> Result<(), GraphError> {
         self.colour.clear();
+        self.resolve.clear();
         self.reads.clear();
         self.bound.clear();
+        self.buffer_uses.clear();
         self.compiled.clear();
         let frames = self.frames;
         for (index, pass) in self.passes.iter().enumerate() {
@@ -677,6 +877,7 @@ impl GraphState {
                 colour_first: self.colour.len() as u32,
                 reads_first: self.reads.len() as u32,
                 bound_first: self.bound.len() as u32,
+                buffers_first: self.buffer_uses.len() as u32,
                 ..Compiled::default()
             };
             if self.live & bit(index) == 0 {
@@ -688,20 +889,42 @@ impl GraphState {
             let range = pass.first as usize..(pass.first + pass.count) as usize;
             for (access, &resource) in self.accesses[range.clone()]
                 .iter()
-                .zip(&self.resolved[range])
+                .zip(&self.resolved[range.clone()])
             {
                 let resource = usize::from(resource);
+                let view = self.resources[resource].view;
                 let held = &mut self.held[usize::from(self.slots[resource])];
                 let first_write = self.written[resource];
                 let before_first_write =
                     first_write == NONE || usize::from(first_write) >= position;
-                let whole = if access.access.reads_only() && before_first_write {
-                    held.previous
-                } else {
-                    held.texture
+                let sees_previous = access.access.reads_only() && before_first_write;
+                if access.access.writes() && held.lifetime != Lifetime::Frame {
+                    held.written = frames;
+                }
+                let (spec, now, previous) = match held.object {
+                    Object::Texture {
+                        spec,
+                        now,
+                        previous,
+                    } => (spec, now, previous),
+                    Object::Buffer {
+                        spec,
+                        now,
+                        previous,
+                    } => {
+                        self.buffer_uses.push(BufferUse {
+                            name: access.name,
+                            access: access.access,
+                            buffer: if sees_previous { previous } else { now },
+                            size: spec.size,
+                            view,
+                        });
+                        out.buffers_count += 1;
+                        continue;
+                    }
                 };
+                let whole = if sees_previous { previous } else { now };
                 // the part it uses, resolved (`check` found it inside the texture), and the view of it
-                let spec = held.spec;
                 let [base_layer, layer_count, base_mip, mip_count] = access
                     .sub
                     .resolve(spec.depth_or_layers, spec.mip_levels)
@@ -729,7 +952,7 @@ impl GraphState {
                         base_mip,
                         mip_count,
                     };
-                    let label = Label::new(held.creator, TARGET_FEATURE, held.name);
+                    let label = label(held.creator, held.view, false, held.name);
                     gpu.texture_view(device, &whole, label, &view)
                         .map_err(|error| GraphError {
                             kind: GraphErrorKind::Device(error),
@@ -740,12 +963,9 @@ impl GraphState {
                 // the size: the first attachment's, else the first texture written
                 let first_attachment = access.access.attaches() && !attached;
                 if first_attachment || (access.access.writes() && out.samples == 0) {
-                    out.size = [held.spec.width, held.spec.height];
-                    out.samples = held.spec.samples;
+                    out.size = [spec.width, spec.height];
+                    out.samples = spec.samples;
                     attached |= first_attachment;
-                }
-                if access.access.writes() && held.lifetime != Lifetime::Frame {
-                    held.written = frames;
                 }
                 match access.access {
                     Access::Sampled => {
@@ -753,6 +973,7 @@ impl GraphState {
                             name: access.name,
                             texture,
                             sub: access.sub,
+                            view,
                         });
                         out.reads_count += 1;
                     }
@@ -762,6 +983,7 @@ impl GraphState {
                             load,
                             store,
                         });
+                        self.resolve.push(TextureViewId::NULL);
                         out.colour_count += 1;
                     }
                     Access::Depth { load, store } => {
@@ -777,9 +999,28 @@ impl GraphState {
                             access: other,
                             texture,
                             sub,
+                            view,
                         });
                         out.bound_count += 1;
                     }
+                }
+            }
+            // each resolve's target beside the colour attachment it resolves (`check` found that attachment)
+            let colours = || {
+                self.accesses[range.clone()]
+                    .iter()
+                    .zip(&self.resolved[range.clone()])
+                    .filter(|(access, _)| matches!(access.access, Access::Colour { .. }))
+                    .map(|(_, &resource)| usize::from(resource))
+            };
+            let bound = out.bound_first as usize..(out.bound_first + out.bound_count) as usize;
+            for into in &self.bound[bound] {
+                let Access::Resolve { from } = into.access else {
+                    continue;
+                };
+                let source = self.find(from, PASS_VIEW, pass.view);
+                if let Some(nth) = colours().position(|resource| Some(resource) == source) {
+                    self.resolve[out.colour_first as usize + nth] = into.texture.view;
                 }
             }
             self.compiled.push(out);
@@ -810,10 +1051,11 @@ impl GraphState {
         let colour = out.colour_first as usize..(out.colour_first + out.colour_count) as usize;
         let reads = out.reads_first as usize..(out.reads_first + out.reads_count) as usize;
         let bound = out.bound_first as usize..(out.bound_first + out.bound_count) as usize;
+        let buffers = out.buffers_first as usize..(out.buffers_first + out.buffers_count) as usize;
         let pass = &self.passes[index];
         Some(PassTargets {
             name: pass.name,
-            colour: &self.colour[colour],
+            colour: &self.colour[colour.clone()],
             depth: out.depth,
             reads: &self.reads[reads],
             size: out.size,
@@ -821,6 +1063,9 @@ impl GraphState {
             bound: &self.bound[bound],
             kind: pass.kind,
             work: pass.work,
+            resolve: &self.resolve[colour],
+            buffers: &self.buffer_uses[buffers],
+            view: pass.view,
         })
     }
 }
