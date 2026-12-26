@@ -62,9 +62,10 @@ export interface StaticShared {
   /**
    * The batch model mesh `src` (of the model whose meshes are `meshes`) draws with, its slots resolved from `paths`,
    * under the batch flags `flags` (`LIVE | THIN` and the shadow bits; the writer adds `GPU_CULLED` unless a material
-   * blends): held for the caller, made where missing (its rows are written by the shared writer's frame).
+   * blends): held for the caller, made where missing (its rows are written by the shared writer's frame). `fades`:
+   * with its crossfade twin (`BATCH_FLAGS.FADE`), for drawables whose block fades (HLOD proxies).
    */
-  hold(src: ModelMesh, meshes: readonly ModelMesh[], paths: StaticPaths, flags: number): StaticBatch;
+  hold(src: ModelMesh, meshes: readonly ModelMesh[], paths: StaticPaths, flags: number, fades: boolean): StaticBatch;
   /** Lets go of a batch {@link hold} gave. */
   drop(batch: StaticBatch): void;
   /** A new drawable's `sort_id`, from the same count the renderers' come from. */
@@ -200,6 +201,14 @@ export class StaticBlockRows implements StaticBlockSink {
     return true;
   }
 
+  /** Drawables and block rows the blocks hold (made or to be made). */
+  get drawablesHeld(): number {
+    return this.drawables;
+  }
+  get blockRowsHeld(): number {
+    return this.blockRows;
+  }
+
   /** Room for the rows held and still to be made: the drawables (beside `others`) and the block rows. */
   prepare(capacities: FrameCapacities, others: number, origin: ArrayLike<number>): void {
     capacities.drawables = Math.max(capacities.drawables, others + this.drawables);
@@ -288,7 +297,7 @@ export class StaticBlockRows implements StaticBlockSink {
       // world space, doubles: the core subtracts its render origin (`Transforms.writeWorld`)
       staticRowMatrix(add.floats, r, add.origin, ORIGIN, block.matrices, at);
       unionBox(meshBounds(src), block.matrices, at, box);
-      const batch = this.shared.hold(src, meshes, paths, batchFlags);
+      const batch = this.shared.hold(src, meshes, paths, batchFlags, false);
       block.parts.push({ batch, layer, flags: drawFlags, layerMask: (1 << renderLayer) >>> 0, role, casts, sortId: this.shared.sortId(), at, handle: 0 });
     }
   }

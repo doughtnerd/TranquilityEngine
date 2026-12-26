@@ -72,6 +72,7 @@ import { materialRunsOf, type MaterialRowState } from "./materialRows";
 import type { CoreFrameContext, RowWriter, RowWriterFactory } from "./hooks";
 import { LodRows } from "./lodRows";
 import { fillMesh, meshLayoutWord, meshStreams, meshVertexBytes, vertexLayout } from "./meshBytes";
+import { HlodRows } from "./hlodRows";
 import { StaticBlockRows, type StaticBatch, type StaticPaths, type StaticShared } from "./staticBlockRows";
 import { staticBlockRoute } from "../../staticBlocks";
 import { ViewRows } from "./viewRows";
@@ -105,6 +106,11 @@ interface BatchRow {
   readonly mesh: MeshRow;
   readonly run: MaterialRun;
   readonly flags: number;
+  /**
+   * Its crossfade twin (task D24, R109): the same draw with `BATCH_FLAGS.FADE`, whose instances carry their fade and
+   * dither by it (`Batch.fade_batch`); null for a batch whose drawables never fade. Held by this batch.
+   */
+  readonly twin: BatchRow | null;
   handle: number;
   users: number;
 }
@@ -128,6 +134,8 @@ interface Entry {
   group: number;
   /** Its rows are written up to what it draws. */
   settled: boolean;
+  /** Its group crossfades (`LodRows.crossfades`) as it was last resolved: its batches have twins, its rows `FADE`. */
+  fades: boolean;
   /** In the pending list. */
   queued: boolean;
   /** The rescan that last saw it (-2: not yet, -1: dropped). */
@@ -146,6 +154,8 @@ class WorldRows implements RowWriter {
   private readonly answer: VisibilityAnswer;
   /** The World's streamed static blocks (`staticBlockRows.ts`), drawn from the same shared rows. */
   private readonly statics: StaticBlockRows;
+  /** The World's decoded HLOD proxies (`hlodRows.ts`), drawn from the same shared rows. */
+  private readonly proxies: HlodRows;
   private world: World | null = null;
 
   private readonly entries: Entry[] = [];
@@ -194,11 +204,12 @@ class WorldRows implements RowWriter {
       membersOf: (group) => this.lod.membersOf(group),
     });
     const shared: StaticShared = {
-      hold: (src, meshes, paths, flags) => this.holdBatch(src, meshes, paths, flags),
+      hold: (src, meshes, paths, flags, fades) => this.holdBatch(src, meshes, paths, flags, fades),
       drop: (batch) => this.dropHeld(batch as BatchRow),
       sortId: () => ++this.sortIds,
     };
     this.statics = new StaticBlockRows(host, shared);
+    this.proxies = new HlodRows(host, shared);
   }
 
   sync(world: World): void {
@@ -212,6 +223,7 @@ class WorldRows implements RowWriter {
     const route = staticBlockRoute(world);
     if (route.attached === null) route.attach(this.statics);
     if (route.attached === this.statics) route.frame();
+    this.proxies.sync(world);
     this.lod.sync(world);
     const changes = MeshRenderer._changes;
     if (world.structureVersion !== this.structure || !changes.readable(this.cursor)) {
@@ -251,6 +263,7 @@ class WorldRows implements RowWriter {
     for (let i = 0; i < this.newMeshes.length; i++) if (this.newMeshes[i]!.handle === 0) submeshRuns += submeshRows(this.newMeshes[i]!.src);
     for (let i = 0; i < this.newRuns.length; i++) materialRuns += this.newRuns[i]!.surfaces.length;
     this.statics.prepare(capacities, this.held, settings.renderOrigin);
+    this.proxies.prepare(capacities, this.held + this.statics.drawablesHeld, this.statics.blockRowsHeld, settings.renderOrigin);
     capacities.batches = Math.max(capacities.batches, this.batches.size);
     capacities.meshes = Math.max(capacities.meshes, this.meshes.size);
     capacities.submeshes = Math.max(capacities.submeshes, this.submeshesHeld + submeshRuns);
@@ -272,6 +285,7 @@ class WorldRows implements RowWriter {
     this.makeRuns();
     this.writeBatches();
     this.statics.write();
+    this.proxies.write();
     const pending = this.pending;
     let kept = 0;
     for (let i = 0; i < pending.length; i++) {
@@ -290,7 +304,8 @@ class WorldRows implements RowWriter {
       if (!e.settled) continue;
       const entity = e.entity;
       if (tVersion[entity] !== e.tv) this.place(world, e);
-      if (recheck || layers[entity] !== e.layer) this.writeFlags(e);
+      // (groups: a renderer that joined or left a crossfading group gets or loses its `FADE` and twins)
+      if (groups || layers[entity] !== e.layer) this.writeFlags(e);
       if (groups) this.writeGroup(e);
     }
     this.views.write();
@@ -314,6 +329,7 @@ class WorldRows implements RowWriter {
     const entries = this.entries;
     for (let i = 0; i < entries.length; i++) this.drop(entries[i]!);
     this.statics.release();
+    this.proxies.release();
     const world = this.world;
     if (world !== null && staticBlockRoute(world).attached === this.statics) staticBlockRoute(world).attach(null);
     this.lod.release();
@@ -324,6 +340,7 @@ class WorldRows implements RowWriter {
     const world = this.world;
     if (world !== null && staticBlockRoute(world).attached === this.statics) staticBlockRoute(world).attach(null);
     this.statics.forget();
+    this.proxies.forget();
     this.lod.forget();
     this.forget();
   }
@@ -339,7 +356,7 @@ class WorldRows implements RowWriter {
       const r = list[i]!;
       let e = this.byRenderer.get(r);
       if (e === undefined) {
-        e = { renderer: r, entity: r.node.entity, sources: null, levels: [], runs: [], handles: [], sortIds: [], tv: -1, layer: -1, flags: -1, group: -2, settled: false, queued: false, seen: -2 };
+        e = { renderer: r, entity: r.node.entity, sources: null, levels: [], runs: [], handles: [], sortIds: [], tv: -1, layer: -1, flags: -1, group: -2, settled: false, fades: false, queued: false, seen: -2 };
         this.byRenderer.set(r, e);
         entries.push(e);
       }
@@ -373,6 +390,7 @@ class WorldRows implements RowWriter {
     const r = e.renderer;
     const sources = meshesIfLoaded(r.mesh);
     const levels: BatchRow[][] = [], runs: MaterialRun[] = [];
+    const fades = this.lod.crossfades(r);
     if (sources !== null) {
       const slots = materialSlots(sources);
       let flags: number = BATCH_FLAGS.LIVE | BATCH_FLAGS.THIN;
@@ -386,7 +404,7 @@ class WorldRows implements RowWriter {
         const n = src.lods?.levels.length ?? 1;
         for (let k = 0; k < DRAWABLE_LEVELS; k++) {
           const mesh = src.lods ? src.lods.levels[Math.min(k, n - 1)]!.mesh : src;
-          perLevel.push(this.batchFor(mesh, run, run.transparent ? flags : flags | BATCH_FLAGS.GPU_CULLED));
+          perLevel.push(this.batchFor(mesh, run, run.transparent ? flags : flags | BATCH_FLAGS.GPU_CULLED, fades));
         }
         levels.push(perLevel);
       }
@@ -397,6 +415,8 @@ class WorldRows implements RowWriter {
       for (let k = 0; k < DRAWABLE_LEVELS; k++) levels[i]![k]!.users++;
     }
     this.unuse(e);
+    e.fades = fades;
+    e.flags = -1; // its `FADE` bit is written again
     e.sources = sources;
     e.levels = levels;
     e.runs = runs;
@@ -467,6 +487,9 @@ class WorldRows implements RowWriter {
     if (r.occlusion !== "none") flags |= DRAWABLE_FLAGS.OCCLUDABLE;
     if (r.castShadows) flags |= DRAWABLE_FLAGS.CAST_SHADOW;
     if (r.receiveShadows) flags |= DRAWABLE_FLAGS.RECEIVE_SHADOW;
+    if (e.fades) flags |= DRAWABLE_FLAGS.FADE;
+    // its group's crossfade switched (its `LODGroup.fade`, or the tier): resolved again, with or without twins
+    if (this.lod.crossfades(r) !== e.fades) this.queue(e);
     const layer = world.layers[e.entity]!;
     if (flags === e.flags && layer === e.layer) return;
     e.flags = flags;
@@ -570,10 +593,13 @@ class WorldRows implements RowWriter {
   }
 
   /** The batch of `mesh` drawn with `run` under `flags` (made, and its mesh's rows, when nothing has it). */
-  private batchFor(mesh: ModelMesh, run: MaterialRun, flags: number): BatchRow {
-    const key = `${this.id(mesh)}|${run.key}|${flags}`;
+  private batchFor(mesh: ModelMesh, run: MaterialRun, flags: number, fades = false): BatchRow {
+    const key = `${this.id(mesh)}|${run.key}|${flags}${fades ? "|twin" : ""}`;
     let batch = this.batches.get(key);
     if (batch === undefined) {
+      // the twin first, so it is in the list of batches to write before the batch that names it
+      const twin = fades ? this.batchFor(mesh, run, flags | BATCH_FLAGS.FADE) : null;
+      if (twin !== null) twin.users++; // the batch's hold on its twin
       let m = this.meshes.get(mesh);
       if (m === undefined) {
         m = { src: mesh, handle: 0, submeshes: NO_RUN, sent: false, users: 0 };
@@ -582,7 +608,7 @@ class WorldRows implements RowWriter {
       }
       m.users++;
       run.users++; // the batch's hold on its run
-      batch = { key, mesh: m, run, flags, handle: 0, users: 0 };
+      batch = { key, mesh: m, run, flags, twin, handle: 0, users: 0 };
       this.batches.set(key, batch);
       this.newBatches.push(batch);
     }
@@ -594,9 +620,9 @@ class WorldRows implements RowWriter {
    * `meshes`) with its slots resolved from `paths` under `flags` (GPU-culled unless a material blends), and its run,
    * each held once more.
    */
-  private holdBatch(src: ModelMesh, meshes: readonly ModelMesh[], paths: StaticPaths, flags: number): StaticBatch {
+  private holdBatch(src: ModelMesh, meshes: readonly ModelMesh[], paths: StaticPaths, flags: number, fades: boolean): StaticBatch {
     const run = this.runFor(paths, src, materialSlots(meshes));
-    const batch = this.batchFor(src, run, run.transparent ? flags : flags | BATCH_FLAGS.GPU_CULLED);
+    const batch = this.batchFor(src, run, run.transparent ? flags : flags | BATCH_FLAGS.GPU_CULLED, fades);
     run.users++;
     batch.users++;
     return batch;
@@ -617,6 +643,8 @@ class WorldRows implements RowWriter {
     const m = batch.mesh;
     if (--m.users === 0) this.dropMesh(m);
     if (--batch.run.users === 0) this.dropRun(batch.run);
+    const twin = batch.twin;
+    if (twin !== null && --twin.users === 0) this.dropBatch(twin);
   }
 
   private dropMesh(m: MeshRow): void {
@@ -728,7 +756,8 @@ class WorldRows implements RowWriter {
       const batch = list[i]!;
       if (this.batches.get(batch.key) !== batch) continue;
       const m = batch.mesh, run = batch.run;
-      if (m.handle === 0 || run.handles.length === 0) {
+      const twin = batch.twin;
+      if (m.handle === 0 || run.handles.length === 0 || (twin !== null && twin.handle === 0)) {
         list[kept++] = batch;
         continue;
       }
@@ -736,7 +765,7 @@ class WorldRows implements RowWriter {
         list[kept++] = batch;
         continue;
       }
-      w.writeBatch(batch.handle, batch.flags, m.handle & HANDLE_INDEX_MASK, run.handles[0]! & HANDLE_INDEX_MASK, run.handles.length, m.submeshes[0]! & HANDLE_INDEX_MASK, m.submeshes.length, 0);
+      w.writeBatch(batch.handle, batch.flags, m.handle & HANDLE_INDEX_MASK, run.handles[0]! & HANDLE_INDEX_MASK, run.handles.length, m.submeshes[0]! & HANDLE_INDEX_MASK, m.submeshes.length, twin === null ? 0 : twin.handle & HANDLE_INDEX_MASK);
     }
     list.length = kept;
   }

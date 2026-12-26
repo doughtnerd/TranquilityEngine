@@ -149,6 +149,17 @@ export class LodRows {
     return handle === 0 ? -1 : handle & HANDLE_INDEX_MASK;
   }
 
+  /**
+   * Whether `renderer`'s group crossfades its level changes now (task D24): its `LODGroup`'s `fade` is `"crossfade"`
+   * with a duration, and the tier allows it (as the visibility service's `crossfades`). Its drawables then carry
+   * `DRAWABLE_FLAGS.FADE` and its batches have fade twins.
+   */
+  crossfades(renderer: MeshRenderer): boolean {
+    const group = this.membership?.memberOf(renderer)?.group;
+    if (!group || group.owner === null || !Graphics.tier.lodCrossfade) return false;
+    return (this.membership!.input.fadeDuration[group.index] ?? 0) > 0;
+  }
+
   /** The members of `group` as the membership last gathered them, or null while it is not live (the visibility answer reads them). */
   membersOf(group: LODGroup): readonly MemberEntry[] | null {
     return this.membership?.groupOf(group)?.members ?? null;

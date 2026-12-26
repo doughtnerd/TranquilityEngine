@@ -1,0 +1,171 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { World } from "../../../core/World";
+import { Assets, Engine, GameObject, SceneManager } from "../../../index";
+import { meshesIfLoaded } from "../../../scene/models";
+import { Graphics } from "../../Graphics";
+import { hlodProxiesOf } from "../../hlod/proxies";
+import { LODGroup, MeshRenderer } from "../../meshRenderer";
+import { BATCH, BATCH_FLAGS, DRAWABLE, DRAWABLE_FLAGS, MATERIAL, OCCLUSION_ROLE_PROXY, STATIC_BLOCK, STATIC_BLOCK_FLAGS, TABLE_BATCH, TABLE_DRAWABLE } from "../abi";
+import type { CoreHost } from "../CoreHost";
+import { CoreSurface } from "./CoreSurface";
+import { registerRowWriter, type RowWriter } from "./hooks";
+import "./parts";
+
+/** Just enough DOM for a surface in Node (as `worldRows.test.ts`). */
+function fakeDom(): HTMLElement {
+  const canvas = { style: {}, tabIndex: 0, width: 800, height: 450, clientWidth: 800, clientHeight: 450, remove() {} };
+  vi.stubGlobal("document", { createElement: () => canvas });
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe(): void {}
+      disconnect(): void {}
+    },
+  );
+  return { clientWidth: 800, clientHeight: 450, appendChild() {} } as unknown as HTMLElement;
+}
+
+const tick = (): Promise<void> => new Promise((done) => setTimeout(done, 0));
+
+let host: CoreHost | null = null;
+let unregister: (() => void)[] = [];
+let surface: CoreSurface | null = null;
+let tier = "";
+
+beforeEach(async () => {
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  tier = Graphics.quality;
+  Graphics._apply("High");
+  Assets.clearSources();
+  Assets.addSource(Assets.fromObject({ "s.json": { format: "myco.scene@1", nodes: [] }, "red.material.json": { format: "myco.material@1", shader: "lit", color: "#ff0000" } }));
+  await Engine.create({ headless: true });
+  await SceneManager.load("s.json");
+  unregister = [
+    registerRowWriter(() => (context): RowWriter => {
+      host = context.host;
+      return { sync() {} };
+    }),
+  ];
+});
+
+afterEach(() => {
+  surface?.dispose();
+  surface = null;
+  host = null;
+  for (const off of unregister) off();
+  Graphics._apply(tier);
+  Assets.clearSources();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+async function start(world: World): Promise<CoreSurface> {
+  const s = (surface = new CoreSurface(fakeDom(), world.settings, "runtime", { device: "null" }));
+  expect(await s.started).toBe(true);
+  return s;
+}
+
+async function frames(s: CoreSurface, world: World, n = 1): Promise<void> {
+  for (let i = 0; i < n; i++) {
+    s.sync(world);
+    s.render(world);
+    await tick();
+  }
+}
+
+const live = (table: number): number => host!.diagnostics().rowsLive[table]!;
+
+/** The live drawable rows of a static block or proxy (a `block`), in row order. */
+function blockDrawables(): number[] {
+  const t = host!.table(DRAWABLE), rows: number[] = [];
+  for (let row = 1; row < t.flags.length; row++) if (t.flags[row]! & DRAWABLE_FLAGS.LIVE && t.block[row] !== 0) rows.push(row);
+  return rows;
+}
+
+describe("a World's HLOD proxies on the core frame (task D24)", () => {
+  it("draws a decoded proxy as a block row the selection's opacity shows, fades and hides, with twin batches", async () => {
+    const world = World.require();
+    const proxies = hlodProxiesOf(world);
+    const cube = meshesIfLoaded("builtin:cube")!;
+    const header = { cell: "1,0,0", layer: "hlod", origin: [100, 0, -50], bounds: [99.5, -0.5, -50.5, 100.5, 0.5, -49.5], triangles: 12, sourceTriangles: 48, materials: ["red.material.json"], casterTexel: 2 };
+    proxies.decoded.push({ header: header as never, meshes: cube });
+    proxies.opacity = new Float32Array([0]);
+    proxies.version++;
+    const s = await start(world);
+    await frames(s, world, 2);
+    const rows = blockDrawables();
+    expect(rows).toHaveLength(1);
+    const d = host!.table(DRAWABLE), sb = host!.table(STATIC_BLOCK), b = host!.table(BATCH), mat = host!.table(MATERIAL);
+    const row = rows[0]!, block = d.block[row]!;
+    expect(d.flags[row]).toBe(DRAWABLE_FLAGS.LIVE | DRAWABLE_FLAGS.VISIBLE | DRAWABLE_FLAGS.OCCLUDABLE | DRAWABLE_FLAGS.CAST_SHADOW | DRAWABLE_FLAGS.RECEIVE_SHADOW | DRAWABLE_FLAGS.FADE);
+    expect([d.occlusionRole[row], d.owner[row], d.layerMask[row]]).toEqual([OCCLUSION_ROLE_PROXY, 0, 1]);
+    expect([d.world[row * 16 + 12], d.world[row * 16 + 13], d.world[row * 16 + 14]]).toEqual([100, 0, -50]);
+    // its batch, and the batch's crossfade twin: the same draw with `FADE`
+    const batch = d.levelBatch[row * 8]!, twin = b.fadeBatch[batch]!;
+    expect(twin).not.toBe(0);
+    expect(b.flags[twin]! & BATCH_FLAGS.FADE).toBe(BATCH_FLAGS.FADE);
+    expect(b.flags[batch]! & BATCH_FLAGS.FADE).toBe(0);
+    expect([b.mesh[twin], b.material[twin]]).toEqual([b.mesh[batch], b.material[batch]]);
+    // the merged proxy's mesh draws its material asset
+    expect(Array.from(mat.baseColor.subarray(b.material[batch]! * 4, b.material[batch]! * 4 + 3))).toEqual([1, 0, 0]);
+    // opacity 0: hidden
+    expect([sb.flags[block], sb.layerMask[block], sb.fade[block], sb.casterTexel[block]]).toEqual([STATIC_BLOCK_FLAGS.LIVE | STATIC_BLOCK_FLAGS.PROXY, 0, 0, 2]);
+    expect(Array.from(sb.bounds.subarray(block * 6, block * 6 + 6))).toEqual(header.bounds);
+
+    proxies.opacity[0] = 0.25; // fading in
+    await frames(s, world, 1);
+    expect([sb.layerMask[block], sb.fade[block]]).toEqual([0xffffffff, -0.25]);
+    proxies.opacity[0] = 1; // whole
+    await frames(s, world, 1);
+    expect([sb.layerMask[block], sb.fade[block]]).toEqual([0xffffffff, 0]);
+    const writes = vi.spyOn(host!.meshes, "writeStaticBlock");
+    await frames(s, world, 3);
+    expect(writes).not.toHaveBeenCalled(); // a steady opacity writes nothing
+
+    const drawables = live(TABLE_DRAWABLE);
+    proxies.decoded[0] = null; // dropped
+    proxies.version++;
+    await frames(s, world, 2);
+    expect(blockDrawables()).toEqual([]);
+    expect(live(TABLE_DRAWABLE)).toBe(drawables - 1);
+    expect(live(TABLE_BATCH)).toBe(0); // the batch and its twin went with their last user
+  });
+});
+
+describe("a crossfading LOD group's rows on the core frame (task D24, R109)", () => {
+  it("flags its renderers' rows FADE and gives their batches crossfade twins, while its group crossfades", async () => {
+    const world = World.require();
+    const node = GameObject.create("group");
+    const group = node.addBehavior(LODGroup, { levels: [0.5, 0.2, 0.05], size: 2 }) as LODGroup;
+    group.fade = "crossfade";
+    const r = GameObject.create("m", { parent: node }).addBehavior(MeshRenderer, { mesh: "builtin:cube" }) as MeshRenderer;
+    const lone = GameObject.create("lone").addBehavior(MeshRenderer, { mesh: "builtin:cube" }) as MeshRenderer;
+    const s = await start(world);
+    await frames(s, world, 3);
+    const rowOf = (m: MeshRenderer): number => {
+      const t = host!.table(DRAWABLE);
+      for (let row = 1; row < t.owner.length; row++) if (t.owner[row] === m.node.entity && t.flags[row]! & DRAWABLE_FLAGS.LIVE) return row;
+      return 0;
+    };
+    let d = host!.table(DRAWABLE), b = host!.table(BATCH);
+    const faded = rowOf(r), plain = rowOf(lone);
+    expect(d.flags[faded]! & DRAWABLE_FLAGS.FADE).toBe(DRAWABLE_FLAGS.FADE);
+    expect(d.flags[plain]! & DRAWABLE_FLAGS.FADE).toBe(0);
+    for (let k = 0; k < 8; k++) {
+      const batch = d.levelBatch[faded * 8 + k]!;
+      expect(b.fadeBatch[batch]).not.toBe(0);
+      expect(b.flags[b.fadeBatch[batch]!]! & BATCH_FLAGS.FADE).toBe(BATCH_FLAGS.FADE);
+    }
+    expect(b.fadeBatch[d.levelBatch[plain * 8]!]).toBe(0);
+
+    Graphics._apply("Low"); // a tier with no crossfade: the rows snap
+    expect(Graphics.tier.lodCrossfade).toBe(false);
+    GameObject.create("poke"); // a structure change: the renderers' flags are looked at again
+    await frames(s, world, 3);
+    d = host!.table(DRAWABLE);
+    b = host!.table(BATCH);
+    expect(d.flags[rowOf(r)]! & DRAWABLE_FLAGS.FADE).toBe(0);
+    expect(b.fadeBatch[d.levelBatch[rowOf(r) * 8]!]).toBe(0);
+  });
+});
