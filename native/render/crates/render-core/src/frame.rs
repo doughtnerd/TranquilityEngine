@@ -624,28 +624,36 @@ pub fn plan(core: &mut Core) -> &PlanSummary {
 
 // --- The core frame's shadow plan (task F8) --------------------------------------------------------------------
 
-/// The casters' box (Babylon's casters' bounding info, which tightens each cascade's depth range): the union of the
-/// casting drawables' `world_bounds`, which culling wrote. `None` when nothing casts.
+/// The casters' box (Babylon's casters' bounding info, which tightens each cascade's depth range): each casting
+/// drawable's mesh box under its world matrix, as the engine gives it to Babylon (`render_plan::shadows::CasterBox`,
+/// task C21; not the cull's `world_bounds`, rounded outwards). `None` when nothing casts.
 fn casters_box(frame: &FrameContext) -> Option<([f64; 3], [f64; 3])> {
     let drawables = frame.scene.drawables();
+    let meshes = frame.scene.meshes();
     let cast = drawable_flags::LIVE | drawable_flags::VISIBLE | drawable_flags::CAST_SHADOW;
-    let (mut lo, mut hi) = ([f64::MAX; 3], [f64::MIN; 3]);
+    let mut cast_box = render_plan::shadows::CasterBox::default();
     // SAFETY: read only; no other slice of these columns is alive while this runs.
-    let (flags, bounds) = unsafe {
+    let (flags, world, mesh, local, generations) = unsafe {
         (
             drawables.column(Drawable::flags),
-            drawables.column(Drawable::world_bounds),
+            drawables.column(Drawable::world),
+            drawables.column(Drawable::mesh),
+            meshes.column(render_abi::Mesh::local_bounds),
+            meshes.column(render_abi::Mesh::gen),
         )
     };
-    for (f, b) in flags.iter().zip(bounds) {
-        if f & (cast | drawable_flags::BOUNDS_PENDING) == cast {
-            for a in 0..3 {
-                lo[a] = lo[a].min(b[a] as f64);
-                hi[a] = hi[a].max(b[4 + a] as f64);
+    for ((f, w), &m) in flags.iter().zip(world).zip(mesh) {
+        if f & (cast | drawable_flags::BOUNDS_PENDING) != cast {
+            continue;
+        }
+        let at = handles::index_of(m) as usize;
+        if let (Some(l), Some(&g)) = (local.get(at), generations.get(at)) {
+            if at != 0 && g == handles::generation_of(m) {
+                cast_box.take(l, w);
             }
         }
     }
-    (lo[0] <= hi[0]).then_some((lo, hi))
+    cast_box.get()
 }
 
 /// Adds `rows` pass rows written after the host's (and the plan's before) to the settings' and the summary's counts.
