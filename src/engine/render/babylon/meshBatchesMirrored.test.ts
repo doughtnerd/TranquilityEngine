@@ -16,7 +16,7 @@ import { Scene } from "@babylonjs/core/scene.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { attachLods } from "../../models/lod/meshLods";
 import { meshesIfLoaded, type ModelMesh } from "../../scene/models";
-import { allocationsIn } from "../../tests/allocationProfile";
+import { steadyAllocations } from "../../tests/allocationProfile";
 import { CASTERS_PASS, MeshBatches, type CoreStreams, type DrawKey, type Drawable } from "./meshBatches";
 
 /** The built-in sphere with its bounds given: an instance at (x, y, z) has the box (x, y, z) ± 0.5, mirrored or not. */
@@ -248,9 +248,7 @@ describe("a mirrored thin instance is drawn with the other front face (ruling R5
       ds[3]!.setMatrix(plain([9, 40, 3]));
       for (let f = 0; f < 40; f++) keptFrame();
       expect(scene.meshes).toHaveLength(meshes);
-      const allocated = await allocationsIn(/meshBatches\.ts|mirroredSources\.ts/, () => {
-        for (let f = 0; f < 40; f++) keptFrame();
-      }, { tries: 40 });
+      const allocated = await steadyAllocations(/meshBatches\.ts|mirroredSources\.ts/, keptFrame, { tries: 40 });
       expect(allocated).toEqual([]);
     });
   });

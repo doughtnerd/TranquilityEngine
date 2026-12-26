@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { _startWorldService } from "../../core/worldServices";
 import { Assets, Engine, GameObject, Material, SceneManager } from "../../index";
 import { loadMeshes } from "../../scene/models";
-import { allocationsIn } from "../../tests/allocationProfile";
+import { steadyAllocations } from "../../tests/allocationProfile";
 import { Camera, LODGroup, MeshRenderer } from "../components";
 import { DRAWABLE } from "../core/abi";
 import { CoreHost } from "../core/CoreHost";
@@ -100,16 +100,12 @@ describe("the drawable writer allocates nothing in a frame (ADR 0827, task B2)",
     for (let i = 0; i < 3000; i++) frame(); // rows made; once-a-frame code reaches V8's optimising tier
     expect(host.diagnostics().rowsLive[DRAWABLE.id]).toBe(60);
 
-    const steady = await allocationsIn(WRITER, () => {
-      for (let i = 0; i < 200; i++) frame();
-    }, { tries: 40 });
+    const steady = await steadyAllocations(WRITER, frame, { tries: 40 });
     expect(steady).toEqual([]);
 
     moving = true;
     for (let i = 0; i < 3000; i++) frame();
-    const moves = await allocationsIn(WRITER, () => {
-      for (let i = 0; i < 200; i++) frame();
-    }, { tries: 40 });
+    const moves = await steadyAllocations(WRITER, frame, { tries: 40 });
     expect(moves).toEqual([]);
     // the moves were written: the movers' rows hold this frame's height
     const world = host.table(DRAWABLE).world, owner = host.table(DRAWABLE).owner;

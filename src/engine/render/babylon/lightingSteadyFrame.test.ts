@@ -14,7 +14,7 @@ import { Scene } from "@babylonjs/core/scene.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { World } from "../../core/World";
 import { Assets, Engine, GameObject, Graphics, Light, SceneManager } from "../../index";
-import { allocationsIn } from "../../tests/allocationProfile";
+import { steadyAllocations } from "../../tests/allocationProfile";
 import { BabylonLighting } from "./lighting";
 
 describe("a steady frame of the lighting rig's shadow requests (CPU pass 4, zero allocation)", () => {
@@ -75,13 +75,7 @@ describe("a steady frame of the lighting rig's shadow requests (CPU pass 4, zero
       ["light:light point", false, false], // the brazier, parked
     ]);
 
-    const measure = () =>
-      allocationsIn(/render\/babylon\/lighting\.ts/, () => {
-        for (let i = 0; i < 400; i++) frame();
-      });
-    let found = await measure();
-    if (found.length) found = await measure(); // V8 optimising mid-run allocates once; every frame's shows both times
-    expect(found).toEqual([]);
+    expect(await steadyAllocations(/render\/babylon\/lighting\.ts/, frame, { tries: 40 })).toEqual([]);
     expect(lighting.shadows()).toBe(list);
     expect(lighting.shadows()).toEqual(requests);
     lighting.shadows().forEach((r, i) => expect(r).toBe(requests[i]));

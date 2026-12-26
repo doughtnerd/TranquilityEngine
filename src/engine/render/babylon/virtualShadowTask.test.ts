@@ -10,7 +10,7 @@ import { FrameGraph } from "@babylonjs/core/FrameGraph/frameGraph.js";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { VIRTUAL_SHADOW_TIERS } from "../lights/virtualShadowRules";
-import { allocationsIn } from "../../tests/allocationProfile";
+import { steadyAllocations } from "../../tests/allocationProfile";
 import { addVirtualShadowView, setVirtualShadowRequests, virtualShadowLocalMap, virtualShadowMapsFor, virtualShadowRequest, virtualShadowsRun } from "./virtualShadowTask";
 
 const SUN = { direction: { x: 0, y: -1, z: 0 }, uniqueId: 7 };
@@ -75,18 +75,12 @@ describe("virtual shadow task", () => {
     expect(virtualShadowRequest(SUN, LIGHT, true, true, kept)).toEqual(virtualShadowRequest(SUN, LIGHT, true, true));
     // Before, a new request (about 80 B) a frame: the lighting rig now keeps one per light.
     const light = { ...LIGHT, shadowSoftness: 1.75 };
+    let n = 0;
     const run = () => {
-      for (let i = 0; i < 400; i++) virtualShadowRequest(SUN, light, (i & 1) === 0, true, kept);
+      virtualShadowRequest(SUN, light, (n++ & 1) === 0, true, kept);
     };
-    for (let i = 0; i < 50; i++) run();
-    let found = await allocationsIn(/babylon\/virtualShadowTask\.ts/, run);
-    for (let i = 0; i < 4 && found.length; i++) {
-      // A busy machine (other test files in parallel) optimises later: give V8's concurrent compiler time, and more runs.
-      await new Promise((r) => setTimeout(r, 50));
-      for (let j = 0; j < 5; j++) run();
-      found = await allocationsIn(/babylon\/virtualShadowTask\.ts/, run);
-    }
-    expect(found).toEqual([]);
+    for (let i = 0; i < 20000; i++) run();
+    expect(await steadyAllocations(/babylon\/virtualShadowTask\.ts/, run, { tries: 40 })).toEqual([]);
   });
 
   it("runs on WebGPU with a device only", () => {

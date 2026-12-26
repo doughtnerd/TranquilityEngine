@@ -16,7 +16,7 @@ import { memoryLodCache, setLodHost } from "../../models/lod/cache";
 import { generateLods } from "../../models/lod/generate";
 import { DEFAULT_LOD_SETTINGS } from "../../scene/lod/types";
 import { loadMeshes } from "../../scene/models";
-import { allocationsIn } from "../../tests/allocationProfile";
+import { steadyAllocations } from "../../tests/allocationProfile";
 import { Camera, LODGroup, MeshRenderer } from "../components";
 import { VISIBILITY_SERVICE_ID, type VisibilityService } from "../visibility/service";
 import { cameraView, makeView } from "../visibility/views";
@@ -137,9 +137,7 @@ describe("a steady frame of the mesh feature (CPU pass 2, zero allocation)", () 
     expect(lists[0]!.length).toBeGreaterThan(0);
     expect(casters.length).toBeGreaterThan(0);
 
-    const allocated = await allocationsIn(MESH_FEATURE, () => {
-      for (let i = 0; i < 240; i++) frame();
-    });
+    const allocated = await steadyAllocations(MESH_FEATURE, frame, { tries: 40 });
     expect(allocated).toEqual([]);
     expect(drawn()).toBe(before);
   });

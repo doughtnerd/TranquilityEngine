@@ -9,7 +9,7 @@ import { Observable } from "@babylonjs/core/Misc/observable.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { NO_BIN, type ClusterScene, type ClusterViewState } from "../clusters/index";
-import { allocationsIn } from "../../tests/allocationProfile";
+import { steadyAllocations } from "../../tests/allocationProfile";
 import { ClusterShadows, clusterShadowsOf, type ClusterShadowCascades, type ClusterShadowDevice, type ClusterShadowLocal } from "./clusterShadows";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -392,13 +392,7 @@ describe("ClusterShadows", () => {
         gpu.writes.length = 0;
       };
       run(20000);
-      const measure = () => allocationsIn(/render\/(babylon\/clusterShadows|clusters\/depthDraw)\.ts/, () => run(400));
-      let found = await measure();
-      for (let i = 0; i < 4 && found.length; i++) {
-        await new Promise((r) => setTimeout(r, 50));
-        run(2000);
-        found = await measure();
-      }
+      const found = await steadyAllocations(/render\/(babylon\/clusterShadows|clusters\/depthDraw)\.ts/, () => run(1), { tries: 40 });
       gpu.device.queue.writeBuffer = writeBuffer;
       expect(found).toEqual([]);
     });

@@ -17,7 +17,7 @@ import { markFadeSource } from "./lodFade";
 import { markShadowMoves } from "./movingShadows";
 import { cascadeCasterList, type CascadeExpander, type Casters } from "./shadowCulling";
 import { Refill } from "./refill";
-import { allocationsIn } from "../../tests/allocationProfile";
+import { steadyAllocations } from "../../tests/allocationProfile";
 
 describe("casters a kept cascade follows (ADR 0741)", () => {
   let engine: NullEngine, scene: Scene, watch: CasterWatch;
@@ -104,17 +104,9 @@ describe("casters a kept cascade follows (ADR 0741)", () => {
     // unoptimised for thousands of frames, and unoptimised code boxes every fractional number it loads (CPU pass 4).
     run(20000);
     expect(changed.items).toEqual([]);
-    // Measured again while a run shows something: V8 optimising mid-run allocates once, a per-frame allocation every time.
     // A caster's `movedAt` was -Infinity until it first moved: a double field, boxed on each load while `read` ran
     // unoptimised (about 32 B a caster a frame; `--execArgv=--no-opt` showed it every run).
-    let found = await allocationsIn(/render\/babylon\/cascadeCache\.ts/, () => run(400));
-    for (let i = 0; i < 4 && found.length; i++) {
-      // A busy machine (other test files in parallel) optimises later: give V8's concurrent compiler time, and more frames.
-      await new Promise((r) => setTimeout(r, 50));
-      run(2000);
-      found = await allocationsIn(/render\/babylon\/cascadeCache\.ts/, () => run(400));
-    }
-    expect(found).toEqual([]);
+    expect(await steadyAllocations(/render\/babylon\/cascadeCache\.ts/, () => run(1), { tries: 40 })).toEqual([]);
   });
 
   it("draws a kept cascade's movers pass for movers drawn by others (cluster casters), with none of its own (ADR 0781 §7)", async () => {

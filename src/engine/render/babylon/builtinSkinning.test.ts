@@ -15,7 +15,7 @@ import { memoryLodCache, setLodHost } from "../../models/lod/cache";
 import { generateLods } from "../../models/lod/generate";
 import { DEFAULT_LOD_SETTINGS } from "../../scene/lod/types";
 import { loadMeshes, type ModelMesh } from "../../scene/models";
-import { allocationsIn } from "../../tests/allocationProfile";
+import { steadyAllocations } from "../../tests/allocationProfile";
 import { SkinnedMeshRenderer } from "../../../plugins/animation/runtime";
 import { Camera, LODGroup } from "../components";
 import type { PaletteId, RenderFeature, RenderFeatureFactory, SkinHost } from "../feature/host";
@@ -242,11 +242,9 @@ describe("the skinning drawer's port on Babylon (ADR 0827 A8)", () => {
     // `SkinningSync.prepare` is left out: it allocated as much at this task's base (b5a24d993, the same frames sampled
     // about 258 KB there and 254 KB here), about half of it in `BabylonSkinnedDraw.setMaterials` (`skinnedMeshes.ts`
     // `sameRequest`'s `?? []`), so it is not this port's; with the port's calls taken out of it, it allocates the same.
-    const allocated = await allocationsIn(
+    const allocated = await steadyAllocations(
       /(features\/skinning\/(sync|renderFeature)|render\/babylon\/builtinSkinning)\.ts/,
-      () => {
-        for (let i = 0; i < 240; i++) frame();
-      },
+      () => frame(),
       { tries: 40, ignore: /^sync\.ts:prepare:/ },
     );
     expect(allocated).toEqual([]);
@@ -270,9 +268,7 @@ describe("the skinning drawer's port on Babylon (ADR 0827 A8)", () => {
     };
     for (let i = 0; i < 3000; i++) frame(i);
     let n = 0;
-    const allocated = await allocationsIn(/render\/babylon\/builtinSkinning\.ts/, () => {
-      for (let i = 0; i < 240; i++) frame(n++);
-    }, { tries: 40 });
+    const allocated = await steadyAllocations(/render\/babylon\/builtinSkinning\.ts/, () => frame(n++), { tries: 40 });
     expect(allocated).toEqual([]);
     feature.dispose();
   }, 60_000);

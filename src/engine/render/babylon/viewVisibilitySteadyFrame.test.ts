@@ -14,7 +14,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { MESHES_SPEC } from "../../../plugins/meshes/runtime";
 import { _startWorldService } from "../../core/worldServices";
 import { Assets, Engine, GameObject, Graphics, Material, SceneManager } from "../../index";
-import { allocationsIn } from "../../tests/allocationProfile";
+import { allocationsIn, steadyAllocations } from "../../tests/allocationProfile";
 import { Camera, LODGroup, MeshRenderer } from "../components";
 import { SCENE_VISIBILITY_OFF } from "../renderPolicy";
 import { loadOcclusionCore } from "../visibility/occlusion/core";
@@ -113,16 +113,7 @@ describe("a steady frame of the per-view visibility (W2-A, zero allocation)", ()
     expect(visibility.of(views[0])?.result).not.toBeNull();
     expect(visibility.of(views[1])?.visibility.key).toBe(`${second.gameObject.id}/camera`);
 
-    const measure = () => allocationsIn(FILES, () => {
-      for (let i = 0; i < 400; i++) step();
-    });
-    let found = await measure();
-    for (let i = 0; i < 4 && found.length; i++) {
-      await new Promise((r) => setTimeout(r, 50)); // a busy machine optimises later
-      for (let j = 0; j < 2000; j++) step();
-      found = await measure();
-    }
-    expect(found).toEqual([]);
+    expect(await steadyAllocations(FILES, step, { tries: 40 })).toEqual([]);
     expect(listed()).toBe(before);
     expect(refills).toBeGreaterThan(20000);
     // A view not given in this frame has no visibility.

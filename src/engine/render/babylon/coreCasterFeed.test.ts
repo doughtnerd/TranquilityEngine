@@ -31,7 +31,7 @@ import { memoryLodCache, setLodHost } from "../../models/lod/cache";
 import { generateLods } from "../../models/lod/generate";
 import { DEFAULT_LOD_SETTINGS } from "../../scene/lod/types";
 import { loadMeshes } from "../../scene/models";
-import { allocationsIn } from "../../tests/allocationProfile";
+import { steadyAllocations } from "../../tests/allocationProfile";
 import { Camera, LODGroup, MeshRenderer } from "../components";
 import { CoreHost, type FrameCapacities, type FrameInputs } from "../core/CoreHost";
 import type { CoreFeed } from "../core/feeds";
@@ -704,17 +704,15 @@ describe("the virtual shadow maps' caster table from the render core's caster ro
     expect([steady.uploads, steady.boxes.length, steady.walks]).toEqual([0, 0, 40 * 3]);
     // Everything of the adapter and the core's host, but what is neither the caster feed's nor the caster table's:
     // the view rows' `prepare` empties and refills its lists, and the core's clock boxes the time it reads.
-    const allocated = await allocationsIn(
+    const allocated = await steadyAllocations(
       /render\/(babylon|core|vsm)\//,
-      () => {
-        for (let f = 0; f < 240; f++) made.frame(views, shots);
-      },
+      () => made.frame(views, shots),
       { tries: 40, ignore: /coreViewRows\.ts:prepare:|myco_render\.js:__wbg_now_/ },
     );
     expect(allocated).toEqual([]);
     const after = made.read();
     expect([after.uploads, after.boxes.length]).toEqual([0, 0]);
-    expect(after.walks, "every sampled frame's casters were the core's rows").toBeGreaterThanOrEqual(240 * 3);
+    expect(after.walks, "every sampled frame's casters were the core's rows").toBeGreaterThanOrEqual(400 * 3);
     expect(warnings).toEqual([]);
   }, 240_000);
 });

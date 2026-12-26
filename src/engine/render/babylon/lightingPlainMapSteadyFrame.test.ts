@@ -10,7 +10,7 @@ import { Scene } from "@babylonjs/core/scene.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { World } from "../../core/World";
 import { Assets, Engine, GameObject, Graphics, Light, SceneManager } from "../../index";
-import { allocationsIn } from "../../tests/allocationProfile";
+import { steadyAllocations } from "../../tests/allocationProfile";
 import { BabylonLighting } from "./lighting";
 
 describe("a steady frame of the lighting rig with a plain-map sun and contact shadows (W1-A, zero allocation)", () => {
@@ -75,17 +75,6 @@ describe("a steady frame of the lighting rig with a plain-map sun and contact sh
     expect(direction).not.toBeNaN();
 
     const files = /render\/(babylon\/lighting|lights\/lightRules|lights\/shadowFit)\.ts/;
-    const measure = () => allocationsIn(files, () => {
-      for (let i = 0; i < 400; i++) frame();
-    });
-    // Measured again while a run shows something: V8 optimising mid-run allocates once, a per-frame allocation every time.
-    let found = await measure();
-    for (let i = 0; i < 4 && found.length; i++) {
-      // A busy machine (other test files in parallel) optimises later: give V8's concurrent compiler time, and more frames.
-      await new Promise((r) => setTimeout(r, 50));
-      for (let j = 0; j < 2000; j++) frame();
-      found = await measure();
-    }
-    expect(found).toEqual([]);
+    expect(await steadyAllocations(files, frame, { tries: 40 })).toEqual([]);
   });
 });
