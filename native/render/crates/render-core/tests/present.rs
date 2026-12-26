@@ -107,7 +107,7 @@ fn each_frame_presents_once_with_one_draw_a_camera_shown_on_the_surface() {
     }
     // after the tone map, last of the frame's passes
     let order: Vec<&str> = log.passes.iter().map(|pass| pass.label.as_str()).collect();
-    assert_eq!(&order[order.len() - 2..], ["tonemap/clear/finish", PASS]);
+    assert_eq!(&order[order.len() - 2..], ["tonemap/draw/finish", PASS]);
     // the pipeline: the surface's format, the decode-free entry, no depth, the finish's layout
     let pipeline = device.pipeline(presents[1].draws[0].pipeline).expect("made");
     assert_eq!(pipeline.label, "present/canvas/bgra8unorm");
@@ -120,14 +120,14 @@ fn each_frame_presents_once_with_one_draw_a_camera_shown_on_the_surface() {
     let finish = log
         .passes
         .iter()
-        .find(|pass| pass.label == "tonemap/clear/finish")
+        .find(|pass| pass.label == "tonemap/draw/finish")
         .map(|pass| pass.color[0])
         .unwrap();
     let entries = device.bind_group(group).expect("live");
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].resource, render_device::BindingResource::TextureView(finish));
-    // one pipeline, made once
-    assert_eq!(log.made_of(MadeKind::Pipeline).count(), 1);
+    // present's pipeline made once, beside the tone map's one
+    assert_eq!(log.made_of(MadeKind::Pipeline).count(), 2);
 }
 
 #[test]
@@ -137,8 +137,15 @@ fn the_skipped_draws_are_counted() {
     assert_eq!(frame_with(&mut core, &mut device, 1, &views, surface), Status::Ok);
     // the next plan publishes the frame before's counts
     assert_eq!(frame_with(&mut core, &mut device, 2, &views, surface), Status::Ok);
-    assert_eq!(core.frame.pipeline.skipped_draws, 2, "both cameras' draws of the first frame");
+    // the count is the frame's, every pass together: the tone map's two draws wait a frame longer than present's
+    // (its layout is made in its first `execute`, so its key is asked for from frame 2)
+    assert_eq!(
+        core.frame.pipeline.skipped_draws, 4,
+        "both cameras' draws of the first frame, in the tone map and in present"
+    );
     assert_eq!(frame_with(&mut core, &mut device, 3, &views, surface), Status::Ok);
+    assert_eq!(core.frame.pipeline.skipped_draws, 2, "the tone map's of the second frame");
+    assert_eq!(frame_with(&mut core, &mut device, 4, &views, surface), Status::Ok);
     assert_eq!(core.frame.pipeline.skipped_draws, 0);
 }
 
@@ -199,7 +206,7 @@ fn a_frame_with_no_surface_or_another_presents_nothing() {
     assert!(log.passes.iter().all(|pass| pass.label != PASS));
     assert!(log.presents.is_empty());
     // the targets are still made, at the configured size
-    assert!(log.passes.iter().any(|pass| pass.label == "tonemap/clear/finish"));
+    assert!(log.passes.iter().any(|pass| pass.label == "tonemap/draw/finish"));
 }
 
 #[test]

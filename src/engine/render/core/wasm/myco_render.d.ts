@@ -10,9 +10,10 @@ export function device_attach_web(device: any, queue: any, canvas: any): Promise
 
 /**
  * `present_surface_attach(canvas) -> u32` (A2; D23): makes a present surface on `canvas` (an `HTMLCanvasElement`
- * or an `OffscreenCanvas`) for the attached device (`Device::surface_create`), and returns its handle; 0 when
- * refused: no core, no device, a `canvas` that is not a canvas or already has a context of another kind. The
- * surface draws nothing until `present_surface_configure` has sized it. **Until D23:** 0.
+ * or an `OffscreenCanvas`; in the null build anything, `undefined` included) for the attached device
+ * (`Device::surface_create`), and returns its handle; 0 when refused: no core, no device, a `canvas` that is not a
+ * canvas or already has a context of another kind. The surface draws nothing until `present_surface_configure`
+ * has sized it. The core keeps the canvas, to make the surface again on a replacement device.
  */
 export function present_surface_attach(canvas: any): number;
 
@@ -76,6 +77,7 @@ export interface InitOutput {
     readonly plan_views: (a: number, b: number) => number;
     readonly present_surface_attach: (a: any) => number;
     readonly present_surface_configure: (a: number, b: number, c: number) => number;
+    readonly present_surface_release: (a: number) => number;
     readonly query_bounds: (a: number, b: number) => number;
     readonly query_probe_ray_down: (a: number, b: number) => number;
     readonly query_ray: (a: number, b: number, c: number, d: number) => number;
@@ -102,7 +104,6 @@ export interface InitOutput {
     readonly texture_write: (a: number, b: number, c: number, d: number) => void;
     readonly warm_progress: (a: number) => number;
     readonly warm_request: (a: number, b: number) => number;
-    readonly present_surface_release: (a: number) => number;
     readonly surface_create: (a: number) => number;
     readonly wasm_bindgen_192ba869b3f139ce___convert__closures_____invoke___js_sys_77cd5802827abf88___Function_fn_wasm_bindgen_192ba869b3f139ce___JsValue_____wasm_bindgen_192ba869b3f139ce___sys__Undefined___js_sys_77cd5802827abf88___Function_fn_wasm_bindgen_192ba869b3f139ce___JsValue_____wasm_bindgen_192ba869b3f139ce___sys__Undefined_______true_: (a: number, b: number, c: any, d: any) => void;
     readonly wasm_bindgen_192ba869b3f139ce___convert__closures_____invoke___wasm_bindgen_192ba869b3f139ce___JsValue__core_37ee0ce0c4cd57d5___result__Result_____wasm_bindgen_192ba869b3f139ce___JsError___true_: (a: number, b: number, c: any) => [number, number];

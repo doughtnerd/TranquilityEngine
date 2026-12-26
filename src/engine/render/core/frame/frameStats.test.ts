@@ -48,7 +48,7 @@ describe("the core frame's statistics (C9)", () => {
     const surface = new CoreSurface(fakeDom(), world.settings, "runtime", { device: "null" });
     undo.push(() => surface.dispose());
     expect(await surface.started).toBe(true);
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 6; i++) {
       surface.sync(world);
       surface.render(world);
     }
@@ -56,8 +56,11 @@ describe("the core frame's statistics (C9)", () => {
     // an empty World on the null device: no draw, no pipeline, no seam; the plan's list stages took what they took
     expect(stats).toMatchObject({ drawCalls: 0, triangles: 0, pipelinesMade: 0, coreSeamMs: 0, backend: "none" });
     expect(stats.drawListsMs).toBeLessThan(9);
-    // the stub passes are not timed yet: no pass time has come back (see the todo below)
-    expect(stats.passMs).toBeNull();
+    // The core frame's passes on the null device's clock (`render-null`'s PASS_NANOS, 10 µs a pass with no draw; a
+    // timing is readable at the second poll after its frame): the colour stub, the tone map and present, each timed,
+    // named `core / <pass>`, and gpuMs their sum. An empty World has no view, so no pass draws.
+    expect(stats.passMs).toEqual({ "core / colour": 0.01, "core / tonemap": 0.01, "core / present": 0.01 });
+    expect(stats.gpuMs).toBeCloseTo(0.03, 6);
   });
 
   describe("on the host", () => {
@@ -102,9 +105,5 @@ describe("the core frame's statistics (C9)", () => {
       p.frame(out, summary, status);
       expect(out.pipelinesMade).toBe(0);
     });
-
-    it.todo(
-      "times the core frame's passes on the null device's clock: after the frame's second poll, passMs holds 0.01 ms + 0.001 ms a draw for each pass and gpuMs their sum (needs each core-frame pass's RenderPassDesc.timestamp and execute_frame's PassTime records; task C9's report gives the Rust lines)",
-    );
   });
 });

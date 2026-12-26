@@ -484,6 +484,11 @@ pub fn execute<D: Device>(state: &mut PresentState, frame: &mut CoreFrame<'_, D>
     let commands = &mut state.commands;
     commands.clear();
     let scene = &frame.frame.scene;
+    // timed as the present pass of this frame (C9)
+    let timing = super::timing_tag(
+        frame.frame.settings.frame,
+        render_abi::tables::pass_name::PRESENT,
+    );
     let rows = usize::from(frame.frame.settings.view_count)
         .min(scene.rows(View::DESC.id) as usize)
         .min(MAX_VIEWS);
@@ -548,7 +553,7 @@ pub fn execute<D: Device>(state: &mut PresentState, frame: &mut CoreFrame<'_, D>
         label: PASS_LABEL,
         color: &colour,
         depth: None,
-        timestamp: None,
+        timestamp: Some(timing),
     };
     let drawn = device.render_pass(encoder, &desc, commands, &[]);
     let sent = device.submit(encoder);

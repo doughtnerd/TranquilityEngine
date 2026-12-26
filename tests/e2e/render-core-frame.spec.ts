@@ -1,25 +1,34 @@
 // The core frame's smoke spec (ADR 0834; plan `docs/plans/2026-12-core-frame.md`, seam T13). It needs a real WebGPU
 // device: Chromium with a GPU.
 import { expect, type Hooks, openEditor, type Page, play, test } from "./fixtures";
+import { captureView, pixelsNear } from "./viewCapture";
 
 // With `Graphics.renderCore.frame` on, a World made afterwards draws its whole frame in the render core: there is no
 // Babylon surface behind it and no fallback inside a frame. Each wave of the build grows this spec by what the frame
-// can show by then. Today (milestone CM1, wave 1) the frame has a device, a frame graph and stub passes, so the spec
-// checks what a person would see first: the game's World starts, runs frames without a page error, says once for each
-// thing it cannot draw yet which task adds it, and loads the GPU build of the core (never the null-device build, which
-// is for unit tests). With the switch off nothing of the core frame is loaded.
+// can show by then. Wave 1 (milestone CM1): the game's World starts, runs frames without a page error, says once for
+// each thing it cannot draw yet which task adds it, and loads the GPU build of the core (never the null-device build,
+// which is for unit tests). With the switch off nothing of the core frame is loaded.
 //
-// What it does not show yet (the wave's review, 2026-12-25): until a present surface is attached (task D23, wave 2) the
-// frame has no surface size, so no target is made and no GPU command but the frame's end runs. The case that proves
-// GPU work is D23's (a cleared, tone-mapped canvas presents). Until then the spec watches for what a broken frame
-// would say: a frame the core refuses (one console error a status) and a WebGPU validation message.
+// Wave 2: the frame runs GPU work a person can see. Nothing draws into the scene colour yet (the geometry and colour
+// passes are waves 3 and 4), so the frame is: the scene colour cleared to black, tone-mapped into the finish, and the
+// finish drawn over the canvas. The spec checks the game view is opaque black (a canvas the core never presented to
+// shows the panel behind it, and Babylon's shows the scene: the control case), that the device stays ready, and that
+// `Graphics.frameStats` times the core's passes on the GPU. It also watches for what a broken frame would say: a frame
+// the core refuses (one console error a status) and a WebGPU validation message.
 //
 // Everything goes through the public `myco` API (`Graphics.renderCore`), the editor's Play button, the page's console
 // and its requests.
 
 test.describe.configure({ mode: "serial", timeout: 240_000 });
 
-type Myco = { Graphics: { renderCore: { frame: boolean } } };
+type Stats = { gpuMs: number; passMs: Record<string, number> | null; backend: string };
+type Myco = { Graphics: { renderCore: { frame: boolean }; frameStats: Stats; deviceState: string } };
+const gameView = (page: Page) => page.locator("#game-view canvas").first();
+/** The share of the game view's pixels that are black. */
+async function blackShare(page: Page): Promise<number> {
+  const shot = await captureView(gameView(page));
+  return pixelsNear(shot, [0, 0, 0], 3) / (shot.width * shot.height);
+}
 const myco = "__myco";
 const cannotDraw = /^\[myco\] the core frame does not draw (.+) yet/;
 
@@ -70,6 +79,7 @@ test("with the switch off, a played World loads nothing of the render core and s
   expect(fetched).toEqual([]);
   expect(seen.cannot).toEqual([]);
   expect(seen.errors).toEqual([]);
+  expect(await blackShare(page)).toBeLessThan(0.5); // the control for the black canvas below: Babylon shows the scene
 });
 
 test("with the switch on, a played World runs its frames in the core: the GPU build is loaded, each missing thing is named once, and no error is raised", async ({ page }) => {
@@ -91,5 +101,28 @@ test("with the switch on, a played World runs its frames in the core: the GPU bu
   const at = await playFrames(page);
   await expect.poll(() => playFrames(page), { timeout: 60_000 }).toBeGreaterThanOrEqual(at + 120);
   expect(seen.cannot.length).toBe(said);
+  expect(seen.errors).toEqual([]);
+
+  // Wave 2: the frame presents. The scene colour is cleared to black, tone-mapped and drawn over the canvas.
+  expect(await page.evaluate((k) => (globalThis as unknown as Record<string, Myco>)[k].Graphics.deviceState, myco)).toBe("ready");
+  await expect.poll(() => blackShare(page), { timeout: 30_000 }).toBeGreaterThan(0.99);
+
+  // The core's passes are timed on the GPU (`Graphics.frameStats`): read over a second of frames, since a timing
+  // arrives a few frames after its pass and Chrome rounds each to 100 µs (one frame's can read 0).
+  const stats = await page.evaluate(async (k) => {
+    const graphics = (globalThis as unknown as Record<string, Myco>)[k].Graphics;
+    const keys = new Set<string>();
+    let gpuMs = 0;
+    for (let i = 0; i < 90; i++) {
+      await new Promise((r) => requestAnimationFrame(r));
+      const s = graphics.frameStats;
+      if (s.gpuMs > gpuMs) gpuMs = s.gpuMs;
+      for (const key of Object.keys(s.passMs ?? {})) keys.add(key);
+    }
+    return { gpuMs, keys: [...keys].sort(), backend: graphics.frameStats.backend };
+  }, myco);
+  expect(stats.backend).toBe("webgpu");
+  expect(stats.keys).toEqual(expect.arrayContaining(["core / colour", "core / present", "core / tonemap"]));
+  expect(stats.gpuMs).toBeGreaterThan(0);
   expect(seen.errors).toEqual([]);
 });

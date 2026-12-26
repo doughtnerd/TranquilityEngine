@@ -63,6 +63,11 @@ use crate::pipeline::{self, PipelineState, Pipelines};
 use crate::{Capacities, FrameContext};
 
 pub use sources::CorePipelines;
+// D23: the present surfaces' bodies (`render-wasm`'s `exports/present.rs`).
+pub use present::{
+    attach as present_surface_attach, configure as present_surface_configure,
+    release as present_surface_release,
+};
 
 /// The passes' own state: device ids, pipelines by key, the caster geometry, the command scratch, and the core
 /// frame's passes.
@@ -152,6 +157,9 @@ pub fn execute_core_frame<D: Device>(
     // The meshes' buffers are the device's that made them: on another device every mesh is uncommitted before a pass
     // reads one, so no draw gets an id of the device before (the cascades' service says the same on its path).
     state.geometry.attach(device.epoch());
+    // D23: the frame's present surface and the present pass's layout on this device, and the graph's surface size
+    // from that surface, before any pass declares.
+    present::begin(&mut state.present, graph, device, surface);
     graph::begin(graph, frame);
     let pipelines = &mut pipeline.pipelines;
     for pass in CORE_FRAME {

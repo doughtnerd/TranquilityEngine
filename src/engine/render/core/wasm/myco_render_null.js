@@ -16,9 +16,10 @@ export function device_attach_web(device, queue, canvas) {
 
 /**
  * `present_surface_attach(canvas) -> u32` (A2; D23): makes a present surface on `canvas` (an `HTMLCanvasElement`
- * or an `OffscreenCanvas`) for the attached device (`Device::surface_create`), and returns its handle; 0 when
- * refused: no core, no device, a `canvas` that is not a canvas or already has a context of another kind. The
- * surface draws nothing until `present_surface_configure` has sized it. **Until D23:** 0.
+ * or an `OffscreenCanvas`; in the null build anything, `undefined` included) for the attached device
+ * (`Device::surface_create`), and returns its handle; 0 when refused: no core, no device, a `canvas` that is not a
+ * canvas or already has a context of another kind. The surface draws nothing until `present_surface_configure`
+ * has sized it. The core keeps the canvas, to make the surface again on a replacement device.
  * @param {any} canvas
  * @returns {number}
  */

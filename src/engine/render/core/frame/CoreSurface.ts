@@ -347,10 +347,12 @@ export class CoreSurface implements RenderSurface {
   /** The owner's device changed state: frames stop while it is lost, and the core follows a replacement. */
   private deviceState(state: DeviceProvider["state"]): void {
     if (state !== "ready") {
-      // The core's present surface went with the device it was made on.
+      // The core's present surface went with the device it was made on: released in the core too, which would
+      // otherwise keep its entry (and the canvas) beside the one the replacement device's attach makes.
       const presenter = this.presenter, surface = this.presentSurface;
       this.attached = false;
       this.presentSurface = 0;
+      if (surface !== 0) this.host?.presentRelease(surface);
       if (surface !== 0 && presenter?.released) {
         try {
           presenter.released(surface);
@@ -379,7 +381,7 @@ export class CoreSurface implements RenderSurface {
     );
   }
 
-  /** Attaches the canvas as the core's present surface and sizes it (0 until task D23: nothing to size). */
+  /** Attaches the canvas as the core's present surface and sizes it. */
   private attachPresent(): void {
     const host = this.host;
     if (!host) return;
