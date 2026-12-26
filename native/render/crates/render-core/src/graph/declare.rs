@@ -144,6 +144,79 @@ impl TextureDecl {
     }
 }
 
+/// A buffer a pass makes ([`PassBuilder::create_buffer`]; D1b): its size in bytes, usage bits beyond those its
+/// accesses need (`render_device::buffer_usage`; the graph adds `UNIFORM` for a uniform read, `STORAGE` for a storage
+/// access, `VERTEX`, `INDEX`, `INDIRECT`, and `COPY_DST` for an upload), and its lifetime, which works as a
+/// texture's does ([`Lifetime`]): a frame buffer is lent to another of the same size whose uses do not overlap its
+/// own, a history buffer is two swapped each frame (last frame's GPU-driven visibility), a persistent one keeps its
+/// contents across frames. A new device makes each again, with nothing to read.
+///
+/// ```
+/// use render_core::graph::BufferDecl;
+///
+/// // the indirect arguments of 1024 draws, written by a compute pass and read by a draw
+/// const ARGS: BufferDecl = BufferDecl::new(1024 * 20);
+/// const VISIBLE: BufferDecl = BufferDecl::new(4096).history();
+/// assert_eq!(ARGS.size, 20480);
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BufferDecl {
+    /// Bytes; 0 is a declaration error.
+    pub size: u64,
+    /// Usage bits beyond those the accesses imply.
+    pub usage: u32,
+    pub lifetime: Lifetime,
+}
+
+impl BufferDecl {
+    /// A frame buffer of `size` bytes.
+    pub const fn new(size: u64) -> Self {
+        BufferDecl {
+            size,
+            usage: 0,
+            lifetime: Lifetime::Frame,
+        }
+    }
+
+    /// `count` elements of `stride` bytes: a list of structs (a light per entry, a draw's arguments per entry).
+    pub const fn array(stride: u64, count: u64) -> Self {
+        BufferDecl::new(stride.saturating_mul(count))
+    }
+
+    /// Adds usage bits (`render_device::buffer_usage`).
+    pub const fn usage(self, usage: u32) -> Self {
+        BufferDecl {
+            usage: self.usage | usage,
+            ..self
+        }
+    }
+
+    /// Two buffers swapped each frame ([`Lifetime::History`]).
+    pub const fn history(self) -> Self {
+        BufferDecl {
+            lifetime: Lifetime::History,
+            ..self
+        }
+    }
+
+    /// One buffer whose contents survive from frame to frame ([`Lifetime::Persistent`]).
+    pub const fn persistent(self) -> Self {
+        BufferDecl {
+            lifetime: Lifetime::Persistent,
+            ..self
+        }
+    }
+}
+
+/// The views a frame's resources are kept apart by at most ([`PassBuilder::view`]): a camera's own targets beside
+/// another's (CM2, task V1: overlapping rectangles). View 0 is the frame's own: the one every pass uses unless it
+/// says.
+pub const MAX_VIEWS: u16 = 16;
+
+/// An access's view: the pass's ([`PassBuilder::view`]), or the frame's (view 0) where the pass's view has no
+/// instance of the name.
+pub(crate) const PASS_VIEW: u16 = u16::MAX;
+
 /// Which part of a resource an access uses (CM2, seam S0b): its layers and mip levels, and for a sampled read how
 /// the layers are seen. [`Subresource::WHOLE`], what [`PassBuilder::access`] and the calls built on it use, is the
 /// view the pool makes of the whole texture (`gpu::TextureSpec::whole_view`), as every access was before.
@@ -301,6 +374,17 @@ pub enum Access {
     /// The single-sampled texture a multisampled colour attachment of the pass, `from`, is resolved into at the
     /// pass's end (a render pass's resolve target; D1).
     Resolve { from: &'static str },
+    /// A buffer read as a uniform block (D1b).
+    Uniform,
+    /// A buffer read as a vertex buffer (D1b).
+    Vertex,
+    /// A buffer read as an index buffer (D1b).
+    Index,
+    /// A buffer read as a draw's or a dispatch's indirect arguments (D1b).
+    Indirect,
+    /// A buffer written from the core's memory before the pass's work (`Device::buffer_write`; D1b): what it does not
+    /// write keeps what it held.
+    Upload,
 }
 
 impl Access {
@@ -314,6 +398,23 @@ impl Access {
                 | Access::StorageReadWrite
                 | Access::CopyDestination
                 | Access::Resolve { .. }
+                | Access::Upload
+        )
+    }
+
+    /// Whether the access is only a texture's (sampled, an attachment, a resolve).
+    pub(crate) const fn texture_only(&self) -> bool {
+        matches!(
+            self,
+            Access::Sampled | Access::Colour { .. } | Access::Depth { .. } | Access::Resolve { .. }
+        )
+    }
+
+    /// Whether the access is only a buffer's (uniform, vertex, index, indirect, an upload).
+    pub(crate) const fn buffer_only(&self) -> bool {
+        matches!(
+            self,
+            Access::Uniform | Access::Vertex | Access::Index | Access::Indirect | Access::Upload
         )
     }
 
@@ -331,7 +432,13 @@ impl Access {
     pub(crate) const fn reads_only(&self) -> bool {
         matches!(
             self,
-            Access::Sampled | Access::StorageRead | Access::CopySource
+            Access::Sampled
+                | Access::StorageRead
+                | Access::CopySource
+                | Access::Uniform
+                | Access::Vertex
+                | Access::Index
+                | Access::Indirect
         )
     }
 
@@ -358,6 +465,10 @@ impl Access {
                 | Access::StorageRead
                 | Access::StorageReadWrite
                 | Access::CopySource
+                | Access::Uniform
+                | Access::Vertex
+                | Access::Index
+                | Access::Indirect
                 | Access::Colour {
                     load: ColorLoad::Load,
                     ..
@@ -399,24 +510,42 @@ pub(crate) struct PassDecl {
     pub work: PassWork,
     /// The pass it runs after ([`PassBuilder::after`]); empty for none.
     pub after: &'static str,
+    /// The view its creates and accesses are of ([`PassBuilder::view`]); 0, the frame's, unless it said.
+    pub view: u16,
 }
 
-/// A resource as declared: its name, description and the pass that made it.
+/// A resource as declared: its name and view, description and the pass that made it.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ResourceDecl {
     pub name: &'static str,
+    /// The texture's description; for a buffer, a placeholder of its lifetime (one layer, one level).
     pub decl: TextureDecl,
+    /// `Some` for a buffer ([`PassBuilder::create_buffer`]).
+    pub buffer: Option<BufferDecl>,
+    /// The view it is an instance for (0: the frame's).
+    pub view: u16,
     /// The index of the pass that created it.
     pub creator: u16,
 }
 
-/// One access of a pass: the resource by name, resolved to its index by `compile`.
+impl ResourceDecl {
+    pub(crate) fn lifetime(&self) -> Lifetime {
+        match self.buffer {
+            Some(buffer) => buffer.lifetime,
+            None => self.decl.lifetime,
+        }
+    }
+}
+
+/// One access of a pass: the resource by name (and view), resolved to its index by `compile`.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct AccessDecl {
     pub name: &'static str,
     pub access: Access,
     /// The part of the resource it uses.
     pub sub: Subresource,
+    /// The view of the instance it uses, or [`PASS_VIEW`].
+    pub view: u16,
 }
 
 /// Declares one pass into the graph: what it makes, writes and reads, in calls that chain. Dropping it ends the pass's
@@ -449,6 +578,28 @@ impl PassBuilder<'_> {
     /// Makes `name` with `decl` this frame. The pass that creates a resource comes before every pass that uses it;
     /// it does not write it by creating it (an attachment does).
     pub fn create(&mut self, name: &'static str, decl: TextureDecl) -> &mut Self {
+        self.make(name, decl, None)
+    }
+
+    /// Makes the buffer `name` with `decl` this frame (D1b): as [`Self::create`] makes a texture. A pass reads it as
+    /// a uniform block, a vertex, index or indirect buffer ([`Self::uniform`], [`Self::vertex`], [`Self::index`],
+    /// [`Self::indirect`]), reads or writes it as storage ([`Self::storage_read`], [`Self::storage_write`]), or writes
+    /// it from the core's memory ([`Self::upload`]); its `execute` finds it in [`super::PassTargets::buffers`].
+    pub fn create_buffer(&mut self, name: &'static str, decl: BufferDecl) -> &mut Self {
+        let placeholder = TextureDecl {
+            lifetime: decl.lifetime,
+            ..TextureDecl::fixed(TextureFormat::R8Unorm, 1, 1)
+        };
+        self.make(name, placeholder, Some(decl))
+    }
+
+    /// Records a resource the pass makes, in the pass's view.
+    fn make(
+        &mut self,
+        name: &'static str,
+        decl: TextureDecl,
+        buffer: Option<BufferDecl>,
+    ) -> &mut Self {
         if self.pass == PassId::NONE {
             return self;
         }
@@ -456,7 +607,13 @@ impl PassBuilder<'_> {
             self.fail(GraphErrorKind::BadDescription, name);
             return self;
         }
-        if self.graph.resources.iter().any(|r| r.name == name) {
+        let view = self.graph.passes[usize::from(self.pass.0)].view;
+        if self
+            .graph
+            .resources
+            .iter()
+            .any(|r| r.name == name && r.view == view)
+        {
             self.fail(GraphErrorKind::CreatedTwice, name);
             return self;
         }
@@ -469,6 +626,8 @@ impl PassBuilder<'_> {
         self.graph.resources.push(ResourceDecl {
             name,
             decl,
+            buffer,
+            view,
             creator: self.pass.0,
         });
         self
@@ -484,6 +643,33 @@ impl PassBuilder<'_> {
     /// keep what they held, a range of it sampled, a layer copied. Two accesses of one name in a pass are allowed when
     /// their parts do not overlap.
     pub fn access_at(&mut self, name: &'static str, access: Access, sub: Subresource) -> &mut Self {
+        self.record(name, PASS_VIEW, access, sub)
+    }
+
+    /// Uses part `sub` of view `view`'s instance of `name` as `access`, whatever the pass's own view (D1b): a pass of
+    /// one camera reading what another camera's pass made (a composition of camera 1's picture over camera 0's).
+    pub fn access_view(
+        &mut self,
+        name: &'static str,
+        view: u16,
+        access: Access,
+        sub: Subresource,
+    ) -> &mut Self {
+        if view >= MAX_VIEWS {
+            self.fail(GraphErrorKind::BadDescription, name);
+            return self;
+        }
+        self.record(name, view, access, sub)
+    }
+
+    /// Records one access.
+    fn record(
+        &mut self,
+        name: &'static str,
+        view: u16,
+        access: Access,
+        sub: Subresource,
+    ) -> &mut Self {
         if self.pass == PassId::NONE {
             return self;
         }
@@ -493,6 +679,7 @@ impl PassBuilder<'_> {
         // `compile` refuses it for any other resource whose parts overlap
         if self.graph.accesses[first..].iter().any(|other| {
             other.name == name
+                && other.view == view
                 && other.access.reads_only() == access.reads_only()
                 && other.sub.overlaps(&sub)
         }) {
@@ -505,9 +692,69 @@ impl PassBuilder<'_> {
             self.fail(GraphErrorKind::TooMany, name);
             return self;
         }
-        self.graph.accesses.push(AccessDecl { name, access, sub });
+        self.graph.accesses.push(AccessDecl {
+            name,
+            access,
+            sub,
+            view,
+        });
         self.graph.passes[at].count += 1;
         self
+    }
+
+    /// Makes the pass's creates and accesses from here on of view `view` (D1b; [`MAX_VIEWS`]): a camera that needs
+    /// its own targets (task V1: its rectangle overlaps an earlier camera's) declares its passes in its own view, and
+    /// each name it creates there is an instance of its own, beside view 0's (the frame's), labelled
+    /// `<pass>/target.<view>/<name>`. An access of a name the view has no instance of uses view 0's, so a camera's
+    /// pass that creates its own `depth` and G-buffer still loads and draws over the frame's `scene_colour`. Call it
+    /// first, before the pass creates or uses anything. A view past [`MAX_VIEWS`] is a declaration error.
+    pub fn view(&mut self, view: u16) -> &mut Self {
+        if view >= MAX_VIEWS {
+            let name = self.graph.pass_name(self.pass);
+            self.fail(GraphErrorKind::BadDescription, name);
+            return self;
+        }
+        if let Some(pass) = self.decl() {
+            pass.view = view;
+        }
+        self
+    }
+
+    /// Draws into `name` as a colour attachment and resolves it into `into` at the pass's end: [`Self::colour`] then
+    /// [`Self::resolve`], the multisampled scene colour's usual declaration (`store` false drops the samples).
+    pub fn colour_resolved_to(
+        &mut self,
+        name: &'static str,
+        load: ColorLoad,
+        store: bool,
+        into: &'static str,
+    ) -> &mut Self {
+        self.colour(name, load, store).resolve(name, into)
+    }
+
+    /// Reads the buffer `name` as a uniform block ([`Access::Uniform`]).
+    pub fn uniform(&mut self, name: &'static str) -> &mut Self {
+        self.access(name, Access::Uniform)
+    }
+
+    /// Reads the buffer `name` as a vertex buffer ([`Access::Vertex`]).
+    pub fn vertex(&mut self, name: &'static str) -> &mut Self {
+        self.access(name, Access::Vertex)
+    }
+
+    /// Reads the buffer `name` as an index buffer ([`Access::Index`]).
+    pub fn index(&mut self, name: &'static str) -> &mut Self {
+        self.access(name, Access::Index)
+    }
+
+    /// Reads the buffer `name` as indirect arguments ([`Access::Indirect`]).
+    pub fn indirect(&mut self, name: &'static str) -> &mut Self {
+        self.access(name, Access::Indirect)
+    }
+
+    /// Writes the buffer `name` from the core's memory ([`Access::Upload`]).
+    pub fn upload(&mut self, name: &'static str) -> &mut Self {
+        self.access(name, Access::Upload)
     }
 
     /// Draws into part `sub` of `name` (one layer of one level) as a colour attachment.
@@ -678,15 +925,38 @@ impl GraphState {
             phase: None,
             work: PassWork::Raster,
             after: "",
+            view: 0,
         });
         PassBuilder { graph: self, pass }
     }
 
-    /// Whether a pass declared so far this frame creates `name` ([`PassBuilder::create`]). A later pass that uses a
-    /// resource only when its maker is in the frame asks this before declaring the use: a use of a name no pass
-    /// created is a declaration error.
+    /// Whether a pass declared so far this frame creates `name` ([`PassBuilder::create`]), in any view. A later pass
+    /// that uses a resource only when its maker is in the frame asks this before declaring the use: a use of a name no
+    /// pass created is a declaration error.
     pub fn created(&self, name: &str) -> bool {
         self.resources.iter().any(|r| r.name == name)
+    }
+
+    /// Whether a pass declared so far this frame creates view `view`'s instance of `name` (D1b).
+    pub fn created_in(&self, name: &str, view: u16) -> bool {
+        self.resources
+            .iter()
+            .any(|r| r.name == name && r.view == view)
+    }
+
+    /// The index of the resource an access of `name` in `view` ([`PASS_VIEW`]: the pass's, else the frame's) by a
+    /// pass of view `pass_view` uses, among the frame's declarations.
+    pub(crate) fn find(&self, name: &str, view: u16, pass_view: u16) -> Option<usize> {
+        let exact = |view: u16| {
+            self.resources
+                .iter()
+                .position(|r| r.name == name && r.view == view)
+        };
+        if view == PASS_VIEW {
+            exact(pass_view).or_else(|| exact(0))
+        } else {
+            exact(view)
+        }
     }
 
     /// The name `pass` was declared with; empty for none.

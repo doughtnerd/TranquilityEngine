@@ -68,7 +68,7 @@ use render_abi::Status;
 use render_device::Device;
 
 use crate::gpu::GpuContext;
-use crate::graph::{self, GraphState};
+use crate::graph::{self, GraphState, PassId, PassSpan, PassWork};
 use crate::pipeline::keys::Pass;
 use crate::pipeline::{self, PipelineState, Pipelines};
 use crate::{Capacities, FrameContext};
@@ -188,7 +188,10 @@ pub fn execute_core_frame<D: Device>(
     graph::begin(graph, frame);
     let pipelines = &mut pipeline.pipelines;
     scene::plan(&mut state.scene, graph, frame);
-    for pass in CORE_FRAME {
+    // each module's passes, as the graph numbers them: what tells the dispatcher whose a pass is
+    let mut spans = [PassSpan::default(); CORE_FRAME.len()];
+    for (span, pass) in spans.iter_mut().zip(CORE_FRAME) {
+        let mark = graph.mark();
         match pass {
             Pass::Shadows => shadows::setup(&mut state.shadows, graph, frame, pipelines),
             Pass::LocalShadows => {
@@ -202,6 +205,7 @@ pub fn execute_core_frame<D: Device>(
             Pass::Present => present::setup(&mut state.present, graph, frame, pipelines),
             Pass::Cascades => {}
         }
+        *span = graph.since(mark);
     }
     colour::receive_shadows(&mut state.colour, shadows::receiver(&state.shadows));
     let status = graph::compile(graph, frame, gpu, device);
@@ -211,6 +215,9 @@ pub fn execute_core_frame<D: Device>(
     if pipeline::service(pipeline, gpu, frame, device, &core_pipelines(state)).is_err() {
         return Status::Device;
     }
+    let mut steps = [Step::Module(0); graph::MAX_PASSES];
+    let count = schedule(graph, &spans, &mut steps);
+    let steps = &steps[..count];
 
     let PassesState {
         geometry,
@@ -233,15 +240,18 @@ pub fn execute_core_frame<D: Device>(
         geometry,
     };
     let mut first = Status::Ok;
-    for pass in CORE_FRAME {
-        let status = match pass {
-            Pass::Shadows => shadows::execute(shadows, &mut context),
-            Pass::LocalShadows => local_shadows::execute(local_shadows, &mut context),
-            Pass::Gbuffer => gbuffer::execute(gbuffer, scene, &mut context),
-            Pass::Colour => colour::execute(colour, scene, &mut context),
-            Pass::Tonemap => tonemap::execute(tonemap, &mut context),
-            Pass::Present => present::execute(present, &mut context),
-            Pass::Cascades => Status::Ok,
+    for &step in steps {
+        let status = match step {
+            Step::Module(at) => match CORE_FRAME[at] {
+                Pass::Shadows => shadows::execute(shadows, &mut context),
+                Pass::LocalShadows => local_shadows::execute(local_shadows, &mut context),
+                Pass::Gbuffer => gbuffer::execute(gbuffer, scene, &mut context),
+                Pass::Colour => colour::execute(colour, scene, &mut context),
+                Pass::Tonemap => tonemap::execute(tonemap, &mut context),
+                Pass::Present => present::execute(present, &mut context),
+                Pass::Cascades => Status::Ok,
+            },
+            Step::Copy(pass) => copy_pass(&mut context, pass),
         };
         if first.is_ok() {
             first = status;
@@ -251,6 +261,67 @@ pub fn execute_core_frame<D: Device>(
         }
     }
     first
+}
+
+/// One step of the core frame's execution, in the graph's order ([`schedule`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Step {
+    /// The `execute` of [`CORE_FRAME`]'s module at this index: once a frame, where the first of its passes that runs
+    /// runs. The module draws all its passes in that one call, in its own order.
+    Module(usize),
+    /// A copy pass no module declared, which the dispatcher performs itself ([`copy_pass`]).
+    Copy(PassId),
+}
+
+/// The core frame's steps for this frame, into `out`; how many. The graph's order ([`GraphState::order`]) decides:
+/// each module of [`CORE_FRAME`] runs at the place of the first of its passes (`spans`, what each module's `setup`
+/// declared) that runs, so a module whose passes the graph culled, or that declared none (the shadow stubs on a frame
+/// without shadows), does not run at all, and a module whose pass the graph orders before another's runs first. A
+/// running copy pass outside every module's span (none is declared today; a later pass of the dispatcher's own) is a
+/// [`Step::Copy`]; a copy pass a module declared is that module's to perform in its `execute` (`graph::copy`).
+fn schedule(graph: &GraphState, spans: &[PassSpan], out: &mut [Step]) -> usize {
+    let mut count = 0;
+    let mut started = 0u64;
+    for (pass, _) in graph.order() {
+        let step = match spans.iter().position(|span| span.contains(pass)) {
+            Some(at) if started & (1 << at) == 0 => {
+                started |= 1 << at;
+                Step::Module(at)
+            }
+            Some(_) => continue,
+            None if graph
+                .targets(pass)
+                .is_some_and(|targets| targets.work == PassWork::Copy) =>
+            {
+                Step::Copy(pass)
+            }
+            None => continue,
+        };
+        if let Some(slot) = out.get_mut(count) {
+            *slot = step;
+            count += 1;
+        }
+    }
+    count
+}
+
+/// Performs copy pass `pass`, which no module declared: its copies (`graph::copy`) in an encoder of its own, labelled
+/// with its name, submitted at its place in the frame. [`Status::Device`] for a refusal.
+fn copy_pass<D: Device>(context: &mut CoreFrame<'_, D>, pass: PassId) -> Status {
+    let name = context
+        .graph
+        .targets(pass)
+        .map_or("copy", |targets| targets.name);
+    let device = &mut *context.device;
+    let Ok(encoder) = device.encoder_begin(name) else {
+        return Status::Device;
+    };
+    let copied = graph::copy(context.graph, pass, device, encoder);
+    let submitted = device.submit(encoder);
+    match (copied, submitted) {
+        (Ok(_), Ok(())) => Status::Ok,
+        _ => Status::Device,
+    }
 }
 
 /// What [`run`] publishes. Valid until the next `frame_begin`.
