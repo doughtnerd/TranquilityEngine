@@ -11,8 +11,8 @@
 //! batch, all of the range's instances that the view sees in one instanced draw; and it asks the manager for each draw's
 //! pipeline key ([`Pipelines::request`]) before the manager is serviced. [`execute`] makes what the pass keeps on the
 //! device (the first frame on a device), uploads the frame's view, material and instance records, and records one render
-//! pass with every view in its own rectangle (`View.rect` in canvas pixels, a viewport and a scissor, rounded as
-//! `passes/present.rs` rounds), more than one only when the commands outgrow their room (the later ones load).
+//! pass with every view in its own rectangle (`View.rect` in canvas pixels, a viewport and a scissor, rounded by
+//! `passes/rect.rs` as the tone map and present round), more than one only when the commands outgrow their room (the later ones load).
 //!
 //! **What is drawn.** A submesh whose material row is opaque or a cutout and says the core frame can draw it
 //! (`surface_flags::CORE_COMPOSES`); a submesh with no material row draws with the template's default material. A
@@ -82,6 +82,7 @@ use render_shader::geometry::{
     MATERIAL_TEXTURES, VIEW_BYTES,
 };
 
+use super::rect::view_pixels;
 use super::CoreFrame;
 use crate::gpu::{BindEntry, Label, PooledBuffer};
 use crate::graph::{names, GraphState, PassId, PassKind, TextureDecl};
@@ -282,25 +283,6 @@ fn parts(key: u32) -> (u32, u32, GeometryVariant) {
         local & (KEY_MIRRORED | KEY_SPLIT),
         GeometryVariant::new((local & ((1 << VARIANT_BITS) - 1)) as u16),
     )
-}
-
-/// Where a view of rectangle `rect` (x, y, width, height as fractions of the canvas, from the bottom left: `View.rect`)
-/// draws on targets of `size` pixels: x, y, width, height in pixels from the top left, its edges rounded to whole
-/// pixels (so views that share an edge share it exactly) and clamped to the targets, as `passes/present.rs` rounds.
-/// `None` for a rectangle that covers no pixel (or is not a number).
-fn viewport_pixels(rect: [f32; 4], size: [u32; 2]) -> Option<[u32; 4]> {
-    let edge = |fraction: f32, size: u32| -> u32 {
-        let pixels = fraction * size as f32;
-        if pixels.is_nan() || pixels <= 0.0 {
-            0
-        } else {
-            (libm::roundf(pixels) as u32).min(size)
-        }
-    };
-    let [x, y, w, h] = rect;
-    let (left, right) = (edge(x, size[0]), edge(x + w, size[0]));
-    let (top, bottom) = (edge(1.0 - (y + h), size[1]), edge(1.0 - y, size[1]));
-    (right > left && bottom > top).then_some([left, top, right - left, bottom - top])
 }
 
 /// The camera's position of a world-to-view matrix (column-major, rigid): `-Rᵀ t`.
@@ -859,7 +841,7 @@ pub fn setup(
         {
             continue;
         }
-        let Some(rect) = viewport_pixels(c.view_rect[view], size) else {
+        let Some(rect) = view_pixels(c.view_rect[view], size) else {
             continue;
         };
         write_view(state, &c, view);
@@ -1554,27 +1536,8 @@ impl PipelineSource for GbufferState {
 
 #[cfg(test)]
 mod tests {
-    use super::{eye_of, key, parts, viewport_pixels, KEY_MIRRORED, KEY_SPLIT};
+    use super::{eye_of, key, parts, KEY_MIRRORED, KEY_SPLIT};
     use render_shader::geometry::GeometryVariant;
-
-    #[test]
-    fn a_views_rectangle_from_the_bottom_left_is_its_pixels_from_the_top_left_rounded() {
-        assert_eq!(
-            viewport_pixels([0.0, 0.0, 0.5, 1.0], [640, 360]),
-            Some([0, 0, 320, 360])
-        );
-        assert_eq!(
-            viewport_pixels([0.5, 0.0, 0.5, 1.0], [640, 360]),
-            Some([320, 0, 320, 360])
-        );
-        // the top half of a 101-pixel canvas: the edge rounds to the same pixel either view draws to
-        assert_eq!(
-            viewport_pixels([0.0, 0.5, 1.0, 0.5], [10, 101]),
-            Some([0, 0, 10, 51])
-        );
-        assert_eq!(viewport_pixels([0.0, 0.0, 0.0, 1.0], [640, 360]), None);
-        assert_eq!(viewport_pixels([f32::NAN, 0.0, 1.0, 1.0], [640, 360]), None);
-    }
 
     #[test]
     fn a_key_keeps_its_generation_handedness_and_variant() {

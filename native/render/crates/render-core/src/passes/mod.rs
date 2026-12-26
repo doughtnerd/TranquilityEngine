@@ -49,6 +49,7 @@ mod colour;
 mod gbuffer;
 mod geometry;
 mod present;
+mod rect;
 mod shader;
 mod sources;
 mod tonemap;

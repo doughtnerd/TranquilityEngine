@@ -45,6 +45,7 @@ use render_device::{
     SurfaceId, TextureFormat, TextureSampleType, TextureViewDimension, Topology,
 };
 
+use super::rect::view_pixels;
 use super::CoreFrame;
 use crate::gpu::{BindEntry, Label};
 use crate::graph::{names, GraphState, PassId};
@@ -171,26 +172,6 @@ fn key_format(key: u32) -> Option<(TextureFormat, &'static str, &'static str)> {
 /// The pipeline key that presents on a surface of `format`; `None` for a format a canvas does not present in.
 fn key_for(format: TextureFormat) -> Option<u32> {
     keys::key(keys::Pass::Present, KEY_BASE + format_code(format)?)
-}
-
-/// Where a view of rectangle `rect` (x, y, width, height as fractions of the canvas, from the bottom left: `View.rect`)
-/// draws on a surface of `width` × `height` pixels: x, y, width, height in pixels from the top left, its edges rounded
-/// to whole pixels (so views that share an edge share it exactly) and clamped to the surface. `None` for a rectangle
-/// that covers no pixel (or is not a number).
-fn viewport_pixels(rect: [f32; 4], width: u32, height: u32) -> Option<[u32; 4]> {
-    let edge = |fraction: f32, size: u32| -> u32 {
-        let pixels = fraction * size as f32;
-        if pixels.is_nan() || pixels <= 0.0 {
-            0
-        } else {
-            (libm::roundf(pixels) as u32).min(size)
-        }
-    };
-    let [x, y, w, h] = rect;
-    let (left, right) = (edge(x, width), edge(x + w, width));
-    // from the bottom left to the top left: the rectangle's top edge is 1 - (y + h) of the way down
-    let (top, bottom) = (edge(1.0 - (y + h), height), edge(1.0 - y, height));
-    (right > left && bottom > top).then_some([left, top, right - left, bottom - top])
 }
 
 /// The finish's bind-group layout on `device`, and its epoch, when the pass has none of that device's: the one of the
@@ -516,7 +497,7 @@ pub fn execute<D: Device>(state: &mut PresentState, frame: &mut CoreFrame<'_, D>
         if shown[row] != handle {
             continue;
         }
-        let Some([x, y, w, h]) = viewport_pixels(rects[row], width, height) else {
+        let Some([x, y, w, h]) = view_pixels(rects[row], [width, height]) else {
             continue;
         };
         // each draw asks, so each one skipped is counted
@@ -635,23 +616,6 @@ impl PipelineSource for PresentState {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_views_rectangle_from_the_bottom_left_is_its_viewport_from_the_top_left() {
-        // the whole canvas
-        assert_eq!(viewport_pixels([0.0, 0.0, 1.0, 1.0], 640, 360), Some([0, 0, 640, 360]));
-        // split screen, left and right halves: they share the edge at 320 exactly
-        assert_eq!(viewport_pixels([0.0, 0.0, 0.5, 1.0], 641, 360), Some([0, 0, 321, 360]));
-        assert_eq!(viewport_pixels([0.5, 0.0, 0.5, 1.0], 641, 360), Some([321, 0, 320, 360]));
-        // the bottom quarter on the right: low y is the canvas's bottom, which is the texture's last rows
-        assert_eq!(viewport_pixels([0.75, 0.0, 0.25, 0.25], 400, 200), Some([300, 150, 100, 50]));
-        // the top half: y 0.5 from the bottom is row 0 from the top
-        assert_eq!(viewport_pixels([0.0, 0.5, 1.0, 0.5], 400, 200), Some([0, 0, 400, 100]));
-        // past the canvas: clamped; covering nothing, or not a number: none
-        assert_eq!(viewport_pixels([-0.5, -0.5, 2.0, 2.0], 100, 100), Some([0, 0, 100, 100]));
-        assert_eq!(viewport_pixels([0.2, 0.2, 0.0, 0.5], 100, 100), None);
-        assert_eq!(viewport_pixels([f32::NAN, 0.0, 1.0, 1.0], 100, 100), None);
-    }
 
     #[test]
     fn each_canvas_format_has_its_own_key_and_entry_and_no_other_value_is_a_pipeline() {
