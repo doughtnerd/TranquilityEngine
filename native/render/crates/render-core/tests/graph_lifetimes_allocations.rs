@@ -1,6 +1,7 @@
 //! The frame graph's lifetimes allocate nothing once reserved (task D1): a steady frame that swaps a history, keeps a
-//! persistent texture, culls a pass and lends one frame texture to another touches no heap, nor does the frame that
-//! culls a pass it ran before and gives its texture back. The binary counts its own thread's allocations, as
+//! persistent texture, culls a pass, lends one frame texture to another, orders passes by kind, phase and `after`,
+//! and declares storage, copy and resolve accesses touches no heap, nor does the frame that culls a pass it ran
+//! before and gives its texture back. The binary counts its own thread's allocations, as
 //! `graph_allocations.rs` does. One test in the file.
 
 mod graph_host;
@@ -10,7 +11,7 @@ use std::cell::Cell;
 
 use graph_host::Host;
 use render_core::gpu::KEEP_FRAMES;
-use render_core::graph::{GraphState, TextureDecl};
+use render_core::graph::{GraphState, PassKind, PassWork, Phase, Size, TextureDecl};
 use render_device::{ColorLoad, Device, TextureFormat};
 use render_null::NullDevice;
 
@@ -73,10 +74,36 @@ fn setup(graph: &mut GraphState, debug_read: bool) {
         .colour("c", ColorLoad::Clear([0.0; 4]), true);
     graph
         .add_pass("taa")
+        .kind(PassKind::Taa)
         .create("history", COLOUR.history())
         .sample("c")
         .sample("history")
         .colour("history", ColorLoad::Clear([0.0; 4]), true);
+    // a compute pass, a copy and a resolve, ordered by phase and `after`
+    graph
+        .add_pass("glow")
+        .phase(Phase::Post)
+        .after("copy")
+        .work(PassWork::Compute)
+        .create("glow", TextureDecl::new(TextureFormat::Rgba16Float, Size::InternalScaled(0.5)))
+        .sample("history")
+        .storage_write("glow");
+    graph
+        .add_pass("copy")
+        .phase(Phase::Post)
+        .work(PassWork::Copy)
+        .create("copy", TextureDecl::new(TextureFormat::Rgba16Float, Size::Like("history")))
+        .copy_from("history")
+        .copy_to("copy");
+    graph
+        .add_pass("msaa")
+        .phase(Phase::Post)
+        .create("msaa", COLOUR.samples(4))
+        .create("resolved", COLOUR)
+        .sample("glow")
+        .sample("copy")
+        .colour("msaa", ColorLoad::Clear([0.0; 4]), false)
+        .resolve("msaa", "resolved");
     graph
         .add_pass("cache")
         .create(
@@ -90,7 +117,7 @@ fn setup(graph: &mut GraphState, debug_read: bool) {
         .sample("history")
         .colour("debug", ColorLoad::Clear([0.0; 4]), true);
     let mut present = graph.add_pass("present");
-    present.sample("history");
+    present.phase(Phase::Ui).sample("history").sample("resolved");
     if debug_read {
         present.sample("debug");
     }
@@ -109,9 +136,9 @@ fn history_culling_and_aliasing_allocate_nothing_in_a_steady_frame() {
         let mut views = 0;
         for (pass, _) in host.graph.order() {
             let targets = host.graph.targets(pass).unwrap();
-            views += targets.colour.len() + targets.reads.len();
+            views += targets.colour.len() + targets.reads.len() + targets.bound.len();
         }
-        assert_eq!(views, if debug_read { 13 } else { 10 });
+        assert_eq!(views, if debug_read { 22 } else { 19 });
         host.gpu.context.collect(device, KEEP_FRAMES);
         device.frame_end().unwrap();
         device.take_log();
