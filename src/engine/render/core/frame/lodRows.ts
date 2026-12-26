@@ -5,19 +5,52 @@
  * renderer-neutral membership (`render/visibility/membership.ts`'s `VisibilityMembership`), written with the core's
  * `LodWriter`.
  *
- * SKELETON (F3 lead): a leaf fills the bodies to the contract each member's comment states. See the brief.
+ * **Rows.** A group index that holds an `LODGroup` has a row in the core's table while it does; an index handed to
+ * another group (or freed) gives its row back and takes a new one, so the core forgets the old group's hysteresis and
+ * fades. A member outside any group is a group of one in the membership and has no row: its drawables name group 0,
+ * which draws level 0, never culled. A row is written only when the group's selection input differs from what it was
+ * last written with (compared as the f32 the row holds), which a still group never does.
+ *
+ * **Cost.** A World with no `LODGroup` costs one length check a frame: the membership is gathered only while the World
+ * holds a group, or held one at the last sync (so the rows are given back when the last group goes). A frame with
+ * groups that do not change allocates nothing and looks nothing up in a map: the per-index arrays grow only when the
+ * indices in use do. Rows the table had no room for are asked for again the next frame.
  *
  * Owned by `worldRows.ts`, which calls it from its row writer's steps; never registered on its own.
  */
 import type { World } from "../../../core/World";
+import { Graphics } from "../../Graphics";
+import { LODGroup, type MeshRenderer } from "../../meshRenderer";
+import { VisibilityMembership } from "../../visibility/membership";
 import type { CoreHost, FrameCapacities, FrameInputs } from "../CoreHost";
-import type { MeshRenderer } from "../../meshRenderer";
+import { LOD_GROUP_LEVELS, LodWriter, lodGroupRow, type LodGroupRow } from "../LodWriter";
+import { HANDLE_INDEX_MASK } from "../MeshWriter";
+
+/** Numbers of a group's row kept to tell a change: sphere (4), size, heights (8), count, forced level, fade duration. */
+const GROUP_VALUES = 16;
 
 /** See the file's header. One per core host and World. */
 export class LodRows {
-  constructor(private readonly host: CoreHost) {
-    void this.host;
-  }
+  private readonly writer = new LodWriter();
+  private world: World | null = null;
+  private membership: VisibilityMembership | null = null;
+  /** The World held an `LODGroup` at the last sync, and how often the membership had been rebuilt after it. */
+  private held = false;
+  private rebuilds = 0;
+  /** Some index's row must be reconciled with its group (a rebuild, or an index reset), or a group waits for a row. */
+  private stale = false;
+  private versionNow = 0;
+  /** By group index: the row's handle (0: none), the `LODGroup` it is for, its node, and what the row was last written with. */
+  private handles = new Uint32Array(16);
+  private owners: (LODGroup | null)[] = [];
+  private entities = new Int32Array(16);
+  private values = new Float32Array(16 * GROUP_VALUES);
+  private written = new Uint8Array(16);
+  /** Indices with a row or an `LODGroup` at the last reconcile. */
+  private indices = 0;
+  private readonly row: LodGroupRow = lodGroupRow();
+
+  constructor(private readonly host: CoreHost) {}
 
   /**
    * A changing number: it moves whenever {@link groupRowOf} may answer otherwise for some renderer (a renderer joined or
@@ -25,29 +58,170 @@ export class LodRows {
    * drawables' `lod_group` only when it moved.
    */
   get version(): number {
-    return 0;
+    return this.versionNow;
   }
 
   /** The frame's step 8: brings membership and the groups' selection input up to date for `world`. */
-  sync(_world: World): void {}
+  sync(world: World): void {
+    if (world !== this.world) {
+      if (this.world !== null) this.release();
+      this.world = world;
+    }
+    const has = world._componentsOfType(LODGroup).length > 0;
+    if (!has && !this.held) return;
+    const membership = (this.membership ??= new VisibilityMembership(world, (index) => this.indexReset(index)));
+    membership.gather();
+    this.held = has;
+    if (membership.rebuilds !== this.rebuilds) {
+      this.rebuilds = membership.rebuilds;
+      this.versionNow++; // renderers may have changed groups
+      this.stale = true;
+    }
+    if (this.stale) this.reconcile(membership);
+  }
 
   /** Before `frame_begin`: the group table's rows reserved and counted, and the LOD stage asked for with the tier's fields. */
-  prepare(_capacities: FrameCapacities, _settings: FrameInputs): void {}
+  prepare(capacities: FrameCapacities, settings: FrameInputs): void {
+    const membership = this.membership;
+    if (membership === null) return;
+    const groups = membership.groupIndices;
+    if (groups === 0) return;
+    capacities.lodGroups = Math.max(capacities.lodGroups ?? 0, groups);
+    this.writer.reserve(this.host, groups);
+    this.writer.request(this.host);
+    this.writer.frame(settings, Graphics.tier, settings.time);
+  }
 
   /** Between `frame_begin` and `plan`: rows made for groups that have none, and each row whose input changed written. */
-  write(): void {}
+  write(): void {
+    const membership = this.membership, host = this.host;
+    if (membership === null) return;
+    const n = this.indices;
+    if (this.stale) {
+      let missing = 0;
+      for (let g = 0; g < n; g++) {
+        if (this.owners[g] === null || this.owners[g] === undefined || this.handles[g] !== 0) continue;
+        const handle = this.writer.alloc(host);
+        this.handles[g] = handle;
+        if (handle === 0) missing++;
+        else this.versionNow++;
+      }
+      this.stale = missing > 0;
+    }
+    const { sphere, size, heights, heightStart, heightCount, forceLevel, fadeDuration } = membership.input;
+    const row = this.row, values = this.values;
+    for (let g = 0; g < n; g++) {
+      const handle = this.handles[g]!;
+      if (handle === 0) continue;
+      const at = g * GROUP_VALUES, s = g * 4, h = heightStart[g]!;
+      const count = Math.min(heightCount[g]!, LOD_GROUP_LEVELS);
+      const entity = membership.entryAt(g)?.entity ?? -1;
+      let same = this.written[g] === 1 && this.entities[g] === entity;
+      // The numbers the row is written with, compared as the f32 the row holds.
+      same = same && values[at] === sphere[s] && values[at + 1] === sphere[s + 1] && values[at + 2] === sphere[s + 2] && values[at + 3] === sphere[s + 3];
+      same = same && values[at + 4] === size[g] && values[at + 13] === count && values[at + 14] === forceLevel[g] && values[at + 15] === (fadeDuration[g] ?? 0);
+      for (let k = 0; k < count && same; k++) same = values[at + 5 + k] === heights[h + k];
+      if (same) continue;
+      row.x = values[at] = sphere[s]!;
+      row.y = values[at + 1] = sphere[s + 1]!;
+      row.z = values[at + 2] = sphere[s + 2]!;
+      row.radius = values[at + 3] = sphere[s + 3]!;
+      row.size = values[at + 4] = size[g]!;
+      row.heights.fill(0);
+      for (let k = 0; k < count; k++) row.heights[k] = values[at + 5 + k] = heights[h + k]!;
+      row.count = values[at + 13] = count;
+      row.forceLevel = values[at + 14] = forceLevel[g]!;
+      row.fadeDuration = values[at + 15] = fadeDuration[g] ?? 0;
+      row.owner = entity < 0 ? 0 : entity;
+      this.entities[g] = entity;
+      this.written[g] = this.writer.write(host, handle, row) === 0 ? 0 : 1;
+    }
+  }
 
   /**
    * The row (`handle & HANDLE_INDEX_MASK`) of the `LODGroup` `renderer` belongs to, which its drawables' `lod_group`
    * names: 0 for none (outside any group, disabled, or not seen yet), -1 for a group that has no row yet.
    */
-  groupRowOf(_renderer: MeshRenderer): number {
-    return 0;
+  groupRowOf(renderer: MeshRenderer): number {
+    const group = this.membership?.memberOf(renderer)?.group;
+    if (group === undefined || group === null || group.owner === null) return 0;
+    const handle = group.index < this.indices ? this.handles[group.index]! : 0;
+    return handle === 0 ? -1 : handle & HANDLE_INDEX_MASK;
   }
 
   /** The World is let go (`releaseWorld`): every row is given back to the host. */
-  release(): void {}
+  release(): void {
+    for (let g = 0; g < this.indices; g++) this.writer.free(this.host, this.handles[g]!);
+    this.clear();
+    this.versionNow++;
+  }
 
   /** The host is gone: every row went with it; nothing is given back. */
-  forget(): void {}
+  forget(): void {
+    this.clear();
+    this.writer.detach();
+    this.versionNow++;
+  }
+
+  /** All state dropped but the version: the next sync makes a new membership. */
+  private clear(): void {
+    this.world = null;
+    this.membership = null;
+    this.held = false;
+    this.rebuilds = 0;
+    this.stale = false;
+    this.handles.fill(0);
+    this.written.fill(0);
+    this.owners.length = 0;
+    this.indices = 0;
+  }
+
+  /** The membership handed `index` to a new group or freed it: its row goes back, and the next reconcile takes a new one. */
+  private indexReset(index: number): void {
+    if (index < this.indices && this.handles[index] !== 0) {
+      this.writer.free(this.host, this.handles[index]!);
+      this.handles[index] = 0;
+      this.versionNow++;
+    }
+    if (index < this.written.length) this.written[index] = 0;
+    if (index < this.owners.length) this.owners[index] = null;
+    this.stale = true;
+  }
+
+  /** Brings the owners the rows are for up to the membership's groups: a changed owner gives its row back. */
+  private reconcile(membership: VisibilityMembership): void {
+    const n = membership.groupIndices;
+    this.stale = false;
+    if (this.handles.length < n) this.grow(n);
+    const end = Math.max(n, this.indices);
+    for (let g = 0; g < end; g++) {
+      const owner = g < n ? (membership.entryAt(g)?.owner ?? null) : null;
+      if (owner !== (this.owners[g] ?? null)) {
+        if (this.handles[g] !== 0) {
+          this.writer.free(this.host, this.handles[g]!);
+          this.handles[g] = 0;
+          this.versionNow++;
+        }
+        this.written[g] = 0;
+        this.owners[g] = owner;
+      }
+      // A group without a row is made one in `write` (after the table is reserved), which clears `stale` when all have.
+      if (owner !== null && this.handles[g] === 0) this.stale = true;
+    }
+    this.owners.length = n;
+    this.indices = n;
+  }
+
+  private grow(n: number): void {
+    const size = Math.max(n, this.handles.length * 2);
+    const handles = new Uint32Array(size), entities = new Int32Array(size), values = new Float32Array(size * GROUP_VALUES), written = new Uint8Array(size);
+    handles.set(this.handles);
+    entities.set(this.entities);
+    values.set(this.values);
+    written.set(this.written);
+    this.handles = handles;
+    this.entities = entities;
+    this.values = values;
+    this.written = written;
+  }
 }
