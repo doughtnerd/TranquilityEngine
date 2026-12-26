@@ -1,5 +1,10 @@
 # Render core, the stages after the proof: the build plan
 
+> **2026-12-25: milestones SM4 to SM9 as written here are withdrawn by ADR 0834** (the owner: "Switch to c"). No
+> further hand-over stage with Babylon is built; the rest of the core is built as a frame the core draws alone and cut
+> over once. This plan stands for SM1 to SM3 (through stage (b)'s gate). The stages after SM3 are re-planned in their
+> own document once SM3 is merged; until it exists, start no task of SM4 or later from this one.
+
 ## 1. Purpose and authority
 
 This plan breaks the render core's remaining stages into milestones and waves that parallel agents can run without

@@ -1,7 +1,9 @@
 # 0832. The render core's stages after the proof are c1, c2, d1 to d4, then the worker, on an estimate that carries the proof's overruns
 
-- **Status:** Accepted (owner, 2026-12-24: "I agree with your recommendations", on the twelve decisions of
-  `docs/plans/2026-12-render-core-revision-decisions.md`)
+- **Status:** Accepted; partly superseded by 0834 (2026-12-25: no further hand-over stage is built; decisions 1, 4, 6
+  and 10 and decision 7's "a game running wholly on the core before d4" are replaced; 2, 3, 5, 8 and 9 stand as
+  0834 amends them). Accepted by the owner on 2026-12-24: "I agree with your recommendations", on the twelve
+  decisions of `docs/plans/2026-12-render-core-revision-decisions.md`
 - **Date:** 2026-12-24
 - **Deciders:** Chris Carlson
 - **Supersedes:** —
