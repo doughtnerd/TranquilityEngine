@@ -179,3 +179,15 @@ test("--sequence takes a step more than once, and the steps that show whether a 
   assert.deepEqual(parseArgs(["--build", "b", "--sequence", "drawn,enter,restore,next,next,still,settled"]).sequence, ["drawn", "enter", "restore", "next", "next", "still", "settled"]);
   assert.match(usage(), /a step as often as wanted/);
 });
+
+test("a frame that threw, or an uncaught error, is a problem of the run; Babylon's own console errors stay notes", async () => {
+  const { thrownFrames } = await import("./run.mjs");
+  const notes = [
+    'babylon shadows: babylon load 0: console: BJS - [11:58:59]: Texture "reflectionSampler" not found in the material context.',
+    "babylon shadows: babylon load 0: console: [myco] A frame threw (logged once per message; the loop goes on): TypeError: Required member is undefined.",
+    "core colour: core load 1: uncaught: x is not a function",
+    "babylon colour: a target named by its place",
+  ];
+  assert.deepEqual(thrownFrames(notes), [notes[1], notes[2]]);
+  assert.deepEqual(thrownFrames([notes[0], notes[3]]), []);
+});

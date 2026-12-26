@@ -61,6 +61,15 @@ export function shadowTiersFor(sets) {
   return tiers;
 }
 
+/**
+ * The capture notes that say the page failed while it drew: a frame of the engine's loop that threw (`[myco] A frame
+ * threw`: the loop goes on, the picture stays the last good one and the frame's statistics read 0) or an error nothing
+ * caught. A run with one is a run with a problem, whatever its pictures compare to.
+ */
+export function thrownFrames(notes) {
+  return notes.filter((n) => /\[myco\] A frame threw|: uncaught: /.test(n));
+}
+
 export function usage() {
   return `node tools/render-core-frame/run.mjs --build DIR [options]
 node tools/render-core-frame/run.mjs --project FIXTURE [options]
@@ -605,6 +614,7 @@ export async function main(argv) {
     }
   }
   if (held.length) problems.push(`the scene was not held: ${held.length} difference(s) between captures (listed above)`);
+  for (const n of thrownFrames(captureNotes)) problems.push(`the page failed while it drew: ${n.slice(0, 240)}`);
   problems.push(...kindProblems(kinds));
   const notNear = floorsNotNearZero(rows);
   if (notNear.length) problems.push(`the noise floor is not near zero at ${notNear.length} target(s): something still moves between frames or loads`);
