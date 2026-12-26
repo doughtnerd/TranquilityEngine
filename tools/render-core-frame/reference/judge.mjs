@@ -24,8 +24,9 @@ export function toleranceAt(encoding, value) {
 /**
  * `captured` (Float32Array or any array of `width × height` values, rows as stored) against `reference` (`{ depth, id }`
  * from `castMap`) under `encoding`'s tolerance: `{ texels, off, silhouette, acceptedAtSilhouette, largest, offBy,
- * missing, extra, verdict, mirroredOff }`. `off`: texels off beyond the silhouette tolerance; `silhouette`: texels at a
- * silhouette; `acceptedAtSilhouette`: of those, the ones equal only to a neighbour's value; `largest`: the largest
+ * missing, extra, verdict, mirroredOff }`. `off`: texels off beyond the silhouette tolerance; `silhouette`: texels not
+ * equal to their own reference that sit at a silhouette; `acceptedAtSilhouette`: of those, the ones equal to a
+ * neighbour's reference (the one-texel tolerance); `largest`: the largest
  * difference at a texel off; `offBy`: texels off by the reference's caster name (`names[id]`, `clear` for none);
  * `missing`: texels off where the capture holds the clear (1) and the reference a caster; `extra`: the reverse;
  * `verdict`: "equal to the scene" or "<n> texel(s) off"; `mirroredOff`: the texels off with the reference's rows

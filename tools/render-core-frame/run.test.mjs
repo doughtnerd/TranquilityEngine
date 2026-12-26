@@ -54,13 +54,13 @@ test("--compare: no build, an output folder of its own, never the run it reads",
   assert.match(usage(), /--compare RUN_DIR/);
 });
 
-test("--compare over a folder with no report says so and exits 2", () => {
+test("--compare over a folder with no report says so and exits 2", async () => {
   const dir = mkdtempSync(join(tmpdir(), "f6-recompare-"));
   try {
     const errors = [], was = console.error;
     console.error = (m) => errors.push(String(m));
     try {
-      assert.equal(recompare(parseArgs(["--compare", dir, "--out", join(dir, "out")])), 2);
+      assert.equal(await recompare(parseArgs(["--compare", dir, "--out", join(dir, "out")])), 2);
     } finally {
       console.error = was;
     }

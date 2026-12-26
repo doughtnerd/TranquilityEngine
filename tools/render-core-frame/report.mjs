@@ -5,6 +5,8 @@ import { coreSetWords, floorNearZero, fmt } from "./compare.mjs";
 import { expectedDifference } from "./expected.mjs";
 import { kindLines } from "./kinds/lib.mjs";
 import { describeState, isShadowSet, sequenceSummary, sequenceTimeline } from "./shadows/lib.mjs";
+import { notReferenceLines } from "./reference/notReference.mjs";
+import { referenceProof, sceneLines } from "./reference/rows.mjs";
 
 /** Each capture's layer state in words (`load 0: redrawn, saved`), or "none" when the side has no such layer. */
 const statesText = (list) => (list?.length ? list.map((s) => `load ${s.load}: ${describeState(s)}`).join("; ") : "none");
@@ -46,6 +48,12 @@ export function reportText(run) {
     `arms: ${run.arms.map((a) => `${a.arm} ${a.loads} load(s), Graphics.quality ${a.quality ?? "?"}, renderCore ${a.switches ? Object.entries(a.switches).map(([k, v]) => `${k}=${v}`).join(" ") : "?"}`).join("; ")}`,
     `stations: ${run.stations.join(", ")}; sets: ${run.sets.join(", ")}; ${run.perStation} capture(s) a station and set in each load; ${run.hold} presented frames held before a set's first capture, ${run.between} between captures`,
   ];
+  // The scene reference (task H6, R107): the one table of targets where Babylon is not the reference, then the proof.
+  if (run.reference) {
+    lines.push(...notReferenceLines(), `the scene reference: ${run.reference.scene} of ${run.reference.sample ?? run.sample} (reference/scene.mjs; its views as the core states them, its tolerance reference/judge.mjs)${run.reference.notes?.length ? `; ${run.reference.notes.join("; ")}` : ""}`);
+    const p = referenceProof(run.rows);
+    lines.push(p.checked ? `the scene reference proven on the cascades and plain map (both renderers equal to the scene there): ${p.proven ? "yes" : `NO: ${p.babylonOff} of Babylon's layer captures and ${p.coreOff} of the core's are off the scene`}` : "the scene reference proven on the cascades and plain map: not checked (no such layer was captured)");
+  }
   for (const a of run.arms) if (a.warnings) lines.push(`[myco] warnings, ${a.arm === "core" ? "the core's" : "Babylon's"} side: ${a.warnings.length ? a.warnings.map((w) => `"${w.text}" (${w.count}x, load ${w.loads.join(", ")})`).join("; ") : "none"}`);
   if (run.recompared) lines.push(`compared again ${run.recompared.when} from the kept captures of ${run.recompared.from} (--compare), under the current rules`);
   lines.push("");
@@ -69,7 +77,9 @@ export function reportText(run) {
     lines.push(`  ${r.target}: ${r.status.toUpperCase()}`);
     const expected = r.map ? null : expectedDifference(run.sample, r, heldAt(r));
     if (expected) lines.push(`    ${expected}`);
+    if (r.notReference) lines.push(`    Babylon is not the reference (${r.notReference.date}): the core judged against the scene; Babylon's figures for the record: ${figures(r.babylonChange)}`);
     if (r.change) lines.push(`    core vs Babylon:    ${figures(r.change)}`);
+    lines.push(...sceneLines(r));
     lines.push(`    Babylon vs Babylon: within a load ${figures(r.floor.within)}; across loads ${figures(r.floor.across)}`);
     if (r.coreFloor || r.change) lines.push(`    core vs core:       ${figures(r.coreFloor)}`);
     if (r.states) lines.push(`    the layer this frame: Babylon ${statesText(r.states.babylon)}; the core ${statesText(r.states.core)}`);
