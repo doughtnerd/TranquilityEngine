@@ -711,7 +711,28 @@ Human-days are estimates of a person's time, not agent time.
 - **The harness on `shadows3d`, both renderers: the core draws no shadow map on a real World** (four passes a
   frame, no `shadow.cascades` texture, nothing said), though the unit tests pass end to end. Task J2 (Opus) is
   finding what the host does not write; its first deliverable is a failing host test.
-- **Running:** D7′ (shadow filtering), C7a (local maps), J2, W11.
+- **J2, shadows on a real World** (about 1.5), merged: five causes, all the host's, all one place
+  (`lightRows.ts` `shadowRoom`): the pass table had no room for the casters' row and the shadow passes, no
+  cascade view table was asked for, the instance and range lists had room for the views only, the casters' feed had
+  none, and `settle_frames` was never written. The plan drops what does not fit without a word: **a table too
+  short for the plan's rows should be said** (a follow-up). Its test plays a World like the fixture on the null build.
+- **D7′, shadow filtering** (about 4), merged: Babylon's `computeShadowWithCSMPCF1/3/5` and PCSS ported line for
+  line, chosen by uniform branches (no new pipeline), the blend into the next cascade, the fall-off; biases applied
+  once, at the draw; the `sunShadows` warning retired. Only the sun is shadowed (the colour shader lights only the
+  sun until the light lists, CM4).
+- **C7a, local shadow maps** (about 3.5), merged: a spot map (depth) and a point light's six faces (normalised
+  distance in red, its own depth buffer), the face cache with a keep pass, movers over a restored face by a discard
+  against the cache layer (the device has no min blend). Nothing samples them until CM4.
+- **Check batch on all of that:** cargo 994 pass, 0 fail, 177 targets; null-device 37; typecheck clean; Vitest render
+  and guards 2,827 pass. Modules 1,535,595 / 1,404,993 / 83,617 bytes.
+- **The harness on `shadows3d`, both renderers, on a GPU: the lit, shadowed picture agrees with Babylon's:** canvas
+  MAE 0.019 levels of 255, 0.07 % of pixels over 8 levels, the core equal to itself across loads
+  (`cm2-data/shadows3d-core.png`, `shadows3d-babylon.png`, `report-shadows3d.txt`). The spot map: mean 1.5e-4,
+  1.8 % of texels over 1e-5. The cascade layers compare as a top-bottom mirror because the harness turned Babylon's
+  and the core stores a map as Babylon does: a harness assumption, being corrected (H3), with the unused layers of
+  the 16-layer array and the cache sequence's detail. The cache states agreed at drawn, enter and settled on the
+  first run; the restore step needs H3's longer sequence to judge.
+- **Running:** W11 (bytes to the worker), H3 (the harness's shadow assumptions).
 
 ## Lessons
 
