@@ -5,7 +5,7 @@
 export const ABI_FAMILY = { name: "render", id: 32, version: 1 } as const;
 
 /** The 32-bit FNV-1a hash of every descriptor below (api-and-models.md section 4.1). The module's `abi_version()` returns the same number. */
-export const ABI_VERSION = 0xfede68a0;
+export const ABI_VERSION = 0xffbc4a4b;
 
 /** The header every record starts with: the opcode (`u16`, the family id in the high byte), then the family's version (`u16`). */
 export const WIRE_HEADER = { bytes: 4, opcode: 0, version: 2 } as const;
@@ -1223,8 +1223,14 @@ export const MATERIAL_SAMPLER = {
   CLAMP_U: 0x1,
   /** Not repeated along v. */
   CLAMP_V: 0x2,
-  /** Read at the nearest texel, with no mip levels. */
+  /**
+   * Read at the nearest texel. Revision 9 reads it as Babylon's point filter: the nearest texel of the nearest
+   * mip level (`NEAREST_NEAREST_MIPNEAREST`); a texture made with one level (`texture_alloc`'s `mips` 1: an
+   * image whose import settings turn mips off) has no other.
+   */
   NEAREST: 0x4,
+  /** Revision 9. Repeated mirrored, along the axes not clamped (an image whose import settings say `mirror`). */
+  MIRROR: 0x8,
 } as const;
 
 /** Revision 8. Bits of `DrawLogEntry.flags`. */

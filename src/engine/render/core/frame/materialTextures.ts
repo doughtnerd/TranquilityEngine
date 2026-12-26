@@ -16,7 +16,11 @@
  * **Formats by use:** a colour texture (`"color"`: base colour, emissive) is the table's sRGB format, which the GPU
  * decodes when it samples, as Babylon's `gammaSpace` textures; a data texture (`"data"`: normals, metal and roughness)
  * is linear. **Mips:** the table makes the full chain on the GPU from level 0 (a 2 × 2 box filter in linear light, as
- * Babylon's WebGPU `generateMipmaps` does); nothing here builds levels.
+ * Babylon's WebGPU `generateMipmaps` does); nothing here builds levels. A material asset's image whose import settings
+ * turn mips off is made with one level (`mips` 1), as Babylon makes it (`babylon/materialTextures.ts` 116: `noMipmap:
+ * sampling.mipmaps === "none"`), so its sampler reads level 0 alone, bilinear or nearest (`materialRows.ts`' sampler
+ * table). A model's own texture has its chain (Babylon's default, `babylon/modelMaterials.ts` 30). Chosen when the
+ * texture is made: as on Babylon's path, a later change of the setting applies once the texture is made again.
  *
  * **Shared** by path and use, as Babylon's material textures are kept "once per path and use" (`materialTextures.ts`'s
  * header): two materials naming one image as colour read one texture; a model's own texture is shared by its project
@@ -30,6 +34,12 @@
  * **Until it arrives** a texture answers 0, which the template reads as the fallback; when it arrives the source's
  * `version` moves and `materialRows.ts` writes the rows still waiting again. A texture that fails to load stays 0 and
  * warns once.
+ *
+ * **A level the core did not take** (`texture_write` answers 0: no device yet, as when an image is decoded before the
+ * surface's first device attaches) is kept, with its handle given out (the core binds the fallback until the texture
+ * is whole), and offered again at each frame's step ({@link MaterialTextures.step}) until the core takes it; then the
+ * decoded image is dropped. A texture released while its level waits is no longer offered. A frame with nothing
+ * waiting does nothing and allocates nothing.
  *
  * **A replaced device** (task F7 wires it): every texture is declared in {@link MaterialTextures.assets}
  * (`assetsTextures.ts`) with a re-fetch key, so `assets.watch(provider, source.refetch)` makes the core's textures again
@@ -70,7 +80,8 @@ const GENERATE_MIPS = 0;
 interface TextureCalls {
   texture_alloc(width: number, height: number, depth: number, format: number, mips: number): number;
   texture_stage(length: number): number;
-  texture_write(texture: number, mip: number, ptr: number, length: number): void;
+  /** 1 when the core took the level, 0 when not (no device yet, a handle not live, a bad level or length). */
+  texture_write(texture: number, mip: number, ptr: number, length: number): number;
   texture_free(texture: number): number;
 }
 
@@ -97,11 +108,16 @@ interface Entry {
   asset: number;
   /** Its re-fetch key (the asset's re-fetch handle). */
   readonly refetch: number;
+  /** `texture_alloc`'s `mips`: {@link GENERATE_MIPS}, or 1 for an image whose mips are off. */
+  readonly mips: number;
+  /** Its level 0 decoded and not yet taken by the core (offered again at each step), else null. */
+  waiting: DecodedImage | null;
   failed: boolean;
 }
 
-/** GPU bytes of a `width` × `height` RGBA8 texture with its full chain. */
-function chainBytes(width: number, height: number): number {
+/** GPU bytes of a `width` × `height` RGBA8 texture with its full chain, or level 0 alone for `mips` 1. */
+function chainBytes(width: number, height: number, mips: number): number {
+  if (mips === 1) return width * height * 4;
   let bytes = 0;
   for (;;) {
     bytes += width * height * 4;
@@ -109,14 +125,6 @@ function chainBytes(width: number, height: number): number {
     width = Math.max(1, width >> 1);
     height = Math.max(1, height >> 1);
   }
-}
-
-/** The material writer of each core's texture source: the last one made for it. */
-const sources = new WeakMap<CoreHost, MaterialTextures>();
-
-/** The engine's texture source of core `host`'s material writer, or undefined (for its re-fetch, task F7). */
-export function materialTexturesOf(host: CoreHost): MaterialTextures | undefined {
-  return sources.get(host);
 }
 
 /** See the file's header. One per surface, made by the material writer's factory. */
@@ -131,6 +139,8 @@ export class MaterialTextures implements MaterialTextureSource {
   private nextObject = 1;
   private nextRefetch = 1;
   private readonly calls: TextureCalls | null;
+  /** The textures whose level 0 the core has not taken yet ({@link Entry.waiting}). */
+  private readonly offering: Entry[] = [];
   /** Whether the missing texture table was said (once a source). */
   private saidNoTable = false;
 
@@ -139,7 +149,6 @@ export class MaterialTextures implements MaterialTextureSource {
     private readonly decode: ImageDecoder,
   ) {
     this.calls = textureCalls(context.host);
-    sources.set(context.host, this);
   }
 
   textureId(texture: MaterialTextureRef, usage: TextureUsage): number {
@@ -153,7 +162,8 @@ export class MaterialTextures implements MaterialTextureSource {
     const key = this.keyOf(texture, usage);
     let entry = this.byKey.get(key);
     if (entry === undefined) {
-      entry = { key, texture: this.loadable(texture), usage, handle: 0, refs: 0, asset: 0, refetch: this.nextRefetch++, failed: false };
+      const mips = typeof texture === "string" && !Assets.importSettings(normalizeAssetPath(texture)).mipmaps ? 1 : GENERATE_MIPS;
+      entry = { key, texture: this.loadable(texture), usage, handle: 0, refs: 0, asset: 0, refetch: this.nextRefetch++, failed: false, mips, waiting: null };
       this.byKey.set(key, entry);
       this.byRefetch.set(entry.refetch, entry);
       this.load(entry);
@@ -166,6 +176,7 @@ export class MaterialTextures implements MaterialTextureSource {
   release(texture: MaterialTextureRef, usage: TextureUsage): void {
     const entry = this.byKey.get(this.keyOf(texture, usage));
     if (entry === undefined || --entry.refs > 0) return;
+    if (entry.waiting !== null) this.stopOffering(entry);
     this.byKey.delete(entry.key);
     this.byRefetch.delete(entry.refetch);
     if (entry.asset !== 0) this.assets.free(entry.asset);
@@ -186,8 +197,30 @@ export class MaterialTextures implements MaterialTextureSource {
     const handle = entry.handle;
     const image = await this.decode(entry.texture);
     if (this.byRefetch.get(key) !== entry || entry.handle !== handle) return null;
-    return this.write(handle, image) ? handle : null;
+    return this.write(handle, image) === 1 ? handle : null;
   };
+
+  /**
+   * The frame's step (`materialRows.ts`' `write`): offers the core again each level it has not taken, and drops the
+   * image of each it takes. Nothing waiting: nothing done.
+   */
+  step(): void {
+    const offering = this.offering;
+    for (let i = offering.length - 1; i >= 0; i--) {
+      const entry = offering[i]!;
+      if (this.write(entry.handle, entry.waiting!) === 1) this.stopOffering(entry);
+    }
+  }
+
+  /** Drops `entry`'s waiting level and takes it off the list offered. */
+  private stopOffering(entry: Entry): void {
+    entry.waiting = null;
+    const offering = this.offering;
+    const at = offering.indexOf(entry);
+    if (at < 0) return;
+    offering[at] = offering[offering.length - 1]!;
+    offering.pop();
+  }
 
   /** The key of `texture` read as `usage`: its project path, or the model texture object's own number. */
   private keyOf(texture: MaterialTextureRef, usage: TextureUsage): string {
@@ -209,13 +242,19 @@ export class MaterialTextures implements MaterialTextureSource {
       (image) => {
         if (this.byKey.get(entry.key) !== entry) return; // released meanwhile
         const calls = this.calls!;
-        const handle = calls.texture_alloc(image.width, image.height, 1, entry.usage === "color" ? FORMAT_SRGB : FORMAT_LINEAR, GENERATE_MIPS) >>> 0;
-        if (handle === 0 || !this.write(handle, image)) {
+        const handle = calls.texture_alloc(image.width, image.height, 1, entry.usage === "color" ? FORMAT_SRGB : FORMAT_LINEAR, entry.mips) >>> 0;
+        const taken = handle === 0 ? -1 : this.write(handle, image);
+        if (taken < 0) {
           if (handle !== 0) calls.texture_free(handle);
           return this.fail(entry, "the core refused it");
         }
+        // not taken (no device yet): offered again at each step until it is
+        if (taken === 0) {
+          entry.waiting = image;
+          this.offering.push(entry);
+        }
         entry.handle = handle;
-        entry.asset = this.assets.declare(handle, chainBytes(image.width, image.height), entry.refetch);
+        entry.asset = this.assets.declare(handle, chainBytes(image.width, image.height, entry.mips), entry.refetch);
         this.version++;
       },
       (err: unknown) => {
@@ -224,17 +263,19 @@ export class MaterialTextures implements MaterialTextureSource {
     );
   }
 
-  /** Stages `image` in the core's memory and writes it into level 0 of `handle`. Whether it was staged. */
-  private write(handle: number, image: DecodedImage): boolean {
+  /**
+   * Stages `image` in the core's memory and writes it into level 0 of `handle`: 1 taken, 0 staged and not taken (no
+   * device yet), -1 not staged (the image's bytes are not its size, or the core gave no room).
+   */
+  private write(handle: number, image: DecodedImage): number {
     const calls = this.calls!;
     const length = image.width * image.height * 4;
-    if (image.data.length !== length) return false;
+    if (image.data.length !== length) return -1;
     const at = calls.texture_stage(length) >>> 0;
-    if (at === 0) return false;
+    if (at === 0) return -1;
     // the staging call may grow the memory: its buffer is read after it
     new Uint8Array(this.context.host.memory.memory.buffer, at, length).set(image.data);
-    calls.texture_write(handle, 0, at, length);
-    return true;
+    return calls.texture_write(handle, 0, at, length) >>> 0 === 1 ? 1 : 0;
   }
 
   private fail(entry: Entry, why: string): void {

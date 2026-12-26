@@ -86,8 +86,8 @@ pub mod location {
     pub const NORMAL: u32 = 1;
     /// UV, `vec2f` (variant [`super::GeometryVariant::UV`]).
     pub const UV: u32 = 2;
-    /// The vertex colour, linear rgba, `vec4f` (variant [`super::GeometryVariant::VERTEX_COLOR`]). No value of
-    /// `render_abi`'s `mesh_vertex_layout` carries colours yet: a mesh with them needs one.
+    /// The vertex colour, linear rgba, `vec4f` (variant [`super::GeometryVariant::VERTEX_COLOR`]): the last four
+    /// floats of `render_abi`'s `mesh_vertex_layout` 4 to 7.
     pub const COLOUR: u32 = 3;
 }
 
@@ -350,9 +350,13 @@ pub struct MaterialValues {
     /// `metallicF0Factor` from the material's specular intensity, `builtinMaterials.ts` 115; 1 for a basic material):
     /// [`MaterialValues::dielectric_f0_of`].
     pub dielectric_f0: f32,
-    /// The UV transform of every texture (its `uv_transform` column): scale x, y, offset x, y; `uv × scale + offset`,
-    /// a zero scale read as 1 by the template.
+    /// The UV transform of every texture (its `uv_transform` column): scale x, y, offset x, y; `uv × scale + offset`
+    /// after [`Self::uv_turn`]'s rotation, a zero scale read as 1 by the template.
     pub uv_transform: [f32; 4],
+    /// The cosine and sine of the UV rotation (the material's `uv_rotation` column, Babylon's `wAng` about the UV
+    /// origin, before the scale and the offset: [`MaterialValues::uv_turn_of`]); `[0, 0]`, read by the template as no
+    /// rotation, for none. The template's `transform_uv`: `u' = sx·(cos·u − sin·v) + ox`, `v' = sy·(sin·u + cos·v) + oy`.
+    pub uv_turn: [f32; 2],
 }
 
 impl MaterialValues {
@@ -363,6 +367,17 @@ impl MaterialValues {
     /// a zero factor read as 1 (a row the host has not given it).
     pub fn dielectric_f0_of(f0_factor: f32) -> f32 {
         Self::DIELECTRIC_F0 * if f0_factor == 0.0 { 1.0 } else { f0_factor }
+    }
+
+    /// [`Self::uv_turn`] of a rotation of `radians` and its cosine and sine (the caller's, so this crate needs no
+    /// maths library): `[0, 0]` for a rotation of 0 or one that is not a number (no rotation: the record as before
+    /// the column had a rotation), else `[cos, sin]`.
+    pub fn uv_turn_of(radians: f32, cos: f32, sin: f32) -> [f32; 2] {
+        if radians == 0.0 || !radians.is_finite() {
+            [0.0, 0.0]
+        } else {
+            [cos, sin]
+        }
     }
 
     /// The uniform's 20 floats.
@@ -376,15 +391,15 @@ impl MaterialValues {
         out[11] = self.alpha_cutoff;
         out[12] = self.reactive;
         out[13] = self.dielectric_f0;
-        out[14] = 0.0;
-        out[15] = 0.0;
+        out[14] = self.uv_turn[0];
+        out[15] = self.uv_turn[1];
         out[16..20].copy_from_slice(&self.uv_transform);
     }
 }
 
 impl Default for MaterialValues {
     /// A white, dielectric (metal 0, the engine's default metalness: `src/engine/models/surfaces.ts` 70 and 186),
-    /// fully rough material with untransformed UVs.
+    /// fully rough material with untransformed, unrotated UVs.
     fn default() -> Self {
         MaterialValues {
             base_colour: [1.0; 4],
@@ -396,6 +411,7 @@ impl Default for MaterialValues {
             reactive: 0.0,
             dielectric_f0: Self::DIELECTRIC_F0,
             uv_transform: [1.0, 1.0, 0.0, 0.0],
+            uv_turn: [0.0, 0.0],
         }
     }
 }

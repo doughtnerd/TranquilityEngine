@@ -9,8 +9,8 @@
 //! `#5` `LodGroup.level`, `#6` `LodGroup.hidden` with the `HIDDEN_*` constants; `#7` `DrawLogEntry.viewport` with
 //! `draw_log_flags::VIEWPORT_SET`, `#8` `DrawLogEntry.scissor` with `SCISSOR_SET` (appended: the record grows from 40
 //! bytes to 80); `#9` the material textures' `TEXTURE_FORMAT_*` and `TEXTURE_GENERATE_MIPS`, `#10` the exports
-//! `texture_stage` (A1) and `texture_free` (A2), appended (their bodies come with task C15's merge). Revision 9 adds no
-//! record, table or flag set; `Diagnostics.shaders_made` is revision 7's word, filled from revision 9 on
+//! `texture_stage` (A1) and `texture_free` (A2), appended (their bodies come with task C15's merge); `#11` the sampler
+//! bit `material_sampler::MIRROR` (wave 3's review). Revision 9 adds no record, table or flag set; `Diagnostics.shaders_made` is revision 7's word, filled from revision 9 on
 //! (`render-core`'s tests).
 
 #[path = "../../../../common/wire/tests/support/c_check.rs"]
@@ -22,7 +22,9 @@ use myco_wire::gen::c::header;
 use myco_wire::gen::{camel, outputs, screaming};
 use myco_wire::{Heat, Scalar, TableDesc, WireRecord, Writer};
 use render_abi::exports::{write_typescript, Class, EXPORTS};
-use render_abi::tables::{draw_log_flags, hidden, mesh_vertex_layout, texture_format, tone_curve};
+use render_abi::tables::{
+    draw_log_flags, hidden, material_sampler, mesh_vertex_layout, texture_format, tone_curve,
+};
 use render_abi::{
     Diagnostics, DrawLogEntry, FrameSettings, LodGroup, Material, View, ViewRequest, CONSTS, FAMILY,
 };
@@ -462,5 +464,31 @@ fn the_texture_exports_are_appended_with_their_classes() {
             texture_format::GENERATE_MIPS
         ],
         [1, 2, 0]
+    );
+}
+
+#[test]
+fn the_sampler_bit_mirror_is_bit_3_beside_revision_8s() {
+    // #11: in the declarations, the TypeScript and the header; revision 8's bits where they were
+    assert_eq!(
+        [
+            material_sampler::CLAMP_U,
+            material_sampler::CLAMP_V,
+            material_sampler::NEAREST,
+            material_sampler::MIRROR
+        ],
+        [1, 2, 4, 8]
+    );
+    let ts = typescript();
+    let at = ts
+        .find("export const MATERIAL_SAMPLER = {")
+        .expect("MATERIAL_SAMPLER");
+    let block = &ts[at..at + ts[at..].find("} as const;").unwrap()];
+    assert!(block.contains("MIRROR: 0x8,"), "{block}");
+    let defines = c_defines();
+    assert_eq!(
+        c_check::value(&defines, "RENDER_MATERIAL_SAMPLER_MIRROR"),
+        8,
+        "the header"
     );
 }

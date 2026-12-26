@@ -11,8 +11,8 @@
 //! batch, all of the range's instances that the view sees in one instanced draw; and it asks the manager for each draw's
 //! pipeline key ([`Pipelines::request`]) before the manager is serviced. [`execute`] makes what the pass keeps on the
 //! device (the first frame on a device), uploads the frame's view, material and instance records, and records one render
-//! pass with every view in its own rectangle (`View.rect` in canvas pixels, a viewport and a scissor, rounded as
-//! `passes/present.rs` rounds), more than one only when the commands outgrow their room (the later ones load).
+//! pass with every view in its own rectangle (`View.rect` in canvas pixels, a viewport and a scissor, rounded by
+//! `passes/rect.rs` as the tone map and present round), more than one only when the commands outgrow their room (the later ones load).
 //!
 //! **What is drawn.** A submesh whose material row is opaque or a cutout and says the core frame can draw it
 //! (`surface_flags::CORE_COMPOSES`); a submesh with no material row draws with the template's default material. A
@@ -26,8 +26,10 @@
 //! instanced draw. A view at or past `CullOut::views` has no bit: every instance of its lists is drawn.
 //!
 //! **Which pipeline.** The key's low ten bits are the template's variant ([`GeometryVariant`]): the mesh's vertex layout
-//! (`NORMAL`, `UV`), the material's surface (`CUTOUT`) and `DOUBLE_SIDED` (`TWO_SIDED`), its maps (below) and
-//! `NORMAL_MAP_GREEN_DOWN` from its surface flags. Two bits say the handedness: a mirroring
+//! (`NORMAL`, `UV`), the material's surface (`CUTOUT`) and `DOUBLE_SIDED` (`TWO_SIDED`), its maps (below), and
+//! `NORMAL_MAP_GREEN_DOWN` and `VERTEX_COLOR` (with a mesh whose layout has colours) from its surface flags. A bit says
+//! the mesh's vertices carry a colour (`KEY_COLOUR_BYTES`), so the vertex buffer's stride is the layout's for all eight
+//! layouts, whether or not the variant reads the colour (`vertex_layout`). Two bits say the handedness: a mirroring
 //! matrix turns a triangle's winding, so a range whose visible instances all mirror is drawn with the front face turned
 //! round, and a range with both kinds twice, each draw leaving the other kind out in the vertex stage (`vertex_plain`,
 //! `vertex_mirrored`), as the cascades' pass does. The bits above are the generation of the pass's bind-group layouts:
@@ -44,8 +46,16 @@
 //! plans with what the row's last binding answered (and a handle that is not 0); when `execute` finds the binding
 //! changed (a texture whole this frame, or gone), the draw takes the variant of what is bound now, asked for with the
 //! planned pipeline as its fallback, so the frame a texture is whole it draws textured if that pipeline is ready and
-//! with the planned one if not: never a skipped draw, never a wrong picture (the fallback textures are what "no
-//! texture" reads: a factor times white, the geometric normal).
+//! with the planned one if not. For an opaque surface that is never a skipped draw and never a wrong picture: the
+//! fallback textures are what "no texture" reads (a factor times white, the geometric normal).
+//!
+//! **A cutout waits for its base colour.** A cutout's alpha is its base colour texture's: with the white fallback it
+//! is 1 and nothing is discarded, so the cutout would draw as a solid card. A cutout draw whose row names a base colour
+//! texture (a handle that is not 0, on a mesh with a UV set) is planned with the base map's variant, and its fallback
+//! keeps the base map (only the other maps may be missing from it); a frame whose binding has not bound the base
+//! texture (still streaming in, freed, or a device that replaced the one before) skips the draw and counts it with
+//! the draws whose pipeline is not ready (`Diagnostics.pipeline_skipped_draws`), as does a frame whose textured
+//! pipeline is not ready yet. It is never drawn with the fallback.
 //!
 //! **Not ready is not an error.** A draw whose pipeline is not ready is skipped and counted by the manager
 //! ([`Pipelines::resolve`]: `Diagnostics.pipeline_skipped_draws`) and drawn the frame it is; nothing waits. A pass the
@@ -82,6 +92,7 @@ use render_shader::geometry::{
     MATERIAL_TEXTURES, VIEW_BYTES,
 };
 
+use super::rect::view_pixels;
 use super::CoreFrame;
 use crate::gpu::{BindEntry, Label, PooledBuffer};
 use crate::graph::{names, GraphState, PassId, PassKind, TextureDecl};
@@ -133,8 +144,13 @@ const KEY_MIRRORED: u32 = 1 << VARIANT_BITS;
 /// A key's bit: the range has both kinds, and this draw takes one of them (`vertex_plain`, or with
 /// [`KEY_MIRRORED`] `vertex_mirrored`).
 const KEY_SPLIT: u32 = 1 << (VARIANT_BITS + 1);
+/// A key's bit: the mesh's vertices carry a colour (its layout's last four floats), whether or not the variant reads
+/// it ([`GeometryVariant::VERTEX_COLOR`] follows the material's flag): the vertex buffer's stride counts its bytes.
+const KEY_COLOUR_BYTES: u32 = 1 << (VARIANT_BITS + 2);
+/// A key's bits beyond its variant, below the generation.
+const KEY_EXTRA: u32 = KEY_MIRRORED | KEY_SPLIT | KEY_COLOUR_BYTES;
 /// Bits of a key's local value below the generation.
-const GENERATION_SHIFT: u32 = VARIANT_BITS + 2;
+const GENERATION_SHIFT: u32 = VARIANT_BITS + 3;
 /// The generations a key holds.
 const GENERATIONS: u32 = 1 << (keys::LOCAL_BITS - GENERATION_SHIFT);
 
@@ -165,12 +181,18 @@ struct Draw {
     instances: u32,
     /// The material row whose values the draw reads; 0: the default material.
     material: u32,
-    /// The variant's bits but the maps, and the key's handedness bits.
+    /// The variant's bits but the maps, and the key's bits beyond the variant ([`KEY_EXTRA`]: the handedness and
+    /// the colour bytes).
     variant: u16,
     handed: u32,
     /// The maps the draw was planned with (bit `t`: `MATERIAL_TEXTURES[t]` bound).
     maps: u8,
+    /// A cutout whose row names a base colour texture: drawn only with that texture bound ([`BASE_MAP`]).
+    needs_base: bool,
 }
+
+/// The maps' bit of the base colour texture (`MATERIAL_TEXTURE_BASE_COLOR`, `MATERIAL_TEXTURES[0]`).
+const BASE_MAP: u8 = 1 << 0;
 
 /// One view's part of the frame's draws.
 #[derive(Clone, Copy, Debug, Default)]
@@ -274,33 +296,14 @@ fn key(generation: u32, local: u32) -> Option<u32> {
     keys::key(keys::Pass::Gbuffer, generation << GENERATION_SHIFT | local)
 }
 
-/// A key's generation, handedness bits and variant.
+/// A key's generation, bits beyond the variant ([`KEY_EXTRA`]) and variant.
 fn parts(key: u32) -> (u32, u32, GeometryVariant) {
     let local = keys::local(key);
     (
         local >> GENERATION_SHIFT,
-        local & (KEY_MIRRORED | KEY_SPLIT),
+        local & KEY_EXTRA,
         GeometryVariant::new((local & ((1 << VARIANT_BITS) - 1)) as u16),
     )
-}
-
-/// Where a view of rectangle `rect` (x, y, width, height as fractions of the canvas, from the bottom left: `View.rect`)
-/// draws on targets of `size` pixels: x, y, width, height in pixels from the top left, its edges rounded to whole
-/// pixels (so views that share an edge share it exactly) and clamped to the targets, as `passes/present.rs` rounds.
-/// `None` for a rectangle that covers no pixel (or is not a number).
-fn viewport_pixels(rect: [f32; 4], size: [u32; 2]) -> Option<[u32; 4]> {
-    let edge = |fraction: f32, size: u32| -> u32 {
-        let pixels = fraction * size as f32;
-        if pixels.is_nan() || pixels <= 0.0 {
-            0
-        } else {
-            (libm::roundf(pixels) as u32).min(size)
-        }
-    };
-    let [x, y, w, h] = rect;
-    let (left, right) = (edge(x, size[0]), edge(x + w, size[0]));
-    let (top, bottom) = (edge(1.0 - (y + h), size[1]), edge(1.0 - y, size[1]));
-    (right > left && bottom > top).then_some([left, top, right - left, bottom - top])
 }
 
 /// The camera's position of a world-to-view matrix (column-major, rigid): `-Rᵀ t`.
@@ -550,6 +553,16 @@ fn write_material(state: &mut GbufferState, frame: &FrameContext, row: u32) {
                     materials.column(Material::f0_factor)[at],
                 ),
                 uv_transform: materials.column(Material::uv_transform)[at],
+                // Babylon's `wAng` (the host writes the offsets for a rotation before the scale and the offset)
+                uv_turn: {
+                    let radians = materials.column(Material::uv_rotation)[at];
+                    let turn = f64::from(radians);
+                    MaterialValues::uv_turn_of(
+                        radians,
+                        libm::cos(turn) as f32,
+                        libm::sin(turn) as f32,
+                    )
+                },
             }
         }
     };
@@ -720,6 +733,12 @@ fn plan_pass(
         if mesh_vertex_layout::has_uv(layout) {
             of_mesh |= GeometryVariant::UV;
         }
+        // the vertex colours' bytes are in the buffer whether or not the material reads them
+        let colour_bytes = if mesh_vertex_layout::has_color(layout) {
+            KEY_COLOUR_BYTES
+        } else {
+            0
+        };
         let index_u32 = c.mesh_index_format[mesh_row] == mesh_index_format::U32;
         let material_base = index_of(c.batch_material[batch]);
         let material_count = u32::from(c.batch_material_count[batch]).max(1);
@@ -747,6 +766,7 @@ fn plan_pass(
             let mut variant = of_mesh;
             let mut flags = 0u32;
             let mut maps = 0u8;
+            let mut needs_base = false;
             if material != 0 {
                 let at = material as usize;
                 let surface = c.material_surface[at];
@@ -765,12 +785,28 @@ fn plan_pass(
                 if c.material_surface_flags[at] & surface_flags::NORMAL_MAP_GREEN_DOWN != 0 {
                     variant |= GeometryVariant::NORMAL_MAP_GREEN_DOWN;
                 }
+                // the mesh's colours multiply the base colour where the material says so (Babylon's VERTEXCOLOR)
+                if colour_bytes != 0
+                    && c.material_surface_flags[at] & surface_flags::VERTEX_COLOR != 0
+                {
+                    variant |= GeometryVariant::VERTEX_COLOR;
+                }
                 // the maps the row's last binding bound, of the textures it still names
                 maps = state.material_maps.get(at).copied().unwrap_or(0);
                 for (texture, handles) in c.material_textures.iter().enumerate() {
                     if handles.get(at).is_none_or(|&handle| handle == 0) {
                         maps &= !(1 << texture);
                     }
+                }
+                // a cutout reads its alpha from its base colour texture: it is planned with it, and drawn only when
+                // it is bound (`bind_materials`)
+                needs_base = surface == material_surface::CUTOUT
+                    && variant & GeometryVariant::UV != 0
+                    && c.material_textures[0]
+                        .get(at)
+                        .is_some_and(|&handle| handle != 0);
+                if needs_base {
+                    maps |= BASE_MAP;
                 }
             }
             // the records: this range's, packed again only for a submesh whose geometry flags differ
@@ -797,9 +833,11 @@ fn plan_pass(
                 if kinds & kind == 0 || state.draws.len() == state.draws.capacity() {
                     continue;
                 }
-                let handed = split | if kind == MIRRORED { KEY_MIRRORED } else { 0 };
+                let handed = colour_bytes | split | if kind == MIRRORED { KEY_MIRRORED } else { 0 };
                 let local = local_of(variant, maps, handed);
-                let fallback = (maps != 0).then(|| local_of(variant, 0, handed));
+                // the fallback leaves out the maps that may be missing: every one, but a cutout's base colour
+                let floor = if needs_base { BASE_MAP } else { 0 };
+                let fallback = (maps != floor).then(|| local_of(variant, floor, handed));
                 let slot = slot_of(state, pipelines, local, fallback);
                 state.draws.push(Draw {
                     slot,
@@ -814,6 +852,7 @@ fn plan_pass(
                     variant,
                     handed,
                     maps,
+                    needs_base,
                 });
             }
         }
@@ -859,7 +898,7 @@ pub fn setup(
         {
             continue;
         }
-        let Some(rect) = viewport_pixels(c.view_rect[view], size) else {
+        let Some(rect) = view_pixels(c.view_rect[view], size) else {
             continue;
         };
         write_view(state, &c, view);
@@ -1193,8 +1232,9 @@ fn bind_material<D: Device>(
 /// Binds each material row the frame draws, once ([`bind_material`]: from the context's cache, so a group is made only
 /// when a texture's view changed), and keeps the maps it bound for the next `setup`. A draw planned with other maps
 /// than its row binds now takes the key of what is bound, asked for with its planned slot as the fallback: the frame a
-/// texture is whole it draws textured when that pipeline is ready and with the planned one until then. A row the device
-/// refused keeps a null group (its draws are skipped). Allocates nothing.
+/// texture is whole it draws textured when that pipeline is ready and with the planned one until then. A cutout draw
+/// whose base colour texture is not bound this frame is skipped and counted (its slot is none: the manager counts it
+/// when it is resolved). A row the device refused keeps a null group (its draws are skipped). Allocates nothing.
 fn bind_materials<D: Device>(state: &mut GbufferState, frame: &mut CoreFrame<'_, D>) {
     let Some(materials) = state.material_buffer else {
         return;
@@ -1216,6 +1256,11 @@ fn bind_materials<D: Device>(state: &mut GbufferState, frame: &mut CoreFrame<'_,
             }
         }
         let maps = state.material_maps[row];
+        if draw.needs_base && maps & BASE_MAP == 0 {
+            // a cutout with the white fallback for its alpha would draw as a solid card: skipped, counted
+            state.draws[at].slot = NO_SLOT;
+            continue;
+        }
         if maps == draw.maps || draw.slot == NO_SLOT {
             continue;
         }
@@ -1416,6 +1461,65 @@ pub fn execute<D: Device>(state: &mut GbufferState, frame: &mut CoreFrame<'_, D>
     }
 }
 
+/// The vertex buffer of a key's `variant` and colour bytes (`colour`): its stride and its attributes, written into
+/// `out`, and how many. The buffer is `render_abi`'s `mesh_vertex_layout`: 32-bit floats interleaved as the position,
+/// the normal, one UV set and the colour, each present or not (the variant's `NORMAL` and `UV` are the mesh's own), so
+/// the stride is the layout's whatever the variant reads; the colour (location 3) is an attribute only of a variant
+/// with [`GeometryVariant::VERTEX_COLOR`], else its bytes are stepped over.
+fn vertex_layout(
+    variant: GeometryVariant,
+    colour: bool,
+    out: &mut [VertexAttribute; 4],
+) -> (u32, usize) {
+    use render_shader::geometry::location;
+    let normal = variant.has(GeometryVariant::NORMAL);
+    let uv = variant.has(GeometryVariant::UV);
+    let mut layout = 0u16;
+    if uv {
+        layout |= mesh_vertex_layout::POSITION_UV;
+    }
+    if normal {
+        layout |= mesh_vertex_layout::POSITION_NORMAL;
+    }
+    if colour {
+        layout |= mesh_vertex_layout::POSITION_COLOR;
+    }
+    let stride = mesh_vertex_layout::stride(layout).unwrap_or(12);
+    out[0] = VertexAttribute {
+        location: location::POSITION,
+        offset: 0,
+        format: VertexFormat::Float32x3,
+    };
+    let (mut count, mut offset) = (1, 12u32);
+    if normal {
+        out[count] = VertexAttribute {
+            location: location::NORMAL,
+            offset,
+            format: VertexFormat::Float32x3,
+        };
+        count += 1;
+        offset += 12;
+    }
+    if uv {
+        out[count] = VertexAttribute {
+            location: location::UV,
+            offset,
+            format: VertexFormat::Float32x2,
+        };
+        count += 1;
+        offset += 8;
+    }
+    if colour && variant.has(GeometryVariant::VERTEX_COLOR) {
+        out[count] = VertexAttribute {
+            location: location::COLOUR,
+            offset,
+            format: VertexFormat::Float32x4,
+        };
+        count += 1;
+    }
+    (stride, count)
+}
+
 /// The front face, cull mode and vertex entry of a key's handedness bits and variant. The engine's meshes wind
 /// clockwise seen from the front in clip space (y up); the device judges the winding in framebuffer space (y down),
 /// where the same triangle is counter-clockwise. The core's targets are drawn unflipped, so a plain instance's front
@@ -1488,32 +1592,13 @@ impl PipelineSource for GbufferState {
             return make(&keys::unmade(shader));
         }
         let (_, handed, variant) = parts(key);
-        let normal = variant.has(GeometryVariant::NORMAL);
-        let uv = variant.has(GeometryVariant::UV);
-        let position = VertexAttribute {
-            location: render_shader::geometry::location::POSITION,
+        let mut attributes = [VertexAttribute {
+            location: 0,
             offset: 0,
             format: VertexFormat::Float32x3,
-        };
-        let mut attributes = [position; 3];
-        let mut count = 1;
-        if normal {
-            attributes[count] = VertexAttribute {
-                location: render_shader::geometry::location::NORMAL,
-                offset: 12,
-                format: VertexFormat::Float32x3,
-            };
-            count += 1;
-        }
-        if uv {
-            attributes[count] = VertexAttribute {
-                location: render_shader::geometry::location::UV,
-                offset: if normal { 24 } else { 12 },
-                format: VertexFormat::Float32x2,
-            };
-            count += 1;
-        }
-        let stride = 12 + if normal { 12 } else { 0 } + if uv { 8 } else { 0 };
+        }; 4];
+        let (stride, count) =
+            vertex_layout(variant, handed & KEY_COLOUR_BYTES != 0, &mut attributes);
         let buffers = [VertexBufferLayout {
             stride,
             step: VertexStep::Vertex,
@@ -1554,26 +1639,95 @@ impl PipelineSource for GbufferState {
 
 #[cfg(test)]
 mod tests {
-    use super::{eye_of, key, parts, viewport_pixels, KEY_MIRRORED, KEY_SPLIT};
+    use super::{eye_of, key, parts, vertex_layout, KEY_MIRRORED, KEY_SPLIT};
+    use alloc::vec::Vec;
+    use render_abi::tables::mesh_vertex_layout;
+    use render_device::{VertexAttribute, VertexFormat};
     use render_shader::geometry::GeometryVariant;
 
     #[test]
-    fn a_views_rectangle_from_the_bottom_left_is_its_pixels_from_the_top_left_rounded() {
-        assert_eq!(
-            viewport_pixels([0.0, 0.0, 0.5, 1.0], [640, 360]),
-            Some([0, 0, 320, 360])
-        );
-        assert_eq!(
-            viewport_pixels([0.5, 0.0, 0.5, 1.0], [640, 360]),
-            Some([320, 0, 320, 360])
-        );
-        // the top half of a 101-pixel canvas: the edge rounds to the same pixel either view draws to
-        assert_eq!(
-            viewport_pixels([0.0, 0.5, 1.0, 0.5], [10, 101]),
-            Some([0, 0, 10, 51])
-        );
-        assert_eq!(viewport_pixels([0.0, 0.0, 0.0, 1.0], [640, 360]), None);
-        assert_eq!(viewport_pixels([f32::NAN, 0.0, 1.0, 1.0], [640, 360]), None);
+    fn every_vertex_layout_has_its_stride_and_offsets_and_the_colour_only_where_the_variant_reads_it(
+    ) {
+        // (layout, the attributes' locations and offsets) with the variant reading the colour where there is one
+        let all = [
+            (mesh_vertex_layout::POSITION, 12, &[(0, 0)][..]),
+            (mesh_vertex_layout::POSITION_UV, 20, &[(0, 0), (2, 12)][..]),
+            (
+                mesh_vertex_layout::POSITION_NORMAL,
+                24,
+                &[(0, 0), (1, 12)][..],
+            ),
+            (
+                mesh_vertex_layout::POSITION_NORMAL_UV,
+                32,
+                &[(0, 0), (1, 12), (2, 24)][..],
+            ),
+            (
+                mesh_vertex_layout::POSITION_COLOR,
+                28,
+                &[(0, 0), (3, 12)][..],
+            ),
+            (
+                mesh_vertex_layout::POSITION_UV_COLOR,
+                36,
+                &[(0, 0), (2, 12), (3, 20)][..],
+            ),
+            (
+                mesh_vertex_layout::POSITION_NORMAL_COLOR,
+                40,
+                &[(0, 0), (1, 12), (3, 24)][..],
+            ),
+            (
+                mesh_vertex_layout::POSITION_NORMAL_UV_COLOR,
+                48,
+                &[(0, 0), (1, 12), (2, 24), (3, 32)][..],
+            ),
+        ];
+        let blank = VertexAttribute {
+            location: 99,
+            offset: 0,
+            format: VertexFormat::Float32,
+        };
+        for (layout, stride, want) in all {
+            assert_eq!(mesh_vertex_layout::stride(layout), Some(stride));
+            let colour = mesh_vertex_layout::has_color(layout);
+            let mut bits = 0;
+            if mesh_vertex_layout::has_normal(layout) {
+                bits |= GeometryVariant::NORMAL;
+            }
+            if mesh_vertex_layout::has_uv(layout) {
+                bits |= GeometryVariant::UV;
+            }
+            for reads in [true, false] {
+                let variant = GeometryVariant::new(if reads && colour {
+                    bits | GeometryVariant::VERTEX_COLOR
+                } else {
+                    bits
+                });
+                let mut out = [blank; 4];
+                let (got_stride, count) = vertex_layout(variant, colour, &mut out);
+                assert_eq!(got_stride, stride, "layout {layout}");
+                let got: Vec<(u32, u32)> = out[..count]
+                    .iter()
+                    .map(|a| (a.location, a.offset))
+                    .collect();
+                // without the variant's colour, its bytes are stepped over: the same stride, no location 3
+                let expect: Vec<(u32, u32)> = want
+                    .iter()
+                    .copied()
+                    .filter(|&(location, _)| reads || location != 3)
+                    .collect();
+                assert_eq!(got, expect, "layout {layout}, reads {reads}");
+                for a in &out[..count] {
+                    let format = match a.location {
+                        0 | 1 => VertexFormat::Float32x3,
+                        2 => VertexFormat::Float32x2,
+                        _ => VertexFormat::Float32x4,
+                    };
+                    assert_eq!(a.format, format);
+                }
+            }
+        }
     }
 
     #[test]

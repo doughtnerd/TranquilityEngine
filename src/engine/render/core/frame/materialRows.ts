@@ -25,9 +25,22 @@
  *   - the textures: `texture` (sRGB colour), `normalMap` (data), `emissionMap` (colour), `metalRoughMap` (data:
  *     roughness in green, metal in blue, `pbrLayers.ts` 52 to 56) (216 to 235); an unlit shader reads `texture` only (222);
  *   - the texture transform: `tiling` as the scale, offset 0 (`liveTextureTransforms.ts` 89 to 96: `uScale`, `vScale`);
- *   - each texture's sampler from its image's import settings, as a 3D surface reads it (`materialTextures.ts` 145 to
- *     152: `samplingOf(Assets.importSettings(path), "surface")`): `clamp` is `CLAMP_U | CLAMP_V`, a `nearest` filter is
- *     `NEAREST`; a tiled material repeats whatever the image says (`liveTextureTransforms.ts` 95);
+  *   - each texture's sampler from its image's import settings, as a 3D surface reads it (`materialTextures.ts` 145 to
+ *     152: `samplingOf(Assets.importSettings(path), "surface")`), Babylon's `samplingMode` and `WRAP` (28 to 33) as
+ *     the core's sampler bits (`render-core/src/gpu/textures.rs`' table gives the sampler each makes):
+ *
+ *     | Sampling                 | Babylon                                  | Bits                 |
+ *     |--------------------------|------------------------------------------|----------------------|
+ *     | linear, mips linear      | `TRILINEAR_SAMPLINGMODE`                 | none                 |
+ *     | linear, no mips          | `BILINEAR_SAMPLINGMODE`, `noMipmap`      | none, one level      |
+ *     | point, mips nearest      | `NEAREST_NEAREST_MIPNEAREST`             | `NEAREST`            |
+ *     | point, no mips           | `NEAREST_SAMPLINGMODE`, `noMipmap`       | `NEAREST`, one level |
+ *     | wrap `repeat`            | `WRAP_ADDRESSMODE`                       | none                 |
+ *     | wrap `clamp`             | `CLAMP_ADDRESSMODE`                      | `CLAMP_U \| CLAMP_V` |
+ *     | wrap `mirror`            | `MIRROR_ADDRESSMODE`                     | `MIRROR`             |
+ *
+ *     "One level": `materialTextures.ts` makes an image whose mips are off with one level, as Babylon's `noMipmap`
+ *     texture has. A tiled material repeats whatever the image says (`liveTextureTransforms.ts` 95);
  *   - `reactive` and the transparent depth prepass from the surface it resolves to (`materialSurface.ts` 14);
  *   - the normal map's convention from its import settings (`normalMapGreen: "down"` sets `NORMAL_MAP_GREEN_DOWN`).
  *     Babylon's 3D materials ignore that setting (only `materials2D.ts` 262 reads it): this is the column's meaning.
@@ -112,6 +125,11 @@ export interface MaterialTextureSource {
   release(texture: MaterialTextureRef, usage: TextureUsage): void;
   /** Moves whenever a texture this source was asked for gets (or loses) its handle. */
   readonly version: number;
+  /**
+   * The frame's step, first in the writer's: what the source does each frame (`materialTextures.ts` offers the core
+   * again the levels it has not taken). Nothing to do: nothing done, nothing allocated.
+   */
+  step?(): void;
 }
 
 /** A source's maker, given the surface's context. */
@@ -343,6 +361,7 @@ class MaterialRows implements RowWriter, MaterialRuns {
   /** The frame's step: the rows of the material files that changed, and of the textures that arrived. */
   write(): void {
     if (writers.get(this.context.host) !== this) return;
+    this.textures.step?.();
     const assets = Assets._version;
     if (assets !== this.assets) {
       this.assets = assets;
@@ -506,7 +525,9 @@ class MaterialRows implements RowWriter, MaterialRuns {
         const settings = Assets.importSettings(image);
         const sampling = samplingOf(settings, "surface");
         let bits = 0;
+        // the header's table; a tiled texture repeats (`liveTextureTransforms.ts` 95)
         if (sampling.wrap === "clamp" && !tiled) bits |= MATERIAL_SAMPLER.CLAMP_U | MATERIAL_SAMPLER.CLAMP_V;
+        if (sampling.wrap === "mirror" && !tiled) bits |= MATERIAL_SAMPLER.MIRROR;
         if (sampling.filter === "nearest") bits |= MATERIAL_SAMPLER.NEAREST;
         sampler |= bits << (TEXTURE_SLOTS[t]! * MATERIAL_SAMPLER_BITS);
         if (t === 1 && settings.normalMapGreen === "down") flags |= SURFACE_FLAGS.NORMAL_MAP_GREEN_DOWN;
@@ -555,7 +576,10 @@ class MaterialRows implements RowWriter, MaterialRuns {
       // A transform an animation drives is live on Babylon's textures (`modelMaterials.ts` 139): `babylonUv`
       // (`babylon/textureTransform.ts` 40 to 52; not imported: nothing under `render/babylon/`), unflipped (a
       // compressed image, whose flip is in its matrix, is the fallback here), with `wAng` the rotation (50, set at
-      // `liveTextureTransforms.ts` 57, centre 0).
+      // `liveTextureTransforms.ts` 57, centre 0). Babylon's matrix then rotates about the UV origin, scales and
+      // offsets, which the geometry template's `transform_uv` does with these columns (`uvRotation` as its cosine and
+      // sine, `native/render/shaders/geometry.wgsl`):
+      //   u' = uScale * (cos * u - sin * v) + uOffset,   v' = vScale * (sin * u + cos * v) + vOffset.
       const c = Math.cos(live.rotation), sn = Math.sin(live.rotation), sx = live.scale[0], sy = live.scale[1];
       uv[0] = sx;
       uv[1] = sy;

@@ -194,6 +194,38 @@ fn each_draw_is_a_fullscreen_triangle_of_the_agx_pipeline_reading_the_scene_colo
 }
 
 #[test]
+fn each_view_draws_in_its_rounded_rectangle_with_a_scissor_and_two_halves_of_an_odd_width_meet() {
+    // the ruling on where a view draws: the view's rectangle in whole pixels (`passes/rect.rs`), a viewport and a
+    // scissor; two halves of a 641-pixel surface share the edge at 321, so no column is drawn twice or left out
+    let mut core = common::core();
+    core.graph.set_surface_size(641, 361);
+    let mut device = NullDevice::new();
+    for number in 1..=3 {
+        draw_frame(&mut core, &mut device, number, &SPLIT, 1.0);
+    }
+    let log = device.log();
+    let pass = *tonemap_passes(log).last().unwrap();
+    let rects: Vec<_> = pass
+        .draws
+        .iter()
+        .map(|draw| (draw.viewport, draw.scissor))
+        .collect();
+    assert_eq!(
+        rects,
+        [
+            (
+                Some([0.0, 0.0, 321.0, 361.0, 0.0, 1.0]),
+                Some([0, 0, 321, 361])
+            ),
+            (
+                Some([321.0, 0.0, 320.0, 361.0, 0.0, 1.0]),
+                Some([321, 0, 320, 361])
+            ),
+        ]
+    );
+}
+
+#[test]
 fn only_the_views_that_end_on_a_canvas_and_cover_a_pixel_are_drawn() {
     let views: [ViewRow; 6] = [
         (0, [0.0, 0.0, 1.0, 1.0]),     // a camera

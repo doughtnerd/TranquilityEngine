@@ -9,7 +9,10 @@
 //! Order of a texture's calls: `texture_alloc(w, h, 1, fmt, mips)`, then per level the host sends
 //! `texture_stage(len)` (an address), its bytes written there, `texture_write(tex, mip, address, len)`; last
 //! `texture_free(tex)`. On a replaced device the handle stays and the texture is drawn with the fallback until the host
-//! writes its levels again.
+//! writes its levels again. `texture_write` says whether it took the level (1) or not (0: no device yet, a handle not
+//! live, a level the texture has not or a length that is not the level's); the host keeps a level not taken and offers
+//! it again (`frame/materialTextures.ts`), so an image decoded before the first device attaches is whole once one
+//! does.
 
 use render_core::address;
 
@@ -38,19 +41,22 @@ pub extern "C" fn texture_stage(len: u32) -> u32 {
     with(0, |i| address(i.core.gpu.context.texture_stage(len)))
 }
 
-/// `texture_write(tex, mip, ptr, len)` (A2): `len` bytes at `ptr` (a `texture_stage` block, or any of the module's
-/// memory) into level `mip` of texture `tex`: the level's texels, rows top to bottom as sampled, `width × 4` bytes a
-/// row. Does nothing without a device or for a write the table refuses (a level the core makes, a length that is not
-/// the level's: `GpuContext::texture_write`).
+/// `texture_write(tex, mip, ptr, len) -> u32` (A2): `len` bytes at `ptr` (a `texture_stage` block, or any of the
+/// module's memory) into level `mip` of texture `tex`: the level's texels, rows top to bottom as sampled, `width × 4`
+/// bytes a row. Returns 1 when the level was taken; 0 when not: no core, no device yet, a write the table refuses (a
+/// handle not live, a level the texture has not or the core makes, a length that is not the level's) or one the device
+/// refused (`GpuContext::texture_write`). Without a device the staging block is kept, for the host to offer the level
+/// again into the same block; a write with a device gives it back.
 #[cfg_attr(target_arch = "wasm32", no_mangle)]
-pub extern "C" fn texture_write(tex: u32, mip: u32, ptr: u32, len: u32) {
+pub extern "C" fn texture_write(tex: u32, mip: u32, ptr: u32, len: u32) -> u32 {
     // SAFETY: the boundary's contract (see `bytes`).
     let data = unsafe { bytes(ptr, len) };
-    with((), |i| {
-        if let Some(device) = i.device.device_mut() {
-            let _ = i.core.gpu.context.texture_write(device, tex, mip, data);
+    with(0, |i| match i.device.device_mut() {
+        Some(device) => {
+            u32::from(i.core.gpu.context.texture_write(device, tex, mip, data) == Status::Ok)
         }
-    });
+        None => 0,
+    })
 }
 
 /// `texture_free(tex) -> u32` (A2; this task's, for revision 9's list): ends texture `tex` (destroyed on the device);

@@ -7,7 +7,8 @@
 //! **A frame.** [`setup`] declares the read of `scene_colour` and makes `finish` at the surface's size, cleared to
 //! opaque black, and asks the pipeline manager for the key of each curve a shown view draws with. [`execute`] draws, in
 //! one render pass, one full-screen triangle a view that ends on a canvas (a camera, the scene view, a preview; not a
-//! render texture's or a probe's view), in the view's rectangle (`View.rect`), with the view's own curve and exposure,
+//! render texture's or a probe's view), in the view's rectangle (`View.rect` in whole pixels, a viewport and a scissor,
+//! rounded by `passes/rect.rs` as the geometry pass and present round), with the view's own curve and exposure,
 //! in view-row order; outside every view the finish keeps the clear. A draw whose pipeline is not ready is skipped and
 //! counted by the manager ([`Pipelines::resolve`]), never waited for: the finish is then the clear there. The pass is
 //! timed under `PASS_NAME_TONEMAP`.
@@ -44,6 +45,7 @@ use render_device::{
     TextureViewDimension, Topology,
 };
 
+use super::rect::view_pixels;
 use super::CoreFrame;
 use crate::gpu::{BindEntry, GpuContext, Label, PooledBuffer};
 use crate::graph::{names, GraphState, PassId, TextureDecl};
@@ -78,8 +80,8 @@ const VALUES_BYTES: u64 = 16;
 /// every device meets (256), the step a dynamic offset takes.
 pub const VALUES_STRIDE: u64 = 256;
 /// Commands a view at most: the pipeline (when its curve is not the draw before's), the bind group at the view's
-/// offset, the viewport and the draw.
-const COMMANDS_A_VIEW: usize = 4;
+/// offset, the viewport, the scissor and the draw.
+const COMMANDS_A_VIEW: usize = 5;
 
 /// The pass's state across frames.
 #[derive(Debug)]
@@ -156,24 +158,6 @@ fn tone_values(exposure: f32) -> [u8; VALUES_BYTES as usize] {
     let mut bytes = [0; VALUES_BYTES as usize];
     bytes[..4].copy_from_slice(&exposure.to_le_bytes());
     bytes
-}
-
-/// The pixels of a view's rectangle (`View.rect`: x, y, width, height as fractions from the bottom left) on a target of
-/// `size`, as a viewport from the top left (x, y, width, height), kept inside the target; `None` when it covers no
-/// pixel.
-fn viewport(rect: [f32; 4], size: [u32; 2]) -> Option<[f32; 4]> {
-    let [x, y, w, h] = rect;
-    let (width, height) = (size[0] as f32, size[1] as f32);
-    let x0 = (x * width).clamp(0.0, width);
-    let x1 = ((x + w) * width).clamp(0.0, width);
-    let y0 = ((1.0 - y - h) * height).clamp(0.0, height);
-    let y1 = ((1.0 - y) * height).clamp(0.0, height);
-    // `>` is false for NaN: a rectangle that is not finite covers nothing
-    if x1 - x0 > 0.0 && y1 - y0 > 0.0 {
-        Some([x0, y0, x1 - x0, y1 - y0])
-    } else {
-        None
-    }
 }
 
 /// Grows the render pass's commands to [`COMMANDS_A_VIEW`] a view of `capacities` and its offsets to one a view, and
@@ -411,7 +395,8 @@ pub fn execute<D: Device>(state: &mut TonemapState, frame: &mut CoreFrame<'_, D>
         if !SHOWN_KINDS.contains(&kinds[row]) {
             continue;
         }
-        let Some([x, y, width, height]) = viewport(rects[row], size) else {
+        // the view's rectangle in whole pixels, a viewport and a scissor (the ruling on where a view draws)
+        let Some([x, y, width, height]) = view_pixels(rects[row], size) else {
             continue;
         };
         // resolved once a draw, so each draw skipped is counted
@@ -445,12 +430,18 @@ pub fn execute<D: Device>(state: &mut TonemapState, frame: &mut CoreFrame<'_, D>
         });
         state.offsets.push(offset as u32);
         state.commands.push(PassCommand::SetViewport {
+            x: x as f32,
+            y: y as f32,
+            width: width as f32,
+            height: height as f32,
+            min_depth: 0.0,
+            max_depth: 1.0,
+        });
+        state.commands.push(PassCommand::SetScissor {
             x,
             y,
             width,
             height,
-            min_depth: 0.0,
-            max_depth: 1.0,
         });
         state.commands.push(PassCommand::Draw {
             first_vertex: 0,
@@ -548,7 +539,7 @@ impl PipelineSource for TonemapState {
 
 #[cfg(test)]
 mod tests {
-    use super::{curve_of, tone_values, viewport};
+    use super::{curve_of, tone_values};
 
     fn exposure(value: f32) -> f32 {
         f32::from_le_bytes(tone_values(value)[..4].try_into().unwrap())
@@ -568,30 +559,5 @@ mod tests {
         assert_eq!(exposure(-2.0), 1.0);
         assert_eq!(exposure(f32::NAN), 1.0);
         assert_eq!(exposure(f32::INFINITY), 1.0);
-    }
-
-    #[test]
-    fn a_views_rectangle_from_the_bottom_left_is_a_viewport_from_the_top_left_inside_the_target() {
-        assert_eq!(
-            viewport([0.0, 0.0, 1.0, 1.0], [640, 360]),
-            Some([0.0, 0.0, 640.0, 360.0])
-        );
-        // the left half, bottom quarter
-        assert_eq!(
-            viewport([0.0, 0.0, 0.5, 0.25], [640, 360]),
-            Some([0.0, 270.0, 320.0, 90.0])
-        );
-        // the right half, top half
-        assert_eq!(
-            viewport([0.5, 0.5, 0.5, 0.5], [640, 360]),
-            Some([320.0, 0.0, 320.0, 180.0])
-        );
-        // past the edge: kept inside
-        assert_eq!(
-            viewport([0.75, -0.5, 0.5, 1.0], [400, 200]),
-            Some([300.0, 100.0, 100.0, 100.0])
-        );
-        assert_eq!(viewport([0.0, 0.0, 0.0, 1.0], [640, 360]), None);
-        assert_eq!(viewport([f32::NAN, 0.0, 1.0, 1.0], [640, 360]), None);
     }
 }

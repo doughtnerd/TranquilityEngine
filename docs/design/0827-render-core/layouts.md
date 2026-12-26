@@ -6,7 +6,8 @@ written into it in the commit that makes it. This text was written by task C19 f
 layout revision 7 (`ABI_VERSION` `0x6ef91016`), and brought to **layout revision 8** by task C16 (`0x28a6d418`),
 amended in place by wave 1's review (the material's `f0_factor`; nothing read revision 8 yet):
 `ABI_VERSION` `0xd0f4312b`; then to **layout revision 9** by the core frame's wave 3 (section 10):
-`ABI_VERSION` `0xfede68a0`.
+`ABI_VERSION` `0xfede68a0`, amended in place by wave 3's review (the sampler bit `MIRROR`; nothing shipped revision 9
+yet): `ABI_VERSION` `0xffbc4a4b`.
 
 - **Authority.** The declarations in `native/render/crates/render-abi/src/tables.rs` (and `exports.rs`) are the
   layout; the generated `src/engine/render/core/abi.generated.ts` and `native/render/include/render.h` are written
@@ -1153,6 +1154,7 @@ Each set's bits, by bit number; `Value` is the mask (`1 << bit`). A set's width 
 | 0 | `CLAMP_U` | `0x1` | 8 |
 | 1 | `CLAMP_V` | `0x2` | 8 |
 | 2 | `NEAREST` | `0x4` | 8 |
+| 3 | `MIRROR` | `0x8` | 9 |
 
 ### `draw_log_flags`
 
@@ -1556,7 +1558,7 @@ earlier revisions' tests stands as it was.
 ## 10. Revision 9
 
 The core frame's wave 3 ([its section "Layout revision 9"](../../plans/2026-12-core-frame-wave3.md); `ABI_VERSION`
-`0xd0f4312b` → `0xfede68a0`). It only adds: every column, field and bit of revision 8 keeps its name, type, place and
+`0xd0f4312b` → `0xfede68a0`, then `0xffbc4a4b` with wave 3's review's `MIRROR`). It only adds: every column, field and bit of revision 8 keeps its name, type, place and
 index; one record grew at its end (the draw log's entry). What the wave's passes and the scripts' answers read that revision 8 lacked:
 
 - **The view's tone map.** Two columns after `present_surface` (30 and 31, cold, the host's): `tone_curve` (one of
@@ -1597,9 +1599,16 @@ index; one record grew at its end (the draw log's entry). What the wave's passes
   full chain, made by the core on the GPU from level 0) or `n` (the `n` levels the host writes); 0 when refused. Then
   per level the host writes, **`texture_stage(len) -> address`** (A1, appended): `len` bytes of the module's memory
   for one level, valid until the next `texture_stage`, `texture_write` or `texture_free`, 0 when refused;
-  `texture_write(tex, mip, ptr, len)` (A2): the level's texels, rows top to bottom as sampled, `width × 4` bytes a
-  row. Last **`texture_free(tex) -> status`** (A2, appended): destroys the texture, its slot goes to a later one with
+  `texture_write(tex, mip, ptr, len) -> taken` (A2): the level's texels, rows top to bottom as sampled, `width × 4`
+  bytes a row; 1 when the core took the level, 0 when not (no core, no device yet, a handle not live, a level the
+  texture has not, a length that is not the level's, or the device refused): the host keeps a level not taken and
+  offers it again each frame until it is (wave 3's review; section 5.1 gave it no result). Last **`texture_free(tex) -> status`** (A2, appended): destroys the texture, its slot goes to a later one with
   a new generation; `NotInitialised` without a core, `BadArgument` for a handle not live, `Ok`.
+- **The samplers as Babylon's** (wave 3's review). [`material_sampler`](#material_sampler) gains bit 3, `MIRROR`
+  (mirrored repeat along the axes not clamped: an image whose import settings say `mirror`), and `NEAREST` is read as
+  Babylon's point filter, the nearest texel of the nearest mip level (`NEAREST_NEAREST_MIPNEAREST`), where revision 8
+  read level 0 alone. An image whose import settings turn mips off is made with one level (`texture_alloc`'s `mips`
+  1), as Babylon makes it (`noMipmap`), so either filter reads that level alone.
 - **`Diagnostics.shaders_made`** (revision 7's word) is filled from this revision on: the shader modules the pipeline
   manager made since start (the core frame's passes; the hybrid frame's cascade pass keeps its own, not counted).
 

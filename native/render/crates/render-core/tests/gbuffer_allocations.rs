@@ -4,7 +4,8 @@
 //! no heap of the core's. The test binary counts its own thread's
 //! allocations with its own global allocator, as `graph_allocations.rs` does, leaving out what happens inside the
 //! device (`gbuffer_host::Watched` marks its calls: the null device's log allocates for each pass and draw it records,
-//! which a GPU device does not). One test in the file.
+//! which a GPU device does not). The counts are the test thread's own, so the file's tests run side by side; the
+//! second draws more material rows, each with a group of its own, than the bind-group cache's default slots.
 
 mod gbuffer_host;
 
@@ -139,4 +140,73 @@ fn a_steady_frame_of_the_geometry_pass_allocates_nothing() {
     groups.dedup();
     assert_eq!(groups.len(), 2, "{groups:?}");
     assert_eq!(counted, 0, "allocations in a steady frame");
+}
+
+/// Material rows past the bind-group cache's 128 default slots, each with a texture of its own (so a group of its
+/// own): the frame that first draws them finds room for every group reserved from `capacities.materials`.
+const MANY: usize = 140;
+
+#[test]
+fn a_frame_that_draws_more_material_groups_than_the_default_slots_allocates_nothing() {
+    let mut device = Watched::new();
+    let mut host = Host::new();
+    host.capacities.materials = MANY as u32 + 8;
+    host.capacities.batches = MANY as u32 + 8;
+    host.capacities.drawables = MANY as u32 + 8;
+    host.capacities.submeshes = MANY as u32 + 8;
+    host.capacities.instances = 2 * MANY as u32;
+    host.capacities.ranges = 2 * MANY as u32;
+    host.views = vec![ViewRow::camera([0.0, 0.0, 1.0, 1.0])];
+    host.begin();
+    let mesh = host.cube(&mut device);
+    let textured = |host: &mut Host, device: &mut Watched| {
+        let texture = host.core.gpu.context.texture_alloc(
+            Some(device),
+            [4, 4, 1],
+            texture_format::RGBA8_SRGB,
+            1,
+        );
+        assert_eq!(
+            host.core
+                .gpu
+                .context
+                .texture_write(device, texture, 0, &[200u8; 64]),
+            Status::Ok
+        );
+        let material = host.material(material_surface::OPAQUE, 0);
+        host.material_texture(material, 0, texture);
+        material
+    };
+    // one textured material settles its pipelines (the untextured and the textured variant, both ready)
+    let first = textured(&mut host, &mut device);
+    let batch = host.batch(mesh, first);
+    host.drawable(batch, at_x(0.0));
+    host.plan();
+    host.execute(&mut device);
+    for _ in 0..4 {
+        host.frame(&mut device);
+    }
+    // then the many, each with its own texture, first drawn in the counted frame
+    host.begin();
+    for at in 0..MANY {
+        let material = textured(&mut host, &mut device);
+        let batch = host.batch(mesh, material);
+        host.drawable(batch, at_x(at as f32));
+    }
+    host.plan();
+    device.take();
+    device.inner.take_log();
+    let counted = allocations(|| host.execute(&mut device));
+    let mut groups: Vec<_> = device
+        .inner
+        .log()
+        .passes
+        .iter()
+        .filter(|pass| pass.label == gbuffer_host::PASS_LABEL)
+        .flat_map(|pass| pass.draws.iter().map(|draw| draw.bind_groups[1]))
+        .collect();
+    groups.sort_by_key(|group| group.0);
+    groups.dedup();
+    assert_eq!(groups.len(), MANY + 1, "a group a row");
+    assert_eq!(counted, 0, "allocations in the frame");
 }

@@ -88,7 +88,7 @@
 //! stage's answer a group for the host, with [`hidden`]; the draw log's `DrawLogEntry.viewport` and `scissor` with
 //! their bits `draw_log_flags::VIEWPORT_SET` and `SCISSOR_SET` (the record grows from 40 bytes to 80); the material
 //! textures' `TEXTURE_FORMAT_*` and `TEXTURE_GENERATE_MIPS` ([`texture_format`]) and the exports `texture_stage` and
-//! `texture_free`. `Diagnostics.shaders_made` (revision 7's) is filled from it
+//! `texture_free`; the sampler bit `material_sampler::MIRROR`. `Diagnostics.shaders_made` (revision 7's) is filled from it
 //! on. Every column, field and bit of revision 8 keeps its name, type, place and index.
 //!
 //! **Every table is held by the scene** (seam T3 gave it tables 14 to 18, revision 7 adds 19 and 20): its memory is
@@ -278,8 +278,12 @@ wire_flags! {
         CLAMP_U = 0;
         /// Not repeated along v.
         CLAMP_V = 1;
-        /// Read at the nearest texel, with no mip levels.
+        /// Read at the nearest texel. Revision 9 reads it as Babylon's point filter: the nearest texel of the nearest
+        /// mip level (`NEAREST_NEAREST_MIPNEAREST`); a texture made with one level (`texture_alloc`'s `mips` 1: an
+        /// image whose import settings turn mips off) has no other.
         NEAREST = 2;
+        /// Revision 9. Repeated mirrored, along the axes not clamped (an image whose import settings say `mirror`).
+        MIRROR = 3;
     }
 }
 
