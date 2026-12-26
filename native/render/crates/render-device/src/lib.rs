@@ -26,10 +26,16 @@
 //! id is 32 bits, and bits spent on an attach count would either wrap after a few attaches or shrink every pool. The
 //! attach is the device's instead ([`Device::epoch`]): whoever keeps ids keeps the epoch they were made in beside
 //! them and drops them all when the device it is handed answers another.
+//!
+//! **The first frame (task F28)** added what the core frame draws with: the half-float targets Babylon's geometry
+//! pass uses ([`TextureFormat::R16Float`], [`TextureFormat::Rg16Float`]) and pass timings ([`Device::timestamps_take`],
+//! with the bookkeeping every backend shares in [`timing`]).
 
 #![no_std]
 
 use core::any::Any;
+
+pub mod timing;
 
 macro_rules! handle {
     ($(#[doc = $doc:literal])* $name:ident) => {
@@ -172,6 +178,13 @@ pub struct BufferDesc<'a> {
 }
 
 /// The formats the core names. A backend refuses one it lacks with [`DeviceError::BadDescriptor`].
+///
+/// The core frame's targets are Babylon's (task F28), so the two can be compared texel for texel: the scene colour
+/// `Rgba16Float` and its depth `Depth32Float` (`src/engine/render/babylon/geometryPasses.ts`, `addViewTargets`); the
+/// geometry pass's view depth `R32Float`, or `R16Float` where 32-bit float can't be rendered and filtered (ADR 0759,
+/// `viewDepthType`), its normals `Rgba16Float`, its linear velocity `Rg16Float` (`Rgba16Float` with the reactive mask
+/// in blue, ADR 0780), the blur velocity `Rgba16Float`, reflectivity and albedo `Rgba8Unorm` (the same file's
+/// geometry task, `textureDescriptions`); the surface `Bgra8Unorm` or `Rgba8Unorm`, whichever the browser prefers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum TextureFormat {
@@ -180,6 +193,10 @@ pub enum TextureFormat {
     Rgba8UnormSrgb,
     Bgra8Unorm,
     Bgra8UnormSrgb,
+    /// One half-float channel: the view depth where 32-bit float can't be rendered and filtered.
+    R16Float,
+    /// Two half-float channels: the linear velocity.
+    Rg16Float,
     Rgba16Float,
     R32Float,
     Depth16Unorm,
@@ -809,5 +826,10 @@ pub trait Device {
 
     /// Moves the timings that have arrived since the last call into `out`, oldest first, and returns how many. What
     /// does not fit stays for the next call.
+    ///
+    /// A timed pass ([`RenderPassDesc::timestamp`]) is timed when its encoder is submitted before the frame ends
+    /// ([`Device::frame_end`]); its timing arrives a few frames later, at a [`Device::poll`], and never holds a frame
+    /// back (the ring of query sets is [`timing::TimingRing`]). Without [`Caps::timestamps`] nothing is timed and this
+    /// returns 0.
     fn timestamps_take(&mut self, out: &mut [Timestamp]) -> usize;
 }

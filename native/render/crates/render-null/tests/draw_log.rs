@@ -168,11 +168,32 @@ fn a_pipeline_is_pending_until_polled_and_a_pass_that_sets_it_before_is_refused(
         PipelineState::Pending
     );
 
+    // A depth pipeline draws into a pass with a depth target of its format (WebGPU refuses one without).
+    let atlas = device
+        .texture_create(&TextureDesc {
+            label: "cascades/atlas",
+            width: 512,
+            height: 512,
+            depth_or_layers: 1,
+            mip_levels: 1,
+            samples: 1,
+            dimension: TextureDimension::D2,
+            format: TextureFormat::Depth32Float,
+            usage: texture_usage::RENDER_ATTACHMENT,
+        })
+        .unwrap();
+    let layer = device
+        .texture_view_create(atlas, &TextureViewDesc::layer("cascades/atlas/0", 0))
+        .unwrap();
     let encoder = device.encoder_begin("cascades").unwrap();
     let pass = RenderPassDesc {
         label: "cascades/casters/0",
         color: &[],
-        depth: None,
+        depth: Some(DepthAttachment {
+            view: layer,
+            load: DepthLoad::Clear(1.0),
+            store: true,
+        }),
         timestamp: None,
     };
     let commands = [
