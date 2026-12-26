@@ -810,7 +810,10 @@ fn the_exports_are_not_changed_here() {
     // its exports, `CoreMemory.ts`, are the coordinator's): until then the core frame's last export is the last
     let ts = typescript();
     assert_eq!(EXPORTS.last().unwrap().name, "device_attach_null");
-    assert!(!ts.contains("\n  query_args_ptr: \""), "not in EXPORT_CLASS");
+    assert!(
+        !ts.contains("\n  query_args_ptr: \""),
+        "not in EXPORT_CLASS"
+    );
 }
 
 #[test]
