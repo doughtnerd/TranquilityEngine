@@ -791,7 +791,27 @@ Human-days are estimates of a person's time, not agent time.
     texel caster at 0.30 and the mover): the review's finding 2 seen on a GPU (no list room for the local lights'
     casters, the truncated list cached). R1 has it; the fixture is run again after R1.
   - At `still` the core redraws the spot map one armed frame longer than Babylon. To C19.
-- **Running:** R1 (Opus: findings 2 to 6).
+- **The smoke spec's six worker cases pass** (run alone, before R1: the worker draws the scene's meshes, resize,
+  pointer input, a device lost in the worker, a worker that throws, a worker that hangs replaced in 19.6 s): the
+  first browser run of W11's bytes and of R3's watchdog.
+- **R1 merged** (Opus, about 4): (A) both shadow passes ask their keys with `request_on(key, NO_SLOT, state.epoch)`;
+  the other device objects were already dropped at an epoch change. (B) the host's `shadowRoom` reserves instances
+  for drawables × (1 + views) and ranges for batches × (1 + 2 × views), views counting cascades, spot maps and point
+  faces; `cascades::build` names each pass whose list was cut short and the stage tells the plan to forget that
+  layer or face; one `BadArgument` error a stage lifetime for the first list cut short or the first row the plan
+  left out (`ShadowPlanner::left_out()`, which was silent). (C) the shadow passes declare only the rows the graph
+  has room for after the scene's passes (4 + 3 × own target sets), whole layers, each light's nearest cascade first,
+  the main light first; the local pass takes what remains (at most half); what does not fit is forgotten and drawn on
+  a later frame; a failed compile forgets every layer (`forget_all`, the one line in `passes/mod.rs`). Agent's
+  checks: cargo 1,003 pass, 0 fail; null-device 37. Coordinator after the merge: modules rebuilt and committed
+  (1,541,396 / 1,410,833 / 85,483 bytes), tsc clean, Vitest core 434 pass.
+- **What R1 left, and its tasks:** never deferring on Ultra with 8 point lights needs 215 graph passes (the graph's
+  pass sets are `u64` masks): **task G1** (Opus, running) makes the graph hold 256. A layer waiting for room is
+  sampled as whatever it held (a new texture reads as shadow): **in C18** (a layer never drawn reads as lit).
+  `passes_after_shadows` hard-codes the scene modules' pass count (a module that adds a pass makes the graph refuse
+  a frame; `forget_all` keeps the cache right): carried.
+- **Running:** G1 (the graph's pass limit), C18 (plain directional maps, the view-side caster rule of R92, a spot
+  light with no range), the full smoke spec and the shadow fixture after R1.
 
 ## Lessons
 
