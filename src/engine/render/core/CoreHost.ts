@@ -6,7 +6,12 @@
  *
  * **One host a page.** The module holds one core, so one renderer has the host: {@link CoreHost.create} rejects with
  * a {@link CoreBusyError} while another host lives, whose `released` promise settles when that host is disposed, so
- * the renderer that was refused asks again then. {@link CoreHost.dispose} drops the core.
+ * the renderer that was refused asks again then. {@link CoreHost.dispose} drops the core. The module's null-device
+ * build (`CoreHostOptions.device`, seam T15) is another instance, with its own core and its own one host.
+ *
+ * **The core frame** (ADR 0834; `frame/CoreSurface.ts`) adds the calls of seams T11 and T15: the null device's attach,
+ * the present surface's attach, size and release, the whole frame (`executeFrame`), the warm-up's request and progress,
+ * and the draw log.
  *
  * **A frame** is {@link CoreHost.frame}: each feed of the host's list (`feeds.ts`) prepares, then `frame_begin`, then
  * the feeds write, then `plan`, then the feeds read the lists. The two halves are also public
@@ -81,7 +86,7 @@ import {
   WIRE_HEADER,
   type TableViews,
 } from "./abi";
-import { CoreMemory, ROW_TABLE_IDS, type CoreTable, type RowTableId } from "./CoreMemory";
+import { CoreMemory, ROW_TABLE_IDS, type CoreDevice, type CoreTable, type RowTableId } from "./CoreMemory";
 import type { CoreFeed, CorePart } from "./feeds";
 import type { MutableFrameStats } from "../frameStats";
 import { DrawableWriter } from "./DrawableWriter";
@@ -97,6 +102,7 @@ import { Transforms } from "./Transforms";
 import { ViewRequests, type PlannedViews, type ViewRequest } from "./ViewRequests";
 
 export type { CoreDiagnostics } from "./Results";
+export type { CoreDevice } from "./CoreMemory";
 
 /**
  * What a frame may hold (`Capacities`, `proof-layouts.md` 2.8). For the row tables (`drawables` to `materials`) the
@@ -262,10 +268,28 @@ const WHAT: Record<CorePart, string> = {
   cascades: "the renderer draws the cascades itself",
 };
 
-/** The page's host, and what settles when it goes. */
-let current: CoreHost | null = null;
-let released: Promise<void> | null = null;
-let release: (() => void) | null = null;
+/** Each build's host (a build's module holds one core), and what settles when it goes. */
+const hosts: Record<CoreDevice, { current: CoreHost | null; released: Promise<void> | null; release: (() => void) | null }> = {
+  gpu: { current: null, released: null, release: null },
+  null: { current: null, released: null, release: null },
+};
+
+/** How a host is made ({@link CoreHost.create}). */
+export interface CoreHostOptions {
+  /**
+   * The module's build, as a backend (`CoreMemory.ts`'s {@link CoreDevice}): `"gpu"` (the default) attaches a
+   * `GPUDevice` ({@link CoreHost.attachDevice}); `"null"` the recording device ({@link CoreHost.attachNullDevice}), for
+   * unit tests and headless runs. Each build has its own core, so a host of each may live at once.
+   */
+  readonly device?: CoreDevice;
+  /**
+   * The host serves the core frame (ADR 0834, `Graphics.renderCore.frame`; `frame/CoreSurface.ts`), which draws the
+   * whole frame itself, rather than Babylon's: the three hybrid switches (`extraction`, `casterFeed`, `cascades`) are
+   * then ignored, as ADR 0834 decision 6 has it: no frame flag is set from them and no missing feed of theirs is said.
+   * The core frame's own flag (layout revision 8, task C16) is set here once declared. Default false.
+   */
+  readonly wholeFrame?: boolean;
+}
 
 /** See the file's header. */
 export class CoreHost {
@@ -274,9 +298,10 @@ export class CoreHost {
    * order, as it then is: it is not copied, so a feed may join or leave between frames. The feeds in it by now are
    * asked to load their own code first (`CoreFeed.load`), so they run from the host's first frame. Rejects when a
    * feed's load does, with a {@link CoreBusyError} while another host lives, when the module does not match this
-   * engine's layout, and when the core refuses to start.
+   * engine's layout, and when the core refuses to start. `options.device` chooses the module's build.
    */
-  static async create(feeds: readonly CoreFeed[]): Promise<CoreHost> {
+  static async create(feeds: readonly CoreFeed[], options: CoreHostOptions = {}): Promise<CoreHost> {
+    const device = options.device ?? "gpu";
     // The module and the feeds' code load side by side; once loaded, each is a settled promise, so a host made again
     // waits for no task.
     const loads: Promise<void>[] = [];
@@ -284,16 +309,17 @@ export class CoreHost {
       const load = feeds[i]!.load?.();
       if (load) loads.push(load);
     }
-    const [memory] = await Promise.all([CoreMemory.load(), ...loads]);
-    if (current) throw new CoreBusyError(released!);
+    const [memory] = await Promise.all([CoreMemory.load(device), ...loads]);
+    const slot = hosts[device];
+    if (slot.current) throw new CoreBusyError(slot.released!);
     const config = memory.call.args_ptr() >>> 0;
     memory.sync();
     memory.u32.fill(0, config >>> 2, (config + CORE_CONFIG.stride + 3) >>> 2); // every field 0: the defaults
     writeHeader(memory.data, config, CORE_CONFIG);
     const status = memory.call.core_init(config, CORE_CONFIG.stride);
     if (status !== STATUS_OK) throw new Error(`The render core did not start: core_init returned status ${status}.`);
-    released = new Promise((done) => (release = done));
-    return (current = new CoreHost(feeds, memory));
+    slot.released = new Promise((done) => (slot.release = done));
+    return (slot.current = new CoreHost(feeds, memory, device, options.wholeFrame === true));
   }
 
   /** The scene's rows: tables 1 to 5. */
@@ -371,6 +397,10 @@ export class CoreHost {
     readonly feeds: readonly CoreFeed[],
     /** The module and the tables' views. */
     readonly memory: CoreMemory,
+    /** The module's build this host's core runs on: which attach gives it a device. */
+    readonly device: CoreDevice,
+    /** The host serves the core frame and ignores the hybrid switches (`CoreHostOptions.wholeFrame`). */
+    private readonly wholeFrame: boolean,
   ) {
     this.meshes = new MeshWriter(memory, this.open);
     this.handles = new Handles(memory);
@@ -420,7 +450,7 @@ export class CoreHost {
       this.summary.refused = true;
       return this.summary;
     }
-    for (let p = 0; p < PARTS.length; p++) if (renderCoreSwitches[PARTS[p]!] && !has(feeds, PARTS[p]!)) this.notBuilt(PARTS[p]!);
+    if (!this.wholeFrame) for (let p = 0; p < PARTS.length; p++) if (renderCoreSwitches[PARTS[p]!] && !has(feeds, PARTS[p]!)) this.notBuilt(PARTS[p]!);
     let threw = false;
     if (this.beginFrame(c, s)) {
       try {
@@ -525,11 +555,13 @@ export class CoreHost {
     writeHeader(data, settingsAt, FRAME_SETTINGS);
     const f = FRAME_SETTINGS.fields;
     let flags = settings.fullResync ? FRAME_FLAGS.FULL_RESYNC : 0;
-    if (renderCoreSwitches.extraction) flags |= FRAME_FLAGS.EXTRACTION;
-    if (renderCoreSwitches.casterFeed) flags |= FRAME_FLAGS.CASTER_FEED;
-    if (renderCoreSwitches.cascades) flags |= FRAME_FLAGS.CASCADES;
+    // The core frame ignores the hybrid switches (ADR 0834 decision 6): its own flag comes with layout revision 8 (C16).
+    const hybrid = !this.wholeFrame;
+    if (hybrid && renderCoreSwitches.extraction) flags |= FRAME_FLAGS.EXTRACTION;
+    if (hybrid && renderCoreSwitches.casterFeed) flags |= FRAME_FLAGS.CASTER_FEED;
+    if (hybrid && renderCoreSwitches.cascades) flags |= FRAME_FLAGS.CASCADES;
     // The stages the feeds asked for since the last beginFrame: theirs to read while extraction is on (ADR 0829).
-    if (renderCoreSwitches.extraction) flags |= this.stages;
+    if (hybrid && renderCoreSwitches.extraction) flags |= this.stages;
     this.stages = 0;
     data.setUint32(settingsAt + f.frame.offset, settings.frame, true);
     data.setUint32(settingsAt + f.flags.offset, flags, true);
@@ -867,6 +899,99 @@ export class CoreHost {
     return out;
   }
 
+  // --- The core frame (ADR 0834; seams T11, T12, T15). Each returns what the export returns, and reads the error ring
+  // after a call that can put an error in it. Every one on the may-grow list says so: views taken before are stale.
+
+  /**
+   * Seam T15: gives the core the null build's recording device (`device_attach_null`), replacing any device it had.
+   * The core's status: `STATUS_OK` on a host made with `device: "null"`; `STATUS_NOT_IMPLEMENTED` on the browser's
+   * build, which has no null device. The core forgets everything of the device before, as {@link attachDevice} does.
+   * A call on the may-grow list.
+   */
+  attachNullDevice(): number {
+    const status = this.memory.call.device_attach_null() >>> 0;
+    this.slots.forget();
+    this.readErrors();
+    return status;
+  }
+
+  /**
+   * Task D23: makes a present surface on `canvas` (an `HTMLCanvasElement` or an `OffscreenCanvas`) for the attached
+   * device (`present_surface_attach`) and returns its handle, 0 when refused (no device, not a canvas, a canvas with a
+   * context of another kind; and always until D23). It draws nothing until {@link presentConfigure} has sized it. Made
+   * again after a device is replaced: the core's surfaces go with their device. A call on the may-grow list.
+   */
+  presentAttach(canvas: unknown): number {
+    const handle = this.memory.call.present_surface_attach(canvas) >>> 0;
+    this.readErrors();
+    return handle;
+  }
+
+  /**
+   * Task D23: sizes present surface `surface` to `width` × `height` drawing-buffer pixels in the device's preferred
+   * format (`present_surface_configure`), after the attach and at every resize, between frames. The core's status
+   * (`STATUS_NOT_IMPLEMENTED` until D23). A call on the may-grow list.
+   */
+  presentConfigure(surface: number, width: number, height: number): number {
+    const status = this.memory.call.present_surface_configure(surface >>> 0, width >>> 0, height >>> 0) >>> 0;
+    this.readErrors();
+    return status;
+  }
+
+  /**
+   * Task D23: destroys present surface `surface` and ends its handle (`present_surface_release`); the canvas stays the
+   * caller's. The core's status (`STATUS_NOT_IMPLEMENTED` until D23). A call on the may-grow list.
+   */
+  presentRelease(surface: number): number {
+    const status = this.memory.call.present_surface_release(surface >>> 0) >>> 0;
+    this.readErrors();
+    return status;
+  }
+
+  /**
+   * Task C6 (seam T11): the core draws the whole frame on the attached device (`execute_frame`: the graph, then its
+   * passes), finishing on present surface `surface` ({@link presentAttach}'s handle; 0 draws the frame's targets and
+   * presents nothing), and ends the device's frame. After {@link plan} (or {@link frame}). The core's status:
+   * `STATUS_NOT_INITIALISED`, `STATUS_NO_DEVICE` before an attach or after a loss, else the passes' (until C6,
+   * `STATUS_NOT_IMPLEMENTED`). A call on the may-grow list.
+   */
+  executeFrame(surface: number): number {
+    const status = this.memory.call.execute_frame(surface >>> 0) >>> 0;
+    this.readErrors();
+    return status;
+  }
+
+  /**
+   * Task C4b: asks the pipeline manager for the `count` pipeline keys at `keysPtr` in the core's memory (each a
+   * little-endian `u32`, `render_core::pipeline::keys`' form: the pass in the high byte), each made once however often
+   * asked, in the frames that follow (`warm_request`). The caller writes the keys there (the arguments area,
+   * `memory.call.args_ptr()`, holds 1024 of them). The core's status (`STATUS_MEMORY_REFUSED`: no room until the next
+   * `frame_begin`; `STATUS_NOT_IMPLEMENTED` until C4b). A call on the may-grow list.
+   */
+  warmRequest(keysPtr: number, count: number): number {
+    const status = this.memory.call.warm_request(keysPtr >>> 0, count >>> 0) >>> 0;
+    this.readErrors();
+    return status;
+  }
+
+  /**
+   * Task C4b: the warm-up's progress as four `u32` at `outPtr` in the core's memory (`warm_progress`): keys asked for,
+   * ready, failed, and 1 when drained (every key ready or failed and a frame drew that compiled nothing). The core's
+   * status (`STATUS_NOT_IMPLEMENTED`, nothing written, until C4b). Not on the may-grow list.
+   */
+  warmProgress(outPtr: number): number {
+    return this.memory.call.warm_progress(outPtr >>> 0) >>> 0;
+  }
+
+  /**
+   * Task F10: copies the null device's draw records since the last call, oldest first, into at most `capacity` records
+   * at `outPtr` in the core's memory (`draw_log`; each record the layout C16 declares), and returns how many it wrote:
+   * 0 on the browser's build, without a core, and until F10. Allocates nothing; not on the may-grow list.
+   */
+  drawLog(outPtr: number, capacity: number): number {
+    return this.memory.call.draw_log(outPtr >>> 0, capacity >>> 0) >>> 0;
+  }
+
   /** The core's counters, as of now. The object is the host's and is filled again by the next call. */
   diagnostics(): CoreDiagnostics {
     return this.results.diagnostics();
@@ -879,11 +1004,12 @@ export class CoreHost {
     const feeds = this.feeds;
     for (let i = 0; i < feeds.length; i++) feeds[i]!.detach(this);
     this.memory.call.core_dispose();
-    if (current === this) {
-      current = null;
-      released = null;
-      const done = release;
-      release = null;
+    const slot = hosts[this.device];
+    if (slot.current === this) {
+      slot.current = null;
+      slot.released = null;
+      const done = slot.release;
+      slot.release = null;
       done?.();
     }
   }
