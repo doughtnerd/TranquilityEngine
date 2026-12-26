@@ -465,9 +465,12 @@ fn every_new_column_is_where_revision_8_put_it() {
             "{label}: offset at 1000 rows"
         );
     }
-    // they are the last columns of their tables (appended after revision 7's), and a section can still name them all
-    assert_eq!(View::DESC.columns.len(), 30);
-    assert_eq!(Material::DESC.columns.len(), 23);
+    // they came after revision 7's last columns, and a section can still name them all; layout revision 9 appended
+    // the view's two and the material's one after them (`revision9_additions.rs`), so these are the counts it left
+    assert_eq!(View::DESC.columns.len(), 32);
+    assert_eq!(Material::DESC.columns.len(), 24);
+    assert_eq!(View::DESC.columns[29].name, "present_surface");
+    assert_eq!(Material::DESC.columns[22].name, "f0_factor");
     assert_eq!(View::DESC.columns[23].name, "post");
     assert_eq!(Material::DESC.columns[7].name, "version");
 }

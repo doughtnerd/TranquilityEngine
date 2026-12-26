@@ -23,7 +23,7 @@ extern "C" {
 #define RENDER_FAMILY_ID 32u
 #define RENDER_FAMILY_VERSION 1u
 /** The 32-bit FNV-1a hash of every descriptor below; the core's abi_version() returns the same number. */
-#define RENDER_ABI_VERSION 0xd0f4312bu
+#define RENDER_ABI_VERSION 0x62b88b4bu
 /** The header every record starts with: the opcode (uint16_t, the family id in the high byte), then the family's version (uint16_t). */
 #define RENDER_WIRE_HEADER_BYTES 4u
 #define RENDER_WIRE_HEADER_OPCODE 0u
@@ -552,6 +552,39 @@ typedef char render_check_scalars[(sizeof(float) == 4 && sizeof(double) == 8 && 
 
 /** Revision 8. `RayHit.flags`: a hit on the mesh's local box (the core keeps no copy of its geometry). */
 #define RENDER_RAY_HIT_BOX 1u
+
+/** Revision 9. `Mesh.vertex_layout`: position, then the vertex colour (linear rgba), 28 bytes a vertex. */
+#define RENDER_MESH_VERTEX_LAYOUT_POSITION_COLOR 4u
+
+/** Revision 9. `Mesh.vertex_layout`: position, one UV set, then the vertex colour, 36 bytes a vertex. */
+#define RENDER_MESH_VERTEX_LAYOUT_POSITION_UV_COLOR 5u
+
+/** Revision 9. `Mesh.vertex_layout`: position, the normal, then the vertex colour, 40 bytes a vertex. */
+#define RENDER_MESH_VERTEX_LAYOUT_POSITION_NORMAL_COLOR 6u
+
+/** Revision 9. `Mesh.vertex_layout`: position, the normal, one UV set, then the vertex colour, 48 bytes a vertex. */
+#define RENDER_MESH_VERTEX_LAYOUT_POSITION_NORMAL_UV_COLOR 7u
+
+/** Revision 9. `View.tone_curve`: no curve, the colour clamped (a camera with no PostProcessing component). */
+#define RENDER_TONE_CURVE_NONE 0u
+
+/** Revision 9. `View.tone_curve`: ACES, fitted. */
+#define RENDER_TONE_CURVE_ACES 1u
+
+/** Revision 9. `View.tone_curve`: AgX, the PostProcessing component's default. */
+#define RENDER_TONE_CURVE_AGX 2u
+
+/** Revision 9. `View.tone_curve`: Khronos PBR Neutral. */
+#define RENDER_TONE_CURVE_NEUTRAL 3u
+
+/** Revision 9. `LodGroup.hidden`: in the main view's frustum and not occluded. */
+#define RENDER_HIDDEN_SEEN 0u
+
+/** Revision 9. `LodGroup.hidden`: outside the main view's frustum. */
+#define RENDER_HIDDEN_OFF_SCREEN 1u
+
+/** Revision 9. `LodGroup.hidden`: occluded in the main view. */
+#define RENDER_HIDDEN_OCCLUDED 2u
 
 /* ------------------------------------------------------------------------------------------------------------------
  * Flag bits
@@ -2077,7 +2110,11 @@ typedef struct RenderDiagnostics {
      * 0 to 15). As `rows_live`: a row table's live handles, a list's rows filled in the last frame.
      */
     uint32_t rows_live_high[16];
-    /** Revision 7, appended. Shader modules the core has made since start. */
+    /**
+     * Revision 7, appended. Shader modules the core has made since start: those the pipeline manager made for the
+     * core frame's passes (filled since revision 9; the hybrid frame's cascade pass keeps its own modules, not
+     * counted). The host takes the difference between two frames for `FrameStats.shadersMade`.
+     */
     uint32_t shaders_made;
 } RenderDiagnostics;
 typedef char render_check_diagnostics[(sizeof(RenderDiagnostics) == RENDER_DIAGNOSTICS_STRIDE) ? 1 : -1];
@@ -3657,7 +3694,7 @@ static inline uint64_t render_submesh_column_offset(uint32_t column, uint32_t ca
 #define RENDER_MATERIAL_KIND RENDER_TABLE_KIND_ROW
 #define RENDER_MATERIAL_ROWS_TYPE RENDER_SCALAR_U32
 #define RENDER_MATERIAL_ALIGNMENT 16u
-#define RENDER_MATERIAL_COLUMN_COUNT 23u
+#define RENDER_MATERIAL_COLUMN_COUNT 24u
 #define RENDER_MATERIAL_GROUP_ALL 0x1u
 /** Mask of the dirty groups written since the log was last read; the core clears it. */
 /*   hot, written by both, read by: log; dirty group: none. */
@@ -3952,12 +3989,28 @@ typedef float RenderMaterialReactive;
 #define RENDER_MATERIAL_COL_F0_FACTOR_HEAT RENDER_HEAT_COLD
 #define RENDER_MATERIAL_COL_F0_FACTOR_CHECK_OFFSET 118032u
 typedef float RenderMaterialF0Factor;
-#define RENDER_MATERIAL_CHECK_BYTES 122032u
+/**
+ * Revision 9, appended. The rotation of the UV set the four textures are read with, radians, about the UV
+ * origin and before `uv_transform`'s scale and offset: Babylon's `wAng` with `homogeneousRotationInUVTransform`
+ * and the rotation centre at 0 (`babylon/liveTextureTransforms.ts`, `babylon/textureTransform.ts`):
+ * `u' = sx?(cos?u - sin?v) + ox`, `v' = sy?(sin?u + cos?v) + oy`. 0: none.
+ */
+/*   cold, written by ts, read by: -; dirty group: ALL. */
+#define RENDER_MATERIAL_COL_UV_ROTATION 23u
+#define RENDER_MATERIAL_COL_UV_ROTATION_TYPE RENDER_SCALAR_F32
+#define RENDER_MATERIAL_COL_UV_ROTATION_LANES 1u
+#define RENDER_MATERIAL_COL_UV_ROTATION_SIZE 4u
+#define RENDER_MATERIAL_COL_UV_ROTATION_ALIGN 16u
+#define RENDER_MATERIAL_COL_UV_ROTATION_WRITER RENDER_WRITER_TS
+#define RENDER_MATERIAL_COL_UV_ROTATION_HEAT RENDER_HEAT_COLD
+#define RENDER_MATERIAL_COL_UV_ROTATION_CHECK_OFFSET 122032u
+typedef float RenderMaterialUvRotation;
+#define RENDER_MATERIAL_CHECK_BYTES 126032u
 /** Where column `column` of the table starts for `capacity` rows; `column == RENDER_MATERIAL_COLUMN_COUNT` gives the block's size. */
 static inline uint64_t render_material_column_offset(uint32_t column, uint32_t capacity) {
-    static const uint32_t stride[23] = {1u, 2u, 1u, 1u, 4u, 4u, 16u, 4u, 16u, 4u, 4u, 4u, 16u, 4u, 4u, 4u, 4u, 16u, 2u, 2u, 1u, 4u, 4u};
-    static const uint32_t align[23] = {16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u};
-    return render_column_offset(stride, align, 23u, column, capacity);
+    static const uint32_t stride[24] = {1u, 2u, 1u, 1u, 4u, 4u, 16u, 4u, 16u, 4u, 4u, 4u, 16u, 4u, 4u, 4u, 4u, 16u, 2u, 2u, 1u, 4u, 4u, 4u};
+    static const uint32_t align[24] = {16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u};
+    return render_column_offset(stride, align, 24u, column, capacity);
 }
 
 /**
@@ -4042,7 +4095,7 @@ static inline uint64_t render_view_inputs_column_offset(uint32_t column, uint32_
 #define RENDER_VIEW_KIND RENDER_TABLE_KIND_ROW
 #define RENDER_VIEW_ROWS_TYPE RENDER_SCALAR_U32
 #define RENDER_VIEW_ALIGNMENT 16u
-#define RENDER_VIEW_COLUMN_COUNT 30u
+#define RENDER_VIEW_COLUMN_COUNT 32u
 /** Mask of the dirty groups written since the log was last read; the core clears it. */
 /*   hot, written by both, read by: log; dirty group: none. */
 #define RENDER_VIEW_COL_DIRTY 0u
@@ -4412,12 +4465,42 @@ typedef uint16_t RenderViewGeometryTargets;
 #define RENDER_VIEW_COL_PRESENT_SURFACE_HEAT RENDER_HEAT_COLD
 #define RENDER_VIEW_COL_PRESENT_SURFACE_CHECK_OFFSET 537024u
 typedef uint32_t RenderViewPresentSurface;
-#define RENDER_VIEW_CHECK_BYTES 541024u
+/**
+ * Revision 9. One of `tone_curve`: the curve the view's tone map draws with. 0, none: a camera with no
+ * enabled PostProcessing component.
+ */
+/*   cold, written by ts, read by: -; dirty group: none. */
+#define RENDER_VIEW_COL_TONE_CURVE 30u
+#define RENDER_VIEW_COL_TONE_CURVE_TYPE RENDER_SCALAR_U8
+#define RENDER_VIEW_COL_TONE_CURVE_LANES 1u
+#define RENDER_VIEW_COL_TONE_CURVE_SIZE 1u
+#define RENDER_VIEW_COL_TONE_CURVE_ALIGN 16u
+#define RENDER_VIEW_COL_TONE_CURVE_WRITER RENDER_WRITER_TS
+#define RENDER_VIEW_COL_TONE_CURVE_HEAT RENDER_HEAT_COLD
+#define RENDER_VIEW_COL_TONE_CURVE_CHECK_OFFSET 541024u
+typedef uint8_t RenderViewToneCurve;
+/**
+ * Revision 9. What the view's linear colour is multiplied by before the curve (the camera's exposure,
+ * `resolvePostEffects`' `exposure`). A value that is not finite and above zero (0: a host that said nothing)
+ * reads 1, Babylon's exposure with no PostProcessing component; a host that means 0 writes the least normal
+ * `f32`.
+ */
+/*   cold, written by ts, read by: -; dirty group: none. */
+#define RENDER_VIEW_COL_EXPOSURE 31u
+#define RENDER_VIEW_COL_EXPOSURE_TYPE RENDER_SCALAR_F32
+#define RENDER_VIEW_COL_EXPOSURE_LANES 1u
+#define RENDER_VIEW_COL_EXPOSURE_SIZE 4u
+#define RENDER_VIEW_COL_EXPOSURE_ALIGN 16u
+#define RENDER_VIEW_COL_EXPOSURE_WRITER RENDER_WRITER_TS
+#define RENDER_VIEW_COL_EXPOSURE_HEAT RENDER_HEAT_COLD
+#define RENDER_VIEW_COL_EXPOSURE_CHECK_OFFSET 542032u
+typedef float RenderViewExposure;
+#define RENDER_VIEW_CHECK_BYTES 546032u
 /** Where column `column` of the table starts for `capacity` rows; `column == RENDER_VIEW_COLUMN_COUNT` gives the block's size. */
 static inline uint64_t render_view_column_offset(uint32_t column, uint32_t capacity) {
-    static const uint32_t stride[30] = {1u, 2u, 4u, 4u, 1u, 1u, 2u, 2u, 2u, 4u, 4u, 4u, 4u, 8u, 64u, 96u, 32u, 16u, 64u, 64u, 16u, 16u, 16u, 4u, 64u, 16u, 8u, 16u, 2u, 4u};
-    static const uint32_t align[30] = {16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u};
-    return render_column_offset(stride, align, 30u, column, capacity);
+    static const uint32_t stride[32] = {1u, 2u, 4u, 4u, 1u, 1u, 2u, 2u, 2u, 4u, 4u, 4u, 4u, 8u, 64u, 96u, 32u, 16u, 64u, 64u, 16u, 16u, 16u, 4u, 64u, 16u, 8u, 16u, 2u, 4u, 1u, 4u};
+    static const uint32_t align[32] = {16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u};
+    return render_column_offset(stride, align, 32u, column, capacity);
 }
 
 /** The pass table (id 8), written by TypeScript each frame: what lists to build (`proof-layouts.md` 2.6). */
@@ -5954,7 +6037,7 @@ static inline uint64_t render_overlay_range_column_offset(uint32_t column, uint3
 #define RENDER_LOD_GROUP_KIND RENDER_TABLE_KIND_ROW
 #define RENDER_LOD_GROUP_ROWS_TYPE RENDER_SCALAR_U32
 #define RENDER_LOD_GROUP_ALIGNMENT 16u
-#define RENDER_LOD_GROUP_COLUMN_COUNT 10u
+#define RENDER_LOD_GROUP_COLUMN_COUNT 12u
 #define RENDER_LOD_GROUP_GROUP_ALL 0x1u
 /** Mask of the dirty groups written since the log was last read; the core clears it. */
 /*   hot, written by both, read by: log; dirty group: none. */
@@ -6069,12 +6152,41 @@ typedef float RenderLodGroupFadeDuration;
 #define RENDER_LOD_GROUP_COL_OWNER_HEAT RENDER_HEAT_COLD
 #define RENDER_LOD_GROUP_COL_OWNER_CHECK_OFFSET 64016u
 typedef uint32_t RenderLodGroupOwner;
-#define RENDER_LOD_GROUP_CHECK_BYTES 68016u
+/**
+ * Revision 9. The level the group draws in the frame's main view (the first view row with `view_flags::MAIN`),
+ * after the hysteresis; `LEVEL_CULLED` (255): culled by LOD. 0 on a frame with no main view.
+ */
+/*   cold, written by core, read by: lod; dirty group: none. */
+#define RENDER_LOD_GROUP_COL_LEVEL 10u
+#define RENDER_LOD_GROUP_COL_LEVEL_TYPE RENDER_SCALAR_U8
+#define RENDER_LOD_GROUP_COL_LEVEL_LANES 1u
+#define RENDER_LOD_GROUP_COL_LEVEL_SIZE 1u
+#define RENDER_LOD_GROUP_COL_LEVEL_ALIGN 16u
+#define RENDER_LOD_GROUP_COL_LEVEL_WRITER RENDER_WRITER_CORE
+#define RENDER_LOD_GROUP_COL_LEVEL_HEAT RENDER_HEAT_COLD
+#define RENDER_LOD_GROUP_COL_LEVEL_CHECK_OFFSET 68016u
+typedef uint8_t RenderLodGroupLevel;
+/**
+ * Revision 9. One of `hidden`, in the same view: 0 seen, 1 off screen (the group's sphere outside the view's
+ * planes, the visibility service's own test), 2 occluded (the occlusion stage proved its drawables hidden,
+ * on a frame it ran for the view). 0 on a frame with no main view.
+ */
+/*   cold, written by core, read by: lod, occlusion; dirty group: none. */
+#define RENDER_LOD_GROUP_COL_HIDDEN 11u
+#define RENDER_LOD_GROUP_COL_HIDDEN_TYPE RENDER_SCALAR_U8
+#define RENDER_LOD_GROUP_COL_HIDDEN_LANES 1u
+#define RENDER_LOD_GROUP_COL_HIDDEN_SIZE 1u
+#define RENDER_LOD_GROUP_COL_HIDDEN_ALIGN 16u
+#define RENDER_LOD_GROUP_COL_HIDDEN_WRITER RENDER_WRITER_CORE
+#define RENDER_LOD_GROUP_COL_HIDDEN_HEAT RENDER_HEAT_COLD
+#define RENDER_LOD_GROUP_COL_HIDDEN_CHECK_OFFSET 69024u
+typedef uint8_t RenderLodGroupHidden;
+#define RENDER_LOD_GROUP_CHECK_BYTES 70024u
 /** Where column `column` of the table starts for `capacity` rows; `column == RENDER_LOD_GROUP_COLUMN_COUNT` gives the block's size. */
 static inline uint64_t render_lod_group_column_offset(uint32_t column, uint32_t capacity) {
-    static const uint32_t stride[10] = {1u, 2u, 2u, 16u, 4u, 32u, 1u, 2u, 4u, 4u};
-    static const uint32_t align[10] = {16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u};
-    return render_column_offset(stride, align, 10u, column, capacity);
+    static const uint32_t stride[12] = {1u, 2u, 2u, 16u, 4u, 32u, 1u, 2u, 4u, 4u, 1u, 1u};
+    static const uint32_t align[12] = {16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u};
+    return render_column_offset(stride, align, 12u, column, capacity);
 }
 
 /**

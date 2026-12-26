@@ -81,6 +81,13 @@
 //! Gap G9's LOD seed is not carried (ruling R70). Every column, field and bit of revision 7 keeps its name, type,
 //! place and index.
 //!
+//! **Revision 9** (the core frame's wave 3, `docs/plans/2026-12-core-frame-wave3.md`; `layouts.md` section 10 lists it
+//! whole) only adds: the view's `tone_curve` and `exposure` (the view table's last two columns: it now has 32, the most
+//! a packet section names) with [`tone_curve`]; the material's `uv_rotation`; the vertex layouts with a colour
+//! (`MESH_VERTEX_LAYOUT_*` 4 to 7, [`mesh_vertex_layout::has_color`]); the LOD group's `level` and `hidden`, the LOD
+//! stage's answer a group for the host, with [`hidden`]. `Diagnostics.shaders_made` (revision 7's) is filled from it
+//! on. Every column, field and bit of revision 8 keeps its name, type, place and index.
+//!
 //! **Every table is held by the scene** (seam T3 gave it tables 14 to 18, revision 7 adds 19 and 20): its memory is
 //! the scene module's, sized by `frame_begin` from the capacities (R38).
 //!
@@ -685,9 +692,10 @@ pub mod mesh_index_format {
     pub const U32: u8 = 1;
 }
 
-/// Values of `Mesh.vertex_layout` (`proof-layouts.md` section 2.3; revision 3 added the two with a normal).
-/// `MESH_VERTEX_LAYOUT_*` in `CONSTS`. A vertex is 32-bit floats, interleaved, in the order named: the position
-/// (3), the normal (3), one UV set (2).
+/// Values of `Mesh.vertex_layout` (`proof-layouts.md` section 2.3; revision 3 added the two with a normal, revision 9
+/// the four with a vertex colour). `MESH_VERTEX_LAYOUT_*` in `CONSTS`. A vertex is 32-bit floats, interleaved, in the
+/// order named: the position (3), the normal (3), one UV set (2), the vertex colour (4: linear rgba, the geometry
+/// template's `VERTEX_COLOR` input). A value is bits: 1 a UV set, 2 a normal, 4 a colour.
 pub mod mesh_vertex_layout {
     /// Position: 12 bytes a vertex.
     pub const POSITION: u16 = 0;
@@ -697,27 +705,79 @@ pub mod mesh_vertex_layout {
     pub const POSITION_NORMAL: u16 = 2;
     /// Position, normal and one UV set: 32 bytes.
     pub const POSITION_NORMAL_UV: u16 = 3;
+    /// Revision 9. Position and colour: 28 bytes.
+    pub const POSITION_COLOR: u16 = 4;
+    /// Revision 9. Position, one UV set and colour: 36 bytes.
+    pub const POSITION_UV_COLOR: u16 = 5;
+    /// Revision 9. Position, normal and colour: 40 bytes.
+    pub const POSITION_NORMAL_COLOR: u16 = 6;
+    /// Revision 9. Position, normal, one UV set and colour: 48 bytes.
+    pub const POSITION_NORMAL_UV_COLOR: u16 = 7;
+
+    /// The bit of a layout with a UV set.
+    const UV: u16 = 1;
+    /// The bit of a layout with a normal.
+    const NORMAL: u16 = 2;
+    /// Revision 9. The bit of a layout with a vertex colour.
+    const COLOR: u16 = 4;
 
     /// Bytes a vertex of `layout` takes, or `None` for a value that is no layout.
     pub const fn stride(layout: u16) -> Option<u32> {
-        match layout {
-            POSITION => Some(12),
-            POSITION_UV => Some(20),
-            POSITION_NORMAL => Some(24),
-            POSITION_NORMAL_UV => Some(32),
-            _ => None,
+        if layout > POSITION_NORMAL_UV_COLOR {
+            return None;
         }
+        let mut floats = 3;
+        if layout & NORMAL != 0 {
+            floats += 3;
+        }
+        if layout & UV != 0 {
+            floats += 2;
+        }
+        if layout & COLOR != 0 {
+            floats += 4;
+        }
+        Some(floats * 4)
     }
 
     /// Whether a vertex of `layout` has a normal, after its position.
     pub const fn has_normal(layout: u16) -> bool {
-        matches!(layout, POSITION_NORMAL | POSITION_NORMAL_UV)
+        layout <= POSITION_NORMAL_UV_COLOR && layout & NORMAL != 0
     }
 
-    /// Whether a vertex of `layout` has a UV set, last.
+    /// Whether a vertex of `layout` has a UV set, after its position and normal.
     pub const fn has_uv(layout: u16) -> bool {
-        matches!(layout, POSITION_UV | POSITION_NORMAL_UV)
+        layout <= POSITION_NORMAL_UV_COLOR && layout & UV != 0
     }
+
+    /// Revision 9. Whether a vertex of `layout` has a vertex colour, last.
+    pub const fn has_color(layout: u16) -> bool {
+        layout <= POSITION_NORMAL_UV_COLOR && layout & COLOR != 0
+    }
+}
+
+/// Revision 9. Values of `View.tone_curve`: the curve the view's tone map draws with (`TONE_CURVE_*` in `CONSTS`).
+/// Babylon's `TONE_MAPPING_CODE` (`src/engine/render/babylon/finishShader.ts:48`), the tone map shader's
+/// `TONE_CURVE` (`native/render/shaders/tonemap.wgsl`); a camera with no PostProcessing component draws with none.
+pub mod tone_curve {
+    /// No curve: the colour clamped (0, what a host that said nothing leaves).
+    pub const NONE: u8 = 0;
+    /// ACES, fitted.
+    pub const ACES: u8 = 1;
+    /// AgX, the PostProcessing component's default.
+    pub const AGX: u8 = 2;
+    /// Khronos PBR Neutral.
+    pub const NEUTRAL: u8 = 3;
+}
+
+/// Revision 9. Values of `LodGroup.hidden`, the core's answer for a group in the frame's main view, as the visibility
+/// service's `hidden` (and the view inputs' `hidden`) has them (`HIDDEN_*` in `CONSTS`).
+pub mod hidden {
+    /// Seen: in the view's frustum and not occluded.
+    pub const SEEN: u8 = 0;
+    /// Off screen: outside the view's frustum.
+    pub const OFF_SCREEN: u8 = 1;
+    /// Occluded: in the frustum, and the occlusion stage proved it hidden.
+    pub const OCCLUDED: u8 = 2;
 }
 
 /// The seams `execute_seam` takes (revision 3; ruling R49). `SEAM_*` in `CONSTS`.
@@ -1340,6 +1400,11 @@ wire_columns! {
         /// `builtinMaterials.ts`): the dielectric F0 is 0.04 (IOR 1.5) times it. 1 for a basic material; zero is
         /// read as 1 (a row the host has not given it).
         cold  f0_factor:     f32      @ Ts, group(ALL);
+        /// Revision 9, appended. The rotation of the UV set the four textures are read with, radians, about the UV
+        /// origin and before `uv_transform`'s scale and offset: Babylon's `wAng` with `homogeneousRotationInUVTransform`
+        /// and the rotation centre at 0 (`babylon/liveTextureTransforms.ts`, `babylon/textureTransform.ts`):
+        /// `u' = sx·(cos·u − sin·v) + ox`, `v' = sy·(sin·u + cos·v) + oy`. 0: none.
+        cold  uv_rotation:   f32      @ Ts, group(ALL);
     }
     dirty_groups { ALL }
 }
@@ -1446,6 +1511,18 @@ wire_columns! {
         /// Revision 8. The present surface the view's finish is drawn onto (`present_surface_attach`'s handle, the
         /// core's); 0: none (a render-texture camera's view, or a frame that presents nothing).
         cold  present_surface: u32      @ Ts;
+        // Revision 9, appended: the camera's tone map (Babylon's finish reads both from the camera's PostProcessing
+        // component, `babylon/postChain.ts:307`; `postEffects.ts`' `resolvePostEffects`). The host writes them into
+        // the planned rows after `plan_views`, which writes 0 in both for every row it writes. With these the view
+        // table holds 32 columns, the most a packet section's mask names: a later view input goes into table 20.
+        /// Revision 9. One of `tone_curve`: the curve the view's tone map draws with. 0, none: a camera with no
+        /// enabled PostProcessing component.
+        cold  tone_curve:     u8        @ Ts;
+        /// Revision 9. What the view's linear colour is multiplied by before the curve (the camera's exposure,
+        /// `resolvePostEffects`' `exposure`). A value that is not finite and above zero (0: a host that said nothing)
+        /// reads 1, Babylon's exposure with no PostProcessing component; a host that means 0 writes the least normal
+        /// `f32`.
+        cold  exposure:       f32       @ Ts;
     }
 }
 
@@ -1808,6 +1885,17 @@ wire_columns! {
         hot   fade_duration:  f32       @ Ts, loop(lod), group(ALL);
         /// The ECS entity id of the group's node (the TypeScript side owns it).
         cold  owner:          u32       @ Ts, group(ALL);
+        // Revision 9, appended: the LOD stage's answer a group, which the host reads after `plan` (scripts'
+        // `LODGroup.currentLevel` and `visibility` on the core frame, `frame/visibilityAnswer.ts`). Written for every
+        // group row the stage holds, on a frame with `frame_flags::LOD_SELECT` only; a row never written reads 0 and 0,
+        // level 0 drawn, as the visibility service answers with no camera.
+        /// Revision 9. The level the group draws in the frame's main view (the first view row with `view_flags::MAIN`),
+        /// after the hysteresis; `LEVEL_CULLED` (255): culled by LOD. 0 on a frame with no main view.
+        cold  level:          u8        @ Core, loop(lod);
+        /// Revision 9. One of `hidden`, in the same view: 0 seen, 1 off screen (the group's sphere outside the view's
+        /// planes, the visibility service's own test), 2 occluded (the occlusion stage proved its drawables hidden,
+        /// on a frame it ran for the view). 0 on a frame with no main view.
+        cold  hidden:         u8        @ Core, loop(lod, occlusion);
     }
     dirty_groups { ALL }
 }
@@ -2214,7 +2302,9 @@ wire_record! {
         /// Revision 6, appended: live rows of the tables whose id is 16 to 31, by id less 16 (`rows_live` holds ids
         /// 0 to 15). As `rows_live`: a row table's live handles, a list's rows filled in the last frame.
         rows_live_high: [u32; 16],
-        /// Revision 7, appended. Shader modules the core has made since start.
+        /// Revision 7, appended. Shader modules the core has made since start: those the pipeline manager made for the
+        /// core frame's passes (filled since revision 9; the hybrid frame's cascade pass keeps its own modules, not
+        /// counted). The host takes the difference between two frames for `FrameStats.shadersMade`.
         shaders_made: u32,
     }
 }
@@ -3338,6 +3428,62 @@ pub const CONSTS: &[Const] = &[
         name: "RAY_HIT_BOX",
         value: 1,
         doc: "Revision 8. `RayHit.flags`: a hit on the mesh's local box (the core keeps no copy of its geometry).",
+    },
+    // Revision 9 (`layouts.md` section 10): the vertex layouts with a colour, the tone curves, the group answer's states.
+    Const {
+        name: "MESH_VERTEX_LAYOUT_POSITION_COLOR",
+        value: mesh_vertex_layout::POSITION_COLOR as u32,
+        doc: "Revision 9. `Mesh.vertex_layout`: position, then the vertex colour (linear rgba), 28 bytes a vertex.",
+    },
+    Const {
+        name: "MESH_VERTEX_LAYOUT_POSITION_UV_COLOR",
+        value: mesh_vertex_layout::POSITION_UV_COLOR as u32,
+        doc: "Revision 9. `Mesh.vertex_layout`: position, one UV set, then the vertex colour, 36 bytes a vertex.",
+    },
+    Const {
+        name: "MESH_VERTEX_LAYOUT_POSITION_NORMAL_COLOR",
+        value: mesh_vertex_layout::POSITION_NORMAL_COLOR as u32,
+        doc: "Revision 9. `Mesh.vertex_layout`: position, the normal, then the vertex colour, 40 bytes a vertex.",
+    },
+    Const {
+        name: "MESH_VERTEX_LAYOUT_POSITION_NORMAL_UV_COLOR",
+        value: mesh_vertex_layout::POSITION_NORMAL_UV_COLOR as u32,
+        doc: "Revision 9. `Mesh.vertex_layout`: position, the normal, one UV set, then the vertex colour, 48 bytes a vertex.",
+    },
+    Const {
+        name: "TONE_CURVE_NONE",
+        value: tone_curve::NONE as u32,
+        doc: "Revision 9. `View.tone_curve`: no curve, the colour clamped (a camera with no PostProcessing component).",
+    },
+    Const {
+        name: "TONE_CURVE_ACES",
+        value: tone_curve::ACES as u32,
+        doc: "Revision 9. `View.tone_curve`: ACES, fitted.",
+    },
+    Const {
+        name: "TONE_CURVE_AGX",
+        value: tone_curve::AGX as u32,
+        doc: "Revision 9. `View.tone_curve`: AgX, the PostProcessing component's default.",
+    },
+    Const {
+        name: "TONE_CURVE_NEUTRAL",
+        value: tone_curve::NEUTRAL as u32,
+        doc: "Revision 9. `View.tone_curve`: Khronos PBR Neutral.",
+    },
+    Const {
+        name: "HIDDEN_SEEN",
+        value: hidden::SEEN as u32,
+        doc: "Revision 9. `LodGroup.hidden`: in the main view's frustum and not occluded.",
+    },
+    Const {
+        name: "HIDDEN_OFF_SCREEN",
+        value: hidden::OFF_SCREEN as u32,
+        doc: "Revision 9. `LodGroup.hidden`: outside the main view's frustum.",
+    },
+    Const {
+        name: "HIDDEN_OCCLUDED",
+        value: hidden::OCCLUDED as u32,
+        doc: "Revision 9. `LodGroup.hidden`: occluded in the main view.",
     },
 ];
 

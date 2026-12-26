@@ -91,8 +91,10 @@ fn the_lod_group_table_is_a_row_table_of_one_group() {
     let d = &LodGroup::DESC;
     assert_eq!((d.id, d.kind, d.rows), (19, TableKind::Row, Scalar::U32));
     assert_eq!(d.groups, ["ALL"]);
+    // revision 7's ten columns, first; layout revision 9 appended the core's answer after them
+    // (`revision9_additions.rs`), so the writer rule below holds for these ten
     assert_eq!(
-        names(d),
+        names(d)[..10],
         [
             "dirty",
             "gen",
@@ -109,7 +111,7 @@ fn the_lod_group_table_is_a_row_table_of_one_group() {
     let heights = &d.columns[LodGroup::heights.index()];
     assert_eq!((heights.scalar, heights.lanes), (Scalar::F32, 8));
     assert_eq!(d.columns[LodGroup::force_level.index()].scalar, Scalar::I16);
-    assert!(d.columns[2..]
+    assert!(d.columns[2..10]
         .iter()
         .all(|c| c.writer == Writer::Ts && c.group == Some("ALL")));
     assert_eq!(lod_group_flags::LIVE, 1);
