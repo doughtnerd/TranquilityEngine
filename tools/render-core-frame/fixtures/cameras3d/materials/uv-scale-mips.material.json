@@ -1,0 +1,9 @@
+{
+  "format": "myco.material@1",
+  "texture": "asset:textures/glyph-mips.png",
+  "tiling": [
+    3,
+    2
+  ],
+  "roughness": 0.6
+}

@@ -1,0 +1,6 @@
+{
+  "format": "myco.import@1",
+  "wrap": "clamp",
+  "filter": "linear",
+  "mipmaps": false
+}

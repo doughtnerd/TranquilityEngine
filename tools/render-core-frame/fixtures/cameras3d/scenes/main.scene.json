@@ -1,0 +1,1459 @@
+{
+  "format": "myco.scene@5",
+  "nodes": [
+    {
+      "id": "camera",
+      "name": "Camera",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              2.5,
+              -8
+            ],
+            "rotation": [
+              0.1045285,
+              0,
+              0,
+              0.9945219
+            ]
+          }
+        },
+        {
+          "type": "engine.Camera",
+          "data": {
+            "projection": "perspective",
+            "fieldOfView": 55,
+            "depth": 0
+          }
+        },
+        {
+          "type": "engine.PostProcessing",
+          "data": {}
+        }
+      ]
+    },
+    {
+      "id": "inset-camera",
+      "name": "Inset Camera",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              5.5,
+              4.5,
+              -3
+            ],
+            "rotation": [
+              0.2145873,
+              -0.4480327,
+              0.1117071,
+              0.8606628
+            ]
+          }
+        },
+        {
+          "type": "engine.Camera",
+          "data": {
+            "projection": "perspective",
+            "fieldOfView": 55,
+            "depth": 1,
+            "viewportPosition": [
+              0.66,
+              0.62
+            ],
+            "viewportSize": [
+              0.32,
+              0.34
+            ],
+            "backgroundColor": "#2b2f45"
+          }
+        },
+        {
+          "type": "engine.PostProcessing",
+          "data": {}
+        }
+      ]
+    },
+    {
+      "id": "overlay-camera",
+      "name": "Overlay Camera",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              1.4,
+              -6.5
+            ],
+            "rotation": [
+              0.1218693,
+              0,
+              0,
+              0.9925462
+            ]
+          }
+        },
+        {
+          "type": "engine.Camera",
+          "data": {
+            "projection": "perspective",
+            "fieldOfView": 55,
+            "depth": 2,
+            "viewportPosition": [
+              0.02,
+              0.04
+            ],
+            "viewportSize": [
+              0.3,
+              0.34
+            ]
+          }
+        },
+        {
+          "type": "engine.PostProcessing",
+          "data": {}
+        }
+      ]
+    },
+    {
+      "id": "sun",
+      "name": "Sun",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              6,
+              0
+            ],
+            "rotation": [
+              0.2849746,
+              -0.4703967,
+              0.163681,
+              0.818978
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "directional",
+            "color": [
+              1,
+              0.96,
+              0.9,
+              1
+            ],
+            "intensity": 1.4,
+            "castShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "ambient",
+      "name": "Ambient Light",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {}
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "ambient",
+            "intensity": 0.3
+          }
+        }
+      ]
+    },
+    {
+      "id": "environment",
+      "name": "Environment",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {}
+        },
+        {
+          "type": "engine.Environment",
+          "data": {
+            "map": "",
+            "intensity": 0,
+            "skybox": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "metal-rough-steps",
+      "name": "metal-rough-steps",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {}
+        }
+      ]
+    },
+    {
+      "id": "textures-nomips",
+      "name": "textures-nomips",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {}
+        }
+      ]
+    },
+    {
+      "id": "textures-mips",
+      "name": "textures-mips",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {}
+        }
+      ]
+    },
+    {
+      "id": "wrap",
+      "name": "wrap",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {}
+        }
+      ]
+    },
+    {
+      "id": "near-row",
+      "name": "near-row",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {}
+        }
+      ]
+    },
+    {
+      "id": "grazing-floor",
+      "name": "grazing-floor",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "scale": [
+              1,
+              1,
+              2
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:plane",
+            "material": "asset:materials/grazing-floor.material.json",
+            "castShadows": false,
+            "receiveShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "dielectric-r0",
+      "name": "dielectric-r0.05",
+      "parent": "metal-rough-steps",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              3,
+              2.6,
+              3
+            ],
+            "scale": [
+              0.9,
+              0.9,
+              0.9
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:sphere",
+            "material": "asset:materials/dielectric-r0.05.material.json",
+            "castShadows": false,
+            "receiveShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "metal-r0",
+      "name": "metal-r0.05",
+      "parent": "metal-rough-steps",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              3,
+              3.75,
+              3
+            ],
+            "scale": [
+              0.9,
+              0.9,
+              0.9
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:sphere",
+            "material": "asset:materials/metal-r0.05.material.json",
+            "castShadows": false,
+            "receiveShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "dielectric-r1",
+      "name": "dielectric-r0.25",
+      "parent": "metal-rough-steps",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.5,
+              2.6,
+              3
+            ],
+            "scale": [
+              0.9,
+              0.9,
+              0.9
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:sphere",
+            "material": "asset:materials/dielectric-r0.25.material.json",
+            "castShadows": false,
+            "receiveShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "metal-r1",
+      "name": "metal-r0.25",
+      "parent": "metal-rough-steps",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.5,
+              3.75,
+              3
+            ],
+            "scale": [
+              0.9,
+              0.9,
+              0.9
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:sphere",
+            "material": "asset:materials/metal-r0.25.material.json",
+            "castShadows": false,
+            "receiveShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "dielectric-r2",
+      "name": "dielectric-r0.5",
+      "parent": "metal-rough-steps",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              2.6,
+              3
+            ],
+            "scale": [
+              0.9,
+              0.9,
+              0.9
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:sphere",
+            "material": "asset:materials/dielectric-r0.5.material.json",
+            "castShadows": false,
+            "receiveShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "metal-r2",
+      "name": "metal-r0.5",
+      "parent": "metal-rough-steps",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              3.75,
+              3
+            ],
+            "scale": [
+              0.9,
+              0.9,
+              0.9
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:sphere",
+            "material": "asset:materials/metal-r0.5.material.json",
+            "castShadows": false,
+            "receiveShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "dielectric-r3",
+      "name": "dielectric-r0.75",
+      "parent": "metal-rough-steps",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.5,
+              2.6,
+              3
+            ],
+            "scale": [
+              0.9,
+              0.9,
+              0.9
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:sphere",
+            "material": "asset:materials/dielectric-r0.75.material.json",
+            "castShadows": false,
+            "receiveShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "metal-r3",
+      "name": "metal-r0.75",
+      "parent": "metal-rough-steps",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.5,
+              3.75,
+              3
+            ],
+            "scale": [
+              0.9,
+              0.9,
+              0.9
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:sphere",
+            "material": "asset:materials/metal-r0.75.material.json",
+            "castShadows": false,
+            "receiveShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "dielectric-r4",
+      "name": "dielectric-r1",
+      "parent": "metal-rough-steps",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -3,
+              2.6,
+              3
+            ],
+            "scale": [
+              0.9,
+              0.9,
+              0.9
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:sphere",
+            "material": "asset:materials/dielectric-r1.material.json",
+            "castShadows": false,
+            "receiveShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "metal-r4",
+      "name": "metal-r1",
+      "parent": "metal-rough-steps",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -3,
+              3.75,
+              3
+            ],
+            "scale": [
+              0.9,
+              0.9,
+              0.9
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:sphere",
+            "material": "asset:materials/metal-r1.material.json",
+            "castShadows": false,
+            "receiveShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "base-colour-map-nomips",
+      "name": "base-colour-map-nomips",
+      "parent": "textures-nomips",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              2.45,
+              0.45,
+              -1
+            ],
+            "scale": [
+              0.6,
+              0.6,
+              0.6
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:quad",
+            "material": "asset:materials/base-colour-map-nomips.material.json",
+            "castShadows": false,
+            "receiveShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "normal-map-nomips",
+      "name": "normal-map-nomips",
+      "parent": "textures-nomips",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.7500000000000002,
+              0.45,
+              -1
+            ],
+            "scale": [
+              0.6,
+              0.6,
+              0.6
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:quad",
+            "material": "asset:materials/normal-map-nomips.material.json",
+            "castShadows": false,
+            "receiveShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "metal-rough-map-nomips",
+      "name": "metal-rough-map-nomips",
+      "parent": "textures-nomips",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.0500000000000003,
+              0.45,
+              -1
+            ],
+            "scale": [
+              0.6,
+              0.6,
+              0.6
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:quad",
+            "material": "asset:materials/metal-rough-map-nomips.material.json",
+            "castShadows": false,
+            "receiveShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "emissive-map-nomips",
+      "name": "emissive-map-nomips",
+      "parent": "textures-nomips",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.35000000000000053,
+              0.45,
+              -1
+            ],
+            "scale": [
+              0.6,
+              0.6,
+              0.6
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:quad",
+            "material": "asset:materials/emissive-map-nomips.material.json",
+            "castShadows": false,
+            "receiveShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "uv-scale-nomips",
+      "name": "uv-scale-nomips",
+      "parent": "textures-nomips",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -0.34999999999999964,
+              0.45,
+              -1
+            ],
+            "scale": [
+              0.6,
+              0.6,
+              0.6
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:quad",
+            "material": "asset:materials/uv-scale-nomips.material.json",
+            "castShadows": false,
+            "receiveShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "filter-point-nomips",
+      "name": "filter-point-nomips",
+      "parent": "textures-nomips",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.0499999999999998,
+              0.45,
+              -1
+            ],
+            "scale": [
+              0.6,
+              0.6,
+              0.6
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:quad",
+            "material": "asset:materials/filter-point-nomips.material.json",
+            "castShadows": false,
+            "receiveShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "cutout-two-sided-front-nomips",
+      "name": "cutout-two-sided-front-nomips",
+      "parent": "textures-nomips",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.7499999999999991,
+              0.45,
+              -1
+            ],
+            "scale": [
+              0.6,
+              0.6,
+              0.6
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:quad",
+            "material": "asset:materials/cutout-two-sided-nomips.material.json",
+            "castShadows": false,
+            "receiveShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "cutout-two-sided-back-nomips",
+      "name": "cutout-two-sided-back-nomips",
+      "parent": "textures-nomips",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -2.4499999999999993,
+              0.45,
+              -1
+            ],
+            "rotation": [
+              0,
+              1,
+              0,
+              0
+            ],
+            "scale": [
+              0.6,
+              0.6,
+              0.6
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:quad",
+            "material": "asset:materials/cutout-two-sided-nomips.material.json",
+            "castShadows": false,
+            "receiveShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "base-colour-map-mips",
+      "name": "base-colour-map-mips",
+      "parent": "textures-mips",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              2.45,
+              1.15,
+              -1
+            ],
+            "scale": [
+              0.6,
+              0.6,
+              0.6
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:quad",
+            "material": "asset:materials/base-colour-map-mips.material.json",
+            "castShadows": false,
+            "receiveShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "normal-map-mips",
+      "name": "normal-map-mips",
+      "parent": "textures-mips",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.7500000000000002,
+              1.15,
+              -1
+            ],
+            "scale": [
+              0.6,
+              0.6,
+              0.6
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:quad",
+            "material": "asset:materials/normal-map-mips.material.json",
+            "castShadows": false,
+            "receiveShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "metal-rough-map-mips",
+      "name": "metal-rough-map-mips",
+      "parent": "textures-mips",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.0500000000000003,
+              1.15,
+              -1
+            ],
+            "scale": [
+              0.6,
+              0.6,
+              0.6
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:quad",
+            "material": "asset:materials/metal-rough-map-mips.material.json",
+            "castShadows": false,
+            "receiveShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "emissive-map-mips",
+      "name": "emissive-map-mips",
+      "parent": "textures-mips",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.35000000000000053,
+              1.15,
+              -1
+            ],
+            "scale": [
+              0.6,
+              0.6,
+              0.6
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:quad",
+            "material": "asset:materials/emissive-map-mips.material.json",
+            "castShadows": false,
+            "receiveShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "uv-scale-mips",
+      "name": "uv-scale-mips",
+      "parent": "textures-mips",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -0.34999999999999964,
+              1.15,
+              -1
+            ],
+            "scale": [
+              0.6,
+              0.6,
+              0.6
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:quad",
+            "material": "asset:materials/uv-scale-mips.material.json",
+            "castShadows": false,
+            "receiveShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "filter-point-mips",
+      "name": "filter-point-mips",
+      "parent": "textures-mips",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.0499999999999998,
+              1.15,
+              -1
+            ],
+            "scale": [
+              0.6,
+              0.6,
+              0.6
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:quad",
+            "material": "asset:materials/filter-point-mips.material.json",
+            "castShadows": false,
+            "receiveShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "cutout-two-sided-front-mips",
+      "name": "cutout-two-sided-front-mips",
+      "parent": "textures-mips",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.7499999999999991,
+              1.15,
+              -1
+            ],
+            "scale": [
+              0.6,
+              0.6,
+              0.6
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:quad",
+            "material": "asset:materials/cutout-two-sided-mips.material.json",
+            "castShadows": false,
+            "receiveShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "cutout-two-sided-back-mips",
+      "name": "cutout-two-sided-back-mips",
+      "parent": "textures-mips",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -2.4499999999999993,
+              1.15,
+              -1
+            ],
+            "rotation": [
+              0,
+              1,
+              0,
+              0
+            ],
+            "scale": [
+              0.6,
+              0.6,
+              0.6
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:quad",
+            "material": "asset:materials/cutout-two-sided-mips.material.json",
+            "castShadows": false,
+            "receiveShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "wrap-repeat-nomips",
+      "name": "wrap-repeat-nomips",
+      "parent": "wrap",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              2.1,
+              1.85,
+              -1
+            ],
+            "scale": [
+              0.6,
+              0.6,
+              0.6
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/wide-uv-quad.obj",
+            "material": "asset:materials/wrap-repeat-nomips.material.json",
+            "castShadows": false,
+            "receiveShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "wrap-clamp-nomips",
+      "name": "wrap-clamp-nomips",
+      "parent": "wrap",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.4000000000000001,
+              1.85,
+              -1
+            ],
+            "scale": [
+              0.6,
+              0.6,
+              0.6
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/wide-uv-quad.obj",
+            "material": "asset:materials/wrap-clamp-nomips.material.json",
+            "castShadows": false,
+            "receiveShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "wrap-mirror-nomips",
+      "name": "wrap-mirror-nomips",
+      "parent": "wrap",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.7000000000000002,
+              1.85,
+              -1
+            ],
+            "scale": [
+              0.6,
+              0.6,
+              0.6
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/wide-uv-quad.obj",
+            "material": "asset:materials/wrap-mirror-nomips.material.json",
+            "castShadows": false,
+            "receiveShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "wrap-repeat-mips",
+      "name": "wrap-repeat-mips",
+      "parent": "wrap",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              4.440892098500626e-16,
+              1.85,
+              -1
+            ],
+            "scale": [
+              0.6,
+              0.6,
+              0.6
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/wide-uv-quad.obj",
+            "material": "asset:materials/wrap-repeat-mips.material.json",
+            "castShadows": false,
+            "receiveShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "wrap-clamp-mips",
+      "name": "wrap-clamp-mips",
+      "parent": "wrap",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -0.6999999999999997,
+              1.85,
+              -1
+            ],
+            "scale": [
+              0.6,
+              0.6,
+              0.6
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/wide-uv-quad.obj",
+            "material": "asset:materials/wrap-clamp-mips.material.json",
+            "castShadows": false,
+            "receiveShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "wrap-mirror-mips",
+      "name": "wrap-mirror-mips",
+      "parent": "wrap",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.4,
+              1.85,
+              -1
+            ],
+            "scale": [
+              0.6,
+              0.6,
+              0.6
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/wide-uv-quad.obj",
+            "material": "asset:materials/wrap-mirror-mips.material.json",
+            "castShadows": false,
+            "receiveShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "culled-back-face",
+      "name": "culled-back-face",
+      "parent": "wrap",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -2.1,
+              1.85,
+              -1
+            ],
+            "rotation": [
+              0,
+              1,
+              0,
+              0
+            ],
+            "scale": [
+              0.6,
+              0.6,
+              0.6
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:quad",
+            "material": "asset:materials/opaque-plain.material.json",
+            "castShadows": false,
+            "receiveShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "opaque-plain",
+      "name": "opaque-plain",
+      "parent": "near-row",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.9,
+              0.25,
+              -4
+            ],
+            "rotation": [
+              0,
+              0.258819,
+              0,
+              0.9659258
+            ],
+            "scale": [
+              0.5,
+              0.5,
+              0.5
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/opaque-plain.material.json",
+            "castShadows": false,
+            "receiveShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "mirrored-scale",
+      "name": "mirrored-scale",
+      "parent": "near-row",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0.3,
+              -4
+            ],
+            "rotation": [
+              0,
+              0.258819,
+              0,
+              0.9659258
+            ],
+            "scale": [
+              -0.55,
+              0.55,
+              0.55
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/mirrored.material.json",
+            "castShadows": false,
+            "receiveShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "mirrored-scale-reference",
+      "name": "mirrored-scale-reference",
+      "parent": "near-row",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -0.9,
+              0.3,
+              -4
+            ],
+            "rotation": [
+              0,
+              0.258819,
+              0,
+              0.9659258
+            ],
+            "scale": [
+              0.55,
+              0.55,
+              0.55
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/mirrored.material.json",
+            "castShadows": false,
+            "receiveShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "grazing-card",
+      "name": "grazing-card",
+      "parent": "near-row",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.8,
+              0.5,
+              -3.5
+            ],
+            "rotation": [
+              0,
+              -0.5149633,
+              0,
+              0.8572122
+            ],
+            "scale": [
+              2.5,
+              0.8,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:quad",
+            "material": "asset:materials/grazing-card.material.json",
+            "castShadows": false,
+            "receiveShadows": false
+          }
+        }
+      ]
+    }
+  ]
+}
