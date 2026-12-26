@@ -238,6 +238,39 @@ and the six point faces at every step of the cache sequence.
 lit draws). D8b′ (with its lit draws; the strongest model: streaming, the pool, the late pass). D18′ (Sonnet lead;
 with the hair prepass).
 
+*Wave 2's step 0 and additions (ruled at wave 1's close, 2026-12-26, from D2's and D8a's reports and the wave's
+review; day figures are estimates):*
+- **S0g, the seam before the wave branches (the strongest model, about 4).** Without it no draw can carry a
+  shader of its own and no host can declare a pass. **Layout revision 12**, audited first against what D3′, D6,
+  D5a, D8c′, D8b′, D18′ and wave 3's tasks name in the design so that the wave needs no second revision:
+  `Material.shader` and `Material.keywords` (and the columns D18′'s list names: anisotropy and mip bias, the
+  per-texture transform, if the audit confirms them), D8a's pass record moved into the layout crate, a named
+  key range for host passes, the error-code counter `Results.ts` waits for. Then the links D2 left: the
+  material's shader words in `DrawRecord` and `Of`, `Kinds::shaders()`, a `KeyTable` iterator for the key
+  export. Then the host: `CoreMemory.ts`'s types for the three pass exports, `CoreRenderHost.passes` (the
+  design's `PassHost.declare`; a worker refuses by name until W12b), `CoreHost.meshFree`. Proof: a registered
+  stand-in shader with a keyword draws through a material row on the null device in all four passes, and a
+  host pass declared from TypeScript runs.
+- **R97b (Sonnet, about 0.5), beside S0g:** the four cannot-draw rows seen on the GPU in wave 1 are removed
+  (`staticBlocks`, `hlodProxies`, `lodCrossfade`, `materialOverrides`: `cannotDraw.ts`, `worldScan.ts`
+  and their tests).
+- **H7 (Opus, about 2), the review's finding 3:** the scene reference's independent check. A fixture row with
+  zero bias and planes at hand-computed distances (the depth each texel must hold written down by hand in the
+  fixture's README), and the bias and cascade fit transcribed from the design's text by an agent that is told
+  not to read the core's shaders; where the two disagree with the reference's copied formulas, the finding is
+  reported, not reconciled.
+- **D24b (Opus, about 3), what D24 left:** the HLOD proxy's occluder geometry fed (PROXY occludes nothing
+  today); the approximate proxy's baked atlases bound; a proxy's fade written without a block-table write a
+  frame (the review's finding 4: any block write re-lists the whole World, also at every render-origin move);
+  `LODGroup.fade` alone taking effect at once. It owns `batch/**` for these lines **before** D8b′ takes
+  the folder (D24b merges first), and `frame/hlodRows.ts`, `staticBlockRows.ts`.
+- **E1 (Opus, about 1), the engine, both renderers:** the HLOD fade-in hole (a cell's objects hide at once
+  while its proxy's opacity ramps; Unreal dithers the two in complement): the selection keeps the cell's
+  objects drawn, fading out, until the proxy is opaque. Outside `src/engine/render/`; not navigation.
+- **To see, not to build:** C20's map sizes at Low, High and Ultra (a harness run a tier at the wave's close);
+  the two tests that failed once under load (`worker/pageFrame.test.ts`'s sampled allocation case, the
+  worker's device-loss case) get a task at their next sighting.
+
 **Wave 3.** F25 (the strongest model: the pyramid, an answer a frame late, casters). D14 (the strongest model:
 compute skinning, morphs, impostors, their lit draws). D17a. D22 (Sonnet lead). W12b.
 
