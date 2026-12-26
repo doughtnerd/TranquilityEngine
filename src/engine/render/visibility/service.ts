@@ -21,7 +21,7 @@
  */
 import type { QualityTier } from "../../core/graphics";
 import type { World } from "../../core/World";
-import { _registerWorldService, _worldServiceOf } from "../../core/worldServices";
+import { _registerWorldService, _startWorldService, _worldServiceOf, _worldServiceStarting } from "../../core/worldServices";
 import { Graphics } from "../Graphics";
 import { Camera, LODGroup, MeshRenderer } from "../components";
 import { VisibilityMembership } from "./membership";
@@ -624,9 +624,24 @@ function sameView(a: ViewEntry, b: VisibilityView): boolean {
   return true;
 }
 
-/** @internal The World's visibility stage, or null while it isn't running there (no `LODGroup` yet). */
+/**
+ * @internal The World's visibility stage, or null while it isn't running there (no `LODGroup` yet, and no drawer asked
+ * for it with {@link requireVisibilityService}).
+ */
 export function visibilityService(world: World): VisibilityService | null {
   return (_worldServiceOf(world, VISIBILITY_SERVICE_ID) as VisibilityService | null) ?? null;
+}
+
+/**
+ * @internal Start the stage in `world` for a drawer that needs levels per view where no `LODGroup` asked for them: a
+ * renderer whose model mesh draws through clusters (ADR 0781 §5), as Unreal draws a Nanite mesh with no LOD component in
+ * the level. The service's `neededBy` can't say it: whether a model has clusters is known only once it has loaded, and
+ * only the drawer knows whether clusters draw at all (`Graphics.clusters`, WebGPU). Nothing while it runs or is starting,
+ * so a drawer may ask on every sync; it runs from the next frame (or at once, once its code has loaded on the page).
+ */
+export function requireVisibilityService(world: World): void {
+  if (_worldServiceOf(world, VISIBILITY_SERVICE_ID) !== null || _worldServiceStarting(world, VISIBILITY_SERVICE_ID)) return;
+  _startWorldService(world, VISIBILITY_SERVICE_ID).catch((err: unknown) => console.error(`[myco] World service "${VISIBILITY_SERVICE_ID}" couldn't start:`, err));
 }
 
 /**
@@ -643,6 +658,7 @@ _registerWorldService<null, VisibilityService>({
   load: () => Promise.resolve(null),
   create: (world) => new VisibilityService(world),
   dispose: (service) => service.dispose(),
+  // An `LODGroup` starts it; so does a renderer that draws through clusters, once its drawer sees one (`requireVisibilityService`).
   neededBy: { components: ["engine.LODGroup"] },
   // Every World selects: the editor's (its scene view and `currentLevel` in edit mode), the player's, servers'.
   runsIn: () => true,

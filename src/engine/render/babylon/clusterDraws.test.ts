@@ -28,7 +28,7 @@ import { generateLods } from "../../models/lod/generate";
 import { loadMeshes } from "../../scene/models";
 import { DEFAULT_LOD_SETTINGS } from "../../scene/lod/types";
 import { LODGroup, MeshRenderer } from "../components";
-import { VISIBILITY_SERVICE_ID, type VisibilityService } from "../visibility/service";
+import { VISIBILITY_SERVICE_ID, visibilityService, type VisibilityService } from "../visibility/service";
 import { makeView } from "../visibility/views";
 import type { ViewKind } from "../visibility/types";
 import type { FeatureView, ViewDrawing } from "./feature";
@@ -487,6 +487,95 @@ describe("cluster bins as draws (ADR 0781 §5)", () => {
     expect(listOf(drawing, 0).some(isCarrier)).toBe(true);
     expect(storage).toEqual(expect.arrayContaining(["cluster visible"]));
     expect(gpu.labelled("cluster args").length).toBe(1);
+  });
+
+  it("lists a view's renderers again when its cluster draws become ready, in a still scene that changes nothing else", async () => {
+    rock("glass", 6, GLASS); // never draws from a bin: levels per view and the instances' GPU culling start first
+    const s = await service();
+    const views = () => [view(s, "game", "camera")];
+    frame();
+    feature.prepareViews(views(), null);
+    await ticks(); // the instances' culling compiled (it lists every pass again once)
+    rock("a", 3); // qualifies: the cluster scene is made now, and its culling compiles later
+    // Frames before the cluster culling compiled: the view draws classic, and its lists settle (kept from frame to frame).
+    for (let i = 0; i < 4; i++) {
+      frame();
+      expect(listOf(feature.prepareViews(views(), null), 0).some(isCarrier)).toBe(false);
+    }
+    await ticks(); // the culling's shaders compiled; nothing else changed (a paused World)
+    frame();
+    const drawing = feature.prepareViews(views(), null);
+    // The glass's classic mesh, and the rock's carrier instead of its classic mesh.
+    const listed = listOf(drawing, 0);
+    expect(listed.map(isCarrier).sort()).toEqual([false, true]);
+    expect(listed.find(isCarrier)!.isEnabled()).toBe(true);
+  });
+
+  // --- No LODGroup needed: a renderer that draws through clusters starts the visibility stage itself -----------------
+
+  /** A renderer of `mesh` at z, in no group: the scene has no `LODGroup`, and nothing starts the stage by hand. */
+  const bare = (name: string, z: number, mesh = ROCK): MeshRenderer => {
+    const node = GameObject.create(name);
+    node.transform!.position.set(0, 0, z);
+    return node.addBehavior(MeshRenderer, { mesh });
+  };
+
+  it("starts the visibility stage for a renderer whose model has clusters in a scene with no LODGroup, and draws it through its bin", async () => {
+    bare("a", 3);
+    expect(visibilityService(engine.world)).toBeNull();
+    frame(); // draws classic, and asks for the stage
+    await ticks();
+    const s = visibilityService(engine.world);
+    expect(s).not.toBeNull();
+    const drawing = await settle(() => [view(s!, "game", "camera")]);
+    expect(listOf(drawing, 0).map(isCarrier)).toEqual([true]);
+  });
+
+  it("starts the stage when a model with clusters finishes loading after the scene started", async () => {
+    const LATE = "asset:models/late.obj";
+    Assets.addSource(
+      Assets.fromObject({
+        "models/late.obj": `data:text/plain;base64,${Buffer.from(bumpyObj(12, 18)).toString("base64")}`,
+        "models/late.obj.meta.json": { format: "myco.import@1", lod: null, clusters: { maxError: 0, attributes: true, minTriangles: 1 } },
+      }),
+    );
+    bare("late", 3, LATE);
+    frame(); // its model hasn't loaded: nothing draws clusters yet
+    expect(visibilityService(engine.world)).toBeNull();
+    await loadMeshes(LATE);
+    frame();
+    await ticks();
+    const s = visibilityService(engine.world);
+    expect(s).not.toBeNull();
+    const drawing = await settle(() => [view(s!, "game", "camera")]);
+    expect(listOf(drawing, 0).map(isCarrier)).toEqual([true]);
+  });
+
+  it("starts no stage for a scene with neither clusters nor LOD groups, nor while the clusters switch is off", async () => {
+    const PLAIN = "asset:models/plain.obj";
+    Assets.addSource(Assets.fromObject({ "models/plain.obj": `data:text/plain;base64,${Buffer.from(bumpyObj(8, 12)).toString("base64")}` }));
+    await loadMeshes(PLAIN);
+    bare("plain", 3, PLAIN);
+    for (let i = 0; i < 3; i++) {
+      frame();
+      await ticks();
+    }
+    expect(visibilityService(engine.world)).toBeNull();
+    expect(feature.prepareViews([], null)).toBeNull(); // every view lists the scene's meshes, as before
+    try {
+      Graphics.clusters = false;
+      bare("a", 5); // has clusters, but they don't draw: classic meshes, as before
+      for (let i = 0; i < 3; i++) {
+        frame();
+        await ticks();
+      }
+      expect(visibilityService(engine.world)).toBeNull();
+    } finally {
+      Graphics.clusters = true;
+    }
+    frame(); // the switch back on: now it draws clusters, so it asks
+    await ticks();
+    expect(visibilityService(engine.world)).not.toBeNull();
   });
 
   // --- Two-phase occlusion (ADR 0781 §4) ------------------------------------------------------------------------------
