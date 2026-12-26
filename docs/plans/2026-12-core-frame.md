@@ -61,16 +61,16 @@ picture and oracle tests, agents' unit tests, an independent review of each wave
 | Milestone | Step | What a developer sees with the switch on | Raw days (est.) | Exit check |
 |---|---|---|---:|---|
 | **CM1** | f1, and W1 | the playground and Night City as lit, opaque, unshadowed, tone-mapped geometry; a warning for each thing missing; the same from a worker in an exported playground | 74.4 + 5 | `core-frame.md` §3 f1's exit: geometry outputs equal Babylon's under §10.2 (i) on the playground and Night City's four views; the magenta-clear check; frame stats on Babylon's keys; the smoke spec's cases; both browser projects against the baseline |
-| **CM2** | f2, and W2, W4′, W5′, W8′, W9′, W10 | shadows from the sun and local lights; recovery from a lost device; the worker paced | 39 + 18 | each cascade layer and local face within one depth step; `GPUDevice.destroy()` recovers; the timing station's A/A run; **the first two timed rows** |
-| **CM3** | f3 | every object kind in depth, shadows and the G-buffer | 111.5 | kind by kind against Babylon's targets; F12's profile |
-| **CM4** | f4 | Night City and the tech demo lit as today, basic materials | 68.5 | each input's own target; the picture rule on samples whose every feature is drawn |
-| **CM5** | f5 | every material and the blended queues; the 2D samples | 63.5 | about 56 material captures; tier change within 250 ms at 400 shaders |
-| **CM6** | f6, and W3 | the whole frame; the "cannot draw yet" table empty | 49.5 + 3 | the picture rule on every sample's seeded views at every tier |
+| **CM2** | f2, and W2, W4′, W5′, W8′, W9′, W10 | shadows from the sun and local lights; recovery from a lost device; the worker paced | 40 + 18 | each cascade layer and local face within one depth step; `GPUDevice.destroy()` recovers; the timing station's A/A run; **the first two timed rows** |
+| **CM3** | f3 | every object kind in depth, shadows and the G-buffer, drawn lit by the basic pass; GPU instance culling | 123.5 | kind by kind against Babylon's targets; F12's profile |
+| **CM4** | f4 | Night City and the tech demo lit as today, basic materials | 70.5 | each input's own target; the picture rule on samples whose every feature is drawn |
+| **CM5** | f5 | every material; the transparent and transmissive queues, subsurface, SSGI; the 2D samples | 89 | about 56 material captures; tier change within 250 ms at 400 shaders |
+| **CM6** | f6, and W3 | the whole frame, MSAA included; the "cannot draw yet" table empty | 56 + 3 | the picture rule on every sample's seeded views at every tier |
 | **CM7** | f7, and W6′, W7′ | the cut-over: each row that passes takes the core frame by default; Babylon out of the game build | 18 + 6 | F13's table on every row; no `@babylonjs` module in an exported game on WebGPU; the worker's gate on the exported Night City |
-| **CM8** | (e) | the editor on the core | 65 | no `@babylonjs` import on the editor's WebGPU path |
+| **CM8** | (e) | the editor on the core, its scene view's draw modes included | 77 | no `@babylonjs` import on the editor's WebGPU path |
 
-Total 521.4 raw days, 147.7 calibrated person-weeks, with 166.5 as the upper figure (ruling R71), before the audit's
-additions (section 12). **Waves are cut in detail for CM1 only;** each later milestone's waves are cut at its start,
+Total 580.4 raw days, 163.1 calibrated person-weeks, with 181.8 as the upper figure (ruling R71), the audit's twelve
+tasks included (`core-frame.md` §5.5). **Waves are cut in detail for CM1 only;** each later milestone's waves are cut at its start,
 from that milestone's baseline and the files as they then are, by the same audit (section 7).
 
 ## 5. The critical path
@@ -211,7 +211,7 @@ milestone's entry in the log, the merge to local `master`.
 Measured, and what changes if it falls short:
 
 - **Human-days against raw days for the tasks ruling R71 moved from class I to R** (C16 here; C7b in wave 3). If they
-  run past 1.6 times raw, the plan is held to 166.5 calibrated person-weeks, and the owner is told.
+  run past 1.6 times raw, the plan is held to 181.8 calibrated person-weeks, and the owner is told.
 - **F2's size.** It is the widest new task (a render host for every plugin). If it runs past 9 days or its review finds
   a plugin it cannot route, F2 is split by plugin group before wave 2 and the chain's figure is re-derived.
 - **First-pass review findings a task,** and **merge conflicts on the seam files** (expected: none on `render-abi`,
@@ -226,8 +226,10 @@ Measured, and what changes if it falls short:
 - **The timed comparison** needs a second World in one page (F9, CM2). If the public API cannot make one, it falls
   back to interleaved page loads and each report says so (ruling R73).
 - **Effects with no task.** The design's author could not find tasks for subsurface, the scene colour copy and
-  half-resolution transparency. An audit of the code against the table is running; what it finds is added to the
-  design's §5 and to this section before CM1's wave 1 starts (ruling R77).
+  half-resolution transparency. An audit of the code against the table found twelve (the blended queues, the scene colour
+  copy, subsurface, SSGI, half-resolution transparency, MSAA, chromatic aberration, additive decals, depth write-back,
+  GPU instance culling, the scene view's draw modes, render textures) and scope seven tasks did not name: `core-frame.md`
+  §5.5, 59 raw days. None is in CM1. The work was missing from ADR 0832's table too.
 - **The core's list-building cost** (+0.88 and +1.33 ms at stage (b)'s gate, with the TypeScript passes still
   running) is F12's, in CM3; CM2's two timed rows will show it first.
 - **For the owner, not blocking CM1 to CM6:** how a row's default is expressed at the cut-over (F14); the floor for a

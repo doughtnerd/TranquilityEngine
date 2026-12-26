@@ -408,6 +408,52 @@ eleven and the three gates are hybrid-only. One task the log counted as mixed is
 | **F14** | f7 | The cut-over: each row that passes takes the core frame by default; a row that fails keeps Babylon's frame until it passes (the mechanism is the owner's, §8) | I | 5 | F13 | rows flipped as F13 says; the browser suite green on both projects with the defaults as flipped |
 | **F15** | f7 | Babylon out of the game build once every row has passed: the player and export without Babylon (but the WebGL2 player if kept), the hybrid switches and their code removed, the TypeScript list builders deleted (plan §3, G5; D29's core half) | I | 5 | F14 | an exported game's bundle holds no `@babylonjs` module on WebGPU; the guard tests pass |
 
+### 5.5 Tasks and scope the audit added (ruling R77; the coordinator, 2026-12-25)
+
+An audit of the code (`src/engine/render/babylon/`, `src/engine/render/`, the plugins' runtime folders, the tier and
+post-processing fields) against §5.2 and §5.4 found drawing with no task. Most of it is rows 14 and 15 of
+`architecture.md` §3.2's table, whose group had no task in ADR 0832's table either, so the estimate before ADR 0834
+lacked it too. Every figure is an estimate; all are class R (the core's own passes, checked by captures).
+
+| ID | Step | Task | Days | Depends | Acceptance |
+|---|---|---|---:|---|---|
+| **F16** | f5 | The blended pass: sorted transparent and transmissive queues, two-sided back-then-front drawing, fog on blended surfaces (`babylon/scenePasses.ts` steps 3 to 5, `render/renderQueue.ts`, `render/sortOrder.ts`) | 5 | F5, D1 | the queue order tests' cases (`backThenFront`, `renderQueueOrder`) hold on the core's draw log; captures under the rule |
+| **F17** | f5 | The scene colour copy and its mips, read by refraction and transmissive materials | 2 | F5, D1 | the copy equals Babylon's at each mip; D4's refraction captures |
+| **F18** | f5 | Skin subsurface: the opaque pass's second colour target and the screen-space pass (`subsurfacePasses.ts`, `render/subsurface.ts`, `render/diffusionProfiles.ts`; tier `subsurface`) | 5 | D18″ | captures of the skin samples per tier |
+| **F19** | f5 | SSGI with its histories and the lit copy-back (`ssgiPasses.ts`, `render/ssgi.ts`, `screenSpacePasses.ts`; tier `ssgi`) | 5 | D1, D11c | the SSGI target equal; captures at High and Ultra |
+| **F20** | f5 | Half-resolution transparency: half-size depth, particles at half resolution, the upsample and composite (`lowResTransparency.ts`, `render/lowResDepth.ts`; tier `halfResParticles`) | 2 | F16, D15b | captures at Low and Medium |
+| **F21** | f6 | MSAA targets and resolve (a tier may choose `antialias: "msaa"`, `BabylonRenderer.ts:962`), and cutout through alpha-to-coverage (`cutout.ts`) | 4 | D1, C7b | captures with MSAA on; the cutout edge under the rule |
+| **F22** | f6 | Chromatic aberration (Babylon's built-in task today, `postChain.ts`) | 1.5 | D11a″ | captures |
+| **F23** | f5 | The additive decal queue (emissive decal boxes after the colour pass; D15a is the DBuffer only) | 2 | D15a, F5 | captures |
+| **F24** | f4 | Depth write-back and the depth-behind copy (ADR 0663; `sceneDepthRegistry.ts`; read by water's contact foam) | 2 | C7b | the two depth targets equal |
+| **F25** | f3 | GPU instance culling into indirect draws with the depth pyramid's occlusion test (ADR 0740; `render/visibility/gpuCulling.ts`, `pyramid.ts`, `babylon/gpuDraws.ts`) | 6 | D8a, F3 | the drawn set equals the service's on a seeded walk, a frame late as today |
+| **F26** | (e) | The scene view's draw modes (overdraw, lightmap, cluster, distance-field and GI, many lights, planar, virtual shadow map views, LOD tints) and the impostor baker | 12 | E2, E3 | each view's capture equal |
+| **F27** | f5 | Render textures as camera targets (`renderTextures.ts`, `render/renderTexture*.ts`): a camera's finish into a texture a material or the UI samples | 2 | D23, D21′ | the render-texture sample's captures |
+
+**Scope named into existing tasks** (their rows above did not name it):
+
+| Task | Now also names | Days |
+|---|---|---|
+| D11a″ | vignette, the colour lookup table, film grain (`finishShader.ts`, `lutTextures.ts`, `render/filmGrain.ts`); the screen-space lens flare beside the data-driven flares | no change |
+| D8c″ | traced reflections with their denoise (`render/gi/reflections*.ts`; tier `tracedReflections`) | no change |
+| D5a, D5b, D21′ | lightmaps: the RGBD and directional decode, the per-batch binding (`lightmapPlugin.ts`, `render/lightmaps/`) | no change |
+| D17b | water's wake-field compute, contact foam, shores and grid LOD; water in depth and shadows where it writes them | 5 → 7.5 |
+| D17a | terrain's lit splat surface and its details (grass, wind; tiers `detailDensity`, `detailDistance`) | 10 → 12.5 |
+| D3′ | the lit colour-pass draws of clusters, crowds, impostors and skinned meshes (f3's acceptances were depth, G-buffer and shadows only) | 5 → 7 |
+| D8b′ | cluster streaming and the pool budget's GPU side (tier `clusterMemory`), the cluster late pass | 7.5 → 9 |
+| D18′, D18″ | the hair depth prepass (`hairPrepass.ts`; tier `hairQuality`) | no change |
+| D7′ | PCSS (tier `softShadows`) beside PCF | no change |
+| C17, F8, C7a | up to four cascaded directional lights (tier `cascadedLights`) and plain maps for other directional lights | C17 3 → 4 |
+| F4, D9″ | IES profiles: the rows (F4) and the atlas and sampling (D9″) | no change |
+| D12b | height fog, fog volumes, indoor fog; D12b and D13: the sky baked to the environment (cube, SH, time-of-day rebakes) | no change |
+| D10′ | the dynamic resolution controller and `Graphics._resolution` (automatic quality reads it) | 10 → 11 |
+| C15, D21′ | anisotropy and `textureMipBias` | no change |
+| D19 | the picture held during a tier change (`canvasCover.ts`, ADR 0821) | no change |
+| F3, F4 | layer masks on cameras and lights | no change |
+| D5a, D24 | the LOD crossfade in shadow passes, HLOD fade frames | no change |
+
+**Added:** 48.5 raw days of new tasks and 10.5 of named scope, **59 raw days**, 76.7 calibrated (15.3 person-weeks).
+
 ## 6. Totals
 
 **By step** (raw days; R ×1.3, I ×2.5, M ×1.75; days ÷ 5 = person-weeks; every figure an estimate):
@@ -460,6 +506,12 @@ sizing). This table: **104.3 raw pw, 147.7 calibrated pw**, so **34.8 calibrated
 The log's sensitivities still hold: actuals since the proof have come in near raw days (wave 5: 29.5 days against 36
 planned), so every calibrated figure here may be about 1.4 to 1.6 times high; the band on the remaining I work (35 days)
 at 2.0 and 3.75 moves the total by −3.5 and +8.75 pw.
+
+**After the audit (§5.5).** By step, raw days: f1 74.4; f2 40; f3 123.5; f4 70.5; f5 89; f6 56; f7 18; (w) 32; (e) 77:
+**580.4 raw days** (116.1 person-weeks). Calibrated: 738.72 + 76.7 = 815.42 days, **163.1 person-weeks**; with the
+class changes undone, 181.8. The audit's work was missing from the estimate before ADR 0834 as well (182.5), so the
+saving against it is unchanged at about 35 person-weeks (16 with the classes undone); both totals grow by the same
+15.3. Estimates.
 
 ## 7. The dependency chain
 
