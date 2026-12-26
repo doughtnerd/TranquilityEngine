@@ -1197,6 +1197,28 @@ their own entries above.
   baked-animation and impostor tiers of a crowd cast no shadow; the temporal predicate is a tier's, not a
   camera's (an orthographic camera on a TAA tier still animates); `cutout.ts` and `hairMaterial.ts` repeat the
   predicate inline.
+- **B1 on the GPU (the player rebuilt):** `impostor3d` is now identical within a load and across loads (0
+  differences at every target). **`crowds3d`: the shader compiles, and every frame on the shadow tier then
+  throws** (`Texture "reflectionSampler" not found in the material context`, the BRDF lookup, the decal
+  D-buffer, `Can't find buffer "Light0"/"Light1" in the draw context`, then `[myco] A frame threw: TypeError:
+  Required member is undefined`): the caster twin's depth effect keeps the lit shader's bindings and the shadow
+  pass binds none of them. Statistics read 0 draws, the cascade layers stay empty, and the crowd is gone from the
+  picture after the tier goes back. **So the crowd's caster has never drawn on WebGPU; the remap exposed the
+  next defect, and on this branch a game with crowds and cascaded shadows is now worse off than on `master`
+  (a thrown frame instead of a skipped draw) until it is finished or the remap reverted.** Back with B1's agent,
+  with a size limit: beyond about a day, the remap is reverted and the real fix scheduled.
+  Lesson: the harness had filed the thrown frame under "capture notes"; **a frame that threw, or an uncaught page
+  error, is now a problem of the run** (`3058dc631`), and a fix of a draw that never ran is looked at on the GPU
+  before it is called done.
+- **B2 merged** (`c2691aa0c`; Opus; about 3.5 human-days, est.), its four tests shown to fail on the old drawer
+  by the coordinator: (1) `requireVisibilityService(world)` (internal): `syncCluster` asks for the stage when
+  a renderer would draw clusters and no LOD group started it, drawing classic for that frame (a model loaded
+  late and `Graphics.clusters` turned on later are covered; a scene with neither starts nothing); (2) **the
+  first-load stall was a second defect:** nothing re-listed a view's renderers when its cluster culling
+  compiled, so a still scene kept its classic meshes until an unrelated change; each view's cluster on/off now
+  forces its list. Not checked by B2: with `Graphics.renderCore.extraction` on, entries the core lists skip
+  that rebuild and may be stale the same way (for D8b′). The fixture's workaround is being removed; the GPU
+  check follows.
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.
