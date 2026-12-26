@@ -300,7 +300,22 @@ and the cascade cache):
 | `planes` | f32×64 | 16 planes of four floats, pointing inwards (`casterCulling.ts`) |
 | `caster_size` | f32×4 | x, y, z, threshold: the small-caster rule |
 | `depth_bias`, `normal_bias`, `min_z`, `max_z` | f32×4 | **(rev)**. **(rev 3)** As the generator's shader reads them: `depth_bias` and `normal_bias` are its `biasAndScaleSM` x and y; `min_z`, `max_z` its `depthValuesSM` (the pass divides by `min_z + max_z`) |
-| `light_dir` | f32×4 | **(rev 3) added, after the last column of revision 2.** The direction the light travels (the generator's `lightDataSM` xyz); w unused. The normal bias is along it |
+| `light_dir` | f32×4 | **(rev 3) added, after the last column of revision 2.** The direction the light travels (the generator's `lightDataSM` xyz); w unused. The normal bias moves each caster vertex against its own normal by `normal_bias` times the sine of the angle between that normal and `light_dir` (a local light: the direction to its position), not along `light_dir` |
+
+#### Shadow constants as built
+
+The constants of the core's shadow maps that no decision record states, with what each is for and where it comes from
+(task C22, from H7's independent check). "Babylon's" means the core has it because Babylon's generator does; under
+R107 such a constant stays only while it is also right. This records the core as built, not a design to check it by.
+
+| Constant | Where | What it is for | Source; verdict |
+|---|---|---|---|
+| Depth bias applied 1.5 times (cascades), 0.5 times (a plain sun map, a spot map), once (a point face) | `caster.wgsl` (half the bias in clip depth in the vertex stage, all of it again in the fragment stage of a clamped map), `local_caster.wgsl` (the vertex half for a spot map; the distance plus the bias for a point face) | moves stored depth away from the light against acne | Babylon's (`shadowMapVertexMetric`, `shadowMapFragment`): an accident of which stages write depth, so one `shadowBias` means three amounts. Proposed: applied once in every map kind, so the Light's bias is what is stored |
+| A cascade's bounding radius rounded up to 1/16 m | `render-plan` `shadows/views.rs` `cascade` | the slice's sphere is constant under camera moves in exact arithmetic; the rounding absorbs float noise so the cascade's size, and so its texel, stays bit for bit the same and the snap holds | Babylon's stabilised fit (`cascadedShadowGenerator.pure.js` 480); right on first principles (at most 1/16 m of radius) |
+| A cascade's depth range: the casters' box seen from the light, at least 1 m | `views.rs` `cascade` | depth precision spent on the casters only; the 1 m floor keeps the range from collapsing when the casters are flat | Babylon's (`_computeMatrices`); right on first principles with the depth clamp (a caster nearer the light is clamped to 0, not lost) and a depth32float map; the 1 m is arbitrary but costs no visible precision |
+| A local light's near plane, 0.05 m | `shadows/mod.rs` `LOCAL_SHADOW_NEAR` | where a spot map's perspective and a point face's distance range start | the engine's (ADR 0711, `babylon/lighting.ts`), not Babylon's default (the camera's near); right on first principles for depth32float spot maps of the ranges in use |
+| A point face's stored value `(d + near) / (near + far)` | `local_caster.wgsl` `distance_metric` | the distance to the light over the light's depth range, as a half float | Babylon's (`depthValuesSM`); a distance is at least `near`, so the `+ near` leaves the bottom `2 near / (near + far)` of the range unused (2.8 % at 0.05 m and 3.5 m) for no purpose. Proposed: `(d − near) / (far − near)`, the receiver comparing the same |
+| A plain sun map drawn as wide as its fitted box, its centre snapped on that map's texels along its own axes | `views.rs` `fit_directional_shadow`, `plain_view` | ADR 0719: the map follows the camera and moves by whole texels | the engine's (task C22); Babylon's `shadowOrthoScale` widening (0.1 a side) is not copied: it made the snap 0.833 of a drawn texel (the map shimmered) and the normal bias a quarter texel short |
 
 ### 2.8 `FrameSettings`, `Capacities` and `CoreConfig` (records)
 

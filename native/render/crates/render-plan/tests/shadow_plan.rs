@@ -531,6 +531,107 @@ fn the_plain_map_is_fitted_to_the_view_as_lighting_ts_fits_it() {
     );
 }
 
+/// A plan of one plain sun map (a tier of one cascade) for a camera at `eye` looking along +Z, the sun along
+/// `direction` with `softness`: the map's view row.
+fn plain_row(eye: [f32; 3], direction: [f32; 3], softness: f32) -> ViewOut {
+    let t = tables(2, 32, 16);
+    let sy = 1.0 / (30f32.to_radians()).tan();
+    let view = [
+        1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -eye[0], -eye[1], -eye[2], 1.0,
+    ];
+    t.camera(0, view_flags::MAIN, view, sy / (16.0 / 9.0), sy, 0.1, 1000.0);
+    t.light(0, CASTING | light_flags::MAIN, light_kind::DIRECTIONAL, [0.0; 4], direction);
+    // SAFETY: one column at a time.
+    unsafe {
+        t.lights.column_mut(Light::shadow_params)[0] = [0.001, 0.02, softness, 250.0];
+        t.lights.column_mut(Light::shadow_size_log2)[0] = 10;
+    }
+    let mut s = settings();
+    s.shadow_cascades = 1;
+    s.shadow_distance = 30.0;
+    let mut p = planner(&t);
+    assert_eq!(run(&mut p, &t, &s, 0).cascades, 1);
+    t.view_row(0)
+}
+
+/// A world point's place in a map of `size` texels a side, in texels from its centre (x, y).
+fn texel_of(m: &[f32; 16], p: [f64; 3], size: f64) -> [f64; 2] {
+    let m = m.map(|v| v as f64);
+    let x = p[0] * m[0] + p[1] * m[4] + p[2] * m[8] + m[12];
+    let y = p[0] * m[1] + p[1] * m[5] + p[2] * m[9] + m[13];
+    [x * size / 2.0, y * size / 2.0]
+}
+
+/// The width of one texel of the drawn map, metres: the map's x row is one over its half-width.
+fn drawn_texel(r: &ViewOut) -> f64 {
+    let m = r.transform.map(|v| v as f64);
+    2.0 / ((m[0] * m[0] + m[4] * m[4] + m[8] * m[8]).sqrt() * r.map_size as f64)
+}
+
+#[test]
+fn a_camera_moved_by_fractions_of_a_texel_moves_the_plain_map_by_whole_texels() {
+    // ADR 0719 line 37: the centre snapped to whole texels of the map, so the map's content moves by whole texels as
+    // the camera moves and does not shimmer (task C22: the snap was on 0.833 of a drawn texel). Two suns: one at a
+    // slant, one within 2.6° of vertical (where the snap's axes were not the map's).
+    for direction in [[0.3, -0.9, 0.316], [0.02, -0.9998, 0.01]] {
+        let first = plain_row([0.0, 2.0, -10.0], direction, 0.3);
+        let texel = drawn_texel(&first);
+        let size = first.map_size as f64;
+        let points = [[1.0, 0.0, 3.0], [-7.0, 2.0, 15.0], [4.5, 0.25, -2.0]];
+        let mut moved = 0;
+        for k in 1..24 {
+            // steps of 0.37, 0.11 and 0.53 texels along the world's axes
+            let f = k as f64 * texel;
+            let eye = [
+                (0.37 * f) as f32,
+                (2.0 + 0.11 * f) as f32,
+                (-10.0 + 0.53 * f) as f32,
+            ];
+            let r = plain_row(eye, direction, 0.3);
+            assert!(
+                (drawn_texel(&r) / texel - 1.0).abs() < 1e-6,
+                "the box's size follows the camera's lens, not its place"
+            );
+            for p in points {
+                let (a, b) = (texel_of(&first.transform, p, size), texel_of(&r.transform, p, size));
+                for axis in 0..2 {
+                    let d = b[axis] - a[axis];
+                    assert!(
+                        (d - d.round()).abs() < 2e-3,
+                        "{direction:?} step {k}: a point moved {d} texels on axis {axis}"
+                    );
+                    if d.round() != 0.0 {
+                        moved += 1;
+                    }
+                }
+            }
+        }
+        assert!(moved > 0, "{direction:?}: the map never moved");
+    }
+}
+
+#[test]
+fn the_plain_maps_normal_bias_is_the_kernels_texels_of_the_drawn_map() {
+    // ADR 0719 line 42 and ADR 0688 lines 58 and 75 to 80: the Light's normal bias plus 1, 1.5 or 2 texels of the
+    // map's own texel, by softness: below 0.15 low, up to 0.6 medium (0.6 itself), above high
+    for (softness, texels) in [
+        (0.0, 1.0),
+        (0.149, 1.0),
+        (0.15, 1.5),
+        (0.3, 1.5),
+        (0.6, 1.5),
+        (0.6001, 2.0),
+        (1.0, 2.0),
+    ] {
+        let r = plain_row([0.0, 2.0, -10.0], [0.9945, -0.1045, 0.0], softness);
+        let got = (r.normal_bias as f64 - 0.02f32 as f64) / drawn_texel(&r);
+        assert!(
+            (got - texels).abs() < 1e-4,
+            "softness {softness}: {got} drawn texels, the record says {texels}"
+        );
+    }
+}
+
 #[test]
 fn without_a_main_view_every_casting_sun_takes_a_plain_map_around_its_node_at_most_four() {
     let t = tables(8, 64, 32);
