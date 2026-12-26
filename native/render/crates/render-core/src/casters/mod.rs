@@ -87,6 +87,7 @@ use crate::{Capacities, FrameContext, Stage};
 mod cascades;
 mod ids;
 pub mod local;
+mod motion;
 mod owners;
 
 pub use local::{set_local_casters, set_local_light, LocalFace, LocalOut, LocalRange};
@@ -259,6 +260,8 @@ pub struct CastersState {
     spans: Vec<PassSpan>,
     /// *(Task C18.)* The local lights' lists: the switch, the page's inputs and the published columns.
     local: local::LocalState,
+    /// *(Task J1.)* The core frame's caster feed for the shadow plan ([`motion`]).
+    motion: motion::Motion,
 }
 
 impl fmt::Debug for CastersState {
@@ -372,6 +375,9 @@ pub fn reserve(state: &mut CastersState, capacities: &Capacities) -> Status {
     if !local::reserve(&mut state.local, c.lights, c.ranges, c.instances) {
         return Status::MemoryRefused;
     }
+    if !state.motion.reserve(c.drawables, c.instances).is_ok() {
+        return Status::MemoryRefused;
+    }
     if c.instances > state.slots {
         // `vis-cull` grows with `resize`, which ends the program where it cannot: ask for the bytes first
         let Some(bytes) = (c.instances as usize)
@@ -426,6 +432,18 @@ fn take_back(
 
 /// The caster rows, the moved list and the cascade passes. Allocates nothing.
 pub fn run(state: &mut CastersState, frame: &mut FrameContext) {
+    run_with(state, frame, |_| {});
+}
+
+/// [`run`], with `between` run after the caster rows are classified and before the cascade passes' ranges are built:
+/// on a core frame with shadows on, the frame's caster feed is in the shadow plan's feed ([`motion`]) by then, and
+/// `between` is where the plan writes the shadow rows from it (`frame.rs`), so the cascade cache decides on the frame
+/// a caster starts moving, stops or appears, as Babylon's does. `between`'s time is not the stage's.
+pub fn run_with(
+    state: &mut CastersState,
+    frame: &mut FrameContext,
+    between: impl FnOnce(&mut FrameContext),
+) {
     let started = frame.now_micros();
     let scene = frame.scene;
     let settings = frame.settings;
@@ -500,22 +518,24 @@ pub fn run(state: &mut CastersState, frame: &mut FrameContext) {
     );
 
     // 3. The passes, and batching's part of the two lists.
+    // (Read again after `between`, which may write pass rows after these: the kinds only, here.)
     let pass_count = u32::from(settings.pass_count).min(scene.rows(PASSES)) as usize;
-    let cascade_count = u32::from(settings.cascade_count).min(scene.rows(CASCADE_VIEWS)) as usize;
     let passes = scene.passes();
     let cascade_views = scene.cascade_views();
-    // SAFETY: as above.
-    let (p_kind, p_which, p_flags, p_view) = unsafe {
+    let (casters_pass, any_cascade) = {
+        // SAFETY: as above; this slice is not alive past this block.
+        let p_kind = unsafe { &passes.column(Pass::kind)[..pass_count] };
         (
-            &passes.column(Pass::kind)[..pass_count],
-            &passes.column(Pass::which)[..pass_count],
-            &passes.column(Pass::flags)[..pass_count],
-            &passes.column(Pass::view)[..pass_count],
+            p_kind.iter().position(|&kind| kind == PASS_CASTERS),
+            p_kind.contains(&PASS_CASCADE),
         )
     };
-    let casters_pass = p_kind.iter().position(|&kind| kind == PASS_CASTERS);
-    let any_cascade = p_kind.contains(&PASS_CASCADE);
     let rows_on = settings.flags & frame_flags::CASTER_FEED != 0;
+    // A core frame with shadows: the plan writes its cascade passes after this classification (`between`), from the
+    // feed made here, so the casting instances' boxes and bits are made whether or not a cascade row is written yet.
+    let follow = settings.flags & frame_flags::CORE_FRAME != 0
+        && settings.shadow_quality != shadow_quality::OFF
+        && settings.shadow_map_log2 != 0;
 
     // The local lights' lists (C18): on, reserved, the light stage ran and shadows are on; then only with a shadowed
     // local light. Otherwise nothing below differs from the frame without them.
@@ -620,7 +640,14 @@ pub fn run(state: &mut CastersState, frame: &mut FrameContext) {
         state.material_marks.set(&small[2]);
     }
     let (mut row_count, mut moved_count, mut left_out, mut slot) = (0u32, 0u32, 0u32, 0u32);
-    if casters_pass.is_some() && (rows_on || any_cascade || local_active) {
+    let mut feed = if follow {
+        let feed = frame.shadow_plan.feed();
+        state.motion.begin(tick, freed, feed);
+        Some(feed)
+    } else {
+        None
+    };
+    if casters_pass.is_some() && (rows_on || any_cascade || local_active || follow) {
         let meshes = scene.meshes();
         let submeshes = scene.submeshes();
         // SAFETY: as above.
@@ -661,7 +688,7 @@ pub fn run(state: &mut CastersState, frame: &mut FrameContext) {
         let mut columns = state.cull.boxes.chunks_exact_mut(column);
         let mut boxes: [&mut [f32]; 6] =
             core::array::from_fn(|_| columns.next().unwrap_or_default());
-        let fill_boxes = (any_cascade || local_active)
+        let fill_boxes = (any_cascade || local_active || follow)
             && boxes.iter().all(|column| column.len() >= slots as usize);
 
         let CastersState {
@@ -672,6 +699,7 @@ pub fn run(state: &mut CastersState, frame: &mut FrameContext) {
             mesh_marks,
             material_marks,
             split,
+            motion,
             ..
         } = state;
         let mut swept = false;
@@ -735,6 +763,23 @@ pub fn run(state: &mut CastersState, frame: &mut FrameContext) {
                         column[s] = bounds[axis + axis / 3];
                     }
                     split[s] = u8::from(moving) | clustered;
+                }
+                if let Some(feed) = feed.as_deref_mut() {
+                    // a caster whose material does not cast is in no shadow list: gone, for the feed
+                    if material & material_flags::CASTS != 0 {
+                        let instance = motion::Instance {
+                            drawable,
+                            batch: batch_row,
+                            moving,
+                            // moved to another place this frame and still at once: a settle time of 0
+                            moved: owner.quiet_from == tick && owner.changed == tick,
+                            rewritten,
+                            bounds: [
+                                bounds[0], bounds[1], bounds[2], bounds[4], bounds[5], bounds[6],
+                            ],
+                        };
+                        motion.instance(tick, &instance, feed);
+                    }
                 }
                 if !rows_on {
                     continue;
@@ -829,11 +874,39 @@ pub fn run(state: &mut CastersState, frame: &mut FrameContext) {
         }
     }
     state.ids.end_frame();
+    if let Some(feed) = feed {
+        state.motion.end(tick, feed);
+    }
     // SAFETY: as above.
     unsafe {
         state.batch_marks.clear(&small[0]);
         state.mesh_marks.clear(&small[1]);
         state.material_marks.clear(&small[2]);
+    }
+
+    // The core frame's shadow plan, from the feed made above (`run_with`): it writes pass rows (table 8) and cascade
+    // views (table 9), so every slice of those is taken again after it, and the settings' counts with them.
+    frame.stage_end(Stage::Casters, started);
+    between(frame);
+    let started = frame.now_micros();
+    let settings = frame.settings;
+    let pass_count = u32::from(settings.pass_count).min(scene.rows(PASSES)) as usize;
+    let cascade_count = u32::from(settings.cascade_count).min(scene.rows(CASCADE_VIEWS)) as usize;
+    // SAFETY: as above.
+    let (p_kind, p_which, p_flags, p_view) = unsafe {
+        (
+            &passes.column(Pass::kind)[..pass_count],
+            &passes.column(Pass::which)[..pass_count],
+            &passes.column(Pass::flags)[..pass_count],
+            &passes.column(Pass::view)[..pass_count],
+        )
+    };
+    let any_cascade = p_kind.contains(&PASS_CASCADE);
+    // the rows written since batching have no span of batching's: empty until the cascades' below
+    let spans_before = span_count;
+    let span_count = pass_count.min(state.spans.len());
+    for span in state.spans[spans_before.min(span_count)..span_count].iter_mut() {
+        *span = PassSpan::default();
     }
 
     // 5. The cascade passes: their ranges and instances after batching's.

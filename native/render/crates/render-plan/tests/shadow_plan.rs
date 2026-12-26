@@ -756,6 +756,36 @@ fn the_cache_draws_keeps_saves_restores_and_redraws_as_babylons_does() {
 }
 
 #[test]
+fn a_layer_the_pass_could_not_draw_whole_is_drawn_again_alone() {
+    let t = tables(4, 32, 8);
+    t.main_camera(0.0);
+    t.sun(0, light_flags::MAIN, [0.3, -1.0, 0.2]);
+    let mut s = settings();
+    s.shadow_cascades = 2;
+    s.cascaded_lights = 1;
+    let mut p = planner(&t);
+    let layer1 = |out: &ShadowOut| -> usize {
+        t.pass_rows(0, out.passes as usize)
+            .into_iter()
+            .skip(1)
+            .filter(|r| r.4 == 1)
+            .count()
+    };
+    run(&mut p, &t, &s, 0);
+    let out = run(&mut p, &t, &s, 0);
+    assert_eq!((layer0(&t, &out), layer1(&out)), (vec![], 0), "both kept");
+    // the cascade pass skipped a caster in layer 0 (Babylon's `drew(false)`): that layer alone is drawn again, once
+    p.forget_layers(1);
+    let out = run(&mut p, &t, &s, 0);
+    let still = (pass_kind::CASCADE, pass_which::STILL, 0, 0);
+    assert_eq!(layer0(&t, &out), vec![still]);
+    assert_eq!(layer1(&out), 0, "layer 1 kept");
+    assert_eq!(t.view_row(0).flags & cascade_flags::CACHED, 0);
+    let out = run(&mut p, &t, &s, 0);
+    assert_eq!(layer0(&t, &out), vec![], "kept again once drawn whole");
+}
+
+#[test]
 fn a_moved_camera_or_light_redraws_and_a_settings_change_forgets() {
     let t = tables(4, 32, 8);
     t.main_camera(0.0);

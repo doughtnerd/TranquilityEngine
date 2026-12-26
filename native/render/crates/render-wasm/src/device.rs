@@ -147,7 +147,11 @@ pub extern "C" fn device_attach_null() -> u32 {
 
 #[cfg(feature = "null-device")]
 fn attach_null(instance: &mut crate::Instance) -> Status {
-    instance.device.device = Some(render_null::NullDevice::new());
+    use render_device::Device;
+    let device = render_null::NullDevice::new();
+    // the shadow plan plans the next frame on the new device (a replacement holds none of the old one's maps)
+    render_core::frame::device_attached(&mut instance.core, device.epoch());
+    instance.device.device = Some(device);
     Status::Ok
 }
 
@@ -201,7 +205,13 @@ mod web {
             };
             let status = match render_wgpu::web::attach(device, queue, canvas).await {
                 Ok(attached) => crate::with(Status::NotInitialised, |instance| {
-                    instance.device.land(began, attached)
+                    let epoch = render_device::Device::epoch(&attached);
+                    let status = instance.device.land(began, attached);
+                    if status == Status::Ok {
+                        // the shadow plan plans the next frame on the new device
+                        render_core::frame::device_attached(&mut instance.core, epoch);
+                    }
+                    status
                 }),
                 Err(error) => status_of(error),
             };
