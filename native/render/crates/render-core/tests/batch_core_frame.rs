@@ -93,9 +93,10 @@ fn a_core_frame_lists_each_geometry_pass_by_the_view_rule_and_a_hybrid_frame_doe
 }
 
 #[test]
-fn a_geometry_pass_lists_what_the_view_pass_of_its_view_and_layers_lists() {
-    // pass 0 a view pass of view 0, pass 1 its geometry pass with the same flags and layers, pass 2 the geometry pass
-    // of view 2 (pass 1 of the seeded scene draws view 1 and is left a view pass)
+fn a_geometry_pass_lists_what_the_view_pass_of_its_view_and_layers_lists_whatever_the_hybrid_switches(
+) {
+    // pass 0 a view pass of view 0; pass 1 (view 1's in the seeded scene) its geometry pass, with the same view,
+    // flags and layers; pass 2 the geometry pass of view 2
     let mut seeded = Seeded::new(17, ROWS, 6, VIEW_PASSES);
     let first = seeded.passes[0];
     seeded.passes[1] = first;
@@ -105,14 +106,24 @@ fn a_geometry_pass_lists_what_the_view_pass_of_its_view_and_layers_lists() {
     set_kind(&mut seeded, 1, pass_kind::GEOMETRY);
     set_kind(&mut seeded, 2, pass_kind::GEOMETRY);
     seeded.host.plan();
-    assert_eq!(seeded.host.begin_with(CORE), Status::Ok);
-    seeded.host.plan();
-    assert_model(&mut seeded, "a view pass beside its geometry pass");
-    let view = seeded.host.pass_lists(0);
-    let geometry = seeded.host.pass_lists(1);
-    assert!(!view.is_empty());
-    assert_eq!(geometry, view, "the geometry pass's ranges and instances");
-    assert!(span_of(&mut seeded, 2) > 0, "view 2's geometry pass");
+    // the cascades' switch alone leaves a hybrid frame's view passes unlisted; not the core's frame's
+    for flags in [CORE, CORE | frame_flags::CASCADES] {
+        assert_eq!(seeded.host.begin_with(flags), Status::Ok);
+        seeded.new_inputs(0.2);
+        seeded.host.plan();
+        assert_model(&mut seeded, &format!("flags {flags:#x}"));
+        let view = seeded.host.pass_lists(0);
+        let geometry = seeded.host.pass_lists(1);
+        assert!(!view.is_empty(), "flags {flags:#x}: the view pass lists");
+        assert_eq!(
+            geometry, view,
+            "flags {flags:#x}: the geometry pass's ranges and instances"
+        );
+        assert!(
+            span_of(&mut seeded, 2) > 0,
+            "flags {flags:#x}: view 2's geometry pass"
+        );
+    }
 }
 
 #[test]
