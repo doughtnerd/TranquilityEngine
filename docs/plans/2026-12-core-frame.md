@@ -60,8 +60,8 @@ picture and oracle tests, agents' unit tests, an independent review of each wave
 
 | Milestone | Step | What a developer sees with the switch on | Raw days (est.) | Exit check |
 |---|---|---|---:|---|
-| **CM1** | f1, and W1 | the playground and Night City as lit, opaque, unshadowed, tone-mapped geometry; a warning for each thing missing; the same from a worker in an exported playground | 74.4 + 5 | `core-frame.md` §3 f1's exit: geometry outputs equal Babylon's under §10.2 (i) on the playground and Night City's four views; the magenta-clear check; frame stats on Babylon's keys; the smoke spec's cases; both browser projects against the baseline |
-| **CM2** | f2, and W2, W4′, W5′, W8′, W9′, W10 | shadows from the sun and local lights; recovery from a lost device; the worker paced | 40 + 18 | each cascade layer and local face within one depth step; `GPUDevice.destroy()` recovers; the timing station's A/A run; **the first two timed rows** |
+| **CM1** | f1 | the playground and Night City as lit, opaque, unshadowed, tone-mapped geometry; a warning for each thing missing | 77.4 | `core-frame.md` §3 f1's exit: geometry outputs equal Babylon's under §10.2 (i) on the playground and Night City's four views; the magenta-clear check; frame stats on Babylon's keys; the smoke spec's cases; both browser projects against the baseline |
+| **CM2** | f2, and W1, W2, W4′, W5′, W8′, W9′, W10 | shadows from the sun and local lights; recovery from a lost device; the worker paced | 40 + 23 | each cascade layer and local face within one depth step; `GPUDevice.destroy()` recovers; the timing station's A/A run; **the first two timed rows** |
 | **CM3** | f3 | every object kind in depth, shadows and the G-buffer, drawn lit by the basic pass; GPU instance culling | 123.5 | kind by kind against Babylon's targets; F12's profile |
 | **CM4** | f4 | Night City and the tech demo lit as today, basic materials | 70.5 | each input's own target; the picture rule on samples whose every feature is drawn |
 | **CM5** | f5 | every material; the transparent and transmissive queues, subsurface, SSGI; the 2D samples | 89 | about 56 material captures; tier change within 250 ms at 400 shaders |
@@ -69,8 +69,8 @@ picture and oracle tests, agents' unit tests, an independent review of each wave
 | **CM7** | f7, and W6′, W7′ | the cut-over: each row that passes takes the core frame by default; Babylon out of the game build | 18 + 6 | F13's table on every row; no `@babylonjs` module in an exported game on WebGPU; the worker's gate on the exported Night City |
 | **CM8** | (e) | the editor on the core, its scene view's draw modes included | 77 | no `@babylonjs` import on the editor's WebGPU path |
 
-Total 580.4 raw days, 163.1 calibrated person-weeks, with 181.8 as the upper figure (ruling R71), the audit's twelve
-tasks included (`core-frame.md` §5.5). **Waves are cut in detail for CM1 only;** each later milestone's waves are cut at its start,
+Total 583.4 raw days, 163.9 calibrated person-weeks, with 182.7 as the upper figure (ruling R71), the audit's twelve
+tasks and the review's one included (`core-frame.md` §5.5). **Waves are cut in detail for CM1 only;** each later milestone's waves are cut at its start,
 from that milestone's baseline and the files as they then are, by the same audit (section 7).
 
 ## 5. The critical path
@@ -83,9 +83,9 @@ from that milestone's baseline and the files as they then are, by the same audit
   and C16 merge, though they belong to CM2 and CM3; they merge when done and gate no CM1 exit.
 - **E6** (Babylon's audio separated, 5 days, no dependency) starts in CM1's wave 1: it settles whether a page of
   core-frame Worlds still loads Babylon.
-- **The staffing queue** is the coordinator's: the seams before each wave (section 8), the merges, the wave review's
-  fixes and the gates. F1 is taken as a seam (the coordinator's, before wave 1) so F2 starts in wave 1 rather than
-  wave 2; that is the one task on the path only because of who does it.
+- **The staffing queue** is the coordinator's: the wiring at each merge (section 9), the wave review's fixes, the
+  smoke cases and the gates. F1 is taken as a seam in wave 0 so F2 starts in wave 1 rather than wave 2; the seams are
+  the one place the path waits on a single writer.
 
 ## 6. Who does what
 
@@ -100,42 +100,48 @@ from that milestone's baseline and the files as they then are, by the same audit
 | File | Writer |
 |---|---|
 | `docs/**`, `package.json`, lockfiles, `playwright.config.ts`, `native/render/Cargo.toml`, `Cargo.lock`, `native/render/build.mjs`, every committed wasm folder | the coordinator |
-| `native/render/crates/render-abi/src/**`, `src/engine/render/core/abi.generated.ts`, the layout tests, `layouts.md` | seam T11 (the coordinator: the new exports), then wave 1: C16 alone |
-| `render-core/src/lib.rs`, `frame.rs`; `render-wasm/src/lib.rs`; `render-plan/src/lib.rs` | the coordinator (seam T14): tasks own module files, never these |
-| `src/engine/render/core/flags.ts`, `src/engine/render/Graphics.ts`, `src/engine/render/createRenderSurface.ts` | the coordinator (seam T12, task F1) |
-| `src/engine/render/core/CoreHost.ts`, `CoreMemory.ts`, `feeds.ts` | the coordinator; a task reports the member it needs |
-| `src/engine/render/core/frame/CoreSurface.ts`, `CoreRenderHost.ts`, `cannotDraw.ts`; `src/engine/tests/coreFramePath.test.ts` | seam T12 (stubs), then wave 1: F2. Later tasks add a row to `cannotDraw.ts`'s table through the coordinator at merge |
-| `src/engine/render/core/frame/worldRows.ts`, `meshBytes.ts`, `viewRows.ts`, `lodRows.ts` | wave 2: F3 |
+| `native/render/crates/render-abi/src/**`, `src/engine/render/core/abi.generated.ts`, the layout tests, `layouts.md` | wave 0: the Rust seam agent (the exports). Wave 1: C16 alone (revision 8, with everything f1's passes need: pass kind 7 and `load_mask`, the pass-name constants, the core-frame flag). Waves 2 to 4: the coordinator, on a task's report |
+| `render-core/src/lib.rs`, `frame.rs`, `passes/mod.rs`; `render-wasm/src/lib.rs`, `device.rs`; `render-plan/src/lib.rs` | wave 0 (seam T14), then the coordinator: tasks own module files, never these |
+| `native/render/crates/render-device/**`, `render-wgpu/src/backend.rs`, `render-null/**` | wave 1: F28. After it: the coordinator, on a task's report |
+| `render-core/src/pipeline/**`; `render-wasm/src/exports/warm.rs` | wave 0: the key ranges and the one dispatching source (seam T16). Wave 1: C4b. After it: the coordinator |
+| `src/engine/render/core/flags.ts`, `src/engine/render/Graphics.ts`, `src/engine/render/createRenderSurface.ts` | wave 0 (seam T12, task F1) |
+| `src/engine/render/core/CoreHost.ts`, `CoreMemory.ts`, `feeds.ts` | wave 0 (T12: the canvas attach; T15: the module choice), then the coordinator; a task reports the member it needs |
+| `src/engine/render/core/Results.ts` | wave 1: C16 (its new `Diagnostics` fields decoded). Wave 2: C9 |
+| `src/engine/render/core/frame/hooks.ts` (the registries: row writers, present, frame stats, the warm-up wait, draws) | wave 0 (T12). A task delivers a function; **the coordinator adds its line at merge** |
+| `src/engine/render/core/frame/CoreSurface.ts`, `CoreRenderHost.ts`, `cannotDraw.ts`; `src/engine/tests/coreFramePath.test.ts`; `src/engine/render/feature/host.ts` if the host's interface must grow | wave 0 (T12: stubs), then wave 1: F2. After it: the coordinator (a row in `cannotDraw.ts`'s table leaves at each task's merge) |
+| `src/engine/render/core/frame/worldRows.ts`, `meshBytes.ts`, `viewRows.ts`, `lodRows.ts`, `visibilityAnswer.ts` | wave 2: F3 |
 | `src/engine/render/core/frame/lightRows.ts` | wave 2: F4 |
 | `src/engine/render/core/frame/present.ts`; `render-core/src/passes/present.rs`; `render-wasm/src/exports/present.rs` | wave 2: D23 |
 | `src/engine/render/core/frame/frameStats.ts`; `FrameStatsWriter.ts` | wave 2: C9 |
-| `render-core/src/graph/**`; `render-wasm/src/exports/graph.rs` | wave 1: C6. From wave 2: D1 (it keeps v0's signatures; a pass task reports a change it needs) |
-| `native/render/crates/render-shader/**`, `native/render/shaders/geometry.wgsl` | wave 1: C15. From wave 2: D2 (the composer; new files beside C15's) |
-| `render-core/src/pipeline/**`; `render-wasm/src/exports/warm.rs` | wave 1: C4b |
+| `src/engine/render/core/frame/warmWait.ts` | wave 1: C4b |
+| `render-core/src/graph/**`; `render-wasm/src/exports/graph.rs` | wave 1: C6. From wave 2: D1, which **keeps v0's declaration API (frozen by T17) and merges only at a wave's boundary, after that wave's pass tasks** |
+| `native/render/crates/render-shader/**`, `native/render/shaders/geometry.wgsl` | wave 1: C15. From wave 2: D2, **new files only; it does not edit `geometry.wgsl` or `colour.wgsl` until F5 has merged** |
 | `render-plan/src/views.rs`, `render-core/src/scene/**`, the TypeScript writers' new columns (`DrawableWriter.ts`, `ViewRequests.ts`, `MeshWriter.ts`) | wave 1: C16 |
 | `render-core/src/passes/tonemap.rs`, `native/render/shaders/tonemap.wgsl` | wave 2: D11a′ |
 | `render-core/src/passes/gbuffer.rs` | wave 3: C7b |
-| `render-core/src/passes/colour.rs`, `native/render/shaders/colour.wgsl` | wave 3: F5's shader half (against C15's template); wave 4: F5 |
-| `render-wasm`'s second build over `render-null` (its `Cargo.toml` feature, `build.mjs`) | the coordinator (seam T15) |
-| `render-wasm/src/exports/drawlog.rs`; `src/engine/render/core/DrawLog.ts`; the first tests on it | wave 1: F10 |
-| `native/render/crates/render-wgpu/src/capture.rs`, `tools/render-core-frame/native/**` | wave 2: C10 |
-| `tools/render-core-frame/**` (but `native/`) | wave 3: F6. The coordinator runs it |
-| `src/engine/render/core/worker/**` | wave 3: W1 |
+| `native/render/shaders/colour.wgsl` (the lit fragment, its own file beside C15's template) | wave 3: F5's shader half |
+| `render-core/src/passes/colour.rs` | wave 4: F5 |
+| `render-wasm/src/exports/drawlog.rs`; `src/engine/render/core/DrawLog.ts`; the first tests on it | wave 3: F10 |
+| `tools/render-core-frame/babylon/**` (Babylon's arm: its targets captured, Babylon against Babylon) | wave 2: C10 |
+| `tools/render-core-frame/**` (the rest) | wave 3: F6. The coordinator runs it |
+| `tools/render-core-frame/isolation/**` | wave 1: C26 |
+| `src/engine/render/core/worker/**` | wave 3: W1 (CM2's, started early) |
 | `src/plugins/audio/**` | wave 1: E6 |
 | `tests/e2e/render-core-frame.spec.ts` (new, seam T13) | the coordinator |
-| Everything under `src/engine/render/babylon/`, and the hybrid switches' code | nobody (ADR 0834 decision 6) |
+| Everything under `src/engine/render/babylon/`, `src/engine/render/visibility/service.ts`, and the hybrid switches' code | nobody (ADR 0834 decision 6) |
 | `native/nav/`, `src/engine/nav/`, `src/plugins/navigation/`, the navigation samples | nobody (frozen) |
 
 ## 8. Contracts and seams (CM1)
 
 | Seam | What lands | When | What it lets run in parallel |
 |---|---|---|---|
-| **T11** | The exports f1 adds, declared with stub bodies in their own files (`exports/graph.rs`, `present.rs`, `warm.rs`, `drawlog.rs`), the generated TypeScript for them, `ABI_VERSION` not yet changed (C16 changes it with revision 8) | before wave 1 | C6, C4b, F10 and, in wave 2, D23 each fill one file; none edits `render-abi` |
-| **T12** | Task F1: the switch, `renderCoreWanted()`, `createRenderSurface` choosing; `frame/CoreSurface.ts` and `CoreRenderHost.ts` as classes with the final signatures (`RenderSurface`, `RenderHost`) that draw nothing and warn; `frame/rows.ts`, the registry F3 and F4 each add one writer to | before wave 1 | F2 in wave 1; F3, F4, D23 and C9 on their own files in wave 2 |
-| **T13** | `tests/e2e/render-core-frame.spec.ts`, first cases: switch off, nothing fetched; switch on, the playground's World runs frames and warns, in the dev player and in an exported build | before wave 1 | each wave's merge has one browser check; it grows a case a wave (a picture from wave 2, geometry from wave 3, the lit frame from wave 4, the worker from wave 3) |
-| **T14** | Module declarations in `render-core/src/lib.rs` and `frame.rs` for `graph`, `passes::{gbuffer, colour, tonemap, present}`, each an empty module with its entry signature | before wave 1, refreshed before each wave | pass tasks own whole files |
-| **T15** | The second build of the module over `render-null` in `build.mjs` and `render-wasm`'s feature | before wave 1 | F10 writes the reader and the tests |
-| **T16** | The names and formats of the graph's resources the f1 passes share (`depth`, `gbuffer.*`, `scene_colour`, `finish`), as a table in `core-frame.md` §3 and constants in `graph/names.rs` | with C6's merge, before wave 2 | D11a′, D23, C7b and F5's shader half without reading each other's code |
+| **T11** | The exports f1 adds, declared with stub bodies in their own files (`exports/graph.rs`, `present.rs`, `warm.rs`, `drawlog.rs`), with the surface attach (a canvas for the core's own context) and the null build's attach; the generated TypeScript for them | wave 0 (Rust seam agent) | C6, C4b, D23 and F10 each fill one file; none edits `render-abi` |
+| **T14** | `render-core/src/lib.rs`, `frame.rs` and `passes/mod.rs`: the modules `graph`, `passes::{gbuffer, colour, tonemap, present}`, each empty with its entry signature, their fields in `PassesState` and their calls in the frame's dispatcher | wave 0 (Rust seam agent) | pass tasks own whole files and never the wiring |
+| **T15** | The second build of the module over `render-null`: `render-wasm`'s feature and `device.rs`, `build.mjs`, the committed and hashed null module, `CoreMemory.ts` choosing it for tests | wave 0 (Rust seam agent; `build.mjs`, the commit and `CoreMemory.ts` the coordinator's) | F10 writes the reader and the tests; `npm test` needs no Rust |
+| **T16** | Pipeline key ranges a pass (a table in `pipeline/mod.rs`) and one dispatching `PipelineSource` that calls into each pass's own file | wave 0 (Rust seam agent) | D11a′, D23, C7b and F5 ask for pipelines without editing `pipeline/` |
+| **T12** | Task F1: the switch, `renderCoreWanted()`, `createRenderSurface` choosing; `frame/CoreSurface.ts` and `CoreRenderHost.ts` with the final signatures (`RenderSurface`, `RenderHost`), drawing nothing and warning; `frame/hooks.ts`; the canvas attach in `CoreHost.ts` | wave 0 (TypeScript seam agent, after the Rust seams' build) | F2 in wave 1; F3, F4, D23, C9 and C4b's wait on their own files |
+| **T13** | `tests/e2e/render-core-frame.spec.ts`: switch off, nothing fetched; switch on, the playground's World runs frames and warns, in the dev player and in an exported build (the switch set before the World exists, as `tests/e2e/fixtures.ts`'s init script does for the lists; the exported case is `@slow`) | wave 0 (the coordinator) | one browser check a wave; the cases it grows are in section 10 |
+| **T17** | The graph's declaration API frozen as C6 merged it, and the names and formats of the resources f1's passes share (`depth`, `gbuffer.*`, `scene_colour`, `finish`): constants in `graph/names.rs`, a table in `core-frame.md` §3 | at C6's merge, before wave 2 (the coordinator) | D11a′, D23, C7b and F5's shader half without reading each other's code; D1 beside them |
 
 ## 9. Rules added to the ground rules for this plan
 
@@ -146,7 +152,10 @@ from that milestone's baseline and the files as they then are, by the same audit
   harness's files (F6, C10) or from an oracle written in the test, never by running Babylon's code beside the core's in
   product code.
 - **A pass not ready skips its draws and counts them;** nothing waits on Babylon.
-- **Every new export is declared by the coordinator** (T11's pattern); a task that needs one reports its signature.
+- **Wiring is the coordinator's:** a task delivers a function or a module and reports the line that calls it
+  (`hooks.ts`, `passes/mod.rs`, `frame.rs`, an export, a device method, an ABI constant).
+- **What only a browser shows is the coordinator's smoke case,** named in the task's row below. An agent's own
+  acceptance is its unit tests (the null device's draw log from wave 3, oracles before).
 - **wasm SIMD on;** per-frame work in the core; no heap object or hash lookup per drawable per frame.
 
 ## 10. Waves of CM1, with the tree
@@ -154,64 +163,62 @@ from that milestone's baseline and the files as they then are, by the same audit
 Leads are Opus unless named. "Leaves" are Sonnet agents that fill a lead's committed skeleton to a quoted spec; a task
 with none has its reason.
 
-### Before wave 1: the seams (the coordinator; about 3 raw days, est.)
+### Wave 0: the seams (about 4 raw days, est.)
 
-T11, T12 (task F1, 2 days), T13, T14, T15.
+1. **The Rust seam agent** (Opus, alone): T11, T14, T15's Rust side, T16. Then the coordinator: `build.mjs`, both
+   modules rebuilt and committed.
+2. **The TypeScript seam agent** (Opus, alone): T12 (task F1) and T15's `CoreMemory.ts` choice.
+3. **The coordinator:** T13, run once.
 
-### Wave 1, the pilot: F2, C6, C15, C16, C4b, F10, C24, C26, E6 (6 + 5 + 6 + 5 + 4 + 2 + 2 + 1 + 5 raw days)
+### Wave 1, the pilot: F2, C6, C15, C16, C4b, F28, C24, C26, E6 (6 + 5 + 6 + 5 + 4 + 3 + 2 + 1 + 5 raw days)
 
-| Task | Lead keeps | Leaves | Files |
-|---|---|---|---|
-| F2 | the surface's lifecycle, the render host's routing, the "cannot draw yet" table, the guard test | one: the built-in drawers' table rows and their warnings, from the lead's list | `frame/CoreSurface.ts`, `CoreRenderHost.ts`, `cannotDraw.ts`, the guard |
-| C6 | all of it (one design, small) | none: 5 days of one data structure | `graph/**`, `exports/graph.rs` |
-| C15 | the template and its variants | one: the per-output tests against written oracles | `render-shader/**`, `shaders/geometry.wgsl` |
-| C16 | the layout and `layouts.md` §9 | one: the layout tests, one a column, as `revision7_additions.rs` | `render-abi/**`, `render-plan/src/views.rs`, `scene/**`, the writers' columns |
-| C4b | all | none: 4 days, one module | `pipeline/**`, `exports/warm.rs` |
-| F10 | all | none: 2 days | `exports/drawlog.rs`, `DrawLog.ts`, tests |
-| C24 | a read-only review; findings as a report | none | none |
-| C26 (Sonnet) | all | none | a script under `tools/render-core-frame/isolation/` (it lands before F6 takes the folder) |
-| E6 | all | none: one plugin | `src/plugins/audio/**` |
+| Task | Lead keeps | Leaves | Files | The coordinator's smoke case |
+|---|---|---|---|---|
+| F2 | the surface's lifecycle, the render host's routing, the "cannot draw yet" table, the guard test | one: the table's rows and warnings, from the lead's list | `frame/CoreSurface.ts`, `CoreRenderHost.ts`, `cannotDraw.ts`, the guard | every sample's World runs with the switch on and warns once a missing thing |
+| C6 | all (one data structure) | none | `graph/**`, `exports/graph.rs` | – |
+| C15 | the template and its variants | one: the per-output tests against written oracles | `render-shader/**`, `shaders/geometry.wgsl` | – |
+| C16 | the layout and `layouts.md` §9 | one: the layout tests, one a column | `render-abi/**`, `render-plan/src/views.rs`, `scene/**`, the writers' columns, `Results.ts` | – |
+| C4b | all | none: 4 days, one module | `pipeline/**`, `exports/warm.rs`, `frame/warmWait.ts` | the loading screen waits (wave 4, when a pass has pipelines) |
+| F28 | all | none: one trait and its two backends | `render-device/**`, `render-wgpu/src/backend.rs`, `render-null/**` | GPU time non-zero (with C9, wave 2) |
+| C24 | a read-only review; a report | none | none | – |
+| C26 (Sonnet) | all | none | `tools/render-core-frame/isolation/**` | the coordinator runs its script |
+| E6 | all; it reports if audio needs Babylon's scene from the renderer | none: one plugin | `src/plugins/audio/**` | the audio specs at CM1's exit |
 
-Hotspots found and resolved: C6 and C16 both wanted `exports.rs` (T11 declares first; C16 is the wave's only writer of
-`render-abi`); F2 and F1 both wanted `createRenderSurface.ts` (F1 is seam T12); F10 needed `build.mjs` (T15).
+### Wave 2 (after wave 1 and T17): F3, F4, D23, D11a′, C9, C10; early starts D1, D2 (8 + 3 + 4.9 + 2 + 3 + 4; 15 + 17.5)
 
-### Wave 2 (after wave 1, T16): F3, F4, D23, D11a′, C9, C10, and early starts D1, D2 (8 + 3 + 4.9 + 2 + 3 + 4; 15 + 17.5)
+| Task | Lead keeps | Leaves | Files | The coordinator's smoke case |
+|---|---|---|---|---|
+| F3 | the mesh renderer rows, the G7 measurement, the core's visibility answer read on the core frame's path | two: mesh bytes with the normals rule; view and LOD group rows | `frame/worldRows.ts`, `meshBytes.ts`, `viewRows.ts`, `lodRows.ts`, `visibilityAnswer.ts` | the playground (no LOD group) is listed |
+| F4 | all | none: 3 days | `frame/lightRows.ts` | – |
+| D23 | all | none: one path from canvas to present | `frame/present.ts`, `passes/present.rs`, `exports/present.rs` | a cleared, tone-mapped canvas presents; a split-screen sample presents in camera order; a resize keeps the picture |
+| D11a′ | all | none: 2 days | `passes/tonemap.rs`, `shaders/tonemap.wgsl` | with D23's |
+| C9 | all | none: 3 days | `frame/frameStats.ts`, `FrameStatsWriter.ts`, `Results.ts` | `Graphics.frameStats` has Babylon's keys, `gpuMs` above zero |
+| C10 | Babylon's arm of the harness | none | `tools/render-core-frame/babylon/**` | the coordinator runs it: Babylon's targets captured, Babylon against Babylon measured |
+| D1 (CM2's, early) | the pass kinds and the resource pool | two: the pass-kind declarations from `architecture.md` §4; the culling and aliasing tests | `graph/**` | – |
+| D2 (CM3's, early) | slots, variants, keys | two: the shading-model tables; the pipeline cache's tests | new files in `render-shader/` | – |
 
-| Task | Lead keeps | Leaves | Files |
-|---|---|---|---|
-| F3 | the mesh renderer rows and the G7 measurement | two: mesh bytes with the normals rule (from `modelVertices.ts`); view and LOD group rows | `frame/worldRows.ts`, `meshBytes.ts`, `viewRows.ts`, `lodRows.ts` |
-| F4 | all | none: 3 days | `frame/lightRows.ts` |
-| D23 | all | none: one path from canvas to present | `frame/present.ts`, `passes/present.rs`, `exports/present.rs` |
-| D11a′ | all | none: 2 days | `passes/tonemap.rs`, `shaders/tonemap.wgsl` |
-| C9 | all | none: 3 days | `frame/frameStats.ts`, `FrameStatsWriter.ts` |
-| C10 | all | none | `render-wgpu/src/capture.rs`, `tools/render-core-frame/native/**` |
-| D1 (CM2's, early) | the pass kinds and the resource pool | two: the pass-kind declarations from `architecture.md` §4's table; the culling and aliasing tests | `graph/**` |
-| D2 (CM3's, early) | slots, variants, keys | two: the shading-model tables; the pipeline cache's tests | new files in `render-shader/` |
+### Wave 3 (after wave 2): C7b, F6, F10, F5's shader half; early start W1 (3.5 + 8 + 2 + 2 of F5's 5; 5)
 
-Hotspots: D1 writes C6's folder (C6 merged; D1 keeps v0's signatures, and T16's names are frozen); D2 writes beside
-C15's files (C15 merged). F3 and F4 each add one line to `frame/rows.ts` (T12's registry: the coordinator adds both
-lines at merge).
-
-### Wave 3 (after wave 2): C7b, F6, W1, F5's shader half (3.5 + 8 + 5 + 2 of F5's 5)
-
-| Task | Lead keeps | Leaves | Files |
-|---|---|---|---|
-| C7b | all | none: it is the first caller of `Pipelines` and `GpuContext`, one reader | `passes/gbuffer.rs` |
-| F6 | the station, seeding, the compare and its report | two: own-target readback by label; the whole-frame capture set | `tools/render-core-frame/**` |
-| W1 | all | none: a thread boundary (class I) | `src/engine/render/core/worker/**` |
-| F5, shader half | the lit fragment against C15's template | none | `shaders/colour.wgsl` |
+| Task | Lead keeps | Leaves | Files | The coordinator's smoke case |
+|---|---|---|---|---|
+| C7b | all: the first caller of `Pipelines` and `GpuContext` | none | `passes/gbuffer.rs` | its targets against C10's captures, judged at wave 4 through F6 |
+| F6 | the station, seeding, hiding what the core cannot draw yet in Babylon's arm, the compare and its report | two: own-target readback by label; the whole-frame capture set | `tools/render-core-frame/**` | the coordinator runs it |
+| F10 | all (it cites ADR 0128 and 0540) | none: 2 days | `exports/drawlog.rs`, `DrawLog.ts`, tests on C7b's pass | – |
+| F5, shader half | the lit fragment | none | `shaders/colour.wgsl` | – |
+| W1 (CM2's, early) | all: a thread boundary | none | `src/engine/render/core/worker/**` | the dev player's page presents from the worker; the exported case waits for W8′ (CM2) |
 
 ### Wave 4 (after wave 3): F5, then CM1's exit (3 of F5's 5; the exit about 2, est.)
 
-F5's pass (`passes/colour.rs`), the smoke spec's lit case, f1's exit captures through F6, both browser projects, the
-milestone's entry in the log, the merge to local `master`.
+F5's pass (`passes/colour.rs`); the smoke spec's lit case; f1's exit through F6 (the geometry outputs on the
+playground and on Night City with what the core cannot draw yet hidden in both, the magenta-clear check, the whole
+picture recorded); both browser projects against the baseline; the log's entry; the merge to local `master`.
 
 ## 11. The pilot (wave 1)
 
 Measured, and what changes if it falls short:
 
 - **Human-days against raw days for the tasks ruling R71 moved from class I to R** (C16 here; C7b in wave 3). If they
-  run past 1.6 times raw, the plan is held to 181.8 calibrated person-weeks, and the owner is told.
+  run past 1.6 times raw, the plan is held to 182.7 calibrated person-weeks, and the owner is told.
 - **F2's size.** It is the widest new task (a render host for every plugin). If it runs past 9 days or its review finds
   a plugin it cannot route, F2 is split by plugin group before wave 2 and the chain's figure is re-derived.
 - **First-pass review findings a task,** and **merge conflicts on the seam files** (expected: none on `render-abi`,
@@ -237,4 +244,24 @@ Measured, and what changes if it falls short:
 
 ## 13. The independent review, and what was done
 
-*(Filled after the review.)*
+A fresh agent that did not write the plan reviewed it against the design, ADR 0834, the ground rules and the code
+(2026-12-25). Its twelve findings, each checked against the code and taken:
+
+| Finding | What was done |
+|---|---|
+| The device layer had no writer: no timestamps in the wgpu backend, two target formats missing, the null device unowned; "native WARP captures" needs a native backend that does not exist | task **F28** added (wave 1, the one writer of the three crates); **C10** re-cut as Babylon's arm of the harness (`core-frame.md` §5.5) |
+| `passes/mod.rs` and the pipeline source were wiring nobody owned | T14 covers `passes/mod.rs`; seam T16 (key ranges, one dispatching source) |
+| Nobody wrote the core's surface after F2, and present, stats, the warm-up wait and draws all need a hook there; the host passes no canvas | `frame/hooks.ts` and the canvas attach in T12; the coordinator wires at merge |
+| No ABI writer after wave 1; `Results.ts` unassigned | C16's revision 8 carries all of f1's needs; `Results.ts` to C16 then C9; the coordinator after |
+| F10 ran beside C16, with no pass to assert on, and the null build's loading was unowned | F10 moved to wave 3, on C7b's pass; T15 covers the feature, `device.rs`, the attach, the committed module, `CoreMemory.ts` |
+| The worker's exported case needs W8′ (CM2) | W1 is an early start of CM2; CM1's exit has no worker case |
+| F5's shader half collided with D2 in `render-shader` | F5 owns `shaders/colour.wgsl`; D2 writes new files only until F5 merges |
+| D1 rewrites C6's graph under the passes | v0's declaration API frozen (T17); D1 merges at a wave's boundary |
+| The exit could not be run: nothing captures Babylon's G-buffer, Night City holds kinds f1 does not draw, C7b could not check itself in its wave | C10 captures Babylon's targets (wave 2); F6 hides what the core cannot draw yet in both arms; C7b is judged at wave 4 |
+| F3's wording reached into frozen code | F3 adds readers on the core frame's path only |
+| Acceptance only a browser shows, for agents that may not start one | each such task names the coordinator's smoke case (section 10) |
+| F10 could read as a test-only member | its brief cites ADR 0128 and 0540 |
+
+**Not determined by the review, carried into the briefs:** whether F2 must grow `feature/host.ts` (it may; it is F2's
+file in wave 1); whether E6 needs Babylon's scene from the renderer (E6 reports); which G-buffer targets Babylon makes
+for the playground at the exit's tier (C10 finds out and chooses the tier).

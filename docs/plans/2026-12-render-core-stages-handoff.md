@@ -44,24 +44,15 @@ Check the repository before you rely on anything here: a handoff is a claim.
 
 ## The next step
 
-**Re-plan the work after SM3 on ADR 0834** (`plan-milestone-build`), in its own plan document:
+**The re-plan is done (2026-12-25).** The design revision is `docs/design/0827-render-core/core-frame.md` (steps f1 to
+f7, the task table with the audit's and the review's thirteen added tasks, 583.4 raw days, 163.9 calibrated
+person-weeks, estimates; rulings R70 to R77). The build plan is [the core frame's plan](2026-12-core-frame.md):
+milestones CM1 to CM8, CM1 cut into wave 0 (the seams) and waves 1 to 4, reviewed by a fresh agent and its twelve
+findings fixed.
 
-1. **Done 2026-12-25: `docs/design/0827-render-core/core-frame.md`** (rulings R70 to R77 in `rulings.md`). It was:
-   revise `architecture.md` §3.2 and §11 and `api-and-models.md` §11.5 on to the core frame: the scaffolding-only
-   tasks go (C11a, C20, C21, C23, C28, C29, C30, C11b, D30, D25, D28, the gates of d1 to d3); the mixed tasks keep
-   their core part (C7a, C9, C17, C22, C24, C16, C7b, D23, D14, D29, W10); class I tasks that were class I only for
-   being drawn beside Babylon's leftovers are classed again.
-2. Add what ADR 0834 adds: the switch `Graphics.renderCore.frame`; the whole-frame reference harness (Babylon's
-   frame against the core frame at seeded views, and a piece's own target where it is not visible yet); the cut-over
-   gate; how two timed rows compare the two frames in one page (ADR 0834's first open question).
-3. Order it so the core frame is viewable first: frame graph, geometry outputs, a basic opaque PBR colour pass, tone
-   map, present; then shadow maps, object kinds, lighting inputs, materials and transparency, anti-aliasing,
-   upscaling, post and UI; the worker as soon as the frame graph exists; the editor last.
-4. Carry in: layout revision 8's collected items (the log), gaps G7 (lists only in a World with an LOD group), G8 (no
-   TypeScript test reaches the null device) and G9 (the core's LOD state cannot be seeded), the core's list-building
-   cost to profile once the TypeScript passes are out of the frame, and the few extra draw calls the core's lists
-   made on Night City.
-5. Baseline both browser projects on the new milestone's base before its first wave.
+**Next: `run-milestone-build` on that plan, from CM1's wave 0** (the Rust seam agent, then the TypeScript seam agent,
+then the smoke spec's first cases). The baseline for CM1 is SM3's exit (the log). Later milestones' waves are cut at
+each one's start.
 
 ## Settled: do not reopen
 

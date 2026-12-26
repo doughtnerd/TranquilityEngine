@@ -151,8 +151,8 @@ open points:
 - **R77. Every feature the engine draws today has a task before milestones are cut.** The author flagged effects that
   may be unpriced (subsurface, the scene colour copy, half-resolution transparency); an audit of the code against the
   table adds tasks for what it finds, and the totals above move by them. **Done:** `core-frame.md` §5.5, twelve tasks
-  (F16 to F27) and named scope, 59 raw days; the totals are 580.4 raw days and 163.1 calibrated person-weeks (181.8
-  with the classes undone). GPU instance culling (ADR 0740) is kept as a task (F25): it is how the engine draws today.
+  (F16 to F27) and named scope, and F28 (the device layer, from the plan's review): 62 raw days; the totals are 583.4
+  raw days and 163.9 calibrated person-weeks (182.7 with the classes undone). GPU instance culling (ADR 0740) is kept as a task (F25): it is how the engine draws today.
 
 **For the owner, not yet answered:** how a row's default is expressed at the cut-over (per tier, per project or per
 exported build; task F14, the last step); and the floor for a player without WebGPU, which ADR 0827's item 9 already

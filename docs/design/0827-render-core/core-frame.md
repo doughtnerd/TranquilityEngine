@@ -429,6 +429,23 @@ lacked it too. Every figure is an estimate; all are class R (the core's own pass
 | **F25** | f3 | GPU instance culling into indirect draws with the depth pyramid's occlusion test (ADR 0740; `render/visibility/gpuCulling.ts`, `pyramid.ts`, `babylon/gpuDraws.ts`) | 6 | D8a, F3 | the drawn set equals the service's on a seeded walk, a frame late as today |
 | **F26** | (e) | The scene view's draw modes (overdraw, lightmap, cluster, distance-field and GI, many lights, planar, virtual shadow map views, LOD tints) and the impostor baker | 12 | E2, E3 | each view's capture equal |
 | **F27** | f5 | Render textures as camera targets (`renderTextures.ts`, `render/renderTexture*.ts`): a camera's finish into a texture a material or the UI samples | 2 | D23, D21′ | the render-texture sample's captures |
+| **F28** | f1 | The device layer for the first frame, one writer of `render-device`, `render-wgpu/src/backend.rs` and `render-null`: the target formats Babylon's geometry targets use and the trait lacks (`Rg16Float`, `R16Float`; `render-device/src/lib.rs:177`), timestamp queries (`backend.rs:1389` returns 0 today), the null device kept in step and its draw log covering colour passes (found by the plan's review) | 3 | – | a pass's GPU time is read through `timestamps_take` in the browser; the null device records a colour pass's draws |
+
+**Changed by the plan's review (2026-12-25):**
+
+- **C10** is not native captures in f1: `render-wgpu/src/host.rs` refuses every call off wasm32, and a native backend
+  is no task of this table. In f1, C10 is the Babylon arm of the harness: Babylon's geometry targets and depth captured
+  by label in the harness's page (the tier chosen so Babylon allocates each one, `babylon/geometryPasses.ts:223`),
+  and Babylon against Babylon measured on the capture set (`architecture.md` §10.2's baseline). Native goldens wait
+  for a native backend. 4 days kept.
+- **F3** adds readers of the core's visibility answer on the core frame's path only; it changes nothing under
+  `render/babylon/` or in `render/visibility/service.ts`.
+- **F6's Babylon arm hides what the core frame cannot draw yet** (the nodes the "cannot draw yet" table names, through
+  the public API), so both renderers draw the same set while the table is not empty.
+- **W1** is accepted in an exported build once W8′ (the export and loader) lands; before that it is checked in the dev
+  player's page.
+- **F10** cites ADR 0128 (`RenderDiagnostics.draws`, an internal diagnostic the editor's tests need, task E4a) and ADR
+  0540 (the null build is a backend, not a test member).
 
 **Scope named into existing tasks** (their rows above did not name it):
 
@@ -452,7 +469,8 @@ lacked it too. Every figure is an estimate; all are class R (the core's own pass
 | F3, F4 | layer masks on cameras and lights | no change |
 | D5a, D24 | the LOD crossfade in shadow passes, HLOD fade frames | no change |
 
-**Added:** 48.5 raw days of new tasks and 10.5 of named scope, **59 raw days**, 76.7 calibrated (15.3 person-weeks).
+**Added:** 51.5 raw days of new tasks (F16 to F28) and 10.5 of named scope, **62 raw days**, 80.6 calibrated (16.1
+person-weeks).
 
 ## 6. Totals
 
@@ -507,11 +525,11 @@ The log's sensitivities still hold: actuals since the proof have come in near ra
 planned), so every calibrated figure here may be about 1.4 to 1.6 times high; the band on the remaining I work (35 days)
 at 2.0 and 3.75 moves the total by −3.5 and +8.75 pw.
 
-**After the audit (§5.5).** By step, raw days: f1 74.4; f2 40; f3 123.5; f4 70.5; f5 89; f6 56; f7 18; (w) 32; (e) 77:
-**580.4 raw days** (116.1 person-weeks). Calibrated: 738.72 + 76.7 = 815.42 days, **163.1 person-weeks**; with the
-class changes undone, 181.8. The audit's work was missing from the estimate before ADR 0834 as well (182.5), so the
+**After the audit and the plan's review (§5.5).** By step, raw days: f1 77.4; f2 40; f3 123.5; f4 70.5; f5 89; f6 56;
+f7 18; (w) 32; (e) 77: **583.4 raw days** (116.7 person-weeks). Calibrated: 738.72 + 80.6 = 819.32 days, **163.9
+person-weeks**; with the class changes undone, 182.7. The audit's work was missing from the estimate before ADR 0834 as well (182.5), so the
 saving against it is unchanged at about 35 person-weeks (16 with the classes undone); both totals grow by the same
-15.3. Estimates.
+16.1. Estimates.
 
 ## 7. The dependency chain
 
