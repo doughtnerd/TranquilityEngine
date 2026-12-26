@@ -45,6 +45,15 @@
 //! anti-aliasing in CM6); an instance record carries `world` and `prev_world` (the streams' `inst_world`, `inst_prev`).
 //! A view whose `prev_view_projection` the host left zero is drawn as a still camera (its own `view_projection`).
 //!
+//! **A camera over another** (tasks V1, V1b; `scene::own_sets`): a view whose rectangle overlaps an earlier view's is
+//! drawn by a pass of its own in the graph's view `k` (its own set), into instances of the same names at its texture's
+//! size, over the whole of them. Each set's first device pass is timed under `PASS_NAME_GEOMETRY`; the host sums them.
+//!
+//! **The view depth's format** (task C-f): `gbuffer.view_depth` is `R32Float`, which the passes after sample with a
+//! filtering sampler; on a device without `float32-filterable` (`Caps::float32_filterable`) it is `R16Float`, chosen
+//! once a device and declared from the frame after, with the pipelines keyed by it (`KEY_HALF_VIEW_DEPTH`). The
+//! precision lost: [`view_depth_format`].
+//!
 //! **Memory.** [`reserve`] (from `frame_begin`) sizes the pass's scratch from the capacities; `setup` and `execute`
 //! allocate nothing on the core's heap. Composing a module is the pipeline manager's, once a key.
 
@@ -62,8 +71,8 @@ use render_device::{
 use render_shader::geometry::{bind, entry, GeometryVariant};
 
 use super::scene::{
-    self, draws_of, feature, own_targets, raster, room, vertex_layout, OwnNames, OwnTargets,
-    SceneState, ViewDraws, GENERATION_SHIFT, KEY_COLOUR_BYTES, KEY_SHARED, MAX_OWN, VARIANT_BITS,
+    self, draws_of, feature, own_targets, raster, room, vertex_layout, OwnTargets, SceneState,
+    ViewDraws, GENERATION_SHIFT, KEY_COLOUR_BYTES, KEY_SHARED, MAX_OWN, VARIANT_BITS,
 };
 use super::CoreFrame;
 use crate::gpu::Label;
@@ -104,6 +113,24 @@ const CLEAR_DEPTH: f32 = 1.0;
 /// The render pass, as the device labels it (`<pass>/<feature>/<view>`).
 const PASS_LABEL: &str = "gbuffer/draw/scene";
 
+/// A key's bit (task C-f): the view depth target is `R16Float`, not `R32Float` ([`view_depth_format`]). The pass's
+/// own bit beyond [`KEY_SHARED`]'s three (`scene::PASS_KEY_BITS`).
+const KEY_HALF_VIEW_DEPTH: u32 = 1 << (VARIANT_BITS + 3);
+
+/// The view depth target's format on a device of `caps` (task C-f): `R32Float` (`graph::names`' format) where the device
+/// filters 32-bit floats (`Caps::float32_filterable`), else `R16Float`, because the passes after sample it with a
+/// filtering sampler (Babylon's `viewDepthType`, ADR 0759). **What is lost:** a half float holds 11 significant bits,
+/// so a view depth of `d` metres is kept to about `d / 2048` (5 cm at 100 m, 0.5 m at 1 km) and a depth past 65,504 m
+/// is infinity; the far plane the target is cleared to is rounded the same way. The depth buffer (`depth`,
+/// `Depth32Float`), which the colour pass tests against, keeps its precision: only what reads the view depth sees it.
+fn view_depth_format(caps: render_device::Caps) -> TextureFormat {
+    if caps.float32_filterable {
+        names::format(names::GBUFFER_VIEW_DEPTH).unwrap_or(TextureFormat::R32Float)
+    } else {
+        TextureFormat::R16Float
+    }
+}
+
 /// The generations a key holds.
 const GENERATIONS: u32 = 1 << (keys::LOCAL_BITS - GENERATION_SHIFT);
 
@@ -137,6 +164,14 @@ pub struct GbufferState {
     /// draw), by set − 1.
     targets: OwnTargets,
     own: [PassId; MAX_OWN],
+    /// The view depth's format (task C-f, [`view_depth_format`]): chosen once a device, from its caps, the first frame
+    /// the pass executes on it (`chosen_for`, its epoch; 0 before any), and declared from the frame after. Until then
+    /// `R32Float`: the targets are made and cleared, and no key is asked before the shared layouts are on the device,
+    /// so no pipeline of another format is drawn with.
+    view_depth: TextureFormat,
+    chosen_for: u32,
+    /// This frame's declaration of it, as the keys' [`KEY_HALF_VIEW_DEPTH`] bit: 0 or the bit.
+    half: u32,
 }
 
 impl Default for GbufferState {
@@ -151,6 +186,9 @@ impl Default for GbufferState {
             commands: Vec::new(),
             targets: OwnTargets::default(),
             own: [PassId::NONE; MAX_OWN],
+            view_depth: TextureFormat::R32Float,
+            chosen_for: 0,
+            half: 0,
         }
     }
 }
@@ -160,12 +198,12 @@ fn key(generation: u32, local: u32) -> Option<u32> {
     keys::key(keys::Pass::Gbuffer, generation << GENERATION_SHIFT | local)
 }
 
-/// A key's generation, bits beyond the variant ([`KEY_SHARED`]) and variant.
+/// A key's generation, bits beyond the variant ([`KEY_SHARED`] and [`KEY_HALF_VIEW_DEPTH`]) and variant.
 fn parts(key: u32) -> (u32, u32, GeometryVariant) {
     let local = keys::local(key);
     (
         local >> GENERATION_SHIFT,
-        local & KEY_SHARED,
+        local & (KEY_SHARED | KEY_HALF_VIEW_DEPTH),
         GeometryVariant::new((local & ((1 << VARIANT_BITS) - 1)) as u16),
     )
 }
@@ -241,11 +279,20 @@ pub fn setup(
         state.targets = OwnTargets::default();
         return;
     }
+    // the view depth's format, as the device it was chosen for has it: the targets and every key say the same
+    let view_depth = state.view_depth;
+    state.half = if view_depth == TextureFormat::R16Float {
+        KEY_HALF_VIEW_DEPTH
+    } else {
+        0
+    };
+    let half = state.half;
     for draw in scene.draws() {
         if state.slots.len() == state.slots.capacity() {
             break;
         }
-        let slot = slot_of(state, pipelines, draw.planned(), draw.fallback());
+        let fallback = draw.fallback().map(|local| local | half);
+        let slot = slot_of(state, pipelines, draw.planned() | half, fallback);
         state.slots.push(slot);
     }
     // the rule (`scene::own_sets`): the views over an earlier view draw into targets of their own
@@ -257,9 +304,9 @@ pub fn setup(
     if shared.clone().next().is_some() {
         state.pass = declare(
             graph,
-            names::DEPTH,
-            COLOUR_TARGETS,
+            0,
             Size::Surface,
+            view_depth,
             view_depth_clear(shared),
         );
     }
@@ -271,39 +318,46 @@ pub fn setup(
             continue;
         }
         let [width, height] = targets.size(k);
-        let names = OwnTargets::names(k);
         state.own[k - 1] = declare(
             graph,
-            names.depth,
-            names.gbuffer,
+            OwnTargets::view(k),
             Size::Fixed { width, height },
+            view_depth,
             view_depth_clear(&mut of_set),
         );
     }
 }
 
-/// Declares one geometry pass: `depth` and the five colour targets `colour` (the shared names, or an own set's) made at
-/// `size` and cleared once, the view depth to `view_depth`.
+/// Declares one geometry pass in the graph's view `view` (0: the shared targets; `k`: own set `k`'s instances of the
+/// same names, task V1b): `depth` and the five colour targets made at `size` and cleared once, the view depth in
+/// `view_depth`'s format, cleared to `clear`.
 fn declare(
     graph: &mut GraphState,
-    depth: &'static str,
-    colour: [&'static str; 5],
+    view: u16,
     size: Size,
-    view_depth: [f64; 4],
+    view_depth: TextureFormat,
+    clear: [f64; 4],
 ) -> PassId {
     let mut builder = graph.add_pass(keys::Pass::Gbuffer.name());
-    let format = OwnNames::format(depth).unwrap_or(TextureFormat::Depth32Float);
-    builder.create(depth, TextureDecl::new(format, size));
-    for name in colour {
-        let format = OwnNames::format(name).unwrap_or(TextureFormat::Rgba16Float);
+    if view != 0 {
+        builder.view(view);
+    }
+    let format = names::format(names::DEPTH).unwrap_or(TextureFormat::Depth32Float);
+    builder.create(names::DEPTH, TextureDecl::new(format, size));
+    for (at, name) in COLOUR_TARGETS.into_iter().enumerate() {
+        // location 0 is the view depth (`COLOUR_TARGETS`)
+        let format = if at == 0 {
+            view_depth
+        } else {
+            names::format(name).unwrap_or(TextureFormat::Rgba16Float)
+        };
         builder.create(name, TextureDecl::new(format, size));
     }
-    for (at, name) in colour.into_iter().enumerate() {
-        // location 0 is the view depth (`COLOUR_TARGETS`)
-        let clear = if at == 0 { view_depth } else { CLEAR_COLOUR };
+    for (at, name) in COLOUR_TARGETS.into_iter().enumerate() {
+        let clear = if at == 0 { clear } else { CLEAR_COLOUR };
         builder.colour(name, ColorLoad::Clear(clear), true);
     }
-    builder.depth(depth, DepthLoad::Clear(CLEAR_DEPTH), true);
+    builder.depth(names::DEPTH, DepthLoad::Clear(CLEAR_DEPTH), true);
     builder.kind(PassKind::Geometry);
     builder.id()
 }
@@ -316,6 +370,12 @@ pub fn execute<D: Device>(
     scene: &mut SceneState,
     frame: &mut CoreFrame<'_, D>,
 ) -> Status {
+    // the view depth's format for the frames after, chosen once a device (task C-f)
+    let epoch = frame.device.epoch();
+    if state.chosen_for != epoch {
+        state.chosen_for = epoch;
+        state.view_depth = view_depth_format(frame.device.caps());
+    }
     // the shared targets' pass first, then each own set's: the passes the graph kept
     let mut passes = [PassId::NONE; 1 + MAX_OWN];
     passes[0] = state.pass;
@@ -334,18 +394,19 @@ pub fn execute<D: Device>(
     };
     let generation = state.generation;
     {
-        let (pipelines, epoch) = (&mut *frame.pipelines, state.epoch);
+        let (pipelines, epoch, half) = (&mut *frame.pipelines, state.epoch, state.half);
         scene::follow_bindings(scene, generation, &mut state.slots, |local, planned| {
-            key_slot(generation, epoch, pipelines, local, planned)
+            key_slot(generation, epoch, pipelines, local | half, planned)
         });
     }
     let timing = super::timing_tag(frame.frame.settings.frame, pass_name::GEOMETRY);
     let Ok(encoder) = frame.device.encoder_begin(PASS_LABEL) else {
         return Status::Device;
     };
-    let mut timed = Some(timing);
     let mut result = Ok(());
     for (set, pass) in passes.into_iter().enumerate() {
+        // each set's first device pass is timed under the pass's one name, which the host sums (V1b)
+        let mut timed = Some(timing);
         result = draw_set(state, scene, frame, encoder, groups, set, pass, &mut timed);
         if result.is_err() {
             break;
@@ -360,8 +421,8 @@ pub fn execute<D: Device>(
 }
 
 /// Records the views of set `set` (0: the shared targets, each view in its rectangle; `k`: own set `k`, its view over
-/// the whole of its targets) into `pass`'s targets, in one device pass or more. The first device pass of the frame
-/// carries `timed` (taken).
+/// the whole of its targets) into `pass`'s targets, in one device pass or more. The set's first device pass carries
+/// `timed` (taken).
 #[allow(clippy::too_many_arguments)]
 fn draw_set<D: Device>(
     state: &mut GbufferState,
@@ -605,6 +666,10 @@ impl PipelineSource for GbufferState {
         for (target, name) in targets.iter_mut().zip(COLOUR_TARGETS) {
             target.format = names::format(name).unwrap_or(TextureFormat::Rgba16Float);
         }
+        // the view depth's format, as the key says (task C-f)
+        if handed & KEY_HALF_VIEW_DEPTH != 0 {
+            targets[0].format = TextureFormat::R16Float;
+        }
         let (front_face, cull, vertex_entry) = raster(handed, variant);
         make(&RenderPipelineDesc {
             label: "",
@@ -633,7 +698,8 @@ impl PipelineSource for GbufferState {
 #[cfg(test)]
 mod tests {
     use super::super::scene::{KEY_MIRRORED, KEY_SPLIT};
-    use super::{key, parts};
+    use super::{key, parts, view_depth_format, KEY_HALF_VIEW_DEPTH};
+    use render_device::{Caps, TextureFormat};
     use render_shader::geometry::GeometryVariant;
 
     #[test]
@@ -642,5 +708,20 @@ mod tests {
         let local = u32::from(variant.bits()) | KEY_SPLIT | KEY_MIRRORED;
         let key = key(5, local).unwrap();
         assert_eq!(parts(key), (5, KEY_SPLIT | KEY_MIRRORED, variant));
+        let key = super::key(5, local | KEY_HALF_VIEW_DEPTH).unwrap();
+        assert_eq!(
+            parts(key),
+            (5, KEY_SPLIT | KEY_MIRRORED | KEY_HALF_VIEW_DEPTH, variant)
+        );
+    }
+
+    #[test]
+    fn the_view_depth_is_a_half_float_on_a_device_that_cannot_filter_32_bit_floats() {
+        let caps = |float32_filterable| Caps {
+            float32_filterable,
+            ..Caps::default()
+        };
+        assert_eq!(view_depth_format(caps(true)), TextureFormat::R32Float);
+        assert_eq!(view_depth_format(caps(false)), TextureFormat::R16Float);
     }
 }

@@ -219,23 +219,25 @@ pub fn setup(
         .create(names::FINISH, TextureDecl::surface(format))
         .colour(names::FINISH, ColorLoad::Clear(CLEAR), true)
         .id();
-    // the rule (`scene::own_sets`): each own set the colour pass drew is tone-mapped into a finish of its own
+    // the rule (`scene::own_sets`): each own set the colour pass drew is tone-mapped into a finish of its own, in the
+    // set's graph view (V1b): its scene colour and finish are that view's instances
     let targets = own_targets(frame, graph.surface_size());
     state.targets = targets;
     for k in 1..=targets.count() {
-        let names = OwnTargets::names(k);
-        if !graph.created(names.scene_colour) {
+        let view = OwnTargets::view(k);
+        if !graph.created_in(names::SCENE_COLOUR, view) {
             continue;
         }
         let [width, height] = targets.size(k);
         state.own[k - 1] = graph
             .add_pass(keys::Pass::Tonemap.name())
-            .sample(names.scene_colour)
+            .view(view)
+            .sample(names::SCENE_COLOUR)
             .create(
-                names.finish,
+                names::FINISH,
                 TextureDecl::new(format, Size::Fixed { width, height }),
             )
-            .colour(names.finish, ColorLoad::Clear(OWN_CLEAR), true)
+            .colour(names::FINISH, ColorLoad::Clear(OWN_CLEAR), true)
             .id();
     }
     if state.generation == 0 {
@@ -384,12 +386,11 @@ pub fn execute<D: Device>(state: &mut TonemapState, frame: &mut CoreFrame<'_, D>
     let Ok(encoder) = frame.device.encoder_begin(PASS_LABEL) else {
         return Status::Device;
     };
-    let mut timed = Some(super::timing_tag(
-        frame.frame.settings.frame,
-        pass_name::TONEMAP,
-    ));
+    let timing = super::timing_tag(frame.frame.settings.frame, pass_name::TONEMAP);
     let mut status = Status::Ok;
     for (set, pass) in passes.into_iter().enumerate() {
+        // each set's device pass is timed under the pass's one name, which the host sums (V1b)
+        let mut timed = Some(timing);
         status = draw_set(state, frame, encoder, set, pass, &mut timed);
         if status != Status::Ok {
             break;
@@ -404,8 +405,8 @@ pub fn execute<D: Device>(state: &mut TonemapState, frame: &mut CoreFrame<'_, D>
 }
 
 /// Tone-maps the views of set `set` into `pass`'s finish: 0, the shared finish, each shown view of no own set in its
-/// rectangle; `k`, own set `k`'s finish, its view over the whole of it. The first device pass of the frame carries
-/// `timed` (taken).
+/// rectangle; `k`, own set `k`'s finish (its graph view's), its view over the whole of it. The set's device pass
+/// carries `timed` (taken).
 fn draw_set<D: Device>(
     state: &mut TonemapState,
     frame: &mut CoreFrame<'_, D>,
@@ -417,13 +418,9 @@ fn draw_set<D: Device>(
     let Some(targets) = frame.graph.targets(pass) else {
         return Status::Ok;
     };
-    let source = if set == 0 {
-        names::SCENE_COLOUR
-    } else {
-        OwnTargets::names(set).scene_colour
-    };
-    // copied out of the graph's borrow: the attachment, the size and the scene colour's texture
-    let (size, scene) = (targets.size, targets.read(source));
+    // copied out of the graph's borrow: the attachment, the size and the scene colour's texture (the set's pass reads
+    // its graph view's instance)
+    let (size, scene) = (targets.size, targets.read(names::SCENE_COLOUR));
     let Some(&attachment) = targets.colour.first() else {
         return Status::Ok;
     };
