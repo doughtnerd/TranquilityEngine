@@ -5,13 +5,20 @@
 //! Babylon adapter uploads today.
 //!
 //! **What batching builds, and what the casters stage builds (ruling R46).** Batching builds the ranges and the
-//! streams of the passes of kind 0 (a view) and kind 1 (casters). The casters stage, which runs next, builds the
-//! caster rows from the casters pass's instances and then the ranges and streams of the passes of kind 2 (a cascade),
-//! appended after batching's in the same two lists: a cascade's split into still and moving casters needs the caster
-//! rows' flags, which do not exist before that stage. The host writes its pass rows with kinds 0 and 1 before any of
-//! kind 2, so the range list stays sorted by pass. [`BatchOut`] is the contract between the two stages. On a frame
-//! with `frame_flags::CASCADES` and without `EXTRACTION` no one reads a view pass's list, and each view pass lists
-//! nothing ([`views_listed`]).
+//! streams of the passes of kind 0 (a view), kind 1 (casters) and, on the core's own frame, kind 7 (a view's geometry
+//! pass, layout revision 8). The casters stage, which runs next, builds the caster rows from the casters pass's
+//! instances and then the ranges and streams of the passes of kind 2 (a cascade), appended after batching's in the
+//! same two lists: a cascade's split into still and moving casters needs the caster rows' flags, which do not exist
+//! before that stage. The host writes its pass rows with kinds 0, 1 and 7 before any of kind 2, so the range list
+//! stays sorted by pass. [`BatchOut`] is the contract between the two stages. On a hybrid frame with
+//! `frame_flags::CASCADES` and without `EXTRACTION` no one reads a view pass's list, and each view pass lists nothing
+//! ([`Listing`]).
+//!
+//! **The core's frame** (`frame_flags::CORE_FRAME`, ADR 0834) draws every view from these lists whatever the hybrid
+//! switches say: its view passes and its geometry passes are always listed. A geometry pass (kind 7) lists by the
+//! view pass's rule (rule 1 below), with its own flags, view and layers; the geometry pass of `passes/gbuffer.rs`
+//! draws its span. A hybrid frame (the flag clear) lists no pass of kind 7, and lists everything else as it did
+//! before the core frame existed (`tests/batch_hybrid_frame.rs` holds it to the bits).
 //!
 //! # The rules
 //!
@@ -21,7 +28,7 @@
 //! past the block, and every row of a pass whose view has no block read `L = 0, H = 0, O = 255, f = 0, C = 0`. A
 //! level past a row's eight reads its last. **A batch row of 0, or one the batch table does not have, lists nothing.**
 //!
-//! 1. **A view pass** (kind 0) takes a row that is `live` and `visible` and whose `layer_mask` meets the pass's.
+//! 1. **A view pass** (kind 0, and kind 7 on the core's frame) takes a row that is `live` and `visible` and whose `layer_mask` meets the pass's.
 //!    Write `bL` for `level_batch[L]` (none when `L` is 255) and `bO` for `level_batch[O]` (none when `O` is 255 or
 //!    `f` is 0).
 //!    - **Not seen** (`H != 0`): one instance in `bL`, without a fade, when the pass has no `seen_only` and `bL` is
@@ -164,7 +171,7 @@ use alloc::vec::Vec;
 use core::{ptr, slice};
 
 use render_abi::{
-    tables::{batch_flags, range_flags},
+    tables::{batch_flags, pass_kind, range_flags},
     Batch, Drawable, Instance, Pass, PassRange, Status, ViewInputs,
 };
 
@@ -192,6 +199,9 @@ const INSTANCES: u32 = 13;
 /// The kinds of pass batching builds.
 const KIND_VIEW: u8 = 0;
 const KIND_CASTERS: u8 = 1;
+/// The core frame's geometry pass of a view (layout revision 8): listed by the view pass's rule, on the core's frame
+/// alone ([`Listing`]).
+const KIND_GEOMETRY: u8 = pass_kind::GEOMETRY;
 
 /// The mask bit of the dirty group a write of the drawable's column `column` sets.
 const fn group_of(column: usize) -> u8 {
@@ -297,8 +307,8 @@ struct Shape {
     batches: u32,
     range_room: u32,
     instance_room: u32,
-    /// Whether the view passes are listed ([`views_listed`]).
-    view_lists: bool,
+    /// Which kinds of pass are listed ([`Listing`]).
+    listing: Listing,
     /// Which stages of the core gave inputs ([`InputsFrom`]), and for how many views each gave them (0 for one that
     /// gave none).
     inputs: InputsFrom,
@@ -376,13 +386,55 @@ unsafe fn core_inputs<'a>(
     }
 }
 
-/// Whether a frame with `flags` lists its view passes (kind 0). A frame the host draws its cascades from the core
-/// with (`CASCADES`) but its views from its own lists (no `EXTRACTION`) reads no view pass's list: the cascade passes
-/// take the casters pass's instances, and the host's adapter fills nothing from a view pass. Such a frame lists each
-/// view pass as drawing nothing (an empty span), so the stage walks no row for it. Every other frame lists them: one
-/// drawn from the core's lists, and one with no switch on (the tools and tests that read the lists).
+/// Whether a frame with `flags` lists its view passes (kind 0). The core's own frame (`CORE_FRAME`) draws every view
+/// from the lists, so it lists them whatever the hybrid switches say. A hybrid frame the host draws its cascades from
+/// the core with (`CASCADES`) but its views from its own lists (no `EXTRACTION`) reads no view pass's list: the
+/// cascade passes take the casters pass's instances, and the host's adapter fills nothing from a view pass. Such a
+/// frame lists each view pass as drawing nothing (an empty span), so the stage walks no row for it. Every other
+/// frame lists them: one drawn from the core's lists, and one with no switch on (the tools and tests that read the
+/// lists).
 fn views_listed(flags: u32) -> bool {
-    flags & frame_flags::EXTRACTION != 0 || flags & frame_flags::CASCADES == 0
+    flags & frame_flags::CORE_FRAME != 0
+        || flags & frame_flags::EXTRACTION != 0
+        || flags & frame_flags::CASCADES == 0
+}
+
+/// The rule a pass row lists by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Rule {
+    /// Rule 1, a view's instances.
+    View,
+    /// Rule 2, the casters.
+    Casters,
+}
+
+/// Which kinds of pass a frame lists, from its flags: what the walk and the lists made from last frame's (`delta.rs`)
+/// both ask of a pass row. A pass row of a kind not listed lists nothing (an empty span).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Listing {
+    /// The view passes (kind 0, [`views_listed`]).
+    views: bool,
+    /// The geometry passes (kind 7): on the core's frame alone.
+    geometry: bool,
+}
+
+impl Listing {
+    fn of(flags: u32) -> Listing {
+        Listing {
+            views: views_listed(flags),
+            geometry: flags & frame_flags::CORE_FRAME != 0,
+        }
+    }
+
+    /// The rule a pass row of kind `kind` lists by, or `None` when the frame lists no pass of the kind.
+    fn rule(self, kind: u8) -> Option<Rule> {
+        match kind {
+            KIND_VIEW if self.views => Some(Rule::View),
+            KIND_GEOMETRY if self.geometry => Some(Rule::View),
+            KIND_CASTERS => Some(Rule::Casters),
+            _ => None,
+        }
+    }
 }
 
 /// Last frame's view inputs, to tell a frame whose inputs are the same.
@@ -497,7 +549,8 @@ pub struct BatchState {
 pub struct PassSpan {
     /// The pass's first row of table 10.
     pub first_range: u32,
-    /// How many rows of table 10 are the pass's. 0: the pass draws nothing, or batching did not build it (kind 2).
+    /// How many rows of table 10 are the pass's. 0: the pass draws nothing, or batching did not build it (kind 2, and
+    /// kind 7 on a hybrid frame).
     pub ranges: u32,
     /// The pass's first entry of the instance streams.
     pub first_instance: u32,
@@ -513,8 +566,8 @@ pub struct PassSpan {
 /// [`BatchOut::instances`] of the streams, and publishes the two lists' totals in its own `CastersOut`.
 #[derive(Clone, Copy, Debug)]
 pub struct BatchOut {
-    /// Rows `0..ranges` of table 10 are this frame's, for the passes of kinds 0 and 1, sorted by pass, then by batch
-    /// row.
+    /// Rows `0..ranges` of table 10 are this frame's, for the passes of kinds 0 and 1 (and 7 on the core's frame),
+    /// sorted by pass, then by batch row.
     pub ranges: u32,
     /// Entries `0..instances` of the instance streams are this frame's, for the same passes.
     pub instances: u32,
@@ -702,7 +755,7 @@ pub fn run(state: &mut BatchState, frame: &mut FrameContext) {
         batches: batch_rows as u32,
         range_room: range_room as u32,
         instance_room: instance_room as u32,
-        view_lists: views_listed(frame.settings.flags),
+        listing: Listing::of(frame.settings.flags),
         level_views: if from.levels { lod.views } else { 0 },
         occlusion_views: if from.occlusion { occlusion.views } else { 0 },
     };
@@ -1044,7 +1097,7 @@ pub fn run(state: &mut BatchState, frame: &mut FrameContext) {
                     columns: &columns,
                     before: &kept_columns,
                     passes: &state.passes[..pass_count],
-                    view_lists: shape.view_lists,
+                    listing: shape.listing,
                     touched: &state.touched,
                     words,
                     inputs: &view_inputs,
@@ -1101,11 +1154,9 @@ pub fn run(state: &mut BatchState, frame: &mut FrameContext) {
             instances: 0,
         };
         state.spans[pass] = span;
-        if row.kind != KIND_VIEW && row.kind != KIND_CASTERS
-            || row.kind == KIND_VIEW && !shape.view_lists
-        {
+        let Some(rule) = shape.listing.rule(row.kind) else {
             continue;
-        }
+        };
         asked += rows.saturating_sub(1);
         // The view's block of the inputs; a view without one gives every row the inputs of a row without a slot.
         let block = inputs.view(row.view as usize, vis_slots);
@@ -1122,7 +1173,7 @@ pub fn run(state: &mut BatchState, frame: &mut FrameContext) {
             high: 0,
         };
         // (the proof's walk, by slot alone, while the host gives every input)
-        match (row.kind == KIND_VIEW, from.host_only()) {
+        match (rule == Rule::View, from.host_only()) {
             (true, true) => lists::view_pass(&columns, &block, &row, &mut sink),
             (true, false) => lists::view_pass(&columns, &core, &row, &mut sink),
             (false, true) => lists::casters_pass(&columns, &block, &mut sink),
