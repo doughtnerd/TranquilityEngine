@@ -15,6 +15,13 @@
 //! is not ready, or failed, is drawn with the fallback's if that one is ready, and counted
 //! ([`Pipelines::resolve`]); with neither it is skipped and counted. Nothing waits for a compile.
 //!
+//! **The warm-up** (task C4b; `architecture.md` section 3.3). The host asks for keys ahead of their first draw
+//! ([`Pipelines::warm`], behind its loading screen); they are keys like any other, started after the fallbacks and the
+//! visible set, and made once whoever else asks. [`Pipelines::warm_progress`] counts them (asked, ready, failed) and
+//! says when the warm-up is drained: nothing of the manager's left to make, and a frame serviced after the host's last
+//! ask ([`Pipelines::warm_mark`]) that found nothing to start or compiling. A failed key is done: its draws use the
+//! fallback or are skipped, and nothing waits for it.
+//!
 //! **Attaches.** Ids are the device's (`render-device`'s module notes): a device of another epoch drops every
 //! pipeline and module unasked, and every key is asked again on it.
 //!
@@ -98,6 +105,20 @@ pub struct Counts {
     pub skipped_draws: u32,
 }
 
+/// The warm-up's progress ([`Pipelines::warm_progress`]; `warm_progress`' four words, task C4b): the keys the warm-up
+/// asked for ([`Pipelines::warm`]), each once however often it was asked, those of them ready and those failed; and
+/// whether it is drained.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WarmProgress {
+    pub asked: u32,
+    pub ready: u32,
+    pub failed: u32,
+    /// Every key asked for is ready or failed, no key of the manager's (a pass's visible set either) is still to be
+    /// made, and a frame was serviced since the last [`Pipelines::warm_mark`] that found nothing to start or compiling
+    /// (`architecture.md` section 3.3: "a frame drew that compiled nothing").
+    pub drained: bool,
+}
+
 /// The pipeline manager.
 #[derive(Debug, Default)]
 pub struct Pipelines {
@@ -114,6 +135,8 @@ pub struct Pipelines {
     asked: Vec<u64>,
     /// The frame a draw last asked for the key while it was not ready; 0: never.
     needed: Vec<u32>,
+    /// Whether the warm-up asked for the key ([`Self::warm`]).
+    warm: Vec<bool>,
     index: Index,
 
     // One entry a module.
@@ -138,6 +161,19 @@ pub struct Pipelines {
     refused: u32,
     /// Pipelines pending, done and failed: `pipeline_stats`' shape.
     stats: [u32; 3],
+
+    // The warm-up (task C4b).
+    /// Keys the warm-up asked for, and those of them ready and failed.
+    warm_asked: u32,
+    warm_ready: u32,
+    warm_failed: u32,
+    /// A [`Self::service`] ran since the frame began (or since the last [`Self::warm_mark`]).
+    serviced: bool,
+    /// One of those services found a key to start or compiling.
+    busy: bool,
+    /// The last frame serviced before this one found nothing to start or compiling, and no [`Self::warm_mark`]
+    /// came after it.
+    quiet: bool,
 }
 
 /// 64-bit FNV-1a of a resolved text: the module's identity.
@@ -171,6 +207,7 @@ impl Pipelines {
             self.is_fallback.try_reserve_exact(more).map_err(drop)?;
             self.asked.try_reserve_exact(more).map_err(drop)?;
             self.needed.try_reserve_exact(more).map_err(drop)?;
+            self.warm.try_reserve_exact(more).map_err(drop)?;
             let more = want.saturating_sub(self.shaders.len());
             self.shaders.try_reserve_exact(more).map_err(drop)?;
             self.index.reserve(want)?;
@@ -220,6 +257,7 @@ impl Pipelines {
         self.is_fallback.push(false);
         self.asked.push(0);
         self.needed.push(0);
+        self.warm.push(false);
         self.index.insert(u64::from(key), slot);
         if fallback != NO_SLOT {
             self.is_fallback[fallback as usize] = true;
@@ -254,6 +292,48 @@ impl Pipelines {
         }
     }
 
+    /// Asks for `key` for the warm-up (`warm_request`, task C4b): [`Self::request`] with no fallback, and the key
+    /// counted in [`WarmProgress::asked`] once however often it is asked, here or by a pass. Started behind the
+    /// fallbacks and the visible set, as any key no draw asked for. Returns the slot, or [`NO_SLOT`] when there is no
+    /// room (nothing counted; the next [`Self::reserve`] makes more). Allocates nothing; calls no device.
+    pub fn warm(&mut self, key: u32) -> u32 {
+        let slot = self.request(key, NO_SLOT);
+        let Some(warm) = self.warm.get_mut(slot as usize) else {
+            return NO_SLOT;
+        };
+        if !*warm {
+            *warm = true;
+            self.warm_asked += 1;
+            match self.states[slot as usize] {
+                KeyState::Ready => self.warm_ready += 1,
+                KeyState::Failed => self.warm_failed += 1,
+                KeyState::Requested | KeyState::Compiling => {}
+            }
+        }
+        slot
+    }
+
+    /// Starts a new wait for the warm-up to drain: [`WarmProgress::drained`] is false until a frame serviced after
+    /// this finds nothing to start or compiling. What `warm_request` does on every call, so a host that asks (for
+    /// keys, or for none, as a load's readiness does) waits for a frame drawn after its ask.
+    pub fn warm_mark(&mut self) {
+        self.quiet = false;
+        self.serviced = false;
+        self.busy = false;
+    }
+
+    /// The warm-up's progress. Allocates nothing.
+    pub fn warm_progress(&self) -> WarmProgress {
+        let done = self.warm_ready + self.warm_failed == self.warm_asked;
+        let idle = self.waiting == 0 && self.compiling == 0;
+        WarmProgress {
+            asked: self.warm_asked,
+            ready: self.warm_ready,
+            failed: self.warm_failed,
+            drained: done && idle && (self.quiet || (self.serviced && !self.busy)),
+        }
+    }
+
     /// Where `slot`'s key is; `None` for no slot.
     pub fn state(&self, slot: u32) -> Option<KeyState> {
         self.states.get(slot as usize).copied()
@@ -278,6 +358,13 @@ impl Pipelines {
     /// Starts frame `budget`'s count: what it may start ([`super::pacing`]). Returns the frame before's counts and
     /// clears them. Allocates nothing.
     pub fn begin_frame(&mut self, budget: u32) -> Counts {
+        // a frame that was serviced and found nothing to do is the warm-up's quiet frame (a frame with no service,
+        // the hybrid frame's, says nothing either way)
+        if self.serviced {
+            self.quiet = !self.busy;
+        }
+        self.serviced = false;
+        self.busy = false;
         self.frame = self.frame.wrapping_add(1).max(1);
         self.budget = budget;
         core::mem::take(&mut self.counts)
@@ -311,6 +398,10 @@ impl Pipelines {
         self.compiling = 0;
         self.ready = 0;
         self.failed = 0;
+        // the warm-up's keys are asked again with the rest: still asked, none ready or failed
+        self.warm_ready = 0;
+        self.warm_failed = 0;
+        self.quiet = false;
         self.count();
     }
 
@@ -337,6 +428,8 @@ impl Pipelines {
         self.is_fallback.clear();
         self.asked.clear();
         self.needed.clear();
+        self.warm.clear();
+        self.warm_asked = 0;
         self.index.clear();
         self.requeue();
     }
@@ -372,6 +465,11 @@ impl Pipelines {
         source: &S,
     ) -> DeviceResult<()> {
         self.sync(device);
+        // the warm-up's quiet frame: one whose services find nothing to start and nothing compiling
+        self.serviced = true;
+        if self.waiting > 0 || self.compiling > 0 {
+            self.busy = true;
+        }
         let now = frame.now_micros();
         if self.compiling > 0 {
             for at in 0..self.keys.len() {
@@ -385,6 +483,9 @@ impl Pipelines {
                         self.states[at] = KeyState::Ready;
                         self.compiling -= 1;
                         self.ready += 1;
+                        if self.warm[at] {
+                            self.warm_ready += 1;
+                        }
                         frame.results.push(&PipelineDone {
                             key_hash: self.keys[at],
                             status: DONE_READY,
@@ -528,6 +629,9 @@ impl Pipelines {
     fn fail(&mut self, at: usize, frame: &mut FrameContext, micros: u32) {
         self.states[at] = KeyState::Failed;
         self.failed += 1;
+        if self.warm[at] {
+            self.warm_failed += 1;
+        }
         let key = self.keys[at];
         frame.results.push(&PipelineDone {
             key_hash: key,

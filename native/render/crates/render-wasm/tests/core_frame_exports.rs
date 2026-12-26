@@ -20,13 +20,23 @@ fn before_core_init_a_status_says_so_and_a_count_is_zero() {
 fn with_a_core_the_stubs_answer_not_implemented_until_their_tasks_fill_them() {
     assert_eq!(render_wasm::core_init(0, 0), Status::Ok.code());
     let not_implemented = Status::NotImplemented.code();
-    // C6, D23, C4b, F10
+    // C6, D23, F10
     assert_eq!(render_wasm::execute_frame(0), Status::NoDevice.code()); // C6: no device attached
     assert_eq!(render_wasm::present_surface_configure(1, 64, 64), not_implemented);
     assert_eq!(render_wasm::present_surface_release(1), not_implemented);
-    assert_eq!(render_wasm::warm_request(0, 0), not_implemented);
-    assert_eq!(render_wasm::warm_progress(0), not_implemented);
     assert_eq!(render_wasm::draw_log(0, 0), 0);
+    render_wasm::core_dispose();
+}
+
+#[test]
+fn the_warm_up_takes_no_keys_without_a_device_and_refuses_a_null_address() {
+    // C4b. A native test cannot hand the exports an address of its own memory (they are the module's 32-bit
+    // addresses): what the keys do is `render-core`'s `tests/pipeline_warm.rs`, through the same functions.
+    assert_eq!(render_wasm::core_init(0, 0), Status::Ok.code());
+    assert_eq!(render_wasm::warm_request(0, 0), Status::Ok.code()); // no keys: a new wait, before any device
+    assert_eq!(render_wasm::warm_request(0, 1), Status::BadArgument.code());
+    assert_eq!(render_wasm::warm_request(4, u32::MAX), Status::BadArgument.code()); // the length overflows
+    assert_eq!(render_wasm::warm_progress(0), Status::BadArgument.code());
     render_wasm::core_dispose();
 }
 
