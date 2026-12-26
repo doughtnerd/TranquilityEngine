@@ -9,7 +9,8 @@
  * page's rows: the first packet, after one that did not fit, after one that was not sent, and after one the worker
  * dropped. **After the frame** ({@link PacketFeed.collect}) it copies the packet out, unless the worker holds as many
  * as it may: the packet is then not sent (`packet_merge` is B17's and the page-side store's) and the next is whole, so
- * nothing written meanwhile is lost.
+ * nothing written meanwhile is lost. (The surface's pacing, task W4′, `pacing.ts`, builds no frame at all without room,
+ * so that branch is a guard.) Each packet copied out carries the pacing bound in `FrameSettings.max_frames_in_flight`.
  *
  * **Room:** the arena is asked for {@link FIRST_ROOM} bytes, doubled after a packet that did not fit (up to
  * {@link MOST_ROOM}); the host keeps the largest capacity a frame asked for.

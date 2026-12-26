@@ -14,7 +14,7 @@
  * read, `frame/visibilityAnswer.ts`) are the worker's and do not come back yet (W2 with the page-side store); the
  * presenter (the worker shows each canvas camera's view on its own present surface, `WorkerCore.ts`); the frame stats
  * part, the warm-up wait and the draws (the page core has no device: no pass timings, no pipelines, no draw log; the
- * worker's are W4′'s and ADR 0832 decision 9's); the render features (`coreFeatures.ts`: what they draw goes through the
+ * worker reads its own frame stats and sends them with each answer, task W4′, `protocol.ts`); the render features (`coreFeatures.ts`: what they draw goes through the
  * render host's device-side services, which the worker does not receive yet: said once on the console). Mesh bytes
  * (`CoreHost.meshAlloc`, `meshCommit`) stay on the page, which has no device to take them: the worker's geometry pass
  * (C7b) needs them sent, with the page-side store (W2).
