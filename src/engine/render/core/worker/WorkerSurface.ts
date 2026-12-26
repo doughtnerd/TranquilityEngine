@@ -57,7 +57,7 @@
  * for good, as on the page: nothing more is built, and the worker is not replaced for it.
  *
  * **A worker that dies or hangs** (task W5′) is replaced: its `error` or `messageerror` event, a `failed` once it
- * presents, or {@link HANG_FRAMES} page frames in a row without room and without an answer while the page is shown
+ * presents, or {@link HANG_MS} of the page's clock (over at least {@link HANG_MIN_FRAMES} page frames) without room and without an answer while the page is shown
  * (`pacing.ts`), each says once on the console what happened and that a new worker takes its place. The old worker is
  * terminated, the frames in flight dropped (ids go on: none is ever sent twice), `Graphics.deviceState` reads `"lost"`
  * until the new worker presents, and the new worker starts as the first did, on a canvas laid over the page's
@@ -89,7 +89,7 @@ import { surfaceOf } from "../../webSurface";
 import type { CoreDevice } from "../CoreMemory";
 import { CanvasStandIn } from "./canvasStandIn";
 import type { PacketSink } from "./packetFeed";
-import { HANG_FRAMES, MAX_FRAMES_IN_FLIGHT, PagePacer } from "./pacing";
+import { MAX_FRAMES_IN_FLIGHT, PagePacer } from "./pacing";
 import type { PageFrame } from "./pageFrame";
 import { isFromWorker, WORKER_PROTOCOL, type FromWorker, type ToWorker } from "./protocol";
 import { WorkerDevice } from "./workerDevice";
@@ -730,6 +730,7 @@ export class WorkerSurface implements RenderSurface {
   }
 
   sync(world: World): void {
+    this.stand.follow(); // a canvas laid over the page's stays on its box, whatever layout did since the last frame
     if (this.fallen) return this.fallen.sync(world);
     this.claim(world);
     this.building = false;
@@ -743,8 +744,8 @@ export class WorkerSurface implements RenderSurface {
       const shown = !clock.hidden();
       this.pacer.waited(shown);
       this.owed = true;
-      // No answer for as many page frames as a hang takes, while shown: the worker is replaced (the file's header).
-      if (shown && this.pacer.stalls >= HANG_FRAMES) this.restart(`did not answer its frames for ${HANG_FRAMES} page frames`);
+      // No answer for as long as a hang takes, shown, over enough page frames: the worker is replaced (the file's header).
+      if (shown && this.pacer.hung) this.restart(`did not answer its frames for ${Math.round(this.pacer.stalledMs / 1000)} s (${this.pacer.stalls} page frames)`);
       return;
     }
     if (!this.room()) return; // hidden, or a canvas without a size: nothing to show

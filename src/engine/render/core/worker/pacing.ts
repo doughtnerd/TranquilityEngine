@@ -35,8 +35,9 @@
  * **When the worker cannot answer** (task W5′): its device was lost, or it died and another takes its place. The frames
  * in flight are dropped ({@link PagePacer.dropInFlight}): there is room again at once, an answer that still comes for
  * one of them changes nothing, and ids go on from where they were (never one again, across workers too). **A hang** is
- * counted in the page's own frames: page frames that found no room since the last answer ({@link PagePacer.stalls});
- * at {@link HANG_FRAMES} the surface takes the worker for hung.
+ * measured on the page's clock, over shown page frames that found no room since the last answer
+ * ({@link PagePacer.stalls}): at {@link HANG_MS} of them, with at least {@link HANG_MIN_FRAMES} frames in it, the
+ * surface takes the worker for hung ({@link PagePacer.hung}).
  *
  * Allocates nothing a frame: the times of the frames in flight sit in typed arrays sized at construction.
  */
@@ -45,13 +46,22 @@
 export const MAX_FRAMES_IN_FLIGHT = 2;
 
 /**
- * Page frames in a row that find no room, with no answer meanwhile and the page shown, after which the worker is taken
- * for hung and replaced (`WorkerSurface.ts`). Ten seconds at 60 Hz: a worker's first frames make their pipelines as
- * they ask for them, which on a cold shader cache takes seconds, and a slow GPU frame is an answer late, not a hang.
- * Counted in frames, not milliseconds, so a page whose frames stop (a paused game, a hidden tab) never counts time it
- * did not ask the worker for anything.
+ * Shown time, in ms of the page's clock, with no answer and no room, after which the worker is taken for hung and
+ * replaced (`WorkerSurface.ts`). Ten seconds: a worker's first frames make their pipelines as they ask for them, which
+ * on a cold shader cache takes seconds, and a slow GPU frame is an answer late, not a hang. A duration, not a count of
+ * page frames: page frames are display refreshes, so 600 of them were 4.2 s at 144 Hz and 2.5 s at 240 Hz. Only shown
+ * time counts: a hidden page asks the worker for nothing, and showing it starts the count again ({@link PagePacer.clearStalls}).
  */
-export const HANG_FRAMES = 600;
+export const HANG_MS = 10_000;
+
+/**
+ * The fewest page frames that must have found no room in those {@link HANG_MS} for the worker to be taken for hung.
+ * The clock is the page's own, so one long main-thread stall or a debugger pause on the page advances it by seconds
+ * between two frames; without a floor that single frame would kill a healthy worker whose answer is waiting in the
+ * page's message queue. 120 frames are two seconds at 60 Hz and 0.5 s at 240 Hz: many more than any pause makes, and
+ * still reached in the ten seconds by a page running at 12 frames a second or more (a slower page waits for them).
+ */
+export const HANG_MIN_FRAMES = 120;
 
 /**
  * The page's half of the rule: whether there is room, the ids of the frames sent, and how old a frame was when its
@@ -66,6 +76,8 @@ export class PagePacer {
   private flying = 0;
   private waitCount = 0;
   private stallCount = 0;
+  /** The page clock's ms at the first page frame of the current stall. */
+  private stallBegan = 0;
   /** When each frame in flight was sent, by `id % (most + 1)`, in the page clock's ms. */
   private readonly sentAt: Float64Array;
   private age = 0;
@@ -112,10 +124,22 @@ export class PagePacer {
     return this.stallCount;
   }
 
+  /** Ms of the page's clock since the first page frame of the current stall (0 with none): a hang's duration. */
+  get stalledMs(): number {
+    return this.stallCount > 0 ? this.now() - this.stallBegan : 0;
+  }
+
+  /** The worker is silent for a hang: {@link HANG_MS} of shown time and at least {@link HANG_MIN_FRAMES} page frames in it (the constants say why both). */
+  get hung(): boolean {
+    return this.stallCount >= HANG_MIN_FRAMES && this.stalledMs >= HANG_MS;
+  }
+
   /** A page frame found no room and built nothing. `stalled`: the page was shown, so it counts toward a hang. */
   waited(stalled = true): void {
     this.waitCount++;
-    if (stalled) this.stallCount++;
+    if (!stalled) return;
+    if (this.stallCount === 0) this.stallBegan = this.now();
+    this.stallCount++;
   }
 
   /** The stalls counted so far do not count toward a hang (the page was hidden meanwhile: the worker drew nothing). */

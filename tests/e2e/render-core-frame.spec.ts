@@ -517,14 +517,14 @@ test("on the worker, a worker that hangs is replaced once the page's frames find
   const worker = await coreWorker(page);
 
   // The worker's thread busy for good: it answers nothing more. The page counts its own frames without an answer
-  // (`HANG_FRAMES`, 600: ten seconds at 60 Hz) and replaces it.
+  // (`HANG_MS`, ten seconds of the page's clock, over at least `HANG_MIN_FRAMES` page frames) and replaces it.
   await worker.evaluate(() => {
     setTimeout(() => {
       for (;;);
     }, 0);
   });
   await expect.poll(() => restarts.length, { timeout: 90_000 }).toBe(1);
-  expect(restarts[0]).toMatch(/the core frame's worker did not answer its frames for 600 page frames: a new worker takes its place \(restart 1 of 3 in a row\)/);
+  expect(restarts[0]).toMatch(/the core frame's worker did not answer its frames for \d+ s \(\d+ page frames\): a new worker takes its place \(restart 1 of 3 in a row\)/);
   await recovered(page, worker, seen);
   expect(restarts).toHaveLength(1);
 });
