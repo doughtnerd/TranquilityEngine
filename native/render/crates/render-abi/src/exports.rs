@@ -92,6 +92,9 @@ pub const EXPORTS: &[ExportDesc] = &[
     export("buffer_alloc", Class::A2),
     export("buffer_write", Class::A2),
     export("buffer_free", Class::A2),
+    // CM3, task D24: a mesh row's geometry given back (its buffers into the core's arena for reuse: A2). Beside the
+    // buffers' free, for the reason the note above gives.
+    export("mesh_free", Class::A2),
     export("readback_request", Class::A2),
     export("readback_take", Class::A0),
     export("shader_register", Class::A1),

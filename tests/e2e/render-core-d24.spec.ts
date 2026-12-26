@@ -36,7 +36,7 @@ function fixtureFiles(name: string): ProjectFiles {
       else if (entry !== "README.md") {
         const name = relative(root, path).split("\\").join("/");
         // text files as text; the rest (a fixture's PNG atlases) as their bytes
-        files[name] = /\.(json|obj|mtl|md)$/.test(entry) ? readFileSync(path, "utf8") : new Uint8Array(readFileSync(path));
+        files[name] = /\.(json|md)$/.test(entry) ? readFileSync(path, "utf8") : new Uint8Array(readFileSync(path));
       }
     }
   };
