@@ -1,0 +1,307 @@
+{
+  "format": "myco.scene@5",
+  "nodes": [
+    {
+      "id": "camera",
+      "name": "Camera",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [128, 9.644, 6],
+            "rotation": [0.0871557, 0, 0, 0.9961947]
+          }
+        },
+        {
+          "type": "engine.Camera",
+          "data": {
+            "projection": "perspective",
+            "fieldOfView": 55
+          }
+        },
+        {
+          "type": "engine.PostProcessing",
+          "data": {}
+        }
+      ]
+    },
+    {
+      "id": "sun",
+      "name": "Sun",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [0, 6, 0],
+            "rotation": [0.2849746, -0.4703967, 0.163681, 0.818978]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "directional",
+            "color": [1, 0.96, 0.9, 1],
+            "intensity": 1.4,
+            "castShadows": true,
+            "shadowQuality": "pcf"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ambient",
+      "name": "Ambient Light",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {}
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "ambient",
+            "intensity": 0.3
+          }
+        }
+      ]
+    },
+    {
+      "id": "environment",
+      "name": "Environment",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {}
+        },
+        {
+          "type": "engine.Environment",
+          "data": {
+            "map": "",
+            "intensity": 0,
+            "skybox": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "tile-0-0",
+      "name": "tile-0-0",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {}
+        },
+        {
+          "type": "engine.Terrain",
+          "data": {
+            "terrain": "asset:terrain/tile-0-0.terrain.json",
+            "castShadows": true,
+            "lodBias": 1,
+            "contributeGI": false,
+            "tile": [0, 0]
+          }
+        }
+      ]
+    },
+    {
+      "id": "tile-1-0",
+      "name": "tile-1-0",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [128, 0, 0]
+          }
+        },
+        {
+          "type": "engine.Terrain",
+          "data": {
+            "terrain": "asset:terrain/tile-1-0.terrain.json",
+            "castShadows": true,
+            "lodBias": 1,
+            "contributeGI": false,
+            "tile": [1, 0]
+          }
+        }
+      ]
+    },
+    {
+      "id": "tile-0-1",
+      "name": "tile-0-1",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [0, 0, 128]
+          }
+        },
+        {
+          "type": "engine.Terrain",
+          "data": {
+            "terrain": "asset:terrain/tile-0-1.terrain.json",
+            "castShadows": true,
+            "lodBias": 1,
+            "contributeGI": false,
+            "tile": [0, 1]
+          }
+        }
+      ]
+    },
+    {
+      "id": "tile-1-1",
+      "name": "tile-1-1",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [128, 0, 128]
+          }
+        },
+        {
+          "type": "engine.Terrain",
+          "data": {
+            "terrain": "asset:terrain/tile-1-1.terrain.json",
+            "castShadows": true,
+            "lodBias": 1,
+            "contributeGI": false,
+            "tile": [1, 1]
+          }
+        }
+      ]
+    },
+    {
+      "id": "near-block",
+      "name": "near-block",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [125, 7.986, 15],
+            "rotation": [0, 0.258819, 0, 0.9659258],
+            "scale": [1.4, 1.4, 1.4]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/boulder.material.json",
+            "castShadows": true,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "post",
+      "name": "post",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [123, 9.72, 24],
+            "scale": [0.8, 5, 0.8]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/post.material.json",
+            "castShadows": true,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "boulder",
+      "name": "boulder",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [134, 10.776, 28],
+            "scale": [2.4, 2.4, 2.4]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:sphere",
+            "material": "asset:materials/boulder.material.json",
+            "castShadows": true,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mid-block",
+      "name": "mid-block",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [114, 13.54, 46],
+            "rotation": [0, -0.1736482, 0, 0.9848078],
+            "scale": [3, 3, 3]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/boulder.material.json",
+            "castShadows": true,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "far-boulder",
+      "name": "far-boulder",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [142, 13.091, 70],
+            "scale": [5, 5, 5]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:sphere",
+            "material": "asset:materials/boulder.material.json",
+            "castShadows": true,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "far-post",
+      "name": "far-post",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [108, 19.725, 96],
+            "scale": [2, 14, 2]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/post.material.json",
+            "castShadows": true,
+            "receiveShadows": true
+          }
+        }
+      ]
+    }
+  ]
+}

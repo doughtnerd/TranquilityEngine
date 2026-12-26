@@ -123,10 +123,10 @@ export function transform(position, rotation, scale) {
 }
 
 /** The camera, the cascaded sun, the ambient light and the empty environment every fixture of this family starts its scene with. */
-export function sceneHead() {
+export function sceneHead(camera = CAMERA) {
   const sun = aim(SUN_TRAVELS);
   return [
-    { id: "camera", name: "Camera", components: [transform(CAMERA.position, [0, CAMERA.pitch]), { type: "engine.Camera", data: { projection: "perspective", fieldOfView: CAMERA.fieldOfView } }, { type: "engine.PostProcessing", data: {} }] },
+    { id: "camera", name: "Camera", components: [transform(camera.position, [0, camera.pitch]), { type: "engine.Camera", data: { projection: "perspective", fieldOfView: camera.fieldOfView } }, { type: "engine.PostProcessing", data: {} }] },
     { id: "sun", name: "Sun", components: [transform([0, 6, 0], [r7(sun.yaw), r7(sun.pitch)]), { type: "engine.Light", data: { type: "directional", color: [1, 0.96, 0.9, 1], intensity: 1.4, castShadows: true, shadowQuality: "pcf" } }] },
     { id: "ambient", name: "Ambient Light", components: [transform(), { type: "engine.Light", data: { type: "ambient", intensity: 0.3 } }] },
     // No image-based light, as basic3d (its README cites the lines): an Environment with no map and intensity 0.
