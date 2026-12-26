@@ -404,6 +404,28 @@ fn box_in_planes(b: &[f32; 6], planes: &[[f64; 4]]) -> bool {
     })
 }
 
+/// Whether box `b` is big enough to cast from where `size` looks (a cascade view's `caster_size`: the eye, then the
+/// threshold; none above 0 is no rule): its bounding sphere's radius at least the threshold times its centre's distance
+/// from the eye. `shadowCulling.ts`' `bigEnough`, in `vis-cull`'s single precision, so a mover the plan counts is one the
+/// cascade's moving list draws.
+fn big_enough(b: &[f32; 6], size: [f32; 4]) -> bool {
+    let t = size[3];
+    if t <= 0.0 {
+        return true;
+    }
+    let (ex, ey, ez) = (
+        (b[3] - b[0]) * 0.5,
+        (b[4] - b[1]) * 0.5,
+        (b[5] - b[2]) * 0.5,
+    );
+    let (dx, dy, dz) = (
+        b[0] + ex - size[0],
+        b[1] + ey - size[1],
+        b[2] + ez - size[2],
+    );
+    ex * ex + ey * ey + ez * ez >= t * t * (dx * dx + dy * dy + dz * dz)
+}
+
 /// The pass rows' writer: the columns of table 8 and the next row.
 struct Passes<'a> {
     kind: &'a mut [u8],
@@ -1007,7 +1029,11 @@ pub fn plan_shadow_rows(
                     plane_count += 1;
                 }
                 let tested = &planes[..plane_count as usize];
-                let (first, draw) = decide(cache, movers, |b| box_in_planes(b, tested));
+                // the movers the cascade's moving list takes: inside its planes and big enough to see (Babylon's
+                // moving list applies the small-caster rule as its other lists do, and notes only what it lists)
+                let (first, draw) = decide(cache, movers, |b| {
+                    box_in_planes(b, tested) && big_enough(b, caster_size)
+                });
                 let layer = (slot * tier_cascades + i) as u8;
                 let row = v.push(&ViewRow {
                     light: sun,
