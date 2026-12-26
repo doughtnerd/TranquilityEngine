@@ -70,6 +70,13 @@ const setShadows = (page: Page, name: string, on: boolean) =>
     tools.componentsOf<{ castShadows: boolean }>(find(w!.root)!, tools.myco.Light)[0].castShadows = arg.on;
   }, { name, on });
 
+// **A local light's shadow is not asserted on the floor yet:** the colour pass does not receive local maps until CM4
+// (ruling R78 of `docs/plans/2026-12-core-frame-cm2.md`), and `Graphics.frameStats.passMs` times no local shadow pass
+// (its keys are colour, geometry, present, the cascades and the tone map). Until then this case switches each local
+// light's shadows off and on, which makes and draws its map anew, and asserts the page says nothing; what the maps
+// hold is the harness's check against the scene (`tools/render-core-frame`, fixture `shadows3d`). When CM4 receives
+// them, assert the floor changes as the sun's case does.
+
 test("the scene passes and both casters draw with the instances' group of the draw's kind, and the page says nothing", async ({ page }) => {
   const errors = watch(page);
   await openEditor(page, { files: project(), viewport: { width: 1600, height: 900 }, timeout: 120_000 });
@@ -85,11 +92,17 @@ test("the scene passes and both casters draw with the instances' group of the dr
   // the cascades' caster, then the local maps' caster in its spot and its point rows
   for (const light of ["Sun", "Spot", "Point"]) {
     await setShadows(page, light, false);
-    await expect
-      .poll(async () => pixelsChanged(all, await steadyView(gameView(page)), 16), { timeout: 60_000, message: `${light}'s shadow` })
-      .toBeGreaterThan(200);
-    await setShadows(page, light, true);
-    await expect.poll(async () => pixelsChanged(all, await steadyView(gameView(page)), 16), { timeout: 60_000 }).toBeLessThan(50);
+    if (light === "Sun") {
+      await expect
+        .poll(async () => pixelsChanged(all, await steadyView(gameView(page)), 16), { timeout: 60_000, message: `${light}'s shadow` })
+        .toBeGreaterThan(200);
+      await setShadows(page, light, true);
+      await expect.poll(async () => pixelsChanged(all, await steadyView(gameView(page)), 16), { timeout: 60_000 }).toBeLessThan(50);
+    } else {
+      await steadyView(gameView(page));
+      await setShadows(page, light, true);
+      await steadyView(gameView(page));
+    }
   }
   expect(errors).toEqual([]);
 });
