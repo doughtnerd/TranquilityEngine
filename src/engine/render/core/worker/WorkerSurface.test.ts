@@ -18,7 +18,7 @@ import { STATUS_OK } from "../abi";
 import type { CoreDraw } from "../DrawLog";
 import "../frame/parts";
 import type { Gpu, GpuDeviceDescriptor } from "../gpu/webgpu";
-import { HANG_FRAMES, workerClock, type WorkerClock } from "./pacing";
+import { HANG_MIN_FRAMES, HANG_MS, workerClock, type WorkerClock } from "./pacing";
 import type { FromWorker, ToWorker, Upload } from "./protocol";
 import { WorkerCore } from "./WorkerCore";
 import { WorkerSurface, type PageClock, type WorkerLike } from "./WorkerSurface";
@@ -198,6 +198,8 @@ function fakeDom(): HTMLElement {
       this.insertBefore(child, null);
     },
     insertBefore(child, before) {
+      const was = child.parentNode?.children; // an element already in a parent is moved, as the DOM does
+      if (was?.includes(child)) was.splice(was.indexOf(child), 1);
       child.parentNode = this;
       const at = before ? this.children.indexOf(before) : -1;
       if (at < 0) this.children.push(child);
@@ -388,10 +390,10 @@ async function frames(s: WorkerSurface, world: World, n: number): Promise<void> 
   }
 }
 
-/** `n` page frames with no message let through between them (a stalled worker's: nothing arrives meanwhile). */
-function quickFrames(s: WorkerSurface, world: World, n: number): void {
+/** `n` page frames with no message let through between them (a stalled worker's: nothing arrives meanwhile), `ms` of the page's clock apart. */
+function quickFrames(s: WorkerSurface, world: World, n: number, ms = 16): void {
   for (let i = 0; i < n; i++) {
-    page.t += 16;
+    page.t += ms;
     s.sync(world);
     s.render(world);
     page.animationFrame();
@@ -1026,8 +1028,8 @@ describe("the core frame in a worker: a worker that dies or hangs (W5′)", { ti
     expect(error).not.toHaveBeenCalled();
   });
 
-  it("a hang: no answer for as many page frames as a hang takes, while the page is shown, replaces the worker", async () => {
-    const world = World.require();
+  /** A surface whose first worker's GPU never says it is done, with its two frames in flight and unanswered. */
+  async function stuckSurface(world: World): Promise<{ s: WorkerSurface; workers: FakeWorker[] }> {
     scene();
     const stuck = new FakeWorkerClock();
     stuck.holdGpu = true; // the first worker's GPU never says it is done
@@ -1037,26 +1039,70 @@ describe("the core frame in a worker: a worker that dies or hangs (W5′)", { ti
     stuck.vsync();
     await settle();
     expect(pacing(s).inFlight).toBe(2);
+    return { s, workers };
+  }
 
-    quickFrames(s, world, HANG_FRAMES - 1);
+  /** Page frames of `ms` each that cover `HANG_MS` of silence: the first stalled frame starts the count, so the last that is still short of it is one fewer. */
+  const framesShortOfHang = (ms: number): number => Math.ceil(HANG_MS / ms);
+
+  it("a hang: no answer for ten seconds of the page's clock, while the page is shown, replaces the worker", async () => {
+    const world = World.require();
+    const { s, workers } = await stuckSurface(world);
+
+    quickFrames(s, world, framesShortOfHang(16));
     await settle();
     expect(workers).toHaveLength(1);
     // A hidden page counts nothing (the worker draws nothing while hidden), and showing it starts the count again.
     page.setHidden(true);
-    quickFrames(s, world, HANG_FRAMES);
+    quickFrames(s, world, framesShortOfHang(16) + 100);
     page.setHidden(false);
-    quickFrames(s, world, HANG_FRAMES - 1);
+    quickFrames(s, world, framesShortOfHang(16));
     await settle();
     expect(workers).toHaveLength(1);
     quickFrames(s, world, 1);
     await settle();
     expect(workers).toHaveLength(2);
     expect(workers[0]!.terminated).toBe(true);
-    expect(saidOnce(warn, `did not answer its frames for ${HANG_FRAMES} page frames: ${RESTART}`)).toBe(1);
+    expect(saidOnce(warn, `did not answer its frames for 10 s (${framesShortOfHang(16) + 1} page frames): ${RESTART}`)).toBe(1);
     await frames(s, world, 1);
     expect(workers[1]!.sentIds).toEqual([3]);
     expect(wholeOf(workers[1]!)).toEqual([1]);
     expect(pacing(s)).toMatchObject({ restarts: 1, presented: 3, inFlight: 0 });
+  });
+
+  it.each([30, 60, 144, 240])("a hang is a duration, not a count of page frames: at %i Hz, 600 frames of silence do not replace a worker; ten seconds do", async (hz) => {
+    const world = World.require();
+    const ms = 1000 / hz;
+    const { s, workers } = await stuckSurface(world);
+    const short = framesShortOfHang(ms) - 1;
+    const first = Math.min(600, short); // 600 frames: 2.5 s at 240 Hz, 4.2 s at 144 Hz, 10 s at 60 Hz (just short of it)
+    quickFrames(s, world, first, ms);
+    await settle();
+    expect(workers, `${first} frames`).toHaveLength(1);
+    quickFrames(s, world, short - first, ms);
+    await settle();
+    expect(workers, "short of ten seconds").toHaveLength(1);
+    quickFrames(s, world, 3, ms);
+    await settle();
+    expect(workers, "ten seconds").toHaveLength(2);
+  });
+
+  it("one frame after a long page stall (a main-thread block or a debugger pause) does not replace a worker; the frames the stall should have had are required too", async () => {
+    const world = World.require();
+    const { s, workers } = await stuckSurface(world);
+    quickFrames(s, world, 3);
+    page.t += 30_000; // the page's thread was held for thirty seconds; the worker's answer waits in the page's queue
+    quickFrames(s, world, 1);
+    await settle();
+    expect(workers).toHaveLength(1);
+    expect(HANG_MIN_FRAMES).toBeGreaterThan(5);
+    // Silence that goes on for the minimum number of frames is a hang, however long the clock says it has been.
+    quickFrames(s, world, HANG_MIN_FRAMES - 5); // four stalled frames so far, the one after the stall the last of them
+    await settle();
+    expect(workers).toHaveLength(1);
+    quickFrames(s, world, 1);
+    await settle();
+    expect(workers).toHaveLength(2);
   });
 
   it("restarts that keep failing: after three in a row the page draws, on a canvas laid over the page canvas, which keeps input", async () => {
@@ -1091,6 +1137,104 @@ describe("the core frame in a worker: a worker that dies or hangs (W5′)", { ti
     s.dispose();
     expect(fallback.calls.at(-1)).toBe("dispose");
     expect([canvas.removed, drawn.removed]).toEqual([true, true]);
+  });
+
+  describe("the canvas laid over the page's follows the page canvas's box, wherever layout puts it", () => {
+    /** A restarted surface, its canvas laid over the page canvas, and a count of the styles written to it. */
+    async function laidOver(): Promise<{ s: WorkerSurface; world: World; laid: FakeCanvas; written: () => number }> {
+      const world = World.require();
+      scene();
+      const { s, workers } = spawning(world, () => new FakeWorker());
+      expect(await s.started).toBe(true);
+      await frames(s, world, 1);
+      workers[0]!.onerror!({ message: "lost" });
+      await settle();
+      const laid = canvases[1]!;
+      let writes = 0;
+      laid.style = new Proxy(laid.style, {
+        set(target, name, value: string) {
+          writes++;
+          target[name as string] = value;
+          return true;
+        },
+      });
+      await frames(s, world, 1);
+      return { s, world, laid, written: () => writes };
+    }
+
+    it("a sibling's height changed: the page canvas's offsets moved, the canvas over it follows in the next page frame", async () => {
+      const { s, world, laid } = await laidOver();
+      expect(laid.style).toMatchObject({ position: "absolute", left: "0px", top: "0px" });
+      canvas.offsetTop = 120; // layout: content above the canvas grew
+      canvas.offsetLeft = 16;
+      await frames(s, world, 1);
+      expect(laid.style).toMatchObject({ left: "16px", top: "120px" });
+      canvas.offsetTop = 40; // and shrank
+      await frames(s, world, 1);
+      expect(laid.style.top).toBe("40px");
+    });
+
+    it("writes nothing in a frame in which nothing moved: scrolling in a container, a transform on an ancestor and a pixel ratio change leave the offsets (and the canvas over it) as they are", async () => {
+      const { s, world, laid, written } = await laidOver();
+      const before = written();
+      // A scroller's scroll and an ancestor's transform move both canvases together (they share the ancestors): the
+      // page canvas's offsets in its offset parent, which are what the frame reads, do not change.
+      await frames(s, world, 5);
+      expect(written()).toBe(before);
+      page.setRatio(2); // the buffer follows the ratio; the CSS box does not
+      await frames(s, world, 2);
+      expect(written()).toBe(before);
+      expect(laid.style).toMatchObject({ width: "800px", height: "450px", left: "0px", top: "0px" });
+      canvas.offsetLeft = 5;
+      await frames(s, world, 2);
+      expect(written()).toBe(before + 1); // one style, once
+    });
+
+    it("hidden and shown: the page canvas's display and visibility are the canvas over it's", async () => {
+      const { s, world, laid } = await laidOver();
+      canvas.style.display = "none";
+      await frames(s, world, 1);
+      expect(laid.style.display).toBe("none");
+      canvas.style.display = "";
+      canvas.style.visibility = "hidden";
+      await frames(s, world, 1);
+      expect([laid.style.display, laid.style.visibility]).toEqual(["", "hidden"]);
+      canvas.style.visibility = "";
+      await frames(s, world, 1);
+      expect(laid.style.visibility).toBe("");
+    });
+
+    it("the page canvas taken out of the document and put back elsewhere: the canvas over it goes with it and returns after it", async () => {
+      const { s, world, laid } = await laidOver();
+      canvas.remove(); // a re-render takes the page canvas out of its container
+      await frames(s, world, 1);
+      expect(container.children).toEqual([]); // nothing of this surface is left over, drawn in a place the page canvas is not
+      container.insertBefore(canvas, null);
+      canvas.offsetTop = 30;
+      await frames(s, world, 1);
+      expect(container.children).toEqual([canvas, laid]);
+      expect(laid.style.top).toBe("30px");
+    });
+
+    it("a sibling put between the page canvas and the canvas over it: the canvas over it is after the page canvas again", async () => {
+      const { s, world, laid } = await laidOver();
+      const sibling = fakeCanvas();
+      container.insertBefore(sibling, laid);
+      expect(container.children).toEqual([canvas, sibling, laid]);
+      await frames(s, world, 1);
+      expect(container.children).toEqual([canvas, laid, sibling]);
+      await frames(s, world, 1);
+      expect(container.children).toEqual([canvas, laid, sibling]);
+    });
+
+    it("a fixed page canvas: the canvas over it is fixed at the same place", async () => {
+      const { s, world, laid } = await laidOver();
+      canvas.style.position = "fixed";
+      canvas.style.left = "10px";
+      canvas.style.top = "20px";
+      await frames(s, world, 1);
+      expect(laid.style).toMatchObject({ position: "fixed", left: "10px", top: "20px" });
+    });
   });
 
   /** A worker whose messages cross in microtasks (a timer turn on Windows is milliseconds: 600 round trips would take seconds). */
