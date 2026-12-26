@@ -153,6 +153,24 @@ struct Step {
     count: u32,
     uniform: u32,
     name: u32,
+    /// The layer of `shadow.cascades` it draws or restores into.
+    layer: u16,
+    /// What the plan's cache counts on: a draw that clears its layer (the still casters, or all), whose every caster
+    /// must be drawn for the layer to be kept; or a restore, whose saved layer must hold what was saved.
+    kept: Kept,
+    /// Some of its draws had no room in the frame's list.
+    full: bool,
+}
+
+/// What a [`Step`] leaves in its layer that the plan's cache keeps from frame to frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kept {
+    /// Nothing the cache counts on (a moving pass, drawn again each frame; a save).
+    Nothing,
+    /// The layer's casters, drawn on a cleared layer.
+    Drawn,
+    /// The layer restored from its save.
+    Restored,
 }
 
 /// One draw of a cascade, planned in `setup`.
@@ -842,11 +860,19 @@ pub fn setup(
             count: 0,
             uniform: 0,
             name: 0,
+            layer: target as u16,
+            kept: if kind == pass_kind::CACHE_RESTORE {
+                Kept::Restored
+            } else {
+                Kept::Nothing
+            },
+            full: false,
         };
         if kind == pass_kind::CASCADE {
             let load = if c.pass_load[row] & LOAD_DEPTH != 0 {
                 DepthLoad::Load
             } else {
+                step.kept = Kept::Drawn;
                 DepthLoad::Clear(CLEAR_DEPTH)
             };
             builder.depth_at(map, Subresource::layer(target), load, true);
@@ -873,6 +899,7 @@ pub fn setup(
             step.first = state.draws.len() as u32;
             step.uniform = write_uniform(state, &c, view);
             step.count = plan_draws(state, &c, frame, pipelines, row, view);
+            step.full = state.draws.len() == state.draws.capacity();
             let place = light_place(&c, c.view_light[view]);
             step.name = pass_name::SHADOW_FIRST + place.min(pass_name::SHADOW_MOST - 1);
         }
@@ -1198,6 +1225,36 @@ pub fn execute<D: Device>(state: &mut ShadowsState, frame: &mut CoreFrame<'_, D>
     if state.steps.is_empty() {
         return Status::Ok;
     }
+    let mut forget = 0u32;
+    let status = perform(state, frame, &mut forget);
+    if status != Status::Ok {
+        // a refused device: nothing the frame drew or restored is counted on
+        for step in &state.steps {
+            if step.kept != Kept::Nothing {
+                forget |= layer_bit(step.layer);
+            }
+        }
+    }
+    if forget != 0 {
+        frame.frame.shadow_plan.forget_layers(forget);
+    }
+    status
+}
+
+/// Layer `layer`'s bit in a mask of `shadow.cascades`' layers (at most 16 of them).
+fn layer_bit(layer: u16) -> u32 {
+    1u32.checked_shl(u32::from(layer)).unwrap_or(0)
+}
+
+/// [`execute`]'s work. Adds to `forget` the layers the plan's cache must not keep: a cleared layer some of whose draws
+/// were skipped (a pipeline or a cutout's texture not ready, a mesh not committed, no room), as Babylon's cache is
+/// told `drew(false)` when a caster's shader is not ready; a layer restored from a save the saved array no longer
+/// holds (made again since: a new device, a tier change).
+fn perform<D: Device>(
+    state: &mut ShadowsState,
+    frame: &mut CoreFrame<'_, D>,
+    forget: &mut u32,
+) -> Status {
     if attach(state, frame) != Status::Ok {
         return Status::Device;
     }
@@ -1217,20 +1274,29 @@ pub fn execute<D: Device>(state: &mut ShadowsState, frame: &mut CoreFrame<'_, D>
         )
     };
     let mut result = Ok(());
+    let saved_held = frame.graph.history_valid(names::SHADOW_CASCADES_SAVED);
     for at in 0..state.steps.len() {
         let step = state.steps[at];
         if step.copy {
+            if step.kept == Kept::Restored && !saved_held {
+                *forget |= layer_bit(step.layer);
+            }
             if let Err(error) = graph::copy(frame.graph, step.pass, frame.device, encoder) {
                 result = Err(error);
                 break;
             }
             continue;
         }
+        // whether every caster the row lists is drawn
+        let mut complete = !step.full;
         let Some(mut depth) = frame
             .graph
             .targets(step.pass)
             .and_then(|targets| targets.depth)
         else {
+            if step.kept == Kept::Drawn {
+                *forget |= layer_bit(step.layer);
+            }
             continue;
         };
         let offsets = [step.uniform * UNIFORM_STRIDE];
@@ -1266,14 +1332,17 @@ pub fn execute<D: Device>(state: &mut ShadowsState, frame: &mut CoreFrame<'_, D>
             // resolved once a draw, so each draw skipped is counted
             let pipeline = frame.pipelines.resolve(draw.slot);
             if pipeline.is_null() {
+                complete = false;
                 continue;
             }
             let Some(mesh) = frame.geometry.get(draw.mesh_row, draw.mesh_handle) else {
+                complete = false;
                 continue;
             };
             let index_bytes = if draw.index_u32 { 4 } else { 2 };
             let end = (u64::from(draw.index_start) + u64::from(draw.index_count)) * index_bytes;
             if mesh.layout != draw.layout || end > u64::from(mesh.index_bytes) {
+                complete = false;
                 continue;
             }
             let group = if draw.material == 0 {
@@ -1290,7 +1359,10 @@ pub fn execute<D: Device>(state: &mut ShadowsState, frame: &mut CoreFrame<'_, D>
                 }
                 match cutout.1 {
                     Some(group) => group,
-                    None => continue,
+                    None => {
+                        complete = false;
+                        continue;
+                    }
                 }
             };
             if commands.len() + DRAW_COMMANDS > commands.capacity() {
@@ -1374,6 +1446,9 @@ pub fn execute<D: Device>(state: &mut ShadowsState, frame: &mut CoreFrame<'_, D>
             );
         }
         state.commands = commands;
+        if step.kept == Kept::Drawn && !complete {
+            *forget |= layer_bit(step.layer);
+        }
         if result.is_err() {
             break;
         }

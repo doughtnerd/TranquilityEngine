@@ -138,6 +138,9 @@ pub struct ShadowPlanner {
     suns: [Sun; SLOTS],
     locals: Vec<Local>,
     feed: CasterFeed,
+    /// The `shadow.cascades` layers whose draw the cascade pass could not finish ([`Self::forget_layers`]), bit `n`
+    /// layer `n`: their caches let go at the next [`plan_shadow_rows`].
+    forget: u32,
 }
 
 impl ShadowPlanner {
@@ -167,6 +170,13 @@ impl ShadowPlanner {
     /// The caster feed the next [`plan_shadows`] reads.
     pub fn feed(&mut self) -> &mut CasterFeed {
         &mut self.feed
+    }
+
+    /// The cascade pass drew layers `layers` of `shadow.cascades` (bit `n`: layer `n`) without all their casters (a
+    /// pipeline or a cutout's texture not ready yet, a refused device), or what a restore copied into them was not
+    /// kept: Babylon's `CachedCascade.drew(false)`. Their caches are let go at the next plan, which draws them again.
+    pub fn forget_layers(&mut self, layers: u32) {
+        self.forget |= layers;
     }
 }
 
@@ -518,15 +528,97 @@ impl Views<'_> {
     }
 }
 
-/// Writes the frame's cascade view rows and shadow pass rows (the module's notes) and returns what it wrote. Allocates
-/// nothing. Off a core frame it writes nothing.
+/// The view the cascades follow (the first with `view_flags::MAIN`) and the one the casters' levels are of (the first
+/// with `view_flags::CASTERS`, else the main one, else row 0), of the frame's view rows.
+fn followed_views(input: &ShadowIn<'_>) -> (Option<usize>, usize) {
+    let view_rows = input.view_rows.min(input.views.capacity()) as usize;
+    // SAFETY: read only, the host writes nothing during the call.
+    let vflags = unsafe { &input.views.column(View::flags)[..view_rows] };
+    let main = vflags.iter().position(|f| f & view_flags::MAIN != 0);
+    let casters = vflags
+        .iter()
+        .position(|f| f & view_flags::CASTERS != 0)
+        .or(main)
+        .unwrap_or(0);
+    (main, casters)
+}
+
+/// Writes the casters' pass row (kind 1, which batching lists and the casters stage reads first) at
+/// `input.pass_first`, on a core frame with room for it, and returns how many rows it wrote (0 or 1). Run before
+/// batching; [`plan_shadow_rows`] writes the shadow rows after it once the casters stage has classified the frame's
+/// casters. Allocates nothing.
+pub fn plan_casters_row(input: &ShadowIn<'_>, passes: &Pass) -> u32 {
+    if input.settings.flags & frame_flags::CORE_FRAME == 0 {
+        return 0;
+    }
+    let at = input.pass_first as usize;
+    if at >= passes.capacity() as usize {
+        return 0;
+    }
+    let (_, casters_view) = followed_views(input);
+    // SAFETY: as `plan_shadow_rows`'.
+    let mut p = unsafe {
+        Passes {
+            kind: &mut passes.column_mut(Pass::kind)[at..],
+            which: &mut passes.column_mut(Pass::which)[at..],
+            flags: &mut passes.column_mut(Pass::flags)[at..],
+            view: &mut passes.column_mut(Pass::view)[at..],
+            lo: &mut passes.column_mut(Pass::layer_mask_lo)[at..],
+            hi: &mut passes.column_mut(Pass::layer_mask_hi)[at..],
+            key: &mut passes.column_mut(Pass::key_hash)[at..],
+            target_slot: &mut passes.column_mut(Pass::target_slot)[at..],
+            target_layer: &mut passes.column_mut(Pass::target_layer)[at..],
+            source_slot: &mut passes.column_mut(Pass::source_slot)[at..],
+            source_layer: &mut passes.column_mut(Pass::source_layer)[at..],
+            load: &mut passes.column_mut(Pass::load_mask)[at..],
+            group: &mut passes.column_mut(Pass::group)[at..],
+            graph_target: &mut passes.column_mut(Pass::graph_target)[at..],
+            next: 0,
+        }
+    };
+    p.push(Row {
+        kind: pass_kind::CASTERS,
+        which: pass_which::ALL,
+        view: casters_view as u16,
+        target: shadow_target::IMPORT,
+        layer: 0,
+        source: 0,
+        load: false,
+        key: Key::new().text("casters").0,
+    });
+    1
+}
+
+/// Writes the frame's casters' row, cascade view rows and shadow pass rows (the module's notes) and returns what it
+/// wrote: [`plan_casters_row`], then [`plan_shadow_rows`] after it. Allocates nothing. Off a core frame it writes
+/// nothing.
 pub fn plan_shadows(
     planner: &mut ShadowPlanner,
     input: &ShadowIn<'_>,
     passes: &Pass,
     cascade_views: &CascadeView,
 ) -> ShadowOut {
+    let written = plan_casters_row(input, passes);
+    let rest = ShadowIn {
+        pass_first: input.pass_first + written,
+        ..*input
+    };
+    let mut out = plan_shadow_rows(planner, &rest, passes, cascade_views);
+    out.passes += written;
+    out
+}
+
+/// Writes the frame's cascade view rows from row 0 and its shadow pass rows from `input.pass_first` (the casters' row
+/// is [`plan_casters_row`]'s, written before) with the cascade cache's decisions over this frame's caster feed, and
+/// returns what it wrote. Allocates nothing. Off a core frame it writes nothing.
+pub fn plan_shadow_rows(
+    planner: &mut ShadowPlanner,
+    input: &ShadowIn<'_>,
+    passes: &Pass,
+    cascade_views: &CascadeView,
+) -> ShadowOut {
     let s = input.settings;
+    let forget = core::mem::take(&mut planner.forget);
     if s.flags & frame_flags::CORE_FRAME == 0 {
         return ShadowOut::default();
     }
@@ -575,7 +667,7 @@ pub fn plan_shadows(
         }
     };
 
-    // The views: the one the cascades follow (the first `MAIN`), and the one the casters' levels are of.
+    // The view the cascades follow (the first `MAIN`).
     let view_rows = input.view_rows.min(input.views.capacity()) as usize;
     // SAFETY: read only, the host writes nothing during the call.
     let (vflags, vmatrix, vproj, vnear, vfar) = unsafe {
@@ -587,25 +679,8 @@ pub fn plan_shadows(
             &input.views.column(View::far)[..view_rows],
         )
     };
-    let main = vflags.iter().position(|f| f & view_flags::MAIN != 0);
-    let casters_view = vflags
-        .iter()
-        .position(|f| f & view_flags::CASTERS != 0)
-        .or(main)
-        .unwrap_or(0);
+    let (main, _) = followed_views(input);
     let mut out = ShadowOut::default();
-    if p.room() > 0 {
-        p.push(Row {
-            kind: pass_kind::CASTERS,
-            which: pass_which::ALL,
-            view: casters_view as u16,
-            target: shadow_target::IMPORT,
-            layer: 0,
-            source: 0,
-            load: false,
-            key: Key::new().text("casters").0,
-        });
-    }
     let followed = main.map(|m| {
         Followed::of_row(
             &vmatrix[m],
@@ -749,6 +824,13 @@ pub fn plan_shadows(
             } else if kept.settings != settings {
                 kept.settings = settings;
                 for c in kept.caches[..count].iter_mut() {
+                    c.forget();
+                }
+            }
+            // the layers the cascade pass could not finish last frame (`drew(false)`): drawn again
+            for (i, c) in kept.caches[..count].iter_mut().enumerate() {
+                let layer = slot * tier_cascades + i;
+                if layer < 32 && forget & (1 << layer) != 0 {
                     c.forget();
                 }
             }

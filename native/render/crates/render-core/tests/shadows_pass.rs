@@ -1,26 +1,35 @@
-//! The core frame's cascade pass (task C17, `render-core/src/passes/shadows.rs`) on the null device, over
-//! `gbuffer_host`'s World-less scene: the pass rows (kinds 2, 5 and 6 into `shadow.cascades`) and cascade view rows
-//! task F8 will write are written here by hand, as its contract says (`shadows.rs`' header), with the casters pass row
-//! (kind 1) the casters stage builds each cascade's ranges from. What the pass did is read from the null device's log
-//! (render passes, their depth views, loads, timestamps and draws; copies; textures; pipelines; buffer writes).
+//! The core frame's cascades end to end on the null device (task C17's pass, `render-core/src/passes/shadows.rs`,
+//! joined to task F8's plan, `render_plan::shadows`, by task J1), over `gbuffer_host`'s World-less scene written the
+//! way the host writes a World: the camera's view row (`view_flags::MAIN`), a geometry pass row, the tier's shadow
+//! settings in `FrameSettings`, light rows (`light_flags::CASCADED`, the main light flagged `MAIN`) and casting
+//! drawables. The plan writes the casters' row, the cascade view rows and the shadow pass rows (the cascade cache's
+//! draws, saves and restores); the casters stage classifies the casters and builds each cascade's ranges; the pass
+//! draws them into `shadow.cascades` and fills the receiver's block. Nothing here writes a shadow row by hand: a row
+//! state the plan makes only in a sequence (a save, a restore, a moving pass over a restore) is reached by driving the
+//! sequence (frames with a still caster, then a mover). What the pass did is read from the null device's log (render
+//! passes, their depth views, loads, timestamps and draws; copies; textures; pipelines; buffer writes).
+//!
+//! The casters are cubes 300 to 400 metres wide around the camera, so each cascade (a slice of the camera's view, with
+//! its depth range) holds every one of them.
 
 mod gbuffer_host;
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
-use gbuffer_host::{at_x, common, Host, ViewRow, Watched, IN_DEVICE};
+use gbuffer_host::{common, Host, ViewRow, Watched, FAR, IN_DEVICE};
 use render_abi::tables::{
     cascade_flags, frame_flags, light_flags, light_kind, material_flags, material_sampler,
-    material_surface, mesh_vertex_layout, pass_kind, pass_name, pass_which, shadow_filter,
-    shadow_quality, shadow_target, tier_flags,
+    material_surface, mesh_vertex_layout, pass_name, shadow_filter, shadow_quality, tier_flags,
+    view_flags,
 };
-use render_abi::{drawable_flags, CascadeView, Drawable, Light, Pass, View};
+use render_abi::{drawable_flags, CascadeView, Drawable, Light, View};
 use render_core::gpu::texture_format;
 use render_core::graph::names;
 use render_core::{frame, passes, FrameSettings, Status};
 use render_device::{
-    BindingResource, CullMode, DepthLoad, FrontFace, TextureFormat, TextureId, TextureViewId,
+    BindingResource, CullMode, DepthLoad, Device, FrontFace, TextureFormat, TextureId,
+    TextureViewId,
 };
 use render_null::{MadeKind, PassRecord};
 use render_shader::colour::{pack_shadows, ShadowLightInputs, ShadowsInputs, SHADOWS_BYTES};
@@ -34,6 +43,11 @@ const LIGHTS: u32 = 14;
 const LABEL: &str = "shadows/casters/cascades";
 /// The light table's one dirty group.
 const ALL: u8 = 1;
+/// The frames a caster stays a mover after it last moved (`FrameSettings.settle_frames`; doubled the first time a
+/// still caster moves, as `casterMotion.ts`' `settleAgain`).
+const SETTLE: u16 = 2;
+/// The most frames [`Scene::until`] runs before it gives up.
+const PATIENCE: usize = 12;
 
 // The test thread's own allocations, outside the device's calls (the null device's log allocates for what it records,
 // which a GPU device does not), as `gbuffer_allocations.rs` counts them.
@@ -71,130 +85,73 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static ALLOCATOR: Counting = Counting;
 
-/// A cascade view row, as F8 writes it.
-#[derive(Clone, Copy, Debug)]
-struct Cascade {
-    light: u32,
-    layer: u8,
-    flags: u16,
-    map_size: u16,
-    view_projection: [f32; 16],
-    split: [f32; 2],
-    min_z: f32,
-    max_z: f32,
-}
-
-/// A shadow pass row, as F8 writes it.
-#[derive(Clone, Copy, Debug)]
-struct Row {
-    kind: u8,
-    which: u8,
-    view: u16,
-    target: u16,
-    source: u16,
-    load: u8,
-}
-
-fn draw(view: u16, layer: u16) -> Row {
-    Row {
-        kind: pass_kind::CASCADE,
-        which: pass_which::ALL,
-        view,
-        target: layer,
-        source: 0,
-        load: 0,
-    }
-}
-
-fn save(layer: u16, cache: u16) -> Row {
-    Row {
-        kind: pass_kind::CACHE_SAVE,
-        which: 0,
-        view: 0,
-        target: layer,
-        source: cache,
-        load: 0,
-    }
-}
-
-fn restore(cache: u16, layer: u16) -> Row {
-    Row {
-        kind: pass_kind::CACHE_RESTORE,
-        which: 0,
-        view: 0,
-        target: layer,
-        source: cache,
-        load: 0,
-    }
-}
-
-/// A scale matrix (an orthographic cascade `2 / extent` wide).
-fn scale(x: f32, z: f32) -> [f32; 16] {
-    let mut m = at_x(0.0);
-    m[0] = x;
-    m[5] = x;
-    m[10] = z;
+/// A cube `size` metres wide at `x` (a world matrix).
+fn big(x: f32, size: f32) -> [f32; 16] {
+    let mut m = [0.0; 16];
+    m[0] = size;
+    m[5] = size;
+    m[10] = size;
+    m[15] = 1.0;
+    m[12] = x;
     m
 }
 
-/// The tier and the frame's shadow rows.
-#[derive(Clone, Debug)]
-struct Shadows {
+/// Babylon's view matrix of a camera at `(x, 2, -10)` looking along +Z (rows right, up, forward; the translation
+/// minus each axis' dot with the eye).
+fn camera_view(x: f32) -> [f32; 16] {
+    [
+        1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, -x, -2.0, 10.0, 1.0,
+    ]
+}
+
+/// The camera's projection scales: 60Â° vertical at 16:9.
+fn camera_projection() -> [f32; 16] {
+    let sy = 1.0 / 30f32.to_radians().tan();
+    let mut p = [0.0; 16];
+    p[0] = sy / (16.0 / 9.0);
+    p[5] = sy;
+    p
+}
+
+/// The tier's shadow settings, as `CoreHost.ts` writes them into `FrameSettings`.
+#[derive(Clone, Copy, Debug)]
+struct Tier {
     lights: u8,
     cascades: u8,
     map_log2: u8,
-    tier: u8,
+    flags: u8,
     blend: f32,
-    views: Vec<Cascade>,
-    rows: Vec<Row>,
 }
 
-impl Shadows {
-    fn tier(lights: u8, cascades: u8, map_log2: u8) -> Shadows {
-        Shadows {
+impl Tier {
+    fn of(lights: u8, cascades: u8, map_log2: u8) -> Tier {
+        Tier {
             lights,
             cascades,
             map_log2,
-            tier: 0,
+            flags: 0,
             blend: 0.0,
-            views: Vec::new(),
-            rows: Vec::new(),
-        }
-    }
-
-    /// Light `light`'s cascades at layers from `first`, each drawn whole (cleared) this frame.
-    fn light(&mut self, light: u32, first: u8, count: u8) {
-        for cascade in 0..count {
-            let view = self.views.len() as u16;
-            let near = 2.0 + 10.0 * f32::from(cascade);
-            self.views.push(Cascade {
-                light,
-                layer: first + cascade,
-                flags: 0,
-                map_size: 0,
-                view_projection: scale(1.0 / (1.0 + f32::from(cascade)), 0.01),
-                split: [near - 2.0, near + 8.0],
-                min_z: -10.0,
-                max_z: 90.0,
-            });
-            self.rows.push(draw(view, u16::from(first + cascade)));
         }
     }
 }
 
-/// The test's host: `gbuffer_host`'s scene, one whole-canvas camera, and the frame's number.
+/// The test's host: `gbuffer_host`'s scene, one whole-canvas camera that the cascades follow, and the frame's number.
 struct Scene {
     host: Host,
     device: Watched,
     surface: u32,
     number: u32,
-    shadows: Shadows,
+    tier: Tier,
+    /// The camera's place along X.
+    camera: f32,
+    /// The number of the frame whose log [`Scene::settle`] returned.
+    drawn: u32,
 }
 
 impl Scene {
-    fn new(shadows: Shadows) -> Scene {
+    fn new(tier: Tier) -> Scene {
         let mut host = Host::new();
-        host.capacities.passes = 32;
+        host.capacities.passes = 48;
         host.capacities.cascades = 16;
         host.capacities.lights = 8;
         host.views = vec![ViewRow::camera([0.0, 0.0, 1.0, 1.0])];
@@ -213,12 +170,15 @@ impl Scene {
             360,
         );
         assert_eq!(configured, Status::Ok);
+        frame::device_attached(&mut host.core, device.epoch());
         let mut scene = Scene {
             host,
             device,
             surface,
             number: 0,
-            shadows,
+            tier,
+            camera: 0.0,
+            drawn: 0,
         };
         scene.begin();
         scene
@@ -229,184 +189,135 @@ impl Scene {
         unsafe { common::cell::<T>(&mut self.host.core, table, column, row).write(value) };
     }
 
-    /// `frame_begin` on a core frame with the tier's shadow settings, then the rows the host and F8 write: the camera
-    /// and its geometry pass row, the casters pass row, the shadow rows, the cascade view rows.
+    /// `frame_begin` on a core frame with the tier's shadow settings, then what the host writes every frame: the
+    /// camera's view row and its geometry pass row. The shadow rows are the plan's.
     fn begin(&mut self) {
         self.number += 1;
-        let s = self.shadows.clone();
+        let t = self.tier;
         let settings = FrameSettings {
             frame: self.number,
             flags: frame_flags::CORE_FRAME,
             view_count: 1,
-            pass_count: 2 + s.rows.len() as u16,
-            cascade_count: s.views.len() as u16,
+            pass_count: 1,
+            cascade_count: 0,
+            settle_frames: SETTLE,
             shadow_quality: shadow_quality::HIGH,
-            shadow_map_log2: s.map_log2,
-            shadow_cascades: s.cascades,
-            cascaded_lights: s.lights,
-            tier_flags: s.tier,
-            cascade_blend: s.blend,
+            shadow_map_log2: t.map_log2,
+            shadow_cascades: t.cascades,
+            cascaded_lights: t.lights,
+            cascade_lambda: 0.8,
+            shadow_distance: 50.0,
+            tier_flags: t.flags,
+            cascade_blend: t.blend,
             ..FrameSettings::default()
         };
         assert_eq!(
             frame::frame_begin(&mut self.host.core, &self.host.capacities, &settings),
             Status::Ok
         );
-        let identity = at_x(0.0);
+        let identity = gbuffer_host::at_x(0.0);
         let camera = self.host.views[0];
         self.put(VIEWS, View::kind.index(), 0, 0u8);
+        self.put(VIEWS, View::flags.index(), 0, view_flags::MAIN);
         self.put(VIEWS, View::rect.index(), 0, camera.rect);
         self.put(VIEWS, View::view_projection.index(), 0, identity);
         self.put(VIEWS, View::prev_view_projection.index(), 0, identity);
-        self.put(VIEWS, View::view_matrix.index(), 0, identity);
-        self.put(VIEWS, View::projection.index(), 0, identity);
+        self.put(VIEWS, View::view_matrix.index(), 0, camera_view(self.camera));
+        self.put(VIEWS, View::projection.index(), 0, camera_projection());
         self.put(VIEWS, View::planes.index(), 0, camera.planes);
         self.put(VIEWS, View::geometry_targets.index(), 0, camera.targets);
-        self.put(VIEWS, View::far.index(), 0, camera.far);
-        let host_rows = [
-            Row {
-                kind: pass_kind::GEOMETRY,
-                which: 0,
-                view: 0,
-                target: 0,
-                source: 0,
-                load: 0,
-            },
-            Row {
-                kind: 1, // the casters pass
-                which: 0,
-                view: 0,
-                target: 0,
-                source: 0,
-                load: 0,
-            },
-        ];
-        for (at, row) in host_rows.iter().chain(&s.rows).enumerate() {
-            let shadow = at >= 2;
-            self.put(PASSES, Pass::kind.index(), at, row.kind);
-            self.put(PASSES, Pass::which.index(), at, row.which);
-            self.put(PASSES, Pass::flags.index(), at, 0u16);
-            self.put(PASSES, Pass::view.index(), at, row.view);
-            self.put(PASSES, Pass::layer_mask_lo.index(), at, u16::MAX);
-            self.put(PASSES, Pass::layer_mask_hi.index(), at, u16::MAX);
-            let target = if shadow { shadow_target::CASCADES } else { 0 };
-            self.put(PASSES, Pass::graph_target.index(), at, target);
-            self.put(PASSES, Pass::target_layer.index(), at, row.target);
-            self.put(PASSES, Pass::source_layer.index(), at, row.source);
-            self.put(PASSES, Pass::load_mask.index(), at, row.load);
-        }
-        for (at, view) in s.views.iter().enumerate() {
-            self.put(CASCADES, CascadeView::light.index(), at, view.light);
-            self.put(CASCADES, CascadeView::layer.index(), at, view.layer);
-            self.put(CASCADES, CascadeView::flags.index(), at, view.flags);
-            self.put(CASCADES, CascadeView::map_size.index(), at, view.map_size);
-            self.put(CASCADES, CascadeView::plane_count.index(), at, 0u8);
-            self.put(CASCADES, CascadeView::caster_size.index(), at, [0.0f32; 4]);
-            let m = view.view_projection;
-            self.put(CASCADES, CascadeView::view_projection.index(), at, m);
-            self.put(CASCADES, CascadeView::depth_bias.index(), at, 0.001f32);
-            self.put(CASCADES, CascadeView::normal_bias.index(), at, 0.02f32);
-            self.put(CASCADES, CascadeView::min_z.index(), at, view.min_z);
-            self.put(CASCADES, CascadeView::max_z.index(), at, view.max_z);
-            let dir = [0.0f32, -1.0, 0.0, 0.0];
-            self.put(CASCADES, CascadeView::light_dir.index(), at, dir);
-            self.put(CASCADES, CascadeView::split.index(), at, view.split);
-        }
+        self.put(VIEWS, View::near.index(), 0, 0.1f32);
+        self.put(VIEWS, View::far.index(), 0, FAR);
+        use render_abi::Pass;
+        use render_abi::tables::pass_kind;
+        self.put(PASSES, Pass::kind.index(), 0, pass_kind::GEOMETRY);
+        self.put(PASSES, Pass::which.index(), 0, 0u8);
+        self.put(PASSES, Pass::flags.index(), 0, 0u16);
+        self.put(PASSES, Pass::view.index(), 0, 0u16);
+        self.put(PASSES, Pass::layer_mask_lo.index(), 0, u16::MAX);
+        self.put(PASSES, Pass::layer_mask_hi.index(), 0, u16::MAX);
     }
 
-    /// A directional light that casts cascaded shadows, filtering with `filter` at `softness`: its row.
-    fn sun(&mut self, filter: u8, softness: f32) -> u32 {
+    fn light_write<T>(&mut self, row: usize, column: usize, value: T) {
+        let log_rows = self.host.capacities.log_rows;
+        common::write(
+            &mut self.host.core,
+            LIGHTS,
+            column,
+            row,
+            value,
+            ALL,
+            log_rows,
+        );
+    }
+
+    /// A directional light that casts cascaded shadows (the frame's main light when `main`), filtering with `filter`
+    /// at `softness`, as `lightRows.ts` writes it: its row.
+    fn sun(&mut self, filter: u8, softness: f32, main: bool) -> u32 {
         let handle = render_core::scene::try_alloc(&mut self.host.core.scene, LIGHTS);
         assert_ne!(handle, 0);
-        let log_rows = self.host.capacities.log_rows;
         let row = common::row(handle);
-        let core = &mut self.host.core;
-        let flags = light_flags::LIVE
+        let mut flags = light_flags::LIVE
             | light_flags::ENABLED
             | light_flags::CASTS_SHADOWS
             | light_flags::CASCADED;
-        common::write(
-            core,
-            LIGHTS,
-            Light::flags.index(),
-            row,
-            flags,
-            ALL,
-            log_rows,
-        );
-        let kind = light_kind::DIRECTIONAL;
-        common::write(core, LIGHTS, Light::kind.index(), row, kind, ALL, log_rows);
-        let dir = [0.0f32, -1.0, 0.0, 0.0];
-        common::write(
-            core,
-            LIGHTS,
-            Light::direction.index(),
-            row,
-            dir,
-            ALL,
-            log_rows,
-        );
-        common::write(
-            core,
-            LIGHTS,
-            Light::shadow_filter.index(),
-            row,
-            filter,
-            ALL,
-            log_rows,
-        );
-        let size = 0.53f32.to_radians();
-        common::write(
-            core,
-            LIGHTS,
-            Light::source_size.index(),
-            row,
-            size,
-            ALL,
-            log_rows,
-        );
+        if main {
+            flags |= light_flags::MAIN;
+        }
+        self.light_write(row, Light::flags.index(), flags);
+        self.light_write(row, Light::kind.index(), light_kind::DIRECTIONAL);
+        self.light_write(row, Light::direction.index(), [0.3f32, -1.0, 0.2, 0.0]);
+        self.light_write(row, Light::shadow_filter.index(), filter);
+        self.light_write(row, Light::source_size.index(), 0.53f32.to_radians());
         let params = [0.001f32, 0.02, softness, 100.0];
-        common::write(
-            core,
-            LIGHTS,
-            Light::shadow_params.index(),
-            row,
-            params,
-            ALL,
-            log_rows,
-        );
+        self.light_write(row, Light::shadow_params.index(), params);
         row as u32
     }
 
-    /// A cube of `material` that casts, at `x`.
-    fn caster(&mut self, material: u32, x: f32) -> u32 {
+    /// A cube of `material` that casts, `size` metres wide at `x`.
+    fn caster(&mut self, material: u32, x: f32, size: f32) -> u32 {
         let mesh = self.host.cube(&mut self.device);
-        self.caster_of(mesh, material, x)
-    }
-
-    /// A batch of `mesh` and `material` with one caster at `x`.
-    fn caster_of(&mut self, mesh: u32, material: u32, x: f32) -> u32 {
         let batch = self.host.batch(mesh, material);
-        self.cast(batch, at_x(x))
+        self.cast(batch, big(x, size))
     }
 
     /// A drawable of `batch` at `world` that casts.
     fn cast(&mut self, batch: u32, world: [f32; 16]) -> u32 {
         let drawable = self.host.drawable(batch, world);
-        let flags = drawable_flags::LIVE | drawable_flags::VISIBLE | drawable_flags::CAST_SHADOW;
+        self.casts(drawable, true);
+        drawable
+    }
+
+    /// Whether `drawable` casts (its `CAST_SHADOW` flag).
+    fn casts(&mut self, drawable: u32, casts: bool) {
+        let mut flags = drawable_flags::LIVE | drawable_flags::VISIBLE;
+        if casts {
+            flags |= drawable_flags::CAST_SHADOW;
+        }
         let log_rows = self.host.capacities.log_rows;
-        let group = common::group("FLAGS");
-        let row = common::row(drawable);
         common::write(
             &mut self.host.core,
             DRAWABLE,
             Drawable::flags.index(),
-            row,
+            common::row(drawable),
             flags,
-            group,
+            common::group("FLAGS"),
             log_rows,
         );
-        drawable
+    }
+
+    /// Moves `drawable` to `world` (a write of its matrix after this frame's `begin`).
+    fn place(&mut self, drawable: u32, world: [f32; 16]) {
+        let log_rows = self.host.capacities.log_rows;
+        common::write(
+            &mut self.host.core,
+            DRAWABLE,
+            Drawable::world.index(),
+            common::row(drawable),
+            world,
+            common::group("TRANSFORM"),
+            log_rows,
+        );
     }
 
     fn opaque(&mut self) -> u32 {
@@ -414,28 +325,64 @@ impl Scene {
             .material(material_surface::OPAQUE, material_flags::CASTS)
     }
 
-    /// Ends the frame begun (plan, execute).
-    fn end(&mut self) {
+    /// Ends the frame begun (plan, execute) and returns the device's log.
+    fn end(&mut self) -> render_null::DrawLog {
         self.host.plan();
         let status = frame::execute_frame(&mut self.host.core, &mut self.device, self.surface);
         assert_eq!(status, Status::Ok);
+        self.device.inner.take_log()
     }
 
-    /// Ends the first frame and runs two more: the layouts, then the keys, then the draws.
-    fn settle(&mut self) {
-        self.end();
-        for _ in 0..8 {
-            self.frame();
+    /// Ends the frame begun, then whole frames until one's log satisfies `wanted` (at most [`PATIENCE`]): that log.
+    fn until(&mut self, what: &str, wanted: impl Fn(&render_null::DrawLog) -> bool) -> render_null::DrawLog {
+        let mut log = self.end();
+        for _ in 0..PATIENCE {
+            if wanted(&log) {
+                return log;
+            }
+            log = self.frame();
         }
-        self.device.inner.take_log();
-        self.device.take_writes();
+        panic!("no frame {what} in {PATIENCE} frames");
     }
 
-    /// A whole frame with the rows of `self.shadows`; the log.
+    /// Ends the frame begun and runs frames until the cascades are kept (the layouts, then the keys, then the draws:
+    /// until every caster is drawn, a layer drawn without some caster is drawn again the next frame): the log of the
+    /// last frame that drew them, every caster drawn, whose number is `drawn`. The frame after it has run.
+    fn settle(&mut self) -> render_null::DrawLog {
+        let mut log = self.end();
+        let mut drawn = None;
+        for _ in 0..PATIENCE {
+            if !ours(&log).is_empty() {
+                drawn = Some((log, self.number));
+            } else if log.copies.is_empty() {
+                if let Some((log, number)) = drawn {
+                    self.drawn = number;
+                    self.device.take_writes();
+                    return log;
+                }
+            }
+            log = self.frame();
+        }
+        panic!("the cascades were not kept in {PATIENCE} frames");
+    }
+
+    /// A whole frame; the log.
     fn frame(&mut self) -> render_null::DrawLog {
         self.begin();
-        self.end();
-        self.device.inner.take_log()
+        self.end()
+    }
+
+    /// The cascade view row `row` the plan wrote this frame: (light, layer, flags, view_projection, split, min_z,
+    /// max_z).
+    fn cascade_row(&mut self, row: usize) -> ([f32; 16], [f32; 2], f32, f32, u16) {
+        let core = &mut self.host.core;
+        (
+            common::read(core, CASCADES, CascadeView::view_projection.index(), row),
+            common::read(core, CASCADES, CascadeView::split.index(), row),
+            common::read(core, CASCADES, CascadeView::min_z.index(), row),
+            common::read(core, CASCADES, CascadeView::max_z.index(), row),
+            common::read(core, CASCADES, CascadeView::flags.index(), row),
+        )
     }
 }
 
@@ -457,15 +404,24 @@ fn tag(frame: u32, name: u32) -> u32 {
     (frame << 8) | (name & 0xFF)
 }
 
+/// The array the frame's cascades are in.
+fn cascades_texture(scene: &Scene) -> TextureId {
+    scene
+        .host
+        .core
+        .graph
+        .texture(names::SHADOW_CASCADES)
+        .expect("the cascades' array")
+        .texture
+}
+
 #[test]
 fn one_sun_draws_each_cascade_into_its_layer_cleared_and_timed_under_the_first_name() {
-    let mut scene = Scene::new(Shadows::tier(1, 4, 10));
-    let sun = scene.sun(shadow_filter::PCF, 0.3);
-    scene.shadows.light(sun, 0, 4);
+    let mut scene = Scene::new(Tier::of(1, 4, 10));
+    scene.sun(shadow_filter::PCF, 0.3, true);
     let material = scene.opaque();
-    scene.caster(material, 0.0);
-    scene.settle();
-    let log = scene.frame();
+    scene.caster(material, 0.0, 400.0);
+    let log = scene.settle();
     let passes = ours(&log);
     assert_eq!(passes.len(), 4, "a render pass a cascade");
     let texture = layer_of(passes[0]).0;
@@ -481,20 +437,21 @@ fn one_sun_draws_each_cascade_into_its_layer_cleared_and_timed_under_the_first_n
         assert_eq!(pass.depth_store, Some(true));
         assert_eq!(
             pass.timestamp,
-            Some(tag(scene.number, pass_name::SHADOW_FIRST))
+            Some(tag(scene.drawn, pass_name::SHADOW_FIRST))
         );
         assert_eq!(pass.draws.len(), 1, "the cube, once");
         let drawn = &pass.draws[0];
         assert_eq!((drawn.first, drawn.count, drawn.instance_count), (0, 36, 1));
+        // a cascade clamps its casters' depth (the plan's `DEPTH_CLAMP`, Babylon's cascaded `depthClamp`): a solid
+        // caster writes its clamped depth in the fragment stage, with no colour
+        assert_ne!(scene.cascade_row(cascade).4 & cascade_flags::DEPTH_CLAMP, 0);
         let pipeline = scene.device.inner.pipeline(drawn.pipeline).unwrap();
         assert_eq!(pipeline.vertex_entry, "vertex_all");
-        assert_eq!(
-            pipeline.fragment_entry, None,
-            "a solid caster writes depth only"
-        );
+        assert_eq!(pipeline.fragment_entry.as_deref(), Some("fragment"));
+        // Babylon draws every render target upside down on WebGPU (the plan's `FLIP_Y`): the winding turns
         assert_eq!(
             (pipeline.cull, pipeline.front_face),
-            (CullMode::Back, FrontFace::Ccw)
+            (CullMode::Back, FrontFace::Cw)
         );
         assert_eq!(pipeline.vertex_strides, vec![32]);
         assert_eq!(pipeline.color_targets, 0);
@@ -506,45 +463,79 @@ fn one_sun_draws_each_cascade_into_its_layer_cleared_and_timed_under_the_first_n
         .passes
         .iter()
         .any(|pass| pass.label == "gbuffer/draw/scene"));
+
+    // drawn whole, the cascades are kept: the next frame draws and copies nothing, and keeps the array
+    let log = scene.frame();
+    assert!(ours(&log).is_empty() && log.copies.is_empty());
+    assert_eq!(cascades_texture(&scene), texture);
+}
+
+#[test]
+fn the_cascade_passes_run_though_no_pass_reads_the_array_yet() {
+    // the colour pass does not sample `shadow.cascades` yet (the receiver's sampling is a later task): the passes that
+    // write it are kept by the graph because the array is persistent (a later frame reads it), not because a pass
+    // after them reads it
+    let mut scene = Scene::new(Tier::of(1, 2, 10));
+    scene.sun(shadow_filter::PCF, 0.3, true);
+    let material = scene.opaque();
+    scene.caster(material, 0.0, 400.0);
+    let log = scene.until("draws both cascades", |log| ours(log).len() == 2);
+    let graph = &scene.host.core.graph;
+    assert_eq!(graph.culled_count(), 0, "no pass culled");
+    assert_eq!(
+        graph.order().filter(|&(_, name)| name == "shadows").count(),
+        2,
+        "both cascades' passes run"
+    );
+    assert!(
+        log.passes.iter().any(|pass| pass.label.starts_with("present")),
+        "the frame has its root, present"
+    );
 }
 
 #[test]
 fn four_suns_draw_their_layers_in_row_order_each_timed_by_its_place_in_light_row_order() {
-    let mut scene = Scene::new(Shadows::tier(4, 2, 11));
-    let lights: Vec<u32> = (0..4).map(|_| scene.sun(shadow_filter::PCF, 0.0)).collect();
-    // F8's order: the main light first (the third made), then the rest in light row order
-    let order = [lights[2], lights[0], lights[1], lights[3]];
-    for (slot, &light) in order.iter().enumerate() {
-        scene.shadows.light(light, 2 * slot as u8, 2);
-    }
+    let mut scene = Scene::new(Tier::of(4, 2, 11));
+    // the third made is the main light: the plan gives it the first slot, then the rest in light row order
+    let lights: Vec<u32> = (0..4)
+        .map(|at| scene.sun(shadow_filter::PCF, 0.0, at == 2))
+        .collect();
     let material = scene.opaque();
-    scene.caster(material, 0.0);
-    scene.caster(material, 3.0);
-    scene.settle();
-    let log = scene.frame();
+    scene.caster(material, 0.0, 400.0);
+    scene.caster(material, 3.0, 380.0);
+    let log = scene.settle();
     let passes = ours(&log);
     assert_eq!(passes.len(), 8);
     let texture = layer_of(passes[0]).0;
     let made = scene.device.inner.texture(texture).unwrap();
     assert_eq!((made.width, made.depth_or_layers), (2048, 8));
-    // light rows in order: lights[0] is first (name 16), lights[1] 17, lights[2] 18, lights[3] 19
+    // light rows in order: lights[0] is first (name 16), lights[1] 17, lights[2] 18, lights[3] 19; slots in the
+    // plan's order, main first
     let names = [2, 0, 1, 3];
     for (at, pass) in passes.iter().enumerate() {
         assert_eq!(layer_of(pass), (texture, at as u32, 1));
         let name = pass_name::SHADOW_FIRST + names[at / 2];
-        assert_eq!(pass.timestamp, Some(tag(scene.number, name)), "pass {at}");
+        assert_eq!(pass.timestamp, Some(tag(scene.drawn, name)), "pass {at}");
         let instances: u32 = pass.draws.iter().map(|d| d.instance_count).sum();
         assert_eq!(instances, 2, "both cubes, pass {at}");
     }
+    let light_of = |scene: &mut Scene, row| -> u32 {
+        common::read(&mut scene.host.core, CASCADES, CascadeView::light.index(), row)
+    };
+    let order: Vec<u32> = (0..8).map(|row| light_of(&mut scene, row)).collect();
+    let want: Vec<u32> = [lights[2], lights[0], lights[1], lights[3]]
+        .iter()
+        .flat_map(|&light| [light, light])
+        .collect();
+    assert_eq!(order, want);
 }
 
 #[test]
 fn a_cutout_caster_tests_its_base_textures_alpha_through_its_turned_uv_set() {
-    let mut scene = Scene::new(Shadows::tier(1, 1, 10));
-    let sun = scene.sun(shadow_filter::PCF, 0.3);
-    scene.shadows.light(sun, 0, 1);
+    let mut scene = Scene::new(Tier::of(1, 1, 10));
+    scene.sun(shadow_filter::PCF, 0.3, true);
     let solid = scene.opaque();
-    scene.caster(solid, 0.0);
+    scene.caster(solid, 0.0, 400.0);
     let cut = scene
         .host
         .material(material_surface::CUTOUT, material_flags::CASTS);
@@ -563,14 +554,18 @@ fn a_cutout_caster_tests_its_base_textures_alpha_through_its_turned_uv_set() {
     );
     assert_ne!(texture, 0);
     scene.host.material_texture(cut, 0, texture);
-    scene.caster(cut, 3.0);
-    scene.settle();
+    scene.caster(cut, 3.0, 380.0);
 
     // the texture not written yet: the cutout waits (never a solid card), the solid cube draws
+    let log = scene.until("draws the solid caster", |log| {
+        ours(log).first().is_some_and(|pass| pass.draws.len() == 1)
+    });
+    let solid_group = ours(&log)[0].draws[0].bind_groups[1];
+    // and the layer is drawn again each frame while its cutout waits (Babylon's `drew(false)`), so it is never kept
+    // without it
     let log = scene.frame();
-    let passes = ours(&log);
-    assert_eq!(passes[0].draws.len(), 1, "only the solid caster");
-    let solid_group = passes[0].draws[0].bind_groups[1];
+    assert_eq!(ours(&log).len(), 1, "drawn again");
+    assert_eq!(ours(&log)[0].draws.len(), 1);
 
     let bytes = vec![200u8; 4 * 4 * 4];
     assert_eq!(
@@ -635,6 +630,8 @@ fn a_cutout_caster_tests_its_base_textures_alpha_through_its_turned_uv_set() {
             .any(|window| near(window, &want))
     });
     assert!(found, "the cutout's material record was written");
+    // drawn whole now: kept from the next frame
+    assert!(ours(&scene.frame()).is_empty());
 }
 
 /// Whether two runs of little-endian `f32`s agree within a millionth (of the larger of 1 and the value wanted).
@@ -649,20 +646,22 @@ fn near(a: &[u8], b: &[u8]) -> bool {
 
 #[test]
 fn a_saved_layer_is_restored_in_a_later_frame_with_nothing_drawn() {
-    let mut shadows = Shadows::tier(1, 4, 10);
-    let mut scene = Scene::new(shadows.clone());
-    let sun = scene.sun(shadow_filter::PCF, 0.3);
-    shadows.light(sun, 0, 1);
-    shadows.rows.push(save(0, 2));
-    scene.shadows = shadows.clone();
+    let mut scene = Scene::new(Tier::of(1, 4, 10));
+    scene.sun(shadow_filter::PCF, 0.3, true);
     let material = scene.opaque();
-    scene.caster(material, 0.0);
+    scene.caster(material, 0.0, 400.0);
+    let mover = scene.caster(material, 0.0, 300.0);
     scene.settle();
-    let log = scene.frame();
+    let cascades = cascades_texture(&scene);
+
+    // the mover starts moving: each layer's still casters drawn again without it, the layer saved, the mover drawn
+    // over it
+    scene.begin();
+    scene.place(mover, big(0.5, 300.0));
+    let log = scene.end();
     let passes = ours(&log);
-    assert_eq!(passes.len(), 1);
-    let cascades = layer_of(passes[0]).0;
-    assert_eq!(log.copies.len(), 1, "the save");
+    assert_eq!(passes.len(), 8, "a still and a moving pass a cascade");
+    assert_eq!(log.copies.len(), 4, "a save a cascade");
     let saved = log.copies[0].copy;
     assert_eq!(
         (
@@ -671,9 +670,11 @@ fn a_saved_layer_is_restored_in_a_later_frame_with_nothing_drawn() {
             saved.destination_layer,
             saved.layers
         ),
-        (cascades, 0, 2, 1)
+        (cascades, 0, 0, 1),
+        "layer 0 into its cache layer"
     );
     assert_ne!(saved.destination, cascades);
+    // recorded after cascade 0's still pass and before its moving pass
     assert_eq!(
         log.copies[0].passes,
         1 + log.passes.iter().position(|p| p.label == LABEL).unwrap()
@@ -682,11 +683,30 @@ fn a_saved_layer_is_restored_in_a_later_frame_with_nothing_drawn() {
     let made = scene.device.inner.texture(cache).unwrap();
     assert_eq!((made.width, made.depth_or_layers), (1024, 4));
 
-    // frames that keep the cascade whole (no row of the pass at all): the arrays stay declared, what the cache holds
-    // stays valid, nothing is drawn or copied
-    shadows.rows = Vec::new();
-    shadows.views[0].flags = cascade_flags::CACHED;
-    scene.shadows = shadows.clone();
+    // it stops casting (gone from the casters' list): each layer restored from its cache, nothing drawn
+    scene.begin();
+    scene.casts(mover, false);
+    let log = scene.end();
+    assert!(scene
+        .host
+        .core
+        .graph
+        .history_valid(names::SHADOW_CASCADES_SAVED));
+    assert!(ours(&log).is_empty(), "nothing drawn");
+    assert_eq!(log.copies.len(), 4, "a restore a cascade");
+    let restored = log.copies[0].copy;
+    assert_eq!(
+        (
+            restored.source,
+            restored.source_layer,
+            restored.destination,
+            restored.destination_layer
+        ),
+        (cache, 0, cascades, 0)
+    );
+
+    // frames that keep every cascade whole (no row of the pass at all): the arrays stay declared, what the cache
+    // holds stays valid, nothing is drawn or copied
     for _ in 0..3 {
         let log = scene.frame();
         assert!(ours(&log).is_empty() && log.copies.is_empty());
@@ -696,89 +716,72 @@ fn a_saved_layer_is_restored_in_a_later_frame_with_nothing_drawn() {
             .graph
             .history_valid(names::SHADOW_CASCADES_SAVED));
         assert_eq!(scene.host.core.graph.culled_count(), 0);
+        assert_eq!(cascades_texture(&scene), cascades);
     }
-
-    // a later frame: its layer restored from the cache, nothing drawn
-    shadows.rows = vec![restore(2, 0)];
-    scene.shadows = shadows;
-    let log = scene.frame();
-    assert!(scene
-        .host
-        .core
-        .graph
-        .history_valid(names::SHADOW_CASCADES_SAVED));
-    assert!(ours(&log).is_empty(), "nothing drawn");
-    assert_eq!(log.copies.len(), 1, "the restore");
-    let restored = log.copies[0].copy;
-    assert_eq!(
-        (
-            restored.source,
-            restored.source_layer,
-            restored.destination,
-            restored.destination_layer
-        ),
-        (cache, 2, cascades, 0)
-    );
 }
 
 #[test]
 fn a_moving_pass_after_a_restore_loads_the_restored_layer() {
-    let mut shadows = Shadows::tier(1, 2, 10);
-    let mut scene = Scene::new(shadows.clone());
-    let sun = scene.sun(shadow_filter::PCF, 0.3);
-    shadows.light(sun, 0, 2);
-    // cascade 1: restored from cache layer 1, then its moving casters drawn over it
-    shadows.rows[1] = restore(1, 1);
-    shadows.rows.push(Row {
-        which: pass_which::MOVING,
-        load: 1,
-        ..draw(1, 1)
-    });
-    scene.shadows = shadows;
+    let mut scene = Scene::new(Tier::of(1, 2, 10));
+    scene.sun(shadow_filter::PCF, 0.3, true);
     let material = scene.opaque();
-    scene.caster(material, 0.0);
+    scene.caster(material, 0.0, 400.0);
+    let mover = scene.caster(material, 0.0, 300.0);
     scene.settle();
-    let log = scene.frame();
+    scene.begin();
+    scene.place(mover, big(0.5, 300.0));
+    scene.end();
+    // it moves on: each layer restored from its save, then the mover drawn over it
+    scene.begin();
+    scene.place(mover, big(1.0, 300.0));
+    let log = scene.end();
     let passes = ours(&log);
-    assert_eq!(passes.len(), 2);
-    assert_eq!(passes[0].depth_load, Some(DepthLoad::Clear(1.0)));
-    assert_eq!(layer_of(passes[1]).1, 1);
-    assert_eq!(
-        passes[1].depth_load,
-        Some(DepthLoad::Load),
-        "drawn over the restore"
-    );
-    assert_eq!(log.copies.len(), 1);
-    // the copy is recorded after cascade 0's pass and before cascade 1's
-    let first = log.passes.iter().position(|p| p.label == LABEL).unwrap();
-    assert_eq!(log.copies[0].passes, first + 1);
-    assert_eq!(log.copies[0].copy.destination_layer, 1);
+    assert_eq!(passes.len(), 2, "a moving pass a cascade");
+    for (cascade, pass) in passes.iter().enumerate() {
+        assert_eq!(layer_of(pass).1, cascade as u32);
+        assert_eq!(
+            pass.depth_load,
+            Some(DepthLoad::Load),
+            "drawn over the restore"
+        );
+        assert_eq!(pass.draws.len(), 1, "the mover alone");
+    }
+    assert_eq!(log.copies.len(), 2);
+    // each restore is recorded just before its cascade's moving pass
+    let at: Vec<usize> = log
+        .passes
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| p.label == LABEL)
+        .map(|(at, _)| at)
+        .collect();
+    for cascade in 0..2 {
+        assert_eq!(log.copies[cascade].passes, at[cascade]);
+        assert_eq!(log.copies[cascade].copy.destination_layer, cascade as u32);
+    }
 }
 
 #[test]
 fn a_tier_change_remakes_the_array_at_the_new_size_and_layers() {
-    let mut shadows = Shadows::tier(1, 2, 10);
-    let mut scene = Scene::new(shadows.clone());
-    let sun = scene.sun(shadow_filter::PCF, 0.3);
-    shadows.light(sun, 0, 2);
-    scene.shadows = shadows.clone();
+    let mut scene = Scene::new(Tier::of(1, 2, 10));
+    scene.sun(shadow_filter::PCF, 0.3, true);
     let material = scene.opaque();
-    scene.caster(material, 0.0);
-    scene.settle();
-    let log = scene.frame();
+    scene.caster(material, 0.0, 400.0);
+    let log = scene.settle();
     let before = layer_of(ours(&log)[0]).0;
-    let again = scene.frame();
+    scene.frame();
     assert_eq!(
-        layer_of(ours(&again)[0]).0,
+        cascades_texture(&scene),
         before,
         "a steady tier keeps its array"
     );
 
-    shadows.map_log2 = 11;
-    shadows.cascades = 3;
-    scene.shadows = shadows;
+    scene.tier.map_log2 = 11;
+    scene.tier.cascades = 3;
     let log = scene.frame();
-    let after = layer_of(ours(&log)[0]).0;
+    let passes = ours(&log);
+    assert_eq!(passes.len(), 3, "every cascade drawn on the new array");
+    let after = layer_of(passes[0]).0;
     assert_ne!(after, before);
     let made = scene.device.inner.texture(after).unwrap();
     assert_eq!((made.width, made.depth_or_layers), (2048, 3));
@@ -786,12 +789,12 @@ fn a_tier_change_remakes_the_array_at_the_new_size_and_layers() {
 
 #[test]
 fn a_frame_without_shadow_rows_declares_and_draws_nothing() {
-    let mut scene = Scene::new(Shadows::tier(1, 4, 10));
+    let mut scene = Scene::new(Tier::of(1, 4, 10));
     let material = scene.opaque();
-    scene.caster(material, 0.0);
-    // every frame from the first, the device's whole log: no array is ever made, nothing drawn or copied
-    scene.end();
-    let mut logs = vec![scene.device.inner.take_log()];
+    scene.caster(material, 0.0, 400.0);
+    // no light casts: every frame from the first, the device's whole log: no array is ever made, nothing drawn or
+    // copied
+    let mut logs = vec![scene.end()];
     for _ in 0..4 {
         logs.push(scene.frame());
     }
@@ -816,24 +819,29 @@ fn a_frame_without_shadow_rows_declares_and_draws_nothing() {
     assert!(graph.texture(names::SHADOW_CASCADES).is_none());
 }
 
+/// The lengths of a column-major matrix's x, y and z rows.
+fn axis_scale(m: &[f32; 16]) -> [f32; 3] {
+    let length = |a: f32, b: f32, c: f32| (a * a + b * b + c * c).sqrt();
+    [
+        length(m[0], m[4], m[8]),
+        length(m[1], m[5], m[9]),
+        length(m[2], m[6], m[10]),
+    ]
+}
+
 #[test]
 fn the_receiver_block_holds_babylons_values_for_the_frames_cascaded_light() {
-    let mut shadows = Shadows::tier(1, 2, 11);
-    shadows.tier = tier_flags::SOFT_SHADOWS;
-    shadows.blend = 0.25;
-    let mut scene = Scene::new(shadows.clone());
-    let sun = scene.sun(shadow_filter::PCSS, 0.6);
-    shadows.light(sun, 0, 2);
-    scene.shadows = shadows.clone();
+    let mut tier = Tier::of(1, 2, 11);
+    tier.flags = tier_flags::SOFT_SHADOWS;
+    tier.blend = 0.25;
+    let mut scene = Scene::new(tier);
+    let sun = scene.sun(shadow_filter::PCSS, 0.6, true);
     let material = scene.opaque();
-    scene.caster(material, 0.0);
+    scene.caster(material, 0.0, 400.0);
     scene.settle();
     scene.frame();
-    // the block is written when it changes: change the blend so it is written again. The dispatcher hands the
-    // receiver to the colour pass after the colour pass's setup packed its block (`passes/mod.rs`), so the values of
-    // a frame reach the buffer the frame after: two frames, the last write
-    shadows.blend = 0.2;
-    scene.shadows = shadows.clone();
+    // the block is written when it changes: change the blend so it is written again
+    scene.tier.blend = 0.2;
     scene.device.take_writes();
     scene.frame();
     scene.frame();
@@ -844,8 +852,8 @@ fn the_receiver_block_holds_babylons_values_for_the_frames_cascaded_light() {
         .find(|(_, _, data)| data.len() == SHADOWS_BYTES)
         .expect("the colour pass wrote its Shadows block");
 
-    // Babylon's values, worked out here: cascade 0 is 2 wide (scale 1), cascade 1 4 wide (scale 1/2), both of the
-    // same depth range
+    // Babylon's values (`bindShadowLight`), worked out here from the cascade view rows the plan wrote this frame
+    let rows = [scene.cascade_row(0), scene.cascade_row(1)];
     let ratio = 4.0 * (0.265f64.to_radians()).tan() as f32 * (0.6 / 0.3);
     let mut light = ShadowLightInputs {
         cascade_count: 2,
@@ -855,20 +863,24 @@ fn the_receiver_block_holds_babylons_values_for_the_frames_cascaded_light() {
         light: sun,
         penumbra_darkness: 1.0,
         cascade_blend_factor: 1.0 / 0.2,
-        depth_values: [-10.0, 80.0],
+        depth_values: [rows[0].2, rows[0].2 + rows[0].3],
         info: [0.0, 1.0 / 2048.0, ratio * 2048.0, 0.0],
         ..ShadowLightInputs::default()
     };
-    for cascade in 0..2 {
-        let view = shadows.views[cascade];
-        light.matrices[cascade] = view.view_projection;
-        light.view_frustum_z[cascade] = view.split[1];
-        light.frustum_lengths[cascade] = view.split[1] - view.split[0];
+    // WebGPU's half-Z directional light: depth 0 to 1
+    assert_eq!(light.depth_values, [0.0, 1.0]);
+    let near_scale = axis_scale(&rows[0].0);
+    for (cascade, row) in rows.iter().enumerate() {
+        light.matrices[cascade] = row.0;
+        light.view_frustum_z[cascade] = row.1[1];
+        light.frustum_lengths[cascade] = row.1[1] - row.1[0];
+        let scale = axis_scale(&row.0);
+        light.light_size_uv_correction[cascade] =
+            [scale[0] / near_scale[0], scale[1] / near_scale[1]];
+        light.depth_correction[cascade] = near_scale[2] / scale[2];
     }
     light.light_size_uv_correction[0] = [1.0, 1.0];
-    light.light_size_uv_correction[1] = [0.5, 0.5];
     light.depth_correction[0] = 1.0;
-    light.depth_correction[1] = 1.0;
     let mut lights = [ShadowLightInputs::default(); 4];
     lights[0] = light;
     let mut want = [0u8; SHADOWS_BYTES];
@@ -878,18 +890,25 @@ fn the_receiver_block_holds_babylons_values_for_the_frames_cascaded_light() {
 
 #[test]
 fn a_steady_frame_reuses_its_pipelines_and_makes_nothing() {
-    let mut scene = Scene::new(Shadows::tier(1, 2, 10));
-    let sun = scene.sun(shadow_filter::PCF, 0.3);
-    scene.shadows.light(sun, 0, 2);
+    let mut scene = Scene::new(Tier::of(1, 2, 10));
+    scene.sun(shadow_filter::PCF, 0.3, true);
     let material = scene.opaque();
-    scene.caster(material, 0.0);
-    let mirrored = scene.host.cube_with(
+    scene.caster(material, 0.0, 400.0);
+    let coloured = scene.host.cube_with(
         &mut scene.device,
         mesh_vertex_layout::POSITION_NORMAL_UV_COLOR,
     );
-    scene.caster_of(mirrored, material, 4.0);
+    let batch = scene.host.batch(coloured, material);
+    scene.cast(batch, big(4.0, 380.0));
     scene.settle();
-    let first = scene.frame();
+    // a camera that jumps every frame: no cascade holds, each is drawn whole every frame (Babylon's cache does the
+    // same: a box that held fewer than three frames is drawn whole)
+    let jump = |scene: &mut Scene| {
+        scene.camera = if scene.camera == 0.0 { 50.0 } else { 0.0 };
+        scene.frame()
+    };
+    jump(&mut scene);
+    let first = jump(&mut scene);
     let pipelines: Vec<_> = ours(&first)
         .iter()
         .flat_map(|pass| pass.draws.iter().map(|d| d.pipeline))
@@ -912,7 +931,7 @@ fn a_steady_frame_reuses_its_pipelines_and_makes_nothing() {
         "the colour layout's stride counts its colour"
     );
     for _ in 0..3 {
-        let log = scene.frame();
+        let log = jump(&mut scene);
         let again: Vec<_> = ours(&log)
             .iter()
             .flat_map(|pass| pass.draws.iter().map(|d| d.pipeline))
@@ -926,31 +945,28 @@ fn a_steady_frame_reuses_its_pipelines_and_makes_nothing() {
 
 #[test]
 fn mirrored_two_sided_and_flipped_casters_get_their_winding_and_culling() {
-    let mut shadows = Shadows::tier(1, 2, 10);
-    let mut scene = Scene::new(shadows.clone());
-    let sun = scene.sun(shadow_filter::PCF, 0.3);
-    shadows.light(sun, 0, 2);
-    // cascade 1 is drawn upside down (WebGPU's flip)
-    shadows.views[1].flags = cascade_flags::FLIP_Y;
-    scene.shadows = shadows;
+    let mut scene = Scene::new(Tier::of(1, 2, 10));
+    scene.sun(shadow_filter::PCF, 0.3, true);
     let material = scene.opaque();
     let mesh = scene.host.cube(&mut scene.device);
     // one batch, a plain and a mirrored instance: split into two draws by handedness
-    let mut mirror = at_x(3.0);
-    mirror[0] = -1.0;
+    let mut mirror = big(3.0, 380.0);
+    mirror[0] = -380.0;
     let batch = scene.host.batch(mesh, material);
-    scene.cast(batch, at_x(0.0));
+    scene.cast(batch, big(0.0, 400.0));
     scene.cast(batch, mirror);
     let two_sided = scene.host.material(
         material_surface::OPAQUE,
         material_flags::CASTS | material_flags::DOUBLE_SIDED,
     );
-    scene.caster(two_sided, -3.0);
-    scene.settle();
-    let log = scene.frame();
+    scene.caster(two_sided, -3.0, 390.0);
+    let log = scene.settle();
     let passes = ours(&log);
     assert_eq!(passes.len(), 2);
     for (cascade, pass) in passes.iter().enumerate() {
+        // every cascade is drawn upside down (WebGPU's flip, the plan's `FLIP_Y`)
+        let flags = scene.cascade_row(cascade).4;
+        assert_ne!(flags & cascade_flags::FLIP_Y, 0);
         let mut seen: Vec<_> = pass
             .draws
             .iter()
@@ -965,11 +981,7 @@ fn mirrored_two_sided_and_flipped_casters_get_their_winding_and_culling() {
             })
             .collect();
         seen.sort_by_key(|s| format!("{s:?}"));
-        let (plain, flipped) = if cascade == 0 {
-            (FrontFace::Ccw, FrontFace::Cw)
-        } else {
-            (FrontFace::Cw, FrontFace::Ccw)
-        };
+        let (plain, flipped) = (FrontFace::Cw, FrontFace::Ccw);
         let mut want = vec![
             ("vertex_all".to_string(), CullMode::None, plain, 1),
             // a split range is drawn whole twice: each entry point drops the other handedness's instances
@@ -983,25 +995,10 @@ fn mirrored_two_sided_and_flipped_casters_get_their_winding_and_culling() {
 
 #[test]
 fn a_steady_frame_of_cascades_saves_and_restores_allocates_nothing() {
-    let mut shadows = Shadows::tier(2, 2, 10);
-    let mut scene = Scene::new(shadows.clone());
-    let suns = [
-        scene.sun(shadow_filter::PCF, 0.3),
-        scene.sun(shadow_filter::PCSS, 0.6),
-    ];
-    shadows.light(suns[0], 0, 2);
-    shadows.light(suns[1], 2, 2);
-    // the second light's far cascade kept: restored, then its moving casters drawn over it, and saved
-    shadows.rows[3] = restore(3, 3);
-    shadows.rows.push(Row {
-        which: pass_which::MOVING,
-        load: 1,
-        ..draw(3, 3)
-    });
-    shadows.rows.push(save(0, 0));
-    scene.shadows = shadows;
-    let material = scene.opaque();
-    scene.caster(material, 0.0);
+    let mut scene = Scene::new(Tier::of(2, 2, 10));
+    scene.sun(shadow_filter::PCF, 0.3, true);
+    scene.sun(shadow_filter::PCSS, 0.6, false);
+    let solid = scene.opaque();
     let cut = scene
         .host
         .material(material_surface::CUTOUT, material_flags::CASTS);
@@ -1023,28 +1020,195 @@ fn a_steady_frame_of_cascades_saves_and_restores_allocates_nothing() {
         Status::Ok
     );
     scene.host.material_texture(cut, 0, texture);
-    scene.caster(cut, 3.0);
-    scene.settle();
-    for _ in 0..3 {
+    // still: a solid cube and a cutout; moving: a solid cube and a cutout
+    scene.caster(solid, 0.0, 400.0);
+    scene.caster(cut, 3.0, 380.0);
+    let movers = [
+        scene.caster(solid, 0.0, 300.0),
+        scene.caster(cut, 1.0, 290.0),
+    ];
+    let settled = scene.settle();
+    for pass in ours(&settled) {
+        assert_eq!(pass.draws.len(), 4, "every caster drawn whole");
+    }
+    for step in 0..4 {
         scene.begin();
+        for (at, &mover) in movers.iter().enumerate() {
+            let x = at as f32 + 0.1 * (step + 1) as f32;
+            scene.place(mover, big(x, 300.0 - 10.0 * at as f32));
+        }
         scene.host.plan();
         let (core, device, surface) = (&mut scene.host.core, &mut scene.device, scene.surface);
         let before = ALLOCATIONS.with(Cell::get);
         let status = frame::execute_frame(core, device, surface);
         let made = ALLOCATIONS.with(Cell::get) - before;
         assert_eq!(status, Status::Ok);
-        assert_eq!(made, 0, "allocations in a steady frame");
+        // the first frame of the movers makes the saved array (a new texture's view and the pool's slot); every frame
+        // after it is steady
+        if step > 0 {
+            assert_eq!(made, 0, "allocations in frame {step} of the movers");
+        }
         let log = scene.device.inner.take_log();
         let passes = ours(&log);
-        assert_eq!(
-            passes.len(),
-            4,
-            "three cascades drawn whole and the moving pass"
-        );
-        assert_eq!(log.copies.len(), 2, "the restore and the save");
-        for pass in &passes[..3] {
-            assert_eq!(pass.draws.len(), 2, "the solid caster and the cutout");
+        if step == 0 {
+            // they start moving: the still casters drawn again without them, saved, the movers drawn over
+            assert_eq!(passes.len(), 8, "a still and a moving pass a cascade");
+            assert_eq!(log.copies.len(), 4, "a save a cascade");
+            for pair in passes.chunks(2) {
+                assert_eq!(pair[0].depth_load, Some(DepthLoad::Clear(1.0)));
+                assert_eq!(pair[0].draws.len(), 2, "the still solid caster and cutout");
+                assert_eq!(pair[1].depth_load, Some(DepthLoad::Load));
+                assert_eq!(pair[1].draws.len(), 2, "the moving solid caster and cutout");
+            }
+        } else {
+            // steady: each layer restored, the movers drawn over it
+            assert_eq!(passes.len(), 4, "a moving pass a cascade");
+            assert_eq!(log.copies.len(), 4, "a restore a cascade");
+            for pass in &passes {
+                assert_eq!(pass.depth_load, Some(DepthLoad::Load));
+                assert_eq!(pass.draws.len(), 2, "the moving solid caster and cutout");
+            }
         }
-        assert_eq!(passes[3].depth_load, Some(DepthLoad::Load));
     }
+}
+
+// --- The plan's timing against Babylon's (task J1) --------------------------------------------------------------
+
+/// Each cascade pass of `log` as (layer, cleared, draws) and its copies as (source is the cascades' array, layer).
+fn rows_of(log: &render_null::DrawLog, cascades: TextureId) -> (Vec<(u32, bool, usize)>, Vec<(bool, u32)>) {
+    let passes = ours(log)
+        .iter()
+        .map(|pass| {
+            (
+                layer_of(pass).1,
+                pass.depth_load == Some(DepthLoad::Clear(1.0)),
+                pass.draws.len(),
+            )
+        })
+        .collect();
+    let copies = log
+        .copies
+        .iter()
+        .map(|copy| {
+            let saved = copy.copy.source == cascades;
+            let layer = if saved {
+                copy.copy.source_layer
+            } else {
+                copy.copy.destination_layer
+            };
+            (saved, layer)
+        })
+        .collect();
+    (passes, copies)
+}
+
+#[test]
+fn the_cache_redraws_on_the_frame_a_caster_appears_starts_moving_and_stops_as_babylons_does() {
+    let mut scene = Scene::new(Tier::of(1, 2, 10));
+    scene.sun(shadow_filter::PCF, 0.3, true);
+    let material = scene.opaque();
+    scene.caster(material, 0.0, 400.0);
+    scene.settle();
+    let cascades = cascades_texture(&scene);
+    assert!(ours(&scene.frame()).is_empty(), "kept");
+
+    // a caster appears (Babylon: a first sight counts as settled, its box a changed one): the still casters are drawn
+    // again with it on that frame
+    scene.begin();
+    let other = scene.caster(material, 2.0, 350.0);
+    let log = scene.end();
+    assert_eq!(
+        rows_of(&log, cascades),
+        (vec![(0, true, 2), (1, true, 2)], vec![]),
+        "drawn again with it, the frame it appears"
+    );
+    assert!(ours(&scene.frame()).is_empty(), "kept");
+
+    // it starts moving: on that frame the still casters are drawn again without it (the box it stood in is a changed
+    // one), the layer saved, and the mover drawn over it
+    scene.begin();
+    scene.place(other, big(2.5, 350.0));
+    let log = scene.end();
+    assert_eq!(
+        rows_of(&log, cascades),
+        (
+            vec![(0, true, 1), (0, false, 1), (1, true, 1), (1, false, 1)],
+            vec![(true, 0), (true, 1)]
+        ),
+        "the frame it starts moving"
+    );
+
+    // it moves on, then stands: a mover until its settle time (doubled: it moved after it had settled) is up, each
+    // frame its layers restored and it drawn over them
+    scene.begin();
+    scene.place(other, big(3.0, 350.0));
+    let moved = scene.end();
+    let steady = (
+        vec![(0, false, 1), (1, false, 1)],
+        vec![(false, 0), (false, 1)],
+    );
+    assert_eq!(rows_of(&moved, cascades), steady);
+    for frame in 1..u32::from(SETTLE) * 2 {
+        assert_eq!(
+            rows_of(&scene.frame(), cascades),
+            steady,
+            "frame {frame} after its last move"
+        );
+    }
+    // its settle time is up (`stepCasterMotion`: still once `frame - movedAt >= settle`): the still casters are drawn
+    // again with it where it stands, on that frame, and nothing is restored
+    let log = scene.frame();
+    assert_eq!(
+        rows_of(&log, cascades),
+        (vec![(0, true, 2), (1, true, 2)], vec![]),
+        "the frame it stops"
+    );
+    assert!(ours(&scene.frame()).is_empty(), "kept");
+
+    // it goes (no longer casts): the still casters are drawn again without it on that frame
+    scene.begin();
+    scene.casts(other, false);
+    let log = scene.end();
+    assert_eq!(
+        rows_of(&log, cascades),
+        (vec![(0, true, 1), (1, true, 1)], vec![]),
+        "the frame it goes"
+    );
+}
+
+#[test]
+fn a_new_device_restores_nothing_it_never_held_and_draws_every_cascade() {
+    let mut scene = Scene::new(Tier::of(1, 2, 10));
+    scene.sun(shadow_filter::PCF, 0.3, true);
+    let material = scene.opaque();
+    scene.caster(material, 0.0, 400.0);
+    let mover = scene.caster(material, 0.0, 300.0);
+    scene.settle();
+    scene.begin();
+    scene.place(mover, big(0.5, 300.0));
+    scene.end();
+    scene.begin();
+    scene.place(mover, big(1.0, 300.0));
+    let log = scene.end();
+    assert_eq!(log.copies.len(), 2, "the layers restored each frame the mover moves");
+
+    // the device is lost and the host attaches its replacement (`device_attach_web`); the mover moves on
+    scene.device = Watched::new();
+    frame::device_attached(&mut scene.host.core, scene.device.epoch());
+    scene.surface = 0;
+    scene.begin();
+    scene.place(mover, big(1.5, 300.0));
+    let log = scene.end();
+    let cascades = cascades_texture(&scene);
+    let (passes, copies) = rows_of(&log, cascades);
+    assert!(
+        copies.iter().all(|&(saved, _)| saved),
+        "no restore from a saved layer the new device never had: {copies:?}"
+    );
+    let cleared: Vec<u32> = passes
+        .iter()
+        .filter(|&&(_, cleared, _)| cleared)
+        .map(|&(layer, _, _)| layer)
+        .collect();
+    assert_eq!(cleared, vec![0, 1], "every cascade drawn again: {passes:?}");
 }

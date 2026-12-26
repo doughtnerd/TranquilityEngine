@@ -47,7 +47,7 @@ use crate::{
     batch, casters, cull, gpu, graph, lights, lod, occlusion, passes, pipeline, results, scene,
 };
 use crate::{frame_flags, skin, Capacities, Core, FrameSettings, PlanSummary, Status};
-use render_abi::tables::{caster_flags, light_flags, lod_group_flags, tier_flags, view_flags};
+use render_abi::tables::{light_flags, lod_group_flags, tier_flags, view_flags};
 use render_abi::{drawable_flags, Drawable, Light, LodGroup, View, ViewParams, WireRecord};
 
 /// The frame flags that switch a stage on (layout revision 7), each read by [`frame_begin`] on its edge.
@@ -260,9 +260,11 @@ pub struct FrameContext {
     /// [`SeamMasks::words`] `u32`. Grown and zeroed by [`frame_begin`].
     pub masks: SeamMasks,
     /// The core frame's shadow plan (task F8, `render_plan::shadows`): its caches and its caster feed, run by [`plan`]
-    /// on a frame with `frame_flags::CORE_FRAME`.
+    /// on a frame with `frame_flags::CORE_FRAME`. The casters stage fills the feed in the frame it is read
+    /// (`casters::run_with`); the cascade pass tells it the layers it could not finish (`forget_layers`).
     pub shadow_plan: render_plan::shadows::ShadowPlanner,
-    /// The device [`execute_frame`] last drew on (`Device::epoch`): the shadow plan lets its caches go on a new one.
+    /// The device the core was last given ([`device_attached`], or the device [`execute_frame`] last drew on;
+    /// `Device::epoch`): the shadow plan lets its caches go on a new one, from the first frame planned after the attach.
     pub device_epoch: u32,
     clock: Clock,
     /// The last `frame_begin` returned a status other than `Ok`.
@@ -581,9 +583,12 @@ pub fn plan(core: &mut Core) -> &PlanSummary {
     occlusion::run(occlusion, frame);
     frame.stage_end(Stage::Occlusion, started);
 
-    // A core frame's shadow rows (task F8) before batching, which lists the casters' row they add.
-    if settings.flags & frame_flags::CORE_FRAME != 0 {
-        plan_shadows(frame);
+    // A core frame's casters' row (task F8) before batching, which lists it; its shadow rows once the casters stage
+    // has classified this frame's casters (task J1: the cascade cache decides on the frame a caster starts moving,
+    // stops or appears, as Babylon's does), before the stage builds the cascade passes' ranges from them.
+    let core_frame = settings.flags & frame_flags::CORE_FRAME != 0;
+    if core_frame {
+        plan_casters_row(frame);
     }
     batch::run(batch, frame);
 
@@ -594,10 +599,11 @@ pub fn plan(core: &mut Core) -> &PlanSummary {
     if frame.switches & frame_flags::LOCAL_CASTERS != 0 {
         feed_local_casters(casters, frame);
     }
-    casters::run(casters, frame);
-    if settings.flags & frame_flags::CORE_FRAME != 0 {
-        feed_shadow_plan(frame);
-    }
+    casters::run_with(casters, frame, |frame| {
+        if core_frame {
+            plan_shadows(frame);
+        }
+    });
 
     let started = frame.now_micros();
     skin::run(skin, frame);
@@ -618,14 +624,10 @@ pub fn plan(core: &mut Core) -> &PlanSummary {
 
 // --- The core frame's shadow plan (task F8) --------------------------------------------------------------------
 
-/// Runs `render_plan::shadows` on a core frame: the cascade view rows from row 0 and the casters' and shadow pass rows
-/// after the host's, then the settings' and the summary's counts of both, so batching, the casters stage and the
-/// passes read the plan's rows as they read the host's. The casters' box (Babylon's casters' bounding info, which
-/// tightens each cascade's depth range) is the union of the casting drawables' `world_bounds`, which culling wrote.
-fn plan_shadows(frame: &mut FrameContext) {
-    let views_written = view_rows(frame) as u32;
-    let scene = &frame.scene;
-    let drawables = scene.drawables();
+/// The casters' box (Babylon's casters' bounding info, which tightens each cascade's depth range): the union of the
+/// casting drawables' `world_bounds`, which culling wrote. `None` when nothing casts.
+fn casters_box(frame: &FrameContext) -> Option<([f64; 3], [f64; 3])> {
+    let drawables = frame.scene.drawables();
     let cast = drawable_flags::LIVE | drawable_flags::VISIBLE | drawable_flags::CAST_SHADOW;
     let (mut lo, mut hi) = ([f64::MAX; 3], [f64::MIN; 3]);
     // SAFETY: read only; no other slice of these columns is alive while this runs.
@@ -643,54 +645,67 @@ fn plan_shadows(frame: &mut FrameContext) {
             }
         }
     }
-    let casters = (lo[0] <= hi[0]).then_some((lo, hi));
+    (lo[0] <= hi[0]).then_some((lo, hi))
+}
+
+/// Adds `rows` pass rows written after the host's (and the plan's before) to the settings' and the summary's counts.
+fn count_pass_rows(frame: &mut FrameContext, rows: u32) {
+    let passes = (u32::from(frame.settings.pass_count) + rows).min(u32::from(u16::MAX));
+    frame.settings.pass_count = passes as u16;
+    frame.summary.pass_count = passes;
+}
+
+/// The casters' pass row (`render_plan::shadows::plan_casters_row`) after the host's rows, before batching, which
+/// lists it; the counts with it.
+fn plan_casters_row(frame: &mut FrameContext) {
+    let scene = &frame.scene;
     let input = render_plan::shadows::ShadowIn {
         settings: &frame.settings,
         lights: &scene.lights(),
         views: &scene.views(),
-        view_rows: views_written,
+        view_rows: view_rows(frame) as u32,
         pass_first: u32::from(frame.settings.pass_count),
-        casters,
+        casters: None,
         epoch: frame.device_epoch,
     };
-    let out = render_plan::shadows::plan_shadows(
+    let written = render_plan::shadows::plan_casters_row(&input, &scene.passes());
+    count_pass_rows(frame, written);
+}
+
+/// Runs `render_plan::shadows`' rows on a core frame, after the casters stage classified the frame's casters into the
+/// planner's feed (`casters::run_with`): the cascade view rows from row 0 and the shadow pass rows after the casters'
+/// row, then the settings' and the summary's counts of both, so the casters stage and the passes read the plan's
+/// rows as they read the host's. The device epoch is the one the core was last given (`device_attached`, or the last
+/// `execute_frame`'s device): a new device's first frame plans on it.
+fn plan_shadows(frame: &mut FrameContext) {
+    let scene = &frame.scene;
+    let input = render_plan::shadows::ShadowIn {
+        settings: &frame.settings,
+        lights: &scene.lights(),
+        views: &scene.views(),
+        view_rows: view_rows(frame) as u32,
+        pass_first: u32::from(frame.settings.pass_count),
+        casters: casters_box(frame),
+        epoch: frame.device_epoch,
+    };
+    let out = render_plan::shadows::plan_shadow_rows(
         &mut frame.shadow_plan,
         &input,
         &scene.passes(),
         &scene.cascade_views(),
     );
-    let passes = (u32::from(frame.settings.pass_count) + out.passes).min(u32::from(u16::MAX));
+    count_pass_rows(frame, out.passes);
     let cascades = out.cascades.min(u32::from(u16::MAX));
-    frame.settings.pass_count = passes as u16;
     frame.settings.cascade_count = cascades as u16;
-    frame.summary.pass_count = passes;
     frame.summary.cascade_count = cascades;
 }
 
-/// After the casters stage: its rows feed the next frame's shadow plan, the still casters that moved or came (`moved`
-/// without `moving`) as changed boxes, the moving ones as movers. One frame late: the shadow rows are written before
-/// the casters stage classifies this frame's casters.
-fn feed_shadow_plan(frame: &mut FrameContext) {
-    let rows = frame.casters.casters;
-    let feed = frame.shadow_plan.feed();
-    feed.clear();
-    let Some(list) = frame.scene.casters(rows) else {
-        return;
-    };
-    // SAFETY: read only; the casters stage wrote these rows this frame and holds no slice of them now.
-    let (flags, bounds) = unsafe {
-        (
-            list.column(render_abi::Caster::flags),
-            list.column(render_abi::Caster::bounds),
-        )
-    };
-    for (f, b) in flags.iter().zip(bounds) {
-        if f & caster_flags::MOVING != 0 {
-            feed.mover(*b);
-        } else if f & caster_flags::MOVED != 0 {
-            feed.changed(*b);
-        }
-    }
+/// The host attached a device to the core (`device_attach_web`, `device_attach_null`; a replacement after a loss
+/// included): its epoch (`Device::epoch`) is the one the next [`plan`] plans the shadow maps on, so the first frame on
+/// a new device restores nothing the device never held and draws every cascade. `execute_frame` sets it too, for a
+/// caller that hands the core a device without attaching it.
+pub fn device_attached(core: &mut Core, epoch: u32) {
+    core.frame.device_epoch = epoch;
 }
 
 // --- The adapter: the layout's inputs, handed to the stages' input functions (layout revision 7) -----------------
@@ -927,7 +942,8 @@ pub fn execute<D: Device>(core: &mut Core, device: &mut D) -> Status {
 pub fn execute_frame<D: Device>(core: &mut Core, device: &mut D, surface: u32) -> Status {
     device.poll();
     pass_times(core, device);
-    // the shadow plan's caches hold nothing of a new device's maps (read by the next plan)
+    // the shadow plan's caches hold nothing of a new device's maps: a device handed over without `device_attached`
+    // is read by the next plan (this frame's cascade pass tells the plan what it could not draw or restore)
     core.frame.device_epoch = device.epoch();
     if !core.frame.planned {
         return Status::NotReady;
