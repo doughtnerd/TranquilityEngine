@@ -841,7 +841,27 @@ Human-days are estimates of a person's time, not agent time.
   core 428 pass. With 256 passes the product's worst frame (215) is never deferred; the deferral stays as the guard.
   **Left:** the shadow passes' budget counts passes, not accesses (a frame over 1024 accesses is refused whole and
   every layer forgotten): a real Ultra first frame through the real passes as a test, in C19.
-- **Running:** C18 (plain directional maps, the view-side caster rule of R92, a spot light with no range).
+- **C18 merged** (Opus, about 3): a plain map is a layer of `shadow.cascades` after the cascade layers (layer 0 on
+  a one-cascade tier; no layout change: a row is plain by its layer); at most 4 (`PLAIN_MAPS_MOST`), main light
+  first, drawn every frame, no kept copy; `fitShadowArea`, the 0.1 ortho scale, the normal bias and the caster
+  rule ported value for value (reference numbers from a scratch run of `shadowFit.ts` and Babylon on its null
+  engine; the fit matches bit for bit); the colour pass shadows the sun from it (`plain_pcf1/3/5`, `plain_pcss`:
+  lit outside [0, 1], no fall-off); **the shadowed sides** go after a cascade's six box planes (up to ten planes),
+  only when the frame has one view, as Babylon; **a layer never drawn reads as lit** (an array's first frame clears
+  every layer it does not draw; a restore from a newly made saved array is skipped); a spot light with no range
+  takes the camera's near and far, an infinite far as 10,000, and gets no map with no camera. Outside its list:
+  `render-shader/src/colour.rs` (a `plain` field at `light.y`). Coordinator after the merge: its room test, too,
+  assumed 64 passes (now 44 point lights); cargo workspace 1,026 pass, 0 fail; null-device 37; layout checks 37;
+  modules rebuilt (1,565,549 / 1,434,770 / 85,483 bytes); tsc clean; Vitest core and guards 444.
+- **A recurring allocation failure given its fix** (`pageFrame.test.ts` "a steady frame allocates nothing in the
+  packet's path": it failed in two merge batches and, run alone with nothing else running, one run in ten): V8
+  now and then charges a builtin under `collect` a few hundred bytes once (976 under `get length`), which the
+  test read as the packet's path. The assertion is now less than the smallest object a frame (200 × 16 bytes over
+  the 200 frames); with a view made each frame it fails at 20,696 bytes; 12 of 12 after.
+- **Running:** C19 (Opus: the mover missing from a point face on its first moving frame, the frame a local map
+  stops being redrawn, lights whose maps Babylon does not draw, a worst frame through the real passes, C18's
+  unproven paths), H4 (Sonnet: the harness's `plain` set, the wording of a core layer's movers step, which of
+  Babylon's point textures is read at a moving step), the smoke spec and the shadow fixture after C18.
 
 ## Lessons
 
