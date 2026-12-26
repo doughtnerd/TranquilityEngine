@@ -763,7 +763,35 @@ Human-days are estimates of a person's time, not agent time.
   on a light change, restores after a lost device, the worker's handlers and ids across restarts, own sets past six.
   Not reached: the page path's re-send, `render-page`, the tone map and present with own sets, the `R16Float`
   fallback, cached layers across a render-origin move, pacing's meaning for `Time`.
-- **Running:** R1 (Opus: findings 2 to 6), R3 (Sonnet: 7 and 8), the harness's longer cache sequence on a GPU.
+- **R3 merged** (Sonnet, about 1.5): the watchdog is `HANG_MS` = 10 s of shown, unanswered time on the page's clock
+  **and** at least `HANG_MIN_FRAMES` = 120 stalled page frames (one long page stall or a debugger pause is one frame,
+  not a hang); the laid-over canvas is put on the page canvas's box at the top of each page frame's `sync` (two
+  layout reads, a style written only when it changed). Not seen in a browser yet: sub-pixel drift (`offsetLeft` is
+  whole CSS pixels), a transform on an ancestor, fullscreen on the page canvas itself.
+- **A worker test failed in file order after R3's merge** (`a worker that lasted no longer counts…`: "the render
+  core is already in use"). Not the product: the test file's fake workers share this process's one core where a
+  browser's worker has its own module, and a worker told to `dispose` at one test's end was still letting go when
+  the next test started (the new tests changed which test came before). The file's `afterEach` now waits for each
+  fake worker's core to let go. 79 of 79 twice. **Lesson for briefs:** an agent's "already order-dependent at the
+  base" is checked on the base before it is believed (it was not: the file passed whole at the base).
+- **The shadow fixture on a GPU after H3** (`cm2-data/report-shadows3d.txt`, difference images beside it), the
+  sequence `drawn,enter,restore,restore,restore,next,still,settled`:
+  - **Cascades 0 and 1 equal Babylon's bit for bit**, and their cache states agree at every step (left; redrawn and
+    saved with the movers over it; restored with the movers over it; left again once settled). The restore-step
+    difference of the earlier run was the harness's.
+  - **Cascades 2 and 3:** 1,145 and 111 texels of 1,048,576 differ: the core draws five and six small casters Babylon
+    leaves out (the local bay's, behind the camera). Cause, read in the code: Babylon's caster list also tests the
+    view's sides the light does not shine in through (`shadowCulling.ts` `shadowedSides`, 2 m out); the plan writes
+    a cascade's six box planes only (`render-plan/src/shadows/mod.rs` 516, 910). Same picture, more draws. **R92,
+    task C19.**
+  - **The spot map** is equal wherever both sides drew it in the armed frame. At the first station Babylon's reads
+    1.0 everywhere while "left" and the core's holds its casters: Babylon's side to explain (a light whose reach is
+    out of the view may not be drawn until something moves in it), not the core's.
+  - **The point light's +X face is empty in the core through the sequence** (all 1.0 where Babylon has a 50 × 50
+    texel caster at 0.30 and the mover): the review's finding 2 seen on a GPU (no list room for the local lights'
+    casters, the truncated list cached). R1 has it; the fixture is run again after R1.
+  - At `still` the core redraws the spot map one armed frame longer than Babylon. To C19.
+- **Running:** R1 (Opus: findings 2 to 6).
 
 ## Lessons
 

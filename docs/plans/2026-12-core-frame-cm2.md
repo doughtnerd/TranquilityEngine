@@ -50,6 +50,28 @@ section 9 of the plan. Checks and readings go to [the log](2026-12-core-frame-lo
   (est.).
 - **One core a page stays** (the owner, 2026-12-26: until CM8).
 
+### Rulings made while building (the build log has each one's reason)
+
+- **R86. The cache's decisions are the plan's** (amends R82): F8 writes the save, restore and redraw rows from a port
+  of `cachedCascade.ts`; C17's pass performs them.
+- **R87. A pass module performs the copy passes it declares**; the dispatcher performs none for a pass with a module.
+- **R88. Task F8h** (Sonnet): the host's new frame settings, the cascaded flag and the shadow pass names.
+- **R89. D1b is the single writer of `passes/mod.rs` and the device crates in wave 1.**
+- **R90. Task W11, bytes to the worker:** a World's mesh bytes and texture levels cross to the worker with the frame
+  that names them, and the worker's answers (visibility, LOD level) come back with `framed`. Without it a worker
+  frame drew its background only.
+- **R91. Task C18, plain directional maps:** a casting directional light that is not cascaded (the Low tier's sun,
+  and each sun past the tier's cascaded lights) gets one plain map, as Babylon's path gives it. The design had it in
+  this milestone's scope and no task did (the review's first finding).
+- **R92. Task C19, the maps' remaining differences from Babylon's** (found by the harness on a GPU, 2026-12-26): a
+  cascade also leaves out the casters whose shadow cannot enter the view (Babylon's `shadowedSides`, the view's
+  sides the light does not shine in through, moved out 2 m: the plan writes the cascade's six box planes only, so the
+  core draws casters behind the camera that shadow nothing seen); and what is left of the local maps' differences
+  once R1's fixes are in.
+- **Review tasks R1 and R3** (the independent review's findings 2 to 8): the shadow passes after a lost device, list
+  room for the local lights' casters, the graph's pass budget; the worker's hang watchdog as a duration and the
+  laid-over canvas following the page canvas.
+
 ## Tasks
 
 | Task | What | Raw days | After | Verified by |
