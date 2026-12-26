@@ -72,14 +72,22 @@ fn scene(on: bool, budget: u32) -> (Host, Vec<u32>) {
         } else {
             let x = (k % 20) as f32 - 10.0;
             let y = ((k / 20) % 5) as f32 - 2.0;
-            ([x, y, 10.0 + (k % 7) as f32], [0.5, 0.5, 0.5], if k % 3 == 0 { 1 + k % 40 } else { 0 })
+            (
+                [x, y, 10.0 + (k % 7) as f32],
+                [0.5, 0.5, 0.5],
+                if k % 3 == 0 { 1 + k % 40 } else { 0 },
+            )
         };
         let h = host.drawable(UNIT, placed(at, scale), k, group);
         if on {
             host.row(
                 h,
                 OcclusionRow {
-                    role: if k % 11 == 0 { role::OCCLUDEE } else { role::AUTO },
+                    role: if k % 11 == 0 {
+                        role::OCCLUDEE
+                    } else {
+                        role::AUTO
+                    },
                     bounds: true,
                     occluder: 1,
                 },
@@ -106,7 +114,10 @@ fn occluding_allocates_nothing_in_plan() {
     for frame in 0..80u32 {
         host.begin(3);
         let k = 8 + (frame as usize % 100);
-        host.set_world(handles[k], placed([(frame % 9) as f32 - 4.0, 0.5, 12.0], [0.6, 0.6, 0.6]));
+        host.set_world(
+            handles[k],
+            placed([(frame % 9) as f32 - 4.0, 0.5, 12.0], [0.6, 0.6, 0.6]),
+        );
         if frame == 10 {
             host.free(handles[150]);
         }

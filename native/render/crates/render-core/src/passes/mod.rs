@@ -59,7 +59,7 @@ use render_device::Device;
 use crate::gpu::GpuContext;
 use crate::graph::{self, GraphState};
 use crate::pipeline::keys::Pass;
-use crate::pipeline::{self, Pipelines, PipelineState};
+use crate::pipeline::{self, PipelineState, Pipelines};
 use crate::{Capacities, FrameContext};
 
 pub use sources::CorePipelines;

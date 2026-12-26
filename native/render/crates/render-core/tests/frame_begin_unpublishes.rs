@@ -19,7 +19,10 @@ fn lit() -> Core {
     load_with(&mut core, &case, frame_flags::LIGHTS);
     frame::plan(&mut core);
     assert!(core.frame.lights.views > 0);
-    assert!(!core.frame.lights.lights.is_empty(), "the stage listed lights");
+    assert!(
+        !core.frame.lights.lights.is_empty(),
+        "the stage listed lights"
+    );
     core
 }
 

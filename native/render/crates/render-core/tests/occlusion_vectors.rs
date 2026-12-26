@@ -107,7 +107,12 @@ impl Replay {
         let mut kept: Vec<BTreeSet<u32>> = vec![BTreeSet::new(); self.expected.len()];
         for (&h, r) in self.handles.iter().zip(&self.renderers) {
             let row = occlusion_host::common::row(h);
-            let vis: u32 = occlusion_host::common::read(&mut self.host.core, 1, Drawable::vis_mask.index(), row);
+            let vis: u32 = occlusion_host::common::read(
+                &mut self.host.core,
+                1,
+                Drawable::vis_mask.index(),
+                row,
+            );
             for (v, set) in kept.iter_mut().enumerate() {
                 if vis & (1 << v) != 0 {
                     set.insert(r.slot);
@@ -132,7 +137,11 @@ impl Replay {
                     triangles,
                     culled,
                 } => {
-                    assert_eq!(occluders.len() as u32, *count, "{at}: occluders {occluders:?}");
+                    assert_eq!(
+                        occluders.len() as u32,
+                        *count,
+                        "{at}: occluders {occluders:?}"
+                    );
                     let sum: u32 = occluders
                         .iter()
                         .map(|row| {
@@ -161,7 +170,13 @@ impl Replay {
                         .renderers
                         .iter()
                         .filter(|r| hid.contains(&r.slot))
-                        .map(|r| if r.group != 0 { r.group } else { 1_000_000 + r.slot })
+                        .map(|r| {
+                            if r.group != 0 {
+                                r.group
+                            } else {
+                                1_000_000 + r.slot
+                            }
+                        })
                         .collect();
                     assert!(expected_groups.len() as u32 <= *culled);
                     assert_eq!(groups, expected_groups, "{at}: the groups hidden");
@@ -228,7 +243,8 @@ fn the_stage_occludes_what_the_typescript_pass_occludes() {
                 let neighbors: Vec<u32> = w[1..].iter().map(|x| num(x)).collect();
                 let r = replay.as_mut().unwrap();
                 r.triangles.insert(id, errors.len() as u32);
-                r.host.geometry(id, &positions, &indices, &errors, &neighbors, diagonal);
+                r.host
+                    .geometry(id, &positions, &indices, &errors, &neighbors, diagonal);
             }
             "renderer" => {
                 let r = replay.as_mut().unwrap();
@@ -293,7 +309,12 @@ fn the_stage_occludes_what_the_typescript_pass_occludes() {
             }
             "input" => {
                 let r = replay.as_mut().unwrap();
-                r.host.input(num(w[1]) as usize, num(w[2]), num(w[3]) as u8, num(w[4]) as u8);
+                r.host.input(
+                    num(w[1]) as usize,
+                    num(w[2]),
+                    num(w[3]) as u8,
+                    num(w[4]) as u8,
+                );
             }
             "ran" => {
                 let r = replay.as_mut().unwrap();

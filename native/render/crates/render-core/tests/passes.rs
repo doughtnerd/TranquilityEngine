@@ -254,7 +254,11 @@ fn a_layer_the_host_draws_whole_is_neither_cleared_nor_drawn_in_either_seam() {
     assert_eq!(device.log().submits, 1);
     assert_eq!(scene.seam_leaving(&mut device, AFTER, 1 << 0), Status::Ok);
     assert_eq!(device.log().passes.len(), 1);
-    assert_eq!(device.log().submits, 1, "nothing to draw: no encoder, no submit");
+    assert_eq!(
+        device.log().submits,
+        1,
+        "nothing to draw: no encoder, no submit"
+    );
 
     // Layer 1 left: layer 0's still casters before the host's pass, its mover after; layer 1 untouched.
     scene.frame(|scene| scene.host.set_world(boxes[1], translation(1.0, 3.0, 0.0)));
@@ -272,7 +276,10 @@ fn a_layer_the_host_draws_whole_is_neither_cleared_nor_drawn_in_either_seam() {
     let (from, submits) = (device.log().passes.len(), device.log().submits);
     assert_eq!(scene.seam_leaving(&mut device, BEFORE, 0b11), Status::Ok);
     assert_eq!(scene.seam_leaving(&mut device, AFTER, 0b11), Status::Ok);
-    assert_eq!((device.log().passes.len(), device.log().submits), (from, submits));
+    assert_eq!(
+        (device.log().passes.len(), device.log().submits),
+        (from, submits)
+    );
 
     // No mask: both layers again, as before R59.
     scene.frame(|scene| scene.host.set_world(boxes[1], translation(1.0, 5.0, 0.0)));
@@ -280,7 +287,10 @@ fn a_layer_the_host_draws_whole_is_neither_cleared_nor_drawn_in_either_seam() {
     assert_eq!(scene.seam(&mut device, BEFORE), Status::Ok);
     assert_eq!(
         layers(&device, from),
-        [(0, Some(DepthLoad::Clear(1.0))), (1, Some(DepthLoad::Clear(1.0)))]
+        [
+            (0, Some(DepthLoad::Clear(1.0))),
+            (1, Some(DepthLoad::Clear(1.0)))
+        ]
     );
 }
 
