@@ -1464,6 +1464,47 @@ their own entries above.
   shader words in `DrawRecord` and `Of`, `Kinds::shaders()`, a `KeyTable` iterator: wave 2's step 0.**
 - **All eight tasks of wave 1 are merged** (C20, S0f, D8a, D21′, D24, W12a, H6 with H5's remainder, D2); C21
   runs. The batch on the whole and an independent review are in progress.
+- **The batch on the eight merges (`8fbaf1014`):** cargo **1,201 / 0**; null 47; node 433 (431 pass, 2 skipped);
+  tsc clean; Vitest core + guards 574 / 574; the player built; `shadows3d` (the scene reference proven),
+  `static3d` and `instances3d` on the GPU without a problem. **Browser: D8a's three cases pass, the first
+  time any of the pass runner ran on a GPU** (a kernel writes a host buffer, a full-screen draw reads it,
+  readbacks return both; an indirect dispatch runs the groups another pass wrote; four bars on the canvas).
+  D2's case made the mistake C20's and S0f's made (a local light's shadow on the floor before CM4, R78):
+  corrected the same way, passes; the composed caster modules compile on Tint with nothing said. **Three
+  failures in the batch were the coordinator's load, not the code:** the survey of old worktrees (72
+  `git status` runs and a content check) ran beside the browser cases; S0f's and D2's "the sun's shadow
+  returns in 60 s" read 302,873 changed pixels and W12a's `static3d` read 112 draws against 100; alone and
+  quiet all pass (worker against page 0.0000 levels). **Lesson: no disk-heavy work of the coordinator's beside
+  a browser run.** The sun's shadows not returning within 60 s under load is noted as a sighting to watch.
+- **The independent review of wave 1 (Opus, read-only), seven findings, none a blocker:**
+  1. *should fix* — the core's own page path keeps a mesh's CPU copy from the whole vertex block, streams
+     included (`render-wasm` `mesh_committing`; W12a fixed only the worker's page module): a mesh with a stream
+     and an odd vertex count is refused silently and picking misses it; with an even count the copy holds
+     stream bytes as vertices. And the core's `mesh_free` never forgets the CPU copy. **Fix task F-A.**
+  2. *should fix* — a pass spec's `each` stride is not checked against the device's dynamic-offset alignment
+     (256) nor the buffer's size; the null device accepts it and a GPU would lose the frame with two views.
+     **Fix task F-B**, with 5 and 6.
+  3. *should fix* — the harness's scene reference copies the core's own bias encodings and cascade fit: a wrong
+     bias agrees with itself, and for spot and point maps Babylon is no cross-check. Its rasteriser and
+     `SNAP_TEXELS` are independent and derived. **Wave 2 task H7:** a zero-bias fixture row with hand-computed
+     depths, and the bias transcribed from the design, not from the shaders.
+  4. *note* — an HLOD proxy whose opacity moves writes its block row each frame and any block write makes
+     batching re-list the whole World (also every render-origin move). Scheduled with the HLOD fade task.
+  5. *note* — two kinds sharing one key kind: the first's data layout wins silently (an assertion, F-B).
+  6. *note* — two comments state Unreal's practice as fact where the author said "from memory" (F-B).
+  7. *note* — `shader_key`'s export has only test callers until D19 (wave 3) calls it: accepted as the contract.
+  Seams it read and found consistent: D24's mesh bytes against W12a's, `mesh_free` with generations, R109's
+  dither per view, C20's classes against the cache, S0f's 31 layouts. Unread by it: every test file,
+  `scene.rs`, `colour.rs`, `gbuffer.rs`, `shadows.rs`, W12a's spare buffers on device loss.
+- **C21 reported (about 2 human-days, est.), not merged:** a kept cascade layer holds every caster of its box
+  whichever history drew it; the frame after a whole draw ran 4 still passes and runs 0; local faces of a
+  rangeless light are now keyed by the camera's near and far (a stale face before). Babylon has the cascade
+  defect too (not the reference there). Its finding became **R113a** (a kept pass's small-caster rule is a
+  function of the layer, never of the eye) and it is building that on the same branch.
+- **Old worktrees cleared (the owner's word, "Clear old worktrees"):** of 72 folders untouched since before
+  December, 38 registered and clean (branches kept), 31 unregistered whose every file is in the repository's
+  history and one empty are removed; two are kept because they hold files found nowhere else
+  (`game-engine-status-fa5a1d`: 5 skill exports; `great-edison-d2c0a0`: a `launch.json` and one source file).
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.
