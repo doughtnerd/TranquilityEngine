@@ -3,6 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { holdStation, installFrameSwitch } from "./page.mjs";
+import { parseStation } from "./stations.mjs";
 
 test("the frame switch is set when the player publishes the engine, before any World; the engine stays readable", () => {
   const g = {};
@@ -103,6 +104,17 @@ test("a station turns the camera from the pose the scene gave it, every time fro
   assert.deepEqual(b.cameras[0].rotation, [0, 0, 0, 1]);
   holdStation(engine, { name: "yaw-15pitch5", yaw: -15, pitch: 5 });
   assert.deepEqual(turns.slice(1), [["y", (-15 * Math.PI) / 180, "parent"], ["x", (5 * Math.PI) / 180, "self"]]);
+  delete globalThis.__mycoHarnessPoses;
+});
+
+test("a kind's own station moves the authored camera in world axes, then turns it; the next station starts from the authored pose", () => {
+  const { engine, turns } = fakeEngine();
+  delete globalThis.__mycoHarnessPoses;
+  const near = holdStation(engine, parseStation("near", { near: { move: [0, -1, 4], yaw: 10, says: "the LOD's first level" } }));
+  assert.deepEqual(near.cameras[0].position, [0, 1, -2]);
+  assert.deepEqual(turns, [["y", (10 * Math.PI) / 180, "parent"]]);
+  const back = holdStation(engine, parseStation("scene"));
+  assert.deepEqual(back.cameras[0].position, [0, 2, -6], "the move is not kept");
   delete globalThis.__mycoHarnessPoses;
 });
 

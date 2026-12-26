@@ -385,7 +385,7 @@ export const stepStation = (station, label) => `${station}@${label}`;
  * What one sequence step's capture recorded of the frames around it (`record`: run.mjs's capture record with `frame`,
  * shadows/page.mjs `captureOneFrame`'s answer, and `frameLog`, `installFrameLog`'s drain; `previous` the same arm and
  * load's previous step record, or null): `{ framesBefore, armed, logged, pipelinesMade, shadersMade,
- * framesWithPipelines, armedPipelines, armedShaders, deviceStates, warnings }`. `framesBefore`: engine frames run
+ * framesWithPipelines, armedPipelines, armedShaders, armedDrawCalls, armedTriangles, deviceStates, warnings }`. `framesBefore`: engine frames run
  * between the previous step's armed frame and this one's (null for the first step); `armed`: the frames the armed
  * capture spanned (1 when it held one engine frame); the sums are over the frames logged since the previous step's
  * capture, this one's armed frame included; `warnings` the `[myco]` warnings the page logged in that time.
@@ -407,6 +407,9 @@ export function stepFrames(record, previous = null) {
     framesWithPipelines: frames.filter((e) => e.pipelinesMade > 0).length,
     armedPipelines: armedEntry ? armedEntry.pipelinesMade : null,
     armedShaders: armedEntry ? armedEntry.shadersMade : null,
+    // The armed frame's draws (task H5): the core's count its indirect draws as kinds/lib.mjs `CORE_DRAWS_NOTE` says.
+    armedDrawCalls: armedEntry ? armedEntry.drawCalls ?? null : null,
+    armedTriangles: armedEntry ? armedEntry.triangles ?? null : null,
     deviceStates: [...new Set(frames.map((e) => e.deviceState).filter(Boolean))],
     warnings: [...new Set((log.warnings ?? []).map((w) => w.text))],
   };

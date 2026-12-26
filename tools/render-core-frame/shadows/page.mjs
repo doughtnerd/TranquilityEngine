@@ -492,8 +492,9 @@ export function shadowScene(engine) {
 /**
  * Installs the frame log on the page's global object `g` (an init script, before any page script): after each engine
  * frame (the first animation frame callback that sees the public clock's `Time.frameCount` move), what the public
- * figures say of it, `{ frame, pipelinesMade, shadersMade, drawCalls, deviceState }` (`Graphics.frameStats`, made in
- * that frame; `Graphics.deviceState`); and every `[myco]` warning the page logs (`console.warn`), with the frame it came
+ * figures say of it, `{ frame, pipelinesMade, shadersMade, drawCalls, triangles, deviceState }` (`Graphics.frameStats`,
+ * made in that frame, the core's indirect draws in its counts as kinds/lib.mjs `CORE_DRAWS_NOTE` says;
+ * `Graphics.deviceState`); and every `[myco]` warning the page logs (`console.warn`), with the frame it came
  * in. `g.__mycoFrameLog.drain()` reads the figures once more (the frame just drawn), returns `{ frames, warnings }`
  * since the last drain, and empties both. Nothing public says whether pipelines are still compiling or a frame was not
  * ready; the log reads only what is.
@@ -510,7 +511,7 @@ export function installFrameLog(g) {
       if (typeof frame !== "number" || frame === state.last) return;
       state.last = frame;
       const s = m.Graphics?.frameStats ?? {};
-      state.frames.push({ frame, pipelinesMade: s.pipelinesMade ?? null, shadersMade: s.shadersMade ?? null, drawCalls: s.drawCalls ?? null, deviceState: m.Graphics?.deviceState ?? null });
+      state.frames.push({ frame, pipelinesMade: s.pipelinesMade ?? null, shadersMade: s.shadersMade ?? null, drawCalls: s.drawCalls ?? null, triangles: s.triangles ?? null, deviceState: m.Graphics?.deviceState ?? null });
       if (state.frames.length > LIMIT) state.frames.shift();
     } catch {
       // no World yet
