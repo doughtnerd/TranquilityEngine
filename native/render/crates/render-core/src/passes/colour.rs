@@ -586,10 +586,11 @@ pub fn setup(
         state.used = (2 + at) * UNIFORM_STRIDE as usize;
     }
 
-    // the keys, once group 3 is on the device beside the shared layouts
-    state.depth = graph.created(names::DEPTH);
+    // the keys, once group 3 is on the device beside the shared layouts; the depths the geometry pass made, the shared
+    // one and each own set's (its view's instance, V1b)
+    state.depth = graph.created_in(names::DEPTH, 0);
     for k in 1..=targets.count() {
-        state.own_depth[k - 1] = graph.created(OwnTargets::names(k).depth);
+        state.own_depth[k - 1] = graph.created_in(names::DEPTH, OwnTargets::view(k));
     }
     let any_depth = state.depth || state.own_depth.contains(&true);
     let ready = state.generation != 0 && state.made_for == state.generation;
@@ -620,26 +621,26 @@ pub fn setup(
     }
     state.pass = pass.id();
 
-    // each own set's: its scene colour at its view's rectangle's size, cleared to the view's background, over its own
-    // depth
+    // each own set's, in its graph view (V1b): its scene colour at its texture's size, cleared to the view's background,
+    // over its own depth (its view's instance)
     for k in 1..=targets.count() {
         if !views.iter().any(|view| targets.of(view.view) == k) {
             continue;
         }
         let [width, height] = targets.size(k);
-        let names = OwnTargets::names(k);
         let mut pass = graph.add_pass(keys::Pass::Colour.name());
-        pass.create(
-            names.scene_colour,
-            TextureDecl::new(format, Size::Fixed { width, height }),
-        )
-        .colour(
-            names.scene_colour,
-            ColorLoad::Clear(state.own_clear[k - 1]),
-            true,
-        );
+        pass.view(OwnTargets::view(k))
+            .create(
+                names::SCENE_COLOUR,
+                TextureDecl::new(format, Size::Fixed { width, height }),
+            )
+            .colour(
+                names::SCENE_COLOUR,
+                ColorLoad::Clear(state.own_clear[k - 1]),
+                true,
+            );
         if state.own_depth[k - 1] {
-            pass.depth(names.depth, DepthLoad::Load, true);
+            pass.depth(names::DEPTH, DepthLoad::Load, true);
         }
         state.own[k - 1] = pass.id();
     }
@@ -1039,9 +1040,10 @@ pub fn execute<D: Device>(
     let Ok(encoder) = frame.device.encoder_begin(PASS_LABEL) else {
         return Status::Device;
     };
-    let mut timed = Some(timing);
     let mut result = Ok(());
     for (set, pass) in passes.into_iter().enumerate() {
+        // each set's first device pass is timed under the pass's one name, which the host sums (V1b)
+        let mut timed = Some(timing);
         let groups = (lighting, fill_group, scene_groups);
         result = draw_set(state, scene, frame, encoder, groups, set, pass, &mut timed);
         if result.is_err() {
@@ -1058,8 +1060,8 @@ pub fn execute<D: Device>(
 
 /// Records the views of set `set` (0: the shared targets, each view filled and drawn in its rectangle; `k`: own set
 /// `k`, its view over the whole of its targets, its background the pass's clear) into `pass`'s targets, in one device
-/// pass or more. `groups` are the lights', the fill's and the scene's. The first device pass of the frame carries
-/// `timed` (taken).
+/// pass or more. `groups` are the lights', the fill's and the scene's. The set's first device pass carries `timed`
+/// (taken).
 #[allow(clippy::too_many_arguments)]
 fn draw_set<D: Device>(
     state: &mut ColourState,

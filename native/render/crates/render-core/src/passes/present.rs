@@ -50,7 +50,7 @@ use super::rect::view_pixels;
 use super::scene::{own_targets, OwnTargets, MAX_OWN};
 use super::CoreFrame;
 use crate::gpu::{BindEntry, Label};
-use crate::graph::{names, GraphState, PassId};
+use crate::graph::{names, Access, GraphState, PassId, Subresource};
 use crate::pipeline::{keys, PipelineSource, Pipelines, NO_SLOT};
 use crate::FrameContext;
 
@@ -72,8 +72,10 @@ const MAX_COMMANDS: usize = 5 * MAX_VIEWS;
 /// The pass's own key values start here: a key's local value is this plus a surface format's code
 /// ([`format_code`]), so the values below it (0 to 255) are no pipeline of this pass.
 const KEY_BASE: u32 = 0x100;
-/// A key's bit (task V1): the view's finish is its own set's, the size of its rectangle, read through the triangle's
-/// coordinates across the viewport (`vs_view`, `fs_view`) rather than at the surface's pixel.
+/// A key's bit (task V1): the view's finish is its own set's (its graph view's instance, V1b), the size Babylon gives
+/// the camera's texture (`rect::view_target_size`), read through the triangle's coordinates across the viewport
+/// (`vs_view`, `fs_view`) rather than at the surface's pixel, so it is stretched over its rectangle on the canvas
+/// (`rect::view_pixels`) as Babylon's finish pass stretches it.
 const KEY_OWN: u32 = 0x200;
 /// With [`KEY_OWN`]: the view draws over the views before it, its finish's alpha its coverage (Babylon's
 /// `ALPHA_COMBINE` for a camera after the first that does not clear, `postChain.ts` 233).
@@ -504,7 +506,7 @@ pub fn setup(
     let clears = unsafe { views.column(View::clear) };
     for row in 0..rows.min(clears.len()) {
         let k = targets.of(row as u32);
-        if k == 0 || state.own[k - 1] || !graph.created(OwnTargets::names(k).finish) {
+        if k == 0 || state.own[k - 1] || !graph.created_in(names::FINISH, OwnTargets::view(k)) {
             continue;
         }
         state.own[k - 1] = true;
@@ -519,11 +521,17 @@ pub fn setup(
             }
         }
     }
+    // the shared finish (view 0's) and each own set's (its graph view's instance, V1b)
     let mut pass = graph.add_pass(keys::Pass::Present.name());
     pass.sample(names::FINISH);
     for k in 1..=MAX_OWN {
         if state.own[k - 1] {
-            pass.sample(OwnTargets::names(k).finish);
+            pass.access_view(
+                names::FINISH,
+                OwnTargets::view(k),
+                Access::Sampled,
+                Subresource::WHOLE,
+            );
         }
     }
     state.pass = pass.id();
@@ -536,7 +544,15 @@ pub fn execute<D: Device>(state: &mut PresentState, frame: &mut CoreFrame<'_, D>
     let Some(targets) = frame.graph.targets(state.pass) else {
         return Status::Ok;
     };
-    let Some(finish) = targets.read(names::FINISH) else {
+    // a finish the pass samples, by graph view (0: the shared one; `k`: own set `k`'s)
+    let finish_of = |view: u16| {
+        targets
+            .reads
+            .iter()
+            .find(|read| read.name == names::FINISH && read.view == view)
+            .map(|read| read.texture)
+    };
+    let Some(finish) = finish_of(0) else {
         return Status::Ok;
     };
     let Some(at) = state.find(state.current) else {
@@ -575,7 +591,7 @@ pub fn execute<D: Device>(state: &mut PresentState, frame: &mut CoreFrame<'_, D>
     let mut finishes = [Some(finish); 1 + MAX_OWN];
     for k in 1..=MAX_OWN {
         finishes[k] = if state.own[k - 1] {
-            targets.read(OwnTargets::names(k).finish)
+            finish_of(OwnTargets::view(k))
         } else {
             None
         };

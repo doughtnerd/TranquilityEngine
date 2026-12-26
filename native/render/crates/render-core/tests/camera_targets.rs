@@ -5,7 +5,9 @@
 //! targets of its own, its rectangle's size, and present composes the views in camera order, an own view replacing what
 //! is under it where its camera clears and drawn over by its coverage where it does not (Babylon: each camera its own
 //! targets, `frameGraph.ts` 6-7, `geometryPasses.ts` 65-82; `postChain.ts` 233); own targets no view needs any more
-//! are given back.
+//! are given back. Task V1b: an own set is the graph's view `k` (its targets labelled `<pass>/target.<k>/<name>`), as
+//! many as six stacked cameras have, each set's passes timed under the pass's one name; a view's rectangle on the
+//! canvas and its texture's size are Babylon's (`passes/rect.rs`).
 
 mod gbuffer_host;
 
@@ -37,6 +39,9 @@ const PRESENT: &str = "present/canvas/surface";
 /// handle.
 fn host_with(device: &mut Watched, views: &[[f32; 4]]) -> (Host, u32) {
     let mut host = Host::new();
+    // room for every view and its geometry pass row
+    host.capacities.views = host.capacities.views.max(views.len() as u32);
+    host.capacities.passes = host.capacities.passes.max(views.len() as u32);
     host.views = views.iter().map(|&rect| ViewRow::camera(rect)).collect();
     host.begin();
     let mesh = host.cube(device);
@@ -133,13 +138,13 @@ fn made(device: &Watched, name: &str) -> Vec<(TextureId, [u32; 2])> {
         .collect()
 }
 
-/// Every texture made for an own set (a name numbered `#k`).
+/// Every texture made for an own set (a graph view's instance, labelled `<pass>/target.<k>/<name>`).
 fn own_textures(device: &Watched) -> Vec<TextureId> {
     device
         .inner
         .log()
         .made_of(MadeKind::Texture)
-        .filter(|made| made.label.contains('#'))
+        .filter(|made| made.label.contains("/target."))
         .map(|made| TextureId(made.id))
         .collect()
 }
@@ -205,19 +210,19 @@ fn a_view_inside_another_draws_into_targets_of_its_own_and_is_presented_after_it
 
     // its targets: the shared ones' formats at its rectangle's size
     for name in [
-        "depth#1",
-        "gbuffer.normal#1",
-        "gbuffer.albedo#1",
-        "scene_colour#1",
-        "finish#1",
+        "target.1/depth",
+        "target.1/gbuffer.normal",
+        "target.1/gbuffer.albedo",
+        "target.1/scene_colour",
+        "target.1/finish",
     ] {
         let textures = made(&device, name);
         assert_eq!(textures.len(), 1, "{name} made once");
         assert_eq!(textures[0].1, [160, 90], "{name}");
     }
-    let depth = made(&device, "depth#1")[0].0;
-    let scene_colour = made(&device, "scene_colour#1")[0].0;
-    let finish = made(&device, "finish#1")[0].0;
+    let depth = made(&device, "target.1/depth")[0].0;
+    let scene_colour = made(&device, "target.1/scene_colour")[0].0;
+    let finish = made(&device, "target.1/finish")[0].0;
 
     // the geometry: the shared pass draws the first view in its rectangle, the own pass the inset over the whole of
     // its targets
@@ -323,8 +328,8 @@ fn three_stacked_views_each_draw_into_targets_of_their_own_and_are_presented_in_
     let views = [WHOLE, [0.1, 0.4, 0.5, 0.5], [0.2, 0.6, 0.2, 0.2]];
     let (mut host, surface) = host_with(&mut device, &views);
     let log = settled(&mut host, &mut device, surface, &[BLUE, NONE, RED]);
-    assert_eq!(made(&device, "finish#1")[0].1, [320, 180]);
-    assert_eq!(made(&device, "finish#2")[0].1, [128, 72]);
+    assert_eq!(made(&device, "target.1/finish")[0].1, [320, 180]);
+    assert_eq!(made(&device, "target.2/finish")[0].1, [128, 72]);
     for label in [GBUFFER, COLOUR, TONEMAP] {
         assert_eq!(passes_of(&log, label).len(), 3, "{label}");
     }
@@ -342,6 +347,86 @@ fn three_stacked_views_each_draw_into_targets_of_their_own_and_are_presented_in_
             ([128, 72, 128, 72], "present/view/bgra8unorm"),
         ]
     );
+}
+
+#[test]
+fn six_stacked_views_each_but_the_first_draw_into_a_graph_view_of_their_own_each_set_timed() {
+    // V1b: past V1's four sets; each view inside the one before
+    let mut device = Watched::new();
+    let views: Vec<[f32; 4]> = (0..6)
+        .map(|at| {
+            let inset = 0.05 * at as f32;
+            [inset, inset, 1.0 - 2.0 * inset, 1.0 - 2.0 * inset]
+        })
+        .collect();
+    let (mut host, surface) = host_with(&mut device, &views);
+    let clears = [BLUE, RED, NONE, RED, NONE, RED];
+    let log = settled(&mut host, &mut device, surface, &clears);
+    for k in 1..=5 {
+        let finish = made(&device, &format!("target.{k}/finish"));
+        assert_eq!(finish.len(), 1, "set {k}'s finish made once");
+        let side = 1.0 - 0.1 * k as f32;
+        let want = [
+            (side * 640.0 + 0.5).floor() as u32,
+            (side * 360.0 + 0.5).floor() as u32,
+        ];
+        assert_eq!(finish[0].1, want, "set {k}");
+        assert_eq!(
+            made(&device, &format!("target.{k}/depth")).len(),
+            1,
+            "set {k}"
+        );
+    }
+    assert!(made(&device, "target.6/finish").is_empty());
+    assert_eq!(
+        own_textures(&device).len(),
+        5 * 8,
+        "eight targets a set, five sets"
+    );
+    for label in [GBUFFER, COLOUR, TONEMAP] {
+        let passes = passes_of(&log, label);
+        assert_eq!(passes.len(), 6, "{label}: the shared pass and five sets'");
+        // every set's pass is timed, under the pass's one name (the host sums them)
+        let tags: Vec<_> = passes.iter().map(|pass| pass.timestamp).collect();
+        assert!(tags.iter().all(|tag| tag.is_some()), "{label}: {tags:?}");
+        assert!(
+            tags.windows(2).all(|pair| pair[0] == pair[1]),
+            "{label}: one name, {tags:?}"
+        );
+    }
+    let drawn = presented(&device, &log);
+    assert_eq!(drawn.len(), 6, "every camera presented, in camera order");
+    assert_eq!(drawn[0].1, "present/canvas/bgra8unorm");
+    for (at, (_, label, entry)) in drawn.iter().enumerate().skip(1) {
+        let want = if clears[at][3] >= 0.5 { "view" } else { "over" };
+        assert_eq!(label, &format!("present/{want}/bgra8unorm"), "camera {at}");
+        assert_eq!(entry, "fs_view");
+    }
+}
+
+#[test]
+fn a_fractional_rectangle_is_babylons_on_the_canvas_and_its_texture_is_babylons_size() {
+    // the cameras3d fixture's inset, on 640 × 360: 422.4 + 204.8 across, 223.2 + 122.4 up from the bottom; Babylon floors
+    // each of the four (`webgpuEngine.pure.js` `_applyViewport`) and sizes the camera's texture by rounding its sides
+    // (`cameraView.ts` `viewSize`)
+    let mut device = Watched::new();
+    let (mut host, surface) = host_with(&mut device, &[WHOLE, [0.66, 0.62, 0.32, 0.34]]);
+    let log = settled(&mut host, &mut device, surface, &[BLUE, RED]);
+    for name in ["target.1/depth", "target.1/scene_colour", "target.1/finish"] {
+        assert_eq!(made(&device, name)[0].1, [205, 122], "{name}");
+    }
+    let drawn = presented(&device, &log);
+    assert_eq!(drawn[1].0, [422, 15, 204, 122]);
+    // its own passes draw over the whole of its texture
+    for label in [GBUFFER, COLOUR, TONEMAP] {
+        let own = passes_of(&log, label)[1];
+        assert!(
+            own.draws
+                .iter()
+                .all(|draw| draw.scissor == Some([0, 0, 205, 122])),
+            "{label}"
+        );
+    }
 }
 
 #[test]

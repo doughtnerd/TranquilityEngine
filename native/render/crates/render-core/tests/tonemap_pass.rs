@@ -194,9 +194,11 @@ fn each_draw_is_a_fullscreen_triangle_of_the_agx_pipeline_reading_the_scene_colo
 }
 
 #[test]
-fn each_view_draws_in_its_rounded_rectangle_with_a_scissor_and_two_halves_of_an_odd_width_meet() {
+fn each_view_draws_in_its_floored_rectangle_with_a_scissor_and_two_halves_of_an_odd_width_do_not_overlap(
+) {
     // the ruling on where a view draws: the view's rectangle in whole pixels (`passes/rect.rs`), a viewport and a
-    // scissor; two halves of a 641-pixel surface share the edge at 321, so no column is drawn twice or left out
+    // scissor; V1b: Babylon's rounding, x and the width each floored, so two halves of a 641-pixel surface are 320
+    // each, from 0 and from 320, and the last column is drawn by neither, as Babylon's split screen leaves it
     let mut core = common::core();
     core.graph.set_surface_size(641, 361);
     let mut device = NullDevice::new();
@@ -214,12 +216,12 @@ fn each_view_draws_in_its_rounded_rectangle_with_a_scissor_and_two_halves_of_an_
         rects,
         [
             (
-                Some([0.0, 0.0, 321.0, 361.0, 0.0, 1.0]),
-                Some([0, 0, 321, 361])
+                Some([0.0, 0.0, 320.0, 361.0, 0.0, 1.0]),
+                Some([0, 0, 320, 361])
             ),
             (
-                Some([321.0, 0.0, 320.0, 361.0, 0.0, 1.0]),
-                Some([321, 0, 320, 361])
+                Some([320.0, 0.0, 320.0, 361.0, 0.0, 1.0]),
+                Some([320, 0, 320, 361])
             ),
         ]
     );

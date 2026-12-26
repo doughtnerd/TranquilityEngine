@@ -59,7 +59,7 @@ use render_shader::geometry::{
     MATERIAL_TEXTURES, VIEW_BYTES,
 };
 
-use super::rect::view_pixels;
+use super::rect::{view_pixels, view_target_size};
 use super::CoreFrame;
 use crate::gpu::{BindEntry, Label, PooledBuffer};
 use crate::graph::GraphState;
@@ -1332,57 +1332,36 @@ pub(super) fn feature(handed: u32) -> &'static str {
 // Which targets a camera draws into (task V1, ruling R85 of `docs/plans/2026-12-core-frame-cm2.md`).
 // ---------------------------------------------------------------------------------------------------------------------
 
-/// The own-target sets a frame has at most. A view the rule gives its own targets past these draws into the shared
-/// ones, as every view did before V1 (the host's `overlappingCameras` row can say so for a frame with more).
-pub(super) const MAX_OWN: usize = 4;
+/// What one own-target set makes in the graph: its depth, the five G-buffer planes, its scene colour and its finish.
+const SET_RESOURCES: usize = 8;
+
+/// The own-target sets a frame has at most (task V1b): own set `k` is the graph's view `k` (its passes are declared
+/// in it, [`OwnTargets::view`]), so as many as the graph has views beside the frame's own (`graph::MAX_VIEWS`, 16),
+/// and as many as fit in the graph's room for a frame's resources (`graph::MAX_RESOURCES`, 64) beside the shared set
+/// and the shadow maps' names (`graph::names::SHADOW_FORMATS`): six. A view the rule gives its own targets past these
+/// draws into the shared ones, in its rectangle, as every view did before V1: over the views before it, its background
+/// filled there.
+pub(super) const MAX_OWN: usize = {
+    let by_views = crate::graph::MAX_VIEWS as usize - 1;
+    let by_room =
+        (crate::graph::MAX_RESOURCES - crate::graph::names::SHADOW_FORMATS.len() - SET_RESOURCES)
+            / SET_RESOURCES;
+    if by_views < by_room {
+        by_views
+    } else {
+        by_room
+    }
+};
 /// The view rows the rule reads at most: the cull's (a view past it has no visibility bit either).
 const RULE_VIEWS: usize = crate::cull::MAX_VIEWS as usize;
 /// `View.kind`s that draw on a canvas in their rectangle: camera 0, scene view 2, preview 3 (a render texture's view, 1,
 /// and a probe's, 4, draw into targets of their own). The tone map and present draw these; the rule reads these.
 pub(super) const CANVAS_KINDS: [u8; 3] = [0, 2, 3];
 
-/// The graph's names of one own-target set: the shared names (`graph::names`) with `#k`, so a capture finds them by
-/// label as `<pass>/target/<name>#k`. The formats are the shared names' ([`OwnNames::format`]).
-#[derive(Clone, Copy, Debug)]
-pub(super) struct OwnNames {
-    pub depth: &'static str,
-    /// The geometry pass's colour targets, by location (`passes/gbuffer.rs`' `COLOUR_TARGETS`).
-    pub gbuffer: [&'static str; 5],
-    pub scene_colour: &'static str,
-    pub finish: &'static str,
-}
-
-macro_rules! own_names {
-    ($k:literal) => {
-        OwnNames {
-            depth: concat!("depth#", $k),
-            gbuffer: [
-                concat!("gbuffer.view_depth#", $k),
-                concat!("gbuffer.normal#", $k),
-                concat!("gbuffer.velocity#", $k),
-                concat!("gbuffer.reflectivity#", $k),
-                concat!("gbuffer.albedo#", $k),
-            ],
-            scene_colour: concat!("scene_colour#", $k),
-            finish: concat!("finish#", $k),
-        }
-    };
-}
-
-/// Set `k`'s names at `OWN_NAMES[k - 1]`.
-pub(super) const OWN_NAMES: [OwnNames; MAX_OWN] =
-    [own_names!(1), own_names!(2), own_names!(3), own_names!(4)];
-
-impl OwnNames {
-    /// The format of `name`, one of these names: the shared name's it stands for.
-    pub fn format(name: &str) -> Option<render_device::TextureFormat> {
-        let base = name.split_once('#').map_or(name, |(base, _)| base);
-        crate::graph::names::format(base)
-    }
-}
-
 /// The rule's answer for a frame ([`own_targets`]): each view row's set (0: the surface's shared targets; `k` in
-/// `1..=MAX_OWN`: own set `k`) and each own set's size in pixels.
+/// `1..=MAX_OWN`: own set `k`) and each own set's size in pixels. Own set `k`'s targets are the shared names
+/// (`graph::names`) in the graph's view `k` ([`OwnTargets::view`]): instances of their own, of the shared formats,
+/// labelled `<pass>/target.<k>/<name>` (`depth`, `gbuffer.*`, `scene_colour`, `finish`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct OwnTargets {
     set: [u8; RULE_VIEWS],
@@ -1413,26 +1392,28 @@ impl OwnTargets {
         usize::from(self.count)
     }
 
-    /// Own set `k`'s size in pixels: its view's rectangle's (`passes/rect.rs`' rounding).
+    /// Own set `k`'s size in pixels: its view's texture's (`passes/rect.rs`' [`view_target_size`], Babylon's
+    /// `viewSize`), which present stretches over its rectangle on the canvas ([`view_pixels`]).
     pub fn size(&self, k: usize) -> [u32; 2] {
         self.size[k - 1]
     }
 
-    /// Own set `k`'s names.
-    pub fn names(k: usize) -> &'static OwnNames {
-        &OWN_NAMES[k - 1]
+    /// The graph's view own set `k` is (`PassBuilder::view`, `PassBuilder::access_view`): `k`.
+    pub fn view(k: usize) -> u16 {
+        k as u16
     }
 }
 
 /// Whether two rectangles in pixels (x, y, width, height) share a pixel. Rectangles that only touch (split screen's
-/// shared edge, which `view_pixels` rounds to one column) do not.
+/// shared edge, which `view_pixels` floors apart) do not.
 fn overlap(a: [u32; 4], b: [u32; 4]) -> bool {
     a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3]
 }
 
 /// **The rule, in one place** (task V1, ruling R85): a canvas view ([`CANVAS_KINDS`]) whose rectangle in pixels shares
 /// a pixel with an earlier canvas view's, in row order (the cameras' order: depth, then the World's), gets targets of
-/// its own, the size of its rectangle; every other view draws into the surface's shared targets in its rectangle. So
+/// its own (up to [`MAX_OWN`] sets), the size Babylon gives a camera's texture ([`view_target_size`]); every other view
+/// draws into the surface's shared targets in its rectangle ([`view_pixels`]). So
 /// split screen and disjoint insets cost nothing more, and a picture-in-picture, a mirror or a minimap drawn over the
 /// main view gets its own depth, G-buffer, scene colour and finish, which present composes over the views before it.
 /// The first view always shares. Babylon's path gives every camera targets of its own (`geometryPasses.ts` 65-73,
@@ -1449,14 +1430,17 @@ pub(super) fn own_sets(kinds: &[u8], rects: &[[f32; 4]], size: [u32; 2]) -> OwnT
         if !CANVAS_KINDS.contains(&kinds[row]) {
             continue;
         }
-        let Some(rect) = view_pixels(rects[row], size) else {
+        let (Some(rect), Some(texture)) = (
+            view_pixels(rects[row], size),
+            view_target_size(rects[row], size),
+        ) else {
             continue;
         };
         let overlaps = seen[..seen_count]
             .iter()
             .any(|&earlier| overlap(earlier, rect));
         if overlaps && out.count() < MAX_OWN {
-            out.size[out.count()] = [rect[2], rect[3]];
+            out.size[out.count()] = texture;
             out.count += 1;
             out.set[row] = out.count;
         }
@@ -1483,9 +1467,8 @@ pub(super) fn own_targets(frame: &FrameContext, size: [u32; 2]) -> OwnTargets {
 
 #[cfg(test)]
 mod own_target_tests {
-    use super::{own_sets, OwnNames, OwnTargets, MAX_OWN, OWN_NAMES};
+    use super::{own_sets, OwnTargets, MAX_OWN, SET_RESOURCES};
     use alloc::vec::Vec;
-    use render_device::TextureFormat;
 
     const WHOLE: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
     const LEFT: [f32; 4] = [0.0, 0.0, 0.5, 1.0];
@@ -1562,26 +1545,41 @@ mod own_target_tests {
     }
 
     #[test]
-    fn an_own_sets_names_are_the_shared_ones_numbered_in_the_shared_formats() {
-        assert_eq!(OWN_NAMES[0].depth, "depth#1");
-        assert_eq!(OWN_NAMES[3].finish, "finish#4");
-        assert_eq!(
-            OwnNames::format(OWN_NAMES[1].depth),
-            Some(TextureFormat::Depth32Float)
+    fn six_stacked_views_each_but_the_first_get_a_set_of_their_texture_size() {
+        // V1b: past V1's four, every view over an earlier one has its own set
+        let rects: Vec<[f32; 4]> = (0..6)
+            .map(|at| {
+                let inset = 0.05 * at as f32;
+                [inset, inset, 1.0 - 2.0 * inset, 1.0 - 2.0 * inset]
+            })
+            .collect();
+        let t = own_sets(&[0; 6], &rects, [1280, 720]);
+        assert_eq!(sets(&t, 6), [0, 1, 2, 3, 4, 5]);
+        assert_eq!(t.count(), 5);
+        // Babylon's `viewSize`: each side rounded (0.8 × 1280 = 1024, 0.8 × 720 = 576; 0.5 × 1280, 0.5 × 720)
+        assert_eq!(t.size(2), [1024, 576]);
+        assert_eq!(t.size(5), [640, 360]);
+        // a set's rectangle on the canvas and its texture differ by Babylon's rounding: the fixture's inset is 409
+        // pixels across and 410 texels
+        let t = own_sets(
+            &[0, 0],
+            &[[0.0, 0.0, 1.0, 1.0], [0.66, 0.62, 0.32, 0.34]],
+            [1280, 720],
         );
-        assert_eq!(
-            OwnNames::format(OWN_NAMES[1].gbuffer[1]),
-            Some(TextureFormat::Rgba16Float)
-        );
-        assert_eq!(
-            OwnNames::format(OWN_NAMES[2].finish),
-            Some(TextureFormat::Rgba8Unorm)
-        );
-        for names in &OWN_NAMES {
-            for name in names.gbuffer {
-                assert!(OwnNames::format(name).is_some(), "{name}");
-            }
+        assert_eq!(t.size(1), [410, 245]);
+    }
+
+    #[test]
+    fn an_own_set_is_the_graphs_view_of_its_number_and_the_sets_fit_the_graphs_room() {
+        for k in 1..=MAX_OWN {
+            assert_eq!(usize::from(OwnTargets::view(k)), k);
         }
+        assert!(MAX_OWN < usize::from(crate::graph::MAX_VIEWS));
+        assert!(
+            (MAX_OWN + 1) * SET_RESOURCES + crate::graph::names::SHADOW_FORMATS.len()
+                <= crate::graph::MAX_RESOURCES
+        );
+        assert_eq!(MAX_OWN, 6);
     }
 }
 
