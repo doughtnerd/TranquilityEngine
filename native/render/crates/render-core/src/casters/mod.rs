@@ -14,7 +14,9 @@
 //!    for each submesh of its batch (`Batch.submesh_count`; `submesh` counts from 0 inside the batch). Built on a
 //!    frame whose settings have `frame_flags::CASTER_FEED` (ADR 0829's switch); without it the table is empty.
 //! 2. **The moved list** (table 12): the rows whose `moved` flag is set.
-//! 3. **The cascade passes** (kind 2), whether or not the rows are built: see [`cascades`].
+//! 3. **The cascade passes** (kind 2), whether or not the rows are built: see [`cascades`]. *(Task C7a.)* With them
+//!    the local lights' views (kind 3 a spot map, kind 4 a point light's face, the core frame's plan's rows), by the
+//!    same rule over their cascade view rows ([`CastersOut::local_passes`]).
 //! 4. *(Task C18.)* **The local lights' face lists**, while the page has them on and the light stage ran: for each
 //!    shadowed spot and point light, each face's instances of the casters pass, in [`CastersOut::local`]: see
 //!    [`local`]. Off, or with no such light, nothing of the frame differs.
@@ -162,6 +164,11 @@ const fn group_of(column: usize) -> u8 {
 
 const PASS_CASTERS: u8 = constant("PASS_KIND_CASTERS") as u8;
 const PASS_CASCADE: u8 = constant("PASS_KIND_CASCADE") as u8;
+/// *(Task C7a.)* A spot light's map and a point light's face: built as the cascades are ([`cascades::build`]).
+const PASS_LOCAL_SPOT: u8 = constant("PASS_KIND_LOCAL_SPOT") as u8;
+const PASS_LOCAL_POINT: u8 = constant("PASS_KIND_LOCAL_POINT_FACE") as u8;
+/// The kinds whose ranges the stage builds, the cascades first.
+const SHADOW_VIEWS: [u8; 3] = [PASS_CASCADE, PASS_LOCAL_SPOT, PASS_LOCAL_POINT];
 const TRANSFORM: u8 = group_of(Drawable::world.index());
 const MESH: u8 = group_of(Drawable::mesh.index());
 const FLAGS: u8 = group_of(Drawable::flags.index());
@@ -293,6 +300,9 @@ pub struct CastersOut {
     pub casters_pass: u32,
     /// How many passes of kind 2 the frame has.
     pub cascade_passes: u32,
+    /// *(Task C7a.)* How many passes of kinds 3 and 4 (a spot light's map, a point light's face) the frame has: their
+    /// ranges are built after batching's as the cascades' are, by the same rule over their cascade view rows.
+    pub local_passes: u32,
     /// Caster rows left out: table 11 was full, or no id was left.
     pub casters_left_out: u32,
     /// Cascade ranges left out: table 10 was full, or the streams were.
@@ -316,6 +326,7 @@ impl Default for CastersOut {
             moved: 0,
             casters_pass: NO_PASS,
             cascade_passes: 0,
+            local_passes: 0,
             casters_left_out: 0,
             ranges_left_out: 0,
             instances_left_out: 0,
@@ -901,7 +912,7 @@ pub fn run_with(
             &passes.column(Pass::view)[..pass_count],
         )
     };
-    let any_cascade = p_kind.contains(&PASS_CASCADE);
+    let any_cascade = p_kind.iter().any(|kind| SHADOW_VIEWS.contains(kind));
     // the rows written since batching have no span of batching's: empty until the cascades' below
     let spans_before = span_count;
     let span_count = pass_count.min(state.spans.len());
@@ -957,7 +968,7 @@ pub fn run_with(
             },
         };
         cascades::build(
-            PASS_CASCADE,
+            &SHADOW_VIEWS,
             &mut tables,
             source,
             (base_ranges, base_entries),
@@ -994,6 +1005,7 @@ pub fn run_with(
         moved: moved_count,
         casters_pass: casters_pass.map_or(NO_PASS, |pass| pass as u32),
         cascade_passes: built.passes,
+        local_passes: built.local_passes,
         casters_left_out: left_out,
         ranges_left_out: built.ranges_left_out,
         instances_left_out: built.instances_left_out,

@@ -1,0 +1,212 @@
+// The shadow casters of a local light's map (task C7a; ADR 0827): a spot light's map (depth only) or one face of a
+// point light's cube (the normalised distance to the light in red, with a depth buffer), one layer of the frame
+// graph's `shadow.spot` or `shadow.point`, instanced.
+//
+// The arithmetic is Babylon's shadow map shader's for a `ShadowGenerator` of a spot or point light, in its order
+// (Babylon.js 9.32, `ShadersWGSL/shadowMap.vertex.js`, `ShadersInclude/shadowMapVertexNormalBias.js`,
+// `shadowMapVertexMetric.js`, `shadowMapFragment.js`), with the defines the engine's generators get
+// (`babylon/shadowPasses.ts` `shadowFilter`; `Lights/Shadows/shadowGenerator.js` `_prepareShadowDefines`, 1110 to 1122):
+//
+// - `SM_DIRECTIONINLIGHTDATA` 0 (not a directional light): the normal bias leans each vertex away from the light's
+//   position, `lightDataSM` the light's place (`shadowGenerator.js` 953), not from a direction (the cascades' caster,
+//   `caster.wgsl`, has the other branch).
+// - A spot light is filtered by PCF or PCSS: `SM_DEPTHTEXTURE` 1, the map is the depth attachment, the depth bias added
+//   to the clip depth in the vertex stage, halved for WebGPU's 0-to-1 depth (`BIASFACTOR` 0.5); `SM_USEDISTANCE` 0;
+//   no depth clamp (only the cascaded generator has one). PCF turns colour writes off (`shadowGenerator.js` 757): no
+//   colour target.
+// - A point light's `filter` setter turns PCF and PCSS into Poisson sampling on a cube (`shadowGenerator.js` 153 to
+//   171): `SM_DEPTHTEXTURE` 0 (no depth bias in the vertex stage), `SM_USEDISTANCE` 1 (`needCube`), `SM_FLOAT` 1 (half
+//   float): the fragment writes `vec4(depthSM, 1, 1, 1)`, `depthSM` the distance from the light over its depth range
+//   plus the depth bias, unclamped.
+//
+// Where a line looks as if it could be simpler (the normal divided by the squared axis lengths, the root of
+// `1 - n_dot_l * n_dot_l` kept from going below 0), it is the cascades' caster's line, kept the same.
+//
+// Variants are cut by the lines `#ifdef NAME`, `#else` and `#endif`, which the pass resolves before the text reaches
+// the device (`passes/shader.rs`): NORMAL (the mesh has normals), CUTOUT (the material tests an alpha texture; the
+// mesh has a UV set), FADE (the batch crossfades), TURN (with CUTOUT: the UV set turns before its scale and offset),
+// POINT (a point light's face: the distance in red), OVER (with POINT: the movers of a face drawn over its restored
+// still casters, keeping the nearer distance: Babylon blends them by the minimum, `localShadows.ts` head; here the
+// still casters' distance is read from the face's cache layer and a farther mover's fragment is discarded, which leaves
+// the same texel), FRAGMENT (the variant has a fragment stage: CUTOUT, FADE or POINT).
+
+struct LocalView {
+    view_projection: mat4x4f,
+    // xyz: the light's position. w: 1, or -1 where the map is drawn upside down.
+    light: vec4f,
+    // Depth bias, normal bias, the depth range's near (`depthValuesSM.x`), near plus far (`depthValuesSM.y`).
+    bias: vec4f,
+}
+
+struct Material {
+    // x: the alpha cutoff. z, w: with TURN, the UV rotation's cosine and sine.
+    alpha: vec4f,
+    // Scale x, y, then offset x, y, of the UV set.
+    uv: vec4f,
+}
+
+@group(0) @binding(0) var<uniform> local_view: LocalView;
+#ifdef CUTOUT
+@group(1) @binding(0) var<uniform> material: Material;
+@group(1) @binding(1) var alpha_texture: texture_2d<f32>;
+@group(1) @binding(2) var alpha_sampler: sampler;
+#endif
+@group(2) @binding(0) var<storage, read> worlds: array<mat4x4f>;
+#ifdef FADE
+@group(2) @binding(1) var<storage, read> fades: array<f32>;
+#endif
+#ifdef OVER
+@group(3) @binding(0) var kept_face: texture_2d<f32>;
+#endif
+
+struct VertexIn {
+    @builtin(instance_index) instance: u32,
+    @location(0) position: vec3f,
+#ifdef NORMAL
+    @location(1) normal: vec3f,
+#endif
+#ifdef CUTOUT
+    @location(2) uv: vec2f,
+#endif
+}
+
+struct VertexOut {
+    @builtin(position) position: vec4f,
+#ifdef POINT
+    @location(0) world: vec3f,
+#endif
+#ifdef CUTOUT
+    @location(1) uv: vec2f,
+#endif
+#ifdef FADE
+    @location(2) fade: f32,
+#endif
+}
+
+// `shadowMapFragment`'s `depthSM` with `SM_USEDISTANCE` 1: the distance from the light over the depth range, plus the
+// depth bias. `let` statements and one `return` (the shader crate's tests evaluate it as WGSL constants).
+fn distance_metric(world: vec3f, light: vec3f, depth_values: vec2f, depth_bias: f32) -> f32 {
+    let to_light = world - light;
+    let distance = length(to_light);
+    return (distance + depth_values.x) / depth_values.y + depth_bias;
+}
+
+fn project(in: VertexIn, world: mat4x4f) -> VertexOut {
+    var at = world * vec4f(in.position, 1.0);
+#ifdef NORMAL
+    if (local_view.bias.y != 0.0) {
+        let axes = mat3x3f(world[0].xyz, world[1].xyz, world[2].xyz);
+        var normal = in.normal / vec3f(dot(axes[0], axes[0]), dot(axes[1], axes[1]), dot(axes[2], axes[2]));
+        normal = normalize(axes * normal);
+        // `SM_DIRECTIONINLIGHTDATA` 0: towards the light's position from this vertex
+        let to_light = normalize(local_view.light.xyz - at.xyz);
+        let n_dot_l = dot(normal, to_light);
+        let sine = sqrt(max(1.0 - n_dot_l * n_dot_l, 0.0));
+        at = vec4f(at.xyz - normal * (local_view.bias.y * sine), at.w);
+    }
+#endif
+    var out: VertexOut;
+    out.position = local_view.view_projection * at;
+#ifdef POINT
+    // `SM_USEDISTANCE` 1: the biased world position, for the distance in the fragment stage; no clip depth bias
+    out.world = at.xyz;
+#else
+    // `SM_DEPTHTEXTURE` 1 on WebGPU's 0-to-1 depth
+    out.position.z += local_view.bias.x * out.position.w * 0.5;
+#endif
+    out.position.y *= local_view.light.w;
+#ifdef CUTOUT
+#ifdef TURN
+    let turn = material.alpha.zw;
+    let turned = vec2f(in.uv.x * turn.x - in.uv.y * turn.y, in.uv.x * turn.y + in.uv.y * turn.x);
+    out.uv = turned * material.uv.xy + material.uv.zw;
+#else
+    out.uv = in.uv * material.uv.xy + material.uv.zw;
+#endif
+#endif
+#ifdef FADE
+    out.fade = fades[in.instance];
+#endif
+    return out;
+}
+
+// A position no triangle is drawn from: every vertex of an instance the draw leaves out lands on it.
+fn left_out() -> VertexOut {
+    var out: VertexOut;
+    out.position = vec4f(0.0, 0.0, 0.0, 0.0);
+    return out;
+}
+
+fn handedness(world: mat4x4f) -> f32 {
+    return determinant(mat3x3f(world[0].xyz, world[1].xyz, world[2].xyz));
+}
+
+// Every instance of the range.
+@vertex
+fn vertex_all(in: VertexIn) -> VertexOut {
+    return project(in, worlds[in.instance]);
+}
+
+// Of a range with both kinds, the instances whose matrix does not mirror.
+@vertex
+fn vertex_plain(in: VertexIn) -> VertexOut {
+    let world = worlds[in.instance];
+    if (handedness(world) < 0.0) {
+        return left_out();
+    }
+    return project(in, world);
+}
+
+// Of a range with both kinds, the instances whose matrix mirrors.
+@vertex
+fn vertex_mirrored(in: VertexIn) -> VertexOut {
+    let world = worlds[in.instance];
+    if (handedness(world) < 0.0) {
+        return project(in, world);
+    }
+    return left_out();
+}
+
+#ifdef FADE
+fn bayer2(p: vec2f) -> f32 {
+    return (2.0 * p.y + p.x + 1.0) % 4.0;
+}
+
+fn bayer4(p: vec2f) -> f32 {
+    return 4.0 * bayer2(p % 2.0) + bayer2(floor(0.5 * (p % 4.0)));
+}
+#endif
+
+#ifdef FRAGMENT
+@fragment
+#ifdef POINT
+fn fragment(in: VertexOut) -> @location(0) vec4f {
+#else
+fn fragment(in: VertexOut) {
+#endif
+#ifdef FADE
+    {
+        let threshold = floor(abs(in.fade) * 16.0 + 0.5);
+        let rank = bayer4(floor(in.position.xy));
+        if (select((rank < threshold), (rank >= threshold), in.fade < 0.0)) {
+            discard;
+        }
+    }
+#endif
+#ifdef CUTOUT
+    if (textureSample(alpha_texture, alpha_sampler, in.uv).a < material.alpha.x) {
+        discard;
+    }
+#endif
+#ifdef POINT
+    let depth = distance_metric(in.world, local_view.light.xyz, local_view.bias.zw, local_view.bias.x);
+#ifdef OVER
+    // the still casters' distance at this texel, as the cache layer holds it: a mover no nearer leaves it
+    if (depth >= textureLoad(kept_face, vec2i(floor(in.position.xy)), 0).r) {
+        discard;
+    }
+#endif
+    return vec4f(depth, 1.0, 1.0, 1.0);
+#endif
+}
+#endif
