@@ -9,7 +9,7 @@ import { Camera } from "../../camera";
 import { Graphics } from "../../Graphics";
 import { MeshRenderer } from "../../meshRenderer";
 import type { RenderSurface } from "../../RenderSurface";
-import { PACKET_FLAGS, PACKET_HEADER } from "../abi";
+import { CAPACITIES, FRAME_SETTINGS, PACKET_FLAGS, PACKET_HEADER, PACKET_SECTION } from "../abi";
 import { STATUS_OK } from "../abi";
 import "../frame/parts";
 import type { FromWorker, ToWorker } from "./protocol";
@@ -97,7 +97,12 @@ class FakeWorker implements WorkerLike {
   postMessage(message: ToWorker): void {
     this.sent.push(message);
     // A real transfer detaches the buffer; here the page may refill it once answered, so its flags are read now.
-    if (message.type === "frame") this.flags.push(new DataView(message.buffer).getUint32(PACKET_HEADER.fields.flags.offset, true));
+    if (message.type === "frame") {
+      const view = new DataView(message.buffer);
+      this.flags.push(view.getUint32(PACKET_HEADER.fields.flags.offset, true));
+      const at = PACKET_HEADER.stride + PACKET_SECTION.stride + CAPACITIES.stride + FRAME_SETTINGS.fields.clearColor.offset;
+      this.clears.push([0, 1, 2].map((i) => view.getFloat32(at + i * 4, true)));
+    }
     setTimeout(() => {
       if (this.terminated) return;
       if (this.answer && message.type === "start") this.reply(this.answer);
@@ -135,6 +140,12 @@ class FakeWorker implements WorkerLike {
   private readonly flags: number[] = [];
   packetFlags(): number[] {
     return [...this.flags];
+  }
+
+  /** The clear colour in each packet's `FrameSettings`, as it was when posted: what the worker's core clears to. */
+  private readonly clears: number[][] = [];
+  packetClears(): number[][] {
+    return this.clears.map((c) => [...c]);
   }
 }
 
@@ -248,6 +259,26 @@ describe("the core frame in a worker: the page's surface (W1)", () => {
     expect(Graphics.frameStats.backend).toBe("webgpu");
     expect(error).not.toHaveBeenCalled();
     expect(s.diagnostics().started).toBe(true);
+  });
+
+  it("carries the project's background to the worker's frame as its clear colour, following a change", async () => {
+    const world = World.require();
+    world.settings.display.backgroundColor = "#ff8000";
+    const worker = new FakeWorker();
+    const s = surface(world, worker);
+    expect(await s.started).toBe(true);
+    await frames(s, world, 2);
+    world.settings.display.backgroundColor = "#0000ff";
+    await frames(s, world, 2);
+    const near = (a: number[], b: number[]) => a.every((v, i) => Math.abs(v - b[i]!) < 1e-6);
+    const [one, two, three, four] = worker.packetClears();
+    expect(one![0]).toBeCloseTo(1, 5);
+    expect(one![1]).toBeGreaterThan(0.2); // #80 is a middle green, in whatever space the core is told
+    expect(one![2]).toBe(0);
+    expect(near(two!, one!)).toBe(true); // unchanged: the same colour again
+    expect([three![0], three![2]]).toEqual([0, 1]);
+    expect(near(four!, three!)).toBe(true);
+    expect(error).not.toHaveBeenCalled();
   });
 
   it("sends the drawing buffer's new size to the worker, which sizes its canvas and present surface", async () => {
