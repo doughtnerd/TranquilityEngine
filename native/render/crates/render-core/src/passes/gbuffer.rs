@@ -125,6 +125,8 @@ pub struct GbufferState {
     /// [`PipelineSource::describe`] describes them with.
     generation: u32,
     layouts: [BindGroupLayoutId; 3],
+    /// The epoch of the device those layouts are of: what the keys are asked on ([`Pipelines::request_on`]).
+    epoch: u32,
     /// Each planned draw's pipeline slot ([`NO_SLOT`] before the layouts are on the device), by the shared plan's
     /// index.
     slots: Vec<u32>,
@@ -140,6 +142,7 @@ impl Default for GbufferState {
             pass: PassId::NONE,
             generation: 0,
             layouts: [BindGroupLayoutId::NULL; 3],
+            epoch: 0,
             slots: Vec::new(),
             asked: (u32::MAX, NO_SLOT),
             commands: Vec::new(),
@@ -188,17 +191,26 @@ fn slot_of(
     };
     if state.asked.0 != key || state.asked.1 == NO_SLOT {
         let fallback = match fallback {
-            Some(other) if other != local => key_slot(state.generation, pipelines, other, NO_SLOT),
+            Some(other) if other != local => {
+                key_slot(state.generation, state.epoch, pipelines, other, NO_SLOT)
+            }
             _ => NO_SLOT,
         };
-        state.asked = (key, pipelines.request(key, fallback));
+        state.asked = (key, pipelines.request_on(key, fallback, state.epoch));
     }
     state.asked.1
 }
 
-/// The slot of the key of `generation` and `local`, asked for with `fallback`; [`NO_SLOT`] for no key.
-fn key_slot(generation: u32, pipelines: &mut Pipelines, local: u32, fallback: u32) -> u32 {
-    key(generation, local).map_or(NO_SLOT, |key| pipelines.request(key, fallback))
+/// The slot of the key of `generation` and `local`, asked for with `fallback` on the device of `epoch` (the
+/// layouts'); [`NO_SLOT`] for no key.
+fn key_slot(
+    generation: u32,
+    epoch: u32,
+    pipelines: &mut Pipelines,
+    local: u32,
+    fallback: u32,
+) -> u32 {
+    key(generation, local).map_or(NO_SLOT, |key| pipelines.request_on(key, fallback, epoch))
 }
 
 /// Declares what the pass writes this frame (`depth` and the five colour targets, made at the surface's size and
@@ -217,6 +229,7 @@ pub fn setup(
     state.asked = (u32::MAX, NO_SLOT);
     state.generation = scene.generation();
     state.layouts = scene.layouts();
+    state.epoch = scene.epoch();
     let views = scene.view_draws();
     if !views.iter().any(|view| view.geometry) {
         return;
@@ -280,9 +293,9 @@ pub fn execute<D: Device>(
     };
     let generation = state.generation;
     {
-        let pipelines = &mut *frame.pipelines;
+        let (pipelines, epoch) = (&mut *frame.pipelines, state.epoch);
         scene::follow_bindings(scene, generation, &mut state.slots, |local, planned| {
-            key_slot(generation, pipelines, local, planned)
+            key_slot(generation, epoch, pipelines, local, planned)
         });
     }
     let timing = super::timing_tag(frame.frame.settings.frame, pass_name::GEOMETRY);

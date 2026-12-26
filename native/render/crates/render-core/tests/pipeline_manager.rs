@@ -1004,3 +1004,100 @@ fn two_losses_in_a_row_make_each_key_once_on_the_last_device() {
     );
     assert_eq!(core.pipeline.pipelines.stats(), &[0, 2, 0]);
 }
+
+/// [`pass_frame`] for a pass that asks each key on the epoch of the device its description's objects are of
+/// (`request_on`; 0: `request`), then draws with each.
+fn pass_frame_on(
+    core: &mut Core,
+    device: &mut Timed,
+    source: &Shaders,
+    keys: &[(u32, u32)],
+) -> (Frame, Vec<u32>) {
+    let gap = FRAME + std::mem::take(&mut device.busy);
+    advance(gap);
+    gpu::run(&mut core.gpu, &mut core.frame);
+    pipeline::run(&mut core.pipeline, &mut core.frame);
+    let out = core.frame.pipeline;
+    let pipelines = &mut core.pipeline.pipelines;
+    let slots: Vec<u32> = keys
+        .iter()
+        .map(|&(key, epoch)| match epoch {
+            0 => pipelines.request(key, NO_SLOT),
+            epoch => pipelines.request_on(key, NO_SLOT, epoch),
+        })
+        .collect();
+    device.poll();
+    pipeline::service(
+        &mut core.pipeline,
+        &mut core.gpu.context,
+        &mut core.frame,
+        device,
+        source,
+    )
+    .expect("the device is not lost");
+    let drawn = slots
+        .iter()
+        .map(|&slot| core.pipeline.pipelines.resolve(slot))
+        .collect();
+    (Frame { gap, out, drawn }, slots)
+}
+
+#[test]
+fn a_key_asked_on_the_device_before_is_never_described_on_the_new_one() {
+    // A pass that makes its layouts in `execute` (after the service) asks, in the first frame on the replacement, for
+    // its keys of the old layouts (1, and 2, which the warm-up asked for too) on the old device's epoch; key 0 names
+    // no layout of its own. Neither 1 nor 2 is described on the new device, even when a draw asks for it; nothing
+    // fails; the warm-up drains; the pass's new keys (11, 12), asked on the new epoch from the next frame, are made.
+    let mut first = Timed::new();
+    let shaders = Shaders::with_keys([0, 1, 2, 11, 12]);
+    let mut core = Core::new();
+    pipeline::warm_request(&mut core.pipeline, &2u32.to_le_bytes());
+    let old = [(0, 0), (1, first.epoch()), (2, first.epoch())];
+    let mut slots = Vec::new();
+    for _ in 0..40 {
+        slots = pass_frame_on(&mut core, &mut first, &shaders, &old).1;
+    }
+    assert_eq!(core.pipeline.pipelines.stats(), &[0, 3, 0]);
+    assert!(pipeline::warm_progress(&core.pipeline).drained);
+
+    let mut second = Timed::new();
+    let (on_attach, _) = pass_frame_on(&mut core, &mut second, &shaders, &old);
+    assert!(on_attach.drawn.iter().all(|id| id.is_null()));
+    for &slot in &slots[1..] {
+        assert_eq!(
+            core.pipeline.pipelines.state(slot),
+            Some(KeyState::Forgotten),
+            "asked this frame, drawn with, but of the device before"
+        );
+    }
+    let new = [(0, 0), (11, second.epoch()), (12, second.epoch())];
+    let mut failed = 0;
+    let mut last = Frame::default();
+    for _ in 0..40 {
+        let (frame, _) = pass_frame_on(&mut core, &mut second, &shaders, &new);
+        failed += frame.out.failed;
+        last = frame;
+    }
+    assert!(last.drawn.iter().all(|id| !id.is_null()));
+    let mut made = pipelines_made(&second);
+    made.sort_unstable();
+    assert_eq!(made, [0, 11, 12], "1 and 2 never described here");
+    assert_eq!(failed, 0);
+    assert_eq!(core.pipeline.pipelines.stats(), &[0, 3, 0]);
+    let warm = pipeline::warm_progress(&core.pipeline);
+    assert_eq!((warm.asked, warm.ready, warm.failed), (1, 0, 0));
+    assert!(
+        warm.drained,
+        "a key that will not be made here holds no drain"
+    );
+
+    // asked again on this device's epoch (its pass made it new objects), the same key is made
+    let again = [(1, second.epoch())];
+    for _ in 0..40 {
+        pass_frame_on(&mut core, &mut second, &shaders, &again);
+    }
+    assert_eq!(
+        core.pipeline.pipelines.state(slots[1]),
+        Some(KeyState::Ready)
+    );
+}

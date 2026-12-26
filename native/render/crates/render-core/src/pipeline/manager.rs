@@ -32,6 +32,15 @@
 //! device, which that pass can no longer describe): asked again, it would only fail and post an error. A key forgotten
 //! and asked for later is made then, its fallback with it.
 //!
+//! **A key of the device before** (task F7b). The scene passes make their layouts in `execute`, after the manager is
+//! serviced, so in the frame a new device is first serviced their `setup` still asks for the keys of the layouts of
+//! the device before, which they would describe with those dead layouts (a real device refuses them: an error posted).
+//! Such a pass asks with the epoch of the device its description's objects are of ([`Pipelines::request_on`]): a key
+//! of another epoch than the device's is [`KeyState::Forgotten`] whoever asks for it (a pass, a draw, the warm-up) and
+//! is never described there; the pass asks for its new generation's keys once it has made its layouts, from the next
+//! frame. A key asked with [`Pipelines::request`] names no device's objects of its own, or ones its pass made before
+//! it asked (the tone map's and the present's, made in their `begin`).
+//!
 //! **Memory.** [`Pipelines::reserve`] makes room for [`KEY_ROOM`] keys (more after a frame that ran out); asking,
 //! resolving and the frame's counts allocate nothing. Making a module resolves its text into a scratch string
 //! reserved for [`TEXT_ROOM`] bytes, which grows only for a longer text: that is the device's work anyway, once a key.
@@ -148,8 +157,12 @@ pub struct Pipelines {
     /// Whether the warm-up asked for the key ([`Self::warm`]).
     warm: Vec<bool>,
     /// The frame a pass or the warm-up last asked for the key ([`Self::request`]): a key asked for in the frame a new
-    /// device is first serviced is that device's, whatever it was before.
+    /// device is first serviced is that device's, whatever it was before (unless [`Self::epochs`] says otherwise).
     seen: Vec<u32>,
+    /// The epoch of the device whose objects the key's description names, as the pass said when it last asked
+    /// ([`Self::request_on`]); 0: the device's the manager is serviced on (the pass made what it describes with
+    /// before it asked). A key of another epoch than the device's is never described on it (the module notes).
+    epochs: Vec<u32>,
     index: Index,
 
     // One entry a module.
@@ -182,6 +195,9 @@ pub struct Pipelines {
     warm_asked: u32,
     warm_ready: u32,
     warm_failed: u32,
+    /// Those of them [`KeyState::Forgotten`] because their description names another device's objects
+    /// ([`Self::request_on`]): never made on this device, so done for the drain.
+    warm_gone: u32,
     /// A [`Self::service`] ran since the frame began (or since the last [`Self::warm_mark`]).
     serviced: bool,
     /// One of those services found a key to start or compiling.
@@ -224,6 +240,7 @@ impl Pipelines {
             self.needed.try_reserve_exact(more).map_err(drop)?;
             self.warm.try_reserve_exact(more).map_err(drop)?;
             self.seen.try_reserve_exact(more).map_err(drop)?;
+            self.epochs.try_reserve_exact(more).map_err(drop)?;
             let more = want.saturating_sub(self.shaders.len());
             self.shaders.try_reserve_exact(more).map_err(drop)?;
             self.index.reserve(want)?;
@@ -247,6 +264,20 @@ impl Pipelines {
     /// `fallback` only if it had none. A key [`KeyState::Forgotten`] is asked for again, its fallback with it.
     /// [`NO_SLOT`] when there is no room (the next [`Self::reserve`] makes more). Allocates nothing; calls no device.
     pub fn request(&mut self, key: u32, fallback: u32) -> u32 {
+        self.ask(key, fallback, None)
+    }
+
+    /// [`Self::request`] for a key whose description names objects the pass made on the device of `epoch` (its
+    /// layouts; 0: none of a device's own). On a device of another epoch the key is [`KeyState::Forgotten`] and never
+    /// described, whoever asks for it there (a draw, the warm-up, a pass again with the same epoch): its objects are
+    /// dead with their device, and the device would refuse it. A pass whose objects are made only in its `execute`,
+    /// after the manager is serviced, asks with theirs, so the keys it asks for in the frame a new device is first
+    /// serviced, of the device before, are not made there; it asks for its new keys once its new objects are made.
+    pub fn request_on(&mut self, key: u32, fallback: u32, epoch: u32) -> u32 {
+        self.ask(key, fallback, Some(epoch))
+    }
+
+    fn ask(&mut self, key: u32, fallback: u32, epoch: Option<u32>) -> u32 {
         let fallback = if (fallback as usize) < self.keys.len() {
             fallback
         } else {
@@ -255,6 +286,9 @@ impl Pipelines {
         if let Some(slot) = self.index.get(u64::from(key)) {
             let at = slot as usize;
             self.seen[at] = self.frame;
+            if let Some(epoch) = epoch {
+                self.epochs[at] = epoch;
+            }
             if self.fallbacks[at] == NO_SLOT && fallback != NO_SLOT && fallback != slot {
                 self.fallbacks[at] = fallback;
                 self.is_fallback[fallback as usize] = true;
@@ -267,8 +301,14 @@ impl Pipelines {
             return NO_SLOT;
         }
         let slot = self.keys.len() as u32;
+        let epoch = epoch.unwrap_or(0);
+        let stale = self.stale_epoch(epoch);
         self.keys.push(key);
-        self.states.push(KeyState::Requested);
+        self.states.push(if stale {
+            KeyState::Forgotten
+        } else {
+            KeyState::Requested
+        });
         self.pipelines.push(PipelineId::NULL);
         self.modules.push(NO_SLOT);
         self.fallbacks.push(fallback);
@@ -277,11 +317,14 @@ impl Pipelines {
         self.needed.push(0);
         self.warm.push(false);
         self.seen.push(self.frame);
+        self.epochs.push(epoch);
         self.index.insert(u64::from(key), slot);
         if fallback != NO_SLOT {
             self.is_fallback[fallback as usize] = true;
         }
-        self.waiting += 1;
+        if !stale {
+            self.waiting += 1;
+        }
         slot
     }
 
@@ -330,7 +373,9 @@ impl Pipelines {
             match self.states[slot as usize] {
                 KeyState::Ready => self.warm_ready += 1,
                 KeyState::Failed => self.warm_failed += 1,
-                KeyState::Requested | KeyState::Compiling | KeyState::Forgotten => {}
+                // still forgotten after the ask: its description names another device's objects
+                KeyState::Forgotten => self.warm_gone += 1,
+                KeyState::Requested | KeyState::Compiling => {}
             }
         }
         slot
@@ -347,7 +392,8 @@ impl Pipelines {
 
     /// The warm-up's progress. Allocates nothing.
     pub fn warm_progress(&self) -> WarmProgress {
-        let done = self.warm_ready + self.warm_failed == self.warm_asked;
+        // a key that will not be made on this device (`request_on`) holds the drain no more than a failed one
+        let done = self.warm_ready + self.warm_failed + self.warm_gone == self.warm_asked;
         let idle = self.waiting == 0 && self.compiling == 0;
         WarmProgress {
             asked: self.warm_asked,
@@ -431,26 +477,44 @@ impl Pipelines {
         self.requeue(replaced);
     }
 
-    /// Asks for `at`'s key again when it is [`KeyState::Forgotten`], and for its fallback's when that one is.
+    /// Whether a key whose description names objects of the device of `epoch` ([`Self::request_on`]; 0: none) can be
+    /// described on the device the manager was last serviced on: not when they are another device's.
+    fn stale_epoch(&self, epoch: u32) -> bool {
+        epoch != 0 && self.epoch != 0 && epoch != self.epoch
+    }
+
+    /// Asks for `at`'s key again when it is [`KeyState::Forgotten`], and for its fallback's when that one is; neither
+    /// when its description names another device's objects ([`Self::request_on`]).
     fn revive(&mut self, at: usize) {
-        if self.states[at] == KeyState::Forgotten {
-            self.states[at] = KeyState::Requested;
-            self.waiting += 1;
-        }
+        self.unforget(at);
         let fallback = self.fallbacks[at] as usize;
-        if self.states.get(fallback) == Some(&KeyState::Forgotten) {
-            self.states[fallback] = KeyState::Requested;
-            self.waiting += 1;
+        if fallback < self.keys.len() {
+            self.unforget(fallback);
         }
         self.count();
     }
 
+    /// `at`'s key requested again when it is [`KeyState::Forgotten`] and its description names no other device's
+    /// objects.
+    fn unforget(&mut self, at: usize) {
+        if self.states[at] == KeyState::Forgotten && !self.stale_epoch(self.epochs[at]) {
+            self.states[at] = KeyState::Requested;
+            self.waiting += 1;
+            if self.warm[at] {
+                self.warm_gone = self.warm_gone.saturating_sub(1);
+            }
+        }
+    }
+
     /// Every key back to requested, with no module and no pipeline; with `forget`, but those asked for this frame or
-    /// by the warm-up, which are [`KeyState::Forgotten`]. A key forgotten before stays so.
+    /// by the warm-up, which are [`KeyState::Forgotten`]. A key forgotten before stays so, and so is a key whose
+    /// description names another device's objects than the current one's ([`Self::request_on`]: a pass asked for it
+    /// this frame with what it held of the device before).
     fn requeue(&mut self, forget: bool) {
         let mut waiting = 0;
         for at in 0..self.keys.len() {
             let kept = self.states[at] != KeyState::Forgotten
+                && !self.stale_epoch(self.epochs[at])
                 && (!forget || self.warm[at] || self.seen[at] == self.frame);
             self.states[at] = if kept {
                 waiting += 1;
@@ -464,6 +528,7 @@ impl Pipelines {
             let fallback = self.fallbacks[at] as usize;
             if self.states[at] == KeyState::Requested
                 && self.states.get(fallback) == Some(&KeyState::Forgotten)
+                && !self.stale_epoch(self.epochs[fallback])
             {
                 self.states[fallback] = KeyState::Requested;
                 waiting += 1;
@@ -478,9 +543,13 @@ impl Pipelines {
         self.compiling = 0;
         self.ready = 0;
         self.failed = 0;
-        // the warm-up's keys are asked again with the rest: still asked, none ready or failed
+        // the warm-up's keys are asked again with the rest: still asked, none ready or failed (but those that will
+        // not be made on this device)
         self.warm_ready = 0;
         self.warm_failed = 0;
+        self.warm_gone = (0..self.keys.len())
+            .filter(|&at| self.warm[at] && self.states[at] == KeyState::Forgotten)
+            .count() as u32;
         self.quiet = false;
         self.count();
     }
@@ -510,6 +579,7 @@ impl Pipelines {
         self.needed.clear();
         self.warm.clear();
         self.seen.clear();
+        self.epochs.clear();
         self.warm_asked = 0;
         self.index.clear();
         self.requeue(false);
