@@ -10,7 +10,7 @@ use render_device::{
 
 use super::declare::{Access, Lifetime, Size, Subresource, MAX_VIEWS, PASS_VIEW};
 use super::kinds::{PassWork, Phase};
-use super::pass_set::PassSet;
+use super::pass_set::{PassSet, ResourceSet};
 use super::{
     BoundView, BufferSpec, BufferUse, GraphError, GraphErrorKind, GraphState, Held, Object,
     PassTargets, ReadView, MAX_COLOUR_ATTACHMENTS, MAX_PASSES,
@@ -130,11 +130,6 @@ fn object_fits(held: &Object, buffer: Option<&BufferSpec>, texture: &TextureSpec
 /// Not a resource or pass index.
 const NONE: u16 = u16::MAX;
 
-/// The bit of resource `at` in a set of resources (a pass set is a [`PassSet`]).
-const fn resource_bit(at: usize) -> u64 {
-    1 << at
-}
-
 impl GraphState {
     /// `size` resolved against the surface, the internal size and the resources before this one (whose specs are
     /// `specs`), or the error it is.
@@ -249,22 +244,35 @@ impl GraphState {
                             || resolves
                             || matches!(access.access, Access::Vertex | Access::Index)
                     }
-                    PassWork::Copy => !access.access.copies(),
+                    PassWork::Copy => {
+                        !(access.access.copies() || access.access == Access::Readback)
+                    }
                 };
                 if wrong_for_work {
                     return Err(fail(GraphErrorKind::WrongAccessForWork));
                 }
                 let part = &access.sub;
-                // a buffer is used whole, by a buffer's access (its copies wait for the device's buffer copy); a
-                // texture by a texture's
+                // a buffer has no layers or levels and is used by a buffer's access or a copy's; a texture has no
+                // byte range and is used by a texture's or a copy's
                 let is_buffer = self.resources[at].buffer.is_some();
                 let wrong_kind = if is_buffer {
-                    access.access.texture_only() || access.access.copies() || !part.is_whole()
+                    access.access.texture_only() || !part.is_whole()
                 } else {
-                    access.access.buffer_only()
+                    access.access.buffer_only() || !access.range.is_whole()
                 };
                 if wrong_kind {
                     return Err(fail(GraphErrorKind::WrongResourceKind));
+                }
+                // the bytes a copy or a readback uses: inside the buffer, on 4-byte boundaries
+                let ranged = access.access.copies() || access.access == Access::Readback;
+                if is_buffer
+                    && ranged
+                    && access
+                        .range
+                        .resolve(self.buffer_specs[at].size)
+                        .is_none()
+                {
+                    return Err(fail(GraphErrorKind::BadSubresource));
                 }
                 let lifetime = self.resources[at].lifetime();
                 let written = self.written[at];
@@ -298,7 +306,10 @@ impl GraphState {
                         let two_reads = other.access.reads_only()
                             && access.access.reads_only()
                             && other.access != access.access;
-                        usize::from(resource) == at && other.sub.overlaps(part) && !two_reads
+                        usize::from(resource) == at
+                            && other.sub.overlaps(part)
+                            && other.range.overlaps(&access.range)
+                            && !two_reads
                     });
                 if twice && (lifetime != Lifetime::History || (written != NONE && written != index))
                 {
@@ -320,7 +331,8 @@ impl GraphState {
                         Access::Vertex => buffer_usage::VERTEX,
                         Access::Index => buffer_usage::INDEX,
                         Access::Indirect => buffer_usage::INDIRECT,
-                        Access::Upload => buffer_usage::COPY_DST,
+                        Access::Upload | Access::CopyDestination => buffer_usage::COPY_DST,
+                        Access::CopySource | Access::Readback => buffer_usage::COPY_SRC,
                         Access::StorageRead | Access::StorageWrite | Access::StorageReadWrite => {
                             buffer_usage::STORAGE
                         }
@@ -339,7 +351,8 @@ impl GraphState {
                     | Access::Vertex
                     | Access::Index
                     | Access::Indirect
-                    | Access::Upload => {}
+                    | Access::Upload
+                    | Access::Readback => {}
                     Access::Sampled => spec.usage |= texture_usage::TEXTURE_BINDING,
                     Access::Colour { .. } if is_depth(spec.format) => {
                         return Err(fail(GraphErrorKind::WrongFormatForAttachment))
@@ -443,7 +456,9 @@ impl GraphState {
     }
 
     /// Whether copy pass `index`'s copies pair (CM2, seam S0b): as many sources as destinations, and each n-th pair of
-    /// one format, one level size and as many layers, one level each, not overlapping within one resource.
+    /// one format, one level size and as many layers, one level each, not overlapping within one resource. A pair of
+    /// buffers (CM3, seam S0b): two different buffers, the source's bytes inside the destination from its offset. A
+    /// texture paired with a buffer is no copy the device has.
     fn check_copies(&self, index: usize) -> Result<(), GraphError> {
         let pass = &self.passes[index];
         let range = pass.first as usize..(pass.first + pass.count) as usize;
@@ -475,6 +490,22 @@ impl GraphState {
                 (Some(from), Some(to)) => (from, to),
             };
             let ((from, from_access), (to, to_access)) = (from, to);
+            let buffer = |at: usize| self.resources[at].buffer.is_some();
+            match (buffer(from), buffer(to)) {
+                (false, false) => {}
+                (true, true) => {
+                    // each range was found inside its buffer by `check`; the destination's is its room
+                    let bytes = from_access.range.resolve(self.buffer_specs[from].size);
+                    let room = to_access.range.resolve(self.buffer_specs[to].size);
+                    let fits = matches!((bytes, room), (Some([_, bytes]), Some([_, room])) if bytes <= room);
+                    if from == to || !fits {
+                        return Err(fail(to_access.name));
+                    }
+                    n += 1;
+                    continue;
+                }
+                _ => return Err(fail(to_access.name)),
+            }
             let (source_spec, destination_spec) = (&self.specs[from], &self.specs[to]);
             let part = |spec: &TextureSpec, sub: &Subresource| {
                 sub.resolve(spec.depth_or_layers, spec.mip_levels)
@@ -618,14 +649,14 @@ impl GraphState {
         } else if !rooted {
             PassSet::range(0, count - 1)
         } else {
-            // the resources (bits by index) a pass that runs, after this one, reads
-            let mut needed = 0u64;
+            // the resources (by index) a pass that runs, after this one, reads
+            let mut needed = ResourceSet::EMPTY;
             let mut live = PassSet::EMPTY;
             for &index in self.order.iter().rev() {
                 let index = usize::from(index);
                 let pass = &self.passes[index];
                 let range = pass.first as usize..(pass.first + pass.count) as usize;
-                // each use: the access, the resource's bit, and whether it covers the whole resource (a cleared
+                // each use: the access, the resource's index, and whether it covers the whole resource (a cleared
                 // attachment of one layer ends no need of the layers it does not draw)
                 let uses = || {
                     self.accesses[range.clone()]
@@ -635,22 +666,23 @@ impl GraphState {
                             let decl = &self.resources[usize::from(resource)].decl;
                             let whole =
                                 access.sub.is_whole() || access.sub.covers(decl.layers, decl.mips);
-                            (access.access, resource_bit(usize::from(resource)), whole)
+                            (access.access, usize::from(resource), whole)
                         })
                 };
                 let runs = roots.contains(index)
-                    || uses()
-                        .any(|(access, resource, _)| access.writes() && needed & resource != 0);
+                    || uses().any(|(access, resource, _)| {
+                        access.writes() && needed.contains(resource)
+                    });
                 if runs {
                     live.insert(index);
                     for (access, resource, whole) in uses() {
                         if access.overwrites() && whole {
-                            needed &= !resource;
+                            needed.remove(resource);
                         }
                     }
                     for (access, resource, _) in uses() {
                         if access.needs_earlier_write() {
-                            needed |= resource;
+                            needed.insert(resource);
                         }
                     }
                 }
@@ -902,11 +934,17 @@ impl GraphState {
                         now,
                         previous,
                     } => {
+                        // the bytes a copy or a readback uses (`check` found them inside the buffer); the whole
+                        // buffer for any other access
+                        let [offset, bytes] =
+                            access.range.resolve(spec.size).unwrap_or([0, spec.size]);
                         self.buffer_uses.push(BufferUse {
                             name: access.name,
                             access: access.access,
                             buffer: if sees_previous { previous } else { now },
                             size: spec.size,
+                            offset,
+                            bytes,
                             view,
                         });
                         out.buffers_count += 1;

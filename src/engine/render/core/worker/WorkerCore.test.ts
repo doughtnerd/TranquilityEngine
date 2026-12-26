@@ -6,9 +6,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CAPACITIES, FRAME_SETTINGS, PACKET_HEADER, PACKET_SECTION, STATUS_BAD_ARGUMENT, STATUS_NO_DEVICE, STATUS_NOT_INITIALISED, STATUS_OK } from "../abi";
 import { CoreHost } from "../CoreHost";
 import type { Gpu } from "../gpu/webgpu";
+import { BUFFER_USAGE } from "../HostBuffers";
 import { PacketFeed, type PacketSink } from "./packetFeed";
 import type { WorkerClock } from "./pacing";
-import { WORKER_PROTOCOL, type FromWorker, type ToWorker } from "./protocol";
+import { WORKER_PROTOCOL, type FromWorker, type ToWorker, type Upload } from "./protocol";
 import { WorkerCore } from "./WorkerCore";
 
 /** The arena the packet feed first asks for (`packetFeed.ts`). */
@@ -120,6 +121,8 @@ describe("the core frame in a worker: the worker's half (W1)", () => {
   });
 
   it("refuses a page that speaks another protocol, before making anything", async () => {
+    // 5: a frame's buffers and readback requests, and `framed`'s readbacks (S0b). A page built before speaks 4.
+    expect(WORKER_PROTOCOL).toBe(5);
     const w = worker();
     await w.send({ type: "start", protocol: WORKER_PROTOCOL + 1, device: "null" });
     expect(w.said).toEqual([{ type: "failed", stage: "start", reason: `the page speaks protocol ${WORKER_PROTOCOL + 1} and this worker ${WORKER_PROTOCOL}` }]);
@@ -369,6 +372,81 @@ describe("a lost device in the worker (W5′)", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("buffers and readbacks through the worker (S0b)", () => {
+  /** A worker presenting, whose answers are kept with what each transferred. */
+  async function transferring() {
+    const clock = new FakeWorkerClock();
+    const said: FromWorker[] = [];
+    const transfers: Transferable[][] = [];
+    const core = new WorkerCore((m, transfer) => {
+      said.push(m);
+      transfers.push(transfer ?? []);
+    }, clock);
+    workers.push(core);
+    await core.handle({ type: "start", protocol: WORKER_PROTOCOL, device: "null" });
+    await core.handle({ type: "canvas", canvas: { width: 0, height: 0 } as unknown as OffscreenCanvas, width: 640, height: 360 });
+    const page = await pageCore();
+    /** Frame `id` of the page with `uploads`, drawn by the worker: its `framed` answer and what the answer transferred. */
+    const frame = async (id: number, uploads: Upload[] | null) => {
+      const packet = page.frame(id);
+      await core.handle({ type: "frame", id, buffer: packet.buffer, length: packet.length, width: 640, height: 360, uploads, answers: null });
+      await clock.vsync(id * 16);
+      const at = said.findIndex((m) => m.type === "framed" && m.id === id);
+      expect(at).toBeGreaterThanOrEqual(0);
+      return { answer: said[at] as Extract<FromWorker, { type: "framed" }>, transfer: transfers[at]! };
+    };
+    return { frame };
+  }
+
+  const RW = BUFFER_USAGE.COPY_SRC | BUFFER_USAGE.COPY_DST;
+
+  it("a readback asked with a frame crosses back with a later frame's answer, its bytes in a buffer of their own", async () => {
+    const { frame } = await transferring();
+    const data = Uint8Array.from({ length: 32 }, (_, i) => 250 - i * 3);
+    // The page's buffer 41 with its bytes, and 16 of them asked for, with frame 1.
+    const one = await frame(1, [
+      { kind: "buffer", buffer: 41, size: 32, usage: RW, offset: 0, bytes: data.slice().buffer },
+      { kind: "readback", buffer: 41, offset: 8, size: 16, channel: 6 },
+    ]);
+    expect(one.answer.status).toBe(STATUS_OK);
+    expect(one.answer.readbacks).toBeNull(); // never with the frame that asked
+    const two = await frame(2, null);
+    expect(two.answer.readbacks).toBeNull();
+    const three = await frame(3, null);
+    const readbacks = three.answer.readbacks!;
+    expect(readbacks).toHaveLength(1);
+    expect(readbacks[0]).toMatchObject({ channel: 6, frame: 1 });
+    expect([...new Uint8Array(readbacks[0]!.bytes)]).toEqual([...data.subarray(8, 24)]);
+    // its buffer is transferred with the answer, beside the packet's
+    expect(three.transfer).toContain(readbacks[0]!.bytes);
+    expect(three.transfer).toContain(three.answer.buffer);
+    expect((await frame(4, null)).answer.readbacks).toBeNull(); // once
+  });
+
+  it("writes a buffer again under the page's number, answers each frame's own bytes, and asks nothing of a freed one", async () => {
+    const { frame } = await transferring();
+    await frame(1, [
+      { kind: "buffer", buffer: 7, size: 8, usage: RW, offset: 0, bytes: Uint8Array.of(1, 1, 1, 1, 2, 2, 2, 2).buffer },
+      { kind: "readback", buffer: 7, offset: 0, size: 8, channel: 1 },
+    ]);
+    // the same number: the worker's buffer is written, not made again
+    await frame(2, [
+      { kind: "buffer", buffer: 7, size: 8, usage: RW, offset: 4, bytes: Uint8Array.of(9, 9, 9, 9).buffer },
+      { kind: "readback", buffer: 7, offset: 0, size: 8, channel: 2 },
+    ]);
+    // frame 1's readback holds what the buffer held when frame 1 asked: frame 2's write is not in it
+    const three = await frame(3, null);
+    expect(three.answer.readbacks?.map((r) => [r.channel, r.frame, ...new Uint8Array(r.bytes)])).toEqual([[1, 1, 1, 1, 1, 1, 2, 2, 2, 2]]);
+    // freed with frame 4, before frame 2's readback was answered: it went with the buffer, and nothing more is asked of it
+    const four = await frame(4, [{ kind: "bufferFree", buffer: 7 }, { kind: "readback", buffer: 7, offset: 0, size: 8, channel: 3 }]);
+    expect(four.answer.readbacks).toBeNull();
+    for (let id = 5; id <= 7; id++) expect((await frame(id, null)).answer.readbacks).toBeNull();
+    // a readback of a number the worker has no buffer for answers nothing, and a frame goes on
+    const eight = await frame(8, [{ kind: "readback", buffer: 99, offset: 0, size: 4, channel: 4 }]);
+    expect(eight.answer.status).toBe(STATUS_OK);
   });
 });
 

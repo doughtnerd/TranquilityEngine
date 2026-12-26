@@ -23,6 +23,11 @@
  * nothing), with the frame's id, `execute_frame`'s status (-1 for a frame the core refused), its times and stats, and
  * hands the buffer back. **Hidden** (`visibility`): nothing is drawn until the page is shown again.
  *
+ * **Buffers and readbacks** (CM3, seam S0b; `workerBuffers.ts`): a frame's `buffer` uploads are applied with its other
+ * uploads, before the packet; after the draw the readbacks the core answered are drained into the frame's `framed`
+ * (each in a buffer of its own, transferred) and the frame's `readback` uploads are asked for. Skipped, like the
+ * uploads, while the core has no device.
+ *
  * **A lost device** (task W5′): the worker's device owner is the page's own module (`gpu/DeviceOwner.ts`: the same
  * loss path, the same three requests, the same `"unavailable"` after them), and the worker tells the page each failure
  * it counts and each state it takes (`device`, `protocol.ts` step 7). While the device is lost no packet is applied:
@@ -47,8 +52,9 @@ import { FrameStatsWriter } from "../FrameStatsWriter";
 import { createDeviceProvider, type DeviceFailure, type DeviceProvider, type DeviceState } from "../gpu/DeviceOwner";
 import type { Gpu } from "../gpu/webgpu";
 import { WorkerPacer, workerClock, type WorkerClock } from "./pacing";
-import { WORKER_PROTOCOL, type FrameAnswers, type FromWorker, type ToWorker, type Upload, type WorkerDraw } from "./protocol";
+import { WORKER_PROTOCOL, type FrameAnswers, type FromWorker, type ToWorker, type Upload, type WorkerDraw, type WorkerReadback } from "./protocol";
 import { WorkerAssets } from "./workerAssets";
+import { WorkerBuffers } from "./workerBuffers";
 
 /** A `frame` message, as the pacer holds it until its animation frame. */
 type FrameMessage = Extract<ToWorker, { type: "frame" }>;
@@ -102,6 +108,10 @@ export class WorkerCore {
   private shadersSeen = 0;
   /** The page's mesh bytes and texture levels given the core, and its texture handles mapped (W11, `workerAssets.ts`). */
   private readonly assets = new WorkerAssets();
+  /** The page's buffers on the core's device, and the readbacks asked of them (CM3, seam S0b; `workerBuffers.ts`). */
+  private readonly buffers = new WorkerBuffers();
+  /** The readbacks the core answered, drained after the frame just run, for its `framed`; null: none. */
+  private readbacks: readonly WorkerReadback[] | null = null;
   /** The null build's draw log, whose draws each answer carries (null on the GPU build, which keeps none). */
   private drawLog: DrawLog | null = null;
 
@@ -239,6 +249,8 @@ export class WorkerCore {
     if (message.width > 0 && message.height > 0 && (message.width !== this.width || message.height !== this.height)) this.resize(message.width, message.height);
     r.code = this.run(message.buffer, message.length, message.uploads);
     this.takeAnswers(message);
+    // The readbacks answered by now, and this frame's asked for after its draw (while the core has a device).
+    this.readbacks = this.host && this.attached && !this.disposed ? this.buffers.after(this.host, message.uploads) : null;
     const drawn = clock.now();
     const queuedMs = began - arrivedAt, workerMs = drawn - began;
     const done = r.executed ? clock.workDone(this.queue) : null;
@@ -288,12 +300,16 @@ export class WorkerCore {
       buffer: message.buffer,
       answers: this.answers,
       draws: this.draws,
+      readbacks: this.readbacks,
     };
   }
 
-  /** What a `framed` answer transfers: the packet's buffer, and the answers' when it has one. */
+  /** What a `framed` answer transfers: the packet's buffer, the answers' when it has one, and each readback's. */
   private transferOf(answer: Extract<FromWorker, { type: "framed" }>): Transferable[] {
-    return answer.answers ? [answer.buffer, answer.answers.buffer] : [answer.buffer];
+    const transfer: Transferable[] = answer.answers ? [answer.buffer, answer.answers.buffer] : [answer.buffer];
+    const readbacks = answer.readbacks;
+    if (readbacks) for (let i = 0; i < readbacks.length; i++) transfer.push(readbacks[i]!.bytes);
+    return transfer;
   }
 
   private answer(message: FrameMessage, queuedMs: number, workerMs: number, gpuDoneMs: number): void {
@@ -358,6 +374,7 @@ export class WorkerCore {
     r.code = status;
     this.planned = false;
     this.takeAnswers(message);
+    this.readbacks = null;
     this.answer(message, 0, 0, 0);
   }
 
@@ -377,7 +394,10 @@ export class WorkerCore {
     }
     // The bytes the packet's rows name, before its rows (W11, `workerAssets.ts`). Dropped while no device: the page hands
     // them over again when one is ready.
-    if (uploads) this.assets.apply(host, uploads);
+    if (uploads) {
+      this.assets.apply(host, uploads);
+      this.buffers.apply(host, uploads);
+    }
     if (bytes.length < PACKET_FRAME_END) return STATUS_BAD_ARGUMENT;
     const memory = host.memory;
     const call = memory.call;

@@ -18,7 +18,9 @@
 //!   pipeline it was, not which of them; and 0 when no pass labelled it, or the pipeline is gone. The texture table's
 //!   mip pipelines are such (made by `gpu/textures.rs` outside the manager, labelled `frame/mips/<format>`): their
 //!   draws, one a level in render passes labelled `frame/mips/level` with no timing tag, log key 0 and pass name 0.
-//! - `first`, `count`, `base_vertex`, `first_instance`, `instance_count`: the draw as recorded; `flags`:
+//! - `first`, `count`, `base_vertex`, `first_instance`, `instance_count`: the draw as recorded (an indirect draw,
+//!   CM3's seam S0b, is recorded with zeros here: its arguments are in a buffer the GPU reads, and the record has no
+//!   field that says so until a layout revision adds one); `flags`:
 //!   `INDEXED`, and `INDEX_U32` for 32-bit indices; `VIEWPORT_SET` and `SCISSOR_SET` when the pass had set a viewport
 //!   or a scissor before the draw.
 //! - `viewport` (x, y, width, height in pixels from the top left, min and max depth) and `scissor` (x, y, width,

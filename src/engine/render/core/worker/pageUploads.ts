@@ -93,7 +93,7 @@ export class PageUploads implements UploadTap {
     for (let i = 0; i < uploads.length; i++) {
       const u = uploads[i]!;
       if (!which(u)) uploads[kept++] = u;
-      else if (u.kind !== "textureFree") this.transfer.splice(this.transfer.indexOf(u.bytes), 1);
+      else if (u.kind === "mesh" || u.kind === "texture") this.transfer.splice(this.transfer.indexOf(u.bytes), 1);
     }
     uploads.length = kept;
   }

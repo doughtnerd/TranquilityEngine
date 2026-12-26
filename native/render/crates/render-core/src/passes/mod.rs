@@ -51,6 +51,22 @@
 //! **The shadow receiver's hand-off** (seam S0a): after every pass's `setup` and before any `execute`, the dispatcher
 //! gives the colour pass the cascade pass's receiver values (`shadows::receiver` to `colour::receive_shadows`), so the
 //! colour pass's group 3 holds the frame's `Shadows` block.
+//!
+//! # Compute passes, indirect draws and buffer copies (CM3, seam S0b)
+//!
+//! A pass records a device pass through one of two wrappers, which count what the device recorded into the frame's
+//! [`Drawn`]: [`render_pass`] its draws, [`compute_pass`] its dispatches. A copy pass no module declared is the
+//! dispatcher's ([`Step::Copy`]): its texture copies and its buffer copies (`graph::copy` records both).
+//!
+//! **What an indirect draw counts** (ruling R102: F12 reads the frame's draw counts, indirect draws included). An
+//! indirect draw (`PassCommand::DrawIndirect`, `DrawIndexedIndirect`) is **one draw call**, as a direct draw is
+//! whatever its instance count: [`Drawn::add`] counts it. Its **triangles are in a buffer on the GPU**, written by a
+//! kernel, which the CPU does not read in the frame that draws them, so the count is **the one the pass states**
+//! ([`Drawn::indirect`], after the pass is recorded): what the pass knows without waiting, which is its to choose and
+//! to say in its own notes. A pass whose kernel's counters are read back (the clusters') states the last answered
+//! frame's count, a frame or a few late; a pass with no readback states what it wrote the arguments for (the
+//! triangles before the GPU's cull: an upper bound). A pass that states nothing adds none, and the frame's
+//! `triangles` are then the direct draws' alone. Stated counts are added, never checked: nothing on the CPU could.
 
 mod cascades;
 mod colour;
@@ -66,7 +82,9 @@ mod sources;
 mod tonemap;
 
 use render_abi::Status;
-use render_device::{Device, DeviceResult, EncoderId, PassCommand, RenderPassDesc};
+use render_device::{
+    ComputeCommand, ComputePassDesc, Device, DeviceResult, EncoderId, PassCommand, RenderPassDesc,
+};
 
 use crate::gpu::GpuContext;
 use crate::graph::{self, GraphState, PassId, PassSpan, PassWork};
@@ -157,20 +175,34 @@ pub struct CoreFrame<'a, D: Device> {
 /// instances. Every pass that records a draw counts: the shadow maps, geometry, colour (its background fills too),
 /// tone map, present. A draw a pass skipped (its pipeline not ready, its mesh not committed) was never recorded and
 /// is not counted; a device pass the device refused recorded nothing and counts nothing.
+///
+/// An indirect draw is one draw; its triangles are the ones its pass states ([`Self::indirect`]; the module's notes).
+/// A compute pass's dispatches are counted beside the draws ([`compute_pass`]); they are no draw call and no
+/// triangle, and no field of the summary holds them yet.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Drawn {
-    /// Draw commands recorded.
+    /// Draw commands recorded, indirect ones included.
     pub calls: u32,
-    /// Their triangles, every instance counted (saturating).
+    /// Their triangles, every instance counted (saturating): the direct draws' own, and what the passes stated for
+    /// their indirect draws.
     pub triangles: u32,
+    /// Of `calls`, the indirect draws.
+    pub indirect_calls: u32,
+    /// Dispatches recorded in compute passes, indirect ones included.
+    pub dispatches: u32,
 }
 
 impl Drawn {
     /// Adds the draws of `commands`, one device pass the device recorded. Every pipeline of the core draws triangle
-    /// lists.
+    /// lists. An indirect draw adds one call and no triangle: its pass states those ([`Self::indirect`]).
     pub fn add(&mut self, commands: &[PassCommand]) {
         for command in commands {
             let (count, instances) = match *command {
+                PassCommand::DrawIndirect { .. } | PassCommand::DrawIndexedIndirect { .. } => {
+                    self.calls = self.calls.saturating_add(1);
+                    self.indirect_calls = self.indirect_calls.saturating_add(1);
+                    continue;
+                }
                 PassCommand::Draw {
                     vertex_count,
                     instance_count,
@@ -190,6 +222,28 @@ impl Drawn {
                 .saturating_add(u32::try_from(triangles).unwrap_or(u32::MAX));
         }
     }
+
+    /// Adds `triangles`: what a pass states its indirect draws drew, every instance counted, once the device
+    /// recorded them (the module's notes say which count a pass states). The calls were counted by [`Self::add`].
+    pub fn indirect(&mut self, triangles: u32) {
+        self.triangles = self.triangles.saturating_add(triangles);
+    }
+
+    /// Adds the dispatches of `commands`, one compute pass the device recorded.
+    pub fn add_dispatches(&mut self, commands: &[ComputeCommand]) {
+        let dispatches = commands
+            .iter()
+            .filter(|command| {
+                matches!(
+                    command,
+                    ComputeCommand::Dispatch { .. } | ComputeCommand::DispatchIndirect { .. }
+                )
+            })
+            .count();
+        self.dispatches = self
+            .dispatches
+            .saturating_add(u32::try_from(dispatches).unwrap_or(u32::MAX));
+    }
 }
 
 /// [`Device::render_pass`] for a pass of the core frame: records the device pass and, when the device recorded it,
@@ -205,6 +259,25 @@ pub fn render_pass<D: Device>(
     let recorded = device.render_pass(encoder, desc, commands, dynamic_offsets);
     if recorded.is_ok() {
         drawn.add(commands);
+    }
+    recorded
+}
+
+/// [`Device::compute_pass`] for a pass of the core frame (CM3, seam S0b), as [`render_pass`] is for a render pass:
+/// records the compute pass and, when the device recorded it, counts its dispatches into `drawn`
+/// ([`Drawn::add_dispatches`]). A kernel whose pipeline is not ready ([`Pipelines::resolve_compute`] answers the null
+/// id) is the pass's to leave out before it calls: the device refuses a pass that sets a null pipeline.
+pub fn compute_pass<D: Device>(
+    device: &mut D,
+    drawn: &mut Drawn,
+    encoder: EncoderId,
+    desc: &ComputePassDesc<'_>,
+    commands: &[ComputeCommand],
+    dynamic_offsets: &[u32],
+) -> DeviceResult<()> {
+    let recorded = device.compute_pass(encoder, desc, commands, dynamic_offsets);
+    if recorded.is_ok() {
+        drawn.add_dispatches(commands);
     }
     recorded
 }
@@ -383,8 +456,10 @@ fn schedule(graph: &GraphState, spans: &[PassSpan], out: &mut [Step]) -> usize {
     count
 }
 
-/// Performs copy pass `pass`, which no module declared: its copies (`graph::copy`) in an encoder of its own, labelled
-/// with its name, submitted at its place in the frame. [`Status::Device`] for a refusal.
+/// Performs copy pass `pass`, which no module declared: its copies (`graph::copy`: its texture copies, then its
+/// buffer copies, CM3's seam S0b) in an encoder of its own, labelled with its name, submitted at its place in the
+/// frame. [`Status::Device`] for a refusal. A readback such a pass declares is not asked for here: a readback has a
+/// reader, which is a module, and the module asks (`graph::readback`) in its own `execute`.
 fn copy_pass<D: Device>(context: &mut CoreFrame<'_, D>, pass: PassId) -> Status {
     let name = context
         .graph

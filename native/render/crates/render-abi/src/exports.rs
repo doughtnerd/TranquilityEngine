@@ -83,6 +83,17 @@ pub const EXPORTS: &[ExportDesc] = &[
     export("texture_alloc", Class::A2),
     export("texture_write", Class::A2),
     export("texture_import", Class::A2),
+    // CM3, seam S0b (`render-wasm/src/exports/buffers.rs`; in no section of the design): the host's buffers on the
+    // device (made, written and destroyed there: A2), the staging block their bytes cross in (may grow the memory:
+    // A1), a readback of one asked for (an encoder recorded and submitted: A2), and an answered readback's bytes
+    // copied out (allocates nothing). Listed here, beside the other bytes the host hands the device, and not last:
+    // the tests of the core frame's exports and of layout revisions 7 to 9 pin the order of the list's later parts.
+    export("buffer_stage", Class::A1),
+    export("buffer_alloc", Class::A2),
+    export("buffer_write", Class::A2),
+    export("buffer_free", Class::A2),
+    export("readback_request", Class::A2),
+    export("readback_take", Class::A0),
     export("shader_register", Class::A1),
     export("shader_layout", Class::A0),
     export("pipeline_request", Class::A1),

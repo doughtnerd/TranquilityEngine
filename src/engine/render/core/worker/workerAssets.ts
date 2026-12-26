@@ -60,7 +60,8 @@ export class WorkerAssets {
       const u = uploads[i]!;
       if (u.kind === "mesh") this.mesh(host, u);
       else if (u.kind === "texture") this.texture(host, calls, u);
-      else this.free(calls, u.texture);
+      else if (u.kind === "textureFree") this.free(calls, u.texture);
+      // the buffers' and readbacks' kinds are `workerBuffers.ts`'s
     }
   }
 

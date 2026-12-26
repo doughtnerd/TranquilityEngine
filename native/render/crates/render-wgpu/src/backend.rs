@@ -25,6 +25,20 @@
 //! a later [`Device::poll`] reads it, turns each pair into a time and frees the slot. Times are nanoseconds as WebGPU
 //! gives them (wgpu's timestamp period is 1 on the web). Nothing awaits a map: with every slot out, a pass is drawn
 //! untimed. Without the feature [`Caps::timestamps`] is false and nothing is made.
+//!
+//! # Compute, indirect draws, buffer copies and readbacks (CM3, seam S0b)
+//!
+//! A compute pipeline is made with `createComputePipelineAsync`, as a render pipeline is with its own, and lands in
+//! the same inbox. A compute pass, like a render pass, is checked whole before it begins, so a refused pass records
+//! nothing: its pipeline ready, its bind groups alive, an indirect call's arguments inside a buffer with the
+//! `INDIRECT` usage (`render_device::indirect_check`), a dispatch within the device's
+//! `maxComputeWorkgroupsPerDimension`. A buffer copy and a readback are checked by the interface's own rules
+//! (`BufferCopy::check`, `ReadbackDesc::check`) before the encoder sees them. Readbacks are in `readback.rs`.
+//!
+//! What the browser still validates, at the pass's end or the submit, and reports only as an uncaptured error (the
+//! device owner on the host counts those): a draw or dispatch with no pipeline set, a bind group that does not match
+//! the pipeline's layout, and an indirect draw's arguments (their first instance must be 0 without
+//! `indirect-first-instance`; WebGPU checks the counts on the GPU and skips a draw that reads out of range).
 
 use core::any::Any;
 use core::num::NonZeroU64;
@@ -35,15 +49,18 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
 
 use render_device::{
-    buffer_usage, shader_stage, texture_usage, AddressMode, BindGroupDesc, BindGroupId,
-    BindGroupLayoutDesc, BindGroupLayoutId, BindingResource, BindingType, Blend, BlendFactor,
-    BufferDesc, BufferId, Caps, ColorLoad, CompareFunction, CopyTarget, CullMode, DepthLoad,
-    Device, DeviceError, DeviceResult, EncoderId, FilterMode, FrontFace, IndexFormat, PassCommand,
-    PipelineId, PipelineState, RenderPassDesc, RenderPipelineDesc, SamplerBinding, SamplerDesc,
-    SamplerId, ShaderDesc, ShaderId, SurfaceDesc, SurfaceId, TextureAspect, TextureCopy,
-    TextureDesc, TextureDimension, TextureFormat, TextureId, TextureSampleType, TextureViewDesc,
-    TextureViewDimension, TextureViewId, TextureWrite, Timestamp, Topology, VertexFormat,
-    VertexStep,
+    buffer_usage, indirect_check, shader_stage, storage_binding_valid, texture_usage, AddressMode,
+    BindGroupDesc, BindGroupId, BindGroupLayoutDesc, BindGroupLayoutId, BindingResource,
+    BindingType, Blend, BlendFactor, BufferCopy, BufferDesc, BufferId, BufferShape, Caps,
+    ColorLoad, CompareFunction, ComputeCommand, ComputePassDesc, ComputePipelineDesc,
+    ComputePipelineId, CopyTarget, CullMode, DepthLoad, Device, DeviceError, DeviceResult,
+    EncoderId, FilterMode, FrontFace, IndexFormat, PassCommand, PipelineId, PipelineState,
+    Readback, ReadbackDesc, ReadbackId, ReadbackState, RenderPassDesc, RenderPipelineDesc,
+    SamplerBinding, SamplerDesc, SamplerId, ShaderDesc, ShaderId, SurfaceDesc, SurfaceId,
+    TextureAspect, TextureCopy, TextureDesc, TextureDimension, TextureFormat, TextureId,
+    TextureSampleType, TextureViewDesc, TextureViewDimension, TextureViewId, TextureWrite,
+    Timestamp, Topology, VertexFormat, VertexStep, DISPATCH_INDIRECT_BYTES,
+    DRAW_INDEXED_INDIRECT_BYTES, DRAW_INDIRECT_BYTES,
 };
 use wasm_bindgen::{JsCast, JsValue};
 
@@ -51,6 +68,7 @@ use render_device::timing::{TimingRing, QUERIES_PER_FRAME, QUERY_BYTES, TIMING_F
 
 use crate::checks;
 use crate::pool::Pool;
+use crate::readback::Readbacks;
 use crate::slots::ImportSlots;
 
 /// A texture's [`Texture::slot`] when no import slot holds it (one this device made, or a surface's).
@@ -108,6 +126,16 @@ struct Surface {
 /// Pipelines whose creation has finished since the last [`Device::poll`]: the id and what became of it.
 type Finished = Rc<RefCell<Vec<(u32, Result<wgpu::RenderPipeline, String>)>>>;
 
+enum Kernel {
+    Pending,
+    Ready(wgpu::ComputePipeline),
+    /// With what the browser said.
+    Failed(String),
+}
+
+/// Compute pipelines whose creation has finished since the last [`Device::poll`].
+type FinishedKernels = Rc<RefCell<Vec<(u32, Result<wgpu::ComputePipeline, String>)>>>;
+
 /// The host's GPU device and its queue behind [`Device`]. Made by [`crate::web::attach`].
 pub struct WgpuDevice {
     /// What made the device, kept for what a surface needs of them: the instance makes one, the adapter says its
@@ -132,6 +160,12 @@ pub struct WgpuDevice {
     groups: Pool<Group>,
     pipelines: Pool<Pipeline>,
     finished: Finished,
+    kernels: Pool<Kernel>,
+    finished_kernels: FinishedKernels,
+    /// Buffer readbacks (`readback.rs`).
+    readbacks: Readbacks,
+    /// WebGPU's `maxComputeWorkgroupsPerDimension` of this device: a dispatch past it is refused.
+    workgroups_most: u32,
     encoders: Pool<wgpu::CommandEncoder>,
     surfaces: Pool<Surface>,
     /// The surface on the canvas the device was attached with.
@@ -312,6 +346,10 @@ impl WgpuDevice {
             groups: Pool::default(),
             pipelines: Pool::default(),
             finished: Rc::default(),
+            kernels: Pool::default(),
+            finished_kernels: Rc::default(),
+            readbacks: Readbacks::new(),
+            workgroups_most: limits.max_compute_workgroups_per_dimension,
             encoders: Pool::default(),
             surfaces: Pool::default(),
             attached: None,
@@ -370,6 +408,7 @@ impl Drop for WgpuDevice {
         if let Some(timing) = &mut self.timing {
             timing.destroy();
         }
+        self.readbacks.destroy();
         for buffer in self.buffers.drain() {
             buffer.destroy();
         }
@@ -432,6 +471,29 @@ fn buffer_usages(bits: u32) -> wgpu::BufferUsages {
         }
     }
     usages
+}
+
+/// What a copy, an indirect call or a readback checks of `buffer`: its size, and its uses as the interface's bits.
+fn buffer_shape(buffer: &wgpu::Buffer) -> BufferShape {
+    let held = buffer.usage();
+    let mut usage = 0;
+    for (bit, wgpu_bit) in [
+        (buffer_usage::COPY_SRC, wgpu::BufferUsages::COPY_SRC),
+        (buffer_usage::COPY_DST, wgpu::BufferUsages::COPY_DST),
+        (buffer_usage::INDEX, wgpu::BufferUsages::INDEX),
+        (buffer_usage::VERTEX, wgpu::BufferUsages::VERTEX),
+        (buffer_usage::UNIFORM, wgpu::BufferUsages::UNIFORM),
+        (buffer_usage::STORAGE, wgpu::BufferUsages::STORAGE),
+        (buffer_usage::INDIRECT, wgpu::BufferUsages::INDIRECT),
+    ] {
+        if held.contains(wgpu_bit) {
+            usage |= bit;
+        }
+    }
+    BufferShape {
+        size: buffer.size(),
+        usage,
+    }
 }
 
 fn shader_stages(bits: u32) -> wgpu::ShaderStages {
@@ -671,17 +733,7 @@ impl WgpuDevice {
                 offset_first,
                 offset_count,
                 ..
-            } => {
-                let group = self.groups.get(group.0).ok_or(DeviceError::BadHandle)?;
-                for &view in &group.views {
-                    live_view(&self.views, &self.textures, TextureViewId(view))?;
-                }
-                let end = u64::from(offset_first) + u64::from(offset_count);
-                if end > dynamic_offsets.len() as u64 {
-                    return Err(DeviceError::BadDescriptor);
-                }
-                Ok(())
-            }
+            } => self.check_group(group, offset_first, offset_count, dynamic_offsets),
             PassCommand::SetVertexBuffer {
                 buffer,
                 offset,
@@ -699,10 +751,66 @@ impl WgpuDevice {
                     .map(|_| ())
                     .ok_or(DeviceError::BadDescriptor)
             }
+            PassCommand::DrawIndirect { buffer, offset } => {
+                self.check_indirect(buffer, offset, DRAW_INDIRECT_BYTES)
+            }
+            PassCommand::DrawIndexedIndirect { buffer, offset } => {
+                self.check_indirect(buffer, offset, DRAW_INDEXED_INDIRECT_BYTES)
+            }
             PassCommand::SetViewport { .. }
             | PassCommand::SetScissor { .. }
             | PassCommand::Draw { .. }
             | PassCommand::DrawIndexed { .. } => Ok(()),
+        }
+    }
+
+    /// Whether an indirect call can read `bytes` of arguments at `offset` of `buffer`.
+    fn check_indirect(&self, buffer: BufferId, offset: u64, bytes: u64) -> DeviceResult<()> {
+        let buffer = self.buffers.get(buffer.0).ok_or(DeviceError::BadHandle)?;
+        indirect_check(&buffer_shape(buffer), offset, bytes)
+    }
+
+    /// Whether bind group `group` can be set with `offset_count` dynamic offsets from `offset_first`.
+    fn check_group(
+        &self,
+        group: BindGroupId,
+        offset_first: u32,
+        offset_count: u32,
+        dynamic_offsets: &[u32],
+    ) -> DeviceResult<()> {
+        let group = self.groups.get(group.0).ok_or(DeviceError::BadHandle)?;
+        for &view in &group.views {
+            live_view(&self.views, &self.textures, TextureViewId(view))?;
+        }
+        checks::dynamic_offsets(offset_first, offset_count, dynamic_offsets.len())
+            .map(|_| ())
+            .ok_or(DeviceError::BadDescriptor)
+    }
+
+    /// Whether every id `command` names can be used in a compute pass, and every range it gives is inside its
+    /// buffer.
+    fn check_compute(&self, command: &ComputeCommand, dynamic_offsets: &[u32]) -> DeviceResult<()> {
+        match *command {
+            ComputeCommand::SetPipeline(pipeline) => match self.kernels.get(pipeline.0) {
+                Some(Kernel::Ready(_)) => Ok(()),
+                _ => Err(DeviceError::BadHandle),
+            },
+            ComputeCommand::SetBindGroup {
+                group,
+                offset_first,
+                offset_count,
+                ..
+            } => self.check_group(group, offset_first, offset_count, dynamic_offsets),
+            ComputeCommand::Dispatch { x, y, z } => {
+                if checks::dispatch_fits([x, y, z], self.workgroups_most) {
+                    Ok(())
+                } else {
+                    Err(DeviceError::BadDescriptor)
+                }
+            }
+            ComputeCommand::DispatchIndirect { buffer, offset } => {
+                self.check_indirect(buffer, offset, DISPATCH_INDIRECT_BYTES)
+            }
         }
     }
 }
@@ -728,9 +836,19 @@ impl Device for WgpuDevice {
                 };
             }
         }
+        let finished = core::mem::take(&mut *self.finished_kernels.borrow_mut());
+        for (id, result) in finished {
+            if let Some(kernel) = self.kernels.get_mut(id) {
+                *kernel = match result {
+                    Ok(made) => Kernel::Ready(made),
+                    Err(message) => Kernel::Failed(message),
+                };
+            }
+        }
         if let Some(timing) = &mut self.timing {
             timing.poll();
         }
+        self.readbacks.poll();
     }
 
     fn buffer_create(&mut self, desc: &BufferDesc<'_>) -> DeviceResult<BufferId> {
@@ -761,8 +879,9 @@ impl Device for WgpuDevice {
     }
 
     fn buffer_destroy(&mut self, buffer: BufferId) {
-        if let Some(buffer) = self.buffers.remove(buffer.0) {
-            buffer.destroy();
+        if let Some(held) = self.buffers.remove(buffer.0) {
+            held.destroy();
+            self.readbacks.source_destroyed(buffer);
         }
     }
 
@@ -1013,6 +1132,14 @@ impl Device for WgpuDevice {
         desc: &BindGroupLayoutDesc<'_>,
     ) -> DeviceResult<BindGroupLayoutId> {
         self.alive()?;
+        // WebGPU refuses a read-write storage buffer seen from the vertex stage; refused here, by name.
+        if !desc
+            .entries
+            .iter()
+            .all(|entry| storage_binding_valid(&entry.ty, entry.visibility))
+        {
+            return Err(DeviceError::BadDescriptor);
+        }
         let entries: Vec<wgpu::BindGroupLayoutEntry> = desc
             .entries
             .iter()
@@ -1250,6 +1377,71 @@ impl Device for WgpuDevice {
         self.pipelines.remove(pipeline.0);
     }
 
+    fn compute_pipeline_request(
+        &mut self,
+        desc: &ComputePipelineDesc<'_>,
+    ) -> DeviceResult<ComputePipelineId> {
+        self.alive()?;
+        let shader = self
+            .shaders
+            .get(desc.shader.0)
+            .ok_or(DeviceError::BadHandle)?;
+        let mut group_layouts = Vec::with_capacity(desc.layouts.len());
+        for layout in desc.layouts {
+            group_layouts.push(Some(
+                self.layouts.get(layout.0).ok_or(DeviceError::BadHandle)?,
+            ));
+        }
+        let layout = self
+            .device
+            .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: label(desc.label),
+                bind_group_layouts: &group_layouts,
+                immediate_size: 0,
+            });
+        // The request is made here (the browser starts on it at once); the future only waits for the answer.
+        let making = self
+            .device
+            .create_compute_pipeline_async(&wgpu::ComputePipelineDescriptor {
+                label: label(desc.label),
+                layout: Some(&layout),
+                module: shader,
+                entry_point: Some(desc.entry),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                cache: None,
+            });
+        let id = self
+            .kernels
+            .insert(Kernel::Pending)
+            .ok_or(DeviceError::OutOfMemory)?;
+        let finished = Rc::clone(&self.finished_kernels);
+        wasm_bindgen_futures::spawn_local(async move {
+            let result = making.await.map_err(|error| error.to_string());
+            finished.borrow_mut().push((id, result));
+        });
+        Ok(ComputePipelineId(id))
+    }
+
+    fn compute_pipeline_state(&self, pipeline: ComputePipelineId) -> PipelineState {
+        match self.kernels.get(pipeline.0) {
+            Some(Kernel::Pending) => PipelineState::Pending,
+            Some(Kernel::Ready(_)) => PipelineState::Ready,
+            Some(Kernel::Failed(_)) | None => PipelineState::Failed,
+        }
+    }
+
+    /// What the browser said when it rejected the compute pipeline.
+    fn compute_pipeline_error(&self, pipeline: ComputePipelineId) -> Option<&str> {
+        match self.kernels.get(pipeline.0) {
+            Some(Kernel::Failed(message)) => Some(message),
+            _ => None,
+        }
+    }
+
+    fn compute_pipeline_destroy(&mut self, pipeline: ComputePipelineId) {
+        self.kernels.remove(pipeline.0);
+    }
+
     fn encoder_begin(&mut self, text: &str) -> DeviceResult<EncoderId> {
         self.alive()?;
         let encoder = self
@@ -1463,9 +1655,151 @@ impl Device for WgpuDevice {
                     base_vertex,
                     first_instance..first_instance.saturating_add(instance_count),
                 ),
+                PassCommand::DrawIndirect { buffer, offset } => {
+                    if let Some(buffer) = self.buffers.get(buffer.0) {
+                        pass.draw_indirect(buffer, offset);
+                    }
+                }
+                PassCommand::DrawIndexedIndirect { buffer, offset } => {
+                    if let Some(buffer) = self.buffers.get(buffer.0) {
+                        pass.draw_indexed_indirect(buffer, offset);
+                    }
+                }
             }
         }
         Ok(())
+    }
+
+    /// Checked whole first ([`Self::check_compute`]), so the browser never sees a pass this device would refuse.
+    fn compute_pass(
+        &mut self,
+        encoder: EncoderId,
+        desc: &ComputePassDesc<'_>,
+        commands: &[ComputeCommand],
+        dynamic_offsets: &[u32],
+    ) -> DeviceResult<()> {
+        self.alive()?;
+        for command in commands {
+            self.check_compute(command, dynamic_offsets)?;
+        }
+        let encoder = self
+            .encoders
+            .get_mut(encoder.0)
+            .ok_or(DeviceError::BadHandle)?;
+        // Asked for last, so a refused pass takes no query (as a render pass's).
+        let timestamp_writes = match (desc.timestamp, &mut self.timing) {
+            (Some(tag), Some(timing)) => {
+                timing
+                    .ring
+                    .begin_pass(tag)
+                    .map(|(slot, query)| wgpu::ComputePassTimestampWrites {
+                        query_set: &timing.slots[slot].set,
+                        beginning_of_pass_write_index: Some(query),
+                        end_of_pass_write_index: Some(query + 1),
+                    })
+            }
+            _ => None,
+        };
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: label(desc.label),
+            timestamp_writes,
+        });
+        // `check_compute` passed every command, so each lookup below finds what it names.
+        for command in commands {
+            match *command {
+                ComputeCommand::SetPipeline(pipeline) => {
+                    if let Some(Kernel::Ready(pipeline)) = self.kernels.get(pipeline.0) {
+                        pass.set_pipeline(pipeline);
+                    }
+                }
+                ComputeCommand::SetBindGroup {
+                    index,
+                    group,
+                    offset_first,
+                    offset_count,
+                } => {
+                    let first = offset_first as usize;
+                    let offsets = &dynamic_offsets[first..first + offset_count as usize];
+                    let group = self.groups.get(group.0).map(|held| &held.group);
+                    pass.set_bind_group(index, group, offsets);
+                }
+                ComputeCommand::Dispatch { x, y, z } => pass.dispatch_workgroups(x, y, z),
+                ComputeCommand::DispatchIndirect { buffer, offset } => {
+                    if let Some(buffer) = self.buffers.get(buffer.0) {
+                        pass.dispatch_workgroups_indirect(buffer, offset);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// `copyBufferToBuffer`: checked first ([`BufferCopy::check`]), so the browser never sees a copy it would
+    /// refuse.
+    fn buffer_copy(&mut self, encoder: EncoderId, copy: &BufferCopy) -> DeviceResult<()> {
+        self.alive()?;
+        let source = self
+            .buffers
+            .get(copy.source.0)
+            .ok_or(DeviceError::BadHandle)?;
+        let destination = self
+            .buffers
+            .get(copy.destination.0)
+            .ok_or(DeviceError::BadHandle)?;
+        copy.check(&buffer_shape(source), &buffer_shape(destination))?;
+        let encoder = self
+            .encoders
+            .get_mut(encoder.0)
+            .ok_or(DeviceError::BadHandle)?;
+        encoder.copy_buffer_to_buffer(
+            source,
+            copy.source_offset,
+            destination,
+            copy.destination_offset,
+            copy.size,
+        );
+        Ok(())
+    }
+
+    /// Copies the range into a staging buffer of this device's on `encoder`; the staging buffer is mapped once the
+    /// encoder is submitted (`readback.rs`).
+    fn readback_request(
+        &mut self,
+        encoder: EncoderId,
+        desc: &ReadbackDesc,
+    ) -> DeviceResult<ReadbackId> {
+        self.alive()?;
+        let source = self
+            .buffers
+            .get(desc.source.0)
+            .ok_or(DeviceError::BadHandle)?;
+        desc.check(&buffer_shape(source))?;
+        let held = self
+            .encoders
+            .get_mut(encoder.0)
+            .ok_or(DeviceError::BadHandle)?;
+        self.readbacks
+            .request(&self.device, held, encoder, source, desc)
+    }
+
+    fn readback_state(&self, readback: ReadbackId) -> ReadbackState {
+        self.readbacks.state(readback)
+    }
+
+    fn readback_next_in(&self, first: u32, last: u32) -> Option<Readback> {
+        self.readbacks.next_in(first, last)
+    }
+
+    fn readback_take(&mut self, readback: ReadbackId, out: &mut [u8]) -> DeviceResult<usize> {
+        self.readbacks.take(readback, out)
+    }
+
+    fn readback_cancel(&mut self, readback: ReadbackId) {
+        self.readbacks.cancel(readback);
+    }
+
+    fn readbacks_dropped(&self) -> u32 {
+        self.readbacks.dropped()
     }
 
     /// `copyTextureToTexture` of whole levels: checked first ([`TextureCopy::extent`]), so the browser never sees a
@@ -1502,12 +1836,18 @@ impl Device for WgpuDevice {
     }
 
     fn submit(&mut self, encoder: EncoderId) -> DeviceResult<()> {
-        let encoder = self
+        let held = self
             .encoders
             .remove(encoder.0)
             .ok_or(DeviceError::BadHandle)?;
-        self.alive()?;
-        self.queue.submit([encoder.finish()]);
+        if let Err(lost) = self.alive() {
+            // Never submitted: what was asked to be read back on it never will be.
+            self.readbacks.discarded(encoder);
+            return Err(lost);
+        }
+        self.queue.submit([held.finish()]);
+        // The copies into the staging buffers are queued: their maps resolve once the GPU has run them.
+        self.readbacks.submitted(encoder);
         Ok(())
     }
 
@@ -1521,6 +1861,7 @@ impl Device for WgpuDevice {
         for frame in frames {
             self.end_surface_frame(frame, true);
         }
+        self.readbacks.frame_end();
         self.alive()?;
         if let Some(timing) = &mut self.timing {
             timing.end_frame(&self.device, &self.queue);

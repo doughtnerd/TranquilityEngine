@@ -86,6 +86,22 @@ pub(crate) fn buffer_range(whole: u64, offset: u64, size: u64) -> Option<(u64, u
     (end <= whole).then_some((offset, size))
 }
 
+/// The part of a pass's dynamic offsets that a bind group takes: `count` of them from `first`, of the `len` the
+/// pass was given; `None` when they are not all there. wgpu's web backend slices them, and a slice past the end
+/// panics.
+pub(crate) fn dynamic_offsets(first: u32, count: u32, len: usize) -> Option<core::ops::Range<usize>> {
+    let first = first as usize;
+    let end = first.checked_add(count as usize)?;
+    (end <= len).then_some(first..end)
+}
+
+/// Whether a dispatch of `groups` workgroups (x, y, z) is one the device runs: none past `most`, the device's
+/// `maxComputeWorkgroupsPerDimension`. The browser refuses a larger one when the pass ends, which loses the
+/// encoder's every pass and says so only as an uncaptured error.
+pub(crate) fn dispatch_fits(groups: [u32; 3], most: u32) -> bool {
+    groups.iter().all(|&count| count <= most)
+}
+
 /// Whether `len` bytes can be written into a buffer of `whole` bytes at `offset`. WebGPU wants both the offset and
 /// the length to be multiples of 4.
 pub(crate) fn buffer_write_fits(whole: u64, offset: u64, len: usize) -> bool {
@@ -368,6 +384,28 @@ mod tests {
         assert!(texture_write_fits(4, &write([0, 2, 1], 0, 0), 0));
         assert!(texture_write_fits(4, &write([3, 0, 1], 0, 0), 0));
         assert!(texture_write_fits(4, &write([3, 2, 0], 0, 0), 0));
+    }
+
+    #[test]
+    fn a_bind_groups_dynamic_offsets_are_inside_the_pass_s_or_refused() {
+        assert_eq!(dynamic_offsets(0, 0, 0), Some(0..0));
+        assert_eq!(dynamic_offsets(1, 2, 3), Some(1..3));
+        assert_eq!(dynamic_offsets(3, 0, 3), Some(3..3));
+        assert_eq!(dynamic_offsets(2, 2, 3), None);
+        assert_eq!(dynamic_offsets(4, 0, 3), None);
+        assert_eq!(dynamic_offsets(u32::MAX, u32::MAX, 16), None);
+    }
+
+    #[test]
+    fn a_dispatch_past_the_device_s_workgroups_a_dimension_does_not_fit() {
+        // WebGPU's default limit.
+        let most = 65_535;
+        assert!(dispatch_fits([0, 0, 0], most));
+        assert!(dispatch_fits([most, 1, 1], most));
+        assert!(dispatch_fits([most, most, most], most));
+        assert!(!dispatch_fits([most + 1, 1, 1], most));
+        assert!(!dispatch_fits([1, most + 1, 1], most));
+        assert!(!dispatch_fits([1, 1, u32::MAX], most));
     }
 
     #[test]

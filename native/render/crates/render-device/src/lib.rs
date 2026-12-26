@@ -42,11 +42,39 @@
 //! rules every backend checks before it records ([`resolve_check`], [`sample_count_valid`],
 //! [`TextureFormat::resolves`]). The resolve is a slice beside [`RenderPassDesc`], not a field of
 //! [`ColorAttachment`], so a pass that resolves nothing keeps its calls.
+//!
+//! **Compute, indirect draws, buffer copies and readbacks (CM3, seam S0b, ruling R94)** added what the GPU-driven
+//! kinds run with, and nothing of any kind's own:
+//! - **Compute pipelines** are asked for and polled as render pipelines are ([`Device::compute_pipeline_request`],
+//!   [`Device::compute_pipeline_state`]); their ids are a type of their own ([`ComputePipelineId`]), so a compute
+//!   pipeline cannot be set in a render pass.
+//! - **A compute pass is data** as a render pass is: a slice of [`ComputeCommand`] given whole
+//!   ([`Device::compute_pass`]): bind groups, dispatches, and dispatches whose size the GPU reads from a buffer.
+//! - **Indirect draws** are two commands of a render pass ([`PassCommand::DrawIndirect`],
+//!   [`PassCommand::DrawIndexedIndirect`]). There is no multi-draw form: WebGPU has none without a feature (wgpu's
+//!   `multi_draw_indirect` on the web is a loop of `drawIndirect`, `wgpu/src/backend/webgpu.rs`), so a caller that
+//!   draws several writes several commands, which is the same work. An indirect draw whose arguments name a first
+//!   instance other than 0 needs WebGPU's optional `indirect-first-instance`, which this interface does not ask for:
+//!   **an indirect draw's first instance is 0**, and a draw finds its instances through a buffer it binds.
+//! - **Buffer copies** ([`Device::buffer_copy`]; the rules are [`BufferCopy::check`], shared by every backend). There
+//!   is no texture-to-buffer copy: nothing the frame reads back is a texture (the depth pyramid is one `f32` buffer
+//!   a compute kernel writes, `src/engine/render/visibility/pyramid.ts`; the clusters' counters and marks are
+//!   buffers), and a capture of a target is the harness's, through the browser.
+//! - **Readbacks** ([`Device::readback_request`], [`Device::readback_next_in`], [`Device::readback_take`]): the bytes of
+//!   a range of a buffer, asked for while a frame is recorded and answered at a later [`Device::poll`]. The staging
+//!   buffer is the backend's; the bookkeeping every backend shares is [`readback`].
+//! - **Storage and indirect buffers** were already nameable ([`buffer_usage::STORAGE`], [`buffer_usage::INDIRECT`],
+//!   [`BindingType::StorageBuffer`]); [`storage_binding_valid`] says which stages WebGPU lets each kind be seen from.
+//!
+//! Every method this seam added has a provided body that refuses ([`DeviceError::NotImplemented`]), as
+//! [`Device::render_pass_resolved`] has, so a recording wrapper that forwards the older calls keeps compiling; a
+//! wrapper that a compute pass runs through forwards these too.
 
 #![no_std]
 
 use core::any::Any;
 
+pub mod readback;
 pub mod timing;
 
 macro_rules! handle {
@@ -102,6 +130,15 @@ handle!(
     PipelineId
 );
 handle!(
+    /// A compute pipeline, ready or not ([`PipelineState`]). Not a [`PipelineId`]: a render pass takes no compute
+    /// pipeline and a compute pass no render pipeline, and the two types say so.
+    ComputePipelineId
+);
+handle!(
+    /// A readback on its way or answered ([`Device::readback_request`]). Dead once taken, dropped or cancelled.
+    ReadbackId
+);
+handle!(
     /// A command encoder: passes are recorded into it, then it is submitted.
     EncoderId
 );
@@ -155,14 +192,161 @@ pub struct Caps {
 }
 
 /// Buffer uses, as bits of [`BufferDesc::usage`]. The values are WebGPU's `GPUBufferUsage`.
+///
+/// There is no map bit: the core never maps a buffer. What it reads back it asks the device for
+/// ([`Device::readback_request`]), and the buffer the platform maps is the backend's own.
 pub mod buffer_usage {
+    /// The source of a [`Device::buffer_copy`] or of a [`Device::readback_request`].
     pub const COPY_SRC: u32 = 0x0004;
+    /// Written by [`Device::buffer_write`], or the destination of a [`Device::buffer_copy`].
     pub const COPY_DST: u32 = 0x0008;
     pub const INDEX: u32 = 0x0010;
     pub const VERTEX: u32 = 0x0020;
     pub const UNIFORM: u32 = 0x0040;
+    /// Bound as a storage buffer ([`BindingType::StorageBuffer`]), read-only or read-write.
     pub const STORAGE: u32 = 0x0080;
+    /// Holds the arguments of an indirect draw or dispatch ([`PassCommand::DrawIndirect`],
+    /// [`ComputeCommand::DispatchIndirect`]).
     pub const INDIRECT: u32 = 0x0100;
+}
+
+/// Bytes of the arguments of a [`PassCommand::DrawIndirect`]: four little-endian `u32` (vertex count, instance
+/// count, first vertex, first instance), WebGPU's `drawIndirect` layout.
+pub const DRAW_INDIRECT_BYTES: u64 = 16;
+/// Bytes of the arguments of a [`PassCommand::DrawIndexedIndirect`]: index count, instance count, first index (three
+/// `u32`), base vertex (`i32`), first instance (`u32`), WebGPU's `drawIndexedIndirect` layout.
+pub const DRAW_INDEXED_INDIRECT_BYTES: u64 = 20;
+/// Bytes of the arguments of a [`ComputeCommand::DispatchIndirect`]: three `u32`, the workgroup counts in x, y, z.
+pub const DISPATCH_INDIRECT_BYTES: u64 = 12;
+
+/// The most workgroups a dispatch runs in one dimension where a device says no more: WebGPU's default
+/// `maxComputeWorkgroupsPerDimension`, which every device has at least. A backend refuses a
+/// [`ComputeCommand::Dispatch`] past its device's limit ([`DeviceError::BadDescriptor`]); a kernel that keeps each
+/// dimension within this runs everywhere.
+pub const DISPATCH_GROUPS_MOST: u32 = 65_535;
+
+/// What a buffer is, as far as a copy, an indirect call or a readback cares: what each backend knows of its buffers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BufferShape {
+    /// Bytes.
+    pub size: u64,
+    /// Bits of [`buffer_usage`].
+    pub usage: u32,
+}
+
+/// Whether `bytes` at `offset` are inside a buffer of `size` bytes.
+const fn range_fits(size: u64, offset: u64, bytes: u64) -> bool {
+    match offset.checked_add(bytes) {
+        Some(end) => end <= size,
+        None => false,
+    }
+}
+
+/// A copy of bytes of one buffer into another ([`Device::buffer_copy`]). Offsets and the size are bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BufferCopy {
+    pub source: BufferId,
+    pub source_offset: u64,
+    pub destination: BufferId,
+    pub destination_offset: u64,
+    /// Bytes; a multiple of 4, at least 4.
+    pub size: u64,
+}
+
+impl BufferCopy {
+    /// Whether WebGPU takes the copy (`copyBufferToBuffer`'s validation): two different buffers, `COPY_SRC` on the
+    /// source and `COPY_DST` on the destination, the size and both offsets multiples of 4, and both ranges inside
+    /// their buffers. [`DeviceError::BadDescriptor`] otherwise; so is a size of 0, which WebGPU takes and which
+    /// copies nothing (a caller that asks for it has a size wrong).
+    pub fn check(&self, source: &BufferShape, destination: &BufferShape) -> DeviceResult<()> {
+        let fits = self.source != self.destination
+            && self.size > 0
+            && self.size.is_multiple_of(4)
+            && self.source_offset.is_multiple_of(4)
+            && self.destination_offset.is_multiple_of(4)
+            && source.usage & buffer_usage::COPY_SRC != 0
+            && destination.usage & buffer_usage::COPY_DST != 0
+            && range_fits(source.size, self.source_offset, self.size)
+            && range_fits(destination.size, self.destination_offset, self.size);
+        if fits {
+            Ok(())
+        } else {
+            Err(DeviceError::BadDescriptor)
+        }
+    }
+}
+
+/// Whether WebGPU reads the `bytes` of an indirect call's arguments at `offset` of `buffer`
+/// ([`DRAW_INDIRECT_BYTES`], [`DRAW_INDEXED_INDIRECT_BYTES`], [`DISPATCH_INDIRECT_BYTES`]): a buffer with
+/// [`buffer_usage::INDIRECT`], an offset that is a multiple of 4, the arguments inside the buffer.
+/// [`DeviceError::BadDescriptor`] otherwise. Every backend checks an indirect command with it before the pass begins.
+pub fn indirect_check(buffer: &BufferShape, offset: u64, bytes: u64) -> DeviceResult<()> {
+    let fits = buffer.usage & buffer_usage::INDIRECT != 0
+        && offset.is_multiple_of(4)
+        && range_fits(buffer.size, offset, bytes);
+    if fits {
+        Ok(())
+    } else {
+        Err(DeviceError::BadDescriptor)
+    }
+}
+
+/// The bytes of a range of a buffer to read back ([`Device::readback_request`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReadbackDesc {
+    /// The buffer read; it has [`buffer_usage::COPY_SRC`].
+    pub source: BufferId,
+    /// Bytes from the buffer's start; a multiple of 4.
+    pub offset: u64,
+    /// Bytes; a multiple of 4, at least 4, at most [`readback::READBACK_BYTES_MOST`].
+    pub size: u64,
+    /// Whose bytes these are, in the caller's own numbering: carried to the answer untouched ([`Readback::channel`]),
+    /// so whoever takes answers can hand each to its reader without having kept the id.
+    pub channel: u32,
+    /// The caller's frame number at the request, carried to the answer untouched ([`Readback::frame`]).
+    pub frame: u32,
+}
+
+impl ReadbackDesc {
+    /// Whether the range can be read back from `source`: as the copy into the staging buffer WebGPU validates
+    /// ([`BufferCopy::check`]: `COPY_SRC`, multiples of 4, inside the buffer), and no more than
+    /// [`readback::READBACK_BYTES_MOST`]. [`DeviceError::BadDescriptor`] otherwise.
+    pub fn check(&self, source: &BufferShape) -> DeviceResult<()> {
+        let fits = self.size > 0
+            && self.size <= readback::READBACK_BYTES_MOST
+            && self.size.is_multiple_of(4)
+            && self.offset.is_multiple_of(4)
+            && source.usage & buffer_usage::COPY_SRC != 0
+            && range_fits(source.size, self.offset, self.size);
+        if fits {
+            Ok(())
+        } else {
+            Err(DeviceError::BadDescriptor)
+        }
+    }
+}
+
+/// Where a readback is ([`Device::readback_state`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReadbackState {
+    /// Asked for; the platform has not answered yet.
+    Pending,
+    /// Answered: [`Device::readback_take`] copies its bytes out.
+    Ready,
+    /// Not a live readback: taken, cancelled, dropped (too old, or its source was destroyed), or never one.
+    Gone,
+}
+
+/// An answered readback that waits to be taken ([`Device::readback_next`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Readback {
+    pub id: ReadbackId,
+    /// The request's [`ReadbackDesc::channel`].
+    pub channel: u32,
+    /// The request's [`ReadbackDesc::frame`].
+    pub frame: u32,
+    /// Bytes.
+    pub size: u32,
 }
 
 /// Texture uses, as bits of [`TextureDesc::usage`]. The values are WebGPU's `GPUTextureUsage`, so an imported
@@ -577,6 +761,19 @@ pub struct BindGroupLayoutEntry {
     pub ty: BindingType,
 }
 
+/// Whether WebGPU lets a binding of type `ty` be seen from the stages `visibility` (bits of [`shader_stage`]): a
+/// read-only storage buffer from any stage; **a read-write one from the fragment and compute stages only**, never
+/// the vertex stage (`createBindGroupLayout`'s validation). Every other type is seen from any stage. A backend
+/// refuses a layout that fails it ([`DeviceError::BadDescriptor`]) before the platform is asked.
+pub const fn storage_binding_valid(ty: &BindingType, visibility: u32) -> bool {
+    match ty {
+        BindingType::StorageBuffer {
+            read_only: false, ..
+        } => visibility & shader_stage::VERTEX == 0,
+        _ => true,
+    }
+}
+
 /// A bind group layout to make.
 #[derive(Clone, Copy, Debug)]
 pub struct BindGroupLayoutDesc<'a> {
@@ -734,6 +931,17 @@ pub struct RenderPipelineDesc<'a> {
     pub samples: u32,
 }
 
+/// A compute pipeline to make.
+#[derive(Clone, Copy, Debug)]
+pub struct ComputePipelineDesc<'a> {
+    pub label: &'a str,
+    pub shader: ShaderId,
+    /// The module's `@compute` entry point.
+    pub entry: &'a str,
+    /// The layout of each bind group, by index.
+    pub layouts: &'a [BindGroupLayoutId],
+}
+
 /// Where a requested pipeline is (architecture.md section 2.3). A draw whose pipeline is not `Ready` is skipped and
 /// counted by the core, never waited for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -836,6 +1044,41 @@ pub enum PassCommand {
         first_instance: u32,
         instance_count: u32,
     },
+    /// A draw whose arguments the GPU reads from `buffer` at byte `offset`: [`DRAW_INDIRECT_BYTES`] bytes
+    /// ([`indirect_check`]). The first instance they name is 0 (the crate's documentation says why).
+    DrawIndirect { buffer: BufferId, offset: u64 },
+    /// An indexed draw whose arguments the GPU reads from `buffer` at byte `offset`:
+    /// [`DRAW_INDEXED_INDIRECT_BYTES`] bytes ([`indirect_check`]). The first instance they name is 0.
+    DrawIndexedIndirect { buffer: BufferId, offset: u64 },
+}
+
+/// A compute pass: its label, and whether it is timed.
+#[derive(Clone, Copy, Debug)]
+pub struct ComputePassDesc<'a> {
+    /// `<pass>/<feature>/<asset-or-view>`.
+    pub label: &'a str,
+    /// Time this pass on the GPU and report it under this tag ([`Device::timestamps_take`]), as
+    /// [`RenderPassDesc::timestamp`] does. Ignored without [`Caps::timestamps`].
+    pub timestamp: Option<u32>,
+}
+
+/// One step of a compute pass. A pass is a slice of these, in order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ComputeCommand {
+    SetPipeline(ComputePipelineId),
+    /// `offset_count` dynamic offsets starting at `offset_first` of the pass's offsets slice.
+    SetBindGroup {
+        index: u32,
+        group: BindGroupId,
+        offset_first: u32,
+        offset_count: u32,
+    },
+    /// Runs the pipeline's entry point over `x * y * z` workgroups. A count of 0 runs nothing; one past the
+    /// device's limit refuses the pass ([`DISPATCH_GROUPS_MOST`]).
+    Dispatch { x: u32, y: u32, z: u32 },
+    /// A dispatch whose workgroup counts the GPU reads from `buffer` at byte `offset`:
+    /// [`DISPATCH_INDIRECT_BYTES`] bytes ([`indirect_check`]).
+    DispatchIndirect { buffer: BufferId, offset: u64 },
 }
 
 /// When a presented frame replaces the one on screen.
@@ -885,7 +1128,7 @@ pub trait Device {
     fn epoch(&self) -> u32;
 
     /// Moves asynchronous work along: pipelines that have finished become [`PipelineState::Ready`] or `Failed`,
-    /// timings that have arrived become readable. Called once a frame, before any pass. Never blocks.
+    /// timings and readbacks that have arrived become readable. Called once a frame, before any pass. Never blocks.
     fn poll(&mut self);
 
     // Buffers.
@@ -893,6 +1136,7 @@ pub trait Device {
     fn buffer_create(&mut self, desc: &BufferDesc<'_>) -> DeviceResult<BufferId>;
     /// Queues `data` to be in `buffer` at `offset` before the next submitted pass reads it.
     fn buffer_write(&mut self, buffer: BufferId, offset: u64, data: &[u8]) -> DeviceResult<()>;
+    /// Destroys `buffer`. A readback of it that was not taken is dropped ([`readback`]).
     fn buffer_destroy(&mut self, buffer: BufferId);
 
     // Textures.
@@ -969,6 +1213,26 @@ pub trait Device {
     fn pipeline_error(&self, pipeline: PipelineId) -> Option<&str>;
     fn render_pipeline_destroy(&mut self, pipeline: PipelineId);
 
+    // Compute pipelines: asked for, then polled, as render pipelines are.
+
+    /// Starts making a compute pipeline and returns at once. Its state is `Pending` until a later [`Device::poll`]
+    /// finds it done.
+    fn compute_pipeline_request(
+        &mut self,
+        _desc: &ComputePipelineDesc<'_>,
+    ) -> DeviceResult<ComputePipelineId> {
+        Err(DeviceError::NotImplemented)
+    }
+    /// `Failed` for an id that is not a compute pipeline.
+    fn compute_pipeline_state(&self, _pipeline: ComputePipelineId) -> PipelineState {
+        PipelineState::Failed
+    }
+    /// What the platform said when `pipeline` failed, as [`Device::pipeline_error`] says of a render pipeline.
+    fn compute_pipeline_error(&self, _pipeline: ComputePipelineId) -> Option<&str> {
+        None
+    }
+    fn compute_pipeline_destroy(&mut self, _pipeline: ComputePipelineId) {}
+
     // Encoders, passes, submit.
 
     /// A new command encoder. Passes are recorded into it in call order.
@@ -1021,7 +1285,75 @@ pub trait Device {
     /// 0, the level's full size, every aspect), which is all this call ever copies. A part of a layer is not a copy
     /// (draw it from a sampled copy instead).
     fn texture_copy(&mut self, encoder: EncoderId, copy: &TextureCopy) -> DeviceResult<()>;
+    /// Records one whole compute pass into `encoder`: begin with `desc`, run `commands` in order, end.
+    /// `dynamic_offsets` is what [`ComputeCommand::SetBindGroup`] indexes. As [`Device::render_pass`], a command that
+    /// names a pipeline which is not `Ready`, or a dead id, refuses the pass and records nothing
+    /// ([`DeviceError::BadHandle`]); so does a dispatch with no pipeline set, and a dispatch past the device's
+    /// workgroups a dimension or an indirect one [`indirect_check`] refuses ([`DeviceError::BadDescriptor`]).
+    fn compute_pass(
+        &mut self,
+        _encoder: EncoderId,
+        _desc: &ComputePassDesc<'_>,
+        _commands: &[ComputeCommand],
+        _dynamic_offsets: &[u32],
+    ) -> DeviceResult<()> {
+        Err(DeviceError::NotImplemented)
+    }
+    /// Records into `encoder`, in call order with its passes, a copy of bytes of one buffer into another. Refused,
+    /// recording nothing, for an encoder that is not open, a dead buffer ([`DeviceError::BadHandle`]), and anything
+    /// [`BufferCopy::check`] refuses ([`DeviceError::BadDescriptor`]).
+    fn buffer_copy(&mut self, _encoder: EncoderId, _copy: &BufferCopy) -> DeviceResult<()> {
+        Err(DeviceError::NotImplemented)
+    }
+
+    // Readbacks: asked for while a frame is recorded, answered at a later poll.
+
+    /// Asks for the bytes `desc` names as they are where `encoder`'s commands stand now: after every pass and copy
+    /// recorded into it so far, before those recorded later. Returns at once; the answer arrives at a
+    /// [`Device::poll`] after `encoder` was submitted, a frame or a few later, and **nothing waits for it**
+    /// ([`readback`] has the whole life, and its bounds).
+    ///
+    /// Refused, recording nothing: an encoder that is not open or a dead buffer ([`DeviceError::BadHandle`]); a
+    /// range [`ReadbackDesc::check`] refuses ([`DeviceError::BadDescriptor`]); every slot in use
+    /// ([`DeviceError::OutOfMemory`]: [`readback::READBACK_SLOTS`] readbacks are alive, and the caller asks again
+    /// another frame).
+    fn readback_request(
+        &mut self,
+        _encoder: EncoderId,
+        _desc: &ReadbackDesc,
+    ) -> DeviceResult<ReadbackId> {
+        Err(DeviceError::NotImplemented)
+    }
+    /// Where `readback` is.
+    fn readback_state(&self, _readback: ReadbackId) -> ReadbackState {
+        ReadbackState::Gone
+    }
+    /// The answered readback that was asked for first and has not been taken, for whoever hands answers on without
+    /// having kept their ids. `None` when no answer waits.
+    fn readback_next(&self) -> Option<Readback> {
+        self.readback_next_in(0, u32::MAX)
+    }
+    /// As [`Device::readback_next`], among the readbacks whose [`ReadbackDesc::channel`] is in `first..=last`: the
+    /// core's passes and the host each number their channels in a range of their own and take only their own
+    /// answers, so neither waits behind an answer the other has not taken.
+    fn readback_next_in(&self, _first: u32, _last: u32) -> Option<Readback> {
+        None
+    }
+    /// Copies an answered readback's bytes into `out` and ends it; returns how many bytes (its
+    /// [`ReadbackDesc::size`]). Refused, and the readback kept: one that is not answered or not a readback
+    /// ([`DeviceError::BadHandle`]); an `out` shorter than its bytes ([`DeviceError::BadDescriptor`]).
+    fn readback_take(&mut self, _readback: ReadbackId, _out: &mut [u8]) -> DeviceResult<usize> {
+        Err(DeviceError::BadHandle)
+    }
+    /// Gives a readback up, answered or not. Giving up one that is gone does nothing.
+    fn readback_cancel(&mut self, _readback: ReadbackId) {}
+    /// Readbacks the device dropped since it was made: not taken within [`readback::READBACK_KEEP_FRAMES`] frames,
+    /// their source destroyed, or refused by the platform.
+    fn readbacks_dropped(&self) -> u32 {
+        0
+    }
     /// Finishes `encoder` and submits it to the queue. The id is dead afterwards. Queue order is submit order.
+    /// The readbacks asked for on it are on their way from here ([`Device::readback_request`]).
     fn submit(&mut self, encoder: EncoderId) -> DeviceResult<()>;
     /// Ends the frame on the device, after its last submit: every surface whose texture was acquired this frame
     /// ([`Device::surface_acquire`]) is presented, and the view that call returned is dead. With nothing acquired
