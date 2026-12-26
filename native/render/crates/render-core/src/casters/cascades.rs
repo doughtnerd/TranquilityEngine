@@ -100,6 +100,13 @@ pub(super) struct Tables<'a> {
     pub plane_count: &'a [u8],
     pub planes: &'a [[f32; 64]],
     pub caster_size: &'a [[f32; 4]],
+    /// The cascade views' matrices and map sizes, for a cascade's texel (task D24).
+    pub view_projection: &'a [[f32; 16]],
+    pub map_size: &'a [u16],
+    /// The drawables' static block rows (`Drawable.block`, 0 none) and the static block table's `caster_texel` (task
+    /// D24): an HLOD proxy casts only into a cascade whose texel is at least its own.
+    pub drawable_block: &'a [u32],
+    pub block_texel: &'a [f32],
     /// The batch rows' flags.
     pub batch_flags: &'a [u16],
     /// Table 10 after batching's rows.
@@ -128,6 +135,32 @@ pub(super) struct Built {
     pub instances: u32,
     pub ranges_left_out: u32,
     pub instances_left_out: u32,
+}
+
+/// The texel of a cascade whose orthographic view-projection is `m` (column-major) on a `map_size` map: the map's
+/// width in metres (2 over the length of the matrix's x row, the view's right axis scaled by 2 / width) over its
+/// texels. Infinite for a map of no size or a degenerate matrix (every proxy casts).
+#[inline]
+pub(super) fn cascade_texel(m: &[f32; 16], map_size: u16) -> f32 {
+    let scale = libm::sqrtf(m[0] * m[0] + m[4] * m[4] + m[8] * m[8]);
+    if map_size == 0 || !(scale > 0.0) {
+        return f32::INFINITY;
+    }
+    2.0 / (scale * f32::from(map_size))
+}
+
+/// Whether the casters-pass entry `entry` casts into a map of texel `texel`: any instance but an HLOD proxy's, and a
+/// proxy's when the texel is at least its block's `caster_texel` (0: every map; the engine's `hlodCasterTexel` rule,
+/// ADR 0786 §2.4 "Shadows": a proxy casts into the coarse levels only).
+#[inline]
+fn casts_at(tables: &Tables<'_>, entry: u32, texel: f32) -> bool {
+    let row = tables.row.from.get(entry as usize).copied().unwrap_or(0) as usize;
+    let block = tables.drawable_block.get(row).copied().unwrap_or(0) as usize;
+    if block == 0 {
+        return true;
+    }
+    let least = tables.block_texel.get(block).copied().unwrap_or(0.0);
+    !(least > 0.0) || texel >= least
 }
 
 /// Builds every pass of the kinds `kinds` (the first counted as [`Built::passes`], the rest as
@@ -216,6 +249,13 @@ pub(super) fn build(
             reject |= CLUSTERED;
         }
 
+        // A cascade's texel (metres a map texel spans), against which an HLOD proxy's `caster_texel` is held; a local
+        // light's view takes every proxy (its texel infinite).
+        let texel = if kinds.first() == Some(&kind) {
+            cascade_texel(&tables.view_projection[view], tables.map_size[view])
+        } else {
+            f32::INFINITY
+        };
         let lost_before = (built.ranges_left_out, built.instances_left_out);
         let mut slot = 0u32;
         for at in 0..source.len() {
@@ -234,8 +274,14 @@ pub(super) fn build(
                 .zip(&split[from..from + count as usize])
                 .enumerate()
             {
-                picks[kept] = first + i as u32;
-                kept += usize::from(inside != 0 && bits & reject == 0 && bits & require == require);
+                let entry = first + i as u32;
+                picks[kept] = entry;
+                kept += usize::from(
+                    inside != 0
+                        && bits & reject == 0
+                        && bits & require == require
+                        && casts_at(tables, entry, texel),
+                );
             }
             if kept == 0 {
                 continue;
