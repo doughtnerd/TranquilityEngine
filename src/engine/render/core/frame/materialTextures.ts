@@ -111,14 +111,6 @@ function chainBytes(width: number, height: number): number {
   }
 }
 
-/** The material writer of each core's texture source: the last one made for it. */
-const sources = new WeakMap<CoreHost, MaterialTextures>();
-
-/** The engine's texture source of core `host`'s material writer, or undefined (for its re-fetch, task F7). */
-export function materialTexturesOf(host: CoreHost): MaterialTextures | undefined {
-  return sources.get(host);
-}
-
 /** See the file's header. One per surface, made by the material writer's factory. */
 export class MaterialTextures implements MaterialTextureSource {
   version = 0;
@@ -139,7 +131,6 @@ export class MaterialTextures implements MaterialTextureSource {
     private readonly decode: ImageDecoder,
   ) {
     this.calls = textureCalls(context.host);
-    sources.set(context.host, this);
   }
 
   textureId(texture: MaterialTextureRef, usage: TextureUsage): number {

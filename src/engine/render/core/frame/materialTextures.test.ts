@@ -11,7 +11,7 @@ import { MATERIAL, MATERIAL_SURFACE_OPAQUE } from "../abi";
 import { CoreSurface } from "./CoreSurface";
 import { registerRowWriter, type CoreFrameContext } from "./hooks";
 import { materialRowsWith, materialRunsOf, type MaterialTextureRef } from "./materialRows";
-import { MaterialTextures, materialTexturesOf, materialTexturesWith, type DecodedImage } from "./materialTextures";
+import { MaterialTextures, materialTexturesWith, type DecodedImage } from "./materialTextures";
 
 /** Just enough DOM for a surface to be made in Node (as `materialRows.test.ts`). */
 function fakeDom(): HTMLElement {
@@ -205,7 +205,6 @@ describe("the engine's material textures on the core frame (C15's texture half)"
     const s = await start(world);
     frames(s, world, 1);
     const source = new MaterialTextures(context, images.decode);
-    expect(materialTexturesOf(context.host)).toBe(source);
 
     // two holders of one texture
     expect(source.textureId("t/a.png", "color")).toBe(0);

@@ -54,7 +54,6 @@ fn a_texture_is_made_in_its_uses_format_with_its_chains_levels() {
     assert_ne!(colour, 0);
     assert_ne!(data, 0);
     assert_ne!(colour, data);
-    assert_eq!(cx.textures_allocated(), 2);
 
     let made: Vec<_> = device.log().made_of(MadeKind::Texture).cloned().collect();
     assert_eq!(made.len(), 2);
@@ -101,7 +100,6 @@ fn what_the_table_refuses_is_handle_zero() {
             "{size:?} {format} {mips}"
         );
     }
-    assert_eq!(cx.textures_allocated(), 0);
     assert_eq!(device.log().made_of(MadeKind::Texture).count(), 0);
 }
 
@@ -569,7 +567,11 @@ fn a_freed_handle_names_nothing_and_its_slot_comes_back_with_a_new_generation() 
     let texture = texture_of(&device, bound.view);
 
     assert_eq!(cx.texture_free(Some(&mut device), first), Status::Ok);
-    assert_eq!(cx.textures_allocated(), 1);
+    // the other is still the table's: it takes its level
+    assert_eq!(
+        cx.texture_write(&mut device, other, 0, &level(2, 2)),
+        Status::Ok
+    );
     // destroyed on the device, with its view
     assert!(device.texture(texture).is_none());
     assert!(device.view(bound.view).is_none());
@@ -609,7 +611,16 @@ fn a_freed_handle_names_nothing_and_its_slot_comes_back_with_a_new_generation() 
             .textured
     );
     assert_eq!(cx.texture_free(NO_DEVICE, other), Status::Ok);
-    assert_eq!(cx.textures_allocated(), 1);
+    // freed without a device: its handle names nothing, the one that took the slot is untouched
+    assert_eq!(
+        cx.texture_write(&mut device, other, 0, &level(2, 2)),
+        Status::BadArgument
+    );
+    assert!(
+        cx.material_binding(&mut device, 0, again, 0)
+            .unwrap()
+            .textured
+    );
 }
 
 #[test]
@@ -689,7 +700,6 @@ fn on_a_replaced_device_a_handle_stays_and_is_the_fallback_until_its_bytes_come_
     let mut replaced = NullDevice::new();
     let after = cx.material_binding(&mut replaced, 0, tex, 0).unwrap();
     assert!(!after.textured);
-    assert_eq!(cx.textures_allocated(), 1);
     // nothing of the first device is given to the second
     assert_eq!(replaced.log().made_of(MadeKind::Texture).count(), 1); // the fallback
                                                                       // the host writes its bytes again: made on the new device, bound

@@ -183,7 +183,6 @@ pub(crate) struct TextureTable {
     staging: Vec<u8>,
     /// Counts every view the table made: a view's generation.
     views_made: u32,
-    live: u32,
     /// By `material_sampler` bits (3 used): the sampler of each combination, null until made.
     samplers: [SamplerId; 8],
     white: Own,
@@ -218,11 +217,6 @@ impl TextureTable {
         self.white = Own::default();
         self.flat = Own::default();
         self.mips = MipPass::default();
-    }
-
-    /// Textures allocated and not freed.
-    pub(crate) fn live(&self) -> u32 {
-        self.live
     }
 }
 
@@ -290,7 +284,6 @@ impl GpuContext {
             generate: mips == GENERATE_MIPS && chain > 1,
             ..Slot::default()
         };
-        table.live += 1;
         let handle = (generation << INDEX_BITS) | (index as u32 + 1);
         if let Some(device) = device {
             self.sync(device);
@@ -408,13 +401,7 @@ impl GpuContext {
             ..Slot::default()
         };
         table.free.push(index as u32);
-        table.live -= 1;
         Status::Ok
-    }
-
-    /// Textures allocated and not freed.
-    pub fn textures_allocated(&self) -> u32 {
-        self.table.live()
     }
 
     /// What a pass binds for texture `which` (`MATERIAL_TEXTURE_*`: 0 base colour, 1 normal, 2 metal and roughness,
