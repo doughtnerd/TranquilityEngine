@@ -111,13 +111,19 @@
         {
           "type": "engine.Transform",
           "data": {
-            "position": [6, 0.05, 1]
+            "position": [4.4, 0.05, 1]
           }
         },
         {
           "type": "engine.Skeleton",
           "data": {
             "skeleton": "asset:models/rig4.gltf#Skeleton"
+          }
+        },
+        {
+          "type": "engine.Animator",
+          "data": {
+            "defaultClip": "asset:clips/pose-a.anim.json"
           }
         }
       ]
@@ -149,7 +155,7 @@
         {
           "type": "engine.Transform",
           "data": {
-            "position": [3.2, 0.05, 1]
+            "position": [1.9, 0.05, 1]
           }
         },
         {
@@ -193,13 +199,19 @@
         {
           "type": "engine.Transform",
           "data": {
-            "position": [0.4, 0.05, 1]
+            "position": [-0.6, 0.05, 1]
           }
         },
         {
           "type": "engine.Skeleton",
           "data": {
             "skeleton": "asset:models/rig8.gltf#Skeleton"
+          }
+        },
+        {
+          "type": "engine.Animator",
+          "data": {
+            "defaultClip": "asset:clips/pose-rig8.anim.json"
           }
         }
       ]
@@ -231,7 +243,7 @@
         {
           "type": "engine.Transform",
           "data": {
-            "position": [-2.4, 0.05, 1]
+            "position": [-3.1, 0.05, 1]
           }
         },
         {

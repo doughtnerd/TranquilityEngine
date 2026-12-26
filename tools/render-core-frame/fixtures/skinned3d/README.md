@@ -25,12 +25,12 @@ models, generated from numbers, no binary made by hand. In the scene (`src/plugi
 
 ## Holding a pose still
 
-Two ways, both without anything that depends on the frame the clock reaches (the harness starts its World paused:
-`Time.time` is 0). A skeleton nobody animates draws its **rest pose**, which is the glTF's node rotations; here they are
-not the bind pose (the inverse bind matrices are those of the straight chain), so `rig4-a` and `rig8` have no Animator
-and stand in a bent pose. `rig4-b` shares `rig4-a`'s mesh and skeleton asset with an **Animator** whose `defaultClip`
-(`clips/pose-b.anim.json`, `myco.anim-source@1`, each bone's absolute local rotation, the same at every key) is one pose
-at every time: sampled at any instant it is the same pose.
+Every rig has an **Animator** whose `defaultClip` (`clips/pose-a.anim.json`, `pose-b`, `pose-rig8`; `myco.anim-source@1`,
+each bone's absolute local rotation, the same at every key) is one pose at every time, so sampled at any instant, with the
+World paused and `Time.time` 0, it is the same pose. A Skeleton with no Animator draws the **bind pose**, not the glTF's node
+rotations (`src/plugins/animation/runtime/features/skinning/sync.ts` line 10: "No pose yet (or no skeleton): identities, the
+bind pose"; the rest pose is read only for bone attachments, `features/bones.ts` line 85), so the files' rest pose is straight.
+`rig4-a` and `rig4-b` share one mesh and skeleton asset with two clips.
 
 ## Running the harness on it
 
@@ -45,19 +45,19 @@ over 40 m, PCF): a skinned caster is drawn into every cascade it reaches.
 
 ## The scene
 
-The camera stands as basic3d's: 2.5 m up at z −8, looking along +Z, 12° down; +X is the screen's left. The sun comes
+The camera stands as basic3d's: 2.5 m up at z −8, looking along +Z, 12° down; +X is the screen's **right** (the camera's right vector, up × forward in the engine's left-handed space). The sun comes
 from the camera's upper left, intensity 1.4, cascaded PCF shadows; an ambient light of 0.3; no image-based light. `floor`
-is an 80 × 80 m plane that receives and casts nothing. The four objects stand in a row 9 m from the camera (z = 1), 2.8 m
-apart, left to right on the screen: `rig4-a` (x = 6), `rig4-b` (3.2), `rig8` (0.4), `morph` (−2.4).
+is an 80 × 80 m plane that receives and casts nothing. The four objects stand in a row 9 m from the camera (z = 1), 2.5 m
+apart, left to right on the screen: `morph` (x = −3.1), `rig8` (−0.6), `rig4-b` (1.9), `rig4-a` (4.4) (the test checks the order).
 
 | Object | Model | What it tests |
 |---|---|---|
-| `rig4-a` | `rig4.gltf`: 5 bones 0.5 m apart, a tapered 2.1 m octagonal tube, 194 vertices | 4 influences a vertex (the heaviest four of the bones within 1.1 m, normalised), held in the model's rest pose (bends of 8°, 22°, 24°, 20°, 12° and twists of 25° and −20°), not the bind pose; no Animator |
-| `rig4-b` | `rig4.gltf` (the same mesh and skeleton asset) | another pose of the same mesh: an Animator whose clip holds the pose `[−6, −24, −20, 18, 22]°` bends (with twists) at every time |
-| `rig8` | `rig8.gltf`: 8 bones 0.3 m apart, the same tube | 8 influences a vertex (`JOINTS_1`, `WEIGHTS_1`, sidecar `influences: 8`: up to 8 live on a vertex, most with 6 or more), an S-shaped rest pose |
+| `rig4-a` | `rig4.gltf`: 5 bones 0.5 m apart, a tapered 2.1 m octagonal tube, 194 vertices | 4 influences a vertex (the heaviest four of the bones within 1.1 m, normalised), held by the clip `pose-a` (bends of 8°, 22°, 24°, 20°, 12° and twists of 25° and −20°) |
+| `rig4-b` | `rig4.gltf` (the same mesh and skeleton asset) | another pose of the same mesh: an Animator whose clip `pose-b` holds the pose `[−6, −24, −20, 18, 22]°` bends (with twists) at every time |
+| `rig8` | `rig8.gltf`: 8 bones 0.3 m apart, the same tube | 8 influences a vertex (`JOINTS_1`, `WEIGHTS_1`, sidecar `influences: 8`: up to 8 live on a vertex, most with 6 or more), a strong S-shaped pose from the clip `pose-rig8` (bends of 24°, 32°, 24°, −6°, −30°, −36°, −22°) |
 | `morph` | `morph.gltf`: a 1.6 m tube of 12 sides, two targets | `bulge` (radial, a sine up the tube) and `lean` (a shear growing with the square of the height) at weights 0.7 and 0.45; the targets' normals are the rest normals moved by each target's displacement (inverse transpose of its Jacobian); no skin and no skeleton |
 
-The layout check poses each mesh on the CPU as the engine does (skin matrices from the rest pose times the inverse bind,
+The layout check poses each mesh on the CPU as the engine does (skin matrices from the clip's pose times the inverse bind,
 the import's mirror in x) and refuses a layout in which a posed vertex is outside the frame, a caster's shadow lands
 outside it, the two rigs are posed alike or a rig is in its bind pose, or two objects come within 0.15 m.
 
