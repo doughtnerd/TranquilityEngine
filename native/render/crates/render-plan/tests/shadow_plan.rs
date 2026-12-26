@@ -1191,6 +1191,76 @@ fn a_point_face_keeps_its_casters_until_one_within_reach_changes() {
 }
 
 #[test]
+fn a_local_light_without_a_range_draws_its_kept_map_again_when_the_cameras_near_or_far_changes() {
+    // R113: a kept map is a function of its view. Without a range a spot map's projection and a point face's depth
+    // values are the camera's near and far (`a_spot_light_without_a_range_takes_the_cameras_depth...`): a face kept
+    // from another camera's would be read through this one's
+    let t = tables(4, 64, 16);
+    t.main_camera(0.0);
+    t.light(
+        0,
+        CASTING,
+        light_kind::SPOT,
+        [0.0, 5.0, 0.0, 0.0],
+        [0.0, -1.0, 0.1],
+    );
+    t.light(
+        1,
+        CASTING,
+        light_kind::POINT,
+        [4.0, 2.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0],
+    );
+    let mut s = settings();
+    s.cascaded_lights = 1;
+    s.shadow_cascades = 1;
+    let mut p = planner(&t);
+    let local = |t: &Tables, out: &ShadowOut| {
+        t.pass_rows(0, out.passes as usize)
+            .iter()
+            .filter(|r| r.0 == pass_kind::LOCAL_SPOT || r.0 == pass_kind::LOCAL_POINT_FACE)
+            .count()
+    };
+    let out = run(&mut p, &t, &s, 0);
+    assert_eq!(local(&t, &out), 1 + 6, "the spot map and every face drawn the first frame");
+    let out = run(&mut p, &t, &s, 0);
+    assert_eq!(local(&t, &out), 0, "kept");
+    // the camera moves along: its near and far are the same, the maps kept
+    t.main_camera(3.0);
+    let out = run(&mut p, &t, &s, 0);
+    assert_eq!(local(&t, &out), 0, "kept while the camera's depth is the same");
+    // the camera's far changes: both lights' maps drawn again with it
+    // SAFETY: one slice of a column at a time, nothing else holds the tables.
+    unsafe {
+        t.views.column_mut(View::far)[0] = 500.0;
+    }
+    let out = run(&mut p, &t, &s, 0);
+    assert_eq!(local(&t, &out), 1 + 6, "the far changed");
+    let out = run(&mut p, &t, &s, 0);
+    assert_eq!(local(&t, &out), 0, "kept again");
+    // and its near
+    unsafe {
+        t.views.column_mut(View::near)[0] = 0.5;
+    }
+    let out = run(&mut p, &t, &s, 0);
+    assert_eq!(local(&t, &out), 1 + 6, "the near changed");
+    // a light with a range takes none of the camera's depth: kept whatever the camera's
+    t.light(
+        1,
+        CASTING,
+        light_kind::POINT,
+        [4.0, 2.0, 0.0, 10.0],
+        [0.0, 0.0, 1.0],
+    );
+    run(&mut p, &t, &s, 0);
+    unsafe {
+        t.views.column_mut(View::far)[0] = 800.0;
+    }
+    let out = run(&mut p, &t, &s, 0);
+    assert_eq!(local(&t, &out), 1, "the spot map alone (no range), the faces kept");
+}
+
+#[test]
 fn the_plan_allocates_nothing_after_its_reserve() {
     // the feed refuses boxes past its reserve, and an overflow redraws everything rather than growing
     let t = tables(4, 32, 8);

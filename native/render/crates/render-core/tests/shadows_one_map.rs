@@ -336,7 +336,8 @@ fn the_same_scene_gives_each_cascade_the_same_casters_by_either_history_and_a_wh
 
     // drawn whole with no mover in it, the layer is kept: the next frame at THERE draws no cascade again (before
     // R113 each drawn-whole cascade was let go and its still casters drawn again)
-    let (next, _) = by_all.frame_at(THERE);
+    let (next, again) = by_all.frame_at(THERE);
+    assert_eq!(again, 0, "no cascade pass recorded");
     for &i in &drawn_whole {
         assert!(
             next[i].first().is_none() && next[i].moving.is_none(),
