@@ -181,6 +181,25 @@ test("the core's maps are found by the frame graph's labels; the caches and the 
   assert.ok(found.layers.some((l) => l.key === "shadow.cascades.layer7"));
 });
 
+test("C20: the core's local maps an array a size class; the class's depth buffer and cache are not read", async () => {
+  const { device, capture } = setUp("core");
+  const tex = (label, format, layers) => device.createTexture({ label, format, size: { width: 4, height: 4, depthOrArrayLayers: layers }, usage, fill: 0 });
+  tex("shadows/target/shadow.cascades", "depth32float", 4);
+  tex("local_shadows/target/shadow.spot.512", "depth32float", 2);
+  tex("local_shadows/target/shadow.spot.1024", "depth32float", 1);
+  tex("local_shadows/target/shadow.point.256", "rgba16float", 6);
+  tex("local_shadows/target/shadow.point.256.depth", "depth32float", 1);
+  tex("local_shadows/target/shadow.point.256.saved", "rgba16float", 6);
+  capture.arm();
+  const found = await capture.collect();
+  const keys = found.layers.map((l) => l.key).sort();
+  assert.deepEqual(keys.filter((k) => !k.startsWith("shadow.cascades")), ["shadow.point.256.layer0", "shadow.point.256.layer1", "shadow.point.256.layer2", "shadow.point.256.layer3", "shadow.point.256.layer4", "shadow.point.256.layer5", "shadow.spot.1024.layer0", "shadow.spot.512.layer0", "shadow.spot.512.layer1"]);
+  assert.equal(new Set(keys).size, keys.length, "a key a layer, the classes apart");
+  const spot = found.layers.find((l) => l.key === "shadow.spot.512.layer1");
+  assert.deepEqual([spot.map, spot.sizeClass, spot.layers], ["shadow.spot", 512, 2]);
+  assert.equal(found.layers.find((l) => l.key === "shadow.cascades.layer0").sizeClass, null);
+});
+
 test("a layer's draws, restores and saves are recorded with the engine frame, and say redrawn, restored or left", async () => {
   const { device, capture, frameCount } = setUp("babylon");
   const t = babylonMaps(device);
