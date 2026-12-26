@@ -1,0 +1,8 @@
+{
+  "format": "myco.material@1",
+  "texture": "asset:textures/disc-mips.png",
+  "alphaMode": "cutout",
+  "alphaCutoff": 0.5,
+  "doubleSided": true,
+  "roughness": 0.5
+}

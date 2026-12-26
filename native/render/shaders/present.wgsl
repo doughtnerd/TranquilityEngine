@@ -46,3 +46,41 @@ fn srgb_to_linear(c: vec3<f32>) -> vec3<f32> {
 fn fs_decode(in: VertexOut) -> @location(0) vec4<f32> {
     return vec4<f32>(srgb_to_linear(finish_at(in.position).rgb), 1.0);
 }
+
+// A camera of its own targets (task V1): its finish is its rectangle's size, not the surface's, so the triangle carries
+// where across the viewport a fragment is, (0, 0) at the viewport's top left and (1, 1) at its bottom right, and the
+// fragment reads the finish's texel there. Its alpha is the camera's coverage (1 where it drew, 0 where it cleared to
+// transparent because it has no background): the pipeline replaces what is under it, or blends by that alpha
+// (Babylon's ALPHA_COMBINE); the surface's alpha is not written.
+struct ViewOut {
+    @builtin(position) position: vec4<f32>,
+    @location(0) across: vec2<f32>,
+}
+
+@vertex
+fn vs_view(@builtin(vertex_index) index: u32) -> ViewOut {
+    let x = f32((index << 1u) & 2u);
+    let y = f32(index & 2u);
+    var out: ViewOut;
+    out.position = vec4<f32>(x * 2.0 - 1.0, y * 2.0 - 1.0, 0.0, 1.0);
+    // clip y up, texel y down
+    out.across = vec2<f32>(x, 1.0 - y);
+    return out;
+}
+
+fn view_finish_at(across: vec2<f32>) -> vec4<f32> {
+    let size = vec2<i32>(textureDimensions(finish));
+    let texel = clamp(vec2<i32>(floor(across * vec2<f32>(size))), vec2<i32>(0), size - vec2<i32>(1));
+    return textureLoad(finish, texel, 0);
+}
+
+@fragment
+fn fs_view(in: ViewOut) -> @location(0) vec4<f32> {
+    return view_finish_at(in.across);
+}
+
+@fragment
+fn fs_view_decode(in: ViewOut) -> @location(0) vec4<f32> {
+    let colour = view_finish_at(in.across);
+    return vec4<f32>(srgb_to_linear(colour.rgb), colour.a);
+}

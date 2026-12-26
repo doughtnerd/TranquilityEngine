@@ -1,0 +1,7 @@
+{
+  "format": "myco.material@1",
+  "color": "#c8c8c8",
+  "metalRoughMap": "asset:textures/metalrough-mips.png",
+  "metalness": 1,
+  "roughness": 1
+}

@@ -1,0 +1,6 @@
+{
+  "format": "myco.material@1",
+  "color": "#9aa4b0",
+  "normalMap": "asset:textures/bumps-mips.png",
+  "roughness": 0.35
+}

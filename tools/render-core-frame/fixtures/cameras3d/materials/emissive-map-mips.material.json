@@ -1,0 +1,7 @@
+{
+  "format": "myco.material@1",
+  "color": "#202020",
+  "emission": "#ffffff",
+  "emissionMap": "asset:textures/rings-mips.png",
+  "roughness": 0.7
+}

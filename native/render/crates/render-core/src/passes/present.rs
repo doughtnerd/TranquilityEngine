@@ -39,13 +39,15 @@ use core::any::Any;
 
 use render_abi::{Capacities, Status, View};
 use render_device::{
-    shader_stage, BindGroupLayoutDesc, BindGroupLayoutEntry, BindGroupLayoutId, BindingResource,
-    BindingType, ColorAttachment, ColorLoad, ColorTarget, CullMode, Device, DeviceError, FrontFace,
-    PassCommand, PipelineId, PresentMode, RenderPassDesc, RenderPipelineDesc, ShaderId, SurfaceDesc,
-    SurfaceId, TextureFormat, TextureSampleType, TextureViewDimension, Topology,
+    shader_stage, BindGroupId, BindGroupLayoutDesc, BindGroupLayoutEntry, BindGroupLayoutId,
+    BindingResource, BindingType, Blend, BlendFactor, ColorAttachment, ColorLoad, ColorTarget,
+    CullMode, Device, DeviceError, FrontFace, PassCommand, PipelineId, PresentMode, RenderPassDesc,
+    RenderPipelineDesc, ShaderId, SurfaceDesc, SurfaceId, TextureFormat, TextureSampleType,
+    TextureViewDimension, Topology,
 };
 
 use super::rect::view_pixels;
+use super::scene::{own_targets, OwnTargets, MAX_OWN};
 use super::CoreFrame;
 use crate::gpu::{BindEntry, Label};
 use crate::graph::{names, GraphState, PassId};
@@ -64,11 +66,27 @@ const LAYOUT_LABEL: &str = "present/canvas/finish";
 const GROUP_LABEL: Label<'static> = Label::new("present", "canvas", "finish");
 /// The views a frame presents at most (the cull's room).
 const MAX_VIEWS: usize = crate::cull::MAX_VIEWS as usize;
-/// Commands of one render pass at most: the pipeline and the bind group, then a viewport, a scissor and a draw a view.
-const MAX_COMMANDS: usize = 2 + 3 * MAX_VIEWS;
+/// Commands of one render pass at most: a view's pipeline and bind group (each when it differs from the view
+/// before's), its viewport, its scissor and its draw.
+const MAX_COMMANDS: usize = 5 * MAX_VIEWS;
 /// The pass's own key values start here: a key's local value is this plus a surface format's code
 /// ([`format_code`]), so the values below it (0 to 255) are no pipeline of this pass.
 const KEY_BASE: u32 = 0x100;
+/// A key's bit (task V1): the view's finish is its own set's, the size of its rectangle, read through the triangle's
+/// coordinates across the viewport (`vs_view`, `fs_view`) rather than at the surface's pixel.
+const KEY_OWN: u32 = 0x200;
+/// With [`KEY_OWN`]: the view draws over the views before it, its finish's alpha its coverage (Babylon's
+/// `ALPHA_COMBINE` for a camera after the first that does not clear, `postChain.ts` 233).
+const KEY_OVER: u32 = 0x400;
+/// Babylon's `ALPHA_COMBINE` on colour: `source × alpha + destination × (1 − alpha)`. The canvas is opaque: alpha
+/// is not written by an own set's draw (its write mask), so the surface keeps the 1 the clear and the shared draws
+/// gave it.
+const OVER: Blend = Blend {
+    color_src: BlendFactor::SrcAlpha,
+    color_dst: BlendFactor::OneMinusSrcAlpha,
+    alpha_src: BlendFactor::Zero,
+    alpha_dst: BlendFactor::One,
+};
 
 /// One present surface.
 struct Surface {
@@ -118,6 +136,13 @@ pub struct PresentState {
     slot: u32,
     /// The render pass's commands, rebuilt each frame within the room [`reserve`] made.
     commands: Vec<PassCommand>,
+    /// This frame's rule (`scene::own_targets`), whether each own set's finish is read this frame (the tone map made
+    /// it), by set − 1, and the slots of the own sets' pipelines: replacing ([`KEY_OWN`]) and drawing over
+    /// ([`KEY_OVER`]).
+    targets: OwnTargets,
+    own: [bool; MAX_OWN],
+    own_slot: u32,
+    over_slot: u32,
 }
 
 impl Default for PresentState {
@@ -131,6 +156,10 @@ impl Default for PresentState {
             pass: PassId::NONE,
             slot: NO_SLOT,
             commands: Vec::new(),
+            targets: OwnTargets::default(),
+            own: [false; MAX_OWN],
+            own_slot: NO_SLOT,
+            over_slot: NO_SLOT,
         }
     }
 }
@@ -157,21 +186,61 @@ const fn format_code(format: TextureFormat) -> Option<u32> {
     }
 }
 
-/// The surface format and fragment entry of the pass's key `key`; `None` for a key that is no pipeline of the pass.
-fn key_format(key: u32) -> Option<(TextureFormat, &'static str, &'static str)> {
-    match keys::local(key).checked_sub(KEY_BASE)? {
-        1 => Some((TextureFormat::Bgra8Unorm, "fs_main", "bgra8unorm")),
-        2 => Some((TextureFormat::Rgba8Unorm, "fs_main", "rgba8unorm")),
-        3 => Some((TextureFormat::Rgba16Float, "fs_main", "rgba16float")),
-        4 => Some((TextureFormat::Bgra8UnormSrgb, "fs_decode", "bgra8unorm-srgb")),
-        5 => Some((TextureFormat::Rgba8UnormSrgb, "fs_decode", "rgba8unorm-srgb")),
+/// What a key of the pass draws with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Keyed {
+    /// The surface's format, and its name in the label.
+    format: TextureFormat,
+    name: &'static str,
+    vertex: &'static str,
+    fragment: &'static str,
+    /// The label's feature: `canvas` (a view of the shared finish), `view` (an own set's, replacing), `over` (an own
+    /// set's, drawn over the views before).
+    feature: &'static str,
+    blend: Option<Blend>,
+    write_mask: u32,
+}
+
+/// What the pass's key `key` draws with; `None` for a key that is no pipeline of the pass.
+fn key_format(key: u32) -> Option<Keyed> {
+    let local = keys::local(key);
+    let flags = local & (KEY_OWN | KEY_OVER);
+    let (format, name, decode) = match (local & !(KEY_OWN | KEY_OVER)).checked_sub(KEY_BASE)? {
+        1 => (TextureFormat::Bgra8Unorm, "bgra8unorm", false),
+        2 => (TextureFormat::Rgba8Unorm, "rgba8unorm", false),
+        3 => (TextureFormat::Rgba16Float, "rgba16float", false),
+        4 => (TextureFormat::Bgra8UnormSrgb, "bgra8unorm-srgb", true),
+        5 => (TextureFormat::Rgba8UnormSrgb, "rgba8unorm-srgb", true),
+        _ => return None,
+    };
+    let keyed = |vertex, fragment, feature, blend, write_mask| Keyed {
+        format,
+        name,
+        vertex,
+        fragment,
+        feature,
+        blend,
+        write_mask,
+    };
+    match (flags, decode) {
+        (0, false) => Some(keyed("vs_main", "fs_main", "canvas", None, 0xf)),
+        (0, true) => Some(keyed("vs_main", "fs_decode", "canvas", None, 0xf)),
+        (KEY_OWN, false) => Some(keyed("vs_view", "fs_view", "view", None, 0x7)),
+        (KEY_OWN, true) => Some(keyed("vs_view", "fs_view_decode", "view", None, 0x7)),
+        (f, false) if f == KEY_OWN | KEY_OVER => {
+            Some(keyed("vs_view", "fs_view", "over", Some(OVER), 0x7))
+        }
+        (f, true) if f == KEY_OWN | KEY_OVER => {
+            Some(keyed("vs_view", "fs_view_decode", "over", Some(OVER), 0x7))
+        }
         _ => None,
     }
 }
 
-/// The pipeline key that presents on a surface of `format`; `None` for a format a canvas does not present in.
-fn key_for(format: TextureFormat) -> Option<u32> {
-    keys::key(keys::Pass::Present, KEY_BASE + format_code(format)?)
+/// The pipeline key that presents on a surface of `format` with `flags` (0, [`KEY_OWN`], or with [`KEY_OVER`]);
+/// `None` for a format a canvas does not present in.
+fn key_for(format: TextureFormat, flags: u32) -> Option<u32> {
+    keys::key(keys::Pass::Present, KEY_BASE + format_code(format)? | flags)
 }
 
 /// The finish's bind-group layout on `device`, and its epoch, when the pass has none of that device's: the one of the
@@ -267,7 +336,11 @@ fn give_up<D: Device>(surface: &mut Surface, device: &mut D) {
 /// `present_surface_attach`'s body (class A2; `render-wasm`'s `exports/present.rs`): a present surface on `canvas`
 /// for `device` (`Device::surface_create`). Returns its handle; 0 when the device refused the canvas or no room could
 /// be had. It presents nothing until [`configure`] has sized it. Allocates (the surface list grows by one).
-pub fn attach<D: Device>(passes: &mut super::PassesState, device: &mut D, canvas: Box<dyn Any>) -> u32 {
+pub fn attach<D: Device>(
+    passes: &mut super::PassesState,
+    device: &mut D,
+    canvas: Box<dyn Any>,
+) -> u32 {
     let state = &mut passes.present;
     if state.surfaces.try_reserve(1).is_err() {
         return 0;
@@ -398,25 +471,62 @@ pub fn reserve(state: &mut PresentState, _capacities: &Capacities) -> Status {
 pub fn setup(
     state: &mut PresentState,
     graph: &mut GraphState,
-    _frame: &FrameContext,
+    frame: &FrameContext,
     pipelines: &mut Pipelines,
 ) {
     state.pass = PassId::NONE;
     state.slot = NO_SLOT;
+    state.own_slot = NO_SLOT;
+    state.over_slot = NO_SLOT;
+    state.own = [false; MAX_OWN];
+    state.targets = OwnTargets::default();
     let Some(at) = state.find(state.current) else {
         return;
     };
     if state.layout.is_null() || graph.surface_size().contains(&0) {
         return;
     }
-    let Some(key) = key_for(state.surfaces[at].format) else {
+    let format = state.surfaces[at].format;
+    let Some(key) = key_for(format, 0) else {
         return;
     };
     state.slot = pipelines.request(key, NO_SLOT);
-    state.pass = graph
-        .add_pass(keys::Pass::Present.name())
-        .sample(names::FINISH)
-        .id();
+    // the rule (`scene::own_sets`): each own set's finish the tone map made is read too, and composed over the views
+    // before it in camera order
+    let targets = own_targets(frame, graph.surface_size());
+    state.targets = targets;
+    let views = frame.scene.views();
+    let rows = (frame.scene.rows(View::DESC.id) as usize)
+        .min(usize::from(frame.settings.view_count))
+        .min(MAX_VIEWS);
+    // SAFETY: the dispatcher sets up after the `plan` that published the view table; nothing writes it before the
+    // next `frame_begin`.
+    let clears = unsafe { views.column(View::clear) };
+    for row in 0..rows.min(clears.len()) {
+        let k = targets.of(row as u32);
+        if k == 0 || state.own[k - 1] || !graph.created(OwnTargets::names(k).finish) {
+            continue;
+        }
+        state.own[k - 1] = true;
+        let (slot, flags) = if clears[row][3] >= 0.5 {
+            (&mut state.own_slot, KEY_OWN)
+        } else {
+            (&mut state.over_slot, KEY_OWN | KEY_OVER)
+        };
+        if *slot == NO_SLOT {
+            if let Some(key) = key_for(format, flags) {
+                *slot = pipelines.request(key, NO_SLOT);
+            }
+        }
+    }
+    let mut pass = graph.add_pass(keys::Pass::Present.name());
+    pass.sample(names::FINISH);
+    for k in 1..=MAX_OWN {
+        if state.own[k - 1] {
+            pass.sample(OwnTargets::names(k).finish);
+        }
+    }
+    state.pass = pass.id();
 }
 
 /// Draws every camera's finish over the frame's present surface, in camera order (see the module's notes). Returns
@@ -461,19 +571,35 @@ pub fn execute<D: Device>(state: &mut PresentState, frame: &mut CoreFrame<'_, D>
         }
         Err(_) => return Status::Device,
     };
-    let Ok(group) = frame.gpu.bind_group(
-        device,
-        GROUP_LABEL,
-        state.layout,
-        &[BindEntry {
-            binding: 0,
-            resource: BindingResource::TextureView(finish.view),
-            generation: finish.generation,
-        }],
-    ) else {
-        give_up(surface, device);
-        return Status::Device;
-    };
+    // the shared finish's group, and each own set's
+    let mut finishes = [Some(finish); 1 + MAX_OWN];
+    for k in 1..=MAX_OWN {
+        finishes[k] = if state.own[k - 1] {
+            targets.read(OwnTargets::names(k).finish)
+        } else {
+            None
+        };
+    }
+    let mut groups = [BindGroupId::NULL; 1 + MAX_OWN];
+    for (group, finish) in groups.iter_mut().zip(finishes) {
+        let Some(finish) = finish else {
+            continue;
+        };
+        let Ok(made) = frame.gpu.bind_group(
+            device,
+            GROUP_LABEL,
+            state.layout,
+            &[BindEntry {
+                binding: 0,
+                resource: BindingResource::TextureView(finish.view),
+                generation: finish.generation,
+            }],
+        ) else {
+            give_up(surface, device);
+            return Status::Device;
+        };
+        *group = made;
+    }
 
     // the views shown on this surface, in row order: the cameras' order
     let (handle, width, height) = (surface.handle, surface.width, surface.height);
@@ -491,23 +617,46 @@ pub fn execute<D: Device>(state: &mut PresentState, frame: &mut CoreFrame<'_, D>
     let views = scene.views();
     // SAFETY: inside `execute_frame`, after the plan that published the view table and before the next
     // `frame_begin`; each column is read once at a time and nothing writes the table meanwhile.
-    let (rects, shown) = unsafe { (views.column(View::rect), views.column(View::present_surface)) };
-    let mut pipeline = PipelineId::NULL;
-    for row in 0..rows.min(rects.len()).min(shown.len()) {
+    let (rects, shown, clears) = unsafe {
+        (
+            views.column(View::rect),
+            views.column(View::present_surface),
+            views.column(View::clear),
+        )
+    };
+    let (mut pipeline, mut bound) = (PipelineId::NULL, BindGroupId::NULL);
+    let rows = rows.min(rects.len()).min(shown.len()).min(clears.len());
+    for row in 0..rows {
         if shown[row] != handle {
             continue;
         }
         let Some([x, y, w, h]) = view_pixels(rects[row], [width, height]) else {
             continue;
         };
+        // the row's finish: its own set's (composed over what the views before drew: replacing where the camera
+        // clears, drawn over by its coverage where it does not), else the shared finish at the surface's pixel
+        let k = state.targets.of(row as u32);
+        let (slot, group) = if k != 0 && state.own[k - 1] {
+            let slot = if clears[row][3] >= 0.5 {
+                state.own_slot
+            } else {
+                state.over_slot
+            };
+            (slot, groups[k])
+        } else {
+            (state.slot, groups[0])
+        };
         // each draw asks, so each one skipped is counted
-        let drawn = frame.pipelines.resolve(state.slot);
-        if drawn.is_null() || commands.len() + 5 > commands.capacity() {
+        let drawn = frame.pipelines.resolve(slot);
+        if drawn.is_null() || group.is_null() || commands.len() + 5 > commands.capacity() {
             continue;
         }
         if pipeline != drawn {
             pipeline = drawn;
             commands.push(PassCommand::SetPipeline(drawn));
+        }
+        if bound != group {
+            bound = group;
             commands.push(PassCommand::SetBindGroup {
                 index: 0,
                 group,
@@ -577,8 +726,10 @@ impl PipelineSource for PresentState {
     }
 
     fn label(&self, key: u32) -> Label<'_> {
-        let format = key_format(key).map_or("none", |(_, _, name)| name);
-        Label::new(keys::Pass::Present.name(), "canvas", format)
+        match key_format(key) {
+            Some(keyed) => Label::new(keys::Pass::Present.name(), keyed.feature, keyed.name),
+            None => Label::new(keys::Pass::Present.name(), "canvas", "none"),
+        }
     }
 
     fn describe<R>(
@@ -587,20 +738,20 @@ impl PipelineSource for PresentState {
         shader: ShaderId,
         make: impl FnOnce(&RenderPipelineDesc<'_>) -> R,
     ) -> R {
-        let Some((format, fragment, _)) = key_format(key) else {
+        let Some(keyed) = key_format(key) else {
             return make(&keys::unmade(shader));
         };
         let layouts = [self.layout];
         let targets = [ColorTarget {
-            format,
-            blend: None,
-            write_mask: 0xf,
+            format: keyed.format,
+            blend: keyed.blend,
+            write_mask: keyed.write_mask,
         }];
         make(&RenderPipelineDesc {
             label: "present",
             shader,
-            vertex_entry: "vs_main",
-            fragment_entry: Some(fragment),
+            vertex_entry: keyed.vertex,
+            fragment_entry: Some(keyed.fragment),
             layouts: &layouts,
             vertex_buffers: &[],
             topology: Topology::TriangleList,
@@ -628,15 +779,83 @@ mod tests {
         ];
         let mut seen = Vec::new();
         for (format, entry) in formats {
-            let key = key_for(format).expect("a canvas format");
+            let key = key_for(format, 0).expect("a canvas format");
             assert_eq!(keys::pass_of(key), Some(keys::Pass::Present));
-            assert_eq!(key_format(key).map(|(f, e, _)| (f, e)), Some((format, entry)));
+            let keyed = key_format(key).unwrap();
+            assert_eq!(
+                (keyed.format, keyed.vertex, keyed.fragment),
+                (format, "vs_main", entry)
+            );
+            assert_eq!((keyed.blend, keyed.write_mask), (None, 0xf));
             assert!(!seen.contains(&key));
             seen.push(key);
         }
-        assert_eq!(key_for(TextureFormat::Depth32Float), None);
-        for local in [0, 1, 7, KEY_BASE, KEY_BASE + 6] {
-            assert_eq!(key_format(keys::key(keys::Pass::Present, local).unwrap()), None);
+        assert_eq!(key_for(TextureFormat::Depth32Float, 0), None);
+        for local in [
+            0,
+            1,
+            7,
+            KEY_BASE,
+            KEY_BASE + 6,
+            KEY_BASE + 1 | KEY_OVER,
+            KEY_OWN | KEY_OVER,
+        ] {
+            assert_eq!(
+                key_format(keys::key(keys::Pass::Present, local).unwrap()),
+                None
+            );
+        }
+    }
+
+    #[test]
+    fn an_own_sets_finish_is_read_across_its_viewport_and_drawn_over_by_its_coverage_where_it_does_not_clear(
+    ) {
+        // V1: the own set's finish is its rectangle's size, so the triangle's coordinates read it, not the surface's
+        // pixel; a camera that clears replaces what is under it, one that does not blends by its finish's alpha as
+        // Babylon's ALPHA_COMBINE does (`postChain.ts` 233); neither writes the opaque canvas's alpha
+        for (format, entry) in [
+            (TextureFormat::Bgra8Unorm, "fs_view"),
+            (TextureFormat::Rgba8UnormSrgb, "fs_view_decode"),
+        ] {
+            let own = key_format(key_for(format, KEY_OWN).unwrap()).unwrap();
+            assert_eq!(
+                (own.vertex, own.fragment, own.feature),
+                ("vs_view", entry, "view")
+            );
+            assert_eq!((own.blend, own.write_mask), (None, 0x7));
+            let over = key_format(key_for(format, KEY_OWN | KEY_OVER).unwrap()).unwrap();
+            assert_eq!(
+                (over.vertex, over.fragment, over.feature),
+                ("vs_view", entry, "over")
+            );
+            assert_eq!(over.write_mask, 0x7);
+            assert_eq!(
+                over.blend,
+                Some(Blend {
+                    color_src: BlendFactor::SrcAlpha,
+                    color_dst: BlendFactor::OneMinusSrcAlpha,
+                    alpha_src: BlendFactor::Zero,
+                    alpha_dst: BlendFactor::One,
+                })
+            );
+            // the description carries them
+            let state = PresentState::default();
+            let (blend, mask, vertex) = state.describe(
+                key_for(format, KEY_OWN | KEY_OVER).unwrap(),
+                ShaderId::NULL,
+                |desc| {
+                    (
+                        desc.color_targets[0].blend,
+                        desc.color_targets[0].write_mask,
+                        desc.vertex_entry == "vs_view",
+                    )
+                },
+            );
+            assert_eq!((blend, mask, vertex), (over.blend, 0x7, true));
+        }
+        // the shader has the entries the keys name
+        for entry in ["fn vs_view(", "fn fs_view(", "fn fs_view_decode("] {
+            assert!(SOURCE.contains(entry), "{entry}");
         }
     }
 }

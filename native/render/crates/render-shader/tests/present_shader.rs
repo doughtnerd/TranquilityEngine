@@ -33,6 +33,10 @@ fn it_has_the_entry_points_and_the_binding_the_pass_names() {
             ("vs_main", ShaderStage::Vertex),
             ("fs_main", ShaderStage::Fragment),
             ("fs_decode", ShaderStage::Fragment),
+            // task V1: a camera of its own targets, its finish read across its viewport
+            ("vs_view", ShaderStage::Vertex),
+            ("fs_view", ShaderStage::Fragment),
+            ("fs_view_decode", ShaderStage::Fragment),
         ]
     );
     // one resource: the finish, a 2D float texture at group 0, binding 0 (no sampler: a texel is loaded)

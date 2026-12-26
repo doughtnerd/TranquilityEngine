@@ -317,24 +317,22 @@ fn a_cutout_and_an_opaque_batch_draw_on_different_pipelines_and_a_transparent_on
 
 #[test]
 fn each_view_fills_its_rectangle_with_its_background_the_first_whole_view_by_the_clear() {
+    // views side by side share the targets (task V1's rule): a view over the first would draw into targets of its
+    // own, its background their clear (`camera_targets.rs`), so the fills are of views that do not overlap
     let mut device = Watched::new();
     let views = [
         ViewRow::camera(WHOLE),
         ViewRow::camera(RIGHT),
         ViewRow::camera(LEFT),
     ];
-    let (mut host, mesh) = host_with(&mut device, &views, 0);
+    let (mut host, mesh) = host_with(&mut device, &views[..1], 0);
     let material = host.material(material_surface::OPAQUE, 0);
     let batch = host.batch(mesh, material);
     host.drawable(batch, at_x(0.0));
-    // the first clears to a blue, the second draws over it in the right half with a red, the third over both
+    // the first clears to a blue
     let backgrounds = Backgrounds {
-        clear: vec![
-            [0.1, 0.2, 0.4, 1.0],
-            [0.5, 0.0, 0.0, 1.0],
-            [0.3, 0.3, 0.3, 0.0],
-        ],
-        backdrop: vec![[0.0; 4]; 3],
+        clear: vec![[0.1, 0.2, 0.4, 1.0]],
+        backdrop: vec![[0.0; 4]],
     };
     settle(&mut host, &mut device, &backgrounds);
     device.take_writes();
@@ -354,12 +352,39 @@ fn each_view_fills_its_rectangle_with_its_background_the_first_whole_view_by_the
             1.0,
         ],
     );
+    assert!(fills(colour_pass).is_empty());
+
+    // the left half with no background of its own, the right half filled with a red
+    let mut device = Watched::new();
+    let (mut host, mesh) = host_with(&mut device, &views[1..], 0);
+    let material = host.material(material_surface::OPAQUE, 0);
+    let batch = host.batch(mesh, material);
+    host.drawable(batch, at_x(0.0));
+    let backgrounds = Backgrounds {
+        clear: vec![[0.5, 0.0, 0.0, 1.0], [0.3, 0.3, 0.3, 0.0]],
+        backdrop: vec![[0.0; 4]; 2],
+    };
+    settle(&mut host, &mut device, &backgrounds);
+    device.take_writes();
+    frame(&mut host, &mut device, &backgrounds);
+    let log = device.inner.log();
+    assert_eq!(
+        log.passes
+            .iter()
+            .filter(|pass| pass.label == COLOUR_LABEL)
+            .count(),
+        4,
+        "one pass a frame: no view of its own targets"
+    );
+    let colour_pass = pass(&log.passes, COLOUR_LABEL);
+    // no view covers the surface: transparent black
+    assert_clear(colour_pass, [0.0; 4]);
     let fills: Vec<_> = colour_pass
         .draws
         .iter()
         .filter(|draw| draw.index_format.is_none())
         .collect();
-    assert_eq!(fills.len(), 1, "the second view alone is filled: {fills:?}");
+    assert_eq!(fills.len(), 1, "the right view alone is filled: {fills:?}");
     assert_eq!(fills[0].count, 3, "one triangle");
     assert_eq!(fills[0].scissor, Some([320, 0, 320, 360]));
     let fill = device.inner.pipeline(fills[0].pipeline).unwrap();
@@ -381,7 +406,7 @@ fn each_view_fills_its_rectangle_with_its_background_the_first_whole_view_by_the
         .unwrap();
     assert!(filled < second);
     // its colour: the fill's row of the pass's uniform (row 1 + the view's place); 0.5^2.2 = 0.217637640824031, as f32
-    assert_eq!(fill_colour(&mut device, 1), [0.21763764, 0.0, 0.0, 1.0]);
+    assert_eq!(fill_colour(&mut device, 0), [0.21763764, 0.0, 0.0, 1.0]);
 }
 
 /// The pass's clear, each channel within 1e-12 of `want`.
@@ -444,7 +469,7 @@ const PLAYGROUND_LINEAR: [f64; 4] = [
 const BABYLON_MEASURED: [f64; 3] = [0.3486, 0.5664, 0.8120];
 
 #[test]
-fn the_clear_and_a_fill_are_the_backgrounds_srgb_numbers_raised_to_2_2() {
+fn the_clear_and_an_own_sets_clear_are_the_backgrounds_srgb_numbers_raised_to_2_2() {
     let mut device = Watched::new();
     let (mut host, mesh) = host_with(
         &mut device,
@@ -465,7 +490,6 @@ fn the_clear_and_a_fill_are_the_backgrounds_srgb_numbers_raised_to_2_2() {
 
     let log = device.inner.log();
     let colour_pass = pass(&log.passes, COLOUR_LABEL);
-    assert_clear(colour_pass, PLAYGROUND_LINEAR);
     let [ColorLoad::Clear(clear)] = colour_pass.color_load[..] else {
         unreachable!()
     };
@@ -473,11 +497,19 @@ fn the_clear_and_a_fill_are_the_backgrounds_srgb_numbers_raised_to_2_2() {
     for (got, babylon) in clear.iter().zip(BABYLON_MEASURED) {
         assert!((got - babylon).abs() < 5e-4, "{clear:?}");
     }
-    assert_eq!(fills(colour_pass).len(), 1, "the second view's fill");
-    assert_eq!(
-        fill_colour(&mut device, 1),
-        PLAYGROUND_LINEAR.map(|c| c as f32)
-    );
+    // the second view is over the first: its targets are its own (task V1), its background their clear, the same
+    // numbers (the clear's f64 of the same f32s)
+    let frame_passes: Vec<_> = log
+        .passes
+        .iter()
+        .rev()
+        .filter(|pass| pass.label == COLOUR_LABEL)
+        .take(2)
+        .collect();
+    let (own, shared) = (frame_passes[0], frame_passes[1]);
+    assert_clear(shared, PLAYGROUND_LINEAR);
+    assert_clear(own, PLAYGROUND_LINEAR);
+    assert!(fills(own).is_empty() && fills(shared).is_empty());
 }
 
 #[test]

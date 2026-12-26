@@ -1323,6 +1323,263 @@ pub(super) fn feature(handed: u32) -> &'static str {
     }
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// Which targets a camera draws into (task V1, ruling R85 of `docs/plans/2026-12-core-frame-cm2.md`).
+// ---------------------------------------------------------------------------------------------------------------------
+
+/// The own-target sets a frame has at most. A view the rule gives its own targets past these draws into the shared
+/// ones, as every view did before V1 (the host's `overlappingCameras` row can say so for a frame with more).
+pub(super) const MAX_OWN: usize = 4;
+/// The view rows the rule reads at most: the cull's (a view past it has no visibility bit either).
+const RULE_VIEWS: usize = crate::cull::MAX_VIEWS as usize;
+/// `View.kind`s that draw on a canvas in their rectangle: camera 0, scene view 2, preview 3 (a render texture's view, 1,
+/// and a probe's, 4, draw into targets of their own). The tone map and present draw these; the rule reads these.
+pub(super) const CANVAS_KINDS: [u8; 3] = [0, 2, 3];
+
+/// The graph's names of one own-target set: the shared names (`graph::names`) with `#k`, so a capture finds them by
+/// label as `<pass>/target/<name>#k`. The formats are the shared names' ([`OwnNames::format`]).
+#[derive(Clone, Copy, Debug)]
+pub(super) struct OwnNames {
+    pub depth: &'static str,
+    /// The geometry pass's colour targets, by location (`passes/gbuffer.rs`' `COLOUR_TARGETS`).
+    pub gbuffer: [&'static str; 5],
+    pub scene_colour: &'static str,
+    pub finish: &'static str,
+}
+
+macro_rules! own_names {
+    ($k:literal) => {
+        OwnNames {
+            depth: concat!("depth#", $k),
+            gbuffer: [
+                concat!("gbuffer.view_depth#", $k),
+                concat!("gbuffer.normal#", $k),
+                concat!("gbuffer.velocity#", $k),
+                concat!("gbuffer.reflectivity#", $k),
+                concat!("gbuffer.albedo#", $k),
+            ],
+            scene_colour: concat!("scene_colour#", $k),
+            finish: concat!("finish#", $k),
+        }
+    };
+}
+
+/// Set `k`'s names at `OWN_NAMES[k - 1]`.
+pub(super) const OWN_NAMES: [OwnNames; MAX_OWN] =
+    [own_names!(1), own_names!(2), own_names!(3), own_names!(4)];
+
+impl OwnNames {
+    /// The format of `name`, one of these names: the shared name's it stands for.
+    pub fn format(name: &str) -> Option<render_device::TextureFormat> {
+        let base = name.split_once('#').map_or(name, |(base, _)| base);
+        crate::graph::names::format(base)
+    }
+}
+
+/// The rule's answer for a frame ([`own_targets`]): each view row's set (0: the surface's shared targets; `k` in
+/// `1..=MAX_OWN`: own set `k`) and each own set's size in pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct OwnTargets {
+    set: [u8; RULE_VIEWS],
+    size: [[u32; 2]; MAX_OWN],
+    count: u8,
+}
+
+impl Default for OwnTargets {
+    fn default() -> Self {
+        OwnTargets {
+            set: [0; RULE_VIEWS],
+            size: [[0; 2]; MAX_OWN],
+            count: 0,
+        }
+    }
+}
+
+impl OwnTargets {
+    /// View row `row`'s set: 0 for the shared targets, `k` (1 and up) for own set `k`.
+    pub fn of(&self, row: u32) -> usize {
+        self.set
+            .get(row as usize)
+            .map_or(0, |&set| usize::from(set))
+    }
+
+    /// The own sets this frame has: `1..=count()`.
+    pub fn count(&self) -> usize {
+        usize::from(self.count)
+    }
+
+    /// Own set `k`'s size in pixels: its view's rectangle's (`passes/rect.rs`' rounding).
+    pub fn size(&self, k: usize) -> [u32; 2] {
+        self.size[k - 1]
+    }
+
+    /// Own set `k`'s names.
+    pub fn names(k: usize) -> &'static OwnNames {
+        &OWN_NAMES[k - 1]
+    }
+}
+
+/// Whether two rectangles in pixels (x, y, width, height) share a pixel. Rectangles that only touch (split screen's
+/// shared edge, which `view_pixels` rounds to one column) do not.
+fn overlap(a: [u32; 4], b: [u32; 4]) -> bool {
+    a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3]
+}
+
+/// **The rule, in one place** (task V1, ruling R85): a canvas view ([`CANVAS_KINDS`]) whose rectangle in pixels shares
+/// a pixel with an earlier canvas view's, in row order (the cameras' order: depth, then the World's), gets targets of
+/// its own, the size of its rectangle; every other view draws into the surface's shared targets in its rectangle. So
+/// split screen and disjoint insets cost nothing more, and a picture-in-picture, a mirror or a minimap drawn over the
+/// main view gets its own depth, G-buffer, scene colour and finish, which present composes over the views before it.
+/// The first view always shares. Babylon's path gives every camera targets of its own (`geometryPasses.ts` 65-73,
+/// `frameGraph.ts` 6-7); Unity and Unreal share one set of screen targets among a frame's cameras and draw a camera
+/// that stacks over another into a target of its own (Unity's camera stack, Unreal's scene captures and split-screen
+/// views in one family), so overlap is where an own target changes the picture and the only place it is paid for.
+/// Decided from the rectangles alone, by every pass that needs it, the same way: no host column. Allocates nothing.
+pub(super) fn own_sets(kinds: &[u8], rects: &[[f32; 4]], size: [u32; 2]) -> OwnTargets {
+    let mut out = OwnTargets::default();
+    let mut seen = [[0u32; 4]; RULE_VIEWS];
+    let mut seen_count = 0;
+    let rows = kinds.len().min(rects.len()).min(RULE_VIEWS);
+    for row in 0..rows {
+        if !CANVAS_KINDS.contains(&kinds[row]) {
+            continue;
+        }
+        let Some(rect) = view_pixels(rects[row], size) else {
+            continue;
+        };
+        let overlaps = seen[..seen_count]
+            .iter()
+            .any(|&earlier| overlap(earlier, rect));
+        if overlaps && out.count() < MAX_OWN {
+            out.size[out.count()] = [rect[2], rect[3]];
+            out.count += 1;
+            out.set[row] = out.count;
+        }
+        seen[seen_count] = rect;
+        seen_count += 1;
+    }
+    out
+}
+
+/// [`own_sets`] over the frame's view rows (`View.kind`, `View.rect`; the frame's `view_count` of them) on targets of
+/// `size` pixels. Nothing (every view shares) before a plan has published the views, or with no surface size.
+pub(super) fn own_targets(frame: &FrameContext, size: [u32; 2]) -> OwnTargets {
+    if size.contains(&0) {
+        return OwnTargets::default();
+    }
+    let views = frame.scene.views();
+    let rows = usize::from(frame.settings.view_count).min(frame.scene.rows(View::DESC.id) as usize);
+    // SAFETY: inside `execute_frame`, after the plan that published the view table and before the next
+    // `frame_begin`; the passes only read it.
+    let (kinds, rects) = unsafe { (views.column(View::kind), views.column(View::rect)) };
+    let rows = rows.min(kinds.len()).min(rects.len());
+    own_sets(&kinds[..rows], &rects[..rows], size)
+}
+
+#[cfg(test)]
+mod own_target_tests {
+    use super::{own_sets, OwnNames, OwnTargets, MAX_OWN, OWN_NAMES};
+    use alloc::vec::Vec;
+    use render_device::TextureFormat;
+
+    const WHOLE: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
+    const LEFT: [f32; 4] = [0.0, 0.0, 0.5, 1.0];
+    const RIGHT: [f32; 4] = [0.5, 0.0, 0.5, 1.0];
+    /// The top right quarter's inner half: 160 × 90 at (400, 45) on 640 × 360.
+    const INSET: [f32; 4] = [0.625, 0.5, 0.25, 0.25];
+
+    fn sets(t: &OwnTargets, rows: u32) -> Vec<usize> {
+        (0..rows).map(|row| t.of(row)).collect()
+    }
+
+    #[test]
+    fn disjoint_rectangles_share_and_split_screens_edge_is_no_overlap() {
+        for size in [[640, 360], [641, 361]] {
+            let t = own_sets(&[0, 0], &[LEFT, RIGHT], size);
+            assert_eq!(sets(&t, 2), [0, 0], "{size:?}");
+            assert_eq!(t.count(), 0);
+        }
+        let quarters = [
+            [0.0, 0.0, 0.5, 0.5],
+            [0.5, 0.0, 0.5, 0.5],
+            [0.0, 0.5, 0.5, 0.5],
+            [0.5, 0.5, 0.5, 0.5],
+        ];
+        assert_eq!(own_sets(&[0; 4], &quarters, [641, 361]).count(), 0);
+    }
+
+    #[test]
+    fn a_view_over_an_earlier_one_gets_its_own_set_of_its_rectangles_size() {
+        let t = own_sets(&[0, 0], &[WHOLE, INSET], [640, 360]);
+        assert_eq!(sets(&t, 2), [0, 1]);
+        assert_eq!(t.count(), 1);
+        assert_eq!(t.size(1), [160, 90]);
+        // the order is the rows': a whole view after the inset is the one over an earlier view
+        let t = own_sets(&[0, 0], &[INSET, WHOLE], [640, 360]);
+        assert_eq!(sets(&t, 2), [0, 1]);
+        assert_eq!(t.size(1), [640, 360]);
+    }
+
+    #[test]
+    fn three_stacked_views_each_get_a_set_and_a_disjoint_later_view_shares() {
+        let t = own_sets(
+            &[0, 0, 0, 0],
+            &[
+                LEFT,
+                [0.1, 0.1, 0.3, 0.3],
+                [0.2, 0.2, 0.1, 0.1],
+                [0.75, 0.0, 0.25, 0.25],
+            ],
+            [640, 360],
+        );
+        assert_eq!(sets(&t, 4), [0, 1, 2, 0]);
+        assert_eq!(t.size(1), [192, 108]);
+        assert_eq!(t.size(2), [64, 36]);
+    }
+
+    #[test]
+    fn only_canvas_views_count_and_past_the_sets_a_view_shares() {
+        // a render texture's view (1) and a probe's (4) over the camera are not canvas views; a scene view (2) and a
+        // preview (3) are
+        let t = own_sets(&[0, 1, 4, 2, 3], &[WHOLE; 5], [640, 360]);
+        assert_eq!(sets(&t, 5), [0, 0, 0, 1, 2]);
+        // a view with no pixel is no view
+        let t = own_sets(
+            &[0, 0, 0],
+            &[[0.25, 0.25, 0.0, 0.5], WHOLE, INSET],
+            [640, 360],
+        );
+        assert_eq!(sets(&t, 3), [0, 0, 1]);
+        let t = own_sets(&[0; MAX_OWN + 2], &[WHOLE; MAX_OWN + 2], [64, 64]);
+        let mut want: Vec<usize> = (0..=MAX_OWN).collect();
+        want.push(0);
+        assert_eq!(sets(&t, MAX_OWN as u32 + 2), want);
+    }
+
+    #[test]
+    fn an_own_sets_names_are_the_shared_ones_numbered_in_the_shared_formats() {
+        assert_eq!(OWN_NAMES[0].depth, "depth#1");
+        assert_eq!(OWN_NAMES[3].finish, "finish#4");
+        assert_eq!(
+            OwnNames::format(OWN_NAMES[1].depth),
+            Some(TextureFormat::Depth32Float)
+        );
+        assert_eq!(
+            OwnNames::format(OWN_NAMES[1].gbuffer[1]),
+            Some(TextureFormat::Rgba16Float)
+        );
+        assert_eq!(
+            OwnNames::format(OWN_NAMES[2].finish),
+            Some(TextureFormat::Rgba8Unorm)
+        );
+        for names in &OWN_NAMES {
+            for name in names.gbuffer {
+                assert!(OwnNames::format(name).is_some(), "{name}");
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{eye_of, vertex_layout};
