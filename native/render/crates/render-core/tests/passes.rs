@@ -989,7 +989,8 @@ fn mesh_geometry_is_refused_or_committed() {
     assert_eq!(scene.seam(&mut device, BEFORE), Status::NotReady);
     assert_eq!(stats(&mut scene), [0, 1, 0]);
 
-    // The mesh's geometry is given again (longer): the buffers of the one before are destroyed by the commit.
+    // The mesh's geometry is given again (longer): the buffers of the one before go back to the mesh arena at the
+    // commit (task D24: kept for a later mesh they fit, not destroyed), and the draw reads the new index buffer.
     let mut more = indices.clone();
     more.extend_from_slice(&indices[..6]);
     scene.frame(|_| {});
@@ -999,7 +1000,8 @@ fn mesh_geometry_is_refused_or_committed() {
     let draw = device.log().passes[0].draws[0];
     assert_eq!((draw.first, draw.count), (30, 12));
     let old = device.log().writes[writes - 1].buffer;
-    assert!(!device.buffer_alive(old));
+    assert_ne!(draw.index_buffer, old, "84 index bytes do not fit the 72 of the buffer before");
+    assert!(device.buffer_alive(old), "in the arena");
     assert!(device.buffer_alive(draw.index_buffer));
 }
 

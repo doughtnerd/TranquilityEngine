@@ -631,6 +631,20 @@ pub extern "C" fn diagnostics(out_ptr: u32, cap: u32) -> u32 {
     with(0, |i| results::diagnostics(&mut i.core, out))
 }
 
+/// `mesh_free(mesh) -> u32` (A2; task D24): mesh row `mesh`'s geometry given back (its buffers into the core's arena,
+/// or with no device the room `mesh_alloc` made), for a mesh row the host frees. 1 when the core held anything for
+/// that handle, else 0. Between frames, as `mesh_commit`.
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn mesh_free(mesh: u32) -> u32 {
+    with(0, |i| {
+        let freed = match i.device.device_mut() {
+            Some(device) => i.core.passes.mesh_free(device, mesh),
+            None => i.core.passes.mesh_unstage(mesh),
+        };
+        u32::from(freed)
+    })
+}
+
 /// The source hash this module was built from: 32 lowercase hex digits (api-and-models.md section 7.4).
 #[wasm_bindgen]
 pub fn source_hash() -> String {

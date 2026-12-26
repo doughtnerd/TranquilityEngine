@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { MeshData } from "../../../scene/models";
-import { MESH_VERTEX_LAYOUT_POSITION_NORMAL, MESH_VERTEX_LAYOUT_POSITION_NORMAL_UV } from "../abi";
-import { fillVertices, normalsOf, vertexFloats, vertexLayout, vertexNormals } from "./meshBytes";
+import { MESH_STREAMS, MESH_VERTEX_LAYOUT_POSITION_NORMAL, MESH_VERTEX_LAYOUT_POSITION_NORMAL_UV } from "../abi";
+import { fillMesh, fillVertices, meshLayoutWord, meshStreams, meshVertexBytes, normalsOf, vertexFloats, vertexLayout, vertexNormals } from "./meshBytes";
 
 /**
  * The oracle: Babylon's `VertexData.ComputeNormals` (`node_modules/@babylonjs/core/Meshes/mesh.vertexData.js` lines
@@ -72,5 +72,44 @@ describe("the core frame's mesh bytes (task F3)", () => {
     const out2 = new Float32Array(24);
     fillVertices(uv, out2);
     expect(Array.from(out2.subarray(16, 24))).toEqual([0, 1, 0, 0, 0, -1, 0, 1]);
+  });
+
+  it("writes the streams after the interleaved vertices in bit order, and the layout word names them (task D24)", () => {
+    const p = [0, 0, 0, 1, 0, 0, 0, 1, 0];
+    const uvs = new Float32Array([0, 0, 1, 0, 0, 1]);
+    const uvs2 = new Float32Array([0.1, 0.2, 0.3, 0.4, 0.5, 0.6]);
+    const colors = new Float32Array([1, 0, 0, 1, 0, 1, 0, 1, 0, 0, 1, 0.5]);
+
+    // none: the interleaved vertices alone, the layout word the vertex layout
+    const plain = mesh(p, [0, 1, 2], { uvs });
+    expect(meshStreams(plain)).toBe(0);
+    expect(meshLayoutWord(plain)).toBe(MESH_VERTEX_LAYOUT_POSITION_NORMAL_UV);
+    expect(meshVertexBytes(plain)).toBe(3 * 8 * 4);
+
+    // both: UV2 (8 bytes a vertex) then COLOR (16), after the 32-byte vertices
+    const both = mesh(p, [0, 1, 2], { uvs, uvs2, colors });
+    expect(meshStreams(both)).toBe(MESH_STREAMS.UV2 | MESH_STREAMS.COLOR);
+    expect(meshLayoutWord(both)).toBe(MESH_VERTEX_LAYOUT_POSITION_NORMAL_UV | ((MESH_STREAMS.UV2 | MESH_STREAMS.COLOR) << 16));
+    expect(meshVertexBytes(both)).toBe(3 * (32 + 8 + 16));
+    const out = new Float32Array(meshVertexBytes(both) / 4);
+    fillMesh(both, out);
+    const interleaved = new Float32Array(24);
+    fillVertices(both, interleaved);
+    expect(Array.from(out.subarray(0, 24))).toEqual(Array.from(interleaved));
+    expect(Array.from(out.subarray(24, 30))).toEqual(Array.from(uvs2));
+    expect(Array.from(out.subarray(30, 42))).toEqual(Array.from(colors));
+
+    // colours alone follow the vertices directly (no room kept for a second UV set), here with no UVs either
+    const coloured = mesh(p, [0, 1, 2], { colors });
+    expect(meshLayoutWord(coloured)).toBe(MESH_VERTEX_LAYOUT_POSITION_NORMAL | (MESH_STREAMS.COLOR << 16));
+    const out2 = new Float32Array(meshVertexBytes(coloured) / 4);
+    expect(out2.length).toBe(3 * (6 + 4));
+    fillMesh(coloured, out2);
+    expect(Array.from(out2.subarray(18))).toEqual(Array.from(colors));
+
+    // a set of the wrong length is not a stream: never read past its end
+    const broken = mesh(p, [0, 1, 2], { uvs2: new Float32Array(4), colors: new Float32Array(3) });
+    expect(meshStreams(broken)).toBe(0);
+    expect(meshVertexBytes(broken)).toBe(3 * 6 * 4);
   });
 });

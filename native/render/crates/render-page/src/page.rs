@@ -392,6 +392,22 @@ impl Page {
         let _ = self.picking.keep(mesh, room.layout, vertex, format, index);
     }
 
+    /// `mesh_free` (task D24): mesh `mesh`'s room (bytes allocated and not committed) and its picking copy given
+    /// back, for a mesh row the host frees. Whether the page held either for that handle.
+    pub fn mesh_free(&mut self, mesh: u32) -> bool {
+        let row = (mesh & INDEX_MASK) as usize;
+        let mut held = false;
+        if let Some(room) = self.rooms.get_mut(row) {
+            if room.mesh == mesh && mesh != 0 {
+                *room = Room::default();
+                held = true;
+            }
+        }
+        held |= self.picking.get(mesh).is_some();
+        self.picking.forget(mesh);
+        held
+    }
+
     /// `query_ray`: the hits of `ray` among visible drawables on a layer of `mask`, nearest first, into `out`.
     pub fn query_ray(&mut self, ray: &QueryRay, mask: u32, out: &mut [RayHit]) -> u32 {
         let scene = scene_of(&mut self.core.scene, &self.recompute);

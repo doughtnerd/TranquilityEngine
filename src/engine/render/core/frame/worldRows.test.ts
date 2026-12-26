@@ -290,6 +290,26 @@ describe("the World's rows on the core frame (task F3)", () => {
     expect(rowOf(b)).toBeGreaterThan(0);
   });
 
+  it("gives a renderer's overridden slot a material row of its own, keyed by the material port's slot key", async () => {
+    const world = World.require();
+    const { a, b } = scene();
+    a.material = b.material = "red.material.json";
+    const s = await start(world);
+    await frames(s, world, 2);
+    let d = host!.table(DRAWABLE);
+    expect(d.matFirst[rowOf(a)]).toBeGreaterThan(0);
+    expect(d.matFirst[rowOf(a)]).toBe(d.matFirst[rowOf(b)]); // one asset, unchanged: one shared row
+
+    b.setMaterialProperty("color", [0, 0, 1, 1]);
+    await frames(s, world, 2);
+    d = host!.table(DRAWABLE); // views taken after the frames (a table may have grown)
+    const mat = host!.table(MATERIAL);
+    const ra = d.matFirst[rowOf(a)]!, rb = d.matFirst[rowOf(b)]!;
+    expect(rb).not.toBe(ra);
+    expect(Array.from(mat.baseColor.subarray(ra * 4, ra * 4 + 3))).toEqual([1, 0, 0]);
+    expect(Array.from(mat.baseColor.subarray(rb * 4, rb * 4 + 3))).toEqual([0, 0, 1]);
+  });
+
   describe("a material asset's surface, where a path overrides the model's", () => {
     /** An embedded glTF of one triangle drawn with `material` (glTF's own material object), as a data URL. */
     const triangle = (material: Record<string, unknown>): string => {

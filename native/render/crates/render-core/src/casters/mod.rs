@@ -89,7 +89,7 @@ use render_abi::tables::{
 };
 use render_abi::{
     drawable_flags, frame_flags, Batch, CascadeView, Caster, Drawable, Instance, Light, Material,
-    Mesh, Moved, Pass, PassRange, Status, Submesh, CONSTS,
+    Mesh, Moved, Pass, PassRange, StaticBlock, Status, Submesh, CONSTS,
 };
 
 use crate::batch::PassSpan;
@@ -965,6 +965,16 @@ pub fn run_with(
                 batches.column(Batch::flags),
             )
         };
+        let static_blocks = scene.static_blocks();
+        // SAFETY: as above; read only (task D24: an HLOD proxy's caster texel).
+        let (view_projection, map_size, drawable_block, block_texel) = unsafe {
+            (
+                &cascade_views.column(CascadeView::view_projection)[..cascade_count],
+                &cascade_views.column(CascadeView::map_size)[..cascade_count],
+                drawables.column(Drawable::block),
+                static_blocks.column(StaticBlock::caster_texel),
+            )
+        };
         // SAFETY: as above; read only.
         let (p_layer, v_light) = unsafe {
             (
@@ -998,6 +1008,10 @@ pub fn run_with(
             plane_count,
             planes,
             caster_size,
+            view_projection,
+            map_size,
+            drawable_block,
+            block_texel,
             batch_flags: batch_bits,
             range_pass: &mut r_pass[at..],
             range_flags: &mut r_flags[at..],

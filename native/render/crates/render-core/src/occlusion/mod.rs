@@ -89,9 +89,10 @@ use alloc::vec::Vec;
 use core::fmt;
 
 use myco_simd::F4;
-use render_abi::tables::hidden;
+use render_abi::tables::{hidden, static_block_flags};
 use render_abi::{
-    drawable_flags, Capacities, Drawable, LodGroup as GroupTable, Status, View, ViewInputs,
+    drawable_flags, Capacities, Drawable, LodGroup as GroupTable, StaticBlock, Status, View,
+    ViewInputs,
 };
 use vis_raster::{Config, Occluders, Occlusion, View as RasterView};
 
@@ -115,6 +116,10 @@ pub mod role {
     pub const OCCLUDEE: u8 = 2;
     /// Neither: its group is never hidden.
     pub const NONE: u8 = 3;
+    /// An HLOD proxy (task D24): occludes as [`AUTO`] does, with its occluder geometry, only while its static block
+    /// shows it whole (live, on a shown layer, fade 0: never mid-crossfade, when it is half dissolved), whether or not
+    /// it is a member of the selection; tested as [`AUTO`] when it is one.
+    pub const PROXY: u8 = 4;
 }
 
 /// Fewest buffer pixels an `auto` occluder's narrowest side covers (`MIN_OCCLUDER_PIXELS`).
@@ -416,7 +421,7 @@ pub fn set_view(state: &mut OcclusionState, view: u32, input: OcclusionView) -> 
 /// handle, a role that is not one of [`role`], and a row past what was reserved (the stage reserves while it is on).
 pub fn set_row(state: &mut OcclusionState, handle: u32, input: OcclusionRow) -> Status {
     let at = crate::scene::handles::index_of(handle) as usize;
-    if at == 0 || at >= state.row_role.len() || input.role > role::NONE {
+    if at == 0 || at >= state.row_role.len() || input.role > role::PROXY {
         return Status::BadArgument;
     }
     state.row_role[at] = input.role;
@@ -629,6 +634,13 @@ struct Columns<'a> {
     slots: usize,
     /// The views the cull ran for: bit `v` of `vis_mask` is this frame's for `v` below it.
     culled_views: u32,
+    /// The drawables' layers and static block rows (`Drawable.block`, 0 none), and the static block table's live
+    /// flags, layers and fade (task D24).
+    layer_mask: &'a [u32],
+    block: &'a [u32],
+    block_flags: &'a [u16],
+    block_layers: &'a [u32],
+    block_fade: &'a [f32],
 }
 
 impl Columns<'_> {
@@ -667,6 +679,27 @@ impl Columns<'_> {
     fn kept(&self, view: u32, row: usize) -> bool {
         view >= self.culled_views || self.vis_mask[row] & (1 << view) != 0
     }
+
+    /// Whether row `row`'s static block shows it whole (task D24; the batch's rule 4 and fade 0): always for a row of
+    /// no block; never for one whose block row is past the table, not live, on no layer the row is on, or fading. A
+    /// row its block hides or dissolves does not occlude.
+    #[inline]
+    fn block_whole(&self, row: usize) -> bool {
+        let block = self.block.get(row).copied().unwrap_or(0) as usize;
+        if block == 0 {
+            return true;
+        }
+        let (Some(&flags), Some(&layers), Some(&fade)) = (
+            self.block_flags.get(block),
+            self.block_layers.get(block),
+            self.block_fade.get(block),
+        ) else {
+            return false;
+        };
+        flags & static_block_flags::LIVE != 0
+            && layers & self.layer_mask.get(row).copied().unwrap_or(0) != 0
+            && fade == 0.0
+    }
 }
 
 /// One frame's occlusion: unless the host turned it on (and a `frame_begin` has reserved since),
@@ -688,6 +721,7 @@ pub fn run(state: &mut OcclusionState, frame: &mut FrameContext) {
     let drawables = scene.drawables();
     let view_table = scene.views();
     let inputs = scene.view_inputs();
+    let blocks = scene.static_blocks();
     let slots = (frame.capacities.vis_slots as usize).min(state.slot_cap as usize);
     // SAFETY (each slice): made between the scene's `run` and the next `frame_begin`; the columns are the host's or
     // the scene's and the cull's (`world_bounds`, `vis_mask`, `gen`), and nothing writes them inside this stage.
@@ -715,6 +749,11 @@ pub fn run(state: &mut OcclusionState, frame: &mut FrameContext) {
                 0
             },
             culled_views: frame.cull.views,
+            layer_mask: drawables.column(Drawable::layer_mask),
+            block: drawables.column(Drawable::block),
+            block_flags: blocks.column(StaticBlock::flags),
+            block_layers: blocks.column(StaticBlock::layer_mask),
+            block_fade: blocks.column(StaticBlock::fade),
         }
     };
     let (keys, kinds, matrices) = unsafe {
@@ -928,17 +967,23 @@ fn occlude_view(
     // 1–2. Candidates: their size on screen, biggest first.
     let mut nc = 0usize;
     for row in 1..rows {
-        let Some(slot) = c.member(row) else {
+        let member = c.member(row);
+        if member.is_none() && c.flags[row] & drawable_flags::LIVE == 0 {
             continue;
-        };
+        }
         if state.row_gen[row] != c.gens[row] || state.row_bounds[row] == 0 {
             continue;
         }
         let role = state.row_role[row];
-        if role != role::AUTO && role != role::OCCLUDER {
+        if role != role::AUTO && role != role::OCCLUDER && role != role::PROXY {
             continue;
         }
-        if !c.selected(v, row, slot) {
+        // A member as its selection draws it; an HLOD proxy outside the selection as the cull keeps it.
+        let drawn = match member {
+            Some(slot) => c.selected(v, row, slot),
+            None => role == role::PROXY && c.kept(view, row),
+        };
+        if !drawn || !c.block_whole(row) {
             continue;
         }
         let Some(occ) = state.store.occluder(state.row_occluder[row]) else {
@@ -954,8 +999,8 @@ fn occlude_view(
             f64::from(s[2]) - ez,
         );
         let d = (libm::sqrt(dx * dx + dy * dy + dz * dz) - f64::from(s[3])).max(input.near);
-        if role == role::AUTO {
-            // `occluderWidthPx`
+        if role != role::OCCLUDER {
+            // `occluderWidthPx` (a proxy is an `auto` occluder)
             let narrowest = (f64::from(w[3]) - f64::from(w[0]))
                 .min(f64::from(w[4]) - f64::from(w[1]))
                 .min(f64::from(w[5]) - f64::from(w[2]));
