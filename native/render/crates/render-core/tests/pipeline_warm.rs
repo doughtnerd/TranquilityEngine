@@ -144,7 +144,8 @@ fn pipelines_made(device: &NullDevice) -> usize {
 }
 
 #[test]
-fn a_request_of_n_keys_is_asked_n_then_ready_two_a_frame_then_drained_after_a_frame_that_made_nothing() {
+fn a_request_of_n_keys_is_asked_n_then_ready_two_a_frame_then_drained_after_a_frame_that_made_nothing(
+) {
     let keys: Vec<u32> = (1..=6).collect();
     let source = Source::of(keys.clone());
     let mut device = NullDevice::new();
@@ -155,9 +156,7 @@ fn a_request_of_n_keys_is_asked_n_then_ready_two_a_frame_then_drained_after_a_fr
         progress(6, 0, 0, false),
         "asked as soon as requested, before any frame"
     );
-    let seen: Vec<WarmProgress> = (0..5)
-        .map(|_| stages.frame(&mut device, &source))
-        .collect();
+    let seen: Vec<WarmProgress> = (0..5).map(|_| stages.frame(&mut device, &source)).collect();
     assert_eq!(
         seen,
         [
@@ -251,7 +250,10 @@ fn a_request_with_no_room_is_refused_and_asking_again_after_the_reserve_asks_eac
         Status::MemoryRefused
     );
     assert_eq!(pipeline::warm_progress(&state).asked, 0);
-    assert_eq!(pipeline::reserve(&mut state, &Capacities::default()), Status::Ok);
+    assert_eq!(
+        pipeline::reserve(&mut state, &Capacities::default()),
+        Status::Ok
+    );
     assert_eq!(pipeline::warm_request(&mut state, &keys), Status::Ok);
     assert_eq!(pipeline::warm_request(&mut state, &keys), Status::Ok);
     assert_eq!(pipeline::warm_progress(&state).asked, 2);

@@ -148,5 +148,8 @@ fn a_warm_frame_allocates_nothing() {
             let _ = pipeline::warm_progress(&state);
         }
     });
-    assert_eq!(warmed, 0, "the warm-up's request and progress allocated {warmed} times");
+    assert_eq!(
+        warmed, 0,
+        "the warm-up's request and progress allocated {warmed} times"
+    );
 }
