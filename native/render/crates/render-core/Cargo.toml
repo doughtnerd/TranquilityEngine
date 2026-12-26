@@ -15,6 +15,9 @@ vis-raster.workspace = true
 libm.workspace = true
 # The shared vector type (seam S3): the stage loops use it; no stage task edits it.
 myco-simd.workspace = true
+# The shader composer and the surface template's variants (task C15): the geometry pass (C7b) composes its modules
+# from them when a pipeline is first asked for. no_std, no GPU dependency.
+render-shader.workspace = true
 
 [dev-dependencies]
 # Tests draw through the recording device.
