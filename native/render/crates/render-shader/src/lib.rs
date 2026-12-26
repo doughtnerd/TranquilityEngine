@@ -44,4 +44,6 @@ pub use compose::{
 pub use expr::ExprError;
 pub use pack::{write_pack, Pack, PackError, PackModule, PackWriteError, Stamp, PACK_VERSION};
 pub use slots::slot_table_hash;
+/// The colour pass's lit fragment (`native/render/shaders/colour.wgsl`, F5): includes [`geometry`] as a library; its header documents its bindings.
+pub const COLOUR_SOURCE: &str = include_str!("../../../shaders/colour.wgsl");
 pub use text::{fnv1a64, normalise, text_hash};
