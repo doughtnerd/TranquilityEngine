@@ -42,8 +42,9 @@ fn the_new_columns_come_after_the_last_of_revision_6() {
     let tail_before = |d: &myco_wire::TableDesc, n: usize, after: usize| {
         names(d)[d.columns.len() - n - after..d.columns.len() - after].to_vec()
     };
+    // revision 11 appended `block` to the drawable table (revision11_additions.rs)
     assert_eq!(
-        tail(&Drawable::DESC, 3),
+        tail_before(&Drawable::DESC, 3, 1),
         ["caster_batch", "occlusion_role", "occluder"]
     );
     // revision 10 appended `graph_target` to the pass table and `split` to the cascade view table
@@ -194,12 +195,14 @@ fn frame_settings_keep_their_stride_and_take_reserved_words() {
         ("palette_bytes", 276),
         // and revision 10 four more (revision10_additions.rs)
         ("shadow_map_log2", 280),
-        ("reserved", 296),
+        // and revision 11 eight more (revision11_additions.rs)
+        ("morph_weight_count", 296),
+        ("reserved", 328),
     ] {
         assert_eq!(at(d, name), offset, "{name}");
     }
     let reserved = d.fields.iter().position(|f| *f == "reserved").unwrap();
-    assert_eq!(296 + d.lanes(reserved) * 4, 4 + 512);
+    assert_eq!(328 + d.lanes(reserved) * 4, 4 + 512);
     let settings = FrameSettings {
         lod_bias: 1.25,
         shadow_distance: 1.0e5,
@@ -218,7 +221,9 @@ fn the_records_grow_after_their_last_field() {
     let c = &Capacities::DESC;
     assert_eq!(at(c, "overlay_ranges"), 84);
     assert_eq!((at(c, "lod_groups"), at(c, "palette_joints")), (88, 92));
-    assert_eq!(Capacities::STRIDE, 96);
+    // revision 11 appended eleven capacities after them (revision11_additions.rs)
+    assert_eq!(at(c, "skin_instances"), 96);
+    assert_eq!(Capacities::STRIDE, 96 + 44);
 
     let d = &Diagnostics::DESC;
     assert_eq!(at(d, "packets_merged"), 112);
@@ -228,7 +233,9 @@ fn the_records_grow_after_their_last_field() {
     assert_eq!(at(d, "pipeline_fallback_draws"), 124);
     assert_eq!(at(d, "rows_live_high"), 132);
     assert_eq!(at(d, "shaders_made"), 196);
-    assert_eq!(Diagnostics::STRIDE, 200);
+    // revision 11 appended its counters after it (revision11_additions.rs)
+    assert_eq!(at(d, "gpu_culled_instances"), 200);
+    assert_eq!(Diagnostics::STRIDE, 200 + 48);
 
     let p = &PlanSummary::DESC;
     assert_eq!(at(p, "pass_us"), 68);

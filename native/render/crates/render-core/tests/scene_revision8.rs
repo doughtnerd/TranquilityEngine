@@ -33,8 +33,8 @@ fn the_material_surface_columns_are_held_written_and_read_by_the_stages() {
     let desc = &FAMILY.tables[MATERIAL as usize - 1];
     assert_eq!(
         desc.columns.len(),
-        24,
-        "revision 8's 23 and revision 9's uv_rotation"
+        26,
+        "revision 8's 23, revision 9's uv_rotation and revision 11's shading_model and shading_params"
     );
     let rows = scene::capacity(&core.scene, MATERIAL);
     let first = scene::column_ptr(&mut core.scene, MATERIAL, 0) as usize;

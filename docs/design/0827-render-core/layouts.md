@@ -8,11 +8,12 @@ amended in place by wave 1's review (the material's `f0_factor`; nothing read re
 `ABI_VERSION` `0xd0f4312b`; then to **layout revision 9** by the core frame's wave 3 (section 10):
 `ABI_VERSION` `0xfede68a0`, amended in place by wave 3's review (the sampler bit `MIRROR`; nothing shipped revision 9
 yet): `ABI_VERSION` `0xffbc4a4b`; then to **layout revision 10** by milestone CM2's seam S0a (section 11):
-`ABI_VERSION` `0xfa850107`.
+`ABI_VERSION` `0xfa850107`; then to **layout revision 11** by milestone CM3's seam S0a (section 12):
+`ABI_VERSION` `0x2f5aa420`.
 
 - **Authority.** The declarations in `native/render/crates/render-abi/src/tables.rs` (and `exports.rs`) are the
   layout; the generated `src/engine/render/core/abi.generated.ts` and `native/render/include/render.h` are written
-  from them. Sections 2 to 6 below are written from the same declarations, and a test keeps them so (section 12): a
+  from them. Sections 2 to 6 below are written from the same declarations, and a test keeps them so (section 13): a
   row here that differs from the declarations fails `cargo test -p render-abi`. What the declarations cannot say (why
   a field exists, who reads it, the blocks the exports write) is in the prose, and in the documents it cites.
 - **The specifications.** Revision 6 is `api-and-models.md` §4.5's first table (task B1, seam T1); revision 7 is
@@ -22,13 +23,15 @@ yet): `ABI_VERSION` `0xffbc4a4b`; then to **layout revision 10** by milestone CM
   section 9, with a layout test a row in `render-abi/tests/revision8_additions.rs`; revision 9 is the core frame's
   [wave 3](../../plans/2026-12-core-frame-wave3.md) section "Layout revision 9", section 10, with a layout test a row
   in `render-abi/tests/revision9_additions.rs`; revision 10 is [milestone CM2](../../plans/2026-12-core-frame-cm2.md)'s
-  seam S0a, section 11, with a layout test a row in `render-abi/tests/revision10_additions.rs`.
+  seam S0a, section 11, with a layout test a row in `render-abi/tests/revision10_additions.rs`; revision 11 is
+  [milestone CM3](../../plans/2026-12-core-frame-cm3.md)'s seam S0a ("Revision 11 carries"), section 12, with a
+  layout test a row in `render-abi/tests/revision11_additions.rs`.
 - **Additive.** Every revision after the proof only adds: a new column goes after its table's last, a new record
   field after its record's last or into its reserved words, a new bit takes a free bit, a meaning that changes takes
   a new name. So every offset, index and bit of a revision is where the revision before put it. `ABI_VERSION` is a
   hash over every descriptor's names, types and order, so no module built for one revision is read as another.
-- **The `Rev` column** names the revision that added a row: 6, 7, 8, 9 or 10. Empty: one of the proof's revisions, 1 to 5,
-  which `proof-layouts.md` marks one by one.
+- **The `Rev` column** names the revision that added a row: 6, 7, 8, 9, 10 or 11. Empty: one of the proof's revisions, 1
+  to 5, which `proof-layouts.md` marks one by one.
 
 ## 1. The rules every layout follows
 
@@ -55,13 +58,15 @@ yet): `ABI_VERSION` `0xffbc4a4b`; then to **layout revision 10** by milestone CM
 
 ## 2. Tables
 
-Twenty tables. 1 to 9, 14 to 16 and 19 are written by TypeScript; 10 to 13 by the core; 17, 18 and 20 are lists
-TypeScript rewrites each frame. Row tables are 1 to 5, 7 to 9, 14 to 16 and 19 (7 to 9 have handles but no dirty
-group); lists are 6, 10 to 13, 17, 18 and 20.
+Thirty-one tables. 1 to 9, 14 to 16, 19 and revision 11's 21, 23 to 26, 28, 30 and 31 are written by TypeScript
+(25's last two columns by the core); 10 to 13 by the core; 17, 18, 20, 22, 27 and 29 are lists TypeScript rewrites
+each frame. Row tables are 1 to 5, 7 to 9, 14 to 16, 19, 21, 23 to 26, 28, 30 and 31 (7 to 9 have handles but no
+dirty group); lists are 6, 10 to 13, 17, 18, 20, 22, 27 and 29. 31 is the last id `Diagnostics.rows_live_high`
+counts: a 32nd table needs that record to grow.
 
 ### Table 1: `Drawable`
 
-A row table, 31 columns, dirty groups TRANSFORM, MESH, MATERIAL, FLAGS, PARAMS, IDENTITY; 374 bytes a row, 374064 bytes at 1,000 rows.
+A row table, 32 columns, dirty groups TRANSFORM, MESH, MATERIAL, FLAGS, PARAMS, IDENTITY; 378 bytes a row, 378064 bytes at 1,000 rows.
 
 | # | Column | Type | Writer | Heat | Group | At 1,000 rows | Rev |
 |---|---|---|---|---|---|---|---|
@@ -96,10 +101,11 @@ A row table, 31 columns, dirty groups TRANSFORM, MESH, MATERIAL, FLAGS, PARAMS, 
 | 28 | `caster_batch` | u32×8 | Ts | dirty | MESH | 337056 |  |
 | 29 | `occlusion_role` | u8 | Ts | hot | FLAGS | 369056 | 7 |
 | 30 | `occluder` | u32 | Ts | hot | FLAGS | 370064 | 7 |
+| 31 | `block` | u32 | Ts | cold | IDENTITY | 374064 | 11 |
 
 ### Table 2: `Batch`
 
-A row table, 9 columns, dirty groups ALL; 25 bytes a row, 25008 bytes at 1,000 rows.
+A row table, 10 columns, dirty groups ALL; 29 bytes a row, 29008 bytes at 1,000 rows.
 
 | # | Column | Type | Writer | Heat | Group | At 1,000 rows | Rev |
 |---|---|---|---|---|---|---|---|
@@ -112,10 +118,11 @@ A row table, 9 columns, dirty groups ALL; 25 bytes a row, 25008 bytes at 1,000 r
 | 6 | `submesh_count` | u16 | Ts | cold | ALL | 17008 |  |
 | 7 | `fade_batch` | u32 | Ts | hot | ALL | 19008 |  |
 | 8 | `material_count` | u16 | Ts | cold | ALL | 23008 |  |
+| 9 | `lightmap` | u32 | Ts | cold | ALL | 25008 | 11 |
 
 ### Table 3: `Mesh`
 
-A row table, 16 columns, dirty groups ALL; 95 bytes a row, 95024 bytes at 1,000 rows.
+A row table, 20 columns, dirty groups ALL; 107 bytes a row, 107024 bytes at 1,000 rows.
 
 | # | Column | Type | Writer | Heat | Group | At 1,000 rows | Rev |
 |---|---|---|---|---|---|---|---|
@@ -135,6 +142,10 @@ A row table, 16 columns, dirty groups ALL; 95 bytes a row, 95024 bytes at 1,000 
 | 13 | `gpu_index` | u32 | Core | cold |  | 83024 |  |
 | 14 | `cpu_geom_offset` | u32 | Ts | cold | ALL | 87024 |  |
 | 15 | `cpu_geom_len` | u32 | Ts | cold | ALL | 91024 |  |
+| 16 | `streams` | u16 | Ts | cold | ALL | 95024 | 11 |
+| 17 | `morph_targets` | u16 | Ts | cold | ALL | 97024 | 11 |
+| 18 | `cluster_model` | u32 | Ts | cold | ALL | 99024 | 11 |
+| 19 | `gpu_streams` | u32 | Core | cold |  | 103024 | 11 |
 
 ### Table 4: `Submesh`
 
@@ -151,7 +162,7 @@ A row table, 6 columns, dirty groups ALL; 15 bytes a row, 15008 bytes at 1,000 r
 
 ### Table 5: `Material`
 
-A row table, 24 columns, dirty groups ALL; 126 bytes a row, 126032 bytes at 1,000 rows.
+A row table, 26 columns, dirty groups ALL; 159 bytes a row, 159040 bytes at 1,000 rows.
 
 | # | Column | Type | Writer | Heat | Group | At 1,000 rows | Rev |
 |---|---|---|---|---|---|---|---|
@@ -179,6 +190,8 @@ A row table, 24 columns, dirty groups ALL; 126 bytes a row, 126032 bytes at 1,00
 | 21 | `reactive` | f32 | Ts | cold | ALL | 114032 | 8 |
 | 22 | `f0_factor` | f32 | Ts | cold | ALL | 118032 | 8 |
 | 23 | `uv_rotation` | f32 | Ts | cold | ALL | 122032 | 9 |
+| 24 | `shading_model` | u8 | Ts | cold | ALL | 126032 | 11 |
+| 25 | `shading_params` | f32×8 | Ts | cold | ALL | 127040 | 11 |
 
 ### Table 6: `ViewInputs`
 
@@ -465,6 +478,180 @@ A list, 15 columns, no dirty group; 92 bytes a row, 92016 bytes at 1,000 rows.
 | 13 | `target_height` | u16 | Ts | cold |  | 86016 | 7 |
 | 14 | `owner` | u32 | Ts | cold |  | 88016 | 7 |
 
+### Table 21: `SkinInstance`
+
+A row table, 10 columns, dirty groups ALL; 29 bytes a row, 29008 bytes at 1,000 rows.
+
+| # | Column | Type | Writer | Heat | Group | At 1,000 rows | Rev |
+|---|---|---|---|---|---|---|---|
+| 0 | `dirty` | u8 | Both | hot |  | 0 | 11 |
+| 1 | `gen` | u16 | Core | cold |  | 1008 | 11 |
+| 2 | `flags` | u16 | Ts | hot | ALL | 3008 | 11 |
+| 3 | `mesh` | u32 | Ts | hot | ALL | 5008 | 11 |
+| 4 | `palette` | u32 | Ts | hot | ALL | 9008 | 11 |
+| 5 | `joints` | u16 | Ts | hot | ALL | 13008 | 11 |
+| 6 | `morph_first` | u32 | Ts | hot | ALL | 15008 | 11 |
+| 7 | `morph_count` | u16 | Ts | hot | ALL | 19008 | 11 |
+| 8 | `output` | u32 | Core | cold |  | 21008 | 11 |
+| 9 | `owner` | u32 | Ts | cold | ALL | 25008 | 11 |
+
+### Table 22: `MorphWeight`
+
+A list, 1 columns, no dirty group; 4 bytes a row, 4000 bytes at 1,000 rows.
+
+| # | Column | Type | Writer | Heat | Group | At 1,000 rows | Rev |
+|---|---|---|---|---|---|---|---|
+| 0 | `weight` | f32 | Ts | hot |  | 0 | 11 |
+
+### Table 23: `StaticBlock`
+
+A row table, 9 columns, dirty groups ALL; 46 bytes a row, 46008 bytes at 1,000 rows.
+
+| # | Column | Type | Writer | Heat | Group | At 1,000 rows | Rev |
+|---|---|---|---|---|---|---|---|
+| 0 | `dirty` | u8 | Both | hot |  | 0 | 11 |
+| 1 | `gen` | u16 | Core | cold |  | 1008 | 11 |
+| 2 | `flags` | u16 | Ts | hot | ALL | 3008 | 11 |
+| 3 | `layer_mask` | u32 | Ts | hot | ALL | 5008 | 11 |
+| 4 | `fade` | f32 | Ts | hot | ALL | 9008 | 11 |
+| 5 | `bounds` | f32×6 | Ts | hot | ALL | 13008 | 11 |
+| 6 | `caster_texel` | f32 | Ts | cold | ALL | 37008 | 11 |
+| 7 | `cell` | u32 | Ts | cold | ALL | 41008 | 11 |
+| 8 | `level` | u8 | Ts | cold | ALL | 45008 | 11 |
+
+### Table 24: `ClusterModel`
+
+A row table, 9 columns, dirty groups ALL; 27 bytes a row, 27008 bytes at 1,000 rows.
+
+| # | Column | Type | Writer | Heat | Group | At 1,000 rows | Rev |
+|---|---|---|---|---|---|---|---|
+| 0 | `dirty` | u8 | Both | hot |  | 0 | 11 |
+| 1 | `gen` | u16 | Core | cold |  | 1008 | 11 |
+| 2 | `flags` | u16 | Ts | hot | ALL | 3008 | 11 |
+| 3 | `nodes` | u32 | Ts | cold | ALL | 5008 | 11 |
+| 4 | `groups` | u32 | Ts | cold | ALL | 9008 | 11 |
+| 5 | `clusters` | u32 | Ts | cold | ALL | 13008 | 11 |
+| 6 | `pages` | u32 | Ts | cold | ALL | 17008 | 11 |
+| 7 | `surfaces` | u16 | Ts | cold | ALL | 21008 | 11 |
+| 8 | `data` | u32 | Ts | cold | ALL | 23008 | 11 |
+
+### Table 25: `ClusterPage`
+
+A row table, 12 columns, dirty groups ALL; 36 bytes a row, 36016 bytes at 1,000 rows.
+
+| # | Column | Type | Writer | Heat | Group | At 1,000 rows | Rev |
+|---|---|---|---|---|---|---|---|
+| 0 | `dirty` | u8 | Both | hot |  | 0 | 11 |
+| 1 | `gen` | u16 | Core | cold |  | 1008 | 11 |
+| 2 | `flags` | u16 | Ts | hot | ALL | 3008 | 11 |
+| 3 | `model` | u32 | Ts | hot | ALL | 5008 | 11 |
+| 4 | `index` | u32 | Ts | cold | ALL | 9008 | 11 |
+| 5 | `first_group` | u32 | Ts | cold | ALL | 13008 | 11 |
+| 6 | `group_count` | u16 | Ts | cold | ALL | 17008 | 11 |
+| 7 | `level` | u8 | Ts | cold | ALL | 19008 | 11 |
+| 8 | `bytes` | u32 | Ts | cold | ALL | 20016 | 11 |
+| 9 | `pool_offset` | u32 | Core | cold |  | 24016 | 11 |
+| 10 | `wanted` | u32 | Core | cold |  | 28016 | 11 |
+| 11 | `drawn` | u32 | Core | cold |  | 32016 | 11 |
+
+### Table 26: `CrowdArchetype`
+
+A row table, 10 columns, dirty groups ALL; 53 bytes a row, 53008 bytes at 1,000 rows.
+
+| # | Column | Type | Writer | Heat | Group | At 1,000 rows | Rev |
+|---|---|---|---|---|---|---|---|
+| 0 | `dirty` | u8 | Both | hot |  | 0 | 11 |
+| 1 | `gen` | u16 | Core | cold |  | 1008 | 11 |
+| 2 | `flags` | u16 | Ts | hot | ALL | 3008 | 11 |
+| 3 | `meshes` | u32×5 | Ts | hot | ALL | 5008 | 11 |
+| 4 | `material` | u32 | Ts | cold | ALL | 25008 | 11 |
+| 5 | `impostor_material` | u32 | Ts | cold | ALL | 29008 | 11 |
+| 6 | `lod1` | f32 | Ts | hot | ALL | 33008 | 11 |
+| 7 | `max_distance` | f32 | Ts | hot | ALL | 37008 | 11 |
+| 8 | `size` | f32×2 | Ts | hot | ALL | 41008 | 11 |
+| 9 | `clips` | u32 | Ts | cold | ALL | 49008 | 11 |
+
+### Table 27: `CrowdAgent`
+
+A list, 7 columns, no dirty group; 32 bytes a row, 32000 bytes at 1,000 rows.
+
+| # | Column | Type | Writer | Heat | Group | At 1,000 rows | Rev |
+|---|---|---|---|---|---|---|---|
+| 0 | `position` | f32×3 | Ts | hot |  | 0 | 11 |
+| 1 | `heading` | f32 | Ts | hot |  | 12000 | 11 |
+| 2 | `clips` | u32 | Ts | hot |  | 16000 | 11 |
+| 3 | `phases` | u32 | Ts | hot |  | 20000 | 11 |
+| 4 | `look` | u32 | Ts | hot |  | 24000 | 11 |
+| 5 | `archetype` | u16 | Ts | hot |  | 28000 | 11 |
+| 6 | `flags` | u16 | Ts | hot |  | 30000 | 11 |
+
+### Table 28: `Terrain`
+
+A row table, 13 columns, dirty groups ALL; 194 bytes a row, 194016 bytes at 1,000 rows.
+
+| # | Column | Type | Writer | Heat | Group | At 1,000 rows | Rev |
+|---|---|---|---|---|---|---|---|
+| 0 | `dirty` | u8 | Both | hot |  | 0 | 11 |
+| 1 | `gen` | u16 | Core | cold |  | 1008 | 11 |
+| 2 | `flags` | u16 | Ts | hot | ALL | 3008 | 11 |
+| 3 | `origin` | f32×4 | Ts | hot | ALL | 5008 | 11 |
+| 4 | `size` | f32×4 | Ts | hot | ALL | 21008 | 11 |
+| 5 | `height` | u32 | Ts | cold | ALL | 37008 | 11 |
+| 6 | `splat` | u32×2 | Ts | cold | ALL | 41008 | 11 |
+| 7 | `albedo` | u32 | Ts | cold | ALL | 49008 | 11 |
+| 8 | `normal` | u32 | Ts | cold | ALL | 53008 | 11 |
+| 9 | `layer_count` | u8 | Ts | cold | ALL | 57008 | 11 |
+| 10 | `layers` | f32×32 | Ts | cold | ALL | 58016 | 11 |
+| 11 | `triplanar` | f32 | Ts | cold | ALL | 186016 | 11 |
+| 12 | `owner` | u32 | Ts | cold | ALL | 190016 | 11 |
+
+### Table 29: `TerrainPatch`
+
+A list, 7 columns, no dirty group; 30 bytes a row, 30008 bytes at 1,000 rows.
+
+| # | Column | Type | Writer | Heat | Group | At 1,000 rows | Rev |
+|---|---|---|---|---|---|---|---|
+| 0 | `terrain` | u32 | Ts | hot |  | 0 | 11 |
+| 1 | `origin` | f32×2 | Ts | hot |  | 4000 | 11 |
+| 2 | `span` | f32 | Ts | hot |  | 12000 | 11 |
+| 3 | `skirt` | f32 | Ts | hot |  | 16000 | 11 |
+| 4 | `range` | f32×2 | Ts | hot |  | 20000 | 11 |
+| 5 | `level` | u8 | Ts | hot |  | 28000 | 11 |
+| 6 | `stitch` | u8 | Ts | hot |  | 29008 | 11 |
+
+### Table 30: `TerrainDetail`
+
+A row table, 13 columns, dirty groups ALL; 86 bytes a row, 86008 bytes at 1,000 rows.
+
+| # | Column | Type | Writer | Heat | Group | At 1,000 rows | Rev |
+|---|---|---|---|---|---|---|---|
+| 0 | `dirty` | u8 | Both | hot |  | 0 | 11 |
+| 1 | `gen` | u16 | Core | cold |  | 1008 | 11 |
+| 2 | `flags` | u16 | Ts | hot | ALL | 3008 | 11 |
+| 3 | `terrain` | u32 | Ts | hot | ALL | 5008 | 11 |
+| 4 | `bounds` | f32×6 | Ts | hot | ALL | 9008 | 11 |
+| 5 | `distance` | f32 | Ts | hot | ALL | 33008 | 11 |
+| 6 | `mesh` | u32 | Ts | cold | ALL | 37008 | 11 |
+| 7 | `material` | u32 | Ts | cold | ALL | 41008 | 11 |
+| 8 | `healthy` | f32×4 | Ts | cold | ALL | 45008 | 11 |
+| 9 | `dry` | f32×4 | Ts | cold | ALL | 61008 | 11 |
+| 10 | `instance_count` | u32 | Ts | cold | ALL | 77008 | 11 |
+| 11 | `instances` | u32 | Ts | cold | ALL | 81008 | 11 |
+| 12 | `kind` | u8 | Ts | cold | ALL | 85008 | 11 |
+
+### Table 31: `Lightmap`
+
+A row table, 6 columns, dirty groups ALL; 17 bytes a row, 17008 bytes at 1,000 rows.
+
+| # | Column | Type | Writer | Heat | Group | At 1,000 rows | Rev |
+|---|---|---|---|---|---|---|---|
+| 0 | `dirty` | u8 | Both | hot |  | 0 | 11 |
+| 1 | `gen` | u16 | Core | cold |  | 1008 | 11 |
+| 2 | `flags` | u16 | Ts | hot | ALL | 3008 | 11 |
+| 3 | `light` | u32 | Ts | cold | ALL | 5008 | 11 |
+| 4 | `direction` | u32 | Ts | cold | ALL | 9008 | 11 |
+| 5 | `scale` | f32 | Ts | cold | ALL | 13008 | 11 |
+
 ## 3. Records
 
 Twenty records, kinds 1 to 20 of the render family (32). `FrameSettings` and `Capacities` are written by the host
@@ -531,11 +718,16 @@ Opcode `0x2001`, 520 bytes (the 4-byte header included).
 | `cascade_lambda` | f32 | 284 | 10 |
 | `cascade_blend` | f32 | 288 | 10 |
 | `shadow_caster_threshold` | f32 | 292 | 10 |
-| `reserved` | u32×55 | 296 |  |
+| `morph_weight_count` | u32 | 296 | 11 |
+| `crowd_agent_count` | u32 | 300 | 11 |
+| `terrain_patch_count` | u32 | 304 | 11 |
+| `detail_wind` | f32×4 | 308 | 11 |
+| `detail_pulse` | f32 | 324 | 11 |
+| `reserved` | u32×47 | 328 |  |
 
 ### Record 2: `Capacities`
 
-Opcode `0x2002`, 96 bytes (the 4-byte header included).
+Opcode `0x2002`, 140 bytes (the 4-byte header included).
 
 | Field | Type | Offset | Rev |
 |---|---|---|---|
@@ -562,6 +754,17 @@ Opcode `0x2002`, 96 bytes (the 4-byte header included).
 | `overlay_ranges` | u32 | 84 | 6 |
 | `lod_groups` | u32 | 88 | 7 |
 | `palette_joints` | u32 | 92 | 7 |
+| `skin_instances` | u32 | 96 | 11 |
+| `morph_weights` | u32 | 100 | 11 |
+| `static_blocks` | u32 | 104 | 11 |
+| `cluster_models` | u32 | 108 | 11 |
+| `cluster_pages` | u32 | 112 | 11 |
+| `crowd_archetypes` | u32 | 116 | 11 |
+| `crowd_agents` | u32 | 120 | 11 |
+| `terrains` | u32 | 124 | 11 |
+| `terrain_patches` | u32 | 128 | 11 |
+| `terrain_details` | u32 | 132 | 11 |
+| `lightmaps` | u32 | 136 | 11 |
 
 ### Record 3: `PlanSummary`
 
@@ -662,7 +865,7 @@ Opcode `0x200a`, 16 bytes (the 4-byte header included).
 
 ### Record 11: `Diagnostics`
 
-Opcode `0x200b`, 200 bytes (the 4-byte header included).
+Opcode `0x200b`, 248 bytes (the 4-byte header included).
 
 | Field | Type | Offset | Rev |
 |---|---|---|---|
@@ -685,6 +888,15 @@ Opcode `0x200b`, 200 bytes (the 4-byte header included).
 | `pipeline_skipped_draws` | u32 | 128 | 8 |
 | `rows_live_high` | u32×16 | 132 | 6 |
 | `shaders_made` | u32 | 196 | 7 |
+| `gpu_culled_instances` | u32 | 200 | 11 |
+| `indirect_draws` | u32 | 204 | 11 |
+| `skinned_vertices` | u32 | 208 | 11 |
+| `cluster_pages_drawn` | u32 | 212 | 11 |
+| `cluster_pages_requested` | u32 | 216 | 11 |
+| `crowd_instances` | u32 | 220 | 11 |
+| `terrain_patches` | u32 | 224 | 11 |
+| `terrain_tiles` | u32 | 228 | 11 |
+| `reserved_kinds` | u32×4 | 232 | 11 |
 
 ### Record 12: `RingHeader`
 
@@ -911,6 +1123,7 @@ Each set's bits, by bit number; `Value` is the mask (`1 << bit`). A set's width 
 | 8 | `LIGHTS` | `0x100` | 7 |
 | 9 | `LOCAL_CASTERS` | `0x200` | 7 |
 | 10 | `CORE_FRAME` | `0x400` | 8 |
+| 11 | `GPU_CULLING` | `0x800` | 11 |
 
 ### `plan_flags`
 
@@ -933,6 +1146,7 @@ Each set's bits, by bit number; `Value` is the mask (`1 << bit`). A set's width 
 | 7 | `GPU_CULLED` | `0x80` |  |
 | 8 | `IMPOSTOR` | `0x100` |  |
 | 9 | `HOST_CASTS` | `0x200` |  |
+| 10 | `INDIRECT` | `0x400` | 11 |
 
 ### `mesh_flags`
 
@@ -1160,6 +1374,7 @@ Each set's bits, by bit number; `Value` is the mask (`1 << bit`). A set's width 
 | 1 | `VERTEX_COLOR` | `0x2` | 8 |
 | 2 | `NORMAL_MAP_GREEN_DOWN` | `0x4` | 8 |
 | 3 | `DEPTH_PREPASS_TRANSPARENT` | `0x8` | 8 |
+| 4 | `HASHED_ALPHA` | `0x10` | 11 |
 
 ### `material_sampler`
 
@@ -1178,6 +1393,92 @@ Each set's bits, by bit number; `Value` is the mask (`1 << bit`). A set's width 
 | 1 | `INDEX_U32` | `0x2` | 8 |
 | 2 | `VIEWPORT_SET` | `0x4` | 9 |
 | 3 | `SCISSOR_SET` | `0x8` | 9 |
+
+### `mesh_streams`
+
+| Bit | Name | Value | Rev |
+|---|---|---|---|
+| 0 | `TANGENT` | `0x1` | 11 |
+| 1 | `UV2` | `0x2` | 11 |
+| 2 | `COLOR` | `0x4` | 11 |
+| 3 | `JOINTS` | `0x8` | 11 |
+| 4 | `JOINTS_8` | `0x10` | 11 |
+| 5 | `MORPHS` | `0x20` | 11 |
+
+### `skin_flags`
+
+| Bit | Name | Value | Rev |
+|---|---|---|---|
+| 0 | `LIVE` | `0x1` | 11 |
+
+### `static_block_flags`
+
+| Bit | Name | Value | Rev |
+|---|---|---|---|
+| 0 | `LIVE` | `0x1` | 11 |
+| 1 | `PROXY` | `0x2` | 11 |
+
+### `cluster_model_flags`
+
+| Bit | Name | Value | Rev |
+|---|---|---|---|
+| 0 | `LIVE` | `0x1` | 11 |
+
+### `cluster_page_flags`
+
+| Bit | Name | Value | Rev |
+|---|---|---|---|
+| 0 | `LIVE` | `0x1` | 11 |
+| 1 | `RESIDENT` | `0x2` | 11 |
+| 2 | `PINNED` | `0x4` | 11 |
+
+### `crowd_archetype_flags`
+
+| Bit | Name | Value | Rev |
+|---|---|---|---|
+| 0 | `LIVE` | `0x1` | 11 |
+| 1 | `CASTS` | `0x2` | 11 |
+
+### `crowd_agent_flags`
+
+| Bit | Name | Value | Rev |
+|---|---|---|---|
+| 0 | `HIDDEN` | `0x1` | 11 |
+| 1 | `CASTS` | `0x2` | 11 |
+| 2 | `NEW` | `0x4` | 11 |
+
+### `terrain_flags`
+
+| Bit | Name | Value | Rev |
+|---|---|---|---|
+| 0 | `LIVE` | `0x1` | 11 |
+| 1 | `CASTS` | `0x2` | 11 |
+| 2 | `HAS_ALBEDO` | `0x4` | 11 |
+| 3 | `HAS_NORMAL` | `0x8` | 11 |
+
+### `patch_stitch`
+
+| Bit | Name | Value | Rev |
+|---|---|---|---|
+| 0 | `NEG_X` | `0x1` | 11 |
+| 1 | `POS_X` | `0x2` | 11 |
+| 2 | `NEG_Z` | `0x4` | 11 |
+| 3 | `POS_Z` | `0x8` | 11 |
+
+### `terrain_detail_flags`
+
+| Bit | Name | Value | Rev |
+|---|---|---|---|
+| 0 | `LIVE` | `0x1` | 11 |
+| 1 | `CASTS` | `0x2` | 11 |
+
+### `lightmap_flags`
+
+| Bit | Name | Value | Rev |
+|---|---|---|---|
+| 0 | `LIVE` | `0x1` | 11 |
+| 1 | `DIRECTIONAL` | `0x2` | 11 |
+| 2 | `POINT` | `0x4` | 11 |
 
 ## 5. Constants
 
@@ -1369,6 +1670,45 @@ Each set's bits, by bit number; `Value` is the mask (`1 << bit`). A set's width 
 | `PASS_NAME_SHADOW_MOST` | 64 | 10 |
 | `CASCADES_MOST` | 4 | 10 |
 | `CASCADED_LIGHTS_MOST` | 4 | 10 |
+| `TABLE_SKIN_INSTANCE` | 21 | 11 |
+| `TABLE_MORPH_WEIGHT` | 22 | 11 |
+| `TABLE_STATIC_BLOCK` | 23 | 11 |
+| `TABLE_CLUSTER_MODEL` | 24 | 11 |
+| `TABLE_CLUSTER_PAGE` | 25 | 11 |
+| `TABLE_CROWD_ARCHETYPE` | 26 | 11 |
+| `TABLE_CROWD_AGENT` | 27 | 11 |
+| `TABLE_TERRAIN` | 28 | 11 |
+| `TABLE_TERRAIN_PATCH` | 29 | 11 |
+| `TABLE_TERRAIN_DETAIL` | 30 | 11 |
+| `TABLE_LIGHTMAP` | 31 | 11 |
+| `OCCLUSION_ROLE_PROXY` | 4 | 11 |
+| `PASS_NAME_SKIN` | 80 | 11 |
+| `PASS_NAME_INSTANCE_CULL` | 81 | 11 |
+| `PASS_NAME_PYRAMID` | 82 | 11 |
+| `PASS_NAME_CLUSTERS_EARLY` | 83 | 11 |
+| `PASS_NAME_CLUSTERS_LATE` | 84 | 11 |
+| `PASS_NAME_CLUSTER_SHADOW_CULL` | 85 | 11 |
+| `PASS_NAME_CROWD_SHADOW_CULL` | 86 | 11 |
+| `PASS_NAME_CROWDS` | 87 | 11 |
+| `PASS_NAME_TERRAIN` | 88 | 11 |
+| `PASS_NAME_TERRAIN_DETAILS` | 89 | 11 |
+| `PASS_NAME_HAIR_PREPASS` | 90 | 11 |
+| `SHADING_MODEL_DEFAULT` | 0 | 11 |
+| `SHADING_MODEL_UNLIT` | 1 | 11 |
+| `SHADING_MODEL_HAIR` | 2 | 11 |
+| `SHADING_MODEL_SKIN` | 3 | 11 |
+| `SHADING_MODEL_EYE` | 4 | 11 |
+| `SHADING_MODEL_SUBSURFACE` | 5 | 11 |
+| `SHADING_MODEL_SPRITE` | 6 | 11 |
+| `SHADING_MODEL_IMPOSTOR` | 7 | 11 |
+| `MORPH_DELTA_STRIDE` | 24 | 11 |
+| `SKIN_OUTPUT_STRIDE` | 48 | 11 |
+| `CROWD_LOD_LOD0` | 0 | 11 |
+| `CROWD_LOD_LOD1` | 1 | 11 |
+| `CROWD_LOD_FAR` | 2 | 11 |
+| `CROWD_LOD_VAT` | 3 | 11 |
+| `CROWD_LOD_IMPOSTOR` | 4 | 11 |
+| `TERRAIN_LAYERS_MOST` | 8 | 11 |
 
 ## 6. Exports
 
@@ -1691,15 +2031,165 @@ pass and cascade view tables' last columns and row bytes, `FrameSettings`' reser
 name, and `PlanSummary`'s stride (`layout.rs`, `revision6.rs`, `revision7.rs`, `revision8_additions.rs`) were changed
 to say so, with a comment naming revision 10; every other row stands as it was. R79 changes who writes revision 7's
 pass and cascade view columns, the one change to an earlier revision's rows here, so `revision7_additions.rs` was
-edited where section 12 says a later revision leaves it alone.
+edited where section 13 says a later revision leaves it alone.
 
-## 12. How this file is kept true
+## 12. Revision 11
+
+Milestone CM3's seam S0a ([the plan](../../plans/2026-12-core-frame-cm3.md), "Revision 11 carries", rulings R93 to
+R106; `ABI_VERSION` `0xfa850107` → `0x2f5aa420`). What the object kinds' tasks (D3′ the materials, D5a and D21′ the
+lightmaps, D8b′ the clusters, D8c′ the crowds, D14 the skinning, D17a the terrain, D18′ the shading models, D24 the
+static blocks and HLOD proxies, F25 the GPU culling, S0b the indirect draws, W12 the worker) need of the layout,
+frozen before any of them starts, so that no two of them change it in parallel. Every column, field and bit of
+revision 10 keeps its name, type, place and index; `FrameSettings` keeps its 520 bytes (it took 8 reserved words);
+`Capacities` (96 → 140 bytes) and `Diagnostics` (200 → 248) grew at their ends. **Nothing reads any of it yet:**
+every new capacity is 0 until a kind's writer raises it, every new column and field is 0 until its task writes it,
+and 0 is what today's frame does, so a frame of revision 10 draws as it did.
+
+The conventions every addition below follows:
+
+- **Ids.** A new row table's rows are handles the core allocates (`table_alloc`) and TypeScript writes and frees, as
+  the light table's (14); row 0 is "none". Every reference from one table to a row of another is the **row** (the
+  handle's index, `handle & 0x3FFFFF`), as `Drawable.lod_group` is, never the whole handle. A `MeshId` is a mesh
+  table row and a `TextureId` the core's texture table's, as everywhere else. `owner` columns hold the ECS entity
+  id, which TypeScript owns.
+- **Lists.** The three new lists (22, 27, 29) are rewritten whole each frame by TypeScript, as the overlay's are:
+  `FrameSettings.morph_weight_count`, `crowd_agent_count` and `terrain_patch_count` rows, from row 0. An index into
+  one (`SkinInstance.morph_first`) is into **this frame's** list.
+- **Units.** Positions and boxes are origin-relative metres (section 1), distances metres, angles radians, colours
+  linear. A count the GPU makes (in `Diagnostics`) is the last one read back, a few frames late.
+
+The additions, with the task that reads each:
+
+| Addition | Where | Bytes | Read by |
+|---|---|---|---|
+| Vertex streams beside the 8 layouts: [`mesh_streams`](#mesh_streams) | `Mesh.streams` (16, u16) | 2 | D24, D14, D3′ |
+| Morph targets of a mesh | `Mesh.morph_targets` (17, u16) | 2 | D14 |
+| The mesh's cluster model | `Mesh.cluster_model` (18, u32) | 4 | D8b′ |
+| The mesh's streams in the core's arena | `Mesh.gpu_streams` (19, u32, Core) | 4 | D24 |
+| Skin instances and the skin output stream | Table 21 `SkinInstance` (row) | 29 a row | D14 |
+| Morph weights | Table 22 `MorphWeight` (list) | 4 a row | D14 |
+| Static blocks and HLOD proxies | Table 23 `StaticBlock` (row) | 46 a row | D24 |
+| A drawable's block | `Drawable.block` (31, u32) | 4 | D24 |
+| Proxies as occluders | `occlusion_role` 4 `PROXY` | — | D24 |
+| Cluster models and pages | Tables 24 `ClusterModel`, 25 `ClusterPage` (rows) | 27, 36 a row | D8b′ |
+| Crowd archetypes and agents | Tables 26 `CrowdArchetype` (row), 27 `CrowdAgent` (list) | 53, 32 a row | D8c′ |
+| Terrain tiles, patches and details | Tables 28 `Terrain` (row), 29 `TerrainPatch` (list), 30 `TerrainDetail` (row) | 194, 30, 86 a row | D17a |
+| The details' wind | `FrameSettings.detail_wind` (308, f32×4), `detail_pulse` (324, f32) | 20 | D17a |
+| GPU culling, indirect draws | `frame_flags` 11 `GPU_CULLING`, `batch_flags` 10 `INDIRECT` | — | F25, S0b |
+| Shading models, impostor cards | `Material.shading_model` (24, u8), `shading_params` (25, f32×8) | 33 | D18′, D8c′ |
+| Hashed cutouts | `surface_flags` 4 `HASHED_ALPHA` | — | D18′, D3′ |
+| Lightmaps (R99) | Table 31 `Lightmap` (row), `Batch.lightmap` (9, u32) | 17 a row, 4 | D5a, D21′ |
+| The kinds' passes | `PASS_NAME_SKIN` 80 to `PASS_NAME_HAIR_PREPASS` 90 | — | every kind; the host's timings |
+| The kinds' counters | `Diagnostics` 200 to 231, 4 reserved words to 247 | 48 | every kind; `Results.ts` |
+| The new tables' sizes | `Capacities` 96 to 139, one a table, 21 to 31 in order | 44 | W12, every kind's writer |
+| The lists' counts | `FrameSettings.morph_weight_count` (296), `crowd_agent_count` (300), `terrain_patch_count` (304) | 12 | W12, D14, D8c′, D17a |
+
+- **Meshes of several streams** (D24's mesh arena, D14's kernel). `Mesh.streams` names the streams a mesh has
+  **beside** the one interleaved stream its `vertex_layout` names: bit 0 `TANGENT` (f32×4, 16 bytes a vertex), 1
+  `UV2` (f32×2, 8; the lightmap's UV set), 2 `COLOR` (f32×4, 16; a mesh whose layout holds a colour, 4 to 7, does
+  not set it), 3 `JOINTS` (four influences: u16×4 joints then f32×4 normalised weights, 24), 4 `JOINTS_8` (with
+  `JOINTS`, eight: 48), 5 `MORPHS` (`morph_targets` targets, target-major, `MORPH_DELTA_STRIDE` 24 bytes a vertex a
+  target: position and normal deltas, f32×3 each; Babylon's kernel reads no tangent delta). They are in the mesh's
+  bytes after the interleaved vertices, in bit order, `vertex_count` entries each, each starting on 4 bytes;
+  `mesh_stream_bytes(bit, joints_8)` in `tables.rs` gives a stream's bytes a vertex. These are the importer's formats
+  (`models/animation/skinWeights.ts`, `render/skinning/skinData.ts`), so D24 copies them as they come. Where the
+  streams sit on the GPU is the core's: `gpu_streams` (D24 says how). 0: none, every mesh of revision 10.
+- **Skinning and morphs** (D14, ruling R93: the kernel runs once a skinned mesh instance a frame and every pass reads
+  its output). Table 21 `SkinInstance`, one row a skinned mesh instance, as Babylon's `skinRuns.ts` keeps one run a
+  mesh instance whose LOD levels share it: `mesh` (the level-0 `MeshId` whose streams the kernel reads), `palette`
+  (the first joint in the palette arena, `skin_palette_ptr`, 12 floats a joint, 0 none) and `joints`, `morph_first`
+  and `morph_count` (into this frame's morph weight list), and the core's `output`: the first vertex of the instance
+  in the core's skin output stream, in vertices of `SKIN_OUTPUT_STRIDE` 48 bytes (position xyz1, normal xyz0, tangent
+  xyzw, f32, `skinKernel.ts`' `SKIN_STRIDE`), 0 not given (vertex 0 is reserved). A drawable names its instance in
+  **`Drawable.skin_mesh_instance`** (revision 1's column, unread until now): the row of table 21. Table 22
+  `MorphWeight` holds the weights, f32, a missing one 0. No morph target maximum: a mesh has as many as it has.
+- **Static blocks and HLOD proxies** (D24). Table 23 `StaticBlock`, one row a loaded cell's block
+  (`babylon/staticBlocks.ts`, whose rows each make drawables) or an HLOD proxy (`hlodProxies.ts`, flag `PROXY`):
+  `layer_mask` (the block's shown layers, `show(id, layers)`; 0xFFFFFFFF all), `fade` (a proxy's crossfade, signed as
+  `inst_fade`: minus its opacity while it fades, 0 when whole), `bounds`, `caster_texel` (a proxy casts only into a
+  cascade whose texel is at least this many metres; 0 every map), `cell` (the host's cell id, or the FNV-1a hash of a
+  proxy's key) and `level` (the HLOD layer). The drawable's 32nd and last column, **`Drawable.block`**, names its
+  block's row (0 none); the drawable table is now full. **`occlusion_role` 4 `PROXY`** (the role B26 found missing):
+  a proxy's drawable occludes with its `occluder` (the proxy's stand-ins) whatever its width, only while its block's
+  `fade` is 0, and is tested as `AUTO` is.
+- **Clusters** (D8b′). Table 24 `ClusterModel`, one row a model's hierarchy: counts of its BVH8 nodes, groups,
+  clusters, pages and surfaces, and `data`, **reserved** for D8b′ (the handle its node, group and cluster records
+  cross by: how they cross is D8b′'s, and guessing it here would fix a shape no task has designed). A mesh names its
+  model in `Mesh.cluster_model`. Table 25 `ClusterPage`, one row a page (128 KiB, the streaming's unit): `model`,
+  `index`, `first_group`, `group_count`, `level`, `bytes` and the flags `RESIDENT` and `PINNED`, which TypeScript
+  writes (`render/clusters/streaming.ts`); `pool_offset` (plus 1; 0 not in the pool), `wanted` and `drawn` (the
+  core's frame numbers of the last request and the last draw, read back from the streaming marks a few frames late, as
+  Babylon's `counters.ts`), which the core writes: the streaming's answers travel back in the table, not a new
+  record.
+- **Crowds** (D8c′). Table 26 `CrowdArchetype`: `meshes` by `CROWD_LOD_*` slot (0 LOD0, 1 LOD1, 2 far, 3
+  vertex-animated, 4 impostor card), `material`, `impostor_material` (a material row with `shading_model` 7),
+  `lod1` and `max_distance` (metres), `size` (radius, height), and `clips`, **reserved** for D8c′ (the baked clips'
+  and bones' records). Table 27 `CrowdAgent` is `render/crowds/layout.ts`' 32-byte agent row as columns: `position`,
+  `heading` (radians about +Y), `clips` (A low, B high), `phases` (unorm16 each), `look` (blend, variant, tier 0
+  promoted to 4 impostor, fade: a byte each from the low), `archetype` (a row of 26) and the flags `HIDDEN`, `CASTS`,
+  `NEW`.
+- **Terrain** (D17a). Table 28 `Terrain`, one row a tile: `origin` (its least-x, least-z corner at height 0), `size`
+  (x and z metres, the height range in metres, the heightmap's samples a side), `height` (an RGBA8 data texture, a
+  sample's high byte in red and low in green: Babylon's RG8, so no new texture format), `splat` (two RGBA8 maps, layer
+  `4m + channel`), `albedo` and `normal` (the layer arrays, read with `HAS_ALBEDO` and `HAS_NORMAL`), `layer_count` (up
+  to `TERRAIN_LAYERS_MOST` 8), `layers` (tint rgb and tiling a layer) and `triplanar` (the cosine of the slope past
+  which a layer is sampled triplanar). Table 29 `TerrainPatch`, the quadtree's selection this frame: `terrain`,
+  `origin` (x, z), `span` and `skirt` (metres), `range` (lowest and highest height as shares of the range), `level`,
+  `stitch` ([`patch_stitch`](#patch_stitch): the edges whose neighbour is a level coarser, so the stitched mesh).
+  Table 30 `TerrainDetail`, one row a 64-metre chunk of one detail kind: `terrain`, `bounds`, `distance` (the kind's
+  times the tier's `detailDistance`; the CPU already applied the tier's density), `mesh`, `material`, `healthy` and
+  `dry` colours, `instance_count`, `kind`, and `instances`, **reserved** for D17a (the handle its 80-byte instances
+  cross by). The wind is the frame's: `FrameSettings.detail_wind` (direction x and z, strength, turbulence) and
+  `detail_pulse`.
+- **GPU culling and indirect draws** (F25, S0b). No instance group table: an instance group is a batch, as
+  Babylon's thin-instance batches are. `frame_flags::GPU_CULLING` turns the GPU cull on for the frame;
+  `batch_flags::GPU_CULLED` (revision 1) marks the batches it culls, and the new `batch_flags::INDIRECT` those drawn
+  from the arguments it writes (one indexed draw's arguments a submesh, 20 bytes). The depth pyramid's size and
+  levels are the core's (F25), not the layout's.
+- **Materials** (D18′, D3′, D8c′). `Material.shading_model`, one of [`SHADING_MODEL_*`](#5-constants): 0 the built-in
+  surface (every row of revision 10), 1 unlit, 2 hair, 3 skin, 4 eye, 5 subsurface, 6 sprite (`render/feature/slots.ts`'
+  `SHADING_MODELS`, in its order), 7 an impostor card. `shading_params`, two vec4 (`slots.ts`' `shadingParams`): an
+  eye's iris radius, iris depth, pupil scale and cornea index; an impostor's frames a side, a frame's pixels and its
+  hemisphere flag (its centre and radius are its card mesh's bounds; its atlases are `base_color_texture` and
+  `normal_texture`, its roughness and metallic the row's). Glass is not a model (the physical shader with
+  transmission, always blended) and neither is cloth (the physical shader's sheen). `surface_flags::HASHED_ALPHA`: the
+  cutout is tested against a hashed threshold (hair always, a cutout under TAA). **Material overrides** (D21′) need no
+  column: Babylon copies the material for a renderer that overrides it, and the core's writer does the same, a
+  material row of the copy's own and a batch of its own.
+- **Lightmaps** (D5a, D21′; R99: decoded and bound in CM3, received in CM4). Table 31 `Lightmap`, one row an atlas:
+  `light` (RGBD: `pow(rgb, 2.2) / max(a, 1/255) × scale`), `direction` (read with `DIRECTIONAL`), `scale` (a power of
+  two, at least 1) and the flag `POINT` (nearest-texel reads). A batch names its atlas in **`Batch.lightmap`**,
+  because Babylon binds a lightmap a batch; each instance's rectangle is already its `inst_st`, and the existing
+  `batch_flags::LIGHTMAP` says the batch reads it. `Drawable.lightmap` (the proof's "texture id") stays unread.
+- **Pass names** (every kind; `PassTime.pass_name`). 80 `skin`, 81 `instanceCull`, 82 `pyramid`, 83 `clustersEarly`,
+  84 `clustersLate`, 85 `clusterShadowCull`, 86 `crowdShadowCull`, 87 `crowds`, 88 `terrain`, 89 `terrainDetails`, 90
+  `hairPrepass`: after the shadow maps' 16 to 79, because 7 to 15 are too few for eleven, and under the timing tag's
+  255. A kind's draws inside the geometry, colour and shadow passes stay timed under those passes. The host reads
+  them in `PassRecord.ts` (not S0a's; until it names them they show as `core / pass <id>`).
+- **Counters** (`Diagnostics`, appended from byte 200; `Results.ts` decodes each into `CoreDiagnostics`):
+  `gpu_culled_instances` (F25, every view), `indirect_draws` (F25, S0b), `skinned_vertices` (D14),
+  `cluster_pages_drawn` and `cluster_pages_requested` (D8b′), `crowd_instances` (D8c′, every tier), `terrain_patches`
+  and `terrain_tiles` (D17a), then 4 words `reserved_kinds`, zero, for a counter a task finds it needs without growing
+  the record again.
+- **The worker packet** (W12, R105). The scene holds every table (`render-core`'s `scene/mod.rs`: `TABLES` 31,
+  `ROW_TABLE_IDS` gains 21, 23 to 26, 28, 30 and 31), and the packet carries the new row tables' dirty rows and the
+  new lists' filled rows as it carries the old ones (`scene/packet.rs`). The host's own twin of the row table list,
+  `CoreMemory.ts`' `ROW_TABLE_IDS`, lists only the tables the host writes today; each kind's writer adds its table
+  there when it lands (a coordinator's file).
+
+The tests that held the drawable, batch, mesh and material tables' last columns and row bytes, the table and list
+ids, `FrameSettings`' reserved words, the strides of `Capacities` and `Diagnostics`, and `batch_flags`' count
+(`layout.rs`, `revision6.rs`, `revision7.rs`, `revision8_additions.rs`, `revision9_additions.rs`,
+`revision10_additions.rs`) were changed to say so, each with a comment naming revision 11; every other row stands as
+it was. `layouts_doc.rs` learned the `Rev` value 11.
+
+## 13. How this file is kept true
 
 `native/render/crates/render-abi/tests/layouts_doc.rs` writes sections 2 to 6 from the declarations and compares them
 with this file, line by line, section by section (a heading, its summary line, its table's header and rows, in
 order); the prose between them is not compared. It also checks that the `ABI_VERSION` named at the top is the
 declarations'. When a revision changes the layout, the test fails and its message gives each stale section as it
 should read: paste it, then write the revision's prose (what it added, for whom, its new `ABI_VERSION`) in sections 7
-to 11. `render-abi/tests/revision7_additions.rs` holds each of revision 7's additions to its offset, stride or value in
+to 12. `render-abi/tests/revision7_additions.rs` holds each of revision 7's additions to its offset, stride or value in
 the declarations, the generated TypeScript and the C header; a revision 8 adds its own file beside it and never edits
 revision 7's.

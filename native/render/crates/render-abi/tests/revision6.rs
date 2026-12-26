@@ -480,7 +480,9 @@ fn frame_settings_keep_their_size_and_the_fields_before() {
         ("palette_bytes", 276),
         // and revision 10 four more (revision10_additions.rs)
         ("shadow_map_log2", 280),
-        ("reserved", 296),
+        // and revision 11 eight more (revision11_additions.rs)
+        ("morph_weight_count", 296),
+        ("reserved", 328),
     ] {
         assert_eq!(at(d, name), offset, "{name}");
     }

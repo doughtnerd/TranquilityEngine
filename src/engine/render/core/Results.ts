@@ -80,6 +80,24 @@ export interface CoreDiagnostics {
    * by several pipelines counted once; wraps past 2^32). The difference between two frames is `FrameStats.shadersMade`.
    */
   shadersMade: number;
+  // Layout revision 11 (milestone CM3): the object kinds' counters, of the last frame the core read each for; a count
+  // the GPU makes is the last one read back, a few frames late. Each is 0 until its kind's task fills it.
+  /** Instances the GPU cull left out (frustum and depth pyramid), every view (task F25). */
+  gpuCulledInstances: number;
+  /** Indirect draws the frame made, every pass (tasks F25, S0b). */
+  indirectDraws: number;
+  /** Vertices the skin and morph kernel wrote (task D14). */
+  skinnedVertices: number;
+  /** Cluster pages a view drew from (task D8b′). */
+  clusterPagesDrawn: number;
+  /** Cluster pages a view wanted and found not resident: the streaming's requests (task D8b′). */
+  clusterPagesRequested: number;
+  /** Crowd agents drawn, every tier (task D8c′). */
+  crowdInstances: number;
+  /** Terrain patches drawn, every tile (task D17a). */
+  terrainPatches: number;
+  /** Terrain tiles with a patch drawn (task D17a). */
+  terrainTiles: number;
 }
 
 /**
@@ -119,6 +137,14 @@ export class Results {
     pipelineFallbackDraws: 0,
     pipelineSkippedDraws: 0,
     shadersMade: 0,
+    gpuCulledInstances: 0,
+    indirectDraws: 0,
+    skinnedVertices: 0,
+    clusterPagesDrawn: 0,
+    clusterPagesRequested: 0,
+    crowdInstances: 0,
+    terrainPatches: 0,
+    terrainTiles: 0,
   };
   private readonly decoder = new ResultDecoder();
   private readonly stats = new FrameStatsWriter();
@@ -204,6 +230,14 @@ export class Results {
     out.pipelineSkippedDraws = data.getUint32(at + f.pipelineSkippedDraws.offset, true);
     out.shadersMade = data.getUint32(at + f.shadersMade.offset, true);
     for (let i = 0; i < out.rowsLiveHigh.length; i++) out.rowsLiveHigh[i] = data.getUint32(at + f.rowsLiveHigh.offset + i * 4, true);
+    out.gpuCulledInstances = data.getUint32(at + f.gpuCulledInstances.offset, true);
+    out.indirectDraws = data.getUint32(at + f.indirectDraws.offset, true);
+    out.skinnedVertices = data.getUint32(at + f.skinnedVertices.offset, true);
+    out.clusterPagesDrawn = data.getUint32(at + f.clusterPagesDrawn.offset, true);
+    out.clusterPagesRequested = data.getUint32(at + f.clusterPagesRequested.offset, true);
+    out.crowdInstances = data.getUint32(at + f.crowdInstances.offset, true);
+    out.terrainPatches = data.getUint32(at + f.terrainPatches.offset, true);
+    out.terrainTiles = data.getUint32(at + f.terrainTiles.offset, true);
     return out;
   }
 

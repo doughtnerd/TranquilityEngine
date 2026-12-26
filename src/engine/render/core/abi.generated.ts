@@ -5,7 +5,7 @@
 export const ABI_FAMILY = { name: "render", id: 32, version: 1 } as const;
 
 /** The 32-bit FNV-1a hash of every descriptor below (api-and-models.md section 4.1). The module's `abi_version()` returns the same number. */
-export const ABI_VERSION = 0xfa850107;
+export const ABI_VERSION = 0x2f5aa420;
 
 /** The header every record starts with: the opcode (`u16`, the family id in the high byte), then the family's version (`u16`). */
 export const WIRE_HEADER = { bytes: 4, opcode: 0, version: 2 } as const;
@@ -685,6 +685,123 @@ export const CASCADES_MOST = 4;
 /** Revision 10. The most directional lights with cascades a frame. */
 export const CASCADED_LIGHTS_MOST = 4;
 
+/** Revision 11. The skin instance table's id. */
+export const TABLE_SKIN_INSTANCE = 21;
+
+/** Revision 11. The morph weight list's id. */
+export const TABLE_MORPH_WEIGHT = 22;
+
+/** Revision 11. The static block table's id. */
+export const TABLE_STATIC_BLOCK = 23;
+
+/** Revision 11. The cluster model table's id. */
+export const TABLE_CLUSTER_MODEL = 24;
+
+/** Revision 11. The cluster page table's id. */
+export const TABLE_CLUSTER_PAGE = 25;
+
+/** Revision 11. The crowd archetype table's id. */
+export const TABLE_CROWD_ARCHETYPE = 26;
+
+/** Revision 11. The crowd agent list's id. */
+export const TABLE_CROWD_AGENT = 27;
+
+/** Revision 11. The terrain table's id. */
+export const TABLE_TERRAIN = 28;
+
+/** Revision 11. The terrain patch list's id. */
+export const TABLE_TERRAIN_PATCH = 29;
+
+/** Revision 11. The terrain detail table's id. */
+export const TABLE_TERRAIN_DETAIL = 30;
+
+/** Revision 11. The lightmap table's id. */
+export const TABLE_LIGHTMAP = 31;
+
+/** Revision 11. `Drawable.occlusion_role`: an HLOD proxy, which occludes with its occluder only while its block is whole. */
+export const OCCLUSION_ROLE_PROXY = 4;
+
+/** Revision 11. `PassTime.pass_name` of the skin and morph kernel (`core / skin`). */
+export const PASS_NAME_SKIN = 80;
+
+/** Revision 11. The GPU instance cull (`core / instanceCull`). */
+export const PASS_NAME_INSTANCE_CULL = 81;
+
+/** Revision 11. The depth pyramid's build (`core / pyramid`). */
+export const PASS_NAME_PYRAMID = 82;
+
+/** Revision 11. The clusters' early pass (`core / clustersEarly`). */
+export const PASS_NAME_CLUSTERS_EARLY = 83;
+
+/** Revision 11. The clusters' late pass (`core / clustersLate`). */
+export const PASS_NAME_CLUSTERS_LATE = 84;
+
+/** Revision 11. The clusters' shadow cull (`core / clusterShadowCull`). */
+export const PASS_NAME_CLUSTER_SHADOW_CULL = 85;
+
+/** Revision 11. The crowds' shadow cull (`core / crowdShadowCull`). */
+export const PASS_NAME_CROWD_SHADOW_CULL = 86;
+
+/** Revision 11. The crowds' cull, palettes and bins (`core / crowds`). */
+export const PASS_NAME_CROWDS = 87;
+
+/** Revision 11. The terrain's patches (`core / terrain`). */
+export const PASS_NAME_TERRAIN = 88;
+
+/** Revision 11. The terrain's details (`core / terrainDetails`). */
+export const PASS_NAME_TERRAIN_DETAILS = 89;
+
+/** Revision 11. The hair depth prepass (`core / hairPrepass`). */
+export const PASS_NAME_HAIR_PREPASS = 90;
+
+/** Revision 11. `Material.shading_model`: the built-in surface. */
+export const SHADING_MODEL_DEFAULT = 0;
+
+/** Revision 11. `Material.shading_model`: unlit. */
+export const SHADING_MODEL_UNLIT = 1;
+
+/** Revision 11. `Material.shading_model`: hair. */
+export const SHADING_MODEL_HAIR = 2;
+
+/** Revision 11. `Material.shading_model`: skin. */
+export const SHADING_MODEL_SKIN = 3;
+
+/** Revision 11. `Material.shading_model`: eye. */
+export const SHADING_MODEL_EYE = 4;
+
+/** Revision 11. `Material.shading_model`: subsurface. */
+export const SHADING_MODEL_SUBSURFACE = 5;
+
+/** Revision 11. `Material.shading_model`: sprite. */
+export const SHADING_MODEL_SPRITE = 6;
+
+/** Revision 11. `Material.shading_model`: an impostor card. */
+export const SHADING_MODEL_IMPOSTOR = 7;
+
+/** Revision 11. Bytes of one morph target's delta for one vertex: position and normal deltas, f32 xyz each. */
+export const MORPH_DELTA_STRIDE = 24;
+
+/** Revision 11. Bytes of one vertex of the skin output stream: position, normal, tangent, f32 × 4 each. */
+export const SKIN_OUTPUT_STRIDE = 48;
+
+/** Revision 11. `CrowdArchetype.meshes`' slot of the near skinned mesh. */
+export const CROWD_LOD_LOD0 = 0;
+
+/** Revision 11. The slot of the skinned mesh past `lod1`. */
+export const CROWD_LOD_LOD1 = 1;
+
+/** Revision 11. The slot of the far skinned mesh. */
+export const CROWD_LOD_FAR = 2;
+
+/** Revision 11. The slot of the vertex-animated mesh. */
+export const CROWD_LOD_VAT = 3;
+
+/** Revision 11. The slot of the impostor card. */
+export const CROWD_LOD_IMPOSTOR = 4;
+
+/** Revision 11. The most splat layers a terrain blends. */
+export const TERRAIN_LAYERS_MOST = 8;
+
 /** Bits of `Drawable.flags` (`api-and-models.md` section 3.3, `proof-layouts.md` section 2.1). */
 export const DRAWABLE_FLAGS = {
   /** The row holds a drawable. */
@@ -779,6 +896,13 @@ export const FRAME_FLAGS = {
    * whose host draws and calls the seams or the group.
    */
   CORE_FRAME: 0x400,
+  /**
+   * Revision 11 (task F25). The core culls the instances of the batches flagged `batch_flags::GPU_CULLED` on
+   * the GPU, against each view's planes and the depth pyramid of the frame before (ADR 0740,
+   * `render/visibility/gpuCulling.ts`), and draws those flagged `batch_flags::INDIRECT` from the arguments the
+   * cull writes. Read on a core frame only. Clear: every batch's instances are listed on the CPU, as before.
+   */
+  GPU_CULLING: 0x800,
 } as const;
 
 /** Bits of `PlanSummary.flags`. */
@@ -823,6 +947,12 @@ export const BATCH_FLAGS = {
    * batch Babylon keeps): a cascade pass (kind 2) lists none of its instances; the casters pass still does.
    */
   HOST_CASTS: 0x200,
+  /**
+   * Revision 11 (task F25). With `GPU_CULLED`, on a frame with `frame_flags::GPU_CULLING`: the batch is drawn
+   * indirect, from the arguments the GPU cull writes (one indexed draw's arguments a submesh, its instance count
+   * the cull's), not from a CPU range. Clear: drawn from its range, as before.
+   */
+  INDIRECT: 0x400,
 } as const;
 
 /** Bits of `Mesh.flags` (`proof-layouts.md` section 2.3). */
@@ -1249,6 +1379,11 @@ export const SURFACE_FLAGS = {
   NORMAL_MAP_GREEN_DOWN: 0x4,
   /** A transparent surface that also lays depth first (Babylon's `needDepthPrePass`). */
   DEPTH_PREPASS_TRANSPARENT: 0x8,
+  /**
+   * Revision 11 (tasks D18′, D3′). The cutout is tested against a hashed threshold instead of `alpha_cutoff`
+   * alone (`render/hashedAlpha.ts`: hair always, and a cutout under TAA), so its edge is dithered.
+   */
+  HASHED_ALPHA: 0x10,
 } as const;
 
 /**
@@ -1284,6 +1419,135 @@ export const DRAW_LOG_FLAGS = {
   VIEWPORT_SET: 0x4,
   /** Revision 9. `scissor` holds the scissor rectangle the draw was given; clear, none (not read). */
   SCISSOR_SET: 0x8,
+} as const;
+
+/**
+ * Revision 11 (tasks D24, D14, D3′). Bits of `Mesh.streams`: the vertex streams a mesh has **beside** the one
+ * interleaved stream its `vertex_layout` names, each its own stream in the mesh's bytes (`mesh_alloc`), after the
+ * interleaved vertices and in this bit order, `vertex_count` entries each, 4-byte aligned ([`mesh_stream_bytes`]
+ * gives a stream's bytes a vertex). As the importer writes them (`models/animation/skinWeights.ts`,
+ * `skinData.ts`): a tangent is four `f32` (xyz and the handedness in w), a second UV set two `f32`, a colour four
+ * `f32` (linear rgba), joints `u16` and weights `f32` (normalised). 0: none, every mesh of revision 10.
+ */
+export const MESH_STREAMS = {
+  /** Tangents: `f32` × 4 (16 bytes a vertex). */
+  TANGENT: 0x1,
+  /** A second UV set (the lightmap's, `uvs2`): `f32` × 2 (8 bytes). */
+  UV2: 0x2,
+  /**
+   * Vertex colours in a stream of their own: `f32` × 4 (16 bytes). A mesh whose `vertex_layout` holds a colour
+   * (layouts 4 to 7) does not set it.
+   */
+  COLOR: 0x4,
+  /** Joints and weights: four influences, `u16` × 4 joints then `f32` × 4 weights (24 bytes a vertex). */
+  JOINTS: 0x8,
+  /**
+   * With `JOINTS`: eight influences (`skin.influences === 8`, `skinKernel.ts`' `influencesOf`), `u16` × 8 then
+   * `f32` × 8 (48 bytes a vertex). Without `JOINTS` it means nothing.
+   */
+  JOINTS_8: 0x10,
+  /**
+   * Morph deltas follow the other streams: `Mesh.morph_targets` targets, target-major, `MORPH_DELTA_STRIDE`
+   * (24) bytes a vertex a target (position delta xyz, normal delta xyz, `f32`; Babylon's kernel reads no
+   * tangent delta).
+   */
+  MORPHS: 0x20,
+} as const;
+
+/** Revision 11 (task D14). Bits of `SkinInstance.flags`. */
+export const SKIN_FLAGS = {
+  /** The row holds a skin instance. */
+  LIVE: 0x1,
+} as const;
+
+/** Revision 11 (task D24). Bits of `StaticBlock.flags`. */
+export const STATIC_BLOCK_FLAGS = {
+  /** The row holds a block. */
+  LIVE: 0x1,
+  /** The block is an HLOD proxy (`babylon/hlodProxies.ts`), not a loaded cell (`babylon/staticBlocks.ts`). */
+  PROXY: 0x2,
+} as const;
+
+/** Revision 11 (task D8b′). Bits of `ClusterModel.flags`. */
+export const CLUSTER_MODEL_FLAGS = {
+  /** The row holds a cluster model. */
+  LIVE: 0x1,
+} as const;
+
+/** Revision 11 (task D8b′). Bits of `ClusterPage.flags`, the host's (`render/clusters/streaming.ts`). */
+export const CLUSTER_PAGE_FLAGS = {
+  /** The row holds a page. */
+  LIVE: 0x1,
+  /** The page's bytes are loaded and given to the core: its groups may draw (`tables.setPage`). */
+  RESIDENT: 0x2,
+  /** A root page: never evicted. */
+  PINNED: 0x4,
+} as const;
+
+/** Revision 11 (task D8c′). Bits of `CrowdArchetype.flags`. */
+export const CROWD_ARCHETYPE_FLAGS = {
+  /** The row holds an archetype. */
+  LIVE: 0x1,
+  /** Its agents may cast (each agent's own `CASTS` still says whether it does). */
+  CASTS: 0x2,
+} as const;
+
+/**
+ * Revision 11 (task D8c′). Bits of `CrowdAgent.flags`, the agent row's flags as `render/crowds/layout.ts` packs
+ * them.
+ */
+export const CROWD_AGENT_FLAGS = {
+  /** Not drawn. */
+  HIDDEN: 0x1,
+  /** Casts a shadow. */
+  CASTS: 0x2,
+  /** New this frame: its row of the frame before is not its own (no velocity). */
+  NEW: 0x4,
+} as const;
+
+/** Revision 11 (task D17a). Bits of `Terrain.flags`. */
+export const TERRAIN_FLAGS = {
+  /** The row holds a terrain tile. */
+  LIVE: 0x1,
+  /** Its patches cast shadows. */
+  CASTS: 0x2,
+  /** Its layers have albedo textures (`Terrain.albedo` is read; Babylon's info uniform `hasAlbedo`). */
+  HAS_ALBEDO: 0x4,
+  /** Its layers have normal maps (`Terrain.normal` is read; `hasNormal`). */
+  HAS_NORMAL: 0x8,
+} as const;
+
+/**
+ * Revision 11 (task D17a). Bits of `TerrainPatch.stitch`: the edges whose neighbour is one level coarser, so
+ * the patch's mesh is the stitched one (`plugins/terrain/runtime/quadtree.ts`).
+ */
+export const PATCH_STITCH = {
+  /** The edge towards −x. */
+  NEG_X: 0x1,
+  /** The edge towards +x. */
+  POS_X: 0x2,
+  /** The edge towards −z. */
+  NEG_Z: 0x4,
+  /** The edge towards +z. */
+  POS_Z: 0x8,
+} as const;
+
+/** Revision 11 (task D17a). Bits of `TerrainDetail.flags`. */
+export const TERRAIN_DETAIL_FLAGS = {
+  /** The row holds a detail chunk. */
+  LIVE: 0x1,
+  /** Its instances cast shadows (the detail kind's `castShadows`). */
+  CASTS: 0x2,
+} as const;
+
+/** Revision 11 (tasks D5a, D21′; ruling R99). Bits of `Lightmap.flags`. */
+export const LIGHTMAP_FLAGS = {
+  /** The row holds a lightmap atlas. */
+  LIVE: 0x1,
+  /** Directional: `Lightmap.direction` is read (`lightmapPlugin.ts`' `MYCO_LIGHTMAP_DIR`). */
+  DIRECTIONAL: 0x2,
+  /** Read at the nearest texel (the bake's `"point"` filtering); clear, bilinear. Both at level 0. */
+  POINT: 0x4,
 } as const;
 
 /**
@@ -1483,11 +1747,24 @@ export const FRAME_SETTINGS = {
      * a cascade row's `caster_size` w.
      */
     shadowCasterThreshold: { offset: 292, type: "f32", lanes: 1 },
+    /** Revision 11. Rows of the morph weight list (table 22) the host filled this frame (task D14). */
+    morphWeightCount: { offset: 296, type: "u32", lanes: 1 },
+    /** Revision 11. Rows of the crowd agent list (table 27) filled this frame (task D8c′). */
+    crowdAgentCount: { offset: 300, type: "u32", lanes: 1 },
+    /** Revision 11. Rows of the terrain patch list (table 29) filled this frame (task D17a). */
+    terrainPatchCount: { offset: 304, type: "u32", lanes: 1 },
+    /**
+     * Revision 11. The terrain details' wind (task D17a; `render/feature/terrain.ts`' per-frame values): its
+     * direction x and z (a unit vector in the ground plane), its strength and its turbulence.
+     */
+    detailWind: { offset: 308, type: "f32", lanes: 4 },
+    /** Revision 11. The wind's pulse (gusts a second). */
+    detailPulse: { offset: 324, type: "f32", lanes: 1 },
     /**
      * Reserved: the rest of the 512 payload bytes (revision 6 took 41 of the 114 words, revision 7 13 more,
-     * revision 8 one, revision 10 four).
+     * revision 8 one, revision 10 four, revision 11 eight).
      */
-    reserved: { offset: 296, type: "u32", lanes: 55 },
+    reserved: { offset: 328, type: "u32", lanes: 47 },
   },
 } as const;
 
@@ -1498,7 +1775,7 @@ export const FRAME_SETTINGS = {
 export const CAPACITIES = {
   opcode: 0x2002,
   version: 1,
-  stride: 96,
+  stride: 140,
   fields: {
     /** Drawable table rows. */
     drawables: { offset: 4, type: "u32", lanes: 1 },
@@ -1550,6 +1827,28 @@ export const CAPACITIES = {
     lodGroups: { offset: 88, type: "u32", lanes: 1 },
     /** Revision 7. Joints the skin palette arena holds (`skin_palette_ptr`; 12 floats a joint, task B8). */
     paletteJoints: { offset: 92, type: "u32", lanes: 1 },
+    /** Revision 11, appended. Skin instance table rows (table 21). */
+    skinInstances: { offset: 96, type: "u32", lanes: 1 },
+    /** Revision 11. Morph weight list rows (table 22). */
+    morphWeights: { offset: 100, type: "u32", lanes: 1 },
+    /** Revision 11. Static block table rows (table 23). */
+    staticBlocks: { offset: 104, type: "u32", lanes: 1 },
+    /** Revision 11. Cluster model table rows (table 24). */
+    clusterModels: { offset: 108, type: "u32", lanes: 1 },
+    /** Revision 11. Cluster page table rows (table 25). */
+    clusterPages: { offset: 112, type: "u32", lanes: 1 },
+    /** Revision 11. Crowd archetype table rows (table 26). */
+    crowdArchetypes: { offset: 116, type: "u32", lanes: 1 },
+    /** Revision 11. Crowd agent list rows (table 27). */
+    crowdAgents: { offset: 120, type: "u32", lanes: 1 },
+    /** Revision 11. Terrain table rows (table 28). */
+    terrains: { offset: 124, type: "u32", lanes: 1 },
+    /** Revision 11. Terrain patch list rows (table 29). */
+    terrainPatches: { offset: 128, type: "u32", lanes: 1 },
+    /** Revision 11. Terrain detail table rows (table 30). */
+    terrainDetails: { offset: 132, type: "u32", lanes: 1 },
+    /** Revision 11. Lightmap table rows (table 31). */
+    lightmaps: { offset: 136, type: "u32", lanes: 1 },
   },
 } as const;
 
@@ -1729,7 +2028,7 @@ export const ERROR = {
 export const DIAGNOSTICS = {
   opcode: 0x200b,
   version: 1,
-  stride: 200,
+  stride: 248,
   fields: {
     /** Writes to stale handles. */
     staleWrites: { offset: 4, type: "u32", lanes: 1 },
@@ -1795,6 +2094,24 @@ export const DIAGNOSTICS = {
      * counted). The host takes the difference between two frames for `FrameStats.shadersMade`.
      */
     shadersMade: { offset: 196, type: "u32", lanes: 1 },
+    /** Revision 11 (task F25). Instances the GPU cull left out (frustum and pyramid), all views. */
+    gpuCulledInstances: { offset: 200, type: "u32", lanes: 1 },
+    /** Revision 11 (tasks F25, S0b). Indirect draws the frame made (every pass). */
+    indirectDraws: { offset: 204, type: "u32", lanes: 1 },
+    /** Revision 11 (task D14). Vertices the skin and morph kernel wrote. */
+    skinnedVertices: { offset: 208, type: "u32", lanes: 1 },
+    /** Revision 11 (task D8b′). Cluster pages a view drew from. */
+    clusterPagesDrawn: { offset: 212, type: "u32", lanes: 1 },
+    /** Revision 11 (task D8b′). Cluster pages a view wanted and found not resident (the streaming's requests). */
+    clusterPagesRequested: { offset: 216, type: "u32", lanes: 1 },
+    /** Revision 11 (task D8c′). Crowd agents drawn, every tier. */
+    crowdInstances: { offset: 220, type: "u32", lanes: 1 },
+    /** Revision 11 (task D17a). Terrain patches drawn (the patch list's rows the frame drew, every tile). */
+    terrainPatches: { offset: 224, type: "u32", lanes: 1 },
+    /** Revision 11 (task D17a). Terrain tiles (rows of the terrain table) with a patch drawn. */
+    terrainTiles: { offset: 228, type: "u32", lanes: 1 },
+    /** Revision 11. Reserved for the kinds' counters a task finds it needs; zero. */
+    reservedKinds: { offset: 232, type: "u32", lanes: 4 },
   },
 } as const;
 
@@ -2285,6 +2602,13 @@ export const DRAWABLE = {
     { name: "occlusionRole", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "ts", heat: "hot", group: "FLAGS", loops: ["occlusion"] },
     /** Revision 7. The occluder it occludes with (an id `occlusion_occluder` declared); 0: none. */
     { name: "occluder", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "hot", group: "FLAGS", loops: ["occlusion"] },
+    /**
+     * Revision 11 (task D24). The static block the drawable is a row of: a row (the handle's index, as
+     * `lod_group`) of the static block table (id 23), a loaded cell's or an HLOD proxy's; 0: none. A
+     * drawable of a block draws only where its `layer_mask` meets the block's, an HLOD proxy's with the block's
+     * `fade`. With this the table holds 32 columns, the most a packet section names.
+     */
+    { name: "block", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "IDENTITY", loops: ["lists"] },
   ],
   /** A column's index: what `table_column_ptr` takes. */
   column: {
@@ -2319,9 +2643,10 @@ export const DRAWABLE = {
     casterBatch: 28,
     occlusionRole: 29,
     occluder: 30,
+    block: 31,
   },
   /** What Rust's layout rule gives at 1000 rows, for the test of `columnOffsets`. */
-  check: { capacity: 1000, offsets: [0, 1008, 3008, 5008, 37008, 41008, 45008, 49008, 53008, 54016, 58016, 62016, 70016, 74016, 106048, 170048, 234048, 238048, 242048, 244048, 248048, 252048, 253056, 317056, 321056, 325056, 329056, 333056, 337056, 369056, 370064], bytes: 374064 },
+  check: { capacity: 1000, offsets: [0, 1008, 3008, 5008, 37008, 41008, 45008, 49008, 53008, 54016, 58016, 62016, 70016, 74016, 106048, 170048, 234048, 238048, 242048, 244048, 248048, 252048, 253056, 317056, 321056, 325056, 329056, 333056, 337056, 369056, 370064, 374064], bytes: 378064 },
 } as const;
 
 /** The batch table (id 2): one row for each distinct draw today's `MeshBatches` makes (`proof-layouts.md` 2.2). */
@@ -2360,6 +2685,13 @@ export const BATCH = {
      * draws with row `material + min(Submesh.material_slot, material_count - 1)`.
      */
     { name: "materialCount", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+    /**
+     * Revision 11 (tasks D5a, D21′; ruling R99: bound in CM3, received in CM4). The lightmap atlas its instances
+     * read, a row (the handle's index) of the lightmap table (id 31), as Babylon binds a lightmap a batch
+     * (`lightmapPlugin.ts`); read with `batch_flags::LIGHTMAP`, each instance's rectangle in its `inst_st`. 0:
+     * none. (`Drawable.lightmap`, the proof's "texture id", stays unused.)
+     */
+    { name: "lightmap", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
   ],
   /** A column's index: what `table_column_ptr` takes. */
   column: {
@@ -2372,9 +2704,10 @@ export const BATCH = {
     submeshCount: 6,
     fadeBatch: 7,
     materialCount: 8,
+    lightmap: 9,
   },
   /** What Rust's layout rule gives at 1000 rows, for the test of `columnOffsets`. */
-  check: { capacity: 1000, offsets: [0, 1008, 3008, 5008, 9008, 13008, 17008, 19008, 23008], bytes: 25008 },
+  check: { capacity: 1000, offsets: [0, 1008, 3008, 5008, 9008, 13008, 17008, 19008, 23008, 25008], bytes: 29008 },
 } as const;
 
 /** The mesh table (id 3): written when a mesh is created or its geometry changes (`proof-layouts.md` 2.3). */
@@ -2424,6 +2757,24 @@ export const MESH = {
     { name: "cpuGeomOffset", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
     /** Length of the CPU copy. Unused in the proof. */
     { name: "cpuGeomLen", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+    /**
+     * Revision 11. Bits of `mesh_streams`: the streams the mesh has beside its interleaved `vertex_layout`
+     * stream, in its bytes after the interleaved vertices, in bit order. 0: none (every mesh of revision 10).
+     */
+    { name: "streams", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+    /** Revision 11. Morph targets in its `MORPHS` stream; 0: none. */
+    { name: "morphTargets", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+    /**
+     * Revision 11. The cluster model of the mesh's clustered form, a row (the handle's index) of the cluster
+     * model table (id 24): a `CLUSTERED` drawable whose level-0 `mesh` this is draws through it in a pass flagged
+     * `pass_flags::CLUSTERS`. 0: none.
+     */
+    { name: "clusterModel", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+    /**
+     * Revision 11. Core-private: where the mesh's streams are in the core's mesh arena (task D24 says how); 0
+     * until uploaded.
+     */
+    { name: "gpuStreams", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "core", heat: "cold", group: null, loops: [] },
   ],
   /** A column's index: what `table_column_ptr` takes. */
   column: {
@@ -2443,9 +2794,13 @@ export const MESH = {
     gpuIndex: 13,
     cpuGeomOffset: 14,
     cpuGeomLen: 15,
+    streams: 16,
+    morphTargets: 17,
+    clusterModel: 18,
+    gpuStreams: 19,
   },
   /** What Rust's layout rule gives at 1000 rows, for the test of `columnOffsets`. */
-  check: { capacity: 1000, offsets: [0, 1008, 3008, 5008, 7008, 8016, 9024, 13024, 17024, 41024, 45024, 47024, 79024, 83024, 87024, 91024], bytes: 95024 },
+  check: { capacity: 1000, offsets: [0, 1008, 3008, 5008, 7008, 8016, 9024, 13024, 17024, 41024, 45024, 47024, 79024, 83024, 87024, 91024, 95024, 97024, 99024, 103024], bytes: 107024 },
 } as const;
 
 /** The submesh table (id 4), written with its mesh (`proof-layouts.md` 2.3). */
@@ -2591,6 +2946,17 @@ export const MATERIAL = {
      * `u' = sx·(cos·u − sin·v) + ox`, `v' = sy·(sin·u + cos·v) + oy`. 0: none.
      */
     { name: "uvRotation", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+    /**
+     * Revision 11. One of `shading_model`: 0 the built-in surface (every row of revision 10), 1 unlit, 2 hair, 3
+     * skin, 4 eye, 5 subsurface, 6 sprite, 7 an impostor card.
+     */
+    { name: "shadingModel", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+    /**
+     * Revision 11. The shading model's values, two vec4 (`render/feature/slots.ts`' `shadingParams`): what
+     * `shading_model` names of each (an eye's iris, an impostor's frames); 0 for the built-in surface. Words the
+     * model names nothing for are reserved and zero.
+     */
+    { name: "shadingParams", scalar: "f32", lanes: 8, stride: 32, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
   ],
   /** A column's index: what `table_column_ptr` takes. */
   column: {
@@ -2618,9 +2984,11 @@ export const MATERIAL = {
     reactive: 21,
     f0Factor: 22,
     uvRotation: 23,
+    shadingModel: 24,
+    shadingParams: 25,
   },
   /** What Rust's layout rule gives at 1000 rows, for the test of `columnOffsets`. */
-  check: { capacity: 1000, offsets: [0, 1008, 3008, 4016, 5024, 9024, 13024, 29024, 33024, 49024, 53024, 57024, 61024, 77024, 81024, 85024, 89024, 93024, 109024, 111024, 113024, 114032, 118032, 122032], bytes: 126032 },
+  check: { capacity: 1000, offsets: [0, 1008, 3008, 4016, 5024, 9024, 13024, 29024, 33024, 49024, 53024, 57024, 61024, 77024, 81024, 85024, 89024, 93024, 109024, 111024, 113024, 114032, 118032, 122032, 126032, 127040], bytes: 159040 },
 } as const;
 
 /**
@@ -3683,6 +4051,616 @@ export const VIEW_PARAMS = {
   check: { capacity: 1000, offsets: [0, 24000, 32000, 40000, 48000, 56000, 64000, 72000, 76000, 77008, 78016, 82016, 84016, 86016, 88016], bytes: 92016 },
 } as const;
 
+/**
+ * Revision 11 (task D14, ruling R93). The skin instance table (id 21): one row a skinned mesh instance the skin
+ * and morph kernel runs for once a frame, whose output stream every pass of its drawables reads (Babylon's
+ * `skinKernel.ts` and `skinRuns.ts`: one run a mesh instance, its LOD levels' drawables sharing the output). A
+ * drawable names it in `Drawable.skin_mesh_instance`, by row. `Capacities.skin_instances` rows.
+ */
+export const SKIN_INSTANCE = {
+  name: "SkinInstance",
+  id: 21,
+  kind: "row",
+  rows: "u32",
+  alignment: 16,
+  /** Dirty groups: the bit a write of a column sets in `dirty`. */
+  groups: {
+    ALL: 0x1,
+  },
+  columns: [
+    /** Mask of the dirty groups written since the log was last read; the core clears it. */
+    { name: "dirty", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "both", heat: "hot", group: null, loops: ["log"] },
+    /** The row's generation: bumped when the core frees it, so a stale handle is refused. */
+    { name: "gen", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "core", heat: "cold", group: null, loops: ["write_check"] },
+    /** Bit set of `skin_flags`: live. */
+    { name: "flags", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "ts", heat: "hot", group: "ALL", loops: ["skin"] },
+    /**
+     * The `MeshId` whose streams the kernel reads (its interleaved position, normal and its `TANGENT`, `JOINTS`
+     * and `MORPHS` streams): the mesh of level 0, whose vertices every level shares.
+     */
+    { name: "mesh", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "hot", group: "ALL", loops: ["skin"] },
+    /**
+     * The palette's first joint in the palette arena (`skin_palette_ptr`, `Palettes.ts`' run; the header joint
+     * is 0, so 0 is none): the joints are `model × inverse bind`, 12 floats each. Its drawables' `skin_palette`.
+     */
+    { name: "palette", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "hot", group: "ALL", loops: ["skin"] },
+    /**
+     * Joints of its palette from `palette` (a joint index of the mesh's `JOINTS` stream at or past it reads the
+     * identity).
+     */
+    { name: "joints", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "ts", heat: "hot", group: "ALL", loops: ["skin"] },
+    /** The first of its morph weights in the morph weight list (id 22): an index into **this frame's** list. */
+    { name: "morphFirst", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "hot", group: "ALL", loops: ["skin"] },
+    /**
+     * Its morph weights from `morph_first`, one a target of its mesh's (at most `Mesh.morph_targets`; a target
+     * past them weighs 0); 0: no morphs.
+     */
+    { name: "morphCount", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "ts", heat: "hot", group: "ALL", loops: ["skin"] },
+    /**
+     * Where its skinned vertices start in the core's skin output stream, in vertices of `SKIN_OUTPUT_STRIDE`
+     * (48) bytes; 0: not given yet (vertex 0 is reserved, as each of Babylon's output chunks reserves it).
+     */
+    { name: "output", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "core", heat: "cold", group: null, loops: ["skin"] },
+    /** The ECS entity id of the renderer's node (the TypeScript side owns it). */
+    { name: "owner", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+  ],
+  /** A column's index: what `table_column_ptr` takes. */
+  column: {
+    dirty: 0,
+    gen: 1,
+    flags: 2,
+    mesh: 3,
+    palette: 4,
+    joints: 5,
+    morphFirst: 6,
+    morphCount: 7,
+    output: 8,
+    owner: 9,
+  },
+  /** What Rust's layout rule gives at 1000 rows, for the test of `columnOffsets`. */
+  check: { capacity: 1000, offsets: [0, 1008, 3008, 5008, 9008, 13008, 15008, 19008, 21008, 25008], bytes: 29008 },
+} as const;
+
+/**
+ * Revision 11 (task D14). The morph weights (id 22; a list): rewritten whole each frame by TypeScript,
+ * `FrameSettings.morph_weight_count` rows, each skin instance's from its `morph_first` (`SkinnedMeshRenderer.
+ * morphWeights`, a missing weight 0). `Capacities.morph_weights` rows.
+ */
+export const MORPH_WEIGHT = {
+  name: "MorphWeight",
+  id: 22,
+  kind: "list",
+  rows: "u32",
+  alignment: 16,
+  /** A list has no dirty group: one writer rewrites it whole each frame. */
+  groups: {
+  },
+  columns: [
+    /** The target's weight (Babylon's kernel skips a target of weight 0). */
+    { name: "weight", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["skin"] },
+  ],
+  /** A column's index: what `table_column_ptr` takes. */
+  column: {
+    weight: 0,
+  },
+  /** What Rust's layout rule gives at 1000 rows, for the test of `columnOffsets`. */
+  check: { capacity: 1000, offsets: [0], bytes: 4000 },
+} as const;
+
+/**
+ * Revision 11 (task D24). The static block table (id 23): one row a loaded partition cell's block
+ * (`babylon/staticBlocks.ts`, whose rows each make drawables of their own) or an HLOD proxy
+ * (`babylon/hlodProxies.ts`, `static_block_flags::PROXY`). Its drawables name it in `Drawable.block`, by row.
+ * `Capacities.static_blocks` rows.
+ */
+export const STATIC_BLOCK = {
+  name: "StaticBlock",
+  id: 23,
+  kind: "row",
+  rows: "u32",
+  alignment: 16,
+  /** Dirty groups: the bit a write of a column sets in `dirty`. */
+  groups: {
+    ALL: 0x1,
+  },
+  columns: [
+    /** Mask of the dirty groups written since the log was last read; the core clears it. */
+    { name: "dirty", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "both", heat: "hot", group: null, loops: ["log"] },
+    /** The row's generation: bumped when the core frees it, so a stale handle is refused. */
+    { name: "gen", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "core", heat: "cold", group: null, loops: ["write_check"] },
+    /** Bit set of `static_block_flags`: live, proxy. */
+    { name: "flags", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "ts", heat: "hot", group: "ALL", loops: ["lists"] },
+    /**
+     * The layers the block shows (`staticBlocks.ts`' `show(id, layers)`, the content layers' runs): a drawable of
+     * the block draws where its own `layer_mask` meets this. 0xFFFFFFFF: every layer.
+     */
+    { name: "layerMask", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "hot", group: "ALL", loops: ["lists"] },
+    /**
+     * An HLOD proxy's crossfade, as `inst_fade` is signed (`hlodProxies.ts`' `mycoLodFade`): minus its opacity
+     * while it fades (opacity moving by `1 / hlodFadeFrames` a frame), 0 when whole. 0 for a cell.
+     */
+    { name: "fade", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "hot", group: "ALL", loops: ["lists"] },
+    /** World bounds, min xyz then max xyz, origin-relative metres. */
+    { name: "bounds", scalar: "f32", lanes: 6, stride: 24, alignment: 16, writer: "ts", heat: "hot", group: "ALL", loops: ["cull"] },
+    /**
+     * An HLOD proxy casts only into a cascade whose texel (metres) is at least this (`proxyFile.ts`'
+     * `casterTexel`); 0: every shadow map. 0 for a cell.
+     */
+    { name: "casterTexel", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+    /** The host's cell id (a cell), or the FNV-1a hash of the proxy's key `"L,x,z"`. */
+    { name: "cell", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+    /** The proxy's HLOD layer (0 the finest); 0 for a cell. */
+    { name: "level", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+  ],
+  /** A column's index: what `table_column_ptr` takes. */
+  column: {
+    dirty: 0,
+    gen: 1,
+    flags: 2,
+    layerMask: 3,
+    fade: 4,
+    bounds: 5,
+    casterTexel: 6,
+    cell: 7,
+    level: 8,
+  },
+  /** What Rust's layout rule gives at 1000 rows, for the test of `columnOffsets`. */
+  check: { capacity: 1000, offsets: [0, 1008, 3008, 5008, 9008, 13008, 37008, 41008, 45008], bytes: 46008 },
+} as const;
+
+/**
+ * Revision 11 (task D8b′). The cluster model table (id 24): one row a model's cluster hierarchy
+ * (`render/clusters/layout.ts`' `MESH` record: its BVH nodes, groups, clusters and pages). A mesh names it in
+ * `Mesh.cluster_model`, by row. `Capacities.cluster_models` rows.
+ */
+export const CLUSTER_MODEL = {
+  name: "ClusterModel",
+  id: 24,
+  kind: "row",
+  rows: "u32",
+  alignment: 16,
+  /** Dirty groups: the bit a write of a column sets in `dirty`. */
+  groups: {
+    ALL: 0x1,
+  },
+  columns: [
+    /** Mask of the dirty groups written since the log was last read; the core clears it. */
+    { name: "dirty", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "both", heat: "hot", group: null, loops: ["log"] },
+    /** The row's generation: bumped when the core frees it, so a stale handle is refused. */
+    { name: "gen", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "core", heat: "cold", group: null, loops: ["write_check"] },
+    /** Bit set of `cluster_model_flags`: live. */
+    { name: "flags", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "ts", heat: "hot", group: "ALL", loops: ["clusters"] },
+    /** BVH8 nodes. */
+    { name: "nodes", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+    /** Groups. */
+    { name: "groups", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+    /** Clusters. */
+    { name: "clusters", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+    /** Pages (rows of the cluster page table that name this model, `index` 0 to this less 1). */
+    { name: "pages", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+    /** Surfaces (material slots) its clusters draw with. */
+    { name: "surfaces", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+    /**
+     * **Reserved for task D8b′:** the handle of the model's node, group and cluster records as they cross to the
+     * core (how they cross is D8b′'s to say); 0 until then.
+     */
+    { name: "data", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+  ],
+  /** A column's index: what `table_column_ptr` takes. */
+  column: {
+    dirty: 0,
+    gen: 1,
+    flags: 2,
+    nodes: 3,
+    groups: 4,
+    clusters: 5,
+    pages: 6,
+    surfaces: 7,
+    data: 8,
+  },
+  /** What Rust's layout rule gives at 1000 rows, for the test of `columnOffsets`. */
+  check: { capacity: 1000, offsets: [0, 1008, 3008, 5008, 9008, 13008, 17008, 21008, 23008], bytes: 27008 },
+} as const;
+
+/**
+ * Revision 11 (task D8b′). The cluster page table (id 25): one row a page of a cluster model, the streaming's
+ * unit (`models/clusters/types.ts`' page table, 128 KiB a page). TypeScript writes what the page is and whether its
+ * bytes are resident (`render/clusters/streaming.ts`); the core writes back what its passes read back of the
+ * streaming marks (the requests), a few frames late as Babylon's `counters.ts` reads them.
+ * `Capacities.cluster_pages` rows.
+ */
+export const CLUSTER_PAGE = {
+  name: "ClusterPage",
+  id: 25,
+  kind: "row",
+  rows: "u32",
+  alignment: 16,
+  /** Dirty groups: the bit a write of a column sets in `dirty`. */
+  groups: {
+    ALL: 0x1,
+  },
+  columns: [
+    /** Mask of the dirty groups written since the log was last read; the core clears it. */
+    { name: "dirty", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "both", heat: "hot", group: null, loops: ["log"] },
+    /** The row's generation: bumped when the core frees it, so a stale handle is refused. */
+    { name: "gen", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "core", heat: "cold", group: null, loops: ["write_check"] },
+    /** Bit set of `cluster_page_flags`: live, resident, pinned. */
+    { name: "flags", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "ts", heat: "hot", group: "ALL", loops: ["clusters"] },
+    /** Its model, a row of the cluster model table. */
+    { name: "model", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "hot", group: "ALL", loops: ["clusters"] },
+    /** Its place among its model's pages, from 0. */
+    { name: "index", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+    /** Its first group in its model. */
+    { name: "firstGroup", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+    /** Its groups. */
+    { name: "groupCount", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+    /** Its level (0 the finest). */
+    { name: "level", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+    /** Its bytes in the pool. */
+    { name: "bytes", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+    /** Core-private: its byte offset in the cluster pool plus 1; 0 while not in the pool. */
+    { name: "poolOffset", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "core", heat: "cold", group: null, loops: [] },
+    /**
+     * The last frame (the core's frame number) a view wanted one of its groups and found it not resident: the
+     * streaming request. 0: never.
+     */
+    { name: "wanted", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "core", heat: "cold", group: null, loops: ["clusters"] },
+    /** The last frame a view drew one of its groups (eviction takes the least recently drawn). 0: never. */
+    { name: "drawn", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "core", heat: "cold", group: null, loops: ["clusters"] },
+  ],
+  /** A column's index: what `table_column_ptr` takes. */
+  column: {
+    dirty: 0,
+    gen: 1,
+    flags: 2,
+    model: 3,
+    index: 4,
+    firstGroup: 5,
+    groupCount: 6,
+    level: 7,
+    bytes: 8,
+    poolOffset: 9,
+    wanted: 10,
+    drawn: 11,
+  },
+  /** What Rust's layout rule gives at 1000 rows, for the test of `columnOffsets`. */
+  check: { capacity: 1000, offsets: [0, 1008, 3008, 5008, 9008, 13008, 17008, 19008, 20016, 24016, 28016, 32016], bytes: 36016 },
+} as const;
+
+/**
+ * Revision 11 (task D8c′). The crowd archetype table (id 26): one row a crowd archetype, its meshes by LOD slot
+ * and its impostor card (`render/crowds/`, `babylon/crowdDraws.ts`). `Capacities.crowd_archetypes` rows.
+ */
+export const CROWD_ARCHETYPE = {
+  name: "CrowdArchetype",
+  id: 26,
+  kind: "row",
+  rows: "u32",
+  alignment: 16,
+  /** Dirty groups: the bit a write of a column sets in `dirty`. */
+  groups: {
+    ALL: 0x1,
+  },
+  columns: [
+    /** Mask of the dirty groups written since the log was last read; the core clears it. */
+    { name: "dirty", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "both", heat: "hot", group: null, loops: ["log"] },
+    /** The row's generation: bumped when the core frees it, so a stale handle is refused. */
+    { name: "gen", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "core", heat: "cold", group: null, loops: ["write_check"] },
+    /** Bit set of `crowd_archetype_flags`: live, casts. */
+    { name: "flags", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "ts", heat: "hot", group: "ALL", loops: ["crowds"] },
+    /** `MeshId`s by `CROWD_LOD_*` slot (LOD0, LOD1, far, vertex-animated, impostor card); 0: no such slot. */
+    { name: "meshes", scalar: "u32", lanes: 5, stride: 20, alignment: 16, writer: "ts", heat: "hot", group: "ALL", loops: ["crowds"] },
+    /** The material row its meshes draw with. */
+    { name: "material", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+    /** The impostor card's material row (`shading_model::IMPOSTOR`); 0: none. */
+    { name: "impostorMaterial", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+    /** Metres from the eye past which LOD1 draws (15 by default, `rules.ts`). */
+    { name: "lod1", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "hot", group: "ALL", loops: ["crowds"] },
+    /** Metres past which no agent draws. */
+    { name: "maxDistance", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "hot", group: "ALL", loops: ["crowds"] },
+    /** An agent's bounding radius and height, metres (the cull's sphere and the shadow box). */
+    { name: "size", scalar: "f32", lanes: 2, stride: 8, alignment: 16, writer: "ts", heat: "hot", group: "ALL", loops: ["crowds"] },
+    /**
+     * **Reserved for task D8c′:** the handle of the baked clips' and bones' records (`CLIP`, `BONE`) as they
+     * cross to the core; 0 until then.
+     */
+    { name: "clips", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+  ],
+  /** A column's index: what `table_column_ptr` takes. */
+  column: {
+    dirty: 0,
+    gen: 1,
+    flags: 2,
+    meshes: 3,
+    material: 4,
+    impostorMaterial: 5,
+    lod1: 6,
+    maxDistance: 7,
+    size: 8,
+    clips: 9,
+  },
+  /** What Rust's layout rule gives at 1000 rows, for the test of `columnOffsets`. */
+  check: { capacity: 1000, offsets: [0, 1008, 3008, 5008, 25008, 29008, 33008, 37008, 41008, 49008], bytes: 53008 },
+} as const;
+
+/**
+ * Revision 11 (task D8c′). The crowd agents (id 27; a list): rewritten whole each frame by TypeScript,
+ * `FrameSettings.crowd_agent_count` rows, the 32-byte agent row of `render/crowds/layout.ts` as columns (the world
+ * matrix is made from `position` and `heading` on the GPU, as Babylon's fill makes it). The agent rows of the
+ * frame before are the core's to keep. `Capacities.crowd_agents` rows.
+ */
+export const CROWD_AGENT = {
+  name: "CrowdAgent",
+  id: 27,
+  kind: "list",
+  rows: "u32",
+  alignment: 16,
+  /** A list has no dirty group: one writer rewrites it whole each frame. */
+  groups: {
+  },
+  columns: [
+    /** Its position, origin-relative metres. */
+    { name: "position", scalar: "f32", lanes: 3, stride: 12, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["crowds"] },
+    /** Its heading, radians about +Y. */
+    { name: "heading", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["crowds"] },
+    /** Its clips: A in the low 16 bits, B in the high. */
+    { name: "clips", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["crowds"] },
+    /** Its clips' phases: A's and B's, unorm16 each, A low. */
+    { name: "phases", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["crowds"] },
+    /**
+     * Its look, a byte each from the low: the clips' blend, its variant, its tier (`CROWD` tiers 0 promoted to 4
+     * impostor), its fade.
+     */
+    { name: "look", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["crowds"] },
+    /** Its archetype, a row of the crowd archetype table. */
+    { name: "archetype", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["crowds"] },
+    /** Bit set of `crowd_agent_flags`: hidden, casts, new. */
+    { name: "flags", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["crowds"] },
+  ],
+  /** A column's index: what `table_column_ptr` takes. */
+  column: {
+    position: 0,
+    heading: 1,
+    clips: 2,
+    phases: 3,
+    look: 4,
+    archetype: 5,
+    flags: 6,
+  },
+  /** What Rust's layout rule gives at 1000 rows, for the test of `columnOffsets`. */
+  check: { capacity: 1000, offsets: [0, 12000, 16000, 20000, 24000, 28000, 30000], bytes: 32000 },
+} as const;
+
+/**
+ * Revision 11 (task D17a). The terrain table (id 28): one row a terrain tile, its height texture and its splat
+ * surface (`plugins/terrain/runtime/`, `babylon/terrain/`). Its patches are the patch list's rows that name it.
+ * `Capacities.terrains` rows.
+ */
+export const TERRAIN = {
+  name: "Terrain",
+  id: 28,
+  kind: "row",
+  rows: "u32",
+  alignment: 16,
+  /** Dirty groups: the bit a write of a column sets in `dirty`. */
+  groups: {
+    ALL: 0x1,
+  },
+  columns: [
+    /** Mask of the dirty groups written since the log was last read; the core clears it. */
+    { name: "dirty", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "both", heat: "hot", group: null, loops: ["log"] },
+    /** The row's generation: bumped when the core frees it, so a stale handle is refused. */
+    { name: "gen", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "core", heat: "cold", group: null, loops: ["write_check"] },
+    /** Bit set of `terrain_flags`: live, casts, albedo, normal. */
+    { name: "flags", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "ts", heat: "hot", group: "ALL", loops: ["terrain"] },
+    /** x, y, z of the tile's corner (its least x and z, height 0), origin-relative metres; w unused. */
+    { name: "origin", scalar: "f32", lanes: 4, stride: 16, alignment: 16, writer: "ts", heat: "hot", group: "ALL", loops: ["terrain"] },
+    /**
+     * The tile's size along x and z in metres, its height range in metres (a sample's metres are its value over
+     * 65,535 times this), and its heightmap's resolution in samples a side (2ⁿ + 1).
+     */
+    { name: "size", scalar: "f32", lanes: 4, stride: 16, alignment: 16, writer: "ts", heat: "hot", group: "ALL", loops: ["terrain"] },
+    /**
+     * The height texture, a `TextureId` of the core's texture table: an RGBA8 data texture, each sample's high
+     * byte in red and low byte in green (Babylon's RG8), read at the nearest texel.
+     */
+    { name: "height", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+    /**
+     * The two splat maps (`TextureId`s, RGBA8, four layers' weights each, layer `4m + channel`); 0: none (a
+     * second map's absence reads black).
+     */
+    { name: "splat", scalar: "u32", lanes: 2, stride: 8, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+    /** The layers' albedo array (`TextureId`, a layer a splat layer, mask in alpha); read with `HAS_ALBEDO`. */
+    { name: "albedo", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+    /** The layers' normal map array (`TextureId`); read with `HAS_NORMAL`. */
+    { name: "normal", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+    /** Splat layers, 0 to `TERRAIN_LAYERS_MOST` (8). */
+    { name: "layerCount", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+    /** A vec4 a layer: tint r, g, b, then tiling (metres a repeat); layers from `layer_count` on are not read. */
+    { name: "layers", scalar: "f32", lanes: 32, stride: 128, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+    /** The cosine of the slope angle past which a layer is sampled triplanar (`triplanarAngle`, 45° by default). */
+    { name: "triplanar", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+    /** The ECS entity id of the terrain's node (the TypeScript side owns it). */
+    { name: "owner", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+  ],
+  /** A column's index: what `table_column_ptr` takes. */
+  column: {
+    dirty: 0,
+    gen: 1,
+    flags: 2,
+    origin: 3,
+    size: 4,
+    height: 5,
+    splat: 6,
+    albedo: 7,
+    normal: 8,
+    layerCount: 9,
+    layers: 10,
+    triplanar: 11,
+    owner: 12,
+  },
+  /** What Rust's layout rule gives at 1000 rows, for the test of `columnOffsets`. */
+  check: { capacity: 1000, offsets: [0, 1008, 3008, 5008, 21008, 37008, 41008, 49008, 53008, 57008, 58016, 186016, 190016], bytes: 194016 },
+} as const;
+
+/**
+ * Revision 11 (task D17a). The terrain patches (id 29; a list): the patches the quadtree selected this frame,
+ * rewritten whole by TypeScript, `FrameSettings.terrain_patch_count` rows (`quadtree.ts`' `PatchSelection`, which
+ * Babylon draws as one thin instance a patch, `terrainDrawing.ts`). `Capacities.terrain_patches` rows.
+ */
+export const TERRAIN_PATCH = {
+  name: "TerrainPatch",
+  id: 29,
+  kind: "list",
+  rows: "u32",
+  alignment: 16,
+  /** A list has no dirty group: one writer rewrites it whole each frame. */
+  groups: {
+  },
+  columns: [
+    /** Its terrain, a row of the terrain table. */
+    { name: "terrain", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["terrain"] },
+    /** x and z of its corner, origin-relative metres. */
+    { name: "origin", scalar: "f32", lanes: 2, stride: 8, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["terrain"] },
+    /** Metres a side (its 32 cells' span). */
+    { name: "span", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["terrain"] },
+    /** Its skirt's depth, metres. */
+    { name: "skirt", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["terrain"] },
+    /** Its lowest and highest height, shares (0 to 1) of the terrain's height range. */
+    { name: "range", scalar: "f32", lanes: 2, stride: 8, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["terrain"] },
+    /** Its quadtree level. */
+    { name: "level", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["terrain"] },
+    /** Bits of `patch_stitch`. */
+    { name: "stitch", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["terrain"] },
+  ],
+  /** A column's index: what `table_column_ptr` takes. */
+  column: {
+    terrain: 0,
+    origin: 1,
+    span: 2,
+    skirt: 3,
+    range: 4,
+    level: 5,
+    stitch: 6,
+  },
+  /** What Rust's layout rule gives at 1000 rows, for the test of `columnOffsets`. */
+  check: { capacity: 1000, offsets: [0, 4000, 12000, 16000, 20000, 28000, 29008], bytes: 30008 },
+} as const;
+
+/**
+ * Revision 11 (task D17a). The terrain details (id 30): one row a detail chunk of one detail kind (a 64-metre
+ * chunk's instances of a kind, which Babylon draws as one instance buffer, `detailField.ts`), placed on the CPU.
+ * `Capacities.terrain_details` rows.
+ */
+export const TERRAIN_DETAIL = {
+  name: "TerrainDetail",
+  id: 30,
+  kind: "row",
+  rows: "u32",
+  alignment: 16,
+  /** Dirty groups: the bit a write of a column sets in `dirty`. */
+  groups: {
+    ALL: 0x1,
+  },
+  columns: [
+    /** Mask of the dirty groups written since the log was last read; the core clears it. */
+    { name: "dirty", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "both", heat: "hot", group: null, loops: ["log"] },
+    /** The row's generation: bumped when the core frees it, so a stale handle is refused. */
+    { name: "gen", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "core", heat: "cold", group: null, loops: ["write_check"] },
+    /** Bit set of `terrain_detail_flags`: live, casts. */
+    { name: "flags", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "ts", heat: "hot", group: "ALL", loops: ["terrain"] },
+    /** Its terrain, a row of the terrain table. */
+    { name: "terrain", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "hot", group: "ALL", loops: ["terrain"] },
+    /** The chunk's box: min x, y, z, max x, y, z, origin-relative metres. */
+    { name: "bounds", scalar: "f32", lanes: 6, stride: 24, alignment: 16, writer: "ts", heat: "hot", group: "ALL", loops: ["terrain"] },
+    /**
+     * Metres past which its instances do not draw (the kind's distance times the tier's `detailDistance`); they
+     * fade over the last fifth.
+     */
+    { name: "distance", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "hot", group: "ALL", loops: ["terrain"] },
+    /** Its kind's mesh (`builtin:grass` or a model's), a `MeshId`. */
+    { name: "mesh", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+    /** Its kind's material row. */
+    { name: "material", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+    /** Its kind's healthy colour (linear rgb; w unused). */
+    { name: "healthy", scalar: "f32", lanes: 4, stride: 16, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+    /** Its kind's dry colour (linear rgb; w unused). */
+    { name: "dry", scalar: "f32", lanes: 4, stride: 16, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+    /** Its instances. */
+    { name: "instanceCount", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+    /**
+     * **Reserved for task D17a:** the handle of its instances' bytes (a local matrix and four values each, 80
+     * bytes) as they cross to the core; 0 until then.
+     */
+    { name: "instances", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+    /** Its kind's index in its terrain (0 to 63). */
+    { name: "kind", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+  ],
+  /** A column's index: what `table_column_ptr` takes. */
+  column: {
+    dirty: 0,
+    gen: 1,
+    flags: 2,
+    terrain: 3,
+    bounds: 4,
+    distance: 5,
+    mesh: 6,
+    material: 7,
+    healthy: 8,
+    dry: 9,
+    instanceCount: 10,
+    instances: 11,
+    kind: 12,
+  },
+  /** What Rust's layout rule gives at 1000 rows, for the test of `columnOffsets`. */
+  check: { capacity: 1000, offsets: [0, 1008, 3008, 5008, 9008, 33008, 37008, 41008, 45008, 61008, 77008, 81008, 85008], bytes: 86008 },
+} as const;
+
+/**
+ * Revision 11 (tasks D5a, D21′; ruling R99: bound in CM3, received in CM4). The lightmap table (id 31): one row a
+ * lightmap atlas (`render/lightmaps/`' `LightmapAtlas`), which a batch names in `Batch.lightmap`, by row.
+ * `Capacities.lightmaps` rows.
+ */
+export const LIGHTMAP = {
+  name: "Lightmap",
+  id: 31,
+  kind: "row",
+  rows: "u32",
+  alignment: 16,
+  /** Dirty groups: the bit a write of a column sets in `dirty`. */
+  groups: {
+    ALL: 0x1,
+  },
+  columns: [
+    /** Mask of the dirty groups written since the log was last read; the core clears it. */
+    { name: "dirty", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "both", heat: "hot", group: null, loops: ["log"] },
+    /** The row's generation: bumped when the core frees it, so a stale handle is refused. */
+    { name: "gen", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "core", heat: "cold", group: null, loops: ["write_check"] },
+    /** Bit set of `lightmap_flags`: live, directional, point. */
+    { name: "flags", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "ts", heat: "hot", group: "ALL", loops: ["lists"] },
+    /** The light texture, RGBD (`TextureId`): the irradiance is `pow(rgb, 2.2) / max(a, 1/255) × scale`. */
+    { name: "light", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+    /**
+     * The direction texture (`TextureId`): rgb the direction × 0.5 + 0.5, a the normalising term; read with
+     * `DIRECTIONAL`.
+     */
+    { name: "direction", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+    /** The RGBD scale: a power of two, at least 1 (`rgbdScaleFor`; Babylon compiles it as a define). */
+    { name: "scale", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+  ],
+  /** A column's index: what `table_column_ptr` takes. */
+  column: {
+    dirty: 0,
+    gen: 1,
+    flags: 2,
+    light: 3,
+    direction: 4,
+    scale: 5,
+  },
+  /** What Rust's layout rule gives at 1000 rows, for the test of `columnOffsets`. */
+  check: { capacity: 1000, offsets: [0, 1008, 3008, 5008, 9008, 13008], bytes: 17008 },
+} as const;
+
 /** Every table, in declaration order; a table's id is its `id`, which `table_column_ptr` takes. */
 export const TABLES = [
   DRAWABLE,
@@ -3705,6 +4683,17 @@ export const TABLES = [
   OVERLAY_RANGE,
   LOD_GROUP,
   VIEW_PARAMS,
+  SKIN_INSTANCE,
+  MORPH_WEIGHT,
+  STATIC_BLOCK,
+  CLUSTER_MODEL,
+  CLUSTER_PAGE,
+  CROWD_ARCHETYPE,
+  CROWD_AGENT,
+  TERRAIN,
+  TERRAIN_PATCH,
+  TERRAIN_DETAIL,
+  LIGHTMAP,
 ] as const;
 
 // ---------------------------------------------------------------------------------------------------------------------

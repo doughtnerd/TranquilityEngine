@@ -18,7 +18,8 @@
 //! - `PacketHeader`, a wire record.
 //! - The frame section: a `PacketSection` with `table = 0`, flagged `WHOLE`, then the page's `Capacities` and
 //!   `FrameSettings` records ([`CAPACITIES_AT`], [`SETTINGS_AT`]).
-//! - For each row table (1 to 5, then 14 to 16 and the LOD groups' 19: the scene's `ROW_TABLE_IDS`, in that order),
+//! - For each row table (1 to 5, then 14 to 16, the LOD groups' 19 and layout revision 11's object kinds' 21, 23 to 26,
+//!   28, 30 and 31: the scene's `ROW_TABLE_IDS`, in that order),
 //!   sections of written rows: the `PacketSection`, `row_index: u32[rows]`,
 //!   `dirty: u8[rows]` padded to 4, then for each column of `column_mask`, in declaration order, `rows` values padded
 //!   to 4. The rows of one section share one dirty mask, so a table has a section for each mask written, and a
@@ -31,7 +32,9 @@
 //! - The tables TypeScript rewrites each frame ([`frame_rows`]): the view inputs and the view, pass and cascade rows
 //!   (tables 6 to 9), then the overlay's two lists (17 and 18: `FrameSettings.overlay_vertex_count` and
 //!   `overlay_range_count` rows, the rows the editor filled, layout revision 7) and the views' parameters (20:
-//!   `view_count` rows, revision 7). One `WHOLE` section each, the frame's rows of every column TypeScript writes; a
+//!   `view_count` rows, revision 7), then layout revision 11's three lists (22 the morph weights, 27 the crowd agents, 29
+//!   the terrain patches: `FrameSettings.morph_weight_count`, `crowd_agent_count` and `terrain_patch_count` rows). One
+//!   `WHOLE` section each, the frame's rows of every column TypeScript writes; a
 //!   table with no row this frame has no section. The merge takes the later packet's sections of these whole
 //!   ([`merge`]).
 //!
@@ -548,7 +551,8 @@ impl Packet<'_> {
 
 /// How many rows of table `table` (0-based) without handles the frame holds: what TypeScript rewrote. The view
 /// inputs and the view, pass and cascade rows (5 to 8), the overlay's two lists (16 and 17: the rows the editor
-/// filled, layout revision 7) and the views' parameters (19: a row a view, revision 7). None of the core's lists.
+/// filled, layout revision 7), the views' parameters (19: a row a view, revision 7), and revision 11's morph weights,
+/// crowd agents and terrain patches (21, 26, 28: their `FrameSettings` counts). None of the core's lists.
 fn frame_rows(
     table: usize,
     capacities: &Capacities,
@@ -562,6 +566,10 @@ fn frame_rows(
         8 => u32::from(settings.cascade_count),
         16 => settings.overlay_vertex_count,
         17 => settings.overlay_range_count,
+        // layout revision 11's lists: the morph weights (22), the crowd agents (27), the terrain patches (29)
+        21 => settings.morph_weight_count,
+        26 => settings.crowd_agent_count,
+        28 => settings.terrain_patch_count,
         _ => 0,
     };
     rows.min(reserved)
@@ -572,6 +580,7 @@ const _: () = {
     assert!(FAMILY.tables[5].id == 6 && FAMILY.tables[8].id == 9);
     assert!(FAMILY.tables[16].id == 17 && FAMILY.tables[17].id == 18);
     assert!(FAMILY.tables[19].id == 20);
+    assert!(FAMILY.tables[21].id == 22 && FAMILY.tables[26].id == 27 && FAMILY.tables[28].id == 29);
 };
 
 fn pack_into(core: &mut Core, out: &mut [u8]) -> Option<usize> {
@@ -641,7 +650,7 @@ fn pack_into(core: &mut Core, out: &mut [u8]) -> Option<usize> {
 /// 668
 /// + for each row table: (rows written + rows freed) × (7 + ts_bytes) + (masks + 1) × (24 + 3 × (columns + 1))
 /// + for a row table read whole instead: 24 + high-water rows × (3 + ts_bytes) + 3 × columns
-/// + for tables 6 to 9, 17, 18 and 20 (each with rows this frame): 24 + the frame's rows × ts_bytes + 3 × columns
+/// + for tables 6 to 9, 17, 18, 20, 22, 27 and 29 (each with rows this frame): 24 + the frame's rows × ts_bytes + 3 × columns
 /// ```
 ///
 /// The page holds every number in it: it wrote the logs' counts and made the frees.

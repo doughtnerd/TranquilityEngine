@@ -23,7 +23,7 @@ extern "C" {
 #define RENDER_FAMILY_ID 32u
 #define RENDER_FAMILY_VERSION 1u
 /** The 32-bit FNV-1a hash of every descriptor below; the core's abi_version() returns the same number. */
-#define RENDER_ABI_VERSION 0xfa850107u
+#define RENDER_ABI_VERSION 0x2f5aa420u
 /** The header every record starts with: the opcode (uint16_t, the family id in the high byte), then the family's version (uint16_t). */
 #define RENDER_WIRE_HEADER_BYTES 4u
 #define RENDER_WIRE_HEADER_OPCODE 0u
@@ -619,6 +619,123 @@ typedef char render_check_scalars[(sizeof(float) == 4 && sizeof(double) == 8 && 
 /** Revision 10. The most directional lights with cascades a frame. */
 #define RENDER_CASCADED_LIGHTS_MOST 4u
 
+/** Revision 11. The skin instance table's id. */
+#define RENDER_TABLE_SKIN_INSTANCE 21u
+
+/** Revision 11. The morph weight list's id. */
+#define RENDER_TABLE_MORPH_WEIGHT 22u
+
+/** Revision 11. The static block table's id. */
+#define RENDER_TABLE_STATIC_BLOCK 23u
+
+/** Revision 11. The cluster model table's id. */
+#define RENDER_TABLE_CLUSTER_MODEL 24u
+
+/** Revision 11. The cluster page table's id. */
+#define RENDER_TABLE_CLUSTER_PAGE 25u
+
+/** Revision 11. The crowd archetype table's id. */
+#define RENDER_TABLE_CROWD_ARCHETYPE 26u
+
+/** Revision 11. The crowd agent list's id. */
+#define RENDER_TABLE_CROWD_AGENT 27u
+
+/** Revision 11. The terrain table's id. */
+#define RENDER_TABLE_TERRAIN 28u
+
+/** Revision 11. The terrain patch list's id. */
+#define RENDER_TABLE_TERRAIN_PATCH 29u
+
+/** Revision 11. The terrain detail table's id. */
+#define RENDER_TABLE_TERRAIN_DETAIL 30u
+
+/** Revision 11. The lightmap table's id. */
+#define RENDER_TABLE_LIGHTMAP 31u
+
+/** Revision 11. `Drawable.occlusion_role`: an HLOD proxy, which occludes with its occluder only while its block is whole. */
+#define RENDER_OCCLUSION_ROLE_PROXY 4u
+
+/** Revision 11. `PassTime.pass_name` of the skin and morph kernel (`core / skin`). */
+#define RENDER_PASS_NAME_SKIN 80u
+
+/** Revision 11. The GPU instance cull (`core / instanceCull`). */
+#define RENDER_PASS_NAME_INSTANCE_CULL 81u
+
+/** Revision 11. The depth pyramid's build (`core / pyramid`). */
+#define RENDER_PASS_NAME_PYRAMID 82u
+
+/** Revision 11. The clusters' early pass (`core / clustersEarly`). */
+#define RENDER_PASS_NAME_CLUSTERS_EARLY 83u
+
+/** Revision 11. The clusters' late pass (`core / clustersLate`). */
+#define RENDER_PASS_NAME_CLUSTERS_LATE 84u
+
+/** Revision 11. The clusters' shadow cull (`core / clusterShadowCull`). */
+#define RENDER_PASS_NAME_CLUSTER_SHADOW_CULL 85u
+
+/** Revision 11. The crowds' shadow cull (`core / crowdShadowCull`). */
+#define RENDER_PASS_NAME_CROWD_SHADOW_CULL 86u
+
+/** Revision 11. The crowds' cull, palettes and bins (`core / crowds`). */
+#define RENDER_PASS_NAME_CROWDS 87u
+
+/** Revision 11. The terrain's patches (`core / terrain`). */
+#define RENDER_PASS_NAME_TERRAIN 88u
+
+/** Revision 11. The terrain's details (`core / terrainDetails`). */
+#define RENDER_PASS_NAME_TERRAIN_DETAILS 89u
+
+/** Revision 11. The hair depth prepass (`core / hairPrepass`). */
+#define RENDER_PASS_NAME_HAIR_PREPASS 90u
+
+/** Revision 11. `Material.shading_model`: the built-in surface. */
+#define RENDER_SHADING_MODEL_DEFAULT 0u
+
+/** Revision 11. `Material.shading_model`: unlit. */
+#define RENDER_SHADING_MODEL_UNLIT 1u
+
+/** Revision 11. `Material.shading_model`: hair. */
+#define RENDER_SHADING_MODEL_HAIR 2u
+
+/** Revision 11. `Material.shading_model`: skin. */
+#define RENDER_SHADING_MODEL_SKIN 3u
+
+/** Revision 11. `Material.shading_model`: eye. */
+#define RENDER_SHADING_MODEL_EYE 4u
+
+/** Revision 11. `Material.shading_model`: subsurface. */
+#define RENDER_SHADING_MODEL_SUBSURFACE 5u
+
+/** Revision 11. `Material.shading_model`: sprite. */
+#define RENDER_SHADING_MODEL_SPRITE 6u
+
+/** Revision 11. `Material.shading_model`: an impostor card. */
+#define RENDER_SHADING_MODEL_IMPOSTOR 7u
+
+/** Revision 11. Bytes of one morph target's delta for one vertex: position and normal deltas, f32 xyz each. */
+#define RENDER_MORPH_DELTA_STRIDE 24u
+
+/** Revision 11. Bytes of one vertex of the skin output stream: position, normal, tangent, f32 x 4 each. */
+#define RENDER_SKIN_OUTPUT_STRIDE 48u
+
+/** Revision 11. `CrowdArchetype.meshes`' slot of the near skinned mesh. */
+#define RENDER_CROWD_LOD_LOD0 0u
+
+/** Revision 11. The slot of the skinned mesh past `lod1`. */
+#define RENDER_CROWD_LOD_LOD1 1u
+
+/** Revision 11. The slot of the far skinned mesh. */
+#define RENDER_CROWD_LOD_FAR 2u
+
+/** Revision 11. The slot of the vertex-animated mesh. */
+#define RENDER_CROWD_LOD_VAT 3u
+
+/** Revision 11. The slot of the impostor card. */
+#define RENDER_CROWD_LOD_IMPOSTOR 4u
+
+/** Revision 11. The most splat layers a terrain blends. */
+#define RENDER_TERRAIN_LAYERS_MOST 8u
+
 /* ------------------------------------------------------------------------------------------------------------------
  * Flag bits
  */
@@ -714,6 +831,13 @@ typedef char render_check_scalars[(sizeof(float) == 4 && sizeof(double) == 8 && 
  * whose host draws and calls the seams or the group.
  */
 #define RENDER_FRAME_FLAGS_CORE_FRAME 0x400u
+/**
+ * Revision 11 (task F25). The core culls the instances of the batches flagged `batch_flags::GPU_CULLED` on
+ * the GPU, against each view's planes and the depth pyramid of the frame before (ADR 0740,
+ * `render/visibility/gpuCulling.ts`), and draws those flagged `batch_flags::INDIRECT` from the arguments the
+ * cull writes. Read on a core frame only. Clear: every batch's instances are listed on the CPU, as before.
+ */
+#define RENDER_FRAME_FLAGS_GPU_CULLING 0x800u
 
 /** Bits of `PlanSummary.flags`. */
 /** A reserve of this frame's `frame_begin` was refused; the frame is skipped: no stage ran and the lists are empty (R35). */
@@ -754,6 +878,12 @@ typedef char render_check_scalars[(sizeof(float) == 4 && sizeof(double) == 8 && 
  * batch Babylon keeps): a cascade pass (kind 2) lists none of its instances; the casters pass still does.
  */
 #define RENDER_BATCH_FLAGS_HOST_CASTS 0x200u
+/**
+ * Revision 11 (task F25). With `GPU_CULLED`, on a frame with `frame_flags::GPU_CULLING`: the batch is drawn
+ * indirect, from the arguments the GPU cull writes (one indexed draw's arguments a submesh, its instance count
+ * the cull's), not from a CPU range. Clear: drawn from its range, as before.
+ */
+#define RENDER_BATCH_FLAGS_INDIRECT 0x400u
 
 /** Bits of `Mesh.flags` (`proof-layouts.md` section 2.3). */
 /** The row holds a mesh. */
@@ -1132,6 +1262,11 @@ typedef char render_check_scalars[(sizeof(float) == 4 && sizeof(double) == 8 && 
 #define RENDER_SURFACE_FLAGS_NORMAL_MAP_GREEN_DOWN 0x4u
 /** A transparent surface that also lays depth first (Babylon's `needDepthPrePass`). */
 #define RENDER_SURFACE_FLAGS_DEPTH_PREPASS_TRANSPARENT 0x8u
+/**
+ * Revision 11 (tasks D18?, D3?). The cutout is tested against a hashed threshold instead of `alpha_cutoff`
+ * alone (`render/hashedAlpha.ts`: hair always, and a cutout under TAA), so its edge is dithered.
+ */
+#define RENDER_SURFACE_FLAGS_HASHED_ALPHA 0x10u
 
 /**
  * Revision 8. The bits of one texture's sampler in `Material.sampler`, which holds four of these, one a texture,
@@ -1164,6 +1299,113 @@ typedef char render_check_scalars[(sizeof(float) == 4 && sizeof(double) == 8 && 
 /** Revision 9. `scissor` holds the scissor rectangle the draw was given; clear, none (not read). */
 #define RENDER_DRAW_LOG_FLAGS_SCISSOR_SET 0x8u
 
+/**
+ * Revision 11 (tasks D24, D14, D3?). Bits of `Mesh.streams`: the vertex streams a mesh has **beside** the one
+ * interleaved stream its `vertex_layout` names, each its own stream in the mesh's bytes (`mesh_alloc`), after the
+ * interleaved vertices and in this bit order, `vertex_count` entries each, 4-byte aligned ([`mesh_stream_bytes`]
+ * gives a stream's bytes a vertex). As the importer writes them (`models/animation/skinWeights.ts`,
+ * `skinData.ts`): a tangent is four `f32` (xyz and the handedness in w), a second UV set two `f32`, a colour four
+ * `f32` (linear rgba), joints `u16` and weights `f32` (normalised). 0: none, every mesh of revision 10.
+ */
+/** Tangents: `f32` x 4 (16 bytes a vertex). */
+#define RENDER_MESH_STREAMS_TANGENT 0x1u
+/** A second UV set (the lightmap's, `uvs2`): `f32` x 2 (8 bytes). */
+#define RENDER_MESH_STREAMS_UV2 0x2u
+/**
+ * Vertex colours in a stream of their own: `f32` x 4 (16 bytes). A mesh whose `vertex_layout` holds a colour
+ * (layouts 4 to 7) does not set it.
+ */
+#define RENDER_MESH_STREAMS_COLOR 0x4u
+/** Joints and weights: four influences, `u16` x 4 joints then `f32` x 4 weights (24 bytes a vertex). */
+#define RENDER_MESH_STREAMS_JOINTS 0x8u
+/**
+ * With `JOINTS`: eight influences (`skin.influences === 8`, `skinKernel.ts`' `influencesOf`), `u16` x 8 then
+ * `f32` x 8 (48 bytes a vertex). Without `JOINTS` it means nothing.
+ */
+#define RENDER_MESH_STREAMS_JOINTS_8 0x10u
+/**
+ * Morph deltas follow the other streams: `Mesh.morph_targets` targets, target-major, `MORPH_DELTA_STRIDE`
+ * (24) bytes a vertex a target (position delta xyz, normal delta xyz, `f32`; Babylon's kernel reads no
+ * tangent delta).
+ */
+#define RENDER_MESH_STREAMS_MORPHS 0x20u
+
+/** Revision 11 (task D14). Bits of `SkinInstance.flags`. */
+/** The row holds a skin instance. */
+#define RENDER_SKIN_FLAGS_LIVE 0x1u
+
+/** Revision 11 (task D24). Bits of `StaticBlock.flags`. */
+/** The row holds a block. */
+#define RENDER_STATIC_BLOCK_FLAGS_LIVE 0x1u
+/** The block is an HLOD proxy (`babylon/hlodProxies.ts`), not a loaded cell (`babylon/staticBlocks.ts`). */
+#define RENDER_STATIC_BLOCK_FLAGS_PROXY 0x2u
+
+/** Revision 11 (task D8b?). Bits of `ClusterModel.flags`. */
+/** The row holds a cluster model. */
+#define RENDER_CLUSTER_MODEL_FLAGS_LIVE 0x1u
+
+/** Revision 11 (task D8b?). Bits of `ClusterPage.flags`, the host's (`render/clusters/streaming.ts`). */
+/** The row holds a page. */
+#define RENDER_CLUSTER_PAGE_FLAGS_LIVE 0x1u
+/** The page's bytes are loaded and given to the core: its groups may draw (`tables.setPage`). */
+#define RENDER_CLUSTER_PAGE_FLAGS_RESIDENT 0x2u
+/** A root page: never evicted. */
+#define RENDER_CLUSTER_PAGE_FLAGS_PINNED 0x4u
+
+/** Revision 11 (task D8c?). Bits of `CrowdArchetype.flags`. */
+/** The row holds an archetype. */
+#define RENDER_CROWD_ARCHETYPE_FLAGS_LIVE 0x1u
+/** Its agents may cast (each agent's own `CASTS` still says whether it does). */
+#define RENDER_CROWD_ARCHETYPE_FLAGS_CASTS 0x2u
+
+/**
+ * Revision 11 (task D8c?). Bits of `CrowdAgent.flags`, the agent row's flags as `render/crowds/layout.ts` packs
+ * them.
+ */
+/** Not drawn. */
+#define RENDER_CROWD_AGENT_FLAGS_HIDDEN 0x1u
+/** Casts a shadow. */
+#define RENDER_CROWD_AGENT_FLAGS_CASTS 0x2u
+/** New this frame: its row of the frame before is not its own (no velocity). */
+#define RENDER_CROWD_AGENT_FLAGS_NEW 0x4u
+
+/** Revision 11 (task D17a). Bits of `Terrain.flags`. */
+/** The row holds a terrain tile. */
+#define RENDER_TERRAIN_FLAGS_LIVE 0x1u
+/** Its patches cast shadows. */
+#define RENDER_TERRAIN_FLAGS_CASTS 0x2u
+/** Its layers have albedo textures (`Terrain.albedo` is read; Babylon's info uniform `hasAlbedo`). */
+#define RENDER_TERRAIN_FLAGS_HAS_ALBEDO 0x4u
+/** Its layers have normal maps (`Terrain.normal` is read; `hasNormal`). */
+#define RENDER_TERRAIN_FLAGS_HAS_NORMAL 0x8u
+
+/**
+ * Revision 11 (task D17a). Bits of `TerrainPatch.stitch`: the edges whose neighbour is one level coarser, so
+ * the patch's mesh is the stitched one (`plugins/terrain/runtime/quadtree.ts`).
+ */
+/** The edge towards -x. */
+#define RENDER_PATCH_STITCH_NEG_X 0x1u
+/** The edge towards +x. */
+#define RENDER_PATCH_STITCH_POS_X 0x2u
+/** The edge towards -z. */
+#define RENDER_PATCH_STITCH_NEG_Z 0x4u
+/** The edge towards +z. */
+#define RENDER_PATCH_STITCH_POS_Z 0x8u
+
+/** Revision 11 (task D17a). Bits of `TerrainDetail.flags`. */
+/** The row holds a detail chunk. */
+#define RENDER_TERRAIN_DETAIL_FLAGS_LIVE 0x1u
+/** Its instances cast shadows (the detail kind's `castShadows`). */
+#define RENDER_TERRAIN_DETAIL_FLAGS_CASTS 0x2u
+
+/** Revision 11 (tasks D5a, D21?; ruling R99). Bits of `Lightmap.flags`. */
+/** The row holds a lightmap atlas. */
+#define RENDER_LIGHTMAP_FLAGS_LIVE 0x1u
+/** Directional: `Lightmap.direction` is read (`lightmapPlugin.ts`' `MYCO_LIGHTMAP_DIR`). */
+#define RENDER_LIGHTMAP_FLAGS_DIRECTIONAL 0x2u
+/** Read at the nearest texel (the bake's `"point"` filtering); clear, bilinear. Both at level 0. */
+#define RENDER_LIGHTMAP_FLAGS_POINT 0x4u
+
 /* ------------------------------------------------------------------------------------------------------------------
  * Records
  */
@@ -1175,7 +1417,7 @@ typedef char render_check_scalars[(sizeof(float) == 4 && sizeof(double) == 8 && 
 #define RENDER_FRAME_SETTINGS_OPCODE 0x2001u
 #define RENDER_FRAME_SETTINGS_VERSION 1u
 #define RENDER_FRAME_SETTINGS_STRIDE 520u
-#define RENDER_FRAME_SETTINGS_FIELD_COUNT 52u
+#define RENDER_FRAME_SETTINGS_FIELD_COUNT 57u
 #define RENDER_FRAME_SETTINGS_FRAME_OFFSET 4u
 #define RENDER_FRAME_SETTINGS_FRAME_SIZE 4u
 #define RENDER_FRAME_SETTINGS_FRAME_LANES 1u
@@ -1380,9 +1622,29 @@ typedef char render_check_scalars[(sizeof(float) == 4 && sizeof(double) == 8 && 
 #define RENDER_FRAME_SETTINGS_SHADOW_CASTER_THRESHOLD_SIZE 4u
 #define RENDER_FRAME_SETTINGS_SHADOW_CASTER_THRESHOLD_LANES 1u
 #define RENDER_FRAME_SETTINGS_SHADOW_CASTER_THRESHOLD_TYPE RENDER_SCALAR_F32
-#define RENDER_FRAME_SETTINGS_RESERVED_OFFSET 296u
-#define RENDER_FRAME_SETTINGS_RESERVED_SIZE 220u
-#define RENDER_FRAME_SETTINGS_RESERVED_LANES 55u
+#define RENDER_FRAME_SETTINGS_MORPH_WEIGHT_COUNT_OFFSET 296u
+#define RENDER_FRAME_SETTINGS_MORPH_WEIGHT_COUNT_SIZE 4u
+#define RENDER_FRAME_SETTINGS_MORPH_WEIGHT_COUNT_LANES 1u
+#define RENDER_FRAME_SETTINGS_MORPH_WEIGHT_COUNT_TYPE RENDER_SCALAR_U32
+#define RENDER_FRAME_SETTINGS_CROWD_AGENT_COUNT_OFFSET 300u
+#define RENDER_FRAME_SETTINGS_CROWD_AGENT_COUNT_SIZE 4u
+#define RENDER_FRAME_SETTINGS_CROWD_AGENT_COUNT_LANES 1u
+#define RENDER_FRAME_SETTINGS_CROWD_AGENT_COUNT_TYPE RENDER_SCALAR_U32
+#define RENDER_FRAME_SETTINGS_TERRAIN_PATCH_COUNT_OFFSET 304u
+#define RENDER_FRAME_SETTINGS_TERRAIN_PATCH_COUNT_SIZE 4u
+#define RENDER_FRAME_SETTINGS_TERRAIN_PATCH_COUNT_LANES 1u
+#define RENDER_FRAME_SETTINGS_TERRAIN_PATCH_COUNT_TYPE RENDER_SCALAR_U32
+#define RENDER_FRAME_SETTINGS_DETAIL_WIND_OFFSET 308u
+#define RENDER_FRAME_SETTINGS_DETAIL_WIND_SIZE 16u
+#define RENDER_FRAME_SETTINGS_DETAIL_WIND_LANES 4u
+#define RENDER_FRAME_SETTINGS_DETAIL_WIND_TYPE RENDER_SCALAR_F32
+#define RENDER_FRAME_SETTINGS_DETAIL_PULSE_OFFSET 324u
+#define RENDER_FRAME_SETTINGS_DETAIL_PULSE_SIZE 4u
+#define RENDER_FRAME_SETTINGS_DETAIL_PULSE_LANES 1u
+#define RENDER_FRAME_SETTINGS_DETAIL_PULSE_TYPE RENDER_SCALAR_F32
+#define RENDER_FRAME_SETTINGS_RESERVED_OFFSET 328u
+#define RENDER_FRAME_SETTINGS_RESERVED_SIZE 188u
+#define RENDER_FRAME_SETTINGS_RESERVED_LANES 47u
 #define RENDER_FRAME_SETTINGS_RESERVED_TYPE RENDER_SCALAR_U32
 typedef struct RenderFrameSettings {
     /** RENDER_FRAME_SETTINGS_OPCODE. */
@@ -1578,11 +1840,24 @@ typedef struct RenderFrameSettings {
      * a cascade row's `caster_size` w.
      */
     float shadow_caster_threshold;
+    /** Revision 11. Rows of the morph weight list (table 22) the host filled this frame (task D14). */
+    uint32_t morph_weight_count;
+    /** Revision 11. Rows of the crowd agent list (table 27) filled this frame (task D8c?). */
+    uint32_t crowd_agent_count;
+    /** Revision 11. Rows of the terrain patch list (table 29) filled this frame (task D17a). */
+    uint32_t terrain_patch_count;
+    /**
+     * Revision 11. The terrain details' wind (task D17a; `render/feature/terrain.ts`' per-frame values): its
+     * direction x and z (a unit vector in the ground plane), its strength and its turbulence.
+     */
+    float detail_wind[4];
+    /** Revision 11. The wind's pulse (gusts a second). */
+    float detail_pulse;
     /**
      * Reserved: the rest of the 512 payload bytes (revision 6 took 41 of the 114 words, revision 7 13 more,
-     * revision 8 one, revision 10 four).
+     * revision 8 one, revision 10 four, revision 11 eight).
      */
-    uint32_t reserved[55];
+    uint32_t reserved[47];
     uint8_t pad_1_[4];
 } RenderFrameSettings;
 typedef char render_check_frame_settings[(sizeof(RenderFrameSettings) == RENDER_FRAME_SETTINGS_STRIDE) ? 1 : -1];
@@ -1593,8 +1868,8 @@ typedef char render_check_frame_settings[(sizeof(RenderFrameSettings) == RENDER_
  */
 #define RENDER_CAPACITIES_OPCODE 0x2002u
 #define RENDER_CAPACITIES_VERSION 1u
-#define RENDER_CAPACITIES_STRIDE 96u
-#define RENDER_CAPACITIES_FIELD_COUNT 23u
+#define RENDER_CAPACITIES_STRIDE 140u
+#define RENDER_CAPACITIES_FIELD_COUNT 34u
 #define RENDER_CAPACITIES_DRAWABLES_OFFSET 4u
 #define RENDER_CAPACITIES_DRAWABLES_SIZE 4u
 #define RENDER_CAPACITIES_DRAWABLES_LANES 1u
@@ -1687,6 +1962,50 @@ typedef char render_check_frame_settings[(sizeof(RenderFrameSettings) == RENDER_
 #define RENDER_CAPACITIES_PALETTE_JOINTS_SIZE 4u
 #define RENDER_CAPACITIES_PALETTE_JOINTS_LANES 1u
 #define RENDER_CAPACITIES_PALETTE_JOINTS_TYPE RENDER_SCALAR_U32
+#define RENDER_CAPACITIES_SKIN_INSTANCES_OFFSET 96u
+#define RENDER_CAPACITIES_SKIN_INSTANCES_SIZE 4u
+#define RENDER_CAPACITIES_SKIN_INSTANCES_LANES 1u
+#define RENDER_CAPACITIES_SKIN_INSTANCES_TYPE RENDER_SCALAR_U32
+#define RENDER_CAPACITIES_MORPH_WEIGHTS_OFFSET 100u
+#define RENDER_CAPACITIES_MORPH_WEIGHTS_SIZE 4u
+#define RENDER_CAPACITIES_MORPH_WEIGHTS_LANES 1u
+#define RENDER_CAPACITIES_MORPH_WEIGHTS_TYPE RENDER_SCALAR_U32
+#define RENDER_CAPACITIES_STATIC_BLOCKS_OFFSET 104u
+#define RENDER_CAPACITIES_STATIC_BLOCKS_SIZE 4u
+#define RENDER_CAPACITIES_STATIC_BLOCKS_LANES 1u
+#define RENDER_CAPACITIES_STATIC_BLOCKS_TYPE RENDER_SCALAR_U32
+#define RENDER_CAPACITIES_CLUSTER_MODELS_OFFSET 108u
+#define RENDER_CAPACITIES_CLUSTER_MODELS_SIZE 4u
+#define RENDER_CAPACITIES_CLUSTER_MODELS_LANES 1u
+#define RENDER_CAPACITIES_CLUSTER_MODELS_TYPE RENDER_SCALAR_U32
+#define RENDER_CAPACITIES_CLUSTER_PAGES_OFFSET 112u
+#define RENDER_CAPACITIES_CLUSTER_PAGES_SIZE 4u
+#define RENDER_CAPACITIES_CLUSTER_PAGES_LANES 1u
+#define RENDER_CAPACITIES_CLUSTER_PAGES_TYPE RENDER_SCALAR_U32
+#define RENDER_CAPACITIES_CROWD_ARCHETYPES_OFFSET 116u
+#define RENDER_CAPACITIES_CROWD_ARCHETYPES_SIZE 4u
+#define RENDER_CAPACITIES_CROWD_ARCHETYPES_LANES 1u
+#define RENDER_CAPACITIES_CROWD_ARCHETYPES_TYPE RENDER_SCALAR_U32
+#define RENDER_CAPACITIES_CROWD_AGENTS_OFFSET 120u
+#define RENDER_CAPACITIES_CROWD_AGENTS_SIZE 4u
+#define RENDER_CAPACITIES_CROWD_AGENTS_LANES 1u
+#define RENDER_CAPACITIES_CROWD_AGENTS_TYPE RENDER_SCALAR_U32
+#define RENDER_CAPACITIES_TERRAINS_OFFSET 124u
+#define RENDER_CAPACITIES_TERRAINS_SIZE 4u
+#define RENDER_CAPACITIES_TERRAINS_LANES 1u
+#define RENDER_CAPACITIES_TERRAINS_TYPE RENDER_SCALAR_U32
+#define RENDER_CAPACITIES_TERRAIN_PATCHES_OFFSET 128u
+#define RENDER_CAPACITIES_TERRAIN_PATCHES_SIZE 4u
+#define RENDER_CAPACITIES_TERRAIN_PATCHES_LANES 1u
+#define RENDER_CAPACITIES_TERRAIN_PATCHES_TYPE RENDER_SCALAR_U32
+#define RENDER_CAPACITIES_TERRAIN_DETAILS_OFFSET 132u
+#define RENDER_CAPACITIES_TERRAIN_DETAILS_SIZE 4u
+#define RENDER_CAPACITIES_TERRAIN_DETAILS_LANES 1u
+#define RENDER_CAPACITIES_TERRAIN_DETAILS_TYPE RENDER_SCALAR_U32
+#define RENDER_CAPACITIES_LIGHTMAPS_OFFSET 136u
+#define RENDER_CAPACITIES_LIGHTMAPS_SIZE 4u
+#define RENDER_CAPACITIES_LIGHTMAPS_LANES 1u
+#define RENDER_CAPACITIES_LIGHTMAPS_TYPE RENDER_SCALAR_U32
 typedef struct RenderCapacities {
     /** RENDER_CAPACITIES_OPCODE. */
     uint16_t wire_opcode;
@@ -1742,6 +2061,28 @@ typedef struct RenderCapacities {
     uint32_t lod_groups;
     /** Revision 7. Joints the skin palette arena holds (`skin_palette_ptr`; 12 floats a joint, task B8). */
     uint32_t palette_joints;
+    /** Revision 11, appended. Skin instance table rows (table 21). */
+    uint32_t skin_instances;
+    /** Revision 11. Morph weight list rows (table 22). */
+    uint32_t morph_weights;
+    /** Revision 11. Static block table rows (table 23). */
+    uint32_t static_blocks;
+    /** Revision 11. Cluster model table rows (table 24). */
+    uint32_t cluster_models;
+    /** Revision 11. Cluster page table rows (table 25). */
+    uint32_t cluster_pages;
+    /** Revision 11. Crowd archetype table rows (table 26). */
+    uint32_t crowd_archetypes;
+    /** Revision 11. Crowd agent list rows (table 27). */
+    uint32_t crowd_agents;
+    /** Revision 11. Terrain table rows (table 28). */
+    uint32_t terrains;
+    /** Revision 11. Terrain patch list rows (table 29). */
+    uint32_t terrain_patches;
+    /** Revision 11. Terrain detail table rows (table 30). */
+    uint32_t terrain_details;
+    /** Revision 11. Lightmap table rows (table 31). */
+    uint32_t lightmaps;
 } RenderCapacities;
 typedef char render_check_capacities[(sizeof(RenderCapacities) == RENDER_CAPACITIES_STRIDE) ? 1 : -1];
 
@@ -2117,8 +2458,8 @@ typedef char render_check_error[(sizeof(RenderError) == RENDER_ERROR_STRIDE) ? 1
 /** `Diagnostics` (kind 11): the counters the host reads (`proof-layouts.md` section 4). Payload 128 B. */
 #define RENDER_DIAGNOSTICS_OPCODE 0x200bu
 #define RENDER_DIAGNOSTICS_VERSION 1u
-#define RENDER_DIAGNOSTICS_STRIDE 200u
-#define RENDER_DIAGNOSTICS_FIELD_COUNT 19u
+#define RENDER_DIAGNOSTICS_STRIDE 248u
+#define RENDER_DIAGNOSTICS_FIELD_COUNT 28u
 #define RENDER_DIAGNOSTICS_STALE_WRITES_OFFSET 4u
 #define RENDER_DIAGNOSTICS_STALE_WRITES_SIZE 4u
 #define RENDER_DIAGNOSTICS_STALE_WRITES_LANES 1u
@@ -2195,6 +2536,42 @@ typedef char render_check_error[(sizeof(RenderError) == RENDER_ERROR_STRIDE) ? 1
 #define RENDER_DIAGNOSTICS_SHADERS_MADE_SIZE 4u
 #define RENDER_DIAGNOSTICS_SHADERS_MADE_LANES 1u
 #define RENDER_DIAGNOSTICS_SHADERS_MADE_TYPE RENDER_SCALAR_U32
+#define RENDER_DIAGNOSTICS_GPU_CULLED_INSTANCES_OFFSET 200u
+#define RENDER_DIAGNOSTICS_GPU_CULLED_INSTANCES_SIZE 4u
+#define RENDER_DIAGNOSTICS_GPU_CULLED_INSTANCES_LANES 1u
+#define RENDER_DIAGNOSTICS_GPU_CULLED_INSTANCES_TYPE RENDER_SCALAR_U32
+#define RENDER_DIAGNOSTICS_INDIRECT_DRAWS_OFFSET 204u
+#define RENDER_DIAGNOSTICS_INDIRECT_DRAWS_SIZE 4u
+#define RENDER_DIAGNOSTICS_INDIRECT_DRAWS_LANES 1u
+#define RENDER_DIAGNOSTICS_INDIRECT_DRAWS_TYPE RENDER_SCALAR_U32
+#define RENDER_DIAGNOSTICS_SKINNED_VERTICES_OFFSET 208u
+#define RENDER_DIAGNOSTICS_SKINNED_VERTICES_SIZE 4u
+#define RENDER_DIAGNOSTICS_SKINNED_VERTICES_LANES 1u
+#define RENDER_DIAGNOSTICS_SKINNED_VERTICES_TYPE RENDER_SCALAR_U32
+#define RENDER_DIAGNOSTICS_CLUSTER_PAGES_DRAWN_OFFSET 212u
+#define RENDER_DIAGNOSTICS_CLUSTER_PAGES_DRAWN_SIZE 4u
+#define RENDER_DIAGNOSTICS_CLUSTER_PAGES_DRAWN_LANES 1u
+#define RENDER_DIAGNOSTICS_CLUSTER_PAGES_DRAWN_TYPE RENDER_SCALAR_U32
+#define RENDER_DIAGNOSTICS_CLUSTER_PAGES_REQUESTED_OFFSET 216u
+#define RENDER_DIAGNOSTICS_CLUSTER_PAGES_REQUESTED_SIZE 4u
+#define RENDER_DIAGNOSTICS_CLUSTER_PAGES_REQUESTED_LANES 1u
+#define RENDER_DIAGNOSTICS_CLUSTER_PAGES_REQUESTED_TYPE RENDER_SCALAR_U32
+#define RENDER_DIAGNOSTICS_CROWD_INSTANCES_OFFSET 220u
+#define RENDER_DIAGNOSTICS_CROWD_INSTANCES_SIZE 4u
+#define RENDER_DIAGNOSTICS_CROWD_INSTANCES_LANES 1u
+#define RENDER_DIAGNOSTICS_CROWD_INSTANCES_TYPE RENDER_SCALAR_U32
+#define RENDER_DIAGNOSTICS_TERRAIN_PATCHES_OFFSET 224u
+#define RENDER_DIAGNOSTICS_TERRAIN_PATCHES_SIZE 4u
+#define RENDER_DIAGNOSTICS_TERRAIN_PATCHES_LANES 1u
+#define RENDER_DIAGNOSTICS_TERRAIN_PATCHES_TYPE RENDER_SCALAR_U32
+#define RENDER_DIAGNOSTICS_TERRAIN_TILES_OFFSET 228u
+#define RENDER_DIAGNOSTICS_TERRAIN_TILES_SIZE 4u
+#define RENDER_DIAGNOSTICS_TERRAIN_TILES_LANES 1u
+#define RENDER_DIAGNOSTICS_TERRAIN_TILES_TYPE RENDER_SCALAR_U32
+#define RENDER_DIAGNOSTICS_RESERVED_KINDS_OFFSET 232u
+#define RENDER_DIAGNOSTICS_RESERVED_KINDS_SIZE 16u
+#define RENDER_DIAGNOSTICS_RESERVED_KINDS_LANES 4u
+#define RENDER_DIAGNOSTICS_RESERVED_KINDS_TYPE RENDER_SCALAR_U32
 typedef struct RenderDiagnostics {
     /** RENDER_DIAGNOSTICS_OPCODE. */
     uint16_t wire_opcode;
@@ -2264,6 +2641,24 @@ typedef struct RenderDiagnostics {
      * counted). The host takes the difference between two frames for `FrameStats.shadersMade`.
      */
     uint32_t shaders_made;
+    /** Revision 11 (task F25). Instances the GPU cull left out (frustum and pyramid), all views. */
+    uint32_t gpu_culled_instances;
+    /** Revision 11 (tasks F25, S0b). Indirect draws the frame made (every pass). */
+    uint32_t indirect_draws;
+    /** Revision 11 (task D14). Vertices the skin and morph kernel wrote. */
+    uint32_t skinned_vertices;
+    /** Revision 11 (task D8b?). Cluster pages a view drew from. */
+    uint32_t cluster_pages_drawn;
+    /** Revision 11 (task D8b?). Cluster pages a view wanted and found not resident (the streaming's requests). */
+    uint32_t cluster_pages_requested;
+    /** Revision 11 (task D8c?). Crowd agents drawn, every tier. */
+    uint32_t crowd_instances;
+    /** Revision 11 (task D17a). Terrain patches drawn (the patch list's rows the frame drew, every tile). */
+    uint32_t terrain_patches;
+    /** Revision 11 (task D17a). Terrain tiles (rows of the terrain table) with a patch drawn. */
+    uint32_t terrain_tiles;
+    /** Revision 11. Reserved for the kinds' counters a task finds it needs; zero. */
+    uint32_t reserved_kinds[4];
 } RenderDiagnostics;
 typedef char render_check_diagnostics[(sizeof(RenderDiagnostics) == RENDER_DIAGNOSTICS_STRIDE) ? 1 : -1];
 
@@ -3084,7 +3479,7 @@ static inline uint64_t render_column_offset(const uint32_t *stride, const uint32
 #define RENDER_DRAWABLE_KIND RENDER_TABLE_KIND_ROW
 #define RENDER_DRAWABLE_ROWS_TYPE RENDER_SCALAR_U32
 #define RENDER_DRAWABLE_ALIGNMENT 64u
-#define RENDER_DRAWABLE_COLUMN_COUNT 31u
+#define RENDER_DRAWABLE_COLUMN_COUNT 32u
 #define RENDER_DRAWABLE_GROUP_TRANSFORM 0x1u
 #define RENDER_DRAWABLE_GROUP_MESH 0x2u
 #define RENDER_DRAWABLE_GROUP_MATERIAL 0x4u
@@ -3453,12 +3848,28 @@ typedef uint8_t RenderDrawableOcclusionRole;
 #define RENDER_DRAWABLE_COL_OCCLUDER_HEAT RENDER_HEAT_HOT
 #define RENDER_DRAWABLE_COL_OCCLUDER_CHECK_OFFSET 370064u
 typedef uint32_t RenderDrawableOccluder;
-#define RENDER_DRAWABLE_CHECK_BYTES 374064u
+/**
+ * Revision 11 (task D24). The static block the drawable is a row of: a row (the handle's index, as
+ * `lod_group`) of the static block table (id 23), a loaded cell's or an HLOD proxy's; 0: none. A
+ * drawable of a block draws only where its `layer_mask` meets the block's, an HLOD proxy's with the block's
+ * `fade`. With this the table holds 32 columns, the most a packet section names.
+ */
+/*   cold, written by ts, read by: lists; dirty group: IDENTITY. */
+#define RENDER_DRAWABLE_COL_BLOCK 31u
+#define RENDER_DRAWABLE_COL_BLOCK_TYPE RENDER_SCALAR_U32
+#define RENDER_DRAWABLE_COL_BLOCK_LANES 1u
+#define RENDER_DRAWABLE_COL_BLOCK_SIZE 4u
+#define RENDER_DRAWABLE_COL_BLOCK_ALIGN 16u
+#define RENDER_DRAWABLE_COL_BLOCK_WRITER RENDER_WRITER_TS
+#define RENDER_DRAWABLE_COL_BLOCK_HEAT RENDER_HEAT_COLD
+#define RENDER_DRAWABLE_COL_BLOCK_CHECK_OFFSET 374064u
+typedef uint32_t RenderDrawableBlock;
+#define RENDER_DRAWABLE_CHECK_BYTES 378064u
 /** Where column `column` of the table starts for `capacity` rows; `column == RENDER_DRAWABLE_COLUMN_COUNT` gives the block's size. */
 static inline uint64_t render_drawable_column_offset(uint32_t column, uint32_t capacity) {
-    static const uint32_t stride[31] = {1u, 2u, 2u, 32u, 4u, 4u, 4u, 4u, 1u, 4u, 4u, 8u, 4u, 32u, 64u, 64u, 4u, 4u, 2u, 4u, 4u, 1u, 64u, 4u, 4u, 4u, 4u, 4u, 32u, 1u, 4u};
-    static const uint32_t align[31] = {16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 64u, 64u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u};
-    return render_column_offset(stride, align, 31u, column, capacity);
+    static const uint32_t stride[32] = {1u, 2u, 2u, 32u, 4u, 4u, 4u, 4u, 1u, 4u, 4u, 8u, 4u, 32u, 64u, 64u, 4u, 4u, 2u, 4u, 4u, 1u, 64u, 4u, 4u, 4u, 4u, 4u, 32u, 1u, 4u, 4u};
+    static const uint32_t align[32] = {16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 64u, 64u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u};
+    return render_column_offset(stride, align, 32u, column, capacity);
 }
 
 /** The batch table (id 2): one row for each distinct draw today's `MeshBatches` makes (`proof-layouts.md` 2.2). */
@@ -3466,7 +3877,7 @@ static inline uint64_t render_drawable_column_offset(uint32_t column, uint32_t c
 #define RENDER_BATCH_KIND RENDER_TABLE_KIND_ROW
 #define RENDER_BATCH_ROWS_TYPE RENDER_SCALAR_U32
 #define RENDER_BATCH_ALIGNMENT 16u
-#define RENDER_BATCH_COLUMN_COUNT 9u
+#define RENDER_BATCH_COLUMN_COUNT 10u
 #define RENDER_BATCH_GROUP_ALL 0x1u
 /** Mask of the dirty groups written since the log was last read; the core clears it. */
 /*   hot, written by both, read by: log; dirty group: none. */
@@ -3573,12 +3984,28 @@ typedef uint32_t RenderBatchFadeBatch;
 #define RENDER_BATCH_COL_MATERIAL_COUNT_HEAT RENDER_HEAT_COLD
 #define RENDER_BATCH_COL_MATERIAL_COUNT_CHECK_OFFSET 23008u
 typedef uint16_t RenderBatchMaterialCount;
-#define RENDER_BATCH_CHECK_BYTES 25008u
+/**
+ * Revision 11 (tasks D5a, D21?; ruling R99: bound in CM3, received in CM4). The lightmap atlas its instances
+ * read, a row (the handle's index) of the lightmap table (id 31), as Babylon binds a lightmap a batch
+ * (`lightmapPlugin.ts`); read with `batch_flags::LIGHTMAP`, each instance's rectangle in its `inst_st`. 0:
+ * none. (`Drawable.lightmap`, the proof's "texture id", stays unused.)
+ */
+/*   cold, written by ts, read by: -; dirty group: ALL. */
+#define RENDER_BATCH_COL_LIGHTMAP 9u
+#define RENDER_BATCH_COL_LIGHTMAP_TYPE RENDER_SCALAR_U32
+#define RENDER_BATCH_COL_LIGHTMAP_LANES 1u
+#define RENDER_BATCH_COL_LIGHTMAP_SIZE 4u
+#define RENDER_BATCH_COL_LIGHTMAP_ALIGN 16u
+#define RENDER_BATCH_COL_LIGHTMAP_WRITER RENDER_WRITER_TS
+#define RENDER_BATCH_COL_LIGHTMAP_HEAT RENDER_HEAT_COLD
+#define RENDER_BATCH_COL_LIGHTMAP_CHECK_OFFSET 25008u
+typedef uint32_t RenderBatchLightmap;
+#define RENDER_BATCH_CHECK_BYTES 29008u
 /** Where column `column` of the table starts for `capacity` rows; `column == RENDER_BATCH_COLUMN_COUNT` gives the block's size. */
 static inline uint64_t render_batch_column_offset(uint32_t column, uint32_t capacity) {
-    static const uint32_t stride[9] = {1u, 2u, 2u, 4u, 4u, 4u, 2u, 4u, 2u};
-    static const uint32_t align[9] = {16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u};
-    return render_column_offset(stride, align, 9u, column, capacity);
+    static const uint32_t stride[10] = {1u, 2u, 2u, 4u, 4u, 4u, 2u, 4u, 2u, 4u};
+    static const uint32_t align[10] = {16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u};
+    return render_column_offset(stride, align, 10u, column, capacity);
 }
 
 /** The mesh table (id 3): written when a mesh is created or its geometry changes (`proof-layouts.md` 2.3). */
@@ -3586,7 +4013,7 @@ static inline uint64_t render_batch_column_offset(uint32_t column, uint32_t capa
 #define RENDER_MESH_KIND RENDER_TABLE_KIND_ROW
 #define RENDER_MESH_ROWS_TYPE RENDER_SCALAR_U32
 #define RENDER_MESH_ALIGNMENT 16u
-#define RENDER_MESH_COLUMN_COUNT 16u
+#define RENDER_MESH_COLUMN_COUNT 20u
 #define RENDER_MESH_GROUP_ALL 0x1u
 /** Mask of the dirty groups written since the log was last read; the core clears it. */
 /*   hot, written by both, read by: log; dirty group: none. */
@@ -3767,12 +4194,66 @@ typedef uint32_t RenderMeshCpuGeomOffset;
 #define RENDER_MESH_COL_CPU_GEOM_LEN_HEAT RENDER_HEAT_COLD
 #define RENDER_MESH_COL_CPU_GEOM_LEN_CHECK_OFFSET 91024u
 typedef uint32_t RenderMeshCpuGeomLen;
-#define RENDER_MESH_CHECK_BYTES 95024u
+/**
+ * Revision 11. Bits of `mesh_streams`: the streams the mesh has beside its interleaved `vertex_layout`
+ * stream, in its bytes after the interleaved vertices, in bit order. 0: none (every mesh of revision 10).
+ */
+/*   cold, written by ts, read by: -; dirty group: ALL. */
+#define RENDER_MESH_COL_STREAMS 16u
+#define RENDER_MESH_COL_STREAMS_TYPE RENDER_SCALAR_U16
+#define RENDER_MESH_COL_STREAMS_LANES 1u
+#define RENDER_MESH_COL_STREAMS_SIZE 2u
+#define RENDER_MESH_COL_STREAMS_ALIGN 16u
+#define RENDER_MESH_COL_STREAMS_WRITER RENDER_WRITER_TS
+#define RENDER_MESH_COL_STREAMS_HEAT RENDER_HEAT_COLD
+#define RENDER_MESH_COL_STREAMS_CHECK_OFFSET 95024u
+typedef uint16_t RenderMeshStreams;
+/** Revision 11. Morph targets in its `MORPHS` stream; 0: none. */
+/*   cold, written by ts, read by: -; dirty group: ALL. */
+#define RENDER_MESH_COL_MORPH_TARGETS 17u
+#define RENDER_MESH_COL_MORPH_TARGETS_TYPE RENDER_SCALAR_U16
+#define RENDER_MESH_COL_MORPH_TARGETS_LANES 1u
+#define RENDER_MESH_COL_MORPH_TARGETS_SIZE 2u
+#define RENDER_MESH_COL_MORPH_TARGETS_ALIGN 16u
+#define RENDER_MESH_COL_MORPH_TARGETS_WRITER RENDER_WRITER_TS
+#define RENDER_MESH_COL_MORPH_TARGETS_HEAT RENDER_HEAT_COLD
+#define RENDER_MESH_COL_MORPH_TARGETS_CHECK_OFFSET 97024u
+typedef uint16_t RenderMeshMorphTargets;
+/**
+ * Revision 11. The cluster model of the mesh's clustered form, a row (the handle's index) of the cluster
+ * model table (id 24): a `CLUSTERED` drawable whose level-0 `mesh` this is draws through it in a pass flagged
+ * `pass_flags::CLUSTERS`. 0: none.
+ */
+/*   cold, written by ts, read by: -; dirty group: ALL. */
+#define RENDER_MESH_COL_CLUSTER_MODEL 18u
+#define RENDER_MESH_COL_CLUSTER_MODEL_TYPE RENDER_SCALAR_U32
+#define RENDER_MESH_COL_CLUSTER_MODEL_LANES 1u
+#define RENDER_MESH_COL_CLUSTER_MODEL_SIZE 4u
+#define RENDER_MESH_COL_CLUSTER_MODEL_ALIGN 16u
+#define RENDER_MESH_COL_CLUSTER_MODEL_WRITER RENDER_WRITER_TS
+#define RENDER_MESH_COL_CLUSTER_MODEL_HEAT RENDER_HEAT_COLD
+#define RENDER_MESH_COL_CLUSTER_MODEL_CHECK_OFFSET 99024u
+typedef uint32_t RenderMeshClusterModel;
+/**
+ * Revision 11. Core-private: where the mesh's streams are in the core's mesh arena (task D24 says how); 0
+ * until uploaded.
+ */
+/*   cold, written by core, read by: -; dirty group: none. */
+#define RENDER_MESH_COL_GPU_STREAMS 19u
+#define RENDER_MESH_COL_GPU_STREAMS_TYPE RENDER_SCALAR_U32
+#define RENDER_MESH_COL_GPU_STREAMS_LANES 1u
+#define RENDER_MESH_COL_GPU_STREAMS_SIZE 4u
+#define RENDER_MESH_COL_GPU_STREAMS_ALIGN 16u
+#define RENDER_MESH_COL_GPU_STREAMS_WRITER RENDER_WRITER_CORE
+#define RENDER_MESH_COL_GPU_STREAMS_HEAT RENDER_HEAT_COLD
+#define RENDER_MESH_COL_GPU_STREAMS_CHECK_OFFSET 103024u
+typedef uint32_t RenderMeshGpuStreams;
+#define RENDER_MESH_CHECK_BYTES 107024u
 /** Where column `column` of the table starts for `capacity` rows; `column == RENDER_MESH_COLUMN_COUNT` gives the block's size. */
 static inline uint64_t render_mesh_column_offset(uint32_t column, uint32_t capacity) {
-    static const uint32_t stride[16] = {1u, 2u, 2u, 2u, 1u, 1u, 4u, 4u, 24u, 4u, 2u, 32u, 4u, 4u, 4u, 4u};
-    static const uint32_t align[16] = {16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u};
-    return render_column_offset(stride, align, 16u, column, capacity);
+    static const uint32_t stride[20] = {1u, 2u, 2u, 2u, 1u, 1u, 4u, 4u, 24u, 4u, 2u, 32u, 4u, 4u, 4u, 4u, 2u, 2u, 4u, 4u};
+    static const uint32_t align[20] = {16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u};
+    return render_column_offset(stride, align, 20u, column, capacity);
 }
 
 /** The submesh table (id 4), written with its mesh (`proof-layouts.md` 2.3). */
@@ -3861,7 +4342,7 @@ static inline uint64_t render_submesh_column_offset(uint32_t column, uint32_t ca
 #define RENDER_MATERIAL_KIND RENDER_TABLE_KIND_ROW
 #define RENDER_MATERIAL_ROWS_TYPE RENDER_SCALAR_U32
 #define RENDER_MATERIAL_ALIGNMENT 16u
-#define RENDER_MATERIAL_COLUMN_COUNT 24u
+#define RENDER_MATERIAL_COLUMN_COUNT 26u
 #define RENDER_MATERIAL_GROUP_ALL 0x1u
 /** Mask of the dirty groups written since the log was last read; the core clears it. */
 /*   hot, written by both, read by: log; dirty group: none. */
@@ -4172,12 +4653,41 @@ typedef float RenderMaterialF0Factor;
 #define RENDER_MATERIAL_COL_UV_ROTATION_HEAT RENDER_HEAT_COLD
 #define RENDER_MATERIAL_COL_UV_ROTATION_CHECK_OFFSET 122032u
 typedef float RenderMaterialUvRotation;
-#define RENDER_MATERIAL_CHECK_BYTES 126032u
+/**
+ * Revision 11. One of `shading_model`: 0 the built-in surface (every row of revision 10), 1 unlit, 2 hair, 3
+ * skin, 4 eye, 5 subsurface, 6 sprite, 7 an impostor card.
+ */
+/*   cold, written by ts, read by: -; dirty group: ALL. */
+#define RENDER_MATERIAL_COL_SHADING_MODEL 24u
+#define RENDER_MATERIAL_COL_SHADING_MODEL_TYPE RENDER_SCALAR_U8
+#define RENDER_MATERIAL_COL_SHADING_MODEL_LANES 1u
+#define RENDER_MATERIAL_COL_SHADING_MODEL_SIZE 1u
+#define RENDER_MATERIAL_COL_SHADING_MODEL_ALIGN 16u
+#define RENDER_MATERIAL_COL_SHADING_MODEL_WRITER RENDER_WRITER_TS
+#define RENDER_MATERIAL_COL_SHADING_MODEL_HEAT RENDER_HEAT_COLD
+#define RENDER_MATERIAL_COL_SHADING_MODEL_CHECK_OFFSET 126032u
+typedef uint8_t RenderMaterialShadingModel;
+/**
+ * Revision 11. The shading model's values, two vec4 (`render/feature/slots.ts`' `shadingParams`): what
+ * `shading_model` names of each (an eye's iris, an impostor's frames); 0 for the built-in surface. Words the
+ * model names nothing for are reserved and zero.
+ */
+/*   cold, written by ts, read by: -; dirty group: ALL. */
+#define RENDER_MATERIAL_COL_SHADING_PARAMS 25u
+#define RENDER_MATERIAL_COL_SHADING_PARAMS_TYPE RENDER_SCALAR_F32
+#define RENDER_MATERIAL_COL_SHADING_PARAMS_LANES 8u
+#define RENDER_MATERIAL_COL_SHADING_PARAMS_SIZE 32u
+#define RENDER_MATERIAL_COL_SHADING_PARAMS_ALIGN 16u
+#define RENDER_MATERIAL_COL_SHADING_PARAMS_WRITER RENDER_WRITER_TS
+#define RENDER_MATERIAL_COL_SHADING_PARAMS_HEAT RENDER_HEAT_COLD
+#define RENDER_MATERIAL_COL_SHADING_PARAMS_CHECK_OFFSET 127040u
+typedef float RenderMaterialShadingParams[8];
+#define RENDER_MATERIAL_CHECK_BYTES 159040u
 /** Where column `column` of the table starts for `capacity` rows; `column == RENDER_MATERIAL_COLUMN_COUNT` gives the block's size. */
 static inline uint64_t render_material_column_offset(uint32_t column, uint32_t capacity) {
-    static const uint32_t stride[24] = {1u, 2u, 1u, 1u, 4u, 4u, 16u, 4u, 16u, 4u, 4u, 4u, 16u, 4u, 4u, 4u, 4u, 16u, 2u, 2u, 1u, 4u, 4u, 4u};
-    static const uint32_t align[24] = {16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u};
-    return render_column_offset(stride, align, 24u, column, capacity);
+    static const uint32_t stride[26] = {1u, 2u, 1u, 1u, 4u, 4u, 16u, 4u, 16u, 4u, 4u, 4u, 16u, 4u, 4u, 4u, 4u, 16u, 2u, 2u, 1u, 4u, 4u, 4u, 1u, 32u};
+    static const uint32_t align[26] = {16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u};
+    return render_column_offset(stride, align, 26u, column, capacity);
 }
 
 /**
@@ -6605,9 +7115,1340 @@ static inline uint64_t render_view_params_column_offset(uint32_t column, uint32_
     return render_column_offset(stride, align, 15u, column, capacity);
 }
 
+/**
+ * Revision 11 (task D14, ruling R93). The skin instance table (id 21): one row a skinned mesh instance the skin
+ * and morph kernel runs for once a frame, whose output stream every pass of its drawables reads (Babylon's
+ * `skinKernel.ts` and `skinRuns.ts`: one run a mesh instance, its LOD levels' drawables sharing the output). A
+ * drawable names it in `Drawable.skin_mesh_instance`, by row. `Capacities.skin_instances` rows.
+ */
+#define RENDER_SKIN_INSTANCE_TABLE_ID 21u
+#define RENDER_SKIN_INSTANCE_KIND RENDER_TABLE_KIND_ROW
+#define RENDER_SKIN_INSTANCE_ROWS_TYPE RENDER_SCALAR_U32
+#define RENDER_SKIN_INSTANCE_ALIGNMENT 16u
+#define RENDER_SKIN_INSTANCE_COLUMN_COUNT 10u
+#define RENDER_SKIN_INSTANCE_GROUP_ALL 0x1u
+/** Mask of the dirty groups written since the log was last read; the core clears it. */
+/*   hot, written by both, read by: log; dirty group: none. */
+#define RENDER_SKIN_INSTANCE_COL_DIRTY 0u
+#define RENDER_SKIN_INSTANCE_COL_DIRTY_TYPE RENDER_SCALAR_U8
+#define RENDER_SKIN_INSTANCE_COL_DIRTY_LANES 1u
+#define RENDER_SKIN_INSTANCE_COL_DIRTY_SIZE 1u
+#define RENDER_SKIN_INSTANCE_COL_DIRTY_ALIGN 16u
+#define RENDER_SKIN_INSTANCE_COL_DIRTY_WRITER RENDER_WRITER_BOTH
+#define RENDER_SKIN_INSTANCE_COL_DIRTY_HEAT RENDER_HEAT_HOT
+#define RENDER_SKIN_INSTANCE_COL_DIRTY_CHECK_OFFSET 0u
+typedef uint8_t RenderSkinInstanceDirty;
+/** The row's generation: bumped when the core frees it, so a stale handle is refused. */
+/*   cold, written by core, read by: write_check; dirty group: none. */
+#define RENDER_SKIN_INSTANCE_COL_GEN 1u
+#define RENDER_SKIN_INSTANCE_COL_GEN_TYPE RENDER_SCALAR_U16
+#define RENDER_SKIN_INSTANCE_COL_GEN_LANES 1u
+#define RENDER_SKIN_INSTANCE_COL_GEN_SIZE 2u
+#define RENDER_SKIN_INSTANCE_COL_GEN_ALIGN 16u
+#define RENDER_SKIN_INSTANCE_COL_GEN_WRITER RENDER_WRITER_CORE
+#define RENDER_SKIN_INSTANCE_COL_GEN_HEAT RENDER_HEAT_COLD
+#define RENDER_SKIN_INSTANCE_COL_GEN_CHECK_OFFSET 1008u
+typedef uint16_t RenderSkinInstanceGen;
+/** Bit set of `skin_flags`: live. */
+/*   hot, written by ts, read by: skin; dirty group: ALL. */
+#define RENDER_SKIN_INSTANCE_COL_FLAGS 2u
+#define RENDER_SKIN_INSTANCE_COL_FLAGS_TYPE RENDER_SCALAR_U16
+#define RENDER_SKIN_INSTANCE_COL_FLAGS_LANES 1u
+#define RENDER_SKIN_INSTANCE_COL_FLAGS_SIZE 2u
+#define RENDER_SKIN_INSTANCE_COL_FLAGS_ALIGN 16u
+#define RENDER_SKIN_INSTANCE_COL_FLAGS_WRITER RENDER_WRITER_TS
+#define RENDER_SKIN_INSTANCE_COL_FLAGS_HEAT RENDER_HEAT_HOT
+#define RENDER_SKIN_INSTANCE_COL_FLAGS_CHECK_OFFSET 3008u
+typedef uint16_t RenderSkinInstanceFlags;
+/**
+ * The `MeshId` whose streams the kernel reads (its interleaved position, normal and its `TANGENT`, `JOINTS`
+ * and `MORPHS` streams): the mesh of level 0, whose vertices every level shares.
+ */
+/*   hot, written by ts, read by: skin; dirty group: ALL. */
+#define RENDER_SKIN_INSTANCE_COL_MESH 3u
+#define RENDER_SKIN_INSTANCE_COL_MESH_TYPE RENDER_SCALAR_U32
+#define RENDER_SKIN_INSTANCE_COL_MESH_LANES 1u
+#define RENDER_SKIN_INSTANCE_COL_MESH_SIZE 4u
+#define RENDER_SKIN_INSTANCE_COL_MESH_ALIGN 16u
+#define RENDER_SKIN_INSTANCE_COL_MESH_WRITER RENDER_WRITER_TS
+#define RENDER_SKIN_INSTANCE_COL_MESH_HEAT RENDER_HEAT_HOT
+#define RENDER_SKIN_INSTANCE_COL_MESH_CHECK_OFFSET 5008u
+typedef uint32_t RenderSkinInstanceMesh;
+/**
+ * The palette's first joint in the palette arena (`skin_palette_ptr`, `Palettes.ts`' run; the header joint
+ * is 0, so 0 is none): the joints are `model x inverse bind`, 12 floats each. Its drawables' `skin_palette`.
+ */
+/*   hot, written by ts, read by: skin; dirty group: ALL. */
+#define RENDER_SKIN_INSTANCE_COL_PALETTE 4u
+#define RENDER_SKIN_INSTANCE_COL_PALETTE_TYPE RENDER_SCALAR_U32
+#define RENDER_SKIN_INSTANCE_COL_PALETTE_LANES 1u
+#define RENDER_SKIN_INSTANCE_COL_PALETTE_SIZE 4u
+#define RENDER_SKIN_INSTANCE_COL_PALETTE_ALIGN 16u
+#define RENDER_SKIN_INSTANCE_COL_PALETTE_WRITER RENDER_WRITER_TS
+#define RENDER_SKIN_INSTANCE_COL_PALETTE_HEAT RENDER_HEAT_HOT
+#define RENDER_SKIN_INSTANCE_COL_PALETTE_CHECK_OFFSET 9008u
+typedef uint32_t RenderSkinInstancePalette;
+/**
+ * Joints of its palette from `palette` (a joint index of the mesh's `JOINTS` stream at or past it reads the
+ * identity).
+ */
+/*   hot, written by ts, read by: skin; dirty group: ALL. */
+#define RENDER_SKIN_INSTANCE_COL_JOINTS 5u
+#define RENDER_SKIN_INSTANCE_COL_JOINTS_TYPE RENDER_SCALAR_U16
+#define RENDER_SKIN_INSTANCE_COL_JOINTS_LANES 1u
+#define RENDER_SKIN_INSTANCE_COL_JOINTS_SIZE 2u
+#define RENDER_SKIN_INSTANCE_COL_JOINTS_ALIGN 16u
+#define RENDER_SKIN_INSTANCE_COL_JOINTS_WRITER RENDER_WRITER_TS
+#define RENDER_SKIN_INSTANCE_COL_JOINTS_HEAT RENDER_HEAT_HOT
+#define RENDER_SKIN_INSTANCE_COL_JOINTS_CHECK_OFFSET 13008u
+typedef uint16_t RenderSkinInstanceJoints;
+/** The first of its morph weights in the morph weight list (id 22): an index into **this frame's** list. */
+/*   hot, written by ts, read by: skin; dirty group: ALL. */
+#define RENDER_SKIN_INSTANCE_COL_MORPH_FIRST 6u
+#define RENDER_SKIN_INSTANCE_COL_MORPH_FIRST_TYPE RENDER_SCALAR_U32
+#define RENDER_SKIN_INSTANCE_COL_MORPH_FIRST_LANES 1u
+#define RENDER_SKIN_INSTANCE_COL_MORPH_FIRST_SIZE 4u
+#define RENDER_SKIN_INSTANCE_COL_MORPH_FIRST_ALIGN 16u
+#define RENDER_SKIN_INSTANCE_COL_MORPH_FIRST_WRITER RENDER_WRITER_TS
+#define RENDER_SKIN_INSTANCE_COL_MORPH_FIRST_HEAT RENDER_HEAT_HOT
+#define RENDER_SKIN_INSTANCE_COL_MORPH_FIRST_CHECK_OFFSET 15008u
+typedef uint32_t RenderSkinInstanceMorphFirst;
+/**
+ * Its morph weights from `morph_first`, one a target of its mesh's (at most `Mesh.morph_targets`; a target
+ * past them weighs 0); 0: no morphs.
+ */
+/*   hot, written by ts, read by: skin; dirty group: ALL. */
+#define RENDER_SKIN_INSTANCE_COL_MORPH_COUNT 7u
+#define RENDER_SKIN_INSTANCE_COL_MORPH_COUNT_TYPE RENDER_SCALAR_U16
+#define RENDER_SKIN_INSTANCE_COL_MORPH_COUNT_LANES 1u
+#define RENDER_SKIN_INSTANCE_COL_MORPH_COUNT_SIZE 2u
+#define RENDER_SKIN_INSTANCE_COL_MORPH_COUNT_ALIGN 16u
+#define RENDER_SKIN_INSTANCE_COL_MORPH_COUNT_WRITER RENDER_WRITER_TS
+#define RENDER_SKIN_INSTANCE_COL_MORPH_COUNT_HEAT RENDER_HEAT_HOT
+#define RENDER_SKIN_INSTANCE_COL_MORPH_COUNT_CHECK_OFFSET 19008u
+typedef uint16_t RenderSkinInstanceMorphCount;
+/**
+ * Where its skinned vertices start in the core's skin output stream, in vertices of `SKIN_OUTPUT_STRIDE`
+ * (48) bytes; 0: not given yet (vertex 0 is reserved, as each of Babylon's output chunks reserves it).
+ */
+/*   cold, written by core, read by: skin; dirty group: none. */
+#define RENDER_SKIN_INSTANCE_COL_OUTPUT 8u
+#define RENDER_SKIN_INSTANCE_COL_OUTPUT_TYPE RENDER_SCALAR_U32
+#define RENDER_SKIN_INSTANCE_COL_OUTPUT_LANES 1u
+#define RENDER_SKIN_INSTANCE_COL_OUTPUT_SIZE 4u
+#define RENDER_SKIN_INSTANCE_COL_OUTPUT_ALIGN 16u
+#define RENDER_SKIN_INSTANCE_COL_OUTPUT_WRITER RENDER_WRITER_CORE
+#define RENDER_SKIN_INSTANCE_COL_OUTPUT_HEAT RENDER_HEAT_COLD
+#define RENDER_SKIN_INSTANCE_COL_OUTPUT_CHECK_OFFSET 21008u
+typedef uint32_t RenderSkinInstanceOutput;
+/** The ECS entity id of the renderer's node (the TypeScript side owns it). */
+/*   cold, written by ts, read by: -; dirty group: ALL. */
+#define RENDER_SKIN_INSTANCE_COL_OWNER 9u
+#define RENDER_SKIN_INSTANCE_COL_OWNER_TYPE RENDER_SCALAR_U32
+#define RENDER_SKIN_INSTANCE_COL_OWNER_LANES 1u
+#define RENDER_SKIN_INSTANCE_COL_OWNER_SIZE 4u
+#define RENDER_SKIN_INSTANCE_COL_OWNER_ALIGN 16u
+#define RENDER_SKIN_INSTANCE_COL_OWNER_WRITER RENDER_WRITER_TS
+#define RENDER_SKIN_INSTANCE_COL_OWNER_HEAT RENDER_HEAT_COLD
+#define RENDER_SKIN_INSTANCE_COL_OWNER_CHECK_OFFSET 25008u
+typedef uint32_t RenderSkinInstanceOwner;
+#define RENDER_SKIN_INSTANCE_CHECK_BYTES 29008u
+/** Where column `column` of the table starts for `capacity` rows; `column == RENDER_SKIN_INSTANCE_COLUMN_COUNT` gives the block's size. */
+static inline uint64_t render_skin_instance_column_offset(uint32_t column, uint32_t capacity) {
+    static const uint32_t stride[10] = {1u, 2u, 2u, 4u, 4u, 2u, 4u, 2u, 4u, 4u};
+    static const uint32_t align[10] = {16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u};
+    return render_column_offset(stride, align, 10u, column, capacity);
+}
+
+/**
+ * Revision 11 (task D14). The morph weights (id 22; a list): rewritten whole each frame by TypeScript,
+ * `FrameSettings.morph_weight_count` rows, each skin instance's from its `morph_first` (`SkinnedMeshRenderer.
+ * morphWeights`, a missing weight 0). `Capacities.morph_weights` rows.
+ */
+#define RENDER_MORPH_WEIGHT_TABLE_ID 22u
+#define RENDER_MORPH_WEIGHT_KIND RENDER_TABLE_KIND_LIST
+#define RENDER_MORPH_WEIGHT_ROWS_TYPE RENDER_SCALAR_U32
+#define RENDER_MORPH_WEIGHT_ALIGNMENT 16u
+#define RENDER_MORPH_WEIGHT_COLUMN_COUNT 1u
+/** The target's weight (Babylon's kernel skips a target of weight 0). */
+/*   hot, written by ts, read by: skin; dirty group: none. */
+#define RENDER_MORPH_WEIGHT_COL_WEIGHT 0u
+#define RENDER_MORPH_WEIGHT_COL_WEIGHT_TYPE RENDER_SCALAR_F32
+#define RENDER_MORPH_WEIGHT_COL_WEIGHT_LANES 1u
+#define RENDER_MORPH_WEIGHT_COL_WEIGHT_SIZE 4u
+#define RENDER_MORPH_WEIGHT_COL_WEIGHT_ALIGN 16u
+#define RENDER_MORPH_WEIGHT_COL_WEIGHT_WRITER RENDER_WRITER_TS
+#define RENDER_MORPH_WEIGHT_COL_WEIGHT_HEAT RENDER_HEAT_HOT
+#define RENDER_MORPH_WEIGHT_COL_WEIGHT_CHECK_OFFSET 0u
+typedef float RenderMorphWeightWeight;
+#define RENDER_MORPH_WEIGHT_CHECK_BYTES 4000u
+/** Where column `column` of the table starts for `capacity` rows; `column == RENDER_MORPH_WEIGHT_COLUMN_COUNT` gives the block's size. */
+static inline uint64_t render_morph_weight_column_offset(uint32_t column, uint32_t capacity) {
+    static const uint32_t stride[1] = {4u};
+    static const uint32_t align[1] = {16u};
+    return render_column_offset(stride, align, 1u, column, capacity);
+}
+
+/**
+ * Revision 11 (task D24). The static block table (id 23): one row a loaded partition cell's block
+ * (`babylon/staticBlocks.ts`, whose rows each make drawables of their own) or an HLOD proxy
+ * (`babylon/hlodProxies.ts`, `static_block_flags::PROXY`). Its drawables name it in `Drawable.block`, by row.
+ * `Capacities.static_blocks` rows.
+ */
+#define RENDER_STATIC_BLOCK_TABLE_ID 23u
+#define RENDER_STATIC_BLOCK_KIND RENDER_TABLE_KIND_ROW
+#define RENDER_STATIC_BLOCK_ROWS_TYPE RENDER_SCALAR_U32
+#define RENDER_STATIC_BLOCK_ALIGNMENT 16u
+#define RENDER_STATIC_BLOCK_COLUMN_COUNT 9u
+#define RENDER_STATIC_BLOCK_GROUP_ALL 0x1u
+/** Mask of the dirty groups written since the log was last read; the core clears it. */
+/*   hot, written by both, read by: log; dirty group: none. */
+#define RENDER_STATIC_BLOCK_COL_DIRTY 0u
+#define RENDER_STATIC_BLOCK_COL_DIRTY_TYPE RENDER_SCALAR_U8
+#define RENDER_STATIC_BLOCK_COL_DIRTY_LANES 1u
+#define RENDER_STATIC_BLOCK_COL_DIRTY_SIZE 1u
+#define RENDER_STATIC_BLOCK_COL_DIRTY_ALIGN 16u
+#define RENDER_STATIC_BLOCK_COL_DIRTY_WRITER RENDER_WRITER_BOTH
+#define RENDER_STATIC_BLOCK_COL_DIRTY_HEAT RENDER_HEAT_HOT
+#define RENDER_STATIC_BLOCK_COL_DIRTY_CHECK_OFFSET 0u
+typedef uint8_t RenderStaticBlockDirty;
+/** The row's generation: bumped when the core frees it, so a stale handle is refused. */
+/*   cold, written by core, read by: write_check; dirty group: none. */
+#define RENDER_STATIC_BLOCK_COL_GEN 1u
+#define RENDER_STATIC_BLOCK_COL_GEN_TYPE RENDER_SCALAR_U16
+#define RENDER_STATIC_BLOCK_COL_GEN_LANES 1u
+#define RENDER_STATIC_BLOCK_COL_GEN_SIZE 2u
+#define RENDER_STATIC_BLOCK_COL_GEN_ALIGN 16u
+#define RENDER_STATIC_BLOCK_COL_GEN_WRITER RENDER_WRITER_CORE
+#define RENDER_STATIC_BLOCK_COL_GEN_HEAT RENDER_HEAT_COLD
+#define RENDER_STATIC_BLOCK_COL_GEN_CHECK_OFFSET 1008u
+typedef uint16_t RenderStaticBlockGen;
+/** Bit set of `static_block_flags`: live, proxy. */
+/*   hot, written by ts, read by: lists; dirty group: ALL. */
+#define RENDER_STATIC_BLOCK_COL_FLAGS 2u
+#define RENDER_STATIC_BLOCK_COL_FLAGS_TYPE RENDER_SCALAR_U16
+#define RENDER_STATIC_BLOCK_COL_FLAGS_LANES 1u
+#define RENDER_STATIC_BLOCK_COL_FLAGS_SIZE 2u
+#define RENDER_STATIC_BLOCK_COL_FLAGS_ALIGN 16u
+#define RENDER_STATIC_BLOCK_COL_FLAGS_WRITER RENDER_WRITER_TS
+#define RENDER_STATIC_BLOCK_COL_FLAGS_HEAT RENDER_HEAT_HOT
+#define RENDER_STATIC_BLOCK_COL_FLAGS_CHECK_OFFSET 3008u
+typedef uint16_t RenderStaticBlockFlags;
+/**
+ * The layers the block shows (`staticBlocks.ts`' `show(id, layers)`, the content layers' runs): a drawable of
+ * the block draws where its own `layer_mask` meets this. 0xFFFFFFFF: every layer.
+ */
+/*   hot, written by ts, read by: lists; dirty group: ALL. */
+#define RENDER_STATIC_BLOCK_COL_LAYER_MASK 3u
+#define RENDER_STATIC_BLOCK_COL_LAYER_MASK_TYPE RENDER_SCALAR_U32
+#define RENDER_STATIC_BLOCK_COL_LAYER_MASK_LANES 1u
+#define RENDER_STATIC_BLOCK_COL_LAYER_MASK_SIZE 4u
+#define RENDER_STATIC_BLOCK_COL_LAYER_MASK_ALIGN 16u
+#define RENDER_STATIC_BLOCK_COL_LAYER_MASK_WRITER RENDER_WRITER_TS
+#define RENDER_STATIC_BLOCK_COL_LAYER_MASK_HEAT RENDER_HEAT_HOT
+#define RENDER_STATIC_BLOCK_COL_LAYER_MASK_CHECK_OFFSET 5008u
+typedef uint32_t RenderStaticBlockLayerMask;
+/**
+ * An HLOD proxy's crossfade, as `inst_fade` is signed (`hlodProxies.ts`' `mycoLodFade`): minus its opacity
+ * while it fades (opacity moving by `1 / hlodFadeFrames` a frame), 0 when whole. 0 for a cell.
+ */
+/*   hot, written by ts, read by: lists; dirty group: ALL. */
+#define RENDER_STATIC_BLOCK_COL_FADE 4u
+#define RENDER_STATIC_BLOCK_COL_FADE_TYPE RENDER_SCALAR_F32
+#define RENDER_STATIC_BLOCK_COL_FADE_LANES 1u
+#define RENDER_STATIC_BLOCK_COL_FADE_SIZE 4u
+#define RENDER_STATIC_BLOCK_COL_FADE_ALIGN 16u
+#define RENDER_STATIC_BLOCK_COL_FADE_WRITER RENDER_WRITER_TS
+#define RENDER_STATIC_BLOCK_COL_FADE_HEAT RENDER_HEAT_HOT
+#define RENDER_STATIC_BLOCK_COL_FADE_CHECK_OFFSET 9008u
+typedef float RenderStaticBlockFade;
+/** World bounds, min xyz then max xyz, origin-relative metres. */
+/*   hot, written by ts, read by: cull; dirty group: ALL. */
+#define RENDER_STATIC_BLOCK_COL_BOUNDS 5u
+#define RENDER_STATIC_BLOCK_COL_BOUNDS_TYPE RENDER_SCALAR_F32
+#define RENDER_STATIC_BLOCK_COL_BOUNDS_LANES 6u
+#define RENDER_STATIC_BLOCK_COL_BOUNDS_SIZE 24u
+#define RENDER_STATIC_BLOCK_COL_BOUNDS_ALIGN 16u
+#define RENDER_STATIC_BLOCK_COL_BOUNDS_WRITER RENDER_WRITER_TS
+#define RENDER_STATIC_BLOCK_COL_BOUNDS_HEAT RENDER_HEAT_HOT
+#define RENDER_STATIC_BLOCK_COL_BOUNDS_CHECK_OFFSET 13008u
+typedef float RenderStaticBlockBounds[6];
+/**
+ * An HLOD proxy casts only into a cascade whose texel (metres) is at least this (`proxyFile.ts`'
+ * `casterTexel`); 0: every shadow map. 0 for a cell.
+ */
+/*   cold, written by ts, read by: -; dirty group: ALL. */
+#define RENDER_STATIC_BLOCK_COL_CASTER_TEXEL 6u
+#define RENDER_STATIC_BLOCK_COL_CASTER_TEXEL_TYPE RENDER_SCALAR_F32
+#define RENDER_STATIC_BLOCK_COL_CASTER_TEXEL_LANES 1u
+#define RENDER_STATIC_BLOCK_COL_CASTER_TEXEL_SIZE 4u
+#define RENDER_STATIC_BLOCK_COL_CASTER_TEXEL_ALIGN 16u
+#define RENDER_STATIC_BLOCK_COL_CASTER_TEXEL_WRITER RENDER_WRITER_TS
+#define RENDER_STATIC_BLOCK_COL_CASTER_TEXEL_HEAT RENDER_HEAT_COLD
+#define RENDER_STATIC_BLOCK_COL_CASTER_TEXEL_CHECK_OFFSET 37008u
+typedef float RenderStaticBlockCasterTexel;
+/** The host's cell id (a cell), or the FNV-1a hash of the proxy's key `"L,x,z"`. */
+/*   cold, written by ts, read by: -; dirty group: ALL. */
+#define RENDER_STATIC_BLOCK_COL_CELL 7u
+#define RENDER_STATIC_BLOCK_COL_CELL_TYPE RENDER_SCALAR_U32
+#define RENDER_STATIC_BLOCK_COL_CELL_LANES 1u
+#define RENDER_STATIC_BLOCK_COL_CELL_SIZE 4u
+#define RENDER_STATIC_BLOCK_COL_CELL_ALIGN 16u
+#define RENDER_STATIC_BLOCK_COL_CELL_WRITER RENDER_WRITER_TS
+#define RENDER_STATIC_BLOCK_COL_CELL_HEAT RENDER_HEAT_COLD
+#define RENDER_STATIC_BLOCK_COL_CELL_CHECK_OFFSET 41008u
+typedef uint32_t RenderStaticBlockCell;
+/** The proxy's HLOD layer (0 the finest); 0 for a cell. */
+/*   cold, written by ts, read by: -; dirty group: ALL. */
+#define RENDER_STATIC_BLOCK_COL_LEVEL 8u
+#define RENDER_STATIC_BLOCK_COL_LEVEL_TYPE RENDER_SCALAR_U8
+#define RENDER_STATIC_BLOCK_COL_LEVEL_LANES 1u
+#define RENDER_STATIC_BLOCK_COL_LEVEL_SIZE 1u
+#define RENDER_STATIC_BLOCK_COL_LEVEL_ALIGN 16u
+#define RENDER_STATIC_BLOCK_COL_LEVEL_WRITER RENDER_WRITER_TS
+#define RENDER_STATIC_BLOCK_COL_LEVEL_HEAT RENDER_HEAT_COLD
+#define RENDER_STATIC_BLOCK_COL_LEVEL_CHECK_OFFSET 45008u
+typedef uint8_t RenderStaticBlockLevel;
+#define RENDER_STATIC_BLOCK_CHECK_BYTES 46008u
+/** Where column `column` of the table starts for `capacity` rows; `column == RENDER_STATIC_BLOCK_COLUMN_COUNT` gives the block's size. */
+static inline uint64_t render_static_block_column_offset(uint32_t column, uint32_t capacity) {
+    static const uint32_t stride[9] = {1u, 2u, 2u, 4u, 4u, 24u, 4u, 4u, 1u};
+    static const uint32_t align[9] = {16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u};
+    return render_column_offset(stride, align, 9u, column, capacity);
+}
+
+/**
+ * Revision 11 (task D8b?). The cluster model table (id 24): one row a model's cluster hierarchy
+ * (`render/clusters/layout.ts`' `MESH` record: its BVH nodes, groups, clusters and pages). A mesh names it in
+ * `Mesh.cluster_model`, by row. `Capacities.cluster_models` rows.
+ */
+#define RENDER_CLUSTER_MODEL_TABLE_ID 24u
+#define RENDER_CLUSTER_MODEL_KIND RENDER_TABLE_KIND_ROW
+#define RENDER_CLUSTER_MODEL_ROWS_TYPE RENDER_SCALAR_U32
+#define RENDER_CLUSTER_MODEL_ALIGNMENT 16u
+#define RENDER_CLUSTER_MODEL_COLUMN_COUNT 9u
+#define RENDER_CLUSTER_MODEL_GROUP_ALL 0x1u
+/** Mask of the dirty groups written since the log was last read; the core clears it. */
+/*   hot, written by both, read by: log; dirty group: none. */
+#define RENDER_CLUSTER_MODEL_COL_DIRTY 0u
+#define RENDER_CLUSTER_MODEL_COL_DIRTY_TYPE RENDER_SCALAR_U8
+#define RENDER_CLUSTER_MODEL_COL_DIRTY_LANES 1u
+#define RENDER_CLUSTER_MODEL_COL_DIRTY_SIZE 1u
+#define RENDER_CLUSTER_MODEL_COL_DIRTY_ALIGN 16u
+#define RENDER_CLUSTER_MODEL_COL_DIRTY_WRITER RENDER_WRITER_BOTH
+#define RENDER_CLUSTER_MODEL_COL_DIRTY_HEAT RENDER_HEAT_HOT
+#define RENDER_CLUSTER_MODEL_COL_DIRTY_CHECK_OFFSET 0u
+typedef uint8_t RenderClusterModelDirty;
+/** The row's generation: bumped when the core frees it, so a stale handle is refused. */
+/*   cold, written by core, read by: write_check; dirty group: none. */
+#define RENDER_CLUSTER_MODEL_COL_GEN 1u
+#define RENDER_CLUSTER_MODEL_COL_GEN_TYPE RENDER_SCALAR_U16
+#define RENDER_CLUSTER_MODEL_COL_GEN_LANES 1u
+#define RENDER_CLUSTER_MODEL_COL_GEN_SIZE 2u
+#define RENDER_CLUSTER_MODEL_COL_GEN_ALIGN 16u
+#define RENDER_CLUSTER_MODEL_COL_GEN_WRITER RENDER_WRITER_CORE
+#define RENDER_CLUSTER_MODEL_COL_GEN_HEAT RENDER_HEAT_COLD
+#define RENDER_CLUSTER_MODEL_COL_GEN_CHECK_OFFSET 1008u
+typedef uint16_t RenderClusterModelGen;
+/** Bit set of `cluster_model_flags`: live. */
+/*   hot, written by ts, read by: clusters; dirty group: ALL. */
+#define RENDER_CLUSTER_MODEL_COL_FLAGS 2u
+#define RENDER_CLUSTER_MODEL_COL_FLAGS_TYPE RENDER_SCALAR_U16
+#define RENDER_CLUSTER_MODEL_COL_FLAGS_LANES 1u
+#define RENDER_CLUSTER_MODEL_COL_FLAGS_SIZE 2u
+#define RENDER_CLUSTER_MODEL_COL_FLAGS_ALIGN 16u
+#define RENDER_CLUSTER_MODEL_COL_FLAGS_WRITER RENDER_WRITER_TS
+#define RENDER_CLUSTER_MODEL_COL_FLAGS_HEAT RENDER_HEAT_HOT
+#define RENDER_CLUSTER_MODEL_COL_FLAGS_CHECK_OFFSET 3008u
+typedef uint16_t RenderClusterModelFlags;
+/** BVH8 nodes. */
+/*   cold, written by ts, read by: -; dirty group: ALL. */
+#define RENDER_CLUSTER_MODEL_COL_NODES 3u
+#define RENDER_CLUSTER_MODEL_COL_NODES_TYPE RENDER_SCALAR_U32
+#define RENDER_CLUSTER_MODEL_COL_NODES_LANES 1u
+#define RENDER_CLUSTER_MODEL_COL_NODES_SIZE 4u
+#define RENDER_CLUSTER_MODEL_COL_NODES_ALIGN 16u
+#define RENDER_CLUSTER_MODEL_COL_NODES_WRITER RENDER_WRITER_TS
+#define RENDER_CLUSTER_MODEL_COL_NODES_HEAT RENDER_HEAT_COLD
+#define RENDER_CLUSTER_MODEL_COL_NODES_CHECK_OFFSET 5008u
+typedef uint32_t RenderClusterModelNodes;
+/** Groups. */
+/*   cold, written by ts, read by: -; dirty group: ALL. */
+#define RENDER_CLUSTER_MODEL_COL_GROUPS 4u
+#define RENDER_CLUSTER_MODEL_COL_GROUPS_TYPE RENDER_SCALAR_U32
+#define RENDER_CLUSTER_MODEL_COL_GROUPS_LANES 1u
+#define RENDER_CLUSTER_MODEL_COL_GROUPS_SIZE 4u
+#define RENDER_CLUSTER_MODEL_COL_GROUPS_ALIGN 16u
+#define RENDER_CLUSTER_MODEL_COL_GROUPS_WRITER RENDER_WRITER_TS
+#define RENDER_CLUSTER_MODEL_COL_GROUPS_HEAT RENDER_HEAT_COLD
+#define RENDER_CLUSTER_MODEL_COL_GROUPS_CHECK_OFFSET 9008u
+typedef uint32_t RenderClusterModelGroups;
+/** Clusters. */
+/*   cold, written by ts, read by: -; dirty group: ALL. */
+#define RENDER_CLUSTER_MODEL_COL_CLUSTERS 5u
+#define RENDER_CLUSTER_MODEL_COL_CLUSTERS_TYPE RENDER_SCALAR_U32
+#define RENDER_CLUSTER_MODEL_COL_CLUSTERS_LANES 1u
+#define RENDER_CLUSTER_MODEL_COL_CLUSTERS_SIZE 4u
+#define RENDER_CLUSTER_MODEL_COL_CLUSTERS_ALIGN 16u
+#define RENDER_CLUSTER_MODEL_COL_CLUSTERS_WRITER RENDER_WRITER_TS
+#define RENDER_CLUSTER_MODEL_COL_CLUSTERS_HEAT RENDER_HEAT_COLD
+#define RENDER_CLUSTER_MODEL_COL_CLUSTERS_CHECK_OFFSET 13008u
+typedef uint32_t RenderClusterModelClusters;
+/** Pages (rows of the cluster page table that name this model, `index` 0 to this less 1). */
+/*   cold, written by ts, read by: -; dirty group: ALL. */
+#define RENDER_CLUSTER_MODEL_COL_PAGES 6u
+#define RENDER_CLUSTER_MODEL_COL_PAGES_TYPE RENDER_SCALAR_U32
+#define RENDER_CLUSTER_MODEL_COL_PAGES_LANES 1u
+#define RENDER_CLUSTER_MODEL_COL_PAGES_SIZE 4u
+#define RENDER_CLUSTER_MODEL_COL_PAGES_ALIGN 16u
+#define RENDER_CLUSTER_MODEL_COL_PAGES_WRITER RENDER_WRITER_TS
+#define RENDER_CLUSTER_MODEL_COL_PAGES_HEAT RENDER_HEAT_COLD
+#define RENDER_CLUSTER_MODEL_COL_PAGES_CHECK_OFFSET 17008u
+typedef uint32_t RenderClusterModelPages;
+/** Surfaces (material slots) its clusters draw with. */
+/*   cold, written by ts, read by: -; dirty group: ALL. */
+#define RENDER_CLUSTER_MODEL_COL_SURFACES 7u
+#define RENDER_CLUSTER_MODEL_COL_SURFACES_TYPE RENDER_SCALAR_U16
+#define RENDER_CLUSTER_MODEL_COL_SURFACES_LANES 1u
+#define RENDER_CLUSTER_MODEL_COL_SURFACES_SIZE 2u
+#define RENDER_CLUSTER_MODEL_COL_SURFACES_ALIGN 16u
+#define RENDER_CLUSTER_MODEL_COL_SURFACES_WRITER RENDER_WRITER_TS
+#define RENDER_CLUSTER_MODEL_COL_SURFACES_HEAT RENDER_HEAT_COLD
+#define RENDER_CLUSTER_MODEL_COL_SURFACES_CHECK_OFFSET 21008u
+typedef uint16_t RenderClusterModelSurfaces;
+/**
+ * **Reserved for task D8b?:** the handle of the model's node, group and cluster records as they cross to the
+ * core (how they cross is D8b?'s to say); 0 until then.
+ */
+/*   cold, written by ts, read by: -; dirty group: ALL. */
+#define RENDER_CLUSTER_MODEL_COL_DATA 8u
+#define RENDER_CLUSTER_MODEL_COL_DATA_TYPE RENDER_SCALAR_U32
+#define RENDER_CLUSTER_MODEL_COL_DATA_LANES 1u
+#define RENDER_CLUSTER_MODEL_COL_DATA_SIZE 4u
+#define RENDER_CLUSTER_MODEL_COL_DATA_ALIGN 16u
+#define RENDER_CLUSTER_MODEL_COL_DATA_WRITER RENDER_WRITER_TS
+#define RENDER_CLUSTER_MODEL_COL_DATA_HEAT RENDER_HEAT_COLD
+#define RENDER_CLUSTER_MODEL_COL_DATA_CHECK_OFFSET 23008u
+typedef uint32_t RenderClusterModelData;
+#define RENDER_CLUSTER_MODEL_CHECK_BYTES 27008u
+/** Where column `column` of the table starts for `capacity` rows; `column == RENDER_CLUSTER_MODEL_COLUMN_COUNT` gives the block's size. */
+static inline uint64_t render_cluster_model_column_offset(uint32_t column, uint32_t capacity) {
+    static const uint32_t stride[9] = {1u, 2u, 2u, 4u, 4u, 4u, 4u, 2u, 4u};
+    static const uint32_t align[9] = {16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u};
+    return render_column_offset(stride, align, 9u, column, capacity);
+}
+
+/**
+ * Revision 11 (task D8b?). The cluster page table (id 25): one row a page of a cluster model, the streaming's
+ * unit (`models/clusters/types.ts`' page table, 128 KiB a page). TypeScript writes what the page is and whether its
+ * bytes are resident (`render/clusters/streaming.ts`); the core writes back what its passes read back of the
+ * streaming marks (the requests), a few frames late as Babylon's `counters.ts` reads them.
+ * `Capacities.cluster_pages` rows.
+ */
+#define RENDER_CLUSTER_PAGE_TABLE_ID 25u
+#define RENDER_CLUSTER_PAGE_KIND RENDER_TABLE_KIND_ROW
+#define RENDER_CLUSTER_PAGE_ROWS_TYPE RENDER_SCALAR_U32
+#define RENDER_CLUSTER_PAGE_ALIGNMENT 16u
+#define RENDER_CLUSTER_PAGE_COLUMN_COUNT 12u
+#define RENDER_CLUSTER_PAGE_GROUP_ALL 0x1u
+/** Mask of the dirty groups written since the log was last read; the core clears it. */
+/*   hot, written by both, read by: log; dirty group: none. */
+#define RENDER_CLUSTER_PAGE_COL_DIRTY 0u
+#define RENDER_CLUSTER_PAGE_COL_DIRTY_TYPE RENDER_SCALAR_U8
+#define RENDER_CLUSTER_PAGE_COL_DIRTY_LANES 1u
+#define RENDER_CLUSTER_PAGE_COL_DIRTY_SIZE 1u
+#define RENDER_CLUSTER_PAGE_COL_DIRTY_ALIGN 16u
+#define RENDER_CLUSTER_PAGE_COL_DIRTY_WRITER RENDER_WRITER_BOTH
+#define RENDER_CLUSTER_PAGE_COL_DIRTY_HEAT RENDER_HEAT_HOT
+#define RENDER_CLUSTER_PAGE_COL_DIRTY_CHECK_OFFSET 0u
+typedef uint8_t RenderClusterPageDirty;
+/** The row's generation: bumped when the core frees it, so a stale handle is refused. */
+/*   cold, written by core, read by: write_check; dirty group: none. */
+#define RENDER_CLUSTER_PAGE_COL_GEN 1u
+#define RENDER_CLUSTER_PAGE_COL_GEN_TYPE RENDER_SCALAR_U16
+#define RENDER_CLUSTER_PAGE_COL_GEN_LANES 1u
+#define RENDER_CLUSTER_PAGE_COL_GEN_SIZE 2u
+#define RENDER_CLUSTER_PAGE_COL_GEN_ALIGN 16u
+#define RENDER_CLUSTER_PAGE_COL_GEN_WRITER RENDER_WRITER_CORE
+#define RENDER_CLUSTER_PAGE_COL_GEN_HEAT RENDER_HEAT_COLD
+#define RENDER_CLUSTER_PAGE_COL_GEN_CHECK_OFFSET 1008u
+typedef uint16_t RenderClusterPageGen;
+/** Bit set of `cluster_page_flags`: live, resident, pinned. */
+/*   hot, written by ts, read by: clusters; dirty group: ALL. */
+#define RENDER_CLUSTER_PAGE_COL_FLAGS 2u
+#define RENDER_CLUSTER_PAGE_COL_FLAGS_TYPE RENDER_SCALAR_U16
+#define RENDER_CLUSTER_PAGE_COL_FLAGS_LANES 1u
+#define RENDER_CLUSTER_PAGE_COL_FLAGS_SIZE 2u
+#define RENDER_CLUSTER_PAGE_COL_FLAGS_ALIGN 16u
+#define RENDER_CLUSTER_PAGE_COL_FLAGS_WRITER RENDER_WRITER_TS
+#define RENDER_CLUSTER_PAGE_COL_FLAGS_HEAT RENDER_HEAT_HOT
+#define RENDER_CLUSTER_PAGE_COL_FLAGS_CHECK_OFFSET 3008u
+typedef uint16_t RenderClusterPageFlags;
+/** Its model, a row of the cluster model table. */
+/*   hot, written by ts, read by: clusters; dirty group: ALL. */
+#define RENDER_CLUSTER_PAGE_COL_MODEL 3u
+#define RENDER_CLUSTER_PAGE_COL_MODEL_TYPE RENDER_SCALAR_U32
+#define RENDER_CLUSTER_PAGE_COL_MODEL_LANES 1u
+#define RENDER_CLUSTER_PAGE_COL_MODEL_SIZE 4u
+#define RENDER_CLUSTER_PAGE_COL_MODEL_ALIGN 16u
+#define RENDER_CLUSTER_PAGE_COL_MODEL_WRITER RENDER_WRITER_TS
+#define RENDER_CLUSTER_PAGE_COL_MODEL_HEAT RENDER_HEAT_HOT
+#define RENDER_CLUSTER_PAGE_COL_MODEL_CHECK_OFFSET 5008u
+typedef uint32_t RenderClusterPageModel;
+/** Its place among its model's pages, from 0. */
+/*   cold, written by ts, read by: -; dirty group: ALL. */
+#define RENDER_CLUSTER_PAGE_COL_INDEX 4u
+#define RENDER_CLUSTER_PAGE_COL_INDEX_TYPE RENDER_SCALAR_U32
+#define RENDER_CLUSTER_PAGE_COL_INDEX_LANES 1u
+#define RENDER_CLUSTER_PAGE_COL_INDEX_SIZE 4u
+#define RENDER_CLUSTER_PAGE_COL_INDEX_ALIGN 16u
+#define RENDER_CLUSTER_PAGE_COL_INDEX_WRITER RENDER_WRITER_TS
+#define RENDER_CLUSTER_PAGE_COL_INDEX_HEAT RENDER_HEAT_COLD
+#define RENDER_CLUSTER_PAGE_COL_INDEX_CHECK_OFFSET 9008u
+typedef uint32_t RenderClusterPageIndex;
+/** Its first group in its model. */
+/*   cold, written by ts, read by: -; dirty group: ALL. */
+#define RENDER_CLUSTER_PAGE_COL_FIRST_GROUP 5u
+#define RENDER_CLUSTER_PAGE_COL_FIRST_GROUP_TYPE RENDER_SCALAR_U32
+#define RENDER_CLUSTER_PAGE_COL_FIRST_GROUP_LANES 1u
+#define RENDER_CLUSTER_PAGE_COL_FIRST_GROUP_SIZE 4u
+#define RENDER_CLUSTER_PAGE_COL_FIRST_GROUP_ALIGN 16u
+#define RENDER_CLUSTER_PAGE_COL_FIRST_GROUP_WRITER RENDER_WRITER_TS
+#define RENDER_CLUSTER_PAGE_COL_FIRST_GROUP_HEAT RENDER_HEAT_COLD
+#define RENDER_CLUSTER_PAGE_COL_FIRST_GROUP_CHECK_OFFSET 13008u
+typedef uint32_t RenderClusterPageFirstGroup;
+/** Its groups. */
+/*   cold, written by ts, read by: -; dirty group: ALL. */
+#define RENDER_CLUSTER_PAGE_COL_GROUP_COUNT 6u
+#define RENDER_CLUSTER_PAGE_COL_GROUP_COUNT_TYPE RENDER_SCALAR_U16
+#define RENDER_CLUSTER_PAGE_COL_GROUP_COUNT_LANES 1u
+#define RENDER_CLUSTER_PAGE_COL_GROUP_COUNT_SIZE 2u
+#define RENDER_CLUSTER_PAGE_COL_GROUP_COUNT_ALIGN 16u
+#define RENDER_CLUSTER_PAGE_COL_GROUP_COUNT_WRITER RENDER_WRITER_TS
+#define RENDER_CLUSTER_PAGE_COL_GROUP_COUNT_HEAT RENDER_HEAT_COLD
+#define RENDER_CLUSTER_PAGE_COL_GROUP_COUNT_CHECK_OFFSET 17008u
+typedef uint16_t RenderClusterPageGroupCount;
+/** Its level (0 the finest). */
+/*   cold, written by ts, read by: -; dirty group: ALL. */
+#define RENDER_CLUSTER_PAGE_COL_LEVEL 7u
+#define RENDER_CLUSTER_PAGE_COL_LEVEL_TYPE RENDER_SCALAR_U8
+#define RENDER_CLUSTER_PAGE_COL_LEVEL_LANES 1u
+#define RENDER_CLUSTER_PAGE_COL_LEVEL_SIZE 1u
+#define RENDER_CLUSTER_PAGE_COL_LEVEL_ALIGN 16u
+#define RENDER_CLUSTER_PAGE_COL_LEVEL_WRITER RENDER_WRITER_TS
+#define RENDER_CLUSTER_PAGE_COL_LEVEL_HEAT RENDER_HEAT_COLD
+#define RENDER_CLUSTER_PAGE_COL_LEVEL_CHECK_OFFSET 19008u
+typedef uint8_t RenderClusterPageLevel;
+/** Its bytes in the pool. */
+/*   cold, written by ts, read by: -; dirty group: ALL. */
+#define RENDER_CLUSTER_PAGE_COL_BYTES 8u
+#define RENDER_CLUSTER_PAGE_COL_BYTES_TYPE RENDER_SCALAR_U32
+#define RENDER_CLUSTER_PAGE_COL_BYTES_LANES 1u
+#define RENDER_CLUSTER_PAGE_COL_BYTES_SIZE 4u
+#define RENDER_CLUSTER_PAGE_COL_BYTES_ALIGN 16u
+#define RENDER_CLUSTER_PAGE_COL_BYTES_WRITER RENDER_WRITER_TS
+#define RENDER_CLUSTER_PAGE_COL_BYTES_HEAT RENDER_HEAT_COLD
+#define RENDER_CLUSTER_PAGE_COL_BYTES_CHECK_OFFSET 20016u
+typedef uint32_t RenderClusterPageBytes;
+/** Core-private: its byte offset in the cluster pool plus 1; 0 while not in the pool. */
+/*   cold, written by core, read by: -; dirty group: none. */
+#define RENDER_CLUSTER_PAGE_COL_POOL_OFFSET 9u
+#define RENDER_CLUSTER_PAGE_COL_POOL_OFFSET_TYPE RENDER_SCALAR_U32
+#define RENDER_CLUSTER_PAGE_COL_POOL_OFFSET_LANES 1u
+#define RENDER_CLUSTER_PAGE_COL_POOL_OFFSET_SIZE 4u
+#define RENDER_CLUSTER_PAGE_COL_POOL_OFFSET_ALIGN 16u
+#define RENDER_CLUSTER_PAGE_COL_POOL_OFFSET_WRITER RENDER_WRITER_CORE
+#define RENDER_CLUSTER_PAGE_COL_POOL_OFFSET_HEAT RENDER_HEAT_COLD
+#define RENDER_CLUSTER_PAGE_COL_POOL_OFFSET_CHECK_OFFSET 24016u
+typedef uint32_t RenderClusterPagePoolOffset;
+/**
+ * The last frame (the core's frame number) a view wanted one of its groups and found it not resident: the
+ * streaming request. 0: never.
+ */
+/*   cold, written by core, read by: clusters; dirty group: none. */
+#define RENDER_CLUSTER_PAGE_COL_WANTED 10u
+#define RENDER_CLUSTER_PAGE_COL_WANTED_TYPE RENDER_SCALAR_U32
+#define RENDER_CLUSTER_PAGE_COL_WANTED_LANES 1u
+#define RENDER_CLUSTER_PAGE_COL_WANTED_SIZE 4u
+#define RENDER_CLUSTER_PAGE_COL_WANTED_ALIGN 16u
+#define RENDER_CLUSTER_PAGE_COL_WANTED_WRITER RENDER_WRITER_CORE
+#define RENDER_CLUSTER_PAGE_COL_WANTED_HEAT RENDER_HEAT_COLD
+#define RENDER_CLUSTER_PAGE_COL_WANTED_CHECK_OFFSET 28016u
+typedef uint32_t RenderClusterPageWanted;
+/** The last frame a view drew one of its groups (eviction takes the least recently drawn). 0: never. */
+/*   cold, written by core, read by: clusters; dirty group: none. */
+#define RENDER_CLUSTER_PAGE_COL_DRAWN 11u
+#define RENDER_CLUSTER_PAGE_COL_DRAWN_TYPE RENDER_SCALAR_U32
+#define RENDER_CLUSTER_PAGE_COL_DRAWN_LANES 1u
+#define RENDER_CLUSTER_PAGE_COL_DRAWN_SIZE 4u
+#define RENDER_CLUSTER_PAGE_COL_DRAWN_ALIGN 16u
+#define RENDER_CLUSTER_PAGE_COL_DRAWN_WRITER RENDER_WRITER_CORE
+#define RENDER_CLUSTER_PAGE_COL_DRAWN_HEAT RENDER_HEAT_COLD
+#define RENDER_CLUSTER_PAGE_COL_DRAWN_CHECK_OFFSET 32016u
+typedef uint32_t RenderClusterPageDrawn;
+#define RENDER_CLUSTER_PAGE_CHECK_BYTES 36016u
+/** Where column `column` of the table starts for `capacity` rows; `column == RENDER_CLUSTER_PAGE_COLUMN_COUNT` gives the block's size. */
+static inline uint64_t render_cluster_page_column_offset(uint32_t column, uint32_t capacity) {
+    static const uint32_t stride[12] = {1u, 2u, 2u, 4u, 4u, 4u, 2u, 1u, 4u, 4u, 4u, 4u};
+    static const uint32_t align[12] = {16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u};
+    return render_column_offset(stride, align, 12u, column, capacity);
+}
+
+/**
+ * Revision 11 (task D8c?). The crowd archetype table (id 26): one row a crowd archetype, its meshes by LOD slot
+ * and its impostor card (`render/crowds/`, `babylon/crowdDraws.ts`). `Capacities.crowd_archetypes` rows.
+ */
+#define RENDER_CROWD_ARCHETYPE_TABLE_ID 26u
+#define RENDER_CROWD_ARCHETYPE_KIND RENDER_TABLE_KIND_ROW
+#define RENDER_CROWD_ARCHETYPE_ROWS_TYPE RENDER_SCALAR_U32
+#define RENDER_CROWD_ARCHETYPE_ALIGNMENT 16u
+#define RENDER_CROWD_ARCHETYPE_COLUMN_COUNT 10u
+#define RENDER_CROWD_ARCHETYPE_GROUP_ALL 0x1u
+/** Mask of the dirty groups written since the log was last read; the core clears it. */
+/*   hot, written by both, read by: log; dirty group: none. */
+#define RENDER_CROWD_ARCHETYPE_COL_DIRTY 0u
+#define RENDER_CROWD_ARCHETYPE_COL_DIRTY_TYPE RENDER_SCALAR_U8
+#define RENDER_CROWD_ARCHETYPE_COL_DIRTY_LANES 1u
+#define RENDER_CROWD_ARCHETYPE_COL_DIRTY_SIZE 1u
+#define RENDER_CROWD_ARCHETYPE_COL_DIRTY_ALIGN 16u
+#define RENDER_CROWD_ARCHETYPE_COL_DIRTY_WRITER RENDER_WRITER_BOTH
+#define RENDER_CROWD_ARCHETYPE_COL_DIRTY_HEAT RENDER_HEAT_HOT
+#define RENDER_CROWD_ARCHETYPE_COL_DIRTY_CHECK_OFFSET 0u
+typedef uint8_t RenderCrowdArchetypeDirty;
+/** The row's generation: bumped when the core frees it, so a stale handle is refused. */
+/*   cold, written by core, read by: write_check; dirty group: none. */
+#define RENDER_CROWD_ARCHETYPE_COL_GEN 1u
+#define RENDER_CROWD_ARCHETYPE_COL_GEN_TYPE RENDER_SCALAR_U16
+#define RENDER_CROWD_ARCHETYPE_COL_GEN_LANES 1u
+#define RENDER_CROWD_ARCHETYPE_COL_GEN_SIZE 2u
+#define RENDER_CROWD_ARCHETYPE_COL_GEN_ALIGN 16u
+#define RENDER_CROWD_ARCHETYPE_COL_GEN_WRITER RENDER_WRITER_CORE
+#define RENDER_CROWD_ARCHETYPE_COL_GEN_HEAT RENDER_HEAT_COLD
+#define RENDER_CROWD_ARCHETYPE_COL_GEN_CHECK_OFFSET 1008u
+typedef uint16_t RenderCrowdArchetypeGen;
+/** Bit set of `crowd_archetype_flags`: live, casts. */
+/*   hot, written by ts, read by: crowds; dirty group: ALL. */
+#define RENDER_CROWD_ARCHETYPE_COL_FLAGS 2u
+#define RENDER_CROWD_ARCHETYPE_COL_FLAGS_TYPE RENDER_SCALAR_U16
+#define RENDER_CROWD_ARCHETYPE_COL_FLAGS_LANES 1u
+#define RENDER_CROWD_ARCHETYPE_COL_FLAGS_SIZE 2u
+#define RENDER_CROWD_ARCHETYPE_COL_FLAGS_ALIGN 16u
+#define RENDER_CROWD_ARCHETYPE_COL_FLAGS_WRITER RENDER_WRITER_TS
+#define RENDER_CROWD_ARCHETYPE_COL_FLAGS_HEAT RENDER_HEAT_HOT
+#define RENDER_CROWD_ARCHETYPE_COL_FLAGS_CHECK_OFFSET 3008u
+typedef uint16_t RenderCrowdArchetypeFlags;
+/** `MeshId`s by `CROWD_LOD_*` slot (LOD0, LOD1, far, vertex-animated, impostor card); 0: no such slot. */
+/*   hot, written by ts, read by: crowds; dirty group: ALL. */
+#define RENDER_CROWD_ARCHETYPE_COL_MESHES 3u
+#define RENDER_CROWD_ARCHETYPE_COL_MESHES_TYPE RENDER_SCALAR_U32
+#define RENDER_CROWD_ARCHETYPE_COL_MESHES_LANES 5u
+#define RENDER_CROWD_ARCHETYPE_COL_MESHES_SIZE 20u
+#define RENDER_CROWD_ARCHETYPE_COL_MESHES_ALIGN 16u
+#define RENDER_CROWD_ARCHETYPE_COL_MESHES_WRITER RENDER_WRITER_TS
+#define RENDER_CROWD_ARCHETYPE_COL_MESHES_HEAT RENDER_HEAT_HOT
+#define RENDER_CROWD_ARCHETYPE_COL_MESHES_CHECK_OFFSET 5008u
+typedef uint32_t RenderCrowdArchetypeMeshes[5];
+/** The material row its meshes draw with. */
+/*   cold, written by ts, read by: -; dirty group: ALL. */
+#define RENDER_CROWD_ARCHETYPE_COL_MATERIAL 4u
+#define RENDER_CROWD_ARCHETYPE_COL_MATERIAL_TYPE RENDER_SCALAR_U32
+#define RENDER_CROWD_ARCHETYPE_COL_MATERIAL_LANES 1u
+#define RENDER_CROWD_ARCHETYPE_COL_MATERIAL_SIZE 4u
+#define RENDER_CROWD_ARCHETYPE_COL_MATERIAL_ALIGN 16u
+#define RENDER_CROWD_ARCHETYPE_COL_MATERIAL_WRITER RENDER_WRITER_TS
+#define RENDER_CROWD_ARCHETYPE_COL_MATERIAL_HEAT RENDER_HEAT_COLD
+#define RENDER_CROWD_ARCHETYPE_COL_MATERIAL_CHECK_OFFSET 25008u
+typedef uint32_t RenderCrowdArchetypeMaterial;
+/** The impostor card's material row (`shading_model::IMPOSTOR`); 0: none. */
+/*   cold, written by ts, read by: -; dirty group: ALL. */
+#define RENDER_CROWD_ARCHETYPE_COL_IMPOSTOR_MATERIAL 5u
+#define RENDER_CROWD_ARCHETYPE_COL_IMPOSTOR_MATERIAL_TYPE RENDER_SCALAR_U32
+#define RENDER_CROWD_ARCHETYPE_COL_IMPOSTOR_MATERIAL_LANES 1u
+#define RENDER_CROWD_ARCHETYPE_COL_IMPOSTOR_MATERIAL_SIZE 4u
+#define RENDER_CROWD_ARCHETYPE_COL_IMPOSTOR_MATERIAL_ALIGN 16u
+#define RENDER_CROWD_ARCHETYPE_COL_IMPOSTOR_MATERIAL_WRITER RENDER_WRITER_TS
+#define RENDER_CROWD_ARCHETYPE_COL_IMPOSTOR_MATERIAL_HEAT RENDER_HEAT_COLD
+#define RENDER_CROWD_ARCHETYPE_COL_IMPOSTOR_MATERIAL_CHECK_OFFSET 29008u
+typedef uint32_t RenderCrowdArchetypeImpostorMaterial;
+/** Metres from the eye past which LOD1 draws (15 by default, `rules.ts`). */
+/*   hot, written by ts, read by: crowds; dirty group: ALL. */
+#define RENDER_CROWD_ARCHETYPE_COL_LOD1 6u
+#define RENDER_CROWD_ARCHETYPE_COL_LOD1_TYPE RENDER_SCALAR_F32
+#define RENDER_CROWD_ARCHETYPE_COL_LOD1_LANES 1u
+#define RENDER_CROWD_ARCHETYPE_COL_LOD1_SIZE 4u
+#define RENDER_CROWD_ARCHETYPE_COL_LOD1_ALIGN 16u
+#define RENDER_CROWD_ARCHETYPE_COL_LOD1_WRITER RENDER_WRITER_TS
+#define RENDER_CROWD_ARCHETYPE_COL_LOD1_HEAT RENDER_HEAT_HOT
+#define RENDER_CROWD_ARCHETYPE_COL_LOD1_CHECK_OFFSET 33008u
+typedef float RenderCrowdArchetypeLod1;
+/** Metres past which no agent draws. */
+/*   hot, written by ts, read by: crowds; dirty group: ALL. */
+#define RENDER_CROWD_ARCHETYPE_COL_MAX_DISTANCE 7u
+#define RENDER_CROWD_ARCHETYPE_COL_MAX_DISTANCE_TYPE RENDER_SCALAR_F32
+#define RENDER_CROWD_ARCHETYPE_COL_MAX_DISTANCE_LANES 1u
+#define RENDER_CROWD_ARCHETYPE_COL_MAX_DISTANCE_SIZE 4u
+#define RENDER_CROWD_ARCHETYPE_COL_MAX_DISTANCE_ALIGN 16u
+#define RENDER_CROWD_ARCHETYPE_COL_MAX_DISTANCE_WRITER RENDER_WRITER_TS
+#define RENDER_CROWD_ARCHETYPE_COL_MAX_DISTANCE_HEAT RENDER_HEAT_HOT
+#define RENDER_CROWD_ARCHETYPE_COL_MAX_DISTANCE_CHECK_OFFSET 37008u
+typedef float RenderCrowdArchetypeMaxDistance;
+/** An agent's bounding radius and height, metres (the cull's sphere and the shadow box). */
+/*   hot, written by ts, read by: crowds; dirty group: ALL. */
+#define RENDER_CROWD_ARCHETYPE_COL_SIZE 8u
+#define RENDER_CROWD_ARCHETYPE_COL_SIZE_TYPE RENDER_SCALAR_F32
+#define RENDER_CROWD_ARCHETYPE_COL_SIZE_LANES 2u
+#define RENDER_CROWD_ARCHETYPE_COL_SIZE_SIZE 8u
+#define RENDER_CROWD_ARCHETYPE_COL_SIZE_ALIGN 16u
+#define RENDER_CROWD_ARCHETYPE_COL_SIZE_WRITER RENDER_WRITER_TS
+#define RENDER_CROWD_ARCHETYPE_COL_SIZE_HEAT RENDER_HEAT_HOT
+#define RENDER_CROWD_ARCHETYPE_COL_SIZE_CHECK_OFFSET 41008u
+typedef float RenderCrowdArchetypeSize[2];
+/**
+ * **Reserved for task D8c?:** the handle of the baked clips' and bones' records (`CLIP`, `BONE`) as they
+ * cross to the core; 0 until then.
+ */
+/*   cold, written by ts, read by: -; dirty group: ALL. */
+#define RENDER_CROWD_ARCHETYPE_COL_CLIPS 9u
+#define RENDER_CROWD_ARCHETYPE_COL_CLIPS_TYPE RENDER_SCALAR_U32
+#define RENDER_CROWD_ARCHETYPE_COL_CLIPS_LANES 1u
+#define RENDER_CROWD_ARCHETYPE_COL_CLIPS_SIZE 4u
+#define RENDER_CROWD_ARCHETYPE_COL_CLIPS_ALIGN 16u
+#define RENDER_CROWD_ARCHETYPE_COL_CLIPS_WRITER RENDER_WRITER_TS
+#define RENDER_CROWD_ARCHETYPE_COL_CLIPS_HEAT RENDER_HEAT_COLD
+#define RENDER_CROWD_ARCHETYPE_COL_CLIPS_CHECK_OFFSET 49008u
+typedef uint32_t RenderCrowdArchetypeClips;
+#define RENDER_CROWD_ARCHETYPE_CHECK_BYTES 53008u
+/** Where column `column` of the table starts for `capacity` rows; `column == RENDER_CROWD_ARCHETYPE_COLUMN_COUNT` gives the block's size. */
+static inline uint64_t render_crowd_archetype_column_offset(uint32_t column, uint32_t capacity) {
+    static const uint32_t stride[10] = {1u, 2u, 2u, 20u, 4u, 4u, 4u, 4u, 8u, 4u};
+    static const uint32_t align[10] = {16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u};
+    return render_column_offset(stride, align, 10u, column, capacity);
+}
+
+/**
+ * Revision 11 (task D8c?). The crowd agents (id 27; a list): rewritten whole each frame by TypeScript,
+ * `FrameSettings.crowd_agent_count` rows, the 32-byte agent row of `render/crowds/layout.ts` as columns (the world
+ * matrix is made from `position` and `heading` on the GPU, as Babylon's fill makes it). The agent rows of the
+ * frame before are the core's to keep. `Capacities.crowd_agents` rows.
+ */
+#define RENDER_CROWD_AGENT_TABLE_ID 27u
+#define RENDER_CROWD_AGENT_KIND RENDER_TABLE_KIND_LIST
+#define RENDER_CROWD_AGENT_ROWS_TYPE RENDER_SCALAR_U32
+#define RENDER_CROWD_AGENT_ALIGNMENT 16u
+#define RENDER_CROWD_AGENT_COLUMN_COUNT 7u
+/** Its position, origin-relative metres. */
+/*   hot, written by ts, read by: crowds; dirty group: none. */
+#define RENDER_CROWD_AGENT_COL_POSITION 0u
+#define RENDER_CROWD_AGENT_COL_POSITION_TYPE RENDER_SCALAR_F32
+#define RENDER_CROWD_AGENT_COL_POSITION_LANES 3u
+#define RENDER_CROWD_AGENT_COL_POSITION_SIZE 12u
+#define RENDER_CROWD_AGENT_COL_POSITION_ALIGN 16u
+#define RENDER_CROWD_AGENT_COL_POSITION_WRITER RENDER_WRITER_TS
+#define RENDER_CROWD_AGENT_COL_POSITION_HEAT RENDER_HEAT_HOT
+#define RENDER_CROWD_AGENT_COL_POSITION_CHECK_OFFSET 0u
+typedef float RenderCrowdAgentPosition[3];
+/** Its heading, radians about +Y. */
+/*   hot, written by ts, read by: crowds; dirty group: none. */
+#define RENDER_CROWD_AGENT_COL_HEADING 1u
+#define RENDER_CROWD_AGENT_COL_HEADING_TYPE RENDER_SCALAR_F32
+#define RENDER_CROWD_AGENT_COL_HEADING_LANES 1u
+#define RENDER_CROWD_AGENT_COL_HEADING_SIZE 4u
+#define RENDER_CROWD_AGENT_COL_HEADING_ALIGN 16u
+#define RENDER_CROWD_AGENT_COL_HEADING_WRITER RENDER_WRITER_TS
+#define RENDER_CROWD_AGENT_COL_HEADING_HEAT RENDER_HEAT_HOT
+#define RENDER_CROWD_AGENT_COL_HEADING_CHECK_OFFSET 12000u
+typedef float RenderCrowdAgentHeading;
+/** Its clips: A in the low 16 bits, B in the high. */
+/*   hot, written by ts, read by: crowds; dirty group: none. */
+#define RENDER_CROWD_AGENT_COL_CLIPS 2u
+#define RENDER_CROWD_AGENT_COL_CLIPS_TYPE RENDER_SCALAR_U32
+#define RENDER_CROWD_AGENT_COL_CLIPS_LANES 1u
+#define RENDER_CROWD_AGENT_COL_CLIPS_SIZE 4u
+#define RENDER_CROWD_AGENT_COL_CLIPS_ALIGN 16u
+#define RENDER_CROWD_AGENT_COL_CLIPS_WRITER RENDER_WRITER_TS
+#define RENDER_CROWD_AGENT_COL_CLIPS_HEAT RENDER_HEAT_HOT
+#define RENDER_CROWD_AGENT_COL_CLIPS_CHECK_OFFSET 16000u
+typedef uint32_t RenderCrowdAgentClips;
+/** Its clips' phases: A's and B's, unorm16 each, A low. */
+/*   hot, written by ts, read by: crowds; dirty group: none. */
+#define RENDER_CROWD_AGENT_COL_PHASES 3u
+#define RENDER_CROWD_AGENT_COL_PHASES_TYPE RENDER_SCALAR_U32
+#define RENDER_CROWD_AGENT_COL_PHASES_LANES 1u
+#define RENDER_CROWD_AGENT_COL_PHASES_SIZE 4u
+#define RENDER_CROWD_AGENT_COL_PHASES_ALIGN 16u
+#define RENDER_CROWD_AGENT_COL_PHASES_WRITER RENDER_WRITER_TS
+#define RENDER_CROWD_AGENT_COL_PHASES_HEAT RENDER_HEAT_HOT
+#define RENDER_CROWD_AGENT_COL_PHASES_CHECK_OFFSET 20000u
+typedef uint32_t RenderCrowdAgentPhases;
+/**
+ * Its look, a byte each from the low: the clips' blend, its variant, its tier (`CROWD` tiers 0 promoted to 4
+ * impostor), its fade.
+ */
+/*   hot, written by ts, read by: crowds; dirty group: none. */
+#define RENDER_CROWD_AGENT_COL_LOOK 4u
+#define RENDER_CROWD_AGENT_COL_LOOK_TYPE RENDER_SCALAR_U32
+#define RENDER_CROWD_AGENT_COL_LOOK_LANES 1u
+#define RENDER_CROWD_AGENT_COL_LOOK_SIZE 4u
+#define RENDER_CROWD_AGENT_COL_LOOK_ALIGN 16u
+#define RENDER_CROWD_AGENT_COL_LOOK_WRITER RENDER_WRITER_TS
+#define RENDER_CROWD_AGENT_COL_LOOK_HEAT RENDER_HEAT_HOT
+#define RENDER_CROWD_AGENT_COL_LOOK_CHECK_OFFSET 24000u
+typedef uint32_t RenderCrowdAgentLook;
+/** Its archetype, a row of the crowd archetype table. */
+/*   hot, written by ts, read by: crowds; dirty group: none. */
+#define RENDER_CROWD_AGENT_COL_ARCHETYPE 5u
+#define RENDER_CROWD_AGENT_COL_ARCHETYPE_TYPE RENDER_SCALAR_U16
+#define RENDER_CROWD_AGENT_COL_ARCHETYPE_LANES 1u
+#define RENDER_CROWD_AGENT_COL_ARCHETYPE_SIZE 2u
+#define RENDER_CROWD_AGENT_COL_ARCHETYPE_ALIGN 16u
+#define RENDER_CROWD_AGENT_COL_ARCHETYPE_WRITER RENDER_WRITER_TS
+#define RENDER_CROWD_AGENT_COL_ARCHETYPE_HEAT RENDER_HEAT_HOT
+#define RENDER_CROWD_AGENT_COL_ARCHETYPE_CHECK_OFFSET 28000u
+typedef uint16_t RenderCrowdAgentArchetype;
+/** Bit set of `crowd_agent_flags`: hidden, casts, new. */
+/*   hot, written by ts, read by: crowds; dirty group: none. */
+#define RENDER_CROWD_AGENT_COL_FLAGS 6u
+#define RENDER_CROWD_AGENT_COL_FLAGS_TYPE RENDER_SCALAR_U16
+#define RENDER_CROWD_AGENT_COL_FLAGS_LANES 1u
+#define RENDER_CROWD_AGENT_COL_FLAGS_SIZE 2u
+#define RENDER_CROWD_AGENT_COL_FLAGS_ALIGN 16u
+#define RENDER_CROWD_AGENT_COL_FLAGS_WRITER RENDER_WRITER_TS
+#define RENDER_CROWD_AGENT_COL_FLAGS_HEAT RENDER_HEAT_HOT
+#define RENDER_CROWD_AGENT_COL_FLAGS_CHECK_OFFSET 30000u
+typedef uint16_t RenderCrowdAgentFlags;
+#define RENDER_CROWD_AGENT_CHECK_BYTES 32000u
+/** Where column `column` of the table starts for `capacity` rows; `column == RENDER_CROWD_AGENT_COLUMN_COUNT` gives the block's size. */
+static inline uint64_t render_crowd_agent_column_offset(uint32_t column, uint32_t capacity) {
+    static const uint32_t stride[7] = {12u, 4u, 4u, 4u, 4u, 2u, 2u};
+    static const uint32_t align[7] = {16u, 16u, 16u, 16u, 16u, 16u, 16u};
+    return render_column_offset(stride, align, 7u, column, capacity);
+}
+
+/**
+ * Revision 11 (task D17a). The terrain table (id 28): one row a terrain tile, its height texture and its splat
+ * surface (`plugins/terrain/runtime/`, `babylon/terrain/`). Its patches are the patch list's rows that name it.
+ * `Capacities.terrains` rows.
+ */
+#define RENDER_TERRAIN_TABLE_ID 28u
+#define RENDER_TERRAIN_KIND RENDER_TABLE_KIND_ROW
+#define RENDER_TERRAIN_ROWS_TYPE RENDER_SCALAR_U32
+#define RENDER_TERRAIN_ALIGNMENT 16u
+#define RENDER_TERRAIN_COLUMN_COUNT 13u
+#define RENDER_TERRAIN_GROUP_ALL 0x1u
+/** Mask of the dirty groups written since the log was last read; the core clears it. */
+/*   hot, written by both, read by: log; dirty group: none. */
+#define RENDER_TERRAIN_COL_DIRTY 0u
+#define RENDER_TERRAIN_COL_DIRTY_TYPE RENDER_SCALAR_U8
+#define RENDER_TERRAIN_COL_DIRTY_LANES 1u
+#define RENDER_TERRAIN_COL_DIRTY_SIZE 1u
+#define RENDER_TERRAIN_COL_DIRTY_ALIGN 16u
+#define RENDER_TERRAIN_COL_DIRTY_WRITER RENDER_WRITER_BOTH
+#define RENDER_TERRAIN_COL_DIRTY_HEAT RENDER_HEAT_HOT
+#define RENDER_TERRAIN_COL_DIRTY_CHECK_OFFSET 0u
+typedef uint8_t RenderTerrainDirty;
+/** The row's generation: bumped when the core frees it, so a stale handle is refused. */
+/*   cold, written by core, read by: write_check; dirty group: none. */
+#define RENDER_TERRAIN_COL_GEN 1u
+#define RENDER_TERRAIN_COL_GEN_TYPE RENDER_SCALAR_U16
+#define RENDER_TERRAIN_COL_GEN_LANES 1u
+#define RENDER_TERRAIN_COL_GEN_SIZE 2u
+#define RENDER_TERRAIN_COL_GEN_ALIGN 16u
+#define RENDER_TERRAIN_COL_GEN_WRITER RENDER_WRITER_CORE
+#define RENDER_TERRAIN_COL_GEN_HEAT RENDER_HEAT_COLD
+#define RENDER_TERRAIN_COL_GEN_CHECK_OFFSET 1008u
+typedef uint16_t RenderTerrainGen;
+/** Bit set of `terrain_flags`: live, casts, albedo, normal. */
+/*   hot, written by ts, read by: terrain; dirty group: ALL. */
+#define RENDER_TERRAIN_COL_FLAGS 2u
+#define RENDER_TERRAIN_COL_FLAGS_TYPE RENDER_SCALAR_U16
+#define RENDER_TERRAIN_COL_FLAGS_LANES 1u
+#define RENDER_TERRAIN_COL_FLAGS_SIZE 2u
+#define RENDER_TERRAIN_COL_FLAGS_ALIGN 16u
+#define RENDER_TERRAIN_COL_FLAGS_WRITER RENDER_WRITER_TS
+#define RENDER_TERRAIN_COL_FLAGS_HEAT RENDER_HEAT_HOT
+#define RENDER_TERRAIN_COL_FLAGS_CHECK_OFFSET 3008u
+typedef uint16_t RenderTerrainFlags;
+/** x, y, z of the tile's corner (its least x and z, height 0), origin-relative metres; w unused. */
+/*   hot, written by ts, read by: terrain; dirty group: ALL. */
+#define RENDER_TERRAIN_COL_ORIGIN 3u
+#define RENDER_TERRAIN_COL_ORIGIN_TYPE RENDER_SCALAR_F32
+#define RENDER_TERRAIN_COL_ORIGIN_LANES 4u
+#define RENDER_TERRAIN_COL_ORIGIN_SIZE 16u
+#define RENDER_TERRAIN_COL_ORIGIN_ALIGN 16u
+#define RENDER_TERRAIN_COL_ORIGIN_WRITER RENDER_WRITER_TS
+#define RENDER_TERRAIN_COL_ORIGIN_HEAT RENDER_HEAT_HOT
+#define RENDER_TERRAIN_COL_ORIGIN_CHECK_OFFSET 5008u
+typedef float RenderTerrainOrigin[4];
+/**
+ * The tile's size along x and z in metres, its height range in metres (a sample's metres are its value over
+ * 65,535 times this), and its heightmap's resolution in samples a side (2? + 1).
+ */
+/*   hot, written by ts, read by: terrain; dirty group: ALL. */
+#define RENDER_TERRAIN_COL_SIZE 4u
+#define RENDER_TERRAIN_COL_SIZE_TYPE RENDER_SCALAR_F32
+#define RENDER_TERRAIN_COL_SIZE_LANES 4u
+#define RENDER_TERRAIN_COL_SIZE_SIZE 16u
+#define RENDER_TERRAIN_COL_SIZE_ALIGN 16u
+#define RENDER_TERRAIN_COL_SIZE_WRITER RENDER_WRITER_TS
+#define RENDER_TERRAIN_COL_SIZE_HEAT RENDER_HEAT_HOT
+#define RENDER_TERRAIN_COL_SIZE_CHECK_OFFSET 21008u
+typedef float RenderTerrainSize[4];
+/**
+ * The height texture, a `TextureId` of the core's texture table: an RGBA8 data texture, each sample's high
+ * byte in red and low byte in green (Babylon's RG8), read at the nearest texel.
+ */
+/*   cold, written by ts, read by: -; dirty group: ALL. */
+#define RENDER_TERRAIN_COL_HEIGHT 5u
+#define RENDER_TERRAIN_COL_HEIGHT_TYPE RENDER_SCALAR_U32
+#define RENDER_TERRAIN_COL_HEIGHT_LANES 1u
+#define RENDER_TERRAIN_COL_HEIGHT_SIZE 4u
+#define RENDER_TERRAIN_COL_HEIGHT_ALIGN 16u
+#define RENDER_TERRAIN_COL_HEIGHT_WRITER RENDER_WRITER_TS
+#define RENDER_TERRAIN_COL_HEIGHT_HEAT RENDER_HEAT_COLD
+#define RENDER_TERRAIN_COL_HEIGHT_CHECK_OFFSET 37008u
+typedef uint32_t RenderTerrainHeight;
+/**
+ * The two splat maps (`TextureId`s, RGBA8, four layers' weights each, layer `4m + channel`); 0: none (a
+ * second map's absence reads black).
+ */
+/*   cold, written by ts, read by: -; dirty group: ALL. */
+#define RENDER_TERRAIN_COL_SPLAT 6u
+#define RENDER_TERRAIN_COL_SPLAT_TYPE RENDER_SCALAR_U32
+#define RENDER_TERRAIN_COL_SPLAT_LANES 2u
+#define RENDER_TERRAIN_COL_SPLAT_SIZE 8u
+#define RENDER_TERRAIN_COL_SPLAT_ALIGN 16u
+#define RENDER_TERRAIN_COL_SPLAT_WRITER RENDER_WRITER_TS
+#define RENDER_TERRAIN_COL_SPLAT_HEAT RENDER_HEAT_COLD
+#define RENDER_TERRAIN_COL_SPLAT_CHECK_OFFSET 41008u
+typedef uint32_t RenderTerrainSplat[2];
+/** The layers' albedo array (`TextureId`, a layer a splat layer, mask in alpha); read with `HAS_ALBEDO`. */
+/*   cold, written by ts, read by: -; dirty group: ALL. */
+#define RENDER_TERRAIN_COL_ALBEDO 7u
+#define RENDER_TERRAIN_COL_ALBEDO_TYPE RENDER_SCALAR_U32
+#define RENDER_TERRAIN_COL_ALBEDO_LANES 1u
+#define RENDER_TERRAIN_COL_ALBEDO_SIZE 4u
+#define RENDER_TERRAIN_COL_ALBEDO_ALIGN 16u
+#define RENDER_TERRAIN_COL_ALBEDO_WRITER RENDER_WRITER_TS
+#define RENDER_TERRAIN_COL_ALBEDO_HEAT RENDER_HEAT_COLD
+#define RENDER_TERRAIN_COL_ALBEDO_CHECK_OFFSET 49008u
+typedef uint32_t RenderTerrainAlbedo;
+/** The layers' normal map array (`TextureId`); read with `HAS_NORMAL`. */
+/*   cold, written by ts, read by: -; dirty group: ALL. */
+#define RENDER_TERRAIN_COL_NORMAL 8u
+#define RENDER_TERRAIN_COL_NORMAL_TYPE RENDER_SCALAR_U32
+#define RENDER_TERRAIN_COL_NORMAL_LANES 1u
+#define RENDER_TERRAIN_COL_NORMAL_SIZE 4u
+#define RENDER_TERRAIN_COL_NORMAL_ALIGN 16u
+#define RENDER_TERRAIN_COL_NORMAL_WRITER RENDER_WRITER_TS
+#define RENDER_TERRAIN_COL_NORMAL_HEAT RENDER_HEAT_COLD
+#define RENDER_TERRAIN_COL_NORMAL_CHECK_OFFSET 53008u
+typedef uint32_t RenderTerrainNormal;
+/** Splat layers, 0 to `TERRAIN_LAYERS_MOST` (8). */
+/*   cold, written by ts, read by: -; dirty group: ALL. */
+#define RENDER_TERRAIN_COL_LAYER_COUNT 9u
+#define RENDER_TERRAIN_COL_LAYER_COUNT_TYPE RENDER_SCALAR_U8
+#define RENDER_TERRAIN_COL_LAYER_COUNT_LANES 1u
+#define RENDER_TERRAIN_COL_LAYER_COUNT_SIZE 1u
+#define RENDER_TERRAIN_COL_LAYER_COUNT_ALIGN 16u
+#define RENDER_TERRAIN_COL_LAYER_COUNT_WRITER RENDER_WRITER_TS
+#define RENDER_TERRAIN_COL_LAYER_COUNT_HEAT RENDER_HEAT_COLD
+#define RENDER_TERRAIN_COL_LAYER_COUNT_CHECK_OFFSET 57008u
+typedef uint8_t RenderTerrainLayerCount;
+/** A vec4 a layer: tint r, g, b, then tiling (metres a repeat); layers from `layer_count` on are not read. */
+/*   cold, written by ts, read by: -; dirty group: ALL. */
+#define RENDER_TERRAIN_COL_LAYERS 10u
+#define RENDER_TERRAIN_COL_LAYERS_TYPE RENDER_SCALAR_F32
+#define RENDER_TERRAIN_COL_LAYERS_LANES 32u
+#define RENDER_TERRAIN_COL_LAYERS_SIZE 128u
+#define RENDER_TERRAIN_COL_LAYERS_ALIGN 16u
+#define RENDER_TERRAIN_COL_LAYERS_WRITER RENDER_WRITER_TS
+#define RENDER_TERRAIN_COL_LAYERS_HEAT RENDER_HEAT_COLD
+#define RENDER_TERRAIN_COL_LAYERS_CHECK_OFFSET 58016u
+typedef float RenderTerrainLayers[32];
+/** The cosine of the slope angle past which a layer is sampled triplanar (`triplanarAngle`, 45? by default). */
+/*   cold, written by ts, read by: -; dirty group: ALL. */
+#define RENDER_TERRAIN_COL_TRIPLANAR 11u
+#define RENDER_TERRAIN_COL_TRIPLANAR_TYPE RENDER_SCALAR_F32
+#define RENDER_TERRAIN_COL_TRIPLANAR_LANES 1u
+#define RENDER_TERRAIN_COL_TRIPLANAR_SIZE 4u
+#define RENDER_TERRAIN_COL_TRIPLANAR_ALIGN 16u
+#define RENDER_TERRAIN_COL_TRIPLANAR_WRITER RENDER_WRITER_TS
+#define RENDER_TERRAIN_COL_TRIPLANAR_HEAT RENDER_HEAT_COLD
+#define RENDER_TERRAIN_COL_TRIPLANAR_CHECK_OFFSET 186016u
+typedef float RenderTerrainTriplanar;
+/** The ECS entity id of the terrain's node (the TypeScript side owns it). */
+/*   cold, written by ts, read by: -; dirty group: ALL. */
+#define RENDER_TERRAIN_COL_OWNER 12u
+#define RENDER_TERRAIN_COL_OWNER_TYPE RENDER_SCALAR_U32
+#define RENDER_TERRAIN_COL_OWNER_LANES 1u
+#define RENDER_TERRAIN_COL_OWNER_SIZE 4u
+#define RENDER_TERRAIN_COL_OWNER_ALIGN 16u
+#define RENDER_TERRAIN_COL_OWNER_WRITER RENDER_WRITER_TS
+#define RENDER_TERRAIN_COL_OWNER_HEAT RENDER_HEAT_COLD
+#define RENDER_TERRAIN_COL_OWNER_CHECK_OFFSET 190016u
+typedef uint32_t RenderTerrainOwner;
+#define RENDER_TERRAIN_CHECK_BYTES 194016u
+/** Where column `column` of the table starts for `capacity` rows; `column == RENDER_TERRAIN_COLUMN_COUNT` gives the block's size. */
+static inline uint64_t render_terrain_column_offset(uint32_t column, uint32_t capacity) {
+    static const uint32_t stride[13] = {1u, 2u, 2u, 16u, 16u, 4u, 8u, 4u, 4u, 1u, 128u, 4u, 4u};
+    static const uint32_t align[13] = {16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u};
+    return render_column_offset(stride, align, 13u, column, capacity);
+}
+
+/**
+ * Revision 11 (task D17a). The terrain patches (id 29; a list): the patches the quadtree selected this frame,
+ * rewritten whole by TypeScript, `FrameSettings.terrain_patch_count` rows (`quadtree.ts`' `PatchSelection`, which
+ * Babylon draws as one thin instance a patch, `terrainDrawing.ts`). `Capacities.terrain_patches` rows.
+ */
+#define RENDER_TERRAIN_PATCH_TABLE_ID 29u
+#define RENDER_TERRAIN_PATCH_KIND RENDER_TABLE_KIND_LIST
+#define RENDER_TERRAIN_PATCH_ROWS_TYPE RENDER_SCALAR_U32
+#define RENDER_TERRAIN_PATCH_ALIGNMENT 16u
+#define RENDER_TERRAIN_PATCH_COLUMN_COUNT 7u
+/** Its terrain, a row of the terrain table. */
+/*   hot, written by ts, read by: terrain; dirty group: none. */
+#define RENDER_TERRAIN_PATCH_COL_TERRAIN 0u
+#define RENDER_TERRAIN_PATCH_COL_TERRAIN_TYPE RENDER_SCALAR_U32
+#define RENDER_TERRAIN_PATCH_COL_TERRAIN_LANES 1u
+#define RENDER_TERRAIN_PATCH_COL_TERRAIN_SIZE 4u
+#define RENDER_TERRAIN_PATCH_COL_TERRAIN_ALIGN 16u
+#define RENDER_TERRAIN_PATCH_COL_TERRAIN_WRITER RENDER_WRITER_TS
+#define RENDER_TERRAIN_PATCH_COL_TERRAIN_HEAT RENDER_HEAT_HOT
+#define RENDER_TERRAIN_PATCH_COL_TERRAIN_CHECK_OFFSET 0u
+typedef uint32_t RenderTerrainPatchTerrain;
+/** x and z of its corner, origin-relative metres. */
+/*   hot, written by ts, read by: terrain; dirty group: none. */
+#define RENDER_TERRAIN_PATCH_COL_ORIGIN 1u
+#define RENDER_TERRAIN_PATCH_COL_ORIGIN_TYPE RENDER_SCALAR_F32
+#define RENDER_TERRAIN_PATCH_COL_ORIGIN_LANES 2u
+#define RENDER_TERRAIN_PATCH_COL_ORIGIN_SIZE 8u
+#define RENDER_TERRAIN_PATCH_COL_ORIGIN_ALIGN 16u
+#define RENDER_TERRAIN_PATCH_COL_ORIGIN_WRITER RENDER_WRITER_TS
+#define RENDER_TERRAIN_PATCH_COL_ORIGIN_HEAT RENDER_HEAT_HOT
+#define RENDER_TERRAIN_PATCH_COL_ORIGIN_CHECK_OFFSET 4000u
+typedef float RenderTerrainPatchOrigin[2];
+/** Metres a side (its 32 cells' span). */
+/*   hot, written by ts, read by: terrain; dirty group: none. */
+#define RENDER_TERRAIN_PATCH_COL_SPAN 2u
+#define RENDER_TERRAIN_PATCH_COL_SPAN_TYPE RENDER_SCALAR_F32
+#define RENDER_TERRAIN_PATCH_COL_SPAN_LANES 1u
+#define RENDER_TERRAIN_PATCH_COL_SPAN_SIZE 4u
+#define RENDER_TERRAIN_PATCH_COL_SPAN_ALIGN 16u
+#define RENDER_TERRAIN_PATCH_COL_SPAN_WRITER RENDER_WRITER_TS
+#define RENDER_TERRAIN_PATCH_COL_SPAN_HEAT RENDER_HEAT_HOT
+#define RENDER_TERRAIN_PATCH_COL_SPAN_CHECK_OFFSET 12000u
+typedef float RenderTerrainPatchSpan;
+/** Its skirt's depth, metres. */
+/*   hot, written by ts, read by: terrain; dirty group: none. */
+#define RENDER_TERRAIN_PATCH_COL_SKIRT 3u
+#define RENDER_TERRAIN_PATCH_COL_SKIRT_TYPE RENDER_SCALAR_F32
+#define RENDER_TERRAIN_PATCH_COL_SKIRT_LANES 1u
+#define RENDER_TERRAIN_PATCH_COL_SKIRT_SIZE 4u
+#define RENDER_TERRAIN_PATCH_COL_SKIRT_ALIGN 16u
+#define RENDER_TERRAIN_PATCH_COL_SKIRT_WRITER RENDER_WRITER_TS
+#define RENDER_TERRAIN_PATCH_COL_SKIRT_HEAT RENDER_HEAT_HOT
+#define RENDER_TERRAIN_PATCH_COL_SKIRT_CHECK_OFFSET 16000u
+typedef float RenderTerrainPatchSkirt;
+/** Its lowest and highest height, shares (0 to 1) of the terrain's height range. */
+/*   hot, written by ts, read by: terrain; dirty group: none. */
+#define RENDER_TERRAIN_PATCH_COL_RANGE 4u
+#define RENDER_TERRAIN_PATCH_COL_RANGE_TYPE RENDER_SCALAR_F32
+#define RENDER_TERRAIN_PATCH_COL_RANGE_LANES 2u
+#define RENDER_TERRAIN_PATCH_COL_RANGE_SIZE 8u
+#define RENDER_TERRAIN_PATCH_COL_RANGE_ALIGN 16u
+#define RENDER_TERRAIN_PATCH_COL_RANGE_WRITER RENDER_WRITER_TS
+#define RENDER_TERRAIN_PATCH_COL_RANGE_HEAT RENDER_HEAT_HOT
+#define RENDER_TERRAIN_PATCH_COL_RANGE_CHECK_OFFSET 20000u
+typedef float RenderTerrainPatchRange[2];
+/** Its quadtree level. */
+/*   hot, written by ts, read by: terrain; dirty group: none. */
+#define RENDER_TERRAIN_PATCH_COL_LEVEL 5u
+#define RENDER_TERRAIN_PATCH_COL_LEVEL_TYPE RENDER_SCALAR_U8
+#define RENDER_TERRAIN_PATCH_COL_LEVEL_LANES 1u
+#define RENDER_TERRAIN_PATCH_COL_LEVEL_SIZE 1u
+#define RENDER_TERRAIN_PATCH_COL_LEVEL_ALIGN 16u
+#define RENDER_TERRAIN_PATCH_COL_LEVEL_WRITER RENDER_WRITER_TS
+#define RENDER_TERRAIN_PATCH_COL_LEVEL_HEAT RENDER_HEAT_HOT
+#define RENDER_TERRAIN_PATCH_COL_LEVEL_CHECK_OFFSET 28000u
+typedef uint8_t RenderTerrainPatchLevel;
+/** Bits of `patch_stitch`. */
+/*   hot, written by ts, read by: terrain; dirty group: none. */
+#define RENDER_TERRAIN_PATCH_COL_STITCH 6u
+#define RENDER_TERRAIN_PATCH_COL_STITCH_TYPE RENDER_SCALAR_U8
+#define RENDER_TERRAIN_PATCH_COL_STITCH_LANES 1u
+#define RENDER_TERRAIN_PATCH_COL_STITCH_SIZE 1u
+#define RENDER_TERRAIN_PATCH_COL_STITCH_ALIGN 16u
+#define RENDER_TERRAIN_PATCH_COL_STITCH_WRITER RENDER_WRITER_TS
+#define RENDER_TERRAIN_PATCH_COL_STITCH_HEAT RENDER_HEAT_HOT
+#define RENDER_TERRAIN_PATCH_COL_STITCH_CHECK_OFFSET 29008u
+typedef uint8_t RenderTerrainPatchStitch;
+#define RENDER_TERRAIN_PATCH_CHECK_BYTES 30008u
+/** Where column `column` of the table starts for `capacity` rows; `column == RENDER_TERRAIN_PATCH_COLUMN_COUNT` gives the block's size. */
+static inline uint64_t render_terrain_patch_column_offset(uint32_t column, uint32_t capacity) {
+    static const uint32_t stride[7] = {4u, 8u, 4u, 4u, 8u, 1u, 1u};
+    static const uint32_t align[7] = {16u, 16u, 16u, 16u, 16u, 16u, 16u};
+    return render_column_offset(stride, align, 7u, column, capacity);
+}
+
+/**
+ * Revision 11 (task D17a). The terrain details (id 30): one row a detail chunk of one detail kind (a 64-metre
+ * chunk's instances of a kind, which Babylon draws as one instance buffer, `detailField.ts`), placed on the CPU.
+ * `Capacities.terrain_details` rows.
+ */
+#define RENDER_TERRAIN_DETAIL_TABLE_ID 30u
+#define RENDER_TERRAIN_DETAIL_KIND RENDER_TABLE_KIND_ROW
+#define RENDER_TERRAIN_DETAIL_ROWS_TYPE RENDER_SCALAR_U32
+#define RENDER_TERRAIN_DETAIL_ALIGNMENT 16u
+#define RENDER_TERRAIN_DETAIL_COLUMN_COUNT 13u
+#define RENDER_TERRAIN_DETAIL_GROUP_ALL 0x1u
+/** Mask of the dirty groups written since the log was last read; the core clears it. */
+/*   hot, written by both, read by: log; dirty group: none. */
+#define RENDER_TERRAIN_DETAIL_COL_DIRTY 0u
+#define RENDER_TERRAIN_DETAIL_COL_DIRTY_TYPE RENDER_SCALAR_U8
+#define RENDER_TERRAIN_DETAIL_COL_DIRTY_LANES 1u
+#define RENDER_TERRAIN_DETAIL_COL_DIRTY_SIZE 1u
+#define RENDER_TERRAIN_DETAIL_COL_DIRTY_ALIGN 16u
+#define RENDER_TERRAIN_DETAIL_COL_DIRTY_WRITER RENDER_WRITER_BOTH
+#define RENDER_TERRAIN_DETAIL_COL_DIRTY_HEAT RENDER_HEAT_HOT
+#define RENDER_TERRAIN_DETAIL_COL_DIRTY_CHECK_OFFSET 0u
+typedef uint8_t RenderTerrainDetailDirty;
+/** The row's generation: bumped when the core frees it, so a stale handle is refused. */
+/*   cold, written by core, read by: write_check; dirty group: none. */
+#define RENDER_TERRAIN_DETAIL_COL_GEN 1u
+#define RENDER_TERRAIN_DETAIL_COL_GEN_TYPE RENDER_SCALAR_U16
+#define RENDER_TERRAIN_DETAIL_COL_GEN_LANES 1u
+#define RENDER_TERRAIN_DETAIL_COL_GEN_SIZE 2u
+#define RENDER_TERRAIN_DETAIL_COL_GEN_ALIGN 16u
+#define RENDER_TERRAIN_DETAIL_COL_GEN_WRITER RENDER_WRITER_CORE
+#define RENDER_TERRAIN_DETAIL_COL_GEN_HEAT RENDER_HEAT_COLD
+#define RENDER_TERRAIN_DETAIL_COL_GEN_CHECK_OFFSET 1008u
+typedef uint16_t RenderTerrainDetailGen;
+/** Bit set of `terrain_detail_flags`: live, casts. */
+/*   hot, written by ts, read by: terrain; dirty group: ALL. */
+#define RENDER_TERRAIN_DETAIL_COL_FLAGS 2u
+#define RENDER_TERRAIN_DETAIL_COL_FLAGS_TYPE RENDER_SCALAR_U16
+#define RENDER_TERRAIN_DETAIL_COL_FLAGS_LANES 1u
+#define RENDER_TERRAIN_DETAIL_COL_FLAGS_SIZE 2u
+#define RENDER_TERRAIN_DETAIL_COL_FLAGS_ALIGN 16u
+#define RENDER_TERRAIN_DETAIL_COL_FLAGS_WRITER RENDER_WRITER_TS
+#define RENDER_TERRAIN_DETAIL_COL_FLAGS_HEAT RENDER_HEAT_HOT
+#define RENDER_TERRAIN_DETAIL_COL_FLAGS_CHECK_OFFSET 3008u
+typedef uint16_t RenderTerrainDetailFlags;
+/** Its terrain, a row of the terrain table. */
+/*   hot, written by ts, read by: terrain; dirty group: ALL. */
+#define RENDER_TERRAIN_DETAIL_COL_TERRAIN 3u
+#define RENDER_TERRAIN_DETAIL_COL_TERRAIN_TYPE RENDER_SCALAR_U32
+#define RENDER_TERRAIN_DETAIL_COL_TERRAIN_LANES 1u
+#define RENDER_TERRAIN_DETAIL_COL_TERRAIN_SIZE 4u
+#define RENDER_TERRAIN_DETAIL_COL_TERRAIN_ALIGN 16u
+#define RENDER_TERRAIN_DETAIL_COL_TERRAIN_WRITER RENDER_WRITER_TS
+#define RENDER_TERRAIN_DETAIL_COL_TERRAIN_HEAT RENDER_HEAT_HOT
+#define RENDER_TERRAIN_DETAIL_COL_TERRAIN_CHECK_OFFSET 5008u
+typedef uint32_t RenderTerrainDetailTerrain;
+/** The chunk's box: min x, y, z, max x, y, z, origin-relative metres. */
+/*   hot, written by ts, read by: terrain; dirty group: ALL. */
+#define RENDER_TERRAIN_DETAIL_COL_BOUNDS 4u
+#define RENDER_TERRAIN_DETAIL_COL_BOUNDS_TYPE RENDER_SCALAR_F32
+#define RENDER_TERRAIN_DETAIL_COL_BOUNDS_LANES 6u
+#define RENDER_TERRAIN_DETAIL_COL_BOUNDS_SIZE 24u
+#define RENDER_TERRAIN_DETAIL_COL_BOUNDS_ALIGN 16u
+#define RENDER_TERRAIN_DETAIL_COL_BOUNDS_WRITER RENDER_WRITER_TS
+#define RENDER_TERRAIN_DETAIL_COL_BOUNDS_HEAT RENDER_HEAT_HOT
+#define RENDER_TERRAIN_DETAIL_COL_BOUNDS_CHECK_OFFSET 9008u
+typedef float RenderTerrainDetailBounds[6];
+/**
+ * Metres past which its instances do not draw (the kind's distance times the tier's `detailDistance`); they
+ * fade over the last fifth.
+ */
+/*   hot, written by ts, read by: terrain; dirty group: ALL. */
+#define RENDER_TERRAIN_DETAIL_COL_DISTANCE 5u
+#define RENDER_TERRAIN_DETAIL_COL_DISTANCE_TYPE RENDER_SCALAR_F32
+#define RENDER_TERRAIN_DETAIL_COL_DISTANCE_LANES 1u
+#define RENDER_TERRAIN_DETAIL_COL_DISTANCE_SIZE 4u
+#define RENDER_TERRAIN_DETAIL_COL_DISTANCE_ALIGN 16u
+#define RENDER_TERRAIN_DETAIL_COL_DISTANCE_WRITER RENDER_WRITER_TS
+#define RENDER_TERRAIN_DETAIL_COL_DISTANCE_HEAT RENDER_HEAT_HOT
+#define RENDER_TERRAIN_DETAIL_COL_DISTANCE_CHECK_OFFSET 33008u
+typedef float RenderTerrainDetailDistance;
+/** Its kind's mesh (`builtin:grass` or a model's), a `MeshId`. */
+/*   cold, written by ts, read by: -; dirty group: ALL. */
+#define RENDER_TERRAIN_DETAIL_COL_MESH 6u
+#define RENDER_TERRAIN_DETAIL_COL_MESH_TYPE RENDER_SCALAR_U32
+#define RENDER_TERRAIN_DETAIL_COL_MESH_LANES 1u
+#define RENDER_TERRAIN_DETAIL_COL_MESH_SIZE 4u
+#define RENDER_TERRAIN_DETAIL_COL_MESH_ALIGN 16u
+#define RENDER_TERRAIN_DETAIL_COL_MESH_WRITER RENDER_WRITER_TS
+#define RENDER_TERRAIN_DETAIL_COL_MESH_HEAT RENDER_HEAT_COLD
+#define RENDER_TERRAIN_DETAIL_COL_MESH_CHECK_OFFSET 37008u
+typedef uint32_t RenderTerrainDetailMesh;
+/** Its kind's material row. */
+/*   cold, written by ts, read by: -; dirty group: ALL. */
+#define RENDER_TERRAIN_DETAIL_COL_MATERIAL 7u
+#define RENDER_TERRAIN_DETAIL_COL_MATERIAL_TYPE RENDER_SCALAR_U32
+#define RENDER_TERRAIN_DETAIL_COL_MATERIAL_LANES 1u
+#define RENDER_TERRAIN_DETAIL_COL_MATERIAL_SIZE 4u
+#define RENDER_TERRAIN_DETAIL_COL_MATERIAL_ALIGN 16u
+#define RENDER_TERRAIN_DETAIL_COL_MATERIAL_WRITER RENDER_WRITER_TS
+#define RENDER_TERRAIN_DETAIL_COL_MATERIAL_HEAT RENDER_HEAT_COLD
+#define RENDER_TERRAIN_DETAIL_COL_MATERIAL_CHECK_OFFSET 41008u
+typedef uint32_t RenderTerrainDetailMaterial;
+/** Its kind's healthy colour (linear rgb; w unused). */
+/*   cold, written by ts, read by: -; dirty group: ALL. */
+#define RENDER_TERRAIN_DETAIL_COL_HEALTHY 8u
+#define RENDER_TERRAIN_DETAIL_COL_HEALTHY_TYPE RENDER_SCALAR_F32
+#define RENDER_TERRAIN_DETAIL_COL_HEALTHY_LANES 4u
+#define RENDER_TERRAIN_DETAIL_COL_HEALTHY_SIZE 16u
+#define RENDER_TERRAIN_DETAIL_COL_HEALTHY_ALIGN 16u
+#define RENDER_TERRAIN_DETAIL_COL_HEALTHY_WRITER RENDER_WRITER_TS
+#define RENDER_TERRAIN_DETAIL_COL_HEALTHY_HEAT RENDER_HEAT_COLD
+#define RENDER_TERRAIN_DETAIL_COL_HEALTHY_CHECK_OFFSET 45008u
+typedef float RenderTerrainDetailHealthy[4];
+/** Its kind's dry colour (linear rgb; w unused). */
+/*   cold, written by ts, read by: -; dirty group: ALL. */
+#define RENDER_TERRAIN_DETAIL_COL_DRY 9u
+#define RENDER_TERRAIN_DETAIL_COL_DRY_TYPE RENDER_SCALAR_F32
+#define RENDER_TERRAIN_DETAIL_COL_DRY_LANES 4u
+#define RENDER_TERRAIN_DETAIL_COL_DRY_SIZE 16u
+#define RENDER_TERRAIN_DETAIL_COL_DRY_ALIGN 16u
+#define RENDER_TERRAIN_DETAIL_COL_DRY_WRITER RENDER_WRITER_TS
+#define RENDER_TERRAIN_DETAIL_COL_DRY_HEAT RENDER_HEAT_COLD
+#define RENDER_TERRAIN_DETAIL_COL_DRY_CHECK_OFFSET 61008u
+typedef float RenderTerrainDetailDry[4];
+/** Its instances. */
+/*   cold, written by ts, read by: -; dirty group: ALL. */
+#define RENDER_TERRAIN_DETAIL_COL_INSTANCE_COUNT 10u
+#define RENDER_TERRAIN_DETAIL_COL_INSTANCE_COUNT_TYPE RENDER_SCALAR_U32
+#define RENDER_TERRAIN_DETAIL_COL_INSTANCE_COUNT_LANES 1u
+#define RENDER_TERRAIN_DETAIL_COL_INSTANCE_COUNT_SIZE 4u
+#define RENDER_TERRAIN_DETAIL_COL_INSTANCE_COUNT_ALIGN 16u
+#define RENDER_TERRAIN_DETAIL_COL_INSTANCE_COUNT_WRITER RENDER_WRITER_TS
+#define RENDER_TERRAIN_DETAIL_COL_INSTANCE_COUNT_HEAT RENDER_HEAT_COLD
+#define RENDER_TERRAIN_DETAIL_COL_INSTANCE_COUNT_CHECK_OFFSET 77008u
+typedef uint32_t RenderTerrainDetailInstanceCount;
+/**
+ * **Reserved for task D17a:** the handle of its instances' bytes (a local matrix and four values each, 80
+ * bytes) as they cross to the core; 0 until then.
+ */
+/*   cold, written by ts, read by: -; dirty group: ALL. */
+#define RENDER_TERRAIN_DETAIL_COL_INSTANCES 11u
+#define RENDER_TERRAIN_DETAIL_COL_INSTANCES_TYPE RENDER_SCALAR_U32
+#define RENDER_TERRAIN_DETAIL_COL_INSTANCES_LANES 1u
+#define RENDER_TERRAIN_DETAIL_COL_INSTANCES_SIZE 4u
+#define RENDER_TERRAIN_DETAIL_COL_INSTANCES_ALIGN 16u
+#define RENDER_TERRAIN_DETAIL_COL_INSTANCES_WRITER RENDER_WRITER_TS
+#define RENDER_TERRAIN_DETAIL_COL_INSTANCES_HEAT RENDER_HEAT_COLD
+#define RENDER_TERRAIN_DETAIL_COL_INSTANCES_CHECK_OFFSET 81008u
+typedef uint32_t RenderTerrainDetailInstances;
+/** Its kind's index in its terrain (0 to 63). */
+/*   cold, written by ts, read by: -; dirty group: ALL. */
+#define RENDER_TERRAIN_DETAIL_COL_KIND 12u
+#define RENDER_TERRAIN_DETAIL_COL_KIND_TYPE RENDER_SCALAR_U8
+#define RENDER_TERRAIN_DETAIL_COL_KIND_LANES 1u
+#define RENDER_TERRAIN_DETAIL_COL_KIND_SIZE 1u
+#define RENDER_TERRAIN_DETAIL_COL_KIND_ALIGN 16u
+#define RENDER_TERRAIN_DETAIL_COL_KIND_WRITER RENDER_WRITER_TS
+#define RENDER_TERRAIN_DETAIL_COL_KIND_HEAT RENDER_HEAT_COLD
+#define RENDER_TERRAIN_DETAIL_COL_KIND_CHECK_OFFSET 85008u
+typedef uint8_t RenderTerrainDetailKind;
+#define RENDER_TERRAIN_DETAIL_CHECK_BYTES 86008u
+/** Where column `column` of the table starts for `capacity` rows; `column == RENDER_TERRAIN_DETAIL_COLUMN_COUNT` gives the block's size. */
+static inline uint64_t render_terrain_detail_column_offset(uint32_t column, uint32_t capacity) {
+    static const uint32_t stride[13] = {1u, 2u, 2u, 4u, 24u, 4u, 4u, 4u, 16u, 16u, 4u, 4u, 1u};
+    static const uint32_t align[13] = {16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u};
+    return render_column_offset(stride, align, 13u, column, capacity);
+}
+
+/**
+ * Revision 11 (tasks D5a, D21?; ruling R99: bound in CM3, received in CM4). The lightmap table (id 31): one row a
+ * lightmap atlas (`render/lightmaps/`' `LightmapAtlas`), which a batch names in `Batch.lightmap`, by row.
+ * `Capacities.lightmaps` rows.
+ */
+#define RENDER_LIGHTMAP_TABLE_ID 31u
+#define RENDER_LIGHTMAP_KIND RENDER_TABLE_KIND_ROW
+#define RENDER_LIGHTMAP_ROWS_TYPE RENDER_SCALAR_U32
+#define RENDER_LIGHTMAP_ALIGNMENT 16u
+#define RENDER_LIGHTMAP_COLUMN_COUNT 6u
+#define RENDER_LIGHTMAP_GROUP_ALL 0x1u
+/** Mask of the dirty groups written since the log was last read; the core clears it. */
+/*   hot, written by both, read by: log; dirty group: none. */
+#define RENDER_LIGHTMAP_COL_DIRTY 0u
+#define RENDER_LIGHTMAP_COL_DIRTY_TYPE RENDER_SCALAR_U8
+#define RENDER_LIGHTMAP_COL_DIRTY_LANES 1u
+#define RENDER_LIGHTMAP_COL_DIRTY_SIZE 1u
+#define RENDER_LIGHTMAP_COL_DIRTY_ALIGN 16u
+#define RENDER_LIGHTMAP_COL_DIRTY_WRITER RENDER_WRITER_BOTH
+#define RENDER_LIGHTMAP_COL_DIRTY_HEAT RENDER_HEAT_HOT
+#define RENDER_LIGHTMAP_COL_DIRTY_CHECK_OFFSET 0u
+typedef uint8_t RenderLightmapDirty;
+/** The row's generation: bumped when the core frees it, so a stale handle is refused. */
+/*   cold, written by core, read by: write_check; dirty group: none. */
+#define RENDER_LIGHTMAP_COL_GEN 1u
+#define RENDER_LIGHTMAP_COL_GEN_TYPE RENDER_SCALAR_U16
+#define RENDER_LIGHTMAP_COL_GEN_LANES 1u
+#define RENDER_LIGHTMAP_COL_GEN_SIZE 2u
+#define RENDER_LIGHTMAP_COL_GEN_ALIGN 16u
+#define RENDER_LIGHTMAP_COL_GEN_WRITER RENDER_WRITER_CORE
+#define RENDER_LIGHTMAP_COL_GEN_HEAT RENDER_HEAT_COLD
+#define RENDER_LIGHTMAP_COL_GEN_CHECK_OFFSET 1008u
+typedef uint16_t RenderLightmapGen;
+/** Bit set of `lightmap_flags`: live, directional, point. */
+/*   hot, written by ts, read by: lists; dirty group: ALL. */
+#define RENDER_LIGHTMAP_COL_FLAGS 2u
+#define RENDER_LIGHTMAP_COL_FLAGS_TYPE RENDER_SCALAR_U16
+#define RENDER_LIGHTMAP_COL_FLAGS_LANES 1u
+#define RENDER_LIGHTMAP_COL_FLAGS_SIZE 2u
+#define RENDER_LIGHTMAP_COL_FLAGS_ALIGN 16u
+#define RENDER_LIGHTMAP_COL_FLAGS_WRITER RENDER_WRITER_TS
+#define RENDER_LIGHTMAP_COL_FLAGS_HEAT RENDER_HEAT_HOT
+#define RENDER_LIGHTMAP_COL_FLAGS_CHECK_OFFSET 3008u
+typedef uint16_t RenderLightmapFlags;
+/** The light texture, RGBD (`TextureId`): the irradiance is `pow(rgb, 2.2) / max(a, 1/255) x scale`. */
+/*   cold, written by ts, read by: -; dirty group: ALL. */
+#define RENDER_LIGHTMAP_COL_LIGHT 3u
+#define RENDER_LIGHTMAP_COL_LIGHT_TYPE RENDER_SCALAR_U32
+#define RENDER_LIGHTMAP_COL_LIGHT_LANES 1u
+#define RENDER_LIGHTMAP_COL_LIGHT_SIZE 4u
+#define RENDER_LIGHTMAP_COL_LIGHT_ALIGN 16u
+#define RENDER_LIGHTMAP_COL_LIGHT_WRITER RENDER_WRITER_TS
+#define RENDER_LIGHTMAP_COL_LIGHT_HEAT RENDER_HEAT_COLD
+#define RENDER_LIGHTMAP_COL_LIGHT_CHECK_OFFSET 5008u
+typedef uint32_t RenderLightmapLight;
+/**
+ * The direction texture (`TextureId`): rgb the direction x 0.5 + 0.5, a the normalising term; read with
+ * `DIRECTIONAL`.
+ */
+/*   cold, written by ts, read by: -; dirty group: ALL. */
+#define RENDER_LIGHTMAP_COL_DIRECTION 4u
+#define RENDER_LIGHTMAP_COL_DIRECTION_TYPE RENDER_SCALAR_U32
+#define RENDER_LIGHTMAP_COL_DIRECTION_LANES 1u
+#define RENDER_LIGHTMAP_COL_DIRECTION_SIZE 4u
+#define RENDER_LIGHTMAP_COL_DIRECTION_ALIGN 16u
+#define RENDER_LIGHTMAP_COL_DIRECTION_WRITER RENDER_WRITER_TS
+#define RENDER_LIGHTMAP_COL_DIRECTION_HEAT RENDER_HEAT_COLD
+#define RENDER_LIGHTMAP_COL_DIRECTION_CHECK_OFFSET 9008u
+typedef uint32_t RenderLightmapDirection;
+/** The RGBD scale: a power of two, at least 1 (`rgbdScaleFor`; Babylon compiles it as a define). */
+/*   cold, written by ts, read by: -; dirty group: ALL. */
+#define RENDER_LIGHTMAP_COL_SCALE 5u
+#define RENDER_LIGHTMAP_COL_SCALE_TYPE RENDER_SCALAR_F32
+#define RENDER_LIGHTMAP_COL_SCALE_LANES 1u
+#define RENDER_LIGHTMAP_COL_SCALE_SIZE 4u
+#define RENDER_LIGHTMAP_COL_SCALE_ALIGN 16u
+#define RENDER_LIGHTMAP_COL_SCALE_WRITER RENDER_WRITER_TS
+#define RENDER_LIGHTMAP_COL_SCALE_HEAT RENDER_HEAT_COLD
+#define RENDER_LIGHTMAP_COL_SCALE_CHECK_OFFSET 13008u
+typedef float RenderLightmapScale;
+#define RENDER_LIGHTMAP_CHECK_BYTES 17008u
+/** Where column `column` of the table starts for `capacity` rows; `column == RENDER_LIGHTMAP_COLUMN_COUNT` gives the block's size. */
+static inline uint64_t render_lightmap_column_offset(uint32_t column, uint32_t capacity) {
+    static const uint32_t stride[6] = {1u, 2u, 2u, 4u, 4u, 4u};
+    static const uint32_t align[6] = {16u, 16u, 16u, 16u, 16u, 16u};
+    return render_column_offset(stride, align, 6u, column, capacity);
+}
+
 /** Every table's id, in declaration order. */
-#define RENDER_TABLE_COUNT 20u
-#define RENDER_TABLE_IDS RENDER_DRAWABLE_TABLE_ID, RENDER_BATCH_TABLE_ID, RENDER_MESH_TABLE_ID, RENDER_SUBMESH_TABLE_ID, RENDER_MATERIAL_TABLE_ID, RENDER_VIEW_INPUTS_TABLE_ID, RENDER_VIEW_TABLE_ID, RENDER_PASS_TABLE_ID, RENDER_CASCADE_VIEW_TABLE_ID, RENDER_PASS_RANGE_TABLE_ID, RENDER_CASTER_TABLE_ID, RENDER_MOVED_TABLE_ID, RENDER_INSTANCE_TABLE_ID, RENDER_LIGHT_TABLE_ID, RENDER_PROBE_TABLE_ID, RENDER_FOG_VOLUME_TABLE_ID, RENDER_OVERLAY_VERTEX_TABLE_ID, RENDER_OVERLAY_RANGE_TABLE_ID, RENDER_LOD_GROUP_TABLE_ID, RENDER_VIEW_PARAMS_TABLE_ID
+#define RENDER_TABLE_COUNT 31u
+#define RENDER_TABLE_IDS RENDER_DRAWABLE_TABLE_ID, RENDER_BATCH_TABLE_ID, RENDER_MESH_TABLE_ID, RENDER_SUBMESH_TABLE_ID, RENDER_MATERIAL_TABLE_ID, RENDER_VIEW_INPUTS_TABLE_ID, RENDER_VIEW_TABLE_ID, RENDER_PASS_TABLE_ID, RENDER_CASCADE_VIEW_TABLE_ID, RENDER_PASS_RANGE_TABLE_ID, RENDER_CASTER_TABLE_ID, RENDER_MOVED_TABLE_ID, RENDER_INSTANCE_TABLE_ID, RENDER_LIGHT_TABLE_ID, RENDER_PROBE_TABLE_ID, RENDER_FOG_VOLUME_TABLE_ID, RENDER_OVERLAY_VERTEX_TABLE_ID, RENDER_OVERLAY_RANGE_TABLE_ID, RENDER_LOD_GROUP_TABLE_ID, RENDER_VIEW_PARAMS_TABLE_ID, RENDER_SKIN_INSTANCE_TABLE_ID, RENDER_MORPH_WEIGHT_TABLE_ID, RENDER_STATIC_BLOCK_TABLE_ID, RENDER_CLUSTER_MODEL_TABLE_ID, RENDER_CLUSTER_PAGE_TABLE_ID, RENDER_CROWD_ARCHETYPE_TABLE_ID, RENDER_CROWD_AGENT_TABLE_ID, RENDER_TERRAIN_TABLE_ID, RENDER_TERRAIN_PATCH_TABLE_ID, RENDER_TERRAIN_DETAIL_TABLE_ID, RENDER_LIGHTMAP_TABLE_ID
 
 #ifdef __cplusplus
 }

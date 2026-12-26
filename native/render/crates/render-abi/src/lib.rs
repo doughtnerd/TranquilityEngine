@@ -22,12 +22,14 @@ pub mod tables;
 pub use status::Status;
 pub use tables::{
     drawable_flags, frame_flags, packet_flags, plan_flags, AssetReady, Batch, Capacities,
-    CascadeView, Caster, CoreConfig, Counters, DeviceLost, DeviceRestored, Diagnostics, DownGrid,
-    DrawLogEntry, Drawable, Error, FogVolume, FrameDone, FrameSettings, Instance, Light, LodGroup,
-    Material, Mesh, Moved, Occluder, OccluderGeometry, OverlayRange, OverlayVertex, PacketHeader,
-    PacketSection, Pass, PassRange, PassTime, PipelineDone, PlanSummary, Probe, QueryRay,
-    QueryRect, RayHit, Readback, RingHeader, Submesh, View, ViewInputs, ViewParams, ViewRequest,
-    CONSTS, FAMILY,
+    CascadeView, Caster, ClusterModel, ClusterPage, CoreConfig, Counters, CrowdAgent,
+    CrowdArchetype, DeviceLost, DeviceRestored, Diagnostics, DownGrid, DrawLogEntry, Drawable,
+    Error, FogVolume, FrameDone, FrameSettings, Instance, Light, Lightmap, LodGroup, Material,
+    Mesh, MorphWeight, Moved, Occluder, OccluderGeometry, OverlayRange, OverlayVertex,
+    PacketHeader, PacketSection, Pass, PassRange, PassTime, PipelineDone, PlanSummary, Probe,
+    QueryRay, QueryRect, RayHit, Readback, RingHeader, SkinInstance, StaticBlock, Submesh,
+    Terrain, TerrainDetail, TerrainPatch, View, ViewInputs, ViewParams, ViewRequest, CONSTS,
+    FAMILY,
 };
 
 /// The record trait (`decode`, `encode_into`) and its error, for the crates that read and write the records.

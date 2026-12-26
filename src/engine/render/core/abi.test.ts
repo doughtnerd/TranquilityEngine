@@ -5,25 +5,35 @@ import { initSync } from "./wasm/myco_render.js";
 import {
   ABI_VERSION,
   BATCH,
+  BATCH_FLAGS,
+  CAPACITIES,
   CASCADE_FLAGS,
   CASCADE_VIEW,
   CASTER_KEY,
   columnOffsets,
   checkAbiVersion,
   CORE_CONFIG,
+  CROWD_AGENT,
   DIAGNOSTICS,
   DRAWABLE,
+  FRAME_FLAGS,
   FRAME_SETTINGS,
   INSTANCE,
+  LIGHTMAP,
   makeViews,
+  MATERIAL,
   MATERIAL_FLAGS,
   MATERIAL_SURFACE_TRANSPARENT,
+  MESH,
   MESH_INDEX_FORMAT_U32,
+  MESH_STREAMS,
   MESH_VERTEX_LAYOUT_POSITION,
   MESH_VERTEX_LAYOUT_POSITION_NORMAL,
   MESH_VERTEX_LAYOUT_POSITION_NORMAL_UV,
   MESH_VERTEX_LAYOUT_POSITION_UV,
   PACKET_SECTION,
+  PASS_NAME_HAIR_PREPASS,
+  PASS_NAME_SKIN,
   PASS_RANGE,
   PASS_WHICH_MOVING,
   PLAN_SUMMARY,
@@ -31,9 +41,12 @@ import {
   SEAM_CASCADES_AFTER,
   SEAM_CASCADES_BEFORE,
   SECTION_FLAGS,
+  SHADING_MODEL_IMPOSTOR,
+  SKIN_INSTANCE,
   STATUS_DEVICE,
   STATUS_NOT_READY,
   TABLES,
+  TERRAIN,
   VIEW_INPUTS,
 } from "./abi";
 
@@ -65,8 +78,9 @@ describe("the generated layout", () => {
   });
 
   it("says which tables are lists: no hidden column, no dirty group, columns from 0 (ruling R39)", () => {
-    // Layout revision 6 added the overlay's two lists, 17 and 18; revision 7 the views' parameters, 20.
-    expect(TABLES.filter((table) => table.kind === "list").map((table) => table.id)).toEqual([6, 10, 11, 12, 13, 17, 18, 20]);
+    // Layout revision 6 added the overlay's two lists, 17 and 18; revision 7 the views' parameters, 20; revision 11 the
+    // morph weights, 22, the crowd agents, 27, and the terrain patches, 29.
+    expect(TABLES.filter((table) => table.kind === "list").map((table) => table.id)).toEqual([6, 10, 11, 12, 13, 17, 18, 20, 22, 27, 29]);
     for (const table of TABLES) {
       const names: string[] = table.columns.map((column) => column.name);
       if (table.kind === "row") {
@@ -99,10 +113,43 @@ describe("the generated layout", () => {
     // One slot of `rowsLive` a table id; layout revision 6 appended `rowsLiveHigh` for the ids from 16.
     expect(DIAGNOSTICS.fields.rowsLive.lanes).toBe(16);
     expect(Math.max(...TABLES.map((table) => table.id))).toBeLessThan(DIAGNOSTICS.fields.rowsLive.lanes + DIAGNOSTICS.fields.rowsLiveHigh.lanes);
-    // Layout revision 7 appended `shadersMade` (196) to revision 6's 196 bytes.
+    // Layout revision 7 appended `shadersMade` (196) to revision 6's 196 bytes; revision 11 its kinds' counters after it.
     expect(DIAGNOSTICS.fields.shadersMade.offset).toBe(196);
-    expect(DIAGNOSTICS.stride).toBe(200);
+    expect(DIAGNOSTICS.stride).toBe(248);
     expect([PASS_WHICH_MOVING, MATERIAL_SURFACE_TRANSPARENT, MESH_INDEX_FORMAT_U32]).toEqual([2, 3, 1]);
+  });
+
+  it("carries layout revision 11's object kinds after what revision 10 had (milestone CM3, seam S0a)", () => {
+    // tables 21 to 31, in id order after table 20, the last id `rowsLive` and `rowsLiveHigh` count
+    expect(TABLES.map((table) => table.id)).toEqual(Array.from({ length: 31 }, (_, i) => i + 1));
+    expect(TABLES.slice(20).map((table) => table.name)).toEqual([
+      "SkinInstance", "MorphWeight", "StaticBlock", "ClusterModel", "ClusterPage", "CrowdArchetype",
+      "CrowdAgent", "Terrain", "TerrainPatch", "TerrainDetail", "Lightmap",
+    ]);
+    expect([SKIN_INSTANCE.id, CROWD_AGENT.id, TERRAIN.id, LIGHTMAP.id]).toEqual([21, 27, 28, 31]);
+    // the crowd agent row is `render/crowds/layout.ts`' 32 bytes
+    expect(CROWD_AGENT.columns.reduce((sum, column) => sum + column.stride, 0)).toBe(32);
+    // the old tables' new columns come after their last
+    expect(DRAWABLE.column.block).toBe(DRAWABLE.column.occluder + 1);
+    expect(DRAWABLE.columns.length).toBe(32);
+    expect(BATCH.column.lightmap).toBe(BATCH.column.materialCount + 1);
+    expect(MESH.column.streams).toBe(MESH.column.cpuGeomLen + 1);
+    expect([MESH.column.morphTargets, MESH.column.clusterModel, MESH.column.gpuStreams]).toEqual([17, 18, 19]);
+    expect(MATERIAL.column.shadingModel).toBe(MATERIAL.column.uvRotation + 1);
+    expect(MATERIAL.columns[MATERIAL.column.shadingParams]).toMatchObject({ scalar: "f32", lanes: 8, writer: "ts" });
+    // the records: appended, or in the settings' reserved words
+    expect(CAPACITIES.fields.skinInstances.offset).toBe(96);
+    expect(CAPACITIES.fields.lightmaps.offset).toBe(136);
+    expect(CAPACITIES.stride).toBe(140);
+    expect(DIAGNOSTICS.fields.gpuCulledInstances.offset).toBe(200);
+    expect(DIAGNOSTICS.fields.terrainTiles.offset).toBe(228);
+    expect(FRAME_SETTINGS.fields.morphWeightCount.offset).toBe(296);
+    expect(FRAME_SETTINGS.fields.detailPulse.offset).toBe(324);
+    expect(FRAME_SETTINGS.fields.reserved).toMatchObject({ offset: 328, lanes: 47 });
+    // free bits, and the names of the kinds' passes after the shadow maps'
+    expect([FRAME_FLAGS.GPU_CULLING, BATCH_FLAGS.INDIRECT]).toEqual([0x800, 0x400]);
+    expect(Object.values(MESH_STREAMS)).toEqual([1, 2, 4, 8, 16, 32]);
+    expect([PASS_NAME_SKIN, PASS_NAME_HAIR_PREPASS, SHADING_MODEL_IMPOSTOR]).toEqual([80, 90, 7]);
   });
 
   it("carries what ABI revision 3 added for the cascade pass, after what revision 2 had (rulings R48 to R51)", () => {

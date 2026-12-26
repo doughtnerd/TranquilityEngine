@@ -116,6 +116,30 @@
 //! columns change only their writer, `FrameSettings` keeps its 520 bytes, and [`PlanSummary`] grows after its last
 //! field.
 //!
+//! **Revision 11** (milestone CM3's seam S0a, `docs/plans/2026-12-core-frame-cm3.md`, rulings R93 to R106;
+//! `layouts.md` section 12 lists it whole, with the task that reads each addition) only adds, so that the object
+//! kinds' tasks never change the layout in parallel:
+//!
+//! - **Meshes of several streams:** `Mesh.streams` ([`mesh_streams`]: tangent, second UV set, colour, joints and
+//!   weights of 4 or 8, morph deltas), `Mesh.morph_targets`, `Mesh.cluster_model` and the core's `Mesh.gpu_streams`.
+//! - **Skinning and morphs** (R93): the skin instance table [`SkinInstance`] (21) with the core's output stream
+//!   ([`SKIN_OUTPUT_STRIDE`]) and the morph weight list [`MorphWeight`] (22); `Drawable.skin_mesh_instance` names a row.
+//! - **Static blocks and HLOD proxies:** [`StaticBlock`] (23), `Drawable.block` (the drawable table's 32nd column),
+//!   [`occlusion_role::PROXY`].
+//! - **Clusters:** [`ClusterModel`] (24) and [`ClusterPage`] (25), whose core columns carry the streaming's answers.
+//! - **Crowds:** [`CrowdArchetype`] (26) and the agent list [`CrowdAgent`] (27), [`crowd_lod`].
+//! - **Terrain:** [`Terrain`] (28), the patch list [`TerrainPatch`] (29), [`TerrainDetail`] (30), the details' wind in
+//!   `FrameSettings`.
+//! - **GPU culling:** `frame_flags::GPU_CULLING`, `batch_flags::INDIRECT`.
+//! - **Materials:** `Material.shading_model` ([`shading_model`], the impostor card's among them) and
+//!   `shading_params`, `surface_flags::HASHED_ALPHA`; the lightmap table [`Lightmap`] (31) with `Batch.lightmap`.
+//! - The kinds' pass names (`pass_name::SKIN` to `HAIR_PREPASS`, 80 to 90), `Diagnostics`' kind counters (appended),
+//!   the new tables' `Capacities` (appended) and the lists' counts in `FrameSettings`' reserved words.
+//!
+//! Every column, field and bit of revision 10 keeps its name, type, place and index; `FrameSettings` keeps its 520
+//! bytes; `Capacities` and `Diagnostics` grow after their last field. Every new capacity is 0 until a kind's writer
+//! raises it, so a frame of revision 10 draws as it did.
+//!
 //! **Every table is held by the scene** (seam T3 gave it tables 14 to 18, revision 7 adds 19 and 20): its memory is
 //! the scene module's, sized by `frame_begin` from the capacities (R38).
 //!
@@ -221,6 +245,11 @@ wire_flags! {
         /// whole (geometry, colour, tone map, present) and nothing of Babylon's draws in it. Clear: the hybrid frame,
         /// whose host draws and calls the seams or the group.
         CORE_FRAME = 10;
+        /// Revision 11 (task F25). The core culls the instances of the batches flagged `batch_flags::GPU_CULLED` on
+        /// the GPU, against each view's planes and the depth pyramid of the frame before (ADR 0740,
+        /// `render/visibility/gpuCulling.ts`), and draws those flagged `batch_flags::INDIRECT` from the arguments the
+        /// cull writes. Read on a core frame only. Clear: every batch's instances are listed on the CPU, as before.
+        GPU_CULLING = 11;
     }
 }
 
@@ -291,6 +320,9 @@ wire_flags! {
         NORMAL_MAP_GREEN_DOWN = 2;
         /// A transparent surface that also lays depth first (Babylon's `needDepthPrePass`).
         DEPTH_PREPASS_TRANSPARENT = 3;
+        /// Revision 11 (tasks D18′, D3′). The cutout is tested against a hashed threshold instead of `alpha_cutoff`
+        /// alone (`render/hashedAlpha.ts`: hair always, and a cutout under TAA), so its edge is dithered.
+        HASHED_ALPHA = 4;
     }
 }
 
@@ -534,6 +566,10 @@ wire_flags! {
         /// The host's own shadow pass draws this batch's casters into the cascades (R58: the cascade feed's mark for a
         /// batch Babylon keeps): a cascade pass (kind 2) lists none of its instances; the casters pass still does.
         HOST_CASTS = 9;
+        /// Revision 11 (task F25). With `GPU_CULLED`, on a frame with `frame_flags::GPU_CULLING`: the batch is drawn
+        /// indirect, from the arguments the GPU cull writes (one indexed draw's arguments a submesh, its instance count
+        /// the cull's), not from a CPU range. Clear: drawn from its range, as before.
+        INDIRECT = 10;
     }
 }
 
@@ -700,6 +736,147 @@ wire_flags! {
         /// The section carries the whole table, every row and every column, and no row indices or dirty bytes: a list,
         /// the view, pass and cascade rows and the settings, which are rewritten each frame.
         WHOLE = 0;
+    }
+}
+
+// Revision 11 (milestone CM3's seam S0a, `layouts.md` section 12): the flag sets of the object kinds' tables.
+
+wire_flags! {
+    /// Revision 11 (tasks D24, D14, D3′). Bits of `Mesh.streams`: the vertex streams a mesh has **beside** the one
+    /// interleaved stream its `vertex_layout` names, each its own stream in the mesh's bytes (`mesh_alloc`), after the
+    /// interleaved vertices and in this bit order, `vertex_count` entries each, 4-byte aligned ([`mesh_stream_bytes`]
+    /// gives a stream's bytes a vertex). As the importer writes them (`models/animation/skinWeights.ts`,
+    /// `skinData.ts`): a tangent is four `f32` (xyz and the handedness in w), a second UV set two `f32`, a colour four
+    /// `f32` (linear rgba), joints `u16` and weights `f32` (normalised). 0: none, every mesh of revision 10.
+    pub mod mesh_streams: u16 {
+        /// Tangents: `f32` × 4 (16 bytes a vertex).
+        TANGENT = 0;
+        /// A second UV set (the lightmap's, `uvs2`): `f32` × 2 (8 bytes).
+        UV2 = 1;
+        /// Vertex colours in a stream of their own: `f32` × 4 (16 bytes). A mesh whose `vertex_layout` holds a colour
+        /// (layouts 4 to 7) does not set it.
+        COLOR = 2;
+        /// Joints and weights: four influences, `u16` × 4 joints then `f32` × 4 weights (24 bytes a vertex).
+        JOINTS = 3;
+        /// With `JOINTS`: eight influences (`skin.influences === 8`, `skinKernel.ts`' `influencesOf`), `u16` × 8 then
+        /// `f32` × 8 (48 bytes a vertex). Without `JOINTS` it means nothing.
+        JOINTS_8 = 4;
+        /// Morph deltas follow the other streams: `Mesh.morph_targets` targets, target-major, `MORPH_DELTA_STRIDE`
+        /// (24) bytes a vertex a target (position delta xyz, normal delta xyz, `f32`; Babylon's kernel reads no
+        /// tangent delta).
+        MORPHS = 5;
+    }
+}
+
+wire_flags! {
+    /// Revision 11 (task D14). Bits of `SkinInstance.flags`.
+    pub mod skin_flags: u16 {
+        /// The row holds a skin instance.
+        LIVE = 0;
+    }
+}
+
+wire_flags! {
+    /// Revision 11 (task D24). Bits of `StaticBlock.flags`.
+    pub mod static_block_flags: u16 {
+        /// The row holds a block.
+        LIVE = 0;
+        /// The block is an HLOD proxy (`babylon/hlodProxies.ts`), not a loaded cell (`babylon/staticBlocks.ts`).
+        PROXY = 1;
+    }
+}
+
+wire_flags! {
+    /// Revision 11 (task D8b′). Bits of `ClusterModel.flags`.
+    pub mod cluster_model_flags: u16 {
+        /// The row holds a cluster model.
+        LIVE = 0;
+    }
+}
+
+wire_flags! {
+    /// Revision 11 (task D8b′). Bits of `ClusterPage.flags`, the host's (`render/clusters/streaming.ts`).
+    pub mod cluster_page_flags: u16 {
+        /// The row holds a page.
+        LIVE = 0;
+        /// The page's bytes are loaded and given to the core: its groups may draw (`tables.setPage`).
+        RESIDENT = 1;
+        /// A root page: never evicted.
+        PINNED = 2;
+    }
+}
+
+wire_flags! {
+    /// Revision 11 (task D8c′). Bits of `CrowdArchetype.flags`.
+    pub mod crowd_archetype_flags: u16 {
+        /// The row holds an archetype.
+        LIVE = 0;
+        /// Its agents may cast (each agent's own `CASTS` still says whether it does).
+        CASTS = 1;
+    }
+}
+
+wire_flags! {
+    /// Revision 11 (task D8c′). Bits of `CrowdAgent.flags`, the agent row's flags as `render/crowds/layout.ts` packs
+    /// them.
+    pub mod crowd_agent_flags: u16 {
+        /// Not drawn.
+        HIDDEN = 0;
+        /// Casts a shadow.
+        CASTS = 1;
+        /// New this frame: its row of the frame before is not its own (no velocity).
+        NEW = 2;
+    }
+}
+
+wire_flags! {
+    /// Revision 11 (task D17a). Bits of `Terrain.flags`.
+    pub mod terrain_flags: u16 {
+        /// The row holds a terrain tile.
+        LIVE = 0;
+        /// Its patches cast shadows.
+        CASTS = 1;
+        /// Its layers have albedo textures (`Terrain.albedo` is read; Babylon's info uniform `hasAlbedo`).
+        HAS_ALBEDO = 2;
+        /// Its layers have normal maps (`Terrain.normal` is read; `hasNormal`).
+        HAS_NORMAL = 3;
+    }
+}
+
+wire_flags! {
+    /// Revision 11 (task D17a). Bits of `TerrainPatch.stitch`: the edges whose neighbour is one level coarser, so
+    /// the patch's mesh is the stitched one (`plugins/terrain/runtime/quadtree.ts`).
+    pub mod patch_stitch: u8 {
+        /// The edge towards −x.
+        NEG_X = 0;
+        /// The edge towards +x.
+        POS_X = 1;
+        /// The edge towards −z.
+        NEG_Z = 2;
+        /// The edge towards +z.
+        POS_Z = 3;
+    }
+}
+
+wire_flags! {
+    /// Revision 11 (task D17a). Bits of `TerrainDetail.flags`.
+    pub mod terrain_detail_flags: u16 {
+        /// The row holds a detail chunk.
+        LIVE = 0;
+        /// Its instances cast shadows (the detail kind's `castShadows`).
+        CASTS = 1;
+    }
+}
+
+wire_flags! {
+    /// Revision 11 (tasks D5a, D21′; ruling R99). Bits of `Lightmap.flags`.
+    pub mod lightmap_flags: u16 {
+        /// The row holds a lightmap atlas.
+        LIVE = 0;
+        /// Directional: `Lightmap.direction` is read (`lightmapPlugin.ts`' `MYCO_LIGHTMAP_DIR`).
+        DIRECTIONAL = 1;
+        /// Read at the nearest texel (the bake's `"point"` filtering); clear, bilinear. Both at level 0.
+        POINT = 2;
     }
 }
 
@@ -1083,7 +1260,103 @@ pub mod pass_name {
     /// Revision 10. How many names from [`SHADOW_FIRST`] are the shadow maps': a light past them is timed under the
     /// last (its time summed there). The timing tag holds 8 bits of a name (`render_core::passes::timing_tag`).
     pub const SHADOW_MOST: u32 = 64;
+    // Revision 11 (seam S0a of CM3): the object kinds' passes, after the shadow maps' names (16 to 79), each the pass
+    // the kind's task adds (`core-frame.md` section 5, the plan's step-2 stubs). A kind's draws inside the geometry,
+    // colour and shadow passes stay timed under those passes' names.
+    /// Revision 11. The skin and morph kernel (task D14, ruling R93): `skin`.
+    pub const SKIN: u32 = 80;
+    /// Revision 11. The GPU instance cull (task F25): `instanceCull`.
+    pub const INSTANCE_CULL: u32 = 81;
+    /// Revision 11. The depth pyramid's build (task F25): `pyramid`.
+    pub const PYRAMID: u32 = 82;
+    /// Revision 11. The clusters' early pass (task D8b′): `clustersEarly`.
+    pub const CLUSTERS_EARLY: u32 = 83;
+    /// Revision 11. The clusters' late pass (task D8b′): `clustersLate`.
+    pub const CLUSTERS_LATE: u32 = 84;
+    /// Revision 11. The clusters' cull for the shadow views (task D8b′): `clusterShadowCull`.
+    pub const CLUSTER_SHADOW_CULL: u32 = 85;
+    /// Revision 11. The crowds' cull for the shadow views (task D8c′): `crowdShadowCull`.
+    pub const CROWD_SHADOW_CULL: u32 = 86;
+    /// Revision 11. The crowds' cull, palettes and bins (task D8c′): `crowds`.
+    pub const CROWDS: u32 = 87;
+    /// Revision 11. The terrain's patches (task D17a): `terrain`.
+    pub const TERRAIN: u32 = 88;
+    /// Revision 11. The terrain's details (task D17a): `terrainDetails`.
+    pub const TERRAIN_DETAILS: u32 = 89;
+    /// Revision 11. The hair depth prepass (task D18′, `babylon/hairPrepass.ts`): `hairPrepass`.
+    pub const HAIR_PREPASS: u32 = 90;
 }
+
+/// Revision 11. Values of `Material.shading_model` (task D18′): the engine's shading models in
+/// `render/feature/slots.ts`' `SHADING_MODELS` order (0 to 6), and the impostor card's (7). Glass is no model of its
+/// own (the physical shader with transmission, always blended: `materialSurface.ts`), nor is cloth (the physical
+/// shader's sheen). `SHADING_MODEL_*` in `CONSTS`.
+pub mod shading_model {
+    /// The built-in PBR surface (`lit`, `physical`): what every row of revision 10 is.
+    pub const DEFAULT: u8 = 0;
+    /// Unlit.
+    pub const UNLIT: u8 = 1;
+    /// Hair: always a cutout, tested with a hashed threshold (`surface_flags::HASHED_ALPHA`).
+    pub const HAIR: u8 = 2;
+    /// Skin.
+    pub const SKIN: u8 = 3;
+    /// Eye: `shading_params` x to w are the iris radius, the iris depth (millimetres), the pupil scale and the
+    /// cornea's index of refraction (`scene/material.ts`), which move the iris's UV (`eyeShading.ts`).
+    pub const EYE: u8 = 4;
+    /// Subsurface.
+    pub const SUBSURFACE: u8 = 5;
+    /// Sprite (lit or unlit; not CM3's).
+    pub const SPRITE: u8 = 6;
+    /// An impostor card (`babylon/impostorMaterial.ts`): `base_color_texture` the colour atlas (coverage in alpha),
+    /// `normal_texture` the normal atlas (model-space normal in rgb, depth along the frame's direction in alpha),
+    /// `roughness` and `metallic` the impostor's; `shading_params` x the frames a side, y a frame's pixels
+    /// (`floor(resolution / frames)`), z 1 for a hemisphere layout and 0 for a sphere. The card's centre and radius
+    /// are its mesh's: the card's bounds are its sphere's box (`models/impostor.ts`).
+    pub const IMPOSTOR: u8 = 7;
+}
+
+/// Revision 11. Bytes a vertex of one stream of `mesh_streams` (a single bit, with `joints_8` for `JOINTS`): 16 a
+/// tangent, 8 a second UV set, 16 a colour, 24 four influences or 48 eight, 24 a morph target's delta (each of
+/// `Mesh.morph_targets`); 0 for any other bit.
+pub const fn mesh_stream_bytes(bit: u16, joints_8: bool) -> u32 {
+    match bit {
+        mesh_streams::TANGENT => 16,
+        mesh_streams::UV2 => 8,
+        mesh_streams::COLOR => 16,
+        mesh_streams::JOINTS if joints_8 => 48,
+        mesh_streams::JOINTS => 24,
+        mesh_streams::MORPHS => MORPH_DELTA_STRIDE,
+        _ => 0,
+    }
+}
+
+/// Revision 11. Bytes of one morph target's delta for one vertex in a mesh's bytes: position delta xyz and normal
+/// delta xyz, `f32` (`render/skinning/skinData.ts`' `MorphTargetData`). `MORPH_DELTA_STRIDE` in `CONSTS`.
+pub const MORPH_DELTA_STRIDE: u32 = 24;
+
+/// Revision 11. Bytes of one vertex of the skin output stream (task D14, ruling R93): position xyz and 1, normal xyz
+/// and 0, tangent xyzw, `f32`, as `skinKernel.ts`' `SKIN_STRIDE` writes it, so every pass reads the skinned vertex at
+/// `SkinInstance.output + v`. `SKIN_OUTPUT_STRIDE` in `CONSTS`.
+pub const SKIN_OUTPUT_STRIDE: u32 = 48;
+
+/// Revision 11. The slots of `CrowdArchetype.meshes`: the crowd's LOD slots (`render/crowds/rules.ts`,
+/// `babylon/crowdDraws.ts`). `CROWD_LOD_*` in `CONSTS`.
+pub mod crowd_lod {
+    /// The near skinned mesh.
+    pub const LOD0: u32 = 0;
+    /// The skinned mesh past `CrowdArchetype.lod1`.
+    pub const LOD1: u32 = 1;
+    /// The far skinned mesh, its palette rebuilt every second frame.
+    pub const FAR: u32 = 2;
+    /// The vertex-animated mesh.
+    pub const VAT: u32 = 3;
+    /// The impostor card (8 yaw directions × 16 frames a clip, `render/crowds/impostor.ts`).
+    pub const IMPOSTOR: u32 = 4;
+}
+
+/// Revision 11. The most layers a terrain's splat surface blends (`plugins/terrain/runtime/format.ts`): two RGBA8 splat
+/// maps, four layers each. `TERRAIN_LAYERS_MOST` in `CONSTS`.
+pub const TERRAIN_LAYERS_MOST: u32 = 8;
 
 /// Revision 10. Values of `Pass.graph_target`: which of the core frame's shadow targets (`render_core::graph::names`) a
 /// shadow row (kinds 2 to 6) draws into, saves or restores. `SHADOW_TARGET_*` in `CONSTS`.
@@ -1158,6 +1431,11 @@ pub mod occlusion_role {
     pub const OCCLUDEE: u8 = 2;
     /// Neither: its group is never hidden.
     pub const NONE: u8 = 3;
+    /// Revision 11 (task D24, the HLOD proxies' occluder role B26 found missing). An HLOD proxy's drawable: it
+    /// occludes with its `occluder` (the proxy's stand-ins, `models/hlod/proxyFile.ts`), whatever its width, only
+    /// while its block (`Drawable.block`) is whole (`StaticBlock.fade` 0: opacity 1), as
+    /// `render/visibility/occlusion/pass.ts` adds a proxy's stand-ins; and is tested as `AUTO` is.
+    pub const PROXY: u8 = 4;
 }
 
 /// Revision 7. Values of `FrameSettings.occlusion_buffer` (the tier's `occlusionBuffer`). `OCCLUSION_BUFFER_*` in
@@ -1342,6 +1620,11 @@ wire_columns! {
         hot   occlusion_role: u8      @ Ts,   loop(occlusion), group(FLAGS);
         /// Revision 7. The occluder it occludes with (an id `occlusion_occluder` declared); 0: none.
         hot   occluder:     u32       @ Ts,   loop(occlusion), group(FLAGS);
+        /// Revision 11 (task D24). The static block the drawable is a row of: a row (the handle's index, as
+        /// `lod_group`) of the static block table (id 23), a loaded cell's or an HLOD proxy's; 0: none. A
+        /// drawable of a block draws only where its `layer_mask` meets the block's, an HLOD proxy's with the block's
+        /// `fade`. With this the table holds 32 columns, the most a packet section names.
+        cold  block:        u32       @ Ts,   loop(lists), group(IDENTITY);
     }
     dirty_groups { TRANSFORM, MESH, MATERIAL, FLAGS, PARAMS, IDENTITY }
 }
@@ -1373,6 +1656,11 @@ wire_columns! {
         /// Revision 2. How many material rows the batch has, from `material` on, one a material slot: a primitive
         /// draws with row `material + min(Submesh.material_slot, material_count - 1)`.
         cold  material_count: u16 @ Ts, group(ALL);
+        /// Revision 11 (tasks D5a, D21′; ruling R99: bound in CM3, received in CM4). The lightmap atlas its instances
+        /// read, a row (the handle's index) of the lightmap table (id 31), as Babylon binds a lightmap a batch
+        /// (`lightmapPlugin.ts`); read with `batch_flags::LIGHTMAP`, each instance's rectangle in its `inst_st`. 0:
+        /// none. (`Drawable.lightmap`, the proof's "texture id", stays unused.)
+        cold  lightmap:      u32 @ Ts, group(ALL);
     }
     dirty_groups { ALL }
 }
@@ -1412,6 +1700,20 @@ wire_columns! {
         cold  cpu_geom_offset: u32      @ Ts, group(ALL);
         /// Length of the CPU copy. Unused in the proof.
         cold  cpu_geom_len:    u32      @ Ts, group(ALL);
+        // Revision 11, appended (seam S0a of CM3): a mesh of several streams (task D24's arena), the skin and morph
+        // kernel's inputs (D14, ruling R93), and the cluster model a mesh's clustered form is (D8b′).
+        /// Revision 11. Bits of `mesh_streams`: the streams the mesh has beside its interleaved `vertex_layout`
+        /// stream, in its bytes after the interleaved vertices, in bit order. 0: none (every mesh of revision 10).
+        cold  streams:         u16      @ Ts, group(ALL);
+        /// Revision 11. Morph targets in its `MORPHS` stream; 0: none.
+        cold  morph_targets:   u16      @ Ts, group(ALL);
+        /// Revision 11. The cluster model of the mesh's clustered form, a row (the handle's index) of the cluster
+        /// model table (id 24): a `CLUSTERED` drawable whose level-0 `mesh` this is draws through it in a pass flagged
+        /// `pass_flags::CLUSTERS`. 0: none.
+        cold  cluster_model:   u32      @ Ts, group(ALL);
+        /// Revision 11. Core-private: where the mesh's streams are in the core's mesh arena (task D24 says how); 0
+        /// until uploaded.
+        cold  gpu_streams:     u32      @ Core;
     }
     dirty_groups { ALL }
 }
@@ -1504,6 +1806,14 @@ wire_columns! {
         /// and the rotation centre at 0 (`babylon/liveTextureTransforms.ts`, `babylon/textureTransform.ts`):
         /// `u' = sx·(cos·u − sin·v) + ox`, `v' = sy·(sin·u + cos·v) + oy`. 0: none.
         cold  uv_rotation:   f32      @ Ts, group(ALL);
+        // Revision 11, appended (task D18′): the shading model and its values.
+        /// Revision 11. One of `shading_model`: 0 the built-in surface (every row of revision 10), 1 unlit, 2 hair, 3
+        /// skin, 4 eye, 5 subsurface, 6 sprite, 7 an impostor card.
+        cold  shading_model: u8       @ Ts, group(ALL);
+        /// Revision 11. The shading model's values, two vec4 (`render/feature/slots.ts`' `shadingParams`): what
+        /// `shading_model` names of each (an eye's iris, an impostor's frames); 0 for the built-in surface. Words the
+        /// model names nothing for are reserved and zero.
+        cold  shading_params: [f32; 8] @ Ts, group(ALL);
     }
     dirty_groups { ALL }
 }
@@ -2071,6 +2381,294 @@ wire_columns! {
     }
 }
 
+// Revision 11: the object kinds' tables (milestone CM3's seam S0a; `layouts.md` section 12). Ids follow table 20's, up
+// to 31, the last id `Diagnostics.rows_live_high` counts. The row tables have handles (the core allocates, the
+// TypeScript writer writes and frees) and one dirty group, `ALL`, as the light table; their row 0 is "none", and every
+// reference to one of their rows from another table is the **row** (the handle's index), as `Drawable.lod_group` is. The
+// three lists (22, 27, 29) are rewritten whole each frame by TypeScript, as many rows as a `FrameSettings` count says.
+// Positions are origin-relative metres. Nothing reads a table until its task's merge: every capacity is 0 until a writer
+// raises it, so a frame of revision 10 draws as it did.
+
+wire_columns! {
+    /// Revision 11 (task D14, ruling R93). The skin instance table (id 21): one row a skinned mesh instance the skin
+    /// and morph kernel runs for once a frame, whose output stream every pass of its drawables reads (Babylon's
+    /// `skinKernel.ts` and `skinRuns.ts`: one run a mesh instance, its LOD levels' drawables sharing the output). A
+    /// drawable names it in `Drawable.skin_mesh_instance`, by row. `Capacities.skin_instances` rows.
+    pub table SkinInstance: family(RENDER, RENDER_VERSION), id(21), rows(u32), align(16) {
+        /// Bit set of `skin_flags`: live.
+        hot   flags:          u16       @ Ts, loop(skin), group(ALL);
+        /// The `MeshId` whose streams the kernel reads (its interleaved position, normal and its `TANGENT`, `JOINTS`
+        /// and `MORPHS` streams): the mesh of level 0, whose vertices every level shares.
+        hot   mesh:           u32       @ Ts, loop(skin), group(ALL);
+        /// The palette's first joint in the palette arena (`skin_palette_ptr`, `Palettes.ts`' run; the header joint
+        /// is 0, so 0 is none): the joints are `model × inverse bind`, 12 floats each. Its drawables' `skin_palette`.
+        hot   palette:        u32       @ Ts, loop(skin), group(ALL);
+        /// Joints of its palette from `palette` (a joint index of the mesh's `JOINTS` stream at or past it reads the
+        /// identity).
+        hot   joints:         u16       @ Ts, loop(skin), group(ALL);
+        /// The first of its morph weights in the morph weight list (id 22): an index into **this frame's** list.
+        hot   morph_first:    u32       @ Ts, loop(skin), group(ALL);
+        /// Its morph weights from `morph_first`, one a target of its mesh's (at most `Mesh.morph_targets`; a target
+        /// past them weighs 0); 0: no morphs.
+        hot   morph_count:    u16       @ Ts, loop(skin), group(ALL);
+        /// Where its skinned vertices start in the core's skin output stream, in vertices of `SKIN_OUTPUT_STRIDE`
+        /// (48) bytes; 0: not given yet (vertex 0 is reserved, as each of Babylon's output chunks reserves it).
+        cold  output:         u32       @ Core, loop(skin);
+        /// The ECS entity id of the renderer's node (the TypeScript side owns it).
+        cold  owner:          u32       @ Ts, group(ALL);
+    }
+    dirty_groups { ALL }
+}
+
+wire_columns! {
+    /// Revision 11 (task D14). The morph weights (id 22; a list): rewritten whole each frame by TypeScript,
+    /// `FrameSettings.morph_weight_count` rows, each skin instance's from its `morph_first` (`SkinnedMeshRenderer.
+    /// morphWeights`, a missing weight 0). `Capacities.morph_weights` rows.
+    pub list MorphWeight: family(RENDER, RENDER_VERSION), id(22), rows(u32), align(16) {
+        /// The target's weight (Babylon's kernel skips a target of weight 0).
+        hot   weight:         f32       @ Ts, loop(skin);
+    }
+}
+
+wire_columns! {
+    /// Revision 11 (task D24). The static block table (id 23): one row a loaded partition cell's block
+    /// (`babylon/staticBlocks.ts`, whose rows each make drawables of their own) or an HLOD proxy
+    /// (`babylon/hlodProxies.ts`, `static_block_flags::PROXY`). Its drawables name it in `Drawable.block`, by row.
+    /// `Capacities.static_blocks` rows.
+    pub table StaticBlock: family(RENDER, RENDER_VERSION), id(23), rows(u32), align(16) {
+        /// Bit set of `static_block_flags`: live, proxy.
+        hot   flags:          u16       @ Ts, loop(lists), group(ALL);
+        /// The layers the block shows (`staticBlocks.ts`' `show(id, layers)`, the content layers' runs): a drawable of
+        /// the block draws where its own `layer_mask` meets this. 0xFFFFFFFF: every layer.
+        hot   layer_mask:     u32       @ Ts, loop(lists), group(ALL);
+        /// An HLOD proxy's crossfade, as `inst_fade` is signed (`hlodProxies.ts`' `mycoLodFade`): minus its opacity
+        /// while it fades (opacity moving by `1 / hlodFadeFrames` a frame), 0 when whole. 0 for a cell.
+        hot   fade:           f32       @ Ts, loop(lists), group(ALL);
+        /// World bounds, min xyz then max xyz, origin-relative metres.
+        hot   bounds:         [f32; 6]  @ Ts, loop(cull), group(ALL);
+        /// An HLOD proxy casts only into a cascade whose texel (metres) is at least this (`proxyFile.ts`'
+        /// `casterTexel`); 0: every shadow map. 0 for a cell.
+        cold  caster_texel:   f32       @ Ts, group(ALL);
+        /// The host's cell id (a cell), or the FNV-1a hash of the proxy's key `"L,x,z"`.
+        cold  cell:           u32       @ Ts, group(ALL);
+        /// The proxy's HLOD layer (0 the finest); 0 for a cell.
+        cold  level:          u8        @ Ts, group(ALL);
+    }
+    dirty_groups { ALL }
+}
+
+wire_columns! {
+    /// Revision 11 (task D8b′). The cluster model table (id 24): one row a model's cluster hierarchy
+    /// (`render/clusters/layout.ts`' `MESH` record: its BVH nodes, groups, clusters and pages). A mesh names it in
+    /// `Mesh.cluster_model`, by row. `Capacities.cluster_models` rows.
+    pub table ClusterModel: family(RENDER, RENDER_VERSION), id(24), rows(u32), align(16) {
+        /// Bit set of `cluster_model_flags`: live.
+        hot   flags:          u16       @ Ts, loop(clusters), group(ALL);
+        /// BVH8 nodes.
+        cold  nodes:          u32       @ Ts, group(ALL);
+        /// Groups.
+        cold  groups:         u32       @ Ts, group(ALL);
+        /// Clusters.
+        cold  clusters:       u32       @ Ts, group(ALL);
+        /// Pages (rows of the cluster page table that name this model, `index` 0 to this less 1).
+        cold  pages:          u32       @ Ts, group(ALL);
+        /// Surfaces (material slots) its clusters draw with.
+        cold  surfaces:       u16       @ Ts, group(ALL);
+        /// **Reserved for task D8b′:** the handle of the model's node, group and cluster records as they cross to the
+        /// core (how they cross is D8b′'s to say); 0 until then.
+        cold  data:           u32       @ Ts, group(ALL);
+    }
+    dirty_groups { ALL }
+}
+
+wire_columns! {
+    /// Revision 11 (task D8b′). The cluster page table (id 25): one row a page of a cluster model, the streaming's
+    /// unit (`models/clusters/types.ts`' page table, 128 KiB a page). TypeScript writes what the page is and whether its
+    /// bytes are resident (`render/clusters/streaming.ts`); the core writes back what its passes read back of the
+    /// streaming marks (the requests), a few frames late as Babylon's `counters.ts` reads them.
+    /// `Capacities.cluster_pages` rows.
+    pub table ClusterPage: family(RENDER, RENDER_VERSION), id(25), rows(u32), align(16) {
+        /// Bit set of `cluster_page_flags`: live, resident, pinned.
+        hot   flags:          u16       @ Ts, loop(clusters), group(ALL);
+        /// Its model, a row of the cluster model table.
+        hot   model:          u32       @ Ts, loop(clusters), group(ALL);
+        /// Its place among its model's pages, from 0.
+        cold  index:          u32       @ Ts, group(ALL);
+        /// Its first group in its model.
+        cold  first_group:    u32       @ Ts, group(ALL);
+        /// Its groups.
+        cold  group_count:    u16       @ Ts, group(ALL);
+        /// Its level (0 the finest).
+        cold  level:          u8        @ Ts, group(ALL);
+        /// Its bytes in the pool.
+        cold  bytes:          u32       @ Ts, group(ALL);
+        /// Core-private: its byte offset in the cluster pool plus 1; 0 while not in the pool.
+        cold  pool_offset:    u32       @ Core;
+        /// The last frame (the core's frame number) a view wanted one of its groups and found it not resident: the
+        /// streaming request. 0: never.
+        cold  wanted:         u32       @ Core, loop(clusters);
+        /// The last frame a view drew one of its groups (eviction takes the least recently drawn). 0: never.
+        cold  drawn:          u32       @ Core, loop(clusters);
+    }
+    dirty_groups { ALL }
+}
+
+wire_columns! {
+    /// Revision 11 (task D8c′). The crowd archetype table (id 26): one row a crowd archetype, its meshes by LOD slot
+    /// and its impostor card (`render/crowds/`, `babylon/crowdDraws.ts`). `Capacities.crowd_archetypes` rows.
+    pub table CrowdArchetype: family(RENDER, RENDER_VERSION), id(26), rows(u32), align(16) {
+        /// Bit set of `crowd_archetype_flags`: live, casts.
+        hot   flags:          u16       @ Ts, loop(crowds), group(ALL);
+        /// `MeshId`s by `CROWD_LOD_*` slot (LOD0, LOD1, far, vertex-animated, impostor card); 0: no such slot.
+        hot   meshes:         [u32; 5]  @ Ts, loop(crowds), group(ALL);
+        /// The material row its meshes draw with.
+        cold  material:       u32       @ Ts, group(ALL);
+        /// The impostor card's material row (`shading_model::IMPOSTOR`); 0: none.
+        cold  impostor_material: u32    @ Ts, group(ALL);
+        /// Metres from the eye past which LOD1 draws (15 by default, `rules.ts`).
+        hot   lod1:           f32       @ Ts, loop(crowds), group(ALL);
+        /// Metres past which no agent draws.
+        hot   max_distance:   f32       @ Ts, loop(crowds), group(ALL);
+        /// An agent's bounding radius and height, metres (the cull's sphere and the shadow box).
+        hot   size:           [f32; 2]  @ Ts, loop(crowds), group(ALL);
+        /// **Reserved for task D8c′:** the handle of the baked clips' and bones' records (`CLIP`, `BONE`) as they
+        /// cross to the core; 0 until then.
+        cold  clips:          u32       @ Ts, group(ALL);
+    }
+    dirty_groups { ALL }
+}
+
+wire_columns! {
+    /// Revision 11 (task D8c′). The crowd agents (id 27; a list): rewritten whole each frame by TypeScript,
+    /// `FrameSettings.crowd_agent_count` rows, the 32-byte agent row of `render/crowds/layout.ts` as columns (the world
+    /// matrix is made from `position` and `heading` on the GPU, as Babylon's fill makes it). The agent rows of the
+    /// frame before are the core's to keep. `Capacities.crowd_agents` rows.
+    pub list CrowdAgent: family(RENDER, RENDER_VERSION), id(27), rows(u32), align(16) {
+        /// Its position, origin-relative metres.
+        hot   position:       [f32; 3]  @ Ts, loop(crowds);
+        /// Its heading, radians about +Y.
+        hot   heading:        f32       @ Ts, loop(crowds);
+        /// Its clips: A in the low 16 bits, B in the high.
+        hot   clips:          u32       @ Ts, loop(crowds);
+        /// Its clips' phases: A's and B's, unorm16 each, A low.
+        hot   phases:         u32       @ Ts, loop(crowds);
+        /// Its look, a byte each from the low: the clips' blend, its variant, its tier (`CROWD` tiers 0 promoted to 4
+        /// impostor), its fade.
+        hot   look:           u32       @ Ts, loop(crowds);
+        /// Its archetype, a row of the crowd archetype table.
+        hot   archetype:      u16       @ Ts, loop(crowds);
+        /// Bit set of `crowd_agent_flags`: hidden, casts, new.
+        hot   flags:          u16       @ Ts, loop(crowds);
+    }
+}
+
+wire_columns! {
+    /// Revision 11 (task D17a). The terrain table (id 28): one row a terrain tile, its height texture and its splat
+    /// surface (`plugins/terrain/runtime/`, `babylon/terrain/`). Its patches are the patch list's rows that name it.
+    /// `Capacities.terrains` rows.
+    pub table Terrain: family(RENDER, RENDER_VERSION), id(28), rows(u32), align(16) {
+        /// Bit set of `terrain_flags`: live, casts, albedo, normal.
+        hot   flags:          u16       @ Ts, loop(terrain), group(ALL);
+        /// x, y, z of the tile's corner (its least x and z, height 0), origin-relative metres; w unused.
+        hot   origin:         [f32; 4]  @ Ts, loop(terrain), group(ALL);
+        /// The tile's size along x and z in metres, its height range in metres (a sample's metres are its value over
+        /// 65,535 times this), and its heightmap's resolution in samples a side (2ⁿ + 1).
+        hot   size:           [f32; 4]  @ Ts, loop(terrain), group(ALL);
+        /// The height texture, a `TextureId` of the core's texture table: an RGBA8 data texture, each sample's high
+        /// byte in red and low byte in green (Babylon's RG8), read at the nearest texel.
+        cold  height:         u32       @ Ts, group(ALL);
+        /// The two splat maps (`TextureId`s, RGBA8, four layers' weights each, layer `4m + channel`); 0: none (a
+        /// second map's absence reads black).
+        cold  splat:          [u32; 2]  @ Ts, group(ALL);
+        /// The layers' albedo array (`TextureId`, a layer a splat layer, mask in alpha); read with `HAS_ALBEDO`.
+        cold  albedo:         u32       @ Ts, group(ALL);
+        /// The layers' normal map array (`TextureId`); read with `HAS_NORMAL`.
+        cold  normal:         u32       @ Ts, group(ALL);
+        /// Splat layers, 0 to `TERRAIN_LAYERS_MOST` (8).
+        cold  layer_count:    u8        @ Ts, group(ALL);
+        /// A vec4 a layer: tint r, g, b, then tiling (metres a repeat); layers from `layer_count` on are not read.
+        cold  layers:         [f32; 32] @ Ts, group(ALL);
+        /// The cosine of the slope angle past which a layer is sampled triplanar (`triplanarAngle`, 45° by default).
+        cold  triplanar:      f32       @ Ts, group(ALL);
+        /// The ECS entity id of the terrain's node (the TypeScript side owns it).
+        cold  owner:          u32       @ Ts, group(ALL);
+    }
+    dirty_groups { ALL }
+}
+
+wire_columns! {
+    /// Revision 11 (task D17a). The terrain patches (id 29; a list): the patches the quadtree selected this frame,
+    /// rewritten whole by TypeScript, `FrameSettings.terrain_patch_count` rows (`quadtree.ts`' `PatchSelection`, which
+    /// Babylon draws as one thin instance a patch, `terrainDrawing.ts`). `Capacities.terrain_patches` rows.
+    pub list TerrainPatch: family(RENDER, RENDER_VERSION), id(29), rows(u32), align(16) {
+        /// Its terrain, a row of the terrain table.
+        hot   terrain:        u32       @ Ts, loop(terrain);
+        /// x and z of its corner, origin-relative metres.
+        hot   origin:         [f32; 2]  @ Ts, loop(terrain);
+        /// Metres a side (its 32 cells' span).
+        hot   span:           f32       @ Ts, loop(terrain);
+        /// Its skirt's depth, metres.
+        hot   skirt:          f32       @ Ts, loop(terrain);
+        /// Its lowest and highest height, shares (0 to 1) of the terrain's height range.
+        hot   range:          [f32; 2]  @ Ts, loop(terrain);
+        /// Its quadtree level.
+        hot   level:          u8        @ Ts, loop(terrain);
+        /// Bits of `patch_stitch`.
+        hot   stitch:         u8        @ Ts, loop(terrain);
+    }
+}
+
+wire_columns! {
+    /// Revision 11 (task D17a). The terrain details (id 30): one row a detail chunk of one detail kind (a 64-metre
+    /// chunk's instances of a kind, which Babylon draws as one instance buffer, `detailField.ts`), placed on the CPU.
+    /// `Capacities.terrain_details` rows.
+    pub table TerrainDetail: family(RENDER, RENDER_VERSION), id(30), rows(u32), align(16) {
+        /// Bit set of `terrain_detail_flags`: live, casts.
+        hot   flags:          u16       @ Ts, loop(terrain), group(ALL);
+        /// Its terrain, a row of the terrain table.
+        hot   terrain:        u32       @ Ts, loop(terrain), group(ALL);
+        /// The chunk's box: min x, y, z, max x, y, z, origin-relative metres.
+        hot   bounds:         [f32; 6]  @ Ts, loop(terrain), group(ALL);
+        /// Metres past which its instances do not draw (the kind's distance times the tier's `detailDistance`); they
+        /// fade over the last fifth.
+        hot   distance:       f32       @ Ts, loop(terrain), group(ALL);
+        /// Its kind's mesh (`builtin:grass` or a model's), a `MeshId`.
+        cold  mesh:           u32       @ Ts, group(ALL);
+        /// Its kind's material row.
+        cold  material:       u32       @ Ts, group(ALL);
+        /// Its kind's healthy colour (linear rgb; w unused).
+        cold  healthy:        [f32; 4]  @ Ts, group(ALL);
+        /// Its kind's dry colour (linear rgb; w unused).
+        cold  dry:            [f32; 4]  @ Ts, group(ALL);
+        /// Its instances.
+        cold  instance_count: u32       @ Ts, group(ALL);
+        /// **Reserved for task D17a:** the handle of its instances' bytes (a local matrix and four values each, 80
+        /// bytes) as they cross to the core; 0 until then.
+        cold  instances:      u32       @ Ts, group(ALL);
+        /// Its kind's index in its terrain (0 to 63).
+        cold  kind:           u8        @ Ts, group(ALL);
+    }
+    dirty_groups { ALL }
+}
+
+wire_columns! {
+    /// Revision 11 (tasks D5a, D21′; ruling R99: bound in CM3, received in CM4). The lightmap table (id 31): one row a
+    /// lightmap atlas (`render/lightmaps/`' `LightmapAtlas`), which a batch names in `Batch.lightmap`, by row.
+    /// `Capacities.lightmaps` rows.
+    pub table Lightmap: family(RENDER, RENDER_VERSION), id(31), rows(u32), align(16) {
+        /// Bit set of `lightmap_flags`: live, directional, point.
+        hot   flags:          u16       @ Ts, loop(lists), group(ALL);
+        /// The light texture, RGBD (`TextureId`): the irradiance is `pow(rgb, 2.2) / max(a, 1/255) × scale`.
+        cold  light:          u32       @ Ts, group(ALL);
+        /// The direction texture (`TextureId`): rgb the direction × 0.5 + 0.5, a the normalising term; read with
+        /// `DIRECTIONAL`.
+        cold  direction:      u32       @ Ts, group(ALL);
+        /// The RGBD scale: a power of two, at least 1 (`rgbdScaleFor`; Babylon compiles it as a define).
+        cold  scale:          f32       @ Ts, group(ALL);
+    }
+    dirty_groups { ALL }
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Records (R34: a thing there is one of, and a ring's record). Opcode kinds follow declaration order from 1.
 
@@ -2229,9 +2827,21 @@ wire_record! {
         /// where its radius over its distance from the camera is at least this; 0: every caster. What F8 writes into
         /// a cascade row's `caster_size` w.
         shadow_caster_threshold: f32,
+        // Revision 11 (seam S0a of CM3): the kinds' lists' counts and the details' wind, in what was reserved.
+        /// Revision 11. Rows of the morph weight list (table 22) the host filled this frame (task D14).
+        morph_weight_count: u32,
+        /// Revision 11. Rows of the crowd agent list (table 27) filled this frame (task D8c′).
+        crowd_agent_count: u32,
+        /// Revision 11. Rows of the terrain patch list (table 29) filled this frame (task D17a).
+        terrain_patch_count: u32,
+        /// Revision 11. The terrain details' wind (task D17a; `render/feature/terrain.ts`' per-frame values): its
+        /// direction x and z (a unit vector in the ground plane), its strength and its turbulence.
+        detail_wind: [f32; 4],
+        /// Revision 11. The wind's pulse (gusts a second).
+        detail_pulse: f32,
         /// Reserved: the rest of the 512 payload bytes (revision 6 took 41 of the 114 words, revision 7 13 more,
-        /// revision 8 one, revision 10 four).
-        reserved: [u32; 55],
+        /// revision 8 one, revision 10 four, revision 11 eight).
+        reserved: [u32; 47],
     }
 }
 
@@ -2287,6 +2897,28 @@ wire_record! {
         lod_groups: u32,
         /// Revision 7. Joints the skin palette arena holds (`skin_palette_ptr`; 12 floats a joint, task B8).
         palette_joints: u32,
+        /// Revision 11, appended. Skin instance table rows (table 21).
+        skin_instances: u32,
+        /// Revision 11. Morph weight list rows (table 22).
+        morph_weights: u32,
+        /// Revision 11. Static block table rows (table 23).
+        static_blocks: u32,
+        /// Revision 11. Cluster model table rows (table 24).
+        cluster_models: u32,
+        /// Revision 11. Cluster page table rows (table 25).
+        cluster_pages: u32,
+        /// Revision 11. Crowd archetype table rows (table 26).
+        crowd_archetypes: u32,
+        /// Revision 11. Crowd agent list rows (table 27).
+        crowd_agents: u32,
+        /// Revision 11. Terrain table rows (table 28).
+        terrains: u32,
+        /// Revision 11. Terrain patch list rows (table 29).
+        terrain_patches: u32,
+        /// Revision 11. Terrain detail table rows (table 30).
+        terrain_details: u32,
+        /// Revision 11. Lightmap table rows (table 31).
+        lightmaps: u32,
     }
 }
 
@@ -2479,6 +3111,27 @@ wire_record! {
         /// core frame's passes (filled since revision 9; the hybrid frame's cascade pass keeps its own modules, not
         /// counted). The host takes the difference between two frames for `FrameStats.shadersMade`.
         shaders_made: u32,
+        // Revision 11, appended (seam S0a of CM3): the object kinds' counters, each of the last frame the core read
+        // it for. A count the GPU makes (a culled instance, a drawn page) is the last one read back, a few frames late,
+        // as Babylon's own readbacks are; 0 until the kind's task fills it.
+        /// Revision 11 (task F25). Instances the GPU cull left out (frustum and pyramid), all views.
+        gpu_culled_instances: u32,
+        /// Revision 11 (tasks F25, S0b). Indirect draws the frame made (every pass).
+        indirect_draws: u32,
+        /// Revision 11 (task D14). Vertices the skin and morph kernel wrote.
+        skinned_vertices: u32,
+        /// Revision 11 (task D8b′). Cluster pages a view drew from.
+        cluster_pages_drawn: u32,
+        /// Revision 11 (task D8b′). Cluster pages a view wanted and found not resident (the streaming's requests).
+        cluster_pages_requested: u32,
+        /// Revision 11 (task D8c′). Crowd agents drawn, every tier.
+        crowd_instances: u32,
+        /// Revision 11 (task D17a). Terrain patches drawn (the patch list's rows the frame drew, every tile).
+        terrain_patches: u32,
+        /// Revision 11 (task D17a). Terrain tiles (rows of the terrain table) with a patch drawn.
+        terrain_tiles: u32,
+        /// Revision 11. Reserved for the kinds' counters a task finds it needs; zero.
+        reserved_kinds: [u32; 4],
     }
 }
 
@@ -3721,6 +4374,50 @@ pub const CONSTS: &[Const] = &[
         value: CASCADED_LIGHTS_MOST,
         doc: "Revision 10. The most directional lights with cascades a frame.",
     },
+    // Revision 11 (`layouts.md` section 12): the object kinds' tables, passes, models and strides.
+    Const { name: "TABLE_SKIN_INSTANCE", value: 21, doc: "Revision 11. The skin instance table's id." },
+    Const { name: "TABLE_MORPH_WEIGHT", value: 22, doc: "Revision 11. The morph weight list's id." },
+    Const { name: "TABLE_STATIC_BLOCK", value: 23, doc: "Revision 11. The static block table's id." },
+    Const { name: "TABLE_CLUSTER_MODEL", value: 24, doc: "Revision 11. The cluster model table's id." },
+    Const { name: "TABLE_CLUSTER_PAGE", value: 25, doc: "Revision 11. The cluster page table's id." },
+    Const { name: "TABLE_CROWD_ARCHETYPE", value: 26, doc: "Revision 11. The crowd archetype table's id." },
+    Const { name: "TABLE_CROWD_AGENT", value: 27, doc: "Revision 11. The crowd agent list's id." },
+    Const { name: "TABLE_TERRAIN", value: 28, doc: "Revision 11. The terrain table's id." },
+    Const { name: "TABLE_TERRAIN_PATCH", value: 29, doc: "Revision 11. The terrain patch list's id." },
+    Const { name: "TABLE_TERRAIN_DETAIL", value: 30, doc: "Revision 11. The terrain detail table's id." },
+    Const { name: "TABLE_LIGHTMAP", value: 31, doc: "Revision 11. The lightmap table's id." },
+    Const {
+        name: "OCCLUSION_ROLE_PROXY",
+        value: occlusion_role::PROXY as u32,
+        doc: "Revision 11. `Drawable.occlusion_role`: an HLOD proxy, which occludes with its occluder only while its block is whole.",
+    },
+    Const { name: "PASS_NAME_SKIN", value: pass_name::SKIN, doc: "Revision 11. `PassTime.pass_name` of the skin and morph kernel (`core / skin`)." },
+    Const { name: "PASS_NAME_INSTANCE_CULL", value: pass_name::INSTANCE_CULL, doc: "Revision 11. The GPU instance cull (`core / instanceCull`)." },
+    Const { name: "PASS_NAME_PYRAMID", value: pass_name::PYRAMID, doc: "Revision 11. The depth pyramid's build (`core / pyramid`)." },
+    Const { name: "PASS_NAME_CLUSTERS_EARLY", value: pass_name::CLUSTERS_EARLY, doc: "Revision 11. The clusters' early pass (`core / clustersEarly`)." },
+    Const { name: "PASS_NAME_CLUSTERS_LATE", value: pass_name::CLUSTERS_LATE, doc: "Revision 11. The clusters' late pass (`core / clustersLate`)." },
+    Const { name: "PASS_NAME_CLUSTER_SHADOW_CULL", value: pass_name::CLUSTER_SHADOW_CULL, doc: "Revision 11. The clusters' shadow cull (`core / clusterShadowCull`)." },
+    Const { name: "PASS_NAME_CROWD_SHADOW_CULL", value: pass_name::CROWD_SHADOW_CULL, doc: "Revision 11. The crowds' shadow cull (`core / crowdShadowCull`)." },
+    Const { name: "PASS_NAME_CROWDS", value: pass_name::CROWDS, doc: "Revision 11. The crowds' cull, palettes and bins (`core / crowds`)." },
+    Const { name: "PASS_NAME_TERRAIN", value: pass_name::TERRAIN, doc: "Revision 11. The terrain's patches (`core / terrain`)." },
+    Const { name: "PASS_NAME_TERRAIN_DETAILS", value: pass_name::TERRAIN_DETAILS, doc: "Revision 11. The terrain's details (`core / terrainDetails`)." },
+    Const { name: "PASS_NAME_HAIR_PREPASS", value: pass_name::HAIR_PREPASS, doc: "Revision 11. The hair depth prepass (`core / hairPrepass`)." },
+    Const { name: "SHADING_MODEL_DEFAULT", value: shading_model::DEFAULT as u32, doc: "Revision 11. `Material.shading_model`: the built-in surface." },
+    Const { name: "SHADING_MODEL_UNLIT", value: shading_model::UNLIT as u32, doc: "Revision 11. `Material.shading_model`: unlit." },
+    Const { name: "SHADING_MODEL_HAIR", value: shading_model::HAIR as u32, doc: "Revision 11. `Material.shading_model`: hair." },
+    Const { name: "SHADING_MODEL_SKIN", value: shading_model::SKIN as u32, doc: "Revision 11. `Material.shading_model`: skin." },
+    Const { name: "SHADING_MODEL_EYE", value: shading_model::EYE as u32, doc: "Revision 11. `Material.shading_model`: eye." },
+    Const { name: "SHADING_MODEL_SUBSURFACE", value: shading_model::SUBSURFACE as u32, doc: "Revision 11. `Material.shading_model`: subsurface." },
+    Const { name: "SHADING_MODEL_SPRITE", value: shading_model::SPRITE as u32, doc: "Revision 11. `Material.shading_model`: sprite." },
+    Const { name: "SHADING_MODEL_IMPOSTOR", value: shading_model::IMPOSTOR as u32, doc: "Revision 11. `Material.shading_model`: an impostor card." },
+    Const { name: "MORPH_DELTA_STRIDE", value: MORPH_DELTA_STRIDE, doc: "Revision 11. Bytes of one morph target's delta for one vertex: position and normal deltas, f32 xyz each." },
+    Const { name: "SKIN_OUTPUT_STRIDE", value: SKIN_OUTPUT_STRIDE, doc: "Revision 11. Bytes of one vertex of the skin output stream: position, normal, tangent, f32 × 4 each." },
+    Const { name: "CROWD_LOD_LOD0", value: crowd_lod::LOD0, doc: "Revision 11. `CrowdArchetype.meshes`' slot of the near skinned mesh." },
+    Const { name: "CROWD_LOD_LOD1", value: crowd_lod::LOD1, doc: "Revision 11. The slot of the skinned mesh past `lod1`." },
+    Const { name: "CROWD_LOD_FAR", value: crowd_lod::FAR, doc: "Revision 11. The slot of the far skinned mesh." },
+    Const { name: "CROWD_LOD_VAT", value: crowd_lod::VAT, doc: "Revision 11. The slot of the vertex-animated mesh." },
+    Const { name: "CROWD_LOD_IMPOSTOR", value: crowd_lod::IMPOSTOR, doc: "Revision 11. The slot of the impostor card." },
+    Const { name: "TERRAIN_LAYERS_MOST", value: TERRAIN_LAYERS_MOST, doc: "Revision 11. The most splat layers a terrain blends." },
 ];
 
 /// The whole boundary, in declaration order: what the generator writes and `ABI_VERSION` hashes. Adding a record, a
@@ -3778,6 +4475,17 @@ pub const FAMILY: AbiDesc = AbiDesc {
         OverlayRange::DESC,
         LodGroup::DESC,
         ViewParams::DESC,
+        SkinInstance::DESC,
+        MorphWeight::DESC,
+        StaticBlock::DESC,
+        ClusterModel::DESC,
+        ClusterPage::DESC,
+        CrowdArchetype::DESC,
+        CrowdAgent::DESC,
+        Terrain::DESC,
+        TerrainPatch::DESC,
+        TerrainDetail::DESC,
+        Lightmap::DESC,
     ],
     consts: CONSTS,
     flags: &[
@@ -3811,5 +4519,16 @@ pub const FAMILY: AbiDesc = AbiDesc {
         surface_flags::DESC,
         material_sampler::DESC,
         draw_log_flags::DESC,
+        mesh_streams::DESC,
+        skin_flags::DESC,
+        static_block_flags::DESC,
+        cluster_model_flags::DESC,
+        cluster_page_flags::DESC,
+        crowd_archetype_flags::DESC,
+        crowd_agent_flags::DESC,
+        terrain_flags::DESC,
+        patch_stitch::DESC,
+        terrain_detail_flags::DESC,
+        lightmap_flags::DESC,
     ],
 };
