@@ -100,7 +100,9 @@ export interface InitOutput {
     readonly table_stale: (a: number, b: number) => void;
     readonly table_try_alloc: (a: number) => number;
     readonly texture_alloc: (a: number, b: number, c: number, d: number, e: number) => number;
+    readonly texture_free: (a: number) => number;
     readonly texture_import: (a: number, b: any) => void;
+    readonly texture_stage: (a: number) => number;
     readonly texture_write: (a: number, b: number, c: number, d: number) => void;
     readonly warm_progress: (a: number) => number;
     readonly warm_request: (a: number, b: number) => number;

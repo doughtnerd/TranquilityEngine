@@ -1263,12 +1263,16 @@ pub fn execute<D: Device>(state: &mut GbufferState, frame: &mut CoreFrame<'_, D>
 }
 
 /// The front face, cull mode and vertex entry of a key's handedness bits and variant. The engine's meshes wind
-/// clockwise seen from the front, drawn unflipped into the core's own targets; a mirroring matrix turns the winding.
+/// clockwise seen from the front in clip space (y up); the device judges the winding in framebuffer space (y down),
+/// where the same triangle is counter-clockwise. The core's targets are drawn unflipped, so a plain instance's front
+/// face is counter-clockwise (as the cascades pass's is when its target is not flipped); a mirroring matrix turns
+/// the winding. (The reference harness's first run, 2026-12-26: with the faces the other way round the pass drew
+/// back faces and culled the single-sided ground.)
 fn raster(handed: u32, variant: GeometryVariant) -> (FrontFace, CullMode, &'static str) {
     let front = if handed & KEY_MIRRORED != 0 {
-        FrontFace::Ccw
-    } else {
         FrontFace::Cw
+    } else {
+        FrontFace::Ccw
     };
     let cull = if variant.has(GeometryVariant::TWO_SIDED) {
         CullMode::None

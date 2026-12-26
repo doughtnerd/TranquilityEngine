@@ -194,6 +194,9 @@ mod null {
                     instance_count: draw.instance_count,
                     flags,
                     pass_index: index,
+                    // not recorded by the null device yet: the flags leave both unset
+                    viewport: [0.0; 6],
+                    scissor: [0; 4],
                 };
                 // a whole stride of room: cannot fail
                 let _ = entry.encode_into(&mut out[written * stride..(written + 1) * stride]);

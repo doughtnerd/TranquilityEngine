@@ -122,7 +122,7 @@ fn two_views_side_by_side_draw_in_their_own_rectangles_of_one_pass_cleared_once(
     assert_eq!(pipeline.layouts.len(), 3);
     assert_eq!(
         (pipeline.cull, pipeline.front_face),
-        (CullMode::Back, FrontFace::Cw)
+        (CullMode::Back, FrontFace::Ccw)
     );
     assert_eq!(
         pipeline.depth.map(|depth| depth.format),
@@ -202,8 +202,8 @@ fn a_range_of_mirrored_and_plain_instances_is_drawn_twice_with_the_front_face_tu
     assert_eq!(
         seen,
         [
-            ("vertex_plain".to_string(), FrontFace::Cw, 2),
-            ("vertex_mirrored".to_string(), FrontFace::Ccw, 2)
+            ("vertex_plain".to_string(), FrontFace::Ccw, 2),
+            ("vertex_mirrored".to_string(), FrontFace::Cw, 2)
         ]
     );
 }
