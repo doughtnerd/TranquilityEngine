@@ -19,6 +19,15 @@
  * **Crossfade.** A proxy's `opacity` moves toward its target (1 drawing, 0 not) by `1 / fadeFrames` a frame, so a
  * switch dissolves over `hlodFadeFrames` (the tier field; 0 snaps). It draws while its opacity is above 0. The cells it
  * gives way to are already shown when it starts fading out (rule 1 waits for their rows to be warmed).
+ *
+ * **Both sides cover the cell throughout (0542 §4's complement).** A switch is a crossfade between a cell's own content
+ * and the proxy standing for it, so at every moment one side's fade plus the other's is one, and neither side is hidden
+ * before the other is whole. Coming near, the proxy fades out over the shown cell, whose `cellFade` is the complement.
+ * Going far, a shown cell the streaming wants gone (`cellLeaving`) counts as not shown in rule 1, so its proxy fades
+ * in while the cell stays shown at the complement, and the cell may deactivate (`mayDeactivate`, which the streaming
+ * service waits on) only once the proxy over it is whole, or at once when no ready proxy would draw over it: a cell
+ * with nothing to stand in for it goes as before. Unreal's LOD dither crossfade draws the outgoing and the incoming
+ * level in complement over the transition (from memory, not re-read).
  */
 import { cellLevel, cellX, cellZ, levelCellSize, parseCellKey } from "../../scene/partition/grid";
 import type { HlodCellRecord, PartitionSettings } from "../../scene/partition/types";
@@ -40,6 +49,11 @@ export interface HlodSelectionInput {
   cellShown(cell: number): boolean;
   /** Whether proxy `hlod` is loaded and ready to draw. */
   proxyReady(hlod: number): boolean;
+  /**
+   * Whether shown cell `cell` is wanted gone (beyond its deactivate band) and waits on `mayDeactivate` before it goes.
+   * Absent: no cell waits.
+   */
+  cellLeaving?(cell: number): boolean;
 }
 
 /** The selection's state and output: one per streamed World. */
@@ -50,6 +64,11 @@ export class HlodSelection {
   readonly target: Uint8Array;
   /** Proxies drawn (opacity above 0) after the last `select`. */
   drawn = 0;
+  /**
+   * Per partition cell: its own content's crossfade value, the complement of the proxies over it. While the cell is
+   * shown, 1 minus the largest opacity of a proxy standing for it; 0 while it isn't shown.
+   */
+  readonly cellFade: Float32Array;
 
   /** Per proxy, its parent proxy (next coarser layer with one there), or -1. */
   private readonly parent: Int32Array;
@@ -61,9 +80,20 @@ export class HlodSelection {
   /** Partition cells of proxy h: `cells[cellStart[h] .. cellStart[h + 1])`. */
   private readonly cellStart: Int32Array;
   private readonly cells: Int32Array;
+  /** Proxies standing for partition cell c: `proxiesOf[proxyStart[c] .. proxyStart[c + 1])`. */
+  private readonly proxyStart: Int32Array;
+  private readonly proxiesOf: Int32Array;
+  /** Per partition cell: 1 when it was leaving at the last `select`. */
+  private readonly leaving: Uint8Array;
+  /** Per partition cell: 1 when, after the last `select`, its content may go (see `mayDeactivate`). */
+  private readonly release: Uint8Array;
 
   constructor(setup: HlodSelectionSetup) {
     const n = setup.hlodCells.length;
+    const cellCount = setup.cells.length;
+    this.cellFade = new Float32Array(cellCount);
+    this.leaving = new Uint8Array(cellCount);
+    this.release = new Uint8Array(cellCount).fill(1);
     this.opacity = new Float32Array(n);
     this.target = new Uint8Array(n);
     this.parent = new Int32Array(n).fill(-1);
@@ -110,12 +140,16 @@ export class HlodSelection {
       }
     });
     [this.cellStart, this.cells] = packLists(cellLists);
+    const proxyLists: number[][] = setup.cells.map(() => []);
+    cellLists.forEach((list, h) => list.forEach((c) => proxyLists[c]!.push(h)));
+    [this.proxyStart, this.proxiesOf] = packLists(proxyLists);
     this.order = Int32Array.from(coords.map((_, h) => h).sort((a, b) => coords[b]!.layer - coords[a]!.layer));
   }
 
   /** One frame: the draw rule for every proxy, then each opacity one step of a `fadeFrames` crossfade toward it. */
   select(input: HlodSelectionInput, fadeFrames: number): void {
-    const target = this.target, opacity = this.opacity, parent = this.parent;
+    const target = this.target, opacity = this.opacity, parent = this.parent, leaving = this.leaving;
+    for (let c = 0; c < leaving.length; c++) leaving[c] = input.cellLeaving?.(c) ? 1 : 0;
     for (let k = 0; k < this.order.length; k++) {
       const h = this.order[k]!;
       target[h] = 0;
@@ -133,6 +167,20 @@ export class HlodSelection {
       if (next > 0) drawn++;
     }
     this.drawn = drawn;
+    // Each cell's side of the crossfade, and whether its content may go.
+    const fade = this.cellFade, release = this.release, start = this.proxyStart, proxies = this.proxiesOf;
+    for (let c = 0; c < fade.length; c++) {
+      let cover = 0, targeted = false, ready = false;
+      for (let k = start[c]!; k < start[c + 1]!; k++) {
+        const h = proxies[k]!;
+        if (opacity[h]! > cover) cover = opacity[h]!;
+        if (target[h] === 1) targeted = true;
+        else if (!ready && input.proxyReady(h)) ready = true;
+      }
+      fade[c] = input.cellShown(c) ? 1 - cover : 0;
+      // Whole cover, or no proxy will draw over it: asked while leaving, or with none ready to.
+      release[c] = cover >= 1 || (!targeted && (leaving[c] === 1 || !ready)) ? 1 : 0;
+    }
   }
 
   /** Whether proxy `h` draws this frame (its opacity is above 0). */
@@ -140,8 +188,21 @@ export class HlodSelection {
     return (this.opacity[h] ?? 0) > 0;
   }
 
+  /**
+   * Whether partition cell `cell`'s content may go after the last `select`: a proxy over it is whole, or none will draw
+   * over it (none is ready, or the draw rule, asked with the cell leaving, chose none). A shown cell that isn't leaving
+   * yet with a ready proxy over it answers no, so its first leaving frame waits for the rule's answer.
+   */
+  mayDeactivate(cell: number): boolean {
+    return (this.release[cell] ?? 1) === 1;
+  }
+
+  /** Whether a cell `h` stands for is shown and not leaving (a leaving cell is the outgoing side of a crossfade). */
   private anyCellShown(input: HlodSelectionInput, h: number): boolean {
-    for (let k = this.cellStart[h]!; k < this.cellStart[h + 1]!; k++) if (input.cellShown(this.cells[k]!)) return true;
+    for (let k = this.cellStart[h]!; k < this.cellStart[h + 1]!; k++) {
+      const c = this.cells[k]!;
+      if (this.leaving[c] === 0 && input.cellShown(c)) return true;
+    }
     return false;
   }
 

@@ -4,7 +4,8 @@
 import { describe, expect, it } from "vitest";
 import { steadyAllocations } from "../../tests/allocationProfile";
 import { cellKey, cellKeyText } from "../../scene/partition/grid";
-import type { HlodCellRecord } from "../../scene/partition/types";
+import { createPartitionService, type CellActivator, type CellLoader, type CellLoadSink, type HlodLoader, type HlodLoadSink } from "../../scene/partition/service";
+import { CellStateCode, DEFAULT_BUDGETS, DEFAULT_PARTITION, PARTITION_FORMAT, type CellKey, type CellRecord, type HlodCellRecord } from "../../scene/partition/types";
 import { HlodSelection, type HlodSelectionInput } from "./selection";
 
 // Partition cells over x, z in [0, 8) (128 m); "near" proxies one per cell, "mid" 4 × 4 cells, "far" 8 × 8 (one).
@@ -24,11 +25,15 @@ const cell = (x: number, z: number) => cells.findIndex((c) => c.key === `0,${x},
 class Input implements HlodSelectionInput {
   readonly shown = new Set<number>();
   readonly ready = new Set<number>();
+  readonly leaving = new Set<number>();
   cellShown(c: number): boolean {
     return this.shown.has(c);
   }
   proxyReady(h: number): boolean {
     return this.ready.has(h);
+  }
+  cellLeaving(c: number): boolean {
+    return this.leaving.has(c);
   }
 }
 
@@ -115,10 +120,158 @@ describe("HLOD selection (ADR 0786 §2.1)", () => {
     const input = new Input();
     for (let h = 0; h < hlodCells.length; h++) input.ready.add(h);
     input.shown.add(cell(1, 2));
+    input.shown.add(cell(3, 3));
+    input.leaving.add(cell(3, 3));
     const run = () => {
       s.select(input, 8);
+      s.mayDeactivate(cell(3, 3));
     };
     for (let i = 0; i < 2000; i++) run();
     expect(await steadyAllocations(/render\/hlod\/selection\.ts/, run, { tries: 5 })).toEqual([]);
+  });
+});
+
+// The fade-in hole (CM3 E1): a cell's content and its proxy crossfade in complement (0542 §4), so the cell is covered
+// whole at every moment of a switch, both ways, and neither side is hidden before the other is whole.
+describe("HLOD selection: a switch covers the cell throughout (ADR 0786 §2.1, 0542 §4)", () => {
+  // Eight level-0 cells in a row along x (128 m each), a "near" proxy for each, loaded within 2 km.
+  const rowSettings = { ...DEFAULT_PARTITION, enabled: true, levels: 1 };
+  const rowCells: CellRecord[] = [];
+  const rowProxies: HlodCellRecord[] = [];
+  for (let x = 0; x < 8; x++) {
+    const bounds = [x * 128, 0, 0, x * 128 + 128, 10, 128] as const;
+    rowCells.push({ key: cellKeyText(cellKey(0, x, 0, 0), true), bounds: [...bounds], offset: 0, length: 0, assets: [], layers: [0] });
+    rowProxies.push({ layer: 0, key: `0,${x},0`, bounds: [...bounds], offset: 0, length: 0 });
+  }
+
+  class Loads implements CellLoader, HlodLoader {
+    sink!: CellLoadSink & HlodLoadSink;
+    readonly cells = new Set<CellKey>();
+    readonly proxies = new Set<number>();
+    bind(sink: CellLoadSink | HlodLoadSink): void {
+      this.sink = sink as CellLoadSink & HlodLoadSink;
+    }
+    load(key: number): void {
+      this.cells.add(key);
+    }
+    cancel(key: number): void {
+      this.cells.delete(key);
+    }
+    unload(): void {}
+    finish(): void {
+      for (const k of [...this.cells]) this.cells.delete(k), this.sink.loaded(k);
+    }
+  }
+  class ProxyLoads extends Loads {
+    override load(h: number): void {
+      this.proxies.add(h);
+    }
+    override finish(): void {
+      for (const h of [...this.proxies]) this.proxies.delete(h), this.sink.loaded(h);
+    }
+  }
+  const instant: CellActivator = { activate: () => true, deactivate: () => true };
+
+  /** The streaming service and the selection over the row, wired as the partition runtime wires them. */
+  function streamed() {
+    const selection = new HlodSelection({ settings: rowSettings, cells: rowCells, hlodCells: rowProxies, layers: [{ cells: 1 }] });
+    const loads = new Loads(), proxyLoads = new ProxyLoads();
+    const manifest = { format: PARTITION_FORMAT, settings: rowSettings, layers: [""], assets: [], cells: rowCells, hlodCells: rowProxies, sceneHash: "h" };
+    const service = createPartitionService({
+      manifest,
+      budgets: { ...DEFAULT_BUDGETS },
+      clock: { now: () => 0 },
+      loader: loads,
+      activator: instant,
+      hlod: { layers: [{ cells: 1, loadRange: 2000 }], loader: proxyLoads },
+      deactivation: selection,
+    });
+    const input: HlodSelectionInput = {
+      cellShown: (c) => service.cellState(c) === CellStateCode.ACTIVE,
+      proxyReady: (h) => service.hlodState(h) === CellStateCode.LOADED,
+      cellLeaving: (c) => service.cellLeaving(c),
+    };
+    const source = service.source(1);
+    const frame = (fadeFrames: number) => {
+      service.tick(2);
+      loads.finish();
+      proxyLoads.finish();
+      selection.select(input, fadeFrames);
+    };
+    return { selection, service, source, frame, shown: (c: number) => input.cellShown(c) };
+  }
+
+  /** Cell 0's coverage: its own content's fade while shown, plus its proxy's opacity. */
+  const coverage = (s: HlodSelection, shown: boolean) => (shown ? s.cellFade[0]! : 0) + s.opacity[0]!;
+
+  for (const fadeFrames of [8, 3, 0]) {
+    it(`going far and coming back over ${fadeFrames} frames, the cell is covered whole at every frame`, () => {
+      const { selection, source, frame, shown } = streamed();
+      source.x = 64;
+      source.z = 64; // inside cell 0
+      for (let f = 0; f < 40; f++) frame(fadeFrames);
+      expect(shown(0)).toBe(true);
+      expect(selection.opacity[0]).toBe(0);
+      expect(selection.cellFade[0]).toBe(1);
+
+      // Far: past cell 0's unload band, within its proxy's load range.
+      source.x = 1000;
+      let hiddenAt = -1;
+      for (let f = 0; f < 20; f++) {
+        frame(fadeFrames);
+        const isShown = shown(0);
+        if (!isShown && hiddenAt < 0) hiddenAt = f;
+        expect(coverage(selection, isShown), `far, frame ${f}`).toBeCloseTo(1, 6);
+        if (!isShown) expect(selection.opacity[0], `far, frame ${f}: the cell went before its proxy was whole`).toBe(1);
+      }
+      // The cell stayed shown while the proxy faded in (a snap holds it one frame), then went.
+      expect(hiddenAt).toBe(Math.max(fadeFrames, 1));
+
+      // Back: the cell loads and shows; the proxy stays whole until then and fades out over it in complement.
+      source.x = 64;
+      let proxyGoneAt = -1;
+      for (let f = 0; f < 20; f++) {
+        frame(fadeFrames);
+        const isShown = shown(0);
+        if (selection.opacity[0] === 0 && proxyGoneAt < 0) proxyGoneAt = f;
+        expect(coverage(selection, isShown), `back, frame ${f}`).toBeCloseTo(1, 6);
+      }
+      expect(proxyGoneAt).toBeGreaterThan(0);
+      expect(selection.cellFade[0]).toBe(1);
+    });
+  }
+
+  it("a leaving cell with no ready proxy over it may go at once; with one, it waits while the proxy fades in", () => {
+    const s = new HlodSelection({ settings: { cellSize: 128 }, cells, hlodCells, layers: [{ cells: 1 }] });
+    const input = new Input();
+    const c = cell(3, 3), near = proxy(0, 3, 3);
+    input.shown.add(c);
+    s.select(input, 8);
+    input.leaving.add(c);
+    expect(s.mayDeactivate(c)).toBe(true); // nothing to stand in for it: it goes as before
+    input.leaving.delete(c);
+    input.ready.add(near);
+    s.select(input, 8);
+    expect(s.mayDeactivate(c)).toBe(false); // a ready proxy: the first leaving frame waits for the rule
+    input.leaving.add(c);
+    s.select(input, 8);
+    expect(s.opacity[near]).toBe(0.125);
+    expect(s.cellFade[c]).toBe(0.875);
+    expect(s.mayDeactivate(c)).toBe(false);
+  });
+
+  it("a leave reversed mid-fade runs back from where it is, still in complement", () => {
+    const s = new HlodSelection({ settings: { cellSize: 128 }, cells, hlodCells, layers: [{ cells: 1 }] });
+    const input = new Input();
+    const c = cell(3, 3), near = proxy(0, 3, 3);
+    input.shown.add(c);
+    input.ready.add(near);
+    input.leaving.add(c);
+    for (let f = 0; f < 3; f++) s.select(input, 4);
+    expect([s.opacity[near], s.cellFade[c]]).toEqual([0.75, 0.25]);
+    input.leaving.delete(c); // wanted active again before it went
+    s.select(input, 4);
+    expect([s.opacity[near], s.cellFade[c]]).toEqual([0.5, 0.5]);
+    expect(s.mayDeactivate(c)).toBe(false);
   });
 });

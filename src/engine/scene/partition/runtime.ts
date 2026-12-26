@@ -21,7 +21,7 @@ import { Assets, fetchAssetBytes } from "../Assets";
 import { splitSpriteRef } from "../importSettings";
 import { isModelPath, loadModel, type ModelData } from "../models";
 import { createCellActivator, type CellRowsPort } from "./activation";
-import type { CellActivator, CellLoader } from "./service";
+import type { CellActivator, CellDeactivationGate, CellLoader } from "./service";
 import { AssetResidency, type AssetLoadPort } from "./assetResidency";
 import { BufferPool } from "./bufferPool";
 import { WorldCellActors } from "./cellActors";
@@ -183,6 +183,11 @@ export class PartitionRuntime {
     cellShown: (cell) => this.service.cellState(cell) === CellStateCode.ACTIVE,
     proxyReady: (hlod) => this.service.hlodState(hlod) === CellStateCode.LOADED,
     proxyBytes: (hlod) => this.opened.hlod?.loader.proxy(hlod) ?? null,
+    cellLeaving: (cell) => this.service.cellLeaving(cell),
+  };
+  /** A leaving cell deactivates once the HLOD selection says the proxy over it is whole (§2.1; made once). */
+  private readonly deactivation: CellDeactivationGate = {
+    mayDeactivate: (cell) => this.hlodView?.mayDeactivate?.(cell) ?? true,
   };
   /** What the stats are refreshed from, rewritten in place each frame. */
   private readonly statsFrom: { -readonly [K in keyof StatsSources]: StatsSources[K] } & { hlod: { loaded: number; drawn: number; bytes: number } | null };
@@ -216,7 +221,7 @@ export class PartitionRuntime {
       actors: new WorldCellActors(world, scenePath, sceneNode, this.recycler),
       layers: () => this.activeLayers,
     }));
-    this.service = createPartitionService({ manifest: this.manifest, budgets: this.budgets, clock, loader: this.releasingLoader(opened.loader), activator, view: ports.view?.(world) ?? null, hlod: opened.hlod });
+    this.service = createPartitionService({ manifest: this.manifest, budgets: this.budgets, clock, loader: this.releasingLoader(opened.loader), activator, view: ports.view?.(world) ?? null, hlod: opened.hlod, deactivation: this.deactivation });
     const hlod = opened.hlod;
     this.hlodView = hlod ? (ports.hlod?.(world, { settings, cells: this.manifest.cells, hlodCells: this.manifest.hlodCells, layers: hlod.layers }) ?? null) : null;
     this.sources = new StreamingSources(this.service);

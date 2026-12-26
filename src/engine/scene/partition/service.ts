@@ -106,6 +106,11 @@ export interface PartitionService {
   stateOf(key: CellKey): CellStateCode;
   /** The state of `manifest.cells[index]` (by index: no key passed, nothing boxed in a per-frame caller). */
   cellState(index: number): CellStateCode;
+  /**
+   * Whether `manifest.cells[index]` is active but no longer wanted active, kept so while the deactivation gate holds it
+   * (`PartitionServiceOptions.deactivation`): the outgoing side of an HLOD crossfade.
+   */
+  cellLeaving(index: number): boolean;
   /** The state of HLOD proxy `manifest.hlodCells[index]`: `UNLOADED`, `LOADING` or `LOADED` (proxies don't activate). */
   hlodState(index: number): CellStateCode;
   /** HLOD proxies loaded now. */
@@ -130,6 +135,16 @@ export interface PartitionServiceOptions {
   readonly view?: CellViewTest | null;
   /** HLOD proxies' streaming; none: `manifest.hlodCells` are not loaded. */
   readonly hlod?: HlodStreaming | null;
+  /** When an active cell no longer wanted active may start deactivating (none: at once). */
+  readonly deactivation?: CellDeactivationGate | null;
+}
+
+/**
+ * Holds an active cell the sources no longer want active until what stands in for it is whole (§2.1: the HLOD
+ * selection, while the cell's proxy crossfades in over it). Asked once a tick for each such cell, by manifest index.
+ */
+export interface CellDeactivationGate {
+  mayDeactivate(index: number): boolean;
 }
 
 /** The service. */
@@ -155,7 +170,9 @@ interface Preparation {
  *    in the state it has inside the hysteresis band (unload at `loadRange + cellSize/2`, deactivate at
  *    `activateRange + cellSize/4`, both times the source's `rangeScale`). Content layers cap it: a cell with no layer
  *    on is unwanted, one whose layers are only `loaded` is wanted loaded at most.
- * 2. **Release:** loads of unwanted cells are cancelled, loaded unwanted cells unloaded, active ones start deactivating.
+ * 2. **Release:** loads of unwanted cells are cancelled, loaded unwanted cells unloaded, active ones start deactivating
+ *    once the deactivation gate lets them (until then they stay active and `cellLeaving`: the HLOD crossfade's
+ *    outgoing side, §2.1, so a far cell's content stays drawn until its proxy is whole).
  * 3. **Work, until the budget is spent,** in priority order (`high` sources first, then cells in view, then nearest):
  *    deactivation slices, activation slices, then new loads up to `maxLoadingCells` in flight.
  *
@@ -173,6 +190,7 @@ class StreamingService implements PartitionService {
   private readonly loader: CellLoader;
   private readonly activator: CellActivator;
   private readonly view: CellViewTest | null;
+  private readonly gate: CellDeactivationGate | null;
 
   /** Per manifest cell. */
   private readonly keys: Float64Array;
@@ -242,6 +260,7 @@ class StreamingService implements PartitionService {
     this.loader = options.loader;
     this.activator = options.activator;
     this.view = options.view ?? null;
+    this.gate = options.deactivation ?? null;
     const n = this.manifest.cells.length;
     this.keys = new Float64Array(n);
     this.state = new Uint8Array(n);
@@ -390,6 +409,10 @@ class StreamingService implements PartitionService {
     return (this.state[index] ?? S.UNLOADED) as CellStateCode;
   }
 
+  cellLeaving(index: number): boolean {
+    return this.state[index] === S.ACTIVE && this.want[index] !== S.ACTIVE;
+  }
+
   hlodState(index: number): CellStateCode {
     return (this.hlodState_[index] ?? S.UNLOADED) as CellStateCode;
   }
@@ -527,6 +550,7 @@ class StreamingService implements PartitionService {
         this.loader.unload(this.keys[i]!);
         this.setState(i, S.UNLOADED);
       } else if ((st === S.ACTIVE || st === S.ACTIVATING) && w !== S.ACTIVE) {
+        if (st === S.ACTIVE && this.gate && !this.gate.mayDeactivate(i)) continue; // leaving: held while its proxy fades in
         if (st === S.ACTIVE) this.emit(this.deactivating, i);
         this.setState(i, S.DEACTIVATING);
       }
