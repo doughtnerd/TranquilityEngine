@@ -60,7 +60,8 @@ pub fn setup(
     if graph.surface_size().contains(&0) {
         return;
     }
-    let format = names::format(names::SCENE_COLOUR).unwrap_or(render_device::TextureFormat::Rgba16Float);
+    let format =
+        names::format(names::SCENE_COLOUR).unwrap_or(render_device::TextureFormat::Rgba16Float);
     state.pass = graph
         .add_pass(keys::Pass::Colour.name())
         .create(names::SCENE_COLOUR, TextureDecl::surface(format))
@@ -81,7 +82,10 @@ pub fn execute<D: Device>(state: &mut ColourState, frame: &mut CoreFrame<'_, D>)
         label: CLEAR_LABEL,
         color: targets.colour,
         depth: targets.depth,
-        timestamp: None,
+        timestamp: Some(super::timing_tag(
+            frame.frame.settings.frame,
+            render_abi::tables::pass_name::COLOUR,
+        )),
     };
     let drawn = frame.device.render_pass(encoder, &desc, &[], &[]);
     let sent = frame.device.submit(encoder);

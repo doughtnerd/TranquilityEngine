@@ -7,11 +7,11 @@ use std::cell::Cell;
 
 use render_core::gpu::{self, GpuState};
 use render_core::graph::names;
-use render_device::{ColorLoad, TextureFormat};
 use render_core::passes::{self, PassesState, CORE_FRAME};
 use render_core::pipeline::keys::{self, Pass, LOCAL_BITS};
 use render_core::pipeline::{self, KeyState, PipelineSource, PipelineState, NO_SLOT};
 use render_core::{frame, Capacities, Core, FrameContext, FrameSettings, Status};
+use render_device::{ColorLoad, TextureFormat};
 use render_null::NullDevice;
 
 thread_local! {
@@ -63,7 +63,8 @@ fn execute_frame_polls_and_ends_the_devices_frame_and_until_the_passes_are_fille
 }
 
 #[test]
-fn with_a_surface_size_the_stubs_make_the_scene_colour_and_the_finish_and_clear_each_once_a_frame() {
+fn with_a_surface_size_the_stubs_make_the_scene_colour_and_the_finish_and_clear_each_once_a_frame()
+{
     // Seam T17, the declared chain: until F5 draws into it, `scene_colour` exists at the surface's size in its frozen
     // format and is cleared to opaque black, so the tone map and present read what they will read.
     let mut core = Core::new(&[], clock).unwrap();
@@ -92,7 +93,11 @@ fn with_a_surface_size_the_stubs_make_the_scene_colour_and_the_finish_and_clear_
     let scene: Vec<_> = (1..=64)
         .filter_map(|id| device.texture(render_device::TextureId(id)))
         .collect();
-    assert_eq!(scene.len(), 2, "the stubs make the scene colour and the finish, once");
+    assert_eq!(
+        scene.len(),
+        2,
+        "the stubs make the scene colour and the finish, once"
+    );
     assert_eq!(scene[0].format, names::format(names::SCENE_COLOUR).unwrap());
     assert_eq!(scene[0].format, TextureFormat::Rgba16Float);
     assert_eq!(scene[1].format, names::format(names::FINISH).unwrap());
@@ -111,6 +116,91 @@ fn with_a_surface_size_the_stubs_make_the_scene_colour_and_the_finish_and_clear_
     assert_ne!(finishes[0].color, clears[0].color);
     let order: Vec<&str> = log.passes.iter().map(|pass| pass.label.as_str()).collect();
     assert_eq!(&order[..2], ["colour/clear/scene", "tonemap/clear/finish"]);
+}
+
+/// Every `PassTime` on the results ring, oldest first.
+fn pass_times(core: &mut Core) -> Vec<render_abi::PassTime> {
+    use render_abi::{PassTime, RingHeader, WireRecord};
+    let at = render_core::results::results_ptr(&mut core.frame.results);
+    assert!(!at.is_null());
+    // SAFETY: a ring starts with its header record.
+    let header =
+        RingHeader::decode(unsafe { std::slice::from_raw_parts(at, RingHeader::STRIDE as usize) })
+            .unwrap();
+    // SAFETY: the data is `capacity` bytes, `RING_DATA` bytes after the header.
+    let data = unsafe {
+        std::slice::from_raw_parts(
+            at.add(render_core::results::RING_DATA as usize),
+            header.capacity as usize,
+        )
+    };
+    let (mut tail, mut times) = (header.tail, Vec::new());
+    while tail != header.head {
+        let at = tail as usize;
+        let opcode = if header.capacity - tail < 4 {
+            0
+        } else {
+            u16::from_le_bytes([data[at], data[at + 1]])
+        };
+        if opcode == 0 {
+            tail = 0;
+            continue;
+        }
+        let stride = render_abi::FAMILY
+            .records
+            .iter()
+            .find(|r| r.opcode == opcode)
+            .unwrap()
+            .stride;
+        if opcode == PassTime::OPCODE {
+            times.push(PassTime::decode(&data[at..at + stride as usize]).unwrap());
+        }
+        tail += stride;
+        if tail == header.capacity {
+            tail = 0;
+        }
+    }
+    times
+}
+
+#[test]
+fn a_timed_pass_of_the_core_frame_reaches_the_results_as_a_pass_time_of_the_frame_it_ran_in() {
+    // C9: the colour pass is timed; the null device's clock gives a pass with no draws PASS_NANOS, readable at the
+    // second poll after its frame, so frame 1's timing is written while frame 3 runs, named and dated as frame 1's.
+    let mut core = Core::new(&[], clock).unwrap();
+    let mut device = NullDevice::new();
+    core.graph.set_surface_size(64, 64);
+    let mut seen = Vec::new();
+    for frame_number in 1..=4 {
+        begin_and_plan(&mut core, frame_number);
+        assert_eq!(frame::execute_frame(&mut core, &mut device, 0), Status::Ok);
+        for time in pass_times(&mut core) {
+            if time.pass_name == render_abi::tables::pass_name::COLOUR {
+                seen.push((frame_number, time.frame, time.micros));
+            }
+        }
+    }
+    let micros = (render_null::PASS_NANOS / 1000) as u32;
+    assert!(seen.contains(&(3, 1, micros)), "{seen:?}");
+    assert!(seen.contains(&(4, 2, micros)), "{seen:?}");
+    assert!(seen.iter().all(|&(read, ran, _)| ran < read), "{seen:?}");
+}
+
+#[test]
+fn a_timing_tag_keeps_the_pass_and_the_frame_across_the_24_bit_wrap() {
+    for (frame_number, now) in [
+        (1u32, 3u32),
+        (0x00FF_FFFF, 0x0100_0001),
+        (0x0123_4567, 0x0123_4569),
+        (u32::MAX, 1),
+    ] {
+        let tag = passes::timing_tag(frame_number, render_abi::tables::pass_name::PRESENT);
+        assert_eq!(
+            passes::timing_name(tag),
+            render_abi::tables::pass_name::PRESENT
+        );
+        assert_eq!(passes::timing_frame(tag, now), frame_number);
+    }
 }
 
 #[test]

@@ -80,6 +80,24 @@ pub struct PassesState {
 /// The core frame's passes, in the order [`execute_core_frame`] sets them up and executes them.
 pub const CORE_FRAME: [Pass; 4] = [Pass::Gbuffer, Pass::Colour, Pass::Tonemap, Pass::Present];
 
+/// A timed pass's tag ([`render_device::RenderPassDesc::timestamp`]) on the core frame: the frame's number in the
+/// high 24 bits and the pass's name ([`render_abi::tables::pass_name`]) in the low 8, so a timing that arrives frames later
+/// still says which pass of which frame it measured (`frame.rs` writes it as a `PassTime`; C9).
+pub fn timing_tag(frame: u32, name: u32) -> u32 {
+    (frame << 8) | (name & 0xFF)
+}
+
+/// The pass's name in a [`timing_tag`].
+pub fn timing_name(tag: u32) -> u32 {
+    tag & 0xFF
+}
+
+/// The frame a [`timing_tag`] was made in, given the frame it is read in (`now`): the newest frame at or before
+/// `now` whose low 24 bits are the tag's.
+pub fn timing_frame(tag: u32, now: u32) -> u32 {
+    now.wrapping_sub(now.wrapping_sub(tag >> 8) & 0x00FF_FFFF)
+}
+
 /// What a pass of the core frame is given to draw with, each frame ([`execute_core_frame`]).
 pub struct CoreFrame<'a, D: Device> {
     /// The frame's context: the tables, the lists and every stage's published output, the summary, the rings.

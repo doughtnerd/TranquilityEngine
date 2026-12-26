@@ -31,7 +31,7 @@ fn the_material_surface_columns_are_held_written_and_read_by_the_stages() {
     assert_eq!(begin(&mut core, &capacities(), 1), Status::Ok);
     // every column of the table, revision 8's included, is where the layout rule puts it at the table's capacity
     let desc = &FAMILY.tables[MATERIAL as usize - 1];
-    assert_eq!(desc.columns.len(), 22);
+    assert_eq!(desc.columns.len(), 23);
     let rows = scene::capacity(&core.scene, MATERIAL);
     let first = scene::column_ptr(&mut core.scene, MATERIAL, 0) as usize;
     for column in [Material::base_color.index(), Material::reactive.index()] {

@@ -1010,7 +1010,9 @@ fn core_columns(core: &mut Core) -> Vec<Vec<u8>> {
 fn truncated_and_corrupted_packets_are_refused_or_applied_inside_the_tables() {
     // packets of three kinds from one page: rows of several masks with frees, a whole table (frame 7 writes more
     // rows than the log holds, whatever the seed draws), a full resync
-    let mut page = Host::new(11);
+    // the seed: one whose draws leave the page's drawables below the table's end (the assertion on `mark` below);
+    // the draws cover every material column, so a new column moves the sequence (12 since `f0_factor`, 11 before)
+    let mut page = Host::new(12);
     let mut packets = Vec::new();
     for number in 1..=12u32 {
         let flags = if number == 12 {

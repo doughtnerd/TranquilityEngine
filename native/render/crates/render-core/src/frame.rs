@@ -832,6 +832,7 @@ pub fn execute<D: Device>(core: &mut Core, device: &mut D) -> Status {
 /// `render-wasm`'s `exports/graph.rs` calls it once C6 fills that file.
 pub fn execute_frame<D: Device>(core: &mut Core, device: &mut D, surface: u32) -> Status {
     device.poll();
+    pass_times(core, device);
     if !core.frame.planned {
         return Status::NotReady;
     }
@@ -856,6 +857,29 @@ pub fn execute_frame<D: Device>(core: &mut Core, device: &mut D, surface: u32) -
     match device.frame_end() {
         Err(_) if status.is_ok() => Status::Device,
         _ => status,
+    }
+}
+
+/// Moves the device's finished pass timings to the results ring, one `PassTime` each (C9): the pass's name and the
+/// frame it was drawn in come from the timing's tag ([`passes::timing_tag`]), its time rounded to the microsecond. A
+/// timing arrives a few frames after its pass, so `PassTime.frame` is older than this frame; the host groups by it.
+/// Allocates nothing.
+fn pass_times<D: Device>(core: &mut Core, device: &mut D) {
+    let now = core.frame.settings.frame;
+    let mut taken = [render_device::Timestamp::default(); 16];
+    loop {
+        let count = device.timestamps_take(&mut taken);
+        for timing in &taken[..count] {
+            let micros = timing.nanos.saturating_add(500) / 1000;
+            core.frame.results.push(&render_abi::PassTime {
+                pass_name: passes::timing_name(timing.tag),
+                micros: u32::try_from(micros).unwrap_or(u32::MAX),
+                frame: passes::timing_frame(timing.tag, now),
+            });
+        }
+        if count < taken.len() {
+            break;
+        }
     }
 }
 
