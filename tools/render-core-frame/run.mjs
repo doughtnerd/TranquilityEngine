@@ -30,7 +30,9 @@ import { configureEngine, installTargetCapture } from "./babylon/page.mjs";
 import { installCoreCapture } from "./core/page.mjs";
 import { DEFAULT_SETS, SETS, coreSetWords, coreViews, heldDifferences } from "./compare.mjs";
 import { holdStation, installFrameSwitch } from "./page.mjs";
-import { HARNESS_SHADOW_TIER, HARNESS_SHADOW_TIER_VALUES, HARNESS_TIER, HARNESS_TIER_VALUES, harnessProject } from "./project.mjs";
+import { HARNESS_FADE_TIER, HARNESS_FADE_TIER_VALUES, HARNESS_SHADOW_TIER, HARNESS_SHADOW_TIER_VALUES, HARNESS_TIER, HARNESS_TIER_VALUES, harnessProject } from "./project.mjs";
+import { kindProblems } from "./kinds/lib.mjs";
+import { kindSession, phaseCapture } from "./kinds/steps.mjs";
 import { floorsNotNearZero, reportText } from "./report.mjs";
 import { compareCaptures, pruneTargets, recompareRun, relativeFiles } from "./results.mjs";
 import { DEFAULT_SEQUENCE, SEQUENCE_SETTLE_FRAMES, SEQUENCE_STEPS, SHADOW_ASSUMPTIONS, idleShadowLayers, layerState, parseSequence, resolveLayers, sequencePlan, shadowFileName, stepAction, stepStation } from "./shadows/lib.mjs";
@@ -291,7 +293,13 @@ async function capture(page, o, at, station, setName, step = null) {
   const stationName = step ? stepStation(station.name, step.label ?? step.name) : station.name;
   const frameNotes = [];
   let held, frame = null, frameLog = null;
-  if (shadows) {
+  // A kind with a temporal dither (kinds/<fixture>.mjs `dither`): one armed engine frame at its phase, for every set.
+  const dither = o.kind?.dither && !step?.act ? o.kind.dither : null;
+  if (dither) {
+    held = await page.evaluate(engineCall(holdStation, station));
+    frame = await page.evaluate(phaseCapture(shadows ? [key, SHADOW_CAPTURE] : [key], dither));
+    if (frame.after - frame.before !== 1) frameNotes.push(`one armed engine frame at frame ${dither.phase} modulo ${dither.period} was asked for: the clock moved ${frame.after - frame.before} frame(s) between the two callbacks`);
+  } else if (shadows) {
     if (!step) held = await page.evaluate(engineCall(holdStation, station));
     frame = await page.evaluate(call(captureOneFrame, "globalThis", JSON.stringify([key, SHADOW_CAPTURE]), actSource(step, station)));
     if (step) held = await page.evaluate(engineCall(holdStation, station));
@@ -342,6 +350,7 @@ async function capture(page, o, at, station, setName, step = null) {
   if (o.pngs) await page.locator("canvas").first().screenshot({ path: join(folder, "canvas.png") }).catch((err) => notes.push(`the canvas screenshot failed: ${err.message.split("\n")[0]}`));
   const record = { arm: at.arm, load: at.load, station: stationName, set: setName, capture: at.capture, step: step?.name ?? null, stepLabel: step?.label ?? null, stepIndex: step?.index ?? null, held, targets, notCompared: skipped, passes: found.passes, labelled: found.labelled ?? null, notes };
   if (at.arm === "core") Object.assign(record, { views: found.views ?? null, cameraTargets });
+  if (dither) record.phase = { ...dither, ...frame };
   if (shadow) Object.assign(record, { frame, frameLog, shadowLayers: shadow.layers, shadowFrames: shadow.frames, shadowLabelled: shadow.labelled, shadowScene: shadow.scene });
   writeFileSync(join(folder, "capture.json"), JSON.stringify(record, null, 2));
   const listed = [...targets.map((t) => t.key), ...(shadow?.layers ?? []).map((l) => `${l.target} (${layerWord(l.state)})`)];
@@ -385,11 +394,14 @@ async function load(browser, url, o, at, facts) {
   const warnings = new Map(); // the page's [myco] warnings, once each, with how often
   const tier = o.tier === "harness" ? HARNESS_TIER_VALUES : null;
   const withShadows = o.sets.some((s) => SETS[s].shadows);
+  // A kind's fade step runs in its set on the harness's crossfade tier (only with the harness tiers).
+  const fades = !!(o.kind?.fade && o.sets.includes(o.kind.fade.set));
+  const kinds = kindSession(o.kind ?? null, at, (line) => console.log(`${PREFIX} ${line}`));
   try {
     // The served project (project.mjs): the export on disk is not touched.
     await context.route("**/project/project.json", async (route) => {
       const response = await route.fetch();
-      const patched = harnessProject(await response.json(), { tier, pause: o.pause, shadowTier: tier && withShadows ? HARNESS_SHADOW_TIER_VALUES : null });
+      const patched = harnessProject(await response.json(), { tier, pause: o.pause, shadowTier: tier && withShadows ? HARNESS_SHADOW_TIER_VALUES : null, extraTiers: tier && fades ? [HARNESS_FADE_TIER_VALUES] : [] });
       facts.projectNotes = patched.notes;
       facts.held = patched.held;
       await route.fulfill({ response, json: patched.project });
@@ -422,6 +434,7 @@ async function load(browser, url, o, at, facts) {
     const switched = await page.evaluate(() => globalThis.__mycoHarnessSwitch);
     if (!switched?.set) throw new Error(`Graphics.renderCore.frame could not be set to ${at.arm === "core"} before the World: ${switched?.error ?? "the player never published the engine"}`);
     if (!facts.held) await page.evaluate(() => void (globalThis.__myco.Time.timeScale = 0));
+    await kinds.settle(page, "warm"); // the kind idle (kinds/<fixture>.mjs `idle`): streamed, spawned, levels chosen
     const records = [];
     const arm = { arm: at.arm, quality: null, switches: null, qualities: {} };
     for (const setName of o.sets) {
@@ -434,16 +447,31 @@ async function load(browser, url, o, at, facts) {
       for (const station of o.stations) {
         await page.evaluate(engineCall(holdStation, station));
         await presented(page, o.hold);
+        await kinds.settle(page, `${setName} ${station.name}`);
         for (let c = 0; c < o.captures; c++) {
           if (c > 0) await presented(page, o.between);
           records.push(await capture(page, o, { ...at, capture: c }, station, setName));
         }
+        await kinds.read(page, setName, station.name);
       }
       if (SETS[setName].shadows && o.sequence.length) records.push(...(await captureSequence(page, o, at, o.stations[0], setName)));
+      if (fades && tier && o.kind.fade.set === setName) {
+        const station = o.stations[0];
+        const faded = await kinds.fade(page, {
+          set: setName,
+          station,
+          tier: setTier,
+          fadeTier: HARNESS_FADE_TIER,
+          hold: () => page.evaluate(engineCall(holdStation, station)),
+          wait: () => presented(page, o.hold),
+          capture: (step) => capture(page, o, { ...at, capture: 0 }, station, setName, step),
+        });
+        if (faded) records.push(faded);
+      }
     }
     if (errors.length) records[0]?.notes.push(...errors.map((e) => `${at.arm} load ${at.load}: ${e}`));
     if (!facts.browserVersion) facts.browserVersion = browser.version();
-    return { records, arm, warnings: [...warnings].map(([text, count]) => ({ text, count })) };
+    return { records, arm, kinds: kinds.record, warnings: [...warnings].map(([text, count]) => ({ text, count })) };
   } finally {
     await context.close();
   }
@@ -514,11 +542,13 @@ export async function main(argv) {
   const server = await serve(o.build, o.port, null, null, null);
   const facts = { projectNotes: [], held: false };
   const captures = [], arms = new Map(), problems = [];
+  const kinds = { fixture: o.kind?.fixture ?? null, what: o.kind?.what ?? null, dither: o.kind?.dither ?? null, waits: [], fades: [], stations: [] };
   try {
     for (const at of loadOrder(o.arms, o.loads)) {
       try {
-        const { records, arm, warnings } = await load(browser, `${server.url}index.html`, o, at, facts);
+        const { records, arm, warnings, kinds: seen } = await load(browser, `${server.url}index.html`, o, at, facts);
         captures.push(...records);
+        for (const k of ["waits", "fades", "stations"]) kinds[k].push(...seen[k]);
         const a = arms.get(at.arm) ?? { arm: at.arm, loads: 0, quality: arm.quality, qualities: arm.qualities, switches: arm.switches, warnings: [] };
         for (const w of warnings) {
           const seen = a.warnings.find((x) => x.text === w.text);
@@ -551,6 +581,7 @@ export async function main(argv) {
     }
   }
   if (held.length) problems.push(`the scene was not held: ${held.length} difference(s) between captures (listed above)`);
+  problems.push(...kindProblems(kinds));
   const notNear = floorsNotNearZero(rows);
   if (notNear.length) problems.push(`the noise floor is not near zero at ${notNear.length} target(s): something still moves between frames or loads`);
   const run = {
@@ -580,6 +611,7 @@ export async function main(argv) {
     sequence: o.sets.some((s) => SETS[s].shadows) ? o.sequence : [],
     shadowIdle: idleShadowLayers(captures),
     shadowAssumptions: o.sets.some((s) => SETS[s].shadows) ? SHADOW_ASSUMPTIONS : [],
+    kinds,
     problems,
   };
   const text = reportText(run);
