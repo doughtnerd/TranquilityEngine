@@ -14,7 +14,7 @@ import { LIGHT, LIGHT_FLAGS, LIGHT_KIND_AMBIENT, LIGHT_KIND_DIRECTIONAL, LIGHT_K
 import { LightWriter } from "../LightWriter";
 import { CoreSurface } from "./CoreSurface";
 import { registerRowWriter, type CoreFrameContext } from "./hooks";
-import { lightRows } from "./lightRows";
+import "./parts";
 
 /** Just enough DOM for a surface to be made in Node: a canvas, a container and a resize observer that never reports. */
 function fakeDom(): HTMLElement {
@@ -46,10 +46,12 @@ beforeEach(async () => {
   Assets.addSource(Assets.fromObject({ "s.json": { format: "myco.scene@1", nodes: [] } }));
   await Engine.create({ headless: true });
   await SceneManager.load("s.json");
+  // The light rows themselves are the engine's registration (`parts.ts`, imported above as the engine imports it
+  // where a World's surface is chosen); this writer only keeps the surface's context for the test to read.
   removers.push(
     registerRowWriter(() => (c) => {
       context = c;
-      return lightRows(c);
+      return { sync: () => {} };
     }),
   );
 });

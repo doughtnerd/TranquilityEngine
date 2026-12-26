@@ -119,7 +119,11 @@ fn each_draw_is_a_fullscreen_triangle_of_the_agx_pipeline_reading_the_scene_colo
     assert_eq!(pass.color_load, [ColorLoad::Clear([0.0, 0.0, 0.0, 1.0])]);
     assert_eq!(pass.color_store, [true]);
     assert_eq!(pass.depth, None);
-    assert_eq!(pass.timestamp, Some(pass_name::TONEMAP));
+    // the tag: the frame it ran in (3) and the pass (the results ring's `PassTime` is made from it)
+    assert_eq!(
+        pass.timestamp,
+        Some(render_core::passes::timing_tag(3, pass_name::TONEMAP))
+    );
     assert_eq!(
         device.texture(finish.texture).unwrap().format,
         TextureFormat::Rgba8Unorm

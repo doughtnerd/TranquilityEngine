@@ -350,7 +350,10 @@ pub fn execute<D: Device>(state: &mut TonemapState, frame: &mut CoreFrame<'_, D>
         label: PASS_LABEL,
         color: &attachment,
         depth: None,
-        timestamp: Some(pass_name::TONEMAP),
+        timestamp: Some(super::timing_tag(
+            frame.frame.settings.frame,
+            pass_name::TONEMAP,
+        )),
     };
     let drawn = frame
         .device
