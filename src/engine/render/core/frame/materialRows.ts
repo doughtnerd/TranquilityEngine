@@ -125,6 +125,11 @@ export interface MaterialTextureSource {
   release(texture: MaterialTextureRef, usage: TextureUsage): void;
   /** Moves whenever a texture this source was asked for gets (or loses) its handle. */
   readonly version: number;
+  /**
+   * The frame's step, first in the writer's: what the source does each frame (`materialTextures.ts` offers the core
+   * again the levels it has not taken). Nothing to do: nothing done, nothing allocated.
+   */
+  step?(): void;
 }
 
 /** A source's maker, given the surface's context. */
@@ -356,6 +361,7 @@ class MaterialRows implements RowWriter, MaterialRuns {
   /** The frame's step: the rows of the material files that changed, and of the textures that arrived. */
   write(): void {
     if (writers.get(this.context.host) !== this) return;
+    this.textures.step?.();
     const assets = Assets._version;
     if (assets !== this.assets) {
       this.assets = assets;

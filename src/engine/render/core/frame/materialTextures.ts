@@ -35,6 +35,12 @@
  * `version` moves and `materialRows.ts` writes the rows still waiting again. A texture that fails to load stays 0 and
  * warns once.
  *
+ * **A level the core did not take** (`texture_write` answers 0: no device yet, as when an image is decoded before the
+ * surface's first device attaches) is kept, with its handle given out (the core binds the fallback until the texture
+ * is whole), and offered again at each frame's step ({@link MaterialTextures.step}) until the core takes it; then the
+ * decoded image is dropped. A texture released while its level waits is no longer offered. A frame with nothing
+ * waiting does nothing and allocates nothing.
+ *
  * **A replaced device** (task F7 wires it): every texture is declared in {@link MaterialTextures.assets}
  * (`assetsTextures.ts`) with a re-fetch key, so `assets.watch(provider, source.refetch)` makes the core's textures again
  * from bytes fetched again: the handle stays (the table keeps it across an attach) and its level 0 is written again.
@@ -74,7 +80,8 @@ const GENERATE_MIPS = 0;
 interface TextureCalls {
   texture_alloc(width: number, height: number, depth: number, format: number, mips: number): number;
   texture_stage(length: number): number;
-  texture_write(texture: number, mip: number, ptr: number, length: number): void;
+  /** 1 when the core took the level, 0 when not (no device yet, a handle not live, a bad level or length). */
+  texture_write(texture: number, mip: number, ptr: number, length: number): number;
   texture_free(texture: number): number;
 }
 
@@ -103,6 +110,8 @@ interface Entry {
   readonly refetch: number;
   /** `texture_alloc`'s `mips`: {@link GENERATE_MIPS}, or 1 for an image whose mips are off. */
   readonly mips: number;
+  /** Its level 0 decoded and not yet taken by the core (offered again at each step), else null. */
+  waiting: DecodedImage | null;
   failed: boolean;
 }
 
@@ -130,6 +139,8 @@ export class MaterialTextures implements MaterialTextureSource {
   private nextObject = 1;
   private nextRefetch = 1;
   private readonly calls: TextureCalls | null;
+  /** The textures whose level 0 the core has not taken yet ({@link Entry.waiting}). */
+  private readonly offering: Entry[] = [];
   /** Whether the missing texture table was said (once a source). */
   private saidNoTable = false;
 
@@ -152,7 +163,7 @@ export class MaterialTextures implements MaterialTextureSource {
     let entry = this.byKey.get(key);
     if (entry === undefined) {
       const mips = typeof texture === "string" && !Assets.importSettings(normalizeAssetPath(texture)).mipmaps ? 1 : GENERATE_MIPS;
-      entry = { key, texture: this.loadable(texture), usage, handle: 0, refs: 0, asset: 0, refetch: this.nextRefetch++, failed: false, mips };
+      entry = { key, texture: this.loadable(texture), usage, handle: 0, refs: 0, asset: 0, refetch: this.nextRefetch++, failed: false, mips, waiting: null };
       this.byKey.set(key, entry);
       this.byRefetch.set(entry.refetch, entry);
       this.load(entry);
@@ -165,6 +176,7 @@ export class MaterialTextures implements MaterialTextureSource {
   release(texture: MaterialTextureRef, usage: TextureUsage): void {
     const entry = this.byKey.get(this.keyOf(texture, usage));
     if (entry === undefined || --entry.refs > 0) return;
+    if (entry.waiting !== null) this.stopOffering(entry);
     this.byKey.delete(entry.key);
     this.byRefetch.delete(entry.refetch);
     if (entry.asset !== 0) this.assets.free(entry.asset);
@@ -185,8 +197,30 @@ export class MaterialTextures implements MaterialTextureSource {
     const handle = entry.handle;
     const image = await this.decode(entry.texture);
     if (this.byRefetch.get(key) !== entry || entry.handle !== handle) return null;
-    return this.write(handle, image) ? handle : null;
+    return this.write(handle, image) === 1 ? handle : null;
   };
+
+  /**
+   * The frame's step (`materialRows.ts`' `write`): offers the core again each level it has not taken, and drops the
+   * image of each it takes. Nothing waiting: nothing done.
+   */
+  step(): void {
+    const offering = this.offering;
+    for (let i = offering.length - 1; i >= 0; i--) {
+      const entry = offering[i]!;
+      if (this.write(entry.handle, entry.waiting!) === 1) this.stopOffering(entry);
+    }
+  }
+
+  /** Drops `entry`'s waiting level and takes it off the list offered. */
+  private stopOffering(entry: Entry): void {
+    entry.waiting = null;
+    const offering = this.offering;
+    const at = offering.indexOf(entry);
+    if (at < 0) return;
+    offering[at] = offering[offering.length - 1]!;
+    offering.pop();
+  }
 
   /** The key of `texture` read as `usage`: its project path, or the model texture object's own number. */
   private keyOf(texture: MaterialTextureRef, usage: TextureUsage): string {
@@ -209,9 +243,15 @@ export class MaterialTextures implements MaterialTextureSource {
         if (this.byKey.get(entry.key) !== entry) return; // released meanwhile
         const calls = this.calls!;
         const handle = calls.texture_alloc(image.width, image.height, 1, entry.usage === "color" ? FORMAT_SRGB : FORMAT_LINEAR, entry.mips) >>> 0;
-        if (handle === 0 || !this.write(handle, image)) {
+        const taken = handle === 0 ? -1 : this.write(handle, image);
+        if (taken < 0) {
           if (handle !== 0) calls.texture_free(handle);
           return this.fail(entry, "the core refused it");
+        }
+        // not taken (no device yet): offered again at each step until it is
+        if (taken === 0) {
+          entry.waiting = image;
+          this.offering.push(entry);
         }
         entry.handle = handle;
         entry.asset = this.assets.declare(handle, chainBytes(image.width, image.height, entry.mips), entry.refetch);
@@ -223,17 +263,19 @@ export class MaterialTextures implements MaterialTextureSource {
     );
   }
 
-  /** Stages `image` in the core's memory and writes it into level 0 of `handle`. Whether it was staged. */
-  private write(handle: number, image: DecodedImage): boolean {
+  /**
+   * Stages `image` in the core's memory and writes it into level 0 of `handle`: 1 taken, 0 staged and not taken (no
+   * device yet), -1 not staged (the image's bytes are not its size, or the core gave no room).
+   */
+  private write(handle: number, image: DecodedImage): number {
     const calls = this.calls!;
     const length = image.width * image.height * 4;
-    if (image.data.length !== length) return false;
+    if (image.data.length !== length) return -1;
     const at = calls.texture_stage(length) >>> 0;
-    if (at === 0) return false;
+    if (at === 0) return -1;
     // the staging call may grow the memory: its buffer is read after it
     new Uint8Array(this.context.host.memory.memory.buffer, at, length).set(image.data);
-    calls.texture_write(handle, 0, at, length);
-    return true;
+    return calls.texture_write(handle, 0, at, length) >>> 0 === 1 ? 1 : 0;
   }
 
   private fail(entry: Entry, why: string): void {

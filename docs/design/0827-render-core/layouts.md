@@ -1599,8 +1599,10 @@ index; one record grew at its end (the draw log's entry). What the wave's passes
   full chain, made by the core on the GPU from level 0) or `n` (the `n` levels the host writes); 0 when refused. Then
   per level the host writes, **`texture_stage(len) -> address`** (A1, appended): `len` bytes of the module's memory
   for one level, valid until the next `texture_stage`, `texture_write` or `texture_free`, 0 when refused;
-  `texture_write(tex, mip, ptr, len)` (A2): the level's texels, rows top to bottom as sampled, `width × 4` bytes a
-  row. Last **`texture_free(tex) -> status`** (A2, appended): destroys the texture, its slot goes to a later one with
+  `texture_write(tex, mip, ptr, len) -> taken` (A2): the level's texels, rows top to bottom as sampled, `width × 4`
+  bytes a row; 1 when the core took the level, 0 when not (no core, no device yet, a handle not live, a level the
+  texture has not, a length that is not the level's, or the device refused): the host keeps a level not taken and
+  offers it again each frame until it is (wave 3's review; section 5.1 gave it no result). Last **`texture_free(tex) -> status`** (A2, appended): destroys the texture, its slot goes to a later one with
   a new generation; `NotInitialised` without a core, `BadArgument` for a handle not live, `Ok`.
 - **The samplers as Babylon's** (wave 3's review). [`material_sampler`](#material_sampler) gains bit 3, `MIRROR`
   (mirrored repeat along the axes not clamped: an image whose import settings say `mirror`), and `NEAREST` is read as

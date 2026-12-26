@@ -8,7 +8,10 @@ use render_wasm::Status;
 fn before_core_init_a_status_says_so_and_a_count_is_zero() {
     let not_initialised = Status::NotInitialised.code();
     assert_eq!(render_wasm::execute_frame(0), not_initialised);
-    assert_eq!(render_wasm::present_surface_configure(1, 64, 64), not_initialised);
+    assert_eq!(
+        render_wasm::present_surface_configure(1, 64, 64),
+        not_initialised
+    );
     assert_eq!(render_wasm::present_surface_release(1), not_initialised);
     assert_eq!(render_wasm::warm_request(0, 0), not_initialised);
     assert_eq!(render_wasm::warm_progress(0), not_initialised);
@@ -32,7 +35,10 @@ fn the_warm_up_takes_no_keys_without_a_device_and_refuses_a_null_address() {
     assert_eq!(render_wasm::core_init(0, 0), Status::Ok.code());
     assert_eq!(render_wasm::warm_request(0, 0), Status::Ok.code()); // no keys: a new wait, before any device
     assert_eq!(render_wasm::warm_request(0, 1), Status::BadArgument.code());
-    assert_eq!(render_wasm::warm_request(4, u32::MAX), Status::BadArgument.code()); // the length overflows
+    assert_eq!(
+        render_wasm::warm_request(4, u32::MAX),
+        Status::BadArgument.code()
+    ); // the length overflows
     assert_eq!(render_wasm::warm_progress(0), Status::BadArgument.code());
     render_wasm::core_dispose();
 }
@@ -60,5 +66,33 @@ fn the_null_build_attaches_a_null_device_without_a_gpu_device() {
     // attaching again replaces the device, as an attach after a loss does
     assert_eq!(render_wasm::device_attach_null(), Status::Ok.code());
     assert_eq!(render_wasm::execute(), Status::Ok.code());
+    render_wasm::core_dispose();
+}
+
+#[test]
+fn texture_write_says_it_did_not_take_a_level_without_a_core_or_a_device_or_for_a_bad_one() {
+    // 0 not taken (the host keeps the level and offers it again), 1 taken; a taken write needs an address of the
+    // module's own memory, which a native test cannot hand it: the host's tests take one through the null build
+    // (`frame/materialTextures.test.ts`)
+    assert_eq!(render_wasm::texture_write(1, 0, 0, 0), 0); // no core
+    assert_eq!(render_wasm::core_init(0, 0), Status::Ok.code());
+    let tex = render_wasm::texture_alloc(2, 2, 1, 1, 1);
+    assert_ne!(tex, 0, "a handle without a device");
+    assert_eq!(render_wasm::texture_write(tex, 0, 0, 16), 0); // no device yet
+    render_wasm::core_dispose();
+}
+
+#[cfg(feature = "null-device")]
+#[test]
+fn with_a_device_texture_write_refuses_a_handle_not_live_a_level_it_has_not_and_a_wrong_length() {
+    assert_eq!(render_wasm::core_init(0, 0), Status::Ok.code());
+    assert_eq!(render_wasm::device_attach_null(), Status::Ok.code());
+    let tex = render_wasm::texture_alloc(2, 2, 1, 1, 1);
+    assert_ne!(tex, 0);
+    assert_eq!(render_wasm::texture_write(tex + 1, 0, 0, 0), 0); // a handle not live
+    assert_eq!(render_wasm::texture_write(tex, 1, 0, 0), 0); // one level
+    assert_eq!(render_wasm::texture_write(tex, 0, 0, 0), 0); // not the level's 16 bytes
+    assert_eq!(render_wasm::texture_free(tex), Status::Ok.code());
+    assert_eq!(render_wasm::texture_write(tex, 0, 0, 0), 0); // freed
     render_wasm::core_dispose();
 }

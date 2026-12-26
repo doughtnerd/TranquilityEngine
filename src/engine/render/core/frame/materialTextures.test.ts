@@ -7,7 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } fr
 import { World } from "../../../core/World";
 import { Assets, Engine, SceneManager } from "../../../index";
 import { DEFAULT_SLOT, type SurfaceInfo, type TextureInfo } from "../../../scene/models";
-import { MATERIAL, MATERIAL_SURFACE_OPAQUE } from "../abi";
+import { MATERIAL, MATERIAL_SURFACE_OPAQUE, STATUS_OK } from "../abi";
+import { CoreHost } from "../CoreHost";
 import { CoreSurface } from "./CoreSurface";
 import { registerRowWriter, type CoreFrameContext } from "./hooks";
 import { materialRowsWith, materialRunsOf, type MaterialTextureRef } from "./materialRows";
@@ -255,6 +256,59 @@ describe("the engine's material textures on the core frame (C15's texture half)"
     source.assets.measure(memory);
     // the 8 × 4 image: level 0 alone (32 texels), and the model's with its chain (32 + 8 + 2 + 1)
     expect(memory).toEqual({ textures: 2, gpuBytes: 32 * 4 + (32 + 8 + 2 + 1) * 4 });
+  });
+
+  it("offers a level the core did not take (decoded before the device attached) each frame until it is taken", async () => {
+    // a core with no device yet, as a surface's before its first device attaches
+    const host = await CoreHost.create([], { device: "null" });
+    removers.push(() => host.dispose());
+    const writes = vi.spyOn(host.memory.call, "texture_write");
+    const source = new MaterialTextures({ host } as unknown as CoreFrameContext, images.decode);
+    source.textureId("t/early.png", "color");
+    const before = source.version;
+    await images.arrive();
+    // the handle is given (the core binds the fallback meanwhile); the level was not taken
+    const handle = source.textureId("t/early.png", "color");
+    expect(handle).not.toBe(0);
+    expect(source.version).toBe(before + 1);
+    expect(writes.mock.results.map((r) => r.value)).toEqual([0]);
+    // offered again at each step while there is no device
+    source.step();
+    source.step();
+    expect(writes.mock.results.map((r) => r.value)).toEqual([0, 0, 0]);
+    expect(writes.mock.calls.every((c) => c[0] === handle && c[1] === 0)).toBe(true);
+    // the device attaches: the next step's offer is taken, and the texture is whole
+    expect(host.attachNullDevice()).toBe(STATUS_OK);
+    source.step();
+    expect(writes.mock.results.at(-1)!.value).toBe(1);
+    // taken: never offered again
+    source.step();
+    source.step();
+    expect(writes).toHaveBeenCalledTimes(4);
+    expect(images.asked).toEqual(["t/early.png"]);
+  });
+
+  it("stops offering a waiting level when its texture is freed first", async () => {
+    const host = await CoreHost.create([], { device: "null" });
+    removers.push(() => host.dispose());
+    const writes = vi.spyOn(host.memory.call, "texture_write");
+    const frees = vi.spyOn(host.memory.call, "texture_free");
+    const source = new MaterialTextures({ host } as unknown as CoreFrameContext, images.decode);
+    source.textureId("t/gone.png", "color");
+    source.textureId("t/kept.png", "color");
+    await images.arrive();
+    const gone = source.textureId("t/gone.png", "color");
+    source.release("t/gone.png", "color");
+    source.release("t/gone.png", "color");
+    expect(frees.mock.calls).toEqual([[gone]]);
+    writes.mockClear();
+    // the other still waits; the freed one is not offered, before the device or after
+    source.step();
+    expect(writes.mock.calls.map((c) => c[0])).toEqual([source.textureId("t/kept.png", "color")]);
+    host.attachNullDevice();
+    source.step();
+    expect(writes.mock.calls.map((c) => c[0]).includes(gone)).toBe(false);
+    expect(writes.mock.results.at(-1)!.value).toBe(1);
   });
 
   it("drops a load whose last holder went before it landed", async () => {
