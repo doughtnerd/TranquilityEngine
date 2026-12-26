@@ -15,6 +15,9 @@ The log of [the core frame's plan](2026-12-core-frame.md). The log of stages (a)
   decode** (sRGB formats, filtered in linear light), which differs from Babylon's builtin materials by up to 2
   levels of 255: now the owner's decision, not to be "fixed" towards Babylon; (3) one core a page stays until CM8
   (the editor): a shipped game draws one World, and the cut-over at CM7 is not affected.
+- **2026-12-26, the worker switch** ("Yeah, ok accept/commit/push/build", after asking what it is): **ADR 0835 is
+  accepted**; the integration branch is pushed to `origin` (the first push of this build; `master` on `origin`
+  is not moved until the owner says which branches "push" covers); keep building.
 - **Standing:** each milestone is merged to local `master` when its checks pass; nothing is pushed; no pull request;
   browser specs at a milestone's end (the smoke spec at a wave's merge); Opus for agents, the strongest model for
   coordination; SIMD unless a significant measured slowdown; no quality traded for speed.

@@ -1,7 +1,7 @@
 # 0835. `Graphics.renderCore.worker` is a developer switch that runs the core frame in a web worker
 
-- **Status:** Proposed (2026-12-26; built by seam S0c of milestone CM2 the same day, while the owner was away: the
-  switch is off by default and one line removes it)
+- **Status:** Accepted (2026-12-26 by the owner; proposed and built the same day by seam S0c of milestone CM2: the
+  switch is off by default)
 - **Date:** 2026-12-26
 - **Deciders:** Chris Carlson
 - **Supersedes:** —
