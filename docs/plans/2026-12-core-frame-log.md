@@ -1311,6 +1311,14 @@ their own entries above.
   **Lessons for wave 1's briefs:** a fixture is merged after its picture is looked at; a fix of a draw that never
   ran is seen on the GPU before it is called done; a changed row is traced to the side that changed; a thrown
   frame is a problem of the run; R107 for every comparison; edit tools only (three agents slipped to scripts).
+- **Wave 1 launched (2026-12-26)** from `5de6b429b` ("CM3 wave 1: the briefs":
+  [the briefs](2026-12-core-frame-cm3-wave1-briefs.md), the shared rules and each task in one committed file).
+  Seven agents, each in its own worktree: **C20** (Opus; first to merge), **S0f** (the strongest model, the seam's
+  author; its local-caster part waits for C20), **D8a** (the strongest model), **D21′**, **D24**, **W12a** (Opus),
+  **H6 then H5's remainder** (Opus, the harness's author). **D2** (the strongest model) starts when C20 and S0f
+  have merged. Eight finished worktrees of this session removed by their ids first (58 GB free; five of the
+  seven build with cargo). R101 is read with R107: C20 chooses its storage by the engine's light data and by
+  Unreal's and Godot's practice, not "by what Babylon's maps are".
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.

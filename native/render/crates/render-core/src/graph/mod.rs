@@ -134,7 +134,7 @@
 //! **Room** (CM3, seam S0b). A frame declares up to [`MAX_RESOURCES`] resources, 256, textures and buffers together
 //! (it was 64, the bits of the one `u64` the cull kept its set of resources in, and the shared targets, the shadow
 //! maps and six cameras' own targets used 62 of them). The set is as wide as the room now (`pass_set.rs`). The GPU
-//! context's pools hold 64 textures and 64 buffers without growing ([`crate::gpu::TEXTURE_SLOTS`],
+//! context's pools hold 72 textures and 64 buffers without growing ([`crate::gpu::TEXTURE_SLOTS`],
 //! [`crate::gpu::BUFFER_SLOTS`]); a frame that holds more grows them once, in the frame that first does, and a
 //! steady frame still makes and allocates nothing.
 //!

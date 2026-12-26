@@ -97,39 +97,64 @@ pub const SHADOW_CASCADES: &str = "shadow.cascades";
 /// layer movers enter). A separate resource rather than more layers of [`SHADOW_CASCADES`], so the cache can change how
 /// many it keeps without remaking (and losing) the cascades.
 pub const SHADOW_CASCADES_SAVED: &str = "shadow.cascades.saved";
-/// The spot lights' depth: one layer a shadowed spot light, `Depth32Float`, at half the tier's map size (at least
-/// 256), kept across frames (a face whose casters did not change keeps what it drew), sampled as a `D2Array` with a
-/// comparison sampler.
+// The local lights' maps (task C20, ruling R101 read with R107): **an array a size class.** Each shadowed spot or point
+// light's map is the size the plan wrote in its cascade view rows (`map_size`: the light's own `shadow_size_log2`, else
+// the tier's map size; a spot map half of it, a point face a quarter, at least `LOCAL_MIN_SIZE`, render_plan's
+// `map_size`), so the sizes are powers of two. Each power of two from `LOCAL_MIN_SIZE` to the kind's largest is a size
+// class with arrays of its own, a layer a spot light or six a point light: [`local_class`] says a size's class,
+// [`class_size`] a class's size. Why arrays and not one atlas: WebGPU copies a depth texture only by whole subresource
+// and a render pass loads or clears a whole attachment, so a light kept in a rectangle of a shared texture could not be
+// cleared, saved or restored alone; a layer can. Godot's positional shadow atlas does the same in one texture (four
+// quadrants, each cut into cells of one size, a light given the cell size nearest what it asks for and a smaller one
+// when its quadrant is full), and Unreal gives each point light a cube of its own resolution; the classes are those
+// cells, as layers (`passes/local_shadows.rs`' notes, "Sizes", say what is from documentation and what from memory).
+
+/// The spot lights' maps, a name a size class (`shadow.spot.<size>`): one layer a shadowed spot light of the class,
+/// `Depth32Float`, kept across frames (a map whose casters did not change keeps what it drew), sampled as a `D2Array`
+/// with a comparison sampler.
 ///
 /// Babylon's path: a spot light's `ShadowGenerator` (PCF or PCSS, `shadowPasses.ts` `shadowFilter`) makes a 2D map
 /// whose depth attachment, `depth32float`, is what those filters read (`@babylonjs/core/Lights/Shadows/
 /// shadowGenerator.js` 693 to 694); its size is `localShadowMapSize` (`lighting.ts` 137 to 140: `max(256, mapSize / 2)`).
-/// The core keeps every spot light's map in one array.
-pub const SHADOW_SPOT: &str = "shadow.spot";
-/// The point lights' faces: six layers a shadowed point light (cube `light`, faces in WebGPU's order:
-/// [`super::Subresource::face`]), `Rgba16Float` holding the distance metric in red, at a quarter of the tier's map size
-/// (at least 256), kept across frames, sampled as a cube (`Subresource::cube`) or a cube array.
+pub const SHADOW_SPOT: [&str; SPOT_CLASSES] = [
+    "shadow.spot.256",
+    "shadow.spot.512",
+    "shadow.spot.1024",
+    "shadow.spot.2048",
+];
+/// The point lights' faces, a name a size class (`shadow.point.<size>`): six layers a shadowed point light of the class
+/// (cube `light`, faces in WebGPU's order: [`super::Subresource::face`]), `Rgba16Float` holding the distance metric in
+/// red, kept across frames, sampled as a cube (`Subresource::cube`) or a cube array.
 ///
 /// Babylon's path: a point light's `ShadowGenerator` makes a cube render target of its texture type, half float first
 /// (`shadowGenerator.js` 659 to 663: `textureHalfFloatRender` and linear filtering, which WebGPU has), RGBA (the engine
 /// never asks for the red format, line 693), filtered by Poisson or not at all, which read the distance it holds
 /// (`clusterShadows.ts` 150 to 152, `localShadows.ts`: "a point light's distance cube", "in half float"); its size is
 /// `max(256, mapSize / 4)` (`lighting.ts` 138).
-pub const SHADOW_POINT: &str = "shadow.point";
-/// The depth buffer a point light's face is drawn with (the distances it keeps are in [`SHADOW_POINT`]),
-/// `Depth32Float` at the faces' size, one layer, alive for the frame: cleared at each face's draw, never read after.
+pub const SHADOW_POINT: [&str; POINT_CLASSES] =
+    ["shadow.point.256", "shadow.point.512", "shadow.point.1024"];
+/// The depth buffer a point light's face of a class is drawn with (the distances it keeps are in [`SHADOW_POINT`]),
+/// `Depth32Float` at the class's size, one layer, alive for the frame: cleared at each face's draw, never read after.
 ///
 /// Babylon's path: the cube's `depth32float` depth-stencil texture (`shadowGenerator.js` 694), which nothing samples
 /// for these filters; a face's movers are drawn over the cache blended by the minimum, "so no depth buffer needs
 /// restoring" (`localShadows.ts` head).
-pub const SHADOW_POINT_DEPTH: &str = "shadow.point.depth";
-/// The point faces' cache: what each face's still casters drew, copied in after they are drawn and copied back into a
-/// face that has movers (R80), `Rgba16Float`, as many layers as [`SHADOW_POINT`].
+pub const SHADOW_POINT_DEPTH: [&str; POINT_CLASSES] = [
+    "shadow.point.256.depth",
+    "shadow.point.512.depth",
+    "shadow.point.1024.depth",
+];
+/// The point faces' cache of a class: what each face's still casters drew, copied in after they are drawn and copied
+/// back into a face that has movers (R80), `Rgba16Float`, as many layers as the class's [`SHADOW_POINT`].
 ///
 /// Babylon's path: the cache cube `${map.name}_static` of the map's own type and format (`localShadows.ts` 391 to 400),
 /// written face by face by a draw (`cubeFaceCopy.ts`), which a whole-layer copy replaces here (same format, size and
 /// face order).
-pub const SHADOW_POINT_SAVED: &str = "shadow.point.saved";
+pub const SHADOW_POINT_SAVED: [&str; POINT_CLASSES] = [
+    "shadow.point.256.saved",
+    "shadow.point.512.saved",
+    "shadow.point.1024.saved",
+];
 
 /// The cascaded lights a frame shadows at most (C17's widened scope: up to four cascaded suns).
 pub const MAX_CASCADED_LIGHTS: u32 = 4;
@@ -137,17 +162,37 @@ pub const MAX_CASCADED_LIGHTS: u32 = 4;
 pub const MAX_CASCADES: u32 = 4;
 /// A directional light's map is at least this wide (ADR 0719; `lighting.ts`'s `DIRECTIONAL_MIN_MAP`).
 pub const CASCADE_MIN_SIZE: u32 = 1024;
-/// A local light's map is at least this wide (`lighting.ts`'s `localShadowMapSize`).
+/// A local light's map is at least this wide (`lighting.ts`'s `localShadowMapSize`): the smallest size class.
 pub const LOCAL_MIN_SIZE: u32 = 256;
+/// The spot maps' size classes: 256, 512, 1024 and 2048 (the largest a tier gives a spot light: ultra's 4096 halved).
+/// A spot light that asks for more is drawn at 2048, and the pass says so (`passes/local_shadows.rs`, "Limits").
+pub const SPOT_CLASSES: usize = 4;
+/// The point faces' size classes: 256, 512 and 1024 (the largest a tier gives a point light: ultra's 4096 quartered;
+/// a point light of 2048 would hold 6 × 2048² half-float RGBA texels, 192 MiB, and as much again in its cache).
+pub const POINT_CLASSES: usize = 3;
+/// The layers one class's array holds at most: WebGPU's `maxTextureArrayLayers` that every device has (256), so 256
+/// spot lights or 42 point lights a class. A light past it takes the next smaller class with room, or none (the pass's
+/// notes, "Limits").
+pub const LOCAL_LAYERS: u32 = 256;
 
-/// The shadow maps' names with their formats, in the order the frame makes them.
-pub const SHADOW_FORMATS: [(&str, TextureFormat); 6] = [
+/// The shadow maps' names with their formats, in the order the frame makes them (a local kind's classes smallest
+/// first).
+pub const SHADOW_FORMATS: [(&str, TextureFormat); 2 + SPOT_CLASSES + 3 * POINT_CLASSES] = [
     (SHADOW_CASCADES, TextureFormat::Depth32Float),
     (SHADOW_CASCADES_SAVED, TextureFormat::Depth32Float),
-    (SHADOW_SPOT, TextureFormat::Depth32Float),
-    (SHADOW_POINT, TextureFormat::Rgba16Float),
-    (SHADOW_POINT_DEPTH, TextureFormat::Depth32Float),
-    (SHADOW_POINT_SAVED, TextureFormat::Rgba16Float),
+    (SHADOW_SPOT[0], TextureFormat::Depth32Float),
+    (SHADOW_SPOT[1], TextureFormat::Depth32Float),
+    (SHADOW_SPOT[2], TextureFormat::Depth32Float),
+    (SHADOW_SPOT[3], TextureFormat::Depth32Float),
+    (SHADOW_POINT[0], TextureFormat::Rgba16Float),
+    (SHADOW_POINT[1], TextureFormat::Rgba16Float),
+    (SHADOW_POINT[2], TextureFormat::Rgba16Float),
+    (SHADOW_POINT_DEPTH[0], TextureFormat::Depth32Float),
+    (SHADOW_POINT_DEPTH[1], TextureFormat::Depth32Float),
+    (SHADOW_POINT_DEPTH[2], TextureFormat::Depth32Float),
+    (SHADOW_POINT_SAVED[0], TextureFormat::Rgba16Float),
+    (SHADOW_POINT_SAVED[1], TextureFormat::Rgba16Float),
+    (SHADOW_POINT_SAVED[2], TextureFormat::Rgba16Float),
 ];
 
 /// The uses a persistent shadow map is made with from its first frame: drawn, sampled, and copied both ways. Declared
@@ -176,24 +221,20 @@ pub const fn cascade_size(map_size: u32) -> u32 {
     }
 }
 
-/// A spot light's map width: half the tier's, at least [`LOCAL_MIN_SIZE`].
-pub const fn spot_size(map_size: u32) -> u32 {
-    let half = map_size / 2;
-    if half > LOCAL_MIN_SIZE {
-        half
+/// The size class of a local map `size` texels wide, before its kind's largest class: the power of two at or below it,
+/// counted from [`LOCAL_MIN_SIZE`] (0 for 256 and anything smaller, 1 for 512, …). The plan's sizes are powers of two;
+/// one that is not is drawn at the class below it.
+pub const fn local_class(size: u32) -> usize {
+    if size <= LOCAL_MIN_SIZE {
+        0
     } else {
-        LOCAL_MIN_SIZE
+        (size.ilog2() - LOCAL_MIN_SIZE.ilog2()) as usize
     }
 }
 
-/// A point light's face width: a quarter of the tier's, at least [`LOCAL_MIN_SIZE`].
-pub const fn point_size(map_size: u32) -> u32 {
-    let quarter = map_size / 4;
-    if quarter > LOCAL_MIN_SIZE {
-        quarter
-    } else {
-        LOCAL_MIN_SIZE
-    }
+/// The width of a local map of size class `class` ([`local_class`]).
+pub const fn class_size(class: usize) -> u32 {
+    LOCAL_MIN_SIZE << class
 }
 
 /// The layer of `cascade` of cascaded light `light` in [`SHADOW_CASCADES`], of a frame whose lights have `cascades`
@@ -232,25 +273,25 @@ pub const fn shadow_cascades_saved(map_size: u32, layers: u32) -> TextureDecl {
     shadow_array(TextureFormat::Depth32Float, cascade_size(map_size), layers)
 }
 
-/// [`SHADOW_SPOT`] for `lights` shadowed spot lights.
-pub const fn shadow_spot(map_size: u32, lights: u32) -> TextureDecl {
-    shadow_array(TextureFormat::Depth32Float, spot_size(map_size), lights)
+/// Size class `class`'s [`SHADOW_SPOT`] of `layers` layers (a layer a spot light).
+pub const fn shadow_spot(class: usize, layers: u32) -> TextureDecl {
+    shadow_array(TextureFormat::Depth32Float, class_size(class), layers)
 }
 
-/// [`SHADOW_POINT`] for `lights` shadowed point lights (six layers each).
-pub const fn shadow_point(map_size: u32, lights: u32) -> TextureDecl {
-    shadow_array(TextureFormat::Rgba16Float, point_size(map_size), lights * 6)
+/// Size class `class`'s [`SHADOW_POINT`] of `layers` layers (six a point light).
+pub const fn shadow_point(class: usize, layers: u32) -> TextureDecl {
+    shadow_array(TextureFormat::Rgba16Float, class_size(class), layers)
 }
 
-/// [`SHADOW_POINT_DEPTH`]: one layer at the faces' size, for the frame.
-pub const fn shadow_point_depth(map_size: u32) -> TextureDecl {
-    let size = point_size(map_size);
+/// Size class `class`'s [`SHADOW_POINT_DEPTH`]: one layer at the class's size, for the frame.
+pub const fn shadow_point_depth(class: usize) -> TextureDecl {
+    let size = class_size(class);
     TextureDecl::fixed(TextureFormat::Depth32Float, size, size)
 }
 
-/// [`SHADOW_POINT_SAVED`] for `lights` shadowed point lights (six layers each).
-pub const fn shadow_point_saved(map_size: u32, lights: u32) -> TextureDecl {
-    shadow_array(TextureFormat::Rgba16Float, point_size(map_size), lights * 6)
+/// Size class `class`'s [`SHADOW_POINT_SAVED`] of `layers` layers, as many as its [`SHADOW_POINT`].
+pub const fn shadow_point_saved(class: usize, layers: u32) -> TextureDecl {
+    shadow_array(TextureFormat::Rgba16Float, class_size(class), layers)
 }
 
 /// The format `name` is made with, or `None` for a name that is not shared.
@@ -272,7 +313,8 @@ mod tests {
         let names = ALL
             .iter()
             .chain(SHADOW_FORMATS.iter().map(|(name, _)| name));
-        let all: [&str; 15] = core::array::from_fn(|at| *names.clone().nth(at).unwrap());
+        let all: [&str; 9 + SHADOW_FORMATS.len()] =
+            core::array::from_fn(|at| *names.clone().nth(at).unwrap());
         for (at, name) in all.iter().enumerate() {
             assert!(all[..at].iter().all(|other| other != name), "{name} twice");
         }
@@ -283,20 +325,85 @@ mod tests {
     }
 
     #[test]
+    fn a_local_size_class_is_a_power_of_two_from_256_and_each_class_names_its_size() {
+        assert_eq!(
+            [1, 255, 256, 511, 512, 1024, 2048, 4096, 32768].map(local_class),
+            [0, 0, 0, 0, 1, 2, 3, 4, 7]
+        );
+        for class in 0..SPOT_CLASSES {
+            let size = class_size(class);
+            assert_eq!(local_class(size), class);
+            assert_eq!(
+                SHADOW_SPOT[class],
+                alloc::format!("shadow.spot.{size}").as_str()
+            );
+            let spot = shadow_spot(class, 3);
+            assert_eq!(
+                (spot.size, spot.layers, spot.format, spot.lifetime),
+                (
+                    Size::Fixed {
+                        width: size,
+                        height: size
+                    },
+                    3,
+                    TextureFormat::Depth32Float,
+                    Lifetime::Persistent
+                )
+            );
+        }
+        assert_eq!(class_size(SPOT_CLASSES - 1), 2048);
+        for class in 0..POINT_CLASSES {
+            let size = class_size(class);
+            let square = Size::Fixed {
+                width: size,
+                height: size,
+            };
+            assert_eq!(
+                SHADOW_POINT[class],
+                alloc::format!("shadow.point.{size}").as_str()
+            );
+            assert_eq!(
+                SHADOW_POINT_SAVED[class],
+                alloc::format!("shadow.point.{size}.saved").as_str()
+            );
+            assert_eq!(
+                SHADOW_POINT_DEPTH[class],
+                alloc::format!("shadow.point.{size}.depth").as_str()
+            );
+            for decl in [shadow_point(class, 12), shadow_point_saved(class, 12)] {
+                assert_eq!(
+                    (decl.size, decl.layers, decl.format, decl.lifetime),
+                    (square, 12, TextureFormat::Rgba16Float, Lifetime::Persistent)
+                );
+            }
+            let depth = shadow_point_depth(class);
+            assert_eq!(
+                (depth.size, depth.layers, depth.lifetime),
+                (square, 1, Lifetime::Frame)
+            );
+        }
+        assert_eq!(class_size(POINT_CLASSES - 1), 1024);
+        // a class's array fits every device's layers: 256 spots or 42 point lights
+        assert_eq!(LOCAL_LAYERS / 6, 42);
+    }
+
+    #[test]
     fn the_shadow_maps_take_babylons_sizes_from_the_tier_and_their_layers_from_the_lights() {
         // the tiers' map sizes (`SHADOW_MAP_SIZE`): low, medium, high, ultra
         assert_eq!(
             [512, 1024, 2048, 4096].map(cascade_size),
             [1024, 1024, 2048, 4096]
         );
-        assert_eq!(
-            [512, 1024, 2048, 4096].map(spot_size),
-            [256, 512, 1024, 2048]
-        );
-        assert_eq!(
-            [512, 1024, 2048, 4096].map(point_size),
-            [256, 256, 512, 1024]
-        );
+        // the tiers' local sizes (half for a spot, a quarter for a point face, at least 256: the plan's) each have a
+        // class of their own
+        for map_size in [512u32, 1024, 2048, 4096] {
+            let spot = (map_size / 2).max(LOCAL_MIN_SIZE);
+            let point = (map_size / 4).max(LOCAL_MIN_SIZE);
+            assert_eq!(class_size(local_class(spot)), spot);
+            assert!(local_class(spot) < SPOT_CLASSES);
+            assert_eq!(class_size(local_class(point)), point);
+            assert!(local_class(point) < POINT_CLASSES);
+        }
         let cascades = shadow_cascades(2048, MAX_CASCADED_LIGHTS, MAX_CASCADES);
         assert_eq!(cascades.layers, 16);
         assert_eq!(
@@ -310,14 +417,11 @@ mod tests {
         assert_eq!(cascades.lifetime, Lifetime::Persistent);
         assert_eq!(cascades.usage, SHADOW_USAGE);
         assert_eq!(cascade_layer(2, 4, 1), 9);
-        assert_eq!(shadow_point(1024, 3).layers, 18);
-        assert_eq!(shadow_point(1024, 3).format, TextureFormat::Rgba16Float);
         assert_eq!(
-            shadow_spot(1024, 0).layers,
+            shadow_spot(1, 0).layers,
             1,
             "an array of no lights is one layer"
         );
-        assert_eq!(shadow_point_depth(4096).lifetime, Lifetime::Frame);
         assert_eq!(
             shadow_cascades_saved(512, 2).size,
             Size::Fixed {
