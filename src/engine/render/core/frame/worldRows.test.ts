@@ -118,14 +118,14 @@ function rowOf(r: MeshRenderer): number {
 function scene(): { wide: Camera; map: Camera; a: MeshRenderer; b: MeshRenderer; c: MeshRenderer; behind: MeshRenderer } {
   const camera = (name: string, values: Record<string, unknown>, z: number): Camera => {
     const node = GameObject.create(name);
-    node.transform.position.set(0, 0, z);
+    node.transform!.position.set(0, 0, z);
     return node.addBehavior(Camera, values as never) as Camera;
   };
   const wide = camera("wide", { projection: "perspective", fieldOfView: 60, depth: 1, cullingMask: ~(1 << 3), near: 0.1, far: 100 }, -10);
   const map = camera("map", { projection: "orthographic", orthographicSize: 20, depth: 0, viewportSize: { x: 0.5, y: 1 }, near: 0.1, far: 100 }, -10);
   const renderer = (name: string, mesh: string, x: number, z: number, values: Record<string, unknown> = {}): MeshRenderer => {
     const node = GameObject.create(name);
-    node.transform.position.set(x, 0, z);
+    node.transform!.position.set(x, 0, z);
     return node.addBehavior(MeshRenderer, { mesh, ...values } as never) as MeshRenderer;
   };
   const a = renderer("a", "builtin:cube", -2, 0);
@@ -222,7 +222,7 @@ describe("the World's rows on the core frame (task F3)", () => {
     for (const o of [h.drawables, h.meshes, h.transforms] as unknown as Record<string, unknown>[]) {
       for (const name of Object.getOwnPropertyNames(Object.getPrototypeOf(o))) {
         if (name === "constructor" || typeof o[name] !== "function" || name === "rowOf" || name === "takeStale" || name === "bind" || name === "close" || name === "setOrigin") continue; // the host's own calls each frame
-        spies.push(vi.spyOn(o as never, name as never).mockName(name));
+        spies.push((vi.spyOn(o as never, name as never) as unknown as MockInstance).mockName(name));
       }
     }
     const alloc = vi.spyOn(h, "alloc"), free = vi.spyOn(h, "free"), meshAlloc = vi.spyOn(h, "meshAlloc");
@@ -230,7 +230,7 @@ describe("the World's rows on the core frame (task F3)", () => {
     await frames(s, world, 5);
     expect(calls()).toBe(0);
 
-    a.node.transform.position.set(-3, 1, 0);
+    a.node.transform!.position.set(-3, 1, 0);
     const writeWorld = vi.mocked(h.transforms.writeWorld);
     writeWorld.mockClear();
     const before = calls();
