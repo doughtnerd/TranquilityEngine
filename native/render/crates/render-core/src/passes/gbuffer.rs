@@ -71,7 +71,7 @@ use render_device::{
 use render_shader::geometry::{bind, entry, GeometryVariant};
 
 use super::kinds::Run;
-use super::kinds::{End, Kinds};
+use super::kinds::{data, End, Kinds};
 use super::scene::{
     self, draws_of, feature, own_targets, raster, room, vertex_layout, OwnTargets, SceneState,
     ViewDraws, KEY_COLOUR_BYTES, MAX_OWN, VARIANT_BITS,
@@ -155,6 +155,9 @@ pub struct GbufferState {
     /// [`PipelineSource::describe`] describes them with.
     generation: u32,
     layouts: [BindGroupLayoutId; 3],
+    /// Group 2's layout for each key kind, of the same generation (`kinds::data`): a kind with data of its own has
+    /// its layout in place of the third above.
+    kind_groups: data::Groups,
     /// The epoch of the device those layouts are of: what the keys are asked on ([`Pipelines::request_on`]).
     epoch: u32,
     /// Each planned draw's pipeline slot ([`NO_SLOT`] before the layouts are on the device), by the shared plan's
@@ -186,6 +189,7 @@ impl Default for GbufferState {
             pass: PassId::NONE,
             generation: 0,
             layouts: [BindGroupLayoutId::NULL; 3],
+            kind_groups: data::Groups::default(),
             epoch: 0,
             slots: Vec::new(),
             asked: (u32::MAX, NO_SLOT),
@@ -293,6 +297,7 @@ pub fn setup(
     state.asked = (u32::MAX, NO_SLOT);
     state.generation = scene.generation();
     state.layouts = scene.layouts();
+    state.kind_groups = scene.kind_groups();
     state.epoch = scene.epoch();
     let views = scene.view_draws();
     if !views.iter().any(|view| view.geometry) {
@@ -701,6 +706,11 @@ impl GbufferState {
         if self.layouts[0].is_null() {
             return make(&keys::unmade(shader));
         }
+        // group 2 as the key's kind has it: the instances, then the kind's own data (`kinds::data`)
+        let Some((instances, _)) = self.kind_groups.of(of.kind) else {
+            return make(&keys::unmade(shader));
+        };
+        let layouts = [self.layouts[0], self.layouts[1], instances];
         let mut attributes = [VertexAttribute {
             location: 0,
             offset: 0,
@@ -735,7 +745,7 @@ impl GbufferState {
             shader,
             vertex_entry,
             fragment_entry: Some(entry::FRAGMENT),
-            layouts: &self.layouts,
+            layouts: &layouts,
             vertex_buffers: buffers,
             topology: Topology::TriangleList,
             cull,
