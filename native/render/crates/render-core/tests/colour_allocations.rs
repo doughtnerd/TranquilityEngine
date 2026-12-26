@@ -136,22 +136,33 @@ fn a_steady_frame_of_the_colour_pass_allocates_nothing() {
     host.plan();
     let counted = allocations(|| host.execute(&mut device));
     let log = device.inner.log();
-    let colour = log
+    // the second view is over the first: it draws into targets of its own (task V1), its background its own pass's
+    // clear, so the steady frame covers the own targets' path too
+    let colour: Vec<_> = log
         .passes
         .iter()
-        .find(|pass| pass.label == "colour/draw/scene")
-        .expect("the colour pass");
-    let drawn = colour
-        .draws
+        .filter(|pass| pass.label == "colour/draw/scene")
+        .collect();
+    assert_eq!(colour.len(), 2, "the shared targets' pass and the own set's");
+    let drawn: Vec<usize> = colour
         .iter()
-        .filter(|draw| draw.index_format.is_some())
-        .count();
+        .map(|pass| {
+            pass.draws
+                .iter()
+                .filter(|draw| draw.index_format.is_some())
+                .count()
+        })
+        .collect();
     let filled = colour
-        .draws
         .iter()
+        .flat_map(|pass| pass.draws.iter())
         .filter(|draw| draw.index_format.is_none())
         .count();
-    assert_eq!(drawn, 4, "two batches in each of two views");
-    assert_eq!(filled, 1, "the second view's background");
+    assert_eq!(drawn, [2, 2], "two batches in each of two views");
+    assert_eq!(filled, 0, "the first view's background is the clear, the second's its own pass's");
+    assert!(matches!(
+        colour[1].color_load.first(),
+        Some(render_device::ColorLoad::Clear(_))
+    ));
     assert_eq!(counted, 0, "allocations in a steady frame");
 }

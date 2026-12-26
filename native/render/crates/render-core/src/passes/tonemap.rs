@@ -46,9 +46,10 @@ use render_device::{
 };
 
 use super::rect::view_pixels;
+use super::scene::{own_targets, OwnTargets, MAX_OWN};
 use super::CoreFrame;
 use crate::gpu::{BindEntry, GpuContext, Label, PooledBuffer};
-use crate::graph::{names, GraphState, PassId, TextureDecl};
+use crate::graph::{names, GraphState, PassId, Size, TextureDecl};
 use crate::pipeline::{keys, PipelineSource, Pipelines, NO_SLOT};
 use crate::FrameContext;
 
@@ -108,6 +109,10 @@ pub struct TonemapState {
     commands: Vec<PassCommand>,
     /// The render pass's dynamic offsets, one a draw, grown in [`reserve`].
     offsets: Vec<u32>,
+    /// This frame's rule (`scene::own_targets`) and each own set's pass ([`PassId::NONE`] for a set whose scene colour
+    /// the colour pass did not make: its view is tone-mapped from the shared scene colour), by set − 1.
+    targets: OwnTargets,
+    own: [PassId; MAX_OWN],
 }
 
 impl Default for TonemapState {
@@ -123,9 +128,15 @@ impl Default for TonemapState {
             values: None,
             commands: Vec::new(),
             offsets: Vec::new(),
+            targets: OwnTargets::default(),
+            own: [PassId::NONE; MAX_OWN],
         }
     }
 }
+
+/// What an own set's finish is cleared to: transparent black, so where its tone map does not draw (its pipeline not
+/// ready) present shows the views under it.
+const OWN_CLEAR: [f64; 4] = [0.0; 4];
 
 /// The pass's pipeline key of `generation` and `curve`.
 fn key(generation: u32, curve: u32) -> Option<u32> {
@@ -195,7 +206,9 @@ pub fn setup(
     pipelines: &mut Pipelines,
 ) {
     state.pass = PassId::NONE;
+    state.own = [PassId::NONE; MAX_OWN];
     state.slots = [NO_SLOT; 4];
+    state.targets = OwnTargets::default();
     if graph.surface_size().contains(&0) {
         return;
     }
@@ -206,6 +219,25 @@ pub fn setup(
         .create(names::FINISH, TextureDecl::surface(format))
         .colour(names::FINISH, ColorLoad::Clear(CLEAR), true)
         .id();
+    // the rule (`scene::own_sets`): each own set the colour pass drew is tone-mapped into a finish of its own
+    let targets = own_targets(frame, graph.surface_size());
+    state.targets = targets;
+    for k in 1..=targets.count() {
+        let names = OwnTargets::names(k);
+        if !graph.created(names.scene_colour) {
+            continue;
+        }
+        let [width, height] = targets.size(k);
+        state.own[k - 1] = graph
+            .add_pass(keys::Pass::Tonemap.name())
+            .sample(names.scene_colour)
+            .create(
+                names.finish,
+                TextureDecl::new(format, Size::Fixed { width, height }),
+            )
+            .colour(names.finish, ColorLoad::Clear(OWN_CLEAR), true)
+            .id();
+    }
     if state.generation == 0 {
         return;
     }
@@ -335,19 +367,64 @@ fn hold_values<D: Device>(
 /// draw a view in its rectangle, with the view's curve's pipeline and the view's slot of the uniform (its exposure,
 /// written here). A draw whose pipeline is not ready is skipped and counted. Allocates nothing on the core's heap.
 pub fn execute<D: Device>(state: &mut TonemapState, frame: &mut CoreFrame<'_, D>) -> Status {
-    let Some(targets) = frame.graph.targets(state.pass) else {
+    // the shared finish's pass first, then each own set's: the passes the graph kept
+    let mut passes = [PassId::NONE; 1 + MAX_OWN];
+    passes[0] = state.pass;
+    passes[1..].copy_from_slice(&state.own);
+    if passes.iter().all(|&pass| frame.graph.targets(pass).is_none()) {
         return Status::Ok;
-    };
-    // copied out of the graph's borrow: the attachment, the size and the scene colour's texture
-    let (size, scene) = (targets.size, targets.read(names::SCENE_COLOUR));
-    let Some(&attachment) = targets.colour.first() else {
-        return Status::Ok;
-    };
-    let attachment = [attachment];
+    }
     // [`begin`] brought the layout and the uniform onto this device, or the device refused them
     if state.epoch != frame.device.epoch() || state.layout.is_null() {
         return Status::Device;
     }
+    let Ok(encoder) = frame.device.encoder_begin(PASS_LABEL) else {
+        return Status::Device;
+    };
+    let mut timed = Some(super::timing_tag(
+        frame.frame.settings.frame,
+        pass_name::TONEMAP,
+    ));
+    let mut status = Status::Ok;
+    for (set, pass) in passes.into_iter().enumerate() {
+        status = draw_set(state, frame, encoder, set, pass, &mut timed);
+        if status != Status::Ok {
+            break;
+        }
+    }
+    let sent = frame.device.submit(encoder);
+    if status == Status::Ok && sent.is_ok() {
+        Status::Ok
+    } else {
+        Status::Device
+    }
+}
+
+/// Tone-maps the views of set `set` into `pass`'s finish: 0, the shared finish, each shown view of no own set in its
+/// rectangle; `k`, own set `k`'s finish, its view over the whole of it. The first device pass of the frame carries
+/// `timed` (taken).
+fn draw_set<D: Device>(
+    state: &mut TonemapState,
+    frame: &mut CoreFrame<'_, D>,
+    encoder: render_device::EncoderId,
+    set: usize,
+    pass: PassId,
+    timed: &mut Option<u32>,
+) -> Status {
+    let Some(targets) = frame.graph.targets(pass) else {
+        return Status::Ok;
+    };
+    let source = if set == 0 {
+        names::SCENE_COLOUR
+    } else {
+        OwnTargets::names(set).scene_colour
+    };
+    // copied out of the graph's borrow: the attachment, the size and the scene colour's texture
+    let (size, scene) = (targets.size, targets.read(source));
+    let Some(&attachment) = targets.colour.first() else {
+        return Status::Ok;
+    };
+    let attachment = [attachment];
     let (Some(values), Some(scene)) = (state.values, scene) else {
         return Status::Device;
     };
@@ -395,8 +472,24 @@ pub fn execute<D: Device>(state: &mut TonemapState, frame: &mut CoreFrame<'_, D>
         if !SHOWN_KINDS.contains(&kinds[row]) {
             continue;
         }
-        // the view's rectangle in whole pixels, a viewport and a scissor (the ruling on where a view draws)
-        let Some([x, y, width, height]) = view_pixels(rects[row], size) else {
+        // the row's set: its own, when the colour pass drew one for it, else the shared finish's
+        let of = state.targets.of(row as u32);
+        let of = if of != 0 && state.own[of - 1] == PassId::NONE {
+            0
+        } else {
+            of
+        };
+        if of != set {
+            continue;
+        }
+        // the view's rectangle in whole pixels, a viewport and a scissor (the ruling on where a view draws); an own
+        // set's finish is the view's rectangle
+        let placed = if set == 0 {
+            view_pixels(rects[row], size)
+        } else {
+            Some([0, 0, size[0], size[1]])
+        };
+        let Some([x, y, width, height]) = placed else {
             continue;
         };
         // resolved once a draw, so each draw skipped is counted
@@ -451,26 +544,18 @@ pub fn execute<D: Device>(state: &mut TonemapState, frame: &mut CoreFrame<'_, D>
         });
     }
 
-    let Ok(encoder) = frame.device.encoder_begin(PASS_LABEL) else {
-        return Status::Device;
-    };
     let desc = RenderPassDesc {
         label: PASS_LABEL,
         color: &attachment,
         depth: None,
-        timestamp: Some(super::timing_tag(
-            frame.frame.settings.frame,
-            pass_name::TONEMAP,
-        )),
+        timestamp: timed.take(),
     };
-    let drawn = frame
+    match frame
         .device
-        .render_pass(encoder, &desc, &state.commands, &state.offsets);
-    let sent = frame.device.submit(encoder);
-    if drawn.is_ok() && sent.is_ok() {
-        Status::Ok
-    } else {
-        Status::Device
+        .render_pass(encoder, &desc, &state.commands, &state.offsets)
+    {
+        Ok(()) => Status::Ok,
+        Err(_) => Status::Device,
     }
 }
 
