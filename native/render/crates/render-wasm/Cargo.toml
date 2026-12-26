@@ -17,6 +17,15 @@ render-device.workspace = true
 render-plan.workspace = true
 render-wgpu.workspace = true
 wasm-bindgen.workspace = true
+# The null build's device (seam T15): only with the `null-device` feature.
+render-null = { workspace = true, optional = true }
+
+[features]
+# Seam T15 (docs/plans/2026-12-core-frame.md section 8): the module built over render-null instead of render-wgpu, so
+# TypeScript unit tests run the core against the null device and read its draw log (`draw_log`). Off by default: the
+# default build is the module the page loads, unchanged. With it on, `device_attach_null` attaches a NullDevice and
+# `device_attach_web` answers `NotImplemented`; render-wgpu is still compiled but nothing reaches it.
+null-device = ["dep:render-null"]
 
 # The exports that take a browser object (a GPUDevice, a canvas, a GPUTexture) exist on wasm32 only.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
