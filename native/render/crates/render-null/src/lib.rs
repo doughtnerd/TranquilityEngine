@@ -167,6 +167,10 @@ pub struct DispatchRecord {
     pub groups: [u32; 3],
     /// For an indirect dispatch, the buffer its counts are read from and their byte offset.
     pub indirect: Option<(BufferId, u64)>,
+    /// The dynamic offsets the bind group at index 0 was set with (the first [`SLOTS`] of them, zeros after), and how
+    /// many it was given.
+    pub offsets: [u32; SLOTS],
+    pub offset_count: u32,
 }
 
 /// One recorded compute pass.
@@ -918,6 +922,7 @@ fn record(
 fn record_compute(
     device: &NullDevice,
     commands: &[ComputeCommand],
+    dynamic_offsets: &[u32],
 ) -> DeviceResult<Vec<DispatchRecord>> {
     let mut state = DispatchRecord::default();
     let mut dispatches = Vec::new();
@@ -930,14 +935,31 @@ fn record_compute(
                     .ok_or(DeviceError::BadHandle)?;
                 state.pipeline = pipeline;
             }
-            ComputeCommand::SetBindGroup { index, group, .. } => {
+            ComputeCommand::SetBindGroup {
+                index,
+                group,
+                offset_first,
+                offset_count,
+            } => {
                 if !device.group_usable(group) {
                     return Err(DeviceError::BadHandle);
                 }
+                // the offsets it names are inside the pass's slice (a backend slices it there)
+                let given = (offset_first as usize)
+                    .checked_add(offset_count as usize)
+                    .and_then(|end| dynamic_offsets.get(offset_first as usize..end))
+                    .ok_or(DeviceError::BadDescriptor)?;
                 *state
                     .bind_groups
                     .get_mut(index as usize)
                     .ok_or(DeviceError::BadDescriptor)? = group;
+                if index == 0 {
+                    state.offsets = [0; SLOTS];
+                    for (kept, &offset) in state.offsets.iter_mut().zip(given) {
+                        *kept = offset;
+                    }
+                    state.offset_count = offset_count;
+                }
             }
             ComputeCommand::Dispatch { x, y, z } => {
                 if state.pipeline.is_null() {
@@ -1474,12 +1496,12 @@ impl Device for NullDevice {
         encoder: EncoderId,
         desc: &ComputePassDesc<'_>,
         commands: &[ComputeCommand],
-        _dynamic_offsets: &[u32],
+        dynamic_offsets: &[u32],
     ) -> DeviceResult<()> {
         if !self.open.contains(&encoder) {
             return Err(DeviceError::BadHandle);
         }
-        let dispatches = record_compute(self, commands)?;
+        let dispatches = record_compute(self, commands, dynamic_offsets)?;
         if let (Some(tag), true) = (desc.timestamp, self.caps.timestamps) {
             if let Some((slot, query)) = self.timing.begin_pass(tag) {
                 let first = slot * QUERIES_PER_FRAME as usize + query as usize;

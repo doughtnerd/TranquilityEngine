@@ -1749,6 +1749,7 @@ Each set's bits, by bit number; `Value` is the mask (`1 << bit`). A set's width 
 | `buffer_alloc` | A2 |
 | `buffer_write` | A2 |
 | `buffer_free` | A2 |
+| `mesh_free` | A2 |
 | `readback_request` | A2 |
 | `readback_take` | A0 |
 | `shader_register` | A1 |

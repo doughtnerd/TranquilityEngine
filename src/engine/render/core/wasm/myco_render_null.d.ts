@@ -68,6 +68,7 @@ export interface InitOutput {
     readonly log_ptr: (a: number) => number;
     readonly mesh_alloc: (a: number, b: number, c: number, d: number) => number;
     readonly mesh_commit: (a: number) => void;
+    readonly mesh_free: (a: number) => number;
     readonly occlusion_block: (a: number) => number;
     readonly occlusion_geometry: (a: number, b: number) => number;
     readonly occlusion_occluder: (a: number, b: number) => number;

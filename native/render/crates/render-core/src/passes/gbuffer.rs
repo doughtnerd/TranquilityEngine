@@ -662,30 +662,25 @@ fn draw_set<D: Device>(
 /// mesh kinds' keys.
 impl GbufferState {
     pub(super) fn module_key_with<K: Kinds>(&self, key: u32, kinds: &K) -> u64 {
-        match parts(&self.keys, key) {
-            // the variant, and the kind's chunks: the handedness and the generation choose an entry point and a
-            // layout, not a module
-            Some((_, _, variant, of)) => {
-                u64::from(variant.bits()) ^ kinds.hooks(of.kind).hash() << VARIANT_BITS
-            }
+        match self.keys.full(key) {
+            // the variant, the kind's chunks and the key's shader (the composer's link, `shader_key`): the
+            // handedness and the generation choose an entry point and a layout, not a module
+            Some(full) => shader_key::scene_module(full, kinds),
             None => u64::from(keys::local(key)),
         }
     }
 
     pub(super) fn module_text_with<K: Kinds>(&self, key: u32, text: &mut String, kinds: &K) -> bool {
-        let Some((generation, _, variant, of)) = parts(&self.keys, key) else {
+        let Some((generation, _, _, _)) = parts(&self.keys, key) else {
             return false;
         };
         if generation == 0 || generation > self.generation {
             return false;
         }
-        match variant.compose_with(&kinds.hooks(of.kind)) {
-            Ok(composed) => {
-                text.push_str(composed.text());
-                true
-            }
-            Err(_) => false,
-        }
+        // the geometry template composed for the whole key (`shader_key`, the composer's link)
+        self.keys.full(key).is_some_and(|full| {
+            shader_key::scene_text(&render_shader::frame::GEOMETRY, full, kinds, text)
+        })
     }
 
     pub(super) fn label_of(&self, key: u32) -> Label<'_> {

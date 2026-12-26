@@ -1392,6 +1392,78 @@ their own entries above.
   digest moved only by four null slots a draw. No engine kind has data yet: **built, unseen**. **D2 launched
   (the strongest model) from this merge.** Running: D8a, D24, D2. The coordinator's batch on this merge
   follows.
+- **The batch on S0f's merge:** generated check ok; cargo **1,147 / 0**; null 45; tsc clean; Vitest core +
+  guards **568 / 568**; `shadows3d` (the reference proven) and `instances3d` on the GPU without a problem;
+  the smoke and device specs and W12a's worker case pass (14). **Two new browser cases failed, and the cases
+  were wrong, not the core:** C20's and S0f's asserted a spot's and a point light's shadow on the floor, which
+  the colour pass does not receive until CM4 (R78); `Graphics.frameStats.passMs` times no local shadow pass
+  either, so there is no public sign of a local map being drawn. Both now switch each local light's shadows
+  off and on and assert the page says nothing, with the reason and "assert the floor in CM4" in the file; they
+  pass. **For every brief that asks for a browser case: say what the frame cannot show yet.** Open: a public
+  sign of the local shadow passes (their timings in `passMs`), or the harness run at each tier, so C20's
+  sizes at Low, High and Ultra are seen before CM4.
+- **D24 merged (`1a2c81da7`; about 7 human-days, est., against 10).** The mesh arena (a buffer a part: vertices,
+  indices, each stream; a freed buffer reused when at most a quarter larger than asked, the pool at most
+  64 MiB; `mesh_free`); the byte contract W12a carries (the layout word: vertex layout low 16 bits, stream
+  bits high 16; the interleaved block, then TANGENT 16 B, UV2 8 B, COLOR 16 B in bit order; indices at the
+  next 4-byte boundary); static blocks (`frame/staticBlockRows.ts`, a block row a content layer, show and
+  hide write block rows only); HLOD proxies (`frame/hlodRows.ts`: a block flagged PROXY, its fade minus the
+  opacity, its caster texel from the header; a proxy casts only into cascades whose texel is at least it);
+  the crossfade's rows (fade twin batches, `DRAWABLE_FLAGS.FADE`); `port.slotPath` in `worldRows.ts`
+  (D21′'s overrides now reach a World). Instanced meshes were already drawn by shared batches; the core culls
+  each instance where Babylon's thin instances cull the group as one box. Its worktree: cargo 1,148, Vitest
+  570, the pinned draw log unchanged. The coordinator added `mesh_free` (A2) to the layout crate's exports
+  and regenerated. **Built, unseen; the batch with `static3d`, `instances3d`, `impostor3d` follows; the
+  four cannot-draw rows (static blocks, proxies, crossfade, material overrides) leave when they are seen.**
+  **Not built, each needing an owner:** proxy occluder geometry is not fed, so role PROXY occludes nothing yet
+  (the design's acceptance "HLOD proxies occlude": a task for wave 2); an approximate proxy's baked atlases
+  are not bound (D5a or D21's port); statics' decals, lights and distance fields (CM4 and CM5 by their
+  kinds); `LODGroup.fade` changed alone takes effect at the next membership change; `scene.rs`'s
+  `TEMPORAL_RESOLVE` per view (CM6); `CoreHost.meshFree` so `worldRows` stops casting. **An engine defect
+  it found (R107), in shared code, both renderers:** at an HLOD fade-in the cells hide at once while the
+  proxy's opacity ramps, a dissolving hole; Unreal keeps both and dithers them in complement. To be scheduled
+  as a fix of the engine's selection.
+- **C21 launched (Opus) from D24's merge:** R113, one scene one map. Running: D8a, D2, C21.
+- **The batch on D24's merge:** cargo 1,157 with one failure of the coordinator's making (`layouts.md` §6 lacked
+  `mesh_free`: fixed, the layout crate 104 / 0); null 45; tsc clean; Vitest core + guards **574 / 574**;
+  `static3d`, `instances3d`, `impostor3d` on the GPU without a problem. **Browser cases, each written unseen
+  and each wrong somewhere, the core right:** D24's read a fixture's `.obj` as text where the importer wants
+  bytes (fixed: its three fixtures draw: `static3d` 0.18 levels from Babylon's picture, `impostor3d` 0.44,
+  `instances3d` 1.38 with 6.6 % of pixels over 8, to be looked at in the wave's kind comparison); D21′'s acted
+  on the editor's current World, not the played one, expected a pure red a tone-mapped frame never shows, put
+  its slot override on the ground (already green), and layered a renderer's override over the instance it
+  meant to show (the renderer's wins, by design). Rewritten: before and after in both renderers, channel-led
+  shares. **Material overrides seen on the GPU: red 0.000 → 0.169 on Babylon, 0.007 → 0.168 on the core; the
+  slot's green and the instance's blue show in both.** The worker's device-loss case failed once in the batch
+  and passed 3 of 3 alone (first sighting, under three agents' load). **The node tests' counts had not been
+  printed by the batches since wave 0's close** (the summary's first character is not ASCII and the filter
+  dropped the lines; exit codes were 0): shown now, **433 tests, 431 pass, 0 fail, 2 skipped.**
+- **Disk (the owner asked):** 41 GB free of 925. The worktrees folder 132 GB (116 folders, 72 untouched since
+  before December; this session's 44, of it 20 the core's cargo target and 12 a Tauri target); Comfy-Desktop 99;
+  the recycle bin empty. The coordinator removed its own: about 10 GB of old harness captures and five merged
+  agent worktrees (51 GB free). The other sessions' worktrees and the Tauri targets wait for the owner's word.
+- **D8a merged (`a752b5046`; about 9 human-days, est., against 10).** `graph/spec/`: `PassSpec` (sources: graph,
+  per-view or given buffers; dispatches fixed, counted, sized, indirect or a draw), `SpecRun` (one graph pass
+  and one device pass whatever the repetitions, R112, by dynamic offsets; all-or-nothing on pipelines;
+  readbacks with an in-flight cap), `HostPasses` (the design's `PassHost.declare`: 8 slots);
+  `pass_declare`, `pass_free`, `pass_ran` exported and listed in the layout crate by the coordinator. The
+  pyramid is one compute spec in a test; `kinds/pyramid.rs` untouched. A real defect found by its own
+  mutation tests and fixed: an idle host draw beside a live pass refused the frame. Its worktree: 1,175 / 0.
+  **Everything of it is unseen on a GPU until this batch's `render-core-d8a.spec.ts`.** Open: no storage
+  texture binding in the device seam; `CoreMemory.ts`'s call types and `CoreRenderHost.passes`; a named key
+  range; the pass record's layout into the layout crate; W12a's several-streams case moved its pass index on
+  its larger module in 2 of 5 runs (to be watched).
+- **D2 merged (`94f4b0fde`; about 8 human-days, est., against 11 for its rest). The composer is linked; no draw
+  can carry a shader of its own yet.** `render-shader/src/frame.rs` (`Shaders::compose`: template bits,
+  keywords, features, shading models), unrolled includes, guarded slot calls; `passes/shader_key.rs` makes the
+  scene and caster text and modules from the whole full key, exports and imports key sets for D19, and its
+  header is the contract D3′, D5a, D6, D18′ and D22 fill (a stand-in of each in tests). Goldens and the
+  pinned draw log unchanged; the casters' text lost only empty lines. Shading models as Unreal's (one model
+  compiled straight, several switched on the G-buffer's model). **What it needs before wave 2's shader tasks
+  can draw, all the coordinator's: layout revision 12 (`Material.shader`, `Material.keywords`), the record's
+  shader words in `DrawRecord` and `Of`, `Kinds::shaders()`, a `KeyTable` iterator: wave 2's step 0.**
+- **All eight tasks of wave 1 are merged** (C20, S0f, D8a, D21′, D24, W12a, H6 with H5's remainder, D2); C21
+  runs. The batch on the whole and an independent review are in progress.
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.

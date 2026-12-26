@@ -245,6 +245,8 @@ mod declare;
 mod kinds;
 pub mod names;
 mod pass_set;
+/// Passes as data and their runner (task D8a).
+pub mod spec;
 
 pub use compile::{BUFFER_FEATURE, TARGET_FEATURE};
 pub use declare::{

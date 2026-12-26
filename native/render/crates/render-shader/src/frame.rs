@@ -1,0 +1,650 @@
+//! The frame's shaders by key (task D2, the link; `api-and-models.md` sections 3.4 and 6.2 to 6.7): the one way the
+//! text of a pipeline's module is made. A pass names a [`Template`] and the defines of its own bits; the draw's
+//! [`ShaderKey`] names the material's shader and what is on; the draw's kind fills the template's hooks
+//! ([`crate::kind`]); [`Shaders::compose`] gives the module.
+//!
+//! # A key's words
+//!
+//! | word | holds | who gives the bits their names |
+//! |---|---|---|
+//! | `features[0]` ([`WORD_TEMPLATE`]) | the template's variant, as the pass's bits have it | the pass (its `defines`) |
+//! | `features[1]` ([`WORD_KEYWORDS`]) | the material shader's keywords, bit `i` its `i`-th | [`Shader::keywords`] |
+//! | `features[2]` ([`WORD_FEATURES`]) | the frame's features, bit `i` the table's `i`-th | [`Shaders::features`] |
+//! | `features[3]` ([`WORD_MODELS`]) | the shading models the variant shades, bit `id`; 0: the shader's own | [`ShadingModel`] |
+//!
+//! `shader` is one of the nine built-ins ([`BUILTIN_SHADERS`], by index) or a [`Shader`] registered with an id past
+//! them. Every table is append-only (a bit keeps its name for good), so a key recorded in one session composes the
+//! same module in the next: the warm-up set (task D19) is a list of keys.
+//!
+//! # What composes into a module
+//!
+//! 1. The template's text with the defines of the pass's bits, of the kind's filled hooks, of the key's keywords
+//!    (`KW_*`), of its features, and of its shading models ([`model_define`]; [`MANY_MODELS`] when it shades more
+//!    than one). The template includes the kind's chunks, its own library and the composer's generated modules
+//!    (`composer/contexts`, `composer/shading_models`) by name.
+//! 2. The slots' code ([`Code`]) that the key selects, placed by `crate::fill`: the material shader's own (a graph's,
+//!    a shader asset's), then each [`Plugin`]'s whose feature the key has, in the order given. Code for some shading
+//!    models only is placed when the key shades one of them, and where the key shades several its call runs under
+//!    `if (gbuffer.shading_model == …)`: only a lighting slot can ask (its contexts hold the G-buffer's).
+//!    A contribution's own text is resolved with the same defines first (a line a conditional cuts stays as an empty
+//!    line, so its line numbers hold).
+//!
+//! A template that has no context of the slots yet (it does not include `composer/contexts`) takes module-scope code
+//! (`*.definitions`) only: code for another slot is refused by name ([`FrameError::NoContexts`]), never composed into
+//! text that cannot compile.
+//!
+//! **The shading models follow Unreal**: a material's base pass is compiled for the one model it has
+//! (`MATERIAL_SHADINGMODEL_*`, with `MATERIAL_SINGLE_SHADINGMODEL` set), and where one shader lights several the model
+//! is read from the G-buffer and switched on (`ShadingModels.ush`, `IntegrateBxDF`). So lighting code written once
+//! runs in the forward colour pass (one model a key) and in a resolve pass (several) alike.
+//!
+//! With the default key (shader 0, no word past the first) and nothing registered, a module is byte for byte what
+//! composer v0 gives the template: the frame's four templates draw what they drew.
+//!
+//! Not a per-frame path: composing allocates; a module is composed when its pipeline is first asked for.
+
+use alloc::string::String;
+use alloc::vec::Vec;
+use core::fmt::Write;
+
+use crate::chunk::Chunks;
+use crate::compose::{
+    compose, ComposeError, Composed, Define, Includes, LineRun, NoIncludes, SourceLine,
+};
+use crate::context::{
+    contexts_wgsl, shading_models_wgsl, ShadingModel, BUILTIN_SHADERS, GBUFFER, SHADING_MODELS,
+};
+use crate::fill::{check_contributions, fill_guarded, rule, Contribution, FillError, SlotKind};
+use crate::key::ShaderKey;
+use crate::kind::Hooks;
+use crate::text::{fnv1a64, fnv1a64_extend};
+use crate::{colour, geometry};
+
+/// The key's word of the template's own bits.
+pub const WORD_TEMPLATE: usize = 0;
+/// The key's word of the material shader's keywords.
+pub const WORD_KEYWORDS: usize = 1;
+/// The key's word of the frame's features.
+pub const WORD_FEATURES: usize = 2;
+/// The key's word of the shading models the variant shades.
+pub const WORD_MODELS: usize = 3;
+
+/// The module of the slots' context structs, which the composer gives any template that includes it.
+pub const CONTEXTS_MODULE: &str = "composer/contexts";
+/// The module of the shading models' constants, likewise.
+pub const SHADING_MODELS_MODULE: &str = "composer/shading_models";
+/// The define of a variant that shades more than one shading model.
+pub const MANY_MODELS: &str = "MODELS_MANY";
+
+/// The define of a variant that shades `model`.
+pub const fn model_define(model: ShadingModel) -> &'static str {
+    match model {
+        ShadingModel::Default => "MODEL_DEFAULT",
+        ShadingModel::Unlit => "MODEL_UNLIT",
+        ShadingModel::Hair => "MODEL_HAIR",
+        ShadingModel::Skin => "MODEL_SKIN",
+        ShadingModel::Eye => "MODEL_EYE",
+        ShadingModel::Subsurface => "MODEL_SUBSURFACE",
+        ShadingModel::Sprite => "MODEL_SPRITE",
+    }
+}
+
+/// The bit of `model` in a set of shading models ([`Code::models`], the key's [`WORD_MODELS`]).
+pub const fn model_bit(model: ShadingModel) -> u8 {
+    1 << model.id()
+}
+
+/// The modules a template includes beside a kind's chunks and the composer's generated ones.
+#[derive(Clone, Copy, Debug)]
+pub enum Library<'a> {
+    /// Names and texts.
+    Modules(&'a [(&'a str, &'a str)]),
+    /// A definition's chunks (`crate::variant::ShaderDef::template`).
+    Chunks(&'a Chunks),
+}
+
+/// A template: the text a pass's pipelines are variants of.
+#[derive(Clone, Copy, Debug)]
+pub struct Template<'a> {
+    /// Its name: the line map's root.
+    pub name: &'a str,
+    pub source: &'a str,
+    pub library: Library<'a>,
+}
+
+/// The geometry pass's template.
+pub const GEOMETRY: Template<'static> = Template {
+    name: geometry::MODULE,
+    source: geometry::SOURCE,
+    library: Library::Modules(&[]),
+};
+/// The colour pass's: the geometry template as its library.
+pub const COLOUR: Template<'static> = Template {
+    name: colour::MODULE,
+    source: colour::SOURCE,
+    library: Library::Modules(&[(geometry::MODULE, geometry::SOURCE)]),
+};
+/// The cascade pass's caster template.
+pub const CASTER: Template<'static> = Template {
+    name: "caster",
+    source: include_str!("../../../shaders/caster.wgsl"),
+    library: Library::Modules(&[]),
+};
+/// The local maps' caster template.
+pub const LOCAL_CASTER: Template<'static> = Template {
+    name: "local_caster",
+    source: include_str!("../../../shaders/local_caster.wgsl"),
+    library: Library::Modules(&[]),
+};
+
+/// One owner's code for one slot, and the shading models it is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Code<'a> {
+    pub contribution: Contribution<'a>,
+    /// The shading models it is for ([`model_bit`]s); 0: every model.
+    pub models: u8,
+}
+
+impl<'a> Code<'a> {
+    /// `contribution` for every shading model.
+    pub const fn new(contribution: Contribution<'a>) -> Self {
+        Code {
+            contribution,
+            models: 0,
+        }
+    }
+
+    /// `contribution` for the shading models `models` alone.
+    pub const fn of(contribution: Contribution<'a>, models: u8) -> Self {
+        Code {
+            contribution,
+            models,
+        }
+    }
+}
+
+/// A material shader past the built-in nine: a shader graph's (task D6) or a shader asset's (task D22).
+#[derive(Clone, Copy, Debug)]
+pub struct Shader<'a> {
+    /// What a key's `shader` holds for it: from [`FIRST_SHADER_ID`] on, and the same from session to session (derived
+    /// from the asset, never a count of what was loaded), or a recorded key means another shader next time.
+    pub id: u32,
+    /// The asset's name: the label's material part.
+    pub name: &'a str,
+    /// The shading model its draws have when the key names none.
+    pub model: ShadingModel,
+    /// Its keywords: bit `i` of the key's [`WORD_KEYWORDS`] defines `keywords[i]`. Append-only for a shader's life.
+    pub keywords: &'a [&'a str],
+    /// Its code, slot by slot.
+    pub code: &'a [Code<'a>],
+}
+
+/// The first id a registered [`Shader`] may have: the built-ins hold those below.
+pub const FIRST_SHADER_ID: u32 = BUILTIN_SHADERS.len() as u32;
+
+/// One owner's code and the feature that turns it on: a plugin's (task D5a), or a shading model's own (task D18′:
+/// code of `models` with no feature).
+#[derive(Clone, Copy, Debug)]
+pub struct Plugin<'a> {
+    /// The feature of [`Shaders::features`] a key must have for the code to be placed; `None`: every key.
+    pub feature: Option<&'a str>,
+    pub code: &'a [Code<'a>],
+}
+
+/// What a frame composes from beside the templates and the kinds: the registered material shaders, the frame's
+/// features and the plugins' code, in the order the code is placed (the owners' order, ADR 0130 `after`).
+#[derive(Clone, Copy, Debug)]
+pub struct Shaders<'a> {
+    pub shaders: &'a [Shader<'a>],
+    /// The frame's features: bit `i` of the key's [`WORD_FEATURES`] defines `features[i]`. Append-only (the design's
+    /// `features.json`), so a recorded key keeps its meaning.
+    pub features: &'a [&'a str],
+    pub plugins: &'a [Plugin<'a>],
+}
+
+/// What is asked of [`Shaders::compose`].
+#[derive(Clone, Copy, Debug)]
+pub struct Request<'a> {
+    pub template: &'a Template<'a>,
+    /// The defines of the template's own bits (the key's first word, as the pass names them).
+    pub defines: &'a [Define<'a>],
+    /// The chunks of the draw's kind.
+    pub hooks: &'a Hooks,
+    pub key: &'a ShaderKey,
+}
+
+/// Why a key has no module.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FrameError {
+    /// The key names a shader that is neither built in nor registered.
+    UnknownShader(u32),
+    /// A bit of the key's keyword word past the shader's keywords.
+    UnknownKeyword { shader: u32, bit: u32 },
+    /// A bit of the key's feature word past the frame's features.
+    UnknownFeature(u32),
+    /// A bit of the key's model word that is no shading model's.
+    UnknownModel(u32),
+    /// A plugin's feature is not in the frame's features.
+    UnnamedFeature(String),
+    /// Code for a slot with contexts, in a template that holds none yet.
+    NoContexts {
+        owner: String,
+        slot: String,
+        template: String,
+    },
+    /// Code for some shading models only, outside a lighting slot, in a variant that shades several: there is no
+    /// G-buffer to read the pixel's model from.
+    ModelOutsideLighting { owner: String, slot: String },
+    Fill(FillError),
+    Compose(ComposeError),
+}
+
+impl core::fmt::Display for FrameError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            FrameError::UnknownShader(id) => write!(f, "shader {id} is not registered"),
+            FrameError::UnknownKeyword { shader, bit } => {
+                write!(f, "shader {shader} has no keyword at bit {bit}")
+            }
+            FrameError::UnknownFeature(bit) => write!(f, "the frame has no feature at bit {bit}"),
+            FrameError::UnknownModel(bit) => write!(f, "no shading model has id {bit}"),
+            FrameError::UnnamedFeature(name) => {
+                write!(f, "`{name}` is not one of the frame's features")
+            }
+            FrameError::NoContexts {
+                owner,
+                slot,
+                template,
+            } => write!(
+                f,
+                "{owner} in `{slot}`: the template `{template}` holds no context of the slots yet (it does not include `{CONTEXTS_MODULE}`)"
+            ),
+            FrameError::ModelOutsideLighting { owner, slot } => write!(
+                f,
+                "{owner} in `{slot}`: code for some shading models only, in a variant that shades several, must be in a lighting slot"
+            ),
+            FrameError::Fill(e) => write!(f, "{e}"),
+            FrameError::Compose(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+/// A composed module.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Module {
+    text: String,
+    hash: u64,
+    modules: Vec<String>,
+    runs: Vec<LineRun>,
+}
+
+impl Module {
+    /// The WGSL: every line ending in `\n`.
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    pub fn into_text(self) -> String {
+        self.text
+    }
+
+    /// FNV-1a 64 of [`Self::text`].
+    pub fn hash(&self) -> u64 {
+        self.hash
+    }
+
+    /// The modules that gave lines: the template first, what it included, then the contributions' sources.
+    pub fn modules(&self) -> &[String] {
+        &self.modules
+    }
+
+    /// Where output line `out_line` (1-based, as naga and Tint count) came from: the file and line an error names.
+    pub fn source_line(&self, out_line: u32) -> Option<SourceLine<'_>> {
+        let index = self
+            .runs
+            .partition_point(|run| run.out_first <= out_line)
+            .checked_sub(1)?;
+        let run = &self.runs[index];
+        let offset = out_line - run.out_first;
+        (offset < run.count).then(|| SourceLine {
+            module: &self.modules[run.module as usize],
+            line: run.src_first + offset,
+        })
+    }
+}
+
+/// What a composition includes by name: the kind's chunks, the template's library, the composer's generated modules.
+struct FrameIncludes<'a> {
+    hooks: &'a Hooks,
+    library: Library<'a>,
+    contexts: String,
+    models: String,
+}
+
+impl Includes for FrameIncludes<'_> {
+    fn source(&self, name: &str) -> Option<&str> {
+        if let Some(text) = self.hooks.source(name) {
+            return Some(text);
+        }
+        let found = match self.library {
+            Library::Modules(modules) => modules.source(name),
+            Library::Chunks(chunks) => chunks.source(name),
+        };
+        match (found, name) {
+            (Some(text), _) => Some(text),
+            (None, CONTEXTS_MODULE) => Some(&self.contexts),
+            (None, SHADING_MODELS_MODULE) => Some(&self.models),
+            _ => None,
+        }
+    }
+}
+
+impl Shaders<'static> {
+    /// Nothing registered: the built-in shaders alone, no feature, no plugin.
+    pub const BUILTIN: Shaders<'static> = Shaders {
+        shaders: &[],
+        features: &[],
+        plugins: &[],
+    };
+}
+
+impl<'a> Shaders<'a> {
+    /// The registered shader a key's `shader` names; `None` for a built-in or an unknown one.
+    pub fn shader(&self, id: u32) -> Option<&Shader<'a>> {
+        self.shaders.iter().find(|shader| shader.id == id)
+    }
+
+    /// The shading models `key` shades, as a set of [`model_bit`]s: its model word, or its shader's own model.
+    pub fn models(&self, key: &ShaderKey) -> Result<u8, FrameError> {
+        let word = key.features[WORD_MODELS];
+        if word != 0 {
+            let most = (1u64 << SHADING_MODELS.len()) - 1;
+            if word & !most != 0 {
+                return Err(FrameError::UnknownModel((word & !most).trailing_zeros()));
+            }
+            return Ok(word as u8);
+        }
+        let model = match BUILTIN_SHADERS.get(key.shader as usize) {
+            Some(&(_, model)) => model,
+            None => {
+                self.shader(key.shader)
+                    .ok_or(FrameError::UnknownShader(key.shader))?
+                    .model
+            }
+        };
+        Ok(model_bit(model))
+    }
+
+    /// Calls `each` with the code `key` selects, in placing order (the module's notes), each with the models its call
+    /// is guarded by (0: no guard). Allocates nothing.
+    fn selected(
+        &self,
+        key: &ShaderKey,
+        mut each: impl FnMut(&Code<'a>, u8) -> Result<(), FrameError>,
+    ) -> Result<(), FrameError> {
+        let models = self.models(key)?;
+        let many = models.count_ones() > 1;
+        let mut place = |code: &Code<'a>| -> Result<(), FrameError> {
+            if code.models == 0 {
+                return each(code, 0);
+            }
+            let shared = code.models & models;
+            if shared == 0 {
+                return Ok(());
+            }
+            each(code, if many { shared } else { 0 })
+        };
+        if let Some(shader) = self.shader(key.shader) {
+            for code in shader.code {
+                place(code)?;
+            }
+        }
+        for plugin in self.plugins {
+            let on = match plugin.feature {
+                None => true,
+                Some(name) => {
+                    let bit = self
+                        .features
+                        .iter()
+                        .position(|feature| *feature == name)
+                        .ok_or_else(|| FrameError::UnnamedFeature(String::from(name)))?;
+                    bit < 64 && key.features[WORD_FEATURES] & (1 << bit) != 0
+                }
+            };
+            if on {
+                for code in plugin.code {
+                    place(code)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// What of `key` past its first word chooses a module's text, as one number: 0 for the default key with no code
+    /// selected (so a pass's module key is its template's bits alone), else FNV-1a 64 over the shader's id, the words
+    /// and the selected code. Two keys of one template, one first word and one kind share a module exactly when this
+    /// is the same. Allocates nothing. 0 too for a key [`Self::compose`] refuses.
+    pub fn identity(&self, key: &ShaderKey) -> u64 {
+        let mut hash = fnv1a64(&key.shader.to_le_bytes());
+        for word in &key.features[WORD_KEYWORDS..] {
+            hash = fnv1a64_extend(hash, &word.to_le_bytes());
+        }
+        let mut any = false;
+        let selected = self.selected(key, |code, guard| {
+            any = true;
+            let c = &code.contribution;
+            for part in [c.owner, c.slot, c.wgsl] {
+                hash = fnv1a64_extend(hash, part.as_bytes());
+                hash = fnv1a64_extend(hash, &[0]);
+            }
+            hash = fnv1a64_extend(hash, &[guard]);
+            hash = fnv1a64_extend(hash, &c.layer.to_le_bytes());
+            Ok(())
+        });
+        let plain = key.shader == 0 && key.features[WORD_KEYWORDS..] == [0; 3] && !any;
+        if plain || selected.is_err() {
+            0
+        } else {
+            hash.max(1)
+        }
+    }
+
+    /// The defines of `key`'s words past the first: its keywords, its features, its shading models.
+    fn defines(&self, key: &ShaderKey) -> Result<Vec<Define<'a>>, FrameError> {
+        let mut out = Vec::new();
+        let keywords: &[&'a str] = match self.shader(key.shader) {
+            Some(shader) => shader.keywords,
+            None if (key.shader as usize) < BUILTIN_SHADERS.len() => &[],
+            None => return Err(FrameError::UnknownShader(key.shader)),
+        };
+        let word = key.features[WORD_KEYWORDS];
+        for bit in 0..64u32 {
+            if word & (1 << bit) != 0 {
+                let name = keywords
+                    .get(bit as usize)
+                    .ok_or(FrameError::UnknownKeyword {
+                        shader: key.shader,
+                        bit,
+                    })?;
+                out.push(Define::on(name));
+            }
+        }
+        let word = key.features[WORD_FEATURES];
+        for bit in 0..64u32 {
+            if word & (1 << bit) != 0 {
+                let name = self
+                    .features
+                    .get(bit as usize)
+                    .ok_or(FrameError::UnknownFeature(bit))?;
+                out.push(Define::on(name));
+            }
+        }
+        let models = self.models(key)?;
+        for model in SHADING_MODELS {
+            if models & model_bit(model) != 0 {
+                out.push(Define::on(model_define(model)));
+            }
+        }
+        if models.count_ones() > 1 {
+            out.push(Define::on(MANY_MODELS));
+        }
+        Ok(out)
+    }
+
+    /// Composes the module of `request` (the module's notes).
+    pub fn compose(&self, request: &Request<'_>) -> Result<Module, FrameError> {
+        let key = request.key;
+        let own = self.defines(key)?;
+        let mut kind = [Define::on(""); 6];
+        let kind_count = request.hooks.defines(&mut kind);
+        let mut defines: Vec<Define<'_>> =
+            Vec::with_capacity(request.defines.len() + kind_count + own.len());
+        defines.extend_from_slice(request.defines);
+        defines.extend_from_slice(&kind[..kind_count]);
+        defines.extend_from_slice(&own);
+        let template = request.template;
+        // the generated modules are written only for a template that may name them
+        let names = |text: &str| text.contains("composer/");
+        let generated = names(template.source)
+            || matches!(template.library, Library::Modules(modules) if modules.iter().any(|m| names(m.1)));
+        let includes = FrameIncludes {
+            hooks: request.hooks,
+            library: template.library,
+            contexts: if generated {
+                contexts_wgsl()
+            } else {
+                String::new()
+            },
+            models: if generated {
+                shading_models_wgsl()
+            } else {
+                String::new()
+            },
+        };
+        let composed = compose(template.name, template.source, &defines, &includes)
+            .map_err(FrameError::Compose)?;
+
+        // the code the key selects, each text resolved with the variant's defines
+        let mut codes: Vec<(Code<'a>, u8)> = Vec::new();
+        self.selected(key, |code, guard| {
+            codes.push((*code, guard));
+            Ok(())
+        })?;
+        if codes.is_empty() {
+            return Ok(module_of(composed));
+        }
+        let has_contexts = composed.modules().iter().any(|m| m == CONTEXTS_MODULE);
+        let mut texts: Vec<Option<String>> = Vec::with_capacity(codes.len());
+        let mut guards: Vec<Option<String>> = Vec::with_capacity(codes.len());
+        for (code, guard) in &codes {
+            let c = &code.contribution;
+            let slot_rule = rule(c.slot).ok_or_else(|| {
+                FrameError::Fill(FillError::UnknownSlot {
+                    owner: String::from(c.owner),
+                    slot: String::from(c.slot),
+                })
+            })?;
+            if slot_rule.kind != SlotKind::Definitions && !has_contexts {
+                return Err(FrameError::NoContexts {
+                    owner: String::from(c.owner),
+                    slot: String::from(c.slot),
+                    template: String::from(template.name),
+                });
+            }
+            texts.push(resolved(c, &defines)?);
+            guards.push(if *guard == 0 {
+                None
+            } else if slot_rule.kind == SlotKind::Definitions {
+                // module-scope text has no call to guard: it is there for whichever model calls it
+                None
+            } else if slot_rule.contexts.iter().any(|ctx| ctx.name == GBUFFER.name) {
+                Some(guard_of(*guard))
+            } else {
+                return Err(FrameError::ModelOutsideLighting {
+                    owner: String::from(c.owner),
+                    slot: String::from(c.slot),
+                });
+            });
+        }
+        let contributions: Vec<Contribution<'_>> = codes
+            .iter()
+            .zip(&texts)
+            .map(|((code, _), text)| Contribution {
+                wgsl: text.as_deref().unwrap_or(code.contribution.wgsl),
+                ..code.contribution
+            })
+            .collect();
+        check_contributions(&contributions).map_err(FrameError::Fill)?;
+        let guard_refs: Vec<Option<&str>> = guards.iter().map(|g| g.as_deref()).collect();
+        let lines = fill_guarded(&composed, &contributions, &guard_refs);
+        Ok(Module {
+            hash: fnv1a64(lines.text.as_bytes()),
+            text: lines.text,
+            modules: lines.modules,
+            runs: lines.runs,
+        })
+    }
+}
+
+fn module_of(composed: Composed) -> Module {
+    Module {
+        hash: composed.hash(),
+        modules: composed.modules().to_vec(),
+        runs: composed.line_runs().to_vec(),
+        text: composed.into_text(),
+    }
+}
+
+/// The condition a call for the models `models` runs under, in a variant that shades several.
+fn guard_of(models: u8) -> String {
+    let mut out = String::new();
+    for model in SHADING_MODELS {
+        if models & model_bit(model) != 0 {
+            if !out.is_empty() {
+                out.push_str(" || ");
+            }
+            let _ = write!(
+                out,
+                "{}.shading_model == {}",
+                GBUFFER.var,
+                model.constant()
+            );
+        }
+    }
+    out
+}
+
+/// `contribution`'s text with its conditionals resolved for `defines`: each line a conditional cuts, and each
+/// directive line, left as an empty line (the line numbers hold). `None` when it has no directive.
+fn resolved(
+    contribution: &Contribution<'_>,
+    defines: &[Define<'_>],
+) -> Result<Option<String>, FrameError> {
+    let text = contribution.wgsl;
+    if !text
+        .lines()
+        .any(|line| line.trim_start_matches([' ', '\t']).starts_with('#'))
+    {
+        return Ok(None);
+    }
+    let composed =
+        compose(contribution.source, text, defines, &NoIncludes).map_err(FrameError::Compose)?;
+    let mut kept = composed.text().lines();
+    let mut out = String::with_capacity(text.len());
+    let mut line_number = 1u32;
+    for run in composed.line_runs() {
+        while line_number < run.src_first {
+            out.push('\n');
+            line_number += 1;
+        }
+        for _ in 0..run.count {
+            out.push_str(kept.next().unwrap_or(""));
+            out.push('\n');
+            line_number += 1;
+        }
+    }
+    for _ in line_number..=text.lines().count() as u32 {
+        out.push('\n');
+    }
+    Ok(Some(out))
+}

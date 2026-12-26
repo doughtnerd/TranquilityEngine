@@ -789,4 +789,34 @@ impl Device for Watched {
     fn timestamps_take(&mut self, out: &mut [Timestamp]) -> usize {
         quiet(|| self.inner.timestamps_take(out))
     }
+    fn buffer_copy(
+        &mut self,
+        encoder: EncoderId,
+        copy: &render_device::BufferCopy,
+    ) -> DeviceResult<()> {
+        quiet(|| self.inner.buffer_copy(encoder, copy))
+    }
+    fn readback_request(
+        &mut self,
+        encoder: EncoderId,
+        desc: &render_device::ReadbackDesc,
+    ) -> DeviceResult<render_device::ReadbackId> {
+        quiet(|| self.inner.readback_request(encoder, desc))
+    }
+    fn readback_state(&self, readback: render_device::ReadbackId) -> render_device::ReadbackState {
+        quiet(|| self.inner.readback_state(readback))
+    }
+    fn readback_next_in(&self, first: u32, last: u32) -> Option<render_device::Readback> {
+        quiet(|| self.inner.readback_next_in(first, last))
+    }
+    fn readback_take(
+        &mut self,
+        readback: render_device::ReadbackId,
+        out: &mut [u8],
+    ) -> DeviceResult<usize> {
+        quiet(|| self.inner.readback_take(readback, out))
+    }
+    fn readback_cancel(&mut self, readback: render_device::ReadbackId) {
+        quiet(|| self.inner.readback_cancel(readback))
+    }
 }
