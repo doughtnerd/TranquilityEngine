@@ -1469,7 +1469,7 @@ and the build log's collected items read:
 
 - **The view.** Six columns after `post` (24 to 29, cold, the host's): `prev_view_projection` (f32×16, last frame's
   `view_projection` of the same view id, unjittered as `view_projection` is; this frame's on a view's first frame),
-  `viewport` (x, y, width, height in fractions of the target: the part dynamic resolution draws into),
+  `viewport` (u0, v0, u1, v1 in fractions of the allocated targets: the part dynamic resolution draws into),
   `prev_jitter` (last frame's `jitter`), `origin_shift` (how far the render origin moved since last frame, xyz in
   metres, so last frame's positions can be put in this frame's space; 0 on the first), `geometry_targets` (bits of
   [`geometry_targets`](#geometry_targets): which G-buffer targets the view's geometry pass writes) and
@@ -1479,14 +1479,14 @@ and the build log's collected items read:
   The pass table's `load_mask` (revision 7's column) now has its bits named, [`load_mask`](#load_mask); pass kind 7
   `PASS_KIND_GEOMETRY` is the view's G-buffer pass.
 - **The material's surface.** Fourteen columns after `version` (8 to 21, cold, the host's, dirty group `ALL`):
-  `base_color` (linear rgb and alpha), `metallic`, `roughness`, `normal_scale`, `emissive` (linear rgb and an
-  intensity), four texture handles of the core's texture table (`base_color_texture`, `normal_texture`,
+  `base_color` (linear rgb and alpha), `metallic`, `roughness`, `normal_scale`, `emissive` (linear rgb, already
+  times its intensity), four texture handles of the core's texture table (`base_color_texture`, `normal_texture`,
   `metal_rough_texture`, `emissive_texture`; 0 none), `uv_transform` (scale xy, offset xy), `sampler` (four bits a
   texture, `MATERIAL_SAMPLER_BITS`, at `MATERIAL_TEXTURE_*` × 4: [`material_sampler`](#material_sampler)),
   `surface_flags` ([`surface_flags`](#surface_flags); `CORE_COMPOSES` says the core composes the material's
-  shader from these columns rather than from `surface`'s template), `geometry_flags` (the G-buffer targets the
-  material writes beyond depth and normal, bits of `geometry_targets`) and `reactive` (the upscaler's reactive mask
-  value). `alpha_cutoff` (revision 1) is the cutoff. These are the values C15's template reads.
+  shader from these columns rather than from `surface`'s template), `geometry_flags` (the flags its pixels carry
+  in the normal target's alpha, ADR 0785 §6.6) and `reactive` (the upscaler's reactive mask value, written into the
+  velocity target's blue). `alpha_cutoff` (revision 1) is the cutoff. These are the values C15's template reads.
 - **The build log's collected items.** `FrameSettings.palette_bytes` (the first of revision 7's reserved words, at
   276; 59 stay, the stride stays 520): the bytes of the skin palette the host wrote this frame. The live queries' four
   records, each the stride B10 gave it with the record's header where a pad was: [`QueryRay`](#record-21-queryray)
