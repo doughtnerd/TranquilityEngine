@@ -882,13 +882,25 @@ Human-days are estimates of a person's time, not agent time.
   frame; the scene passes and the shadow passes count nothing. Task S1, after C19 (its files): the frame's real
   draws and triangles, every pass. Also seen, expected: the core's slot draws at scale 1 where Babylon's is at
   0.667 (no upscaling until CM6), so the rows are not like for like and stay "recorded, not gated".
-- **Running:** C19 (Opus: the mover missing from a point face on its first moving frame, the frame a local map
-  stops being redrawn, lights whose maps Babylon does not draw, a worst frame through the real passes, C18's
-  unproven paths), H4 (Sonnet: the harness's `plain` set, the wording of a core layer's movers step, which of
-  Babylon's point textures is read at a moving step), the smoke spec and the shadow fixture after C18.
-
-## Lessons
-
+- **C19 merged** (Opus, about 4): **the mover missing from a point face** was a pipeline, not a list: a face's
+  movers draw with a pipeline of their own (`key::OVER`), first asked for in the frame a mover first moved, so
+  that frame's draws were skipped; a point face now asks for it with its own key. **Local maps go by Babylon's
+  local rule** (a mover is a caster that moved within the settle frames, 30, never doubled; a spot map is not
+  split and is redrawn only on a frame something in its reach came, went or moved); the cascades keep theirs.
+  The moving list applies the small-caster rule as Babylon's. **No change for the first station's empty maps:**
+  Babylon has no rule that skips a local light's map by view or budget (`lighting.ts:589`, `shadowPasses.ts`
+  180 to 189); the agent's reading is a Babylon defect (a face drawn while its pipelines compile is kept empty:
+  `localShadowFrame` never learns the draw was skipped), reported, not fixed. **Ultra's worst frames through the
+  real passes** (4 × 4 cascades, 4 plain maps, 8 point lights, 32 spots, 7 cameras): first frame 122 passes and
+  232 accesses; every layer drawn, saved and drawn over 250 passes and 520 accesses; a shadow pass declares at
+  most 3 accesses, so the worst is about 786, under 1,024: accesses need no budget. The scene's pass count stays
+  hard-coded with a guard test (the graph cannot know this frame's later passes). An unannounced device reaches
+  the restore-skip and the first-frame clear: both tested. Left: Babylon draws a point face whole the first time
+  it sees a mover and refills every face the next frame; the core splits at once. Coordinator after the merge:
+  cargo workspace 1,034 pass, 0 fail; null-device 37; layout checks 37; modules rebuilt (1,568,467 / 1,437,692 /
+  85,483 bytes); tsc clean; Vitest core and guards 444.
+- **Running:** S1 (Opus: the core frame's draw and triangle stats), the smoke spec and the shadow fixture after
+  C19. **Held for the owner:** H4's commit.
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.
