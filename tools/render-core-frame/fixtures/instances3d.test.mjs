@@ -145,7 +145,7 @@ test("instances3d: the README names the groups and the special instances and giv
   const readme = read("README.md");
   for (const name of [GROUPS.A, GROUPS.B, "floor", "crate", "orb"]) assert.ok(readme.includes(`\`${name}\``), name);
   for (const o of objects().filter((x) => x.kind === "mirrored")) assert.ok(readme.includes(`\`${o.name}\``), o.name);
-  assert.match(readme, /node tools\/render-core-frame\/run\.mjs --build test-results\/instances3d-export --project tools\/render-core-frame\/fixtures\/instances3d/);
+  assert.match(readme, /node tools\/render-core-frame\/run\.mjs --project instances3d/);
   assert.match(readme, /D24/);
   assert.match(readme, /F25/);
 });

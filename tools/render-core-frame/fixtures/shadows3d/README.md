@@ -15,7 +15,7 @@ no sun caster is under the small-caster rule).
 ```sh
 npm run build                      # the player in dist/player/, if it is not current
 npm run export -- tools/render-core-frame/fixtures/shadows3d --out test-results/shadows3d-export   # --out must be empty or new
-node tools/render-core-frame/run.mjs --build test-results/shadows3d-export --project tools/render-core-frame/fixtures/shadows3d --sets shadows,colour --sequence drawn,enter,restore,restore,restore,next,still,settled --out test-results/render-core-frame-shadows3d
+node tools/render-core-frame/run.mjs --project shadows3d   # --sets shadows,colour --sequence drawn,enter,restore,restore,restore,next,still,settled: its entry in fixtures/index.mjs
 ```
 
 The shadows set runs on the harness's shadow tier, `HarnessShadows` (`project.mjs`: the harness tier with shadows

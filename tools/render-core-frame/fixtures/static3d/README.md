@@ -13,7 +13,7 @@ tools/render-core-frame/fixtures/static3d.mjs`; change the script and run it aga
 ```sh
 npm run build                      # the player in dist/player/, if it is not current
 npm run export -- tools/render-core-frame/fixtures/static3d --out test-results/static3d-export   # builds the partition
-node tools/render-core-frame/run.mjs --build test-results/static3d-export --project tools/render-core-frame/fixtures/static3d --sets shadows,colour --out test-results/render-core-frame-static3d
+node tools/render-core-frame/run.mjs --project static3d   # the rest from its entry in fixtures/index.mjs
 ```
 
 The export writes the build into the editor's cache in this folder (`.myco/partition/<hash>/`, ignored by git) as well

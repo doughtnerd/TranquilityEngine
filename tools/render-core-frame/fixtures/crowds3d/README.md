@@ -13,7 +13,7 @@ again, never the files.
 ```sh
 npm run build                      # the player in dist/player/, if it is not current
 npm run export -- tools/render-core-frame/fixtures/crowds3d --out test-results/crowds3d-export
-node tools/render-core-frame/run.mjs --build test-results/crowds3d-export --project tools/render-core-frame/fixtures/crowds3d --sets shadows,colour --out test-results/render-core-frame-crowds3d
+node tools/render-core-frame/run.mjs --project crowds3d   # the rest from its entry in fixtures/index.mjs
 ```
 
 Crowds draw only on WebGPU with compute and `indirect-first-instance` (`clusterDraws.ts` 425-431). The plugins it

@@ -13,7 +13,7 @@ tools/render-core-frame/fixtures/impostor3d.mjs`; change the script and run it a
 ```sh
 npm run build                      # the player in dist/player/, if it is not current
 npm run export -- tools/render-core-frame/fixtures/impostor3d --out test-results/impostor3d-export
-node tools/render-core-frame/run.mjs --build test-results/impostor3d-export --project tools/render-core-frame/fixtures/impostor3d --sets shadows,colour --out test-results/render-core-frame-impostor3d
+node tools/render-core-frame/run.mjs --project impostor3d   # the rest from its entry in fixtures/index.mjs
 ```
 
 ## The crossfade: a still capture cannot hold one

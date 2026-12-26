@@ -11,7 +11,7 @@ made by `node tools/render-core-frame/fixtures/clusters3d.mjs`; change the scrip
 ```sh
 npm run build                      # the player in dist/player/, if it is not current
 npm run export -- tools/render-core-frame/fixtures/clusters3d --out test-results/clusters3d-export   # builds the cluster pages
-node tools/render-core-frame/run.mjs --build test-results/clusters3d-export --project tools/render-core-frame/fixtures/clusters3d --sets shadows,colour --out test-results/render-core-frame-clusters3d
+node tools/render-core-frame/run.mjs --project clusters3d   # the rest from its entry in fixtures/index.mjs
 ```
 
 The `shadows` set runs on the harness's shadow tier (`project.mjs`); the cluster threshold there is the custom tier's

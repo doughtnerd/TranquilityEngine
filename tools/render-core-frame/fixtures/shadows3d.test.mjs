@@ -102,5 +102,5 @@ test("shadows3d: every asset the scene and its materials name is there, each ima
 test("shadows3d: the README names every object and gives the harness's command", () => {
   const readme = read("README.md");
   assert.deepEqual(objects().filter((o) => !readme.includes(`\`${o.name}\``)).map((o) => o.name), []);
-  assert.match(readme, /node tools\/render-core-frame\/run\.mjs --build test-results\/shadows3d-export --project tools\/render-core-frame\/fixtures\/shadows3d --sets shadows/);
+  assert.match(readme, /node tools\/render-core-frame\/run\.mjs --project shadows3d/);
 });

@@ -22,7 +22,7 @@ fixture's scene is a few hundred `MeshRenderer` nodes, each with a Transform.
 ```sh
 npm run build                      # the player in dist/player/, if it is not current
 npm run export -- tools/render-core-frame/fixtures/instances3d --out test-results/instances3d-export   # --out must be empty or new
-node tools/render-core-frame/run.mjs --build test-results/instances3d-export --project tools/render-core-frame/fixtures/instances3d --sets shadows,colour --sequence none --out test-results/render-core-frame-instances3d
+node tools/render-core-frame/run.mjs --project instances3d   # the rest from its entry in fixtures/index.mjs
 ```
 
 The stations are `scene` and `yaw15` (the authored camera, and the same camera turned 15° to its right). The shadows set

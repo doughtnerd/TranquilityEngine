@@ -185,6 +185,6 @@ test("terrain3d: the README names every tile and object and gives the harness's 
   const readme = read("README.md");
   for (const [ix, iz] of KEYS) assert.ok(readme.includes(`\`${tileName(ix, iz)}\``), tileName(ix, iz));
   assert.deepEqual(objects().filter((o) => !readme.includes(`\`${o.name}\``)).map((o) => o.name), []);
-  assert.match(readme, /node tools\/render-core-frame\/run\.mjs --build test-results\/terrain3d-export --project tools\/render-core-frame\/fixtures\/terrain3d/);
+  assert.match(readme, /node tools\/render-core-frame\/run\.mjs --project terrain3d/);
   assert.match(readme, /D17a/);
 });

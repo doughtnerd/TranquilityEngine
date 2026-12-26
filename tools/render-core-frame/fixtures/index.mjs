@@ -1,0 +1,67 @@
+// The reference harness's fixture registry (task H5a): one entry for each fixture under this folder, saying what
+// `run.mjs --project <fixture>` runs with no other flag: its sets, its cache sequence (with the shadows set), its
+// stations, its tier, and its kind (kinds/<fixture>.mjs: the waits, holds and expected-kind checks the object kind it
+// is for needs; null for a fixture of plain meshes). A flag given on the command line wins over the entry. A later
+// kind's task adds one entry here and one kind file, and touches no shared code.
+//
+// The default build is `test-results/<fixture>-export` (`npm run export -- tools/render-core-frame/fixtures/<fixture>
+// --out test-results/<fixture>-export`), the default output `test-results/render-core-frame-<fixture>`.
+import { existsSync } from "node:fs";
+import { basename, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { KIND as clusters3d } from "../kinds/clusters3d.mjs";
+import { KIND as crowds3d } from "../kinds/crowds3d.mjs";
+import { KIND as impostor3d } from "../kinds/impostor3d.mjs";
+import { KIND as static3d } from "../kinds/static3d.mjs";
+
+/** This folder: a fixture's project is `FIXTURES_DIR/<name>`. */
+export const FIXTURES_DIR = fileURLToPath(new URL("./", import.meta.url));
+
+/** The repository's root (the default build and output folders are under its `test-results/`). */
+const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
+
+/** A cache sequence of none: a fixture with no movers and no local lights (shadows/lib.mjs) has nothing for it to show. */
+const NO_SEQUENCE = Object.freeze([]);
+
+/**
+ * The fixtures, by name. Each entry: `sets` (compare.mjs `SETS`), `sequence` (shadows/lib.mjs `SEQUENCE_STEPS`, run
+ * with the shadows set), `stations` (stations.mjs names; absent: the harness's defaults), `tier` ("harness" or a tier of
+ * the project's; absent: "harness"), `kind` (a kinds/<fixture>.mjs `KIND`, or null), `readme` (what the fixture is for,
+ * one line, for the usage text).
+ */
+export const FIXTURES = Object.freeze({
+  basic3d: Object.freeze({ readme: "lit opaque meshes and textures (F6)", sets: ["geometry", "colour"], kind: null }),
+  cameras3d: Object.freeze({ readme: "several cameras: an inset, an overlay, a split screen (F6)", sets: ["geometry", "colour"], kind: null }),
+  shadows3d: Object.freeze({ readme: "the shadow maps and the cache sequence (H1)", sets: ["shadows", "colour"], sequence: ["drawn", "enter", "restore", "restore", "restore", "next", "still", "settled"], kind: null }),
+  instances3d: Object.freeze({ readme: "instanced draws (D24, F25)", sets: ["shadows", "colour"], sequence: NO_SEQUENCE, kind: null }),
+  skinned3d: Object.freeze({ readme: "skinned and morphed meshes held still (D14)", sets: ["shadows", "colour"], sequence: NO_SEQUENCE, kind: null }),
+  terrain3d: Object.freeze({ readme: "terrain patches, splats and details (D17a)", sets: ["shadows", "colour"], sequence: NO_SEQUENCE, kind: null }),
+  clusters3d: Object.freeze({ readme: "cluster meshes, pages streamed (D8b′)", sets: ["shadows", "colour"], sequence: NO_SEQUENCE, kind: clusters3d }),
+  crowds3d: Object.freeze({ readme: "a crowd held still: skinned agents and impostor cards (D8c′)", sets: ["shadows", "colour"], sequence: NO_SEQUENCE, kind: crowds3d }),
+  static3d: Object.freeze({ readme: "static blocks and HLOD proxies, cells streamed (D24)", sets: ["shadows", "colour"], sequence: NO_SEQUENCE, kind: static3d }),
+  impostor3d: Object.freeze({ readme: "LOD groups ending in an impostor, and a crossfade held (D24, D14)", sets: ["shadows", "colour"], sequence: NO_SEQUENCE, kind: impostor3d }),
+});
+
+/**
+ * The fixture `project` (a `--project` value) names: `{ name, dir, entry }`, or null when it is not a registered
+ * fixture. A bare name (`clusters3d`) is the fixture of that name when no folder of that name is in the current
+ * directory; a path is a fixture's when it resolves to `FIXTURES_DIR/<name>` (a sample of the same name is not).
+ */
+export function fixtureOf(project) {
+  if (!project) return null;
+  const name = basename(resolve(project));
+  const entry = Object.hasOwn(FIXTURES, name) ? FIXTURES[name] : null;
+  if (!entry) return null;
+  const dir = join(FIXTURES_DIR, name);
+  const bare = project === name && !existsSync(resolve(project));
+  return bare || resolve(project) === resolve(dir) ? { name, dir, entry } : null;
+}
+
+/** The build a fixture's run reads when `--build` is not given: `test-results/<name>-export`. */
+export const defaultBuild = (name) => join(ROOT, "test-results", `${name}-export`);
+
+/** Where a fixture's run writes when `--out` is not given: `test-results/render-core-frame-<name>`. */
+export const defaultOut = (name) => join(ROOT, "test-results", `render-core-frame-${name}`);
+
+/** The command a fixture's README gives (the short form: everything else comes from its entry). */
+export const shortCommand = (name) => `node tools/render-core-frame/run.mjs --project ${name}`;

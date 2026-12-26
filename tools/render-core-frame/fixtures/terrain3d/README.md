@@ -26,7 +26,7 @@ colour textures (64 × 64, drawn from seeded noise).
 ```sh
 npm run build                      # the player in dist/player/, if it is not current
 npm run export -- tools/render-core-frame/fixtures/terrain3d --out test-results/terrain3d-export   # --out must be empty or new
-node tools/render-core-frame/run.mjs --build test-results/terrain3d-export --project tools/render-core-frame/fixtures/terrain3d --sets shadows,colour --sequence none --out test-results/render-core-frame-terrain3d
+node tools/render-core-frame/run.mjs --project terrain3d   # the rest from its entry in fixtures/index.mjs
 ```
 
 The stations are `scene` and `yaw15`. The harness tier is High's values with antialiasing, shadows and the rest off, so

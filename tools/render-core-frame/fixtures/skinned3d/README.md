@@ -37,7 +37,7 @@ bind pose"; the rest pose is read only for bone attachments, `features/bones.ts`
 ```sh
 npm run build                      # the player in dist/player/, if it is not current
 npm run export -- tools/render-core-frame/fixtures/skinned3d --out test-results/skinned3d-export   # --out must be empty or new
-node tools/render-core-frame/run.mjs --build test-results/skinned3d-export --project tools/render-core-frame/fixtures/skinned3d --sets shadows,colour --sequence none --out test-results/render-core-frame-skinned3d
+node tools/render-core-frame/run.mjs --project skinned3d   # the rest from its entry in fixtures/index.mjs
 ```
 
 The stations are `scene` and `yaw15`. The shadows set runs on the harness's shadow tier (`HarnessShadows`: 4 cascades

@@ -212,7 +212,7 @@ test("skinned3d: every asset the scene names is there; the fixture is small; eve
 test("skinned3d: the README names every object and gives the harness's command", () => {
   const readme = read("README.md");
   assert.deepEqual(objects().filter((o) => !readme.includes(`\`${o.name}\``)).map((o) => o.name), []);
-  assert.match(readme, /node tools\/render-core-frame\/run\.mjs --build test-results\/skinned3d-export --project tools\/render-core-frame\/fixtures\/skinned3d/);
+  assert.match(readme, /node tools\/render-core-frame\/run\.mjs --project skinned3d/);
   assert.match(readme, /D14/);
 });
 

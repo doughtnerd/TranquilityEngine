@@ -12,7 +12,7 @@ stations (`scene`, `yaw15`) and hidden by nothing, and that nothing here is outs
 ```sh
 npm run build                      # the player in dist/player/, if it is not current
 npm run export -- tools/render-core-frame/fixtures/basic3d --out test-results/basic3d-export   # --out must be empty or new
-node tools/render-core-frame/run.mjs --build test-results/basic3d-export --project tools/render-core-frame/fixtures/basic3d --out test-results/render-core-frame-basic3d
+node tools/render-core-frame/run.mjs --project basic3d   # the rest from its entry in fixtures/index.mjs
 ```
 
 `--project` names the report `basic3d`, refuses a build of another project and notes a stale one (a project.json or

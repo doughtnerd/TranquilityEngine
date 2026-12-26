@@ -82,7 +82,7 @@ test("a page call is the function's source applied to expressions of the page", 
 test("--project: the report is named after the folder unless --sample says otherwise; not with --compare", () => {
   assert.equal(parseArgs(["--build", "b"]).sample, "playground3d");
   const o = parseArgs(["--build", "b", "--project", "tools/render-core-frame/fixtures/basic3d"]);
-  assert.equal(o.project, "tools/render-core-frame/fixtures/basic3d");
+  assert.match(o.project.replaceAll("\\", "/"), /tools\/render-core-frame\/fixtures\/basic3d$/, "a registered fixture's folder, resolved");
   assert.equal(o.sample, "basic3d");
   assert.equal(parseArgs(["--build", "b", "--project", "p/basic3d", "--sample", "mine"]).sample, "mine");
   assert.throws(() => parseArgs(["--compare", "a", "--project", "p"]), /leave --project out/);
@@ -141,6 +141,27 @@ test("a sequence step's action runs in the page as one function: the step, then 
   assert.doesNotMatch(actSource({ name: "enter", act: { move: 1 } }, { name: "scene" }), /holdStation/);
   // A step that advances puts the movers at its planned step count (shadows/lib.mjs sequencePlan).
   assert.match(actSource({ name: "restore", act: { advance: true }, move: 3 }, { name: "scene" }), /"move":3/);
+});
+
+test("--project <fixture>: the registry's entry fills every option not given; a flag given wins", () => {
+  const o = parseArgs(["--project", "clusters3d"]);
+  assert.equal(o.fixture, "clusters3d");
+  assert.equal(o.sample, "clusters3d");
+  assert.match(o.project.replaceAll("\\", "/"), /tools\/render-core-frame\/fixtures\/clusters3d$/);
+  assert.match(o.build.replaceAll("\\", "/"), /test-results\/clusters3d-export$/);
+  assert.match(o.out.replaceAll("\\", "/"), /test-results\/render-core-frame-clusters3d$/);
+  assert.deepEqual(o.sets, ["shadows", "colour"]);
+  assert.deepEqual(o.sequence, []);
+  assert.deepEqual(o.stations.map((s) => s.name), ["scene", "yaw15"]);
+  assert.equal(o.kind?.fixture, "clusters3d");
+  const shadows = parseArgs(["--project", "tools/render-core-frame/fixtures/shadows3d"]);
+  assert.deepEqual(shadows.sequence, ["drawn", "enter", "restore", "restore", "restore", "next", "still", "settled"]);
+  assert.equal(shadows.kind, null);
+  const mine = parseArgs(["--project", "impostor3d", "--sets", "colour", "--build", "b", "--out", "o", "--sequence", "drawn", "--stations", "scene", "--tier", "Ultra"]);
+  assert.deepEqual([mine.sets, mine.build, mine.out, mine.sequence, mine.stations.map((s) => s.name), mine.tier], [["colour"], "b", "o", ["drawn"], ["scene"], "Ultra"]);
+  // A project that is not a fixture keeps the old rules: --build is needed.
+  assert.throws(() => parseArgs(["--project", "samples/playground3d"]), /--build DIR is required/);
+  assert.match(usage(), /--project FIXTURE/);
 });
 
 test("--sequence takes a step more than once, and the steps that show whether a restore holds", () => {

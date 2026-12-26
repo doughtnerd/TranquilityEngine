@@ -36,6 +36,7 @@ import { compareCaptures, pruneTargets, recompareRun, relativeFiles } from "./re
 import { DEFAULT_SEQUENCE, SEQUENCE_SETTLE_FRAMES, SEQUENCE_STEPS, SHADOW_ASSUMPTIONS, idleShadowLayers, layerState, parseSequence, resolveLayers, sequencePlan, shadowFileName, stepAction, stepStation } from "./shadows/lib.mjs";
 import { applyStep, captureOneFrame, installFrameLog, installShadowCapture, shadowScene } from "./shadows/page.mjs";
 import { DEFAULT_STATIONS, parseStations } from "./stations.mjs";
+import { FIXTURES, defaultBuild, defaultOut, fixtureOf } from "./fixtures/index.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const PREFIX = "[render-core-frame]";
@@ -46,15 +47,20 @@ const ARMS = ["babylon", "core"];
 
 export function usage() {
   return `node tools/render-core-frame/run.mjs --build DIR [options]
+node tools/render-core-frame/run.mjs --project FIXTURE [options]
 node tools/render-core-frame/run.mjs --compare RUN_DIR [--out DIR]
   --build DIR        a built export of the project (npm run export -- <projectDir> --out DIR: a sample, samples/<name>,
-                     or a fixture, tools/render-core-frame/fixtures/<name>); required but with --compare
+                     or a fixture, tools/render-core-frame/fixtures/<name>); required but with --compare or a fixture
   --compare RUN_DIR  no browser: compare a finished run's kept captures again (RUN_DIR holds its report.json) under the
                      comparison's current rules, writing the new report and difference images to --out (default
                      test-results/render-core-frame-recompared; never RUN_DIR itself)
   --project DIR      the project folder --build was exported from: the run refuses a build of another project (by
                      project.json's name), notes a project.json or scene the build holds otherwise than the folder
-                     (a stale export), and names the report after the folder unless --sample is given
+                     (a stale export), and names the report after the folder unless --sample is given. A registered
+                     fixture (its folder or its bare name: ${Object.keys(FIXTURES).join(", ")}; fixtures/index.mjs)
+                     needs no other flag: its build is test-results/<name>-export, its output
+                     test-results/render-core-frame-<name>, and its sets, sequence, stations, tier and its kind's waits
+                     and checks are its entry's (a flag given wins)
   --sample NAME      the sample's or fixture's name, for the report (default: --project's folder name, else playground3d)
   --out DIR          where the captures and the report go (default test-results/render-core-frame)
   --browser NAME     msedge | chrome | chromium (default msedge); --headless
@@ -81,7 +87,8 @@ node tools/render-core-frame/run.mjs --compare RUN_DIR [--out DIR]
 }
 
 export function parseArgs(argv) {
-  const o = { build: null, compare: null, project: null, sample: null, out: null, browser: "msedge", headless: false, size: "1280x720", arms: ARMS, loads: 2, captures: 2, stations: parseStations(DEFAULT_STATIONS.join(",")), sets: [...DEFAULT_SETS], sequence: [...DEFAULT_SEQUENCE], tier: "harness", pause: true, warm: 30, hold: 120, between: 30, timeout: 180, port: 0, pngs: true, keepTargets: false };
+  const o = { build: null, compare: null, project: null, sample: null, out: null, browser: "msedge", headless: false, size: "1280x720", arms: ARMS, loads: 2, captures: 2, stations: parseStations(DEFAULT_STATIONS.join(",")), sets: [...DEFAULT_SETS], sequence: [...DEFAULT_SEQUENCE], tier: "harness", pause: true, warm: 30, hold: 120, between: 30, timeout: 180, port: 0, pngs: true, keepTargets: false, fixture: null, kind: null };
+  const given = new Set(); // the options the command line set: a registered fixture's entry fills the others
   const num = (flag, v, min = 0) => {
     const n = Number(v);
     if (!Number.isInteger(n) || n < min) throw new Error(`${flag} wants a whole number of ${min} or more, not "${v}"`);
@@ -95,6 +102,7 @@ export function parseArgs(argv) {
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
+    given.add(a);
     const value = () => {
       if (i + 1 >= argv.length) throw new Error(`${a} wants a value`);
       return argv[++i];
@@ -124,19 +132,40 @@ export function parseArgs(argv) {
     else if (a === "--keep-targets") o.keepTargets = true;
     else throw new Error(`unknown option ${a}`);
   }
-  o.sample ??= o.project ? basename(resolve(o.project)) : "playground3d";
   if (o.compare) {
+    o.sample ??= "playground3d";
     if (o.build) throw new Error("--compare runs no browser: leave --build out");
     if (o.project) throw new Error("--compare reads a finished run: leave --project out");
     o.out ??= join(root, "test-results/render-core-frame-recompared");
     if (resolve(o.out) === resolve(o.compare)) throw new Error("--out must not be the run --compare reads: its report would be overwritten");
     return o;
   }
+  applyFixture(o, given);
+  o.sample ??= o.project ? basename(resolve(o.project)) : "playground3d";
   o.out ??= join(root, "test-results/render-core-frame");
   if (!o.build) throw new Error("--build DIR is required: the project's export, from `npm run export -- <projectDir> --out DIR`");
   if (!["msedge", "chrome", "chromium"].includes(o.browser)) throw new Error(`--browser wants msedge, chrome or chromium, not "${o.browser}"`);
   if (!/^\d+x\d+$/.test(o.size)) throw new Error(`--size wants WxH, not "${o.size}"`);
   if (o.loads * o.captures < 2) throw new Error("the noise floor needs two captures of an arm at least: --loads 2, or --captures 2");
+  return o;
+}
+
+/**
+ * A registered fixture's entry (fixtures/index.mjs) applied to `o`: when `--project` names one (its folder, or its bare
+ * name), the project becomes its folder, and its build, output, sets, sequence, stations and tier fill every option the
+ * command line did not give (`given`: the flags it had); its kind (kinds/<fixture>.mjs) goes to `o.kind`.
+ */
+export function applyFixture(o, given) {
+  const f = fixtureOf(o.project);
+  if (!f) return o;
+  const { name, dir, entry } = f;
+  Object.assign(o, { project: dir, fixture: name, kind: entry.kind ?? null });
+  if (!given.has("--build")) o.build = defaultBuild(name);
+  if (!given.has("--out")) o.out = defaultOut(name);
+  if (!given.has("--sets") && entry.sets) o.sets = [...entry.sets];
+  if (!given.has("--sequence") && entry.sequence) o.sequence = [...entry.sequence];
+  if (!given.has("--stations") && entry.stations) o.stations = parseStations(entry.stations.join(","));
+  if (!given.has("--tier") && entry.tier) o.tier = entry.tier;
   return o;
 }
 
