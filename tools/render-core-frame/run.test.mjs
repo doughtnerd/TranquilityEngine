@@ -65,9 +65,12 @@ test("the arms' loads alternate, Babylon first", () => {
   assert.deepEqual(loadOrder(["core"], 2), [{ arm: "core", load: 0 }, { arm: "core", load: 1 }]);
 });
 
-test("a core target's file is the surface's; a name outside the harness's alphabet is refused", () => {
+test("a core target's file is the surface's, or its own set's; a name outside the harness's alphabet is refused", () => {
   assert.equal(coreFileName("gbuffer.normal"), "surface.gbuffer.normal.mtgt");
+  assert.equal(coreFileName("gbuffer.normal", 0), "surface.gbuffer.normal.mtgt");
+  assert.equal(coreFileName("finish", 2), "own2.finish.mtgt");
   assert.throws(() => coreFileName("../x"), /not a target name/);
+  assert.throws(() => coreFileName("finish", -1), /not a target set/);
 });
 
 test("a page call is the function's source applied to expressions of the page", () => {

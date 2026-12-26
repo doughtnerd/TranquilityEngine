@@ -13,7 +13,9 @@
 // mapping alone) and each station (the scene's camera, turned: stations.mjs), holds --hold presented frames and takes
 // --captures captures --between frames apart. Each target goes to
 // <out>/<arm>/load-<l>/<set>/<station>/capture-<c>/<file>.mtgt (babylon/lib.mjs's format), with capture.json and the
-// canvas as canvas.png beside them. Then every pair compare.mjs plans is compared, a difference image is written for the
+// canvas as canvas.png beside them (the core's shared targets as surface.<name>.mtgt, a camera's own set k as
+// own<k>.<name>.mtgt; capture.json's `cameraTargets` says which set each camera drew into and its size, compare.mjs
+// `coreViews`). Then every pair compare.mjs plans is compared, a difference image is written for the
 // first core-against-Babylon pair of each target under <out>/diff/, and report.txt and report.json say, per target,
 // the core against Babylon beside Babylon against Babylon (the noise floor) and the core against itself.
 // Exit 0 when every load ran, the scene was held and the noise floor is near zero; 1 otherwise (the rows themselves are
@@ -26,7 +28,7 @@ import { launchBrowser, serve } from "../nightcity-bench/run.mjs";
 import { decodeTexels, encodeTargetFile, targetFileName } from "./babylon/lib.mjs";
 import { configureEngine, installTargetCapture } from "./babylon/page.mjs";
 import { installCoreCapture } from "./core/page.mjs";
-import { DEFAULT_SETS, SETS, heldDifferences } from "./compare.mjs";
+import { DEFAULT_SETS, SETS, coreSetWords, coreViews, heldDifferences } from "./compare.mjs";
 import { holdStation, installFrameSwitch } from "./page.mjs";
 import { HARNESS_SHADOW_TIER, HARNESS_SHADOW_TIER_VALUES, HARNESS_TIER, HARNESS_TIER_VALUES, harnessProject } from "./project.mjs";
 import { floorsNotNearZero, reportText } from "./report.mjs";
@@ -180,10 +182,14 @@ export function loadOrder(arms, loads) {
   return out;
 }
 
-/** The file a core target is written to: `surface.<name>.mtgt` (the core's targets are the surface's, shared by its views). */
-export function coreFileName(target) {
+/**
+ * The file a core target is written to: `surface.<name>.mtgt` for the surface's shared targets (`set` 0), `own<k>.<name>.mtgt`
+ * for own set k's (a camera over an earlier one, compare.mjs `coreViews`).
+ */
+export function coreFileName(target, set = 0) {
   if (!/^[a-z0-9_.]+$/.test(target)) throw new Error(`"${target}" is not a target name the harness files`);
-  return `surface.${target}.mtgt`;
+  if (!Number.isInteger(set) || set < 0) throw new Error(`${set} is not a target set`);
+  return set ? `own${set}.${target}.mtgt` : `surface.${target}.mtgt`;
 }
 
 /** Resolves after `n` frames the browser has presented. */
@@ -271,13 +277,22 @@ async function capture(page, o, at, station, setName, step = null) {
     }
     const bytes = Buffer.from(await page.evaluate(([k, name]) => globalThis[k].read(name), [key, t.key]), "base64");
     const image = decodeTexels(t.gpuFormat, bytes, t.width, t.height, t.bytesPerRow);
-    const file = at.arm === "core" ? coreFileName(t.target) : targetFileName(t.camera, t.target);
-    const header = { target: t.target, camera: t.camera, gpuFormat: t.gpuFormat, pass: t.pass, textureLabel: t.textureLabel, identifiedBy: t.identifiedBy, sample: o.sample, station: stationName, set: setName, load: at.load, capture: at.capture, renderer: at.arm };
+    const file = at.arm === "core" ? coreFileName(t.target, t.set ?? 0) : targetFileName(t.camera, t.target);
+    const own = at.arm === "core" ? { targetSet: t.set ?? 0 } : {};
+    const header = { target: t.target, camera: t.camera, ...own, gpuFormat: t.gpuFormat, pass: t.pass, textureLabel: t.textureLabel, identifiedBy: t.identifiedBy, sample: o.sample, station: stationName, set: setName, load: at.load, capture: at.capture, renderer: at.arm };
     writeFileSync(join(folder, file), encodeTargetFile(image, header));
-    targets.push({ key: t.key, camera: t.camera, target: t.target, gpuFormat: t.gpuFormat, width: t.width, height: t.height, pass: t.pass, textureLabel: t.textureLabel, identifiedBy: t.identifiedBy, file: join(folder, file) });
+    targets.push({ key: t.key, camera: t.camera, ...own, target: t.target, gpuFormat: t.gpuFormat, width: t.width, height: t.height, pass: t.pass, textureLabel: t.textureLabel, identifiedBy: t.identifiedBy, file: join(folder, file) });
   }
   await page.evaluate((k) => globalThis[k].forget(), key);
   const notes = [...found.notes, ...held.notes, ...frameNotes];
+  // The core: which of its targets each camera drew into (compare.mjs `coreViews`: present's draws, checked against
+  // the core's rule), recorded with the capture; the targets themselves are listed whatever the set compares.
+  let cameraTargets = null;
+  if (at.arm === "core") {
+    const pairing = coreViews({ held, targets: found.targets, views: found.views ?? null });
+    cameraTargets = pairing.cameras.map((c) => ({ camera: c.camera, index: c.index, set: c.set, targets: coreSetWords(c.set), size: c.size, expectedSize: c.expectedSize, how: c.how, notes: c.notes }));
+    notes.push(...pairing.notes);
+  }
   let shadow = null;
   if (shadows) {
     shadow = await readShadowLayers(page, o, at, folder, stationName, setName);
@@ -286,6 +301,7 @@ async function capture(page, o, at, station, setName, step = null) {
   }
   if (o.pngs) await page.locator("canvas").first().screenshot({ path: join(folder, "canvas.png") }).catch((err) => notes.push(`the canvas screenshot failed: ${err.message.split("\n")[0]}`));
   const record = { arm: at.arm, load: at.load, station: stationName, set: setName, capture: at.capture, step: step?.name ?? null, held, targets, notCompared: skipped, passes: found.passes, labelled: found.labelled ?? null, notes };
+  if (at.arm === "core") Object.assign(record, { views: found.views ?? null, cameraTargets });
   if (shadow) Object.assign(record, { frame, shadowLayers: shadow.layers, shadowFrames: shadow.frames, shadowLabelled: shadow.labelled, shadowScene: shadow.scene });
   writeFileSync(join(folder, "capture.json"), JSON.stringify(record, null, 2));
   const listed = [...targets.map((t) => t.key), ...(shadow?.layers ?? []).map((l) => `${l.target} (${layerWord(l.state)})`)];

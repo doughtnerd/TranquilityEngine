@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { expectedDifference } from "./expected.mjs";
 import { figures, floorsNotNearZero, reportText } from "./report.mjs";
 
 const zero = { pairs: 1, maxAbs: 0, meanAbs: 0, share: 0, tolerance: 1e-5, depthSteps: null, pictureMae: null, pictureShare: null };
@@ -51,6 +52,52 @@ test("the report: the run's facts, the held scene, the floor's verdict, each tar
   assert.match(text, / {4}difference image: {3}diff\/scene.colour.cam0.scene_colour.png\n {4}note: a note/);
   assert.match(text, /targets: 1 missing on the core's side, 1 above the noise floor/);
   assert.match(text, /DONE: every load ran; the rows above are recorded, not gated/);
+});
+
+/** The cameras3d fixture's main scene as held on 1280 x 720. */
+const cameras3dHeld = {
+  canvas: { width: 1280, height: 720 },
+  cameras: [
+    { index: 0, depth: 0, viewportPosition: [0, 0], viewportSize: [1, 1] },
+    { index: 1, depth: 1, viewportPosition: [0.66, 0.62], viewportSize: [0.32, 0.34] },
+    { index: 2, depth: 2, viewportPosition: [0.02, 0.04], viewportSize: [0.3, 0.34] },
+  ],
+};
+
+test("the report says per camera whether the core gave it targets of its own or it shares the surface's", () => {
+  const rows = [row("scene_colour", "x", { camera: 0, coreSet: 0 }), row("scene_colour", "x", { camera: 1, coreSet: 1 }), row("scene_colour", "x", { camera: 2, coreSet: null })];
+  const text = reportText(run(rows));
+  assert.match(text, /scene \/ colour \/ camera 0 \(the core: shares the surface's targets\):/);
+  assert.match(text, /scene \/ colour \/ camera 1 \(the core: own targets \(set 1\)\):/);
+  assert.match(text, /scene \/ colour \/ camera 2 \(the core: not paired with the core's targets\):/);
+  assert.doesNotMatch(text, /expected \(/, "no expected difference outside cameras3d");
+});
+
+test("cameras3d: the README's expected difference is printed beside the small views' rows and the canvas's", () => {
+  const rows = [
+    row("scene_colour", "above the noise floor", { camera: 0, coreSet: 0 }),
+    row("finish", "above the noise floor", { camera: 0, coreSet: 0, babylonTarget: "canvas" }),
+    row("scene_colour", "above the noise floor", { camera: 1, coreSet: 1 }),
+    row("scene_colour", "above the noise floor", { camera: 2, coreSet: 2 }),
+    row("canvas", "above the noise floor", { camera: 2, coreSet: 2 }),
+  ];
+  const captures = [{ arm: "core", station: "scene", set: "colour", held: cameras3dHeld }];
+  const text = reportText(run(rows, { sample: "cameras3d", captures }));
+  const block = (camera, target) => text.split(`/ camera ${camera} (the core`)[1].split(`  ${target}:`)[1].split(/\n {2}(?=\S)|\n\n/)[0];
+  assert.doesNotMatch(block(0, "scene_colour"), /expected/, "the main view's own targets are not affected");
+  assert.match(block(0, "finish"), /the canvas at this camera's rectangle holds camera 1 \(1.68, its contents about 6 % narrower on Babylon's side\) and camera 2 \(1.57, its contents about 13 % narrower/);
+  assert.match(block(1, "scene_colour"), /expected \(fixtures\/cameras3d\/README.md\): Babylon's path projects every camera after the first with the canvas's aspect \(1.78\), the core with the camera's rectangle's \(1.68\): this camera's contents differ in width by about 6 %; a Babylon defect, not the core's/);
+  assert.match(block(2, "scene_colour"), /\(1.57\): this camera's contents differ in width by about 13 %/);
+  assert.match(text.split("  canvas:")[1], /the canvas holds camera 1 .* and camera 2 /);
+});
+
+test("expected differences: none for another sample, a camera whose rectangle has the canvas's aspect, or no held scene", () => {
+  const r = { camera: 1, target: "scene_colour", babylonTarget: "scene_colour" };
+  assert.equal(expectedDifference("basic3d", r, cameras3dHeld), null);
+  assert.equal(expectedDifference("cameras3d", r, null), null);
+  const quarter = { canvas: { width: 1280, height: 720 }, cameras: [cameras3dHeld.cameras[0], { index: 1, depth: 1, viewportPosition: [0.5, 0.5], viewportSize: [0.5, 0.5] }] };
+  assert.equal(expectedDifference("cameras3d", r, quarter), null, "640 x 360 has the canvas's aspect");
+  assert.equal(expectedDifference("cameras3d", { ...r, camera: 0 }, cameras3dHeld), null, "the first camera projects right on both paths");
 });
 
 test("a floor that is not near zero, a scene that moved and the problems are said", () => {

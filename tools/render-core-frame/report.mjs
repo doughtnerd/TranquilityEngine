@@ -1,7 +1,8 @@
 // The reference harness (task F6): the report's text. Pure: the run's record in (run.mjs builds it; report.json is the
 // same record), lines out. Every figure of the core against Babylon stands beside Babylon against Babylon on the same
 // station (the noise floor) and the core against itself.
-import { floorNearZero, fmt } from "./compare.mjs";
+import { coreSetWords, floorNearZero, fmt } from "./compare.mjs";
+import { expectedDifference } from "./expected.mjs";
 import { describeState, sequenceSummary } from "./shadows/lib.mjs";
 
 /** Each capture's layer state in words (`load 0: redrawn, saved`), or "none" when the side has no such layer. */
@@ -41,13 +42,17 @@ export function reportText(run) {
   for (const n of run.captureNotes ?? []) lines.push(`capture note: ${n}`);
   if (run.pruned) lines.push(`${run.pruned} target file(s) of later captures deleted once compared (--keep-targets keeps them)`);
   let group = "";
+  // The scene a row's station and set held (the core's capture first): for the expected differences.
+  const heldAt = (r) => (run.captures ?? []).filter((c) => c.station === r.station && c.set === r.set).sort((a, b) => (a.arm === "core" ? 0 : 1) - (b.arm === "core" ? 0 : 1))[0]?.held ?? null;
   for (const r of run.rows) {
-    const g = r.map ? `${r.station} / ${r.set} / shadow maps` : `${r.station} / ${r.set} / camera ${r.camera}`;
+    const g = r.map ? `${r.station} / ${r.set} / shadow maps` : `${r.station} / ${r.set} / camera ${r.camera}${r.coreSet !== undefined ? ` (the core: ${coreSetWords(r.coreSet)})` : ""}`;
     if (g !== group) {
       lines.push("", `${g}:`);
       group = g;
     }
     lines.push(`  ${r.target}: ${r.status.toUpperCase()}`);
+    const expected = r.map ? null : expectedDifference(run.sample, r, heldAt(r));
+    if (expected) lines.push(`    ${expected}`);
     if (r.change) lines.push(`    core vs Babylon:    ${figures(r.change)}`);
     lines.push(`    Babylon vs Babylon: within a load ${figures(r.floor.within)}; across loads ${figures(r.floor.across)}`);
     if (r.coreFloor || r.change) lines.push(`    core vs core:       ${figures(r.coreFloor)}`);
