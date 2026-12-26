@@ -230,7 +230,11 @@ describe("the page half of a World drawn in a worker, through the page-side modu
       const copy = await allocationsIn(/^$|render\/core\/worker\/packetFeed\.ts/, () => {
         for (let i = 0; i < 200; i++) frame();
       });
-      expect(copy.filter(([at]) => /^:[^:]*:[0-9]+ <- packetFeed\.ts:collect:/.test(at))).toEqual([]);
+      // Less than the smallest object a frame: a view made each frame is 200 of them (some 13 KB or more), while V8
+      // now and then charges a builtin under `collect` a few hundred bytes once (inline-cache data as the frame is
+      // optimised: about one run in ten showed 976 bytes under `get length`), which is not the packet's path.
+      const builtins = copy.filter(([at]) => /^:[^:]*:[0-9]+ <- packetFeed\.ts:collect:/.test(at));
+      expect(builtins.reduce((sum, [, bytes]) => sum + bytes, 0), JSON.stringify(builtins)).toBeLessThan(200 * 16);
       // The page half's own code, once optimised (as the engine's other zero-allocation tests sample).
       const allocated = await allocationsIn(/render\/core\/worker\/(packetFeed|pageFrame|pageUploads)\.ts/, () => {
         for (let i = 0; i < 200; i++) frame();
