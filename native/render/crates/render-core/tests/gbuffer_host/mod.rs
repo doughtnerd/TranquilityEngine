@@ -1,0 +1,628 @@
+//! A World-less scene for the geometry pass's tests (task C7b), written through the core's writers as the TypeScript
+//! writer writes it (in place, the dirty bit, the log: ruling R40): meshes uploaded through `passes::mesh_alloc` and
+//! `mesh_commit`, materials, batches, drawables, camera views and their geometry pass rows (kind 7) on frames with
+//! `frame_flags::CORE_FRAME`, planned by the product's `frame::plan` (batching and the cull real) and drawn by
+//! `frame::execute_frame`. [`Watched`] wraps the null device to keep each render pass's commands, which the null
+//! device's log does not (viewports, scissors, bind groups and their offsets): the test's own device.
+
+#![allow(dead_code)]
+
+#[path = "../common/mod.rs"]
+pub mod common;
+
+use std::any::Any;
+use std::cell::Cell;
+
+use render_abi::tables::{
+    batch_flags, drawable_flags, frame_flags, material_surface, mesh_flags, mesh_index_format,
+    mesh_vertex_layout, pass_kind, surface_flags,
+};
+use render_abi::{Batch, Drawable, Material, Mesh, Pass, Submesh, View};
+use render_core::{frame, passes, scene, Capacities, Core, FrameSettings, Status};
+use render_device::{
+    BindGroupDesc, BindGroupId, BindGroupLayoutDesc, BindGroupLayoutId, BufferDesc, BufferId, Caps,
+    Device, DeviceResult, EncoderId, PassCommand, PipelineId, PipelineState, RenderPassDesc,
+    RenderPipelineDesc, SamplerDesc, SamplerId, ShaderDesc, ShaderId, SurfaceDesc, SurfaceId,
+    TextureDesc, TextureFormat, TextureId, TextureViewDesc, TextureViewId, TextureWrite, Timestamp,
+};
+use render_null::NullDevice;
+
+pub const DRAWABLE: u32 = 1;
+pub const BATCH: u32 = 2;
+pub const MESH: u32 = 3;
+pub const SUBMESH: u32 = 4;
+pub const MATERIAL: u32 = 5;
+pub const VIEWS: u32 = 7;
+pub const PASSES: u32 = 8;
+
+/// The one dirty group of the batch, mesh, submesh and material tables.
+const ALL: u8 = 1;
+
+/// The render pass the geometry pass records.
+pub const PASS_LABEL: &str = "gbuffer/draw/scene";
+
+/// The targets f1 writes (`View.geometry_targets`: view depth, normal, velocity, reflectivity, albedo).
+pub const F1_TARGETS: u16 = 0x37;
+
+/// A matrix that moves by `x` along X.
+pub fn at_x(x: f32) -> [f32; 16] {
+    let mut m = [0.0; 16];
+    m[0] = 1.0;
+    m[5] = 1.0;
+    m[10] = 1.0;
+    m[15] = 1.0;
+    m[12] = x;
+    m
+}
+
+/// A camera view: its rectangle (fractions from the bottom left), its planes (six of `a, b, c, d`, inside where
+/// `a·x + b·y + c·z + d ≥ 0`; zeros keep everything) and what targets it wants.
+#[derive(Clone, Copy, Debug)]
+pub struct ViewRow {
+    pub rect: [f32; 4],
+    pub planes: [f32; 24],
+    pub targets: u16,
+}
+
+impl ViewRow {
+    pub fn camera(rect: [f32; 4]) -> ViewRow {
+        ViewRow {
+            rect,
+            planes: [0.0; 24],
+            targets: F1_TARGETS,
+        }
+    }
+}
+
+pub struct Host {
+    pub core: Core,
+    pub capacities: Capacities,
+    pub views: Vec<ViewRow>,
+    /// Each drawable made and whether batching's columns were written for it.
+    made: Vec<(u32, u32)>,
+    listed: usize,
+    number: u32,
+}
+
+impl Host {
+    pub fn new() -> Host {
+        let capacities = Capacities {
+            drawables: 32,
+            batches: 16,
+            meshes: 16,
+            submeshes: 32,
+            materials: 16,
+            views: 4,
+            passes: 8,
+            instances: 64,
+            ranges: 64,
+            casters: 64,
+            log_rows: 64,
+            ..Capacities::default()
+        };
+        let mut core = common::core();
+        core.graph.set_surface_size(640, 360);
+        Host {
+            core,
+            capacities,
+            views: Vec::new(),
+            made: Vec::new(),
+            listed: 0,
+            number: 0,
+        }
+    }
+
+    fn write<T>(&mut self, table: u32, column: usize, handle: u32, value: T, group: u8) {
+        let log_rows = self.capacities.log_rows;
+        common::write(
+            &mut self.core,
+            table,
+            column,
+            common::row(handle),
+            value,
+            group,
+            log_rows,
+        );
+    }
+
+    fn put<T>(&mut self, table: u32, column: usize, row: usize, value: T) {
+        // SAFETY: `cell` checked the row; each column is written with its own row type.
+        unsafe { common::cell::<T>(&mut self.core, table, column, row).write(value) };
+    }
+
+    fn alloc(&mut self, table: u32) -> u32 {
+        let handle = scene::try_alloc(&mut self.core.scene, table);
+        assert_ne!(handle, 0, "no row left in table {table}");
+        handle
+    }
+
+    /// `frame_begin` (a core frame), then the rows the host writes every frame: the views and one geometry pass row
+    /// for each, in view order.
+    pub fn begin(&mut self) {
+        self.number += 1;
+        let settings = FrameSettings {
+            frame: self.number,
+            flags: frame_flags::CORE_FRAME,
+            view_count: self.views.len() as u16,
+            pass_count: self.views.len() as u16,
+            ..FrameSettings::default()
+        };
+        assert_eq!(
+            frame::frame_begin(&mut self.core, &self.capacities, &settings),
+            Status::Ok
+        );
+        let identity = at_x(0.0);
+        for (row, view) in self.views.clone().into_iter().enumerate() {
+            self.put(VIEWS, View::kind.index(), row, 0u8);
+            self.put(VIEWS, View::rect.index(), row, view.rect);
+            self.put(VIEWS, View::view_projection.index(), row, identity);
+            self.put(VIEWS, View::prev_view_projection.index(), row, identity);
+            self.put(VIEWS, View::view_matrix.index(), row, identity);
+            self.put(VIEWS, View::projection.index(), row, identity);
+            self.put(VIEWS, View::planes.index(), row, view.planes);
+            self.put(VIEWS, View::geometry_targets.index(), row, view.targets);
+            self.put(PASSES, Pass::kind.index(), row, pass_kind::GEOMETRY);
+            self.put(PASSES, Pass::which.index(), row, 0u8);
+            self.put(PASSES, Pass::flags.index(), row, 0u16);
+            self.put(PASSES, Pass::view.index(), row, row as u16);
+            self.put(PASSES, Pass::layer_mask_lo.index(), row, u32::MAX);
+            self.put(PASSES, Pass::layer_mask_hi.index(), row, u32::MAX);
+        }
+    }
+
+    /// A cube mesh (position, normal, UV; 32-bit indices), uploaded and committed on `device`.
+    pub fn cube<D: Device>(&mut self, device: &mut D) -> u32 {
+        let (vertices, indices) = cube();
+        let mesh = self.alloc(MESH);
+        let layout = mesh_vertex_layout::POSITION_NORMAL_UV;
+        self.write(MESH, Mesh::flags.index(), mesh, mesh_flags::LIVE, ALL);
+        let local = [-0.5f32, -0.5, -0.5, 0.5, 0.5, 0.5];
+        self.write(MESH, Mesh::local_bounds.index(), mesh, local, ALL);
+        self.write(MESH, Mesh::vertex_layout.index(), mesh, layout, ALL);
+        self.write(
+            MESH,
+            Mesh::index_format.index(),
+            mesh,
+            mesh_index_format::U32,
+            ALL,
+        );
+        self.write(MESH, Mesh::vertex_count.index(), mesh, 24u32, ALL);
+        self.write(MESH, Mesh::index_count.index(), mesh, 36u32, ALL);
+        let vertex_bytes = vertices.len() * 4;
+        let room = passes::mesh_alloc(
+            &mut self.core.passes,
+            mesh,
+            vertex_bytes as u32,
+            (indices.len() * 4) as u32,
+            u32::from(layout),
+        );
+        assert!(!room.is_null(), "room for the cube");
+        // SAFETY: the core made room for the vertex bytes and, from the next 4-byte boundary, the index bytes.
+        unsafe {
+            let at = room.cast::<f32>();
+            for (i, &value) in vertices.iter().enumerate() {
+                at.add(i).write(value);
+            }
+            let at = room.add(vertex_bytes.next_multiple_of(4)).cast::<u32>();
+            for (i, &index) in indices.iter().enumerate() {
+                at.add(i).write(index);
+            }
+        }
+        passes::mesh_commit(&mut self.core.passes, device, mesh);
+        mesh
+    }
+
+    /// A material the core frame can draw, of surface `surface` (`material_surface`) and flags `flags`.
+    pub fn material(&mut self, surface: u8, flags: u8) -> u32 {
+        let material = self.alloc(MATERIAL);
+        self.write(MATERIAL, Material::surface.index(), material, surface, ALL);
+        self.write(MATERIAL, Material::flags.index(), material, flags, ALL);
+        let cutoff = if surface == material_surface::CUTOUT {
+            0.5f32
+        } else {
+            0.0
+        };
+        self.write(
+            MATERIAL,
+            Material::alpha_cutoff.index(),
+            material,
+            cutoff,
+            ALL,
+        );
+        self.write(
+            MATERIAL,
+            Material::base_color.index(),
+            material,
+            [1.0f32; 4],
+            ALL,
+        );
+        self.write(MATERIAL, Material::roughness.index(), material, 1.0f32, ALL);
+        self.write(
+            MATERIAL,
+            Material::normal_scale.index(),
+            material,
+            1.0f32,
+            ALL,
+        );
+        self.write(
+            MATERIAL,
+            Material::uv_transform.index(),
+            material,
+            [1.0f32, 1.0, 0.0, 0.0],
+            ALL,
+        );
+        self.write(
+            MATERIAL,
+            Material::surface_flags.index(),
+            material,
+            surface_flags::CORE_COMPOSES,
+            ALL,
+        );
+        material
+    }
+
+    /// A batch of `mesh`'s whole cube (one submesh) drawn with `material`.
+    pub fn batch(&mut self, mesh: u32, material: u32) -> u32 {
+        let submesh = self.alloc(SUBMESH);
+        self.write(SUBMESH, Submesh::index_start.index(), submesh, 0u32, ALL);
+        self.write(SUBMESH, Submesh::index_count.index(), submesh, 36u32, ALL);
+        self.write(SUBMESH, Submesh::material_slot.index(), submesh, 0u16, ALL);
+        let batch = self.alloc(BATCH);
+        self.write(BATCH, Batch::flags.index(), batch, batch_flags::LIVE, ALL);
+        self.write(BATCH, Batch::mesh.index(), batch, mesh, ALL);
+        self.write(BATCH, Batch::material.index(), batch, material, ALL);
+        let first = common::row(submesh) as u32;
+        self.write(BATCH, Batch::submesh_first.index(), batch, first, ALL);
+        self.write(BATCH, Batch::submesh_count.index(), batch, 1u16, ALL);
+        self.write(BATCH, Batch::material_count.index(), batch, 1u16, ALL);
+        batch
+    }
+
+    /// A drawable of `batch` at `world`.
+    pub fn drawable(&mut self, batch: u32, world: [f32; 16]) -> u32 {
+        let handle = self.alloc(DRAWABLE);
+        let mesh: u32 = common::read(
+            &mut self.core,
+            BATCH,
+            Batch::mesh.index(),
+            common::row(batch),
+        );
+        let flags = drawable_flags::LIVE | drawable_flags::VISIBLE;
+        self.write(
+            DRAWABLE,
+            Drawable::flags.index(),
+            handle,
+            flags,
+            common::group("FLAGS"),
+        );
+        self.write(
+            DRAWABLE,
+            Drawable::mesh.index(),
+            handle,
+            mesh,
+            common::group("MESH"),
+        );
+        self.write(
+            DRAWABLE,
+            Drawable::world.index(),
+            handle,
+            world,
+            common::group("TRANSFORM"),
+        );
+        self.made.push((handle, batch));
+        handle
+    }
+
+    /// The frame's plan by the product's `plan`, after each new drawable gets what batching reads: every layer, no
+    /// visibility slot, a `sort_id` in the order made, its batch at every level.
+    pub fn plan(&mut self) {
+        let log_rows = self.capacities.log_rows;
+        let (flags, mesh) = (common::group("FLAGS"), common::group("MESH"));
+        for at in self.listed..self.made.len() {
+            let (handle, batch) = self.made[at];
+            let row = common::row(handle);
+            let batches = [common::row(batch) as u32; 8];
+            let core = &mut self.core;
+            let w = |core: &mut Core, column: usize, value: u32, group: u8| {
+                common::write(core, DRAWABLE, column, row, value, group, log_rows)
+            };
+            w(core, Drawable::layer_mask.index(), u32::MAX, flags);
+            w(core, Drawable::vis_slot.index(), u32::MAX, flags);
+            w(core, Drawable::sort_id.index(), at as u32 + 1, flags);
+            let level = Drawable::level_batch.index();
+            common::write(core, DRAWABLE, level, row, batches, mesh, log_rows);
+            let caster = Drawable::caster_batch.index();
+            common::write(core, DRAWABLE, caster, row, batches, mesh, log_rows);
+        }
+        self.listed = self.made.len();
+        frame::plan(&mut self.core);
+    }
+
+    /// `execute_frame` on `device`.
+    pub fn execute<D: Device>(&mut self, device: &mut D) {
+        assert_eq!(frame::execute_frame(&mut self.core, device, 0), Status::Ok);
+    }
+
+    /// A whole frame: begin, plan, execute.
+    pub fn frame<D: Device>(&mut self, device: &mut D) {
+        self.begin();
+        self.plan();
+        self.execute(device);
+    }
+}
+
+/// A unit cube around the origin in the layout with normals and a UV set: 24 vertices and 36 indices, each face wound
+/// clockwise seen from outside (the engine's winding).
+pub fn cube() -> (Vec<f32>, Vec<u32>) {
+    const FACES: [([f32; 3], [f32; 3], [f32; 3]); 6] = [
+        ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]),
+        ([-1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]),
+        ([0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]),
+        ([0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]),
+        ([0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
+        ([0.0, 0.0, -1.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]),
+    ];
+    let mut vertices = Vec::new();
+    let mut indices = Vec::new();
+    for (face, (n, u, v)) in FACES.iter().enumerate() {
+        for (s, t) in [(-1.0f32, -1.0f32), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+            for axis in 0..3 {
+                vertices.push(0.5 * (n[axis] + s * u[axis] + t * v[axis]));
+            }
+            vertices.extend_from_slice(n);
+            vertices.extend_from_slice(&[0.5 * (s + 1.0), 0.5 * (t + 1.0)]);
+        }
+        let base = 4 * face as u32;
+        indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+    }
+    (vertices, indices)
+}
+
+/// One view's part of a recorded render pass: from its viewport to the next.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SeenView {
+    /// x, y, width, height.
+    pub viewport: [f32; 4],
+    pub scissor: [u32; 4],
+    /// The view group's dynamic offset (the view's record).
+    pub view_offset: Option<u32>,
+    /// Each draw: its pipeline, its first instance and its instance count.
+    pub draws: Vec<(PipelineId, u32, u32)>,
+}
+
+/// A recorded render pass: its label and its commands.
+#[derive(Clone, Debug)]
+pub struct SeenPass {
+    pub label: String,
+    pub commands: Vec<PassCommand>,
+    pub offsets: Vec<u32>,
+}
+
+impl SeenPass {
+    /// The pass's views, split at each viewport.
+    pub fn views(&self) -> Vec<SeenView> {
+        let mut views: Vec<SeenView> = Vec::new();
+        let mut pipeline = PipelineId::NULL;
+        for command in &self.commands {
+            match *command {
+                PassCommand::SetViewport {
+                    x,
+                    y,
+                    width,
+                    height,
+                    ..
+                } => views.push(SeenView {
+                    viewport: [x, y, width, height],
+                    ..SeenView::default()
+                }),
+                PassCommand::SetScissor {
+                    x,
+                    y,
+                    width,
+                    height,
+                } => views.last_mut().unwrap().scissor = [x, y, width, height],
+                PassCommand::SetBindGroup {
+                    index: 0,
+                    offset_first,
+                    offset_count: 1,
+                    ..
+                } => {
+                    views.last_mut().unwrap().view_offset =
+                        Some(self.offsets[offset_first as usize])
+                }
+                PassCommand::SetPipeline(id) => pipeline = id,
+                PassCommand::DrawIndexed {
+                    first_instance,
+                    instance_count,
+                    ..
+                } => {
+                    views
+                        .last_mut()
+                        .unwrap()
+                        .draws
+                        .push((pipeline, first_instance, instance_count))
+                }
+                _ => {}
+            }
+        }
+        views
+    }
+}
+
+thread_local! {
+    /// Whether a call into [`Watched`] is running on this thread (an allocation counter leaves those out).
+    pub static IN_DEVICE: Cell<bool> = const { Cell::new(false) };
+}
+
+/// The null device, with every geometry render pass's commands kept. Every call marks [`IN_DEVICE`] while it runs, so
+/// an allocation test counts the core's allocations and not the recording device's.
+pub struct Watched {
+    pub inner: NullDevice,
+    pub passes: Vec<SeenPass>,
+}
+
+impl Watched {
+    pub fn new() -> Watched {
+        Watched {
+            inner: NullDevice::new(),
+            passes: Vec::new(),
+        }
+    }
+
+    /// The geometry passes recorded since the last call.
+    pub fn take(&mut self) -> Vec<SeenPass> {
+        std::mem::take(&mut self.passes)
+    }
+}
+
+/// Runs `call` with [`IN_DEVICE`] set.
+fn quiet<R>(call: impl FnOnce() -> R) -> R {
+    let was = IN_DEVICE.with(|flag| flag.replace(true));
+    let out = call();
+    IN_DEVICE.with(|flag| flag.set(was));
+    out
+}
+
+impl Device for Watched {
+    fn caps(&self) -> Caps {
+        quiet(|| self.inner.caps())
+    }
+    fn epoch(&self) -> u32 {
+        quiet(|| self.inner.epoch())
+    }
+    fn poll(&mut self) {
+        quiet(|| self.inner.poll())
+    }
+    fn buffer_create(&mut self, desc: &BufferDesc<'_>) -> DeviceResult<BufferId> {
+        quiet(|| self.inner.buffer_create(desc))
+    }
+    fn buffer_write(&mut self, buffer: BufferId, offset: u64, data: &[u8]) -> DeviceResult<()> {
+        quiet(|| self.inner.buffer_write(buffer, offset, data))
+    }
+    fn buffer_destroy(&mut self, buffer: BufferId) {
+        quiet(|| self.inner.buffer_destroy(buffer))
+    }
+    fn texture_create(&mut self, desc: &TextureDesc<'_>) -> DeviceResult<TextureId> {
+        quiet(|| self.inner.texture_create(desc))
+    }
+    fn texture_write(
+        &mut self,
+        texture: TextureId,
+        write: &TextureWrite,
+        data: &[u8],
+    ) -> DeviceResult<()> {
+        quiet(|| self.inner.texture_write(texture, write, data))
+    }
+    fn texture_view_create(
+        &mut self,
+        texture: TextureId,
+        desc: &TextureViewDesc<'_>,
+    ) -> DeviceResult<TextureViewId> {
+        quiet(|| self.inner.texture_view_create(texture, desc))
+    }
+    fn texture_import(
+        &mut self,
+        slot: u32,
+        source: &dyn Any,
+        desc: Option<&TextureDesc<'_>>,
+    ) -> DeviceResult<TextureId> {
+        quiet(|| self.inner.texture_import(slot, source, desc))
+    }
+    fn texture_imported(&self, slot: u32) -> Option<TextureId> {
+        quiet(|| self.inner.texture_imported(slot))
+    }
+    fn texture_view_destroy(&mut self, view: TextureViewId) {
+        quiet(|| self.inner.texture_view_destroy(view))
+    }
+    fn texture_destroy(&mut self, texture: TextureId) {
+        quiet(|| self.inner.texture_destroy(texture))
+    }
+    fn sampler_create(&mut self, desc: &SamplerDesc<'_>) -> DeviceResult<SamplerId> {
+        quiet(|| self.inner.sampler_create(desc))
+    }
+    fn sampler_destroy(&mut self, sampler: SamplerId) {
+        quiet(|| self.inner.sampler_destroy(sampler))
+    }
+    fn shader_create(&mut self, desc: &ShaderDesc<'_>) -> DeviceResult<ShaderId> {
+        quiet(|| self.inner.shader_create(desc))
+    }
+    fn shader_destroy(&mut self, shader: ShaderId) {
+        quiet(|| self.inner.shader_destroy(shader))
+    }
+    fn bind_group_layout_create(
+        &mut self,
+        desc: &BindGroupLayoutDesc<'_>,
+    ) -> DeviceResult<BindGroupLayoutId> {
+        quiet(|| self.inner.bind_group_layout_create(desc))
+    }
+    fn bind_group_layout_destroy(&mut self, layout: BindGroupLayoutId) {
+        quiet(|| self.inner.bind_group_layout_destroy(layout))
+    }
+    fn bind_group_create(&mut self, desc: &BindGroupDesc<'_>) -> DeviceResult<BindGroupId> {
+        quiet(|| self.inner.bind_group_create(desc))
+    }
+    fn bind_group_destroy(&mut self, group: BindGroupId) {
+        quiet(|| self.inner.bind_group_destroy(group))
+    }
+    fn render_pipeline_request(
+        &mut self,
+        desc: &RenderPipelineDesc<'_>,
+    ) -> DeviceResult<PipelineId> {
+        quiet(|| self.inner.render_pipeline_request(desc))
+    }
+    fn render_pipeline_state(&self, pipeline: PipelineId) -> PipelineState {
+        quiet(|| self.inner.render_pipeline_state(pipeline))
+    }
+    fn pipeline_error(&self, pipeline: PipelineId) -> Option<&str> {
+        self.inner.pipeline_error(pipeline)
+    }
+    fn render_pipeline_destroy(&mut self, pipeline: PipelineId) {
+        quiet(|| self.inner.render_pipeline_destroy(pipeline))
+    }
+    fn encoder_begin(&mut self, label: &str) -> DeviceResult<EncoderId> {
+        quiet(|| self.inner.encoder_begin(label))
+    }
+    fn render_pass(
+        &mut self,
+        encoder: EncoderId,
+        desc: &RenderPassDesc<'_>,
+        commands: &[PassCommand],
+        dynamic_offsets: &[u32],
+    ) -> DeviceResult<()> {
+        quiet(|| {
+            if desc.label == PASS_LABEL {
+                self.passes.push(SeenPass {
+                    label: String::from(desc.label),
+                    commands: commands.to_vec(),
+                    offsets: dynamic_offsets.to_vec(),
+                });
+            }
+            self.inner
+                .render_pass(encoder, desc, commands, dynamic_offsets)
+        })
+    }
+    fn submit(&mut self, encoder: EncoderId) -> DeviceResult<()> {
+        quiet(|| self.inner.submit(encoder))
+    }
+    fn frame_end(&mut self) -> DeviceResult<()> {
+        quiet(|| self.inner.frame_end())
+    }
+    fn surface_create(&mut self, target: &dyn Any) -> DeviceResult<SurfaceId> {
+        quiet(|| self.inner.surface_create(target))
+    }
+    fn surface_format(&self, surface: SurfaceId) -> DeviceResult<TextureFormat> {
+        quiet(|| self.inner.surface_format(surface))
+    }
+    fn surface_configure(&mut self, surface: SurfaceId, desc: &SurfaceDesc) -> DeviceResult<()> {
+        quiet(|| self.inner.surface_configure(surface, desc))
+    }
+    fn surface_acquire(&mut self, surface: SurfaceId) -> DeviceResult<TextureViewId> {
+        quiet(|| self.inner.surface_acquire(surface))
+    }
+    fn surface_destroy(&mut self, surface: SurfaceId) {
+        quiet(|| self.inner.surface_destroy(surface))
+    }
+    fn timestamps_take(&mut self, out: &mut [Timestamp]) -> usize {
+        quiet(|| self.inner.timestamps_take(out))
+    }
+}
