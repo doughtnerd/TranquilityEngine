@@ -675,6 +675,44 @@ Human-days are estimates of a person's time, not agent time.
 - **Not cleaned up:** the worktrees and branches of the last three merged agents (a broad branch delete was refused;
   nothing was deleted). They are merged and can be removed.
 
+### CM2, wave 2 (2026-12-27)
+
+- **Check batch on wave 1 merged:** cargo 938 pass and the 10 known failures in `shadows_pass`; null-device 37;
+  typecheck clean; Vitest render and guards 2,811 pass. **Smoke spec 6 of 6 on a GPU**: the lost device recovers with
+  no error (F7b's fix holds), the worker's resize and pointer cases pass on their first run.
+- **J1, the shadow join** (about 2.5), merged: the 10 failures were the tests' own (no `MAIN` view, so the plan
+  wrote no cascade); they now drive the pass through the plan. Real disagreements it fixed: a draw the pass skips
+  (pipeline not ready, mesh missing, cutout unbound) left a layer cached empty: the pass now tells the plan to forget
+  it (Babylon's `drew(false)`); the plan read caster rows a core frame never sets, so it never saw a mover; the
+  device epoch reaches the plan at attach; the feed's timing equals Babylon's frame by frame. Cargo 952 pass, 0 fail.
+- **V1b with C-f** (about 2.5), merged: Babylon floors a rectangle's x, y, width and height each and rounds a
+  camera's texture size; the core does the same. **The 13 % difference is a defect in Babylon's path:** it works out a
+  camera's projection before its target is bound, so every camera after the first projects with the canvas's aspect
+  (`cameraRig.ts` 297 to 307 never sets a perspective camera's aspect). The core is right and stays; the fixture's
+  README records the expected difference. Own sets: six (the graph's 64 resources a frame are the limit). The
+  `overlappingCameras` warning is retired. View depth is `R16Float` without `float32-filterable`.
+- **A host gap, coordinator's fix:** the host never wrote `FrameSettings.shadow_quality`, so the plan would write no
+  shadow row on a real World. Written now (`lightRows.ts` `tierShadows`). The steady-frame allocation test caught
+  that the first form made a number object a frame (a value read from a table of constants is boxed in the field; an
+  integer coercion fixed it): these tests are real, not noise.
+- **W5′, worker restart** (about 4.5), merged: a device lost in the worker recovers there and the page follows
+  (`deviceState`, frames in flight dropped, a full resync); an `error`, a failure after presenting, or 600 silent
+  page frames restart the worker, three times in a row at most, then the page's own surface. A transferred canvas
+  cannot be transferred again and input's listeners cannot move, so a new worker draws on a canvas laid over the
+  page's. **Smoke spec 9 of 9 on a GPU**, its three new cases included.
+- **W2, the page module** (about 3), merged: a worker page loads `myco_render_page.wasm` (83,617 bytes) in place of
+  a whole core (1,475,238). `render-page` compiles the core's `scene` source by path: a hidden coupling, a
+  `render-scene` crate is the fix (recorded, not done).
+- **H2, the harness's per-camera targets** (about 1.5), merged; the run on `cameras3d` is in progress.
+- **Ruling R90: task W11, bytes to the worker.** W2's inventory showed a World's mesh bytes and texture levels never
+  reach the worker's core and the LOD and visibility answers never come back: **a worker frame draws its background
+  only**, and the smoke case ("not mostly black") could not tell. No task in the plan covered it. W11 (Opus, about
+  3 days, an estimate) is running: bytes across, answers back in `framed`, the smoke case made to see meshes.
+- **The harness on `shadows3d`, both renderers: the core draws no shadow map on a real World** (four passes a
+  frame, no `shadow.cascades` texture, nothing said), though the unit tests pass end to end. Task J2 (Opus) is
+  finding what the host does not write; its first deliverable is a failing host test.
+- **Running:** D7′ (shadow filtering), C7a (local maps), J2, W11.
+
 ## Lessons
 
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
@@ -683,6 +721,11 @@ Human-days are estimates of a person's time, not agent time.
 - **A contract's prose and its constants can disagree** (kinds 5 and 6). Briefs say: the named constants win.
 - **The null device must refuse what a real device refuses** (dead layouts): a smoke case found in two minutes what
   the unit tests had passed.
+- **A Rust test that writes its own rows proves the pass, not the feature.** Twice now (the join, then the real
+  World) everything passed below the host and nothing drew above it. Every feature gets one host-level test on the
+  null build from a real World, written before the tasks branch.
+- **"Not black" is not a picture check.** A smoke case that would pass on a cleared canvas checks nothing about
+  drawing; compare against the same frame from the path that is known to draw.
 - **Never delete branches by a pattern** in a repository other sessions share: by exact name only.
 - **A fixture that uses only what a milestone draws** (the studio light off, no post) turned a comparison that
   could not tell a missing feature from a defect into one that found two defects in an hour (the clear colour's
