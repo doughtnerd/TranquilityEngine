@@ -92,7 +92,7 @@ use render_abi::{
 };
 
 mod camera;
-mod math;
+pub(crate) mod math;
 
 use camera::{camera_view, CameraIn};
 
