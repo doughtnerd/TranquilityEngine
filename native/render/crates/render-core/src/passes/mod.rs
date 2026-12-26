@@ -201,14 +201,18 @@ pub fn execute_core_frame<D: Device>(
             Pass::Gbuffer => {
                 gbuffer::setup(&mut state.gbuffer, &state.scene, graph, frame, pipelines)
             }
-            Pass::Colour => colour::setup(&mut state.colour, &state.scene, graph, frame, pipelines),
+            Pass::Colour => {
+                // before the colour pass packs its `Shadows` block: the cascade pass filled its receiver in its
+                // own setup (it is earlier in `CORE_FRAME`), so the block is this frame's, not the last one's
+                colour::receive_shadows(&mut state.colour, shadows::receiver(&state.shadows));
+                colour::setup(&mut state.colour, &state.scene, graph, frame, pipelines)
+            }
             Pass::Tonemap => tonemap::setup(&mut state.tonemap, graph, frame, pipelines),
             Pass::Present => present::setup(&mut state.present, graph, frame, pipelines),
             Pass::Cascades => {}
         }
         *span = graph.since(mark);
     }
-    colour::receive_shadows(&mut state.colour, shadows::receiver(&state.shadows));
     let status = graph::compile(graph, frame, gpu, device);
     if !status.is_ok() {
         return status;

@@ -1658,8 +1658,8 @@ name, type, place and index; one record grew at its end (`PlanSummary`), one too
   (the cascaded lights' depth array, a layer a cascade), 2 `shadow.spot` (a layer a spot light), 3 `shadow.point` (a
   layer a point light's face); 0 `IMPORT` for every hybrid row (whose `target_slot` and `source_slot` stay import
   slots) and rows of kinds 0, 1 and 7. On a core frame `target_slot` and `source_slot` are 0 and `target_layer` and
-  `source_layer` are the named target's layer and its cache's (kind 5 saves `target_layer` into `source_layer`, kind 6
-  restores it). The cascade view row's `light` is the light table row on a core frame, its `layer` the graph target's
+  `source_layer` are the named target's layer and its cache's (kind 5, `CACHE_RESTORE`, copies the cache's `source_layer` back into `target_layer`; kind 6,
+  `CACHE_SAVE`, copies `target_layer` into the cache's `source_layer`). The cascade view row's `light` is the light table row on a core frame, its `layer` the graph target's
   layer, its `texture_slot` 0.
 - **The cascade's split.** **`CascadeView.split`** (17, f32×2, cold): the cascade's near and far distance in metres
   along the view space +Z of the view the cascades follow (the frame's first view row with `view_flags::MAIN`), so `y`
