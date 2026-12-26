@@ -1229,6 +1229,8 @@ Through the interfaces callers use: `cargo test` over `render-null` for the core
 
 ## 11. Task table
 
+*(2026-12-25, ADR 0834: the stages after (b) — §11.5, §11.6.1 and their totals — are revised by [core-frame.md](core-frame.md), which holds the task table now in force for them.)*
+
 Levels: J junior, M mid, S senior. "pw" = 5 person-days. Tasks are 2 to 5 days. Estimates are mine; the basis is "solo with agents", as ADR 0545's. **What each stage removes of Babylon's cost, what remains, and the expected renderer CPU
 at each gate are in `architecture.md`'s stage cost table (R18, §7); this file does not repeat that arithmetic.** In short, as that table has it: the proof and (b) remove per-object-per-frame work only; (c) removes per-draw and per-pass work for the passes it moves;
 (d) removes the rest of Babylon's per-object, per-pass and per-draw work; what remains is the WebGPU call per draw, the TypeScript writers, plugin features and UI.
