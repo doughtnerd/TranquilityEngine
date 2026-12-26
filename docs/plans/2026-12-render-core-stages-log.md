@@ -11,6 +11,9 @@ The log of [the plan](2026-12-render-core-stages.md). Newest section last. Human
 - Standing: each milestone is merged to local `master` when its checks pass; nothing is pushed; browser specs run at
   milestone end; "unless it's a significant slowdown, we should always prefer simd"; no quality traded for speed.
 
+- **Cuts to go faster (2026-12-25, wave 6):** asked "Can we cut any work to progress faster? For example, redundant testing, timing, benchmarking, etc?"; to the five proposed, "Yes, apply those cuts and size the larger lever". The five are in the plan's section 3: two timed rows a stage, every default stays off, merge checks once a batch, no separate timing of the core's LOD selection, both browser projects baselined at a milestone's start. The larger lever (fewer hand-over stages with Babylon) is being sized, not decided.
+- **Progress reports name the stages still to come** (2026-12-25): "if stage b is being built, is that the last stage or is there more? What are they?"
+
 ## Baseline (2026-12-25, `48f9ddb28`, quiet machine)
 
 - `npm test`: 1,940 files, 19,472 tests pass, 7 skipped, none failing, 186 s.

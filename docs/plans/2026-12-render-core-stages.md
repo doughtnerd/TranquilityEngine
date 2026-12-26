@@ -48,7 +48,27 @@ in two calendar days by agents, and no calendar factor is derived from that.
 
 ## 3. What shippable means
 
-Every merge into the branch passes:
+**The owner's cuts (2026-12-25, "Yes, apply those cuts"), which change what follows in this section and the gates of
+section 4 from wave 6 on:**
+
+1. **A stage's gate times two rows, not the table:** Night City and the tech demo at High, a control launch and the A/B
+   loads each, as a tripwire. The full table (every sample at every tier) is run only when a default is about to turn
+   on.
+2. **Every default stays off.** No row of a default table turns on at a stage's gate (B19 and the later flips wait);
+   defaults are proposed together, later, each with its full table. ADR 0832's "no row slower" is unchanged: it binds
+   when a flip is proposed.
+3. **Merge checks run once a batch.** A wave's tasks on disjoint files are merged in batches and the checks below run
+   once per batch; a failure is bisected over the batch's merges. The coordinator's lines and the wasm rebuild are
+   once per batch too.
+4. **The core's own LOD selection is not timed apart** (the log's finding about B14's design); it is timed when a
+   default is proposed.
+5. **Both browser projects are baselined at a milestone's start** (the regular and the slow one, on the milestone's
+   base), so a failure that predates the milestone is known before its exit.
+
+Kept: picture equality and the oracle tests, the agents' unit tests, the independent review of each wave, and the
+smoke spec at each wave's merge.
+
+Every merge into the branch passes (from wave 6 on: every batch of merges, cut 3):
 
 - `npx tsc --noEmit` (with `NODE_OPTIONS=--max-old-space-size=6144`) and `npm run check:filenames`;
 - the Vitest files of the modules it changed, the guard tests (`src/engine/tests/babylonImports.test.ts`,
@@ -309,6 +329,10 @@ Launch order: B3, C2, B14's harness rows (T8), then B8, B10, B12, A10, C3.
 | C25 | a finding in the log; it reads `render-wgpu` and edits nothing in this wave |
 
 ### Wave 6, the gate (the coordinator, a quiet machine; 3 + 2 raw days)
+
+**After the owner's cuts (section 3):** B14 is two rows (Night City and the tech demo at High); B19 turns nothing on
+and its table waits for the full run; SM3's exit is those two readings, B13's run, the browser suite and the report.
+The paragraph below is the plan as first written.
 
 First, with no agent running: the browser suite with the lists forced on and with them off, and B13's 2 GB run.
 Then B14: the interleaved A/B over every sample and tier, both arms, toggled inside one page, on the built player in Edge.
