@@ -6,7 +6,7 @@
  *
  * | Stat | On the core frame |
  * |---|---|
- * | `passMs` | the newest frame's `PassTime` records in the results ring, by name (`PassRecord.ts`: `core / geometry`, `core / colour`, `core / tonemap`, `core / present`), ms; one record object for the part's life, its values changing |
+ * | `passMs` | the newest frame's `PassTime` records in the results ring, by name (`PassRecord.ts`: `core / geometry`, `core / colour`, `core / tonemap`, `core / present`, a shadow map's `core / shadow<i>`, and the kinds' passes of CM3, `core / skin`, `instanceCull`, `pyramid`, `clustersEarly`, `clustersLate`, `clusterShadowCull`, `crowdShadowCull`, `crowds`, `terrain`, `terrainDetails`, `hairPrepass`), ms; one record object for the part's life, its values changing |
  * | `gpuMs` | the sum of those passes, ms, a few frames late (the device reads its timestamp queries back frames after the frame) |
  * | `drawCalls`, `triangles` | what Babylon's mean (`FrameStats`: in every pass this frame; `babylon/drawCounter.ts`): the device draws every pass of the frame issued (the shadow maps, geometry, colour, tone map, present), one a draw command whatever its instances, and their triangles, every instance counted; a draw skipped for a pipeline not ready is not counted (task S1). `execute_frame` writes them into the summary (`PlanSummary.draw_calls`, `.triangles`), which `CoreHost.executeFrame` reads again after the call; 0 for a frame whose `execute_frame` did not answer `STATUS_OK` (no pass drew it whole) |
  * | `drawListsMs` | the plan's list stages (`Lists`, `Streams`, `Casters` of `stageUs`), ms (ADR 0830: the core fills it from its own plan time) |

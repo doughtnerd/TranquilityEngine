@@ -41,8 +41,6 @@ pub(super) fn resolve(source: &str, defined: &[&str]) -> Option<String> {
 
 /// [`resolve`] for a kind whose chunks are `hooks`: the `KIND_` conditionals and `#include <kind/...>` lines resolved
 /// by the rule of this file's head.
-// The caster passes call it once a kind draws through them (milestone CM3); until then only `resolve` does.
-#[allow(dead_code)]
 pub(super) fn resolve_with(source: &str, defined: &[&str], hooks: &Hooks) -> Option<String> {
     let mut out = String::new();
     let chunks: usize = Hook::ALL

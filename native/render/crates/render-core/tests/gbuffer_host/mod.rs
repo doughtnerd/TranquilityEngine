@@ -652,6 +652,33 @@ impl Device for Watched {
     fn render_pipeline_destroy(&mut self, pipeline: PipelineId) {
         quiet(|| self.inner.render_pipeline_destroy(pipeline))
     }
+    fn compute_pipeline_request(
+        &mut self,
+        desc: &render_device::ComputePipelineDesc<'_>,
+    ) -> DeviceResult<render_device::ComputePipelineId> {
+        quiet(|| self.inner.compute_pipeline_request(desc))
+    }
+    fn compute_pipeline_state(&self, pipeline: render_device::ComputePipelineId) -> PipelineState {
+        quiet(|| self.inner.compute_pipeline_state(pipeline))
+    }
+    fn compute_pipeline_error(&self, pipeline: render_device::ComputePipelineId) -> Option<&str> {
+        self.inner.compute_pipeline_error(pipeline)
+    }
+    fn compute_pipeline_destroy(&mut self, pipeline: render_device::ComputePipelineId) {
+        quiet(|| self.inner.compute_pipeline_destroy(pipeline))
+    }
+    fn compute_pass(
+        &mut self,
+        encoder: EncoderId,
+        desc: &render_device::ComputePassDesc<'_>,
+        commands: &[render_device::ComputeCommand],
+        dynamic_offsets: &[u32],
+    ) -> DeviceResult<()> {
+        quiet(|| {
+            self.inner
+                .compute_pass(encoder, desc, commands, dynamic_offsets)
+        })
+    }
     fn encoder_begin(&mut self, label: &str) -> DeviceResult<EncoderId> {
         quiet(|| self.inner.encoder_begin(label))
     }
