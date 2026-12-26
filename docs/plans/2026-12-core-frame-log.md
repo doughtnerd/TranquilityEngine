@@ -1266,6 +1266,20 @@ their own entries above.
   **Task S0e** (the seam's fixes: the strongest model, S0c's author) takes 1 to 5, 7, 9, 10, 12, 13 and writes
   proposals for 8 and 11, with the ruling "the crossfade is a template feature, not a kind"; **task T2**
   (Sonnet) gives the host one shared table of pass and key names (6). Wave 1 branches after both.
+- **S0c on the GPU (the player rebuilt):** the smoke and device specs **12 pass, 1 skipped (2.2 min)**; on
+  `instances3d`, `terrain3d` and `skinned3d` every "core vs Babylon" and "core vs core" row of the report is
+  the row of the run before S0c, character for character (Babylon's noise floor is zero there, so an unchanged
+  row is an unchanged picture of the core). `shadows3d --sets plain`: the sun's plain map still equal; five
+  rows changed, all the point light's face 0 at the cache sequence's restore steps, **and the side that changed
+  is Babylon's:** the core's passes and its core-against-core rows are the earlier run's, while Babylon's face
+  was "redrawn, saved, movers drawn over it" then and "drawn over" (a load and two draws, the static casters
+  missing: 97 % of texels differ) now. A second run, with B2's two files reverted in the working tree for the
+  build, gave Babylon one state in load 1 and the other in load 2. **So it is not S0c, B1 or B2: Babylon's
+  point map decides from load to load whether a face is redrawn and saved at those steps** (CM2's finding "a
+  point face without a moving caster", now seen as load-to-load variance; the first run of the plain set had
+  drawn the lucky state twice). Recorded with the owner's open Babylon findings; local shadows are compared in
+  CM4, where the harness must hold or report this. Lesson: a row that changes is traced to the side that
+  changed (the passes line says which) before a merge is suspected.
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.
