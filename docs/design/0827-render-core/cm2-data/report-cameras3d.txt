@@ -1,14 +1,14 @@
-The reference harness, the core frame against Babylon's (task F6): 2026-12-26T09:34:14.769Z
-sample cameras3d; build C:\Users\chris\git\tranquility_engine\.claude\worktrees\scripting-gaps-a49e1a\test-results\cameras3d-export; browser msedge 159.0.4402.78; page 1280x720
+The reference harness, the core frame against Babylon's (task F6): 2026-12-26T10:24:43.296Z
+sample cameras3d; build C:\Users\chris\AppData\Local\Temp\claude\s\888978596943\scratchpad\exp-cameras3d; browser msedge 159.0.4402.78; page 1280x720
 held: the default World starts paused (bootstrap.worlds[0].timeScale 0): Time.time is 0 in every frame; the tier "Harness" is the default (no anti-aliasing, shadows, GI, dynamic resolution, crossfade, volumetrics or occlusion culling)
 arms: babylon 2 load(s), Graphics.quality Harness, renderCore extraction=false casterFeed=false cascades=false frame=false worker=false; core 2 load(s), Graphics.quality Harness, renderCore extraction=false casterFeed=false cascades=false frame=true worker=false
 stations: scene, yaw15; sets: geometry, colour; 2 capture(s) a station and set in each load; 120 presented frames held before a set's first capture, 30 between captures
 
 scene held: the same clock, camera poses and mesh renderer poses in every capture of a station
 noise floor near zero: yes, Babylon against Babylon is within §10.2 (i) at every target it made
-174 target file(s) of later captures deleted once compared (--keep-targets keeps them)
+270 target file(s) of later captures deleted once compared (--keep-targets keeps them)
 
-scene / geometry / camera 0:
+scene / geometry / camera 0 (the core: shares the surface's targets):
   depth: ABOVE THE NOISE FLOOR
     core vs Babylon:    mean 5.11e-8, max 0.014, 5.43e-4 % over 1.00e-5, depth 2.35e+5 steps (2 pairs)
     Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair); across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (2 pairs)
@@ -40,65 +40,83 @@ scene / geometry / camera 0:
     core vs core:       mean 0, max 0, 0 % over 1 (3 pairs)
     difference image:   diff/scene.geometry.cam0.gbuffer.albedo.png
 
-scene / geometry / camera 1:
-  depth: NOT COMPARABLE
+scene / geometry / camera 1 (the core: own targets (set 1)):
+  depth: ABOVE THE NOISE FLOOR
+    expected (fixtures/cameras3d/README.md): Babylon's path projects every camera after the first with the canvas's aspect (1.78), the core with the camera's rectangle's (1.68): this camera's contents differ in width by about 6 %; a Babylon defect, not the core's
+    core vs Babylon:    mean 1.14e-7, max 4.80e-3, 2.99e-3 % over 1.00e-5, depth 8.05e+4 steps (2 pairs)
     Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair); across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (2 pairs)
     core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (3 pairs)
-    note: a core-against-Babylon pair can't be compared: a 410x245x1 f32 image and a 409x245x1 f32 one can't be compared
-  gbuffer.view_depth: NOT COMPARABLE
+    difference image:   diff/scene.geometry.cam1.depth.png
+  gbuffer.view_depth: ABOVE THE NOISE FLOOR
+    expected (fixtures/cameras3d/README.md): Babylon's path projects every camera after the first with the canvas's aspect (1.78), the core with the camera's rectangle's (1.68): this camera's contents differ in width by about 6 %; a Babylon defect, not the core's
+    core vs Babylon:    mean 6.72e-5, max 3.2834, 0.1981 % over 1.00e-5 (2 pairs)
     Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1.00e-5 (1 pair); across loads mean 0, max 0, 0 % over 1.00e-5 (2 pairs)
     core vs core:       mean 0, max 0, 0 % over 1.00e-5 (3 pairs)
-    note: a core-against-Babylon pair can't be compared: a 410x245x1 f32 image and a 409x245x1 f32 one can't be compared
-  gbuffer.normal: NOT COMPARABLE
+    difference image:   diff/scene.geometry.cam1.gbuffer.view_depth.png
+  gbuffer.normal: ABOVE THE NOISE FLOOR
+    expected (fixtures/cameras3d/README.md): Babylon's path projects every camera after the first with the canvas's aspect (1.78), the core with the camera's rectangle's (1.68): this camera's contents differ in width by about 6 %; a Babylon defect, not the core's
+    core vs Babylon:    mean 1.57e-5, max 1.3486, 0.3166 % over 1.00e-5 (2 pairs)
     Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1.00e-5 (1 pair); across loads mean 0, max 0, 0 % over 1.00e-5 (2 pairs)
     core vs core:       mean 0, max 0, 0 % over 1.00e-5 (3 pairs)
-    note: a core-against-Babylon pair can't be compared: a 410x245x4 f32 image and a 409x245x4 f32 one can't be compared
-  gbuffer.velocity: NOT COMPARABLE
+    difference image:   diff/scene.geometry.cam1.gbuffer.normal.png
+  gbuffer.velocity: EQUAL WITHIN §10.2 (I)
+    expected (fixtures/cameras3d/README.md): Babylon's path projects every camera after the first with the canvas's aspect (1.78), the core with the camera's rectangle's (1.68): this camera's contents differ in width by about 6 %; a Babylon defect, not the core's
+    core vs Babylon:    mean 0, max 0, 0 % over 1.00e-5 (2 pairs)
     Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1.00e-5 (1 pair); across loads mean 0, max 0, 0 % over 1.00e-5 (2 pairs)
     core vs core:       mean 0, max 0, 0 % over 1.00e-5 (3 pairs)
-    note: a core-against-Babylon pair can't be compared: a 410x245x2 f32 image and a 409x245x2 f32 one can't be compared
-  gbuffer.reflectivity: NOT COMPARABLE
+    difference image:   diff/scene.geometry.cam1.gbuffer.velocity.png
+  gbuffer.reflectivity: ABOVE THE NOISE FLOOR
+    expected (fixtures/cameras3d/README.md): Babylon's path projects every camera after the first with the canvas's aspect (1.78), the core with the camera's rectangle's (1.68): this camera's contents differ in width by about 6 %; a Babylon defect, not the core's
+    core vs Babylon:    mean 3.88e-4, max 50, 2.99e-3 % over 1 (2 pairs)
     Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1 (1 pair); across loads mean 0, max 0, 0 % over 1 (2 pairs)
     core vs core:       mean 0, max 0, 0 % over 1 (3 pairs)
-    note: a core-against-Babylon pair can't be compared: a 410x245x4 u8 image and a 409x245x4 u8 one can't be compared
-  gbuffer.albedo: NOT COMPARABLE
+    difference image:   diff/scene.geometry.cam1.gbuffer.reflectivity.png
+  gbuffer.albedo: ABOVE THE NOISE FLOOR
+    expected (fixtures/cameras3d/README.md): Babylon's path projects every camera after the first with the canvas's aspect (1.78), the core with the camera's rectangle's (1.68): this camera's contents differ in width by about 6 %; a Babylon defect, not the core's
+    core vs Babylon:    mean 0.1578, max 79, 2.0458 % over 1 (2 pairs)
     Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1 (1 pair); across loads mean 0, max 0, 0 % over 1 (2 pairs)
     core vs core:       mean 0, max 0, 0 % over 1 (3 pairs)
-    note: a core-against-Babylon pair can't be compared: a 410x245x4 u8 image and a 409x245x4 u8 one can't be compared
+    difference image:   diff/scene.geometry.cam1.gbuffer.albedo.png
 
-scene / geometry / camera 2:
-  depth: ABOVE THE NOISE FLOOR
-    core vs Babylon:    mean 0.0113, max 0.0262, 93.6065 % over 1.00e-5, depth 4.40e+5 steps (2 pairs)
+scene / geometry / camera 2 (the core: own targets (set 2)):
+  depth: EQUAL WITHIN §10.2 (I)
+    expected (fixtures/cameras3d/README.md): Babylon's path projects every camera after the first with the canvas's aspect (1.78), the core with the camera's rectangle's (1.57): this camera's contents differ in width by about 13 %; a Babylon defect, not the core's
+    core vs Babylon:    mean 6.32e-10, max 5.96e-8, 0 % over 1.00e-5, depth 1 steps (2 pairs)
     Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair); across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (2 pairs)
     core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (3 pairs)
     difference image:   diff/scene.geometry.cam2.depth.png
-  gbuffer.view_depth: ABOVE THE NOISE FLOOR
-    core vs Babylon:    mean 211.041, max 994.9715, 93.6065 % over 1.00e-5 (2 pairs)
+  gbuffer.view_depth: EQUAL WITHIN §10.2 (I)
+    expected (fixtures/cameras3d/README.md): Babylon's path projects every camera after the first with the canvas's aspect (1.78), the core with the camera's rectangle's (1.57): this camera's contents differ in width by about 13 %; a Babylon defect, not the core's
+    core vs Babylon:    mean 1.51e-7, max 5.72e-6, 0 % over 1.00e-5 (2 pairs)
     Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1.00e-5 (1 pair); across loads mean 0, max 0, 0 % over 1.00e-5 (2 pairs)
     core vs core:       mean 0, max 0, 0 % over 1.00e-5 (3 pairs)
     difference image:   diff/scene.geometry.cam2.gbuffer.view_depth.png
   gbuffer.normal: ABOVE THE NOISE FLOOR
-    core vs Babylon:    mean 0.2567, max 1.9756, 93.6065 % over 1.00e-5 (2 pairs)
+    expected (fixtures/cameras3d/README.md): Babylon's path projects every camera after the first with the canvas's aspect (1.78), the core with the camera's rectangle's (1.57): this camera's contents differ in width by about 13 %; a Babylon defect, not the core's
+    core vs Babylon:    mean 1.01e-6, max 5.00e-3, 0.8333 % over 1.00e-5 (2 pairs)
     Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1.00e-5 (1 pair); across loads mean 0, max 0, 0 % over 1.00e-5 (2 pairs)
     core vs core:       mean 0, max 0, 0 % over 1.00e-5 (3 pairs)
     difference image:   diff/scene.geometry.cam2.gbuffer.normal.png
   gbuffer.velocity: EQUAL WITHIN §10.2 (I)
+    expected (fixtures/cameras3d/README.md): Babylon's path projects every camera after the first with the canvas's aspect (1.78), the core with the camera's rectangle's (1.57): this camera's contents differ in width by about 13 %; a Babylon defect, not the core's
     core vs Babylon:    mean 0, max 0, 0 % over 1.00e-5 (2 pairs)
     Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1.00e-5 (1 pair); across loads mean 0, max 0, 0 % over 1.00e-5 (2 pairs)
     core vs core:       mean 0, max 0, 0 % over 1.00e-5 (3 pairs)
     difference image:   diff/scene.geometry.cam2.gbuffer.velocity.png
-  gbuffer.reflectivity: ABOVE THE NOISE FLOOR
-    core vs Babylon:    mean 16.0857, max 178, 49.3006 % over 1 (2 pairs)
+  gbuffer.reflectivity: EQUAL WITHIN §10.2 (I)
+    expected (fixtures/cameras3d/README.md): Babylon's path projects every camera after the first with the canvas's aspect (1.78), the core with the camera's rectangle's (1.57): this camera's contents differ in width by about 13 %; a Babylon defect, not the core's
+    core vs Babylon:    mean 5.85e-5, max 1, 0 % over 1 (2 pairs)
     Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1 (1 pair); across loads mean 0, max 0, 0 % over 1 (2 pairs)
     core vs core:       mean 0, max 0, 0 % over 1 (3 pairs)
     difference image:   diff/scene.geometry.cam2.gbuffer.reflectivity.png
   gbuffer.albedo: ABOVE THE NOISE FLOOR
-    core vs Babylon:    mean 37.6307, max 255, 49.2974 % over 1 (2 pairs)
+    expected (fixtures/cameras3d/README.md): Babylon's path projects every camera after the first with the canvas's aspect (1.78), the core with the camera's rectangle's (1.57): this camera's contents differ in width by about 13 %; a Babylon defect, not the core's
+    core vs Babylon:    mean 0.5087, max 70, 7.4766 % over 1 (2 pairs)
     Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1 (1 pair); across loads mean 0, max 0, 0 % over 1 (2 pairs)
     core vs core:       mean 0, max 0, 0 % over 1 (3 pairs)
     difference image:   diff/scene.geometry.cam2.gbuffer.albedo.png
 
-yaw15 / geometry / camera 0:
+yaw15 / geometry / camera 0 (the core: shares the surface's targets):
   depth: ABOVE THE NOISE FLOOR
     core vs Babylon:    mean 9.20e-8, max 0.016, 2.17e-4 % over 1.00e-5, depth 2.68e+5 steps (2 pairs)
     Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair); across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (2 pairs)
@@ -130,169 +148,203 @@ yaw15 / geometry / camera 0:
     core vs core:       mean 0, max 0, 0 % over 1 (3 pairs)
     difference image:   diff/yaw15.geometry.cam0.gbuffer.albedo.png
 
-yaw15 / geometry / camera 1:
-  depth: NOT COMPARABLE
+yaw15 / geometry / camera 1 (the core: own targets (set 1)):
+  depth: ABOVE THE NOISE FLOOR
+    expected (fixtures/cameras3d/README.md): Babylon's path projects every camera after the first with the canvas's aspect (1.78), the core with the camera's rectangle's (1.68): this camera's contents differ in width by about 6 %; a Babylon defect, not the core's
+    core vs Babylon:    mean 2.19e-9, max 1.37e-6, 0 % over 1.00e-5, depth 23 steps (2 pairs)
     Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair); across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (2 pairs)
     core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (3 pairs)
-    note: a core-against-Babylon pair can't be compared: a 410x245x1 f32 image and a 409x245x1 f32 one can't be compared
-  gbuffer.view_depth: NOT COMPARABLE
+    difference image:   diff/yaw15.geometry.cam1.depth.png
+  gbuffer.view_depth: ABOVE THE NOISE FLOOR
+    expected (fixtures/cameras3d/README.md): Babylon's path projects every camera after the first with the canvas's aspect (1.78), the core with the camera's rectangle's (1.68): this camera's contents differ in width by about 6 %; a Babylon defect, not the core's
+    core vs Babylon:    mean 3.54e-7, max 5.46e-4, 0.4609 % over 1.00e-5 (2 pairs)
     Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1.00e-5 (1 pair); across loads mean 0, max 0, 0 % over 1.00e-5 (2 pairs)
     core vs core:       mean 0, max 0, 0 % over 1.00e-5 (3 pairs)
-    note: a core-against-Babylon pair can't be compared: a 410x245x1 f32 image and a 409x245x1 f32 one can't be compared
-  gbuffer.normal: NOT COMPARABLE
+    difference image:   diff/yaw15.geometry.cam1.gbuffer.view_depth.png
+  gbuffer.normal: ABOVE THE NOISE FLOOR
+    expected (fixtures/cameras3d/README.md): Babylon's path projects every camera after the first with the canvas's aspect (1.78), the core with the camera's rectangle's (1.68): this camera's contents differ in width by about 6 %; a Babylon defect, not the core's
+    core vs Babylon:    mean 1.42e-6, max 3.91e-3, 0.4092 % over 1.00e-5 (2 pairs)
     Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1.00e-5 (1 pair); across loads mean 0, max 0, 0 % over 1.00e-5 (2 pairs)
     core vs core:       mean 0, max 0, 0 % over 1.00e-5 (3 pairs)
-    note: a core-against-Babylon pair can't be compared: a 410x245x4 f32 image and a 409x245x4 f32 one can't be compared
-  gbuffer.velocity: NOT COMPARABLE
+    difference image:   diff/yaw15.geometry.cam1.gbuffer.normal.png
+  gbuffer.velocity: EQUAL WITHIN §10.2 (I)
+    expected (fixtures/cameras3d/README.md): Babylon's path projects every camera after the first with the canvas's aspect (1.78), the core with the camera's rectangle's (1.68): this camera's contents differ in width by about 6 %; a Babylon defect, not the core's
+    core vs Babylon:    mean 0, max 0, 0 % over 1.00e-5 (2 pairs)
     Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1.00e-5 (1 pair); across loads mean 0, max 0, 0 % over 1.00e-5 (2 pairs)
     core vs core:       mean 0, max 0, 0 % over 1.00e-5 (3 pairs)
-    note: a core-against-Babylon pair can't be compared: a 410x245x2 f32 image and a 409x245x2 f32 one can't be compared
-  gbuffer.reflectivity: NOT COMPARABLE
+    difference image:   diff/yaw15.geometry.cam1.gbuffer.velocity.png
+  gbuffer.reflectivity: EQUAL WITHIN §10.2 (I)
+    expected (fixtures/cameras3d/README.md): Babylon's path projects every camera after the first with the canvas's aspect (1.78), the core with the camera's rectangle's (1.68): this camera's contents differ in width by about 6 %; a Babylon defect, not the core's
+    core vs Babylon:    mean 1.29e-4, max 1, 0 % over 1 (2 pairs)
     Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1 (1 pair); across loads mean 0, max 0, 0 % over 1 (2 pairs)
     core vs core:       mean 0, max 0, 0 % over 1 (3 pairs)
-    note: a core-against-Babylon pair can't be compared: a 410x245x4 u8 image and a 409x245x4 u8 one can't be compared
-  gbuffer.albedo: NOT COMPARABLE
+    difference image:   diff/yaw15.geometry.cam1.gbuffer.reflectivity.png
+  gbuffer.albedo: ABOVE THE NOISE FLOOR
+    expected (fixtures/cameras3d/README.md): Babylon's path projects every camera after the first with the canvas's aspect (1.78), the core with the camera's rectangle's (1.68): this camera's contents differ in width by about 6 %; a Babylon defect, not the core's
+    core vs Babylon:    mean 0.1354, max 69, 1.7232 % over 1 (2 pairs)
     Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1 (1 pair); across loads mean 0, max 0, 0 % over 1 (2 pairs)
     core vs core:       mean 0, max 0, 0 % over 1 (3 pairs)
-    note: a core-against-Babylon pair can't be compared: a 410x245x4 u8 image and a 409x245x4 u8 one can't be compared
+    difference image:   diff/yaw15.geometry.cam1.gbuffer.albedo.png
 
-yaw15 / geometry / camera 2:
+yaw15 / geometry / camera 2 (the core: own targets (set 2)):
   depth: ABOVE THE NOISE FLOOR
-    core vs Babylon:    mean 0.0126, max 0.0277, 99.9479 % over 1.00e-5, depth 4.66e+5 steps (2 pairs)
+    expected (fixtures/cameras3d/README.md): Babylon's path projects every camera after the first with the canvas's aspect (1.78), the core with the camera's rectangle's (1.57): this camera's contents differ in width by about 13 %; a Babylon defect, not the core's
+    core vs Babylon:    mean 2.68e-7, max 0.0207, 1.06e-3 % over 1.00e-5, depth 3.48e+5 steps (2 pairs)
     Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair); across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (2 pairs)
     core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (3 pairs)
     difference image:   diff/yaw15.geometry.cam2.depth.png
   gbuffer.view_depth: ABOVE THE NOISE FLOOR
-    core vs Babylon:    mean 273.9804, max 996.1059, 100 % over 1.00e-5 (2 pairs)
+    expected (fixtures/cameras3d/README.md): Babylon's path projects every camera after the first with the canvas's aspect (1.78), the core with the camera's rectangle's (1.57): this camera's contents differ in width by about 13 %; a Babylon defect, not the core's
+    core vs Babylon:    mean 0.0106, max 995.1953, 16.8761 % over 1.00e-5 (2 pairs)
     Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1.00e-5 (1 pair); across loads mean 0, max 0, 0 % over 1.00e-5 (2 pairs)
     core vs core:       mean 0, max 0, 0 % over 1.00e-5 (3 pairs)
     difference image:   diff/yaw15.geometry.cam2.gbuffer.view_depth.png
   gbuffer.normal: ABOVE THE NOISE FLOOR
-    core vs Babylon:    mean 0.3757, max 1.9775, 100 % over 1.00e-5 (2 pairs)
+    expected (fixtures/cameras3d/README.md): Babylon's path projects every camera after the first with the canvas's aspect (1.78), the core with the camera's rectangle's (1.57): this camera's contents differ in width by about 13 %; a Babylon defect, not the core's
+    core vs Babylon:    mean 7.51e-6, max 1, 1.0193 % over 1.00e-5 (2 pairs)
     Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1.00e-5 (1 pair); across loads mean 0, max 0, 0 % over 1.00e-5 (2 pairs)
     core vs core:       mean 0, max 0, 0 % over 1.00e-5 (3 pairs)
     difference image:   diff/yaw15.geometry.cam2.gbuffer.normal.png
   gbuffer.velocity: EQUAL WITHIN §10.2 (I)
+    expected (fixtures/cameras3d/README.md): Babylon's path projects every camera after the first with the canvas's aspect (1.78), the core with the camera's rectangle's (1.57): this camera's contents differ in width by about 13 %; a Babylon defect, not the core's
     core vs Babylon:    mean 0, max 0, 0 % over 1.00e-5 (2 pairs)
     Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1.00e-5 (1 pair); across loads mean 0, max 0, 0 % over 1.00e-5 (2 pairs)
     core vs core:       mean 0, max 0, 0 % over 1.00e-5 (3 pairs)
     difference image:   diff/yaw15.geometry.cam2.gbuffer.velocity.png
   gbuffer.reflectivity: ABOVE THE NOISE FLOOR
-    core vs Babylon:    mean 20.331, max 178, 74.0412 % over 1 (2 pairs)
+    expected (fixtures/cameras3d/README.md): Babylon's path projects every camera after the first with the canvas's aspect (1.78), the core with the camera's rectangle's (1.57): this camera's contents differ in width by about 13 %; a Babylon defect, not the core's
+    core vs Babylon:    mean 4.81e-4, max 128, 1.06e-3 % over 1 (2 pairs)
     Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1 (1 pair); across loads mean 0, max 0, 0 % over 1 (2 pairs)
     core vs core:       mean 0, max 0, 0 % over 1 (3 pairs)
     difference image:   diff/yaw15.geometry.cam2.gbuffer.reflectivity.png
   gbuffer.albedo: ABOVE THE NOISE FLOOR
-    core vs Babylon:    mean 63.4496, max 255, 74.0529 % over 1 (2 pairs)
+    expected (fixtures/cameras3d/README.md): Babylon's path projects every camera after the first with the canvas's aspect (1.78), the core with the camera's rectangle's (1.57): this camera's contents differ in width by about 13 %; a Babylon defect, not the core's
+    core vs Babylon:    mean 0.5762, max 255, 8.5066 % over 1 (2 pairs)
     Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1 (1 pair); across loads mean 0, max 0, 0 % over 1 (2 pairs)
     core vs core:       mean 0, max 0, 0 % over 1 (3 pairs)
     difference image:   diff/yaw15.geometry.cam2.gbuffer.albedo.png
 
-scene / colour / camera 0:
+scene / colour / camera 0 (the core: shares the surface's targets):
   scene_colour: ABOVE THE NOISE FLOOR
     core vs Babylon:    mean 5.29e-4, max 0.3481, 9.0889 % over 1.00e-5 (2 pairs)
     Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1.00e-5 (1 pair); across loads mean 0, max 0, 0 % over 1.00e-5 (2 pairs)
     core vs core:       mean 0, max 0, 0 % over 1.00e-5 (3 pairs)
     difference image:   diff/scene.colour.cam0.scene_colour.png
   finish: ABOVE THE NOISE FLOOR
-    core vs Babylon:    mean 5.8123, max 219, 16.9376 % over 1, picture MAE 7.7498 levels and 14.6568 % over 8 (2 pairs)
+    expected (fixtures/cameras3d/README.md): Babylon's path projects every camera after the first with the canvas's aspect (1.78), the core with the camera's rectangle's: the canvas at this camera's rectangle holds camera 1 (1.68, its contents about 6 % narrower on Babylon's side) and camera 2 (1.57, its contents about 13 % narrower on Babylon's side); a Babylon defect, not the core's
+    core vs Babylon:    mean 1.5293, max 255, 7.9915 % over 1, picture MAE 2.039 levels and 5.0715 % over 8 (2 pairs)
     Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (1 pair); across loads mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (2 pairs)
     core vs core:       mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (3 pairs)
     difference image:   diff/scene.colour.cam0.finish.png
-    note: Babylon's is bgra8unorm, the core's rgba8unorm
     note: Babylon drew no finish texture: its canvas at the camera's rectangle stands for it
+    note: the core's canvas at the camera's rectangle stands for its finish (a later camera is drawn over it there, as on Babylon's canvas)
   canvas: ABOVE THE NOISE FLOOR
-    core vs Babylon:    mean 1.7152, max 255, 8.3012 % over 1, picture MAE 2.2869 levels and 5.48 % over 8 (2 pairs)
+    expected (fixtures/cameras3d/README.md): Babylon's path projects every camera after the first with the canvas's aspect (1.78), the core with the camera's rectangle's: the canvas holds camera 1 (1.68, its contents about 6 % narrower on Babylon's side) and camera 2 (1.57, its contents about 13 % narrower on Babylon's side); a Babylon defect, not the core's
+    core vs Babylon:    mean 1.5293, max 255, 7.9915 % over 1, picture MAE 2.039 levels and 5.0715 % over 8 (2 pairs)
     Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (1 pair); across loads mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (2 pairs)
     core vs core:       mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (3 pairs)
     difference image:   diff/scene.colour.cam0.canvas.png
 
-scene / colour / camera 1:
+scene / colour / camera 1 (the core: own targets (set 1)):
   scene_colour: MISSING ON BABYLON'S SIDE
+    expected (fixtures/cameras3d/README.md): Babylon's path projects every camera after the first with the canvas's aspect (1.78), the core with the camera's rectangle's (1.68): this camera's contents differ in width by about 6 %; a Babylon defect, not the core's
     Babylon vs Babylon: within a load none; across loads none
     core vs core:       mean 0, max 0, 0 % over 1.00e-5 (3 pairs)
   finish: ABOVE THE NOISE FLOOR
-    core vs Babylon:    mean 42.5902, max 219, 99.3483 % over 1, picture MAE 56.7869 levels and 99.3324 % over 8 (2 pairs)
+    expected (fixtures/cameras3d/README.md): Babylon's path projects every camera after the first with the canvas's aspect (1.78), the core with the camera's rectangle's (1.68): this camera's contents differ in width by about 6 %; a Babylon defect, not the core's
+    core vs Babylon:    mean 3.9493, max 255, 15.8644 % over 1, picture MAE 5.2657 levels and 12.9284 % over 8 (2 pairs)
     Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (1 pair); across loads mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (2 pairs)
     core vs core:       mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (3 pairs)
     difference image:   diff/scene.colour.cam1.finish.png
-    note: Babylon's is bgra8unorm, the core's rgba8unorm
     note: Babylon drew no finish texture: its canvas at the camera's rectangle stands for it
+    note: the core's canvas at the camera's rectangle stands for own set 1's finish (the texture's size; Babylon's finish is its canvas there)
   canvas: ABOVE THE NOISE FLOOR
-    core vs Babylon:    mean 1.7152, max 255, 8.3012 % over 1, picture MAE 2.2869 levels and 5.48 % over 8 (2 pairs)
+    expected (fixtures/cameras3d/README.md): Babylon's path projects every camera after the first with the canvas's aspect (1.78), the core with the camera's rectangle's: the canvas holds camera 1 (1.68, its contents about 6 % narrower on Babylon's side) and camera 2 (1.57, its contents about 13 % narrower on Babylon's side); a Babylon defect, not the core's
+    core vs Babylon:    mean 1.5293, max 255, 7.9915 % over 1, picture MAE 2.039 levels and 5.0715 % over 8 (2 pairs)
     Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (1 pair); across loads mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (2 pairs)
     core vs core:       mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (3 pairs)
     difference image:   diff/scene.colour.cam1.canvas.png
 
-scene / colour / camera 2:
+scene / colour / camera 2 (the core: own targets (set 2)):
   scene_colour: MISSING ON BABYLON'S SIDE
+    expected (fixtures/cameras3d/README.md): Babylon's path projects every camera after the first with the canvas's aspect (1.78), the core with the camera's rectangle's (1.57): this camera's contents differ in width by about 13 %; a Babylon defect, not the core's
     Babylon vs Babylon: within a load none; across loads none
     core vs core:       mean 0, max 0, 0 % over 1.00e-5 (3 pairs)
   finish: ABOVE THE NOISE FLOOR
-    core vs Babylon:    mean 9.3067, max 152, 26.1554 % over 1, picture MAE 12.4089 levels and 25.8939 % over 8 (2 pairs)
+    expected (fixtures/cameras3d/README.md): Babylon's path projects every camera after the first with the canvas's aspect (1.78), the core with the camera's rectangle's (1.57): this camera's contents differ in width by about 13 %; a Babylon defect, not the core's
+    core vs Babylon:    mean 8.6769, max 196, 27.8827 % over 1, picture MAE 11.5691 levels and 24.4429 % over 8 (2 pairs)
     Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (1 pair); across loads mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (2 pairs)
     core vs core:       mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (3 pairs)
     difference image:   diff/scene.colour.cam2.finish.png
-    note: Babylon's is bgra8unorm, the core's rgba8unorm
     note: Babylon drew no finish texture: its canvas at the camera's rectangle stands for it
+    note: the core's canvas at the camera's rectangle stands for own set 2's finish (the texture's size; Babylon's finish is its canvas there)
   canvas: ABOVE THE NOISE FLOOR
-    core vs Babylon:    mean 1.7152, max 255, 8.3012 % over 1, picture MAE 2.2869 levels and 5.48 % over 8 (2 pairs)
+    expected (fixtures/cameras3d/README.md): Babylon's path projects every camera after the first with the canvas's aspect (1.78), the core with the camera's rectangle's: the canvas holds camera 1 (1.68, its contents about 6 % narrower on Babylon's side) and camera 2 (1.57, its contents about 13 % narrower on Babylon's side); a Babylon defect, not the core's
+    core vs Babylon:    mean 1.5293, max 255, 7.9915 % over 1, picture MAE 2.039 levels and 5.0715 % over 8 (2 pairs)
     Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (1 pair); across loads mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (2 pairs)
     core vs core:       mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (3 pairs)
     difference image:   diff/scene.colour.cam2.canvas.png
 
-yaw15 / colour / camera 0:
+yaw15 / colour / camera 0 (the core: shares the surface's targets):
   scene_colour: ABOVE THE NOISE FLOOR
     core vs Babylon:    mean 5.80e-4, max 0.2859, 10.2112 % over 1.00e-5 (2 pairs)
     Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1.00e-5 (1 pair); across loads mean 0, max 0, 0 % over 1.00e-5 (2 pairs)
     core vs core:       mean 0, max 0, 0 % over 1.00e-5 (3 pairs)
     difference image:   diff/yaw15.colour.cam0.scene_colour.png
   finish: ABOVE THE NOISE FLOOR
-    core vs Babylon:    mean 6.9118, max 183, 18.6685 % over 1, picture MAE 9.2158 levels and 16.3698 % over 8 (2 pairs)
+    expected (fixtures/cameras3d/README.md): Babylon's path projects every camera after the first with the canvas's aspect (1.78), the core with the camera's rectangle's: the canvas at this camera's rectangle holds camera 1 (1.68, its contents about 6 % narrower on Babylon's side) and camera 2 (1.57, its contents about 13 % narrower on Babylon's side); a Babylon defect, not the core's
+    core vs Babylon:    mean 1.6838, max 251, 7.9437 % over 1, picture MAE 2.2451 levels and 5.0842 % over 8 (2 pairs)
     Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (1 pair); across loads mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (2 pairs)
     core vs core:       mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (3 pairs)
     difference image:   diff/yaw15.colour.cam0.finish.png
-    note: Babylon's is bgra8unorm, the core's rgba8unorm
     note: Babylon drew no finish texture: its canvas at the camera's rectangle stands for it
+    note: the core's canvas at the camera's rectangle stands for its finish (a later camera is drawn over it there, as on Babylon's canvas)
   canvas: ABOVE THE NOISE FLOOR
-    core vs Babylon:    mean 1.8388, max 254, 8.2525 % over 1, picture MAE 2.4518 levels and 5.4523 % over 8 (2 pairs)
+    expected (fixtures/cameras3d/README.md): Babylon's path projects every camera after the first with the canvas's aspect (1.78), the core with the camera's rectangle's: the canvas holds camera 1 (1.68, its contents about 6 % narrower on Babylon's side) and camera 2 (1.57, its contents about 13 % narrower on Babylon's side); a Babylon defect, not the core's
+    core vs Babylon:    mean 1.6838, max 251, 7.9437 % over 1, picture MAE 2.2451 levels and 5.0842 % over 8 (2 pairs)
     Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (1 pair); across loads mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (2 pairs)
     core vs core:       mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (3 pairs)
     difference image:   diff/yaw15.colour.cam0.canvas.png
 
-yaw15 / colour / camera 1:
+yaw15 / colour / camera 1 (the core: own targets (set 1)):
   scene_colour: MISSING ON BABYLON'S SIDE
+    expected (fixtures/cameras3d/README.md): Babylon's path projects every camera after the first with the canvas's aspect (1.78), the core with the camera's rectangle's (1.68): this camera's contents differ in width by about 6 %; a Babylon defect, not the core's
     Babylon vs Babylon: within a load none; across loads none
     core vs core:       mean 0, max 0, 0 % over 1.00e-5 (3 pairs)
   finish: ABOVE THE NOISE FLOOR
-    core vs Babylon:    mean 45.7861, max 152, 99.3483 % over 1, picture MAE 61.0481 levels and 99.3344 % over 8 (2 pairs)
+    expected (fixtures/cameras3d/README.md): Babylon's path projects every camera after the first with the canvas's aspect (1.78), the core with the camera's rectangle's (1.68): this camera's contents differ in width by about 6 %; a Babylon defect, not the core's
+    core vs Babylon:    mean 3.2556, max 251, 13.0166 % over 1, picture MAE 4.3409 levels and 10.277 % over 8 (2 pairs)
     Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (1 pair); across loads mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (2 pairs)
     core vs core:       mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (3 pairs)
     difference image:   diff/yaw15.colour.cam1.finish.png
-    note: Babylon's is bgra8unorm, the core's rgba8unorm
     note: Babylon drew no finish texture: its canvas at the camera's rectangle stands for it
+    note: the core's canvas at the camera's rectangle stands for own set 1's finish (the texture's size; Babylon's finish is its canvas there)
   canvas: ABOVE THE NOISE FLOOR
-    core vs Babylon:    mean 1.8388, max 254, 8.2525 % over 1, picture MAE 2.4518 levels and 5.4523 % over 8 (2 pairs)
+    expected (fixtures/cameras3d/README.md): Babylon's path projects every camera after the first with the canvas's aspect (1.78), the core with the camera's rectangle's: the canvas holds camera 1 (1.68, its contents about 6 % narrower on Babylon's side) and camera 2 (1.57, its contents about 13 % narrower on Babylon's side); a Babylon defect, not the core's
+    core vs Babylon:    mean 1.6838, max 251, 7.9437 % over 1, picture MAE 2.2451 levels and 5.0842 % over 8 (2 pairs)
     Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (1 pair); across loads mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (2 pairs)
     core vs core:       mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (3 pairs)
     difference image:   diff/yaw15.colour.cam1.canvas.png
 
-yaw15 / colour / camera 2:
+yaw15 / colour / camera 2 (the core: own targets (set 2)):
   scene_colour: MISSING ON BABYLON'S SIDE
+    expected (fixtures/cameras3d/README.md): Babylon's path projects every camera after the first with the canvas's aspect (1.78), the core with the camera's rectangle's (1.57): this camera's contents differ in width by about 13 %; a Babylon defect, not the core's
     Babylon vs Babylon: within a load none; across loads none
     core vs core:       mean 0, max 0, 0 % over 1.00e-5 (3 pairs)
   finish: ABOVE THE NOISE FLOOR
-    core vs Babylon:    mean 16.8031, max 183, 45.5049 % over 1, picture MAE 22.4041 levels and 44.3644 % over 8 (2 pairs)
+    expected (fixtures/cameras3d/README.md): Babylon's path projects every camera after the first with the canvas's aspect (1.78), the core with the camera's rectangle's (1.57): this camera's contents differ in width by about 13 %; a Babylon defect, not the core's
+    core vs Babylon:    mean 11.0667, max 196, 32.7538 % over 1, picture MAE 14.7556 levels and 29.0663 % over 8 (2 pairs)
     Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (1 pair); across loads mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (2 pairs)
     core vs core:       mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (3 pairs)
     difference image:   diff/yaw15.colour.cam2.finish.png
-    note: Babylon's is bgra8unorm, the core's rgba8unorm
     note: Babylon drew no finish texture: its canvas at the camera's rectangle stands for it
+    note: the core's canvas at the camera's rectangle stands for own set 2's finish (the texture's size; Babylon's finish is its canvas there)
   canvas: ABOVE THE NOISE FLOOR
-    core vs Babylon:    mean 1.8388, max 254, 8.2525 % over 1, picture MAE 2.4518 levels and 5.4523 % over 8 (2 pairs)
+    expected (fixtures/cameras3d/README.md): Babylon's path projects every camera after the first with the canvas's aspect (1.78), the core with the camera's rectangle's: the canvas holds camera 1 (1.68, its contents about 6 % narrower on Babylon's side) and camera 2 (1.57, its contents about 13 % narrower on Babylon's side); a Babylon defect, not the core's
+    core vs Babylon:    mean 1.6838, max 251, 7.9437 % over 1, picture MAE 2.2451 levels and 5.0842 % over 8 (2 pairs)
     Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (1 pair); across loads mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (2 pairs)
     core vs core:       mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (3 pairs)
     difference image:   diff/yaw15.colour.cam2.canvas.png
 
-targets: 34 above the noise floor, 4 equal within §10.2 (i), 12 not comparable, 4 missing on Babylon's side
+targets: 40 above the noise floor, 10 equal within §10.2 (i), 4 missing on Babylon's side
 DONE: every load ran; the rows above are recorded, not gated (CM1's exit check is judged at wave 4)
