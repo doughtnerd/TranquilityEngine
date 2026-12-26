@@ -374,6 +374,34 @@ describe("the core frame's light rows (task F4)", () => {
     expect(error).not.toHaveBeenCalled();
   });
 
+  it("gives back the row of a light that left unannounced in the frame another arrived", async () => {
+    const world = World.require();
+    light("stays", { type: "point", range: 3 }, [1, 0, 0]);
+    const leaves = light("leaves", { type: "point", range: 3 }, [2, 0, 0]);
+    const s = await start(world);
+    await settle(s, world);
+    expect(liveRows()).toHaveLength(2);
+    GameObject.destroy(leaves.node);
+    world.applyDestroys();
+    light("arrives", { type: "point", range: 3 }, [3, 0, 0]);
+    frames(s, world, 4);
+    expect(liveRows().map((r) => r.position[0]).sort()).toEqual([1, 3]);
+  });
+
+  it("gives back the row of a light that left unannounced beside an area light, which has no row", async () => {
+    const world = World.require();
+    light("panel", { type: "area", intensity: 1 }, [9, 9, 9]);
+    light("stays", { type: "point", range: 3 }, [1, 0, 0]);
+    const leaves = light("leaves", { type: "point", range: 3 }, [2, 0, 0]);
+    const s = await start(world);
+    await settle(s, world);
+    expect(liveRows()).toHaveLength(2);
+    GameObject.destroy(leaves.node);
+    world.applyDestroys();
+    frames(s, world, 4);
+    expect(liveRows().map((r) => r.position[0])).toEqual([1]);
+  });
+
   it("follows the render origin: a rebase gives the position again, relative to the new origin", async () => {
     const world = World.require();
     light("far", { type: "point", range: 3 }, [3000, 1, 0]);
