@@ -1346,6 +1346,76 @@ fn a_cascades_mover_is_drawn_from_the_frame_it_first_moves_until_it_stops_and_ke
 }
 
 #[test]
+fn a_device_handed_over_unannounced_restores_nothing_from_its_new_saved_array_and_clears_what_it_does_not_draw(
+) {
+    // `frame::execute_frame`: a device handed over without `device_attached` is read by the next plan, so this frame's
+    // plan still restores each layer and draws its mover over it, onto arrays the new device has just made
+    let mut scene = Scene::new(Tier::of(1, 2, 10));
+    scene.sun(shadow_filter::PCF, 0.3, true);
+    let material = scene.opaque();
+    scene.caster(material, 0.0, 400.0);
+    let mover = scene.caster(material, 0.0, 300.0);
+    scene.settle();
+    for x in [0.5, 1.0] {
+        scene.begin();
+        scene.place(mover, big(x, 300.0));
+        scene.end();
+    }
+    scene.device = Watched::new();
+    scene.surface = 0;
+    scene.begin();
+    scene.place(mover, big(1.5, 300.0));
+    let log = scene.end();
+    let cascades = cascades_texture(&scene);
+    let (passes, copies) = rows_of(&log, cascades);
+    // the restores are skipped: the new saved array is zeroed, and copied it would read as shadow everywhere
+    assert!(
+        copies.iter().all(|&(saved, _)| saved),
+        "no restore from the new saved array: {copies:?}"
+    );
+    assert!(
+        passes.iter().all(|&(_, cleared, _)| !cleared),
+        "the plan drew no layer whole: {passes:?}"
+    );
+    // a layer never drawn reads as lit: on the array's first frame each layer the frame does not clear by drawing it is
+    // cleared to the far depth (before the movers are drawn over it), and forgotten
+    let clears: Vec<u32> = log
+        .passes
+        .iter()
+        .filter(|pass| pass.label == "shadows/clear/cascades")
+        .map(|pass| {
+            assert_eq!(pass.depth_load, Some(DepthLoad::Clear(1.0)));
+            layer_of(pass).1
+        })
+        .collect();
+    assert_eq!(clears, vec![0, 1], "both layers cleared");
+    let first_clear = log
+        .passes
+        .iter()
+        .position(|pass| pass.label == "shadows/clear/cascades")
+        .unwrap();
+    let first_mover = log
+        .passes
+        .iter()
+        .position(|pass| pass.label == LABEL)
+        .unwrap();
+    assert!(
+        first_clear < first_mover,
+        "cleared before the movers are drawn"
+    );
+    // the next frame draws every layer whole again
+    scene.begin();
+    scene.place(mover, big(2.0, 300.0));
+    let (passes, _) = rows_of(&scene.end(), cascades_texture(&scene));
+    let redrawn: Vec<u32> = passes
+        .iter()
+        .filter(|&&(_, cleared, _)| cleared)
+        .map(|&(layer, _, _)| layer)
+        .collect();
+    assert_eq!(redrawn, vec![0, 1], "drawn again: {passes:?}");
+}
+
+#[test]
 fn a_new_device_restores_nothing_it_never_held_and_draws_every_cascade() {
     let mut scene = Scene::new(Tier::of(1, 2, 10));
     scene.sun(shadow_filter::PCF, 0.3, true);

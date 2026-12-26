@@ -937,6 +937,43 @@ fn a_mover_is_in_its_face_from_the_frame_it_first_moves_until_it_stops_and_the_f
 }
 
 #[test]
+fn a_device_handed_over_unannounced_restores_no_face_from_its_new_saved_array_and_draws_it_again() {
+    // `frame::execute_frame`: a device handed over without `device_attached` is read by the next plan, so this frame's
+    // plan still restores face 0 and draws its mover over it, onto arrays the new device has just made
+    let mut scene = Scene::new();
+    scene.point(POINT_AT);
+    let material = scene.opaque();
+    scene.caster(material, [0.0, 0.0, 0.0], 2.0);
+    let mover = scene.caster(material, [6.0, 3.0, 0.0], 2.0);
+    scene.settle();
+    for x in [6.5, 7.0] {
+        scene.begin();
+        scene.place(mover, cube_at([x, 3.0, 0.0], 2.0));
+        scene.end();
+    }
+    scene.device = Watched::new();
+    scene.surface = 0;
+    scene.begin();
+    scene.place(mover, cube_at([7.5, 3.0, 0.0], 2.0));
+    let log = scene.end();
+    let saved = scene.array(names::SHADOW_POINT_SAVED).unwrap();
+    assert!(
+        log.copies.iter().all(|copy| copy.copy.source != saved),
+        "no restore from the new saved array: {:?}",
+        log.copies
+    );
+    // forgotten: drawn whole again (the still casters cleared and drawn) the next frame, with the mover over it
+    scene.begin();
+    scene.place(mover, cube_at([8.0, 3.0, 0.0], 2.0));
+    let face = face_passes(&scene.end(), 0);
+    assert_eq!(
+        face.first(),
+        Some(&(false, 0)),
+        "face 0 drawn again: {face:?}"
+    );
+}
+
+#[test]
 fn a_point_faces_mover_settles_after_the_settle_frames_never_doubled_as_babylons_local_maps() {
     // `localShadows.ts`: a caster is a mover of a local map while it moved within `SETTLE_FRAMES` map frames, a fixed
     // count; the cascades' rule doubles a settle time (a first move after first sight among them), the local maps' never
