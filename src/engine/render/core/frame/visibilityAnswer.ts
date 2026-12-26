@@ -17,8 +17,9 @@
  * stage), as the visibility service's `levelOf` and `visibilityOf` answer (`visibility/service.ts:282-299`). A group's
  * row is its members' drawables' `lod_group`. {@link CoreVisibility.groupLevel} reads `level`;
  * {@link CoreVisibility.groupVisibility} reads `hidden` and `level` first ("occluded", "offScreen", "lodCulled"), then
- * the cull's answer for its members ("drawn" or "offScreen"). On a frame the LOD stage did not run the columns keep
- * what its last frame wrote (0 and 0 in a row it never answered: level 0, and the cull's answer).
+ * the cull's answer for its members ("drawn" or "offScreen"). On a frame with no main view the stage writes level 0
+ * and hidden 0 into every group row (`lod/mod.rs`, `answer_groups`), not the last frame's values: level 0, and the
+ * cull's answer. Row 0 (no group) is 0 and 0 on every frame.
  *
  * **Where callers find it.** {@link coreVisibility}`(world)`: the answer of the core frame drawing that World, or null
  * (no core frame draws it, or it has planned no frame yet). `worldRows.ts` binds it when it takes a World and unbinds

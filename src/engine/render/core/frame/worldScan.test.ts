@@ -6,6 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defaultGraphics } from "../../../core/graphics";
 import { World } from "../../../core/World";
 import { Assets, Engine, GameObject, SceneManager } from "../../../index";
+import { loadModel } from "../../../scene/models";
+import { MeshRenderer } from "../../meshRenderer";
 import { allocationsIn } from "../../../tests/allocationProfile";
 import { Camera } from "../../camera";
 import { Environment, Fog, Light, PostProcessing, ReflectionProbe } from "../../components";
@@ -143,6 +145,128 @@ describe("the World's scan for what the core frame cannot draw yet (task F2)", (
       for (let i = 0; i < SCAN_EVERY * 200; i++) scan.sync(world);
     }, { tries: 40 });
     expect(sampled).toEqual([]);
+  });
+
+  describe("cameras whose rectangles overlap (the core frame shares one set of targets between them)", () => {
+    const camera = (name: string, x: number, y: number, w: number, h: number) => {
+      const c = GameObject.create(name).addBehavior(Camera, {} as never);
+      c.viewportPosition.set(x, y);
+      c.viewportSize.set(w, h);
+      return c;
+    };
+    const scanned = (scan: WorldScan, warnings: WorldWarnings, syncs = 1) => {
+      for (let i = 0; i < syncs; i++) scan.sync(World.require());
+      return warnings.hasSaid("overlappingCameras");
+    };
+
+    it("warns once for a minimap over a full-screen camera, in the design's words", () => {
+      Graphics._apply("Low");
+      camera("main", 0, 0, 1, 1);
+      camera("minimap", 0.75, 0.75, 0.25, 0.25);
+      const warnings = new WorldWarnings();
+      const scan = new WorldScan(warnings);
+      expect(scanned(scan, warnings, SCAN_EVERY * 3)).toBe(true);
+      const said = vi.mocked(console.warn).mock.calls.filter((c) => String(c[0]).includes("overlapping rectangles"));
+      expect(said).toHaveLength(1);
+      expect(String(said[0]![0])).toContain("(task CM2: targets a camera when rectangles overlap)");
+    });
+
+    it("does not warn for split-screen cameras that only touch, and does for one that overlaps them", () => {
+      Graphics._apply("Low");
+      camera("left", 0, 0, 0.5, 1);
+      camera("right", 0.5, 0, 0.5, 1);
+      const warnings = new WorldWarnings();
+      expect(scanned(new WorldScan(warnings), warnings)).toBe(false);
+      camera("top", 0, 0, 0.5, 0.5).enabled = true;
+      expect(scanned(new WorldScan(warnings), warnings)).toBe(true); // a quarter over the left half does overlap
+    });
+
+    it("does not count a disabled camera, and says one enabled or added after the first scan within the scan's period", () => {
+      Graphics._apply("Low");
+      camera("main", 0, 0, 1, 1);
+      const overlay = camera("overlay", 0.2, 0.2, 0.5, 0.5);
+      overlay.enabled = false;
+      const warnings = new WorldWarnings();
+      const scan = new WorldScan(warnings);
+      expect(scanned(scan, warnings)).toBe(false);
+      overlay.enabled = true;
+      expect(scanned(scan, warnings, SCAN_EVERY - 1)).toBe(false); // between scans
+      expect(scanned(scan, warnings)).toBe(true);
+      const next = new WorldWarnings();
+      const later = new WorldScan(next);
+      scan.releaseWorld();
+      camera("third", 0.9, 0.9, 0.1, 0.1);
+      expect(scanned(later, next)).toBe(true);
+    });
+  });
+
+  describe("vertex colours (meshBytes.ts sends the core none)", () => {
+    /** A one-triangle glTF, with a COLOR_0 stream when `colours`. */
+    const triangle = (colours: boolean): string => {
+      const bin = new Uint8Array(36 + 48 + 8);
+      bin.set(new Uint8Array(new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]).buffer), 0);
+      bin.set(new Uint8Array(new Float32Array([1, 0, 0, 1, 0, 1, 0, 1, 0, 0, 1, 1]).buffer), 36);
+      bin.set(new Uint8Array(new Uint16Array([0, 1, 2, 0]).buffer), 84);
+      const json = {
+        asset: { version: "2.0" },
+        scene: 0,
+        scenes: [{ nodes: [0] }],
+        nodes: [{ name: "Tri", mesh: 0 }],
+        meshes: [{ name: "Tri", primitives: [{ attributes: colours ? { POSITION: 0, COLOR_0: 1 } : { POSITION: 0 }, indices: 2, material: 0 }] }],
+        materials: [{ name: "Plain" }],
+        accessors: [
+          { bufferView: 0, componentType: 5126, count: 3, type: "VEC3", min: [0, 0, 0], max: [1, 1, 0] },
+          { bufferView: 1, componentType: 5126, count: 3, type: "VEC4" },
+          { bufferView: 2, componentType: 5123, count: 3, type: "SCALAR" },
+        ],
+        bufferViews: [
+          { buffer: 0, byteOffset: 0, byteLength: 36 },
+          { buffer: 0, byteOffset: 36, byteLength: 48 },
+          { buffer: 0, byteOffset: 84, byteLength: 6 },
+        ],
+        buffers: [{ uri: `data:application/octet-stream;base64,${Buffer.from(bin).toString("base64")}`, byteLength: bin.length }],
+      };
+      return `data:model/gltf+json;base64,${Buffer.from(JSON.stringify(json)).toString("base64")}`;
+    };
+
+    const said = async (mesh: string, files: Record<string, unknown>): Promise<boolean> => {
+      Graphics._apply("Low");
+      Assets.addSource(Assets.fromObject(files));
+      await loadModel(mesh);
+      GameObject.create("drawn").addBehavior(MeshRenderer, { mesh } as never);
+      const warnings = new WorldWarnings();
+      new WorldScan(warnings).sync(World.require());
+      return warnings.hasSaid("vertexColours");
+    };
+
+    it("warns once for a drawn mesh with a colour stream and a material that uses it, in the design's words", async () => {
+      expect(await said("coloured.gltf", { "coloured.gltf": triangle(true) })).toBe(true);
+      const said1 = vi.mocked(console.warn).mock.calls.filter((c) => String(c[0]).includes("vertex colours"));
+      expect(said1).toHaveLength(1);
+      expect(String(said1[0]![0])).toContain("(task CM3)");
+    });
+
+    it("says nothing for a mesh without colours", async () => {
+      expect(await said("plain.gltf", { "plain.gltf": triangle(false) })).toBe(false);
+      expect(vi.mocked(console.warn).mock.calls.filter((c) => String(c[0]).includes("vertex colours"))).toHaveLength(0);
+    });
+
+    it("does not count a disabled renderer, and says one enabled later within the scan's period", async () => {
+      Graphics._apply("Low");
+      Assets.addSource(Assets.fromObject({ "coloured.gltf": triangle(true) }));
+      await loadModel("coloured.gltf");
+      const renderer = GameObject.create("drawn").addBehavior(MeshRenderer, { mesh: "coloured.gltf" } as never) as MeshRenderer;
+      renderer.enabled = false;
+      const warnings = new WorldWarnings();
+      const scan = new WorldScan(warnings);
+      scan.sync(World.require());
+      expect(warnings.hasSaid("vertexColours")).toBe(false);
+      renderer.enabled = true;
+      for (let i = 1; i < SCAN_EVERY; i++) scan.sync(World.require());
+      expect(warnings.hasSaid("vertexColours")).toBe(false); // between scans
+      scan.sync(World.require());
+      expect(warnings.hasSaid("vertexColours")).toBe(true);
+    });
   });
 
   it("forgets what was said when the World is let go, and says it again for the next", () => {

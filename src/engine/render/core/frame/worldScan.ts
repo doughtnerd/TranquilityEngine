@@ -28,6 +28,9 @@ import { FILM_GRAIN_DEFAULT_INTENSITY } from "../../filmGrain";
 import { Graphics } from "../../Graphics";
 import { addPlannedPasses, clearPlannedPasses, noPlannedPasses, type PostSettings } from "../../postEffects";
 import type { ComponentClass } from "../../renderFeatures";
+import { viewportRectInto, type ViewportRect } from "../../viewportRect";
+import { beginMeshLookups, endMeshLookups, meshesIfLoaded } from "../../../scene/models";
+import { MeshRenderer } from "../../meshRenderer";
 import { CannotDraw } from "./cannotDraw";
 
 /** Syncs between two scans of the World's components. */
@@ -53,6 +56,8 @@ const KEYS = [
   "motionBlur",
   "renderTextures",
   "crowds",
+  "overlappingCameras",
+  "vertexColours",
   "msaa",
   "taa",
   "fxaa",
@@ -62,6 +67,9 @@ const KEYS = [
   "ssgi",
   "halfResParticles",
 ] as const;
+
+/** Overlap of two camera rectangles, in canvas fractions, at or under which they only touch (see `WorldScan.overlaps`). */
+const TOUCHING = 1e-5;
 
 /** A sky asset as the environment map: the Sky plugin's drawer draws it (the `sky` row), not the environment's decode. */
 const SKY_ASSET = /\.sky\.json$/i;
@@ -101,6 +109,10 @@ export class WorldScan {
   /** The tier those rules read, as the tier but without MSAA (whose tier keeps the lighting passes per camera). */
   private passTier: QualityTier | null = null;
   private passTierFrom: Readonly<QualityTier> | null = null;
+  /** The cameras drawing on the canvas this scan, and two rectangles to compare (kept: a scan allocates nothing). */
+  private readonly drawing: Camera[] = [];
+  private readonly rectA: ViewportRect = { x: 0, y: 0, width: 0, height: 0 };
+  private readonly rectB: ViewportRect = { x: 0, y: 0, width: 0, height: 0 };
 
   constructor(private readonly said: WorldWarnings) {}
 
@@ -112,6 +124,7 @@ export class WorldScan {
     this.lights(world);
     this.environment(world);
     this.cameras(world);
+    this.meshes(world);
     this.tier(world);
     const said = this.said;
     for (let i = 0; i < KEYS.length; i++) if (!said.hasSaid(KEYS[i]!)) return;
@@ -173,10 +186,42 @@ export class WorldScan {
     if (Graphics.tier.halfResParticles && any(world, ParticleSystem)) this.say("halfResParticles");
   }
 
+  /**
+   * A drawn model mesh whose vertex colours the material asks for: the mesh has a colour stream
+   * (`MeshData.colors`, which `render/babylon/modelVertices.ts` uploads when it holds RGBA for every vertex) and a
+   * surface that uses it (`SurfaceInfo.vertexColors`, which `materialRows.ts` writes as `SURFACE_FLAGS.VERTEX_COLOR`).
+   * `meshBytes.ts` sends the core no colour stream. Stops at the first one found.
+   */
+  private meshes(world: World): void {
+    if (this.said.hasSaid("vertexColours")) return;
+    const renderers = world._componentsOfType(MeshRenderer);
+    beginMeshLookups();
+    try {
+      for (let i = 0; i < renderers.length; i++) {
+        const renderer = renderers[i]!;
+        if (!renderer.isActiveAndEnabled) continue;
+        const meshes = meshesIfLoaded(renderer.mesh);
+        if (meshes === null) continue;
+        for (let m = 0; m < meshes.length; m++) {
+          const mesh = meshes[m]!, colors = mesh.data.colors;
+          if (!colors || colors.length < (mesh.data.positions.length / 3) * 4) continue;
+          const surfaces = mesh.surfaces;
+          for (let s = 0; s < surfaces.length; s++) {
+            if (surfaces[s]!.vertexColors) return this.say("vertexColours");
+          }
+        }
+      }
+    } finally {
+      endMeshLookups();
+    }
+  }
+
   /** Cameras drawing into a texture, and the passes the main view's post-processing and the tier ask for. */
   private cameras(world: World): void {
     let main: Camera | null = null;
     const cameras = world._componentsOfType(Camera);
+    const drawing = this.drawing;
+    let drawn = 0;
     for (let i = 0; i < cameras.length; i++) {
       const camera = cameras[i]!;
       if (!camera.isActiveAndEnabled) continue;
@@ -185,7 +230,10 @@ export class WorldScan {
         continue;
       }
       if (!main || camera.depth < main.depth) main = camera;
+      // The cameras `viewRows.ts` draws on the canvas: it leaves out a camera whose node is in the editor's edit mode.
+      if (!world.inEditMode(camera.gameObject.entity)) drawing[drawn++] = camera;
     }
+    if (drawn > 1) this.overlaps(drawing, drawn);
     if (!main) return;
     const component = main.node.getComponent(PostProcessing);
     const settings = component?.isActiveAndEnabled ? component : null;
@@ -208,6 +256,28 @@ export class WorldScan {
       if (tier.upscaling !== "nativeAA") this.say("upscaling");
     }
     if (antialias === "fxaa" || antialias === "smaa") this.say("fxaa");
+  }
+
+  /**
+   * Whether two of the first `count` of `cameras` (the canvas cameras that draw) have rectangles that intersect with a non-zero area. Each
+   * rectangle is `viewRows.ts`' (`viewportRectInto`: canvas fractions, clamped), and cameras that only touch (split
+   * screen) do not count. The scan does not know the canvas's pixel grid, which `viewRows.ts` rounds the sizes to, so a
+   * side shorter than {@link TOUCHING} of the canvas (a fraction of a pixel up to a 65535 pixel buffer) is a touch.
+   */
+  private overlaps(cameras: readonly Camera[], count: number): void {
+    const a = this.rectA, b = this.rectB;
+    for (let i = 0; i < count - 1; i++) {
+      viewportRectInto(a, cameras[i]!.viewportPosition, cameras[i]!.viewportSize);
+      for (let j = i + 1; j < count; j++) {
+        viewportRectInto(b, cameras[j]!.viewportPosition, cameras[j]!.viewportSize);
+        const across = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x);
+        const down = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y);
+        if (across > TOUCHING && down > TOUCHING) {
+          this.say("overlappingCameras");
+          return;
+        }
+      }
+    }
   }
 
   /**
