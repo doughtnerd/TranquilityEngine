@@ -381,11 +381,19 @@ describe("the core frame's light rows (task F4)", () => {
     const s = await start(world);
     await settle(s, world);
     expect(liveRows()).toHaveLength(2);
+    // An arrival with a row, and one without (an area light): neither hides the leaver.
     GameObject.destroy(leaves.node);
     world.applyDestroys();
     light("arrives", { type: "point", range: 3 }, [3, 0, 0]);
+    light("panel", { type: "area", intensity: 1 }, [9, 9, 9]);
     frames(s, world, 4);
     expect(liveRows().map((r) => r.position[0]).sort()).toEqual([1, 3]);
+    const third = world._componentsOfType(Light).find((l) => l.node.name === "arrives")!;
+    GameObject.destroy(third.node);
+    world.applyDestroys();
+    light("panel 2", { type: "area", intensity: 1 }, [8, 8, 8]);
+    frames(s, world, 4);
+    expect(liveRows().map((r) => r.position[0])).toEqual([1]);
   });
 
   it("gives back the row of a light that left unannounced beside an area light, which has no row", async () => {
