@@ -160,6 +160,7 @@ pub fn execute_core_frame<D: Device>(
     // D23: the frame's present surface and the present pass's layout on this device, and the graph's surface size
     // from that surface, before any pass declares.
     present::begin(&mut state.present, graph, device, surface);
+    tonemap::begin(&mut state.tonemap, graph, gpu, device);
     graph::begin(graph, frame);
     let pipelines = &mut pipeline.pipelines;
     for pass in CORE_FRAME {

@@ -269,6 +269,20 @@ fn bring<D: Device>(surface: &mut Surface, device: &mut D) -> bool {
     true
 }
 
+/// Gives up the texture acquired from `surface` this frame, which nothing was recorded into, so that `frame_end` does
+/// not present it: the surface API's way is a configure (`Device::surface_configure`: "a texture acquired and not yet
+/// presented is given up"), here at the size and format it has. When the device refuses that, the surface is ended
+/// (`Device::surface_destroy` gives the texture up too) and made again on its canvas, at its size, the next time the
+/// handle is used ([`bring`]).
+fn give_up<D: Device>(surface: &mut Surface, device: &mut D) {
+    let (width, height) = (surface.width, surface.height);
+    if configure_on(surface, device, width, height).is_err() {
+        device.surface_destroy(surface.id);
+        surface.id = SurfaceId::NULL;
+        surface.epoch = 0;
+    }
+}
+
 /// `present_surface_attach`'s body (class A2; `render-wasm`'s `exports/present.rs`): a present surface on `canvas`
 /// for `device` (`Device::surface_create`). Returns its handle; 0 when the device refused the canvas or no room could
 /// be had. It presents nothing until [`configure`] has sized it. Allocates (the surface list grows by one).
@@ -476,6 +490,7 @@ pub fn execute<D: Device>(state: &mut PresentState, frame: &mut CoreFrame<'_, D>
             generation: finish.generation,
         }],
     ) else {
+        give_up(surface, device);
         return Status::Device;
     };
 
@@ -542,6 +557,7 @@ pub fn execute<D: Device>(state: &mut PresentState, frame: &mut CoreFrame<'_, D>
     }
 
     let Ok(encoder) = device.encoder_begin(PASS_LABEL) else {
+        give_up(&mut state.surfaces[at], device);
         return Status::Device;
     };
     let colour = [ColorAttachment {

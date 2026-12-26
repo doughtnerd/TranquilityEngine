@@ -14,7 +14,7 @@ use render_core::passes;
 use render_core::pipeline::keys::{self, Pass};
 use render_core::pipeline::PipelineSource;
 use render_core::{frame, Capacities, Core, FrameSettings, Status};
-use render_device::{BindingResource, ColorLoad, CullMode, TextureFormat};
+use render_device::{BindingResource, ColorLoad, CullMode, Device, TextureFormat};
 use render_null::{DrawLog, MadeKind, NullDevice};
 
 const VIEWS: u32 = 7;
@@ -93,10 +93,11 @@ fn one_fullscreen_draw_a_view_skipped_and_counted_while_the_pipeline_is_pending(
         assert_eq!(passes.len(), 1, "one tone-map pass a frame");
         draws.push(passes[0].draws.len());
     }
-    // frame 1 makes the layout, frame 2 asks for the pipeline (pending until the device's next poll), frame 3 draws
-    assert_eq!(draws, [0, 0, 2, 2, 2]);
-    // seen at the plan after: frame 1's two views skipped (counted at frame 2), frame 2's two (at frame 3), then none
-    assert_eq!(skipped, [0, 2, 2, 0, 0]);
+    // frame 1 makes the layout before the pipelines are serviced and asks for the pipeline (pending until the device's
+    // next poll), frame 2 draws
+    assert_eq!(draws, [0, 2, 2, 2, 2]);
+    // seen at the plan after: frame 1's two views skipped (counted at frame 2), then none
+    assert_eq!(skipped, [0, 2, 0, 0, 0]);
 }
 
 #[test]
@@ -253,8 +254,8 @@ fn a_device_that_replaces_the_first_gets_its_own_layout_and_pipeline() {
         draw_frame(&mut core, &mut second, number, &SPLIT, 1.0);
         draws.push(tonemap_passes(second.log()).last().unwrap().draws.len());
     }
-    // as on the first device: a frame to make the layout, one to make the pipeline, then the draws
-    assert_eq!(draws, [0, 0, 2, 2]);
+    // as on the first device: the layout is made and the pipeline asked for in the first frame, drawn from the second
+    assert_eq!(draws, [0, 2, 2, 2]);
     let log = second.log();
     let layouts: Vec<_> = log
         .made_of(MadeKind::BindGroupLayout)
@@ -272,6 +273,84 @@ fn a_device_that_replaces_the_first_gets_its_own_layout_and_pipeline() {
     assert!(log
         .made_of(MadeKind::Pipeline)
         .any(|made| made.id == draw.pipeline.0));
+}
+
+#[test]
+fn the_first_frame_on_a_replacement_device_describes_the_tone_map_only_with_that_devices_layout() {
+    let mut core = core_with_surface();
+    let mut first = NullDevice::new();
+    for number in 1..=3 {
+        draw_frame(&mut core, &mut first, number, &SPLIT, 1.0);
+    }
+    let old_layout = first
+        .log()
+        .made_of(MadeKind::BindGroupLayout)
+        .find(|made| made.label == "tonemap/layout/finish")
+        .expect("the first device's layout")
+        .id;
+
+    // the replacement hands out ids from 1 again, so a kept id would name something of its own or nothing
+    let mut second = NullDevice::new();
+    assert_ne!(first.epoch(), second.epoch());
+    // the first frame on it: the pipeline manager asks for every key again before any pass executes
+    draw_frame(&mut core, &mut second, 4, &SPLIT, 1.0);
+    let log = second.take_log();
+    let layouts: Vec<u32> = log
+        .made_of(MadeKind::BindGroupLayout)
+        .filter(|made| made.label == "tonemap/layout/finish")
+        .map(|made| made.id)
+        .collect();
+    assert_eq!(
+        layouts.len(),
+        1,
+        "the layout made on the second device in its first frame"
+    );
+    let described: Vec<_> = log
+        .made_of(MadeKind::Pipeline)
+        .filter(|made| made.label == PIPELINE)
+        .map(|made| {
+            second
+                .pipeline(render_device::PipelineId(made.id))
+                .unwrap()
+                .layouts
+                .clone()
+        })
+        .collect();
+    assert_eq!(
+        described.len(),
+        1,
+        "one tone-map pipeline described in that frame"
+    );
+    for layouts_named in &described {
+        assert_eq!(
+            layouts_named
+                .iter()
+                .map(|layout| layout.0)
+                .collect::<Vec<_>>(),
+            layouts,
+            "described with the second device's layout, never the first's ({old_layout})"
+        );
+    }
+
+    // the next frame draws with it: every draw's pipeline and bind group live on the second device
+    draw_frame(&mut core, &mut second, 5, &SPLIT, 1.0);
+    let log = second.log();
+    let pass = *tonemap_passes(log).last().unwrap();
+    assert_eq!(pass.draws.len(), 2);
+    for draw in &pass.draws {
+        let pipeline = second
+            .pipeline(draw.pipeline)
+            .expect("a pipeline of the second device");
+        assert_eq!(
+            pipeline
+                .layouts
+                .iter()
+                .map(|layout| layout.0)
+                .collect::<Vec<_>>(),
+            layouts
+        );
+        assert!(second.bind_group(draw.bind_groups[0]).is_some());
+    }
 }
 
 #[test]

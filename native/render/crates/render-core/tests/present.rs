@@ -137,16 +137,14 @@ fn the_skipped_draws_are_counted() {
     assert_eq!(frame_with(&mut core, &mut device, 1, &views, surface), Status::Ok);
     // the next plan publishes the frame before's counts
     assert_eq!(frame_with(&mut core, &mut device, 2, &views, surface), Status::Ok);
-    // the count is the frame's, every pass together: the tone map's two draws wait a frame longer than present's
-    // (its layout is made in its first `execute`, so its key is asked for from frame 2)
+    // the count is the frame's, every pass together: the tone map's two draws and present's wait the same frame (both
+    // layouts are made in the passes' `begin`, before the pipelines are serviced, so both keys are asked for in frame 1)
     assert_eq!(
         core.frame.pipeline.skipped_draws, 4,
         "both cameras' draws of the first frame, in the tone map and in present"
     );
     assert_eq!(frame_with(&mut core, &mut device, 3, &views, surface), Status::Ok);
-    assert_eq!(core.frame.pipeline.skipped_draws, 2, "the tone map's of the second frame");
-    assert_eq!(frame_with(&mut core, &mut device, 4, &views, surface), Status::Ok);
-    assert_eq!(core.frame.pipeline.skipped_draws, 0);
+    assert_eq!(core.frame.pipeline.skipped_draws, 0, "none of the second frame");
 }
 
 #[test]

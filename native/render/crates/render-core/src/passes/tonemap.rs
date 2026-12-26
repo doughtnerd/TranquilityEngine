@@ -20,13 +20,15 @@
 //! **The key** (`keys::Pass::Tonemap`'s range): `local = generation << 2 | curve`. The curve (Babylon's
 //! `TONE_MAPPING_CODE`) is written into the module's text as its `TONE_CURVE` constant, so the fragment has no branch
 //! at run time; the pipeline's label is `tonemap/<curve>/finish`. The generation counts the bind-group layouts the
-//! pass made: a layout is the device's, and the pass makes it in [`execute`] (the first frame the pass draws on a
-//! device, and again on a device that replaced it), so the key is first asked for the frame after, described with the
-//! layout it names. A key of an older generation is never drawn with.
+//! pass made: a layout is the device's, and the pass makes it in [`begin`] (the first frame with a surface size, and
+//! again on a device that replaced the one before), before the pipeline manager is serviced, so the key is asked for
+//! that same frame and described with the layout it names, of the current device. A key of an older generation is
+//! never described (its module has no text: it fails) nor drawn with.
 //!
-//! The dispatcher (`super::execute_core_frame`) calls, every frame of the core frame and third of its passes:
-//! [`setup`] (declare into the graph), then, after the graph compiled, [`execute`]. [`reserve`] is called from
-//! `frame_begin` (`super::reserve`): the only place the pass allocates.
+//! The dispatcher (`super::execute_core_frame`) calls, every frame of the core frame: [`begin`] (after
+//! `present::begin`, before any pass's `setup`), then, third of its passes, [`setup`] (declare into the graph), then,
+//! after the graph compiled and the pipelines were serviced, [`execute`]. [`reserve`] is called from `frame_begin`
+//! (`super::reserve`): the only place the pass allocates.
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -41,7 +43,7 @@ use render_device::{
 };
 
 use super::CoreFrame;
-use crate::gpu::{BindEntry, Label, PooledBuffer};
+use crate::gpu::{BindEntry, GpuContext, Label, PooledBuffer};
 use crate::graph::{names, GraphState, PassId, TextureDecl};
 use crate::pipeline::{keys, PipelineSource, Pipelines, NO_SLOT};
 use crate::FrameContext;
@@ -84,7 +86,8 @@ pub struct TonemapState {
     slot: u32,
     /// The epoch of the device the layout and the uniform buffer are of; 0 before the first.
     epoch: u32,
-    /// The layouts made so far (wrapping inside [`GENERATIONS`], never 0 after the first): the key's generation.
+    /// The layouts made so far (wrapping inside [`GENERATIONS`], never 0 after the first): the key's generation, the
+    /// only one described.
     generation: u32,
     /// The bind-group layout: the scene colour and the uniform.
     layout: BindGroupLayoutId,
@@ -163,7 +166,7 @@ pub fn reserve(state: &mut TonemapState, capacities: &Capacities) -> Status {
 }
 
 /// Declares what the pass reads (`scene_colour`) and writes (`finish`, made at the surface's size and cleared) this
-/// frame, and asks `pipelines` for the pass's key once it has a layout ([`Pipelines::request`]), before the manager is
+/// frame, and asks `pipelines` for the key of the layout [`begin`] made or kept ([`Pipelines::request`]), before the manager is
 /// serviced, so the device is asked for it this frame. Allocates nothing. A frame with no surface size declares and
 /// asks nothing.
 pub fn setup(
@@ -191,13 +194,39 @@ pub fn setup(
     }
 }
 
-/// Makes the layout and holds the uniform buffer on `frame`'s device, the first time the pass draws on it: a new
-/// generation, whose key [`setup`] asks for from the next frame.
-fn attach<D: Device>(state: &mut TonemapState, frame: &mut CoreFrame<'_, D>) -> Status {
-    let epoch = frame.device.epoch();
-    if state.epoch == epoch {
-        return Status::Ok;
+/// Before any pass's `setup` and before the pipeline manager is serviced (the dispatcher's call, after
+/// `present::begin` has set the graph's surface size; class A2): brings the pass's device objects, the layout and the
+/// uniform buffer, onto `device`'s epoch. They are first made in a frame with a surface size (one the pass declares
+/// in), and from then on made again on each new device here, whether or not the frame draws: the manager asks again for
+/// every key on a new device, and the current generation's key is described with the layout this pass holds then,
+/// which must be this device's. Each layout made is a new generation, whose key [`setup`] asks for this same frame.
+/// When the device refuses, the pass holds no layout and [`execute`] answers `Device`. Allocates nothing on the
+/// core's heap.
+pub fn begin<D: Device>(
+    state: &mut TonemapState,
+    graph: &GraphState,
+    gpu: &mut GpuContext,
+    device: &mut D,
+) {
+    let epoch = device.epoch();
+    if state.epoch == epoch && !state.layout.is_null() {
+        return;
     }
+    if state.epoch != epoch {
+        // the ids before were the old device's: dead with it, nothing to destroy, never given to this one
+        state.layout = BindGroupLayoutId::NULL;
+        state.values = None;
+        state.slot = NO_SLOT;
+    }
+    if state.epoch == 0 && graph.surface_size().contains(&0) {
+        return;
+    }
+    let _ = attach(state, gpu, device);
+}
+
+/// Makes the layout and holds the uniform buffer on `device`: a new generation.
+fn attach<D: Device>(state: &mut TonemapState, gpu: &mut GpuContext, device: &mut D) -> Status {
+    let epoch = device.epoch();
     let entries = [
         BindGroupLayoutEntry {
             binding: 0,
@@ -217,22 +246,21 @@ fn attach<D: Device>(state: &mut TonemapState, frame: &mut CoreFrame<'_, D>) -> 
             },
         },
     ];
-    let Ok(layout) = frame.device.bind_group_layout_create(&BindGroupLayoutDesc {
+    let Ok(layout) = device.bind_group_layout_create(&BindGroupLayoutDesc {
         label: "tonemap/layout/finish",
         entries: &entries,
     }) else {
         return Status::Device;
     };
-    let Ok(values) = frame.gpu.buffer(
-        frame.device,
+    let Ok(values) = gpu.buffer(
+        device,
         Label::new(keys::Pass::Tonemap.name(), "values", "finish"),
         VALUES_BYTES,
         buffer_usage::UNIFORM | buffer_usage::COPY_DST,
     ) else {
-        frame.device.bind_group_layout_destroy(layout);
+        device.bind_group_layout_destroy(layout);
         return Status::Device;
     };
-    // the ids before were the old device's: dead with it, nothing to destroy
     state.epoch = epoch;
     state.layout = layout;
     state.values = Some(values);
@@ -241,8 +269,6 @@ fn attach<D: Device>(state: &mut TonemapState, frame: &mut CoreFrame<'_, D>) -> 
     } else {
         state.generation + 1
     };
-    // this frame's slot is the key of the layout before, or none
-    state.slot = NO_SLOT;
     Status::Ok
 }
 
@@ -259,7 +285,8 @@ pub fn execute<D: Device>(state: &mut TonemapState, frame: &mut CoreFrame<'_, D>
         return Status::Ok;
     };
     let attachment = [attachment];
-    if attach(state, frame) != Status::Ok {
+    // [`begin`] brought the layout and the uniform onto this device, or the device refused them
+    if state.epoch != frame.device.epoch() || state.layout.is_null() {
         return Status::Device;
     }
     let (Some(values), Some(scene)) = (state.values, scene) else {
@@ -379,7 +406,8 @@ impl PipelineSource for TonemapState {
         let Some((before, after)) = SOURCE.split_once(CURVE_LINE) else {
             return false;
         };
-        if generation == 0 || generation > self.generation || curve as usize >= CURVES.len() {
+        // a key of an older generation was described with a dead device's layout: it fails, never made again
+        if generation == 0 || generation != self.generation || curve as usize >= CURVES.len() {
             return false;
         }
         text.push_str(before);
@@ -397,11 +425,12 @@ impl PipelineSource for TonemapState {
 
     fn describe<R>(
         &self,
-        _key: u32,
+        key: u32,
         shader: ShaderId,
         make: impl FnOnce(&RenderPipelineDesc<'_>) -> R,
     ) -> R {
-        if self.layout.is_null() {
+        // only the current generation's key names the layout this pass holds (the current device's, by `begin`)
+        if self.layout.is_null() || parts(key).0 != self.generation {
             return make(&keys::unmade(shader));
         }
         let layouts = [self.layout];
