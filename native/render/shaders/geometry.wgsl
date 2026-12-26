@@ -25,7 +25,7 @@
 // The motion blur's own encoding (`gbuffer.blur_velocity`, pbrBlockPrePass 21: cube-rooted and biased) is not written
 // here: it is motion blur's (D11b'). `writeGeometryInfo` (pbrBlockPrePass 2-6) is 1 for every draw of this template: it
 // is 1 under ALPHATEST, and for an opaque surface it is `finalColor.a > ALPHATESTVALUE` with an alpha of 1
-// (builtinMaterials.ts 165: `m.alpha` is 1 unless the surface blends), which is 1 for every cutoff below 1.
+// (builtinMaterials.ts 163: `m.alpha` is 1 unless the surface blends), which is 1 for every cutoff below 1.
 //
 // VARIANTS are the defines `render_shader::geometry::GeometryVariant` gives (render-shader's composer resolves them):
 //   NORMAL               the mesh has normals (vertex location 1)
@@ -234,7 +234,7 @@ fn surface_base_colour(base_colour: vec4f, base_texel: vec4f) -> vec3f {
 }
 
 // The alpha: the material's times the texture's (pbrBlockAlbedoOpacity 29, 32; ALPHAFROMALBEDO or ALPHATEST: a cutout
-// reads its texture's alpha, builtinMaterials.ts 168).
+// reads its texture's alpha, builtinMaterials.ts 165).
 fn surface_alpha(base_colour: vec4f, base_texel: vec4f) -> f32 {
     return base_colour.a * base_texel.a;
 }
@@ -247,7 +247,7 @@ fn cutout_keeps(alpha: f32, cutoff: f32) -> bool {
 
 // Metal and roughness: the material's times the texture's blue and green (pbrBlockReflectivity 60, 69, 77: the engine's
 // metal-roughness map sets METALLNESSSTOREINMETALMAPBLUE and ROUGHNESSSTOREINMETALMAPGREEN, pbrLayers.ts 52-56; the
-// material's values from builtinMaterials.ts 174-175, sent as `vReflectivityColor`'s r and g, pbrBaseMaterial.pure.js
+// material's values from builtinMaterials.ts 173-174, sent as `vReflectivityColor`'s r and g, pbrBaseMaterial.pure.js
 // 1651-1652). Without a texture the texel is 1.
 fn surface_metal_roughness(metal: f32, roughness: f32, metal_roughness_texel: vec4f) -> vec2f {
     return vec2f(metal * metal_roughness_texel.b, roughness * metal_roughness_texel.g);
