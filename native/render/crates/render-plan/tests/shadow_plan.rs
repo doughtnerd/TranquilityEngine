@@ -1013,10 +1013,10 @@ fn the_cache_draws_keeps_saves_restores_and_redraws_as_babylons_does() {
 }
 
 #[test]
-fn a_mover_too_small_to_see_from_the_camera_gives_a_cascade_no_movers_pass() {
-    // Babylon's moving list (`shadowCulling.ts`' `cascadeCasterList`) leaves out a caster too small for the tier's
-    // threshold as its other lists do, and notes only the boxes it lists: a cascade whose only mover is too small has
-    // no movers, so nothing is saved, restored or drawn over it
+fn a_mover_too_small_for_the_cascade_gives_it_no_movers_pass() {
+    // the moving list leaves out a caster too small for the tier's threshold as its other lists do (R113a: by the
+    // layer's rule, `layer_big_enough`, the one rule of every pass of a cascade), and notes only the boxes it lists: a
+    // cascade whose only mover is too small has no movers, so nothing is saved, restored or drawn over it
     let t = tables(4, 32, 8);
     t.main_camera(0.0);
     t.sun(0, light_flags::MAIN, [0.3, -1.0, 0.2]);
@@ -1027,8 +1027,8 @@ fn a_mover_too_small_to_see_from_the_camera_gives_a_cascade_no_movers_pass() {
     run(&mut p, &t, &s, 0);
     let out = run(&mut p, &t, &s, 0);
     assert_eq!(layer0(&t, &out), vec![], "kept");
-    // 10 cm across, 15 m from the camera: under the threshold of 0.02
-    let small = [0.0, 0.0, 5.0, 0.1, 0.1, 5.1];
+    // 1 mm across (a radius of 0.87 mm): under 0.02 × cascade 0's near split (the camera's near, 0.1 m: 2 mm)
+    let small = [0.0, 0.0, 5.0, 0.001, 0.001, 5.001];
     p.feed().clear();
     p.feed().mover(small);
     let out = run(&mut p, &t, &s, 0);

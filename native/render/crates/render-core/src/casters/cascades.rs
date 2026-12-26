@@ -235,15 +235,13 @@ pub(super) fn build(
         if tables.which[pass] != pass_which::MOVING {
             planes = planes.min(BOX_PLANES);
         }
-        // R113a: the same pass of a cascade (not a plain map, which is drawn every frame and never kept) drops a small
-        // caster by the layer alone (`render_plan::shadows::layer_big_enough`: its radius against the threshold at the
-        // cascade's near split), not by the camera's eye (`vis-cull`'s rule, which the moving pass and a plain map keep)
+        // R113a: every pass of a cascade (still, moving, whole; not a plain map, which is drawn every frame and never
+        // kept) drops a small caster by the layer alone (`render_plan::shadows::layer_big_enough`: its radius against
+        // the threshold at the cascade's near split), not by the camera's eye (`vis-cull`'s rule, a plain map's): a
+        // mover is in the layer whether the moving pass drew it over the kept layer or the layer was drawn whole
         let [x, y, z, threshold] = tables.caster_size[view];
         let cascaded = tables.layer.get(view).is_some_and(|&l| u32::from(l) < tables.plain_first);
-        let by_layer = kinds.first() == Some(&kind)
-            && cascaded
-            && tables.which[pass] != pass_which::MOVING
-            && threshold > 0.0;
+        let by_layer = kinds.first() == Some(&kind) && cascaded && threshold > 0.0;
         if culled != (view, planes, by_layer) {
             let size = (threshold > 0.0 && !by_layer).then_some(vis_cull::Size {
                 eye: [x, y, z],
