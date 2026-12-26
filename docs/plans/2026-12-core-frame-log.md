@@ -1609,6 +1609,20 @@ their own entries above.
   have no occlusion figure. No CM1 to CM3 task turned it on. **Task O1 launched (Opus) from `2b12316f9`**:
   the same occluders, tier rule and conservative rules as today, the proxies' occluders with them, proof on the
   null build and a browser case on the draw count with the picture unchanged.
+- **C22 merged (`e27ba5949`; about 1.5 human-days, est.).** H7's first finding was real in the core: the plain
+  sun map was snapped on `2·half/size` and drawn 1.2 times wider (a step of 0.833 drawn texels; the normal bias
+  1.25 drawn texels for 1.5). A second defect found with it: for a sun within 2.6° of vertical the snap took +Z
+  as up where the view's look-at takes +Y (0.894 texels a step). **Fixed: the widening is gone** (Babylon's
+  margin for a box fitted to casters; the core's square already holds every receiver of the frustum sphere's
+  disc, and the widening broke ADR 0719's "at most `shadowArea`"), the snap uses the view's own axes; texels
+  are 1.2 times finer. H7's second finding (softness 0.6) was the harness's copy only, not the core. The
+  constants are written in `proof-layouts.md` ("Shadow constants as built"): the cascade radius' rounding, the
+  cascade depth range and the local near plane are right on first principles; **the depth-bias factors (1.5,
+  0.5, 1) and the point face's near term are Babylon's values**, proposals recorded (the bias once in every
+  kind; `(d − near)/(far − near)`), not taken: no defect is shown, and a bias change is a picture change to
+  decide with CM4's receiving side. Its worktree: 1,220 / 0. The coordinator added the not-the-reference
+  entry for `shadow.plain/Sun`. **To see on the GPU: `shadows3d --sets plain`, the core's plain map equal to
+  the scene.**
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.
