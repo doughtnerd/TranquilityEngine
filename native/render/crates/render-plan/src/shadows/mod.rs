@@ -467,29 +467,30 @@ fn big_enough(b: &[f32; 6], size: [f32; 4]) -> bool {
 }
 
 /// **The small-caster rule of a layer that may be kept** (R113a): whether a caster of world box `b` (min x, y, z, max
-/// x, y, z) is big enough for the cascade whose orthographic view-projection is `view_projection`, at the tier's
-/// `threshold` (radius over distance, `FrameSettings.shadow_caster_threshold`; not above 0: no rule). A function of the
-/// layer and the caster alone: the caster's radius (half its box's diagonal) at least `threshold` times the cascade's
-/// half-width, the distance the rule is designed for (the eye-based rule, [`big_enough`], at the cascade's own reach:
-/// the outer cascades' half-width is about their far split). In the map's texels: the radius at least `threshold ×
-/// map size / 2` texels (Medium, 0.04 on 1,024: 20.5 texels). The camera's eye, which moves within the cache's guard
-/// while the layer is kept, plays no part; the moving pass keeps [`big_enough`] (drawn and used in its frame only).
+/// x, y, z) is big enough for the cascade whose split begins `near` metres along the followed view (the row's
+/// `split[0]`), at the tier's `threshold` (radius over distance, `FrameSettings.shadow_caster_threshold`; not above 0:
+/// no rule). A function of the layer and the caster alone: the caster's radius (half its box's diagonal) at least
+/// `threshold × near`, the eye-based rule ([`big_enough`]) at the cascade's design distance, its near split: the
+/// nearest receiver that reads this layer, where a shadow the layer holds is seen at its largest. A caster today's rule
+/// keeps within the slice (its distance at least `near`) is kept; one whose shadow, read at `near` or beyond, is under
+/// the threshold is dropped. In the layer's texels: the radius at least `threshold × near × map size / (2 ×
+/// half-width)`. The camera's eye, which moves within the cache's guard while the layer is kept, plays no part; the
+/// moving pass and a plain map keep [`big_enough`] (drawn and used in their frame only).
 ///
-/// `r² × s² ≥ t²`, with `s²` the squared length of the matrix's x row (`s = 1 / half-width`), in 32-bit arithmetic as
-/// the core's casters stage computes it (`render-core` `casters/cascades.rs`), so the plan and the core agree to the bit.
+/// `r² ≥ (t × near)²` in 32-bit arithmetic as the core's casters stage computes it (`render-core`
+/// `casters/cascades.rs`), so the plan and the core agree to the bit.
 #[inline]
-pub fn layer_big_enough(b: &[f32; 6], view_projection: &[f32; 16], threshold: f32) -> bool {
+pub fn layer_big_enough(b: &[f32; 6], near: f32, threshold: f32) -> bool {
     if !(threshold > 0.0) {
         return true;
     }
-    let m = view_projection;
     let (ex, ey, ez) = (
         (b[3] - b[0]) * 0.5,
         (b[4] - b[1]) * 0.5,
         (b[5] - b[2]) * 0.5,
     );
-    let scale = m[0] * m[0] + m[4] * m[4] + m[8] * m[8];
-    (ex * ex + ey * ey + ez * ez) * scale >= threshold * threshold
+    let least = threshold * near;
+    ex * ex + ey * ey + ez * ez >= least * least
 }
 
 /// The pass rows' writer: the columns of table 8 and the next row.
@@ -1102,17 +1103,18 @@ pub fn plan_shadow_rows(
                     plane_count += 1;
                 }
                 let tested = &planes[..plane_count as usize];
+                let split = split_of(part, cam.near, camera_range);
                 // the movers the cascade's moving list takes: inside its planes and big enough to see (Babylon's
                 // moving list applies the small-caster rule as its other lists do, and notes only what it lists); and
-                // the ones its list of every caster takes, by the box's planes alone (R113), which say whether a
-                // layer drawn whole drew a mover
+                // the ones its list of every caster takes, by the box's planes alone (R113) and the layer's
+                // small-caster rule (R113a), which say whether a layer drawn whole drew a mover
                 let (first, draw) = decide(
                     cache,
                     movers,
                     |b| box_in_planes(b, tested) && big_enough(b, caster_size),
                     |b| {
                         box_in_planes(b, &planes[..6])
-                            && layer_big_enough(b, &drawn.transform, caster_size[3])
+                            && layer_big_enough(b, split[0], caster_size[3])
                     },
                 );
                 let layer = (slot * tier_cascades + i) as u8;
@@ -1142,7 +1144,7 @@ pub fn plan_shadow_rows(
                     max_z: 1.0,
                     light_dir: dir,
                     light_pos: [0.0; 4],
-                    split: split_of(part, cam.near, camera_range),
+                    split,
                 });
                 p.layer(
                     &draw,

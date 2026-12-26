@@ -211,6 +211,25 @@ export function bigEnough(b, eye, threshold) {
   return ex * ex + ey * ey + ez * ez >= t * t * (dx * dx + dy * dy + dz * dz);
 }
 
+/**
+ * `layer_big_enough` (render_plan shadows/mod.rs, R113a): the small-caster rule of a cascade layer that may be kept, a
+ * function of the layer and the caster alone: the caster's radius at least `threshold` times the cascade's near split
+ * `near` (metres along the view: the row's `split[0]`), in f32 as the core computes it.
+ */
+export function layerBigEnough(b, near, threshold) {
+  if (!(threshold > 0)) return true;
+  const least = f32(f32(threshold) * f32(near));
+  const ex = f32((b[3] - b[0]) * 0.5), ey = f32((b[4] - b[1]) * 0.5), ez = f32((b[5] - b[2]) * 0.5);
+  return f32(f32(f32(ex * ex) + f32(ey * ey)) + f32(ez * ez)) >= f32(least * least);
+}
+
+/** `split_of` (mod.rs): cascade `i`'s near split in metres along the camera, as the row holds it (f32). */
+export function splitNear(cam, distance, cascades, i) {
+  const maxZ = shadowMaxZ(distance, cam.near, cam.far);
+  const far = cam.far !== 0 ? cam.far : maxZ;
+  return f32(splits(cam.near, cam.far, maxZ, CASCADE_LAMBDA, cascades)[i].prev * (far - cam.near) + cam.near);
+}
+
 /** `kernel_texels` (mod.rs 371): the normal bias's texels by softness (PCSS 1.5). */
 export function kernelTexels(softness, pcss = false) {
   if (pcss) return 1.5;

@@ -24,7 +24,7 @@ import { join } from "node:path";
 import { decodeOwnPng } from "../fixtures/basic3d.mjs";
 import { frustumPlanes, rotate, worldMatrix } from "./matrix.mjs";
 import { castMap } from "./rays.mjs";
-import { CascadePlacement, LOCAL_SHADOW_NEAR, bigEnough, boxInPlanes, cameraCorners, cascade, cascadeNormalBias, cascadePlanes, casterBox, fitDirectionalShadow, followedCamera, kernelTexels, lightDirection, plainView, pointFace, shadowMaxZ, shadowedSides, splits, spotView, CASCADE_GUARD, CASCADE_LAMBDA } from "./views.mjs";
+import { CascadePlacement, LOCAL_SHADOW_NEAR, bigEnough, boxInPlanes, cameraCorners, cascade, cascadeNormalBias, cascadePlanes, casterBox, fitDirectionalShadow, followedCamera, kernelTexels, layerBigEnough, lightDirection, splitNear, plainView, pointFace, shadowMaxZ, shadowedSides, splits, spotView, CASCADE_GUARD, CASCADE_LAMBDA } from "./views.mjs";
 
 const f32 = Math.fround;
 /** The engine's built-in meshes (TypeScript Node runs with its types stripped): the triangles the engine uploads. */
@@ -251,12 +251,15 @@ export function layerReference(scene, capture, layer, cascades) {
     const cam = captureCamera(scene, capture.held);
     const sides = shadowedSides(cam, row.direction);
     const box = cascadePlanes(drawn.transform);
-    const big = (c) => bigEnough(c.box, cam.eye, tier.threshold);
-    // R113, one scene, one map: what a layer keeps (drawn by its still list or its list of every caster) is every
-    // caster its box holds and the small-caster rule keeps (cascades.rs 220 to 229: the box's six planes alone); the
-    // camera's shadowed sides cull only the movers drawn over it in their own frame (the moving pass)
+    // R113 and R113a, one scene, one map: what a layer keeps (drawn by its still list or its list of every caster) is
+    // every caster its box holds (cascades.rs: the box's six planes alone) that the layer's small-caster rule keeps
+    // (`layerBigEnough`: at the cascade's near split, not the camera's eye); the movers drawn over it in their own
+    // frame (the moving pass) are culled by the camera's shadowed sides and the eye-based rule
     const moving = (c) => movingAt(capture, c);
-    objects = placed.filter((c) => big(c) && boxInPlanes(c.box, box) && (!moving(c) || boxInPlanes(c.box, sides)));
+    const near = splitNear(cam, tier.distance, tier.cascades, layer.cascade);
+    objects = placed.filter((c) => boxInPlanes(c.box, box) && (moving(c)
+      ? boxInPlanes(c.box, sides) && bigEnough(c.box, cam.eye, tier.threshold)
+      : layerBigEnough(c.box, near, tier.threshold)));
     const texels = kernelTexels(light.softness);
     view = { transform: drawn.transform, encoding: "cascade", depthBias, normalBias: f32(cascadeNormalBias(nb, drawn.projection[0], size, texels)), light: { direction: lightDirection(row.direction) } };
   } else if (layer.map === "shadow.plain") {

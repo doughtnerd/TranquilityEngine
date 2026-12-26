@@ -105,9 +105,26 @@ test("R113: cascade 3 holds the local bays' casters its box holds, though the ca
   const c = capture();
   const history = cascadeHistory(scene, [c]);
   const c3 = layerReference(scene, c, { map: "shadow.cascades", light: "Sun", cascade: 3, width: 1024, height: 1024 }, history);
-  for (const name of ["spot-caster", "spot-caster-2", "point-caster-px"]) assert.ok(count(c3, name) > 0, `${name} in cascade 3`);
+  assert.ok(count(c3, "spot-caster") > 0, "spot-caster in cascade 3");
   assert.deepEqual(c3.notes, []);
   assert.equal("alternate" in c3, false);
+});
+
+test("R113a: a kept cascade's small-caster rule is held at its near split, not at the camera's eye", () => {
+  const c = capture();
+  const history = cascadeHistory(scene, [c]);
+  const at = (cascade) => layerReference(scene, c, { map: "shadow.cascades", light: "Sun", cascade, width: 1024, height: 1024 }, history);
+  // cascade 3 begins 13.16 m out: Medium's 0.04 asks a radius of 0.53 m; the bay's 0.5 m sphere and 0.4 m cubes (0.35
+  // m radius), 8 m from the camera, are under it though the eye-based rule (0.04 × 8 m) keeps them
+  const c3 = at(3);
+  for (const name of ["spot-caster-2", "point-caster-px"]) assert.equal(count(c3, name), 0, `${name} not in cascade 3`);
+  // cascade 2 begins 5.61 m out (0.22 m): the 0.35 m mover, which the eye-based rule drops at 8 m, is kept
+  assert.ok(count(at(2), "mover-local") > 0, "mover-local in cascade 2");
+  // and the camera's place within the guard changes nothing: a camera turned 2° holds the same cascade 3 casters
+  const turned = capture({ yaw: 2 });
+  const t3 = layerReference(scene, turned, { map: "shadow.cascades", light: "Sun", cascade: 3, width: 1024, height: 1024 }, cascadeHistory(scene, [c, turned]));
+  const names = (r) => [...new Set(r.reference.id.filter((i) => i >= 0).map((i) => r.names[i]))].sort();
+  assert.deepEqual(names(t3), names(c3));
 });
 
 test("a mover at a moving step is drawn by the moving pass (the box and the camera's shadowed sides), else as a still caster", () => {
