@@ -112,6 +112,31 @@ The log of [the core frame's plan](2026-12-core-frame.md). The log of stages (a)
   task whole), so the measure has no data; later waves keep leaves only where a brief names them. The wave: about
   26 human-days of work (est.) against 38 raw planned for wave 0 and wave 1.
 
+- **The wave's independent review** (Opus, read-only; everything by reading). Checked against the code before acting.
+  - *Must fix, taken at once* (agent `cm1/w1-fixes-rust`): 1, the template and revision 8's material columns
+    disagree (`uv_transform` unread, one sampler bound for four choices, `VERTEX_COLOR` and
+    `NORMAL_MAP_GREEN_DOWN` unread); 2, `MaterialValues::default()` is metallic. With them: 8, a column for the
+    dielectric F0 factor (Babylon's is the material's specular intensity), revision 8 amended in place since nothing
+    consumes it; 3 and 9, the layout's doc rules (normals are view-space; the colour targets' locations are fixed,
+    blur velocity last; jitter in NDC, `view_projection` includes it); 7, `finish` is drawn over the canvas by
+    present, never copied (`rgba8unorm` to a `bgra8unorm` surface cannot be copied).
+  - *Should fix, taken at once* (agent `cm1/w1-fixes-ts`): 4, a second core-frame surface on a page stayed blank
+    for ever (`CoreBusyError` logged, never retried; `viewAllocator` makes tiles and prepared surfaces): it now
+    waits for the core and starts; 5, a frame the core refuses, and a failed re-attach, said nothing: one error a
+    status; 6, the path guard followed only `load: () => import()` and its comment stripper could hide imports;
+    `WorldScan`'s allocation every 30th sync and its warnings kept across a World claimed again.
+  - *Into wave 2's briefs:* Chrome quantizes timestamp queries to 100 µs unless its developer flag is on, so a small
+    pass reads 0 or 0.1 ms (C9 says so, and the timed rows run with the flag); a timed pass whose encoder is never
+    submitted may read its slot's last values (C9: a tag counts only for an encoder that was submitted).
+  - *On the smoke spec:* until D23 attaches a present surface the frame has no size and no GPU command but the
+    frame's end runs, so the wave 1 spec proves the load, the warnings and no error, not GPU work. It now also fails
+    on a WebGPU validation message; D23's case is the GPU proof.
+  - *Sound, as read:* the graph against the dispatcher and a replaced device; the timestamp ring's slot rules; the
+    surface's lifecycle; the warm-up's drain; the hybrid path unchanged; the row writers' strides.
+- **Open, for the owner when it matters (CM2 at the latest):** a page has one core, so one core-frame World draws
+  at a time and another waits. Prepared (hidden) Worlds and several Worlds on one page need either a core a World or
+  several Worlds in one core; the design does not say which.
+
 ## Lessons
 
 - **Check that every test target printed a result.** A target that aborts (an allocation refused, a stack

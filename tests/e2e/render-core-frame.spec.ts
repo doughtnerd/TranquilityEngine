@@ -9,6 +9,11 @@ import { expect, type Hooks, openEditor, type Page, play, test } from "./fixture
 // thing it cannot draw yet which task adds it, and loads the GPU build of the core (never the null-device build, which
 // is for unit tests). With the switch off nothing of the core frame is loaded.
 //
+// What it does not show yet (the wave's review, 2026-12-25): until a present surface is attached (task D23, wave 2) the
+// frame has no surface size, so no target is made and no GPU command but the frame's end runs. The case that proves
+// GPU work is D23's (a cleared, tone-mapped canvas presents). Until then the spec watches for what a broken frame
+// would say: a frame the core refuses (one console error a status) and a WebGPU validation message.
+//
 // Everything goes through the public `myco` API (`Graphics.renderCore`), the editor's Play button, the page's console
 // and its requests.
 
@@ -25,7 +30,7 @@ function watch(page: Page): { errors: string[]; cannot: string[] } {
   page.on("console", (msg) => {
     const text = msg.text();
     if (cannotDraw.test(text)) seen.cannot.push(text);
-    else if (msg.type() === "error") seen.errors.push(text);
+    else if (msg.type() === "error" || /WebGPU|GPUValidationError|validation error/i.test(text)) seen.errors.push(text);
   });
   return seen;
 }

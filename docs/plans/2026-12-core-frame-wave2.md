@@ -70,6 +70,12 @@ its own section. The sections "First", "Read before you write", "Rules", "Checks
   the frame); the null device makes a present surface from any target and refuses a pipeline whose targets do not
   match its pass.
 - **Warm-up:** `warm_request` and `warm_progress`, and the wait behind `registerWarmWait`.
+- **From the wave's review:** the material uniform carries the texture transform, one sampler a texture, the vertex
+  colour and green-down normal variants and the F0 factor (a material column, `f0_factor`); the colour targets'
+  locations are fixed (view depth 0, normal 1, velocity 2, reflectivity 3, albedo 4; blur velocity 5 when a later
+  task makes it) and f1 always makes the first five; `finish` is **drawn** over the canvas by present, never copied;
+  a page has one core, and a second core-frame surface waits for it; a frame the core refuses logs one error a
+  status (`CoreSurface.ts`).
 - **The hybrid path is unchanged** and must stay so.
 
 ---
@@ -164,7 +170,10 @@ its own section. The sections "First", "Read before you write", "Rules", "Checks
 - **Build, as C9's row says:** the frame-stats hook fills `Graphics.frameStats` on a core frame with the keys
   Babylon's frame fills, for the same names: `passMs` (from the core's pass timings, `PassRecord.ts` has the four
   core-frame names), `gpuMs` (the sum of the timed passes, a few frames late; 0 where the device has no timestamp
-  queries), `drawCalls`, `triangles`, `pipelinesMade`, `drawListsMs` (ADR 0830). List every key Babylon's frame
+  queries), `drawCalls`, `triangles`, `pipelinesMade`, `drawListsMs` (ADR 0830). Chrome quantizes timestamp
+  queries to 100 µs unless its developer flag is on: say so where `gpuMs` is documented, and never treat a pass that
+  reads 0 as untimed. A timed pass counts only when its encoder was submitted (a slot may otherwise read its last
+  use's values). List every key Babylon's frame
   fills (read where `Graphics._frameStats` is written) and say which the core frame fills now and which wait on a
   later task. No allocation a frame.
 - **Acceptance:** on the null device (its clock is deterministic), `passMs` holds the expected ms for a frame with a
