@@ -941,8 +941,34 @@ Human-days are estimates of a person's time, not agent time.
   City. Babylon's side, not the core's (one core, one device). **Open for F13 (CM7), where the floor gates:** the
   station needs a control that does not hold two Babylon Worlds of a large scene (its `loads` method, or a
   smaller control scene). Also an owner item: a game with two Worlds of this size on Babylon would fail the same way.
-- **Running: CM2's exit, the rest:** the smoke spec, both browser projects and `npm test`. **Held for the
-  owner:** H4's commit.
+- **CM2's exit, the rest of the checks** (quiet machine, every default off, at `34d61fdc3` and the log commits
+  after it):
+  - The smoke spec 9 of 9 (2.1 min).
+  - *Regular browser project:* 321 pass, 2 skipped, **1 flaky**: `render-core-device.spec.ts:124` (the proof's
+    cascades switch: two owner devices where one was expected on its first try, as after a lost device; passed on
+    its retry). `lod-fade.spec.ts:92` passed this time.
+  - *Slow project:* 50 pass, 6 fail, 1 flaky, 6 not run. Five are the baseline's (`lighting.spec.ts:59`,
+    `navsample.spec.ts:60`, `techdemo-sample.spec.ts:146`, `ui-css.spec.ts:717`, a render bench case: forest-thin
+    failed and forest-auto passed on its retry). **One new: `audio-mix-listening.spec.ts:156`** (a fade on its
+    stamp): run alone it passes (2 of 2 cases, 1.7 min); nothing CM2 changed reaches audio; a timing case under
+    the suite's load. First seen: a work item if it recurs at CM3's exit.
+  - *`npm test`:* 2,038 files, 20,232 pass, 8 skipped, 1 todo, **1 failed**:
+    `babylon/coreCasterFeed.test.ts` "writes nothing and allocates nothing in a frame where nothing moved" (880
+    bytes once under `coreMeshRows.ts:readPart`, the proof stage's hybrid); alone it passes 6 of 6. The same class
+    as the page-frame allocation test fixed today (a one-off V8 charge read as a frame's path): **second
+    allocation test of this kind to fail under load: task T1 in CM3's wave 0** gives the engine's sampled
+    zero-allocation tests one rule (a rate a frame, not zero bytes), rather than one fix a test.
+  - *The isolation run (C26):* PASS (`cm2-data/report-isolation.txt`): the exported Night City and the editor run
+    with the core's files deleted (3.03 MB of the player's 66.70 MB, 6.06 MB of the editor's 366.63 MB) and every
+    switch off: frames step, no console error, no failed request.
+- **The exit's first criterion is not met yet: the far cascades.** "Each cascade layer within one depth step":
+  cascades 0 and 1 are bit for bit; in cascade 2, 15,221 of 19,319 drawn texels differ with the core's depth 4 to 9
+  float steps lower (5e-7 at most, a twentieth of §10.2's tolerance), and in cascade 3, 2,933 of 2,962 by −6 to +8
+  steps. The same casters, vertex data and instance matrices give equal bits in cascades 0 and 1, so the cascade's
+  own matrices differ in their last bits. The criterion is the design's and is not loosened: **task C21 (Opus,
+  running):** the cascade matrices bit for bit against Babylon's (f64 in Babylon's order, rounded once), with
+  reference bits from Babylon's null engine.
+- **Held for the owner:** H4's commit.
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.

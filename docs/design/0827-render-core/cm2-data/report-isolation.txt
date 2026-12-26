@@ -1,0 +1,22 @@
+render core isolation check: 2026-12-26T14:38:13.941Z
+browser: msedge; served without COOP/COEP headers
+
+player (C:\Users\chris\AppData\Local\Temp\claude\s\888978596943\scratchpad\exp-nightcity)
+  size: 66.70 MB with the core, 63.67 MB without (3.03 MB in 7 core files; 1030 files)
+  deleted: assets/myco_render-Bv2xLGQO.js, assets/myco_render-Cn7ra8p0.js, assets/myco_render-tmbEiAAZ.wasm, assets/myco_render_null-00XW3_vp.js, assets/myco_render_null-CA0z4rFp.wasm, assets/myco_render_null-CkP-oJpO.js, assets/myco_render_page-D-lisrs7.wasm
+  page: http://127.0.0.1:50742/index.html
+  frames stepped: 166 (wanted 30); crossOriginIsolated: false
+  Graphics.renderCore: extraction=false casterFeed=false cascades=false frame=false worker=false
+  console errors: 0; failed requests: 0
+  PASS
+
+editor (C:\Users\chris\git\tranquility_engine\.claude\worktrees\scripting-gaps-a49e1a\dist\editor)
+  size: 366.63 MB with the core, 360.57 MB without (6.06 MB in 14 core files; 3657 files)
+  deleted: assets/myco_render-Bv2xLGQO.js, assets/myco_render-Cn7ra8p0.js, assets/myco_render-tmbEiAAZ.wasm, assets/myco_render_null-00XW3_vp.js, assets/myco_render_null-CA0z4rFp.wasm, assets/myco_render_null-CkP-oJpO.js, assets/myco_render_page-D-lisrs7.wasm, player/assets/myco_render-Bv2xLGQO.js, player/assets/myco_render-Cn7ra8p0.js, player/assets/myco_render-tmbEiAAZ.wasm, player/assets/myco_render_null-00XW3_vp.js, player/assets/myco_render_null-CA0z4rFp.wasm, player/assets/myco_render_null-CkP-oJpO.js, player/assets/myco_render_page-D-lisrs7.wasm
+  page: http://127.0.0.1:57164/editor.html?sample=flappy
+  frames stepped: 181 (wanted 30); crossOriginIsolated: false
+  Graphics.renderCore: extraction=false casterFeed=false cascades=false frame=false worker=false
+  console errors: 0; failed requests: 0
+  PASS
+
+PASS: both run with the core's files deleted and every switch off.
