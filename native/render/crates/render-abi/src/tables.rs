@@ -85,7 +85,8 @@
 //! whole) only adds: the view's `tone_curve` and `exposure` (the view table's last two columns: it now has 32, the most
 //! a packet section names) with [`tone_curve`]; the material's `uv_rotation`; the vertex layouts with a colour
 //! (`MESH_VERTEX_LAYOUT_*` 4 to 7, [`mesh_vertex_layout::has_color`]); the LOD group's `level` and `hidden`, the LOD
-//! stage's answer a group for the host, with [`hidden`]. `Diagnostics.shaders_made` (revision 7's) is filled from it
+//! stage's answer a group for the host, with [`hidden`]; the draw log's `DrawLogEntry.viewport` and `scissor` with
+//! their bits `draw_log_flags::VIEWPORT_SET` and `SCISSOR_SET` (the record grows from 40 bytes to 80). `Diagnostics.shaders_made` (revision 7's) is filled from it
 //! on. Every column, field and bit of revision 8 keeps its name, type, place and index.
 //!
 //! **Every table is held by the scene** (seam T3 gave it tables 14 to 18, revision 7 adds 19 and 20): its memory is
@@ -287,6 +288,11 @@ wire_flags! {
         INDEXED = 0;
         /// With `INDEXED`: the indices are 32-bit; clear, 16-bit.
         INDEX_U32 = 1;
+        /// Revision 9. `viewport` holds the viewport the draw was given; clear, the pass's whole target (the
+        /// field is not read).
+        VIEWPORT_SET = 2;
+        /// Revision 9. `scissor` holds the scissor rectangle the draw was given; clear, none (not read).
+        SCISSOR_SET = 3;
     }
 }
 
@@ -2598,6 +2604,13 @@ wire_record! {
         flags: u16,
         /// The pass's place among the frame's passes the log recorded, from 0: draws of one pass share it.
         pass_index: u16,
+        /// Revision 9, appended. The viewport in force at the draw, as the pass's `Command::SetViewport` gave it:
+        /// x, y, width, height in pixels of the pass's target, from the top left, then the min and max depth. Read
+        /// with `draw_log_flags::VIEWPORT_SET`.
+        viewport: [f32; 6],
+        /// Revision 9, appended. The scissor rectangle in force at the draw, as the pass's `Command::SetScissor`
+        /// gave it: x, y, width, height in pixels, from the top left. Read with `draw_log_flags::SCISSOR_SET`.
+        scissor: [u32; 4],
     }
 }
 

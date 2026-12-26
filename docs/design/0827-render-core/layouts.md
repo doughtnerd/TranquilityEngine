@@ -6,7 +6,7 @@ written into it in the commit that makes it. This text was written by task C19 f
 layout revision 7 (`ABI_VERSION` `0x6ef91016`), and brought to **layout revision 8** by task C16 (`0x28a6d418`),
 amended in place by wave 1's review (the material's `f0_factor`; nothing read revision 8 yet):
 `ABI_VERSION` `0xd0f4312b`; then to **layout revision 9** by the core frame's wave 3 (section 10):
-`ABI_VERSION` `0x62b88b4b`.
+`ABI_VERSION` `0x90bb1c1c`.
 
 - **Authority.** The declarations in `native/render/crates/render-abi/src/tables.rs` (and `exports.rs`) are the
   layout; the generated `src/engine/render/core/abi.generated.ts` and `native/render/include/render.h` are written
@@ -840,7 +840,7 @@ Opcode `0x2018`, 48 bytes (the 4-byte header included).
 
 ### Record 25: `DrawLogEntry`
 
-Opcode `0x2019`, 40 bytes (the 4-byte header included).
+Opcode `0x2019`, 80 bytes (the 4-byte header included).
 
 | Field | Type | Offset | Rev |
 |---|---|---|---|
@@ -854,6 +854,8 @@ Opcode `0x2019`, 40 bytes (the 4-byte header included).
 | `instance_count` | u32 | 32 | 8 |
 | `flags` | u16 | 36 | 8 |
 | `pass_index` | u16 | 38 | 8 |
+| `viewport` | f32×6 | 40 | 9 |
+| `scissor` | u32×4 | 64 | 9 |
 
 ## 4. Flag sets
 
@@ -1158,6 +1160,8 @@ Each set's bits, by bit number; `Value` is the mask (`1 << bit`). A set's width 
 |---|---|---|---|
 | 0 | `INDEXED` | `0x1` | 8 |
 | 1 | `INDEX_U32` | `0x2` | 8 |
+| 2 | `VIEWPORT_SET` | `0x4` | 9 |
+| 3 | `SCISSOR_SET` | `0x8` | 9 |
 
 ## 5. Constants
 
@@ -1547,8 +1551,8 @@ earlier revisions' tests stands as it was.
 ## 10. Revision 9
 
 The core frame's wave 3 ([its section "Layout revision 9"](../../plans/2026-12-core-frame-wave3.md); `ABI_VERSION`
-`0xd0f4312b` → `0x62b88b4b`). It only adds: every column, field and bit of revision 8 keeps its name, type, place and
-index, and no record changed its stride. What the wave's passes and the scripts' answers read that revision 8 lacked:
+`0xd0f4312b` → `0x90bb1c1c`). It only adds: every column, field and bit of revision 8 keeps its name, type, place and
+index; one record grew at its end (the draw log's entry). What the wave's passes and the scripts' answers read that revision 8 lacked:
 
 - **The view's tone map.** Two columns after `present_surface` (30 and 31, cold, the host's): `tone_curve` (one of
   [`TONE_CURVE_*`](#5-constants): 0 none, 1 ACES, 2 AgX, 3 Khronos PBR Neutral, the tone map shader's own values and
@@ -1575,11 +1579,17 @@ index, and no record changed its stride. What the wave's passes and the scripts'
   frame with `frame_flags::LOD_SELECT`, for every group row the stage holds; 0 and 0 on a frame with no main view and
   in a row never written, level 0 drawn, as the visibility service answers with no camera. The host reads them after
   `plan` (`frame/visibilityAnswer.ts`: `LODGroup.currentLevel` and `visibility` on the core frame).
+- **The draw log's viewport and scissor.** `DrawLogEntry` appends `viewport` (six `f32` at byte 40: x, y, width,
+  height in pixels from the top left, min and max depth, as the pass's `Command::SetViewport` gave it) and `scissor`
+  (four `u32` at byte 64: x, y, width, height, as `Command::SetScissor` gave it), so the record grows from 40 bytes
+  to 80; each is read only with its bit in the record's `flags`, `draw_log_flags::VIEWPORT_SET` (bit 2) and
+  `SCISSOR_SET` (bit 3). The null device's log fills them (a later merge); a test then sees which part of the target
+  each view's draw covered.
 - **`Diagnostics.shaders_made`** (revision 7's word) is filled from this revision on: the shader modules the pipeline
   manager made since start (the core frame's passes; the hybrid frame's cascade pass keeps its own, not counted).
 
 Revision 8's tests that counted the view's and the material's columns, the material's and the view's row bytes, the
-LOD group table's columns and the vertex layout one past the last (`revision8_additions.rs`, `layout.rs`,
+LOD group table's columns, the vertex layout one past the last and the draw log entry's stride (`revision8_additions.rs`, `layout.rs`,
 `revision7.rs`) were changed to say so, with a comment naming revision 9; every other row stands as it was.
 
 ## 11. How this file is kept true

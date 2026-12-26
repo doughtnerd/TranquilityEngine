@@ -23,7 +23,7 @@ extern "C" {
 #define RENDER_FAMILY_ID 32u
 #define RENDER_FAMILY_VERSION 1u
 /** The 32-bit FNV-1a hash of every descriptor below; the core's abi_version() returns the same number. */
-#define RENDER_ABI_VERSION 0x62b88b4bu
+#define RENDER_ABI_VERSION 0x90bb1c1cu
 /** The header every record starts with: the opcode (uint16_t, the family id in the high byte), then the family's version (uint16_t). */
 #define RENDER_WIRE_HEADER_BYTES 4u
 #define RENDER_WIRE_HEADER_OPCODE 0u
@@ -1103,6 +1103,13 @@ typedef char render_check_scalars[(sizeof(float) == 4 && sizeof(double) == 8 && 
 #define RENDER_DRAW_LOG_FLAGS_INDEXED 0x1u
 /** With `INDEXED`: the indices are 32-bit; clear, 16-bit. */
 #define RENDER_DRAW_LOG_FLAGS_INDEX_U32 0x2u
+/**
+ * Revision 9. `viewport` holds the viewport the draw was given; clear, the pass's whole target (the
+ * field is not read).
+ */
+#define RENDER_DRAW_LOG_FLAGS_VIEWPORT_SET 0x4u
+/** Revision 9. `scissor` holds the scissor rectangle the draw was given; clear, none (not read). */
+#define RENDER_DRAW_LOG_FLAGS_SCISSOR_SET 0x8u
 
 /* ------------------------------------------------------------------------------------------------------------------
  * Records
@@ -2812,8 +2819,8 @@ typedef char render_check_down_grid[(sizeof(RenderDownGrid) == RENDER_DOWN_GRID_
  */
 #define RENDER_DRAW_LOG_ENTRY_OPCODE 0x2019u
 #define RENDER_DRAW_LOG_ENTRY_VERSION 1u
-#define RENDER_DRAW_LOG_ENTRY_STRIDE 40u
-#define RENDER_DRAW_LOG_ENTRY_FIELD_COUNT 10u
+#define RENDER_DRAW_LOG_ENTRY_STRIDE 80u
+#define RENDER_DRAW_LOG_ENTRY_FIELD_COUNT 12u
 #define RENDER_DRAW_LOG_ENTRY_FRAME_OFFSET 4u
 #define RENDER_DRAW_LOG_ENTRY_FRAME_SIZE 4u
 #define RENDER_DRAW_LOG_ENTRY_FRAME_LANES 1u
@@ -2854,6 +2861,14 @@ typedef char render_check_down_grid[(sizeof(RenderDownGrid) == RENDER_DOWN_GRID_
 #define RENDER_DRAW_LOG_ENTRY_PASS_INDEX_SIZE 2u
 #define RENDER_DRAW_LOG_ENTRY_PASS_INDEX_LANES 1u
 #define RENDER_DRAW_LOG_ENTRY_PASS_INDEX_TYPE RENDER_SCALAR_U16
+#define RENDER_DRAW_LOG_ENTRY_VIEWPORT_OFFSET 40u
+#define RENDER_DRAW_LOG_ENTRY_VIEWPORT_SIZE 24u
+#define RENDER_DRAW_LOG_ENTRY_VIEWPORT_LANES 6u
+#define RENDER_DRAW_LOG_ENTRY_VIEWPORT_TYPE RENDER_SCALAR_F32
+#define RENDER_DRAW_LOG_ENTRY_SCISSOR_OFFSET 64u
+#define RENDER_DRAW_LOG_ENTRY_SCISSOR_SIZE 16u
+#define RENDER_DRAW_LOG_ENTRY_SCISSOR_LANES 4u
+#define RENDER_DRAW_LOG_ENTRY_SCISSOR_TYPE RENDER_SCALAR_U32
 typedef struct RenderDrawLogEntry {
     /** RENDER_DRAW_LOG_ENTRY_OPCODE. */
     uint16_t wire_opcode;
@@ -2879,6 +2894,17 @@ typedef struct RenderDrawLogEntry {
     uint16_t flags;
     /** The pass's place among the frame's passes the log recorded, from 0: draws of one pass share it. */
     uint16_t pass_index;
+    /**
+     * Revision 9, appended. The viewport in force at the draw, as the pass's `Command::SetViewport` gave it:
+     * x, y, width, height in pixels of the pass's target, from the top left, then the min and max depth. Read
+     * with `draw_log_flags::VIEWPORT_SET`.
+     */
+    float viewport[6];
+    /**
+     * Revision 9, appended. The scissor rectangle in force at the draw, as the pass's `Command::SetScissor`
+     * gave it: x, y, width, height in pixels, from the top left. Read with `draw_log_flags::SCISSOR_SET`.
+     */
+    uint32_t scissor[4];
 } RenderDrawLogEntry;
 typedef char render_check_draw_log_entry[(sizeof(RenderDrawLogEntry) == RENDER_DRAW_LOG_ENTRY_STRIDE) ? 1 : -1];
 

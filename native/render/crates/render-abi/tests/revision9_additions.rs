@@ -6,8 +6,10 @@
 //!
 //! The numbers: `#1` `View.tone_curve` with the `TONE_CURVE_*` constants, `#2` `View.exposure`; `#3` the vertex
 //! layouts with a colour (`MESH_VERTEX_LAYOUT_*` 4 to 7, `mesh_vertex_layout::has_color`); `#4` `Material.uv_rotation`;
-//! `#5` `LodGroup.level`, `#6` `LodGroup.hidden` with the `HIDDEN_*` constants. Revision 9 adds no record, field, flag
-//! or export; `Diagnostics.shaders_made` is revision 7's word, filled from revision 9 on (`render-core`'s tests).
+//! `#5` `LodGroup.level`, `#6` `LodGroup.hidden` with the `HIDDEN_*` constants; `#7` `DrawLogEntry.viewport` with
+//! `draw_log_flags::VIEWPORT_SET`, `#8` `DrawLogEntry.scissor` with `SCISSOR_SET` (appended: the record grows from 40
+//! bytes to 80). Revision 9 adds no record, table, flag set or export; `Diagnostics.shaders_made` is revision 7's
+//! word, filled from revision 9 on (`render-core`'s tests).
 
 #[path = "../../../../common/wire/tests/support/c_check.rs"]
 mod c_check;
@@ -16,14 +18,14 @@ use std::collections::BTreeMap;
 
 use myco_wire::gen::c::header;
 use myco_wire::gen::{camel, outputs, screaming};
-use myco_wire::{Heat, Scalar, TableDesc, Writer};
+use myco_wire::{Heat, Scalar, TableDesc, WireRecord, Writer};
 use render_abi::exports::write_typescript;
-use render_abi::tables::{hidden, mesh_vertex_layout, tone_curve};
+use render_abi::tables::{draw_log_flags, hidden, mesh_vertex_layout, tone_curve};
 use render_abi::{
-    Diagnostics, FrameSettings, LodGroup, Material, View, ViewRequest, CONSTS, FAMILY,
+    Diagnostics, DrawLogEntry, FrameSettings, LodGroup, Material, View, ViewRequest, CONSTS, FAMILY,
 };
 
-use Scalar::{F32, U8};
+use Scalar::{F32, U32, U8};
 
 /// The TypeScript file as `render-abi-gen` writes it (the family, then the exports by class).
 fn typescript() -> String {
@@ -344,9 +346,85 @@ fn the_vertex_layouts_with_a_colour_put_it_last() {
 }
 
 #[test]
-fn no_record_changed_its_stride() {
+fn the_records_revision_9_did_not_grow_keep_their_strides() {
     // the view request fills the args block with 25 requests and the outcome: revision 9 left it as revision 8 did
     assert_eq!(ViewRequest::STRIDE, 160);
     assert_eq!(FrameSettings::STRIDE, 520);
     assert_eq!(Diagnostics::STRIDE, 200);
+}
+
+#[test]
+fn the_draw_log_entry_appends_the_viewport_and_the_scissor() {
+    let ts = typescript();
+    let defines = c_defines();
+    let d = &DrawLogEntry::DESC;
+    // #7 and #8: name, scalar, lanes, byte offset (the 4-byte header included), after revision 8's `pass_index` (38)
+    for (n, name, scalar, lanes, offset) in [
+        (7, "viewport", F32, 6u32, 40u32),
+        (8, "scissor", U32, 4, 64),
+    ] {
+        let label = format!("#{n} DrawLogEntry.{name}");
+        let i = d
+            .fields
+            .iter()
+            .position(|x| *x == name)
+            .unwrap_or_else(|| panic!("{label}: no field"));
+        assert_eq!(
+            (d.types[i], d.lanes(i), d.offset(i)),
+            (scalar, lanes, offset),
+            "{label}"
+        );
+        let ty = if scalar == F32 { "f32" } else { "u32" };
+        let entry = format!(
+            "    {}: {{ offset: {offset}, type: \"{ty}\", lanes: {lanes} }},\n",
+            camel(name)
+        );
+        assert!(
+            ts.contains(&entry),
+            "{label}: the TypeScript lacks `{}`",
+            entry.trim()
+        );
+        let base = format!("RENDER_{}_{}", screaming(d.name), name.to_ascii_uppercase());
+        assert_eq!(
+            c_check::value(&defines, &format!("{base}_OFFSET")),
+            u64::from(offset),
+            "{label}"
+        );
+    }
+    assert_eq!(d.fields[d.fields.len() - 3], "pass_index");
+    assert_eq!(DrawLogEntry::STRIDE, 80);
+    assert_eq!(c_check::value(&defines, "RENDER_DRAW_LOG_ENTRY_STRIDE"), 80);
+    // the bits that say each was given, after revision 8's two
+    assert_eq!(
+        [
+            draw_log_flags::INDEXED,
+            draw_log_flags::INDEX_U32,
+            draw_log_flags::VIEWPORT_SET,
+            draw_log_flags::SCISSOR_SET
+        ],
+        [1, 2, 4, 8]
+    );
+    assert!(ts.contains("  VIEWPORT_SET: 0x4,\n") && ts.contains("  SCISSOR_SET: 0x8,\n"));
+    assert_eq!(
+        c_check::value(&defines, "RENDER_DRAW_LOG_FLAGS_VIEWPORT_SET"),
+        4
+    );
+    assert_eq!(
+        c_check::value(&defines, "RENDER_DRAW_LOG_FLAGS_SCISSOR_SET"),
+        8
+    );
+    // and a record round trips with them, at their bytes
+    let draw = DrawLogEntry {
+        frame: 3,
+        count: 3,
+        flags: draw_log_flags::VIEWPORT_SET | draw_log_flags::SCISSOR_SET,
+        viewport: [0.0, 0.0, 640.0, 360.0, 0.0, 1.0],
+        scissor: [8, 16, 320, 180],
+        ..DrawLogEntry::default()
+    };
+    let bytes = draw.encode();
+    assert_eq!(bytes.len(), 80);
+    assert_eq!(&bytes[48..52], &640.0f32.to_le_bytes());
+    assert_eq!(&bytes[72..76], &320u32.to_le_bytes());
+    assert_eq!(DrawLogEntry::decode(&bytes), Ok(draw));
 }

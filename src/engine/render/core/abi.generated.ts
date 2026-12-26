@@ -5,7 +5,7 @@
 export const ABI_FAMILY = { name: "render", id: 32, version: 1 } as const;
 
 /** The 32-bit FNV-1a hash of every descriptor below (api-and-models.md section 4.1). The module's `abi_version()` returns the same number. */
-export const ABI_VERSION = 0x62b88b4b;
+export const ABI_VERSION = 0x90bb1c1c;
 
 /** The header every record starts with: the opcode (`u16`, the family id in the high byte), then the family's version (`u16`). */
 export const WIRE_HEADER = { bytes: 4, opcode: 0, version: 2 } as const;
@@ -1224,6 +1224,13 @@ export const DRAW_LOG_FLAGS = {
   INDEXED: 0x1,
   /** With `INDEXED`: the indices are 32-bit; clear, 16-bit. */
   INDEX_U32: 0x2,
+  /**
+   * Revision 9. `viewport` holds the viewport the draw was given; clear, the pass's whole target (the
+   * field is not read).
+   */
+  VIEWPORT_SET: 0x4,
+  /** Revision 9. `scissor` holds the scissor rectangle the draw was given; clear, none (not read). */
+  SCISSOR_SET: 0x8,
 } as const;
 
 /**
@@ -2027,7 +2034,7 @@ export const DOWN_GRID = {
 export const DRAW_LOG_ENTRY = {
   opcode: 0x2019,
   version: 1,
-  stride: 40,
+  stride: 80,
   fields: {
     /** The frame it was drawn in (the core's frame number). */
     frame: { offset: 4, type: "u32", lanes: 1 },
@@ -2049,6 +2056,17 @@ export const DRAW_LOG_ENTRY = {
     flags: { offset: 36, type: "u16", lanes: 1 },
     /** The pass's place among the frame's passes the log recorded, from 0: draws of one pass share it. */
     passIndex: { offset: 38, type: "u16", lanes: 1 },
+    /**
+     * Revision 9, appended. The viewport in force at the draw, as the pass's `Command::SetViewport` gave it:
+     * x, y, width, height in pixels of the pass's target, from the top left, then the min and max depth. Read
+     * with `draw_log_flags::VIEWPORT_SET`.
+     */
+    viewport: { offset: 40, type: "f32", lanes: 6 },
+    /**
+     * Revision 9, appended. The scissor rectangle in force at the draw, as the pass's `Command::SetScissor`
+     * gave it: x, y, width, height in pixels, from the top left. Read with `draw_log_flags::SCISSOR_SET`.
+     */
+    scissor: { offset: 64, type: "u32", lanes: 4 },
   },
 } as const;
 

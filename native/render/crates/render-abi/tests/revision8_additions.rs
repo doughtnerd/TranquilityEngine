@@ -391,7 +391,8 @@ const RECORDS: &[(u32, &RecordDesc, u16, u32)] = &[
     (27, &RayHit::DESC, 22, 16),
     (28, &QueryRect::DESC, 23, 32),
     (29, &DownGrid::DESC, 24, 48),
-    (34, &DrawLogEntry::DESC, 25, 40),
+    // 40 as revision 8 made it; layout revision 9 appended the viewport and the scissor (`revision9_additions.rs`)
+    (34, &DrawLogEntry::DESC, 25, 80),
 ];
 
 /// Every bit revision 8 named: number, set, bit name, bit index.
@@ -618,7 +619,7 @@ fn the_records_keep_or_take_their_strides_as_revision_8_says() {
             DownGrid::STRIDE,
             DrawLogEntry::STRIDE
         ),
-        (32, 16, 32, 48, 40)
+        (32, 16, 32, 48, 80)
     );
 }
 
@@ -667,6 +668,7 @@ fn the_new_records_round_trip() {
         instance_count: 2,
         flags: draw_log_flags::INDEXED | draw_log_flags::INDEX_U32,
         pass_index: 1,
+        ..DrawLogEntry::default()
     };
     let bytes = draw.encode();
     assert_eq!(DrawLogEntry::decode(&bytes), Ok(draw));
