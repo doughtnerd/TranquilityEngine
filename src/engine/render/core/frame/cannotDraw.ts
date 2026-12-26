@@ -91,13 +91,9 @@ export const CANNOT_DRAW: readonly CannotDrawEntry[] = [
   { key: "extraDirectionalLights", what: "more than one directional light (it lights with the sun alone)", task: "CM4" },
   { key: "lightmaps", what: "lightmaps (baked lights still light at runtime)", task: "CM4" },
   { key: "lightLayers", what: "light layers (a light's culling mask)", task: "CM4" },
-  { key: "materialOverrides", what: "per-renderer and script material changes (material instances, shared Material values, property overrides)", task: "D21′" },
   { key: "materialVariants", what: "model material variants", task: "CM5" },
   { key: "clusters", what: "cluster-rendered meshes (virtualised geometry: the plain mesh and its LOD levels are drawn instead)", task: "D8b′" },
   { key: "impostors", what: "impostor levels of LOD groups (the last mesh level is drawn instead)", task: "D14" },
-  { key: "staticBlocks", what: "static blocks of the world partition (their source meshes are not merged)", task: "D24" },
-  { key: "hlodProxies", what: "HLOD proxies of far partition cells", task: "D24" },
-  { key: "lodCrossfade", what: "LOD crossfade (levels switch at once)", task: "D24" },
   { key: "morphTargets", what: "morph targets (meshes are drawn unmorphed)", task: "D14" },
   // The passes the quality tier asks for (`worldScan.ts`).
   { key: "msaa", what: "MSAA", task: "F21" },
