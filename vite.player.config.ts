@@ -24,6 +24,10 @@ export default defineConfig({
     lazyOnly([CAPTURE_CODEC]), // a game that never records loads none of the capture codec
   ],
   oxc: false,
+  // The core frame's worker (`render/core/worker/coreWorker.ts`, `Graphics.renderCore.worker`, ADR 0834 decision 7) is a
+  // module worker that loads the core on demand, so its bundle needs the ES format (code splitting) and the same
+  // TypeScript transpile as the page's: worker bundles get their own plugins and `oxc` stays off for them too.
+  worker: { format: "es", plugins: () => [typescriptTranspile()] },
   base: "./", // a build runs from any folder of any host
   build: {
     outDir: "dist/player",

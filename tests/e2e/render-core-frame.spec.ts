@@ -22,7 +22,7 @@ import { captureView, pixelsNear } from "./viewCapture";
 test.describe.configure({ mode: "serial", timeout: 240_000 });
 
 type Stats = { gpuMs: number; passMs: Record<string, number> | null; backend: string };
-type Myco = { Graphics: { renderCore: { frame: boolean }; frameStats: Stats; deviceState: string } };
+type Myco = { Graphics: { renderCore: { frame: boolean; worker: boolean }; frameStats: Stats; deviceState: string } };
 const gameView = (page: Page) => page.locator("#game-view canvas").first();
 /** The share of the game view's pixels that are black. */
 async function blackShare(page: Page): Promise<number> {
@@ -58,16 +58,17 @@ function coreRequests(page: Page): string[] {
 const playFrames = (page: Page) => page.evaluate(() => (window as unknown as Hooks).playEngine?.world.time.frameCount ?? 0);
 
 /** Open a sample and play it; with `frame`, the switch goes on and Play is pressed in one task of the page. */
-async function playSample(page: Page, sample: string, frame: boolean): Promise<void> {
+async function playSample(page: Page, sample: string, frame: boolean, worker = false): Promise<void> {
   await openEditor(page, { sample, timeout: 120_000 });
   if (!frame) await play(page, { startTimeout: 120_000 });
   else {
-    await page.evaluate((k) => {
+    await page.evaluate(([k, worker]) => {
       (globalThis as unknown as Record<string, Myco>)[k].Graphics.renderCore.frame = true;
+      (globalThis as unknown as Record<string, Myco>)[k].Graphics.renderCore.worker = worker;
       const button = [...document.querySelectorAll("button")].find((b) => /^Play the open scene/.test(b.title));
       if (!button) throw new Error("no Play button");
       button.click();
-    }, myco);
+    }, [myco, worker] as const);
     await expect(page.getByRole("button", { name: "Stop", exact: true, description: /^Stop playing/ })).toBeVisible({ timeout: 120_000 });
   }
   const start = await playFrames(page);
@@ -131,5 +132,30 @@ test("with the switch on, a played World runs its frames in the core: the GPU bu
   expect(stats.keys).toEqual(expect.arrayContaining(["core / colour", "core / geometry", "core / present", "core / tonemap"]));
   expect(stats.timed).toBeGreaterThan(60);
   expect(stats.gpuMs).toBeGreaterThanOrEqual(0);
+  expect(seen.errors).toEqual([]);
+});
+
+test("with the switch and the worker switch on, a played World's core frame runs in a worker: the page's frames run, no error is raised, and the canvas shows the scene", async ({ page }) => {
+  const seen = watch(page);
+  // A worker's console is its own: its errors are the page's to see too.
+  page.on("worker", (worker) => {
+    worker.on("console", (msg) => {
+      if (msg.type() === "error" || gpuComplaint.test(msg.text())) seen.errors.push(msg.text());
+    });
+  });
+  await playSample(page, "playground3d", true, true);
+
+  // A worker is running: the page's own public list of its workers. (The engine's other workers may be in it too: the
+  // coordinator's run says whether this list is empty with the switch off, which makes this a real control.)
+  await expect.poll(() => page.workers().length, { timeout: 60_000 }).toBeGreaterThan(0);
+  expect(seen.errors).toEqual([]);
+
+  // The page's frames keep running while the worker draws.
+  const at = await playFrames(page);
+  await expect.poll(() => playFrames(page), { timeout: 60_000 }).toBeGreaterThanOrEqual(at + 120);
+  expect(seen.errors).toEqual([]);
+
+  // The canvas the worker presents to shows the scene, not black (the worker's frame is the same lit frame the page's is).
+  await expect.poll(() => blackShare(page), { timeout: 30_000 }).toBeLessThan(0.5);
   expect(seen.errors).toEqual([]);
 });

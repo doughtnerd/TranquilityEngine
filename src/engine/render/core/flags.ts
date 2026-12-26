@@ -25,10 +25,18 @@ export interface RenderCoreSwitches {
    * ignores them.
    */
   frame: boolean;
+  /**
+   * With `frame` on, the core's frame runs in a dedicated web worker, on the page's canvas handed to it as an
+   * `OffscreenCanvas` (ADR 0834 decision 7), so the page's thread only writes the frame's rows. Read once, when a World's
+   * renderer is created, like `frame`; meaningful only with `frame` on: with `frame` off it does nothing and says nothing.
+   * Where the page cannot host a worker (no `OffscreenCanvas`, no `Worker`, no `transferControlToOffscreen`) the World
+   * draws the core frame on the page, with one console warning saying why.
+   */
+  worker: boolean;
 }
 
 /** The one state, read by the renderer; not saved, not part of a quality tier. */
-export const renderCoreSwitches: RenderCoreSwitches = { extraction: false, casterFeed: false, cascades: false, frame: false };
+export const renderCoreSwitches: RenderCoreSwitches = { extraction: false, casterFeed: false, cascades: false, frame: false, worker: false };
 
 /** Whether any part of a frame is the core's, so its module is needed at all. */
 export function renderCoreWanted(): boolean {

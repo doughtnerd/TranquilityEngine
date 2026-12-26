@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } fr
 import { World } from "../core/World";
 import { createRenderSurface } from "./createRenderSurface";
 import { CoreSurface } from "./core/frame/CoreSurface";
+import { WorkerSurface } from "./core/worker/WorkerSurface";
 import { renderCoreSwitches } from "./core/flags";
 
 const babylonMade = vi.hoisted(() => ({ count: 0 }));
@@ -56,6 +57,7 @@ afterEach(async () => {
     s.dispose();
   }
   renderCoreSwitches.frame = false;
+  renderCoreSwitches.worker = false;
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -111,5 +113,71 @@ describe("createRenderSurface (ADR 0834, task F1)", () => {
     renderCoreSwitches.frame = true;
     expect(before).not.toBeInstanceOf(CoreSurface);
     expect(create("runtime")).toBeInstanceOf(CoreSurface);
+  });
+});
+
+/** A page that can host a worker: `Worker`, `OffscreenCanvas` and a canvas class that can be transferred. */
+function stubWorkerHost(without: "Worker" | "OffscreenCanvas" | "transfer" | null = null): void {
+  vi.stubGlobal("navigator", noAdapterGpu);
+  if (without !== "Worker") vi.stubGlobal("Worker", class { postMessage(): void {} terminate(): void {} });
+  if (without !== "OffscreenCanvas") vi.stubGlobal("OffscreenCanvas", class {});
+  vi.stubGlobal("HTMLCanvasElement", without === "transfer" ? class {} : class { transferControlToOffscreen(): void {} });
+}
+
+/** A worker surface that never hears from its worker (the stub never answers): dispose it without waiting for `started`. */
+function createWorker() {
+  const s = createRenderSurface(fakeDom(), new World().settings, "runtime");
+  workerMade.push(s);
+  return s;
+}
+const workerMade: { dispose(): void }[] = [];
+
+describe("createRenderSurface with Graphics.renderCore.worker (ADR 0834 decision 7, seam S0c)", () => {
+  afterEach(async () => {
+    // The worker surface imports its page half as it starts: let that finish before the environment goes.
+    if (workerMade.length) await import("./core/worker/pageFrame");
+    for (const s of workerMade.splice(0)) s.dispose();
+    renderCoreSwitches.worker = false;
+  });
+
+  it("makes the worker's surface with frame and worker on and the page able to host a worker", () => {
+    stubWorkerHost();
+    renderCoreSwitches.frame = true;
+    renderCoreSwitches.worker = true;
+    const s = createWorker();
+    expect(s).toBeInstanceOf(WorkerSurface);
+    expect(babylonMade.count).toBe(0);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("does nothing, and says nothing, with worker on and frame off", () => {
+    stubWorkerHost();
+    renderCoreSwitches.worker = true;
+    const s = create("runtime");
+    expect(s).not.toBeInstanceOf(WorkerSurface);
+    expect(s).not.toBeInstanceOf(CoreSurface);
+    expect(babylonMade.count).toBe(1);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("keeps the core frame off the worker with worker off", () => {
+    stubWorkerHost();
+    renderCoreSwitches.frame = true;
+    expect(create("runtime")).toBeInstanceOf(CoreSurface);
+  });
+
+  it.each([
+    ["Worker", /no Worker/],
+    ["OffscreenCanvas", /no OffscreenCanvas/],
+    ["transfer", /no transferControlToOffscreen/],
+  ] as const)("falls back to the page's core frame with one warning saying why, when the page has %s missing", (without, why) => {
+    stubWorkerHost(without);
+    renderCoreSwitches.frame = true;
+    renderCoreSwitches.worker = true;
+    const s = create("runtime");
+    expect(s).toBeInstanceOf(CoreSurface);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0]![0])).toMatch(/renderCore\.worker is on, and this browser cannot host/);
+    expect(String(warn.mock.calls[0]![0])).toMatch(why);
   });
 });

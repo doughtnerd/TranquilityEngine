@@ -26,10 +26,10 @@ import type { CoreHost, FrameCapacities, FrameInputs, PlanResult } from "./CoreH
 import type { RenderCoreSwitches } from "./flags";
 
 /**
- * A part of Babylon's frame the core can take over: a field of `Graphics.renderCore` but `frame`, which hands the core
- * the whole frame and runs no feed (ADR 0834; `frame/CoreSurface.ts`).
+ * A part of Babylon's frame the core can take over: a field of `Graphics.renderCore` but `frame` and `worker`: `frame` hands the core
+ * the whole frame and runs no feed (ADR 0834; `frame/CoreSurface.ts`), and `worker` only says where that frame runs.
  */
-export type CorePart = Exclude<keyof RenderCoreSwitches, "frame">;
+export type CorePart = Exclude<keyof RenderCoreSwitches, "frame" | "worker">;
 
 /** One feed: see the file's header for when each method runs. */
 export interface CoreFeed {

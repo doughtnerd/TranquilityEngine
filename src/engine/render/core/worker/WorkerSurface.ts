@@ -32,6 +32,7 @@
  * Imports nothing of Babylon and nothing under `render/babylon/` (`src/engine/tests/coreFramePath.test.ts`).
  */
 import type { Component } from "../../../core/Component";
+import { parseHex } from "../../../core/colorSpace";
 import { SHADOW_MAP_SIZE } from "../../../core/graphics";
 import type { ProjectSettings } from "../../../core/settings";
 import type { World, WorldKind } from "../../../core/World";
@@ -162,7 +163,10 @@ export class WorkerSurface implements RenderSurface {
   private frameMs = 0;
   private readonly disposal: Promise<void>;
   private settleDisposal!: () => void;
-  private readonly clock = { frame: 0, dt: 0, time: 0, origin: [0, 0, 0] };
+  /** The project's background as last parsed into the clock's clear colour (`settings.display.backgroundColor`). */
+  private background = "";
+  /** The frame's clock; its clear colour rides in the packet's `FrameSettings`, which the worker's core takes whole. */
+  private readonly clock = { frame: 0, dt: 0, time: 0, origin: [0, 0, 0], clearColor: new Float32Array(3) };
 
   /** Where the page half's packets take their buffers, and whether the worker takes another now. */
   private readonly sink: PacketSink = {
@@ -416,6 +420,16 @@ export class WorkerSurface implements RenderSurface {
     this.claim(world);
     const page = this.page, worker = this.worker;
     if (!page || !worker || !this.presenting) return;
+    // The project's background (as `CoreSurface` does), parsed again only when it changes.
+    const background = this.settings.display.backgroundColor;
+    if (background !== this.background) {
+      this.background = background;
+      const rgb = parseHex(background);
+      const into = this.clock.clearColor;
+      into[0] = rgb?.[0] ?? 0;
+      into[1] = rgb?.[1] ?? 0;
+      into[2] = rgb?.[2] ?? 0;
+    }
     const clock = this.clock, time = world.time, origin = renderSpace(world).frame;
     clock.frame = time.frameCount;
     clock.dt = time.deltaTime;
