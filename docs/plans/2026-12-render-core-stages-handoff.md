@@ -46,7 +46,8 @@ Check the repository before you rely on anything here: a handoff is a claim.
 
 **Re-plan the work after SM3 on ADR 0834** (`plan-milestone-build`), in its own plan document:
 
-1. Revise `architecture.md` §3.2 and §11 and `api-and-models.md` §11.5 on to the core frame: the scaffolding-only
+1. **Done 2026-12-25: `docs/design/0827-render-core/core-frame.md`** (rulings R70 to R77 in `rulings.md`). It was:
+   revise `architecture.md` §3.2 and §11 and `api-and-models.md` §11.5 on to the core frame: the scaffolding-only
    tasks go (C11a, C20, C21, C23, C28, C29, C30, C11b, D30, D25, D28, the gates of d1 to d3); the mixed tasks keep
    their core part (C7a, C9, C17, C22, C24, C16, C7b, D23, D14, D29, W10); class I tasks that were class I only for
    being drawn beside Babylon's leftovers are classed again.

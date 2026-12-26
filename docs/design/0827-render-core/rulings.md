@@ -125,3 +125,33 @@ Checked by the coordinator before ruling: the engine is left-handed (ADR 0164; t
 10. M8: no core-only game before d4.
 11. M10: `Graphics.deviceState` at (c), the worker's frame stats at (w), each with its own record first.
 12. M12: a frame with several cameras ends in one group in d1.
+
+### The core frame (2026-12-25, [ADR 0834](../../decisions/0834-the-render-cores-frame-is-built-whole-behind-one-switch-and-cut-over-once-with-no-further-hand-over-stages.md), `core-frame.md`)
+
+The owner chose "option C" ("I see, yes. Switch to c"): no further hand-over stage; the core's frame built whole and
+cut over once. One author revised the task table (`core-frame.md`); the coordinator checked its sums and rules on its
+open points:
+
+- **R70. Gap G9's LOD seed is not built.** In the core frame the core is the only selector; the in-step rule matters
+  only while the hybrid switches exist, and no work goes into them (ADR 0834 decision 6).
+- **R71. The class changes stand, and the plan carries both totals.** Tasks that were class I only for meeting Babylon's
+  frame are class R (`core-frame.md` §6: 78.3 raw days). The plan is held to **147.7 calibrated person-weeks**, with
+  166.5 (the classes undone) as its upper figure until the first milestone's actuals say which holds. Estimates.
+- **R72. D9″, D13 and D12b move to the lighting inputs step (f4), and D16 to f5.** Nothing a player sees changes; the
+  order follows what a lit material reads.
+- **R73. The timed comparison is two Worlds in one page (option A of §4.4), with an A/A control launch.** Task F9
+  finds whether a player page can make a second World through the public API; if it cannot, interleaved page loads
+  (at least ten an arm, with A/A loads), each report saying it is not the in-page method. A developer entry point for a
+  second World would be a public addition and waits for the owner.
+- **R74. Own targets are read back through WebGPU in the harness's page** (§4.3). It is tooling, not a product
+  feature; a pass-output view for developers is not built before stage (e).
+- **R75. C14's aarch64 run (O-3) and C26 stay as written.** Import slots stay for host textures (video, the UI
+  canvas); whether the cascade import goes is decided at F15.
+- **R76. The splits stand:** D11a into the tone map (f1) and the rest of post A (f6); 4 days of D3′ into F5.
+- **R77. Every feature the engine draws today has a task before milestones are cut.** The author flagged effects that
+  may be unpriced (subsurface, the scene colour copy, half-resolution transparency); an audit of the code against the
+  table adds tasks for what it finds, and the totals above move by them.
+
+**For the owner, not yet answered:** how a row's default is expressed at the cut-over (per tier, per project or per
+exported build; task F14, the last step); and the floor for a player without WebGPU, which ADR 0827's item 9 already
+makes a condition of removing Babylon's WebGL2 path (task F15). Neither holds up the first steps.

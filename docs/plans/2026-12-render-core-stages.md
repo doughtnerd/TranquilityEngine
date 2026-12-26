@@ -400,7 +400,7 @@ Wave 1 measures, and the log records:
   feed that threw) leaves it on the service's levels until the next host, because nothing writes the service's
   current levels and fades into the core. It made B14's in-page A/B time the following path, not the core's own
   selection. In the core frame of ADR 0834 the core is the only selector, so the gap matters only while the hybrid
-  switches exist. **For the re-plan; a layout revision 8 item if it is kept.**
+  switches exist. **Not kept (ruling R70, `core-frame.md` §5.2): the core frame has one selector.**
 - **G7, found by the browser check of C2 (2026-12-25): the core's lists run only in a World with an LOD group.**
   `VisibilityService` is made for a World that has an `engine.LODGroup` (`neededBy`); without it
   `viewVisibility.apply` returns before the features' `prepareViews`, so the mesh feature records no view and offers
