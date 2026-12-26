@@ -35,6 +35,13 @@ past the threshold, with a crossfade 8 s long, and the harness must start the fa
 
 Without that step `fade` draws the impostor, steady, like `card`.
 
+The harness now runs this step itself (`kinds/impostor3d.mjs`, task H5a): in the colour set, at the first station, on
+the tier `HarnessFade` (`project.mjs`), it forces `fade` to level 0 with a 16 s crossfade, works out the progress from
+`Time.realtimeSinceStartup` (the fade clock), and once it reaches 0.375 (rank 6 of 16, the shadow casters still the
+card's) sets `fadeDuration` to 1e9, which stops the fade; it captures `scene@fade0.375` and puts the tier and the group
+back. Every capture of this fixture is taken at `Time.frameCount` 0 modulo 64: Babylon's impostor material dithers on
+the scene's frame id modulo 64 (`impostorMaterial.ts` 242), which no public control sets.
+
 ## What is baked, and how
 
 The impostor's atlases are **procedural** (route 2: the editor's baker, `src/engine/render/babylon/previews/
@@ -83,4 +90,4 @@ empty, and the side views 1 m wide and covering the capsule's height.
 ## Not verified without a GPU
 
 The draws themselves: the impostor material's reading of these atlases (that the procedural card lines up with the
-mesh), its shadow, and the crossfade step above, which the harness doesn't have yet.
+mesh), its shadow, and the crossfade step above (run by the harness, tested only on a stand-in page).
