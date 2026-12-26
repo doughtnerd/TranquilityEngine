@@ -1,4 +1,4 @@
-record FRAME_SETTINGS 8193 1 520 45
+record FRAME_SETTINGS 8193 1 520 52
 field 0 frame 4 u32 1
 field 1 flags 8 u32 1
 field 2 dt 12 f32 1
@@ -13,7 +13,7 @@ field 10 upscaleMode 59 u8 1
 field 11 fogMode 60 u8 1
 field 12 fogFlags 61 u8 1
 field 13 environmentFlags 62 u8 1
-field 14 reservedByte 63 u8 1
+field 14 maxFramesInFlight 63 u8 1
 field 15 drScaleMin 64 f32 1
 field 16 drScaleMax 68 f32 1
 field 17 exposure 72 f32 1
@@ -43,20 +43,27 @@ field 40 particleQuality 256 u8 1
 field 41 reservedBytes 257 u8 3
 field 42 fogLight 260 f32 4
 field 43 paletteBytes 276 u32 1
-field 44 reserved 280 u32 59
-hash c1f10573
-w 2 0 85015a45
-w 43 0 b220c16f
-w 42 1 09b7603f
-w 26 0 8c5b00bf
-w 37 0 12
-w 14 0 76
-w 32 0 01fcc4bc508c60c1
-w 5 0 dc8e
-w 12 0 42
-w 30 1 bb79eb45
-w 10 0 45
-w 25 0 81ab7a3f
+field 44 shadowMapLog2 280 u8 1
+field 45 shadowCascades 281 u8 1
+field 46 cascadedLights 282 u8 1
+field 47 reservedShadow 283 u8 1
+field 48 cascadeLambda 284 f32 1
+field 49 cascadeBlend 288 f32 1
+field 50 shadowCasterThreshold 292 f32 1
+field 51 reserved 296 u32 55
+hash fe3293fa
+w 3 0 a5ac
+w 37 0 ee
+w 22 0 004ab779
+w 48 0 cf6e203e
+w 12 0 d5
+w 37 0 53
+w 33 0 17c294ba
+w 25 0 6bd2943e
+w 24 2 ddbd29c7
+w 13 0 47
+w 45 0 39
+w 10 0 91
 end
 record CAPACITIES 8194 1 96 23
 field 0 drawables 4 u32 1
@@ -96,7 +103,7 @@ w 4 0 ff60448e
 w 3 0 ed4d328a
 w 21 0 07a61e8d
 end
-record PLAN_SUMMARY 8195 1 96 13
+record PLAN_SUMMARY 8195 1 100 14
 field 0 frame 4 u32 1
 field 1 flags 8 u32 1
 field 2 viewCount 12 u32 1
@@ -110,19 +117,20 @@ field 9 triangles 40 u32 1
 field 10 stageUs 44 u32 6
 field 11 passUs 68 u32 1
 field 12 stageUsMore 72 u32 6
-hash 5898f0fe
+field 13 cascadeCount 96 u32 1
+hash bd5908ce
 w 0 0 767d842f
 w 8 0 b42edb5e
-w 6 0 0f0784d5
-w 10 4 3fcbfe9d
-w 9 0 9ebf3b1e
-w 11 0 e4c62d16
+w 7 0 0f0784d5
+w 11 0 3fcbfe9d
+w 10 1 9ebf3b1e
+w 12 0 e4c62d16
 w 1 0 d4ef2c4c
 w 1 0 afbd54ed
 w 4 0 65cefba6
-w 11 0 0e9bc541
+w 12 0 0e9bc541
 w 1 0 7d6c62cd
-w 12 1 89ce25e1
+w 13 0 89ce25e1
 end
 record PACKET_HEADER 8196 1 28 7
 field 0 magic 4 u32 1

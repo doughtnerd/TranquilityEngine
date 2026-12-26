@@ -171,12 +171,14 @@ const fn col(
 }
 
 const TS: Writer = Writer::Ts;
+const BOTH: Writer = Writer::Both;
 const FLAGS: Option<&str> = Some("FLAGS");
 const ALL: Option<&str> = Some("ALL");
 
 /// Every column revision 7 added, in the order of section 1.
 const COLUMNS: &[Col] = &[
-    // 1.1 the group call: the pass table (8) and the shadow view (9)
+    // 1.1 the group call: the pass table (8) and the shadow view (9); revision 10 made both tables' columns `Both`
+    // (the core's plan writes a core frame's shadow rows, revision10_additions.rs)
     col(
         4,
         &Pass::DESC,
@@ -184,7 +186,7 @@ const COLUMNS: &[Col] = &[
         9,
         U16,
         1,
-        TS,
+        BOTH,
         None,
         160,
         17024,
@@ -196,7 +198,7 @@ const COLUMNS: &[Col] = &[
         10,
         U16,
         1,
-        TS,
+        BOTH,
         None,
         176,
         19024,
@@ -208,7 +210,7 @@ const COLUMNS: &[Col] = &[
         11,
         U16,
         1,
-        TS,
+        BOTH,
         None,
         192,
         21024,
@@ -220,13 +222,24 @@ const COLUMNS: &[Col] = &[
         12,
         U16,
         1,
-        TS,
+        BOTH,
         None,
         208,
         23024,
     ),
-    col(5, &Pass::DESC, "load_mask", 13, U8, 1, TS, None, 224, 25024),
-    col(6, &Pass::DESC, "group", 14, U8, 1, TS, None, 240, 26032),
+    col(
+        5,
+        &Pass::DESC,
+        "load_mask",
+        13,
+        U8,
+        1,
+        BOTH,
+        None,
+        224,
+        25024,
+    ),
+    col(6, &Pass::DESC, "group", 14, U8, 1, BOTH, None, 240, 26032),
     col(
         8,
         &CascadeView::DESC,
@@ -234,7 +247,7 @@ const COLUMNS: &[Col] = &[
         16,
         F32,
         4,
-        TS,
+        BOTH,
         None,
         2736,
         383024,

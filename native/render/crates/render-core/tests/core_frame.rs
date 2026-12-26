@@ -40,9 +40,17 @@ fn begin_and_plan(core: &mut Core, frame_number: u32) {
 
 #[test]
 fn the_core_frame_runs_geometry_then_colour_then_tone_map_then_present() {
+    // after the shadow maps' two passes, which seam S0a put first (CM2: the cascades, then the local maps)
     assert_eq!(
         CORE_FRAME,
-        [Pass::Gbuffer, Pass::Colour, Pass::Tonemap, Pass::Present]
+        [
+            Pass::Shadows,
+            Pass::LocalShadows,
+            Pass::Gbuffer,
+            Pass::Colour,
+            Pass::Tonemap,
+            Pass::Present
+        ]
     );
 }
 

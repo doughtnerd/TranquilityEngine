@@ -23,7 +23,7 @@ extern "C" {
 #define RENDER_FAMILY_ID 32u
 #define RENDER_FAMILY_VERSION 1u
 /** The 32-bit FNV-1a hash of every descriptor below; the core's abi_version() returns the same number. */
-#define RENDER_ABI_VERSION 0xffbc4a4bu
+#define RENDER_ABI_VERSION 0xfa850107u
 /** The header every record starts with: the opcode (uint16_t, the family id in the high byte), then the family's version (uint16_t). */
 #define RENDER_WIRE_HEADER_BYTES 4u
 #define RENDER_WIRE_HEADER_OPCODE 0u
@@ -595,6 +595,30 @@ typedef char render_check_scalars[(sizeof(float) == 4 && sizeof(double) == 8 && 
 /** Revision 9. `LodGroup.hidden`: occluded in the main view. */
 #define RENDER_HIDDEN_OCCLUDED 2u
 
+/** Revision 10. `Pass.graph_target`: none of the core frame's targets; `target_slot` and `source_slot` are import slots (the hybrid frame). */
+#define RENDER_SHADOW_TARGET_IMPORT 0u
+
+/** Revision 10. `Pass.graph_target`: `shadow.cascades`, the cascaded lights' depth array, a layer a cascade. */
+#define RENDER_SHADOW_TARGET_CASCADES 1u
+
+/** Revision 10. `Pass.graph_target`: `shadow.spot`, the spot lights' depth array, a layer a light. */
+#define RENDER_SHADOW_TARGET_SPOT 2u
+
+/** Revision 10. `Pass.graph_target`: `shadow.point`, the point lights' faces, a layer a face. */
+#define RENDER_SHADOW_TARGET_POINT 3u
+
+/** Revision 10. `PassTime.pass_name` of the frame's shadowed light 0's map; light i's is this plus i (`core / shadow<i>`, as Babylon's `shadow<i>` task). */
+#define RENDER_PASS_NAME_SHADOW_FIRST 16u
+
+/** Revision 10. How many pass names from `PASS_NAME_SHADOW_FIRST` are the shadow maps'. */
+#define RENDER_PASS_NAME_SHADOW_MOST 64u
+
+/** Revision 10. The most cascades a light has. */
+#define RENDER_CASCADES_MOST 4u
+
+/** Revision 10. The most directional lights with cascades a frame. */
+#define RENDER_CASCADED_LIGHTS_MOST 4u
+
 /* ------------------------------------------------------------------------------------------------------------------
  * Flag bits
  */
@@ -952,6 +976,14 @@ typedef char render_check_scalars[(sizeof(float) == 4 && sizeof(double) == 8 && 
  * many-lights pass): no local caster list.
  */
 #define RENDER_LIGHT_FLAGS_SHADOW_LEFT 0x100u
+/**
+ * Revision 10. A directional light that casts through cascades (ADR 0110): the lighting writer's choice, the
+ * first `FrameSettings.cascaded_lights` directional lights that cast and are on, in the World's order
+ * (`babylon/lighting.ts`' `syncLights`), on a tier with more than one cascade and a camera. Clear on a
+ * directional light that casts: one plain map. Read on a core frame by task F8, which gives such a light
+ * `shadow_cascades` cascade view rows (its own `cascade_count` where that is not 0).
+ */
+#define RENDER_LIGHT_FLAGS_CASCADED 0x200u
 
 /** Revision 6. Bits of `Probe.flags` (`api-and-models.md` section 3.3, probe table). */
 /** The row holds a probe. */
@@ -1018,6 +1050,12 @@ typedef char render_check_scalars[(sizeof(float) == 4 && sizeof(double) == 8 && 
 #define RENDER_TIER_FLAGS_COOKIES 0x4u
 /** The many-lights pass runs (ADR 0785): lights past the shadow maps are traced. */
 #define RENDER_TIER_FLAGS_MANY_LIGHTS 0x8u
+/**
+ * Revision 10. The tier's `softShadows`: a directional or spot light whose `Light.shadow_filter` is PCSS
+ * filters with PCSS (`render/lights/lightRules.ts`' `shadowFilterFor`); clear, every light with PCF. Read by
+ * task F8 and the colour pass's receiver on a core frame.
+ */
+#define RENDER_TIER_FLAGS_SOFT_SHADOWS 0x10u
 
 /** Revision 7. Bits of `LodGroup.flags`. */
 /** The row holds a LOD group. */
@@ -1137,7 +1175,7 @@ typedef char render_check_scalars[(sizeof(float) == 4 && sizeof(double) == 8 && 
 #define RENDER_FRAME_SETTINGS_OPCODE 0x2001u
 #define RENDER_FRAME_SETTINGS_VERSION 1u
 #define RENDER_FRAME_SETTINGS_STRIDE 520u
-#define RENDER_FRAME_SETTINGS_FIELD_COUNT 45u
+#define RENDER_FRAME_SETTINGS_FIELD_COUNT 52u
 #define RENDER_FRAME_SETTINGS_FRAME_OFFSET 4u
 #define RENDER_FRAME_SETTINGS_FRAME_SIZE 4u
 #define RENDER_FRAME_SETTINGS_FRAME_LANES 1u
@@ -1194,10 +1232,10 @@ typedef char render_check_scalars[(sizeof(float) == 4 && sizeof(double) == 8 && 
 #define RENDER_FRAME_SETTINGS_ENVIRONMENT_FLAGS_SIZE 1u
 #define RENDER_FRAME_SETTINGS_ENVIRONMENT_FLAGS_LANES 1u
 #define RENDER_FRAME_SETTINGS_ENVIRONMENT_FLAGS_TYPE RENDER_SCALAR_U8
-#define RENDER_FRAME_SETTINGS_RESERVED_BYTE_OFFSET 63u
-#define RENDER_FRAME_SETTINGS_RESERVED_BYTE_SIZE 1u
-#define RENDER_FRAME_SETTINGS_RESERVED_BYTE_LANES 1u
-#define RENDER_FRAME_SETTINGS_RESERVED_BYTE_TYPE RENDER_SCALAR_U8
+#define RENDER_FRAME_SETTINGS_MAX_FRAMES_IN_FLIGHT_OFFSET 63u
+#define RENDER_FRAME_SETTINGS_MAX_FRAMES_IN_FLIGHT_SIZE 1u
+#define RENDER_FRAME_SETTINGS_MAX_FRAMES_IN_FLIGHT_LANES 1u
+#define RENDER_FRAME_SETTINGS_MAX_FRAMES_IN_FLIGHT_TYPE RENDER_SCALAR_U8
 #define RENDER_FRAME_SETTINGS_DR_SCALE_MIN_OFFSET 64u
 #define RENDER_FRAME_SETTINGS_DR_SCALE_MIN_SIZE 4u
 #define RENDER_FRAME_SETTINGS_DR_SCALE_MIN_LANES 1u
@@ -1314,9 +1352,37 @@ typedef char render_check_scalars[(sizeof(float) == 4 && sizeof(double) == 8 && 
 #define RENDER_FRAME_SETTINGS_PALETTE_BYTES_SIZE 4u
 #define RENDER_FRAME_SETTINGS_PALETTE_BYTES_LANES 1u
 #define RENDER_FRAME_SETTINGS_PALETTE_BYTES_TYPE RENDER_SCALAR_U32
-#define RENDER_FRAME_SETTINGS_RESERVED_OFFSET 280u
-#define RENDER_FRAME_SETTINGS_RESERVED_SIZE 236u
-#define RENDER_FRAME_SETTINGS_RESERVED_LANES 59u
+#define RENDER_FRAME_SETTINGS_SHADOW_MAP_LOG2_OFFSET 280u
+#define RENDER_FRAME_SETTINGS_SHADOW_MAP_LOG2_SIZE 1u
+#define RENDER_FRAME_SETTINGS_SHADOW_MAP_LOG2_LANES 1u
+#define RENDER_FRAME_SETTINGS_SHADOW_MAP_LOG2_TYPE RENDER_SCALAR_U8
+#define RENDER_FRAME_SETTINGS_SHADOW_CASCADES_OFFSET 281u
+#define RENDER_FRAME_SETTINGS_SHADOW_CASCADES_SIZE 1u
+#define RENDER_FRAME_SETTINGS_SHADOW_CASCADES_LANES 1u
+#define RENDER_FRAME_SETTINGS_SHADOW_CASCADES_TYPE RENDER_SCALAR_U8
+#define RENDER_FRAME_SETTINGS_CASCADED_LIGHTS_OFFSET 282u
+#define RENDER_FRAME_SETTINGS_CASCADED_LIGHTS_SIZE 1u
+#define RENDER_FRAME_SETTINGS_CASCADED_LIGHTS_LANES 1u
+#define RENDER_FRAME_SETTINGS_CASCADED_LIGHTS_TYPE RENDER_SCALAR_U8
+#define RENDER_FRAME_SETTINGS_RESERVED_SHADOW_OFFSET 283u
+#define RENDER_FRAME_SETTINGS_RESERVED_SHADOW_SIZE 1u
+#define RENDER_FRAME_SETTINGS_RESERVED_SHADOW_LANES 1u
+#define RENDER_FRAME_SETTINGS_RESERVED_SHADOW_TYPE RENDER_SCALAR_U8
+#define RENDER_FRAME_SETTINGS_CASCADE_LAMBDA_OFFSET 284u
+#define RENDER_FRAME_SETTINGS_CASCADE_LAMBDA_SIZE 4u
+#define RENDER_FRAME_SETTINGS_CASCADE_LAMBDA_LANES 1u
+#define RENDER_FRAME_SETTINGS_CASCADE_LAMBDA_TYPE RENDER_SCALAR_F32
+#define RENDER_FRAME_SETTINGS_CASCADE_BLEND_OFFSET 288u
+#define RENDER_FRAME_SETTINGS_CASCADE_BLEND_SIZE 4u
+#define RENDER_FRAME_SETTINGS_CASCADE_BLEND_LANES 1u
+#define RENDER_FRAME_SETTINGS_CASCADE_BLEND_TYPE RENDER_SCALAR_F32
+#define RENDER_FRAME_SETTINGS_SHADOW_CASTER_THRESHOLD_OFFSET 292u
+#define RENDER_FRAME_SETTINGS_SHADOW_CASTER_THRESHOLD_SIZE 4u
+#define RENDER_FRAME_SETTINGS_SHADOW_CASTER_THRESHOLD_LANES 1u
+#define RENDER_FRAME_SETTINGS_SHADOW_CASTER_THRESHOLD_TYPE RENDER_SCALAR_F32
+#define RENDER_FRAME_SETTINGS_RESERVED_OFFSET 296u
+#define RENDER_FRAME_SETTINGS_RESERVED_SIZE 220u
+#define RENDER_FRAME_SETTINGS_RESERVED_LANES 55u
 #define RENDER_FRAME_SETTINGS_RESERVED_TYPE RENDER_SCALAR_U32
 typedef struct RenderFrameSettings {
     /** RENDER_FRAME_SETTINGS_OPCODE. */
@@ -1352,8 +1418,12 @@ typedef struct RenderFrameSettings {
     uint8_t fog_flags;
     /** Revision 6. Bits of `environment_flags`. */
     uint8_t environment_flags;
-    /** Revision 6. Reserved: the byte stage (w) takes for `max_frames_in_flight` (section 4.5). */
-    uint8_t reserved_byte;
+    /**
+     * Revision 6, named by revision 10 (task W4?; `api-and-models.md` section 4.5's byte): the most frames the
+     * worker may have in flight, sent and not yet answered with a `FrameDone`; a frame past it waits, or merges
+     * into the next (`packet_flags::MERGED`). 0: the worker's own default. The page build reads nothing of it.
+     */
+    uint8_t max_frames_in_flight;
     /** Revision 6. The dynamic-resolution controller's smallest scale of a view's drawn size (0 to 1). */
     float dr_scale_min;
     /** Revision 6. Its largest scale (1: the full size). */
@@ -1418,7 +1488,8 @@ typedef struct RenderFrameSettings {
     double lod_bias;
     /**
      * Revision 7. The tier's `shadowDistance`: how far, in metres, groups LOD culls keep casting at their
-     * coarsest level. Read with `LOD_SELECT`.
+     * coarsest level. Read with `LOD_SELECT`. Revision 10: also the cascades' reach on a core frame (Babylon's
+     * `shadowMaxZ`, `babylon/lighting.ts`' `request.shadowMaxZ`), read by task F8.
      */
     double shadow_distance;
     /** Revision 7. Rows of the overlay's vertices (table 17) the editor filled this frame. */
@@ -1463,10 +1534,55 @@ typedef struct RenderFrameSettings {
      */
     uint32_t palette_bytes;
     /**
-     * Reserved: the rest of the 512 payload bytes (revision 6 took 41 of the 114 words, revision 7 13 more,
-     * revision 8 one).
+     * Revision 10. The tier's shadow map size as a power of two, `1 << shadow_map_log2` texels a side (the
+     * quality tier's `shadows` through `SHADOW_MAP_SIZE`: 9 low, 10 medium, 11 high, 12 ultra; 0 with
+     * `shadow_quality` off). The value, not the tier, so the core keeps no copy of `core/graphics.ts`' table;
+     * `shadow_quality` off still means no maps whatever this holds.
+     * A directional light's map is at least 1,024, a spot light's half and a point light's face a quarter, each
+     * at least 256 (`lighting.ts`' `localShadowMapSize`); a light's own `shadow_size_log2` replaces it.
      */
-    uint32_t reserved[59];
+    uint8_t shadow_map_log2;
+    /**
+     * Revision 10. The tier's `shadowCascades`: cascades a cascaded light has, 1 to 4 (a light's own
+     * `cascade_count` replaces it where that is not 0). With 1 no light has cascades (`light_flags::CASCADED`
+     * is clear on every row).
+     */
+    uint8_t shadow_cascades;
+    /**
+     * Revision 10. The most directional lights with cascades: the tier's `cascadedLights` (1 to 4), lowered to 1
+     * on a device with 16 or fewer inter-stage values (`lighting.ts`' `cascadeLimit`). What sizes
+     * `shadow.cascades`: `cascaded_lights x shadow_cascades` layers, so a light that starts casting makes no new
+     * texture.
+     */
+    uint8_t cascaded_lights;
+    /** Revision 10. Reserved, to the next word. */
+    uint8_t reserved_shadow;
+    /**
+     * Revision 10. The split scheme's blend of logarithmic and uniform splits (Babylon's
+     * `CascadedShadowGenerator.lambda`; the engine's 0.8, `shadowPasses.ts`): 1 logarithmic, towards 0 uniform.
+     * A value that is not finite, above 0 and at most 1 (0: a host that said nothing) reads 0.8, as
+     * `View.exposure` reads 1; a host that means 0 writes the least normal `f32`.
+     */
+    float cascade_lambda;
+    /**
+     * Revision 10. The share of a cascade blended into the next at its far end (Babylon's
+     * `cascadeBlendPercentage`; the engine's 0.1), which the receiver reads as its `cascadeBlendFactor`, the
+     * reciprocal. A value that is not finite, above 0 and at most 1 (0: a host that said nothing) reads 0.1; a
+     * host that means no blend writes the least normal `f32`.
+     */
+    float cascade_blend;
+    /**
+     * Revision 10. The small-caster rule's threshold for a directional light's casters (ADR 0710; `lighting.ts`'
+     * `SMALL_CASTER` of the tier's `shadows`: 0.06 low, 0.04 medium, 0.02 high, 0.01 ultra): a caster casts
+     * where its radius over its distance from the camera is at least this; 0: every caster. What F8 writes into
+     * a cascade row's `caster_size` w.
+     */
+    float shadow_caster_threshold;
+    /**
+     * Reserved: the rest of the 512 payload bytes (revision 6 took 41 of the 114 words, revision 7 13 more,
+     * revision 8 one, revision 10 four).
+     */
+    uint32_t reserved[55];
     uint8_t pad_1_[4];
 } RenderFrameSettings;
 typedef char render_check_frame_settings[(sizeof(RenderFrameSettings) == RENDER_FRAME_SETTINGS_STRIDE) ? 1 : -1];
@@ -1636,8 +1752,8 @@ typedef char render_check_capacities[(sizeof(RenderCapacities) == RENDER_CAPACIT
  */
 #define RENDER_PLAN_SUMMARY_OPCODE 0x2003u
 #define RENDER_PLAN_SUMMARY_VERSION 1u
-#define RENDER_PLAN_SUMMARY_STRIDE 96u
-#define RENDER_PLAN_SUMMARY_FIELD_COUNT 13u
+#define RENDER_PLAN_SUMMARY_STRIDE 100u
+#define RENDER_PLAN_SUMMARY_FIELD_COUNT 14u
 #define RENDER_PLAN_SUMMARY_FRAME_OFFSET 4u
 #define RENDER_PLAN_SUMMARY_FRAME_SIZE 4u
 #define RENDER_PLAN_SUMMARY_FRAME_LANES 1u
@@ -1690,6 +1806,10 @@ typedef char render_check_capacities[(sizeof(RenderCapacities) == RENDER_CAPACIT
 #define RENDER_PLAN_SUMMARY_STAGE_US_MORE_SIZE 24u
 #define RENDER_PLAN_SUMMARY_STAGE_US_MORE_LANES 6u
 #define RENDER_PLAN_SUMMARY_STAGE_US_MORE_TYPE RENDER_SCALAR_U32
+#define RENDER_PLAN_SUMMARY_CASCADE_COUNT_OFFSET 96u
+#define RENDER_PLAN_SUMMARY_CASCADE_COUNT_SIZE 4u
+#define RENDER_PLAN_SUMMARY_CASCADE_COUNT_LANES 1u
+#define RENDER_PLAN_SUMMARY_CASCADE_COUNT_TYPE RENDER_SCALAR_U32
 typedef struct RenderPlanSummary {
     /** RENDER_PLAN_SUMMARY_OPCODE. */
     uint16_t wire_opcode;
@@ -1727,6 +1847,12 @@ typedef struct RenderPlanSummary {
      * 1 `lod`, 2 `lights`, 3 `skin`, 4 `gpu`, 5 `pipeline` (`render_core::frame::Stage` 6 to 11).
      */
     uint32_t stage_us_more[6];
+    /**
+     * Revision 10, appended (seam S0a). Rows of the cascade view table (9) the frame holds: the host's
+     * `FrameSettings.cascade_count` on the hybrid frame, the rows the core's plan wrote on a core frame (task
+     * F8). `pass_count` likewise counts the core's pass rows on a core frame.
+     */
+    uint32_t cascade_count;
 } RenderPlanSummary;
 typedef char render_check_plan_summary[(sizeof(RenderPlanSummary) == RENDER_PLAN_SUMMARY_STRIDE) ? 1 : -1];
 
@@ -4544,12 +4670,21 @@ static inline uint64_t render_view_column_offset(uint32_t column, uint32_t capac
     return render_column_offset(stride, align, 32u, column, capacity);
 }
 
-/** The pass table (id 8), written by TypeScript each frame: what lists to build (`proof-layouts.md` 2.6). */
+/**
+ * The pass table (id 8), rewritten each frame: what lists to build (`proof-layouts.md` 2.6).
+ *
+ * **Who writes** (revision 10, ruling R79; every column `Both`): on the hybrid frame, TypeScript writes every row.
+ * On a core frame (`frame_flags::CORE_FRAME`), TypeScript writes rows 0 to `FrameSettings.pass_count` (the views'
+ * geometry rows, kind 7, `frame/viewRows.ts`) between `frame_begin` and `plan`, and the core's plan (task F8,
+ * before batching) appends the casters' row (kind 1) and the shadow rows (kinds 2 to 6) after them, as many as
+ * `Capacities.passes` leaves room for (the rest left out and counted). `PlanSummary.pass_count` is the frame's
+ * rows, the core's included.
+ */
 #define RENDER_PASS_TABLE_ID 8u
 #define RENDER_PASS_KIND RENDER_TABLE_KIND_ROW
 #define RENDER_PASS_ROWS_TYPE RENDER_SCALAR_U32
 #define RENDER_PASS_ALIGNMENT 16u
-#define RENDER_PASS_COLUMN_COUNT 15u
+#define RENDER_PASS_COLUMN_COUNT 16u
 /** Mask of the dirty groups written since the log was last read; the core clears it. */
 /*   hot, written by both, read by: log; dirty group: none. */
 #define RENDER_PASS_COL_DIRTY 0u
@@ -4573,126 +4708,133 @@ typedef uint8_t RenderPassDirty;
 #define RENDER_PASS_COL_GEN_CHECK_OFFSET 1008u
 typedef uint16_t RenderPassGen;
 /** 0 view, 1 casters, 2 cascade (`pass_kind` constants). */
-/*   hot, written by ts, read by: lists; dirty group: none. */
+/*   hot, written by both, read by: lists; dirty group: none. */
 #define RENDER_PASS_COL_KIND 2u
 #define RENDER_PASS_COL_KIND_TYPE RENDER_SCALAR_U8
 #define RENDER_PASS_COL_KIND_LANES 1u
 #define RENDER_PASS_COL_KIND_SIZE 1u
 #define RENDER_PASS_COL_KIND_ALIGN 16u
-#define RENDER_PASS_COL_KIND_WRITER RENDER_WRITER_TS
+#define RENDER_PASS_COL_KIND_WRITER RENDER_WRITER_BOTH
 #define RENDER_PASS_COL_KIND_HEAT RENDER_HEAT_HOT
 #define RENDER_PASS_COL_KIND_CHECK_OFFSET 3008u
 typedef uint8_t RenderPassKind;
 /** Cascade only, one of `pass_which`: 0 all, 1 still, 2 moving. */
-/*   hot, written by ts, read by: lists; dirty group: none. */
+/*   hot, written by both, read by: lists; dirty group: none. */
 #define RENDER_PASS_COL_WHICH 3u
 #define RENDER_PASS_COL_WHICH_TYPE RENDER_SCALAR_U8
 #define RENDER_PASS_COL_WHICH_LANES 1u
 #define RENDER_PASS_COL_WHICH_SIZE 1u
 #define RENDER_PASS_COL_WHICH_ALIGN 16u
-#define RENDER_PASS_COL_WHICH_WRITER RENDER_WRITER_TS
+#define RENDER_PASS_COL_WHICH_WRITER RENDER_WRITER_BOTH
 #define RENDER_PASS_COL_WHICH_HEAT RENDER_HEAT_HOT
 #define RENDER_PASS_COL_WHICH_CHECK_OFFSET 4016u
 typedef uint8_t RenderPassWhich;
 /** Bit set of `pass_flags`: clusters, seenOnly. */
-/*   hot, written by ts, read by: lists; dirty group: none. */
+/*   hot, written by both, read by: lists; dirty group: none. */
 #define RENDER_PASS_COL_FLAGS 4u
 #define RENDER_PASS_COL_FLAGS_TYPE RENDER_SCALAR_U16
 #define RENDER_PASS_COL_FLAGS_LANES 1u
 #define RENDER_PASS_COL_FLAGS_SIZE 2u
 #define RENDER_PASS_COL_FLAGS_ALIGN 16u
-#define RENDER_PASS_COL_FLAGS_WRITER RENDER_WRITER_TS
+#define RENDER_PASS_COL_FLAGS_WRITER RENDER_WRITER_BOTH
 #define RENDER_PASS_COL_FLAGS_HEAT RENDER_HEAT_HOT
 #define RENDER_PASS_COL_FLAGS_CHECK_OFFSET 5024u
 typedef uint16_t RenderPassFlags;
 /** Kinds 0 and 1: the view's row. Kind 2: the cascade view's row. */
-/*   hot, written by ts, read by: lists; dirty group: none. */
+/*   hot, written by both, read by: lists; dirty group: none. */
 #define RENDER_PASS_COL_VIEW 5u
 #define RENDER_PASS_COL_VIEW_TYPE RENDER_SCALAR_U16
 #define RENDER_PASS_COL_VIEW_LANES 1u
 #define RENDER_PASS_COL_VIEW_SIZE 2u
 #define RENDER_PASS_COL_VIEW_ALIGN 16u
-#define RENDER_PASS_COL_VIEW_WRITER RENDER_WRITER_TS
+#define RENDER_PASS_COL_VIEW_WRITER RENDER_WRITER_BOTH
 #define RENDER_PASS_COL_VIEW_HEAT RENDER_HEAT_HOT
 #define RENDER_PASS_COL_VIEW_CHECK_OFFSET 7024u
 typedef uint16_t RenderPassView;
 /** The layers the pass draws, low 16. */
-/*   hot, written by ts, read by: lists; dirty group: none. */
+/*   hot, written by both, read by: lists; dirty group: none. */
 #define RENDER_PASS_COL_LAYER_MASK_LO 6u
 #define RENDER_PASS_COL_LAYER_MASK_LO_TYPE RENDER_SCALAR_U16
 #define RENDER_PASS_COL_LAYER_MASK_LO_LANES 1u
 #define RENDER_PASS_COL_LAYER_MASK_LO_SIZE 2u
 #define RENDER_PASS_COL_LAYER_MASK_LO_ALIGN 16u
-#define RENDER_PASS_COL_LAYER_MASK_LO_WRITER RENDER_WRITER_TS
+#define RENDER_PASS_COL_LAYER_MASK_LO_WRITER RENDER_WRITER_BOTH
 #define RENDER_PASS_COL_LAYER_MASK_LO_HEAT RENDER_HEAT_HOT
 #define RENDER_PASS_COL_LAYER_MASK_LO_CHECK_OFFSET 9024u
 typedef uint16_t RenderPassLayerMaskLo;
 /** The layers the pass draws, high 16. */
-/*   hot, written by ts, read by: lists; dirty group: none. */
+/*   hot, written by both, read by: lists; dirty group: none. */
 #define RENDER_PASS_COL_LAYER_MASK_HI 7u
 #define RENDER_PASS_COL_LAYER_MASK_HI_TYPE RENDER_SCALAR_U16
 #define RENDER_PASS_COL_LAYER_MASK_HI_LANES 1u
 #define RENDER_PASS_COL_LAYER_MASK_HI_SIZE 2u
 #define RENDER_PASS_COL_LAYER_MASK_HI_ALIGN 16u
-#define RENDER_PASS_COL_LAYER_MASK_HI_WRITER RENDER_WRITER_TS
+#define RENDER_PASS_COL_LAYER_MASK_HI_WRITER RENDER_WRITER_BOTH
 #define RENDER_PASS_COL_LAYER_MASK_HI_HEAT RENDER_HEAT_HOT
 #define RENDER_PASS_COL_LAYER_MASK_HI_CHECK_OFFSET 11024u
 typedef uint16_t RenderPassLayerMaskHi;
 /** The adapter's pass key, hashed, so the adapter matches ranges to its own passes. */
-/*   cold, written by ts, read by: -; dirty group: none. */
+/*   cold, written by both, read by: -; dirty group: none. */
 #define RENDER_PASS_COL_KEY_HASH 8u
 #define RENDER_PASS_COL_KEY_HASH_TYPE RENDER_SCALAR_U32
 #define RENDER_PASS_COL_KEY_HASH_LANES 1u
 #define RENDER_PASS_COL_KEY_HASH_SIZE 4u
 #define RENDER_PASS_COL_KEY_HASH_ALIGN 16u
-#define RENDER_PASS_COL_KEY_HASH_WRITER RENDER_WRITER_TS
+#define RENDER_PASS_COL_KEY_HASH_WRITER RENDER_WRITER_BOTH
 #define RENDER_PASS_COL_KEY_HASH_HEAT RENDER_HEAT_COLD
 #define RENDER_PASS_COL_KEY_HASH_CHECK_OFFSET 13024u
 typedef uint32_t RenderPassKeyHash;
 /**
  * Revision 7. The import slot (`seam_texture_import`) of the texture the pass draws into (a shadow map, a
- * cache layer's target); 0: none.
+ * cache layer's target); 0: none. Always 0 on a core frame, whose targets are the frame graph's
+ * (`graph_target`).
  */
-/*   cold, written by ts, read by: -; dirty group: none. */
+/*   cold, written by both, read by: -; dirty group: none. */
 #define RENDER_PASS_COL_TARGET_SLOT 9u
 #define RENDER_PASS_COL_TARGET_SLOT_TYPE RENDER_SCALAR_U16
 #define RENDER_PASS_COL_TARGET_SLOT_LANES 1u
 #define RENDER_PASS_COL_TARGET_SLOT_SIZE 2u
 #define RENDER_PASS_COL_TARGET_SLOT_ALIGN 16u
-#define RENDER_PASS_COL_TARGET_SLOT_WRITER RENDER_WRITER_TS
+#define RENDER_PASS_COL_TARGET_SLOT_WRITER RENDER_WRITER_BOTH
 #define RENDER_PASS_COL_TARGET_SLOT_HEAT RENDER_HEAT_COLD
 #define RENDER_PASS_COL_TARGET_SLOT_CHECK_OFFSET 17024u
 typedef uint16_t RenderPassTargetSlot;
-/** Revision 7. The array layer of `target_slot` the pass draws into. */
-/*   cold, written by ts, read by: -; dirty group: none. */
+/**
+ * Revision 7. The array layer of `target_slot` the pass draws into; on a core frame (revision 10), the layer
+ * of the frame graph's target `graph_target` names.
+ */
+/*   cold, written by both, read by: -; dirty group: none. */
 #define RENDER_PASS_COL_TARGET_LAYER 10u
 #define RENDER_PASS_COL_TARGET_LAYER_TYPE RENDER_SCALAR_U16
 #define RENDER_PASS_COL_TARGET_LAYER_LANES 1u
 #define RENDER_PASS_COL_TARGET_LAYER_SIZE 2u
 #define RENDER_PASS_COL_TARGET_LAYER_ALIGN 16u
-#define RENDER_PASS_COL_TARGET_LAYER_WRITER RENDER_WRITER_TS
+#define RENDER_PASS_COL_TARGET_LAYER_WRITER RENDER_WRITER_BOTH
 #define RENDER_PASS_COL_TARGET_LAYER_HEAT RENDER_HEAT_COLD
 #define RENDER_PASS_COL_TARGET_LAYER_CHECK_OFFSET 19024u
 typedef uint16_t RenderPassTargetLayer;
-/** Revision 7. A cache copy's (kinds 5 and 6) source texture's import slot; 0: none. */
-/*   cold, written by ts, read by: -; dirty group: none. */
+/** Revision 7. A cache copy's (kinds 5 and 6) source texture's import slot; 0: none. Always 0 on a core frame. */
+/*   cold, written by both, read by: -; dirty group: none. */
 #define RENDER_PASS_COL_SOURCE_SLOT 11u
 #define RENDER_PASS_COL_SOURCE_SLOT_TYPE RENDER_SCALAR_U16
 #define RENDER_PASS_COL_SOURCE_SLOT_LANES 1u
 #define RENDER_PASS_COL_SOURCE_SLOT_SIZE 2u
 #define RENDER_PASS_COL_SOURCE_SLOT_ALIGN 16u
-#define RENDER_PASS_COL_SOURCE_SLOT_WRITER RENDER_WRITER_TS
+#define RENDER_PASS_COL_SOURCE_SLOT_WRITER RENDER_WRITER_BOTH
 #define RENDER_PASS_COL_SOURCE_SLOT_HEAT RENDER_HEAT_COLD
 #define RENDER_PASS_COL_SOURCE_SLOT_CHECK_OFFSET 21024u
 typedef uint16_t RenderPassSourceSlot;
-/** Revision 7. The array layer of `source_slot` it copies from. */
-/*   cold, written by ts, read by: -; dirty group: none. */
+/**
+ * Revision 7. The array layer of `source_slot` it copies from; on a core frame (revision 10), the layer of the
+ * cache of the target `graph_target` names (kind 5 copies it into `target_layer`, kind 6 from it).
+ */
+/*   cold, written by both, read by: -; dirty group: none. */
 #define RENDER_PASS_COL_SOURCE_LAYER 12u
 #define RENDER_PASS_COL_SOURCE_LAYER_TYPE RENDER_SCALAR_U16
 #define RENDER_PASS_COL_SOURCE_LAYER_LANES 1u
 #define RENDER_PASS_COL_SOURCE_LAYER_SIZE 2u
 #define RENDER_PASS_COL_SOURCE_LAYER_ALIGN 16u
-#define RENDER_PASS_COL_SOURCE_LAYER_WRITER RENDER_WRITER_TS
+#define RENDER_PASS_COL_SOURCE_LAYER_WRITER RENDER_WRITER_BOTH
 #define RENDER_PASS_COL_SOURCE_LAYER_HEAT RENDER_HEAT_COLD
 #define RENDER_PASS_COL_SOURCE_LAYER_CHECK_OFFSET 23024u
 typedef uint16_t RenderPassSourceLayer;
@@ -4700,13 +4842,13 @@ typedef uint16_t RenderPassSourceLayer;
  * Revision 7. Bit 0 the depth target, bits 1 to 6 the colour targets: 1 loads what the target holds, 0
  * clears it.
  */
-/*   cold, written by ts, read by: -; dirty group: none. */
+/*   cold, written by both, read by: -; dirty group: none. */
 #define RENDER_PASS_COL_LOAD_MASK 13u
 #define RENDER_PASS_COL_LOAD_MASK_TYPE RENDER_SCALAR_U8
 #define RENDER_PASS_COL_LOAD_MASK_LANES 1u
 #define RENDER_PASS_COL_LOAD_MASK_SIZE 1u
 #define RENDER_PASS_COL_LOAD_MASK_ALIGN 16u
-#define RENDER_PASS_COL_LOAD_MASK_WRITER RENDER_WRITER_TS
+#define RENDER_PASS_COL_LOAD_MASK_WRITER RENDER_WRITER_BOTH
 #define RENDER_PASS_COL_LOAD_MASK_HEAT RENDER_HEAT_COLD
 #define RENDER_PASS_COL_LOAD_MASK_CHECK_OFFSET 25024u
 typedef uint8_t RenderPassLoadMask;
@@ -4714,33 +4856,55 @@ typedef uint8_t RenderPassLoadMask;
  * Revision 7. The group the pass runs in: 0 none (the proof's seams or `execute`), `GROUP_DEPTH` (1) the
  * depth group, run by `execute_group(GROUP_DEPTH)` in row order.
  */
-/*   hot, written by ts, read by: lists; dirty group: none. */
+/*   hot, written by both, read by: lists; dirty group: none. */
 #define RENDER_PASS_COL_GROUP 14u
 #define RENDER_PASS_COL_GROUP_TYPE RENDER_SCALAR_U8
 #define RENDER_PASS_COL_GROUP_LANES 1u
 #define RENDER_PASS_COL_GROUP_SIZE 1u
 #define RENDER_PASS_COL_GROUP_ALIGN 16u
-#define RENDER_PASS_COL_GROUP_WRITER RENDER_WRITER_TS
+#define RENDER_PASS_COL_GROUP_WRITER RENDER_WRITER_BOTH
 #define RENDER_PASS_COL_GROUP_HEAT RENDER_HEAT_HOT
 #define RENDER_PASS_COL_GROUP_CHECK_OFFSET 26032u
 typedef uint8_t RenderPassGroup;
-#define RENDER_PASS_CHECK_BYTES 27032u
+/**
+ * Revision 10. One of `shadow_target`: the core frame's shadow target a row of kinds 2 to 6 draws into,
+ * saves or restores (1 `shadow.cascades`, 2 `shadow.spot`, 3 `shadow.point`), whose layers `target_layer`
+ * and `source_layer` are. 0 (`SHADOW_TARGET_IMPORT`): none of the core frame's, so `target_slot` and
+ * `source_slot` are import slots (every hybrid row, and rows of kinds 0, 1 and 7).
+ */
+/*   cold, written by both, read by: -; dirty group: none. */
+#define RENDER_PASS_COL_GRAPH_TARGET 15u
+#define RENDER_PASS_COL_GRAPH_TARGET_TYPE RENDER_SCALAR_U8
+#define RENDER_PASS_COL_GRAPH_TARGET_LANES 1u
+#define RENDER_PASS_COL_GRAPH_TARGET_SIZE 1u
+#define RENDER_PASS_COL_GRAPH_TARGET_ALIGN 16u
+#define RENDER_PASS_COL_GRAPH_TARGET_WRITER RENDER_WRITER_BOTH
+#define RENDER_PASS_COL_GRAPH_TARGET_HEAT RENDER_HEAT_COLD
+#define RENDER_PASS_COL_GRAPH_TARGET_CHECK_OFFSET 27040u
+typedef uint8_t RenderPassGraphTarget;
+#define RENDER_PASS_CHECK_BYTES 28040u
 /** Where column `column` of the table starts for `capacity` rows; `column == RENDER_PASS_COLUMN_COUNT` gives the block's size. */
 static inline uint64_t render_pass_column_offset(uint32_t column, uint32_t capacity) {
-    static const uint32_t stride[15] = {1u, 2u, 1u, 1u, 2u, 2u, 2u, 2u, 4u, 2u, 2u, 2u, 2u, 1u, 1u};
-    static const uint32_t align[15] = {16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u};
-    return render_column_offset(stride, align, 15u, column, capacity);
+    static const uint32_t stride[16] = {1u, 2u, 1u, 1u, 2u, 2u, 2u, 2u, 4u, 2u, 2u, 2u, 2u, 1u, 1u, 1u};
+    static const uint32_t align[16] = {16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u};
+    return render_column_offset(stride, align, 16u, column, capacity);
 }
 
 /**
- * The cascade view table (id 9), written by TypeScript from Babylon's generator and the cascade cache (`CascadeView`,
- * `proof-layouts.md` 2.7).
+ * The cascade view table (id 9; `CascadeView`, `proof-layouts.md` 2.7): one row a cascade or a local shadow view.
+ *
+ * **Who writes** (revision 10, ruling R79; every column `Both`): on the hybrid frame, TypeScript, from Babylon's
+ * generator and the cascade cache, `FrameSettings.cascade_count` rows. On a core frame (`frame_flags::CORE_FRAME`)
+ * the host writes none (`cascade_count` 0) and the core's plan (task F8) writes every row from row 0, from the
+ * light table and the tier values in `FrameSettings`: a cascaded light's rows one after another, nearest cascade
+ * first, the lights in light row order with the frame's main light (`light_flags::MAIN`) first when it is
+ * cascaded; then the local lights' shadow views. `PlanSummary.cascade_count` is the frame's rows.
  */
 #define RENDER_CASCADE_VIEW_TABLE_ID 9u
 #define RENDER_CASCADE_VIEW_KIND RENDER_TABLE_KIND_ROW
 #define RENDER_CASCADE_VIEW_ROWS_TYPE RENDER_SCALAR_U32
 #define RENDER_CASCADE_VIEW_ALIGNMENT 16u
-#define RENDER_CASCADE_VIEW_COLUMN_COUNT 17u
+#define RENDER_CASCADE_VIEW_COLUMN_COUNT 18u
 /** Mask of the dirty groups written since the log was last read; the core clears it. */
 /*   hot, written by both, read by: log; dirty group: none. */
 #define RENDER_CASCADE_VIEW_COL_DIRTY 0u
@@ -4763,146 +4927,152 @@ typedef uint8_t RenderCascadeViewDirty;
 #define RENDER_CASCADE_VIEW_COL_GEN_HEAT RENDER_HEAT_COLD
 #define RENDER_CASCADE_VIEW_COL_GEN_CHECK_OFFSET 1008u
 typedef uint16_t RenderCascadeViewGen;
-/** The list index today's cascade keys use. */
-/*   cold, written by ts, read by: -; dirty group: none. */
+/**
+ * The list index today's cascade keys use. On a core frame (revision 10): the light's row in the light table
+ * (14).
+ */
+/*   cold, written by both, read by: -; dirty group: none. */
 #define RENDER_CASCADE_VIEW_COL_LIGHT 2u
 #define RENDER_CASCADE_VIEW_COL_LIGHT_TYPE RENDER_SCALAR_U32
 #define RENDER_CASCADE_VIEW_COL_LIGHT_LANES 1u
 #define RENDER_CASCADE_VIEW_COL_LIGHT_SIZE 4u
 #define RENDER_CASCADE_VIEW_COL_LIGHT_ALIGN 16u
-#define RENDER_CASCADE_VIEW_COL_LIGHT_WRITER RENDER_WRITER_TS
+#define RENDER_CASCADE_VIEW_COL_LIGHT_WRITER RENDER_WRITER_BOTH
 #define RENDER_CASCADE_VIEW_COL_LIGHT_HEAT RENDER_HEAT_COLD
 #define RENDER_CASCADE_VIEW_COL_LIGHT_CHECK_OFFSET 3008u
 typedef uint32_t RenderCascadeViewLight;
-/** The texture array layer. */
-/*   cold, written by ts, read by: -; dirty group: none. */
+/**
+ * The texture array layer. On a core frame (revision 10): the layer of the frame graph's target the row draws
+ * (`shadow.cascades`, or for a shadow view `shadow.spot` or `shadow.point`).
+ */
+/*   cold, written by both, read by: -; dirty group: none. */
 #define RENDER_CASCADE_VIEW_COL_LAYER 3u
 #define RENDER_CASCADE_VIEW_COL_LAYER_TYPE RENDER_SCALAR_U8
 #define RENDER_CASCADE_VIEW_COL_LAYER_LANES 1u
 #define RENDER_CASCADE_VIEW_COL_LAYER_SIZE 1u
 #define RENDER_CASCADE_VIEW_COL_LAYER_ALIGN 16u
-#define RENDER_CASCADE_VIEW_COL_LAYER_WRITER RENDER_WRITER_TS
+#define RENDER_CASCADE_VIEW_COL_LAYER_WRITER RENDER_WRITER_BOTH
 #define RENDER_CASCADE_VIEW_COL_LAYER_HEAT RENDER_HEAT_COLD
 #define RENDER_CASCADE_VIEW_COL_LAYER_CHECK_OFFSET 7008u
 typedef uint8_t RenderCascadeViewLayer;
 /** Planes in use, at most 16. Read with `planes`, for every cascade. */
-/*   hot, written by ts, read by: cascades; dirty group: none. */
+/*   hot, written by both, read by: cascades; dirty group: none. */
 #define RENDER_CASCADE_VIEW_COL_PLANE_COUNT 4u
 #define RENDER_CASCADE_VIEW_COL_PLANE_COUNT_TYPE RENDER_SCALAR_U8
 #define RENDER_CASCADE_VIEW_COL_PLANE_COUNT_LANES 1u
 #define RENDER_CASCADE_VIEW_COL_PLANE_COUNT_SIZE 1u
 #define RENDER_CASCADE_VIEW_COL_PLANE_COUNT_ALIGN 16u
-#define RENDER_CASCADE_VIEW_COL_PLANE_COUNT_WRITER RENDER_WRITER_TS
+#define RENDER_CASCADE_VIEW_COL_PLANE_COUNT_WRITER RENDER_WRITER_BOTH
 #define RENDER_CASCADE_VIEW_COL_PLANE_COUNT_HEAT RENDER_HEAT_HOT
 #define RENDER_CASCADE_VIEW_COL_PLANE_COUNT_CHECK_OFFSET 8016u
 typedef uint8_t RenderCascadeViewPlaneCount;
 /** Bit set of `cascade_flags`: cached, reverseZ. */
-/*   cold, written by ts, read by: -; dirty group: none. */
+/*   cold, written by both, read by: -; dirty group: none. */
 #define RENDER_CASCADE_VIEW_COL_FLAGS 5u
 #define RENDER_CASCADE_VIEW_COL_FLAGS_TYPE RENDER_SCALAR_U16
 #define RENDER_CASCADE_VIEW_COL_FLAGS_LANES 1u
 #define RENDER_CASCADE_VIEW_COL_FLAGS_SIZE 2u
 #define RENDER_CASCADE_VIEW_COL_FLAGS_ALIGN 16u
-#define RENDER_CASCADE_VIEW_COL_FLAGS_WRITER RENDER_WRITER_TS
+#define RENDER_CASCADE_VIEW_COL_FLAGS_WRITER RENDER_WRITER_BOTH
 #define RENDER_CASCADE_VIEW_COL_FLAGS_HEAT RENDER_HEAT_COLD
 #define RENDER_CASCADE_VIEW_COL_FLAGS_CHECK_OFFSET 9024u
 typedef uint16_t RenderCascadeViewFlags;
 /** Map size. */
-/*   cold, written by ts, read by: -; dirty group: none. */
+/*   cold, written by both, read by: -; dirty group: none. */
 #define RENDER_CASCADE_VIEW_COL_MAP_SIZE 6u
 #define RENDER_CASCADE_VIEW_COL_MAP_SIZE_TYPE RENDER_SCALAR_U16
 #define RENDER_CASCADE_VIEW_COL_MAP_SIZE_LANES 1u
 #define RENDER_CASCADE_VIEW_COL_MAP_SIZE_SIZE 2u
 #define RENDER_CASCADE_VIEW_COL_MAP_SIZE_ALIGN 16u
-#define RENDER_CASCADE_VIEW_COL_MAP_SIZE_WRITER RENDER_WRITER_TS
+#define RENDER_CASCADE_VIEW_COL_MAP_SIZE_WRITER RENDER_WRITER_BOTH
 #define RENDER_CASCADE_VIEW_COL_MAP_SIZE_HEAT RENDER_HEAT_COLD
 #define RENDER_CASCADE_VIEW_COL_MAP_SIZE_CHECK_OFFSET 11024u
 typedef uint16_t RenderCascadeViewMapSize;
-/** The imported texture's slot (architecture section 3.2). */
-/*   cold, written by ts, read by: -; dirty group: none. */
+/** The imported texture's slot (architecture section 3.2). Always 0 on a core frame (revision 10). */
+/*   cold, written by both, read by: -; dirty group: none. */
 #define RENDER_CASCADE_VIEW_COL_TEXTURE_SLOT 7u
 #define RENDER_CASCADE_VIEW_COL_TEXTURE_SLOT_TYPE RENDER_SCALAR_U16
 #define RENDER_CASCADE_VIEW_COL_TEXTURE_SLOT_LANES 1u
 #define RENDER_CASCADE_VIEW_COL_TEXTURE_SLOT_SIZE 2u
 #define RENDER_CASCADE_VIEW_COL_TEXTURE_SLOT_ALIGN 16u
-#define RENDER_CASCADE_VIEW_COL_TEXTURE_SLOT_WRITER RENDER_WRITER_TS
+#define RENDER_CASCADE_VIEW_COL_TEXTURE_SLOT_WRITER RENDER_WRITER_BOTH
 #define RENDER_CASCADE_VIEW_COL_TEXTURE_SLOT_HEAT RENDER_HEAT_COLD
 #define RENDER_CASCADE_VIEW_COL_TEXTURE_SLOT_CHECK_OFFSET 13024u
 typedef uint16_t RenderCascadeViewTextureSlot;
 /** The cascade's transform matrix. */
-/*   hot, written by ts, read by: cascades; dirty group: none. */
+/*   hot, written by both, read by: cascades; dirty group: none. */
 #define RENDER_CASCADE_VIEW_COL_VIEW_PROJECTION 8u
 #define RENDER_CASCADE_VIEW_COL_VIEW_PROJECTION_TYPE RENDER_SCALAR_F32
 #define RENDER_CASCADE_VIEW_COL_VIEW_PROJECTION_LANES 16u
 #define RENDER_CASCADE_VIEW_COL_VIEW_PROJECTION_SIZE 64u
 #define RENDER_CASCADE_VIEW_COL_VIEW_PROJECTION_ALIGN 16u
-#define RENDER_CASCADE_VIEW_COL_VIEW_PROJECTION_WRITER RENDER_WRITER_TS
+#define RENDER_CASCADE_VIEW_COL_VIEW_PROJECTION_WRITER RENDER_WRITER_BOTH
 #define RENDER_CASCADE_VIEW_COL_VIEW_PROJECTION_HEAT RENDER_HEAT_HOT
 #define RENDER_CASCADE_VIEW_COL_VIEW_PROJECTION_CHECK_OFFSET 15024u
 typedef float RenderCascadeViewViewProjection[16];
 /** 16 planes of four floats, pointing inwards. */
-/*   hot, written by ts, read by: cascades; dirty group: none. */
+/*   hot, written by both, read by: cascades; dirty group: none. */
 #define RENDER_CASCADE_VIEW_COL_PLANES 9u
 #define RENDER_CASCADE_VIEW_COL_PLANES_TYPE RENDER_SCALAR_F32
 #define RENDER_CASCADE_VIEW_COL_PLANES_LANES 64u
 #define RENDER_CASCADE_VIEW_COL_PLANES_SIZE 256u
 #define RENDER_CASCADE_VIEW_COL_PLANES_ALIGN 16u
-#define RENDER_CASCADE_VIEW_COL_PLANES_WRITER RENDER_WRITER_TS
+#define RENDER_CASCADE_VIEW_COL_PLANES_WRITER RENDER_WRITER_BOTH
 #define RENDER_CASCADE_VIEW_COL_PLANES_HEAT RENDER_HEAT_HOT
 #define RENDER_CASCADE_VIEW_COL_PLANES_CHECK_OFFSET 79024u
 typedef float RenderCascadeViewPlanes[64];
 /** x, y, z, threshold: the small-caster rule. */
-/*   hot, written by ts, read by: cascades; dirty group: none. */
+/*   hot, written by both, read by: cascades; dirty group: none. */
 #define RENDER_CASCADE_VIEW_COL_CASTER_SIZE 10u
 #define RENDER_CASCADE_VIEW_COL_CASTER_SIZE_TYPE RENDER_SCALAR_F32
 #define RENDER_CASCADE_VIEW_COL_CASTER_SIZE_LANES 4u
 #define RENDER_CASCADE_VIEW_COL_CASTER_SIZE_SIZE 16u
 #define RENDER_CASCADE_VIEW_COL_CASTER_SIZE_ALIGN 16u
-#define RENDER_CASCADE_VIEW_COL_CASTER_SIZE_WRITER RENDER_WRITER_TS
+#define RENDER_CASCADE_VIEW_COL_CASTER_SIZE_WRITER RENDER_WRITER_BOTH
 #define RENDER_CASCADE_VIEW_COL_CASTER_SIZE_HEAT RENDER_HEAT_HOT
 #define RENDER_CASCADE_VIEW_COL_CASTER_SIZE_CHECK_OFFSET 335024u
 typedef float RenderCascadeViewCasterSize[4];
 /** Depth bias. */
-/*   cold, written by ts, read by: -; dirty group: none. */
+/*   cold, written by both, read by: -; dirty group: none. */
 #define RENDER_CASCADE_VIEW_COL_DEPTH_BIAS 11u
 #define RENDER_CASCADE_VIEW_COL_DEPTH_BIAS_TYPE RENDER_SCALAR_F32
 #define RENDER_CASCADE_VIEW_COL_DEPTH_BIAS_LANES 1u
 #define RENDER_CASCADE_VIEW_COL_DEPTH_BIAS_SIZE 4u
 #define RENDER_CASCADE_VIEW_COL_DEPTH_BIAS_ALIGN 16u
-#define RENDER_CASCADE_VIEW_COL_DEPTH_BIAS_WRITER RENDER_WRITER_TS
+#define RENDER_CASCADE_VIEW_COL_DEPTH_BIAS_WRITER RENDER_WRITER_BOTH
 #define RENDER_CASCADE_VIEW_COL_DEPTH_BIAS_HEAT RENDER_HEAT_COLD
 #define RENDER_CASCADE_VIEW_COL_DEPTH_BIAS_CHECK_OFFSET 351024u
 typedef float RenderCascadeViewDepthBias;
 /** Normal bias. */
-/*   cold, written by ts, read by: -; dirty group: none. */
+/*   cold, written by both, read by: -; dirty group: none. */
 #define RENDER_CASCADE_VIEW_COL_NORMAL_BIAS 12u
 #define RENDER_CASCADE_VIEW_COL_NORMAL_BIAS_TYPE RENDER_SCALAR_F32
 #define RENDER_CASCADE_VIEW_COL_NORMAL_BIAS_LANES 1u
 #define RENDER_CASCADE_VIEW_COL_NORMAL_BIAS_SIZE 4u
 #define RENDER_CASCADE_VIEW_COL_NORMAL_BIAS_ALIGN 16u
-#define RENDER_CASCADE_VIEW_COL_NORMAL_BIAS_WRITER RENDER_WRITER_TS
+#define RENDER_CASCADE_VIEW_COL_NORMAL_BIAS_WRITER RENDER_WRITER_BOTH
 #define RENDER_CASCADE_VIEW_COL_NORMAL_BIAS_HEAT RENDER_HEAT_COLD
 #define RENDER_CASCADE_VIEW_COL_NORMAL_BIAS_CHECK_OFFSET 355024u
 typedef float RenderCascadeViewNormalBias;
 /** Minimum depth. */
-/*   cold, written by ts, read by: -; dirty group: none. */
+/*   cold, written by both, read by: -; dirty group: none. */
 #define RENDER_CASCADE_VIEW_COL_MIN_Z 13u
 #define RENDER_CASCADE_VIEW_COL_MIN_Z_TYPE RENDER_SCALAR_F32
 #define RENDER_CASCADE_VIEW_COL_MIN_Z_LANES 1u
 #define RENDER_CASCADE_VIEW_COL_MIN_Z_SIZE 4u
 #define RENDER_CASCADE_VIEW_COL_MIN_Z_ALIGN 16u
-#define RENDER_CASCADE_VIEW_COL_MIN_Z_WRITER RENDER_WRITER_TS
+#define RENDER_CASCADE_VIEW_COL_MIN_Z_WRITER RENDER_WRITER_BOTH
 #define RENDER_CASCADE_VIEW_COL_MIN_Z_HEAT RENDER_HEAT_COLD
 #define RENDER_CASCADE_VIEW_COL_MIN_Z_CHECK_OFFSET 359024u
 typedef float RenderCascadeViewMinZ;
 /** Maximum depth. */
-/*   cold, written by ts, read by: -; dirty group: none. */
+/*   cold, written by both, read by: -; dirty group: none. */
 #define RENDER_CASCADE_VIEW_COL_MAX_Z 14u
 #define RENDER_CASCADE_VIEW_COL_MAX_Z_TYPE RENDER_SCALAR_F32
 #define RENDER_CASCADE_VIEW_COL_MAX_Z_LANES 1u
 #define RENDER_CASCADE_VIEW_COL_MAX_Z_SIZE 4u
 #define RENDER_CASCADE_VIEW_COL_MAX_Z_ALIGN 16u
-#define RENDER_CASCADE_VIEW_COL_MAX_Z_WRITER RENDER_WRITER_TS
+#define RENDER_CASCADE_VIEW_COL_MAX_Z_WRITER RENDER_WRITER_BOTH
 #define RENDER_CASCADE_VIEW_COL_MAX_Z_HEAT RENDER_HEAT_COLD
 #define RENDER_CASCADE_VIEW_COL_MAX_Z_CHECK_OFFSET 363024u
 typedef float RenderCascadeViewMaxZ;
@@ -4911,13 +5081,13 @@ typedef float RenderCascadeViewMaxZ;
  * moves a vertex against its normal by `normal_bias` times the sine of the angle between the normal and the
  * way to the light.
  */
-/*   cold, written by ts, read by: -; dirty group: none. */
+/*   cold, written by both, read by: -; dirty group: none. */
 #define RENDER_CASCADE_VIEW_COL_LIGHT_DIR 15u
 #define RENDER_CASCADE_VIEW_COL_LIGHT_DIR_TYPE RENDER_SCALAR_F32
 #define RENDER_CASCADE_VIEW_COL_LIGHT_DIR_LANES 4u
 #define RENDER_CASCADE_VIEW_COL_LIGHT_DIR_SIZE 16u
 #define RENDER_CASCADE_VIEW_COL_LIGHT_DIR_ALIGN 16u
-#define RENDER_CASCADE_VIEW_COL_LIGHT_DIR_WRITER RENDER_WRITER_TS
+#define RENDER_CASCADE_VIEW_COL_LIGHT_DIR_WRITER RENDER_WRITER_BOTH
 #define RENDER_CASCADE_VIEW_COL_LIGHT_DIR_HEAT RENDER_HEAT_COLD
 #define RENDER_CASCADE_VIEW_COL_LIGHT_DIR_CHECK_OFFSET 367024u
 typedef float RenderCascadeViewLightDir[4];
@@ -4926,22 +5096,39 @@ typedef float RenderCascadeViewLightDir[4];
  * light's position, origin-relative metres; w its range in metres (a point map's depth is the distance to
  * the light over it). Zero for a cascade.
  */
-/*   cold, written by ts, read by: -; dirty group: none. */
+/*   cold, written by both, read by: -; dirty group: none. */
 #define RENDER_CASCADE_VIEW_COL_LIGHT_POS 16u
 #define RENDER_CASCADE_VIEW_COL_LIGHT_POS_TYPE RENDER_SCALAR_F32
 #define RENDER_CASCADE_VIEW_COL_LIGHT_POS_LANES 4u
 #define RENDER_CASCADE_VIEW_COL_LIGHT_POS_SIZE 16u
 #define RENDER_CASCADE_VIEW_COL_LIGHT_POS_ALIGN 16u
-#define RENDER_CASCADE_VIEW_COL_LIGHT_POS_WRITER RENDER_WRITER_TS
+#define RENDER_CASCADE_VIEW_COL_LIGHT_POS_WRITER RENDER_WRITER_BOTH
 #define RENDER_CASCADE_VIEW_COL_LIGHT_POS_HEAT RENDER_HEAT_COLD
 #define RENDER_CASCADE_VIEW_COL_LIGHT_POS_CHECK_OFFSET 383024u
 typedef float RenderCascadeViewLightPos[4];
-#define RENDER_CASCADE_VIEW_CHECK_BYTES 399024u
+/**
+ * Revision 10. The cascade's split: x its near and y its far distance, in metres along +Z of the view space
+ * of the view the cascades follow (the frame's first view row with `view_flags::MAIN`, Babylon's first
+ * camera): Babylon's `prevBreakDistance` and `breakDistance` times the camera's range, plus its near, so y is
+ * the receiver's `viewFrustumZ` and y - x its `frustumLengths` (`CascadedShadowGenerator`). Zero for a shadow
+ * view, and on the hybrid frame (its writer leaves it).
+ */
+/*   cold, written by both, read by: -; dirty group: none. */
+#define RENDER_CASCADE_VIEW_COL_SPLIT 17u
+#define RENDER_CASCADE_VIEW_COL_SPLIT_TYPE RENDER_SCALAR_F32
+#define RENDER_CASCADE_VIEW_COL_SPLIT_LANES 2u
+#define RENDER_CASCADE_VIEW_COL_SPLIT_SIZE 8u
+#define RENDER_CASCADE_VIEW_COL_SPLIT_ALIGN 16u
+#define RENDER_CASCADE_VIEW_COL_SPLIT_WRITER RENDER_WRITER_BOTH
+#define RENDER_CASCADE_VIEW_COL_SPLIT_HEAT RENDER_HEAT_COLD
+#define RENDER_CASCADE_VIEW_COL_SPLIT_CHECK_OFFSET 399024u
+typedef float RenderCascadeViewSplit[2];
+#define RENDER_CASCADE_VIEW_CHECK_BYTES 407024u
 /** Where column `column` of the table starts for `capacity` rows; `column == RENDER_CASCADE_VIEW_COLUMN_COUNT` gives the block's size. */
 static inline uint64_t render_cascade_view_column_offset(uint32_t column, uint32_t capacity) {
-    static const uint32_t stride[17] = {1u, 2u, 4u, 1u, 1u, 2u, 2u, 2u, 64u, 256u, 16u, 4u, 4u, 4u, 4u, 16u, 16u};
-    static const uint32_t align[17] = {16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u};
-    return render_column_offset(stride, align, 17u, column, capacity);
+    static const uint32_t stride[18] = {1u, 2u, 4u, 1u, 1u, 2u, 2u, 2u, 64u, 256u, 16u, 4u, 4u, 4u, 4u, 16u, 16u, 8u};
+    static const uint32_t align[18] = {16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u};
+    return render_column_offset(stride, align, 18u, column, capacity);
 }
 
 /**

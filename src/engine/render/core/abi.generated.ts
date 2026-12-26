@@ -5,7 +5,7 @@
 export const ABI_FAMILY = { name: "render", id: 32, version: 1 } as const;
 
 /** The 32-bit FNV-1a hash of every descriptor below (api-and-models.md section 4.1). The module's `abi_version()` returns the same number. */
-export const ABI_VERSION = 0xffbc4a4b;
+export const ABI_VERSION = 0xfa850107;
 
 /** The header every record starts with: the opcode (`u16`, the family id in the high byte), then the family's version (`u16`). */
 export const WIRE_HEADER = { bytes: 4, opcode: 0, version: 2 } as const;
@@ -661,6 +661,30 @@ export const TEXTURE_GENERATE_MIPS = 0;
 /** Revision 9. `LodGroup.hidden`: occluded in the main view. */
 export const HIDDEN_OCCLUDED = 2;
 
+/** Revision 10. `Pass.graph_target`: none of the core frame's targets; `target_slot` and `source_slot` are import slots (the hybrid frame). */
+export const SHADOW_TARGET_IMPORT = 0;
+
+/** Revision 10. `Pass.graph_target`: `shadow.cascades`, the cascaded lights' depth array, a layer a cascade. */
+export const SHADOW_TARGET_CASCADES = 1;
+
+/** Revision 10. `Pass.graph_target`: `shadow.spot`, the spot lights' depth array, a layer a light. */
+export const SHADOW_TARGET_SPOT = 2;
+
+/** Revision 10. `Pass.graph_target`: `shadow.point`, the point lights' faces, a layer a face. */
+export const SHADOW_TARGET_POINT = 3;
+
+/** Revision 10. `PassTime.pass_name` of the frame's shadowed light 0's map; light i's is this plus i (`core / shadow<i>`, as Babylon's `shadow<i>` task). */
+export const PASS_NAME_SHADOW_FIRST = 16;
+
+/** Revision 10. How many pass names from `PASS_NAME_SHADOW_FIRST` are the shadow maps'. */
+export const PASS_NAME_SHADOW_MOST = 64;
+
+/** Revision 10. The most cascades a light has. */
+export const CASCADES_MOST = 4;
+
+/** Revision 10. The most directional lights with cascades a frame. */
+export const CASCADED_LIGHTS_MOST = 4;
+
 /** Bits of `Drawable.flags` (`api-and-models.md` section 3.3, `proof-layouts.md` section 2.1). */
 export const DRAWABLE_FLAGS = {
   /** The row holds a drawable. */
@@ -1049,6 +1073,14 @@ export const LIGHT_FLAGS = {
    * many-lights pass): no local caster list.
    */
   SHADOW_LEFT: 0x100,
+  /**
+   * Revision 10. A directional light that casts through cascades (ADR 0110): the lighting writer's choice, the
+   * first `FrameSettings.cascaded_lights` directional lights that cast and are on, in the World's order
+   * (`babylon/lighting.ts`' `syncLights`), on a tier with more than one cascade and a camera. Clear on a
+   * directional light that casts: one plain map. Read on a core frame by task F8, which gives such a light
+   * `shadow_cascades` cascade view rows (its own `cascade_count` where that is not 0).
+   */
+  CASCADED: 0x200,
 } as const;
 
 /** Revision 6. Bits of `Probe.flags` (`api-and-models.md` section 3.3, probe table). */
@@ -1127,6 +1159,12 @@ export const TIER_FLAGS = {
   COOKIES: 0x4,
   /** The many-lights pass runs (ADR 0785): lights past the shadow maps are traced. */
   MANY_LIGHTS: 0x8,
+  /**
+   * Revision 10. The tier's `softShadows`: a directional or spot light whose `Light.shadow_filter` is PCSS
+   * filters with PCSS (`render/lights/lightRules.ts`' `shadowFilterFor`); clear, every light with PCF. Read by
+   * task F8 and the colour pass's receiver on a core frame.
+   */
+  SOFT_SHADOWS: 0x10,
 } as const;
 
 /** Revision 7. Bits of `LodGroup.flags`. */
@@ -1285,8 +1323,12 @@ export const FRAME_SETTINGS = {
     fogFlags: { offset: 61, type: "u8", lanes: 1 },
     /** Revision 6. Bits of `environment_flags`. */
     environmentFlags: { offset: 62, type: "u8", lanes: 1 },
-    /** Revision 6. Reserved: the byte stage (w) takes for `max_frames_in_flight` (section 4.5). */
-    reservedByte: { offset: 63, type: "u8", lanes: 1 },
+    /**
+     * Revision 6, named by revision 10 (task W4′; `api-and-models.md` section 4.5's byte): the most frames the
+     * worker may have in flight, sent and not yet answered with a `FrameDone`; a frame past it waits, or merges
+     * into the next (`packet_flags::MERGED`). 0: the worker's own default. The page build reads nothing of it.
+     */
+    maxFramesInFlight: { offset: 63, type: "u8", lanes: 1 },
     /** Revision 6. The dynamic-resolution controller's smallest scale of a view's drawn size (0 to 1). */
     drScaleMin: { offset: 64, type: "f32", lanes: 1 },
     /** Revision 6. Its largest scale (1: the full size). */
@@ -1351,7 +1393,8 @@ export const FRAME_SETTINGS = {
     lodBias: { offset: 224, type: "f64", lanes: 1 },
     /**
      * Revision 7. The tier's `shadowDistance`: how far, in metres, groups LOD culls keep casting at their
-     * coarsest level. Read with `LOD_SELECT`.
+     * coarsest level. Read with `LOD_SELECT`. Revision 10: also the cascades' reach on a core frame (Babylon's
+     * `shadowMaxZ`, `babylon/lighting.ts`' `request.shadowMaxZ`), read by task F8.
      */
     shadowDistance: { offset: 232, type: "f64", lanes: 1 },
     /** Revision 7. Rows of the overlay's vertices (table 17) the editor filled this frame. */
@@ -1396,10 +1439,55 @@ export const FRAME_SETTINGS = {
      */
     paletteBytes: { offset: 276, type: "u32", lanes: 1 },
     /**
-     * Reserved: the rest of the 512 payload bytes (revision 6 took 41 of the 114 words, revision 7 13 more,
-     * revision 8 one).
+     * Revision 10. The tier's shadow map size as a power of two, `1 << shadow_map_log2` texels a side (the
+     * quality tier's `shadows` through `SHADOW_MAP_SIZE`: 9 low, 10 medium, 11 high, 12 ultra; 0 with
+     * `shadow_quality` off). The value, not the tier, so the core keeps no copy of `core/graphics.ts`' table;
+     * `shadow_quality` off still means no maps whatever this holds.
+     * A directional light's map is at least 1,024, a spot light's half and a point light's face a quarter, each
+     * at least 256 (`lighting.ts`' `localShadowMapSize`); a light's own `shadow_size_log2` replaces it.
      */
-    reserved: { offset: 280, type: "u32", lanes: 59 },
+    shadowMapLog2: { offset: 280, type: "u8", lanes: 1 },
+    /**
+     * Revision 10. The tier's `shadowCascades`: cascades a cascaded light has, 1 to 4 (a light's own
+     * `cascade_count` replaces it where that is not 0). With 1 no light has cascades (`light_flags::CASCADED`
+     * is clear on every row).
+     */
+    shadowCascades: { offset: 281, type: "u8", lanes: 1 },
+    /**
+     * Revision 10. The most directional lights with cascades: the tier's `cascadedLights` (1 to 4), lowered to 1
+     * on a device with 16 or fewer inter-stage values (`lighting.ts`' `cascadeLimit`). What sizes
+     * `shadow.cascades`: `cascaded_lights × shadow_cascades` layers, so a light that starts casting makes no new
+     * texture.
+     */
+    cascadedLights: { offset: 282, type: "u8", lanes: 1 },
+    /** Revision 10. Reserved, to the next word. */
+    reservedShadow: { offset: 283, type: "u8", lanes: 1 },
+    /**
+     * Revision 10. The split scheme's blend of logarithmic and uniform splits (Babylon's
+     * `CascadedShadowGenerator.lambda`; the engine's 0.8, `shadowPasses.ts`): 1 logarithmic, towards 0 uniform.
+     * A value that is not finite, above 0 and at most 1 (0: a host that said nothing) reads 0.8, as
+     * `View.exposure` reads 1; a host that means 0 writes the least normal `f32`.
+     */
+    cascadeLambda: { offset: 284, type: "f32", lanes: 1 },
+    /**
+     * Revision 10. The share of a cascade blended into the next at its far end (Babylon's
+     * `cascadeBlendPercentage`; the engine's 0.1), which the receiver reads as its `cascadeBlendFactor`, the
+     * reciprocal. A value that is not finite, above 0 and at most 1 (0: a host that said nothing) reads 0.1; a
+     * host that means no blend writes the least normal `f32`.
+     */
+    cascadeBlend: { offset: 288, type: "f32", lanes: 1 },
+    /**
+     * Revision 10. The small-caster rule's threshold for a directional light's casters (ADR 0710; `lighting.ts`'
+     * `SMALL_CASTER` of the tier's `shadows`: 0.06 low, 0.04 medium, 0.02 high, 0.01 ultra): a caster casts
+     * where its radius over its distance from the camera is at least this; 0: every caster. What F8 writes into
+     * a cascade row's `caster_size` w.
+     */
+    shadowCasterThreshold: { offset: 292, type: "f32", lanes: 1 },
+    /**
+     * Reserved: the rest of the 512 payload bytes (revision 6 took 41 of the 114 words, revision 7 13 more,
+     * revision 8 one, revision 10 four).
+     */
+    reserved: { offset: 296, type: "u32", lanes: 55 },
   },
 } as const;
 
@@ -1473,7 +1561,7 @@ export const CAPACITIES = {
 export const PLAN_SUMMARY = {
   opcode: 0x2003,
   version: 1,
-  stride: 96,
+  stride: 100,
   fields: {
     /** The frame number. */
     frame: { offset: 4, type: "u32", lanes: 1 },
@@ -1507,6 +1595,12 @@ export const PLAN_SUMMARY = {
      * 1 `lod`, 2 `lights`, 3 `skin`, 4 `gpu`, 5 `pipeline` (`render_core::frame::Stage` 6 to 11).
      */
     stageUsMore: { offset: 72, type: "u32", lanes: 6 },
+    /**
+     * Revision 10, appended (seam S0a). Rows of the cascade view table (9) the frame holds: the host's
+     * `FrameSettings.cascade_count` on the hybrid frame, the rows the core's plan wrote on a core frame (task
+     * F8). `pass_count` likewise counts the core's pass rows on a core frame.
+     */
+    cascadeCount: { offset: 96, type: "u32", lanes: 1 },
   },
 } as const;
 
@@ -2733,7 +2827,16 @@ export const VIEW = {
   check: { capacity: 1000, offsets: [0, 1008, 3008, 7008, 11008, 12016, 13024, 15024, 17024, 19024, 23024, 27024, 31024, 35024, 43024, 107024, 203024, 235024, 251024, 315024, 379024, 395024, 411024, 427024, 431024, 495024, 511024, 519024, 535024, 537024, 541024, 542032], bytes: 546032 },
 } as const;
 
-/** The pass table (id 8), written by TypeScript each frame: what lists to build (`proof-layouts.md` 2.6). */
+/**
+ * The pass table (id 8), rewritten each frame: what lists to build (`proof-layouts.md` 2.6).
+ *
+ * **Who writes** (revision 10, ruling R79; every column `Both`): on the hybrid frame, TypeScript writes every row.
+ * On a core frame (`frame_flags::CORE_FRAME`), TypeScript writes rows 0 to `FrameSettings.pass_count` (the views'
+ * geometry rows, kind 7, `frame/viewRows.ts`) between `frame_begin` and `plan`, and the core's plan (task F8,
+ * before batching) appends the casters' row (kind 1) and the shadow rows (kinds 2 to 6) after them, as many as
+ * `Capacities.passes` leaves room for (the rest left out and counted). `PlanSummary.pass_count` is the frame's
+ * rows, the core's included.
+ */
 export const PASS = {
   name: "Pass",
   id: 8,
@@ -2749,40 +2852,54 @@ export const PASS = {
     /** The row's generation: bumped when the core frees it, so a stale handle is refused. */
     { name: "gen", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "core", heat: "cold", group: null, loops: ["write_check"] },
     /** 0 view, 1 casters, 2 cascade (`pass_kind` constants). */
-    { name: "kind", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["lists"] },
+    { name: "kind", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "both", heat: "hot", group: null, loops: ["lists"] },
     /** Cascade only, one of `pass_which`: 0 all, 1 still, 2 moving. */
-    { name: "which", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["lists"] },
+    { name: "which", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "both", heat: "hot", group: null, loops: ["lists"] },
     /** Bit set of `pass_flags`: clusters, seenOnly. */
-    { name: "flags", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["lists"] },
+    { name: "flags", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "both", heat: "hot", group: null, loops: ["lists"] },
     /** Kinds 0 and 1: the view's row. Kind 2: the cascade view's row. */
-    { name: "view", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["lists"] },
+    { name: "view", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "both", heat: "hot", group: null, loops: ["lists"] },
     /** The layers the pass draws, low 16. */
-    { name: "layerMaskLo", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["lists"] },
+    { name: "layerMaskLo", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "both", heat: "hot", group: null, loops: ["lists"] },
     /** The layers the pass draws, high 16. */
-    { name: "layerMaskHi", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["lists"] },
+    { name: "layerMaskHi", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "both", heat: "hot", group: null, loops: ["lists"] },
     /** The adapter's pass key, hashed, so the adapter matches ranges to its own passes. */
-    { name: "keyHash", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
+    { name: "keyHash", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "both", heat: "cold", group: null, loops: [] },
     /**
      * Revision 7. The import slot (`seam_texture_import`) of the texture the pass draws into (a shadow map, a
-     * cache layer's target); 0: none.
+     * cache layer's target); 0: none. Always 0 on a core frame, whose targets are the frame graph's
+     * (`graph_target`).
      */
-    { name: "targetSlot", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
-    /** Revision 7. The array layer of `target_slot` the pass draws into. */
-    { name: "targetLayer", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
-    /** Revision 7. A cache copy's (kinds 5 and 6) source texture's import slot; 0: none. */
-    { name: "sourceSlot", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
-    /** Revision 7. The array layer of `source_slot` it copies from. */
-    { name: "sourceLayer", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
+    { name: "targetSlot", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "both", heat: "cold", group: null, loops: [] },
+    /**
+     * Revision 7. The array layer of `target_slot` the pass draws into; on a core frame (revision 10), the layer
+     * of the frame graph's target `graph_target` names.
+     */
+    { name: "targetLayer", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "both", heat: "cold", group: null, loops: [] },
+    /** Revision 7. A cache copy's (kinds 5 and 6) source texture's import slot; 0: none. Always 0 on a core frame. */
+    { name: "sourceSlot", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "both", heat: "cold", group: null, loops: [] },
+    /**
+     * Revision 7. The array layer of `source_slot` it copies from; on a core frame (revision 10), the layer of the
+     * cache of the target `graph_target` names (kind 5 copies it into `target_layer`, kind 6 from it).
+     */
+    { name: "sourceLayer", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "both", heat: "cold", group: null, loops: [] },
     /**
      * Revision 7. Bit 0 the depth target, bits 1 to 6 the colour targets: 1 loads what the target holds, 0
      * clears it.
      */
-    { name: "loadMask", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
+    { name: "loadMask", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "both", heat: "cold", group: null, loops: [] },
     /**
      * Revision 7. The group the pass runs in: 0 none (the proof's seams or `execute`), `GROUP_DEPTH` (1) the
      * depth group, run by `execute_group(GROUP_DEPTH)` in row order.
      */
-    { name: "group", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["lists"] },
+    { name: "group", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "both", heat: "hot", group: null, loops: ["lists"] },
+    /**
+     * Revision 10. One of `shadow_target`: the core frame's shadow target a row of kinds 2 to 6 draws into,
+     * saves or restores (1 `shadow.cascades`, 2 `shadow.spot`, 3 `shadow.point`), whose layers `target_layer`
+     * and `source_layer` are. 0 (`SHADOW_TARGET_IMPORT`): none of the core frame's, so `target_slot` and
+     * `source_slot` are import slots (every hybrid row, and rows of kinds 0, 1 and 7).
+     */
+    { name: "graphTarget", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "both", heat: "cold", group: null, loops: [] },
   ],
   /** A column's index: what `table_column_ptr` takes. */
   column: {
@@ -2801,14 +2918,21 @@ export const PASS = {
     sourceLayer: 12,
     loadMask: 13,
     group: 14,
+    graphTarget: 15,
   },
   /** What Rust's layout rule gives at 1000 rows, for the test of `columnOffsets`. */
-  check: { capacity: 1000, offsets: [0, 1008, 3008, 4016, 5024, 7024, 9024, 11024, 13024, 17024, 19024, 21024, 23024, 25024, 26032], bytes: 27032 },
+  check: { capacity: 1000, offsets: [0, 1008, 3008, 4016, 5024, 7024, 9024, 11024, 13024, 17024, 19024, 21024, 23024, 25024, 26032, 27040], bytes: 28040 },
 } as const;
 
 /**
- * The cascade view table (id 9), written by TypeScript from Babylon's generator and the cascade cache (`CascadeView`,
- * `proof-layouts.md` 2.7).
+ * The cascade view table (id 9; `CascadeView`, `proof-layouts.md` 2.7): one row a cascade or a local shadow view.
+ *
+ * **Who writes** (revision 10, ruling R79; every column `Both`): on the hybrid frame, TypeScript, from Babylon's
+ * generator and the cascade cache, `FrameSettings.cascade_count` rows. On a core frame (`frame_flags::CORE_FRAME`)
+ * the host writes none (`cascade_count` 0) and the core's plan (task F8) writes every row from row 0, from the
+ * light table and the tier values in `FrameSettings`: a cascaded light's rows one after another, nearest cascade
+ * first, the lights in light row order with the frame's main light (`light_flags::MAIN`) first when it is
+ * cascaded; then the local lights' shadow views. `PlanSummary.cascade_count` is the frame's rows.
  */
 export const CASCADE_VIEW = {
   name: "CascadeView",
@@ -2824,44 +2948,58 @@ export const CASCADE_VIEW = {
     { name: "dirty", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "both", heat: "hot", group: null, loops: ["log"] },
     /** The row's generation: bumped when the core frees it, so a stale handle is refused. */
     { name: "gen", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "core", heat: "cold", group: null, loops: ["write_check"] },
-    /** The list index today's cascade keys use. */
-    { name: "light", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
-    /** The texture array layer. */
-    { name: "layer", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
+    /**
+     * The list index today's cascade keys use. On a core frame (revision 10): the light's row in the light table
+     * (14).
+     */
+    { name: "light", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "both", heat: "cold", group: null, loops: [] },
+    /**
+     * The texture array layer. On a core frame (revision 10): the layer of the frame graph's target the row draws
+     * (`shadow.cascades`, or for a shadow view `shadow.spot` or `shadow.point`).
+     */
+    { name: "layer", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "both", heat: "cold", group: null, loops: [] },
     /** Planes in use, at most 16. Read with `planes`, for every cascade. */
-    { name: "planeCount", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["cascades"] },
+    { name: "planeCount", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "both", heat: "hot", group: null, loops: ["cascades"] },
     /** Bit set of `cascade_flags`: cached, reverseZ. */
-    { name: "flags", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
+    { name: "flags", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "both", heat: "cold", group: null, loops: [] },
     /** Map size. */
-    { name: "mapSize", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
-    /** The imported texture's slot (architecture §3.2). */
-    { name: "textureSlot", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
+    { name: "mapSize", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "both", heat: "cold", group: null, loops: [] },
+    /** The imported texture's slot (architecture §3.2). Always 0 on a core frame (revision 10). */
+    { name: "textureSlot", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "both", heat: "cold", group: null, loops: [] },
     /** The cascade's transform matrix. */
-    { name: "viewProjection", scalar: "f32", lanes: 16, stride: 64, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["cascades"] },
+    { name: "viewProjection", scalar: "f32", lanes: 16, stride: 64, alignment: 16, writer: "both", heat: "hot", group: null, loops: ["cascades"] },
     /** 16 planes of four floats, pointing inwards. */
-    { name: "planes", scalar: "f32", lanes: 64, stride: 256, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["cascades"] },
+    { name: "planes", scalar: "f32", lanes: 64, stride: 256, alignment: 16, writer: "both", heat: "hot", group: null, loops: ["cascades"] },
     /** x, y, z, threshold: the small-caster rule. */
-    { name: "casterSize", scalar: "f32", lanes: 4, stride: 16, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["cascades"] },
+    { name: "casterSize", scalar: "f32", lanes: 4, stride: 16, alignment: 16, writer: "both", heat: "hot", group: null, loops: ["cascades"] },
     /** Depth bias. */
-    { name: "depthBias", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
+    { name: "depthBias", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "both", heat: "cold", group: null, loops: [] },
     /** Normal bias. */
-    { name: "normalBias", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
+    { name: "normalBias", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "both", heat: "cold", group: null, loops: [] },
     /** Minimum depth. */
-    { name: "minZ", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
+    { name: "minZ", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "both", heat: "cold", group: null, loops: [] },
     /** Maximum depth. */
-    { name: "maxZ", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
+    { name: "maxZ", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "both", heat: "cold", group: null, loops: [] },
     /**
      * Revision 3. The direction the light travels, normalised (x, y, z; the fourth is unused): the normal bias
      * moves a vertex against its normal by `normal_bias` times the sine of the angle between the normal and the
      * way to the light.
      */
-    { name: "lightDir", scalar: "f32", lanes: 4, stride: 16, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
+    { name: "lightDir", scalar: "f32", lanes: 4, stride: 16, alignment: 16, writer: "both", heat: "cold", group: null, loops: [] },
     /**
      * Revision 7 (the row read as a **shadow view**, `cascade_flags::LOCAL_SPOT` or `LOCAL_POINT`): x, y, z the
      * light's position, origin-relative metres; w its range in metres (a point map's depth is the distance to
      * the light over it). Zero for a cascade.
      */
-    { name: "lightPos", scalar: "f32", lanes: 4, stride: 16, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
+    { name: "lightPos", scalar: "f32", lanes: 4, stride: 16, alignment: 16, writer: "both", heat: "cold", group: null, loops: [] },
+    /**
+     * Revision 10. The cascade's split: x its near and y its far distance, in metres along +Z of the view space
+     * of the view the cascades follow (the frame's first view row with `view_flags::MAIN`, Babylon's first
+     * camera): Babylon's `prevBreakDistance` and `breakDistance` times the camera's range, plus its near, so y is
+     * the receiver's `viewFrustumZ` and y − x its `frustumLengths` (`CascadedShadowGenerator`). Zero for a shadow
+     * view, and on the hybrid frame (its writer leaves it).
+     */
+    { name: "split", scalar: "f32", lanes: 2, stride: 8, alignment: 16, writer: "both", heat: "cold", group: null, loops: [] },
   ],
   /** A column's index: what `table_column_ptr` takes. */
   column: {
@@ -2882,9 +3020,10 @@ export const CASCADE_VIEW = {
     maxZ: 14,
     lightDir: 15,
     lightPos: 16,
+    split: 17,
   },
   /** What Rust's layout rule gives at 1000 rows, for the test of `columnOffsets`. */
-  check: { capacity: 1000, offsets: [0, 1008, 3008, 7008, 8016, 9024, 11024, 13024, 15024, 79024, 335024, 351024, 355024, 359024, 363024, 367024, 383024], bytes: 399024 },
+  check: { capacity: 1000, offsets: [0, 1008, 3008, 7008, 8016, 9024, 11024, 13024, 15024, 79024, 335024, 351024, 355024, 359024, 363024, 367024, 383024, 399024], bytes: 407024 },
 } as const;
 
 /**

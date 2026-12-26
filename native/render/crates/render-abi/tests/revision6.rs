@@ -456,7 +456,8 @@ fn frame_settings_keep_their_size_and_the_fields_before() {
         ("fog_mode", 60),
         ("fog_flags", 61),
         ("environment_flags", 62),
-        ("reserved_byte", 63),
+        // revision 10 named the reserved byte (stage (w)'s, as revision 6 kept it for)
+        ("max_frames_in_flight", 63),
         ("dr_scale_min", 64),
         ("dr_scale_max", 68),
         ("exposure", 72),
@@ -477,7 +478,9 @@ fn frame_settings_keep_their_size_and_the_fields_before() {
         ("lod_bias", 224),
         // and revision 8 one more (revision8_additions.rs)
         ("palette_bytes", 276),
-        ("reserved", 280),
+        // and revision 10 four more (revision10_additions.rs)
+        ("shadow_map_log2", 280),
+        ("reserved", 296),
     ] {
         assert_eq!(at(d, name), offset, "{name}");
     }

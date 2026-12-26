@@ -56,7 +56,7 @@ fn ty(s: Scalar, lanes: u32) -> String {
 /// proof's revisions 1 to 5, which `proof-layouts.md` records.
 fn rev(doc: &str, parent: &'static str) -> &'static str {
     let words = doc.trim_start();
-    ["6", "7", "8", "9"]
+    ["10", "6", "7", "8", "9"]
         .into_iter()
         .find(|r| {
             words

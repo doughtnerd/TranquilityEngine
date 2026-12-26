@@ -26,11 +26,14 @@
 //! # The core frame (ADR 0834; seam T14 of `docs/plans/2026-12-core-frame.md`)
 //!
 //! With `Graphics.renderCore.frame` on, the core draws the whole frame: [`execute_core_frame`], called once a frame by
-//! `render_core::frame::execute_frame`, runs the passes of [`CORE_FRAME`] in that order (geometry, colour, tone map,
-//! present). Each is a module of its own file, filled by its task without opening this one:
+//! `render_core::frame::execute_frame`, runs the passes of [`CORE_FRAME`] in that order (the cascades, the local shadow
+//! maps, geometry, colour, tone map, present). Each is a module of its own file, filled by its task without opening
+//! this one:
 //!
 //! | Module | Task | State |
 //! |---|---|---|
+//! | `shadows` | C17 (seam S0a's stub; the shadow rows' contract heads its file) | `ShadowsState` |
+//! | `local_shadows` | C7a (seam S0a's stub) | `LocalShadowsState` |
 //! | `gbuffer` | C7b | `GbufferState` |
 //! | `colour` | F5 | `ColourState` |
 //! | `tonemap` | D11a′ | `TonemapState` |
@@ -43,15 +46,21 @@
 //! `execute<D: Device>(&mut State, &mut CoreFrame<'_, D>) -> Status` (draw), and `impl PipelineSource for State` for
 //! the keys of its range ([`crate::pipeline::keys`]), which [`core_pipelines`] routes to it. The cascades path
 //! ([`run`], [`execute`], [`execute_seam`], [`execute_group`]) is the hybrid frame's and does not change.
+//!
+//! **The shadow receiver's hand-off** (seam S0a): after every pass's `setup` and before any `execute`, the dispatcher
+//! gives the colour pass the cascade pass's receiver values (`shadows::receiver` to `colour::receive_shadows`), so the
+//! colour pass's group 3 holds the frame's `Shadows` block.
 
 mod cascades;
 mod colour;
 mod gbuffer;
 mod geometry;
+mod local_shadows;
 mod present;
 mod rect;
 mod scene;
 mod shader;
+mod shadows;
 mod sources;
 mod tonemap;
 
@@ -79,14 +88,24 @@ pub struct PassesState {
     source: shader::Source,
     cascades: cascades::Cascades,
     scene: scene::SceneState,
+    shadows: shadows::ShadowsState,
+    local_shadows: local_shadows::LocalShadowsState,
     gbuffer: gbuffer::GbufferState,
     colour: colour::ColourState,
     tonemap: tonemap::TonemapState,
     present: present::PresentState,
 }
 
-/// The core frame's passes, in the order [`execute_core_frame`] sets them up and executes them.
-pub const CORE_FRAME: [Pass; 4] = [Pass::Gbuffer, Pass::Colour, Pass::Tonemap, Pass::Present];
+/// The core frame's passes, in the order [`execute_core_frame`] sets them up and executes them: the shadow maps first
+/// (seam S0a), so the colour pass that receives them runs after.
+pub const CORE_FRAME: [Pass; 6] = [
+    Pass::Shadows,
+    Pass::LocalShadows,
+    Pass::Gbuffer,
+    Pass::Colour,
+    Pass::Tonemap,
+    Pass::Present,
+];
 
 /// A timed pass's tag ([`render_device::RenderPassDesc::timestamp`]) on the core frame: the frame's number in the
 /// high 24 bits and the pass's name ([`render_abi::tables::pass_name`]) in the low 8, so a timing that arrives frames later
@@ -131,6 +150,8 @@ pub struct CoreFrame<'a, D: Device> {
 /// core frame ([`execute_core_frame`]). Routes each key to the source in its pass's own file by its range.
 pub fn core_pipelines(state: &PassesState) -> CorePipelines<'_> {
     CorePipelines {
+        shadows: &state.shadows,
+        local_shadows: &state.local_shadows,
         gbuffer: &state.gbuffer,
         colour: &state.colour,
         tonemap: &state.tonemap,
@@ -169,6 +190,10 @@ pub fn execute_core_frame<D: Device>(
     scene::plan(&mut state.scene, graph, frame);
     for pass in CORE_FRAME {
         match pass {
+            Pass::Shadows => shadows::setup(&mut state.shadows, graph, frame, pipelines),
+            Pass::LocalShadows => {
+                local_shadows::setup(&mut state.local_shadows, graph, frame, pipelines)
+            }
             Pass::Gbuffer => {
                 gbuffer::setup(&mut state.gbuffer, &state.scene, graph, frame, pipelines)
             }
@@ -178,6 +203,7 @@ pub fn execute_core_frame<D: Device>(
             Pass::Cascades => {}
         }
     }
+    colour::receive_shadows(&mut state.colour, shadows::receiver(&state.shadows));
     let status = graph::compile(graph, frame, gpu, device);
     if !status.is_ok() {
         return status;
@@ -189,6 +215,8 @@ pub fn execute_core_frame<D: Device>(
     let PassesState {
         geometry,
         scene,
+        shadows,
+        local_shadows,
         gbuffer,
         colour,
         tonemap,
@@ -207,6 +235,8 @@ pub fn execute_core_frame<D: Device>(
     let mut first = Status::Ok;
     for pass in CORE_FRAME {
         let status = match pass {
+            Pass::Shadows => shadows::execute(shadows, &mut context),
+            Pass::LocalShadows => local_shadows::execute(local_shadows, &mut context),
             Pass::Gbuffer => gbuffer::execute(gbuffer, scene, &mut context),
             Pass::Colour => colour::execute(colour, scene, &mut context),
             Pass::Tonemap => tonemap::execute(tonemap, &mut context),
@@ -243,6 +273,8 @@ pub fn reserve(state: &mut PassesState, capacities: &Capacities) -> Status {
             break;
         }
         status = match pass {
+            Pass::Shadows => shadows::reserve(&mut state.shadows, capacities),
+            Pass::LocalShadows => local_shadows::reserve(&mut state.local_shadows, capacities),
             Pass::Gbuffer => gbuffer::reserve(&mut state.gbuffer, capacities),
             Pass::Colour => colour::reserve(&mut state.colour, capacities),
             Pass::Tonemap => tonemap::reserve(&mut state.tonemap, capacities),
@@ -412,7 +444,9 @@ mod tests {
     use render_device::Device;
     use render_null::{MadeKind, NullDevice};
 
-    use super::{colour, gbuffer, mesh_alloc, mesh_commit, present, scene, tonemap};
+    use super::{
+        colour, gbuffer, local_shadows, mesh_alloc, mesh_commit, present, scene, shadows, tonemap,
+    };
     use crate::graph::GraphState;
     use crate::pipeline::Pipelines;
     use crate::scene::handles::handle;
@@ -478,6 +512,31 @@ mod tests {
             tonemap::setup;
         let _: fn(&mut present::PresentState, &mut GraphState, &FrameContext, &mut Pipelines) =
             present::setup;
+        let _: fn(&mut shadows::ShadowsState, &mut GraphState, &FrameContext, &mut Pipelines) =
+            shadows::setup;
+        let _: fn(
+            &mut local_shadows::LocalShadowsState,
+            &mut GraphState,
+            &FrameContext,
+            &mut Pipelines,
+        ) = local_shadows::setup;
+    }
+
+    #[test]
+    fn the_shadow_maps_are_drawn_before_the_geometry_and_the_colour_that_receives_them() {
+        // Seam S0a: the cascades and the local maps first, then CM1's four in their order.
+        use super::{Pass, CORE_FRAME};
+        assert_eq!(
+            CORE_FRAME,
+            [
+                Pass::Shadows,
+                Pass::LocalShadows,
+                Pass::Gbuffer,
+                Pass::Colour,
+                Pass::Tonemap,
+                Pass::Present
+            ]
+        );
     }
 
     #[test]

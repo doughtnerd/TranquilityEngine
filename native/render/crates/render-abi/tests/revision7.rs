@@ -38,12 +38,18 @@ fn value(name: &str) -> u32 {
 #[test]
 fn the_new_columns_come_after_the_last_of_revision_6() {
     let tail = |d: &myco_wire::TableDesc, n: usize| names(d)[d.columns.len() - n..].to_vec();
+    // the same, with the last `after` columns (a later revision's) left out
+    let tail_before = |d: &myco_wire::TableDesc, n: usize, after: usize| {
+        names(d)[d.columns.len() - n - after..d.columns.len() - after].to_vec()
+    };
     assert_eq!(
         tail(&Drawable::DESC, 3),
         ["caster_batch", "occlusion_role", "occluder"]
     );
+    // revision 10 appended `graph_target` to the pass table and `split` to the cascade view table
+    // (revision10_additions.rs)
     assert_eq!(
-        tail(&Pass::DESC, 7),
+        tail_before(&Pass::DESC, 7, 1),
         [
             "key_hash",
             "target_slot",
@@ -54,7 +60,10 @@ fn the_new_columns_come_after_the_last_of_revision_6() {
             "group"
         ]
     );
-    assert_eq!(tail(&CascadeView::DESC, 2), ["light_dir", "light_pos"]);
+    assert_eq!(
+        tail_before(&CascadeView::DESC, 2, 1),
+        ["light_dir", "light_pos"]
+    );
     assert_eq!(tail(&Light::DESC, 2), ["owner", "shadow_caster_budget"]);
     // the view table did not grow: revision 8 needed six of its eight free columns (a section's mask is 32 bits),
     // and took them after `post` (revision8_additions.rs)
@@ -183,12 +192,14 @@ fn frame_settings_keep_their_stride_and_take_reserved_words() {
         ("fog_light", 260),
         // revision 8 took the next word (revision8_additions.rs)
         ("palette_bytes", 276),
-        ("reserved", 280),
+        // and revision 10 four more (revision10_additions.rs)
+        ("shadow_map_log2", 280),
+        ("reserved", 296),
     ] {
         assert_eq!(at(d, name), offset, "{name}");
     }
     let reserved = d.fields.iter().position(|f| *f == "reserved").unwrap();
-    assert_eq!(280 + d.lanes(reserved) * 4, 4 + 512);
+    assert_eq!(296 + d.lanes(reserved) * 4, 4 + 512);
     let settings = FrameSettings {
         lod_bias: 1.25,
         shadow_distance: 1.0e5,
@@ -222,7 +233,9 @@ fn the_records_grow_after_their_last_field() {
     let p = &PlanSummary::DESC;
     assert_eq!(at(p, "pass_us"), 68);
     assert_eq!(at(p, "stage_us_more"), 72);
-    assert_eq!(PlanSummary::STRIDE, 96);
+    // revision 10 appended `cascade_count` (revision10_additions.rs)
+    assert_eq!(at(p, "cascade_count"), 96);
+    assert_eq!(PlanSummary::STRIDE, 100);
 }
 
 #[test]

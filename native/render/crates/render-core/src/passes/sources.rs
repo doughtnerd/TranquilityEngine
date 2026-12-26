@@ -14,7 +14,7 @@ use alloc::string::String;
 
 use render_device::{RenderPipelineDesc, ShaderId};
 
-use super::{colour, gbuffer, present, tonemap};
+use super::{colour, gbuffer, local_shadows, present, shadows, tonemap};
 use crate::gpu::Label;
 use crate::pipeline::keys::{self, Pass};
 use crate::pipeline::PipelineSource;
@@ -26,6 +26,8 @@ const MODULE_MASK: u64 = (1 << 56) - 1;
 /// [`super::core_pipelines`].
 #[derive(Clone, Copy, Debug)]
 pub struct CorePipelines<'a> {
+    pub(super) shadows: &'a shadows::ShadowsState,
+    pub(super) local_shadows: &'a local_shadows::LocalShadowsState,
     pub(super) gbuffer: &'a gbuffer::GbufferState,
     pub(super) colour: &'a colour::ColourState,
     pub(super) tonemap: &'a tonemap::TonemapState,
@@ -35,6 +37,8 @@ pub struct CorePipelines<'a> {
 impl PipelineSource for CorePipelines<'_> {
     fn module_key(&self, key: u32) -> u64 {
         let own = match keys::pass_of(key) {
+            Some(Pass::Shadows) => self.shadows.module_key(key),
+            Some(Pass::LocalShadows) => self.local_shadows.module_key(key),
             Some(Pass::Gbuffer) => self.gbuffer.module_key(key),
             Some(Pass::Colour) => self.colour.module_key(key),
             Some(Pass::Tonemap) => self.tonemap.module_key(key),
@@ -46,6 +50,8 @@ impl PipelineSource for CorePipelines<'_> {
 
     fn module_text(&self, key: u32, text: &mut String) -> bool {
         match keys::pass_of(key) {
+            Some(Pass::Shadows) => self.shadows.module_text(key, text),
+            Some(Pass::LocalShadows) => self.local_shadows.module_text(key, text),
             Some(Pass::Gbuffer) => self.gbuffer.module_text(key, text),
             Some(Pass::Colour) => self.colour.module_text(key, text),
             Some(Pass::Tonemap) => self.tonemap.module_text(key, text),
@@ -56,6 +62,8 @@ impl PipelineSource for CorePipelines<'_> {
 
     fn label(&self, key: u32) -> Label<'_> {
         match keys::pass_of(key) {
+            Some(Pass::Shadows) => self.shadows.label(key),
+            Some(Pass::LocalShadows) => self.local_shadows.label(key),
             Some(Pass::Gbuffer) => self.gbuffer.label(key),
             Some(Pass::Colour) => self.colour.label(key),
             Some(Pass::Tonemap) => self.tonemap.label(key),
@@ -72,6 +80,8 @@ impl PipelineSource for CorePipelines<'_> {
         make: impl FnOnce(&RenderPipelineDesc<'_>) -> R,
     ) -> R {
         match keys::pass_of(key) {
+            Some(Pass::Shadows) => self.shadows.describe(key, shader, make),
+            Some(Pass::LocalShadows) => self.local_shadows.describe(key, shader, make),
             Some(Pass::Gbuffer) => self.gbuffer.describe(key, shader, make),
             Some(Pass::Colour) => self.colour.describe(key, shader, make),
             Some(Pass::Tonemap) => self.tonemap.describe(key, shader, make),
