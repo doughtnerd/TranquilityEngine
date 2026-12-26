@@ -145,6 +145,59 @@ describe("the World's scan for what the core frame cannot draw yet (task F2)", (
     expect(sampled).toEqual([]);
   });
 
+  describe("cameras whose rectangles overlap (the core frame shares one set of targets between them)", () => {
+    const camera = (name: string, x: number, y: number, w: number, h: number) => {
+      const c = GameObject.create(name).addBehavior(Camera, {} as never);
+      c.viewportPosition.set(x, y);
+      c.viewportSize.set(w, h);
+      return c;
+    };
+    const scanned = (scan: WorldScan, warnings: WorldWarnings, syncs = 1) => {
+      for (let i = 0; i < syncs; i++) scan.sync(World.require());
+      return warnings.hasSaid("overlappingCameras");
+    };
+
+    it("warns once for a minimap over a full-screen camera, in the design's words", () => {
+      Graphics._apply("Low");
+      camera("main", 0, 0, 1, 1);
+      camera("minimap", 0.75, 0.75, 0.25, 0.25);
+      const warnings = new WorldWarnings();
+      const scan = new WorldScan(warnings);
+      expect(scanned(scan, warnings, SCAN_EVERY * 3)).toBe(true);
+      const said = vi.mocked(console.warn).mock.calls.filter((c) => String(c[0]).includes("overlapping rectangles"));
+      expect(said).toHaveLength(1);
+      expect(String(said[0]![0])).toContain("(task CM2: targets a camera when rectangles overlap)");
+    });
+
+    it("does not warn for split-screen cameras that only touch, and does for one that overlaps them", () => {
+      Graphics._apply("Low");
+      camera("left", 0, 0, 0.5, 1);
+      camera("right", 0.5, 0, 0.5, 1);
+      const warnings = new WorldWarnings();
+      expect(scanned(new WorldScan(warnings), warnings)).toBe(false);
+      camera("top", 0, 0, 0.5, 0.5).enabled = true;
+      expect(scanned(new WorldScan(warnings), warnings)).toBe(true); // a quarter over the left half does overlap
+    });
+
+    it("does not count a disabled camera, and says one enabled or added after the first scan within the scan's period", () => {
+      Graphics._apply("Low");
+      camera("main", 0, 0, 1, 1);
+      const overlay = camera("overlay", 0.2, 0.2, 0.5, 0.5);
+      overlay.enabled = false;
+      const warnings = new WorldWarnings();
+      const scan = new WorldScan(warnings);
+      expect(scanned(scan, warnings)).toBe(false);
+      overlay.enabled = true;
+      expect(scanned(scan, warnings, SCAN_EVERY - 1)).toBe(false); // between scans
+      expect(scanned(scan, warnings)).toBe(true);
+      const next = new WorldWarnings();
+      const later = new WorldScan(next);
+      scan.releaseWorld();
+      camera("third", 0.9, 0.9, 0.1, 0.1);
+      expect(scanned(later, next)).toBe(true);
+    });
+  });
+
   it("forgets what was said when the World is let go, and says it again for the next", () => {
     Graphics._apply("Low");
     GameObject.create("probe").addBehavior(ReflectionProbe, {} as never);
