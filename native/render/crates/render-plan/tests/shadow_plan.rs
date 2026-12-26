@@ -434,10 +434,10 @@ fn off_a_core_frame_or_with_shadows_off_no_shadow_row_is_written() {
 }
 
 #[test]
-fn zero_suns_write_the_casters_row_alone() {
+fn a_sun_that_is_not_cascaded_takes_a_plain_map_after_the_cascades_layers() {
     let t = tables(4, 32, 16);
     t.main_camera(0.0);
-    // a sun that casts but is not cascaded (a plain map), and one that does not cast
+    // a sun that casts but is not cascaded (a plain map), and one that does not cast (no map)
     t.light(
         0,
         CASTING,
@@ -454,11 +454,173 @@ fn zero_suns_write_the_casters_row_alone() {
     );
     let mut p = planner(&t);
     let out = run(&mut p, &t, &settings(), 2);
-    assert_eq!((out.cascades, out.passes, out.left_out), (0, 1, 0));
+    assert_eq!((out.cascades, out.passes, out.left_out), (1, 2, 0));
+    // its layer is the first after the tier's cascades (4 lights × 4 cascades), drawn whole
     assert_eq!(
-        t.pass_rows(2, 1),
-        vec![(pass_kind::CASTERS, 0, 0, shadow_target::IMPORT, 0, 0, 0)]
+        t.pass_rows(2, 2),
+        vec![
+            (pass_kind::CASTERS, 0, 0, shadow_target::IMPORT, 0, 0, 0),
+            (
+                pass_kind::CASCADE,
+                pass_which::ALL,
+                0,
+                shadow_target::CASCADES,
+                16,
+                0,
+                0
+            )
+        ]
     );
+    let r = t.view_row(0);
+    assert_eq!((r.light, r.layer, r.map_size), (0, 16, 2048));
+    // a plain generator: no depth clamp, never kept, six planes (the near one opened), no split
+    assert_eq!(r.flags, cascade_flags::FLIP_Y);
+    assert_eq!(r.plane_count, 6);
+    assert_eq!(&r.planes[..4], &[0.0, 0.0, 0.0, 1.0]);
+    assert_eq!(r.split, [0.0, 0.0]);
+    assert_eq!(r.caster_size, [0.0, 2.0, -10.0, 0.02]);
+    // drawn whole again the next frame: Babylon keeps no cache for it
+    let out = run(&mut p, &t, &settings(), 2);
+    assert_eq!(out.passes, 2);
+    assert_eq!(t.pass_rows(3, 1)[0].1, pass_which::ALL);
+    assert_eq!(t.view_row(0).flags & cascade_flags::CACHED, 0);
+}
+
+#[test]
+fn the_plain_map_is_fitted_to_the_view_as_lighting_ts_fits_it() {
+    let t = tables(2, 32, 16);
+    t.main_camera(0.0);
+    t.light(
+        0,
+        CASTING | light_flags::MAIN,
+        light_kind::DIRECTIONAL,
+        [0.0; 4],
+        [0.9945, -0.1045, 0.0],
+    );
+    // SAFETY: one column at a time.
+    unsafe {
+        t.lights.column_mut(Light::shadow_params)[0] = [0.001, 0.02, 0.3, 250.0];
+        t.lights.column_mut(Light::shadow_size_log2)[0] = 10;
+    }
+    let mut s = settings();
+    s.shadow_cascades = 1;
+    s.shadow_distance = 30.0;
+    let mut p = planner(&t);
+    let out = run(&mut p, &t, &s, 0);
+    assert_eq!(out.cascades, 1);
+    let r = t.view_row(0);
+    // a tier of one cascade cascades nothing: the plain map is layer 0
+    assert_eq!((r.layer, r.map_size), (0, 1024));
+    // Babylon's `ShadowGenerator.getTransformMatrix` for `fitShadowArea` with this camera (eye (0, 2, -10) along
+    // +Z, 60° at 16:9, distance 30, area 250, map 1024): the box centred on the view's sphere, 35.33 m half wide
+    // (`render-plan/src/shadows/views.rs`' reference cases give the same fit to the bit for an eye at (0, 2, 0))
+    let half = r.transform[1].abs();
+    assert!(half > 0.0);
+    // the light's view of the camera's eye is inside the box
+    let e = [0.0f32, 2.0, -10.0];
+    let x = e[0] * r.transform[0] + e[1] * r.transform[4] + e[2] * r.transform[8] + r.transform[12];
+    let y = e[0] * r.transform[1] + e[1] * r.transform[5] + e[2] * r.transform[9] + r.transform[13];
+    assert!(x.abs() < 1.0 && y.abs() < 1.0, "{x} {y}");
+    // `cascadeNormalBias(normalBias, 1 / half, size, kernel)`: kernel 1.5 for softness 0.3
+    let fit_half = 35.329140212410323f64;
+    let want = 0.02f32 as f64 + 1.5 * 2.0 / ((1.0 / fit_half) * 1024.0);
+    assert!(
+        (r.normal_bias as f64 - want).abs() < 1e-4,
+        "{} against {want}",
+        r.normal_bias
+    );
+}
+
+#[test]
+fn without_a_main_view_every_casting_sun_takes_a_plain_map_around_its_node_at_most_four() {
+    let t = tables(8, 64, 32);
+    for row in 0..6 {
+        t.sun(row, 0, [0.3, -1.0, 0.2]);
+    }
+    // SAFETY: as above.
+    unsafe {
+        t.lights.column_mut(Light::position_range)[2] = [10.0, 0.0, 20.0, 0.0];
+        t.views.column_mut(View::flags)[0] = 0;
+    }
+    let mut p = planner(&t);
+    let out = run(&mut p, &t, &settings(), 0);
+    // `PLAIN_MAPS_MOST`: the fifth and sixth are left out
+    assert_eq!((out.cascades, out.left_out), (4, 2));
+    let lights: Vec<u32> = (0..4).map(|i| t.view_row(i).light).collect();
+    assert_eq!(lights, [0, 1, 2, 3]);
+    let layers: Vec<u8> = (0..4).map(|i| t.view_row(i).layer).collect();
+    assert_eq!(layers, [16, 17, 18, 19]);
+    // around the light's node (its position), `shadowArea` (100) wide: the node maps to the box's middle
+    let r = t.view_row(2);
+    let (px, pz) = (10.0f32, 20.0f32);
+    let x = px * r.transform[0] + pz * r.transform[8] + r.transform[12];
+    let y = px * r.transform[1] + pz * r.transform[9] + r.transform[13];
+    assert!(x.abs() < 1e-4 && y.abs() < 1e-4, "{x} {y}");
+    assert_eq!(r.caster_size, [0.0; 4], "no camera, no small-caster test");
+}
+
+#[test]
+fn a_spot_light_without_a_range_takes_the_cameras_depth_and_babylons_depth_values() {
+    let t = tables(2, 32, 8);
+    // a camera whose far plane is infinite (`maxZ` 0)
+    let sy = 1.0 / (30f32.to_radians()).tan();
+    t.camera(
+        0,
+        view_flags::MAIN,
+        [
+            1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, -2.0, 10.0, 1.0,
+        ],
+        sy / (16.0 / 9.0),
+        sy,
+        0.1,
+        0.0,
+    );
+    t.light(
+        0,
+        CASTING,
+        light_kind::SPOT,
+        [0.0, 5.0, 0.0, 0.0],
+        [0.0, -1.0, 0.1],
+    );
+    let mut s = settings();
+    s.shadow_cascades = 1;
+    let mut p = planner(&t);
+    let out = run(&mut p, &t, &s, 0);
+    assert_eq!(out.cascades, 1);
+    // SAFETY: read only.
+    let (min_z, max_z) = unsafe {
+        (
+            t.cascades.column(CascadeView::min_z)[0],
+            t.cascades.column(CascadeView::max_z)[0],
+        )
+    };
+    // `getDepthMinZ` and `getDepthMaxZ`: `minZ || 0`, `maxZ || 10000` (never the far of 0 the camera has)
+    assert_eq!((min_z, max_z), (0.1, 10_000.0));
+    // the projection is `SpotLight`'s with the camera's far as it is: `PerspectiveFovLH`'s infinite one, whose
+    // depth tends to 1 far away and is finite
+    let r = t.view_row(0);
+    assert!(
+        r.transform.iter().all(|v| v.is_finite()),
+        "{:?}",
+        r.transform
+    );
+    let ahead = [0.0f32, -995.0, 100.0];
+    let w = ahead[0] * r.transform[3]
+        + ahead[1] * r.transform[7]
+        + ahead[2] * r.transform[11]
+        + r.transform[15];
+    let z = ahead[0] * r.transform[2]
+        + ahead[1] * r.transform[6]
+        + ahead[2] * r.transform[10]
+        + r.transform[14];
+    assert!(w > 0.0 && z / w < 1.0 && z / w > 0.99, "{}", z / w);
+    // and without a camera, Babylon sets no spot projection: no map
+    // SAFETY: as above.
+    unsafe {
+        t.views.column_mut(View::flags)[0] = 0;
+    }
+    let out = run(&mut p, &t, &s, 0);
+    assert_eq!(out.cascades, 0);
 }
 
 #[test]
@@ -474,8 +636,11 @@ fn four_suns_take_their_rows_main_first_then_in_light_order_with_their_layers() 
     s.shadow_cascades = 3;
     let mut p = planner(&t);
     let out = run(&mut p, &t, &s, 0);
-    // at most `cascaded_lights` (4): the fifth sun has no rows
-    assert_eq!(out.cascades, 12);
+    // at most `cascaded_lights` (4): the fifth sun has no cascades but a plain map, after them (task C18)
+    assert_eq!(out.cascades, 13);
+    let plain = t.view_row(12);
+    assert_eq!((plain.light, plain.layer), (7, 12));
+    assert_eq!(plain.flags, cascade_flags::FLIP_Y);
     let lights: Vec<u32> = (0..12).map(|i| t.view_row(i).light).collect();
     assert_eq!(lights, [4, 4, 4, 1, 1, 1, 3, 3, 3, 6, 6, 6]);
     let layers: Vec<u8> = (0..12).map(|i| t.view_row(i).layer).collect();
@@ -494,8 +659,21 @@ fn four_suns_take_their_rows_main_first_then_in_light_order_with_their_layers() 
     // the first frame: the casters' row, then each cascade's still pass, in cascade view row order
     let rows = t.pass_rows(0, out.passes as usize);
     assert_eq!(rows[0].0, pass_kind::CASTERS);
-    assert_eq!(rows.len(), 13);
-    for (i, r) in rows[1..].iter().enumerate() {
+    assert_eq!(rows.len(), 14);
+    assert_eq!(
+        rows[13],
+        (
+            pass_kind::CASCADE,
+            pass_which::ALL,
+            12,
+            shadow_target::CASCADES,
+            12,
+            0,
+            0
+        ),
+        "the plain map, drawn whole"
+    );
+    for (i, r) in rows[1..13].iter().enumerate() {
         assert_eq!(
             *r,
             (
@@ -509,10 +687,26 @@ fn four_suns_take_their_rows_main_first_then_in_light_order_with_their_layers() 
             )
         );
     }
-    // each row is Babylon's: six planes (the near one opened), the camera's position and the threshold
+    // each row is Babylon's: six planes (the near one opened), then the camera's sides the light does not shine in
+    // through (`shadowedSides`: for light 1, shining down and to +X, the view's right and bottom sides), the camera's
+    // position and the threshold
     let r = t.view_row(5);
-    assert_eq!(r.plane_count, 6);
+    assert_eq!(r.plane_count, 8);
     assert_eq!(&r.planes[..4], &[0.0, 0.0, 0.0, 1.0]);
+    let (right, bottom) = (&r.planes[24..28], &r.planes[28..32]);
+    assert!(
+        right[0] < 0.0 && right[1] == 0.0 && right[2] > 0.0,
+        "{right:?}"
+    );
+    assert!(
+        bottom[0] == 0.0 && bottom[1] > 0.0 && bottom[2] > 0.0,
+        "{bottom:?}"
+    );
+    // moved out by `VIEW_MARGIN` (2 m) past the eye: the eye (0, 2, -10) is 2 m inside each
+    for side in [right, bottom] {
+        let d = side[0] * 0.0 + side[1] * 2.0 + side[2] * -10.0 + side[3];
+        assert!((d - 2.0).abs() < 1e-4, "{side:?}: {d}");
+    }
     assert_eq!(r.caster_size, [0.0, 2.0, -10.0, 0.02]);
     assert_ne!(r.flags & cascade_flags::DEPTH_CLAMP, 0);
     assert_eq!(r.flags & cascade_flags::CACHED, 0, "drawn this frame");

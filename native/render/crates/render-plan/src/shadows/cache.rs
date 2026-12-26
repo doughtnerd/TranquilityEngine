@@ -184,10 +184,12 @@ impl CachedCascade {
         };
     }
 
-    /// This frame's moving casters (`movers`): whether to save the layer before drawing them, whether to restore it
-    /// from the save (movers drew over it last frame), and whether any reaches it (`any`: the moving pass is drawn).
-    pub fn movers(&mut self, boxes: &[[f32; 6]]) -> Movers {
-        let any = boxes.iter().any(|b| self.reaches(b));
+    /// This frame's moving casters (`movers`, those of them `listed` keeps: the ones the layer's moving list holds, as
+    /// Babylon's cache is given the boxes of the casters its list kept): whether to save the layer before drawing them,
+    /// whether to restore it from the save (movers drew over it last frame), and whether any reaches it (`any`: the
+    /// moving pass is drawn).
+    pub fn movers(&mut self, boxes: &[[f32; 6]], listed: impl Fn(&[f32; 6]) -> bool) -> Movers {
+        let any = boxes.iter().any(|b| listed(b) && self.reaches(b));
         let restore = self.over;
         let save = any && !self.saved;
         if save {
@@ -269,8 +271,13 @@ impl Draw {
     }
 }
 
-/// One layer's frame: `first`, the still draw, then the movers (`CascadeCache.draw`).
-pub fn decide(cache: &mut CachedCascade, movers: &[[f32; 6]]) -> (First, Draw) {
+/// One layer's frame: `first`, the still draw, then the movers `listed` keeps (`CascadeCache.draw`; [`CachedCascade::
+/// movers`]).
+pub fn decide(
+    cache: &mut CachedCascade,
+    movers: &[[f32; 6]],
+    listed: impl Fn(&[f32; 6]) -> bool,
+) -> (First, Draw) {
     let first = cache.first();
     let mut draw = Draw::default();
     if first == First::All {
@@ -281,7 +288,7 @@ pub fn decide(cache: &mut CachedCascade, movers: &[[f32; 6]]) -> (First, Draw) {
         draw.still = true;
         cache.drew();
     }
-    let m = cache.movers(movers);
+    let m = cache.movers(movers, listed);
     if m.save {
         draw.save = true;
     } else if m.restore {
@@ -352,6 +359,25 @@ mod tests {
         m
     }
 
+    /// Every mover is on the layer's moving list.
+    fn every(_: &[f32; 6]) -> bool {
+        true
+    }
+
+    #[test]
+    fn a_mover_its_list_leaves_out_draws_no_moving_pass() {
+        let mut c = CachedCascade::new(1024, 0, 4);
+        c.place(&want(20.0));
+        decide(&mut c, &[], every);
+        let mover = [[-1.0, -1.0, -1.0, 1.0, 1.0, 1.0]];
+        c.place(&want(20.0));
+        // Babylon's cache sees only the boxes its moving list kept: one the list leaves out (behind the camera, too
+        // small) is no mover of the layer's
+        assert!(decide(&mut c, &mover, |_| false).1.kept());
+        c.place(&want(20.0));
+        assert!(decide(&mut c, &mover, every).1.moving);
+    }
+
     fn want(z: f32) -> Wanted {
         Wanted {
             view: identity_at(z),
@@ -367,14 +393,14 @@ mod tests {
         let mut c = CachedCascade::new(1024, 0, 4);
         assert!(!c.place(&want(20.0)));
         assert_eq!(
-            decide(&mut c, &[]).1,
+            decide(&mut c, &[], every).1,
             Draw {
                 still: true,
                 ..Draw::default()
             }
         );
         assert!(c.place(&want(20.0)));
-        let (first, draw) = decide(&mut c, &[]);
+        let (first, draw) = decide(&mut c, &[], every);
         assert_eq!(first, First::Nothing);
         assert!(draw.kept());
     }
@@ -383,11 +409,11 @@ mod tests {
     fn movers_save_once_then_restore_and_a_last_restore_follows() {
         let mut c = CachedCascade::new(1024, 0, 4);
         c.place(&want(20.0));
-        decide(&mut c, &[]);
+        decide(&mut c, &[], every);
         let mover = [[-1.0, -1.0, -1.0, 1.0, 1.0, 1.0]];
         c.place(&want(20.0));
         assert_eq!(
-            decide(&mut c, &mover).1,
+            decide(&mut c, &mover, every).1,
             Draw {
                 save: true,
                 moving: true,
@@ -396,7 +422,7 @@ mod tests {
         );
         c.place(&want(20.0));
         assert_eq!(
-            decide(&mut c, &mover).1,
+            decide(&mut c, &mover, every).1,
             Draw {
                 restore: true,
                 moving: true,
@@ -405,28 +431,28 @@ mod tests {
         );
         c.place(&want(20.0));
         assert_eq!(
-            decide(&mut c, &[]).1,
+            decide(&mut c, &[], every).1,
             Draw {
                 restore: true,
                 ..Draw::default()
             }
         );
         c.place(&want(20.0));
-        assert!(decide(&mut c, &[]).1.kept());
+        assert!(decide(&mut c, &[], every).1.kept());
     }
 
     #[test]
     fn a_still_caster_that_changes_inside_redraws_and_outside_does_not() {
         let mut c = CachedCascade::new(1024, 0, 4);
         c.place(&want(20.0));
-        decide(&mut c, &[]);
+        decide(&mut c, &[], every);
         c.changed(&[[100.0, 100.0, 0.0, 101.0, 101.0, 1.0]]);
         c.place(&want(20.0));
-        assert!(decide(&mut c, &[]).1.kept());
+        assert!(decide(&mut c, &[], every).1.kept());
         c.changed(&[[0.0, 0.0, 0.0, 1.0, 1.0, 1.0]]);
         c.place(&want(20.0));
         assert_eq!(
-            decide(&mut c, &[]).1,
+            decide(&mut c, &[], every).1,
             Draw {
                 still: true,
                 ..Draw::default()
@@ -438,11 +464,11 @@ mod tests {
     fn a_box_that_moves_again_soon_is_drawn_whole() {
         let mut c = CachedCascade::new(1024, 0, 4);
         c.place(&want(20.0));
-        decide(&mut c, &[]);
+        decide(&mut c, &[], every);
         let mut moved = want(20.0);
         moved.centre = [5.0, 0.0, 0.0];
         assert!(!c.place(&moved));
-        assert_eq!(decide(&mut c, &[]).0, First::All);
+        assert_eq!(decide(&mut c, &[], every).0, First::All);
     }
 
     #[test]
@@ -451,13 +477,13 @@ mod tests {
         let mut b = CachedCascade::new(1024, 1, 2);
         for c in [&mut a, &mut b] {
             c.place(&want(20.0));
-            decide(c, &[]);
+            decide(c, &[], every);
         }
         let (mut first_a, mut first_b) = (None, None);
         for frame in 1..=REFRESH_FRAMES * 2 {
             for (c, at) in [(&mut a, &mut first_a), (&mut b, &mut first_b)] {
                 c.place(&want(20.0));
-                if decide(c, &[]).1.still && at.is_none() {
+                if decide(c, &[], every).1.still && at.is_none() {
                     *at = Some(frame);
                 }
             }

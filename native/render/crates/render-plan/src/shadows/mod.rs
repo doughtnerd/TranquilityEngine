@@ -8,13 +8,24 @@
 //!   on unless the light's filter is PCSS, WebGPU's half-Z depth), with the cascade cache's guard ([`views`]); the row's
 //!   other values are the hybrid writer's (`babylon/coreCascades.ts`' `writeRows`: the near plane opened, the camera's
 //!   position and the small-caster threshold, the normal bias grown by the cascade's texel, `light_dir`);
+//!   a cascade's planes are its six, then the followed camera's sides the light does not shine in through on a frame
+//!   of one view row (`shadowCulling.ts`' `shadowedSides`, `plane_count` up to 10), which its moving casters are also
+//!   tested by before the cache sees them (Babylon's cache is given the boxes its moving list kept);
+//! - a casting directional light that is not cascaded this frame (every one on a tier of one cascade or with no
+//!   `MAIN` view, those past `cascaded_lights` otherwise; at most [`PLAIN_MAPS_MOST`]) has a **plain map**, as
+//!   `lighting.ts`' `fitShadowArea` and a `ShadowGenerator` make it ([`views::fit_directional_shadow`],
+//!   [`views::plain_view`]): a layer of `shadow.cascades` from [`cascade_layers`] on, no depth clamp, drawn whole every
+//!   frame (pass kind 2, `which` all; Babylon caches no plain map), never `CACHED`, no split;
 //! - a spot light's view and a point light's six faces are `ShadowGenerator.getTransformMatrix`'s, near 0.05 m and far
-//!   the light's range (`babylon/lighting.ts`' `LOCAL_SHADOW_NEAR`);
+//!   the light's range (`babylon/lighting.ts`' `LOCAL_SHADOW_NEAR`); without a range, the camera's (a spot light's
+//!   projection as `SpotLight` takes it, its depth values `getDepthMinZ`'s and `getDepthMaxZ`'s; none without a
+//!   camera);
 //! - what each layer draws, saves and restores is the cascade cache's decision ([`cache`]).
 //!
 //! **Order.** Cascade view rows: the cascaded lights (`light_flags::CASCADED`, at most `FrameSettings.cascaded_lights`),
-//! the main light first, the rest in light row order, a light's cascades nearest first; then the local lights in light
-//! row order (a spot light one row, a point light six). Pass rows from `ShadowIn::pass_first`: the casters' row (kind
+//! the main light first, the rest in light row order, a light's cascades nearest first; then the plain maps, the main
+//! light first, the rest in light row order; then the local lights in light row order (a spot light one row, a point
+//! light six). Pass rows from `ShadowIn::pass_first`: the casters' row (kind
 //! 1), then a light at a time, in cascade view row order, each of its layers' rows in [`cache::Draw`]'s order. A core
 //! frame writes them in two calls: [`plan_casters_row`] before batching (which lists it), [`plan_shadow_rows`] once
 //! the frame's casters are in the feed ([`ShadowPlanner::feed`]), so the cache decides on this frame's casters.
@@ -44,8 +55,8 @@ mod views;
 use babylon::{frustum_planes, Mat};
 use cache::{decide, CachedCascade, Draw, FaceCache, Wanted};
 use views::{
-    cascade, cascade_planes, light_direction, point_face, shadow_max_z, splits, spot_view,
-    CascadeIn, Followed, LocalView, Split,
+    cascade, cascade_planes, fit_directional_shadow, light_direction, plain_view, point_face,
+    shadow_max_z, shadowed_sides, splits, spot_view, CascadeIn, FitIn, Followed, LocalView, Split,
 };
 
 /// `lighting.ts`' `LOCAL_SHADOW_NEAR`: a local light's shadow camera starts this far from it, in metres.
@@ -57,8 +68,30 @@ pub const LOCAL_MIN_MAP: u32 = 256;
 /// The engine's `lambda` (`shadowPasses.ts`), for a `cascade_lambda` that says nothing.
 pub const DEFAULT_LAMBDA: f64 = 0.8;
 
+/// The plain directional maps a frame draws at most (task C18): one each for the casting directional lights that are
+/// not cascaded this frame (every one on a tier of one cascade or with no `MAIN` view; those past the tier's
+/// `cascaded_lights` otherwise), the main light first, the rest in light row order. Babylon gives every such light a
+/// `ShadowGenerator` with no limit; the core's bound is this, its maps layers of `shadow.cascades` after the cascades'
+/// ([`cascade_layers`]), so at most `cascade_layers + PLAIN_MAPS_MOST` (20) layers and as many caster passes a frame.
+/// A light past it has no map and is counted as left out.
+pub const PLAIN_MAPS_MOST: usize = 4;
+
+/// The layers of `shadow.cascades` the cascades take, the plain maps' first layer: `cascaded_lights × shadow_cascades`
+/// (each clamped to 1 to 4) on a tier of more than one cascade, 0 on a tier of one (Babylon cascades nothing there:
+/// `lighting.ts` asks for cascades only when `shadowCascades > 1`). The plan and the cascade pass both size by it.
+pub fn cascade_layers(settings: &FrameSettings) -> u32 {
+    if settings.shadow_cascades <= 1 {
+        return 0;
+    }
+    let lights = (settings.cascaded_lights as u32).clamp(1, SLOTS as u32);
+    let cascades = (settings.shadow_cascades as u32).clamp(1, CASCADES as u32);
+    lights * cascades
+}
+
 const SLOTS: usize = CASCADED_LIGHTS_MOST as usize;
 const CASCADES: usize = CASCADES_MOST as usize;
+/// The planes a cascade view row holds at most (`CascadeView.planes`: 16): its six and the camera's four sides.
+const ROW_PLANES: usize = 10;
 /// Layer masks of a pass that draws every layer.
 const EVERY_LAYER: u16 = 0xFFFF;
 
@@ -362,7 +395,7 @@ fn decimal(v: f32) -> f64 {
 }
 
 /// A box against inward planes: false when it is wholly behind one.
-fn box_in_planes(b: &[f32; 6], planes: &[[f64; 4]; 6]) -> bool {
+fn box_in_planes(b: &[f32; 6], planes: &[[f64; 4]]) -> bool {
     planes.iter().all(|p| {
         let x = if p[0] >= 0.0 { b[3] } else { b[0] } as f64;
         let y = if p[1] >= 0.0 { b[4] } else { b[1] } as f64;
@@ -513,7 +546,9 @@ struct ViewRow {
     flags: u16,
     map_size: u16,
     transform: Mat,
-    planes: [[f64; 4]; 6],
+    /// The first `plane_count` are the row's.
+    planes: [[f64; 4]; ROW_PLANES],
+    plane_count: u8,
     caster_size: [f32; 4],
     depth_bias: f32,
     normal_bias: f32,
@@ -533,13 +568,14 @@ impl Views<'_> {
         let i = self.next;
         self.light[i] = r.light;
         self.layer[i] = r.layer;
-        self.plane_count[i] = 6;
+        let count = (r.plane_count as usize).min(ROW_PLANES);
+        self.plane_count[i] = count as u8;
         self.flags[i] = r.flags;
         self.map_size[i] = r.map_size;
         self.texture_slot[i] = 0;
         self.view_projection[i] = r.transform;
         let mut planes = [0.0f32; 64];
-        for (k, p) in r.planes.iter().enumerate() {
+        for (k, p) in r.planes[..count].iter().enumerate() {
             for (a, v) in p.iter().enumerate() {
                 planes[k * 4 + a] = *v as f32;
             }
@@ -561,6 +597,13 @@ impl Views<'_> {
         self.next += 1;
         i as u16
     }
+}
+
+/// A view's six planes as a row's.
+fn six(planes: [[f64; 4]; 6]) -> ([[f64; 4]; ROW_PLANES], u8) {
+    let mut out = [[0.0; 4]; ROW_PLANES];
+    out[..6].copy_from_slice(&planes);
+    (out, 6)
 }
 
 /// The view the cascades follow (the first with `view_flags::MAIN`) and the one the casters' levels are of (the first
@@ -716,6 +759,7 @@ pub fn plan_shadow_rows(
         )
     };
     let (main, _) = followed_views(input);
+    let one_view = view_rows == 1;
     let mut out = ShadowOut::default();
     let followed = main.map(|m| {
         Followed::of_row(
@@ -755,7 +799,8 @@ pub fn plan_shadow_rows(
     let most_suns = (s.cascaded_lights as usize).clamp(1, SLOTS);
     let mut suns = [0u32; SLOTS];
     let mut sun_count = 0;
-    if followed.is_some() {
+    // Babylon cascades only with a camera and on a tier of more than one cascade (`lighting.ts`)
+    if followed.is_some() && s.shadow_cascades > 1 {
         let cascaded = |r: usize| {
             lflags[r] & (casting | light_flags::CASCADED) == casting | light_flags::CASCADED
                 && lkind[r] == light_kind::DIRECTIONAL
@@ -772,6 +817,33 @@ pub fn plan_shadow_rows(
             if cascaded(r) && Some(r) != first_main {
                 suns[sun_count] = r as u32;
                 sun_count += 1;
+            }
+        }
+    }
+    // The plain maps (task C18): every other casting directional light, as Babylon gives each a `ShadowGenerator`,
+    // the main light first, at most `PLAIN_MAPS_MOST` (those past it counted as left out).
+    let mut plains = [0u32; PLAIN_MAPS_MOST];
+    let mut plain_count = 0;
+    let mut plains_past = 0u32;
+    {
+        let plain = |r: usize| {
+            lflags[r] & casting == casting
+                && lkind[r] == light_kind::DIRECTIONAL
+                && !suns[..sun_count].contains(&(r as u32))
+        };
+        let first_main = (0..rows).find(|&r| plain(r) && lflags[r] & light_flags::MAIN != 0);
+        let order = first_main
+            .into_iter()
+            .chain((0..rows).filter(|&r| Some(r) != first_main));
+        for r in order {
+            if !plain(r) {
+                continue;
+            }
+            if plain_count == PLAIN_MAPS_MOST {
+                plains_past += 1;
+            } else {
+                plains[plain_count] = r as u32;
+                plain_count += 1;
             }
         }
     }
@@ -794,6 +866,11 @@ pub fn plan_shadow_rows(
     for &sun in &suns[..sun_count] {
         let r = sun as usize;
         sig = sig.word(sun).word(lsize[r] as u32).word(lcount[r] as u32);
+    }
+    // the plain maps are layers of the cascades' array: another count or size remakes it
+    sig = sig.word(plain_count as u32);
+    for &light in &plains[..plain_count] {
+        sig = sig.word(light).word(lsize[light as usize] as u32);
     }
     for r in 0..rows {
         if local(r) {
@@ -872,6 +949,15 @@ pub fn plan_shadow_rows(
             }
             let d = ldir[r];
             let dir = light_direction([d[0] as f64, d[1] as f64, d[2] as f64]);
+            // the camera's sides the light does not shine in through (`shadowCulling.ts`' `shadowedSides`), which a
+            // cascade's lists of every caster and of the moving ones test after its box: Babylon's while one view
+            // reads the map (`frameGraph.ts`' `oneView`), here a frame of one view row
+            let mut sides = [[0.0; 4]; 4];
+            let side_count = if one_view {
+                shadowed_sides(&cam, [d[0] as f64, d[1] as f64, d[2] as f64], &mut sides)
+            } else {
+                0
+            };
             let parts = splits(cam.near, cam.far, max_z, lambda, count);
             let mut flags = cascade_flags::FLIP_Y;
             if !pcss {
@@ -915,7 +1001,13 @@ pub fn plan_shadow_rows(
                         want
                     }
                 };
-                let (first, draw) = decide(cache, movers);
+                let (mut planes, mut plane_count) = six(cascade_planes(&drawn.transform));
+                for side in &sides[..side_count] {
+                    planes[plane_count as usize] = *side;
+                    plane_count += 1;
+                }
+                let tested = &planes[..plane_count as usize];
+                let (first, draw) = decide(cache, movers, |b| box_in_planes(b, tested));
                 let layer = (slot * tier_cascades + i) as u8;
                 let row = v.push(&ViewRow {
                     light: sun,
@@ -928,7 +1020,8 @@ pub fn plan_shadow_rows(
                         },
                     map_size: size as u16,
                     transform: drawn.transform,
-                    planes: cascade_planes(&drawn.transform),
+                    planes,
+                    plane_count,
                     caster_size,
                     depth_bias: params[0],
                     normal_bias: cascade_normal_bias(
@@ -955,13 +1048,106 @@ pub fn plan_shadow_rows(
         }
     }
 
+    // Plain directional maps (task C18): `lighting.ts`' `fitShadowArea` and `ShadowGenerator`, layers of
+    // `shadow.cascades` from `cascade_layers`, drawn whole every frame (Babylon keeps no cache for them).
+    let plain_first = cascade_layers(s) as usize;
+    out.left_out += plains_past;
+    for (k, &light) in plains[..plain_count].iter().enumerate() {
+        let r = light as usize;
+        if v.room() < 1 || p.room() < 1 {
+            out.left_out += 1;
+            continue;
+        }
+        let size = map_size(
+            light_kind::DIRECTIONAL,
+            base_size(lsize[r], s.shadow_map_log2),
+        );
+        let pcss = lfilter[r] == shadow_filter::PCSS && soft;
+        let params = lparams[r];
+        let area = if params[3] as f64 > 1.0 {
+            params[3] as f64
+        } else {
+            1.0
+        };
+        let d = ldir[r];
+        let raw = [d[0] as f64, d[1] as f64, d[2] as f64];
+        let (centre, half) = match followed {
+            Some(cam) if !cam.orthographic => {
+                let e = |i: usize| cam.view[i] as f64;
+                fit_directional_shadow(&FitIn {
+                    eye: cam.eye,
+                    // the view's third axis (Babylon's `getDirectionToRef(FORWARD)`)
+                    forward: [e(2), e(6), e(10)],
+                    // `tan(fovY / 2)`: the projection's y scale is its reciprocal
+                    tan_v: 1.0 / cam.sy as f64,
+                    aspect: cam.sy as f64 / cam.sx as f64,
+                    distance: s.shadow_distance,
+                    max_width: area,
+                    direction: raw,
+                    map_size: size as f64,
+                })
+            }
+            _ => {
+                let pr = lpos[r];
+                ([pr[0] as f64, pr[1] as f64, pr[2] as f64], area / 2.0)
+            }
+        };
+        let view = plain_view(centre, half, area, raw);
+        let (planes, plane_count) = six(cascade_planes(&view.transform));
+        let layer = plain_first + k;
+        let row = v.push(&ViewRow {
+            light,
+            layer: layer as u8,
+            // a plain `ShadowGenerator` has no depth clamp (`SM_DEPTHCLAMP` is the cascaded generator's)
+            flags: cascade_flags::FLIP_Y,
+            map_size: size as u16,
+            transform: view.transform,
+            planes,
+            plane_count,
+            caster_size: match followed {
+                Some(cam) if threshold > 0.0 => [
+                    cam.eye[0] as f32,
+                    cam.eye[1] as f32,
+                    cam.eye[2] as f32,
+                    threshold,
+                ],
+                _ => [0.0; 4],
+            },
+            depth_bias: params[0],
+            normal_bias: cascade_normal_bias(
+                params[1] as f64,
+                1.0 / half,
+                size as f64,
+                kernel_texels(params[2], pcss),
+            ) as f32,
+            min_z: 0.0,
+            max_z: 1.0,
+            light_dir: view.direction,
+            light_pos: [0.0; 4],
+            split: [0.0; 2],
+        });
+        let every = Draw {
+            all: true,
+            ..Draw::default()
+        };
+        p.layer(
+            &every,
+            pass_kind::CASCADE,
+            shadow_target::CASCADES,
+            layer as u16,
+            row,
+        );
+    }
+
     // Local lights.
-    // Without a range, the camera's depth: a spot light takes it as it is (`SpotLight`), a point light through
-    // `getDepthMinZ` and `getDepthMaxZ` (`minZ || 0`, `maxZ || 10000`).
+    // Without a range, the camera's depth: a spot light's projection takes it as it is (`SpotLight`; a far of 0 an
+    // infinite one), its depth values and a point light's projection through `getDepthMinZ` and `getDepthMaxZ`
+    // (`minZ || 0`, `maxZ || 10000`). Without a camera Babylon sets no spot projection: no map.
     let (cam_near, cam_far) = match followed {
         Some(c) => (c.near, c.far),
         None => (0.0, 0.0),
     };
+    let depth_far = if cam_far != 0.0 { cam_far } else { 10_000.0 };
     let (mut spots, mut points) = (0u32, 0u32);
     for r in 0..rows {
         let kept = planner.locals.get_mut(r);
@@ -973,6 +1159,10 @@ pub fn plan_shadow_rows(
         }
         let Some(kept) = kept else { continue };
         let spot = lkind[r] == light_kind::SPOT;
+        if spot && lpos[r][3] <= 0.0 && followed.is_none() {
+            kept.key = 0;
+            continue;
+        }
         let faces = if spot { 1 } else { 6 };
         if v.room() < faces || p.room() < faces * 3 {
             out.left_out += 1;
@@ -985,12 +1175,13 @@ pub fn plan_shadow_rows(
         let params = lparams[r];
         let pos = [pr[0] as f64, pr[1] as f64, pr[2] as f64];
         let range = pr[3] as f64;
-        let (near, far) = if range > 0.0 {
-            (LOCAL_SHADOW_NEAR, range)
+        // the projection's range, then the depth values' (`ShadowGenerator`'s `depthValues`)
+        let ((near, far), (depth_near, depth_far)) = if range > 0.0 {
+            ((LOCAL_SHADOW_NEAR, range), (LOCAL_SHADOW_NEAR, range))
         } else if spot {
-            (cam_near, cam_far)
+            ((cam_near, cam_far), (cam_near, depth_far))
         } else {
-            (cam_near, if cam_far != 0.0 { cam_far } else { 10_000.0 })
+            ((cam_near, depth_far), (cam_near, depth_far))
         };
         let key = Key::new()
             .word(lkind[r] as u32 + 1)
@@ -1049,8 +1240,9 @@ pub fn plan_shadow_rows(
             } else {
                 point_face(pos, face, near, far)
             };
-            let planes = frustum_planes(&view.transform);
-            let reaches = |boxes: &[[f32; 6]]| boxes.iter().any(|b| box_in_planes(b, &planes));
+            let (planes, plane_count) = six(frustum_planes(&view.transform));
+            let tested = &planes[..6];
+            let reaches = |boxes: &[[f32; 6]]| boxes.iter().any(|b| box_in_planes(b, tested));
             let draw = kept.faces[face].decide(reaches(changed), reaches(movers), !spot);
             let layer = place as usize * faces + face;
             let row = v.push(&ViewRow {
@@ -1066,11 +1258,12 @@ pub fn plan_shadow_rows(
                 map_size: size as u16,
                 transform: view.transform,
                 planes,
+                plane_count,
                 caster_size: [0.0; 4],
                 depth_bias: params[0],
                 normal_bias: params[1],
-                min_z: near as f32,
-                max_z: far as f32,
+                min_z: depth_near as f32,
+                max_z: depth_far as f32,
                 light_dir: view.direction,
                 light_pos: pr,
                 split: [0.0; 2],
