@@ -3,7 +3,7 @@
 //! every pass and draw (`render_null::DrawLog`), and TypeScript unit tests read it through this export, as
 //! `diagnostics().draws` (`src/engine/render/core/DrawLog.ts`, F10), instead of NullEngine's.
 //!
-//! **The record** is layout revision 8's `DrawLogEntry` (40 bytes, the core's ids, not labels). What each field is
+//! **The record** is layout revision 9's `DrawLogEntry` (80 bytes, the core's ids, not labels). What each field is
 //! made of, from the null device's log:
 //!
 //! - `frame`: the core's frame number the pass was drawn in, read from the pass's timing tag
@@ -11,13 +11,19 @@
 //!   before it (the frame now for the first). Every pass of the core frame is tagged.
 //! - `pass_name`: the tag's name (`PASS_NAME_*`); a pass with no tag is named by its label's first part
 //!   (`geometry` or `gbuffer`, `colour`, `tonemap`, `present`), else 0.
-//! - `pipeline_key`: the pipeline manager keeps a key's pipeline id and offers no way back from an id to its key, so
-//!   the key is the range of the pass that labelled the pipeline (the first part of the pipeline's label, a
-//!   `render_core::pipeline::keys::Pass` name) with every local bit set ([`UNKNOWN_LOCAL`]): which pass's pipeline it
-//!   was, not which of them. 0 for a draw whose pipeline is gone or not labelled by a pass. (A manager that answers
-//!   a pipeline's key makes this the key itself: one line, [`pipeline_key`].)
+//! - `pipeline_key`: the key the pipeline manager made the draw's pipeline under (`Pipelines::key_of`, layout
+//!   revision 9): the pass's range and its own local bits, so two variants of one pass log two keys. A pipeline the
+//!   manager did not make falls back to the range of the pass that labelled it (the first part of the pipeline's
+//!   label, a `render_core::pipeline::keys::Pass` name) with every local bit set ([`UNKNOWN_LOCAL`]): which pass's
+//!   pipeline it was, not which of them; and 0 when no pass labelled it, or the pipeline is gone. The texture table's
+//!   mip pipelines are such (made by `gpu/textures.rs` outside the manager, labelled `frame/mips/<format>`): their
+//!   draws, one a level in render passes labelled `frame/mips/level` with no timing tag, log key 0 and pass name 0.
 //! - `first`, `count`, `base_vertex`, `first_instance`, `instance_count`: the draw as recorded; `flags`:
-//!   `INDEXED`, and `INDEX_U32` for 32-bit indices.
+//!   `INDEXED`, and `INDEX_U32` for 32-bit indices; `VIEWPORT_SET` and `SCISSOR_SET` when the pass had set a viewport
+//!   or a scissor before the draw.
+//! - `viewport` (x, y, width, height in pixels from the top left, min and max depth) and `scissor` (x, y, width,
+//!   height): those in force at the draw, as the null device recorded them (`render_null::DrawRecord`); zeros, with
+//!   the flag clear, when the pass set none (the whole target).
 //! - `pass_index`: the pass's place among the passes recorded in its frame, from 0, counting the passes that drew
 //!   nothing.
 //!
@@ -26,9 +32,6 @@
 //! device holds is what was drawn since the last read that copied everything. A host that wants the last frame reads
 //! until a call answers fewer than `cap` records. Nothing is allocated here; a host that never reads lets the null
 //! device's own log grow, as it does in the core's native tests (`render-null` keeps every pass it is given).
-//!
-//! The viewport and scissor of a draw are not in the record: the null device does not keep them
-//! (`render_null`'s `record` passes over `SetViewport` and `SetScissor`).
 //!
 //! In the default build there is no draw log, and the export answers 0.
 
@@ -65,9 +68,10 @@ fn copy_out(instance: &mut crate::Instance, out_ptr: u32, cap: u32) -> u32 {
     let len = cap.saturating_mul(DrawLogEntry::STRIDE);
     // SAFETY: the boundary's contract: `cap` records of room at `out_ptr`, which nothing else touches during the call.
     let out = unsafe { crate::bytes_mut(out_ptr, len) };
+    let pipelines = &instance.core.pipeline.pipelines;
     CURSOR.with(|cursor| {
         let mut at = cursor.get();
-        let written = null::copy(device, now, &mut at, out);
+        let written = null::copy(device, now, &mut at, out, |id| pipelines.key_of(id));
         cursor.set(at);
         written
     })
@@ -79,7 +83,7 @@ std::thread_local! {
     static CURSOR: core::cell::Cell<null::Cursor> = const { core::cell::Cell::new(null::Cursor::NEW) };
 }
 
-/// The key of a draw's pipeline, from the label the null device keeps for it (see the file's header).
+/// The key of a pipeline the manager did not make, from the label the null device keeps for it (see the file's header).
 #[cfg(feature = "null-device")]
 fn pipeline_key(label: &str) -> u32 {
     use render_core::pipeline::keys;
@@ -109,7 +113,7 @@ mod null {
     use render_abi::tables::draw_log_flags;
     use render_abi::{DrawLogEntry, WireRecord};
     use render_core::passes::{timing_frame, timing_name};
-    use render_device::{Device, IndexFormat};
+    use render_device::{Device, IndexFormat, PipelineId};
     use render_null::NullDevice;
 
     /// Where a copy stopped: the device (its epoch), the pass and the draw within it to copy next, and the frame and
@@ -138,8 +142,16 @@ mod null {
     }
 
     /// Copies `device`'s records after `at` into `out` (whole records only), moves `at` past them, and hands the
-    /// device's log back once every pass is copied. `now` is the core's frame number. Returns the records written.
-    pub(super) fn copy(device: &mut NullDevice, now: u32, at: &mut Cursor, out: &mut [u8]) -> u32 {
+    /// device's log back once every pass is copied. `now` is the core's frame number; `key_of` answers the key the
+    /// pipeline manager made a pipeline under (`Pipelines::key_of`), `None` for one it did not make. Returns the
+    /// records written.
+    pub(super) fn copy(
+        device: &mut NullDevice,
+        now: u32,
+        at: &mut Cursor,
+        out: &mut [u8],
+        key_of: impl Fn(PipelineId) -> Option<u32>,
+    ) -> u32 {
         let stride = DrawLogEntry::STRIDE as usize;
         let cap = out.len() / stride;
         if at.epoch != device.epoch() {
@@ -173,16 +185,24 @@ mod null {
                     return written as u32;
                 }
                 let draw = &pass.draws[at.draw];
-                let pipeline = device
-                    .pipeline(draw.pipeline)
-                    .map_or(0, |record| super::pipeline_key(&record.label));
-                let flags = match draw.index_format {
+                let pipeline = key_of(draw.pipeline).unwrap_or_else(|| {
+                    device
+                        .pipeline(draw.pipeline)
+                        .map_or(0, |record| super::pipeline_key(&record.label))
+                });
+                let mut flags = match draw.index_format {
                     Some(IndexFormat::Uint32) => {
                         draw_log_flags::INDEXED | draw_log_flags::INDEX_U32
                     }
                     Some(_) => draw_log_flags::INDEXED,
                     None => 0,
                 };
+                if draw.viewport.is_some() {
+                    flags |= draw_log_flags::VIEWPORT_SET;
+                }
+                if draw.scissor.is_some() {
+                    flags |= draw_log_flags::SCISSOR_SET;
+                }
                 let entry = DrawLogEntry {
                     frame,
                     pass_name: name,
@@ -194,9 +214,8 @@ mod null {
                     instance_count: draw.instance_count,
                     flags,
                     pass_index: index,
-                    // not recorded by the null device yet: the flags leave both unset
-                    viewport: [0.0; 6],
-                    scissor: [0; 4],
+                    viewport: draw.viewport.unwrap_or_default(),
+                    scissor: draw.scissor.unwrap_or_default(),
                 };
                 // a whole stride of room: cannot fail
                 let _ = entry.encode_into(&mut out[written * stride..(written + 1) * stride]);
@@ -324,6 +343,190 @@ mod null {
                 .collect()
         }
 
+        /// A manager that made none of the pipelines.
+        fn unmanaged(_: PipelineId) -> Option<u32> {
+            None
+        }
+
+        /// Records one untagged pass labelled `label` of `commands` into `view`.
+        fn record(
+            device: &mut NullDevice,
+            label: &str,
+            view: TextureViewId,
+            commands: &[PassCommand],
+        ) {
+            let encoder = device.encoder_begin(label).unwrap();
+            let colour = [ColorAttachment {
+                view,
+                load: ColorLoad::Clear([0.0; 4]),
+                store: true,
+            }];
+            device
+                .render_pass(
+                    encoder,
+                    &RenderPassDesc {
+                        label,
+                        color: &colour,
+                        depth: None,
+                        timestamp: None,
+                    },
+                    commands,
+                    &[],
+                )
+                .unwrap();
+            device.submit(encoder).unwrap();
+        }
+
+        const TRIANGLE: PassCommand = PassCommand::Draw {
+            first_vertex: 0,
+            vertex_count: 3,
+            first_instance: 0,
+            instance_count: 1,
+        };
+
+        #[test]
+        fn a_draw_carries_the_viewport_and_scissor_in_force_and_says_which_were_set() {
+            let mut device = NullDevice::new();
+            let view = target(&mut device);
+            let tonemap = pipeline(&mut device, "tonemap/agx/finish");
+            record(
+                &mut device,
+                "tonemap/draw/finish",
+                view,
+                &[
+                    PassCommand::SetPipeline(tonemap),
+                    // before any viewport: the whole target
+                    TRIANGLE,
+                    PassCommand::SetViewport {
+                        x: 2.0,
+                        y: 0.0,
+                        width: 2.0,
+                        height: 4.0,
+                        min_depth: 0.0,
+                        max_depth: 1.0,
+                    },
+                    TRIANGLE,
+                    PassCommand::SetScissor {
+                        x: 2,
+                        y: 1,
+                        width: 2,
+                        height: 3,
+                    },
+                    TRIANGLE,
+                ],
+            );
+            let mut at = Cursor::NEW;
+            let mut out = vec![0u8; 4 * STRIDE];
+            let n = copy(&mut device, 1, &mut at, &mut out, unmanaged);
+            let got: Vec<_> = entries(&out, n)
+                .iter()
+                .map(|e| (e.flags, e.viewport, e.scissor))
+                .collect();
+            let set = draw_log_flags::VIEWPORT_SET;
+            let both = draw_log_flags::VIEWPORT_SET | draw_log_flags::SCISSOR_SET;
+            let viewport = [2.0, 0.0, 2.0, 4.0, 0.0, 1.0];
+            assert_eq!(
+                got,
+                vec![
+                    (0, [0.0; 6], [0; 4]),
+                    (set, viewport, [0; 4]),
+                    (both, viewport, [2, 1, 2, 3]),
+                ]
+            );
+        }
+
+        /// A pass's pipelines as the manager asks for them: one key's, labelled by the geometry pass, drawn into an
+        /// `rgba8unorm` target.
+        struct Source;
+
+        impl render_core::pipeline::PipelineSource for Source {
+            fn module_key(&self, key: u32) -> u64 {
+                u64::from(key)
+            }
+            fn module_text(&self, _key: u32, text: &mut String) -> bool {
+                text.push_str("// a shader");
+                true
+            }
+            fn label(&self, _key: u32) -> render_core::gpu::Label<'_> {
+                render_core::gpu::Label::new("gbuffer", "all", "scene")
+            }
+            fn describe<R>(
+                &self,
+                _key: u32,
+                shader: render_device::ShaderId,
+                make: impl FnOnce(&RenderPipelineDesc<'_>) -> R,
+            ) -> R {
+                let targets = [ColorTarget {
+                    format: TextureFormat::Rgba8Unorm,
+                    blend: None,
+                    write_mask: 0xf,
+                }];
+                make(&RenderPipelineDesc {
+                    label: "",
+                    shader,
+                    vertex_entry: "vs",
+                    fragment_entry: Some("fs"),
+                    layouts: &[],
+                    vertex_buffers: &[],
+                    topology: Topology::TriangleList,
+                    cull: CullMode::None,
+                    front_face: FrontFace::Ccw,
+                    depth: None,
+                    color_targets: &targets,
+                    samples: 1,
+                })
+            }
+        }
+
+        fn clock() -> u64 {
+            0
+        }
+
+        #[test]
+        fn a_pipeline_the_manager_made_logs_its_own_key_and_any_other_its_pass_range_or_none() {
+            use render_core::pipeline::{keys, Pipelines, NO_SLOT};
+            let mut device = NullDevice::new();
+            let view = target(&mut device);
+            let mut gpu = render_core::gpu::GpuContext::default();
+            let mut frame = render_core::FrameContext::new(clock);
+            let mut pipelines = Pipelines::default();
+            assert_eq!(pipelines.reserve(), render_abi::Status::Ok);
+            let key = keys::key(keys::Pass::Gbuffer, 0x2a).unwrap();
+            let slot = pipelines.request(key, NO_SLOT);
+            let mut made = PipelineId::NULL;
+            for _ in 0..4 {
+                pipelines.begin_frame(2);
+                device.poll();
+                pipelines
+                    .service(&mut device, &mut gpu, &mut frame, &Source)
+                    .unwrap();
+                made = pipelines.resolve(slot);
+            }
+            assert!(!made.is_null(), "the manager's pipeline is ready");
+            // made outside the manager: the texture table's mip pipelines are labelled so; and one a pass labelled
+            let mips = pipeline(&mut device, "frame/mips/rgba8unorm");
+            let tonemap = pipeline(&mut device, "tonemap/agx/finish");
+            record(
+                &mut device,
+                "gbuffer/draw/scene",
+                view,
+                &[
+                    PassCommand::SetPipeline(made),
+                    TRIANGLE,
+                    PassCommand::SetPipeline(mips),
+                    TRIANGLE,
+                    PassCommand::SetPipeline(tonemap),
+                    TRIANGLE,
+                ],
+            );
+            let mut at = Cursor::NEW;
+            let mut out = vec![0u8; 4 * STRIDE];
+            let n = copy(&mut device, 1, &mut at, &mut out, |id| pipelines.key_of(id));
+            let got: Vec<_> = entries(&out, n).iter().map(|e| e.pipeline_key).collect();
+            let range = keys::key(keys::Pass::Tonemap, super::super::UNKNOWN_LOCAL).unwrap();
+            assert_eq!(got, vec![key, 0, range]);
+        }
+
         fn tag(frame: u32, name: u32) -> Option<u32> {
             Some(render_core::passes::timing_tag(frame, name))
         }
@@ -362,7 +565,7 @@ mod null {
 
             let mut at = Cursor::NEW;
             let mut out = vec![0u8; 8 * STRIDE];
-            let n = copy(&mut device, 7, &mut at, &mut out);
+            let n = copy(&mut device, 7, &mut at, &mut out, unmanaged);
             let got = entries(&out, n);
             let key = |pass: u32| (pass << 24) | super::super::UNKNOWN_LOCAL;
             assert_eq!(
@@ -386,7 +589,7 @@ mod null {
             assert_eq!(got[0].flags, 0);
             // every pass copied: the device's log was handed back, and a second read has nothing
             assert!(device.log().passes.is_empty());
-            assert_eq!(copy(&mut device, 7, &mut at, &mut out), 0);
+            assert_eq!(copy(&mut device, 7, &mut at, &mut out, unmanaged), 0);
         }
 
         #[test]
@@ -417,7 +620,7 @@ mod null {
             let mut out = vec![0u8; 2 * STRIDE];
             let mut got = Vec::new();
             loop {
-                let n = copy(&mut device, 2, &mut at, &mut out);
+                let n = copy(&mut device, 2, &mut at, &mut out, unmanaged);
                 got.extend(entries(&out, n));
                 if (n as usize) < 2 {
                     break;
@@ -493,7 +696,7 @@ mod null {
                 .unwrap();
             let mut at = Cursor::NEW;
             let mut out = vec![0u8; STRIDE];
-            assert_eq!(copy(&mut device, 9, &mut at, &mut out), 1);
+            assert_eq!(copy(&mut device, 9, &mut at, &mut out, unmanaged), 1);
             let e = DrawLogEntry::decode(&out).unwrap();
             assert_eq!(
                 (
