@@ -171,8 +171,11 @@ describe("a lost device on the core frame (task F7)", () => {
     GameObject.create("fog").addBehavior(Fog, { mode: "linear" } as never);
     GameObject.create("terrain").addBehavior(Terrain, {} as never);
     const s = await start(world);
+    // the terrain's feature loads lazily, on the World's need: frames until it has said what it cannot draw (bounded)
+    const cannotDrawSaid = (): string[] => said().filter((text) => text.includes("the core frame does not draw"));
+    for (let i = 0; i < 1000 && !cannotDrawSaid().some((text) => text.includes("terrain")); i++) await frames(s, world);
     await frames(s, world, 30);
-    const cannotDraw = said().filter((text) => text.includes("the core frame does not draw"));
+    const cannotDraw = cannotDrawSaid();
     expect(cannotDraw.some((text) => text.includes("terrain"))).toBe(true);
     expect(cannotDraw.length).toBeGreaterThanOrEqual(3);
     const before = await drawsOfAFrame(s, world);
