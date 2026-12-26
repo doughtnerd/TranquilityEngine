@@ -110,6 +110,43 @@ smoke spec with a case a kind, on the page and in the worker; both browser proje
      differences at every step of the cache sequence, measured).
   5. Babylon's own defect is not fixed by this build unless the owner asks: the path is removed at the cut-over.
 
+### Rulings after wave 0's review (task S0e built 108 to 110; 111 and 112 are ruled, to build)
+
+- **R108. A mesh's streams and the shader's locations are frozen** (`passes/kinds/streams.rs`; a note in
+  `layouts.md` §12; no revision change). Locations: position, normal, UV as they were; COLOR 3 (the layout's colour
+  slot), TANGENT 4, UV2 5; 6 and 7 reserved; **a kind's own stream 8 to 15**, a kind's varyings from 9. Vertex
+  buffer slots are dense: 0 the interleaved buffer, then the mask's vertex-buffer streams in bit order, the kind's
+  stream last (WebGPU wants a buffer at every listed slot). **JOINTS, JOINTS_8 and MORPHS are storage reads** (D14,
+  R93), never vertex buffers. The worst draw: 5 buffers of 8, 10 attributes of 16. `mesh_alloc`'s `layout` carries
+  the stream bits in its high 16 bits.
+- **R109. The LOD crossfade is a template feature, not a kind** (one kind fills a pipeline's hooks): variant bit
+  `GeometryVariant::FADE` from `batch_flags::FADE`, the threshold from the instance record (`tags.y`), the
+  dither's index a view (view record byte 224) by the engine's rule: it moves only under a temporal resolve
+  (`temporalDither.ts`), so it is fixed until CM6. D24 fills the host side and the rows; nothing of it is a chunk.
+- **R110. Static blocks and HLOD proxies are not kinds:** they are drawables the mesh kinds draw (KEYs 15 and 16
+  stay reserved). The shader key has its own seam (`passes/shader_key.rs`), which D2 fills. Row tables with
+  handles on the host: 21, 23, 24, 25, 26, 28, 30, 31; bulk lists 22, 27, 29 (capacities and row counts in
+  `CoreHost`). A kind's KEY, pass name and key range are tied by `tests/kinds_table.rs`; a kind that declares
+  more passes than `passes_wanted` fails the frame by its own name; a device restore re-stamps the key table in
+  place (a hundred restores had filled it and skipped draws silently); a full table posts `MemoryRefused` once.
+- **R111. A kind's own data goes in group 2** (the instances' group, already a record source's) **at bindings 8
+  to 11,** the layout chosen by the key's `kind`; the unread `DrawRecord.group` becomes up to four buffers the
+  pass binds. A shared group for all kinds would pass 8 storage buffers a stage; a fifth group does not exist.
+  Task **S0f** builds it in wave 1 (the seam's author), with the null device's vertex slots raised from 4 to 8,
+  before wave 2's clusters, crowds and terrain need it.
+- **R112. A kind's graph passes do not grow with the views:** a kind declares a number of passes that does not
+  depend on the view count and loops the views inside `execute` (about 20 kind passes plus 4 a target set in the
+  worst frame; a pass a view would reach about 180 with 16 views and starve the shadow rows of `MAX_PASSES` 256).
+  The pyramid is one dispatch a view inside one pass. If kinds ever cost shadow rows, `MAX_PASSES` is raised.
+
+**Wave 1's grants in the coordinator's files (R96), by name:** **C20:** `graph/names.rs` (the local map sizes and
+formats and their tests) and `local_shadows.rs`; nothing in `colour.rs` (no local map is read there until CM4);
+a new shadow name lowers `MAX_OWN` in `scene.rs`: it says so and the coordinator makes that edit. **D2:**
+`passes/shader_key.rs` whole, and the `key`/`parts` functions of `gbuffer.rs`, `colour.rs`, `shadows.rs`,
+`local_shadows.rs` (after C20 merges). **D24:** `casters/**`, `occlusion/**`, `passes/geometry.rs`. **S0f:**
+`scene.rs`'s draw binding, `caster_draws.rs`, `kinds/mod.rs`'s record, the group-2 layouts (the local
+caster's after C20 merges).
+
 ## Hotspots and their fixes
 
 | File | Tasks that would edit it | Fix |
@@ -118,9 +155,9 @@ smoke spec with a case a kind, on the page and in the worker; both browser proje
 | the device crates, `graph/**`, `pipeline/manager.rs`, `render-wasm`'s exports | D8a, F25, D2's link | S0b; then D8a alone in wave 1 |
 | `passes/mod.rs` (the dispatcher, `copy_pass`, the draw count) | S0b, S0c, every new pass | S0b until it merges, then S0c, then the coordinator |
 | `passes/scene.rs`, `pipeline/keys.rs`, `sources.rs`, `graph/names.rs` | every kind, D2, F25 | S0c: records, the key's width and its kind and stream bits frozen, stubs; then the coordinator |
-| `gbuffer.rs`, `colour.rs` | D2's link, D3′, D24's fade, F25 | S0c in wave 0; D2 in wave 1; D3′ in wave 2; F25 in wave 3 |
-| `shadows.rs`, `local_shadows.rs` | C20, D2's link, D5a, F25 | C20 then D2 in wave 1 (C20 merges first); D5a in wave 2; F25 in wave 3 |
-| `geometry.wgsl`, `caster.wgsl`, `local_caster.wgsl`, `colour.wgsl` | D2, D3′, D5a, D6, D18′, the kinds | D3′ the single writer from wave 2; a kind's vertex or fragment chunk is its own file behind S0c's hooks (D24's fade in wave 1 the first) |
+| `gbuffer.rs`, `colour.rs` | D2's link, D3′, F25, S0f | S0c and S0e in wave 0; D2 (its key functions) and S0f (the group-2 layout) in wave 1, S0f merging first; D3′ in wave 2; F25 in wave 3 |
+| `shadows.rs`, `local_shadows.rs` | C20, D2's link, S0f, D5a, F25 | C20, then S0f, then D2 in wave 1 (each merges before the next touches them); D5a in wave 2; F25 in wave 3 |
+| `geometry.wgsl`, `caster.wgsl`, `local_caster.wgsl`, `colour.wgsl` | D2, D3′, D5a, D6, D18′, the kinds | D3′ the single writer from wave 2; a kind's vertex or fragment chunk is its own file behind S0c's hooks; the fade is the template's (R109) |
 | `frame/materialRows.ts` | D21′, D6, D5a, D18′ | D21′ owns it; the others deliver resolvers through a port it declares |
 | `frame/worldRows.ts`, `meshBytes.ts`, `worker/**` | D24, D14, D3′'s leaf, W12 | D24 owns `worldRows.ts` and `meshBytes.ts` in wave 1 with W12a on `worker/**`; `meshBytes.ts` is D3′'s leaf in wave 2, D14's in wave 3 with W12b on `worker/**` |
 | `batch/**` | D24, D8b′, F25 | D24 in wave 1, D8b′ in wave 2, F25 in wave 3 |
@@ -152,7 +189,8 @@ passes; diagnostics counters (decoded in `Results.ts`); the new tables in the wo
 
 **Wave 1.** C20 (merges first). D2's rest and its link into the pipeline cache (the strongest model). D8a on S0b
 (the strongest model). D21′. D24 (static blocks, HLOD, instanced meshes; the mesh arena of several streams a mesh
-and `mesh_free`; the crossfade's chunk behind the hooks). W12a. **H5** the harness follows indirect draws and owns
+on the host over R108's slots, and `mesh_free`; the crossfade's host side and rows, R109). **S0f** (R111; the
+strongest model; about 2). W12a. **H5** the harness follows indirect draws and owns
 the shared code for stations a kind. **H6 (R107; Opus; about 4 raw days, est.)** the harness's scene reference:
 for a fixture whose casters are boxes, planes and the other built-in shapes, the depth each shadow map texel
 must hold is computed in Node from the scene file, the light and the map's projection as the core states it (a

@@ -1285,6 +1285,18 @@ their own entries above.
   drawn the lucky state twice). Recorded with the owner's open Babylon findings; local shadows are compared in
   CM4, where the harness must hold or report this. Lesson: a row that changes is traced to the side that
   changed (the passes line says which) before a merge is suspected.
+- **T2 merged** (`fbcfeaae3`; Sonnet; under 1 human-day): `passNames.ts`, one table of pass names (from the
+  generated constants) and of the 18 key ranges (mirrored from `keys.rs`, pinned by a test that reads it), which
+  the pass record and the draw log both import. Vitest core + guards 477; tsc clean.
+- **S0e merged** (the strongest model; about 4 human-days, est.; unplanned: the review's fixes), no conflicts.
+  Rulings **R108 to R110** are what it built (the streams and location bands; the crossfade as a template bit;
+  static blocks as drawables, the shader key's seam, the host's row tables 21 to 31, the kind table's test, the
+  key table across restores); **R111** (a kind's data in group 2) and **R112** (a kind's passes do not grow
+  with the views) are its proposals, ruled; **S0f** builds R111 in wave 1. Also: the index buffer and its format
+  are tracked (two records on one vertex buffer drew with a stale index buffer), the cascade and local uploads
+  are guarded once a frame, two items narrowed that were public only for a test. Its own counts: cargo 1,129,
+  null 45, Vitest 527, goldens and the pinned draw log unchanged. Slips it reported: `sed -i` twice and one
+  heredoc on test files; two small additions in `graph/mod.rs`. The coordinator's checks follow.
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.
