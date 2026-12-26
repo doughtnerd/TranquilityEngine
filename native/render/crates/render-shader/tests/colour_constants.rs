@@ -163,13 +163,12 @@ fn group_three_reflects_as_the_constants_say() {
                         constant.binding
                     );
                 }
-                // The shadow receiver's bindings (3 to 6) are bound from seam S0a on and read from task D7′ on,
-                // which replaces the fragment's `let shadow = 1.0`; until then the fragment reads none of them.
-                let shadow_binding = constant.binding >= bind::SHADOWS;
+                // Every binding of group 3 is read by the fragment: the lighting's, and from task D7′ on the shadow
+                // receiver's (3 to 6: the block, the cascades, PCF's comparison sampler, PCSS's blocker search's).
                 if ep.name == entry::FRAGMENT {
-                    assert_eq!(
-                        reads, !shadow_binding,
-                        "{variant:?}: colour reads binding {} (the receiver's: not before D7′)",
+                    assert!(
+                        reads,
+                        "{variant:?}: colour does not read binding {}",
                         constant.binding
                     );
                 }

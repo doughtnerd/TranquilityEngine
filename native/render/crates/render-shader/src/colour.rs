@@ -11,7 +11,8 @@
 //!   the shader reads it.
 //! - [`SHADOWS_BYTES`], [`shadows_offset`], [`ShadowsInputs`], [`pack_shadows`]: the shadow receiver's contract (seam
 //!   S0a of milestone CM2), the `Shadows` uniform and the cascades' depth array with its two samplers (bindings 3 to
-//!   6), which task D7′ reads where the shader's `let shadow = 1.0` stands today.
+//!   6), which the fragment's `sun_shadow` reads (task D7′: Babylon's cascaded receiver); [`shadows_sun_slot`] and
+//!   [`set_shadows_sun`] name the sun's light in it.
 //! - [`brdf`]: Babylon's environment BRDF table (the data, its texture's shape and format, its sampler),
 //!   included from `native/render/data/environment_brdf.bin`, which `tools/environment-brdf/make.mjs` makes.
 //!
@@ -56,8 +57,8 @@ pub mod bind {
     /// receiver values, as Babylon's cascaded shadow generator binds them a light.
     pub const SHADOWS: u32 = 3;
     /// `shadow_cascades`: `texture_depth_2d_array`, the frame graph's `shadow.cascades` (a layer a cascade of every
-    /// cascaded light, a light's from its `params.y`); a 1×1 one-layer depth array holding the far plane while no light
-    /// has cascades.
+    /// cascaded light, a light's from its `params.y`), every layer through one `D2Array` view; a 1×1 depth array
+    /// holding the far plane in a frame without it.
     pub const SHADOW_CASCADES: u32 = 4;
     /// `shadow_compare`: a comparison sampler (less, linear, clamped), PCF's: Babylon's map with its comparison
     /// function on (`ShadowGenerator`'s `useHardwarePCF` read with `textureSampleCompareLevel`).
@@ -236,8 +237,12 @@ pub const SHADOWS_BYTES: usize = 16 + SHADOW_LIGHTS * SHADOW_LIGHT_BYTES;
 /// Byte offsets in the `Shadows` uniform. A light's members are at [`LIGHTS`](shadows_offset::LIGHTS) plus its slot
 /// times [`super::SHADOW_LIGHT_BYTES`] plus the member's offset below.
 pub mod shadows_offset {
-    /// `counts.x`: the cascaded lights the block holds this frame, 0 to [`super::SHADOW_LIGHTS`]; y, z, w 0.
+    /// `counts.x`: the cascaded lights the block holds this frame, 0 to [`super::SHADOW_LIGHTS`].
     pub const COUNT: usize = 0;
+    /// `counts.y`: the slot of the sun the colour pass lights with plus one, 0 when that sun has no cascades (or there
+    /// is no sun): the light whose shadow the fragment reads (`sun_shadow`). [`super::pack_shadows`] writes 0;
+    /// [`super::set_shadows_sun`] writes it. z, w 0.
+    pub const SUN: usize = 4;
     /// `lights`: the first light's slot. Slot 0 is the frame's main light (`light_flags::MAIN`) when it has cascades,
     /// the others follow in light row order, as the cascade view rows do.
     pub const LIGHTS: usize = 16;
@@ -380,6 +385,23 @@ pub fn pack_shadows(inputs: &ShadowsInputs, out: &mut [u8; SHADOWS_BYTES]) {
             put_at(out, at(shadows_offset::LIGHT, k), v.to_le_bytes());
         }
     }
+}
+
+/// The slot of `inputs` whose light is the light table's row `sun_row` (the sun the colour pass lights with), among
+/// the `count` in use: the light whose shadow multiplies the sun's terms. `None` when the sun has no cascades.
+pub fn shadows_sun_slot(inputs: &ShadowsInputs, sun_row: Option<u32>) -> Option<usize> {
+    let row = sun_row?;
+    let count = (inputs.count as usize).min(SHADOW_LIGHTS);
+    inputs.lights[..count]
+        .iter()
+        .position(|light| light.cascade_count > 0 && light.light == row)
+}
+
+/// Writes `counts.y` ([`shadows_offset::SUN`]) of a `Shadows` block [`pack_shadows`] wrote: `slot` plus one, 0 for
+/// none.
+pub fn set_shadows_sun(out: &mut [u8; SHADOWS_BYTES], slot: Option<usize>) {
+    let value = slot.map_or(0, |slot| slot as u32 + 1);
+    put_at(out, shadows_offset::SUN, value.to_le_bytes());
 }
 
 /// Babylon's environment BRDF table, as the lit fragment samples it: Babylon 9.32.0's `environmentBRDFTexture`
