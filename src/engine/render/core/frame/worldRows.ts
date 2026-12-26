@@ -38,6 +38,12 @@
  * layer, then the views; `apply` reads the visibility answer's main view. A steady frame reads each renderer's
  * `tVersion` and layer, writes nothing and allocates nothing.
  *
+ * **A replaced device** (task F7). The core keeps no mesh bytes, and on another device every mesh is uncommitted
+ * (`render-core`'s `passes/geometry.rs`): the rows stay, their geometry does not. `write` compares the core's device
+ * (`CoreHost.deviceAttaches`, which moves once the replacement is attached) with the one the bytes were sent to, and
+ * when it moved hands every mesh row's bytes over again, once each, before the frame's rows are written; a mesh not
+ * sent yet is sent once as before.
+ *
  * **Release.** A destroyed renderer's rows go at once (`release`); a World let go gives every row back
  * (`releaseWorld`), and the next World starts clean. The surface's host going (`dispose`) frees nothing: its rows went
  * with it.
@@ -171,9 +177,12 @@ class WorldRows implements RowWriter {
   private readonly levelRows = new Uint32Array(DRAWABLE_LEVELS);
   private readonly casterRows = new Uint32Array(DRAWABLE_LEVELS);
   private readonly bounds = new Float32Array(6);
+  /** The core's device the mesh bytes were sent to (`CoreHost.deviceAttaches`). */
+  private attaches: number;
 
   constructor(private readonly context: CoreFrameContext) {
     const host = (this.host = context.host);
+    this.attaches = host.deviceAttaches;
     this.lod = new LodRows(host);
     this.views = new ViewRows(host, () => context.pixelGrid());
     this.answer = new VisibilityAnswer(host, {
@@ -239,6 +248,11 @@ class WorldRows implements RowWriter {
     const world = this.world;
     if (world === null) return;
     this.lod.write();
+    const attaches = this.host.deviceAttaches;
+    if (attaches !== this.attaches) {
+      this.attaches = attaches;
+      this.sendAgain();
+    }
     this.makeMeshes();
     this.makeRuns();
     this.writeBatches();
@@ -613,6 +627,15 @@ class WorldRows implements RowWriter {
       if (!m.sent && !(m.sent = this.send(m))) list[kept++] = m;
     }
     list.length = kept;
+  }
+
+  /** The core is on another device: every mesh row's bytes are handed over again (`makeMeshes`), once each. */
+  private sendAgain(): void {
+    for (const m of this.meshes.values()) {
+      if (m.handle === 0 || !m.sent) continue; // not made or not sent yet: still listed, sent once
+      m.sent = false;
+      this.newMeshes.push(m);
+    }
   }
 
   /** Hands mesh `m`'s bytes to the core (`meshBytes.ts`'s layout, 32-bit indices after the vertices). False when refused. */
