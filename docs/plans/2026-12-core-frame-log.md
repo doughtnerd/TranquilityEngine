@@ -1076,6 +1076,20 @@ their own entries above.
   looked at; a file-level test cannot say what the engine draws.** Open: the helper `viewAt` (shared by the three
   generators' layout checks) may have its right vector mirrored (for H5); whether the 8-influence rig is really
   skinned with 8 at run time (for D14).
+- **S0d-2 merged** (`db835eb94`; Opus; about 6 human-days, est., as planned): fixtures `clusters3d` (a ridge
+  marked for clusters, twice; the cluster file is built by the export), `crowds3d` (33 agents, 11 as meshes and
+  22 as impostors, from the engine's pure crowd builders), `static3d` (2 by 3 partition cells; near row static
+  blocks, far rows HLOD proxies; the editor's `buildPartition` and `addHlods` run in Node through
+  `src/server/tsLoader.mjs`), `impostor3d` (three LOD groups of a capsule; the atlas written by formula in the
+  baker's stored format, since the bake needs a GPU). `node --test tools/render-core-frame/`: 202 pass, 2 not run.
+  **On the GPU (the coordinator looked at each of Babylon's pictures):** all four draw. Open, each for its kind's
+  task: `impostor3d`'s captures differ between frames (0.13 % of pixels: a dithered silhouette moves; the harness
+  reports the noise floor as a problem), and **a still capture cannot hold a crossfade** (fades run on the
+  visibility service's real-time clock, which a paused World does not stop): H5 must drive that clock;
+  `crowds3d`'s far impostors are much darker than the near meshes (the bake or Babylon's card lighting: D8c′
+  finds out which before comparing); `clusters3d`'s ridge shades in streaks (its generated normals: D8b′); a
+  picture cannot say whether the cluster path, the static blocks or the proxies were the ones drawn (Babylon's
+  draw counts by kind: H5). The exported player predates R97, so the new warnings were not seen in these runs.
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.
