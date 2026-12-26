@@ -99,7 +99,10 @@ passes; the `mesh_free`, kernel and readback exports; diagnostics counters.
 **Wave 0, the seams.** Step 1 in parallel: **S0a** revision 11 and the `render-scene` crate (about 3); **S0b** the
 device's compute passes, indirect draws, buffer copies and readbacks on wgpu and the null device (about 5; the
 strongest model: one trait across the backends); **S0d** fixtures by their generators (Sonnet, about 3): `skinned3d`,
-`terrain3d`, `clusters3d`, `crowds3d`, `impostor3d`, `instances3d`, `static3d` (static blocks and HLOD, built new).
+`terrain3d`, `clusters3d`, `crowds3d`, `impostor3d`, `instances3d`, `static3d` (static blocks and HLOD, built new);
+**T1** the sampled zero-allocation tests get one rule (Sonnet, about 1): two of them failed under a full suite's load
+at CM2 on a one-off V8 charge of a few hundred bytes; each asserts less than the smallest object a frame, as
+`pageFrame.test.ts` now does, through one shared helper of the tests' own.
 Step 2, after S0a: **S0c** the kind table, the pass stubs and the vertex hook (about 4; the strongest model); the
 coordinator: the cannot-draw rows (R97), the scene's pass count told to the shadow budget instead of hard-coded, one
 failing host test a kind on the null build.
