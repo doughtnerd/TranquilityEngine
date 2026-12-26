@@ -478,7 +478,7 @@ describe("the World's scan for what the core frame cannot draw yet (task F2)", (
       drawnWith({ lods: lodsOf({ clusters: { key: "k", mesh: {} } }) });
       expect(newKeysSaid(SCAN_EVERY * 2)).toEqual(["clusters"]);
       const lines = vi.mocked(console.warn).mock.calls.map((c) => String(c[0])).filter((l) => l.includes("cluster-rendered meshes"));
-      expect(lines).toEqual(["[myco] the core frame does not draw cluster-rendered meshes (virtualised geometry: nothing is drawn for them) yet (task D8b′); drawn without it."]);
+      expect(lines).toEqual(["[myco] the core frame does not draw cluster-rendered meshes (virtualised geometry: the plain mesh and its LOD levels are drawn instead) yet (task D8b′); drawn without it."]);
     });
 
     it("says impostors once, for a drawn mesh whose model has a baked impostor", () => {
