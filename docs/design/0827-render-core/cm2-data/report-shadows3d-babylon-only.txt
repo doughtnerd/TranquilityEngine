@@ -1,0 +1,247 @@
+The reference harness, the core frame against Babylon's (task F6): 2026-12-26T09:00:50.701Z
+sample shadows3d; build C:\Users\chris\git\tranquility_engine\.claude\worktrees\scripting-gaps-a49e1a\test-results\shadows3d-export; browser msedge 159.0.4402.78; page 1280x720
+held: the default World starts paused (bootstrap.worlds[0].timeScale 0): Time.time is 0 in every frame; the tier "Harness" is the default (no anti-aliasing, shadows, GI, dynamic resolution, crossfade, volumetrics or occlusion culling); the tier "HarnessShadows" is added for the shadows set (shadow maps medium, 4 cascade(s) over 40 m, PCF, no virtual shadow maps)
+arms: babylon 2 load(s), Graphics.quality HarnessShadows, renderCore extraction=false casterFeed=false cascades=false frame=false worker=false; core 2 load(s), Graphics.quality HarnessShadows, renderCore extraction=false casterFeed=false cascades=false frame=true worker=false
+stations: scene, yaw15; sets: shadows; 2 capture(s) a station and set in each load; 120 presented frames held before a set's first capture, 30 between captures
+
+scene held: the same clock, camera poses and mesh renderer poses in every capture of a station
+noise floor near zero: yes, Babylon against Babylon is within §10.2 (i) at every target it made
+100 target file(s) of later captures deleted once compared (--keep-targets keeps them)
+
+scene / shadows / camera 0:
+  scene_colour: ABOVE THE NOISE FLOOR
+    core vs Babylon:    mean 1.00e-3, max 0.1292, 5.3865 % over 1.00e-5 (2 pairs)
+    Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1.00e-5 (1 pair); across loads mean 0, max 0, 0 % over 1.00e-5 (2 pairs)
+    core vs core:       mean 0, max 0, 0 % over 1.00e-5 (3 pairs)
+    difference image:   diff/scene.shadows.cam0.scene_colour.png
+  finish: ABOVE THE NOISE FLOOR
+    core vs Babylon:    mean 0.47, max 77, 3.5811 % over 1, picture MAE 0.6267 levels and 2.5503 % over 8 (2 pairs)
+    Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (1 pair); across loads mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (2 pairs)
+    core vs core:       mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (3 pairs)
+    difference image:   diff/scene.shadows.cam0.finish.png
+    note: Babylon's is bgra8unorm, the core's rgba8unorm
+    note: Babylon drew no finish texture: its canvas at the camera's rectangle stands for it
+  canvas: ABOVE THE NOISE FLOOR
+    core vs Babylon:    mean 0.47, max 77, 3.5811 % over 1, picture MAE 0.6267 levels and 2.5503 % over 8 (2 pairs)
+    Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (1 pair); across loads mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (2 pairs)
+    core vs core:       mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (3 pairs)
+    difference image:   diff/scene.shadows.cam0.canvas.png
+
+yaw15 / shadows / camera 0:
+  scene_colour: ABOVE THE NOISE FLOOR
+    core vs Babylon:    mean 1.05e-3, max 0.1292, 6.0794 % over 1.00e-5 (2 pairs)
+    Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1.00e-5 (1 pair); across loads mean 0, max 0, 0 % over 1.00e-5 (2 pairs)
+    core vs core:       mean 0, max 0, 0 % over 1.00e-5 (3 pairs)
+    difference image:   diff/yaw15.shadows.cam0.scene_colour.png
+  finish: ABOVE THE NOISE FLOOR
+    core vs Babylon:    mean 0.5066, max 76, 4.0454 % over 1, picture MAE 0.6754 levels and 2.7837 % over 8 (2 pairs)
+    Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (1 pair); across loads mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (2 pairs)
+    core vs core:       mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (3 pairs)
+    difference image:   diff/yaw15.shadows.cam0.finish.png
+    note: Babylon's is bgra8unorm, the core's rgba8unorm
+    note: Babylon drew no finish texture: its canvas at the camera's rectangle stands for it
+  canvas: ABOVE THE NOISE FLOOR
+    core vs Babylon:    mean 0.5066, max 76, 4.0454 % over 1, picture MAE 0.6754 levels and 2.7837 % over 8 (2 pairs)
+    Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (1 pair); across loads mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (2 pairs)
+    core vs core:       mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (3 pairs)
+    difference image:   diff/yaw15.shadows.cam0.canvas.png
+
+scene@drawn / shadows / camera 0:
+  scene_colour: ABOVE THE NOISE FLOOR
+    core vs Babylon:    mean 1.00e-3, max 0.1292, 5.3865 % over 1.00e-5 (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1.00e-5 (1 pair)
+    core vs core:       mean 0, max 0, 0 % over 1.00e-5 (1 pair)
+    difference image:   diff/scene@drawn.shadows.cam0.scene_colour.png
+  finish: ABOVE THE NOISE FLOOR
+    core vs Babylon:    mean 0.47, max 77, 3.5811 % over 1, picture MAE 0.6267 levels and 2.5503 % over 8 (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (1 pair)
+    core vs core:       mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (1 pair)
+    difference image:   diff/scene@drawn.shadows.cam0.finish.png
+    note: Babylon's is bgra8unorm, the core's rgba8unorm
+    note: Babylon drew no finish texture: its canvas at the camera's rectangle stands for it
+  canvas: ABOVE THE NOISE FLOOR
+    core vs Babylon:    mean 0.47, max 77, 3.5811 % over 1, picture MAE 0.6267 levels and 2.5503 % over 8 (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (1 pair)
+    core vs core:       mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (1 pair)
+    difference image:   diff/scene@drawn.shadows.cam0.canvas.png
+
+scene@enter / shadows / camera 0:
+  scene_colour: ABOVE THE NOISE FLOOR
+    core vs Babylon:    mean 1.03e-3, max 0.1292, 5.388 % over 1.00e-5 (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1.00e-5 (1 pair)
+    core vs core:       mean 0, max 0, 0 % over 1.00e-5 (1 pair)
+    difference image:   diff/scene@enter.shadows.cam0.scene_colour.png
+  finish: ABOVE THE NOISE FLOOR
+    core vs Babylon:    mean 0.4802, max 77, 3.629 % over 1, picture MAE 0.6402 levels and 2.6 % over 8 (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (1 pair)
+    core vs core:       mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (1 pair)
+    difference image:   diff/scene@enter.shadows.cam0.finish.png
+    note: Babylon's is bgra8unorm, the core's rgba8unorm
+    note: Babylon drew no finish texture: its canvas at the camera's rectangle stands for it
+  canvas: ABOVE THE NOISE FLOOR
+    core vs Babylon:    mean 0.4802, max 77, 3.629 % over 1, picture MAE 0.6402 levels and 2.6 % over 8 (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (1 pair)
+    core vs core:       mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (1 pair)
+    difference image:   diff/scene@enter.shadows.cam0.canvas.png
+
+scene@restore / shadows / camera 0:
+  scene_colour: ABOVE THE NOISE FLOOR
+    core vs Babylon:    mean 1.05e-3, max 0.1292, 5.4321 % over 1.00e-5 (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1.00e-5 (1 pair)
+    core vs core:       mean 0, max 0, 0 % over 1.00e-5 (1 pair)
+    difference image:   diff/scene@restore.shadows.cam0.scene_colour.png
+  finish: ABOVE THE NOISE FLOOR
+    core vs Babylon:    mean 0.4888, max 77, 3.6876 % over 1, picture MAE 0.6518 levels and 2.6376 % over 8 (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (1 pair)
+    core vs core:       mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (1 pair)
+    difference image:   diff/scene@restore.shadows.cam0.finish.png
+    note: Babylon's is bgra8unorm, the core's rgba8unorm
+    note: Babylon drew no finish texture: its canvas at the camera's rectangle stands for it
+  canvas: ABOVE THE NOISE FLOOR
+    core vs Babylon:    mean 0.4888, max 77, 3.6876 % over 1, picture MAE 0.6518 levels and 2.6376 % over 8 (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (1 pair)
+    core vs core:       mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (1 pair)
+    difference image:   diff/scene@restore.shadows.cam0.canvas.png
+
+scene@settled / shadows / camera 0:
+  scene_colour: ABOVE THE NOISE FLOOR
+    core vs Babylon:    mean 1.05e-3, max 0.1292, 5.4321 % over 1.00e-5 (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1.00e-5 (1 pair)
+    core vs core:       mean 0, max 0, 0 % over 1.00e-5 (1 pair)
+    difference image:   diff/scene@settled.shadows.cam0.scene_colour.png
+  finish: ABOVE THE NOISE FLOOR
+    core vs Babylon:    mean 0.4888, max 77, 3.6876 % over 1, picture MAE 0.6518 levels and 2.6376 % over 8 (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (1 pair)
+    core vs core:       mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (1 pair)
+    difference image:   diff/scene@settled.shadows.cam0.finish.png
+    note: Babylon's is bgra8unorm, the core's rgba8unorm
+    note: Babylon drew no finish texture: its canvas at the camera's rectangle stands for it
+  canvas: ABOVE THE NOISE FLOOR
+    core vs Babylon:    mean 0.4888, max 77, 3.6876 % over 1, picture MAE 0.6518 levels and 2.6376 % over 8 (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (1 pair)
+    core vs core:       mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (1 pair)
+    difference image:   diff/scene@settled.shadows.cam0.canvas.png
+
+scene / shadows / shadow maps:
+  shadow.cascades/Sun/cascade0: MISSING ON THE CORE'S SIDE
+    Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair); across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (2 pairs)
+    the layer this frame: Babylon load 0: left; load 0: left; load 1: left; load 1: left; the core none
+  shadow.cascades/Sun/cascade1: MISSING ON THE CORE'S SIDE
+    Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair); across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (2 pairs)
+    the layer this frame: Babylon load 0: left; load 0: left; load 1: left; load 1: left; the core none
+  shadow.cascades/Sun/cascade2: MISSING ON THE CORE'S SIDE
+    Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair); across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (2 pairs)
+    the layer this frame: Babylon load 0: redrawn; load 0: redrawn; load 1: redrawn; load 1: redrawn; the core none
+  shadow.cascades/Sun/cascade3: MISSING ON THE CORE'S SIDE
+    Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair); across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (2 pairs)
+    the layer this frame: Babylon load 0: redrawn; load 0: redrawn; load 1: redrawn; load 1: redrawn; the core none
+  shadow.spot/Spot: MISSING ON THE CORE'S SIDE
+    Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair); across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (2 pairs)
+    the layer this frame: Babylon load 0: left; load 0: left; load 1: left; load 1: left; the core none
+
+yaw15 / shadows / shadow maps:
+  shadow.cascades/Sun/cascade0: MISSING ON THE CORE'S SIDE
+    Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair); across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (2 pairs)
+    the layer this frame: Babylon load 0: left; load 0: left; load 1: left; load 1: left; the core none
+  shadow.cascades/Sun/cascade1: MISSING ON THE CORE'S SIDE
+    Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair); across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (2 pairs)
+    the layer this frame: Babylon load 0: left; load 0: left; load 1: left; load 1: left; the core none
+  shadow.cascades/Sun/cascade2: MISSING ON THE CORE'S SIDE
+    Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair); across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (2 pairs)
+    the layer this frame: Babylon load 0: left; load 0: left; load 1: left; load 1: left; the core none
+  shadow.cascades/Sun/cascade3: MISSING ON THE CORE'S SIDE
+    Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair); across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (2 pairs)
+    the layer this frame: Babylon load 0: redrawn; load 0: redrawn; load 1: redrawn; load 1: redrawn; the core none
+  shadow.spot/Spot: MISSING ON THE CORE'S SIDE
+    Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair); across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (2 pairs)
+    the layer this frame: Babylon load 0: left; load 0: left; load 1: left; load 1: left; the core none
+
+scene@drawn / shadows / shadow maps:
+  shadow.cascades/Sun/cascade0: MISSING ON THE CORE'S SIDE
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
+    the layer this frame: Babylon load 0: redrawn; load 1: redrawn; the core none
+  shadow.cascades/Sun/cascade1: MISSING ON THE CORE'S SIDE
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
+    the layer this frame: Babylon load 0: redrawn; load 1: redrawn; the core none
+  shadow.cascades/Sun/cascade2: MISSING ON THE CORE'S SIDE
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
+    the layer this frame: Babylon load 0: redrawn; load 1: redrawn; the core none
+  shadow.cascades/Sun/cascade3: MISSING ON THE CORE'S SIDE
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
+    the layer this frame: Babylon load 0: redrawn; load 1: redrawn; the core none
+  shadow.spot/Spot: MISSING ON THE CORE'S SIDE
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
+    the layer this frame: Babylon load 0: redrawn; load 1: redrawn; the core none
+
+scene@enter / shadows / shadow maps:
+  shadow.cascades/Sun/cascade0: MISSING ON THE CORE'S SIDE
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
+    the layer this frame: Babylon load 0: left; load 1: left; the core none
+  shadow.cascades/Sun/cascade1: MISSING ON THE CORE'S SIDE
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
+    the layer this frame: Babylon load 0: redrawn, saved, movers drawn over it; load 1: redrawn, saved, movers drawn over it; the core none
+  shadow.cascades/Sun/cascade2: MISSING ON THE CORE'S SIDE
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
+    the layer this frame: Babylon load 0: redrawn; load 1: redrawn; the core none
+  shadow.cascades/Sun/cascade3: MISSING ON THE CORE'S SIDE
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
+    the layer this frame: Babylon load 0: redrawn; load 1: redrawn; the core none
+  shadow.spot/Spot: MISSING ON THE CORE'S SIDE
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
+    the layer this frame: Babylon load 0: redrawn; load 1: redrawn; the core none
+
+scene@restore / shadows / shadow maps:
+  shadow.cascades/Sun/cascade0: MISSING ON THE CORE'S SIDE
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
+    the layer this frame: Babylon load 0: left; load 1: left; the core none
+  shadow.cascades/Sun/cascade1: MISSING ON THE CORE'S SIDE
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
+    the layer this frame: Babylon load 0: restored, movers drawn over it; load 1: restored, movers drawn over it; the core none
+  shadow.cascades/Sun/cascade2: MISSING ON THE CORE'S SIDE
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
+    the layer this frame: Babylon load 0: redrawn; load 1: redrawn; the core none
+  shadow.cascades/Sun/cascade3: MISSING ON THE CORE'S SIDE
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
+    the layer this frame: Babylon load 0: redrawn; load 1: redrawn; the core none
+  shadow.spot/Spot: MISSING ON THE CORE'S SIDE
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
+    the layer this frame: Babylon load 0: redrawn; load 1: redrawn; the core none
+
+scene@settled / shadows / shadow maps:
+  shadow.cascades/Sun/cascade0: MISSING ON THE CORE'S SIDE
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
+    the layer this frame: Babylon load 0: left; load 1: left; the core none
+  shadow.cascades/Sun/cascade1: MISSING ON THE CORE'S SIDE
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
+    the layer this frame: Babylon load 0: left; load 1: left; the core none
+  shadow.cascades/Sun/cascade2: MISSING ON THE CORE'S SIDE
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
+    the layer this frame: Babylon load 0: redrawn; load 1: redrawn; the core none
+  shadow.cascades/Sun/cascade3: MISSING ON THE CORE'S SIDE
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
+    the layer this frame: Babylon load 0: redrawn; load 1: redrawn; the core none
+  shadow.spot/Spot: MISSING ON THE CORE'S SIDE
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
+    the layer this frame: Babylon load 0: left; load 1: left; the core none
+
+cache sequence (layer captures in each state, each step one armed engine frame):
+  drawn babylon: 10 redrawn
+  drawn core: no layer
+  enter babylon: 2 left, 8 redrawn
+  enter core: no layer
+  restore babylon: 2 left, 2 restored, 6 redrawn
+  restore core: no layer
+  settled babylon: 6 left, 4 redrawn
+  settled core: no layer
+  redrawn: babylon seen, core NOT SEEN
+  restored: babylon seen, core NOT SEEN
+  left: babylon seen, core NOT SEEN
+assumed: the core's maps are the frame graph's targets labelled <pass>/target/shadow.cascades, shadow.spot and shadow.point (graph/names.rs), one texture each, layered as names.rs says (cascades light-major, six point faces a light in WebGPU's order)
+assumed: the core numbers its shadowed lights of a kind in the World's order (GameObject.findObjectsOfType(Light)), its cascaded suns the first Graphics.tier.cascadedLights directional lights that cast
+assumed: the core stores a map's rows as its other targets, row 0 at the top of the light's view (Babylon's layers, drawn upside down on WebGPU, are turned to match)
+assumed: the core writes the depth convention Babylon's maps hold (depth32float, the same near and far; not reversed unless Babylon's is) and a point face's normalised distance in red as Babylon's depth shader does
+assumed: the core restores a kept layer by a copy into it from shadow.cascades.saved or shadow.point.saved (ruling R80), or by a pass that samples one, and clears a layer it draws again
+assumed: the core draws a local light's map whether or not its light reaches the camera's view, as Babylon's path does
+
+targets: 18 above the noise floor, 30 missing on the core's side
+DONE: every load ran; the rows above are recorded, not gated (CM1's exit check is judged at wave 4)
