@@ -137,6 +137,81 @@ The log of [the core frame's plan](2026-12-core-frame.md). The log of stages (a)
   at a time and another waits. Prepared (hidden) Worlds and several Worlds on one page need either a core a World or
   several Worlds in one core; the design does not say which.
 
+## CM1, wave 2 (2026-12-25)
+
+- **The review's fixes, merged** (`cm1/w1-fixes-rust`, `cm1/w1-fixes-ts`; every claim held when the agents
+  checked it first). The template applies `uv_transform`, binds a sampler a texture, has `VERTEX_COLOR` and
+  `NORMAL_MAP_GREEN_DOWN` variants (400 variants, was 136), a dielectric default, and the new material column
+  `f0_factor` (revision 8 amended in place; `ABI_VERSION` `0xd0f4312b`). A surface that finds the core busy
+  waits for it; a refused frame says so once a status; the path guard walks every dynamic import of a registering
+  file; the World scan allocates nothing and forgets a released World. About 2 and 2.5 human-days.
+- **First batch, merged:** F4 light rows (Sonnet; 2.5 human-days against 3 raw), C7b's lists half (1 against 1.5),
+  C9 frame stats (2 against 3), C10 Babylon's capture arm (3 against 4; nothing run in a browser yet), D11a′ the
+  tone map (2.5 against 2), D23 present (4 against 4.9), F3 the World's rows (2.5 against 8; one Sonnet leaf, the
+  LOD rows, reviewed by its lead). Running: C15's host half, and the early starts D1 and D2.
+- **What the merges needed from the coordinator.**
+  - *Registrations moved to `frame/parts.ts`*, imported where a World's surface is chosen
+    (`createRenderSurface.ts`). In `hooks.ts` every test of the surface got the real parts beside its own (a
+    one-part slot threw, a row writer ran twice). A test that loads the engine now relies on the engine's parts;
+    a test of a surface alone fills the slots. The path guard walks from `parts.ts` too. Cost: `hooks.ts` and
+    `parts.ts` are in the main chunk (slots and lambdas; each part's module still loads on demand).
+  - *A whole-frame host asks for the core's stages* (`CoreHost.beginFrame`): without it no light list was built
+    on a core frame (F4's finding).
+  - *Pass timings to the results ring* (C9's Rust half): `passes::timing_tag(frame, name)` in a timed pass's
+    tag; `execute_frame` drains the device's timings into `PassTime` records dated by the frame they ran in.
+    The colour stub, the tone map and present are timed. On the null device's clock `Graphics.frameStats` reads
+    `gpuMs` 0.03 and three passes of 0.01 ms (the placeholder test is real now).
+  - *The dispatcher begins the present surface before the passes declare* (`present::begin`: the surface's size
+    to the graph, the layout on this device); the surface releases its present surface in the core when its device
+    is lost (D23's finding: the core kept a dead entry beside the replacement's).
+  - *Tests that met at the merge:* present's tests named the tone map's stub label and counted one pipeline and
+    two skipped draws; beside the real tone map they are `tonemap/draw/finish`, two pipelines, and four then two
+    skipped draws (the tone map's layout is made in its first `execute`, so it draws from frame 3, present from
+    frame 2). The packet test's seed moved with the new column (12, was 11). `cargo fmt -p` reformats files it was
+    not asked about: only the changed files were kept.
+- **Checks on the merged result** (`4d0b393b1`): Rust 645 pass, 0 fail, 1 ignored, 131 targets, no `^error`;
+  module Node tests 39 pass; `build.mjs --check` hash ok; `tsc` clean; Vitest `src/engine/render/core` with the
+  surface chooser's test and the path guard 43 files, 295 pass (the whole `src/engine/render` folder with five
+  guards ran before F3's merge: 327 files, one failure since fixed). Modules: `myco_render.wasm` 673,462 bytes
+  (216,566 brotli), `myco_render_null.wasm` 538,493 (173,965), `myco_render_page.wasm` 50,618 (20,520).
+- **The smoke spec on the GPU (Chromium): 2 passed.** The first run in which the core frame issues GPU commands.
+  With the switch on the game view is the core's own picture: more than 99% of its pixels black (the scene colour
+  cleared, tone-mapped, drawn over the canvas; the control with the switch off shows Babylon's scene), the device
+  stays ready, no WebGPU validation message, no error, and `Graphics.frameStats.passMs` has `core / colour`,
+  `core / tonemap` and `core / present`. With F3's rows registered the playground's meshes, cameras and lights
+  reach the core on a real device and the spec still passes.
+  - *Not shown yet:* `gpuMs` above zero. It read 0: a clear and two fullscreen triangles take less than Chrome's
+    100 µs rounding. The geometry pass's draws (wave 3) are what it can show; the assertion says so.
+  - *Two slips of the spec itself, fixed:* its WebGPU pattern matched Babylon's "WebGPU1 engine" banner; and the
+    wrong assumption above.
+- **F3's G7 measurement** (null device, 1000 renderers, 3 meshes, 2 cameras, no LOD group): first frame 25 ms, a
+  steady frame 0.060 ms for sync and render. With the lists merged its oracle test reads 3 ranges and 7 instances
+  for its scene.
+- **Carried to later tasks** (each goes into the brief of the task named):
+  - *Wave 3, the geometry pass (C7b):* the lists follow a view's layers and `hidden` inputs, not the cull's answer,
+    so everything on a camera's layers is drawn (the GPU clips; the picture is right, the time is not): feed the
+    cull's answer in. The material uniform is read by the vertex stage (its layout entry is visible to both
+    stages). `drawCalls` and `triangles` count only the cascades: the geometry pass counts its own. A mesh
+    vertex layout with colours before `VERTEX_COLOR` can be used. The "meshes" row of the cannot-draw table stays
+    until the pass draws.
+  - *The next layout change (one batch, with wave 3's):* view columns `tone_curve` and a camera's `exposure`
+    (the tone map draws AgX with the frame's exposure for every camera; Babylon's are a camera's, and a camera
+    with no post component uses no curve, so the playground differs until then); `shadersMade`; a texture
+    rotation; the core's LOD answer for scripts (`currentLevel`, "lodCulled", "occluded").
+  - *F5 or the light rig:* the default sun and ambient a World with no lights gets; IES peak candela; area lights
+    (D9″).
+  - *CM2, device loss (C17):* no hook tells a row writer of a replaced device, so mesh bytes are not sent again; a
+    waiting surface holds its WebGPU device; the failed re-attach has no test; `CoreRenderHost`'s and
+    `coreFeatures`' said-once flags do not reset for the next World.
+  - *The surface (coordinator, before the wave's end):* `cpuMs`, `frameMs`, the sync and submit times and the
+    sizes in `Graphics.frameStats` come from the surface's own clock and present's size; scripts' visibility
+    reads the core's answer (`meshRenderer.ts`, F3's `coreVisibility`).
+  - *Present:* a camera's rectangle is `View.rect`; dynamic resolution below 1 is not handled; the null device
+    records no viewport or scissor, so no test checks a camera's rectangle on the surface (the maths is unit
+    tested). The tone map could take its layout in a `begin` like present's and draw a frame sooner.
+  - *C10:* Babylon's scene colour is found by a rule (the largest half-float texture the finish samples), not a
+    label; its run needs `npm run build` and an exported playground first.
+
 ## Lessons
 
 - **Check that every test target printed a result.** A target that aborts (an allocation refused, a stack
