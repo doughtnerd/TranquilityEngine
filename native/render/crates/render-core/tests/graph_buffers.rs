@@ -283,18 +283,15 @@ fn a_buffer_used_as_a_texture_a_texture_as_a_buffer_or_a_buffer_ill_declared_is_
             GraphErrorKind::WrongResourceKind,
         ),
         (
-            "a buffer copied",
+            // (a buffer copied into a buffer was this case until the device had a buffer copy: CM3's seam S0b,
+            // `graph_compute.rs`)
+            "a texture read back",
             |graph| {
                 graph
                     .add_pass("p")
-                    .create_buffer("b", BufferDecl::new(16))
-                    .upload("b");
-                graph
-                    .add_pass("q")
-                    .work(PassWork::Copy)
-                    .create_buffer("c", BufferDecl::new(16))
-                    .copy_from("b")
-                    .copy_to("c");
+                    .create("t", TextureDecl::surface(TextureFormat::Rgba8Unorm))
+                    .colour("t", ColorLoad::Clear([0.0; 4]), true);
+                graph.add_pass("q").work(PassWork::Copy).readback("t");
             },
             GraphErrorKind::WrongResourceKind,
         ),

@@ -14,6 +14,10 @@
 //! - **Through the GPU context.** Modules and pipelines are made with `GpuContext::shader` and
 //!   `GpuContext::render_pipeline`, under the source's three-part label (ruling R24).
 //!
+//! - **Compute pipelines too** (CM3, seam S0b): a kernel is a key of the same key space, made with
+//!   `GpuContext::compute_pipeline`, paced, counted and warmed with the render pipelines, and taken with
+//!   [`Pipelines::resolve_compute`]; why one key space and not two heads [`manager`].
+//!
 //! **In a frame.** [`reserve`] (in `frame_begin`) makes room; [`run`] (in `plan`, after the GPU context, before the
 //! passes; timed as [`crate::frame::Stage::Pipeline`], `PlanSummary.stage_us_more[5]`) sets the frame's budget from
 //! the gap since the last frame and publishes the last frame's counts in [`PipelineOut`]; a pass asks for its keys
