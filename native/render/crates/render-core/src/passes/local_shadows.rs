@@ -104,6 +104,7 @@ use render_device::{
 };
 
 use super::scene::{bytes_of, draws_of, fill, room};
+use super::shadows::{clear_layers, Cleared};
 use super::{shader, CoreFrame};
 use crate::gpu::{BindEntry, Label, PooledBuffer};
 use crate::graph::{self, names, GraphState, PassId, PassWork, Phase, Subresource};
@@ -127,6 +128,9 @@ const NAME: &str = keys::Pass::LocalShadows.name();
 const SPOT_LABEL: &str = "localShadows/casters/spot";
 const POINT_LABEL: &str = "localShadows/casters/point";
 const ENCODER_LABEL: &str = "localShadows/casters/maps";
+/// A new array's layer cleared with nothing drawn (`shadows::clear`), as the device labels it.
+const CLEAR_SPOT_LABEL: &str = "localShadows/clear/spot";
+const CLEAR_POINT_LABEL: &str = "localShadows/clear/point";
 /// What a drawn layer's depth is cleared to: the far depth (depth 0 to 1, tested less-or-equal).
 const CLEAR_DEPTH: f32 = 1.0;
 /// What a drawn point face is cleared to: Babylon's `clearOne` (the farthest distance in red).
@@ -182,6 +186,8 @@ struct Step {
     /// The light's row and the face (0 for a spot light): what the plan forgets.
     light: u32,
     face: u8,
+    /// The layer of its array it draws or copies into.
+    layer: u32,
     kept: Kept,
     /// Some of its draws had no room in the frame's list.
     full: bool,
@@ -252,6 +258,9 @@ pub struct LocalShadowsState {
     /// The faces (light row, face) whose rows `setup` left out of the graph this frame for want of room (the module's
     /// notes, "Room"): what `execute` tells the plan to forget.
     deferred: Vec<(u32, u8)>,
+    /// The layers of `shadow.spot` and `shadow.point` this frame declares, 0 for an array it does not: on an array's
+    /// first frame `execute` clears each layer its draws do not (`shadows::clear`: a layer never drawn reads as lit).
+    layers: [u32; 2],
 }
 
 impl Default for LocalShadowsState {
@@ -276,6 +285,7 @@ impl Default for LocalShadowsState {
             instance_count: 0,
             commands: Vec::new(),
             deferred: Vec::new(),
+            layers: [0; 2],
         }
     }
 }
@@ -313,6 +323,7 @@ struct Columns<'a> {
     pass_source_layer: &'a [u16],
     pass_load: &'a [u8],
     view_light: &'a [u32],
+    view_layer: &'a [u8],
     view_flags: &'a [u16],
     view_map_size: &'a [u16],
     view_projection: &'a [[f32; 16]],
@@ -395,6 +406,7 @@ fn columns(rows: &Rows) -> Columns<'_> {
             pass_source_layer: &passes.column(Pass::source_layer)[..pass_rows],
             pass_load: &passes.column(Pass::load_mask)[..pass_rows],
             view_light: &views.column(CascadeView::light)[..view_rows],
+            view_layer: &views.column(CascadeView::layer)[..view_rows],
             view_flags: &views.column(CascadeView::flags)[..view_rows],
             view_map_size: &views.column(CascadeView::map_size)[..view_rows],
             view_projection: &views.column(CascadeView::view_projection)[..view_rows],
@@ -802,6 +814,7 @@ pub fn setup(
     state.instance_base = 0;
     state.instance_count = 0;
     state.deferred.clear();
+    state.layers = [0; 2];
     let rows = Rows::of(frame);
     let c = columns(&rows);
     let maps = Maps::of(&c);
@@ -809,6 +822,7 @@ pub fn setup(
         return;
     }
     let (spot_layers, point_layers) = (maps.spots, maps.points * FACES);
+    state.layers = [spot_layers, point_layers];
 
     // the instances the draw rows draw, uploaded once
     let spans = frame.casters.spans();
@@ -913,6 +927,7 @@ pub fn setup(
             name: 0,
             light,
             face: if point { (target % FACES) as u8 } else { 0 },
+            layer: target,
             kept: Kept::Nothing,
             full: false,
             over: false,
@@ -1325,15 +1340,82 @@ pub fn execute<D: Device>(state: &mut LocalShadowsState, frame: &mut CoreFrame<'
         frame.frame.shadow_plan.forget_local(light, face);
     }
     state.deferred.clear();
+    let cleared = clear_new(state, frame);
     if state.steps.is_empty() {
-        return Status::Ok;
+        return cleared;
     }
     let status = perform(state, frame);
+    let status = if cleared != Status::Ok {
+        cleared
+    } else {
+        status
+    };
     if status != Status::Ok {
         // a refused device: nothing the frame drew or restored is counted on
         for step in &state.steps {
             if step.kept != Kept::Nothing {
                 frame.frame.shadow_plan.forget_local(step.light, step.face);
+            }
+        }
+    }
+    status
+}
+
+/// A layer never drawn reads as lit (`shadows::clear`): on the first frame of `shadow.spot` or `shadow.point`, each
+/// layer this frame's draws do not clear is cleared (a spot map to the far depth, a point face to the farthest
+/// distance) and its face forgotten by the plan's cache, so a face left for a later frame or one the cache thinks it
+/// kept is drawn rather than read as shadow.
+fn clear_new<D: Device>(state: &LocalShadowsState, frame: &mut CoreFrame<'_, D>) -> Status {
+    let mut status = Status::Ok;
+    for (point, name) in [(false, names::SHADOW_SPOT), (true, names::SHADOW_POINT)] {
+        let layers = state.layers[usize::from(point)];
+        if layers == 0 || frame.graph.history_valid(name) {
+            continue;
+        }
+        let undrawn = |layer: u32| {
+            !state.steps.iter().any(|step| {
+                step.kept == Kept::Drawn
+                    && step.work != Work::Copy
+                    && (step.work == Work::Point) == point
+                    && step.layer == layer
+            })
+        };
+        let (target, value) = if point {
+            ("point", Cleared::Colour(CLEAR_DISTANCE))
+        } else {
+            ("spot", Cleared::Depth(CLEAR_DEPTH))
+        };
+        let done = clear_layers(
+            frame,
+            name,
+            layers,
+            undrawn,
+            if point {
+                CLEAR_POINT_LABEL
+            } else {
+                CLEAR_SPOT_LABEL
+            },
+            Label::new(NAME, "clear", target),
+            value,
+        );
+        if done != Status::Ok {
+            status = done;
+        }
+        // each face whose layer was cleared, by the local views that name it
+        let rows = Rows::of(frame.frame);
+        let c = columns(&rows);
+        for view in 0..c.view_flags.len() {
+            let kind = view_kind(&c, view);
+            if kind != Some(if point { Work::Point } else { Work::Spot }) {
+                continue;
+            }
+            let layer = u32::from(c.view_layer[view]);
+            if layer < layers && undrawn(layer) {
+                let face = if point { (layer % FACES) as u8 } else { 0 };
+                frame
+                    .frame
+                    .shadow_plan
+                    .forget_local(c.view_light[view], face);
             }
         }
     }
@@ -1378,6 +1460,10 @@ fn perform<D: Device>(state: &mut LocalShadowsState, frame: &mut CoreFrame<'_, D
             });
         if (step.kept == Kept::Restored || step.over) && !saved_now && !saved_held {
             forget(frame);
+            if step.kept == Kept::Restored {
+                // the cache array was made since the save (zeroed): copied, the face would read as shadow everywhere
+                continue;
+            }
         }
         if step.work == Work::Copy {
             if let Err(error) = graph::copy(frame.graph, step.pass, frame.device, encoder) {

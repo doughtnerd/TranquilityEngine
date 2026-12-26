@@ -548,6 +548,7 @@ fn four_suns_draw_their_layers_in_row_order_each_timed_by_its_place_in_light_row
 
 #[test]
 fn a_cutout_caster_tests_its_base_textures_alpha_through_its_turned_uv_set() {
+    // a tier of one cascade: the sun has a plain map (task C18)
     let mut scene = Scene::new(Tier::of(1, 1, 10));
     scene.sun(shadow_filter::PCF, 0.3, true);
     let solid = scene.opaque();
@@ -646,8 +647,11 @@ fn a_cutout_caster_tests_its_base_textures_alpha_through_its_turned_uv_set() {
             .any(|window| near(window, &want))
     });
     assert!(found, "the cutout's material record was written");
-    // drawn whole now: kept from the next frame
-    assert!(ours(&scene.frame()).is_empty());
+    // a plain map is drawn whole every frame (Babylon's `ShadowGenerator` keeps no cache), both casters each time
+    let log = scene.frame();
+    let passes = ours(&log);
+    assert_eq!(passes.len(), 1);
+    assert_eq!(passes[0].draws.len(), 2);
 }
 
 /// Whether two runs of little-endian `f32`s agree within a millionth (of the larger of 1 and the value wanted).

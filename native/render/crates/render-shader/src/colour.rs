@@ -275,7 +275,9 @@ pub mod shadows_offset {
     /// `shadow_cascades`, z its filter (`shadow_filter`: 0 PCF, 1 PCSS), w PCF's kernel (0 one tap, 1 three by three, 2
     /// five by five: Babylon's `PCF1`, `PCF3`, `PCF5`, the light's softness through `lighting.ts`' `shadowKernel`).
     pub const PARAMS: usize = 368;
-    /// `light`, four `u32`: x the light's row in the light table (14); y, z, w 0.
+    /// `light`, four `u32`: x the light's row in the light table (14); y 1 for a plain directional map (task C18: one
+    /// layer, `first_layer`, read as Babylon's `ShadowGenerator` receiver reads it, matrix 0 its transform), 0 for
+    /// cascades; z, w 0.
     pub const LIGHT: usize = 384;
 }
 
@@ -308,6 +310,8 @@ pub struct ShadowLightInputs {
     pub kernel: u32,
     /// The light's row in the light table ([`shadows_offset::LIGHT`] x).
     pub light: u32,
+    /// 1: a plain directional map, not cascades ([`shadows_offset::LIGHT`] y).
+    pub plain: u32,
 }
 
 /// The `Shadows` uniform's inputs. [`Default`]: no cascaded light, every value 0, what the colour pass writes until
@@ -386,7 +390,7 @@ pub fn pack_shadows(inputs: &ShadowsInputs, out: &mut [u8; SHADOWS_BYTES]) {
         for (k, v) in params.iter().enumerate() {
             put_at(out, at(shadows_offset::PARAMS, k), v.to_le_bytes());
         }
-        let ids = [light.light, 0, 0, 0];
+        let ids = [light.light, light.plain, 0, 0];
         for (k, v) in ids.iter().enumerate() {
             put_at(out, at(shadows_offset::LIGHT, k), v.to_le_bytes());
         }
@@ -394,8 +398,8 @@ pub fn pack_shadows(inputs: &ShadowsInputs, out: &mut [u8; SHADOWS_BYTES]) {
 }
 
 /// The `Lighting` block's [`LightingInputs::sun_shadow`] for the sun of the light table's row `sun_row`: the slot of
-/// `inputs` (the cascaded lights in use) whose light is that row, plus one; 0 when the sun has no cascades (or there is
-/// no sun row: the default rig's).
+/// `inputs` (the shadowed suns in use: cascades, or a plain map, which has one) whose light is that row, plus one; 0
+/// when the sun has no map (or there is no sun row: the default rig's).
 pub fn sun_shadow_of(inputs: &ShadowsInputs, sun_row: Option<u32>) -> u32 {
     let Some(row) = sun_row else {
         return 0;

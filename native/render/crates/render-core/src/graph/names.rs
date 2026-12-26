@@ -83,6 +83,11 @@ pub const ALL: [&str; 9] = [
 /// at least 1024 for a directional light (`src/engine/render/babylon/lighting.ts` 137 to 143); cascades are drawn
 /// into it per layer (`cascadeCache.ts`). Babylon also gives the map an `rgba16float` colour attachment that PCF and
 /// PCSS never read: the core draws depth only (the hybrid's cascade pass does, `passes/cascades.rs`).
+///
+/// It also holds the frame's plain directional maps (task C18), a layer each after the cascades'
+/// ([`shadow_cascades_with_plain`]): Babylon's `ShadowGenerator` of a directional light that is not cascaded makes a 2D
+/// `depth32float` map of the same size rule (`lighting.ts`' `localShadowMapSize`: at least 1024), which PCF and PCSS read
+/// as the cascades' are read; one array keeps the colour pass's bindings and the cascade pass's contract as they are.
 pub const SHADOW_CASCADES: &str = "shadow.cascades";
 /// The cascade cache's saved layers: what a layer's still casters drew, copied whole before movers are drawn over it
 /// and copied back to restore it (R80), `Depth32Float` at the cascades' size, one layer a saved cascade.
@@ -204,6 +209,21 @@ pub const fn shadow_cascades(map_size: u32, lights: u32, cascades: u32) -> Textu
         TextureFormat::Depth32Float,
         cascade_size(map_size),
         lights * cascades,
+    )
+}
+
+/// [`SHADOW_CASCADES`] of `cascade_layers` cascades' layers and `plain` plain directional maps' after them (task C18:
+/// a directional light that is not cascaded this frame has one layer, `render_plan::shadows::cascade_layers` on), on a
+/// tier whose shadow map size is `map_size`.
+pub const fn shadow_cascades_with_plain(
+    map_size: u32,
+    cascade_layers: u32,
+    plain: u32,
+) -> TextureDecl {
+    shadow_array(
+        TextureFormat::Depth32Float,
+        cascade_size(map_size),
+        cascade_layers + plain,
     )
 }
 
