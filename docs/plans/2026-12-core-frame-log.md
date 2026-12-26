@@ -899,8 +899,17 @@ Human-days are estimates of a person's time, not agent time.
   it sees a mover and refills every face the next frame; the core splits at once. Coordinator after the merge:
   cargo workspace 1,034 pass, 0 fail; null-device 37; layout checks 37; modules rebuilt (1,568,467 / 1,437,692 /
   85,483 bytes); tsc clean; Vitest core and guards 444.
-- **Running:** S1 (Opus: the core frame's draw and triangle stats), the smoke spec and the shadow fixture after
-  C19. **Held for the owner:** H4's commit.
+- **After C19 on a GPU:** the smoke spec 9 of 9 (1.8 min). The shadow fixture (`cm2-data/report-shadows3d.txt` and
+  `shadows3d-local-map-texels.txt`, both replaced): **the core's point face now holds the mover on its first
+  moving frame** (`enter`: 2,886 drawn texels on both sides, where the core's was 2,500) **and at `still` the
+  core leaves the spot map and the face as Babylon does** (the sequence's counts equal at `drawn`, `still` and
+  `settled`); the spot map is equal at every step. Two differences are left and in both the core holds what the
+  scene has: (1) at the later moving steps Babylon's +X face reads the still caster alone (2,500) while the core's
+  holds the mover (2,874, 2,826, 2,792): Babylon's defect or the harness's read, which H4's draw counts decide;
+  (2) at the first station Babylon's point face and spot map are empty and the core's are drawn (C19's reading:
+  Babylon keeps a face it drew while its pipelines compiled). Neither is to be matched; both go to the owner as
+  Babylon findings.
+- **Running:** S1 (Opus: the core frame's draw and triangle stats). **Held for the owner:** H4's commit.
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.

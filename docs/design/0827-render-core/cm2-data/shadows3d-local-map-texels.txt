@@ -1,11 +1,13 @@
+Drawn texels (red channel not 1) of the point light's +X face and the spot light's map, each side, each step (after C19; shadows3d fixture, load 0)
+columns: station, capture, +X face Babylon, +X face core, spot map Babylon, spot map core (the layer's state in brackets)
 scene            capture-0 babylon:0(left)  core:2929(left)  babylon:0(left)  core:4619(left)
-scene            capture-1 babylon:none  core:none  babylon:none  core:none
+scene            capture-1 babylon:0(left)  core:2929(left)  babylon:0(left)  core:4619(left)
 scene@drawn      capture-0 babylon:2929(redrawn)  core:2929(redrawn)  babylon:4619(redrawn)  core:4619(redrawn)
-scene@enter      capture-0 babylon:2886(redrawn)  core:2500(restored)  babylon:4612(redrawn)  core:4612(redrawn)
+scene@enter      capture-0 babylon:2886(redrawn)  core:2886(restored)  babylon:4612(redrawn)  core:4612(redrawn)
 scene@next       capture-0 babylon:2500(redrawn+m)  core:2792(restored)  babylon:4606(redrawn)  core:4606(redrawn)
 scene@restore    capture-0 babylon:2500(redrawn+m)  core:2874(restored)  babylon:4609(redrawn)  core:4609(redrawn)
 scene@restore#2  capture-0 babylon:2500(redrawn+m)  core:2826(restored)  babylon:4580(redrawn)  core:4580(redrawn)
 scene@settled    capture-0 babylon:2792(left)  core:2792(left)  babylon:4606(left)  core:4606(left)
-scene@still      capture-0 babylon:2792(left)  core:2792(restored)  babylon:4606(left)  core:4606(redrawn)
+scene@still      capture-0 babylon:2792(left)  core:2792(left)  babylon:4606(left)  core:4606(left)
 yaw15            capture-0 babylon:0(left)  core:2929(left)  babylon:0(left)  core:4619(left)
-yaw15            capture-1 babylon:none  core:none  babylon:none  core:none
+yaw15            capture-1 babylon:0(left)  core:2929(left)  babylon:0(left)  core:4619(left)
