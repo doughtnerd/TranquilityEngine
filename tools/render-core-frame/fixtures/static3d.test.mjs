@@ -12,7 +12,10 @@ import { loadFixture } from "./clusters3d.mjs";
 
 function size(dir) {
   let total = 0;
-  for (const e of readdirSync(dir, { withFileTypes: true })) total += e.isDirectory() ? size(join(dir, e.name)) : statSync(join(dir, e.name)).size;
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    if (e.name === ".myco") continue; // the export's build cache (ignored by git): not the fixture's
+    total += e.isDirectory() ? size(join(dir, e.name)) : statSync(join(dir, e.name)).size;
+  }
   return total;
 }
 

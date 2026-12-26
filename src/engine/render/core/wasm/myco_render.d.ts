@@ -45,6 +45,10 @@ export interface InitOutput {
     readonly asset_declare: (a: number, b: number) => number;
     readonly batch_writes: () => number;
     readonly batch_written: (a: number, b: number) => number;
+    readonly buffer_alloc: (a: number, b: number) => number;
+    readonly buffer_free: (a: number) => number;
+    readonly buffer_stage: (a: number) => number;
+    readonly buffer_write: (a: number, b: number, c: number, d: number) => number;
     readonly core_dispose: () => void;
     readonly core_init: (a: number, b: number) => number;
     readonly device_attach_null: () => number;
@@ -82,6 +86,8 @@ export interface InitOutput {
     readonly query_probe_ray_down: (a: number, b: number) => number;
     readonly query_ray: (a: number, b: number, c: number, d: number) => number;
     readonly query_rect: (a: number, b: number, c: number, d: number) => number;
+    readonly readback_request: (a: number, b: number, c: number, d: number) => number;
+    readonly readback_take: (a: number, b: number) => number;
     readonly results_ack: (a: number) => void;
     readonly results_ptr: () => number;
     readonly scene_create: (a: number) => number;
