@@ -43,8 +43,9 @@ import type { CoreDraw } from "../DrawLog";
 /**
  * The protocol's version: a worker that answers another (a stale cached chunk) is not used. 2: W4′ and W9′ (ids, sizes
  * and times with frames, visibility). 3: W5′ (`device`). 4: W11 (a frame's uploads; `framed`'s answers and draws).
+ * 5: CM3's seam S0b (a frame's buffers and readback requests among its uploads; `framed`'s readbacks).
  */
-export const WORKER_PROTOCOL = 4;
+export const WORKER_PROTOCOL = 5;
 
 /**
  * **What a frame hands the worker's core besides its rows** (task W11): the bytes the page's row writers hand the core
@@ -60,11 +61,36 @@ export const WORKER_PROTOCOL = 4;
  *   level, or a worker started again) makes one. The worker's core gives its own handle, which the worker maps the
  *   page's to in the material rows' texture columns (`workerAssets.ts`).
  * - `textureFree`: the page freed its texture `texture`: the worker frees its own.
+ *
+ * **Buffers and their readbacks** (CM3, seam S0b; `HostBuffers.ts`, `workerBuffers.ts`): the host's buffers on the
+ * core's device, named by a number of the page's own (never 0), which the worker maps to its core's handle.
+ *
+ * - `buffer`: the page's buffer `buffer`, `size` bytes with `usage` (`HostBuffers.ts`' `BUFFER_USAGE`): the worker
+ *   makes its own when it has none for that number (the first upload, or after its device was replaced), then
+ *   writes `bytes` (transferred; null: nothing) into it at byte `offset`. Sizes and offsets are multiples of 4.
+ * - `bufferFree`: the page freed its buffer `buffer`: the worker frees its own.
+ * - `readback`: `size` bytes of the page's buffer `buffer` from byte `offset`, asked for after this frame's draw (so
+ *   they are what its passes wrote), under the page's `channel`. The answer is a later `framed`'s
+ *   ({@link WorkerReadback}), or none: a readback is dropped, never late (`HostBuffers.ts`).
  */
 export type Upload =
   | { readonly kind: "mesh"; readonly mesh: number; readonly layout: number; readonly vertexBytes: number; readonly indexBytes: number; readonly bytes: ArrayBuffer }
   | { readonly kind: "texture"; readonly texture: number; readonly width: number; readonly height: number; readonly format: number; readonly mips: number; readonly mip: number; readonly bytes: ArrayBuffer }
-  | { readonly kind: "textureFree"; readonly texture: number };
+  | { readonly kind: "textureFree"; readonly texture: number }
+  | { readonly kind: "buffer"; readonly buffer: number; readonly size: number; readonly usage: number; readonly offset: number; readonly bytes: ArrayBuffer | null }
+  | { readonly kind: "bufferFree"; readonly buffer: number }
+  | { readonly kind: "readback"; readonly buffer: number; readonly offset: number; readonly size: number; readonly channel: number };
+
+/**
+ * One readback the worker's core answered (CM3, seam S0b): the bytes asked for by a `readback` upload under
+ * `channel`, in `bytes` (a buffer of their own, transferred), and the packet's frame number `frame` of the frame
+ * whose upload asked.
+ */
+export interface WorkerReadback {
+  readonly channel: number;
+  readonly frame: number;
+  readonly bytes: ArrayBuffer;
+}
 
 /**
  * **The answers a game reads of a planned frame** (task W11), from the worker's tables after its `plan`, for the page's
@@ -147,7 +173,9 @@ export type FromWorker =
    *
    * **What the page reads back** (W11): `answers`, the planned frame's visibility and LOD answers ({@link FrameAnswers};
    * transferred; null when the page gave no buffer and nothing was planned); `draws`, the frame's draws from the null
-   * build's draw log (null on the GPU build, which keeps none), for the surface's `diagnostics().draws`.
+   * build's draw log (null on the GPU build, which keeps none), for the surface's `diagnostics().draws`;
+   * `readbacks` (CM3, seam S0b), the readbacks the core answered since the last `framed`, oldest request first
+   * (null: none), each buffer transferred.
    */
   | {
       readonly type: "framed";
@@ -171,6 +199,7 @@ export type FromWorker =
       readonly buffer: ArrayBuffer;
       readonly answers: FrameAnswers | null;
       readonly draws: readonly WorkerDraw[] | null;
+      readonly readbacks: readonly WorkerReadback[] | null;
     }
   /**
    * Step 7 (W5′): the worker's device owner counted a failure (`failure`: an error no error scope caught, or a loss; a

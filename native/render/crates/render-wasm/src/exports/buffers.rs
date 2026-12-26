@@ -17,6 +17,11 @@
 //! are bytes, multiples of 4; `usage` is bits of `render_device::buffer_usage` (WebGPU's `GPUBufferUsage` values,
 //! without the map bits): a buffer written with [`buffer_write`] has `COPY_DST`, one read back has `COPY_SRC`.
 //!
+//! **The staging block.** Bytes cross in the module's memory: [`buffer_stage`] gives the address of a block the host
+//! writes a [`buffer_write`]'s bytes into and [`readback_take`] fills, on a 4-byte boundary, so a readback's bytes
+//! (after their 12-byte header) can be read as words. One block, kept at the largest size asked for until the host
+//! asks for none (`buffer_stage(0)`); its address holds until the next `buffer_stage`.
+//!
 //! **Channels.** A readback is asked for under a channel, a number that comes back with its bytes so the taker can
 //! hand them to their reader. The core's passes use the channels below [`HOST_CHANNEL`] (numbered by the kind table,
 //! seam S0c) and take those answers themselves (`Device::readback_next_in`); the host's are [`HOST_CHANNEL`] and
@@ -30,6 +35,8 @@
 //! second frame's poll.
 
 use render_device::{BufferDesc, BufferId, Device, DeviceError, ReadbackDesc};
+
+use render_core::address;
 
 use crate::{bytes, bytes_mut, with, Instance, Status};
 
@@ -67,12 +74,15 @@ struct Slot {
 #[derive(Debug)]
 pub(crate) struct HostBuffers {
     slots: [Slot; HOST_BUFFERS],
+    /// The staging block ([`buffer_stage`]): words, so its address is on a 4-byte boundary.
+    stage: Vec<u32>,
 }
 
 impl Default for HostBuffers {
     fn default() -> Self {
         HostBuffers {
             slots: [Slot::default(); HOST_BUFFERS],
+            stage: Vec::new(),
         }
     }
 }
@@ -104,6 +114,35 @@ fn status_of(error: DeviceError) -> Status {
         DeviceError::BadHandle | DeviceError::BadDescriptor => Status::BadArgument,
         _ => Status::Device,
     }
+}
+
+/// The most [`buffer_stage`] gives: the largest host buffer, or the largest readback with its header.
+pub const STAGE_BYTES_MOST: u32 = HOST_BUFFER_BYTES_MOST;
+
+/// `buffer_stage(len) -> u32` (A1): the address of at least `len` bytes in the module's memory, on a 4-byte
+/// boundary, for the bytes of a [`buffer_write`] or the answer of a [`readback_take`]. The block is kept, and only
+/// grows, until `buffer_stage(0)` gives it back; its address holds until the next `buffer_stage`. Returns 0 when
+/// refused (no core, more than [`STAGE_BYTES_MOST`], no memory) and for a `len` of 0.
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn buffer_stage(len: u32) -> u32 {
+    with(0, |i| {
+        let stage = &mut i.buffers.stage;
+        if len == 0 {
+            *stage = Vec::new();
+            return 0;
+        }
+        let words = len.div_ceil(4) as usize;
+        if len > STAGE_BYTES_MOST {
+            return 0;
+        }
+        if stage.len() < words {
+            if stage.try_reserve_exact(words - stage.len()).is_err() {
+                return 0;
+            }
+            stage.resize(words, 0);
+        }
+        address(stage.as_mut_ptr())
+    })
 }
 
 /// `buffer_alloc(bytes, usage) -> u32` (A2): a buffer of `bytes` bytes (a multiple of 4, at most

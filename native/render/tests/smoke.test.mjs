@@ -65,6 +65,13 @@ const PLAIN_EXPORTS = [
   // the core's texture table (C15's texture half; listed by layout revision 9)
   "texture_stage",
   "texture_free",
+  // the host's buffers on the device and their readbacks (CM3, seam S0b)
+  "buffer_stage",
+  "buffer_alloc",
+  "buffer_write",
+  "buffer_free",
+  "readback_request",
+  "readback_take",
   "shader_register",
   "shader_layout",
   "pipeline_request",

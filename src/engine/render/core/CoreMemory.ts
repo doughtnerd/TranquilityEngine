@@ -90,10 +90,30 @@ interface Revision7Calls {
 }
 
 /**
+ * The host's buffers on the core's device and their readbacks (CM3, seam S0b; `render-wasm/src/exports/buffers.rs`,
+ * which gives each call's contract), with their arguments named. Sizes and offsets are bytes, multiples of 4; a
+ * status is a `STATUS_*`. `HostBuffers.ts` is their caller.
+ */
+export interface BufferCalls {
+  /** A1: the address of at least `length` bytes on a 4-byte boundary, kept until the next call; 0: refused, or `length` 0 (which gives the block back). */
+  buffer_stage(length: number): number;
+  /** A2: a buffer of `bytes` bytes with `usage` (bits of WebGPU's `GPUBufferUsage` but the map bits); its handle, 0 when refused. */
+  buffer_alloc(bytes: number, usage: number): number;
+  /** A2: `length` bytes at `ptr` into buffer `buffer` at byte `offset`; a status. */
+  buffer_write(buffer: number, offset: number, ptr: number, length: number): number;
+  /** A2: destroys buffer `buffer`; a status. */
+  buffer_free(buffer: number): number;
+  /** A2: asks for `bytes` bytes of buffer `buffer` from byte `offset`, answered a later frame under `channel`; a status. */
+  readback_request(buffer: number, offset: number, bytes: number, channel: number): number;
+  /** A0: the oldest answered readback into the `capacity` bytes at `outPtr` (a 12-byte header, then its bytes); the bytes it takes in all, 0: none. More than `capacity`: not taken. */
+  readback_take(outPtr: number, capacity: number): number;
+}
+
+/**
  * Every export of the module (`api-and-models.md` section 5.1), by its name there. A pointer comes back as the
  * signed `i32` WebAssembly returns: read it with `>>> 0`.
  */
-export type CoreCalls = Pick<Omit<Raw, keyof GlueCalls | keyof Revision7Calls> & GlueCalls & Revision7Calls, ExportName>;
+export type CoreCalls = Pick<Omit<Raw, keyof GlueCalls | keyof Revision7Calls | keyof BufferCalls> & GlueCalls & Revision7Calls & BufferCalls, ExportName>;
 
 /** A generated table: an entry of `TABLES`. */
 export type CoreTable = (typeof TABLES)[number];

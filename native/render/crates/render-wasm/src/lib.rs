@@ -53,8 +53,8 @@
 //! `render-null`). Each is a stub until its task fills its own file.
 //!
 //! **Host buffers and readbacks** (CM3, seam S0b; in no section of the design): `buffer_alloc`, `buffer_write`,
-//! `buffer_free`, `readback_request` (each A2) and `readback_take` (A0), in `exports/buffers.rs`, which says why the
-//! host has them.
+//! `buffer_free`, `readback_request` (each A2), `buffer_stage` (A1) and `readback_take` (A0), in
+//! `exports/buffers.rs`, which says why the host has them.
 //!
 //! Not in section 5.1 and added here: `args_ptr`, `table_capacity`, `table_stale` and `frame_open` (below). In section 5.1 and not here:
 //! `device_attach_native`, which is the native host's (`render-capi`, section 5.3), not this module's.
@@ -108,8 +108,8 @@ pub use exports::warm::{warm_progress, warm_request};
 
 // Host buffers and their readbacks (CM3, seam S0b).
 pub use exports::buffers::{
-    buffer_alloc, buffer_free, buffer_write, readback_request, readback_take, HOST_BUFFERS,
-    HOST_BUFFER_BYTES_MOST, HOST_CHANNEL, READBACK_HEADER_BYTES,
+    buffer_alloc, buffer_free, buffer_stage, buffer_write, readback_request, readback_take,
+    HOST_BUFFERS, HOST_BUFFER_BYTES_MOST, HOST_CHANNEL, READBACK_HEADER_BYTES, STAGE_BYTES_MOST,
 };
 
 /// The source hash `build.rs` embedded.

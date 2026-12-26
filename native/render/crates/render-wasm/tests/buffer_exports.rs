@@ -4,7 +4,7 @@
 //!
 //! A native test cannot hand an export an address of its own memory (they are the module's 32-bit addresses), so the
 //! bytes a write gives and a take hands over are the host's tests' through the null build of the module
-//! (`src/engine/render/core/Readbacks.test.ts`); here: the handles, what is refused, and when an answer waits
+//! (`src/engine/render/core/HostBuffers.test.ts`); here: the handles, what is refused, and when an answer waits
 //! (`readback_take` with no room says how many bytes wait and takes nothing).
 
 use render_wasm::Status;
@@ -12,12 +12,12 @@ use render_wasm::Status;
 /// `render_device::buffer_usage`'s bits (WebGPU's).
 const COPY_SRC: u32 = 0x0004;
 const COPY_DST: u32 = 0x0008;
-const STORAGE: u32 = 0x0080;
 
 #[test]
 fn before_core_init_a_status_says_so_and_a_handle_or_a_count_is_zero() {
     let not_initialised = Status::NotInitialised.code();
     assert_eq!(render_wasm::buffer_alloc(64, COPY_SRC), 0);
+    assert_eq!(render_wasm::buffer_stage(64), 0);
     assert_eq!(render_wasm::buffer_write(1, 0, 0, 0), not_initialised);
     assert_eq!(render_wasm::buffer_free(1), not_initialised);
     assert_eq!(render_wasm::readback_request(1, 0, 4, 0), not_initialised);
@@ -38,6 +38,17 @@ fn without_a_device_no_buffer_is_made_and_nothing_is_asked() {
     );
     assert_eq!(render_wasm::buffer_free(1), Status::BadArgument.code());
     assert_eq!(render_wasm::readback_take(0, 0), 0);
+    // the staging block is the module's memory, with or without a device: on a 4-byte boundary, kept while it is
+    // large enough, given back for a length of 0, refused past its most
+    let block = render_wasm::buffer_stage(100);
+    assert_ne!(block, 0);
+    assert_eq!(block % 4, 0);
+    assert_eq!(render_wasm::buffer_stage(40), block);
+    assert_eq!(render_wasm::buffer_stage(0), 0);
+    assert_eq!(
+        render_wasm::buffer_stage(render_wasm::STAGE_BYTES_MOST + 1),
+        0
+    );
     render_wasm::core_dispose();
 }
 
@@ -45,6 +56,8 @@ fn without_a_device_no_buffer_is_made_and_nothing_is_asked() {
 mod on_the_null_device {
     use super::*;
     use render_wasm::{HOST_BUFFERS, HOST_BUFFER_BYTES_MOST, HOST_CHANNEL, READBACK_HEADER_BYTES};
+
+    const STORAGE: u32 = 0x0080;
 
     fn core() {
         assert_eq!(render_wasm::core_init(0, 0), Status::Ok.code());
