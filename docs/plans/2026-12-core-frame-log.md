@@ -631,8 +631,59 @@ table is full at 32 columns and needs no split:** later per-view inputs go to `V
 - **Wave 1 running (nine agents):** F7, H1, F9 (from `241e1525e`), F8, C17, D1b, V1, W4′ with W9′, F8h (from
   `ce06be127`).
 
+### CM2, wave 1 merged (2026-12-26 to 27)
+
+Human-days are estimates of a person's time, not agent time.
+
+- **F9, the timing station** (about 4): two Worlds in one page through what the engine has (`engine.createWorld`,
+  `_attachView`, `_freezeWorld`), no engine change; ABBA blocks of 60 frames, 15 settle frames, a Babylon A/A and the
+  A/B run both ways (the core cannot sit in both slots: one core a page), a fallback by page loads. **Not run yet.**
+- **H1, the harness's shadow maps** (about 2): layers found by GPU label on both sides, each layer's state (redrawn,
+  restored, left) read from the GPU calls seen, a cache sequence driven through the public API, the `shadows3d`
+  fixture. **Run once: Babylon's side captures 10 layers, the sequence shows all three states, equal across loads.**
+- **F7, a lost device** (about 4) **and its fix** (about 1.5): three gaps closed (old-generation pipelines were asked
+  again and raised core error 7; mesh bytes and texture levels were never sent again). The smoke case then found
+  what the null device could not: in the first frame on a new device the scene passes asked keys of the dead
+  layouts. Fixed (`Pipelines::request_on` with the layouts' epoch), and **the null device now refuses a dead or
+  foreign layout**, so this class fails in unit tests.
+- **F8h, the host's shadow inputs** (about 1; Sonnet): the tier's settings, the cascaded flag by a rule now shared
+  with Babylon's path (`render/lights/cascadedLights.ts`), the lights' shadow columns, `shadow_distance` always
+  written, pass names `core / shadow<i>`. Left: Babylon lowers the cascaded lights to 1 on a device with few
+  inter-stage variables; the core host does not.
+- **D1b, the graph's rest** (about 5): the dispatcher follows the graph's order (a module runs once at its first
+  running pass; one that declared nothing does not run), buffers, the resolve target, a resource's instance per view.
+- **W4′ with W9′** (about 6): at most two frames in flight (the design's figure, Unreal's and Unity's practice), the
+  worker draws one frame an animation frame and answers after the GPU finished, a waiting frame does no work on the
+  page; resize carried with a frame so no stretched or cleared buffer shows; input needed no change. `workerMs` is
+  in diagnostics, not `frameStats` (a public key needs a record).
+- **V1, a camera's own targets** (about 2.5): an overlapping canvas view draws into targets of its rectangle's size
+  and the present composes in camera order; split screen shares. **Run on a GPU on `cameras3d`: both insets draw.**
+  Left for the follow-up (V1b, running): the rectangle's rounding is a pixel off Babylon's, the no-background
+  overlay is 13 % wider than Babylon's (one side projects with the canvas's aspect), the cap of four, the warning.
+- **C17, the cascade pass** (about 4) **and F8, the plan's shadow stage** (about 5): F8's matrices and splits equal
+  Babylon's bit for bit on 39 oracle cases (it ported Babylon's f32 matrix operations and fdlibm `pow` to get
+  there); the cache's rules ported. C17 found the contract's header had kinds 5 and 6 swapped against the ABI (both
+  followed the ABI). **Merged together, 10 of C17's 11 tests fail** (its hand-written rows against the plan that now
+  owns them): the join task J1 is running, with the device epoch reaching the plan a frame late and the
+  moving-casters feed a frame late.
+- **Checks through the wave:** each merge batch green but for the lost-device case until its fix; modules now
+  1,475,238 / 1,344,870 / 50,522 bytes (the plan's shadow stage and the cascade pass added about 106 KB).
+- **A recurring flake under load:** `coreFrameWorld.test.ts` "runs 100 frames" (three agents saw it once each) and
+  the steady-frame allocation tests (`meshesSteadyFrame`, `lightRows`): they pass alone. A second milestone end
+  with them makes them a work item.
+- **Wave 2 running:** J1 (the shadow join), V1b with C-f, W5′, W2. **Waiting on J1:** C7a, D7′.
+- **Not cleaned up:** the worktrees and branches of the last three merged agents (a broad branch delete was refused;
+  nothing was deleted). They are merged and can be removed.
+
 ## Lessons
 
+- **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
+  each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
+  commits one failing end-to-end test both tasks must turn green.
+- **A contract's prose and its constants can disagree** (kinds 5 and 6). Briefs say: the named constants win.
+- **The null device must refuse what a real device refuses** (dead layouts): a smoke case found in two minutes what
+  the unit tests had passed.
+- **Never delete branches by a pattern** in a repository other sessions share: by exact name only.
 - **A fixture that uses only what a milestone draws** (the studio light off, no post) turned a comparison that
   could not tell a missing feature from a defect into one that found two defects in an hour (the clear colour's
   space, the normal map's frame). Each later milestone gets its fixture with its first wave, not at its exit.
