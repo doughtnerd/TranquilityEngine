@@ -2,7 +2,7 @@
 // invalidated, only when the light moved or changed; nothing allocated in a steady frame), and a light's sphere as a
 // view sees it (the slot rule's candidates and marking's tile rectangles).
 import { describe, expect, it } from "vitest";
-import { allocationsIn } from "../../tests/allocationProfile";
+import { steadyAllocations } from "../../tests/allocationProfile";
 import { LOCAL_MAX_RANGE, localScreenRect, VsmLocalLights, VsmLocalMaps, VsmViewLocals } from "./locals";
 import { SLOT_METHOD } from "../lights/virtualShadowRules";
 import { LOCAL_NEAR, LOCAL_POSE, localTexel, pointClip, POINT_FACE_ANGLE, spotClip } from "./pageMath";
@@ -104,23 +104,16 @@ describe("VsmLocalMaps (ADR 0782 §1, wave 4)", () => {
     const maps = new VsmLocalMaps();
     // As the renderer gives them: each light's fields written into the maps' pose, one moving every frame.
     const lights = [spot({ normalBias: 0.03 }), point(), spot({ id: 4, x: 9, normalBias: 0.1 }), spot({ id: 5 })];
+    let n = 0;
     const run = () => {
-      for (let i = 0; i < 200; i++) {
-        maps.begin();
-        lights[3]!.x = i * 0.01;
-        for (let j = 0; j < lights.length; j++) give(maps, lights[j]!);
-        maps.end();
-        maps.indexOf(5);
-      }
+      maps.begin();
+      lights[3]!.x = (n++ % 200) * 0.01;
+      for (let j = 0; j < lights.length; j++) give(maps, lights[j]!);
+      maps.end();
+      maps.indexOf(5);
     };
-    for (let i = 0; i < 20; i++) run();
-    let found = await allocationsIn(/vsm\/(locals|pageMath)\.ts|locals\.test\.ts/, run);
-    for (let i = 0; i < 4 && found.length; i++) {
-      await new Promise((r) => setTimeout(r, 50));
-      for (let j = 0; j < 5; j++) run();
-      found = await allocationsIn(/vsm\/(locals|pageMath)\.ts|locals\.test\.ts/, run);
-    }
-    expect(JSON.stringify(found)).toBe("[]");
+    for (let i = 0; i < 4000; i++) run();
+    expect(await steadyAllocations(/vsm\/(locals|pageMath)\.ts|locals\.test\.ts/, run, { tries: 40 })).toEqual([]);
   });
 });
 
@@ -239,21 +232,14 @@ describe("VsmViewLocals (ADR 0782 §7)", () => {
     const list: [number, number, number, number, number][] = [];
     for (let i = 0; i < 24; i++) list.push([i, i - 12, 0, 8 + i, 2]);
     lights(list, table);
+    let n = 0;
     const run = () => {
-      for (let i = 0; i < 200; i++) {
-        table.poses[LOCAL_POSE.X] = (i % 7) * 0.1;
-        v.update(table, VP, VIEW, EYE);
-        v.texels(1280, 720);
-      }
+      table.poses[LOCAL_POSE.X] = (n++ % 7) * 0.1;
+      v.update(table, VP, VIEW, EYE);
+      v.texels(1280, 720);
     };
-    for (let i = 0; i < 20; i++) run();
-    let found = await allocationsIn(/vsm\/locals\.ts|virtualShadowRules\.ts|lightRules\.ts/, run);
-    for (let i = 0; i < 4 && found.length; i++) {
-      await new Promise((r) => setTimeout(r, 50));
-      for (let j = 0; j < 5; j++) run();
-      found = await allocationsIn(/vsm\/locals\.ts|virtualShadowRules\.ts|lightRules\.ts/, run);
-    }
-    expect(JSON.stringify(found)).toBe("[]");
+    for (let i = 0; i < 4000; i++) run();
+    expect(await steadyAllocations(/vsm\/locals\.ts|virtualShadowRules\.ts|lightRules\.ts/, run, { tries: 40 })).toEqual([]);
   });
 });
 

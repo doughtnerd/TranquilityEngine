@@ -4,7 +4,7 @@
 // bits. The levels the core selects from these rows are held against the visibility service's through the mesh
 // feature in `babylon/coreLodSelect.test.ts`. A frame's writes allocate nothing.
 import { afterEach, describe, expect, it } from "vitest";
-import { allocationsIn } from "../../tests/allocationProfile";
+import { steadyAllocations } from "../../tests/allocationProfile";
 import { LOD_GROUP, LOD_GROUP_FLAGS, TIER_FLAGS } from "./abi";
 import { CoreHost, type FrameCapacities, type FrameInputs } from "./CoreHost";
 import { LOD_GROUP_LEVELS, LodWriter, lodGroupRow, type LodFrameInputs } from "./LodWriter";
@@ -101,9 +101,7 @@ describe("LodWriter", () => {
       }
     };
     frame(write); // the frame's views are bound
-    const allocated = await allocationsIn(/render\/core\/LodWriter\.ts/, () => {
-      for (let i = 0; i < 400; i++) write();
-    }, { tries: 40 });
+    const allocated = await steadyAllocations(/render\/core\/LodWriter\.ts/, write, { tries: 40 });
     expect(allocated).toEqual([]);
   }, 120_000);
 });

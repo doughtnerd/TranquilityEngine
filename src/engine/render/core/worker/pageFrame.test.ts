@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { World } from "../../../core/World";
 import { World as WorldClass } from "../../../core/World";
 import { Assets, Engine, GameObject, SceneManager } from "../../../index";
-import { allocationsIn } from "../../../tests/allocationProfile";
+import { steadyAllocations } from "../../../tests/allocationProfile";
 import { Camera } from "../../camera";
 import { Graphics } from "../../Graphics";
 import { MeshRenderer } from "../../meshRenderer";
@@ -227,18 +227,14 @@ describe("the page half of a World drawn in a worker, through the page-side modu
       // The packet's copy, in one sample: what the builtins `collect` calls allocate for it (a typed array's constructor,
       // `subarray`: builtins have no script, so their bytes are their own, under their caller's name). One sample, because
       // an optimised frame elides a view that does not escape, so a later sample would not see one made each frame.
-      const copy = await allocationsIn(/^$|render\/core\/worker\/packetFeed\.ts/, () => {
-        for (let i = 0; i < 200; i++) frame();
+      // Only the builtins under `collect`: the entries the sample keeps are those whose caller is `packetFeed.ts:collect`.
+      const builtins = await steadyAllocations(/^$|render\/core\/worker\/packetFeed\.ts/, frame, {
+        frames: 200,
+        ignore: /^(?!:[^:]*:[0-9]+ <- packetFeed\.ts:collect:)/,
       });
-      // Less than the smallest object a frame: a view made each frame is 200 of them (some 13 KB or more), while V8
-      // now and then charges a builtin under `collect` a few hundred bytes once (inline-cache data as the frame is
-      // optimised: about one run in ten showed 976 bytes under `get length`), which is not the packet's path.
-      const builtins = copy.filter(([at]) => /^:[^:]*:[0-9]+ <- packetFeed\.ts:collect:/.test(at));
-      expect(builtins.reduce((sum, [, bytes]) => sum + bytes, 0), JSON.stringify(builtins)).toBeLessThan(200 * 16);
+      expect(builtins).toEqual([]);
       // The page half's own code, once optimised (as the engine's other zero-allocation tests sample).
-      const allocated = await allocationsIn(/render\/core\/worker\/(packetFeed|pageFrame|pageUploads)\.ts/, () => {
-        for (let i = 0; i < 200; i++) frame();
-      }, { tries: 40 });
+      const allocated = await steadyAllocations(/render\/core\/worker\/(packetFeed|pageFrame|pageUploads)\.ts/, frame, { frames: 200, tries: 40 });
       expect(allocated).toEqual([]);
       expect(sent).toBe(n); // every frame sent its packet: the copy ran each time
     } finally {

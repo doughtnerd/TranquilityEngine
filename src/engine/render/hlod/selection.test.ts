@@ -2,7 +2,7 @@
 // ready, a coarser proxy kept while finer ones load), the crossfade over hlodFadeFrames, and a frame that allocates
 // nothing.
 import { describe, expect, it } from "vitest";
-import { allocationsIn } from "../../tests/allocationProfile";
+import { steadyAllocations } from "../../tests/allocationProfile";
 import { cellKey, cellKeyText } from "../../scene/partition/grid";
 import type { HlodCellRecord } from "../../scene/partition/types";
 import { HlodSelection, type HlodSelectionInput } from "./selection";
@@ -116,11 +116,9 @@ describe("HLOD selection (ADR 0786 §2.1)", () => {
     for (let h = 0; h < hlodCells.length; h++) input.ready.add(h);
     input.shown.add(cell(1, 2));
     const run = () => {
-      for (let i = 0; i < 300; i++) s.select(input, 8);
+      s.select(input, 8);
     };
-    run();
-    const runs: number[] = [];
-    for (let k = 0; k < 5; k++) runs.push((await allocationsIn(/render\/hlod\/selection\.ts/, run)).reduce((n, [, bytes]) => n + bytes, 0));
-    expect(Math.min(...runs)).toBe(0);
+    for (let i = 0; i < 2000; i++) run();
+    expect(await steadyAllocations(/render\/hlod\/selection\.ts/, run, { tries: 5 })).toEqual([]);
   });
 });

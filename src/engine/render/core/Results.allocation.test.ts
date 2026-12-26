@@ -1,6 +1,6 @@
 // What `Results` allocates in a steady frame, in a file of its own so no other test has shaped the code's feedback first.
 import { describe, expect, it } from "vitest";
-import { allocationsIn } from "../../tests/allocationProfile";
+import { steadyAllocations } from "../../tests/allocationProfile";
 import { assetReady, counters, deviceRestored, frameDone, passTime, pipelineDone, plan, readback, rig } from "../../tests/resultsRig";
 import { createFrameStats } from "../frameStats";
 import { ASSET_KIND_MESH, COUNTERS_KIND_CLUSTERS, COUNTERS_KIND_MANY_LIGHTS, PASS_NAME_CASCADES_BEFORE, READBACK_KIND_EXPOSURE, STATUS_OK } from "./abi";
@@ -44,14 +44,12 @@ describe("Results allocates nothing in a steady frame", () => {
       }
     };
     warm();
-    const allocated = await allocationsIn(
+    const allocated = await steadyAllocations(
       /render\/core\/(Results|ResultRecords|FrameStatsWriter|rings|passTimes|frameStats)\.ts|render\/(passTimes|frameStats)\.ts/,
       () => {
-        for (let i = 0; i < 400; i++) {
-          // the ring is refilled outside the sampled files' work: the sample keeps the functions of the reading side only
-          frame(++n);
-          reads();
-        }
+        // the ring is refilled outside the sampled files' work: the sample keeps the functions of the reading side only
+        frame(++n);
+        reads();
       },
       { tries: 40 },
     );

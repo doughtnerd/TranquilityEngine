@@ -7,7 +7,7 @@
 // device's answer to `seam_texture_import` alone (a spy on the call, Ok for every texture) and leaves every other call
 // to the module, the release included.
 import { afterEach, describe, expect, it } from "vitest";
-import { allocationsIn } from "../../tests/allocationProfile";
+import { steadyAllocations } from "../../tests/allocationProfile";
 import { CAPACITIES, STATUS_BAD_ARGUMENT, STATUS_NO_DEVICE, STATUS_OK } from "./abi";
 import { CoreHost } from "./CoreHost";
 import type { CoreCalls, CoreMemory } from "./CoreMemory";
@@ -164,7 +164,7 @@ describe("the import slots table", () => {
       slots.beforeFrame();
     };
     for (let f = 0; f < 50; f++) frame();
-    expect(await allocationsIn(/render\/core\/ImportSlots\.ts/, () => { for (let f = 0; f < 2000; f++) frame(); }, { tries: 20 })).toEqual([]);
+    expect(await steadyAllocations(/render\/core\/ImportSlots\.ts/, frame, { frames: 2000, tries: 20 })).toEqual([]);
   });
 });
 
@@ -282,13 +282,13 @@ describe("the import slots on the core (task B20's acceptance)", () => {
     // The table's own functions only: `CoreHost.beginFrame` allocates in a steady frame at this task's base already,
     // with the table's stub (a sampled heap number a frame), which is not this file's to change. `beforeFrame` is
     // measured alone, outside the host, in the table's own test above.
-    expect(await allocationsIn(/render\/core\/ImportSlots\.ts/, () => { for (let f = 0; f < 400; f++) run.frame(); }, { tries: 20 })).toEqual([]);
+    expect(await steadyAllocations(/render\/core\/ImportSlots\.ts/, () => run.frame(), { tries: 20 })).toEqual([]);
   });
 
   it("allocates nothing in the table's per-frame work while 10,000 textures stream, the first imports aside", async () => {
     const run = await streaming(20_000, 40, 2);
     for (let f = 0; f < 200; f++) run.frame();
-    const allocated = await allocationsIn(/render\/core\/ImportSlots\.ts/, () => { for (let f = 0; f < 400; f++) run.frame(); }, { tries: 20, ignore: /ImportSlots\.ts:acquire:/ });
+    const allocated = await steadyAllocations(/render\/core\/ImportSlots\.ts/, () => run.frame(), { tries: 20, ignore: /ImportSlots\.ts:acquire:/ });
     expect(allocated).toEqual([]);
   });
 });

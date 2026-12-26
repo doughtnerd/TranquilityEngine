@@ -2,7 +2,7 @@
 // the `LIGHTS` stage it asks for lists them, and `read` finds each view's list, its clustered lights by depth, the depth
 // slicing and the slices' ranges, the frame a light is added, moved or freed. With `extraction` off nothing is listed.
 import { afterEach, describe, expect, it } from "vitest";
-import { allocationsIn } from "../../tests/allocationProfile";
+import { steadyAllocations } from "../../tests/allocationProfile";
 import { LIGHT_KIND_DIRECTIONAL, LIGHT_KIND_POINT, LIGHT_KIND_SPOT, VIEW } from "./abi";
 import { CoreHost, type FrameCapacities, type FrameInputs } from "./CoreHost";
 import { renderCoreSwitches } from "./flags";
@@ -162,9 +162,7 @@ describe("LightWriter", () => {
     };
     for (let i = 0; i < 4000; i++) read();
     expect(sum).toBeGreaterThan(0);
-    const allocated = await allocationsIn(/render\/core\/LightWriter\.ts/, () => {
-      for (let i = 0; i < 400; i++) read();
-    }, { tries: 40 });
+    const allocated = await steadyAllocations(/render\/core\/LightWriter\.ts/, read, { tries: 40 });
     expect(allocated).toEqual([]);
   }, 120_000);
 });

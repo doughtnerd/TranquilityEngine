@@ -1,7 +1,7 @@
 // What the core frame's reading of the results ring allocates in a steady frame (task C9; `FrameStatsWriter`'s
 // `"passes"` source), in a file of its own so no other test has shaped the code's feedback first.
 import { describe, expect, it } from "vitest";
-import { allocationsIn } from "../../tests/allocationProfile";
+import { steadyAllocations } from "../../tests/allocationProfile";
 import { passTime, pipelineDone, plan, rig } from "../../tests/resultsRig";
 import { createFrameStats } from "../frameStats";
 import { PASS_NAME_COLOUR, PASS_NAME_GEOMETRY, PASS_NAME_PRESENT, PASS_NAME_TONEMAP, STATUS_OK } from "./abi";
@@ -36,13 +36,11 @@ describe("FrameStatsWriter on the core frame allocates nothing in a steady frame
       reads();
     }
     const record = stats.passMs;
-    const allocated = await allocationsIn(
+    const allocated = await steadyAllocations(
       /render\/core\/(FrameStatsWriter|PassRecord|rings)\.ts|render\/(passTimes|frameStats)\.ts/,
       () => {
-        for (let i = 0; i < 400; i++) {
-          frame();
-          reads();
-        }
+        frame();
+        reads();
       },
       { tries: 40 },
     );
