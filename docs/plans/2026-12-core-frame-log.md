@@ -909,7 +909,19 @@ Human-days are estimates of a person's time, not agent time.
   (2) at the first station Babylon's point face and spot map are empty and the core's are drawn (C19's reading:
   Babylon keeps a face it drew while its pipelines compiled). Neither is to be matched; both go to the owner as
   Babylon findings.
-- **Running:** S1 (Opus: the core frame's draw and triangle stats). **Held for the owner:** H4's commit.
+- **S1 merged** (Opus, about 1.5): the count is made at execute: every device pass goes through one wrapper
+  (`passes::render_pass`), which counts a pass's draw commands only if the device took the pass, so a draw skipped
+  for a pipeline not ready is not counted; the summary's two fields are written again after `execute_frame` and
+  the host reads them there, on the page path and in the worker; no layout change. The meaning is Babylon's (one a
+  device draw whatever its instances; triangles are count / 3 × instances, shadow maps and fullscreen passes
+  included; `BabylonRenderer.ts` 1044 and 1045). The core's numbers will be lower than Babylon's for the same
+  scene: one instanced draw a batch, one triangle a fullscreen pass, and the passes it does not draw yet.
+  Coordinator after the merge: cargo workspace 1,038 pass, 0 fail; null-device 37; modules rebuilt (1,570,402 /
+  1,439,609 / 85,483 bytes); tsc clean; Vitest core and guards 446; node tests 288 pass, 2 skipped.
+- **The CM3 plan is drafted** (`2026-12-core-frame-cm3.md`, rulings R93 to R102) from a read-only audit; it is
+  checked again and reviewed by a fresh agent before its wave 0.
+- **Running: CM2's exit**, no agent running: the timing station on Night City and the tech demo at High, then the
+  smoke spec, both browser projects and `npm test`. **Held for the owner:** H4's commit.
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.
