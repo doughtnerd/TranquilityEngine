@@ -127,7 +127,7 @@ test("with the switch on, a played World runs its frames in the core: the GPU bu
     return { gpuMs, timed, keys: [...keys].sort(), backend: graphics.frameStats.backend };
   }, myco);
   expect(stats.backend).toBe("webgpu");
-  expect(stats.keys).toEqual(expect.arrayContaining(["core / colour", "core / present", "core / tonemap"]));
+  expect(stats.keys).toEqual(expect.arrayContaining(["core / colour", "core / geometry", "core / present", "core / tonemap"]));
   expect(stats.timed).toBeGreaterThan(60);
   expect(stats.gpuMs).toBeGreaterThanOrEqual(0);
   expect(seen.errors).toEqual([]);
