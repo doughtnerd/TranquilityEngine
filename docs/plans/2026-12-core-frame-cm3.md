@@ -103,7 +103,9 @@ smoke spec with a case a kind, on the page and in the worker; both browser proje
   4. **The core's local shadow maps keep the design they have, which is the correct one and Unreal's:** a light's
      static casters are drawn once into a kept map and saved, movers are drawn over a restored copy every frame
      they move, and a map is redrawn when a static caster, the light or its range changes (Unreal's cached
-     shadow maps for movable lights; Godot's and Unity's shadow caching for static casters are the same split).
+     shadow maps for movable lights: static primitives kept, movable ones drawn over; Unity HDRP's mixed cached
+     shadow maps are the same split; Godot redraws a light's map only when something in its range moved. To be
+     confirmed from their sources or documentation by H6's brief before it is cited in code).
      Stable by construction: the same scene state gives the same map at every load (core against core: 0
      differences at every step of the cache sequence, measured).
   5. Babylon's own defect is not fixed by this build unless the owner asks: the path is removed at the cut-over.
