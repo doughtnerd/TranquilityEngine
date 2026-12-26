@@ -67,10 +67,26 @@
 //! resource that made it. The lending is the same every frame the declarations are, so a steady frame makes
 //! nothing.
 //!
-//! **Still to come** (D1's remaining list): a phase and `after` on the builder (passes that make neither keep
-//! declaration order), pass kinds (the 36 of `render/passPlan.ts`; compute, copy, full-screen work: raster stays
-//! the default), more [`Access`] kinds (storage, copy), more [`Size`] sources (the view's internal size), mip and
-//! layer views, multisampled targets' resolves.
+//! **Kinds, phases and order.** [`PassBuilder::kind`] declares a pass as one of the 36 kinds of a camera's frame
+//! ([`PassKind`], `render/passPlan.ts`'s, whose index is a pipeline key's pass byte); [`PassBuilder::phase`] names a
+//! place in ADR 0779's order ([`Phase`]); [`PassBuilder::after`] runs a pass behind another of its phase. Passes run
+//! by phase, then the kinds in their order, then the passes naming only a phase; **a pass that names neither runs
+//! where the pass declared before it does**, so a frame of passes that name nothing keeps declaration order (the
+//! f1 passes today). Reads are checked, culling walks and lifetimes are measured in the order passes run
+//! ([`GraphState::order`]). The core frame's dispatcher (`passes/mod.rs`) runs its passes in its own fixed order:
+//! a pass that names a kind out of that order needs the dispatcher to follow [`GraphState::order`].
+//!
+//! **Work and accesses.** [`PassBuilder::work`] ([`PassWork`]: raster, the default; full-screen; compute; copy) and
+//! the storage and copy accesses ([`PassBuilder::storage_read`], [`PassBuilder::storage_write`],
+//! [`Access::StorageReadWrite`] through [`PassBuilder::access`], [`PassBuilder::copy_from`],
+//! [`PassBuilder::copy_to`]): the graph adds the usages they need, checks a compute pass makes no attachment or
+//! copy and a copy pass only copies ([`GraphErrorKind::WrongAccessForWork`]), and gives them in
+//! [`PassTargets::bound`]. A pass with no attachment gets the size of the first texture it writes (a dispatch's).
+//!
+//! **Still to come** (D1's remaining list): more [`Size`] sources (the view's internal size under dynamic
+//! resolution, another resource's size), mip and layer views (a mip chain's passes), multisampled targets'
+//! resolves (needs a resolve target in `render_device::ColorAttachment`), buffers as graph resources (indirect
+//! arguments, readbacks).
 //!
 //! # Example: a pass that draws to a colour target and depth, and a later pass that samples it
 //!
@@ -143,10 +159,12 @@ use crate::FrameContext;
 
 mod compile;
 mod declare;
+mod kinds;
 pub mod names;
 
 pub use compile::TARGET_FEATURE;
 pub use declare::{Access, Lifetime, PassBuilder, PassId, Size, TextureDecl};
+pub use kinds::{PassKind, PassWork, Phase};
 
 use compile::Compiled;
 use declare::{AccessDecl, PassDecl, ResourceDecl};
@@ -190,6 +208,11 @@ pub enum GraphErrorKind {
     BadDescription,
     /// The device refused a texture.
     Device(DeviceError),
+    /// An access the pass's work cannot make ([`PassWork`]): an attachment or a copy in a compute pass, anything but
+    /// a copy in a copy pass, a copy in a render pass.
+    WrongAccessForWork,
+    /// A pass `after` a pass of a later phase, or passes `after` each other in a cycle.
+    BadOrder,
 }
 
 /// The first error of a frame's declarations: what, in which pass, of which resource (empty for none).
@@ -249,6 +272,14 @@ pub struct ReadView {
     pub texture: PooledTexture,
 }
 
+/// What a pass uses as a storage texture or in a copy: the resource's name, how, and its texture.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BoundView {
+    pub name: &'static str,
+    pub access: Access,
+    pub texture: PooledTexture,
+}
+
 /// A pass's targets for this frame, after [`compile`]: what its `execute` begins its render pass with and binds.
 #[derive(Clone, Copy, Debug)]
 pub struct PassTargets<'a> {
@@ -260,9 +291,15 @@ pub struct PassTargets<'a> {
     pub depth: Option<DepthAttachment>,
     /// What it samples, in declaration order.
     pub reads: &'a [ReadView],
-    /// The attachments' size in pixels and sample count; zero for a pass without one.
+    /// The attachments' size in pixels and sample count; for a pass without one, the size and sample count of the
+    /// first texture it writes (a compute pass's dispatch); zero for a pass that writes nothing.
     pub size: [u32; 2],
     pub samples: u32,
+    /// What it uses as a storage texture or in a copy, in declaration order (D1).
+    pub bound: &'a [BoundView],
+    /// The kind it declared itself as ([`PassBuilder::kind`]), and its work ([`PassBuilder::work`]).
+    pub kind: Option<PassKind>,
+    pub work: PassWork,
 }
 
 impl PassTargets<'_> {
@@ -272,6 +309,14 @@ impl PassTargets<'_> {
             .iter()
             .find(|read| read.name == name)
             .map(|read| read.texture)
+    }
+
+    /// The texture of `name`, if the pass uses it as a storage texture or in a copy.
+    pub fn bound(&self, name: &str) -> Option<PooledTexture> {
+        self.bound
+            .iter()
+            .find(|bound| bound.name == name)
+            .map(|bound| bound.texture)
     }
 }
 
@@ -309,6 +354,11 @@ pub struct GraphState {
     compiled: Vec<Compiled>,
     colour: Vec<ColorAttachment>,
     reads: Vec<ReadView>,
+    bound: Vec<BoundView>,
+    /// The passes in the order they run: a pass's index at each position.
+    order: Vec<u16>,
+    /// A pass's position in `order`, by index.
+    rank: Vec<u16>,
 }
 
 impl GraphState {
@@ -334,15 +384,16 @@ impl GraphState {
         self.targets_of(usize::from(pass.0))
     }
 
-    /// The passes that run this frame, in order, with their names; none before [`compile`] or after it failed. A
-    /// culled pass is not among them.
+    /// The passes that run this frame, in the order they run (their phases, kinds and `after`s; declaration order
+    /// for passes that name none), with their names; none before [`compile`] or after it failed. A culled pass is
+    /// not among them.
     pub fn order(&self) -> impl Iterator<Item = (PassId, &'static str)> + '_ {
-        let count = if self.ok { self.passes.len() } else { 0 };
-        self.passes[..count]
+        let count = if self.ok { self.order.len() } else { 0 };
+        self.order[..count]
             .iter()
-            .enumerate()
-            .filter(|&(at, _)| self.runs(at))
-            .map(|(at, pass)| (PassId(at as u16), pass.name))
+            .map(|&at| usize::from(at))
+            .filter(|&at| self.runs(at))
+            .map(|at| (PassId(at as u16), self.passes[at].name))
     }
 
     /// Whether `pass` was declared this frame and culled by its compile: nothing it writes is read by a pass that
@@ -429,6 +480,9 @@ pub fn reserve(state: &mut GraphState, _capacities: &Capacities) -> Status {
         && room(&mut state.accesses, MAX_ACCESSES)
         && room(&mut state.resolved, MAX_ACCESSES)
         && room(&mut state.reads, MAX_ACCESSES)
+        && room(&mut state.bound, MAX_ACCESSES)
+        && room(&mut state.order, MAX_PASSES)
+        && room(&mut state.rank, MAX_PASSES)
         && room(&mut state.colour, MAX_PASSES * MAX_COLOUR_ATTACHMENTS);
     if grown {
         Status::Ok

@@ -3,6 +3,7 @@
 
 use render_device::{ColorLoad, DepthLoad, TextureFormat};
 
+use super::kinds::{PassKind, PassWork, Phase};
 use super::{GraphError, GraphErrorKind, GraphState, MAX_ACCESSES, MAX_PASSES, MAX_RESOURCES};
 
 /// The size of a resource: relative to the surface the frame presents to, or absolute.
@@ -135,8 +136,8 @@ impl TextureDecl {
     }
 }
 
-/// How a pass uses a resource. D1 adds kinds (storage read and write, copy source and destination); a pass that uses
-/// one of these keeps its call.
+/// How a pass uses a resource. A read (sampled, storage read, copy source, a load) needs what an earlier pass wrote
+/// (or, for a history or persistent resource, an earlier frame).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Access {
     /// Sampled in a shader: written by an earlier pass.
@@ -146,17 +147,48 @@ pub enum Access {
     Colour { load: ColorLoad, store: bool },
     /// The depth attachment, as [`Access::Colour`]. `DepthLoad::Load` with `store` false is a read-only depth test.
     Depth { load: DepthLoad, store: bool },
+    /// Read as a storage texture (D1).
+    StorageRead,
+    /// Written as a storage texture: the texels it does not write keep what they held (undefined for a frame
+    /// resource's first write).
+    StorageWrite,
+    /// Read and written as a storage texture: needs an earlier write.
+    StorageReadWrite,
+    /// The source of a copy.
+    CopySource,
+    /// The destination of a copy: the texels it does not copy keep what they held.
+    CopyDestination,
 }
 
 impl Access {
-    /// Whether the access writes the resource (an attachment).
+    /// Whether the access writes the resource.
     pub(crate) const fn writes(&self) -> bool {
+        matches!(
+            self,
+            Access::Colour { .. }
+                | Access::Depth { .. }
+                | Access::StorageWrite
+                | Access::StorageReadWrite
+                | Access::CopyDestination
+        )
+    }
+
+    /// Whether the access is an attachment of a render pass.
+    pub(crate) const fn attaches(&self) -> bool {
         matches!(self, Access::Colour { .. } | Access::Depth { .. })
     }
 
-    /// Whether the access reads the resource without writing it (a sampled read).
+    /// Whether the access is a copy's.
+    pub(crate) const fn copies(&self) -> bool {
+        matches!(self, Access::CopySource | Access::CopyDestination)
+    }
+
+    /// Whether the access reads the resource without writing it (a sampled or storage read, a copy's source).
     pub(crate) const fn reads_only(&self) -> bool {
-        matches!(self, Access::Sampled)
+        matches!(
+            self,
+            Access::Sampled | Access::StorageRead | Access::CopySource
+        )
     }
 
     /// Whether the access writes every texel without reading any (a cleared attachment): what an earlier pass wrote
@@ -179,6 +211,9 @@ impl Access {
         matches!(
             self,
             Access::Sampled
+                | Access::StorageRead
+                | Access::StorageReadWrite
+                | Access::CopySource
                 | Access::Colour {
                     load: ColorLoad::Load,
                     ..
@@ -214,6 +249,12 @@ pub(crate) struct PassDecl {
     /// Its accesses: `accesses[first..first + count]`.
     pub first: u32,
     pub count: u32,
+    /// What it declared itself as ([`PassBuilder::kind`]), and the phase it named ([`PassBuilder::phase`]).
+    pub kind: Option<PassKind>,
+    pub phase: Option<Phase>,
+    pub work: PassWork,
+    /// The pass it runs after ([`PassBuilder::after`]); empty for none.
+    pub after: &'static str,
 }
 
 /// A resource as declared: its name, description and the pass that made it.
@@ -327,6 +368,68 @@ impl PassBuilder<'_> {
     pub fn sample(&mut self, name: &'static str) -> &mut Self {
         self.access(name, Access::Sampled)
     }
+
+    /// Reads `name` as a storage texture ([`Access::StorageRead`]).
+    pub fn storage_read(&mut self, name: &'static str) -> &mut Self {
+        self.access(name, Access::StorageRead)
+    }
+
+    /// Writes `name` as a storage texture ([`Access::StorageWrite`]).
+    pub fn storage_write(&mut self, name: &'static str) -> &mut Self {
+        self.access(name, Access::StorageWrite)
+    }
+
+    /// Copies from `name` ([`Access::CopySource`]).
+    pub fn copy_from(&mut self, name: &'static str) -> &mut Self {
+        self.access(name, Access::CopySource)
+    }
+
+    /// Copies into `name` ([`Access::CopyDestination`]).
+    pub fn copy_to(&mut self, name: &'static str) -> &mut Self {
+        self.access(name, Access::CopyDestination)
+    }
+
+    /// Declares the pass as one of the frame's 36 kinds: it runs in the kind's phase, in the kinds' order
+    /// ([`PassKind::ALL`]), and its targets say its kind (the pipeline key's pass byte). A pass that names no kind
+    /// and no phase runs where the pass declared before it does (so passes that say neither keep declaration order).
+    pub fn kind(&mut self, kind: PassKind) -> &mut Self {
+        if let Some(pass) = self.decl() {
+            pass.kind = Some(kind);
+        }
+        self
+    }
+
+    /// Runs the pass in `phase`: after the kinds of the phase, in declaration order among the passes that name only
+    /// the phase. With [`Self::kind`], it moves the kind to another phase.
+    pub fn phase(&mut self, phase: Phase) -> &mut Self {
+        if let Some(pass) = self.decl() {
+            pass.phase = Some(phase);
+        }
+        self
+    }
+
+    /// Runs the pass after the pass named `pass` (within its phase: naming a pass of a later phase, or a cycle, is a
+    /// declaration error). A name no pass has this frame (a disabled pass) changes nothing.
+    pub fn after(&mut self, pass: &'static str) -> &mut Self {
+        if let Some(decl) = self.decl() {
+            decl.after = pass;
+        }
+        self
+    }
+
+    /// What the pass does with the device ([`PassWork`]): raster unless said. A compute pass makes no attachment and
+    /// no copy; a copy pass only copies; a render pass (raster, full-screen) makes no copy.
+    pub fn work(&mut self, work: PassWork) -> &mut Self {
+        if let Some(pass) = self.decl() {
+            pass.work = work;
+        }
+        self
+    }
+
+    /// The pass's record, unless the graph had no room for it.
+    fn decl(&mut self) -> Option<&mut PassDecl> {
+        self.graph.passes.get_mut(usize::from(self.pass.0))
+    }
 }
 
 impl GraphState {
@@ -360,6 +463,10 @@ impl GraphState {
             name,
             first: self.accesses.len() as u32,
             count: 0,
+            kind: None,
+            phase: None,
+            work: PassWork::Raster,
+            after: "",
         });
         PassBuilder { graph: self, pass }
     }
