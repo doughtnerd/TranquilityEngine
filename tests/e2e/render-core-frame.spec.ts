@@ -335,3 +335,161 @@ test("on the worker, pointer input over the game view reaches a script through t
   await expect.poll(async () => (await pointer())?.down, { timeout: 30_000 }).toBe(false);
   expect(seen.errors).toEqual([]);
 });
+
+// Task W5′: the worker recovers by itself. Nothing in the engine's public API reaches into the worker, so these cases
+// act on the worker through Playwright's own handle on it (`page.workers()`, `Worker.evaluate`, which runs in the
+// worker's global scope): browser objects only (`GPUDevice.prototype`, `setTimeout`), never an engine internal. The
+// render core's worker is the one whose script is the `coreWorker` chunk.
+type PageWorker = ReturnType<Page["workers"]>[number];
+const isCoreWorker = (worker: PageWorker) => /coreWorker/.test(worker.url());
+/** The render core's worker now running, once there is one that is not `not` (the one before a restart). */
+async function coreWorker(page: Page, not: PageWorker | null = null): Promise<PageWorker> {
+  await expect.poll(() => page.workers().some((w) => isCoreWorker(w) && w !== not), { timeout: 60_000, message: "the render core's worker runs" }).toBe(true);
+  return page.workers().find((w) => isCoreWorker(w) && w !== not)!;
+}
+const deviceState = (page: Page) => page.evaluate((k) => (globalThis as unknown as Record<string, Myco>)[k].Graphics.deviceState, myco);
+/** Records `Graphics.deviceState` at every task of the page from now on, as the page's device-loss case does. */
+async function recordStates(page: Page): Promise<void> {
+  await page.evaluate(([k, statesKey]) => {
+    const g = globalThis as unknown as Record<string, unknown>;
+    const graphics = (g[k] as Myco).Graphics;
+    const states: string[] = [graphics.deviceState];
+    g[statesKey] = states;
+    const read = (): void => {
+      const state = graphics.deviceState;
+      if (states[states.length - 1] !== state) states.push(state);
+      if (states.length < 8) setTimeout(read, 0);
+    };
+    setTimeout(read, 0);
+  }, [myco, statesKey] as const);
+}
+const recordedStates = (page: Page) => page.evaluate((key) => (globalThis as unknown as Record<string, string[]>)[key], statesKey);
+
+test("on the worker, a device lost in the worker comes back by itself: the device state goes lost then ready, frames resume and the canvas shows the scene again", async ({ page }) => {
+  const seen = watch(page);
+  watchWorkers(page, seen);
+  const losses: string[] = [];
+  page.on("console", (msg) => {
+    if (/^\[myco\] the graphics device was lost/.test(msg.text())) losses.push(msg.text());
+  });
+  await playSample(page, "playground3d", true, true);
+  await expect.poll(() => blackShare(page), { timeout: 30_000 }).toBeLessThan(0.5);
+  const worker = await coreWorker(page);
+  expect(seen.errors).toEqual([]);
+
+  // In the worker: the render core's device is the one its frames encode on (`createCommandEncoder` is called on it
+  // each frame); kept from the next call, then destroyed, as a test forces a loss on a real device.
+  await recordStates(page);
+  await worker.evaluate(() => {
+    const proto = (globalThis as unknown as { GPUDevice: { prototype: { createCommandEncoder(...a: unknown[]): unknown } } }).GPUDevice.prototype;
+    const encode = proto.createCommandEncoder;
+    proto.createCommandEncoder = function (this: { destroy(): void }, ...args: unknown[]) {
+      proto.createCommandEncoder = encode;
+      const encoder = encode.apply(this, args);
+      setTimeout(() => this.destroy(), 0);
+      return encoder;
+    };
+  });
+
+  await expect.poll(async () => (await recordedStates(page)).includes("lost"), { timeout: 30_000 }).toBe(true);
+  await expect.poll(() => deviceState(page), { timeout: 30_000 }).toBe("ready");
+  expect(await recordedStates(page)).toEqual(["ready", "lost", "ready"]);
+  expect(losses).toHaveLength(1);
+  // The same worker: a lost device is not a dead worker.
+  expect(page.workers().filter(isCoreWorker)).toEqual([worker]);
+  const at = await playFrames(page);
+  await expect.poll(() => playFrames(page), { timeout: 60_000 }).toBeGreaterThanOrEqual(at + 120);
+  await expect.poll(() => blackShare(page), { timeout: 30_000 }).toBeLessThan(0.5);
+  expect(seen.errors).toEqual([]);
+});
+
+/** A pointer probe, as the input case's: what `Input` says in the played World each frame. */
+async function probePointer(page: Page): Promise<() => Promise<{ x: number; y: number; down: boolean } | null>> {
+  await page.evaluate((k) => {
+    const g = globalThis as unknown as { playEngine?: { world: unknown } | null; e2ePointer?: unknown };
+    const m = (globalThis as unknown as Record<string, unknown>)[k] as {
+      defineSystem(def: object): void;
+      Input: { mousePosition: { x: number; y: number }; getMouseButton(button?: number): boolean };
+    };
+    g.e2ePointer = null;
+    m.defineSystem({
+      name: "e2e.PointerProbeAfterRestart",
+      worlds: ["*"],
+      onUpdate(_rows: unknown, state: { world: unknown }) {
+        if (state.world !== g.playEngine?.world) return;
+        const p = m.Input.mousePosition;
+        g.e2ePointer = { x: p.x, y: p.y, down: m.Input.getMouseButton(0) };
+      },
+    });
+  }, myco);
+  return () => page.evaluate(() => ((globalThis as unknown as { e2ePointer?: { x: number; y: number; down: boolean } | null }).e2ePointer ?? null));
+}
+
+/** After a restart: a new core worker, frames running, the scene on the canvas, and pointer input still reaching a script. */
+async function recovered(page: Page, before: PageWorker, seen: { errors: string[] }): Promise<void> {
+  await coreWorker(page, before);
+  await expect.poll(() => deviceState(page), { timeout: 30_000 }).toBe("ready");
+  const at = await playFrames(page);
+  await expect.poll(() => playFrames(page), { timeout: 60_000 }).toBeGreaterThanOrEqual(at + 120);
+  await expect.poll(() => blackShare(page), { timeout: 30_000 }).toBeLessThan(0.5);
+  // The game view's canvas is still the one input listens to: a move and a press reach the script.
+  const pointer = await probePointer(page);
+  const box = (await gameView(page).boundingBox())!;
+  await page.mouse.move(box.x + box.width * 0.3, box.y + box.height * 0.6);
+  await expect.poll(async () => {
+    const p = await pointer();
+    return !!p && Math.abs(p.x - box.width * 0.3) <= 2 && Math.abs(p.y - box.height * 0.6) <= 2;
+  }, { timeout: 30_000 }).toBe(true);
+  await page.mouse.down();
+  await expect.poll(async () => (await pointer())?.down, { timeout: 30_000 }).toBe(true);
+  await page.mouse.up();
+  expect(seen.errors).toEqual([]);
+}
+
+test("on the worker, a worker that throws is replaced by itself: one warning, a new worker, the scene again, and input still reaches a script", async ({ page }) => {
+  const seen = watch(page);
+  watchWorkers(page, seen);
+  const restarts: string[] = [];
+  page.on("console", (msg) => {
+    if (/a new worker takes its place/.test(msg.text())) restarts.push(msg.text());
+  });
+  await playSample(page, "playground3d", true, true);
+  await expect.poll(() => blackShare(page), { timeout: 30_000 }).toBeLessThan(0.5);
+  const worker = await coreWorker(page);
+
+  // An error nothing in the worker catches: the page's `Worker` fires `error`.
+  await worker.evaluate(() => {
+    setTimeout(() => {
+      throw new Error("e2e: the worker throws");
+    }, 0);
+  });
+  await expect.poll(() => restarts.length, { timeout: 30_000 }).toBe(1);
+  expect(restarts[0]).toMatch(/the core frame's worker stopped: its script failed: .*e2e: the worker throws.*: a new worker takes its place \(restart 1 of 3 in a row\)/);
+  // The worker's own console reports its uncaught error: that one is this case's, every other is not.
+  await recovered(page, worker, { get errors() { return seen.errors.filter((e) => !/e2e: the worker throws/.test(e)); } });
+  expect(restarts).toHaveLength(1);
+});
+
+test("on the worker, a worker that hangs is replaced once the page's frames find it silent", async ({ page }) => {
+  const seen = watch(page);
+  watchWorkers(page, seen);
+  const restarts: string[] = [];
+  page.on("console", (msg) => {
+    if (/a new worker takes its place/.test(msg.text())) restarts.push(msg.text());
+  });
+  await playSample(page, "playground3d", true, true);
+  await expect.poll(() => blackShare(page), { timeout: 30_000 }).toBeLessThan(0.5);
+  const worker = await coreWorker(page);
+
+  // The worker's thread busy for good: it answers nothing more. The page counts its own frames without an answer
+  // (`HANG_FRAMES`, 600: ten seconds at 60 Hz) and replaces it.
+  await worker.evaluate(() => {
+    setTimeout(() => {
+      for (;;);
+    }, 0);
+  });
+  await expect.poll(() => restarts.length, { timeout: 90_000 }).toBe(1);
+  expect(restarts[0]).toMatch(/the core frame's worker did not answer its frames for 600 page frames: a new worker takes its place \(restart 1 of 3 in a row\)/);
+  await recovered(page, worker, seen);
+  expect(restarts).toHaveLength(1);
+});
