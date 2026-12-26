@@ -5,7 +5,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { World } from "../../../core/World";
 import { Graphics } from "../../Graphics";
-import { STATUS_NOT_READY, STATUS_OK } from "../abi";
+import { STATUS_DEVICE, STATUS_NOT_READY, STATUS_OK } from "../abi";
+import { CoreHost } from "../CoreHost";
 import { CoreSurface } from "./CoreSurface";
 import { registerDraws, registerFrameStats, registerPresenter, registerRowWriter, registerWarmWait, type RowWriter } from "./hooks";
 
@@ -305,6 +306,57 @@ describe("the core frame's surface (seam T12)", () => {
     }
     expect(statuses).toEqual([STATUS_NOT_READY, STATUS_NOT_READY, STATUS_NOT_READY]);
     expect(error.mock.calls.map((c) => c[0])).toEqual([`[myco] the core frame was not drawn: execute_frame returned NotReady (status ${STATUS_NOT_READY}). Said once for this status on this surface.`]);
+  });
+
+  // The null device's core takes any attach and any non-zero size, and the surface never asks for a zero one: the
+  // core's refusals are its answers through the host's own calls (`CoreHost.presentConfigure`, `presentAttach`),
+  // stood in for here with a spy that answers as the core would.
+  it("says once a configure the core refused, tells the presenter no size it did not take, and tries again on later frames", async () => {
+    const configured: string[] = [];
+    removers.push(registerPresenter(() => () => ({ configured: (surface, w, h) => void configured.push(`${surface}:${w}x${h}`) })));
+    const configure = vi.spyOn(CoreHost.prototype, "presentConfigure").mockReturnValue(STATUS_DEVICE);
+    const world = new World();
+    const s = surface(world);
+    expect(await s.started).toBe(true);
+    expect(configured).toEqual([]);
+    const refused = (): unknown[] => error.mock.calls.map((c) => c[0]).filter((l) => String(l).includes("present_surface_configure"));
+    expect(refused()).toEqual([`[myco] the core frame cannot present to this World's canvas yet: present_surface_configure returned Device (status ${STATUS_DEVICE}). The canvas stays as it is; the surface tries again on later frames. Said once for this status on this surface.`]);
+    // Refused on: tried again after 1, 2, 4 and 8 frames (frames 1, 3, 7 and 15), said no more.
+    const frames = (n: number): void => {
+      for (let i = 0; i < n; i++) {
+        s.sync(world);
+        s.render(world);
+      }
+    };
+    frames(15);
+    expect(configure).toHaveBeenCalledTimes(5);
+    expect(refused()).toHaveLength(1);
+    expect(configured).toEqual([]);
+    // The core takes it at the next try (frame 31): the presenter hears of the size once.
+    configure.mockRestore();
+    frames(16);
+    const canvas = (document as unknown as { createElement(): { width: number; height: number } }).createElement();
+    expect(configured).toHaveLength(1);
+    expect(configured[0]).toMatch(new RegExp(`^[1-9]\\d*:${canvas.width}x${canvas.height}$`));
+    frames(5);
+    expect(configured).toHaveLength(1);
+    expect(Graphics._frameStats.outputWidth).toBe(canvas.width);
+  });
+
+  it("says once an attach the core refused and attaches on a later frame", async () => {
+    const configured: number[] = [];
+    removers.push(registerPresenter(() => () => ({ configured: (surface) => void configured.push(surface) })));
+    vi.spyOn(CoreHost.prototype, "presentAttach").mockReturnValueOnce(0);
+    const world = new World();
+    const s = surface(world);
+    expect(await s.started).toBe(true);
+    expect(configured).toEqual([]);
+    expect(error.mock.calls.map((c) => c[0])).toEqual(["[myco] the core frame cannot present to this World's canvas yet: present_surface_attach returned no surface (0). The canvas stays as it is; the surface tries again on later frames. Said once for this status on this surface."]);
+    s.sync(world);
+    s.render(world);
+    expect(configured).toHaveLength(1);
+    expect(configured[0]).toBeGreaterThan(0);
+    expect(error).toHaveBeenCalledTimes(1);
   });
 });
 
