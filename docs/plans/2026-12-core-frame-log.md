@@ -453,6 +453,47 @@ table is full at 32 columns and needs no split:** later per-view inputs go to `V
   - *Owner item:* an image edited in place under the same path is not shown until its surface is remade, on
     Babylon's path and the core's alike.
 
+## CM1, wave 4 (2026-12-26)
+
+### F5 merged: the first lit picture
+
+- **Merged:** `cm1/f5-colour` (`passes/scene.rs`: the draw plan, the records, layouts 0 to 2 and the material
+  groups, planned once and prepared once whichever scene pass runs first; `passes/gbuffer.rs` the geometry pass
+  alone; `passes/colour.rs`: the lit draws with depth Equal and no depth write against the geometry pass's depth,
+  group 3's `Lighting` block from the light rows or Babylon's default rig, Babylon's BRDF table written once a
+  device, each view's background filled in its rectangle). About 4 to 5 human-days (est.).
+- **The coordinator's joins:** the project's background reaches `FrameSettings.clear_color` (`CoreHost.frame`'s
+  clock, parsed in `CoreSurface` only when it changes); the `meshes` row left the cannot-draw table and the
+  surface's "draws no geometry yet" warning went; the smoke spec expects a lit canvas, not a black one.
+- **Checks:** modules **1,332,404** / 1,200,408 / 50,455 bytes (319,825 brotli for the GPU build: the BRDF table
+  is 524,288 of the growth, the pass about 45,000; no gate in `build.mjs` is crossed), hash ok; cargo workspace
+  811 pass, 0 fail, 1 ignored, 158 targets; `render-wasm` with `null-device` 37; node tests 132; tsc clean;
+  Vitest `src/engine/render` 5 failures, all in `draws.test.ts` (the colour pass now draws a fill: expected,
+  fixed with the clear's fix below); the smoke spec failed on its black-canvas check (the canvas is lit) and is
+  updated.
+- **The first lit comparison** (playground, Edge): the picture is right in shape, light direction and material;
+  it is not equal. Measured in the HDR scene colour:
+  - *The background:* Babylon holds (0.3486, 0.5664, 0.8120) for the project's `#9ec5e8`, which is the sRGB
+    numbers raised to 2.2; the core wrote them raw. A defect (the review had read both as raw): assigned.
+  - *Lit surfaces are darker on the core* (the ground 0.13 against 0.25, a crate 0.21 against 0.31): Babylon's
+    path lights a World with no environment map by the studio room (image-based light, CM4) and the playground
+    has a point light (CM4), bloom, ambient occlusion and a vignette (CM6). The comparison cannot separate these
+    from a defect in the direct light, so **a fixture project whose Babylon picture uses only what CM1 draws** is
+    being built for the exit check (`tools/render-core-frame/fixtures/basic3d`).
+  - *The Pillar* is the default surface (its shader-graph material, D6).
+- **Wave 4's review** (independent, read only). The lit maths checked term by term against Babylon 9.32 and found
+  the same (EON diffuse, GGX with the height-correlated visibility, Schlick, specular anti-aliasing, the
+  hemispheric light and its specular lobe, the energy factor from the BRDF table on the specular alone, emissive
+  last); the light inputs, the shared plan, depth Equal (one `@invariant` position expression with no define on
+  its path) and the BRDF decode sound. **Must fix (all silent gaps, assigned):** transparent materials skipped
+  with no warning; the studio room's light missing and not said; a second directional light dropped; per-renderer
+  material overrides ignored; lightmaps and baked lights. **Should fix:** light layers not applied (rows with a
+  mask of 0 are passed over now; a row says the rest); the default sun ignores the sky's sun and the default rig's
+  condition differs for area-light-only and lightmapped Worlds (CM4, with the sky and the lights); the editor's
+  background colour (CM8); three test-only constants in `render_shader::colour` (assigned). **Later:** the
+  shader slot in the position path must be filled identically in both scene passes or Equal fails (D5a); physical
+  materials' F90 (D4).
+
 ## Lessons
 
 - **Check that every test target printed a result.** A target that aborts (an allocation refused, a stack
