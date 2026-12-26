@@ -53,6 +53,8 @@ function assetsBesideBundle(): Plugin {
 export default defineConfig({
   plugins: [assetsBesideBundle(), typescriptTranspile()],
   oxc: false,
+  // The core frame's worker (`Graphics.renderCore.worker`) loads the core on demand: ES format, and transpiled as the page is.
+  worker: { format: "es", plugins: () => [typescriptTranspile()] },
   build: {
     lib: {
       entry: fileURLToPath(new URL("./src/myco.ts", import.meta.url)),
