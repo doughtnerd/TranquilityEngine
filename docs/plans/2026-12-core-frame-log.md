@@ -258,6 +258,29 @@ The log of [the core frame's plan](2026-12-core-frame.md). The log of stages (a)
   - Later: a new World resets the frame count, so one late timing can be mis-dated; no writer makes a scene view
     (kind 2) yet, and present stamps only camera and preview views.
 
+### Wave 2 closed (2026-12-25)
+
+- **The review's fixes merged** (`cm1/w2-fixes-ts`, about 2.5 human-days; `cm1/w2-fixes-rust`, about 1): the
+  material writer resolves a surface's kind, flags and cutoff and the World's rows ask it
+  (`MaterialRuns.rowState`, `version`); a failed present attach or configure is said once and retried with a
+  growing gap; the light sweep counts the lights given a row; the tone map has a `begin` (it draws from frame 2);
+  present gives up an acquired texture when a bind or an encoder is refused (untested: the null device cannot
+  refuse one). The coordinator checked the material tests fail on the old source (5 of 5).
+- **D1's first part merged at the boundary** (the frame graph: history and persistent textures, culling,
+  aliasing, the 36 pass kinds and 13 phases, work types, the internal size, a declared resolve; about 7
+  human-days of D1's 15). **A pass whose outputs nobody reads is culled in a frame with a present surface:** the
+  geometry pass will be until the colour pass loads its depth (F5), so the coordinator makes the colour stub
+  read `depth` at C7b's merge.
+- **Checks on the merged result:** modules 682,425 / 547,450 / 50,618 bytes, hash ok; cargo 713 pass, 0 fail, 1
+  ignored, 144 targets; module tests 39; tsc clean; Vitest `render/core` and guards 45 files, 318 pass; **smoke
+  spec 2 passed on the GPU**.
+- **Carried to CM2's device loss (F7):** after a device is replaced, every key of the tone map's old generation
+  the pipeline manager asks again fails once and posts an error to the results (the manager should forget a dead
+  generation's keys); a blended asset with a depth prepass now casts and sets `DEPTH_PREPASS` as Babylon does,
+  and no pass reads that flag yet (CM5).
+- **Wave 3 launched** (briefs: `2026-12-core-frame-wave3.md`): C7b, F5's shader half, F10, F6, W1 from
+  `9038e71a3`; layout revision 9 and C15's texture half from `414a79fb7`.
+
 ## Lessons
 
 - **Check that every test target printed a result.** A target that aborts (an allocation refused, a stack
