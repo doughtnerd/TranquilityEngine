@@ -72,19 +72,31 @@ const fn bits(first: u32, last: u32) -> u64 {
 }
 
 impl GraphState {
-    /// `size` resolved against the surface, or the error it is.
+    /// `size` resolved against the surface, the internal size and the resources before this one (whose specs are
+    /// `specs`), or the error it is.
     fn extent(&self, size: Size) -> Result<[u32; 2], GraphErrorKind> {
-        let [width, height] = self.surface;
+        let scaled = |[width, height]: [u32; 2], factor: f32| {
+            if !(factor.is_finite() && factor > 0.0) {
+                return Err(GraphErrorKind::BadDescription);
+            }
+            let scale = |side: u32| ((side as f32 * factor) as u32).max(1);
+            Ok([scale(width), scale(height)])
+        };
         match size {
             Size::Fixed { width, height } if width > 0 && height > 0 => Ok([width, height]),
             Size::Fixed { .. } => Err(GraphErrorKind::BadDescription),
-            _ if width == 0 || height == 0 => Err(GraphErrorKind::NoSurfaceSize),
-            Size::Surface => Ok([width, height]),
-            Size::Scaled(factor) if factor.is_finite() && factor > 0.0 => {
-                let scale = |side: u32| ((side as f32 * factor) as u32).max(1);
-                Ok([scale(width), scale(height)])
+            Size::Like(name) => {
+                let earlier = &self.resources[..self.specs.len()];
+                match earlier.iter().position(|r| r.name == name) {
+                    Some(at) => Ok([self.specs[at].width, self.specs[at].height]),
+                    None => Err(GraphErrorKind::NeverCreated),
+                }
             }
-            Size::Scaled(_) => Err(GraphErrorKind::BadDescription),
+            _ if self.surface.contains(&0) => Err(GraphErrorKind::NoSurfaceSize),
+            Size::Surface => Ok(self.surface),
+            Size::Scaled(factor) => scaled(self.surface, factor),
+            Size::Internal => Ok(self.internal_size()),
+            Size::InternalScaled(factor) => scaled(self.internal_size(), factor),
         }
     }
 
@@ -144,9 +156,12 @@ impl GraphState {
                 if self.rank[usize::from(self.resources[at].creator)] > index {
                     return Err(fail(GraphErrorKind::CreatedAfterUse));
                 }
+                let resolves = matches!(access.access, Access::Resolve { .. });
                 let wrong_for_work = match pass.work {
                     PassWork::Raster | PassWork::Fullscreen => access.access.copies(),
-                    PassWork::Compute => access.access.attaches() || access.access.copies(),
+                    PassWork::Compute => {
+                        access.access.attaches() || access.access.copies() || resolves
+                    }
                     PassWork::Copy => !access.access.copies(),
                 };
                 if wrong_for_work {
@@ -191,6 +206,26 @@ impl GraphState {
                     }
                     Access::CopySource => spec.usage |= texture_usage::COPY_SRC,
                     Access::CopyDestination => spec.usage |= texture_usage::COPY_DST,
+                    Access::Resolve { .. } => spec.usage |= texture_usage::RENDER_ATTACHMENT,
+                }
+                let spec = self.specs[at];
+                if let Access::Resolve { from } = access.access {
+                    // `from`: a colour attachment of this pass, multisampled, of this texture's format and size
+                    let into = spec;
+                    let attached = self.accesses[start..start + pass.count as usize]
+                        .iter()
+                        .any(|a| a.name == from && matches!(a.access, Access::Colour { .. }));
+                    let source = self.resources.iter().position(|r| r.name == from);
+                    let fits = source.is_some_and(|source| {
+                        let source = &self.specs[source];
+                        source.samples > 1
+                            && into.samples == 1
+                            && source.format == into.format
+                            && [source.width, source.height] == [into.width, into.height]
+                    });
+                    if !attached || !fits {
+                        return Err(fail(GraphErrorKind::BadResolve));
+                    }
                 }
                 if access.access.attaches() {
                     let this = ([spec.width, spec.height], spec.samples);

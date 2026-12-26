@@ -19,6 +19,14 @@ pub enum Size {
     Scaled(f32),
     /// A fixed size in pixels; 0 in either axis is a declaration error.
     Fixed { width: u32, height: u32 },
+    /// The camera's internal size ([`GraphState::set_internal_size`]; the surface's when none is set): what the passes
+    /// before an upscaler draw at. Under dynamic resolution it is the largest internal size, and a pass draws the
+    /// frame's share of it in a viewport (ADR 0780 §2), so a moving scale makes nothing again (D1).
+    Internal,
+    /// The internal size times a factor, as [`Size::Scaled`] is the surface's.
+    InternalScaled(f32),
+    /// The size of resource `name`, created before this one this frame (D1).
+    Like(&'static str),
 }
 
 /// How long a resource's contents live ([`TextureDecl::lifetime`]).
@@ -158,6 +166,9 @@ pub enum Access {
     CopySource,
     /// The destination of a copy: the texels it does not copy keep what they held.
     CopyDestination,
+    /// The single-sampled texture a multisampled colour attachment of the pass, `from`, is resolved into at the
+    /// pass's end (a render pass's resolve target; D1).
+    Resolve { from: &'static str },
 }
 
 impl Access {
@@ -170,6 +181,7 @@ impl Access {
                 | Access::StorageWrite
                 | Access::StorageReadWrite
                 | Access::CopyDestination
+                | Access::Resolve { .. }
         )
     }
 
@@ -202,7 +214,7 @@ impl Access {
             } | Access::Depth {
                 load: DepthLoad::Clear(_),
                 ..
-            }
+            } | Access::Resolve { .. }
         )
     }
 
@@ -387,6 +399,13 @@ impl PassBuilder<'_> {
     /// Copies into `name` ([`Access::CopyDestination`]).
     pub fn copy_to(&mut self, name: &'static str) -> &mut Self {
         self.access(name, Access::CopyDestination)
+    }
+
+    /// Resolves the pass's multisampled colour attachment `from` into the single-sampled `into` at the pass's end
+    /// ([`Access::Resolve`]): of `from`'s format and size; `from` may then be dropped (`store` false) and is often
+    /// never read. A raster or full-screen pass's.
+    pub fn resolve(&mut self, from: &'static str, into: &'static str) -> &mut Self {
+        self.access(into, Access::Resolve { from })
     }
 
     /// Declares the pass as one of the frame's 36 kinds: it runs in the kind's phase, in the kinds' order

@@ -83,10 +83,18 @@
 //! copy and a copy pass only copies ([`GraphErrorKind::WrongAccessForWork`]), and gives them in
 //! [`PassTargets::bound`]. A pass with no attachment gets the size of the first texture it writes (a dispatch's).
 //!
-//! **Still to come** (D1's remaining list): more [`Size`] sources (the view's internal size under dynamic
-//! resolution, another resource's size), mip and layer views (a mip chain's passes), multisampled targets'
-//! resolves (needs a resolve target in `render_device::ColorAttachment`), buffers as graph resources (indirect
-//! arguments, readbacks).
+//! **Sizes.** Beside the surface's ([`Size::Surface`], [`Size::Scaled`]) and fixed sizes: the camera's internal
+//! size ([`Size::Internal`], [`Size::InternalScaled`]; [`GraphState::set_internal_size`], the upscaler's largest,
+//! so dynamic resolution moves a viewport and makes nothing), and another resource's ([`Size::Like`]).
+//!
+//! **Multisampling.** A multisampled attachment ([`TextureDecl::samples`]) is resolved into a single-sampled
+//! texture of its format and size with [`PassBuilder::resolve`] ([`Access::Resolve`], in [`PassTargets::bound`];
+//! [`GraphErrorKind::BadResolve`] otherwise). The device's render pass takes no resolve target yet
+//! (`render_device::ColorAttachment`): until it does, a pass can declare the resolve and not perform it.
+//!
+//! **Still to come** (D1's remaining list): mip and layer views (a mip chain's passes, a cube's faces), buffers as
+//! graph resources (indirect arguments, readbacks), the resolve target in the device's colour attachment (F28's
+//! crate).
 //!
 //! # Example: a pass that draws to a colour target and depth, and a later pass that samples it
 //!
@@ -213,6 +221,9 @@ pub enum GraphErrorKind {
     WrongAccessForWork,
     /// A pass `after` a pass of a later phase, or passes `after` each other in a cycle.
     BadOrder,
+    /// A resolve ([`Access::Resolve`]) from what is not a multisampled colour attachment of the pass, into a
+    /// multisampled texture, or between textures of different formats or sizes.
+    BadResolve,
 }
 
 /// The first error of a frame's declarations: what, in which pass, of which resource (empty for none).
@@ -325,6 +336,8 @@ impl PassTargets<'_> {
 pub struct GraphState {
     /// The surface's size in pixels: what [`Size::Surface`] resolves to.
     surface: [u32; 2],
+    /// The camera's internal size, or 0 for the surface's: what [`Size::Internal`] resolves to.
+    internal: [u32; 2],
     passes: Vec<PassDecl>,
     resources: Vec<ResourceDecl>,
     accesses: Vec<AccessDecl>,
@@ -372,6 +385,22 @@ impl GraphState {
     /// The surface's size, as last set.
     pub fn surface_size(&self) -> [u32; 2] {
         self.surface
+    }
+
+    /// Sets the camera's internal size, what [`Size::Internal`] and [`Size::InternalScaled`] resolve to from the next
+    /// [`compile`]: the output size times the upscaler's largest scale (ADR 0780 §1.8 `maxScale`). 0 (the default)
+    /// makes it the surface's size.
+    pub fn set_internal_size(&mut self, width: u32, height: u32) {
+        self.internal = [width, height];
+    }
+
+    /// The internal size [`Size::Internal`] resolves to: as set, or the surface's.
+    pub fn internal_size(&self) -> [u32; 2] {
+        if self.internal.contains(&0) {
+            self.surface
+        } else {
+            self.internal
+        }
     }
 
     /// `pass`'s targets for this frame: `None` before [`compile`], after a compile that failed, for
