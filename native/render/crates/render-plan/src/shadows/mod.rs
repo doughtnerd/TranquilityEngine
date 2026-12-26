@@ -466,7 +466,7 @@ fn big_enough(b: &[f32; 6], size: [f32; 4]) -> bool {
     ex * ex + ey * ey + ez * ez >= t * t * (dx * dx + dy * dy + dz * dz)
 }
 
-/// **The small-caster rule of a layer that may be kept** (R113a): whether a caster of world box `b` (min x, y, z, max
+/// **The small-caster rule of a cascade layer** (R113a): whether a caster of world box `b` (min x, y, z, max
 /// x, y, z) is big enough for the cascade whose split begins `near` metres along the followed view (the row's
 /// `split[0]`), at the tier's `threshold` (radius over distance, `FrameSettings.shadow_caster_threshold`; not above 0:
 /// no rule). A function of the layer and the caster alone: the caster's radius (half its box's diagonal) at least
@@ -474,8 +474,9 @@ fn big_enough(b: &[f32; 6], size: [f32; 4]) -> bool {
 /// nearest receiver that reads this layer, where a shadow the layer holds is seen at its largest. A caster today's rule
 /// keeps within the slice (its distance at least `near`) is kept; one whose shadow, read at `near` or beyond, is under
 /// the threshold is dropped. In the layer's texels: the radius at least `threshold × near × map size / (2 ×
-/// half-width)`. The camera's eye, which moves within the cache's guard while the layer is kept, plays no part; the
-/// moving pass and a plain map keep [`big_enough`] (drawn and used in their frame only).
+/// half-width)`. The camera's eye, which moves within the cache's guard while the layer is kept, plays no part. The
+/// rule of every pass of a cascade, the moving one too (a mover drawn over the kept layer and the same mover in the
+/// layer drawn whole are one shadow); a plain map, drawn every frame and never kept, keeps [`big_enough`].
 ///
 /// `r² ≥ (t × near)²` in 32-bit arithmetic as the core's casters stage computes it (`render-core`
 /// `casters/cascades.rs`), so the plan and the core agree to the bit.
@@ -1104,14 +1105,14 @@ pub fn plan_shadow_rows(
                 }
                 let tested = &planes[..plane_count as usize];
                 let split = split_of(part, cam.near, camera_range);
-                // the movers the cascade's moving list takes: inside its planes and big enough to see (Babylon's
-                // moving list applies the small-caster rule as its other lists do, and notes only what it lists); and
-                // the ones its list of every caster takes, by the box's planes alone (R113) and the layer's
-                // small-caster rule (R113a), which say whether a layer drawn whole drew a mover
+                // the movers the cascade's moving list takes: inside its planes (the box's and the camera's shadowed
+                // sides) and big enough by the layer's small-caster rule, the one rule of every pass of a cascade
+                // (R113a); and the ones its list of every caster takes, by the box's planes alone (R113) and the same
+                // rule, which say whether a layer drawn whole drew a mover
                 let (first, draw) = decide(
                     cache,
                     movers,
-                    |b| box_in_planes(b, tested) && big_enough(b, caster_size),
+                    |b| box_in_planes(b, tested) && layer_big_enough(b, split[0], caster_size[3]),
                     |b| {
                         box_in_planes(b, &planes[..6])
                             && layer_big_enough(b, split[0], caster_size[3])

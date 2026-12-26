@@ -251,15 +251,17 @@ export function layerReference(scene, capture, layer, cascades) {
     const cam = captureCamera(scene, capture.held);
     const sides = shadowedSides(cam, row.direction);
     const box = cascadePlanes(drawn.transform);
-    // R113 and R113a, one scene, one map: what a layer keeps (drawn by its still list or its list of every caster) is
-    // every caster its box holds (cascades.rs: the box's six planes alone) that the layer's small-caster rule keeps
-    // (`layerBigEnough`: at the cascade's near split, not the camera's eye); the movers drawn over it in their own
-    // frame (the moving pass) are culled by the camera's shadowed sides and the eye-based rule
-    const moving = (c) => movingAt(capture, c);
+    // R113 and R113a, one scene, one map: a cascade layer holds every caster its box holds (cascades.rs: the box's six
+    // planes alone) that the layer's small-caster rule keeps (`layerBigEnough`: at the cascade's near split, not the
+    // camera's eye), whichever pass drew it: still, moving or whole. The camera's shadowed sides cull the movers of
+    // the moving pass alone: a mover at a moving step when the frame drew movers over the layer; a layer the frame
+    // redrew whole (cleared, no movers drawn over it: the capture's `state`, which says which passes the cache chose,
+    // not what they drew) holds its movers by the box
+    const whole = layer.state?.state === "redrawn" && layer.state.movers === false;
+    const moving = (c) => !whole && movingAt(capture, c);
     const near = splitNear(cam, tier.distance, tier.cascades, layer.cascade);
-    objects = placed.filter((c) => boxInPlanes(c.box, box) && (moving(c)
-      ? boxInPlanes(c.box, sides) && bigEnough(c.box, cam.eye, tier.threshold)
-      : layerBigEnough(c.box, near, tier.threshold)));
+    objects = placed.filter((c) => boxInPlanes(c.box, box) && layerBigEnough(c.box, near, tier.threshold)
+      && (!moving(c) || boxInPlanes(c.box, sides)));
     const texels = kernelTexels(light.softness);
     view = { transform: drawn.transform, encoding: "cascade", depthBias, normalBias: f32(cascadeNormalBias(nb, drawn.projection[0], size, texels)), light: { direction: lightDirection(row.direction) } };
   } else if (layer.map === "shadow.plain") {

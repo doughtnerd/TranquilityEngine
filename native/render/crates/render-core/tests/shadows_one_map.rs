@@ -174,6 +174,20 @@ impl Scene {
         );
     }
 
+    /// `drawable` moved to `world` (after this frame's `begin`).
+    fn place(&mut self, drawable: u32, world: [f32; 16]) {
+        let log_rows = self.host.capacities.log_rows;
+        common::write(
+            &mut self.host.core,
+            DRAWABLE,
+            Drawable::world.index(),
+            common::row(drawable),
+            world,
+            common::group("TRANSFORM"),
+            log_rows,
+        );
+    }
+
     fn put<T>(&mut self, table: u32, column: usize, row: usize, value: T) {
         // SAFETY: `cell` checked the row; each column is written with its own row type.
         unsafe { common::cell::<T>(&mut self.host.core, table, column, row).write(value) };
@@ -449,4 +463,59 @@ fn a_caster_near_the_small_caster_threshold_is_in_a_kept_layer_by_its_box_not_by
     }
     assert!(compared > 0, "a layer kept across the camera's step");
     assert!(seen, "the caster near the threshold is in a compared layer");
+}
+
+#[test]
+fn a_mover_near_the_small_caster_threshold_is_in_a_cascade_layer_whichever_pass_drew_it() {
+    // R113a, corrected: one small-caster rule a cascade, the layer's, for every pass of it. The mover (0.46 m wide:
+    // radius 0.40 m), 24 m ahead of the camera at THERE, is under 0.02 × its distance (0.48 m: the eye's rule drops
+    // it) and over 0.02 × the near split of the cascades that reach it (the layer's rule keeps it). It starts to move
+    // in the frame the camera is at THERE. By history 1 the layers were kept there, so the mover is drawn over them
+    // by their moving passes; by history 2 the boxes moved again within the cache's brief frames, so the layers are
+    // drawn whole, the mover with the rest. Before the correction the moving pass held the eye's rule: the mover was
+    // in a layer drawn whole and not in the same layer drawn over by its moving pass, a shadow that pops.
+    const THERE: f32 = 30.0;
+    const SIZE: f32 = 0.46;
+    let at = |dx: f32| cube_at([THERE + dx, 0.5, 14.0], SIZE);
+    let extra = [([THERE, 0.5, 14.0], SIZE)];
+    // the casters a layer holds after a frame: its first pass's (else what it kept) and its moving pass's
+    let holds = |l: &Layer, kept: &Layer| -> BTreeSet<u32> {
+        let mut out = l.first().or(kept.first()).cloned().unwrap_or_default();
+        out.extend(l.moving.iter().flatten().copied());
+        out
+    };
+
+    let mut one = Scene::with(THERE, 0.02, &extra);
+    let kept = settle(&mut one, THERE);
+    let mover = one.extra[0];
+    one.camera = THERE;
+    one.begin();
+    one.place(mover, at(0.1));
+    let (by_moving, _) = one.end();
+
+    let mut two = Scene::with(0.0, 0.02, &extra);
+    settle(&mut two, 0.0);
+    two.frame_at(15.0);
+    two.camera = THERE;
+    two.begin();
+    two.place(two.extra[0], at(0.1));
+    let (whole, recorded) = two.end();
+    assert!(recorded > 0);
+
+    let row = common::row(mover) as u32;
+    let mut compared = 0;
+    for i in 0..4 {
+        let (a, b) = (&by_moving[i], &whole[i]);
+        // a layer drawn whole by history 2 and not by history 1 (by its still list or kept, the mover over it)
+        if b.all.is_none() || a.all.is_some() || a.view_projection != b.view_projection {
+            continue;
+        }
+        let (a, b) = (holds(a, &kept[i]), holds(b, &kept[i]));
+        if !b.contains(&row) && !a.contains(&row) {
+            continue;
+        }
+        compared += 1;
+        assert_eq!(a, b, "cascade {i}: one layer, by its moving pass or drawn whole");
+    }
+    assert!(compared > 0, "a cascade that holds the mover, drawn both ways: {by_moving:?} {whole:?}");
 }

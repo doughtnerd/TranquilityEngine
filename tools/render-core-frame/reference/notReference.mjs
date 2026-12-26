@@ -20,8 +20,8 @@ export const NOT_REFERENCE = Object.freeze([
   }),
   Object.freeze({
     sample: "shadows3d",
-    target: "^shadow\\.cascades/Sun/cascade3$",
-    evidence: "a cascade's map by cache history: Babylon's list of every caster tests the camera's shadowed sides and its still list does not (src/engine/render/babylon/shadowCulling.ts `cascadeCasterList`: the sides unless `which` is \"still\"), so the local bays' casters inside cascade 3's box are in its map when the still list drew it last and not when the list of every caster did (H6's GPU run: the core, which then did the same, 2 texels off the scene one way and 1,147 the other); R113 gives the core one map, every still caster in the box",
+    target: "^shadow\\.cascades/Sun/cascade[23]$",
+    evidence: "a cascade's map by cache history: Babylon's list of every caster tests the camera's shadowed sides and its still list does not (src/engine/render/babylon/shadowCulling.ts `cascadeCasterList`: the sides unless `which` is \"still\"), so the local bays' casters inside cascade 3's box are in its map when the still list drew it last and not when the list of every caster did (H6's GPU run: the core, which then did the same, 2 texels off the scene one way and 1,147 the other); R113 gives the core one map, every still caster in the box. Cascade 2 the same (C21's GPU run, shadows3d --sets shadows, fx-shadows3d-w1e): at every step of the cache sequence Babylon's cascade 2 lacks spot-caster, spot-caster-2 and point-caster-px, -py, -pz (822 texels), every one inside the box and outside the camera's shadowed sides, and at every capture it lacks mover-local (103 texels), a mover inside the box and outside the sides (its moving list tests them); the core's cascade 2 equal to the scene at every capture",
     date: "2026-12-26",
   }),
   Object.freeze({

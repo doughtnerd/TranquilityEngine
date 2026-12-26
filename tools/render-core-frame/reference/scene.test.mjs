@@ -140,6 +140,25 @@ test("a mover at a moving step is drawn by the moving pass (the box and the came
   }
 });
 
+test("R113a, corrected: a moving mover by the layer's small-caster rule, and by the sides only when the moving pass drew it", () => {
+  // C21's GPU run (fx-shadows3d-w1e): cascades 2 and 3 redrawn whole at every step of the cache sequence (cleared, no
+  // movers drawn over them); the reference had judged their movers as the moving pass draws them, by the eye's rule
+  // and the camera's shadowed sides: the core's cascade 3 "missing" mover-sun (19 texels), its cascade 2 "extra"
+  // mover-local (160 texels, outside the sides)
+  const whole = { state: "redrawn", movers: false, saved: false, frames: [1] };
+  const over = { state: "restored", movers: true, saved: false, frames: [1] };
+  const c = capture({ step: "enter", moved: 1 });
+  const history = cascadeHistory(scene, [c]);
+  const at = (cascade, state) => layerReference(scene, c, { map: "shadow.cascades", light: "Sun", cascade, width: 1024, height: 1024, state }, history);
+  // cascade 3 (0.04 × its 13.16 m near split: 0.53 m) holds no mover-sun (0.4 m cube) whichever pass drew it
+  assert.equal(count(at(3, whole), "mover-sun"), 0);
+  assert.equal(count(at(3, over), "mover-sun"), 0);
+  // cascade 2: mover-local, behind the camera, is in the layer drawn whole (the box alone) and not in the moving pass
+  // (outside the camera's shadowed sides)
+  assert.ok(count(at(2, whole), "mover-local") > 0, "drawn whole");
+  assert.equal(count(at(2, over), "mover-local"), 0, "the moving pass");
+});
+
 test("the movers are where the capture held them: the point face's mover texels move", () => {
   const still = capture(), moved = capture({ moved: 3 });
   const layer = { map: "shadow.point", light: "Bulb", face: 0, width: 256, height: 256 };
