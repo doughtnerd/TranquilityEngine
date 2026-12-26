@@ -62,6 +62,19 @@ impl ShaderKey {
         out
     }
 
+    /// The key [`Self::bytes`] packed: what a recorded key (a warm-up set, task D19) is read back with.
+    pub fn from_bytes(bytes: &[u8; SHADER_KEY_BYTES]) -> Self {
+        let word = |at: usize| {
+            let mut le = [0u8; 8];
+            le.copy_from_slice(&bytes[at..at + 8]);
+            u64::from_le_bytes(le)
+        };
+        ShaderKey {
+            shader: u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]),
+            features: [word(4), word(12), word(20), word(28)],
+        }
+    }
+
     /// FNV-1a 64 over [`Self::bytes`].
     pub fn hash(&self) -> u64 {
         fnv1a64(&self.bytes())

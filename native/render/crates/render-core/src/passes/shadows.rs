@@ -1572,8 +1572,8 @@ impl ShadowsState {
             // the low bits of the bits' local value, and the kind's chunks: the generation and the bits that change
             // no text share a module
             Some(full) => {
-                let (_, local, of) = shader_key::caster_parts(full);
-                u64::from(caster::module_of(local)) ^ kinds.hooks(of.kind).hash() << 16
+                let (_, local, _) = shader_key::caster_parts(full);
+                shader_key::caster_module(caster::module_of(local), full, kinds)
             }
             None => u64::from(keys::local(key)),
         }
@@ -1585,7 +1585,7 @@ impl ShadowsState {
         text: &mut String,
         kinds: &K,
     ) -> bool {
-        let Some((generation, bits, of)) = parts(&self.keys, key) else {
+        let Some((generation, bits, _)) = parts(&self.keys, key) else {
             return false;
         };
         if generation == 0 || generation > self.generation || !caster::bits_are_valid(bits) {
@@ -1593,13 +1593,11 @@ impl ShadowsState {
         }
         let mut names = [""; 6];
         let count = caster::defines(bits, &mut names);
-        match shader::resolve_with(shader::CASTER, &names[..count], &kinds.hooks(of.kind)) {
-            Some(resolved) => {
-                text.push_str(&resolved);
-                true
-            }
-            None => false,
-        }
+        // the caster template composed for the names of the bits and the whole key (`shader_key`, the composer's
+        // link)
+        self.keys.full(key).is_some_and(|full| {
+            shader_key::caster_text("caster", shader::CASTER, &names[..count], full, kinds, text)
+        })
     }
 
     pub(super) fn label_of(&self, key: u32) -> Label<'_> {

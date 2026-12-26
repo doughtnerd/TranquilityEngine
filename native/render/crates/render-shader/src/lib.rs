@@ -32,6 +32,7 @@ pub mod compose;
 pub mod context;
 mod expr;
 pub mod fill;
+pub mod frame;
 pub mod geometry;
 pub mod key;
 pub mod kind;

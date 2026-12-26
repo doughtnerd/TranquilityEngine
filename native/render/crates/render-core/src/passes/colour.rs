@@ -1378,11 +1378,9 @@ impl ColourState {
     pub(super) fn module_key_with<K: Kinds>(&self, key: u32, kinds: &K) -> u64 {
         match parts(&self.keys, key) {
             Some((_, extra, _, _)) if extra & KEY_FILL != 0 => FILL_MODULE,
-            // the variant, and the kind's chunks: the handedness and the generation choose an entry point and a
-            // layout, not a module
-            Some((_, _, variant, of)) => {
-                u64::from(variant.bits()) ^ kinds.hooks(of.kind).hash() << VARIANT_BITS
-            }
+            // the variant, the kind's chunks and the key's shader (the composer's link, `shader_key`): the
+            // handedness and the generation choose an entry point and a layout, not a module
+            Some(_) => self.keys.full(key).map_or(0, |full| shader_key::scene_module(full, kinds)),
             None => u64::from(keys::local(key)),
         }
     }
@@ -1393,7 +1391,7 @@ impl ColourState {
         text: &mut String,
         kinds: &K,
     ) -> bool {
-        let Some((generation, extra, variant, of)) = parts(&self.keys, key) else {
+        let Some((generation, extra, _, _)) = parts(&self.keys, key) else {
             return false;
         };
         if generation == 0 || generation > self.generation {
@@ -1403,13 +1401,10 @@ impl ColourState {
             text.push_str(FILL_SOURCE);
             return true;
         }
-        match render_shader::colour::compose_with(variant, &kinds.hooks(of.kind)) {
-            Ok(composed) => {
-                text.push_str(composed.text());
-                true
-            }
-            Err(_) => false,
-        }
+        // the colour template composed for the whole key (`shader_key`, the composer's link)
+        self.keys.full(key).is_some_and(|full| {
+            shader_key::scene_text(&render_shader::frame::COLOUR, full, kinds, text)
+        })
     }
 
     pub(super) fn label_of(&self, key: u32) -> Label<'_> {

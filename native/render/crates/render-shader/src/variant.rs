@@ -201,6 +201,17 @@ impl ShaderDef {
             .filter_map(|l| l.strip_prefix("#include <")?.strip_suffix('>'))
     }
 
+    /// The definition as a template of the frame's composer ([`crate::frame`]): its root (one `#include` a chunk, the
+    /// template last) with its chunks as the library. What a pass names once its template is on the composer's
+    /// chunks, contexts and layout table (the geometry template's move, task D3′).
+    pub fn template(&self) -> crate::frame::Template<'_> {
+        crate::frame::Template {
+            name: &self.name,
+            source: &self.root,
+            library: crate::frame::Library::Chunks(&self.chunks),
+        }
+    }
+
     /// The bind group layout entries of `key`'s variant: the layout's bindings whose feature `key` has, or that have
     /// none, in table order.
     pub fn entries<'s>(&'s self, key: &'s ShaderKey) -> impl Iterator<Item = LayoutEntry> + 's {
