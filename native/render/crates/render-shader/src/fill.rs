@@ -44,7 +44,10 @@ pub enum SlotKind {
     Statement,
     /// A function of the contexts and a value of WGSL type `ty`, giving the new value of the template's variable
     /// `target`.
-    Value { ty: &'static str, target: &'static str },
+    Value {
+        ty: &'static str,
+        target: &'static str,
+    },
 }
 
 /// A slot's rule: how its code is placed and what it sees.
@@ -128,7 +131,10 @@ pub const SLOT_RULES: [SlotRule; 47] = [
     value("linearVelocityBlue", "f32", "velocity_blue"),
     lit("irradiance", &[GBUFFER, PIXEL, ENV]),
     lit("translucencyFront", &[GBUFFER, PIXEL, ENV, TRANSLUCENCY]),
-    lit("translucencyIrradiance", &[GBUFFER, PIXEL, ENV, TRANSLUCENCY]),
+    lit(
+        "translucencyIrradiance",
+        &[GBUFFER, PIXEL, ENV, TRANSLUCENCY],
+    ),
     lit("directDiffuse", &[GBUFFER, PIXEL, LIGHT, TOTALS]),
     lit("directSpecular", &[GBUFFER, PIXEL, LIGHT, TOTALS]),
     lit("finalDiffuse", &[GBUFFER, PIXEL, TOTALS, ENV]),
@@ -377,7 +383,11 @@ pub(crate) fn fill(composed: &Composed, contributions: &[Contribution<'_>]) -> L
                 }
                 SlotKind::Value { target, .. } => {
                     let sep = if args.is_empty() { "" } else { ", " };
-                    let _ = write!(call, "{target} = {}({args}{sep}{target});", function_name(c));
+                    let _ = write!(
+                        call,
+                        "{target} = {}({args}{sep}{target});",
+                        function_name(c)
+                    );
                 }
             }
             lines.emit(source, c.line, &call);
@@ -446,7 +456,9 @@ fn function_owner(owner: &str) -> impl Iterator<Item = char> + '_ {
 fn is_owner(owner: &str) -> bool {
     let name: String = function_owner(owner).collect();
     owner.starts_with(|c: char| c.is_ascii_alphabetic())
-        && owner.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        && owner
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
         && !name.contains("__")
         && !name.ends_with('_')
         && is_identifier(&name)

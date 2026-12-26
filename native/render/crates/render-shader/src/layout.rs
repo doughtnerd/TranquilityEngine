@@ -169,7 +169,10 @@ impl core::fmt::Display for LayoutError {
                 what,
                 count,
                 limit,
-            } => write!(f, "stage {stage} sees {count} {what}, past the limit of {limit}"),
+            } => write!(
+                f,
+                "stage {stage} sees {count} {what}, past the limit of {limit}"
+            ),
         }
     }
 }
@@ -302,13 +305,29 @@ impl Layout {
     }
 
     /// Checks a variant against `limits`, stage by stage: the first count over its limit.
-    pub fn check_limits<F: Fn(&str) -> bool>(&self, limits: &Limits, has: F) -> Result<(), LayoutError> {
+    pub fn check_limits<F: Fn(&str) -> bool>(
+        &self,
+        limits: &Limits,
+        has: F,
+    ) -> Result<(), LayoutError> {
         for s in [stage::VERTEX, stage::FRAGMENT, stage::COMPUTE] {
             let c = self.stage_counts(s, &has);
             for (what, count, limit) in [
-                ("uniform buffers", c.uniform_buffers, limits.max_uniform_buffers_per_shader_stage),
-                ("storage buffers", c.storage_buffers, limits.max_storage_buffers_per_shader_stage),
-                ("sampled textures", c.sampled_textures, limits.max_sampled_textures_per_shader_stage),
+                (
+                    "uniform buffers",
+                    c.uniform_buffers,
+                    limits.max_uniform_buffers_per_shader_stage,
+                ),
+                (
+                    "storage buffers",
+                    c.storage_buffers,
+                    limits.max_storage_buffers_per_shader_stage,
+                ),
+                (
+                    "sampled textures",
+                    c.sampled_textures,
+                    limits.max_sampled_textures_per_shader_stage,
+                ),
                 ("samplers", c.samplers, limits.max_samplers_per_shader_stage),
             ] {
                 if count > limit {
@@ -333,7 +352,9 @@ impl Layout {
             };
             let name = struct_of(ty);
             let first = !self.bindings[..i].iter().any(|e| match e.ty {
-                BindingType::Uniform { ty, .. } | BindingType::Storage { ty, .. } => struct_of(ty) == name,
+                BindingType::Uniform { ty, .. } | BindingType::Storage { ty, .. } => {
+                    struct_of(ty) == name
+                }
                 _ => false,
             });
             (first && is_identifier(name) && !is_builtin_type(name)).then_some(name)
@@ -353,7 +374,17 @@ fn struct_of(ty: &str) -> &str {
 fn is_builtin_type(name: &str) -> bool {
     matches!(
         name,
-        "f32" | "u32" | "i32" | "f16" | "bool" | "vec2f" | "vec3f" | "vec4f" | "vec4u" | "vec4i" | "mat4x4f"
+        "f32"
+            | "u32"
+            | "i32"
+            | "f16"
+            | "bool"
+            | "vec2f"
+            | "vec3f"
+            | "vec4f"
+            | "vec4u"
+            | "vec4i"
+            | "mat4x4f"
     )
 }
 
@@ -385,7 +416,9 @@ fn texture_type(out: &mut String, sample: SampleType, dimension: Dimension, mult
 /// A WGSL identifier as the composer writes them: a letter, then letters, digits and `_`, not starting `__`.
 pub(crate) fn is_identifier(name: &str) -> bool {
     let mut bytes = name.bytes();
-    bytes.next().is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
+    bytes
+        .next()
+        .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
         && !name.starts_with("__")
         && name != "_"
         && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')

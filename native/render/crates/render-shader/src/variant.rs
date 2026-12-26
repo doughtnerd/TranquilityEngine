@@ -52,7 +52,10 @@ impl core::fmt::Display for DefError {
         match self {
             DefError::Chunk(e) => write!(f, "{e}"),
             DefError::UnknownFeature(name) => {
-                write!(f, "a binding is declared by `{name}`, which is not a feature of the shader")
+                write!(
+                    f,
+                    "a binding is declared by `{name}`, which is not a feature of the shader"
+                )
             }
         }
     }
@@ -62,7 +65,10 @@ impl core::fmt::Display for DefError {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum VariantError {
     /// The key is another shader's: its id and the definition's.
-    WrongShader { key: u32, def: u32 },
+    WrongShader {
+        key: u32,
+        def: u32,
+    },
     Key(KeyError),
     Fill(FillError),
     Compose(ComposeError),
@@ -74,7 +80,10 @@ impl core::fmt::Display for VariantError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             VariantError::WrongShader { key, def } => {
-                write!(f, "the key is shader {key}'s, the definition shader {def}'s")
+                write!(
+                    f,
+                    "the key is shader {key}'s, the definition shader {def}'s"
+                )
             }
             VariantError::Key(e) => write!(f, "{e}"),
             VariantError::Fill(e) => write!(f, "{e}"),
@@ -122,7 +131,11 @@ impl ShaderDef {
             String::from(BINDINGS_MODULE),
             layout.wgsl(),
             layout.struct_names().map(String::from).collect(),
-            layout.bindings().iter().map(|b| String::from(b.name)).collect(),
+            layout
+                .bindings()
+                .iter()
+                .map(|b| String::from(b.name))
+                .collect(),
         ));
         all.push(Chunk::owned(
             String::from(CONTEXTS_MODULE),
@@ -134,7 +147,10 @@ impl ShaderDef {
             String::from(SHADING_MODELS_MODULE),
             shading_models_wgsl(),
             Vec::new(),
-            SHADING_MODELS.iter().map(|m| String::from(m.constant())).collect(),
+            SHADING_MODELS
+                .iter()
+                .map(|m| String::from(m.constant()))
+                .collect(),
         ));
         all.push(template);
         let chunks = Chunks::new(all).map_err(DefError::Chunk)?;
@@ -209,8 +225,8 @@ impl ShaderDef {
             .map_err(VariantError::Layout)?;
         check_contributions(contributions).map_err(VariantError::Fill)?;
         let defines: Vec<Define<'static>> = self.features.defines(key).collect();
-        let composed =
-            compose(&self.name, &self.root, &defines, &self.chunks).map_err(VariantError::Compose)?;
+        let composed = compose(&self.name, &self.root, &defines, &self.chunks)
+            .map_err(VariantError::Compose)?;
         let lines = fill(&composed, contributions);
         let hash = fnv1a64(lines.text.as_bytes());
         Ok(Variant {

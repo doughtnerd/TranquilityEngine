@@ -135,7 +135,9 @@ pub enum KeyError {
 impl core::fmt::Display for KeyError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match *self {
-            KeyError::TooManyFeatures(n) => write!(f, "{n} features, past the mask's {FEATURE_BITS}"),
+            KeyError::TooManyFeatures(n) => {
+                write!(f, "{n} features, past the mask's {FEATURE_BITS}")
+            }
             KeyError::BadFeatureName(name) => write!(f, "`{name}` is not a define name"),
             KeyError::DuplicateFeature { first, again } => {
                 write!(f, "bits {first} and {again} have the same name")

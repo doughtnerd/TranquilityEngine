@@ -99,13 +99,19 @@ impl core::fmt::Display for ChunkError {
                 write!(f, "{chunk}: `{symbol}` is not an identifier")
             }
             ChunkError::NotDeclared { chunk, symbol } => {
-                write!(f, "{chunk}: says it gives `{symbol}`, but declares no `{symbol}`")
+                write!(
+                    f,
+                    "{chunk}: says it gives `{symbol}`, but declares no `{symbol}`"
+                )
             }
             ChunkError::Undeclared {
                 chunk,
                 symbol,
                 line,
-            } => write!(f, "{chunk}:{line}: declares `{symbol}`, which is not among its outputs"),
+            } => write!(
+                f,
+                "{chunk}:{line}: declares `{symbol}`, which is not among its outputs"
+            ),
             ChunkError::GivenTwice {
                 symbol,
                 first,

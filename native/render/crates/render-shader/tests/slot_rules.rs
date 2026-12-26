@@ -6,12 +6,16 @@
 mod common;
 
 use render_shader::context::{
-    contexts_wgsl, shading_models_wgsl, ShadingModel, BUILTIN_SHADERS, CONTEXTS, GBUFFER, SHADING_MODELS, SURFACE,
+    contexts_wgsl, shading_models_wgsl, ShadingModel, BUILTIN_SHADERS, CONTEXTS, GBUFFER,
+    SHADING_MODELS, SURFACE,
 };
 use render_shader::fill::{rule, SlotKind, SLOT_RULES};
 use render_shader::slots::{SlotHalf, SLOTS};
 
-const SLOTS_TS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../../src/engine/render/feature/slots.ts");
+const SLOTS_TS: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../../../src/engine/render/feature/slots.ts"
+);
 
 fn slots_ts() -> String {
     std::fs::read_to_string(SLOTS_TS).expect("src/engine/render/feature/slots.ts")
@@ -40,8 +44,12 @@ fn lighting_reads(text: &str) -> Vec<(String, Vec<String>)> {
     let mut out = Vec::new();
     for line in text[start..end].lines() {
         let line = line.trim();
-        let Some((name, maker)) = line.split_once(':') else { continue };
-        let Some(args) = maker.trim().strip_prefix("lighting(") else { continue };
+        let Some((name, maker)) = line.split_once(':') else {
+            continue;
+        };
+        let Some(args) = maker.trim().strip_prefix("lighting(") else {
+            continue;
+        };
         let args = &args[..args.find(')').unwrap()];
         let mut reads: Vec<String> = gbuffer.iter().chain(&pixel).cloned().collect();
         for list in args.split(',').map(str::trim).filter(|s| !s.is_empty()) {
@@ -66,7 +74,10 @@ fn a_lighting_slot_sees_what_the_contract_lets_it_read_and_never_the_surface() {
     let contract = lighting_reads(&slots_ts());
     assert_eq!(
         contract.len(),
-        SLOTS.iter().filter(|s| s.half == SlotHalf::Lighting).count()
+        SLOTS
+            .iter()
+            .filter(|s| s.half == SlotHalf::Lighting)
+            .count()
     );
     for (slot, reads) in contract {
         let rule = rule(&slot).unwrap();
@@ -82,7 +93,11 @@ fn a_lighting_slot_sees_what_the_contract_lets_it_read_and_never_the_surface() {
     }
     for (rule, slot) in SLOT_RULES.iter().zip(SLOTS.iter()) {
         if slot.half != SlotHalf::Lighting {
-            assert!(!rule.contexts.contains(&GBUFFER), "{}: only lighting reads the G-buffer", slot.name);
+            assert!(
+                !rule.contexts.contains(&GBUFFER),
+                "{}: only lighting reads the G-buffer",
+                slot.name
+            );
         }
         if slot.half == SlotHalf::Vertex {
             assert!(
@@ -109,7 +124,17 @@ fn the_shading_models_are_the_contracts() {
     let builtins: Vec<&str> = BUILTIN_SHADERS.iter().map(|(n, _)| *n).collect();
     assert_eq!(
         builtins,
-        ["lit", "unlit", "physical", "hair", "skin", "eye", "subsurface", "sprite-lit", "sprite-unlit"]
+        [
+            "lit",
+            "unlit",
+            "physical",
+            "hair",
+            "skin",
+            "eye",
+            "subsurface",
+            "sprite-lit",
+            "sprite-unlit"
+        ]
     );
 }
 
@@ -123,7 +148,9 @@ fn the_generated_structs_and_constants_are_wgsl() {
             .iter()
             .find(|(_, t)| t.name.as_deref() == Some(context.name))
             .unwrap_or_else(|| panic!("{}", context.name));
-        let naga::TypeInner::Struct { members, .. } = &ty.1.inner else { panic!() };
+        let naga::TypeInner::Struct { members, .. } = &ty.1.inner else {
+            panic!()
+        };
         let names: Vec<&str> = members.iter().map(|m| m.name.as_deref().unwrap()).collect();
         let ours: Vec<&str> = context.fields.iter().map(|f| f.name).collect();
         assert_eq!(names, ours);

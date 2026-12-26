@@ -1,7 +1,9 @@
 //! Variant keys (section 3.4): the feature table's bits, a key made from names in any order, the packed bytes and the
 //! hash of a pipeline key (a value fixed here, so a change of layout or hash fails), and the defines in bit order.
 
-use render_shader::key::{FeatureTable, KeyError, PipelineKey, ShaderKey, FEATURE_BITS, PIPELINE_KEY_BYTES};
+use render_shader::key::{
+    FeatureTable, KeyError, PipelineKey, ShaderKey, FEATURE_BITS, PIPELINE_KEY_BYTES,
+};
 use render_shader::Define;
 
 const NAMES: &[&str] = &["UV", "CUTOUT", "SHADOWS"];
@@ -75,11 +77,20 @@ fn a_pipeline_key_packs_every_field_little_endian() {
     let base = PipelineKey::default();
     let changed = [
         PipelineKey { pass: 1, ..base },
-        PipelineKey { vertex_layout: 1, ..base },
+        PipelineKey {
+            vertex_layout: 1,
+            ..base
+        },
         PipelineKey { target: 1, ..base },
         PipelineKey { state: 1, ..base },
-        PipelineKey { shader: ShaderKey::new(1), ..base },
-        PipelineKey { shader: ShaderKey::new(0).with_bit(130), ..base },
+        PipelineKey {
+            shader: ShaderKey::new(1),
+            ..base
+        },
+        PipelineKey {
+            shader: ShaderKey::new(0).with_bit(130),
+            ..base
+        },
     ];
     for (i, k) in changed.iter().enumerate() {
         assert_ne!(k.hash(), base.hash(), "field {i}");
@@ -109,5 +120,9 @@ fn every_key_enumerates_the_low_bits() {
     let keys: Vec<ShaderKey> = table.every_key(9, 3).collect();
     assert_eq!(keys.len(), 8);
     assert_eq!(keys[5], table.key(9, &["UV", "SHADOWS"]).unwrap());
-    assert_eq!(table.every_key(9, 30).count(), 8, "no more bits than the table has");
+    assert_eq!(
+        table.every_key(9, 30).count(),
+        8,
+        "no more bits than the table has"
+    );
 }

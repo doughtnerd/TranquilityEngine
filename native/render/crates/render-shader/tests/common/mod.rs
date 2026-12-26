@@ -52,7 +52,17 @@ const fn decl(
 
 /// The example's bindings: groups by change rate (section 6.5).
 pub static BINDINGS: [BindingDecl; 10] = [
-    decl(0, 0, "view", BindingType::Uniform { ty: "View", min_size: 144 }, VF, None),
+    decl(
+        0,
+        0,
+        "view",
+        BindingType::Uniform {
+            ty: "View",
+            min_size: 144,
+        },
+        VF,
+        None,
+    ),
     decl(
         0,
         1,
@@ -65,8 +75,25 @@ pub static BINDINGS: [BindingDecl; 10] = [
         F,
         None,
     ),
-    decl(1, 0, "material", BindingType::Uniform { ty: "Material", min_size: 80 }, VF, None),
-    decl(1, 1, "base_colour_texture", texture_2d(), F, Some("BASE_COLOUR_MAP")),
+    decl(
+        1,
+        0,
+        "material",
+        BindingType::Uniform {
+            ty: "Material",
+            min_size: 80,
+        },
+        VF,
+        None,
+    ),
+    decl(
+        1,
+        1,
+        "base_colour_texture",
+        texture_2d(),
+        F,
+        Some("BASE_COLOUR_MAP"),
+    ),
     decl(
         1,
         2,

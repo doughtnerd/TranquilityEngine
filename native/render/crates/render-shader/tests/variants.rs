@@ -104,7 +104,10 @@ const ALL: [Contribution<'static>; 5] = [TINT, WIND, HAIR_SHADOW, SOFT_CUT, HELP
 /// What naga says a global binding holds, in the layout's terms.
 fn naga_binding(module: &Module, space: AddressSpace, ty: naga::Handle<naga::Type>) -> BindingType {
     match space {
-        AddressSpace::Uniform => BindingType::Uniform { ty: "", min_size: 0 },
+        AddressSpace::Uniform => BindingType::Uniform {
+            ty: "",
+            min_size: 0,
+        },
         AddressSpace::Storage { access } => BindingType::Storage {
             ty: "",
             read_only: !access.contains(StorageAccess::STORE),
@@ -157,13 +160,18 @@ fn naga_binding(module: &Module, space: AddressSpace, ty: naga::Handle<naga::Typ
 /// the layout's choice).
 fn comparable(ty: BindingType) -> BindingType {
     match ty {
-        BindingType::Uniform { .. } => BindingType::Uniform { ty: "", min_size: 0 },
+        BindingType::Uniform { .. } => BindingType::Uniform {
+            ty: "",
+            min_size: 0,
+        },
         BindingType::Storage { read_only, .. } => BindingType::Storage {
             ty: "",
             read_only,
             min_size: 0,
         },
-        BindingType::Sampler(SamplerKind::NonFiltering) => BindingType::Sampler(SamplerKind::Filtering),
+        BindingType::Sampler(SamplerKind::NonFiltering) => {
+            BindingType::Sampler(SamplerKind::Filtering)
+        }
         other => other,
     }
 }
@@ -283,8 +291,14 @@ fn contributions_land_at_their_markers_with_their_source_lines() {
             .unwrap_or_else(|| panic!("no line `{needle}` in\n{text}"))
     };
     // the call follows its marker, at its indentation
-    assert_eq!(at("    tint__albedoBlock(&surface);"), at("    //@slot albedoBlock") + 1);
-    assert_eq!(at("    wind__vertex_world(&vertex);"), at("    //@slot vertex.world") + 1);
+    assert_eq!(
+        at("    tint__albedoBlock(&surface);"),
+        at("    //@slot albedoBlock") + 1
+    );
+    assert_eq!(
+        at("    wind__vertex_world(&vertex);"),
+        at("    //@slot vertex.world") + 1
+    );
     assert_eq!(
         at("        hair__lightShadow(&gbuffer, &pixel, &light);"),
         at("        //@slot lightShadow") + 1
@@ -298,7 +312,9 @@ fn contributions_land_at_their_markers_with_their_source_lines() {
     let function = at("fn tint__albedoBlock(surface: ptr<function, SurfaceCtx>) {");
     assert!(function > template_end);
     assert!(lines.contains(&"fn tint_amount() -> f32 {"));
-    assert!(lines.contains(&"fn soft_cut__alphaTestCutoff(surface: ptr<function, SurfaceCtx>, value: f32) -> f32 {"));
+    assert!(lines.contains(
+        &"fn soft_cut__alphaTestCutoff(surface: ptr<function, SurfaceCtx>, value: f32) -> f32 {"
+    ));
     // the line map names the contributor's file and line, for the body and the call
     let body = at("    vertex.pos_world.y += sway;") as u32 + 1;
     let source = variant.source_line(body).unwrap();
@@ -319,9 +335,15 @@ fn contributions_land_at_their_markers_with_their_source_lines() {
 fn a_slot_whose_branch_is_not_taken_gets_nothing() {
     let def = def();
     let bare = def.compose(&ShaderKey::new(SHADER), &[SOFT_CUT]).unwrap();
-    assert!(!bare.text().contains("soft_cut__"), "no CUTOUT: no marker, no function");
+    assert!(
+        !bare.text().contains("soft_cut__"),
+        "no CUTOUT: no marker, no function"
+    );
     let cut = def
-        .compose(&def.features().key(SHADER, &["CUTOUT"]).unwrap(), &[SOFT_CUT])
+        .compose(
+            &def.features().key(SHADER, &["CUTOUT"]).unwrap(),
+            &[SOFT_CUT],
+        )
         .unwrap();
     assert!(cut.text().contains("soft_cut__alphaTestCutoff"));
 }
@@ -330,7 +352,12 @@ fn a_slot_whose_branch_is_not_taken_gets_nothing() {
 fn calls_follow_layer_then_the_given_order() {
     let def = def();
     let a = Contribution::new("a", "albedoBlock", "surface.albedo *= 0.5;", &["albedo"]);
-    let b = Contribution::new("b", "albedoBlock", "surface.albedo += vec3f(0.1);", &["albedo"]);
+    let b = Contribution::new(
+        "b",
+        "albedoBlock",
+        "surface.albedo += vec3f(0.1);",
+        &["albedo"],
+    );
     let calls = |contributions: &[Contribution<'_>]| -> Vec<String> {
         let v = def.compose(&ShaderKey::new(SHADER), contributions).unwrap();
         validated("layers", v.text());
@@ -340,10 +367,19 @@ fn calls_follow_layer_then_the_given_order() {
             .map(|l| l.trim().to_owned())
             .collect()
     };
-    assert_eq!(calls(&[a, b]), ["a__albedoBlock(&surface);", "b__albedoBlock(&surface);"]);
-    assert_eq!(calls(&[b, a]), ["b__albedoBlock(&surface);", "a__albedoBlock(&surface);"]);
+    assert_eq!(
+        calls(&[a, b]),
+        ["a__albedoBlock(&surface);", "b__albedoBlock(&surface);"]
+    );
+    assert_eq!(
+        calls(&[b, a]),
+        ["b__albedoBlock(&surface);", "a__albedoBlock(&surface);"]
+    );
     let a_later = Contribution { layer: 1, ..a };
-    assert_eq!(calls(&[a_later, b]), ["b__albedoBlock(&surface);", "a__albedoBlock(&surface);"]);
+    assert_eq!(
+        calls(&[a_later, b]),
+        ["b__albedoBlock(&surface);", "a__albedoBlock(&surface);"]
+    );
 }
 
 #[test]
@@ -383,7 +419,9 @@ fn a_key_with_a_bit_the_table_lacks_or_of_another_shader_is_refused() {
     let key = ShaderKey::new(SHADER).with_bit(FEATURES.len() as u32);
     assert_eq!(
         def.compose(&key, &[]),
-        Err(VariantError::Key(KeyError::UnknownBit(FEATURES.len() as u32)))
+        Err(VariantError::Key(KeyError::UnknownBit(
+            FEATURES.len() as u32
+        )))
     );
     assert_eq!(
         def.compose(&ShaderKey::new(SHADER + 1), &[]),
@@ -398,7 +436,10 @@ fn a_key_with_a_bit_the_table_lacks_or_of_another_shader_is_refused() {
 fn the_cache_composes_once_and_finds_without_allocating() {
     let def = def();
     let mut cache = VariantCache::with_capacity(64);
-    let keys: Vec<ShaderKey> = def.features().every_key(SHADER, FEATURES.len() as u32).collect();
+    let keys: Vec<ShaderKey> = def
+        .features()
+        .every_key(SHADER, FEATURES.len() as u32)
+        .collect();
     for key in &keys {
         cache.get_or_compose(&def, key, &ALL).unwrap();
     }
@@ -410,10 +451,17 @@ fn the_cache_composes_once_and_finds_without_allocating() {
         bytes += cache.get(key).unwrap().text().len();
         bytes += cache.get_or_compose(&def, key, &ALL).unwrap().text().len();
     }
-    assert_eq!(allocations(), before, "finding composed variants allocates nothing");
+    assert_eq!(
+        allocations(),
+        before,
+        "finding composed variants allocates nothing"
+    );
     assert!(bytes > 0);
     for key in &keys {
-        assert_eq!(cache.get(key).unwrap().text(), def.compose(key, &ALL).unwrap().text());
+        assert_eq!(
+            cache.get(key).unwrap().text(),
+            def.compose(key, &ALL).unwrap().text()
+        );
         assert_eq!(cache.get(key).unwrap().key(), key);
     }
     assert!(cache.get(&ShaderKey::new(SHADER + 1)).is_none());
