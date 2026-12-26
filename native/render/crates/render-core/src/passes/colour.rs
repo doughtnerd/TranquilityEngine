@@ -1104,6 +1104,10 @@ pub fn execute<D: Device>(
     run: &Run<'_>,
     frame: &mut CoreFrame<'_, D>,
 ) -> Status {
+    // a key the table had no room for is a draw skipped: said once (`KeyTable`'s notes)
+    state
+        .keys
+        .say_refused(keys::Pass::Colour.id(), &mut frame.frame.results);
     // the shared targets' pass first, then each own set's: the passes the graph kept
     let mut passes = [PassId::NONE; 1 + MAX_OWN];
     passes[0] = state.pass;

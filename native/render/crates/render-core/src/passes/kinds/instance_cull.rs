@@ -6,7 +6,7 @@
 
 use render_abi::tables::pass_name;
 
-use super::Kind;
+use super::{key, Kind};
 use crate::pipeline::keys::Pass;
 
 /// The GPU instance cull.
@@ -14,14 +14,13 @@ use crate::pipeline::keys::Pass;
 pub struct InstanceCull;
 
 impl InstanceCull {
-    /// The name its passes' timings are reported under (`render_abi::tables::pass_name`).
-    pub const PASS_NAME: u32 = pass_name::INSTANCE_CULL;
     /// The module of the core frame its passes are declared before.
     pub const BEFORE: Pass = Pass::Gbuffer;
 }
 
 impl Kind for InstanceCull {
     const NAME: &'static str = Pass::InstanceCull.name();
-    const KEY: u8 = 4;
+    const KEY: u8 = key::INSTANCE_CULL;
+    const PASS_NAME: u32 = pass_name::INSTANCE_CULL;
     const KEYS: Option<u8> = Some(Pass::InstanceCull.id());
 }

@@ -6,7 +6,7 @@
 
 use render_abi::tables::pass_name;
 
-use super::Kind;
+use super::{key, Kind};
 use crate::pipeline::keys::Pass;
 
 /// The skin kernel.
@@ -14,14 +14,13 @@ use crate::pipeline::keys::Pass;
 pub struct Skin;
 
 impl Skin {
-    /// The name its passes' timings are reported under (`render_abi::tables::pass_name`).
-    pub const PASS_NAME: u32 = pass_name::SKIN;
     /// The module of the core frame its passes are declared before.
     pub const BEFORE: Pass = Pass::Shadows;
 }
 
 impl Kind for Skin {
     const NAME: &'static str = Pass::Skin.name();
-    const KEY: u8 = 1;
+    const KEY: u8 = key::SKIN;
+    const PASS_NAME: u32 = pass_name::SKIN;
     const KEYS: Option<u8> = Some(Pass::Skin.id());
 }

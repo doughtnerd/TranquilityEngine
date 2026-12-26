@@ -239,6 +239,11 @@ pub struct LocalShadowsState {
     material_high: u32,
     /// Counts setups, never 0 after the first.
     serial: u32,
+    /// The setup whose records were uploaded (`serial` then), and the groups the upload gave (none: the device
+    /// refused something): once a frame, whichever run of the pass comes first (a kind's pass may sit between two
+    /// of its rows), as `scene::prepare` is.
+    uploaded: u32,
+    groups: Option<[BindGroupId; 3]>,
     /// The instances the frame's rows draw: from `instance_base`, `instance_count` of them.
     instance_base: u32,
     instance_count: u32,
@@ -272,6 +277,8 @@ impl Default for LocalShadowsState {
             material_low: 0,
             material_high: 0,
             serial: 0,
+            uploaded: 0,
+            groups: None,
             instance_base: 0,
             instance_count: 0,
             commands: Vec::new(),
@@ -1203,6 +1210,10 @@ pub fn execute<D: Device>(
     run: &Run<'_>,
     frame: &mut CoreFrame<'_, D>,
 ) -> Status {
+    // a key the table had no room for is a caster skipped: said once (`KeyTable`'s notes)
+    state
+        .keys
+        .say_refused(keys::Pass::LocalShadows.id(), &mut frame.frame.results);
     // the faces left for a later frame (the module's notes, "Room"): the plan draws them again rather than keep them
     for &(light, face) in &state.deferred {
         frame.frame.shadow_plan.forget_local(light, face);
@@ -1305,7 +1316,12 @@ fn perform<D: Device>(
     if attach(state, frame) != Status::Ok {
         return Status::Device;
     }
-    let Some(groups) = upload(state, frame) else {
+    // the records and the groups once a frame: the pass's first run uploads, a later run finds it done
+    if state.uploaded != state.serial {
+        state.uploaded = state.serial;
+        state.groups = upload(state, frame);
+    }
+    let Some(groups) = state.groups else {
         return Status::Device;
     };
     let Ok(encoder) = frame.device.encoder_begin(ENCODER_LABEL) else {

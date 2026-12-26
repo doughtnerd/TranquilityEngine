@@ -433,6 +433,10 @@ pub fn execute<D: Device>(
     run: &Run<'_>,
     frame: &mut CoreFrame<'_, D>,
 ) -> Status {
+    // a key the table had no room for is a draw skipped: said once (`KeyTable`'s notes)
+    state
+        .keys
+        .say_refused(keys::Pass::Gbuffer.id(), &mut frame.frame.results);
     // the view depth's format for the frames after, chosen once a device (task C-f)
     let epoch = frame.device.epoch();
     if state.chosen_for != epoch {

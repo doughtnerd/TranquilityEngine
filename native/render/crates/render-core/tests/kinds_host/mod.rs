@@ -2,10 +2,10 @@
 //! engine's own are (a table of kinds, `kinds![Mine; BuiltIn]`, drawn by `frame::execute_frame_with`: the function
 //! the engine's `execute_frame` calls with its own table), and the scene they are drawn in.
 //!
-//! - [`Blocks`] (as D24's static blocks and D14's skinned stream will): claims one batch's ranges in a view and draws
+//! - [`Blocks`] (as D14's skinned stream will): claims one batch's ranges in a view and draws
 //!   them from **a second mesh's buffers**, with **another stream mask** (a stream of its own in vertex buffer 1,
 //!   which a kernel of its own writes before the shadow maps) and **its own vertex chunk**.
-//! - [`Culled`] (as F25's instance cull and D8a's depth pyramid will): claims one batch's ranges and draws them
+//! - [`Culled`] (as F25's instance cull and depth pyramid will): claims one batch's ranges and draws them
 //!   **indirect**, with a stated triangle count, with **instances from a buffer a compute pass wrote this frame**;
 //!   its passes sit **before the geometry pass** (the cull) **and after it** (a pass that reads the depth).
 //! - [`Extra`]: **adds casters** to every shadow row (cascade, spot map, point face), from a buffer its kernel

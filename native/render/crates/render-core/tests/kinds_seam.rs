@@ -5,7 +5,10 @@
 //!   is drawn by the plain mesh kind and by a kind with a stream of its own, in the scene passes and in the caster
 //!   passes; each stream is bound at its slot, the kind's own after them, and the pipeline lists the same buffers;
 //! - **the index buffer and its format follow the record**, not the vertex buffer: records that share their
-//!   vertices and differ in their indices each draw with their own.
+//!   vertices and differ in their indices each draw with their own;
+//! - **the LOD crossfade is the templates'**: a batch that fades draws with the scene templates' fade, its
+//!   threshold from the instance records and its pattern's index from the view's;
+//! - **a shadow pass uploads its records once a frame**, also when a kind's pass sits between two of its rows.
 
 mod gbuffer_host;
 mod kinds_host;
@@ -13,16 +16,19 @@ mod kinds_host;
 use kinds_host::{variant_of, Made, Scene, CASCADE, COLOUR, CUBE_INDICES, GEOMETRY, POINT, SPOT};
 use render_abi::tables::{caster_key, mesh_streams, mesh_vertex_layout};
 use render_core::gpu::{Label, PooledBuffer};
+use render_core::graph::PassWork;
 use render_core::passes::kinds::{
     And, Buffer, BufferSlot, BuiltIn, CasterPlan, DrawRecord, Hook, Hooks, Instances, Kind, Kinds,
-    Range, StreamLayout, ViewPlan,
+    Range, Run, Setup, StreamLayout, ViewPlan,
 };
+use render_core::passes::{self, CoreFrame};
 use render_core::pipeline::keys::{self, Pass};
 use render_core::Status;
 use render_device::{
-    BindingResource, BufferId, IndexFormat, PipelineId, VertexAttribute, VertexFormat,
+    BindingResource, BufferId, ComputePassDesc, Device, IndexFormat, PipelineId, VertexAttribute,
+    VertexFormat,
 };
-use render_null::{DrawLog, DrawRecord as Drawn};
+use render_null::{DrawLog, DrawRecord as Drawn, MadeKind};
 
 /// Frames before the one asserted on: the pipelines are ready and every buffer is made.
 const WARM: usize = 8;
@@ -499,4 +505,126 @@ fn a_batch_that_crossfades_draws_with_the_templates_fade_from_its_instances_and_
             );
         }
     }
+}
+
+// --- A kind's pass between two rows of a shadow pass --------------------------------------------------------------
+
+/// The label of the compute pass the kind marks each of its runs with.
+const BETWEEN: &str = "between/mark/kind";
+
+/// A kind with a pass behind the first row of the cascade pass and one behind the first row of the local shadow
+/// pass (as a kernel that reads one map to cull for the next would sit): each shadow pass then has two runs in the
+/// frame.
+#[derive(Default)]
+struct Between {
+    runs: u32,
+}
+
+impl Kind for Between {
+    const NAME: &'static str = "between";
+    const KEY: u8 = 46;
+    const KEYS: Option<u8> = None;
+
+    fn passes_wanted(
+        &self,
+        before: Pass,
+        _graph: &render_core::graph::GraphState,
+        _frame: &render_core::FrameContext,
+    ) -> usize {
+        2 * usize::from(before == Pass::Shadows)
+    }
+
+    fn setup(&mut self, before: Pass, setup: &mut Setup<'_>) {
+        if before != Pass::Shadows {
+            return;
+        }
+        setup
+            .graph
+            .add_pass("between.cascades")
+            .work(PassWork::Compute)
+            .after(Pass::Shadows.name());
+        setup
+            .graph
+            .add_pass("between.maps")
+            .work(PassWork::Compute)
+            .after(Pass::LocalShadows.name());
+    }
+
+    fn execute<D: Device>(&mut self, _run: &Run<'_>, frame: &mut CoreFrame<'_, D>) -> Status {
+        self.runs += 1;
+        // an empty compute pass: the run's place in the device's log
+        let Ok(encoder) = frame.device.encoder_begin(BETWEEN) else {
+            return Status::Device;
+        };
+        let desc = ComputePassDesc {
+            label: BETWEEN,
+            timestamp: None,
+        };
+        let recorded = passes::compute_pass(frame.device, &mut frame.drawn, encoder, &desc, &[], &[]);
+        let sent = frame.device.submit(encoder);
+        if recorded.is_ok() && sent.is_ok() {
+            Status::Ok
+        } else {
+            Status::Device
+        }
+    }
+}
+
+#[test]
+fn a_shadow_pass_whose_rows_a_kinds_pass_splits_uploads_its_records_once_a_frame() {
+    let mut scene = Scene::new();
+    let mut kinds: render_core::kinds![Between; BuiltIn] =
+        And(Between::default(), BuiltIn::default());
+    assert!(kinds.reserve(&scene.host.capacities));
+    scene.end(&mut kinds);
+    for _ in 0..WARM {
+        scene.frame(&mut kinds);
+    }
+    // the buffers each shadow pass keeps its rows' views in: the last made under its label
+    let views = |scene: &Scene, label: &str| {
+        scene
+            .device
+            .inner
+            .log()
+            .made_of(MadeKind::Buffer)
+            .filter(|made| made.label == label)
+            .last()
+            .map(|made| BufferId(made.id))
+            .unwrap_or_else(|| panic!("no buffer {label}"))
+    };
+    let cascades = views(&scene, "shadows/views/cascades");
+    let maps = views(&scene, "localShadows/views/maps");
+    scene.device.inner.take_log();
+    let runs = kinds.0.runs;
+    scene.frame(&mut kinds);
+    let log = scene.device.inner.log();
+
+    // the kind's passes sit inside each shadow pass, in the graph's order: a row of the cascade pass (a cached
+    // layer's copy, a cascade's draws) before the first and after it, a local row before the second and after it;
+    // so each shadow pass has two runs
+    assert_eq!(kinds.0.runs - runs, 2, "a run each");
+    assert_eq!(log.computes.iter().filter(|compute| compute.label == BETWEEN).count(), 2);
+    let order: Vec<&str> = scene.host.core.graph.order().map(|(_, name)| name).collect();
+    for (own, module) in [
+        ("between.cascades", Pass::Shadows.name()),
+        ("between.maps", Pass::LocalShadows.name()),
+    ] {
+        let at = order.iter().position(|&name| name == own).expect("the kind's pass");
+        assert!(
+            order[..at].contains(&module) && order[at..].contains(&module),
+            "{own}: {order:?}"
+        );
+    }
+    // every row still draws its casters, in the run before the kind's pass and in the run after it
+    for device_pass in &log.passes {
+        if [CASCADE, SPOT, POINT].contains(&device_pass.label.as_str()) {
+            assert!(!device_pass.draws.is_empty(), "{}", device_pass.label);
+        }
+    }
+    // and each pass's records went to the device once, not once a run
+    for (label, buffer) in [(CASCADE, cascades), (SPOT, maps)] {
+        let writes = log.writes.iter().filter(|write| write.buffer == buffer).count();
+        assert_eq!(writes, 1, "{label}: writes of its views in the frame");
+    }
+    assert_eq!(log.made_of(MadeKind::Buffer).count(), 0, "no buffer made on a steady frame");
 }

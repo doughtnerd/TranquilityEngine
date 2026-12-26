@@ -6,7 +6,7 @@
 
 use render_abi::tables::pass_name;
 
-use super::Kind;
+use super::{key, Kind};
 use crate::pipeline::keys::Pass;
 
 /// The terrain's patches.
@@ -14,14 +14,13 @@ use crate::pipeline::keys::Pass;
 pub struct Terrain;
 
 impl Terrain {
-    /// The name its passes' timings are reported under (`render_abi::tables::pass_name`).
-    pub const PASS_NAME: u32 = pass_name::TERRAIN;
     /// The module of the core frame its passes are declared before.
     pub const BEFORE: Pass = Pass::Gbuffer;
 }
 
 impl Kind for Terrain {
     const NAME: &'static str = Pass::Terrain.name();
-    const KEY: u8 = 9;
+    const KEY: u8 = key::TERRAIN;
+    const PASS_NAME: u32 = pass_name::TERRAIN;
     const KEYS: Option<u8> = Some(Pass::Terrain.id());
 }

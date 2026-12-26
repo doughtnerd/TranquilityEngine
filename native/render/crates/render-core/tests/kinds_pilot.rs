@@ -17,7 +17,7 @@ use kinds_host::{
     COLOUR, CUBE_INDICES, CUBE_TRIANGLES, CULLED_ARGS, CULLED_CULL, CULLED_INSTANCES,
     CULLED_PYRAMID, EXTRA_INSTANCES, EXTRA_KERNEL, EXTRA_WORLDS, GEOMETRY, POINT, SPOT,
 };
-use render_core::graph::MAX_PASSES;
+use render_core::graph::{GraphError, GraphErrorKind, MAX_PASSES};
 use render_core::passes::kinds::{And, BuiltIn, Kinds};
 use render_core::Status;
 use render_core::pipeline::keys::{self, Pass};
@@ -431,6 +431,36 @@ fn the_shadow_passes_leave_the_graphs_room_to_the_passes_a_kind_says_it_will_dec
     scene.host.plan();
     assert_ne!(scene.execute(&mut kinds), Status::Ok);
     assert_eq!(kinds.0.performed, 0);
+    // the frame's error names the kind and what it did not say, not whichever pass found the graph full
+    let understated = GraphError {
+        kind: GraphErrorKind::TooMany,
+        pass: "greedy",
+        resource: "passes_wanted",
+    };
+    assert_eq!(scene.host.core.graph.error(), Some(understated));
+
+    // and so does a kind that declares two passes it did not say, in a frame with room for them: what it says is
+    // what the shadow passes budget with, so the same kind would fail a frame of more shadow rows in a pass of
+    // another module's (the tone map's, the present's)
+    let mut scene = Scene::new();
+    let mut kinds: render_core::kinds![Greedy; BuiltIn] = And(
+        Greedy {
+            count: 2,
+            tells: false,
+            performed: 0,
+        },
+        BuiltIn::default(),
+    );
+    assert!(kinds.reserve(&scene.host.capacities));
+    scene.host.plan();
+    assert_eq!(scene.execute(&mut kinds), Status::BadArgument);
+    assert_eq!(scene.host.core.graph.error(), Some(understated));
+    assert_eq!(kinds.0.performed, 0, "no pass of the frame ran");
+    // said, it draws
+    kinds.0.tells = true;
+    scene.begin();
+    scene.end(&mut kinds);
+    assert_eq!(kinds.0.performed, 2);
 }
 
 #[test]

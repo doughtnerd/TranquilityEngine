@@ -193,3 +193,62 @@ fn a_loss_before_anything_was_made_posts_nothing() {
     assert_eq!(failed(&host), 0);
     assert_eq!(frames, 3);
 }
+
+/// The pipeline key of the cube's draw in the last render pass labelled `label`.
+fn key_drawn(host: &Host, device: &Watched, label: &str) -> u32 {
+    let pass = device
+        .inner
+        .log()
+        .passes
+        .iter()
+        .rev()
+        .find(|pass: &&PassRecord| pass.label == label)
+        .expect("the pass");
+    let draw = pass
+        .draws
+        .iter()
+        .find(|draw| draw.index_format.is_some())
+        .expect("the cube's draw");
+    host.core
+        .pipeline
+        .pipelines
+        .key_of(draw.pipeline)
+        .expect("a key the manager holds")
+}
+
+#[test]
+fn a_hundred_devices_in_a_row_draw_with_the_keys_of_the_first_and_add_none_of_the_scene_passes() {
+    // CM3's seam S0e: each device's layouts are a new generation, and a pass asks for the keys it draws with again.
+    // A key keeps its number across them (the pass's table re-stamps it), so neither the table nor the manager
+    // grows by the scene passes' pipelines a device restored.
+    let mut device = Watched::new();
+    let (mut host, mesh) = drawing(&mut device);
+    let held = host.core.pipeline.pipelines.len();
+    let keys = [gbuffer_host::PASS_LABEL, COLOUR_LABEL].map(|label| key_drawn(&host, &device, label));
+    for restore in 1..=100 {
+        device = Watched::new();
+        let frames = recover(&mut host, &mut device, mesh);
+        assert_eq!(frames, 3, "restore {restore}");
+        assert_eq!(
+            [gbuffer_host::PASS_LABEL, COLOUR_LABEL].map(|label| key_drawn(&host, &device, label)),
+            keys,
+            "restore {restore}: the keys the first device drew with"
+        );
+        // the manager holds one more key a device, and it is the tone map's (whose key holds its own generation in
+        // its bits: no table): none of the scene passes'
+        assert_eq!(
+            host.core.pipeline.pipelines.len(),
+            held + restore,
+            "restore {restore}: the keys the manager holds"
+        );
+        assert_eq!(made(&device, "tonemap/"), 1, "restore {restore}");
+        // one pipeline a scene pass on each device, as on the first
+        assert_eq!(
+            (made(&device, "gbuffer/"), made(&device, "colour/")),
+            (1, 1),
+            "restore {restore}"
+        );
+    }
+    assert_eq!(errors(&mut host), []);
+    assert_eq!(failed(&host), 0);
+}

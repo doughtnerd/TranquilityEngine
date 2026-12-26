@@ -17,14 +17,14 @@
 //! | 6 | [`Pass::LocalShadows`] | `0x0600_0000..0x0700_0000` | C7a, in `passes/local_shadows.rs` (seam S0a made the id and the stub) |
 //! | 7 | [`Pass::Skin`] | `0x0700_0000..` | D14, in `passes/kinds/skin.rs` (CM3's seam S0c made ids 7 to 17 and their stubs) |
 //! | 8 | [`Pass::InstanceCull`] | `0x0800_0000..` | F25, in `passes/kinds/instance_cull.rs` |
-//! | 9 | [`Pass::Pyramid`] | `0x0900_0000..` | D8a, in `passes/kinds/pyramid.rs` |
+//! | 9 | [`Pass::Pyramid`] | `0x0900_0000..` | F25, in `passes/kinds/pyramid.rs` |
 //! | 10 | [`Pass::ClustersEarly`] | `0x0a00_0000..` | D8b′, in `passes/kinds/clusters_early.rs` |
 //! | 11 | [`Pass::ClustersLate`] | `0x0b00_0000..` | D8b′, in `passes/kinds/clusters_late.rs` |
 //! | 12 | [`Pass::ClusterShadowCull`] | `0x0c00_0000..` | D8b′, in `passes/kinds/cluster_shadow_cull.rs` |
 //! | 13 | [`Pass::CrowdShadowCull`] | `0x0d00_0000..` | D8c′, in `passes/kinds/crowd_shadow_cull.rs` |
 //! | 14 | [`Pass::Crowds`] | `0x0e00_0000..` | D8c′, in `passes/kinds/crowds.rs` |
 //! | 15 | [`Pass::Terrain`] | `0x0f00_0000..` | D17a, in `passes/kinds/terrain.rs` |
-//! | 16 | [`Pass::TerrainDetails`] | `0x1000_0000..` | D17b, in `passes/kinds/terrain_details.rs` |
+//! | 16 | [`Pass::TerrainDetails`] | `0x1000_0000..` | D17a, in `passes/kinds/terrain_details.rs` |
 //! | 17 | [`Pass::HairPrepass`] | `0x1100_0000..` | D18′, in `passes/kinds/hair_prepass.rs` |
 //! | 18 to 255 | none yet | | later passes ([`FIRST_FREE_ID`]): a variant of [`Pass`] and a kind's file each; a kind registered from outside the table (a test's) takes a range by its number ([`key_in`], [`range_of`]) |
 //!
@@ -56,13 +56,19 @@
 //! name full keys, not numbers (D19 asks through the pass, which interns them). A table grows only when a key is
 //! first asked for (a frame that makes a pipeline, never a steady one), from the room [`KeyTable::reserve`] took.
 //!
+//! **Devices.** A table holds one generation of layouts and a full table is said once: [`KeyTable`]'s notes (seam
+//! S0e).
+//!
 //! Pure data but the table: no device.
 
 use alloc::vec::Vec;
 use core::ops::Range;
 
+use render_abi::{Error, Status};
 use render_device::{CullMode, FrontFace, RenderPipelineDesc, ShaderId, Topology};
 use render_shader::key::ShaderKey;
+
+use crate::results::Results;
 
 /// Bits of a key that are the pass's own.
 pub const LOCAL_BITS: u32 = 24;
@@ -94,7 +100,7 @@ pub enum Pass {
     Skin = 7,
     /// The GPU instance cull and its indirect arguments (F25).
     InstanceCull = 8,
-    /// The depth pyramid, built after the geometry pass (D8a).
+    /// The depth pyramid, built after the geometry pass (F25).
     Pyramid = 9,
     /// The clusters' early pass: what last frame saw (D8b′).
     ClustersEarly = 10,
@@ -108,7 +114,7 @@ pub enum Pass {
     Crowds = 14,
     /// The terrain's patches (D17a).
     Terrain = 15,
-    /// The terrain's details (D17b).
+    /// The terrain's details (D17a).
     TerrainDetails = 16,
     /// Hair's depth prepass (D18′; `PassKind::HairPrepass`).
     HairPrepass = 17,
@@ -276,12 +282,41 @@ impl FullKey {
 
 /// A pass's table of the full keys it has asked for (the module's notes): each once, at an index from 1 that the
 /// key's number holds. Never forgets a key (a key the manager holds must keep its meaning).
+///
+/// **One generation.** Every key a table holds is of the generation last asked with ([`Self::key`]): a pass's
+/// layouts are made again on each device (a new generation), every pipeline of the generation before is dead with
+/// its layouts, and the keys in use are asked for again. Were the generation part of what makes a key new, each
+/// device restore would add the pass's whole set again (a hundred restores of a pass with 164 pipelines in use fill
+/// the table's [`FULL_KEYS_MOST`], after which no new pipeline of that pass is ever drawn; the manager, which keeps
+/// a slot for every key it was asked for, grows with it). So a key asked with another generation **re-stamps every
+/// key the table holds** and each keeps its number: the number now names the same pipeline described with the new
+/// layouts, which is what the manager makes when the pass asks for it on the new device
+/// (`Pipelines::request_on`; a key not asked for again stays forgotten there). Nothing is allocated.
+///
+/// **A full table is said once.** A key the table has no room for ([`FULL_KEYS_MOST`] reached, or no memory) is
+/// `None` and its draw is skipped; [`Self::say_refused`] posts one error for the table's life, through the error
+/// ring as the other limits do: `code` [`Status::MemoryRefused`], `arg` [`refused_key`] of the pass's range.
 #[derive(Debug, Default)]
 pub struct KeyTable {
     /// The full keys; index `i` at `i - 1`.
     keys: Vec<FullKey>,
     /// Open addressing over `keys`: an index, or 0 for an empty place. A power of two long, at most half full.
     places: Vec<u32>,
+    /// The generation every key held is of; 0 before the first.
+    generation: u32,
+    /// A key was refused for want of room.
+    refused: bool,
+    /// And it has been said.
+    said: bool,
+}
+
+/// The severity of a table's refusal in the error ring: the pass draws on, without the draws of the keys refused.
+const ERROR_SEVERITY_PASS: u8 = 1;
+
+/// What the error ring's record of a full table carries as its argument ([`KeyTable::say_refused`]): range `id`'s
+/// key whose local value has every bit set, which no draw's key is (the draw log's "unknown").
+pub const fn refused_key(id: u8) -> u32 {
+    (id as u32) << LOCAL_BITS | LOCAL_MASK
 }
 
 impl KeyTable {
@@ -328,10 +363,50 @@ impl KeyTable {
         self.places[at] = index;
     }
 
+    /// Every key held becomes one of `generation` and keeps its number (the type's notes, "One generation").
+    /// Allocates nothing.
+    fn renew(&mut self, generation: u32) {
+        self.generation = generation;
+        if self.keys.is_empty() {
+            return;
+        }
+        for key in &mut self.keys {
+            key.generation = generation;
+        }
+        self.places.fill(0);
+        for at in 0..self.keys.len() {
+            self.place(at as u32 + 1);
+        }
+    }
+
+    /// Posts the table's refusal to `results`' error ring, once for the table's life (the type's notes): from the
+    /// pass's `execute`, or wherever its frame is at hand. `id` is the pass's range. Allocates nothing.
+    pub fn say_refused(&mut self, id: u8, results: &mut Results) {
+        if self.refused && !self.said {
+            self.said = true;
+            results.push_error(&Error {
+                severity: ERROR_SEVERITY_PASS,
+                code: Status::MemoryRefused as u16,
+                text_id: 0,
+                arg: refused_key(id),
+            });
+        }
+    }
+
     /// The key (range `id`'s) of `full`: its number, the same every time it is asked for. A full key not yet in the
     /// table is added (the table grows when it has no room left: a frame that asks for a new pipeline, never a steady
-    /// one). `None` when the table is full ([`FULL_KEYS_MOST`]) or there is no memory.
+    /// one). `None` when the table is full ([`FULL_KEYS_MOST`]) or there is no memory, which [`Self::say_refused`]
+    /// then says. A key of another generation than the table's re-stamps the table first (the type's notes).
     pub fn key(&mut self, id: u8, full: &FullKey) -> Option<u32> {
+        let key = self.intern(id, full);
+        self.refused |= key.is_none();
+        key
+    }
+
+    fn intern(&mut self, id: u8, full: &FullKey) -> Option<u32> {
+        if full.generation != self.generation {
+            self.renew(full.generation);
+        }
         if self.places.is_empty() && !self.reserve(8) {
             return None;
         }
@@ -448,12 +523,11 @@ mod tests {
         // the first key: index 1, the variant's bits echoed below it
         assert_eq!(plain, key(Pass::Gbuffer, 1 << ECHO_BITS | 0x2a).unwrap());
         assert_eq!(table.key(id, &full(0x2a, 0, 0, 1)), Some(plain), "asked again");
-        // a kind, a stream mask, a generation and features past the echo each make another key
+        // a kind, a stream mask and features past the echo each make another key
         let mut seen = alloc::vec![plain];
         for other in [
             full(0x2a, 1, 0, 1),
             full(0x2a, 0, 8, 1),
-            full(0x2a, 0, 0, 2),
             full(0x2a | 1 << 40, 0, 0, 1),
         ] {
             let key = table.key(id, &other).unwrap();
@@ -468,7 +542,7 @@ mod tests {
             assert_eq!(table.full(key).unwrap().shader.features[0], variant);
         }
         assert_eq!(table.full(plain), Some(&full(0x2a, 0, 0, 1)));
-        assert_eq!(table.len(), 205);
+        assert_eq!(table.len(), 204);
         // numbers the table never gave: a bare local (index 0), another echo, an index past the last
         assert_eq!(table.full(key(Pass::Gbuffer, 7).unwrap()), None);
         assert_eq!(table.full(plain ^ 1), None);
@@ -476,6 +550,99 @@ mod tests {
         // a kind from outside the table names its range by number
         assert_eq!(range_of(key_in(FIRST_FREE_ID, 5).unwrap()), FIRST_FREE_ID);
         assert_eq!(pass_of(key_in(FIRST_FREE_ID, 5).unwrap()), None);
+    }
+
+    /// A full key of `variant` and `kind`, of the layouts of `generation`.
+    fn of(variant: u64, kind: u8, generation: u32) -> FullKey {
+        FullKey {
+            shader: ShaderKey {
+                shader: 0,
+                features: [variant, 0, 0, 0],
+            },
+            generation,
+            state: 1,
+            streams: 0,
+            kind,
+        }
+    }
+
+    /// The error ring's records since the ring was made.
+    fn errors(results: &mut Results) -> alloc::vec::Vec<Error> {
+        use render_abi::{RingHeader, WireRecord};
+        let ring = crate::results::errors_ptr(results);
+        assert!(!ring.is_null());
+        // SAFETY: a ring starts with its header record, and its data follows `RING_DATA` bytes after the header;
+        // nothing was acknowledged, so the records are the bytes from the data's start to the head.
+        unsafe {
+            let header = core::slice::from_raw_parts(ring, RingHeader::STRIDE as usize);
+            let header = RingHeader::decode(header).unwrap();
+            let data = core::slice::from_raw_parts(
+                ring.add(crate::results::RING_DATA as usize),
+                (header.head - header.tail) as usize,
+            );
+            data.chunks(Error::STRIDE as usize)
+                .map(|record| Error::decode(record).unwrap())
+                .collect()
+        }
+    }
+
+    #[test]
+    fn a_hundred_generations_of_the_same_keys_keep_their_numbers_and_add_none() {
+        // seam S0e: a pass's layouts are made again on each device, and it asks for the keys it draws with again
+        let mut table = KeyTable::default();
+        let id = Pass::Colour.id();
+        let first: alloc::vec::Vec<u32> = (0..164u64)
+            .map(|variant| table.key(id, &of(variant, 3, 1)).unwrap())
+            .collect();
+        assert_eq!(table.len(), 164);
+        for generation in 2..=101 {
+            for (variant, &number) in first.iter().enumerate() {
+                let full = of(variant as u64, 3, generation);
+                assert_eq!(table.key(id, &full), Some(number), "generation {generation}");
+                // the number names the pipeline of the new layouts
+                assert_eq!(table.full(number), Some(&full));
+            }
+            assert_eq!(table.len(), 164, "generation {generation}: no key added");
+        }
+        // a key first asked for on a later device is new, once
+        let late = table.key(id, &of(500, 3, 101)).unwrap();
+        assert!(!first.contains(&late));
+        assert_eq!(table.key(id, &of(500, 3, 102)), Some(late));
+        assert_eq!(table.len(), 165);
+        // and one the pass did not ask for again is still held, of the table's generation
+        assert_eq!(table.full(first[7]), Some(&of(7, 3, 102)));
+    }
+
+    #[test]
+    fn a_full_table_refuses_a_new_key_and_says_so_once() {
+        let mut results = Results::default();
+        assert!(crate::results::reserve(&mut results, &render_abi::Capacities::default()).is_ok());
+        let mut table = KeyTable::default();
+        let id = Pass::Gbuffer.id();
+        for variant in 0..FULL_KEYS_MOST as u64 {
+            assert!(table.key(id, &of(variant, 0, 1)).is_some(), "key {variant}");
+        }
+        assert_eq!(table.len(), FULL_KEYS_MOST);
+        // nothing to say while every key had room
+        table.say_refused(id, &mut results);
+        assert_eq!(errors(&mut results), []);
+        // one more: no number, and the keys held keep theirs
+        assert_eq!(table.key(id, &of(FULL_KEYS_MOST as u64, 0, 1)), None);
+        assert!(table.key(id, &of(12, 0, 1)).is_some());
+        table.say_refused(id, &mut results);
+        let said = Error {
+            severity: 1,
+            code: Status::MemoryRefused as u16,
+            text_id: 0,
+            arg: 0x01ff_ffff,
+        };
+        assert_eq!(refused_key(id), said.arg);
+        assert_eq!(pass_of(said.arg), Some(Pass::Gbuffer));
+        assert_eq!(errors(&mut results), [said]);
+        // refused again, said no more
+        assert_eq!(table.key(id, &of(FULL_KEYS_MOST as u64 + 1, 0, 1)), None);
+        table.say_refused(id, &mut results);
+        assert_eq!(errors(&mut results).len(), 1);
     }
 
     #[test]

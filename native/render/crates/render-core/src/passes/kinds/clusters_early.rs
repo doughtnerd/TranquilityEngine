@@ -6,7 +6,7 @@
 
 use render_abi::tables::pass_name;
 
-use super::Kind;
+use super::{key, Kind};
 use crate::pipeline::keys::Pass;
 
 /// The clusters' early pass.
@@ -14,14 +14,13 @@ use crate::pipeline::keys::Pass;
 pub struct ClustersEarly;
 
 impl ClustersEarly {
-    /// The name its passes' timings are reported under (`render_abi::tables::pass_name`).
-    pub const PASS_NAME: u32 = pass_name::CLUSTERS_EARLY;
     /// The module of the core frame its passes are declared before.
     pub const BEFORE: Pass = Pass::Gbuffer;
 }
 
 impl Kind for ClustersEarly {
     const NAME: &'static str = Pass::ClustersEarly.name();
-    const KEY: u8 = 5;
+    const KEY: u8 = key::CLUSTERS_EARLY;
+    const PASS_NAME: u32 = pass_name::CLUSTERS_EARLY;
     const KEYS: Option<u8> = Some(Pass::ClustersEarly.id());
 }

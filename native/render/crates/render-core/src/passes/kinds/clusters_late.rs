@@ -6,7 +6,7 @@
 
 use render_abi::tables::pass_name;
 
-use super::Kind;
+use super::{key, Kind};
 use crate::pipeline::keys::Pass;
 
 /// The clusters' late pass.
@@ -14,14 +14,13 @@ use crate::pipeline::keys::Pass;
 pub struct ClustersLate;
 
 impl ClustersLate {
-    /// The name its passes' timings are reported under (`render_abi::tables::pass_name`).
-    pub const PASS_NAME: u32 = pass_name::CLUSTERS_LATE;
     /// The module of the core frame its passes are declared before.
     pub const BEFORE: Pass = Pass::Colour;
 }
 
 impl Kind for ClustersLate {
     const NAME: &'static str = Pass::ClustersLate.name();
-    const KEY: u8 = 7;
+    const KEY: u8 = key::CLUSTERS_LATE;
+    const PASS_NAME: u32 = pass_name::CLUSTERS_LATE;
     const KEYS: Option<u8> = Some(Pass::ClustersLate.id());
 }

@@ -510,6 +510,11 @@ impl PassSpan {
     pub fn is_empty(&self) -> bool {
         self.first >= self.end
     }
+
+    /// How many passes the part declared.
+    pub fn len(&self) -> usize {
+        usize::from(self.end.saturating_sub(self.first))
+    }
 }
 
 /// A pass's targets for this frame, after [`compile`]: what its `execute` begins its render pass with and binds.
@@ -894,6 +899,22 @@ impl GraphState {
     /// Records `error` as the frame's, if it is the first.
     fn fail(&mut self, error: GraphError) {
         if self.error.is_none() {
+            self.error = Some(error);
+        }
+    }
+
+    /// Records `error` as the frame's: a declaration error found by who brackets the declarations (the core frame's
+    /// dispatcher, of a kind that declared more passes than it said it would: `passes::kinds`). [`compile`] then
+    /// answers its status and no pass runs. It is the frame's error when there is none yet, and in place of a
+    /// [`GraphErrorKind::TooMany`]: that one names whichever pass found the graph full, and this one says why.
+    pub(crate) fn refuse(&mut self, error: GraphError) {
+        if matches!(
+            self.error,
+            None | Some(GraphError {
+                kind: GraphErrorKind::TooMany,
+                ..
+            })
+        ) {
             self.error = Some(error);
         }
     }

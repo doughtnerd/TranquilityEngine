@@ -1,7 +1,7 @@
 //! The kinds (CM3, seam S0c; ruling R96): **a kind is one source of draws**, and the passes draw what the kinds hand
 //! them without knowing which kind a draw is of. Today's two are the per-object meshes ([`objects`]) and the instanced
-//! batches ([`instanced`]); the skinned stream, the static blocks, the GPU-culled batches, the clusters, the crowds,
-//! the terrain and hair each add a file here and nothing in the pass files.
+//! batches ([`instanced`]); the skinned stream, the GPU-culled batches, the clusters, the crowds, the terrain and hair
+//! each add a file here and nothing in the pass files (the static blocks add none: "What is not a kind").
 //!
 //! # What a kind gives
 //!
@@ -43,11 +43,27 @@
 //! # A kind's checklist
 //!
 //! One file here with a `struct` that implements [`Kind`]; its line in [`BuiltIn`]; its chunk files under
-//! `native/render/shaders/kinds/` named by [`Kind::hooks`]; a [`Kind::KEY`] no other kind has (0 only for a kind
-//! that fills no hook and adds no stream: it then shares the mesh kinds' pipelines); for passes of its own, a range
-//! of pipeline keys ([`Kind::KEYS`], a `pipeline::keys::Pass`), pass names (`render_abi::tables::pass_name`, which
-//! `PassRecord.ts` reports under) and [`Kind::passes_wanted`]. Scratch is reserved in [`Kind::reserve`], from
-//! `frame_begin`: nothing else of a kind allocates.
+//! `native/render/shaders/kinds/` named by [`Kind::hooks`]; a [`Kind::KEY`] no other kind has, taken by name from
+//! [`key`] (0 only for a kind that fills no hook and adds no stream: it then shares the mesh kinds' pipelines); for
+//! passes of its own, a range of pipeline keys ([`Kind::KEYS`], a `pipeline::keys::Pass`), the pass name of the same
+//! module ([`Kind::PASS_NAME`], `render_abi::tables::pass_name`, which `PassRecord.ts` reports under) and
+//! [`Kind::passes_wanted`], which is a promise (a kind that declares more fails the frame, named). Scratch is
+//! reserved in [`Kind::reserve`], from `frame_begin`: nothing else of a kind allocates. `tests/kinds_table.rs` holds
+//! the table to all of it: the three numberings of one module (its key kind, its key range, its pass name) agree by
+//! the module's name.
+//!
+//! # What is not a kind (seam S0e)
+//!
+//! - **Static blocks and HLOD proxies** (D24). A block's rows are drawables (`Drawable.block` names its row of table
+//!   23), so they are ranges of the batch stage's lists like any other drawable's, and the mesh kinds draw them. What
+//!   a block changes is which of its rows are listed and with what fade, and that is the stages' before any kind is
+//!   asked: the block's `layer_mask` and a proxy's `fade` into `inst_fade` of its batch's fade twin in `batch/`, a
+//!   proxy's `caster_texel` in `casters/`, its occluder role in `occlusion/`. Nothing of it is in a kind's file.
+//! - **The LOD crossfade.** One pipeline takes one kind's chunks, so a fade that were a kind could not fade a
+//!   skinned mesh or a GPU-culled batch. It is a feature of the templates: a record's variant carries
+//!   `GeometryVariant::FADE` (views) or `caster_key::FADE` (casters), whatever its kind, and the instance's record
+//!   carries the fade ([`ViewPlan::pack_fading`], or the kind's own instance buffer).
+//! - **A mesh's streams** ([`streams`]): one table of slots and locations, bound by the passes from the key's mask.
 
 mod instanced;
 mod mesh;
@@ -77,7 +93,7 @@ use render_device::{
 
 use super::CoreFrame;
 use crate::gpu::{Label, PooledBuffer};
-use crate::graph::{GraphState, PassBuilder, PassId, PassTargets};
+use crate::graph::{GraphError, GraphErrorKind, GraphState, PassBuilder, PassId, PassTargets};
 use crate::pipeline::keys::{self, Pass};
 use crate::pipeline::Pipelines;
 use crate::FrameContext;
@@ -101,7 +117,87 @@ pub use terrain_details::TerrainDetails;
 
 /// The key kind of the plain mesh template: no hook filled, no stream beside the layout. The mesh kinds' ([`Objects`],
 /// [`Instanced`]), which therefore share their pipelines.
-pub const KEY_MESH: u8 = 0;
+pub const KEY_MESH: u8 = key::MESH;
+
+/// **The key kinds, by name** ([`Kind::KEY`], seam S0e): the number a pipeline's key holds for the kind whose chunks
+/// and stream it is built with. One number a kind, never given to another and never changed once a kind draws with
+/// it (a key the manager holds keeps its meaning); a kind takes its number here, by name, and nowhere else.
+///
+/// The engine's kinds have 1 to 31; a kind outside the engine's table (another crate's, a test's) takes
+/// [`OUTSIDE_FIRST`](key::OUTSIDE_FIRST) or more. The numbers with no kind in [`BuiltIn`] yet are **reserved** for
+/// the task named: its kind's file takes the name, and its line goes into [`BuiltIn`].
+pub mod key {
+    /// The plain mesh template ([`super::KEY_MESH`]): [`super::Objects`], [`super::Instanced`], and the static
+    /// blocks' and HLOD proxies' drawables, which are batches those two draw (the module's notes, "What is not a
+    /// kind").
+    pub const MESH: u8 = 0;
+    /// D14, wave 3: the skinned stream.
+    pub const SKIN: u8 = 1;
+    /// D8b′, wave 2.
+    pub const CLUSTER_SHADOW_CULL: u8 = 2;
+    /// D8c′, wave 2.
+    pub const CROWD_SHADOW_CULL: u8 = 3;
+    /// F25, wave 3: the GPU-culled batches.
+    pub const INSTANCE_CULL: u8 = 4;
+    /// D8b′, wave 2.
+    pub const CLUSTERS_EARLY: u8 = 5;
+    /// F25, wave 3 (no draw: the number holds its place).
+    pub const PYRAMID: u8 = 6;
+    /// D8b′, wave 2.
+    pub const CLUSTERS_LATE: u8 = 7;
+    /// D8c′, wave 2: the crowds' skinned tiers.
+    pub const CROWDS: u8 = 8;
+    /// D17a, wave 3.
+    pub const TERRAIN: u8 = 9;
+    /// D17a, wave 3.
+    pub const TERRAIN_DETAILS: u8 = 10;
+    /// D18′, wave 2.
+    pub const HAIR_PREPASS: u8 = 11;
+    /// Reserved for D14, wave 3: impostor cards (a vertex stage of their own; one kind fills a pipeline's hooks, so
+    /// a second vertex stage is a second kind).
+    pub const IMPOSTORS: u8 = 12;
+    /// Reserved for D8c′, wave 2: the crowds' vertex-animated tier (`CROWD_LOD_*` slot 3).
+    pub const CROWD_ANIMATED: u8 = 13;
+    /// Reserved for D8c′, wave 2: the crowds' impostor cards (slot 4).
+    pub const CROWD_CARDS: u8 = 14;
+    /// Reserved for D24, wave 1, **unused by the ruling** (blocks and proxies draw as [`MESH`]): held so that a
+    /// block that turns out to need a vertex chunk has a number without a renumbering.
+    pub const STATIC_BLOCKS: u8 = 15;
+    /// Reserved for D24, wave 1, unused by the ruling, as [`STATIC_BLOCKS`].
+    pub const HLOD_PROXIES: u8 = 16;
+    /// The first number a kind outside the engine's table takes.
+    pub const OUTSIDE_FIRST: u8 = 32;
+
+    /// Every name above with its number: what a table of kinds is checked against.
+    pub const RESERVED: [(&str, u8); 17] = [
+        ("mesh", MESH),
+        ("skin", SKIN),
+        ("clusterShadowCull", CLUSTER_SHADOW_CULL),
+        ("crowdShadowCull", CROWD_SHADOW_CULL),
+        ("instanceCull", INSTANCE_CULL),
+        ("clustersEarly", CLUSTERS_EARLY),
+        ("pyramid", PYRAMID),
+        ("clustersLate", CLUSTERS_LATE),
+        ("crowds", CROWDS),
+        ("terrain", TERRAIN),
+        ("terrainDetails", TERRAIN_DETAILS),
+        ("hairPrepass", HAIR_PREPASS),
+        ("impostors", IMPOSTORS),
+        ("crowdAnimated", CROWD_ANIMATED),
+        ("crowdCards", CROWD_CARDS),
+        ("staticBlocks", STATIC_BLOCKS),
+        ("hlodProxies", HLOD_PROXIES),
+    ];
+
+    // each number once, in order, below the outside kinds'
+    const _: () = {
+        let mut at = 0;
+        while at < RESERVED.len() {
+            assert!(RESERVED[at].1 as usize == at && RESERVED[at].1 < OUTSIDE_FIRST);
+            at += 1;
+        }
+    };
+}
 
 /// The raster bits a record states ([`DrawRecord::raster`]).
 pub mod raster {
@@ -654,6 +750,10 @@ pub trait Kind {
     /// The range of pipeline keys its own passes' pipelines are in (a `pipeline::keys::Pass` id, or a number from
     /// `keys::FIRST_FREE_ID` on for a kind outside the engine's table); `None`: it has no pipeline of its own.
     const KEYS: Option<u8> = None;
+    /// The name the timings of its own passes are reported under (`render_abi::tables::pass_name`, which the host
+    /// reads back as `core / <NAME>`): the tag it gives its device passes (`passes::timing_tag`). 0: it has no pass
+    /// of its own.
+    const PASS_NAME: u32 = 0;
 
     /// Grows the kind's scratch to `capacities` (from `frame_begin`): the only place it allocates. False when there
     /// is no memory.
@@ -662,7 +762,10 @@ pub trait Kind {
     }
 
     /// The graph passes the kind will declare this frame in its `setup` before `before`, at most: what the shadow
-    /// passes leave of the graph's room for the modules after them.
+    /// passes leave of the graph's room for the modules after them. **A kind that declares more there than this
+    /// says fails the frame** with the graph's error `TooMany` naming the kind ([`Self::NAME`]) and
+    /// `passes_wanted`, whether or not the graph had the room (the pass that would run out is whichever comes last,
+    /// in another module's file).
     fn passes_wanted(&self, _before: Pass, _graph: &GraphState, _frame: &FrameContext) -> usize {
         0
     }
@@ -918,9 +1021,19 @@ impl<K: Kind, Rest: Kinds> Kinds for And<K, Rest> {
     fn setup(&mut self, base: usize, before: Pass, setup: &mut Setup<'_>, owners: &mut Owners) {
         let mark = setup.graph.mark();
         self.0.setup(before, setup);
+        let span = setup.graph.since(mark);
+        // what the kind said it would declare here is what the shadow passes left it room for: more is the kind's
+        // error, said of the kind and not of whichever pass the graph then has no room for
+        if span.len() > self.0.passes_wanted(before, setup.graph, setup.frame) {
+            setup.graph.refuse(GraphError {
+                kind: GraphErrorKind::TooMany,
+                pass: K::NAME,
+                resource: "passes_wanted",
+            });
+        }
         owners.push(Owner {
             kind: base as u16,
-            span: setup.graph.since(mark),
+            span,
         });
         self.1.setup(base + 1, before, setup, owners);
     }
@@ -1041,12 +1154,12 @@ pub type BuiltIn = kinds![
     CrowdShadowCull,   // D8c′: before the shadow passes
     InstanceCull,      // F25: before the geometry pass; claims the GPU-culled ranges before the mesh kinds
     ClustersEarly,     // D8b′: with the geometry pass, before the pyramid
-    Pyramid,           // D8a: after the geometry pass
+    Pyramid,           // F25: after the geometry pass
     ClustersLate,      // D8b′: after the pyramid
     Crowds,            // D8c′
     Terrain,           // D17a
-    TerrainDetails,    // D17b
+    TerrainDetails,    // D17a
     HairPrepass,       // D18′: before the colour pass
-    Objects,           // the per-object meshes
+    Objects,           // the per-object meshes; a static block's and an HLOD proxy's rows (D24)
     Instanced,         // the instanced batches
 ];
