@@ -183,7 +183,7 @@ fn a_kind_draws_from_another_meshs_buffers_with_a_stream_and_a_vertex_chunk_of_i
         let key = key_of(&scene, draw.pipeline);
         assert_eq!(keys::pass_of(key), Some(pass), "{label}");
         let text = text_of(&scene, &kinds, key);
-        assert!(text.contains("@location(4) kind_offset: vec3f,"), "{label}");
+        assert!(text.contains("@location(8) kind_offset: vec3f,"), "{label}");
         assert!(text.contains("fn kind_vertex("), "{label}");
         let record = scene.device.inner.pipeline(draw.pipeline).expect("made");
         assert_eq!(

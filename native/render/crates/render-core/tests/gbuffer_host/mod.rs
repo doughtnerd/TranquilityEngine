@@ -15,7 +15,7 @@ use std::cell::Cell;
 
 use render_abi::tables::{
     batch_flags, drawable_flags, frame_flags, material_surface, mesh_flags, mesh_index_format,
-    mesh_vertex_layout, pass_kind, surface_flags,
+    mesh_streams, mesh_vertex_layout, pass_kind, surface_flags,
 };
 use render_abi::{Batch, Drawable, Material, Mesh, Pass, Submesh, View};
 use render_core::{frame, passes, scene, Capacities, Core, FrameSettings, Status};
@@ -183,8 +183,28 @@ impl Host {
 
     /// A cube mesh in vertex layout `layout` (`mesh_vertex_layout`; a colour is a grey), uploaded and committed.
     pub fn cube_with<D: Device>(&mut self, device: &mut D, layout: u16) -> u32 {
-        let (vertices, indices) = cube_in(layout);
+        self.cube_streams(device, layout, 0)
+    }
+
+    /// A cube mesh in vertex layout `layout` with the streams `streams` (`mesh_streams`' vertex-buffer bits: a
+    /// tangent along +X, a second UV set of zeros, a white colour), uploaded and committed: the stream mask is in
+    /// the mesh row and in the high half of `mesh_alloc`'s layout, and each stream's bytes follow the interleaved
+    /// vertices in bit order.
+    pub fn cube_streams<D: Device>(&mut self, device: &mut D, layout: u16, streams: u16) -> u32 {
+        let (mut vertices, indices) = cube_in(layout);
+        for (bit, entry) in [
+            (mesh_streams::TANGENT, &[1.0f32, 0.0, 0.0, 1.0][..]),
+            (mesh_streams::UV2, &[0.0, 0.0][..]),
+            (mesh_streams::COLOR, &[1.0, 1.0, 1.0, 1.0][..]),
+        ] {
+            if streams & bit != 0 {
+                for _ in 0..24 {
+                    vertices.extend_from_slice(entry);
+                }
+            }
+        }
         let mesh = self.alloc(MESH);
+        self.write(MESH, Mesh::streams.index(), mesh, streams, ALL);
         self.write(MESH, Mesh::flags.index(), mesh, mesh_flags::LIVE, ALL);
         let local = [-0.5f32, -0.5, -0.5, 0.5, 0.5, 0.5];
         self.write(MESH, Mesh::local_bounds.index(), mesh, local, ALL);
@@ -204,7 +224,7 @@ impl Host {
             mesh,
             vertex_bytes as u32,
             (indices.len() * 4) as u32,
-            u32::from(layout),
+            u32::from(layout) | u32::from(streams) << 16,
         );
         assert!(!room.is_null(), "room for the cube");
         // SAFETY: the core made room for the vertex bytes and, from the next 4-byte boundary, the index bytes.

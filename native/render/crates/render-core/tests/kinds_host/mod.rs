@@ -172,8 +172,8 @@ pub const BLOCKS_SKIN: &str = "blocksSkin/kernel/stream";
 /// The stream mask of its draws.
 pub const BLOCKS_STREAMS: u16 = mesh_streams::JOINTS;
 
-const BLOCKS_INPUTS: &str = "    @location(4) kind_offset: vec3f,
-    @location(5) kind_weight: f32,
+const BLOCKS_INPUTS: &str = "    @location(8) kind_offset: vec3f,
+    @location(9) kind_weight: f32,
 ";
 
 const BLOCKS_VERTEX: &str = "// The blocks' vertex stage.
@@ -187,9 +187,10 @@ fn kind_vertex(in: ptr<function, VertexIn>, instance: Instance) -> vec3f {
 /// What the test tells a kind of the scene: rows and handles of the tables.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Made {
-    /// The special batch's row, and its material's row.
+    /// The special batch's row, and its material's row and handle.
     pub batch: u32,
     pub material: u32,
+    pub material_handle: u32,
     /// The cube every batch draws: its mesh row, handle and `mesh_vertex_layout`.
     pub first: (u32, u32, u16),
     /// The second cube, in no batch.
@@ -276,12 +277,12 @@ impl Kind for Blocks {
         let mut layout = StreamLayout::NONE;
         layout.stride = BLOCKS_STREAM_STRIDE;
         layout.attributes[0] = VertexAttribute {
-            location: 4,
+            location: 8,
             format: VertexFormat::Float32x3,
             offset: 0,
         };
         layout.attributes[1] = VertexAttribute {
-            location: 5,
+            location: 9,
             format: VertexFormat::Float32,
             offset: 12,
         };
@@ -293,7 +294,7 @@ impl Kind for Blocks {
 }
 
 /// The geometry template's variant bits of a mesh in `layout`.
-fn variant_of(layout: u16) -> u16 {
+pub fn variant_of(layout: u16) -> u16 {
     let mut variant = 0;
     if mesh_vertex_layout::has_normal(layout) {
         variant |= GeometryVariant::NORMAL;
@@ -544,7 +545,7 @@ pub const OWN_CASTER_INDICES: u32 = 6;
 /// The first vertex of the direct caster's mesh in its vertex buffer.
 pub const OWN_BASE_VERTEX: i32 = 2;
 
-const OWN_INPUTS: &str = "    @location(4) kind_lift: f32,
+const OWN_INPUTS: &str = "    @location(8) kind_lift: f32,
 ";
 
 const OWN_VERTEX: &str = "// The own-buffer kind's vertex stage.
@@ -680,7 +681,7 @@ impl Kind for Own {
         let mut layout = StreamLayout::NONE;
         layout.stride = OWN_STREAM_STRIDE;
         layout.attributes[0] = VertexAttribute {
-            location: 4,
+            location: 8,
             format: VertexFormat::Float32,
             offset: 0,
         };
@@ -942,6 +943,17 @@ impl Scene {
         drawable
     }
 
+    /// Adds, to the frame begun, a cube with the streams `streams` beside its vertices (`mesh_streams`' bits; the
+    /// first cube's layout) and a batch of its own with one drawable that casts, beside the mover: the mesh's row,
+    /// handle and layout.
+    pub fn streamed(&mut self, streams: u16) -> (u32, u32, u16) {
+        let layout = mesh_vertex_layout::POSITION_NORMAL_UV;
+        let mesh = self.host.cube_streams(&mut self.device, layout, streams);
+        let batch = self.host.batch(mesh, self.made.material_handle);
+        self.cast(batch, cube_at([0.0, 0.0, 3.0], 1.0));
+        (common::row(mesh) as u32, mesh, layout)
+    }
+
     fn build(&mut self) {
         // the main directional light, cascaded
         let flags = light_flags::LIVE
@@ -997,6 +1009,7 @@ impl Scene {
         self.made = Made {
             batch: common::row(special) as u32,
             material: common::row(opaque) as u32,
+            material_handle: opaque,
             first: (
                 common::row(first) as u32,
                 first,

@@ -378,4 +378,49 @@ mod tests {
         assert!(geometry.commit(&mut device, mesh));
         assert_eq!(device.log().made_of(MadeKind::Buffer).count(), 2);
     }
+
+    #[test]
+    fn a_mesh_of_several_streams_commits_a_buffer_a_stream_and_names_each_by_its_bit() {
+        use render_abi::tables::mesh_streams::{COLOR, JOINTS, TANGENT, UV2};
+        let mut geometry = Geometry::default();
+        let mesh = handle(5, 1);
+        // three vertices: positions (12 bytes), then the tangents (16) and the colours (16), and no second UV set
+        let streams = TANGENT | COLOR;
+        let vertex_bytes = 3 * (12 + 16 + 16);
+        let layout = u32::from(POSITION) | u32::from(streams) << 16;
+        // a size that is not whole vertices of the layout and its streams, and a stream no draw binds: refused
+        assert!(geometry.alloc(mesh, 3 * 12, INDEX_BYTES, layout).is_null());
+        let skinned = u32::from(POSITION) | u32::from(JOINTS) << 16;
+        assert!(geometry.alloc(mesh, 3 * (12 + 24), INDEX_BYTES, skinned).is_null());
+        let at = geometry.alloc(mesh, vertex_bytes, INDEX_BYTES, layout);
+        assert!(!at.is_null());
+        let mut device = NullDevice::new();
+        assert!(geometry.commit(&mut device, mesh));
+        let sizes: alloc::vec::Vec<u64> = device
+            .log()
+            .writes
+            .iter()
+            .map(|write| write.bytes)
+            .collect();
+        assert_eq!(sizes, [36, u64::from(INDEX_BYTES), 48, 48]);
+        let got = geometry.get(5, mesh).expect("committed");
+        assert_eq!(device.buffer(got.vertex).expect("made").size, 36);
+        let [tangents, uv2, colours] = got.streams;
+        assert!(uv2.is_none(), "the mesh has no second UV set");
+        assert_eq!(device.buffer(tangents.buffer).expect("made").size, 48);
+        assert_eq!(device.buffer(colours.buffer).expect("made").size, 48);
+        assert_ne!(tangents.buffer, colours.buffer);
+        // a draw's mask: the streams the mesh has, or the draw is left out
+        assert_eq!(got.streams_of(streams), Some([tangents, uv2, colours]));
+        assert_eq!(got.streams_of(TANGENT).expect("has it")[2], uv2, "not named: none");
+        assert_eq!(got.streams_of(UV2), None);
+        assert_eq!(got.streams_of(JOINTS), Some([uv2; 3]), "a storage read binds nothing");
+        // allocated again with fewer streams: the old buffers are destroyed by the commit, the streams' too
+        let layout = u32::from(POSITION);
+        assert!(!geometry.alloc(mesh, 36, INDEX_BYTES, layout).is_null());
+        assert!(geometry.commit(&mut device, mesh));
+        assert!(device.buffer(tangents.buffer).is_none());
+        assert!(device.buffer(colours.buffer).is_none());
+        assert_eq!(geometry.get(5, mesh).expect("committed").streams, [uv2; 3]);
+    }
 }

@@ -93,8 +93,8 @@ fn composing_with_no_hook_gives_composes_bytes_for_every_variant() {
 // A kind of the test's own: a vertex stream (an offset and a weight) that moves the position, a fade varying written
 // from the weight, a coverage test on it, and a surface that darkens back faces.
 
-const VERTEX_INPUTS: &str = "    @location(4) kind_offset: vec3f,
-    @location(5) kind_weight: f32,
+const VERTEX_INPUTS: &str = "    @location(8) kind_offset: vec3f,
+    @location(9) kind_weight: f32,
 ";
 
 const VERTEX: &str = "// The test kind's vertex stage.
@@ -114,7 +114,7 @@ fn kind_varyings(in: VertexIn, instance: Instance, out: ptr<function, VertexOut>
 #endif
 ";
 
-const VARYINGS: &str = "    @location(8) kind_fade: f32,
+const VARYINGS: &str = "    @location(9) kind_fade: f32,
 ";
 
 const COVERAGE: &str = "fn kind_keeps(in: VertexOut) -> bool {
@@ -198,8 +198,8 @@ fn a_kind_filling_every_scene_hook_composes_and_validates_in_both_scene_passes()
         ] {
             validated(&format!("{pass} {variant:?}"), &text);
             for needle in [
-                "    @location(4) kind_offset: vec3f,",
-                "    @location(8) kind_fade: f32,",
+                "    @location(8) kind_offset: vec3f,",
+                "    @location(9) kind_fade: f32,",
                 "fn kind_vertex(in: ptr<function, VertexIn>, instance: Instance) -> vec3f {",
                 "fn project(vertex: VertexIn, instance: Instance) -> VertexOut {",
                 "    let kind_previous = kind_vertex(&in, instance);",
@@ -326,7 +326,7 @@ fn the_casters_with_a_kinds_caster_hooks_compose_and_validate() {
             let hooked = caster_with(module, text, names, &CASTER_KIND);
             validated(&format!("{module} {names:?}"), &hooked);
             for needle in [
-                "    @location(4) kind_offset: vec3f,",
+                "    @location(8) kind_offset: vec3f,",
                 "fn kind_caster_vertex(in: ptr<function, VertexIn>, world: mat4x4f) {",
                 "fn project(vertex: VertexIn, world: mat4x4f) -> VertexOut {",
                 "    kind_caster_vertex(&in, world);",
