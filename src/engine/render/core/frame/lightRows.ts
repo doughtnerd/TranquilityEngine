@@ -150,6 +150,8 @@ class LightRows implements RowWriter {
       if (l.sun && (!flagged || brightness(l) > brightness(flagged))) flagged = l;
     }
     sun = flagged ?? brightest;
+    /** The lights given (or keeping) an entry this frame: those with rows, area lights left out. */
+    let seen = 0;
     for (let i = 0; i < lights.length; i++) {
       const l = lights[i]!;
       const kind = kindOf(l.type);
@@ -160,9 +162,10 @@ class LightRows implements RowWriter {
         continue;
       }
       if (m === undefined) {
-        m = { handle: 0, row: 0, version: -1, transform: -1, origin: -1, active: false, main: false, sun: -1, r: NaN, g: NaN, b: NaN, seen: stamp };
+        m = { handle: 0, row: 0, version: -1, transform: -1, origin: -1, active: false, main: false, sun: -1, r: NaN, g: NaN, b: NaN, seen: -1 };
         map.set(l, m);
       }
+      if (m.seen !== stamp) seen++; // a light listed twice counts once
       m.seen = stamp;
       const e = l.node.entity;
       const active = l.isActiveAndEnabled, main = l === sun;
@@ -245,8 +248,9 @@ class LightRows implements RowWriter {
       m.g = c.g;
       m.b = c.b;
     }
-    // A light that left the World without being released: its row goes back.
-    if (map.size > lights.length) {
+    // A light that left the World without being released: its row goes back. Every entry the list did not see this
+    // frame is one (an arrival and a departure in one frame, or an area light beside, do not hide it).
+    if (map.size > seen) {
       for (const [l, m] of map) if (m.seen !== stamp) this.drop(l, m);
     }
   }

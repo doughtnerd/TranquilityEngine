@@ -6,9 +6,13 @@
  * Babylon.
  *
  * **Whose rows.** The World's rows (`worldRows.ts`, task F3) make the material rows: one a surface of a model mesh as a
- * renderer resolves its slots (a "run"), with their surface kind, flags and cutoff (`MeshWriter.writeMaterial`). It
- * tells this file of each run made and freed through the port {@link MaterialRuns} ({@link materialRunsOf}): this file
- * then fills the surface columns of those rows and keeps them fresh. It never makes nor frees a material row.
+ * renderer resolves its slots (a "run"), with their surface kind, flags and cutoff (`MeshWriter.writeMaterial`). This
+ * file is the one that resolves a surface: the World's rows ask it, through the port {@link MaterialRuns}
+ * ({@link materialRunsOf}), what kind, flags and cutoff a row of a surface drawn with a path has (`rowState`: the
+ * asset's when the path names one, so a blending asset on an opaque model surface is a blended row in a blended batch)
+ * and resolve again when its `version` moves (a material file loaded or changed: a run of another kind is made and the
+ * old one freed). They tell it of each run made and freed: this file then fills the surface columns of those rows and
+ * keeps them fresh. It never makes nor frees a material row.
  *
  * **What a row holds**, read from Babylon's backend as the oracle of this file's tests (each rule with its file and line):
  * - a material asset (`*.material.json`, a surface's path) of the `lit` shader (`render/babylon/builtinMaterials.ts`):
@@ -63,7 +67,20 @@ import type { TextureUsage } from "../../feature/services";
 import { materialAssetRule } from "../../materialSurface";
 import { readAsset, samplingOf, samplingSource } from "../../materialResolution";
 import { resolveSurface, surfaceRule } from "../../surfaceRules";
-import { MATERIAL_SAMPLER, MATERIAL_SAMPLER_BITS, MATERIAL_TEXTURE_BASE_COLOR, MATERIAL_TEXTURE_EMISSIVE, MATERIAL_TEXTURE_METAL_ROUGH, MATERIAL_TEXTURE_NORMAL, SURFACE_FLAGS } from "../abi";
+import type { Surface } from "../../renderQueue";
+import {
+  MATERIAL_FLAGS,
+  MATERIAL_SAMPLER,
+  MATERIAL_SAMPLER_BITS,
+  MATERIAL_SURFACE_CUTOUT,
+  MATERIAL_SURFACE_OPAQUE,
+  MATERIAL_SURFACE_TRANSPARENT,
+  MATERIAL_TEXTURE_BASE_COLOR,
+  MATERIAL_TEXTURE_EMISSIVE,
+  MATERIAL_TEXTURE_METAL_ROUGH,
+  MATERIAL_TEXTURE_NORMAL,
+  SURFACE_FLAGS,
+} from "../abi";
 import type { CoreHost } from "../CoreHost";
 import type { MaterialSurface } from "../MeshWriter";
 import type { CoreFrameContext, RowWriter, RowWriterFactory } from "./hooks";
@@ -101,20 +118,56 @@ export const noTextureTable: MaterialTextureSourceFactory = (context) => ({
 });
 
 /**
- * The port the World's rows (`worldRows.ts`, F3) call: the material rows they made and freed. `handles` are the rows'
- * handles, one a surface; `surfaces` the model mesh's surfaces as resolved; `paths` the material path each surface
- * draws with (`""`: the surface's own). The arrays are read during `runMade` and kept by reference, as handed
- * (the caller does not change them while the run lives).
+ * What a material row's draw columns hold (`MeshWriter.writeMaterial`'s surface kind, flags and cutoff), as the
+ * material it draws with resolves (see {@link MaterialRuns.rowState}).
+ */
+export interface MaterialRowState {
+  /** `MATERIAL_SURFACE_OPAQUE`, `_CUTOUT` or `_TRANSPARENT`. */
+  kind: number;
+  /** `MATERIAL_FLAGS` bits: `DOUBLE_SIDED`, `DEPTH_PREPASS`, `CASTS`. */
+  flags: number;
+  /** The alpha test's threshold: a cutout's, and a blended surface's with a depth prepass; 0 otherwise. */
+  alphaCutoff: number;
+}
+
+/**
+ * The port the World's rows (`worldRows.ts`, F3) call: what a material row's draw columns hold, and the material rows
+ * they made and freed. `handles` are the rows' handles, one a surface; `surfaces` the model mesh's surfaces as
+ * resolved; `paths` the material path each surface draws with (`""`: the surface's own). The arrays are read during
+ * `runMade` and kept by reference, as handed (the caller does not change them while the run lives).
  */
 export interface MaterialRuns {
+  /**
+   * Fills `out` with the kind, flags and cutoff of a row of model surface `surface` drawn with material path `path`
+   * (`""`: the surface's own): the asset's surface where the path names a material asset (its alpha mode, hair always
+   * cut out, its double-sidedness and cutoff), the default material's where it names none or is not loaded yet, the
+   * model surface's own otherwise. The one rule for the row's draw columns, its surface columns' alpha, and whether a
+   * batch drawing it is blended. Allocates nothing for a path already in use.
+   */
+  rowState(surface: SurfaceInfo, path: string, out: MaterialRowState): void;
+  /**
+   * Moves when what {@link rowState} answers for a path may have changed (its file was read anew: loaded, changed or
+   * gone). The World's rows resolve their runs again then; a steady frame compares this one number.
+   */
+  readonly version: number;
   /** A run's rows were made and written (`writeMaterial`): their surface columns are filled now, in the write window. */
   runMade(handles: readonly number[], surfaces: readonly SurfaceInfo[], paths: readonly string[]): void;
   /** A run's rows were freed (or are about to be): they are forgotten. */
   runFreed(handles: readonly number[]): void;
 }
 
-/** A port that does nothing: the answer of {@link materialRunsOf} for a core with no material writer. */
-const NO_RUNS: MaterialRuns = { runMade() {}, runFreed() {} };
+/**
+ * The port of a core with no material writer ({@link materialRunsOf}): fills no row, and resolves every row from its
+ * model surface (a path is not read).
+ */
+const NO_RUNS: MaterialRuns = {
+  version: 0,
+  rowState(surface, _path, out) {
+    rowStateOf(modelSurface(surface), surface.doubleSided, surface.alphaCutoff ?? 0.5, out);
+  },
+  runMade() {},
+  runFreed() {},
+};
 
 /** The material writer of each core: the last one made for it. */
 const writers = new WeakMap<CoreHost, MaterialRows>();
@@ -164,6 +217,34 @@ function modelMode(s: SurfaceInfo): "auto" | "opaque" | "cutout" | "blend" {
   return s.alphaMode ?? (s.transparent && (s.opacity < 1 || !!s.map) ? "blend" : "auto");
 }
 
+/** The surface a model surface resolves to (`modelMaterials.ts` 90 to 116). */
+function modelSurface(s: SurfaceInfo): Surface {
+  return resolveSurface(surfaceRule(modelMode(s), "alpha", false, 0, s.backThenFront ?? false), { alpha: s.opacity });
+}
+
+/** The surface a material asset resolves to (`builtinMaterials.ts` 159 to 161: hair always cut out). */
+function assetSurface(s: MaterialSettings): Surface {
+  return resolveSurface(materialAssetRule(s), { alpha: s.color.a });
+}
+
+/**
+ * A row's draw columns from its resolved surface, as Babylon draws it: double-sided as authored, or a blended surface
+ * drawn back faces then front (`queues.ts` 97 to 103 turns culling off); casts when opaque or cut out, or blended with a
+ * depth prepass (`shadowPasses.ts` 60, ADR 0779 §4); the cutoff tests a cutout, and a blended surface's depth prepass
+ * (`builtinMaterials.ts` 166).
+ */
+function rowStateOf(surface: Surface, doubleSided: boolean, cutoff: number, out: MaterialRowState): void {
+  const kind = surface.kind === "cutout" ? MATERIAL_SURFACE_CUTOUT : surface.kind === "transparent" ? MATERIAL_SURFACE_TRANSPARENT : MATERIAL_SURFACE_OPAQUE;
+  const blended = kind === MATERIAL_SURFACE_TRANSPARENT, prepass = blended && surface.depthPrepass;
+  let flags = 0;
+  if (doubleSided || (blended && surface.backThenFront)) flags |= MATERIAL_FLAGS.DOUBLE_SIDED;
+  if (prepass) flags |= MATERIAL_FLAGS.DEPTH_PREPASS;
+  if (!blended || prepass) flags |= MATERIAL_FLAGS.CASTS;
+  out.kind = kind;
+  out.flags = flags;
+  out.alphaCutoff = kind === MATERIAL_SURFACE_CUTOUT || prepass ? cutoff : 0;
+}
+
 /** See the file's header. */
 class MaterialRows implements RowWriter, MaterialRuns {
   private readonly textures: MaterialTextureSource;
@@ -204,6 +285,18 @@ class MaterialRows implements RowWriter, MaterialRuns {
 
   // --- The port (F3) ------------------------------------------------------------------------------------------------
 
+  version = 0;
+
+  rowState(surface: SurfaceInfo, path: string, out: MaterialRowState): void {
+    const entry = path === "" ? null : this.entryOf(path);
+    if (entry === null) rowStateOf(modelSurface(surface), surface.doubleSided, surface.alphaCutoff ?? 0.5, out);
+    else {
+      // A graph, a shader asset or a path that names no material draws the default surface (see the header).
+      const s = entry.kind === KIND_ASSET ? entry.settings! : this.defaults;
+      rowStateOf(assetSurface(s), s.doubleSided, s.alphaCutoff, out);
+    }
+  }
+
   runMade(handles: readonly number[], surfaces: readonly SurfaceInfo[], paths: readonly string[]): void {
     if (writers.get(this.context.host) !== this) return;
     for (let j = 0; j < handles.length; j++) {
@@ -236,7 +329,17 @@ class MaterialRows implements RowWriter, MaterialRuns {
     const assets = Assets._version;
     if (assets !== this.assets) {
       this.assets = assets;
-      for (const entry of this.byPath.values()) if (this.read(entry)) for (let i = 0; i < entry.rows.length; i++) this.writeRow(entry.rows[i]!);
+      for (const entry of this.byPath.values()) {
+        // A path asked about (`rowState`) whose run was never made: read again when asked again.
+        if (entry.rows.length === 0) {
+          this.byPath.delete(entry.path);
+          continue;
+        }
+        const raw = entry.raw;
+        if (!this.read(entry)) continue;
+        if (entry.raw !== raw) this.version++; // what `rowState` answers may have changed: the World's rows ask again
+        for (let i = 0; i < entry.rows.length; i++) this.writeRow(entry.rows[i]!);
+      }
     }
     const version = this.textures.version;
     if (version !== this.texturesSeen) {
@@ -331,7 +434,7 @@ class MaterialRows implements RowWriter, MaterialRuns {
     if (unlit) said.warnOnce("unlitMaterials");
     else if (shader === "physical") said.warnOnce("physicalMaterials");
     else if (shader === "hair" || shader === "skin" || shader === "eye" || shader === "subsurface") said.warnOnce("hairSkinEyeMaterials");
-    const surface = resolveSurface(materialAssetRule(s), { alpha: s.color.a });
+    const surface = assetSurface(s);
     const blended = surface.kind === "transparent";
     const c = s.color, base = out.baseColor as Float32Array, emissive = out.emissive as Float32Array;
     base[0] = linear(c.r);
@@ -386,7 +489,7 @@ class MaterialRows implements RowWriter, MaterialRuns {
     const out = this.out, said = this.context.cannotDraw;
     if (s.unlit) said.warnOnce("unlitMaterials");
     if (s.physical) said.warnOnce("physicalMaterials");
-    const surface = resolveSurface(surfaceRule(modelMode(s), "alpha", false, 0, s.backThenFront ?? false), { alpha: s.opacity });
+    const surface = modelSurface(s);
     const base = out.baseColor as Float32Array, emissive = out.emissive as Float32Array;
     base[0] = s.color[0];
     base[1] = s.color[1];

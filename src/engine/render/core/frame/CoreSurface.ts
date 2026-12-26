@@ -99,6 +99,8 @@ export interface CoreSurfaceOptions {
 const OK = 0;
 /** `STATUS_NO_DEVICE` and `STATUS_NOT_READY`: what `execute_frame` answers while the device is attaching or lost. */
 const NO_DEVICE = 6, NOT_READY = 8;
+/** The most frames a surface waits between tries of a present surface the core keeps refusing. */
+const PRESENT_BACKOFF_MAX = 64;
 /** What the frame stats are told `execute_frame` returned on a frame it did not run. */
 const NOT_RUN = -1;
 /** The row tables a loader's counts reserve (`ROW_TABLE_IDS`): drawables, meshes, submeshes, materials. */
@@ -159,6 +161,11 @@ export class CoreSurface implements RenderSurface {
   private readonly failuresSaid = new Set<number>();
   /** The ABI's statuses by code, as the console names them (`statusNamesOf`); made when the surface starts. */
   private statusNames: readonly string[] = [];
+  /** The present surface's failed attach and configure statuses already said for this surface (`presentFailed`). */
+  private readonly presentSaid = new Set<string>();
+  /** Frames until a failed attach or configure is tried again (-1: none waits), and the wait after the next failure. */
+  private presentRetryIn = -1;
+  private presentBackoff = 1;
   /** "A re-attach failed" was said for this surface. */
   private reattachSaid = false;
   /** Settles when the surface is disposed: a start waiting for the core stops waiting then. */
@@ -387,24 +394,44 @@ export class CoreSurface implements RenderSurface {
     );
   }
 
-  /** Attaches the canvas as the core's present surface and sizes it. */
+  /**
+   * Attaches the canvas as the core's present surface and sizes it. A refused attach (0) is said once and tried again
+   * on a later frame (`retryPresent`).
+   */
   private attachPresent(): void {
     const host = this.host;
     if (!host) return;
+    this.presentRetryIn = -1;
     this.presentSurface = host.presentAttach(this.canvas);
     this.bufferWidth = this.bufferHeight = 0;
+    if (this.presentSurface === 0) {
+      this.presentFailed("present_surface_attach returned no surface (0)", "attach");
+      return;
+    }
     this.configurePresent();
   }
 
-  /** Sizes the present surface to the canvas's drawing buffer when it changed. */
+  /**
+   * Sizes the present surface to the canvas's drawing buffer when it changed. A status other than OK is said once a
+   * status, the size is not taken (the presenter does not hear of it), and the configure is tried again on a later
+   * frame (`retryPresent`).
+   */
   private configurePresent(): void {
     const host = this.host, surface = this.presentSurface;
     const width = this.canvas.width, height = this.canvas.height;
     if (!host || surface === 0 || width === 0 || height === 0) return;
     if (width === this.bufferWidth && height === this.bufferHeight) return;
+    this.presentRetryIn = -1;
+    const status = host.presentConfigure(surface, width, height);
+    if (status !== OK) {
+      // A device being lost or recovered is not news (as `frameFailed`): the re-attach configures again.
+      if (status === NO_DEVICE && !this.deviceReady()) return;
+      this.presentFailed(`present_surface_configure returned ${this.statusName(status)}`, `configure:${status}`);
+      return;
+    }
+    this.presentBackoff = 1;
     this.bufferWidth = width;
     this.bufferHeight = height;
-    host.presentConfigure(surface, width, height);
     const presenter = this.presenter;
     if (presenter?.configured) {
       try {
@@ -413,6 +440,27 @@ export class CoreSurface implements RenderSurface {
         this.said(presenter, "presenter's configured", err);
       }
     }
+  }
+
+  /**
+   * The present surface's attach or configure failed (`what`, as the console says it): said once for `key` on this
+   * surface, and tried again after `presentBackoff` frames, which doubles with each failure up to
+   * {@link PRESENT_BACKOFF_MAX} (so a surface the core keeps refusing is asked about once a second or so, silently).
+   */
+  private presentFailed(what: string, key: string): void {
+    this.presentRetryIn = this.presentBackoff;
+    this.presentBackoff = Math.min(this.presentBackoff * 2, PRESENT_BACKOFF_MAX);
+    if (this.presentSaid.has(key)) return;
+    this.presentSaid.add(key);
+    console.error(`[myco] the core frame cannot present to this World's canvas yet: ${what}. The canvas stays as it is; the surface tries again on later frames. Said once for this status on this surface.`);
+  }
+
+  /** A frame's step: the present surface's failed attach or configure tried again once its wait is over. */
+  private retryPresent(): void {
+    if (this.presentRetryIn < 0 || --this.presentRetryIn > 0) return;
+    this.presentRetryIn = -1;
+    if (this.presentSurface === 0) this.attachPresent();
+    else this.configurePresent();
   }
 
   /** Fit the canvas to the container (fill it, or keep the reference aspect ratio) and size its drawing buffer. */
@@ -455,6 +503,7 @@ export class CoreSurface implements RenderSurface {
     if (!this.host || !this.attached) return;
     const began = performance.now();
     if (Graphics._version !== this.appliedQuality) this.applyQuality();
+    this.retryPresent();
     this.scan?.sync(world);
     this.features?.sync(world);
     const writers = this.rowWriters;

@@ -23,10 +23,13 @@
  * without levels; an impostor level is not drawn as one yet: the last mesh level stands in) and, while it casts, the
  * same as its caster batches. A row is freed with its last user.
  *
- * **Materials.** Each material row is written from the model's surface (`SurfaceInfo`): opaque, cutout (`alphaMode`
- * "cutout", its cutoff) or transparent (`alphaMode` "blend", or `transparent`); double-sided as it says; casts unless
- * transparent; no alpha texture; version 1. The material writer (`materialRows.ts`, C15) fills the surface columns
- * (`writeMaterialSurface`) of the same rows: see the task's report for what it is given.
+ * **Materials.** Each material row's kind, flags and cutoff are what the material writer (`materialRows.ts`, C15)
+ * resolves for its surface and path (`MaterialRuns.rowState`: the material asset's surface where a path overrides the
+ * model's, the model surface's own otherwise), and a batch is blended (no `GPU_CULLED`) when a row of its run is; no
+ * alpha texture; version 1. Those answers are part of a run's key: when the material writer's `version` moves (a
+ * material file loaded or changed), every renderer resolves again, and a material now of another kind is a new run
+ * (and new batches) while the old one goes with its last user. The material writer fills the surface columns
+ * (`writeMaterialSurface`) of the same rows (`runMade`, `runFreed`).
  *
  * **A frame.** `sync` notes what changed: the renderers again when the World's structure moved (a component added,
  * removed, enabled or disabled, a node destroyed or moved in the tree), those `MeshRenderer._changes` logged since its
@@ -51,9 +54,6 @@ import {
   DRAWABLE,
   DRAWABLE_FLAGS,
   MATERIAL,
-  MATERIAL_FLAGS,
-  MATERIAL_SURFACE_CUTOUT,
-  MATERIAL_SURFACE_OPAQUE,
   MATERIAL_SURFACE_TRANSPARENT,
   MESH,
   MESH_FLAGS,
@@ -62,7 +62,7 @@ import {
 } from "../abi";
 import type { CoreHost, FrameCapacities, FrameInputs } from "../CoreHost";
 import { DRAWABLE_LEVELS, HANDLE_INDEX_MASK, NO_VIS_SLOT } from "../MeshWriter";
-import { materialRunsOf } from "./materialRows";
+import { materialRunsOf, type MaterialRowState } from "./materialRows";
 import type { CoreFrameContext, RowWriter, RowWriterFactory } from "./hooks";
 import { LodRows } from "./lodRows";
 import { fillVertices, vertexFloats, vertexLayout } from "./meshBytes";
@@ -84,6 +84,8 @@ interface MaterialRun {
   readonly surfaces: readonly SurfaceInfo[];
   /** One path a surface (`""`: the surface's own), kept for the material writer. */
   readonly paths: readonly string[];
+  /** One row state a surface, as the material writer resolved it when the run was keyed (part of the key). */
+  readonly states: readonly MaterialRowState[];
   readonly transparent: boolean;
   handles: readonly number[];
   users: number;
@@ -156,6 +158,10 @@ class WorldRows implements RowWriter {
   private cursor = -1;
   private loads = -1;
   private lodVersion = -1;
+  /** The material writer's `version` when the runs were last resolved. */
+  private materials = -1;
+  /** The material writer's answer for one row, filled by `rowState`. */
+  private readonly state: MaterialRowState = { kind: 0, flags: 0, alphaCutoff: 0 };
   /** The structure moved: every settled renderer's flags and group are compared again in `write`. */
   private recheck = false;
   private stamp = 0;
@@ -199,6 +205,14 @@ class WorldRows implements RowWriter {
       this.loads = loads;
       const entries = this.entries;
       for (let i = 0; i < entries.length; i++) if (meshesIfLoaded(entries[i]!.renderer.mesh) !== entries[i]!.sources) this.queue(entries[i]!);
+    }
+    // A material file loaded or changed: every renderer's runs are keyed again (a run whose rows resolve the same is
+    // kept; one of another kind is made, and the old one freed with its last user).
+    const materials = materialRunsOf(this.host).version;
+    if (materials !== this.materials) {
+      this.materials = materials;
+      const entries = this.entries;
+      for (let i = 0; i < entries.length; i++) this.queue(entries[i]!);
     }
   }
 
@@ -485,10 +499,16 @@ class WorldRows implements RowWriter {
     return id;
   }
 
-  /** The material run of model mesh `src` as renderer `r` resolves its slots (made when no renderer has it). */
+  /**
+   * The material run of model mesh `src` as renderer `r` resolves its slots (made when no renderer has it). Each row's
+   * kind, flags and cutoff are the material writer's answer (`rowState`) and part of the run's key, so a material that
+   * resolves to another kind gets a run of its own.
+   */
   private runFor(r: MeshRenderer, src: ModelMesh, slots: readonly { readonly surface: SurfaceInfo }[]): MaterialRun {
     const surfaces = src.surfaces.length ? src.surfaces : [DEFAULT_SLOT];
+    const port = materialRunsOf(this.host), state = this.state;
     const paths: string[] = [];
+    const states: MaterialRowState[] = [];
     let key = "";
     let transparent = false;
     for (let j = 0; j < surfaces.length; j++) {
@@ -497,12 +517,14 @@ class WorldRows implements RowWriter {
       while (slot < slots.length && slots[slot]!.surface !== surface) slot++;
       const path = r.materials[slot] || r.material || "";
       paths.push(path);
-      key += `${this.id(surface)}:${path}\u0000`;
-      if (surfaceKind(surface) === MATERIAL_SURFACE_TRANSPARENT) transparent = true;
+      port.rowState(surface, path, state);
+      states.push({ kind: state.kind, flags: state.flags, alphaCutoff: state.alphaCutoff });
+      key += `${this.id(surface)}:${path}:${state.kind},${state.flags},${state.alphaCutoff}\u0000`;
+      if (state.kind === MATERIAL_SURFACE_TRANSPARENT) transparent = true;
     }
     let run = this.runs.get(key);
     if (run === undefined) {
-      run = { key, surfaces, paths, transparent, handles: NO_RUN, users: 0 };
+      run = { key, surfaces, paths, states, transparent, handles: NO_RUN, users: 0 };
       this.runs.set(key, run);
       this.newRuns.push(run);
     }
@@ -623,11 +645,8 @@ class WorldRows implements RowWriter {
       run.handles = [...rows];
       this.materialsHeld += n;
       for (let j = 0; j < n; j++) {
-        const surface = run.surfaces[j]!, kind = surfaceKind(surface);
-        let flags = 0;
-        if (surface.doubleSided) flags |= MATERIAL_FLAGS.DOUBLE_SIDED;
-        if (kind !== MATERIAL_SURFACE_TRANSPARENT) flags |= MATERIAL_FLAGS.CASTS;
-        w.writeMaterial(run.handles[j]!, kind, flags, kind === MATERIAL_SURFACE_CUTOUT ? (surface.alphaCutoff ?? 0.5) : 0, 0, NO_UV_TRANSFORM, 1);
+        const s = run.states[j]!;
+        w.writeMaterial(run.handles[j]!, s.kind, s.flags, s.alphaCutoff, 0, NO_UV_TRANSFORM, 1);
       }
       materialRunsOf(host).runMade(run.handles, run.surfaces, run.paths); // the surface columns of the same rows (C15)
     }
@@ -667,7 +686,7 @@ class WorldRows implements RowWriter {
     this.batches.clear();
     this.newMeshes.length = this.newRuns.length = this.newBatches.length = 0;
     this.held = this.submeshesHeld = this.materialsHeld = 0;
-    this.structure = this.cursor = this.loads = this.lodVersion = -1;
+    this.structure = this.cursor = this.loads = this.lodVersion = this.materials = -1;
     this.recheck = false;
     this.world = null;
   }
@@ -681,10 +700,4 @@ function one(handle: number): readonly number[] {
   return handle === 0 ? NO_RUN : [handle];
 }
 
-/** A model surface's kind of material row (see the file's header). */
-function surfaceKind(surface: SurfaceInfo): number {
-  if (surface.alphaMode === "cutout") return MATERIAL_SURFACE_CUTOUT;
-  if (surface.alphaMode === "blend" || (surface.alphaMode === undefined && surface.transparent)) return MATERIAL_SURFACE_TRANSPARENT;
-  return MATERIAL_SURFACE_OPAQUE;
-}
 

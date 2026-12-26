@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } fr
 import { fnv1aUtf16 } from "../../../core/hash";
 import { World } from "../../../core/World";
 import { Assets, Engine, GameObject, SceneManager } from "../../../index";
-import { meshesIfLoaded } from "../../../scene/models";
+import { loadModel, meshesIfLoaded } from "../../../scene/models";
 import { Camera } from "../../camera";
 import { Graphics } from "../../Graphics";
 import { MeshRenderer } from "../../meshRenderer";
@@ -14,6 +14,10 @@ import {
   BATCH_FLAGS,
   DRAWABLE,
   MATERIAL,
+  MATERIAL_FLAGS,
+  MATERIAL_SURFACE_CUTOUT,
+  MATERIAL_SURFACE_OPAQUE,
+  MATERIAL_SURFACE_TRANSPARENT,
   DRAWABLE_FLAGS,
   GEOMETRY_TARGETS,
   PASS,
@@ -284,6 +288,135 @@ describe("the World's rows on the core frame (task F3)", () => {
     await frames(s, world, 2);
     expect([live(TABLE_DRAWABLE), live(TABLE_MESH), live(TABLE_BATCH), live(TABLE_MATERIAL)]).toEqual([2, 1, 1, 1]);
     expect(rowOf(b)).toBeGreaterThan(0);
+  });
+
+  describe("a material asset's surface, where a path overrides the model's", () => {
+    /** An embedded glTF of one triangle drawn with `material` (glTF's own material object), as a data URL. */
+    const triangle = (material: Record<string, unknown>): string => {
+      const bin = new Uint8Array(36 + 8);
+      bin.set(new Uint8Array(new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]).buffer), 0);
+      bin.set(new Uint8Array(new Uint16Array([0, 1, 2, 0]).buffer), 36);
+      const json = {
+        asset: { version: "2.0" },
+        scene: 0,
+        scenes: [{ nodes: [0] }],
+        nodes: [{ name: "Tri", mesh: 0 }],
+        meshes: [{ name: "Tri", primitives: [{ attributes: { POSITION: 0 }, indices: 1, material: 0 }] }],
+        materials: [material],
+        accessors: [
+          { bufferView: 0, componentType: 5126, count: 3, type: "VEC3", min: [0, 0, 0], max: [1, 1, 0] },
+          { bufferView: 1, componentType: 5123, count: 3, type: "SCALAR" },
+        ],
+        bufferViews: [
+          { buffer: 0, byteOffset: 0, byteLength: 36 },
+          { buffer: 0, byteOffset: 36, byteLength: 6 },
+        ],
+        buffers: [{ uri: `data:application/octet-stream;base64,${Buffer.from(bin).toString("base64")}`, byteLength: bin.length }],
+      };
+      return `data:model/gltf+json;base64,${Buffer.from(JSON.stringify(json)).toString("base64")}`;
+    };
+
+    let files: Record<string, unknown>;
+    beforeEach(() => {
+      files = {
+        "fade.material.json": { format: "myco.material@1", color: "#ffffff80" }, // "auto", alpha 0.5: blends
+        "solid.material.json": { format: "myco.material@1", color: "#00ff00" },
+        "cut.material.json": { format: "myco.material@1", alphaMode: "cutout", alphaCutoff: 0.3, doubleSided: true },
+        "glass.gltf": triangle({ name: "Glass", pbrMetallicRoughness: { baseColorFactor: [1, 1, 1, 0.5] }, alphaMode: "BLEND" }),
+      };
+      Assets.addSource(Assets.fromObject(files));
+    });
+
+    /** What renderer `r`'s first row draws with: its material row's draw columns and alpha, and its batch's flags. */
+    function drawn(r: MeshRenderer): { kind: number; flags: number; cutoff: number; alpha: number; batchFlags: number } {
+      const d = host!.table(DRAWABLE), mat = host!.table(MATERIAL), row = rowOf(r);
+      expect(row).toBeGreaterThan(0);
+      const m = d.matFirst[row]!;
+      return { kind: mat.surface[m]!, flags: mat.flags[m]!, cutoff: mat.alphaCutoff[m]!, alpha: mat.baseColor[m * 4 + 3]!, batchFlags: host!.table(BATCH).flags[d.levelBatch[row * 8]!]! };
+    }
+
+    const renderer = (mesh: string, material = ""): MeshRenderer => GameObject.create(mesh).addBehavior(MeshRenderer, { mesh, material } as never) as MeshRenderer;
+
+    async function startWith(world: World): Promise<CoreSurface> {
+      GameObject.create("cam").addBehavior(Camera, { projection: "perspective" } as never);
+      const s = await start(world);
+      await loadModel("glass.gltf");
+      await frames(s, world, 4);
+      return s;
+    }
+
+    it("a blending asset on an opaque surface is a blended row, at the asset's alpha, in a blended batch", async () => {
+      const world = World.require();
+      const r = renderer("builtin:cube", "fade.material.json");
+      await startWith(world);
+      const got = drawn(r);
+      expect(got.kind).toBe(MATERIAL_SURFACE_TRANSPARENT);
+      expect(got.flags & MATERIAL_FLAGS.CASTS).toBe(0); // a blended surface without a depth prepass casts nothing
+      expect(got.alpha).toBeCloseTo(0x80 / 255, 6);
+      expect(got.batchFlags & BATCH_FLAGS.GPU_CULLED).toBe(0);
+    });
+
+    it("an opaque asset on a blending surface is an opaque casting row in a GPU-culled batch", async () => {
+      const world = World.require();
+      const own = renderer("glass.gltf");
+      const r = renderer("glass.gltf", "solid.material.json");
+      await startWith(world);
+      // The glTF's own surface blends (the oracle that the model surface is blending).
+      expect(drawn(own).kind).toBe(MATERIAL_SURFACE_TRANSPARENT);
+      const got = drawn(r);
+      expect(got.kind).toBe(MATERIAL_SURFACE_OPAQUE);
+      expect(got.flags & MATERIAL_FLAGS.CASTS).toBe(MATERIAL_FLAGS.CASTS);
+      expect(got.alpha).toBe(1);
+      expect(got.batchFlags & BATCH_FLAGS.GPU_CULLED).toBe(BATCH_FLAGS.GPU_CULLED);
+    });
+
+    it("a cutout asset gives its cutoff and double-sidedness", async () => {
+      const world = World.require();
+      const r = renderer("builtin:cube", "cut.material.json");
+      await startWith(world);
+      const got = drawn(r);
+      expect(got.kind).toBe(MATERIAL_SURFACE_CUTOUT);
+      expect(got.cutoff).toBeCloseTo(0.3, 6);
+      expect(got.flags & (MATERIAL_FLAGS.CASTS | MATERIAL_FLAGS.DOUBLE_SIDED)).toBe(MATERIAL_FLAGS.CASTS | MATERIAL_FLAGS.DOUBLE_SIDED);
+      expect(got.batchFlags & BATCH_FLAGS.GPU_CULLED).toBe(BATCH_FLAGS.GPU_CULLED);
+    });
+
+    it("a hot reload that changes the asset's kind changes the row's and the batch's, and leaks no row", async () => {
+      const world = World.require();
+      const r = renderer("builtin:cube", "solid.material.json");
+      const s = await startWith(world);
+      expect(drawn(r).kind).toBe(MATERIAL_SURFACE_OPAQUE);
+      const rows = [live(TABLE_MATERIAL), live(TABLE_BATCH)];
+
+      files["solid.material.json"] = { format: "myco.material@1", color: "#00ff0080" };
+      Assets.notifyChanged("solid.material.json");
+      await frames(s, world, 3);
+      let got = drawn(r);
+      expect(got.kind).toBe(MATERIAL_SURFACE_TRANSPARENT);
+      expect(got.alpha).toBeCloseTo(0x80 / 255, 6);
+      expect(got.batchFlags & BATCH_FLAGS.GPU_CULLED).toBe(0);
+      expect([live(TABLE_MATERIAL), live(TABLE_BATCH)]).toEqual(rows);
+
+      files["solid.material.json"] = { format: "myco.material@1", color: "#00ff00" };
+      Assets.notifyChanged("solid.material.json");
+      await frames(s, world, 3);
+      got = drawn(r);
+      expect(got.kind).toBe(MATERIAL_SURFACE_OPAQUE);
+      expect(got.batchFlags & BATCH_FLAGS.GPU_CULLED).toBe(BATCH_FLAGS.GPU_CULLED);
+      expect([live(TABLE_MATERIAL), live(TABLE_BATCH)]).toEqual(rows);
+    });
+
+    it("an asset that arrives late gives its kind once it is there (the default material's until then)", async () => {
+      const world = World.require();
+      const r = renderer("builtin:cube", "late.material.json");
+      const s = await startWith(world);
+      expect(drawn(r).kind).toBe(MATERIAL_SURFACE_OPAQUE);
+      files["late.material.json"] = { format: "myco.material@1", color: "#ffffff80" };
+      Assets.notifyChanged("late.material.json");
+      await frames(s, world, 3);
+      expect(drawn(r).kind).toBe(MATERIAL_SURFACE_TRANSPARENT);
+      expect(drawn(r).batchFlags & BATCH_FLAGS.GPU_CULLED).toBe(0);
+    });
   });
 
   it("starts clean for a World claimed again", async () => {
