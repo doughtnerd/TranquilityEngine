@@ -10,6 +10,8 @@
 //!   its passes sit **before the geometry pass** (the cull) **and after it** (a pass that reads the depth).
 //! - [`Extra`]: **adds casters** to every shadow row (cascade, spot map, point face), from a buffer its kernel
 //!   writes before the shadow maps, with its own caster chunk.
+//! - [`Greedy`]: declares many passes after the shadow maps, and tells the frame ahead or does not (the shadow
+//!   passes' share of the graph's room).
 //!
 //! The scene, on `gbuffer_host`'s World-less host: one camera on a present surface, a cascaded sun (two cascades), a shadowed spot light
 //! and a shadowed point light, a still 400 m floor, a per-object caster, and the *special* batch (two drawables of
@@ -513,6 +515,50 @@ impl Kind for Extra {
     kernel_pipelines!();
 }
 
+// --- Greedy: many passes of its own, told ahead or not ------------------------------------------------------------
+
+pub const GREEDY_PASS: &str = "greedy";
+
+/// Declares `count` passes before the colour pass (each a root that draws nothing), and says so ahead
+/// (`Kind::passes_wanted`) only when `tells`.
+#[derive(Debug, Default)]
+pub struct Greedy {
+    pub count: usize,
+    pub tells: bool,
+    /// Passes performed, over every run.
+    pub performed: usize,
+}
+
+impl Kind for Greedy {
+    const NAME: &'static str = "greedy";
+
+    fn passes_wanted(
+        &self,
+        before: Pass,
+        _graph: &render_core::graph::GraphState,
+        _frame: &render_core::FrameContext,
+    ) -> usize {
+        if self.tells && before == Pass::Colour {
+            self.count
+        } else {
+            0
+        }
+    }
+
+    fn setup(&mut self, before: Pass, setup: &mut Setup<'_>) {
+        if before == Pass::Colour {
+            for _ in 0..self.count {
+                setup.graph.add_pass(GREEDY_PASS).work(PassWork::Compute);
+            }
+        }
+    }
+
+    fn execute<D: Device>(&mut self, run: &Run<'_>, _frame: &mut CoreFrame<'_, D>) -> Status {
+        self.performed += run.passes.len();
+        Status::Ok
+    }
+}
+
 // --- The scene -----------------------------------------------------------------------------------------------------
 
 /// A cube `size` metres wide at `at`.
@@ -655,12 +701,18 @@ impl Scene {
     /// engine's `execute_frame` calls with its own table.
     pub fn end<K: Kinds>(&mut self, kinds: &mut K) {
         self.host.plan();
-        let status = frame::execute_frame_with(&mut self.host.core, kinds, &mut self.device, self.surface);
+        let status = self.execute(kinds);
         assert_eq!(status, Status::Ok, "{:?}", self.host.core.graph.error());
     }
 
-    /// A whole frame in which the per-object caster moves (so every shadow map it touches is drawn again).
-    pub fn frame<K: Kinds>(&mut self, kinds: &mut K) {
+    /// `frame::execute_frame_with` of the frame planned, with the table of kinds `kinds`.
+    pub fn execute<K: Kinds>(&mut self, kinds: &mut K) -> Status {
+        frame::execute_frame_with(&mut self.host.core, kinds, &mut self.device, self.surface)
+    }
+
+    /// Begins a frame in which the per-object caster moves (so every shadow map it touches is drawn again), and plans
+    /// it.
+    pub fn begin_moved(&mut self) {
         self.begin();
         let x = 0.01 * self.number as f32;
         let group = common::group("TRANSFORM");
@@ -672,7 +724,14 @@ impl Scene {
             cube_at([x, 0.0, 0.0], 1.0),
             group,
         );
-        self.end(kinds);
+        self.host.plan();
+    }
+
+    /// A whole frame in which the per-object caster moves.
+    pub fn frame<K: Kinds>(&mut self, kinds: &mut K) {
+        self.begin_moved();
+        let status = self.execute(kinds);
+        assert_eq!(status, Status::Ok, "{:?}", self.host.core.graph.error());
     }
 
     fn light(&mut self, kind: u8, flags: u16) -> usize {

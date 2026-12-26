@@ -12,12 +12,14 @@ mod gbuffer_host;
 mod kinds_host;
 
 use kinds_host::{
-    Blocks, Culled, Extra, Scene, BLOCKS_SKIN, BLOCKS_STREAM, BLOCKS_STREAM_STRIDE, CASCADE,
+    Blocks, Culled, Extra, Greedy, Scene, BLOCKS_SKIN, BLOCKS_STREAM, BLOCKS_STREAM_STRIDE, CASCADE,
     COLOUR, CUBE_INDICES, CUBE_TRIANGLES, CULLED_ARGS, CULLED_CULL, CULLED_INSTANCES,
     CULLED_PYRAMID, EXTRA_INSTANCES, EXTRA_KERNEL, EXTRA_WORLDS, GEOMETRY, POINT, SPOT,
 };
+use render_core::graph::MAX_PASSES;
 use render_core::passes::kinds::{And, BuiltIn, Kinds};
 use render_core::passes::{self};
+use render_core::Status;
 use render_core::pipeline::keys::{self, Pass};
 use render_core::pipeline::PipelineSource;
 use render_device::{BindingResource, BufferId, PipelineId};
@@ -373,4 +375,64 @@ fn a_kind_adds_casters_to_the_cascade_the_spot_and_the_point_shadow_passes() {
     // every row the kind added casters to drew them
     assert_eq!(added, kinds.0.rows - rows);
     assert_counts(&scene, log, 0);
+}
+
+/// The shadow rows the scene wants drawn in its first frame: two cascades, the spot map and the point light's six
+/// faces.
+const SHADOW_ROWS: usize = 9;
+
+/// The device passes of the log that draw a shadow row.
+fn shadow_rows(log: &DrawLog) -> usize {
+    log.passes
+        .iter()
+        .filter(|pass| [CASCADE, SPOT, POINT].contains(&pass.label.as_str()))
+        .count()
+}
+
+#[test]
+fn the_shadow_passes_leave_the_graphs_room_to_the_passes_a_kind_says_it_will_declare() {
+    // the kind's passes fill the graph but for the scene's four and a few rows of shadow maps
+    let count = MAX_PASSES - 4 - 6;
+    let mut scene = Scene::new();
+    let mut kinds: render_core::kinds![Greedy; BuiltIn] = And(
+        Greedy {
+            count,
+            tells: true,
+            performed: 0,
+        },
+        BuiltIn::default(),
+    );
+    assert!(kinds.reserve(&scene.host.capacities));
+    // every frame fits: the shadow passes draw the rows there is room for and leave the others for a later frame
+    scene.end(&mut kinds);
+    assert_eq!(kinds.0.performed, count, "every pass of the kind's ran");
+    let first = shadow_rows(scene.device.inner.log());
+    assert!(first > 0 && first < SHADOW_ROWS, "{first} rows of {SHADOW_ROWS}");
+    assert!(scene.host.core.graph.order().count() <= MAX_PASSES);
+    for frame in 2..=12 {
+        scene.begin();
+        scene.end(&mut kinds);
+        assert_eq!(kinds.0.performed, frame * count);
+    }
+    // and the rows left out were drawn in the frames after: every kind of map has been
+    let log = scene.device.inner.log();
+    for label in [CASCADE, SPOT, POINT] {
+        assert!(draws_of(log, label).next().is_some(), "{label} drew");
+    }
+    assert!(shadow_rows(log) >= SHADOW_ROWS);
+
+    // a kind that declares as many and does not say so: the shadow passes take the room, and the frame's graph is full
+    let mut scene = Scene::new();
+    let mut kinds: render_core::kinds![Greedy; BuiltIn] = And(
+        Greedy {
+            count,
+            tells: false,
+            performed: 0,
+        },
+        BuiltIn::default(),
+    );
+    assert!(kinds.reserve(&scene.host.capacities));
+    scene.host.plan();
+    assert_ne!(scene.execute(&mut kinds), Status::Ok);
+    assert_eq!(kinds.0.performed, 0);
 }
