@@ -19,11 +19,8 @@ fn before_core_init_a_status_says_so_and_a_count_is_zero() {
 #[test]
 fn with_a_core_the_stubs_answer_not_implemented_until_their_tasks_fill_them() {
     assert_eq!(render_wasm::core_init(0, 0), Status::Ok.code());
-    let not_implemented = Status::NotImplemented.code();
-    // C6, D23, F10
+    // C6, F10 (D23's present surfaces: `tests/present_exports.rs`)
     assert_eq!(render_wasm::execute_frame(0), Status::NoDevice.code()); // C6: no device attached
-    assert_eq!(render_wasm::present_surface_configure(1, 64, 64), not_implemented);
-    assert_eq!(render_wasm::present_surface_release(1), not_implemented);
     assert_eq!(render_wasm::draw_log(0, 0), 0);
     render_wasm::core_dispose();
 }

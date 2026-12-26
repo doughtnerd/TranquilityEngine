@@ -361,6 +361,10 @@ pub fn release<D: Device>(
 /// (`execute_frame`'s argument; 0: none) onto `device`, and when that surface is configured, sets the graph's surface
 /// size to its size and makes it the surface this frame presents on. A surface the device cannot have this frame
 /// presents nothing, and the graph keeps the size it had. Allocates nothing.
+///
+/// The layout is made with the first surface, and from then on made again on each new device here, before the
+/// pipeline manager is serviced: the manager asks again for every key on a new device (the present pipeline's
+/// included, whether or not this frame presents), and a key is described with the layout this pass holds then.
 pub fn begin<D: Device>(
     state: &mut PresentState,
     graph: &mut GraphState,
@@ -368,10 +372,13 @@ pub fn begin<D: Device>(
     surface: u32,
 ) {
     state.current = 0;
-    sync_layout(state, device);
+    if state.epoch != 0 {
+        sync_layout(state, device);
+    }
     let Some(at) = state.find(surface) else {
         return;
     };
+    sync_layout(state, device);
     let held = &mut state.surfaces[at];
     if !bring(held, device) || held.width == 0 || held.height == 0 {
         return;
