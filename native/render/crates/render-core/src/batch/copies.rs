@@ -33,6 +33,9 @@ pub(super) struct Rules {
     sort_id: Vec<u32>,
     level_batch: Vec<[u32; 8]>,
     caster_batch: Vec<[u32; 8]>,
+    /// The row's static block (task D24); the block table's own columns are this frame's, as the batch table's
+    /// are: a frame that wrote the block table makes its lists by a walk, not from last frame's.
+    block: Vec<u32>,
 }
 
 impl Rules {
@@ -45,6 +48,7 @@ impl Rules {
             grow(&mut self.sort_id, rows),
             grow(&mut self.level_batch, rows),
             grow(&mut self.caster_batch, rows),
+            grow(&mut self.block, rows),
         ]
         .iter()
         .all(|status| status.is_ok())
@@ -60,6 +64,7 @@ impl Rules {
             .min(self.sort_id.len())
             .min(self.level_batch.len())
             .min(self.caster_batch.len())
+            .min(self.block.len())
     }
 
     /// The copy as the rules read it: its first `rows` rows, with the batch table's columns of this frame.
@@ -71,8 +76,12 @@ impl Rules {
             sort_id: &self.sort_id[..rows],
             level_batch: &self.level_batch[..rows],
             caster_batch: &self.caster_batch[..rows],
+            block: &self.block[..rows],
             batch_flags: now.batch_flags,
             fade_batch: now.fade_batch,
+            block_flags: now.block_flags,
+            block_layers: now.block_layers,
+            block_fade: now.block_fade,
         }
     }
 
@@ -85,6 +94,7 @@ impl Rules {
         self.sort_id[..rows].copy_from_slice(now.sort_id);
         self.level_batch[..rows].copy_from_slice(now.level_batch);
         self.caster_batch[..rows].copy_from_slice(now.caster_batch);
+        self.block[..rows].copy_from_slice(now.block);
         let end = before.max(rows).min(self.len());
         if end > rows {
             self.flags[rows..end].fill(0);
@@ -93,6 +103,7 @@ impl Rules {
             self.sort_id[rows..end].fill(0);
             self.level_batch[rows..end].fill([0; 8]);
             self.caster_batch[rows..end].fill([0; 8]);
+            self.block[rows..end].fill(0);
         }
     }
 
@@ -107,6 +118,7 @@ impl Rules {
         self.sort_id[row] = now.sort_id[row];
         self.level_batch[row] = now.level_batch[row];
         self.caster_batch[row] = now.caster_batch[row];
+        self.block[row] = now.block[row];
     }
 
     /// Row `row`'s flags and slot as last frame had them.

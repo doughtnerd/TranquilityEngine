@@ -72,6 +72,8 @@ import { materialRunsOf, type MaterialRowState } from "./materialRows";
 import type { CoreFrameContext, RowWriter, RowWriterFactory } from "./hooks";
 import { LodRows } from "./lodRows";
 import { fillMesh, meshLayoutWord, meshStreams, meshVertexBytes, vertexLayout } from "./meshBytes";
+import { StaticBlockRows, type StaticBatch, type StaticPaths, type StaticShared } from "./staticBlockRows";
+import { staticBlockRoute } from "../../staticBlocks";
 import { ViewRows } from "./viewRows";
 import { VisibilityAnswer } from "./visibilityAnswer";
 
@@ -142,6 +144,8 @@ class WorldRows implements RowWriter {
   private readonly lod: LodRows;
   private readonly views: ViewRows;
   private readonly answer: VisibilityAnswer;
+  /** The World's streamed static blocks (`staticBlockRows.ts`), drawn from the same shared rows. */
+  private readonly statics: StaticBlockRows;
   private world: World | null = null;
 
   private readonly entries: Entry[] = [];
@@ -189,6 +193,12 @@ class WorldRows implements RowWriter {
       handlesOf: (renderer) => this.byRenderer.get(renderer)?.handles ?? null,
       membersOf: (group) => this.lod.membersOf(group),
     });
+    const shared: StaticShared = {
+      hold: (src, meshes, paths, flags) => this.holdBatch(src, meshes, paths, flags),
+      drop: (batch) => this.dropHeld(batch as BatchRow),
+      sortId: () => ++this.sortIds,
+    };
+    this.statics = new StaticBlockRows(host, shared);
   }
 
   sync(world: World): void {
@@ -197,6 +207,11 @@ class WorldRows implements RowWriter {
       this.world = world;
       this.answer.bind(world);
     }
+    // The World's streamed static blocks draw here (the first renderer of a World to sync takes them, as Babylon's mesh
+    // feature does); refused ones are offered again.
+    const route = staticBlockRoute(world);
+    if (route.attached === null) route.attach(this.statics);
+    if (route.attached === this.statics) route.frame();
     this.lod.sync(world);
     const changes = MeshRenderer._changes;
     if (world.structureVersion !== this.structure || !changes.readable(this.cursor)) {
@@ -235,7 +250,7 @@ class WorldRows implements RowWriter {
     let submeshRuns = 0, materialRuns = 0;
     for (let i = 0; i < this.newMeshes.length; i++) if (this.newMeshes[i]!.handle === 0) submeshRuns += submeshRows(this.newMeshes[i]!.src);
     for (let i = 0; i < this.newRuns.length; i++) materialRuns += this.newRuns[i]!.surfaces.length;
-    capacities.drawables = Math.max(capacities.drawables, this.held);
+    this.statics.prepare(capacities, this.held, settings.renderOrigin);
     capacities.batches = Math.max(capacities.batches, this.batches.size);
     capacities.meshes = Math.max(capacities.meshes, this.meshes.size);
     capacities.submeshes = Math.max(capacities.submeshes, this.submeshesHeld + submeshRuns);
@@ -256,6 +271,7 @@ class WorldRows implements RowWriter {
     this.makeMeshes();
     this.makeRuns();
     this.writeBatches();
+    this.statics.write();
     const pending = this.pending;
     let kept = 0;
     for (let i = 0; i < pending.length; i++) {
@@ -297,11 +313,17 @@ class WorldRows implements RowWriter {
   releaseWorld(): void {
     const entries = this.entries;
     for (let i = 0; i < entries.length; i++) this.drop(entries[i]!);
+    this.statics.release();
+    const world = this.world;
+    if (world !== null && staticBlockRoute(world).attached === this.statics) staticBlockRoute(world).attach(null);
     this.lod.release();
     this.forget();
   }
 
   dispose(): void {
+    const world = this.world;
+    if (world !== null && staticBlockRoute(world).attached === this.statics) staticBlockRoute(world).attach(null);
+    this.statics.forget();
     this.lod.forget();
     this.forget();
   }
@@ -518,7 +540,7 @@ class WorldRows implements RowWriter {
    * kind, flags and cutoff are the material writer's answer (`rowState`) and part of the run's key, so a material that
    * resolves to another kind gets a run of its own.
    */
-  private runFor(r: MeshRenderer, src: ModelMesh, slots: readonly { readonly surface: SurfaceInfo }[]): MaterialRun {
+  private runFor(r: StaticPaths, src: ModelMesh, slots: readonly { readonly surface: SurfaceInfo }[]): MaterialRun {
     const surfaces = src.surfaces.length ? src.surfaces : [DEFAULT_SLOT];
     const port = materialRunsOf(this.host), state = this.state;
     const paths: string[] = [];
@@ -563,6 +585,26 @@ class WorldRows implements RowWriter {
       this.newBatches.push(batch);
     }
     return batch;
+  }
+
+  /**
+   * The static rows' hold (`StaticShared.hold`): the batch of model mesh `src` (of the model whose meshes are
+   * `meshes`) with its slots resolved from `paths` under `flags` (GPU-culled unless a material blends), and its run,
+   * each held once more.
+   */
+  private holdBatch(src: ModelMesh, meshes: readonly ModelMesh[], paths: StaticPaths, flags: number): StaticBatch {
+    const run = this.runFor(paths, src, materialSlots(meshes));
+    const batch = this.batchFor(src, run, run.transparent ? flags : flags | BATCH_FLAGS.GPU_CULLED);
+    run.users++;
+    batch.users++;
+    return batch;
+  }
+
+  /** Lets go of what {@link holdBatch} held. */
+  private dropHeld(batch: BatchRow): void {
+    const run = batch.run;
+    if (--run.users === 0) this.dropRun(run);
+    if (--batch.users === 0) this.dropBatch(batch);
   }
 
   private dropBatch(batch: BatchRow): void {

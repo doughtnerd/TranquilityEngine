@@ -166,6 +166,7 @@ export class MeshWriter {
   private skinMeshInstance: Uint32Array = NO_ROWS;
   private occlusionRole: Uint8Array = new Uint8Array(0);
   private occluder: Uint32Array = NO_ROWS;
+  private block: Uint32Array = NO_ROWS;
 
   /**
    * `open` opens the write window, before the first write after a `plan` (ruling R55): it is called before any write
@@ -209,6 +210,7 @@ export class MeshWriter {
     this.skinMeshInstance = d.skinMeshInstance;
     this.occlusionRole = d.occlusionRole;
     this.occluder = d.occluder;
+    this.block = d.block;
   }
 
   /** The writes skipped for a stale handle on `table` since the last call, which it sets back to 0. */
@@ -352,6 +354,16 @@ export class MeshWriter {
   }
 
   /**
+   * The static block a drawable is a row of (group `IDENTITY`; layout revision 11's `block`, task D24): the block's
+   * row in the static block table (`blockHandle & HANDLE_INDEX_MASK`), 0 for none. The drawable then draws only while
+   * its block shows it (`render-core`'s batch rule 4).
+   */
+  setBlock(handle: number, blockRow: number): void {
+    const row = this.touch(handle, IDENTITY);
+    if (row !== 0) this.block[row] = blockRow;
+  }
+
+  /**
    * A drawable's material rows (group `MATERIAL`): the first of its `count` rows in the material table, one a material
    * slot of its mesh, one after another.
    */
@@ -399,6 +411,26 @@ export class MeshWriter {
    */
   markWritten(table: OtherTable, handle: number): number {
     return this.touchSmall(table, handle);
+  }
+
+  /**
+   * A static block's row (table 23, task D24), whole: bits of `STATIC_BLOCK_FLAGS`; the layers it shows (a drawable
+   * of it draws where its own `layer_mask` meets this; 0: none, hidden); an HLOD proxy's fade (minus its opacity while
+   * it fades, 0 whole); its bounds (`[min x, y, z, max x, y, z]`, render-origin-relative metres); the texel (metres)
+   * a cascade must reach for a proxy to cast into it (0: every map); the cell id or the proxy key's hash; the proxy's
+   * HLOD layer.
+   */
+  writeStaticBlock(handle: number, flags: number, layerMask: number, fade: number, bounds: ArrayLike<number>, casterTexel: number, cell: number, level: number): void {
+    const row = this.touchSmall(STATIC_BLOCK, handle);
+    if (row === 0) return;
+    const t = this.memory.views(STATIC_BLOCK);
+    t.flags[row] = flags;
+    t.layerMask[row] = layerMask >>> 0;
+    t.fade[row] = fade;
+    for (let i = 0; i < 6; i++) t.bounds[row * 6 + i] = bounds[i]!;
+    t.casterTexel[row] = casterTexel;
+    t.cell[row] = cell >>> 0;
+    t.level[row] = level;
   }
 
   /**

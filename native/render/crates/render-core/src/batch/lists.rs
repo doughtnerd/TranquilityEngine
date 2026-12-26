@@ -13,7 +13,7 @@
 //! the scalar and the SIMD build list the same instances with the same bits.
 
 use render_abi::drawable_flags;
-use render_abi::tables::{batch_flags, pass_flags};
+use render_abi::tables::{batch_flags, pass_flags, static_block_flags};
 
 /// A view input's `levels` for a row the view's level-of-detail culled, `fade_levels` for no outgoing level, and
 /// `caster_levels` for a row that does not cast.
@@ -42,8 +42,8 @@ pub(super) struct Listed {
     pub fade: u32,
 }
 
-/// The hot columns of the drawable table, each cut to the rows a pass walks, and the two columns of the batch table
-/// the rules read.
+/// The hot columns of the drawable table, each cut to the rows a pass walks, the two columns of the batch table and
+/// the three of the static block table the rules read.
 pub(super) struct Columns<'a> {
     pub flags: &'a [u16],
     pub layer_mask: &'a [u32],
@@ -51,11 +51,41 @@ pub(super) struct Columns<'a> {
     pub sort_id: &'a [u32],
     pub level_batch: &'a [[u32; 8]],
     pub caster_batch: &'a [[u32; 8]],
+    /// The static block each row is a drawable of (`Drawable.block`, task D24): a row of the static block table; 0
+    /// none.
+    pub block: &'a [u32],
     pub batch_flags: &'a [u16],
     pub fade_batch: &'a [u32],
+    /// The static block table's `flags`, `layer_mask` and `fade`, by block row.
+    pub block_flags: &'a [u16],
+    pub block_layers: &'a [u32],
+    pub block_fade: &'a [f32],
 }
 
 impl Columns<'_> {
+    /// Drawable row `row`'s block as the rules read it (rule 4): `None` when the block hides the row (a row the
+    /// static block table has not, or has not live, or whose `layer_mask` does not meet the row's), else the block's
+    /// `fade` (0 for a row of no block, and for a block that is whole).
+    #[inline(always)]
+    fn block_of(&self, row: usize) -> Option<f32> {
+        let block = match self.block.get(row) {
+            Some(&block) if block != 0 => block as usize,
+            _ => return Some(0.0),
+        };
+        match (
+            self.block_flags.get(block),
+            self.block_layers.get(block),
+            self.block_fade.get(block),
+        ) {
+            (Some(&flags), Some(&layers), Some(&fade))
+                if flags & static_block_flags::LIVE != 0 && layers & self.layer_mask[row] != 0 =>
+            {
+                Some(fade)
+            }
+            _ => None,
+        }
+    }
+
     /// The flags of batch row `batch`; none for a row the table does not have.
     #[inline]
     fn flags_of(&self, batch: u32) -> u16 {
@@ -274,6 +304,21 @@ impl Shown {
         }
     }
 
+    /// One instance of a row whose block fades by `fade` (an HLOD proxy, rule 4): in `batch`'s fading twin with
+    /// `fade`; whole in `batch` while the block is whole, or when the batch has no twin.
+    #[inline]
+    fn of_block(columns: &Columns, batch: u32, fade: f32) -> Shown {
+        let twin = columns.twin_of(batch);
+        if fade != 0.0 && twin != 0 {
+            Shown {
+                batch: [columns.listing(twin), 0],
+                fade: [fade, 0.0],
+            }
+        } else {
+            Shown::whole(columns, batch)
+        }
+    }
+
     /// The two copies of a crossfade, each in its batch (either may be none).
     #[inline]
     fn fading(columns: &Columns, into: u32, fade: f32, out: u32, gone: f32) -> Shown {
@@ -372,6 +417,10 @@ fn view_row(columns: &Columns, pass: &PassRow, row: usize, inputs: Inputs) -> Sh
     if flags & DRAWN != DRAWN || columns.layer_mask[row] & pass.layers == 0 {
         return Shown::NOTHING;
     }
+    // Rule 4: a row of a static block draws while the block shows it, faded as the block is.
+    let Some(block_fade) = columns.block_of(row) else {
+        return Shown::NOTHING;
+    };
     let Inputs {
         level,
         hidden,
@@ -387,7 +436,7 @@ fn view_row(columns: &Columns, pass: &PassRow, row: usize, inputs: Inputs) -> Sh
         if pass.flags & pass_flags::SEEN_ONLY == 0
             && columns.flags_of(into) & batch_flags::GPU_CULLED != 0
         {
-            return Shown::whole(columns, into);
+            return Shown::of_block(columns, into, block_fade);
         }
         return Shown::NOTHING;
     }
@@ -411,9 +460,9 @@ fn view_row(columns: &Columns, pass: &PassRow, row: usize, inputs: Inputs) -> Sh
             return Shown::NOTHING;
         }
     }
-    // Steady, or the same batch both ways: one instance, whole.
+    // Steady, or the same batch both ways: one instance, whole (or as its block fades).
     if fade == 0.0 || into == out {
-        return Shown::whole(columns, into);
+        return Shown::of_block(columns, into, block_fade);
     }
     // Fading between two batches (either may be none: a fade from or to a culled level). Each copy is in its
     // batch's fading twin with its own value; a row that cannot fade shows the level that shows more.
@@ -446,6 +495,10 @@ fn casters_row(columns: &Columns, row: usize, inputs: Inputs) -> Shown {
     if caster == NONE {
         return Shown::NOTHING;
     }
+    // Rule 4: a row of a static block casts while the block shows it, dithered as the block fades.
+    let Some(block_fade) = columns.block_of(row) else {
+        return Shown::NOTHING;
+    };
     let batches = &columns.caster_batch[row];
     // While the pass's view fades the row between two levels that cast with different batches, both cast, each
     // with the view's value, so the shadow is dithered as the row is on screen.
@@ -456,7 +509,7 @@ fn casters_row(columns: &Columns, row: usize, inputs: Inputs) -> Shown {
             return Shown::fading(columns, into_twin, fade, out_twin, outgoing_of(fade));
         }
     }
-    Shown::whole(columns, batch_at(batches, caster))
+    Shown::of_block(columns, batch_at(batches, caster), block_fade)
 }
 
 /// What drawable row `row` lists in `pass`, a view pass or the casters pass, with the inputs `inputs`.

@@ -1,0 +1,233 @@
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
+import { World } from "../../../core/World";
+import { Assets, Engine, SceneManager } from "../../../index";
+import { DRAW_FLAGS, NO_INDEX } from "../../../scene/partition/cellFile";
+import { Graphics } from "../../Graphics";
+import { STATIC_ROW, staticBlockRoute, type StaticBlockCell } from "../../staticBlocks";
+import { BATCH, BATCH_FLAGS, DRAWABLE, DRAWABLE_FLAGS, OCCLUSION_ROLE_OCCLUDER, STATIC_BLOCK, STATIC_BLOCK_FLAGS, TABLE_BATCH, TABLE_DRAWABLE } from "../abi";
+import { loadModel } from "../../../scene/models";
+import type { CoreHost } from "../CoreHost";
+import { NO_VIS_SLOT } from "../MeshWriter";
+import { CoreSurface } from "./CoreSurface";
+import { registerRowWriter, type RowWriter } from "./hooks";
+import "./parts";
+
+/** Just enough DOM for a surface in Node (as `worldRows.test.ts`). */
+function fakeDom(): HTMLElement {
+  const canvas = { style: {}, tabIndex: 0, width: 800, height: 450, clientWidth: 800, clientHeight: 450, remove() {} };
+  vi.stubGlobal("document", { createElement: () => canvas });
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe(): void {}
+      disconnect(): void {}
+    },
+  );
+  return { clientWidth: 800, clientHeight: 450, appendChild() {} } as unknown as HTMLElement;
+}
+
+const tick = (): Promise<void> => new Promise((done) => setTimeout(done, 0));
+
+let host: CoreHost | null = null;
+let unregister: (() => void)[] = [];
+let surface: CoreSurface | null = null;
+let tier = "";
+
+beforeEach(async () => {
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  tier = Graphics.quality;
+  Graphics._apply("High");
+  Assets.clearSources();
+  Assets.addSource(Assets.fromObject({ "s.json": { format: "myco.scene@1", nodes: [] }, "red.material.json": { format: "myco.material@1", shader: "lit", color: "#ff0000" } }));
+  await Engine.create({ headless: true });
+  await SceneManager.load("s.json");
+  unregister = [
+    registerRowWriter(() => (context): RowWriter => {
+      host = context.host;
+      return { sync() {} };
+    }),
+  ];
+});
+
+afterEach(() => {
+  surface?.dispose();
+  surface = null;
+  host = null;
+  for (const off of unregister) off();
+  Graphics._apply(tier);
+  Assets.clearSources();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+async function start(world: World): Promise<CoreSurface> {
+  const s = (surface = new CoreSurface(fakeDom(), world.settings, "runtime", { device: "null" }));
+  expect(await s.started).toBe(true);
+  return s;
+}
+
+async function frames(s: CoreSurface, world: World, n = 1): Promise<void> {
+  for (let i = 0; i < n; i++) {
+    s.sync(world);
+    s.render(world);
+    await tick();
+  }
+}
+
+const live = (table: number): number => host!.diagnostics().rowsLive[table]!;
+
+/** Live rows of the static block table (the core's count stops at the first 16 tables): those flagged `LIVE`. */
+function liveBlocks(): number {
+  const flags = host!.table(STATIC_BLOCK).flags;
+  let n = 0;
+  for (let row = 1; row < flags.length; row++) if (flags[row]! & STATIC_BLOCK_FLAGS.LIVE) n++;
+  return n;
+}
+
+/** An embedded glTF of one triangle, as a data URL: a model that loads (asynchronously) rather than a builtin. */
+function triangle(): string {
+  const bin = new Uint8Array(36 + 8);
+  bin.set(new Uint8Array(new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]).buffer), 0);
+  bin.set(new Uint8Array(new Uint16Array([0, 1, 2, 0]).buffer), 36);
+  const json = {
+    asset: { version: "2.0" },
+    scene: 0,
+    scenes: [{ nodes: [0] }],
+    nodes: [{ name: "Tri", mesh: 0 }],
+    meshes: [{ name: "Tri", primitives: [{ attributes: { POSITION: 0 }, indices: 1 }] }],
+    accessors: [
+      { bufferView: 0, componentType: 5126, count: 3, type: "VEC3", min: [0, 0, 0], max: [1, 1, 0] },
+      { bufferView: 1, componentType: 5123, count: 3, type: "SCALAR" },
+    ],
+    bufferViews: [
+      { buffer: 0, byteOffset: 0, byteLength: 36 },
+      { buffer: 0, byteOffset: 36, byteLength: 6 },
+    ],
+    buffers: [{ uri: `data:application/octet-stream;base64,${Buffer.from(bin).toString("base64")}`, byteLength: bin.length }],
+  };
+  return `data:model/gltf+json;base64,${Buffer.from(JSON.stringify(json)).toString("base64")}`;
+}
+
+/** The live drawable rows of a static block (owner 0, a `block`), in row order. */
+function blockDrawables(): number[] {
+  const t = host!.table(DRAWABLE), rows: number[] = [];
+  for (let row = 1; row < t.flags.length; row++) if (t.flags[row]! & DRAWABLE_FLAGS.LIVE && t.block[row] !== 0) rows.push(row);
+  return rows;
+}
+
+/**
+ * A cell at `origin` of three draw rows of the builtin cube (its asset table: the cube, the red material): row 0 on
+ * content layer 0, casting and receiving, render layer 2, an occluder; rows 1 and 2 on content layer 3, row 1 with the
+ * red material through a material set, row 2 with no flags (and asset 2, a loaded model, when `loaded`).
+ */
+function cell(key: number, origin: readonly [number, number, number], loaded = false): StaticBlockCell {
+  const words = new Uint32Array(3 * STATIC_ROW.WORDS);
+  const floats = new Float32Array(words.buffer);
+  for (let r = 0; r < 3; r++) {
+    const o = r * STATIC_ROW.WORDS;
+    words[o + STATIC_ROW.ASSET] = r === 2 && loaded ? 2 : 0;
+    words[o + STATIC_ROW.MATERIAL] = NO_INDEX;
+    floats.set([1, 0, 0, r * 2, 0, 1, 0, 0.5, 0, 0, 1, 3], o + STATIC_ROW.MATRIX);
+  }
+  words[STATIC_ROW.FLAGS] = DRAW_FLAGS.CASTS | DRAW_FLAGS.RECEIVES | (2 << DRAW_FLAGS.LAYER_SHIFT) | (1 << DRAW_FLAGS.OCCLUSION_SHIFT);
+  words[STATIC_ROW.WORDS + STATIC_ROW.FLAGS] = DRAW_FLAGS.MATERIAL_SET;
+  words[STATIC_ROW.WORDS + STATIC_ROW.MATERIAL] = 0; // material set 0
+  return {
+    key,
+    header: { origin, assets: [0, 1, 2], layerRuns: [{ layer: 0, draws: 1 }, { layer: 3, draws: 2 }] },
+    json: { statics: { entries: [], materialSets: [[1]] } },
+    draws: { words, floats, rows: 3 },
+  };
+}
+
+describe("a World's static blocks on the core frame (task D24)", () => {
+  it("makes a cell's rows into drawables of its content layers' block rows, and shows a layer by its block row alone", async () => {
+    const world = World.require();
+    const route = staticBlockRoute(world);
+    route.bind(["builtin:cube", "red.material.json"]);
+    const s = await start(world);
+    await frames(s, world, 1);
+    expect(route.attached).not.toBeNull(); // the core's writer took the World's blocks
+    route.blocks.show(cell(7, [1000, 0, -2000]), 1 << 0);
+    await frames(s, world, 3);
+    expect(route.blocks.stats).toMatchObject({ blocks: 1, shown: 1, refused: 0 });
+    expect(liveBlocks()).toBe(2); // content layers 0 and 3
+    const rows = blockDrawables();
+    expect(rows).toHaveLength(3);
+    const d = host!.table(DRAWABLE), sb = host!.table(STATIC_BLOCK), b = host!.table(BATCH);
+    const [r0, r1, r2] = rows as [number, number, number];
+    // row 0: its own block row; rows 1 and 2 the other one
+    expect(d.block[r1]).toBe(d.block[r2]);
+    expect(d.block[r0]).not.toBe(d.block[r1]);
+    const shownRow = d.block[r0]!, hiddenRow = d.block[r1]!;
+    expect([sb.flags[shownRow], sb.layerMask[shownRow], sb.fade[shownRow], sb.cell[shownRow]]).toEqual([STATIC_BLOCK_FLAGS.LIVE, 0xffffffff, 0, 7]);
+    expect([sb.flags[hiddenRow], sb.layerMask[hiddenRow]]).toEqual([STATIC_BLOCK_FLAGS.LIVE, 0]);
+    // the drawables: flags, layers, occlusion role and world from the row (doubles less the render origin, here 0)
+    expect(d.flags[r0]).toBe(DRAWABLE_FLAGS.LIVE | DRAWABLE_FLAGS.VISIBLE | DRAWABLE_FLAGS.OCCLUDABLE | DRAWABLE_FLAGS.CAST_SHADOW | DRAWABLE_FLAGS.RECEIVE_SHADOW);
+    expect(d.flags[r2]).toBe(DRAWABLE_FLAGS.LIVE | DRAWABLE_FLAGS.VISIBLE | DRAWABLE_FLAGS.OCCLUDABLE);
+    expect([d.layerMask[r0], d.layerMask[r2]]).toEqual([1 << 2, 1]);
+    expect([d.occlusionRole[r0], d.visSlot[r0], d.owner[r0]]).toEqual([OCCLUSION_ROLE_OCCLUDER, NO_VIS_SLOT, 0]);
+    expect([d.world[r2 * 16 + 12], d.world[r2 * 16 + 13], d.world[r2 * 16 + 14]]).toEqual([1004, 0.5, -1997]);
+    // the shadow switches are the batch's; the material set gives row 1 a material run (and batch) of its own
+    const batch = (row: number): number => d.levelBatch[row * 8]!;
+    expect(b.flags[batch(r0)]! & (BATCH_FLAGS.CAST_SHADOW | BATCH_FLAGS.RECEIVE_SHADOW | BATCH_FLAGS.GPU_CULLED)).toBe(BATCH_FLAGS.CAST_SHADOW | BATCH_FLAGS.RECEIVE_SHADOW | BATCH_FLAGS.GPU_CULLED);
+    expect(b.flags[batch(r2)]! & (BATCH_FLAGS.CAST_SHADOW | BATCH_FLAGS.RECEIVE_SHADOW)).toBe(0);
+    expect(batch(r1)).not.toBe(batch(r2));
+    expect(d.matFirst[r1]).not.toBe(d.matFirst[r2]);
+    expect(d.casterBatch[r0 * 8]).toBe(batch(r0));
+    expect(d.casterBatch[r2 * 8]).toBe(0);
+    // every level draws level 0's batch (static rows draw LOD0)
+    for (let k = 1; k < 8; k++) expect(d.levelBatch[r0 * 8 + k]).toBe(batch(r0));
+    // the bounds: the cube (±0.5) at each row, relative to the render origin
+    expect(Array.from(sb.bounds.subarray(shownRow * 6, shownRow * 6 + 6))).toEqual([999.5, 0, -1997.5, 1000.5, 1, -1996.5]);
+    expect(Array.from(sb.bounds.subarray(hiddenRow * 6, hiddenRow * 6 + 6))).toEqual([1001.5, 0, -1997.5, 1004.5, 1, -1996.5]);
+    expect(route.blocks.ready(7)).toBe(true);
+
+    // shown on layer 3 too, then hidden: only the block rows are written, never a drawable's
+    const spies: MockInstance[] = [];
+    for (const o of [host!.drawables, host!.transforms] as unknown as Record<string, unknown>[]) {
+      for (const name of Object.getOwnPropertyNames(Object.getPrototypeOf(o))) {
+        if (name === "constructor" || typeof o[name] !== "function" || name === "setOrigin") continue;
+        spies.push(vi.spyOn(o as never, name as never) as unknown as MockInstance);
+      }
+    }
+    const writeBlock = vi.spyOn(host!.meshes, "writeStaticBlock");
+    route.blocks.show(cell(7, [1000, 0, -2000]), (1 << 0) | (1 << 3));
+    await frames(s, world, 1);
+    expect([sb.layerMask[shownRow], sb.layerMask[hiddenRow]]).toEqual([0xffffffff, 0xffffffff]);
+    route.blocks.hide(7);
+    await frames(s, world, 1);
+    expect([sb.layerMask[shownRow], sb.layerMask[hiddenRow]]).toEqual([0, 0]);
+    expect(route.blocks.ready(7)).toBe(false); // hidden
+    expect(writeBlock.mock.calls.length).toBe(4); // two block rows, two writes each
+    // a steady frame writes nothing
+    await frames(s, world, 3);
+    expect(writeBlock.mock.calls.length).toBe(4);
+    expect(spies.reduce((n, spy) => n + spy.mock.calls.length, 0)).toBe(0);
+  });
+
+  it("refuses a block until its models have loaded, and gives every row back when its cell goes", async () => {
+    Assets.addSource(Assets.fromObject({ "tri.gltf": triangle() }));
+    const world = World.require();
+    const route = staticBlockRoute(world);
+    route.bind(["builtin:cube", "red.material.json", "tri.gltf"]);
+    const s = await start(world);
+    await frames(s, world, 1);
+    const before = [live(TABLE_DRAWABLE), live(TABLE_BATCH), liveBlocks()];
+    route.blocks.show(cell(8, [0, 0, 0], true), 1);
+    expect(route.blocks.waitingBlocks).toBe(1); // the triangle is loading: refused whole, offered again each frame
+    expect(route.blocks.stats.refused).toBe(1);
+    await loadModel("tri.gltf");
+    await frames(s, world, 2);
+    expect(route.blocks.waitingBlocks).toBe(0);
+    expect(live(TABLE_DRAWABLE)).toBe(before[0]! + 3);
+    expect(liveBlocks()).toBe(before[2]! + 2);
+    expect(route.blocks.ready(8)).toBe(true);
+
+    route.blocks.release(8);
+    await frames(s, world, 2);
+    expect([live(TABLE_DRAWABLE), live(TABLE_BATCH), liveBlocks()]).toEqual(before);
+    expect(blockDrawables()).toEqual([]);
+  });
+});

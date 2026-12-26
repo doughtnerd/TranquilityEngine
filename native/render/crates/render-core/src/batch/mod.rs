@@ -45,6 +45,14 @@
 //!    the layers are not read. One instance in `caster_batch[C]`, without a fade; but while the pass's view fades the
 //!    row (`f != 0`, `L != 255`, `O != 255`, the row has `fade`, `caster_batch[L] != caster_batch[O]` and both have a
 //!    `fade_batch`), two: in `fade_batch` of `caster_batch[L]` with `f` and of `caster_batch[O]` with `max(-f, 0)`.
+//! 4. **Static blocks** (task D24, rulings R108 to R110: static blocks and HLOD proxies are drawables the mesh
+//!    kinds draw). A row whose `block` is not 0 is listed by rules 1 and 2 only while that row of the static block
+//!    table is `live` and its `layer_mask` meets the row's own (a content layer shown: the host writes the block's
+//!    mask, never the rows'); otherwise it lists nothing in any pass. Where rule 1 or 2 lists one instance without a
+//!    fade and the block's `fade` is not 0 (an HLOD proxy crossfading), the instance is in the batch's `fade_batch`
+//!    with `inst_fade` the block's `fade`, so the proxy dissolves in the views and its shadow with it (whole when the
+//!    batch has no twin). A frame that wrote, read whole or freed a row of the block table walks every row: its lists
+//!    are not made from last frame's.
 //! 3. **Order.** The ranges are sorted by pass row, then by batch row. Inside a range the instances are in ascending
 //!    `sort_id`; instances with one `sort_id` are in ascending drawable row, and a row's incoming copy comes before
 //!    its outgoing one. The order is total, so it is the same whatever the sort.
@@ -172,7 +180,7 @@ use core::{ptr, slice};
 
 use render_abi::{
     tables::{batch_flags, pass_kind, range_flags},
-    Batch, Drawable, Instance, Pass, PassRange, Status, ViewInputs,
+    Batch, Drawable, Instance, Pass, PassRange, StaticBlock, Status, ViewInputs,
 };
 
 use crate::lod::{LevelSource, LodOut};
@@ -193,6 +201,7 @@ use streams::Piece;
 /// The tables' ids.
 const DRAWABLES: u32 = 1;
 const BATCHES: u32 = 2;
+const STATIC_BLOCKS: u32 = 23;
 const RANGES: u32 = 10;
 const INSTANCES: u32 = 13;
 
@@ -842,6 +851,9 @@ pub fn run(state: &mut BatchState, frame: &mut FrameContext) {
     };
     let written = scene.written(DRAWABLES);
     let batches_written = scene.written(BATCHES);
+    // A static block shown, hidden, faded or freed changes what every row of it lists without a write of the rows
+    // (rule 4): last frame's lists are not kept, and the rows are walked.
+    let blocks_written = scene.written(STATIC_BLOCKS);
     // SAFETY: read inside the `plan` that published them.
     let (written_rows, written_masks, batch_rows_written, freed_rows) = unsafe {
         (
@@ -861,6 +873,7 @@ pub fn run(state: &mut BatchState, frame: &mut FrameContext) {
         && state.kept
         && !written.whole
         && !batches_written.whole
+        && quiet(&blocks_written)
         && state.rules.len() >= rows
         && state.touched.fits(view_count.max(core_views), rows)
         && (!core || state.levels.kept && state.levels.fits(core_views, rows))
@@ -979,6 +992,7 @@ pub fn run(state: &mut BatchState, frame: &mut FrameContext) {
 
     // 3. The lists: each pass's walk, its ranges by batch row, each range's instances in order, and what changed.
     // SAFETY: as above.
+    let blocks = scene.static_blocks();
     let columns = unsafe {
         Columns {
             flags: &drawables.column(Drawable::flags)[..rows],
@@ -987,8 +1001,12 @@ pub fn run(state: &mut BatchState, frame: &mut FrameContext) {
             sort_id: &drawables.column(Drawable::sort_id)[..rows],
             level_batch: &drawables.column(Drawable::level_batch)[..rows],
             caster_batch: &drawables.column(Drawable::caster_batch)[..rows],
+            block: &drawables.column(Drawable::block)[..rows],
             batch_flags: &batches.column(Batch::flags)[..batch_rows],
             fade_batch: &batches.column(Batch::fade_batch)[..batch_rows],
+            block_flags: blocks.column(StaticBlock::flags),
+            block_layers: blocks.column(StaticBlock::layer_mask),
+            block_fade: blocks.column(StaticBlock::fade),
         }
     };
     let range_table = scene.pass_ranges(range_room as u32);
