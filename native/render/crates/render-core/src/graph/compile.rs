@@ -132,7 +132,11 @@ impl GraphState {
 
     /// Keeps every held texture whose resource is declared again with the same spec and label; gives the rest back
     /// to the pool (the context destroys them after its keep-frames, unless asked for again); takes what is missing.
-    fn allocate<D: Device>(&mut self, gpu: &mut GpuContext, device: &mut D) -> Result<(), GraphError> {
+    fn allocate<D: Device>(
+        &mut self,
+        gpu: &mut GpuContext,
+        device: &mut D,
+    ) -> Result<(), GraphError> {
         // Another device: every held id is dead with the one it came from (the context forgets them too).
         let epoch = device.epoch();
         if epoch != self.epoch {
@@ -163,11 +167,13 @@ impl GraphState {
                 Some(slot) => slot,
                 None => {
                     let label = Label::new(creator, TARGET_FEATURE, resource.name);
-                    let texture = gpu.texture(device, label, spec).map_err(|error| GraphError {
-                        kind: GraphErrorKind::Device(error),
-                        pass: creator,
-                        resource: resource.name,
-                    })?;
+                    let texture = gpu
+                        .texture(device, label, spec)
+                        .map_err(|error| GraphError {
+                            kind: GraphErrorKind::Device(error),
+                            pass: creator,
+                            resource: resource.name,
+                        })?;
                     // room for every resource was reserved, and the held are a subset of this frame's
                     self.held.push(Held {
                         name: resource.name,
@@ -196,7 +202,10 @@ impl GraphState {
                 ..Compiled::default()
             };
             let range = pass.first as usize..(pass.first + pass.count) as usize;
-            for (access, &resource) in self.accesses[range.clone()].iter().zip(&self.resolved[range]) {
+            for (access, &resource) in self.accesses[range.clone()]
+                .iter()
+                .zip(&self.resolved[range])
+            {
                 let fail = |kind| GraphError {
                     kind,
                     pass: pass.name,

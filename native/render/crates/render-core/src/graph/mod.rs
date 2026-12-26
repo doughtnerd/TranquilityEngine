@@ -312,7 +312,9 @@ impl GraphState {
 
 /// Grows `columns` to hold `room` without allocating again; `false` when refused.
 fn room<T>(columns: &mut Vec<T>, room: usize) -> bool {
-    columns.try_reserve(room.saturating_sub(columns.len())).is_ok()
+    columns
+        .try_reserve(room.saturating_sub(columns.len()))
+        .is_ok()
 }
 
 /// Grows the graph's declarations and compiled columns to their fixed room ([`MAX_PASSES`], [`MAX_RESOURCES`],
