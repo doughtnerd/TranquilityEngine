@@ -74,9 +74,10 @@ struct Lighting {
 }
 
 @group(3) @binding(0) var<uniform> lighting: Lighting;
-// Babylon's environment BRDF table (the scene's `environmentBRDFTexture`, brdfTextureTools.js 25-45): x the scale and
-// y the bias of the split-sum F0 term (height-correlated Smith GGX), read at (NdotV, perceptual roughness)
-// (pbrBRDFFunctions 24). The pass binds the same table as Babylon's: decoded from its RGBD form (Babylon expands it,
+// Babylon's environment BRDF table (the scene's `environmentBRDFTexture`, brdfTextureTools.js 25-45): the weights of
+// the height-correlated split-sum reflectance (Smith GGX), x of F90 - F0 and y of F0, so the reflectance is
+// `(F90 - F0) * x + F0 * y` (pbrBRDFFunctions' `getReflectanceFromBRDFLookup`, BRDF_V_HEIGHT_CORRELATED), y being the
+// directional albedo; read at (NdotV, perceptual roughness) (pbrBRDFFunctions 24). The pass binds the same table as Babylon's: decoded from its RGBD form (Babylon expands it,
 // brdfTextureTools.js 45), one level, row 0 at roughness 0 (made with no Y flip, 32), sampled bilinear with clamped
 // edges (32, 41-42). Only y is read in CM1 (the energy conservation of multiple scattering); x joins with CM4's
 // image-based light.

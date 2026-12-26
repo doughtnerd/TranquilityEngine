@@ -331,9 +331,10 @@ fn a_draw_waiting_for_its_pipeline_is_skipped_and_counted_then_drawn_the_frame_i
     // frame 1 makes the layouts, frame 2 asks for the key (pending until the device's next poll), frame 3 draws;
     // frame 4's new batch waits a frame and is drawn in frame 5
     assert_eq!(draws, [0, 0, 1, 1, 2, 2]);
-    // (the tone map's one draw for the view waits one frame, its layout being made in `begin`: frame 1 counts both
-    // passes' draws, frame 2 the geometry pass's alone)
-    assert_eq!(skipped, [0, 2, 1, 0, 1, 0]);
+    // (the tone map's one draw for the view waits one frame, its layout being made in `begin`: frame 1 counts the
+    // three passes' draws, frame 2 the two scene passes'; the colour pass draws the geometry pass's plan again with
+    // its own pipelines, asked for the same frames, so each draw waiting is counted twice: F5)
+    assert_eq!(skipped, [0, 3, 2, 0, 2, 0]);
 }
 
 /// The material uniform as the frame's writes left it: the bytes of the buffer labelled `gbuffer/materials/scene`.

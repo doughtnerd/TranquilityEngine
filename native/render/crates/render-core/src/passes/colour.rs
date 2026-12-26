@@ -1,128 +1,1112 @@
 //! The core frame's basic lit colour pass (task F5; design row F5 of `docs/design/0827-render-core/core-frame.md` §5):
-//! the surface template's opaque lit fragment, the sun and the environment's ambient term, reading the geometry pass's
-//! `depth` less-or-equal and writing `scene_colour` ([`crate::graph::names`]). **A stub until F5** (seams T14 and T17):
-//! the entry points the core frame's dispatcher calls are here with their final signatures, and the pass makes
-//! `scene_colour` and clears it to opaque black, so the tone map and present have the input they will have (the
-//! declared chain: `core-frame.md` §3). F5 replaces the clear with the lit draws and keeps the name and the format.
+//! every opaque and cutout draw of the frame again, with the surface template's lit fragment (`native/render/shaders/
+//! colour.wgsl`, [`render_shader::colour`]): Babylon's PBR terms for one directional sun and the hemispheric ambient
+//! light, emissive, into `scene_colour` ([`crate::graph::names`], rgba16float, linear HDR), over the geometry pass's
+//! `depth`.
+//!
+//! **One plan, two passes** (`passes/scene.rs`). The draws are the shared plan's: the same lists, visible instances,
+//! view, material and instance records and bind groups 0 to 2 as the geometry pass's, planned, packed and uploaded
+//! once. This pass keeps its own pipeline slots (one a draw), group 3 (the `Lighting` uniform, Babylon's BRDF table and
+//! its sampler) and its render pass. A frame whose geometry pass is culled or absent still has the records and groups
+//! (whichever scene pass executes first prepares them).
+//!
+//! **Depth: equal, no write.** The geometry pass has written `depth` with every draw this pass draws, from the same
+//! vertex stage text (the template's, whose clip position is `@invariant`), the same matrices and instance records and
+//! the same raster state, so a visible fragment here has exactly the depth there: the test is `Equal`, as Unity's
+//! forward pass is after a full depth prepass and as Unreal's base pass is for a masked material after one (its clip
+//! already done by the prepass). Equal rather than less-or-equal is also what keeps the two passes' pictures one: a draw
+//! the geometry pass skipped (its pipeline not ready there) but this pass has ready finds no depth of its own and draws
+//! nothing (with less-or-equal it would draw in front of the far plane wherever nothing is, and be overdrawn out of
+//! order elsewhere: a picture the G-buffer does not have). A draw this pass skips (its pipeline not ready) shows the
+//! view's background where the G-buffer has its surface, for the frames until it is ready. `depth` is loaded and stored,
+//! never written.
+//!
+//! **A view's background.** The targets are shared by the canvas's views and a target is cleared once a frame, so each
+//! view fills its own rectangle with its background as Babylon's path clears each camera's (`frameGraph.ts`: the clear
+//! task's colour is the view's `clear`, transparent under the editor's backdrop): `View.clear` (rgb as sRGB numbers,
+//! put into the HDR target as they are, as Babylon's clear puts them; w 1 to clear, 0 to draw over the views before),
+//! `View.backdrop` (w 1: transparent black, the backdrop is drawn after the tone map). The first view, when it covers the
+//! whole surface, is the render pass's clear (no draw); every other view that clears is a full-viewport triangle of its
+//! colour in its viewport and scissor (the fill pipeline, depth test always, no depth write), drawn before its draws. A
+//! frame with no view clears to opaque black. A view whose `geometry_targets` is 0 is filled and nothing is drawn in it
+//! (it has no depth to test against).
+//!
+//! **Pipelines.** The keys of [`keys::Pass::Colour`]'s range: a draw's key has the geometry pass's local value for the
+//! same draw (the variant, the handedness and colour-bytes bits, the shared layouts' generation), so the colour twin of
+//! every geometry variant draws with the same vertex stage, cull and front face (`scene::raster`); the fill's key has
+//! [`KEY_FILL`] (and [`KEY_NO_DEPTH`] in a frame with no depth buffer). Asked in `setup` once this pass's group 3 is on
+//! the device beside the shared layouts (from the frame after the first on a device); a draw whose pipeline is not
+//! ready is skipped and counted (`Diagnostics.pipeline_skipped_draws`), never waited for. A cutout whose base colour
+//! texture is not bound is skipped and counted, as in the geometry pass (`scene::follow_bindings`).
+//!
+//! **Group 3.** The `Lighting` block ([`render_shader::colour::pack_lighting`]) is written once a frame from the light
+//! table (14) as `frame/lightRows.ts` writes it ([`lighting_of`]): the sun is the live, enabled directional row flagged
+//! `MAIN` (the brightest of those), else the brightest (`worldSun`'s rule; `lights/mod.rs` keeps the same); its
+//! direction the row's (where the light travels), its radiance the row's linear colour times its intensity; the ambient
+//! light is every live, enabled ambient row, their radiances summed (each is a hemispheric light of equal sky and ground
+//! colours along +Y, whose diffuse and specular terms are linear in its colour, so the sum is exactly Babylon's lights
+//! drawn one by one). **A World with no light on gets Babylon's default rig** (`render/babylon/defaultRig.ts`,
+//! `lighting.ts` 645-651: the default lights are on exactly while no Light component is on): a hemispheric ambient of
+//! 0.35 along +Y with a white ground colour and a white sun of intensity 1 along `(-4, -10, 6)` normalised, its specular
+//! white. The rule is here, not in the host's rows: the default lights are not components, and rows for them would be
+//! seen by every reader of the table (the lights stage's lists, the editor's owner column, the shadow work) as lights
+//! the World has. Babylon's SPECULARTERM is on while any live light but an ambient one has a colour that is not black
+//! (a point, spot or directional light's specular is its colour, `lighting.ts` 1138; an ambient's is black, 1136), or
+//! while the default rig lights the World. The BRDF table is Babylon's ([`render_shader::colour::brdf`]), uploaded once a
+//! device.
 //!
 //! The dispatcher (`super::execute_core_frame`) calls, every frame of the core frame and second of its passes:
-//! [`setup`] (declare into the graph), then, after the graph compiled, [`execute`]. [`reserve`] is called from
-//! `frame_begin` (`super::reserve`): the only place the pass allocates. Its pipelines are the keys of
-//! [`keys::Pass::Colour`]'s range, described by this file's [`PipelineSource`]; the dispatching source routes them
-//! here. **F5 edits this file only** (its shader is `native/render/shaders/colour.wgsl`).
+//! [`setup`] (declare into the graph, ask for the keys), then, after the graph compiled, [`execute`]. [`reserve`] is
+//! called from `frame_begin` (`super::reserve`): the only place the pass allocates. Timed as `pass_name::COLOUR`.
 
 use alloc::string::String;
+use alloc::vec::Vec;
 
-use render_abi::{Capacities, Status};
-use render_device::{ColorLoad, DepthLoad, Device, RenderPassDesc, RenderPipelineDesc, ShaderId};
+use render_abi::tables::{light_flags, light_kind, pass_name};
+use render_abi::{Capacities, Light, Status, View};
+use render_device::{
+    buffer_usage, texture_usage, AddressMode, BindGroupId, BindGroupLayoutDesc,
+    BindGroupLayoutEntry, BindGroupLayoutId, BindingResource, BindingType, ColorAttachment,
+    ColorLoad, ColorTarget, CompareFunction, CullMode, DepthLoad, DepthState, Device, FilterMode,
+    FrontFace, IndexFormat, PassCommand, PipelineId, RenderPassDesc, RenderPipelineDesc,
+    SamplerBinding, SamplerDesc, SamplerId, ShaderId, TextureFormat, TextureSampleType,
+    TextureViewDimension, TextureWrite, Topology, VertexAttribute, VertexBufferLayout,
+    VertexFormat, VertexStep,
+};
+use render_shader::colour::{
+    bind as lighting_bind, brdf, entry as colour_entry, pack_lighting, BindingKind, LightingInputs,
+    GROUP_LIGHTING_ENTRIES, LIGHTING_BYTES,
+};
+use render_shader::geometry::{bind, GeometryVariant};
 
+use super::scene::{
+    self, draws_of, feature, fill, raster, room, vertex_layout, SceneState, ViewDraws,
+    GENERATION_SHIFT, KEY_COLOUR_BYTES, KEY_SHARED, UNIFORM_STRIDE, VARIANT_BITS,
+};
 use super::CoreFrame;
-use crate::gpu::Label;
+use crate::gpu::{BindEntry, Label, PooledBuffer, PooledTexture, TextureSpec};
 use crate::graph::{names, GraphState, PassId, TextureDecl};
-use crate::pipeline::{keys, PipelineSource, Pipelines};
+use crate::pipeline::{keys, PipelineSource, Pipelines, NO_SLOT};
 use crate::FrameContext;
 
-/// What the stub clears `scene_colour` to: opaque black, linear.
+/// What `scene_colour` is cleared to in a frame with no view, or whose first view does not cover the surface or does
+/// not clear: opaque black, linear.
 const CLEAR: [f64; 4] = [0.0, 0.0, 0.0, 1.0];
-/// The stub's one render pass, as the device labels it (`<pass>/<feature>/<view>`).
-const CLEAR_LABEL: &str = "colour/clear/scene";
+/// The render pass, as the device labels it (`<pass>/<feature>/<view>`).
+const PASS_LABEL: &str = "colour/draw/scene";
 
-/// The pass's state across frames. Until F5: the pass's id in this frame's graph.
+/// A key's bit of this pass's own: the background fill (no variant, no handedness).
+const KEY_FILL: u32 = 1 << (VARIANT_BITS + 3);
+/// With [`KEY_FILL`]: the frame has no depth buffer, so the fill's pipeline has no depth state.
+const KEY_NO_DEPTH: u32 = 1 << (VARIANT_BITS + 4);
+/// The generations a key holds (the shared layouts').
+const GENERATIONS: u32 = 1 << (keys::LOCAL_BITS - GENERATION_SHIFT);
+/// The fill module's key in the manager's module index: no variant's (a variant's is below `1 << VARIANT_BITS`).
+const FILL_MODULE: u64 = 1 << 32;
+
+/// The background fill: a triangle over the viewport in the view's colour (row `1 + k` of the pass's uniform).
+const FILL_SOURCE: &str = "\
+struct Fill { colour: vec4f }
+@group(0) @binding(0) var<uniform> fill: Fill;
+@vertex
+fn fill_vertex(@builtin(vertex_index) index: u32) -> @builtin(position) vec4f {
+    let corner = vec2f(f32((index << 1u) & 2u), f32(index & 2u));
+    return vec4f(corner * 2.0 - 1.0, 0.0, 1.0);
+}
+@fragment
+fn fill_fragment() -> @location(0) vec4f {
+    return fill.colour;
+}
+";
+/// Bytes of the fill's uniform.
+const FILL_BYTES: u64 = 16;
+
+/// The commands one device pass takes; a frame with more is drawn in several, the later ones loading.
+const COMMANDS: usize = 4096;
+/// The most commands one draw adds (pipeline, material group, vertex and index buffers, the draw).
+const DRAW_COMMANDS: usize = 5;
+/// The commands a view starts with: its viewport and scissor, its fill (pipeline, group, draw), and the instances',
+/// view's and lighting's groups.
+const VIEW_COMMANDS: usize = 8;
+
+/// Babylon's default rig (`render/babylon/defaultRig.ts`, `DEFAULT_RIG`): the ambient light's intensity (white sky and
+/// ground colours, along +Y) and the sun's (white, along [`default_sun_direction`]).
+const DEFAULT_AMBIENT: f32 = 0.35;
+const DEFAULT_SUN: f32 = 1.0;
+
+/// `DEFAULT_SUN`'s direction: `new Vector3(-4, -10, 6).normalize()` as Babylon computes it (doubles, each component
+/// times the reciprocal of the length, `Vector3.normalizeFromLength`), sent as 32-bit floats.
+fn default_sun_direction() -> [f32; 3] {
+    let (x, y, z) = (-4.0f64, -10.0f64, 6.0f64);
+    let scale = 1.0 / libm::sqrt(x * x + y * y + z * z);
+    [(x * scale) as f32, (y * scale) as f32, (z * scale) as f32]
+}
+
+/// The pass's state across frames.
 #[derive(Debug)]
 pub struct ColourState {
     /// This frame's pass, [`PassId::NONE`] in a frame the pass declared nothing.
     pass: PassId,
+    /// The shared layouts' generation as of this frame's `setup`, and the four layouts a draw's pipeline is described
+    /// with: the shared three and group 3.
+    generation: u32,
+    layouts: [BindGroupLayoutId; 4],
+    /// The fill's layout (one uniform at a dynamic offset).
+    fill_layout: BindGroupLayoutId,
+    /// The epoch of the device group 3's layout, the fill's, the table and the sampler are of; 0 before the first.
+    epoch: u32,
+    /// The shared generation this pass's own layouts were last found beside on their device: its keys are asked only
+    /// when it is the shared one (both on the device the keys will be made on).
+    made_for: u32,
+    /// The BRDF table (written once a device) and its sampler.
+    brdf: Option<PooledTexture>,
+    sampler: SamplerId,
+    /// The uniform: the `Lighting` block in row 0, view `k`'s fill colour in row `1 + k` ([`UNIFORM_STRIDE`] a row).
+    uniform: Option<PooledBuffer>,
+    uniform_bytes: u64,
+    /// Its bytes this frame, and how many are used.
+    scratch: Vec<u8>,
+    used: usize,
+    /// Each planned draw's slot, by the shared plan's index; the fill's.
+    slots: Vec<u32>,
+    fill_slot: u32,
+    /// The last key asked for and its slot.
+    asked: (u32, u32),
+    /// This frame: whether the geometry pass's `depth` is in it, the clear, and by view (the shared plan's order) its
+    /// fill colour (`None`: no fill).
+    depth: bool,
+    clear: [f64; 4],
+    fills: Vec<Option<[f32; 4]>>,
+    /// The device pass's commands.
+    commands: Vec<PassCommand>,
 }
 
 impl Default for ColourState {
     fn default() -> Self {
-        ColourState { pass: PassId::NONE }
+        ColourState {
+            pass: PassId::NONE,
+            generation: 0,
+            layouts: [BindGroupLayoutId::NULL; 4],
+            fill_layout: BindGroupLayoutId::NULL,
+            epoch: 0,
+            made_for: 0,
+            brdf: None,
+            sampler: SamplerId::NULL,
+            uniform: None,
+            uniform_bytes: 0,
+            scratch: Vec::new(),
+            used: 0,
+            slots: Vec::new(),
+            fill_slot: NO_SLOT,
+            asked: (u32::MAX, NO_SLOT),
+            depth: false,
+            clear: CLEAR,
+            fills: Vec::new(),
+            commands: Vec::new(),
+        }
     }
 }
 
-/// Grows the pass's scratch to `capacities`. Until F5: nothing to grow, `Ok`.
-pub fn reserve(_state: &mut ColourState, _capacities: &Capacities) -> Status {
-    Status::Ok
+/// The pass's key of `generation` and `local`.
+fn key(generation: u32, local: u32) -> Option<u32> {
+    keys::key(keys::Pass::Colour, generation << GENERATION_SHIFT | local)
 }
 
-/// Declares what the pass reads (`depth`, `gbuffer.*` as it needs them) and writes (`scene_colour`) this frame.
-/// Asks `pipelines` for the keys its draws will need ([`Pipelines::request`]) before the manager is serviced, so a
-/// key first asked for here is asked of the device this frame. Allocates nothing. Until F5: creates `scene_colour`
-/// at the surface's size, cleared, loads the geometry pass's `depth` where that pass declared it, and asks for no
-/// pipeline. A frame with no surface size (nothing presents: no
-/// surface was configured) declares nothing, so it still runs.
+/// A key's generation, bits beyond the variant (the shared ones and the fill's) and variant.
+fn parts(key: u32) -> (u32, u32, GeometryVariant) {
+    let local = keys::local(key);
+    (
+        local >> GENERATION_SHIFT,
+        local & (KEY_SHARED | KEY_FILL | KEY_NO_DEPTH),
+        GeometryVariant::new((local & ((1 << VARIANT_BITS) - 1)) as u16),
+    )
+}
+
+/// Grows the pass's scratch to `capacities`. The only place the pass allocates.
+pub fn reserve(state: &mut ColourState, capacities: &Capacities) -> Status {
+    let views = capacities.views.max(1) as usize;
+    let grown = room(&mut state.slots, draws_of(capacities))
+        && room(&mut state.commands, COMMANDS)
+        && room(&mut state.fills, views)
+        && fill(&mut state.scratch, (1 + views) * UNIFORM_STRIDE as usize, 0);
+    if grown {
+        Status::Ok
+    } else {
+        Status::MemoryRefused
+    }
+}
+
+/// The `Lighting` block's inputs from the frame's light table (14): see the module's notes. No allocation.
+pub(super) fn lighting_of(frame: &FrameContext) -> LightingInputs {
+    let scene = &frame.scene;
+    let rows = scene.rows(Light::DESC.id) as usize;
+    let lights = scene.lights();
+    // SAFETY: inside `execute_frame`, after the `plan` that published the scene's tables; the light rows are the host's
+    // and nothing writes them before the next `frame_begin`.
+    let (flags, kinds, directions, colours, intensities) = unsafe {
+        (
+            lights.column(Light::flags),
+            lights.column(Light::kind),
+            lights.column(Light::direction),
+            lights.column(Light::color),
+            lights.column(Light::intensity),
+        )
+    };
+    let rows = rows
+        .min(flags.len())
+        .min(kinds.len())
+        .min(directions.len())
+        .min(colours.len())
+        .min(intensities.len());
+    let (mut any, mut specular) = (false, false);
+    // the sun: (row, brightness) of the brightest flagged `MAIN`, and of the brightest
+    let (mut flagged, mut brightest): (Option<(usize, f32)>, Option<(usize, f32)>) = (None, None);
+    let mut ambient = [0.0f32; 3];
+    let mut ambient_direction: Option<[f32; 3]> = None;
+    for row in 1..rows {
+        let bits = flags[row];
+        if bits & light_flags::LIVE == 0 {
+            continue;
+        }
+        let kind = kinds[row];
+        let colour = colours[row];
+        // Babylon keeps a Light that is off at zero intensity: its specular colour still turns the term on
+        if kind != light_kind::AMBIENT && (colour[0] != 0.0 || colour[1] != 0.0 || colour[2] != 0.0)
+        {
+            specular = true;
+        }
+        if bits & light_flags::ENABLED == 0 {
+            continue;
+        }
+        any = true;
+        let intensity = intensities[row].max(0.0);
+        match kind {
+            light_kind::DIRECTIONAL => {
+                // the row's colour is linear: its luminance times the intensity (`frame/lightRows.ts`' importance)
+                let bright =
+                    intensity * (0.2126 * colour[0] + 0.7152 * colour[1] + 0.0722 * colour[2]);
+                if brightest.is_none_or(|(_, b)| bright > b) {
+                    brightest = Some((row, bright));
+                }
+                if bits & light_flags::MAIN != 0 && flagged.is_none_or(|(_, b)| bright > b) {
+                    flagged = Some((row, bright));
+                }
+            }
+            light_kind::AMBIENT => {
+                for (sum, c) in ambient.iter_mut().zip(colour) {
+                    *sum += c * intensity;
+                }
+                if ambient_direction.is_none() {
+                    ambient_direction =
+                        Some([directions[row][0], directions[row][1], directions[row][2]]);
+                }
+            }
+            _ => {}
+        }
+    }
+    if !any {
+        return LightingInputs {
+            sun_direction: default_sun_direction(),
+            sun_radius: LightingInputs::BABYLON_SUN_RADIUS,
+            sun_radiance: [DEFAULT_SUN; 3],
+            sun_specular: true,
+            ambient_direction: [0.0, 1.0, 0.0],
+            ambient_radiance: [DEFAULT_AMBIENT; 3],
+        };
+    }
+    // with no sun, a direction of length 1 all the same (the shader normalises it) and no radiance
+    let (sun_direction, sun_radiance) = match flagged.or(brightest) {
+        Some((row, _)) => {
+            let d = directions[row];
+            let c = colours[row];
+            let i = intensities[row].max(0.0);
+            let length = libm::sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+            let d = if length > 0.0 && length.is_finite() {
+                [d[0], d[1], d[2]]
+            } else {
+                [0.0, -1.0, 0.0]
+            };
+            (d, [c[0] * i, c[1] * i, c[2] * i])
+        }
+        None => ([0.0, -1.0, 0.0], [0.0; 3]),
+    };
+    // the shader reads the ambient direction as it is: of length 1 (+Y where the row has none)
+    let ambient_direction = ambient_direction
+        .and_then(|d| {
+            let length = libm::sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+            (length > 0.0 && length.is_finite())
+                .then(|| [d[0] / length, d[1] / length, d[2] / length])
+        })
+        .unwrap_or([0.0, 1.0, 0.0]);
+    LightingInputs {
+        sun_direction,
+        sun_radius: LightingInputs::BABYLON_SUN_RADIUS,
+        sun_radiance,
+        sun_specular: specular,
+        ambient_direction,
+        ambient_radiance: ambient,
+    }
+}
+
+/// A view's fill from its `clear` and `backdrop` columns: transparent black under a backdrop, its colour (alpha 1)
+/// when it clears, `None` when it draws over the views before.
+fn background_of(clear: [f32; 4], backdrop: [f32; 4]) -> Option<[f32; 4]> {
+    if backdrop[3] >= 0.5 {
+        Some([0.0; 4])
+    } else if clear[3] >= 0.5 {
+        Some([clear[0], clear[1], clear[2], 1.0])
+    } else {
+        None
+    }
+}
+
+/// The slot of the key of `local` in the manager, asked for once a run of draws with the same key; with `fallback`
+/// (another local value) the key of that one is asked for too and named its fallback.
+fn slot_of(
+    state: &mut ColourState,
+    pipelines: &mut Pipelines,
+    local: u32,
+    fallback: Option<u32>,
+) -> u32 {
+    let Some(key) = key(state.generation, local) else {
+        return NO_SLOT;
+    };
+    if state.asked.0 != key || state.asked.1 == NO_SLOT {
+        let fallback = match fallback {
+            Some(other) if other != local => key_slot(state.generation, pipelines, other, NO_SLOT),
+            _ => NO_SLOT,
+        };
+        state.asked = (key, pipelines.request(key, fallback));
+    }
+    state.asked.1
+}
+
+/// The slot of the key of `generation` and `local`, asked for with `fallback`; [`NO_SLOT`] for no key.
+fn key_slot(generation: u32, pipelines: &mut Pipelines, local: u32, fallback: u32) -> u32 {
+    key(generation, local).map_or(NO_SLOT, |key| pipelines.request(key, fallback))
+}
+
+/// Declares what the pass reads (`depth`, where the geometry pass made it) and writes (`scene_colour`, made at the
+/// surface's size and cleared once) this frame, writes the `Lighting` block and the views' fills into the uniform's
+/// scratch, and asks `pipelines` for the keys of the shared plan's draws and of the fill before the manager is
+/// serviced. Allocates nothing. A frame with no surface size (nothing presents: no surface was configured) declares
+/// nothing.
 pub fn setup(
     state: &mut ColourState,
+    scene: &SceneState,
     graph: &mut GraphState,
-    _frame: &FrameContext,
-    _pipelines: &mut Pipelines,
+    frame: &FrameContext,
+    pipelines: &mut Pipelines,
 ) {
     state.pass = PassId::NONE;
-    if graph.surface_size().contains(&0) {
+    state.slots.clear();
+    state.fills.clear();
+    state.fill_slot = NO_SLOT;
+    state.asked = (u32::MAX, NO_SLOT);
+    state.used = 0;
+    state.clear = CLEAR;
+    state.generation = scene.generation();
+    let shared = scene.layouts();
+    state.layouts[..3].copy_from_slice(&shared);
+    let size = graph.surface_size();
+    if size.contains(&0) {
         return;
     }
-    let format =
-        names::format(names::SCENE_COLOUR).unwrap_or(render_device::TextureFormat::Rgba16Float);
-    // The geometry pass's depth, where it is in the frame: the lit pass tests against it (F5), and a pass nothing
-    // reads is culled from a frame that presents.
-    let depth = graph.created(names::DEPTH);
+
+    // the uniform: the lights in row 0, each view's fill in its row after
+    let mut lighting = [0u8; LIGHTING_BYTES];
+    pack_lighting(&lighting_of(frame), &mut lighting);
+    state.scratch[..LIGHTING_BYTES].copy_from_slice(&lighting);
+    state.used = UNIFORM_STRIDE as usize;
+    let views = scene.view_draws();
+    let table = frame.scene.views();
+    let rows =
+        (frame.scene.rows(View::DESC.id) as usize).min(usize::from(frame.settings.view_count));
+    // SAFETY: as `lighting_of`'s; the view rows are the host's.
+    let (clears, backdrops) = unsafe { (table.column(View::clear), table.column(View::backdrop)) };
+    for (at, view) in views.iter().enumerate() {
+        if state.fills.len() == state.fills.capacity()
+            || (at + 2) * UNIFORM_STRIDE as usize > state.scratch.len()
+        {
+            break;
+        }
+        let row = view.view as usize;
+        let background = if row < rows.min(clears.len()).min(backdrops.len()) {
+            background_of(clears[row], backdrops[row])
+        } else {
+            None
+        };
+        let whole = view.rect == [0, 0, size[0], size[1]];
+        let fill = match background {
+            // the first view over the whole surface is the render pass's clear
+            Some(colour) if at == 0 && whole => {
+                state.clear = colour.map(f64::from);
+                None
+            }
+            other => other,
+        };
+        if let Some(colour) = fill {
+            let from = (1 + at) * UNIFORM_STRIDE as usize;
+            for (lane, value) in colour.iter().enumerate() {
+                state.scratch[from + 4 * lane..from + 4 * lane + 4]
+                    .copy_from_slice(&value.to_le_bytes());
+            }
+        }
+        state.fills.push(fill);
+        state.used = (2 + at) * UNIFORM_STRIDE as usize;
+    }
+
+    // the keys, once group 3 is on the device beside the shared layouts
+    state.depth = graph.created(names::DEPTH);
+    let ready = state.generation != 0 && state.made_for == state.generation;
+    if ready && state.fills.iter().any(Option::is_some) {
+        let local = KEY_FILL | if state.depth { 0 } else { KEY_NO_DEPTH };
+        state.fill_slot = key_slot(state.generation, pipelines, local, NO_SLOT);
+    }
+    for draw in scene.draws() {
+        if state.slots.len() == state.slots.capacity() {
+            break;
+        }
+        let slot = if ready && state.depth {
+            slot_of(state, pipelines, draw.planned(), draw.fallback())
+        } else {
+            NO_SLOT
+        };
+        state.slots.push(slot);
+    }
+
+    let format = names::format(names::SCENE_COLOUR).unwrap_or(TextureFormat::Rgba16Float);
     let mut pass = graph.add_pass(keys::Pass::Colour.name());
     pass.create(names::SCENE_COLOUR, TextureDecl::surface(format))
-        .colour(names::SCENE_COLOUR, ColorLoad::Clear(CLEAR), true);
-    if depth {
+        .colour(names::SCENE_COLOUR, ColorLoad::Clear(state.clear), true);
+    // the geometry pass's depth, tested equal and not written (stored for the passes after); reading it also keeps
+    // the geometry pass from being culled from a frame that presents
+    if state.depth {
         pass.depth(names::DEPTH, DepthLoad::Load, true);
     }
     state.pass = pass.id();
 }
 
-/// Draws every camera's lit opaque colour. A draw whose pipeline is not ready is skipped and counted, never waited
-/// for. Allocates nothing on the core's heap. Until F5: one render pass with no draws, which clears `scene_colour`.
-pub fn execute<D: Device>(state: &mut ColourState, frame: &mut CoreFrame<'_, D>) -> Status {
+/// Makes what the pass keeps on `frame`'s device the first time it draws on it: group 3's layout, the fill's layout,
+/// the BRDF table (written once) and its sampler. The ids of the device before are dead with it: nothing is destroyed
+/// here.
+fn attach<D: Device>(state: &mut ColourState, frame: &mut CoreFrame<'_, D>) -> Status {
+    let epoch = frame.device.epoch();
+    if state.epoch == epoch {
+        return Status::Ok;
+    }
+    let mut entries = [BindGroupLayoutEntry {
+        binding: 0,
+        visibility: 0,
+        ty: BindingType::Sampler(SamplerBinding::Filtering),
+    }; GROUP_LIGHTING_ENTRIES.len()];
+    for (out, held) in entries.iter_mut().zip(GROUP_LIGHTING_ENTRIES) {
+        *out = BindGroupLayoutEntry {
+            binding: held.binding,
+            visibility: held.visibility,
+            ty: match held.kind {
+                BindingKind::Uniform { min_size } => BindingType::UniformBuffer {
+                    dynamic_offset: false,
+                    min_size,
+                },
+                BindingKind::Texture2dFloat { filterable } => BindingType::Texture {
+                    sample: TextureSampleType::Float { filterable },
+                    dimension: TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                BindingKind::FilteringSampler => BindingType::Sampler(SamplerBinding::Filtering),
+            },
+        };
+    }
+    let fill_entries = [BindGroupLayoutEntry {
+        binding: 0,
+        visibility: render_device::shader_stage::FRAGMENT,
+        ty: BindingType::UniformBuffer {
+            dynamic_offset: true,
+            min_size: FILL_BYTES,
+        },
+    }];
+    let device = &mut *frame.device;
+    let Ok(lighting) = device.bind_group_layout_create(&BindGroupLayoutDesc {
+        label: "colour/layout/lighting",
+        entries: &entries,
+    }) else {
+        return Status::Device;
+    };
+    let Ok(fill_layout) = device.bind_group_layout_create(&BindGroupLayoutDesc {
+        label: "colour/layout/fill",
+        entries: &fill_entries,
+    }) else {
+        device.bind_group_layout_destroy(lighting);
+        return Status::Device;
+    };
+    let address = |a: brdf::Address| match a {
+        brdf::Address::ClampToEdge => AddressMode::ClampToEdge,
+        brdf::Address::Repeat => AddressMode::Repeat,
+    };
+    let filter = |f: brdf::Filter| match f {
+        brdf::Filter::Nearest => FilterMode::Nearest,
+        brdf::Filter::Linear => FilterMode::Linear,
+    };
+    let Ok(sampler) = device.sampler_create(&SamplerDesc {
+        label: "colour/brdf/scene",
+        address: brdf::SAMPLER.address.map(address),
+        mag: filter(brdf::SAMPLER.mag),
+        min: filter(brdf::SAMPLER.min),
+        mip: filter(brdf::SAMPLER.mip),
+        compare: None,
+        lod_min: 0.0,
+        lod_max: 0.0,
+        anisotropy: 1,
+    }) else {
+        device.bind_group_layout_destroy(lighting);
+        device.bind_group_layout_destroy(fill_layout);
+        return Status::Device;
+    };
+    let spec = TextureSpec {
+        width: brdf::WIDTH,
+        height: brdf::HEIGHT,
+        mip_levels: brdf::MIP_LEVELS,
+        format: TextureFormat::Rgba16Float,
+        usage: texture_usage::TEXTURE_BINDING | texture_usage::COPY_DST,
+        ..TextureSpec::default()
+    };
+    let label = Label::new(keys::Pass::Colour.name(), "brdf", "scene");
+    let Ok(table) = frame.gpu.texture(frame.device, label, &spec) else {
+        frame.device.bind_group_layout_destroy(lighting);
+        frame.device.bind_group_layout_destroy(fill_layout);
+        frame.device.sampler_destroy(sampler);
+        return Status::Device;
+    };
+    let written = frame.device.texture_write(
+        table.texture,
+        &TextureWrite {
+            mip: 0,
+            origin: [0; 3],
+            size: [brdf::WIDTH, brdf::HEIGHT, 1],
+            bytes_per_row: brdf::BYTES_PER_ROW,
+            rows_per_image: brdf::HEIGHT,
+        },
+        brdf::DATA,
+    );
+    if written.is_err() {
+        frame.gpu.texture_release(table);
+        frame.device.bind_group_layout_destroy(lighting);
+        frame.device.bind_group_layout_destroy(fill_layout);
+        frame.device.sampler_destroy(sampler);
+        return Status::Device;
+    }
+    state.epoch = epoch;
+    state.layouts[3] = lighting;
+    state.fill_layout = fill_layout;
+    state.sampler = sampler;
+    state.brdf = Some(table);
+    state.uniform = None;
+    state.uniform_bytes = 0;
+    Status::Ok
+}
+
+/// The uniform at the size [`reserve`] asked for, this frame's bytes in it, group 3 and the fill's group. `None` when
+/// the device refused one.
+fn upload<D: Device>(
+    state: &mut ColourState,
+    frame: &mut CoreFrame<'_, D>,
+) -> Option<(BindGroupId, BindGroupId)> {
+    let bytes = state.scratch.len() as u64;
+    let uniform = match state.uniform {
+        Some(held) if state.uniform_bytes >= bytes => held,
+        held => {
+            if let Some(held) = held {
+                frame.gpu.buffer_release(held);
+            }
+            let label = Label::new(keys::Pass::Colour.name(), "lighting", "scene");
+            let made = frame
+                .gpu
+                .buffer(
+                    frame.device,
+                    label,
+                    bytes,
+                    buffer_usage::UNIFORM | buffer_usage::COPY_DST,
+                )
+                .ok()?;
+            state.uniform = Some(made);
+            state.uniform_bytes = bytes;
+            made
+        }
+    };
+    frame
+        .device
+        .buffer_write(
+            uniform.id,
+            0,
+            &state.scratch[..state.used.max(LIGHTING_BYTES)],
+        )
+        .ok()?;
+    let table = state.brdf?;
+    let lighting = frame
+        .gpu
+        .bind_group(
+            frame.device,
+            Label::new(keys::Pass::Colour.name(), "lighting", "scene"),
+            state.layouts[3],
+            &[
+                BindEntry {
+                    binding: lighting_bind::LIGHTING,
+                    resource: BindingResource::Buffer {
+                        buffer: uniform.id,
+                        offset: 0,
+                        size: LIGHTING_BYTES as u64,
+                    },
+                    generation: uniform.generation,
+                },
+                BindEntry {
+                    binding: lighting_bind::ENVIRONMENT_BRDF,
+                    resource: BindingResource::TextureView(table.view),
+                    generation: table.generation,
+                },
+                // made once a device: the epoch steps with the device
+                BindEntry {
+                    binding: lighting_bind::ENVIRONMENT_BRDF_SAMPLER,
+                    resource: BindingResource::Sampler(state.sampler),
+                    generation: state.epoch,
+                },
+            ],
+        )
+        .ok()?;
+    let fill_group = if state.fills.iter().any(Option::is_some) {
+        frame
+            .gpu
+            .bind_group(
+                frame.device,
+                Label::new(keys::Pass::Colour.name(), "fill", "scene"),
+                state.fill_layout,
+                &[BindEntry {
+                    binding: 0,
+                    resource: BindingResource::Buffer {
+                        buffer: uniform.id,
+                        offset: 0,
+                        size: FILL_BYTES,
+                    },
+                    generation: uniform.generation,
+                }],
+            )
+            .ok()?
+    } else {
+        BindGroupId::NULL
+    };
+    Some((lighting, fill_group))
+}
+
+/// Draws every view's lit opaque colour: one render pass (more when the commands outgrow their room), `scene_colour`
+/// cleared once, each view's background filled in its rectangle, then its draws with the lit fragment, depth tested
+/// equal against the geometry pass's. A draw whose pipeline is not ready is skipped and counted, never waited for.
+/// Allocates nothing on the core's heap. A pass the graph culled draws and counts nothing.
+pub fn execute<D: Device>(
+    state: &mut ColourState,
+    scene: &mut SceneState,
+    frame: &mut CoreFrame<'_, D>,
+) -> Status {
     let Some(targets) = frame.graph.targets(state.pass) else {
         return Status::Ok;
     };
-    let Ok(encoder) = frame.device.encoder_begin(CLEAR_LABEL) else {
+    let Some(&first) = targets.colour.first() else {
+        return Status::Ok;
+    };
+    let mut colour = [first];
+    let mut depth = targets.depth;
+    // a frame with no view is the clear alone: nothing is made or written for it
+    let (lighting, fill_group) = if scene.view_draws().is_empty() {
+        (BindGroupId::NULL, BindGroupId::NULL)
+    } else {
+        // the shared records and groups, whichever scene pass draws first
+        if scene::prepare(scene, frame) != Status::Ok || attach(state, frame) != Status::Ok {
+            return Status::Device;
+        }
+        state.made_for = scene.generation();
+        let Some(groups) = upload(state, frame) else {
+            return Status::Device;
+        };
+        groups
+    };
+    let scene_groups = scene.groups();
+    let generation = state.generation;
+    {
+        let pipelines = &mut *frame.pipelines;
+        scene::follow_bindings(scene, generation, &mut state.slots, |local, planned| {
+            key_slot(generation, pipelines, local, planned)
+        });
+    }
+    let timing = super::timing_tag(frame.frame.settings.frame, pass_name::COLOUR);
+    let Ok(encoder) = frame.device.encoder_begin(PASS_LABEL) else {
         return Status::Device;
     };
-    let desc = RenderPassDesc {
-        label: CLEAR_LABEL,
-        color: targets.colour,
-        depth: targets.depth,
-        timestamp: Some(super::timing_tag(
-            frame.frame.settings.frame,
-            render_abi::tables::pass_name::COLOUR,
-        )),
+
+    let ColourState {
+        commands,
+        slots,
+        fills,
+        fill_slot,
+        ..
+    } = state;
+    let fill_slot = *fill_slot;
+    let offsets = scene.offsets();
+    let draws = scene.draws();
+    let mut first_pass = true;
+    let mut result = Ok(());
+    // Sends the commands recorded so far as one device pass; the next one loads what it drew.
+    let mut flush = |device: &mut D,
+                     commands: &mut Vec<PassCommand>,
+                     colour: &mut [ColorAttachment; 1],
+                     depth: &mut Option<render_device::DepthAttachment>| {
+        let sent = device.render_pass(
+            encoder,
+            &RenderPassDesc {
+                label: PASS_LABEL,
+                color: colour,
+                depth: *depth,
+                timestamp: first_pass.then_some(timing),
+            },
+            commands,
+            offsets,
+        );
+        first_pass = false;
+        commands.clear();
+        colour[0].load = ColorLoad::Load;
+        if let Some(depth) = depth {
+            depth.load = DepthLoad::Load;
+        }
+        sent
     };
-    let drawn = frame.device.render_pass(encoder, &desc, &[], &[]);
+    commands.clear();
+    // the scene's groups for a view's draws: the instances', the view's and the lights'
+    let scene_groups_of =
+        |commands: &mut Vec<PassCommand>, view: &ViewDraws, groups: [BindGroupId; 2]| {
+            commands.push(PassCommand::SetBindGroup {
+                index: bind::GROUP_INSTANCES,
+                group: groups[1],
+                offset_first: 0,
+                offset_count: 0,
+            });
+            commands.push(PassCommand::SetBindGroup {
+                index: bind::GROUP_VIEW,
+                group: groups[0],
+                offset_first: view.view,
+                offset_count: 1,
+            });
+            commands.push(PassCommand::SetBindGroup {
+                index: lighting_bind::GROUP_LIGHTING,
+                group: lighting,
+                offset_first: 0,
+                offset_count: 0,
+            });
+        };
+    let rect_of = |commands: &mut Vec<PassCommand>, view: &ViewDraws| {
+        let [x, y, width, height] = view.rect;
+        commands.push(PassCommand::SetViewport {
+            x: x as f32,
+            y: y as f32,
+            width: width as f32,
+            height: height as f32,
+            min_depth: 0.0,
+            max_depth: 1.0,
+        });
+        commands.push(PassCommand::SetScissor {
+            x,
+            y,
+            width,
+            height,
+        });
+    };
+    'views: for (at, view) in scene.view_draws().iter().enumerate() {
+        if commands.len() + VIEW_COMMANDS + DRAW_COMMANDS > commands.capacity() {
+            result = flush(frame.device, commands, &mut colour, &mut depth);
+            if result.is_err() {
+                break;
+            }
+        }
+        rect_of(commands, view);
+        if fills.get(at).copied().flatten().is_some() {
+            // resolved once a fill, so a fill skipped is counted
+            let pipeline = frame.pipelines.resolve(fill_slot);
+            if !pipeline.is_null() && fill_group != BindGroupId::NULL {
+                commands.push(PassCommand::SetPipeline(pipeline));
+                commands.push(PassCommand::SetBindGroup {
+                    index: 0,
+                    group: fill_group,
+                    offset_first: 1 + at as u32,
+                    offset_count: 1,
+                });
+                commands.push(PassCommand::Draw {
+                    first_vertex: 0,
+                    vertex_count: 3,
+                    first_instance: 0,
+                    instance_count: 1,
+                });
+            }
+        }
+        // a view the geometry pass did not draw has no depth of its own to test against: filled, nothing drawn
+        let (true, true, Some(groups)) = (view.geometry, depth.is_some(), scene_groups) else {
+            continue;
+        };
+        if view.count == 0 {
+            continue;
+        }
+        scene_groups_of(commands, view, groups);
+        // what the device pass has set: a draw sets only what differs
+        let mut set = (PipelineId::NULL, u32::MAX, render_device::BufferId::NULL);
+        for at in view.first as usize..(view.first + view.count) as usize {
+            let draw = &draws[at];
+            // resolved once a draw, so each draw skipped is counted
+            let pipeline = frame
+                .pipelines
+                .resolve(slots.get(at).copied().unwrap_or(NO_SLOT));
+            if pipeline.is_null() {
+                continue;
+            }
+            let Some(mesh) = frame.geometry.get(draw.mesh_row, draw.mesh_handle) else {
+                continue;
+            };
+            let material_group = scene.material_group(draw.material);
+            if material_group == BindGroupId::NULL {
+                continue;
+            }
+            let index_bytes = if draw.index_u32 { 4 } else { 2 };
+            let end = (u64::from(draw.index_start) + u64::from(draw.index_count)) * index_bytes;
+            if end > u64::from(mesh.index_bytes) {
+                continue;
+            }
+            if commands.len() + DRAW_COMMANDS > commands.capacity() {
+                result = flush(frame.device, commands, &mut colour, &mut depth);
+                if result.is_err() {
+                    break 'views;
+                }
+                rect_of(commands, view);
+                scene_groups_of(commands, view, groups);
+                set = (PipelineId::NULL, u32::MAX, render_device::BufferId::NULL);
+            }
+            if set.0 != pipeline {
+                commands.push(PassCommand::SetPipeline(pipeline));
+                set.0 = pipeline;
+            }
+            if set.1 != draw.material {
+                commands.push(PassCommand::SetBindGroup {
+                    index: bind::GROUP_MATERIAL,
+                    group: material_group,
+                    offset_first: draw.material,
+                    offset_count: 1,
+                });
+                set.1 = draw.material;
+            }
+            if set.2 != mesh.vertex {
+                commands.push(PassCommand::SetVertexBuffer {
+                    slot: 0,
+                    buffer: mesh.vertex,
+                    offset: 0,
+                    size: 0,
+                });
+                commands.push(PassCommand::SetIndexBuffer {
+                    buffer: mesh.index,
+                    format: if draw.index_u32 {
+                        IndexFormat::Uint32
+                    } else {
+                        IndexFormat::Uint16
+                    },
+                    offset: 0,
+                    size: 0,
+                });
+                set.2 = mesh.vertex;
+            }
+            commands.push(PassCommand::DrawIndexed {
+                first_index: draw.index_start,
+                index_count: draw.index_count,
+                base_vertex: 0,
+                first_instance: draw.first_instance,
+                instance_count: draw.instances,
+            });
+        }
+    }
+    if result.is_ok() {
+        // the last device pass, or the frame's only one (which clears the target with nothing drawn)
+        result = flush(frame.device, commands, &mut colour, &mut depth);
+    }
     let sent = frame.device.submit(encoder);
-    if drawn.is_ok() && sent.is_ok() {
+    if result.is_ok() && sent.is_ok() {
         Status::Ok
     } else {
         Status::Device
     }
 }
 
-/// The pass's pipelines: the keys of [`keys::Pass::Colour`]'s range. Until F5 there are none: every key answers "no
-/// such pipeline" (`module_text` false), which fails it in the manager.
+/// The pass's pipelines: the keys of [`keys::Pass::Colour`]'s range whose generation the shared layouts have: a draw's
+/// the colour twin of the template's variant of its low bits ([`render_shader::colour::compose`]), the fill's
+/// [`FILL_SOURCE`]. Any other key answers "no such pipeline" (`module_text` false), which fails it in the manager.
 impl PipelineSource for ColourState {
     fn module_key(&self, key: u32) -> u64 {
-        u64::from(keys::local(key))
+        let (_, extra, variant) = parts(key);
+        if extra & KEY_FILL != 0 {
+            FILL_MODULE
+        } else {
+            // the variant: the handedness and the generation choose an entry point and a layout, not a module
+            u64::from(variant.bits())
+        }
     }
 
-    fn module_text(&self, _key: u32, _text: &mut String) -> bool {
-        false
+    fn module_text(&self, key: u32, text: &mut String) -> bool {
+        let (generation, extra, variant) = parts(key);
+        if generation == 0 || generation > self.generation || generation >= GENERATIONS {
+            return false;
+        }
+        if extra & KEY_FILL != 0 {
+            text.push_str(FILL_SOURCE);
+            return true;
+        }
+        match render_shader::colour::compose(variant) {
+            Ok(composed) => {
+                text.push_str(composed.text());
+                true
+            }
+            Err(_) => false,
+        }
     }
 
-    fn label(&self, _key: u32) -> Label<'_> {
-        Label::new(keys::Pass::Colour.name(), "none", "none")
+    fn label(&self, key: u32) -> Label<'_> {
+        let (_, extra, _) = parts(key);
+        let feature = if extra & KEY_FILL != 0 {
+            "fill"
+        } else {
+            feature(extra)
+        };
+        Label::new(keys::Pass::Colour.name(), feature, "scene")
     }
 
     fn describe<R>(
         &self,
-        _key: u32,
+        key: u32,
         shader: ShaderId,
         make: impl FnOnce(&RenderPipelineDesc<'_>) -> R,
     ) -> R {
-        make(&keys::unmade(shader))
+        let (_, extra, variant) = parts(key);
+        let target = [ColorTarget {
+            format: names::format(names::SCENE_COLOUR).unwrap_or(TextureFormat::Rgba16Float),
+            blend: None,
+            write_mask: 0xf,
+        }];
+        let depth_format = names::format(names::DEPTH).unwrap_or(TextureFormat::Depth32Float);
+        if extra & KEY_FILL != 0 {
+            if self.fill_layout.is_null() {
+                return make(&keys::unmade(shader));
+            }
+            let layouts = [self.fill_layout];
+            return make(&RenderPipelineDesc {
+                label: "",
+                shader,
+                vertex_entry: "fill_vertex",
+                fragment_entry: Some("fill_fragment"),
+                layouts: &layouts,
+                vertex_buffers: &[],
+                topology: Topology::TriangleList,
+                cull: CullMode::None,
+                front_face: FrontFace::Ccw,
+                // over whatever the depth holds, and leaving it
+                depth: (extra & KEY_NO_DEPTH == 0).then_some(DepthState {
+                    format: depth_format,
+                    write: false,
+                    compare: CompareFunction::Always,
+                    bias: 0,
+                    bias_slope_scale: 0.0,
+                    bias_clamp: 0.0,
+                }),
+                color_targets: &target,
+                samples: 1,
+            });
+        }
+        if self.layouts.iter().any(|layout| layout.is_null()) {
+            return make(&keys::unmade(shader));
+        }
+        let mut attributes = [VertexAttribute {
+            location: 0,
+            offset: 0,
+            format: VertexFormat::Float32x3,
+        }; 4];
+        let (stride, count) =
+            vertex_layout(variant, extra & KEY_COLOUR_BYTES != 0, &mut attributes);
+        let buffers = [VertexBufferLayout {
+            stride,
+            step: VertexStep::Vertex,
+            attributes: &attributes[..count],
+        }];
+        // the geometry pass's cull, front face and vertex entry for the same variant and handedness
+        let (front_face, cull, vertex_entry) = raster(extra, variant);
+        make(&RenderPipelineDesc {
+            label: "",
+            shader,
+            vertex_entry,
+            fragment_entry: Some(colour_entry::FRAGMENT),
+            layouts: &self.layouts,
+            vertex_buffers: &buffers,
+            topology: Topology::TriangleList,
+            cull,
+            front_face,
+            // the geometry pass's depth, tested equal (the module's notes), never written
+            depth: Some(DepthState {
+                format: depth_format,
+                write: false,
+                compare: CompareFunction::Equal,
+                bias: 0,
+                bias_slope_scale: 0.0,
+                bias_clamp: 0.0,
+            }),
+            color_targets: &target,
+            samples: 1,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::scene::{KEY_MIRRORED, KEY_SPLIT};
+    use super::{background_of, default_sun_direction, key, parts, KEY_FILL, KEY_NO_DEPTH};
+    use render_shader::geometry::GeometryVariant;
+
+    #[test]
+    fn a_key_keeps_its_generation_its_bits_and_its_variant() {
+        let variant = GeometryVariant::new(GeometryVariant::NORMAL | GeometryVariant::CUTOUT);
+        let local = u32::from(variant.bits()) | KEY_SPLIT | KEY_MIRRORED;
+        assert_eq!(
+            parts(key(5, local).unwrap()),
+            (5, KEY_SPLIT | KEY_MIRRORED, variant)
+        );
+        let fill = key(511, KEY_FILL | KEY_NO_DEPTH).unwrap();
+        assert_eq!(parts(fill).0, 511);
+        assert_eq!(parts(fill).1, KEY_FILL | KEY_NO_DEPTH);
+        // the shared generations all fit
+        assert!(key(511, KEY_FILL | KEY_NO_DEPTH | 0x3ff).is_some());
+    }
+
+    #[test]
+    fn the_default_sun_is_babylons_normalised_vector() {
+        // (-4, -10, 6) / √152: √152 = 12.328828005937952
+        let d = default_sun_direction();
+        assert_eq!(
+            d,
+            [
+                (-4.0 / 12.328828005937952f64) as f32,
+                (-10.0 / 12.328828005937952f64) as f32,
+                (6.0 / 12.328828005937952f64) as f32
+            ]
+        );
+    }
+
+    #[test]
+    fn a_view_fills_with_its_clear_or_transparent_under_a_backdrop_or_not_at_all() {
+        assert_eq!(
+            background_of([0.2, 0.3, 0.4, 1.0], [0.0; 4]),
+            Some([0.2, 0.3, 0.4, 1.0])
+        );
+        assert_eq!(
+            background_of([0.2, 0.3, 0.4, 1.0], [0.5, 0.5, 0.5, 1.0]),
+            Some([0.0; 4])
+        );
+        assert_eq!(background_of([0.2, 0.3, 0.4, 0.0], [0.0; 4]), None);
     }
 }
