@@ -56,6 +56,14 @@ pub(super) fn view_range(kind: u8, range: &Range, plan: &mut ViewPlan<'_>) {
         of_mesh |= GeometryVariant::UV;
     }
     let has_colour = mesh_vertex_layout::has_color(layout);
+    // a batch that crossfades: the template's dither, by each instance's fade (the casters' `caster_key::FADE`)
+    let fades = c
+        .batch_flags
+        .get(batch)
+        .is_some_and(|&flags| flags & batch_flags::FADE != 0);
+    if fades {
+        of_mesh |= GeometryVariant::FADE;
+    }
     // the mesh's streams a vertex stage reads, each bound at its slot (`streams`): the tangents, the second UV set,
     // and the colours unless the layout holds them
     let mut stream_mask = c.mesh_streams.get(mesh_row).copied().unwrap_or(0) & VERTEX_BUFFERS;
@@ -136,7 +144,11 @@ pub(super) fn view_range(kind: u8, range: &Range, plan: &mut ViewPlan<'_>) {
                 (start, packed_count, kinds)
             }
             _ => {
-                let (start, packed_count, kinds) = plan.pack_range(first, count, flags);
+                let (start, packed_count, kinds) = if fades {
+                    plan.pack_fading(first, count, flags)
+                } else {
+                    plan.pack_range(first, count, flags)
+                };
                 packed = Some((start, packed_count, kinds, flags));
                 (start, packed_count, kinds)
             }

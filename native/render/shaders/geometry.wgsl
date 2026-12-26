@@ -99,6 +99,12 @@ struct View {
     // xyz: the camera's position, origin-relative; w: Babylon's `vEyePosition.w`, -1 for a left-handed view that is
     // not a mirror (scene.pure.js 401-403). The colour pass reads xyz; a mesh without normals reads w.
     eye: vec4f,
+#ifdef FADE
+    // x: the crossfade dither's index for this view this frame, 0 to 15 (`render_shader::geometry::dither_index`: it
+    // moves each frame only while a temporal resolve accumulates the view's frames, and is 0 otherwise); yzw: 0. The
+    // view's record holds it for every variant; only a FADE variant declares it.
+    dither: vec4u,
+#endif
 }
 
 // A material's values (the host half, `frame/materialRows.ts`, writes them from layout revision 8's material columns).
@@ -128,6 +134,10 @@ struct Instance {
     prev_world: mat4x4f,
     // x: the draw's geometry flags (`src/engine/render/geometryFlags.ts`: bit 0 receives decals, bit 1 planar receiver),
     // the mesh's through the material's mask; yzw: 0.
+#ifdef FADE
+    // (With FADE, y is the instance's crossfade as a float's bits: the instance table's `inst_fade`, its size the
+    // progress in sixteenths, negative for the level coming in, 0 for none. Every record holds it; FADE reads it.)
+#endif
     tags: vec4u,
 }
 
@@ -198,6 +208,10 @@ struct VertexOut {
 #ifdef VERTEX_COLOR
     @location(7) colour: vec4f,
 #endif
+#ifdef FADE
+    // The instance's crossfade (`Instance.tags.y`).
+    @location(8) @interpolate(flat) fade: f32,
+#endif
 #ifdef KIND_VARYINGS
 #include <kind/varyings>
 #endif
@@ -259,6 +273,9 @@ fn project(in: VertexIn, instance: Instance) -> VertexOut {
     out.previous = clip_position(view.prev_view_projection, instance.prev_world, in.position);
 #endif
     out.flags = instance.tags.x;
+#ifdef FADE
+    out.fade = bitcast<f32>(instance.tags.y);
+#endif
 #ifdef NORMAL
     out.normal = world_normal(instance.world, in.normal);
 #endif
@@ -426,6 +443,29 @@ struct Surface {
 }
 
 //@slot fragment.definitions
+#ifdef FADE
+// THE LOD CROSSFADE (the batch's `batch_flags::FADE`): a feature of this template, so a draw of any kind has it. The
+// engine's dither (`src/engine/render/babylon/lodFade.ts`, `MycoLodFadePlugin`), which the shadow casters share
+// (`caster.wgsl`): Babylon's 4x4 Bayer rank of the pixel (`bayerDitherFunctions`), 0 to 15, against the fade's
+// threshold in sixteenths; the level going out (a fade above 0) loses the ranks below the threshold, the level coming
+// in (below 0) keeps exactly those, so the two levels' pixels are each other's complement.
+fn bayer2(p: vec2f) -> f32 {
+    return (2.0 * p.y + p.x + 1.0) % 4.0;
+}
+
+fn bayer4(p: vec2f) -> f32 {
+    return 4.0 * bayer2(p % 2.0) + bayer2(floor(0.5 * (p % 4.0)));
+}
+
+// Whether the crossfade keeps the pixel at `pixel` (the fragment's position) for an instance whose fade is `fade`,
+// with the view's dither index `index` (0 to 15): the pattern is moved `index % 4` pixels along x and `index / 4`
+// along y, so over the sixteen indices a pixel has each rank once, and index 0 is the engine's still pattern.
+fn fade_keeps(pixel: vec2f, fade: f32, index: u32) -> bool {
+    let threshold = floor(abs(fade) * 16.0 + 0.5);
+    let rank = bayer4(floor(pixel) + vec2f(f32(index % 4u), f32(index / 4u)));
+    return !select((rank < threshold), (rank >= threshold), fade < 0.0);
+}
+#endif
 #ifdef KIND_COVERAGE
 #include <kind/coverage>
 #endif
@@ -436,6 +476,11 @@ struct Surface {
 // The surface of the pixel `in` (pbr.fragment 50-187 for a basic material): reads the material and its textures,
 // discards a cutout's pixel that fails the test. Fragment stage only (screen derivatives, `discard`).
 fn evaluate_surface(in: VertexOut, front: bool) -> Surface {
+#ifdef FADE
+    if (!fade_keeps(in.position.xy, in.fade, view.dither.x)) {
+        discard;
+    }
+#endif
 #ifdef KIND_COVERAGE
     if (!kind_keeps(in)) {
         discard;

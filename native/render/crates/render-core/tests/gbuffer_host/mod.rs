@@ -543,6 +543,8 @@ pub struct Watched {
     pub passes: Vec<SeenPass>,
     /// Every buffer write's buffer, offset and bytes, since the last [`Watched::take_writes`].
     pub writes: Vec<(BufferId, u64, Vec<u8>)>,
+    /// Every shader module made, with the text the device was given for it.
+    pub shaders: Vec<(ShaderId, String)>,
 }
 
 impl Watched {
@@ -551,7 +553,20 @@ impl Watched {
             inner: NullDevice::new(),
             passes: Vec::new(),
             writes: Vec::new(),
+            shaders: Vec::new(),
         }
+    }
+
+    /// The module text the device was given for the pipeline `pipeline`: what the frame's own pipeline source
+    /// composed for its key.
+    pub fn module_text(&self, pipeline: PipelineId) -> &str {
+        let shader = self.inner.pipeline(pipeline).expect("a pipeline").shader;
+        self.shaders
+            .iter()
+            .rev()
+            .find(|(id, _)| *id == shader)
+            .map(|(_, text)| text.as_str())
+            .expect("the pipeline's module")
     }
 
     /// The buffer writes since the last call.
@@ -637,7 +652,11 @@ impl Device for Watched {
         quiet(|| self.inner.sampler_destroy(sampler))
     }
     fn shader_create(&mut self, desc: &ShaderDesc<'_>) -> DeviceResult<ShaderId> {
-        quiet(|| self.inner.shader_create(desc))
+        quiet(|| {
+            let shader = self.inner.shader_create(desc)?;
+            self.shaders.push((shader, desc.wgsl.to_string()));
+            Ok(shader)
+        })
     }
     fn shader_destroy(&mut self, shader: ShaderId) {
         quiet(|| self.inner.shader_destroy(shader))

@@ -53,8 +53,8 @@ use render_device::{
     VertexAttribute, VertexFormat,
 };
 use render_shader::geometry::{
-    bind, entry, GeometryVariant, MaterialValues, ViewValues, INSTANCE_STRIDE, MATERIAL_BYTES,
-    MATERIAL_TEXTURES, VIEW_BYTES,
+    bind, dither_index, entry, GeometryVariant, MaterialValues, ViewValues, INSTANCE_STRIDE,
+    MATERIAL_BYTES, MATERIAL_TEXTURES, VIEW_RECORD_BYTES,
 };
 
 use super::kinds::tables::{self, Tables};
@@ -74,8 +74,9 @@ use crate::FrameContext;
 /// `minUniformBufferOffsetAlignment`, which no device lowers).
 pub(super) const UNIFORM_STRIDE: u32 = 256;
 
-/// The variant's bits in a key's local value.
-pub(super) const VARIANT_BITS: u32 = 10;
+/// The variant's bits in a key's local value (`GeometryVariant::ALL_BITS`: eleven with the crossfade's).
+pub(super) const VARIANT_BITS: u32 = 11;
+const _: () = assert!(GeometryVariant::ALL_BITS as u32 == (1 << VARIANT_BITS) - 1);
 /// A key's bit: the draw's instances mirror, so the front face is turned round.
 pub(super) const KEY_MIRRORED: u32 = 1 << VARIANT_BITS;
 /// A key's bit: the range has both kinds, and this draw takes one of them (`vertex_plain`, or with
@@ -500,8 +501,14 @@ fn write_material(state: &mut SceneState, frame: &FrameContext, row: u32) {
     }
 }
 
-/// Writes view row `view`'s record into the scratch.
-fn write_view(state: &mut SceneState, c: &Columns<'_>, view: usize) {
+/// Whether a temporal resolve accumulates a view's frames (TAA, or the temporal upscaler in its place): what lets
+/// the crossfade's dither move each frame (`render_shader::geometry::dither_index`, the engine's
+/// `temporalResolveActive`). The core frame has none before CM6, so every view's pattern holds still; CM6 answers
+/// here from the view's row.
+const TEMPORAL_RESOLVE: bool = false;
+
+/// Writes view row `view`'s record into the scratch, for frame number `number`.
+fn write_view(state: &mut SceneState, c: &Columns<'_>, view: usize, number: u32) {
     let projection = c.view_projection[view];
     let prev = c.view_prev[view];
     let matrix = c.view_matrix[view];
@@ -519,17 +526,19 @@ fn write_view(state: &mut SceneState, c: &Columns<'_>, view: usize) {
         eye: eye_of(&matrix),
         // a left-handed view that is not a mirror (Babylon's `vEyePosition.w`)
         eye_w: -1.0,
+        dither: dither_index(number, TEMPORAL_RESOLVE),
     };
-    let mut floats = [0.0f32; VIEW_BYTES / 4];
+    let mut floats = [0.0f32; VIEW_RECORD_BYTES / 4];
     values.write(&mut floats);
     let from = view * UNIFORM_STRIDE as usize;
-    state.views[from..from + VIEW_BYTES].copy_from_slice(bytes_of(&floats));
+    state.views[from..from + VIEW_RECORD_BYTES].copy_from_slice(bytes_of(&floats));
     state.view_rows = state.view_rows.max(view as u32 + 1);
 }
 
 /// Packs the instances `first..first + count` of the streams that view bit `bit` sees (every one with `bit` 0) into
-/// instance records from `state.instance_count` on, with the geometry flags `flags`. Returns the first record, how many
-/// were packed, and which kinds of handedness they have.
+/// instance records from `state.instance_count` on, with the geometry flags `flags` and, when `fades`, each
+/// instance's crossfade (`inst_fade`). Returns the first record, how many were packed, and which kinds of handedness
+/// they have.
 fn pack(
     state: &mut SceneState,
     c: &Tables<'_>,
@@ -537,6 +546,7 @@ fn pack(
     count: u32,
     bit: u32,
     flags: u32,
+    fades: bool,
 ) -> (u32, u32, u8) {
     const WORDS: usize = INSTANCE_STRIDE / 4;
     let start = state.instance_count;
@@ -562,7 +572,13 @@ fn pack(
         };
         let at = state.instance_count as usize * WORDS;
         let out: &mut [u32; WORDS] = (&mut state.instances[at..at + WORDS]).try_into().unwrap();
-        render_shader::geometry::write_instance(world, &c.inst_prev[entry], flags, out);
+        // the fade is written by the batch stage for a fading batch's ranges alone: 0 (none) for every other
+        let fade = if fades {
+            c.inst_fade.get(entry).copied().unwrap_or(0.0)
+        } else {
+            0.0
+        };
+        render_shader::geometry::write_instance(world, &c.inst_prev[entry], flags, fade, out);
         state.instance_count += 1;
     }
     (start, state.instance_count - start, kinds)
@@ -601,7 +617,15 @@ impl ViewPlan<'_> {
     /// instance records (the template's 144-byte record), with the geometry flags `flags`. Returns the first record,
     /// how many were packed, and their handedness ([`handed`] bits).
     pub fn pack_range(&mut self, first: u32, count: u32, flags: u32) -> (u32, u32, u8) {
-        pack(self.scene, self.tables, first, count, self.bit, flags)
+        pack(self.scene, self.tables, first, count, self.bit, flags, false)
+    }
+
+    /// [`Self::pack_range`] for a range of a batch that crossfades (`batch_flags::FADE`, the only ranges the batch
+    /// stage writes `inst_fade` for): each record also carries its instance's fade, which a draw with
+    /// `GeometryVariant::FADE` in its variant dithers by. A kind whose instances are in a buffer of its own writes
+    /// the fade itself (the record's second tag word, `render_shader::geometry::write_instance`).
+    pub fn pack_fading(&mut self, first: u32, count: u32, flags: u32) -> (u32, u32, u8) {
+        pack(self.scene, self.tables, first, count, self.bit, flags, true)
     }
 
     /// Adds a draw of the view, after those added so far; its material row's record is written for the frame. False
@@ -717,7 +741,7 @@ pub fn plan<K: Kinds>(
         let geometry = c.view_targets[view] != 0;
         let first = state.draws.len() as u32;
         if geometry {
-            write_view(state, &c, view);
+            write_view(state, &c, view, frame.settings.frame);
             plan_pass(state, kinds, frame, &t, pass, view);
         }
         state.view_draws.push(ViewDraws {
@@ -743,7 +767,7 @@ fn attach<D: Device>(state: &mut SceneState, frame: &mut CoreFrame<'_, D>) -> St
         visibility: shader_stage::VERTEX | shader_stage::FRAGMENT,
         ty: BindingType::UniformBuffer {
             dynamic_offset: true,
-            min_size: VIEW_BYTES as u64,
+            min_size: VIEW_RECORD_BYTES as u64,
         },
     }];
     let texture = BindingType::Texture {
@@ -930,7 +954,7 @@ fn upload<D: Device>(
                 resource: BindingResource::Buffer {
                     buffer: views.id,
                     offset: 0,
-                    size: VIEW_BYTES as u64,
+                    size: VIEW_RECORD_BYTES as u64,
                 },
                 generation: views.generation,
             }],

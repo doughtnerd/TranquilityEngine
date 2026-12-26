@@ -23,10 +23,11 @@
 
 use crate::gbuffer_host::{self, common, Host, ViewRow, Watched, FAR};
 use render_abi::tables::{
-    caster_key, frame_flags, light_flags, light_kind, material_flags, material_surface,
-    mesh_streams, mesh_vertex_layout, pass_kind, shadow_filter, shadow_quality, view_flags,
+    batch_flags, caster_key, frame_flags, light_flags, light_kind, material_flags,
+    material_surface, mesh_streams, mesh_vertex_layout, pass_kind, shadow_filter, shadow_quality,
+    view_flags,
 };
-use render_abi::{drawable_flags, Drawable, Light, Pass as PassRow, View};
+use render_abi::{drawable_flags, Batch, Drawable, Instance, Light, Pass as PassRow, View};
 use render_core::gpu::{Label, PooledBuffer};
 use render_core::graph::{names, BufferDecl, PassWork};
 use render_core::passes::kinds::{
@@ -952,6 +953,29 @@ impl Scene {
         let batch = self.host.batch(mesh, self.made.material_handle);
         self.cast(batch, cube_at([0.0, 0.0, 3.0], 1.0));
         (common::row(mesh) as u32, mesh, layout)
+    }
+
+    /// Adds, to the frame begun, a batch of the first cube that crossfades (`batch_flags::FADE`: the fade variant a
+    /// level's batch names, whose instances carry `inst_fade`) with one drawable, away from the others: the batch's
+    /// row.
+    pub fn fading(&mut self) -> u32 {
+        let batch = self.host.batch(self.made.first.1, self.made.material_handle);
+        let flags = batch_flags::LIVE | batch_flags::FADE;
+        let row = common::row(batch);
+        self.write(Batch::DESC.id, Batch::flags.index(), row, flags, ALL);
+        self.host.drawable(batch, cube_at([0.0, 3.0, 3.0], 1.0));
+        row as u32
+    }
+
+    /// Gives every entry of the instance streams the crossfade `fade`, as the batch stage does for the entries of a
+    /// fading batch's ranges (the only ones it writes it for, and the only ones a draw may read it for): between a
+    /// frame's plan ([`Scene::begin_moved`]) and its execution.
+    pub fn set_fades(&mut self, fade: f32) {
+        let table = Instance::DESC.id;
+        let column = Instance::inst_fade.index();
+        for entry in 0..render_core::scene::capacity(&self.host.core.scene, table) as usize {
+            self.put(table, column, entry, fade);
+        }
     }
 
     fn build(&mut self) {

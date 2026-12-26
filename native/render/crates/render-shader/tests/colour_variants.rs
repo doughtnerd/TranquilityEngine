@@ -96,8 +96,8 @@ fn every_variant_composes_and_validates_with_the_template_as_a_library() {
         count += 1;
     }
     // Every variant of the template (geometry_variants.rs counts them): opaque and cutout, each map or none, normals,
-    // UV, vertex colour, two-sided, the normal map's green.
-    assert_eq!(count, 400);
+    // UV, vertex colour, two-sided, the normal map's green, the crossfade.
+    assert_eq!(count, 800);
 }
 
 #[test]

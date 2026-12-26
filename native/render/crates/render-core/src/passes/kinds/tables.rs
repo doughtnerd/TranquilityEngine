@@ -64,6 +64,9 @@ pub struct Tables<'a> {
     pub inst_world: &'a [[f32; 16]],
     pub inst_prev: &'a [[f32; 16]],
     pub inst_row: &'a [u32],
+    /// An entry's crossfade: written for the ranges of a batch with `batch_flags::FADE` alone (|f| the progress in
+    /// sixteenths, negative for the level coming in).
+    pub inst_fade: &'a [f32],
 }
 
 /// The columns of `rows`.
@@ -110,6 +113,7 @@ pub fn tables(rows: &Rows) -> Tables<'_> {
             inst_world: instances.column(Instance::inst_world),
             inst_prev: instances.column(Instance::inst_prev),
             inst_row: instances.column(Instance::inst_row),
+            inst_fade: instances.column(Instance::inst_fade),
         }
     }
 }

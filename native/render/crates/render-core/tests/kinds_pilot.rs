@@ -19,10 +19,8 @@ use kinds_host::{
 };
 use render_core::graph::MAX_PASSES;
 use render_core::passes::kinds::{And, BuiltIn, Kinds};
-use render_core::passes::{self};
 use render_core::Status;
 use render_core::pipeline::keys::{self, Pass};
-use render_core::pipeline::PipelineSource;
 use render_device::{BindingResource, BufferId, IndexFormat, PipelineId};
 use render_null::{DrawLog, DrawRecord};
 
@@ -105,12 +103,10 @@ fn key_of(scene: &Scene, id: PipelineId) -> u32 {
         .expect("a key")
 }
 
-/// The module text of `key` as the frame's pipeline source, with the kinds `kinds`, gives it.
-fn text_of<K: Kinds>(scene: &Scene, kinds: &K, key: u32) -> String {
-    let mut text = String::new();
-    let source = passes::core_pipelines_with(&scene.host.core.passes, kinds);
-    assert!(source.module_text(key, &mut text), "a module for {key:#x}");
-    text
+/// The module text the device was given for `pipeline`: what the frame's own pipeline source, with the kinds the
+/// frame was drawn with, composed for its key (`frame::execute_frame_with` services the manager with it).
+fn text_of(scene: &Scene, pipeline: PipelineId) -> &str {
+    scene.device.module_text(pipeline)
 }
 
 /// The summary's counts are the log's: every draw one call, the direct draws' triangles and `stated` for the
@@ -182,7 +178,7 @@ fn a_kind_draws_from_another_meshs_buffers_with_a_stream_and_a_vertex_chunk_of_i
         // the key: in the pass's range, a pipeline of the kind's own made of its chunk and its stream
         let key = key_of(&scene, draw.pipeline);
         assert_eq!(keys::pass_of(key), Some(pass), "{label}");
-        let text = text_of(&scene, &kinds, key);
+        let text = text_of(&scene, draw.pipeline);
         assert!(text.contains("@location(8) kind_offset: vec3f,"), "{label}");
         assert!(text.contains("fn kind_vertex("), "{label}");
         let record = scene.device.inner.pipeline(draw.pipeline).expect("made");
@@ -197,7 +193,7 @@ fn a_kind_draws_from_another_meshs_buffers_with_a_stream_and_a_vertex_chunk_of_i
             .expect("a mesh's draw");
         let mesh_key = key_of(&scene, other.pipeline);
         assert_ne!(mesh_key, key);
-        assert!(!text_of(&scene, &kinds, mesh_key).contains("kind_offset"));
+        assert!(!text_of(&scene, other.pipeline).contains("kind_offset"));
         let mesh = scene.device.inner.pipeline(other.pipeline).expect("made");
         assert_eq!(mesh.vertex_strides, [32], "{label}");
     }
@@ -363,12 +359,11 @@ fn a_kind_adds_casters_to_the_cascade_the_spot_and_the_point_shadow_passes() {
             // the key: in the pass's range, a caster pipeline made of the kind's chunk
             let key = key_of(&scene, draw.pipeline);
             assert_eq!(keys::pass_of(key), Some(pass), "{label}");
-            assert!(text_of(&scene, &kinds, key).contains("The extra casters' vertex stage."));
+            assert!(text_of(&scene, draw.pipeline).contains("The extra casters' vertex stage."));
             for other in others {
                 assert_eq!(bytes_of(&scene, other.vertex_buffers[0]), FIRST_VERTEX_BYTES);
                 assert_ne!(other.pipeline, draw.pipeline, "{label}");
-                let key = key_of(&scene, other.pipeline);
-                assert!(!text_of(&scene, &kinds, key).contains("extra casters"));
+                assert!(!text_of(&scene, other.pipeline).contains("extra casters"));
             }
         }
         assert!(passes > 0, "{label}: a row drawn this frame");
@@ -471,7 +466,7 @@ fn a_kind_draws_from_buffers_of_its_own_indexed_or_not_direct_or_indirect_in_vie
             assert_eq!(bound_buffer(&scene, draw, 2, 0), Some(b.instances.id));
             let key = key_of(&scene, draw.pipeline);
             assert_eq!(keys::pass_of(key), Some(pass), "{label}");
-            assert!(text_of(&scene, &kinds, key).contains("The own-buffer kind's vertex stage."));
+            assert!(text_of(&scene, draw.pipeline).contains("The own-buffer kind's vertex stage."));
             let record = scene.device.inner.pipeline(draw.pipeline).expect("made");
             assert_eq!(record.vertex_strides, [12, OWN_STREAM_STRIDE], "{label}");
         }
@@ -520,7 +515,7 @@ fn a_kind_draws_from_buffers_of_its_own_indexed_or_not_direct_or_indirect_in_vie
                 assert_eq!(bound_buffer(&scene, draw, 2, 1), Some(b.fades.id), "{label}");
                 let key = key_of(&scene, draw.pipeline);
                 assert_eq!(keys::pass_of(key), Some(pass), "{label}");
-                assert!(text_of(&scene, &kinds, key).contains("The own-buffer kind's caster stage."));
+                assert!(text_of(&scene, draw.pipeline).contains("The own-buffer kind's caster stage."));
                 let record = scene.device.inner.pipeline(draw.pipeline).expect("made");
                 assert_eq!(record.vertex_strides, [12, OWN_STREAM_STRIDE], "{label}");
             }

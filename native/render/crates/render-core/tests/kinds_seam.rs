@@ -18,7 +18,10 @@ use render_core::passes::kinds::{
     Range, StreamLayout, ViewPlan,
 };
 use render_core::pipeline::keys::{self, Pass};
-use render_device::{BufferId, IndexFormat, PipelineId, VertexAttribute, VertexFormat};
+use render_core::Status;
+use render_device::{
+    BindingResource, BufferId, IndexFormat, PipelineId, VertexAttribute, VertexFormat,
+};
 use render_null::{DrawLog, DrawRecord as Drawn};
 
 /// Frames before the one asserted on: the pipelines are ready and every buffer is made.
@@ -402,6 +405,97 @@ fn records_that_share_a_vertex_buffer_draw_each_with_its_own_index_buffer_and_fo
                 (buffer, Some(format)),
                 "{label}: the draw of {} indices",
                 draw.count
+            );
+        }
+    }
+}
+
+// --- The crossfade: a feature of the scene templates, for a draw of any kind ----------------------------------------
+
+/// The buffer bound at `binding` of the bind group at index `index` of `draw`.
+fn bound_buffer(scene: &Scene, draw: &Drawn, index: usize, binding: u32) -> Option<BufferId> {
+    let entries = scene.device.inner.bind_group(draw.bind_groups[index])?;
+    entries.iter().find_map(|entry| match entry.resource {
+        BindingResource::Buffer { buffer, .. } if entry.binding == binding => Some(buffer),
+        _ => None,
+    })
+}
+
+/// The words `words` from byte `at` of the last write that began `buffer`.
+fn written(scene: &Scene, buffer: BufferId, at: usize, words: usize) -> Vec<u32> {
+    let (_, _, bytes) = scene
+        .device
+        .writes
+        .iter()
+        .rev()
+        .find(|(id, offset, _)| *id == buffer && *offset == 0)
+        .expect("a write of the buffer");
+    bytes[at..at + 4 * words]
+        .chunks_exact(4)
+        .map(|word| u32::from_le_bytes(word.try_into().unwrap()))
+        .collect()
+}
+
+#[test]
+fn a_batch_that_crossfades_draws_with_the_templates_fade_from_its_instances_and_the_views_index() {
+    const FADE: f32 = -0.25;
+    let mut scene = Scene::new();
+    scene.fading();
+    let mut kinds = BuiltIn::default();
+    assert!(kinds.reserve(&scene.host.capacities));
+    scene.end(&mut kinds);
+    for _ in 0..WARM {
+        scene.frame(&mut kinds);
+    }
+    // two frames in a row: the view's dither index is the same in both (no temporal resolve before CM6)
+    for frame in 0..2 {
+        scene.device.inner.take_log();
+        scene.device.take_writes();
+        scene.begin_moved();
+        scene.set_fades(FADE);
+        assert_eq!(scene.execute(&mut kinds), Status::Ok);
+        let log = scene.device.inner.log();
+        for label in [GEOMETRY, COLOUR] {
+            // the cubes: the mover, the floor, the special batch (two instances) and the batch that fades
+            let draws: Vec<&Drawn> = draws_of(log, label)
+                .filter(|draw| draw.count == CUBE_INDICES)
+                .collect();
+            assert_eq!(draws.len(), 4, "{label}");
+            let fading: Vec<&Drawn> = draws
+                .iter()
+                .copied()
+                .filter(|draw| scene.device.module_text(draw.pipeline).contains("fn fade_keeps("))
+                .collect();
+            assert_eq!(fading.len(), 1, "{label}: one draw's pipeline has the crossfade");
+            let fading = fading[0];
+            assert_eq!(fading.instance_count, 1, "{label}");
+            let text = scene.device.module_text(fading.pipeline);
+            assert!(text.contains("    out.fade = bitcast<f32>(instance.tags.y);"), "{label}");
+            assert!(
+                text.contains("    if (!fade_keeps(in.position.xy, in.fade, view.dither.x)) {"),
+                "{label}"
+            );
+            // the instances' records: the fading draw's holds its instance's fade in its second tag word; a draw
+            // of a batch that does not fade holds none, whatever the stream has there
+            let instances = bound_buffer(&scene, fading, 2, 0).expect("the instances");
+            for draw in &draws {
+                assert_eq!(bound_buffer(&scene, draw, 2, 0), Some(instances), "{label}");
+                for instance in draw.first_instance..draw.first_instance + draw.instance_count {
+                    let tags = written(&scene, instances, instance as usize * 144 + 128, 4);
+                    let fade = if std::ptr::eq(*draw, fading) { FADE } else { 0.0 };
+                    assert_eq!(tags, [0, fade.to_bits(), 0, 0], "{label}: instance {instance}");
+                }
+                if !std::ptr::eq(*draw, fading) {
+                    assert_ne!(draw.pipeline, fading.pipeline, "{label}: the fade is in the key");
+                    assert!(!scene.device.module_text(draw.pipeline).contains("fade_keeps"));
+                }
+            }
+            // the view's record: the dither's index after the 224 bytes every variant reads, 0 on every frame
+            let views = bound_buffer(&scene, fading, 0, 0).expect("the view's record");
+            assert_eq!(
+                written(&scene, views, 224, 4),
+                [0, 0, 0, 0],
+                "{label}, frame {frame}: one fixed pattern"
             );
         }
     }
