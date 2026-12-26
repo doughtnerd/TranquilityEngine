@@ -7,7 +7,7 @@ use render_device::{
     BindingResource, BufferDesc, CompareFunction, CullMode, DepthAttachment, DepthLoad, DepthState,
     Device, DeviceError, FrontFace, IndexFormat, PassCommand, PipelineState, RenderPassDesc,
     RenderPipelineDesc, ShaderDesc, TextureDesc, TextureDimension, TextureFormat, TextureViewDesc,
-    Topology,
+    TextureViewDimension, Topology,
 };
 use render_null::{NullDevice, ViewRecord, WriteRecord};
 
@@ -287,6 +287,7 @@ fn a_pass_that_names_something_of_a_texture_that_is_gone_is_refused() {
         device.view(layer),
         Some(ViewRecord {
             texture: map,
+            dimension: TextureViewDimension::D2,
             base_layer: 1,
             layer_count: 1,
             base_mip: 0,

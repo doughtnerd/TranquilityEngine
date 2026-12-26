@@ -5,7 +5,10 @@
 //!
 //! No wgpu in this file, so it builds and is tested on the host.
 
-use render_device::{DeviceError, PresentMode, SurfaceDesc, TextureFormat, TextureWrite};
+use render_device::{
+    DeviceError, PresentMode, SurfaceDesc, TextureFormat, TextureViewDesc, TextureViewDimension,
+    TextureWrite,
+};
 
 /// Whether a canvas can be configured as `desc` asks, on a device whose largest texture side is `max_side`: the
 /// refusal the interface gives otherwise. wgpu's web backend panics on a present mode a browser has not; the browser
@@ -115,9 +118,76 @@ pub(crate) fn texture_write_fits(texel: u32, write: &TextureWrite, len: usize) -
     needed <= len as u128
 }
 
+/// Whether a view `desc` asks for fits a texture of `levels` mip levels and `layers` layers (CM2, seam S0b): its
+/// levels and layers inside the texture's, a `D2` view of one layer, a cube of six and a cube array of a multiple of
+/// six. The browser would refuse the others with an error the module never hears of, and the pass that drew with the
+/// view later with another.
+pub(crate) fn view_fits(levels: u32, layers: u32, desc: &TextureViewDesc<'_>) -> bool {
+    let rest = |base: u32, count: u32, whole: u32| {
+        if count == 0 {
+            whole.saturating_sub(base)
+        } else {
+            count
+        }
+    };
+    let inside = |base: u32, count: u32, whole: u32| {
+        count > 0 && base.checked_add(count).is_some_and(|end| end <= whole)
+    };
+    let mips = rest(desc.base_mip, desc.mip_count, levels.max(1));
+    let shown = rest(desc.base_layer, desc.layer_count, layers.max(1));
+    let shape = match desc.dimension {
+        TextureViewDimension::D2 => shown == 1,
+        TextureViewDimension::Cube => shown == 6,
+        TextureViewDimension::CubeArray => shown.is_multiple_of(6),
+        TextureViewDimension::D2Array | TextureViewDimension::D3 => true,
+    };
+    shape
+        && inside(desc.base_mip, mips, levels.max(1))
+        && inside(desc.base_layer, shown, layers.max(1))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_view_of_a_layer_a_range_a_cube_or_a_face_fits_inside_its_texture() {
+        // a 4-layer depth array of 1 level: each layer, the range, and the whole
+        for layer in 0..4 {
+            assert!(view_fits(1, 4, &TextureViewDesc::layer("shadow", layer)));
+        }
+        assert!(view_fits(1, 4, &TextureViewDesc::layers("shadow", 1, 3)));
+        assert!(view_fits(1, 4, &TextureViewDesc::layers("shadow", 0, 0)));
+        // two cubes: each face, each cube, and the cube array
+        assert!(view_fits(1, 12, &TextureViewDesc::face("point", 1, 5)));
+        assert!(view_fits(1, 12, &TextureViewDesc::cube("point", 1)));
+        let array = TextureViewDesc {
+            dimension: TextureViewDimension::CubeArray,
+            ..TextureViewDesc::layers("point", 0, 12)
+        };
+        assert!(view_fits(1, 12, &array));
+        // one level of a chain
+        assert!(view_fits(5, 1, &TextureViewDesc::layer_mip("chain", 0, 4)));
+    }
+
+    #[test]
+    fn a_view_past_its_texture_or_of_the_wrong_shape_does_not_fit() {
+        assert!(!view_fits(1, 4, &TextureViewDesc::layer("shadow", 4)));
+        assert!(!view_fits(1, 4, &TextureViewDesc::layers("shadow", 2, 3)));
+        assert!(!view_fits(1, 12, &TextureViewDesc::cube("point", 2)));
+        assert!(!view_fits(5, 1, &TextureViewDesc::layer_mip("chain", 0, 5)));
+        // a D2 view of more than one layer, a cube of four
+        let wide = TextureViewDesc {
+            layer_count: 2,
+            ..TextureViewDesc::layer("shadow", 0)
+        };
+        assert!(!view_fits(1, 4, &wide));
+        let short = TextureViewDesc {
+            dimension: TextureViewDimension::Cube,
+            ..TextureViewDesc::layers("point", 0, 4)
+        };
+        assert!(!view_fits(1, 12, &short));
+    }
 
     #[test]
     fn every_format_the_interface_names_has_its_webgpu_name() {

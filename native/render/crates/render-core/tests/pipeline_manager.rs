@@ -201,6 +201,13 @@ impl Device for Timed {
         self.inner
             .render_pass(encoder, desc, commands, dynamic_offsets)
     }
+    fn texture_copy(
+        &mut self,
+        encoder: EncoderId,
+        copy: &render_device::TextureCopy,
+    ) -> DeviceResult<()> {
+        self.inner.texture_copy(encoder, copy)
+    }
     fn submit(&mut self, encoder: EncoderId) -> DeviceResult<()> {
         self.inner.submit(encoder)
     }
