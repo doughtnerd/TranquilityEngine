@@ -2,19 +2,20 @@ import { afterEach, describe, expect, it } from "vitest";
 import { Graphics } from "../Graphics";
 import { renderCoreWanted } from "./flags";
 
-describe("Graphics.renderCore (ADR 0829)", () => {
+describe("Graphics.renderCore (ADR 0829, ADR 0834)", () => {
   afterEach(() => {
     Graphics.renderCore.extraction = false;
     Graphics.renderCore.casterFeed = false;
     Graphics.renderCore.cascades = false;
+    Graphics.renderCore.frame = false;
   });
 
   it("is off by default, so the core's module is not wanted", () => {
-    expect(Graphics.renderCore).toEqual({ extraction: false, casterFeed: false, cascades: false });
+    expect(Graphics.renderCore).toEqual({ extraction: false, casterFeed: false, cascades: false, frame: false });
     expect(renderCoreWanted()).toBe(false);
   });
 
-  it.each(["extraction", "casterFeed", "cascades"] as const)("%s alone makes the core wanted, and off again does not", (field) => {
+  it.each(["extraction", "casterFeed", "cascades", "frame"] as const)("%s alone makes the core wanted, and off again does not", (field) => {
     Graphics.renderCore[field] = true;
     expect(renderCoreWanted()).toBe(true);
     Graphics.renderCore[field] = false;
@@ -24,6 +25,7 @@ describe("Graphics.renderCore (ADR 0829)", () => {
   it("does not change the active tier or its version", () => {
     const tier = Graphics.tier;
     Graphics.renderCore.extraction = true;
+    Graphics.renderCore.frame = true;
     expect(Graphics.tier).toBe(tier);
   });
 });
