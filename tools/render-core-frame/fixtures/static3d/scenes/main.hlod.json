@@ -1,0 +1,10 @@
+{
+  "layers": [
+    {
+      "name": "far",
+      "builder": "merged",
+      "cells": 1,
+      "loadRange": "always"
+    }
+  ]
+}
