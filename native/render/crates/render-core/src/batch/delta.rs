@@ -35,8 +35,7 @@ use super::copies::Touched;
 use super::lists::{self, Block, Columns, CoreInputs, InputsOf, Listed, PassRow};
 use super::streams::{Piece, NEW};
 use super::{
-    PassSpan, Placed, Range, BOOK, IN_PLACE, KIND_CASTERS, KIND_VIEW, PIECES, ROW_VALUES, WRITE,
-    WRITE_ROWS,
+    Listing, PassSpan, Placed, Range, Rule, BOOK, IN_PLACE, PIECES, ROW_VALUES, WRITE, WRITE_ROWS,
 };
 
 /// How many slots [`changed_slots`] compares at once.
@@ -94,8 +93,8 @@ pub(super) struct Frame<'a> {
     pub columns: &'a Columns<'a>,
     pub before: &'a Columns<'a>,
     pub passes: &'a [PassRow],
-    /// Whether the view passes are listed (`super::views_listed`): when not, each lists nothing.
-    pub view_lists: bool,
+    /// Which kinds of pass are listed (`super::Listing`): a pass of a kind not listed lists nothing.
+    pub listing: Listing,
     /// The rows each pass asks for: its view's set and the rows the log named (`copies::Touched`), `words` words
     /// each; a view past `views` has only the second.
     pub touched: &'a Touched,
@@ -156,12 +155,10 @@ pub(super) fn run(frame: &Frame, lists: &mut Lists, edits: &mut [Listed]) -> Opt
             first_instance: built.instances as u32,
             instances: 0,
         };
-        if row.kind != KIND_VIEW && row.kind != KIND_CASTERS
-            || row.kind == KIND_VIEW && !frame.view_lists
-        {
+        let Some(rule) = frame.listing.rule(row.kind) else {
             continue;
-        }
-        let casters = row.kind == KIND_CASTERS;
+        };
+        let casters = rule == Rule::Casters;
         let [before, now] = (frame.inputs)(row.view);
 
         // The edits: what the rows asked for listed with last frame's columns and inputs, and what they list with

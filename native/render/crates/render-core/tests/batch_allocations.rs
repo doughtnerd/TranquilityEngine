@@ -1,7 +1,8 @@
 //! `plan` allocates nothing (class A0) with passes for the batching stage to list: 20,000 drawables in five passes
 //! (four views and the casters), with crossfades in progress, over the frame that wrote every row, a frame with new
 //! inputs and moved rows, the frame after it, a frame with nothing new, a frame read whole, and two frames of a
-//! moving camera (a few slots with other inputs; rows moved in the second). The stage's scratch is grown by
+//! moving camera (a few slots with other inputs; rows moved in the second); then frames of the core's own
+//! frame, its view passes geometry passes (kind 7), with the cull on (task C7b). The stage's scratch is grown by
 //! `frame_begin`.
 //!
 //! One test in the file, so no other test's allocations are in the count.
@@ -13,6 +14,7 @@ use std::cell::Cell;
 
 use batch_host::seeded::Seeded;
 use batch_host::Input;
+use render_abi::tables::pass_kind;
 use render_core::{frame_flags, Status};
 
 thread_local! {
@@ -136,5 +138,49 @@ fn plan_allocates_nothing_with_passes_and_crossfades_to_list() {
             _ => {}
         }
         plan(&mut seeded, &format!("B6b frame {frame}"));
+    }
+
+    // task C7b: the core's own frame, with the cascades' switch on (a hybrid frame would then list no view): the
+    // view passes become geometry passes (kind 7), and the frame that lists them first, a camera's frame, moved rows,
+    // the frame after, then frames with nothing new
+    let core = frame_flags::CORE_FRAME | frame_flags::CASCADES;
+    for frame in 0..6usize {
+        assert_eq!(seeded.host.begin_with(core), Status::Ok);
+        match frame {
+            0 => {
+                for pass in 0..4 {
+                    let spec = seeded.passes[pass];
+                    seeded.host.pass(
+                        pass,
+                        pass_kind::GEOMETRY,
+                        spec.flags,
+                        spec.view as u16,
+                        spec.layers,
+                    );
+                }
+            }
+            1 => {
+                for at in 0..60usize {
+                    let (view, slot) = (at % 4, at * 307 + 2);
+                    let input = Input::at((at % 4) as u8).hidden((at % 3 == 0) as u8);
+                    seeded.inputs[view][slot] = input;
+                    seeded.host.input(view, slot as u32, input);
+                }
+            }
+            2 => {
+                seeded.move_rows(5, 700);
+            }
+            _ => {}
+        }
+        plan(&mut seeded, &format!("core frame {frame}"));
+        let spans = seeded.host.core.frame.batch.spans();
+        assert!(
+            spans[..4].iter().all(|span| span.instances > 0),
+            "core frame {frame}: every geometry pass lists"
+        );
+        assert_eq!(
+            seeded.host.core.frame.cull.views, 4,
+            "core frame {frame}: the cull ran"
+        );
     }
 }
