@@ -52,19 +52,25 @@ pub mod bind {
     pub const VIEW: u32 = 0;
     /// Group 1: the material.
     pub const GROUP_MATERIAL: u32 = 1;
-    /// The material's values, a uniform of [`super::MATERIAL_BYTES`] ([`super::MaterialValues`]).
+    /// The material's values, a uniform of [`super::MATERIAL_BYTES`] ([`super::MaterialValues`]). Read by the vertex
+    /// stage (the UV transform) and the fragment stage: its layout entry is visible to both.
     pub const MATERIAL: u32 = 0;
-    /// The one sampler every material texture is read with (the material's sampler choice). Declared by a variant with
-    /// any map.
-    pub const SAMPLER: u32 = 1;
     /// The base colour texture, `texture_2d<f32>`.
-    pub const BASE_COLOUR_TEXTURE: u32 = 2;
+    pub const BASE_COLOUR_TEXTURE: u32 = 1;
+    /// The base colour texture's sampler: the material's `sampler` bits of `MATERIAL_TEXTURE_BASE_COLOR`.
+    pub const BASE_COLOUR_SAMPLER: u32 = 2;
     /// The normal map, `texture_2d<f32>`.
     pub const NORMAL_TEXTURE: u32 = 3;
+    /// The normal map's sampler (`MATERIAL_TEXTURE_NORMAL`'s bits).
+    pub const NORMAL_SAMPLER: u32 = 4;
     /// The metal-roughness texture, `texture_2d<f32>`.
-    pub const METAL_ROUGHNESS_TEXTURE: u32 = 4;
+    pub const METAL_ROUGHNESS_TEXTURE: u32 = 5;
+    /// The metal-roughness texture's sampler (`MATERIAL_TEXTURE_METAL_ROUGH`'s bits).
+    pub const METAL_ROUGHNESS_SAMPLER: u32 = 6;
     /// The emissive texture, `texture_2d<f32>`.
-    pub const EMISSIVE_TEXTURE: u32 = 5;
+    pub const EMISSIVE_TEXTURE: u32 = 7;
+    /// The emissive texture's sampler (`MATERIAL_TEXTURE_EMISSIVE`'s bits).
+    pub const EMISSIVE_SAMPLER: u32 = 8;
     /// Group 2: the draw's instances.
     pub const GROUP_INSTANCES: u32 = 2;
     /// The instances, a read-only storage array of [`super::INSTANCE_STRIDE`]-byte records ([`super::write_instance`]),
@@ -80,6 +86,9 @@ pub mod location {
     pub const NORMAL: u32 = 1;
     /// UV, `vec2f` (variant [`super::GeometryVariant::UV`]).
     pub const UV: u32 = 2;
+    /// The vertex colour, linear rgba, `vec4f` (variant [`super::GeometryVariant::VERTEX_COLOR`]). No value of
+    /// `render_abi`'s `mesh_vertex_layout` carries colours yet: a mesh with them needs one.
+    pub const COLOUR: u32 = 3;
 }
 
 /// One variant of the template: a set of the bits below, made canonical by [`GeometryVariant::new`].
@@ -87,7 +96,7 @@ pub mod location {
 pub struct GeometryVariant(u16);
 
 /// The defines of the variant bits, bit `i`'s at index `i`.
-const DEFINE_NAMES: [&str; 8] = [
+const DEFINE_NAMES: [&str; 10] = [
     "NORMAL",
     "UV",
     "CUTOUT",
@@ -96,6 +105,8 @@ const DEFINE_NAMES: [&str; 8] = [
     "NORMAL_MAP",
     "METAL_ROUGHNESS_MAP",
     "EMISSIVE_MAP",
+    "VERTEX_COLOR",
+    "NORMAL_MAP_GREEN_DOWN",
 ];
 
 impl GeometryVariant {
@@ -116,6 +127,12 @@ impl GeometryVariant {
     /// An emissive texture (sRGB format): the surface evaluation reads it; no geometry output does. Needs
     /// [`Self::UV`].
     pub const EMISSIVE_MAP: u16 = 1 << 7;
+    /// The mesh's vertex colours (vertex location 3) multiply the base colour's rgb (the material's
+    /// `surface_flags::VERTEX_COLOR`).
+    pub const VERTEX_COLOR: u16 = 1 << 8;
+    /// The normal map's green points down (DirectX's; the material's `surface_flags::NORMAL_MAP_GREEN_DOWN`): it is
+    /// turned round when read. Needs [`Self::NORMAL_MAP`].
+    pub const NORMAL_MAP_GREEN_DOWN: u16 = 1 << 9;
 
     /// Every bit a variant has.
     pub const ALL_BITS: u16 = (1 << DEFINE_NAMES.len()) - 1;
@@ -123,12 +140,16 @@ impl GeometryVariant {
     pub const MAPS: u16 =
         Self::BASE_COLOUR_MAP | Self::NORMAL_MAP | Self::METAL_ROUGHNESS_MAP | Self::EMISSIVE_MAP;
 
-    /// The variant of `bits`, canonical: a bit that is no variant's is dropped, and so is a map without
-    /// [`Self::UV`] (nothing to read it at). Two inputs that give the same variant draw the same.
+    /// The variant of `bits`, canonical: a bit that is no variant's is dropped, so is a map without [`Self::UV`]
+    /// (nothing to read it at), and so is [`Self::NORMAL_MAP_GREEN_DOWN`] without [`Self::NORMAL_MAP`]. Two inputs that
+    /// give the same variant draw the same.
     pub const fn new(bits: u16) -> Self {
         let mut bits = bits & Self::ALL_BITS;
         if bits & Self::UV == 0 {
             bits &= !Self::MAPS;
+        }
+        if bits & Self::NORMAL_MAP == 0 {
+            bits &= !Self::NORMAL_MAP_GREEN_DOWN;
         }
         GeometryVariant(bits)
     }
@@ -175,20 +196,17 @@ impl GeometryVariant {
     /// bit `b` for binding `b`.
     pub const fn material_bindings(self) -> u32 {
         let mut set = 1 << bind::MATERIAL;
-        if self.0 & Self::MAPS != 0 {
-            set |= 1 << bind::SAMPLER;
-        }
         if self.0 & Self::BASE_COLOUR_MAP != 0 {
-            set |= 1 << bind::BASE_COLOUR_TEXTURE;
+            set |= (1 << bind::BASE_COLOUR_TEXTURE) | (1 << bind::BASE_COLOUR_SAMPLER);
         }
         if self.0 & Self::NORMAL_MAP != 0 {
-            set |= 1 << bind::NORMAL_TEXTURE;
+            set |= (1 << bind::NORMAL_TEXTURE) | (1 << bind::NORMAL_SAMPLER);
         }
         if self.0 & Self::METAL_ROUGHNESS_MAP != 0 {
-            set |= 1 << bind::METAL_ROUGHNESS_TEXTURE;
+            set |= (1 << bind::METAL_ROUGHNESS_TEXTURE) | (1 << bind::METAL_ROUGHNESS_SAMPLER);
         }
         if self.0 & Self::EMISSIVE_MAP != 0 {
-            set |= 1 << bind::EMISSIVE_TEXTURE;
+            set |= (1 << bind::EMISSIVE_TEXTURE) | (1 << bind::EMISSIVE_SAMPLER);
         }
         set
     }
@@ -220,22 +238,26 @@ impl core::ops::Deref for Defines {
     }
 }
 
-/// A material texture the template reads: its binding, the variant bit that declares it, what it holds, and whether
-/// it is expected in an sRGB format (the hardware decodes it, as Babylon's `decode: "srgb"` textures).
+/// A material texture the template reads: its binding, its sampler's binding, the variant bit that declares both, what
+/// it holds, and whether it is expected in an sRGB format (the hardware decodes it, as Babylon's `decode: "srgb"`
+/// textures). The sampler is made from the texture's bits of the material's `sampler` column (`MATERIAL_TEXTURE_*`
+/// order, which is this list's).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MaterialTexture {
     pub name: &'static str,
     pub binding: u32,
+    pub sampler: u32,
     pub variant: u16,
     pub srgb: bool,
     pub holds: &'static str,
 }
 
-/// The material textures, by binding.
+/// The material textures, by binding (and in `MATERIAL_TEXTURE_*` order).
 pub const MATERIAL_TEXTURES: [MaterialTexture; 4] = [
     MaterialTexture {
         name: "base_colour",
         binding: bind::BASE_COLOUR_TEXTURE,
+        sampler: bind::BASE_COLOUR_SAMPLER,
         variant: GeometryVariant::BASE_COLOUR_MAP,
         srgb: true,
         holds: "rgb the base colour (times the material's); a its alpha, read by a cutout",
@@ -243,6 +265,7 @@ pub const MATERIAL_TEXTURES: [MaterialTexture; 4] = [
     MaterialTexture {
         name: "normal",
         binding: bind::NORMAL_TEXTURE,
+        sampler: bind::NORMAL_SAMPLER,
         variant: GeometryVariant::NORMAL_MAP,
         srgb: false,
         holds: "a tangent-space normal, xyz * 0.5 + 0.5, +X along u and +Y along v (glTF's)",
@@ -250,6 +273,7 @@ pub const MATERIAL_TEXTURES: [MaterialTexture; 4] = [
     MaterialTexture {
         name: "metal_roughness",
         binding: bind::METAL_ROUGHNESS_TEXTURE,
+        sampler: bind::METAL_ROUGHNESS_SAMPLER,
         variant: GeometryVariant::METAL_ROUGHNESS_MAP,
         srgb: false,
         holds: "g the roughness, b the metal (times the material's; glTF's)",
@@ -257,6 +281,7 @@ pub const MATERIAL_TEXTURES: [MaterialTexture; 4] = [
     MaterialTexture {
         name: "emissive",
         binding: bind::EMISSIVE_TEXTURE,
+        sampler: bind::EMISSIVE_SAMPLER,
         variant: GeometryVariant::EMISSIVE_MAP,
         srgb: true,
         holds: "rgb the emissive colour (times the material's)",
@@ -266,7 +291,7 @@ pub const MATERIAL_TEXTURES: [MaterialTexture; 4] = [
 /// Bytes of the view's uniform (`struct View`).
 pub const VIEW_BYTES: usize = 224;
 /// Bytes of the material's uniform (`struct Material`).
-pub const MATERIAL_BYTES: usize = 64;
+pub const MATERIAL_BYTES: usize = 80;
 /// Bytes of one instance record (`struct Instance`), the storage array's stride.
 pub const INSTANCE_STRIDE: usize = 144;
 
@@ -321,15 +346,26 @@ pub struct MaterialValues {
     pub alpha_cutoff: f32,
     /// The upscaler's reactive value (`Surface.reactive`), written in the velocity target's blue.
     pub reactive: f32,
-    /// The dielectric F0: [`Self::DIELECTRIC_F0`] times the material's F0 factor (1 for a basic material).
+    /// The dielectric F0: [`Self::DIELECTRIC_F0`] times the material's F0 factor (its `f0_factor` column, Babylon's
+    /// `metallicF0Factor` from the material's specular intensity, `builtinMaterials.ts` 115; 1 for a basic material):
+    /// [`MaterialValues::dielectric_f0_of`].
     pub dielectric_f0: f32,
+    /// The UV transform of every texture (its `uv_transform` column): scale x, y, offset x, y; `uv × scale + offset`,
+    /// a zero scale read as 1 by the template.
+    pub uv_transform: [f32; 4],
 }
 
 impl MaterialValues {
     /// Babylon's dielectric F0 for its IOR of 1.5: `((1.5 - 1) / (1.5 + 1))²` (pbrBaseMaterial.pure.js 1653-1660, the material's F0 factor 1).
     pub const DIELECTRIC_F0: f32 = 0.04;
 
-    /// The uniform's 16 floats.
+    /// The dielectric F0 of a material whose `f0_factor` column holds `f0_factor`: [`Self::DIELECTRIC_F0`] times it,
+    /// a zero factor read as 1 (a row the host has not given it).
+    pub fn dielectric_f0_of(f0_factor: f32) -> f32 {
+        Self::DIELECTRIC_F0 * if f0_factor == 0.0 { 1.0 } else { f0_factor }
+    }
+
+    /// The uniform's 20 floats.
     pub fn write(&self, out: &mut [f32; MATERIAL_BYTES / 4]) {
         out[0..4].copy_from_slice(&self.base_colour);
         out[4..7].copy_from_slice(&self.emissive);
@@ -342,21 +378,24 @@ impl MaterialValues {
         out[13] = self.dielectric_f0;
         out[14] = 0.0;
         out[15] = 0.0;
+        out[16..20].copy_from_slice(&self.uv_transform);
     }
 }
 
 impl Default for MaterialValues {
-    /// A white, dielectric, fully rough material: Babylon's defaults for a material that sets nothing.
+    /// A white, dielectric (metal 0, the engine's default metalness: `src/engine/models/surfaces.ts` 70 and 186),
+    /// fully rough material with untransformed UVs.
     fn default() -> Self {
         MaterialValues {
             base_colour: [1.0; 4],
             emissive: [0.0; 3],
-            metal: 1.0,
+            metal: 0.0,
             roughness: 1.0,
             normal_scale: 1.0,
             alpha_cutoff: 0.4,
             reactive: 0.0,
             dielectric_f0: Self::DIELECTRIC_F0,
+            uv_transform: [1.0, 1.0, 0.0, 0.0],
         }
     }
 }

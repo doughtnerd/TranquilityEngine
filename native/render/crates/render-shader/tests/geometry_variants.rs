@@ -8,8 +8,9 @@ use naga::proc::Layouter;
 use naga::valid::{Capabilities, ValidationFlags, Validator};
 use naga::{AddressSpace, Binding, BuiltIn, Module, ShaderStage, TypeInner};
 use render_shader::geometry::{
-    bind, entry, write_instance, GeometryVariant, MaterialValues, ViewValues, INSTANCE_STRIDE,
-    LIBRARY_DEFINE, MATERIAL_BYTES, MODULE, SOURCE, TARGETS, VIEW_BYTES,
+    bind, entry, location, write_instance, GeometryVariant, MaterialValues, ViewValues,
+    INSTANCE_STRIDE, LIBRARY_DEFINE, MATERIAL_BYTES, MATERIAL_TEXTURES, MODULE, SOURCE, TARGETS,
+    VIEW_BYTES,
 };
 use render_shader::{compose, Define};
 
@@ -69,8 +70,9 @@ fn every_variant_composes_and_validates() {
         variant_module(variant);
         count += 1;
     }
-    // 4 variants without UV (NORMAL, CUTOUT, TWO_SIDED: 2^3 = 8 without maps), 2^7 with UV: 8 + 128.
-    assert_eq!(count, 8 + 128);
+    // Without UV: NORMAL, CUTOUT, TWO_SIDED and VERTEX_COLOR, 2^4 = 16 (no maps). With UV: those four and three maps
+    // free (2^7 = 128), times the normal map's three states (none, green up, green down): 384. 16 + 384 = 400.
+    assert_eq!(count, 16 + 384);
 }
 
 #[test]
@@ -81,6 +83,21 @@ fn a_variant_is_canonical() {
     assert_eq!(v.bits(), GeometryVariant::NORMAL);
     let v = GeometryVariant::new(GeometryVariant::UV | GeometryVariant::NORMAL_MAP);
     assert_eq!(v.bits(), GeometryVariant::UV | GeometryVariant::NORMAL_MAP);
+    // The green-down convention needs a normal map; vertex colour needs nothing.
+    let v = GeometryVariant::new(
+        GeometryVariant::UV
+            | GeometryVariant::NORMAL_MAP_GREEN_DOWN
+            | GeometryVariant::VERTEX_COLOR,
+    );
+    assert_eq!(
+        v.bits(),
+        GeometryVariant::UV | GeometryVariant::VERTEX_COLOR
+    );
+    let v = GeometryVariant::new(
+        GeometryVariant::UV | GeometryVariant::NORMAL_MAP | GeometryVariant::NORMAL_MAP_GREEN_DOWN,
+    );
+    assert!(v.has(GeometryVariant::NORMAL_MAP_GREEN_DOWN));
+    assert_eq!(GeometryVariant::ALL_BITS, 0x3ff);
     assert!(GeometryVariant::all().all(|v| GeometryVariant::new(v.bits()) == v));
     assert!(GeometryVariant::all().all(|v| v.bits() <= GeometryVariant::ALL_BITS));
 }
@@ -133,7 +150,10 @@ fn each_variant_reads_the_vertex_locations_its_mesh_has() {
             wanted.push(1);
         }
         if variant.has(GeometryVariant::UV) {
-            wanted.push(2);
+            wanted.push(location::UV);
+        }
+        if variant.has(GeometryVariant::VERTEX_COLOR) {
+            wanted.push(location::COLOUR);
         }
         assert_eq!(locations, wanted, "{variant:?}");
     }
@@ -248,6 +268,7 @@ fn the_records_lay_out_as_written() {
         alpha_cutoff: 11.0,
         reactive: 12.0,
         dielectric_f0: 13.0,
+        uv_transform: [14.0, 15.0, 16.0, 17.0],
     };
     let mut written = [0f32; MATERIAL_BYTES / 4];
     values.write(&mut written);
@@ -269,6 +290,12 @@ fn the_records_lay_out_as_written() {
         &written[at("extra")..at("extra") + 4],
         &[12.0, 13.0, 0.0, 0.0]
     );
+    assert_eq!(
+        &written[at("uv_transform")..at("uv_transform") + 4],
+        &[14.0, 15.0, 16.0, 17.0]
+    );
+    let offsets: Vec<u32> = material.iter().map(|(_, o)| *o).collect();
+    assert_eq!(offsets, [0, 16, 32, 48, 64]);
 
     let (instance, span) = struct_layout(&module, "Instance");
     assert_eq!(span as usize, INSTANCE_STRIDE);
@@ -361,6 +388,130 @@ fn the_targets_are_the_frame_graphs_names() {
             names_rs.contains(&format!("&str = \"{}\";", t.name)),
             "{}",
             t.name
+        );
+    }
+}
+
+#[test]
+fn each_texture_has_its_own_sampler_bound_after_it() {
+    use naga::ImageClass;
+    // The material's `sampler` column holds one choice a texture (`MATERIAL_SAMPLER_BITS` apart, `MATERIAL_TEXTURE_*`
+    // order: base colour, normal, metal-roughness, emissive): each is bound with its texture, and only with it.
+    let order = ["base_colour", "normal", "metal_roughness", "emissive"];
+    for (t, name) in MATERIAL_TEXTURES.iter().zip(order) {
+        assert_eq!(t.name, name);
+        assert_eq!(t.sampler, t.binding + 1, "{name}");
+    }
+    let module = variant_module(GeometryVariant::new(GeometryVariant::ALL_BITS));
+    let kind = |binding: u32| {
+        let (_, var) = module
+            .global_variables
+            .iter()
+            .find(|(_, v)| {
+                v.binding
+                    .as_ref()
+                    .is_some_and(|b| b.group == bind::GROUP_MATERIAL && b.binding == binding)
+            })
+            .unwrap_or_else(|| panic!("no binding {binding}"));
+        module.types[var.ty].inner.clone()
+    };
+    for t in MATERIAL_TEXTURES {
+        assert!(
+            matches!(
+                kind(t.binding),
+                TypeInner::Image {
+                    class: ImageClass::Sampled { .. },
+                    ..
+                }
+            ),
+            "{}",
+            t.name
+        );
+        assert!(
+            matches!(kind(t.sampler), TypeInner::Sampler { comparison: false }),
+            "{}",
+            t.name
+        );
+        // A variant with this map alone declares its texture and its sampler, no other texture's.
+        let alone = GeometryVariant::new(GeometryVariant::UV | t.variant);
+        assert_eq!(
+            alone.material_bindings(),
+            (1 << bind::MATERIAL) | (1 << t.binding) | (1 << t.sampler),
+            "{}",
+            t.name
+        );
+    }
+}
+
+#[test]
+fn the_vertex_stage_reads_the_material_for_the_uv_transform() {
+    // The UV is transformed where it is made (Babylon's vertex stage, samplerVertexImplementation 3), so the material's
+    // uniform is read by the vertex entry points of a variant with UV: its bind group layout entry must be visible to
+    // the vertex stage.
+    for (variant, reads) in [
+        (GeometryVariant::new(GeometryVariant::UV), true),
+        (GeometryVariant::new(GeometryVariant::NORMAL), false),
+    ] {
+        let composed = variant.compose().unwrap();
+        let module = naga::front::wgsl::parse_str(composed.text()).unwrap();
+        let info = Validator::new(ValidationFlags::all(), Capabilities::all())
+            .validate(&module)
+            .unwrap();
+        let (material, _) = module
+            .global_variables
+            .iter()
+            .find(|(_, v)| v.name.as_deref() == Some("material"))
+            .unwrap();
+        for (index, ep) in module.entry_points.iter().enumerate() {
+            if ep.stage != ShaderStage::Vertex {
+                continue;
+            }
+            let used = !info.get_entry_point(index)[material].is_empty();
+            assert_eq!(used, reads, "{variant:?} {}", ep.name);
+        }
+    }
+}
+
+#[test]
+fn the_default_material_is_dielectric_with_untransformed_uvs() {
+    // The engine's default metalness is 0 (`src/engine/models/surfaces.ts` 70 and 186), Babylon's dielectric F0 0.04
+    // (IOR 1.5, F0 factor 1).
+    let m = MaterialValues::default();
+    assert_eq!(m.metal, 0.0);
+    assert_eq!(m.dielectric_f0, 0.04);
+    assert_eq!(m.uv_transform, [1.0, 1.0, 0.0, 0.0]);
+    let mut written = [0f32; MATERIAL_BYTES / 4];
+    m.write(&mut written);
+    assert_eq!(written[8], 0.0, "surface.x, metal");
+    // The F0 factor (the material's `f0_factor` column; skin's specular intensity 0.7, builtinMaterials.ts 115): F0
+    // 0.04 times it; a zero column reads 1.
+    assert!((MaterialValues::dielectric_f0_of(0.7) - 0.028).abs() < 1e-7);
+    assert_eq!(MaterialValues::dielectric_f0_of(1.0), 0.04);
+    assert_eq!(MaterialValues::dielectric_f0_of(0.0), 0.04);
+}
+
+#[test]
+fn the_flag_variants_call_their_code() {
+    // The functions are defined in every variant (the outputs' tests evaluate them); a variant calls one only with its
+    // bit: vertex colour multiplies the surface's base colour, green-down turns the normal map's texel round, and every
+    // variant with UV transforms it.
+    let calls = |text: &str, call: &str| text.matches(call).count();
+    for variant in GeometryVariant::all() {
+        let text = variant.compose().unwrap().into_text();
+        assert_eq!(
+            calls(&text, "vertex_coloured(surface.base_colour, in.colour)"),
+            usize::from(variant.has(GeometryVariant::VERTEX_COLOR)),
+            "{variant:?}"
+        );
+        assert_eq!(
+            calls(&text, "green_up(textureSample(normal_texture"),
+            usize::from(variant.has(GeometryVariant::NORMAL_MAP_GREEN_DOWN)),
+            "{variant:?}"
+        );
+        assert_eq!(
+            calls(&text, "transform_uv(in.uv, material.uv_transform)"),
+            usize::from(variant.has(GeometryVariant::UV)),
+            "{variant:?}"
         );
     }
 }

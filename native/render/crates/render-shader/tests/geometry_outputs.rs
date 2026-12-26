@@ -787,3 +787,155 @@ fn the_velocity_texel_carries_the_reactive_value_in_blue() {
         );
     }
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The UV transform, vertex colour, the green-down normal map, the F0 factor.
+
+/// Babylon's texture matrix for a texture with no rotation (`texture.pure.js`, `getTextureMatrix`'s default branch,
+/// 482-487, from `_prepareRowForTextureGeneration`, 420-430, the rotation centre at its default 0.5), applied as the
+/// vertex stage applies it (samplerVertexImplementation 3: `(matrix * vec4f(uv, 1, 0)).xy`). Written from those lines
+/// with the rotation matrix the identity.
+fn babylon_texture_uv(
+    u_scale: f64,
+    v_scale: f64,
+    u_offset: f64,
+    v_offset: f64,
+    uv: [f64; 2],
+) -> [f64; 2] {
+    let centre = 0.5;
+    let row = |x: f64, y: f64| {
+        let x = x * u_scale - centre * u_scale;
+        let y = y * v_scale - centre * v_scale;
+        [
+            x + centre * u_scale + u_offset,
+            y + centre * v_scale + v_offset,
+        ]
+    };
+    let t0 = row(0.0, 0.0);
+    let t1 = row(1.0, 0.0);
+    let t2 = row(0.0, 1.0);
+    let t1 = [t1[0] - t0[0], t1[1] - t0[1]];
+    let t2 = [t2[0] - t0[0], t2[1] - t0[1]];
+    // Matrix.FromValues' rows t1, t2, t0: `vec4(uv, 1, 0)` times it is u * t1 + v * t2 + t0.
+    [
+        uv[0] * t1[0] + uv[1] * t2[0] + t0[0],
+        uv[0] * t1[1] + uv[1] * t2[1] + t0[1],
+    ]
+}
+
+#[test]
+fn the_uv_is_tiled_and_offset_as_babylons_texture_matrix_does() {
+    // A material tiled 3 by 2 and offset (0.25, -0.5) (`uScale`, `vScale`, `uOffset`, `vOffset`); a mirrored tiling;
+    // the identity.
+    for (transform, uv) in [
+        ([3.0f32, 2.0, 0.25, -0.5], [0.3f32, 0.8]),
+        ([3.0, 2.0, 0.25, -0.5], [1.7, -0.4]),
+        ([-1.0, 4.0, 1.0, 0.125], [0.6, 0.35]),
+        ([1.0, 1.0, 0.0, 0.0], [0.42, 0.13]),
+    ] {
+        let want = babylon_texture_uv(
+            transform[0] as f64,
+            transform[1] as f64,
+            transform[2] as f64,
+            transform[3] as f64,
+            [uv[0] as f64, uv[1] as f64],
+        );
+        let got = eval("transform_uv", &[v2(uv), v4(transform)]);
+        assert_close(&got, &want, 1e-6, "transformed uv");
+    }
+    // The column's zero (a row the host has not given it) reads as scale 1, offset 0: the UV as it was.
+    let got = eval("transform_uv", &[v2([0.42, 0.13]), v4([0.0; 4])]);
+    assert_close(
+        &got,
+        &[0.42f32 as f64, 0.13f32 as f64],
+        1e-7,
+        "zero transform",
+    );
+}
+
+#[test]
+fn a_vertex_colour_multiplies_the_base_colour() {
+    // Babylon: pbrBlockAlbedoOpacity 44-45 `surfaceAlbedo *= vColor.rgb` (no decode: the colour is linear);
+    // vertexColorMixing 7 keeps vColor's alpha 1 without VERTEXALPHA, so the alpha is not touched.
+    let base = [0.8f32, 0.6, 0.4];
+    let colour = [0.5f32, 0.25, 1.0, 0.3];
+    let got = eval("vertex_coloured", &[v3(base), v4(colour)]);
+    assert_close(&got, &[0.8 * 0.5, 0.6 * 0.25, 0.4], 1e-6, "vertex coloured");
+}
+
+#[test]
+fn a_green_down_normal_map_tilts_the_other_way_along_v() {
+    // DirectX's convention stores the tangent-space y negated: `green_up` turns the texel's green round, so the normal
+    // it gives is the one the same map stored green-up gives, `y` negated (`g * 2 - 1` -> `-(g * 2 - 1)`).
+    let texel = [0.6f32, 0.8, 0.9];
+    let got = eval("green_up", &[v3(texel)]);
+    assert_close(
+        &got,
+        &[0.6f32 as f64, 1.0 - 0.8f32 as f64, 0.9f32 as f64],
+        1e-7,
+        "green up",
+    );
+    let y = |g: f64| g * 2.0 - 1.0;
+    assert!((y(got[1]) + y(texel[1] as f64)).abs() < 1e-6);
+    // Through the cotangent frame: a green-down texel leaning to -v tilts the normal as a green-up one leaning to +v.
+    let normal = [0.0, 1.0, 0.0];
+    let dp1 = [0.02f32, 0.0, 0.01];
+    let dp2 = [-0.005f32, 0.0, 0.03];
+    let duv1 = [0.0083f32, 0.0033];
+    let duv2 = [-0.0075f32, 0.01];
+    let perturbed = |texel: [f32; 3]| {
+        eval(
+            "perturb_normal",
+            &[
+                v3(normal),
+                v3(texel),
+                f(1.0),
+                v3(dp1),
+                v3(dp2),
+                v2(duv1),
+                v2(duv2),
+                v2([-1.0, -1.0]),
+            ],
+        )
+    };
+    let down = [0.5f32, 0.3, 0.9];
+    let flipped = eval("green_up", &[v3(down)]);
+    let from_down = perturbed([flipped[0] as f32, flipped[1] as f32, flipped[2] as f32]);
+    let from_up = perturbed([0.5, 0.7, 0.9]);
+    assert_close(&from_down, &from_up, 1e-6, "green down read as green up");
+    // And not as the texel read without the turn.
+    let unturned = perturbed(down);
+    assert!((unturned[0] - from_up[0]).abs() + (unturned[2] - from_up[2]).abs() > 1e-3);
+}
+
+#[test]
+fn the_dielectric_f0_follows_the_materials_f0_factor() {
+    // Babylon: the dielectric F0 is 0.04 (IOR 1.5) times `metallicF0Factor`, the material's specular intensity
+    // (builtinMaterials.ts 115; pbrBaseMaterial.pure.js 1653-1662); skin's 0.7 gives 0.028. F0 (pbrBlockReflectivity
+    // 112) and the albedo (93) take it.
+    let factor = 0.7f64;
+    let dielectric = render_shader::geometry::MaterialValues::dielectric_f0_of(factor as f32);
+    assert_close(
+        &[dielectric as f64],
+        &[0.04 * factor],
+        1e-6,
+        "dielectric F0",
+    );
+    let base = [0.9f32, 0.5, 0.2];
+    let metal = 0.25f64;
+    let want_f0: Vec<f64> = base
+        .iter()
+        .map(|&c| 0.04 * factor * (1.0 - metal) + c as f64 * metal)
+        .collect();
+    let f0 = eval("surface_f0", &[v3(base), f(metal as f32), f(dielectric)]);
+    assert_close(&f0, &want_f0, 1e-6, "F0 with the factor");
+    let want_albedo: Vec<f64> = base
+        .iter()
+        .map(|&c| c as f64 * (1.0 - 0.04 * factor) * (1.0 - metal))
+        .collect();
+    let albedo = eval(
+        "surface_albedo",
+        &[v3(base), f(metal as f32), f(dielectric)],
+    );
+    assert_close(&albedo, &want_albedo, 1e-6, "albedo with the factor");
+}

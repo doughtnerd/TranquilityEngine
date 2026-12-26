@@ -44,11 +44,13 @@ describe("a material's surface (layout revision 8)", () => {
       surfaceFlags: SURFACE_FLAGS.CORE_COMPOSES | SURFACE_FLAGS.VERTEX_COLOR,
       geometryFlags: 3,
       reactive: 0.625,
+      f0Factor: 0.7,
     };
     host.meshes.writeMaterialSurface(a!, surface);
     surface.metallic = 0;
     surface.baseColorTexture = 0;
     surface.surfaceFlags = 0;
+    delete surface.f0Factor;
     host.meshes.writeMaterialSurface(b!, surface);
     expect(host.memory.log(MATERIAL.id)[0]).toBe(2);
 
@@ -56,12 +58,15 @@ describe("a material's surface (layout revision 8)", () => {
     const r = row(a!);
     expect([...m.baseColor.subarray(r * 4, r * 4 + 4)]).toEqual([0.5, 0.25, 1, 0.75]);
     expect([m.metallic[r], m.roughness[r], m.normalScale[r], m.reactive[r]]).toEqual([0.875, 0.375, 1.5, 0.625]);
+    expect(m.f0Factor[r]).toBeCloseTo(0.7, 6);
     expect([...m.emissive.subarray(r * 4, r * 4 + 4)]).toEqual([2, 1, 0.5, 0]);
     expect([m.baseColorTexture[r], m.normalTexture[r], m.metalRoughTexture[r], m.emissiveTexture[r]]).toEqual([11, 12, 13, 14]);
     expect([...m.uvTransform.subarray(r * 4, r * 4 + 4)]).toEqual([2, 2, 0.5, 0.25]);
     expect([m.sampler[r], m.surfaceFlags[r], m.geometryFlags[r]]).toEqual([MATERIAL_SAMPLER.CLAMP_U | nearestNormal, SURFACE_FLAGS.CORE_COMPOSES | SURFACE_FLAGS.VERTEX_COLOR, 3]);
     const s = row(b!);
     expect([m.metallic[s], m.baseColorTexture[s], m.surfaceFlags[s], m.normalTexture[s]]).toEqual([0, 0, 0, 12]);
+    // a surface that names no F0 factor has Babylon's default, 1
+    expect(m.f0Factor[s]).toBe(1);
 
     host.plan();
     expect(host.diagnostics().rowsLive[MATERIAL.id]).toBe(2);
