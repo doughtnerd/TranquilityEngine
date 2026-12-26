@@ -8,7 +8,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { World } from "../../../core/World";
 import { Assets, Engine, GameObject, SceneManager } from "../../../index";
+import { Terrain } from "../../../../plugins/terrain/runtime/Terrain";
 import { Camera } from "../../camera";
+import { Fog, ReflectionProbe } from "../../components";
 import { Graphics } from "../../Graphics";
 import { MeshRenderer } from "../../meshRenderer";
 import { CoreHost, type CoreHostOptions } from "../CoreHost";
@@ -163,8 +165,16 @@ describe("a lost device on the core frame (task F7)", () => {
   it("draws the World again by itself: the same draws, each mesh sent again once, nothing said twice", async () => {
     const world = World.require();
     scene();
+    // things the core frame does not draw yet, said once each before the loss: the World's (fog, a reflection probe)
+    // and a plugin feature's drawer (terrain)
+    GameObject.create("probe").addBehavior(ReflectionProbe, {} as never);
+    GameObject.create("fog").addBehavior(Fog, { mode: "linear" } as never);
+    GameObject.create("terrain").addBehavior(Terrain, {} as never);
     const s = await start(world);
     await frames(s, world, 30);
+    const cannotDraw = said().filter((text) => text.includes("the core frame does not draw"));
+    expect(cannotDraw.some((text) => text.includes("terrain"))).toBe(true);
+    expect(cannotDraw.length).toBeGreaterThanOrEqual(3);
     const before = await drawsOfAFrame(s, world);
     expect(before.some((d) => d.pass === "colour" && d.indexed)).toBe(true); // the meshes are drawn
     const meshes = committed();
