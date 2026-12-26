@@ -1532,6 +1532,37 @@ their own entries above.
   Open, into S0g: the alignment as a constant of the device seam (it has no limits today), a size for a
   buffer a kind gives (`Source::Given`). **What only a GPU shows: that real validation agrees with the null
   device's model.**
+- **C21b merged (`81929ddf9`; C21 with its two rounds about 3.5 human-days, est.).** One small-caster rule a
+  cascade, the layer's, for every pass. The two GPU symptoms were the reference's (it judged layers drawn whole
+  as a moving pass draws them: the eye's rule for `mover-sun`, the camera's sides for `mover-local`); the core
+  had the defect the coordinator described as well (a null-device test: cascade 2 held `{1,2,5}` by one pass
+  and `{1,2,5,6}` by the other). The reference now reads which passes drew a layer from the capture's state.
+  Cascade 2 joins cascade 3 as not the reference for Babylon (its sides cull drops the bay casters, 822 texels,
+  and `mover-local`, 103). **The "reference proven" line now rests on cascades 0 and 1** (20 rows, 40 captures,
+  both renderers equal to the scene): H7 is what gives the rest an independent check.
+- **Wave 1's closing batch, on a quiet machine (`81929ddf9` with the modules rebuilt):** cargo **1,218 / 0**;
+  null 47; node 441 (439 pass, 2 skipped); tsc clean; **the full unit suite 2,048 files, 20,372 pass**; the
+  player built; `shadows3d`, `static3d`, `instances3d`, `impostor3d` on the GPU without a problem;
+  `shadows3d`: the reference proven, **no core row off the scene (90 targets equal to the scene)**; the smoke
+  spec with the device spec and the eight new cases: 24 pass, 1 skipped, 1 fail.
+- **The one failure, third sighting, was the case and is fixed:** S0f's (and D2's) "the sun's shadow returns"
+  read 302,873 changed pixels in runs of several windows and passed alone every time. The picture at the failure
+  is the right one (compared with a passing run's); the case's **baseline**, taken at the first steady frame,
+  preceded a late change of the whole floor's shade when windows compete. The baseline is now the picture after
+  one whole off-and-on; five cases twice each in parallel: 16 of 16. What arrives late in the core frame under
+  load (the whole floor 16 levels off for a moment after "steady") is not yet named: to look at with CM4's
+  environment, where late inputs are that milestone's subject.
+- **Wave 1 is closed.** Tasks merged: C20, S0f, D8a, D21′, D24, W12a, H6 with H5's remainder, D2, C21 (two
+  rounds), and the review's F-A and F-B. Human-days (est.): C20 2, S0f 2, D8a 9, D21′ 5, D24 7, W12a 6, H6 and
+  H5 6, D2 8, C21 3.5, F-A 1.5, F-B 1.5: **about 51.5**. Seen on the GPU: local maps by size class, a kind's
+  data bindings, the composed caster modules, the pass runner (kernel, indirect dispatch, readbacks, a
+  full-screen draw), material overrides, static blocks, HLOD proxies, instances, the impostor fixture, the worker
+  frame equal to the page's (0.0000 levels), one map by either history. **Unseen:** misaligned or short pass
+  bindings on a real device (refused before they reach it), C20's sizes at Low, High and Ultra, the proxy as an
+  occluder (D24b), the baked atlases (D24b). Lessons: merge a branch by its head; no disk-heavy coordinator work
+  beside a browser run; a browser case's baseline is taken after a cycle, not at the first steady frame; every
+  browser case written unseen was wrong somewhere (the rules are in wave 2's briefs); a ruling of the
+  coordinator's is checked on the GPU like anyone's code (R113a's first form was wrong).
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.

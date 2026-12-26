@@ -205,8 +205,9 @@ passes; diagnostics counters (decoded in `Results.ts`); the new tables in the wo
 
 ## Waves (every task lead is Opus unless it says otherwise; day figures are estimates)
 
-**Status (2026-12-26): wave 0 is closed** (S0a, S0b, S0c, S0d, T1, R97, H5a, S0e, T2 and the Babylon fixes B1, B2
-merged; the checks in the log). **Wave 1 is next.**
+**Status (2026-12-26): waves 0 and 1 are closed** (wave 1: C20, S0f, D8a, D21′, D24, W12a, H6 with H5, D2, C21,
+F-A, F-B merged; the checks in the log). **Wave 2's step 0 is next**
+([its briefs](2026-12-core-frame-cm3-wave2-step0-briefs.md)): S0g, R97b, H7, D24b, E1; then the wave's six tasks.
 
 **Wave 0, the seams.**
 - *Step 1, in parallel:* **S0a** revision 11 (about 3). **S0b** (about 8; the strongest model: one trait across wgpu
