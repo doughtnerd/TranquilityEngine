@@ -608,11 +608,12 @@ describe("the core frame's material rows (task C15's host half)", () => {
     files["m/glass.material.json"] = material({ color: "#ffffff80" });
     files["m/prepass.material.json"] = material({ color: "#ffffff80", depthPrepass: true });
     files["g/water.shadergraph.json"] = { format: "myco.shadergraph@1" };
+    files["m/thin.material.json"] = material({ shader: "physical", transmission: 1 }); // thin glass with an opaque colour
     const glass: SurfaceInfo = { ...DEFAULT_SLOT, opacity: 0.5, transparent: true };
     register();
     const r = run(
-      ["m/opaque.material.json", "m/cut.material.json", "m/glass.material.json", "m/prepass.material.json", "m/missing.material.json", "g/water.shadergraph.json", "", ""],
-      [DEFAULT_SLOT, DEFAULT_SLOT, DEFAULT_SLOT, DEFAULT_SLOT, DEFAULT_SLOT, DEFAULT_SLOT, DEFAULT_SLOT, glass],
+      ["m/opaque.material.json", "m/cut.material.json", "m/glass.material.json", "m/prepass.material.json", "m/missing.material.json", "g/water.shadergraph.json", "", "", "m/thin.material.json"],
+      [DEFAULT_SLOT, DEFAULT_SLOT, DEFAULT_SLOT, DEFAULT_SLOT, DEFAULT_SLOT, DEFAULT_SLOT, DEFAULT_SLOT, glass, DEFAULT_SLOT],
     );
     const world = World.require();
     const s = await start(world);
@@ -628,6 +629,7 @@ describe("the core frame's material rows (task C15's host half)", () => {
       GEOMETRY_FLAG_RECEIVES_DECALS,
       GEOMETRY_FLAG_RECEIVES_DECALS,
       0,
+      0, // glass blends whatever its alpha (builtinMaterials.ts 185, surfaceRules.ts 105 to 110)
     ]);
   });
 

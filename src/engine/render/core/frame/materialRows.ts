@@ -248,7 +248,8 @@ function modelSurface(s: SurfaceInfo): Surface {
 
 /** The surface a material asset resolves to (`builtinMaterials.ts` 159 to 161: hair always cut out). */
 function assetSurface(s: MaterialSettings): Surface {
-  return resolveSurface(materialAssetRule(s), { alpha: s.color.a });
+  // Thin glass blends whatever its alpha, as Babylon's builtin material resolves it (builtinMaterials.ts 185).
+  return resolveSurface(materialAssetRule(s), { alpha: s.color.a, glass: materialAssetIsGlass(s) });
 }
 
 /**
