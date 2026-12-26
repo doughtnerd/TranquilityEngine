@@ -11,7 +11,11 @@ fn the_core_frames_exports_are_declared_after_revision_7s_with_their_class() {
         .iter()
         .position(|e| e.name == "execute_frame")
         .expect("execute_frame is declared");
-    assert_eq!(EXPORTS[at - 1].name, "skin_palette_ptr", "revision 7's last export");
+    assert_eq!(
+        EXPORTS[at - 1].name,
+        "skin_palette_ptr",
+        "revision 7's last export"
+    );
     let tail: Vec<(&str, Class)> = EXPORTS[at..at + 8]
         .iter()
         .map(|e| (e.name, e.class))
