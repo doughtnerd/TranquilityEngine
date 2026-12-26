@@ -1596,6 +1596,19 @@ their own entries above.
   (block rows' fade twins) goes to D24b's follow-up in wave 3 with D14's dither; Babylon's is not built (R107's
   default: its path is removed at the cut-over). Its `vitest related` run of 2,048 files had three timeouts
   under load that pass alone (`babylonFrame`, `volumetricFog`, `WorkerSurface`).
+- **D24b merged (`2b12316f9`; about 6 human-days, est., against 3).** A block write whose flags, layers and fade
+  are unchanged (an origin move) asks the batching rules about 0 rows, a fade about its block's rows only
+  (before: every drawable row; a 2,000-frame test holds the lists equal to the whole walk's, and a mutation
+  broke it); `LODGroup.fade` alone moves the version; a proxy occludes whatever its width and declares an
+  occluder through `Occluders`; the baked albedo, ORM and emissive atlases **were already bound** (D24's own
+  note was wrong) and the object-space normal atlas is now withheld instead of read as tangent-space. Asked of
+  revision 12 (sent to S0g): an occlusion texture column, an object-space normal flag.
+- **A gap the plan did not have, found by D24b: the whole core frame runs no occlusion.** The core's software
+  occlusion runs for Babylon's draws (extraction) and is not switched on in `Graphics.renderCore.frame`: no
+  view carries `OCCLUDE`, `Occluders` declares only in extraction, the tier is not passed, the frame stats
+  have no occlusion figure. No CM1 to CM3 task turned it on. **Task O1 launched (Opus) from `2b12316f9`**:
+  the same occluders, tier rule and conservative rules as today, the proxies' occluders with them, proof on the
+  null build and a browser case on the draw count with the picture unchanged.
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.

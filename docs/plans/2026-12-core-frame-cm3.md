@@ -277,6 +277,10 @@ review; day figures are estimates):*
   texel (it is drawn 1.2 times wider than the box it was snapped on: a shimmer inherited from Babylon); softness
   0.6 falls in the kernel ADR 0688 names; the shadow constants the design never stated are written down, each
   judged "right on first principles" or "Babylon's value".
+- **O1 (Opus, about 2), a gap D24b found:** the whole core frame runs no occlusion (the core's software
+  occlusion ran only for Babylon's draws). Switched on with today's occluders, tier rule and conservative
+  rules; HLOD proxies occlude through the same `Occluders`; the frame stats' occlusion figures filled. F25
+  (wave 3) then adds the pyramid on top of it.
 - **To see, not to build:** C20's map sizes at Low, High and Ultra (a harness run a tier at the wave's close);
   the two tests that failed once under load (`worker/pageFrame.test.ts`'s sampled allocation case, the
   worker's device-loss case) get a task at their next sighting.
