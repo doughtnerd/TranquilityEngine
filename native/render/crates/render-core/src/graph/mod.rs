@@ -113,10 +113,30 @@
 //! that makes nothing and a new device's epoch work as for textures. A pass reads its buffers in
 //! [`PassTargets::buffers`] ([`BufferUse`]) or [`PassTargets::buffer`]; [`GraphState::buffer`] and
 //! [`GraphState::previous_buffer`] answer outside a pass. A buffer is labelled `<creating pass>/buffer/<name>`. A
-//! texture access of a buffer, a buffer access of a texture, a buffer copy or a size like a buffer's is
+//! texture access of a buffer, a buffer access of a texture or a size like a buffer's is
 //! [`GraphErrorKind::WrongResourceKind`]; a buffer of no bytes is [`GraphErrorKind::BadDescription`]; vertices or
 //! indices in a compute pass are [`GraphErrorKind::WrongAccessForWork`]. Two reads of different kinds of one buffer
 //! in one pass (indirect arguments and vertices) are allowed.
+//!
+//! **Buffer copies and readbacks** (CM3, seam S0b). A copy pass ([`PassWork::Copy`]) copies bytes between two
+//! buffers with [`PassBuilder::copy_buffer`]`(from, `[`BufferRange`]`, to, to_offset)`, beside its texture copies
+//! and paired as they are (its n-th source into its n-th destination): two different buffers, the range and the
+//! offset on 4-byte boundaries and inside their buffers ([`GraphErrorKind::BadSubresource`] for a range that is not,
+//! [`GraphErrorKind::BadCopy`] for a pair that does not fit, or of a texture and a buffer). [`copy`] records them
+//! through `Device::buffer_copy`, after the pass's texture copies. A pass reads a buffer back to the host with
+//! [`PassBuilder::readback`] ([`Access::Readback`]): a read of what an earlier pass wrote, which its `execute`
+//! asks the device for with [`readback`] after its work; the bytes are the host's a later frame (the device's
+//! notes: never the same frame, never waited for). A pass that only reads back writes nothing, so it is a root: the
+//! passes that write what it reads run. The graph adds the `COPY_SRC` and `COPY_DST` usages. A readback is of the
+//! buffer the frame holds: when a later frame no longer declares it and the pool destroys it before the answer is
+//! taken, the device drops the readback.
+//!
+//! **Room** (CM3, seam S0b). A frame declares up to [`MAX_RESOURCES`] resources, 256, textures and buffers together
+//! (it was 64, the bits of the one `u64` the cull kept its set of resources in, and the shared targets, the shadow
+//! maps and six cameras' own targets used 62 of them). The set is as wide as the room now (`pass_set.rs`). The GPU
+//! context's pools hold 64 textures and 64 buffers without growing ([`crate::gpu::TEXTURE_SLOTS`],
+//! [`crate::gpu::BUFFER_SLOTS`]); a frame that holds more grows them once, in the frame that first does, and a
+//! steady frame still makes and allocates nothing.
 //!
 //! **Views** (D1b, for V1's per-camera targets). [`PassBuilder::view`]`(n)` puts a pass in view `n` (below
 //! [`MAX_VIEWS`]; view 0, the default, is the frame's). A name a view-`n` pass creates is view `n`'s own instance,
@@ -141,11 +161,8 @@
 //! format or layer change (a tier change) or a new device makes it again, with nothing to read.
 //!
 //! **Still to come.**
-//! - Buffer copies and readbacks (a GPU timing or picking readback, a buffer copied into a history): the device has
-//!   no buffer-to-buffer copy or map yet; the graph refuses a buffer copy until it does (CM2 task D8a, or the
-//!   milestone that first reads a buffer back).
-//! - Compute dispatch and indirect draws through the device (`PassCommand` has neither): buffers can be declared and
-//!   bound, not yet consumed by a dispatch or a `draw_indirect` (the GPU-driven milestone after CM2).
+//! - A copy between a texture and a buffer (a target's texels read back): the device has none, and nothing the
+//!   core reads back needs one (the depth pyramid and the clusters' lists are buffers).
 //! - A resolve into a part at a level above 0: refused today (one layer of one level, and the wgpu backend compares
 //!   level-0 sizes); a later milestone that resolves into a mip chain lifts it.
 //! - Per-view labels in the harness's timings (`passMs` keyed by `target.<n>`): V1/H1 decide how a view's passes
@@ -216,7 +233,8 @@ use alloc::vec::Vec;
 
 use render_abi::{Capacities, Status};
 use render_device::{
-    ColorAttachment, DepthAttachment, Device, DeviceError, EncoderId, TextureCopy, TextureViewId,
+    BufferCopy, ColorAttachment, DepthAttachment, Device, DeviceError, EncoderId, ReadbackDesc,
+    ReadbackId, TextureCopy, TextureViewId,
 };
 
 use crate::gpu::{GpuContext, PooledBuffer, PooledTexture, TextureSpec};
@@ -230,7 +248,8 @@ mod pass_set;
 
 pub use compile::{BUFFER_FEATURE, TARGET_FEATURE};
 pub use declare::{
-    Access, BufferDecl, Lifetime, PassBuilder, PassId, Size, Subresource, TextureDecl, MAX_VIEWS,
+    Access, BufferDecl, BufferRange, Lifetime, PassBuilder, PassId, Size, Subresource, TextureDecl,
+    MAX_VIEWS,
 };
 pub use kinds::{PassKind, PassWork, Phase};
 
@@ -242,10 +261,12 @@ use pass_set::PassSet;
 /// point-light faces, each a restore, a draw and a save, beside the scene's passes). The compiler keeps sets of passes
 /// as the bits of four words (`pass_set.rs`).
 pub const MAX_PASSES: usize = 256;
-// A pass is a `u16` index ([`PassId`], whose `u16::MAX` is no pass); a set of resources is the bits of a `u64`.
-const _: () = assert!(MAX_PASSES < u16::MAX as usize && MAX_RESOURCES <= 64);
-/// The resources a frame declares at most (the GPU context's texture pool holds as many without growing).
-pub const MAX_RESOURCES: usize = crate::gpu::TEXTURE_SLOTS;
+// A pass is a `u16` index ([`PassId`], whose `u16::MAX` is no pass), and so is a resource in the compiler's columns.
+const _: () = assert!(MAX_PASSES < u16::MAX as usize && MAX_RESOURCES < u16::MAX as usize);
+/// The resources a frame declares at most, textures and buffers together (CM3, seam S0b: 64 before, the width of
+/// the set the cull kept them in). The compiler keeps sets of resources as the bits of four words (`pass_set.rs`);
+/// the GPU context's pools hold fewer without growing (the module's notes, "Room").
+pub const MAX_RESOURCES: usize = 256;
 /// The accesses (attachments and reads) a frame declares at most, over every pass. Sized for a frame of
 /// [`MAX_PASSES`] shadow rows: a layer's restore, draw and save declare about seven between them, so a tier's first
 /// frame on Ultra (64 layers) and the scene's passes with their own target sets come to several hundred.
@@ -292,15 +313,16 @@ pub enum GraphErrorKind {
     BadResolve,
     /// A part of a resource ([`Subresource`]) it has not (layers or levels past its own, none), an attachment of more
     /// than one layer or level, a cube view of other than six layers (a cube array's not a multiple of six), a `D2`
-    /// view of more than one layer (CM2, seam S0b).
+    /// view of more than one layer (CM2, seam S0b). The bytes of a buffer ([`BufferRange`]) a copy or a readback
+    /// names that are not inside it, are none, or are not on 4-byte boundaries (CM3, seam S0b).
     BadSubresource,
     /// A copy pass whose sources and destinations do not pair (as many of each, in declaration order), or a pair of
     /// different formats, level sizes or layer counts, of more than one level, or of overlapping layers of one
-    /// resource (CM2, seam S0b).
+    /// resource (CM2, seam S0b). A pair of a texture and a buffer, of one buffer with itself, or of more bytes than
+    /// the destination has from its offset (CM3, seam S0b).
     BadCopy,
     /// A texture's access of a buffer (sampled, an attachment, a resolve) or a buffer's access of a texture (uniform,
-    /// vertex, index, indirect, an upload); a copy of a buffer (the device has no buffer copy yet); a part of a
-    /// buffer (D1b).
+    /// vertex, index, indirect, an upload, a readback); layers or levels of a buffer, bytes of a texture (D1b).
     WrongResourceKind,
     /// A sample count WebGPU does not give (1 or 4), or a multisampled texture of more than one level or layer, of a
     /// format that does not multisample, or with storage usage (D1b).
@@ -462,6 +484,11 @@ pub struct BufferUse {
     pub buffer: PooledBuffer,
     /// Its size in bytes, as declared.
     pub size: u64,
+    /// The bytes a copy or a readback uses ([`BufferRange`], resolved against the buffer): the first, and how many.
+    /// For a copy's destination, `bytes` is its room from `offset` (the copy writes as many as its source has). The
+    /// whole buffer for every other access.
+    pub offset: u64,
+    pub bytes: u64,
     pub view: u16,
 }
 
@@ -563,12 +590,43 @@ impl PassTargets<'_> {
                 layers: source.sub.layer_count,
             })
     }
+
+    /// A copy pass's buffer copies, in declaration order (CM3, seam S0b): the bytes of its n-th buffer copy source
+    /// into its n-th buffer copy destination at its offset ([`PassBuilder::copy_buffer`]; [`compile`] checked that
+    /// they pair and fit). What [`copy`] performs, after [`Self::copies`].
+    pub fn buffer_copies(&self) -> impl Iterator<Item = BufferCopy> + '_ {
+        let of = |wanted: Access| {
+            self.buffers
+                .iter()
+                .filter(move |used| used.access == wanted)
+        };
+        of(Access::CopySource)
+            .zip(of(Access::CopyDestination))
+            .map(|(source, destination)| BufferCopy {
+                source: source.buffer.id,
+                source_offset: source.offset,
+                destination: destination.buffer.id,
+                destination_offset: destination.offset,
+                size: source.bytes,
+            })
+    }
+
+    /// The bytes of `name` the pass reads back ([`PassBuilder::readback`]), if it does: the buffer, the first byte
+    /// and how many (CM3, seam S0b).
+    pub fn read_back(&self, name: &str) -> Option<(PooledBuffer, u64, u64)> {
+        self.buffers
+            .iter()
+            .find(|used| used.name == name && used.access == Access::Readback)
+            .map(|used| (used.buffer, used.offset, used.bytes))
+    }
 }
 
-/// Records `pass`'s copies ([`PassTargets::copies`]) into `encoder` through [`Device::texture_copy`], in declaration
-/// order: the work of a copy pass ([`PassWork::Copy`]), which the dispatcher runs where the pass's `execute` would
-/// begin a render pass. Returns how many it recorded: 0 for a culled pass, one not declared this frame, or a frame
-/// whose compile failed. A device's refusal stops at the copy it refused (the ones before it are recorded).
+/// Records `pass`'s copies into `encoder`, in declaration order: its texture copies ([`PassTargets::copies`])
+/// through [`Device::texture_copy`], then its buffer copies ([`PassTargets::buffer_copies`]; CM3, seam S0b) through
+/// [`Device::buffer_copy`]. The work of a copy pass ([`PassWork::Copy`]), which the dispatcher runs where the pass's
+/// `execute` would begin a render pass. Returns how many it recorded: 0 for a culled pass, one not declared this
+/// frame, or a frame whose compile failed. A device's refusal stops at the copy it refused (the ones before it are
+/// recorded).
 pub fn copy<D: Device>(
     state: &GraphState,
     pass: PassId,
@@ -583,7 +641,46 @@ pub fn copy<D: Device>(
         device.texture_copy(encoder, &copy)?;
         count += 1;
     }
+    for copy in targets.buffer_copies() {
+        device.buffer_copy(encoder, &copy)?;
+        count += 1;
+    }
     Ok(count)
+}
+
+/// Asks `device` to read back the bytes of `name` that `pass` declared it reads back ([`PassBuilder::readback`];
+/// CM3, seam S0b), recorded into `encoder` after the pass's work: [`Device::readback_request`], whose answer is taken
+/// in a later frame, under `channel` (whose bytes these are, in the caller's numbering) and `frame` (the caller's
+/// frame number), both carried to the answer untouched. `None` for a culled pass, one not declared this frame, a
+/// frame whose compile failed, or a name the pass does not read back: nothing is asked. The device's refusal
+/// otherwise (every readback slot in use is `DeviceError::OutOfMemory`: the caller asks again a later frame).
+pub fn readback<D: Device>(
+    state: &GraphState,
+    pass: PassId,
+    name: &str,
+    device: &mut D,
+    encoder: EncoderId,
+    channel: u32,
+    frame: u32,
+) -> Result<Option<ReadbackId>, DeviceError> {
+    let Some((buffer, offset, size)) = state
+        .targets(pass)
+        .and_then(|targets| targets.read_back(name))
+    else {
+        return Ok(None);
+    };
+    device
+        .readback_request(
+            encoder,
+            &ReadbackDesc {
+                source: buffer.id,
+                offset,
+                size,
+                channel,
+                frame,
+            },
+        )
+        .map(Some)
 }
 
 /// The graph's state across frames: the declarations, the textures held, the compiled targets.

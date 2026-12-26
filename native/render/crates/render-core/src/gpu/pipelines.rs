@@ -1,11 +1,15 @@
-//! Shader modules and render pipelines through the context (task C4a): the pipeline manager
+//! Shader modules, render pipelines and compute pipelines (CM3, seam S0b) through the context (task C4a): the
+//! pipeline manager
 //! ([`crate::pipeline`]) makes what it makes here, so a module and a pipeline carry a three-part label as every other
 //! object of the context does (ruling R24), are counted in [`super::GpuOut::made`], and are asked of a device only
 //! after the context has met that device's attach ([`GpuContext::sync`]).
 //!
 //! Neither is pooled: a module or a pipeline is made once a key and kept by the manager, which destroys it.
 
-use render_device::{Device, DeviceResult, PipelineId, RenderPipelineDesc, ShaderDesc, ShaderId};
+use render_device::{
+    ComputePipelineDesc, ComputePipelineId, Device, DeviceResult, PipelineId, RenderPipelineDesc,
+    ShaderDesc, ShaderId,
+};
 
 use super::{GpuContext, Label};
 
@@ -39,6 +43,23 @@ impl GpuContext {
         self.sync(device);
         let text = label.text()?;
         let pipeline = device.render_pipeline_request(&RenderPipelineDesc {
+            label: text.as_str(),
+            ..*desc
+        })?;
+        self.made += 1;
+        Ok(pipeline)
+    }
+
+    /// [`Self::render_pipeline`] for a compute pipeline: the device's [`Device::compute_pipeline_request`].
+    pub fn compute_pipeline<D: Device>(
+        &mut self,
+        device: &mut D,
+        label: Label<'_>,
+        desc: &ComputePipelineDesc<'_>,
+    ) -> DeviceResult<ComputePipelineId> {
+        self.sync(device);
+        let text = label.text()?;
+        let pipeline = device.compute_pipeline_request(&ComputePipelineDesc {
             label: text.as_str(),
             ..*desc
         })?;

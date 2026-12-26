@@ -22,6 +22,18 @@
 //! ask ([`Pipelines::warm_mark`]) that found nothing to start or compiling. A failed key is done: its draws use the
 //! fallback or are skipped, and nothing waits for it.
 //!
+//! **Compute pipelines** (CM3, seam S0b) are keys **in the same key space** as render pipelines, not a second one.
+//! Why: a key is already only a number its pass answers for, and everything the manager does with one (the slot, the
+//! module shared by its text, the frame's budget, the [`COMPILING_AT_ONCE`] in flight, the order of starts, the
+//! warm-up's count and its drain, the `PipelineDone` and `Error` it posts, an attach's forgetting) is the same for a
+//! kernel as for a draw's pipeline: a browser's compile queue is one queue, and a loading screen waits for one number.
+//! A second key space would be a second manager with the same rules and a second budget to split between them. What
+//! differs is small: the source says which keys are kernels ([`PipelineSource::is_compute`]) and describes them
+//! ([`PipelineSource::describe_compute`]); the device makes them with its compute calls and gives ids of another
+//! type, so a pass takes a kernel with [`Pipelines::resolve_compute`] and a render pass cannot be handed one. **A
+//! kernel has no fallback:** a dispatch whose kernel is not ready is skipped (its pass decides what a skipped
+//! dispatch means for what reads its output) and counted with the skipped draws.
+//!
 //! **Attaches.** Ids are the device's (`render-device`'s module notes): a device of another epoch drops every
 //! pipeline and module unasked, and no id of the device before is ever drawn with on it. **A key is made again on the
 //! new device only when it is asked for there** (task F7): by a pass ([`Pipelines::request`], in the frame the new
@@ -49,8 +61,8 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use render_abi::{Error, PipelineDone, Status};
+use render_device::{ComputePipelineDesc, ComputePipelineId, RenderPipelineDesc, ShaderId};
 use render_device::{Device, DeviceError, DeviceResult, PipelineId, PipelineState as Made};
-use render_device::{RenderPipelineDesc, ShaderId};
 
 use super::index::Index;
 use crate::gpu::{GpuContext, Label};
@@ -91,6 +103,23 @@ pub trait PipelineSource {
         shader: ShaderId,
         make: impl FnOnce(&RenderPipelineDesc<'_>) -> R,
     ) -> R;
+    /// Whether `key`'s pipeline is a compute pipeline (a kernel): made with [`Self::describe_compute`] and taken
+    /// with [`Pipelines::resolve_compute`], where any other key's is made with [`Self::describe`]. The same answer
+    /// for a key every time. A source with no kernels leaves this as it is.
+    fn is_compute(&self, _key: u32) -> bool {
+        false
+    }
+    /// [`Self::describe`] for a key [`Self::is_compute`] says is a kernel: calls `make` with its compute pipeline,
+    /// made of `shader`, and answers what it answers; `None`, without calling it, when the source has none for the
+    /// key (the key fails).
+    fn describe_compute<R>(
+        &self,
+        _key: u32,
+        _shader: ShaderId,
+        _make: impl FnOnce(&ComputePipelineDesc<'_>) -> R,
+    ) -> Option<R> {
+        None
+    }
 }
 
 /// Where a key is.
@@ -120,7 +149,8 @@ pub struct Counts {
     pub missing: u32,
     /// Draws drawn with their key's fallback.
     pub fallback_draws: u32,
-    /// Draws skipped: neither their pipeline nor its fallback ready.
+    /// Draws skipped: neither their pipeline nor its fallback ready. And dispatches skipped: their kernel not ready
+    /// ([`Pipelines::resolve_compute`]).
     pub skipped_draws: u32,
 }
 
@@ -145,6 +175,9 @@ pub struct Pipelines {
     keys: Vec<u32>,
     states: Vec<KeyState>,
     pipelines: Vec<PipelineId>,
+    /// The key's compute pipeline, for a key that is a kernel ([`PipelineSource::is_compute`], asked when the key is
+    /// started): such a key's entry in `pipelines` stays null, and any other key's entry here does.
+    kernels: Vec<ComputePipelineId>,
     /// The module's entry, or [`NO_SLOT`] until it is known.
     modules: Vec<u32>,
     fallbacks: Vec<u32>,
@@ -233,6 +266,7 @@ impl Pipelines {
             self.keys.try_reserve_exact(more).map_err(drop)?;
             self.states.try_reserve_exact(more).map_err(drop)?;
             self.pipelines.try_reserve_exact(more).map_err(drop)?;
+            self.kernels.try_reserve_exact(more).map_err(drop)?;
             self.modules.try_reserve_exact(more).map_err(drop)?;
             self.fallbacks.try_reserve_exact(more).map_err(drop)?;
             self.is_fallback.try_reserve_exact(more).map_err(drop)?;
@@ -310,6 +344,7 @@ impl Pipelines {
             KeyState::Requested
         });
         self.pipelines.push(PipelineId::NULL);
+        self.kernels.push(ComputePipelineId::NULL);
         self.modules.push(NO_SLOT);
         self.fallbacks.push(fallback);
         self.is_fallback.push(false);
@@ -356,6 +391,33 @@ impl Pipelines {
             self.counts.skipped_draws = self.counts.skipped_draws.saturating_add(1);
             PipelineId::NULL
         }
+    }
+
+    /// The compute pipeline a dispatch of `slot` runs this frame: its own when it is ready, else none
+    /// ([`ComputePipelineId::NULL`]: skip the dispatch, counted in [`Counts::skipped_draws`]; a kernel has no
+    /// fallback). Null for a key that is not a kernel, as [`Self::resolve`] is for one that is. A key not ready is
+    /// started ahead of the warm-up; a key [`KeyState::Forgotten`] is asked for again. Allocates nothing.
+    pub fn resolve_compute(&mut self, slot: u32) -> ComputePipelineId {
+        let at = slot as usize;
+        let Some(&state) = self.states.get(at) else {
+            self.counts.skipped_draws = self.counts.skipped_draws.saturating_add(1);
+            return ComputePipelineId::NULL;
+        };
+        if state == KeyState::Ready {
+            if self.kernels[at].is_null() {
+                self.counts.skipped_draws = self.counts.skipped_draws.saturating_add(1);
+            }
+            return self.kernels[at];
+        }
+        if state == KeyState::Forgotten {
+            self.revive(at);
+        }
+        if self.needed[at] != self.frame {
+            self.needed[at] = self.frame;
+            self.counts.missing += 1;
+        }
+        self.counts.skipped_draws = self.counts.skipped_draws.saturating_add(1);
+        ComputePipelineId::NULL
     }
 
     /// Asks for `key` for the warm-up (`warm_request`, task C4b): [`Self::request`] with no fallback, and the key
@@ -431,8 +493,8 @@ impl Pipelines {
         self.shaders_made
     }
 
-    /// The key `pipeline` was asked for under ([`Self::request`]), when it is a pipeline the manager made on the
-    /// current device and holds; `None` for [`PipelineId::NULL`] and any other id. A look along the keys (at most the
+    /// The key `pipeline` was asked for under ([`Self::request`]), when it is a render pipeline the manager made on
+    /// the current device and holds; `None` for [`PipelineId::NULL`] and any other id. A look along the keys (at most the
     /// keys held): for a log of draws, not a frame's hot path. Allocates nothing.
     pub fn key_of(&self, pipeline: PipelineId) -> Option<u32> {
         if pipeline.is_null() {
@@ -535,6 +597,7 @@ impl Pipelines {
             }
         }
         self.pipelines.fill(PipelineId::NULL);
+        self.kernels.fill(ComputePipelineId::NULL);
         self.modules.fill(NO_SLOT);
         self.shaders.clear();
         self.module_index.clear();
@@ -572,6 +635,7 @@ impl Pipelines {
         self.keys.clear();
         self.states.clear();
         self.pipelines.clear();
+        self.kernels.clear();
         self.modules.clear();
         self.fallbacks.clear();
         self.is_fallback.clear();
@@ -589,6 +653,11 @@ impl Pipelines {
         for pipeline in &mut self.pipelines {
             if !pipeline.is_null() {
                 device.render_pipeline_destroy(core::mem::take(pipeline));
+            }
+        }
+        for kernel in &mut self.kernels {
+            if !kernel.is_null() {
+                device.compute_pipeline_destroy(core::mem::take(kernel));
             }
         }
         for shader in &self.shaders {
@@ -628,7 +697,12 @@ impl Pipelines {
                     continue;
                 }
                 let micros = u32::try_from(now.saturating_sub(self.asked[at])).unwrap_or(u32::MAX);
-                match device.render_pipeline_state(self.pipelines[at]) {
+                let made = if self.kernels[at].is_null() {
+                    device.render_pipeline_state(self.pipelines[at])
+                } else {
+                    device.compute_pipeline_state(self.kernels[at])
+                };
+                match made {
                     Made::Pending => {}
                     Made::Ready => {
                         self.states[at] = KeyState::Ready;
@@ -723,7 +797,19 @@ impl Pipelines {
         }
         let shader = self.shaders[self.modules[at] as usize];
         let label = source.label(key);
-        let made = source.describe(key, shader, |desc| gpu.render_pipeline(device, label, desc));
+        // A kernel's id is kept beside the render pipelines' (their types differ); which a key is, its source says.
+        let made = if source.is_compute(key) {
+            source
+                .describe_compute(key, shader, |desc| {
+                    gpu.compute_pipeline(device, label, desc)
+                })
+                .unwrap_or(Err(DeviceError::BadDescriptor))
+                .map(|kernel| self.kernels[at] = kernel)
+        } else {
+            source
+                .describe(key, shader, |desc| gpu.render_pipeline(device, label, desc))
+                .map(|pipeline| self.pipelines[at] = pipeline)
+        };
         if made == Err(DeviceError::Lost) {
             // the key stays requested: the next device's attach asks for it again
             return Err(DeviceError::Lost);
@@ -732,8 +818,7 @@ impl Pipelines {
         self.counts.started += 1;
         self.asked[at] = now;
         match made {
-            Ok(pipeline) => {
-                self.pipelines[at] = pipeline;
+            Ok(()) => {
                 self.states[at] = KeyState::Compiling;
                 self.compiling += 1;
                 Ok(())

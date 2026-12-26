@@ -208,6 +208,63 @@ impl BufferDecl {
     }
 }
 
+/// A part of a buffer, in bytes (CM3, seam S0b): what a buffer copy reads or writes and what a readback reads
+/// ([`PassBuilder::copy_buffer`], [`PassBuilder::readback_at`]). The offset and the size are multiples of 4 (WebGPU's
+/// rule for a copy) and inside the buffer, or the access is a declaration error
+/// ([`GraphErrorKind::BadSubresource`]). [`BufferRange::WHOLE`] is the whole buffer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BufferRange {
+    /// The first byte.
+    pub offset: u64,
+    /// Bytes; 0: every byte from `offset` to the buffer's end.
+    pub size: u64,
+}
+
+impl BufferRange {
+    /// Every byte of the buffer.
+    pub const WHOLE: BufferRange = BufferRange { offset: 0, size: 0 };
+
+    /// `size` bytes from `offset` (a size of 0: to the buffer's end).
+    pub const fn new(offset: u64, size: u64) -> Self {
+        BufferRange { offset, size }
+    }
+
+    /// The bytes from `offset` to the buffer's end.
+    pub const fn from(offset: u64) -> Self {
+        BufferRange { offset, size: 0 }
+    }
+
+    /// Whether this is [`Self::WHOLE`].
+    pub(crate) const fn is_whole(&self) -> bool {
+        self.offset == 0 && self.size == 0
+    }
+
+    /// The range inside a buffer of `whole` bytes, `[offset, size]`, or `None` when it is not inside it, is empty,
+    /// or is not on 4-byte boundaries.
+    pub(crate) fn resolve(&self, whole: u64) -> Option<[u64; 2]> {
+        let size = if self.size == 0 {
+            whole.checked_sub(self.offset)?
+        } else {
+            self.size
+        };
+        let inside = self.offset.checked_add(size).is_some_and(|end| end <= whole);
+        (size > 0 && inside && self.offset.is_multiple_of(4) && size.is_multiple_of(4))
+            .then_some([self.offset, size])
+    }
+
+    /// Whether two ranges share a byte (a size of 0 reaching to the end).
+    pub(crate) fn overlaps(&self, other: &BufferRange) -> bool {
+        let end = |range: &BufferRange| {
+            if range.size == 0 {
+                u64::MAX
+            } else {
+                range.offset.saturating_add(range.size)
+            }
+        };
+        self.offset < end(other) && other.offset < end(self)
+    }
+}
+
 /// The views a frame's resources are kept apart by at most ([`PassBuilder::view`]): a camera's own targets beside
 /// another's (CM2, task V1: overlapping rectangles). View 0 is the frame's own: the one every pass uses unless it
 /// says.
@@ -367,9 +424,10 @@ pub enum Access {
     StorageWrite,
     /// Read and written as a storage texture: needs an earlier write.
     StorageReadWrite,
-    /// The source of a copy.
+    /// The source of a copy: a texture's layers ([`PassBuilder::copy`]) or a buffer's bytes
+    /// ([`PassBuilder::copy_buffer`]).
     CopySource,
-    /// The destination of a copy: the texels it does not copy keep what they held.
+    /// The destination of a copy: the texels (or bytes) it does not copy keep what they held.
     CopyDestination,
     /// The single-sampled texture a multisampled colour attachment of the pass, `from`, is resolved into at the
     /// pass's end (a render pass's resolve target; D1).
@@ -385,6 +443,11 @@ pub enum Access {
     /// A buffer written from the core's memory before the pass's work (`Device::buffer_write`; D1b): what it does not
     /// write keeps what it held.
     Upload,
+    /// A buffer whose bytes the host reads back (CM3, seam S0b): copied out after the pass's work
+    /// (`Device::readback_request`, which [`super::readback`] calls) and answered a later frame. A read of what an
+    /// earlier pass wrote, in any pass's work; a pass that only reads back writes no resource, so it is a root of the
+    /// frame and what it reads is never culled.
+    Readback,
 }
 
 impl Access {
@@ -410,11 +473,16 @@ impl Access {
         )
     }
 
-    /// Whether the access is only a buffer's (uniform, vertex, index, indirect, an upload).
+    /// Whether the access is only a buffer's (uniform, vertex, index, indirect, an upload, a readback).
     pub(crate) const fn buffer_only(&self) -> bool {
         matches!(
             self,
-            Access::Uniform | Access::Vertex | Access::Index | Access::Indirect | Access::Upload
+            Access::Uniform
+                | Access::Vertex
+                | Access::Index
+                | Access::Indirect
+                | Access::Upload
+                | Access::Readback
         )
     }
 
@@ -439,6 +507,7 @@ impl Access {
                 | Access::Vertex
                 | Access::Index
                 | Access::Indirect
+                | Access::Readback
         )
     }
 
@@ -469,6 +538,7 @@ impl Access {
                 | Access::Vertex
                 | Access::Index
                 | Access::Indirect
+                | Access::Readback
                 | Access::Colour {
                     load: ColorLoad::Load,
                     ..
@@ -544,6 +614,8 @@ pub(crate) struct AccessDecl {
     pub access: Access,
     /// The part of the resource it uses.
     pub sub: Subresource,
+    /// The bytes of a buffer it uses ([`BufferRange::WHOLE`] for every access but a buffer copy's and a readback's).
+    pub range: BufferRange,
     /// The view of the instance it uses, or [`PASS_VIEW`].
     pub view: u16,
 }
@@ -643,7 +715,7 @@ impl PassBuilder<'_> {
     /// keep what they held, a range of it sampled, a layer copied. Two accesses of one name in a pass are allowed when
     /// their parts do not overlap.
     pub fn access_at(&mut self, name: &'static str, access: Access, sub: Subresource) -> &mut Self {
-        self.record(name, PASS_VIEW, access, sub)
+        self.record(name, PASS_VIEW, access, sub, BufferRange::WHOLE)
     }
 
     /// Uses part `sub` of view `view`'s instance of `name` as `access`, whatever the pass's own view (D1b): a pass of
@@ -659,7 +731,7 @@ impl PassBuilder<'_> {
             self.fail(GraphErrorKind::BadDescription, name);
             return self;
         }
-        self.record(name, view, access, sub)
+        self.record(name, view, access, sub, BufferRange::WHOLE)
     }
 
     /// Records one access.
@@ -669,6 +741,7 @@ impl PassBuilder<'_> {
         view: u16,
         access: Access,
         sub: Subresource,
+        range: BufferRange,
     ) -> &mut Self {
         if self.pass == PassId::NONE {
             return self;
@@ -684,6 +757,7 @@ impl PassBuilder<'_> {
                 && other.access.reads_only() == access.reads_only()
                 && !(access.reads_only() && other.access != access)
                 && other.sub.overlaps(&sub)
+                && other.range.overlaps(&range)
         }) {
             self.fail(GraphErrorKind::UsedTwice, name);
             return self;
@@ -698,6 +772,7 @@ impl PassBuilder<'_> {
             name,
             access,
             sub,
+            range,
             view,
         });
         self.graph.passes[at].count += 1;
@@ -807,6 +882,50 @@ impl PassBuilder<'_> {
         self.copy(name, Subresource::layer(from), name, Subresource::layer(to))
     }
 
+    /// Copies the bytes `from_range` of the buffer `from` into the buffer `to` at byte `to_offset` (CM3, seam S0b):
+    /// [`super::copy`] performs it through `Device::buffer_copy`. A copy pass's ([`PassWork::Copy`]), beside its
+    /// texture copies; a pass's copies pair its sources and destinations in declaration order. The two are different
+    /// buffers, the range and the offset are on 4-byte boundaries and inside their buffers
+    /// ([`GraphErrorKind::BadCopy`], [`GraphErrorKind::BadSubresource`]). The graph adds the `COPY_SRC` and `COPY_DST`
+    /// usages. A source read before the frame's first write of a history buffer is the frame before's (a buffer
+    /// copied out of a history).
+    pub fn copy_buffer(
+        &mut self,
+        from: &'static str,
+        from_range: BufferRange,
+        to: &'static str,
+        to_offset: u64,
+    ) -> &mut Self {
+        let whole = Subresource::WHOLE;
+        self.record(from, PASS_VIEW, Access::CopySource, whole, from_range)
+            .record(
+                to,
+                PASS_VIEW,
+                Access::CopyDestination,
+                whole,
+                BufferRange::from(to_offset),
+            )
+    }
+
+    /// Reads the whole buffer `name` back to the host after the pass's work ([`Access::Readback`]; CM3, seam S0b).
+    pub fn readback(&mut self, name: &'static str) -> &mut Self {
+        self.readback_at(name, BufferRange::WHOLE)
+    }
+
+    /// Reads the bytes `range` of the buffer `name` back to the host after the pass's work ([`Access::Readback`]):
+    /// the pass's `execute` asks for it with [`super::readback`], and the bytes are the host's a later frame. The
+    /// graph adds the `COPY_SRC` usage. In a pass after the one that writes the buffer (a read and a write of one
+    /// buffer in one pass is refused, as any is).
+    pub fn readback_at(&mut self, name: &'static str, range: BufferRange) -> &mut Self {
+        self.record(
+            name,
+            PASS_VIEW,
+            Access::Readback,
+            Subresource::WHOLE,
+            range,
+        )
+    }
+
     /// Draws into `name` as a colour attachment, in the order of these calls (the shader's `@location`s).
     pub fn colour(&mut self, name: &'static str, load: ColorLoad, store: bool) -> &mut Self {
         self.access(name, Access::Colour { load, store })
@@ -878,7 +997,7 @@ impl PassBuilder<'_> {
     }
 
     /// What the pass does with the device ([`PassWork`]): raster unless said. A compute pass makes no attachment and
-    /// no copy; a copy pass only copies; a render pass (raster, full-screen) makes no copy.
+    /// no copy; a copy pass only copies (and reads back); a render pass (raster, full-screen) makes no copy.
     pub fn work(&mut self, work: PassWork) -> &mut Self {
         if let Some(pass) = self.decl() {
             pass.work = work;
