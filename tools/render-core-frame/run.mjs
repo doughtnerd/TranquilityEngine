@@ -1,0 +1,313 @@
+#!/usr/bin/env node
+// The reference harness (task F6; core-frame.md §4.1 to §4.3): the core frame against Babylon's frame, target by target,
+// on one exported player. `node tools/render-core-frame/run.mjs --build DIR [options]` (--help lists them).
+//
+// The caller builds: `npm run build` (the player in dist/player/), then `npm run export -- samples/<name> --out DIR`.
+// Each page load (a fresh browser context; Babylon's and the core's loads alternate) serves DIR with its project.json
+// patched as project.mjs says (the World starts paused, so the clock reads 0 in every frame; the harness tier, with
+// nothing the core frame does not draw at CM1 and nothing that moves between frames, is the default), and before any
+// page script sets `Graphics.renderCore.frame` for its arm the moment the player publishes the engine (page.mjs
+// `installFrameSwitch`) and installs the arm's target capture (babylon/page.mjs for Babylon's frame, core/page.mjs for
+// the core's: by label). It waits for --warm frames, then for each set (compare.mjs `SETS`: `geometry` asks every
+// camera's PostProcessing for AO, SSR and SSGI so Babylon's geometry pass writes every target; `colour` keeps the tone
+// mapping alone) and each station (the scene's camera, turned: stations.mjs), holds --hold presented frames and takes
+// --captures captures --between frames apart. Each target goes to
+// <out>/<arm>/load-<l>/<set>/<station>/capture-<c>/<file>.mtgt (babylon/lib.mjs's format), with capture.json and the
+// canvas as canvas.png beside them. Then every pair compare.mjs plans is compared, a difference image is written for the
+// first core-against-Babylon pair of each target under <out>/diff/, and report.txt and report.json say, per target,
+// the core against Babylon beside Babylon against Babylon (the noise floor) and the core against itself.
+// Exit 0 when every load ran, the scene was held and the noise floor is near zero; 1 otherwise (the rows themselves are
+// recorded, not gated: a target the core does not make yet is a row); 2 on a usage error.
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { join, relative, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { isMainModule } from "../isMainModule.mjs";
+import { launchBrowser, serve } from "../nightcity-bench/run.mjs";
+import { decodeTexels, encodeTargetFile, targetFileName } from "./babylon/lib.mjs";
+import { configureEngine, installTargetCapture } from "./babylon/page.mjs";
+import { installCoreCapture } from "./core/page.mjs";
+import { SETS, heldDifferences } from "./compare.mjs";
+import { holdStation, installFrameSwitch } from "./page.mjs";
+import { HARNESS_TIER, HARNESS_TIER_VALUES, harnessProject } from "./project.mjs";
+import { floorsNotNearZero, reportText } from "./report.mjs";
+import { compareCaptures } from "./results.mjs";
+import { DEFAULT_STATIONS, parseStations } from "./stations.mjs";
+
+const root = fileURLToPath(new URL("../../", import.meta.url));
+const PREFIX = "[render-core-frame]";
+const CAPTURE = { babylon: "__mycoTargetCapture", core: "__mycoCoreCapture" };
+const ARMS = ["babylon", "core"];
+
+export function usage() {
+  return `node tools/render-core-frame/run.mjs --build DIR [options]
+  --build DIR        a built export of the sample (npm run export -- samples/<name> --out DIR); required
+  --sample NAME      the sample's name, for the report (default playground3d)
+  --out DIR          where the captures and the report go (default test-results/render-core-frame)
+  --browser NAME     msedge | chrome | chromium (default msedge); --headless
+  --size WxH         the page's size in CSS pixels at scale 1 (default 1280x720)
+  --arms LIST        babylon,core (default both); one arm alone measures its own floor
+  --loads N          page loads of each arm, alternating (default 2)
+  --captures N       captures a station and set in each load (default 2)
+  --stations LIST    scene, yaw<deg>, pitch<deg>, yaw<deg>pitch<deg> (default ${DEFAULT_STATIONS.join(",")})
+  --sets LIST        ${Object.keys(SETS).join(",")} (default both)
+  --tier NAME        harness (default: the harness tier added to the served project and made its default) or a tier of
+                     the project's, set at run time (then anti-aliasing, shadows and the rest are the tier's)
+  --no-pause         serve the project's bootstrap as it is and stop the clock after --warm frames instead
+  --warm N           frames before the first set (default 30); --hold N presented frames before a set's or station's
+                     first capture (default 120); --between N frames between captures (default 30)
+  --timeout SECONDS  for a page to load and draw (default 180); --port N; --no-pngs (no canvas screenshots)`;
+}
+
+export function parseArgs(argv) {
+  const o = { build: null, sample: "playground3d", out: join(root, "test-results/render-core-frame"), browser: "msedge", headless: false, size: "1280x720", arms: ARMS, loads: 2, captures: 2, stations: parseStations(DEFAULT_STATIONS.join(",")), sets: Object.keys(SETS), tier: "harness", pause: true, warm: 30, hold: 120, between: 30, timeout: 180, port: 0, pngs: true };
+  const num = (flag, v, min = 0) => {
+    const n = Number(v);
+    if (!Number.isInteger(n) || n < min) throw new Error(`${flag} wants a whole number of ${min} or more, not "${v}"`);
+    return n;
+  };
+  const list = (flag, v, known) => {
+    const items = String(v).split(",").map((s) => s.trim()).filter(Boolean);
+    const bad = items.filter((s) => !known.includes(s));
+    if (!items.length || bad.length) throw new Error(`${flag} wants some of ${known.join(", ")}, not "${v}"`);
+    return [...new Set(items)];
+  };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    const value = () => {
+      if (i + 1 >= argv.length) throw new Error(`${a} wants a value`);
+      return argv[++i];
+    };
+    if (a === "--build") o.build = value();
+    else if (a === "--sample") o.sample = value();
+    else if (a === "--out") o.out = value();
+    else if (a === "--browser") o.browser = value();
+    else if (a === "--headless") o.headless = true;
+    else if (a === "--size") o.size = value();
+    else if (a === "--arms") o.arms = list(a, value(), ARMS);
+    else if (a === "--loads") o.loads = num(a, value(), 1);
+    else if (a === "--captures") o.captures = num(a, value(), 1);
+    else if (a === "--stations") o.stations = parseStations(value());
+    else if (a === "--sets") o.sets = list(a, value(), Object.keys(SETS));
+    else if (a === "--tier") o.tier = value();
+    else if (a === "--no-pause") o.pause = false;
+    else if (a === "--warm") o.warm = num(a, value());
+    else if (a === "--hold") o.hold = num(a, value());
+    else if (a === "--between") o.between = num(a, value());
+    else if (a === "--timeout") o.timeout = num(a, value(), 1);
+    else if (a === "--port") o.port = num(a, value());
+    else if (a === "--no-pngs") o.pngs = false;
+    else throw new Error(`unknown option ${a}`);
+  }
+  if (!o.build) throw new Error("--build DIR is required: the sample's export, from `npm run export -- samples/<name> --out DIR`");
+  if (!["msedge", "chrome", "chromium"].includes(o.browser)) throw new Error(`--browser wants msedge, chrome or chromium, not "${o.browser}"`);
+  if (!/^\d+x\d+$/.test(o.size)) throw new Error(`--size wants WxH, not "${o.size}"`);
+  if (o.loads * o.captures < 2) throw new Error("the noise floor needs two captures of an arm at least: --loads 2, or --captures 2");
+  return o;
+}
+
+/** The order of the page loads: the arms alternate, so the two sides share the machine's state (the balanced-run rule). */
+export function loadOrder(arms, loads) {
+  const out = [];
+  for (let l = 0; l < loads; l++) for (const arm of arms) out.push({ arm, load: l });
+  return out;
+}
+
+/** The file a core target is written to: `surface.<name>.mtgt` (the core's targets are the surface's, shared by its views). */
+export function coreFileName(target) {
+  if (!/^[a-z0-9_.]+$/.test(target)) throw new Error(`"${target}" is not a target name the harness files`);
+  return `surface.${target}.mtgt`;
+}
+
+/** Resolves after `n` frames the browser has presented. */
+const presented = (page, n) =>
+  page.evaluate(
+    (frames) =>
+      new Promise((done) => {
+        let left = frames;
+        const tick = () => (--left <= 0 ? done() : requestAnimationFrame(tick));
+        requestAnimationFrame(tick);
+      }),
+    Math.max(1, n),
+  );
+
+/** A page function's call as source text: `f` (self-contained) applied to `args`, each an expression in the page. */
+export const call = (f, ...args) => `(${f.toString()})(${args.join(", ")})`;
+const engineCall = (f, value) => call(f, "globalThis.__myco", JSON.stringify(value));
+
+/** One capture: the station held again (its state recorded), armed, one whole frame, collected, each target written. */
+async function capture(page, o, at, station, setName) {
+  const key = CAPTURE[at.arm];
+  const held = await page.evaluate(engineCall(holdStation, station));
+  await page.evaluate((k) => globalThis[k].arm(), key);
+  await presented(page, 2); // armed between frames: two animation frames hold at least one whole engine frame
+  const found = await page.evaluate((k) => globalThis[k].collect(), key);
+  const folder = join(o.out, at.arm, `load-${at.load}`, setName, station.name, `capture-${at.capture}`);
+  mkdirSync(folder, { recursive: true });
+  const targets = [];
+  for (const t of found.targets) {
+    const bytes = Buffer.from(await page.evaluate(([k, name]) => globalThis[k].read(name), [key, t.key]), "base64");
+    const image = decodeTexels(t.gpuFormat, bytes, t.width, t.height, t.bytesPerRow);
+    const file = at.arm === "core" ? coreFileName(t.target) : targetFileName(t.camera, t.target);
+    const header = { target: t.target, camera: t.camera, gpuFormat: t.gpuFormat, pass: t.pass, textureLabel: t.textureLabel, identifiedBy: t.identifiedBy, sample: o.sample, station: station.name, set: setName, load: at.load, capture: at.capture, renderer: at.arm };
+    writeFileSync(join(folder, file), encodeTargetFile(image, header));
+    targets.push({ key: t.key, camera: t.camera, target: t.target, gpuFormat: t.gpuFormat, width: t.width, height: t.height, pass: t.pass, textureLabel: t.textureLabel, identifiedBy: t.identifiedBy, file: join(folder, file) });
+  }
+  await page.evaluate((k) => globalThis[k].forget(), key);
+  const notes = [...found.notes, ...held.notes];
+  if (o.pngs) await page.locator("canvas").first().screenshot({ path: join(folder, "canvas.png") }).catch((err) => notes.push(`the canvas screenshot failed: ${err.message.split("\n")[0]}`));
+  const record = { arm: at.arm, load: at.load, station: station.name, set: setName, capture: at.capture, held, targets, passes: found.passes, labelled: found.labelled ?? null, notes };
+  writeFileSync(join(folder, "capture.json"), JSON.stringify(record, null, 2));
+  console.log(`${PREFIX} ${at.arm} load ${at.load + 1} ${setName} ${station.name} capture ${at.capture + 1}: ${targets.map((t) => t.key).join(", ") || "no targets"}${notes.length ? `; ${notes.length} note(s)` : ""}`);
+  return record;
+}
+
+/** One page load of one arm: served, switched, warmed, then each set and station's captures. */
+async function load(browser, url, o, at, facts) {
+  const [width, height] = o.size.split("x").map(Number);
+  const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1 });
+  const errors = [];
+  const tier = o.tier === "harness" ? HARNESS_TIER_VALUES : null;
+  try {
+    // The served project (project.mjs): the export on disk is not touched.
+    await context.route("**/project/project.json", async (route) => {
+      const response = await route.fetch();
+      const patched = harnessProject(await response.json(), { tier, pause: o.pause });
+      facts.projectNotes = patched.notes;
+      facts.held = patched.held;
+      await route.fulfill({ response, json: patched.project });
+    });
+    const page = await context.newPage();
+    page.on("pageerror", (err) => errors.push(`uncaught: ${err.message}`));
+    page.on("console", (msg) => msg.type() === "error" && errors.push(`console: ${msg.text()}`));
+    await page.addInitScript({ content: `${call(installFrameSwitch, "globalThis", JSON.stringify(at.arm === "core"))};` });
+    await page.addInitScript({ content: `${call(at.arm === "core" ? installCoreCapture : installTargetCapture, "globalThis")};` });
+    console.log(`${PREFIX} ${at.arm} load ${at.load + 1} / ${o.loads}: ${url}`);
+    await page.goto(url, { waitUntil: "load", timeout: o.timeout * 1000 });
+    if (!(await page.evaluate((k) => globalThis[k]?.supported === true, CAPTURE[at.arm]))) throw new Error("the page has no WebGPU: the frame can't be captured (is the browser on a GPU?)");
+    await page.waitForFunction(
+      ([n, babylon]) => {
+        try {
+          const m = globalThis.__myco;
+          return m.Time.frameCount >= n && m.Graphics.deviceState === "ready" && (!babylon || m.Graphics.frameStats.triangles > 0);
+        } catch {
+          return false; // no World yet
+        }
+      },
+      [o.warm, at.arm === "babylon"],
+      { timeout: o.timeout * 1000 },
+    );
+    const switched = await page.evaluate(() => globalThis.__mycoHarnessSwitch);
+    if (!switched?.set) throw new Error(`Graphics.renderCore.frame could not be set to ${at.arm === "core"} before the World: ${switched?.error ?? "the player never published the engine"}`);
+    if (!facts.held) await page.evaluate(() => void (globalThis.__myco.Time.timeScale = 0));
+    const records = [];
+    const arm = { arm: at.arm, quality: null, switches: null };
+    for (const setName of o.sets) {
+      const configured = await page.evaluate(engineCall(configureEngine, { tier: tier ? null : o.tier, gi: false, post: SETS[setName].post }));
+      Object.assign(arm, { quality: configured.quality, switches: configured.switches });
+      for (const n of configured.notes) console.log(`${PREFIX} ${n}`);
+      for (const station of o.stations) {
+        await page.evaluate(engineCall(holdStation, station));
+        await presented(page, o.hold);
+        for (let c = 0; c < o.captures; c++) {
+          if (c > 0) await presented(page, o.between);
+          records.push(await capture(page, o, { ...at, capture: c }, station, setName));
+        }
+      }
+    }
+    if (errors.length) records[0]?.notes.push(...errors.map((e) => `${at.arm} load ${at.load}: ${e}`));
+    if (!facts.browserVersion) facts.browserVersion = browser.version();
+    return { records, arm };
+  } finally {
+    await context.close();
+  }
+}
+
+export async function main(argv) {
+  if (argv.includes("--help") || argv.includes("-h")) {
+    console.log(usage());
+    return 0;
+  }
+  let o;
+  try {
+    o = parseArgs(argv);
+  } catch (err) {
+    console.error(`${PREFIX} ${err.message}\n\n${usage()}`);
+    return 2;
+  }
+  o.build = resolve(o.build);
+  o.out = resolve(o.out);
+  if (!existsSync(join(o.build, "index.html"))) {
+    console.error(`${PREFIX} ${o.build} has no index.html: export the sample first (npm run build, then npm run export -- samples/${o.sample} --out DIR)`);
+    return 2;
+  }
+  mkdirSync(o.out, { recursive: true });
+  const browser = await launchBrowser({ browser: o.browser, headless: o.headless, software: false });
+  const server = await serve(o.build, o.port, null, null, null);
+  const facts = { projectNotes: [], held: false };
+  const captures = [], arms = new Map(), problems = [];
+  try {
+    for (const at of loadOrder(o.arms, o.loads)) {
+      try {
+        const { records, arm } = await load(browser, `${server.url}index.html`, o, at, facts);
+        captures.push(...records);
+        const a = arms.get(at.arm) ?? { arm: at.arm, loads: 0, quality: arm.quality, switches: arm.switches };
+        a.loads++;
+        arms.set(at.arm, a);
+      } catch (err) {
+        problems.push(`${at.arm} load ${at.load}: ${String(err.message ?? err).split("\n")[0]}`);
+        console.error(`${PREFIX} ${at.arm} load ${at.load + 1} failed: ${err.stack ?? err}`);
+      }
+    }
+  } finally {
+    await browser.close();
+    await server.close();
+  }
+  const rows = compareCaptures(captures, o.out);
+  const held = heldDifferences(captures);
+  for (const a of arms.values()) {
+    for (const [k, v] of Object.entries(a.switches ?? {})) if (v !== (k === "frame" && a.arm === "core")) problems.push(`${a.arm}: Graphics.renderCore.${k} reads ${v}`);
+    if (o.tier === "harness" && a.quality !== HARNESS_TIER) problems.push(`${a.arm}: Graphics.quality reads ${a.quality}, not ${HARNESS_TIER}`);
+  }
+  if (held.length) problems.push(`the scene was not held: ${held.length} difference(s) between captures (listed above)`);
+  const notNear = floorsNotNearZero(rows);
+  if (notNear.length) problems.push(`the noise floor is not near zero at ${notNear.length} target(s): something still moves between frames or loads`);
+  const run = {
+    when: new Date().toISOString(),
+    sample: o.sample,
+    build: o.build,
+    browser: o.browser,
+    browserVersion: facts.browserVersion ?? null,
+    headless: o.headless,
+    size: o.size,
+    tier: o.tier,
+    projectNotes: facts.projectNotes,
+    clockSeeded: facts.held,
+    arms: [...arms.values()],
+    stations: o.stations.map((s) => s.name),
+    sets: o.sets,
+    perStation: o.captures,
+    warm: o.warm,
+    hold: o.hold,
+    between: o.between,
+    heldDifferences: held,
+    rows,
+    captures: captures.map((c) => ({ ...c, targets: c.targets.map((t) => ({ ...t, file: relative(o.out, t.file) })) })),
+    problems,
+  };
+  const text = reportText(run);
+  writeFileSync(join(o.out, "report.txt"), text);
+  writeFileSync(join(o.out, "report.json"), JSON.stringify(run, null, 2));
+  console.log(text);
+  console.log(`${PREFIX} report: ${join(o.out, "report.txt")}`);
+  return problems.length ? 1 : 0;
+}
+
+if (isMainModule(import.meta.url)) {
+  main(process.argv.slice(2)).then(
+    (code) => process.exit(code),
+    (err) => {
+      console.error(`${PREFIX} ${err.stack ?? err}`);
+      process.exit(1);
+    },
+  );
+}

@@ -1,0 +1,56 @@
+// The reference harness (task F6): the report's text. Pure: the run's record in (run.mjs builds it; report.json is the
+// same record), lines out. Every figure of the core against Babylon stands beside Babylon against Babylon on the same
+// station (the noise floor) and the core against itself.
+import { floorNearZero, fmt } from "./compare.mjs";
+
+const pct = (s) => (s === null || s === undefined ? "-" : `${fmt(s * 100)} %`);
+
+/** One set of numbers on a line: mean and largest difference, the share over the tolerance, the depth and picture rules where they apply. */
+export function figures(f) {
+  if (!f) return "none";
+  let s = `mean ${fmt(f.meanAbs)}, max ${fmt(f.maxAbs)}, ${pct(f.share)} over ${fmt(f.tolerance)}`;
+  if (f.depthSteps !== null && f.depthSteps !== undefined) s += `, depth ${fmt(f.depthSteps)} steps`;
+  if (f.pictureMae !== null && f.pictureMae !== undefined) s += `, picture MAE ${fmt(f.pictureMae)} levels and ${pct(f.pictureShare)} over 8`;
+  return `${s} (${f.pairs} pair${f.pairs === 1 ? "" : "s"})`;
+}
+
+/** The rows whose Babylon-against-Babylon floor is not near zero (compare.mjs `floorNearZero`), as `station/set camN.target`. */
+export function floorsNotNearZero(rows) {
+  return rows.filter((r) => [r.floor.within, r.floor.across].some((f) => f && !floorNearZero(f))).map((r) => `${r.station}/${r.set} cam${r.camera}.${r.target}`);
+}
+
+/** The report's text (`run`: the record run.mjs writes as report.json). */
+export function reportText(run) {
+  const lines = [
+    `The reference harness, the core frame against Babylon's (task F6): ${run.when}`,
+    `sample ${run.sample}; build ${run.build}; browser ${run.browser}${run.browserVersion ? ` ${run.browserVersion}` : ""}${run.headless ? " (headless)" : ""}; page ${run.size}`,
+    `held: ${run.projectNotes.length ? run.projectNotes.join("; ") : "the project as exported"}`,
+    `arms: ${run.arms.map((a) => `${a.arm} ${a.loads} load(s), Graphics.quality ${a.quality ?? "?"}, renderCore ${a.switches ? Object.entries(a.switches).map(([k, v]) => `${k}=${v}`).join(" ") : "?"}`).join("; ")}`,
+    `stations: ${run.stations.join(", ")}; sets: ${run.sets.join(", ")}; ${run.perStation} capture(s) a station and set in each load; ${run.hold} presented frames held before a set's first capture, ${run.between} between captures`,
+    "",
+  ];
+  const held = run.heldDifferences ?? [];
+  lines.push(held.length ? `scene held: NO, it differs between captures:\n${held.map((l) => `  ${l}`).join("\n")}` : "scene held: the same clock, camera poses and mesh renderer poses in every capture of a station");
+  const notNear = floorsNotNearZero(run.rows);
+  lines.push(notNear.length ? `noise floor near zero: NO, Babylon against Babylon differs at ${notNear.join(", ")}` : "noise floor near zero: yes, Babylon against Babylon is within §10.2 (i) at every target it made");
+  let group = "";
+  for (const r of run.rows) {
+    const g = `${r.station} / ${r.set} / camera ${r.camera}`;
+    if (g !== group) {
+      lines.push("", `${g}:`);
+      group = g;
+    }
+    lines.push(`  ${r.target}: ${r.status.toUpperCase()}`);
+    if (r.change) lines.push(`    core vs Babylon:    ${figures(r.change)}`);
+    lines.push(`    Babylon vs Babylon: within a load ${figures(r.floor.within)}; across loads ${figures(r.floor.across)}`);
+    if (r.coreFloor || r.change) lines.push(`    core vs core:       ${figures(r.coreFloor)}`);
+    if (r.diff) lines.push(`    difference image:   ${r.diff}`);
+    for (const n of r.notes) lines.push(`    note: ${n}`);
+  }
+  const counts = {};
+  for (const r of run.rows) counts[r.status] = (counts[r.status] ?? 0) + 1;
+  lines.push("", `targets: ${Object.entries(counts).map(([k, v]) => `${v} ${k}`).join(", ") || "none"}`);
+  for (const p of run.problems) lines.push(`PROBLEM: ${p}`);
+  lines.push(run.problems.length ? `DONE WITH ${run.problems.length} PROBLEM(S)` : "DONE: every load ran; the rows above are recorded, not gated (CM1's exit check is judged at wave 4)");
+  return lines.join("\n") + "\n";
+}
