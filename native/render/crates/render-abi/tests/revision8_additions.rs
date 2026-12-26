@@ -826,8 +826,16 @@ fn every_new_constant_has_its_value() {
 fn the_exports_are_not_changed_here() {
     // `query_args_ptr` (#30) is declared with its body at C16's merge (the committed module, and the host's typing of
     // its exports, `CoreMemory.ts`, are the coordinator's): until then the core frame's last export is the last
+    // (layout revision 9 appended `texture_stage` and `texture_free` after it: `revision9_additions.rs`)
     let ts = typescript();
-    assert_eq!(EXPORTS.last().unwrap().name, "device_attach_null");
+    let at = EXPORTS
+        .iter()
+        .position(|e| e.name == "device_attach_null")
+        .unwrap();
+    assert_eq!(
+        EXPORTS[at + 1..].iter().map(|e| e.name).collect::<Vec<_>>(),
+        ["texture_stage", "texture_free"]
+    );
     assert!(
         !ts.contains("\n  query_args_ptr: \""),
         "not in EXPORT_CLASS"

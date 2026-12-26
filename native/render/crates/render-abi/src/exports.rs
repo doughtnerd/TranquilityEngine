@@ -138,6 +138,11 @@ pub const EXPORTS: &[ExportDesc] = &[
     export("draw_log", Class::A0),
     // The null build's attach (seam T15): gives the core a new null device, which allocates
     export("device_attach_null", Class::A2),
+    // Layout revision 9: the material textures (task C15's texture half; `render-wasm/src/exports/textures.rs` gives
+    // their bodies at its merge). The address of a staging area for one level `texture_write` then names (may grow the
+    // memory: A1), and the end of a texture (destroyed on the device: A2)
+    export("texture_stage", Class::A1),
+    export("texture_free", Class::A2),
 ];
 
 /// The TypeScript for [`EXPORTS`], appended to the generated file: every export's class, and `MAY_GROW`.

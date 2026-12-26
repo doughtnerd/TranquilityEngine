@@ -8,8 +8,10 @@
 //! layouts with a colour (`MESH_VERTEX_LAYOUT_*` 4 to 7, `mesh_vertex_layout::has_color`); `#4` `Material.uv_rotation`;
 //! `#5` `LodGroup.level`, `#6` `LodGroup.hidden` with the `HIDDEN_*` constants; `#7` `DrawLogEntry.viewport` with
 //! `draw_log_flags::VIEWPORT_SET`, `#8` `DrawLogEntry.scissor` with `SCISSOR_SET` (appended: the record grows from 40
-//! bytes to 80). Revision 9 adds no record, table, flag set or export; `Diagnostics.shaders_made` is revision 7's
-//! word, filled from revision 9 on (`render-core`'s tests).
+//! bytes to 80); `#9` the material textures' `TEXTURE_FORMAT_*` and `TEXTURE_GENERATE_MIPS`, `#10` the exports
+//! `texture_stage` (A1) and `texture_free` (A2), appended (their bodies come with task C15's merge). Revision 9 adds no
+//! record, table or flag set; `Diagnostics.shaders_made` is revision 7's word, filled from revision 9 on
+//! (`render-core`'s tests).
 
 #[path = "../../../../common/wire/tests/support/c_check.rs"]
 mod c_check;
@@ -19,8 +21,8 @@ use std::collections::BTreeMap;
 use myco_wire::gen::c::header;
 use myco_wire::gen::{camel, outputs, screaming};
 use myco_wire::{Heat, Scalar, TableDesc, WireRecord, Writer};
-use render_abi::exports::write_typescript;
-use render_abi::tables::{draw_log_flags, hidden, mesh_vertex_layout, tone_curve};
+use render_abi::exports::{write_typescript, Class, EXPORTS};
+use render_abi::tables::{draw_log_flags, hidden, mesh_vertex_layout, texture_format, tone_curve};
 use render_abi::{
     Diagnostics, DrawLogEntry, FrameSettings, LodGroup, Material, View, ViewRequest, CONSTS, FAMILY,
 };
@@ -171,6 +173,9 @@ const CONSTANTS: &[(u32, &str, u32)] = &[
     (6, "HIDDEN_SEEN", 0),
     (6, "HIDDEN_OFF_SCREEN", 1),
     (6, "HIDDEN_OCCLUDED", 2),
+    (9, "TEXTURE_FORMAT_RGBA8_SRGB", 1),
+    (9, "TEXTURE_FORMAT_RGBA8", 2),
+    (9, "TEXTURE_GENERATE_MIPS", 0),
 ];
 
 #[test]
@@ -427,4 +432,35 @@ fn the_draw_log_entry_appends_the_viewport_and_the_scissor() {
     assert_eq!(&bytes[48..52], &640.0f32.to_le_bytes());
     assert_eq!(&bytes[72..76], &320u32.to_le_bytes());
     assert_eq!(DrawLogEntry::decode(&bytes), Ok(draw));
+}
+
+#[test]
+fn the_texture_exports_are_appended_with_their_classes() {
+    // #10: after the core frame's last, in this order, and in the generated `EXPORT_CLASS` and `MAY_GROW`
+    let at = EXPORTS
+        .iter()
+        .position(|e| e.name == "device_attach_null")
+        .unwrap();
+    let tail: Vec<(&str, Class)> = EXPORTS[at + 1..]
+        .iter()
+        .map(|e| (e.name, e.class))
+        .collect();
+    assert_eq!(
+        tail,
+        [("texture_stage", Class::A1), ("texture_free", Class::A2)]
+    );
+    let ts = typescript();
+    assert!(
+        ts.contains("\n  texture_stage: \"A1\",\n") && ts.contains("\n  texture_free: \"A2\",\n")
+    );
+    assert!(ts.contains("\n  \"texture_stage\",\n") && ts.contains("\n  \"texture_free\",\n"));
+    // #9: the Rust constants the core's texture table takes
+    assert_eq!(
+        [
+            texture_format::RGBA8_SRGB,
+            texture_format::RGBA8,
+            texture_format::GENERATE_MIPS
+        ],
+        [1, 2, 0]
+    );
 }

@@ -86,7 +86,9 @@
 //! a packet section names) with [`tone_curve`]; the material's `uv_rotation`; the vertex layouts with a colour
 //! (`MESH_VERTEX_LAYOUT_*` 4 to 7, [`mesh_vertex_layout::has_color`]); the LOD group's `level` and `hidden`, the LOD
 //! stage's answer a group for the host, with [`hidden`]; the draw log's `DrawLogEntry.viewport` and `scissor` with
-//! their bits `draw_log_flags::VIEWPORT_SET` and `SCISSOR_SET` (the record grows from 40 bytes to 80). `Diagnostics.shaders_made` (revision 7's) is filled from it
+//! their bits `draw_log_flags::VIEWPORT_SET` and `SCISSOR_SET` (the record grows from 40 bytes to 80); the material
+//! textures' `TEXTURE_FORMAT_*` and `TEXTURE_GENERATE_MIPS` ([`texture_format`]) and the exports `texture_stage` and
+//! `texture_free`. `Diagnostics.shaders_made` (revision 7's) is filled from it
 //! on. Every column, field and bit of revision 8 keeps its name, type, place and index.
 //!
 //! **Every table is held by the scene** (seam T3 gave it tables 14 to 18, revision 7 adds 19 and 20): its memory is
@@ -759,6 +761,19 @@ pub mod mesh_vertex_layout {
     pub const fn has_color(layout: u16) -> bool {
         layout <= POSITION_NORMAL_UV_COLOR && layout & COLOR != 0
     }
+}
+
+/// Revision 9. Values of `texture_alloc`'s `fmt` (`TEXTURE_FORMAT_*` in `CONSTS`), the formats of a material texture
+/// (`render-core/src/gpu/textures.rs`); `texture_alloc`'s `mips` takes [`texture_format::GENERATE_MIPS`] or the levels
+/// the host writes.
+pub mod texture_format {
+    /// `rgba8unorm-srgb`: a colour texture (base colour, emissive), decoded to linear when sampled.
+    pub const RGBA8_SRGB: u32 = 1;
+    /// `rgba8unorm`: a data texture (normals, metal and roughness), read as it is.
+    pub const RGBA8: u32 = 2;
+    /// `texture_alloc`'s `mips` for the full chain, made by the core on the GPU from level 0; `n` above it: `n` levels
+    /// the host writes.
+    pub const GENERATE_MIPS: u32 = 0;
 }
 
 /// Revision 9. Values of `View.tone_curve`: the curve the view's tone map draws with (`TONE_CURVE_*` in `CONSTS`).
@@ -3492,6 +3507,21 @@ pub const CONSTS: &[Const] = &[
         name: "HIDDEN_OFF_SCREEN",
         value: hidden::OFF_SCREEN as u32,
         doc: "Revision 9. `LodGroup.hidden`: outside the main view's frustum.",
+    },
+    Const {
+        name: "TEXTURE_FORMAT_RGBA8_SRGB",
+        value: texture_format::RGBA8_SRGB,
+        doc: "Revision 9. `texture_alloc`'s `fmt`: rgba8unorm-srgb, a colour texture (base colour, emissive).",
+    },
+    Const {
+        name: "TEXTURE_FORMAT_RGBA8",
+        value: texture_format::RGBA8,
+        doc: "Revision 9. `texture_alloc`'s `fmt`: rgba8unorm, a data texture (normals, metal and roughness).",
+    },
+    Const {
+        name: "TEXTURE_GENERATE_MIPS",
+        value: texture_format::GENERATE_MIPS,
+        doc: "Revision 9. `texture_alloc`'s `mips`: the full chain, made by the core on the GPU from level 0 (n above 0: n levels the host writes).",
     },
     Const {
         name: "HIDDEN_OCCLUDED",

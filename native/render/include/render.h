@@ -23,7 +23,7 @@ extern "C" {
 #define RENDER_FAMILY_ID 32u
 #define RENDER_FAMILY_VERSION 1u
 /** The 32-bit FNV-1a hash of every descriptor below; the core's abi_version() returns the same number. */
-#define RENDER_ABI_VERSION 0x90bb1c1cu
+#define RENDER_ABI_VERSION 0xfede68a0u
 /** The header every record starts with: the opcode (uint16_t, the family id in the high byte), then the family's version (uint16_t). */
 #define RENDER_WIRE_HEADER_BYTES 4u
 #define RENDER_WIRE_HEADER_OPCODE 0u
@@ -582,6 +582,15 @@ typedef char render_check_scalars[(sizeof(float) == 4 && sizeof(double) == 8 && 
 
 /** Revision 9. `LodGroup.hidden`: outside the main view's frustum. */
 #define RENDER_HIDDEN_OFF_SCREEN 1u
+
+/** Revision 9. `texture_alloc`'s `fmt`: rgba8unorm-srgb, a colour texture (base colour, emissive). */
+#define RENDER_TEXTURE_FORMAT_RGBA8_SRGB 1u
+
+/** Revision 9. `texture_alloc`'s `fmt`: rgba8unorm, a data texture (normals, metal and roughness). */
+#define RENDER_TEXTURE_FORMAT_RGBA8 2u
+
+/** Revision 9. `texture_alloc`'s `mips`: the full chain, made by the core on the GPU from level 0 (n above 0: n levels the host writes). */
+#define RENDER_TEXTURE_GENERATE_MIPS 0u
 
 /** Revision 9. `LodGroup.hidden`: occluded in the main view. */
 #define RENDER_HIDDEN_OCCLUDED 2u

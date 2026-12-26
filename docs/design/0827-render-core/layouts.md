@@ -6,7 +6,7 @@ written into it in the commit that makes it. This text was written by task C19 f
 layout revision 7 (`ABI_VERSION` `0x6ef91016`), and brought to **layout revision 8** by task C16 (`0x28a6d418`),
 amended in place by wave 1's review (the material's `f0_factor`; nothing read revision 8 yet):
 `ABI_VERSION` `0xd0f4312b`; then to **layout revision 9** by the core frame's wave 3 (section 10):
-`ABI_VERSION` `0x90bb1c1c`.
+`ABI_VERSION` `0xfede68a0`.
 
 - **Authority.** The declarations in `native/render/crates/render-abi/src/tables.rs` (and `exports.rs`) are the
   layout; the generated `src/engine/render/core/abi.generated.ts` and `native/render/include/render.h` are written
@@ -1341,6 +1341,9 @@ Each set's bits, by bit number; `Value` is the mask (`1 << bit`). A set's width 
 | `TONE_CURVE_NEUTRAL` | 3 | 9 |
 | `HIDDEN_SEEN` | 0 | 9 |
 | `HIDDEN_OFF_SCREEN` | 1 | 9 |
+| `TEXTURE_FORMAT_RGBA8_SRGB` | 1 | 9 |
+| `TEXTURE_FORMAT_RGBA8` | 2 | 9 |
+| `TEXTURE_GENERATE_MIPS` | 0 | 9 |
 | `HIDDEN_OCCLUDED` | 2 | 9 |
 
 ## 6. Exports
@@ -1413,6 +1416,8 @@ Each set's bits, by bit number; `Value` is the mask (`1 << bit`). A set's width 
 | `warm_progress` | A0 |
 | `draw_log` | A0 |
 | `device_attach_null` | A2 |
+| `texture_stage` | A1 |
+| `texture_free` | A2 |
 
 
 ## 7. The blocks the exports write (not declared as tables or records)
@@ -1551,7 +1556,7 @@ earlier revisions' tests stands as it was.
 ## 10. Revision 9
 
 The core frame's wave 3 ([its section "Layout revision 9"](../../plans/2026-12-core-frame-wave3.md); `ABI_VERSION`
-`0xd0f4312b` → `0x90bb1c1c`). It only adds: every column, field and bit of revision 8 keeps its name, type, place and
+`0xd0f4312b` → `0xfede68a0`). It only adds: every column, field and bit of revision 8 keeps its name, type, place and
 index; one record grew at its end (the draw log's entry). What the wave's passes and the scripts' answers read that revision 8 lacked:
 
 - **The view's tone map.** Two columns after `present_surface` (30 and 31, cold, the host's): `tone_curve` (one of
@@ -1585,6 +1590,16 @@ index; one record grew at its end (the draw log's entry). What the wave's passes
   to 80; each is read only with its bit in the record's `flags`, `draw_log_flags::VIEWPORT_SET` (bit 2) and
   `SCISSOR_SET` (bit 3). The null device's log fills them (a later merge); a test then sees which part of the target
   each view's draw covered.
+- **The material textures** (task C15's texture half, `render-core/src/gpu/textures.rs`; the exports' bodies are
+  `render-wasm/src/exports/textures.rs`, merged after this revision). `texture_alloc(w, h, d, fmt, mips) -> handle`
+  (A2): `d` 1; `fmt` one of `TEXTURE_FORMAT_RGBA8_SRGB` (1, a colour texture: base colour, emissive) and
+  `TEXTURE_FORMAT_RGBA8` (2, a data texture: normals, metal and roughness); `mips` `TEXTURE_GENERATE_MIPS` (0: the
+  full chain, made by the core on the GPU from level 0) or `n` (the `n` levels the host writes); 0 when refused. Then
+  per level the host writes, **`texture_stage(len) -> address`** (A1, appended): `len` bytes of the module's memory
+  for one level, valid until the next `texture_stage`, `texture_write` or `texture_free`, 0 when refused;
+  `texture_write(tex, mip, ptr, len)` (A2): the level's texels, rows top to bottom as sampled, `width × 4` bytes a
+  row. Last **`texture_free(tex) -> status`** (A2, appended): destroys the texture, its slot goes to a later one with
+  a new generation; `NotInitialised` without a core, `BadArgument` for a handle not live, `Ok`.
 - **`Diagnostics.shaders_made`** (revision 7's word) is filled from this revision on: the shader modules the pipeline
   manager made since start (the core frame's passes; the hybrid frame's cascade pass keeps its own, not counted).
 

@@ -5,7 +5,7 @@
 export const ABI_FAMILY = { name: "render", id: 32, version: 1 } as const;
 
 /** The 32-bit FNV-1a hash of every descriptor below (api-and-models.md section 4.1). The module's `abi_version()` returns the same number. */
-export const ABI_VERSION = 0x90bb1c1c;
+export const ABI_VERSION = 0xfede68a0;
 
 /** The header every record starts with: the opcode (`u16`, the family id in the high byte), then the family's version (`u16`). */
 export const WIRE_HEADER = { bytes: 4, opcode: 0, version: 2 } as const;
@@ -648,6 +648,15 @@ export const HIDDEN_SEEN = 0;
 
 /** Revision 9. `LodGroup.hidden`: outside the main view's frustum. */
 export const HIDDEN_OFF_SCREEN = 1;
+
+/** Revision 9. `texture_alloc`'s `fmt`: rgba8unorm-srgb, a colour texture (base colour, emissive). */
+export const TEXTURE_FORMAT_RGBA8_SRGB = 1;
+
+/** Revision 9. `texture_alloc`'s `fmt`: rgba8unorm, a data texture (normals, metal and roughness). */
+export const TEXTURE_FORMAT_RGBA8 = 2;
+
+/** Revision 9. `texture_alloc`'s `mips`: the full chain, made by the core on the GPU from level 0 (n above 0: n levels the host writes). */
+export const TEXTURE_GENERATE_MIPS = 0;
 
 /** Revision 9. `LodGroup.hidden`: occluded in the main view. */
 export const HIDDEN_OCCLUDED = 2;
@@ -3628,6 +3637,8 @@ export const EXPORT_CLASS = {
   warm_progress: "A0",
   draw_log: "A0",
   device_attach_null: "A2",
+  texture_stage: "A1",
+  texture_free: "A2",
 } as const;
 
 /** The name of an export of the module. */
@@ -3669,4 +3680,6 @@ export const MAY_GROW = [
   "present_surface_release",
   "warm_request",
   "device_attach_null",
+  "texture_stage",
+  "texture_free",
 ] as const satisfies readonly ExportName[];
