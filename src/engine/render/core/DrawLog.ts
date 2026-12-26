@@ -9,7 +9,8 @@
  * (layout revision 8: the core's ids, not labels) into the argument block, oldest first, and drains the device's log
  * as it goes. {@link DrawLog.last} reads until the log is empty and keeps the draws of the newest frame: the core's
  * frame number (`FrameInputs.frame`, the World's `time.frameCount`), so draws of two frames given the same number (a
- * World redrawn without a step) are one frame's here.
+ * World redrawn without a step) are one frame's here. Layout revision 9 appends the viewport and scissor in force at
+ * the draw, each read only where its flag (`VIEWPORT_SET`, `SCISSOR_SET`) says the device recorded it.
  *
  * **Labels from ids.** A draw's `pass` is its pass's name (`PASS_NAME_*`: `geometry`, `colour`, `tonemap`, `present`,
  * `cascadesBefore`, `cascadesAfter`; another id is `pass <id>`, as `PassRecord.ts` names them). Its `pipeline` is the
@@ -58,6 +59,27 @@ export interface CoreDraw extends RenderDraw {
   readonly indexU32: boolean;
   /** The pass's place among its frame's passes, from 0: draws of one pass share it. */
   readonly passIndex: number;
+  /**
+   * The viewport in force at the draw (layout revision 9, `DrawLogEntry.viewport` with `VIEWPORT_SET`): pixels of the
+   * pass's target from the top left, and the depth range. Undefined: the pass's whole target.
+   */
+  readonly viewport?: CoreDrawViewport;
+  /** The scissor rectangle in force at the draw, pixels from the top left (`SCISSOR_SET`). Undefined: none. */
+  readonly scissor?: CoreDrawRect;
+}
+
+/** A rectangle in pixels of a pass's target, from the top left. */
+export interface CoreDrawRect {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+/** A draw's viewport: its rectangle and depth range. */
+export interface CoreDrawViewport extends CoreDrawRect {
+  readonly minDepth: number;
+  readonly maxDepth: number;
 }
 
 /** The argument block's size (`render-wasm`'s `ARGS_BYTES`): the records one call copies at most. */
@@ -128,6 +150,22 @@ export class DrawLog {
         const passName = data.getUint32(r + f.passName.offset, true);
         const pipelineKey = data.getUint32(r + f.pipelineKey.offset, true);
         const flags = data.getUint16(r + f.flags.offset, true);
+        const v = r + f.viewport.offset, sc = r + f.scissor.offset;
+        const viewport: CoreDrawViewport | undefined =
+          (flags & DRAW_LOG_FLAGS.VIEWPORT_SET) === 0
+            ? undefined
+            : {
+                x: data.getFloat32(v, true),
+                y: data.getFloat32(v + 4, true),
+                width: data.getFloat32(v + 8, true),
+                height: data.getFloat32(v + 12, true),
+                minDepth: data.getFloat32(v + 16, true),
+                maxDepth: data.getFloat32(v + 20, true),
+              };
+        const scissor: CoreDrawRect | undefined =
+          (flags & DRAW_LOG_FLAGS.SCISSOR_SET) === 0
+            ? undefined
+            : { x: data.getUint32(sc, true), y: data.getUint32(sc + 4, true), width: data.getUint32(sc + 8, true), height: data.getUint32(sc + 12, true) };
         newest!.push({
           pass: passLabel(passName),
           pipeline: pipelineLabel(pipelineKey),
@@ -142,6 +180,8 @@ export class DrawLog {
           indexed: (flags & DRAW_LOG_FLAGS.INDEXED) !== 0,
           indexU32: (flags & DRAW_LOG_FLAGS.INDEX_U32) !== 0,
           passIndex: data.getUint16(r + f.passIndex.offset, true),
+          viewport,
+          scissor,
         });
       }
       if (n < RECORDS_A_CALL) break;
