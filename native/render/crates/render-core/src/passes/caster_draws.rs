@@ -17,13 +17,15 @@
 //!
 //! **A kind's data** (`kinds::data`, ruling R111). A record of a kind with data of its own draws with a group 2 of
 //! its kind's layout: the worlds and the fades (its kind's buffers, or the pass's own for instances of the casters
-//! stage's), then the kind's buffers at bindings 8 on ([`KindData`], [`ready_with`]).
+//! stage's), then the kind's buffers at bindings 8 on ([`Instances`], [`ready`]). Both passes' own entries of the
+//! group are the same ([`instance_entries`]).
 
 use alloc::vec::Vec;
 
-use render_abi::tables::caster_key;
+use render_abi::tables::{caster_key, gpu};
 use render_device::{
-    BindGroupId, BindGroupLayoutId, BindingResource, BufferId, Device, PassCommand, PipelineId,
+    shader_stage, BindGroupId, BindGroupLayoutEntry, BindingResource, BindingType, BufferId,
+    Device, PassCommand, PipelineId,
 };
 
 use super::kinds::tables::CasterTables;
@@ -182,25 +184,50 @@ impl Ready {
     }
 }
 
-/// The pass's own instances, for [`ready`]: the group a row starts with, the layout it was made with (binding 0 the
-/// world matrices, binding 1 the fades), the pass's fades, and the label a group over a kind's buffers gets.
+/// Group 2's own entries in both shadow passes: the world matrices and the fades, read by the vertex stage. The two
+/// storage buffers the caster templates bind themselves (`kinds::data`, "The limit").
+pub(super) const fn instance_entries() -> [BindGroupLayoutEntry; 2] {
+    const fn storage(min_size: u64) -> BindingType {
+        BindingType::StorageBuffer {
+            read_only: true,
+            dynamic_offset: false,
+            min_size,
+        }
+    }
+    [
+        BindGroupLayoutEntry {
+            binding: 0,
+            visibility: shader_stage::VERTEX,
+            ty: storage(gpu::INSTANCE_WORLD_BYTES as u64),
+        },
+        BindGroupLayoutEntry {
+            binding: 1,
+            visibility: shader_stage::VERTEX,
+            ty: storage(gpu::INSTANCE_FADE_BYTES as u64),
+        },
+    ]
+}
+const _: () = assert!(instance_entries().len() <= data::OWN_STORAGE_MOST);
+
+/// The pass's own instances, for [`ready`]: the group a row starts with (the pass's worlds at binding 0 and its fades
+/// at binding 1), group 2's layout for each key kind (the pass's own, then the kind's data: `kinds::data`), the
+/// pass's worlds and fades, which a group made for a record binds where the record names none of its kind's, and the
+/// label such a group gets.
 #[derive(Clone, Copy)]
 pub(super) struct Instances<'a> {
     pub group: BindGroupId,
-    pub layout: BindGroupLayoutId,
+    pub layouts: &'a data::Groups,
+    pub worlds: Option<PooledBuffer>,
     pub fades: Option<PooledBuffer>,
     pub label: Label<'a>,
 }
 
-/// A shadow pass's own of the kinds' data (`kinds::data`), for [`ready_with`]: its group 2 layout for each key kind,
-/// and its own world matrices, which a record with data whose instances are the casters stage's draws from.
-#[derive(Clone, Copy)]
-pub(super) struct KindData<'a> {
-    pub groups: &'a data::Groups,
-    pub worlds: Option<PooledBuffer>,
-}
-
-/// [`ready_with`] for a pass that binds no kind's data: a record that names data is left out.
+/// Finds what `record` draws with in the shadow row whose graph pass is `pass`: its mesh's buffers (or its kind's
+/// own), its stream, the group of its instances (with its kind's data, of its kind's layout: `own.layouts`) and its
+/// indirect arguments. `None` leaves the caster out (the row is then not whole): a mesh not committed yet, of
+/// another layout than the record states or without a stream the record's mask names, a record of buffers of its
+/// kind's own that names a mesh stream, an index range past the mesh's, a buffer the pass does not have (one of its
+/// kind's data the record does not name is one), a kind whose data layout was refused.
 pub(super) fn ready<D: Device>(
     buffers: &Buffers,
     frame: &mut CoreFrame<'_, D>,
@@ -208,40 +235,8 @@ pub(super) fn ready<D: Device>(
     own: &Instances<'_>,
     record: &DrawRecord,
 ) -> Option<Ready> {
-    ready_of(buffers, frame, pass, own, None, record)
-}
-
-/// Finds what `record` draws with in the shadow row whose graph pass is `pass`: its mesh's buffers (or its kind's
-/// own), its stream, the group of its instances (with its kind's data, of its kind's layout: `kinds`) and its
-/// indirect arguments. `None` leaves the caster out (the row is then not whole): a mesh not committed yet, of
-/// another layout than the record states or without a stream the record's mask names, a record of buffers of its
-/// kind's own that names a mesh stream, an index range past the mesh's, a buffer the pass does not have (one of its
-/// kind's data the record does not name is one), a kind whose data layout was refused.
-pub(super) fn ready_with<D: Device>(
-    buffers: &Buffers,
-    frame: &mut CoreFrame<'_, D>,
-    pass: PassId,
-    own: &Instances<'_>,
-    kinds: &KindData<'_>,
-    record: &DrawRecord,
-) -> Option<Ready> {
-    ready_of(buffers, frame, pass, own, Some(kinds), record)
-}
-
-fn ready_of<D: Device>(
-    buffers: &Buffers,
-    frame: &mut CoreFrame<'_, D>,
-    pass: PassId,
-    own: &Instances<'_>,
-    kinds: Option<&KindData<'_>>,
-    record: &DrawRecord,
-) -> Option<Ready> {
     // group 2 as the record's kind has it: the layout, and how many buffers of the kind's it binds
-    let (layout, kind_buffers) = match kinds {
-        Some(kinds) => kinds.groups.of(record.kind)?,
-        None if record.data[0].is_none() => (own.layout, 0),
-        None => return None,
-    };
+    let (layout, kind_buffers) = own.layouts.of(record.kind)?;
     let (vertex, index, mesh_streams) = match record.geometry() {
         kinds::Geometry::Mesh { row, handle } => {
             let mesh = frame.geometry.get(row, handle)?;
@@ -298,7 +293,7 @@ fn ready_of<D: Device>(
     if !record.instance_buffers[0].is_none() || kind_buffers != 0 {
         // the worlds: the kind's own buffer, or the pass's beside the kind's data
         let worlds = if record.instance_buffers[0].is_none() {
-            kinds?.worlds?
+            own.worlds?
         } else {
             buffers.resolve(record.instance_buffers[0], &targets)?
         };

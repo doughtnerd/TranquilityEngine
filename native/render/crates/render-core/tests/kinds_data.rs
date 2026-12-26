@@ -3,8 +3,8 @@
 //! `frame::execute_frame_with`) and no pass file knowing it:
 //!
 //! - a kind whose chunks read a storage buffer at binding 8 of group 2, a buffer of the graph its own kernel writes,
-//!   draws in the geometry pass, the colour pass and the cascade caster with the pass's instances and its buffer in
-//!   one group, with a layout of its own, after its kernel;
+//!   draws in the geometry pass, the colour pass and both casters (the cascades; the spot and point maps) with the
+//!   pass's instances and its buffer in one group, with a layout of its own, after its kernel;
 //! - kinds that state different data in one pass draw with distinct layouts and distinct keys, kinds that state the
 //!   same share one layout, and a kind that states none draws with the layout every draw had;
 //! - a kind that states more than the limit fails the frame by name;
@@ -15,7 +15,9 @@ mod gbuffer_host;
 #[macro_use]
 mod kinds_host;
 
-use kinds_host::{variant_of, Kernel, Made, Scene, CASCADE, COLOUR, CUBE_INDICES, GEOMETRY};
+use kinds_host::{
+    variant_of, Kernel, Made, Scene, CASCADE, COLOUR, CUBE_INDICES, GEOMETRY, POINT, SPOT,
+};
 use render_abi::tables::{caster_key, mesh_vertex_layout};
 use render_core::gpu::{Label, PooledBuffer};
 use render_core::graph::{BufferDecl, GraphError, GraphErrorKind, PassWork};
@@ -147,7 +149,18 @@ fn first_at(order: &[&str], label: &str) -> usize {
 
 /// The scene passes, and the caster passes whose group 2 a kind's data is in.
 const SCENE_PASSES: [&str; 2] = [GEOMETRY, COLOUR];
-const CASTER_PASSES: [&str; 1] = [CASCADE];
+const CASTER_PASSES: [&str; 3] = [CASCADE, SPOT, POINT];
+
+/// Every pass that draws records: its label, the label its family's layouts of a kind's group 2 are made under, and
+/// the bindings of the family's own entries of the group (the scene passes' instance records; the casters' worlds
+/// and fades).
+const PASSES: [(&str, &str, &[u32]); 5] = [
+    (GEOMETRY, "gbuffer/layout/kind", &[0]),
+    (COLOUR, "gbuffer/layout/kind", &[0]),
+    (CASCADE, "shadows/layout/kind", &[0, 1]),
+    (SPOT, "localShadows/layout/kind", &[0, 1]),
+    (POINT, "localShadows/layout/kind", &[0, 1]),
+];
 
 // --- Swayed: a buffer of the graph its kernel writes, read by its vertex stage in every pass ------------------------
 
@@ -275,7 +288,7 @@ impl Kind for Swayed {
 }
 
 #[test]
-fn a_kind_reads_a_buffer_its_kernel_wrote_at_binding_8_of_the_instances_group_in_the_scene_passes_and_the_cascades() {
+fn a_kind_reads_a_buffer_its_kernel_wrote_at_binding_8_of_the_instances_group_in_the_scene_passes_and_both_casters() {
     let mut scene = Scene::new();
     let mut kinds: render_core::kinds![Swayed; BuiltIn] = And(
         Swayed {
@@ -287,12 +300,13 @@ fn a_kind_reads_a_buffer_its_kernel_wrote_at_binding_8_of_the_instances_group_in
     assert!(kinds.reserve(&scene.host.capacities));
     // the special batch stands still: its casters are in each shadow map's first drawing, read a frame at a time
     // (a group no draw has used for some frames is given back)
-    let mut casters = (0, 0);
+    let mut casters = [(0, 0); CASTER_PASSES.len()];
     let mut frame_checked = |scene: &mut Scene| {
         let log = scene.device.inner.take_log();
-        let (drawn, compared) = swayed_casters(scene, &log);
-        casters.0 += drawn;
-        casters.1 += compared;
+        for (at, (drawn, compared)) in swayed_casters(scene, &log).into_iter().enumerate() {
+            casters[at].0 += drawn;
+            casters[at].1 += compared;
+        }
         log
     };
     scene.end(&mut kinds);
@@ -303,9 +317,12 @@ fn a_kind_reads_a_buffer_its_kernel_wrote_at_binding_8_of_the_instances_group_in
     }
     scene.frame(&mut kinds);
     let log = &frame_checked(&mut scene);
-    assert!(casters.0 > 0, "the kind's casters were drawn");
-    assert!(casters.1 > 0, "beside a mesh kind's");
+    for (label, (drawn, compared)) in CASTER_PASSES.into_iter().zip(casters) {
+        assert!(drawn > 0, "{label}: the kind's casters were drawn");
+        assert!(compared > 0, "{label}: beside a mesh kind's");
+    }
     assert_eq!(made_layouts(&scene, "shadows/layout/kind"), 1);
+    assert_eq!(made_layouts(&scene, "localShadows/layout/kind"), 1);
 
     // the scene passes: the special batch by the kind, the mover and the floor by the mesh kind
     let mut shared = Vec::new();
@@ -374,10 +391,12 @@ fn a_kind_reads_a_buffer_its_kernel_wrote_at_binding_8_of_the_instances_group_in
 
 /// Checks [`Swayed`]'s casters in the frame whose log is `log`, while their groups are alive: each reads the pass's
 /// own worlds and fades and the kind's offsets in one group of the kind's layout, after the kernel that writes
-/// them. Returns how many there were, and how many were compared with a mesh kind's caster of the same pass.
-fn swayed_casters(scene: &Scene, log: &DrawLog) -> (usize, usize) {
-    let (mut drawn, mut compared) = (0, 0);
-    for label in CASTER_PASSES {
+/// them. Returns, for each of [`CASTER_PASSES`], how many there were and how many were compared with a mesh kind's
+/// caster of the same pass.
+fn swayed_casters(scene: &Scene, log: &DrawLog) -> [(usize, usize); CASTER_PASSES.len()] {
+    let mut counts = [(0, 0); CASTER_PASSES.len()];
+    for (at, label) in CASTER_PASSES.into_iter().enumerate() {
+        let (mut drawn, mut compared) = (0, 0);
         let all = draws_of(&[log], label);
         let (swayed, plain): (Vec<&Drawn>, Vec<&Drawn>) = all
             .iter()
@@ -420,8 +439,9 @@ fn swayed_casters(scene: &Scene, log: &DrawLog) -> (usize, usize) {
             assert_eq!(made[..2], entries(scene, own[2])[..], "{label}");
             assert_ne!(key_of(scene, draw.pipeline), key_of(scene, mesh.pipeline), "{label}");
         }
+        counts[at] = (drawn, compared);
     }
-    (drawn, compared)
+    counts
 }
 
 // --- Reader: buffers the kind holds, as many as it states; from buffers of its own ----------------------------------
@@ -559,7 +579,22 @@ fn reader<'a>(logs: &[&'a DrawLog], label: &'a str, count: u32) -> Option<&'a Dr
         .find(|draw| draw.count == count)
 }
 
-type Readers = render_core::kinds![Reader<48>; render_core::kinds![Reader<49>; render_core::kinds![Reader<50>; render_core::kinds![Reader<51>; BuiltIn]]]];
+/// The draws of `counts` indices, each the last of its count, in the last device pass labelled `label` that has
+/// every one of them.
+fn together<'a>(logs: &[&'a DrawLog], label: &str, counts: &[u32]) -> Option<Vec<&'a Drawn>> {
+    logs.iter()
+        .rev()
+        .flat_map(|log| log.passes.iter().rev())
+        .filter(|pass| pass.label == label)
+        .find_map(|pass| {
+            counts
+                .iter()
+                .map(|&count| pass.draws.iter().rev().find(|draw| draw.count == count))
+                .collect()
+        })
+}
+
+type Readers =render_core::kinds![Reader<48>; render_core::kinds![Reader<49>; render_core::kinds![Reader<50>; render_core::kinds![Reader<51>; BuiltIn]]]];
 
 #[test]
 fn kinds_with_different_data_draw_with_distinct_layouts_and_keys_and_kinds_with_the_same_share_a_layout() {
@@ -582,18 +617,16 @@ fn kinds_with_different_data_draw_with_distinct_layouts_and_keys_and_kinds_with_
     let logs = [&warm, log];
 
     let both = shader_stage::VERTEX | shader_stage::FRAGMENT;
-    for (label, family, own_entries) in [
-        (GEOMETRY, "gbuffer/layout/kind", 1usize),
-        (COLOUR, "gbuffer/layout/kind", 1),
-        (CASCADE, "shadows/layout/kind", 2),
-    ] {
+    for (label, family, own_bindings) in PASSES {
+        let own_entries = own_bindings.len();
         let scene_pass = own_entries == 1;
-        let draw = |count| reader(&logs, label, count).unwrap_or_else(|| panic!("{label}: {count}"));
-        let (one_drawn, two_drawn, same_drawn, none_drawn) = (draw(6), draw(9), draw(12), draw(15));
-        let mesh = reader(&logs, label, CUBE_INDICES).expect("a mesh kind's cube");
+        // the four kinds' draws and a mesh kind's cube, of one device pass
+        let drawn = together(&logs, label, &[6, 9, 12, 15, CUBE_INDICES])
+            .unwrap_or_else(|| panic!("{label}: every kind drawn in one pass"));
+        let (one_drawn, two_drawn, same_drawn, none_drawn, mesh) =
+            (drawn[0], drawn[1], drawn[2], drawn[3], drawn[4]);
 
         // each kind its own pipeline and key
-        let drawn = [one_drawn, two_drawn, same_drawn, none_drawn, mesh];
         for (at, a) in drawn.iter().enumerate() {
             for b in &drawn[at + 1..] {
                 assert_ne!(a.pipeline, b.pipeline, "{label}");
@@ -635,8 +668,7 @@ fn kinds_with_different_data_draw_with_distinct_layouts_and_keys_and_kinds_with_
                 reader_worlds.id
             }
         };
-        let own_bindings: Vec<u32> = (0..own_entries as u32).collect();
-        let with = |more: &[u32]| [&own_bindings[..], more].concat();
+        let with = |more: &[u32]| [own_bindings, more].concat();
         assert_eq!(bindings(&scene, one_drawn, 2), with(&[8]), "{label}");
         assert_eq!(bindings(&scene, two_drawn, 2), with(&[8, 9]), "{label}");
         assert_eq!(bindings(&scene, same_drawn, 2), with(&[8]), "{label}");
@@ -666,9 +698,22 @@ fn kinds_with_different_data_draw_with_distinct_layouts_and_keys_and_kinds_with_
         assert_eq!(text.contains("kind_surface(in, front, &surface)"), scene_pass, "{label}");
         assert!(!scene.device.module_text(none_drawn.pipeline).contains("@binding(8)"), "{label}");
     }
+    // a point face drawn over its kept layer has a fourth group (the layer): group 2 is still the kind's
+    let over: Vec<&Drawn> = draws_of(&logs, POINT)
+        .into_iter()
+        .filter(|draw| draw.count == 9 && layouts(&scene, draw).len() == 4)
+        .collect();
+    assert!(!over.is_empty(), "a kind with data drawn over a kept face");
+    for draw in over {
+        let of_kind = layouts(&scene, draw);
+        assert_eq!(scene.device.layout(of_kind[2]).0, "localShadows/layout/kind");
+        assert_eq!(scene.device.layout(of_kind[3]).0, "localShadows/layout/kept");
+        assert_eq!(bindings(&scene, draw, 2), [0, 1, 8, 9]);
+    }
     // two statements among the four kinds: two layouts a family, whichever pass draws
     assert_eq!(made_layouts(&scene, "gbuffer/layout/kind"), 2);
     assert_eq!(made_layouts(&scene, "shadows/layout/kind"), 2);
+    assert_eq!(made_layouts(&scene, "localShadows/layout/kind"), 2);
 }
 
 #[test]
@@ -705,9 +750,10 @@ fn a_kind_with_no_data_makes_no_layout_and_draws_with_the_group_every_draw_had()
     }
     assert_eq!(labels(&scene), before);
     let log = scene.device.inner.log();
-    for label in [GEOMETRY, COLOUR, CASCADE] {
-        let drawn = reader(&[log], label, 15).unwrap_or_else(|| panic!("{label}: drawn"));
-        let mesh = reader(&[log], label, CUBE_INDICES).expect("a mesh kind's cube");
+    for (label, _, _) in PASSES {
+        let drawn = together(&[log], label, &[15, CUBE_INDICES])
+            .unwrap_or_else(|| panic!("{label}: drawn beside a mesh kind's cube"));
+        let (drawn, mesh) = (drawn[0], drawn[1]);
         assert_eq!(layouts(&scene, drawn), layouts(&scene, mesh), "{label}");
         assert_eq!(bindings(&scene, drawn, 2), bindings(&scene, mesh, 2), "{label}");
     }
@@ -756,17 +802,17 @@ fn a_kind_that_states_more_data_than_the_limit_fails_the_frame_by_name() {
     }
     let log = scene.device.inner.log();
     let both = shader_stage::VERTEX | shader_stage::FRAGMENT;
-    for (label, own_entries) in [(GEOMETRY, 1u32), (COLOUR, 1), (CASCADE, 2)] {
+    for (label, _, own) in PASSES {
+        let own_entries = own.len();
         let drawn = reader(&[log], label, 6).unwrap_or_else(|| panic!("{label}: drawn"));
-        let own: Vec<u32> = (0..own_entries).collect();
-        assert_eq!(bindings(&scene, drawn, 2), [&own[..], &[8, 9, 10, 11]].concat(), "{label}");
+        assert_eq!(bindings(&scene, drawn, 2), [own, &[8, 9, 10, 11]].concat(), "{label}");
         for at in 0..data::MOST {
             let binding = data::FIRST + at as u32;
             assert_eq!(bound(&scene, drawn, 2, binding), Some(kinds.0.buffers[at].id), "{label}");
         }
         let made = entries(&scene, layouts(&scene, drawn)[2]);
         let of_kind: Vec<(u32, u32, BindingType)> = (8..12).map(|b| data_entry(b, both)).collect();
-        assert_eq!(made[own_entries as usize..], of_kind[..], "{label}");
+        assert_eq!(made[own_entries..], of_kind[..], "{label}");
         // the storage buffers a stage reads, over the whole pipeline: inside WebGPU's default of eight
         for stage in [shader_stage::VERTEX, shader_stage::FRAGMENT] {
             let storage: usize = layouts(&scene, drawn)
@@ -798,7 +844,7 @@ fn a_record_that_leaves_a_stated_buffer_unnamed_is_left_out_and_one_that_names_m
         scene.frame(&mut kinds);
     }
     let log = scene.device.inner.take_log();
-    for label in [GEOMETRY, COLOUR, CASCADE] {
+    for (label, _, _) in PASSES {
         assert!(reader(&[&log], label, 6).is_none(), "{label}: a buffer short");
         assert!(reader(&[&log], label, CUBE_INDICES).is_some(), "{label}: the others draw");
     }
@@ -809,7 +855,7 @@ fn a_record_that_leaves_a_stated_buffer_unnamed_is_left_out_and_one_that_names_m
         scene.frame(&mut kinds);
     }
     let log = scene.device.inner.take_log();
-    for (label, own) in [(GEOMETRY, &[0][..]), (COLOUR, &[0]), (CASCADE, &[0, 1])] {
+    for (label, _, own) in PASSES {
         let drawn = reader(&[&log], label, 6).unwrap_or_else(|| panic!("{label}: drawn"));
         assert_eq!(bindings(&scene, drawn, 2), [own, &[8, 9]].concat(), "{label}");
     }
@@ -820,7 +866,7 @@ fn a_record_that_leaves_a_stated_buffer_unnamed_is_left_out_and_one_that_names_m
         scene.frame(&mut kinds);
     }
     let log = scene.device.inner.take_log();
-    for (label, own) in [(GEOMETRY, &[0][..]), (COLOUR, &[0]), (CASCADE, &[0, 1])] {
+    for (label, _, own) in PASSES {
         let drawn = reader(&[&log], label, 6).unwrap_or_else(|| panic!("{label}: drawn"));
         assert_eq!(bindings(&scene, drawn, 2), [own, &[8, 9]].concat(), "{label}");
         assert_eq!(bound(&scene, drawn, 2, 8), Some(kinds.0.buffers[0].id), "{label}");
@@ -838,7 +884,7 @@ fn a_new_device_gets_the_kinds_layouts_again_and_their_pipelines_are_described_w
     for _ in 0..WARM {
         scene.frame(&mut kinds);
     }
-    for label in [GEOMETRY, COLOUR, CASCADE] {
+    for (label, _, _) in PASSES {
         let log = scene.device.inner.log();
         assert!(reader(&[log], label, 6).is_some(), "{label}: drawn");
     }
@@ -853,12 +899,9 @@ fn a_new_device_gets_the_kinds_layouts_again_and_their_pipelines_are_described_w
     }
     assert_eq!(made_layouts(&scene, "gbuffer/layout/kind"), 1, "once on the new device");
     assert_eq!(made_layouts(&scene, "shadows/layout/kind"), 1, "once on the new device");
+    assert_eq!(made_layouts(&scene, "localShadows/layout/kind"), 1, "once on the new device");
     let log = scene.device.inner.log();
-    for (label, family) in [
-        (GEOMETRY, "gbuffer/layout/kind"),
-        (COLOUR, "gbuffer/layout/kind"),
-        (CASCADE, "shadows/layout/kind"),
-    ] {
+    for (label, family, _) in PASSES {
         let drawn = reader(&[log], label, 6).unwrap_or_else(|| panic!("{label}: drawn again"));
         let group2 = layouts(&scene, drawn)[2];
         assert_eq!(scene.device.layout(group2).0, family, "{label}: a layout this device made");

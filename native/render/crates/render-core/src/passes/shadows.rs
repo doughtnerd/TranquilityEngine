@@ -919,31 +919,6 @@ pub fn setup<K: Kinds>(
     fill_receiver(state, &c, frame, map_size, cascade_layers);
 }
 
-/// Group 2's own entries: the world matrices and the fades, read by the vertex stage. The two storage buffers the
-/// caster template binds itself (`kinds::data`, "The limit").
-const fn instance_entries() -> [BindGroupLayoutEntry; 2] {
-    const fn storage(min_size: u64) -> BindingType {
-        BindingType::StorageBuffer {
-            read_only: true,
-            dynamic_offset: false,
-            min_size,
-        }
-    }
-    [
-        BindGroupLayoutEntry {
-            binding: 0,
-            visibility: shader_stage::VERTEX,
-            ty: storage(gpu::INSTANCE_WORLD_BYTES as u64),
-        },
-        BindGroupLayoutEntry {
-            binding: 1,
-            visibility: shader_stage::VERTEX,
-            ty: storage(gpu::INSTANCE_FADE_BYTES as u64),
-        },
-    ]
-}
-const _: () = assert!(instance_entries().len() <= kinds::data::OWN_STORAGE_MOST);
-
 /// Makes the pass's layouts on `frame`'s device the first time it draws there (a new generation, whose keys `setup`
 /// asks for from the next frame). The ids of the device before are dead with it: nothing is destroyed here.
 fn attach<D: Device>(state: &mut ShadowsState, frame: &mut CoreFrame<'_, D>) -> Status {
@@ -984,7 +959,7 @@ fn attach<D: Device>(state: &mut ShadowsState, frame: &mut CoreFrame<'_, D>) -> 
             ty: BindingType::Sampler(SamplerBinding::Filtering),
         },
     ];
-    let instances = instance_entries();
+    let instances = caster_draws::instance_entries();
     let mut layouts = [BindGroupLayoutId::NULL; 3];
     for (at, (label, entries)) in [
         ("shadows/layout/view", &view[..]),
@@ -1382,10 +1357,11 @@ fn perform<D: Device>(
         return Status::Device;
     }
     // group 2 of the kinds with data of their own, beside the layouts of the same device
-    if !state
-        .kind_groups
-        .make(frame.device, "shadows/layout/kind", &instance_entries())
-    {
+    if !state.kind_groups.make(
+        frame.device,
+        "shadows/layout/kind",
+        &caster_draws::instance_entries(),
+    ) {
         return Status::Device;
     }
     // the records and the groups once a frame: the pass's first run uploads, a later run finds it done
@@ -1410,12 +1386,8 @@ fn perform<D: Device>(
     };
     let mut result = Ok(());
     let saved_held = frame.graph.history_valid(names::SHADOW_CASCADES_SAVED);
-    // the kinds' data: the pass's group 2 layouts, and its own worlds beside a kind's buffers
+    // group 2's layout for each key kind (`kinds::data`): the pass's own, then a kind's data
     let kind_groups = state.kind_groups;
-    let kind_data = caster_draws::KindData {
-        groups: &kind_groups,
-        worlds: state.buffers.worlds,
-    };
     for at in 0..state.steps.len() {
         let step = state.steps[at];
         // the rows of this run (`passes::schedule`: the passes the graph's order puts here)
@@ -1468,10 +1440,11 @@ fn perform<D: Device>(
         begin(&mut commands);
         // what the device pass has set: a draw sets only what differs
         let mut set = caster_draws::Bound::new(groups[1]);
-        // the pass's own instances, for a record whose instances are a buffer of its kind's
+        // the pass's own instances, for a record whose instances are a buffer of its kind's or whose kind has data
         let own = caster_draws::Instances {
             group: groups[1],
-            layout: state.layouts[2],
+            layouts: &kind_groups,
+            worlds: state.buffers.worlds,
             fades: state.buffers.fades,
             label: Label::new(NAME, "instances", "kind"),
         };
@@ -1487,14 +1460,9 @@ fn perform<D: Device>(
                 complete = false;
                 continue;
             }
-            let Some(ready) = caster_draws::ready_with(
-                &state.kind_buffers,
-                frame,
-                step.pass,
-                &own,
-                &kind_data,
-                &draw,
-            ) else {
+            let Some(ready) =
+                caster_draws::ready(&state.kind_buffers, frame, step.pass, &own, &draw)
+            else {
                 complete = false;
                 continue;
             };

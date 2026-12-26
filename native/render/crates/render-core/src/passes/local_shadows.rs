@@ -259,6 +259,9 @@ pub struct LocalShadowsState {
     generation: u32,
     /// The view's, the material's, the instances' and a point face's cache layer's.
     layouts: [BindGroupLayoutId; 4],
+    /// Group 2 of the kinds with data of their own (`kinds::data`): the worlds and the fades, then the kind's
+    /// buffers. Made with the layouts above, so of the same generation.
+    kind_groups: kinds::data::Groups,
     buffers: Buffers,
 
     steps: Vec<Step>,
@@ -314,6 +317,7 @@ impl Default for LocalShadowsState {
             epoch: 0,
             generation: 0,
             layouts: [BindGroupLayoutId::NULL; 4],
+            kind_groups: kinds::data::Groups::default(),
             buffers: Buffers::default(),
             steps: Vec::new(),
             draws: Vec::new(),
@@ -736,6 +740,8 @@ pub fn setup<K: Kinds>(
     state.instance_base = 0;
     state.instance_count = 0;
     state.deferred.clear();
+    // the data each kind states: before a key is asked for or a row drawn (`kinds::data`)
+    state.kind_groups.note(kinds);
     let rows = Rows::of(frame);
     let c = columns(&rows);
     // the casters stage's lists, for the kinds: none on a frame the stage published none
@@ -1003,11 +1009,6 @@ fn attach<D: Device>(state: &mut LocalShadowsState, frame: &mut CoreFrame<'_, D>
         return Status::Ok;
     }
     let both = shader_stage::VERTEX | shader_stage::FRAGMENT;
-    let storage = |min_size| BindingType::StorageBuffer {
-        read_only: true,
-        dynamic_offset: false,
-        min_size,
-    };
     let view = [BindGroupLayoutEntry {
         binding: 0,
         visibility: both,
@@ -1040,18 +1041,7 @@ fn attach<D: Device>(state: &mut LocalShadowsState, frame: &mut CoreFrame<'_, D>
             ty: BindingType::Sampler(SamplerBinding::Filtering),
         },
     ];
-    let instances = [
-        BindGroupLayoutEntry {
-            binding: 0,
-            visibility: shader_stage::VERTEX,
-            ty: storage(u64::from(gpu::INSTANCE_WORLD_BYTES)),
-        },
-        BindGroupLayoutEntry {
-            binding: 1,
-            visibility: shader_stage::VERTEX,
-            ty: storage(u64::from(gpu::INSTANCE_FADE_BYTES)),
-        },
-    ];
+    let instances = caster_draws::instance_entries();
     let kept = [BindGroupLayoutEntry {
         binding: 0,
         visibility: shader_stage::FRAGMENT,
@@ -1086,6 +1076,7 @@ fn attach<D: Device>(state: &mut LocalShadowsState, frame: &mut CoreFrame<'_, D>
     }
     state.epoch = epoch;
     state.layouts = layouts;
+    state.kind_groups.attach(layouts[2]);
     state.buffers = Buffers::default();
     state.generation = if state.generation + 1 >= key::GENERATIONS {
         1
@@ -1465,6 +1456,14 @@ fn perform<D: Device>(
     if attach(state, frame) != Status::Ok {
         return Status::Device;
     }
+    // group 2 of the kinds with data of their own, beside the layouts of the same device
+    if !state.kind_groups.make(
+        frame.device,
+        "localShadows/layout/kind",
+        &caster_draws::instance_entries(),
+    ) {
+        return Status::Device;
+    }
     // the records and the groups once a frame: the pass's first run uploads, a later run finds it done
     if state.uploaded != state.serial {
         state.uploaded = state.serial;
@@ -1489,6 +1488,8 @@ fn perform<D: Device>(
     // whether each class's point cache holds what earlier frames saved
     let saved_held: [bool; names::POINT_CLASSES] =
         core::array::from_fn(|class| frame.graph.history_valid(names::SHADOW_POINT_SAVED[class]));
+    // group 2's layout for each key kind (`kinds::data`): the pass's own, then a kind's data
+    let kind_groups = state.kind_groups;
     for at in 0..state.steps.len() {
         let step = state.steps[at];
         // the rows of this run (`passes::schedule`: the passes the graph's order puts here)
@@ -1620,10 +1621,11 @@ fn perform<D: Device>(
         let mut commands = core::mem::take(&mut state.commands);
         begin(&mut commands);
         let mut set = caster_draws::Bound::new(groups[1]);
-        // the pass's own instances, for a record whose instances are a buffer of its kind's
+        // the pass's own instances, for a record whose instances are a buffer of its kind's or whose kind has data
         let own = caster_draws::Instances {
             group: groups[1],
-            layout: state.layouts[2],
+            layouts: &kind_groups,
+            worlds: state.buffers.worlds,
             fades: state.buffers.fades,
             label: Label::new(NAME, "instances", "kind"),
         };
@@ -1811,10 +1813,15 @@ impl LocalShadowsState {
             blend: None,
             write_mask: 0xF,
         }];
+        // group 2 as the key's kind has it: the worlds and the fades, then the kind's own data (`kinds::data`)
+        let Some((instances, _)) = self.kind_groups.of(of.kind) else {
+            return make(&keys::unmade(shader));
+        };
+        let layouts = [self.layouts[0], self.layouts[1], instances, self.layouts[3]];
         let layouts = if bits & key::OVER != 0 {
-            &self.layouts[..]
+            &layouts[..]
         } else {
-            &self.layouts[..3]
+            &layouts[..3]
         };
         make(&RenderPipelineDesc {
             label: "",
