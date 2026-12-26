@@ -5,7 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defaultGraphics } from "../../../core/graphics";
 import { World } from "../../../core/World";
-import { Assets, Engine, GameObject, SceneManager } from "../../../index";
+import { Assets, Color, Engine, GameObject, Material, SceneManager } from "../../../index";
 import { loadModel } from "../../../scene/models";
 import { MeshRenderer } from "../../meshRenderer";
 import { allocationsIn } from "../../../tests/allocationProfile";
@@ -266,6 +266,195 @@ describe("the World's scan for what the core frame cannot draw yet (task F2)", (
       expect(warnings.hasSaid("vertexColours")).toBe(false); // between scans
       scan.sync(World.require());
       expect(warnings.hasSaid("vertexColours")).toBe(true);
+    });
+  });
+
+  describe("lighting and renderer state the core does not draw yet (CM4, CM5)", () => {
+    /** The warnings a scan of the World says after `syncs` syncs, by key. */
+    const scanOnce = (syncs = 1): WorldWarnings => {
+      const warnings = new WorldWarnings();
+      const scan = new WorldScan(warnings);
+      for (let i = 0; i < syncs; i++) scan.sync(World.require());
+      return warnings;
+    };
+    /** The console lines that name `what`. */
+    const lines = (what: string): string[] => vi.mocked(console.warn).mock.calls.map((c) => String(c[0])).filter((l) => l.includes(what));
+    const cube = (name = "drawn", values: Record<string, unknown> = {}): MeshRenderer => GameObject.create(name).addBehavior(MeshRenderer, { mesh: "builtin:cube", ...values } as never) as MeshRenderer;
+    const light = (name: string, values: Record<string, unknown>): Light => GameObject.create(name).addBehavior(Light, values as never) as Light;
+
+    afterEach(() => Material._resetShared());
+
+    describe("the studio room's light (environmentRig.ts: lit materials without an environment map)", () => {
+      it("is said once, in the table's words, for a World that draws a lit mesh with no Environment", () => {
+        Graphics._apply("Low");
+        cube();
+        const warnings = scanOnce(SCAN_EVERY * 3);
+        expect(warnings.hasSaid("studioLight")).toBe(true);
+        expect(lines("studio room")).toEqual(["[myco] the core frame does not draw the studio room's light on lit materials when no environment map lights the World yet (task CM4); drawn without it."]);
+      });
+
+      it("is said for an Environment without a map, and not for one with a map, a sky, no intensity or a World with no mesh", () => {
+        Graphics._apply("Low");
+        const env = GameObject.create("environment").addBehavior(Environment, { map: "" } as never) as Environment;
+        expect(scanOnce().hasSaid("studioLight")).toBe(false); // nothing drawn
+        cube();
+        expect(scanOnce().hasSaid("studioLight")).toBe(true);
+        env.intensity = 0;
+        expect(scanOnce().hasSaid("studioLight")).toBe(false); // the studio room at 0: no light
+        env.intensity = 1;
+        env.map = "room.hdr";
+        const mapped = scanOnce();
+        expect([mapped.hasSaid("studioLight"), mapped.hasSaid("environmentMap")]).toEqual([false, true]);
+        env.map = "a.sky.json";
+        expect(scanOnce().hasSaid("studioLight")).toBe(false); // the sky's bake lights it (the sky row's)
+      });
+
+      it("says a mesh added after the first scan within the scan's period", () => {
+        Graphics._apply("Low");
+        const warnings = new WorldWarnings();
+        const scan = new WorldScan(warnings);
+        scan.sync(World.require());
+        cube();
+        for (let i = 1; i < SCAN_EVERY; i++) scan.sync(World.require());
+        expect(warnings.hasSaid("studioLight")).toBe(false); // between scans
+        scan.sync(World.require());
+        expect(warnings.hasSaid("studioLight")).toBe(true);
+      });
+    });
+
+    describe("lights the core lights differently", () => {
+      it("says a second enabled directional light once, in the table's words, and not one light, a point light or a disabled one", () => {
+        Graphics._apply("Low");
+        light("sun", { type: "directional" });
+        light("lamp", { type: "point" });
+        const moon = light("moon", { type: "directional" });
+        moon.enabled = false;
+        const warnings = new WorldWarnings();
+        const scan = new WorldScan(warnings);
+        scan.sync(World.require());
+        expect(warnings.hasSaid("extraDirectionalLights")).toBe(false);
+        expect(warnings.hasSaid("localLights")).toBe(true); // the point light: its own row
+        moon.enabled = true;
+        for (let i = 1; i < SCAN_EVERY; i++) scan.sync(World.require());
+        expect(warnings.hasSaid("extraDirectionalLights")).toBe(false); // between scans
+        for (let i = 0; i < SCAN_EVERY * 2; i++) scan.sync(World.require());
+        expect(lines("more than one directional light")).toEqual(["[myco] the core frame does not draw more than one directional light (it lights with the sun alone) yet (task CM4); drawn without it."]);
+      });
+
+      it("says light layers when a light the core lights with leaves out a drawn renderer's layer, once, in the table's words", () => {
+        Graphics._apply("Low");
+        const sun = light("sun", { type: "directional", cullingMask: ~(1 << 3) });
+        const drawn = cube();
+        expect(scanOnce().hasSaid("lightLayers")).toBe(false); // the renderer is on layer 0, which the sun lights
+        drawn.node.layer = 3;
+        expect(scanOnce(SCAN_EVERY * 2).hasSaid("lightLayers")).toBe(true);
+        expect(lines("light layers")).toEqual(["[myco] the core frame does not draw light layers (a light's culling mask) yet (task CM4); drawn without it."]);
+        sun.cullingMask = -1;
+        light("ambient", { type: "ambient", cullingMask: 1 << 3 }); // lights layer 3 only: the renderer is on it
+        expect(scanOnce().hasSaid("lightLayers")).toBe(false);
+        light("lamp", { type: "point", cullingMask: 0 }); // a point light is not lit with (its own row)
+        expect(scanOnce().hasSaid("lightLayers")).toBe(false);
+        drawn.enabled = false;
+        sun.cullingMask = 1;
+        expect(scanOnce().hasSaid("lightLayers")).toBe(false); // a disabled renderer is not drawn
+      });
+
+      it("says lightmaps when a renderer draws with its scene's bake, and not without a bake entry", async () => {
+        Graphics._apply("Low");
+        const node = (id: string, components: object[]) => ({ id, name: id, components: [{ type: "engine.Transform", data: {} }, ...components] });
+        const png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+        const bake = { format: "myco.lightmaps@1", settings: {}, inputHash: "0123456789abcdef", atlases: [{ width: 64, height: 64, light: "light-0.png" }], renderers: { wall: { atlas: 0, scaleOffset: [0.5, 0.25, 0.5, 0] } } };
+        Assets.addSource(
+          Assets.fromObject({
+            "scenes/room.scene.json": { format: "myco.scene@5", nodes: [node("wall", [{ type: "engine.MeshRenderer", data: { mesh: "builtin:cube", contributeGI: false } }]), node("prop", [{ type: "engine.MeshRenderer", data: { mesh: "builtin:cube", contributeGI: true } }])] },
+            "scenes/room.lightmaps/lightmaps.json": bake,
+            "scenes/room.lightmaps/light-0.png": png,
+          }),
+        );
+        await SceneManager.load("scenes/room.scene.json");
+        const warnings = new WorldWarnings();
+        const scan = new WorldScan(warnings);
+        scan.sync(World.require());
+        expect(warnings.hasSaid("lightmaps")).toBe(false); // the wall has an entry but no Contribute GI; the prop no entry
+        World.require()._componentsOfType(MeshRenderer).find((r) => r.node.name === "wall")!.contributeGI = true;
+        for (let i = 1; i < SCAN_EVERY; i++) scan.sync(World.require());
+        expect(warnings.hasSaid("lightmaps")).toBe(false); // between scans
+        scan.sync(World.require());
+        expect(lines("lightmaps")).toEqual(["[myco] the core frame does not draw lightmaps (baked lights still light at runtime) yet (task CM4); drawn without it."]);
+      });
+    });
+
+    describe("material changes worldRows.ts does not read", () => {
+      const said = (): boolean => scanOnce().hasSaid("materialOverrides");
+
+      it("says a property override once, in the table's words, the renderer's or a slot's, and nothing for a plain renderer", () => {
+        Graphics._apply("Low");
+        const drawn = cube("drawn", { materials: ["m/a.material.json"] });
+        expect(said()).toBe(false);
+        drawn.setMaterialProperty("color", Color.from("#ff0000"));
+        expect(scanOnce(SCAN_EVERY * 2).hasSaid("materialOverrides")).toBe(true);
+        expect(lines("material changes")).toEqual(["[myco] the core frame does not draw per-renderer and script material changes (material instances, shared Material values, property overrides) yet (task CM5); drawn without it."]);
+        drawn.clearMaterialProperties();
+        expect(said()).toBe(false);
+        drawn.setMaterialProperty("roughness", 0.2, 1);
+        expect(said()).toBe(true);
+      });
+
+      it("says a material instance that sets values, and a shared Material a script changed, but not an untouched instance", () => {
+        Graphics._apply("Low");
+        const drawn = cube("drawn", { material: "m/b.material.json" });
+        const instance = drawn.getMaterialInstance(0);
+        expect(said()).toBe(false); // a copy of the asset as it is: the core draws the same
+        instance.setFloat("roughness", 0.1);
+        expect(said()).toBe(true);
+        const other = cube("other", { material: "m/c.material.json" });
+        drawn.enabled = false;
+        expect(said()).toBe(false);
+        Material.shared("m/c.material.json").setColor("color", Color.from("#00ff00"));
+        expect(said()).toBe(true);
+        other.material = "m/d.material.json";
+        const assigned = new Material("m/e.material.json");
+        assigned.setFloat("metalness", 1);
+        other.setSharedMaterial(2, assigned); // a slot past 0 extends the list
+        expect(said()).toBe(true);
+      });
+
+      it("says one set after the first scan within the scan's period", () => {
+        Graphics._apply("Low");
+        const drawn = cube();
+        const warnings = new WorldWarnings();
+        const scan = new WorldScan(warnings);
+        scan.sync(World.require());
+        drawn.setMaterialProperty("metalness", 1);
+        for (let i = 1; i < SCAN_EVERY; i++) scan.sync(World.require());
+        expect(warnings.hasSaid("materialOverrides")).toBe(false);
+        scan.sync(World.require());
+        expect(warnings.hasSaid("materialOverrides")).toBe(true);
+      });
+
+      it("says a material variant once, in the table's words, and nothing without one", () => {
+        Graphics._apply("Low");
+        const drawn = cube();
+        expect(scanOnce().hasSaid("materialVariants")).toBe(false);
+        drawn.variant = "night";
+        expect(scanOnce(SCAN_EVERY * 2).hasSaid("materialVariants")).toBe(true);
+        expect(lines("material variants")).toEqual(["[myco] the core frame does not draw model material variants yet (task CM5); drawn without it."]);
+      });
+    });
+
+    it("allocates nothing in a steady scan of a World with renderers and lights whose things are not all said", async () => {
+      Graphics._apply("Low");
+      light("sun", { type: "directional" });
+      for (let i = 0; i < 20; i++) cube(`drawn ${i}`, { materials: ["m/a.material.json", ""] });
+      GameObject.create("environment").addBehavior(Environment, { map: "room.hdr" } as never);
+      const warnings = new WorldWarnings();
+      const scan = new WorldScan(warnings);
+      for (let i = 0; i < SCAN_EVERY * 3; i++) scan.sync(World.require());
+      expect(warnings.hasSaid("materialOverrides")).toBe(false); // the renderer walk runs every scan
+      const sampled = await allocationsIn(/render\/core\/frame\/(worldScan|cannotDraw)\.ts/, () => {
+        for (let i = 0; i < SCAN_EVERY * 200; i++) scan.sync(World.require());
+      }, { tries: 40 });
+      expect(sampled).toEqual([]);
     });
   });
 
