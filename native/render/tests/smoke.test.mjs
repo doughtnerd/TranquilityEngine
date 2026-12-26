@@ -70,8 +70,13 @@ const PLAIN_EXPORTS = [
   "buffer_alloc",
   "buffer_write",
   "buffer_free",
+  "mesh_free",
   "readback_request",
   "readback_take",
+  // the host's passes (CM3, task D8a)
+  "pass_declare",
+  "pass_free",
+  "pass_ran",
   "shader_register",
   "shader_layout",
   "pipeline_request",

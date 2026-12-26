@@ -97,6 +97,11 @@ pub const EXPORTS: &[ExportDesc] = &[
     export("mesh_free", Class::A2),
     export("readback_request", Class::A2),
     export("readback_take", Class::A0),
+    // CM3, task D8a (`render-wasm/src/exports/passes.rs`): the host's passes, declared as records the core runs in
+    // every core frame (a declaration makes pipelines and may grow the memory: A2; a pass ended or asked after: A1).
+    export("pass_declare", Class::A2),
+    export("pass_free", Class::A1),
+    export("pass_ran", Class::A1),
     export("shader_register", Class::A1),
     export("shader_layout", Class::A0),
     export("pipeline_request", Class::A1),

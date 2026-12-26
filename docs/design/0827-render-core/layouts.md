@@ -1752,6 +1752,9 @@ Each set's bits, by bit number; `Value` is the mask (`1 << bit`). A set's width 
 | `mesh_free` | A2 |
 | `readback_request` | A2 |
 | `readback_take` | A0 |
+| `pass_declare` | A2 |
+| `pass_free` | A1 |
+| `pass_ran` | A1 |
 | `shader_register` | A1 |
 | `shader_layout` | A0 |
 | `pipeline_request` | A1 |

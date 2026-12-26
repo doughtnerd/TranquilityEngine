@@ -76,6 +76,9 @@ export interface InitOutput {
     readonly packet_merge: (a: number, b: number, c: number, d: number, e: number, f: number) => number;
     readonly packet_pack: (a: number, b: number) => number;
     readonly panic_ptr: () => number;
+    readonly pass_declare: (a: number, b: number) => number;
+    readonly pass_free: (a: number) => number;
+    readonly pass_ran: (a: number) => number;
     readonly pipeline_request: (a: number, b: number) => void;
     readonly pipeline_stats: () => number;
     readonly plan: () => number;
