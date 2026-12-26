@@ -9,7 +9,8 @@
  * - **Fragment** (`CUSTOM_FRAGMENT_MAIN_BEGIN`): the view direction picks the grid cell and its three frames
  *   (`IMPOSTOR_SHADING`); each frame is sampled where the pixel's ray meets its plane, moved once along the ray by the
  *   depth there (parallax); colour, coverage and normal blend by the frames' weights. The pixel is discarded where
- *   the coverage is under a dither threshold that moves each frame (Unreal's DitherTemporalAA mask; TAA blends it). The normal (model space, made world) becomes `normalW` before the albedo block, the colour (stored
+ *   the coverage is under a dither threshold that moves each frame under TAA (Unreal's DitherTemporalAA mask; TAA blends
+ *   it) and holds one pattern without a temporal resolve (`temporalDither.ts`). The normal (model space, made world) becomes `normalW` before the albedo block, the colour (stored
  *   sRGB) the surface albedo (`CUSTOM_FRAGMENT_UPDATE_ALPHA`, before the reflectivity reads it); roughness and metallic
  *   are the bake's constants.
  *
@@ -30,6 +31,7 @@ import type { ModelImpostor } from "../../scene/lod/types";
 import { IMPOSTOR_SHADING } from "../impostorShading";
 import { pbr } from "./enginePbr";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
+import { temporalDitherIndex, temporalResolveActive } from "./temporalDither";
 import type { SlotCode, SlotContribution } from "../feature/slots";
 
 const COLOR = "mycoImpostorColor";
@@ -179,7 +181,7 @@ function fragmentBegin(language: "wgsl" | "glsl"): string {
     );
   }
   lines.push(
-    // Coverage dithered against interleaved gradient noise that moves each frame, as Unreal's impostors mask with
+    // Coverage dithered against interleaved gradient noise that moves each frame under TAA (still without), as Unreal's impostors mask with
     // DitherTemporalAA: a canopy covering 60 % of a texel draws 60 % of its pixels, which TAA blends, where a fixed
     // half cutoff would draw all or none and a far canopy would close up.
     `if (mycoCol.a <= fract(52.9829189 * fract(dot(${g.fragCoord} + 5.588238 * ${g.uni("mycoImpostorTick")}.x, ${g.v2}(0.06711056, 0.00583715))))) { discard; }`,
@@ -239,7 +241,8 @@ export class MycoImpostorPlugin extends MycoMaterialPlugin {
     const i = this.impostor;
     ubo.updateFloat4("mycoImpostorA", i.center[0], i.center[1], i.center[2], i.radius);
     ubo.updateFloat4("mycoImpostorB", i.frames, Math.floor(i.resolution / i.frames), i.layout === "hemisphere" ? 1 : 0, 0);
-    ubo.updateFloat4("mycoImpostorTick", scene.getFrameId() % 64, 0, 0, 0);
+    // The dither moves each frame only under a temporal resolve; without one its pattern holds (`temporalDither.ts`).
+    ubo.updateFloat4("mycoImpostorTick", temporalDitherIndex(scene.getFrameId(), temporalResolveActive(), 64), 0, 0, 0);
     ubo.setTexture(COLOR, this.color);
     ubo.setTexture(NORMAL, this.normal);
   }
