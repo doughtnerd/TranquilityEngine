@@ -17,8 +17,12 @@
  * A frame allocates two typed-array views (the buffer handed back arrives as a new object; the packet's bytes) and no
  * buffer once the surface's pool holds them (it hands them back after the worker has taken them).
  */
+import { CAPACITIES, FRAME_SETTINGS, PACKET_HEADER, PACKET_SECTION } from "../abi";
 import type { CoreHost, FrameCapacities, FrameInputs, PlanResult } from "../CoreHost";
 import type { CoreFeed } from "../feeds";
+
+/** Where a packet's `FrameSettings.max_frames_in_flight` is (`render_core::scene::packet::SETTINGS_AT` plus the field's offset). */
+const MOST_IN_FLIGHT_AT = PACKET_HEADER.stride + PACKET_SECTION.stride + CAPACITIES.stride + FRAME_SETTINGS.fields.maxFramesInFlight.offset;
 
 /** The arena's first size for a packet: a mid-sized scene's whole tables (`render_core::scene::packet::pack`'s rule). */
 const FIRST_ROOM = 1 << 20;
@@ -35,6 +39,8 @@ export interface Packet {
 export interface PacketSink {
   /** The worker may take another packet now (it holds fewer than the surface lets it). */
   sending(): boolean;
+  /** The pacing rule's bound (`pacing.ts`), written into each packet's `FrameSettings.max_frames_in_flight` (task W4′). */
+  readonly mostInFlight: number;
   /** A buffer of at least `length` bytes: one the worker handed back, or a new one. */
   buffer(length: number): ArrayBuffer;
 }
@@ -92,7 +98,10 @@ export class PacketFeed implements CoreFeed {
     if (this.heap?.buffer !== heap) this.heap = new Uint8Array(heap);
     const buffer = this.sink.buffer(length);
     // A view of the buffer the worker handed back (each arrives as a new object), and one of the packet's bytes.
-    new Uint8Array(buffer, 0, length).set(this.heap.subarray(at, at + length));
+    const bytes = new Uint8Array(buffer, 0, length);
+    bytes.set(this.heap.subarray(at, at + length));
+    // The page core writes no frames-in-flight byte (the page build reads none): the packet's copy carries the bound.
+    if (length > MOST_IN_FLIGHT_AT) bytes[MOST_IN_FLIGHT_AT] = this.sink.mostInFlight;
     this.packet.buffer = buffer;
     this.packet.length = length;
     return this.packet;
