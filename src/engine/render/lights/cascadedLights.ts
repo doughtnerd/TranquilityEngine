@@ -26,11 +26,11 @@ export const CASCADED_LIGHTS_MAX = 4;
 
 /**
  * How many lights may have cascades: the tier's `cascadedLights` (1 to 4), but one on a device at WebGPU's minimum of
- * 16 values between shader stages (`maxStageVariables`; each cascaded light passes two more, and a material past the
- * device's limit fails to compile). A host that does not know its device's limit passes `Infinity`.
+ * 16 values between shader stages (`stageLimited`; each cascaded light passes two more, and a material past the
+ * device's limit fails to compile). A host that does not know its device's limit passes false.
  */
-export function cascadedLightLimit(wanted: number, maxStageVariables: number): number {
-  return maxStageVariables <= MIN_STAGE_VARIABLES ? 1 : Math.max(1, Math.min(CASCADED_LIGHTS_MAX, wanted));
+export function cascadedLightLimit(wanted: number, stageLimited: boolean): number {
+  return stageLimited ? 1 : Math.max(1, Math.min(CASCADED_LIGHTS_MAX, wanted));
 }
 
 /** What the rule reads of a light. */

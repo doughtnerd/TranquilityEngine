@@ -146,6 +146,15 @@ class LightRows implements RowWriter {
   private sunG = 0;
   private sunB = 0;
   private sunI = 0;
+  /** What `tierShadows` last worked out, and for which tier. */
+  private tier: object | null = null;
+  private mapLog2 = 0;
+  private cascades = 0;
+  private lightLimit = 0;
+  private threshold = 0;
+  private soft = 0;
+  private distance = 0;
+  private cascading = false;
   /** The lights chosen for cascades this frame. */
   private readonly picked: Picked = { items: [], count: 0, push(l) { this.items[this.count++] = l; } };
 
@@ -327,23 +336,34 @@ class LightRows implements RowWriter {
    */
   private tierShadows(settings: FrameInputs): void {
     const tier = Graphics.tier;
-    const size = SHADOW_MAP_SIZE[tier.shadows];
-    const on = size > 0;
-    settings.shadowDistance = tier.shadowDistance;
-    settings.shadowMapLog2 = on ? Math.round(Math.log2(size)) : 0;
-    settings.shadowCascades = on ? Math.min(CASCADES_MOST, Math.max(1, Math.floor(tier.shadowCascades))) : 0;
-    settings.cascadedLights = on ? cascadedLightLimit(tier.cascadedLights ?? 1, Infinity) : 0;
+    // Worked out again only when the tier changed (fractional arguments are boxed where V8 does not inline the call).
+    if (tier !== this.tier) {
+      this.tier = tier;
+      const size = SHADOW_MAP_SIZE[tier.shadows];
+      const on = size > 0;
+      this.mapLog2 = on ? Math.round(Math.log2(size)) : 0;
+      this.cascades = on ? Math.min(CASCADES_MOST, Math.max(1, Math.floor(tier.shadowCascades))) : 0;
+      this.lightLimit = on ? cascadedLightLimit(tier.cascadedLights ?? 1, false) : 0;
+      this.threshold = SMALL_CASTER[tier.shadows];
+      this.soft = tier.softShadows ? TIER_FLAGS.SOFT_SHADOWS : 0;
+      this.distance = tier.shadowDistance;
+      this.cascading = on && tier.shadowCascades > 1;
+    }
+    settings.shadowDistance = this.distance;
+    settings.shadowMapLog2 = this.mapLog2;
+    settings.shadowCascades = this.cascades;
+    settings.cascadedLights = this.lightLimit;
     settings.cascadeLambda = CASCADE_LAMBDA;
     settings.cascadeBlend = CASCADE_BLEND;
-    settings.shadowCasterThreshold = SMALL_CASTER[tier.shadows];
-    settings.tierFlags = ((settings.tierFlags ?? 0) & ~TIER_FLAGS.SOFT_SHADOWS) | (tier.softShadows ? TIER_FLAGS.SOFT_SHADOWS : 0);
+    settings.shadowCasterThreshold = this.threshold;
+    settings.tierFlags = ((settings.tierFlags ?? 0) & ~TIER_FLAGS.SOFT_SHADOWS) | this.soft;
   }
 
-  /** The lights `CASCADED` goes to this frame: `lighting.ts`' rule (`pickCascadedLights`), on a tier with shadows and cascades. */
+  /** The lights `CASCADED` goes to this frame: `lighting.ts`' rule (`pickCascadedLights`), on a tier with shadows and more than one cascade. */
   private pickCascaded(lights: readonly Light[]): Picked {
-    const picked = this.picked, tier = Graphics.tier;
+    const picked = this.picked;
     picked.count = 0;
-    if (SHADOW_MAP_SIZE[tier.shadows] > 0 && tier.shadowCascades > 1) pickCascadedLights(lights, cascadedLightLimit(tier.cascadedLights ?? 1, Infinity), picked);
+    if (this.cascading) pickCascadedLights(lights, this.lightLimit, picked);
     return picked;
   }
 

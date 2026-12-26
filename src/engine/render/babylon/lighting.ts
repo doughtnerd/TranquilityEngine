@@ -863,7 +863,7 @@ export class BabylonLighting implements LightingContributions {
    */
   private cascadeLimit(wanted: number): number {
     const max = this.scene.getEngine().getCaps().maxVaryingVectors;
-    return cascadedLightLimit(wanted, max);
+    return cascadedLightLimit(wanted, max <= MIN_STAGE_VARIABLES);
   }
 
   private syncMainLight(light: BabylonLight | null): void {
