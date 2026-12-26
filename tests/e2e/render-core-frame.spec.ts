@@ -211,7 +211,7 @@ test("with the switch on, a played World whose device is lost comes back by itse
   expect(seen.errors).toEqual([]);
 });
 
-test("with the switch and the worker switch on, a played World's core frame runs in a worker: the page's frames run, no error is raised, and the canvas shows the scene", async ({ page }) => {
+test("with the switch and the worker switch on, a played World's core frame runs in a worker: the page's frames run, no error is raised, and the canvas shows the scene's meshes", async ({ page }) => {
   const seen = watch(page);
   // A worker's console is its own: its errors are the page's to see too.
   page.on("worker", (worker) => {
@@ -234,7 +234,42 @@ test("with the switch and the worker switch on, a played World's core frame runs
   // The canvas the worker presents to shows the scene, not black (the worker's frame is the same lit frame the page's is).
   await expect.poll(() => blackShare(page), { timeout: 30_000 }).toBeLessThan(0.5);
   expect(seen.errors).toEqual([]);
+
+  // Task W11: the worker draws the scene's meshes, not only its clear colour. The worker runs no render feature yet (no
+  // sky, no particles: `pageFrame.ts`), so its frame is the clear colour and the meshes over it: the clear colour is the
+  // frame's most common colour, and a frame of the clear colour alone (the worker before its meshes' bytes reached it)
+  // is that one colour everywhere. Tolerance: a pixel counts as a mesh's when it is more than 30 (RGB distance) from the
+  // clear colour, well above the tone map's dithering and the capture's rounding (a few units), and well below a lit
+  // surface's distance from a sky blue; at least 5% of the view must be meshes: a frame of one colour covers 0%, and a
+  // frame that shows the sample's ground and props covers several times more (not yet measured on a GPU: the first
+  // run's share belongs in the build log).
+  await expect.poll(async () => meshShare(await captureView(gameView(page))), { timeout: 30_000, message: "the worker's canvas shows the scene's meshes over the clear colour" }).toBeGreaterThan(0.05);
+  expect(seen.errors).toEqual([]);
 });
+
+/**
+ * The share of a capture's pixels more than 30 (RGB distance) from its most common colour (counted over colours
+ * rounded to 8 levels a channel, then matched exactly to the most common bucket's mean): what a frame of the clear
+ * colour and meshes draws as meshes.
+ */
+function meshShare(shot: Awaited<ReturnType<typeof captureView>>): number {
+  const d = shot.data, step = shot.channels;
+  const buckets = new Map<number, { n: number; r: number; g: number; b: number }>();
+  for (let i = 0; i < d.length; i += step) {
+    const key = ((d[i] >> 5) << 6) | ((d[i + 1] >> 5) << 3) | (d[i + 2] >> 5);
+    const b = buckets.get(key) ?? { n: 0, r: 0, g: 0, b: 0 };
+    b.n++;
+    b.r += d[i];
+    b.g += d[i + 1];
+    b.b += d[i + 2];
+    buckets.set(key, b);
+  }
+  let top = { n: 0, r: 0, g: 0, b: 0 };
+  for (const b of buckets.values()) if (b.n > top.n) top = b;
+  const clear: [number, number, number] = [top.r / top.n, top.g / top.n, top.b / top.n];
+  const pixels = shot.width * shot.height;
+  return (pixels - pixelsNear(shot, clear, 30)) / pixels;
+}
 
 /** The worker's console errors and WebGPU complaints, as the page's (a worker's console is its own). */
 function watchWorkers(page: Page, seen: { errors: string[] }): void {
