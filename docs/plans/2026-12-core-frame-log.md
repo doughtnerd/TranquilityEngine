@@ -968,6 +968,24 @@ Human-days are estimates of a person's time, not agent time.
   own matrices differ in their last bits. The criterion is the design's and is not loosened: **task C21 (Opus,
   running):** the cascade matrices bit for bit against Babylon's (f64 in Babylon's order, rounded once), with
   reference bits from Babylon's null engine.
+- **C21 merged** (Opus, about 2): the plan's arithmetic was already Babylon's; **two inputs differed.** (1) A
+  cascade's depth range was fitted to the cull's `world_bounds`, which are summed in f32 and rounded outwards, a
+  few steps wider than the box Babylon fits to (the engine's `InstanceBounds`: each mesh box under its world
+  matrix, in f64); cascades 0 and 1 are too small for the casters' range to tighten them, so they were equal by
+  construction. `frame.rs` `casters_box` now builds the box as the engine does (`render_plan::shadows::CasterBox`).
+  (2) The camera's near was read as the f32 0.1 (0.100000001…) where Babylon has the decimal; it moved cascade 1's
+  texel snap by one step (equal on the GPU by luck). Near and far are now read as their shortest decimals. The
+  matrices equal Babylon's bit for bit on the fixture's two stations and a far larger scene, natively and in the
+  wasm build (`render-plan/tests/cascade_bits.rs`; `babylon/coreCascadeBits.test.ts` makes the reference again).
+  Outside its list and accepted: `frame.rs` `casters_box`, the shadow test vectors. Left, by the agent: a near
+  that is not a short decimal can differ (an f64 near in the view row would be a layout change); while a caster
+  moves Babylon's box stays loose for up to 30 frames and the core's is tight; the light's direction is an f32 in
+  its row. Coordinator after the merge: cargo workspace 1,040 pass, 0 fail; null-device 37; modules rebuilt
+  (1,571,411 / 1,440,618 / 85,483 bytes); tsc clean; **the import guard failed**: the new host test builds
+  Babylon's generator and sat in `core/frame/`; moved to `render/babylon/`, where tests may import Babylon; Vitest
+  core, the moved test and the guards pass. **Lesson: every brief that may add a test names the import guards
+  (`babylonImports`, `domainImports`, `coreFramePath`) among its checks.**
+- **Running:** the smoke spec and the shadow fixture (harness tier and Low) after C21.
 - **Held for the owner:** H4's commit.
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
