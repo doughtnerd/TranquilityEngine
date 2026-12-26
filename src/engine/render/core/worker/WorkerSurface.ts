@@ -20,14 +20,33 @@
  *
  * **A frame**: `sync` runs the page half's scan and row writers; `render` runs the page core's frame, whose last feed
  * packs the frame's rows (`packetFeed.ts`), and posts the packet to the worker, which draws and presents it
- * (`WorkerCore.ts`). At most {@link MOST_IN_FLIGHT} packets are with the worker; a frame past that packs none and the
- * next packet is whole (pacing is W4′'s). A packet the worker answers it dropped, or a frame it could not run, also
- * makes the next packet whole. A status `execute_frame` answered in the worker that is a failure is said once a status
- * for the surface's life. The surface writes its part of `Graphics.frameStats` (where the page's CPU time went, the
- * drawing buffer's size) and the worker plan's draw calls and triangles.
+ * (`WorkerCore.ts`). **Paced** (task W4′; the rule is `pacing.ts`'s): a page frame builds only when the worker holds
+ * fewer than `MAX_FRAMES_IN_FLIGHT` unanswered frames; one without room does no work (the next packet carries what the
+ * World changed meanwhile, nothing dropped and nothing queued), nor does one while the page is hidden or the canvas has
+ * no size. A packet the worker answers it dropped, or a frame it could not run, makes the next packet whole. A status
+ * `execute_frame` answered in the worker that is a failure is said once a status for the surface's life.
  *
- * **Resize**: the canvas keeps its CSS size on the page (it is still the page's element: it takes input and is laid
- * out); its drawing buffer is the worker's, sized by a `resize` message.
+ * **`Graphics.frameStats`**, under the keys the page's core frame fills (`frame/frameStats.ts`, `CoreSurface`): the
+ * page's own CPU time (`cpuMs`, `syncMs`, `prepareMs` the page core's pack, `passesMs` the post, `submitMs` 0,
+ * `frameMs` between frames built), the size the frame was built for, and from the worker's answers the core's stats
+ * (`gpuMs`, `passMs`, `drawListsMs`, `drawCalls`, `triangles`; `pipelinesMade` and `shadersMade` summed over the
+ * answers since the last frame built). What pacing adds (frames in flight, waits, the presented frame's id and age, the
+ * worker's CPU time `workerMs` and its waits) is the surface's diagnostics (`CoreWorkerDiagnostics`): ADR 0832 decision
+ * 9 gives the worker's frame stats a record of their own before any is a public `FrameStats` key.
+ *
+ * **Resize** (task W9′): the canvas keeps its CSS size on the page (it is still the page's element: it takes input and
+ * is laid out); its drawing buffer is the worker's. The size travels with each frame (the size the page built its views
+ * for), and the worker sizes the canvas and its present surface in the same task as that frame's draw, so a buffer is
+ * never shown resized and not drawn into (no flash of black). Between the page's layout and that frame's presentation
+ * the browser scales the last frame into the new box; the canvas's `object-fit: cover` keeps that scale uniform (cropped,
+ * not stretched) for the frame or two it lasts. A resize, and the device pixel ratio changing, ask for a frame (below).
+ *
+ * **A frame owed.** A page frame that waited, or a resize, owes the World a frame: when the worker's answer (or the
+ * resize) comes, the surface asks for one animation frame, and redraws the World there (`World.redraw`) only if the
+ * engine's own frame did not build first, so a paused World still shows its last change and its new size.
+ *
+ * **Visibility:** while the page is hidden nothing is built, and the worker is told (`visibility`), so it stops
+ * drawing; both resume when the page is shown.
  *
  * Imports nothing of Babylon and nothing under `render/babylon/` (`src/engine/tests/coreFramePath.test.ts`).
  */
@@ -48,10 +67,11 @@ import { appliedPixelRatio, noRenderDiagnostics, type ObjectCounts, type PixelGr
 import { surfaceOf } from "../../webSurface";
 import type { CoreDevice } from "../CoreMemory";
 import type { PacketSink } from "./packetFeed";
+import { MAX_FRAMES_IN_FLIGHT, PagePacer } from "./pacing";
 import type { PageFrame } from "./pageFrame";
 import { isFromWorker, WORKER_PROTOCOL, type FromWorker, type ToWorker } from "./protocol";
 
-/** A worker surface's own part of its diagnostics (`RenderDiagnostics.features.coreWorker`): the worker's last answer. */
+/** A worker surface's own part of its diagnostics (`RenderDiagnostics.features.coreWorker`): the worker's last answer and the pacing. */
 export interface CoreWorkerDiagnostics {
   /** Packets the worker took (answered), since the surface started. */
   readonly frames: number;
@@ -63,6 +83,17 @@ export interface CoreWorkerDiagnostics {
   readonly instances: number;
   /** What `execute_frame` answered in the worker for its last frame (`STATUS_*`; -1: not run). */
   readonly status: number;
+  /** The pacing rule's bound (`pacing.ts`), the frames sent and not answered now, and the page frames that found no room. */
+  readonly maxInFlight: number;
+  readonly inFlight: number;
+  readonly waits: number;
+  /** The id of the last frame the worker answered, and its age: ms of the page's clock from its post to its answer. */
+  readonly presented: number;
+  readonly presentedAgeMs: number;
+  /** The worker's times of that frame, ms: its draw's CPU time, its wait before the draw, and the GPU's after it (`protocol.ts`). */
+  readonly workerMs: number;
+  readonly queuedMs: number;
+  readonly gpuDoneMs: number;
 }
 
 declare module "../../RenderSurface" {
@@ -91,10 +122,57 @@ export interface WorkerSurfaceOptions {
   readonly spawn?: () => WorkerLike;
   /** The worker core's backend (`CoreMemory.ts`'s `CoreDevice`): `"gpu"` (the default), or `"null"` for unit tests. */
   readonly device?: CoreDevice;
+  /** The page's clock and what it watches (`PageClock`). Default: the page's own ({@link domPageClock}). */
+  readonly clock?: PageClock;
 }
 
-/** Packets the worker may hold that it has not answered. */
-const MOST_IN_FLIGHT = 2;
+/** The page's time, its animation frames, and the two things of the page the surface follows: whether it is hidden, and its device pixel ratio. */
+export interface PageClock {
+  /** Ms (`performance.now()`). */
+  now(): number;
+  /** Runs `run` at the page's next animation frame (`requestAnimationFrame`). */
+  nextFrame(run: () => void): void;
+  /** Whether the page is hidden (`document.hidden`). */
+  hidden(): boolean;
+  /** Calls `listener` when the page is hidden or shown; returns what stops it. */
+  onVisibility(listener: () => void): () => void;
+  /** The screen's pixels per CSS pixel (`devicePixelRatio`). */
+  pixelRatio(): number;
+  /** Calls `listener` when the device pixel ratio changes (the page zoomed, the window moved to another screen); returns what stops it. */
+  onPixelRatio(listener: () => void): () => void;
+}
+
+/** The page's own clock: `performance`, `requestAnimationFrame`, `document`'s visibility and a `matchMedia` query on the current pixel ratio. */
+export function domPageClock(): PageClock {
+  return {
+    now: () => performance.now(),
+    nextFrame: (run) => void requestAnimationFrame(() => run()),
+    hidden: () => typeof document !== "undefined" && document.hidden === true,
+    onVisibility: (listener) => {
+      if (typeof document === "undefined" || typeof document.addEventListener !== "function") return () => {};
+      document.addEventListener("visibilitychange", listener);
+      return () => document.removeEventListener("visibilitychange", listener);
+    },
+    pixelRatio: () => (typeof window !== "undefined" ? window.devicePixelRatio : 1),
+    onPixelRatio: (listener) => {
+      if (typeof window === "undefined" || typeof window.matchMedia !== "function") return () => {};
+      // A query matches one ratio: when it stops matching, the ratio changed, and the next query is on the new one.
+      let query: MediaQueryList | null = null;
+      const watch = (): void => {
+        query?.removeEventListener("change", changed);
+        query = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
+        query.addEventListener("change", changed);
+      };
+      const changed = (): void => {
+        watch();
+        listener();
+      };
+      watch();
+      return () => query?.removeEventListener("change", changed);
+    },
+  };
+}
+
 /** How long the worker has to say it is ready (its module, a GPU device, the core) before the page draws instead. */
 const START_WAIT_MS = 20_000;
 /** How long a disposed worker has to let go of its device before it is terminated anyway. */
@@ -102,7 +180,7 @@ const DISPOSE_WAIT_MS = 1_000;
 /** `STATUS_OK`, and what the worker says of a frame it did not run (`WorkerCore.NOT_RUN`). */
 const OK = 0, NOT_RUN = -1;
 /** Packet buffers kept for reuse. */
-const POOLED = MOST_IN_FLIGHT + 1;
+const POOLED = MAX_FRAMES_IN_FLIGHT + 1;
 /** A game World in the worker has no renderer policy to steer. */
 const NO_POLICY: RenderPolicyPort = { setPolicy() {} };
 
@@ -137,27 +215,41 @@ export class WorkerSurface implements RenderSurface {
   private transferred = false;
   /** The worker presents: frames and resizes go to it. */
   private presenting = false;
-  /** The drawing buffer's size, and the size the worker was last told. */
+  /** The drawing buffer's size, and the size the last frame sent was built for. */
   private bufferWidth = 0;
   private bufferHeight = 0;
   private sentWidth = 0;
   private sentHeight = 0;
+  /** The page's clock, and what stops its listeners. */
+  private readonly clock: PageClock;
+  private readonly unlisten: (() => void)[] = [];
+  /** The pacing rule's page half (`pacing.ts`). */
+  private readonly pacer: PagePacer;
+  /** This page frame's `sync` found room: its `render` builds and sends. */
+  private building = false;
+  /** The World is owed a frame (a frame waited, or the canvas was resized), and an animation frame is asked for it. */
+  private owed = false;
+  private owedAsked = false;
   /** The page half, once started. */
   private page: PageFrame | null = null;
   /** The page's own surface, when the worker could not start. */
   private fallen: RenderSurface | null = null;
   /** What `start` waits for next. */
   private answer: ((answer: StartAnswer) => void) | null = null;
-  private inFlight = 0;
   private readonly pool: ArrayBuffer[] = [];
   /** The worker's statuses already said (`frameFailed`). */
   private readonly failuresSaid = new Set<number>();
   /** "The worker failed" was said after it started presenting. */
   private brokenSaid = false;
-  /** The worker plan's counts from its last answer. */
+  /** The worker plan's counts and the core's stats from its last answer; the pipelines and shaders made summed over the answers since the last frame built. */
   private drawCalls = 0;
   private triangles = 0;
-  private readonly answered = { frames: 0, resyncs: 0, views: 0, ranges: 0, instances: 0, status: NOT_RUN };
+  private gpuMs = NaN;
+  private passMs: Record<string, number> | null = null;
+  private drawListsMs = 0;
+  private pipelinesMade = 0;
+  private shadersMade = 0;
+  private readonly answered = { frames: 0, resyncs: 0, views: 0, ranges: 0, instances: 0, status: NOT_RUN, workerMs: 0, queuedMs: 0, gpuDoneMs: 0 };
   private syncBegan = -1;
   private syncMs = 0;
   private frameMs = 0;
@@ -166,11 +258,12 @@ export class WorkerSurface implements RenderSurface {
   /** The project's background as last parsed into the clock's clear colour (`settings.display.backgroundColor`). */
   private background = "";
   /** The frame's clock; its clear colour rides in the packet's `FrameSettings`, which the worker's core takes whole. */
-  private readonly clock = { frame: 0, dt: 0, time: 0, origin: [0, 0, 0], clearColor: new Float32Array(3) };
+  private readonly frameClock = { frame: 0, dt: 0, time: 0, origin: [0, 0, 0], clearColor: new Float32Array(3) };
 
   /** Where the page half's packets take their buffers, and whether the worker takes another now. */
   private readonly sink: PacketSink = {
-    sending: () => this.presenting && this.inFlight < MOST_IN_FLIGHT,
+    sending: () => this.presenting && this.pacer.room(),
+    mostInFlight: MAX_FRAMES_IN_FLIGHT,
     buffer: (length: number) => {
       const pool = this.pool;
       for (let i = pool.length - 1; i >= 0; i--) {
@@ -196,12 +289,19 @@ export class WorkerSurface implements RenderSurface {
     this.canvas.style.display = "block";
     this.canvas.style.outline = "none";
     this.canvas.style.touchAction = "none";
+    // While the browser shows the last frame in a box resized before the worker's frame at the new size arrives: scaled
+    // uniformly and cropped, never stretched (the file's header, "Resize"). Equal aspects otherwise: no effect.
+    this.canvas.style.objectFit = "cover";
     container.appendChild(this.canvas);
     this.cssSize = new CanvasCssSize(this.canvas);
     this.fill = kind === "editor";
     this.device = options.device ?? "gpu";
+    this.clock = options.clock ?? domPageClock();
+    this.pacer = new PagePacer(() => this.clock.now(), MAX_FRAMES_IN_FLIGHT);
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(container);
+    this.unlisten.push(this.clock.onPixelRatio(() => this.applyQuality()));
+    this.unlisten.push(this.clock.onVisibility(() => this.visibility()));
     this.applyQuality();
     this.disposal = new Promise((done) => (this.settleDisposal = done));
     this.started = this.start();
@@ -239,7 +339,7 @@ export class WorkerSurface implements RenderSurface {
         return false;
       }
       this.presenting = true;
-      this.sendSize();
+      if (this.clock.hidden()) this.visibility(); // a page hidden while the worker started: it draws nothing until shown
       const { PageFrame } = await pageModule;
       const page = await PageFrame.start({ settings: this.settings, pixelGrid: () => this.pixelGrid(), world: () => this.owner, sink: this.sink, disposal: this.disposal });
       if (this.disposed) {
@@ -275,6 +375,8 @@ export class WorkerSurface implements RenderSurface {
     // The fallback sizes and observes the canvas itself.
     this.resizeObserver.disconnect();
     this.cssSize.dispose();
+    this.stopListening();
+    this.canvas.style.objectFit = "";
     const fallen = (this.fallen = this.options.fallback(this.canvas));
     return fallen.started;
   }
@@ -306,11 +408,20 @@ export class WorkerSurface implements RenderSurface {
     else this.broken(reason);
   }
 
-  /** The worker took a packet. */
+  /** The worker drew a frame and the GPU has done its work: there is room again (the pacing rule). */
   private framed(data: Extract<FromWorker, { type: "framed" }>): void {
-    if (this.inFlight > 0) this.inFlight--;
     if (this.pool.length < POOLED) this.pool.push(data.buffer);
+    if (!this.pacer.answered(data.id)) return; // not a frame in flight: changes nothing
     const status = data.status, a = this.answered;
+    a.workerMs = data.workerMs;
+    a.queuedMs = data.queuedMs;
+    a.gpuDoneMs = data.gpuDoneMs;
+    this.gpuMs = data.gpuMs;
+    this.copyPasses(data.passMs);
+    this.drawListsMs = data.drawListsMs;
+    this.pipelinesMade += data.pipelinesMade;
+    this.shadersMade += data.shadersMade;
+    if (this.owed) this.owe();
     a.frames++;
     if (data.dropped || status === NOT_RUN) {
       a.resyncs++;
@@ -322,6 +433,54 @@ export class WorkerSurface implements RenderSurface {
     a.instances = data.instances;
     this.drawCalls = data.drawCalls;
     this.triangles = data.triangles;
+  }
+
+  /** The worker's pass times into the surface's one record (a name keeps its key, as `FrameStats.passMs` promises). */
+  private copyPasses(from: Readonly<Record<string, number>> | null): void {
+    if (!from) return;
+    const into = (this.passMs ??= {});
+    for (const name in into) into[name] = 0;
+    for (const name in from) into[name] = from[name]!;
+  }
+
+  /** Whether a frame built now would be sent: the worker presents and has room, the page is shown and the canvas has a size. */
+  private room(): boolean {
+    return this.page !== null && this.presenting && this.worker !== null && this.pacer.room() && !this.clock.hidden() && this.drawable();
+  }
+
+  /** The canvas is laid out with a size (not `display: none`, not zero-sized): a frame for it has views to draw. */
+  private drawable(): boolean {
+    const size = this.cssSize.get();
+    return size.width > 0 && size.height > 0;
+  }
+
+  /**
+   * The World is owed a frame (the file's header, "A frame owed"): one animation frame is asked for, which redraws the
+   * World if nothing built a frame before it and there is room then. Without room it waits for the worker's next answer,
+   * which asks again.
+   */
+  private owe(): void {
+    this.owed = true;
+    if (this.owedAsked || this.disposed) return;
+    this.owedAsked = true;
+    this.clock.nextFrame(() => {
+      this.owedAsked = false;
+      const world = this.owner;
+      if (this.owed && world && !this.disposed && this.room()) world.redraw(this);
+    });
+  }
+
+  /** The page was hidden or shown: the worker is told (it draws nothing while hidden); shown, an owed frame is asked for. */
+  private visibility(): void {
+    const worker = this.worker;
+    if (!worker || !this.presenting) return;
+    const visible = !this.clock.hidden();
+    worker.postMessage({ type: "visibility", visible });
+    if (visible && this.owed) this.owe();
+  }
+
+  private stopListening(): void {
+    for (const stop of this.unlisten.splice(0)) stop();
   }
 
   /** The worker answered `status`, a failure, for a frame: said once a status. */
@@ -369,23 +528,16 @@ export class WorkerSurface implements RenderSurface {
     if (!this.transferred) {
       if (this.canvas.width !== this.bufferWidth) this.canvas.width = this.bufferWidth;
       if (this.canvas.height !== this.bufferHeight) this.canvas.height = this.bufferHeight;
-    } else this.sendSize();
+    } else if (this.presenting && (this.bufferWidth !== this.sentWidth || this.bufferHeight !== this.sentHeight)) {
+      // The worker's buffer takes the new size with the next frame (the file's header, "Resize"): one is owed.
+      this.owe();
+    }
   }
 
-  /** Tells a presenting worker the drawing buffer's size when it changed. */
-  private sendSize(): void {
-    const worker = this.worker;
-    if (!worker || !this.presenting) return;
-    if (this.bufferWidth === this.sentWidth && this.bufferHeight === this.sentHeight) return;
-    this.sentWidth = this.bufferWidth;
-    this.sentHeight = this.bufferHeight;
-    worker.postMessage({ type: "resize", width: this.sentWidth, height: this.sentHeight });
-  }
-
-  /** The tier's render scale (ADR 0050), as the page's surfaces apply it. */
+  /** The tier's render scale (ADR 0050) and the screen's pixel ratio, as the page's surfaces apply them. */
   private applyQuality(): void {
     this.appliedQuality = Graphics._version;
-    this.pixelRatio = appliedPixelRatio(Graphics.tier.renderScale);
+    this.pixelRatio = appliedPixelRatio(Graphics.tier.renderScale, this.clock.pixelRatio());
     this.resize();
   }
 
@@ -405,61 +557,84 @@ export class WorkerSurface implements RenderSurface {
   sync(world: World): void {
     if (this.fallen) return this.fallen.sync(world);
     this.claim(world);
+    this.building = false;
     const page = this.page;
     if (!page || !this.presenting) return;
-    const began = performance.now();
+    const clock = this.clock;
+    const began = clock.now();
     if (Graphics._version !== this.appliedQuality) this.applyQuality();
+    // The pacing rule (`pacing.ts`): no room, no work; the World's changes wait in the World for the next packet.
+    if (!this.pacer.room()) {
+      this.pacer.waited();
+      this.owed = true;
+      return;
+    }
+    if (!this.room()) return; // hidden, or a canvas without a size: nothing to show
+    this.building = true;
     page.sync(world);
     this.frameMs = this.syncBegan >= 0 ? began - this.syncBegan : 0;
     this.syncBegan = began;
-    this.syncMs = performance.now() - began;
+    this.syncMs = clock.now() - began;
   }
 
   render(world: World): void {
     if (this.fallen) return this.fallen.render(world);
     this.claim(world);
     const page = this.page, worker = this.worker;
-    if (!page || !worker || !this.presenting) return;
+    if (!this.building || !page || !worker || !this.presenting) return;
+    this.building = false;
     // The project's background (as `CoreSurface` does), parsed again only when it changes.
     const background = this.settings.display.backgroundColor;
     if (background !== this.background) {
       this.background = background;
       const rgb = parseHex(background);
-      const into = this.clock.clearColor;
+      const into = this.frameClock.clearColor;
       into[0] = rgb?.[0] ?? 0;
       into[1] = rgb?.[1] ?? 0;
       into[2] = rgb?.[2] ?? 0;
     }
-    const clock = this.clock, time = world.time, origin = renderSpace(world).frame;
+    const clock = this.frameClock, time = world.time, origin = renderSpace(world).frame;
     clock.frame = time.frameCount;
     clock.dt = time.deltaTime;
     clock.time = time.time;
     clock.origin[0] = origin.x;
     clock.origin[1] = origin.y;
     clock.origin[2] = origin.z;
-    const began = performance.now();
+    const began = this.clock.now();
     const { summary, packet } = page.frame(clock);
-    const planned = performance.now();
+    const planned = this.clock.now();
     if (packet) {
       const buffer = packet.buffer;
-      worker.postMessage({ type: "frame", buffer, length: packet.length }, [buffer]);
-      this.inFlight++;
+      // The size the frame's views were built for (this frame's pixel grid): the worker sizes its buffer to it (W9′).
+      const width = this.bufferWidth, height = this.bufferHeight;
+      worker.postMessage({ type: "frame", id: this.pacer.sent(), buffer, length: packet.length, width, height }, [buffer]);
+      this.sentWidth = width;
+      this.sentHeight = height;
+      this.owed = false;
     }
     if (summary.refused) return; // a refused frame leaves the stats as they were
-    // The surface's keys, as `CoreSurface` fills them: the page's plan and packet are "prepare", the post "passes".
-    const s = Graphics._frameStats, now = performance.now();
+    // The surface's keys, as `CoreSurface` fills them: the page's plan and packet are "prepare", the post "passes"; the
+    // core's own stats are the worker's last answer's (the file's header).
+    const s = Graphics._frameStats, done = this.clock.now();
     s.syncMs = this.syncMs;
     s.syncParts = "";
     s.prepareMs = planned - began;
-    s.passesMs = now - planned;
+    s.passesMs = done - planned;
     s.submitMs = 0;
-    s.cpuMs = this.syncMs + (now - began);
+    s.cpuMs = this.syncMs + (done - began);
     s.frameMs = this.frameMs;
     s.internalWidth = s.outputWidth = this.sentWidth;
     s.internalHeight = s.outputHeight = this.sentHeight;
     s.scale = 1;
     s.drawCalls = this.drawCalls;
     s.triangles = this.triangles;
+    s.gpuMs = this.gpuMs;
+    s.passMs = this.passMs;
+    s.drawListsMs = this.drawListsMs;
+    s.pipelinesMade = this.pipelinesMade;
+    s.shadersMade = this.shadersMade;
+    this.pipelinesMade = this.shadersMade = 0;
+    s.coreSeamMs = 0;
     s.backend = "webgpu";
   }
 
@@ -486,6 +661,7 @@ export class WorkerSurface implements RenderSurface {
     }
     this.resizeObserver.disconnect();
     this.cssSize.dispose();
+    this.stopListening();
     this.page?.dispose();
     this.page = null;
     this.stopWorker();
@@ -497,7 +673,10 @@ export class WorkerSurface implements RenderSurface {
     const tier = Graphics.tier;
     const quality = { tier: tier.name, pixelRatio: this.pixelRatio, shadows: tier.shadows !== "off", shadowMapSize: SHADOW_MAP_SIZE[tier.shadows], msaa: tier.antialias === "msaa" };
     const out: RenderDiagnostics = { ...noRenderDiagnostics(), started: this.page !== null && this.presenting, quality };
-    if (this.transferred) out.features.coreWorker = { ...this.answered };
+    if (this.transferred) {
+      const p = this.pacer;
+      out.features.coreWorker = { ...this.answered, maxInFlight: p.most, inFlight: p.inFlight, waits: p.waits, presented: p.presented, presentedAgeMs: p.presentedAgeMs };
+    }
     return out;
   }
 

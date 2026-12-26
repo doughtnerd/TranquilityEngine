@@ -235,3 +235,103 @@ test("with the switch and the worker switch on, a played World's core frame runs
   await expect.poll(() => blackShare(page), { timeout: 30_000 }).toBeLessThan(0.5);
   expect(seen.errors).toEqual([]);
 });
+
+/** The worker's console errors and WebGPU complaints, as the page's (a worker's console is its own). */
+function watchWorkers(page: Page, seen: { errors: string[] }): void {
+  page.on("worker", (worker) => {
+    worker.on("console", (msg) => {
+      if (msg.type() === "error" || gpuComplaint.test(msg.text())) seen.errors.push(msg.text());
+    });
+  });
+}
+
+// Task W9′: with the canvas in the worker's hands, the page still lays it out and takes input on it. The size of the
+// drawing buffer travels with each frame (`WorkerSurface.ts`, "Resize"), and `Graphics.frameStats.internalWidth` and
+// `internalHeight` are the size the last frame sent was built for: the worker's buffer.
+test("on the worker, a resize of the viewport while playing: the frames take the canvas's new size and the picture fills it, without an error", async ({ page }) => {
+  const seen = watch(page);
+  watchWorkers(page, seen);
+  await playSample(page, "playground3d", true, true);
+  await expect.poll(() => blackShare(page), { timeout: 30_000 }).toBeLessThan(0.5);
+
+  /** The game view canvas's CSS size and the drawing buffer's size the frames are built for. */
+  const sizes = () =>
+    page.evaluate((k) => {
+      const canvas = document.querySelector("#game-view canvas") as HTMLCanvasElement;
+      const s = (globalThis as unknown as Record<string, { Graphics: { frameStats: { internalWidth: number; internalHeight: number } } }>)[k]!.Graphics.frameStats;
+      return { css: [canvas.clientWidth, canvas.clientHeight], buffer: [s.internalWidth, s.internalHeight] };
+    }, myco);
+  /** Whether the buffer is the canvas's CSS size times one pixel ratio on both axes (rounding aside). */
+  const fits = (s: { css: number[]; buffer: number[] }) => {
+    const [cw, ch] = s.css as [number, number], [bw, bh] = s.buffer as [number, number];
+    return cw > 0 && ch > 0 && bw > 0 && bh > 0 && Math.abs(bw / cw - bh / ch) < 0.02;
+  };
+  const before = await sizes();
+  expect(fits(before)).toBe(true);
+
+  const viewport = page.viewportSize()!;
+  await page.setViewportSize({ width: Math.round(viewport.width * 0.75), height: Math.round(viewport.height * 0.85) });
+  // The canvas was laid out again, and the frames since are built for its new size.
+  await expect
+    .poll(
+      async () => {
+        const now = await sizes();
+        return now.css[0] !== before.css[0] && now.buffer[0] !== before.buffer[0] && fits(now);
+      },
+      { timeout: 30_000, message: "the frames are built for the canvas's new size" },
+    )
+    .toBe(true);
+  // The picture fills the new box: the scene, not a black or cleared canvas.
+  await expect.poll(() => blackShare(page), { timeout: 30_000 }).toBeLessThan(0.5);
+
+  // And back: a second resize, to a larger size, behaves the same.
+  const smaller = await sizes();
+  await page.setViewportSize(viewport);
+  await expect.poll(async () => {
+    const now = await sizes();
+    return now.css[0] > smaller.css[0] && now.buffer[0] > smaller.buffer[0] && fits(now);
+  }, { timeout: 30_000 }).toBe(true);
+  await expect.poll(() => blackShare(page), { timeout: 30_000 }).toBeLessThan(0.5);
+  expect(seen.errors).toEqual([]);
+});
+
+test("on the worker, pointer input over the game view reaches a script through the public myco API", async ({ page }) => {
+  const seen = watch(page);
+  watchWorkers(page, seen);
+  await playSample(page, "playground3d", true, true);
+
+  // A system, as a game script defines one, keeps what `Input` says in the played World each frame.
+  type Pointer = { x: number; y: number; down: boolean } | null;
+  await page.evaluate((k) => {
+    const g = globalThis as unknown as { playEngine?: { world: unknown } | null; e2ePointer?: Pointer };
+    const m = (globalThis as unknown as Record<string, unknown>)[k] as {
+      defineSystem(def: object): void;
+      Input: { mousePosition: { x: number; y: number }; getMouseButton(button?: number): boolean };
+    };
+    g.e2ePointer = null;
+    m.defineSystem({
+      name: "e2e.PointerProbe",
+      worlds: ["*"],
+      onUpdate(_rows: unknown, state: { world: unknown }) {
+        if (state.world !== g.playEngine?.world) return; // the played World's input, not the editor's
+        const p = m.Input.mousePosition;
+        g.e2ePointer = { x: p.x, y: p.y, down: m.Input.getMouseButton(0) };
+      },
+    });
+  }, myco);
+  const pointer = () => page.evaluate(() => (globalThis as unknown as { e2ePointer?: Pointer }).e2ePointer ?? null);
+  const near = (p: Pointer, x: number, y: number) => !!p && Math.abs(p.x - x) <= 2 && Math.abs(p.y - y) <= 2;
+
+  const box = (await gameView(page).boundingBox())!;
+  // A move: the script reads the pointer where it is on the canvas, in canvas pixels from the top left.
+  await page.mouse.move(box.x + box.width * 0.25, box.y + box.height * 0.5);
+  await expect.poll(async () => near(await pointer(), box.width * 0.25, box.height * 0.5), { timeout: 30_000 }).toBe(true);
+  await page.mouse.move(box.x + box.width * 0.75, box.y + box.height * 0.25, { steps: 4 });
+  await expect.poll(async () => near(await pointer(), box.width * 0.75, box.height * 0.25), { timeout: 30_000 }).toBe(true);
+  // A press and a release of the primary button.
+  await page.mouse.down();
+  await expect.poll(async () => (await pointer())?.down, { timeout: 30_000 }).toBe(true);
+  await page.mouse.up();
+  await expect.poll(async () => (await pointer())?.down, { timeout: 30_000 }).toBe(false);
+  expect(seen.errors).toEqual([]);
+});

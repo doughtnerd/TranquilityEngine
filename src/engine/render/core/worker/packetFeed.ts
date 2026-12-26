@@ -9,7 +9,8 @@
  * page's rows: the first packet, after one that did not fit, after one that was not sent, and after one the worker
  * dropped. **After the frame** ({@link PacketFeed.collect}) it copies the packet out, unless the worker holds as many
  * as it may: the packet is then not sent (`packet_merge` is B17's and the page-side store's) and the next is whole, so
- * nothing written meanwhile is lost.
+ * nothing written meanwhile is lost. (The surface's pacing, task W4′, `pacing.ts`, builds no frame at all without room,
+ * so that branch is a guard.) Each packet copied out carries the pacing bound in `FrameSettings.max_frames_in_flight`.
  *
  * **Room:** the arena is asked for {@link FIRST_ROOM} bytes, doubled after a packet that did not fit (up to
  * {@link MOST_ROOM}); the host keeps the largest capacity a frame asked for.
@@ -17,8 +18,12 @@
  * A frame allocates two typed-array views (the buffer handed back arrives as a new object; the packet's bytes) and no
  * buffer once the surface's pool holds them (it hands them back after the worker has taken them).
  */
+import { CAPACITIES, FRAME_SETTINGS, PACKET_HEADER, PACKET_SECTION } from "../abi";
 import type { CoreHost, FrameCapacities, FrameInputs, PlanResult } from "../CoreHost";
 import type { CoreFeed } from "../feeds";
+
+/** Where a packet's `FrameSettings.max_frames_in_flight` is (`render_core::scene::packet::SETTINGS_AT` plus the field's offset). */
+const MOST_IN_FLIGHT_AT = PACKET_HEADER.stride + PACKET_SECTION.stride + CAPACITIES.stride + FRAME_SETTINGS.fields.maxFramesInFlight.offset;
 
 /** The arena's first size for a packet: a mid-sized scene's whole tables (`render_core::scene::packet::pack`'s rule). */
 const FIRST_ROOM = 1 << 20;
@@ -35,6 +40,8 @@ export interface Packet {
 export interface PacketSink {
   /** The worker may take another packet now (it holds fewer than the surface lets it). */
   sending(): boolean;
+  /** The pacing rule's bound (`pacing.ts`), written into each packet's `FrameSettings.max_frames_in_flight` (task W4′). */
+  readonly mostInFlight: number;
   /** A buffer of at least `length` bytes: one the worker handed back, or a new one. */
   buffer(length: number): ArrayBuffer;
 }
@@ -92,7 +99,10 @@ export class PacketFeed implements CoreFeed {
     if (this.heap?.buffer !== heap) this.heap = new Uint8Array(heap);
     const buffer = this.sink.buffer(length);
     // A view of the buffer the worker handed back (each arrives as a new object), and one of the packet's bytes.
-    new Uint8Array(buffer, 0, length).set(this.heap.subarray(at, at + length));
+    const bytes = new Uint8Array(buffer, 0, length);
+    bytes.set(this.heap.subarray(at, at + length));
+    // The page core writes no frames-in-flight byte (the page build reads none): the packet's copy carries the bound.
+    if (length > MOST_IN_FLIGHT_AT) bytes[MOST_IN_FLIGHT_AT] = this.sink.mostInFlight;
     this.packet.buffer = buffer;
     this.packet.length = length;
     return this.packet;

@@ -10,13 +10,18 @@
  * writes rows) attached to it. Then `ready`, or `failed` with the reason. **The canvas** (`canvas`): the core's present
  * surface on it (`present_surface_attach`, then `present_surface_configure` at its size), then `presenting`.
  *
- * **A frame** (`frame`), one a packet, in arrival order (W4′ paces them): the packet's `Capacities` and
- * `FrameSettings` copied into the arguments area and `frame_begin` called with them (the packet's frame, and where
- * the worker's `prev_world` copy happens, R36), the packet copied into the frame arena the page's capacities sized
- * (the page packed it into an arena of the same size), `packet_apply`, `plan`, then each canvas camera's view row given
- * the present surface (what `frame/present.ts` does on the page: the page's rows carry 0 there), and `execute_frame` on
- * the present surface. The results ring is acknowledged after each frame, as `CoreHost.beginFrame` does on the page.
- * `framed` answers with `execute_frame`'s status (-1 for a frame the core refused) and hands the buffer back.
+ * **A frame** (`frame`), one a packet, in arrival order, drawn on the worker's own animation frame and never while the
+ * last one is on the GPU (task W4′, the pacing rule: `pacing.ts`'s `WorkerPacer`): the canvas and the present surface
+ * sized to the frame's own size first, in the same task as its draw, so the browser never shows a buffer resized but not
+ * drawn into (W9′); the packet's `Capacities` and `FrameSettings` copied into the arguments area and `frame_begin`
+ * called with them (the packet's frame, and where the worker's `prev_world` copy happens, R36), the packet copied into
+ * the frame arena the page's capacities sized (the page packed it into an arena of the same size), `packet_apply`,
+ * `plan`, then each canvas camera's view row given the present surface (what `frame/present.ts` does on the page: the
+ * page's rows carry 0 there), and `execute_frame` on the present surface. The results ring is read after each frame by
+ * the frame stats' writer the page's core frame uses (`FrameStatsWriter`, from the passes) and acknowledged. `framed`
+ * answers once the GPU has done the frame's work (`GPUQueue.onSubmittedWorkDone`; at once for a frame that submitted
+ * nothing), with the frame's id, `execute_frame`'s status (-1 for a frame the core refused), its times and stats, and
+ * hands the buffer back. **Hidden** (`visibility`): nothing is drawn until the page is shown again.
  *
  * **A lost device:** frames answer `STATUS_NO_DEVICE` while the device's owner is not `"ready"`; when its replacement
  * is ready the core is attached to it and the present surface made again on the same canvas (what `CoreSurface` does on
@@ -26,10 +31,16 @@
  * `CoreHost.beginFrame` writes its records from the page's own objects, and the worker's records are the packet's.
  */
 import { CAPACITIES, FRAME_SETTINGS, PACKET_HEADER, PACKET_SECTION, STATUS_BAD_ARGUMENT, STATUS_NO_DEVICE, STATUS_NOT_INITIALISED, STATUS_OK, VIEW, VIEW_KIND_CAMERA, VIEW_KIND_PREVIEW } from "../abi";
-import { CoreHost } from "../CoreHost";
+import { createFrameStats } from "../../frameStats";
+import { CoreHost, type PlanResult } from "../CoreHost";
 import type { CoreDevice } from "../CoreMemory";
+import { FrameStatsWriter } from "../FrameStatsWriter";
 import { createDeviceProvider, type DeviceProvider, type DeviceState } from "../gpu/DeviceOwner";
+import { WorkerPacer, workerClock, type WorkerClock } from "./pacing";
 import { WORKER_PROTOCOL, type FromWorker, type ToWorker } from "./protocol";
+
+/** A `frame` message, as the pacer holds it until its animation frame. */
+type FrameMessage = Extract<ToWorker, { type: "frame" }>;
 
 /** Where the page's `Capacities` and `FrameSettings` are in a packet (`render_core::scene::packet::CAPACITIES_AT`, `SETTINGS_AT`). */
 const PACKET_CAPACITIES_AT = PACKET_HEADER.stride + PACKET_SECTION.stride;
@@ -69,8 +80,26 @@ export class WorkerCore {
   private disposed = false;
   /** The `start` running, which a `canvas` or `dispose` arriving meanwhile waits for. */
   private starting: Promise<boolean> | null = null;
+  /** The device's queue, whose completed work paces the frames (null on the null device). */
+  private queue: unknown = null;
+  /** The frames, drawn one an animation frame and never while one is on the GPU (`pacing.ts`). */
+  private readonly pacer: WorkerPacer<FrameMessage>;
+  /** The frame stats the core answers, read from the results ring as the page's core frame reads them. */
+  private readonly statsWriter = new FrameStatsWriter("passes");
+  private readonly stats = createFrameStats();
+  /** `Diagnostics.shaders_made` at the last frame read (a running count). */
+  private shadersSeen = 0;
 
-  constructor(private readonly post: PostToPage) {}
+  /**
+   * @param post how the worker answers the page
+   * @param clock the worker's time, animation frames and GPU completion (`pacing.ts`'s `workerClock()`: the worker's own)
+   */
+  constructor(
+    private readonly post: PostToPage,
+    private readonly clock: WorkerClock = workerClock(),
+  ) {
+    this.pacer = new WorkerPacer(clock, (frame, arrivedAt) => this.frame(frame, arrivedAt));
+  }
 
   /** Takes one message from the page. Messages are handled in arrival order; a `canvas` waits for `start`. */
   handle(message: ToWorker): Promise<void> | void {
@@ -83,7 +112,10 @@ export class WorkerCore {
       case "resize":
         return this.resize(message.width, message.height);
       case "frame":
-        return this.frame(message.buffer, message.length);
+        if (this.disposed) return this.answerUnrun(message, STATUS_NOT_INITIALISED);
+        return this.pacer.take(message);
+      case "visibility":
+        return this.pacer.visibility(message.visible);
       case "dispose":
         return this.dispose();
     }
@@ -102,7 +134,7 @@ export class WorkerCore {
       if (this.disposed) return false;
       const core = host;
       const provider = this.provider;
-      const status = provider ? await provider.attachCore((d, q) => core.attachDevice(d, q)) : core.attachNullDevice();
+      const status = provider ? await provider.attachCore((d, q) => ((this.queue = q), core.attachDevice(d, q))) : core.attachNullDevice();
       if (this.disposed) return false;
       if (status !== STATUS_OK) return this.fail("start", `the core's device attach returned status ${status}`);
       this.attached = true;
@@ -167,15 +199,86 @@ export class WorkerCore {
   }
 
   /** What `run` found, for the `framed` answer: one object, filled again each frame. */
-  private readonly ran = { frame: 0, code: 0, dropped: false, views: 0, ranges: 0, instances: 0, drawCalls: 0, triangles: 0 };
+  private readonly ran = { frame: 0, code: 0, dropped: false, executed: false, views: 0, ranges: 0, instances: 0, drawCalls: 0, triangles: 0, drawListsMs: 0, pipelinesMade: 0, shadersMade: 0 };
 
-  /** Step 5: one packet, one frame of the core (the file's header, "A frame"). */
-  private frame(buffer: ArrayBuffer, length: number): void {
+  /**
+   * Step 5, at the frame's animation frame (`WorkerPacer`): one packet, one frame of the core (the file's header, "A
+   * frame"). Returns what resolves once the GPU has done the frame's work and the answer is posted; null when the
+   * answer was posted at once (nothing was submitted).
+   */
+  private frame(message: FrameMessage, arrivedAt: number): Promise<void> | null {
+    const clock = this.clock;
+    const began = clock.now();
     const r = this.ran;
-    r.dropped = false;
-    r.views = r.ranges = r.instances = r.drawCalls = r.triangles = 0;
-    r.code = this.run(buffer, length);
-    this.post({ type: "framed", frame: r.frame, status: r.code, dropped: r.dropped, views: r.views, ranges: r.ranges, instances: r.instances, drawCalls: r.drawCalls, triangles: r.triangles, buffer }, [buffer]);
+    r.dropped = r.executed = false;
+    r.views = r.ranges = r.instances = r.drawCalls = r.triangles = r.drawListsMs = r.pipelinesMade = r.shadersMade = 0;
+    // The frame's own size, given the canvas and the present surface in this task, just before the draw (W9′).
+    if (message.width > 0 && message.height > 0 && (message.width !== this.width || message.height !== this.height)) this.resize(message.width, message.height);
+    r.code = this.run(message.buffer, message.length);
+    const drawn = clock.now();
+    const queuedMs = began - arrivedAt, workerMs = drawn - began;
+    const done = r.executed ? clock.workDone(this.queue) : null;
+    if (!done) {
+      this.answer(message, queuedMs, workerMs, 0);
+      return null;
+    }
+    // The answer's numbers are taken now: the next frame refills `ran` and the stats.
+    const answer = this.answerOf(message, queuedMs, workerMs);
+    const post = (): void => {
+      this.gpuWaitEnd = null;
+      answer.gpuDoneMs = clock.now() - drawn;
+      if (!this.disposed) this.post(answer, [message.buffer]);
+    };
+    // A device lost meanwhile ends the wait too (its queue may never say it is done): `deviceState`.
+    return new Promise<void>((end) => {
+      this.gpuWaitEnd = end;
+      done.then(end, end);
+    }).then(post);
+  }
+
+  /** Ends the wait for the GPU of the frame on it, when there is one. */
+  private gpuWaitEnd: (() => void) | null = null;
+
+  /** The `framed` answer for `message` from what `run` found (the stats' `passMs` record is copied as the message is posted). */
+  private answerOf(message: FrameMessage, queuedMs: number, workerMs: number): { -readonly [K in keyof Extract<FromWorker, { type: "framed" }>]: Extract<FromWorker, { type: "framed" }>[K] } {
+    const r = this.ran, s = this.stats;
+    return {
+      type: "framed",
+      id: message.id,
+      frame: r.frame,
+      status: r.code,
+      dropped: r.dropped,
+      views: r.views,
+      ranges: r.ranges,
+      instances: r.instances,
+      drawCalls: r.drawCalls,
+      triangles: r.triangles,
+      queuedMs,
+      workerMs,
+      gpuDoneMs: 0,
+      gpuMs: s.gpuMs,
+      passMs: s.passMs ? { ...s.passMs } : null,
+      drawListsMs: r.drawListsMs,
+      pipelinesMade: r.pipelinesMade,
+      shadersMade: r.shadersMade,
+      buffer: message.buffer,
+    };
+  }
+
+  private answer(message: FrameMessage, queuedMs: number, workerMs: number, gpuDoneMs: number): void {
+    const answer = this.answerOf(message, queuedMs, workerMs);
+    answer.gpuDoneMs = gpuDoneMs;
+    this.post(answer, [message.buffer]);
+  }
+
+  /** A frame that arrived after the disposal: answered at once, not run. */
+  private answerUnrun(message: FrameMessage, status: number): void {
+    const r = this.ran;
+    r.dropped = r.executed = false;
+    r.views = r.ranges = r.instances = r.drawCalls = r.triangles = r.drawListsMs = r.pipelinesMade = r.shadersMade = 0;
+    r.frame = message.length >= PACKET_HEADER.stride ? u32At(new Uint8Array(message.buffer, 0, PACKET_HEADER.stride), PACKET_HEADER.fields.frame.offset) : 0;
+    r.code = status;
+    this.answer(message, 0, 0, 0);
   }
 
   /** The frame `buffer`'s packet describes, drawn: `execute_frame`'s status (and `ran`'s other fields filled). */
@@ -198,8 +301,7 @@ export class WorkerCore {
     copyBytes(bytes, PACKET_CAPACITIES_AT, CAPACITIES.stride, heap, at);
     copyBytes(bytes, PACKET_SETTINGS_AT, FRAME_SETTINGS.stride, heap, settingsAt);
     if (call.frame_begin(at, settingsAt) !== STATUS_OK) {
-      host.plan(); // a refused frame is planned as refused (R35), which closes it
-      this.acknowledge(host);
+      this.acknowledge(host, host.plan()); // a refused frame is planned as refused (R35), which closes it
       r.dropped = true; // the packet's rows never reached the tables
       return NOT_RUN;
     }
@@ -215,7 +317,7 @@ export class WorkerCore {
     r.dropped = arena === 0 || room < bytes.length || host.diagnostics().packetsDropped !== droppedBefore;
     const summary = host.plan();
     if (summary.refused) {
-      this.acknowledge(host);
+      this.acknowledge(host, summary);
       return NOT_RUN;
     }
     r.views = summary.viewCount;
@@ -223,7 +325,8 @@ export class WorkerCore {
     r.instances = summary.instanceCount;
     this.showViews(host, summary.viewCount);
     const code = host.executeFrame(this.surface);
-    this.acknowledge(host);
+    r.executed = true;
+    this.acknowledge(host, summary);
     if (code === STATUS_OK) {
       r.drawCalls = summary.drawCalls;
       r.triangles = summary.triangles;
@@ -243,10 +346,23 @@ export class WorkerCore {
     }
   }
 
-  /** Acknowledges the results ring's records (nothing in the worker reads them yet: the worker's frame stats are W4′'s and ADR 0832 decision 9's). */
-  private acknowledge(host: CoreHost): void {
-    const read = host.readResults(ignore);
+  /**
+   * Reads the results ring's records into the frame stats the core answers (as `frame/frameStats.ts` does on the page:
+   * the passes' GPU times, the pipelines made, the plan's list time; the shaders made from the diagnostics' running
+   * count), then acknowledges them. A refused frame's stats are left as they were.
+   */
+  private acknowledge(host: CoreHost, summary: PlanResult): void {
+    const writer = this.statsWriter, stats = this.stats, r = this.ran;
+    writer.begin();
+    const read = host.readResults(writer.visit);
+    writer.finish(stats, summary);
     if (read) host.memory.call.results_ack(read);
+    if (summary.refused) return;
+    r.drawListsMs = stats.drawListsMs;
+    r.pipelinesMade = stats.pipelinesMade;
+    const made = host.diagnostics().shadersMade;
+    r.shadersMade = (made - this.shadersSeen) >>> 0;
+    this.shadersSeen = made;
   }
 
   /** The device's owner changed state: frames stop while it is lost, and the core follows a replacement. */
@@ -257,10 +373,12 @@ export class WorkerCore {
       const surface = this.surface;
       this.surface = 0;
       if (surface !== 0) host?.presentRelease(surface);
+      this.queue = null; // the lost device's queue paces nothing more
+      this.gpuWaitEnd?.();
       return;
     }
     if (!host || !provider || this.disposed) return;
-    void provider.attachCore((d, q) => host.attachDevice(d, q)).then(
+    void provider.attachCore((d, q) => ((this.queue = q), host.attachDevice(d, q))).then(
       (status) => {
         if (this.disposed || this.host !== host || status !== STATUS_OK) {
           if (status !== STATUS_OK) console.error(`[myco] the core frame's worker could not attach the render core to the replacement GPU device: status ${status}.`);
@@ -277,6 +395,7 @@ export class WorkerCore {
   private async dispose(): Promise<void> {
     if (this.disposed) return;
     this.disposed = true;
+    this.pacer.stop(); // the frames waiting are not drawn: their buffers go with the worker
     await this.starting?.catch(() => false);
     const host = this.host;
     if (host && this.surface !== 0) host.presentRelease(this.surface);
@@ -303,5 +422,3 @@ export class WorkerCore {
     return false;
   }
 }
-
-function ignore(): void {}

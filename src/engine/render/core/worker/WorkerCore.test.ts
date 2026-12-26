@@ -1,15 +1,17 @@
-// The worker's half of the core frame in a worker (task W1), driven as the page drives it: messages in, answers out,
-// over the core's null-device build. Its packets are made by a page core of the module's browser build whose frames end
-// with the packet (`CoreHostOptions.packets`, `packetFeed.ts`), as the page's surface makes them.
+// The worker's half of the core frame in a worker (tasks W1, W4′, W9′), driven as the page drives it: messages in,
+// answers out, over the core's null-device build, on a fake worker clock (its time, its animation frames and the GPU's
+// completion are the test's: never wall time). Its packets are made by a page core of the module's browser build whose
+// frames end with the packet (`CoreHostOptions.packets`, `packetFeed.ts`), as the page's surface makes them.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { PACKET_HEADER, STATUS_BAD_ARGUMENT, STATUS_NOT_INITIALISED, STATUS_OK } from "../abi";
+import { CAPACITIES, FRAME_SETTINGS, PACKET_HEADER, PACKET_SECTION, STATUS_BAD_ARGUMENT, STATUS_NOT_INITIALISED, STATUS_OK } from "../abi";
 import { CoreHost } from "../CoreHost";
 import { PacketFeed, type PacketSink } from "./packetFeed";
+import type { WorkerClock } from "./pacing";
+import { WORKER_PROTOCOL, type FromWorker, type ToWorker } from "./protocol";
+import { WorkerCore } from "./WorkerCore";
 
 /** The arena the packet feed first asks for (`packetFeed.ts`). */
 const FIRST_ROOM = 1 << 20;
-import { WORKER_PROTOCOL, type FromWorker, type ToWorker } from "./protocol";
-import { WorkerCore } from "./WorkerCore";
 
 const hosts: CoreHost[] = [];
 const workers: WorkerCore[] = [];
@@ -25,17 +27,61 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
+const flush = async (): Promise<void> => {
+  for (let i = 0; i < 4; i++) await Promise.resolve();
+};
+
+/**
+ * The worker's clock in a test: time moves only when the test says, an animation frame runs when the test calls
+ * `vsync`, and the GPU says it is done when the test calls `gpuDone` (while `holdGpu`; otherwise there is nothing to
+ * wait for, as on the null device).
+ */
+class FakeWorkerClock implements WorkerClock {
+  t = 0;
+  holdGpu = false;
+  /** Frames whose GPU work the worker is waiting on. */
+  readonly onGpu: (() => void)[] = [];
+  private readonly frames: (() => void)[] = [];
+
+  now(): number {
+    return this.t;
+  }
+
+  nextFrame(run: () => void): void {
+    this.frames.push(run);
+  }
+
+  workDone(): Promise<void> | null {
+    if (!this.holdGpu) return null;
+    return new Promise((done) => this.onGpu.push(done));
+  }
+
+  /** An animation frame of the worker at `at` ms. */
+  async vsync(at: number): Promise<void> {
+    this.t = at;
+    for (const run of this.frames.splice(0)) run();
+    await flush();
+  }
+
+  /** The GPU finishes the oldest frame on it at `at` ms. */
+  async gpuDone(at: number): Promise<void> {
+    this.t = at;
+    this.onGpu.shift()?.();
+    await flush();
+  }
+}
+
 /** A worker core and what it answered, in order. */
-function worker(): { core: WorkerCore; said: FromWorker[]; send: (m: ToWorker) => Promise<void> } {
+function worker(clock = new FakeWorkerClock()): { core: WorkerCore; said: FromWorker[]; clock: FakeWorkerClock; send: (m: ToWorker) => Promise<void> } {
   const said: FromWorker[] = [];
-  const core = new WorkerCore((m) => void said.push(m));
+  const core = new WorkerCore((m) => void said.push(m), clock);
   workers.push(core);
-  return { core, said, send: async (m) => void (await core.handle(m)) };
+  return { core, said, clock, send: async (m) => void (await core.handle(m)) };
 }
 
 /** A worker that is ready and presents on `canvas` at 640 × 360. */
-async function presenting(canvas: { width: number; height: number }) {
-  const w = worker();
+async function presenting(canvas: { width: number; height: number }, clock?: FakeWorkerClock) {
+  const w = worker(clock);
   await w.send({ type: "start", protocol: WORKER_PROTOCOL, device: "null" });
   await w.send({ type: "canvas", canvas: canvas as unknown as OffscreenCanvas, width: 640, height: 360 });
   return w;
@@ -43,7 +89,7 @@ async function presenting(canvas: { width: number; height: number }) {
 
 /** A page core whose frames end with the worker's packet, and its packet feed (the page's surface's, minus the World). */
 async function pageCore(): Promise<{ host: CoreHost; feed: PacketFeed; frame: (n: number) => { buffer: ArrayBuffer; length: number } }> {
-  const sink: PacketSink = { sending: () => true, buffer: (n) => new ArrayBuffer(n) };
+  const sink: PacketSink = { sending: () => true, mostInFlight: 2, buffer: (n) => new ArrayBuffer(n) };
   const feed = new PacketFeed(sink);
   const host = await CoreHost.create([feed], { device: "gpu", wholeFrame: true, packets: true });
   hosts.push(host);
@@ -55,6 +101,9 @@ async function pageCore(): Promise<{ host: CoreHost; feed: PacketFeed; frame: (n
   };
   return { host, feed, frame };
 }
+
+/** A `frame` message of `packet` with the page's id, built for 640 × 360 unless said. */
+const frameOf = (id: number, packet: { buffer: ArrayBuffer; length: number }, width = 640, height = 360): ToWorker => ({ type: "frame", id, buffer: packet.buffer, length: packet.length, width, height });
 
 const framed = (said: FromWorker[]) => said.filter((m): m is Extract<FromWorker, { type: "framed" }> => m.type === "framed");
 
@@ -78,17 +127,19 @@ describe("the core frame in a worker: the worker's half (W1)", () => {
     other.dispose();
   });
 
-  it("draws the frame a page's packet describes, and hands the buffer back", async () => {
+  it("draws the frame a page's packet describes, and hands the buffer back with the page's id", async () => {
     const page = await pageCore();
     const w = await presenting({ width: 0, height: 0 });
     const first = page.frame(1);
-    await w.send({ type: "frame", buffer: first.buffer, length: first.length });
+    await w.send(frameOf(1, first));
+    await w.clock.vsync(16);
     const second = page.frame(2);
-    await w.send({ type: "frame", buffer: second.buffer, length: second.length });
+    await w.send(frameOf(2, second));
+    await w.clock.vsync(33);
     const answers = framed(w.said);
-    expect(answers.map((a) => [a.frame, a.status, a.dropped])).toEqual([
-      [1, STATUS_OK, false],
-      [2, STATUS_OK, false],
+    expect(answers.map((a) => [a.id, a.frame, a.status, a.dropped])).toEqual([
+      [1, 1, STATUS_OK, false],
+      [2, 2, STATUS_OK, false],
     ]);
     expect(answers[0]!.buffer).toBe(first.buffer);
   });
@@ -100,17 +151,20 @@ describe("the core frame in a worker: the worker's half (W1)", () => {
     // Another layout's packet: the header's ABI version is not the worker's.
     const view = new DataView(packet.buffer);
     view.setUint32(PACKET_HEADER.fields.abiVersion.offset, view.getUint32(PACKET_HEADER.fields.abiVersion.offset, true) ^ 1, true);
-    await w.send({ type: "frame", buffer: packet.buffer, length: packet.length });
+    await w.send(frameOf(1, packet));
+    await w.clock.vsync(16);
     const ok = page.frame(2);
-    await w.send({ type: "frame", buffer: ok.buffer, length: ok.length });
+    await w.send(frameOf(2, ok));
+    await w.clock.vsync(33);
     expect(framed(w.said).map((a) => a.dropped)).toEqual([true, false]);
   });
 
   it("answers a packet too short to hold its frame's records, and a frame after its disposal, without running them", async () => {
     const w = await presenting({ width: 0, height: 0 });
-    await w.send({ type: "frame", buffer: new ArrayBuffer(64), length: 64 });
+    await w.send(frameOf(1, { buffer: new ArrayBuffer(64), length: 64 }));
+    await w.clock.vsync(16);
     await w.send({ type: "dispose" });
-    await w.send({ type: "frame", buffer: new ArrayBuffer(64), length: 64 });
+    await w.send(frameOf(2, { buffer: new ArrayBuffer(64), length: 64 }));
     expect(w.said.map((m) => (m.type === "framed" ? m.status : m.type))).toEqual(["ready", "presenting", STATUS_BAD_ARGUMENT, "disposed", STATUS_NOT_INITIALISED]);
   });
 
@@ -125,7 +179,99 @@ describe("the core frame in a worker: the worker's half (W1)", () => {
   });
 });
 
-describe("the page's packet feed (W1)", () => {
+describe("the worker's pacing (W4′)", () => {
+  it("draws on its own animation frame, one frame each, oldest first: nothing as a packet arrives", async () => {
+    const page = await pageCore();
+    const w = await presenting({ width: 0, height: 0 });
+    await w.send(frameOf(1, page.frame(1)));
+    await w.send(frameOf(2, page.frame(2)));
+    expect(framed(w.said)).toEqual([]); // arrived, not drawn
+    await w.clock.vsync(16);
+    expect(framed(w.said).map((a) => a.id)).toEqual([1]);
+    await w.clock.vsync(33);
+    expect(framed(w.said).map((a) => a.id)).toEqual([1, 2]);
+    await w.clock.vsync(50); // nothing waiting: nothing drawn
+    expect(framed(w.said).map((a) => a.id)).toEqual([1, 2]);
+  });
+
+  it("never draws while its last frame is on the GPU, answers once the GPU is done, and says how long each step took", async () => {
+    const page = await pageCore();
+    const clock = new FakeWorkerClock();
+    const w = await presenting({ width: 0, height: 0 }, clock);
+    clock.holdGpu = true;
+    await w.send(frameOf(1, page.frame(1)));
+    await w.send(frameOf(2, page.frame(2)));
+    await clock.vsync(16); // frame 1 drawn and submitted
+    expect(clock.onGpu).toHaveLength(1);
+    await clock.vsync(33); // frame 1 still on the GPU: frame 2 waits
+    expect(clock.onGpu).toHaveLength(1);
+    expect(framed(w.said)).toEqual([]);
+    await clock.gpuDone(40);
+    const [one] = framed(w.said);
+    expect(one).toMatchObject({ id: 1, status: STATUS_OK, queuedMs: 16, gpuDoneMs: 24, workerMs: 0 });
+    expect(clock.onGpu).toHaveLength(0); // frame 2 waits for the next animation frame, not for the answer's task
+    await clock.vsync(50);
+    expect(clock.onGpu).toHaveLength(1);
+    await clock.gpuDone(70);
+    expect(framed(w.said).map((a) => [a.id, a.queuedMs, a.gpuDoneMs])).toEqual([
+      [1, 16, 24],
+      [2, 50, 20],
+    ]);
+    // The core's stats ride with each answer, as the page's core frame reads them (no pass is timed on the null device).
+    expect(Number.isNaN(one!.gpuMs)).toBe(true);
+    expect(one!.passMs).toBeNull();
+    expect(one!.drawListsMs).toBeGreaterThanOrEqual(0);
+  });
+
+  it("draws nothing while the page is hidden, and resumes one frame an animation frame when it is shown", async () => {
+    const page = await pageCore();
+    const w = await presenting({ width: 0, height: 0 });
+    await w.send({ type: "visibility", visible: false });
+    await w.send(frameOf(1, page.frame(1)));
+    await w.send(frameOf(2, page.frame(2)));
+    for (let i = 1; i <= 3; i++) await w.clock.vsync(16 * i);
+    expect(framed(w.said)).toEqual([]);
+    await w.send({ type: "visibility", visible: true });
+    await w.clock.vsync(100);
+    expect(framed(w.said).map((a) => a.id)).toEqual([1]); // no burst: one, then the next at the next frame
+    await w.clock.vsync(116);
+    expect(framed(w.said).map((a) => a.id)).toEqual([1, 2]);
+  });
+
+  it("answers at once a frame that submitted nothing to the GPU", async () => {
+    const clock = new FakeWorkerClock();
+    const w = await presenting({ width: 0, height: 0 }, clock);
+    clock.holdGpu = true;
+    await w.send(frameOf(1, { buffer: new ArrayBuffer(64), length: 64 }));
+    await clock.vsync(16);
+    expect(clock.onGpu).toHaveLength(0);
+    expect(framed(w.said).map((a) => [a.id, a.status])).toEqual([[1, STATUS_BAD_ARGUMENT]]);
+  });
+});
+
+describe("the worker's resize in step with a frame (W9′)", () => {
+  it("sizes the canvas to a frame's own size in the task that draws it, not when the frame arrives", async () => {
+    const page = await pageCore();
+    const canvas = { width: 300, height: 150 };
+    const w = await presenting(canvas);
+    expect([canvas.width, canvas.height]).toEqual([640, 360]);
+    await w.send(frameOf(1, page.frame(1), 800, 450));
+    expect([canvas.width, canvas.height]).toEqual([640, 360]); // arrived: the canvas keeps the frame on screen's size
+    let sizeWhenDrawn: number[] = [];
+    const answers = w.said.length;
+    await w.clock.vsync(16);
+    sizeWhenDrawn = [canvas.width, canvas.height];
+    expect(w.said.length).toBe(answers + 1); // drawn in that same animation frame
+    expect(sizeWhenDrawn).toEqual([800, 450]);
+    // A frame of the same size leaves the canvas alone (a resize clears a canvas's buffer).
+    canvas.width = 801; // as if touched: a same-size frame must not write it back
+    await w.send(frameOf(2, page.frame(2), 800, 450));
+    await w.clock.vsync(33);
+    expect(canvas.width).toBe(801);
+  });
+});
+
+describe("the page's packet feed (W1, W4′)", () => {
   it("asks for a whole first packet, then for what was written, and for more room and a whole packet after one that did not fit", async () => {
     const page = await pageCore();
     const settingsOf = () => page.host.settings;
@@ -142,5 +288,12 @@ describe("the page's packet feed (W1)", () => {
     const third = page.frame(3);
     expect(page.host.sent.arenaBytes).toBe(2 * FIRST_ROOM);
     expect(flags(third)).toBe(1);
+  });
+
+  it("writes the pacing bound into each packet's FrameSettings.max_frames_in_flight", async () => {
+    const page = await pageCore();
+    const packet = page.frame(1);
+    const at = PACKET_HEADER.stride + PACKET_SECTION.stride + CAPACITIES.stride + FRAME_SETTINGS.fields.maxFramesInFlight.offset;
+    expect(new Uint8Array(packet.buffer)[at]).toBe(2);
   });
 });
