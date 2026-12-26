@@ -2,12 +2,12 @@
 // captures written here in the harness's own file format.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { encodeTargetFile } from "./babylon/lib.mjs";
-import { SETS, cameraRects, comparePair, flipRows, floorNearZero, heldDifferences, planComparisons, rowVerdict, targetKey } from "./compare.mjs";
-import { compareCaptures, pruneTargets } from "./results.mjs";
+import { SETS, cameraRects, comparePair, flipRows, floorNearZero, heldDifferences, planComparisons, rowVerdict, storedUpsideDown, targetKey } from "./compare.mjs";
+import { compareCaptures, pruneTargets, recompareRun } from "./results.mjs";
 
 const SAMPLE = { r32float: ["f32", 1], rgba16float: ["f32", 4], depth32float: ["f32", 1], rgba8unorm: ["u8", 4], bgra8unorm: ["u8", 4] };
 const image = (format, width, height, f = () => 0.5) => {
@@ -172,6 +172,81 @@ test("a picture drawn upside down is noticed; flipping twice is the image", () =
   assert.equal(v.status, "above the noise floor", "no floor measured: nothing to be within");
   assert.match(v.notes.join(), /upside down/);
   assert.equal(comparePair({ kind: "floor" }, "gbuffer.view_depth", "r32float", a, a).flippedMeanAbs, undefined);
+});
+
+test("orientation: Babylon's render targets are stored bottom row first, its canvas and the core's targets top row first", () => {
+  assert.equal(storedUpsideDown("babylon", "gbuffer.albedo"), true);
+  assert.equal(storedUpsideDown("babylon", "depth"), true);
+  assert.equal(storedUpsideDown("babylon", "scene_colour"), true);
+  assert.equal(storedUpsideDown("babylon", "finish"), true, "an FXAA or SMAA finish is a render target too");
+  assert.equal(storedUpsideDown("babylon", "canvas"), false);
+  for (const t of ["depth", "gbuffer.albedo", "scene_colour", "finish", "canvas"]) assert.equal(storedUpsideDown("core", t), false);
+});
+
+test("on disk: Babylon's render targets are turned the right way up before they are compared; its canvas is not", () => {
+  const dir = scratch();
+  try {
+    // The picture: row 0 (the top) 0.25, row 1 0.75. The core stores it top row first; Babylon's targets bottom row
+    // first, its canvas top row first. Compared the canvas's way up, every row is equal, with no upside-down note.
+    const top = image("r32float", 4, 2, (i) => (i < 4 ? 0.25 : 0.75)), bottomFirst = flipRows(top);
+    const canvas = image("rgba8unorm", 4, 2, (i) => (i < 16 ? 10 : 200)), canvasBottomFirst = flipRows(canvas);
+    const geometry = run(dir, "geometry", () => ({ "cam0.gbuffer.view_depth": ["r32float", bottomFirst] }), () => ({ "surface.gbuffer.view_depth": ["r32float", top] }));
+    const colour = run(dir, "colour", () => ({ "cam0.canvas": ["rgba8unorm", canvas] }), () => ({ "surface.finish": ["rgba8unorm", canvas], "surface.canvas": ["rgba8unorm", canvas] }));
+    const rows = compareCaptures([...geometry, ...colour], join(dir, "out"));
+    const at = (t) => rows.find((r) => r.target === t);
+    assert.equal(at("gbuffer.view_depth").status, "equal within §10.2 (i)");
+    assert.doesNotMatch(at("gbuffer.view_depth").notes.join(), /upside down/);
+    assert.equal(at("canvas").status, "equal within §10.2 (i)", "the canvas is compared as it is");
+    assert.equal(at("finish").status, "equal within §10.2 (i)", "the canvas standing for the finish is compared as it is");
+    // A Babylon canvas stored bottom row first would break the rule: it is not turned, and the row says so.
+    const wrong = run(dir, "colour", () => ({ "cam0.canvas": ["rgba8unorm", canvasBottomFirst] }), () => ({ "surface.canvas": ["rgba8unorm", canvas] }), { station: "s2" });
+    const row = compareCaptures(wrong, join(dir, "out2")).find((r) => r.target === "canvas");
+    assert.equal(row.status, "above the noise floor");
+    assert.match(row.notes.join(), /upside down to each other even after the orientation rule/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("on disk: a split-screen camera's part is cut from Babylon's canvas after nothing is turned, and from the core's target as stored", () => {
+  const dir = scratch();
+  try {
+    // Two cameras side by side; Babylon draws no finish texture, so its canvas at each camera's rectangle stands for it.
+    const held = { ...fullCamera, cameras: [{ depth: 0, viewportPosition: [0, 0], viewportSize: [0.5, 1] }, { depth: 1, viewportPosition: [0.5, 0], viewportSize: [0.5, 1] }] };
+    const canvas = image("rgba8unorm", 4, 2, (i) => (Math.floor(i / 16) === 0 ? 20 : 220) + (i % 16 < 8 ? 0 : 5));
+    const caps = run(dir, "colour", () => ({ "cam0.canvas": ["rgba8unorm", canvas] }), () => ({ "surface.finish": ["rgba8unorm", canvas] }), { held });
+    const rows = compareCaptures(caps, join(dir, "out")).filter((r) => r.target === "finish");
+    assert.deepEqual(rows.map((r) => [r.camera, r.status]), [[0, "equal within §10.2 (i)"], [1, "equal within §10.2 (i)"]]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("offline: a pruned run's kept captures compared again, the floor taken from its report", () => {
+  const dir = scratch();
+  try {
+    const runDir = join(dir, "run");
+    mkdirSync(runDir);
+    const top = image("r32float", 4, 2, (i) => (i < 4 ? 0.25 : 0.75));
+    const caps = run(runDir, "geometry", () => ({ "cam0.gbuffer.view_depth": ["r32float", flipRows(top)] }), () => ({ "surface.gbuffer.view_depth": ["r32float", top] }));
+    const rows = compareCaptures(caps, runDir);
+    pruneTargets(caps);
+    const report = { sample: "t", rows, captures: caps.map((c) => ({ ...c, targets: c.targets.map((t) => ({ ...t, file: t.file && relative(runDir, t.file) })) })), problems: [] };
+    const again = recompareRun(report, runDir, join(dir, "again"));
+    const row = again.rows.find((r) => r.target === "gbuffer.view_depth");
+    assert.equal(row.status, "equal within §10.2 (i)");
+    assert.equal(row.change.pairs, 1, "one kept capture of each arm");
+    assert.deepEqual(row.floor, rows.find((r) => r.target === "gbuffer.view_depth").floor, "the floor is the report's");
+    assert.match(row.notes.join(), /the noise floor is the earlier report's/);
+    assert.ok(again.recompared.from.endsWith("run"));
+    assert.ok(existsSync(join(dir, "again", row.diff)));
+    assert.ok(again.captures.flatMap((c) => c.targets).every((t) => !t.file.startsWith("/") && !/^[A-Za-z]:/.test(t.file)), "files relative to the new folder");
+    // A file the report names that is gone is said, not skipped.
+    rmSync(join(runDir, report.captures.find((c) => c.arm === "core" && c.targets[0].file).targets[0].file));
+    assert.throws(() => recompareRun(report, runDir, join(dir, "again2")), /1 target file\(s\) the report names are not in/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("within the noise floor: a change no larger than Babylon against itself", () => {

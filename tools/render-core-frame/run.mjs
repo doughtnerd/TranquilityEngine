@@ -18,7 +18,7 @@
 // the core against Babylon beside Babylon against Babylon (the noise floor) and the core against itself.
 // Exit 0 when every load ran, the scene was held and the noise floor is near zero; 1 otherwise (the rows themselves are
 // recorded, not gated: a target the core does not make yet is a row); 2 on a usage error.
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMainModule } from "../isMainModule.mjs";
@@ -30,7 +30,7 @@ import { SETS, heldDifferences } from "./compare.mjs";
 import { holdStation, installFrameSwitch } from "./page.mjs";
 import { HARNESS_TIER, HARNESS_TIER_VALUES, harnessProject } from "./project.mjs";
 import { floorsNotNearZero, reportText } from "./report.mjs";
-import { compareCaptures, pruneTargets } from "./results.mjs";
+import { compareCaptures, pruneTargets, recompareRun } from "./results.mjs";
 import { DEFAULT_STATIONS, parseStations } from "./stations.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -40,7 +40,11 @@ const ARMS = ["babylon", "core"];
 
 export function usage() {
   return `node tools/render-core-frame/run.mjs --build DIR [options]
-  --build DIR        a built export of the sample (npm run export -- samples/<name> --out DIR); required
+node tools/render-core-frame/run.mjs --compare RUN_DIR [--out DIR]
+  --build DIR        a built export of the sample (npm run export -- samples/<name> --out DIR); required but with --compare
+  --compare RUN_DIR  no browser: compare a finished run's kept captures again (RUN_DIR holds its report.json) under the
+                     comparison's current rules, writing the new report and difference images to --out (default
+                     test-results/render-core-frame-recompared; never RUN_DIR itself)
   --sample NAME      the sample's name, for the report (default playground3d)
   --out DIR          where the captures and the report go (default test-results/render-core-frame)
   --browser NAME     msedge | chrome | chromium (default msedge); --headless
@@ -61,7 +65,7 @@ export function usage() {
 }
 
 export function parseArgs(argv) {
-  const o = { build: null, sample: "playground3d", out: join(root, "test-results/render-core-frame"), browser: "msedge", headless: false, size: "1280x720", arms: ARMS, loads: 2, captures: 2, stations: parseStations(DEFAULT_STATIONS.join(",")), sets: Object.keys(SETS), tier: "harness", pause: true, warm: 30, hold: 120, between: 30, timeout: 180, port: 0, pngs: true, keepTargets: false };
+  const o = { build: null, compare: null, sample: "playground3d", out: null, browser: "msedge", headless: false, size: "1280x720", arms: ARMS, loads: 2, captures: 2, stations: parseStations(DEFAULT_STATIONS.join(",")), sets: Object.keys(SETS), tier: "harness", pause: true, warm: 30, hold: 120, between: 30, timeout: 180, port: 0, pngs: true, keepTargets: false };
   const num = (flag, v, min = 0) => {
     const n = Number(v);
     if (!Number.isInteger(n) || n < min) throw new Error(`${flag} wants a whole number of ${min} or more, not "${v}"`);
@@ -80,6 +84,7 @@ export function parseArgs(argv) {
       return argv[++i];
     };
     if (a === "--build") o.build = value();
+    else if (a === "--compare") o.compare = value();
     else if (a === "--sample") o.sample = value();
     else if (a === "--out") o.out = value();
     else if (a === "--browser") o.browser = value();
@@ -101,6 +106,13 @@ export function parseArgs(argv) {
     else if (a === "--keep-targets") o.keepTargets = true;
     else throw new Error(`unknown option ${a}`);
   }
+  if (o.compare) {
+    if (o.build) throw new Error("--compare runs no browser: leave --build out");
+    o.out ??= join(root, "test-results/render-core-frame-recompared");
+    if (resolve(o.out) === resolve(o.compare)) throw new Error("--out must not be the run --compare reads: its report would be overwritten");
+    return o;
+  }
+  o.out ??= join(root, "test-results/render-core-frame");
   if (!o.build) throw new Error("--build DIR is required: the sample's export, from `npm run export -- samples/<name> --out DIR`");
   if (!["msedge", "chrome", "chromium"].includes(o.browser)) throw new Error(`--browser wants msedge, chrome or chromium, not "${o.browser}"`);
   if (!/^\d+x\d+$/.test(o.size)) throw new Error(`--size wants WxH, not "${o.size}"`);
@@ -230,6 +242,37 @@ async function load(browser, url, o, at, facts) {
   }
 }
 
+/**
+ * --compare: a finished run's kept captures compared again (results.mjs `recompareRun`), its report written to --out.
+ * Exit as a run's: 1 with a problem the run recorded or a floor not near zero, 2 when the run can't be read.
+ */
+export function recompare(o) {
+  const from = resolve(o.compare), out = resolve(o.out);
+  let run;
+  try {
+    run = JSON.parse(readFileSync(join(from, "report.json"), "utf8"));
+  } catch (err) {
+    console.error(`${PREFIX} ${from} has no readable report.json: ${err.message}`);
+    return 2;
+  }
+  mkdirSync(out, { recursive: true });
+  let again;
+  try {
+    again = recompareRun(run, from, out);
+  } catch (err) {
+    console.error(`${PREFIX} ${err.message}`);
+    return 2;
+  }
+  const notNear = floorsNotNearZero(again.rows);
+  again.problems = [...(run.problems ?? []).filter((p) => !p.startsWith("the noise floor is not near zero")), ...(notNear.length ? [`the noise floor is not near zero at ${notNear.length} target(s): something still moves between frames or loads`] : [])];
+  const text = reportText(again);
+  writeFileSync(join(out, "report.txt"), text);
+  writeFileSync(join(out, "report.json"), JSON.stringify(again, null, 2));
+  console.log(text);
+  console.log(`${PREFIX} report (the captures of ${from}, compared again): ${join(out, "report.txt")}`);
+  return again.problems.length ? 1 : 0;
+}
+
 export async function main(argv) {
   if (argv.includes("--help") || argv.includes("-h")) {
     console.log(usage());
@@ -242,6 +285,7 @@ export async function main(argv) {
     console.error(`${PREFIX} ${err.message}\n\n${usage()}`);
     return 2;
   }
+  if (o.compare) return recompare(o);
   o.build = resolve(o.build);
   o.out = resolve(o.out);
   if (!existsSync(join(o.build, "index.html"))) {
