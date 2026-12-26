@@ -273,6 +273,35 @@ describe("the core frame's material rows (task C15's host half)", () => {
     expect(k.surfaceFlags & SURFACE_FLAGS.DEPTH_PREPASS_TRANSPARENT).toBe(0);
   });
 
+  it("gives each texture the sampler bits of Babylon's sampling for its image, one row of the table each", async () => {
+    // materialRows.ts' sampler table (babylon/materialTextures.ts 28 to 33: `samplingMode` and `WRAP`)
+    const rows: [Record<string, unknown>, number][] = [
+      [{}, 0], // linear, mips: TRILINEAR, repeated
+      [{ mipmaps: false }, 0], // linear, no mips: BILINEAR on one level (materialTextures.ts makes it so)
+      [{ filter: "point" }, MATERIAL_SAMPLER.NEAREST], // NEAREST_NEAREST_MIPNEAREST
+      [{ filter: "point", mipmaps: false }, MATERIAL_SAMPLER.NEAREST], // NEAREST on one level
+      [{ wrap: "repeat" }, 0],
+      [{ wrap: "clamp" }, MATERIAL_SAMPLER.CLAMP_U | MATERIAL_SAMPLER.CLAMP_V],
+      [{ wrap: "mirror" }, MATERIAL_SAMPLER.MIRROR],
+      [{ wrap: "mirror", filter: "point" }, MATERIAL_SAMPLER.MIRROR | MATERIAL_SAMPLER.NEAREST],
+    ];
+    rows.forEach(([settings, _], i) => {
+      files[`m/s${i}.material.json`] = material({ texture: `t/s${i}.png` });
+      files[`t/s${i}.png.meta.json`] = { format: "myco.import@1", ...settings };
+    });
+    // a tiled material repeats whatever its image says (liveTextureTransforms.ts 95)
+    files["m/tiled.material.json"] = material({ texture: "t/s6.png", tiling: [2, 2] });
+    register();
+    const r = run([...rows.map((_, i) => `m/s${i}.material.json`), "m/tiled.material.json"]);
+    const world = World.require();
+    const s = await start(world);
+    await settle(s, world);
+    rows.forEach(([settings, bits], i) => {
+      expect(columns(r.handles[i]!).sampler, JSON.stringify(settings)).toBe(bits);
+    });
+    expect(columns(r.handles[rows.length]!).sampler).toBe(0);
+  });
+
   it("writes a model's own surface as Babylon's model material takes it", async () => {
     const map: TextureInfo = { image: null, src: "blob:albedo" };
     const normal: TextureInfo = { image: null, src: "blob:normal" };

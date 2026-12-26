@@ -238,6 +238,25 @@ describe("the engine's material textures on the core frame (C15's texture half)"
     expect(images.asked).toEqual(["t/a.png", "t/b.png"]);
   });
 
+  it("makes an image whose import settings turn mips off with one level, as Babylon's noMipmap texture", async () => {
+    files["t/flat.png.meta.json"] = { format: "myco.import@1", mipmaps: false, filter: "point" };
+    register(false);
+    run([]);
+    const world = World.require();
+    const s = await start(world);
+    frames(s, world, 1);
+    const source = new MaterialTextures(context, images.decode);
+    source.textureId("t/flat.png", "color");
+    // a model's own texture keeps Babylon's default chain (modelMaterials.ts 30)
+    source.textureId({ image: null, src: "blob:model" }, "color");
+    await images.arrive();
+    expect(source.textureId("t/flat.png", "color")).not.toBe(0);
+    const memory = { textures: 0, gpuBytes: 0 };
+    source.assets.measure(memory);
+    // the 8 × 4 image: level 0 alone (32 texels), and the model's with its chain (32 + 8 + 2 + 1)
+    expect(memory).toEqual({ textures: 2, gpuBytes: 32 * 4 + (32 + 8 + 2 + 1) * 4 });
+  });
+
   it("drops a load whose last holder went before it landed", async () => {
     register(false);
     run([]);

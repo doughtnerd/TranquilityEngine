@@ -23,7 +23,7 @@ extern "C" {
 #define RENDER_FAMILY_ID 32u
 #define RENDER_FAMILY_VERSION 1u
 /** The 32-bit FNV-1a hash of every descriptor below; the core's abi_version() returns the same number. */
-#define RENDER_ABI_VERSION 0xfede68a0u
+#define RENDER_ABI_VERSION 0xffbc4a4bu
 /** The header every record starts with: the opcode (uint16_t, the family id in the high byte), then the family's version (uint16_t). */
 #define RENDER_WIRE_HEADER_BYTES 4u
 #define RENDER_WIRE_HEADER_OPCODE 0u
@@ -1104,8 +1104,14 @@ typedef char render_check_scalars[(sizeof(float) == 4 && sizeof(double) == 8 && 
 #define RENDER_MATERIAL_SAMPLER_CLAMP_U 0x1u
 /** Not repeated along v. */
 #define RENDER_MATERIAL_SAMPLER_CLAMP_V 0x2u
-/** Read at the nearest texel, with no mip levels. */
+/**
+ * Read at the nearest texel. Revision 9 reads it as Babylon's point filter: the nearest texel of the nearest
+ * mip level (`NEAREST_NEAREST_MIPNEAREST`); a texture made with one level (`texture_alloc`'s `mips` 1: an
+ * image whose import settings turn mips off) has no other.
+ */
 #define RENDER_MATERIAL_SAMPLER_NEAREST 0x4u
+/** Revision 9. Repeated mirrored, along the axes not clamped (an image whose import settings say `mirror`). */
+#define RENDER_MATERIAL_SAMPLER_MIRROR 0x8u
 
 /** Revision 8. Bits of `DrawLogEntry.flags`. */
 /** An indexed draw: `first` and `count` are indices. */

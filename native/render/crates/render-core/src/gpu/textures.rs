@@ -26,10 +26,26 @@
 //! the base colour, the metal and roughness and the emissive texture, a flat normal for the normal map.
 //!
 //! **Samplers** from a material's `sampler` column (`material_sampler`'s bits, `MATERIAL_SAMPLER_BITS` a texture): one
-//! sampler a combination, made once a device. Clear bits read repeated and trilinear with anisotropy 4, Babylon's
-//! `TRILINEAR_SAMPLINGMODE` with its default level (`baseTexture.pure.js` 882: `DEFAULT_ANISOTROPIC_FILTERING_LEVEL = 4`,
-//! applied to trilinear sampling, `webgpuCacheSampler.js` 225 to 239); `CLAMP_U`, `CLAMP_V` clamp to the edge;
-//! `NEAREST` reads the nearest texel of level 0 (Babylon's `NEAREST_SAMPLINGMODE` with no mips).
+//! sampler a combination, made once a device, each the sampler Babylon's WebGPU engine makes for the same texture
+//! (`webgpuCacheSampler.js`, `_GetSamplerDescriptor` and `_GetSamplerFilterDescriptor`; the host chooses the bits from
+//! the image's import settings as `babylon/materialTextures.ts`' `samplingMode` and `WRAP` choose Babylon's, and an
+//! image whose mips are off is made with one level, as Babylon's `noMipmap` texture is):
+//!
+//! | Import settings          | Babylon's mode                     | Bits      | Sampler (mag, min, mip; anisotropy)   |
+//! |--------------------------|------------------------------------|-----------|---------------------------------------|
+//! | linear, mips             | `TRILINEAR` (3), level 4           | clear     | linear, linear, linear; 4             |
+//! | linear, no mips          | `BILINEAR` (2), level 4, one level | clear     | linear, linear, linear; 4 (one level) |
+//! | point, mips              | `NEAREST_NEAREST_MIPNEAREST` (4)   | `NEAREST` | nearest, nearest, nearest; 1          |
+//! | point, no mips           | `NEAREST` (1), one level           | `NEAREST` | nearest, nearest, nearest; 1 (level 0)|
+//! | wrap `repeat` (or tiled) | `WRAP_ADDRESSMODE`                 | clear     | repeat                                |
+//! | wrap `clamp`             | `CLAMP_ADDRESSMODE`                | `CLAMP_U`, `CLAMP_V` | clamp to edge              |
+//! | wrap `mirror`            | `MIRROR_ADDRESSMODE`               | `MIRROR`  | mirror repeat                         |
+//!
+//! Anisotropy 4 is Babylon's default level (`baseTexture.pure.js` 882: `DEFAULT_ANISOTROPIC_FILTERING_LEVEL = 4`), which
+//! its WebGPU engine applies to `TRILINEAR` and to `BILINEAR` (`webgpuCacheSampler.js` 225 to 239, and 161 to 171: a
+//! bilinear sampler with anisotropy turns its mip filter linear) and not to the nearest modes. A model's own textures
+//! are Babylon's defaults (`babylon/modelMaterials.ts` 30: trilinear, repeated, mips): bits clear. A clamped axis is
+//! clamped whatever `MIRROR` says (the host never sets both).
 //!
 //! **A replaced device.** The table keeps every handle and what it describes across an attach; the texture itself is
 //! dead with its device, so on a new one every texture is not ready (the fallback is bound) until the host writes its
@@ -42,6 +58,7 @@
 
 use alloc::vec::Vec;
 
+use render_abi::tables::{material_sampler, MATERIAL_SAMPLER_BITS};
 use render_abi::Status;
 use render_device::{
     shader_stage, AddressMode, BindGroupDesc, BindGroupEntry, BindGroupId, BindGroupLayoutDesc,
@@ -183,8 +200,8 @@ pub(crate) struct TextureTable {
     staging: Vec<u8>,
     /// Counts every view the table made: a view's generation.
     views_made: u32,
-    /// By `material_sampler` bits (3 used): the sampler of each combination, null until made.
-    samplers: [SamplerId; 8],
+    /// By `material_sampler` bits (all four): the sampler of each combination, null until made.
+    samplers: [SamplerId; 16],
     white: Own,
     flat: Own,
     mips: MipPass,
@@ -213,7 +230,7 @@ impl TextureTable {
             slot.pending = false;
         }
         self.pending.clear();
-        self.samplers = [SamplerId::NULL; 8];
+        self.samplers = [SamplerId::NULL; 16];
         self.white = Own::default();
         self.flat = Own::default();
         self.mips = MipPass::default();
@@ -416,7 +433,7 @@ impl GpuContext {
         sampler_column: u32,
     ) -> DeviceResult<MaterialBinding> {
         self.sync(device);
-        let bits = (sampler_column >> (which * 4)) & 0x7;
+        let bits = (sampler_column >> (which * MATERIAL_SAMPLER_BITS)) & 0xf;
         let sampler = self.material_sampler(device, bits)?;
         if let Some(index) = self.table.resolve(handle) {
             let slot = &self.table.slots[index];
@@ -438,7 +455,7 @@ impl GpuContext {
         })
     }
 
-    /// The sampler of `bits` (`material_sampler`'s three), made on first use on this device.
+    /// The sampler of `bits` (`material_sampler`'s four), made on first use on this device: the header's table.
     fn material_sampler<D: Device>(
         &mut self,
         device: &mut D,
@@ -448,14 +465,17 @@ impl GpuContext {
         if !held.is_null() {
             return Ok(held);
         }
-        let axis = |clamp: u32| {
-            if bits & (1 << clamp) != 0 {
+        let has = |bit: u8| bits & u32::from(bit) != 0;
+        let axis = |clamp: u8| {
+            if has(clamp) {
                 AddressMode::ClampToEdge
+            } else if has(material_sampler::MIRROR) {
+                AddressMode::MirrorRepeat
             } else {
                 AddressMode::Repeat
             }
         };
-        let nearest = bits & 4 != 0;
+        let nearest = has(material_sampler::NEAREST);
         let text = Label::new(
             "frame",
             "material",
@@ -464,7 +484,11 @@ impl GpuContext {
         .text()?;
         let sampler = device.sampler_create(&SamplerDesc {
             label: text.as_str(),
-            address: [axis(0), axis(1), AddressMode::Repeat],
+            address: [
+                axis(material_sampler::CLAMP_U),
+                axis(material_sampler::CLAMP_V),
+                AddressMode::Repeat,
+            ],
             mag: if nearest {
                 FilterMode::Nearest
             } else {
@@ -481,8 +505,9 @@ impl GpuContext {
                 FilterMode::Linear
             },
             compare: None,
+            // every level the texture has (one, for an image whose mips are off)
             lod_min: 0.0,
-            lod_max: if nearest { 0.0 } else { 32.0 },
+            lod_max: 32.0,
             anisotropy: if nearest { 1 } else { 4 },
         })?;
         self.made += 1;

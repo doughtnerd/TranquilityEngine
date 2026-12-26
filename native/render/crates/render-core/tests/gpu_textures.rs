@@ -7,10 +7,13 @@
 //! What the device was asked is read from the null device's own log (`DrawLog::made`, `passes`, `texture_writes`) and
 //! records (`NullDevice::view`, `texture`).
 
+use render_abi::tables::{material_sampler, MATERIAL_SAMPLER_BITS};
 use render_abi::Status;
 use render_core::gpu::{self, full_chain, texture_format, GpuContext, GpuState, GENERATE_MIPS};
 use render_core::{Capacities, FrameContext};
-use render_device::{texture_usage, BindingResource, Device, TextureFormat, TextureViewId};
+use render_device::{
+    texture_usage, AddressMode, BindingResource, Device, FilterMode, TextureFormat, TextureViewId,
+};
 use render_null::{MadeKind, NullDevice};
 
 const NO_DEVICE: Option<&mut NullDevice> = None;
@@ -337,6 +340,17 @@ struct Watching {
         render_device::SamplerId,
     )>,
     samplers: Vec<(render_device::SamplerId, render_device::FilterMode)>,
+    /// What each sampler was made as: its address modes, its mag, min and mip filters, its level range, its anisotropy.
+    sampler_descs: Vec<(render_device::SamplerId, SamplerMade)>,
+}
+
+/// A sampler's description, without its label.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct SamplerMade {
+    address: [AddressMode; 3],
+    filters: [FilterMode; 3],
+    lod: [f32; 2],
+    anisotropy: u16,
 }
 
 impl Watching {
@@ -438,6 +452,15 @@ impl Device for Watching {
     ) -> render_device::DeviceResult<render_device::SamplerId> {
         let sampler = self.inner.sampler_create(desc)?;
         self.samplers.push((sampler, desc.min));
+        self.sampler_descs.push((
+            sampler,
+            SamplerMade {
+                address: desc.address,
+                filters: [desc.mag, desc.min, desc.mip],
+                lod: [desc.lod_min, desc.lod_max],
+                anisotropy: desc.anisotropy,
+            },
+        ));
         Ok(sampler)
     }
     fn sampler_destroy(&mut self, sampler: render_device::SamplerId) {
@@ -755,4 +778,143 @@ fn the_staging_block_holds_what_a_level_needs() {
     let tex = cx.texture_alloc(Some(&mut device), [4, 4, 1], texture_format::RGBA8, 1);
     let bytes = block.to_vec();
     assert_eq!(cx.texture_write(&mut device, tex, 0, &bytes), Status::Ok);
+}
+
+/// The sampler texture `which` of a row whose `sampler` column gives that texture `bits` is bound with.
+fn sampler_of(bits: u8, which: u32) -> SamplerMade {
+    let mut state = context();
+    let mut device = Watching::default();
+    let column = u32::from(bits) << (which * MATERIAL_SAMPLER_BITS);
+    let bound = state
+        .context
+        .material_binding(&mut device, which, 0, column)
+        .unwrap();
+    device
+        .sampler_descs
+        .iter()
+        .find(|made| made.0 == bound.sampler)
+        .expect("a sampler made")
+        .1
+}
+
+const REPEAT: [AddressMode; 3] = [AddressMode::Repeat; 3];
+const LINEAR: [FilterMode; 3] = [FilterMode::Linear; 3];
+const NEAREST: [FilterMode; 3] = [FilterMode::Nearest; 3];
+/// Every level the texture has (one, for an image whose mips are off: made with one level).
+const EVERY_LEVEL: [f32; 2] = [0.0, 32.0];
+
+// One test a row of `gpu/textures.rs`' sampler table: the sampler Babylon's WebGPU engine makes for the same import
+// settings (`webgpuCacheSampler.js`' `_GetSamplerDescriptor`).
+
+#[test]
+fn linear_with_mips_is_babylons_trilinear_with_anisotropy_4() {
+    let made = SamplerMade {
+        address: REPEAT,
+        filters: LINEAR,
+        lod: EVERY_LEVEL,
+        anisotropy: 4,
+    };
+    for which in 0..4 {
+        assert_eq!(sampler_of(0, which), made, "texture {which}");
+    }
+}
+
+#[test]
+fn linear_without_mips_is_babylons_bilinear_with_anisotropy_4_on_the_one_level_the_texture_has() {
+    // Babylon's BILINEAR with its default anisotropy turns its mip filter linear (161 to 171, 225 to 239); the texture
+    // has one level (the host makes it with `mips` 1, as Babylon's `noMipmap`), so the clear bits read it as Babylon does
+    assert_eq!(
+        sampler_of(0, 0),
+        SamplerMade {
+            address: REPEAT,
+            filters: LINEAR,
+            lod: EVERY_LEVEL,
+            anisotropy: 4
+        }
+    );
+}
+
+#[test]
+fn point_with_mips_is_babylons_nearest_nearest_mipnearest_over_every_level() {
+    // where revision 8 read level 0 alone: Babylon's point filter with mips steps between levels
+    for which in 0..4 {
+        assert_eq!(
+            sampler_of(material_sampler::NEAREST, which),
+            SamplerMade {
+                address: REPEAT,
+                filters: NEAREST,
+                lod: EVERY_LEVEL,
+                anisotropy: 1
+            },
+            "texture {which}"
+        );
+    }
+}
+
+#[test]
+fn point_without_mips_is_babylons_nearest_on_the_one_level_the_texture_has() {
+    // the same sampler: the texture made with one level has nothing past level 0, Babylon's NEAREST (lod 0 to 0)
+    let made = sampler_of(material_sampler::NEAREST, 1);
+    assert_eq!(made.filters, NEAREST);
+    assert_eq!(made.anisotropy, 1);
+}
+
+#[test]
+fn a_clamped_image_clamps_both_axes_to_the_edge() {
+    let made = sampler_of(material_sampler::CLAMP_U | material_sampler::CLAMP_V, 2);
+    assert_eq!(
+        made.address,
+        [
+            AddressMode::ClampToEdge,
+            AddressMode::ClampToEdge,
+            AddressMode::Repeat
+        ]
+    );
+    assert_eq!(made.filters, LINEAR);
+}
+
+#[test]
+fn a_mirrored_image_is_repeated_mirrored_on_both_axes() {
+    // Babylon's MIRROR_ADDRESSMODE, which revision 8 dropped (it read repeated)
+    for which in 0..4 {
+        let made = sampler_of(material_sampler::MIRROR, which);
+        assert_eq!(
+            made.address,
+            [
+                AddressMode::MirrorRepeat,
+                AddressMode::MirrorRepeat,
+                AddressMode::Repeat
+            ],
+            "texture {which}"
+        );
+        assert_eq!(made.filters, LINEAR);
+        assert_eq!(made.anisotropy, 4);
+    }
+    // mirrored and point: both
+    let made = sampler_of(material_sampler::MIRROR | material_sampler::NEAREST, 3);
+    assert_eq!(made.address[0], AddressMode::MirrorRepeat);
+    assert_eq!(made.filters, NEAREST);
+}
+
+#[test]
+fn every_combination_of_the_four_bits_is_its_own_sampler_made_once() {
+    let mut state = context();
+    let mut device = Watching::default();
+    let mut seen = Vec::new();
+    for bits in 0u32..16 {
+        let a = state
+            .context
+            .material_binding(&mut device, 0, 0, bits)
+            .unwrap();
+        let b = state
+            .context
+            .material_binding(&mut device, 3, 0, bits << (3 * MATERIAL_SAMPLER_BITS))
+            .unwrap();
+        assert_eq!(a.sampler, b.sampler, "bits {bits:04b}");
+        seen.push(a.sampler);
+    }
+    seen.sort_by_key(|s| s.0);
+    seen.dedup();
+    assert_eq!(seen.len(), 16);
+    assert_eq!(device.sampler_descs.len(), 16);
 }

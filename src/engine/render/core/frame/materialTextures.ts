@@ -16,7 +16,11 @@
  * **Formats by use:** a colour texture (`"color"`: base colour, emissive) is the table's sRGB format, which the GPU
  * decodes when it samples, as Babylon's `gammaSpace` textures; a data texture (`"data"`: normals, metal and roughness)
  * is linear. **Mips:** the table makes the full chain on the GPU from level 0 (a 2 × 2 box filter in linear light, as
- * Babylon's WebGPU `generateMipmaps` does); nothing here builds levels.
+ * Babylon's WebGPU `generateMipmaps` does); nothing here builds levels. A material asset's image whose import settings
+ * turn mips off is made with one level (`mips` 1), as Babylon makes it (`babylon/materialTextures.ts` 116: `noMipmap:
+ * sampling.mipmaps === "none"`), so its sampler reads level 0 alone, bilinear or nearest (`materialRows.ts`' sampler
+ * table). A model's own texture has its chain (Babylon's default, `babylon/modelMaterials.ts` 30). Chosen when the
+ * texture is made: as on Babylon's path, a later change of the setting applies once the texture is made again.
  *
  * **Shared** by path and use, as Babylon's material textures are kept "once per path and use" (`materialTextures.ts`'s
  * header): two materials naming one image as colour read one texture; a model's own texture is shared by its project
@@ -97,11 +101,14 @@ interface Entry {
   asset: number;
   /** Its re-fetch key (the asset's re-fetch handle). */
   readonly refetch: number;
+  /** `texture_alloc`'s `mips`: {@link GENERATE_MIPS}, or 1 for an image whose mips are off. */
+  readonly mips: number;
   failed: boolean;
 }
 
-/** GPU bytes of a `width` × `height` RGBA8 texture with its full chain. */
-function chainBytes(width: number, height: number): number {
+/** GPU bytes of a `width` × `height` RGBA8 texture with its full chain, or level 0 alone for `mips` 1. */
+function chainBytes(width: number, height: number, mips: number): number {
+  if (mips === 1) return width * height * 4;
   let bytes = 0;
   for (;;) {
     bytes += width * height * 4;
@@ -144,7 +151,8 @@ export class MaterialTextures implements MaterialTextureSource {
     const key = this.keyOf(texture, usage);
     let entry = this.byKey.get(key);
     if (entry === undefined) {
-      entry = { key, texture: this.loadable(texture), usage, handle: 0, refs: 0, asset: 0, refetch: this.nextRefetch++, failed: false };
+      const mips = typeof texture === "string" && !Assets.importSettings(normalizeAssetPath(texture)).mipmaps ? 1 : GENERATE_MIPS;
+      entry = { key, texture: this.loadable(texture), usage, handle: 0, refs: 0, asset: 0, refetch: this.nextRefetch++, failed: false, mips };
       this.byKey.set(key, entry);
       this.byRefetch.set(entry.refetch, entry);
       this.load(entry);
@@ -200,13 +208,13 @@ export class MaterialTextures implements MaterialTextureSource {
       (image) => {
         if (this.byKey.get(entry.key) !== entry) return; // released meanwhile
         const calls = this.calls!;
-        const handle = calls.texture_alloc(image.width, image.height, 1, entry.usage === "color" ? FORMAT_SRGB : FORMAT_LINEAR, GENERATE_MIPS) >>> 0;
+        const handle = calls.texture_alloc(image.width, image.height, 1, entry.usage === "color" ? FORMAT_SRGB : FORMAT_LINEAR, entry.mips) >>> 0;
         if (handle === 0 || !this.write(handle, image)) {
           if (handle !== 0) calls.texture_free(handle);
           return this.fail(entry, "the core refused it");
         }
         entry.handle = handle;
-        entry.asset = this.assets.declare(handle, chainBytes(image.width, image.height), entry.refetch);
+        entry.asset = this.assets.declare(handle, chainBytes(image.width, image.height, entry.mips), entry.refetch);
         this.version++;
       },
       (err: unknown) => {
