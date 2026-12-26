@@ -81,6 +81,7 @@ mod exports {
     pub(crate) mod lists;
     pub(crate) mod occlusion;
     pub(crate) mod packets;
+    pub(crate) mod passes;
     pub(crate) mod present;
     pub(crate) mod queries;
     pub(crate) mod skin;
@@ -112,6 +113,9 @@ pub use exports::buffers::{
     HOST_BUFFERS, HOST_BUFFER_BYTES_MOST, HOST_CHANNEL, READBACK_HEADER_BYTES, STAGE_BYTES_MOST,
 };
 
+// Host passes (task D8a).
+pub use exports::passes::{pass_declare, pass_free, pass_ran, PASS_RECORD_VERSION};
+
 /// The source hash `build.rs` embedded.
 static SOURCE_HASH: [u8; 16] = *include_bytes!(concat!(env!("OUT_DIR"), "/source_hash.bin"));
 
@@ -126,6 +130,8 @@ pub(crate) struct Instance {
     pub(crate) views: render_plan::views::ViewPlanner,
     /// The host's buffers on the device (`exports/buffers.rs`; seam S0b).
     pub(crate) buffers: exports::buffers::HostBuffers,
+    /// The passes the host declared (`exports/passes.rs`; task D8a).
+    pub(crate) passes: render_core::graph::spec::host::HostPasses,
 }
 
 thread_local! {
@@ -250,6 +256,7 @@ pub extern "C" fn core_init(cfg_ptr: u32, cfg_len: u32) -> u32 {
                         device: device::Slot::default(),
                         views: render_plan::views::ViewPlanner::default(),
                         buffers: exports::buffers::HostBuffers::default(),
+                        passes: Default::default(),
                     });
                     Status::Ok
                 }

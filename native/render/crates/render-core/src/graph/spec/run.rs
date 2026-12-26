@@ -33,8 +33,8 @@ use render_device::{
 };
 
 use super::{
-    Bind, Binding, Dispatch, Made, PassSpec, Source, Work, BINDINGS_MOST, COUNTERS, GIVEN_MOST,
-    IN_FLIGHT_MOST, READBACKS_MOST, ROWS, STEPS_MOST, TARGETS_MOST,
+    Bind, Binding, Dispatch, Made, PassSpec, Source, Target, Work, BINDINGS_MOST, COUNTERS,
+    GIVEN_MOST, IN_FLIGHT_MOST, READBACKS_MOST, ROWS, STEPS_MOST, TARGETS_MOST,
 };
 use crate::gpu::{BindEntry, GpuContext, Label};
 use crate::graph::{
@@ -486,6 +486,15 @@ impl SpecRun {
             }
         }
         Status::Ok
+    }
+
+    /// The spec declares nothing this frame (the kind left it out): called from the kind's `setup` in place of
+    /// [`Self::setup`], so `execute` finds no pass of it and [`Self::ran`] answers false.
+    pub fn idle(&mut self) {
+        self.upload = PassId::NONE;
+        self.work = PassId::NONE;
+        self.read = PassId::NONE;
+        self.ran = false;
     }
 
     /// The spec's work pass this frame ([`PassId::NONE`] before the first `setup` and for a spec that is not valid).
@@ -1025,14 +1034,27 @@ impl SpecRun {
         make: impl FnOnce(&ComputePipelineDesc<'_>) -> R,
     ) -> Option<R> {
         let step = spec.step_of(key)?;
-        if spec.work != Work::Compute || self.epoch == 0 {
+        if spec.work != Work::Compute {
+            return None;
+        }
+        self.describe_compute_step(spec.steps[step].entry, shader, make)
+    }
+
+    /// [`Self::describe_compute`] for the kernel `entry` of a compute spec the caller has matched the key to.
+    pub(super) fn describe_compute_step<R>(
+        &self,
+        entry: &str,
+        shader: ShaderId,
+        make: impl FnOnce(&ComputePipelineDesc<'_>) -> R,
+    ) -> Option<R> {
+        if self.epoch == 0 {
             return None;
         }
         let layouts = [self.layout];
         Some(make(&ComputePipelineDesc {
             label: "",
             shader,
-            entry: spec.steps[step].entry,
+            entry,
             layouts: if self.layout.is_null() { &[] } else { &layouts },
         }))
     }
@@ -1047,16 +1069,32 @@ impl SpecRun {
         shader: ShaderId,
         make: impl FnOnce(&RenderPipelineDesc<'_>) -> R,
     ) -> R {
-        let step = match spec.step_of(key) {
-            Some(step) if spec.work == Work::Fullscreen && self.epoch != 0 => step,
-            _ => return make(&keys::unmade(shader)),
-        };
+        match spec.step_of(key) {
+            Some(step) if spec.work == Work::Fullscreen => {
+                self.describe_step(spec.steps[step].entry, spec.targets, shader, make)
+            }
+            _ => make(&keys::unmade(shader)),
+        }
+    }
+
+    /// [`Self::describe`] for the fragment entry `entry` of a full-screen spec with the targets `into`, which the
+    /// caller has matched the key to.
+    pub(super) fn describe_step<R>(
+        &self,
+        entry: &str,
+        into: &[Target],
+        shader: ShaderId,
+        make: impl FnOnce(&RenderPipelineDesc<'_>) -> R,
+    ) -> R {
+        if self.epoch == 0 {
+            return make(&keys::unmade(shader));
+        }
         let mut targets = [ColorTarget {
             format: TextureFormat::Rgba8Unorm,
             blend: None,
             write_mask: 0xf,
         }; TARGETS_MOST];
-        for (out, target) in targets.iter_mut().zip(spec.targets) {
+        for (out, target) in targets.iter_mut().zip(into) {
             out.format = target.format;
             out.blend = target.blend;
         }
@@ -1065,14 +1103,14 @@ impl SpecRun {
             label: "",
             shader,
             vertex_entry: "vs_fullscreen",
-            fragment_entry: Some(spec.steps[step].entry),
+            fragment_entry: Some(entry),
             layouts: if self.layout.is_null() { &[] } else { &layouts },
             vertex_buffers: &[],
             topology: Topology::TriangleList,
             cull: CullMode::None,
             front_face: FrontFace::Ccw,
             depth: None,
-            color_targets: &targets[..spec.targets.len().min(TARGETS_MOST)],
+            color_targets: &targets[..into.len().min(TARGETS_MOST)],
             samples: 1,
         })
     }

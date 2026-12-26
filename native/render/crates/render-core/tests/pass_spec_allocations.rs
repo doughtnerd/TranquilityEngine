@@ -118,6 +118,76 @@ fn a_steady_frame_of_compute_indirect_and_full_screen_specs_with_readbacks_alloc
 }
 
 #[test]
+fn a_steady_frame_with_passes_the_host_declared_allocates_nothing() {
+    use render_core::graph::spec::host::{
+        HostBinding, HostDispatch, HostPassDesc, HostPasses, HostStep, HostTarget,
+    };
+    use render_core::graph::spec::{Bind, Given, Work};
+    use render_core::pipeline::keys::Pass;
+    use render_device::{buffer_usage, BufferDesc, Device};
+
+    let mut scene = Scene::new();
+    let data = scene
+        .device
+        .buffer_create(&BufferDesc {
+            label: "host/buffer/data",
+            size: 256,
+            usage: buffer_usage::STORAGE,
+        })
+        .unwrap();
+    let mut passes = HostPasses::default();
+    let binding = |bind| HostBinding {
+        binding: 0,
+        bind,
+        buffer: 7,
+        size: 0,
+    };
+    passes
+        .declare(&HostPassDesc {
+            work: Work::Compute,
+            before: Pass::Gbuffer,
+            target: None,
+            bindings: &[binding(Bind::StorageReadWrite)],
+            steps: &[HostStep {
+                entry: "fill",
+                dispatch: HostDispatch::Fixed([4, 1, 1]),
+            }],
+            module: "@group(0) @binding(0) var<storage, read_write> data: array<u32>;
+@compute @workgroup_size(16) fn fill() { data[0] = 1u; }
+",
+        })
+        .unwrap();
+    passes
+        .declare(&HostPassDesc {
+            work: Work::Fullscreen,
+            before: Pass::Present,
+            target: Some(HostTarget::Finish),
+            bindings: &[binding(Bind::StorageRead)],
+            steps: &[HostStep {
+                entry: "fs_bars",
+                dispatch: HostDispatch::Fixed([0; 3]),
+            }],
+            module: "@group(0) @binding(0) var<storage, read> data: array<u32>;
+@fragment fn fs_bars(in: FullscreenOut) -> @location(0) vec4f { return vec4f(f32(data[0])); }
+",
+        })
+        .unwrap();
+    passes.give(|_| Given {
+        buffer: data,
+        generation: 1,
+    });
+    let mut kinds: render_core::kinds![HostPasses; BuiltIn] = And(passes, BuiltIn::default());
+    let counted = steady(&mut scene, &mut kinds);
+    assert_eq!(computes(&scene, "hostPass0/kernel/host"), 1);
+    let log = scene.device.inner.log();
+    assert!(log
+        .passes
+        .iter()
+        .any(|pass| pass.label == "hostPass1/draw/host" && pass.draws.len() == 1));
+    assert_eq!(counted, 0);
+}
+
+#[test]
 fn a_steady_frame_of_a_spec_of_several_views_and_a_given_buffer_allocates_nothing() {
     let mut scene = Scene::new();
     let mut kinds: render_core::kinds![Others; BuiltIn] = And(

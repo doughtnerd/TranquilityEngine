@@ -47,6 +47,7 @@ use super::{BufferDecl, BufferRange, PassKind, Phase, TextureDecl};
 use crate::gpu::Label;
 use crate::pipeline::keys;
 
+pub mod host;
 mod run;
 
 pub use run::{Args, Given, Repeat, SpecRun, Stats};
@@ -330,7 +331,9 @@ impl<'a> PassSpec<'a> {
             && self.bindings.len() <= BINDINGS_MOST
             && self.targets.len() <= TARGETS_MOST
             && self.readbacks.len() <= READBACKS_MOST
-            && self.first_key <= 0xFFF
+            // every step's key fits the range; a spec that reads back names its channels with twelve bits of it
+            && self.first_key <= keys::LOCAL_MASK - STEPS_MOST as u32
+            && (self.readbacks.is_empty() || self.first_key <= 0xFFF)
             && !self.name.is_empty()
             && !self.name.contains('/');
         let ordered = self
