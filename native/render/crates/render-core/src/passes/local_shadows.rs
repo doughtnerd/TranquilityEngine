@@ -103,7 +103,8 @@ use render_device::{
 };
 
 use super::kinds::Run;
-use super::caster_draws::{self, Of};
+use super::caster_draws;
+use super::shader_key::{self, Of};
 use super::kinds::tables::{self, CasterTables};
 use super::kinds::{self, DrawRecord, End, Kinds};
 use super::scene::{bytes_of, draws_of, fill, room};
@@ -450,13 +451,13 @@ fn light_place(c: &Columns<'_>, light: u32) -> u32 {
 fn key_of(table: &mut KeyTable, generation: u32, bits: u32, of: Of) -> Option<u32> {
     table.key(
         keys::Pass::LocalShadows.id(),
-        &caster_draws::full_key(generation, key::encode(bits), of),
+        &shader_key::caster(generation, key::encode(bits), of),
     )
 }
 
 /// A key's generation, the draw's bits, and its kind and streams; `None` for a number the table did not give.
 fn parts(table: &KeyTable, key: u32) -> Option<(u32, u32, Of)> {
-    let (generation, local, of) = caster_draws::key_parts(table.full(key)?);
+    let (generation, local, of) = shader_key::caster_parts(table.full(key)?);
     Some((generation, key::decode(local), of))
 }
 
@@ -1591,7 +1592,7 @@ impl LocalShadowsState {
             // the low bits of the bits' local value, and the kind's chunks: the generation and the bits that change
             // no text share a module
             Some(full) => {
-                let (_, local, of) = caster_draws::key_parts(full);
+                let (_, local, of) = shader_key::caster_parts(full);
                 u64::from(key::module_of(local)) ^ kinds.hooks(of.kind).hash() << 16
             }
             None => u64::from(keys::local(key)),

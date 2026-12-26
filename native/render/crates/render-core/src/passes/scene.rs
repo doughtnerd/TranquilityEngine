@@ -66,7 +66,7 @@ use super::rect::{view_pixels, view_target_size};
 use super::CoreFrame;
 use crate::gpu::{BindEntry, Label, PooledBuffer};
 use crate::graph::{GraphState, PassBuilder, PassId};
-use crate::pipeline::keys::{self, FullKey};
+use crate::pipeline::keys;
 use crate::pipeline::NO_SLOT;
 use crate::FrameContext;
 
@@ -124,31 +124,7 @@ pub(super) fn fallback(record: &DrawRecord) -> Option<u32> {
         .then(|| local_of(record.variant, record.required, handed_of(record)))
 }
 
-/// A scene pass's full key ([`keys::FullKey`]) of the local value `local` (the variant in its low [`VARIANT_BITS`],
-/// then the shared three and the pass's own), for a draw of kind `kind` with the streams `streams`, described
-/// with the layouts of `generation`: the variant is the shader key's first features, the bits above it the key's
-/// `state`.
-pub(super) fn full_key(generation: u32, local: u32, kind: u8, streams: u16) -> FullKey {
-    let mut full = FullKey {
-        generation,
-        state: local >> VARIANT_BITS,
-        streams,
-        kind,
-        ..FullKey::default()
-    };
-    full.shader.features[0] = u64::from(local & ((1 << VARIANT_BITS) - 1));
-    full
-}
-
-/// What [`full_key`] was made of: the generation, the bits beyond the variant (as a local value has them) and the
-/// variant.
-pub(super) fn key_parts(full: &FullKey) -> (u32, u32, GeometryVariant) {
-    (
-        full.generation,
-        full.state << VARIANT_BITS,
-        GeometryVariant::new(full.shader.features[0] as u16),
-    )
-}
+// A scene pass's full key of a local value is put together in `shader_key` (`shader_key::scene`).
 
 /// One view's part of the frame's draws.
 #[derive(Clone, Copy, Debug, Default)]

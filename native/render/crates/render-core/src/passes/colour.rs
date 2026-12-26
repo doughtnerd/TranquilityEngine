@@ -116,11 +116,12 @@ use render_shader::colour::{
 use render_shader::geometry::{bind, GeometryVariant};
 
 use super::kinds::Run;
-use super::kinds::{DrawRecord, End, Kinds};
+use super::kinds::{End, Kinds};
 use super::scene::{
     self, draws_of, feature, fill, own_targets, raster, room, vertex_layout, OwnTargets,
     SceneState, ViewDraws, KEY_COLOUR_BYTES, MAX_OWN, UNIFORM_STRIDE, VARIANT_BITS,
 };
+use super::shader_key::{self, Of};
 use super::CoreFrame;
 use crate::gpu::{BindEntry, Label, PooledBuffer, PooledTexture, TextureSpec};
 use crate::graph::{names, GraphState, PassId, Size, Subresource, TextureDecl};
@@ -293,45 +294,19 @@ pub fn receive_shadows(state: &mut ColourState, shadows: &ShadowsInputs) {
     state.shadows = *shadows;
 }
 
-/// What a draw's key is of beyond its local value: its kind and its streams (`pipeline::keys::FullKey`). The fill's
-/// is the default.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct Of {
-    kind: u8,
-    streams: u16,
-}
-
-impl Of {
-    fn record(record: &DrawRecord) -> Self {
-        Of {
-            kind: record.kind,
-            streams: record.streams,
-        }
-    }
-}
-
-/// The pass's key of `generation` and `local` for a draw of `of`'s kind and streams: its number in `table`.
+/// The pass's key of `generation` and `local` for a draw of `of` (`shader_key`; the fill's is the default): its
+/// number in `table`.
 fn key(table: &mut KeyTable, generation: u32, local: u32, of: Of) -> Option<u32> {
     table.key(
         keys::Pass::Colour.id(),
-        &scene::full_key(generation, local, of.kind, of.streams),
+        &shader_key::scene(generation, local, of),
     )
 }
 
-/// A key's generation, bits beyond the variant (the shared ones and the fill's), variant, and kind and streams;
+/// A key's generation, bits beyond the variant (the shared ones and the fill's), variant, and what its draw is of;
 /// `None` for a number the table did not give.
 fn parts(table: &KeyTable, key: u32) -> Option<(u32, u32, GeometryVariant, Of)> {
-    let full = table.full(key)?;
-    let (generation, extra, variant) = scene::key_parts(full);
-    Some((
-        generation,
-        extra,
-        variant,
-        Of {
-            kind: full.kind,
-            streams: full.streams,
-        },
-    ))
+    Some(shader_key::scene_parts(table.full(key)?))
 }
 
 /// Grows the pass's scratch to `capacities`. The only place the pass allocates.

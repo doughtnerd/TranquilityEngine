@@ -27,7 +27,6 @@ use super::kinds::{self, raster, streams, Buffers, CasterPlan, DrawRecord, Kinds
 use super::CoreFrame;
 use crate::gpu::{BindEntry, Label, PooledBuffer};
 use crate::graph::PassId;
-use crate::pipeline::keys::FullKey;
 use crate::FrameContext;
 
 /// The most commands a record of a mesh adds to a device pass (pipeline, material group, vertex and index buffers,
@@ -122,47 +121,7 @@ pub(super) fn plan_row<K: Kinds>(
     (kept - before) as u32
 }
 
-/// What a caster's key is of beyond its bits: its kind and its streams (`pipeline::keys::FullKey`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) struct Of {
-    pub kind: u8,
-    pub streams: u16,
-}
-
-impl Of {
-    pub(super) fn record(record: &DrawRecord) -> Self {
-        Of {
-            kind: record.kind,
-            streams: record.streams,
-        }
-    }
-}
-
-/// A shadow pass's full key of `local` (the draw's bits as the pass's keys order them, the bits that change the
-/// shader's text lowest: the shader key's first features), described with the layouts of `generation`, for a caster
-/// of `of`'s kind and streams.
-pub(super) fn full_key(generation: u32, local: u32, of: Of) -> FullKey {
-    let mut full = FullKey {
-        generation,
-        streams: of.streams,
-        kind: of.kind,
-        ..FullKey::default()
-    };
-    full.shader.features[0] = u64::from(local);
-    full
-}
-
-/// What [`full_key`] was made of: the generation, the local value, and the kind and streams.
-pub(super) fn key_parts(full: &FullKey) -> (u32, u32, Of) {
-    (
-        full.generation,
-        full.shader.features[0] as u32,
-        Of {
-            kind: full.kind,
-            streams: full.streams,
-        },
-    )
-}
+// A shadow pass's full key of a caster's bits is put together in `shader_key` (`shader_key::caster`).
 
 /// `record`'s `caster_key` bits (the module's notes): its variant's and its handedness.
 pub(super) fn bits_of(record: &DrawRecord) -> u32 {

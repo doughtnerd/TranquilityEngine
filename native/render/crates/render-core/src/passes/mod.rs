@@ -101,6 +101,7 @@ mod present;
 mod rect;
 mod scene;
 mod shader;
+mod shader_key;
 mod shadows;
 mod sources;
 mod tonemap;
