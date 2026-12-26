@@ -1,0 +1,18 @@
+{
+  "name": "Render core fixture: static blocks 3D",
+  "display": {
+    "width": 1280,
+    "height": 720,
+    "backgroundColor": "#6d7f94"
+  },
+  "time": {
+    "fixedDeltaTime": 0.016666666666666666
+  },
+  "render": {
+    "sortingLayers": [
+      "Default"
+    ],
+    "pixelsPerUnit": 100
+  },
+  "autoload": []
+}
