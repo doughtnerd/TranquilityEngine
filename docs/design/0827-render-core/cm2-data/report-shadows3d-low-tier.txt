@@ -1,0 +1,52 @@
+The reference harness, the core frame against Babylon's (task F6): 2026-12-26T12:46:42.366Z
+sample shadows3d; build C:\Users\chris\AppData\Local\Temp\claude\s\888978596943\scratchpad\exp-shadows3d; browser msedge 159.0.4402.78; page 1280x720
+held: the default World starts paused (bootstrap.worlds[0].timeScale 0): Time.time is 0 in every frame
+arms: babylon 2 load(s), Graphics.quality Low, renderCore extraction=false casterFeed=false cascades=false frame=false worker=false; core 2 load(s), Graphics.quality Low, renderCore extraction=false casterFeed=false cascades=false frame=true worker=false
+stations: scene, yaw15; sets: colour; 2 capture(s) a station and set in each load; 120 presented frames held before a set's first capture, 30 between captures
+[myco] warnings, Babylon's side: none
+[myco] warnings, the core's side: "[myco] the core frame does not draw virtual shadow maps yet (task D8b″); drawn without it." (2x, load 0, 1); "[myco] the core frame does not draw shadows from spot and point lights yet (task C7a); drawn without it." (2x, load 0, 1); "[myco] the core frame does not draw point and spot lights yet (task D9′); drawn without it." (2x, load 0, 1); "[myco] the core frame does not draw the many-lights pass yet (task D8c″); drawn without it." (2x, load 0, 1); "[myco] the core frame does not draw TAA yet (task D10′); drawn without it." (2x, load 0, 1); "[myco] the core frame does not draw upscaling yet (task D10′); drawn without it." (2x, load 0, 1)
+
+scene held: the same clock, camera poses and mesh renderer poses in every capture of a station
+noise floor near zero: yes, Babylon against Babylon is within §10.2 (i) at every target it made
+30 target file(s) of later captures deleted once compared (--keep-targets keeps them)
+
+scene / colour / camera 0 (the core: shares the surface's targets):
+  scene_colour: ABOVE THE NOISE FLOOR
+    core vs Babylon:    mean 3.85e-5, max 0.1292, 0.6144 % over 1.00e-5 (2 pairs)
+    Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1.00e-5 (1 pair); across loads mean 0, max 0, 0 % over 1.00e-5 (2 pairs)
+    core vs core:       mean 0, max 0, 0 % over 1.00e-5 (3 pairs)
+    difference image:   diff/scene.colour.cam0.scene_colour.png
+  finish: ABOVE THE NOISE FLOOR
+    core vs Babylon:    mean 0.0147, max 77, 0.0733 % over 1, picture MAE 0.0196 levels and 0.0669 % over 8 (2 pairs)
+    Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (1 pair); across loads mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (2 pairs)
+    core vs core:       mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (3 pairs)
+    difference image:   diff/scene.colour.cam0.finish.png
+    note: Babylon's is bgra8unorm, the core's rgba8unorm
+    note: Babylon drew no finish texture: its canvas at the camera's rectangle stands for it
+  canvas: ABOVE THE NOISE FLOOR
+    core vs Babylon:    mean 0.0147, max 77, 0.0733 % over 1, picture MAE 0.0196 levels and 0.0669 % over 8 (2 pairs)
+    Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (1 pair); across loads mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (2 pairs)
+    core vs core:       mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (3 pairs)
+    difference image:   diff/scene.colour.cam0.canvas.png
+
+yaw15 / colour / camera 0 (the core: shares the surface's targets):
+  scene_colour: ABOVE THE NOISE FLOOR
+    core vs Babylon:    mean 3.62e-5, max 0.1292, 0.6117 % over 1.00e-5 (2 pairs)
+    Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1.00e-5 (1 pair); across loads mean 0, max 0, 0 % over 1.00e-5 (2 pairs)
+    core vs core:       mean 0, max 0, 0 % over 1.00e-5 (3 pairs)
+    difference image:   diff/yaw15.colour.cam0.scene_colour.png
+  finish: ABOVE THE NOISE FLOOR
+    core vs Babylon:    mean 0.0137, max 77, 0.07 % over 1, picture MAE 0.0183 levels and 0.0627 % over 8 (2 pairs)
+    Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (1 pair); across loads mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (2 pairs)
+    core vs core:       mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (3 pairs)
+    difference image:   diff/yaw15.colour.cam0.finish.png
+    note: Babylon's is bgra8unorm, the core's rgba8unorm
+    note: Babylon drew no finish texture: its canvas at the camera's rectangle stands for it
+  canvas: ABOVE THE NOISE FLOOR
+    core vs Babylon:    mean 0.0137, max 77, 0.07 % over 1, picture MAE 0.0183 levels and 0.0627 % over 8 (2 pairs)
+    Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (1 pair); across loads mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (2 pairs)
+    core vs core:       mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (3 pairs)
+    difference image:   diff/yaw15.colour.cam0.canvas.png
+
+targets: 6 above the noise floor
+DONE: every load ran; the rows above are recorded, not gated (CM1's exit check is judged at wave 4)

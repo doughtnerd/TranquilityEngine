@@ -863,6 +863,16 @@ Human-days are estimates of a person's time, not agent time.
   Babylon leaves out** (0 % of texels over 1e-5; what is left is 5e-7 at most, seven to nine depth steps of float
   difference in the far cascades, where cascades 0 and 1 are bit for bit); the cache sequence's counts as before
   (the local maps' steps are C19's).
+- **The plain map on a GPU, by its picture** (`cm2-data/report-shadows3d-low-tier.txt`: the fixture with
+  `--tier Low --sets colour`, one cascade, so the sun's shadow comes from its plain map on both sides): the canvas
+  differs from Babylon's in 0.07 % of pixels over one level, all of them on the striped sphere's texture (the
+  known texture filtering difference; the difference image shows nothing at any shadow). The map itself is not
+  yet compared texel for texel (H4's `plain` set).
+- **H4 is not merged: held for the owner.** The agent finished (187 harness tests pass by its report; a harness
+  defect found: Babylon's render bundles were not followed, so its cache fills were invisible) but its
+  `git commit` was refused twice by the permission system and it asked the coordinator to commit for it. The
+  coordinator did not (an action refused to an agent is the owner's to allow); the work is staged in the agent's
+  worktree, branch `cm2/h4-harness-plain`.
 - **Running:** C19 (Opus: the mover missing from a point face on its first moving frame, the frame a local map
   stops being redrawn, lights whose maps Babylon does not draw, a worst frame through the real passes, C18's
   unproven paths), H4 (Sonnet: the harness's `plain` set, the wording of a core layer's movers step, which of
