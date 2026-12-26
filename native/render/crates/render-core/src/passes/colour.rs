@@ -109,8 +109,8 @@ use render_shader::geometry::{bind, GeometryVariant};
 
 use super::scene::{
     self, draws_of, feature, fill, own_targets, raster, room, vertex_layout, OwnTargets,
-    SceneState, ViewDraws, GENERATION_SHIFT, KEY_COLOUR_BYTES, KEY_SHARED, MAX_OWN,
-    UNIFORM_STRIDE, VARIANT_BITS,
+    SceneState, ViewDraws, GENERATION_SHIFT, KEY_COLOUR_BYTES, KEY_SHARED, MAX_OWN, UNIFORM_STRIDE,
+    VARIANT_BITS,
 };
 use super::CoreFrame;
 use crate::gpu::{BindEntry, Label, PooledBuffer, PooledTexture, TextureSpec};
@@ -998,7 +998,10 @@ pub fn execute<D: Device>(
     let mut passes = [PassId::NONE; 1 + MAX_OWN];
     passes[0] = state.pass;
     passes[1..].copy_from_slice(&state.own);
-    if passes.iter().all(|&pass| frame.graph.targets(pass).is_none()) {
+    if passes
+        .iter()
+        .all(|&pass| frame.graph.targets(pass).is_none())
+    {
         return Status::Ok;
     }
     // a frame with no view is the clear alone: nothing is made or written for it

@@ -336,7 +336,11 @@ fn give_up<D: Device>(surface: &mut Surface, device: &mut D) {
 /// `present_surface_attach`'s body (class A2; `render-wasm`'s `exports/present.rs`): a present surface on `canvas`
 /// for `device` (`Device::surface_create`). Returns its handle; 0 when the device refused the canvas or no room could
 /// be had. It presents nothing until [`configure`] has sized it. Allocates (the surface list grows by one).
-pub fn attach<D: Device>(passes: &mut super::PassesState, device: &mut D, canvas: Box<dyn Any>) -> u32 {
+pub fn attach<D: Device>(
+    passes: &mut super::PassesState,
+    device: &mut D,
+    canvas: Box<dyn Any>,
+) -> u32 {
     let state = &mut passes.present;
     if state.surfaces.try_reserve(1).is_err() {
         return 0;
@@ -778,19 +782,34 @@ mod tests {
             let key = key_for(format, 0).expect("a canvas format");
             assert_eq!(keys::pass_of(key), Some(keys::Pass::Present));
             let keyed = key_format(key).unwrap();
-            assert_eq!((keyed.format, keyed.vertex, keyed.fragment), (format, "vs_main", entry));
+            assert_eq!(
+                (keyed.format, keyed.vertex, keyed.fragment),
+                (format, "vs_main", entry)
+            );
             assert_eq!((keyed.blend, keyed.write_mask), (None, 0xf));
             assert!(!seen.contains(&key));
             seen.push(key);
         }
         assert_eq!(key_for(TextureFormat::Depth32Float, 0), None);
-        for local in [0, 1, 7, KEY_BASE, KEY_BASE + 6, KEY_BASE + 1 | KEY_OVER, KEY_OWN | KEY_OVER] {
-            assert_eq!(key_format(keys::key(keys::Pass::Present, local).unwrap()), None);
+        for local in [
+            0,
+            1,
+            7,
+            KEY_BASE,
+            KEY_BASE + 6,
+            KEY_BASE + 1 | KEY_OVER,
+            KEY_OWN | KEY_OVER,
+        ] {
+            assert_eq!(
+                key_format(keys::key(keys::Pass::Present, local).unwrap()),
+                None
+            );
         }
     }
 
     #[test]
-    fn an_own_sets_finish_is_read_across_its_viewport_and_drawn_over_by_its_coverage_where_it_does_not_clear() {
+    fn an_own_sets_finish_is_read_across_its_viewport_and_drawn_over_by_its_coverage_where_it_does_not_clear(
+    ) {
         // V1: the own set's finish is its rectangle's size, so the triangle's coordinates read it, not the surface's
         // pixel; a camera that clears replaces what is under it, one that does not blends by its finish's alpha as
         // Babylon's ALPHA_COMBINE does (`postChain.ts` 233); neither writes the opaque canvas's alpha
@@ -799,10 +818,16 @@ mod tests {
             (TextureFormat::Rgba8UnormSrgb, "fs_view_decode"),
         ] {
             let own = key_format(key_for(format, KEY_OWN).unwrap()).unwrap();
-            assert_eq!((own.vertex, own.fragment, own.feature), ("vs_view", entry, "view"));
+            assert_eq!(
+                (own.vertex, own.fragment, own.feature),
+                ("vs_view", entry, "view")
+            );
             assert_eq!((own.blend, own.write_mask), (None, 0x7));
             let over = key_format(key_for(format, KEY_OWN | KEY_OVER).unwrap()).unwrap();
-            assert_eq!((over.vertex, over.fragment, over.feature), ("vs_view", entry, "over"));
+            assert_eq!(
+                (over.vertex, over.fragment, over.feature),
+                ("vs_view", entry, "over")
+            );
             assert_eq!(over.write_mask, 0x7);
             assert_eq!(
                 over.blend,

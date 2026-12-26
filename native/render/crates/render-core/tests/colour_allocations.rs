@@ -143,7 +143,11 @@ fn a_steady_frame_of_the_colour_pass_allocates_nothing() {
         .iter()
         .filter(|pass| pass.label == "colour/draw/scene")
         .collect();
-    assert_eq!(colour.len(), 2, "the shared targets' pass and the own set's");
+    assert_eq!(
+        colour.len(),
+        2,
+        "the shared targets' pass and the own set's"
+    );
     let drawn: Vec<usize> = colour
         .iter()
         .map(|pass| {
@@ -159,7 +163,10 @@ fn a_steady_frame_of_the_colour_pass_allocates_nothing() {
         .filter(|draw| draw.index_format.is_none())
         .count();
     assert_eq!(drawn, [2, 2], "two batches in each of two views");
-    assert_eq!(filled, 0, "the first view's background is the clear, the second's its own pass's");
+    assert_eq!(
+        filled, 0,
+        "the first view's background is the clear, the second's its own pass's"
+    );
     assert!(matches!(
         colour[1].color_load.first(),
         Some(render_device::ColorLoad::Clear(_))

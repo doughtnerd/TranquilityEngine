@@ -1398,7 +1398,9 @@ impl Default for OwnTargets {
 impl OwnTargets {
     /// View row `row`'s set: 0 for the shared targets, `k` (1 and up) for own set `k`.
     pub fn of(&self, row: u32) -> usize {
-        self.set.get(row as usize).map_or(0, |&set| usize::from(set))
+        self.set
+            .get(row as usize)
+            .map_or(0, |&set| usize::from(set))
     }
 
     /// The own sets this frame has: `1..=count()`.
@@ -1445,7 +1447,9 @@ pub(super) fn own_sets(kinds: &[u8], rects: &[[f32; 4]], size: [u32; 2]) -> OwnT
         let Some(rect) = view_pixels(rects[row], size) else {
             continue;
         };
-        let overlaps = seen[..seen_count].iter().any(|&earlier| overlap(earlier, rect));
+        let overlaps = seen[..seen_count]
+            .iter()
+            .any(|&earlier| overlap(earlier, rect));
         if overlaps && out.count() < MAX_OWN {
             out.size[out.count()] = [rect[2], rect[3]];
             out.count += 1;
@@ -1520,7 +1524,12 @@ mod own_target_tests {
     fn three_stacked_views_each_get_a_set_and_a_disjoint_later_view_shares() {
         let t = own_sets(
             &[0, 0, 0, 0],
-            &[LEFT, [0.1, 0.1, 0.3, 0.3], [0.2, 0.2, 0.1, 0.1], [0.75, 0.0, 0.25, 0.25]],
+            &[
+                LEFT,
+                [0.1, 0.1, 0.3, 0.3],
+                [0.2, 0.2, 0.1, 0.1],
+                [0.75, 0.0, 0.25, 0.25],
+            ],
             [640, 360],
         );
         assert_eq!(sets(&t, 4), [0, 1, 2, 0]);
@@ -1535,7 +1544,11 @@ mod own_target_tests {
         let t = own_sets(&[0, 1, 4, 2, 3], &[WHOLE; 5], [640, 360]);
         assert_eq!(sets(&t, 5), [0, 0, 0, 1, 2]);
         // a view with no pixel is no view
-        let t = own_sets(&[0, 0, 0], &[[0.25, 0.25, 0.0, 0.5], WHOLE, INSET], [640, 360]);
+        let t = own_sets(
+            &[0, 0, 0],
+            &[[0.25, 0.25, 0.0, 0.5], WHOLE, INSET],
+            [640, 360],
+        );
         assert_eq!(sets(&t, 3), [0, 0, 1]);
         let t = own_sets(&[0; MAX_OWN + 2], &[WHOLE; MAX_OWN + 2], [64, 64]);
         let mut want: Vec<usize> = (0..=MAX_OWN).collect();

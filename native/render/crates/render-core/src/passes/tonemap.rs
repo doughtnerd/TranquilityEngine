@@ -371,7 +371,10 @@ pub fn execute<D: Device>(state: &mut TonemapState, frame: &mut CoreFrame<'_, D>
     let mut passes = [PassId::NONE; 1 + MAX_OWN];
     passes[0] = state.pass;
     passes[1..].copy_from_slice(&state.own);
-    if passes.iter().all(|&pass| frame.graph.targets(pass).is_none()) {
+    if passes
+        .iter()
+        .all(|&pass| frame.graph.targets(pass).is_none())
+    {
         return Status::Ok;
     }
     // [`begin`] brought the layout and the uniform onto this device, or the device refused them
