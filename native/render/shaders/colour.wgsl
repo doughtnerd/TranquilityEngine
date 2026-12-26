@@ -193,9 +193,10 @@ fn diffuse_lighting(albedo: vec3f, diffuse_roughness: f32, n_dot_l: f32, n_dot_v
 }
 
 // A hemispheric light's diffuse term (lightFragment 110; pbrDirectLightingFunctions 25: `mix(groundColor, lightColor,
-// NdotL)` at the wrapped NdotL). With the engine's equal sky and ground colours it is the constant ambient colour.
+// NdotL)` at the wrapped NdotL, `mix` written as WGSL defines it, `a * (1 - t) + b * t`). With the engine's equal sky
+// and ground colours it is the constant ambient colour.
 fn hemispheric_diffuse(sky: vec3f, ground: vec3f, n_dot_l: f32) -> vec3f {
-    return mix(ground, sky, n_dot_l);
+    return ground * (1.0 - n_dot_l) + sky * n_dot_l;
 }
 
 // The energy conservation of multiple scattering (MS_BRDF_ENERGY_CONSERVATION; pbrBlockFinalLitComponents 4,
