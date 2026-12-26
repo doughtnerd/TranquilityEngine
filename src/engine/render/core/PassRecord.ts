@@ -6,7 +6,8 @@
  * The record reads like the other: `record["core / cascadesBefore"]`, spread, or `JSON.stringify`.
  *
  * The names are `core / ` and a label: the layout's names for the core's passes (`PASS_NAME_*`) are `cascadesBefore`,
- * `cascadesAfter`, `geometry`, `colour`, `tonemap` and `present`, and any other text id is `pass <id>`. At most {@link MAX_PASSES} names; the
+ * `cascadesAfter`, `geometry`, `colour`, `tonemap` and `present`; `PASS_NAME_SHADOW_FIRST + i` (the core frame's shadow map of
+ * its shadowed light `i`, `PASS_NAME_SHADOW_MOST` of them) is `shadow<i>`, Babylon's task name for the same map; any other text id is `pass <id>`. At most {@link MAX_PASSES} names; the
  * passes of later ones are summed into `core / other`.
  *
  * Internal to the render core: never part of the public API. Imports only the renderer-neutral naming of pass times.
@@ -18,6 +19,8 @@ import {
   PASS_NAME_COLOUR,
   PASS_NAME_GEOMETRY,
   PASS_NAME_PRESENT,
+  PASS_NAME_SHADOW_FIRST,
+  PASS_NAME_SHADOW_MOST,
   PASS_NAME_TONEMAP,
 } from "./abi";
 
@@ -32,6 +35,12 @@ const KNOWN = new Map<number, string>([
   [PASS_NAME_TONEMAP, "tonemap"],
   [PASS_NAME_PRESENT, "present"],
 ]);
+
+/** The label of a name id that is not one of the fixed names: a shadow map's `shadow<i>`, else `pass <id>`. */
+function labelOf(id: number): string {
+  const shadow = id - PASS_NAME_SHADOW_FIRST;
+  return shadow >= 0 && shadow < PASS_NAME_SHADOW_MOST ? `shadow${shadow}` : `pass ${id}`;
+}
 
 /** See the file's header. */
 export class PassRecord {
@@ -57,7 +66,7 @@ export class PassRecord {
   private define(id: number): number {
     let slot: number;
     if (this.named < MAX_PASSES) {
-      slot = this.name(passName("core", KNOWN.get(id) ?? `pass ${id}`));
+      slot = this.name(passName("core", KNOWN.get(id) ?? labelOf(id)));
     } else {
       if (this.other < 0) this.other = this.name(passName("core", "other"));
       slot = this.other;

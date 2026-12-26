@@ -10,7 +10,22 @@ import { allocationsIn } from "../../../tests/allocationProfile";
 import { Color } from "../../../core/color";
 import { Light } from "../../components";
 import { renderSpace } from "../../renderOrigin";
-import { LIGHT, LIGHT_FLAGS, LIGHT_KIND_AMBIENT, LIGHT_KIND_DIRECTIONAL, LIGHT_KIND_POINT, LIGHT_KIND_SPOT } from "../abi";
+import { defaultGraphics } from "../../../core/graphics";
+import { Graphics } from "../../Graphics";
+import {
+  FRAME_SETTINGS,
+  LIGHT,
+  LIGHT_FLAGS,
+  LIGHT_KIND_AMBIENT,
+  LIGHT_KIND_DIRECTIONAL,
+  LIGHT_KIND_POINT,
+  LIGHT_KIND_SPOT,
+  SHADOW_FILTER_PCF,
+  SHADOW_FILTER_PCSS,
+  SHADOW_METHOD_MAP,
+  SHADOW_METHOD_TRACED,
+  TIER_FLAGS,
+} from "../abi";
 import { LightWriter } from "../LightWriter";
 import { CoreSurface } from "./CoreSurface";
 import { registerRowWriter, type CoreFrameContext } from "./hooks";
@@ -62,6 +77,7 @@ afterEach(() => {
   Assets.clearSources();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  Graphics._configure(defaultGraphics());
 });
 
 async function start(world: World): Promise<CoreSurface> {
@@ -441,5 +457,142 @@ describe("the core frame's light rows (task F4)", () => {
     expect(liveRows()).toEqual([]);
     expect(error).not.toHaveBeenCalled();
     expect(warn.mock.calls.map((c) => String(c[0])).filter((t) => /light/i.test(t) && t.includes("the core frame does not draw"))).toEqual([]);
+  });
+});
+
+/** The shadow values `frame_begin` was handed, read from the settings block's bytes as the core reads them. */
+function watchSettings(): () => { log2: number; cascades: number; lights: number; lambda: number; blend: number; threshold: number; distance: number; tierFlags: number } {
+  const host = context.host;
+  const begin = host.memory.call.frame_begin;
+  let last: ReturnType<ReturnType<typeof watchSettings>> | null = null;
+  vi.spyOn(host.memory.call, "frame_begin").mockImplementation((at: number, settingsAt: number) => {
+    const f = FRAME_SETTINGS.fields, d = host.memory.data;
+    last = {
+      log2: d.getUint8(settingsAt + f.shadowMapLog2.offset),
+      cascades: d.getUint8(settingsAt + f.shadowCascades.offset),
+      lights: d.getUint8(settingsAt + f.cascadedLights.offset),
+      lambda: d.getFloat32(settingsAt + f.cascadeLambda.offset, true),
+      blend: d.getFloat32(settingsAt + f.cascadeBlend.offset, true),
+      threshold: d.getFloat32(settingsAt + f.shadowCasterThreshold.offset, true),
+      distance: d.getFloat64(settingsAt + f.shadowDistance.offset, true),
+      tierFlags: d.getUint8(settingsAt + f.tierFlags.offset),
+    };
+    return begin(at, settingsAt);
+  });
+  return () => last!;
+}
+
+/** The shadow columns of the live rows, by x position (each light in a test has its own). */
+function shadowRows(): Map<number, { flags: number; params: number[]; filter: number; method: number; sizeLog2: number; cascades: number; source: number }> {
+  const t = context.host.table(LIGHT), out = new Map<number, { flags: number; params: number[]; filter: number; method: number; sizeLog2: number; cascades: number; source: number }>();
+  for (const r of liveRows()) {
+    const p = r.row * 4;
+    out.set(r.position[0]!, { flags: r.flags, params: [t.shadowParams[p]!, t.shadowParams[p + 1]!, t.shadowParams[p + 2]!, t.shadowParams[p + 3]!], filter: t.shadowFilter[r.row]!, method: t.shadowMethod[r.row]!, sizeLog2: t.shadowSizeLog2[r.row]!, cascades: t.cascadeCount[r.row]!, source: t.sourceSize[r.row]! });
+  }
+  return out;
+}
+
+describe("the core frame's shadow inputs (layout revision 10, task F8h)", () => {
+  // The oracles are Babylon's path for the same tier: the tier table (`core/graphics.ts` 439 to 442), the map size
+  // (`SHADOW_MAP_SIZE`, 23), the small-caster thresholds (`lighting.ts` SMALL_CASTER), lambda 0.8 and the cascade blend 0.1
+  // (`shadowPasses.ts` 84 and 85), the cascaded lights (`lighting.ts` `syncLights`, "the first `cascadedLights`
+  // directional ones that cast and are on").
+  it("writes the tier's shadow values into the frame settings, for two tiers", async () => {
+    const world = World.require();
+    light("sun", { type: "directional", castShadows: true });
+    const s = await start(world);
+    const read = watchSettings();
+    expect(Graphics._apply("Medium")).toBe(true);
+    frames(s, world, 1);
+    const medium = read();
+    expect([medium.log2, medium.cascades, medium.lights, medium.threshold, medium.distance]).toEqual([10, 2, 1, Math.fround(0.04), 50]);
+    expect(medium.tierFlags & TIER_FLAGS.SOFT_SHADOWS).toBe(0);
+    expect([medium.lambda, medium.blend]).toEqual([Math.fround(0.8), Math.fround(0.1)]);
+    expect(Graphics._apply("Ultra")).toBe(true);
+    frames(s, world, 1);
+    const ultra = read();
+    expect([ultra.log2, ultra.cascades, ultra.lights, ultra.threshold, ultra.distance]).toEqual([12, 4, 4, Math.fround(0.01), 200]);
+    expect(ultra.tierFlags & TIER_FLAGS.SOFT_SHADOWS).toBe(TIER_FLAGS.SOFT_SHADOWS);
+    expect([ultra.lambda, ultra.blend]).toEqual([Math.fround(0.8), Math.fround(0.1)]);
+    expect(Graphics._apply("Low")).toBe(true);
+    frames(s, world, 1);
+    const low = read();
+    expect([low.log2, low.cascades, low.lights, low.threshold]).toEqual([9, 1, 1, Math.fround(0.06)]);
+  });
+
+  it("gives the first cascaded lights that cast and are on the CASCADED flag, as many as the tier allows, in the World's order", async () => {
+    const world = World.require();
+    // High: two cascaded lights, three cascades. The first is the flagged sun; the second does not cast, the third is
+    // off, so the fourth and fifth are the next to cast; a point light that casts never has cascades.
+    light("a", { type: "directional", castShadows: true, sun: true }, [1, 0, 0]);
+    light("b", { type: "directional", castShadows: false }, [2, 0, 0]);
+    const off = light("c", { type: "directional", castShadows: true }, [3, 0, 0]);
+    off.light.enabled = false;
+    light("d", { type: "directional", castShadows: true }, [4, 0, 0]);
+    light("e", { type: "directional", castShadows: true }, [5, 0, 0]);
+    light("f", { type: "point", castShadows: true, range: 5 }, [6, 0, 0]);
+    const s = await start(world);
+    expect(Graphics._apply("High")).toBe(true);
+    await settle(s, world);
+    const cascaded = (): number[] => [...shadowRows()].filter(([, r]) => r.flags & LIGHT_FLAGS.CASCADED).map(([x]) => x).sort();
+    expect(cascaded()).toEqual([1, 4]);
+    expect(shadowRows().get(1)!.flags & LIGHT_FLAGS.MAIN).toBeTruthy();
+    // the first one stops casting: the next one that casts takes its place, and the old one's row says so
+    const first = world._componentsOfType(Light).find((l) => l.node.transform!.position.x === 1)!;
+    first.castShadows = false;
+    frames(s, world, 1);
+    expect(cascaded()).toEqual([4, 5]);
+    expect(shadowRows().get(1)!.flags & LIGHT_FLAGS.CASTS_SHADOWS).toBe(0);
+    // a tier with one cascaded light: the first only
+    expect(Graphics._apply("Medium")).toBe(true);
+    frames(s, world, 1);
+    expect(cascaded()).toEqual([4]);
+    // a tier with one cascade has no cascaded light
+    expect(Graphics._apply("Low")).toBe(true);
+    frames(s, world, 1);
+    expect(cascaded()).toEqual([]);
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it("gives a light's own shadow values to its columns: biases, softness, filter, size and method", async () => {
+    const world = World.require();
+    light("sun", { type: "directional", castShadows: true, shadowBias: 0.002, shadowNormalBias: 0.05, shadowSoftness: 0.7, shadowArea: 64, shadowQuality: "pcss", lightSize: 1 }, [1, 0, 0]);
+    light("spot", { type: "spot", castShadows: true, range: 9, shadowBias: 0.003, shadowSoftness: 0.1, shadowMethod: "shadowMap", sourceRadius: 0.25 }, [2, 0, 0]);
+    light("lamp", { type: "point", castShadows: true, range: 4, shadowMethod: "traced" }, [3, 0, 0]);
+    light("amb", { type: "ambient" }, [4, 0, 0]);
+    const s = await start(world);
+    await settle(s, world);
+    const rows = shadowRows();
+    const sun = rows.get(1)!, spot = rows.get(2)!, lamp = rows.get(3)!;
+    near(sun.params, [0.002, 0.05, 0.7, 64]);
+    expect([sun.filter, sun.method]).toEqual([SHADOW_FILTER_PCSS, 0]);
+    expect(sun.source).toBeCloseTo((1 * Math.PI) / 180, 6);
+    near(spot.params, [0.003, 0.02, 0.1, 0]);
+    expect([spot.filter, spot.method]).toEqual([SHADOW_FILTER_PCF, SHADOW_METHOD_MAP]);
+    expect(spot.source).toBeCloseTo(0.25, 6);
+    expect(lamp.method).toBe(SHADOW_METHOD_TRACED);
+    expect([lamp.flags & LIGHT_FLAGS.CASTS_SHADOWS, lamp.flags & LIGHT_FLAGS.CASCADED]).toEqual([LIGHT_FLAGS.CASTS_SHADOWS, 0]);
+    // the component has no map size or cascade count of its own: the tier's, 0 in the row
+    for (const r of [sun, spot, lamp]) expect([r.sizeLog2, r.cascades]).toEqual([0, 0]);
+    // an edit rewrites the row
+    world._componentsOfType(Light)[0]!.shadowBias = 0.009;
+    frames(s, world, 1);
+    expect(shadowRows().get(1)!.params[0]).toBeCloseTo(0.009, 6);
+  });
+
+  it("writes no shadow value with shadows off: no map size, no cascades, no cascaded light, the casts flag as the component has it", async () => {
+    const world = World.require();
+    const graphics = defaultGraphics();
+    graphics.tiers = [{ ...graphics.tiers[1]!, name: "Flat", shadows: "off" }];
+    graphics.defaultTier = "Flat";
+    Graphics._configure(graphics);
+    light("sun", { type: "directional", castShadows: true, sun: true }, [1, 0, 0]);
+    const s = await start(world);
+    const read = watchSettings();
+    await settle(s, world);
+    const v = read();
+    expect([v.log2, v.cascades, v.lights, v.threshold]).toEqual([0, 0, 0, 0]);
+    expect(shadowRows().get(1)!.flags & LIGHT_FLAGS.CASCADED).toBe(0);
+    expect(shadowRows().get(1)!.flags & LIGHT_FLAGS.CASTS_SHADOWS).toBeTruthy();
   });
 });

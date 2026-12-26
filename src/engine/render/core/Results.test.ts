@@ -91,13 +91,13 @@ describe("Results.frameStats: every stat's source", () => {
     const r = rig();
     const results = new Results(r.memory);
     const stats = createFrameStats();
-    passTime(r, 77, 2000);
+    passTime(r, 99, 2000);
     results.frameStats(stats, plan());
     expect(stats.passMs).toBeNull(); // no FrameDone: gpuMs is NaN, so passMs stays null
     expect(stats.gpuMs).toBeNaN();
     frameDone(r, 19, 1000);
     results.frameStats(stats, plan());
-    expect(stats.passMs).toEqual({ "core / pass 77": 2 });
+    expect(stats.passMs).toEqual({ "core / pass 99": 2 });
     expect(stats.gpuMs).toBe(1);
   });
 

@@ -27,6 +27,7 @@ import { coreCascadeSeamsOf } from "./coreFeeds";
 import "./cascadesGuard";
 import "./shadowReadiness"; // a caster's shadow draw that is the same as last frame's skips Babylon's define rebuild
 import { LocalCasters, localShadowFrame, type LocalBatchCasters } from "./localShadows";
+import { CASCADE_BLEND, CASCADE_LAMBDA } from "../lights/cascadedLights";
 import { Refill } from "./refill";
 import { fadeShadows } from "./lodFadeShadows";
 import { drawTakesPart } from "./queues";
@@ -80,8 +81,8 @@ export function addShadowTask(graph: FrameGraph, s: ShadowRequest, i: number, ca
   if (task instanceof FrameGraphCascadedShadowGeneratorTask) {
     task.numCascades = s.numCascades;
     task.stabilizeCascades = true;
-    task.lambda = 0.8;
-    task.cascadeBlendPercentage = 0.1;
+    task.lambda = CASCADE_LAMBDA;
+    task.cascadeBlendPercentage = CASCADE_BLEND;
     task.shadowMaxZ = s.shadowMaxZ;
   }
   if (seams && task instanceof FrameGraphCascadedShadowGeneratorTask) {
