@@ -512,7 +512,7 @@ impl PassSpan {
     }
 
     /// How many passes the part declared.
-    pub fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         usize::from(self.end.saturating_sub(self.first))
     }
 }
