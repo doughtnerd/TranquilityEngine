@@ -41,9 +41,14 @@
  * decoded image is dropped. A texture released while its level waits is no longer offered. A frame with nothing
  * waiting does nothing and allocates nothing.
  *
- * **A replaced device** (task F7 wires it): every texture is declared in {@link MaterialTextures.assets}
- * (`assetsTextures.ts`) with a re-fetch key, so `assets.watch(provider, source.refetch)` makes the core's textures again
- * from bytes fetched again: the handle stays (the table keeps it across an attach) and its level 0 is written again.
+ * **A replaced device** (task F7): the core keeps every handle across an attach but not the texture (the fallback is
+ * bound until its level 0 is written again), and no bytes. Every texture is declared in {@link MaterialTextures.assets}
+ * (`assetsTextures.ts`) with a re-fetch key, and the source watches it for the core's own attaches: the frame's step
+ * that finds the core on another device than the one the levels were written on (`CoreHost.deviceAttaches`, which moves
+ * only once the replacement is attached) tells the assets of a loss and of its restore, and their re-fetch decodes each
+ * image again ({@link MaterialTextures.refetch}) and offers its level 0 at each step until the core takes it, on the new
+ * device: once a texture a replacement, however many come. An image still waiting to be taken is offered as it is, and
+ * one being decoded is not decoded twice. Nothing is said: a texture comes back when its fetch does.
  *
  * **Without a texture table** (a module whose export list has no `texture_stage` and `texture_free`: before layout
  * revision 9 lists them) every texture answers 0 and the first asked warns once.
@@ -112,8 +117,13 @@ interface Entry {
   readonly mips: number;
   /** Its level 0 decoded and not yet taken by the core (offered again at each step), else null. */
   waiting: DecodedImage | null;
+  /** Its re-fetch after a replaced device, while the image is being decoded again; else null. */
+  refetching: Promise<number | null> | null;
   failed: boolean;
 }
+
+/** A lost device as the textures' assets watch one (`TextureAssets.watch`): told by the source itself. */
+type LossListener = (failure: { readonly kind: "lost"; readonly generation: number; readonly message: string }) => void;
 
 /** GPU bytes of a `width` × `height` RGBA8 texture with its full chain, or level 0 alone for `mips` 1. */
 function chainBytes(width: number, height: number, mips: number): number {
@@ -143,12 +153,25 @@ export class MaterialTextures implements MaterialTextureSource {
   private readonly offering: Entry[] = [];
   /** Whether the missing texture table was said (once a source). */
   private saidNoTable = false;
+  /** The core's device the levels were written on (`CoreHost.deviceAttaches`). */
+  private attaches: number;
+  /** The assets' watch of the core's device: its loss listener and its restore step (`TextureAssets.watch`). */
+  private readonly lossListeners: LossListener[] = [];
+  private readonly restoreSteps: (() => unknown)[] = [];
 
   constructor(
     private readonly context: CoreFrameContext,
     private readonly decode: ImageDecoder,
   ) {
     this.calls = textureCalls(context.host);
+    this.attaches = context.host.deviceAttaches;
+    this.assets.watch(
+      {
+        onFailure: (listener) => (this.lossListeners.push(listener as LossListener), () => {}),
+        addRestoreStep: (step) => (this.restoreSteps.push(step as () => unknown), () => {}),
+      },
+      this.refetch,
+    );
   }
 
   textureId(texture: MaterialTextureRef, usage: TextureUsage): number {
@@ -163,7 +186,7 @@ export class MaterialTextures implements MaterialTextureSource {
     let entry = this.byKey.get(key);
     if (entry === undefined) {
       const mips = typeof texture === "string" && !Assets.importSettings(normalizeAssetPath(texture)).mipmaps ? 1 : GENERATE_MIPS;
-      entry = { key, texture: this.loadable(texture), usage, handle: 0, refs: 0, asset: 0, refetch: this.nextRefetch++, failed: false, mips, waiting: null };
+      entry = { key, texture: this.loadable(texture), usage, handle: 0, refs: 0, asset: 0, refetch: this.nextRefetch++, failed: false, mips, waiting: null, refetching: null };
       this.byKey.set(key, entry);
       this.byRefetch.set(entry.refetch, entry);
       this.load(entry);
@@ -188,28 +211,55 @@ export class MaterialTextures implements MaterialTextureSource {
   }
 
   /**
-   * The re-fetch of a texture after a lost device (`TextureAssets.watch`'s `Refetch`): its image decoded again and
-   * written into its handle, which the core kept. Resolves to the handle, or null when it can't.
+   * The re-fetch of a texture after a replaced device (`TextureAssets.watch`'s `Refetch`; the file's header): its image
+   * decoded again and offered at each step until the core takes it into its handle, which the core kept. An image still
+   * offered is offered as it is; one being decoded is not decoded again. Resolves to the handle, or null when it can't.
    */
-  readonly refetch = async (key: number): Promise<number | null> => {
+  readonly refetch = (key: number): Promise<number | null> => {
     const entry = this.byRefetch.get(key);
-    if (entry === undefined || entry.handle === 0) return null;
+    if (entry === undefined || entry.handle === 0) return Promise.resolve(null);
+    if (entry.waiting !== null) return Promise.resolve(entry.handle);
+    if (entry.refetching !== null) return entry.refetching;
     const handle = entry.handle;
-    const image = await this.decode(entry.texture);
-    if (this.byRefetch.get(key) !== entry || entry.handle !== handle) return null;
-    return this.write(handle, image) === 1 ? handle : null;
+    const done = (entry.refetching = this.decode(entry.texture).then(
+      (image) => {
+        if (entry.refetching === done) entry.refetching = null;
+        if (this.byRefetch.get(key) !== entry || entry.handle !== handle) return null;
+        if (entry.waiting === null) this.offering.push(entry);
+        entry.waiting = image;
+        return handle;
+      },
+      () => {
+        if (entry.refetching === done) entry.refetching = null;
+        return null;
+      },
+    ));
+    return done;
   };
 
   /**
-   * The frame's step (`materialRows.ts`' `write`): offers the core again each level it has not taken, and drops the
-   * image of each it takes. Nothing waiting: nothing done.
+   * The frame's step (`materialRows.ts`' `write`): after a replaced device, every texture fetched again (the file's
+   * header); then offers the core again each level it has not taken, and drops the image of each it takes. Nothing
+   * waiting and the same device: nothing done.
    */
   step(): void {
+    const attaches = this.context.host.deviceAttaches;
+    if (attaches !== this.attaches) {
+      this.attaches = attaches;
+      this.deviceReplaced();
+    }
     const offering = this.offering;
     for (let i = offering.length - 1; i >= 0; i--) {
       const entry = offering[i]!;
       if (this.write(entry.handle, entry.waiting!) === 1) this.stopOffering(entry);
     }
+  }
+
+  /** The core is on another device: the assets hear of a loss and of its restore, which re-fetches every texture. */
+  private deviceReplaced(): void {
+    const failure = { kind: "lost", generation: this.attaches, message: "" } as const;
+    for (const listener of this.lossListeners) listener(failure);
+    for (const step of this.restoreSteps) step();
   }
 
   /** Drops `entry`'s waiting level and takes it off the list offered. */
