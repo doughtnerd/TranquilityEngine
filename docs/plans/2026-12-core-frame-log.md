@@ -1505,6 +1505,18 @@ their own entries above.
   December, 38 registered and clean (branches kept), 31 unregistered whose every file is in the repository's
   history and one empty are removed; two are kept because they hold files found nowhere else
   (`game-engine-status-fa5a1d`: 5 skill exports; `great-edison-d2c0a0`: a `launch.json` and one source file).
+  Seven of the registered ones held only a `node_modules` junction to the main checkout's: unlinked without
+  following (the main `node_modules` intact, 30,993 files). 77 GB free, from 41.
+- **F-A and F-B launched (Opus)** on the review's findings 1 and 2 (with 5 and 6), from `5ab38585b`.
+- **C21 merged (`ce08b05aa`) and seen on the GPU: not right yet.** Its browser case passes and every row before
+  the cache sequence is equal to the scene, but at the sequence's steps the core is off the scene in 14 captures:
+  cascade 2 holds 157 to 160 texels the reference says are clear, cascade 3 lacks 15 to 19 texels of
+  `mover-sun`. **The coordinator's ruling was the cause (R113a left the moving pass on the eye's rule, while the
+  whole pass draws the movers by the layer's): a mover near the threshold is in the layer by one pass and not by
+  the other.** R113a corrected: one small-caster rule a cascade, the layer's, for every pass of it. Sent back to
+  C21's author with the report and the captured run (re-judged in Node); Babylon's sides cull now shows on
+  cascade 2 as well, so its not-the-reference entry widens. Wave 2's step 0 and the tasks the wave's review and
+  reports added (S0g, R97b, H7, D24b, E1) are in the plan.
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.

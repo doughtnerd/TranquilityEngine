@@ -169,6 +169,10 @@ smoke spec with a case a kind, on the page and in the worker; both browser proje
   drops casts a shadow under the threshold for every pixel that reads the layer, so no shadow the old rule
   meant to keep is lost. The moving pass and plain maps (drawn and used in that frame) keep the eye's rule.
   `shadows3d` at Medium drops 0 / 0 / 0 / 10 casters by cascade where the eye's rule dropped 0 / 0 / 1 / 2.
+  **Corrected after the GPU run (the sentence on the moving pass above is withdrawn):** the whole pass draws
+  the movers by the layer's rule, so a moving pass on the eye's rule put a mover near the threshold in the layer
+  by one pass and not by the other. One rule a cascade, the layer's, for every pass of it (still, moving,
+  whole); only a plain, uncached map keeps the eye's rule.
 
 **Wave 1's grants in the coordinator's files (R96), by name:** **C20:** `graph/names.rs` (the local map sizes and
 formats and their tests) and `local_shadows.rs`; nothing in `colour.rs` (no local map is read there until CM4);
