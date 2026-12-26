@@ -120,10 +120,16 @@ struct Scene {
 
 impl Scene {
     fn new() -> Scene {
+        Scene::with(|_| {})
+    }
+
+    /// [`Scene::new`] with `tune` given the capacities before the first frame.
+    fn with(tune: impl FnOnce(&mut render_core::Capacities)) -> Scene {
         let mut host = Host::new();
         host.capacities.passes = 48;
         host.capacities.cascades = 32;
         host.capacities.lights = 8;
+        tune(&mut host.capacities);
         host.views = vec![ViewRow::camera([0.0, 0.0, 1.0, 1.0])];
         let mut device = Watched::new();
         let surface =
@@ -1097,4 +1103,50 @@ fn two_losses_in_a_row_under_the_shadow_passes_post_nothing_and_the_last_device_
     assert_eq!(errors(&mut scene.host), []);
     assert_eq!(failed(&scene.host), 0);
     assert_eq!(frames, first);
+}
+
+// --- A shadow list cut short -----------------------------------------------------------------------------------------
+
+#[test]
+fn a_face_whose_list_finds_the_tables_full_is_never_kept_empty_and_the_core_says_it_once() {
+    // room in the ranges and the instance streams for batching's lists (the view's and the casters') and the one
+    // cascade's, none for the local faces': the cube under the point light is cut from its -Y face's list
+    let mut scene = Scene::with(|c| {
+        c.instances = 3;
+        c.ranges = 3;
+    });
+    scene.sun();
+    scene.point(POINT_AT);
+    let material = scene.opaque();
+    scene.caster(material, [0.0, 0.0, 0.0], 2.0);
+    // the cascade's row, then the point light's six faces: face 2 (-Y) is view row 3
+    const FACE: usize = 3;
+    let mut log = scene.end();
+    for frame in 0..PATIENCE {
+        let (_, layer, flags) = scene.view_row(FACE);
+        assert_eq!(layer, 2);
+        assert_eq!(
+            flags & cascade_flags::CACHED,
+            0,
+            "frame {frame}: the -Y face, drawn without its cube, is never kept as whole"
+        );
+        let casters = scene.host.core.frame.casters;
+        assert!(
+            casters.instances_left_out + casters.ranges_left_out > 0,
+            "frame {frame}: the face's list was cut again"
+        );
+        assert!(
+            labelled(&log, POINT)
+                .iter()
+                .any(|pass| point_layer(pass).1 == 2),
+            "frame {frame}: so it is drawn again"
+        );
+        log = scene.frame();
+    }
+    let said: Vec<_> = errors(&mut scene.host)
+        .into_iter()
+        .filter(|error| error.code == Status::BadArgument as u16)
+        .collect();
+    assert_eq!(said.len(), 1, "said once: {said:?}");
+    assert_eq!(said[0].arg, 1, "in the first frame cut short");
 }

@@ -62,6 +62,16 @@
 //! ([`CastersOut::casters_left_out`]); an instance is left out from its first submesh that does not fit. Cascade
 //! ranges and instances that do not fit are left out and counted too ([`cascades`]). Nothing is written past a list.
 //!
+//! **A shadow list cut short is never kept as whole.** On a core frame the shadow plan's cache keeps a layer (a cascade,
+//! a spot map, a point light's face) its pass drew on a clear; a list of such a pass (`which` all or still) that lost a
+//! range or instances to a full table is told to the plan (`ShadowPlanner::forget_layers` for a cascade's layer,
+//! `forget_local` for a local face), so the next plan draws the layer again rather than keep it without those casters.
+//! The first time a list is cut, or the plan leaves a shadowed light out for want of rows
+//! (`ShadowPlanner::left_out`), the stage says so once in the error ring: an `Error` of code `Status::BadArgument`
+//! (the capacities the host gave are too short for the frame, as `frame_begin` says of its rows), severity 1, its
+//! argument the frame's number. Once for the stage's life: the host sizes its capacities from what it knows of the
+//! World, and a frame cut short every frame would otherwise fill the ring.
+//!
 //! # Memory
 //!
 //! [`reserve`] grows the kept columns and the scratch; [`run`] allocates nothing. `vis-cull`'s own reserve cannot
@@ -74,7 +84,8 @@ use alloc::vec::Vec;
 use core::{fmt, mem, ptr, slice};
 
 use render_abi::tables::{
-    batch_flags, caster_flags, material_flags, material_surface, mesh_flags, shadow_quality,
+    batch_flags, caster_flags, material_flags, material_surface, mesh_flags, pass_which,
+    shadow_quality,
 };
 use render_abi::{
     drawable_flags, frame_flags, Batch, CascadeView, Caster, Drawable, Instance, Light, Material,
@@ -169,6 +180,8 @@ const PASS_LOCAL_SPOT: u8 = constant("PASS_KIND_LOCAL_SPOT") as u8;
 const PASS_LOCAL_POINT: u8 = constant("PASS_KIND_LOCAL_POINT_FACE") as u8;
 /// The kinds whose ranges the stage builds, the cascades first.
 const SHADOW_VIEWS: [u8; 3] = [PASS_CASCADE, PASS_LOCAL_SPOT, PASS_LOCAL_POINT];
+/// `Error.severity` of a shadow list cut short (the module's notes, "Full lists"): frame_begin's for its rows.
+const ERROR_SEVERITY_SHORT: u8 = 1;
 const TRANSFORM: u8 = group_of(Drawable::world.index());
 const MESH: u8 = group_of(Drawable::mesh.index());
 const FLAGS: u8 = group_of(Drawable::flags.index());
@@ -269,6 +282,9 @@ pub struct CastersState {
     local: local::LocalState,
     /// *(Task J1.)* The core frame's caster feed for the shadow plan ([`motion`]).
     motion: motion::Motion,
+    /// A shadow list cut short, or a shadowed light the plan left out, was said in the error ring (once for the
+    /// stage's life: the module's notes, "Full lists").
+    said_short: bool,
 }
 
 impl fmt::Debug for CastersState {
@@ -921,6 +937,7 @@ pub fn run_with(
     }
 
     // 5. The cascade passes: their ranges and instances after batching's.
+    let mut cut_short = false;
     let built = if any_cascade {
         // SAFETY: as above.
         let (plane_count, planes, caster_size, batch_bits) = unsafe {
@@ -930,6 +947,30 @@ pub fn run_with(
                 &cascade_views.column(CascadeView::caster_size)[..cascade_count],
                 batches.column(Batch::flags),
             )
+        };
+        // SAFETY: as above; read only.
+        let (p_layer, v_light) = unsafe {
+            (
+                &passes.column(Pass::target_layer)[..pass_count],
+                &cascade_views.column(CascadeView::light)[..cascade_count],
+            )
+        };
+        let plan = &mut frame.shadow_plan;
+        // a list cut short (the module's notes): the layer its pass draws on a clear is not kept as whole
+        let mut cut = |pass: usize| {
+            cut_short = true;
+            if p_which[pass] == pass_which::MOVING {
+                // drawn again over the kept layer every frame it has movers: nothing kept counts on it
+                return;
+            }
+            let layer = u32::from(p_layer[pass]);
+            let light = v_light.get(usize::from(p_view[pass])).copied();
+            match (p_kind[pass], light) {
+                (PASS_CASCADE, _) => plan.forget_layers(1u32.checked_shl(layer).unwrap_or(0)),
+                (PASS_LOCAL_SPOT, Some(light)) => plan.forget_local(light, 0),
+                (PASS_LOCAL_POINT, Some(light)) => plan.forget_local(light, (layer % 6) as u8),
+                _ => {}
+            }
         };
         let at = base_ranges as usize;
         let mut tables = cascades::Tables {
@@ -977,10 +1018,21 @@ pub fn run_with(
             &state.split,
             &mut state.picks,
             &mut state.spans[..span_count],
+            &mut cut,
         )
     } else {
         cascades::Built::default()
     };
+    // said once (the module's notes): a list cut short, or a shadowed light the plan had no rows for
+    if (cut_short || frame.shadow_plan.left_out() != 0) && !state.said_short {
+        state.said_short = true;
+        frame.results.push_error(&render_abi::Error {
+            severity: ERROR_SEVERITY_SHORT,
+            code: Status::BadArgument as u16,
+            text_id: 0,
+            arg: settings.frame,
+        });
+    }
 
     // 6. The local lights' face lists, over the boxes and bits the row loop left.
     let local = if local_active {
