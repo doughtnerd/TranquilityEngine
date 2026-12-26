@@ -20,9 +20,11 @@ test("the design's formulas, as its text states them", () => {
   assert.equal(designNormalBias({ kind: "cascade", normalBias: 0.02, softness: 0.3, texel: 0.01 }), 0.02 + 1.5 * 0.01);
   assert.equal(designNormalBias({ kind: "plain", normalBias: 0.02, softness: 0.1, texel: 0.04 }), 0.06);
   assert.equal(designNormalBias({ kind: "spot", normalBias: 0.02, softness: 0.9, texel: 1 }), 0.02);
-  // proof-layouts.md line 302, read literally; line 303, literally
+  // proof-layouts.md line 302, read literally; line 303 as task C22 corrected it: against the normal, times the sine
   assert.equal(designDepthOffset(0.0005), 0.0005);
-  assert.deepEqual(designNormalOffset([0, -1, 0], 0.02), [0, -0.02, 0]);
+  assert.deepEqual(designNormalOffset([0, -1, 0], [0, 1, 0], 0.02).map((v) => v + 0), [0, 0, 0], "a face looking at the sun does not move");
+  const leaning = designNormalOffset([0, -1, 0], [Math.SQRT1_2, Math.SQRT1_2, 0], 0.02);
+  assert.ok(Math.abs(leaning[0] + 0.01) < 1e-9 && Math.abs(leaning[1] + 0.01) < 1e-9 && leaning[2] === -0, `${leaning}`);
   // ADR 0741 line 21: 10 % wider, kept until the slice's sphere leaves the kept box
   assert.ok(Math.abs(designCascadeHalfWidth(10) - 11) < 1e-12);
   assert.equal(designCascadeStays([0, 0], 11, [0.99, -0.99], 10), true);
@@ -72,8 +74,11 @@ test("the comparison over the fixtures' lights (shadows3d, shadowplane3d at the 
     ["depth bias (spot)", false, false, 4194],
     ["depth bias (point)", true, false, 0],
   ]);
-  // the plain map's normal bias: a quarter of a drawn texel short of the design's (ADR 0719 line 42: its own texel)
-  for (const r of pick(/normal bias \(plain\)/)) assert.ok(!r.equal && r.stated && Math.abs(r.texels - 0.25) < 1e-6, rowText(r));
+  // the plain map's normal bias and snap on the drawn map's texel (ADR 0719 lines 37 and 42; task C22: they were a
+  // quarter of a drawn texel short and 0.833 of a texel a step)
+  const plain = pick(/normal bias \(plain\)|plain map snap/);
+  assert.equal(plain.length, 4);
+  for (const r of plain) assert.ok(r.equal && r.stated, rowText(r));
   // the cascades' half-width: the radius's rounding to 1/16 m, which the design does not state, 0.6 to 8.6 texels at the map's edge
   const fit = pick(/cascade half-width/);
   assert.equal(fit.length, 8);
@@ -85,11 +90,15 @@ test("the comparison over the fixtures' lights (shadows3d, shadowplane3d at the 
 test("the light-independent rows and the report's header line", () => {
   const rows = structuralRows();
   const differ = rows.filter((r) => r.stated && !r.equal).map((r) => r.formula);
-  assert.deepEqual(differ, ["kernel texels (softness 0.6)", "normal bias direction (a face 45° from the light)", "plain map snap step", "normal bias (plain)", "a kept cascade's stay (the slice 1/16 m smaller)"]);
+  // task C22 made the kernel at 0.15 and 0.6, the plain map's snap (both suns) and its normal bias, and the normal
+  // bias's direction (the design's sentence corrected) equal
+  for (const r of rows.filter((r) => /kernel|plain map snap|normal bias/.test(r.formula))) assert.ok(r.equal, rowText(r));
+  assert.equal(rows.filter((r) => r.formula === "plain map snap step").length, 2);
+  assert.deepEqual(differ, ["a kept cascade's stay (the slice 1/16 m smaller)"]);
   const unstated = rows.filter((r) => !r.stated && !r.equal).map((r) => r.formula);
   assert.deepEqual(unstated, ["depth bias (cascade)", "depth bias (plain)", "depth bias (spot)", "cascade half-width (cascade 0)", "local near plane", "point face's near term"]);
   const line = designCheckLine(rows);
-  assert.match(line, /^the reference's bias and fit checked against the design: NO: differs from the design's text in kernel texels, normal bias direction, plain map snap step, normal bias, a kept cascade's stay; not stated by the design: depth bias, cascade half-width, local near plane, point face's near term/);
+  assert.match(line, /^the reference's bias and fit checked against the design: NO: differs from the design's text in a kept cascade's stay; not stated by the design: depth bias, cascade half-width, local near plane, point face's near term/);
   assert.equal(designCheckLine(rows.map((r) => ({ ...r, equal: true }))), "the reference's bias and fit checked against the design: yes");
   // the report prints it in its header when the run has a scene reference
   const run = { when: "2026-12-26T00:00:00.000Z", sample: "shadowplane3d", build: "b", browser: "msedge", size: "1280x720", projectNotes: [], arms: [], stations: ["scene"], sets: ["shadows"], perStation: 1, hold: 1, between: 1, heldDifferences: [], rows: [], problems: [], reference: { scene: "scenes/main.scene.json", notes: [] } };

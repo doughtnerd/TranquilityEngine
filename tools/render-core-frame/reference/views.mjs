@@ -9,8 +9,9 @@
 //   clamp (min, at least min + 1), the orthographic projection, the texel snap of the world origin; and the cascade
 //   cache's placement (cache.rs `place` and `holds`, 99 to 142: a kept view stays while its radius, turn, centre slack
 //   and depth range hold), so a view kept from an earlier camera pose is the one the reference uses;
-// - a plain map (views.rs `fit_directional_shadow` 427 to 500, `plain_view` 510 to 540): the box around the camera's
-//   frustum out to the shadow distance, snapped to texels, widened by 0.1 a side, depth 0 to twice the reach;
+// - a plain map (views.rs `fit_directional_shadow`, `plain_view`, as task C22 left them): the box around the camera's
+//   frustum out to the shadow distance, drawn as wide as the box (no widening), its centre snapped to the drawn map's
+//   texels along the view's own axes, depth 0 to twice the reach;
 // - a spot map (views.rs `spot_view` 590, `local_view` 577): from the light along its direction, the cone's whole
 //   angle as a square perspective, near 0.05 (mod.rs `LOCAL_SHADOW_NEAR`), far the range;
 // - a point face (views.rs `point_face` 605, `POINT_FACES`): a quarter-turn perspective along +X, -X, -Y, +Y, +Z, -Z.
@@ -30,8 +31,6 @@ export const CASCADE_GUARD = 0.1;
 export const CASCADE_LAMBDA = 0.8;
 /** `LOCAL_SHADOW_NEAR` (mod.rs): a local view's near plane, metres. */
 export const LOCAL_SHADOW_NEAR = 0.05;
-/** `SHADOW_ORTHO_SCALE` (views.rs 504). */
-export const SHADOW_ORTHO_SCALE = 0.1;
 /** `VIEW_MARGIN` (views.rs 566). */
 export const VIEW_MARGIN = 2;
 /** `POINT_FACES` (views.rs 595). */
@@ -230,11 +229,15 @@ export function splitNear(cam, distance, cascades, i) {
   return f32(splits(cam.near, cam.far, maxZ, CASCADE_LAMBDA, cascades)[i].prev * (far - cam.near) + cam.near);
 }
 
-/** `kernel_texels` (mod.rs 371): the normal bias's texels by softness (PCSS 1.5). */
+/**
+ * `kernel_texels` (mod.rs 371): the normal bias's texels by softness (PCSS 1.5). The core compares the light table's
+ * f32 with the f32 of each boundary (Rust's `softness <= 0.6` on an `f32` is `0.6f32`), so 0.6 itself is medium and
+ * 0.15 itself is medium, as ADR 0688 line 58 says; the boundaries here are f32 too.
+ */
 export function kernelTexels(softness, pcss = false) {
   if (pcss) return 1.5;
   const s = f32(softness);
-  return s < 0.15 ? 1 : s <= 0.6 ? 1.5 : 2;
+  return s < f32(0.15) ? 1 : s <= f32(0.6) ? 1.5 : 2;
 }
 
 /** `cascade_normal_bias` (mod.rs 385 to 391): the normal bias grown by the kernel's texels at the map's scale. */
@@ -244,7 +247,10 @@ export function cascadeNormalBias(normalBias, scaleX, size, texels) {
   return normalBias + (texels * 2) / (s * size);
 }
 
-/** `fit_directional_shadow` (views.rs 427 to 500): `{ centre, half }`. */
+/**
+ * `fit_directional_shadow` (views.rs): `{ centre, half }`. The snap is on the drawn map's texel (`2 × half / size`:
+ * `plainView` draws the box as it is) along `plainView`'s look-at axes (`cross(UP, d)` with `lightDirection`'s nudge).
+ */
 export function fitDirectionalShadow({ eye, forward, tanV, aspect, distance, maxWidth, direction, mapSize }) {
   const d = Math.max(distance, 1);
   const tanH = tanV * Math.max(aspect, 0.01);
@@ -256,13 +262,12 @@ export function fitDirectionalShadow({ eye, forward, tanV, aspect, distance, max
   const cx = eye[0] + forward[0] * along, cy = eye[1] + forward[1] * along, cz = eye[2] + forward[2] * along;
   let dl = Math.hypot(direction[0], direction[1], direction[2]);
   if (!(dl !== 0) || Number.isNaN(dl)) dl = 1;
-  const [dx, dy, dz] = [direction[0] / dl, direction[1] / dl, direction[2] / dl];
-  const straight = Math.abs(dy) > 0.999;
-  const [ux, uy, uz] = [0, straight ? 0 : 1, straight ? 1 : 0];
-  let [rx, ry, rz] = [uy * dz - uz * dy, uz * dx - ux * dz, ux * dy - uy * dx];
-  let rl = Math.sqrt(rx * rx + ry * ry + rz * rz);
-  if (!(rl !== 0) || Number.isNaN(rl)) rl = 1;
-  [rx, ry, rz] = [rx / rl, ry / rl, rz / rl];
+  const [dx, dy] = [direction[0] / dl, direction[1] / dl];
+  const dz = Math.abs(dy) === 1 ? 0.0000000000001 : direction[2] / dl;
+  let [rx, ry, rz] = [dz, 0, -dx];
+  const rl = Math.sqrt(rx * rx + ry * ry + rz * rz);
+  if (rl !== 0 && !Number.isNaN(rl)) [rx, ry, rz] = [rx / rl, ry / rl, rz / rl];
+  else [rx, ry, rz] = [1, 0, 0];
   const [vx, vy, vz] = [dy * rz - dz * ry, dz * rx - dx * rz, dx * ry - dy * rx];
   const texel = (half * 2) / Math.max(mapSize, 1);
   const x = round((cx * rx + cy * ry + cz * rz) / texel) * texel;
@@ -271,14 +276,13 @@ export function fitDirectionalShadow({ eye, forward, tanV, aspect, distance, max
   return { centre: [rx * x + vx * y + dx * z, ry * x + vy * y + dy * z, rz * x + vz * y + dz * z], half };
 }
 
-/** `plain_view` (views.rs 510 to 540): `{ view, projection, transform, direction }`. */
+/** `plain_view` (views.rs): `{ view, projection, transform, direction }`, drawn exactly ±`half` (no widening). */
 export function plainView(centre, half, area, direction) {
   const reach = Math.max(half * 2, area / 2);
   const position = sub(centre, scale(direction, reach));
   const dir = lightDirection(direction);
   const view = lookAtLH(position, add(position, dir), UP);
-  const w = 2 * half;
-  const projection = orthoOffCenterLH(-half - w * SHADOW_ORTHO_SCALE, half + w * SHADOW_ORTHO_SCALE, -half - w * SHADOW_ORTHO_SCALE, half + w * SHADOW_ORTHO_SCALE, 0, reach * 2);
+  const projection = orthoOffCenterLH(-half, half, -half, half, 0, reach * 2);
   return { view, projection, transform: multiply(view, projection), direction: dir };
 }
 

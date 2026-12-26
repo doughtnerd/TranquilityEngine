@@ -9,7 +9,10 @@
 //   GPU structs, lines 546 to 548): `depth_bias` and `normal_bias` are "as the generator's shader reads them": its
 //   `biasAndScaleSM` x and y; `min_z`, `max_z` its `depthValuesSM`, "the pass divides by min_z + max_z"; `depth_clamp`:
 //   "the generator clamps depth, so the fragment stage writes the depth"; `light_dir`: "the direction the light
-//   travels … The normal bias is along it";
+//   travels"; the normal bias (the sentence task C22 corrected, which read "along it") moves a vertex against its normal
+//   by the bias times the sine of its angle to the light. The section "Shadow constants as built" after §2.7 (task C22)
+//   writes down the constants below reported "not stated"; it records the core as built, with each constant's source,
+//   and is not read here as the design stating them (a check of the copy against a transcript of the copy is no check);
 // - layouts.md, revision 10 (lines 2017 to 2028): the split as Babylon's `CascadedShadowGenerator` gives it, lambda 0.8;
 //   "the kernel … derived from the light table's columns … as `babylon/lighting.ts` derives them";
 // - core-frame.md line 421 (F8): "cascade splits and stabilised matrices … equal to Babylon's generator";
@@ -30,8 +33,8 @@
 // 480), to say which side the source the design names supports.
 import { castMap, biasedVertices, halfStep } from "./rays.mjs";
 import { captureCamera, cascadeHistory, layerReference, lightRow } from "./scene.mjs";
-import { CASCADE_GUARD, CASCADE_LAMBDA, CascadePlacement, SHADOW_ORTHO_SCALE, cameraCorners, cascade, cascadeNormalBias, fitDirectionalShadow, kernelTexels, plainView, shadowMaxZ, splits } from "./views.mjs";
-import { UP, lookAtLH, multiply, orthoOffCenterLH, perspectiveFovLH } from "./matrix.mjs";
+import { CASCADE_GUARD, CASCADE_LAMBDA, CascadePlacement, cameraCorners, cascade, cascadeNormalBias, fitDirectionalShadow, kernelTexels, plainView, shadowMaxZ, splits } from "./views.mjs";
+import { UP, lookAtLH, multiply, orthoOffCenterLH, perspectiveFovLH, transformCoordinates } from "./matrix.mjs";
 
 /**
  * What the design states of each formula: `source` (where), `stated` (what the text says, or null), `unstated` (what
@@ -50,9 +53,9 @@ export const DESIGN = Object.freeze({
     unstated: "a point face's (0688 names spot maps and a non-cascaded sun; nothing names a point light)",
   }),
   normalBiasDirection: Object.freeze({
-    source: "proof-layouts.md §2.7 line 303",
-    stated: "the normal bias is along light_dir, the direction the light travels",
-    unstated: "the sine of the angle to the light, moving against the surface normal, and a local light's direction (from the vertex to the light)",
+    source: "proof-layouts.md §2.7 line 303 (its sentence corrected by task C22)",
+    stated: "the normal bias moves each vertex against its normal by normal_bias times the sine of the angle between the normal and light_dir (a local light: the direction to its position)",
+    unstated: null,
   }),
   cascadeFit: Object.freeze({
     source: "ADR 0741 line 21; core-frame.md line 421; layouts.md lines 2017 to 2020",
@@ -62,7 +65,8 @@ export const DESIGN = Object.freeze({
   plainFit: Object.freeze({
     source: "ADR 0719 lines 36 to 39 and 42",
     stated: "the frustum's sphere to the shadow distance, at most shadowArea wide, centre snapped to whole texels; depth shadowArea / 2 (at least the box's width) each way; normal bias by the map's texel",
-    unstated: "a widening of the map beyond the fitted box",
+    // task C22: the core no longer widens the map beyond the fitted box (Babylon's shadowOrthoScale), so nothing is left unstated
+    unstated: null,
   }),
   localNear: Object.freeze({ source: null, stated: null, unstated: "a local light's near plane (the reference's 0.05 m)" }),
   pointEncoding: Object.freeze({ source: "api-and-models.md line 638", stated: "a point face holds the distance depth, light_pos.w the range", unstated: "the near term: (d + near) / (near + far)" }),
@@ -89,8 +93,15 @@ export function designNormalBias({ kind, normalBias, softness, pcss = false, tex
 /** The stored depth's move by a depth bias `b` (proof-layouts.md line 302, read literally: once, in stored depth). */
 export const designDepthOffset = (b) => b;
 
-/** A vertex's move by the normal bias `nb` for a sun travelling along unit `travel` (proof-layouts.md line 303, literally). */
-export const designNormalOffset = (travel, nb) => [travel[0] * nb, travel[1] * nb, travel[2] * nb];
+/**
+ * A vertex's move by the normal bias `nb` for a sun travelling along unit `travel`, its unit normal `normal`
+ * (proof-layouts.md line 303 as corrected): against the normal by `nb` times the sine of the angle between them.
+ */
+export function designNormalOffset(travel, normal, nb) {
+  const c = normal[0] * travel[0] + normal[1] * travel[1] + normal[2] * travel[2];
+  const sine = Math.sqrt(Math.max(0, 1 - c * c));
+  return [-normal[0] * nb * sine, -normal[1] * nb * sine, -normal[2] * nb * sine];
+}
 
 /** A cascade's half-width for a slice whose bounding radius is `radius` (ADR 0741 line 21: 10 % wider). */
 export const designCascadeHalfWidth = (radius) => radius * (1 + 0.1);
@@ -199,30 +210,30 @@ export function compareDepthBias(light, encoding, depthBias) {
 /** The kernel's texels for `softness`: the copy's (on the f32 the light table holds) against the design's. */
 export function compareKernel(light, softness, pcss = false) {
   return row(light, `kernel texels (softness ${softness}${pcss ? ", PCSS" : ""})`, kernelTexels(softness, pcss), designKernelTexels(softness, pcss), {
-    supports: "design: ADR 0688 line 58 puts 0.6 itself in medium; the copy compares the f32 of 0.6 (0.6000000238), which is above it",
+    supports: "design: ADR 0688 line 58 puts 0.6 itself in medium and 0.15 itself in medium",
   });
 }
 
-/** A cascade's or plain map's normal bias: the copy's (`cascadeNormalBias` on the drawn projection) against the design's. */
+/** A cascade's or plain map's normal bias: the copy's (`cascadeNormalBias` as the core calls it) against the design's on the drawn map's texel `texel`. */
 export function compareNormalBias(light, { kind, normalBias, softness, pcss = false, projection0, size, texel }) {
   const copied = f32(cascadeNormalBias(f32(normalBias), projection0, size, kernelTexels(softness, pcss)));
   const design = designNormalBias({ kind, normalBias, softness, pcss, texel });
   const r = row(light, `normal bias (${kind})`, copied, design);
   r.equal = Math.abs(design - copied) <= 1e-6 * Math.max(1, Math.abs(design));
   r.texels = (design - copied) / texel;
-  if (!r.equal) r.supports = "design: ADR 0719 line 42, the map's own texel; the copy takes the fitted box's texel, 1/1.2 of the drawn map's (the view is widened by 0.1 of its width a side, views.mjs SHADOW_ORTHO_SCALE, which the design does not state)";
+  if (!r.equal) r.supports = "design: ADR 0719 line 42, the map's own texel; the copy's texel is not the drawn map's";
   return r;
 }
 
-/** The normal bias's direction, for a face leaning `tilt` from a sun straight down: the copy's move against the design's literal one. */
+/** The normal bias's direction, for a face leaning `tilt` from a sun straight down: the copy's move against the design's. */
 export function compareNormalDirection(light, tilt, nb) {
   const copied = copiedNormalOffset(tilt, nb);
-  const design = designNormalOffset([0, -1, 0], nb);
+  const design = designNormalOffset([0, -1, 0], [Math.sin(tilt), Math.cos(tilt), 0], nb);
   const diff = Math.hypot(copied[0] - design[0], copied[1] - design[1], copied[2] - design[2]);
   const r = row(light, `normal bias direction (a face ${Math.round((tilt * 180) / Math.PI)}° from the light)`, `[${copied.map((v) => v.toFixed(5)).join(", ")}] m`, `[${design.map((v) => v.toFixed(5)).join(", ")}] m`, { stated: true });
   r.equal = diff <= 1e-9;
   r.difference = diff;
-  r.supports = r.equal ? null : "copied: the design's sentence (\"along light_dir\") is loose; Babylon's shadowMapVertexNormalBias, the generator the design names, moves the vertex against its normal by the bias times the sine, as copied; the design's text should say so";
+  r.supports = r.equal ? null : "design: proof-layouts.md line 303, against the normal by the bias times the sine";
   return r;
 }
 
@@ -252,12 +263,37 @@ export function compareCascadeStays(light, view, centre, radius, depth) {
   return r;
 }
 
-/** A plain map's snap grid against its drawn texel (ADR 0719 line 37: snapped to whole texels): the copy snaps on 2 × half / size, draws 2 × 1.2 × half / size. */
-export function comparePlainSnap(light, half, size) {
-  const copied = (2 * half) / size, drawn = (2 * half * (1 + 2 * SHADOW_ORTHO_SCALE)) / size;
-  const r = row(light, "plain map snap step", copied, drawn);
-  r.texels = (drawn - copied) / drawn;
-  r.supports = "design: ADR 0719 line 37 snaps the centre to whole texels of the map; the copy's step is 0.833 of a drawn texel, so a moving camera moves the map's content by fractions of a texel (it shimmers)";
+/**
+ * A plain map's snap (ADR 0719 line 37: the centre snapped to whole texels of the map), measured on the copy: the
+ * camera of `fit` (`fitDirectionalShadow`'s input, its `maxWidth` the light's area) moved twelve times by 0.37, 0.11
+ * and 0.53 of a drawn texel along the world's axes, and three world points followed in the drawn map. `copied` the
+ * largest distance of a point's move from a whole number of drawn texels, `design` 0 (a move by whole texels only).
+ */
+export function comparePlainSnap(light, fit, size) {
+  const at = (eye) => {
+    const f = fitDirectionalShadow({ ...fit, eye, mapSize: size });
+    return plainView(f.centre, f.half, fit.maxWidth, fit.direction).transform;
+  };
+  const first = at(fit.eye);
+  const texel = 2 / (Math.hypot(first[0], first[4], first[8]) * size);
+  const points = [[1, 0, 3], [-7, 2, 15], [4.5, 0.25, -2]].map((p) => [p[0] + fit.eye[0], p[1] + fit.eye[1], p[2] + fit.eye[2]]);
+  const place = (m, p) => transformCoordinates(p, m).slice(0, 2).map((v) => (v * size) / 2);
+  let off = 0;
+  for (let k = 1; k <= 12; k++) {
+    const m = at([fit.eye[0] + 0.37 * k * texel, fit.eye[1] + 0.11 * k * texel, fit.eye[2] + 0.53 * k * texel]);
+    for (const p of points) {
+      const [a, b] = [place(first, p), place(m, p)];
+      for (let axis = 0; axis < 2; axis++) {
+        const d = b[axis] - a[axis];
+        off = Math.max(off, Math.abs(d - Math.round(d)));
+      }
+    }
+  }
+  const r = row(light, "plain map snap step", off, 0);
+  // the matrices are f32: a whole-texel move is whole to about 1e-4 of a texel
+  r.equal = off < 1e-3;
+  r.texels = off;
+  r.supports = r.equal ? null : "design: ADR 0719 line 37 snaps the centre to whole texels of the map; the copy moves the map's content by fractions of a drawn texel as the camera moves (it shimmers)";
   return r;
 }
 
@@ -289,12 +325,14 @@ export function compareScene(scene, capture, { sizes = { cascade: 1024, spot: 51
       // the plain map a one-cascade tier draws for this sun (scene.mjs `layerReference`'s arguments)
       const dir = lightRow(light).direction;
       const area = f32(light.area) > 1 ? f32(light.area) : 1;
-      const fit = fitDirectionalShadow({ eye: cam.eye, forward: [cam.view[2], cam.view[6], cam.view[10]], tanV: 1 / cam.sy, aspect: cam.sy / cam.sx, distance: tier.shadowDistance, maxWidth: area, direction: dir, mapSize: sizes.cascade });
+      const fitIn = { eye: cam.eye, forward: [cam.view[2], cam.view[6], cam.view[10]], tanV: 1 / cam.sy, aspect: cam.sy / cam.sx, distance: tier.shadowDistance, maxWidth: area, direction: dir };
+      const fit = fitDirectionalShadow({ ...fitIn, mapSize: sizes.cascade });
       const plain = plainView(fit.centre, fit.half, area, dir);
       const drawnTexel = 2 / (Math.abs(plain.projection[0]) * sizes.cascade);
       rows.push(compareDepthBias(label, "plain", b));
+      // the core's plan (mod.rs) sizes the plain map's normal bias on 1 / half
       rows.push(compareNormalBias(`${label} plain`, { kind: "plain", normalBias: nb, softness: light.softness, projection0: 1 / fit.half, size: sizes.cascade, texel: drawnTexel }));
-      rows.push(comparePlainSnap(label, fit.half, sizes.cascade));
+      rows.push(comparePlainSnap(label, fitIn, sizes.cascade));
       const reach = row(label, "plain map reach (metres each way)", 1 / (2 * plain.projection[10]),designPlainReach(area, fit.half));
       reach.equal = Math.abs(reach.copied - reach.design) <= 1e-5 * reach.design;
       rows.push(reach);
@@ -319,8 +357,12 @@ export function structuralRows() {
   for (const s of [0.1, 0.15, 0.3, 0.6, 0.61]) rows.push(compareKernel("any", s));
   rows.push(compareKernel("any", 0.3, true));
   rows.push(compareNormalDirection("any", Math.PI / 4, nb));
-  rows.push(comparePlainSnap("any", 10, 1024));
-  rows.push(compareNormalBias("any", { kind: "plain", normalBias: nb, softness: 0.3, projection0: 1 / 10, size: 1024, texel: (2 * 10 * (1 + 2 * SHADOW_ORTHO_SCALE)) / 1024 }));
+  // a camera 2 m up looking along +Z, 60° at 16:9, 40 m of shadow: a slanting sun and one within 2.6° of vertical
+  for (const direction of [[0.3, -0.9, 0.316], [0.02, -0.9998, 0.01]]) {
+    rows.push(comparePlainSnap("any", { eye: [0.5, 2, -8], forward: [0, 0, 1], tanV: Math.tan(Math.PI / 6), aspect: 16 / 9, distance: 40, maxWidth: 250, direction }, 1024));
+  }
+  const pv = plainView([0, 0, 0], 10, 20, [0.3, -0.9, 0.316]);
+  rows.push(compareNormalBias("any", { kind: "plain", normalBias: nb, softness: 0.3, projection0: 1 / 10, size: 1024, texel: 2 / (Math.abs(pv.projection[0]) * 1024) }));
   // a slice whose corners are a box's, 2.7 m from their mean: the copied cascade (views.mjs `cascade`) against 10 % over it
   const a = 2.7 / Math.sqrt(3), corners = [];
   for (const z of [-a, a]) for (const [x, y] of [[-a, a], [a, a], [a, -a], [-a, -a]]) corners.push([x, y, z]);

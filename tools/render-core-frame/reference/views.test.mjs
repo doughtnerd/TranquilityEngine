@@ -93,8 +93,9 @@ test("the plain map's box is centred on the camera's frustum out to the distance
   // the centre lands in the middle of the map, a whole number of texels from the world's origin
   const c = transformCoordinates(fit.centre, view.transform);
   assert.ok(Math.abs(c[0]) < 1e-5 && Math.abs(c[1]) < 1e-5, `${c}`);
-  // the snap's texel is the box's width over the map (the map itself spans 1.2 boxes: 0.1 a side)
-  const o = transformCoordinates([0, 0, 0], view.transform).map((v) => ((v * 1024) / 2) * (1 + 2 * 0.1));
+  // the snap's texel is the drawn map's: the map spans the box exactly (task C22: no widening), so the world's origin
+  // falls on a whole texel of it
+  const o = transformCoordinates([0, 0, 0], view.transform).map((v) => (v * 1024) / 2);
   assert.ok(Math.abs(o[0] - Math.round(o[0])) < 1e-3 && Math.abs(o[1] - Math.round(o[1])) < 1e-3, `${o}`);
 });
 
