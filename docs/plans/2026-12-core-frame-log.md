@@ -23,6 +23,11 @@ The log of [the core frame's plan](2026-12-core-frame.md). The log of stages (a)
   `claude/zen-neumann-0c5df7` is pushed to `origin` after each merge batch, standing.** Agents' branches are
   never pushed; `master` is pushed again only when a milestone merges to it (the standing "merge each
   milestone to master" plus this push; ask if unsure); no pull request unless asked.
+- **2026-12-26, Babylon is not the reference where it is wrong** ("We shouldn't compare our engine against buggy
+  Babylon behavior. If Babylons point light shadow map isn't stable, we should instead implement a technically
+  correct and stable approach or use guidance from unreal/unity/Godot (or even blender's renderer)"): ruling
+  **R107** in the CM3 plan; task **H6** (a reference computed from the scene) in wave 1; every later brief that
+  compares pictures names the rule.
 - **Standing:** each milestone is merged to local `master` when its checks pass; nothing is pushed; no pull request;
   browser specs at a milestone's end (the smoke spec at a wave's merge); Opus for agents, the strongest model for
   coordination; SIMD unless a significant measured slowdown; no quality traded for speed.

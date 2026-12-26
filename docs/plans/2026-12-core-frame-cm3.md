@@ -86,6 +86,27 @@ smoke spec with a case a kind, on the page and in the worker; both browser proje
   found once already.
 - **R106. The `render-scene` crate is not CM3's:** moving the core's scene modules turns `FrameContext` inside out
   (16 sites) and no CM3 task needs it. It stays a carried item (task X1) for a quiet wave.
+- **R107. Babylon is not the reference where it is wrong or unstable (the owner, 2026-12-26: "We shouldn't compare
+  our engine against buggy Babylon behavior… implement a technically correct and stable approach or use guidance
+  from unreal/unity/Godot (or even blender's renderer)").** It widens R103 from an argument to a rule with a tool:
+  1. **A target where Babylon is shown wrong or not repeatable is marked "Babylon is not the reference"** in the
+     harness (a named entry with the evidence: the run, what Babylon did), is no longer a "core vs Babylon" row,
+     and **is judged against the scene** by a reference that owes nothing to either renderer (task **H6**).
+  2. **The core's behaviour there is designed from first principles or from a confirmed Unreal, Unity or Godot
+     technique,** named in the task's brief and in the code, never tuned towards Babylon's picture.
+  3. Known entries today: **a point light's shadow faces** (Babylon decides from load to load whether a face is
+     redrawn and saved; a face then lacks its static casters), **a spot or point map at first load** (empty in
+     Babylon, CM2), **a caster Babylon's map lacks** (R103), **the shadows of a crowd's baked-animation and
+     impostor tiers** (Babylon casts none: the core casts them, as Unreal's impostor and vertex-animated crowd
+     meshes cast through their own depth draws: D8c′), **an impostor's dither under a non-temporal view** (fixed
+     by B1 on Babylon's side; the core decides it a view, not a tier: D14).
+  4. **The core's local shadow maps keep the design they have, which is the correct one and Unreal's:** a light's
+     static casters are drawn once into a kept map and saved, movers are drawn over a restored copy every frame
+     they move, and a map is redrawn when a static caster, the light or its range changes (Unreal's cached
+     shadow maps for movable lights; Godot's and Unity's shadow caching for static casters are the same split).
+     Stable by construction: the same scene state gives the same map at every load (core against core: 0
+     differences at every step of the cache sequence, measured).
+  5. Babylon's own defect is not fixed by this build unless the owner asks: the path is removed at the cut-over.
 
 ## Hotspots and their fixes
 
@@ -130,7 +151,14 @@ passes; diagnostics counters (decoded in `Results.ts`); the new tables in the wo
 **Wave 1.** C20 (merges first). D2's rest and its link into the pipeline cache (the strongest model). D8a on S0b
 (the strongest model). D21′. D24 (static blocks, HLOD, instanced meshes; the mesh arena of several streams a mesh
 and `mesh_free`; the crossfade's chunk behind the hooks). W12a. **H5** the harness follows indirect draws and owns
-the shared code for stations a kind.
+the shared code for stations a kind. **H6 (R107; Opus; about 4 raw days, est.)** the harness's scene reference:
+for a fixture whose casters are boxes, planes and the other built-in shapes, the depth each shadow map texel
+must hold is computed in Node from the scene file, the light and the map's projection as the core states it (a
+ray against the shapes, the map's own depth encoding and bias stated, a tolerance at silhouettes of one texel),
+compared with the core's captured layer; "Babylon is not the reference" entries by target with their evidence;
+the report's verdict for such a target is "equal to the scene" or the count of texels off. First users: the sun's
+cascades and plain map (where Babylon also agrees: the reference is checked against both), then the spot map
+and the six point faces at every step of the cache sequence.
 
 **Wave 2.** D3′ (with vertex colours). D6. D5a (Sonnet leaves for the plugin text; R100's casters). D8c′ (with its
 lit draws). D8b′ (with its lit draws; the strongest model: streaming, the pool, the late pass). D18′ (Sonnet lead;
