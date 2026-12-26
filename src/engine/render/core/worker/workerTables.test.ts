@@ -1,0 +1,198 @@
+// Task W12a: every table of layout revision 11 the page can fill reaches the worker's core. Rows are written on the
+// page-side module of the worker build (`CoreHost` with `device: "page"`, as `pageFrame.ts` makes it), each frame's
+// packet is sent to the worker's own logic (`WorkerCore`, over the null-device build) as the surface sends it, and the
+// row the page wrote is read back from the worker's core: the build's one memory, through the memory module's own
+// interface (`CoreMemory.load("null")`, the null build's `views`). For each row table (21, 23 to 26, 28, 30, 31) and
+// each list (22, 27, 29): with no row, with rows, and after its capacity grew.
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  CLUSTER_MODEL,
+  CLUSTER_PAGE,
+  CROWD_AGENT,
+  CROWD_ARCHETYPE,
+  LIGHTMAP,
+  MORPH_WEIGHT,
+  SKIN_INSTANCE,
+  STATIC_BLOCK,
+  STATUS_OK,
+  TERRAIN,
+  TERRAIN_DETAIL,
+  TERRAIN_PATCH,
+} from "../abi";
+import { CoreHost, type FrameCapacities, type FrameInputs } from "../CoreHost";
+import { CoreMemory, type CoreTable, type RowTableId } from "../CoreMemory";
+import type { CoreFeed } from "../feeds";
+import { HANDLE_INDEX_MASK, type OtherTable } from "../MeshWriter";
+import type { WorkerClock } from "./pacing";
+import { PacketFeed, type PacketSink } from "./packetFeed";
+import { WORKER_PROTOCOL, type FromWorker } from "./protocol";
+import { WorkerCore } from "./WorkerCore";
+
+/** A worker clock whose animation frames run when the test says, with no GPU to wait for (the null device). */
+class StepClock implements WorkerClock {
+  t = 0;
+  private readonly frames: (() => void)[] = [];
+  now(): number {
+    return this.t;
+  }
+  nextFrame(run: () => void): void {
+    this.frames.push(run);
+  }
+  workDone(): Promise<void> | null {
+    return null;
+  }
+  async vsync(): Promise<void> {
+    this.t += 16;
+    for (const run of this.frames.splice(0)) run();
+    for (let i = 0; i < 4; i++) await Promise.resolve();
+  }
+}
+
+/** A row table, its capacity field, and a column of its own no stage of the core rewrites (`loops: []`). */
+const ROW_TABLES: readonly { table: OtherTable & { id: RowTableId }; field: keyof FrameCapacities; column: string }[] = [
+  { table: SKIN_INSTANCE, field: "skinInstances", column: "owner" },
+  { table: STATIC_BLOCK, field: "staticBlocks", column: "cell" },
+  { table: CLUSTER_MODEL, field: "clusterModels", column: "nodes" },
+  { table: CLUSTER_PAGE, field: "clusterPages", column: "index" },
+  { table: CROWD_ARCHETYPE, field: "crowdArchetypes", column: "clips" },
+  { table: TERRAIN, field: "terrains", column: "owner" },
+  { table: TERRAIN_DETAIL, field: "terrainDetails", column: "instanceCount" },
+  { table: LIGHTMAP, field: "lightmaps", column: "scale" },
+] as never;
+
+/** A list, its capacity and count fields, and a column of it. */
+const LISTS = [
+  { table: MORPH_WEIGHT, capacity: "morphWeights", count: "morphWeightCount", column: "weight" },
+  { table: CROWD_AGENT, capacity: "crowdAgents", count: "crowdAgentCount", column: "heading" },
+  { table: TERRAIN_PATCH, capacity: "terrainPatches", count: "terrainPatchCount", column: "span" },
+] as const;
+
+type Column = Float32Array | Uint32Array;
+const columnOf = (memory: CoreMemory, table: CoreTable, column: string): Column => (memory.views(table) as unknown as Record<string, Column>)[column]!;
+
+const hosts: CoreHost[] = [];
+const workers: WorkerCore[] = [];
+afterEach(async () => {
+  for (const w of workers.splice(0)) await w.handle({ type: "dispose" });
+  for (const h of hosts.splice(0)) h.dispose();
+});
+
+/**
+ * A page half and a worker: `lists` says each list's capacity and rows this frame and what its rows hold; the page
+ * half's packets go to the worker one frame at a time. `frame` returns the worker's answer.
+ */
+async function pageAndWorker() {
+  const lists = new Map<CoreTable, { capacity: number; rows: number; value: (row: number) => number }>();
+  // the packet's room in the frame arena, and the lists' capacities, counts and rows, as a list's writer gives them
+  const feed: CoreFeed = {
+    part: null,
+    prepare: (_host, c: FrameCapacities, s: FrameInputs) => {
+      c.arenaBytes = 1 << 20;
+      for (const l of LISTS) {
+        const it = lists.get(l.table);
+        if (!it) continue;
+        (c as unknown as Record<string, number>)[l.capacity] = it.capacity;
+        (s as unknown as Record<string, number>)[l.count] = it.rows;
+      }
+    },
+    write: (host) => {
+      host.memory.sync();
+      for (const l of LISTS) {
+        const it = lists.get(l.table);
+        if (!it) continue;
+        const column = columnOf(host.memory, l.table, l.column);
+        for (let row = 0; row < it.rows; row++) column[row] = it.value(row);
+      }
+    },
+    apply: () => undefined,
+    detach: () => undefined,
+  };
+  const sink: PacketSink = { sending: () => true, mostInFlight: 2, buffer: (n) => new ArrayBuffer(n) };
+  const packets = new PacketFeed(sink);
+  const page = await CoreHost.create([feed, packets], { device: "page", packets: true });
+  hosts.push(page);
+  const clock = new StepClock();
+  const said: FromWorker[] = [];
+  const core = new WorkerCore((m) => void said.push({ ...m }), clock);
+  workers.push(core);
+  await core.handle({ type: "start", protocol: WORKER_PROTOCOL, device: "null" });
+  await core.handle({ type: "canvas", canvas: null, width: 64, height: 64 });
+  const worker = await CoreMemory.load("null");
+  expect(worker).not.toBe(page.memory); // two modules: nothing is read where it was written
+  let n = 0;
+  const frame = async (): Promise<Extract<FromWorker, { type: "framed" }>> => {
+    n++;
+    const summary = page.frame({ frame: n, dt: 1 / 60, time: n / 60, origin: [0, 0, 0] });
+    expect(summary.refused, `page frame ${n}`).toBe(false);
+    const packet = packets.collect(page, summary);
+    expect(packet, `packet of frame ${n}`).not.toBeNull();
+    const buffer = packet!.buffer.slice(0);
+    await core.handle({ type: "frame", id: n, buffer, length: packet!.length, width: 64, height: 64, uploads: null, answers: null, spares: null });
+    await clock.vsync();
+    const answer = said.filter((m): m is Extract<FromWorker, { type: "framed" }> => m.type === "framed").find((m) => m.id === n);
+    expect(answer, `answer to frame ${n}`).toBeDefined();
+    expect(answer!.status, `frame ${n}`).toBe(STATUS_OK);
+    expect(answer!.dropped).toBe(false);
+    worker.sync();
+    return answer!;
+  };
+  return { page, worker, lists, frame };
+}
+
+const index = (handle: number): number => handle & HANDLE_INDEX_MASK;
+
+describe("the worker's core takes every revision-11 table the page fills (W12a)", { timeout: 60_000 }, () => {
+  it.each(ROW_TABLES)("row table $table.id ($table.name): no row, rows, and rows after its capacity grew", async ({ table, column }) => {
+    const { page, worker, frame } = await pageAndWorker();
+    // reserved, no row yet: the worker's table has the page's capacity and nothing written
+    expect(page.reserve(table.id, 4)).toBe(true);
+    await frame();
+    expect(worker.capacity(table.id)).toBe(page.memory.capacity(table.id));
+    expect(worker.capacity(table.id)).toBeGreaterThanOrEqual(4);
+    expect([...columnOf(worker, table, column)].every((v) => v === 0)).toBe(true);
+
+    // two rows written on the page: the same rows in the worker
+    const first = [page.alloc(table.id), page.alloc(table.id)];
+    for (const [i, handle] of first.entries()) {
+      const row = page.meshes.markWritten(table, handle);
+      columnOf(page.memory, table, column)[row] = 7 + i * 11;
+    }
+    await frame();
+    const read = (handle: number) => columnOf(worker, table, column)[index(handle)];
+    expect(first.map(read)).toEqual([7, 18]);
+
+    // grown past its capacity: the rows before stay, the new one far past the old capacity is the page's too
+    const grown = 4 * worker.capacity(table.id) + 3;
+    expect(page.reserve(table.id, grown)).toBe(true);
+    const more: number[] = [];
+    for (let i = 0; i < grown - 2; i++) more.push(page.alloc(table.id));
+    const last = more.at(-1)!;
+    columnOf(page.memory, table, column)[page.meshes.markWritten(table, last)] = 99;
+    await frame();
+    expect(worker.capacity(table.id)).toBe(page.memory.capacity(table.id));
+    expect(worker.capacity(table.id)).toBeGreaterThanOrEqual(grown);
+    expect(first.map(read)).toEqual([7, 18]);
+    expect(read(last)).toBe(99);
+  });
+
+  it.each(LISTS)("list $table.id ($table.name): no row, rows, and rows after its capacity grew", async ({ table, column }) => {
+    const { worker, lists, frame } = await pageAndWorker();
+    // room for 4, none written: the worker's list has the room, and no row
+    lists.set(table, { capacity: 4, rows: 0, value: () => 0 });
+    await frame();
+    expect(worker.capacity(table.id)).toBeGreaterThanOrEqual(4);
+    expect([...columnOf(worker, table, column)].every((v) => v === 0)).toBe(true);
+    // 3 rows: the page's values
+    lists.set(table, { capacity: 4, rows: 3, value: (row) => row + 0.5 });
+    await frame();
+    expect([...columnOf(worker, table, column).subarray(0, 3)]).toEqual([0.5, 1.5, 2.5]);
+    // grown to 1000 rows: each the page's
+    lists.set(table, { capacity: 1000, rows: 1000, value: (row) => row * 2 + 0.25 });
+    await frame();
+    expect(worker.capacity(table.id)).toBeGreaterThanOrEqual(1000);
+    const rows = columnOf(worker, table, column);
+    let wrong = 0;
+    for (let row = 0; row < 1000; row++) if (rows[row] !== row * 2 + 0.25) wrong++;
+    expect(wrong).toBe(0);
+  });
+});

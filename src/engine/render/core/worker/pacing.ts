@@ -203,10 +203,50 @@ export function workerClock(): WorkerClock {
   };
 }
 
-/** A frame waiting in the worker, with when it arrived. */
-interface Waiting<T> {
-  frame: T;
-  arrivedAt: number;
+/**
+ * The frames waiting in the worker, oldest first, with when each arrived: a ring that grows when full and is never
+ * emptied by shortening (V8 drops an array's backing store when it is emptied that way: `reuse.ts`), so a steady
+ * frame's arrival and draw allocate nothing.
+ */
+class WaitingFrames<T> {
+  private frames: (T | undefined)[] = new Array(4).fill(undefined);
+  private arrived = new Float64Array(4);
+  private head = 0;
+  count = 0;
+
+  push(frame: T, arrivedAt: number): void {
+    if (this.count === this.frames.length) this.grow();
+    const at = (this.head + this.count) % this.frames.length;
+    this.frames[at] = frame;
+    this.arrived[at] = arrivedAt;
+    this.count++;
+  }
+
+  /** The oldest frame's arrival time (the queue is not empty). */
+  firstArrivedAt(): number {
+    return this.arrived[this.head]!;
+  }
+
+  /** The oldest frame, taken out (the queue is not empty). */
+  shift(): T {
+    const frame = this.frames[this.head]!;
+    this.frames[this.head] = undefined;
+    this.head = (this.head + 1) % this.frames.length;
+    this.count--;
+    return frame;
+  }
+
+  private grow(): void {
+    const n = this.frames.length;
+    const frames = new Array<T | undefined>(n * 2).fill(undefined), arrived = new Float64Array(n * 2);
+    for (let i = 0; i < n; i++) {
+      frames[i] = this.frames[(this.head + i) % n];
+      arrived[i] = this.arrived[(this.head + i) % n]!;
+    }
+    this.frames = frames;
+    this.arrived = arrived;
+    this.head = 0;
+  }
 }
 
 /**
@@ -216,7 +256,7 @@ interface Waiting<T> {
  * the page sent and has not had answered, so the page's rule bounds it.
  */
 export class WorkerPacer<T> {
-  private readonly waiting: Waiting<T>[] = [];
+  private readonly waiting = new WaitingFrames<T>();
   private visible = true;
   private onGpu = false;
   private asked = false;
@@ -230,7 +270,7 @@ export class WorkerPacer<T> {
   /** A frame arrived. */
   take(frame: T): void {
     if (this.stopped) return;
-    this.waiting.push({ frame, arrivedAt: this.clock.now() });
+    this.waiting.push(frame, this.clock.now());
     this.ask();
   }
 
@@ -243,11 +283,13 @@ export class WorkerPacer<T> {
   /** Nothing more is drawn; what waits is let go of and returned (its buffers, for a disposal). */
   stop(): T[] {
     this.stopped = true;
-    return this.waiting.splice(0).map((w) => w.frame);
+    const frames: T[] = [];
+    while (this.waiting.count > 0) frames.push(this.waiting.shift());
+    return frames;
   }
 
   private ask(): void {
-    if (this.asked || this.stopped || !this.visible || this.onGpu || this.waiting.length === 0) return;
+    if (this.asked || this.stopped || !this.visible || this.onGpu || this.waiting.count === 0) return;
     this.asked = true;
     this.clock.nextFrame(this.tick);
   }
@@ -255,20 +297,23 @@ export class WorkerPacer<T> {
   private readonly tick = (): void => {
     this.asked = false;
     if (this.stopped || !this.visible || this.onGpu) return;
-    const next = this.waiting.shift();
-    if (!next) return;
+    if (this.waiting.count === 0) return;
+    const arrivedAt = this.waiting.firstArrivedAt();
+    const frame = this.waiting.shift();
     let done: Promise<void> | null = null;
     try {
-      done = this.draw(next.frame, next.arrivedAt);
+      done = this.draw(frame, arrivedAt);
     } finally {
       if (done) {
         this.onGpu = true;
-        const resume = (): void => {
-          this.onGpu = false;
-          this.ask();
-        };
-        done.then(resume, resume);
+        done.then(this.resume, this.resume);
       } else this.ask();
     }
+  };
+
+  /** The GPU did the last frame's work (or its device was lost): the next may be drawn. */
+  private readonly resume = (): void => {
+    this.onGpu = false;
+    this.ask();
   };
 }

@@ -295,7 +295,16 @@ export class WorkerCore {
       return null;
     }
     // The answer's numbers are taken now: the next frame refills `ran` and the stats.
-    const answer = this.answerOf(message, queuedMs, workerMs);
+    return this.postWhenDone(this.answerOf(message, queuedMs, workerMs), done, drawn);
+  }
+
+  /**
+   * Posts `answer` once the GPU says the frame's work is `done` (or the device is lost meanwhile). A method of its own:
+   * its closures' context is made only for a frame that waits (V8 makes a function's context as the function starts,
+   * so in `frame` it would be made every frame).
+   */
+  private postWhenDone(answer: Answer, done: Promise<void>, drawn: number): Promise<void> {
+    const clock = this.clock;
     const post = (): void => {
       this.gpuWaitEnd = null;
       answer.gpuDoneMs = clock.now() - drawn;
@@ -314,7 +323,8 @@ export class WorkerCore {
   /**
    * The `framed` answer for `message` from what `run` found: one of {@link RING} answer objects, each filled again
    * {@link RING} answers later (`reuse.ts`: `postMessage` clones it as it is posted; an in-process stand-in reads it
-   * later), its `passMs` record copied into the object's own.
+   * later). Its `passMs` is the stats' own record, read by the clone as the answer is posted; an in-process reader
+   * reads it before the next frame.
    */
   private answerOf(message: FrameMessage, queuedMs: number, workerMs: number): Answer {
     const r = this.ran, s = this.stats;
@@ -334,13 +344,9 @@ export class WorkerCore {
     a.workerMs = workerMs;
     a.gpuDoneMs = 0;
     a.gpuMs = s.gpuMs;
-    a.passMs = null;
-    if (s.passMs) {
-      const into = slot.passMs;
-      for (const name in into) into[name] = 0;
-      for (const name in s.passMs) into[name] = s.passMs[name]!;
-      a.passMs = into;
-    }
+    // The stats' one record, as it is: `postMessage` reads its values as it clones the answer (a copy here would box
+    // each pass's time every frame).
+    a.passMs = s.passMs;
     a.drawListsMs = r.drawListsMs;
     a.pipelinesMade = r.pipelinesMade;
     a.shadersMade = r.shadersMade;
@@ -380,7 +386,6 @@ export class WorkerCore {
   private readonly answerRing = Array.from({ length: RING }, () => ({
     answer: blankAnswer(),
     answers: { buffer: new ArrayBuffer(0), planned: false, drawables: 0, groups: 0 } as Mutable<FrameAnswers>,
-    passMs: {} as Record<string, number>,
     transfer: new ReusedList<Transferable>(),
     list: [] as Transferable[],
   }));

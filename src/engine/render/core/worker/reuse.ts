@@ -4,8 +4,9 @@
  * side is handed back.
  *
  * **Why not `list.length = 0`:** V8 drops an array's backing store when its length is set to 0 (and when its last
- * element is popped), so a list emptied that way allocates again at its next push. A {@link ReusedList} keeps its
- * own count, never shortens its array to 0, and is cut to its count (never below 1) only to be posted.
+ * element is popped), and grows it again by allocating, so a list emptied or cut that way allocates at its next
+ * pushes. A {@link ReusedList} keeps its own count and never shortens its array; what it posts is an array of exactly
+ * its count, one kept for each count.
  *
  * **Why a ring:** a list posted with a message is the receiver's to read until it has answered. `postMessage` clones a
  * message as it is posted, so a browser could refill the list at once; an in-process stand-in (the unit tests' fake
@@ -67,13 +68,31 @@ export class ReusedList<T> {
     this.count = kept;
   }
 
-  /** The list as an array to post: cut to its count (null when empty, which is never posted). Valid until the next push. */
+  /**
+   * The list as an array to post, of exactly its count (null when empty, which is never posted): an array of the list's
+   * own for that count, made the first time and filled again after (the file's header), so lists whose counts change
+   * from frame to frame allocate nothing once each count was seen. Past {@link POSTED_LENGTHS} counts a new array.
+   * Valid until the next `posted` of the same count.
+   */
   posted(): T[] | null {
-    if (this.count === 0) return null;
-    if (this.items.length !== this.count) this.items.length = this.count;
-    return this.items;
+    const count = this.count;
+    if (count === 0) return null;
+    let out = this.exact.get(count);
+    if (!out) {
+      out = this.items.slice(0, count);
+      if (this.exact.size < POSTED_LENGTHS) this.exact.set(count, out);
+      return out;
+    }
+    for (let i = 0; i < count; i++) out[i] = this.items[i]!;
+    return out;
   }
+
+  /** The arrays {@link posted} hands out, by count. */
+  private readonly exact = new Map<number, T[]>();
 }
+
+/** The most counts a {@link ReusedList} keeps an array of its own for. */
+const POSTED_LENGTHS = 64;
 
 /**
  * Buffers handed back by the other side, kept by length for the next bytes of that length (a buffer written each
