@@ -78,7 +78,7 @@ struct Material {
     // x: metal; y: roughness; z: the normal map's strength; w: the alpha cutoff (CUTOUT).
     surface: vec4f,
     // x: the reactive value (the upscaler's mask, geometryFlags.ts); y: the dielectric F0, 0.04 for Babylon's IOR of 1.5
-    // times the material's F0 factor (pbrBaseMaterial.pure.js 1657-1662); zw: 0.
+    // times the material's F0 factor (pbrBaseMaterial.pure.js 1653-1662); zw: 0.
     extra: vec4f,
 }
 
@@ -248,7 +248,7 @@ fn cutout_keeps(alpha: f32, cutoff: f32) -> bool {
 // Metal and roughness: the material's times the texture's blue and green (pbrBlockReflectivity 60, 69, 77: the engine's
 // metal-roughness map sets METALLNESSSTOREINMETALMAPBLUE and ROUGHNESSSTOREINMETALMAPGREEN, pbrLayers.ts 52-56; the
 // material's values from builtinMaterials.ts 174-175, sent as `vReflectivityColor`'s r and g, pbrBaseMaterial.pure.js
-// 1652-1653). Without a texture the texel is 1.
+// 1651-1652). Without a texture the texel is 1.
 fn surface_metal_roughness(metal: f32, roughness: f32, metal_roughness_texel: vec4f) -> vec2f {
     return vec2f(metal * metal_roughness_texel.b, roughness * metal_roughness_texel.g);
 }

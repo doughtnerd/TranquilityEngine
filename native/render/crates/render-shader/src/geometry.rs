@@ -326,7 +326,7 @@ pub struct MaterialValues {
 }
 
 impl MaterialValues {
-    /// Babylon's dielectric F0 for its IOR of 1.5: `((1.5 - 1) / (1.5 + 1))²` (pbrBaseMaterial.pure.js 1653-1660).
+    /// Babylon's dielectric F0 for its IOR of 1.5: `((1.5 - 1) / (1.5 + 1))²` (pbrBaseMaterial.pure.js 1653-1660, the material's F0 factor 1).
     pub const DIELECTRIC_F0: f32 = 0.04;
 
     /// The uniform's 16 floats.
