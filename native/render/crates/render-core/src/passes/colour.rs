@@ -108,12 +108,13 @@ use render_shader::colour::{
 use render_shader::geometry::{bind, GeometryVariant};
 
 use super::scene::{
-    self, draws_of, feature, fill, raster, room, vertex_layout, SceneState, ViewDraws,
-    GENERATION_SHIFT, KEY_COLOUR_BYTES, KEY_SHARED, UNIFORM_STRIDE, VARIANT_BITS,
+    self, draws_of, feature, fill, own_targets, raster, room, vertex_layout, OwnTargets,
+    SceneState, ViewDraws, GENERATION_SHIFT, KEY_COLOUR_BYTES, KEY_SHARED, MAX_OWN,
+    UNIFORM_STRIDE, VARIANT_BITS,
 };
 use super::CoreFrame;
 use crate::gpu::{BindEntry, Label, PooledBuffer, PooledTexture, TextureSpec};
-use crate::graph::{names, GraphState, PassId, TextureDecl};
+use crate::graph::{names, GraphState, PassId, Size, TextureDecl};
 use crate::pipeline::{keys, PipelineSource, Pipelines, NO_SLOT};
 use crate::FrameContext;
 
@@ -224,6 +225,13 @@ pub struct ColourState {
     shadow_fallback: Option<PooledTexture>,
     shadow_compare: SamplerId,
     shadow_depth_sampler: SamplerId,
+    /// This frame's rule (`scene::own_targets`); by own set − 1, its pass ([`PassId::NONE`] for a set this pass does
+    /// not draw), its clear (the view's background, or transparent black for a view that draws over the ones before)
+    /// and whether the geometry pass made its depth.
+    targets: OwnTargets,
+    own: [PassId; MAX_OWN],
+    own_clear: [[f64; 4]; MAX_OWN],
+    own_depth: [bool; MAX_OWN],
 }
 
 impl Default for ColourState {
@@ -255,6 +263,10 @@ impl Default for ColourState {
             shadow_fallback: None,
             shadow_compare: SamplerId::NULL,
             shadow_depth_sampler: SamplerId::NULL,
+            targets: OwnTargets::default(),
+            own: [PassId::NONE; MAX_OWN],
+            own_clear: [CLEAR; MAX_OWN],
+            own_depth: [false; MAX_OWN],
         }
     }
 }
@@ -484,6 +496,9 @@ pub fn setup(
     pipelines: &mut Pipelines,
 ) {
     state.pass = PassId::NONE;
+    state.own = [PassId::NONE; MAX_OWN];
+    state.own_clear = [CLEAR; MAX_OWN];
+    state.own_depth = [false; MAX_OWN];
     state.slots.clear();
     state.fills.clear();
     state.fill_slot = NO_SLOT;
@@ -495,8 +510,12 @@ pub fn setup(
     state.layouts[..3].copy_from_slice(&shared);
     let size = graph.surface_size();
     if size.contains(&0) {
+        state.targets = OwnTargets::default();
         return;
     }
+    // the rule (`scene::own_sets`): the views over an earlier view draw into targets of their own
+    let targets = own_targets(frame, size);
+    state.targets = targets;
 
     // the shadow receiver's uniform, written to its buffer only when it changed
     let mut shadows = [0u8; SHADOWS_BYTES];
@@ -529,6 +548,15 @@ pub fn setup(
         } else {
             None
         };
+        let set = targets.of(view.view);
+        if set != 0 {
+            // a view of its own targets: its background is its pass's clear, transparent where it has none, so
+            // present shows the views before it where it draws nothing (`postChain.ts` 233)
+            state.own_clear[set - 1] = background.unwrap_or(CLEAR);
+            state.fills.push(None);
+            state.used = (2 + at) * UNIFORM_STRIDE as usize;
+            continue;
+        }
         let whole = view.rect == [0, 0, size[0], size[1]];
         let fill = match background {
             // the first view over the whole surface is the render pass's clear
@@ -551,6 +579,10 @@ pub fn setup(
 
     // the keys, once group 3 is on the device beside the shared layouts
     state.depth = graph.created(names::DEPTH);
+    for k in 1..=targets.count() {
+        state.own_depth[k - 1] = graph.created(OwnTargets::names(k).depth);
+    }
+    let any_depth = state.depth || state.own_depth.contains(&true);
     let ready = state.generation != 0 && state.made_for == state.generation;
     if ready && state.fills.iter().any(Option::is_some) {
         let local = KEY_FILL | if state.depth { 0 } else { KEY_NO_DEPTH };
@@ -560,7 +592,7 @@ pub fn setup(
         if state.slots.len() == state.slots.capacity() {
             break;
         }
-        let slot = if ready && state.depth {
+        let slot = if ready && any_depth {
             slot_of(state, pipelines, draw.planned(), draw.fallback())
         } else {
             NO_SLOT
@@ -578,6 +610,30 @@ pub fn setup(
         pass.depth(names::DEPTH, DepthLoad::Load, true);
     }
     state.pass = pass.id();
+
+    // each own set's: its scene colour at its view's rectangle's size, cleared to the view's background, over its own
+    // depth
+    for k in 1..=targets.count() {
+        if !views.iter().any(|view| targets.of(view.view) == k) {
+            continue;
+        }
+        let [width, height] = targets.size(k);
+        let names = OwnTargets::names(k);
+        let mut pass = graph.add_pass(keys::Pass::Colour.name());
+        pass.create(
+            names.scene_colour,
+            TextureDecl::new(format, Size::Fixed { width, height }),
+        )
+        .colour(
+            names.scene_colour,
+            ColorLoad::Clear(state.own_clear[k - 1]),
+            true,
+        );
+        if state.own_depth[k - 1] {
+            pass.depth(names.depth, DepthLoad::Load, true);
+        }
+        state.own[k - 1] = pass.id();
+    }
 }
 
 /// Makes what the pass keeps on `frame`'s device the first time it draws on it: group 3's layout, the fill's layout,
@@ -938,14 +994,13 @@ pub fn execute<D: Device>(
     scene: &mut SceneState,
     frame: &mut CoreFrame<'_, D>,
 ) -> Status {
-    let Some(targets) = frame.graph.targets(state.pass) else {
+    // the shared targets' pass first, then each own set's: the passes the graph kept
+    let mut passes = [PassId::NONE; 1 + MAX_OWN];
+    passes[0] = state.pass;
+    passes[1..].copy_from_slice(&state.own);
+    if passes.iter().all(|&pass| frame.graph.targets(pass).is_none()) {
         return Status::Ok;
-    };
-    let Some(&first) = targets.colour.first() else {
-        return Status::Ok;
-    };
-    let mut colour = [first];
-    let mut depth = targets.depth;
+    }
     // a frame with no view is the clear alone: nothing is made or written for it
     let (lighting, fill_group) = if scene.view_draws().is_empty() {
         (BindGroupId::NULL, BindGroupId::NULL)
@@ -972,7 +1027,58 @@ pub fn execute<D: Device>(
     let Ok(encoder) = frame.device.encoder_begin(PASS_LABEL) else {
         return Status::Device;
     };
+    let mut timed = Some(timing);
+    let mut result = Ok(());
+    for (set, pass) in passes.into_iter().enumerate() {
+        let groups = (lighting, fill_group, scene_groups);
+        result = draw_set(state, scene, frame, encoder, groups, set, pass, &mut timed);
+        if result.is_err() {
+            break;
+        }
+    }
+    let sent = frame.device.submit(encoder);
+    if result.is_ok() && sent.is_ok() {
+        Status::Ok
+    } else {
+        Status::Device
+    }
+}
 
+/// Records the views of set `set` (0: the shared targets, each view filled and drawn in its rectangle; `k`: own set
+/// `k`, its view over the whole of its targets, its background the pass's clear) into `pass`'s targets, in one device
+/// pass or more. `groups` are the lights', the fill's and the scene's. The first device pass of the frame carries
+/// `timed` (taken).
+#[allow(clippy::too_many_arguments)]
+fn draw_set<D: Device>(
+    state: &mut ColourState,
+    scene: &SceneState,
+    frame: &mut CoreFrame<'_, D>,
+    encoder: render_device::EncoderId,
+    groups: (BindGroupId, BindGroupId, Option<[BindGroupId; 2]>),
+    set: usize,
+    pass: PassId,
+    timed: &mut Option<u32>,
+) -> render_device::DeviceResult<()> {
+    let (lighting, fill_group, scene_groups) = groups;
+    let Some(targets) = frame.graph.targets(pass) else {
+        return Ok(());
+    };
+    let Some(&first) = targets.colour.first() else {
+        return Ok(());
+    };
+    let mut colour = [first];
+    let mut depth = targets.depth;
+    let own = state.targets;
+    let place = |view: &ViewDraws| -> Option<[u32; 4]> {
+        if own.of(view.view) != set {
+            None
+        } else if set == 0 {
+            Some(view.rect)
+        } else {
+            let [width, height] = own.size(set);
+            Some([0, 0, width, height])
+        }
+    };
     let ColourState {
         commands,
         slots,
@@ -983,7 +1089,6 @@ pub fn execute<D: Device>(
     let fill_slot = *fill_slot;
     let offsets = scene.offsets();
     let draws = scene.draws();
-    let mut first_pass = true;
     let mut result = Ok(());
     // Sends the commands recorded so far as one device pass; the next one loads what it drew.
     let mut flush = |device: &mut D,
@@ -996,12 +1101,11 @@ pub fn execute<D: Device>(
                 label: PASS_LABEL,
                 color: colour,
                 depth: *depth,
-                timestamp: first_pass.then_some(timing),
+                timestamp: timed.take(),
             },
             commands,
             offsets,
         );
-        first_pass = false;
         commands.clear();
         colour[0].load = ColorLoad::Load;
         if let Some(depth) = depth {
@@ -1032,8 +1136,8 @@ pub fn execute<D: Device>(
                 offset_count: 0,
             });
         };
-    let rect_of = |commands: &mut Vec<PassCommand>, view: &ViewDraws| {
-        let [x, y, width, height] = view.rect;
+    let rect_of = |commands: &mut Vec<PassCommand>, rect: [u32; 4]| {
+        let [x, y, width, height] = rect;
         commands.push(PassCommand::SetViewport {
             x: x as f32,
             y: y as f32,
@@ -1050,13 +1154,16 @@ pub fn execute<D: Device>(
         });
     };
     'views: for (at, view) in scene.view_draws().iter().enumerate() {
+        let Some(rect) = place(view) else {
+            continue;
+        };
         if commands.len() + VIEW_COMMANDS + DRAW_COMMANDS > commands.capacity() {
             result = flush(frame.device, commands, &mut colour, &mut depth);
             if result.is_err() {
                 break;
             }
         }
-        rect_of(commands, view);
+        rect_of(commands, rect);
         if fills.get(at).copied().flatten().is_some() {
             // resolved once a fill, so a fill skipped is counted
             let pipeline = frame.pipelines.resolve(fill_slot);
@@ -1085,7 +1192,7 @@ pub fn execute<D: Device>(
         }
         scene_groups_of(commands, view, groups);
         // what the device pass has set: a draw sets only what differs
-        let mut set = (PipelineId::NULL, u32::MAX, render_device::BufferId::NULL);
+        let mut bound = (PipelineId::NULL, u32::MAX, render_device::BufferId::NULL);
         for at in view.first as usize..(view.first + view.count) as usize {
             let draw = &draws[at];
             // resolved once a draw, so each draw skipped is counted
@@ -1112,24 +1219,24 @@ pub fn execute<D: Device>(
                 if result.is_err() {
                     break 'views;
                 }
-                rect_of(commands, view);
+                rect_of(commands, rect);
                 scene_groups_of(commands, view, groups);
-                set = (PipelineId::NULL, u32::MAX, render_device::BufferId::NULL);
+                bound = (PipelineId::NULL, u32::MAX, render_device::BufferId::NULL);
             }
-            if set.0 != pipeline {
+            if bound.0 != pipeline {
                 commands.push(PassCommand::SetPipeline(pipeline));
-                set.0 = pipeline;
+                bound.0 = pipeline;
             }
-            if set.1 != draw.material {
+            if bound.1 != draw.material {
                 commands.push(PassCommand::SetBindGroup {
                     index: bind::GROUP_MATERIAL,
                     group: material_group,
                     offset_first: draw.material,
                     offset_count: 1,
                 });
-                set.1 = draw.material;
+                bound.1 = draw.material;
             }
-            if set.2 != mesh.vertex {
+            if bound.2 != mesh.vertex {
                 commands.push(PassCommand::SetVertexBuffer {
                     slot: 0,
                     buffer: mesh.vertex,
@@ -1146,7 +1253,7 @@ pub fn execute<D: Device>(
                     offset: 0,
                     size: 0,
                 });
-                set.2 = mesh.vertex;
+                bound.2 = mesh.vertex;
             }
             commands.push(PassCommand::DrawIndexed {
                 first_index: draw.index_start,
@@ -1158,15 +1265,10 @@ pub fn execute<D: Device>(
         }
     }
     if result.is_ok() {
-        // the last device pass, or the frame's only one (which clears the target with nothing drawn)
+        // the last device pass, or the set's only one (which clears the target with nothing drawn)
         result = flush(frame.device, commands, &mut colour, &mut depth);
     }
-    let sent = frame.device.submit(encoder);
-    if result.is_ok() && sent.is_ok() {
-        Status::Ok
-    } else {
-        Status::Device
-    }
+    result
 }
 
 /// The pass's pipelines: the keys of [`keys::Pass::Colour`]'s range whose generation the shared layouts have: a draw's
