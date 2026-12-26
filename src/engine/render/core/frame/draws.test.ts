@@ -114,11 +114,12 @@ describe("the core frame's draws (F10)", () => {
     const got = drawn(s);
     expect(got).toMatchObject(oneFrame(2));
     expect(got).toHaveLength(oneFrame(2).length);
-    // one frame's: every draw of the frame the World is at; each pass's draws share its place, the tone map's (after
-    // the colour pass's clear) before present's
+    // one frame's: every draw of the frame the World is at; each pass's draws share its place, the tone map's (the
+    // third pass: after the geometry pass, which draws nothing in a World with no meshes, and the colour pass's
+    // clear) before present's
     expect(new Set(got.map((d) => d.frame))).toEqual(new Set([world.time.frameCount]));
     const tonemaps = tonemapDraws(2);
-    expect(got.map((d) => d.passIndex)).toEqual([...Array<number>(tonemaps).fill(1), 2, 2]);
+    expect(got.map((d) => d.passIndex)).toEqual([...Array<number>(tonemaps).fill(2), 3, 3]);
   });
 
   it("follows the cameras: one disabled draws one triangle in each pass", async () => {

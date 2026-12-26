@@ -272,6 +272,7 @@ fn a_draw_waiting_for_its_pipeline_is_skipped_and_counted_then_drawn_the_frame_i
     // frame 1 makes the layouts, frame 2 asks for the key (pending until the device's next poll), frame 3 draws;
     // frame 4's new batch waits a frame and is drawn in frame 5
     assert_eq!(draws, [0, 0, 1, 1, 2, 2]);
-    // (the tone map's one draw for the view waits the same two frames: frames 1 and 2 count both)
-    assert_eq!(skipped, [0, 2, 2, 0, 1, 0]);
+    // (the tone map's one draw for the view waits one frame, its layout being made in `begin`: frame 1 counts both
+    // passes' draws, frame 2 the geometry pass's alone)
+    assert_eq!(skipped, [0, 2, 1, 0, 1, 0]);
 }

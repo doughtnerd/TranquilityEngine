@@ -73,7 +73,7 @@ use render_shader::geometry::{
 
 use super::CoreFrame;
 use crate::gpu::{BindEntry, Label, PooledBuffer, PooledTexture, TextureSpec};
-use crate::graph::{names, GraphState, PassId, TextureDecl};
+use crate::graph::{names, GraphState, PassId, PassKind, TextureDecl};
 use crate::pipeline::{keys, PipelineSource, Pipelines, NO_SLOT};
 use crate::scene::handles::index_of;
 use crate::FrameContext;
@@ -787,6 +787,7 @@ pub fn setup(
         builder.colour(name, ColorLoad::Clear(CLEAR_COLOUR), true);
     }
     builder.depth(names::DEPTH, DepthLoad::Clear(CLEAR_DEPTH), true);
+    builder.kind(PassKind::Geometry);
     state.pass = builder.id();
 }
 

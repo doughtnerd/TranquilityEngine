@@ -14,7 +14,7 @@
 use alloc::string::String;
 
 use render_abi::{Capacities, Status};
-use render_device::{ColorLoad, Device, RenderPassDesc, RenderPipelineDesc, ShaderId};
+use render_device::{ColorLoad, DepthLoad, Device, RenderPassDesc, RenderPipelineDesc, ShaderId};
 
 use super::CoreFrame;
 use crate::gpu::Label;
@@ -48,7 +48,8 @@ pub fn reserve(_state: &mut ColourState, _capacities: &Capacities) -> Status {
 /// Declares what the pass reads (`depth`, `gbuffer.*` as it needs them) and writes (`scene_colour`) this frame.
 /// Asks `pipelines` for the keys its draws will need ([`Pipelines::request`]) before the manager is serviced, so a
 /// key first asked for here is asked of the device this frame. Allocates nothing. Until F5: creates `scene_colour`
-/// at the surface's size, cleared, and asks for no pipeline. A frame with no surface size (nothing presents: no
+/// at the surface's size, cleared, loads the geometry pass's `depth` where that pass declared it, and asks for no
+/// pipeline. A frame with no surface size (nothing presents: no
 /// surface was configured) declares nothing, so it still runs.
 pub fn setup(
     state: &mut ColourState,
@@ -62,11 +63,16 @@ pub fn setup(
     }
     let format =
         names::format(names::SCENE_COLOUR).unwrap_or(render_device::TextureFormat::Rgba16Float);
-    state.pass = graph
-        .add_pass(keys::Pass::Colour.name())
-        .create(names::SCENE_COLOUR, TextureDecl::surface(format))
-        .colour(names::SCENE_COLOUR, ColorLoad::Clear(CLEAR), true)
-        .id();
+    // The geometry pass's depth, where it is in the frame: the lit pass tests against it (F5), and a pass nothing
+    // reads is culled from a frame that presents.
+    let depth = graph.created(names::DEPTH);
+    let mut pass = graph.add_pass(keys::Pass::Colour.name());
+    pass.create(names::SCENE_COLOUR, TextureDecl::surface(format))
+        .colour(names::SCENE_COLOUR, ColorLoad::Clear(CLEAR), true);
+    if depth {
+        pass.depth(names::DEPTH, DepthLoad::Load, true);
+    }
+    state.pass = pass.id();
 }
 
 /// Draws every camera's lit opaque colour. A draw whose pipeline is not ready is skipped and counted, never waited

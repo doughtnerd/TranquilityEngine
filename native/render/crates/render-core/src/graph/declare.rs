@@ -490,6 +490,13 @@ impl GraphState {
         PassBuilder { graph: self, pass }
     }
 
+    /// Whether a pass declared so far this frame creates `name` ([`PassBuilder::create`]). A later pass that uses a
+    /// resource only when its maker is in the frame asks this before declaring the use: a use of a name no pass
+    /// created is a declaration error.
+    pub fn created(&self, name: &str) -> bool {
+        self.resources.iter().any(|r| r.name == name)
+    }
+
     /// The name `pass` was declared with; empty for none.
     pub(crate) fn pass_name(&self, pass: PassId) -> &'static str {
         self.passes
