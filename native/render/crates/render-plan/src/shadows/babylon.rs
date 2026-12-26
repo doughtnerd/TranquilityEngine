@@ -125,9 +125,76 @@ pub fn look_at_lh(eye: Vec3, target: Vec3, up: Vec3) -> Mat {
 }
 
 /// Babylon's `mtxConvertNDCToHalfZRange`: depth from -1..1 to 0..1 (WebGPU's `isNDCHalfZRange`).
-const HALF_Z: Mat = [
+pub const HALF_Z: Mat = [
     1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.5, 1.0,
 ];
+
+/// `Matrix.Invert` (`InvertMatrixToArray`: the transpose of the cofactors over the determinant, in its order); the
+/// zero matrix for a singular one (Babylon leaves the target as it was).
+pub fn invert(source: &Mat) -> Mat {
+    let m = source.map(|x| x as f64);
+    let (m00, m01, m02, m03) = (m[0], m[1], m[2], m[3]);
+    let (m10, m11, m12, m13) = (m[4], m[5], m[6], m[7]);
+    let (m20, m21, m22, m23) = (m[8], m[9], m[10], m[11]);
+    let (m30, m31, m32, m33) = (m[12], m[13], m[14], m[15]);
+    let det_22_33 = m22 * m33 - m32 * m23;
+    let det_21_33 = m21 * m33 - m31 * m23;
+    let det_21_32 = m21 * m32 - m31 * m22;
+    let det_20_33 = m20 * m33 - m30 * m23;
+    let det_20_32 = m20 * m32 - m22 * m30;
+    let det_20_31 = m20 * m31 - m30 * m21;
+    let cofact_00 = m11 * det_22_33 - m12 * det_21_33 + m13 * det_21_32;
+    let cofact_01 = -(m10 * det_22_33 - m12 * det_20_33 + m13 * det_20_32);
+    let cofact_02 = m10 * det_21_33 - m11 * det_20_33 + m13 * det_20_31;
+    let cofact_03 = -(m10 * det_21_32 - m11 * det_20_32 + m12 * det_20_31);
+    let det = m00 * cofact_00 + m01 * cofact_01 + m02 * cofact_02 + m03 * cofact_03;
+    if det == 0.0 {
+        return [0.0; 16];
+    }
+    let det_inv = 1.0 / det;
+    let det_12_33 = m12 * m33 - m32 * m13;
+    let det_11_33 = m11 * m33 - m31 * m13;
+    let det_11_32 = m11 * m32 - m31 * m12;
+    let det_10_33 = m10 * m33 - m30 * m13;
+    let det_10_32 = m10 * m32 - m30 * m12;
+    let det_10_31 = m10 * m31 - m30 * m11;
+    let det_12_23 = m12 * m23 - m22 * m13;
+    let det_11_23 = m11 * m23 - m21 * m13;
+    let det_11_22 = m11 * m22 - m21 * m12;
+    let det_10_23 = m10 * m23 - m20 * m13;
+    let det_10_22 = m10 * m22 - m20 * m12;
+    let det_10_21 = m10 * m21 - m20 * m11;
+    let cofact_10 = -(m01 * det_22_33 - m02 * det_21_33 + m03 * det_21_32);
+    let cofact_11 = m00 * det_22_33 - m02 * det_20_33 + m03 * det_20_32;
+    let cofact_12 = -(m00 * det_21_33 - m01 * det_20_33 + m03 * det_20_31);
+    let cofact_13 = m00 * det_21_32 - m01 * det_20_32 + m02 * det_20_31;
+    let cofact_20 = m01 * det_12_33 - m02 * det_11_33 + m03 * det_11_32;
+    let cofact_21 = -(m00 * det_12_33 - m02 * det_10_33 + m03 * det_10_32);
+    let cofact_22 = m00 * det_11_33 - m01 * det_10_33 + m03 * det_10_31;
+    let cofact_23 = -(m00 * det_11_32 - m01 * det_10_32 + m02 * det_10_31);
+    let cofact_30 = -(m01 * det_12_23 - m02 * det_11_23 + m03 * det_11_22);
+    let cofact_31 = m00 * det_12_23 - m02 * det_10_23 + m03 * det_10_22;
+    let cofact_32 = -(m00 * det_11_23 - m01 * det_10_23 + m03 * det_10_21);
+    let cofact_33 = m00 * det_11_22 - m01 * det_10_22 + m02 * det_10_21;
+    from_values([
+        cofact_00 * det_inv,
+        cofact_10 * det_inv,
+        cofact_20 * det_inv,
+        cofact_30 * det_inv,
+        cofact_01 * det_inv,
+        cofact_11 * det_inv,
+        cofact_21 * det_inv,
+        cofact_31 * det_inv,
+        cofact_02 * det_inv,
+        cofact_12 * det_inv,
+        cofact_22 * det_inv,
+        cofact_32 * det_inv,
+        cofact_03 * det_inv,
+        cofact_13 * det_inv,
+        cofact_23 * det_inv,
+        cofact_33 * det_inv,
+    ])
+}
 
 /// `Matrix.OrthoOffCenterLHToRef(left, right, bottom, top, znear, zfar, result, halfZRange = true)`.
 pub fn ortho_off_center_lh(l: f64, r: f64, b: f64, t: f64, n: f64, f: f64) -> Mat {

@@ -11,13 +11,15 @@
 //! - [`spot_view`] and [`point_face`]: `ShadowGenerator.getTransformMatrix` with `SpotLight` and `PointLight`'s
 //!   `_setDefaultShadowProjectionMatrix` (a cube's six faces by `PointLight.getShadowDirection`).
 //!
-//! **Where it is not Babylon's to the bit.** Babylon finds the camera's frustum corners by inverting the camera's
-//! `f32` view-projection; here they are worked out from the view row's axes and projection scales in `f64`, which is
-//! the exact answer that inversion approximates (the vectors measure the difference: `testdata/shadows/`).
+//! The camera's frustum corners come from inverting its `f32` view-projection, as Babylon finds them (far from exact:
+//! an `f32` perspective with near 0.1 and far 1,000 places its far plane a tenth of a percent off, which moves each
+//! cascade by as much, and Babylon draws that). Babylon's camera is rebuilt from the view row: its view matrix is the
+//! row's `view_matrix` and its projection `PerspectiveFovLH`'s from the row's scales, near and far.
 
 use super::babylon::{
-    add, ceil, frustum_planes, look_at_lh, multiply, normalize, ortho_off_center_lh,
-    perspective_fov_lh, round, scale, sub, transform_coordinates, translation, Mat, Vec3, UP,
+    add, ceil, from_values, frustum_planes, invert, look_at_lh, multiply, normalize,
+    ortho_off_center_lh, perspective_fov_lh, round, scale, sub, transform_coordinates, translation,
+    Mat, Vec3, HALF_Z, UP,
 };
 use crate::views::math::sqrt;
 
@@ -91,24 +93,22 @@ pub fn splits(near: f64, camera_far: f64, max_z: f64, lambda: f64, count: usize)
 /// The camera the cascades follow: the first view row with `view_flags::MAIN`, read from its row.
 #[derive(Clone, Copy, Debug)]
 pub struct Followed {
-    /// Its axes in the world (`View.view_matrix`'s first three columns' rows): right, up, forward.
-    pub right: Vec3,
-    pub up: Vec3,
-    pub forward: Vec3,
+    /// `View.view_matrix`: Babylon's camera view matrix (rows right, up, forward, each with minus its dot with the
+    /// eye in the translation), the same `f32`s.
+    pub view: Mat,
     /// Its place, origin-relative.
     pub eye: Vec3,
     pub near: f64,
     /// 0: an infinite far plane (Babylon's `maxZ` 0).
     pub far: f64,
-    /// `View.projection[0]` and `[5]`: the x and y scales of its projection.
-    pub sx: f64,
-    pub sy: f64,
+    /// `View.projection[0]` and `[5]`: the x and y scales of its projection (Babylon's `m[0]` and `m[5]`).
+    pub sx: f32,
+    pub sy: f32,
     pub orthographic: bool,
 }
 
 impl Followed {
-    /// The camera of a view row: `view_matrix` (rows right, up, forward with minus their dot with the eye in the
-    /// translation), `projection`, `near`, `far` and whether it is orthographic.
+    /// The camera of a view row: `view_matrix`, `projection`, `near`, `far` and whether it is orthographic.
     pub fn of_row(
         view: &[f32; 16],
         projection: &[f32; 16],
@@ -116,48 +116,76 @@ impl Followed {
         far: f32,
         ortho: bool,
     ) -> Self {
-        let right = [view[0] as f64, view[4] as f64, view[8] as f64];
-        let up = [view[1] as f64, view[5] as f64, view[9] as f64];
-        let forward = [view[2] as f64, view[6] as f64, view[10] as f64];
-        let (tx, ty, tz) = (view[12] as f64, view[13] as f64, view[14] as f64);
+        let e = |i: usize| view[i] as f64;
         // the axes are orthonormal, so the eye is minus the translation taken back through them
+        let (tx, ty, tz) = (e(12), e(13), e(14));
         let eye = [
-            -(tx * right[0] + ty * up[0] + tz * forward[0]),
-            -(tx * right[1] + ty * up[1] + tz * forward[1]),
-            -(tx * right[2] + ty * up[2] + tz * forward[2]),
+            -(tx * e(0) + ty * e(1) + tz * e(2)),
+            -(tx * e(4) + ty * e(5) + tz * e(6)),
+            -(tx * e(8) + ty * e(9) + tz * e(10)),
         ];
         Followed {
-            right,
-            up,
-            forward,
+            view: *view,
             eye,
             near: near as f64,
             far: far as f64,
-            sx: projection[0] as f64,
-            sy: projection[5] as f64,
+            sx: projection[0],
+            sy: projection[5],
             orthographic: ortho,
         }
     }
 
-    /// The frustum's eight corners in the world, Babylon's order (`_FrustumCornersNdcSpace`: the near plane's top
-    /// left, top right, bottom right, bottom left, then the far plane's), from the near plane to `far` (the camera's far
-    /// plane, or `shadowMaxZ` for an infinite one).
+    /// Babylon's projection of the camera (`Camera.getProjectionMatrix` on WebGPU: half-Z, forward depth, vertical
+    /// field of view) as far as `far`: `PerspectiveFovLH`'s elements, its scales the row's.
+    fn projection(&self, far: f64) -> Mat {
+        let n = self.near;
+        if self.orthographic {
+            let (hx, hy) = (1.0 / self.sx as f64, 1.0 / self.sy as f64);
+            return ortho_off_center_lh(-hx, hx, -hy, hy, n, far);
+        }
+        let c = if far != 0.0 {
+            (far + n) / (far - n)
+        } else {
+            1.0
+        };
+        let d = if far != 0.0 {
+            (-2.0 * far * n) / (far - n)
+        } else {
+            -2.0 * n
+        };
+        let m = from_values([
+            self.sx as f64,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            self.sy as f64,
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+            c,
+            1.0,
+            0.0,
+            0.0,
+            d,
+            0.0,
+        ]);
+        multiply(&m, &HALF_Z)
+    }
+
+    /// The frustum's eight corners in the world as `_computeFrustumInWorldSpace` finds them: Babylon's NDC corners
+    /// (`_FrustumCornersNdcSpace`: the near plane's top left, top right, bottom right, bottom left, then the far
+    /// plane's; near depth 0 on half-Z) through the inverse of the camera's `f32` view-projection, to `far` (the
+    /// camera's far plane, or `shadowMaxZ` for an infinite one).
     pub fn corners(&self, far: f64) -> [Vec3; 8] {
+        let transform = multiply(&self.view, &self.projection(far));
+        let inverse = invert(&transform);
+        let ndc = [(-1.0, 1.0), (1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)];
         let mut out = [[0.0; 3]; 8];
-        let signs = [(-1.0, 1.0), (1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)];
-        for (plane, z) in [self.near, far].into_iter().enumerate() {
-            let (hx, hy) = if self.orthographic {
-                (1.0 / self.sx, 1.0 / self.sy)
-            } else {
-                (z / self.sx, z / self.sy)
-            };
-            for (k, &(sx, sy)) in signs.iter().enumerate() {
-                let (x, y) = (sx * hx, sy * hy);
-                let mut p = [0.0; 3];
-                for (a, o) in p.iter_mut().enumerate() {
-                    *o = self.eye[a] + self.right[a] * x + self.up[a] * y + self.forward[a] * z;
-                }
-                out[plane * 4 + k] = p;
+        for (plane, z) in [0.0, 1.0].into_iter().enumerate() {
+            for (k, &(x, y)) in ndc.iter().enumerate() {
+                out[plane * 4 + k] = transform_coordinates([x, y, z], &inverse);
             }
         }
         out
@@ -356,17 +384,14 @@ mod tests {
     fn camera() -> Followed {
         // at the origin looking along +Z, 60° vertical, 16:9
         let sy = 1.0 / libm_tan(30f64.to_radians());
-        Followed {
-            right: [1.0, 0.0, 0.0],
-            up: [0.0, 1.0, 0.0],
-            forward: [0.0, 0.0, 1.0],
-            eye: [0.0; 3],
-            near: 0.1,
-            far: 1000.0,
-            sx: sy / (16.0 / 9.0),
-            sy,
-            orthographic: false,
+        let mut view = [0.0f32; 16];
+        for i in [0, 5, 10, 15] {
+            view[i] = 1.0;
         }
+        let mut projection = [0.0f32; 16];
+        projection[0] = (sy / (16.0 / 9.0)) as f32;
+        projection[5] = sy as f32;
+        Followed::of_row(&view, &projection, 0.1, 1000.0, false)
     }
 
     fn libm_tan(x: f64) -> f64 {

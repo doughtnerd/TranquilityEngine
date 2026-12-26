@@ -18,6 +18,9 @@ myco-simd.workspace = true
 # The shader composer and the surface template's variants (task C15): the geometry pass (C7b) composes its modules
 # from them when a pipeline is first asked for. no_std, no GPU dependency.
 render-shader.workspace = true
+# The core frame's shadow plan (task F8): cascade and local shadow views, pass rows and the cascade cache, run by the
+# plan before batching. no_std, no GPU dependency.
+render-plan.workspace = true
 
 [dev-dependencies]
 # Tests draw through the recording device.

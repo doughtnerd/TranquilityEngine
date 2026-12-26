@@ -31,7 +31,7 @@ use render_abi::tables::{
     shadow_quality, shadow_target, tier_flags, view_flags, CascadeView, Light, Pass, View,
     CASCADED_LIGHTS_MOST, CASCADES_MOST,
 };
-use render_abi::{Capacities, FrameSettings};
+use render_abi::{Capacities, FrameSettings, Status};
 
 mod babylon;
 mod cache;
@@ -141,19 +141,27 @@ pub struct ShadowPlanner {
 }
 
 impl ShadowPlanner {
-    /// Grows the kept state for `capacities` (a light row each, the feed a drawable each). The only place the plan
-    /// allocates.
-    pub fn reserve(&mut self, capacities: &Capacities) {
+    /// Grows the kept state for `capacities` (a light row each, the feed a caster row each). The only place the plan
+    /// allocates; [`Status::MemoryRefused`] when the memory is refused (what was kept stays).
+    pub fn reserve(&mut self, capacities: &Capacities) -> Status {
         let lights = capacities.lights as usize;
         if self.locals.len() < lights {
+            if self
+                .locals
+                .try_reserve_exact(lights - self.locals.len())
+                .is_err()
+            {
+                return Status::MemoryRefused;
+            }
             self.locals.resize(lights, Local::default());
         }
-        let boxes = capacities.drawables as usize;
+        let boxes = capacities.casters as usize;
         for list in [&mut self.feed.changed, &mut self.feed.movers] {
-            if list.capacity() < boxes {
-                list.reserve_exact(boxes - list.len());
+            if list.capacity() < boxes && list.try_reserve_exact(boxes - list.len()).is_err() {
+                return Status::MemoryRefused;
             }
         }
+        Status::Ok
     }
 
     /// The caster feed the next [`plan_shadows`] reads.
@@ -266,13 +274,46 @@ fn cascade_normal_bias(normal_bias: f64, scale_x: f64, size: f64, texels: f64) -
     normal_bias + (texels * 2.0) / (scale * size)
 }
 
-/// A value of `FrameSettings` that is finite, above 0 and at most 1, else `default`.
+/// A value of `FrameSettings` that is finite, above 0 and at most 1, else `default`. The `f32` is read as the
+/// shortest decimal that rounds to it, the number the host wrote (`0.8`, not `0.800000011920929`): Babylon's
+/// generator is given that number as a JavaScript `f64`.
 fn share_or(v: f32, default: f64) -> f64 {
     if v.is_finite() && v > 0.0 && v <= 1.0 {
-        v as f64
+        decimal(v)
     } else {
         default
     }
+}
+
+/// `v` as the `f64` of its shortest round-trip decimal (`core::fmt`'s `Display` of an `f32`, parsed back as `f64`).
+fn decimal(v: f32) -> f64 {
+    use core::fmt::Write;
+    struct Text {
+        bytes: [u8; 64],
+        len: usize,
+    }
+    impl Write for Text {
+        fn write_str(&mut self, s: &str) -> core::fmt::Result {
+            let end = self.len + s.len();
+            if end > self.bytes.len() {
+                return Err(core::fmt::Error);
+            }
+            self.bytes[self.len..end].copy_from_slice(s.as_bytes());
+            self.len = end;
+            Ok(())
+        }
+    }
+    let mut text = Text {
+        bytes: [0; 64],
+        len: 0,
+    };
+    if write!(text, "{v}").is_err() {
+        return v as f64;
+    }
+    core::str::from_utf8(&text.bytes[..text.len])
+        .ok()
+        .and_then(|s| s.parse::<f64>().ok())
+        .unwrap_or(v as f64)
 }
 
 /// A box against inward planes: false when it is wholly behind one.
@@ -796,9 +837,11 @@ pub fn plan_shadows(
     }
 
     // Local lights.
+    // Without a range, the camera's depth: a spot light takes it as it is (`SpotLight`), a point light through
+    // `getDepthMinZ` and `getDepthMaxZ` (`minZ || 0`, `maxZ || 10000`).
     let (cam_near, cam_far) = match followed {
-        Some(c) => (c.near, if c.far != 0.0 { c.far } else { 10_000.0 }),
-        None => (0.0, 10_000.0),
+        Some(c) => (c.near, c.far),
+        None => (0.0, 0.0),
     };
     let (mut spots, mut points) = (0u32, 0u32);
     for r in 0..rows {
@@ -825,8 +868,10 @@ pub fn plan_shadows(
         let range = pr[3] as f64;
         let (near, far) = if range > 0.0 {
             (LOCAL_SHADOW_NEAR, range)
-        } else {
+        } else if spot {
             (cam_near, cam_far)
+        } else {
+            (cam_near, if cam_far != 0.0 { cam_far } else { 10_000.0 })
         };
         let key = Key::new()
             .word(lkind[r] as u32 + 1)
