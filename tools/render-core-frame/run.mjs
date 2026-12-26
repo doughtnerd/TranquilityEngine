@@ -407,10 +407,17 @@ async function load(browser, url, o, at, facts) {
       await route.fulfill({ response, json: patched.project });
     });
     const page = await context.newPage();
+    const browserSaid = new Set();
     page.on("pageerror", (err) => errors.push(`uncaught: ${err.message}`));
     page.on("console", (msg) => {
       if (msg.type() === "error") errors.push(`console: ${msg.text()}`);
       else if (msg.type() === "warning" && msg.text().startsWith("[myco]")) warnings.set(msg.text(), (warnings.get(msg.text()) ?? 0) + 1);
+      else if (msg.type() === "warning" && !browserSaid.has(msg.text().slice(0, 160)) && browserSaid.size < 12) {
+        // The browser's own warnings (a shader that did not compile, a validation error): said once each in the run's
+        // output, not in the report, so the cause of a "[myco] a render pipeline didn't compile" line can be read.
+        browserSaid.add(msg.text().slice(0, 160));
+        console.log(`${PREFIX} browser warning, ${at.arm} load ${at.load + 1}: ${msg.text().slice(0, 900)}`);
+      }
     });
     await page.addInitScript({ content: `${call(installFrameSwitch, "globalThis", JSON.stringify(at.arm === "core"))};` });
     await page.addInitScript({ content: `${call(at.arm === "core" ? installCoreCapture : installTargetCapture, "globalThis")};` });
