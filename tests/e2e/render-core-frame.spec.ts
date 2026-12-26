@@ -31,6 +31,8 @@ async function blackShare(page: Page): Promise<number> {
 }
 const myco = "__myco";
 const cannotDraw = /^\[myco\] the core frame does not draw (.+) yet/;
+/** What Chrome says on the console, as a warning, when a WebGPU call fails validation (not Babylon's "WebGPU1 engine" banner). */
+const gpuComplaint = /GPUValidationError|validation error|\[Invalid |is invalid|WebGPU: /i;
 
 /** The page's errors and the core frame's "cannot draw yet" warnings, as the console gives them. */
 function watch(page: Page): { errors: string[]; cannot: string[] } {
@@ -39,7 +41,7 @@ function watch(page: Page): { errors: string[]; cannot: string[] } {
   page.on("console", (msg) => {
     const text = msg.text();
     if (cannotDraw.test(text)) seen.cannot.push(text);
-    else if (msg.type() === "error" || /WebGPU|GPUValidationError|validation error/i.test(text)) seen.errors.push(text);
+    else if (msg.type() === "error" || gpuComplaint.test(text)) seen.errors.push(text);
   });
   return seen;
 }
@@ -108,21 +110,25 @@ test("with the switch on, a played World runs its frames in the core: the GPU bu
   await expect.poll(() => blackShare(page), { timeout: 30_000 }).toBeGreaterThan(0.99);
 
   // The core's passes are timed on the GPU (`Graphics.frameStats`): read over a second of frames, since a timing
-  // arrives a few frames after its pass and Chrome rounds each to 100 µs (one frame's can read 0).
+  // arrives a few frames after its pass. Each pass has a timing (its key is there) and gpuMs is a number, their sum.
+  // The sum is not asserted above zero yet: Chrome rounds a timing to 100 µs, and a clear and two fullscreen
+  // triangles take less (measured 0 here, 2026-12-25); the geometry pass's draws (wave 3) are what it can show.
   const stats = await page.evaluate(async (k) => {
     const graphics = (globalThis as unknown as Record<string, Myco>)[k].Graphics;
     const keys = new Set<string>();
-    let gpuMs = 0;
+    let gpuMs = 0, timed = 0;
     for (let i = 0; i < 90; i++) {
       await new Promise((r) => requestAnimationFrame(r));
       const s = graphics.frameStats;
+      if (Number.isFinite(s.gpuMs)) timed++;
       if (s.gpuMs > gpuMs) gpuMs = s.gpuMs;
       for (const key of Object.keys(s.passMs ?? {})) keys.add(key);
     }
-    return { gpuMs, keys: [...keys].sort(), backend: graphics.frameStats.backend };
+    return { gpuMs, timed, keys: [...keys].sort(), backend: graphics.frameStats.backend };
   }, myco);
   expect(stats.backend).toBe("webgpu");
   expect(stats.keys).toEqual(expect.arrayContaining(["core / colour", "core / present", "core / tonemap"]));
-  expect(stats.gpuMs).toBeGreaterThan(0);
+  expect(stats.timed).toBeGreaterThan(60);
+  expect(stats.gpuMs).toBeGreaterThanOrEqual(0);
   expect(seen.errors).toEqual([]);
 });
