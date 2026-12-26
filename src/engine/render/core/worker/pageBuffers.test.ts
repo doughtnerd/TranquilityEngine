@@ -105,8 +105,32 @@ async function pageAndWorker() {
     clock.vsync();
   };
   afterChecks.push(() => expect(failed, "frames the worker's core did not draw").toBe(0));
-  return { page, frame, answeredCount: () => answered };
+  return { page, frame, uploads, answeredCount: () => answered };
 }
+
+describe("a mesh's geometry freed on the page (W12a)", () => {
+  it("goes as a meshFree with the next frame, in place of its bytes when they had not gone yet", () => {
+    const uploads = new PageUploads();
+    uploads.meshCommitted(5, 3, 32, 12, new ArrayBuffer(44));
+    uploads.meshCommitted(6, 3, 32, 12, new ArrayBuffer(44));
+    uploads.meshFreed(5); // committed and freed in one frame: its bytes never cross
+    expect(uploads.take()!.uploads!.map((u) => [u.kind, "mesh" in u ? u.mesh : -1])).toEqual([
+      ["mesh", 6],
+      ["meshFree", 5],
+    ]);
+    uploads.meshFreed(6);
+    expect(uploads.take()!.uploads!.map((u) => [u.kind, "mesh" in u ? u.mesh : -1])).toEqual([["meshFree", 6]]);
+    expect(uploads.take()).toBeNull();
+  });
+
+  it("the worker frees it where its core can (`mesh_free`, task D24's) and goes on where it cannot", async () => {
+    const { frame, uploads, answeredCount } = await pageAndWorker();
+    // the null build of today has no `mesh_free`: the frame with it is drawn as any other
+    frame(() => uploads.meshFreed(77));
+    frame(() => undefined);
+    expect(answeredCount()).toBe(2);
+  });
+});
 
 describe("the host's buffers through the worker (W12a)", { timeout: 120_000 }, () => {
   it("the port coreBuffers hands for a page half's host is the worker's; for any other host, the host's own", async () => {
