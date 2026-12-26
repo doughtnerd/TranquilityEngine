@@ -178,9 +178,13 @@ impl Host {
 
     /// A cube mesh (position, normal, UV; 32-bit indices), uploaded and committed on `device`.
     pub fn cube<D: Device>(&mut self, device: &mut D) -> u32 {
-        let (vertices, indices) = cube();
+        self.cube_with(device, mesh_vertex_layout::POSITION_NORMAL_UV)
+    }
+
+    /// A cube mesh in vertex layout `layout` (`mesh_vertex_layout`; a colour is a grey), uploaded and committed.
+    pub fn cube_with<D: Device>(&mut self, device: &mut D, layout: u16) -> u32 {
+        let (vertices, indices) = cube_in(layout);
         let mesh = self.alloc(MESH);
-        let layout = mesh_vertex_layout::POSITION_NORMAL_UV;
         self.write(MESH, Mesh::flags.index(), mesh, mesh_flags::LIVE, ALL);
         let local = [-0.5f32, -0.5, -0.5, 0.5, 0.5, 0.5];
         self.write(MESH, Mesh::local_bounds.index(), mesh, local, ALL);
@@ -277,6 +281,28 @@ impl Host {
             Material::emissive_texture.index(),
         ][which];
         self.write(MATERIAL, column, material, handle, ALL);
+    }
+
+    /// `material`'s `surface_flags` column (`surface_flags` bits; [`Host::material`] writes `CORE_COMPOSES`).
+    pub fn material_surface_flags(&mut self, material: u32, flags: u16) {
+        self.write(
+            MATERIAL,
+            Material::surface_flags.index(),
+            material,
+            flags,
+            ALL,
+        );
+    }
+
+    /// `material`'s `uv_rotation` column (radians).
+    pub fn material_uv_rotation(&mut self, material: u32, radians: f32) {
+        self.write(
+            MATERIAL,
+            Material::uv_rotation.index(),
+            material,
+            radians,
+            ALL,
+        );
     }
 
     /// `material`'s `sampler` column (`material_sampler` bits, four a texture).
@@ -377,6 +403,12 @@ impl Host {
 /// A unit cube around the origin in the layout with normals and a UV set: 24 vertices and 36 indices, each face wound
 /// clockwise seen from outside (the engine's winding).
 pub fn cube() -> (Vec<f32>, Vec<u32>) {
+    cube_in(mesh_vertex_layout::POSITION_NORMAL_UV)
+}
+
+/// The cube of [`cube`] in vertex layout `layout`: the position, then what the layout has of the normal, the UV set
+/// and a colour (a grey, opaque).
+pub fn cube_in(layout: u16) -> (Vec<f32>, Vec<u32>) {
     const FACES: [([f32; 3], [f32; 3], [f32; 3]); 6] = [
         ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]),
         ([-1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, 1.0, 0.0]),
@@ -392,8 +424,15 @@ pub fn cube() -> (Vec<f32>, Vec<u32>) {
             for axis in 0..3 {
                 vertices.push(0.5 * (n[axis] + s * u[axis] + t * v[axis]));
             }
-            vertices.extend_from_slice(n);
-            vertices.extend_from_slice(&[0.5 * (s + 1.0), 0.5 * (t + 1.0)]);
+            if mesh_vertex_layout::has_normal(layout) {
+                vertices.extend_from_slice(n);
+            }
+            if mesh_vertex_layout::has_uv(layout) {
+                vertices.extend_from_slice(&[0.5 * (s + 1.0), 0.5 * (t + 1.0)]);
+            }
+            if mesh_vertex_layout::has_color(layout) {
+                vertices.extend_from_slice(&[0.5, 0.5, 0.5, 1.0]);
+            }
         }
         let base = 4 * face as u32;
         indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);

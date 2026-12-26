@@ -26,8 +26,10 @@
 //! instanced draw. A view at or past `CullOut::views` has no bit: every instance of its lists is drawn.
 //!
 //! **Which pipeline.** The key's low ten bits are the template's variant ([`GeometryVariant`]): the mesh's vertex layout
-//! (`NORMAL`, `UV`), the material's surface (`CUTOUT`) and `DOUBLE_SIDED` (`TWO_SIDED`), its maps (below) and
-//! `NORMAL_MAP_GREEN_DOWN` from its surface flags. Two bits say the handedness: a mirroring
+//! (`NORMAL`, `UV`), the material's surface (`CUTOUT`) and `DOUBLE_SIDED` (`TWO_SIDED`), its maps (below), and
+//! `NORMAL_MAP_GREEN_DOWN` and `VERTEX_COLOR` (with a mesh whose layout has colours) from its surface flags. A bit says
+//! the mesh's vertices carry a colour (`KEY_COLOUR_BYTES`), so the vertex buffer's stride is the layout's for all eight
+//! layouts, whether or not the variant reads the colour (`vertex_layout`). Two bits say the handedness: a mirroring
 //! matrix turns a triangle's winding, so a range whose visible instances all mirror is drawn with the front face turned
 //! round, and a range with both kinds twice, each draw leaving the other kind out in the vertex stage (`vertex_plain`,
 //! `vertex_mirrored`), as the cascades' pass does. The bits above are the generation of the pass's bind-group layouts:
@@ -134,8 +136,13 @@ const KEY_MIRRORED: u32 = 1 << VARIANT_BITS;
 /// A key's bit: the range has both kinds, and this draw takes one of them (`vertex_plain`, or with
 /// [`KEY_MIRRORED`] `vertex_mirrored`).
 const KEY_SPLIT: u32 = 1 << (VARIANT_BITS + 1);
+/// A key's bit: the mesh's vertices carry a colour (its layout's last four floats), whether or not the variant reads
+/// it ([`GeometryVariant::VERTEX_COLOR`] follows the material's flag): the vertex buffer's stride counts its bytes.
+const KEY_COLOUR_BYTES: u32 = 1 << (VARIANT_BITS + 2);
+/// A key's bits beyond its variant, below the generation.
+const KEY_EXTRA: u32 = KEY_MIRRORED | KEY_SPLIT | KEY_COLOUR_BYTES;
 /// Bits of a key's local value below the generation.
-const GENERATION_SHIFT: u32 = VARIANT_BITS + 2;
+const GENERATION_SHIFT: u32 = VARIANT_BITS + 3;
 /// The generations a key holds.
 const GENERATIONS: u32 = 1 << (keys::LOCAL_BITS - GENERATION_SHIFT);
 
@@ -166,7 +173,8 @@ struct Draw {
     instances: u32,
     /// The material row whose values the draw reads; 0: the default material.
     material: u32,
-    /// The variant's bits but the maps, and the key's handedness bits.
+    /// The variant's bits but the maps, and the key's bits beyond the variant ([`KEY_EXTRA`]: the handedness and
+    /// the colour bytes).
     variant: u16,
     handed: u32,
     /// The maps the draw was planned with (bit `t`: `MATERIAL_TEXTURES[t]` bound).
@@ -275,12 +283,12 @@ fn key(generation: u32, local: u32) -> Option<u32> {
     keys::key(keys::Pass::Gbuffer, generation << GENERATION_SHIFT | local)
 }
 
-/// A key's generation, handedness bits and variant.
+/// A key's generation, bits beyond the variant ([`KEY_EXTRA`]) and variant.
 fn parts(key: u32) -> (u32, u32, GeometryVariant) {
     let local = keys::local(key);
     (
         local >> GENERATION_SHIFT,
-        local & (KEY_MIRRORED | KEY_SPLIT),
+        local & KEY_EXTRA,
         GeometryVariant::new((local & ((1 << VARIANT_BITS) - 1)) as u16),
     )
 }
@@ -702,6 +710,12 @@ fn plan_pass(
         if mesh_vertex_layout::has_uv(layout) {
             of_mesh |= GeometryVariant::UV;
         }
+        // the vertex colours' bytes are in the buffer whether or not the material reads them
+        let colour_bytes = if mesh_vertex_layout::has_color(layout) {
+            KEY_COLOUR_BYTES
+        } else {
+            0
+        };
         let index_u32 = c.mesh_index_format[mesh_row] == mesh_index_format::U32;
         let material_base = index_of(c.batch_material[batch]);
         let material_count = u32::from(c.batch_material_count[batch]).max(1);
@@ -747,6 +761,12 @@ fn plan_pass(
                 if c.material_surface_flags[at] & surface_flags::NORMAL_MAP_GREEN_DOWN != 0 {
                     variant |= GeometryVariant::NORMAL_MAP_GREEN_DOWN;
                 }
+                // the mesh's colours multiply the base colour where the material says so (Babylon's VERTEXCOLOR)
+                if colour_bytes != 0
+                    && c.material_surface_flags[at] & surface_flags::VERTEX_COLOR != 0
+                {
+                    variant |= GeometryVariant::VERTEX_COLOR;
+                }
                 // the maps the row's last binding bound, of the textures it still names
                 maps = state.material_maps.get(at).copied().unwrap_or(0);
                 for (texture, handles) in c.material_textures.iter().enumerate() {
@@ -779,7 +799,7 @@ fn plan_pass(
                 if kinds & kind == 0 || state.draws.len() == state.draws.capacity() {
                     continue;
                 }
-                let handed = split | if kind == MIRRORED { KEY_MIRRORED } else { 0 };
+                let handed = colour_bytes | split | if kind == MIRRORED { KEY_MIRRORED } else { 0 };
                 let local = local_of(variant, maps, handed);
                 let fallback = (maps != 0).then(|| local_of(variant, 0, handed));
                 let slot = slot_of(state, pipelines, local, fallback);
@@ -1398,6 +1418,65 @@ pub fn execute<D: Device>(state: &mut GbufferState, frame: &mut CoreFrame<'_, D>
     }
 }
 
+/// The vertex buffer of a key's `variant` and colour bytes (`colour`): its stride and its attributes, written into
+/// `out`, and how many. The buffer is `render_abi`'s `mesh_vertex_layout`: 32-bit floats interleaved as the position,
+/// the normal, one UV set and the colour, each present or not (the variant's `NORMAL` and `UV` are the mesh's own), so
+/// the stride is the layout's whatever the variant reads; the colour (location 3) is an attribute only of a variant
+/// with [`GeometryVariant::VERTEX_COLOR`], else its bytes are stepped over.
+fn vertex_layout(
+    variant: GeometryVariant,
+    colour: bool,
+    out: &mut [VertexAttribute; 4],
+) -> (u32, usize) {
+    use render_shader::geometry::location;
+    let normal = variant.has(GeometryVariant::NORMAL);
+    let uv = variant.has(GeometryVariant::UV);
+    let mut layout = 0u16;
+    if uv {
+        layout |= mesh_vertex_layout::POSITION_UV;
+    }
+    if normal {
+        layout |= mesh_vertex_layout::POSITION_NORMAL;
+    }
+    if colour {
+        layout |= mesh_vertex_layout::POSITION_COLOR;
+    }
+    let stride = mesh_vertex_layout::stride(layout).unwrap_or(12);
+    out[0] = VertexAttribute {
+        location: location::POSITION,
+        offset: 0,
+        format: VertexFormat::Float32x3,
+    };
+    let (mut count, mut offset) = (1, 12u32);
+    if normal {
+        out[count] = VertexAttribute {
+            location: location::NORMAL,
+            offset,
+            format: VertexFormat::Float32x3,
+        };
+        count += 1;
+        offset += 12;
+    }
+    if uv {
+        out[count] = VertexAttribute {
+            location: location::UV,
+            offset,
+            format: VertexFormat::Float32x2,
+        };
+        count += 1;
+        offset += 8;
+    }
+    if colour && variant.has(GeometryVariant::VERTEX_COLOR) {
+        out[count] = VertexAttribute {
+            location: location::COLOUR,
+            offset,
+            format: VertexFormat::Float32x4,
+        };
+        count += 1;
+    }
+    (stride, count)
+}
+
 /// The front face, cull mode and vertex entry of a key's handedness bits and variant. The engine's meshes wind
 /// clockwise seen from the front in clip space (y up); the device judges the winding in framebuffer space (y down),
 /// where the same triangle is counter-clockwise. The core's targets are drawn unflipped, so a plain instance's front
@@ -1470,32 +1549,13 @@ impl PipelineSource for GbufferState {
             return make(&keys::unmade(shader));
         }
         let (_, handed, variant) = parts(key);
-        let normal = variant.has(GeometryVariant::NORMAL);
-        let uv = variant.has(GeometryVariant::UV);
-        let position = VertexAttribute {
-            location: render_shader::geometry::location::POSITION,
+        let mut attributes = [VertexAttribute {
+            location: 0,
             offset: 0,
             format: VertexFormat::Float32x3,
-        };
-        let mut attributes = [position; 3];
-        let mut count = 1;
-        if normal {
-            attributes[count] = VertexAttribute {
-                location: render_shader::geometry::location::NORMAL,
-                offset: 12,
-                format: VertexFormat::Float32x3,
-            };
-            count += 1;
-        }
-        if uv {
-            attributes[count] = VertexAttribute {
-                location: render_shader::geometry::location::UV,
-                offset: if normal { 24 } else { 12 },
-                format: VertexFormat::Float32x2,
-            };
-            count += 1;
-        }
-        let stride = 12 + if normal { 12 } else { 0 } + if uv { 8 } else { 0 };
+        }; 4];
+        let (stride, count) =
+            vertex_layout(variant, handed & KEY_COLOUR_BYTES != 0, &mut attributes);
         let buffers = [VertexBufferLayout {
             stride,
             step: VertexStep::Vertex,
@@ -1536,8 +1596,96 @@ impl PipelineSource for GbufferState {
 
 #[cfg(test)]
 mod tests {
-    use super::{eye_of, key, parts, KEY_MIRRORED, KEY_SPLIT};
+    use super::{eye_of, key, parts, vertex_layout, KEY_MIRRORED, KEY_SPLIT};
+    use alloc::vec::Vec;
+    use render_abi::tables::mesh_vertex_layout;
+    use render_device::{VertexAttribute, VertexFormat};
     use render_shader::geometry::GeometryVariant;
+
+    #[test]
+    fn every_vertex_layout_has_its_stride_and_offsets_and_the_colour_only_where_the_variant_reads_it(
+    ) {
+        // (layout, the attributes' locations and offsets) with the variant reading the colour where there is one
+        let all = [
+            (mesh_vertex_layout::POSITION, 12, &[(0, 0)][..]),
+            (mesh_vertex_layout::POSITION_UV, 20, &[(0, 0), (2, 12)][..]),
+            (
+                mesh_vertex_layout::POSITION_NORMAL,
+                24,
+                &[(0, 0), (1, 12)][..],
+            ),
+            (
+                mesh_vertex_layout::POSITION_NORMAL_UV,
+                32,
+                &[(0, 0), (1, 12), (2, 24)][..],
+            ),
+            (
+                mesh_vertex_layout::POSITION_COLOR,
+                28,
+                &[(0, 0), (3, 12)][..],
+            ),
+            (
+                mesh_vertex_layout::POSITION_UV_COLOR,
+                36,
+                &[(0, 0), (2, 12), (3, 20)][..],
+            ),
+            (
+                mesh_vertex_layout::POSITION_NORMAL_COLOR,
+                40,
+                &[(0, 0), (1, 12), (3, 24)][..],
+            ),
+            (
+                mesh_vertex_layout::POSITION_NORMAL_UV_COLOR,
+                48,
+                &[(0, 0), (1, 12), (2, 24), (3, 32)][..],
+            ),
+        ];
+        let blank = VertexAttribute {
+            location: 99,
+            offset: 0,
+            format: VertexFormat::Float32,
+        };
+        for (layout, stride, want) in all {
+            assert_eq!(mesh_vertex_layout::stride(layout), Some(stride));
+            let colour = mesh_vertex_layout::has_color(layout);
+            let mut bits = 0;
+            if mesh_vertex_layout::has_normal(layout) {
+                bits |= GeometryVariant::NORMAL;
+            }
+            if mesh_vertex_layout::has_uv(layout) {
+                bits |= GeometryVariant::UV;
+            }
+            for reads in [true, false] {
+                let variant = GeometryVariant::new(if reads && colour {
+                    bits | GeometryVariant::VERTEX_COLOR
+                } else {
+                    bits
+                });
+                let mut out = [blank; 4];
+                let (got_stride, count) = vertex_layout(variant, colour, &mut out);
+                assert_eq!(got_stride, stride, "layout {layout}");
+                let got: Vec<(u32, u32)> = out[..count]
+                    .iter()
+                    .map(|a| (a.location, a.offset))
+                    .collect();
+                // without the variant's colour, its bytes are stepped over: the same stride, no location 3
+                let expect: Vec<(u32, u32)> = want
+                    .iter()
+                    .copied()
+                    .filter(|&(location, _)| reads || location != 3)
+                    .collect();
+                assert_eq!(got, expect, "layout {layout}, reads {reads}");
+                for a in &out[..count] {
+                    let format = match a.location {
+                        0 | 1 => VertexFormat::Float32x3,
+                        2 => VertexFormat::Float32x2,
+                        _ => VertexFormat::Float32x4,
+                    };
+                    assert_eq!(a.format, format);
+                }
+            }
+        }
+    }
 
     #[test]
     fn a_key_keeps_its_generation_handedness_and_variant() {

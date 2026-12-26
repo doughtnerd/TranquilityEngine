@@ -86,8 +86,8 @@ pub mod location {
     pub const NORMAL: u32 = 1;
     /// UV, `vec2f` (variant [`super::GeometryVariant::UV`]).
     pub const UV: u32 = 2;
-    /// The vertex colour, linear rgba, `vec4f` (variant [`super::GeometryVariant::VERTEX_COLOR`]). No value of
-    /// `render_abi`'s `mesh_vertex_layout` carries colours yet: a mesh with them needs one.
+    /// The vertex colour, linear rgba, `vec4f` (variant [`super::GeometryVariant::VERTEX_COLOR`]): the last four
+    /// floats of `render_abi`'s `mesh_vertex_layout` 4 to 7.
     pub const COLOUR: u32 = 3;
 }
 
