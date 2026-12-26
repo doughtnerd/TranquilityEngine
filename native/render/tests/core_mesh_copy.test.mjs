@@ -170,12 +170,12 @@ test("with an even count, a stream's bytes are never a vertex: an index past the
   colours[2] = [-1, 0, 1, 1];
   // the first triangle is real; the second names vertex 9, which the mesh does not have
   commit(mesh, positions, colours, [0, 1, 2, 0, 2, 9]);
-  // the refusal is on the error ring: BadArgument, the mesh's handle
-  assert.deepEqual(errors(), [{ code: Status.BadArgument, arg: mesh }]);
   // no triangle made of colour bytes answers: the mesh has no copy, so the core answers on its box
   const phantom = hit(drawable, -0.5, 0.5);
   assert.ok(phantom, "the box answers");
   assert.equal(phantom.box, true, "a triangle hit on a vertex of stream bytes");
+  // the refusal is on the error ring: BadArgument, the mesh's handle
+  assert.deepEqual(errors(), [{ code: Status.BadArgument, arg: mesh }]);
   // the bounds are the mesh's local box
   const out = wasm.args_ptr();
   assert.equal(wasm.query_bounds(drawable, out), 1);
@@ -201,9 +201,10 @@ test("mesh_free forgets the copy: the mesh answers on its box, and a row handed 
   commit(mesh, QUAD, QUAD.map(() => RED), [0, 1, 2, 0, 2, 3]);
   assert.equal(hit(drawable, -0.5, 0.5).box, false, "kept");
   // no device: the commit gave the room back; the copy is what the core still held for the handle
-  assert.equal(wasm.mesh_free(mesh), 1, "the core held the copy");
+  const held = wasm.mesh_free(mesh);
   const freed = hit(drawable, -0.5, 0.5);
   assert.ok(freed && freed.box, "a triangle hit on a freed mesh's copy");
+  assert.equal(held, 1, "the core held the copy");
   assert.equal(wasm.mesh_free(mesh), 0, "nothing is left for the handle");
 
   // the row freed and handed out again: a new handle, the drawable on it, the first triangle only
