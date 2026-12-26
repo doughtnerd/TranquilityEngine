@@ -1,0 +1,356 @@
+//! F5's constants (`render_shader::colour`): what the colour pass draws `colour.wgsl` by, checked against naga's
+//! reflection of the composed module (validated as `tests/naga.rs` does: every check, every capability); the
+//! `Lighting` block's bytes for one hand-computed input; Babylon's BRDF table's length and a few texels decoded by hand
+//! from the PNG's bytes.
+
+use naga::proc::Layouter;
+use naga::valid::{Capabilities, ValidationFlags, Validator};
+use naga::{
+    AddressSpace, Binding, ImageClass, ImageDimension, Module, ScalarKind, ShaderStage, TypeInner,
+};
+use render_shader::colour::{
+    bind, brdf, compose, entry, lighting_offset, pack_lighting, stage, BindingKind, LightingInputs,
+    GROUP_LIGHTING_ENTRIES, LIGHTING_BYTES, MODULE, SOURCE,
+};
+use render_shader::geometry::{self, GeometryVariant, TargetFormat};
+use render_shader::COLOUR_SOURCE;
+
+/// A few variants: none, opaque with every map, a cutout, two-sided with vertex colours, every bit.
+const VARIANTS: [u16; 5] = [
+    0,
+    GeometryVariant::NORMAL | GeometryVariant::UV | GeometryVariant::MAPS,
+    GeometryVariant::NORMAL | GeometryVariant::CUTOUT,
+    GeometryVariant::TWO_SIDED | GeometryVariant::VERTEX_COLOR,
+    GeometryVariant::ALL_BITS,
+];
+
+fn validated(variant: GeometryVariant) -> (Module, naga::valid::ModuleInfo) {
+    let composed = compose(variant).unwrap_or_else(|e| panic!("{variant:?}: {e}"));
+    let text = composed.text();
+    let module = naga::front::wgsl::parse_str(text)
+        .unwrap_or_else(|e| panic!("{variant:?}: {}", e.emit_to_string(text)));
+    let info = Validator::new(ValidationFlags::all(), Capabilities::all())
+        .validate(&module)
+        .unwrap_or_else(|e| panic!("{variant:?}: {e:?}"));
+    (module, info)
+}
+
+#[test]
+fn the_module_is_the_colour_source_composed_with_the_template() {
+    assert_eq!(MODULE, "colour");
+    assert_eq!(SOURCE, COLOUR_SOURCE);
+    for bits in VARIANTS {
+        let variant = GeometryVariant::new(bits);
+        // The same text the wave 4 page's call gives.
+        let by_hand = render_shader::compose(
+            "colour",
+            COLOUR_SOURCE,
+            &variant.defines(),
+            &[(geometry::MODULE, geometry::SOURCE)][..],
+        )
+        .unwrap();
+        assert_eq!(
+            compose(variant).unwrap().text(),
+            by_hand.text(),
+            "{variant:?}"
+        );
+    }
+}
+
+#[test]
+fn the_fragment_entry_writes_location_zero() {
+    for bits in VARIANTS {
+        let (module, _) = validated(GeometryVariant::new(bits));
+        let ep = module
+            .entry_points
+            .iter()
+            .find(|ep| ep.name == entry::FRAGMENT)
+            .unwrap_or_else(|| panic!("{bits:#x}: no {}", entry::FRAGMENT));
+        assert_eq!(ep.stage, ShaderStage::Fragment);
+        assert!(matches!(
+            ep.function.result.as_ref().unwrap().binding,
+            Some(Binding::Location { location, .. }) if location == entry::TARGET_LOCATION
+        ));
+    }
+}
+
+#[test]
+fn group_three_reflects_as_the_constants_say() {
+    for bits in VARIANTS {
+        let variant = GeometryVariant::new(bits);
+        let (module, info) = validated(variant);
+        let mut layouter = Layouter::default();
+        layouter.update(module.to_ctx()).unwrap();
+        let globals: Vec<_> = module
+            .global_variables
+            .iter()
+            .filter(|(_, v)| {
+                v.binding
+                    .as_ref()
+                    .is_some_and(|b| b.group == bind::GROUP_LIGHTING)
+            })
+            .collect();
+        assert_eq!(
+            globals.len(),
+            GROUP_LIGHTING_ENTRIES.len(),
+            "{variant:?}: group 3 has exactly the constants' bindings"
+        );
+        for constant in GROUP_LIGHTING_ENTRIES {
+            let (handle, var) = globals
+                .iter()
+                .find(|(_, v)| v.binding.as_ref().unwrap().binding == constant.binding)
+                .unwrap_or_else(|| panic!("{variant:?}: no binding {}", constant.binding));
+            let ty = &module.types[var.ty].inner;
+            match constant.kind {
+                BindingKind::Uniform { min_size } => {
+                    assert_eq!(var.space, AddressSpace::Uniform, "{variant:?}");
+                    assert_eq!(
+                        layouter[var.ty].size as u64, min_size,
+                        "{variant:?}: the uniform's size"
+                    );
+                }
+                BindingKind::Texture2dFloat { .. } => assert!(
+                    matches!(
+                        ty,
+                        TypeInner::Image {
+                            dim: ImageDimension::D2,
+                            arrayed: false,
+                            class: ImageClass::Sampled {
+                                kind: ScalarKind::Float,
+                                multi: false
+                            },
+                        }
+                    ),
+                    "{variant:?}: {ty:?}"
+                ),
+                BindingKind::FilteringSampler => assert!(
+                    matches!(ty, TypeInner::Sampler { comparison: false }),
+                    "{variant:?}: {ty:?}"
+                ),
+            }
+            // Visibility: the stages whose entry points read it are within the constant's.
+            for (index, ep) in module.entry_points.iter().enumerate() {
+                let reads = !info.get_entry_point(index)[*handle].is_empty();
+                let bit = match ep.stage {
+                    ShaderStage::Vertex => stage::VERTEX,
+                    ShaderStage::Fragment => stage::FRAGMENT,
+                    _ => unreachable!(),
+                };
+                if reads {
+                    assert_ne!(
+                        constant.visibility & bit,
+                        0,
+                        "{variant:?}: {} reads binding {}",
+                        ep.name,
+                        constant.binding
+                    );
+                }
+                if ep.name == entry::FRAGMENT {
+                    assert!(
+                        reads,
+                        "{variant:?}: colour reads binding {}",
+                        constant.binding
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_lighting_block_reflects_as_the_offsets_say() {
+    for bits in VARIANTS {
+        let (module, _) = validated(GeometryVariant::new(bits));
+        let mut layouter = Layouter::default();
+        layouter.update(module.to_ctx()).unwrap();
+        let (handle, ty) = module
+            .types
+            .iter()
+            .find(|(_, t)| t.name.as_deref() == Some("Lighting"))
+            .unwrap();
+        let TypeInner::Struct { members, span } = &ty.inner else {
+            panic!("Lighting is a struct")
+        };
+        assert_eq!(*span as usize, LIGHTING_BYTES);
+        assert_eq!(layouter[handle].size as usize, LIGHTING_BYTES);
+        let offset = |name: &str| {
+            members
+                .iter()
+                .find(|m| m.name.as_deref() == Some(name))
+                .unwrap_or_else(|| panic!("no member {name}"))
+                .offset as usize
+        };
+        // Each vec4f member, and the scalars in its w (12 bytes in).
+        assert_eq!(offset("sun_direction"), lighting_offset::SUN_DIRECTION);
+        assert_eq!(offset("sun_direction") + 12, lighting_offset::SUN_RADIUS);
+        assert_eq!(offset("sun_radiance"), lighting_offset::SUN_RADIANCE);
+        assert_eq!(offset("sun_radiance") + 12, lighting_offset::SUN_SPECULAR);
+        assert_eq!(
+            offset("ambient_direction"),
+            lighting_offset::AMBIENT_DIRECTION
+        );
+        assert_eq!(
+            offset("ambient_radiance"),
+            lighting_offset::AMBIENT_RADIANCE
+        );
+        assert_eq!(members.len(), 4);
+        for m in members {
+            assert!(matches!(
+                module.types[m.ty].inner,
+                TypeInner::Vector {
+                    size: naga::VectorSize::Quad,
+                    scalar: naga::Scalar::F32
+                }
+            ));
+        }
+    }
+}
+
+#[test]
+fn pack_lighting_writes_the_hand_computed_bytes() {
+    let inputs = LightingInputs {
+        sun_direction: [0.5, -1.0, 0.25],
+        sun_radius: LightingInputs::BABYLON_SUN_RADIUS,
+        sun_radiance: [3.0, 2.5, 2.0],
+        sun_specular: true,
+        ambient_direction: [0.0, 1.0, 0.0],
+        ambient_radiance: [0.2, 0.3, 0.4],
+    };
+    // Every byte is written: start from a pattern no float below has.
+    let mut out = [0xAA_u8; LIGHTING_BYTES];
+    pack_lighting(&inputs, &mut out);
+    // IEEE single bits, little-endian: 0.5 = 0x3F000000, -1 = 0xBF800000, 0.25 = 0x3E800000, 0.00001 = 0x3727C5AC
+    // (1.31072 × 2^-17: exponent 110 = 0x6E, so 0 01101110 0100111110001011010110 0), 3 = 0x40400000, 2.5 = 0x40200000,
+    // 2 = 0x40000000, 1 = 0x3F800000, 0 = 0, 0.2 = 0x3E4CCCCD, 0.3 = 0x3E99999A, 0.4 = 0x3ECCCCCD.
+    #[rustfmt::skip]
+    let expected: [u8; 64] = [
+        0x00, 0x00, 0x00, 0x3F,  0x00, 0x00, 0x80, 0xBF,  0x00, 0x00, 0x80, 0x3E,  0xAC, 0xC5, 0x27, 0x37,
+        0x00, 0x00, 0x40, 0x40,  0x00, 0x00, 0x20, 0x40,  0x00, 0x00, 0x00, 0x40,  0x00, 0x00, 0x80, 0x3F,
+        0x00, 0x00, 0x00, 0x00,  0x00, 0x00, 0x80, 0x3F,  0x00, 0x00, 0x00, 0x00,  0x00, 0x00, 0x00, 0x00,
+        0xCD, 0xCC, 0x4C, 0x3E,  0x9A, 0x99, 0x99, 0x3E,  0xCD, 0xCC, 0xCC, 0x3E,  0x00, 0x00, 0x00, 0x00,
+    ];
+    assert_eq!(out, expected);
+
+    // Without the specular term, w of sun_radiance is 0 and nothing else changes.
+    let mut off = [0xAA_u8; LIGHTING_BYTES];
+    pack_lighting(
+        &LightingInputs {
+            sun_specular: false,
+            ..inputs
+        },
+        &mut off,
+    );
+    assert_eq!(&off[28..32], &[0, 0, 0, 0]);
+    assert_eq!(&off[..28], &expected[..28]);
+    assert_eq!(&off[32..], &expected[32..]);
+}
+
+#[test]
+fn the_brdf_table_has_the_shape_the_constants_say() {
+    assert_eq!(brdf::FORMAT, TargetFormat::Rgba16Float);
+    assert_eq!(brdf::BYTES_PER_TEXEL, brdf::FORMAT.bytes());
+    assert_eq!(brdf::MIP_LEVELS, 1);
+    // 256 × 256 texels × 4 channels × 2 bytes.
+    assert_eq!(
+        brdf::DATA.len(),
+        (brdf::WIDTH * brdf::HEIGHT * brdf::CHANNELS * 2) as usize
+    );
+    assert_eq!(brdf::DATA.len(), 524_288);
+    // The table's identity, in a file the module's source hash covers.
+    assert_eq!(
+        render_shader::fnv1a64(brdf::DATA),
+        brdf::DATA_FNV1A64,
+        "a new table: update DATA_FNV1A64"
+    );
+    assert_eq!(
+        brdf::BYTES_PER_ROW % 256,
+        0,
+        "WebGPU's bytesPerRow alignment"
+    );
+    assert_eq!(brdf::ROW_ORDER, brdf::RowOrder::RoughnessZeroFirst);
+    assert_eq!(brdf::SAMPLER.address, [brdf::Address::ClampToEdge; 3]);
+    assert_eq!(
+        (brdf::SAMPLER.mag, brdf::SAMPLER.min),
+        (brdf::Filter::Linear, brdf::Filter::Linear)
+    );
+}
+
+/// The half bits of texel (u, v) of the table, r g b a.
+fn texel(u: u32, v: u32) -> [u16; 4] {
+    let at = (v * brdf::BYTES_PER_ROW + u * brdf::BYTES_PER_TEXEL) as usize;
+    let mut out = [0; 4];
+    for (c, half) in out.iter_mut().enumerate() {
+        *half = u16::from_le_bytes([brdf::DATA[at + 2 * c], brdf::DATA[at + 2 * c + 1]]);
+    }
+    out
+}
+
+fn half_value(h: u16) -> f64 {
+    let e = ((h >> 10) & 0x1f) as i32;
+    let m = (h & 0x3ff) as f64;
+    if e == 0 {
+        m * 2f64.powi(-24)
+    } else {
+        (1.0 + m / 1024.0) * 2f64.powi(e - 15)
+    }
+}
+
+#[test]
+fn texels_equal_the_values_decoded_by_hand_from_the_png() {
+    // Each texel: its RGBD bytes in Babylon's PNG (`_environmentBRDFBase64Texture`, row v from the top, as Babylon
+    // loads it with invertY false), then Babylon's decode, `rgb = (byte / 255)^2.2 / (D / 255)`, a = 1, rounded to the
+    // nearest half (ties to even).
+    //
+    // Worked: the centre (128, 128) has bytes (45, 237, 131, 255), so D = 1.
+    //   g: 237 / 255 = 0.929412; ln 0.929412 = -0.073203; × 2.2 = -0.161047; e^-0.161047 = 0.851252.
+    //      As a half: 0.851252 is in [0.5, 1), exponent -1 (biased 14); mantissa (0.851252 × 2 - 1) × 1024 = 719.36,
+    //      rounds to 719 = 0x2CF; bits (14 << 10) | 0x2CF = 0x3ACF (value 0.851074).
+    //   r: (45 / 255)^2.2 = 0.176471^2.2 = e^(2.2 × -1.734601) = e^-3.816122 = 0.022013 → 0x25A3.
+    //   b: (131 / 255)^2.2 = 0.513725^2.2 = e^(2.2 × -0.666066) = e^-1.465346 = 0.230998 → 0x3364.
+    // The corner (0, 0) has bytes (46, 46, 238, 6): D = 6 / 255 = 0.023529, and r = g = (46 / 255)^2.2 / D =
+    // 0.023104 / 0.023529 = 0.981901 → 0x3BDB; b = (238 / 255)^2.2 / D = 0.859174 / 0.023529 = 36.5149 → 0x5090.
+    let cases: [((u32, u32), [u8; 4], [u16; 4]); 6] = [
+        ((0, 0), [46, 46, 238, 6], [0x3BDB, 0x3BDB, 0x5090, 0x3C00]),
+        // NdotV 1, roughness 0: no Fresnel rise (r 0), all of F0 (g 1).
+        ((255, 0), [0, 255, 3, 255], [0x0000, 0x3C00, 0x03BB, 0x3C00]),
+        (
+            (0, 255),
+            [63, 254, 207, 255],
+            [0x29E8, 0x3BEE, 0x390E, 0x3C00],
+        ),
+        (
+            (255, 255),
+            [2, 149, 105, 255],
+            [0x0187, 0x34E8, 0x308B, 0x3C00],
+        ),
+        (
+            (128, 128),
+            [45, 237, 131, 255],
+            [0x25A3, 0x3ACF, 0x3364, 0x3C00],
+        ),
+        (
+            (64, 192),
+            [49, 222, 170, 255],
+            [0x26CC, 0x39E6, 0x368F, 0x3C00],
+        ),
+    ];
+    for ((u, v), rgbd, expected) in cases {
+        let got = texel(u, v);
+        assert_eq!(got, expected, "texel ({u}, {v})");
+        // And the bits are the decode of those bytes, to within half a half's step (the arithmetic above).
+        let d = rgbd[3] as f64 / 255.0;
+        for c in 0..3 {
+            let exact = (rgbd[c] as f64 / 255.0).powf(2.2) / d;
+            let value = half_value(got[c]);
+            let step = if value < 2f64.powi(-14) {
+                2f64.powi(-24)
+            } else {
+                2f64.powi(value.log2().floor() as i32 - 10)
+            };
+            assert!(
+                (value - exact).abs() <= step * 0.5 + 1e-9,
+                "texel ({u}, {v}) channel {c}: {value} for {exact}"
+            );
+        }
+    }
+}

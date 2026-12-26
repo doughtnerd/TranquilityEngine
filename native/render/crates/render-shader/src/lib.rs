@@ -25,6 +25,7 @@ extern crate alloc;
 
 pub mod check;
 pub mod chunk;
+pub mod colour;
 pub mod compose;
 pub mod context;
 mod expr;
