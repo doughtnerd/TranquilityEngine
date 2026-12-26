@@ -222,14 +222,19 @@ impl Scene {
         self.put(VIEWS, View::rect.index(), 0, camera.rect);
         self.put(VIEWS, View::view_projection.index(), 0, identity);
         self.put(VIEWS, View::prev_view_projection.index(), 0, identity);
-        self.put(VIEWS, View::view_matrix.index(), 0, camera_view(self.camera));
+        self.put(
+            VIEWS,
+            View::view_matrix.index(),
+            0,
+            camera_view(self.camera),
+        );
         self.put(VIEWS, View::projection.index(), 0, camera_projection());
         self.put(VIEWS, View::planes.index(), 0, camera.planes);
         self.put(VIEWS, View::geometry_targets.index(), 0, camera.targets);
         self.put(VIEWS, View::near.index(), 0, 0.1f32);
         self.put(VIEWS, View::far.index(), 0, FAR);
-        use render_abi::Pass;
         use render_abi::tables::pass_kind;
+        use render_abi::Pass;
         self.put(PASSES, Pass::kind.index(), 0, pass_kind::GEOMETRY);
         self.put(PASSES, Pass::which.index(), 0, 0u8);
         self.put(PASSES, Pass::flags.index(), 0, 0u16);
@@ -334,7 +339,11 @@ impl Scene {
     }
 
     /// Ends the frame begun, then whole frames until one's log satisfies `wanted` (at most [`PATIENCE`]): that log.
-    fn until(&mut self, what: &str, wanted: impl Fn(&render_null::DrawLog) -> bool) -> render_null::DrawLog {
+    fn until(
+        &mut self,
+        what: &str,
+        wanted: impl Fn(&render_null::DrawLog) -> bool,
+    ) -> render_null::DrawLog {
         let mut log = self.end();
         for _ in 0..PATIENCE {
             if wanted(&log) {
@@ -488,7 +497,9 @@ fn the_cascade_passes_run_though_no_pass_reads_the_array_yet() {
         "both cascades' passes run"
     );
     assert!(
-        log.passes.iter().any(|pass| pass.label.starts_with("present")),
+        log.passes
+            .iter()
+            .any(|pass| pass.label.starts_with("present")),
         "the frame has its root, present"
     );
 }
@@ -520,7 +531,12 @@ fn four_suns_draw_their_layers_in_row_order_each_timed_by_its_place_in_light_row
         assert_eq!(instances, 2, "both cubes, pass {at}");
     }
     let light_of = |scene: &mut Scene, row| -> u32 {
-        common::read(&mut scene.host.core, CASCADES, CascadeView::light.index(), row)
+        common::read(
+            &mut scene.host.core,
+            CASCADES,
+            CascadeView::light.index(),
+            row,
+        )
     };
     let order: Vec<u32> = (0..8).map(|row| light_of(&mut scene, row)).collect();
     let want: Vec<u32> = [lights[2], lights[0], lights[1], lights[3]]
@@ -1075,7 +1091,10 @@ fn a_steady_frame_of_cascades_saves_and_restores_allocates_nothing() {
 // --- The plan's timing against Babylon's (task J1) --------------------------------------------------------------
 
 /// Each cascade pass of `log` as (layer, cleared, draws) and its copies as (source is the cascades' array, layer).
-fn rows_of(log: &render_null::DrawLog, cascades: TextureId) -> (Vec<(u32, bool, usize)>, Vec<(bool, u32)>) {
+fn rows_of(
+    log: &render_null::DrawLog,
+    cascades: TextureId,
+) -> (Vec<(u32, bool, usize)>, Vec<(bool, u32)>) {
     let passes = ours(log)
         .iter()
         .map(|pass| {
@@ -1190,7 +1209,11 @@ fn a_new_device_restores_nothing_it_never_held_and_draws_every_cascade() {
     scene.begin();
     scene.place(mover, big(1.0, 300.0));
     let log = scene.end();
-    assert_eq!(log.copies.len(), 2, "the layers restored each frame the mover moves");
+    assert_eq!(
+        log.copies.len(),
+        2,
+        "the layers restored each frame the mover moves"
+    );
 
     // the device is lost and the host attaches its replacement (`device_attach_web`); the mover moves on
     scene.device = Watched::new();

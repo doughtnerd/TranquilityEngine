@@ -5,22 +5,31 @@
 //!
 //! # The contract (seam S0a; layout revision 10, `layouts.md` section 11; ruling R79)
 //!
-//! **What task F8 writes** (`render-plan`, in the plan before batching, on a frame with `frame_flags::CORE_FRAME`;
-//! the hybrid frame's rows stay the host's, `passes/cascades.rs` reads those):
+//! **What task F8 writes** (`render-plan`, on a frame with `frame_flags::CORE_FRAME`; the hybrid frame's rows stay the
+//! host's, `passes/cascades.rs` reads those). `frame.rs` runs it in two parts (task J1): the casters' row before
+//! batching, which lists it; the cascade view rows and the shadow rows inside the casters stage
+//! (`casters::run_with`), after it has classified the frame's casters and before it builds the cascades' ranges. So
+//! the cascade cache decides on **this frame's** casters: the stage puts a still caster that came, went, moved or
+//! started moving (its old box and its new) and each moving caster into the plan's feed
+//! (`ShadowPlanner::feed`, `casters/motion.rs`) before the plan reads it, as Babylon's `CasterWatch` feeds its cache
+//! in the frame (a caster appears, starts moving or settles: its layers are drawn again that frame). The cache's
+//! device epoch is the one the core was last given: `frame::device_attached`, which `render-wasm` calls when it
+//! attaches a device (a replacement after a loss included), so the first frame on a new device restores nothing and
+//! draws every cascade; `execute_frame` sets it too.
 //!
 //! - **Cascade view rows (table 9) from row 0**, `PlanSummary.cascade_count` of them. First every light flagged
 //!   `light_flags::CASCADED` (the lighting writer's choice: at most `FrameSettings.cascaded_lights`), the frame's main
 //!   light (`light_flags::MAIN`) first when it is one, the rest in light row order; a light's cascades one after
 //!   another, nearest first, `FrameSettings.shadow_cascades` of them (its own `Light.cascade_count` where that is not
-//!   0, at most `CASCADES_MOST`). Then the local lights' shadow views (`cascade_flags::LOCAL_SPOT`, one a spot light;
-//!   `LOCAL_POINT`, six a point light, a face each). A row's `light` is the light's row in the light table (14);
-//!   `layer` its layer in the frame graph's target (`shadow.cascades`: the light's slot times the tier's cascades plus
-//!   the cascade, so a light keeps its layers while the set of cascaded lights holds; `shadow.spot`, `shadow.point`:
-//!   the local light's place among the frame's spot or point maps, times six faces for a point light); `texture_slot`
-//!   0; `view_projection`, `planes` and `plane_count` Babylon's for the cascade (`CascadedShadowGenerator`'s splits by
-//!   `FrameSettings.cascade_lambda` over the followed view's near to `FrameSettings.shadow_distance`, stabilised, the
-//!   view followed being the first view row with `view_flags::MAIN`); `split` the cascade's near and far in that view's
-//!   space; `map_size` the light's map (`FrameSettings.shadow_map_log2`, at least 1,024 for a directional light, a
+//!   0, at most the tier's: its layers are the tier's). Then the local lights' shadow views
+//!   (`cascade_flags::LOCAL_SPOT`, one a spot light; `LOCAL_POINT`, six a point light, a face each). A row's `light` is
+//!   the light's row in the light table (14); `layer` its layer in the frame graph's target (`shadow.cascades`: the
+//!   light's slot times the tier's cascades plus the cascade, so a light keeps its layers while the set of cascaded
+//!   lights holds; `shadow.spot`, `shadow.point`: the local light's place among the frame's spot or point maps, times
+//!   six faces for a point light); `texture_slot` 0; `view_projection`, `planes` and `plane_count` Babylon's for the
+//!   cascade (`CascadedShadowGenerator`'s splits by `FrameSettings.cascade_lambda` over the followed view's near to
+//!   `FrameSettings.shadow_distance`, stabilised, the view followed being the first view row with `view_flags::MAIN`);
+//!   `split` the cascade's near and far in that view's space; `map_size` the light's map (`FrameSettings.shadow_map_log2`, at least 1,024 for a directional light, a
 //!   light's own `shadow_size_log2` first; a spot map half, a point face a quarter, each at least 256); `caster_size`
 //!   w `FrameSettings.shadow_caster_threshold` for a cascade; `depth_bias`, `normal_bias` from `Light.shadow_params`;
 //!   `min_z`, `max_z` the light space depth range; `light_dir` the light's direction; `light_pos` for a local view.
@@ -29,22 +38,31 @@
 //!   `FrameSettings.pass_count` of them; F8 appends the casters' row (kind 1, which the casters stage reads first) and
 //!   then, a light at a time in cascade view row order, its shadow rows: kind 2 a cascade (`view` its cascade view row,
 //!   `which` all, still or moving), kind 3 a spot map, kind 4 a point face, **kind 5 a cache restore and kind 6 a cache
-//!   save** (`pass_kind::CACHE_RESTORE`, `CACHE_SAVE`: S0a's stub said 5 a save and 6 a restore, which the layout's
-//!   constants, its table in `layouts.md` and the `Pass.source_layer` column's note contradict; this pass reads the
-//!   constants). Each with `graph_target` (`SHADOW_TARGET_CASCADES` 1 for kind 2 and the cascades' saves and restores,
-//!   `SPOT` 2, `POINT` 3), `target_layer` the layer it draws or restores into, `source_layer` the cache layer it saves
-//!   into or restores from (kinds 5 and 6), `load_mask` bit 0 set to draw over what the layer holds (a moving pass after
-//!   a restore), `target_slot` and `source_slot` 0, `group` 0. `PlanSummary.pass_count` counts every row, the host's
-//!   included. A frame with no shadowed light (or `FrameSettings.shadow_quality` off) has no row of kinds 2 to 6.
+//!   save** (`pass_kind::CACHE_RESTORE`, `CACHE_SAVE`, as the layout's constants and plan and pass both read them;
+//!   S0a's stub had them the other way round). A cascade's rows in the cache's order: all, or still, then its save,
+//!   then its restore, then moving. Each with `graph_target` (`SHADOW_TARGET_CASCADES` 1 for kind 2 and the cascades'
+//!   saves and restores, `SPOT` 2, `POINT` 3), `target_layer` the layer it draws or restores into, `source_layer` the
+//!   cache layer it saves into or restores from (kinds 5 and 6: the saved array has a layer for each layer of the
+//!   cascades', so it is the cascade's own layer), `load_mask` bit 0 set to draw over what the layer holds (a moving
+//!   pass after a restore or a save), `target_slot` and `source_slot` 0, `group` 0. The frame's `pass_count` and
+//!   `cascade_count` (settings and summary) count every row, the host's included; on a core frame the cascade count is
+//!   the plan's (0 without a `MAIN` view, whatever the host wrote). A frame with no shadowed light (or
+//!   `FrameSettings.shadow_quality` off) has no row of kinds 2 to 6.
+//!
+//! **What this pass tells F8** ([`execute`]): the layers the cache must not keep, `ShadowPlanner::forget_layers`, read
+//! by the next plan. A layer drawn on a clear (all or still) with some of its casters skipped (a pipeline or a
+//! cutout's texture not ready, a mesh not committed, no room in the list), as Babylon's cache is told `drew(false)`
+//! when a caster's shader is not ready; a layer restored from a saved array that does not hold what was saved (made
+//! again); every layer the frame drew or restored when the device refused it. Without this the cache keeps a layer
+//! drawn without a caster until its refresh.
 //!
 //! # What this pass does
 //!
 //! **Which rows.** The pass rows of kinds 2, 5 and 6 whose `graph_target` is `SHADOW_TARGET_CASCADES`, in row order,
-//! over the larger of `FrameSettings.pass_count` and `PlanSummary.pass_count` (so the rows a host writes itself, as the
-//! tests do until F8 lands, are read as F8's will be); the cascade view rows over the larger of the two
-//! `cascade_count`s. A row whose layer is outside the arrays, whose view is no cascade (a local view) or is reverse-Z
-//! (which Babylon's WebGPU engine never draws; the depth would clear to 0 and test greater) is passed over. **The cache
-//! decides nothing here** (ruling (a)): a row is performed as F8 wrote it.
+//! over the larger of `FrameSettings.pass_count` and `PlanSummary.pass_count` (F8 sets both alike); the cascade view
+//! rows over the larger of the two `cascade_count`s. A row whose layer is outside the arrays, whose view is no cascade
+//! (a local view) or is reverse-Z (which Babylon's WebGPU engine never draws; the depth would clear to 0 and test
+//! greater) is passed over. **The cache decides nothing here** (ruling (a)): a row is performed as F8 wrote it.
 //!
 //! **The graph** ([`setup`]). One graph pass a row, each in `Phase::Shadows`, in row order (a pass has one depth
 //! attachment of one layer, ruling R80): a cascade draws layer `target_layer` of `shadow.cascades`, cleared to the far
@@ -69,7 +87,10 @@
 //! `alpha_cutoff`, through `uv_transform` (a zero scale read as 1) and `uv_rotation`; a cutout with no texture or no
 //! UV set is drawn solid (Babylon's), and one whose texture is not bound yet is skipped that frame (never drawn as a
 //! solid card, the geometry pass's rule). A key is asked for with the pass's layouts' generation from the frame after
-//! they are made; a draw whose pipeline is not ready is skipped and counted by the manager.
+//! they are made; a draw whose pipeline is not ready is skipped and counted by the manager. A skipped draw leaves its
+//! layer to be drawn again (above). F8 writes `DEPTH_CLAMP` and `FLIP_Y` on every cascade (Babylon's cascaded
+//! `depthClamp`, and WebGPU's upside-down render targets): a solid caster's depth is clamped in a fragment stage, and
+//! the winding turns.
 //!
 //! **Timing.** A cascade row's first render pass is timed under `PASS_NAME_SHADOW_FIRST + i`, `i` the light's place
 //! among the frame's shadowed lights in light row order (every light with a cascade view row, cascaded or local),

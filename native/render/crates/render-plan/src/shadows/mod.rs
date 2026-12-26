@@ -15,7 +15,9 @@
 //! **Order.** Cascade view rows: the cascaded lights (`light_flags::CASCADED`, at most `FrameSettings.cascaded_lights`),
 //! the main light first, the rest in light row order, a light's cascades nearest first; then the local lights in light
 //! row order (a spot light one row, a point light six). Pass rows from `ShadowIn::pass_first`: the casters' row (kind
-//! 1), then a light at a time, in cascade view row order, each of its layers' rows in [`cache::Draw`]'s order.
+//! 1), then a light at a time, in cascade view row order, each of its layers' rows in [`cache::Draw`]'s order. A core
+//! frame writes them in two calls: [`plan_casters_row`] before batching (which lists it), [`plan_shadow_rows`] once
+//! the frame's casters are in the feed ([`ShadowPlanner::feed`]), so the cache decides on this frame's casters.
 //!
 //! **Budgets.** A light whose rows do not all fit in the cascade view table or the pass table is left out whole and
 //! counted ([`ShadowOut::left_out`]); nothing is written past a table.
