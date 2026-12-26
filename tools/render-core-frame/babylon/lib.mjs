@@ -312,7 +312,7 @@ export function captureProblems(captures, expected = []) {
 // --- The command line -------------------------------------------------------------------------------------------------
 
 /** The post-processing presets the page applies to every camera before the hold (page.mjs `applyPost`). */
-export const POST_PRESETS = Object.freeze(["targets", "scene", "off"]);
+export const POST_PRESETS = Object.freeze(["targets", "flat", "scene", "off"]);
 
 /** The command line (usage() lists it). */
 export function parseArgs(argv, root = ".") {
@@ -386,7 +386,8 @@ export function usage() {
   --tier NAME        Graphics.quality before the hold (default Ultra: every geometry target Babylon makes, at full size)
   --gi on|off        Graphics.globalIllumination (default off: on, GI takes SSGI's place and the albedo target goes)
   --post PRESET      targets (default): every camera's PostProcessing asks for AO, SSR and SSGI and nothing else, so
-                     the geometry pass makes every target; scene: the scene's own; off: PostProcessing disabled
+                     the geometry pass makes every target; flat: tone mapping only, every effect off (the core
+                     frame's CM1 picture); scene: the scene's own; off: PostProcessing disabled
   --loads N          page loads (default 2); --captures N a load (default 2): the control compares each with the first
   --warm N           frames before the clock stops (default 30); --hold N presented frames before the first capture
                      (default 240); --between N frames between a load's captures (default 60)

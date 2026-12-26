@@ -23,8 +23,14 @@
 //   asks for them (geometryPasses.ts:219-238), and the header says so.
 // - `lit_opaque`: colour attachment 0 of camera i's `render${i}` pass (its resolve target when multisampled).
 // - `scene_colour`: what the finish pass samples, the image the tone map reads: of the textures bound to the pass that
-//   draws `finish${i}` (its own pass when it draws to a texture, else the canvas's main pass), the largest rgba16float one.
-//   In the main pass the camera is taken to be 0 and the header says so; more than one candidate of that size is a note.
+//   draws `finish${i}` (its own pass when it draws to a texture, else the canvas's main pass), the largest rgba16float
+//   one, and among those of that size the one a pass of this capture wrote last (the finish's source is drawn just
+//   before it; a lookup table or a placeholder is written by no pass of the frame). In the main pass the camera is taken
+//   to be 0 and the header says so. A frame draws into the canvas in more than one main pass (task F6 found it on
+//   wave 2's run: the scene colour came from one main pass, `upscale0_output`, while another sampled no rgba16float
+//   texture and its note was counted as a problem), so a main pass that samples none is passed over in silence, the
+//   texture first taken is kept (copied again when a later pass samples it, a later frame of the capture), and only a
+//   capture in which no pass that draws the finish sampled one says so, once, when it is collected.
 // - `finish`: the colour target of `finish${i}` when it draws to a texture (`ldr${i}`, before FXAA); `canvas`: the canvas
 //   after the frame's last main pass (the finish of every camera that draws to it, and whatever draws after).
 
@@ -54,7 +60,9 @@ export function installTargetCapture(g) {
   const groupTextures = new WeakMap(); // GPUBindGroup -> GPUTexture[]
   const bundleTextures = new WeakMap(); // GPURenderBundleEncoder or GPURenderBundle -> Set<GPUTexture>
   const canvasTextures = new WeakSet();
-  const state = { armed: false, passes: [], notes: [], slots: new Map(), bytes: new Map() };
+  // `written`: the texture -> the count of the armed pass that last drew into it; `scene`: the camera -> the texture taken
+  // as its scene colour; `finishes`: the cameras a pass that draws the finish was seen for.
+  const state = { armed: false, passes: [], notes: [], slots: new Map(), bytes: new Map(), count: 0, written: new WeakMap(), scene: new Map(), finishes: new Set() };
 
   const wrap = (proto, name, make) => {
     if (!proto || typeof proto[name] !== "function") return;
@@ -223,17 +231,34 @@ export function installTargetCapture(g) {
     info.encoder.copyTextureToBuffer({ texture, aspect }, { buffer: slot.buffer, bytesPerRow, rowsPerImage: height }, { width, height, depthOrArrayLayers: 1 });
   }
 
+  /** The scene colour of `camera` from what `info`'s pass samples (the rule at the top of this file); false when it samples no candidate. */
   function sceneColour(info, camera, how) {
+    state.finishes.add(camera);
     const candidates = [...info.sampled].filter((t) => t.format === "rgba16float" && (t.sampleCount ?? 1) === 1);
-    if (!candidates.length) return note(`cam${camera}.scene_colour: the finish pass samples no rgba16float texture`);
+    if (!candidates.length) return false;
+    const taken = state.scene.get(camera);
+    if (taken) {
+      // Kept: copied again when this pass samples it too (a later frame of the capture), else passed over.
+      if (candidates.includes(taken)) copy(info, camera, "scene_colour", taken, how);
+      return true;
+    }
     const area = (t) => t.width * t.height;
     const largest = Math.max(...candidates.map(area));
-    const top = candidates.filter((t) => area(t) === largest);
-    if (top.length > 1) note(`cam${camera}.scene_colour: ${top.length} rgba16float textures of ${top[0].width}x${top[0].height} are bound to the finish pass (${top.map((t) => t.label).join("; ")}): the first bound was taken`);
+    const top = candidates.filter((t) => area(t) === largest).sort((a, b) => (state.written.get(b) ?? -1) - (state.written.get(a) ?? -1));
+    const fresh = top.filter((t) => state.written.has(t));
+    if (top.length > 1 && fresh.length !== 1) note(`cam${camera}.scene_colour: ${top.length} rgba16float textures of ${top[0].width}x${top[0].height} are bound to the finish pass (${top.map((t) => t.label).join("; ")}) and ${fresh.length ? "more than one" : "none"} was drawn in this capture: "${top[0].label}" was taken`);
+    state.scene.set(camera, top[0]);
     copy(info, camera, "scene_colour", top[0], how);
+    return true;
   }
 
   function passEnded(info) {
+    passTargets(info);
+    state.count++;
+    for (const t of info.colour) if (t) state.written.set(t, state.count);
+  }
+
+  function passTargets(info) {
     const task = PASS_LABEL.exec(info.label)?.[1] ?? null;
     const main = !task && /MainRenderPass$/.test(info.label);
     if (state.passes.length < MAX_PASSES) state.passes.push(main ? "main" : (task ?? (info.label || "(unlabelled)")));
@@ -284,10 +309,15 @@ export function installTargetCapture(g) {
       state.bytes.clear();
       state.passes = [];
       state.notes = [];
+      state.count = 0;
+      state.written = new WeakMap();
+      state.scene.clear();
+      state.finishes.clear();
       state.armed = true;
     },
     async collect() {
       state.armed = false;
+      for (const camera of state.finishes) if (!state.scene.has(camera)) note(`cam${camera}.scene_colour: no pass that draws the finish sampled an rgba16float texture`);
       const devices = new Set([...state.slots.values()].map((s) => s.device));
       for (const d of devices) await d.queue.onSubmittedWorkDone();
       const targets = [];
@@ -316,13 +346,15 @@ export function installTargetCapture(g) {
  * camera's PostProcessing component (`getComponentClass("engine.PostProcessing")`): `targets` asks for ambient
  * occlusion, SSR and SSGI (what makes the geometry pass write normals, reflectivity and albedo, `passPlan.ts:473`; TAA
  * makes it write velocity) and turns off every effect that draws over the image after the render pass (bloom, depth of
- * field, motion blur, chromatic aberration, vignette, lens flares, Panini, grain, automatic exposure); `off` disables
- * the component; `scene` leaves it. Returns what it read back.
+ * field, motion blur, chromatic aberration, vignette, lens flares, Panini, grain, automatic exposure); `flat` (task F6)
+ * keeps the component on, with its tone mapping and a manual exposure, and turns every effect off, AO, SSR and SSGI
+ * too: the image the core frame draws at CM1 (lit opaque colour, tone-mapped, nothing after); `off` disables the
+ * component (and with it the tone mapping); `scene` leaves it. Returns what it read back.
  */
 export function configureEngine(engine, o) {
   const G = engine.Graphics;
   const notes = [];
-  G.quality = o.tier;
+  if (o.tier && G.quality !== o.tier) G.quality = o.tier; // a tier the page already runs is not set again (a set rebuilds and waits)
   if ("globalIllumination" in G) G.globalIllumination = o.gi;
   const PostProcessing = typeof engine.getComponentClass === "function" ? engine.getComponentClass("engine.PostProcessing") : null;
   const cameras = engine.GameObject.findObjectsOfType(engine.Camera);
@@ -330,7 +362,7 @@ export function configureEngine(engine, o) {
   for (const [i, camera] of cameras.entries()) {
     const node = camera.gameObject;
     let pp = PostProcessing ? node.getComponent(PostProcessing) : null;
-    if (o.post === "targets") {
+    if (o.post === "targets" || o.post === "flat") {
       if (!pp && PostProcessing) {
         pp = node.addComponent(PostProcessing);
         notes.push(`camera ${i} had no PostProcessing: one was added`);
@@ -342,7 +374,7 @@ export function configureEngine(engine, o) {
       pp.enabled = true;
       const on = ["ambientOcclusion", "screenSpaceReflections", "screenSpaceGI"];
       const off = ["bloom", "depthOfField", "motionBlur", "chromaticAberration", "vignette", "screenSpaceLensFlare", "panini"];
-      for (const k of on) if (k in pp) pp[k] = true;
+      for (const k of on) if (k in pp) pp[k] = o.post === "targets";
       for (const k of off) if (k in pp) pp[k] = false;
       if ("filmGrain" in pp) pp.filmGrain = "off";
       if (pp.exposureMode === "automatic") pp.exposureMode = "manual";

@@ -321,6 +321,77 @@ test("the targets preset asks every camera for AO, SSR and SSGI and nothing that
   assert.deepEqual(r.post, [{ camera: 0, enabled: true, toneMapping: "agx", ambientOcclusion: true, screenSpaceReflections: true, screenSpaceGI: true, bloom: false }]);
 });
 
+test("the flat preset keeps the component and its tone mapping with every effect off, AO, SSR and SSGI too; a tier already running is not set again", () => {
+  const { engine, node } = fakeEngine();
+  let sets = 0;
+  let quality = "Harness";
+  Object.defineProperty(engine.Graphics, "quality", { get: () => quality, set: (v) => void ((quality = v), sets++) });
+  const r = configureEngine(engine, { tier: "Harness", gi: false, post: "flat" });
+  const pp = node.components[0];
+  assert.equal(pp.enabled, true);
+  assert.deepEqual([pp.ambientOcclusion, pp.screenSpaceReflections, pp.screenSpaceGI, pp.bloom, pp.vignette, pp.motionBlur], [false, false, false, false, false, false]);
+  assert.equal(pp.exposureMode, "manual");
+  assert.equal(r.post[0].toneMapping, "agx");
+  assert.equal(sets, 0);
+  configureEngine(engine, { tier: null, gi: false, post: "flat" });
+  assert.equal(sets, 0, "no tier asked: the page's own is kept");
+});
+
+// --- The scene colour's rule (task F6): recorded pass sequences ---------------------------------------------------------
+
+/** Wave 2's frame at Ultra: the upscaler's output is what the finish samples in one main pass; another main pass samples none. */
+function upscaledFrame(g, t, context, { uiFirst = true } = {}) {
+  const upscaled = t.device.createTexture({ label: babylonLabel("upscale0_output", "rgba16float"), format: "rgba16float", size: { width: 4, height: 2 }, usage: RENDER_ATTACHMENT | TEXTURE_BINDING, fill: 21 });
+  const lut = t.device.createTexture({ label: babylonLabel("identity", "rgba16float"), format: "rgba16float", size: { width: 4, height: 2 }, usage: TEXTURE_BINDING, fill: 22 });
+  const encoder = t.device.createCommandEncoder();
+  encoder.beginRenderPass({ label: "[1|1] - render0 - RenderPass", colorAttachments: [{ view: t.colour.createView() }] }).end();
+  const up = encoder.beginRenderPass({ label: "[1|2] - upscale0 - RenderPass", colorAttachments: [{ view: upscaled.createView() }] });
+  up.setBindGroup(0, t.device.createBindGroup({ entries: [{ binding: 0, resource: t.colour.createView() }] }));
+  up.end();
+  const canvas = () => [{ view: context.getCurrentTexture().createView() }];
+  if (uiFirst) encoder.beginRenderPass({ label: "[1|3] - MainRenderPass", colorAttachments: canvas() }).end(); // a clear: samples nothing
+  const finish = encoder.beginRenderPass({ label: "[1|4] - MainRenderPass", colorAttachments: canvas() });
+  // The finish's own lookup table is bound too, at the same size: written by no pass of the frame.
+  finish.setBindGroup(0, t.device.createBindGroup({ entries: [{ binding: 0, resource: lut.createView() }, { binding: 1, resource: upscaled.createView() }] }));
+  finish.end();
+  return { encoder, upscaled, lut, canvas };
+}
+
+test("scene colour: a main pass that samples nothing is no problem; the finish's source is the candidate this capture drew", async () => {
+  const { g, context, t, capture } = setUp();
+  capture.arm();
+  upscaledFrame(g, t, context);
+  const found = await capture.collect();
+  assert.deepEqual(found.notes, [], "wave 2's four problems came from the main pass that samples nothing");
+  const scene = found.targets.find((x) => x.key === "cam0.scene_colour");
+  assert.equal(scene.textureLabel, babylonLabel("upscale0_output", "rgba16float"));
+  assert.equal(Buffer.from(await capture.read("cam0.scene_colour"), "base64")[0], 21, "not the same-sized lookup table no pass drew");
+});
+
+test("scene colour: the texture first taken is kept when a later main pass samples another (a UI layer); a later frame copies it again", async () => {
+  const { g, copies, context, t, capture } = setUp();
+  capture.arm();
+  const { encoder, upscaled, canvas } = upscaledFrame(g, t, context, { uiFirst: false });
+  const ui = encoder.beginRenderPass({ label: "[1|5] - MainRenderPass", colorAttachments: canvas() });
+  ui.setBindGroup(0, t.device.createBindGroup({ entries: [{ binding: 0, resource: t.taa.createView() }] }));
+  ui.end();
+  upscaledFrame(g, t, context); // the capture's second engine frame
+  const found = await capture.collect();
+  assert.equal(found.targets.find((x) => x.key === "cam0.scene_colour").textureLabel, babylonLabel("upscale0_output", "rgba16float"));
+  assert.ok(copies.some((c) => c.texture === upscaled));
+  assert.equal(copies.filter((c) => c.texture === t.taa).length, 0);
+  assert.deepEqual(found.notes, []);
+});
+
+test("scene colour: a capture in which no pass that draws the finish sampled one says so once", async () => {
+  const { g, context, t, capture } = setUp();
+  capture.arm();
+  for (let i = 0; i < 3; i++) t.device.createCommandEncoder().beginRenderPass({ label: `[1|${i}] - MainRenderPass`, colorAttachments: [{ view: context.getCurrentTexture().createView() }] }).end();
+  const found = await capture.collect();
+  assert.deepEqual(found.notes, ["cam0.scene_colour: no pass that draws the finish sampled an rgba16float texture"]);
+  assert.equal(found.targets.some((x) => x.target === "scene_colour"), false);
+});
+
 test("a camera without PostProcessing gets one under the targets preset; off disables it; scene leaves it", () => {
   const bare = fakeEngine({ withPost: false });
   const r = configureEngine(bare.engine, { tier: "Ultra", gi: false, post: "targets" });
