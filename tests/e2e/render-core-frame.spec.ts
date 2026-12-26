@@ -135,6 +135,82 @@ test("with the switch on, a played World runs its frames in the core: the GPU bu
   expect(seen.errors).toEqual([]);
 });
 
+/** The key a page keeps the owner's devices under (as `render-core-device.spec.ts`), and the device states it saw. */
+const devicesKey = "__f7OwnerDevices";
+const statesKey = "__f7DeviceStates";
+
+/**
+ * Before any page script: keep every device requested with the owner's label (`MycoSharedDevice`), in request order,
+ * by wrapping `GPUAdapter.prototype.requestDevice` as `render-core-device.spec.ts` does.
+ */
+async function recordOwnerDevices(page: Page): Promise<void> {
+  await page.addInitScript((key) => {
+    const kept: unknown[] = [];
+    (globalThis as unknown as Record<string, unknown>)[key] = kept;
+    const adapterClass = (globalThis as unknown as { GPUAdapter?: { prototype: { requestDevice(d?: { label?: string }): Promise<unknown> } } }).GPUAdapter;
+    if (!adapterClass) return;
+    const request = adapterClass.prototype.requestDevice;
+    adapterClass.prototype.requestDevice = async function (this: unknown, descriptor?: { label?: string }) {
+      const device = await request.call(this, descriptor);
+      if (descriptor?.label === "MycoSharedDevice") kept.push(device);
+      return device;
+    };
+  }, devicesKey);
+}
+
+const ownerDevices = (page: Page) => page.evaluate((key) => ((globalThis as unknown as Record<string, unknown[]>)[key] ?? []).length, devicesKey);
+
+test("with the switch on, a played World whose device is lost comes back by itself: the device state goes lost then ready, frames resume, the canvas shows the scene again, and nothing is said twice", async ({ page }) => {
+  await recordOwnerDevices(page);
+  const seen = watch(page);
+  const losses: string[] = [];
+  page.on("console", (msg) => {
+    if (/^\[myco\] the graphics device was lost/.test(msg.text())) losses.push(msg.text());
+    // the core's own errors are warnings (`Results.readErrors`): one here is a pipeline of the old device asked again
+    else if (msg.type() !== "error" && /^\[myco\] the render core reported an error/.test(msg.text())) seen.errors.push(msg.text());
+  });
+  await playSample(page, "playground3d", true);
+  await expect.poll(() => blackShare(page), { timeout: 30_000 }).toBeLessThan(0.5);
+  expect(seen.errors).toEqual([]);
+  const said = seen.cannot.length;
+  const made = await ownerDevices(page);
+  expect(made).toBeGreaterThan(0);
+
+  // `Graphics.deviceState`, read at every task of the page from now on (the loss lasts as long as the replacement's
+  // request: too short for a frame to see it every time), then the owner's newest device destroyed.
+  await page.evaluate(([k, statesKey, devicesKey]) => {
+    const g = globalThis as unknown as Record<string, unknown>;
+    const graphics = (g[k] as Myco).Graphics;
+    const states: string[] = [graphics.deviceState];
+    g[statesKey] = states;
+    const read = (): void => {
+      const state = graphics.deviceState;
+      if (states[states.length - 1] !== state) states.push(state);
+      if (states.length < 8) setTimeout(read, 0);
+    };
+    setTimeout(read, 0);
+    const kept = g[devicesKey] as { destroy(): void }[];
+    kept[kept.length - 1].destroy();
+    read();
+  }, [myco, statesKey, devicesKey] as const);
+
+  // One replacement device; the state went through lost and is ready again; the loss is warned of once.
+  await expect.poll(() => ownerDevices(page), { timeout: 30_000 }).toBe(made + 1);
+  await expect.poll(() => page.evaluate((k) => (globalThis as unknown as Record<string, Myco>)[k].Graphics.deviceState, myco), { timeout: 30_000 }).toBe("ready");
+  const states = await page.evaluate((key) => (globalThis as unknown as Record<string, string[]>)[key], statesKey);
+  expect(states).toEqual(["ready", "lost", "ready"]);
+  expect(losses).toHaveLength(1);
+
+  // Frames run on the new device, and the canvas shows the scene again (its meshes and textures sent again), not black.
+  const at = await playFrames(page);
+  await expect.poll(() => playFrames(page), { timeout: 60_000 }).toBeGreaterThanOrEqual(at + 120);
+  await expect.poll(() => blackShare(page), { timeout: 30_000 }).toBeLessThan(0.5);
+  expect(await ownerDevices(page)).toBe(made + 1);
+  // Nothing the core frame cannot draw is said again, and no error (no core error for a pipeline of the old device).
+  expect(seen.cannot.length).toBe(said);
+  expect(seen.errors).toEqual([]);
+});
+
 test("with the switch and the worker switch on, a played World's core frame runs in a worker: the page's frames run, no error is raised, and the canvas shows the scene", async ({ page }) => {
   const seen = watch(page);
   // A worker's console is its own: its errors are the page's to see too.

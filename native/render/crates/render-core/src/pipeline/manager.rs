@@ -23,7 +23,14 @@
 //! fallback or are skipped, and nothing waits for it.
 //!
 //! **Attaches.** Ids are the device's (`render-device`'s module notes): a device of another epoch drops every
-//! pipeline and module unasked, and every key is asked again on it.
+//! pipeline and module unasked, and no id of the device before is ever drawn with on it. **A key is made again on the
+//! new device only when it is asked for there** (task F7): by a pass ([`Pipelines::request`], in the frame the new
+//! device is first serviced or any frame after), by a draw ([`Pipelines::resolve`] of its slot) or by the warm-up (a
+//! key [`Pipelines::warm`] asked for is the host's, which does not ask again: it stays asked). Every other key is
+//! [`KeyState::Forgotten`]: it keeps its slot, is never started, counts as neither pending nor failed, and posts
+//! nothing. That is what a key of a dead generation is (a pass's keys carry the generation of layouts made on the old
+//! device, which that pass can no longer describe): asked again, it would only fail and post an error. A key forgotten
+//! and asked for later is made then, its fallback with it.
 //!
 //! **Memory.** [`Pipelines::reserve`] makes room for [`KEY_ROOM`] keys (more after a frame that ran out); asking,
 //! resolving and the frame's counts allocate nothing. Making a module resolves its text into a scratch string
@@ -88,6 +95,9 @@ pub enum KeyState {
     Ready,
     /// The module has no text, the device refused the pipeline, or the compile failed.
     Failed,
+    /// Held for a device before this one and not asked for since it was attached (the module notes, "Attaches"):
+    /// never started, counted nowhere, made again once asked for.
+    Forgotten,
 }
 
 /// The frame's counts, published by [`Pipelines::begin_frame`] for the frame before.
@@ -137,6 +147,9 @@ pub struct Pipelines {
     needed: Vec<u32>,
     /// Whether the warm-up asked for the key ([`Self::warm`]).
     warm: Vec<bool>,
+    /// The frame a pass or the warm-up last asked for the key ([`Self::request`]): a key asked for in the frame a new
+    /// device is first serviced is that device's, whatever it was before.
+    seen: Vec<u32>,
     index: Index,
 
     // One entry a module.
@@ -210,6 +223,7 @@ impl Pipelines {
             self.asked.try_reserve_exact(more).map_err(drop)?;
             self.needed.try_reserve_exact(more).map_err(drop)?;
             self.warm.try_reserve_exact(more).map_err(drop)?;
+            self.seen.try_reserve_exact(more).map_err(drop)?;
             let more = want.saturating_sub(self.shaders.len());
             self.shaders.try_reserve_exact(more).map_err(drop)?;
             self.index.reserve(want)?;
@@ -230,8 +244,8 @@ impl Pipelines {
 
     /// The slot of `key`, asking for it if it is new. `fallback` is the slot of the key whose pipeline draws in its
     /// place until it is ready (or after it failed), or [`NO_SLOT`]; a key asked again keeps its slot, and takes
-    /// `fallback` only if it had none. [`NO_SLOT`] when there is no room (the next [`Self::reserve`] makes more).
-    /// Allocates nothing; calls no device.
+    /// `fallback` only if it had none. A key [`KeyState::Forgotten`] is asked for again, its fallback with it.
+    /// [`NO_SLOT`] when there is no room (the next [`Self::reserve`] makes more). Allocates nothing; calls no device.
     pub fn request(&mut self, key: u32, fallback: u32) -> u32 {
         let fallback = if (fallback as usize) < self.keys.len() {
             fallback
@@ -240,10 +254,12 @@ impl Pipelines {
         };
         if let Some(slot) = self.index.get(u64::from(key)) {
             let at = slot as usize;
+            self.seen[at] = self.frame;
             if self.fallbacks[at] == NO_SLOT && fallback != NO_SLOT && fallback != slot {
                 self.fallbacks[at] = fallback;
                 self.is_fallback[fallback as usize] = true;
             }
+            self.revive(at);
             return slot;
         }
         if self.keys.len() == self.keys.capacity() || !self.index.has_room() {
@@ -260,6 +276,7 @@ impl Pipelines {
         self.asked.push(0);
         self.needed.push(0);
         self.warm.push(false);
+        self.seen.push(self.frame);
         self.index.insert(u64::from(key), slot);
         if fallback != NO_SLOT {
             self.is_fallback[fallback as usize] = true;
@@ -270,7 +287,8 @@ impl Pipelines {
 
     /// The pipeline a draw of `slot` is drawn with this frame: its own when ready, else its fallback's when that is
     /// ready (counted in [`Counts::fallback_draws`]), else none ([`PipelineId::NULL`]: skip the draw, counted in
-    /// [`Counts::skipped_draws`]). A key not ready is started ahead of the warm-up. Allocates nothing.
+    /// [`Counts::skipped_draws`]). A key not ready is started ahead of the warm-up; a key [`KeyState::Forgotten`] is
+    /// asked for again (a draw needs it on this device). Allocates nothing.
     pub fn resolve(&mut self, slot: u32) -> PipelineId {
         let at = slot as usize;
         let Some(&state) = self.states.get(at) else {
@@ -279,6 +297,9 @@ impl Pipelines {
         };
         if state == KeyState::Ready {
             return self.pipelines[at];
+        }
+        if state == KeyState::Forgotten {
+            self.revive(at);
         }
         if self.needed[at] != self.frame {
             self.needed[at] = self.frame;
@@ -309,7 +330,7 @@ impl Pipelines {
             match self.states[slot as usize] {
                 KeyState::Ready => self.warm_ready += 1,
                 KeyState::Failed => self.warm_failed += 1,
-                KeyState::Requested | KeyState::Compiling => {}
+                KeyState::Requested | KeyState::Compiling | KeyState::Forgotten => {}
             }
         }
         slot
@@ -398,25 +419,62 @@ impl Pipelines {
     }
 
     /// Forgets every id when `device` is another attach than the one they were made on: nothing is destroyed (the
-    /// ids are dead with their device), every key is asked again.
+    /// ids are dead with their device). On the first device every key is asked for; on a replacement only those asked
+    /// for this frame and the warm-up's, the rest [`KeyState::Forgotten`] (the module notes, "Attaches").
     fn sync<D: Device>(&mut self, device: &D) {
         let epoch = device.epoch();
         if epoch == self.epoch {
             return;
         }
+        let replaced = self.epoch != 0;
         self.epoch = epoch;
-        self.requeue();
+        self.requeue(replaced);
     }
 
-    /// Every key back to requested, with no module and no pipeline.
-    fn requeue(&mut self) {
-        self.states.fill(KeyState::Requested);
+    /// Asks for `at`'s key again when it is [`KeyState::Forgotten`], and for its fallback's when that one is.
+    fn revive(&mut self, at: usize) {
+        if self.states[at] == KeyState::Forgotten {
+            self.states[at] = KeyState::Requested;
+            self.waiting += 1;
+        }
+        let fallback = self.fallbacks[at] as usize;
+        if self.states.get(fallback) == Some(&KeyState::Forgotten) {
+            self.states[fallback] = KeyState::Requested;
+            self.waiting += 1;
+        }
+        self.count();
+    }
+
+    /// Every key back to requested, with no module and no pipeline; with `forget`, but those asked for this frame or
+    /// by the warm-up, which are [`KeyState::Forgotten`]. A key forgotten before stays so.
+    fn requeue(&mut self, forget: bool) {
+        let mut waiting = 0;
+        for at in 0..self.keys.len() {
+            let kept = self.states[at] != KeyState::Forgotten
+                && (!forget || self.warm[at] || self.seen[at] == self.frame);
+            self.states[at] = if kept {
+                waiting += 1;
+                KeyState::Requested
+            } else {
+                KeyState::Forgotten
+            };
+        }
+        // a fallback of a key still asked for is asked for too
+        for at in 0..self.keys.len() {
+            let fallback = self.fallbacks[at] as usize;
+            if self.states[at] == KeyState::Requested
+                && self.states.get(fallback) == Some(&KeyState::Forgotten)
+            {
+                self.states[fallback] = KeyState::Requested;
+                waiting += 1;
+            }
+        }
         self.pipelines.fill(PipelineId::NULL);
         self.modules.fill(NO_SLOT);
         self.shaders.clear();
         self.module_index.clear();
         self.text_index.clear();
-        self.waiting = self.keys.len() as u32;
+        self.waiting = waiting;
         self.compiling = 0;
         self.ready = 0;
         self.failed = 0;
@@ -434,7 +492,7 @@ impl Pipelines {
             self.destroy(device);
         }
         self.epoch = device.epoch();
-        self.requeue();
+        self.requeue(false);
     }
 
     /// Destroys every pipeline and module on `device` and forgets every key (the core's teardown).
@@ -451,9 +509,10 @@ impl Pipelines {
         self.asked.clear();
         self.needed.clear();
         self.warm.clear();
+        self.seen.clear();
         self.warm_asked = 0;
         self.index.clear();
-        self.requeue();
+        self.requeue(false);
     }
 
     fn destroy<D: Device>(&mut self, device: &mut D) {

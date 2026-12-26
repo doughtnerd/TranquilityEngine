@@ -367,7 +367,18 @@ export class CoreHost {
    * capacity reads it here: view `v`'s inputs start at row `v × sent.visSlots`.
    */
   readonly sent: Readonly<FrameCapacities> = noCapacities();
+  /**
+   * Devices the core was given ({@link attachDevice} and {@link attachNullDevice} that answered OK): 1 after the first,
+   * one more with each replacement of a lost device. The core forgets everything of the device before at each, and keeps
+   * no mesh or texture bytes (`api-and-models.md` §5.4), so a writer that handed it bytes compares this with the count
+   * it last sent them under and, when it moved, hands them over again (task F7: `frame/worldRows.ts`' meshes,
+   * `frame/materialTextures.ts`' levels).
+   */
+  get deviceAttaches(): number {
+    return this.attaches;
+  }
 
+  private attaches = 0;
   private disposed = false;
   private refused = false;
   /** The write window was opened since the last `plan` (ruling R55): by `frame_open`, or by a `frame_begin` that returned Ok. */
@@ -879,6 +890,7 @@ export class CoreHost {
       // The core forgot its imports with the device before: so do the import slots (task B20).
       this.slots.forget();
       this.readErrors();
+      if (status === STATUS_OK) this.attaches++;
     }
     return status;
   }
@@ -971,6 +983,7 @@ export class CoreHost {
     const status = this.memory.call.device_attach_null() >>> 0;
     this.slots.forget();
     this.readErrors();
+    if (status === STATUS_OK) this.attaches++;
     return status;
   }
 

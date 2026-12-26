@@ -311,6 +311,80 @@ describe("the engine's material textures on the core frame (C15's texture half)"
     expect(writes.mock.results.at(-1)!.value).toBe(1);
   });
 
+  it("decodes and writes each texture again, once, when the core is on a replacement device (task F7)", async () => {
+    const host = await CoreHost.create([], { device: "null" });
+    removers.push(() => host.dispose());
+    expect(host.attachNullDevice()).toBe(STATUS_OK);
+    const writes = vi.spyOn(host.memory.call, "texture_write");
+    const source = new MaterialTextures({ host } as unknown as CoreFrameContext, images.decode);
+    source.textureId("t/a.png", "color");
+    source.textureId("t/b.png", "data");
+    await images.arrive();
+    const a = source.textureId("t/a.png", "color"), b = source.textureId("t/b.png", "data");
+    expect(writes.mock.results.map((r) => r.value)).toEqual([1, 1]);
+    source.step();
+    expect(images.asked).toEqual(["t/a.png", "t/b.png"]);
+    writes.mockClear();
+    // The device is lost and replaced: the core keeps the handles, not the textures (it binds the fallback).
+    expect(host.attachNullDevice()).toBe(STATUS_OK);
+    const version = source.version;
+    source.step();
+    expect(images.asked).toEqual(["t/a.png", "t/b.png", "t/a.png", "t/b.png"]); // asked again, once each
+    source.step();
+    expect(images.asked).toHaveLength(4);
+    await images.arrive();
+    source.step();
+    expect(writes.mock.calls.map((c) => [c[0], c[1]]).sort()).toEqual([[a, 0], [b, 0]].sort());
+    expect(writes.mock.results.map((r) => r.value)).toEqual([1, 1]);
+    // taken: written once each, never offered again; the handles and the source's version are as they were
+    source.step();
+    source.step();
+    expect(writes).toHaveBeenCalledTimes(2);
+    expect([source.textureId("t/a.png", "color"), source.textureId("t/b.png", "data")]).toEqual([a, b]);
+    expect(source.version).toBe(version);
+    expect(source.assets.counts).toEqual({ losses: 1, refetchAsked: 2, refetched: 2, refetchFailed: 0 });
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("decodes a texture once though two replacements come before its image lands, and writes it on the last device", async () => {
+    const host = await CoreHost.create([], { device: "null" });
+    removers.push(() => host.dispose());
+    host.attachNullDevice();
+    const writes = vi.spyOn(host.memory.call, "texture_write");
+    const source = new MaterialTextures({ host } as unknown as CoreFrameContext, images.decode);
+    source.textureId("t/a.png", "color");
+    await images.arrive();
+    const a = source.textureId("t/a.png", "color");
+    writes.mockClear();
+    host.attachNullDevice();
+    source.step();
+    host.attachNullDevice();
+    source.step();
+    expect(images.asked).toEqual(["t/a.png", "t/a.png"]); // the decode in flight is not asked twice
+    await images.arrive();
+    source.step();
+    source.step();
+    expect(writes.mock.calls.map((c) => c[0])).toEqual([a]);
+    expect(writes.mock.results.map((r) => r.value)).toEqual([1]);
+  });
+
+  it("offers a level still waiting for the core as it is after a replacement, without decoding it again", async () => {
+    // decoded before any device, then the first device and a replacement before the step that would offer it
+    const host = await CoreHost.create([], { device: "null" });
+    removers.push(() => host.dispose());
+    const writes = vi.spyOn(host.memory.call, "texture_write");
+    const source = new MaterialTextures({ host } as unknown as CoreFrameContext, images.decode);
+    source.textureId("t/early.png", "color");
+    await images.arrive();
+    host.attachNullDevice();
+    host.attachNullDevice();
+    source.step();
+    expect(images.asked).toEqual(["t/early.png"]);
+    expect(writes.mock.results.map((r) => r.value)).toEqual([0, 1]);
+    source.step();
+    expect(writes).toHaveBeenCalledTimes(2);
+  });
+
   it("drops a load whose last holder went before it landed", async () => {
     register(false);
     run([]);
