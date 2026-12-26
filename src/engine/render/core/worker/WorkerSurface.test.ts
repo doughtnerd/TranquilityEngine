@@ -1,5 +1,5 @@
-// The core frame in a worker, the page's surface (tasks W1, W4′, W9′): its lifecycle, its frames, its pacing and its
-// resizes, with a fake `Worker` (Node has no dedicated worker that takes an `OffscreenCanvas`) that runs the worker's own
+// The core frame in a worker, the page's surface (tasks W1, W4′, W9′, W5′): its lifecycle, its frames, its pacing, its
+// resizes, a device lost in the worker and a worker that dies or hangs, with a fake `Worker` (Node has no dedicated worker that takes an `OffscreenCanvas`) that runs the worker's own
 // logic (`WorkerCore`) in this process over the core's null-device build, answering asynchronously as a worker does. Time
 // is the fakes': the page's clock (`PageClock`: its time, animation frames, visibility and pixel ratio) and, where a test
 // paces the worker, the worker's (`WorkerClock`); never wall time. The page half is the engine's: the registered row
@@ -14,7 +14,8 @@ import type { RenderSurface } from "../../RenderSurface";
 import { CAPACITIES, FRAME_SETTINGS, PACKET_FLAGS, PACKET_HEADER, PACKET_SECTION } from "../abi";
 import { STATUS_OK } from "../abi";
 import "../frame/parts";
-import { workerClock, type WorkerClock } from "./pacing";
+import type { Gpu, GpuDeviceDescriptor } from "../gpu/webgpu";
+import { HANG_FRAMES, workerClock, type WorkerClock } from "./pacing";
 import type { FromWorker, ToWorker } from "./protocol";
 import { WorkerCore } from "./WorkerCore";
 import { WorkerSurface, type PageClock, type WorkerLike } from "./WorkerSurface";
@@ -97,37 +98,83 @@ interface FakeCanvas {
   height: number;
   clientWidth: number;
   clientHeight: number;
+  offsetLeft: number;
+  offsetTop: number;
   removed: boolean;
+  parentNode: FakeContainer | null;
+  readonly nextSibling: FakeCanvas | null;
+  attributes: Record<string, string>;
   offscreen: { width: number; height: number } | null;
   transferControlToOffscreen(): { width: number; height: number };
+  setAttribute(name: string, value: string): void;
   remove(): void;
 }
 
+/** The surface's container: its children in order, as the DOM keeps them. */
+interface FakeContainer {
+  clientWidth: number;
+  clientHeight: number;
+  children: FakeCanvas[];
+  appendChild(child: FakeCanvas): void;
+  insertBefore(child: FakeCanvas, before: FakeCanvas | null): void;
+}
+
+/** The first canvas made: the surface's page canvas. */
 let canvas: FakeCanvas;
-let container: { clientWidth: number; clientHeight: number; appendChild(): void };
+/** Every canvas made, in order. */
+let canvases: FakeCanvas[];
+let container: FakeContainer;
 let observed: (() => void) | null = null;
 
-/** Just enough DOM for a surface in Node: a canvas that can be transferred, a container and a resize observer the test fires. */
-function fakeDom(): HTMLElement {
-  canvas = {
+function fakeCanvas(): FakeCanvas {
+  const made: FakeCanvas = {
     style: {},
     tabIndex: 0,
     width: 300,
     height: 150,
     clientWidth: 800,
     clientHeight: 450,
+    offsetLeft: 0,
+    offsetTop: 0,
     removed: false,
+    parentNode: null,
+    get nextSibling() {
+      const siblings = this.parentNode?.children;
+      return siblings ? (siblings[siblings.indexOf(this) + 1] ?? null) : null;
+    },
+    attributes: {},
     offscreen: null,
     transferControlToOffscreen() {
       if (this.offscreen) throw new Error("InvalidStateError: the canvas was already transferred");
       this.offscreen = { width: this.width, height: this.height };
       return this.offscreen;
     },
+    setAttribute(name, value) {
+      this.attributes[name] = value;
+    },
     remove() {
       this.removed = true;
+      const siblings = this.parentNode?.children;
+      if (siblings?.includes(this)) siblings.splice(siblings.indexOf(this), 1);
+      this.parentNode = null;
     },
   };
-  vi.stubGlobal("document", { createElement: () => canvas });
+  canvases.push(made);
+  return made;
+}
+
+/** Just enough DOM for a surface in Node: canvases that can be transferred, a container and a resize observer the test fires. */
+function fakeDom(): HTMLElement {
+  canvases = [];
+  canvas = fakeCanvas();
+  let first = true;
+  vi.stubGlobal("document", {
+    createElement: () => {
+      if (!first) return fakeCanvas();
+      first = false;
+      return canvas;
+    },
+  });
   vi.stubGlobal(
     "ResizeObserver",
     class {
@@ -140,7 +187,20 @@ function fakeDom(): HTMLElement {
       }
     },
   );
-  container = { clientWidth: 800, clientHeight: 450, appendChild() {} };
+  container = {
+    clientWidth: 800,
+    clientHeight: 450,
+    children: [],
+    appendChild(child) {
+      this.insertBefore(child, null);
+    },
+    insertBefore(child, before) {
+      child.parentNode = this;
+      const at = before ? this.children.indexOf(before) : -1;
+      if (at < 0) this.children.push(child);
+      else this.children.splice(at, 0, child);
+    },
+  };
   return container as unknown as HTMLElement;
 }
 
@@ -167,12 +227,16 @@ class FakeWorker implements WorkerLike {
   /** Each packet's `FrameSettings.max_frames_in_flight`, as posted. */
   readonly maxInFlight: number[] = [];
 
-  /** @param clock the worker's clock (default: the worker scope's, which in Node draws each frame as it arrives and waits on no GPU) */
+  /**
+   * @param clock the worker's clock (default: the worker scope's, which in Node draws each frame as it arrives and waits on no GPU)
+   * @param gpu the stand-in GPU the worker's device owner requests its devices from (none: the null build follows no device)
+   */
   constructor(
     private readonly answer: FromWorker | null = null,
     clock: WorkerClock = workerClock(),
+    gpu?: Gpu,
   ) {
-    this.core = new WorkerCore((message) => this.reply(message), clock);
+    this.core = new WorkerCore((message) => this.reply(message), clock, gpu);
   }
 
   postMessage(message: ToWorker): void {
@@ -195,8 +259,10 @@ class FakeWorker implements WorkerLike {
     }, 0);
   }
 
+  /** As a browser ends a worker: nothing more arrives from it, and what it held (its core, its device) is gone with it. */
   terminate(): void {
     this.terminated = true;
+    void this.core.handle({ type: "dispose" });
   }
 
   /** The `framed` answers held back, delivered now. */
@@ -288,6 +354,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   for (const s of surfaces.splice(0)) s.dispose();
   Graphics._apply(tier);
   Assets.clearSources();
@@ -738,5 +805,333 @@ describe("the core frame in a worker: pacing (W4′)", { timeout: 30_000 }, () =
     expect(stats.passMs).toBeNull();
     expect(stats.coreSeamMs).toBe(0);
     expect(stats.backend).toBe("webgpu");
+  });
+});
+
+/**
+ * A stand-in for the worker's `navigator.gpu` (as `gpu/DeviceOwner.test.ts`' own), handed to the fake worker's
+ * `WorkerCore`: devices the browser can lose, replacement requests that can be made to fail (`failNext`) or to wait
+ * (`hold`, which returns what lets them go on).
+ */
+function standInGpu() {
+  const devices: { lose(message?: string): void }[] = [];
+  const state = { failNext: 0, gate: null as Promise<void> | null };
+  const adapter = {
+    features: new Set<string>(),
+    limits: {},
+    requestDevice: async (_descriptor: GpuDeviceDescriptor) => {
+      if (state.gate) await state.gate;
+      if (state.failNext > 0) {
+        state.failNext--;
+        throw new Error("device creation failed");
+      }
+      let settle!: (info: { reason: string; message?: string }) => void;
+      const lost = new Promise<{ reason: string; message?: string }>((resolve) => (settle = resolve));
+      const device = { queue: {}, lost, destroy: () => settle({ reason: "destroyed" }), lose: (message = "") => settle({ reason: "unknown", message }), addEventListener: () => {} };
+      devices.push(device);
+      return device;
+    },
+  };
+  const hold = (): (() => void) => {
+    let open!: () => void;
+    state.gate = new Promise((resolve) => (open = resolve));
+    return () => {
+      state.gate = null;
+      open();
+    };
+  };
+  return { gpu: { requestAdapter: async () => adapter } as unknown as Gpu, devices, state, hold };
+}
+
+/** Whether each packet a worker was sent was whole (1) or not (0), in order. */
+const wholeOf = (worker: FakeWorker) => worker.packetFlags().map((f) => (f & PACKET_FLAGS.FULL_RESYNC ? 1 : 0));
+/** The restarts the surface says: the console's warning, with what happened. */
+const RESTART = "a new worker takes its place";
+
+describe("the core frame in a worker: a lost device in the worker (W5′)", { timeout: 30_000 }, () => {
+  it("follows the worker's loss with Graphics.deviceState, builds nothing while lost, and brings the worker whole once ready", async () => {
+    const world = World.require();
+    scene();
+    const gpu = standInGpu();
+    const worker = new FakeWorker(null, workerClock(), gpu.gpu);
+    const s = surface(world, worker);
+    expect(await s.started).toBe(true);
+    await frames(s, world, 2);
+    expect(Graphics.deviceState).toBe("ready");
+
+    const release = gpu.hold();
+    gpu.devices[0]!.lose("driver reset");
+    await settle();
+    expect(Graphics.deviceState).toBe("lost");
+    await frames(s, world, 3);
+    expect(worker.sentIds).toEqual([1, 2]); // nothing built while the worker's device is lost
+    expect(pacing(s).waits).toBe(0);
+
+    release();
+    await settle();
+    expect(Graphics.deviceState).toBe("ready");
+    await frames(s, world, 3);
+    // The first packet after the recovery is whole, once; ids go on.
+    expect(worker.sentIds).toEqual([1, 2, 3, 4, 5]);
+    expect(wholeOf(worker)).toEqual([1, 0, 1, 0, 0]);
+    expect(pacing(s)).toMatchObject({ presented: 5, status: STATUS_OK, views: 2, instances: 6, restarts: 0 });
+    // The loss is warned of once, as on the page, and counted in the surface's device report.
+    expect(saidOnce(warn, "the graphics device was lost: driver reset")).toBe(1);
+    expect(s.diagnostics().device).toEqual({ state: "ready", failures: 1, lastLoss: "driver reset" });
+    expect(error).not.toHaveBeenCalled();
+    expect(worker.terminated).toBe(false); // a lost device is not a dead worker
+  });
+
+  it("two losses: each recovery brings the worker whole once, and both are counted", async () => {
+    const world = World.require();
+    scene();
+    const gpu = standInGpu();
+    const worker = new FakeWorker(null, workerClock(), gpu.gpu);
+    const s = surface(world, worker);
+    expect(await s.started).toBe(true);
+    await frames(s, world, 1);
+    gpu.devices[0]!.lose("first");
+    await settle();
+    await frames(s, world, 2);
+    gpu.devices[1]!.lose("second");
+    await settle();
+    await frames(s, world, 2);
+    expect(wholeOf(worker)).toEqual([1, 1, 0, 1, 0]);
+    expect(worker.sentIds).toEqual([1, 2, 3, 4, 5]);
+    expect(Graphics.deviceState).toBe("ready");
+    expect(s.diagnostics().device).toEqual({ state: "ready", failures: 2, lastLoss: "second" });
+    expect(saidOnce(warn, "the graphics device was lost")).toBe(2);
+  });
+
+  it("a loss with frames in flight drops them: room at once, their late answers change nothing, and no id is sent twice", async () => {
+    const world = World.require();
+    scene();
+    const gpu = standInGpu();
+    const clock = new FakeWorkerClock();
+    clock.holdGpu = true;
+    const worker = new FakeWorker(null, clock, gpu.gpu);
+    const s = surface(world, worker);
+    expect(await s.started).toBe(true);
+    await frames(s, world, 2);
+    clock.vsync(); // frame 1 on the GPU, frame 2 waiting behind it
+    await settle();
+    expect(pacing(s).inFlight).toBe(2);
+
+    const release = gpu.hold();
+    gpu.devices[0]!.lose();
+    await settle();
+    expect(pacing(s).inFlight).toBe(0); // dropped
+    clock.vsync(); // the worker draws frame 2 while lost: answered dropped, and ignored
+    await settle();
+    expect(worker.answeredIds).toEqual([1, 2]); // both answered by the worker...
+    expect(pacing(s).presented).toBe(0); // ...and neither counted by the page
+    release();
+    await settle();
+    clock.holdGpu = false;
+    await frames(s, world, 1);
+    clock.vsync();
+    await settle();
+    expect(worker.sentIds).toEqual([1, 2, 3]);
+    expect(wholeOf(worker)).toEqual([1, 0, 1]);
+    expect(pacing(s)).toMatchObject({ presented: 3, inFlight: 0, status: STATUS_OK, instances: 6 });
+    expect(error).not.toHaveBeenCalled(); // STATUS_NO_DEVICE for a dropped frame is not a failure to say
+  });
+
+  it("after the worker's owner gives up (three failed requests), reads unavailable and builds nothing more, without replacing the worker", async () => {
+    const world = World.require();
+    const gpu = standInGpu();
+    const spawned: FakeWorker[] = [];
+    const s = surface(world, () => {
+      const w = new FakeWorker(null, workerClock(), gpu.gpu);
+      spawned.push(w);
+      return w;
+    });
+    expect(await s.started).toBe(true);
+    await frames(s, world, 1);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    gpu.state.failNext = 3;
+    gpu.devices[0]!.lose();
+    await vi.advanceTimersByTimeAsync(6_100); // the owner's requests: at once, after 1 s, after 5 s more
+    expect(Graphics.deviceState).toBe("unavailable");
+    for (let i = 0; i < 3; i++) {
+      page.t += 16;
+      s.sync(world);
+      s.render(world);
+      await vi.advanceTimersByTimeAsync(1);
+    }
+    expect(spawned[0]!.sentIds).toEqual([1]);
+    expect(spawned).toHaveLength(1);
+    expect(spawned[0]!.terminated).toBe(false);
+  });
+});
+
+describe("the core frame in a worker: a worker that dies or hangs (W5′)", { timeout: 60_000 }, () => {
+  /** A surface whose workers come from `make` (one call a worker), and the workers made. */
+  function spawning(world: World, make: (n: number) => FakeWorker, fallback = fakeFallback()): { s: WorkerSurface; workers: FakeWorker[]; fallback: ReturnType<typeof fakeFallback> } {
+    const workers: FakeWorker[] = [];
+    const s = surface(
+      world,
+      () => {
+        const w = make(workers.length);
+        workers.push(w);
+        return w;
+      },
+      fallback,
+    );
+    return { s, workers, fallback };
+  }
+
+  it("an error event or a message it cannot read: a new worker on a canvas laid over the page's, the World sent whole, ids going on", async () => {
+    const world = World.require();
+    scene();
+    const { s, workers } = spawning(world, () => new FakeWorker());
+    expect(await s.started).toBe(true);
+    await frames(s, world, 2);
+
+    workers[0]!.onerror!({ message: "RangeError: out of memory" });
+    expect(Graphics.deviceState).toBe("lost"); // until the new worker presents
+    expect(workers[0]!.terminated).toBe(true);
+    await settle();
+    expect(workers).toHaveLength(2);
+    expect(Graphics.deviceState).toBe("ready");
+    expect(saidOnce(warn, `stopped: its script failed: RangeError: out of memory: ${RESTART} (restart 1 of 3 in a row)`)).toBe(1);
+    // A canvas never handed over, laid over the page canvas, which stays the surface's (input listens to it).
+    const laid = canvases[1]!;
+    expect((workers[1]!.sent[1] as Extract<ToWorker, { type: "canvas" }>).canvas).toBe(laid.offscreen);
+    expect(container.children).toEqual([canvas, laid]);
+    expect(laid.style).toMatchObject({ pointerEvents: "none", position: "absolute", width: "800px", height: "450px" });
+    expect(laid.tabIndex).toBe(-1);
+    expect(laid.attributes["aria-hidden"]).toBe("true");
+    expect(s.surface).toBe(canvas as never);
+    expect(canvas.removed).toBe(false);
+
+    await frames(s, world, 2);
+    expect(workers[1]!.sentIds).toEqual([3, 4]); // never an id again
+    expect(wholeOf(workers[1]!)).toEqual([1, 0]); // the new worker's core is brought whole
+    expect(pacing(s)).toMatchObject({ restarts: 1, presented: 4, status: STATUS_OK, views: 2, instances: 6 });
+
+    workers[1]!.onmessageerror!({});
+    await settle();
+    expect(workers).toHaveLength(3);
+    expect(saidOnce(warn, `stopped: a message from it could not be read: ${RESTART} (restart 2 of 3 in a row)`)).toBe(1);
+    expect(laid.removed).toBe(true); // the last laid-over canvas went with its worker
+    expect(container.children).toEqual([canvas, canvases[2]]);
+    await frames(s, world, 1);
+    expect(workers[2]!.sentIds).toEqual([5]);
+    expect(wholeOf(workers[2]!)).toEqual([1]);
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it("a hang: no answer for as many page frames as a hang takes, while the page is shown, replaces the worker", async () => {
+    const world = World.require();
+    scene();
+    const stuck = new FakeWorkerClock();
+    stuck.holdGpu = true; // the first worker's GPU never says it is done
+    const { s, workers } = spawning(world, (n) => (n === 0 ? new FakeWorker(null, stuck) : new FakeWorker()));
+    expect(await s.started).toBe(true);
+    await frames(s, world, 2);
+    stuck.vsync();
+    await settle();
+    expect(pacing(s).inFlight).toBe(2);
+
+    quickFrames(s, world, HANG_FRAMES - 1);
+    await settle();
+    expect(workers).toHaveLength(1);
+    // A hidden page counts nothing (the worker draws nothing while hidden), and showing it starts the count again.
+    page.setHidden(true);
+    quickFrames(s, world, HANG_FRAMES);
+    page.setHidden(false);
+    quickFrames(s, world, HANG_FRAMES - 1);
+    await settle();
+    expect(workers).toHaveLength(1);
+    quickFrames(s, world, 1);
+    await settle();
+    expect(workers).toHaveLength(2);
+    expect(workers[0]!.terminated).toBe(true);
+    expect(saidOnce(warn, `did not answer its frames for ${HANG_FRAMES} page frames: ${RESTART}`)).toBe(1);
+    await frames(s, world, 1);
+    expect(workers[1]!.sentIds).toEqual([3]);
+    expect(wholeOf(workers[1]!)).toEqual([1]);
+    expect(pacing(s)).toMatchObject({ restarts: 1, presented: 3, inFlight: 0 });
+  });
+
+  it("restarts that keep failing: after three in a row the page draws, on a canvas laid over the page canvas, which keeps input", async () => {
+    const world = World.require();
+    const { s, workers, fallback } = spawning(world, (n) => (n === 0 ? new FakeWorker() : new FakeWorker({ type: "failed", stage: "start", reason: "no WebGPU adapter in the worker" })));
+    expect(await s.started).toBe(true);
+    await frames(s, world, 1);
+    workers[0]!.onerror!({ message: "lost" });
+    await settle();
+    await settle();
+    expect(workers).toHaveLength(4); // the first, and three that could not start
+    expect(saidOnce(warn, RESTART)).toBe(3);
+    expect(saidOnce(warn, "could not be started again (no WebGPU adapter in the worker), after 3 restarts in a row: this World's core frame draws on the page instead")).toBe(1);
+    // The page's own surface draws on a canvas never handed over, laid over the page canvas; the page canvas stays the
+    // surface's, in the page, so input (which listens to it) still reaches the World.
+    expect(fallback.made).toHaveLength(1);
+    const drawn = fallback.made[0] as unknown as FakeCanvas;
+    expect(drawn).not.toBe(canvas);
+    expect(drawn.offscreen).toBeNull();
+    expect(drawn.style.pointerEvents).toBe("none");
+    expect(container.children).toEqual([canvas, drawn]);
+    expect(s.surface).toBe(canvas as never);
+    expect(canvas.removed).toBe(false);
+    // The page canvas keeps its layout, and the canvas over it follows.
+    container.clientWidth = 640;
+    container.clientHeight = 360;
+    observed!();
+    expect([canvas.style.width, drawn.style.width]).toEqual(["640px", "640px"]);
+    s.sync(world);
+    s.render(world);
+    expect(fallback.calls).toEqual(["sync", "render"]);
+    s.dispose();
+    expect(fallback.calls.at(-1)).toBe("dispose");
+    expect([canvas.removed, drawn.removed]).toEqual([true, true]);
+  });
+
+  /** A worker whose messages cross in microtasks (a timer turn on Windows is milliseconds: 600 round trips would take seconds). */
+  class QuickWorker implements WorkerLike {
+    onmessage: ((event: { readonly data: unknown }) => void) | null = null;
+    onerror: ((event: unknown) => void) | null = null;
+    onmessageerror: ((event: unknown) => void) | null = null;
+    terminated = false;
+    private readonly core = new WorkerCore((m) => queueMicrotask(() => void (!this.terminated && this.onmessage?.({ data: m }))));
+    postMessage(message: ToWorker): void {
+      queueMicrotask(() => void (!this.terminated && this.core.handle(message)));
+    }
+    terminate(): void {
+      this.terminated = true;
+      void this.core.handle({ type: "dispose" });
+    }
+  }
+
+  it("a worker that lasted no longer counts toward the three in a row", async () => {
+    const world = World.require();
+    const workers: QuickWorker[] = [];
+    const s = surface(world, () => {
+      const w = new QuickWorker();
+      workers.push(w);
+      return w;
+    });
+    expect(await s.started).toBe(true);
+    for (let restart = 1; restart <= 4; restart++) {
+      workers.at(-1)!.onerror!({ message: `crash ${restart}` });
+      await settle();
+      // 600 frames answered (`HEALTHY_FRAMES`, ten seconds at 60 Hz): the count starts again.
+      if (restart === 2) {
+        const before = pacing(s).presented;
+        for (let i = 0; i < 600; i++) {
+          page.t += 16;
+          s.sync(world);
+          s.render(world);
+          for (let t = 0; t < 10; t++) await Promise.resolve(); // the frame to the worker, and its answer back
+        }
+        expect(pacing(s).presented - before).toBe(600); // each frame built and answered (ids one by one)
+      }
+    }
+    await settle();
+    expect(workers).toHaveLength(5);
+    expect(saidOnce(warn, "(restart 2 of 3 in a row)")).toBe(2); // the third and fourth crashes count from 1 again
+    expect(pacing(s).restarts).toBe(4);
   });
 });
