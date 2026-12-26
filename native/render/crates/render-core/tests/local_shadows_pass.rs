@@ -468,18 +468,20 @@ fn cleared(log: &render_null::DrawLog, target: &str) -> Vec<u32> {
 
 #[test]
 fn a_frame_whose_faces_exceed_the_graphs_room_clears_every_layer_it_does_not_draw() {
-    // a layer never drawn reads as lit (task C18): a spot, ten point lights and a spot want more rows on their arrays'
-    // first frame than the graph's 64 passes hold (whole faces in row order, as many as fit: the last spot's map and
+    // a layer never drawn reads as lit (task C18): a spot, 44 point lights and a spot want more rows on their arrays'
+    // first frame than the graph's 256 passes hold (whole faces in row order, as many as fit: the last spot's map and
     // the last point faces are left out); every layer the frame does not draw is cleared (a spot map to the far depth,
     // a point face to the farthest distance), and the plan draws it on a later frame
     let mut scene = Scene::with(|c| {
-        c.lights = 16;
-        c.passes = 128;
-        c.cascades = 128;
+        c.lights = 64;
+        c.passes = 400;
+        c.cascades = 320;
+        c.instances = 2048;
+        c.ranges = 2048;
     });
     scene.spot(SPOT_AT);
-    for i in 0..10 {
-        scene.point([i as f32 * 3.0, 3.0, 0.0]);
+    for i in 0..44 {
+        scene.point([i as f32 * 0.5, 3.0, 0.0]);
     }
     scene.spot([5.0, 10.0, 0.0]);
     let material = scene.opaque();
@@ -503,11 +505,11 @@ fn a_frame_whose_faces_exceed_the_graphs_room_clears_every_layer_it_does_not_dra
     };
     let (point_drawn, spot_drawn) = (drawn(POINT), drawn(SPOT));
     assert!(
-        point_drawn.len() + spot_drawn.len() < 62,
+        point_drawn.len() + spot_drawn.len() < 266,
         "the graph had no room for every face"
     );
     for (mut layers, done, count) in [
-        (cleared(&log, "point"), &point_drawn, 60u32),
+        (cleared(&log, "point"), &point_drawn, 264u32),
         (cleared(&log, "spot"), &spot_drawn, 2),
     ] {
         layers.extend(done);
@@ -529,7 +531,7 @@ fn a_frame_whose_faces_exceed_the_graphs_room_clears_every_layer_it_does_not_dra
         later.extend(labelled(&log, POINT).iter().map(|pass| point_layer(pass).1));
         later_spots.extend(labelled(&log, SPOT).iter().map(|pass| spot_layer(pass).1));
     }
-    for layer in 0..60 {
+    for layer in 0..264 {
         assert!(later.contains(&layer), "face {layer} drawn");
     }
     assert!(later_spots.contains(&1), "the last spot's map drawn");
