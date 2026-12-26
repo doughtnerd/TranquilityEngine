@@ -1,0 +1,440 @@
+//! Passes as data (task D8a; `api-and-models.md` section 2.2 and ruling R20, `architecture.md` section 10): a compute
+//! kernel or a full-screen draw declared once as a [`PassSpec`] (what it makes, what it binds, its targets, its
+//! steps and how each is sized, what it reads back), and run by [`SpecRun`] on the device's compute seam (CM3's seam
+//! S0b: `Device::compute_pass`, buffers as graph resources, `Device::readback_*`). A kernel's file holds its spec and
+//! its WGSL; it never makes a layout, a bind group, a pipeline description or a command list.
+//!
+//! # What a spec says, and which kernel needs it
+//!
+//! The shapes come from the kernels the core frame runs through it (the kinds' headers in `passes/kinds/`, and the
+//! TypeScript kernels they replace):
+//!
+//! | In the spec | Needed by |
+//! |---|---|
+//! | Several [`Step`]s of one module, each an entry point with its own size | the depth pyramid (a copy and eight reductions, `visibility/gpuCulling.ts`), the instance cull (`clear`, `main`, `spread`) |
+//! | [`Dispatch::Fixed`], [`Dispatch::Count`], [`Dispatch::Size`] | pyramid levels (fixed), instance and cluster counts (a count a frame), a view's pixels |
+//! | [`Dispatch::Indirect`], with a stride a repetition | cluster culling: the sizes an earlier pass wrote, one record a view |
+//! | Storage buffers read, written, read and written; uniform blocks; a sampled texture | every kernel; the pyramid samples the depth |
+//! | A step a repetition, a dynamic offset a repetition ([`Binding::stride`]), the repetition's own graph view ([`Source::GraphOfView`]) | ruling R112: one pass whatever the view count, a dispatch a view inside it |
+//! | [`Source::Given`] | skinning: a mesh's joint and weight streams and the palette are not graph resources |
+//! | History and persistent buffers ([`Create`]) | the cull reads the pyramid of the frame before |
+//! | [`Readback`], at most a few on their way | cluster and cull counters, a frame or more late |
+//! | [`Work::Fullscreen`] with [`Target`]s | post effects and resolves; a draw that reads what a kernel wrote |
+//!
+//! Not here, because the device has no binding for it yet: storage textures (the kernels of CM3 write buffers).
+//!
+//! # A spec's graph passes
+//!
+//! At most three, whatever the view count (R112): its uploads ([`PassSpec::uploads`]; the graph lets no pass write a
+//! buffer from memory and read it), its work, and its readbacks (a readback is of what an earlier pass wrote). All
+//! three carry the spec's name. [`PassSpec::passes`] is the count a kind adds to its `passes_wanted`.
+//!
+//! # Pipelines
+//!
+//! A step is one pipeline: key [`PassSpec::first_key`] + its index in the kind's own range ([`PassSpec::keys`]), all
+//! of one module (the spec's text, with [`FULLSCREEN_VERTEX`] before it for a full-screen spec). The kind forwards
+//! its `pipeline_*` methods to the spec ([`PassSpec::module_text`], [`PassSpec::label`], [`PassSpec::is_compute`])
+//! and to the run ([`SpecRun::describe_compute`], [`SpecRun::describe`]), which holds the layout.
+
+use alloc::string::String;
+
+use render_device::{
+    Blend, ColorLoad, CompareFunction, FilterMode, TextureFormat, TextureSampleType,
+    TextureViewDimension,
+};
+
+use super::{BufferDecl, BufferRange, PassKind, Phase, TextureDecl};
+use crate::gpu::Label;
+use crate::pipeline::keys;
+
+mod run;
+
+pub use run::{Args, Given, Repeat, SpecRun, Stats};
+
+/// The bindings a spec has at most (the bind-group cache's entries are 16).
+pub const BINDINGS_MOST: usize = 12;
+/// The steps a spec has at most.
+pub const STEPS_MOST: usize = 16;
+/// The colour targets a full-screen spec has at most.
+pub const TARGETS_MOST: usize = 4;
+/// The readbacks a spec has at most, and the requests of one on their way at most.
+pub const READBACKS_MOST: usize = 4;
+pub const IN_FLIGHT_MOST: usize = 4;
+/// The buffers a kind gives a spec at most ([`Source::Given`]).
+pub const GIVEN_MOST: usize = 8;
+/// The counters of a repetition ([`Repeat::counts`]) and the row counts of a frame ([`Args::rows`]).
+pub const COUNTERS: usize = 4;
+pub const ROWS: usize = 4;
+
+/// The vertex stage of a full-screen spec, which the runner puts before the spec's text: one triangle over the whole
+/// target, `uv` 0 to 1 from the top left.
+pub const FULLSCREEN_VERTEX: &str = "struct FullscreenOut {
+    @builtin(position) position: vec4f,
+    @location(0) uv: vec2f,
+}
+
+@vertex
+fn vs_fullscreen(@builtin(vertex_index) index: u32) -> FullscreenOut {
+    let x = f32((index << 1u) & 2u);
+    let y = f32(index & 2u);
+    var out: FullscreenOut;
+    out.position = vec4f(x * 2.0 - 1.0, 1.0 - y * 2.0, 0.0, 1.0);
+    out.uv = vec2f(x, y);
+    return out;
+}
+";
+
+/// What a spec's work is on the device.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Work {
+    /// A compute pass: each step a dispatch of its entry point.
+    Compute,
+    /// A render pass into [`PassSpec::targets`]: each step one triangle over the target, drawn with its fragment
+    /// entry point.
+    Fullscreen,
+}
+
+/// Where a spec's work runs in the frame's order.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Place {
+    /// Where the pass declared before it does: for a kind, before the module its `setup` was called for.
+    Here,
+    /// In a phase, after the phase's kinds.
+    Phase(Phase),
+    /// As one of the frame's pass kinds.
+    Kind(PassKind),
+    /// After the pass of this name.
+    After(&'static str),
+}
+
+/// Where a binding's resource comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    /// The frame's instance of a graph resource (view 0).
+    Graph(&'static str),
+    /// The instance of a graph resource in the repetition's graph view ([`Repeat::view`]), the frame's where that
+    /// view has none: a camera with its own targets has its own depth.
+    GraphOfView(&'static str),
+    /// A buffer the kind gives each frame ([`Args::given`], by index): one the graph does not hold (a mesh's stream,
+    /// a buffer of the host's). The kind keeps it alive and ordered; the graph knows nothing of it.
+    Given(u8),
+}
+
+/// How a binding is used.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Bind {
+    /// `var<uniform>`.
+    Uniform,
+    /// `var<storage, read>`.
+    StorageRead,
+    /// `var<storage, read_write>`, written without being read first: what it does not write keeps what it held.
+    StorageWrite,
+    /// `var<storage, read_write>`, read and written: an earlier pass (or frame) wrote it.
+    StorageReadWrite,
+    /// A sampled texture (`textureLoad`, or `textureSample` with a [`Bind::Sampler`]).
+    Texture {
+        sample: TextureSampleType,
+        dimension: TextureViewDimension,
+    },
+    /// A sampler the runner makes, clamped to the edge. It has no source ([`Binding::source`] is ignored).
+    Sampler {
+        filter: FilterMode,
+        compare: Option<CompareFunction>,
+    },
+}
+
+impl Bind {
+    /// Whether it binds a buffer.
+    pub const fn is_buffer(&self) -> bool {
+        matches!(
+            self,
+            Bind::Uniform | Bind::StorageRead | Bind::StorageWrite | Bind::StorageReadWrite
+        )
+    }
+}
+
+/// One binding of the spec's bind group (group 0). In binding order.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Binding {
+    pub binding: u32,
+    pub source: Source,
+    pub bind: Bind,
+    /// The bytes of a buffer it binds, from the buffer's start (or from the repetition's offset); 0: the whole
+    /// buffer, which a binding with a stride cannot say.
+    pub size: u64,
+    /// Bytes between one repetition's part of the buffer and the next's: repetition `n` binds from byte `n * stride`
+    /// (a dynamic offset, so every repetition shares one bind group). 0: every repetition binds the same bytes.
+    pub stride: u64,
+}
+
+impl Binding {
+    /// A binding of the whole of `source`.
+    pub const fn new(binding: u32, source: Source, bind: Bind) -> Self {
+        Binding {
+            binding,
+            source,
+            bind,
+            size: 0,
+            stride: 0,
+        }
+    }
+
+    /// Binds `size` bytes, repetition `n` from byte `n * stride`.
+    pub const fn each(mut self, size: u64, stride: u64) -> Self {
+        self.size = size;
+        self.stride = stride;
+        self
+    }
+
+    /// A sampler at `binding`.
+    pub const fn sampler(binding: u32, filter: FilterMode, compare: Option<CompareFunction>) -> Self {
+        Binding::new(binding, Source::Given(0), Bind::Sampler { filter, compare })
+    }
+}
+
+/// How a step is sized.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Dispatch {
+    /// These workgroups.
+    Fixed([u32; 3]),
+    /// A workgroup for every `per_group` items of the repetition's counter `counter` ([`Repeat::counts`]), rounded
+    /// up, in x. None for a count of 0: the step is left out of that repetition.
+    Count { counter: u8, per_group: u32 },
+    /// A workgroup for every `divisor` texels of the repetition's size ([`Repeat::size`]) in x and in y, rounded up.
+    Size { divisor: [u32; 2] },
+    /// The counts an earlier pass wrote into `source`: repetition `n` reads the three words at byte
+    /// `offset + n * stride`.
+    Indirect {
+        source: Source,
+        offset: u64,
+        stride: u64,
+    },
+    /// A full-screen spec's step: one triangle.
+    Draw,
+}
+
+/// One step: an entry point of the spec's module and how it is sized. A compute spec's is `@compute`; a full-screen
+/// spec's is `@fragment` and its dispatch is [`Dispatch::Draw`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Step<'a> {
+    pub entry: &'a str,
+    pub dispatch: Dispatch,
+}
+
+/// What a spec makes this frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Made {
+    /// A buffer of a size known when the spec is written.
+    Buffer(BufferDecl),
+    /// A buffer of `each.size` bytes a row, for the frame's row count `rows` ([`Args::rows`], by index; at least
+    /// one row): its usage and lifetime are `each`'s.
+    Rows { each: BufferDecl, rows: u8 },
+    Texture(TextureDecl),
+}
+
+/// A graph resource the spec makes ([`Made`]): a frame's, a history's or a persistent one, by its declaration.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Create {
+    pub name: &'static str,
+    pub made: Made,
+}
+
+/// A colour target of a full-screen spec: a graph texture, its format (the pipeline's), and how the pass begins and
+/// ends it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Target {
+    pub name: &'static str,
+    pub format: TextureFormat,
+    pub load: ColorLoad,
+    pub store: bool,
+    pub blend: Option<Blend>,
+}
+
+/// Bytes of a graph buffer the spec reads back after its work, when the work ran: answered a later frame
+/// ([`SpecRun::answers`]). At most `in_flight` requests of it are on their way at once (1 to [`IN_FLIGHT_MOST`]), so
+/// a slow platform never fills the device's ring: a frame that finds them all pending asks nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Readback {
+    pub name: &'static str,
+    pub range: BufferRange,
+    pub in_flight: u8,
+}
+
+/// A pass, declared once. The module's notes say what each part is for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PassSpec<'a> {
+    /// Its graph passes' name, and the first part of its objects' labels. No `/`.
+    pub name: &'static str,
+    /// Its device pass's label, `<pass>/<feature>/<asset-or-view>`.
+    pub label: &'a str,
+    /// The range of pipeline keys its kind has (`Kind::KEYS`), and its first key in it: step `n` is key
+    /// `first_key + n`. At most `0xFFF`.
+    pub keys: u8,
+    pub first_key: u32,
+    /// The name its device pass is timed under (`render_abi::tables::pass_name`, the kind's `PASS_NAME`); 0: not
+    /// timed.
+    pub timing: u32,
+    pub work: Work,
+    pub place: Place,
+    pub creates: &'a [Create],
+    /// Graph buffers the kind writes from memory before the work ([`SpecRun::write`]).
+    pub uploads: &'a [&'static str],
+    pub bindings: &'a [Binding],
+    pub targets: &'a [Target],
+    pub steps: &'a [Step<'a>],
+    pub readbacks: &'a [Readback],
+    /// The WGSL of its steps' entry points and their bindings (group 0).
+    pub module: &'a str,
+}
+
+impl<'a> PassSpec<'a> {
+    /// A compute spec with nothing in it: the base of a spec written as a constant
+    /// (`PassSpec { steps: &[..], ..PassSpec::compute(..) }`).
+    pub const fn compute(name: &'static str, label: &'a str, keys: u8) -> Self {
+        PassSpec {
+            name,
+            label,
+            keys,
+            first_key: 1,
+            timing: 0,
+            work: Work::Compute,
+            place: Place::Here,
+            creates: &[],
+            uploads: &[],
+            bindings: &[],
+            targets: &[],
+            steps: &[],
+            readbacks: &[],
+            module: "",
+        }
+    }
+
+    /// [`Self::compute`] for a full-screen spec.
+    pub const fn fullscreen(name: &'static str, label: &'a str, keys: u8) -> Self {
+        let mut spec = PassSpec::compute(name, label, keys);
+        spec.work = Work::Fullscreen;
+        spec
+    }
+
+    /// The graph passes the spec declares in a frame: its uploads', its work's, its readbacks'.
+    pub const fn passes(&self) -> usize {
+        1 + (!self.uploads.is_empty()) as usize + (!self.readbacks.is_empty()) as usize
+    }
+
+    /// Whether the spec is one the runner can run: its counts inside the limits, its bindings in binding order, its
+    /// steps of its work, its targets a full-screen spec's. A spec that is not declares nothing and its `execute`
+    /// answers `BadArgument`.
+    pub fn is_valid(&self) -> bool {
+        let counts = !self.steps.is_empty()
+            && self.steps.len() <= STEPS_MOST
+            && self.bindings.len() <= BINDINGS_MOST
+            && self.targets.len() <= TARGETS_MOST
+            && self.readbacks.len() <= READBACKS_MOST
+            && self.first_key <= 0xFFF
+            && !self.name.is_empty()
+            && !self.name.contains('/');
+        let ordered = self
+            .bindings
+            .windows(2)
+            .all(|pair| pair[0].binding < pair[1].binding);
+        let bindings = self.bindings.iter().all(|binding| {
+            let given = match binding.source {
+                Source::Given(at) => usize::from(at) < GIVEN_MOST,
+                _ => true,
+            };
+            let ranged = binding.stride == 0 || (binding.size != 0 && binding.bind.is_buffer());
+            let sourced = binding.bind.is_buffer()
+                || !matches!(binding.source, Source::Given(_))
+                || matches!(binding.bind, Bind::Sampler { .. });
+            given && ranged && sourced
+        });
+        let steps = self.steps.iter().all(|step| {
+            let fits = match (self.work, step.dispatch) {
+                (Work::Fullscreen, Dispatch::Draw) => true,
+                (Work::Fullscreen, _) | (Work::Compute, Dispatch::Draw) => false,
+                (Work::Compute, Dispatch::Count { counter, per_group }) => {
+                    usize::from(counter) < COUNTERS && per_group != 0
+                }
+                (Work::Compute, Dispatch::Size { divisor }) => !divisor.contains(&0),
+                (Work::Compute, Dispatch::Indirect { source, offset, stride }) => {
+                    !matches!(source, Source::Given(at) if usize::from(at) >= GIVEN_MOST)
+                        && offset.is_multiple_of(4)
+                        && stride.is_multiple_of(4)
+                }
+                (Work::Compute, Dispatch::Fixed(_)) => true,
+            };
+            fits && !step.entry.is_empty()
+        });
+        let targets = match self.work {
+            Work::Compute => self.targets.is_empty(),
+            Work::Fullscreen => !self.targets.is_empty(),
+        };
+        let readbacks = self
+            .readbacks
+            .iter()
+            .all(|readback| (1..=IN_FLIGHT_MOST).contains(&usize::from(readback.in_flight)));
+        let rows = self.creates.iter().all(|create| match create.made {
+            Made::Rows { rows, .. } => usize::from(rows) < ROWS,
+            _ => true,
+        });
+        counts && ordered && bindings && steps && targets && readbacks && rows
+    }
+
+    /// The key of step `step`; `None` for a step the spec has not.
+    pub fn key(&self, step: usize) -> Option<u32> {
+        if step >= self.steps.len() {
+            return None;
+        }
+        keys::key_in(self.keys, self.first_key + step as u32)
+    }
+
+    /// The step `key` is the pipeline of; `None` for a key that is not one of the spec's (another spec's of the
+    /// kind, another range's).
+    pub fn step_of(&self, key: u32) -> Option<usize> {
+        if keys::range_of(key) != self.keys {
+            return None;
+        }
+        let step = keys::local(key).checked_sub(self.first_key)? as usize;
+        (step < self.steps.len()).then_some(step)
+    }
+
+    /// `Kind::pipeline_module_key` for the spec's keys: every step is of the one module.
+    pub fn module_key(&self, key: u32) -> Option<u64> {
+        self.step_of(key).map(|_| u64::from(self.first_key))
+    }
+
+    /// `Kind::pipeline_module_text`: the spec's text into `text` when `key` is one of its steps' (a full-screen
+    /// spec's after [`FULLSCREEN_VERTEX`]); false, and nothing written, for any other key.
+    pub fn module_text(&self, key: u32, text: &mut String) -> bool {
+        if self.step_of(key).is_none() || self.module.is_empty() {
+            return false;
+        }
+        if self.work == Work::Fullscreen {
+            text.push_str(FULLSCREEN_VERTEX);
+        }
+        text.push_str(self.module);
+        true
+    }
+
+    /// `Kind::pipeline_label`: `<name>/kernel/<entry>` (`<name>/draw/<entry>` for a full-screen spec); `None` for a
+    /// key that is not the spec's.
+    pub fn label(&self, key: u32) -> Option<Label<'a>> {
+        let step = self.step_of(key)?;
+        let feature = match self.work {
+            Work::Compute => "kernel",
+            Work::Fullscreen => "draw",
+        };
+        Some(Label::new(self.name, feature, self.steps[step].entry))
+    }
+
+    /// `Kind::pipeline_is_compute`: whether `key` is a step of this spec and the spec is a compute one.
+    pub fn is_compute(&self, key: u32) -> bool {
+        self.work == Work::Compute && self.step_of(key).is_some()
+    }
+
+    /// The channel readback `index` of the spec is asked under: the kind's range, the spec's first key and the
+    /// index, below 2^31 (the passes' half of the channels; the host's are above).
+    pub const fn channel(&self, index: usize) -> u32 {
+        ((self.keys as u32) << 16) | ((self.first_key & 0xFFF) << 4) | (index as u32 & 0xF)
+    }
+}
