@@ -282,6 +282,13 @@ export interface CoreHostOptions {
    * unit tests and headless runs. Each build has its own core, so a host of each may live at once.
    */
   readonly device?: CoreDevice;
+  /**
+   * The host serves the core frame (ADR 0834, `Graphics.renderCore.frame`; `frame/CoreSurface.ts`), which draws the
+   * whole frame itself, rather than Babylon's: the three hybrid switches (`extraction`, `casterFeed`, `cascades`) are
+   * then ignored, as ADR 0834 decision 6 has it: no frame flag is set from them and no missing feed of theirs is said.
+   * The core frame's own flag (layout revision 8, task C16) is set here once declared. Default false.
+   */
+  readonly wholeFrame?: boolean;
 }
 
 /** See the file's header. */
@@ -312,7 +319,7 @@ export class CoreHost {
     const status = memory.call.core_init(config, CORE_CONFIG.stride);
     if (status !== STATUS_OK) throw new Error(`The render core did not start: core_init returned status ${status}.`);
     slot.released = new Promise((done) => (slot.release = done));
-    return (slot.current = new CoreHost(feeds, memory, device));
+    return (slot.current = new CoreHost(feeds, memory, device, options.wholeFrame === true));
   }
 
   /** The scene's rows: tables 1 to 5. */
@@ -392,6 +399,8 @@ export class CoreHost {
     readonly memory: CoreMemory,
     /** The module's build this host's core runs on: which attach gives it a device. */
     readonly device: CoreDevice,
+    /** The host serves the core frame and ignores the hybrid switches (`CoreHostOptions.wholeFrame`). */
+    private readonly wholeFrame: boolean,
   ) {
     this.meshes = new MeshWriter(memory, this.open);
     this.handles = new Handles(memory);
@@ -441,7 +450,7 @@ export class CoreHost {
       this.summary.refused = true;
       return this.summary;
     }
-    for (let p = 0; p < PARTS.length; p++) if (renderCoreSwitches[PARTS[p]!] && !has(feeds, PARTS[p]!)) this.notBuilt(PARTS[p]!);
+    if (!this.wholeFrame) for (let p = 0; p < PARTS.length; p++) if (renderCoreSwitches[PARTS[p]!] && !has(feeds, PARTS[p]!)) this.notBuilt(PARTS[p]!);
     let threw = false;
     if (this.beginFrame(c, s)) {
       try {
@@ -546,11 +555,13 @@ export class CoreHost {
     writeHeader(data, settingsAt, FRAME_SETTINGS);
     const f = FRAME_SETTINGS.fields;
     let flags = settings.fullResync ? FRAME_FLAGS.FULL_RESYNC : 0;
-    if (renderCoreSwitches.extraction) flags |= FRAME_FLAGS.EXTRACTION;
-    if (renderCoreSwitches.casterFeed) flags |= FRAME_FLAGS.CASTER_FEED;
-    if (renderCoreSwitches.cascades) flags |= FRAME_FLAGS.CASCADES;
+    // The core frame ignores the hybrid switches (ADR 0834 decision 6): its own flag comes with layout revision 8 (C16).
+    const hybrid = !this.wholeFrame;
+    if (hybrid && renderCoreSwitches.extraction) flags |= FRAME_FLAGS.EXTRACTION;
+    if (hybrid && renderCoreSwitches.casterFeed) flags |= FRAME_FLAGS.CASTER_FEED;
+    if (hybrid && renderCoreSwitches.cascades) flags |= FRAME_FLAGS.CASCADES;
     // The stages the feeds asked for since the last beginFrame: theirs to read while extraction is on (ADR 0829).
-    if (renderCoreSwitches.extraction) flags |= this.stages;
+    if (hybrid && renderCoreSwitches.extraction) flags |= this.stages;
     this.stages = 0;
     data.setUint32(settingsAt + f.frame.offset, settings.frame, true);
     data.setUint32(settingsAt + f.flags.offset, flags, true);

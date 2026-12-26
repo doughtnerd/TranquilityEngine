@@ -1,0 +1,536 @@
+/**
+ * @internal The core frame's drawing surface (ADR 0834; `docs/design/0827-render-core/core-frame.md` §2): a World's
+ * `RenderSurface` drawn wholly by the render core, on the core's own device, with Babylon.js nowhere on its path.
+ * `createRenderSurface` makes it for a game World made while `Graphics.renderCore.frame` is on.
+ *
+ * **Light at module scope.** Like `BabylonSurface`, this file holds the canvas and its layout and loads the rest when
+ * it starts: the core's host and module, the device's owner, the hooks and the render host are imported on demand,
+ * so a page with the switch off loads nothing of the core frame but this file's code.
+ *
+ * **Starting** (`started`): the device's owner (`gpu/DeviceOwner.ts`, every adapter feature and its limits, no guest),
+ * followed by `Graphics.deviceState` (`followDeviceOwner`); the core (`CoreHost.create`, a host that serves the whole
+ * frame) attached to it (`attachCore`); the canvas attached as the core's present surface; the render host made and
+ * the hooks' parts made (`hooks.ts`). Resolves true once the device and the core are attached; false, with one console
+ * error, when the device or the core cannot be had. A `"null"` device (`CoreSurfaceOptions.device`, ADR 0540) runs the
+ * core's null-device build instead of a GPU, for unit tests and headless runs.
+ *
+ * **A frame**: `sync` runs the row writers; `render` runs the core's frame (`CoreHost.frame`: the writers prepare,
+ * `frame_begin`, write, `plan`, apply), the presenter, `execute_frame` on the present surface, then the frame stats
+ * (`hooks.ts` says each step). **Seam T12:** until the tasks of CM1 land the core frame draws nothing; the surface
+ * says so once on the console.
+ *
+ * **A lost device** is the core's alone (ADR 0834 decision 8): while the owner's state is not `"ready"` no frame runs;
+ * when a replacement is ready the core is attached to it and the present surface made again.
+ *
+ * Imports nothing of Babylon and nothing under `render/babylon/` (`src/engine/tests/coreFramePath.test.ts`).
+ */
+import type { Component } from "../../../core/Component";
+import { SHADOW_MAP_SIZE } from "../../../core/graphics";
+import type { ProjectSettings } from "../../../core/settings";
+import type { World, WorldKind } from "../../../core/World";
+import type { WarmContent } from "../../../scene/warmUp";
+import { CanvasCssSize } from "../../canvasCssSize";
+import { fitCanvas } from "../../canvasFit";
+import { deviceReportOf, followDeviceOwner } from "../../deviceState";
+import { ViewportHandle, type EditorViewport } from "../../editorViewport";
+import type { SurfaceHandle } from "../../feature/surfaceHandle";
+import { Graphics } from "../../Graphics";
+import { renderSpace } from "../../renderOrigin";
+import type { RenderPolicyPort } from "../../renderPolicy";
+import { appliedPixelRatio, noRenderDiagnostics, type ObjectCounts, type PixelGrid, type ReadinessReport, type RenderDiagnostics, type RenderSurface } from "../../RenderSurface";
+import { surfaceOf } from "../../webSurface";
+import type { CoreDevice, CoreHost, FrameCapacities, FrameInputs, PlanResult } from "../CoreHost";
+import type { CoreFeed } from "../feeds";
+import type { DeviceProvider } from "../gpu/DeviceOwner";
+import type { CannotDraw } from "./cannotDraw";
+import type { CoreRenderHost } from "./CoreRenderHost";
+import type { CoreFrameContext, CoreFramePart, DrawsPart, FrameStatsPart, HookSource, Presenter, RowWriter, WarmWait } from "./hooks";
+
+/** How a core surface is made. */
+export interface CoreSurfaceOptions {
+  /**
+   * The core's backend (`CoreMemory.ts`'s `CoreDevice`): `"gpu"` (the default; what `createRenderSurface` makes) draws
+   * on a WebGPU device the surface's owner makes; `"null"` runs the core's null-device build, which draws nothing and
+   * logs its draws, for unit tests and headless runs: no device is made or followed.
+   */
+  readonly device?: CoreDevice;
+}
+
+/** The core's status for a call that did what it was asked (`STATUS_OK`). */
+const OK = 0;
+/** What the frame stats are told `execute_frame` returned on a frame it did not run. */
+const NOT_RUN = -1;
+/** The row tables a loader's counts reserve (`ROW_TABLE_IDS`): drawables, meshes, submeshes, materials. */
+const TABLE_DRAWABLE = 1, TABLE_MESH = 3, TABLE_SUBMESH = 4, TABLE_MATERIAL = 5;
+/** A game World on the core frame has no renderer policy to steer (the editor's play mode sets none it reads yet). */
+const NO_POLICY: RenderPolicyPort = { setPolicy() {} };
+
+/** The core frame's `RenderSurface`: see the file's header. */
+export class CoreSurface implements RenderSurface {
+  /** What the World draws on: the page canvas this surface owns, as the web host's handle (`webSurface.ts`). */
+  readonly surface: SurfaceHandle;
+  /** Resolves once the device and the core are attached (true), or could not be (false, said once on the console). */
+  readonly started: Promise<boolean>;
+
+  private readonly canvas: HTMLCanvasElement;
+  private readonly resizeObserver: ResizeObserver;
+  private readonly cssSize: CanvasCssSize;
+  private readonly fill: boolean;
+  private readonly device: CoreDevice;
+  private disposed = false;
+  private appliedQuality = -1;
+  private pixelRatio = 1;
+  private grid: PixelGrid = { width: 0, height: 0, pixelRatio: 1 };
+  private owner: World | null = null;
+  private viewport: ViewportHandle | null = null;
+
+  /** The core, once started; null before, after a failed start and after `dispose`. */
+  private host: CoreHost | null = null;
+  /** The device's owner (`"gpu"` only). */
+  private provider: DeviceProvider | null = null;
+  /** The core has a device to draw on: false before the attach and while the owner's device is lost. */
+  private attached = false;
+  /** The present surface's handle (`CoreHost.presentAttach`); 0 while none (and always until task D23). */
+  private presentSurface = 0;
+  /** Drawing-buffer pixels the present surface was last sized to. */
+  private bufferWidth = 0;
+  private bufferHeight = 0;
+  private renderHost: CoreRenderHost | null = null;
+  private cannotDraw: CannotDraw | null = null;
+  private rowWriters: RowWriter[] = [];
+  private presenter: Presenter | null = null;
+  private frameStats: FrameStatsPart | null = null;
+  private warmWait: WarmWait | null = null;
+  private draws: DrawsPart | null = null;
+  /** The parts whose throw was already said (`said`). */
+  private readonly partsSaid = new Set<object>();
+  /** "The core frame draws nothing yet" was said for this surface (seam T12). */
+  private nothingSaid = false;
+  private readonly clock = { frame: 0, dt: 0, time: 0, origin: [0, 0, 0] };
+
+  /** The one feed the core's host runs each frame: the row writers' steps around `frame_begin` and `plan`. */
+  private readonly feed: CoreFeed = {
+    part: null,
+    prepare: (_host: CoreHost, capacities: FrameCapacities, settings: FrameInputs) => {
+      const writers = this.rowWriters;
+      for (let i = 0; i < writers.length; i++) {
+        const w = writers[i]!;
+        if (!w.prepare) continue;
+        try {
+          w.prepare(capacities, settings);
+        } catch (err) {
+          this.said(w, "row writer's prepare", err);
+        }
+      }
+    },
+    write: () => {
+      const writers = this.rowWriters;
+      for (let i = 0; i < writers.length; i++) {
+        const w = writers[i]!;
+        if (!w.write) continue;
+        try {
+          w.write();
+        } catch (err) {
+          this.said(w, "row writer's write", err);
+        }
+      }
+    },
+    apply: (_host: CoreHost, summary: PlanResult) => {
+      const writers = this.rowWriters;
+      for (let i = 0; i < writers.length; i++) {
+        const w = writers[i]!;
+        if (!w.apply) continue;
+        try {
+          w.apply(summary);
+        } catch (err) {
+          this.said(w, "row writer's apply", err);
+        }
+      }
+    },
+    detach: () => {},
+  };
+
+  constructor(
+    private readonly container: HTMLElement,
+    private readonly settings: ProjectSettings,
+    kind: WorldKind = "runtime",
+    options: CoreSurfaceOptions = {},
+  ) {
+    this.canvas = document.createElement("canvas");
+    this.surface = surfaceOf(this.canvas);
+    this.canvas.tabIndex = 0;
+    this.canvas.style.display = "block";
+    this.canvas.style.outline = "none";
+    this.canvas.style.touchAction = "none";
+    container.appendChild(this.canvas);
+    this.cssSize = new CanvasCssSize(this.canvas);
+    // As Babylon's surface: editor Worlds fill their panel; games keep the reference aspect ratio, letterboxed.
+    this.fill = kind === "editor";
+    this.device = options.device ?? "gpu";
+    this.resizeObserver = new ResizeObserver(() => this.resize());
+    this.resizeObserver.observe(container);
+    this.resize();
+    this.started = this.start();
+  }
+
+  /** See the file's header, "Starting". */
+  private async start(): Promise<boolean> {
+    let host: CoreHost | null = null;
+    try {
+      const [{ CoreHost }, { createDeviceProvider }, { coreFrameHooks }, { CannotDraw }, { CoreRenderHost }] = await Promise.all([
+        import("../CoreHost"),
+        import("../gpu/DeviceOwner"),
+        import("./hooks"),
+        import("./cannotDraw"),
+        import("./CoreRenderHost"),
+      ]);
+      const hooks = coreFrameHooks();
+      // The parts' code loads while the device and the core are made.
+      const sources = Promise.all([
+        Promise.all(hooks.rowWriters.map((s) => this.resolve(s))),
+        this.resolve(hooks.presenter),
+        this.resolve(hooks.frameStats),
+        this.resolve(hooks.warmWait),
+        this.resolve(hooks.draws),
+      ]);
+      if (this.device === "gpu") {
+        try {
+          this.provider = await createDeviceProvider();
+        } catch (err) {
+          console.error("[myco] Graphics.renderCore.frame is on, and WebGPU gave no device for the core frame: this World draws nothing.", err);
+          return false;
+        }
+        if (this.disposed) return this.stop();
+        followDeviceOwner(this, this.provider);
+      }
+      const core = (host = await CoreHost.create([this.feed], { device: this.device, wholeFrame: true }));
+      if (this.disposed) {
+        core.dispose();
+        return this.stop();
+      }
+      this.host = core;
+      const provider = this.provider;
+      const status = provider ? await provider.attachCore((device, queue) => core.attachDevice(device, queue)) : core.attachNullDevice();
+      if (this.disposed) return this.stop();
+      if (status !== OK) throw new Error(`the core's device attach returned status ${status}`);
+      this.attached = true;
+      provider?.onStateChange((state) => this.deviceState(state));
+
+      const cannotDraw = (this.cannotDraw = new CannotDraw());
+      // The moment Babylon's renderer makes its feature host and hands it to the render features (task F2 loads them).
+      const renderHost = (this.renderHost = new CoreRenderHost({ core, settings: this.settings, cannotDraw, pixelGrid: () => this.pixelGrid(), world: () => this.owner }));
+      const context: CoreFrameContext = { host: core, renderHost, cannotDraw, settings: this.settings, pixelGrid: () => this.pixelGrid() };
+      const [rowWriters, presenter, frameStats, warmWait, draws] = await sources;
+      if (this.disposed) return this.stop();
+      this.rowWriters = rowWriters.flatMap((f) => this.make(f, context) ?? []);
+      this.presenter = this.make(presenter, context);
+      this.frameStats = this.make(frameStats, context);
+      this.warmWait = this.make(warmWait, context);
+      this.draws = this.make(draws, context);
+      this.attachPresent();
+      this.applyQuality();
+      return true;
+    } catch (err) {
+      console.error("[myco] Graphics.renderCore.frame is on, and the render core could not start for this World: it draws nothing.", err);
+      if (host && this.host !== host) host.dispose();
+      this.stop();
+      return false;
+    }
+  }
+
+  /** A slot's source resolved, or null for an empty slot or one whose source threw (said once). */
+  private async resolve<F>(source: HookSource<F> | null): Promise<F | null> {
+    if (!source) return null;
+    try {
+      return await source();
+    } catch (err) {
+      this.said(source, "hook's module", err);
+      return null;
+    }
+  }
+
+  /** A part made by `factory` for this surface, or null for none or a factory that threw (said once). */
+  private make<P extends CoreFramePart>(factory: ((context: CoreFrameContext) => P) | null, context: CoreFrameContext): P | null {
+    if (!factory) return null;
+    try {
+      return factory(context);
+    } catch (err) {
+      this.said(factory, "hook's factory", err);
+      return null;
+    }
+  }
+
+  /** Says once for `part` that its `step` threw: the frame goes on without that step. */
+  private said(part: object, step: string, err: unknown): void {
+    if (this.partsSaid.has(part)) return;
+    this.partsSaid.add(part);
+    console.error(`[myco] the core frame's ${step} threw: the frame goes on without it. Said once for this part:`, err);
+  }
+
+  /** The owner's device changed state: frames stop while it is lost, and the core follows a replacement. */
+  private deviceState(state: DeviceProvider["state"]): void {
+    if (state !== "ready") {
+      // The core's present surface went with the device it was made on.
+      const presenter = this.presenter, surface = this.presentSurface;
+      this.attached = false;
+      this.presentSurface = 0;
+      if (surface !== 0 && presenter?.released) {
+        try {
+          presenter.released(surface);
+        } catch (err) {
+          this.said(presenter, "presenter's released", err);
+        }
+      }
+      return;
+    }
+    const host = this.host, provider = this.provider;
+    if (!host || !provider || this.disposed) return;
+    void provider.attachCore((device, queue) => host.attachDevice(device, queue)).then(
+      (status) => {
+        if (this.disposed || this.host !== host || status !== OK) return;
+        this.attached = true;
+        this.attachPresent();
+      },
+      () => {}, // lost again before the attach: the owner's next "ready" tries again
+    );
+  }
+
+  /** Attaches the canvas as the core's present surface and sizes it (0 until task D23: nothing to size). */
+  private attachPresent(): void {
+    const host = this.host;
+    if (!host) return;
+    this.presentSurface = host.presentAttach(this.canvas);
+    this.bufferWidth = this.bufferHeight = 0;
+    this.configurePresent();
+  }
+
+  /** Sizes the present surface to the canvas's drawing buffer when it changed. */
+  private configurePresent(): void {
+    const host = this.host, surface = this.presentSurface;
+    const width = this.canvas.width, height = this.canvas.height;
+    if (!host || surface === 0 || width === 0 || height === 0) return;
+    if (width === this.bufferWidth && height === this.bufferHeight) return;
+    this.bufferWidth = width;
+    this.bufferHeight = height;
+    host.presentConfigure(surface, width, height);
+    const presenter = this.presenter;
+    if (presenter?.configured) {
+      try {
+        presenter.configured(surface, width, height);
+      } catch (err) {
+        this.said(presenter, "presenter's configured", err);
+      }
+    }
+  }
+
+  /** Fit the canvas to the container (fill it, or keep the reference aspect ratio) and size its drawing buffer. */
+  private resize(): void {
+    const { width, height, scaleMode } = this.settings.display;
+    const cw = this.container.clientWidth || width;
+    const ch = this.container.clientHeight || height;
+    const size = this.fill ? { width: Math.floor(cw), height: Math.floor(ch) } : fitCanvas(scaleMode ?? "fit", width, height, cw, ch);
+    this.canvas.style.width = `${size.width}px`;
+    this.canvas.style.height = `${size.height}px`;
+    this.cssSize.invalidate();
+    const bufferWidth = Math.max(1, Math.round(size.width * this.pixelRatio));
+    const bufferHeight = Math.max(1, Math.round(size.height * this.pixelRatio));
+    if (this.canvas.width !== bufferWidth) this.canvas.width = bufferWidth;
+    if (this.canvas.height !== bufferHeight) this.canvas.height = bufferHeight;
+    this.configurePresent();
+  }
+
+  /** The tier's render scale (ADR 0050), as Babylon's surface applies it. */
+  private applyQuality(): void {
+    this.appliedQuality = Graphics._version;
+    this.pixelRatio = appliedPixelRatio(Graphics.tier.renderScale);
+    this.resize();
+  }
+
+  pixelGrid(): PixelGrid {
+    const size = this.cssSize.get();
+    const g = this.grid;
+    if (g.width !== size.width || g.height !== size.height || g.pixelRatio !== this.pixelRatio) this.grid = { width: size.width, height: size.height, pixelRatio: this.pixelRatio };
+    return this.grid;
+  }
+
+  private claim(world: World): void {
+    this.owner ??= world;
+    if (this.owner !== world) throw new Error(`This render surface draws World "${this.owner.name}"; World "${world.name}" needs its own (ADR 0032).`);
+  }
+
+  sync(world: World): void {
+    this.claim(world);
+    if (!this.host || !this.attached) return;
+    if (Graphics._version !== this.appliedQuality) this.applyQuality();
+    const writers = this.rowWriters;
+    for (let i = 0; i < writers.length; i++) {
+      const w = writers[i]!;
+      try {
+        w.sync(world);
+      } catch (err) {
+        this.said(w, "row writer's sync", err);
+      }
+    }
+  }
+
+  render(world: World): void {
+    this.claim(world);
+    const host = this.host;
+    if (!host || !this.attached) return;
+    if (!this.nothingSaid) {
+      this.nothingSaid = true;
+      console.warn("[myco] Graphics.renderCore.frame is on: the core frame draws nothing yet (its passes come with the tasks of milestone CM1); this World's canvas stays blank.");
+    }
+    const clock = this.clock, time = world.time, origin = renderSpace(world).frame;
+    clock.frame = time.frameCount;
+    clock.dt = time.deltaTime;
+    clock.time = time.time;
+    clock.origin[0] = origin.x;
+    clock.origin[1] = origin.y;
+    clock.origin[2] = origin.z;
+    const summary = host.frame(clock);
+    const presenter = this.presenter;
+    if (presenter?.frame && !summary.refused) {
+      try {
+        presenter.frame(world);
+      } catch (err) {
+        this.said(presenter, "presenter's frame", err);
+      }
+    }
+    const status = summary.refused ? NOT_RUN : host.executeFrame(this.presentSurface);
+    const stats = this.frameStats;
+    if (stats) {
+      try {
+        stats.frame(Graphics._frameStats, summary, status);
+      } catch (err) {
+        this.said(stats, "frame stats'", err);
+      }
+    }
+  }
+
+  release(c: Component): void {
+    const writers = this.rowWriters;
+    for (let i = 0; i < writers.length; i++) {
+      const w = writers[i]!;
+      if (!w.release) continue;
+      try {
+        w.release(c);
+      } catch (err) {
+        this.said(w, "row writer's release", err);
+      }
+    }
+    this.renderHost?.release(c);
+  }
+
+  releaseWorld(): void {
+    this.owner = null;
+    const writers = this.rowWriters;
+    for (let i = 0; i < writers.length; i++) {
+      const w = writers[i]!;
+      if (!w.releaseWorld) continue;
+      try {
+        w.releaseWorld();
+      } catch (err) {
+        this.said(w, "row writer's releaseWorld", err);
+      }
+    }
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.resizeObserver.disconnect();
+    this.cssSize.dispose();
+    this.stop();
+    this.canvas.remove();
+  }
+
+  /** Lets go of the parts, the core and the device, in that order. False: what a start that ends here returns. */
+  private stop(): false {
+    const host = this.host;
+    if (host && this.presentSurface !== 0) {
+      const surface = this.presentSurface;
+      if (this.presenter?.released) {
+        try {
+          this.presenter.released(surface);
+        } catch (err) {
+          this.said(this.presenter, "presenter's released", err);
+        }
+      }
+      host.presentRelease(surface);
+    }
+    this.presentSurface = 0;
+    const parts: (CoreFramePart | null)[] = [...this.rowWriters, this.presenter, this.frameStats, this.warmWait, this.draws];
+    for (const part of parts) {
+      if (!part?.dispose) continue;
+      try {
+        part.dispose();
+      } catch (err) {
+        this.said(part, "part's dispose", err);
+      }
+    }
+    this.rowWriters = [];
+    this.presenter = this.frameStats = this.warmWait = this.draws = null;
+    this.renderHost?.dispose();
+    this.renderHost = null;
+    this.attached = false;
+    this.host = null;
+    host?.dispose();
+    // The owner's disposal ends `Graphics.deviceState`'s following of it (`followDeviceOwner`).
+    this.provider?.dispose();
+    this.provider = null;
+    return false;
+  }
+
+  diagnostics(): RenderDiagnostics {
+    const tier = Graphics.tier;
+    const quality = { tier: tier.name, pixelRatio: this.pixelRatio, shadows: tier.shadows !== "off", shadowMapSize: SHADOW_MAP_SIZE[tier.shadows], msaa: tier.antialias === "msaa" };
+    const out: RenderDiagnostics = { ...noRenderDiagnostics(), started: this.host !== null, quality };
+    const draws = this.draws?.draws();
+    if (draws) out.draws = draws;
+    const device = deviceReportOf(this);
+    if (device) out.device = device;
+    return out;
+  }
+
+  editorViewport(): EditorViewport {
+    // The core frame has no editor tools (the editor moves last, stage (e)): the handle keeps the editor's state and
+    // answers nothing, as a headless World's does.
+    return (this.viewport ??= new ViewportHandle(() => null, NO_POLICY));
+  }
+
+  async warmUp(set: WarmContent, onProgress?: (done: number, total: number) => void): Promise<void> {
+    await this.started;
+    await this.warmWait?.warmUp(set, onProgress);
+  }
+
+  async loadReadiness(world: World, report: ReadinessReport, deadlineAt: number): Promise<void> {
+    await this.started;
+    await this.warmWait?.loadReadiness(world, report, deadlineAt);
+  }
+
+  async activationReadiness(world: World, deadlineAt: number): Promise<void> {
+    await this.started;
+    await this.warmWait?.activationReadiness(world, deadlineAt);
+  }
+
+  settingsReadiness(world: World, deadlineAt: number): Promise<void> | null {
+    return this.warmWait?.settingsReadiness(world, deadlineAt) ?? null;
+  }
+
+  reserveObjects<T>(count: (source: T) => ObjectCounts, source: T): void {
+    const host = this.host;
+    if (!host) return; // not started: its first frame's capacities say what is held
+    const counts = count(source);
+    if (counts.drawables) host.reserve(TABLE_DRAWABLE, counts.drawables);
+    if (counts.meshes) host.reserve(TABLE_MESH, counts.meshes);
+    if (counts.submeshes) host.reserve(TABLE_SUBMESH, counts.submeshes);
+    if (counts.materials) host.reserve(TABLE_MATERIAL, counts.materials);
+  }
+
+  async preloadTextures(_paths: string[], onProgress?: (p: number) => void): Promise<void> {
+    // The core frame loads no texture yet (task F2 routes textures to the core); nothing to wait for.
+    await this.started;
+    onProgress?.(1);
+  }
+}
