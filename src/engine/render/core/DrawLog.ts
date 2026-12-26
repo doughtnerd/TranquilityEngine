@@ -1,0 +1,160 @@
+/**
+ * @internal The render core's draw log, read through its host (ADR 0834; task F10, gap G8): the draws the null device
+ * recorded, as ADR 0128's `RenderDiagnostics.draws` reports them (`RenderDraw`: the pass, the pipeline, the batch's
+ * instances), so a unit test of the core frame asserts on what was drawn as the engine's own diagnostics say it, and
+ * not on Babylon's NullEngine (`api-and-models.md` §10.3). The draws are a documented part of the diagnostics, not a
+ * test hook: the editor's variant report and play mode's Stats read the same record.
+ *
+ * **What it reads.** `draw_log(out_ptr, cap)` (`render-wasm/src/exports/drawlog.rs`) copies `DrawLogEntry` records
+ * (layout revision 8: the core's ids, not labels) into the argument block, oldest first, and drains the device's log
+ * as it goes. {@link DrawLog.last} reads until the log is empty and keeps the draws of the newest frame: the core's
+ * frame number (`FrameInputs.frame`, the World's `time.frameCount`), so draws of two frames given the same number (a
+ * World redrawn without a step) are one frame's here.
+ *
+ * **Labels from ids.** A draw's `pass` is its pass's name (`PASS_NAME_*`: `geometry`, `colour`, `tonemap`, `present`,
+ * `cascadesBefore`, `cascadesAfter`; another id is `pass <id>`, as `PassRecord.ts` names them). Its `pipeline` is the
+ * key's pass range by the name the core labels that pass's pipelines with (`render_core::pipeline::keys::Pass::name`:
+ * `cascades`, `gbuffer`, `colour`, `tonemap`, `present`), then `/` and the key's own 24 bits in hexadecimal; a key
+ * whose own bits are all set (`UNKNOWN_LOCAL` in `drawlog.rs`: the core cannot say which of the pass's pipelines it
+ * was) is the range's name alone, and a draw with no pipeline key is `""`.
+ *
+ * **Memory.** Nothing is read, and nothing allocated, while nobody asks: the log is drained only by {@link DrawLog.last}.
+ * On the browser's build (`CoreHost.device === "gpu"`) there is no log, and {@link DrawLog.last} answers undefined.
+ *
+ * Imports only the host's type and the generated layout.
+ */
+import {
+  DRAW_LOG_ENTRY,
+  DRAW_LOG_FLAGS,
+  PASS_NAME_CASCADES_AFTER,
+  PASS_NAME_CASCADES_BEFORE,
+  PASS_NAME_COLOUR,
+  PASS_NAME_GEOMETRY,
+  PASS_NAME_PRESENT,
+  PASS_NAME_TONEMAP,
+} from "./abi";
+import type { CoreHost } from "./CoreHost";
+import type { RenderDraw } from "../RenderSurface";
+
+/**
+ * One draw of the core's log: ADR 0128's {@link RenderDraw} (pass, pipeline, first instance, instances) and the rest
+ * of the record, for the tests and tools that read the log in full.
+ */
+export interface CoreDraw extends RenderDraw {
+  /** The core's frame number it was drawn in. */
+  readonly frame: number;
+  /** The pass's name id (`PASS_NAME_*`). */
+  readonly passName: number;
+  /** The pipeline's key (`pass << 24 | local`); 0: none. See the file's header for what the core can say of it. */
+  readonly pipelineKey: number;
+  /** Vertices, or indices of an indexed draw. */
+  readonly count: number;
+  /** The first vertex, or the first index of an indexed draw. */
+  readonly first: number;
+  /** Added to each index (indexed draws). */
+  readonly baseVertex: number;
+  /** Whether the draw is indexed, and with 32-bit indices. */
+  readonly indexed: boolean;
+  readonly indexU32: boolean;
+  /** The pass's place among its frame's passes, from 0: draws of one pass share it. */
+  readonly passIndex: number;
+}
+
+/** The argument block's size (`render-wasm`'s `ARGS_BYTES`): the records one call copies at most. */
+const ARGS_BYTES = 4096;
+const RECORDS_A_CALL = Math.floor(ARGS_BYTES / DRAW_LOG_ENTRY.stride);
+
+/** The pass names of `PASS_NAME_*`, as `PassRecord.ts` gives them. */
+const PASS_NAMES = new Map<number, string>([
+  [PASS_NAME_CASCADES_BEFORE, "cascadesBefore"],
+  [PASS_NAME_CASCADES_AFTER, "cascadesAfter"],
+  [PASS_NAME_GEOMETRY, "geometry"],
+  [PASS_NAME_COLOUR, "colour"],
+  [PASS_NAME_TONEMAP, "tonemap"],
+  [PASS_NAME_PRESENT, "present"],
+]);
+
+/** The pipeline key ranges' names, by the key's high byte (`render_core::pipeline::keys::Pass::name`). */
+const KEY_RANGES = ["cascades", "gbuffer", "colour", "tonemap", "present"];
+const LOCAL_MASK = 0x00ff_ffff;
+
+/** The name of pass id `id`. */
+function passLabel(id: number): string {
+  return PASS_NAMES.get(id) ?? `pass ${id}`;
+}
+
+/** The label of pipeline key `key` (see the file's header). */
+function pipelineLabel(key: number): string {
+  if (key === 0) return "";
+  const range = KEY_RANGES[key >>> 24] ?? `pass ${key >>> 24}`;
+  const local = key & LOCAL_MASK;
+  return local === LOCAL_MASK ? range : `${range}/${local.toString(16)}`;
+}
+
+/** See the file's header. One a host. */
+export class DrawLog {
+  /** The newest frame's draws as last read, and the frame they are of (-1: none read yet). */
+  private draws: readonly CoreDraw[] = [];
+  private frame = -1;
+
+  constructor(private readonly host: CoreHost) {}
+
+  /**
+   * The last frame's draws in call order, or undefined on a build with no log (a GPU). Drains the core's log: draws
+   * of frames before the newest are dropped. A frame that drew nothing answers an empty list.
+   */
+  last(): readonly CoreDraw[] | undefined {
+    const host = this.host;
+    if (host.device !== "null") return undefined;
+    const now = host.settings.frame >>> 0;
+    const memory = host.memory;
+    const at = memory.call.args_ptr() >>> 0;
+    const f = DRAW_LOG_ENTRY.fields;
+    let newest: CoreDraw[] | null = null;
+    let newestFrame = -1;
+    for (;;) {
+      const n = host.drawLog(at, RECORDS_A_CALL);
+      if (n === 0) break;
+      memory.sync();
+      const data = memory.data;
+      for (let i = 0; i < n; i++) {
+        const r = at + i * DRAW_LOG_ENTRY.stride;
+        const frame = data.getUint32(r + f.frame.offset, true);
+        if (frame !== newestFrame) {
+          // records come oldest first: a new frame number starts the newest frame's list again
+          newest = [];
+          newestFrame = frame;
+        }
+        const passName = data.getUint32(r + f.passName.offset, true);
+        const pipelineKey = data.getUint32(r + f.pipelineKey.offset, true);
+        const flags = data.getUint16(r + f.flags.offset, true);
+        newest!.push({
+          pass: passLabel(passName),
+          pipeline: pipelineLabel(pipelineKey),
+          firstInstance: data.getUint32(r + f.firstInstance.offset, true),
+          instances: data.getUint32(r + f.instanceCount.offset, true),
+          frame,
+          passName,
+          pipelineKey,
+          count: data.getUint32(r + f.count.offset, true),
+          first: data.getUint32(r + f.first.offset, true),
+          baseVertex: data.getInt32(r + f.baseVertex.offset, true),
+          indexed: (flags & DRAW_LOG_FLAGS.INDEXED) !== 0,
+          indexU32: (flags & DRAW_LOG_FLAGS.INDEX_U32) !== 0,
+          passIndex: data.getUint16(r + f.passIndex.offset, true),
+        });
+      }
+      if (n < RECORDS_A_CALL) break;
+    }
+    if (newest) {
+      this.draws = newest;
+      this.frame = newestFrame;
+    }
+    // the frames since the last draw recorded drew nothing
+    if (this.frame !== now) {
+      this.draws = [];
+      this.frame = now;
+    }
+    return this.draws;
+  }
+}
