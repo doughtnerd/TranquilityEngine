@@ -588,6 +588,21 @@ table is full at 32 columns and needs no split:** later per-view inputs go to `V
   texture transform, auto exposure (CM6), the default sun from the sky and the default rig's condition (CM4), the
   editor's background (CM8), the reactive value in velocity (CM6).
 
+- **CM1 is on local `master`** (`f1e9a7784`, a fast-forward; nothing pushed).
+
+## CM2 (from 2026-12-26)
+
+- **Planned** (`2026-12-core-frame-cm2.md`, from a read-only inventory of the tasks against the code): the seams
+  S0a to S0c, two waves, rulings R78 to R85.
+- **S0c merged** (the worker's switch; one Sonnet agent, about 1 human-day, est.): `Graphics.renderCore.worker`
+  (off by default, not saved, read when a World's renderer is made, nothing without `frame`; ADR 0834 decision 7,
+  a developer switch as ADR 0829's are), `createRenderSurface.ts` making a `WorkerSurface` with a fallback to the
+  page and one warning where the browser cannot host it, the worker entry in the player's and the engine's Vite
+  configs, the background in the worker's clock (the packet already carried `FrameSettings` whole: the page's
+  clock lacked the colour), a third smoke case (not run yet). **Left for W5′:** the fallback when a worker fails
+  to start after its canvas was handed over leaves input on a removed canvas (`CoreSurface` needs to adopt a
+  canvas).
+
 ## Lessons
 
 - **A fixture that uses only what a milestone draws** (the studio light off, no post) turned a comparison that
