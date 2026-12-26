@@ -466,6 +466,32 @@ fn big_enough(b: &[f32; 6], size: [f32; 4]) -> bool {
     ex * ex + ey * ey + ez * ez >= t * t * (dx * dx + dy * dy + dz * dz)
 }
 
+/// **The small-caster rule of a layer that may be kept** (R113a): whether a caster of world box `b` (min x, y, z, max
+/// x, y, z) is big enough for the cascade whose orthographic view-projection is `view_projection`, at the tier's
+/// `threshold` (radius over distance, `FrameSettings.shadow_caster_threshold`; not above 0: no rule). A function of the
+/// layer and the caster alone: the caster's radius (half its box's diagonal) at least `threshold` times the cascade's
+/// half-width, the distance the rule is designed for (the eye-based rule, [`big_enough`], at the cascade's own reach:
+/// the outer cascades' half-width is about their far split). In the map's texels: the radius at least `threshold ×
+/// map size / 2` texels (Medium, 0.04 on 1,024: 20.5 texels). The camera's eye, which moves within the cache's guard
+/// while the layer is kept, plays no part; the moving pass keeps [`big_enough`] (drawn and used in its frame only).
+///
+/// `r² × s² ≥ t²`, with `s²` the squared length of the matrix's x row (`s = 1 / half-width`), in 32-bit arithmetic as
+/// the core's casters stage computes it (`render-core` `casters/cascades.rs`), so the plan and the core agree to the bit.
+#[inline]
+pub fn layer_big_enough(b: &[f32; 6], view_projection: &[f32; 16], threshold: f32) -> bool {
+    if !(threshold > 0.0) {
+        return true;
+    }
+    let m = view_projection;
+    let (ex, ey, ez) = (
+        (b[3] - b[0]) * 0.5,
+        (b[4] - b[1]) * 0.5,
+        (b[5] - b[2]) * 0.5,
+    );
+    let scale = m[0] * m[0] + m[4] * m[4] + m[8] * m[8];
+    (ex * ex + ey * ey + ez * ez) * scale >= threshold * threshold
+}
+
 /// The pass rows' writer: the columns of table 8 and the next row.
 struct Passes<'a> {
     kind: &'a mut [u8],
@@ -1084,7 +1110,10 @@ pub fn plan_shadow_rows(
                     cache,
                     movers,
                     |b| box_in_planes(b, tested) && big_enough(b, caster_size),
-                    |b| box_in_planes(b, &planes[..6]) && big_enough(b, caster_size),
+                    |b| {
+                        box_in_planes(b, &planes[..6])
+                            && layer_big_enough(b, &drawn.transform, caster_size[3])
+                    },
                 );
                 let layer = (slot * tier_cascades + i) as u8;
                 let row = v.push(&ViewRow {

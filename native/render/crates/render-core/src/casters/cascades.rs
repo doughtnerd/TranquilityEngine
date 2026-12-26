@@ -104,6 +104,10 @@ pub(super) struct Tables<'a> {
     /// The cascade views' matrices and map sizes, for a cascade's texel (task D24).
     pub view_projection: &'a [[f32; 16]],
     pub map_size: &'a [u16],
+    /// The cascade views' layers, and the first layer of a plain map (`render_plan::shadows::cascade_layers`): a row
+    /// at or past it is a plain map, drawn every frame and never kept (R113a).
+    pub layer: &'a [u8],
+    pub plain_first: u32,
     /// The drawables' static block rows (`Drawable.block`, 0 none) and the static block table's `caster_texel` (task
     /// D24): an HLOD proxy casts only into a cascade whose texel is at least its own.
     pub drawable_block: &'a [u32],
@@ -195,7 +199,7 @@ pub(super) fn build(
     let range_room = tables.range_pass.len();
     let entry_room = tables.world.to.len();
     // the cascade view and the planes of it the answer in `cull` is of
-    let mut culled = (usize::MAX, 0usize);
+    let mut culled = (usize::MAX, 0usize, false);
     for pass in 0..tables.kind.len().min(spans.len()) {
         let kind = tables.kind[pass];
         if !kinds.contains(&kind) {
@@ -228,16 +232,33 @@ pub(super) fn build(
         if tables.which[pass] != pass_which::MOVING {
             planes = planes.min(BOX_PLANES);
         }
-        if culled != (view, planes) {
-            let [x, y, z, threshold] = tables.caster_size[view];
-            let size = (threshold > 0.0).then_some(vis_cull::Size {
+        // R113a: the same pass of a cascade (not a plain map, which is drawn every frame and never kept) drops a small
+        // caster by the layer alone (`render_plan::shadows::layer_big_enough`: its radius against the cascade's
+        // half-width), not by the camera's eye (`vis-cull`'s rule, which the moving pass and a plain map keep)
+        let [x, y, z, threshold] = tables.caster_size[view];
+        let cascaded = tables.layer.get(view).is_some_and(|&l| u32::from(l) < tables.plain_first);
+        let by_layer = kinds.first() == Some(&kind)
+            && cascaded
+            && tables.which[pass] != pass_which::MOVING
+            && threshold > 0.0;
+        if culled != (view, planes, by_layer) {
+            let size = (threshold > 0.0 && !by_layer).then_some(vis_cull::Size {
                 eye: [x, y, z],
                 threshold,
             });
             cull.cull(0, slots as usize, &tables.planes[view][..planes * 4], size);
-            culled = (view, planes);
+            culled = (view, planes, by_layer);
         }
         let inside = cull.inside(0);
+        // the boxes' six columns (min x, y, z, max x, y, z), each `column` long
+        let column = cull.boxes.len() / 6;
+        let resolves = |slot: usize| {
+            if !by_layer {
+                return true;
+            }
+            let b = [0, 1, 2, 3, 4, 5].map(|c| cull.boxes[c * column + slot]);
+            render_plan::shadows::layer_big_enough(&b, &tables.view_projection[view], threshold)
+        };
         // a local light's view splits by the local maps' mover rule, a cascade by its own
         let moves = if kinds.first() == Some(&kind) {
             MOVING
@@ -284,7 +305,8 @@ pub(super) fn build(
                     inside != 0
                         && bits & reject == 0
                         && bits & require == require
-                        && casts_at(tables, entry, texel),
+                        && casts_at(tables, entry, texel)
+                        && resolves(from + i),
                 );
             }
             if kept == 0 {

@@ -88,10 +88,20 @@ struct Scene {
     camera: f32,
     /// The drawable rows of the casters behind the camera.
     behind: [u32; 2],
+    /// The tier's small-caster threshold (`FrameSettings.shadow_caster_threshold`).
+    threshold: f32,
+    /// The handles of the casters `with` added, in order.
+    extra: Vec<u32>,
 }
 
 impl Scene {
     fn new(camera: f32) -> Scene {
+        Scene::with(camera, 0.0, &[])
+    }
+
+    /// The scene with the camera at `camera`, the small-caster rule at `threshold`, and `extra` casters (a centre and
+    /// a width each).
+    fn with(camera: f32, threshold: f32, extra: &[([f32; 3], f32)]) -> Scene {
         let mut host = Host::new();
         host.capacities.passes = 48;
         host.capacities.cascades = 16;
@@ -118,6 +128,8 @@ impl Scene {
             number: 0,
             camera,
             behind: [0; 2],
+            threshold,
+            extra: Vec::new(),
         };
         scene.begin();
         scene.sun();
@@ -137,7 +149,29 @@ impl Scene {
             scene.caster(material, [30.0, 1.0, -18.0], 2.0),
         ];
         scene.behind = behind.map(|h| common::row(h) as u32);
+        for &(at, size) in extra {
+            let handle = scene.caster(material, at, size);
+            scene.extra.push(handle);
+        }
         scene
+    }
+
+    /// Whether `drawable` casts (after this frame's `begin`).
+    fn casts(&mut self, drawable: u32, casts: bool) {
+        let mut flags = drawable_flags::LIVE | drawable_flags::VISIBLE;
+        if casts {
+            flags |= drawable_flags::CAST_SHADOW;
+        }
+        let log_rows = self.host.capacities.log_rows;
+        common::write(
+            &mut self.host.core,
+            DRAWABLE,
+            Drawable::flags.index(),
+            common::row(drawable),
+            flags,
+            common::group("FLAGS"),
+            log_rows,
+        );
     }
 
     fn put<T>(&mut self, table: u32, column: usize, row: usize, value: T) {
@@ -160,6 +194,7 @@ impl Scene {
             cascaded_lights: 1,
             cascade_lambda: 0.8,
             shadow_distance: 50.0,
+            shadow_caster_threshold: self.threshold,
             ..FrameSettings::default()
         };
         assert_eq!(
@@ -345,4 +380,73 @@ fn the_same_scene_gives_each_cascade_the_same_casters_by_either_history_and_a_wh
             next[i]
         );
     }
+}
+
+/// Each cascade layer's box and the casters its last first pass drew, over the frames run.
+type Held = [Option<([u32; 16], BTreeSet<u32>)>; 4];
+
+/// Frames with the camera at `camera` (the first after `before` ran on it) until one draws no cascade: what each
+/// layer holds after them.
+fn run(scene: &mut Scene, camera: f32, held: &mut Held, before: impl FnOnce(&mut Scene)) {
+    scene.camera = camera;
+    scene.begin();
+    before(scene);
+    let (mut layers, mut recorded) = scene.end();
+    for _ in 0..PATIENCE {
+        for (h, l) in held.iter_mut().zip(&layers) {
+            if let Some(first) = l.first() {
+                *h = Some((l.view_projection, first.clone()));
+            }
+        }
+        if recorded == 0 {
+            return;
+        }
+        (layers, recorded) = scene.frame_at(camera);
+    }
+    panic!("the cascades were not kept in {PATIENCE} frames");
+}
+
+#[test]
+fn a_caster_near_the_small_caster_threshold_is_in_a_kept_layer_by_its_box_not_by_where_the_camera_was() {
+    // R113a. The eye-based rule keeps a caster while its radius over its distance from the camera is at least the
+    // threshold. `near`'s radius (0.866 × 0.59 m, 0.511 m) over its distance crosses 0.02 between the camera at x 0
+    // (25.0 m: 0.0204, kept) and at x 2.5 (26.6 m: 0.0192, dropped), and the 2.5 m step is within the far cascade's
+    // guard, so it is kept across it. By history 1 that layer was last drawn with the camera at 0, by history 2 at
+    // 2.5, with the same box. Before R113a cascade 3 held `near` one way and not the other; by the layer's rule
+    // (0.511 m against 0.02 × the cascade's half-width) it holds the same casters both ways.
+    const P: f32 = 0.0;
+    const Q: f32 = 2.5;
+    let extra = [([-15.0, 0.5, 10.0], 0.59), ([-6.0, 0.0, 14.0], 2.0)];
+    let near = |s: &Scene| common::row(s.extra[0]) as u32;
+    let gone = |s: &Scene| s.extra[1];
+
+    // history 1: the toggled caster stops casting with the camera at P (its layers drawn again there), then the
+    // camera steps to Q (kept)
+    let mut one = Scene::with(P, 0.02, &extra);
+    let mut a: Held = Default::default();
+    settle(&mut one, P);
+    let g = gone(&one);
+    run(&mut one, P, &mut a, |s| s.casts(g, false));
+    run(&mut one, Q, &mut a, |_| {});
+    // history 2: the camera steps to Q first (kept), then the caster stops casting (its layers drawn again at Q)
+    let mut two = Scene::with(P, 0.02, &extra);
+    let mut b: Held = Default::default();
+    settle(&mut two, P);
+    run(&mut two, Q, &mut b, |_| {});
+    let g = gone(&two);
+    run(&mut two, Q, &mut b, |s| s.casts(g, false));
+
+    let mut compared = 0;
+    let mut seen = false;
+    for i in 0..4 {
+        let (Some((ma, sa)), Some((mb, sb))) = (&a[i], &b[i]) else { continue };
+        if ma != mb {
+            continue;
+        }
+        compared += 1;
+        assert_eq!(sa, sb, "cascade {i}: one layer whatever the camera's place when it was drawn");
+        seen |= sa.contains(&near(&one));
+    }
+    assert!(compared > 0, "a layer kept across the camera's step");
+    assert!(seen, "the caster near the threshold is in a compared layer");
 }
