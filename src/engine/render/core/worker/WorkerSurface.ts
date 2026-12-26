@@ -149,7 +149,7 @@ export function domPageClock(): PageClock {
     nextFrame: (run) => void requestAnimationFrame(() => run()),
     hidden: () => typeof document !== "undefined" && document.hidden === true,
     onVisibility: (listener) => {
-      if (typeof document === "undefined") return () => {};
+      if (typeof document === "undefined" || typeof document.addEventListener !== "function") return () => {};
       document.addEventListener("visibilitychange", listener);
       return () => document.removeEventListener("visibilitychange", listener);
     },
