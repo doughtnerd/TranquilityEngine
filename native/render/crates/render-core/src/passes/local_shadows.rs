@@ -142,7 +142,7 @@ use super::kinds::tables::{self, CasterTables};
 use super::kinds::{self, DrawRecord, End, Kinds};
 use super::scene::{bytes_of, draws_of, fill, room};
 use super::shadows::{clear_layers, Cleared};
-use super::{shader, CoreFrame};
+use super::CoreFrame;
 use crate::gpu::{BindEntry, Label, PooledBuffer};
 use crate::graph::{self, names, GraphState, PassId, PassWork, Phase, Subresource};
 use crate::pipeline::keys::{self, KeyTable};
@@ -1748,8 +1748,8 @@ impl LocalShadowsState {
             // the low bits of the bits' local value, and the kind's chunks: the generation and the bits that change
             // no text share a module
             Some(full) => {
-                let (_, local, of) = shader_key::caster_parts(full);
-                u64::from(key::module_of(local)) ^ kinds.hooks(of.kind).hash() << 16
+                let (_, local, _) = shader_key::caster_parts(full);
+                shader_key::caster_module(key::module_of(local), full, kinds)
             }
             None => u64::from(keys::local(key)),
         }
@@ -1761,7 +1761,7 @@ impl LocalShadowsState {
         text: &mut String,
         kinds: &K,
     ) -> bool {
-        let Some((generation, bits, of)) = parts(&self.keys, key) else {
+        let Some((generation, bits, _)) = parts(&self.keys, key) else {
             return false;
         };
         if generation == 0 || generation > self.generation || !key::bits_are_valid(bits) {
@@ -1769,13 +1769,12 @@ impl LocalShadowsState {
         }
         let mut names = [""; 7];
         let count = key::defines(bits, &mut names);
-        match shader::resolve_with(LOCAL_CASTER, &names[..count], &kinds.hooks(of.kind)) {
-            Some(resolved) => {
-                text.push_str(&resolved);
-                true
-            }
-            None => false,
-        }
+        // the local caster template composed for the names of the bits and the whole key (`shader_key`, the
+        // composer's link)
+        self.keys.full(key).is_some_and(|full| {
+            let name = "local_caster";
+            shader_key::caster_text(name, LOCAL_CASTER, &names[..count], full, kinds, text)
+        })
     }
 
     pub(super) fn label_of(&self, key: u32) -> Label<'_> {
