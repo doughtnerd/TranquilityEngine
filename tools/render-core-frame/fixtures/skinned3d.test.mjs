@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HARNESS_SHADOW_TIER_VALUES, HARNESS_TIER, harnessProject } from "../project.mjs";
 import { writeFiles } from "./instances3d.mjs";
-import { FIXTURE_DIR, MORPH, POSE_B, REST, differences, files, layoutProblems, morphedPoints, objects, posedRig } from "./skinned3d.mjs";
+import { FIXTURE_DIR, MORPH, POSE_8, POSE_A, POSE_B, REST, differences, files, layoutProblems, morphedPoints, objects, posedRig } from "./skinned3d.mjs";
 
 const read = (path) => readFileSync(join(FIXTURE_DIR, path), "utf8");
 const json = (path) => JSON.parse(read(path));
@@ -55,7 +55,7 @@ test("skinned3d: the layout check refuses a mesh out of frame, two rigs posed al
   const list = objects();
   const out = layoutProblems(list.map((o) => (o.name === "morph" ? { ...o, position: [-9, 0, 1] } : o)));
   assert.ok(out.some((p) => /scene: \d+ of morph's vertices are outside the frame/.test(p)), out.join("\n"));
-  assert.ok(layoutProblems(list.map((o) => (o.name === "rig4-b" ? { ...o, pose: o.pose.map(([b, t], i) => REST.rig4[i]) } : o))).some((p) => /rig4-a and rig4-b are posed alike/.test(p)));
+  assert.ok(layoutProblems(list.map((o) => (o.name === "rig4-b" ? { ...o, pose: POSE_A } : o))).some((p) => /rig4-a and rig4-b are posed alike/.test(p)));
   assert.ok(layoutProblems(list.map((o) => (o.name === "rig8" ? { ...o, pose: o.pose.map(() => [0, 0]) } : o))).some((p) => /rig8 is held in its bind pose/.test(p)));
 });
 
@@ -95,9 +95,15 @@ test("skinned3d: the rigs: 4 influences a vertex, and 8 in the second model; joi
     const ibm = accessor(doc.skins[0].inverseBindMatrices);
     ibm.forEach((m, k) => assert.ok(Math.abs(m[13] + k * (name === "rig4" ? 0.5 : 0.3)) < 1e-4 && m[0] === 1 && m[5] === 1, `${name}: bone ${k}'s inverse bind`));
     const bones0 = doc.nodes.filter((n) => /^Bone/.test(n.name));
-    assert.equal(bones0.filter((n) => n.rotation.some((c, i) => (i === 3 ? c !== 1 : c !== 0))).length, bones - (REST[name].filter(([b, t]) => b === 0 && t === 0).length), `${name}: bones at rest turned from the bind`);
+    assert.equal(bones0.filter((n) => n.rotation.some((c, i) => (i === 3 ? c !== 1 : c !== 0))).length, 0, `${name}: the file's rest pose is the bind pose (an unanimated skeleton draws that, sync.ts 10)`);
   }
-  assert.equal(json("models/rig8.gltf.meta.json").animation.influences, 8);
+  // The importer reads the sidecar's `animation.influences` (animation/import/clips.ts 135-138: 4 or 8) and passes it to meshSkin as
+  // `settings.animation?.influences ?? 4` (models/bake.ts 197); meshSkin then reads JOINTS_1 and WEIGHTS_1 beside JOINTS_0 and
+  // WEIGHTS_0 whenever the file has them (models/rig.ts 90-93), and limitInfluences keeps `influences` of them (skinWeights.ts 33).
+  const meta8 = json("models/rig8.gltf.meta.json");
+  assert.equal(meta8.format, "myco.import@1");
+  assert.deepEqual(meta8.animation, { influences: 8 }, "the field the importer reads, and nothing else under it");
+  assert.ok([4, 8].includes(meta8.animation.influences));
   assert.equal(json("models/rig4.gltf.meta.json").animation, undefined, "4 is the default");
 });
 
@@ -125,30 +131,35 @@ test("skinned3d: the morph model has two targets, each with position and normal 
   assert.ok(far(rest, a) > 0.2 && far(rest, b) > 0.2 && far(a, b) > 0.2);
 });
 
-test("skinned3d: the rigs are held in poses that are not the bind pose; rig4-b's clip is one pose at every key, bound to rig4's bones", () => {
+test("skinned3d: the rigs are held in poses that are not the bind pose; each rig's clip is one pose at every key, bound to its bones", () => {
   const list = objects();
-  const clip = json("clips/pose-b.anim.json");
-  assert.equal(clip.format, "myco.anim-source@1");
-  assert.equal(clip.additive, undefined);
-  const rig4 = json("models/rig4.gltf").nodes.filter((n) => /^Bone/.test(n.name)).map((n) => n.name);
-  assert.deepEqual(clip.tracks.map((t) => t.target.bone), rig4);
-  for (const t of clip.tracks) {
-    assert.ok(t.rotation.length >= 2);
-    for (const key of t.rotation) assert.deepEqual(key.slice(1), t.rotation[0].slice(1), "every key holds the same rotation");
-    assert.ok(Math.abs(Math.hypot(...t.rotation[0].slice(1)) - 1) < 1e-3, "unit quaternion");
+  for (const [name, model] of [["pose-a", "rig4"], ["pose-b", "rig4"], ["pose-rig8", "rig8"]]) {
+    const clip = json(`clips/${name}.anim.json`);
+    assert.equal(clip.format, "myco.anim-source@1");
+    assert.equal(clip.additive, undefined);
+    const bones = json(`models/${model}.gltf`).nodes.filter((n) => /^Bone/.test(n.name)).map((n) => n.name);
+    assert.deepEqual(clip.tracks.map((t) => t.target.bone), bones, name);
+    for (const t of clip.tracks) {
+      assert.ok(t.rotation.length >= 2);
+      for (const key of t.rotation) assert.deepEqual(key.slice(1), t.rotation[0].slice(1), "every key holds the same rotation");
+      assert.ok(Math.abs(Math.hypot(...t.rotation[0].slice(1)) - 1) < 1e-3, "unit quaternion");
+    }
   }
-  const bind = posedRig("rig4", REST.rig4.map(() => [0, 0]));
+  const bind = posedRig("rig4", REST.rig4);
+  const bind8 = posedRig("rig8", REST.rig8);
   const dist = (p, q) => Math.max(...p.map((x, i) => Math.hypot(x[0] - q[i][0], x[1] - q[i][1], x[2] - q[i][2])));
-  assert.ok(dist(posedRig("rig4", REST.rig4), bind) > 0.4, "rig4-a is not in the bind pose");
+  assert.ok(dist(posedRig("rig4", POSE_A), bind) > 0.4, "rig4-a is not in the bind pose");
   assert.ok(dist(posedRig("rig4", POSE_B), bind) > 0.4, "rig4-b is not in the bind pose");
-  assert.ok(dist(posedRig("rig4", REST.rig4), posedRig("rig4", POSE_B)) > 0.4, "the two poses differ");
+  assert.ok(dist(posedRig("rig4", POSE_A), posedRig("rig4", POSE_B)) > 0.4, "the two poses differ");
+  assert.ok(dist(posedRig("rig8", POSE_8), bind8) > 0.6, "rig8 bends enough that its far influences matter");
   const nodes = JSON.parse(read("scenes/main.scene.json")).nodes;
   const by = (n) => nodes.find((x) => x.name === n);
   const meshOf = (n) => by(`${n}-body`).components.find((c) => c.type === "engine.SkinnedMeshRenderer").data.mesh;
   const skelOf = (n) => by(n).components.find((c) => c.type === "engine.Skeleton").data.skeleton;
   assert.equal(meshOf("rig4-a"), meshOf("rig4-b"), "the second rig shares the first's mesh");
   assert.equal(skelOf("rig4-a"), skelOf("rig4-b"));
-  assert.equal(by("rig4-a").components.some((c) => c.type === "engine.Animator"), false, "rig4-a rests: no Animator");
+  // No rig is left without an Animator: a Skeleton alone draws the bind pose.
+  for (const [n, clip] of [["rig4-a", "pose-a"], ["rig8", "pose-rig8"]]) assert.deepEqual(by(n).components.find((c) => c.type === "engine.Animator").data, { defaultClip: `asset:clips/${clip}.anim.json` });
   assert.deepEqual(by("rig4-b").components.find((c) => c.type === "engine.Animator").data, { defaultClip: "asset:clips/pose-b.anim.json" });
   assert.notEqual(list.find((o) => o.name === "rig8").model, "rig4");
 });
@@ -165,7 +176,7 @@ test("skinned3d: only what the core frame draws: one cascaded sun, opaque lit ma
   assert.deepEqual(lights.map((l) => l.type), ["directional", "ambient"]);
   assert.equal(lights[0].castShadows, true);
   assert.deepEqual(of("engine.Environment").map((c) => c.data), [{ map: "", intensity: 0, skybox: false }]);
-  assert.equal(of("engine.Animator").length, 1);
+  assert.equal(of("engine.Animator").length, 3);
   assert.equal(of("engine.SkinnedMeshRenderer").length, 4);
   const floor = of("engine.MeshRenderer");
   assert.deepEqual(floor.map((c) => [c.node, c.data.mesh, c.data.castShadows, c.data.receiveShadows]), [["floor", "builtin:plane", false, true]]);
@@ -203,4 +214,16 @@ test("skinned3d: the README names every object and gives the harness's command",
   assert.deepEqual(objects().filter((o) => !readme.includes(`\`${o.name}\``)).map((o) => o.name), []);
   assert.match(readme, /node tools\/render-core-frame\/run\.mjs --build test-results\/skinned3d-export --project tools\/render-core-frame\/fixtures\/skinned3d/);
   assert.match(readme, /D14/);
+});
+
+test("skinned3d: left to right on the screen the objects stand morph, rig8, rig4-b, rig4-a (the camera's right is +X: up × forward, left-handed)", () => {
+  const cam = objects().length && JSON.parse(read("scenes/main.scene.json")).nodes.find((n) => n.name === "Camera");
+  assert.ok(cam);
+  const forward = [0, 0, 1], up = [0, 1, 0];
+  const right = [up[1] * forward[2] - up[2] * forward[1], up[2] * forward[0] - up[0] * forward[2], up[0] * forward[1] - up[1] * forward[0]];
+  assert.deepEqual(right, [1, 0, 0]);
+  const order = objects().map((o) => [o.name, o.position[0] * right[0] + o.position[2] * right[2]]).sort((a, b) => a[1] - b[1]).map(([n]) => n);
+  assert.deepEqual(order, ["morph", "rig8", "rig4-b", "rig4-a"]);
+  const readme = read("README.md");
+  assert.ok(readme.indexOf("`morph` (x") < readme.indexOf("`rig8` (") && readme.indexOf("`rig8` (") < readme.indexOf("`rig4-b` (") && readme.indexOf("`rig4-b` (") < readme.indexOf("`rig4-a` ("), "the README lists them in that order");
 });

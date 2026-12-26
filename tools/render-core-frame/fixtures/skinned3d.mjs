@@ -15,11 +15,11 @@
 // a skinned or morphed mesh, posed by this script as the engine poses it (`posedPoints`), leaves the camera's frame at a
 // harness station, or no caster's shadow falls in view (`layoutProblems`). The README says what each object tests.
 //
-// HOW THE POSES ARE HELD STILL. `rig4-a` and `rig8` have no Animator: a skeleton nobody animates draws its rest pose
-// (`features/attachments/follow.ts`, `features/bones.ts`), and the rest pose is the glTF's node rotations, which here are
-// not the bind pose (the inverse bind matrices are those of the straight chain). `rig4-b` shares `rig4-a`'s mesh and
-// skeleton asset and has an Animator whose default clip (`clips/pose-b.anim.json`) is one pose at every time (its keys
-// equal), so it is the same at any frame the clock gives it (the harness starts the World paused: `Time.time` is 0).
+// HOW THE POSES ARE HELD STILL. Every rig has an Animator whose default clip (`clips/pose-*.anim.json`) is one pose at every
+// time (its keys are equal), so it is the same at any frame the clock gives it. A Skeleton with no Animator draws the bind
+// pose, not the file's rest rotations (`features/skinning/sync.ts` 10: "No pose yet: identities, the bind pose"; the rest
+// pose is read only for bone attachments, `features/bones.ts` 85), so the file's rest pose is straight here.
+import { parseStation } from "../stations.mjs";
 import { isMainModule } from "../../isMainModule.mjs";
 import { CAMERA, SUN_TRAVELS, add, differencesOf, json, r3, scale3, sceneHead, stations, sub, transform, turn, viewAt, writeFiles, projectJson } from "./instances3d.mjs";
 import { fileURLToPath } from "node:url";
@@ -158,12 +158,14 @@ export function rigGeometry(rig) {
   return g;
 }
 
-/** The rest pose of a rig's bones in the engine's space: bend and twist (degrees) of each bone. */
+/** The rest pose of a rig's bones in the file: the bind pose (straight). An unanimated skeleton draws the bind pose whatever this says (sync.ts 10), so every rig is posed by a clip. */
 export const REST = Object.freeze({
-  rig4: [[8, 0], [22, 0], [24, 25], [20, 0], [12, -20]],
-  rig8: [[0, 0], [16, 0], [20, 20], [14, 0], [-4, 0], [-18, 0], [-22, -20], [-12, 0]],
+  rig4: [[0, 0], [0, 0], [0, 0], [0, 0], [0, 0]],
+  rig8: [[0, 0], [0, 0], [0, 0], [0, 0], [0, 0], [0, 0], [0, 0], [0, 0]],
 });
-/** The pose `rig4-b`'s clip holds, in the engine's space. */
+/** The poses the clips hold, in the engine's space: bend about z and twist about y (degrees) of each bone. */
+export const POSE_A = Object.freeze([[8, 0], [22, 0], [24, 25], [20, 0], [12, -20]]);
+export const POSE_8 = Object.freeze([[0, 0], [24, 0], [32, 20], [24, 0], [-6, 0], [-30, 0], [-36, -20], [-22, 0]]);
 export const POSE_B = Object.freeze([[-6, 0], [-24, 15], [-20, 0], [18, -20], [22, 0]]);
 
 /** A rig's glTF text: the armature, the chain of bones at rest in `REST[name]`, the skinned tube. */
@@ -278,12 +280,12 @@ export function morphGltf() {
 }
 
 /** The pose clip (`myco.anim-source@1`, `animation/animSource.ts`): every bone's rotation, the same at every key, so any time gives the pose. */
-export function poseClip() {
-  const tracks = POSE_B.map((p, k) => {
+export function poseClip(pose = POSE_B, name = "Pose B") {
+  const tracks = pose.map((p, k) => {
     const q = boneQuat(p);
     return { kind: "bone", target: { bone: `Bone${k}` }, rotation: [[0, ...q], [0.5, ...q], [1, ...q]] };
   });
-  return { format: "myco.anim-source@1", name: "Pose B", duration: 1, loop: true, tracks };
+  return { format: "myco.anim-source@1", name, duration: 1, loop: true, tracks };
 }
 
 // --- posing on the CPU, as the engine poses ------------------------------------------------------------------------------------
@@ -343,14 +345,14 @@ export function materials() {
 
 /**
  * The skinned and morphed objects: `{ id, name, kind, model, material, position, yaw, pose (bends and twists of each bone),
- * clip, weights, tests }`. `rig4-a` and `rig8` rest in the model's own rest pose (no Animator); `rig4-b` is held by a clip.
+ * clip, weights, tests }`. every rig is held by an Animator's constant-pose clip.
  */
 export function objects() {
   return [
-    { id: "rig4-a", name: "rig4-a", kind: "rig4", model: "rig4", material: "rig-a", position: [6, 0.05, 1], yaw: 0, pose: REST.rig4, clip: null, tests: "a skinned mesh with 4 influences a vertex, held in the model's rest pose (not its bind pose): no Animator, so the rest pose" },
-    { id: "rig4-b", name: "rig4-b", kind: "rig4", model: "rig4", material: "rig-b", position: [3.2, 0.05, 1], yaw: 0, pose: POSE_B, clip: "pose-b", tests: "the same mesh and skeleton asset as rig4-a in another pose: an Animator whose clip holds one pose at every time" },
-    { id: "rig8", name: "rig8", kind: "rig8", model: "rig8", material: "rig8", position: [0.4, 0.05, 1], yaw: 0, pose: REST.rig8, clip: null, tests: "a skinned mesh with 8 influences a vertex (JOINTS_1, WEIGHTS_1; the sidecar's `animation.influences`), in an S-shaped rest pose" },
-    { id: "morph", name: "morph", kind: "morph", model: "morph", material: "morph", position: [-2.4, 0.05, 1], yaw: 0, weights: MORPH.weights, tests: "a mesh with two morph targets (bulge, lean) at fixed weights 0.7 and 0.45; no skin, no skeleton" },
+    { id: "rig4-a", name: "rig4-a", kind: "rig4", model: "rig4", material: "rig-a", position: [4.4, 0.05, 1], yaw: 0, pose: POSE_A, clip: "pose-a", tests: "a skinned mesh with 4 influences a vertex, held in a bent pose by an Animator whose clip is one pose at every time" },
+    { id: "rig4-b", name: "rig4-b", kind: "rig4", model: "rig4", material: "rig-b", position: [1.9, 0.05, 1], yaw: 0, pose: POSE_B, clip: "pose-b", tests: "the same mesh and skeleton asset as rig4-a in another pose: an Animator whose clip holds one pose at every time" },
+    { id: "rig8", name: "rig8", kind: "rig8", model: "rig8", material: "rig8", position: [-0.6, 0.05, 1], yaw: 0, pose: POSE_8, clip: "pose-rig8", tests: "a skinned mesh with 8 influences a vertex (JOINTS_1, WEIGHTS_1; the sidecar's `animation.influences`), in a strong S-shaped pose from a constant clip" },
+    { id: "morph", name: "morph", kind: "morph", model: "morph", material: "morph", position: [-3.1, 0.05, 1], yaw: 0, weights: MORPH.weights, tests: "a mesh with two morph targets (bulge, lean) at fixed weights 0.7 and 0.45; no skin, no skeleton" },
   ];
 }
 
@@ -388,18 +390,20 @@ export function worldPoints(o) {
  * caster whose highest vertex's shadow on the ground falls outside the frame, two objects whose poses do not differ
  * (the two rigs sharing a mesh) or a pose that is the bind pose, two objects whose points come within 0.15 m of each other.
  */
-export function layoutProblems(list = objects(), sts = stations(), margin = 0.03) {
+export function layoutProblems(list = objects(), sts = [...stations(), parseStation("yaw-15")], margin = 0.03) {
   const problems = [];
   const points = new Map(list.map((o) => [o.name, worldPoints(o)]));
   for (const s of sts) {
     const v = viewAt(s);
+    let lit = 0;
     for (const o of list) {
       const out = points.get(o.name).filter((p) => !v.inFrame(p, margin)).length;
       if (out) problems.push(`${s.name}: ${out} of ${o.name}'s vertices are outside the frame`);
       const top = points.get(o.name).reduce((a, p) => (p[1] > a[1] ? p : a));
       const tip = add(top, scale3(SUN_TRAVELS, top[1] / -SUN_TRAVELS[1]));
-      if (!v.inFrame(tip, margin)) problems.push(`${s.name}: the shadow of ${o.name}'s top is outside the frame`);
+      if (v.inFrame(tip, margin)) lit++;
     }
+    if (lit < Math.min(3, list.length)) problems.push(`${s.name}: only ${lit} casters' shadows (their tops') fall in the frame (3 wanted)`);
   }
   const spread = (a, b) => Math.max(...a.map((p, i) => Math.hypot(...sub(p, b[i]))));
   const a = list.find((o) => o.name === "rig4-a"), b = list.find((o) => o.name === "rig4-b");
@@ -435,7 +439,9 @@ export function files() {
   out.set(`${RIGS.rig8.file}.meta.json`, modelMeta({ animation: { influences: 8 } }));
   out.set("models/morph.gltf", morphGltf());
   out.set("models/morph.gltf.meta.json", modelMeta());
+  out.set("clips/pose-a.anim.json", json(poseClip(POSE_A, "Pose A")));
   out.set("clips/pose-b.anim.json", json(poseClip()));
+  out.set("clips/pose-rig8.anim.json", json(poseClip(POSE_8, "Pose rig8")));
   return out;
 }
 

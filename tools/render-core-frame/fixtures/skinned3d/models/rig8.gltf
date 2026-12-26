@@ -22,43 +22,43 @@
     {
       "name": "Bone1",
       "translation": [0, 0.3, 0],
-      "rotation": [0, 0, -0.13917, 0.99027],
+      "rotation": [0, 0, 0, 1],
       "children": [3]
     },
     {
       "name": "Bone2",
       "translation": [0, 0.3, 0],
-      "rotation": [-0.03015, -0.17101, -0.17101, 0.96985],
+      "rotation": [0, 0, 0, 1],
       "children": [4]
     },
     {
       "name": "Bone3",
       "translation": [0, 0.3, 0],
-      "rotation": [0, 0, -0.12187, 0.99255],
+      "rotation": [0, 0, 0, 1],
       "children": [5]
     },
     {
       "name": "Bone4",
       "translation": [0, 0.3, 0],
-      "rotation": [0, 0, 0.0349, 0.99939],
+      "rotation": [0, 0, 0, 1],
       "children": [6]
     },
     {
       "name": "Bone5",
       "translation": [0, 0.3, 0],
-      "rotation": [0, 0, 0.15643, 0.98769],
+      "rotation": [0, 0, 0, 1],
       "children": [7]
     },
     {
       "name": "Bone6",
       "translation": [0, 0.3, 0],
-      "rotation": [-0.03313, 0.17046, 0.18791, 0.96671],
+      "rotation": [0, 0, 0, 1],
       "children": [8]
     },
     {
       "name": "Bone7",
       "translation": [0, 0.3, 0],
-      "rotation": [0, 0, 0.10453, 0.99452]
+      "rotation": [0, 0, 0, 1]
     },
     {
       "name": "Body",
