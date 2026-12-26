@@ -1,0 +1,114 @@
+// The core frame's reading of the results ring (task C9; `FrameStatsWriter`'s `"passes"` source): `gpuMs` is the sum of
+// the newest frame's `PassTime` records and `passMs` those records, with no `FrameDone`. The records are laid out in a
+// ring as the core lays them (`resultsRig`), with the times the null device's clock gives a timed pass: the oracle is
+// `render-null/src/lib.rs` lines 69 to 71, `PASS_NANOS` 10 000 ns a pass plus `DRAW_NANOS` 1 000 ns a draw.
+import { describe, expect, it } from "vitest";
+import { frameDone, passTime, pipelineDone, plan, rig, type Rig } from "../../tests/resultsRig";
+import { createFrameStats } from "../frameStats";
+import { PASS_NAME_COLOUR, PASS_NAME_GEOMETRY, PASS_NAME_PRESENT, PASS_NAME_TONEMAP, STATUS_OK } from "./abi";
+import { FrameStatsWriter } from "./FrameStatsWriter";
+import { readRing } from "./rings";
+
+/** The null device's time for a timed pass of `draws` draws, in whole microseconds (as a `PassTime` record carries it). */
+const nullPassMicros = (draws: number): number => (10_000 + 1_000 * draws) / 1000;
+
+/** One frame of the core frame's four passes as the null device times them: `geometry` draws `meshes`, one camera. */
+function coreFrame(r: Rig, frame: number, meshes: number): void {
+  passTime(r, PASS_NAME_GEOMETRY, nullPassMicros(meshes), frame);
+  passTime(r, PASS_NAME_COLOUR, nullPassMicros(0), frame);
+  passTime(r, PASS_NAME_TONEMAP, nullPassMicros(1), frame);
+  passTime(r, PASS_NAME_PRESENT, nullPassMicros(1), frame);
+}
+
+const ring = (r: Rig): number => r.memory.call.results_ptr() >>> 0;
+
+describe("FrameStatsWriter on the core frame: gpuMs and passMs from the passes", () => {
+  it("gives each pass's ms and their sum for a frame with a known number of draws", () => {
+    const r = rig();
+    const writer = new FrameStatsWriter("passes");
+    const stats = createFrameStats();
+    coreFrame(r, 7, 3);
+    writer.write(stats, plan({ frame: 9 }), r.data, ring(r));
+    expect(stats.passMs).toEqual({ "core / geometry": 0.013, "core / colour": 0.01, "core / tonemap": 0.011, "core / present": 0.011 });
+    expect(stats.gpuMs).toBeCloseTo(0.045, 12);
+  });
+
+  it("reads one frame: an older frame's record is skipped and a newer frame's starts the sums again", () => {
+    const r = rig();
+    const writer = new FrameStatsWriter("passes");
+    const stats = createFrameStats();
+    coreFrame(r, 5, 2); // an older frame, read first
+    coreFrame(r, 6, 4); // the newest: the one written
+    passTime(r, PASS_NAME_GEOMETRY, 999, 5); // the older frame's again, after it: skipped
+    writer.write(stats, plan({ frame: 8 }), r.data, ring(r));
+    expect(stats.passMs!["core / geometry"]).toBe(0.014);
+    expect(stats.gpuMs).toBeCloseTo(0.014 + 0.01 + 0.011 + 0.011, 12);
+  });
+
+  it("counts a pass that reads 0 µs as timed (Chrome's 100 µs quantization), with its key at 0", () => {
+    const r = rig();
+    const writer = new FrameStatsWriter("passes");
+    const stats = createFrameStats();
+    passTime(r, PASS_NAME_GEOMETRY, 200, 3);
+    passTime(r, PASS_NAME_COLOUR, 0, 3);
+    writer.write(stats, plan(), r.data, ring(r));
+    expect(stats.passMs).toEqual({ "core / geometry": 0.2, "core / colour": 0 });
+    expect(stats.gpuMs).toBe(0.2);
+  });
+
+  it("takes no FrameDone for the GPU time, which the hybrid reading takes alone", () => {
+    const r = rig();
+    const passes = new FrameStatsWriter("passes");
+    const hybrid = new FrameStatsWriter();
+    const a = createFrameStats();
+    const b = createFrameStats();
+    passTime(r, PASS_NAME_GEOMETRY, 30, 4);
+    frameDone(r, 4, 5000);
+    passes.write(a, plan(), r.data, ring(r));
+    hybrid.write(b, plan(), r.data, ring(r));
+    expect(a.gpuMs).toBe(0.03);
+    expect(b.gpuMs).toBe(5);
+  });
+
+  it("keeps one passMs object for ever, holding the last frame measured while no record arrives", () => {
+    const r = rig();
+    const writer = new FrameStatsWriter("passes");
+    const stats = createFrameStats();
+    coreFrame(r, 1, 1);
+    writer.write(stats, plan({ frame: 3 }), r.data, ring(r));
+    const record = stats.passMs;
+    r.consume(4);
+    writer.write(stats, plan({ frame: 4 }), r.data, ring(r)); // nothing back this frame: the last frame's stay
+    expect(stats.passMs).toBe(record);
+    expect(stats.gpuMs).toBeCloseTo(0.043, 12);
+    coreFrame(r, 3, 5);
+    writer.write(stats, plan({ frame: 5 }), r.data, ring(r));
+    expect(stats.passMs).toBe(record);
+    expect(stats.passMs!["core / geometry"]).toBe(0.015);
+  });
+
+  it("leaves gpuMs NaN and passMs null where no pass is timed (a device without timestamp queries)", () => {
+    const r = rig();
+    const writer = new FrameStatsWriter("passes");
+    const stats = createFrameStats();
+    pipelineDone(r, STATUS_OK);
+    writer.write(stats, plan({ drawCalls: 4 }), r.data, ring(r));
+    expect(stats.gpuMs).toBeNaN();
+    expect(stats.passMs).toBeNull();
+    expect([stats.drawCalls, stats.pipelinesMade]).toEqual([4, 1]);
+  });
+
+  it("reads the same through begin, visit and finish as through write", () => {
+    const r = rig();
+    const writer = new FrameStatsWriter("passes");
+    const stats = createFrameStats();
+    coreFrame(r, 2, 0);
+    writer.begin();
+    writer.finish(stats, plan()); // nothing visited: nothing timed
+    expect(stats.passMs).toBeNull();
+    writer.begin();
+    readRing(r.data, ring(r), writer.visit); // the ring walked by its reader, as `CoreHost.readResults` walks it
+    writer.finish(stats, plan());
+    expect(stats.gpuMs).toBeCloseTo(0.042, 12);
+  });
+});

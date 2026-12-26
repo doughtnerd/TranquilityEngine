@@ -27,7 +27,11 @@
  * | `coreSeamMs` | the page's: its clock around each seam |
  * | `backend` | the page's: the device it holds |
  * | `gpuMs` | `FrameDone.gpuMicros` of the newest `FrameDone` in the ring, ms (late) |
- * | `passMs` | `PassTime.passName`, `.micros` of the ring's records, summed by name, ms; set with `gpuMs`, as `passMs` is null where `gpuMs` is NaN. The names are the two the layout gives (`PASS_NAME_CASCADES_*`: `core / cascadesBefore`, `core / cascadesAfter`) and `core / pass <id>` for any other id |
+ * | `passMs` | `PassTime.passName`, `.micros` of the ring's records, summed by name, ms; set with `gpuMs`, as `passMs` is null where `gpuMs` is NaN. The names are the layout's (`PassRecord.ts`: `PASS_NAME_CASCADES_*`, `core / cascadesBefore` and `core / cascadesAfter`; the core frame's `core / geometry`, `colour`, `tonemap`, `present`) and `core / pass <id>` for any other id |
+ *
+ * That is the hybrid frame's reading. The core frame (task C9, `frame/frameStats.ts`) reads the same records with a
+ * writer of its own (`FrameStatsWriter`'s `"passes"` source): its `gpuMs` is the sum of the newest frame's `PassTime`
+ * records and its `passMs` those records, with no `FrameDone`.
  * | `drawListsMs` | `PlanSummary.stageUs` of `Lists`, `Streams` and `Casters` (the plan's batching, sorting, instance streams and caster rows), ms. `BabylonRenderer.writeFrameStats` puts the page's own figure back after this call (ADR 0830: the page's clock around the whole core frame, `coreMs`, which contains these stages: adding both would count them twice) |
  * | `drawCalls`, `triangles` | `PlanSummary.drawCalls`, `.triangles` |
  * | `pipelinesMade` | the count of `PipelineDone` records with `status` `STATUS_OK` in the ring this frame |
