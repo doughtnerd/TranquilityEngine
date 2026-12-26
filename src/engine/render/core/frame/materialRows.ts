@@ -1,31 +1,43 @@
 /**
- * @internal The core frame's material rows, host half (ADR 0834; `docs/design/0827-render-core/core-frame.md` §5.2, task
- * C15): the surface columns of layout revision 8's material table (`MeshWriter.writeMaterialSurface`: base colour,
+ * @internal The core frame's material rows, host half (ADR 0834; `docs/design/0827-render-core/core-frame.md` §5.2,
+ * tasks C15 and D21′): the surface columns of the material table (`MeshWriter.writeMaterialSurface`: base colour,
  * metal, roughness, normal scale, emissive, the four textures and their samplers, the texture transform, surface flags,
- * reactive, the F0 factor) for the basic materials, from the engine's material assets and model surfaces, without
- * Babylon.
+ * reactive, the F0 factor; revision 11's shading model) for every material a slot of a mesh renderer draws, as the
+ * engine's material library resolves it (`materialResolution.ts`, the renderer-neutral policy Babylon's
+ * `render/babylon/materialLibrary.ts` adapts), without Babylon.
  *
  * **Whose rows.** The World's rows (`worldRows.ts`, task F3) make the material rows: one a surface of a model mesh as a
  * renderer resolves its slots (a "run"), with their surface kind, flags and cutoff (`MeshWriter.writeMaterial`). This
- * file is the one that resolves a surface: the World's rows ask it, through the port {@link MaterialRuns}
- * ({@link materialRunsOf}), what kind, flags and cutoff a row of a surface drawn with a path has (`rowState`: the
- * asset's when the path names one, so a blending asset on an opaque model surface is a blended row in a blended batch)
- * and resolve again when its `version` moves (a material file loaded or changed: a run of another kind is made and the
- * old one freed). They tell it of each run made and freed: this file then fills the surface columns of those rows and
- * keeps them fresh. It never makes nor frees a material row.
+ * file resolves a slot, through the port {@link MaterialRuns} ({@link materialRunsOf}): which material a renderer's
+ * slot draws (`slotPath`: the key a run's row is made under), what kind, flags and cutoff a row drawn with it has
+ * (`rowState`), and, when its `version` moves, that the World's rows must resolve again. They tell it of each run made
+ * and freed: this file then fills the surface columns of those rows and keeps them fresh. It never makes nor frees a
+ * material row.
  *
- * **What a row holds**, read from Babylon's backend as the oracle of this file's tests (each rule with its file and line):
- * - a material asset (`*.material.json`, a surface's path) of the `lit` shader (`render/babylon/builtinMaterials.ts`):
+ * **Slot resolution** (`slotPath`; `materialLibrary.ts` 257 to 266, 454 to 466; `materialResolution.ts` 252 to 292):
+ * a slot draws the first of its sources that gives a material: its own `materials[i]` (its script Material instance,
+ * else the asset with the asset's shared Material's values), then the renderer-wide material (slot 0's instance when
+ * slot 0 has no entry of its own, else `material`; with the renderer's property overrides), then the material asset
+ * the model's import settings map the surface's name to, then the model surface's own material. A source whose path
+ * names no material (missing, not loaded yet, not a material) gives none, and the next is asked. Then the renderer's
+ * overrides of that slot (`setMaterialProperty(name, value, slot)`) apply to whatever it draws. A slot that draws an
+ * asset as it is answers the asset's path, shared by every renderer drawing it; a slot with a Material instance, the
+ * renderer's overrides or its own overrides answers a key of its own (`"\u0001<renderer>:<slot>"`): its rows are its
+ * own, as Babylon's copies are (`rendererCopies.ts`, `scriptMaterials.ts`).
+ *
+ * **What a row holds**, read from Babylon's backend as the oracle of this file's tests (each rule with its file and line;
+ * `src/engine/render/babylon/coreMaterialRowsOracle.test.ts` compares the rows with the library's built materials):
+ * - a material asset (`*.material.json`) of the `lit` shader (`render/babylon/builtinMaterials.ts`):
  *   - the base colour's rgb in linear space, each channel to the power 2.2 (155: `linearColor3`, `linearColor.ts` 27,
  *     Babylon's `toLinearSpace`), and its alpha as the opacity only where the surface blends, 1 otherwise (161 to 163:
  *     `resolveSurface(materialAssetRule(settings), { alpha })`);
  *   - metal and roughness as authored (173, 174); the emission in linear space times `emissionIntensity` (175);
  *   - the normal map's strength, `normalScale` (226: `tex.level`); the F0 factor 1 (Babylon's `metallicF0Factor`
- *     default; the physical shader's is its `specularIntensity`, `pbrLayers.ts` 144);
+ *     default; the physical, skin, eye and subsurface shaders' is their `specularIntensity`, `pbrLayers.ts` 144);
  *   - the textures: `texture` (sRGB colour), `normalMap` (data), `emissionMap` (colour), `metalRoughMap` (data:
  *     roughness in green, metal in blue, `pbrLayers.ts` 52 to 56) (216 to 235); an unlit shader reads `texture` only (222);
  *   - the texture transform: `tiling` as the scale, offset 0 (`liveTextureTransforms.ts` 89 to 96: `uScale`, `vScale`);
-  *   - each texture's sampler from its image's import settings, as a 3D surface reads it (`materialTextures.ts` 145 to
+ *   - each texture's sampler from its image's import settings, as a 3D surface reads it (`materialTextures.ts` 145 to
  *     152: `samplingOf(Assets.importSettings(path), "surface")`), Babylon's `samplingMode` and `WRAP` (28 to 33) as
  *     the core's sampler bits (`render-core/src/gpu/textures.rs`' table gives the sampler each makes):
  *
@@ -40,25 +52,40 @@
  *     | wrap `mirror`            | `MIRROR_ADDRESSMODE`                     | `MIRROR`             |
  *
  *     "One level": `materialTextures.ts` makes an image whose mips are off with one level, as Babylon's `noMipmap`
- *     texture has. A tiled material repeats whatever the image says (`liveTextureTransforms.ts` 95);
+ *     texture has. A tiled material repeats whatever the image says (`liveTextureTransforms.ts` 95). Colour textures
+ *     keep the core's exact decode (sRGB formats, filtered in linear light: the owner's decision);
  *   - `reactive` and the transparent depth prepass from the surface it resolves to (`materialSurface.ts` 14);
  *   - the normal map's convention from its import settings (`normalMapGreen: "down"` sets `NORMAL_MAP_GREEN_DOWN`).
- *     Babylon's 3D materials ignore that setting (only `materials2D.ts` 262 reads it): this is the column's meaning.
+ *     Babylon's 3D materials ignore that setting (only `materials2D.ts` 262 reads it): this is the column's meaning;
+ *   - revision 11's shading model from the shader (`SHADING_MODEL_UNLIT` for unlit, `_HAIR`, `_SKIN`, `_EYE`,
+ *     `_SUBSURFACE`; the built-in surface otherwise), its values zero (D18′'s resolver fills them).
+ * - **values over it** (`materialValues.ts`, the one model of them): the asset's shared script Material's values
+ *   (ADR 0107: `materialLibrary.ts` 169 to 180, every renderer drawing the asset), a Material instance's (its asset's
+ *   settings, then its values: `scriptMaterials.ts` 108 to 121; an instance of no asset copies the default material),
+ *   the renderer's property overrides over what its renderer-wide material draws (`rendererCopies.ts` 81 to 124), in
+ *   that order; each as `applyBuiltinOverrides` sets a built-in material (sRGB colours; a colour's alpha blends only an
+ *   `auto` surface; `transmission` makes thin glass; `texture` the base colour's image, sampled by its own import
+ *   settings and read with the material's tiling). Then the slot's own overrides (`applySlotOverrides`,
+ *   `materialOverrides.ts` 283 to 346: linear colours, the cutoff, the normal map's strength where it has one, a live
+ *   texture transform's offset, scale and rotation).
  * - a model's own surface (path `""`; `render/babylon/modelMaterials.ts`): the colour as it is, already linear (102), its
  *   opacity where it blends (116, by `modelSurfaceRule`, 90 to 93), metal and roughness (103, 104), emissive as it is
  *   (124), the normal scale (128, default 1), its four textures (`map`, `normalMap`, `metalRoughMap`, `emissiveMap`),
  *   read trilinear and repeated (73: Babylon's texture defaults), no transform, `VERTEX_COLOR` when it says so.
- * - a path that names no material (missing, not a material file): the default surface, as Babylon draws its default:
- *   white, dielectric (metal 0), roughness 0.5, nothing emitted, no texture (`scene/material.ts`'s defaults).
+ * - a path that names no material (missing, not a material file), asked of `rowState` directly: the default surface,
+ *   as Babylon draws its default: white, dielectric (metal 0), roughness 0.5, nothing emitted, no texture.
+ * - a reflection probe's copy (`probeCopies.ts`) holds its base's values with another reflection map: its rows are its
+ *   base's (the probe's map is the environment's binding, D13), so a renderer inside a probe draws the same rows.
  *
- * **Kinds the core frame has no surface for** draw with what it can and warn once through `cannotDraw`: a shader
- * graph or shader asset draws the default surface (`graphMaterials`, task D6); the physical shader's layers
- * (`physicalMaterials`, D4); hair, skin, eye and subsurface (`hairSkinEyeMaterials`, D18′) and unlit surfaces
- * (`unlitMaterials`, F5: no column says "unlit") draw their base values as lit. A surface that resolves to
- * transparent (blended, with or without a depth prepass) is written in full, but neither scene pass plans a transparent
- * row (`render-core`'s `passes/scene.rs` plans opaque and cutout rows only), so it is said once
- * (`transparentMaterials`, CM5); so is the physical shader's glass, transmissive on Babylon's path, which
- * `assetSurface` still resolves as opaque. Every row is written `CORE_COMPOSES`.
+ * **Kinds this file has no surface for** are delivered by later tasks through the resolver port
+ * (`materialResolvers.ts`: D6 graphs, D5a plugin shaders, D18′ hair, skin and eye). Until one claims a material, it
+ * draws with what it can and warns once through `cannotDraw`: a shader graph or shader asset draws the default surface
+ * (`graphMaterials`, D6); the physical shader's layers, or a value switching one on (`physicalMaterials`, D4); hair,
+ * skin, eye and subsurface (`hairSkinEyeMaterials`, D18′) and unlit surfaces (`unlitMaterials`, F5: the shading model
+ * says unlit, the template does not read it yet) draw their base values as lit. A surface that resolves to
+ * transparent (blended, with or without a depth prepass, or thin glass) is written in full, but neither scene pass
+ * plans a transparent row (`render-core`'s `passes/scene.rs`), so it is said once (`transparentMaterials`, CM5).
+ * Every row is written `CORE_COMPOSES`.
  *
  * **Textures.** A column holds the core's `TextureId` (its texture table, `texture_alloc`), which a
  * {@link MaterialTextureSource} answers; 0 while a texture is not there yet, which the template reads as "no texture":
@@ -72,26 +99,31 @@
  * **Geometry flags** as Babylon's path writes them for a mesh at its defaults ({@link geometryFlagsOf}); the base
  * texture's rotation (`uvRotation`) where Babylon sets `wAng`: a model surface's animated transform.
  *
- * **Cost.** A steady frame compares two numbers (`Assets._version`, the texture source's `version`) and writes nothing.
- * When the assets moved, each material path in use is read once (`Assets.json`, compared by identity, and its textures'
- * import settings): a path whose file changed rewrites its rows, and nothing else does. A run made or freed allocates
- * (its rows are listed); a frame does not.
+ * **Cost.** A steady frame compares numbers (`Assets._version`, the texture source's `version`, the resolvers'
+ * version, how many shared Materials exist) and, for each material drawn with a script Material, that Material's
+ * `_version`; it writes nothing and allocates nothing. A material that changed rewrites its own rows, and nothing
+ * else does; when a row's kind, flags or cutoff changed (a colour fading to blend), `version` moves and the World's
+ * rows key their runs again. A slot is resolved again when the World's rows ask (`slotPath`, a renderer changed),
+ * once a frame. A run made or freed allocates (its rows are listed); a frame does not.
  *
  * Imports nothing of Babylon and nothing under `render/babylon/` (`src/engine/tests/coreFramePath.test.ts`).
  */
 import { Assets } from "../../../scene/Assets";
 import { normalizeAssetPath } from "../../../scene/assetPath";
 import { defaultMaterialSettings, isUnlitShader, materialGraph, parseMaterial, type MaterialSettings } from "../../../scene/material";
-import type { SurfaceInfo, TextureInfo } from "../../../scene/models";
+import type { SurfaceInfo } from "../../../scene/models";
 import { isShaderAssetPath } from "../../../scene/shaderAsset";
-import { isShaderGraphPath } from "../../../scene/shaderGraph";
+import { isShaderGraphPath, type GraphValue } from "../../../scene/shaderGraph";
 import type { TextureUsage } from "../../feature/services";
 import { GEOMETRY_FLAG_RECEIVES_DECALS } from "../../geometryFlags";
+import { Material as ScriptMaterial } from "../../Material";
 import { materialAssetIsGlass, materialAssetRule } from "../../materialSurface";
-import { readAsset, samplingOf, samplingSource } from "../../materialResolution";
-import { resolveSurface, surfaceRule } from "../../surfaceRules";
+import { graphValues, modelMaterialMap, readAsset, samplingOf, samplingSource } from "../../materialResolution";
+import type { MaterialPropertyValue, MeshRenderer } from "../../meshRenderer";
+import { resolveSurface, surfaceRule, type SurfaceRule } from "../../surfaceRules";
 import type { Surface } from "../../renderQueue";
 import {
+  MATERIAL,
   MATERIAL_FLAGS,
   MATERIAL_SAMPLER,
   MATERIAL_SAMPLER_BITS,
@@ -102,15 +134,31 @@ import {
   MATERIAL_TEXTURE_EMISSIVE,
   MATERIAL_TEXTURE_METAL_ROUGH,
   MATERIAL_TEXTURE_NORMAL,
+  SHADING_MODEL_DEFAULT,
+  SHADING_MODEL_EYE,
+  SHADING_MODEL_HAIR,
+  SHADING_MODEL_SKIN,
+  SHADING_MODEL_SUBSURFACE,
+  SHADING_MODEL_UNLIT,
   SURFACE_FLAGS,
 } from "../abi";
 import type { CoreHost } from "../CoreHost";
-import type { MaterialSurface } from "../MeshWriter";
 import type { CoreFrameContext, RowWriter, RowWriterFactory } from "./hooks";
+import {
+  materialResolverFor,
+  materialResolversVersion,
+  type MaterialColumns,
+  type MaterialResolver,
+  type MaterialResolverTextures,
+  type MaterialRowState,
+  type MaterialSource,
+  type MaterialSourceKind,
+  type MaterialTextureRef,
+} from "./materialResolvers";
 import { materialTextures } from "./materialTextures";
+import { applyBuiltinValues, copySettings, SLOT_PARTS, slotLayers, slotNumber, slotValue, type ValueEffects } from "./materialValues";
 
-/** A texture a material reads: an image's project path (a material asset's), or a model's own texture. */
-export type MaterialTextureRef = string | TextureInfo;
+export type { MaterialRowState, MaterialTextureRef } from "./materialResolvers";
 
 /**
  * Where the material rows get their textures' handles: the core's texture table. One per surface, made by the
@@ -140,36 +188,31 @@ export interface MaterialTextureSource {
 export type MaterialTextureSourceFactory = (context: CoreFrameContext) => MaterialTextureSource;
 
 /**
- * What a material row's draw columns hold (`MeshWriter.writeMaterial`'s surface kind, flags and cutoff), as the
- * material it draws with resolves (see {@link MaterialRuns.rowState}).
- */
-export interface MaterialRowState {
-  /** `MATERIAL_SURFACE_OPAQUE`, `_CUTOUT` or `_TRANSPARENT`. */
-  kind: number;
-  /** `MATERIAL_FLAGS` bits: `DOUBLE_SIDED`, `DEPTH_PREPASS`, `CASTS`. */
-  flags: number;
-  /** The alpha test's threshold: a cutout's, and a blended surface's with a depth prepass; 0 otherwise. */
-  alphaCutoff: number;
-}
-
-/**
- * The port the World's rows (`worldRows.ts`, F3) call: what a material row's draw columns hold, and the material rows
- * they made and freed. `handles` are the rows' handles, one a surface; `surfaces` the model mesh's surfaces as
- * resolved; `paths` the material path each surface draws with (`""`: the surface's own). The arrays are read during
- * `runMade` and kept by reference, as handed (the caller does not change them while the run lives).
+ * The port the World's rows (`worldRows.ts`, F3) call: which material a slot draws, what a material row's draw columns
+ * hold, and the material rows they made and freed. `handles` are the rows' handles, one a surface; `surfaces` the
+ * model mesh's surfaces as resolved; `paths` the key each surface draws with, as {@link slotPath} answered (`""`: the
+ * surface's own). The arrays are read during `runMade` and kept by reference, as handed (the caller does not change
+ * them while the run lives).
  */
 export interface MaterialRuns {
   /**
-   * Fills `out` with the kind, flags and cutoff of a row of model surface `surface` drawn with material path `path`
-   * (`""`: the surface's own): the asset's surface where the path names a material asset (its alpha mode, hair always
-   * cut out, its double-sidedness and cutoff), the default material's where it names none or is not loaded yet, the
-   * model surface's own otherwise. The one rule for the row's draw columns, its surface columns' alpha, and whether a
-   * batch drawing it is blended. Allocates nothing for a path already in use.
+   * The key slot `slot` of `renderer` draws its surface `surface` with (see the file's header, "Slot resolution"):
+   * a material asset's path, `""` for the model surface's own material, or a key of the renderer's own. Asked when
+   * the renderer changed (`MeshRenderer._changes`) or `version` moved, never in a steady frame; allocates only the
+   * first time a renderer's slot has a key of its own.
+   */
+  slotPath(renderer: MeshRenderer, slot: number, surface: SurfaceInfo): string;
+  /**
+   * Fills `out` with the kind, flags and cutoff of a row of model surface `surface` drawn with key `path` (as
+   * {@link slotPath} answered; `""`: the surface's own): the material's surface (its alpha mode, hair always cut out,
+   * thin glass blended, its double-sidedness and cutoff, the values over it), the default material's where a path
+   * names none or is not loaded yet, the model surface's own otherwise. The one rule for the row's draw columns, its
+   * surface columns' alpha, and whether a batch drawing it is blended. Allocates nothing for a key already in use.
    */
   rowState(surface: SurfaceInfo, path: string, out: MaterialRowState): void;
   /**
-   * Moves when what {@link rowState} answers for a path may have changed (its file was read anew: loaded, changed or
-   * gone). The World's rows resolve their runs again then; a steady frame compares this one number.
+   * Moves when what {@link slotPath} or {@link rowState} answers may have changed (a file read anew, a value making a
+   * row blend). The World's rows resolve their runs again then; a steady frame compares this one number.
    */
   readonly version: number;
   /** A run's rows were made and written (`writeMaterial`): their surface columns are filled now, in the write window. */
@@ -179,11 +222,14 @@ export interface MaterialRuns {
 }
 
 /**
- * The port of a core with no material writer ({@link materialRunsOf}): fills no row, and resolves every row from its
- * model surface (a path is not read).
+ * The port of a core with no material writer ({@link materialRunsOf}): fills no row, answers a slot's asset path as
+ * `worldRows.ts` read it before D21′, and resolves every row from its model surface (a path is not read).
  */
 const NO_RUNS: MaterialRuns = {
   version: 0,
+  slotPath(renderer, slot) {
+    return renderer.materials[slot] || renderer.material || "";
+  },
   rowState(surface, _path, out) {
     rowStateOf(modelSurface(surface), surface.doubleSided, surface.alphaCutoff ?? 0.5, out);
   },
@@ -199,34 +245,63 @@ export function materialRunsOf(host: CoreHost): MaterialRuns {
   return writers.get(host) ?? NO_RUNS;
 }
 
-/** The kinds this file reads a path as. */
-const KIND_DEFAULT = 0;
-const KIND_ASSET = 1;
-const KIND_GRAPH = 2;
+/** The first character of a key of a renderer's own (never the first of a project path). */
+const OWN_KEY = "\u0001";
 
-/** One material path in use: what its file held when last read, and the rows drawn with it. */
-interface PathEntry {
-  readonly path: string;
-  /** The file's JSON as last read (compared by identity), undefined for none. */
-  raw: unknown;
-  kind: number;
+/**
+ * One material a key draws: a path's (shared by every row drawn with it) or a renderer's slot's (its own rows). It is
+ * the {@link MaterialSource} the resolvers are shown.
+ */
+interface Entry extends MaterialSource {
+  readonly key: string;
+  /** A slot's own key: the renderer and slot (null for a path's). */
+  readonly renderer: MeshRenderer | null;
+  readonly slot: number;
+  /** The slot's surface (a renderer's slot), whose name the model's import settings map. */
+  surface: SurfaceInfo | null;
+  kind: MaterialSourceKind;
+  path: string;
   settings: MaterialSettings | null;
+  graph: string | null;
+  values: Record<string, GraphValue> | null;
+  slotValues: ReadonlyMap<string, MaterialPropertyValue> | null;
+  /** The file read last for the material it draws (its path's, or its base asset's), compared by identity. */
+  raw: unknown;
+  /** The script Material whose values it took (shared or an instance), and its `_version` then. */
+  material: ScriptMaterial | null;
+  materialVersion: number;
+  /** In {@link MaterialRows.withMaterial}. */
+  listed: boolean;
+  /** The renderer's override versions it was resolved at. */
+  overrides: number;
+  slotOverrides: number;
+  /** The thin glass's transmission it draws with, and whether a value switched a physical layer on. */
+  transmission: number;
+  layers: boolean;
   /** The four textures' image paths (normalized; "" none), and the import settings each was sampled from. */
   readonly images: string[];
   readonly sidecars: unknown[];
+  resolver: MaterialResolver | null;
   readonly rows: Row[];
+  /** The frame it was last resolved in (a renderer's slot: once a frame however many rows ask). */
+  frame: number;
 }
 
 /** One material row this writer fills. */
 interface Row {
   readonly handle: number;
   readonly surface: SurfaceInfo;
-  /** Its path's entry, null for the surface's own material. */
-  readonly entry: PathEntry | null;
+  /** Its key's entry, null for the surface's own material. */
+  readonly entry: Entry | null;
   /** A texture it names had no handle when last written. */
   waiting: boolean;
-  /** The textures it holds a reference to, one a slot (null: none), as last written. */
+  /** The textures it holds a reference to, one a slot (null: none), as last written, and how each is read. */
   readonly held: (MaterialTextureRef | null)[];
+  readonly heldUsage: TextureUsage[];
+  /** Its draw columns as last written (`rowState`'s answer then). */
+  kind: number;
+  flags: number;
+  cutoff: number;
 }
 
 const TEXTURE_SLOTS = [MATERIAL_TEXTURE_BASE_COLOR, MATERIAL_TEXTURE_NORMAL, MATERIAL_TEXTURE_METAL_ROUGH, MATERIAL_TEXTURE_EMISSIVE] as const;
@@ -241,15 +316,14 @@ function modelMode(s: SurfaceInfo): "auto" | "opaque" | "cutout" | "blend" {
   return s.alphaMode ?? (s.transparent && (s.opacity < 1 || !!s.map) ? "blend" : "auto");
 }
 
-/** The surface a model surface resolves to (`modelMaterials.ts` 90 to 116). */
-function modelSurface(s: SurfaceInfo): Surface {
-  return resolveSurface(surfaceRule(modelMode(s), "alpha", false, 0, s.backThenFront ?? false), { alpha: s.opacity });
+/** The rule a model surface resolves by (`modelMaterials.ts` 90 to 116). */
+function modelRule(s: SurfaceInfo): SurfaceRule {
+  return surfaceRule(modelMode(s), "alpha", false, 0, s.backThenFront ?? false);
 }
 
-/** The surface a material asset resolves to (`builtinMaterials.ts` 159 to 161: hair always cut out). */
-function assetSurface(s: MaterialSettings): Surface {
-  // Thin glass blends whatever its alpha, as Babylon's builtin material resolves it (builtinMaterials.ts 185).
-  return resolveSurface(materialAssetRule(s), { alpha: s.color.a, glass: materialAssetIsGlass(s) });
+/** The surface a model surface resolves to as authored. */
+function modelSurface(s: SurfaceInfo): Surface {
+  return resolveSurface(modelRule(s), { alpha: s.opacity });
 }
 
 /**
@@ -282,17 +356,72 @@ function geometryFlagsOf(surface: Surface): number {
   return surface.kind === "transparent" ? 0 : GEOMETRY_FLAG_RECEIVES_DECALS;
 }
 
+/** Revision 11's shading model a built-in shader draws with. */
+function shadingModelOf(shader: string): number {
+  if (isUnlitShader(shader)) return SHADING_MODEL_UNLIT;
+  if (shader === "hair") return SHADING_MODEL_HAIR;
+  if (shader === "skin") return SHADING_MODEL_SKIN;
+  if (shader === "eye") return SHADING_MODEL_EYE;
+  if (shader === "subsurface") return SHADING_MODEL_SUBSURFACE;
+  return SHADING_MODEL_DEFAULT;
+}
+
+/** A material file as read: its kind, settings and graph. Parsed once a file's JSON (kept by identity). */
+interface FileMaterial {
+  readonly kind: MaterialSourceKind;
+  readonly settings: MaterialSettings | null;
+  readonly graph: string | null;
+}
+
+const NO_FILE: FileMaterial = { kind: "default", settings: null, graph: null };
+const parsed = new WeakMap<object, FileMaterial>();
+
+/** `raw` (a file's JSON, or a graph's path named directly) at `path` as a material. */
+function fileMaterial(path: string, raw: unknown): FileMaterial {
+  if (typeof raw === "string") return { kind: "graph", settings: null, graph: path };
+  if (raw === undefined || raw === null || typeof raw !== "object") return NO_FILE;
+  let file = parsed.get(raw);
+  if (file === undefined) {
+    try {
+      const settings = parseMaterial(raw, path).settings;
+      const graph = materialGraph(settings);
+      file = { kind: graph !== null ? "graph" : "asset", settings, graph };
+    } catch {
+      file = NO_FILE; // not a material: Babylon draws its default
+    }
+    parsed.set(raw, file);
+  }
+  return file;
+}
+
+/** The file at `path` as the library reads it (`materialResolution.ts` 44, 96 to 100). */
+const readFile = (path: string): unknown => (isShaderGraphPath(path) || isShaderAssetPath(path) ? path : readAsset(path));
+
 /** See the file's header. */
 class MaterialRows implements RowWriter, MaterialRuns {
   private readonly textures: MaterialTextureSource;
   private readonly byHandle = new Map<number, Row>();
-  private readonly byPath = new Map<string, PathEntry>();
+  /** Every entry in use, by key: paths, and renderers' slots. */
+  private readonly entries = new Map<string, Entry>();
+  /** Each renderer's slot entries, by slot (kept so a slot's key is made once). */
+  private slotEntries = new WeakMap<MeshRenderer, Entry[]>();
+  private readonly rendererIds = new WeakMap<MeshRenderer, number>();
+  private nextRendererId = 1;
+  /** The entries that took a script Material's values: their Material's version is compared each frame. */
+  private readonly withMaterial: Entry[] = [];
+  /** Renderers' slots resolved again since the last write: their rows are written again in it. */
+  private readonly dirty: Entry[] = [];
+  /** Entries whose last row went this frame: forgotten at the end of the write unless a run took them again. */
+  private readonly orphans: Entry[] = [];
   /** Rows that waited for a texture when last written. */
   private waiting = 0;
   private assets = -1;
   private texturesSeen: number;
+  private resolversSeen: number;
+  private sharedSeen: number;
+  private frame = 0;
   /** The one surface every write fills. */
-  private readonly out: MaterialSurface = {
+  private readonly out: MaterialColumns = {
     baseColor: new Float32Array(4),
     metallic: 0,
     roughness: 0,
@@ -309,10 +438,35 @@ class MaterialRows implements RowWriter, MaterialRuns {
     reactive: 0,
     f0Factor: 1,
     uvRotation: 0,
+    shadingModel: 0,
+    shadingParams: new Float32Array(8),
   };
-  /** The textures the row being written takes, one a slot (null: none): its `held` once written. */
+  /** The textures the row being written takes, one a slot (null: none), and how each is read: its `held` once written. */
   private readonly taking: (MaterialTextureRef | null)[] = [null, null, null, null];
+  private readonly takingUsage: TextureUsage[] = ["color", "data", "data", "color"];
+  /** Whether a texture the row being written takes has no handle yet. */
+  private takingWaits = false;
   private readonly defaults = defaultMaterialSettings();
+  private readonly state: MaterialRowState = { kind: 0, flags: 0, alphaCutoff: 0 };
+  private readonly inputs = { alpha: 1, glass: false };
+  private readonly effects: ValueEffects = { transmission: 0, layers: false };
+  /** The alpha the row being written resolved its surface with. */
+  private alpha = 1;
+  /** The textures a resolver takes, into the row being written. */
+  private readonly take: MaterialResolverTextures = {
+    take: (slot, texture, usage) => {
+      const t = TEXTURE_SLOTS.indexOf(slot as (typeof TEXTURE_SLOTS)[number]);
+      if (t < 0) return 0;
+      const id = this.textures.textureId(texture, usage);
+      const before = this.taking[t]!;
+      if (before !== null) this.textures.release(before, this.takingUsage[t]!); // the writer's own, replaced
+      this.taking[t] = texture;
+      this.takingUsage[t] = usage;
+      if (id === 0) this.takingWaits = true;
+      this.setTexture(t, id);
+      return id;
+    },
+  };
 
   constructor(
     private readonly context: CoreFrameContext,
@@ -320,6 +474,8 @@ class MaterialRows implements RowWriter, MaterialRuns {
   ) {
     this.textures = textures(context);
     this.texturesSeen = this.textures.version;
+    this.resolversSeen = materialResolversVersion();
+    this.sharedSeen = ScriptMaterial._sharedCount;
     writers.set(context.host, this);
   }
 
@@ -327,14 +483,43 @@ class MaterialRows implements RowWriter, MaterialRuns {
 
   version = 0;
 
-  rowState(surface: SurfaceInfo, path: string, out: MaterialRowState): void {
-    const entry = path === "" ? null : this.entryOf(path);
-    if (entry === null) rowStateOf(modelSurface(surface), surface.doubleSided, surface.alphaCutoff ?? 0.5, out);
-    else {
-      // A graph, a shader asset or a path that names no material draws the default surface (see the header).
-      const s = entry.kind === KIND_ASSET ? entry.settings! : this.defaults;
-      rowStateOf(assetSurface(s), s.doubleSided, s.alphaCutoff, out);
+  slotPath(renderer: MeshRenderer, slot: number, surface: SurfaceInfo): string {
+    const slotProps = renderer._slotMaterialProperties;
+    let own = slotProps.size > 0 && slotProps.has(slot);
+    if (!own) {
+      const path = renderer.materials[slot];
+      let decided = false;
+      if (path) {
+        const m = renderer._drawMaterial(slot);
+        if (m !== null && m.isInstance) {
+          if (this.instanceGives(m)) own = decided = true;
+        } else if (this.gives(path)) return path;
+      }
+      if (!decided) {
+        const slot0 = renderer.materials[0] ? null : renderer._drawMaterial(0);
+        if (slot0 !== null && slot0.isInstance) {
+          if (this.instanceGives(slot0)) own = true;
+        } else if (this.gives(renderer.material)) {
+          if (renderer._materialProperties.size === 0) return renderer.material;
+          own = true;
+        }
+      }
+      if (!own) {
+        const mapped = modelMaterialMap(renderer.mesh)?.[surface.name];
+        return mapped && this.gives(mapped) ? mapped : "";
+      }
     }
+    const entry = this.slotEntry(renderer, slot, surface);
+    if (entry.frame !== this.frame) {
+      entry.frame = this.frame;
+      this.resolveSlot(entry);
+      this.dirty.push(entry);
+    }
+    return entry.key;
+  }
+
+  rowState(surface: SurfaceInfo, path: string, out: MaterialRowState): void {
+    this.stateOf(this.entryOfKey(path), surface, out);
   }
 
   runMade(handles: readonly number[], surfaces: readonly SurfaceInfo[], paths: readonly string[]): void {
@@ -344,8 +529,17 @@ class MaterialRows implements RowWriter, MaterialRuns {
       if (handle === 0) continue;
       const old = this.byHandle.get(handle);
       if (old !== undefined) this.forget(old);
-      const path = paths[j] ?? "";
-      const row: Row = { handle, surface: surfaces[j]!, entry: path === "" ? null : this.entryOf(path), waiting: false, held: [null, null, null, null] };
+      const row: Row = {
+        handle,
+        surface: surfaces[j]!,
+        entry: this.entryOfKey(paths[j] ?? ""),
+        waiting: false,
+        held: [null, null, null, null],
+        heldUsage: ["color", "data", "data", "color"],
+        kind: 0,
+        flags: 0,
+        cutoff: 0,
+      };
       this.byHandle.set(handle, row);
       row.entry?.rows.push(row);
       this.writeRow(row);
@@ -361,38 +555,62 @@ class MaterialRows implements RowWriter, MaterialRuns {
 
   // --- The row writer -----------------------------------------------------------------------------------------------
 
-  sync(): void {}
+  sync(): void {
+    this.frame++;
+  }
 
-  /** The frame's step: the rows of the material files that changed, and of the textures that arrived. */
+  /** The frame's step: the rows of the materials that changed, and of the textures that arrived. */
   write(): void {
     if (writers.get(this.context.host) !== this) return;
     this.textures.step?.();
-    const assets = Assets._version;
-    if (assets !== this.assets) {
+    const assets = Assets._version, resolvers = materialResolversVersion(), shared = ScriptMaterial._sharedCount;
+    if (assets !== this.assets || resolvers !== this.resolversSeen || shared !== this.sharedSeen) {
+      // Files read anew, a resolver registered, or a script touched a shared Material for the first time: every entry
+      // resolved again; one whose material changed writes its rows.
+      const all = resolvers !== this.resolversSeen || shared !== this.sharedSeen;
       this.assets = assets;
-      for (const entry of this.byPath.values()) {
-        // A path asked about (`rowState`) whose run was never made: read again when asked again.
-        if (entry.rows.length === 0) {
-          this.byPath.delete(entry.path);
+      this.resolversSeen = resolvers;
+      this.sharedSeen = shared;
+      for (const entry of this.entries.values()) this.refresh(entry, all);
+    } else {
+      const list = this.withMaterial;
+      let kept = 0;
+      for (let i = 0; i < list.length; i++) {
+        const e = list[i]!;
+        if (e.material === null || this.entries.get(e.key) !== e) {
+          e.listed = false;
           continue;
         }
-        const raw = entry.raw;
-        if (!this.read(entry)) continue;
-        if (entry.raw !== raw) this.version++; // what `rowState` answers may have changed: the World's rows ask again
-        for (let i = 0; i < entry.rows.length; i++) this.writeRow(entry.rows[i]!);
+        list[kept++] = e;
+        if (e.material._version !== e.materialVersion) this.refresh(e, true);
       }
+      list.length = kept;
     }
+    // Renderers' slots resolved again this frame (`slotPath`): their rows hold what they draw now.
+    const dirty = this.dirty;
+    for (let i = 0; i < dirty.length; i++) if (this.entries.get(dirty[i]!.key) === dirty[i]) this.rewrite(dirty[i]!);
+    dirty.length = 0;
     const version = this.textures.version;
     if (version !== this.texturesSeen) {
       this.texturesSeen = version;
       if (this.waiting > 0) for (const r of this.byHandle.values()) if (r.waiting) this.writeRow(r);
     }
+    const orphans = this.orphans;
+    for (let i = 0; i < orphans.length; i++) {
+      const e = orphans[i]!;
+      if (e.rows.length === 0 && this.entries.get(e.key) === e) this.entries.delete(e.key);
+    }
+    orphans.length = 0;
   }
 
   releaseWorld(): void {
     for (const row of this.byHandle.values()) this.releaseHeld(row);
     this.byHandle.clear();
-    this.byPath.clear();
+    this.entries.clear();
+    this.slotEntries = new WeakMap();
+    this.withMaterial.length = 0;
+    this.dirty.length = 0;
+    this.orphans.length = 0;
     this.waiting = 0;
   }
 
@@ -401,46 +619,279 @@ class MaterialRows implements RowWriter, MaterialRuns {
     if (writers.get(this.context.host) === this) writers.delete(this.context.host);
   }
 
-  // --- Paths --------------------------------------------------------------------------------------------------------
+  // --- Entries ------------------------------------------------------------------------------------------------------
 
-  /** The entry of `path`, read now when new. */
-  private entryOf(path: string): PathEntry {
-    let entry = this.byPath.get(path);
+  private newEntry(key: string, renderer: MeshRenderer | null, slot: number, surface: SurfaceInfo | null): Entry {
+    return {
+      key,
+      renderer,
+      slot,
+      surface,
+      kind: "default",
+      path: renderer === null ? key : "",
+      settings: this.defaults,
+      graph: null,
+      values: null,
+      slotValues: null,
+      raw: null,
+      material: null,
+      materialVersion: -1,
+      listed: false,
+      overrides: -1,
+      slotOverrides: -1,
+      transmission: 0,
+      layers: false,
+      images: ["", "", "", ""],
+      sidecars: [undefined, undefined, undefined, undefined],
+      resolver: null,
+      rows: [],
+      frame: -1,
+    };
+  }
+
+  /** The entry a key names (null: the surface's own), a path's read now when new. */
+  private entryOfKey(key: string): Entry | null {
+    if (key === "") return null;
+    if (key.charCodeAt(0) === 1) return this.entries.get(key) ?? null; // made by `slotPath` just before
+    return this.entryOf(key);
+  }
+
+  /** The entry of material path `path`, read now when new. */
+  private entryOf(path: string): Entry {
+    let entry = this.entries.get(path);
     if (entry === undefined) {
-      entry = { path, raw: null, kind: KIND_DEFAULT, settings: null, images: ["", "", "", ""], sidecars: [undefined, undefined, undefined, undefined], rows: [] };
-      this.byPath.set(path, entry);
-      this.read(entry);
+      entry = this.newEntry(path, null, 0, null);
+      this.entries.set(path, entry);
+      this.resolvePath(entry); // its `raw` is null, which no read gives: read now
     }
     return entry;
   }
 
-  /** Reads `entry`'s file and its textures' import settings again; true when anything a row holds may have changed. */
-  private read(entry: PathEntry): boolean {
-    const path = entry.path;
-    const raw = isShaderGraphPath(path) || isShaderAssetPath(path) ? path : readAsset(path);
-    let changed = raw !== entry.raw;
+  /** Whether material path `path` gives a material (a material asset, graph or shader), its entry kept to watch it load. */
+  private gives(path: string): boolean {
+    return path !== "" && this.entryOf(path).kind !== "default";
+  }
+
+  /** Whether a Material instance gives a material (`scriptMaterials.ts` 55: its asset's, or the default's). */
+  private instanceGives(m: ScriptMaterial): boolean {
+    return m.asset === "" || this.gives(m.asset);
+  }
+
+  /** Renderer `r`'s entry for slot `slot` (its key made the first time). */
+  private slotEntry(r: MeshRenderer, slot: number, surface: SurfaceInfo): Entry {
+    let list = this.slotEntries.get(r);
+    if (list === undefined) this.slotEntries.set(r, (list = []));
+    let entry = list[slot];
+    if (entry === undefined) {
+      let id = this.rendererIds.get(r);
+      if (id === undefined) this.rendererIds.set(r, (id = this.nextRendererId++));
+      list[slot] = entry = this.newEntry(`${OWN_KEY}${id}:${slot}`, r, slot, surface);
+    }
+    entry.surface = surface;
+    if (this.entries.get(entry.key) !== entry) this.entries.set(entry.key, entry);
+    return entry;
+  }
+
+  /**
+   * Resolves `entry` again and, where what it draws changed, writes its rows (and moves `version` where a row's kind,
+   * flags or cutoff changed, or whether a path gives a material). `force`: write them whatever the files say.
+   */
+  private refresh(entry: Entry, force: boolean): void {
+    const raw = entry.raw, kind = entry.kind, path = entry.path, material = entry.material, materialVersion = entry.materialVersion;
+    let changed: boolean;
+    if (entry.renderer === null) {
+      changed = this.resolvePath(entry);
+      // Whether the path gives a material decides which source a slot draws (`slotPath`): the World's rows ask again.
+      if ((kind === "default") !== (entry.kind === "default")) this.version++;
+    } else {
+      changed = this.resolveSlot(entry);
+      entry.frame = this.frame;
+      // The slot draws another source now: whether it still needs a key of its own is asked again.
+      if (kind !== entry.kind || path !== entry.path) this.version++;
+    }
+    if (!force && !changed && raw === entry.raw && material === entry.material && materialVersion === entry.materialVersion) return;
+    if (entry.rows.length === 0) {
+      if (raw !== entry.raw && entry.renderer === null) {
+        // A path asked about whose run was never made: what it answers may have changed; asked again when needed.
+        this.version++;
+        this.entries.delete(entry.key);
+      }
+      return;
+    }
+    this.rewrite(entry);
+  }
+
+  /** Writes `entry`'s rows again; `version` moves when a row's draw columns changed. */
+  private rewrite(entry: Entry): void {
+    const rows = entry.rows;
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i]!, kind = row.kind, flags = row.flags, cutoff = row.cutoff;
+      this.writeRow(row);
+      if (row.kind !== kind || row.flags !== flags || row.cutoff !== cutoff) this.version++;
+    }
+  }
+
+  /** Reads path entry `entry`'s file and its shared Material again; true when anything its rows hold may have changed. */
+  private resolvePath(entry: Entry): boolean {
+    const path = entry.key;
+    const raw = readFile(path);
+    const shared = ScriptMaterial._sharedIfAny(path) ?? null;
+    let changed = raw !== entry.raw || shared !== entry.material || (shared !== null && shared._version !== entry.materialVersion);
     if (changed) {
       entry.raw = raw;
-      entry.settings = null;
-      entry.kind = KIND_DEFAULT;
-      if (typeof raw === "string") entry.kind = KIND_GRAPH;
-      else if (raw !== undefined) {
-        try {
-          const settings = parseMaterial(raw, path).settings;
-          entry.settings = settings;
-          entry.kind = materialGraph(settings) !== null ? KIND_GRAPH : KIND_ASSET;
-        } catch {
-          entry.kind = KIND_DEFAULT; // not a material: Babylon draws its default
-        }
-      }
-      const s = entry.settings, unlit = s !== null && isUnlitShader(s.shader);
-      entry.images[0] = s !== null && entry.kind === KIND_ASSET ? normalizeAssetPath(s.texture) : "";
-      entry.images[1] = s !== null && entry.kind === KIND_ASSET && !unlit ? normalizeAssetPath(s.normalMap) : "";
-      entry.images[2] = s !== null && entry.kind === KIND_ASSET && !unlit ? normalizeAssetPath(s.metalRoughMap) : "";
-      entry.images[3] = s !== null && entry.kind === KIND_ASSET && !unlit ? normalizeAssetPath(s.emissionMap) : "";
+      this.reset(entry);
+      const file = fileMaterial(path, raw);
+      entry.path = path;
+      this.layerFile(entry, file, path);
+      if (shared !== null && file.kind !== "default") this.layerMaterial(entry, shared, true);
+      this.claim(entry);
     }
+    if (this.sample(entry)) changed = true;
+    return changed;
+  }
+
+  /**
+   * Resolves renderer slot entry `entry` by its slot's sources (see the file's header); true when what its rows hold
+   * may have changed (always, but for a slot whose sources, files and values are as they were).
+   */
+  private resolveSlot(entry: Entry): boolean {
+    const r = entry.renderer!, slot = entry.slot, surface = entry.surface!;
+    const before = entry.raw, beforePath = entry.path, beforeKind = entry.kind, beforeMaterial = entry.material, beforeVersion = entry.materialVersion;
+    const overrides = r._materialPropertiesVersion, slotOverrides = r._slotMaterialPropertiesVersion;
+    this.reset(entry);
+    let done = false;
+    const own = r.materials[slot];
+    if (own) {
+      const m = r._drawMaterial(slot);
+      done = m !== null && m.isInstance ? this.layerInstance(entry, m) : this.layerAsset(entry, own);
+    }
+    if (!done) {
+      const slot0 = r.materials[0] ? null : r._drawMaterial(0);
+      done = slot0 !== null && slot0.isInstance ? this.layerInstance(entry, slot0) : this.layerAsset(entry, r.material);
+      // The renderer's overrides, over its renderer-wide material (`rendererCopies.ts` 81 to 124; none without one).
+      if (done && r._materialProperties.size > 0) this.layerValues(entry, graphValues(r._materialProperties));
+    }
+    if (!done) {
+      const mapped = modelMaterialMap(r.mesh)?.[surface.name];
+      if (mapped) done = this.layerAsset(entry, mapped);
+    }
+    if (!done) {
+      entry.kind = "surface";
+      entry.settings = null;
+      entry.raw = undefined;
+    }
+    entry.slotValues = r._slotMaterialProperties.get(slot) ?? null;
+    entry.overrides = overrides;
+    entry.slotOverrides = slotOverrides;
+    this.claim(entry);
+    const sampled = this.sample(entry);
+    return sampled || entry.slotValues !== null || r._materialProperties.size > 0 || before !== entry.raw || beforePath !== entry.path || beforeKind !== entry.kind || beforeMaterial !== entry.material || beforeVersion !== entry.materialVersion;
+  }
+
+  /** What an entry draws, cleared before it is resolved. */
+  private reset(entry: Entry): void {
+    entry.kind = "default";
+    entry.path = entry.renderer === null ? entry.key : "";
+    entry.settings = this.defaults;
+    entry.graph = null;
+    entry.values = null;
+    entry.slotValues = null;
+    entry.material = null;
+    entry.materialVersion = -1;
+    entry.transmission = 0;
+    entry.layers = false;
+  }
+
+  /** `entry` draws material file `file` at `path` as authored. */
+  private layerFile(entry: Entry, file: FileMaterial, path: string): void {
+    entry.kind = file.kind;
+    entry.path = path;
+    entry.graph = file.graph;
+    entry.settings = file.kind === "default" ? this.defaults : file.settings;
+    if (file.kind === "graph") entry.values = file.settings ? { ...file.settings.properties } : null;
+    const s = entry.settings;
+    entry.transmission = s !== null && file.kind === "asset" && materialAssetIsGlass(s) ? s.transmission : 0;
+  }
+
+  /** `entry` draws material asset `path` with its shared Material's values; false when the path gives no material. */
+  private layerAsset(entry: Entry, path: string): boolean {
+    if (!path) return false;
+    const raw = readFile(path);
+    const file = fileMaterial(path, raw);
+    if (file.kind === "default") return false;
+    entry.raw = raw;
+    this.layerFile(entry, file, path);
+    const shared = ScriptMaterial._sharedIfAny(path);
+    if (shared !== undefined) this.layerMaterial(entry, shared, true);
+    return true;
+  }
+
+  /** `entry` draws Material instance `m`: its asset's settings, then its values (`scriptMaterials.ts` 108 to 121). */
+  private layerInstance(entry: Entry, m: ScriptMaterial): boolean {
+    if (m.asset === "") {
+      entry.kind = "default";
+      entry.path = "";
+      entry.raw = undefined;
+      entry.settings = this.defaults;
+    } else {
+      const raw = readFile(m.asset);
+      const file = fileMaterial(m.asset, raw);
+      if (file.kind === "default") return false;
+      entry.raw = raw;
+      this.layerFile(entry, file, m.asset);
+    }
+    this.layerMaterial(entry, m, false);
+    return true;
+  }
+
+  /** A script Material's values over what `entry` draws (a shared one that sets nothing draws the asset as it is). */
+  private layerMaterial(entry: Entry, m: ScriptMaterial, shared: boolean): void {
+    entry.material = m;
+    entry.materialVersion = m._version;
+    if (!entry.listed) {
+      entry.listed = true;
+      this.withMaterial.push(entry);
+    }
+    if (shared && m._empty) return;
+    if (m._values.size > 0) this.layerValues(entry, graphValues(m._values));
+  }
+
+  /** Values over what `entry` draws: a built-in material's settings, a graph's property values. */
+  private layerValues(entry: Entry, values: Record<string, GraphValue>): void {
+    if (entry.kind === "graph") {
+      entry.values = { ...(entry.values ?? {}), ...values };
+      return;
+    }
+    if (entry.kind !== "asset" && entry.kind !== "default") return;
+    const fileSettings = entry.settings!;
+    // Copied before it is changed: the file's settings (and the defaults) are shared.
+    if (entry.values === null) entry.settings = copySettings(fileSettings);
+    entry.values = { ...(entry.values ?? {}), ...values };
+    const effects = this.effects;
+    effects.transmission = entry.transmission;
+    effects.layers = entry.layers;
+    applyBuiltinValues(entry.settings!, values, effects);
+    entry.transmission = effects.transmission;
+    entry.layers = effects.layers;
+  }
+
+  /** The first resolver that claims `entry`, kept on it. */
+  private claim(entry: Entry): void {
+    entry.resolver = materialResolverFor(entry);
+  }
+
+  /** The images `entry` reads and their import settings, again; true when they changed. */
+  private sample(entry: Entry): boolean {
+    const s = entry.settings, drawn = s !== null && (entry.kind === "asset" || entry.kind === "default");
+    const unlit = drawn && isUnlitShader(s.shader);
+    let changed = false;
     for (let t = 0; t < 4; t++) {
-      const image = entry.images[t]!;
+      const field = t === 0 ? s?.texture : t === 1 ? s?.normalMap : t === 2 ? s?.metalRoughMap : s?.emissionMap;
+      const image = drawn && (t === 0 || !unlit) && field ? normalizeAssetPath(field) : "";
+      if (image !== entry.images[t]) {
+        entry.images[t] = image;
+        changed = true;
+      }
       const sidecar = image === "" ? undefined : samplingSource(image);
       if (sidecar !== entry.sidecars[t]) {
         entry.sidecars[t] = sidecar;
@@ -452,28 +903,96 @@ class MaterialRows implements RowWriter, MaterialRuns {
 
   // --- Writing ------------------------------------------------------------------------------------------------------
 
-  /** Fills `row`'s surface columns from its path's material, or its surface's own. */
-  private writeRow(row: Row): void {
-    const out = this.out, entry = row.entry;
-    const wasWaiting = row.waiting;
-    let waiting = false;
-    if (entry === null) waiting = this.fromSurface(row.surface);
-    else if (entry.kind === KIND_ASSET) waiting = this.fromAsset(entry);
-    else {
-      if (entry.kind === KIND_GRAPH) this.context.cannotDraw.warnOnce("graphMaterials");
-      this.fromSettings(this.defaults, null);
+  /**
+   * The draw columns of a row of `surface` drawn with `entry` (null: the surface's own) into `out`, and the surface it
+   * resolves to; {@link alpha} is the alpha it resolved with.
+   */
+  private stateOf(entry: Entry | null, surface: SurfaceInfo, out: MaterialRowState): Surface {
+    let rule: SurfaceRule, alpha: number, glass: boolean, doubleSided: boolean, cutoff: number, hair = false;
+    if (entry === null || entry.kind === "surface") {
+      rule = modelRule(surface);
+      alpha = surface.opacity;
+      glass = false;
+      doubleSided = surface.doubleSided;
+      cutoff = surface.alphaCutoff ?? 0.5;
+    } else {
+      // A graph or shader asset draws the default surface until its resolver says otherwise (see the header).
+      const s = entry.kind === "graph" ? this.defaults : entry.settings!;
+      rule = materialAssetRule(s);
+      alpha = s.color.a;
+      glass = entry.kind !== "graph" && entry.transmission > 0;
+      doubleSided = s.doubleSided;
+      cutoff = s.alphaCutoff;
+      hair = s.shader === "hair";
     }
+    const slot = entry?.slotValues;
+    if (slot) {
+      // `applySlotOverrides` (`materialOverrides.ts` 300 to 318): a colour's alpha, the glass, the cutoff.
+      if (slotValue(slot, "color") > 3) alpha = SLOT_PARTS[3]!;
+      const t = slotNumber(slot, "transmission");
+      if (t !== undefined && !hair) glass = t > 0;
+      const c = slotNumber(slot, "alphaCutoff");
+      if (c !== undefined) cutoff = c;
+    }
+    const inputs = this.inputs;
+    inputs.alpha = alpha;
+    inputs.glass = glass;
+    const resolved = resolveSurface(rule, inputs);
+    rowStateOf(resolved, doubleSided, cutoff, out);
+    if (entry?.resolver?.rowState) entry.resolver.rowState(entry, surface, out);
+    this.alpha = alpha;
+    return resolved;
+  }
+
+  /** Fills `row`'s columns from what its key draws: see the file's header. */
+  private writeRow(row: Row): void {
+    const out = this.out, entry = row.entry, surface = row.surface, said = this.context.cannotDraw;
+    const state = this.state;
+    const resolved = this.stateOf(entry, surface, state);
+    row.kind = state.kind;
+    row.flags = state.flags;
+    row.cutoff = state.alphaCutoff;
+    const resolver = entry?.resolver ?? null;
+    const wasWaiting = row.waiting;
+    this.takingWaits = false;
+    out.shadingParams.fill(0);
+    if (entry === null || entry.kind === "surface") this.fromSurface(surface, resolver !== null);
+    else if (entry.kind === "graph") {
+      if (resolver === null) said.warnOnce("graphMaterials");
+      this.fromSettings(this.defaults, null, true);
+    } else this.fromSettings(entry.settings!, entry, resolver !== null);
+    // What the resolved surface says (with the slot's overrides): the opacity, decals, reactive, the prepass.
+    const blended = resolved.kind === "transparent";
+    if (blended) said.warnOnce("transparentMaterials");
+    (out.baseColor as Float32Array)[3] = blended ? this.alpha : 1;
+    out.geometryFlags = geometryFlagsOf(resolved);
+    out.reactive = resolved.reactive;
+    if (blended && resolved.depthPrepass) out.surfaceFlags |= SURFACE_FLAGS.DEPTH_PREPASS_TRANSPARENT;
+    if (entry !== null && resolver === null && entry.layers) said.warnOnce("physicalMaterials");
+    if (entry !== null && entry.slotValues !== null) this.applySlot(entry, surface, resolver !== null);
+    let waiting = this.takingWaits;
+    if (resolver !== null && resolver.write(entry!, surface, out, this.take)) waiting = true;
     row.waiting = waiting;
     if (waiting !== wasWaiting) this.waiting += waiting ? 1 : -1;
     // The new references are taken (above); the old ones are given back now, so a texture both hold is never freed.
     const held = row.held, taking = this.taking;
     for (let t = 0; t < 4; t++) {
       const old = held[t]!;
-      if (old !== null) this.textures.release(old, USAGE[t]!);
+      if (old !== null) this.textures.release(old, row.heldUsage[t]!);
       held[t] = taking[t]!;
+      row.heldUsage[t] = this.takingUsage[t]!;
       taking[t] = null;
+      this.takingUsage[t] = USAGE[t]!;
     }
-    this.context.host.meshes.writeMaterialSurface(row.handle, out);
+    const host = this.context.host;
+    host.meshes.writeMaterialSurface(row.handle, out);
+    // Revision 11's shading model: its columns, on the row the write just marked (`MeshWriter` writes the rest).
+    const at = host.meshes.rowOf(row.handle);
+    if (at !== 0) {
+      const t = host.table(MATERIAL);
+      t.shadingModel[at] = out.shadingModel;
+      t.shadingParams.set(out.shadingParams, at * 8);
+    }
   }
 
   /** Gives back every texture reference `row` holds. */
@@ -481,29 +1000,28 @@ class MaterialRows implements RowWriter, MaterialRuns {
     const held = row.held;
     for (let t = 0; t < 4; t++) {
       const old = held[t]!;
-      if (old !== null) this.textures.release(old, USAGE[t]!);
+      if (old !== null) this.textures.release(old, row.heldUsage[t]!);
       held[t] = null;
     }
   }
 
-  /** The default surface's values, or a material asset's (`entry` names its textures): see the header. */
-  private fromSettings(s: MaterialSettings, entry: PathEntry | null): boolean {
+  /**
+   * The default surface's values, or a material's settings (`entry` names its textures): see the header. `claimed`: a
+   * resolver draws it (nothing is warned of its shader).
+   */
+  private fromSettings(s: MaterialSettings, entry: Entry | null, claimed: boolean): void {
     const out = this.out, said = this.context.cannotDraw;
     const shader = s.shader;
     const unlit = isUnlitShader(shader);
-    if (unlit) said.warnOnce("unlitMaterials");
-    else if (shader === "physical") said.warnOnce("physicalMaterials");
-    else if (shader === "hair" || shader === "skin" || shader === "eye" || shader === "subsurface") said.warnOnce("hairSkinEyeMaterials");
-    const surface = assetSurface(s);
-    const blended = surface.kind === "transparent";
-    // Glass blends and is transmissive on Babylon's path (`builtinMaterials.ts` 185: `materialAssetSurface`'s rule); this
-    // writer's rows resolve it without the glass input, as opaque (`assetSurface`), so it is said whatever kind it has.
-    if (blended || materialAssetIsGlass(s)) said.warnOnce("transparentMaterials");
+    if (!claimed) {
+      if (unlit) said.warnOnce("unlitMaterials");
+      else if (shader === "physical") said.warnOnce("physicalMaterials");
+      else if (shader === "hair" || shader === "skin" || shader === "eye" || shader === "subsurface") said.warnOnce("hairSkinEyeMaterials");
+    }
     const c = s.color, base = out.baseColor as Float32Array, emissive = out.emissive as Float32Array;
     base[0] = linear(c.r);
     base[1] = linear(c.g);
     base[2] = linear(c.b);
-    base[3] = blended ? c.a : 1;
     out.metallic = s.metalness;
     out.roughness = s.roughness;
     out.normalScale = s.normalScale;
@@ -512,24 +1030,22 @@ class MaterialRows implements RowWriter, MaterialRuns {
     emissive[1] = linear(e.g) * k;
     emissive[2] = linear(e.b) * k;
     out.f0Factor = shader === "physical" || shader === "skin" || shader === "eye" || shader === "subsurface" ? s.specularIntensity : 1;
-    out.reactive = surface.reactive;
-    out.geometryFlags = geometryFlagsOf(surface);
     out.uvRotation = 0; // builtinMaterials.ts sets no `wAng`: a material asset has tiling only (liveTextureTransforms.ts 89 to 97)
+    out.shadingModel = shadingModelOf(shader);
     let flags = SURFACE_FLAGS.CORE_COMPOSES;
-    if (blended && surface.depthPrepass) flags |= SURFACE_FLAGS.DEPTH_PREPASS_TRANSPARENT;
     const uv = out.uvTransform as Float32Array, tiled = s.tiling[0] !== 1 || s.tiling[1] !== 1;
     uv[0] = s.tiling[0];
     uv[1] = s.tiling[1];
     uv[2] = 0;
     uv[3] = 0;
-    let sampler = 0, waiting = false;
+    let sampler = 0;
     for (let t = 0; t < 4; t++) {
       const image = entry === null ? "" : entry.images[t]!;
       let id = 0;
       if (image !== "") {
         id = this.textures.textureId(image, USAGE[t]!);
         this.taking[t] = image;
-        if (id === 0) waiting = true;
+        if (id === 0) this.takingWaits = true;
         const settings = Assets.importSettings(image);
         const sampling = samplingOf(settings, "surface");
         let bits = 0;
@@ -544,25 +1060,19 @@ class MaterialRows implements RowWriter, MaterialRuns {
     }
     out.sampler = sampler;
     out.surfaceFlags = flags;
-    return waiting;
   }
 
-  private fromAsset(entry: PathEntry): boolean {
-    return this.fromSettings(entry.settings!, entry);
-  }
-
-  /** A model surface's own values: see the header. */
-  private fromSurface(s: SurfaceInfo): boolean {
+  /** A model surface's own values: see the header. `claimed`: a resolver draws it. */
+  private fromSurface(s: SurfaceInfo, claimed: boolean): void {
     const out = this.out, said = this.context.cannotDraw;
-    if (s.unlit) said.warnOnce("unlitMaterials");
-    if (s.physical) said.warnOnce("physicalMaterials");
-    const surface = modelSurface(s);
-    if (surface.kind === "transparent") said.warnOnce("transparentMaterials");
+    if (!claimed) {
+      if (s.unlit) said.warnOnce("unlitMaterials");
+      if (s.physical) said.warnOnce("physicalMaterials");
+    }
     const base = out.baseColor as Float32Array, emissive = out.emissive as Float32Array;
     base[0] = s.color[0];
     base[1] = s.color[1];
     base[2] = s.color[2];
-    base[3] = surface.kind === "transparent" ? s.opacity : 1;
     out.metallic = s.metalness;
     out.roughness = s.roughness;
     out.normalScale = s.normalScale ?? 1;
@@ -571,44 +1081,82 @@ class MaterialRows implements RowWriter, MaterialRuns {
     emissive[1] = e ? e[1] : 0;
     emissive[2] = e ? e[2] : 0;
     out.f0Factor = s.physical ? s.physical.specularIntensity : 1;
-    out.reactive = 0;
-    out.geometryFlags = geometryFlagsOf(surface);
+    out.shadingModel = s.unlit ? SHADING_MODEL_UNLIT : SHADING_MODEL_DEFAULT;
     out.surfaceFlags = SURFACE_FLAGS.CORE_COMPOSES | (s.vertexColors ? SURFACE_FLAGS.VERTEX_COLOR : 0);
-    const uv = out.uvTransform as Float32Array, live = s.animatedTextureTransform;
+    const live = s.animatedTextureTransform;
     if (live === undefined) {
+      const uv = out.uvTransform as Float32Array;
       uv[0] = 1;
       uv[1] = 1;
       uv[2] = 0;
       uv[3] = 0;
       out.uvRotation = 0;
-    } else {
-      // A transform an animation drives is live on Babylon's textures (`modelMaterials.ts` 139): `babylonUv`
-      // (`babylon/textureTransform.ts` 40 to 52; not imported: nothing under `render/babylon/`), unflipped (a
-      // compressed image, whose flip is in its matrix, is the fallback here), with `wAng` the rotation (50, set at
-      // `liveTextureTransforms.ts` 57, centre 0). Babylon's matrix then rotates about the UV origin, scales and
-      // offsets, which the geometry template's `transform_uv` does with these columns (`uvRotation` as its cosine and
-      // sine, `native/render/shaders/geometry.wgsl`):
-      //   u' = uScale * (cos * u - sin * v) + uOffset,   v' = vScale * (sin * u + cos * v) + vOffset.
-      const c = Math.cos(live.rotation), sn = Math.sin(live.rotation), sx = live.scale[0], sy = live.scale[1];
-      uv[0] = sx;
-      uv[1] = sy;
-      uv[2] = sx * sn + live.offset[0];
-      uv[3] = 1 - sy * c - live.offset[1];
-      out.uvRotation = live.rotation;
-    }
+    } else this.liveTransform(live.offset[0], live.offset[1], live.scale[0], live.scale[1], live.rotation);
     out.sampler = 0;
-    let waiting = false;
     for (let t = 0; t < 4; t++) {
       const info = t === 0 ? s.map : t === 1 ? s.normalMap : t === 2 ? s.metalRoughMap : s.emissiveMap;
       let id = 0;
       if (info) {
         id = this.textures.textureId(info, USAGE[t]!);
         this.taking[t] = info;
-        if (id === 0) waiting = true;
+        if (id === 0) this.takingWaits = true;
       }
       this.setTexture(t, id);
     }
-    return waiting;
+  }
+
+  /**
+   * A live texture transform as Babylon's (`modelMaterials.ts` 139): `babylonUv` (`babylon/textureTransform.ts` 40 to
+   * 52; not imported: nothing under `render/babylon/`), unflipped (a compressed image, whose flip is in its matrix, is
+   * the fallback here), with `wAng` the rotation (50, set at `liveTextureTransforms.ts` 57, centre 0). Babylon's matrix
+   * then rotates about the UV origin, scales and offsets, which the geometry template's `transform_uv` does with these
+   * columns (`uvRotation` as its cosine and sine, `native/render/shaders/geometry.wgsl`):
+   *   u' = uScale * (cos * u - sin * v) + uOffset,   v' = vScale * (sin * u + cos * v) + vOffset.
+   */
+  private liveTransform(ox: number, oy: number, sx: number, sy: number, rotation: number): void {
+    const uv = this.out.uvTransform as Float32Array;
+    const c = Math.cos(rotation), sn = Math.sin(rotation);
+    uv[0] = sx;
+    uv[1] = sy;
+    uv[2] = sx * sn + ox;
+    uv[3] = 1 - sy * c - oy;
+    this.out.uvRotation = rotation;
+  }
+
+  /**
+   * A slot's own overrides over the row written (`applySlotOverrides`, `materialOverrides.ts` 283 to 346; linear
+   * colours, as a model surface holds them): colour, emission, the numbers with a column, the normal map's strength
+   * where the row reads one, a live texture transform's parts. The alpha, glass and cutoff went into `stateOf`.
+   */
+  private applySlot(entry: Entry, surface: SurfaceInfo, claimed: boolean): void {
+    const out = this.out, values = entry.slotValues!;
+    const base = out.baseColor as Float32Array, emissive = out.emissive as Float32Array;
+    if (slotValue(values, "color") >= 3) {
+      base[0] = SLOT_PARTS[0]!;
+      base[1] = SLOT_PARTS[1]!;
+      base[2] = SLOT_PARTS[2]!;
+    }
+    if (slotValue(values, "emission") >= 3) {
+      emissive[0] = SLOT_PARTS[0]!;
+      emissive[1] = SLOT_PARTS[1]!;
+      emissive[2] = SLOT_PARTS[2]!;
+    }
+    let n = slotNumber(values, "metalness");
+    if (n !== undefined) out.metallic = n;
+    if ((n = slotNumber(values, "roughness")) !== undefined) out.roughness = n;
+    if ((n = slotNumber(values, "specularIntensity")) !== undefined) out.f0Factor = n;
+    // 320: only where the copy and its base have a normal map.
+    if ((n = slotNumber(values, "normalScale")) !== undefined && this.taking[1] !== null) out.normalScale = n;
+    if (!claimed && slotLayers(values)) this.context.cannotDraw.warnOnce("physicalMaterials");
+    // 332 to 343: a live transform's parts (only a model surface's: a material asset keeps none live).
+    const live = entry.kind === "surface" ? surface.animatedTextureTransform : undefined;
+    if (live !== undefined) {
+      const offset = slotValue(values, "textureTransform.offset") >= 2;
+      const ox = offset ? SLOT_PARTS[0]! : live.offset[0], oy = offset ? SLOT_PARTS[1]! : live.offset[1];
+      const scaled = slotValue(values, "textureTransform.scale") >= 2;
+      const sx = scaled ? SLOT_PARTS[0]! : live.scale[0], sy = scaled ? SLOT_PARTS[1]! : live.scale[1];
+      this.liveTransform(ox, oy, sx, sy, slotNumber(values, "textureTransform.rotation") ?? live.rotation);
+    }
   }
 
   private setTexture(t: number, id: number): void {
@@ -628,7 +1176,9 @@ class MaterialRows implements RowWriter, MaterialRuns {
     if (entry === null) return;
     const i = entry.rows.indexOf(row);
     if (i >= 0) entry.rows.splice(i, 1);
-    if (entry.rows.length === 0) this.byPath.delete(entry.path);
+    // Forgotten at the end of the write, if no run took it again meanwhile: the World's rows free a renderer's old run
+    // (prepare) before they make its new one under the same key (write).
+    if (entry.rows.length === 0) this.orphans.push(entry);
   }
 }
 

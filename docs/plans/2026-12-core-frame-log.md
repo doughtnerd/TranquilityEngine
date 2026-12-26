@@ -1311,6 +1311,53 @@ their own entries above.
   **Lessons for wave 1's briefs:** a fixture is merged after its picture is looked at; a fix of a draw that never
   ran is seen on the GPU before it is called done; a changed row is traced to the side that changed; a thrown
   frame is a problem of the run; R107 for every comparison; edit tools only (three agents slipped to scripts).
+- **Wave 1 launched (2026-12-26)** from `5de6b429b` ("CM3 wave 1: the briefs":
+  [the briefs](2026-12-core-frame-cm3-wave1-briefs.md), the shared rules and each task in one committed file).
+  Seven agents, each in its own worktree: **C20** (Opus; first to merge), **S0f** (the strongest model, the seam's
+  author; its local-caster part waits for C20), **D8a** (the strongest model), **D21′**, **D24**, **W12a** (Opus),
+  **H6 then H5's remainder** (Opus, the harness's author). **D2** (the strongest model) starts when C20 and S0f
+  have merged. Eight finished worktrees of this session removed by their ids first (58 GB free; five of the
+  seven build with cargo). R101 is read with R107: C20 chooses its storage by the engine's light data and by
+  Unreal's and Godot's practice, not "by what Babylon's maps are".
+- **H6 merged (`9e4e6db58`; harness tests 308 pass, 2 skipped) and run on the GPU: the reference is not yet
+  proven, and the run says so by design.** `shadows3d --sets shadows,plain` on the core before C20: 224 verdicts
+  "equal to the scene"; the rest are off **by the same texels on both renderers**, so the reference is what is
+  wrong: cascades and the plain map by 2 to 35 texels on casters' surfaces (no caster missing or extra: its
+  rule for a rasteriser's depth at steep edges, or the bias at box corners), the spot map by about 7,400 texels
+  with missing about equal to extra (its spot view mirrored or rotated; a row flip alone leaves 5,196). Back to
+  its author with the evidence. **A finding on the core that the GPU confirms:** cascade 3 comes out two ways
+  for one scene by cache history (its still caster list keeps the local-bay casters that the list of every
+  caster drops by its shadowed-sides test: 2 texels off one way, 1,147 the other). A defect report is asked
+  for; the fix is scheduled when it arrives (R107: one scene, one map).
+- **C20 merged (`cd75ad794`; about 2 human-days, est.).** Each local light's map at its own size, **arrays a
+  size class** (`shadow.spot.{256..2048}`, `shadow.point.{256..1024}` with `.depth` and `.saved`; made only
+  for the classes in use). Why not an atlas: WebGPU copies depth by whole subresource and a pass loads or
+  clears a whole attachment, so a light in a rectangle could not be saved or restored alone. Past the limits,
+  named and counted (`MemoryRefused`, text 1 drawn smaller, text 2 left out): a size past the largest class
+  draws at the largest; a full class (256 layers: 256 spot lights or 42 point lights) demotes to the next
+  smaller with room. 6 of its 26 tests fail on the old source. **The coordinator's edit (`e72de5398`):**
+  `gpu::TEXTURE_SLOTS` 64 → 72, so `MAX_OWN` stays 6 beside fifteen shadow names (a reserve, not a limit;
+  the alternative was five cameras with their own targets). The core crate: 667 pass, 0 fail. Unseen on the
+  GPU until the harness follows the new names (asked of H6's author). **Open from it:** `Results.ts` shows an
+  error code once, so limited lights after the first are hidden (a counter at the next layout revision);
+  `Light` has no map-size field, so every light takes its tier's size (**a public API proposal for the
+  owner**); the plan's `target_layer` now names a face within a class.
+- **D21′ merged (`161972373`; about 5 human-days, est., against 10).** `frame/materialRows.ts` resolves every
+  slot in the library's order (the slot's material, the renderer's, the import settings' map, the model's own
+  surface), then layers a script Material's values, an instance's, the renderer's overrides and the slot's;
+  a slot that draws an asset unchanged shares the asset's rows, an overridden or instanced one has its own
+  key (`port.slotPath`). `materialValues.ts` (how values layer, renderer-neutral), `materialResolvers.ts`
+  (the port D6, D5a and D18′ register through; its contract in the header). Coordinator: 26 files, 206 tests
+  pass with the three guards; **13 of its 15 new tests fail on the old `materialRows.ts`** (verified).
+  **Where it follows the engine's meaning and not Babylon's (R107):** an overridden emission colour keeps the
+  asset's emission intensity (Babylon's path drops it: `materialOverrides.ts` 145 against
+  `builtinMaterials.ts` 175: **a Babylon defect for the owner's list**). **Not live in a real World yet:**
+  `worldRows.ts` (D24's this wave) must take the slot's path from `port.slotPath` (asked of D24); the
+  `materialOverrides` cannot-draw row and `worldScan.ts`'s detection go when that merges, and its browser
+  case `tests/e2e/render-core-d21.spec.ts` runs then. **Open:** lightmaps (need `Batch.lightmap` and the
+  RGBD decode: D24's batch files, D5a); anisotropy and mip bias have no column (hard-coded 4: a sampler
+  column at the next layout revision); a per-texture transform (the core has one for a material's four
+  textures); `HASHED_ALPHA` is D18′'s; two renderers sharing one instance do not share rows.
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.

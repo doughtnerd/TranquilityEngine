@@ -27,12 +27,13 @@ const NO_SEQUENCE = Object.freeze([]);
  * The fixtures, by name. Each entry: `sets` (compare.mjs `SETS`), `sequence` (shadows/lib.mjs `SEQUENCE_STEPS`, run
  * with the shadows set), `stations` (stations.mjs names; absent: the harness's defaults), `tier` ("harness" or a tier of
  * the project's; absent: "harness"), `kind` (a kinds/<fixture>.mjs `KIND`, or null), `readme` (what the fixture is for,
- * one line, for the usage text).
+ * one line, for the usage text), `reference` (the scene file the scene reference reads, reference/scene.mjs: only a
+ * fixture whose casters are all built-in shapes has one; ruling R107, task H6).
  */
 export const FIXTURES = Object.freeze({
   basic3d: Object.freeze({ readme: "lit opaque meshes and textures (F6)", sets: ["geometry", "colour"], kind: null }),
   cameras3d: Object.freeze({ readme: "several cameras: an inset, an overlay, a split screen (F6)", sets: ["geometry", "colour"], kind: null }),
-  shadows3d: Object.freeze({ readme: "the shadow maps and the cache sequence (H1)", sets: ["shadows", "colour"], sequence: ["drawn", "enter", "restore", "restore", "restore", "next", "still", "settled"], kind: null }),
+  shadows3d: Object.freeze({ readme: "the shadow maps and the cache sequence (H1)", sets: ["shadows", "colour"], sequence: ["drawn", "enter", "restore", "restore", "restore", "next", "still", "settled"], kind: null, reference: "scenes/main.scene.json" }),
   instances3d: Object.freeze({ readme: "instanced draws (D24, F25)", sets: ["shadows", "colour"], sequence: NO_SEQUENCE, kind: null }),
   skinned3d: Object.freeze({ readme: "skinned and morphed meshes held still (D14)", sets: ["shadows", "colour"], sequence: NO_SEQUENCE, kind: null }),
   terrain3d: Object.freeze({ readme: "terrain patches, splats and details (D17a)", sets: ["shadows", "colour"], sequence: NO_SEQUENCE, kind: null }),

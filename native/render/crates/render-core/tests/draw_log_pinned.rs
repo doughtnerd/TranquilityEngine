@@ -41,7 +41,11 @@ use render_shader::geometry::GeometryVariant;
 // --- The pinned values -------------------------------------------------------------------------------------------
 
 /// FNV-1a 64 of `format!("{:#?}", log)` of the whole log after the last frame.
-const GOLDEN: u64 = 0x931f_5908_f903_c188;
+///
+/// Task C20 moved it from `0x931f_5908_f903_c188` by the local maps' texture labels alone (the arrays a size class:
+/// `shadow.spot` → `shadow.spot.512`, `shadow.point` → `shadow.point.256`, its `.depth` and `.saved` likewise): the
+/// new log with those four labels put back hashes to the old digest, so nothing a device does moved.
+const GOLDEN: u64 = 0x3143_e602_087b_c6eb;
 /// Render passes recorded.
 const PASSES_RECORDED: usize = 317;
 /// Draws over every pass (`DrawLog::draw_count`).
