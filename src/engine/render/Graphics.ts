@@ -209,9 +209,10 @@ export class Graphics {
   /**
    * Which parts of a frame the Rust render core does in place of this renderer, during the core's proof stage (ADR 0827,
    * ADR 0829): `extraction` (the per-pass instance lists), `casterFeed` (the virtual shadow maps' caster table) and
-   * `cascades` (the main light's shadow cascades). All `false` by default, and then the engine behaves exactly as
-   * before and never loads the core. A debugging and benchmarking switch like `clusters`: read every frame (`cascades`
-   * also when a World's renderer is created), not saved, not part of a tier.
+   * `cascades` (the main light's shadow cascades); `frame` (a game World's whole frame, drawn by the core alone) and,
+   * with `frame` on, `worker` (that frame runs in a web worker). All `false` by default, and then the engine behaves
+   * exactly as before and never loads the core. A debugging and benchmarking switch like `clusters`: read every frame
+   * (`cascades` also when a World's renderer is created; `frame` and `worker` only then), not saved, not part of a tier.
    *
    * @experimental It may change or go without a deprecation period; it is removed when the core is the only renderer.
    */
