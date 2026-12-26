@@ -1,0 +1,16 @@
+render core worker build check: 2026-12-26T11:38:56.077Z
+build: C:\Users\chris\AppData\Local\Temp\claude\s\888978596943\scratchpad\exp-playground3d
+
+worker chunk: assets/coreWorker-n2EdJ4nj.js (112013 B); started by assets/myco-BDkgX5F1.js
+its glue: assets/myco_render-Cn7ra8p0.js (38108 B); its module: assets/myco_render-Cr37V-04.wasm (1541396 B)
+the page's start-up chunks: 78, naming none of the core: yes
+serve.mjs sent: index.html 200 text/html; charset=utf-8; assets/coreWorker-n2EdJ4nj.js 200 text/javascript; charset=utf-8; assets/myco_render-Cn7ra8p0.js 200 text/javascript; charset=utf-8; assets/myco_render-Cr37V-04.wasm 200 application/wasm
+
+page: http://127.0.0.1:58186/; browser: msedge 159.0.4402.78
+frames stepped: 211 (wanted 60); crossOriginIsolated: false; deviceState: ready
+Graphics.renderCore: extraction=false casterFeed=false cascades=false frame=true worker=true
+workers: http://127.0.0.1:58186/assets/coreWorker-n2EdJ4nj.js
+frameStats: backend webgpu, 1280x720 -> 1280x720, cpu 0.20 ms, frame 20.00 ms, 27 draws
+canvas lit: 99.80%; console errors: 0; failed requests: 0
+
+PASS: the export ran the core frame in its worker.

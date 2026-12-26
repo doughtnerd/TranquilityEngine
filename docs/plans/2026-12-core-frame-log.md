@@ -827,6 +827,10 @@ Human-days are estimates of a person's time, not agent time.
     other, or Babylon's read is its cache cube; and at `enter` the core draws no mover into the face. To C19, with
     the question put exactly: in the frame a mover first moves, is its shadow in the core's point face?
   - At `still` the core's spot map is redrawn and its point face restored one armed frame after Babylon left them.
+- **W10's check on a real export: PASS** (`cm2-data/report-worker-build-playground3d.txt`): the exported
+  `playground3d` in Edge runs the core frame in its worker (the worker chunk 112 KB, the module 1,541,396 bytes
+  served as `application/wasm`, the page's 78 start-up chunks name none of the core, 211 frames, device ready,
+  27 draws, the canvas 99.8 % lit, no console error, no failed request, no fallback line). Its first run in a browser.
 - **Running:** G1 (the graph's pass limit), C18 (plain directional maps, the view-side caster rule of R92, a spot
   light with no range).
 
