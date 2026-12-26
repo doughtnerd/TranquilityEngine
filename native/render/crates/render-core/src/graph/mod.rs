@@ -226,6 +226,7 @@ mod compile;
 mod declare;
 mod kinds;
 pub mod names;
+mod pass_set;
 
 pub use compile::{BUFFER_FEATURE, TARGET_FEATURE};
 pub use declare::{
@@ -235,10 +236,14 @@ pub use kinds::{PassKind, PassWork, Phase};
 
 use compile::Compiled;
 use declare::{AccessDecl, PassDecl, ResourceDecl};
+use pass_set::PassSet;
 
-/// The passes a frame declares at most (the graph keeps a frame's passes as the bits of a `u64`).
-pub const MAX_PASSES: usize = 64;
-const _: () = assert!(MAX_PASSES <= 64 && MAX_RESOURCES <= 64);
+/// The passes a frame declares at most: a tier's first frame on Ultra declares up to 215 (16 cascade layers and 48
+/// point-light faces, each a restore, a draw and a save, beside the scene's passes). The compiler keeps sets of passes
+/// as the bits of four words (`pass_set.rs`).
+pub const MAX_PASSES: usize = 256;
+// A pass is a `u16` index ([`PassId`], whose `u16::MAX` is no pass); a set of resources is the bits of a `u64`.
+const _: () = assert!(MAX_PASSES < u16::MAX as usize && MAX_RESOURCES <= 64);
 /// The resources a frame declares at most (the GPU context's texture pool holds as many without growing).
 pub const MAX_RESOURCES: usize = crate::gpu::TEXTURE_SLOTS;
 /// The accesses (attachments and reads) a frame declares at most, over every pass.
@@ -354,8 +359,9 @@ struct Held {
     object: Object,
     /// Whether a resource uses it this frame.
     used: bool,
-    /// The passes (bits, by index) between the first and last use of each resource lent it this frame.
-    busy: u64,
+    /// The passes (by position in the order they run) between the first and last use of each resource lent it this
+    /// frame.
+    busy: PassSet,
     /// The graph's frame in which a pass last wrote it (0: never): history and persistent resources.
     written: u32,
     /// Whether what a read before this frame's first write sees was written by an earlier frame
@@ -603,11 +609,11 @@ pub struct GraphState {
     resolved: Vec<u16>,
     /// A resource's index in `held`, or `u16::MAX` for one no pass that runs uses.
     slots: Vec<u16>,
-    /// A resource's passes this frame, bits by pass index, from its first to its last use by a pass that runs (every
-    /// bit for a history or persistent resource): what aliasing compares.
-    spans: Vec<u64>,
-    /// The passes that run this frame (bits by index); the rest are culled.
-    live: u64,
+    /// A resource's passes this frame, by position in the order they run, from its first to its last use by a pass
+    /// that runs (every pass for a history or persistent resource): what aliasing compares.
+    spans: Vec<PassSet>,
+    /// The passes that run this frame (by index); the rest are culled.
+    live: PassSet,
     held: Vec<Held>,
     /// The epoch of the device `held` is of.
     epoch: u32,
@@ -689,12 +695,12 @@ impl GraphState {
         if !self.ok {
             return 0;
         }
-        self.passes.len() as u32 - self.live.count_ones()
+        self.passes.len() as u32 - self.live.len()
     }
 
     /// Whether the pass at `at` runs this frame.
     fn runs(&self, at: usize) -> bool {
-        at < 64 && self.live & (1 << at) != 0
+        self.live.contains(at)
     }
 
     /// The held entry of view `view`'s instance of resource `name` this frame, after [`compile`]; `None` for a
@@ -794,6 +800,14 @@ impl GraphState {
     }
 }
 
+/// The colour attachments of a frame at most, over every pass (and their resolve targets beside them): each is an
+/// access, so never more than [`MAX_ACCESSES`], however many passes.
+const COLOUR_ROOM: usize = if MAX_ACCESSES < MAX_PASSES * MAX_COLOUR_ATTACHMENTS {
+    MAX_ACCESSES
+} else {
+    MAX_PASSES * MAX_COLOUR_ATTACHMENTS
+};
+
 /// Grows `columns` to hold `room` without allocating again; `false` when refused.
 fn room<T>(columns: &mut Vec<T>, room: usize) -> bool {
     columns
@@ -810,7 +824,7 @@ pub fn reserve(state: &mut GraphState, _capacities: &Capacities) -> Status {
         && room(&mut state.specs, MAX_RESOURCES)
         && room(&mut state.buffer_specs, MAX_RESOURCES)
         && room(&mut state.buffer_uses, MAX_ACCESSES)
-        && room(&mut state.resolve, MAX_PASSES * MAX_COLOUR_ATTACHMENTS)
+        && room(&mut state.resolve, COLOUR_ROOM)
         && room(&mut state.written, MAX_RESOURCES)
         && room(&mut state.slots, MAX_RESOURCES)
         && room(&mut state.spans, MAX_RESOURCES)
@@ -821,7 +835,7 @@ pub fn reserve(state: &mut GraphState, _capacities: &Capacities) -> Status {
         && room(&mut state.bound, MAX_ACCESSES)
         && room(&mut state.order, MAX_PASSES)
         && room(&mut state.rank, MAX_PASSES)
-        && room(&mut state.colour, MAX_PASSES * MAX_COLOUR_ATTACHMENTS);
+        && room(&mut state.colour, COLOUR_ROOM);
     if grown {
         Status::Ok
     } else {
@@ -837,7 +851,7 @@ pub fn begin(state: &mut GraphState, _frame: &FrameContext) {
     state.accesses.clear();
     state.error = None;
     state.ok = false;
-    state.live = 0;
+    state.live = PassSet::EMPTY;
 }
 
 /// Compiles the frame's declarations, after every pass's `setup`: checks them (the rules in the module's notes),
