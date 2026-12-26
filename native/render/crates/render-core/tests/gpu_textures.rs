@@ -538,6 +538,13 @@ impl Device for Watching {
         self.inner
             .render_pass(encoder, desc, commands, dynamic_offsets)
     }
+    fn texture_copy(
+        &mut self,
+        encoder: render_device::EncoderId,
+        copy: &render_device::TextureCopy,
+    ) -> render_device::DeviceResult<()> {
+        self.inner.texture_copy(encoder, copy)
+    }
     fn submit(&mut self, encoder: render_device::EncoderId) -> render_device::DeviceResult<()> {
         self.inner.submit(encoder)
     }

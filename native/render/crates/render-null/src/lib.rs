@@ -42,6 +42,11 @@
 //!   ([`DrawLog::texture_writes`]), refused for a level the texture has not, a region past the level or too few bytes;
 //!   a view's levels ([`ViewRecord::base_mip`], [`ViewRecord::mip_count`]), refused past the texture's.
 //!
+//! - layered textures (CM2, seam S0b): a view's dimension and layers ([`ViewRecord`]), refused past the texture's
+//!   layers or for a cube of other than six; what each attachment of a pass showed ([`PassRecord::color_views`],
+//!   [`PassRecord::depth_view`]: the layer or face a shadow pass drew); every texture-to-texture copy, checked as
+//!   WebGPU checks it, with where it falls among the passes ([`DrawLog::copies`]: a cache's save and restore).
+//!
 //! What it does not: it keeps no buffer or texture contents and checks no descriptor but a surface's size, the levels
 //! of a texture write or view, and the match of a pass's pipelines and targets. A surface here always has a frame:
 //! nothing makes it lost or outdated.
@@ -63,11 +68,12 @@ use core::sync::atomic::{AtomicU32, Ordering};
 use render_device::timing::{TimingRing, QUERIES_PER_FRAME, QUERY_BYTES, TIMING_FRAMES};
 use render_device::{
     BindGroupDesc, BindGroupEntry, BindGroupId, BindGroupLayoutDesc, BindGroupLayoutId,
-    BindingResource, BufferDesc, BufferId, Caps, ColorLoad, CullMode, DepthLoad, DepthState,
-    Device, DeviceError, DeviceResult, EncoderId, FrontFace, IndexFormat, PassCommand, PipelineId,
-    PipelineState, RenderPassDesc, RenderPipelineDesc, SamplerDesc, SamplerId, ShaderDesc,
-    ShaderId, SurfaceDesc, SurfaceId, TextureDesc, TextureDimension, TextureFormat, TextureId,
-    TextureViewDesc, TextureViewId, TextureWrite, Timestamp,
+    BindingResource, BufferDesc, BufferId, Caps, ColorLoad, CopyTarget, CullMode, DepthLoad,
+    DepthState, Device, DeviceError, DeviceResult, EncoderId, FrontFace, IndexFormat, PassCommand,
+    PipelineId, PipelineState, RenderPassDesc, RenderPipelineDesc, SamplerDesc, SamplerId,
+    ShaderDesc, ShaderId, SurfaceDesc, SurfaceId, TextureCopy, TextureDesc, TextureDimension,
+    TextureFormat, TextureId, TextureViewDesc, TextureViewDimension, TextureViewId, TextureWrite,
+    Timestamp,
 };
 
 /// What a timed pass takes on this device's clock before its draws.
@@ -122,6 +128,11 @@ pub struct PassRecord {
     /// Whether each colour target was stored at the pass's end (or discarded).
     pub color_store: Vec<bool>,
     pub depth: Option<TextureViewId>,
+    /// What each colour target's view showed when the pass was recorded (which texture, layer or cube face, and
+    /// level), in attachment order; `None` for a surface's frame (CM2, seam S0b: a shadow pass draws one layer).
+    pub color_views: Vec<Option<ViewRecord>>,
+    /// What the depth target's view showed when the pass was recorded; `None` without a depth target.
+    pub depth_view: Option<ViewRecord>,
     /// How the depth target was begun: loaded, or cleared to a depth. `None` without a depth target.
     pub depth_load: Option<DepthLoad>,
     /// Whether the depth target was stored. `None` without a depth target.
@@ -154,6 +165,9 @@ pub struct WriteRecord {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ViewRecord {
     pub texture: TextureId,
+    /// How it reads the texture: `D2` for one layer (an attachment, a cube's face), `D2Array` for a range of layers,
+    /// `Cube` for six.
+    pub dimension: TextureViewDimension,
     pub base_layer: u32,
     /// 0: every layer from `base_layer` on.
     pub layer_count: u32,
@@ -171,6 +185,18 @@ pub struct TextureWriteRecord {
     pub mip: u32,
     pub size: [u32; 3],
     pub bytes: u64,
+}
+
+/// One [`Device::texture_copy`]: the copy as it was asked for, and where it falls among the passes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CopyRecord {
+    pub encoder: EncoderId,
+    pub copy: TextureCopy,
+    /// How many passes the log held when the copy was recorded: the copy runs after `log.passes[..passes]` of its
+    /// encoder and before the rest (a cache's save before the movers' pass, its restore before the next frame's).
+    pub passes: usize,
+    /// The width and height of each layer copied.
+    pub extent: [u32; 2],
 }
 
 /// What a pipeline was asked for.
@@ -209,6 +235,20 @@ pub struct TextureRecord {
 }
 
 impl TextureRecord {
+    /// What a copy checks of it.
+    fn copy_target(&self) -> CopyTarget {
+        CopyTarget {
+            format: self.format,
+            width: self.width,
+            height: self.height,
+            layers: self.depth_or_layers,
+            mips: self.mip_levels,
+            samples: self.samples,
+            usage: self.usage,
+            dimension: self.dimension,
+        }
+    }
+
     fn of(desc: &TextureDesc<'_>) -> Self {
         TextureRecord {
             format: desc.format,
@@ -269,6 +309,8 @@ pub struct DrawLog {
     pub writes: Vec<WriteRecord>,
     /// Every texture write, in call order.
     pub texture_writes: Vec<TextureWriteRecord>,
+    /// Every texture-to-texture copy, in call order (CM2, seam S0b).
+    pub copies: Vec<CopyRecord>,
     /// [`Device::poll`] calls.
     pub polls: u32,
     /// Encoders submitted.
@@ -359,11 +401,14 @@ impl Default for NullDevice {
     }
 }
 
-/// What [`NullDevice::new`] can do: timings, and WebGPU's default limits for 2D textures and layers.
+/// What [`NullDevice::new`] can do: timings, WebGPU's default limits for 2D textures and layers, and filtering of
+/// `R32Float` (as the desktop browsers the engine targets have `float32-filterable`; a device made
+/// [`NullDevice::with_caps`] without it answers false).
 pub const DEFAULT_CAPS: Caps = Caps {
     timestamps: true,
     max_texture_size: 8192,
     max_array_layers: 256,
+    float32_filterable: true,
 };
 
 impl NullDevice {
@@ -781,7 +826,8 @@ impl Device for NullDevice {
         Ok(())
     }
 
-    /// Refused for levels past the texture's (when this device knows them).
+    /// Refused for levels or layers past the texture's (when this device knows them), and for a cube view whose
+    /// layers are not six (a cube array's, a multiple of six).
     fn texture_view_create(
         &mut self,
         texture: TextureId,
@@ -805,12 +851,37 @@ impl Device for NullDevice {
             {
                 return Err(DeviceError::BadDescriptor);
             }
+            let layers = match record.dimension {
+                TextureDimension::D2 => record.depth_or_layers.max(1),
+                TextureDimension::D3 => 1,
+            };
+            let shown = if desc.layer_count == 0 {
+                layers.saturating_sub(desc.base_layer)
+            } else {
+                desc.layer_count
+            };
+            let cube_fits = match desc.dimension {
+                TextureViewDimension::Cube => shown == 6,
+                TextureViewDimension::CubeArray => shown % 6 == 0,
+                TextureViewDimension::D2 => shown == 1,
+                TextureViewDimension::D2Array | TextureViewDimension::D3 => true,
+            };
+            if shown == 0
+                || !cube_fits
+                || desc
+                    .base_layer
+                    .checked_add(shown)
+                    .is_none_or(|end| end > layers)
+            {
+                return Err(DeviceError::BadDescriptor);
+            }
         }
         let view = TextureViewId(self.make(MadeKind::View, desc.label));
         self.views.push((
             view,
             ViewRecord {
                 texture,
+                dimension: desc.dimension,
                 base_layer: desc.base_layer,
                 layer_count: desc.layer_count,
                 base_mip: desc.base_mip,
@@ -999,11 +1070,43 @@ impl Device for NullDevice {
             color_load: desc.color.iter().map(|a| a.load).collect(),
             color_store: desc.color.iter().map(|a| a.store).collect(),
             depth: desc.depth.map(|a| a.view),
+            color_views: desc.color.iter().map(|a| self.view(a.view)).collect(),
+            depth_view: desc.depth.and_then(|a| self.view(a.view)),
             depth_load: desc.depth.map(|a| a.load),
             depth_store: desc.depth.map(|a| a.store),
             timestamp: desc.timestamp,
             draws,
             submitted: false,
+        });
+        Ok(())
+    }
+
+    /// Checks the copy as WebGPU would ([`TextureCopy::extent`]) where this device knows both textures (an import
+    /// without a descriptor is taken as it is), and logs it ([`DrawLog::copies`]).
+    fn texture_copy(&mut self, encoder: EncoderId, copy: &TextureCopy) -> DeviceResult<()> {
+        if !self.open.contains(&encoder)
+            || !self.texture_alive(copy.source)
+            || !self.texture_alive(copy.destination)
+        {
+            return Err(DeviceError::BadHandle);
+        }
+        let extent = match (self.texture(copy.source), self.texture(copy.destination)) {
+            (Some(source), Some(destination)) => copy.extent(
+                &source.copy_target(),
+                &destination.copy_target(),
+                copy.source == copy.destination,
+            )?,
+            (Some(source), None) => [
+                (source.width >> copy.source_mip).max(1),
+                (source.height >> copy.source_mip).max(1),
+            ],
+            _ => [0, 0],
+        };
+        self.log.copies.push(CopyRecord {
+            encoder,
+            copy: *copy,
+            passes: self.log.passes.len(),
+            extent,
         });
         Ok(())
     }

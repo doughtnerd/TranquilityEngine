@@ -37,10 +37,10 @@ use std::sync::Arc;
 use render_device::{
     buffer_usage, shader_stage, texture_usage, AddressMode, BindGroupDesc, BindGroupId,
     BindGroupLayoutDesc, BindGroupLayoutId, BindingResource, BindingType, Blend, BlendFactor,
-    BufferDesc, BufferId, Caps, ColorLoad, CompareFunction, CullMode, DepthLoad, Device,
+    BufferDesc, BufferId, Caps, ColorLoad, CompareFunction, CopyTarget, CullMode, DepthLoad, Device,
     DeviceError, DeviceResult, EncoderId, FilterMode, FrontFace, IndexFormat, PassCommand,
     PipelineId, PipelineState, RenderPassDesc, RenderPipelineDesc, SamplerBinding, SamplerDesc,
-    SamplerId, ShaderDesc, ShaderId, SurfaceDesc, SurfaceId, TextureAspect, TextureDesc,
+    SamplerId, ShaderDesc, ShaderId, SurfaceDesc, SurfaceId, TextureAspect, TextureCopy, TextureDesc,
     TextureDimension, TextureFormat, TextureId, TextureSampleType, TextureViewDesc,
     TextureViewDimension, TextureViewId, TextureWrite, Timestamp, Topology, VertexFormat,
     VertexStep,
@@ -290,6 +290,9 @@ impl WgpuDevice {
                 timestamps: timing.is_some(),
                 max_texture_size: limits.max_texture_dimension_2d,
                 max_array_layers: limits.max_texture_array_layers,
+                float32_filterable: device
+                    .features()
+                    .contains(wgpu::Features::FLOAT32_FILTERABLE),
             },
             // Never 0, and never a number an earlier device had: the count only goes up.
             epoch: EPOCHS
@@ -605,6 +608,43 @@ fn text_of(texture: &JsValue, property: &str) -> Option<String> {
         .as_string()
 }
 
+/// What a copy checks of `texture` ([`TextureCopy::extent`]), read from the texture itself (an imported one
+/// included).
+fn copy_target(texture: &Texture) -> CopyTarget {
+    let held = &texture.texture;
+    CopyTarget {
+        format: texture.format,
+        width: held.width(),
+        height: held.height(),
+        layers: held.depth_or_array_layers(),
+        mips: held.mip_level_count(),
+        samples: held.sample_count(),
+        // WebGPU's `GPUTextureUsage` bits, which wgpu's are
+        usage: held.usage().bits(),
+        dimension: match held.dimension() {
+            wgpu::TextureDimension::D3 => TextureDimension::D3,
+            // a 1D texture is none the interface makes; it is no `D2` either, and `extent` refuses it
+            wgpu::TextureDimension::D1 => TextureDimension::D3,
+            wgpu::TextureDimension::D2 => TextureDimension::D2,
+        },
+    }
+}
+
+/// One end of a copy: layer `layer` of level `mip` of `texture`, from its corner, every aspect (what WebGPU asks of
+/// a depth format's copy).
+fn copy_end(texture: &Texture, mip: u32, layer: u32) -> wgpu::TexelCopyTextureInfo<'_> {
+    wgpu::TexelCopyTextureInfo {
+        texture: &texture.texture,
+        mip_level: mip,
+        origin: wgpu::Origin3d {
+            x: 0,
+            y: 0,
+            z: layer,
+        },
+        aspect: wgpu::TextureAspect::All,
+    }
+}
+
 /// The view `id` names, if it and the texture it shows are alive, with that texture.
 fn live_view<'a>(
     views: &'a Pool<View>,
@@ -803,6 +843,13 @@ impl Device for WgpuDevice {
     ) -> DeviceResult<TextureViewId> {
         self.alive()?;
         let entry = self.textures.get(texture.0).ok_or(DeviceError::BadHandle)?;
+        let layers = match entry.texture.dimension() {
+            wgpu::TextureDimension::D3 => 1,
+            _ => entry.texture.depth_or_array_layers(),
+        };
+        if !checks::view_fits(entry.texture.mip_level_count(), layers, desc) {
+            return Err(DeviceError::BadDescriptor);
+        }
         let view = entry.texture.create_view(&wgpu::TextureViewDescriptor {
             label: label(desc.label),
             dimension: Some(view_dimension(desc.dimension)),
@@ -1384,6 +1431,39 @@ impl Device for WgpuDevice {
                 ),
             }
         }
+        Ok(())
+    }
+
+    /// `copyTextureToTexture` of whole levels: checked first ([`TextureCopy::extent`]), so the browser never sees a
+    /// copy it would refuse. WebGPU copies a depth format only as a whole subresource, which this always is.
+    fn texture_copy(&mut self, encoder: EncoderId, copy: &TextureCopy) -> DeviceResult<()> {
+        self.alive()?;
+        let source = self
+            .textures
+            .get(copy.source.0)
+            .ok_or(DeviceError::BadHandle)?;
+        let destination = self
+            .textures
+            .get(copy.destination.0)
+            .ok_or(DeviceError::BadHandle)?;
+        let [width, height] = copy.extent(
+            &copy_target(source),
+            &copy_target(destination),
+            copy.source == copy.destination,
+        )?;
+        let encoder = self
+            .encoders
+            .get_mut(encoder.0)
+            .ok_or(DeviceError::BadHandle)?;
+        encoder.copy_texture_to_texture(
+            copy_end(source, copy.source_mip, copy.source_layer),
+            copy_end(destination, copy.destination_mip, copy.destination_layer),
+            wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: copy.layers,
+            },
+        );
         Ok(())
     }
 

@@ -30,6 +30,12 @@
 //! **The first frame (task F28)** added what the core frame draws with: the half-float targets Babylon's geometry
 //! pass uses ([`TextureFormat::R16Float`], [`TextureFormat::Rg16Float`]) and pass timings ([`Device::timestamps_take`],
 //! with the bookkeeping every backend shares in [`timing`]).
+//!
+//! **Layered textures (CM2, seam S0b, ruling R80)** added what the shadow maps draw with: views of one layer and mip,
+//! of a range of layers, of a cube and of a cube's face ([`TextureViewDesc::layer_mip`], [`TextureViewDesc::layers`],
+//! [`TextureViewDesc::cube`], [`TextureViewDesc::face`]), a copy of whole layers between textures
+//! ([`Device::texture_copy`], whose rules are [`TextureCopy::extent`], shared by every backend), and
+//! [`Caps::float32_filterable`].
 
 #![no_std]
 
@@ -136,6 +142,10 @@ pub struct Caps {
     pub max_texture_size: u32,
     /// The most layers of a texture array.
     pub max_array_layers: u32,
+    /// `R32Float` can be sampled with a filtering sampler (WebGPU's optional `float32-filterable` feature, wgpu's
+    /// `FLOAT32_FILTERABLE`). Without it a 32-bit float texture is read only with a non-filtering sampler or
+    /// `textureLoad`, and a target that must be filtered falls back to `R16Float` (ADR 0759, `viewDepthType`).
+    pub float32_filterable: bool,
 }
 
 /// Buffer uses, as bits of [`BufferDesc::usage`]. The values are WebGPU's `GPUBufferUsage`.
@@ -263,14 +273,143 @@ pub struct TextureViewDesc<'a> {
 impl<'a> TextureViewDesc<'a> {
     /// A 2D view of one layer of a texture array, mip 0: what a pass draws one cascade into.
     pub const fn layer(label: &'a str, layer: u32) -> Self {
+        TextureViewDesc::layer_mip(label, layer, 0)
+    }
+
+    /// A 2D view of one layer and one mip level: a render pass's attachment (WebGPU attaches one layer of one level).
+    pub const fn layer_mip(label: &'a str, layer: u32, mip: u32) -> Self {
         TextureViewDesc {
             label,
             dimension: TextureViewDimension::D2,
             aspect: TextureAspect::All,
-            base_mip: 0,
+            base_mip: mip,
             mip_count: 1,
             base_layer: layer,
             layer_count: 1,
+        }
+    }
+
+    /// A 2D-array view of `count` layers from `first`, every level: what a shader samples a range of an array
+    /// through (`texture_depth_2d_array`, `texture_2d_array`).
+    pub const fn layers(label: &'a str, first: u32, count: u32) -> Self {
+        TextureViewDesc {
+            label,
+            dimension: TextureViewDimension::D2Array,
+            aspect: TextureAspect::All,
+            base_mip: 0,
+            mip_count: 0,
+            base_layer: first,
+            layer_count: count,
+        }
+    }
+
+    /// A cube view of the six layers of cube `cube` (layers `6 * cube` to `6 * cube + 5`, in WebGPU's face order
+    /// +X, -X, +Y, -Y, +Z, -Z), every level.
+    pub const fn cube(label: &'a str, cube: u32) -> Self {
+        TextureViewDesc {
+            label,
+            dimension: TextureViewDimension::Cube,
+            aspect: TextureAspect::All,
+            base_mip: 0,
+            mip_count: 0,
+            base_layer: cube * 6,
+            layer_count: 6,
+        }
+    }
+
+    /// A 2D view of face `face` (0 to 5) of cube `cube`, mip 0: what a pass draws one face of a point light into.
+    pub const fn face(label: &'a str, cube: u32, face: u32) -> Self {
+        TextureViewDesc::layer(label, cube * 6 + face)
+    }
+}
+
+/// What a texture is, as far as a copy cares ([`TextureCopy::extent`]): what each backend knows of its textures.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CopyTarget {
+    pub format: TextureFormat,
+    pub width: u32,
+    pub height: u32,
+    /// Layers of a `D2` texture (a `D3` texture's depth is not copied by layer, and is refused).
+    pub layers: u32,
+    pub mips: u32,
+    pub samples: u32,
+    /// Bits of [`texture_usage`].
+    pub usage: u32,
+    pub dimension: TextureDimension,
+}
+
+/// A copy of whole layers of one mip level of a texture into another, or into other layers of the same one
+/// ([`Device::texture_copy`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TextureCopy {
+    pub source: TextureId,
+    pub source_mip: u32,
+    pub source_layer: u32,
+    pub destination: TextureId,
+    pub destination_mip: u32,
+    pub destination_layer: u32,
+    /// How many layers, from each first layer; at least 1.
+    pub layers: u32,
+}
+
+impl TextureCopy {
+    /// Layer `from` of `source` into layer `to` of `destination`, mip 0: a cache's save (or restore) of one layer.
+    pub const fn layer(source: TextureId, from: u32, destination: TextureId, to: u32) -> Self {
+        TextureCopy {
+            source,
+            source_mip: 0,
+            source_layer: from,
+            destination,
+            destination_mip: 0,
+            destination_layer: to,
+            layers: 1,
+        }
+    }
+
+    /// The width and height copied (the source level's whole size), or why WebGPU refuses the copy: a `D2` texture
+    /// of each end, the same format and sample count, `COPY_SRC` on the source and `COPY_DST` on the destination,
+    /// the levels and layers inside each texture, the two levels of one size, and, when `same_texture`, layer ranges
+    /// that do not overlap on the same level ([`DeviceError::BadDescriptor`] for all of them).
+    ///
+    /// The copy is always of whole levels, which is what WebGPU asks of a depth or stencil format (it copies those
+    /// only as whole subresources, origin 0 and the level's full size); so every depth format the interface names is
+    /// copied, `Depth24Plus` and `Depth24PlusStencil8` included (texture to texture; it is copies to and from buffers
+    /// that WebGPU limits for them). A part of a depth layer can't be copied: a draw that samples a copy restores a
+    /// rectangle (`cascadeCopy.ts`).
+    pub fn extent(
+        &self,
+        source: &CopyTarget,
+        destination: &CopyTarget,
+        same_texture: bool,
+    ) -> DeviceResult<[u32; 2]> {
+        let level = |target: &CopyTarget, mip: u32| {
+            [(target.width >> mip).max(1), (target.height >> mip).max(1)]
+        };
+        let inside = |target: &CopyTarget, mip: u32, layer: u32| {
+            mip < target.mips.max(1)
+                && layer
+                    .checked_add(self.layers)
+                    .is_some_and(|end| end <= target.layers.max(1))
+        };
+        let overlaps = same_texture
+            && self.source_mip == self.destination_mip
+            && self.source_layer < self.destination_layer.saturating_add(self.layers)
+            && self.destination_layer < self.source_layer.saturating_add(self.layers);
+        let fits = self.layers > 0
+            && source.dimension == TextureDimension::D2
+            && destination.dimension == TextureDimension::D2
+            && source.format == destination.format
+            && source.samples.max(1) == destination.samples.max(1)
+            && source.usage & texture_usage::COPY_SRC != 0
+            && destination.usage & texture_usage::COPY_DST != 0
+            && inside(source, self.source_mip, self.source_layer)
+            && inside(destination, self.destination_mip, self.destination_layer)
+            && level(source, self.source_mip) == level(destination, self.destination_mip)
+            && !overlaps;
+        if fits {
+            Ok(level(source, self.source_mip))
+        } else {
+            Err(DeviceError::BadDescriptor)
         }
     }
 }
@@ -705,7 +844,10 @@ pub trait Device {
         write: &TextureWrite,
         data: &[u8],
     ) -> DeviceResult<()>;
-    /// A view of `texture`; [`TextureViewDesc::layer`] is the view of one array layer.
+    /// A view of `texture`; [`TextureViewDesc::layer`] is the view of one array layer. A render pass attaches a view
+    /// of one layer of one level (a `D2` view); a bind group takes any view its layout's dimension matches (a
+    /// `D2Array` range of layers, a `Cube` of six). Refused with [`DeviceError::BadDescriptor`] for levels or layers
+    /// past the texture's, and a cube view whose layers are not six (a cube array's not a multiple of six).
     fn texture_view_create(
         &mut self,
         texture: TextureId,
@@ -784,6 +926,15 @@ pub trait Device {
         commands: &[PassCommand],
         dynamic_offsets: &[u32],
     ) -> DeviceResult<()>;
+    /// Records into `encoder`, in call order with its passes, a copy of whole layers of one mip level of a texture
+    /// into another texture or into other layers of the same one (R80: a cascade cache saves and restores a layer
+    /// this way). Refused, recording nothing, for an encoder that is not open, a dead texture
+    /// ([`DeviceError::BadHandle`]), and anything [`TextureCopy::extent`] refuses ([`DeviceError::BadDescriptor`]).
+    ///
+    /// **Depth formats** are copied too: WebGPU copies a depth or stencil format only as a whole subresource (origin
+    /// 0, the level's full size, every aspect), which is all this call ever copies. A part of a layer is not a copy
+    /// (draw it from a sampled copy instead).
+    fn texture_copy(&mut self, encoder: EncoderId, copy: &TextureCopy) -> DeviceResult<()>;
     /// Finishes `encoder` and submits it to the queue. The id is dead afterwards. Queue order is submit order.
     fn submit(&mut self, encoder: EncoderId) -> DeviceResult<()>;
     /// Ends the frame on the device, after its last submit: every surface whose texture was acquired this frame

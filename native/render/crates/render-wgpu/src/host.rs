@@ -8,7 +8,7 @@ use render_device::{
     BindGroupDesc, BindGroupId, BindGroupLayoutDesc, BindGroupLayoutId, BufferDesc, BufferId, Caps,
     Device, DeviceError, DeviceResult, EncoderId, PassCommand, PipelineId, PipelineState,
     RenderPassDesc, RenderPipelineDesc, SamplerDesc, SamplerId, ShaderDesc, ShaderId, SurfaceDesc,
-    SurfaceId, TextureDesc, TextureFormat, TextureId, TextureViewDesc, TextureViewId, TextureWrite,
+    SurfaceId, TextureCopy, TextureDesc, TextureFormat, TextureId, TextureViewDesc, TextureViewId, TextureWrite,
     Timestamp,
 };
 
@@ -151,6 +151,10 @@ impl Device for WgpuDevice {
         _commands: &[PassCommand],
         _dynamic_offsets: &[u32],
     ) -> DeviceResult<()> {
+        Err(DeviceError::NotImplemented)
+    }
+
+    fn texture_copy(&mut self, _encoder: EncoderId, _copy: &TextureCopy) -> DeviceResult<()> {
         Err(DeviceError::NotImplemented)
     }
 
