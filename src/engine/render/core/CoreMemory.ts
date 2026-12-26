@@ -3,7 +3,8 @@
  *
  * The committed module (`./wasm/myco_render.wasm`) is instantiated once a page or process, and only when
  * {@link CoreMemory.load} is called: nothing here runs, and the module is not fetched, until then. The first thing
- * asked of it is `abi_version()` (`checkAbiVersion`).
+ * asked of it is `abi_version()` (`checkAbiVersion`). Its null-device build (`./wasm/myco_render_null.wasm`, a
+ * {@link CoreDevice} of `"null"`) is a second instance, loaded only by `load("null")`.
  *
  * **Views.** The core's tables are columns in the module's linear memory; TypeScript reads and writes them through
  * typed arrays over that memory ({@link CoreMemory.views}, {@link CoreMemory.log}). Two things end a view's life:
@@ -42,11 +43,21 @@
 import { wasmModuleSource } from "../../wasm/moduleSource";
 import { CAPACITIES, checkAbiVersion, EXPORT_CLASS, makeViews, MAY_GROW, seamMaskWords, STATUS_OK, TABLES, type ExportName, type TableViews } from "./abi";
 
+// The null-device build (`myco_render_null.js`) declares the same functions: one type stands for both.
 type Glue = typeof import("./wasm/myco_render.js");
 type Raw = import("./wasm/myco_render.js").InitOutput;
 
+/**
+ * Which build of the module a core runs on, as a backend (ADR 0540 treats the null device as one): `"gpu"`, the
+ * browser's (`myco_render.wasm`: a `GPUDevice` attached with `device_attach_web`), or `"null"`, the same module over
+ * `render-null`'s recording device (`myco_render_null.wasm`, seam T15: attached with `device_attach_null`, it draws
+ * nothing and logs every draw, `draw_log`), for unit tests and headless runs. Each build is loaded only when asked for:
+ * a page that never asks for `"null"` never fetches its module.
+ */
+export type CoreDevice = "gpu" | "null";
+
 /** The exports that take or return JavaScript values: the glue's functions stand in for the raw ones. */
-const GLUE_CALLS = ["device_attach_web", "seam_texture_import", "source_hash", "texture_import"] as const;
+const GLUE_CALLS = ["device_attach_web", "present_surface_attach", "seam_texture_import", "source_hash", "texture_import"] as const;
 type GlueCalls = Pick<Glue, (typeof GLUE_CALLS)[number]>;
 
 /**
@@ -102,18 +113,31 @@ for (let slot = 0; slot < ROW_TABLES; slot++) ROW_SLOT[ROW_TABLE_IDS[slot]!] = s
 
 const NO_LOG = new Uint32Array(0);
 
-let loading: Promise<CoreMemory> | null = null;
+/** Each build's one instance, by {@link CoreDevice}: made on the first `load` that asks for it. */
+const loading: Partial<Record<CoreDevice, Promise<CoreMemory>>> = {};
+
+/** The null build's glue and module: reached only by `load("null")`, so a page bundles its fetch in a chunk it never loads. */
+async function nullModule(): Promise<{ glue: Glue; source: URL | Uint8Array }> {
+  const glue = (await import("./wasm/myco_render_null.js")) as unknown as Glue;
+  return { glue, source: await wasmModuleSource(new URL("./wasm/myco_render_null.wasm", import.meta.url)) };
+}
 
 /** The module, its memory and the current views of every table. */
 export class CoreMemory {
   /**
-   * The page's one instance of the module, instantiated on the first call. Rejects when the module was built for
-   * another layout than this engine (`checkAbiVersion`: the message names both and the command to rebuild).
+   * The page's one instance of the module's `device` build (`"gpu"` unless asked), instantiated on the first call for
+   * that build. Rejects when the module was built for another layout than this engine (`checkAbiVersion`: the message
+   * names both and the command to rebuild).
    */
-  static load(): Promise<CoreMemory> {
-    return (loading ??= (async () => {
-      const glue = await import("./wasm/myco_render.js");
-      const raw = await glue.default({ module_or_path: await wasmModuleSource(new URL("./wasm/myco_render.wasm", import.meta.url)) });
+  static load(device: CoreDevice = "gpu"): Promise<CoreMemory> {
+    return (loading[device] ??= (async () => {
+      let glue: Glue, source: URL | Uint8Array;
+      if (device === "null") ({ glue, source } = await nullModule());
+      else {
+        glue = await import("./wasm/myco_render.js");
+        source = await wasmModuleSource(new URL("./wasm/myco_render.wasm", import.meta.url));
+      }
+      const raw = await glue.default({ module_or_path: source });
       checkAbiVersion(raw.abi_version());
       return new CoreMemory(glue, raw);
     })());
