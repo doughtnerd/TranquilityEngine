@@ -53,9 +53,31 @@
 //!   checks them ([`render_device::resolve_check`]: format, samples, size, one level and layer) where this device
 //!   knows both textures, and logged ([`PassRecord::color_resolve`]).
 //!
-//! What it does not: it keeps no buffer or texture contents and checks no descriptor but a surface's size, the levels
-//! of a texture write or view, and the match of a pass's pipelines and targets. A surface here always has a frame:
-//! nothing makes it lost or outdated.
+//! - compute, indirect draws, buffer copies and readbacks (CM3, seam S0b):
+//!   - compute pipelines are `Pending` until the next [`Device::poll`] and `Failed` for a module with no text, as
+//!     render pipelines are ([`NullDevice::compute_pipeline`]);
+//!   - a compute pass is checked as a render pass is (its encoder open, its pipeline `Ready`, its bind groups and
+//!     indirect buffers alive, an indirect call's arguments inside a buffer with the `INDIRECT` usage) and logged
+//!     with its dispatches and where it falls among the render passes ([`DrawLog::computes`]). **No shader runs:**
+//!     a compute pass writes nothing into any buffer here;
+//!   - an indirect draw is a [`DrawRecord`] with its arguments' buffer and offset ([`DrawRecord::indirect`]) and no
+//!     counts, which only a GPU knows;
+//!   - every buffer-to-buffer copy, checked as WebGPU checks it, with where it falls among the passes
+//!     ([`DrawLog::buffer_copies`]);
+//!   - **the bytes of a buffer made with `COPY_SRC`**, which is every buffer a copy or a readback can read
+//!     ([`NullDevice::buffer_bytes`]): zeros when it is made, then what [`Device::buffer_write`] put there (at the
+//!     call, as a queue write lands before the commands submitted after it) and what the copies of submitted
+//!     encoders moved (at the submit, in the order they were recorded). A buffer without `COPY_SRC` keeps no bytes,
+//!     as before;
+//!   - readbacks, through the ring every backend shares ([`render_device::readback::ReadbackRing`]): the bytes are
+//!     read when the request's encoder is submitted, and the answer is readable at the [`READBACK_LATENCY`]th
+//!     [`Device::poll`] after that submit, as a GPU's map arrives frames late. A test steps the device by polling;
+//!   - a bind-group layout with a read-write storage buffer seen from the vertex stage is refused, as WebGPU
+//!     refuses it ([`render_device::storage_binding_valid`]).
+//!
+//! What it does not: it keeps no texture contents, and no buffer's but those above; it checks no descriptor but a
+//! surface's size, the levels of a texture write or view, the match of a pass's pipelines and targets, and what the
+//! list above names. A surface here always has a frame: nothing makes it lost or outdated.
 //!
 //! **Surfaces without a canvas.** [`Device::surface_create`] takes any target (`&()`, or the `undefined` the null
 //! build's `present_surface_attach` is given), [`Device::surface_format`] answers `Bgra8Unorm`, and
@@ -71,15 +93,19 @@ use alloc::vec::Vec;
 use core::any::Any;
 use core::sync::atomic::{AtomicU32, Ordering};
 
+use render_device::readback::{ReadbackRing, READBACK_SLOTS};
 use render_device::timing::{TimingRing, QUERIES_PER_FRAME, QUERY_BYTES, TIMING_FRAMES};
 use render_device::{
-    BindGroupDesc, BindGroupEntry, BindGroupId, BindGroupLayoutDesc, BindGroupLayoutId,
-    BindingResource, BufferDesc, BufferId, Caps, ColorLoad, CopyTarget, CullMode, DepthLoad,
-    DepthState, Device, DeviceError, DeviceResult, EncoderId, FrontFace, IndexFormat, PassCommand,
-    PipelineId, PipelineState, RenderPassDesc, RenderPipelineDesc, SamplerDesc, SamplerId,
-    ShaderDesc, ShaderId, SurfaceDesc, SurfaceId, TextureCopy, TextureDesc, TextureDimension,
-    TextureFormat, TextureId, TextureViewDesc, TextureViewDimension, TextureViewId, TextureWrite,
-    Timestamp,
+    buffer_usage, indirect_check, storage_binding_valid, BindGroupDesc, BindGroupEntry,
+    BindGroupId, BindGroupLayoutDesc, BindGroupLayoutId, BindingResource, BufferCopy, BufferDesc,
+    BufferId, BufferShape, Caps, ColorLoad, ComputeCommand, ComputePassDesc, ComputePipelineDesc,
+    ComputePipelineId, CopyTarget, CullMode, DepthLoad, DepthState, Device, DeviceError,
+    DeviceResult, EncoderId, FrontFace, IndexFormat, PassCommand, PipelineId, PipelineState,
+    Readback, ReadbackDesc, ReadbackId, ReadbackState, RenderPassDesc, RenderPipelineDesc,
+    SamplerDesc, SamplerId, ShaderDesc, ShaderId, SurfaceDesc, SurfaceId, TextureCopy, TextureDesc,
+    TextureDimension, TextureFormat, TextureId, TextureViewDesc, TextureViewDimension,
+    TextureViewId, TextureWrite, Timestamp, DISPATCH_INDIRECT_BYTES, DRAW_INDEXED_INDIRECT_BYTES,
+    DRAW_INDIRECT_BYTES,
 };
 
 /// What a timed pass takes on this device's clock before its draws.
@@ -88,6 +114,8 @@ pub const PASS_NANOS: u64 = 10_000;
 pub const DRAW_NANOS: u64 = 1_000;
 /// The [`Device::poll`] after a frame's end, counting from 1, at which its timings are readable.
 pub const TIMESTAMP_LATENCY: u32 = 2;
+/// The [`Device::poll`] after a readback's encoder was submitted, counting from 1, at which its answer is readable.
+pub const READBACK_LATENCY: u32 = 2;
 /// Where this device's clock starts, so a pass's begin is never 0 (which reads as "never ran").
 const CLOCK_START: u64 = 1_000_000;
 
@@ -120,6 +148,67 @@ pub struct DrawRecord {
     /// The scissor in force at the draw (`PassCommand::SetScissor`: x, y, width, height); `None` when the pass set
     /// none before it.
     pub scissor: Option<[u32; 4]>,
+    /// For an indirect draw (`PassCommand::DrawIndirect`, `DrawIndexedIndirect`), the buffer its arguments are
+    /// read from and their byte offset; `first`, `count`, `base_vertex`, `first_instance` and `instance_count` are
+    /// then 0, since only the GPU knows them. `None` for a direct draw.
+    pub indirect: Option<(BufferId, u64)>,
+}
+
+/// One dispatch of a compute pass, with the state that was set when it ran.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DispatchRecord {
+    pub pipeline: ComputePipelineId,
+    pub bind_groups: [BindGroupId; SLOTS],
+    /// The workgroup counts of a direct dispatch (x, y, z); zeros for an indirect one.
+    pub groups: [u32; 3],
+    /// For an indirect dispatch, the buffer its counts are read from and their byte offset.
+    pub indirect: Option<(BufferId, u64)>,
+}
+
+/// One recorded compute pass.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ComputeRecord {
+    pub label: String,
+    pub encoder: EncoderId,
+    pub timestamp: Option<u32>,
+    pub dispatches: Vec<DispatchRecord>,
+    /// How many render passes the log held when the pass was recorded: it runs after `log.passes[..passes]` of its
+    /// encoder and before the rest.
+    pub passes: usize,
+    /// Whether the pass's encoder has been submitted.
+    pub submitted: bool,
+}
+
+/// One [`Device::buffer_copy`]: the copy as it was asked for, and where it falls among the passes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BufferCopyRecord {
+    pub encoder: EncoderId,
+    pub copy: BufferCopy,
+    /// How many render passes the log held when the copy was recorded ([`CopyRecord::passes`]).
+    pub passes: usize,
+    /// How many compute passes the log held when the copy was recorded: it runs after `log.computes[..computes]`.
+    pub computes: usize,
+}
+
+/// One [`Device::readback_request`], as it was asked for and where it falls among the passes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReadbackRecord {
+    pub encoder: EncoderId,
+    pub id: ReadbackId,
+    pub desc: ReadbackDesc,
+    /// How many render passes and compute passes the log held when it was recorded.
+    pub passes: usize,
+    pub computes: usize,
+}
+
+/// What a compute pipeline was asked for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ComputePipelineRecord {
+    pub label: String,
+    pub shader: ShaderId,
+    pub entry: String,
+    pub layouts: Vec<BindGroupLayoutId>,
+    pub state: PipelineState,
 }
 
 /// One recorded render pass.
@@ -291,6 +380,7 @@ pub enum MadeKind {
     BindGroupLayout,
     BindGroup,
     Pipeline,
+    ComputePipeline,
 }
 
 /// One object the device made, with the label it was asked for under (`<pass>/<feature>/<asset-or-view>`,
@@ -328,6 +418,12 @@ pub struct DrawLog {
     pub texture_writes: Vec<TextureWriteRecord>,
     /// Every texture-to-texture copy, in call order (CM2, seam S0b).
     pub copies: Vec<CopyRecord>,
+    /// Every compute pass, in call order (CM3, seam S0b).
+    pub computes: Vec<ComputeRecord>,
+    /// Every buffer-to-buffer copy, in call order.
+    pub buffer_copies: Vec<BufferCopyRecord>,
+    /// Every readback asked for, in call order.
+    pub readbacks: Vec<ReadbackRecord>,
     /// [`Device::poll`] calls.
     pub polls: u32,
     /// Encoders submitted.
@@ -345,7 +441,21 @@ impl DrawLog {
         self.passes.iter().map(|pass| pass.draws.len()).sum()
     }
 
-    /// Instances over every draw of every pass.
+    /// Indirect draws over every pass (they are counted by [`Self::draw_count`] too).
+    pub fn indirect_draw_count(&self) -> usize {
+        self.passes
+            .iter()
+            .flat_map(|pass| pass.draws.iter())
+            .filter(|draw| draw.indirect.is_some())
+            .count()
+    }
+
+    /// Dispatches over every compute pass.
+    pub fn dispatch_count(&self) -> usize {
+        self.computes.iter().map(|pass| pass.dispatches.len()).sum()
+    }
+
+    /// Instances over every draw of every pass (an indirect draw's are not known and count 0).
     pub fn instance_count(&self) -> u64 {
         self.passes
             .iter()
@@ -404,6 +514,24 @@ pub struct NullDevice {
     queries: [u64; TIMING_FRAMES * QUERIES_PER_FRAME as usize],
     /// The slots on their way back, with the polls left before they arrive.
     returning: Vec<(usize, u32)>,
+    compute_pipelines: Vec<(ComputePipelineId, ComputePipelineRecord)>,
+    /// The bytes of each live buffer made with `COPY_SRC` (the crate's documentation).
+    contents: Vec<(BufferId, Vec<u8>)>,
+    /// The copies and readbacks recorded into encoders not yet submitted, in call order: they run at the submit.
+    deferred: Vec<(EncoderId, Deferred)>,
+    /// The readback slots, shared with every backend; each slot's bytes (read at the submit; the room is kept from
+    /// one readback to the next) and the polls left before its answer arrives.
+    readbacks: ReadbackRing,
+    readback_bytes: [Vec<u8>; READBACK_SLOTS],
+    readback_wait: [u32; READBACK_SLOTS],
+}
+
+/// What an encoder does to buffers' bytes when it is submitted.
+#[derive(Clone, Copy, Debug)]
+enum Deferred {
+    Copy(BufferCopy),
+    /// Read the readback's range into its slot's bytes, if it is still alive.
+    Readback(ReadbackId),
 }
 
 /// A timed pass recorded into an encoder not yet submitted.
@@ -447,6 +575,12 @@ impl NullDevice {
             timed: Vec::new(),
             queries: [0; TIMING_FRAMES * QUERIES_PER_FRAME as usize],
             returning: Vec::new(),
+            compute_pipelines: Vec::new(),
+            contents: Vec::new(),
+            deferred: Vec::new(),
+            readbacks: ReadbackRing::new(),
+            readback_bytes: [const { Vec::new() }; READBACK_SLOTS],
+            readback_wait: [0; READBACK_SLOTS],
             epoch: EPOCHS
                 .fetch_add(1, Ordering::Relaxed)
                 .wrapping_add(1)
@@ -556,6 +690,31 @@ impl NullDevice {
             .iter()
             .find(|&&(id, _)| id == buffer)
             .map(|&(_, record)| record)
+    }
+
+    /// What a copy, an indirect call or a readback checks of a live buffer.
+    fn buffer_shape(&self, buffer: BufferId) -> Option<BufferShape> {
+        self.buffer(buffer).map(|record| BufferShape {
+            size: record.size,
+            usage: record.usage,
+        })
+    }
+
+    /// The bytes of a live buffer made with `COPY_SRC` (the crate's documentation says what they hold); `None` for
+    /// any other buffer, whose bytes this device does not keep.
+    pub fn buffer_bytes(&self, buffer: BufferId) -> Option<&[u8]> {
+        self.contents
+            .iter()
+            .find(|(id, _)| *id == buffer)
+            .map(|(_, bytes)| bytes.as_slice())
+    }
+
+    /// What a compute pipeline was asked for, and its state.
+    pub fn compute_pipeline(&self, pipeline: ComputePipelineId) -> Option<&ComputePipelineRecord> {
+        self.compute_pipelines
+            .iter()
+            .find(|(id, _)| *id == pipeline)
+            .map(|(_, record)| record)
     }
 
     /// Whether a pass can draw into `view`: a surface's view of the frame under way, or a live view of a live
@@ -717,9 +876,92 @@ fn record(
                     ..state
                 });
             }
+            PassCommand::DrawIndirect { buffer, offset } => {
+                if state.pipeline.is_null() {
+                    return Err(DeviceError::BadHandle);
+                }
+                let shape = device
+                    .buffer_shape(buffer)
+                    .ok_or(DeviceError::BadHandle)?;
+                indirect_check(&shape, offset, DRAW_INDIRECT_BYTES)?;
+                draws.push(DrawRecord {
+                    index_buffer: BufferId::NULL,
+                    index_format: None,
+                    indirect: Some((buffer, offset)),
+                    ..state
+                });
+            }
+            PassCommand::DrawIndexedIndirect { buffer, offset } => {
+                if state.pipeline.is_null() || state.index_buffer.is_null() {
+                    return Err(DeviceError::BadHandle);
+                }
+                let shape = device
+                    .buffer_shape(buffer)
+                    .ok_or(DeviceError::BadHandle)?;
+                indirect_check(&shape, offset, DRAW_INDEXED_INDIRECT_BYTES)?;
+                draws.push(DrawRecord {
+                    indirect: Some((buffer, offset)),
+                    ..state
+                });
+            }
         }
     }
     Ok(draws)
+}
+
+/// Runs `commands` as a compute pass would on `device` and returns its dispatches, or the reason the pass is
+/// refused.
+fn record_compute(
+    device: &NullDevice,
+    commands: &[ComputeCommand],
+) -> DeviceResult<Vec<DispatchRecord>> {
+    let mut state = DispatchRecord::default();
+    let mut dispatches = Vec::new();
+    for command in commands {
+        match *command {
+            ComputeCommand::SetPipeline(pipeline) => {
+                device
+                    .compute_pipeline(pipeline)
+                    .filter(|record| record.state == PipelineState::Ready)
+                    .ok_or(DeviceError::BadHandle)?;
+                state.pipeline = pipeline;
+            }
+            ComputeCommand::SetBindGroup { index, group, .. } => {
+                if !device.group_usable(group) {
+                    return Err(DeviceError::BadHandle);
+                }
+                *state
+                    .bind_groups
+                    .get_mut(index as usize)
+                    .ok_or(DeviceError::BadDescriptor)? = group;
+            }
+            ComputeCommand::Dispatch { x, y, z } => {
+                if state.pipeline.is_null() {
+                    return Err(DeviceError::BadHandle);
+                }
+                dispatches.push(DispatchRecord {
+                    groups: [x, y, z],
+                    indirect: None,
+                    ..state
+                });
+            }
+            ComputeCommand::DispatchIndirect { buffer, offset } => {
+                if state.pipeline.is_null() {
+                    return Err(DeviceError::BadHandle);
+                }
+                let shape = device
+                    .buffer_shape(buffer)
+                    .ok_or(DeviceError::BadHandle)?;
+                indirect_check(&shape, offset, DISPATCH_INDIRECT_BYTES)?;
+                dispatches.push(DispatchRecord {
+                    groups: [0; 3],
+                    indirect: Some((buffer, offset)),
+                    ..state
+                });
+            }
+        }
+    }
+    Ok(dispatches)
 }
 
 impl Device for NullDevice {
@@ -754,7 +996,29 @@ impl Device for NullDevice {
             self.timing
                 .resolved(slot, &bytes[..written * QUERY_BYTES as usize]);
         }
+        // The readbacks whose answer arrives at this poll.
+        for slot in 0..READBACK_SLOTS {
+            if !self.readbacks.in_flight(slot) {
+                continue;
+            }
+            self.readback_wait[slot] = self.readback_wait[slot].saturating_sub(1);
+            if self.readback_wait[slot] == 0 {
+                self.readbacks.answered(slot);
+            }
+        }
         let shaders = &self.shaders;
+        for (_, record) in &mut self.compute_pipelines {
+            if record.state == PipelineState::Pending {
+                let compiles = shaders
+                    .iter()
+                    .any(|&(id, has_text)| id == record.shader && has_text);
+                record.state = if compiles {
+                    PipelineState::Ready
+                } else {
+                    PipelineState::Failed
+                };
+            }
+        }
         for (_, record) in &mut self.pipelines {
             if record.state == PipelineState::Pending {
                 // A module with no text does not compile, and what is made of it fails.
@@ -783,12 +1047,25 @@ impl Device for NullDevice {
                 usage: desc.usage,
             },
         ));
+        if desc.usage & buffer_usage::COPY_SRC != 0 {
+            let mut bytes = Vec::new();
+            bytes.resize(desc.size as usize, 0);
+            self.contents.push((buffer, bytes));
+        }
         Ok(buffer)
     }
 
     fn buffer_write(&mut self, buffer: BufferId, offset: u64, data: &[u8]) -> DeviceResult<()> {
         if !self.buffer_alive(buffer) {
             return Err(DeviceError::BadHandle);
+        }
+        if let Some((_, bytes)) = self.contents.iter_mut().find(|(id, _)| *id == buffer) {
+            // As WebGPU: a write past the buffer's end is refused whole.
+            let end = (offset as usize)
+                .checked_add(data.len())
+                .filter(|&end| end <= bytes.len())
+                .ok_or(DeviceError::BadDescriptor)?;
+            bytes[offset as usize..end].copy_from_slice(data);
         }
         self.log.writes.push(WriteRecord {
             buffer,
@@ -800,6 +1077,8 @@ impl Device for NullDevice {
 
     fn buffer_destroy(&mut self, buffer: BufferId) {
         self.buffers.retain(|&(held, _)| held != buffer);
+        self.contents.retain(|(held, _)| *held != buffer);
+        self.readbacks.source_destroyed(buffer);
     }
 
     /// Any format is made; what it was made as is [`NullDevice::texture`].
@@ -982,6 +1261,14 @@ impl Device for NullDevice {
         &mut self,
         desc: &BindGroupLayoutDesc<'_>,
     ) -> DeviceResult<BindGroupLayoutId> {
+        // As WebGPU: a read-write storage buffer is not seen from the vertex stage.
+        if !desc
+            .entries
+            .iter()
+            .all(|entry| storage_binding_valid(&entry.ty, entry.visibility))
+        {
+            return Err(DeviceError::BadDescriptor);
+        }
         let layout = BindGroupLayoutId(self.make(MadeKind::BindGroupLayout, desc.label));
         self.layouts.push(layout);
         Ok(layout)
@@ -1071,6 +1358,50 @@ impl Device for NullDevice {
         self.pipelines.retain(|(id, _)| *id != pipeline);
     }
 
+    fn compute_pipeline_request(
+        &mut self,
+        desc: &ComputePipelineDesc<'_>,
+    ) -> DeviceResult<ComputePipelineId> {
+        if !self.shaders.iter().any(|&(held, _)| held == desc.shader)
+            || !desc
+                .layouts
+                .iter()
+                .all(|layout| self.layouts.contains(layout))
+        {
+            return Err(DeviceError::BadHandle);
+        }
+        let pipeline = ComputePipelineId(self.make(MadeKind::ComputePipeline, desc.label));
+        self.compute_pipelines.push((
+            pipeline,
+            ComputePipelineRecord {
+                label: String::from(desc.label),
+                shader: desc.shader,
+                entry: String::from(desc.entry),
+                layouts: desc.layouts.to_vec(),
+                state: PipelineState::Pending,
+            },
+        ));
+        Ok(pipeline)
+    }
+
+    fn compute_pipeline_state(&self, pipeline: ComputePipelineId) -> PipelineState {
+        self.compute_pipeline(pipeline)
+            .map_or(PipelineState::Failed, |record| record.state)
+    }
+
+    fn compute_pipeline_error(&self, pipeline: ComputePipelineId) -> Option<&str> {
+        match self.compute_pipeline(pipeline) {
+            Some(record) if record.state == PipelineState::Failed => {
+                Some("the shader module has no text")
+            }
+            _ => None,
+        }
+    }
+
+    fn compute_pipeline_destroy(&mut self, pipeline: ComputePipelineId) {
+        self.compute_pipelines.retain(|(id, _)| *id != pipeline);
+    }
+
     fn encoder_begin(&mut self, _label: &str) -> DeviceResult<EncoderId> {
         let encoder = EncoderId(self.next_id());
         self.open.push(encoder);
@@ -1130,6 +1461,124 @@ impl Device for NullDevice {
         Ok(())
     }
 
+    /// Checked as a render pass is, and logged ([`DrawLog::computes`]). No shader runs: nothing is written.
+    fn compute_pass(
+        &mut self,
+        encoder: EncoderId,
+        desc: &ComputePassDesc<'_>,
+        commands: &[ComputeCommand],
+        _dynamic_offsets: &[u32],
+    ) -> DeviceResult<()> {
+        if !self.open.contains(&encoder) {
+            return Err(DeviceError::BadHandle);
+        }
+        let dispatches = record_compute(self, commands)?;
+        if let (Some(tag), true) = (desc.timestamp, self.caps.timestamps) {
+            if let Some((slot, query)) = self.timing.begin_pass(tag) {
+                let first = slot * QUERIES_PER_FRAME as usize + query as usize;
+                self.queries[first] = 0;
+                self.queries[first + 1] = 0;
+                self.timed.push(TimedPass {
+                    encoder,
+                    slot,
+                    query,
+                    nanos: PASS_NANOS + DRAW_NANOS * dispatches.len() as u64,
+                });
+            }
+        }
+        self.log.computes.push(ComputeRecord {
+            label: String::from(desc.label),
+            encoder,
+            timestamp: desc.timestamp,
+            dispatches,
+            passes: self.log.passes.len(),
+            submitted: false,
+        });
+        Ok(())
+    }
+
+    /// Checks the copy as WebGPU would ([`BufferCopy::check`]) and logs it ([`DrawLog::buffer_copies`]); the bytes
+    /// move when the encoder is submitted.
+    fn buffer_copy(&mut self, encoder: EncoderId, copy: &BufferCopy) -> DeviceResult<()> {
+        if !self.open.contains(&encoder) {
+            return Err(DeviceError::BadHandle);
+        }
+        let (Some(source), Some(destination)) = (
+            self.buffer_shape(copy.source),
+            self.buffer_shape(copy.destination),
+        ) else {
+            return Err(DeviceError::BadHandle);
+        };
+        copy.check(&source, &destination)?;
+        self.deferred.push((encoder, Deferred::Copy(*copy)));
+        self.log.buffer_copies.push(BufferCopyRecord {
+            encoder,
+            copy: *copy,
+            passes: self.log.passes.len(),
+            computes: self.log.computes.len(),
+        });
+        Ok(())
+    }
+
+    fn readback_request(
+        &mut self,
+        encoder: EncoderId,
+        desc: &ReadbackDesc,
+    ) -> DeviceResult<ReadbackId> {
+        if !self.open.contains(&encoder) {
+            return Err(DeviceError::BadHandle);
+        }
+        let source = self
+            .buffer_shape(desc.source)
+            .ok_or(DeviceError::BadHandle)?;
+        desc.check(&source)?;
+        let slot = self
+            .readbacks
+            .free_slot()
+            .ok_or(DeviceError::OutOfMemory)?;
+        let id = self.readbacks.request(slot, encoder, desc);
+        self.deferred.push((encoder, Deferred::Readback(id)));
+        self.log.readbacks.push(ReadbackRecord {
+            encoder,
+            id,
+            desc: *desc,
+            passes: self.log.passes.len(),
+            computes: self.log.computes.len(),
+        });
+        Ok(id)
+    }
+
+    fn readback_state(&self, readback: ReadbackId) -> ReadbackState {
+        self.readbacks.state(readback)
+    }
+
+    fn readback_next(&self) -> Option<Readback> {
+        self.readbacks.next()
+    }
+
+    fn readback_take(&mut self, readback: ReadbackId, out: &mut [u8]) -> DeviceResult<usize> {
+        let slot = self
+            .readbacks
+            .slot_of(readback)
+            .filter(|_| self.readbacks.state(readback) == ReadbackState::Ready)
+            .ok_or(DeviceError::BadHandle)?;
+        let bytes = &self.readback_bytes[slot];
+        let into = out
+            .get_mut(..bytes.len())
+            .ok_or(DeviceError::BadDescriptor)?;
+        into.copy_from_slice(bytes);
+        self.readbacks.take(readback);
+        Ok(bytes.len())
+    }
+
+    fn readback_cancel(&mut self, readback: ReadbackId) {
+        self.readbacks.cancel(readback);
+    }
+
+    fn readbacks_dropped(&self) -> u32 {
+        self.readbacks.dropped()
+    }
+
     fn submit(&mut self, encoder: EncoderId) -> DeviceResult<()> {
         let Some(at) = self.open.iter().position(|&open| open == encoder) else {
             return Err(DeviceError::BadHandle);
@@ -1140,6 +1589,33 @@ impl Device for NullDevice {
                 pass.submitted = true;
             }
         }
+        for pass in &mut self.log.computes {
+            if pass.encoder == encoder {
+                pass.submitted = true;
+            }
+        }
+        // The encoder's copies and readbacks run, in the order they were recorded.
+        let mut at = 0;
+        while at < self.deferred.len() {
+            let (held, deferred) = self.deferred[at];
+            if held != encoder {
+                at += 1;
+                continue;
+            }
+            self.deferred.remove(at);
+            match deferred {
+                Deferred::Copy(copy) => self.run_copy(&copy),
+                Deferred::Readback(id) => {
+                    // One dropped since it was recorded (its source destroyed) reads nothing.
+                    if let Some(slot) = self.readbacks.slot_of(id) {
+                        self.run_readback(slot);
+                    }
+                }
+            }
+        }
+        let wait = &mut self.readback_wait;
+        self.readbacks
+            .submitted(encoder, |slot| wait[slot] = READBACK_LATENCY);
         // The encoder's timed passes run, in the order they were recorded, on this device's clock.
         let (queries, clock) = (&mut self.queries, &mut self.clock);
         self.timed.retain(|pass| {
@@ -1163,6 +1639,7 @@ impl Device for NullDevice {
             self.timed.retain(|pass| pass.slot != slot);
             self.returning.push((slot, TIMESTAMP_LATENCY));
         }
+        self.readbacks.frame_end();
         for surface in &mut self.surfaces {
             let (Some(view), Some(desc)) = (surface.acquired.take(), surface.desc) else {
                 continue;
@@ -1236,6 +1713,61 @@ impl Device for NullDevice {
 }
 
 impl NullDevice {
+    /// Moves a submitted copy's bytes, where this device keeps both buffers' (a destination without `COPY_SRC` keeps
+    /// none; a buffer destroyed since the copy was recorded has none either).
+    fn run_copy(&mut self, copy: &BufferCopy) {
+        let at = |contents: &[(BufferId, Vec<u8>)], buffer: BufferId| {
+            contents.iter().position(|(id, _)| *id == buffer)
+        };
+        let (Some(source), Some(destination)) = (
+            at(&self.contents, copy.source),
+            at(&self.contents, copy.destination),
+        ) else {
+            return;
+        };
+        if source == destination {
+            return;
+        }
+        // Two different buffers ([`BufferCopy::check`]): split the list between them to borrow both.
+        let (low, high) = (source.min(destination), source.max(destination));
+        let (head, tail) = self.contents.split_at_mut(high);
+        let (first, second) = (&mut head[low].1, &mut tail[0].1);
+        let (from, into) = if source < destination {
+            (&*first, second)
+        } else {
+            (&*second, first)
+        };
+        let size = copy.size as usize;
+        let (from_at, into_at) = (
+            copy.source_offset as usize,
+            copy.destination_offset as usize,
+        );
+        if let (Some(from), Some(into)) = (
+            from.get(from_at..from_at + size),
+            into.get_mut(into_at..into_at + size),
+        ) {
+            into.copy_from_slice(from);
+        }
+    }
+
+    /// Reads a submitted readback's range into its slot's bytes.
+    fn run_readback(&mut self, slot: usize) {
+        let desc = *self.readbacks.desc(slot);
+        let bytes = &mut self.readback_bytes[slot];
+        bytes.clear();
+        bytes.resize(desc.size as usize, 0);
+        let source = self
+            .contents
+            .iter()
+            .find(|(id, _)| *id == desc.source)
+            .and_then(|(_, held)| {
+                held.get(desc.offset as usize..(desc.offset + desc.size) as usize)
+            });
+        if let Some(source) = source {
+            bytes.copy_from_slice(source);
+        }
+    }
+
     /// What a resolve checks of a pass's target `view` ([`render_device::ResolveShape`]): its texture's format and
     /// samples and the size of the level it shows. `None` where this device can't know (a surface's frame, an import
     /// without a descriptor).
