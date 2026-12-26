@@ -20,6 +20,31 @@ pub enum Size {
     Fixed { width: u32, height: u32 },
 }
 
+/// How long a resource's contents live ([`TextureDecl::lifetime`]).
+///
+/// - [`Lifetime::Frame`], the default: from its first write to its last read in one frame. Its contents before its
+///   first write are undefined (its texture may be another resource's, earlier in the frame, whose uses ended:
+///   aliasing), and a read before this frame's first write is a declaration error.
+/// - [`Lifetime::History`]: two textures, swapped each frame. A read before this frame's first write, and a read in
+///   the pass that first writes it, see what the frame before wrote (TAA's history, the previous frame's depth or
+///   exposure); writes go to the other texture, which later reads in the frame see. A load before the frame's first
+///   write is an error (it would begin from two frames ago). [`super::GraphState::history_valid`] says whether the
+///   previous frame's contents are there (not on the first frame, after a resize or a new device, or after a frame
+///   that did not write it).
+/// - [`Lifetime::Persistent`]: one texture whose contents survive from frame to frame (a cache, an accumulation): a
+///   read or a load before this frame's first write sees the last write. [`super::GraphState::history_valid`] says
+///   whether it was ever written since it was made.
+///
+/// A pass that writes a history or persistent resource is a root of the frame (a later frame reads it), never culled.
+/// A history or persistent resource no longer declared is given back as a frame one is, and its contents are lost.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Lifetime {
+    #[default]
+    Frame,
+    History,
+    Persistent,
+}
+
 /// A texture a pass makes ([`PassBuilder::create`]): format, size, samples, mips and layers. The graph adds the
 /// usages its accesses need (render attachment for an attachment, texture binding for a sampled read); `usage` is
 /// for bits beyond those (`render_device::texture_usage`). Built with `const fn`s, so a pass can keep its
@@ -45,6 +70,8 @@ pub struct TextureDecl {
     pub layers: u32,
     /// Usage bits beyond those the accesses imply.
     pub usage: u32,
+    /// How long its contents live: [`Lifetime::Frame`] unless [`Self::history`] or [`Self::persistent`] says.
+    pub lifetime: Lifetime,
 }
 
 impl TextureDecl {
@@ -57,6 +84,7 @@ impl TextureDecl {
             mips: 1,
             layers: 1,
             usage: 0,
+            lifetime: Lifetime::Frame,
         }
     }
 
@@ -89,6 +117,22 @@ impl TextureDecl {
             ..self
         }
     }
+
+    /// A history resource: what the frame before wrote is readable this frame ([`Lifetime::History`]).
+    pub const fn history(self) -> Self {
+        TextureDecl {
+            lifetime: Lifetime::History,
+            ..self
+        }
+    }
+
+    /// A persistent resource: its contents survive from frame to frame ([`Lifetime::Persistent`]).
+    pub const fn persistent(self) -> Self {
+        TextureDecl {
+            lifetime: Lifetime::Persistent,
+            ..self
+        }
+    }
 }
 
 /// How a pass uses a resource. D1 adds kinds (storage read and write, copy source and destination); a pass that uses
@@ -108,6 +152,26 @@ impl Access {
     /// Whether the access writes the resource (an attachment).
     pub(crate) const fn writes(&self) -> bool {
         matches!(self, Access::Colour { .. } | Access::Depth { .. })
+    }
+
+    /// Whether the access reads the resource without writing it (a sampled read).
+    pub(crate) const fn reads_only(&self) -> bool {
+        matches!(self, Access::Sampled)
+    }
+
+    /// Whether the access writes every texel without reading any (a cleared attachment): what an earlier pass wrote
+    /// is not needed by a reader after it.
+    pub(crate) const fn overwrites(&self) -> bool {
+        matches!(
+            self,
+            Access::Colour {
+                load: ColorLoad::Clear(_),
+                ..
+            } | Access::Depth {
+                load: DepthLoad::Clear(_),
+                ..
+            }
+        )
     }
 
     /// Whether the access needs what an earlier pass wrote.
@@ -230,10 +294,11 @@ impl PassBuilder<'_> {
         }
         let at = usize::from(self.pass.0);
         let first = self.graph.passes[at].first as usize;
-        if self.graph.accesses[first..]
-            .iter()
-            .any(|other| other.name == name)
-        {
+        // a read and a write of one name in a pass is a history resource's previous frame read beside its write;
+        // `compile` refuses it for any other resource
+        if self.graph.accesses[first..].iter().any(|other| {
+            other.name == name && other.access.reads_only() == access.reads_only()
+        }) {
             self.fail(GraphErrorKind::UsedTwice, name);
             return self;
         }

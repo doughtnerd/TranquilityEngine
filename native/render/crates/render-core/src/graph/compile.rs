@@ -1,13 +1,16 @@
-//! The compile half of the graph: the declarations checked in order, the targets resolved to sizes, taken from the
-//! GPU context's texture pool (kept across frames while their description holds), and each pass's attachments and
-//! reads laid out for `execute`. Allocates nothing on the core's heap: every column was reserved.
+//! The compile half of the graph: the declarations checked in order, the passes nothing reads culled, the targets
+//! resolved to sizes and taken from the GPU context's texture pool (kept across frames while their description
+//! holds, lent to resources whose uses do not overlap), and each pass's attachments and reads laid out for
+//! `execute`. Allocates nothing on the core's heap: every column was reserved.
 
 use render_device::{
     texture_usage, ColorAttachment, DepthAttachment, Device, TextureDimension, TextureFormat,
 };
 
-use super::declare::{Access, Size};
-use super::{GraphError, GraphErrorKind, GraphState, Held, PassTargets, ReadView};
+use super::declare::{Access, Lifetime, Size};
+use super::{
+    GraphError, GraphErrorKind, GraphState, Held, PassTargets, ReadView, MAX_COLOUR_ATTACHMENTS,
+};
 use crate::gpu::{GpuContext, Label, TextureSpec};
 
 /// The second part of every graph target's label: `<creating pass>/target/<resource name>`.
@@ -39,8 +42,29 @@ pub(crate) const fn is_depth(format: TextureFormat) -> bool {
     )
 }
 
-/// Not a resource index.
+/// Whether a texture made as `held` serves a resource of `spec`: the same in all but usage, and its usage holds every
+/// bit `spec` needs (a history sampled but not drawn this frame keeps the texture it was drawn into before).
+fn fits(held: &TextureSpec, spec: &TextureSpec) -> bool {
+    held.usage & spec.usage == spec.usage && TextureSpec { usage: held.usage, ..*spec } == *held
+}
+
+/// Not a resource or pass index.
 const NONE: u16 = u16::MAX;
+
+/// The bit of pass or resource `at`.
+const fn bit(at: usize) -> u64 {
+    1 << at
+}
+
+/// The bits `first..=last` (`last` at most 63).
+const fn bits(first: u32, last: u32) -> u64 {
+    let below_last = if last >= 63 {
+        u64::MAX
+    } else {
+        (1 << (last + 1)) - 1
+    };
+    below_last & !((1 << first) - 1)
+}
 
 impl GraphState {
     /// `size` resolved against the surface, or the error it is.
@@ -60,8 +84,11 @@ impl GraphState {
     }
 
     /// Checks the declarations in pass order: every name used was created, by this pass or an earlier one; every
-    /// read and every load is of what an earlier pass wrote; an attachment's format suits it; each description is
-    /// whole. Fills each resource's spec (`specs`, by resource) and each access's resource index.
+    /// read and every load is of what an earlier pass wrote (or, for a history or persistent resource, of what an
+    /// earlier frame wrote); a pass uses a name once (but a history resource's previous-frame read beside its first
+    /// write); an attachment's format suits it; a pass's attachments share their size and sample count; each
+    /// description is whole. Fills each resource's spec (`specs`), its first writer (`written`) and each access's
+    /// resource index (`resolved`).
     fn check(&mut self) -> Result<(), GraphError> {
         self.specs.clear();
         self.written.clear();
@@ -91,8 +118,13 @@ impl GraphState {
         self.resolved.clear();
         for (index, pass) in self.passes.iter().enumerate() {
             let index = index as u16;
-            let range = pass.first as usize..(pass.first + pass.count) as usize;
-            for access in &self.accesses[range] {
+            let start = pass.first as usize;
+            let range = start..start + pass.count as usize;
+            // the pass's attachments: their size and sample count, and how many
+            let mut extent: Option<([u32; 2], u32)> = None;
+            let mut colours = 0;
+            let mut depths = 0;
+            for (offset, access) in self.accesses[range].iter().enumerate() {
                 let fail = |kind| GraphError {
                     kind,
                     pass: pass.name,
@@ -104,9 +136,27 @@ impl GraphState {
                 if self.resources[at].creator > index {
                     return Err(fail(GraphErrorKind::CreatedAfterUse));
                 }
+                let lifetime = self.resources[at].decl.lifetime;
                 let written = self.written[at];
+                // a second use in the pass (the builder let only a read beside a write through): a history
+                // resource's read of the frame before, in the pass that first writes it this frame
+                let twice = self.accesses[start..start + offset]
+                    .iter()
+                    .any(|other| other.name == access.name);
+                if twice
+                    && (lifetime != Lifetime::History || (written != NONE && written != index))
+                {
+                    return Err(fail(GraphErrorKind::UsedTwice));
+                }
                 if access.access.needs_earlier_write() && (written == NONE || written >= index) {
-                    return Err(fail(GraphErrorKind::ReadBeforeWrite));
+                    let from_an_earlier_frame = match lifetime {
+                        Lifetime::Frame => false,
+                        Lifetime::History => access.access.reads_only(),
+                        Lifetime::Persistent => true,
+                    };
+                    if !from_an_earlier_frame {
+                        return Err(fail(GraphErrorKind::ReadBeforeWrite));
+                    }
                 }
                 let spec = &mut self.specs[at];
                 match access.access {
@@ -121,6 +171,31 @@ impl GraphState {
                         spec.usage |= texture_usage::RENDER_ATTACHMENT;
                     }
                 }
+                if access.access.writes() {
+                    let this = ([spec.width, spec.height], spec.samples);
+                    match extent {
+                        None => extent = Some(this),
+                        Some(first) if first != this => {
+                            return Err(fail(GraphErrorKind::AttachmentsDiffer))
+                        }
+                        Some(_) => {}
+                    }
+                }
+                match access.access {
+                    Access::Colour { .. } => {
+                        colours += 1;
+                        if colours > MAX_COLOUR_ATTACHMENTS {
+                            return Err(fail(GraphErrorKind::TooManyColourAttachments));
+                        }
+                    }
+                    Access::Depth { .. } => {
+                        depths += 1;
+                        if depths > 1 {
+                            return Err(fail(GraphErrorKind::UsedTwice));
+                        }
+                    }
+                    Access::Sampled => {}
+                }
                 if access.access.writes() && written == NONE {
                     self.written[at] = index;
                 }
@@ -130,8 +205,97 @@ impl GraphState {
         Ok(())
     }
 
-    /// Keeps every held texture whose resource is declared again with the same spec and label; gives the rest back
-    /// to the pool (the context destroys them after its keep-frames, unless asked for again); takes what is missing.
+    /// Culls the passes nothing reads, and spans each resource over the passes that run.
+    ///
+    /// The roots are the passes that write no graph resource (present; a readback) and those that write a history or
+    /// persistent resource (a later frame reads it). From the last pass back, a pass runs when it is a root or it
+    /// writes a resource a pass that runs reads after it; a cleared attachment ends that need for the passes before.
+    /// A frame with no root keeps every pass, and every resource to the frame's end: what it makes is read outside
+    /// the graph.
+    fn cull(&mut self) {
+        let count = self.passes.len();
+        let mut roots = 0u64;
+        for (index, pass) in self.passes.iter().enumerate() {
+            let range = pass.first as usize..(pass.first + pass.count) as usize;
+            let mut writes = false;
+            let mut keeps = false;
+            for (access, &resource) in self.accesses[range.clone()]
+                .iter()
+                .zip(&self.resolved[range])
+            {
+                if access.access.writes() {
+                    writes = true;
+                    keeps |=
+                        self.resources[usize::from(resource)].decl.lifetime != Lifetime::Frame;
+                }
+            }
+            if !writes || keeps {
+                roots |= bit(index);
+            }
+        }
+        let rooted = roots != 0;
+        self.live = if count == 0 {
+            0
+        } else if !rooted {
+            bits(0, count as u32 - 1)
+        } else {
+            let mut needed = 0u64;
+            let mut live = 0u64;
+            for (index, pass) in self.passes.iter().enumerate().rev() {
+                let range = pass.first as usize..(pass.first + pass.count) as usize;
+                let uses = || {
+                    self.accesses[range.clone()]
+                        .iter()
+                        .zip(&self.resolved[range.clone()])
+                        .map(|(access, &resource)| (access.access, bit(usize::from(resource))))
+                };
+                let runs = roots & bit(index) != 0
+                    || uses().any(|(access, resource)| access.writes() && needed & resource != 0);
+                if runs {
+                    live |= bit(index);
+                    for (access, resource) in uses() {
+                        if access.overwrites() {
+                            needed &= !resource;
+                        }
+                    }
+                    for (access, resource) in uses() {
+                        if access.needs_earlier_write() {
+                            needed |= resource;
+                        }
+                    }
+                }
+            }
+            live
+        };
+
+        self.spans.clear();
+        self.spans.extend(self.resources.iter().map(|_| 0));
+        for (index, pass) in self.passes.iter().enumerate() {
+            if self.live & bit(index) == 0 {
+                continue;
+            }
+            let range = pass.first as usize..(pass.first + pass.count) as usize;
+            for &resource in &self.resolved[range] {
+                self.spans[usize::from(resource)] |= bit(index);
+            }
+        }
+        for (span, resource) in self.spans.iter_mut().zip(&self.resources) {
+            if *span == 0 {
+                continue;
+            }
+            *span = if resource.decl.lifetime != Lifetime::Frame {
+                u64::MAX
+            } else {
+                let last = if rooted { 63 - span.leading_zeros() } else { 63 };
+                bits(span.trailing_zeros(), last)
+            };
+        }
+    }
+
+    /// Gives each resource a pass that runs uses its texture: the one it made, while its description holds (a
+    /// history's two swapped); else one of the same description lent by a frame resource whose uses do not overlap
+    /// its own (both frame resources); else a new one from the pool. Gives back to the pool what no resource took
+    /// (the context destroys it after its keep-frames, unless asked for again).
     fn allocate<D: Device>(
         &mut self,
         gpu: &mut GpuContext,
@@ -145,81 +309,156 @@ impl GraphState {
         }
         for held in &mut self.held {
             held.used = false;
+            held.busy = 0;
         }
-        for (resource, spec) in self.resources.iter().zip(&self.specs) {
-            let creator = self.passes[usize::from(resource.creator)].name;
-            if let Some(held) = self.held.iter_mut().find(|held| {
-                held.name == resource.name && held.creator == creator && held.spec == *spec
-            }) {
-                held.used = true;
-            }
-        }
-        self.held.retain(|held| {
-            if !held.used {
-                gpu.texture_release(held.texture);
-            }
-            held.used
-        });
+        let frames = self.frames;
+        // each resource takes back the texture it made
         self.slots.clear();
-        for (resource, spec) in self.resources.iter().zip(&self.specs) {
+        for (at, resource) in self.resources.iter().enumerate() {
+            let span = self.spans[at];
+            let spec = self.specs[at];
             let creator = self.passes[usize::from(resource.creator)].name;
-            let slot = match self.held.iter().position(|held| held.name == resource.name) {
-                Some(slot) => slot,
+            let lifetime = resource.decl.lifetime;
+            let mut slot = NONE;
+            if span != 0 {
+                if let Some(at) = self.held.iter().position(|held| {
+                    !held.used
+                        && held.name == resource.name
+                        && held.creator == creator
+                        && fits(&held.spec, &spec)
+                        && held.lifetime == lifetime
+                }) {
+                    let held = &mut self.held[at];
+                    held.used = true;
+                    held.busy = span;
+                    held.valid = match lifetime {
+                        Lifetime::Frame => false,
+                        Lifetime::History => {
+                            core::mem::swap(&mut held.texture, &mut held.previous);
+                            held.written != 0 && held.written == frames.wrapping_sub(1)
+                        }
+                        Lifetime::Persistent => held.written != 0,
+                    };
+                    slot = at as u16;
+                }
+            }
+            self.slots.push(slot);
+        }
+        // what no resource took goes back
+        for held in &mut self.held {
+            if !held.used && !held.is_empty() {
+                gpu.texture_release(held.texture);
+                if held.lifetime == Lifetime::History {
+                    gpu.texture_release(held.previous);
+                }
+                held.name = "";
+            }
+        }
+        // the rest: lent, or made
+        for (at, resource) in self.resources.iter().enumerate() {
+            let span = self.spans[at];
+            if self.slots[at] != NONE || span == 0 {
+                continue;
+            }
+            let spec = self.specs[at];
+            let lifetime = resource.decl.lifetime;
+            if lifetime == Lifetime::Frame {
+                if let Some(lender) = self.held.iter().position(|held| {
+                    held.used
+                        && held.lifetime == Lifetime::Frame
+                        && fits(&held.spec, &spec)
+                        && held.busy & span == 0
+                }) {
+                    self.held[lender].busy |= span;
+                    self.slots[at] = lender as u16;
+                    continue;
+                }
+            }
+            let creator = self.passes[usize::from(resource.creator)].name;
+            let refused = |error| GraphError {
+                kind: GraphErrorKind::Device(error),
+                pass: creator,
+                resource: resource.name,
+            };
+            let label = Label::new(creator, TARGET_FEATURE, resource.name);
+            let texture = gpu.texture(device, label, &spec).map_err(refused)?;
+            let previous = if lifetime == Lifetime::History {
+                match gpu.texture(device, label, &spec) {
+                    Ok(previous) => previous,
+                    Err(error) => {
+                        gpu.texture_release(texture);
+                        return Err(refused(error));
+                    }
+                }
+            } else {
+                texture
+            };
+            let entry = Held {
+                name: resource.name,
+                creator,
+                spec,
+                lifetime,
+                texture,
+                previous,
+                used: true,
+                busy: span,
+                written: 0,
+                valid: false,
+            };
+            // room for every resource was reserved, and the entries that hold a texture are this frame's
+            let slot = match self.held.iter().position(Held::is_empty) {
+                Some(slot) => {
+                    self.held[slot] = entry;
+                    slot
+                }
                 None => {
-                    let label = Label::new(creator, TARGET_FEATURE, resource.name);
-                    let texture = gpu
-                        .texture(device, label, spec)
-                        .map_err(|error| GraphError {
-                            kind: GraphErrorKind::Device(error),
-                            pass: creator,
-                            resource: resource.name,
-                        })?;
-                    // room for every resource was reserved, and the held are a subset of this frame's
-                    self.held.push(Held {
-                        name: resource.name,
-                        creator,
-                        spec: *spec,
-                        texture,
-                        used: true,
-                    });
+                    self.held.push(entry);
                     self.held.len() - 1
                 }
             };
-            self.slots.push(slot as u16);
+            self.slots[at] = slot as u16;
         }
         Ok(())
     }
 
-    /// Lays out each pass's attachments and reads, and checks a pass's attachments share a size and sample count.
-    fn lay_out(&mut self) -> Result<(), GraphError> {
+    /// Lays out each running pass's attachments and reads (a culled pass gets none), and marks the history and
+    /// persistent resources a running pass writes as written this frame.
+    fn lay_out(&mut self) {
         self.colour.clear();
         self.reads.clear();
         self.compiled.clear();
-        for pass in &self.passes {
+        let frames = self.frames;
+        for (index, pass) in self.passes.iter().enumerate() {
             let mut out = Compiled {
                 colour_first: self.colour.len() as u32,
                 reads_first: self.reads.len() as u32,
                 ..Compiled::default()
             };
+            if self.live & bit(index) == 0 {
+                self.compiled.push(out);
+                continue;
+            }
             let range = pass.first as usize..(pass.first + pass.count) as usize;
             for (access, &resource) in self.accesses[range.clone()]
                 .iter()
                 .zip(&self.resolved[range])
             {
-                let fail = |kind| GraphError {
-                    kind,
-                    pass: pass.name,
-                    resource: access.name,
+                let resource = usize::from(resource);
+                let held = &mut self.held[usize::from(self.slots[resource])];
+                let first_write = self.written[resource];
+                let before_first_write = first_write == NONE || usize::from(first_write) >= index;
+                let texture = if access.access.reads_only() && before_first_write {
+                    held.previous
+                } else {
+                    held.texture
                 };
-                let held = &self.held[usize::from(self.slots[usize::from(resource)])];
-                let texture = held.texture;
                 if access.access.writes() {
-                    let size = [held.spec.width, held.spec.height];
                     if out.samples == 0 {
-                        out.size = size;
+                        out.size = [held.spec.width, held.spec.height];
                         out.samples = held.spec.samples;
-                    } else if out.size != size || out.samples != held.spec.samples {
-                        return Err(fail(GraphErrorKind::AttachmentsDiffer));
+                    }
+                    if held.lifetime != Lifetime::Frame {
+                        held.written = frames;
                     }
                 }
                 match access.access {
@@ -231,9 +470,6 @@ impl GraphState {
                         out.reads_count += 1;
                     }
                     Access::Colour { load, store } => {
-                        if out.colour_count as usize >= super::MAX_COLOUR_ATTACHMENTS {
-                            return Err(fail(GraphErrorKind::TooManyColourAttachments));
-                        }
                         self.colour.push(ColorAttachment {
                             view: texture.view,
                             load,
@@ -242,9 +478,6 @@ impl GraphState {
                         out.colour_count += 1;
                     }
                     Access::Depth { load, store } => {
-                        if out.depth.is_some() {
-                            return Err(fail(GraphErrorKind::UsedTwice));
-                        }
                         out.depth = Some(DepthAttachment {
                             view: texture.view,
                             load,
@@ -255,7 +488,6 @@ impl GraphState {
             }
             self.compiled.push(out);
         }
-        Ok(())
     }
 
     /// The frame's compile: see [`super::compile`].
@@ -264,12 +496,15 @@ impl GraphState {
         gpu: &mut GpuContext,
         device: &mut D,
     ) -> Result<(), GraphError> {
+        self.frames = self.frames.wrapping_add(1).max(1);
         if let Some(error) = self.error {
             return Err(error);
         }
         self.check()?;
+        self.cull();
         self.allocate(gpu, device)?;
-        self.lay_out()
+        self.lay_out();
+        Ok(())
     }
 
     /// The compiled targets of pass `index`.
