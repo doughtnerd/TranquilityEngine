@@ -417,6 +417,42 @@ visibility port (nothing of the core frame loaded by `meshRenderer.ts`), no Baby
 allocation-free plan and execute, no panic reachable from host input, mirrored normals and velocity. **The View
 table is full at 32 columns and needs no split:** later per-view inputs go to `ViewParams` (15 of 32 used).
 
+### Wave 3 closed (2026-12-26)
+
+- **The review's fixes merged:** `cm1/w3-review-host` (the cannot-draw rows `overlappingCameras` and
+  `vertexColours`, detected by the World scan; overlap is judged on the cameras' viewport rectangles, not on
+  rounded pixels: the scan has no pixel grid) and `cm1/w3-review-core` (a cutout whose base texture is asked for
+  and not bound is skipped and counted; `uv_rotation` applied as Babylon's `wAng`, rotate then scale then offset;
+  all eight vertex layouts and the colour at location 3 when the material asks; `texture_write` answers 1 or 0 and
+  the host offers a refused level again each frame; sixteen samplers with Babylon's mapping and the mirror wrap
+  (`material_sampler::MIRROR`, added to revision 9 in place: ABI `0xffbc4a4b`); `passes/rect.rs` `view_pixels`,
+  the one rounding of a view's rectangle, used by the geometry pass, the tone map and present; the group cache
+  sized from the materials; `materialTexturesOf`, `TextureTable::live` and `textures_allocated` removed). The
+  review's ninth point (an image changed in place is not decoded again) is not a difference from Babylon's path:
+  both miss it until the surface is remade (an owner item, below).
+- **F5's first piece merged early** (`cm1/f5a-data`): `render_shader::colour` (group 3's bindings, the `Lighting`
+  block's offsets, `pack_lighting`) and Babylon's BRDF table as committed data (`native/render/data/
+  environment_brdf.bin`, 256 by 256 `Rgba16Float`, 524,288 bytes once a pass includes it; made and checked by
+  `tools/environment-brdf/make.mjs`; noticed in `THIRD_PARTY_NOTICES.md`). The coordinator added `*.bin` to the
+  module's source hash (build script, `source_hash.rs`, `sourceHash.test.ts`).
+- **Checks at the close:** modules 766,608 / 634,602 / 50,455 bytes (245,953 brotli for the GPU build), hash ok;
+  cargo workspace 798 pass, 0 fail, 1 ignored, 156 targets; `render-wasm` with `null-device` 37 pass; node tests
+  (module, page parity, the BRDF tool, the harness) 132 pass; the BRDF data matches the installed Babylon; tsc
+  clean; Vitest `src/engine/render` and the guards 337 files, 2,773 pass, 1 skipped; the smoke spec 2 passed.
+- **Human-days (est.), wave 3 whole:** F5's shader half 2.5; C7b 3; F10 2; F6 6 to 8; W1 4.5; C15's texture half 5
+  to 6; layout revision 9 6 to 7; harness conventions 1; the joins 2 and 2; the review's fixes 2.5 and about 0.5;
+  F5's data 1.5. About 39 to 43 against the plan's 33.5 for the wave's tasks (the joins and the review's fixes
+  are the difference).
+- **Carried:**
+  - *CM2:* targets a camera when rectangles overlap; a filtered sample of `R32Float` view depth.
+  - *Open, small:* `gpu/textures.rs`'s comment that the texture formats are not in `render-abi` is stale and
+    `materialTextures.ts` mirrors them by hand; a model texture with a project path shares its key with the asset
+    path, so the first made chooses the mip count; `colour.wgsl`'s comment on the BRDF table's channels (F5's).
+  - *Not run on a GPU yet:* uv rotation, the mirror wrap, the cutout skip (the harness has no sample with them:
+    CM1's exit adds a sample or says so).
+  - *Owner item:* an image edited in place under the same path is not shown until its surface is remade, on
+    Babylon's path and the core's alike.
+
 ## Lessons
 
 - **Check that every test target printed a result.** A target that aborts (an allocation refused, a stack
