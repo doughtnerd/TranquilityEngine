@@ -30,7 +30,7 @@ import { configureEngine, installTargetCapture } from "./babylon/page.mjs";
 import { installCoreCapture } from "./core/page.mjs";
 import { DEFAULT_SETS, SETS, coreSetWords, coreViews, heldDifferences } from "./compare.mjs";
 import { holdStation, installFrameSwitch } from "./page.mjs";
-import { HARNESS_FADE_TIER, HARNESS_FADE_TIER_VALUES, HARNESS_SHADOW_TIER, HARNESS_SHADOW_TIER_VALUES, HARNESS_TIER, HARNESS_TIER_VALUES, harnessProject } from "./project.mjs";
+import { HARNESS_FADE_TIER, HARNESS_FADE_TIER_VALUES, HARNESS_PLAIN_TIER, HARNESS_PLAIN_TIER_VALUES, HARNESS_SHADOW_TIER, HARNESS_SHADOW_TIER_VALUES, HARNESS_TIER, HARNESS_TIER_VALUES, harnessProject } from "./project.mjs";
 import { kindProblems } from "./kinds/lib.mjs";
 import { kindSession, phaseCapture } from "./kinds/steps.mjs";
 import { floorsNotNearZero, reportText } from "./report.mjs";
@@ -46,6 +46,20 @@ const CAPTURE = { babylon: "__mycoTargetCapture", core: "__mycoCoreCapture" };
 const SHADOW_CAPTURE = "__mycoShadowCapture";
 const FRAME_LOG = "__mycoFrameLog";
 const ARMS = ["babylon", "core"];
+
+/** The harness tier a set runs on (project.mjs): the plain tier for `plain`, the shadow tier for `shadows`, else the harness tier. */
+export function setTierName(setName) {
+  const set = SETS[setName];
+  return set?.plain ? HARNESS_PLAIN_TIER : set?.shadows ? HARNESS_SHADOW_TIER : HARNESS_TIER;
+}
+
+/** The shadow sets' tiers the served project needs for `sets` (project.mjs `harnessProject`'s `shadowTier`): none, or the tiers' values. */
+export function shadowTiersFor(sets) {
+  const tiers = [];
+  if (sets.some((s) => SETS[s].shadows && !SETS[s].plain)) tiers.push(HARNESS_SHADOW_TIER_VALUES);
+  if (sets.some((s) => SETS[s].plain)) tiers.push(HARNESS_PLAIN_TIER_VALUES);
+  return tiers;
+}
 
 export function usage() {
   return `node tools/render-core-frame/run.mjs --build DIR [options]
@@ -73,8 +87,10 @@ node tools/render-core-frame/run.mjs --compare RUN_DIR [--out DIR]
   --stations LIST    scene, yaw<deg>, pitch<deg>, yaw<deg>pitch<deg> (default ${DEFAULT_STATIONS.join(",")})
   --sets LIST        ${Object.keys(SETS).join(",")} (default ${DEFAULT_SETS.join(",")}); shadows (task H1): the shadow maps layer by
                      layer and the lit picture, on the harness's shadow tier (${HARNESS_SHADOW_TIER}), each capture one
-                     armed engine frame
-  --sequence LIST    with the shadows set: the cache sequence after the stations, at the first station, in each load
+                     armed engine frame; plain: the same on the plain tier (${HARNESS_PLAIN_TIER}: one cascade, so a
+                     casting sun has a plain map of its own: layer 0 of the core's shadow.cascades, its own
+                     ShadowGenerator's map on Babylon's), the sun's map named shadow.plain/<light>
+  --sequence LIST    with a shadow set (shadows, plain): the cache sequence after the stations, at the first station, in each load
                      (${Object.keys(SEQUENCE_STEPS).join(", ")}, a step as often as wanted, e.g.
                      drawn,enter,restore,next,next,still,settled; default ${DEFAULT_SEQUENCE.join(",")}; none for no
                      sequence); the movers are put back and the World settles before the next set
@@ -397,11 +413,12 @@ async function load(browser, url, o, at, facts) {
   // A kind's fade step runs in its set on the harness's crossfade tier (only with the harness tiers).
   const fades = !!(o.kind?.fade && o.sets.includes(o.kind.fade.set));
   const kinds = kindSession(o.kind ?? null, at, (line) => console.log(`${PREFIX} ${line}`));
+  const shadowTiers = tier ? shadowTiersFor(o.sets) : [];
   try {
     // The served project (project.mjs): the export on disk is not touched.
     await context.route("**/project/project.json", async (route) => {
       const response = await route.fetch();
-      const patched = harnessProject(await response.json(), { tier, pause: o.pause, shadowTier: tier && withShadows ? HARNESS_SHADOW_TIER_VALUES : null, extraTiers: tier && fades ? [HARNESS_FADE_TIER_VALUES] : [] });
+      const patched = harnessProject(await response.json(), { tier, pause: o.pause, shadowTier: shadowTiers, extraTiers: tier && fades ? [HARNESS_FADE_TIER_VALUES] : [] });
       facts.projectNotes = patched.notes;
       facts.held = patched.held;
       await route.fulfill({ response, json: patched.project });
@@ -445,8 +462,8 @@ async function load(browser, url, o, at, facts) {
     const records = [];
     const arm = { arm: at.arm, quality: null, switches: null, qualities: {} };
     for (const setName of o.sets) {
-      // The harness tier for every set but the shadows set, which runs on the shadow tier (a tier the page already runs is not set again).
-      const setTier = tier ? (SETS[setName].shadows ? HARNESS_SHADOW_TIER : HARNESS_TIER) : o.tier;
+      // The harness tier for every set but the shadow sets: the shadows set runs on the shadow tier, the plain set on the plain tier (a tier the page already runs is not set again).
+      const setTier = tier ? setTierName(setName) : o.tier;
       const configured = await page.evaluate(engineCall(configureEngine, { tier: setTier, gi: false, post: SETS[setName].post }));
       Object.assign(arm, { quality: arm.quality ?? configured.quality, switches: configured.switches });
       arm.qualities[setName] = configured.quality;
@@ -582,7 +599,7 @@ export async function main(argv) {
     for (const [k, v] of Object.entries(a.switches ?? {})) if (v !== (k === "frame" && a.arm === "core")) problems.push(`${a.arm}: Graphics.renderCore.${k} reads ${v}`);
     if (o.tier === "harness") {
       for (const [setName, quality] of Object.entries(a.qualities ?? {})) {
-        const want = SETS[setName].shadows ? HARNESS_SHADOW_TIER : HARNESS_TIER;
+        const want = setTierName(setName);
         if (quality !== want) problems.push(`${a.arm}: Graphics.quality reads ${quality} in the ${setName} set, not ${want}`);
       }
     }

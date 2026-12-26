@@ -26,10 +26,12 @@
 // WHAT A LAYER DID IN THE FRAME: while armed, every render pass that draws into a layer of a map (the attachment's view
 // names the layer: `baseArrayLayer`; a view of a whole one-layer texture, as the core's one-light spot array is drawn,
 // is its layer 0), and every copy into or out of one (`copyTextureToTexture`, whose origin's z is the layer), is
-// recorded with the engine frame it ran in (`Time.frameCount`, the public clock). A pass that samples one of the map's
-// caches (or Babylon's cascade restore pass, `myco cascade restore`) restores the layer; a copy into the layer restores
-// it; a copy out of it, or Babylon's pass that fills the point cache from it, saves it. shadows/lib.mjs `layerState`
-// reads the events.
+// recorded with the engine frame it ran in (`Time.frameCount`, the public clock). A copy into the layer from a cache
+// restores it, and so does Babylon's cascade restore pass (`myco cascade restore`), which does nothing else; a pass that
+// loads the layer and draws casters is the movers drawn over it (it is marked `readsCache` when it samples a cache, and
+// counts its `draws`, those recorded in render bundles too: Babylon draws into bundles, `drawBundles.ts`); a copy out of
+// the layer, or Babylon's pass that fills the point cache from it, saves it. shadows/lib.mjs `layerState` reads the
+// events.
 //
 // WHAT IS READ: at `stop` (the end of the one armed frame, `captureOneFrame`), every layer of every live map, copied on
 // an encoder of its own and submitted then: the maps as that frame left them, whether it drew them or kept them.
@@ -72,7 +74,10 @@ export function installShadowCapture(g, arm) {
   const textureDevice = new WeakMap();
   const encoderDevice = new WeakMap();
   const groupTextures = new WeakMap(); // GPUBindGroup -> GPUTexture[]
-  const passes = new WeakMap(); // GPURenderPassEncoder -> { label, layers, sampled }
+  const passes = new WeakMap(); // GPURenderPassEncoder -> { label, layers, sampled, draws }
+  // Babylon records its draws into render bundles (`drawBundles.ts`: `compatibilityMode` false) and runs them when a pass
+  // ends: what a bundle samples and how many draws it holds count for the pass that executes it.
+  const bundles = new WeakMap(); // GPURenderBundleEncoder or GPURenderBundle -> { sampled: Set<GPUTexture>, draws }
   const state = { armed: false, stopped: false, events: new Map(), frames: new Set(), notes: [], slots: new Map(), bytes: new Map() };
 
   const wrap = (proto, name, make) => {
@@ -197,7 +202,7 @@ export function installShadowCapture(g, arm) {
         for (const a of colour) attach(a.v, a.loadOp);
         if (ds) attach(depth, ds.depthLoadOp);
       }
-      if (layers.length || candidates.length) passes.set(pass, { label: descriptor?.label ?? "", layers, candidates, sampled: new Set() });
+      if (layers.length || candidates.length) passes.set(pass, { label: descriptor?.label ?? "", layers, candidates, sampled: new Set(), draws: 0 });
       return pass;
     },
   );
@@ -206,6 +211,58 @@ export function installShadowCapture(g, arm) {
       const info = passes.get(this);
       if (info && group) for (const t of groupTextures.get(group) ?? []) info.sampled.add(t);
       return original.call(this, index, group, ...rest);
+    },
+  );
+  for (const name of ["draw", "drawIndexed", "drawIndirect", "drawIndexedIndirect"]) {
+    wrap(g.GPURenderPassEncoder.prototype, name, (original) =>
+      function (...args) {
+        const info = passes.get(this);
+        if (info) info.draws++;
+        return original.apply(this, args);
+      },
+    );
+    wrap(g.GPURenderBundleEncoder?.prototype, name, (original) =>
+      function (...args) {
+        const info = bundles.get(this);
+        if (info) info.draws++;
+        return original.apply(this, args);
+      },
+    );
+  }
+  wrap(g.GPUDevice.prototype, "createRenderBundleEncoder", (original) =>
+    function (descriptor) {
+      const encoder = original.call(this, descriptor);
+      bundles.set(encoder, { sampled: new Set(), draws: 0 });
+      return encoder;
+    },
+  );
+  wrap(g.GPURenderBundleEncoder?.prototype, "setBindGroup", (original) =>
+    function (index, group, ...rest) {
+      const info = bundles.get(this);
+      if (info && group) for (const t of groupTextures.get(group) ?? []) info.sampled.add(t);
+      return original.call(this, index, group, ...rest);
+    },
+  );
+  wrap(g.GPURenderBundleEncoder?.prototype, "finish", (original) =>
+    function (descriptor) {
+      const bundle = original.call(this, descriptor);
+      const info = bundles.get(this);
+      if (info && bundle && typeof bundle === "object") bundles.set(bundle, info);
+      return bundle;
+    },
+  );
+  wrap(g.GPURenderPassEncoder.prototype, "executeBundles", (original) =>
+    function (list) {
+      const info = passes.get(this);
+      if (info) {
+        for (const b of list ?? []) {
+          const made = bundles.get(b);
+          if (!made) continue;
+          for (const t of made.sampled) info.sampled.add(t);
+          info.draws += made.draws;
+        }
+      }
+      return original.call(this, list);
     },
   );
   wrap(g.GPURenderPassEncoder.prototype, "end", (original) =>
@@ -224,8 +281,13 @@ export function installShadowCapture(g, arm) {
           }
         }
         if (state.armed) {
-          const restores = RESTORE_PASS.test(info.label) || [...info.sampled].some((t) => caches.has(t));
-          for (const l of info.layers) record(l.texture, l.layer, { op: restores ? "restore" : "draw", clear: l.clear, pass: info.label });
+          // A restore is a copy in from a cache (below) or a pass that only copies one back (Babylon's cascade restore).
+          // A pass that loads the layer and draws casters is the movers drawn over it, whatever it samples (the core's
+          // does, and Babylon's point pass restores the face inside the pass that draws the movers): shadows/lib.mjs
+          // `layerState` reads both sides by this rule. `readsCache` says it sampled a cache.
+          const restores = RESTORE_PASS.test(info.label);
+          const readsCache = [...info.sampled].some((t) => caches.has(t));
+          for (const l of info.layers) record(l.texture, l.layer, { op: restores ? "restore" : "draw", clear: l.clear, pass: info.label, draws: info.draws, ...(readsCache && !restores ? { readsCache: true } : {}) });
         }
       }
       return r;

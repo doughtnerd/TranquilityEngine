@@ -95,6 +95,23 @@ export const HARNESS_FADE_TIER = "HarnessFade";
  */
 export const HARNESS_FADE_TIER_VALUES = Object.freeze({ ...HARNESS_TIER_VALUES, name: HARNESS_FADE_TIER, lodCrossfade: true });
 
+/** The harness's plain tier's name: the `plain` set runs on it. */
+export const HARNESS_PLAIN_TIER = "HarnessPlain";
+
+/**
+ * The plain tier: the shadow tier with one cascade. A tier of one cascade cascades no light (`lighting.ts` 477:
+ * cascades only where `shadowCascades` > 1), so every casting sun is given a plain map of its own, on Babylon's side
+ * its `ShadowGenerator`'s and on the core's a layer of `shadow.cascades` (layer 0 for the first, `cascade layers + k`
+ * where lights are cascaded). Its map size is the shadow tier's (`shadows: "medium"`, 1024 for a sun's map, as the
+ * cascades'), so the maps compare texel for texel; the spot maps, point faces and everything else are the shadow tier's.
+ * `cascadedLights` stays 4: with one cascade it names no cascaded light, and the core's array holds no cascade layer.
+ */
+export const HARNESS_PLAIN_TIER_VALUES = Object.freeze({
+  ...HARNESS_SHADOW_TIER_VALUES,
+  name: HARNESS_PLAIN_TIER,
+  shadowCascades: 1,
+});
+
 const isObject = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /**
@@ -126,13 +143,15 @@ export function harnessProject(project, { tier = HARNESS_TIER_VALUES, pause = tr
   }
   if (tier) {
     const g = isObject(out.graphics) ? out.graphics : {};
-    const added = [tier, ...(shadowTier ? [shadowTier] : []), ...extraTiers];
+    // `shadowTier`: the shadow tier, or a list of the shadow sets' tiers (the shadow tier, the plain tier), or none.
+    const shadowTiers = !shadowTier ? [] : Array.isArray(shadowTier) ? shadowTier : [shadowTier];
+    const added = [tier, ...shadowTiers, ...extraTiers];
     const tiers = Array.isArray(g.tiers) ? g.tiers.filter((t) => !(isObject(t) && added.some((a) => a.name === t.name))) : null;
     // Without a tier list of its own the project has the default tiers; the harness's alone is enough (none other is set).
     out.graphics = { ...g, tiers: [...(tiers ?? []), ...added.map((t) => ({ ...t }))], defaultTier: tier.name, autoDetect: false };
     delete out.graphics.platformDefaults; // a platform's default would win over defaultTier
     notes.push(`the tier "${tier.name}" is the default (no anti-aliasing, shadows, GI, dynamic resolution, crossfade, volumetrics or occlusion culling)`);
-    if (shadowTier) notes.push(`the tier "${shadowTier.name}" is added for the shadows set (shadow maps ${shadowTier.shadows}, ${shadowTier.shadowCascades} cascade(s) over ${shadowTier.shadowDistance} m, PCF, no virtual shadow maps)`);
+    for (const t of shadowTiers) notes.push(`the tier "${t.name}" is added for the ${t.name === HARNESS_PLAIN_TIER ? "plain" : "shadows"} set (shadow maps ${t.shadows}, ${t.shadowCascades} cascade(s) over ${t.shadowDistance} m, PCF, no virtual shadow maps)`);
     for (const t of extraTiers) notes.push(`the tier "${t.name}" is added for a step of the fixture's kind${t.lodCrossfade && !tier.lodCrossfade ? " (the harness tier with LOD crossfade on)" : ""}`);
   }
   return { project: out, notes, held };

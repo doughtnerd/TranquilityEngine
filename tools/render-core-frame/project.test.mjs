@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { HARNESS_FADE_TIER, HARNESS_FADE_TIER_VALUES, HARNESS_SHADOW_TIER, HARNESS_SHADOW_TIER_VALUES, HARNESS_TIER, HARNESS_TIER_VALUES, harnessProject } from "./project.mjs";
+import { HARNESS_FADE_TIER, HARNESS_FADE_TIER_VALUES, HARNESS_PLAIN_TIER, HARNESS_PLAIN_TIER_VALUES, HARNESS_SHADOW_TIER, HARNESS_SHADOW_TIER_VALUES, HARNESS_TIER, HARNESS_TIER_VALUES, harnessProject } from "./project.mjs";
 
 // The playground's project.json as exported (samples/playground3d/project.json): no bootstrap, no graphics section.
 const playground = { name: "3D Playground", display: { width: 1280, height: 720 }, time: { fixedDeltaTime: 1 / 60 }, autoload: [] };
@@ -81,4 +81,16 @@ test("a kind's fade tier is the harness tier with LOD crossfade on, added beside
   const { name: _n, lodCrossfade: off, ...harness } = HARNESS_TIER_VALUES;
   assert.deepEqual([name, lodCrossfade, off], [HARNESS_FADE_TIER, true, false]);
   assert.deepEqual(rest, harness, "nothing else changes");
+});
+
+test("the plain tier is the shadow tier with one cascade, its maps the same size: a casting sun is not cascaded and has a plain map", () => {
+  assert.equal(HARNESS_PLAIN_TIER_VALUES.name, HARNESS_PLAIN_TIER);
+  assert.equal(HARNESS_PLAIN_TIER_VALUES.shadowCascades, 1);
+  const { name: a, shadowCascades: b, ...restPlain } = HARNESS_PLAIN_TIER_VALUES;
+  const { name: c, shadowCascades: d, ...restShadow } = HARNESS_SHADOW_TIER_VALUES;
+  assert.deepEqual(restPlain, restShadow, "everything else, the map size (shadows: medium) included, is the shadow tier's");
+  const { project, notes } = harnessProject(playground, { shadowTier: [HARNESS_SHADOW_TIER_VALUES, HARNESS_PLAIN_TIER_VALUES] });
+  assert.deepEqual(project.graphics.tiers.map((t) => t.name), [HARNESS_TIER, HARNESS_SHADOW_TIER, HARNESS_PLAIN_TIER]);
+  assert.equal(project.graphics.defaultTier, HARNESS_TIER, "the harness tier stays the default: each set switches at run time");
+  assert.equal(notes.filter((n) => /is added for the/.test(n)).length, 2);
 });

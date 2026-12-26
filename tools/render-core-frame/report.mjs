@@ -4,7 +4,7 @@
 import { coreSetWords, floorNearZero, fmt } from "./compare.mjs";
 import { expectedDifference } from "./expected.mjs";
 import { kindLines } from "./kinds/lib.mjs";
-import { describeState, sequenceSummary, sequenceTimeline } from "./shadows/lib.mjs";
+import { describeState, isShadowSet, sequenceSummary, sequenceTimeline } from "./shadows/lib.mjs";
 
 /** Each capture's layer state in words (`load 0: redrawn, saved`), or "none" when the side has no such layer. */
 const statesText = (list) => (list?.length ? list.map((s) => `load ${s.load}: ${describeState(s)}`).join("; ") : "none");
@@ -83,12 +83,14 @@ export function reportText(run) {
     if (run.shadowIdle?.count) lines.push("", `${run.shadowIdle.count} core layer(s) not listed: no captured frame drew, restored or saved them and Babylon has none to pair (${run.shadowIdle.targets.length > 1 ? `${run.shadowIdle.targets[0]} to ${run.shadowIdle.targets.at(-1)}` : run.shadowIdle.targets[0]})`);
     if (summary.steps.length) {
       lines.push("", "cache sequence (layer captures in each state, each step one armed engine frame):");
-      for (const s of summary.steps) lines.push(`  ${s.step} ${s.arm}: ${Object.entries(s.counts).map(([k, v]) => `${v} ${k}`).join(", ") || "no layer"}`);
+      // With more than one shadow set in the run each step is named by its set.
+      const many = (run.sets ?? []).filter(isShadowSet).length > 1;
+      for (const s of summary.steps) lines.push(`  ${many ? `${s.set} ` : ""}${s.step} ${s.arm}: ${Object.entries(s.counts).map(([k, v]) => `${v} ${k}`).join(", ") || "no layer"}`);
       for (const [state, by] of Object.entries(summary.exercised)) lines.push(`  ${state}: ${["babylon", "core"].map((a) => `${a} ${by[a] ? "seen" : "NOT SEEN"}`).join(", ")}`);
       const timeline = sequenceTimeline(run.captures ?? []);
       if (timeline.length) {
         lines.push("cache sequence frames (Graphics.frameStats after each engine frame; nothing public says pipelines pending or a frame not ready):");
-        for (const t of timeline) lines.push(`  ${t.label} ${t.arm} load ${t.load}: ${stepFramesText(t.frames)}`);
+        for (const t of timeline) lines.push(`  ${many ? `${t.set} ` : ""}${t.label} ${t.arm} load ${t.load}: ${stepFramesText(t.frames)}`);
       }
     }
     if (run.shadowAssumptions?.length) for (const a of run.shadowAssumptions) lines.push(`assumed: ${a}`);
