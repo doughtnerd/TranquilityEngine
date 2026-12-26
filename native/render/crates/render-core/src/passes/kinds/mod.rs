@@ -1067,6 +1067,18 @@ impl<K: Kind, Rest: Kinds> Kinds for And<K, Rest> {
                 resource: "data_layout",
             });
         }
+        // a later kind of the same key kind that states other data: the layouts go by key kind and this kind's wins
+        // (`data`), so the later kind's records would name another number of buffers and be left out uncounted
+        let mine = self.0.data_layout();
+        let mut clash = false;
+        self.1.each_data(&mut |key, layout| clash |= key == K::KEY && layout != mine);
+        if clash {
+            setup.graph.refuse(GraphError {
+                kind: GraphErrorKind::UsedTwice,
+                pass: K::NAME,
+                resource: "data_layout",
+            });
+        }
         owners.push(Owner {
             kind: base as u16,
             span,

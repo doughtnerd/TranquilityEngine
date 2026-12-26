@@ -35,7 +35,9 @@
 //!
 //! **The shading models follow Unreal**: a material's base pass is compiled for the one model it has
 //! (`MATERIAL_SHADINGMODEL_*`, with `MATERIAL_SINGLE_SHADINGMODEL` set), and where one shader lights several the model
-//! is read from the G-buffer and switched on (`ShadingModels.ush`, `IntegrateBxDF`). So lighting code written once
+//! is read from the G-buffer and switched on (`ShadingModels.ush`, `IntegrateBxDF`; these Unreal names, the
+//! `MATERIAL_*` defines with them, and what they do are from memory, not re-read: no source in this repository's
+//! docs confirms them). So lighting code written once
 //! runs in the forward colour pass (one model a key) and in a resolve pass (several) alike.
 //!
 //! With the default key (shader 0, no word past the first) and nothing registered, a module is byte for byte what

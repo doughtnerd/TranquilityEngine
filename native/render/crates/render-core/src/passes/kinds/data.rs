@@ -38,6 +38,13 @@
 //! does not have, fails the frame with the graph's error `TooMany` naming the kind ([`super::Kind::NAME`]) and
 //! `data_layout` (the dispatcher's check, as for `passes_wanted`); nothing of that kind is drawn.
 //!
+//! **Two kinds of one key kind: a named refusal too.** The layout goes by the key's kind, so of two kinds with one
+//! [`super::Kind::KEY`] the first in the table states the layout. When a later one states other data, its records
+//! would name a different number of buffers than the layout and be left out with nothing said; so the dispatcher
+//! fails the frame with the graph's error `UsedTwice` naming the first kind and `data_layout` (the same place, the
+//! same way as `TooMany`: a table that cannot be drawn as written is said of whose it is, every frame). Kinds of one
+//! key kind that state the same data (the meshes' two, which state none) draw as before.
+//!
 //! # A record's buffers
 //!
 //! A record names its data in the order of the kind's layout ([`super::DrawRecord::with_data`]): buffers the kind
@@ -189,6 +196,8 @@ impl Default for Groups {
 
 impl Groups {
     /// Notes what the frame's kinds state: of two kinds with one key kind the first in the table, as for its hooks.
+    /// Two kinds of one key kind that state different data never draw: the dispatcher fails the frame naming the
+    /// first ([the module's notes](self), "Two kinds of one key kind"), so what is noted here is every such kind's.
     /// No device, no allocation.
     pub fn note<K: Kinds>(&mut self, kinds: &K) {
         let Groups { shapes, wanted, .. } = self;

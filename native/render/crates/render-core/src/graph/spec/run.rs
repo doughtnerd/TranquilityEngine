@@ -15,7 +15,8 @@
 //!
 //! **All or nothing.** The work runs only when every step's pipeline is ready and every binding has its resource;
 //! otherwise nothing is recorded, nothing is read back, and [`SpecRun::ran`] answers false, so a kind never draws
-//! from a buffer half of its kernel wrote.
+//! from a buffer half of its kernel wrote. A graph buffer bound with a stride that is too small for the frame's
+//! repetitions refuses the work the same way, by name ([`SpecRun::refusal`]) and counted ([`Stats::buffers_short`]).
 //!
 //! **Memory.** A frame allocates nothing: the repetitions, the commands, the dynamic offsets and the bytes of an
 //! answer live in what [`SpecRun::reserve`] made room for. Repetitions past that room are left out and counted.
@@ -33,8 +34,8 @@ use render_device::{
 };
 
 use super::{
-    Bind, Binding, Dispatch, Made, PassSpec, Source, Target, Work, BINDINGS_MOST, COUNTERS,
-    GIVEN_MOST, IN_FLIGHT_MOST, READBACKS_MOST, ROWS, STEPS_MOST, TARGETS_MOST,
+    Bind, Binding, Dispatch, Made, PassSpec, Refusal, Source, Target, Work, BINDINGS_MOST,
+    COUNTERS, GIVEN_MOST, IN_FLIGHT_MOST, READBACKS_MOST, ROWS, STEPS_MOST, TARGETS_MOST,
 };
 use crate::gpu::{BindEntry, GpuContext, Label};
 use crate::graph::{
@@ -109,6 +110,9 @@ pub struct Stats {
     pub steps_refused: u32,
     /// Repetitions left out: more than [`SpecRun::reserve`] made room for, or of a view the graph has not.
     pub repeats_dropped: u32,
+    /// Frames its work was refused for a graph buffer bound with a stride that holds fewer bytes than the frame's
+    /// repetitions read ([`Refusal::Short`]): nothing of the work ran.
+    pub buffers_short: u32,
     /// Readbacks asked of the device, and those it refused (every slot of its ring in use).
     pub readbacks_asked: u32,
     pub readbacks_refused: u32,
@@ -139,6 +143,7 @@ pub struct SpecRun {
     answer: Vec<u8>,
     in_flight: [[ReadbackId; IN_FLIGHT_MOST]; READBACKS_MOST],
     stats: Stats,
+    refusal: Option<Refusal>,
 }
 
 impl Default for SpecRun {
@@ -161,6 +166,7 @@ impl Default for SpecRun {
             answer: Vec::new(),
             in_flight: [[ReadbackId::NULL; IN_FLIGHT_MOST]; READBACKS_MOST],
             stats: Stats::default(),
+            refusal: None,
         }
     }
 }
@@ -361,6 +367,50 @@ fn push_offsets(spec: &PassSpec<'_>, index: usize, offsets: &mut Vec<u32>) -> Op
     Some(first as u32)
 }
 
+/// The first binding with a stride whose graph buffer holds fewer bytes than repetition `index` reads from it
+/// (`index × stride + size`), as [`Refusal::Short`]; `None` when every one holds them. A buffer the kind gives is not
+/// checked here: its bytes are the kind's (the module's notes of [`super`]).
+fn short(
+    spec: &PassSpec<'_>,
+    targets: &PassTargets<'_>,
+    repeat: &Repeat,
+    index: usize,
+) -> Option<Refusal> {
+    for binding in spec.bindings.iter().filter(|b| b.stride != 0) {
+        let (name, view) = match binding.source {
+            Source::Graph(name) => (name, 0),
+            Source::GraphOfView(name) => (name, repeat.view),
+            Source::Given(_) => continue,
+        };
+        let Some(access) = access_of(binding.bind) else {
+            continue;
+        };
+        let of = |view: u16| {
+            targets
+                .buffers
+                .iter()
+                .find(|used| used.name == name && used.access == access && used.view == view)
+        };
+        let Some(used) = of(view).or_else(|| of(0)) else {
+            continue; // not there: the bind group waits for it
+        };
+        let needed = binding
+            .stride
+            .checked_mul(index as u64)
+            .and_then(|start| start.checked_add(binding.size))
+            .unwrap_or(u64::MAX);
+        if needed > used.size {
+            return Some(Refusal::Short {
+                pass: spec.name,
+                binding: binding.binding,
+                needed,
+                size: used.size,
+            });
+        }
+    }
+    None
+}
+
 impl SpecRun {
     /// Makes room for a frame of `spec` with `repeats` repetitions at most (the views a frame can have; one at
     /// least) and answers of `answer_bytes` bytes at most (0 for a spec that reads nothing back). The only place the
@@ -384,14 +434,15 @@ impl SpecRun {
     /// at the place the work runs before. Allocates nothing.
     ///
     /// [`Status::BadArgument`] for a spec that is not valid ([`PassSpec::is_valid`]): it declares nothing, so the
-    /// frame is drawn without it and `execute` is never reached.
+    /// frame is drawn without it and `execute` is never reached. [`Self::refusal`] then says why, by name.
     pub fn setup(&mut self, spec: &PassSpec<'_>, setup: &mut Setup<'_>, args: &Args<'_>) -> Status {
         self.upload = PassId::NONE;
         self.work = PassId::NONE;
         self.read = PassId::NONE;
         self.ran = false;
         self.slots = [NO_SLOT; STEPS_MOST];
-        self.valid = spec.is_valid();
+        self.refusal = spec.check().err();
+        self.valid = self.refusal.is_none();
         if !self.valid {
             return Status::BadArgument;
         }
@@ -495,6 +546,14 @@ impl SpecRun {
         self.work = PassId::NONE;
         self.read = PassId::NONE;
         self.ran = false;
+        self.refusal = None;
+    }
+
+    /// Why the spec does not run this frame, by name: refused when declared ([`PassSpec::check`], from `setup` on),
+    /// or its work refused in `execute` ([`Refusal::Short`], counted in [`Stats::buffers_short`]). `None` when it
+    /// ran, waited (a pipeline or a resource not ready) or was left out.
+    pub fn refusal(&self) -> Option<Refusal> {
+        self.refusal
     }
 
     /// The spec's work pass this frame ([`PassId::NONE`] before the first `setup` and for a spec that is not valid).
@@ -614,7 +673,7 @@ impl SpecRun {
                 Work::Compute => self.build_compute(spec, frame),
                 Work::Fullscreen => self.build_draws(spec, frame),
             };
-            if !built {
+            if !built && self.refusal.is_none() {
                 self.stats.waited += 1;
             }
         }
@@ -771,6 +830,11 @@ impl SpecRun {
                 self.stats.repeats_dropped += 1;
                 break;
             }
+            if let Some(refusal) = short(spec, &targets, repeat, index) {
+                self.refusal = Some(refusal);
+                self.stats.buffers_short += 1;
+                return false;
+            }
             let Ok(Some(group)) =
                 bound.group(spec, &targets, repeat, frame.gpu, frame.device)
             else {
@@ -870,6 +934,11 @@ impl SpecRun {
             if self.draws.capacity() - self.draws.len() < 2 * steps + 3 {
                 self.stats.repeats_dropped += 1;
                 break;
+            }
+            if let Some(refusal) = short(spec, &targets, repeat, index) {
+                self.refusal = Some(refusal);
+                self.stats.buffers_short += 1;
+                return false;
             }
             let Ok(Some(group)) =
                 bound.group(spec, &targets, repeat, frame.gpu, frame.device)

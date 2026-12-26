@@ -76,6 +76,13 @@
 //!   - a bind-group layout with a read-write storage buffer seen from the vertex stage is refused, as WebGPU
 //!     refuses it ([`render_device::storage_binding_valid`]).
 //!
+//! - dynamic offsets (CM3 wave 1's review): a `SetBindGroup` in a render or a compute pass is refused
+//!   ([`DeviceError::BadDescriptor`]) as WebGPU refuses it: a number of offsets other than the group's layout has
+//!   bindings with a dynamic offset, an offset that is not a multiple of [`DYNAMIC_OFFSET_ALIGNMENT`] (WebGPU's
+//!   default `minUniformBufferOffsetAlignment` and `minStorageBufferOffsetAlignment`, which the device seam does not
+//!   carry), or a binding's offset plus its size past its buffer's end. The offsets go to the bindings in binding
+//!   order, as WebGPU gives them.
+//!
 //! What it does not: it keeps no texture contents, and no buffer's but those above; it checks no descriptor but a
 //! surface's size, the levels of a texture write or view, the match of a pass's pipelines and targets, and what the
 //! list above names. A surface here always has a frame: nothing makes it lost or outdated.
@@ -98,7 +105,8 @@ use render_device::readback::{ReadbackRing, READBACK_SLOTS};
 use render_device::timing::{TimingRing, QUERIES_PER_FRAME, QUERY_BYTES, TIMING_FRAMES};
 use render_device::{
     buffer_usage, indirect_check, storage_binding_valid, BindGroupDesc, BindGroupEntry,
-    BindGroupId, BindGroupLayoutDesc, BindGroupLayoutId, BindingResource, BufferCopy, BufferDesc,
+    BindGroupId, BindGroupLayoutDesc, BindGroupLayoutId, BindingResource, BindingType, BufferCopy,
+    BufferDesc,
     BufferId, BufferShape, Caps, ColorLoad, ComputeCommand, ComputePassDesc, ComputePipelineDesc,
     ComputePipelineId, CopyTarget, CullMode, DepthLoad, DepthState, Device, DeviceError,
     DeviceResult, EncoderId, FrontFace, IndexFormat, PassCommand, PipelineId, PipelineState,
@@ -119,6 +127,9 @@ pub const TIMESTAMP_LATENCY: u32 = 2;
 pub const READBACK_LATENCY: u32 = 2;
 /// Where this device's clock starts, so a pass's begin is never 0 (which reads as "never ran").
 const CLOCK_START: u64 = 1_000_000;
+/// What a dynamic offset is a multiple of: WebGPU's default `minUniformBufferOffsetAlignment` and
+/// `minStorageBufferOffsetAlignment` (the largest a device may state), as the device seam carries neither.
+pub const DYNAMIC_OFFSET_ALIGNMENT: u64 = 256;
 
 /// How many devices have been made: the next one's [`Device::epoch`] is one more.
 static EPOCHS: AtomicU32 = AtomicU32::new(0);
@@ -501,8 +512,12 @@ pub struct NullDevice {
     /// The live bind-group layouts: a pipeline or a bind group naming any other is refused, as a real device refuses
     /// a layout it did not make (one of a device before) or has destroyed.
     layouts: Vec<BindGroupLayoutId>,
+    /// The live layouts with bindings of dynamic offsets: those bindings, in binding order (the order a
+    /// `SetBindGroup`'s offsets are theirs in).
+    dynamic: Vec<(BindGroupLayoutId, Vec<u32>)>,
     views: Vec<(TextureViewId, ViewRecord)>,
-    groups: Vec<(BindGroupId, Vec<BindGroupEntry>)>,
+    /// The live bind groups, each with its layout and its entries.
+    groups: Vec<(BindGroupId, BindGroupLayoutId, Vec<BindGroupEntry>)>,
     open: Vec<EncoderId>,
     imported: Vec<(u32, TextureId)>,
     /// The surfaces. A surface's view is a target only while its surface holds it as the frame's: ids are never used
@@ -599,6 +614,7 @@ impl NullDevice {
             textures: Vec::new(),
             shaders: Vec::new(),
             layouts: Vec::new(),
+            dynamic: Vec::new(),
             views: Vec::new(),
             groups: Vec::new(),
             open: Vec::new(),
@@ -682,8 +698,52 @@ impl NullDevice {
     pub fn bind_group(&self, group: BindGroupId) -> Option<&[BindGroupEntry]> {
         self.groups
             .iter()
-            .find(|(id, _)| *id == group)
-            .map(|(_, entries)| entries.as_slice())
+            .find(|(id, _, _)| *id == group)
+            .map(|(_, _, entries)| entries.as_slice())
+    }
+
+    /// Checks the dynamic offsets `given` a `SetBindGroup` of `group` is set with, as WebGPU does: one for each
+    /// binding of its layout with a dynamic offset (in binding order), each a multiple of
+    /// [`DYNAMIC_OFFSET_ALIGNMENT`], and each binding's bytes from its offset inside its buffer. Allocates nothing.
+    fn offsets_check(&self, group: BindGroupId, given: &[u32]) -> DeviceResult<()> {
+        let Some((_, layout, entries)) = self.groups.iter().find(|(id, _, _)| *id == group) else {
+            return Err(DeviceError::BadHandle);
+        };
+        let dynamic = self
+            .dynamic
+            .iter()
+            .find(|(held, _)| held == layout)
+            .map_or(&[][..], |(_, bindings)| bindings.as_slice());
+        if dynamic.len() != given.len() {
+            return Err(DeviceError::BadDescriptor);
+        }
+        for (&binding, &offset) in dynamic.iter().zip(given) {
+            let offset = u64::from(offset);
+            if !offset.is_multiple_of(DYNAMIC_OFFSET_ALIGNMENT) {
+                return Err(DeviceError::BadDescriptor);
+            }
+            let Some(entry) = entries.iter().find(|entry| entry.binding == binding) else {
+                return Err(DeviceError::BadDescriptor);
+            };
+            let BindingResource::Buffer {
+                buffer,
+                offset: start,
+                size,
+            } = entry.resource
+            else {
+                return Err(DeviceError::BadDescriptor);
+            };
+            let whole = self.buffer_shape(buffer).ok_or(DeviceError::BadHandle)?.size;
+            // a size of 0 binds to the buffer's end from the entry's offset
+            let bytes = if size == 0 { whole.saturating_sub(start) } else { size };
+            let end = start
+                .checked_add(offset)
+                .and_then(|from| from.checked_add(bytes));
+            if end.is_none_or(|end| end > whole) {
+                return Err(DeviceError::BadDescriptor);
+            }
+        }
+        Ok(())
     }
 
     /// Whether `buffer` is one this device made and has not destroyed.
@@ -791,6 +851,7 @@ fn record(
     device: &NullDevice,
     desc: &RenderPassDesc<'_>,
     commands: &[PassCommand],
+    dynamic_offsets: &[u32],
 ) -> DeviceResult<Vec<DrawRecord>> {
     let mut state = DrawRecord::default();
     let mut draws = Vec::new();
@@ -806,10 +867,20 @@ fn record(
                 }
                 state.pipeline = pipeline;
             }
-            PassCommand::SetBindGroup { index, group, .. } => {
+            PassCommand::SetBindGroup {
+                index,
+                group,
+                offset_first,
+                offset_count,
+            } => {
                 if !device.group_usable(group) {
                     return Err(DeviceError::BadHandle);
                 }
+                let given = (offset_first as usize)
+                    .checked_add(offset_count as usize)
+                    .and_then(|end| dynamic_offsets.get(offset_first as usize..end))
+                    .ok_or(DeviceError::BadDescriptor)?;
+                device.offsets_check(group, given)?;
                 *state
                     .bind_groups
                     .get_mut(index as usize)
@@ -949,6 +1020,7 @@ fn record_compute(
                     .checked_add(offset_count as usize)
                     .and_then(|end| dynamic_offsets.get(offset_first as usize..end))
                     .ok_or(DeviceError::BadDescriptor)?;
+                device.offsets_check(group, given)?;
                 *state
                     .bind_groups
                     .get_mut(index as usize)
@@ -1300,11 +1372,33 @@ impl Device for NullDevice {
         }
         let layout = BindGroupLayoutId(self.make(MadeKind::BindGroupLayout, desc.label));
         self.layouts.push(layout);
+        let mut dynamic: Vec<u32> = desc
+            .entries
+            .iter()
+            .filter(|entry| {
+                matches!(
+                    entry.ty,
+                    BindingType::UniformBuffer {
+                        dynamic_offset: true,
+                        ..
+                    } | BindingType::StorageBuffer {
+                        dynamic_offset: true,
+                        ..
+                    }
+                )
+            })
+            .map(|entry| entry.binding)
+            .collect();
+        if !dynamic.is_empty() {
+            dynamic.sort_unstable();
+            self.dynamic.push((layout, dynamic));
+        }
         Ok(layout)
     }
 
     fn bind_group_layout_destroy(&mut self, layout: BindGroupLayoutId) {
         self.layouts.retain(|&held| held != layout);
+        self.dynamic.retain(|(held, _)| *held != layout);
     }
 
     fn bind_group_create(&mut self, desc: &BindGroupDesc<'_>) -> DeviceResult<BindGroupId> {
@@ -1322,12 +1416,12 @@ impl Device for NullDevice {
             }
         }
         let group = BindGroupId(self.make(MadeKind::BindGroup, desc.label));
-        self.groups.push((group, desc.entries.to_vec()));
+        self.groups.push((group, desc.layout, desc.entries.to_vec()));
         Ok(group)
     }
 
     fn bind_group_destroy(&mut self, group: BindGroupId) {
-        self.groups.retain(|(held, _)| *held != group);
+        self.groups.retain(|(held, _, _)| *held != group);
     }
 
     fn render_pipeline_request(
@@ -1442,9 +1536,9 @@ impl Device for NullDevice {
         encoder: EncoderId,
         desc: &RenderPassDesc<'_>,
         commands: &[PassCommand],
-        _dynamic_offsets: &[u32],
+        dynamic_offsets: &[u32],
     ) -> DeviceResult<()> {
-        self.pass(encoder, desc, &[], commands)
+        self.pass(encoder, desc, &[], commands, dynamic_offsets)
     }
 
     /// Checks each resolve as WebGPU does ([`render_device::resolve_check`]) where this device knows both textures,
@@ -1455,9 +1549,9 @@ impl Device for NullDevice {
         desc: &RenderPassDesc<'_>,
         resolve: &[TextureViewId],
         commands: &[PassCommand],
-        _dynamic_offsets: &[u32],
+        dynamic_offsets: &[u32],
     ) -> DeviceResult<()> {
-        self.pass(encoder, desc, resolve, commands)
+        self.pass(encoder, desc, resolve, commands, dynamic_offsets)
     }
 
     /// Checks the copy as WebGPU would ([`TextureCopy::extent`]) where this device knows both textures (an import
@@ -1821,6 +1915,7 @@ impl NullDevice {
         desc: &RenderPassDesc<'_>,
         resolve: &[TextureViewId],
         commands: &[PassCommand],
+        dynamic_offsets: &[u32],
     ) -> DeviceResult<()> {
         if !self.open.contains(&encoder) {
             return Err(DeviceError::BadHandle);
@@ -1868,7 +1963,7 @@ impl NullDevice {
                 render_device::resolve_check(&from, &into)?;
             }
         }
-        let draws = record(self, desc, commands)?;
+        let draws = record(self, desc, commands, dynamic_offsets)?;
         let color_resolve = (0..desc.color.len())
             .map(|at| resolve.get(at).copied().unwrap_or(TextureViewId::NULL))
             .collect();

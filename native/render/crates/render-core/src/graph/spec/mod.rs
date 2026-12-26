@@ -35,6 +35,24 @@
 //! of one module (the spec's text, with [`FULLSCREEN_VERTEX`] before it for a full-screen spec). The kind forwards
 //! its `pipeline_*` methods to the spec ([`PassSpec::module_text`], [`PassSpec::label`], [`PassSpec::is_compute`])
 //! and to the run ([`SpecRun::describe_compute`], [`SpecRun::describe`]), which holds the layout.
+//!
+//! # Dynamic offsets, as a GPU checks them
+//!
+//! A binding with a stride ([`Binding::each`]) is bound once with a dynamic offset a repetition. WebGPU refuses a
+//! `setBindGroup` whose dynamic offset is not a multiple of the device's `minUniformBufferOffsetAlignment` (a uniform
+//! block) or `minStorageBufferOffsetAlignment` (a storage buffer), or whose offset plus the binding's size passes the
+//! buffer's end, and a refused command loses the frame's whole command buffer. So:
+//!
+//! - **a stride that is not a multiple of [`DYNAMIC_OFFSET_ALIGNMENT`] is refused when declared**
+//!   ([`PassSpec::check`]: [`Refusal::Unaligned`], naming the pass, the binding and the alignment), as any spec that
+//!   is not valid: it declares nothing and its `setup` answers `BadArgument`. 256 is both limits' WebGPU default and
+//!   the largest value the specification lets a device state for either, so a stride that is a multiple of it is
+//!   valid on every device. The device seam carries no limit for it (`render_device::Caps` holds none, as it holds
+//!   no workgroup limit: `DISPATCH_GROUPS_MOST` is the default too), so the default is the rule here.
+//! - **a graph buffer too small for the frame's repetitions is refused for that frame** ([`Refusal::Short`],
+//!   [`Stats::buffers_short`]): repetition `n` reads `n × stride + size` bytes. The work does not run (all or
+//!   nothing, as with its pipelines). A buffer the kind gives ([`Source::Given`]) is the kind's to size: the run does
+//!   not know its bytes, and the device refuses it (the null device does, as a GPU would).
 
 use alloc::string::String;
 
@@ -66,6 +84,31 @@ pub const GIVEN_MOST: usize = 8;
 /// The counters of a repetition ([`Repeat::counts`]) and the row counts of a frame ([`Args::rows`]).
 pub const COUNTERS: usize = 4;
 pub const ROWS: usize = 4;
+/// What a binding's stride ([`Binding::stride`]) is a multiple of: WebGPU's default `minUniformBufferOffsetAlignment`
+/// and `minStorageBufferOffsetAlignment`, the largest a device may state ([the module's notes](self)).
+pub const DYNAMIC_OFFSET_ALIGNMENT: u64 = 256;
+
+/// Why a spec does not run: when declared ([`PassSpec::check`]) or in a frame ([`SpecRun::refusal`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    /// The spec breaks a rule of [`PassSpec::is_valid`] other than the one below.
+    Invalid { pass: &'static str },
+    /// Binding `binding` of pass `pass` has a stride that is not a multiple of `alignment`
+    /// ([`DYNAMIC_OFFSET_ALIGNMENT`]): a GPU would refuse its dynamic offsets.
+    Unaligned {
+        pass: &'static str,
+        binding: u32,
+        alignment: u64,
+    },
+    /// This frame, the buffer bound at binding `binding` of pass `pass` holds `size` bytes and its last repetition
+    /// reads to byte `needed`.
+    Short {
+        pass: &'static str,
+        binding: u32,
+        needed: u64,
+        size: u64,
+    },
+}
 
 /// The vertex stage of a full-screen spec, which the runner puts before the spec's text: one triangle over the whole
 /// target, `uv` 0 to 1 from the top left.
@@ -323,9 +366,34 @@ impl<'a> PassSpec<'a> {
     }
 
     /// Whether the spec is one the runner can run: its counts inside the limits, its bindings in binding order, its
-    /// steps of its work, its targets a full-screen spec's. A spec that is not declares nothing and its `execute`
-    /// answers `BadArgument`.
+    /// steps of its work, its targets a full-screen spec's, its strides multiples of [`DYNAMIC_OFFSET_ALIGNMENT`]. A
+    /// spec that is not declares nothing and its `setup` answers `BadArgument` ([`Self::check`] says why).
     pub fn is_valid(&self) -> bool {
+        self.check().is_ok()
+    }
+
+    /// [`Self::is_valid`], with the reason when it is not: [`Refusal::Unaligned`] for the first binding whose stride
+    /// a GPU would refuse ([the module's notes](self)), [`Refusal::Invalid`] for any other rule.
+    pub fn check(&self) -> Result<(), Refusal> {
+        if !self.is_whole() {
+            return Err(Refusal::Invalid { pass: self.name });
+        }
+        match self
+            .bindings
+            .iter()
+            .find(|binding| !binding.stride.is_multiple_of(DYNAMIC_OFFSET_ALIGNMENT))
+        {
+            Some(binding) => Err(Refusal::Unaligned {
+                pass: self.name,
+                binding: binding.binding,
+                alignment: DYNAMIC_OFFSET_ALIGNMENT,
+            }),
+            None => Ok(()),
+        }
+    }
+
+    /// Every rule of [`Self::is_valid`] but the strides' alignment.
+    fn is_whole(&self) -> bool {
         let counts = !self.steps.is_empty()
             && self.steps.len() <= STEPS_MOST
             && self.bindings.len() <= BINDINGS_MOST
