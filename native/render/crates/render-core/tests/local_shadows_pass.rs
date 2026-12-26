@@ -24,9 +24,7 @@ use render_abi::tables::{
 use render_abi::{drawable_flags, CascadeView, Drawable, Light, View};
 use render_core::graph::names;
 use render_core::{frame, passes, FrameSettings, Status};
-use render_device::{
-    ColorLoad, CullMode, DepthLoad, Device, FrontFace, TextureFormat, TextureId,
-};
+use render_device::{ColorLoad, CullMode, DepthLoad, Device, FrontFace, TextureFormat, TextureId};
 use render_null::{MadeKind, PassRecord};
 
 const DRAWABLE: u32 = 1;
@@ -234,11 +232,19 @@ impl Scene {
     fn spot(&mut self, at: [f32; 3]) -> u32 {
         let row = self.light();
         self.light_write(row, Light::kind.index(), light_kind::SPOT);
-        self.light_write(row, Light::position_range.index(), [at[0], at[1], at[2], 30.0]);
+        self.light_write(
+            row,
+            Light::position_range.index(),
+            [at[0], at[1], at[2], 30.0],
+        );
         self.light_write(row, Light::direction.index(), [0.0f32, -1.0, 0.0, 0.0]);
         self.light_write(row, Light::spot_angles.index(), [1.2f32, 1.0]);
         self.light_write(row, Light::shadow_filter.index(), shadow_filter::PCF);
-        self.light_write(row, Light::shadow_params.index(), [0.00005f32, 0.01, 0.0, 0.0]);
+        self.light_write(
+            row,
+            Light::shadow_params.index(),
+            [0.00005f32, 0.01, 0.0, 0.0],
+        );
         self.light_casts(row as u32, true);
         row as u32
     }
@@ -247,9 +253,17 @@ impl Scene {
     fn point(&mut self, at: [f32; 3]) -> u32 {
         let row = self.light();
         self.light_write(row, Light::kind.index(), light_kind::POINT);
-        self.light_write(row, Light::position_range.index(), [at[0], at[1], at[2], 20.0]);
+        self.light_write(
+            row,
+            Light::position_range.index(),
+            [at[0], at[1], at[2], 20.0],
+        );
         self.light_write(row, Light::shadow_filter.index(), shadow_filter::PCF);
-        self.light_write(row, Light::shadow_params.index(), [0.00005f32, 0.01, 0.0, 0.0]);
+        self.light_write(
+            row,
+            Light::shadow_params.index(),
+            [0.00005f32, 0.01, 0.0, 0.0],
+        );
         self.light_casts(row as u32, true);
         row as u32
     }
@@ -266,7 +280,11 @@ impl Scene {
         self.light_write(row, Light::kind.index(), light_kind::DIRECTIONAL);
         self.light_write(row, Light::direction.index(), [0.3f32, -1.0, 0.2, 0.0]);
         self.light_write(row, Light::shadow_filter.index(), shadow_filter::PCF);
-        self.light_write(row, Light::shadow_params.index(), [0.001f32, 0.02, 0.3, 100.0]);
+        self.light_write(
+            row,
+            Light::shadow_params.index(),
+            [0.001f32, 0.02, 0.3, 100.0],
+        );
         row as u32
     }
 
@@ -355,10 +373,18 @@ impl Scene {
 
     /// A face's casters as the last frame that drew each face drew them: the instances of layer `layer` of `label`'s
     /// map in the latest of `logs` that drew it.
-    fn last_drawn(logs: &(render_null::DrawLog, render_null::DrawLog), label: &str, layer: u32) -> u32 {
+    fn last_drawn(
+        logs: &(render_null::DrawLog, render_null::DrawLog),
+        label: &str,
+        layer: u32,
+    ) -> u32 {
         for log in [&logs.1, &logs.0] {
             if let Some(pass) = labelled(log, label).into_iter().rev().find(|pass| {
-                let of = if label == SPOT { spot_layer(pass) } else { point_layer(pass) };
+                let of = if label == SPOT {
+                    spot_layer(pass)
+                } else {
+                    point_layer(pass)
+                };
                 of.1 == layer
             }) {
                 return instances(pass);
@@ -391,7 +417,10 @@ fn ours(log: &render_null::DrawLog) -> Vec<&PassRecord> {
 }
 
 fn labelled<'a>(log: &'a render_null::DrawLog, label: &str) -> Vec<&'a PassRecord> {
-    log.passes.iter().filter(|pass| pass.label == label).collect()
+    log.passes
+        .iter()
+        .filter(|pass| pass.label == label)
+        .collect()
 }
 
 /// The texture and layer a spot pass draws into (its depth target).
@@ -434,7 +463,10 @@ fn a_spot_light_draws_its_map_into_one_layer_depth_only_cleared_and_timed() {
         "half the tier's 1,024 (`localShadowMapSize`), a layer the frame's one spot light"
     );
     assert_eq!(scene.array(names::SHADOW_SPOT), Some(texture));
-    assert!(pass.color.is_empty(), "PCF turns colour writes off: depth only");
+    assert!(
+        pass.color.is_empty(),
+        "PCF turns colour writes off: depth only"
+    );
     assert_eq!(pass.depth_load, Some(DepthLoad::Clear(1.0)));
     assert_eq!(pass.depth_store, Some(true));
     assert_eq!(
@@ -448,7 +480,10 @@ fn a_spot_light_draws_its_map_into_one_layer_depth_only_cleared_and_timed() {
     assert_eq!((drawn.first, drawn.count, drawn.instance_count), (0, 36, 1));
     let pipeline = scene.device.inner.pipeline(drawn.pipeline).unwrap();
     assert_eq!(pipeline.vertex_entry, "vertex_all");
-    assert_eq!(pipeline.fragment_entry, None, "a solid caster has no fragment stage");
+    assert_eq!(
+        pipeline.fragment_entry, None,
+        "a solid caster has no fragment stage"
+    );
     assert_eq!(pipeline.color_targets, 0);
     // drawn upside down (the plan's `FLIP_Y`, Babylon's on WebGPU): the winding turns; back faces culled
     assert_eq!(
@@ -457,7 +492,11 @@ fn a_spot_light_draws_its_map_into_one_layer_depth_only_cleared_and_timed() {
     );
     let depth = pipeline.depth.unwrap();
     assert_eq!(depth.format, TextureFormat::Depth32Float);
-    assert_eq!((depth.bias, depth.bias_slope_scale), (0, 0.0), "the bias is the shader's");
+    assert_eq!(
+        (depth.bias, depth.bias_slope_scale),
+        (0, 0.0),
+        "the bias is the shader's"
+    );
     // the plan's row for it
     let (light, layer, flags) = scene.view_row(0);
     assert_eq!((light, layer), (spot, 0));
@@ -537,18 +576,22 @@ fn a_point_light_draws_its_six_faces_in_the_rows_order_into_their_layers() {
         .into_iter()
         .find(|pass| point_layer(pass).1 == 2)
         .unwrap();
-    let pipeline = scene
-        .device
-        .inner
-        .pipeline(face.draws[0].pipeline)
-        .unwrap();
-    assert_eq!(pipeline.fragment_entry.as_deref(), Some("fragment"), "it writes the distance");
+    let pipeline = scene.device.inner.pipeline(face.draws[0].pipeline).unwrap();
+    assert_eq!(
+        pipeline.fragment_entry.as_deref(),
+        Some("fragment"),
+        "it writes the distance"
+    );
     assert_eq!(pipeline.color_formats, vec![TextureFormat::Rgba16Float]);
     assert_eq!(
         (pipeline.cull, pipeline.front_face),
         (CullMode::Back, FrontFace::Cw)
     );
-    assert_eq!(pipeline.layouts.len(), 3, "a cleared face reads no cache layer");
+    assert_eq!(
+        pipeline.layouts.len(),
+        3,
+        "a cleared face reads no cache layer"
+    );
 
     let log = scene.frame();
     assert!(ours(&log).is_empty() && log.copies.is_empty(), "kept");
@@ -576,7 +619,12 @@ fn two_spots_and_a_point_beside_a_sun_take_their_layers_and_their_names_by_light
     assert_eq!(spots[0].timestamp, name(0));
     assert_eq!(spots[1].timestamp, name(3));
     assert_eq!(
-        scene.device.inner.texture(spot_texture).unwrap().depth_or_layers,
+        scene
+            .device
+            .inner
+            .texture(spot_texture)
+            .unwrap()
+            .depth_or_layers,
         2,
         "a layer a spot light"
     );
@@ -624,8 +672,16 @@ fn a_face_drawn_before_its_casters_pipelines_are_ready_is_drawn_again_until_they
         }
         log = scene.frame();
     }
-    assert_eq!(frames.first(), Some(&Some(0)), "drawn on the first frame, without the cube");
-    assert_eq!(frames.last(), Some(&Some(1)), "drawn with it in the end: {frames:?}");
+    assert_eq!(
+        frames.first(),
+        Some(&Some(0)),
+        "drawn on the first frame, without the cube"
+    );
+    assert_eq!(
+        frames.last(),
+        Some(&Some(1)),
+        "drawn with it in the end: {frames:?}"
+    );
     assert!(
         frames.iter().all(|f| f.is_some()),
         "drawn every frame until then: {frames:?}"
@@ -651,15 +707,28 @@ fn a_mover_redraws_only_the_face_it_touches_and_moves_on_over_its_restored_layer
     let log = scene.end();
     let passes = labelled(&log, POINT);
     let layers: Vec<u32> = passes.iter().map(|p| point_layer(p).1).collect();
-    assert_eq!(layers, vec![0, 0], "face 0 alone: a still pass and a moving pass");
+    assert_eq!(
+        layers,
+        vec![0, 0],
+        "face 0 alone: a still pass and a moving pass"
+    );
     assert_eq!(passes[0].color_load, vec![ColorLoad::Clear([1.0; 4])]);
     assert_eq!(instances(passes[0]), 0, "no still caster on +X");
-    assert_eq!(passes[1].color_load, vec![ColorLoad::Load], "drawn over the still pass");
+    assert_eq!(
+        passes[1].color_load,
+        vec![ColorLoad::Load],
+        "drawn over the still pass"
+    );
     assert_eq!(passes[1].depth_load, Some(DepthLoad::Clear(1.0)));
     assert_eq!(log.copies.len(), 1, "face 0 saved");
     let save = log.copies[0].copy;
     assert_eq!(
-        (save.source, save.source_layer, save.destination_layer, save.layers),
+        (
+            save.source,
+            save.source_layer,
+            save.destination_layer,
+            save.layers
+        ),
         (map, 0, 0, 1)
     );
     let saved = save.destination;
@@ -670,7 +739,11 @@ fn a_mover_redraws_only_the_face_it_touches_and_moves_on_over_its_restored_layer
         (256, 6, TextureFormat::Rgba16Float)
     );
     let first_point = log.passes.iter().position(|p| p.label == POINT).unwrap();
-    assert_eq!(log.copies[0].passes, first_point + 1, "between the still pass and the moving one");
+    assert_eq!(
+        log.copies[0].passes,
+        first_point + 1,
+        "between the still pass and the moving one"
+    );
 
     // it moves on: face 0 restored from its save, then the mover drawn over it, keeping the nearer distance
     scene.begin();
@@ -679,16 +752,28 @@ fn a_mover_redraws_only_the_face_it_touches_and_moves_on_over_its_restored_layer
     let passes = labelled(&log, POINT);
     assert_eq!(passes.len(), 1, "the moving pass of face 0");
     assert_eq!(point_layer(passes[0]), (map, 0, 1));
-    assert_eq!(passes[0].color_load, vec![ColorLoad::Load], "over the restore");
+    assert_eq!(
+        passes[0].color_load,
+        vec![ColorLoad::Load],
+        "over the restore"
+    );
     assert_eq!(passes[0].draws.len(), 1, "the mover alone");
     assert_eq!(log.copies.len(), 1);
     let restore = log.copies[0].copy;
     assert_eq!(
-        (restore.source, restore.source_layer, restore.destination, restore.destination_layer),
+        (
+            restore.source,
+            restore.source_layer,
+            restore.destination,
+            restore.destination_layer
+        ),
         (saved, 0, map, 0)
     );
     let at = log.passes.iter().position(|p| p.label == POINT).unwrap();
-    assert_eq!(log.copies[0].passes, at, "recorded just before the moving pass");
+    assert_eq!(
+        log.copies[0].passes, at,
+        "recorded just before the moving pass"
+    );
     // Babylon keeps the nearer of the restored and the mover's distance (blended by the minimum): the mover's pipeline
     // reads the face's cache layer
     let pipeline = scene
@@ -720,7 +805,10 @@ fn a_light_that_leaves_frees_its_layers_and_the_last_its_arrays() {
     assert_eq!(passes.len(), 6);
     let remade = point_layer(passes[0]).0;
     assert_ne!(remade, map);
-    assert_eq!(scene.device.inner.texture(remade).unwrap().depth_or_layers, 6);
+    assert_eq!(
+        scene.device.inner.texture(remade).unwrap().depth_or_layers,
+        6
+    );
     assert_eq!(scene.view_row(0).0, second);
 
     // the rest go: no local view, no array
@@ -760,7 +848,11 @@ fn a_tier_change_remakes_the_arrays_at_the_new_sizes_and_draws_every_map() {
     scene.map_log2 = 12;
     let log = scene.frame();
     assert_eq!(labelled(&log, SPOT).len(), 1);
-    assert_eq!(labelled(&log, POINT).len(), 6, "every face drawn on the new array");
+    assert_eq!(
+        labelled(&log, POINT).len(),
+        6,
+        "every face drawn on the new array"
+    );
     let (spot_after, point_after) = (
         spot_layer(labelled(&log, SPOT)[0]).0,
         point_layer(labelled(&log, POINT)[0]).0,
@@ -784,7 +876,11 @@ fn a_new_device_draws_every_face_again_and_restores_nothing_it_never_held() {
     scene.begin();
     scene.place(mover, cube_at([7.0, 3.0, 0.0], 2.0));
     let log = scene.end();
-    assert_eq!(log.copies.len(), 1, "face 0 restored each frame the mover moves");
+    assert_eq!(
+        log.copies.len(),
+        1,
+        "face 0 restored each frame the mover moves"
+    );
 
     scene.device = Watched::new();
     frame::device_attached(&mut scene.host.core, scene.device.epoch());
@@ -817,7 +913,10 @@ fn a_steady_frame_of_restores_and_movers_makes_nothing_and_allocates_nothing() {
     let mut pipelines = None;
     for step in 0..5 {
         scene.begin();
-        scene.place(mover, cube_at([6.0 + 0.1 * (step + 1) as f32, 3.0, 0.0], 2.0));
+        scene.place(
+            mover,
+            cube_at([6.0 + 0.1 * (step + 1) as f32, 3.0, 0.0], 2.0),
+        );
         scene.host.plan();
         let (core, device, surface) = (&mut scene.host.core, &mut scene.device, scene.surface);
         let before = ALLOCATIONS.with(Cell::get);

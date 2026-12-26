@@ -103,14 +103,22 @@ mod tests {
         assert!(!bits_are_valid(caster_key::CLAMP));
         assert!(!bits_are_valid(OVER));
         assert!(bits_are_valid(POINT | OVER | caster_key::NORMAL));
-        assert!(keys::key(keys::Pass::LocalShadows, (GENERATIONS - 1) << GENERATION_SHIFT).is_some());
+        assert!(keys::key(
+            keys::Pass::LocalShadows,
+            (GENERATIONS - 1) << GENERATION_SHIFT
+        )
+        .is_some());
     }
 
     #[test]
     fn a_point_face_and_its_over_variant_are_their_own_modules_with_a_fragment_stage() {
         let mut names = [""; 7];
         let count = defines(caster_key::NORMAL, &mut names);
-        assert_eq!(&names[..count], &["NORMAL"], "a solid spot caster is depth only");
+        assert_eq!(
+            &names[..count],
+            &["NORMAL"],
+            "a solid spot caster is depth only"
+        );
         let count = defines(POINT | OVER, &mut names);
         assert_eq!(&names[..count], &["POINT", "OVER", "FRAGMENT"]);
         let spot = module_of(encode(caster_key::NORMAL));

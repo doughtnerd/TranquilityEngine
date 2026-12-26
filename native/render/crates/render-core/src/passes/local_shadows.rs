@@ -92,8 +92,8 @@ use render_device::{
     buffer_usage, shader_stage, BindGroupId, BindGroupLayoutDesc, BindGroupLayoutEntry,
     BindGroupLayoutId, BindingResource, BindingType, ColorAttachment, ColorLoad, ColorTarget,
     CompareFunction, DepthLoad, DepthState, Device, IndexFormat, PassCommand, PipelineId,
-    RenderPassDesc, RenderPipelineDesc, SamplerBinding, ShaderId, TextureFormat,
-    TextureSampleType, TextureViewDimension, Topology, VertexBufferLayout, VertexStep,
+    RenderPassDesc, RenderPipelineDesc, SamplerBinding, ShaderId, TextureFormat, TextureSampleType,
+    TextureViewDimension, Topology, VertexBufferLayout, VertexStep,
 };
 
 use super::scene::{bytes_of, draws_of, fill, room};
@@ -430,7 +430,9 @@ fn row_work(c: &Columns<'_>, row: usize) -> Option<Work> {
     match (c.pass_target[row], c.pass_kind[row]) {
         (shadow_target::SPOT, pass_kind::LOCAL_SPOT) => Some(Work::Spot),
         (shadow_target::POINT, pass_kind::LOCAL_POINT_FACE) => Some(Work::Point),
-        (shadow_target::POINT, pass_kind::CACHE_RESTORE | pass_kind::CACHE_SAVE) => Some(Work::Copy),
+        (shadow_target::POINT, pass_kind::CACHE_RESTORE | pass_kind::CACHE_SAVE) => {
+            Some(Work::Copy)
+        }
         _ => None,
     }
 }
@@ -1654,7 +1656,9 @@ mod tests {
 
     #[test]
     fn every_variant_of_the_local_caster_resolves() {
-        let names = ["NORMAL", "CUTOUT", "FADE", "TURN", "POINT", "OVER", "FRAGMENT"];
+        let names = [
+            "NORMAL", "CUTOUT", "FADE", "TURN", "POINT", "OVER", "FRAGMENT",
+        ];
         for mask in 0..(1u32 << names.len()) {
             let defined: alloc::vec::Vec<&str> = names
                 .iter()

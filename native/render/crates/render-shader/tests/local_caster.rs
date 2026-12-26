@@ -12,7 +12,10 @@ use naga::valid::{Capabilities, ValidationFlags, Validator};
 use render_shader::{compose, Define, NoIncludes};
 
 fn source() -> String {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../shaders/local_caster.wgsl");
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../shaders/local_caster.wgsl"
+    );
     std::fs::read_to_string(path).expect("native/render/shaders/local_caster.wgsl")
 }
 
@@ -179,7 +182,11 @@ fn v2(v: [f32; 2]) -> String {
 
 /// Babylon's `depthSM` for a point light's face (`shadowMapFragment.js`, `SM_USEDISTANCE`).
 fn babylon_depth(world: [f32; 3], light: [f32; 3], min_z: f32, max_z: f32, bias: f32) -> f64 {
-    let d = [world[0] - light[0], world[1] - light[1], world[2] - light[2]];
+    let d = [
+        world[0] - light[0],
+        world[1] - light[1],
+        world[2] - light[2],
+    ];
     let length = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
     let depth_values = [min_z, min_z + max_z];
     f64::from((length + depth_values[0]) / depth_values[1] + bias)
