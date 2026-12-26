@@ -100,9 +100,9 @@ export interface InitOutput {
     readonly texture_alloc: (a: number, b: number, c: number, d: number, e: number) => number;
     readonly texture_import: (a: number, b: any) => void;
     readonly texture_write: (a: number, b: number, c: number, d: number) => void;
+    readonly warm_progress: (a: number) => number;
     readonly warm_request: (a: number, b: number) => number;
     readonly present_surface_release: (a: number) => number;
-    readonly warm_progress: (a: number) => number;
     readonly surface_create: (a: number) => number;
     readonly wasm_bindgen_192ba869b3f139ce___convert__closures_____invoke___js_sys_77cd5802827abf88___Function_fn_wasm_bindgen_192ba869b3f139ce___JsValue_____wasm_bindgen_192ba869b3f139ce___sys__Undefined___js_sys_77cd5802827abf88___Function_fn_wasm_bindgen_192ba869b3f139ce___JsValue_____wasm_bindgen_192ba869b3f139ce___sys__Undefined_______true_: (a: number, b: number, c: any, d: any) => void;
     readonly wasm_bindgen_192ba869b3f139ce___convert__closures_____invoke___wasm_bindgen_192ba869b3f139ce___JsValue__core_37ee0ce0c4cd57d5___result__Result_____wasm_bindgen_192ba869b3f139ce___JsError___true_: (a: number, b: number, c: any) => [number, number];

@@ -6,6 +6,8 @@
 use std::cell::Cell;
 
 use render_core::gpu::{self, GpuState};
+use render_core::graph::names;
+use render_device::{ColorLoad, TextureFormat};
 use render_core::passes::{self, PassesState, CORE_FRAME};
 use render_core::pipeline::keys::{self, Pass, LOCAL_BITS};
 use render_core::pipeline::{self, KeyState, PipelineSource, PipelineState, NO_SLOT};
@@ -54,10 +56,46 @@ fn execute_frame_polls_and_ends_the_devices_frame_and_until_the_passes_are_fille
         assert_eq!(device.log().frames, frame_number);
         assert_eq!(device.log().polls, frame_number);
     }
-    // until C7b, F5, D11a′ and D23 fill their files
+    // until C7b, F5, D11a′ and D23 fill their files: with no surface size the frame declares and draws nothing
     assert!(device.log().passes.is_empty());
     assert!(device.log().made.is_empty());
     assert!(device.log().presents.is_empty());
+}
+
+#[test]
+fn with_a_surface_size_the_colour_pass_makes_the_scene_colour_and_clears_it_once_a_frame() {
+    // Seam T17, the declared chain: until F5 draws into it, `scene_colour` exists at the surface's size in its frozen
+    // format and is cleared to opaque black, so the tone map and present read what they will read.
+    let mut core = Core::new(&[], clock).unwrap();
+    let mut device = NullDevice::new();
+    core.graph.set_surface_size(640, 360);
+    for frame_number in 1..=3 {
+        begin_and_plan(&mut core, frame_number);
+        assert_eq!(frame::execute_frame(&mut core, &mut device, 0), Status::Ok);
+    }
+    let log = device.log();
+    let clears: Vec<_> = log
+        .passes
+        .iter()
+        .filter(|pass| pass.label == "colour/clear/scene")
+        .collect();
+    assert_eq!(clears.len(), 3, "one clear a frame");
+    for pass in &clears {
+        assert_eq!(pass.color.len(), 1);
+        assert_eq!(pass.color_load, [ColorLoad::Clear([0.0, 0.0, 0.0, 1.0])]);
+        assert_eq!(pass.color_store, [true]);
+        assert_eq!(pass.depth, None);
+        assert!(pass.draws.is_empty());
+    }
+    // one texture, made once and kept: the same view every frame
+    assert!(clears.iter().all(|pass| pass.color == clears[0].color));
+    let scene: Vec<_> = (1..=64)
+        .filter_map(|id| device.texture(render_device::TextureId(id)))
+        .collect();
+    assert_eq!(scene.len(), 1, "the scene colour is the only texture the stubs make");
+    assert_eq!(scene[0].format, names::format(names::SCENE_COLOUR).unwrap());
+    assert_eq!(scene[0].format, TextureFormat::Rgba16Float);
+    assert_eq!((scene[0].width, scene[0].height), (640, 360));
 }
 
 #[test]

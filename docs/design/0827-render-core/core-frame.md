@@ -121,6 +121,25 @@ anti-aliasing and post read the finished colour (f6). Task IDs are §5's.
   not gated (shadows and the environment's specular are not drawn yet); `Graphics.frameStats` filled with the same keys
   as Babylon's frame (`passMs`, `gpuMs`, `drawCalls`, `triangles`).
 
+**The targets f1's passes share, frozen (seam T17, 2026-12-25; `render-core/src/graph/names.rs`).** Each is the
+surface's size and single-sampled in f1. A pass that owns a name creates it in this format; a reader builds its
+pipelines against it. The formats are the ones Babylon's frame makes, so a capture compares target for target.
+
+| Name | Format | Written by | Read by |
+|---|---|---|---|
+| `depth` | `depth32float` | geometry (C7b) | colour (less-or-equal) |
+| `gbuffer.view_depth` | `r32float` (`r16float` where 32-bit float cannot be filtered) | geometry | later passes |
+| `gbuffer.normal` | `rgba16float` (view-space; alpha the geometry flags) | geometry | later passes |
+| `gbuffer.velocity` | `rg16float` (`rgba16float` with the reactive mask, CM6) | geometry | later passes |
+| `gbuffer.blur_velocity` | `rgba16float` | geometry (D11b′) | motion blur |
+| `gbuffer.reflectivity` | `rgba8unorm` | geometry | later passes |
+| `gbuffer.albedo` | `rgba8unorm` | geometry | later passes |
+| `scene_colour` | `rgba16float` (linear HDR) | colour (F5; until then a stub clears it to opaque black) | tone map |
+| `finish` | `rgba8unorm` (tone-mapped, sRGB-encoded) | tone map (D11a′) | present (D23) |
+
+The graph's declaration API is frozen with them (`graph/mod.rs`): task D1 adds builder calls and variants, and a
+pass's existing calls do not change.
+
 ### f2: shadow maps
 
 - **Built:** cascade and local-light matrices in the core (F8: today Babylon's `CascadedShadowGenerator` makes them and

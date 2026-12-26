@@ -100,9 +100,9 @@ export interface InitOutput {
     readonly texture_alloc: (a: number, b: number, c: number, d: number, e: number) => number;
     readonly texture_import: (a: number, b: any) => void;
     readonly texture_write: (a: number, b: number, c: number, d: number) => void;
+    readonly warm_progress: (a: number) => number;
     readonly warm_request: (a: number, b: number) => number;
     readonly present_surface_release: (a: number) => number;
-    readonly warm_progress: (a: number) => number;
     readonly surface_create: (a: number) => number;
     readonly __wbindgen_externrefs: WebAssembly.Table;
     readonly __wbindgen_free: (a: number, b: number, c: number) => void;
