@@ -41,7 +41,6 @@ export const SCAN_EVERY = 30;
 
 /** Every key the scan can say: when all are said, it stops. */
 const KEYS = [
-  "sunShadows",
   "localShadows",
   "contactShadows",
   "localLights",
@@ -163,10 +162,8 @@ export class WorldScan {
       if (type === "directional" || type === "ambient") mask &= light.cullingMask >>> 0;
       if (type === "directional" && ++directional > 1) this.say("extraDirectionalLights");
       const casts = shadows && light.castShadows && (type === "directional" || type === "point" || type === "spot");
-      if (casts && type === "directional") {
-        this.say("sunShadows");
-        if (tier.virtualShadows) this.say("virtualShadows");
-      }
+      // The sun's cascades are drawn (the colour pass shadows the sun from them, task D7'); virtual maps are not.
+      if (casts && type === "directional" && tier.virtualShadows) this.say("virtualShadows");
       if (casts && type !== "directional") this.say("localShadows");
       if (light.contactShadows && tier.contactShadows && type !== "ambient") this.say("contactShadows");
       if (type === "point" || type === "spot") {

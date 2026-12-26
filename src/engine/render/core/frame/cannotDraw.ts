@@ -24,7 +24,7 @@
 
 /** One thing the core frame cannot draw yet. */
 export interface CannotDrawEntry {
-  /** What the writers name it by (`"terrain"`, `"skinning"`, `"sunShadows"`): unique in the table. */
+  /** What the writers name it by (`"terrain"`, `"skinning"`, `"localShadows"`): unique in the table. */
   readonly key: string;
   /** What it is, in plain words, as the warning names it: "terrain", "skinned meshes", "shadows from the sun". */
   readonly what: string;
@@ -69,7 +69,6 @@ export const CANNOT_DRAW: readonly CannotDrawEntry[] = [
   { key: "shaderSlots", what: "plugin shader contributions", task: "D5a" },
   { key: "screenLayers", what: "the screen's UI layer", task: "E1" },
   // The World's engine components (`worldScan.ts`).
-  { key: "sunShadows", what: "shadows from directional lights", task: "C17" },
   { key: "localShadows", what: "shadows from spot and point lights", task: "C7a" },
   { key: "contactShadows", what: "contact shadows", task: "D11c" },
   { key: "localLights", what: "point and spot lights", task: "D9′" },
