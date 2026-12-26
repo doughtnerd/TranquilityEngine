@@ -37,7 +37,9 @@
 //! | `present` | D23 | `PresentState` |
 //!
 //! Every one has the same entry points: `reserve(&mut State, &Capacities) -> Status` (from [`reserve`], in
-//! `frame_begin`), `setup(&mut State, &mut GraphState, &FrameContext)` (declare into the graph) and
+//! `frame_begin`), `setup(&mut State, &mut GraphState, &FrameContext, &mut Pipelines)` (declare into the graph, and
+//! ask for the frame's pipeline keys before the manager is serviced, so a key first asked for is asked of the device
+//! the same frame) and
 //! `execute<D: Device>(&mut State, &mut CoreFrame<'_, D>) -> Status` (draw), and `impl PipelineSource for State` for
 //! the keys of its range ([`crate::pipeline::keys`]), which [`core_pipelines`] routes to it. The cascades path
 //! ([`run`], [`execute`], [`execute_seam`], [`execute_group`]) is the hybrid frame's and does not change.
@@ -57,7 +59,7 @@ use render_device::Device;
 use crate::gpu::GpuContext;
 use crate::graph::{self, GraphState};
 use crate::pipeline::keys::Pass;
-use crate::pipeline::{self, Pipelines, PipelineState};
+use crate::pipeline::{self, PipelineState, Pipelines};
 use crate::{Capacities, FrameContext};
 
 pub use sources::CorePipelines;
@@ -110,8 +112,9 @@ pub fn core_pipelines(state: &PassesState) -> CorePipelines<'_> {
     }
 }
 
-/// The core frame's passes for one frame (class A2; seam T14), on `device`, after `plan`: the graph's [`graph::begin`],
-/// each pass's `setup` in [`CORE_FRAME`] order, [`graph::compile`], the pipeline manager moved along with
+/// The core frame's passes for one frame (class A2; seam T14), on `device`, after `plan`: the mesh geometry told which
+/// device it draws on ([`geometry::Geometry::attach`]), the graph's [`graph::begin`], each pass's `setup` in
+/// [`CORE_FRAME`] order (each may ask the pipelines for its keys), [`graph::compile`], the pipeline manager moved along with
 /// [`core_pipelines`] ([`pipeline::service`]), then each pass's `execute` in the same order. The device's frame is
 /// polled before and ended after, by the caller (`render_core::frame::execute_frame`).
 ///
@@ -128,13 +131,17 @@ pub fn execute_core_frame<D: Device>(
     device: &mut D,
     surface: u32,
 ) -> Status {
+    // The meshes' buffers are the device's that made them: on another device every mesh is uncommitted before a pass
+    // reads one, so no draw gets an id of the device before (the cascades' service says the same on its path).
+    state.geometry.attach(device.epoch());
     graph::begin(graph, frame);
+    let pipelines = &mut pipeline.pipelines;
     for pass in CORE_FRAME {
         match pass {
-            Pass::Gbuffer => gbuffer::setup(&mut state.gbuffer, graph, frame),
-            Pass::Colour => colour::setup(&mut state.colour, graph, frame),
-            Pass::Tonemap => tonemap::setup(&mut state.tonemap, graph, frame),
-            Pass::Present => present::setup(&mut state.present, graph, frame),
+            Pass::Gbuffer => gbuffer::setup(&mut state.gbuffer, graph, frame, pipelines),
+            Pass::Colour => colour::setup(&mut state.colour, graph, frame, pipelines),
+            Pass::Tonemap => tonemap::setup(&mut state.tonemap, graph, frame, pipelines),
+            Pass::Present => present::setup(&mut state.present, graph, frame, pipelines),
             Pass::Cascades => {}
         }
     }
@@ -382,4 +389,88 @@ pub fn pipeline_request(state: &mut PassesState, keys: &[u8]) {
 /// last `execute` or `execute_seam` found them.
 pub fn pipeline_stats(state: &mut PassesState) -> *const u32 {
     state.cascades.stats().as_ptr()
+}
+
+#[cfg(test)]
+mod tests {
+    use render_abi::tables::mesh_vertex_layout::POSITION;
+    use render_device::Device;
+    use render_null::{MadeKind, NullDevice};
+
+    use super::{colour, gbuffer, mesh_alloc, mesh_commit, present, tonemap};
+    use crate::graph::GraphState;
+    use crate::pipeline::Pipelines;
+    use crate::scene::handles::handle;
+    use crate::{frame, Capacities, Core, FrameContext, FrameSettings, Status};
+
+    fn clock() -> u64 {
+        0
+    }
+
+    fn begin_and_plan(core: &mut Core, number: u32) {
+        let settings = FrameSettings {
+            frame: number,
+            ..FrameSettings::default()
+        };
+        assert_eq!(
+            frame::frame_begin(core, &Capacities::default(), &settings),
+            Status::Ok
+        );
+        frame::plan(core);
+    }
+
+    #[test]
+    fn the_core_frame_uncommits_the_meshes_of_a_device_it_no_longer_draws_on() {
+        let mut core = Core::new(&[], clock).unwrap();
+        let mesh = handle(3, 1);
+        let mut old = NullDevice::new();
+        assert!(!mesh_alloc(&mut core.passes, mesh, 36, 12, u32::from(POSITION)).is_null());
+        mesh_commit(&mut core.passes, &mut old, mesh);
+        let committed = core.passes.geometry.get(3, mesh).expect("committed");
+        assert_eq!(old.log().made_of(MadeKind::Buffer).count(), 2);
+
+        // The replacement hands out the same ids from 1 again: a buffer id kept from the old device names nothing,
+        // or something else, on it.
+        let mut new = NullDevice::new();
+        assert_ne!(old.epoch(), new.epoch());
+        begin_and_plan(&mut core, 1);
+        assert_eq!(frame::execute_frame(&mut core, &mut new, 0), Status::Ok);
+        assert!(
+            core.passes.geometry.get(3, mesh).is_none(),
+            "a pass reading the mesh after the core frame began on the new device finds it uncommitted, not {:?}",
+            committed.vertex
+        );
+    }
+
+    #[test]
+    fn each_pass_is_given_the_pipelines_in_its_setup() {
+        // A pass asks for a key in `setup`, before `pipeline::service`, so the device is asked the same frame.
+        let _: fn(&mut gbuffer::GbufferState, &mut GraphState, &FrameContext, &mut Pipelines) =
+            gbuffer::setup;
+        let _: fn(&mut colour::ColourState, &mut GraphState, &FrameContext, &mut Pipelines) =
+            colour::setup;
+        let _: fn(&mut tonemap::TonemapState, &mut GraphState, &FrameContext, &mut Pipelines) =
+            tonemap::setup;
+        let _: fn(&mut present::PresentState, &mut GraphState, &FrameContext, &mut Pipelines) =
+            present::setup;
+    }
+
+    #[test]
+    fn a_key_asked_for_before_the_service_is_decided_in_the_same_frame() {
+        // Where `setup` asks: before `pipeline::service`. Until the passes' tasks a key of theirs has no text, so the
+        // manager fails it, in the frame it was asked for.
+        let mut core = Core::new(&[], clock).unwrap();
+        let mut device = NullDevice::new();
+        begin_and_plan(&mut core, 1);
+        let key = crate::pipeline::keys::key(super::Pass::Gbuffer, 1).unwrap();
+        let slot = core
+            .pipeline
+            .pipelines
+            .request(key, crate::pipeline::NO_SLOT);
+        assert_eq!(frame::execute_frame(&mut core, &mut device, 0), Status::Ok);
+        assert_eq!(
+            core.pipeline.pipelines.state(slot),
+            Some(crate::pipeline::KeyState::Failed)
+        );
+    }
 }

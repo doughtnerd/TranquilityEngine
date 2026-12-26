@@ -17,7 +17,7 @@ use render_device::{Device, RenderPipelineDesc, ShaderId};
 use super::CoreFrame;
 use crate::gpu::Label;
 use crate::graph::GraphState;
-use crate::pipeline::{keys, PipelineSource};
+use crate::pipeline::{keys, PipelineSource, Pipelines};
 use crate::FrameContext;
 
 /// The pass's state across frames. Empty until F5.
@@ -30,8 +30,16 @@ pub fn reserve(_state: &mut ColourState, _capacities: &Capacities) -> Status {
 }
 
 /// Declares what the pass reads (`depth`, `gbuffer.*` as it needs them) and writes (`scene_colour`) this frame.
-/// Allocates nothing. Until F5: declares nothing.
-pub fn setup(_state: &mut ColourState, _graph: &mut GraphState, _frame: &FrameContext) {}
+/// Asks `pipelines` for the keys its draws will need ([`Pipelines::request`]) before the manager is serviced, so a
+/// key first asked for here is asked of the device this frame. Allocates nothing. Until F5: declares nothing and asks
+/// for nothing.
+pub fn setup(
+    _state: &mut ColourState,
+    _graph: &mut GraphState,
+    _frame: &FrameContext,
+    _pipelines: &mut Pipelines,
+) {
+}
 
 /// Draws every camera's lit opaque colour. A draw whose pipeline is not ready is skipped and counted, never waited
 /// for. Allocates nothing on the core's heap. Until F5: draws nothing, `Ok`.

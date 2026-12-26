@@ -262,6 +262,9 @@ pub struct FrameContext {
     clock: Clock,
     /// The last `frame_begin` returned a status other than `Ok`.
     refused: bool,
+    /// A [`plan`] ran over the stages since the last [`frame_begin`] (not a refused frame's): [`execute_frame`] draws
+    /// only while it is set.
+    planned: bool,
     /// The stage switches ([`SWITCHES`]) as the last `frame_begin` read them: a flag calls its stage's switch only
     /// when it differs from this.
     switches: u32,
@@ -305,6 +308,7 @@ impl FrameContext {
             masks: SeamMasks::default(),
             clock,
             refused: false,
+            planned: false,
             switches: 0,
             unfed: 0,
         }
@@ -327,6 +331,23 @@ impl FrameContext {
             None => &mut self.summary.stage_us_more[at - self.summary.stage_us.len()],
         };
         *slot = slot.saturating_add(u32::try_from(micros).unwrap_or(u32::MAX));
+    }
+
+    /// Clears what every stage published to its default, the empty value that names no memory: what [`frame_begin`]
+    /// does before any reserve (a reserve that grows a block moves it, so an address published before would name
+    /// freed memory until the next [`plan`]), and what [`plan`] publishes for a refused frame.
+    fn unpublish(&mut self) {
+        self.scene = scene::SceneOut::default();
+        self.cull = cull::CullOut::default();
+        self.occlusion = occlusion::OcclusionOut::default();
+        self.lod = lod::LodOut::default();
+        self.batch = batch::BatchOut::default();
+        self.lights = lights::LightsOut::default();
+        self.casters = casters::CastersOut::default();
+        self.skin = skin::SkinOut::default();
+        self.gpu = gpu::GpuOut::default();
+        self.pipeline = pipeline::PipelineOut::default();
+        self.passes = passes::PassesOut::default();
     }
 }
 
@@ -359,6 +380,10 @@ pub fn frame_begin(core: &mut Core, capacities: &Capacities, settings: &FrameSet
         frame,
         ..
     } = core;
+    // What the last plan published names memory a reserve below may move: cleared before anything grows, so a reader
+    // between here and the next plan (an export, a seam) finds the empty value, as before the first plan.
+    frame.unpublish();
+    frame.planned = false;
     frame.capacities = *capacities;
     frame.settings = *settings;
 
@@ -499,17 +524,8 @@ pub fn plan(core: &mut Core) -> &PlanSummary {
     } = core;
     let settings = frame.settings;
     if frame.refused {
-        frame.scene = scene::SceneOut::default();
-        frame.cull = cull::CullOut::default();
-        frame.occlusion = occlusion::OcclusionOut::default();
-        frame.lod = lod::LodOut::default();
-        frame.batch = batch::BatchOut::default();
-        frame.lights = lights::LightsOut::default();
-        frame.casters = casters::CastersOut::default();
-        frame.skin = skin::SkinOut::default();
-        frame.gpu = gpu::GpuOut::default();
-        frame.pipeline = pipeline::PipelineOut::default();
-        frame.passes = passes::PassesOut::default();
+        frame.unpublish();
+        frame.planned = false;
         frame.summary = PlanSummary {
             frame: settings.frame,
             flags: plan_flags::MEMORY_REFUSED,
@@ -578,6 +594,7 @@ pub fn plan(core: &mut Core) -> &PlanSummary {
 
     passes::run(passes, frame);
 
+    frame.planned = true;
     frame.publish_summary();
     &frame.summary
 }
@@ -807,10 +824,17 @@ pub fn execute<D: Device>(core: &mut Core, device: &mut D) -> Status {
 /// what it pooled and nothing used, and ends the device's frame, which presents what the present pass acquired.
 /// Returns the passes' status, or [`Status::Device`] when they succeeded and ending the frame did not.
 ///
-/// The frame's `plan` has run. Not called by the hybrid frame, whose [`execute`], [`execute_seam`] and
-/// [`execute_group`] it leaves as they are; `render-wasm`'s `exports/graph.rs` calls it once C6 fills that file.
+/// **The frame's `plan` has run.** Until it has since the last [`frame_begin`], and after a refused one (R35), this
+/// polls the device and answers [`Status::NotReady`]: no pass runs and the device's frame is not ended, because what
+/// the stages published is the empty value, not this frame's.
+///
+/// Not called by the hybrid frame, whose [`execute`], [`execute_seam`] and [`execute_group`] it leaves as they are;
+/// `render-wasm`'s `exports/graph.rs` calls it once C6 fills that file.
 pub fn execute_frame<D: Device>(core: &mut Core, device: &mut D, surface: u32) -> Status {
     device.poll();
+    if !core.frame.planned {
+        return Status::NotReady;
+    }
     let Core {
         passes,
         graph,

@@ -20,7 +20,7 @@ use render_device::{Device, RenderPipelineDesc, ShaderId};
 use super::CoreFrame;
 use crate::gpu::Label;
 use crate::graph::GraphState;
-use crate::pipeline::{keys, PipelineSource};
+use crate::pipeline::{keys, PipelineSource, Pipelines};
 use crate::FrameContext;
 
 /// The pass's state across frames: the present surfaces and their sizes, from D23. Empty until D23.
@@ -32,8 +32,16 @@ pub fn reserve(_state: &mut PresentState, _capacities: &Capacities) -> Status {
     Status::Ok
 }
 
-/// Declares what the pass reads (every camera's `finish`) this frame. Allocates nothing. Until D23: declares nothing.
-pub fn setup(_state: &mut PresentState, _graph: &mut GraphState, _frame: &FrameContext) {}
+/// Declares what the pass reads (every camera's `finish`) this frame, and asks `pipelines` for the keys its draws will
+/// need ([`Pipelines::request`]) before the manager is serviced, so a key first asked for here is asked of the device
+/// this frame. Allocates nothing. Until D23: declares nothing and asks for nothing.
+pub fn setup(
+    _state: &mut PresentState,
+    _graph: &mut GraphState,
+    _frame: &FrameContext,
+    _pipelines: &mut Pipelines,
+) {
+}
 
 /// Draws every camera's finish over the frame's present surface (`frame.surface`; 0: none, nothing presented), in
 /// camera order. Allocates nothing on the core's heap. Until D23: draws nothing, `Ok`.

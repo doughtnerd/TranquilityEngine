@@ -17,7 +17,7 @@ use render_device::{Device, RenderPipelineDesc, ShaderId};
 use super::CoreFrame;
 use crate::gpu::Label;
 use crate::graph::GraphState;
-use crate::pipeline::{keys, PipelineSource};
+use crate::pipeline::{keys, PipelineSource, Pipelines};
 use crate::FrameContext;
 
 /// The pass's state across frames. Empty until D11a′.
@@ -29,9 +29,16 @@ pub fn reserve(_state: &mut TonemapState, _capacities: &Capacities) -> Status {
     Status::Ok
 }
 
-/// Declares what the pass reads (`scene_colour`) and writes (`finish`) this frame. Allocates nothing. Until D11a′:
-/// declares nothing.
-pub fn setup(_state: &mut TonemapState, _graph: &mut GraphState, _frame: &FrameContext) {}
+/// Declares what the pass reads (`scene_colour`) and writes (`finish`) this frame, and asks `pipelines` for the keys
+/// its draws will need ([`Pipelines::request`]) before the manager is serviced, so a key first asked for here is asked
+/// of the device this frame. Allocates nothing. Until D11a′: declares nothing and asks for nothing.
+pub fn setup(
+    _state: &mut TonemapState,
+    _graph: &mut GraphState,
+    _frame: &FrameContext,
+    _pipelines: &mut Pipelines,
+) {
+}
 
 /// Tone-maps and encodes every camera's colour into its finish. Allocates nothing on the core's heap. Until D11a′:
 /// draws nothing, `Ok`.
