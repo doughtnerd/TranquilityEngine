@@ -90,6 +90,28 @@ The log of [the core frame's plan](2026-12-core-frame.md). The log of stages (a)
   switch on, the played World runs frames, loads the GPU build and never the null build, names each missing thing
   once with its task, and raises no error. It runs at the wave's end, with F2 merged.
 
+- **Wave 1's second batch, merged:** C4b (the warm-up wait; 4 days planned, 2 est.) and F2 (the core's surface and
+  render host; 6 planned, 4.5 est.). Wired by the coordinator: C4b's registration in `hooks.ts`; the core-frame flag
+  set by a whole-frame host (`CoreHost.ts`); the surface's warm-up test goes over the real wait (a test that fills
+  a one-part slot with a fake collides with the real registration: each such seam test is replaced by one over the
+  real part when its task merges; the presenter, frame stats and draws fakes go at D23's, C9's and F10's merges).
+- **Seam T17:** the shared targets' formats frozen (`graph/names.rs`, `core-frame.md` §3); the stub colour pass
+  makes `scene_colour` at the surface's size and clears it, so the tone map and present have their input; the graph's
+  declaration API frozen as C6 documented it.
+- **Checks at the wave's end** (HEAD `23fa1fdb6`): `cargo test` 604 pass, 1 ignored, 123 targets;
+  `build.mjs --check` ok; the module's Node tests 39 pass; `tsc` clean; Vitest `src/engine/render` and the
+  guards, 321 files, 2,658 pass. Modules: `myco_render.wasm` 632,111 bytes (203,170 brotli);
+  `myco_render_page.wasm` 50,618 (20,470); `myco_render_null.wasm` 496,581 (159,735).
+- **The smoke spec** (`tests/e2e/render-core-frame.spec.ts`, Chromium, a real GPU): 2 pass. With the switch off a
+  played World fetches nothing of the core; with it on, the playground's World runs its frames in the core, the GPU
+  build is loaded and the null build never, each missing thing is named once with its task, no error. (The spec's
+  first run failed on its own pattern for a task id, `D8b″`.)
+- **The pilot's measures** (plan section 11): C16, the task ruling R71 moved from class I to R, took about 1.5
+  human-days against 5 raw (under 1.6 times raw: the calibrated total stands). F2 took about 4.5 against 6 and routed
+  every plugin: not split. Merge conflicts on the seam files: none. Leaves: none were used (every lead kept its
+  task whole), so the measure has no data; later waves keep leaves only where a brief names them. The wave: about
+  26 human-days of work (est.) against 38 raw planned for wave 0 and wave 1.
+
 ## Lessons
 
 - **Check that every test target printed a result.** A target that aborts (an allocation refused, a stack

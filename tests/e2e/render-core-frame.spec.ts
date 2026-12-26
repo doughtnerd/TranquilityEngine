@@ -79,7 +79,7 @@ test("with the switch on, a played World runs its frames in the core: the GPU bu
   // Said once each: no warning repeats however many frames ran, and each names the task that adds the thing.
   expect(seen.cannot.length).toBeGreaterThan(0);
   expect(new Set(seen.cannot).size).toBe(seen.cannot.length);
-  for (const text of seen.cannot) expect(text).toMatch(/\(task [A-Z]+[0-9]+[a-z′]*\); drawn without it\.$/);
+  for (const text of seen.cannot) expect(text).toMatch(/\(task [A-Z]+[0-9]+[a-z]?[′″]?\); drawn without it\.$/);
 
   // More frames, no more warnings: a thing is named when the surface first holds it, not every frame.
   const said = seen.cannot.length;
