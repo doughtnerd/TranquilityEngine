@@ -62,6 +62,9 @@ export const SETS = Object.freeze({
   // (project.mjs `HARNESS_SHADOW_TIER`), each capture one armed engine frame; the colour targets beside them are the
   // lit picture with the sun's shadows (the core receives no spot or point light before CM4: ruling R78).
   shadows: Object.freeze({ post: "flat", targets: COLOUR_TARGETS, shadows: true }),
+  // The same on the harness's plain tier (`HARNESS_PLAIN_TIER`: one cascade, so a casting sun is not cascaded and has a
+  // plain map of its own): the sun's plain map beside the local lights' maps.
+  plain: Object.freeze({ post: "flat", targets: COLOUR_TARGETS, shadows: true, plain: true }),
 });
 
 /** The sets a run captures when `--sets` names none. */

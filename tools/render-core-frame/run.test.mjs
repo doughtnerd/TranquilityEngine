@@ -5,7 +5,17 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { actSource, call, checkBuildProject, coreFileName, loadOrder, parseArgs, recompare, usage } from "./run.mjs";
+import { actSource, call, checkBuildProject, coreFileName, loadOrder, parseArgs, recompare, setTierName, shadowTiersFor, usage } from "./run.mjs";
+
+test("the plain set runs on the plain tier, the shadows set on the shadow tier, the others on the harness tier; the served project holds the tiers the sets need", () => {
+  assert.deepEqual(["geometry", "colour", "shadows", "plain"].map(setTierName), ["Harness", "Harness", "HarnessShadows", "HarnessPlain"]);
+  assert.deepEqual(shadowTiersFor(["geometry", "colour"]), []);
+  assert.deepEqual(shadowTiersFor(["shadows"]).map((t) => t.name), ["HarnessShadows"]);
+  assert.deepEqual(shadowTiersFor(["plain", "shadows"]).map((t) => t.name), ["HarnessShadows", "HarnessPlain"]);
+  assert.deepEqual(shadowTiersFor(["plain"]).map((t) => t.name), ["HarnessPlain"]);
+  assert.deepEqual(parseArgs(["--build", "b", "--sets", "shadows,plain"]).sets, ["shadows", "plain"]);
+  assert.match(usage(), /--sets LIST\s+geometry,colour,shadows,plain/);
+});
 
 test("the defaults: both arms, two loads each, two captures, two stations, both sets, the harness tier, the paused start", () => {
   const o = parseArgs(["--build", "out/pg"]);

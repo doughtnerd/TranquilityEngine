@@ -44,7 +44,19 @@ function fakeGpu(frameCount = { n: 7 }) {
   }
   class GPURenderPassEncoder {
     setBindGroup() {}
+    draw() {}
+    drawIndexed() {}
+    executeBundles() {}
     end() {}
+  }
+  // Babylon records its draws into render bundles and runs them when a pass ends.
+  class GPURenderBundleEncoder {
+    setBindGroup() {}
+    draw() {}
+    drawIndexed() {}
+    finish() {
+      return { bundle: true };
+    }
   }
   class GPUCommandEncoder {
     constructor(label) {
@@ -78,6 +90,9 @@ function fakeGpu(frameCount = { n: 7 }) {
     createBindGroup(d) {
       return { entries: d.entries };
     }
+    createRenderBundleEncoder() {
+      return new GPURenderBundleEncoder();
+    }
   }
   const frames = [];
   const g = {
@@ -86,6 +101,7 @@ function fakeGpu(frameCount = { n: 7 }) {
     GPUTextureView,
     GPUCommandEncoder,
     GPURenderPassEncoder,
+    GPURenderBundleEncoder,
     GPUMapMode: { READ: 1 },
     btoa: (s) => Buffer.from(s, "binary").toString("base64"),
     __myco: { Time: { get frameCount() { return frameCount.n; } } },
@@ -178,7 +194,7 @@ test("a layer's draws, restores and saves are recorded with the engine frame, an
   // Cascade 1 restored by Babylon's restore pass, then its mover drawn.
   e.beginRenderPass({ label: "myco cascade restore", colorAttachments: [], depthStencilAttachment: { view: layerView(t.cascades, 1), depthLoadOp: "load" } }).end();
   e.beginRenderPass({ label: "[3|4] - light:Sun_CSMShadowMap - RenderPass", depthStencilAttachment: { view: layerView(t.cascades, 1), depthLoadOp: "load" } }).end();
-  // Point face +Z (layer 4) restored by a pass that samples the cache cube, then a mover drawn.
+  // Point face +Z (layer 4): a pass that loads it and samples the cache cube, then a mover drawn: both draw over the face.
   const group = device.createBindGroup({ entries: [{ binding: 0, resource: t.pointCache.createView({ dimension: "cube" }) }] });
   const restore = e.beginRenderPass({ label: "[3|5] - light:Bulb_shadowMap - RenderPass", colorAttachments: [{ view: layerView(t.point, 4), loadOp: "load" }], depthStencilAttachment: { view: layerView(t.pointDepth, 4), depthLoadOp: "clear" } });
   restore.setBindGroup(0, group);
@@ -193,7 +209,7 @@ test("a layer's draws, restores and saves are recorded with the engine frame, an
   assert.deepEqual(state("shadow.cascades.light:Sun.layer0"), { state: "redrawn", movers: true, saved: true, frames: [7] });
   assert.deepEqual(state("shadow.cascades.light:Sun.layer1"), { state: "restored", movers: true, saved: false, frames: [7] });
   assert.deepEqual(state("shadow.cascades.light:Sun.layer3"), { state: "left", movers: false, saved: false, frames: [] });
-  assert.deepEqual(state("shadow.point.light:Bulb.layer4"), { state: "restored", movers: true, saved: false, frames: [7] });
+  assert.deepEqual(state("shadow.point.light:Bulb.layer4"), { state: "drawn over", movers: true, saved: false, frames: [7] });
   assert.equal(state("shadow.point.light:Bulb.layer0").state, "left");
   assert.deepEqual(found.frames, [7]);
 });
@@ -302,9 +318,50 @@ test("Babylon's point map is the unnamed 6-layer colour target drawn with the li
   assert.deepEqual(found.layers.map((l) => l.key), [0, 1, 2, 3, 4, 5].map((n) => `shadow.point.light:Bulb.layer${n}`), "the map's six faces; neither the cache nor another cube");
   const four = found.layers.find((l) => l.layer === 4);
   assert.equal(four.foundBy, "drawn with DepthStencilForShadowGenerator-light:Bulb");
-  assert.deepEqual(four.events.map((x) => [x.op, x.pass]), [["save", "copy face"], ["restore", "restore face"]]);
+  assert.deepEqual(four.events.map((x) => [x.op, x.pass]), [["save", "copy face"], ["draw", "restore face"]]);
   assert.equal(four.events[0].intoCache, true);
-  assert.equal(layerState(four.events).state, "restored");
+  assert.equal(four.events[1].readsCache, true, "the pass that loads the face reads the cache: it is the movers drawn over it, not a restore");
+  assert.equal(layerState(four.events).state, "drawn over");
+});
+
+test("Babylon draws into render bundles: what a bundle samples and the draws it holds count for the pass that runs it", async () => {
+  const { device, capture, g } = setUp("babylon");
+  const tex = (label, format, layers) => device.createTexture({ label, format, size: [8, 8, layers], usage });
+  const cube = tex("BabylonWebGPUDevice0_TextureCube_InternalUniqueId30_8x8x6_womips_rgba16float_samples1", "rgba16float", 6);
+  const depth = tex("BabylonWebGPUDevice0_TextureCube_DepthStencilForShadowGenerator-light:Bulb_InternalUniqueId31_8x8x6_womips_depth32float_samples1", "depth32float", 6);
+  const cache = tex("BabylonWebGPUDevice0_TextureCube_InternalUniqueId32_8x8x6_womips_rgba16float_samples1", "rgba16float", 6);
+  const face = (t, f) => t.createView({ dimension: "2d", baseArrayLayer: f, arrayLayerCount: 1 });
+  const e = device.createCommandEncoder();
+  const sampling = (texture) => {
+    const bundle = device.createRenderBundleEncoder({});
+    bundle.setBindGroup(0, device.createBindGroup({ entries: [{ binding: 0, resource: texture.createView({ dimension: "cube" }) }] }));
+    bundle.draw(3);
+    return bundle.finish();
+  };
+  e.beginRenderPass({ label: "warm", colorAttachments: [{ view: face(cube, 0), loadOp: "clear" }], depthStencilAttachment: { view: face(depth, 0), depthLoadOp: "clear" } }).end(); // finds the map, unarmed
+  capture.arm();
+  // The statics drawn (two draws in a bundle), the cache filled by a pass whose bundle samples the map, then the face
+  // restored and a mover drawn by a pass whose bundles sample the cache.
+  const statics = e.beginRenderPass({ label: "[7|7] - light:Bulb_shadowMap - RenderPass", colorAttachments: [{ view: face(cube, 0), loadOp: "clear" }], depthStencilAttachment: { view: face(depth, 0), depthLoadOp: "clear" } });
+  const two = device.createRenderBundleEncoder({});
+  two.draw(36);
+  two.drawIndexed(36);
+  statics.executeBundles([two.finish()]);
+  statics.end();
+  const fill = e.beginRenderPass({ label: "[7|8] - light:Bulb_shadowMap_static - RenderPass", colorAttachments: [{ view: face(cache, 0), loadOp: "load" }] });
+  fill.executeBundles([sampling(cube)]);
+  fill.end();
+  const movers = e.beginRenderPass({ label: "[7|9] - light:Bulb_shadowMap - RenderPass", colorAttachments: [{ view: face(cube, 0), loadOp: "load" }], depthStencilAttachment: { view: face(depth, 0), depthLoadOp: "clear" } });
+  const mover = device.createRenderBundleEncoder({});
+  mover.draw(36);
+  movers.executeBundles([sampling(cache), mover.finish()]);
+  movers.end();
+  const found = await capture.collect();
+  const zero = found.layers.find((l) => l.layer === 0);
+  assert.deepEqual(zero.events.map((x) => [x.op, x.clear, x.draws ?? null, x.readsCache ?? false]), [["draw", true, 2, false], ["save", undefined, null, false], ["draw", false, 2, true]]);
+  assert.deepEqual(layerState(zero.events), { state: "redrawn", movers: true, saved: true, frames: [7] });
+  assert.deepEqual(found.layers.map((l) => l.key), [0, 1, 2, 3, 4, 5].map((n) => `shadow.point.light:Bulb.layer${n}`), "the cache is no map");
+  assert.ok(g.GPURenderBundleEncoder);
 });
 
 test("the core's one-light spot array, drawn through a view of the whole texture, and its point faces through layer views: each layer's state", async () => {

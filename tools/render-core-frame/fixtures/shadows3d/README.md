@@ -41,6 +41,20 @@ order; per step and side, the engine frames since the previous step, the pipelin
 says were made, and the `[myco]` warnings logged meanwhile (nothing public says whether pipelines are still compiling);
 and each side's `[myco]` warnings once each. Add `--keep-targets` to keep every capture's layers.
 
+## The plain set
+
+`--sets plain` runs the same captures and cache sequence on the harness's plain tier, `HarnessPlain` (`project.mjs`: the
+shadow tier with one cascade, its map sizes unchanged). A tier of one cascade cascades no light, so the sun has a plain
+map of its own: on the core's side layer 0 of `shadow.cascades` (layer `cascade layers + k` where lights are cascaded),
+on Babylon's its own `ShadowGenerator`'s depth. It is named `shadow.plain/Sun` and paired by name; the spot and point
+maps are the shadow set's. Both sides draw a plain map every frame, so every step reads `redrawn`.
+
+```sh
+node tools/render-core-frame/run.mjs --build test-results/shadows3d-export --project tools/render-core-frame/fixtures/shadows3d --sets plain --sequence drawn,enter,restore,restore,restore,next,still,settled --out test-results/render-core-frame-shadows3d-plain
+```
+
+(`--sets shadows,plain` runs both in one load; each set's layers are rows of their own.)
+
 ## The scene
 
 The camera stands as basic3d's: 2.5 m up at z −8, looking along +Z, 12° down; +X is the screen's left. The sun comes
@@ -89,6 +103,6 @@ room's light off; `PostProcessing` at its defaults, and the shadows set's `post:
 ## What is left out, and why
 
 Left out because the core frame does not draw them at CM2: soft (PCSS), contact and virtual shadows, a directional
-light's plain map (every sun here is cascaded), area lights, cookies, transparent casters, skinned meshes, particles,
+light's plain map on the shadow tier (every sun there is cascaded; the plain set has it), area lights, cookies, transparent casters, skinned meshes, particles,
 sprites, terrain and LOD groups. The project has no `bootstrap` and no `graphics`: the harness starts the default World
 paused and adds its tiers.
