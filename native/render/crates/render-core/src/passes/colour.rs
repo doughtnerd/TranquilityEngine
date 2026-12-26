@@ -31,8 +31,22 @@
 //! `View.backdrop` (w 1: transparent black, the backdrop is drawn after the tone map). The first view, when it covers the
 //! whole surface, is the render pass's clear (no draw); every other view that clears is a full-viewport triangle of its
 //! colour in its viewport and scissor (the fill pipeline, depth test always, no depth write), drawn before its draws. A
-//! frame with no view clears to opaque black. A view whose `geometry_targets` is 0 is filled and nothing is drawn in it
-//! (it has no depth to test against).
+//! view whose `geometry_targets` is 0 is filled and nothing is drawn in it (it has no depth to test against).
+//!
+//! **Behind and beside the views: transparent black**, the render pass's clear when the first view does not cover
+//! the surface with a background of its own (and in a frame with no view). Babylon's path writes nothing there: each
+//! camera draws into targets of its own (`geometryPasses.ts` 65-82), and a camera that does not clear (a second
+//! canvas camera with no background, `render_plan::views`) clears its own to transparent black (`frameGraph.ts`
+//! 868-869) and its finish blends over what the canvas holds in its rectangle (`postChain.ts` 233, `ALPHA_COMBINE`).
+//! Nothing clears the canvas before the cameras draw: with a frame graph Babylon's `Scene.render` runs
+//! `_renderWithFrameGraph` (`scene.pure.js` 4385-4497), which never calls `_clearFrameBuffer` (the classic path's
+//! clear, 4629), and `BabylonRenderer.ts` 991 clears to `scene.clearColor` only a frame that draws no view (none, held,
+//! or not kept). The canvas there is the swap chain's fresh texture, transparent black (the main pass loads it,
+//! `webgpuEngine.pure.js` 2565-2571), over the page (`player.html`'s black). So the project's background is not
+//! behind a second camera without one, nor outside every camera's rectangle. What stays different (the known gap of
+//! overlapping rectangles, warned of elsewhere): a camera that does not clear drawn over another shares this pass's
+//! target and depth here, so its draws are depth tested against the camera's before it and nothing is blended;
+//! Babylon draws it into a cleared target and depth of its own and blends the result over.
 //!
 //! **Pipelines.** The keys of [`keys::Pass::Colour`]'s range: a draw's key has the geometry pass's local value for the
 //! same draw (the variant, the handedness and colour-bytes bits, the shared layouts' generation), so the colour twin of
@@ -93,8 +107,8 @@ use crate::pipeline::{keys, PipelineSource, Pipelines, NO_SLOT};
 use crate::FrameContext;
 
 /// What `scene_colour` is cleared to in a frame with no view, or whose first view does not cover the surface or does
-/// not clear: opaque black, linear.
-const CLEAR: [f64; 4] = [0.0, 0.0, 0.0, 1.0];
+/// not clear: transparent black, what Babylon's path has there (the module's notes).
+const CLEAR: [f64; 4] = [0.0; 4];
 /// The render pass, as the device labels it (`<pass>/<feature>/<view>`).
 const PASS_LABEL: &str = "colour/draw/scene";
 

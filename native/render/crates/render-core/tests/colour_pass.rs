@@ -465,6 +465,80 @@ fn the_clear_and_a_fill_are_the_backgrounds_srgb_numbers_raised_to_2_2() {
 }
 
 #[test]
+fn two_cameras_side_by_side_with_no_background_of_their_own_the_second_draws_over_transparent_black(
+) {
+    let mut device = Watched::new();
+    let (mut host, mesh) = host_with(
+        &mut device,
+        &[ViewRow::camera(LEFT), ViewRow::camera(RIGHT)],
+        0,
+    );
+    let material = host.material(material_surface::OPAQUE, 0);
+    let batch = host.batch(mesh, material);
+    host.drawable(batch, at_x(0.0));
+    // as `render_plan::views` writes them: the first canvas view clears to the frame's clear colour, the second (no
+    // background of its own) draws over the views before
+    let backgrounds = Backgrounds {
+        clear: vec![PLAYGROUND, [0.0; 4]],
+        backdrop: vec![[0.0; 4]; 2],
+    };
+    settle(&mut host, &mut device, &backgrounds);
+    device.take_writes();
+    frame(&mut host, &mut device, &backgrounds);
+
+    let log = device.inner.log();
+    let colour_pass = pass(&log.passes, COLOUR_LABEL);
+    // Babylon's path has nothing in the second camera's half but its own transparent clear
+    assert_eq!(colour_pass.color_load, [ColorLoad::Clear([0.0; 4])]);
+    // the draw log: the first view's fill, its draw, then the second view's draw (no fill)
+    let order: Vec<_> = colour_pass
+        .draws
+        .iter()
+        .map(|draw| (draw.index_format.is_some(), draw.scissor))
+        .collect();
+    assert_eq!(
+        order,
+        [
+            (false, Some([0, 0, 320, 360])),
+            (true, Some([0, 0, 320, 360])),
+            (true, Some([320, 0, 320, 360])),
+        ]
+    );
+    assert_eq!(
+        fill_colour(&mut device, 0),
+        PLAYGROUND_LINEAR.map(|c| c as f32)
+    );
+}
+
+#[test]
+fn outside_a_view_smaller_than_the_surface_is_transparent_black() {
+    let mut device = Watched::new();
+    let (mut host, mesh) = host_with(&mut device, &[ViewRow::camera([0.25, 0.25, 0.5, 0.5])], 0);
+    let material = host.material(material_surface::OPAQUE, 0);
+    let batch = host.batch(mesh, material);
+    host.drawable(batch, at_x(0.0));
+    let backgrounds = Backgrounds {
+        clear: vec![PLAYGROUND],
+        backdrop: vec![[0.0; 4]],
+    };
+    settle(&mut host, &mut device, &backgrounds);
+    device.take_writes();
+    frame(&mut host, &mut device, &backgrounds);
+
+    let log = device.inner.log();
+    let colour_pass = pass(&log.passes, COLOUR_LABEL);
+    // no camera draws there on Babylon's path, and nothing clears the canvas first
+    assert_eq!(colour_pass.color_load, [ColorLoad::Clear([0.0; 4])]);
+    let filled = fills(colour_pass);
+    assert_eq!(filled.len(), 1, "{filled:?}");
+    assert_eq!(filled[0].scissor, Some([160, 90, 320, 180]));
+    assert_eq!(
+        fill_colour(&mut device, 0),
+        PLAYGROUND_LINEAR.map(|c| c as f32)
+    );
+}
+
+#[test]
 fn under_the_editors_backdrop_the_view_clears_to_transparent() {
     let mut device = Watched::new();
     let (mut host, mesh) = host_with(&mut device, &[ViewRow::camera(WHOLE)], 0);
