@@ -93,8 +93,10 @@ fn the_cascades_keep_what_the_rule_keeps_of_adr_0739s_boxes() {
             size,
         },
     ];
-    let by_planes = host.cascade_pass(0, pass_which::ALL, 0);
-    let by_size = host.cascade_pass(1, pass_which::ALL, 0);
+    // moving passes over moving casters: the one pass that tests every plane a view holds (R113: a pass whose layer
+    // may be kept tests the box's six alone)
+    let by_planes = host.cascade_pass(0, pass_which::MOVING, 0);
+    let by_size = host.cascade_pass(1, pass_which::MOVING, 0);
     host.begin();
     // each box is a drawable: a mesh of half-size 1, scaled and placed
     let batch = host.plain_batch(cube(1.0));
@@ -105,7 +107,7 @@ fn the_cascades_keep_what_the_rule_keeps_of_adr_0739s_boxes() {
             world[0] = h as f32;
             world[5] = h as f32;
             world[10] = h as f32;
-            host.caster(batch, world, 0)
+            host.caster(batch, world, drawable_flags::SKINNED)
         })
         .collect();
     let out = host.run();
@@ -189,8 +191,9 @@ fn one_answer_with_the_rule_at_100000_casters() {
         4 * N as u32,
     ));
     host.cascades = cascades.clone();
+    // moving passes over moving casters, which test every plane a view holds (R113)
     let passes: Vec<usize> = (0..3)
-        .map(|view| host.cascade_pass(view, pass_which::ALL, 0))
+        .map(|view| host.cascade_pass(view, pass_which::MOVING, 0))
         .collect();
     host.begin();
     let batches: Vec<u32> = v
@@ -202,7 +205,9 @@ fn one_answer_with_the_rule_at_100000_casters() {
         .worlds
         .iter()
         .zip(&v.mesh_of)
-        .map(|(&world, &mesh)| host.caster(batches[mesh], world, 0))
+        .map(|(&world, &mesh)| {
+            host.caster(batches[mesh], world, drawable_flags::SKINNED)
+        })
         .collect();
     let out = host.run();
     assert_eq!(out.casters as usize, N);
@@ -300,9 +305,10 @@ fn a_pass_takes_the_still_casters_or_the_moving_ones() {
 }
 
 #[test]
-fn a_still_pass_tests_the_box_planes_alone_and_the_others_the_shadowed_sides_too() {
-    // task C18: the plan writes the camera's shadowed sides after a cascade's six box planes; Babylon's
-    // `cascadeCasterList` tests them unless `which` is "still" (`shadowPasses.ts`)
+fn the_passes_a_layer_may_be_kept_from_test_the_box_planes_alone_and_the_moving_one_the_shadowed_sides_too() {
+    // task C18: the plan writes the camera's shadowed sides after a cascade's six box planes. R113: a still pass and a
+    // pass of every caster (whose layers the cache keeps) test the six alone; the moving pass the sides too. Babylon's
+    // `cascadeCasterList` tests them unless `which` is "still" (`shadowCulling.ts`): two maps by cache history
     let mut host = Host::new(capacities(16, 4, 16, 32, 64));
     host.settle = 3;
     let mut planes = Vec::new();
@@ -328,13 +334,20 @@ fn a_still_pass_tests_the_box_planes_alone_and_the_others_the_shadowed_sides_too
     let far = host.caster(batch, translation(6.0, 3.0, 0.0), drawable_flags::SKINNED);
     host.run();
     let rows = |handles: &[u32]| handles.iter().map(|&h| row(h) as u32).collect::<Vec<_>>();
-    // the still pass keeps the still casters past the side, the others leave out what is past it
+    // the still pass and the pass of every caster keep the casters past the side; the moving pass leaves them out
     assert_eq!(host.drawn(still), rows(&casters));
     assert_eq!(host.drawn(moving), rows(&[near]));
-    let mut inside = casters[..6].to_vec();
-    inside.push(near);
-    assert_eq!(host.drawn(all), rows(&inside));
-    let _ = far;
+    let mut every = casters.clone();
+    every.extend([near, far]);
+    every.sort_unstable_by_key(|&h| row(h));
+    assert_eq!(host.drawn(all), rows(&every));
+    // one scene, one map: the layer drawn whole holds the same still casters as the layer its still pass draws
+    let whole_still: Vec<u32> = host
+        .drawn(all)
+        .into_iter()
+        .filter(|r| *r != row(near) as u32 && *r != row(far) as u32)
+        .collect();
+    assert_eq!(whole_still, host.drawn(still));
 }
 
 #[test]

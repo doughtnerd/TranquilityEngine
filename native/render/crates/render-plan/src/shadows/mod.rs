@@ -11,8 +11,10 @@
 //!   other values are the hybrid writer's (`babylon/coreCascades.ts`' `writeRows`: the near plane opened, the camera's
 //!   position and the small-caster threshold, the normal bias grown by the cascade's texel, `light_dir`);
 //!   a cascade's planes are its six, then the followed camera's sides the light does not shine in through on a frame
-//!   of one view row (`shadowCulling.ts`' `shadowedSides`, `plane_count` up to 10), which its moving casters are also
-//!   tested by before the cache sees them (Babylon's cache is given the boxes its moving list kept);
+//!   of one view row (`shadowCulling.ts`' `shadowedSides`, `plane_count` up to 10), which only its moving list tests,
+//!   in the core and before the cache sees the movers (Babylon's cache is given the boxes its moving list kept); a
+//!   still list and a list of every caster test the six alone, so a kept layer holds every caster in its box whatever
+//!   the cache's history (R113; Babylon's list of every caster tests the sides too);
 //! - a casting directional light that is not cascaded this frame (every one on a tier of one cascade or with no
 //!   `MAIN` view, those past `cascaded_lights` otherwise; at most [`PLAIN_MAPS_MOST`]) has a **plain map**, as
 //!   `lighting.ts`' `fitShadowArea` and a `ShadowGenerator` make it ([`views::fit_directional_shadow`],
@@ -1015,8 +1017,10 @@ pub fn plan_shadow_rows(
             let d = ldir[r];
             let dir = light_direction([d[0] as f64, d[1] as f64, d[2] as f64]);
             // the camera's sides the light does not shine in through (`shadowCulling.ts`' `shadowedSides`), which a
-            // cascade's lists of every caster and of the moving ones test after its box: Babylon's while one view
-            // reads the map (`frameGraph.ts`' `oneView`), here a frame of one view row
+            // cascade's moving list alone tests after its box (R113: a layer that may be kept, drawn by its still list
+            // or its list of every caster, holds every caster its box holds; the movers are drawn over a restored copy
+            // and used in their frame only): Babylon's while one view reads the map (`frameGraph.ts`' `oneView`), here
+            // a frame of one view row
             let mut sides = [[0.0; 4]; 4];
             let side_count = if one_view {
                 shadowed_sides(&cam, [d[0] as f64, d[1] as f64, d[2] as f64], &mut sides)
@@ -1073,10 +1077,15 @@ pub fn plan_shadow_rows(
                 }
                 let tested = &planes[..plane_count as usize];
                 // the movers the cascade's moving list takes: inside its planes and big enough to see (Babylon's
-                // moving list applies the small-caster rule as its other lists do, and notes only what it lists)
-                let (first, draw) = decide(cache, movers, |b| {
-                    box_in_planes(b, tested) && big_enough(b, caster_size)
-                });
+                // moving list applies the small-caster rule as its other lists do, and notes only what it lists); and
+                // the ones its list of every caster takes, by the box's planes alone (R113), which say whether a
+                // layer drawn whole drew a mover
+                let (first, draw) = decide(
+                    cache,
+                    movers,
+                    |b| box_in_planes(b, tested) && big_enough(b, caster_size),
+                    |b| box_in_planes(b, &planes[..6]) && big_enough(b, caster_size),
+                );
                 let layer = (slot * tier_cascades + i) as u8;
                 let row = v.push(&ViewRow {
                     light: sun,
@@ -1265,6 +1274,11 @@ pub fn plan_shadow_rows(
             .word(size)
             .word(params[0].to_bits())
             .word(params[1].to_bits())
+            // without a range the projection and the depth values are the camera's (above): a kept face drawn with
+            // another camera's near and far would be read through this one's (R113, a kept map a function of its view)
+            .word(if range > 0.0 { 0 } else { (near as f32).to_bits() })
+            .word(if range > 0.0 { 0 } else { (far as f32).to_bits() })
+            .word(if range > 0.0 { 0 } else { (depth_far as f32).to_bits() })
             .0
             | 1;
         if kept.key != key {

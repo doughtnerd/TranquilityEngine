@@ -11,9 +11,10 @@
 //! is plain 32-bit arithmetic over columns, which the compiler vectorises (simd128 in the module); it has no fused
 //! product and uses no `myco-simd` vector, so every build gives the same bits.
 //!
-//! **Which instances a pass takes** (`meshBatches.ts`'s `wanted`): the ones the cascade keeps; of those, with `which`
-//! still or moving, the ones that are (the caster rows' `moving`: moved within their settle frames, skinned, fading
-//! or `shadow_moves`); and with the `clusters` flag, not the drawables flagged `clustered` (unless their batch is an impostor), which the cluster
+//! **Which instances a pass takes** (`meshBatches.ts`'s `wanted`): the ones the cascade keeps (a still pass and a pass
+//! of every caster by the view's six box planes alone, a moving pass by the camera's shadowed sides after them too:
+//! R113); of those, with `which` still or moving, the ones that are (the caster rows' `moving`: moved within their
+//! settle frames, skinned, fading or `shadow_moves`); and with the `clusters` flag, not the drawables flagged `clustered` (unless their batch is an impostor), which the cluster
 //! passes draw. A batch flagged `host_casts` (R58: the host's own shadow pass draws its casters this frame) gives a
 //! cascade pass none of its instances; the casters pass still lists them.
 //!
@@ -217,11 +218,14 @@ pub(super) fn build(
             spans[pass] = span;
             continue;
         }
-        // A still pass tests the view's six box planes only; the planes after them, the camera's shadowed sides (task
-        // C18: `shadowPasses.ts`' `shadowedSides`, which `cascadeCasterList` adds unless `which` is "still"), only the
-        // passes of every caster and of the moving ones.
+        // R113 (one scene, one shadow map): a pass whose layer may be kept (the still casters', every caster's) tests
+        // the view's six box planes alone, so what a kept layer holds is a function of its box and its casters, never
+        // of the camera that was there when it was drawn. The planes after them, the camera's shadowed sides (task C18:
+        // `shadowPasses.ts`' `shadowedSides`), only the moving pass, drawn over a restored copy and used in its frame
+        // alone, where they cannot change a texel the camera sees. (Babylon's `cascadeCasterList` adds them unless
+        // `which` is "still": its list of every caster gives another map than its still list, R107.)
         let mut planes = (tables.plane_count[view] as usize).min(MOST_PLANES);
-        if tables.which[pass] == pass_which::STILL {
+        if tables.which[pass] != pass_which::MOVING {
             planes = planes.min(BOX_PLANES);
         }
         if culled != (view, planes) {
