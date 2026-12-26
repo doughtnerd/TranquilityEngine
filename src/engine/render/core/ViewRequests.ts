@@ -46,12 +46,15 @@ export const ARGS_BYTES = 4096;
 /** What `plan_views` writes after the requests: rows written, views left out, requests refused (`u32` each). */
 export const OUTCOME_BYTES = 12;
 
-/** The requests a frame can hold in the argument block with the outcome after them: 26 at revision 6's stride of 152. */
+/**
+ * The requests a frame can hold in the argument block with the outcome after them: 25 at layout revision 8's stride of
+ * 160 (26 at revision 6's 152).
+ */
 export const MAX_VIEW_REQUESTS = Math.floor((ARGS_BYTES - OUTCOME_BYTES) / VIEW_REQUEST.stride);
 
 /**
- * One camera that may draw this frame: the fields of revision 6's `ViewRequest` record (`abi.generated.ts`), by the
- * same names and units. The writer keeps one object and fills it again for each request: {@link ViewRequests.add}
+ * One camera that may draw this frame: the fields of the `ViewRequest` record (`abi.generated.ts`; revision 6's, and
+ * revision 8's two after `world`), by the same names and units. The writer keeps one object and fills it again for each request: {@link ViewRequests.add}
  * copies it, and keeps nothing of it.
  */
 export interface ViewRequest {
@@ -91,6 +94,16 @@ export interface ViewRequest {
   readonly background: ArrayLike<number>;
   /** The camera's `LocalToWorld`: 16 numbers, column-major, origin-relative. */
   readonly world: ArrayLike<number>;
+  /**
+   * Layout revision 8: the present surface the view is shown on (`present_surface_attach`'s handle), which the core
+   * copies into the view's `presentSurface`; absent or 0: none.
+   */
+  presentSurface?: number;
+  /**
+   * Layout revision 8: bits of `GEOMETRY_TARGETS`, the targets the view's geometry pass writes (the host's pass plan),
+   * which the core copies into the view's `geometryTargets`; absent or 0: no geometry pass.
+   */
+  geometryTargets?: number;
 }
 
 /** The view rows `plan_views` wrote this frame: the first `count` rows of the view table. */
@@ -159,6 +172,9 @@ export class ViewRequests {
     for (let i = 0; i < 3; i++) data.setFloat32(at + F.background.offset + i * 4, background[i]!, true);
     data.setFloat32(at + F.background.offset + 12, 0, true);
     for (let i = 0; i < 16; i++) data.setFloat32(at + F.world.offset + i * 4, world[i]!, true);
+    data.setUint32(at + F.presentSurface.offset, (request.presentSurface ?? 0) >>> 0, true);
+    data.setUint16(at + F.geometryTargets.offset, request.geometryTargets ?? 0, true);
+    data.setUint16(at + F.reserved.offset, 0, true);
     this.added = index + 1;
     return index;
   }

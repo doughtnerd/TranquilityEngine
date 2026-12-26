@@ -1388,7 +1388,6 @@ Each set's bits, by bit number; `Value` is the mask (`1 << bit`). A set's width 
 | `warm_progress` | A0 |
 | `draw_log` | A0 |
 | `device_attach_null` | A2 |
-| `query_args_ptr` | A0 |
 
 
 ## 7. The blocks the exports write (not declared as tables or records)
@@ -1424,10 +1423,11 @@ byte offset into the module's memory, valid until the next `frame_begin` (re-rea
   many.
 - **`skin_palette_ptr()`** (`#63`): the address of the skin palette arena, `Capacities.palette_joints × 12` `f32`
   (12 floats a joint, the header joint first), 0 while there is none.
-- **`query_args_ptr()`** (revision 8): the address of the queries' own block, `QUERY_ARGS_BYTES` (4,096) bytes,
-  static (its address never moves, so no `MAY_GROW` call stales it). A query reads its argument record at the start
-  (`QueryRay`, `QueryRect` or `DownGrid`) and writes its answers after it (`RayHit` records, or `u32` handles), so
-  the view requests' block (`args_ptr`) is never shared with a query.
+- **`query_args_ptr()`** (revision 8's block; the export is declared with its body when task C16 is merged, since
+  the committed module and the host's typing of its exports are the coordinator's): the address of the queries' own
+  block, `QUERY_ARGS_BYTES` (4,096) bytes, static (its address never moves, so no `MAY_GROW` call stales it). A
+  query reads its argument record at the start (`QueryRay`, `QueryRect` or `DownGrid`) and writes its answers after
+  it (`RayHit` records, or `u32` handles), so the view requests' block (`args_ptr`) is never shared with a query.
 
 Which of these exports have bodies, and which still answer what "not built" answers, is
 `docs/architecture/implementation-status.md`'s to say, not this file's.
@@ -1492,10 +1492,11 @@ and the build log's collected items read:
   records, each the stride B10 gave it with the record's header where a pad was: [`QueryRay`](#record-21-queryray)
   32 bytes, [`RayHit`](#record-22-rayhit) 16 (`submesh` a `u16`, `RAY_HIT_BOX` in `flags`),
   [`QueryRect`](#record-23-queryrect) 32, [`DownGrid`](#record-24-downgrid) 48 (rows as `row_start` and a count),
-  read and written in the queries' own block, `QUERY_ARGS_BYTES` (4,096) at the new export `query_args_ptr` (A0), so
-  a query never shares the view requests' block. `Diagnostics.pipeline_fallback_draws` and `pipeline_skipped_draws`
-  take its last two reserved words (124, 128; the stride stays 200): draws made with a fallback pipeline, and draws
-  skipped because their pipeline was not ready. `Mesh.residency`'s three values are constants
+  read and written in the queries' own block, `QUERY_ARGS_BYTES` (4,096) at the export `query_args_ptr` (A0, declared
+  with its body at C16's merge, section 7), so a query never shares the view requests' block.
+  `Diagnostics.pipeline_fallback_draws` and `pipeline_skipped_draws` take its last two reserved words (124, 128;
+  the stride stays 200): draws made with a fallback pipeline, and draws skipped because their pipeline was not
+  ready. `Mesh.residency`'s three values are constants
   (`MESH_RESIDENCY_*`). The null device's draw log has a record, [`DrawLogEntry`](#record-25-drawlogentry) (40
   bytes, ids not labels: the pass by name id, the pipeline by its key) with
   [`draw_log_flags`](#draw_log_flags).

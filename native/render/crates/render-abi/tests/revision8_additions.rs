@@ -1,9 +1,10 @@
 //! Layout revision 8, addition by addition (task C16 of the core frame; `layouts.md` section 9, whose items are
 //! numbered `#1` to `#36` here). As `revision7_additions.rs` does for revision 7, every number below is written out,
 //! not computed: a column's index, scalar, lanes, writer, dirty group and its offset at two capacities (7 and 1,000
-//! rows); a record field's scalar, lanes and byte offset; a flag's bit; a constant's value; an export's class and
-//! place. Each is checked against the declarations (`FAMILY`, the Rust constants), against the TypeScript the
-//! generator writes (`abi.generated.ts`) and against the C header it writes (`render.h`).
+//! rows); a record field's scalar, lanes and byte offset; a flag's bit; a constant's value. Revision 8 declares no
+//! export yet (`query_args_ptr` comes with its body at the merge). Each is checked against the declarations
+//! (`FAMILY`, the Rust constants), against the TypeScript the generator writes (`abi.generated.ts`) and against the C
+//! header it writes (`render.h`).
 //!
 //! The numbers:
 //!
@@ -29,7 +30,7 @@ use std::collections::BTreeMap;
 use myco_wire::gen::c::header;
 use myco_wire::gen::{camel, outputs, screaming};
 use myco_wire::{RecordDesc, Scalar, TableDesc, WireRecord, Writer};
-use render_abi::exports::{write_typescript, Class, EXPORTS};
+use render_abi::exports::{write_typescript, EXPORTS};
 use render_abi::tables::{
     draw_log_flags, geometry_targets, load_mask, material_sampler, material_texture,
     mesh_residency, pass_kind, pass_name, surface_flags, MATERIAL_SAMPLER_BITS, QUERY_ARGS_BYTES,
@@ -427,9 +428,6 @@ const CONSTANTS: &[(u32, &str, u32)] = &[
     (35, "PASS_NAME_PRESENT", 6),
 ];
 
-/// The exports revision 8 added, in their declared order, with their classes.
-const NEW_EXPORTS: &[(u32, &str, Class)] = &[(30, "query_args_ptr", Class::A0)];
-
 // ---------------------------------------------------------------------------------------------------------------
 // The tests
 // ---------------------------------------------------------------------------------------------------------------
@@ -807,39 +805,12 @@ fn every_new_constant_has_its_value() {
 }
 
 #[test]
-fn every_new_export_is_declared_with_its_class_and_generated() {
-    // declared after the core frame's (seam T11), in this order
-    let start = EXPORTS
-        .iter()
-        .position(|e| e.name == "query_args_ptr")
-        .expect("query_args_ptr is declared");
-    assert_eq!(
-        EXPORTS[start - 1].name,
-        "device_attach_null",
-        "the core frame's last export"
-    );
-    for (k, &(n, name, class)) in NEW_EXPORTS.iter().enumerate() {
-        let e = &EXPORTS[start + k];
-        assert_eq!(
-            (e.name, e.class),
-            (name, class),
-            "#{n} {name}: the export at {}",
-            start + k
-        );
-    }
+fn the_exports_are_not_changed_here() {
+    // `query_args_ptr` (#30) is declared with its body at C16's merge (the committed module, and the host's typing of
+    // its exports, `CoreMemory.ts`, are the coordinator's): until then the core frame's last export is the last
     let ts = typescript();
-    let (classes, may_grow) = ts.split_once("export const MAY_GROW = [").unwrap();
-    for &(n, name, class) in NEW_EXPORTS {
-        assert!(
-            classes.contains(&format!("\n  {name}: \"{}\",\n", class.name())),
-            "#{n} {name}: EXPORT_CLASS"
-        );
-        assert_eq!(
-            may_grow.contains(&format!("\n  \"{name}\",\n")),
-            class != Class::A0,
-            "#{n} {name}: MAY_GROW"
-        );
-    }
+    assert_eq!(EXPORTS.last().unwrap().name, "device_attach_null");
+    assert!(!ts.contains("\n  query_args_ptr: \""), "not in EXPORT_CLASS");
 }
 
 #[test]
@@ -859,9 +830,6 @@ fn every_one_of_the_36_additions_has_a_row_here() {
     }
     for c in CONSTANTS {
         seen[c.0 as usize] = true;
-    }
-    for e in NEW_EXPORTS {
-        seen[e.0 as usize] = true;
     }
     let missing: Vec<usize> = (1..=36).filter(|&n| !seen[n]).collect();
     assert!(

@@ -69,6 +69,37 @@ interface Hidden {
   readonly gen: Uint16Array;
 }
 
+/**
+ * A material's surface as {@link MeshWriter.writeMaterialSurface} writes it (layout revision 8's material columns;
+ * `layouts.md` section 9). Colours are linear; a texture is a `TextureId` of the core's texture table, 0 for none.
+ */
+export interface MaterialSurface {
+  /** Linear r, g, b and the opacity. */
+  baseColor: ArrayLike<number>;
+  /** 0 to 1. */
+  metallic: number;
+  /** Perceptual roughness, 0 to 1. */
+  roughness: number;
+  /** How strongly the normal map bends the normal; 1 as drawn. */
+  normalScale: number;
+  /** Emitted light, linear r, g, b already times its intensity. */
+  emissive: ArrayLike<number>;
+  baseColorTexture: number;
+  normalTexture: number;
+  metalRoughTexture: number;
+  emissiveTexture: number;
+  /** Scale x, y, offset x, y of the UV set the textures are read with. */
+  uvTransform: ArrayLike<number>;
+  /** Bits of `MATERIAL_SAMPLER`, `MATERIAL_SAMPLER_BITS` a texture, in `MATERIAL_TEXTURE_*` order. */
+  sampler: number;
+  /** Bits of `SURFACE_FLAGS` (`CORE_COMPOSES`: the core frame composes and draws it). */
+  surfaceFlags: number;
+  /** The geometry flags its pixels carry (`render/geometryFlags.ts`). */
+  geometryFlags: number;
+  /** The upscaler's reactive mask value, 0 to 1. */
+  reactive: number;
+}
+
 /** See the file's header. */
 export class MeshWriter {
   /** The memory's epoch the views are from; -1 at first and after {@link close}, so the next write opens the window first. */
@@ -397,6 +428,34 @@ export class MeshWriter {
     t.alphaSlot[row] = alphaTexture;
     for (let i = 0; i < 4; i++) t.alphaUv[row * 4 + i] = alphaUv[i]!;
     t.version[row] = version;
+  }
+
+  /**
+   * A material's surface (table 5, layout revision 8's columns), whole: what the core frame's geometry template and
+   * colour pass read. `surface` is the caller's, read here and kept by nobody, so one object can be filled and passed
+   * for every material. Write {@link writeMaterial}'s columns too (the version raised with every change).
+   */
+  writeMaterialSurface(handle: number, surface: MaterialSurface): void {
+    const row = this.touchSmall(MATERIAL, handle);
+    if (row === 0) return;
+    const t = this.memory.views(MATERIAL);
+    const at = row * 4;
+    for (let i = 0; i < 4; i++) {
+      t.baseColor[at + i] = surface.baseColor[i]!;
+      t.emissive[at + i] = i < 3 ? surface.emissive[i]! : 0;
+      t.uvTransform[at + i] = surface.uvTransform[i]!;
+    }
+    t.metallic[row] = surface.metallic;
+    t.roughness[row] = surface.roughness;
+    t.normalScale[row] = surface.normalScale;
+    t.baseColorTexture[row] = surface.baseColorTexture;
+    t.normalTexture[row] = surface.normalTexture;
+    t.metalRoughTexture[row] = surface.metalRoughTexture;
+    t.emissiveTexture[row] = surface.emissiveTexture;
+    t.sampler[row] = surface.sampler;
+    t.surfaceFlags[row] = surface.surfaceFlags;
+    t.geometryFlags[row] = surface.geometryFlags;
+    t.reactive[row] = surface.reactive;
   }
 
   /**

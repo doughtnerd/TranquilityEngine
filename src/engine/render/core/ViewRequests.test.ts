@@ -1,7 +1,7 @@
 // The frame's view requests (task B16): what `add` writes into the argument block, the limit, and the rows the core
 // plans from them through the built module (`plan_views`).
 import { afterEach, describe, expect, it } from "vitest";
-import { DRAWABLE, STATUS_OK, VIEW_FLAGS, VIEW_KIND_CAMERA, VIEW_KIND_PREVIEW, VIEW_KIND_TEXTURE, VIEW_REQUEST, VIEW_REQUEST_FLAGS, WIRE_HEADER } from "./abi";
+import { DRAWABLE, GEOMETRY_TARGETS, STATUS_OK, VIEW_FLAGS, VIEW_KIND_CAMERA, VIEW_KIND_PREVIEW, VIEW_KIND_TEXTURE, VIEW_REQUEST, VIEW_REQUEST_FLAGS, WIRE_HEADER } from "./abi";
 import { CoreHost, type FrameCapacities, type FrameInputs } from "./CoreHost";
 import { MAX_VIEW_REQUESTS, OUTCOME_BYTES, type ViewRequest } from "./ViewRequests";
 
@@ -40,7 +40,7 @@ describe("view requests (task B16)", () => {
   it("writes each request into the argument block back to back, as the ViewRequest record", async () => {
     const h = await host();
     expect(h.beginFrame(capacities({ views: 4 }), settings(1))).toBe(true);
-    const a = camera({ keyHash: 0xfeed_beef, owner: 3, target: 9, post: 4, layerMask: -1, kind: VIEW_KIND_TEXTURE, projection: 1, flags: VIEW_REQUEST_FLAGS.POST | VIEW_REQUEST_FLAGS.BACKGROUND, targetWidth: 512, targetHeight: 256, depth: -2.5, aspect: 1.5, orthoSize: 3, rect: [0.25, 0.5, 0.5, 0.25] });
+    const a = camera({ keyHash: 0xfeed_beef, owner: 3, target: 9, post: 4, layerMask: -1, kind: VIEW_KIND_TEXTURE, projection: 1, flags: VIEW_REQUEST_FLAGS.POST | VIEW_REQUEST_FLAGS.BACKGROUND, targetWidth: 512, targetHeight: 256, depth: -2.5, aspect: 1.5, orthoSize: 3, rect: [0.25, 0.5, 0.5, 0.25], presentSurface: 0x8000_0003, geometryTargets: GEOMETRY_TARGETS.VIEW_DEPTH | GEOMETRY_TARGETS.VELOCITY });
     expect(h.requestView(a)).toBe(0);
     expect(h.requestView(camera({ keyHash: 2, depth: 1 }))).toBe(1);
     const memory = h.memory;
@@ -54,13 +54,17 @@ describe("view requests (task B16)", () => {
     expect([0, 1, 2, 3].map((i) => data.getFloat32(at + f.rect.offset + i * 4, true))).toEqual([0.25, 0.5, 0.5, 0.25]);
     expect([0, 1, 2, 3].map((i) => data.getFloat32(at + f.background.offset + i * 4, true))).toEqual([0.25, 0.5, 0.75, 0]);
     expect(Array.from({ length: 16 }, (_, i) => data.getFloat32(at + f.world.offset + i * 4, true))).toEqual(Array.from(a.world));
-    // the second, a stride on
-    expect([data.getUint32(at + VIEW_REQUEST.stride + f.keyHash.offset, true), data.getFloat32(at + VIEW_REQUEST.stride + f.depth.offset, true)]).toEqual([2, 1]);
+    // layout revision 8's two fields after `world`
+    expect([data.getUint32(at + f.presentSurface.offset, true), data.getUint16(at + f.geometryTargets.offset, true), data.getUint16(at + f.reserved.offset, true)]).toEqual([0x8000_0003, GEOMETRY_TARGETS.VIEW_DEPTH | GEOMETRY_TARGETS.VELOCITY, 0]);
+    // the second, a stride on; a request that names neither writes zeros
+    const b = at + VIEW_REQUEST.stride;
+    expect([data.getUint32(b + f.keyHash.offset, true), data.getFloat32(b + f.depth.offset, true)]).toEqual([2, 1]);
+    expect([data.getUint32(b + f.presentSurface.offset, true), data.getUint16(b + f.geometryTargets.offset, true)]).toEqual([0, 0]);
     expect(h.plan().refused).toBe(false);
   });
 
   it(`holds ${MAX_VIEW_REQUESTS} requests a frame with the outcome after them, and refuses past that; a new frame starts again`, async () => {
-    expect(MAX_VIEW_REQUESTS).toBe(26);
+    expect(MAX_VIEW_REQUESTS).toBe(25); // 26 before layout revision 8 grew the record from 152 bytes to 160
     expect(MAX_VIEW_REQUESTS * VIEW_REQUEST.stride + OUTCOME_BYTES).toBeLessThanOrEqual(4096);
     const h = await host();
     h.beginFrame(capacities(), settings(1));
@@ -101,6 +105,34 @@ describe("views planned by the core (task B16; needs the module rebuilt with B16
     expect(v.clear[11]).toBe(1); // a texture view always clears
     expect(v.viewProjection[15]).toBeCloseTo(10); // -forward · position
     expect(new Set([v.viewId[0], v.viewId[1], v.viewId[2]]).size).toBe(3);
+    h.plan();
+  });
+
+  it("writes layout revision 8's view columns: the request's surface and targets, the frame before's matrix and the origin's move", async () => {
+    const h = await host();
+    h.beginFrame(capacities({ views: 1 }), settings(1, 1));
+    h.requestView(camera({ keyHash: 5, presentSurface: 9, geometryTargets: GEOMETRY_TARGETS.NORMAL }));
+    expect(h.planViews()).toBe(1);
+    let v = h.plannedViews().columns;
+    const first = [...v.viewProjection.subarray(0, 16)];
+    expect([v.presentSurface[0], v.geometryTargets[0]]).toEqual([9, GEOMETRY_TARGETS.NORMAL]);
+    expect([...v.prevViewProjection.subarray(0, 16)]).toEqual(first); // a view's first frame has no motion
+    expect([...v.viewport.subarray(0, 4)]).toEqual([0, 0, 1, 1]);
+    expect([...v.originShift.subarray(0, 4)]).toEqual([0, 0, 0, 0]);
+    h.plan();
+    const moved = settings(2, 1);
+    moved.renderOrigin[0] = 64;
+    h.beginFrame(capacities({ views: 1 }), moved);
+    const world = new Float32Array(16);
+    world[0] = world[5] = world[10] = world[15] = 1;
+    world[12] = 3;
+    h.requestView(camera({ keyHash: 5, presentSurface: 9, world }));
+    expect(h.planViews()).toBe(1);
+    v = h.plannedViews().columns;
+    expect([...v.prevViewProjection.subarray(0, 16)]).toEqual(first);
+    expect([...v.viewProjection.subarray(0, 16)]).not.toEqual(first);
+    expect([...v.originShift.subarray(0, 4)]).toEqual([64, 0, 0, 0]);
+    expect(v.geometryTargets[0]).toBe(0);
     h.plan();
   });
 

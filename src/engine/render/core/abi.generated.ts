@@ -3515,7 +3515,6 @@ export const EXPORT_CLASS = {
   warm_progress: "A0",
   draw_log: "A0",
   device_attach_null: "A2",
-  query_args_ptr: "A0",
 } as const;
 
 /** The name of an export of the module. */
