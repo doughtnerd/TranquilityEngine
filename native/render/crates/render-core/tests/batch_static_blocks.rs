@@ -180,3 +180,92 @@ fn a_block_written_alone_changes_its_rows_lists_that_frame_and_the_frames_after(
     host.plan();
     assert_eq!(host.rows_of(0, b), [row(other) as u32]);
 }
+
+/// Rows the list rules were asked about in the last plan, every pass's (`Writes::asked`).
+fn asked(host: &Host) -> u32 {
+    host.core.frame.batch.writes.asked
+}
+
+/// A World of 60 drawables beside an HLOD proxy of 2 rows and 3 cells of 1 row each: the view pass and the casters
+/// pass. Returns the host, the proxy's block, the cells' blocks, the proxy's rows, the batch and its twin.
+fn world() -> (Host, u32, [u32; 3], [u32; 2], u32, u32) {
+    let mut caps = capacities(80, 4, 1, 2, 4, 512, 32);
+    caps.static_blocks = 9;
+    let mut host = Host::new(caps, 1, 2);
+    passes(&mut host);
+    let (b, twin) = host.fading_batch(batch_flags::CAST_SHADOW);
+    for i in 0..60 {
+        host.drawable(FADES, b, translation(i as f32, 0.0, 0.0));
+    }
+    let proxy = block(&mut host, LIVE | static_block_flags::PROXY, ALL_LAYERS, 0.0);
+    let cells = [0; 3].map(|_| block(&mut host, LIVE, ALL_LAYERS, 0.0));
+    let rows = [0; 2].map(|_| host.drawable(FADES, b, translation(0.0, 5.0, 0.0)));
+    for &r in &rows {
+        set_drawable_block(&mut host, r, proxy);
+    }
+    for &cell in &cells {
+        let r = host.drawable(FADES, b, translation(0.0, 9.0, 0.0));
+        set_drawable_block(&mut host, r, cell);
+    }
+    host.plan();
+    host.begin();
+    passes(&mut host);
+    host.plan();
+    (host, proxy, cells, rows, b, twin)
+}
+
+/// A block's bounds, as the host writes them at a render-origin move (every block's, relative to the new origin).
+fn write_bounds(host: &mut Host, block: u32, x: f32) {
+    write_block(host, block, StaticBlock::bounds.index(), [x, 0.0, 0.0, x + 1.0, 1.0, 1.0]);
+}
+
+#[test]
+fn a_fading_proxy_asks_the_rules_about_its_own_rows_alone() {
+    let (mut host, proxy, _, rows, b, twin) = world();
+    for (frame, fade) in [-0.25f32, -0.5, -0.75].into_iter().enumerate() {
+        host.begin();
+        passes(&mut host);
+        set_block(&mut host, proxy, LIVE | static_block_flags::PROXY, ALL_LAYERS, fade);
+        host.plan();
+        // its two rows, in each of the two passes; none of the 63 others
+        assert!(asked(&host) <= 4, "frame {frame}: asked about {} rows", asked(&host));
+        let want: Vec<(u32, f32)> = rows.iter().map(|&r| (row(r) as u32, fade)).collect();
+        for pass in [0, 1] {
+            assert_eq!(host.listed(pass, twin), want, "frame {frame}, pass {pass}");
+            assert_eq!(host.rows_of(pass, b).len(), 63, "frame {frame}, pass {pass}");
+        }
+    }
+    // whole: back in the batch itself, again by its own rows
+    host.begin();
+    passes(&mut host);
+    set_block(&mut host, proxy, LIVE | static_block_flags::PROXY, ALL_LAYERS, 0.0);
+    host.plan();
+    assert!(asked(&host) <= 4, "whole: asked about {} rows", asked(&host));
+    assert!(host.listed(0, twin).is_empty());
+    assert_eq!(host.rows_of(0, b).len(), 65);
+}
+
+#[test]
+fn a_render_origin_move_asks_the_rules_about_no_row() {
+    let (mut host, proxy, cells, _, b, _) = world();
+    let before = host.rows_of(0, b);
+    host.begin();
+    passes(&mut host);
+    // every block's bounds rewritten, nothing the rules read
+    for (i, &blk) in [proxy].iter().chain(&cells).enumerate() {
+        write_bounds(&mut host, blk, 100.0 + i as f32);
+    }
+    host.plan();
+    assert_eq!(asked(&host), 0);
+    assert_eq!(host.rows_of(0, b), before);
+    // and a cell hidden in the same frame as a move asks about that cell's row alone
+    host.begin();
+    passes(&mut host);
+    for (i, &blk) in [proxy].iter().chain(&cells).enumerate() {
+        write_bounds(&mut host, blk, 200.0 + i as f32);
+    }
+    set_block(&mut host, cells[1], LIVE, 0, 0.0);
+    host.plan();
+    assert!(asked(&host) <= 2, "asked about {} rows", asked(&host));
+    assert_eq!(host.rows_of(0, b).len(), before.len() - 1);
+}

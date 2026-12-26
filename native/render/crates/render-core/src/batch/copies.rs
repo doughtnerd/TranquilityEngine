@@ -1,7 +1,8 @@
 //! What batching keeps of last frame's inputs by drawable row, so a frame's lists can be made from last frame's
 //! whatever changed (task B6b): the columns the list rules read ([`Rules`]), the levels and occlusion bits the core's
-//! stages gave ([`Levels`]), the rows of each visibility slot ([`Chains`]), and the rows whose part in the lists may
-//! have changed, by view ([`Touched`]).
+//! stages gave ([`Levels`]), the rows of each visibility slot ([`Chains`]), the static block table's rule columns and
+//! the rows of each block ([`Blocks`], task D24b), and the rows whose part in the lists may have changed, by view
+//! ([`Touched`]).
 //!
 //! **What a row listed last frame is the rule applied to last frame's inputs.** [`lists::row_of`] reads the row's
 //! columns, its batch rows' flags and its view inputs; batching keeps the first and the third, as they were when the
@@ -33,8 +34,8 @@ pub(super) struct Rules {
     sort_id: Vec<u32>,
     level_batch: Vec<[u32; 8]>,
     caster_batch: Vec<[u32; 8]>,
-    /// The row's static block (task D24); the block table's own columns are this frame's, as the batch table's
-    /// are: a frame that wrote the block table makes its lists by a walk, not from last frame's.
+    /// The row's static block (task D24); the block table's own columns as last frame's lists read them are kept
+    /// apart, by block row ([`Blocks`]).
     block: Vec<u32>,
 }
 
@@ -67,8 +68,9 @@ impl Rules {
             .min(self.block.len())
     }
 
-    /// The copy as the rules read it: its first `rows` rows, with the batch table's columns of this frame.
-    pub fn columns<'a>(&'a self, rows: usize, now: &Columns<'a>) -> Columns<'a> {
+    /// The copy as the rules read it: its first `rows` rows, with the batch table's columns of this frame and the
+    /// block table's as last frame's lists read them (`blocks`).
+    pub fn columns<'a>(&'a self, rows: usize, now: &Columns<'a>, blocks: &'a Blocks) -> Columns<'a> {
         Columns {
             flags: &self.flags[..rows],
             layer_mask: &self.layer_mask[..rows],
@@ -79,10 +81,20 @@ impl Rules {
             block: &self.block[..rows],
             batch_flags: now.batch_flags,
             fade_batch: now.fade_batch,
-            block_flags: now.block_flags,
-            block_layers: now.block_layers,
-            block_fade: now.block_fade,
+            block_flags: &blocks.flags[..blocks.len],
+            block_layers: &blocks.layers[..blocks.len],
+            block_fade: &blocks.fade[..blocks.len],
         }
+    }
+
+    /// Row `row`'s static block as last frame had it.
+    pub fn block(&self, row: usize) -> u32 {
+        self.block[row]
+    }
+
+    /// Every row's static block as last frame had it, the first `rows`.
+    pub fn blocks(&self, rows: usize) -> &[u32] {
+        &self.block[..rows]
     }
 
     /// Every row of `now`; rows `now`'s length to `before` (last frame's rows, when there were more) are zeroed.
@@ -124,6 +136,160 @@ impl Rules {
     /// Row `row`'s flags and slot as last frame had them.
     pub fn place(&self, row: usize) -> (u16, u32) {
         (self.flags[row], self.vis_slot[row])
+    }
+}
+
+/// Last frame's static block table as the list rules read it (task D24b): each block row's `flags`, `layer_mask`
+/// and `fade` (rule 4), and the drawable rows of each block, as doubly linked chains over the kept rule columns'
+/// `block` (as [`Chains`] are over their slots).
+///
+/// **Why.** A block written (an HLOD proxy's opacity moving, a cell's layer shown or hidden, every block's bounds at a
+/// render-origin move) changes nothing of a row the rules read but those three columns, and only for that block's
+/// rows. So a frame compares each block row the log names with this copy; a block whose three columns are the same
+/// asks nothing, one that differs asks the rules again about its rows alone (in every pass), and the lists are made
+/// from last frame's as for any row the log names. The copy is taken again for the blocks that differed.
+#[derive(Debug, Default)]
+pub(super) struct Blocks {
+    flags: Vec<u16>,
+    layers: Vec<u32>,
+    fade: Vec<f32>,
+    /// Block rows the copy holds: the table's rows when it was last copied whole.
+    len: usize,
+    /// A block's first row, by block row; a row's neighbours of the same block, by drawable row (0: none).
+    head: Vec<u32>,
+    next: Vec<u32>,
+    prev: Vec<u32>,
+    /// Whether the chains are the kept rule columns' (`Rules::block`).
+    pub indexed: bool,
+    /// Whether the copy holds what last frame's lists read of the block table.
+    pub kept: bool,
+}
+
+impl Blocks {
+    /// Grows the copy to `blocks` block rows and the chains to `rows` drawable rows. Returns whether it holds them.
+    pub fn reserve(&mut self, blocks: usize, rows: usize) -> bool {
+        let grown = [
+            grow(&mut self.flags, blocks),
+            grow(&mut self.layers, blocks),
+            grow(&mut self.fade, blocks),
+            grow(&mut self.head, blocks),
+            grow(&mut self.next, rows),
+            grow(&mut self.prev, rows),
+        ];
+        let fits = grown.iter().all(|status| status.is_ok());
+        if !fits {
+            self.kept = false;
+            self.indexed = false;
+        }
+        fits
+    }
+
+    /// Whether the copy is last frame's for a table of `blocks` rows and `rows` drawable rows.
+    pub fn fits(&self, blocks: usize, rows: usize) -> bool {
+        self.kept
+            && self.len == blocks
+            && self.flags.len().min(self.layers.len()).min(self.fade.len()).min(self.head.len()) >= blocks
+            && self.next.len().min(self.prev.len()) >= rows
+    }
+
+    /// Takes every block row of `now`.
+    pub fn copy_all(&mut self, now: &Columns) {
+        let len = now.block_flags.len().min(now.block_layers.len()).min(now.block_fade.len());
+        if self.flags.len().min(self.layers.len()).min(self.fade.len()).min(self.head.len()) < len {
+            self.kept = false;
+            return;
+        }
+        self.flags[..len].copy_from_slice(&now.block_flags[..len]);
+        self.layers[..len].copy_from_slice(&now.block_layers[..len]);
+        self.fade[..len].copy_from_slice(&now.block_fade[..len]);
+        self.len = len;
+        self.kept = true;
+    }
+
+    /// Whether block row `block` reads otherwise in `now` than in the copy (the three columns' bits).
+    pub fn differs(&self, now: &Columns, block: usize) -> bool {
+        if block >= self.len {
+            return false;
+        }
+        let read = |flags: &[u16], layers: &[u32], fade: &[f32]| {
+            (
+                flags.get(block).copied().unwrap_or(0),
+                layers.get(block).copied().unwrap_or(0),
+                fade.get(block).map_or(0, |f| f.to_bits()),
+            )
+        };
+        read(&self.flags, &self.layers, &self.fade) != read(now.block_flags, now.block_layers, now.block_fade)
+    }
+
+    /// Takes block row `block` of `now`.
+    pub fn copy_block(&mut self, now: &Columns, block: usize) {
+        if block >= self.len {
+            return;
+        }
+        self.flags[block] = now.block_flags.get(block).copied().unwrap_or(0);
+        self.layers[block] = now.block_layers.get(block).copied().unwrap_or(0);
+        self.fade[block] = now.block_fade.get(block).copied().unwrap_or(0.0);
+    }
+
+    /// The chains of the rows whose block `block` names (the kept rule columns' `block`), over the copy's block rows.
+    pub fn index(&mut self, block: &[u32]) {
+        let head = &mut self.head[..self.len];
+        head.fill(0);
+        for row in (1..block.len().min(self.next.len())).rev() {
+            if block[row] == 0 {
+                continue;
+            }
+            if let Some(first) = head.get_mut(block[row] as usize) {
+                self.next[row] = *first;
+                self.prev[row] = 0;
+                if *first != 0 {
+                    self.prev[*first as usize] = row as u32;
+                }
+                *first = row as u32;
+            }
+        }
+        self.indexed = true;
+    }
+
+    /// Moves row `row` from block `before`'s chain to block `now`'s (0, or a block past the copy: none).
+    pub fn relink(&mut self, row: usize, before: u32, now: u32) {
+        let chained = |block: u32| block != 0 && (block as usize) < self.len;
+        let (was, is) = (chained(before), chained(now));
+        if was && is && before == now {
+            return;
+        }
+        if was {
+            let (prev, next) = (self.prev[row], self.next[row]);
+            if prev != 0 {
+                self.next[prev as usize] = next;
+            } else {
+                self.head[before as usize] = next;
+            }
+            if next != 0 {
+                self.prev[next as usize] = prev;
+            }
+        }
+        if is {
+            let first = self.head[now as usize];
+            self.next[row] = first;
+            self.prev[row] = 0;
+            if first != 0 {
+                self.prev[first as usize] = row as u32;
+            }
+            self.head[now as usize] = row as u32;
+        }
+    }
+
+    /// Sets in `bits` every row of block `block`'s chain; returns how many, stopping once past `most`.
+    pub fn mark_rows(&self, block: usize, bits: &mut [u32], most: usize) -> usize {
+        let mut at = self.head.get(block).copied().unwrap_or(0) as usize;
+        let mut marked = 0;
+        while at != 0 && marked <= most {
+            set(bits, at);
+            marked += 1;
+            at = self.next[at] as usize;
+        }
+        marked
     }
 }
 

@@ -51,8 +51,10 @@
 //!    mask, never the rows'); otherwise it lists nothing in any pass. Where rule 1 or 2 lists one instance without a
 //!    fade and the block's `fade` is not 0 (an HLOD proxy crossfading), the instance is in the batch's `fade_batch`
 //!    with `inst_fade` the block's `fade`, so the proxy dissolves in the views and its shadow with it (whole when the
-//!    batch has no twin). A frame that wrote, read whole or freed a row of the block table walks every row: its lists
-//!    are not made from last frame's.
+//!    batch has no twin). A block row written or freed is compared with what last frame's lists read of it
+//!    (`copies::Blocks`, task D24b): when its `flags`, `layer_mask` and `fade` are the same (its bounds rewritten at a
+//!    render-origin move) nothing is asked; when they differ (a proxy's fade moving, a layer shown) the rules are asked
+//!    again about that block's rows alone, as about the rows the log names. A table read whole walks every row.
 //! 3. **Order.** The ranges are sorted by pass row, then by batch row. Inside a range the instances are in ascending
 //!    `sort_id`; instances with one `sort_id` are in ascending drawable row, and a row's incoming copy comes before
 //!    its outgoing one. The order is total, so it is the same whatever the sort.
@@ -525,6 +527,7 @@ pub struct BatchState {
     /// each slot, and the inputs the core's stages gave; and the rows this frame asks for.
     rules: copies::Rules,
     chains: copies::Chains,
+    blocks: copies::Blocks,
     levels: copies::Levels,
     touched: copies::Touched,
     /// Whether `rules` (and `levels`, on a frame the core's stages give inputs) hold what the last run's lists were
@@ -707,6 +710,10 @@ pub fn reserve(state: &mut BatchState, capacities: &Capacities) -> Status {
     let views = capacities.views as usize;
     let _ = state.rules.reserve(rows);
     let _ = state.chains.reserve(capacities.vis_slots as usize, rows);
+    // (row 0 of the block table is no block's, but its columns have it)
+    let _ = state
+        .blocks
+        .reserve(capacities.static_blocks as usize + 1, rows);
     let _ = state.touched.reserve(views, rows);
     // (the copy of the core's stages' inputs with the rest, whether a frame has had any yet: a `frame_begin` at the
     // same capacities allocates nothing, whichever stages gave the last frame's inputs)
@@ -851,21 +858,60 @@ pub fn run(state: &mut BatchState, frame: &mut FrameContext) {
     };
     let written = scene.written(DRAWABLES);
     let batches_written = scene.written(BATCHES);
-    // A static block shown, hidden, faded or freed changes what every row of it lists without a write of the rows
-    // (rule 4): last frame's lists are not kept, and the rows are walked.
+    // A static block shown, hidden, faded or freed changes what its rows list without a write of the rows (rule 4).
+    // Its block row is compared with what last frame's lists read (`copies::Blocks`): one whose rule columns are the
+    // same (its bounds written at a render-origin move, its caster texel) changes nothing; one that differs has its
+    // rows asked again, and no other row (task D24b). A block table read whole has every row walked.
     let blocks_written = scene.written(STATIC_BLOCKS);
     // SAFETY: read inside the `plan` that published them.
-    let (written_rows, written_masks, batch_rows_written, freed_rows) = unsafe {
+    let (written_rows, written_masks, batch_rows_written, freed_rows, block_rows_written, freed_blocks) = unsafe {
         (
             written.rows(),
             written.masks(),
             batches_written.rows(),
             written.freed(),
+            blocks_written.rows(),
+            blocks_written.freed(),
         )
     };
     let quiet = |written: &crate::scene::Written| {
         // SAFETY: as above.
         written.count() == 0 && !written.whole && unsafe { written.freed() }.is_empty()
+    };
+    // The rule columns: the drawable table's, the batch table's and the static block table's.
+    // SAFETY: as above.
+    let blocks = scene.static_blocks();
+    let columns = unsafe {
+        Columns {
+            flags: &drawables.column(Drawable::flags)[..rows],
+            layer_mask: &drawables.column(Drawable::layer_mask)[..rows],
+            vis_slot: &drawables.column(Drawable::vis_slot)[..rows],
+            sort_id: &drawables.column(Drawable::sort_id)[..rows],
+            level_batch: &drawables.column(Drawable::level_batch)[..rows],
+            caster_batch: &drawables.column(Drawable::caster_batch)[..rows],
+            block: &drawables.column(Drawable::block)[..rows],
+            batch_flags: &batches.column(Batch::flags)[..batch_rows],
+            fade_batch: &batches.column(Batch::fade_batch)[..batch_rows],
+            block_flags: blocks.column(StaticBlock::flags),
+            block_layers: blocks.column(StaticBlock::layer_mask),
+            block_fade: blocks.column(StaticBlock::fade),
+        }
+    };
+    let block_count = columns
+        .block_flags
+        .len()
+        .min(columns.block_layers.len())
+        .min(columns.block_fade.len());
+    let blocks_kept = !blocks_written.whole && state.blocks.fits(block_count, rows);
+    // The block rows the log names whose rule columns are not the ones last frame's lists read.
+    let blocks_changed = if blocks_kept {
+        block_rows_written
+            .iter()
+            .chain(freed_blocks)
+            .filter(|&&block| state.blocks.differs(&columns, block as usize))
+            .count()
+    } else {
+        0
     };
     // Whether what last frame's lists were made from is kept (`copies.rs`): then this frame's can be made from
     // them, and a frame with nothing new is told without a walk.
@@ -873,7 +919,7 @@ pub fn run(state: &mut BatchState, frame: &mut FrameContext) {
         && state.kept
         && !written.whole
         && !batches_written.whole
-        && quiet(&blocks_written)
+        && blocks_kept
         && state.rules.len() >= rows
         && state.touched.fits(view_count.max(core_views), rows)
         && (!core || state.levels.kept && state.levels.fits(core_views, rows))
@@ -916,6 +962,7 @@ pub fn run(state: &mut BatchState, frame: &mut FrameContext) {
     }
     same = changed == Some(0)
         && differ == 0
+        && blocks_changed == 0
         && rows == state.rows as usize
         && quiet(&written)
         && quiet(&batches_written)
@@ -991,24 +1038,6 @@ pub fn run(state: &mut BatchState, frame: &mut FrameContext) {
     }
 
     // 3. The lists: each pass's walk, its ranges by batch row, each range's instances in order, and what changed.
-    // SAFETY: as above.
-    let blocks = scene.static_blocks();
-    let columns = unsafe {
-        Columns {
-            flags: &drawables.column(Drawable::flags)[..rows],
-            layer_mask: &drawables.column(Drawable::layer_mask)[..rows],
-            vis_slot: &drawables.column(Drawable::vis_slot)[..rows],
-            sort_id: &drawables.column(Drawable::sort_id)[..rows],
-            level_batch: &drawables.column(Drawable::level_batch)[..rows],
-            caster_batch: &drawables.column(Drawable::caster_batch)[..rows],
-            block: &drawables.column(Drawable::block)[..rows],
-            batch_flags: &batches.column(Batch::flags)[..batch_rows],
-            fade_batch: &batches.column(Batch::fade_batch)[..batch_rows],
-            block_flags: blocks.column(StaticBlock::flags),
-            block_layers: blocks.column(StaticBlock::layer_mask),
-            block_fade: blocks.column(StaticBlock::fade),
-        }
-    };
     let range_table = scene.pass_ranges(range_room as u32);
     let now = state.last ^ 1;
     let [ranges_a, ranges_b] = &mut state.ranges;
@@ -1059,8 +1088,23 @@ pub fn run(state: &mut BatchState, frame: &mut FrameContext) {
                 copies::set(named, row as usize);
             }
             asked += written_rows.len() + freed_rows.len();
+            // the rows of each block whose rule columns changed, as last frame's lists had them (a row that left or
+            // joined the block this frame is named by the log)
+            if blocks_changed != 0 && asked <= few {
+                if !state.blocks.indexed {
+                    state.blocks.index(state.rules.blocks(rows));
+                }
+                for &block in block_rows_written.iter().chain(freed_blocks) {
+                    if asked > few {
+                        break;
+                    }
+                    if state.blocks.differs(&columns, block as usize) {
+                        asked += state.blocks.mark_rows(block as usize, named, few - asked);
+                    }
+                }
+            }
             if changed != 0 && asked <= few {
-                let kept_columns = state.rules.columns(rows, &columns);
+                let kept_columns = state.rules.columns(rows, &columns, &state.blocks);
                 if !state.chains.indexed {
                     state.chains.index(&kept_columns, vis_slots);
                 }
@@ -1077,7 +1121,7 @@ pub fn run(state: &mut BatchState, frame: &mut FrameContext) {
             }
         }
         if let (Some(dirty), true) = (dirty, fits && asked <= few) {
-            let kept_columns = state.rules.columns(rows, &columns);
+            let kept_columns = state.rules.columns(rows, &columns, &state.blocks);
             let before_inputs = state.inputs.block(slots);
             let (rules_levels, kept_levels) = (from.levels, &state.levels);
             // a view's inputs last frame, as `core_inputs` reads this frame's
@@ -1339,7 +1383,16 @@ pub fn run(state: &mut BatchState, frame: &mut FrameContext) {
                     .chains
                     .relink(row, state.rules.place(row), now, vis_slots);
             }
+            if state.blocks.indexed && row < state.rules.len() {
+                state
+                    .blocks
+                    .relink(row, state.rules.block(row), columns.block[row]);
+            }
             state.rules.copy_row(&columns, row);
+        }
+        // (a block the log names that reads the same is copied too: it holds what it held)
+        for &block in block_rows_written.iter().chain(freed_blocks) {
+            state.blocks.copy_block(&columns, block as usize);
         }
         if core {
             for view in 0..core_views {
@@ -1353,6 +1406,8 @@ pub fn run(state: &mut BatchState, frame: &mut FrameContext) {
         state.kept = true;
     } else {
         state.chains.indexed = false;
+        state.blocks.indexed = false;
+        state.blocks.copy_all(&columns);
         let fits = state.rules.len() >= rows;
         if fits {
             state.rules.copy_all(&columns, state.rows as usize);
