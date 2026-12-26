@@ -1,0 +1,1432 @@
+//! What the core frame's two scene passes share (task F5; wave 3's review, finding 3): **one draw plan, two passes.**
+//! The geometry pass (`passes/gbuffer.rs`) and the lit colour pass (`passes/colour.rs`) draw the same draws with the
+//! same records and bind groups 0 to 2 of the geometry template (`render_shader::geometry`), each with its own
+//! pipelines. This module plans the frame's draws once, packs and uploads the records once, and binds the material
+//! rows once; each pass keeps its own pipeline slots, one a draw, and its own render pass.
+//!
+//! **A frame.** [`plan`], called by the dispatcher once a frame before any pass's `setup`, plans on the CPU (no device,
+//! no pipeline): for each view's geometry pass row (kind 7, `PASS_KIND_GEOMETRY`), in row order, its ranges in list
+//! order (`frame.batch.spans()[row]`, table 10), each range drawn once for each submesh of its batch, all of the
+//! range's instances that the view sees in one instanced draw ([`Draw`]: its local value, the variant, the maps and
+//! the handedness, never a slot). A view whose `geometry_targets` is 0 is planned with no draws ([`ViewDraws::geometry`]
+//! false): the geometry pass leaves it out and the colour pass fills its background and draws nothing in it (it has
+//! no depth to test against). [`prepare`], called by whichever scene pass executes first in a frame (once a frame,
+//! from either: a frame whose geometry pass is culled or absent still has the records and groups), makes the
+//! layouts on the device (the first frame on a device: a new generation), uploads the frame's view, material and
+//! instance records, and binds each material row drawn ([`bind_materials`]). Each pass then follows the bindings
+//! with its own slots ([`follow_bindings`]).
+//!
+//! **What is drawn.** A submesh whose material row is opaque or a cutout and says the core frame can draw it
+//! (`surface_flags::CORE_COMPOSES`); a submesh with no material row draws with the template's default material. A
+//! transmissive or transparent surface is in neither pass (CM5). A mesh not committed yet (`mesh_commit`) is left out
+//! when the passes draw.
+//!
+//! **The lists follow the cull.** A drawable the core's cull hides from a view (its `vis_mask` bit clear) is left out,
+//! per instance: only the visible instances of a range are packed into the instance records (the template's 144-byte
+//! record), so a range is still one instanced draw. A view at or past `CullOut::views` has no bit: every instance of
+//! its lists is drawn.
+//!
+//! **A key's local value** (each pass's, in its own range): the template's variant in the low [`VARIANT_BITS`]
+//! ([`GeometryVariant`]: the mesh's vertex layout, the material's surface, two-sidedness, maps and flags), then the
+//! handedness and colour-bytes bits both passes share ([`KEY_SHARED`]), then up to [`PASS_KEY_BITS`] − 3 bits of the
+//! pass's own, then the generation of the layouts from [`GENERATION_SHIFT`]: both passes' keys carry the same
+//! generation, so a key always names the layouts it was described with.
+//!
+//! **A cutout waits for its base colour** (the review's finding 1). A cutout draw whose row names a base colour texture
+//! (a handle that is not 0, on a mesh with a UV set) is planned with the base map ([`Draw::needs_base`]); a frame
+//! whose binding has not bound that texture skips the draw in both passes and counts it (its slot is none), never
+//! drawing it with the white fallback, which would show it as a solid card. An opaque draw keeps the fallback.
+//!
+//! **Memory.** [`reserve`] (from `frame_begin`) sizes every scratch list from the capacities; [`plan`] and [`prepare`]
+//! allocate nothing on the core's heap.
+
+use alloc::vec::Vec;
+
+use render_abi::tables::{
+    material_flags, material_surface, mesh_index_format, mesh_vertex_layout, pass_kind,
+    surface_flags,
+};
+use render_abi::{
+    Batch, Capacities, Drawable, Instance, Material, Mesh, Pass, PassRange, Status, Submesh, View,
+};
+use render_device::{
+    buffer_usage, shader_stage, BindGroupId, BindGroupLayoutDesc, BindGroupLayoutEntry,
+    BindGroupLayoutId, BindingResource, BindingType, CullMode, Device, FrontFace, SamplerBinding,
+    TextureSampleType, TextureViewDimension, VertexAttribute, VertexFormat,
+};
+use render_shader::geometry::{
+    bind, entry, GeometryVariant, MaterialValues, ViewValues, INSTANCE_STRIDE, MATERIAL_BYTES,
+    MATERIAL_TEXTURES, VIEW_BYTES,
+};
+
+use super::rect::view_pixels;
+use super::CoreFrame;
+use crate::gpu::{BindEntry, Label, PooledBuffer};
+use crate::graph::GraphState;
+use crate::pipeline::{keys, NO_SLOT};
+use crate::scene::handles::index_of;
+use crate::FrameContext;
+
+/// The bytes between two rows of a uniform buffer read at a dynamic offset (WebGPU's
+/// `minUniformBufferOffsetAlignment`, which no device lowers).
+pub(super) const UNIFORM_STRIDE: u32 = 256;
+
+/// The variant's bits in a key's local value.
+pub(super) const VARIANT_BITS: u32 = 10;
+/// A key's bit: the draw's instances mirror, so the front face is turned round.
+pub(super) const KEY_MIRRORED: u32 = 1 << VARIANT_BITS;
+/// A key's bit: the range has both kinds, and this draw takes one of them (`vertex_plain`, or with
+/// [`KEY_MIRRORED`] `vertex_mirrored`).
+pub(super) const KEY_SPLIT: u32 = 1 << (VARIANT_BITS + 1);
+/// A key's bit: the mesh's vertices carry a colour (its layout's last four floats), whether or not the variant reads
+/// it ([`GeometryVariant::VERTEX_COLOR`] follows the material's flag): the vertex buffer's stride counts its bytes.
+pub(super) const KEY_COLOUR_BYTES: u32 = 1 << (VARIANT_BITS + 2);
+/// The bits beyond the variant that both passes' keys have: the handedness and the colour bytes ([`Draw::handed`]).
+pub(super) const KEY_SHARED: u32 = KEY_MIRRORED | KEY_SPLIT | KEY_COLOUR_BYTES;
+/// The bits beyond the variant, below the generation, a pass's key may use: [`KEY_SHARED`]'s three and the pass's own
+/// (the colour pass's background fill).
+pub(super) const PASS_KEY_BITS: u32 = 5;
+/// Bits of a key's local value below the generation (both passes').
+pub(super) const GENERATION_SHIFT: u32 = VARIANT_BITS + PASS_KEY_BITS;
+/// The generations a key holds.
+const GENERATIONS: u32 = 1 << (keys::LOCAL_BITS - GENERATION_SHIFT);
+
+/// A range's visible instances: some do not mirror, some do.
+const PLAIN: u8 = 1;
+const MIRRORED: u8 = 2;
+
+/// The maps' bit of the base colour texture (`MATERIAL_TEXTURE_BASE_COLOR`, `MATERIAL_TEXTURES[0]`).
+const BASE_MAP: u8 = 1 << 0;
+
+/// One draw of the frame, before anything of the device is named: what both passes draw it with.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Draw {
+    pub mesh_row: u32,
+    pub mesh_handle: u32,
+    pub index_u32: bool,
+    pub index_start: u32,
+    pub index_count: u32,
+    /// The first instance record (the draw's `first_instance`).
+    pub first_instance: u32,
+    pub instances: u32,
+    /// The material row whose values the draw reads; 0: the default material.
+    pub material: u32,
+    /// The variant's bits but the maps, and the key's bits beyond the variant ([`KEY_SHARED`]: the handedness and
+    /// the colour bytes).
+    pub variant: u16,
+    pub handed: u32,
+    /// The maps the draw was planned with (bit `t`: `MATERIAL_TEXTURES[t]` bound).
+    pub maps: u8,
+    /// A cutout whose row names a base colour texture: drawn only with that texture bound ([`BASE_MAP`]).
+    pub needs_base: bool,
+}
+
+impl Draw {
+    /// The key's local value (but the generation and a pass's own bits) the draw was planned with.
+    pub fn planned(&self) -> u32 {
+        local_of(self.variant, self.maps, self.handed)
+    }
+
+    /// The local value of its fallback: the maps that may be missing left out (every one but a cutout's base colour),
+    /// `None` when that is the planned one.
+    pub fn fallback(&self) -> Option<u32> {
+        let floor = if self.needs_base { BASE_MAP } else { 0 };
+        (self.maps != floor).then(|| local_of(self.variant, floor, self.handed))
+    }
+}
+
+/// One view's part of the frame's draws.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct ViewDraws {
+    /// The view's row: its record's row in the view buffer.
+    pub view: u32,
+    /// Where it draws, in pixels from the top left: x, y, width, height.
+    pub rect: [u32; 4],
+    pub first: u32,
+    pub count: u32,
+    /// The view wants geometry targets (`View.geometry_targets` not 0): the geometry pass draws it, and the colour
+    /// pass draws it over the depth that pass wrote. False: planned with no draws.
+    pub geometry: bool,
+    /// Its far plane (`View.far`, metres).
+    pub far: f32,
+}
+
+/// The shared state across frames: the layouts, the records and their buffers, the material groups, the frame's plan.
+#[derive(Debug)]
+pub struct SceneState {
+    /// The epoch of the device the layouts and the buffers are of; 0 before the first.
+    epoch: u32,
+    /// The layouts made so far (wrapping inside [`GENERATIONS`], never 0 after the first): the keys' generation.
+    generation: u32,
+    /// Groups 0 (the view), 1 (the material) and 2 (the instances).
+    layouts: [BindGroupLayoutId; 3],
+    /// By material row: the maps its last binding bound (bit `t`: `MATERIAL_TEXTURES[t]`), what `plan` plans with.
+    material_maps: Vec<u8>,
+    /// By material row: this frame's group, and the plan it was made in (`serial`).
+    material_groups: Vec<BindGroupId>,
+    material_bound: Vec<u32>,
+    /// The device buffers.
+    view_buffer: Option<PooledBuffer>,
+    material_buffer: Option<PooledBuffer>,
+    instance_buffer: Option<PooledBuffer>,
+    /// The bytes each holds.
+    held: Held,
+    /// What [`reserve`] asked them to hold.
+    want_views: u32,
+    want_materials: u32,
+    want_instances: u32,
+
+    /// The view records (one [`UNIFORM_STRIDE`] row a view row), and the highest row written this frame plus one.
+    views: Vec<u8>,
+    view_rows: u32,
+    /// The material records (one [`UNIFORM_STRIDE`] row a material row; row 0 the default material), the frame each row
+    /// was last written in, and the rows written this frame.
+    materials: Vec<u8>,
+    material_frame: Vec<u32>,
+    material_low: u32,
+    material_high: u32,
+    /// The instance records, [`INSTANCE_STRIDE`] bytes each, and how many this frame holds.
+    instances: Vec<u32>,
+    instance_count: u32,
+    /// The frame's draws, and each view's part of them.
+    draws: Vec<Draw>,
+    view_draws: Vec<ViewDraws>,
+    /// Counts plans, never 0 after the first: what `material_frame` and `material_bound` are stamped with.
+    serial: u32,
+    /// The plan [`prepare`] last ran for, and what it answered: the view's and the instances' groups, or `None`.
+    prepared: u32,
+    groups: Option<[BindGroupId; 2]>,
+    /// The dynamic offsets: `i × UNIFORM_STRIDE` at index `i`.
+    offsets: Vec<u32>,
+}
+
+impl Default for SceneState {
+    fn default() -> Self {
+        SceneState {
+            epoch: 0,
+            generation: 0,
+            layouts: [BindGroupLayoutId::NULL; 3],
+            material_maps: Vec::new(),
+            material_groups: Vec::new(),
+            material_bound: Vec::new(),
+            view_buffer: None,
+            material_buffer: None,
+            instance_buffer: None,
+            held: Held::default(),
+            want_views: 1,
+            want_materials: 1,
+            want_instances: 1,
+            views: Vec::new(),
+            view_rows: 0,
+            materials: Vec::new(),
+            material_frame: Vec::new(),
+            material_low: 0,
+            material_high: 0,
+            instances: Vec::new(),
+            instance_count: 0,
+            draws: Vec::new(),
+            view_draws: Vec::new(),
+            serial: 0,
+            prepared: 0,
+            groups: None,
+            offsets: Vec::new(),
+        }
+    }
+}
+
+impl SceneState {
+    /// The layouts' generation (0 before the first device): what both passes' keys carry.
+    pub(super) fn generation(&self) -> u32 {
+        self.generation
+    }
+
+    /// Groups 0 to 2's layouts, of the current generation.
+    pub(super) fn layouts(&self) -> [BindGroupLayoutId; 3] {
+        self.layouts
+    }
+
+    /// The frame's draws.
+    pub(super) fn draws(&self) -> &[Draw] {
+        &self.draws
+    }
+
+    /// Each view's part of the frame's draws, in the order the views draw.
+    pub(super) fn view_draws(&self) -> &[ViewDraws] {
+        &self.view_draws
+    }
+
+    /// Material row `row`'s group this frame ([`BindGroupId::NULL`] when the device refused it or the row is not
+    /// drawn).
+    pub(super) fn material_group(&self, row: u32) -> BindGroupId {
+        self.material_groups
+            .get(row as usize)
+            .copied()
+            .unwrap_or(BindGroupId::NULL)
+    }
+
+    /// The dynamic offsets: `i × UNIFORM_STRIDE` at index `i`, for every view row and material row (and a view row
+    /// more, for a pass that keeps a row of its own before the views').
+    pub(super) fn offsets(&self) -> &[u32] {
+        &self.offsets
+    }
+
+    /// The view's and the instances' groups [`prepare`] made this frame.
+    pub(super) fn groups(&self) -> Option<[BindGroupId; 2]> {
+        if self.prepared == self.serial {
+            self.groups
+        } else {
+            None
+        }
+    }
+}
+
+/// The camera's position of a world-to-view matrix (column-major, rigid): `-Rᵀ t`.
+fn eye_of(view: &[f32; 16]) -> [f32; 3] {
+    let t = [view[12], view[13], view[14]];
+    let mut eye = [0.0; 3];
+    for (axis, out) in eye.iter_mut().enumerate() {
+        let column = &view[4 * axis..4 * axis + 3];
+        *out = -(column[0] * t[0] + column[1] * t[1] + column[2] * t[2]);
+    }
+    eye
+}
+
+/// Whether a matrix mirrors: the determinant of its three axes is negative.
+#[inline]
+fn mirrors(m: &[f32; 16]) -> bool {
+    let det = m[0] * (m[5] * m[10] - m[6] * m[9]) - m[4] * (m[1] * m[10] - m[2] * m[9])
+        + m[8] * (m[1] * m[6] - m[2] * m[5]);
+    det < 0.0
+}
+
+/// `values` as bytes.
+pub(super) fn bytes_of<T: Copy>(values: &[T]) -> &[u8] {
+    // SAFETY: plain numbers (`f32`, `u32`), no padding, read as bytes.
+    unsafe { core::slice::from_raw_parts(values.as_ptr().cast(), core::mem::size_of_val(values)) }
+}
+
+/// Grows `list` so it can hold `len` entries without allocating.
+pub(super) fn room<T>(list: &mut Vec<T>, len: usize) -> bool {
+    list.try_reserve_exact(len.saturating_sub(list.len()))
+        .is_ok()
+}
+
+/// Grows `list` to `len` entries of `value`. Never shrinks.
+pub(super) fn fill<T: Clone>(list: &mut Vec<T>, len: usize, value: T) -> bool {
+    if len > list.len() {
+        if list.try_reserve_exact(len - list.len()).is_err() {
+            return false;
+        }
+        list.resize(len, value);
+    }
+    true
+}
+
+/// The most draws a frame of `capacities` plans: a range is drawn once a submesh, twice a submesh of a range whose
+/// instances mirror and do not.
+pub(super) fn draws_of(capacities: &Capacities) -> usize {
+    2 * (capacities.ranges as usize + capacities.submeshes as usize)
+}
+
+/// Grows the shared scratch to `capacities`. The only place the module allocates.
+pub fn reserve(state: &mut SceneState, capacities: &Capacities) -> Status {
+    let views = capacities.views.max(1);
+    let materials = capacities.materials.max(1);
+    let instances = capacities.instances.max(1);
+    let stride = UNIFORM_STRIDE as usize;
+    let grown = fill(&mut state.views, views as usize * stride, 0)
+        && fill(&mut state.materials, materials as usize * stride, 0)
+        && fill(&mut state.material_frame, materials as usize, 0)
+        && fill(&mut state.material_maps, materials as usize, 0)
+        && fill(
+            &mut state.material_groups,
+            materials as usize,
+            BindGroupId::NULL,
+        )
+        && fill(&mut state.material_bound, materials as usize, 0)
+        && fill(
+            &mut state.instances,
+            instances as usize * (INSTANCE_STRIDE / 4),
+            0,
+        )
+        && room(&mut state.draws, draws_of(capacities))
+        && room(&mut state.view_draws, views as usize)
+        && fill(&mut state.offsets, (views + 1).max(materials) as usize, 0);
+    if !grown {
+        return Status::MemoryRefused;
+    }
+    for (row, offset) in state.offsets.iter_mut().enumerate() {
+        *offset = row as u32 * UNIFORM_STRIDE;
+    }
+    state.want_views = views;
+    state.want_materials = materials;
+    state.want_instances = instances;
+    Status::Ok
+}
+
+/// The columns the plan reads, for the rows the frame holds.
+struct Columns<'a> {
+    pass_kind: &'a [u8],
+    pass_view: &'a [u16],
+    view_targets: &'a [u16],
+    view_rect: &'a [[f32; 4]],
+    view_projection: &'a [[f32; 16]],
+    view_prev: &'a [[f32; 16]],
+    view_matrix: &'a [[f32; 16]],
+    view_jitter: &'a [[f32; 2]],
+    view_prev_jitter: &'a [[f32; 2]],
+    view_far: &'a [f32],
+    vis_mask: &'a [u32],
+    range_batch: &'a [u32],
+    range_first: &'a [u32],
+    range_count: &'a [u32],
+    batch_mesh: &'a [u32],
+    batch_material: &'a [u32],
+    batch_submesh_first: &'a [u32],
+    batch_submesh_count: &'a [u16],
+    batch_material_count: &'a [u16],
+    mesh_layout: &'a [u16],
+    mesh_index_format: &'a [u8],
+    submesh_start: &'a [u32],
+    submesh_count: &'a [u32],
+    submesh_slot: &'a [u16],
+    material_surface: &'a [u8],
+    material_flags: &'a [u8],
+    material_surface_flags: &'a [u16],
+    material_geometry_flags: &'a [u8],
+    /// The four textures' handles, in `MATERIAL_TEXTURE_*` order.
+    material_textures: [&'a [u32]; 4],
+    inst_world: &'a [[f32; 16]],
+    inst_prev: &'a [[f32; 16]],
+    inst_row: &'a [u32],
+}
+
+/// The scene's accessors the columns are taken from.
+struct Rows {
+    passes: Pass,
+    views: View,
+    drawables: Drawable,
+    ranges: PassRange,
+    batches: Batch,
+    meshes: Mesh,
+    submeshes: Submesh,
+    materials: Material,
+    instances: Instance,
+    pass_rows: usize,
+    view_rows: usize,
+}
+
+impl Rows {
+    /// The tables as the frame's plan left them. `None` once the scene has reserved again, and on a skipped frame.
+    fn of(frame: &FrameContext) -> Option<Rows> {
+        let scene = &frame.scene;
+        if scene.rows(Pass::DESC.id) == 0 || scene.rows(View::DESC.id) == 0 {
+            return None;
+        }
+        let passes = scene.passes();
+        let views = scene.views();
+        Some(Rows {
+            pass_rows: usize::from(frame.settings.pass_count).min(passes.capacity() as usize),
+            view_rows: usize::from(frame.settings.view_count).min(views.capacity() as usize),
+            passes,
+            views,
+            drawables: scene.drawables(),
+            ranges: scene.pass_ranges(frame.batch.ranges)?,
+            batches: scene.batches(),
+            meshes: scene.meshes(),
+            submeshes: scene.submeshes(),
+            materials: scene.materials(),
+            instances: scene.instances(frame.batch.instances)?,
+        })
+    }
+}
+
+/// The view rows and pass rows of the frame, the lists' rows, and every row of the row tables.
+fn columns(rows: &Rows) -> Columns<'_> {
+    let (pass_rows, view_rows) = (rows.pass_rows, rows.view_rows);
+    let Rows {
+        passes,
+        views,
+        drawables,
+        ranges,
+        batches,
+        meshes,
+        submeshes,
+        materials,
+        instances,
+        ..
+    } = rows;
+    // SAFETY: the passes only read these columns, inside `execute_frame` after the `plan` that published them; nothing
+    // writes a table between `plan` and the frame's last seam, and no `&mut` of them is alive here.
+    unsafe {
+        Columns {
+            pass_kind: &passes.column(Pass::kind)[..pass_rows],
+            pass_view: &passes.column(Pass::view)[..pass_rows],
+            view_targets: &views.column(View::geometry_targets)[..view_rows],
+            view_rect: &views.column(View::rect)[..view_rows],
+            view_projection: &views.column(View::view_projection)[..view_rows],
+            view_prev: &views.column(View::prev_view_projection)[..view_rows],
+            view_matrix: &views.column(View::view_matrix)[..view_rows],
+            view_jitter: &views.column(View::jitter)[..view_rows],
+            view_prev_jitter: &views.column(View::prev_jitter)[..view_rows],
+            view_far: &views.column(View::far)[..view_rows],
+            vis_mask: drawables.column(Drawable::vis_mask),
+            range_batch: ranges.column(PassRange::batch),
+            range_first: ranges.column(PassRange::first),
+            range_count: ranges.column(PassRange::count),
+            batch_mesh: batches.column(Batch::mesh),
+            batch_material: batches.column(Batch::material),
+            batch_submesh_first: batches.column(Batch::submesh_first),
+            batch_submesh_count: batches.column(Batch::submesh_count),
+            batch_material_count: batches.column(Batch::material_count),
+            mesh_layout: meshes.column(Mesh::vertex_layout),
+            mesh_index_format: meshes.column(Mesh::index_format),
+            submesh_start: submeshes.column(Submesh::index_start),
+            submesh_count: submeshes.column(Submesh::index_count),
+            submesh_slot: submeshes.column(Submesh::material_slot),
+            material_surface: materials.column(Material::surface),
+            material_flags: materials.column(Material::flags),
+            material_surface_flags: materials.column(Material::surface_flags),
+            material_geometry_flags: materials.column(Material::geometry_flags),
+            material_textures: [
+                materials.column(Material::base_color_texture),
+                materials.column(Material::normal_texture),
+                materials.column(Material::metal_rough_texture),
+                materials.column(Material::emissive_texture),
+            ],
+            inst_world: instances.column(Instance::inst_world),
+            inst_prev: instances.column(Instance::inst_prev),
+            inst_row: instances.column(Instance::inst_row),
+        }
+    }
+}
+
+/// Writes material row `row`'s record (row 0: the default material) into the scratch, once a frame.
+fn write_material(state: &mut SceneState, frame: &FrameContext, row: u32) {
+    let at = row as usize;
+    if state.material_frame.get(at) == Some(&state.serial) {
+        return;
+    }
+    let Some(stamp) = state.material_frame.get_mut(at) else {
+        return;
+    };
+    *stamp = state.serial;
+    let values = if row == 0 {
+        MaterialValues::default()
+    } else {
+        let materials = frame.scene.materials();
+        // SAFETY: as `columns`'; the row is inside the table (the stamp list is as long as its reserve).
+        unsafe {
+            let emissive = materials.column(Material::emissive)[at];
+            MaterialValues {
+                base_colour: materials.column(Material::base_color)[at],
+                emissive: [emissive[0], emissive[1], emissive[2]],
+                metal: materials.column(Material::metallic)[at],
+                roughness: materials.column(Material::roughness)[at],
+                normal_scale: materials.column(Material::normal_scale)[at],
+                alpha_cutoff: materials.column(Material::alpha_cutoff)[at],
+                reactive: materials.column(Material::reactive)[at],
+                dielectric_f0: MaterialValues::dielectric_f0_of(
+                    materials.column(Material::f0_factor)[at],
+                ),
+                uv_transform: materials.column(Material::uv_transform)[at],
+                // Babylon's `wAng` (the host writes the offsets for a rotation before the scale and the offset)
+                uv_turn: {
+                    let radians = materials.column(Material::uv_rotation)[at];
+                    let turn = f64::from(radians);
+                    MaterialValues::uv_turn_of(
+                        radians,
+                        libm::cos(turn) as f32,
+                        libm::sin(turn) as f32,
+                    )
+                },
+            }
+        }
+    };
+    let mut floats = [0.0f32; MATERIAL_BYTES / 4];
+    values.write(&mut floats);
+    let from = at * UNIFORM_STRIDE as usize;
+    state.materials[from..from + MATERIAL_BYTES].copy_from_slice(bytes_of(&floats));
+    if state.material_low >= state.material_high {
+        state.material_low = row;
+        state.material_high = row + 1;
+    } else {
+        state.material_low = state.material_low.min(row);
+        state.material_high = state.material_high.max(row + 1);
+    }
+}
+
+/// Writes view row `view`'s record into the scratch.
+fn write_view(state: &mut SceneState, c: &Columns<'_>, view: usize) {
+    let projection = c.view_projection[view];
+    let prev = c.view_prev[view];
+    let matrix = c.view_matrix[view];
+    let values = ViewValues {
+        view_projection: projection,
+        // a host that has not written it: a still camera
+        prev_view_projection: if prev.iter().all(|&value| value == 0.0) {
+            projection
+        } else {
+            prev
+        },
+        view: matrix,
+        jitter: c.view_jitter[view],
+        prev_jitter: c.view_prev_jitter[view],
+        eye: eye_of(&matrix),
+        // a left-handed view that is not a mirror (Babylon's `vEyePosition.w`)
+        eye_w: -1.0,
+    };
+    let mut floats = [0.0f32; VIEW_BYTES / 4];
+    values.write(&mut floats);
+    let from = view * UNIFORM_STRIDE as usize;
+    state.views[from..from + VIEW_BYTES].copy_from_slice(bytes_of(&floats));
+    state.view_rows = state.view_rows.max(view as u32 + 1);
+}
+
+/// Packs the instances `first..first + count` of the streams that view bit `bit` sees (every one with `bit` 0) into
+/// instance records from `state.instance_count` on, with the geometry flags `flags`. Returns the first record, how many
+/// were packed, and which kinds of handedness they have.
+fn pack(
+    state: &mut SceneState,
+    c: &Columns<'_>,
+    first: u32,
+    count: u32,
+    bit: u32,
+    flags: u32,
+) -> (u32, u32, u8) {
+    const WORDS: usize = INSTANCE_STRIDE / 4;
+    let start = state.instance_count;
+    let room = (state.instances.len() / WORDS) as u32;
+    let first = first as usize;
+    let end = (first + count as usize).min(c.inst_world.len());
+    let mut kinds = 0u8;
+    for entry in first.min(end)..end {
+        if bit != 0 {
+            let row = c.inst_row[entry] as usize;
+            if c.vis_mask.get(row).is_none_or(|mask| mask & bit == 0) {
+                continue;
+            }
+        }
+        if state.instance_count == room {
+            break;
+        }
+        let world = &c.inst_world[entry];
+        kinds |= if mirrors(world) { MIRRORED } else { PLAIN };
+        let at = state.instance_count as usize * WORDS;
+        let out: &mut [u32; WORDS] = (&mut state.instances[at..at + WORDS]).try_into().unwrap();
+        render_shader::geometry::write_instance(world, &c.inst_prev[entry], flags, out);
+        state.instance_count += 1;
+    }
+    (start, state.instance_count - start, kinds)
+}
+
+/// The variant bits of `MATERIAL_TEXTURES`' maps that `maps` holds (bit `t`: texture `t`).
+fn map_bits(maps: u8) -> u16 {
+    let mut bits = 0;
+    for (at, texture) in MATERIAL_TEXTURES.iter().enumerate() {
+        if maps & (1 << at) != 0 {
+            bits |= texture.variant;
+        }
+    }
+    bits
+}
+
+/// A key's local value but the generation and a pass's own bits: the canonical variant of `variant` with the maps
+/// `maps`, and `handed`.
+fn local_of(variant: u16, maps: u8, handed: u32) -> u32 {
+    u32::from(GeometryVariant::new(variant | map_bits(maps)).bits()) | handed
+}
+
+/// Plans the draws of one geometry pass row (`pass`, of view `view`) into the state's lists.
+fn plan_pass(
+    state: &mut SceneState,
+    frame: &FrameContext,
+    c: &Columns<'_>,
+    pass: usize,
+    view: usize,
+) {
+    let span = frame.batch.spans().get(pass).copied().unwrap_or_default();
+    let bit = if (view as u32) < frame.cull.views {
+        1u32 << view
+    } else {
+        0
+    };
+    let ranges = span.first_range as usize..(span.first_range + span.ranges) as usize;
+    for range in ranges {
+        let (Some(&batch), Some(&first), Some(&count)) = (
+            c.range_batch.get(range),
+            c.range_first.get(range),
+            c.range_count.get(range),
+        ) else {
+            continue;
+        };
+        let batch = batch as usize;
+        if count == 0 || batch == 0 || batch >= c.batch_mesh.len() {
+            continue;
+        }
+        let mesh_handle = c.batch_mesh[batch];
+        let mesh_row = index_of(mesh_handle) as usize;
+        if mesh_row == 0 || mesh_row >= c.mesh_layout.len() {
+            continue;
+        }
+        let layout = c.mesh_layout[mesh_row];
+        if mesh_vertex_layout::stride(layout).is_none() {
+            continue;
+        }
+        let mut of_mesh = 0u16;
+        if mesh_vertex_layout::has_normal(layout) {
+            of_mesh |= GeometryVariant::NORMAL;
+        }
+        if mesh_vertex_layout::has_uv(layout) {
+            of_mesh |= GeometryVariant::UV;
+        }
+        // the vertex colours' bytes are in the buffer whether or not the material reads them
+        let colour_bytes = if mesh_vertex_layout::has_color(layout) {
+            KEY_COLOUR_BYTES
+        } else {
+            0
+        };
+        let index_u32 = c.mesh_index_format[mesh_row] == mesh_index_format::U32;
+        let material_base = index_of(c.batch_material[batch]);
+        let material_count = u32::from(c.batch_material_count[batch]).max(1);
+        let submesh_first = c.batch_submesh_first[batch] as usize;
+        // the range's records, once packed, and the geometry flags they carry
+        let mut packed: Option<(u32, u32, u8, u32)> = None;
+        for submesh in submesh_first..submesh_first + c.batch_submesh_count[batch] as usize {
+            let (Some(&index_start), Some(&index_count), Some(&slot)) = (
+                c.submesh_start.get(submesh),
+                c.submesh_count.get(submesh),
+                c.submesh_slot.get(submesh),
+            ) else {
+                continue;
+            };
+            if index_count == 0 {
+                continue;
+            }
+            let mut material = 0u32;
+            if material_base != 0 && u32::from(slot) < material_count {
+                let row = material_base + u32::from(slot);
+                if (row as usize) < c.material_flags.len() {
+                    material = row;
+                }
+            }
+            let mut variant = of_mesh;
+            let mut flags = 0u32;
+            let mut maps = 0u8;
+            let mut needs_base = false;
+            if material != 0 {
+                let at = material as usize;
+                let surface = c.material_surface[at];
+                if (surface != material_surface::OPAQUE && surface != material_surface::CUTOUT)
+                    || c.material_surface_flags[at] & surface_flags::CORE_COMPOSES == 0
+                {
+                    continue;
+                }
+                if surface == material_surface::CUTOUT {
+                    variant |= GeometryVariant::CUTOUT;
+                }
+                if c.material_flags[at] & material_flags::DOUBLE_SIDED != 0 {
+                    variant |= GeometryVariant::TWO_SIDED;
+                }
+                flags = u32::from(c.material_geometry_flags[at]);
+                if c.material_surface_flags[at] & surface_flags::NORMAL_MAP_GREEN_DOWN != 0 {
+                    variant |= GeometryVariant::NORMAL_MAP_GREEN_DOWN;
+                }
+                // the mesh's colours multiply the base colour where the material says so (Babylon's VERTEXCOLOR)
+                if colour_bytes != 0
+                    && c.material_surface_flags[at] & surface_flags::VERTEX_COLOR != 0
+                {
+                    variant |= GeometryVariant::VERTEX_COLOR;
+                }
+                // the maps the row's last binding bound, of the textures it still names
+                maps = state.material_maps.get(at).copied().unwrap_or(0);
+                for (texture, handles) in c.material_textures.iter().enumerate() {
+                    if handles.get(at).is_none_or(|&handle| handle == 0) {
+                        maps &= !(1 << texture);
+                    }
+                }
+                // a cutout reads its alpha from its base colour texture: it is planned with it, and drawn only when
+                // it is bound (`follow_bindings`)
+                needs_base = surface == material_surface::CUTOUT
+                    && variant & GeometryVariant::UV != 0
+                    && c.material_textures[0]
+                        .get(at)
+                        .is_some_and(|&handle| handle != 0);
+                if needs_base {
+                    maps |= BASE_MAP;
+                }
+            }
+            // the records: this range's, packed again only for a submesh whose geometry flags differ
+            let (first_instance, instances, kinds) = match packed {
+                Some((start, packed_count, kinds, packed_flags)) if packed_flags == flags => {
+                    (start, packed_count, kinds)
+                }
+                _ => {
+                    let (start, packed_count, kinds) = pack(state, c, first, count, bit, flags);
+                    packed = Some((start, packed_count, kinds, flags));
+                    (start, packed_count, kinds)
+                }
+            };
+            if instances == 0 {
+                continue;
+            }
+            write_material(state, frame, material);
+            let split = if kinds == PLAIN | MIRRORED {
+                KEY_SPLIT
+            } else {
+                0
+            };
+            for kind in [PLAIN, MIRRORED] {
+                if kinds & kind == 0 || state.draws.len() == state.draws.capacity() {
+                    continue;
+                }
+                let handed = colour_bytes | split | if kind == MIRRORED { KEY_MIRRORED } else { 0 };
+                state.draws.push(Draw {
+                    mesh_row: mesh_row as u32,
+                    mesh_handle,
+                    index_u32,
+                    index_start,
+                    index_count,
+                    first_instance,
+                    instances,
+                    material,
+                    variant,
+                    handed,
+                    maps,
+                    needs_base,
+                });
+            }
+        }
+    }
+}
+
+/// Plans the frame's draws once, for both scene passes (no device, no pipeline): for each view with a geometry pass
+/// row, its draws ([`plan_pass`]) when it wants geometry targets, and its record. Allocates nothing. A frame with no
+/// surface size plans nothing.
+pub fn plan(state: &mut SceneState, graph: &GraphState, frame: &FrameContext) {
+    state.draws.clear();
+    state.view_draws.clear();
+    state.view_rows = 0;
+    state.instance_count = 0;
+    state.material_low = 0;
+    state.material_high = 0;
+    state.serial = state.serial.wrapping_add(1).max(1);
+    let size = graph.surface_size();
+    if size.contains(&0) {
+        return;
+    }
+    let Some(rows) = Rows::of(frame) else {
+        return;
+    };
+    let c = columns(&rows);
+    for pass in 0..c.pass_kind.len() {
+        if c.pass_kind[pass] != pass_kind::GEOMETRY {
+            continue;
+        }
+        let view = usize::from(c.pass_view[pass]);
+        if view >= c.view_targets.len()
+            || state.view_draws.len() == state.view_draws.capacity()
+            || (view + 1) * UNIFORM_STRIDE as usize > state.views.len()
+        {
+            continue;
+        }
+        let Some(rect) = view_pixels(c.view_rect[view], size) else {
+            continue;
+        };
+        let geometry = c.view_targets[view] != 0;
+        let first = state.draws.len() as u32;
+        if geometry {
+            write_view(state, &c, view);
+            plan_pass(state, frame, &c, pass, view);
+        }
+        state.view_draws.push(ViewDraws {
+            view: view as u32,
+            rect,
+            first,
+            count: state.draws.len() as u32 - first,
+            geometry,
+            far: c.view_far[view],
+        });
+    }
+}
+
+/// Makes the layouts on `frame`'s device the first time a scene pass draws on it (a new generation, whose keys the
+/// passes ask for from the next frame). The ids of the device before are dead with it: nothing is destroyed here.
+fn attach<D: Device>(state: &mut SceneState, frame: &mut CoreFrame<'_, D>) -> Status {
+    let epoch = frame.device.epoch();
+    if state.epoch == epoch {
+        return Status::Ok;
+    }
+    let view_entries = [BindGroupLayoutEntry {
+        binding: bind::VIEW,
+        visibility: shader_stage::VERTEX | shader_stage::FRAGMENT,
+        ty: BindingType::UniformBuffer {
+            dynamic_offset: true,
+            min_size: VIEW_BYTES as u64,
+        },
+    }];
+    let texture = BindingType::Texture {
+        sample: TextureSampleType::Float { filterable: true },
+        dimension: TextureViewDimension::D2,
+        multisampled: false,
+    };
+    let mut material_entries = [BindGroupLayoutEntry {
+        binding: bind::MATERIAL,
+        visibility: shader_stage::VERTEX | shader_stage::FRAGMENT,
+        ty: BindingType::UniformBuffer {
+            dynamic_offset: true,
+            min_size: MATERIAL_BYTES as u64,
+        },
+    }; 1 + 2 * MATERIAL_TEXTURES.len()];
+    for (at, held) in MATERIAL_TEXTURES.iter().enumerate() {
+        material_entries[1 + 2 * at] = BindGroupLayoutEntry {
+            binding: held.binding,
+            visibility: shader_stage::FRAGMENT,
+            ty: texture,
+        };
+        material_entries[2 + 2 * at] = BindGroupLayoutEntry {
+            binding: held.sampler,
+            visibility: shader_stage::FRAGMENT,
+            ty: BindingType::Sampler(SamplerBinding::Filtering),
+        };
+    }
+    let instance_entries = [BindGroupLayoutEntry {
+        binding: bind::INSTANCES,
+        visibility: shader_stage::VERTEX,
+        ty: BindingType::StorageBuffer {
+            read_only: true,
+            dynamic_offset: false,
+            min_size: INSTANCE_STRIDE as u64,
+        },
+    }];
+    let mut layouts = [BindGroupLayoutId::NULL; 3];
+    for (at, (label, entries)) in [
+        ("gbuffer/layout/view", &view_entries[..]),
+        ("gbuffer/layout/material", &material_entries[..]),
+        ("gbuffer/layout/instances", &instance_entries[..]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        match frame
+            .device
+            .bind_group_layout_create(&BindGroupLayoutDesc { label, entries })
+        {
+            Ok(layout) => layouts[at] = layout,
+            Err(_) => {
+                for made in &layouts[..at] {
+                    frame.device.bind_group_layout_destroy(*made);
+                }
+                return Status::Device;
+            }
+        }
+    }
+    state.epoch = epoch;
+    state.layouts = layouts;
+    // the textures are made again on this device: none is bound until the table says so
+    state.material_maps.fill(0);
+    state.view_buffer = None;
+    state.material_buffer = None;
+    state.instance_buffer = None;
+    state.held = Held::default();
+    state.generation = if state.generation + 1 >= GENERATIONS {
+        1
+    } else {
+        state.generation + 1
+    };
+    Status::Ok
+}
+
+/// `held`, or a buffer of `bytes` from the pool when it holds fewer (the one held given back).
+fn buffer<D: Device>(
+    frame: &mut CoreFrame<'_, D>,
+    held: Option<PooledBuffer>,
+    feature: &'static str,
+    bytes: u64,
+    usage: u32,
+    held_bytes: &mut u64,
+) -> Option<PooledBuffer> {
+    if let Some(buffer) = held {
+        if *held_bytes >= bytes {
+            return Some(buffer);
+        }
+        frame.gpu.buffer_release(buffer);
+    }
+    // the records are the geometry template's: labelled as the geometry pass's
+    let label = Label::new(keys::Pass::Gbuffer.name(), feature, "scene");
+    let made = frame
+        .gpu
+        .buffer(frame.device, label, bytes, usage | buffer_usage::COPY_DST)
+        .ok()?;
+    *held_bytes = bytes;
+    Some(made)
+}
+
+/// What the device buffers hold, in bytes.
+#[derive(Clone, Copy, Debug, Default)]
+struct Held {
+    views: u64,
+    materials: u64,
+    instances: u64,
+}
+
+/// The buffers at the sizes [`reserve`] asked for, this frame's records in them, and the view's and the instances'
+/// bind groups (a material row's is [`bind_materials`]').
+fn upload<D: Device>(
+    state: &mut SceneState,
+    frame: &mut CoreFrame<'_, D>,
+) -> Option<[BindGroupId; 2]> {
+    let stride = u64::from(UNIFORM_STRIDE);
+    let mut held = state.held;
+    // a buffer is made again, larger, when the capacities grew
+    let views = buffer(
+        frame,
+        state.view_buffer.take(),
+        "views",
+        u64::from(state.want_views) * stride,
+        buffer_usage::UNIFORM,
+        &mut held.views,
+    )?;
+    state.view_buffer = Some(views);
+    let materials = buffer(
+        frame,
+        state.material_buffer.take(),
+        "materials",
+        u64::from(state.want_materials) * stride,
+        buffer_usage::UNIFORM,
+        &mut held.materials,
+    )?;
+    state.material_buffer = Some(materials);
+    let instances = buffer(
+        frame,
+        state.instance_buffer.take(),
+        "instances",
+        u64::from(state.want_instances) * INSTANCE_STRIDE as u64,
+        buffer_usage::STORAGE,
+        &mut held.instances,
+    )?;
+    state.instance_buffer = Some(instances);
+    state.held = held;
+
+    let device = &mut *frame.device;
+    let view_bytes = state.view_rows as usize * UNIFORM_STRIDE as usize;
+    let material_from = state.material_low as usize * UNIFORM_STRIDE as usize;
+    let material_to = state.material_high as usize * UNIFORM_STRIDE as usize;
+    let instance_words = state.instance_count as usize * (INSTANCE_STRIDE / 4);
+    let written = (view_bytes == 0
+        || device
+            .buffer_write(views.id, 0, &state.views[..view_bytes])
+            .is_ok())
+        && (material_to <= material_from
+            || device
+                .buffer_write(
+                    materials.id,
+                    material_from as u64,
+                    &state.materials[material_from..material_to],
+                )
+                .is_ok())
+        && (instance_words == 0
+            || device
+                .buffer_write(
+                    instances.id,
+                    0,
+                    bytes_of(&state.instances[..instance_words]),
+                )
+                .is_ok());
+    if !written {
+        return None;
+    }
+
+    let label = |feature| Label::new(keys::Pass::Gbuffer.name(), feature, "scene");
+    let view_group = frame
+        .gpu
+        .bind_group(
+            frame.device,
+            label("view"),
+            state.layouts[0],
+            &[BindEntry {
+                binding: bind::VIEW,
+                resource: BindingResource::Buffer {
+                    buffer: views.id,
+                    offset: 0,
+                    size: VIEW_BYTES as u64,
+                },
+                generation: views.generation,
+            }],
+        )
+        .ok()?;
+    let instance_group = frame
+        .gpu
+        .bind_group(
+            frame.device,
+            label("instances"),
+            state.layouts[2],
+            &[BindEntry {
+                binding: bind::INSTANCES,
+                resource: BindingResource::Buffer {
+                    buffer: instances.id,
+                    offset: 0,
+                    size: 0,
+                },
+                generation: instances.generation,
+            }],
+        )
+        .ok()?;
+    Some([view_group, instance_group])
+}
+
+/// Material row `row`'s group: its uniform record (read at the row's dynamic offset) in `materials`, and for each of its
+/// four textures what the texture table binds for its handle and its `sampler` bits; with the maps bound (bit `t`:
+/// texture `t` is the row's own, whole). Row 0, the default material, binds the fallbacks. `None` when the device
+/// refused a fallback, a sampler or the group.
+fn bind_material<D: Device>(
+    state: &SceneState,
+    frame: &mut CoreFrame<'_, D>,
+    materials: PooledBuffer,
+    row: usize,
+) -> Option<(BindGroupId, u8)> {
+    let (handles, sampler) = if row == 0 {
+        ([0u32; 4], 0u32)
+    } else {
+        let table = frame.frame.scene.materials();
+        // SAFETY: as `columns`'; the row is one `plan_pass` took inside the table.
+        unsafe {
+            (
+                [
+                    *table.column(Material::base_color_texture).get(row)?,
+                    *table.column(Material::normal_texture).get(row)?,
+                    *table.column(Material::metal_rough_texture).get(row)?,
+                    *table.column(Material::emissive_texture).get(row)?,
+                ],
+                u32::from(*table.column(Material::sampler).get(row)?),
+            )
+        }
+    };
+    let mut entries = [BindEntry {
+        binding: bind::MATERIAL,
+        resource: BindingResource::Buffer {
+            buffer: materials.id,
+            offset: 0,
+            size: MATERIAL_BYTES as u64,
+        },
+        generation: materials.generation,
+    }; 1 + 2 * MATERIAL_TEXTURES.len()];
+    let mut maps = 0u8;
+    for (at, texture) in MATERIAL_TEXTURES.iter().enumerate() {
+        let bound = frame
+            .gpu
+            .material_binding(frame.device, at as u32, handles[at], sampler)
+            .ok()?;
+        if bound.textured {
+            maps |= 1 << at;
+        }
+        entries[1 + 2 * at] = BindEntry {
+            binding: texture.binding,
+            resource: BindingResource::TextureView(bound.view),
+            generation: bound.generation,
+        };
+        // the table makes a sampler once a device: the layouts' generation steps with the device
+        entries[2 + 2 * at] = BindEntry {
+            binding: texture.sampler,
+            resource: BindingResource::Sampler(bound.sampler),
+            generation: state.generation,
+        };
+    }
+    let label = Label::new(keys::Pass::Gbuffer.name(), "material", "scene");
+    let group = frame
+        .gpu
+        .bind_group(frame.device, label, state.layouts[1], &entries)
+        .ok()?;
+    Some((group, maps))
+}
+
+/// Binds each material row the frame draws, once ([`bind_material`]: from the context's cache, so a group is made only
+/// when a texture's view changed), and keeps the maps it bound for the next [`plan`]. A row the device refused keeps a
+/// null group (its draws are skipped). Allocates nothing.
+fn bind_materials<D: Device>(state: &mut SceneState, frame: &mut CoreFrame<'_, D>) {
+    let Some(materials) = state.material_buffer else {
+        return;
+    };
+    for at in 0..state.draws.len() {
+        let row = state.draws[at].material as usize;
+        if row >= state.material_bound.len() || state.material_bound[row] == state.serial {
+            continue;
+        }
+        state.material_bound[row] = state.serial;
+        match bind_material(state, frame, materials, row) {
+            Some((group, maps)) => {
+                state.material_groups[row] = group;
+                state.material_maps[row] = maps;
+            }
+            None => state.material_groups[row] = BindGroupId::NULL,
+        }
+    }
+}
+
+/// What both scene passes draw with, once a frame (the first of them to execute calls it; the second finds it done):
+/// the layouts on this device ([`attach`]), the records uploaded and the view's and instances' groups ([`upload`]),
+/// each material row drawn bound ([`bind_materials`]). [`Status::Device`] when the device refused something.
+pub(super) fn prepare<D: Device>(state: &mut SceneState, frame: &mut CoreFrame<'_, D>) -> Status {
+    if state.prepared == state.serial {
+        return if state.groups.is_some() {
+            Status::Ok
+        } else {
+            Status::Device
+        };
+    }
+    state.prepared = state.serial;
+    state.groups = None;
+    if attach(state, frame) != Status::Ok {
+        return Status::Device;
+    }
+    let Some(groups) = upload(state, frame) else {
+        return Status::Device;
+    };
+    bind_materials(state, frame);
+    state.groups = Some(groups);
+    Status::Ok
+}
+
+/// Follows this frame's bindings with a pass's `slots` (one a draw, asked for in its `setup` with the generation
+/// `asked`): every slot none when the layouts are of a newer generation than the one asked with (a device attached
+/// since: those keys name the layouts before); a cutout draw whose base colour texture is not bound none (skipped and
+/// counted when resolved); a draw planned with other maps than its row binds now takes the key of what is bound
+/// (`slot_of(local, planned slot)`, the pass's key of that local value asked for with the planned slot as its
+/// fallback), so the frame a texture is whole it draws textured when that pipeline is ready and with the planned one
+/// until then. Allocates nothing.
+pub(super) fn follow_bindings(
+    state: &SceneState,
+    asked: u32,
+    slots: &mut [u32],
+    mut slot_of: impl FnMut(u32, u32) -> u32,
+) {
+    if asked != state.generation {
+        slots.fill(NO_SLOT);
+        return;
+    }
+    for (draw, slot) in state.draws.iter().zip(slots.iter_mut()) {
+        let maps = state
+            .material_maps
+            .get(draw.material as usize)
+            .copied()
+            .unwrap_or(0);
+        if draw.needs_base && maps & BASE_MAP == 0 {
+            // a cutout with the white fallback for its alpha would draw as a solid card: skipped, counted
+            *slot = NO_SLOT;
+            continue;
+        }
+        if maps == draw.maps || *slot == NO_SLOT {
+            continue;
+        }
+        let bound = local_of(draw.variant, maps, draw.handed);
+        if bound != draw.planned() {
+            let followed = slot_of(bound, *slot);
+            if followed != NO_SLOT {
+                *slot = followed;
+            }
+        }
+    }
+}
+
+/// The vertex buffer of a key's `variant` and colour bytes (`colour`): its stride and its attributes, written into
+/// `out`, and how many. The buffer is `render_abi`'s `mesh_vertex_layout`: 32-bit floats interleaved as the position,
+/// the normal, one UV set and the colour, each present or not (the variant's `NORMAL` and `UV` are the mesh's own), so
+/// the stride is the layout's whatever the variant reads; the colour (location 3) is an attribute only of a variant
+/// with [`GeometryVariant::VERTEX_COLOR`], else its bytes are stepped over.
+pub(super) fn vertex_layout(
+    variant: GeometryVariant,
+    colour: bool,
+    out: &mut [VertexAttribute; 4],
+) -> (u32, usize) {
+    use render_shader::geometry::location;
+    let normal = variant.has(GeometryVariant::NORMAL);
+    let uv = variant.has(GeometryVariant::UV);
+    let mut layout = 0u16;
+    if uv {
+        layout |= mesh_vertex_layout::POSITION_UV;
+    }
+    if normal {
+        layout |= mesh_vertex_layout::POSITION_NORMAL;
+    }
+    if colour {
+        layout |= mesh_vertex_layout::POSITION_COLOR;
+    }
+    let stride = mesh_vertex_layout::stride(layout).unwrap_or(12);
+    out[0] = VertexAttribute {
+        location: location::POSITION,
+        offset: 0,
+        format: VertexFormat::Float32x3,
+    };
+    let (mut count, mut offset) = (1, 12u32);
+    if normal {
+        out[count] = VertexAttribute {
+            location: location::NORMAL,
+            offset,
+            format: VertexFormat::Float32x3,
+        };
+        count += 1;
+        offset += 12;
+    }
+    if uv {
+        out[count] = VertexAttribute {
+            location: location::UV,
+            offset,
+            format: VertexFormat::Float32x2,
+        };
+        count += 1;
+        offset += 8;
+    }
+    if colour && variant.has(GeometryVariant::VERTEX_COLOR) {
+        out[count] = VertexAttribute {
+            location: location::COLOUR,
+            offset,
+            format: VertexFormat::Float32x4,
+        };
+        count += 1;
+    }
+    (stride, count)
+}
+
+/// The front face, cull mode and vertex entry of a key's handedness bits and variant. The engine's meshes wind
+/// clockwise seen from the front in clip space (y up); the device judges the winding in framebuffer space (y down),
+/// where the same triangle is counter-clockwise. The core's targets are drawn unflipped, so a plain instance's front
+/// face is counter-clockwise (as the cascades pass's is when its target is not flipped); a mirroring matrix turns
+/// the winding. (The reference harness's first run, 2026-12-26: with the faces the other way round the pass drew
+/// back faces and culled the single-sided ground.) Both scene passes draw a variant with the same, so the colour pass's
+/// fragments meet the depth the geometry pass wrote.
+pub(super) fn raster(handed: u32, variant: GeometryVariant) -> (FrontFace, CullMode, &'static str) {
+    let front = if handed & KEY_MIRRORED != 0 {
+        FrontFace::Cw
+    } else {
+        FrontFace::Ccw
+    };
+    let cull = if variant.has(GeometryVariant::TWO_SIDED) {
+        CullMode::None
+    } else {
+        CullMode::Back
+    };
+    let entry = match (handed & KEY_SPLIT != 0, handed & KEY_MIRRORED != 0) {
+        (false, _) => entry::VERTEX_ALL,
+        (true, false) => entry::VERTEX_PLAIN,
+        (true, true) => entry::VERTEX_MIRRORED,
+    };
+    (front, cull, entry)
+}
+
+/// A key's handedness, as its label's feature.
+pub(super) fn feature(handed: u32) -> &'static str {
+    match (handed & KEY_SPLIT != 0, handed & KEY_MIRRORED != 0) {
+        (false, false) => "all",
+        (false, true) => "mirrored",
+        (true, false) => "split-plain",
+        (true, true) => "split-mirrored",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{eye_of, vertex_layout};
+    use alloc::vec::Vec;
+    use render_abi::tables::mesh_vertex_layout;
+    use render_device::{VertexAttribute, VertexFormat};
+    use render_shader::geometry::GeometryVariant;
+
+    #[test]
+    fn every_vertex_layout_has_its_stride_and_offsets_and_the_colour_only_where_the_variant_reads_it(
+    ) {
+        // (layout, the attributes' locations and offsets) with the variant reading the colour where there is one
+        let all = [
+            (mesh_vertex_layout::POSITION, 12, &[(0, 0)][..]),
+            (mesh_vertex_layout::POSITION_UV, 20, &[(0, 0), (2, 12)][..]),
+            (
+                mesh_vertex_layout::POSITION_NORMAL,
+                24,
+                &[(0, 0), (1, 12)][..],
+            ),
+            (
+                mesh_vertex_layout::POSITION_NORMAL_UV,
+                32,
+                &[(0, 0), (1, 12), (2, 24)][..],
+            ),
+            (
+                mesh_vertex_layout::POSITION_COLOR,
+                28,
+                &[(0, 0), (3, 12)][..],
+            ),
+            (
+                mesh_vertex_layout::POSITION_UV_COLOR,
+                36,
+                &[(0, 0), (2, 12), (3, 20)][..],
+            ),
+            (
+                mesh_vertex_layout::POSITION_NORMAL_COLOR,
+                40,
+                &[(0, 0), (1, 12), (3, 24)][..],
+            ),
+            (
+                mesh_vertex_layout::POSITION_NORMAL_UV_COLOR,
+                48,
+                &[(0, 0), (1, 12), (2, 24), (3, 32)][..],
+            ),
+        ];
+        let blank = VertexAttribute {
+            location: 99,
+            offset: 0,
+            format: VertexFormat::Float32,
+        };
+        for (layout, stride, want) in all {
+            assert_eq!(mesh_vertex_layout::stride(layout), Some(stride));
+            let colour = mesh_vertex_layout::has_color(layout);
+            let mut bits = 0;
+            if mesh_vertex_layout::has_normal(layout) {
+                bits |= GeometryVariant::NORMAL;
+            }
+            if mesh_vertex_layout::has_uv(layout) {
+                bits |= GeometryVariant::UV;
+            }
+            for reads in [true, false] {
+                let variant = GeometryVariant::new(if reads && colour {
+                    bits | GeometryVariant::VERTEX_COLOR
+                } else {
+                    bits
+                });
+                let mut out = [blank; 4];
+                let (got_stride, count) = vertex_layout(variant, colour, &mut out);
+                assert_eq!(got_stride, stride, "layout {layout}");
+                let got: Vec<(u32, u32)> = out[..count]
+                    .iter()
+                    .map(|a| (a.location, a.offset))
+                    .collect();
+                // without the variant's colour, its bytes are stepped over: the same stride, no location 3
+                let expect: Vec<(u32, u32)> = want
+                    .iter()
+                    .copied()
+                    .filter(|&(location, _)| reads || location != 3)
+                    .collect();
+                assert_eq!(got, expect, "layout {layout}, reads {reads}");
+                for a in &out[..count] {
+                    let format = match a.location {
+                        0 | 1 => VertexFormat::Float32x3,
+                        2 => VertexFormat::Float32x2,
+                        _ => VertexFormat::Float32x4,
+                    };
+                    assert_eq!(a.format, format);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_eye_of_a_view_matrix_is_the_cameras_position() {
+        // a camera at (1, 2, 3) looking along +Z: world to view is a translation by (-1, -2, -3)
+        let mut view = [0.0f32; 16];
+        view[0] = 1.0;
+        view[5] = 1.0;
+        view[10] = 1.0;
+        view[15] = 1.0;
+        view[12] = -1.0;
+        view[13] = -2.0;
+        view[14] = -3.0;
+        assert_eq!(eye_of(&view), [1.0, 2.0, 3.0]);
+    }
+}

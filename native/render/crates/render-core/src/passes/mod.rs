@@ -50,6 +50,7 @@ mod gbuffer;
 mod geometry;
 mod present;
 mod rect;
+mod scene;
 mod shader;
 mod sources;
 mod tonemap;
@@ -77,6 +78,7 @@ pub struct PassesState {
     geometry: geometry::Geometry,
     source: shader::Source,
     cascades: cascades::Cascades,
+    scene: scene::SceneState,
     gbuffer: gbuffer::GbufferState,
     colour: colour::ColourState,
     tonemap: tonemap::TonemapState,
@@ -164,10 +166,13 @@ pub fn execute_core_frame<D: Device>(
     tonemap::begin(&mut state.tonemap, graph, gpu, device);
     graph::begin(graph, frame);
     let pipelines = &mut pipeline.pipelines;
+    scene::plan(&mut state.scene, graph, frame);
     for pass in CORE_FRAME {
         match pass {
-            Pass::Gbuffer => gbuffer::setup(&mut state.gbuffer, graph, frame, pipelines),
-            Pass::Colour => colour::setup(&mut state.colour, graph, frame, pipelines),
+            Pass::Gbuffer => {
+                gbuffer::setup(&mut state.gbuffer, &state.scene, graph, frame, pipelines)
+            }
+            Pass::Colour => colour::setup(&mut state.colour, &state.scene, graph, frame, pipelines),
             Pass::Tonemap => tonemap::setup(&mut state.tonemap, graph, frame, pipelines),
             Pass::Present => present::setup(&mut state.present, graph, frame, pipelines),
             Pass::Cascades => {}
@@ -183,6 +188,7 @@ pub fn execute_core_frame<D: Device>(
 
     let PassesState {
         geometry,
+        scene,
         gbuffer,
         colour,
         tonemap,
@@ -201,8 +207,8 @@ pub fn execute_core_frame<D: Device>(
     let mut first = Status::Ok;
     for pass in CORE_FRAME {
         let status = match pass {
-            Pass::Gbuffer => gbuffer::execute(gbuffer, &mut context),
-            Pass::Colour => colour::execute(colour, &mut context),
+            Pass::Gbuffer => gbuffer::execute(gbuffer, scene, &mut context),
+            Pass::Colour => colour::execute(colour, scene, &mut context),
             Pass::Tonemap => tonemap::execute(tonemap, &mut context),
             Pass::Present => present::execute(present, &mut context),
             Pass::Cascades => Status::Ok,
@@ -229,6 +235,9 @@ pub struct PassesOut {
 /// Grows the command and upload scratch to `capacities`. The only place the passes allocate in a frame.
 pub fn reserve(state: &mut PassesState, capacities: &Capacities) -> Status {
     let mut status = state.cascades.reserve(capacities);
+    if status.is_ok() {
+        status = scene::reserve(&mut state.scene, capacities);
+    }
     for pass in CORE_FRAME {
         if !status.is_ok() {
             break;
@@ -403,7 +412,7 @@ mod tests {
     use render_device::Device;
     use render_null::{MadeKind, NullDevice};
 
-    use super::{colour, gbuffer, mesh_alloc, mesh_commit, present, tonemap};
+    use super::{colour, gbuffer, mesh_alloc, mesh_commit, present, scene, tonemap};
     use crate::graph::GraphState;
     use crate::pipeline::Pipelines;
     use crate::scene::handles::handle;
@@ -451,10 +460,20 @@ mod tests {
     #[test]
     fn each_pass_is_given_the_pipelines_in_its_setup() {
         // A pass asks for a key in `setup`, before `pipeline::service`, so the device is asked the same frame.
-        let _: fn(&mut gbuffer::GbufferState, &mut GraphState, &FrameContext, &mut Pipelines) =
-            gbuffer::setup;
-        let _: fn(&mut colour::ColourState, &mut GraphState, &FrameContext, &mut Pipelines) =
-            colour::setup;
+        let _: fn(
+            &mut gbuffer::GbufferState,
+            &scene::SceneState,
+            &mut GraphState,
+            &FrameContext,
+            &mut Pipelines,
+        ) = gbuffer::setup;
+        let _: fn(
+            &mut colour::ColourState,
+            &scene::SceneState,
+            &mut GraphState,
+            &FrameContext,
+            &mut Pipelines,
+        ) = colour::setup;
         let _: fn(&mut tonemap::TonemapState, &mut GraphState, &FrameContext, &mut Pipelines) =
             tonemap::setup;
         let _: fn(&mut present::PresentState, &mut GraphState, &FrameContext, &mut Pipelines) =
