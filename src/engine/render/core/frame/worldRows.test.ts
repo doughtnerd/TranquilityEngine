@@ -31,7 +31,7 @@ import { NO_VIS_SLOT } from "../MeshWriter";
 import { CoreSurface } from "./CoreSurface";
 import { registerRowWriter, type RowWriter } from "./hooks";
 import { coreVisibility } from "./visibilityAnswer";
-import { worldRows } from "./worldRows";
+import "./parts";
 
 /** Just enough DOM for a surface in Node (as `coreFrameWorld.test.ts`): an 800 × 450 CSS canvas at ratio 1. */
 function fakeDom(): HTMLElement {
@@ -64,11 +64,12 @@ beforeEach(async () => {
   Assets.addSource(Assets.fromObject({ "s.json": { format: "myco.scene@1", nodes: [] } }));
   await Engine.create({ headless: true });
   await SceneManager.load("s.json");
-  // The F3 writer as `hooks.ts` registers it, its context's host kept; and a writer after it that keeps the summary.
+  // The F3 writer is the engine's registration (`parts.ts`, imported above as the engine imports it); this one keeps
+  // its context's host, and the one after it the summary.
   unregister = [
-    registerRowWriter(() => (context) => {
+    registerRowWriter(() => (context): RowWriter => {
       host = context.host;
-      return worldRows(context);
+      return { sync() {} };
     }),
     registerRowWriter(() => (): RowWriter => ({ sync() {}, apply: (s) => void (summary = s) })),
   ];
@@ -176,6 +177,12 @@ describe("the World's rows on the core frame (task F3)", () => {
     expect(d.levelBatch[rowOf(a) * 8]).not.toBe(d.levelBatch[rowOf(c) * 8]);
 
     // Views: the two canvas cameras in camera order (depth 0 first), revision 8's columns, a geometry pass each.
+    // The lists of the two geometry passes (the list builder under the core frame): a range a batch a pass.
+    // "map" sees every layer: the cubes' batch (a, b, behind) and the sphere's (c): 2 ranges, 4 instances.
+    // "wide" leaves layer 3 out: the cubes' batch alone: 1 range, 3 instances.
+    // `behind` is listed in both though neither camera sees it: the lists follow a view's layers and its `hidden`
+    // inputs, and nothing feeds the cull's answer into those yet (wave 3, with the geometry pass).
+    expect([summary!.rangeCount, summary!.instanceCount]).toEqual([3, 7]);
     expect([summary!.viewCount, summary!.passCount]).toEqual([2, 2]);
     const v = host!.table(VIEW), p = host!.table(PASS);
     // Nodes made at run time have no id: a camera's key is its entity's, so the two never share one.
@@ -186,7 +193,10 @@ describe("the World's rows on the core frame (task F3)", () => {
     expect([v.width[0], v.height[0], v.width[1], v.height[1]]).toEqual([400, 450, 800, 450]);
     const targets = GEOMETRY_TARGETS.VIEW_DEPTH | GEOMETRY_TARGETS.NORMAL | GEOMETRY_TARGETS.VELOCITY | GEOMETRY_TARGETS.REFLECTIVITY | GEOMETRY_TARGETS.ALBEDO;
     expect([v.geometryTargets[0], v.geometryTargets[1]]).toEqual([targets, targets]);
-    expect([v.presentSurface[0], v.presentSurface[1]]).toEqual([0, 0]);
+    // The view writer names no surface (0); the presenter (D23, registered with the engine's parts) stamps the
+    // surface's present handle into each canvas camera's row after the plan.
+    expect(v.presentSurface[0]).toBeGreaterThan(0);
+    expect(v.presentSurface[1]).toBe(v.presentSurface[0]);
     expect(Array.from(v.viewport.subarray(0, 4))).toEqual([0, 0, 1, 1]);
     // A still camera has no motion: its previous view-projection is this frame's.
     expect(Array.from(v.prevViewProjection.subarray(16, 32))).toEqual(Array.from(v.viewProjection.subarray(16, 32)));
