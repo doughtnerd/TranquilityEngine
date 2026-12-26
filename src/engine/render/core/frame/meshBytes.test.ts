@@ -54,8 +54,10 @@ describe("the core frame's mesh bytes (task F3)", () => {
     const a = mesh([0, 0, 0, 1, 0, 0, 0, 1, 0], [0, 1, 2], { normals: own });
     expect(normalsOf(a)).toBe(own);
     const b = mesh([0, 0, 0, 1, 0, 0, 0, 1, 0], [0, 1, 2]);
-    const level = { ...b, groups: [] } as MeshData; // a level sharing LOD0's positions and indices
-    expect(normalsOf(level)).toBe(normalsOf(b));
+    // A level shares LOD0's positions with indices of its own: it takes LOD0's normals (`modelVertices.ts` lines 39 to 57).
+    const first = normalsOf(b);
+    const level = { ...b, indices: new Uint32Array([0, 2, 1]) } as MeshData;
+    expect(normalsOf(level)).toBe(first);
   });
 
   it("interleaves position, normal and UV in the layout the geometry template reads", () => {

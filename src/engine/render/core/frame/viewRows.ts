@@ -1,0 +1,274 @@
+/**
+ * @internal The World's cameras as the core frame's views and geometry passes (ADR 0834; task F3,
+ * `docs/design/0827-render-core/core-frame.md` §5.4 and §3's f1), without Babylon: from the `Camera` components and the
+ * surface's pixel grid only.
+ *
+ * **Which cameras.** Every canvas camera that may draw: active and enabled, no render texture (a render-texture camera
+ * is task F27's), its node not in the editor's edit mode, at most `MAX_VIEW_REQUESTS` a frame (the ones past that
+ * are left out and said once). The surface's `CoreRenderHost.viewCamera` takes its main camera by the same test.
+ *
+ * **A frame.** Before `frame_begin` ({@link ViewRows.prepare}) it counts a view and a pass a camera into the frame's
+ * inputs and capacities, and the instances and ranges the passes may list (every drawable in every pass, every batch
+ * in every pass, as `render/babylon/coreViewRows.ts` counts them). Between `frame_begin` and `plan`
+ * ({@link ViewRows.write}) it makes one view request a camera and has the core plan them (`CoreHost.requestView`,
+ * `planViews`; `render-plan`'s `views.rs` states the rules): camera order (canvas cameras by ascending `depth`, ties
+ * in the World's order), the matrices, the drawn size, and layout revision 8's columns. The previous view-projection
+ * and jitter and the viewport are the planner's own history; this writer gives each request:
+ *
+ * - `geometryTargets`: the five targets f1 always makes (view depth, normal, velocity, reflectivity, albedo:
+ *   `wave2` plan, "From the wave's review"; blur velocity waits for the task that makes it).
+ * - `presentSurface`: 0. The surface the views are shown on is the presenter's (task D23's `present.ts`), which this
+ *   writer cannot see; the frame's present surface goes to `executeFrame` beside the plan.
+ *
+ * Then one geometry pass row a planned view (pass kind 7): the view's row, its camera's culling mask as the layers it
+ * draws, its key, every target cleared (`load_mask` 0: the geometry pass creates and clears its targets, seam T17),
+ * and the view's parameters (table 20: eye, projection, distances, layers, drawn size), which the LOD stage reads.
+ *
+ * Per frame it allocates nothing once its cameras are seen: one request object, one view record a camera slot
+ * (`visibility/views.ts`'s `cameraView` fills it again), a camera's key hashed again only when its key changed.
+ *
+ * Owned by `worldRows.ts`, which calls it from its row writer's steps; never registered on its own.
+ */
+import { fnv1aUtf16 } from "../../../core/hash";
+import type { World } from "../../../core/World";
+import { Camera } from "../../camera";
+import { renderSpace } from "../../renderOrigin";
+import type { PixelGrid } from "../../RenderSurface";
+import { viewportRectInto, type ViewportRect } from "../../viewportRect";
+import { cameraView } from "../../visibility/views";
+import type { VisibilityView } from "../../visibility/types";
+import { GEOMETRY_TARGETS, PASS, PASS_KIND_GEOMETRY, VIEW, VIEW_KIND_CAMERA, VIEW_PARAMS, VIEW_REQUEST_FLAGS } from "../abi";
+import type { CoreHost, FrameCapacities, FrameInputs } from "../CoreHost";
+import { MAX_VIEW_REQUESTS, type ViewRequest } from "../ViewRequests";
+
+/** The targets every view's geometry pass writes (see the file's header). */
+const CORE_FRAME_GEOMETRY_TARGETS = GEOMETRY_TARGETS.VIEW_DEPTH | GEOMETRY_TARGETS.NORMAL | GEOMETRY_TARGETS.VELOCITY | GEOMETRY_TARGETS.REFLECTIVITY | GEOMETRY_TARGETS.ALBEDO;
+
+/** See the file's header. One per core host and World. */
+export class ViewRows {
+  /** This frame's cameras, in the World's order (the planner orders them), and what each slot last saw. */
+  private readonly cameras: Camera[] = [];
+  private readonly views: (VisibilityView | null)[] = [];
+  private readonly keys: string[] = [];
+  private readonly entities: number[] = [];
+  private readonly hashes: number[] = [];
+  private firstView = 0;
+  private firstPass = 0;
+  /** The view rows the last plan wrote. */
+  private plannedCount = 0;
+  private warnedMany = false;
+  private warnedPlan = false;
+  private readonly rect: ViewportRect = { x: 0, y: 0, width: 1, height: 1 };
+  private readonly request: ViewRequest = {
+    keyHash: 0,
+    owner: 0,
+    target: 0,
+    post: 0,
+    layerMask: 0,
+    kind: VIEW_KIND_CAMERA,
+    projection: 0,
+    flags: 0,
+    targetWidth: 0,
+    targetHeight: 0,
+    depth: 0,
+    aspect: 0,
+    fovY: 0,
+    orthoSize: 0,
+    near: 0,
+    far: 0,
+    rect: new Float32Array(4),
+    background: new Float32Array(3),
+    world: new Float32Array(16),
+    presentSurface: 0,
+    geometryTargets: CORE_FRAME_GEOMETRY_TARGETS,
+  };
+
+  constructor(
+    private readonly host: CoreHost,
+    private readonly pixelGrid: () => PixelGrid,
+  ) {}
+
+  /** The view rows the last {@link write} had the core plan (0 before the first, or when it could not plan). */
+  get planned(): number {
+    return this.plannedCount;
+  }
+
+  /** How many cameras this frame counts (after {@link prepare}). */
+  get cameraCount(): number {
+    return this.cameras.length;
+  }
+
+  /**
+   * Before `frame_begin`: this frame's cameras, a view and a geometry pass each counted into `settings` and
+   * `capacities`, with room for `drawables` instances and `batches` ranges a pass.
+   */
+  prepare(world: World, capacities: FrameCapacities, settings: FrameInputs, drawables: number, batches: number): void {
+    const cameras = this.cameras;
+    cameras.length = 0;
+    const all = world._componentsOfType(Camera);
+    for (let i = 0; i < all.length; i++) {
+      const c = all[i]!;
+      if (!c.isActiveAndEnabled || c.targetTexture !== "" || world.inEditMode(c.gameObject.entity)) continue;
+      if (cameras.length === MAX_VIEW_REQUESTS) {
+        if (!this.warnedMany) {
+          this.warnedMany = true;
+          console.warn(`[myco] the core frame draws ${MAX_VIEW_REQUESTS} cameras a frame: the cameras past that are not drawn. Said once.`);
+        }
+        break;
+      }
+      cameras.push(c);
+    }
+    const n = cameras.length;
+    this.firstView = settings.viewCount;
+    this.firstPass = settings.passCount;
+    if (n === 0) return;
+    settings.viewCount += n;
+    settings.passCount += n;
+    capacities.views = Math.max(capacities.views, settings.viewCount);
+    capacities.passes = Math.max(capacities.passes, settings.passCount);
+    capacities.instances += drawables * n;
+    capacities.ranges += batches * n;
+  }
+
+  /** Between `frame_begin` and `plan`: the requests planned into view rows, and a geometry pass row a view. */
+  write(): void {
+    const host = this.host, cameras = this.cameras, n = cameras.length;
+    this.plannedCount = 0;
+    if (n === 0) return;
+    if (this.firstView !== 0) {
+      // The planner writes from row 0; a writer before this one took rows there.
+      this.notPlanned();
+      return;
+    }
+    const grid = this.pixelGrid();
+    const targetWidth = Math.min(0xffff, Math.max(1, Math.round(grid.width * grid.pixelRatio)));
+    const targetHeight = Math.min(0xffff, Math.max(1, Math.round(grid.height * grid.pixelRatio)));
+    const r = this.request;
+    r.targetWidth = targetWidth;
+    r.targetHeight = targetHeight;
+    for (let i = 0; i < n; i++) {
+      const c = cameras[i]!;
+      const rect = viewportRectInto(this.rect, c.viewportPosition, c.viewportSize);
+      const width = Math.max(1, Math.round(rect.width * targetWidth)), height = Math.max(1, Math.round(rect.height * targetHeight));
+      const v = (this.views[i] = cameraView(c, width, height, undefined, this.views[i] ?? null));
+      // The view's key: `cameraView`'s (the node's id), or for a node with no id (made at run time) its entity's, so
+      // two cameras never share a key and the planner's history (previous view-projection) is each camera's own.
+      const node = c.gameObject;
+      if (this.keys[i] !== v.key || this.entities[i] !== node.entity) {
+        this.keys[i] = v.key;
+        this.entities[i] = node.entity;
+        this.hashes[i] = fnv1aUtf16(node.id !== "" ? v.key : `#${node.entity}/camera`);
+      }
+      r.keyHash = this.hashes[i]!;
+      r.owner = c.gameObject.entity;
+      r.layerMask = c.cullingMask >>> 0;
+      r.projection = v.projection === "orthographic" ? 1 : 0;
+      const background = c.backgroundColor;
+      r.flags = background ? VIEW_REQUEST_FLAGS.BACKGROUND : 0;
+      if (background) {
+        const into = r.background as Float32Array;
+        into[0] = background.r;
+        into[1] = background.g;
+        into[2] = background.b;
+      }
+      r.depth = c.depth;
+      r.fovY = v.fovY;
+      r.orthoSize = v.orthoHalfHeight;
+      r.near = v.near;
+      r.far = v.far;
+      const out = r.rect as Float32Array;
+      out[0] = rect.x;
+      out[1] = rect.y;
+      out[2] = rect.width;
+      out[3] = rect.height;
+      axes(c, r.world as Float32Array);
+      if (host.requestView(r) < 0) return this.notPlanned();
+    }
+    const count = host.planViews();
+    if (count !== n) return this.notPlanned();
+    this.plannedCount = count;
+    const views = host.table(VIEW), pass = host.table(PASS), params = host.table(VIEW_PARAMS);
+    for (let row = 0; row < count; row++) {
+      const i = this.cameraAt(views.keyHash[row]!);
+      if (i < 0) continue;
+      const c = cameras[i]!, v = this.views[i]!, mask = c.cullingMask >>> 0;
+      const p = this.firstPass + row;
+      if (p < pass.kind.length) {
+        pass.kind[p] = PASS_KIND_GEOMETRY;
+        pass.which[p] = 0;
+        pass.flags[p] = 0;
+        pass.view[p] = row;
+        pass.layerMaskLo[p] = mask & 0xffff;
+        pass.layerMaskHi[p] = mask >>> 16;
+        pass.keyHash[p] = this.hashes[i]!;
+        pass.targetSlot[p] = pass.targetLayer[p] = pass.sourceSlot[p] = pass.sourceLayer[p] = 0;
+        pass.loadMask[p] = 0;
+      }
+      if (row < params.fovY.length) {
+        params.eye[row * 3] = v.position[0];
+        params.eye[row * 3 + 1] = v.position[1];
+        params.eye[row * 3 + 2] = v.position[2];
+        params.fovY[row] = v.fovY;
+        params.orthoHalfHeight[row] = v.orthoHalfHeight;
+        params.near[row] = v.near;
+        params.far[row] = v.far;
+        params.sx[row] = v.sx;
+        params.sy[row] = v.sy;
+        params.layerMask[row] = mask;
+        params.levelOffset[row] = 0;
+        params.lodParent[row] = 0;
+        params.previewGroup[row] = 0;
+        params.previewLevel[row] = 0;
+        params.targetWidth[row] = views.width[row]!;
+        params.targetHeight[row] = views.height[row]!;
+        params.owner[row] = c.gameObject.entity;
+      }
+    }
+  }
+
+  /** The host is gone, or the World let go: nothing is held. */
+  forget(): void {
+    this.cameras.length = this.views.length = this.keys.length = this.entities.length = this.hashes.length = 0;
+    this.plannedCount = 0;
+  }
+
+  /** This frame's camera whose key hashes to `hash`, or -1. */
+  private cameraAt(hash: number): number {
+    const hashes = this.hashes;
+    for (let i = 0; i < this.cameras.length; i++) if (hashes[i] === hash) return i;
+    return -1;
+  }
+
+  private notPlanned(): void {
+    this.plannedCount = 0;
+    if (this.warnedPlan) return;
+    this.warnedPlan = true;
+    console.warn("[myco] the render core did not plan the core frame's views from their cameras: the frame draws no camera. Said once.");
+  }
+}
+
+/**
+ * Camera `camera`'s placement as a view request's `world` (16 numbers, column-major, origin-relative): its node's world
+ * matrix's axes normalised (scale ignored) and its translation, as `cameraView` reads them (`visibility/views.ts`); the
+ * identity for a node with no transform.
+ */
+function axes(camera: Camera, out: Float32Array): void {
+  out.fill(0);
+  out[0] = out[5] = out[10] = out[15] = 1;
+  const node = camera.gameObject;
+  if (!node.transform) return;
+  const w = node.world, e = node.entity;
+  const m = renderSpace(w).matrix(w, e), o = e * 16;
+  for (let c = 0; c < 3; c++) {
+    const x = m[o + c * 4]!, y = m[o + c * 4 + 1]!, z = m[o + c * 4 + 2]!;
+    const l = Math.sqrt(x * x + y * y + z * z) || 1;
+    out[c * 4] = x / l;
+    out[c * 4 + 1] = y / l;
+    out[c * 4 + 2] = z / l;
+    out[c * 4 + 3] = 0;
+  }
+  out[12] = m[o + 12]!;
+  out[13] = m[o + 13]!;
+  out[14] = m[o + 14]!;
+  out[15] = 1;
+}

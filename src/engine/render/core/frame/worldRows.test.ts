@@ -1,0 +1,289 @@
+// The World's rows on the core frame's path (ADR 0834, task F3), through the surface over the core's null-device build:
+// a World with mesh renderers, two cameras and no LOD group plans with the rows this test's oracle expects, a steady
+// frame writes nothing, a moved node writes its rows' matrices alone, a destroyed renderer's rows are released, and a
+// World claimed again starts clean. The oracle is written here from the engine's components, not from the writer.
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
+import { fnv1aUtf16 } from "../../../core/hash";
+import { World } from "../../../core/World";
+import { Assets, Engine, GameObject, SceneManager } from "../../../index";
+import { meshesIfLoaded } from "../../../scene/models";
+import { Camera } from "../../camera";
+import { Graphics } from "../../Graphics";
+import { MeshRenderer } from "../../meshRenderer";
+import {
+  BATCH_FLAGS,
+  DRAWABLE,
+  DRAWABLE_FLAGS,
+  GEOMETRY_TARGETS,
+  PASS,
+  PASS_KIND_GEOMETRY,
+  TABLE_BATCH,
+  TABLE_DRAWABLE,
+  TABLE_MATERIAL,
+  TABLE_MESH,
+  TABLE_SUBMESH,
+  VIEW,
+  VIEW_FLAGS,
+  BATCH,
+} from "../abi";
+import type { CoreHost, PlanResult } from "../CoreHost";
+import { NO_VIS_SLOT } from "../MeshWriter";
+import { CoreSurface } from "./CoreSurface";
+import { registerRowWriter, type RowWriter } from "./hooks";
+import { coreVisibility } from "./visibilityAnswer";
+import { worldRows } from "./worldRows";
+
+/** Just enough DOM for a surface in Node (as `coreFrameWorld.test.ts`): an 800 × 450 CSS canvas at ratio 1. */
+function fakeDom(): HTMLElement {
+  const canvas = { style: {}, tabIndex: 0, width: 800, height: 450, clientWidth: 800, clientHeight: 450, remove() {} };
+  vi.stubGlobal("document", { createElement: () => canvas });
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe(): void {}
+      disconnect(): void {}
+    },
+  );
+  return { clientWidth: 800, clientHeight: 450, appendChild() {} } as unknown as HTMLElement;
+}
+
+const tick = (): Promise<void> => new Promise((done) => setTimeout(done, 0));
+
+let host: CoreHost | null = null;
+let summary: PlanResult | null = null;
+let unregister: (() => void)[] = [];
+let surface: CoreSurface | null = null;
+let tier = "";
+
+beforeEach(async () => {
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  tier = Graphics.quality;
+  Graphics._apply("High");
+  Assets.clearSources();
+  Assets.addSource(Assets.fromObject({ "s.json": { format: "myco.scene@1", nodes: [] } }));
+  await Engine.create({ headless: true });
+  await SceneManager.load("s.json");
+  // The F3 writer as `hooks.ts` registers it, its context's host kept; and a writer after it that keeps the summary.
+  unregister = [
+    registerRowWriter(() => (context) => {
+      host = context.host;
+      return worldRows(context);
+    }),
+    registerRowWriter(() => (): RowWriter => ({ sync() {}, apply: (s) => void (summary = s) })),
+  ];
+});
+
+afterEach(() => {
+  surface?.dispose();
+  surface = null;
+  host = null;
+  summary = null;
+  for (const off of unregister) off();
+  Graphics._apply(tier);
+  Assets.clearSources();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+async function start(world: World): Promise<CoreSurface> {
+  const s = (surface = new CoreSurface(fakeDom(), world.settings, "runtime", { device: "null" }));
+  expect(await s.started).toBe(true);
+  return s;
+}
+
+async function frames(s: CoreSurface, world: World, n = 1): Promise<void> {
+  for (let i = 0; i < n; i++) {
+    s.sync(world);
+    s.render(world);
+    await tick();
+  }
+}
+
+/** Live rows of a table, as the core counts them. */
+const live = (table: number): number => host!.diagnostics().rowsLive[table]!;
+
+/** The drawable row index of a renderer's first row: found by its owner column (the writer's handles are its own). */
+function rowOf(r: MeshRenderer): number {
+  const t = host!.table(DRAWABLE);
+  for (let row = 1; row < t.owner.length; row++) if (t.owner[row] === r.node.entity && t.flags[row]! & DRAWABLE_FLAGS.LIVE) return row;
+  return 0;
+}
+
+/**
+ * The scene: camera "wide" (perspective, depth 1, at z −10 looking +Z, every layer but 3) and camera "map"
+ * (orthographic, depth 0, the left half of the canvas, every layer); cubes "a" and "b" (one material, shared), a
+ * sphere "c" on layer 3 with a material of its own, and cube "behind" behind both cameras.
+ */
+function scene(): { wide: Camera; map: Camera; a: MeshRenderer; b: MeshRenderer; c: MeshRenderer; behind: MeshRenderer } {
+  const camera = (name: string, values: Record<string, unknown>, z: number): Camera => {
+    const node = GameObject.create(name);
+    node.transform.position.set(0, 0, z);
+    return node.addBehavior(Camera, values as never) as Camera;
+  };
+  const wide = camera("wide", { projection: "perspective", fieldOfView: 60, depth: 1, cullingMask: ~(1 << 3), near: 0.1, far: 100 }, -10);
+  const map = camera("map", { projection: "orthographic", orthographicSize: 20, depth: 0, viewportSize: { x: 0.5, y: 1 }, near: 0.1, far: 100 }, -10);
+  const renderer = (name: string, mesh: string, x: number, z: number, values: Record<string, unknown> = {}): MeshRenderer => {
+    const node = GameObject.create(name);
+    node.transform.position.set(x, 0, z);
+    return node.addBehavior(MeshRenderer, { mesh, ...values } as never) as MeshRenderer;
+  };
+  const a = renderer("a", "builtin:cube", -2, 0);
+  const b = renderer("b", "builtin:cube", 2, 0);
+  const c = renderer("c", "builtin:sphere", 0, 0, { material: "red.material.json" });
+  c.node.layer = 3;
+  const behind = renderer("behind", "builtin:cube", 0, -30);
+  return { wide, map, a, b, c, behind };
+}
+
+describe("the World's rows on the core frame (task F3)", () => {
+  it("plans a World with mesh renderers, two cameras and no LOD group with the rows the oracle expects", async () => {
+    const world = World.require();
+    const { wide, map, a, b, c, behind } = scene();
+    const s = await start(world);
+    await frames(s, world, 2);
+    expect(host).not.toBeNull();
+
+    // Rows: a drawable a renderer; one mesh row each for the cube and the sphere, with a submesh a geometry group;
+    // batches: the cubes share one (same mesh, same material run, same switches), the sphere its own; material runs:
+    // the default slot as the cubes resolve it, and the sphere's "red" (a mesh with no surfaces has one slot).
+    const cube = meshesIfLoaded("builtin:cube")![0]!, sphere = meshesIfLoaded("builtin:sphere")![0]!;
+    expect(live(TABLE_DRAWABLE)).toBe(4);
+    expect(live(TABLE_MESH)).toBe(2);
+    expect(live(TABLE_SUBMESH)).toBe(Math.max(1, cube.data.groups.length) + Math.max(1, sphere.data.groups.length));
+    expect(live(TABLE_BATCH)).toBe(2);
+    expect(live(TABLE_MATERIAL)).toBe(2);
+
+    // Each drawable: live, visible, occludable, casting and receiving; its layer's bit; no visibility slot; no LOD
+    // group; every level naming its one batch; one material row; placed at its node.
+    const d = host!.table(DRAWABLE), batches = host!.table(BATCH);
+    const expectedFlags = DRAWABLE_FLAGS.LIVE | DRAWABLE_FLAGS.VISIBLE | DRAWABLE_FLAGS.OCCLUDABLE | DRAWABLE_FLAGS.CAST_SHADOW | DRAWABLE_FLAGS.RECEIVE_SHADOW;
+    for (const [r, layer, x, z] of [[a, 0, -2, 0], [b, 0, 2, 0], [c, 3, 0, 0], [behind, 0, 0, -30]] as const) {
+      const row = rowOf(r);
+      expect(row).toBeGreaterThan(0);
+      expect(d.flags[row]).toBe(expectedFlags);
+      expect(d.layerMask[row]).toBe((1 << layer) >>> 0);
+      expect(d.visSlot[row]).toBe(NO_VIS_SLOT);
+      expect(d.lodGroup[row]).toBe(0);
+      const levels = Array.from(d.levelBatch.subarray(row * 8, row * 8 + 8));
+      expect(new Set(levels).size).toBe(1);
+      expect(levels[0]).toBeGreaterThan(0);
+      expect(batches.flags[levels[0]!]! & (BATCH_FLAGS.LIVE | BATCH_FLAGS.CAST_SHADOW | BATCH_FLAGS.RECEIVE_SHADOW | BATCH_FLAGS.GPU_CULLED)).toBe(BATCH_FLAGS.LIVE | BATCH_FLAGS.CAST_SHADOW | BATCH_FLAGS.RECEIVE_SHADOW | BATCH_FLAGS.GPU_CULLED);
+      expect(d.matCount[row]).toBe(1);
+      expect([d.world[row * 16 + 12], d.world[row * 16 + 13], d.world[row * 16 + 14]]).toEqual([x, 0, z]);
+    }
+    expect(d.levelBatch[rowOf(a) * 8]).toBe(d.levelBatch[rowOf(b) * 8]);
+    expect(d.levelBatch[rowOf(a) * 8]).not.toBe(d.levelBatch[rowOf(c) * 8]);
+
+    // Views: the two canvas cameras in camera order (depth 0 first), revision 8's columns, a geometry pass each.
+    expect([summary!.viewCount, summary!.passCount]).toEqual([2, 2]);
+    const v = host!.table(VIEW), p = host!.table(PASS);
+    // Nodes made at run time have no id: a camera's key is its entity's, so the two never share one.
+    expect([map.gameObject.id, wide.gameObject.id]).toEqual(["", ""]);
+    expect([v.keyHash[0], v.keyHash[1]]).toEqual([fnv1aUtf16(`#${map.gameObject.entity}/camera`), fnv1aUtf16(`#${wide.gameObject.entity}/camera`)]);
+    expect(v.flags[0]! & VIEW_FLAGS.MAIN).toBe(VIEW_FLAGS.MAIN);
+    expect(v.flags[0]! & VIEW_FLAGS.ORTHOGRAPHIC).toBe(VIEW_FLAGS.ORTHOGRAPHIC);
+    expect([v.width[0], v.height[0], v.width[1], v.height[1]]).toEqual([400, 450, 800, 450]);
+    const targets = GEOMETRY_TARGETS.VIEW_DEPTH | GEOMETRY_TARGETS.NORMAL | GEOMETRY_TARGETS.VELOCITY | GEOMETRY_TARGETS.REFLECTIVITY | GEOMETRY_TARGETS.ALBEDO;
+    expect([v.geometryTargets[0], v.geometryTargets[1]]).toEqual([targets, targets]);
+    expect([v.presentSurface[0], v.presentSurface[1]]).toEqual([0, 0]);
+    expect(Array.from(v.viewport.subarray(0, 4))).toEqual([0, 0, 1, 1]);
+    // A still camera has no motion: its previous view-projection is this frame's.
+    expect(Array.from(v.prevViewProjection.subarray(16, 32))).toEqual(Array.from(v.viewProjection.subarray(16, 32)));
+    for (const [row, camera] of [[0, map], [1, wide]] as const) {
+      const mask = camera.cullingMask >>> 0;
+      expect([p.kind[row], p.view[row], p.layerMaskLo[row], p.layerMaskHi[row], p.keyHash[row], p.loadMask[row]]).toEqual([PASS_KIND_GEOMETRY, row, mask & 0xffff, mask >>> 16, v.keyHash[row], 0]);
+    }
+  });
+
+  it("answers what the core's cull kept, for scripts (the visibility answer)", async () => {
+    const world = World.require();
+    const { a, c, behind } = scene();
+    const s = await start(world);
+    await frames(s, world, 2);
+    const answer = coreVisibility(world);
+    expect(answer).not.toBeNull();
+    // Row 0 is the map (every layer, orthographic, 40 units tall); row 1 the wide camera (not layer 3).
+    expect(answer!.rendererVisible(a)).toBe(true); // the main view: the map
+    expect(answer!.rendererVisible(a, 1)).toBe(true);
+    expect(answer!.rendererVisible(c, 0)).toBe(true);
+    expect(answer!.rendererVisible(c, 1)).toBe(false); // layer 3 is not the wide camera's
+    expect(answer!.rendererVisible(behind, 1)).toBe(false); // behind it
+    expect(answer!.rendererVisible(a, 5)).toBeNull(); // no such view
+  });
+
+  it("writes nothing on a steady frame, and only the matrices of a moved node", async () => {
+    const world = World.require();
+    const { a } = scene();
+    const s = await start(world);
+    await frames(s, world, 3);
+    const h = host!;
+    const spies: MockInstance[] = [];
+    for (const o of [h.drawables, h.meshes, h.transforms] as unknown as Record<string, unknown>[]) {
+      for (const name of Object.getOwnPropertyNames(Object.getPrototypeOf(o))) {
+        if (name === "constructor" || typeof o[name] !== "function" || name === "rowOf" || name === "takeStale" || name === "bind" || name === "close" || name === "setOrigin") continue; // the host's own calls each frame
+        spies.push(vi.spyOn(o as never, name as never).mockName(name));
+      }
+    }
+    const alloc = vi.spyOn(h, "alloc"), free = vi.spyOn(h, "free"), meshAlloc = vi.spyOn(h, "meshAlloc");
+    const calls = (): number => spies.reduce((n, spy) => n + spy.mock.calls.length, 0) + alloc.mock.calls.length + free.mock.calls.length + meshAlloc.mock.calls.length;
+    await frames(s, world, 5);
+    expect(calls()).toBe(0);
+
+    a.node.transform.position.set(-3, 1, 0);
+    const writeWorld = vi.mocked(h.transforms.writeWorld);
+    writeWorld.mockClear();
+    const before = calls();
+    await frames(s, world, 1);
+    expect(writeWorld.mock.calls.length).toBe(1); // a's one model mesh
+    // Nothing else: what was called is the matrix write and what it calls of the writers to store it.
+    const called = spies.filter((spy) => spy.mock.calls.length > 0).map((spy) => spy.getMockName());
+    // (`Transforms.writeWorld` puts the matrix origin-relative and stores it with `MeshWriter.setWorld`.)
+    expect(called.sort()).toEqual(["put", "setWorld", "writeWorld"]);
+    expect(calls() - before).toBe(3);
+    expect(alloc.mock.calls.length + free.mock.calls.length + meshAlloc.mock.calls.length).toBe(0);
+    const row = rowOf(a), d = h.table(DRAWABLE);
+    expect([d.world[row * 16 + 12], d.world[row * 16 + 13], d.world[row * 16 + 14]]).toEqual([-3, 1, 0]);
+  });
+
+  it("releases a destroyed renderer's rows, and the shared rows only with their last user", async () => {
+    const world = World.require();
+    const { a, b, c } = scene();
+    const s = await start(world);
+    await frames(s, world, 2);
+    expect(live(TABLE_DRAWABLE)).toBe(4);
+
+    s.release(a); // one of the two cubes: its drawable goes, the cubes' batch and mesh stay
+    GameObject.destroy(a.node);
+    await frames(s, world, 2);
+    expect(live(TABLE_DRAWABLE)).toBe(3);
+    expect(rowOf(a)).toBe(0);
+    expect([live(TABLE_MESH), live(TABLE_BATCH), live(TABLE_MATERIAL)]).toEqual([2, 2, 2]);
+
+    s.release(c); // the sphere, the last user of its mesh, batch and material run
+    GameObject.destroy(c.node);
+    await frames(s, world, 2);
+    expect([live(TABLE_DRAWABLE), live(TABLE_MESH), live(TABLE_BATCH), live(TABLE_MATERIAL)]).toEqual([2, 1, 1, 1]);
+    expect(rowOf(b)).toBeGreaterThan(0);
+  });
+
+  it("starts clean for a World claimed again", async () => {
+    const first = World.require();
+    scene();
+    const s = await start(first);
+    await frames(s, first, 2);
+    expect(live(TABLE_DRAWABLE)).toBe(4);
+
+    s.releaseWorld();
+    const second = new World("runtime", {}, { name: "second" });
+    World._runIn(second, () => {
+      GameObject.create("cam").addBehavior(Camera, { projection: "perspective" } as never);
+      GameObject.create("one").addBehavior(MeshRenderer, { mesh: "builtin:capsule" } as never);
+    });
+    await frames(s, second, 2);
+    expect([live(TABLE_DRAWABLE), live(TABLE_MESH), live(TABLE_BATCH), live(TABLE_MATERIAL)]).toEqual([1, 1, 1, 1]);
+    expect(summary!.viewCount).toBe(1);
+    expect(coreVisibility(first)).toBeNull();
+    expect(coreVisibility(second)).not.toBeNull();
+  });
+});

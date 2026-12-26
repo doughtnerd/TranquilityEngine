@@ -21,7 +21,7 @@
 import type { World } from "../../../core/World";
 import { Graphics } from "../../Graphics";
 import { LODGroup, type MeshRenderer } from "../../meshRenderer";
-import { VisibilityMembership } from "../../visibility/membership";
+import { VisibilityMembership, type MemberEntry } from "../../visibility/membership";
 import type { CoreHost, FrameCapacities, FrameInputs } from "../CoreHost";
 import { LOD_GROUP_LEVELS, LodWriter, lodGroupRow, type LodGroupRow } from "../LodWriter";
 import { HANDLE_INDEX_MASK } from "../MeshWriter";
@@ -147,6 +147,11 @@ export class LodRows {
     if (group === undefined || group === null || group.owner === null) return 0;
     const handle = group.index < this.indices ? this.handles[group.index]! : 0;
     return handle === 0 ? -1 : handle & HANDLE_INDEX_MASK;
+  }
+
+  /** The members of `group` as the membership last gathered them, or null while it is not live (the visibility answer reads them). */
+  membersOf(group: LODGroup): readonly MemberEntry[] | null {
+    return this.membership?.groupOf(group)?.members ?? null;
   }
 
   /** The World is let go (`releaseWorld`): every row is given back to the host. */

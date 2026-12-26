@@ -7,12 +7,13 @@
  * handed over in (`render/babylon/casterGeometry.ts`'s `casterLayout`), so one mesh row serves both.
  *
  * **The normals rule.** A mesh that carries normals draws with them. One that has none draws with the normals Babylon
- * computes for it (`render/babylon/modelVertices.ts` line 56 calls `VertexData.ComputeNormals` into a plain array, so the sums are doubles): each triangle's face normal,
- * the cross product of its edges `p1 − p2` and `p3 − p2`, normalised, added to its three vertices, and each vertex's sum
+ * computes for it (`render/babylon/modelVertices.ts` line 56 calls `VertexData.ComputeNormals` into a plain array, so
+ * the sums are doubles): each triangle's face normal, the cross product of its edges `p1 − p2` and `p3 − p2`, normalised, added to its three vertices, and each vertex's sum
  * normalised; a zero length counts as 1, so a degenerate triangle adds nothing and a vertex no triangle uses keeps
  * 0, 0, 0. In doubles, stored as `f32`, as Babylon's `Float32Array` stores them
  * (`@babylonjs/core/Meshes/mesh.vertexData.js` lines 1426 to 1533, `faceNormalSign` 1, no facet data). The computed
- * normals are kept per positions array, so the meshes that share one (a model's levels share LOD0's) compute once.
+ * normals are kept per positions array, as `modelVertices.ts` keeps them (lines 39 to 57): the meshes that share one (a
+ * model's levels share LOD0's) take the normals of the first of them asked for, whatever its own indices.
  *
  * Pure functions over the engine's `MeshData`: nothing of the renderer, no core call. `worldRows.ts` hands the bytes to
  * the core (`CoreHost.meshAlloc`, `meshCommit`).
@@ -21,7 +22,7 @@ import type { MeshData } from "../../../scene/models";
 import { MESH_VERTEX_LAYOUT_POSITION_NORMAL, MESH_VERTEX_LAYOUT_POSITION_NORMAL_UV } from "../abi";
 
 /** The normals computed for a positions array with no normals of its own (see the file's header). */
-const computed = new WeakMap<ArrayLike<number>, { readonly indices: ArrayLike<number>; readonly normals: Float32Array }>();
+const computed = new WeakMap<ArrayLike<number>, Float32Array>();
 
 /**
  * The vertex normals of a triangle list by the normals rule (the file's header): three numbers a vertex, in vertex
@@ -63,13 +64,11 @@ export function vertexNormals(positions: ArrayLike<number>, indices: ArrayLike<n
   return normals;
 }
 
-/** The normals `data` draws with: its own, else the computed ones (made once a positions array and index list). */
+/** The normals `data` draws with: its own, else the computed ones (made once a positions array). */
 export function normalsOf(data: MeshData): ArrayLike<number> {
   if (data.normals) return data.normals;
-  const kept = computed.get(data.positions);
-  if (kept && kept.indices === data.indices) return kept.normals;
-  const normals = vertexNormals(data.positions, data.indices);
-  computed.set(data.positions, { indices: data.indices, normals });
+  let normals = computed.get(data.positions);
+  if (normals === undefined) computed.set(data.positions, (normals = vertexNormals(data.positions, data.indices)));
   return normals;
 }
 
