@@ -10,9 +10,10 @@ use render_device::{
 
 use super::declare::{Access, Lifetime, Size, Subresource, MAX_VIEWS, PASS_VIEW};
 use super::kinds::{PassWork, Phase};
+use super::pass_set::PassSet;
 use super::{
     BoundView, BufferSpec, BufferUse, GraphError, GraphErrorKind, GraphState, Held, Object,
-    PassTargets, ReadView, MAX_COLOUR_ATTACHMENTS,
+    PassTargets, ReadView, MAX_COLOUR_ATTACHMENTS, MAX_PASSES,
 };
 use crate::gpu::{GpuContext, Label, TextureSpec, ViewSpec};
 
@@ -129,19 +130,9 @@ fn object_fits(held: &Object, buffer: Option<&BufferSpec>, texture: &TextureSpec
 /// Not a resource or pass index.
 const NONE: u16 = u16::MAX;
 
-/// The bit of pass or resource `at`.
-const fn bit(at: usize) -> u64 {
+/// The bit of resource `at` in a set of resources (a pass set is a [`PassSet`]).
+const fn resource_bit(at: usize) -> u64 {
     1 << at
-}
-
-/// The bits `first..=last` (`last` at most 63).
-const fn bits(first: u32, last: u32) -> u64 {
-    let below_last = if last >= 63 {
-        u64::MAX
-    } else {
-        (1 << (last + 1)) - 1
-    };
-    below_last & !((1 << first) - 1)
 }
 
 impl GraphState {
@@ -535,7 +526,8 @@ impl GraphState {
             inherited = own;
             self.rank.push(own);
         }
-        // a stable insertion sort of the indices by key (at most 64)
+        // a stable insertion sort of the indices by key (at most `MAX_PASSES`; a pass is placed behind the passes
+        // whose key is above its own, so passes declared in their order cost one step each)
         for index in 0..self.passes.len() {
             let own = self.rank[index];
             let mut at = self.order.len();
@@ -602,7 +594,7 @@ impl GraphState {
     /// the graph.
     fn cull(&mut self) {
         let count = self.passes.len();
-        let mut roots = 0u64;
+        let mut roots = PassSet::EMPTY;
         for (index, pass) in self.passes.iter().enumerate() {
             let range = pass.first as usize..(pass.first + pass.count) as usize;
             let mut writes = false;
@@ -617,17 +609,18 @@ impl GraphState {
                 }
             }
             if !writes || keeps {
-                roots |= bit(index);
+                roots.insert(index);
             }
         }
-        let rooted = roots != 0;
+        let rooted = !roots.is_empty();
         self.live = if count == 0 {
-            0
+            PassSet::EMPTY
         } else if !rooted {
-            bits(0, count as u32 - 1)
+            PassSet::range(0, count - 1)
         } else {
+            // the resources (bits by index) a pass that runs, after this one, reads
             let mut needed = 0u64;
-            let mut live = 0u64;
+            let mut live = PassSet::EMPTY;
             for &index in self.order.iter().rev() {
                 let index = usize::from(index);
                 let pass = &self.passes[index];
@@ -642,14 +635,14 @@ impl GraphState {
                             let decl = &self.resources[usize::from(resource)].decl;
                             let whole =
                                 access.sub.is_whole() || access.sub.covers(decl.layers, decl.mips);
-                            (access.access, bit(usize::from(resource)), whole)
+                            (access.access, resource_bit(usize::from(resource)), whole)
                         })
                 };
-                let runs = roots & bit(index) != 0
+                let runs = roots.contains(index)
                     || uses()
                         .any(|(access, resource, _)| access.writes() && needed & resource != 0);
                 if runs {
-                    live |= bit(index);
+                    live.insert(index);
                     for (access, resource, whole) in uses() {
                         if access.overwrites() && whole {
                             needed &= !resource;
@@ -666,32 +659,29 @@ impl GraphState {
         };
 
         self.spans.clear();
-        self.spans.extend(self.resources.iter().map(|_| 0));
+        self.spans
+            .extend(self.resources.iter().map(|_| PassSet::EMPTY));
         // spans count positions in the order the passes run
         for (position, &index) in self.order.iter().enumerate() {
             let index = usize::from(index);
-            if self.live & bit(index) == 0 {
+            if !self.live.contains(index) {
                 continue;
             }
             let pass = &self.passes[index];
             let range = pass.first as usize..(pass.first + pass.count) as usize;
             for &resource in &self.resolved[range] {
-                self.spans[usize::from(resource)] |= bit(position);
+                self.spans[usize::from(resource)].insert(position);
             }
         }
         for (span, resource) in self.spans.iter_mut().zip(&self.resources) {
-            if *span == 0 {
+            let (Some(first), Some(last)) = (span.first(), span.last()) else {
                 continue;
-            }
+            };
             *span = if resource.lifetime() != Lifetime::Frame {
-                u64::MAX
+                PassSet::FULL
             } else {
-                let last = if rooted {
-                    63 - span.leading_zeros()
-                } else {
-                    63
-                };
-                bits(span.trailing_zeros(), last)
+                // with no root, to the frame's end: what it makes is read outside the graph
+                PassSet::range(first, if rooted { last } else { MAX_PASSES - 1 })
             };
         }
     }
@@ -713,7 +703,7 @@ impl GraphState {
         }
         for held in &mut self.held {
             held.used = false;
-            held.busy = 0;
+            held.busy = PassSet::EMPTY;
         }
         let frames = self.frames;
         // each resource takes back the object it made
@@ -727,7 +717,7 @@ impl GraphState {
             let mut slot = NONE;
             // a persistent resource still declared keeps its object in a frame no running pass uses it (a cache no
             // pass draws or reads this frame); a frame or history one is given back
-            if span != 0 || lifetime == Lifetime::Persistent {
+            if !span.is_empty() || lifetime == Lifetime::Persistent {
                 if let Some(at) = self.held.iter().position(|held| {
                     !held.used
                         && held.name == resource.name
@@ -762,7 +752,7 @@ impl GraphState {
         // the rest: lent, or made
         for (at, resource) in self.resources.iter().enumerate() {
             let span = self.spans[at];
-            if self.slots[at] != NONE || span == 0 {
+            if self.slots[at] != NONE || span.is_empty() {
                 continue;
             }
             let spec = self.specs[at];
@@ -773,9 +763,9 @@ impl GraphState {
                     held.used
                         && held.lifetime == Lifetime::Frame
                         && object_fits(&held.object, buffer.as_ref(), &spec)
-                        && held.busy & span == 0
+                        && !held.busy.intersects(&span)
                 }) {
-                    self.held[lender].busy |= span;
+                    self.held[lender].busy.union_with(&span);
                     self.slots[at] = lender as u16;
                     continue;
                 }
@@ -880,7 +870,7 @@ impl GraphState {
                 buffers_first: self.buffer_uses.len() as u32,
                 ..Compiled::default()
             };
-            if self.live & bit(index) == 0 {
+            if !self.live.contains(index) {
                 self.compiled.push(out);
                 continue;
             }
