@@ -732,7 +732,38 @@ Human-days are estimates of a person's time, not agent time.
   and the core stores a map as Babylon does: a harness assumption, being corrected (H3), with the unused layers of
   the 16-layer array and the cache sequence's detail. The cache states agreed at drawn, enter and settled on the
   first run; the restore step needs H3's longer sequence to judge.
-- **Running:** W11 (bytes to the worker), H3 (the harness's shadow assumptions).
+- **W11, bytes to the worker** (about 3.5), merged: mesh bytes and texture levels are copied once at the page
+  module's commit and ride the frame message that names them (transferred), applied before the frame begins; texture
+  handles are mapped (two allocators can fall out of step after a restart); sent again after a device replacement or
+  a restart; the LOD and visibility answers come back in `framed` (a lag of one to two page frames; the page path has
+  none: a script reading `LODGroup.currentLevel` sees it later). Protocol 4. The core has no `mesh_free`: a freed
+  mesh's buffers live until its row is reused (a follow-up export). The worker smoke case now requires 5 % of pixels
+  away from the clear colour.
+- **H3, the harness's shadow assumptions** (about 2), merged: maps compared as stored, layers named by slot, point
+  faces paired, repeated sequence steps with each layer's passes, warnings listed.
+- **The smoke spec after W11: the page path's lost-device case fails** (core error 7 on a key of the cascade pass):
+  shadows draw on a real World since J2, and the shadow passes ask their keys without their layouts' epoch, the class
+  F7b fixed for the scene passes. The independent review found the same.
+- **The independent review of CM2** (a fresh agent, read only), nine findings:
+  1. **Defect:** a casting directional light that is not cascaded gets no map: the Low tier's sun (one cascade) and
+     every casting sun past the tier's cascaded lights. Babylon gives each a plain map. The design puts plain maps in
+     this milestone's scope; no task had it. **Ruling R91: task C18, plain directional maps** (plan, pass, receiver,
+     lookup), after R1.
+  2. **Defect:** the host reserves no list room for the local lights' casters; the stage truncates silently and the
+     faces are cached empty. (R1)
+  3. **Defect:** past the graph's 64 passes the frame fails and the cache keeps layers never drawn. (R1)
+  4. **Defect:** the lost-device keys above. (R1)
+  5, 6. **Test gaps:** no lost-device test with a casting light; the host shadow test checks local rows by kind only
+     and runs no one-cascade tier. (R1)
+  7. **Risk:** the worker's hang watchdog counts 600 page frames: 2.5 s at 240 Hz against a 10 s budget. (R3: a
+     duration on the page's clock with a minimum of frames)
+  8. **Risk:** the laid-over canvas follows the page canvas only on a resize or a style change. (R3)
+  9. **Risk:** a spot light with no range takes the camera's near and far, which may be 0 and 0. (C18's plan work)
+  Sound, as read: the layer index, the sun's shadow found by light row, the plan's signature resetting every cache
+  on a light change, restores after a lost device, the worker's handlers and ids across restarts, own sets past six.
+  Not reached: the page path's re-send, `render-page`, the tone map and present with own sets, the `R16Float`
+  fallback, cached layers across a render-origin move, pacing's meaning for `Time`.
+- **Running:** R1 (Opus: findings 2 to 6), R3 (Sonnet: 7 and 8), the harness's longer cache sequence on a GPU.
 
 ## Lessons
 
