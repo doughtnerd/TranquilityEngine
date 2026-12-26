@@ -1,0 +1,236 @@
+// Task W2: the page half of a World drawn in a worker goes through the page-side module (`myco_render_page.wasm`). The
+// engine's registered row writers (`frame/parts.ts`) write a World's rows into it through `PageFrame`, and each frame's
+// packet must be what the W1 path made for the same World: a page core of the module's browser build with the same row
+// writers and the same packet feed (built here as `pageFrame.ts` built it before W2). Equal packets are equal tables in
+// the worker, whose `packet_apply` is the same code either way; the packets are then drawn by the worker's own logic
+// (`WorkerCore`, over the null-device build) to show it plans the World from them. Also: a World that grows its tables
+// past their capacity, the pacing byte in every packet, and a steady frame that allocates nothing in the packet path.
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { World } from "../../../core/World";
+import { World as WorldClass } from "../../../core/World";
+import { Assets, Engine, GameObject, SceneManager } from "../../../index";
+import { allocationsIn } from "../../../tests/allocationProfile";
+import { Camera } from "../../camera";
+import { Graphics } from "../../Graphics";
+import { MeshRenderer } from "../../meshRenderer";
+import { CAPACITIES, FRAME_SETTINGS, PACKET_HEADER, PACKET_SECTION, STATUS_OK } from "../abi";
+import { CoreHost, type FrameCapacities, type FrameInputs } from "../CoreHost";
+import type { CoreFeed } from "../feeds";
+import { CoreRenderHost } from "../frame/CoreRenderHost";
+import { coreFrameHooks, type RowWriter } from "../frame/hooks";
+import "../frame/parts";
+import { WorldScan, WorldWarnings } from "../frame/worldScan";
+import { PacketFeed, type PacketSink } from "./packetFeed";
+import { PageFrame } from "./pageFrame";
+import { workerClock } from "./pacing";
+import { WORKER_PROTOCOL, type FromWorker } from "./protocol";
+import { WorkerCore } from "./WorkerCore";
+
+/** Where a packet's `FrameSettings.max_frames_in_flight` is. */
+const MOST_IN_FLIGHT_AT = PACKET_HEADER.stride + PACKET_SECTION.stride + CAPACITIES.stride + FRAME_SETTINGS.fields.maxFramesInFlight.offset;
+const MOST_IN_FLIGHT = 2;
+const GRID = { width: 800, height: 450, pixelRatio: 1 };
+
+/** A sink that always sends, from a pool of `buffers` reused in turn (the surface's pool, with no real transfer). */
+function sink(buffers = 2): PacketSink & { pool: ArrayBuffer[] } {
+  const pool: ArrayBuffer[] = [];
+  let next = 0;
+  return {
+    pool,
+    sending: () => true,
+    mostInFlight: MOST_IN_FLIGHT,
+    buffer(length: number): ArrayBuffer {
+      const at = next++ % buffers;
+      if (!pool[at] || pool[at]!.byteLength < length) pool[at] = new ArrayBuffer(Math.max(length, 1 << 16));
+      return pool[at]!;
+    },
+  };
+}
+
+/** Two canvas cameras and `n` cubes in a row from `x0` (the shape of `frame/worldRows.test.ts`' scene). */
+function cameras(): void {
+  for (const [name, z] of [["wide", -10], ["map", -12]] as const) {
+    const node = GameObject.create(name);
+    node.transform!.position.set(0, 0, z);
+    node.addBehavior(Camera, { projection: "perspective", fieldOfView: 60, near: 0.1, far: 100, depth: z } as never);
+  }
+}
+
+function cubes(n: number, x0: number): GameObject[] {
+  const made: GameObject[] = [];
+  for (let i = 0; i < n; i++) {
+    const node = GameObject.create(`cube${x0 + i}`);
+    node.transform!.position.set((x0 + i) * 0.25 - 2, 0, 0);
+    node.addBehavior(MeshRenderer, { mesh: "builtin:cube" } as never);
+    made.push(node);
+  }
+  return made;
+}
+
+/** What both page halves are driven through: the World's sync, then a frame whose packet is copied out. */
+interface Half {
+  sync(world: World): void;
+  frame(n: number): Uint8Array | null;
+  dispose(): void;
+}
+
+const clock = (n: number) => ({ frame: n, dt: 1 / 60, time: n / 60, origin: [0, 0, 0] });
+
+/** The W2 path: `PageFrame` over the page-side module. */
+async function pageModuleHalf(world: World): Promise<Half> {
+  const page = (await PageFrame.start({ settings: world.settings, pixelGrid: () => GRID, world: () => world, sink: sink(), disposal: new Promise(() => {}) }))!;
+  return {
+    sync: (w) => page.sync(w),
+    frame: (n) => {
+      const { packet } = page.frame(clock(n));
+      return packet ? new Uint8Array(packet.buffer, 0, packet.length).slice() : null;
+    },
+    dispose: () => page.dispose(),
+  };
+}
+
+/** The W1 path, as `pageFrame.ts` built it before W2: the same row writers into a page core of the browser build. */
+async function browserBuildHalf(world: World): Promise<Half> {
+  const factories = await Promise.all(coreFrameHooks().rowWriters.map((source) => source()));
+  const writers: RowWriter[] = [];
+  const feed: CoreFeed = {
+    part: null,
+    prepare: (_h: CoreHost, c: FrameCapacities, s: FrameInputs) => writers.forEach((w) => w.prepare?.(c, s)),
+    write: () => writers.forEach((w) => w.write?.()),
+    apply: () => {},
+    detach: () => {},
+  };
+  const packets = new PacketFeed(sink());
+  const host = await CoreHost.create([feed, packets], { device: "gpu", wholeFrame: true, packets: true });
+  const cannotDraw = new WorldWarnings();
+  const scan = new WorldScan(cannotDraw);
+  const renderHost = new CoreRenderHost({ core: host, settings: world.settings, cannotDraw, pixelGrid: () => GRID, world: () => world });
+  for (const factory of factories) writers.push(factory({ host, renderHost, cannotDraw, settings: world.settings, pixelGrid: () => GRID }));
+  return {
+    sync: (w) => {
+      scan.sync(w);
+      writers.forEach((r) => r.sync(w));
+    },
+    frame: (n) => {
+      const summary = host.frame(clock(n));
+      const packet = packets.collect(host, summary);
+      return packet ? new Uint8Array(packet.buffer, 0, packet.length).slice() : null;
+    },
+    dispose: () => {
+      writers.forEach((w) => w.dispose?.());
+      renderHost.dispose();
+      host.dispose();
+    },
+  };
+}
+
+/**
+ * One scene written by both halves side by side (the two builds hold a core each): two cameras and eight cubes; at
+ * frame 4 the World grows by 300 cubes (past every capacity it had), at frame 6 a cube moves and another is
+ * destroyed. Returns each frame's packet from each half.
+ */
+async function run(): Promise<{ before: Uint8Array[]; after: Uint8Array[] }> {
+  await SceneManager.load("s.json");
+  const world = WorldClass.require();
+  cameras();
+  const first = cubes(8, 0);
+  const halves = [await browserBuildHalf(world), await pageModuleHalf(world)];
+  const out: Uint8Array[][] = [[], []];
+  try {
+    for (let n = 1; n <= 8; n++) {
+      if (n === 4) cubes(300, 8);
+      if (n === 6) {
+        first[1]!.transform!.position.set(5, 5, 5);
+        GameObject.destroy(first[2]!);
+        world.applyDestroys(); // outside an engine frame, a destroy waits for this
+      }
+      for (const [i, half] of halves.entries()) {
+        half.sync(world);
+        const packet = half.frame(n);
+        expect(packet, `frame ${n}: a packet`).not.toBeNull();
+        out[i]!.push(packet!);
+      }
+    }
+  } finally {
+    for (const half of halves) half.dispose();
+  }
+  return { before: out[0]!, after: out[1]! };
+}
+
+beforeEach(async () => {
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  Graphics._apply("High");
+  Assets.clearSources();
+  Assets.addSource(Assets.fromObject({ "s.json": { format: "myco.scene@1", nodes: [] } }));
+  await Engine.create({ headless: true });
+});
+
+afterEach(() => {
+  Assets.clearSources();
+  vi.restoreAllMocks();
+});
+
+const tick = (): Promise<void> => new Promise((done) => setTimeout(done, 0));
+
+describe("the page half of a World drawn in a worker, through the page-side module (W2)", () => {
+  it("packs the packets the W1 page core packed for the same World, a growth past every capacity included", async () => {
+    const { before, after } = await run();
+    expect(after.map((p) => p.length)).toEqual(before.map((p) => p.length));
+    for (let i = 0; i < before.length; i++) expect(after[i], `frame ${i + 1}'s packet`).toEqual(before[i]);
+    // the growth made a large packet (the 300 cubes' rows), and every packet carries the pacing byte
+    expect(after[3]!.length).toBeGreaterThan(after[2]!.length + 300 * 64);
+    for (const p of after) expect(p[MOST_IN_FLIGHT_AT]).toBe(MOST_IN_FLIGHT);
+
+    // the worker plans the World from the page module's packets alone: both cameras, the cubes' batch in each
+    const said: FromWorker[] = [];
+    const worker = new WorkerCore((m) => void said.push(m), workerClock());
+    await worker.handle({ type: "start", protocol: WORKER_PROTOCOL, device: "null" });
+    await worker.handle({ type: "canvas", canvas: null, width: GRID.width, height: GRID.height });
+    for (const [i, p] of after.entries()) {
+      const buffer = p.slice().buffer;
+      await worker.handle({ type: "frame", id: i + 1, buffer, length: p.length, width: GRID.width, height: GRID.height });
+      for (let k = 0; k < 4; k++) await tick();
+    }
+    await worker.handle({ type: "dispose" });
+    const framed = said.filter((m): m is Extract<FromWorker, { type: "framed" }> => m.type === "framed");
+    expect(framed.map((f) => [f.status, f.dropped])).toEqual(after.map(() => [STATUS_OK, false]));
+    // 7 cubes and 300 more after the destroy: each camera's geometry pass draws them as instances of one batch
+    expect(framed.at(-1)).toMatchObject({ views: 2, ranges: 2, instances: 2 * 307 });
+    expect(framed[0]).toMatchObject({ views: 2, instances: 2 * 8 });
+  }, 60_000);
+
+  it("a steady frame allocates nothing in the packet's path", async () => {
+    await SceneManager.load("s.json");
+    const world = WorldClass.require();
+    cameras();
+    const moving = cubes(16, 0);
+    const page = (await PageFrame.start({ settings: world.settings, pixelGrid: () => GRID, world: () => world, sink: sink(), disposal: new Promise(() => {}) }))!;
+    try {
+      let n = 0;
+      let sent = 0;
+      const frame = (): void => {
+        n++;
+        // the same cubes move every frame: the same rows, the same packet length
+        for (let i = 0; i < moving.length; i++) moving[i]!.transform!.position.y = (n & 1) * 0.5;
+        page.sync(world);
+        sent += page.frame(clock(n)).packet ? 1 : 0;
+      };
+      for (let i = 0; i < 400; i++) frame();
+      // The packet's copy, in one sample: what the builtins `collect` calls allocate for it (a typed array's constructor,
+      // `subarray`: builtins have no script, so their bytes are their own, under their caller's name). One sample, because
+      // an optimised frame elides a view that does not escape, so a later sample would not see one made each frame.
+      const copy = await allocationsIn(/^$|render\/core\/worker\/packetFeed\.ts/, () => {
+        for (let i = 0; i < 200; i++) frame();
+      });
+      expect(copy.filter(([at]) => /^:[^:]*:[0-9]+ <- packetFeed\.ts:collect:/.test(at))).toEqual([]);
+      // The page half's own code, once optimised (as the engine's other zero-allocation tests sample).
+      const allocated = await allocationsIn(/render\/core\/worker\/(packetFeed|pageFrame)\.ts/, () => {
+        for (let i = 0; i < 200; i++) frame();
+      }, { tries: 40 });
+      expect(allocated).toEqual([]);
+      expect(sent).toBe(n); // every frame sent its packet: the copy ran each time
+    } finally {
+      page.dispose();
+    }
+  }, 120_000);
+});

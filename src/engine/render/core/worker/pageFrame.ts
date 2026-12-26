@@ -1,9 +1,11 @@
 /**
- * @internal The page's half of the core frame in a worker (ADR 0834 decision 7; task W1): the World's rows written on
- * the page, by the same row writers as the page's own core frame (`frame/hooks.ts`' row writer slot, filled by
- * `frame/parts.ts`), into a core of the page's own that has no device and whose frames end with the worker's packet in
- * place of `plan` (`CoreHostOptions.packets`; `packetFeed.ts`). `WorkerSurface.ts` loads this module when it starts,
- * once the worker presents.
+ * @internal The page's half of the core frame in a worker (ADR 0834 decision 7; tasks W1 and W2): the World's rows
+ * written on the page, by the same row writers as the page's own core frame (`frame/hooks.ts`' row writer slot, filled
+ * by `frame/parts.ts`), into the worker build's **page-side module** (`myco_render_page.wasm`, `CoreMemory`'s build
+ * `"page"`, about 80 KB: the staging store, the handles, the logs and the packet writer, with no planner and no device),
+ * whose frames end with the worker's packet in place of `plan` (`CoreHostOptions.packets`; `packetFeed.ts`). The page
+ * loads no other build of the core for a World drawn in a worker, and plans nothing. `WorkerSurface.ts` loads this
+ * module when it starts, once the worker presents.
  *
  * **What runs here, as on the page's core frame (`frame/CoreSurface.ts`):** the World's scan for what the core frame
  * cannot draw yet (`worldScan.ts`), the render host the row writers are given (`CoreRenderHost`), every registered row
@@ -11,16 +13,19 @@
  * a loader (`reserveObjects`). A part's throw is said once and the frame goes on without that step.
  *
  * **What does not run here:** `plan`, so no row writer's `apply`: the plan's answers (the visibility answer scripts
- * read, `frame/visibilityAnswer.ts`) are the worker's and do not come back yet (W2 with the page-side store); the
+ * read, `frame/visibilityAnswer.ts`) are the worker's and do not come back yet (when they do, they ride the `framed` answer); the
  * presenter (the worker shows each canvas camera's view on its own present surface, `WorkerCore.ts`); the frame stats
- * part, the warm-up wait and the draws (the page core has no device: no pass timings, no pipelines, no draw log; the
+ * part, the warm-up wait and the draws (the page module has no device: no pass timings, no pipelines, no draw log; the
  * worker reads its own frame stats and sends them with each answer, task W4′, `protocol.ts`); the render features (`coreFeatures.ts`: what they draw goes through the
  * render host's device-side services, which the worker does not receive yet: said once on the console). Mesh bytes
  * (`CoreHost.meshAlloc`, `meshCommit`) stay on the page, which has no device to take them: the worker's geometry pass
- * (C7b) needs them sent, with the page-side store (W2).
+ * (C7b) needs them sent (not yet: they ride neither the packet nor a message).
  *
- * The page core is the module's browser build (`"gpu"`), never given a device: `frame_begin`, the writes and the packet
- * need none. A page has one core (`CoreBusyError`): a second surface waits for the first, as `CoreSurface` does.
+ * The page-side module holds one staging store (`CoreBusyError`): a second World drawn in a worker waits for the first,
+ * as `CoreSurface` does for the browser build, which a World drawn on the page (or a worker that could not start)
+ * keeps; the two do not wait for each other. Mesh bytes and texture levels stay on the page (the module has no
+ * texture calls, so `frame/materialTextures.ts` sends none): the worker's geometry and textures need them sent (see
+ * the task's report).
  */
 import type { Component } from "../../../core/Component";
 import type { ProjectSettings } from "../../../core/settings";
@@ -62,12 +67,12 @@ export class PageFrame {
     let host: CoreHost | null = null;
     for (let waited = false; !host; ) {
       try {
-        host = await CoreHost.create(page.feeds, { device: "gpu", wholeFrame: true, packets: true });
+        host = await CoreHost.create(page.feeds, { device: "page", wholeFrame: true, packets: true });
       } catch (err) {
         if (!(err instanceof CoreBusyError)) throw err;
         if (!waited) {
           waited = true;
-          console.warn("[myco] Graphics.renderCore.worker is on, and another World's surface has the page's render core: this World waits for it and starts when that surface is disposed.");
+          console.warn("[myco] Graphics.renderCore.worker is on, and another World's surface has the page's render core module: this World waits for it and starts when that surface is disposed.");
         }
         let disposed = false;
         await Promise.race([err.released, parts.disposal.then(() => (disposed = true))]);
