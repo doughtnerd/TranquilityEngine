@@ -29,6 +29,8 @@ import { Graphics } from "../../Graphics";
 import { addPlannedPasses, clearPlannedPasses, noPlannedPasses, type PostSettings } from "../../postEffects";
 import type { ComponentClass } from "../../renderFeatures";
 import { viewportRectInto, type ViewportRect } from "../../viewportRect";
+import { beginMeshLookups, endMeshLookups, meshesIfLoaded } from "../../../scene/models";
+import { MeshRenderer } from "../../meshRenderer";
 import { CannotDraw } from "./cannotDraw";
 
 /** Syncs between two scans of the World's components. */
@@ -55,6 +57,7 @@ const KEYS = [
   "renderTextures",
   "crowds",
   "overlappingCameras",
+  "vertexColours",
   "msaa",
   "taa",
   "fxaa",
@@ -121,6 +124,7 @@ export class WorldScan {
     this.lights(world);
     this.environment(world);
     this.cameras(world);
+    this.meshes(world);
     this.tier(world);
     const said = this.said;
     for (let i = 0; i < KEYS.length; i++) if (!said.hasSaid(KEYS[i]!)) return;
@@ -180,6 +184,36 @@ export class WorldScan {
     if (any(world, LensFlare)) this.say("lensFlares");
     if (crowdFramesOf(world).list.length > 0) this.say("crowds");
     if (Graphics.tier.halfResParticles && any(world, ParticleSystem)) this.say("halfResParticles");
+  }
+
+  /**
+   * A drawn model mesh whose vertex colours the material asks for: the mesh has a colour stream
+   * (`MeshData.colors`, which `render/babylon/modelVertices.ts` uploads when it holds RGBA for every vertex) and a
+   * surface that uses it (`SurfaceInfo.vertexColors`, which `materialRows.ts` writes as `SURFACE_FLAGS.VERTEX_COLOR`).
+   * `meshBytes.ts` sends the core no colour stream. Stops at the first one found.
+   */
+  private meshes(world: World): void {
+    if (this.said.hasSaid("vertexColours")) return;
+    const renderers = world._componentsOfType(MeshRenderer);
+    beginMeshLookups();
+    try {
+      for (let i = 0; i < renderers.length; i++) {
+        const renderer = renderers[i]!;
+        if (!renderer.isActiveAndEnabled) continue;
+        const meshes = meshesIfLoaded(renderer.mesh);
+        if (meshes === null) continue;
+        for (let m = 0; m < meshes.length; m++) {
+          const mesh = meshes[m]!, colors = mesh.data.colors;
+          if (!colors || colors.length < (mesh.data.positions.length / 3) * 4) continue;
+          const surfaces = mesh.surfaces;
+          for (let s = 0; s < surfaces.length; s++) {
+            if (surfaces[s]!.vertexColors) return this.say("vertexColours");
+          }
+        }
+      }
+    } finally {
+      endMeshLookups();
+    }
   }
 
   /** Cameras drawing into a texture, and the passes the main view's post-processing and the tier ask for. */
