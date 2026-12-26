@@ -138,6 +138,9 @@ pub const EXPORTS: &[ExportDesc] = &[
     export("draw_log", Class::A0),
     // The null build's attach (seam T15): gives the core a new null device, which allocates
     export("device_attach_null", Class::A2),
+    // Layout revision 8 (task C16): the queries' own argument block (`QUERY_ARGS_BYTES`), static, so a query never
+    // shares the view requests' block (`args_ptr`); its address never moves. Body: `render-wasm`, at C16's merge
+    export("query_args_ptr", Class::A0),
 ];
 
 /// The TypeScript for [`EXPORTS`], appended to the generated file: every export's class, and `MAY_GROW`.

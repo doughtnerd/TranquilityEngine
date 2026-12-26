@@ -60,6 +60,27 @@
 //! Every column, field and bit of revision 6 keeps its name, type, place and index; records grew after their last
 //! field or into their reserved words ([`FrameSettings`] keeps its 520 bytes).
 //!
+//! **Revision 8** (task C16 of the core frame, `core-frame.md` section 5.2; `layouts.md` section 9 lists it whole)
+//! only adds, so that nothing of the core frame's f1 needs another revision:
+//!
+//! - the view's `prev_view_projection`, `viewport`, `prev_jitter`, `origin_shift`, `geometry_targets` and
+//!   `present_surface` after the view table's last column, with `ViewRequest.present_surface` and `geometry_targets`
+//!   after its last field (which `plan_views` copies); pass kind 7 [`pass_kind::GEOMETRY`]; the flag sets
+//!   [`geometry_targets`] and [`load_mask`] (revision 7's column, named);
+//! - the material's surface (base colour, metallic, roughness, normal scale, emissive, four texture handles of the
+//!   core's texture table, the UV transform, the samplers, `surface_flags` with `CORE_COMPOSES`, the geometry flags,
+//!   the reactive mask) after the material table's last column, with [`surface_flags`], [`material_sampler`],
+//!   [`material_texture`] and [`MATERIAL_SAMPLER_BITS`]; the view request's `target_slots` of the first form is not
+//!   carried (the frame graph owns its targets);
+//! - the build log's collected items: `FrameSettings.palette_bytes` (one of its reserved words), the queries' four
+//!   records ([`QueryRay`], [`RayHit`], [`QueryRect`], [`DownGrid`]) with their own block (`query_args_ptr`,
+//!   [`QUERY_ARGS_BYTES`]), `Diagnostics.pipeline_fallback_draws` and `pipeline_skipped_draws` (its last two reserved
+//!   words), [`mesh_residency`], and the draw log's record [`DrawLogEntry`] with [`draw_log_flags`];
+//! - the frame's [`frame_flags::CORE_FRAME`] and the core frame's pass names ([`pass_name`]).
+//!
+//! Gap G9's LOD seed is not carried (ruling R70). Every column, field and bit of revision 7 keeps its name, type,
+//! place and index.
+//!
 //! **Every table is held by the scene** (seam T3 gave it tables 14 to 18, revision 7 adds 19 and 20): its memory is
 //! the scene module's, sized by `frame_begin` from the capacities (R38).
 //!
@@ -161,6 +182,98 @@ wire_flags! {
         /// lists), from the light table's `SHADOW_*` bits and `shadow_caster_budget`. Read with `LIGHTS` (the lists
         /// need the light stage's run). Clear: none.
         LOCAL_CASTERS = 9;
+        /// Revision 8. The frame is the core's own (ADR 0834, `Graphics.renderCore.frame`): `execute_frame` draws it
+        /// whole (geometry, colour, tone map, present) and nothing of Babylon's draws in it. Clear: the hybrid frame,
+        /// whose host draws and calls the seams or the group.
+        CORE_FRAME = 10;
+    }
+}
+
+wire_flags! {
+    /// Revision 8. Bits of `View.geometry_targets`: which geometry outputs the view's geometry pass writes (pass kind
+    /// 7; `api-and-models.md` section 4.5, from the host's pass plan). Bits 0 to 5 are colour targets; the geometry
+    /// pass's colour target `i` is the `i`-th set bit of 0 to 5, and its `Pass.load_mask` bit `1 + i` (bit 0 the depth
+    /// buffer, which the pass always has). `REACTIVE` is no target of its own: the reactive mask goes into the
+    /// velocity target's blue.
+    pub mod geometry_targets: u16 {
+        /// Linear view depth (a colour target beside the depth buffer).
+        VIEW_DEPTH = 0;
+        /// The shading normal, world space, and the geometry flags in its alpha (ADR 0785 section 6.6).
+        NORMAL = 1;
+        /// Linear (screen-space) velocity.
+        VELOCITY = 2;
+        /// The motion blur's velocity.
+        BLUR_VELOCITY = 3;
+        /// Reflectivity, from metal and roughness, as Babylon's geometry renderer writes it.
+        REFLECTIVITY = 4;
+        /// Albedo.
+        ALBEDO = 5;
+        /// The reactive mask, in the velocity target's blue (`Material.reactive`); read with `VELOCITY`.
+        REACTIVE = 6;
+    }
+}
+
+wire_flags! {
+    /// Revision 8. Bits of `Pass.load_mask` (revision 7's column, named here): bit 0 the depth target, bits 1 to 6 the
+    /// colour targets in the pass's order; a bit set loads what the target holds, clear clears it. For a geometry pass
+    /// (kind 7) colour target `i` is the `i`-th output its view's `geometry_targets` names.
+    pub mod load_mask: u8 {
+        /// The depth target.
+        DEPTH = 0;
+        /// Colour target 0.
+        COLOR_0 = 1;
+        /// Colour target 1.
+        COLOR_1 = 2;
+        /// Colour target 2.
+        COLOR_2 = 3;
+        /// Colour target 3.
+        COLOR_3 = 4;
+        /// Colour target 4.
+        COLOR_4 = 5;
+        /// Colour target 5.
+        COLOR_5 = 6;
+    }
+}
+
+wire_flags! {
+    /// Revision 8. Bits of `Material.surface_flags` (`api-and-models.md` section 4.5): what the core frame reads of a
+    /// material's surface beside its values.
+    pub mod surface_flags: u16 {
+        /// The core frame can draw this surface (`core-frame.md` section 5.2, C16): a built-in PBR or unlit surface
+        /// with no slot contribution and no shader graph or asset, whose values are the material row's surface
+        /// columns. The plan skips a batch whose material slots do not all have it, and counts it (`core-frame.md`
+        /// section 2's warning). Clear: the core frame cannot draw it.
+        CORE_COMPOSES = 0;
+        /// The mesh's vertex colours multiply the base colour.
+        VERTEX_COLOR = 1;
+        /// The normal map's green channel points down (DirectX's convention): it is negated when read.
+        NORMAL_MAP_GREEN_DOWN = 2;
+        /// A transparent surface that also lays depth first (Babylon's `needDepthPrePass`).
+        DEPTH_PREPASS_TRANSPARENT = 3;
+    }
+}
+
+wire_flags! {
+    /// Revision 8. The bits of one texture's sampler in `Material.sampler`, which holds four of these, one a texture,
+    /// `MATERIAL_SAMPLER_BITS` (4) apart, in the order of the `MATERIAL_TEXTURE_*` constants (texture `t` at bits
+    /// `4t` to `4t + 3`). All clear: repeated along u and v, filtered between texels and between mip levels.
+    pub mod material_sampler: u8 {
+        /// Not repeated along u: its edge texel goes on.
+        CLAMP_U = 0;
+        /// Not repeated along v.
+        CLAMP_V = 1;
+        /// Read at the nearest texel, with no mip levels.
+        NEAREST = 2;
+    }
+}
+
+wire_flags! {
+    /// Revision 8. Bits of `DrawLogEntry.flags`.
+    pub mod draw_log_flags: u16 {
+        /// An indexed draw: `first` and `count` are indices.
+        INDEXED = 0;
+        /// With `INDEXED`: the indices are 32-bit; clear, 16-bit.
+        INDEX_U32 = 1;
     }
 }
 
@@ -805,7 +918,61 @@ pub mod pass_kind {
     pub const CACHE_RESTORE: u8 = 5;
     /// Revision 7. The target's still casters copied into the cache (to `source_slot`).
     pub const CACHE_SAVE: u8 = 6;
+    /// Revision 8. The core frame's geometry pass of a view (`Pass.view` its row): the view's G-buffer, the outputs
+    /// its `geometry_targets` names, from the view's lists of the batches whose materials have
+    /// `surface_flags::CORE_COMPOSES`; `load_mask` covers its depth and its colour targets.
+    pub const GEOMETRY: u8 = 7;
 }
+
+/// Revision 8. The names the core's passes report their GPU time under (`PassTime.pass_name`, the frame statistics'
+/// `passMs` keys, `core / <name>`), and the pass a `DrawLogEntry` was drawn in. `PASS_NAME_*` in `CONSTS`. A pass row
+/// of a group names its time by its row's `key_hash` instead (revision 7's rule 12).
+pub mod pass_name {
+    /// The cascades drawn before the host's own shadow pass (the hybrid frame; revision 3): `cascadesBefore`.
+    pub const CASCADES_BEFORE: u32 = 1;
+    /// The cascades drawn after it: `cascadesAfter`.
+    pub const CASCADES_AFTER: u32 = 2;
+    /// The core frame's geometry pass: `geometry`.
+    pub const GEOMETRY: u32 = 3;
+    /// The core frame's colour pass: `colour`.
+    pub const COLOUR: u32 = 4;
+    /// The core frame's tone map: `tonemap`.
+    pub const TONEMAP: u32 = 5;
+    /// The core frame's present: `present`.
+    pub const PRESENT: u32 = 6;
+}
+
+/// Revision 8. Values of `Mesh.residency` (`render/core/assetsMeshes.ts`'s `MESH_RESIDENCY`, ruling R12): what the core
+/// keeps of a mesh's bytes on the CPU after upload. `MESH_RESIDENCY_*` in `CONSTS`.
+pub mod mesh_residency {
+    /// Nothing is kept: the core's queries answer on the mesh's box.
+    pub const GPU_ONLY: u8 = 0;
+    /// The core's geometry store keeps the positions and indices, for picking.
+    pub const KEPT_FOR_PICKING: u8 = 1;
+    /// As `KEPT_FOR_PICKING`, for generated content (terrain patches, procedural meshes).
+    pub const KEPT_GENERATED: u8 = 2;
+}
+
+/// Revision 8. The material's textures, in the order `Material.sampler` holds their sampler bits (texture `t` at bits
+/// `MATERIAL_SAMPLER_BITS × t`). `MATERIAL_TEXTURE_*` in `CONSTS`.
+pub mod material_texture {
+    /// `Material.base_color_texture`.
+    pub const BASE_COLOR: u32 = 0;
+    /// `Material.normal_texture`.
+    pub const NORMAL: u32 = 1;
+    /// `Material.metal_rough_texture`.
+    pub const METAL_ROUGH: u32 = 2;
+    /// `Material.emissive_texture`.
+    pub const EMISSIVE: u32 = 3;
+}
+
+/// Revision 8. The bits of `Material.sampler` a texture's sampler takes (bits of `material_sampler`).
+/// `MATERIAL_SAMPLER_BITS` in `CONSTS`.
+pub const MATERIAL_SAMPLER_BITS: u32 = 4;
+
+/// Revision 8. The bytes of the queries' own argument block (`query_args_ptr`): the query record at its start, the
+/// answer after it. `QUERY_ARGS_BYTES` in `CONSTS`.
+pub const QUERY_ARGS_BYTES: u32 = 4096;
 
 /// Revision 7. Values of `Pass.group` (`api-and-models.md` section 4.5): the group `execute_group` runs.
 /// `GROUP_*` in `CONSTS`.
@@ -1120,6 +1287,48 @@ wire_columns! {
         cold  alpha_uv:      [f32; 4] @ Ts, group(ALL);
         /// Bumped by TypeScript on any change.
         cold  version:       u32      @ Ts, group(ALL);
+        // Revision 8, appended (`core-frame.md` section 5.2, C16): the surface the core frame's geometry template
+        // (C15) and colour pass (F5) read, with texture handles of the core's texture table (`texture_alloc`'s
+        // `TextureId`) where revision 8's first form had import slots. Zero means "the host said nothing": a row the
+        // host has not given these is drawn with zero base colour and no texture, and has no `CORE_COMPOSES`.
+        /// Revision 8. The base colour: linear rgb (0 to 1), and alpha in w (the opacity a cutout tests against
+        /// `alpha_cutoff`, and a transparent surface blends by). Multiplied by `base_color_texture`'s sample.
+        cold  base_color:    [f32; 4] @ Ts, group(ALL);
+        /// Revision 8. Metallic, 0 to 1; multiplied by `metal_rough_texture`'s blue.
+        cold  metallic:      f32      @ Ts, group(ALL);
+        /// Revision 8. Perceptual roughness, 0 to 1; multiplied by `metal_rough_texture`'s green.
+        cold  roughness:     f32      @ Ts, group(ALL);
+        /// Revision 8. How strongly `normal_texture` bends the normal (Babylon's `bumpTexture.level`; 1: as drawn).
+        cold  normal_scale:  f32      @ Ts, group(ALL);
+        /// Revision 8. Emitted light: linear rgb, already times its intensity; w unused. Multiplied by
+        /// `emissive_texture`'s sample.
+        cold  emissive:      [f32; 4] @ Ts, group(ALL);
+        /// Revision 8. The base colour texture (sRGB colour, alpha the opacity), a `TextureId` of the core's texture
+        /// table; 0: none.
+        cold  base_color_texture: u32 @ Ts, group(ALL);
+        /// Revision 8. The normal map (tangent space, xy in red and green), a `TextureId`; 0: none (the
+        /// interpolated normal is the shading normal).
+        cold  normal_texture: u32     @ Ts, group(ALL);
+        /// Revision 8. The metal and roughness texture (glTF's: roughness in green, metal in blue), a `TextureId`;
+        /// 0: none.
+        cold  metal_rough_texture: u32 @ Ts, group(ALL);
+        /// Revision 8. The emissive texture (sRGB colour), a `TextureId`; 0: none.
+        cold  emissive_texture: u32   @ Ts, group(ALL);
+        /// Revision 8. Scale x, y, then offset x, y of the UV set the four textures are read with (the material's
+        /// tiling; zero is read as scale 1, offset 0).
+        cold  uv_transform:  [f32; 4] @ Ts, group(ALL);
+        /// Revision 8. The four textures' samplers: bits of `material_sampler`, `MATERIAL_SAMPLER_BITS` a texture, in
+        /// the order of the `MATERIAL_TEXTURE_*` constants.
+        cold  sampler:       u16      @ Ts, group(ALL);
+        /// Revision 8. Bits of `surface_flags`: `CORE_COMPOSES` (the core frame can draw it), vertex colour, the
+        /// normal map's convention, a transparent depth prepass.
+        cold  surface_flags: u16      @ Ts, group(ALL);
+        /// Revision 8. The geometry flags its pixels carry in the normal target's alpha (`render/geometryFlags.ts`,
+        /// ADR 0785 section 6.6: receives decals, planar receiver).
+        cold  geometry_flags: u8      @ Ts, group(ALL);
+        /// Revision 8. The reactive mask its pixels write into the velocity target's blue (0 to 1; with
+        /// `geometry_targets::REACTIVE`).
+        cold  reactive:      f32      @ Ts, group(ALL);
     }
     dirty_groups { ALL }
 }
@@ -1202,6 +1411,29 @@ wire_columns! {
         /// Revision 6. The host's id of the view's resolved post settings (`ViewRequest.post` carried through; the
         /// host owns the id and what it names); 0: none.
         cold  post:           u32       @ Ts;
+        // Revision 8, appended (`core-frame.md` section 5.2, C16): what the core frame's geometry pass reads of a
+        // view, and where the view presents. `plan_views` writes them (`render-plan`'s `views.rs` says how): the
+        // previous frame's values from what it kept of the view's id, the target values from the view's request.
+        /// Revision 8. The view's `view_projection` of the frame before (velocity); this frame's own for a view new
+        /// this frame, so a still camera has no motion. Origin-relative to the frame before's render origin (see
+        /// `origin_shift`).
+        cold  prev_view_projection: [f32; 16] @ Ts;
+        /// Revision 8. Where the view draws in its allocated targets: u0, v0, u1, v1 as fractions of the targets'
+        /// size (`ViewportScale`, ADR 0780 section 2.1): the drawn size over the allocated, in texture coordinates (u
+        /// from the left, v from the top). 0, 0, 1, 1 at full resolution.
+        cold  viewport:       [f32; 4]  @ Ts;
+        /// Revision 8. The view's `jitter` of the frame before (velocity); this frame's own for a view new this frame.
+        cold  prev_jitter:    [f32; 2]  @ Ts;
+        /// Revision 8. How far the render origin moved since the frame before (ADR 0786): x, y, z in metres, this
+        /// frame's `FrameSettings.render_origin` less the frame before's; w unused. A point's place in the frame
+        /// before's origin-relative space is its place now plus this.
+        cold  origin_shift:   [f32; 4]  @ Ts;
+        /// Revision 8. Bits of `geometry_targets`: the outputs the view's geometry pass writes (the host's pass plan;
+        /// a pipeline key's part). 0: the view has no geometry pass.
+        cold  geometry_targets: u16     @ Ts;
+        /// Revision 8. The present surface the view's finish is drawn onto (`present_surface_attach`'s handle, the
+        /// core's); 0: none (a render-texture camera's view, or a frame that presents nothing).
+        cold  present_surface: u32      @ Ts;
     }
 }
 
@@ -1725,8 +1957,12 @@ wire_record! {
         /// `fog_flags::LIT` reads it; all zero: none given, the fog's colour stays constant); w one minus the camera's
         /// `IndoorFog` share (0: outside every zone, the fog whole).
         fog_light: [f32; 4],
-        /// Reserved: the rest of the 512 payload bytes (revision 6 took 41 of the 114 words, revision 7 13 more).
-        reserved: [u32; 60],
+        /// Revision 8 (B8's collected item). Bytes of skin palettes the page copied into the palette arena
+        /// (`skin_palette_ptr`) this frame, which the skin stage reports back as its `copied_bytes`.
+        palette_bytes: u32,
+        /// Reserved: the rest of the 512 payload bytes (revision 6 took 41 of the 114 words, revision 7 13 more,
+        /// revision 8 one).
+        reserved: [u32; 59],
     }
 }
 
@@ -1957,8 +2193,12 @@ wire_record! {
         seams_last_frame: u32,
         /// Revision 7. Pass rows of the last group call the host left to Babylon (`leave` bits set).
         group_passes_left_last_frame: u32,
-        /// Reserved, to 128 B.
-        reserved: [u32; 2],
+        /// Revision 8 (C4a's collected item; the first of the two reserved words left). Draws of the last frame
+        /// drawn with their pipeline's fallback (`Pipelines::resolve`), their own not ready yet.
+        pipeline_fallback_draws: u32,
+        /// Revision 8 (the last reserved word). Draws of the last frame skipped and counted: neither their pipeline
+        /// nor a fallback was ready (a pass that is not ready skips its draws and counts them).
+        pipeline_skipped_draws: u32,
         /// Revision 6, appended: live rows of the tables whose id is 16 to 31, by id less 16 (`rows_live` holds ids
         /// 0 to 15). As `rows_live`: a row table's live handles, a list's rows filled in the last frame.
         rows_live_high: [u32; 16],
@@ -2104,6 +2344,14 @@ wire_record! {
         /// The camera's `LocalToWorld`: column-major, left-handed, +Y up, +Z forward, origin-relative (the writer
         /// has subtracted the render origin, as for `Drawable.world`).
         world: [f32; 16],
+        /// Revision 8, appended. The present surface the view is shown on (`present_surface_attach`'s handle), which
+        /// `plan_views` copies into `View.present_surface`; 0: none.
+        present_surface: u32,
+        /// Revision 8. Bits of `geometry_targets` (the host's pass plan), which `plan_views` copies into
+        /// `View.geometry_targets`; 0: no geometry pass.
+        geometry_targets: u16,
+        /// Revision 8. Reserved, to the next word.
+        reserved: u16,
     }
 }
 
@@ -2145,6 +2393,109 @@ wire_record! {
         local: [f32; 6],
         /// Non-zero when its material is opaque (only an opaque occluder occludes).
         opaque: u32,
+    }
+}
+
+// Revision 8: the live queries' four records (B10's collected item: `render_plan::query`'s `repr(C)` structs, moved into
+// the layout, each of the stride the build log gave it with the record's header in the place a pad held), read and
+// written in the queries' own argument block (`query_args_ptr`, `QUERY_ARGS_BYTES`), so a query never shares the view
+// requests' block; then the null device's draw log record. Opcodes go on from 21.
+
+wire_record! {
+    /// Revision 8. `QueryRay` (kind 21): `query_ray(ray_ptr, mask, out_ptr, cap)`'s ray, at the start of the queries'
+    /// block. Origin-relative metres (the caller subtracts the render origin).
+    pub struct QueryRay: family(RENDER, RENDER_VERSION), kind(21) {
+        /// Where the ray starts.
+        origin: [f32; 3],
+        /// How far along it to look, metres; infinity for no limit.
+        length: f32,
+        /// Its direction (need not be unit length; the distance is measured along the world ray).
+        direction: [f32; 3],
+    }
+}
+
+wire_record! {
+    /// Revision 8. `RayHit` (kind 22): one hit `query_ray` writes, nearest first, after the ray in the queries' block.
+    pub struct RayHit: family(RENDER, RENDER_VERSION), kind(22) {
+        /// The drawable's handle.
+        drawable: u32,
+        /// Metres along the ray.
+        distance: f32,
+        /// The submesh hit, from 0 in its mesh's order (`Mesh.submesh_count` is a `u16`); 0 for a box hit.
+        submesh: u16,
+        /// Bit 0 (`RAY_HIT_BOX`): the hit is on the mesh's local box, because the core keeps no copy of its geometry.
+        flags: u16,
+    }
+}
+
+wire_record! {
+    /// Revision 8. `QueryRect` (kind 23): `query_rect(rect_ptr, mask, out_ptr, cap)`'s box select, at the start of the
+    /// queries' block; the handles (`u32`) follow it.
+    pub struct QueryRect: family(RENDER, RENDER_VERSION), kind(23) {
+        /// The planned view's row in the view table.
+        view: u32,
+        /// x, y, width, height in fractions of the view's target, from the bottom left (ADR 0056).
+        rect: [f32; 4],
+        /// The drawable row to start at (0 or 1 for the first): a caller whose list filled asks again from the row
+        /// after the last handle it got.
+        first_row: u32,
+        /// Reserved.
+        reserved: u32,
+    }
+}
+
+wire_record! {
+    /// Revision 8. `DownGrid` (kind 24): `query_probe_ray_down(grid_ptr, out_ptr)`'s grid of downward rays
+    /// (`castRaysDown`), at the start of the queries' block. Ray (i, j) starts at `(origin[0] + i·i_step[0] +
+    /// j·j_step[0], top, origin[1] + i·i_step[1] + j·j_step[1])` and ends at `bottom`, for `i` in `0..columns` and `j`
+    /// in `row_start..row_start + rows`. Origin-relative metres.
+    pub struct DownGrid: family(RENDER, RENDER_VERSION), kind(24) {
+        /// x and z of ray (0, 0).
+        origin: [f32; 2],
+        /// x and z from one column to the next.
+        i_step: [f32; 2],
+        /// x and z from one row to the next.
+        j_step: [f32; 2],
+        /// Where the rays start, y.
+        top: f32,
+        /// Where they end, y.
+        bottom: f32,
+        /// The layers of the drawables cast against.
+        mask: u32,
+        /// The first row.
+        row_start: i32,
+        /// Columns (rays a row).
+        columns: u16,
+        /// Rows from `row_start`.
+        rows: u16,
+    }
+}
+
+wire_record! {
+    /// Revision 8. `DrawLogEntry` (kind 25): one draw of the null device's log, which `draw_log(out_ptr, cap)` copies
+    /// out, `cap` records back to back, oldest first (G8; F10 reads them as `diagnostics().draws`). The core's ids,
+    /// not labels: the pass by name id, the pipeline by its key.
+    pub struct DrawLogEntry: family(RENDER, RENDER_VERSION), kind(25) {
+        /// The frame it was drawn in (the core's frame number).
+        frame: u32,
+        /// The pass it was drawn in, one of the `PASS_NAME_*` constants (a group pass: its row's `key_hash`).
+        pass_name: u32,
+        /// The pipeline it was drawn with: its key (`pass << 24 | local`, `render_core::pipeline::keys`); 0: none.
+        pipeline_key: u32,
+        /// The first vertex, or the first index of an indexed draw.
+        first: u32,
+        /// Vertices, or indices of an indexed draw.
+        count: u32,
+        /// Added to each index (indexed draws).
+        base_vertex: i32,
+        /// The first instance.
+        first_instance: u32,
+        /// Instances drawn.
+        instance_count: u32,
+        /// Bits of `draw_log_flags`.
+        flags: u16,
+        /// The pass's place among the frame's passes the log recorded, from 0: draws of one pass share it.
+        pass_index: u16,
     }
 }
 
@@ -2900,6 +3251,82 @@ pub const CONSTS: &[Const] = &[
         value: BATCH_RUNS_MOST,
         doc: "Revision 7. The most runs `batch_written` writes for a stream.",
     },
+    // Revision 8.
+    Const {
+        name: "PASS_KIND_GEOMETRY",
+        value: pass_kind::GEOMETRY as u32,
+        doc: "Revision 8. The core frame's geometry pass of a view: its G-buffer.",
+    },
+    Const {
+        name: "PASS_NAME_GEOMETRY",
+        value: pass_name::GEOMETRY,
+        doc: "Revision 8. `PassTime.pass_name` of the core frame's geometry pass (`core / geometry`).",
+    },
+    Const {
+        name: "PASS_NAME_COLOUR",
+        value: pass_name::COLOUR,
+        doc: "Revision 8. `PassTime.pass_name` of the core frame's colour pass (`core / colour`).",
+    },
+    Const {
+        name: "PASS_NAME_TONEMAP",
+        value: pass_name::TONEMAP,
+        doc: "Revision 8. `PassTime.pass_name` of the core frame's tone map (`core / tonemap`).",
+    },
+    Const {
+        name: "PASS_NAME_PRESENT",
+        value: pass_name::PRESENT,
+        doc: "Revision 8. `PassTime.pass_name` of the core frame's present (`core / present`).",
+    },
+    Const {
+        name: "MESH_RESIDENCY_GPU_ONLY",
+        value: mesh_residency::GPU_ONLY as u32,
+        doc: "Revision 8. `Mesh.residency`: nothing kept on the CPU.",
+    },
+    Const {
+        name: "MESH_RESIDENCY_KEPT_FOR_PICKING",
+        value: mesh_residency::KEPT_FOR_PICKING as u32,
+        doc: "Revision 8. `Mesh.residency`: positions and indices kept for picking.",
+    },
+    Const {
+        name: "MESH_RESIDENCY_KEPT_GENERATED",
+        value: mesh_residency::KEPT_GENERATED as u32,
+        doc: "Revision 8. `Mesh.residency`: kept, for generated content.",
+    },
+    Const {
+        name: "MATERIAL_TEXTURE_BASE_COLOR",
+        value: material_texture::BASE_COLOR,
+        doc: "Revision 8. `Material.sampler`'s texture 0: the base colour texture.",
+    },
+    Const {
+        name: "MATERIAL_TEXTURE_NORMAL",
+        value: material_texture::NORMAL,
+        doc: "Revision 8. `Material.sampler`'s texture 1: the normal map.",
+    },
+    Const {
+        name: "MATERIAL_TEXTURE_METAL_ROUGH",
+        value: material_texture::METAL_ROUGH,
+        doc: "Revision 8. `Material.sampler`'s texture 2: the metal and roughness texture.",
+    },
+    Const {
+        name: "MATERIAL_TEXTURE_EMISSIVE",
+        value: material_texture::EMISSIVE,
+        doc: "Revision 8. `Material.sampler`'s texture 3: the emissive texture.",
+    },
+    Const {
+        name: "MATERIAL_SAMPLER_BITS",
+        value: MATERIAL_SAMPLER_BITS,
+        doc: "Revision 8. Bits of `Material.sampler` a texture's `material_sampler` bits take.",
+    },
+    Const {
+        name: "QUERY_ARGS_BYTES",
+        value: QUERY_ARGS_BYTES,
+        doc: "Revision 8. Bytes of the queries' own argument block at `query_args_ptr`.",
+    },
+    Const {
+        name: "RAY_HIT_BOX",
+        value: 1,
+        doc: "Revision 8. `RayHit.flags`: a hit on the mesh's local box (the core keeps no copy of its geometry).",
+    },
 ];
 
 /// The whole boundary, in declaration order: what the generator writes and `ABI_VERSION` hashes. Adding a record, a
@@ -2930,6 +3357,11 @@ pub const FAMILY: AbiDesc = AbiDesc {
         ViewRequest::DESC,
         OccluderGeometry::DESC,
         Occluder::DESC,
+        QueryRay::DESC,
+        RayHit::DESC,
+        QueryRect::DESC,
+        DownGrid::DESC,
+        DrawLogEntry::DESC,
     ],
     tables: &[
         Drawable::DESC,
@@ -2980,5 +3412,10 @@ pub const FAMILY: AbiDesc = AbiDesc {
         view_request_flags::DESC,
         tier_flags::DESC,
         lod_group_flags::DESC,
+        geometry_targets::DESC,
+        load_mask::DESC,
+        surface_flags::DESC,
+        material_sampler::DESC,
+        draw_log_flags::DESC,
     ],
 };
