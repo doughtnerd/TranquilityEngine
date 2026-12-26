@@ -65,8 +65,9 @@ fn execute_frame_polls_and_ends_the_devices_frame_and_until_the_passes_are_fille
 #[test]
 fn with_a_surface_size_the_stubs_make_the_scene_colour_and_the_finish_and_clear_each_once_a_frame()
 {
-    // Seam T17, the declared chain: until F5 draws into it, `scene_colour` exists at the surface's size in its frozen
-    // format and is cleared to opaque black, so the tone map and present read what they will read.
+    // Seam T17, the declared chain: with no view to draw, `scene_colour` exists at the surface's size in its frozen
+    // format and is cleared to transparent black (what Babylon's path leaves where no camera draws), so the tone map
+    // and present read what they will read.
     let mut core = Core::new(&[], clock).unwrap();
     let mut device = NullDevice::new();
     core.graph.set_surface_size(640, 360);
@@ -83,7 +84,7 @@ fn with_a_surface_size_the_stubs_make_the_scene_colour_and_the_finish_and_clear_
     assert_eq!(clears.len(), 3, "one clear a frame");
     for pass in &clears {
         assert_eq!(pass.color.len(), 1);
-        assert_eq!(pass.color_load, [ColorLoad::Clear([0.0, 0.0, 0.0, 1.0])]);
+        assert_eq!(pass.color_load, [ColorLoad::Clear([0.0; 4])]);
         assert_eq!(pass.color_store, [true]);
         assert_eq!(pass.depth, None);
         assert!(pass.draws.is_empty());

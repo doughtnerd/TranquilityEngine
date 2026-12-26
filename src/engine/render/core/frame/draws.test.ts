@@ -3,8 +3,10 @@
 // with the pass's and the pipeline's labels and the batch's counts. The draws part is the engine's registration
 // (`parts.ts`, imported below as the engine imports it); this file registers none.
 //
-// What the core frame draws today: the colour pass clears (no draw), the tone map draws a fullscreen triangle a canvas
-// camera into the finish, present one a camera over the canvas. The geometry pass's draws (C7b) join at its merge.
+// What the core frame draws in a World with no meshes: the colour pass fills the first camera's rectangle with the
+// frame's background (a triangle: its rectangle is not the whole surface, so the pass's clear cannot stand for it; a
+// later camera with no background of its own fills nothing), the tone map draws a fullscreen triangle a canvas camera
+// into the finish, present one a camera over the canvas. The scene passes' mesh draws are `coreAnswers.test.ts`'s.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { World } from "../../../core/World";
 import { Assets, Engine, GameObject, SceneManager } from "../../../index";
@@ -92,21 +94,25 @@ const drawn = (s: CoreSurface): CoreDraw[] => [...((s.diagnostics().draws ?? [])
  */
 const tonemapDraws = (cameras: number): number => cameras;
 
+/** The colour pass's fills in a frame of these cameras: the first camera's background, in its half of the canvas. */
+const FILLS = 1;
+
 /**
- * What a frame of `cameras` canvas cameras draws: the tone map's triangles, then present's, one a camera. The pipeline
- * is the pass's own key (the manager answers a pipeline's key since revision 9): the range's name and the key's local
- * bits.
+ * What a frame of `cameras` canvas cameras draws: the colour pass's fill, the tone map's triangles, then present's, one
+ * a camera. The pipeline is the pass's own key (the manager answers a pipeline's key since revision 9): the range's
+ * name and the key's local bits.
  */
 function oneFrame(cameras: number): Record<string, unknown>[] {
   const triangle = { count: 3, first: 0, firstInstance: 0, instances: 1, indexed: false };
   return [
+    ...Array.from({ length: FILLS }, () => ({ pass: "colour", pipeline: expect.stringMatching(/^colour\/[0-9a-f]+$/), ...triangle })),
     ...Array.from({ length: tonemapDraws(cameras) }, () => ({ pass: "tonemap", pipeline: expect.stringMatching(/^tonemap\/[0-9a-f]+$/), ...triangle })),
     ...Array.from({ length: cameras }, () => ({ pass: "present", pipeline: expect.stringMatching(/^present\/[0-9a-f]+$/), ...triangle })),
   ];
 }
 
 describe("the core frame's draws (F10)", () => {
-  it("shows a World with two cameras: the tone map's and present's draws, a camera each, with their labels and counts", async () => {
+  it("shows a World with two cameras: the first one's background fill, then the tone map's and present's draws, a camera each, with their labels and counts", async () => {
     const world = World.require();
     cameras();
     const s = await start(world);
@@ -115,14 +121,17 @@ describe("the core frame's draws (F10)", () => {
     const got = drawn(s);
     expect(got).toMatchObject(oneFrame(2));
     expect(got).toHaveLength(oneFrame(2).length);
-    // one frame's: every draw of the frame the World is at; each pass's draws share its place, the tone map's (the
-    // third pass: after the geometry pass, which draws nothing in a World with no meshes, and the colour pass's
-    // clear) before present's
+    // one frame's: every draw of the frame the World is at; each pass's draws share its place: the colour pass's fill
+    // (the second pass: after the geometry pass, which draws nothing in a World with no meshes), the tone map's,
+    // then present's
     expect(new Set(got.map((d) => d.frame))).toEqual(new Set([world.time.frameCount]));
     const tonemaps = tonemapDraws(2);
-    expect(got.map((d) => d.passIndex)).toEqual([...Array<number>(tonemaps).fill(2), 3, 3]);
+    expect(got.map((d) => d.passIndex)).toEqual([...Array<number>(FILLS).fill(1), ...Array<number>(tonemaps).fill(2), 3, 3]);
     // the cameras of one pass share its pipeline
-    expect(new Set(got.map((d) => d.pipeline)).size).toBe(2);
+    expect(new Set(got.map((d) => d.pipeline)).size).toBe(3);
+    // the fill is the left camera's (the first by depth), in its rectangle
+    const fill = got.find((d) => d.pass === "colour");
+    expect(fill?.scissor && [fill.scissor.x, fill.scissor.width, fill.scissor.height]).toEqual([0, 400, 450]);
     // each camera's present draw in its own rectangle: side by side, the scissor the viewport's rectangle
     const present = got.filter((d) => d.pass === "present");
     const [a, b] = present.map((d) => d.viewport);
@@ -140,7 +149,7 @@ describe("the core frame's draws (F10)", () => {
     ]);
   });
 
-  it("follows the cameras: one disabled draws one triangle in each pass", async () => {
+  it("follows the cameras: one disabled draws one triangle in each pass after the fill", async () => {
     const world = World.require();
     const { right } = cameras();
     const s = await start(world);
