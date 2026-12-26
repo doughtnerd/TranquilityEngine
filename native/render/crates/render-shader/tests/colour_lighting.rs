@@ -834,6 +834,55 @@ fn the_diffuse_term_follows_the_eon_away_from_zero_roughness() {
     }
 }
 
+/// The pieces whose effect the cases above are too small to show (a sun's default radius, 0.00001, moves the roughness
+/// by 1e-5), and the ambient light's wrap, each against Babylon's formula by hand.
+#[test]
+fn the_light_roughness_the_wrap_and_the_anti_aliasing_follow_babylon() {
+    let text = module_text();
+    // pbrDirectLightingFunctions 20: `saturate(lightRadius / lightDistance + roughness)`: 0.3 / 2 + 0.4 = 0.55; 0.5 /
+    // 1 + 0.9 = 1.4, saturated to 1.
+    let widened = eval(&text, "light_roughness", &[f(0.4), f(0.3), f(2.0)])[0];
+    assert_close(&[widened], &[0.55], 1e-6, "light roughness");
+    let saturated = eval(&text, "light_roughness", &[f(0.9), f(0.5), f(1.0)])[0];
+    assert_eq!(saturated, 1.0);
+    // pbrDirectLightingSetupFunctions 29: `saturateEps(dot(N, up) × 0.5 + 0.5)`: a face turned straight down still sees
+    // the ambient light at the epsilon, one on its side at a half.
+    let down = eval(
+        &text,
+        "hemispheric_n_dot_l",
+        &[v3([0.0, -1.0, 0.0]), v3([0.0, 1.0, 0.0])],
+    )[0];
+    assert_close(&[down], &[0.0000001], 1e-6, "wrap, down");
+    let side = eval(
+        &text,
+        "hemispheric_n_dot_l",
+        &[v3([1.0, 0.0, 0.0]), v3([0.0, 1.0, 0.0])],
+    )[0];
+    assert_close(&[side], &[0.5], 1e-7, "wrap, side");
+    // pbrDirectLightingSetupFunctions 28: a directional light's NdotL is not wrapped: the same face on its side gets
+    // the epsilon.
+    let directional = eval(
+        &text,
+        "directional_n_dot_l",
+        &[v3([1.0, 0.0, 0.0]), v3([0.0, 1.0, 0.0])],
+    )[0];
+    assert_close(&[directional], &[0.0000001], 1e-6, "directional");
+    // pbrHelperFunctions 11: slopes 0.3² and 0.1²: `pow(0.09, 0.333) = 0.44847`, `sqrt(0.09) × 0.75 = 0.225`; a slope
+    // past 1 saturates the roughness at 1.
+    let aa = eval(
+        &text,
+        "specular_aa",
+        &[v3([0.3, 0.0, 0.0]), v3([0.0, 0.1, 0.0])],
+    );
+    assert_close(&aa, &[0.09f64.powf(0.333), 0.225], 1e-5, "aa");
+    let steep = eval(
+        &text,
+        "specular_aa",
+        &[v3([2.0, 0.0, 0.0]), v3([0.0, 0.0, 0.0])],
+    );
+    assert_close(&steep, &[1.0, 1.5], 1e-6, "aa, steep");
+}
+
 /// Each light term is the light's colour times a number (no light, no term): the sun at black gives nothing, and a
 /// sun's terms scale with its radiance.
 #[test]
