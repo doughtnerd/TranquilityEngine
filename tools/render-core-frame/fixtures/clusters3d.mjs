@@ -23,7 +23,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMainModule } from "../../isMainModule.mjs";
 import { DEFAULT_STATIONS, parseStations } from "../stations.mjs";
-import { CAMERA, SUN_TRAVELS, decodeOwnPng, yawPitch } from "./basic3d.mjs";
+import { CAMERA, SUN_TRAVELS, yawPitch } from "./basic3d.mjs";
 
 /** Where the fixture's files go. */
 export const FIXTURE_DIR = fileURLToPath(new URL("./clusters3d/", import.meta.url));
@@ -154,8 +154,11 @@ export async function differencesOf(files, dir) {
     }
     const have = readFileSync(full);
     if (path.endsWith(".png")) {
-      const [a, b] = [await decodeOwnPng(have), await decodeOwnPng(want)];
-      if (a.width !== b.width || a.height !== b.height || !Buffer.from(a.rgba).equals(Buffer.from(b.rgba))) out.push(`${path}: other pixels`);
+      // The same bytes, or the same pixels by the engine's decoder (core/png.ts: any filter, as git's line endings can't touch).
+      if (Buffer.from(want).equals(have)) continue;
+      const { decodePng } = await (await engine())("engine/core/png.ts");
+      const [a, b] = [await decodePng(have), await decodePng(want)];
+      if (a.width !== b.width || a.height !== b.height || a.channels !== b.channels || !Buffer.from(a.data).equals(Buffer.from(b.data))) out.push(`${path}: other pixels`);
     } else if (typeof want !== "string") {
       if (!Buffer.from(want).equals(have)) out.push(`${path}: other bytes`);
     } else if (have.toString("utf8").replaceAll("\r\n", "\n") !== want) out.push(`${path}: other text`);

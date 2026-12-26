@@ -1,0 +1,14 @@
+{
+  "layout": "hemisphere",
+  "frames": 8,
+  "resolution": 512,
+  "center": [
+    0,
+    1.25,
+    0
+  ],
+  "radius": 1.25,
+  "roughness": 0.8,
+  "metallic": 0,
+  "key": ""
+}

@@ -1,0 +1,254 @@
+{
+  "format": "myco.scene@5",
+  "nodes": [
+    {
+      "id": "camera",
+      "name": "Camera",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              2,
+              -6
+            ],
+            "rotation": [
+              0.052336,
+              0,
+              0,
+              0.9986295
+            ]
+          }
+        },
+        {
+          "type": "engine.Camera",
+          "data": {
+            "projection": "perspective",
+            "fieldOfView": 55
+          }
+        },
+        {
+          "type": "engine.PostProcessing",
+          "data": {}
+        }
+      ]
+    },
+    {
+      "id": "sun",
+      "name": "Sun",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              6,
+              0
+            ],
+            "rotation": [
+              0.2849746,
+              -0.4703967,
+              0.163681,
+              0.818978
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "directional",
+            "color": [
+              1,
+              0.96,
+              0.9,
+              1
+            ],
+            "intensity": 1.4,
+            "castShadows": true,
+            "shadowQuality": "pcf"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ambient",
+      "name": "Ambient Light",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {}
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "ambient",
+            "intensity": 0.3
+          }
+        }
+      ]
+    },
+    {
+      "id": "environment",
+      "name": "Environment",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {}
+        },
+        {
+          "type": "engine.Environment",
+          "data": {
+            "map": "",
+            "intensity": 0,
+            "skybox": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "floor",
+      "name": "floor",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              12
+            ],
+            "scale": [
+              2,
+              1,
+              4
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:plane",
+            "material": "asset:materials/floor.material.json",
+            "castShadows": false,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "mesh",
+      "name": "mesh",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.8,
+              0,
+              1.4
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/capsule.obj",
+            "material": "asset:materials/capsule.material.json",
+            "castShadows": true,
+            "receiveShadows": true
+          }
+        },
+        {
+          "type": "engine.LODGroup",
+          "data": {
+            "levels": [
+              0.2,
+              0
+            ],
+            "fade": "crossfade",
+            "fadeDuration": 0.3,
+            "forceLevel": -1,
+            "size": 2.5
+          }
+        }
+      ]
+    },
+    {
+      "id": "fade",
+      "name": "fade",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -2.6,
+              0,
+              6.3
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/capsule.obj",
+            "material": "asset:materials/capsule.material.json",
+            "castShadows": true,
+            "receiveShadows": true
+          }
+        },
+        {
+          "type": "engine.LODGroup",
+          "data": {
+            "levels": [
+              0.2,
+              0
+            ],
+            "fade": "crossfade",
+            "fadeDuration": 8,
+            "forceLevel": -1,
+            "size": 2.5
+          }
+        }
+      ]
+    },
+    {
+      "id": "card",
+      "name": "card",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.8,
+              0,
+              18.4
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/capsule.obj",
+            "material": "asset:materials/capsule.material.json",
+            "castShadows": true,
+            "receiveShadows": true
+          }
+        },
+        {
+          "type": "engine.LODGroup",
+          "data": {
+            "levels": [
+              0.2,
+              0
+            ],
+            "fade": "crossfade",
+            "fadeDuration": 0.3,
+            "forceLevel": -1,
+            "size": 2.5
+          }
+        }
+      ]
+    }
+  ]
+}

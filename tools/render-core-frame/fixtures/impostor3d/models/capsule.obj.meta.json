@@ -1,0 +1,11 @@
+{
+  "format": "myco.import@1",
+  "occluder": "none",
+  "lightmapUVs": "off",
+  "distanceField": "off",
+  "impostor": {
+    "layout": "hemisphere",
+    "frames": 8,
+    "resolution": 512
+  }
+}
