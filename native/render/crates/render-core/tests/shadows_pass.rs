@@ -17,6 +17,7 @@ use render_abi::tables::{
 };
 use render_abi::{drawable_flags, CascadeView, Drawable, Light, Pass, View};
 use render_core::gpu::texture_format;
+use render_core::graph::names;
 use render_core::{frame, passes, FrameSettings, Status};
 use render_device::{
     BindingResource, CullMode, DepthLoad, FrontFace, TextureFormat, TextureId, TextureViewId,
@@ -681,11 +682,31 @@ fn a_saved_layer_is_restored_in_a_later_frame_with_nothing_drawn() {
     let made = scene.device.inner.texture(cache).unwrap();
     assert_eq!((made.width, made.depth_or_layers), (1024, 4));
 
-    // a later frame: the cascade is kept, its layer restored from the cache, nothing drawn
-    shadows.rows = vec![restore(2, 0)];
+    // frames that keep the cascade whole (no row of the pass at all): the arrays stay declared, what the cache holds
+    // stays valid, nothing is drawn or copied
+    shadows.rows = Vec::new();
     shadows.views[0].flags = cascade_flags::CACHED;
+    scene.shadows = shadows.clone();
+    for _ in 0..3 {
+        let log = scene.frame();
+        assert!(ours(&log).is_empty() && log.copies.is_empty());
+        assert!(scene
+            .host
+            .core
+            .graph
+            .history_valid(names::SHADOW_CASCADES_SAVED));
+        assert_eq!(scene.host.core.graph.culled_count(), 0);
+    }
+
+    // a later frame: its layer restored from the cache, nothing drawn
+    shadows.rows = vec![restore(2, 0)];
     scene.shadows = shadows;
     let log = scene.frame();
+    assert!(scene
+        .host
+        .core
+        .graph
+        .history_valid(names::SHADOW_CASCADES_SAVED));
     assert!(ours(&log).is_empty(), "nothing drawn");
     assert_eq!(log.copies.len(), 1, "the restore");
     let restored = log.copies[0].copy;
@@ -768,17 +789,31 @@ fn a_frame_without_shadow_rows_declares_and_draws_nothing() {
     let mut scene = Scene::new(Shadows::tier(1, 4, 10));
     let material = scene.opaque();
     scene.caster(material, 0.0);
-    scene.settle();
-    let textures_before = scene.device.inner.log().made_of(MadeKind::Texture).count();
-    let log = scene.frame();
-    assert!(ours(&log).is_empty());
-    assert!(log.copies.is_empty());
-    assert_eq!(log.made_of(MadeKind::Texture).count(), textures_before);
+    // every frame from the first, the device's whole log: no array is ever made, nothing drawn or copied
+    scene.end();
+    let mut logs = vec![scene.device.inner.take_log()];
+    for _ in 0..4 {
+        logs.push(scene.frame());
+    }
+    for log in &logs {
+        assert!(ours(log).is_empty());
+        assert!(log.copies.is_empty());
+        assert!(
+            log.made_of(MadeKind::Texture)
+                .all(|made| !made.label.contains("shadow.cascades")),
+            "no cascade array made"
+        );
+        assert!(log
+            .passes
+            .iter()
+            .any(|pass| pass.label == "gbuffer/draw/scene"));
+    }
+    let graph = &scene.host.core.graph;
     assert!(
-        log.made_of(MadeKind::Texture)
-            .all(|made| !made.label.contains("shadow.cascades")),
-        "no cascade array made"
+        graph.order().all(|(_, name)| name != "shadows"),
+        "no graph pass declared"
     );
+    assert!(graph.texture(names::SHADOW_CASCADES).is_none());
 }
 
 #[test]
