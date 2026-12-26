@@ -1219,6 +1219,9 @@ their own entries above.
   forces its list. Not checked by B2: with `Graphics.renderCore.extraction` on, entries the core lists skip
   that rebuild and may be stale the same way (for D8b′). The fixture's workaround is being removed; the GPU
   check follows.
+- **B2 on the GPU (the player rebuilt; `clusters3d` with no LOD group, `1ce8e7932`): clean.** Babylon draws
+  182 clusters, 15,849 triangles, 2 instances at every load and station; the first load is idle after 38 frames
+  with no tier switch (it was not after 600), the second after 37; no problems, noise floor near zero.
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.
