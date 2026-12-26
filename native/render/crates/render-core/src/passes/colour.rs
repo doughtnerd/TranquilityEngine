@@ -470,17 +470,26 @@ fn slot_of(
     };
     if state.asked.0 != key || state.asked.1 == NO_SLOT {
         let fallback = match fallback {
-            Some(other) if other != local => key_slot(state.generation, pipelines, other, NO_SLOT),
+            Some(other) if other != local => {
+                key_slot(state.generation, state.epoch, pipelines, other, NO_SLOT)
+            }
             _ => NO_SLOT,
         };
-        state.asked = (key, pipelines.request(key, fallback));
+        state.asked = (key, pipelines.request_on(key, fallback, state.epoch));
     }
     state.asked.1
 }
 
-/// The slot of the key of `generation` and `local`, asked for with `fallback`; [`NO_SLOT`] for no key.
-fn key_slot(generation: u32, pipelines: &mut Pipelines, local: u32, fallback: u32) -> u32 {
-    key(generation, local).map_or(NO_SLOT, |key| pipelines.request(key, fallback))
+/// The slot of the key of `generation` and `local`, asked for with `fallback` on the device of `epoch` (the layouts';
+/// the shared ones are of it whenever this pass asks); [`NO_SLOT`] for no key.
+fn key_slot(
+    generation: u32,
+    epoch: u32,
+    pipelines: &mut Pipelines,
+    local: u32,
+    fallback: u32,
+) -> u32 {
+    key(generation, local).map_or(NO_SLOT, |key| pipelines.request_on(key, fallback, epoch))
 }
 
 /// Declares what the pass reads (`depth`, where the geometry pass made it) and writes (`scene_colour`, made at the
@@ -586,7 +595,7 @@ pub fn setup(
     let ready = state.generation != 0 && state.made_for == state.generation;
     if ready && state.fills.iter().any(Option::is_some) {
         let local = KEY_FILL | if state.depth { 0 } else { KEY_NO_DEPTH };
-        state.fill_slot = key_slot(state.generation, pipelines, local, NO_SLOT);
+        state.fill_slot = key_slot(state.generation, state.epoch, pipelines, local, NO_SLOT);
     }
     for draw in scene.draws() {
         if state.slots.len() == state.slots.capacity() {
@@ -1021,9 +1030,9 @@ pub fn execute<D: Device>(
     let scene_groups = scene.groups();
     let generation = state.generation;
     {
-        let pipelines = &mut *frame.pipelines;
+        let (pipelines, epoch) = (&mut *frame.pipelines, state.epoch);
         scene::follow_bindings(scene, generation, &mut state.slots, |local, planned| {
-            key_slot(generation, pipelines, local, planned)
+            key_slot(generation, epoch, pipelines, local, planned)
         });
     }
     let timing = super::timing_tag(frame.frame.settings.frame, pass_name::COLOUR);

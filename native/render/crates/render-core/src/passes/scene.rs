@@ -245,6 +245,11 @@ impl SceneState {
         self.layouts
     }
 
+    /// The epoch of the device the layouts are of (0 before the first): what both passes ask their keys on.
+    pub(super) fn epoch(&self) -> u32 {
+        self.epoch
+    }
+
     /// The frame's draws.
     pub(super) fn draws(&self) -> &[Draw] {
         &self.draws

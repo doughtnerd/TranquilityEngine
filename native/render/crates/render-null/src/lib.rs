@@ -10,7 +10,9 @@
 //!   the platform cannot compile fails the pipelines made of it, and [`Device::pipeline_error`] says so;
 //! - passes: a pass that sets a pipeline which is not `Ready`, or records into an encoder that is not open, or
 //!   names a dead id, is refused and logs nothing. Dead as the interface says: a buffer, a bind group or a view
-//!   this device did not make or has destroyed, a view of a texture that is gone, a bind group made with one;
+//!   this device did not make or has destroyed, a view of a texture that is gone, a bind group made with one; and a
+//!   pipeline or a bind group naming a bind-group layout this device did not make or has destroyed is refused
+//!   ([`DeviceError::BadHandle`], as WebGPU refuses one of another device);
 //! - imports: the texture a slot holds. A second import into a slot replaces it, and the first texture is gone;
 //! - what a pass was begun with: the depth target's view and whether it was loaded or cleared (and to what), and
 //!   for a view the texture and the layer it shows ([`NullDevice::view`]);
@@ -378,6 +380,9 @@ pub struct NullDevice {
     buffers: Vec<(BufferId, BufferRecord)>,
     textures: Vec<(TextureId, Option<TextureRecord>)>,
     shaders: Vec<(ShaderId, bool)>,
+    /// The live bind-group layouts: a pipeline or a bind group naming any other is refused, as a real device refuses
+    /// a layout it did not make (one of a device before) or has destroyed.
+    layouts: Vec<BindGroupLayoutId>,
     views: Vec<(TextureViewId, ViewRecord)>,
     groups: Vec<(BindGroupId, Vec<BindGroupEntry>)>,
     open: Vec<EncoderId>,
@@ -451,6 +456,7 @@ impl NullDevice {
             buffers: Vec::new(),
             textures: Vec::new(),
             shaders: Vec::new(),
+            layouts: Vec::new(),
             views: Vec::new(),
             groups: Vec::new(),
             open: Vec::new(),
@@ -976,14 +982,19 @@ impl Device for NullDevice {
         &mut self,
         desc: &BindGroupLayoutDesc<'_>,
     ) -> DeviceResult<BindGroupLayoutId> {
-        Ok(BindGroupLayoutId(
-            self.make(MadeKind::BindGroupLayout, desc.label),
-        ))
+        let layout = BindGroupLayoutId(self.make(MadeKind::BindGroupLayout, desc.label));
+        self.layouts.push(layout);
+        Ok(layout)
     }
 
-    fn bind_group_layout_destroy(&mut self, _layout: BindGroupLayoutId) {}
+    fn bind_group_layout_destroy(&mut self, layout: BindGroupLayoutId) {
+        self.layouts.retain(|&held| held != layout);
+    }
 
     fn bind_group_create(&mut self, desc: &BindGroupDesc<'_>) -> DeviceResult<BindGroupId> {
+        if !self.layouts.contains(&desc.layout) {
+            return Err(DeviceError::BadHandle);
+        }
         for entry in desc.entries {
             let alive = match entry.resource {
                 BindingResource::Buffer { buffer, .. } => self.buffer_alive(buffer),
@@ -1007,7 +1018,12 @@ impl Device for NullDevice {
         &mut self,
         desc: &RenderPipelineDesc<'_>,
     ) -> DeviceResult<PipelineId> {
-        if !self.shaders.iter().any(|&(held, _)| held == desc.shader) {
+        if !self.shaders.iter().any(|&(held, _)| held == desc.shader)
+            || !desc
+                .layouts
+                .iter()
+                .all(|layout| self.layouts.contains(layout))
+        {
             return Err(DeviceError::BadHandle);
         }
         let pipeline = PipelineId(self.make(MadeKind::Pipeline, desc.label));
