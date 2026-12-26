@@ -9,13 +9,15 @@ import { comparePair, flipRows, planComparisons, rowVerdict } from "./compare.mj
 import { diffImage, encodePng } from "./png.mjs";
 import { compareShadowPair, comparedFormat, idleShadowLayers, planShadowComparisons, refImage, shadowVerdict } from "./shadows/lib.mjs";
 import { cropImage } from "./stations.mjs";
+import { judgeShadowRows } from "./reference/rows.mjs";
 
 /**
  * The report's rows for `captures` (run.mjs's capture records; each target's `file` a path to its .mtgt), with
  * difference images written under `<out>/diff/` and named in each row's `diff` (relative to `out`). One row's images
- * are held at a time.
+ * are held at a time. `reference` (`{ scene, sample }`: reference/scene.mjs `loadScene`'s scene and the fixture's
+ * name) adds each shadow row's judgement against the scene (reference/rows.mjs).
  */
-export function compareCaptures(captures, out, priorRows = []) {
+export function compareCaptures(captures, out, priorRows = [], reference = null) {
   const rows = [];
   mkdirSync(join(out, "diff"), { recursive: true });
   const priorOf = (row) => priorRows.find((p) => p.station === row.station && p.set === row.set && p.camera === row.camera && p.target === row.target) ?? null;
@@ -51,7 +53,10 @@ export function compareCaptures(captures, out, priorRows = []) {
     }
     rows.push({ ...rowVerdict(row, results, [...new Set(errors)], priorOf(row)), diff });
   }
-  rows.push(...compareShadowRows(captures, out, priorOf));
+  const shadowRows = compareShadowRows(captures, out, priorOf);
+  // The scene reference (task H6, R107): each shadow layer judged against the scene, and the targets where Babylon is
+  // not the reference judged by it alone.
+  rows.push(...(reference?.scene ? judgeShadowRows(shadowRows, captures, reference.scene, { read: (file) => decodeTargetFile(readFileSync(file)), sample: reference.sample ?? null }) : shadowRows));
   return rows;
 }
 
@@ -102,14 +107,14 @@ function compareShadowRows(captures, out, priorOf) {
  * pruned run keeps one capture of each arm). Returns the new run record (report.json's shape); writes the difference
  * images under `<out>/diff/`. The caller writes the report.
  */
-export function recompareRun(run, runDir, out) {
+export function recompareRun(run, runDir, out, reference = null) {
   const kept = (list) => list.filter((t) => t.file).map((t) => ({ ...t, file: resolve(runDir, t.file) }));
   // A shadow layer without a file (pruned, or a slot no light takes left unread) keeps its entry: its state and passes.
   const layers = (list) => list.map((t) => ({ ...t, file: t.file ? resolve(runDir, t.file) : null }));
   const captures = run.captures.map((c) => ({ ...c, targets: kept(c.targets), ...(c.shadowLayers ? { shadowLayers: layers(c.shadowLayers) } : {}) }));
   const missing = captures.flatMap((c) => [...c.targets, ...(c.shadowLayers ?? [])].filter((t) => t.file && !existsSync(t.file)).map((t) => relative(runDir, t.file)));
   if (missing.length) throw new Error(`${missing.length} target file(s) the report names are not in ${runDir}: ${missing.slice(0, 3).join(", ")}${missing.length > 3 ? " ..." : ""}`);
-  const rows = compareCaptures(captures, out, run.rows ?? []);
+  const rows = compareCaptures(captures, out, run.rows ?? [], reference);
   return {
     ...run,
     recompared: { when: new Date().toISOString(), from: resolve(runDir) },

@@ -134,10 +134,29 @@ smoke spec with a case a kind, on the page and in the worker; both browser proje
   pass binds. A shared group for all kinds would pass 8 storage buffers a stage; a fifth group does not exist.
   Task **S0f** builds it in wave 1 (the seam's author), with the null device's vertex slots raised from 4 to 8,
   before wave 2's clusters, crowds and terrain need it.
+- **R111a (S0f, as built).** A kind's own data are read-only storage buffers at bindings 8 to 11 of group 2, always
+  vertex-visible, fragment-visible by a mask, `min_size` 0. A kind states one `DataLayout` (count ≤ 4) for every
+  pass; equal statements share a layout, none means the family's own. `DrawRecord.data` names the buffers in
+  order: a record a buffer short is left out, extra ones are ignored. A template keeps at most 4 storage buffers
+  a stage as its own (WebGPU's default is 8 a stage). A statement past the limit fails the frame: `TooMany`, the
+  kind's name, `data_layout`. The null device keeps 8 vertex slots a draw. A kinds table changed on a live
+  device is unsupported.
 - **R112. A kind's graph passes do not grow with the views:** a kind declares a number of passes that does not
   depend on the view count and loops the views inside `execute` (about 20 kind passes plus 4 a target set in the
   worst frame; a pass a view would reach about 180 with 16 views and starve the shadow rows of `MAX_PASSES` 256).
   The pyramid is one dispatch a view inside one pass. If kinds ever cost shadow rows, `MAX_PASSES` is raised.
+- **R113. One scene, one shadow map (R107 applied to the core itself; found by H6 on the GPU, 2026-12-26).** What
+  a kept shadow layer holds is a function of its box and its casters, never of the frame's history. Today a
+  cascade is drawn from one of two lists: the still list tests the box's planes alone; the list of every caster
+  (`draw.all`, when the cache decides a moved, short-lived view) also drops casters by the camera's shadowed
+  sides (`render_plan` `shadows/mod.rs` `shadowed_sides`; `render-core` `casters/cascades.rs`). So
+  `shadows3d`'s cascade 3 is 2 texels off the scene one way and 1,147 the other. **The rule:** a pass whose
+  result may be kept, saved or read by another view tests the box's planes alone; the camera's shadowed sides
+  are a cull for a layer drawn and used in that frame only (the movers' pass, an uncached view), where it
+  cannot change a pixel the camera sees. A cascade drawn whole by its box is then marked drawn (kept), not
+  forgotten, which saves the still redraw the next frame pays today. **Task C21** (Opus, about 1 day, est.),
+  after D24 merges (`casters/**` is D24's this wave): the fix with a test of both histories giving one map,
+  and H6's scene reference then expects one map, its two-list note removed.
 
 **Wave 1's grants in the coordinator's files (R96), by name:** **C20:** `graph/names.rs` (the local map sizes and
 formats and their tests) and `local_shadows.rs`; nothing in `colour.rs` (no local map is read there until CM4);

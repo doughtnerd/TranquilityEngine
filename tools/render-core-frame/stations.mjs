@@ -11,7 +11,8 @@ export const DEFAULT_STATIONS = Object.freeze(["scene", "yaw15"]);
  * forward, its screen's right the camera's +X, fixtures/instances3d.mjs `viewAt`), `pitch<deg>` about the camera's own x axis,
  * or both, `yaw15pitch-5`. Throws for a name that is neither.
  */
-export function parseStation(name) {
+export function parseStation(name, own = {}) {
+  if (Object.hasOwn(own, name)) return ownStation(name, own[name]);
   if (name === "scene") return { name, yaw: 0, pitch: 0 };
   const m = /^(?:yaw(-?\d+(?:\.\d+)?))?(?:pitch(-?\d+(?:\.\d+)?))?$/.exec(name);
   if (!m || (m[1] === undefined && m[2] === undefined)) throw new Error(`"${name}" is not a station: scene, yaw<degrees>, pitch<degrees> or yaw<degrees>pitch<degrees>`);
@@ -20,12 +21,33 @@ export function parseStation(name) {
   return { name, yaw, pitch };
 }
 
-/** A comma-separated list of stations (`--stations`), each named once. */
-export function parseStations(list) {
+/**
+ * A kind's own station (task H5: the shared code a kind's stations go through; kinds/<fixture>.mjs `stations`): a
+ * name of its own, not one of the built-in forms, for the authored camera moved by `move` (metres, world axes, every
+ * camera of the scene the same) and then turned as a built-in station turns it (`yaw`, `pitch`), with `says` (what
+ * the station is for: an LOD's distance, a cell streamed in) for the report. A kind's task adds the station in its
+ * own file and touches no shared code; `holdStation` (page.mjs) applies it as it applies the others.
+ */
+export function ownStation(name, s) {
+  if (name === "scene" || /^(?:yaw-?\d|pitch-?\d)/.test(name)) throw new Error(`a kind's own station "${name}" takes a built-in station's name or form`);
+  if (!/^[A-Za-z][\w-]*$/.test(name)) throw new Error(`a kind's own station "${name}": a letter, then letters, digits, - or _`);
+  const move = s?.move ?? [0, 0, 0];
+  if (!Array.isArray(move) || move.length !== 3 || !move.every(Number.isFinite)) throw new Error(`station "${name}": move wants [x, y, z] in metres`);
+  const yaw = s?.yaw ?? 0, pitch = s?.pitch ?? 0;
+  if (!Number.isFinite(yaw) || !Number.isFinite(pitch) || Math.abs(yaw) > 180 || Math.abs(pitch) > 89) throw new Error(`station "${name}": the yaw is at most 180° and the pitch at most 89° either way`);
+  if (typeof s?.says !== "string" || !s.says) throw new Error(`station "${name}" says nothing of what it is for`);
+  return { name, yaw, pitch, move: [...move], says: s.says };
+}
+
+/**
+ * A comma-separated list of stations (`--stations`), each named once; `own` a kind's own stations by name
+ * (`ownStation`), which the list may name beside the built-in ones.
+ */
+export function parseStations(list, own = {}) {
   const names = String(list).split(",").map((s) => s.trim()).filter(Boolean);
   if (!names.length) throw new Error("--stations names no station");
   if (new Set(names).size !== names.length) throw new Error(`--stations names a station twice: ${names.join(",")}`);
-  return names.map(parseStation);
+  return names.map((n) => parseStation(n, own));
 }
 
 const unit = (n) => (n > 0 ? Math.min(1, n) : 0);

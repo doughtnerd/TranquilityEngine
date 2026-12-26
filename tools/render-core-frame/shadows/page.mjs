@@ -20,8 +20,9 @@
 //   depth|color` (`cascadeCopy.ts` `layer`) and the point map's static cube (`localShadows.ts` `fillCache`, unnamed as
 //   well): the 6-layer colour target a pass draws while sampling a point map.
 // - The core's path: the frame graph labels each target `<creating pass>/target/<name>` (`graph/compile.rs` `allocate`),
-//   with the names of `graph/names.rs`: `shadow.cascades`, `shadow.spot`, `shadow.point` (`shadow.point.depth` is the
-//   point faces' depth buffer, not a map); its caches `shadow.cascades.saved` and `shadow.point.saved`.
+//   with the names of `graph/names.rs`: `shadow.cascades`, and since C20 the local maps a size class,
+//   `shadow.spot.<size>` and `shadow.point.<size>` (`shadow.point.<size>.depth` is the point faces' depth buffer, not a
+//   map; a layer's `sizeClass` is the `<size>`); its caches `shadow.cascades.saved` and `shadow.point.<size>.saved`.
 //
 // WHAT A LAYER DID IN THE FRAME: while armed, every render pass that draws into a layer of a map (the attachment's view
 // names the layer: `baseArrayLayer`; a view of a whole one-layer texture, as the core's one-light spot array is drawn,
@@ -40,7 +41,7 @@
  * Installs the shadow capture on the page's global object `g` for `arm` ("babylon" or "core": which labels are maps).
  * Afterwards `g.__mycoShadowCapture` is `{ supported, arm(), stop(), collect(), read(key), forget() }`: `arm` starts
  * recording; `stop` ends it and copies every layer of every live map; `collect` (stopping first if need be) waits for
- * the GPU and returns `{ layers, frames, notes, labelled }`, `layers` holding `{ key, map, light, layer, layers, width,
+ * the GPU and returns `{ layers, frames, notes, labelled }`, `layers` holding `{ key, map, sizeClass, light, layer, layers, width,
  * height, gpuFormat, bytesPerRow, textureLabel, events }` (`light`: Babylon's light node name, or null on the core's
  * side, whose layers are numbered by light); `read(key)` returns a layer's bytes as base64.
  */
@@ -59,8 +60,10 @@ export function installShadowCapture(g, arm) {
     { re: new RegExp(`light:(.*?)_shadowMap${END}`), map: "shadow.point", layers: (n) => n === 6 },
   ];
   const BABYLON_CACHES = [/^myco cascade \d+ (?:depth|color)$/, /_shadowMap_static(?:_|$)/];
-  const CORE_MAP = /^[^/]+\/target\/(shadow\.(?:cascades|spot|point))$/;
-  const CORE_CACHE = /^[^/]+\/target\/shadow\.[a-z.]*saved$/;
+  // The core's local maps are arrays a size class since C20 (`shadow.spot.<size>`, `shadow.point.<size>`, with
+  // `shadow.point.<size>.depth`, which is no map, and `.saved`); `shadow.cascades` has no size in its name.
+  const CORE_MAP = /^[^/]+\/target\/(shadow\.(?:cascades|spot|point))(?:\.(\d+))?$/;
+  const CORE_CACHE = /^[^/]+\/target\/shadow\.[a-z0-9.]*saved$/;
   const RESTORE_PASS = /^myco cascade restore$/;
 
   // A point light's cube colour target carries no name (`createRenderTargetCubeTexture` labels no texture); its depth
@@ -103,7 +106,7 @@ export function installShadowCapture(g, arm) {
     if (arm === "core") {
       if (CORE_CACHE.test(label)) return "cache";
       const m = CORE_MAP.exec(label);
-      return m ? { map: m[1], light: null } : null;
+      return m ? { map: m[1], light: null, sizeClass: m[2] ? Number(m[2]) : null } : null;
     }
     if (BABYLON_CACHES.some((re) => re.test(label))) return "cache";
     const depth = POINT_DEPTH.exec(label);
@@ -308,7 +311,7 @@ export function installShadowCapture(g, arm) {
     },
   );
 
-  const keyOf = (info, layer) => `${info.map}${info.light === null ? "" : `.light:${info.light}`}.layer${layer}`;
+  const keyOf = (info, layer) => `${info.map}${info.sizeClass ? `.${info.sizeClass}` : ""}${info.light === null ? "" : `.light:${info.light}`}.layer${layer}`;
 
   /** Every layer of every live map, copied now on an encoder of its own per device (submitted at once). */
   function copyAll() {
@@ -334,7 +337,7 @@ export function installShadowCapture(g, arm) {
         const buffer = device.createBuffer({ label: `h1 capture ${key}`, size: bytesPerRow * height, usage: MAP_READ | COPY_DST });
         encoder.copyTextureToBuffer({ texture, aspect, origin: { x: 0, y: 0, z: layer } }, { buffer, bytesPerRow, rowsPerImage: height }, { width, height, depthOrArrayLayers: 1 });
         const events = state.events.get(texture)?.get(layer) ?? [];
-        state.slots.set(key, { key, map: info.map, light: info.light, layer, layers: layersOf(texture), width, height, gpuFormat: format, bytesPerRow, textureLabel: info.label, foundBy: info.foundBy ?? "label", events, buffer, device });
+        state.slots.set(key, { key, map: info.map, sizeClass: info.sizeClass ?? null, light: info.light, layer, layers: layersOf(texture), width, height, gpuFormat: format, bytesPerRow, textureLabel: info.label, foundBy: info.foundBy ?? "label", events, buffer, device });
       }
     }
     for (const [device, encoder] of encoders) device.queue.submit([encoder.finish()]);
@@ -380,7 +383,7 @@ export function installShadowCapture(g, arm) {
         await s.buffer.mapAsync(g.GPUMapMode?.READ ?? 1);
         state.bytes.set(s.key, new Uint8Array(s.buffer.getMappedRange().slice(0)));
         s.buffer.unmap();
-        layers.push({ key: s.key, map: s.map, light: s.light, layer: s.layer, layers: s.layers, width: s.width, height: s.height, gpuFormat: s.gpuFormat, bytesPerRow: s.bytesPerRow, textureLabel: s.textureLabel, foundBy: s.foundBy, events: s.events });
+        layers.push({ key: s.key, map: s.map, sizeClass: s.sizeClass, light: s.light, layer: s.layer, layers: s.layers, width: s.width, height: s.height, gpuFormat: s.gpuFormat, bytesPerRow: s.bytesPerRow, textureLabel: s.textureLabel, foundBy: s.foundBy, events: s.events });
       }
       const labelled = [...maps.values()].map((m) => m.label).sort();
       return { layers, frames: [...state.frames].sort((a, b) => (a ?? -1) - (b ?? -1)), notes: state.notes.slice(), labelled };
@@ -492,8 +495,9 @@ export function shadowScene(engine) {
 /**
  * Installs the frame log on the page's global object `g` (an init script, before any page script): after each engine
  * frame (the first animation frame callback that sees the public clock's `Time.frameCount` move), what the public
- * figures say of it, `{ frame, pipelinesMade, shadersMade, drawCalls, deviceState }` (`Graphics.frameStats`, made in
- * that frame; `Graphics.deviceState`); and every `[myco]` warning the page logs (`console.warn`), with the frame it came
+ * figures say of it, `{ frame, pipelinesMade, shadersMade, drawCalls, triangles, deviceState }` (`Graphics.frameStats`,
+ * made in that frame, the core's indirect draws in its counts as kinds/lib.mjs `CORE_DRAWS_NOTE` says;
+ * `Graphics.deviceState`); and every `[myco]` warning the page logs (`console.warn`), with the frame it came
  * in. `g.__mycoFrameLog.drain()` reads the figures once more (the frame just drawn), returns `{ frames, warnings }`
  * since the last drain, and empties both. Nothing public says whether pipelines are still compiling or a frame was not
  * ready; the log reads only what is.
@@ -510,7 +514,7 @@ export function installFrameLog(g) {
       if (typeof frame !== "number" || frame === state.last) return;
       state.last = frame;
       const s = m.Graphics?.frameStats ?? {};
-      state.frames.push({ frame, pipelinesMade: s.pipelinesMade ?? null, shadersMade: s.shadersMade ?? null, drawCalls: s.drawCalls ?? null, deviceState: m.Graphics?.deviceState ?? null });
+      state.frames.push({ frame, pipelinesMade: s.pipelinesMade ?? null, shadersMade: s.shadersMade ?? null, drawCalls: s.drawCalls ?? null, triangles: s.triangles ?? null, deviceState: m.Graphics?.deviceState ?? null });
       if (state.frames.length > LIMIT) state.frames.shift();
     } catch {
       // no World yet

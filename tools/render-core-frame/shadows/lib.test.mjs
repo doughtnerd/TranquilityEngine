@@ -109,6 +109,19 @@ test("the core's cascade array has a slot's room for every cascaded light the ti
   assert.deepEqual([p.layers[6].target, p.layers[6].unlit, p.layers[5].target], ["shadow.point/slot1/face0(+x)", true, "shadow.point/Bulb/face5(-z)"]);
 });
 
+test("C20's size classes: a class's array holds its lights in light row order; arrays of two classes of a kind are said", () => {
+  const sized = (map, n, layers, sizeClass) => ({ ...layer(map, n, layers), key: `${map}.${sizeClass}.layer${n}`, sizeClass, width: sizeClass, height: sizeClass });
+  const two = { lights: [...scene.lights, { name: "Spot2", type: "spot", castShadows: true, enabled: true }], tier: scene.tier };
+  // shadows3d at its tier: spot 512, point 256; the class's k-th layer (k-th six) is the kind's k-th light
+  const r = resolveLayers("core", [sized("shadow.spot", 0, 2, 512), sized("shadow.spot", 1, 2, 512), ...[0, 5].map((n) => sized("shadow.point", n, 6, 256))], two);
+  assert.deepEqual(r.notes, []);
+  assert.deepEqual(r.layers.map((l) => [l.target, l.sizeClass]), [["shadow.spot/Spot", 512], ["shadow.spot/Spot2", 512], ["shadow.point/Bulb/face0(+x)", 256], ["shadow.point/Bulb/face5(-z)", 256]]);
+  // two spot arrays at once (no light asks for a size of its own today): the harness can't say which light is where
+  const m = resolveLayers("core", [sized("shadow.spot", 0, 1, 512), sized("shadow.spot", 0, 1, 1024)], two);
+  assert.match(m.notes.join("\n"), /shadow.spot has arrays of 512, 1024 texels/);
+  assert.deepEqual(m.layers.map((l) => [l.target, l.unlit]), [["shadow.spot/512:slot0", true], ["shadow.spot/1024:slot0", true]]);
+});
+
 test("a core layer that is no light's, or a layer count that disagrees with the tier, is said", () => {
   const none = { lights: [scene.lights[0]], tier: { shadowCascades: 4, cascadedLights: 4 } };
   const r = resolveLayers("core", [layer("shadow.spot", 0, 1), layer("shadow.point", 0, 1), ...[0, 1, 2].map((n) => layer("shadow.cascades", n, 3))], none);
@@ -304,10 +317,11 @@ test("a layer's passes in order, in words; the pair's compared format; a frame's
   assert.equal(comparedFormat("shadow.point", "r16float"), comparedFormat("shadow.point", "rgba16float"));
   assert.notEqual(comparedFormat("shadow.point", "rgba32float"), comparedFormat("shadow.point", "rgba16float"));
   assert.equal(comparedFormat("shadow.spot", "depth32float"), "depth32float");
-  const log = (frames, warnings = []) => ({ frames: frames.map(([frame, p, s]) => ({ frame, pipelinesMade: p, shadersMade: s, drawCalls: 3, deviceState: "ready" })), warnings });
+  const log = (frames, warnings = []) => ({ frames: frames.map(([frame, p, s]) => ({ frame, pipelinesMade: p, shadersMade: s, drawCalls: 3 + frame, triangles: 12 * frame, deviceState: "ready" })), warnings });
   const first = { frame: { before: 99, after: 100 }, frameLog: log([[98, 0, 0], [99, 0, 0], [100, 2, 1]]) };
   const second = { frame: { before: 104, after: 105 }, frameLog: log([[101, 0, 0], [102, 1, 0], [103, 0, 0], [104, 0, 0], [105, 0, 0]], [{ text: "[myco] cannot draw yet: x", frame: 102 }, { text: "[myco] cannot draw yet: x", frame: 103 }]) };
-  assert.deepEqual(stepFrames(first), { framesBefore: null, armed: 1, logged: 3, pipelinesMade: 2, shadersMade: 1, framesWithPipelines: 1, armedPipelines: 2, armedShaders: 1, deviceStates: ["ready"], warnings: [] });
+  // the armed frame's draws are the logged frame's own (task H5: the frame log follows the draws, indirect ones counted)
+  assert.deepEqual(stepFrames(first), { framesBefore: null, armed: 1, logged: 3, pipelinesMade: 2, shadersMade: 1, framesWithPipelines: 1, armedPipelines: 2, armedShaders: 1, armedDrawCalls: 103, armedTriangles: 1200, deviceStates: ["ready"], warnings: [] });
   const f = stepFrames(second, first);
   assert.deepEqual([f.framesBefore, f.armed, f.pipelinesMade, f.framesWithPipelines, f.armedPipelines, f.warnings], [4, 1, 1, 1, 0, ["[myco] cannot draw yet: x"]]);
   const caps = [

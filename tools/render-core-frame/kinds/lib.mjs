@@ -62,6 +62,36 @@ export function drawWords(values) {
 }
 
 /**
+ * What the core's draw counts hold (task H5, S0b's `Drawn::indirect`, ruling R102): `Graphics.frameStats.drawCalls`
+ * counts an indirect draw as one call, as a direct one; its triangles are in a GPU buffer the CPU does not read in
+ * that frame, so `triangles` adds what the pass states for it: the last answered frame's count where the pass reads its
+ * kernel's counters back (a frame or a few late), else what it wrote the arguments for (before the GPU's cull: an upper
+ * bound), else nothing. No public stat counts the indirect calls apart (proposed: `frameStats.indirectDrawCalls`).
+ */
+export const CORE_DRAWS_NOTE = "the core's draw calls count each indirect draw as one; its triangles add what each pass states for its indirect draws (a late read-back, or the count before the GPU's cull: an upper bound), so a triangle count above Babylon's on a kind drawn indirect is not by itself a fault (R102, passes::Drawn::indirect)";
+
+/**
+ * The two renderers' draws at the same place (task H5): each core station record of `kinds.stations` beside Babylon's
+ * of the same load, set, station and step, `[{ load, set, station, calls: [babylon, core], triangles: [babylon, core] }]`
+ * (`CORE_DRAWS_NOTE` says how to read the core's). A place one renderer did not record is left out.
+ */
+export function drawComparison(kinds) {
+  const out = [];
+  const stations = kinds?.stations ?? [];
+  const key = (s) => [s.load, s.set, s.station, s.step ?? ""].join("|");
+  const babylon = new Map(stations.filter((s) => s.arm === "babylon").map((s) => [key(s), s]));
+  for (const c of stations) {
+    if (c.arm !== "core") continue;
+    const b = babylon.get(key(c));
+    if (!b) continue;
+    const calls = [b.values["frame.drawCalls"] ?? null, c.values["frame.drawCalls"] ?? null];
+    const triangles = [b.values["frame.triangles"] ?? null, c.values["frame.triangles"] ?? null];
+    out.push({ load: c.load, set: c.set, station: c.station, calls, triangles });
+  }
+  return out;
+}
+
+/**
  * The record a station's counters make in `run.kinds.stations`: where it was read (`arm`, `load`, `set`, `station`,
  * `step`), the counters, and the kind's checks.
  */
@@ -94,12 +124,18 @@ export function kindLines(kinds) {
   if (!kinds) return [];
   const lines = [];
   lines.push(kinds.fixture ? `Kind: ${kinds.fixture} (${kinds.what ?? "plain meshes"})` : "Draws");
+  for (const s of kinds.ownStations ?? []) lines.push(`  station ${s.name}: ${s.says} (the camera moved ${s.move.join(", ")} m${s.yaw ? `, yaw ${s.yaw}°` : ""}${s.pitch ? `, pitch ${s.pitch}°` : ""})`);
   for (const w of kinds.waits ?? []) lines.push(`  wait: ${w.line}`);
   if (kinds.dither) lines.push(`  captures taken at Time.frameCount ${kinds.dither.phase} modulo ${kinds.dither.period} (a temporal dither of that period)`);
   for (const f of kinds.fades ?? []) lines.push(`  fade: ${f.arm} load ${f.load + 1}: ${f.held ? `${f.group} held at progress ${f.t.toFixed(4)} (dither rank ${f.rank} of ${f.steps}) after ${f.frames} frame(s)` : `NOT HELD: ${f.reason}`}`);
   for (const s of kinds.stations ?? []) {
     const checks = s.checks.map((c) => `${c.ok ? "ok" : s.arm === "babylon" ? "FAILED" : "differs (recorded)"} ${c.key} ${shown(c.was)} ${c.op} ${shown(c.value)}`);
     lines.push(`  ${s.arm} load ${s.load + 1} ${s.set} ${s.station}: ${drawWords(s.values)}${checks.length ? `; ${checks.join(", ")}` : ""}`);
+  }
+  const both = drawComparison(kinds);
+  if (both.length) {
+    lines.push(`  core vs Babylon draws (${CORE_DRAWS_NOTE}):`);
+    for (const d of both) lines.push(`    load ${d.load + 1} ${d.set} ${d.station}: ${d.calls[1] ?? "?"} vs ${d.calls[0] ?? "?"} draw calls, ${d.triangles[1] ?? "?"} vs ${d.triangles[0] ?? "?"} triangles`);
   }
   return lines;
 }

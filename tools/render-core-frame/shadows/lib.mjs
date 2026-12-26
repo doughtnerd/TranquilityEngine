@@ -27,8 +27,10 @@
 // the frame's main light first when it is cascaded (`light_flags::MAIN`: the World's sun, `sunLight.ts` `worldSun`:
 // the enabled directional light flagged `sun`, the brightest of them, else the brightest enabled directional light),
 // then the other cascaded lights in light row order; the cascaded lights are the first `cascadedLights` directional
-// lights that cast and are on, in the World's order (`lightRows.ts`). Local maps: the n-th shadowed spot (point) light
-// in light row order. The harness cannot see light rows: it takes the World's order (`GameObject.findObjectsOfType(
+// lights that cast and are on, in the World's order (`lightRows.ts`). Local maps (C20: an array a size class,
+// `shadow.spot.<size>`, `shadow.point.<size>`, the layer's `sizeClass`): layer k of a spot array (layers 6k to 6k + 5
+// of a point array) is the k-th shadowed spot (point) light of that class in light row order; no light asks for a
+// size of its own today, so a kind's lights are all in the tier's class. The harness cannot see light rows: it takes the World's order (`GameObject.findObjectsOfType(
 // Light)`) for it, which holds while no light was removed and another added (a freed row is reused); a light the core
 // leaves out of the local maps (its budget, `SHADOW_LEFT`) shifts the rest, and the harness cannot see that either.
 // A slot with no light the harness can name is `slot<s>`.
@@ -169,6 +171,14 @@ export function resolveLayers(arm, layers, scene) {
     return Math.max(1, Math.round(cascades));
   };
   let cascades = null;
+  // The local maps' size classes (C20: `shadow.spot.<size>`, `shadow.point.<size>`): a light takes the next free
+  // layers of its class's array in light row order. The Light component asks for no size of its own, so every light
+  // of a kind is in the tier's one class; with one array of a kind, its k-th light is the World's k-th of the kind.
+  // Arrays of several classes of one kind can't be told apart here: their slots are named `<size>:slot<k>`.
+  const classes = { "shadow.spot": new Set(), "shadow.point": new Set() };
+  if (arm === "core") for (const l of layers) if (l.sizeClass != null && classes[l.map]) classes[l.map].add(l.sizeClass);
+  for (const [map, set] of Object.entries(classes)) if (set.size > 1) notes.push(`core: ${map} has arrays of ${[...set].sort((a, b) => a - b).join(", ")} texels: which lights each holds the harness can't tell (no light asks for a size of its own today)`);
+  const ofClass = (layer, list) => (classes[layer.map]?.size > 1 ? [] : list);
   for (const layer of layers) {
     const at = { ...layer, lightIndex: null, slot: null, cascade: null, face: null, unlit: false };
     if (arm === "babylon") {
@@ -201,16 +211,16 @@ export function resolveLayers(arm, layers, scene) {
           notes.push("core: shadow.spot holds no light's map (an array of no lights is one layer)");
           continue;
         }
-        Object.assign(at, { slot: layer.layer, lightIndex: layer.layer, light: name(lights.spots, layer.layer) });
+        Object.assign(at, { slot: layer.layer, lightIndex: layer.layer, light: name(ofClass(layer, lights.spots), layer.layer) });
       } else {
         if (!lights.points.length && layer.layers <= 6) {
           notes.push("core: shadow.point holds no light's faces (an array of no lights is one light's room)");
           continue;
         }
         const slot = Math.floor(layer.layer / 6);
-        Object.assign(at, { slot, lightIndex: slot, face: layer.layer % 6, light: name(lights.points, slot) });
+        Object.assign(at, { slot, lightIndex: slot, face: layer.layer % 6, light: name(ofClass(layer, lights.points), slot) });
       }
-      if (at.light === null) Object.assign(at, { unlit: true, light: `slot${at.slot}` });
+      if (at.light === null) Object.assign(at, { unlit: true, light: classes[layer.map]?.size > 1 ? `${layer.sizeClass}:slot${at.slot}` : `slot${at.slot}` });
     }
     at.target = shadowTarget(at.map, at.light, { cascade: at.cascade ?? 0, face: at.face ?? 0 });
     out.push(at);
@@ -385,7 +395,7 @@ export const stepStation = (station, label) => `${station}@${label}`;
  * What one sequence step's capture recorded of the frames around it (`record`: run.mjs's capture record with `frame`,
  * shadows/page.mjs `captureOneFrame`'s answer, and `frameLog`, `installFrameLog`'s drain; `previous` the same arm and
  * load's previous step record, or null): `{ framesBefore, armed, logged, pipelinesMade, shadersMade,
- * framesWithPipelines, armedPipelines, armedShaders, deviceStates, warnings }`. `framesBefore`: engine frames run
+ * framesWithPipelines, armedPipelines, armedShaders, armedDrawCalls, armedTriangles, deviceStates, warnings }`. `framesBefore`: engine frames run
  * between the previous step's armed frame and this one's (null for the first step); `armed`: the frames the armed
  * capture spanned (1 when it held one engine frame); the sums are over the frames logged since the previous step's
  * capture, this one's armed frame included; `warnings` the `[myco]` warnings the page logged in that time.
@@ -407,6 +417,9 @@ export function stepFrames(record, previous = null) {
     framesWithPipelines: frames.filter((e) => e.pipelinesMade > 0).length,
     armedPipelines: armedEntry ? armedEntry.pipelinesMade : null,
     armedShaders: armedEntry ? armedEntry.shadersMade : null,
+    // The armed frame's draws (task H5): the core's count its indirect draws as kinds/lib.mjs `CORE_DRAWS_NOTE` says.
+    armedDrawCalls: armedEntry ? armedEntry.drawCalls ?? null : null,
+    armedTriangles: armedEntry ? armedEntry.triangles ?? null : null,
     deviceStates: [...new Set(frames.map((e) => e.deviceState).filter(Boolean))],
     warnings: [...new Set((log.warnings ?? []).map((w) => w.text))],
   };

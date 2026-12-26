@@ -47,9 +47,38 @@ struct Room {
     mesh: u32,
     vertex_bytes: u32,
     index_bytes: u32,
+    /// The `mesh_vertex_layout` (the low 16 bits of `mesh_alloc`'s `layout`).
     layout: u16,
+    /// The interleaved vertices' bytes at the start of the vertex bytes: all of them for a mesh of one stream, less
+    /// the streams that follow them for a mesh of several (`mesh_alloc`'s notes). What the picking copy keeps.
+    interleaved_bytes: u32,
     /// The bytes, in 4-byte words so the vertices and the indices start on 4-byte boundaries.
     words: Vec<u32>,
+}
+
+/// The `mesh_streams` bits a mesh may carry after its interleaved vertices: the streams a draw binds as vertex
+/// buffers (`render-core`'s `passes::kinds::streams::VERTEX_BUFFERS`, ruling R108). The core refuses any other bit,
+/// and so does the page, so that a mesh the page takes is one the worker's core takes.
+const VERTEX_BUFFER_STREAMS: u16 = render_abi::tables::mesh_streams::TANGENT
+    | render_abi::tables::mesh_streams::UV2
+    | render_abi::tables::mesh_streams::COLOR;
+
+/// The bytes one vertex of the interleaved layout `layout` takes, and the bytes it takes in all with the streams
+/// `mask` after it (each stream's entry, `render_abi::tables::mesh_stream_bytes`), as the core's geometry counts
+/// them. `None` for a layout that is none or a stream that is not a vertex buffer's.
+fn vertex_strides(layout: u16, mask: u16) -> Option<(u32, u32)> {
+    if mask & !VERTEX_BUFFER_STREAMS != 0 {
+        return None;
+    }
+    let stride = u32::from(render_abi::tables::mesh_vertex_layout::stride(layout)?);
+    let mut total = stride;
+    let mut bits = mask;
+    while bits != 0 {
+        let bit = bits & bits.wrapping_neg();
+        total += render_abi::tables::mesh_stream_bytes(bit, false);
+        bits &= bits - 1;
+    }
+    Some((stride, total))
 }
 
 /// `bytes` up to the next multiple of 4, in 4-byte words.
@@ -279,9 +308,16 @@ impl Page {
         )
     }
 
-    /// `mesh_alloc`: room for mesh `mesh`'s bytes (`vertex_bytes` of vertices in `layout`, then `index_bytes` of
-    /// indices from the next 4-byte boundary), or `None`: the core's refusals (the null handle, a layout that is none,
-    /// a size of 0, bytes that are not whole vertices or 16-bit indices) and a refused allocation.
+    /// `mesh_alloc`: room for mesh `mesh`'s bytes (`vertex_bytes` of vertices, then `index_bytes` of indices from the
+    /// next 4-byte boundary), or `None`: the core's refusals (the null handle, a layout that is none, a stream that is
+    /// not a vertex buffer's, a size of 0, bytes that are not whole vertices or 16-bit indices) and a refused
+    /// allocation.
+    ///
+    /// **A mesh of several streams** (layout revision 11, ruling R108; the core's `passes/geometry.rs`): `layout`'s
+    /// low 16 bits are the `mesh_vertex_layout`, its high 16 the `mesh_streams` bits of the streams that follow the
+    /// interleaved vertices in the vertex bytes, in bit order, one entry a vertex each. The page takes the bytes as the
+    /// core does (the worker's core is handed them whole, `CoreMemory.tap`); its picking copy keeps the interleaved
+    /// vertices only, which is where the positions are.
     pub fn mesh_alloc(
         &mut self,
         mesh: u32,
@@ -290,12 +326,10 @@ impl Page {
         layout: u32,
     ) -> Option<&mut [u8]> {
         let row = (mesh & INDEX_MASK) as usize;
-        let stride = u16::try_from(layout)
-            .ok()
-            .and_then(render_abi::tables::mesh_vertex_layout::stride)?;
+        let (stride, per_vertex) = vertex_strides(layout as u16, (layout >> 16) as u16)?;
         if row == 0
             || vertex_bytes == 0
-            || !vertex_bytes.is_multiple_of(u32::from(stride))
+            || !vertex_bytes.is_multiple_of(per_vertex)
             || index_bytes == 0
             || !index_bytes.is_multiple_of(2)
         {
@@ -315,6 +349,7 @@ impl Page {
         room.vertex_bytes = vertex_bytes;
         room.index_bytes = index_bytes;
         room.layout = layout as u16;
+        room.interleaved_bytes = vertex_bytes / per_vertex * stride;
         // SAFETY: `total` words of the vector, seen as their bytes.
         Some(unsafe {
             core::slice::from_raw_parts_mut(room.words.as_mut_ptr().cast::<u8>(), total * 4)
@@ -350,7 +385,8 @@ impl Page {
         let bytes = unsafe {
             core::slice::from_raw_parts(room.words.as_ptr().cast::<u8>(), room.words.len() * 4)
         };
-        let vertex = &bytes[..room.vertex_bytes as usize];
+        // the interleaved vertices only: a mesh's streams after them hold no position
+        let vertex = &bytes[..room.interleaved_bytes as usize];
         let index_at = words(room.vertex_bytes) * 4;
         let index = &bytes[index_at..index_at + room.index_bytes as usize];
         let _ = self.picking.keep(mesh, room.layout, vertex, format, index);

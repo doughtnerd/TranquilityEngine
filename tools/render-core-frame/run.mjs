@@ -35,6 +35,8 @@ import { kindProblems } from "./kinds/lib.mjs";
 import { kindSession, phaseCapture } from "./kinds/steps.mjs";
 import { floorsNotNearZero, reportText } from "./report.mjs";
 import { compareCaptures, pruneTargets, recompareRun, relativeFiles } from "./results.mjs";
+import { referenceProblems } from "./reference/rows.mjs";
+import { loadScene } from "./reference/scene.mjs";
 import { DEFAULT_SEQUENCE, SEQUENCE_SETTLE_FRAMES, SEQUENCE_STEPS, SHADOW_ASSUMPTIONS, idleShadowLayers, layerState, parseSequence, resolveLayers, sequencePlan, shadowFileName, stepAction, stepStation } from "./shadows/lib.mjs";
 import { applyStep, captureOneFrame, installFrameLog, installShadowCapture, shadowScene } from "./shadows/page.mjs";
 import { DEFAULT_STATIONS, parseStations } from "./stations.mjs";
@@ -114,8 +116,9 @@ node tools/render-core-frame/run.mjs --compare RUN_DIR [--out DIR]
 }
 
 export function parseArgs(argv) {
-  const o = { build: null, compare: null, project: null, sample: null, out: null, browser: "msedge", headless: false, size: "1280x720", arms: ARMS, loads: 2, captures: 2, stations: parseStations(DEFAULT_STATIONS.join(",")), sets: [...DEFAULT_SETS], sequence: [...DEFAULT_SEQUENCE], tier: "harness", pause: true, warm: 30, hold: 120, between: 30, timeout: 180, port: 0, pngs: true, keepTargets: false, fixture: null, kind: null };
+  const o = { build: null, compare: null, project: null, sample: null, out: null, browser: "msedge", headless: false, size: "1280x720", arms: ARMS, loads: 2, captures: 2, stations: parseStations(DEFAULT_STATIONS.join(",")), sets: [...DEFAULT_SETS], sequence: [...DEFAULT_SEQUENCE], tier: "harness", pause: true, warm: 30, hold: 120, between: 30, timeout: 180, port: 0, pngs: true, keepTargets: false, fixture: null, kind: null, reference: null };
   const given = new Set(); // the options the command line set: a registered fixture's entry fills the others
+  let stationList = null;
   const num = (flag, v, min = 0) => {
     const n = Number(v);
     if (!Number.isInteger(n) || n < min) throw new Error(`${flag} wants a whole number of ${min} or more, not "${v}"`);
@@ -145,7 +148,7 @@ export function parseArgs(argv) {
     else if (a === "--arms") o.arms = list(a, value(), ARMS);
     else if (a === "--loads") o.loads = num(a, value(), 1);
     else if (a === "--captures") o.captures = num(a, value(), 1);
-    else if (a === "--stations") o.stations = parseStations(value());
+    else if (a === "--stations") stationList = value(); // read once the fixture's kind (its own stations) is known
     else if (a === "--sets") o.sets = list(a, value(), Object.keys(SETS));
     else if (a === "--sequence") o.sequence = parseSequence(value());
     else if (a === "--tier") o.tier = value();
@@ -168,6 +171,7 @@ export function parseArgs(argv) {
     return o;
   }
   applyFixture(o, given);
+  if (stationList !== null) o.stations = parseStations(stationList, o.kind?.stations ?? {});
   o.sample ??= o.project ? basename(resolve(o.project)) : "playground3d";
   o.out ??= join(root, "test-results/render-core-frame");
   if (!o.build) throw new Error("--build DIR is required: the project's export, from `npm run export -- <projectDir> --out DIR`");
@@ -180,18 +184,19 @@ export function parseArgs(argv) {
 /**
  * A registered fixture's entry (fixtures/index.mjs) applied to `o`: when `--project` names one (its folder, or its bare
  * name), the project becomes its folder, and its build, output, sets, sequence, stations and tier fill every option the
- * command line did not give (`given`: the flags it had); its kind (kinds/<fixture>.mjs) goes to `o.kind`.
+ * command line did not give (`given`: the flags it had); its kind (kinds/<fixture>.mjs) goes to `o.kind`, its scene
+ * reference's scene file (reference/scene.mjs) to `o.reference` (`{ project, scene }`).
  */
 export function applyFixture(o, given) {
   const f = fixtureOf(o.project);
   if (!f) return o;
   const { name, dir, entry } = f;
-  Object.assign(o, { project: dir, fixture: name, kind: entry.kind ?? null });
+  Object.assign(o, { project: dir, fixture: name, kind: entry.kind ?? null, reference: entry.reference ? { project: dir, scene: entry.reference } : null });
   if (!given.has("--build")) o.build = defaultBuild(name);
   if (!given.has("--out")) o.out = defaultOut(name);
   if (!given.has("--sets") && entry.sets) o.sets = [...entry.sets];
   if (!given.has("--sequence") && entry.sequence) o.sequence = [...entry.sequence];
-  if (!given.has("--stations") && entry.stations) o.stations = parseStations(entry.stations.join(","));
+  if (!given.has("--stations") && entry.stations) o.stations = parseStations(entry.stations.join(","), entry.kind?.stations ?? {});
   if (!given.has("--tier") && entry.tier) o.tier = entry.tier;
   return o;
 }
@@ -511,10 +516,24 @@ async function load(browser, url, o, at, facts) {
 }
 
 /**
+ * The scene reference (task H6, R107) for `ref` (`{ project, scene }`: the fixture's scene file, fixtures/index.mjs),
+ * as results.mjs `compareCaptures` takes it, or null without one; a scene it can't read is a problem of the run.
+ */
+async function sceneReference(ref, sample, problems) {
+  if (!ref) return null;
+  try {
+    return { scene: await loadScene(ref.project, ref.scene), sample };
+  } catch (err) {
+    problems.push(`the scene reference could not be made from ${ref.scene}: ${err.message}`);
+    return null;
+  }
+}
+
+/**
  * --compare: a finished run's kept captures compared again (results.mjs `recompareRun`), its report written to --out.
  * Exit as a run's: 1 with a problem the run recorded or a floor not near zero, 2 when the run can't be read.
  */
-export function recompare(o) {
+export async function recompare(o) {
   const from = resolve(o.compare), out = resolve(o.out);
   let run;
   try {
@@ -526,13 +545,21 @@ export function recompare(o) {
   mkdirSync(out, { recursive: true });
   let again;
   try {
-    again = recompareRun(run, from, out);
+    const refProblems = [];
+    // A run made before the scene reference (H6) names no reference: its project's fixture entry gives it.
+    const f = run.reference ? null : fixtureOf(run.project);
+    const ref = run.reference ?? (f?.entry.reference ? { project: f.dir, scene: f.entry.reference } : null);
+    const reference = await sceneReference(ref, run.reference?.sample ?? f?.name ?? run.sample, refProblems);
+    again = recompareRun(run, from, out, reference);
+    refProblems.push(...referenceProblems(again.rows));
+    again.problems = [...(again.problems ?? []).filter((p) => !p.startsWith("the scene reference")), ...refProblems];
   } catch (err) {
     console.error(`${PREFIX} ${err.message}`);
     return 2;
   }
   const notNear = floorsNotNearZero(again.rows);
-  again.problems = [...(run.problems ?? []).filter((p) => !p.startsWith("the noise floor is not near zero")), ...(notNear.length ? [`the noise floor is not near zero at ${notNear.length} target(s): something still moves between frames or loads`] : [])];
+  // the run's own problems, but the ones this comparison makes again (the noise floor, the scene reference's proof)
+  again.problems = [...(run.problems ?? []).filter((p) => !p.startsWith("the noise floor is not near zero") && !p.startsWith("the scene reference")),...(again.problems ?? []).filter((p) => !(run.problems ?? []).includes(p)), ...(notNear.length ? [`the noise floor is not near zero at ${notNear.length} target(s): something still moves between frames or loads`] : [])];
   const text = reportText(again);
   writeFileSync(join(out, "report.txt"), text);
   writeFileSync(join(out, "report.json"), JSON.stringify(again, null, 2));
@@ -575,7 +602,7 @@ export async function main(argv) {
   const server = await serve(o.build, o.port, null, null, null);
   const facts = { projectNotes: [], held: false };
   const captures = [], arms = new Map(), problems = [];
-  const kinds = { fixture: o.kind?.fixture ?? null, what: o.kind?.what ?? null, dither: o.kind?.dither ?? null, waits: [], fades: [], stations: [] };
+  const kinds = { fixture: o.kind?.fixture ?? null, what: o.kind?.what ?? null, dither: o.kind?.dither ?? null, ownStations: o.stations.filter((s) => s.says), waits: [], fades: [], stations: [] };
   try {
     for (const at of loadOrder(o.arms, o.loads)) {
       try {
@@ -599,7 +626,8 @@ export async function main(argv) {
     await browser.close();
     await server.close();
   }
-  const rows = compareCaptures(captures, o.out);
+  const reference = await sceneReference(o.reference, o.fixture ?? o.sample, problems);
+  const rows = compareCaptures(captures, o.out, [], reference);
   const pruned = o.keepTargets ? 0 : pruneTargets(captures);
   const held = heldDifferences(captures);
   // What the captures said (a target named by its place, a size that changed, a target read after the frame), once each.
@@ -616,6 +644,7 @@ export async function main(argv) {
   if (held.length) problems.push(`the scene was not held: ${held.length} difference(s) between captures (listed above)`);
   for (const n of thrownFrames(captureNotes)) problems.push(`the page failed while it drew: ${n.slice(0, 240)}`);
   problems.push(...kindProblems(kinds));
+  problems.push(...referenceProblems(rows));
   const notNear = floorsNotNearZero(rows);
   if (notNear.length) problems.push(`the noise floor is not near zero at ${notNear.length} target(s): something still moves between frames or loads`);
   const run = {
@@ -645,6 +674,7 @@ export async function main(argv) {
     sequence: o.sets.some((s) => SETS[s].shadows) ? o.sequence : [],
     shadowIdle: idleShadowLayers(captures),
     shadowAssumptions: o.sets.some((s) => SETS[s].shadows) ? SHADOW_ASSUMPTIONS : [],
+    reference: reference ? { ...o.reference, sample: reference.sample, notes: reference.scene.notes } : null,
     kinds,
     problems,
   };

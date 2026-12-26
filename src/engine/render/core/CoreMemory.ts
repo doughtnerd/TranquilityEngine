@@ -178,6 +178,8 @@ const NO_GLUE = {} as Glue;
 export interface UploadTap {
   /** Mesh `mesh`'s bytes as its room held them at the commit: vertices in `layout`, then indices from the next 4-byte boundary. */
   meshCommitted(mesh: number, layout: number, vertexBytes: number, indexBytes: number, bytes: ArrayBuffer): void;
+  /** Mesh `mesh`'s geometry was freed (`mesh_free`, on a build of the module that has it; CM3 task W12a). */
+  meshFreed?(mesh: number): void;
   textureAllocated(texture: number, width: number, height: number, format: number, mips: number): void;
   textureWritten(texture: number, mip: number, bytes: ArrayBuffer): void;
   textureFreed(texture: number): void;
@@ -312,6 +314,16 @@ export class CoreMemory {
           this.tap?.meshCommitted(mesh, layout, vertexBytes, indexBytes, new Uint8Array(this.memory.buffer, at, length).slice().buffer);
         }
         return mesh_commit(mesh);
+      };
+    }
+    // CM3 task W12a: a mesh's geometry freed, on a build that has `mesh_free` (task D24's): the worker frees its own.
+    const mesh_free = call.mesh_free as Fn | undefined;
+    if (mesh_free) {
+      call.mesh_free = (mesh: number): number => {
+        rooms.delete(mesh);
+        const out = mesh_free(mesh);
+        this.tap?.meshFreed?.(mesh);
+        return out;
       };
     }
     if (texture_alloc && texture_write && texture_free) {

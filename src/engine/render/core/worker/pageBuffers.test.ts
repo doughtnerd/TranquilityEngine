@@ -1,0 +1,243 @@
+// Task W12a: the host's buffers when the core runs in a worker. A kind's host code asks the port `coreBuffers` hands
+// for the page half's host (`pageBuffers.ts`): the calls go with the frame's uploads, the worker's own logic
+// (`WorkerCore`, over the null-device build) makes, writes and reads back its core's buffers (`workerBuffers.ts`), and
+// the readbacks come back to the port's drain; the bytes of each write and each readback go back to the side that
+// made them, for the next. Driven here as the surface drives it, in one thread (`WorkerSurface.ts`: a frame's packet
+// and uploads posted, the `framed` answer's readbacks and spares handed to the page half), so a steady frame can be
+// sampled on both sides at once.
+import { afterEach, describe, expect, it } from "vitest";
+import { steadyAllocations } from "../../../tests/allocationProfile";
+import { STATUS_BAD_ARGUMENT, STATUS_OK } from "../abi";
+import { coreBuffers, provideBuffers } from "../coreBuffers";
+import { CoreHost } from "../CoreHost";
+import type { CoreFeed } from "../feeds";
+import { BUFFER_USAGE, HostBuffers } from "../HostBuffers";
+import type { WorkerClock } from "./pacing";
+import { PacketFeed, type PacketSink } from "./packetFeed";
+import { PageBuffers } from "./pageBuffers";
+import { PageUploads } from "./pageUploads";
+import { WORKER_PROTOCOL, type FromWorker } from "./protocol";
+import { WorkerCore } from "./WorkerCore";
+
+const RW = BUFFER_USAGE.COPY_SRC | BUFFER_USAGE.COPY_DST;
+
+/** A worker clock whose animation frames run when the test says, with no GPU to wait for (the null device). */
+class StepClock implements WorkerClock {
+  t = 0;
+  private readonly frames: (() => void)[] = [];
+  now(): number {
+    return this.t;
+  }
+  nextFrame(run: () => void): void {
+    this.frames.push(run);
+  }
+  workDone(): Promise<void> | null {
+    return null;
+  }
+  /** The worker's animation frame: what waits for it runs now. */
+  vsync(): void {
+    this.t += 16;
+    const n = this.frames.length;
+    for (let i = 0; i < n; i++) this.frames[i]!();
+    this.frames.splice(0, n);
+  }
+}
+
+const hosts: CoreHost[] = [];
+const workers: WorkerCore[] = [];
+const afterChecks: (() => void)[] = [];
+afterEach(async () => {
+  for (const check of afterChecks.splice(0)) check();
+  for (const w of workers.splice(0)) await w.handle({ type: "dispose" });
+  for (const h of hosts.splice(0)) h.dispose();
+});
+
+/**
+ * A page half (the page-side module, its packet feed, its uploads and its buffers' port, as `pageFrame.ts` makes them)
+ * and a worker. `frame(use)` runs one page frame, `use` being the kind's host code with the port, then the worker's
+ * frame; the answer's readbacks and spares go to the page half as the surface hands them.
+ */
+async function pageAndWorker() {
+  const arena: CoreFeed = { part: null, prepare: (_host, c) => void (c.arenaBytes = 1 << 20), write: () => undefined, apply: () => undefined, detach: () => undefined };
+  // two packet buffers in turn, and the answers' buffer handed back, as the surface pools them
+  const pool = [new ArrayBuffer(1 << 16), new ArrayBuffer(1 << 16)];
+  let nextPacket = 0;
+  const sink: PacketSink = {
+    sending: () => true,
+    mostInFlight: 2,
+    buffer: (length) => {
+      const at = nextPacket++ & 1;
+      if (pool[at]!.byteLength < length) pool[at] = new ArrayBuffer(length * 2);
+      return pool[at]!;
+    },
+  };
+  const packets = new PacketFeed(sink);
+  const page = await CoreHost.create([arena, packets], { device: "page", packets: true });
+  hosts.push(page);
+  const uploads = new PageUploads();
+  const port = new PageBuffers(page, uploads);
+  provideBuffers(page, port);
+  const clock = new StepClock();
+  let answers: ArrayBuffer | null = null;
+  let answered = 0, failed = 0;
+  // allocates nothing itself (V8 counts what an inlined callee allocates as its caller's): no `expect` in here
+  const core = new WorkerCore((m: FromWorker) => {
+    if (m.type !== "framed") return;
+    answered++;
+    if (m.status !== STATUS_OK) failed++;
+    answers = m.answers?.buffer ?? null;
+    if (m.spares) port.handedBack(m.spares);
+    if (m.readbacks) port.received(m.readbacks);
+  }, clock);
+  workers.push(core);
+  await core.handle({ type: "start", protocol: WORKER_PROTOCOL, device: "null" });
+  await core.handle({ type: "canvas", canvas: null, width: 64, height: 64 });
+  const clockOf = { frame: 0, dt: 1 / 60, time: 0, origin: [0, 0, 0] as [number, number, number] };
+  const frame = (use: () => void): void => {
+    const n = ++clockOf.frame;
+    clockOf.time = n / 60;
+    use();
+    const summary = page.frame(clockOf);
+    const packet = packets.collect(page, summary)!;
+    const taken = uploads.take();
+    void core.handle({ type: "frame", id: n, buffer: packet.buffer, length: packet.length, width: 64, height: 64, uploads: taken?.uploads ?? null, answers, spares: taken?.spares ?? null });
+    answers = null;
+    clock.vsync();
+  };
+  afterChecks.push(() => expect(failed, "frames the worker's core did not draw").toBe(0));
+  return { page, frame, uploads, answeredCount: () => answered };
+}
+
+describe("a mesh's geometry freed on the page (W12a)", () => {
+  it("goes as a meshFree with the next frame, in place of its bytes when they had not gone yet", () => {
+    const uploads = new PageUploads();
+    uploads.meshCommitted(5, 3, 32, 12, new ArrayBuffer(44));
+    uploads.meshCommitted(6, 3, 32, 12, new ArrayBuffer(44));
+    uploads.meshFreed(5); // committed and freed in one frame: its bytes never cross
+    expect(uploads.take()!.uploads!.map((u) => [u.kind, "mesh" in u ? u.mesh : -1])).toEqual([
+      ["mesh", 6],
+      ["meshFree", 5],
+    ]);
+    uploads.meshFreed(6);
+    expect(uploads.take()!.uploads!.map((u) => [u.kind, "mesh" in u ? u.mesh : -1])).toEqual([["meshFree", 6]]);
+    expect(uploads.take()).toBeNull();
+  });
+
+  it("the worker frees it where its core can (`mesh_free`, task D24's) and goes on where it cannot", async () => {
+    const { frame, uploads, answeredCount } = await pageAndWorker();
+    // the null build of today has no `mesh_free`: the frame with it is drawn as any other
+    frame(() => uploads.meshFreed(77));
+    frame(() => undefined);
+    expect(answeredCount()).toBe(2);
+  });
+});
+
+describe("the host's buffers through the worker (W12a)", { timeout: 120_000 }, () => {
+  it("the port coreBuffers hands for a page half's host is the worker's; for any other host, the host's own", async () => {
+    const { page } = await pageAndWorker();
+    expect(coreBuffers(page)).toBeInstanceOf(PageBuffers);
+    provideBuffers(page, null);
+    expect(coreBuffers(page)).toBeInstanceOf(HostBuffers);
+    expect(coreBuffers(page)).toBe(coreBuffers(page)); // one a host
+  });
+
+  it("refuses at the call what the worker's core would refuse, as the core answers it on the page", async () => {
+    // the same calls against a core of the null build's own (`HostBuffers` on its host), then through the port
+    const asks = (b: { alloc(bytes: number, usage: number): number; write(buffer: number, offset: number, data: Uint8Array): number; free(buffer: number): number; request(buffer: number, offset: number, bytes: number, channel: number): number }) => {
+      const said: number[] = [];
+      const ok = (n: number) => (n !== 0 ? 1 : 0);
+      said.push(ok(b.alloc(0, RW)), ok(b.alloc(6, RW)), ok(b.alloc(16, 0)), ok(b.alloc(16, 0x1)), ok(b.alloc((64 << 20) + 4, RW)));
+      const rw = b.alloc(16, RW), readOnly = b.alloc(16, BUFFER_USAGE.COPY_SRC), writeOnly = b.alloc(16, BUFFER_USAGE.COPY_DST);
+      said.push(ok(rw), ok(readOnly), ok(writeOnly));
+      const four = new Uint8Array(4);
+      said.push(b.write(rw, 0, four), b.write(rw, 2, four), b.write(rw, 16, four), b.write(rw, 0, new Uint8Array(3)), b.write(readOnly, 0, four), b.write(0x777, 0, four));
+      said.push(b.request(rw, 0, 16, 1), b.request(rw, 4, 8, 2), b.request(rw, 2, 4, 3), b.request(rw, 0, 20, 4), b.request(writeOnly, 0, 4, 5), b.request(rw, 0, 4, 0x8000_0000), b.request(0x777, 0, 4, 6));
+      said.push(b.free(rw), b.free(rw), b.write(rw, 0, four), b.request(rw, 0, 4, 7));
+      // 64 live at most
+      const many: number[] = [readOnly, writeOnly];
+      for (let i = 0; i < 70; i++) many.push(b.alloc(4, RW));
+      said.push(many.filter((h) => h !== 0).length);
+      return said;
+    };
+    const own = await CoreHost.create([], { device: "null", wholeFrame: true });
+    let core: number[];
+    try {
+      expect(own.attachNullDevice()).toBe(STATUS_OK);
+      core = asks(new HostBuffers(own));
+    } finally {
+      own.dispose();
+    }
+    const { page } = await pageAndWorker();
+    expect(asks(coreBuffers(page))).toEqual(core);
+    expect(core.filter((s) => s === STATUS_BAD_ARGUMENT).length).toBeGreaterThan(8); // the refusals were asked
+  });
+
+  it("writes cross with their frame and each frame's readback comes back to the drain, holding that frame's bytes", async () => {
+    const { page, frame } = await pageAndWorker();
+    const buffers = coreBuffers(page);
+    const handle = buffers.alloc(64, RW);
+    expect(handle).not.toBe(0);
+    const data = new Uint8Array(64);
+    const seen: number[][] = [];
+    const read = (channel: number, at: number, heap: Uint8Array, from: number, length: number) => {
+      const bytes = heap.subarray(from, from + length);
+      seen.push([channel, at, length, bytes.every((b) => b === (channel & 0xff)) ? 1 : 0]);
+    };
+    for (let n = 1; n <= 12; n++) {
+      frame(() => {
+        data.fill(n & 0xff);
+        expect(buffers.write(handle, 0, data)).toBe(STATUS_OK);
+        expect(buffers.request(handle, 16, 32, n)).toBe(STATUS_OK);
+        buffers.drain(read);
+      });
+    }
+    // asked with frame n, answered by the worker's core two frames on, drained by the page the frame after: once each,
+    // in order, of 32 bytes, each holding what frame n wrote
+    expect(seen.length).toBeGreaterThanOrEqual(8);
+    seen.forEach(([channel, at, length, same], i) => {
+      expect(channel).toBe(i + 1);
+      expect(at).toBe(channel);
+      expect(length).toBe(32);
+      expect(same, `readback ${channel}`).toBe(1);
+    });
+  });
+
+  it("a freed buffer's number is dead on both sides: writes and readbacks of it refused, and the others go on", async () => {
+    const { page, frame } = await pageAndWorker();
+    const buffers = coreBuffers(page);
+    const a = buffers.alloc(16, RW), b = buffers.alloc(16, RW);
+    const seen: number[] = [];
+    frame(() => {
+      buffers.write(a, 0, Uint8Array.of(1, 1, 1, 1));
+      buffers.write(b, 0, Uint8Array.of(2, 2, 2, 2));
+      expect(buffers.free(a)).toBe(STATUS_OK);
+      expect(buffers.write(a, 0, Uint8Array.of(3, 3, 3, 3))).toBe(STATUS_BAD_ARGUMENT);
+      expect(buffers.request(a, 0, 4, 1)).toBe(STATUS_BAD_ARGUMENT);
+      expect(buffers.request(b, 0, 4, 2)).toBe(STATUS_OK);
+    });
+    for (let n = 0; n < 4; n++) frame(() => void buffers.drain((channel, _f, heap, at) => void seen.push(channel, heap[at]!)));
+    expect(seen).toEqual([2, 2]);
+  });
+
+  it("a steady frame that writes a buffer and reads it back allocates nothing on either side", async () => {
+    const { page, frame, answeredCount } = await pageAndWorker();
+    const buffers = coreBuffers(page);
+    const handle = buffers.alloc(256, RW);
+    const data = new Uint8Array(256);
+    let n = 0, drained = 0;
+    const read = (): void => void drained++;
+    const use = (): void => {
+      data[0] = ++n & 0xff;
+      buffers.write(handle, 0, data);
+      buffers.request(handle, 0, 256, n & 0xffff);
+      buffers.drain(read);
+    };
+    const one = (): void => frame(use);
+    for (let i = 0; i < 400; i++) one(); // warm: pools filled, code optimised
+    const before = answeredCount();
+    const allocated = await steadyAllocations(/render\/core\/worker\/(pageBuffers|pageUploads|reuse|pacing|workerBuffers|WorkerCore|workerAssets)\.ts/, one, { frames: 200, tries: 40 });
+    expect(allocated).toEqual([]);
+    expect(answeredCount() - before).toBeGreaterThanOrEqual(200);
+    expect(drained).toBeGreaterThan(400); // the readbacks went on coming back the whole time
+  });
+});

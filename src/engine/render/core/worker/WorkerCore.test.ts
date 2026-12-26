@@ -105,7 +105,7 @@ async function pageCore(): Promise<{ host: CoreHost; feed: PacketFeed; frame: (n
 }
 
 /** A `frame` message of `packet` with the page's id, built for 640 × 360 unless said. */
-const frameOf = (id: number, packet: { buffer: ArrayBuffer; length: number }, width = 640, height = 360): ToWorker => ({ type: "frame", id, buffer: packet.buffer, length: packet.length, width, height, uploads: null, answers: null });
+const frameOf = (id: number, packet: { buffer: ArrayBuffer; length: number }, width = 640, height = 360): ToWorker => ({ type: "frame", id, buffer: packet.buffer, length: packet.length, width, height, uploads: null, answers: null, spares: null });
 
 const framed = (said: FromWorker[]) => said.filter((m): m is Extract<FromWorker, { type: "framed" }> => m.type === "framed");
 
@@ -121,8 +121,8 @@ describe("the core frame in a worker: the worker's half (W1)", () => {
   });
 
   it("refuses a page that speaks another protocol, before making anything", async () => {
-    // 5: a frame's buffers and readback requests, and `framed`'s readbacks (S0b). A page built before speaks 4.
-    expect(WORKER_PROTOCOL).toBe(5);
+    // 6: the `meshFree` upload and both sides' `spares` (W12a). A page built before speaks 5.
+    expect(WORKER_PROTOCOL).toBe(6);
     const w = worker();
     await w.send({ type: "start", protocol: WORKER_PROTOCOL + 1, device: "null" });
     expect(w.said).toEqual([{ type: "failed", stage: "start", reason: `the page speaks protocol ${WORKER_PROTOCOL + 1} and this worker ${WORKER_PROTOCOL}` }]);
@@ -392,7 +392,7 @@ describe("buffers and readbacks through the worker (S0b)", () => {
     /** Frame `id` of the page with `uploads`, drawn by the worker: its `framed` answer and what the answer transferred. */
     const frame = async (id: number, uploads: Upload[] | null) => {
       const packet = page.frame(id);
-      await core.handle({ type: "frame", id, buffer: packet.buffer, length: packet.length, width: 640, height: 360, uploads, answers: null });
+      await core.handle({ type: "frame", id, buffer: packet.buffer, length: packet.length, width: 640, height: 360, uploads, answers: null, spares: null });
       await clock.vsync(id * 16);
       const at = said.findIndex((m) => m.type === "framed" && m.id === id);
       expect(at).toBeGreaterThanOrEqual(0);
