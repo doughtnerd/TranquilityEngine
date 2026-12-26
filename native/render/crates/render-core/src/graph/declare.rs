@@ -1,0 +1,308 @@
+//! The declaration half of the graph: what a pass's `setup` says ([`PassBuilder`]), and the records it is kept in.
+//! Everything here writes into columns [`super::reserve`] made room for; nothing allocates.
+
+use render_device::{ColorLoad, DepthLoad, TextureFormat};
+
+use super::{GraphError, GraphErrorKind, GraphState, MAX_ACCESSES, MAX_PASSES, MAX_RESOURCES};
+
+/// The size of a resource: relative to the surface the frame presents to, or absolute.
+///
+/// D1 adds sources here (the view's internal size under dynamic resolution, another resource's size); a pass that
+/// names one of these keeps its call.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Size {
+    /// The surface's size ([`GraphState::set_surface_size`]).
+    Surface,
+    /// The surface's size times a factor (`0.5`: half in each axis), rounded down, at least 1 pixel. A factor that is
+    /// not a positive finite number is a declaration error.
+    Scaled(f32),
+    /// A fixed size in pixels; 0 in either axis is a declaration error.
+    Fixed { width: u32, height: u32 },
+}
+
+/// A texture a pass makes ([`PassBuilder::create`]): format, size, samples, mips and layers. The graph adds the
+/// usages its accesses need (render attachment for an attachment, texture binding for a sampled read); `usage` is
+/// for bits beyond those (`render_device::texture_usage`). Built with `const fn`s, so a pass can keep its
+/// declarations as constants:
+///
+/// ```
+/// use render_core::graph::{Size, TextureDecl};
+/// use render_device::TextureFormat;
+///
+/// const ALBEDO: TextureDecl = TextureDecl::surface(TextureFormat::Rgba8Unorm);
+/// const HALF: TextureDecl = TextureDecl::new(TextureFormat::Rgba16Float, Size::Scaled(0.5)).mips(4);
+/// assert_eq!(HALF.mips, 4);
+/// assert_eq!(ALBEDO.samples, 1);
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TextureDecl {
+    pub format: TextureFormat,
+    pub size: Size,
+    /// 1, or the sample count of a multisampled target.
+    pub samples: u32,
+    pub mips: u32,
+    /// Array layers (a 2D texture of more than one is an array).
+    pub layers: u32,
+    /// Usage bits beyond those the accesses imply.
+    pub usage: u32,
+}
+
+impl TextureDecl {
+    /// A single-sampled 2D texture of one mip and one layer.
+    pub const fn new(format: TextureFormat, size: Size) -> Self {
+        TextureDecl {
+            format,
+            size,
+            samples: 1,
+            mips: 1,
+            layers: 1,
+            usage: 0,
+        }
+    }
+
+    /// [`Self::new`] at the surface's size.
+    pub const fn surface(format: TextureFormat) -> Self {
+        TextureDecl::new(format, Size::Surface)
+    }
+
+    /// [`Self::new`] at a fixed size.
+    pub const fn fixed(format: TextureFormat, width: u32, height: u32) -> Self {
+        TextureDecl::new(format, Size::Fixed { width, height })
+    }
+
+    pub const fn samples(self, samples: u32) -> Self {
+        TextureDecl { samples, ..self }
+    }
+
+    pub const fn mips(self, mips: u32) -> Self {
+        TextureDecl { mips, ..self }
+    }
+
+    pub const fn layers(self, layers: u32) -> Self {
+        TextureDecl { layers, ..self }
+    }
+
+    /// Adds usage bits (`render_device::texture_usage`).
+    pub const fn usage(self, usage: u32) -> Self {
+        TextureDecl {
+            usage: self.usage | usage,
+            ..self
+        }
+    }
+}
+
+/// How a pass uses a resource. D1 adds kinds (storage read and write, copy source and destination); a pass that uses
+/// one of these keeps its call.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Access {
+    /// Sampled in a shader: written by an earlier pass.
+    Sampled,
+    /// A colour attachment, begun with `load` (a load needs an earlier pass's write) and kept after the pass if
+    /// `store`.
+    Colour { load: ColorLoad, store: bool },
+    /// The depth attachment, as [`Access::Colour`]. `DepthLoad::Load` with `store` false is a read-only depth test.
+    Depth { load: DepthLoad, store: bool },
+}
+
+impl Access {
+    /// Whether the access writes the resource (an attachment).
+    pub(crate) const fn writes(&self) -> bool {
+        matches!(self, Access::Colour { .. } | Access::Depth { .. })
+    }
+
+    /// Whether the access needs what an earlier pass wrote.
+    pub(crate) const fn needs_earlier_write(&self) -> bool {
+        matches!(
+            self,
+            Access::Sampled
+                | Access::Colour {
+                    load: ColorLoad::Load,
+                    ..
+                }
+                | Access::Depth {
+                    load: DepthLoad::Load,
+                    ..
+                }
+        )
+    }
+}
+
+/// A pass of this frame's graph: what [`GraphState::add_pass`] answers and [`GraphState::targets`] takes. Valid for
+/// the frame it was declared in; a pass keeps it in its state from `setup` to `execute`. The default is no pass.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PassId(pub(crate) u16);
+
+impl PassId {
+    /// No pass: what [`GraphState::targets`] answers `None` for.
+    pub const NONE: PassId = PassId(u16::MAX);
+}
+
+impl Default for PassId {
+    fn default() -> Self {
+        PassId::NONE
+    }
+}
+
+/// A pass as declared.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct PassDecl {
+    pub name: &'static str,
+    /// Its accesses: `accesses[first..first + count]`.
+    pub first: u32,
+    pub count: u32,
+}
+
+/// A resource as declared: its name, description and the pass that made it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ResourceDecl {
+    pub name: &'static str,
+    pub decl: TextureDecl,
+    /// The index of the pass that created it.
+    pub creator: u16,
+}
+
+/// One access of a pass: the resource by name, resolved to its index by `compile`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct AccessDecl {
+    pub name: &'static str,
+    pub access: Access,
+}
+
+/// Declares one pass into the graph: what it makes, writes and reads, in calls that chain. Dropping it ends the pass's
+/// declaration; [`Self::id`] is what the pass keeps for `execute`. Every call allocates nothing; a mistake (a name
+/// made twice, more than the graph's room) is recorded as the frame's [`GraphError`] and makes `compile` answer a
+/// status, so `setup` never fails on its own.
+///
+/// D1 adds calls here (a phase, `after` another pass by name, the pass's kind, the queues it draws); a pass that
+/// does not make them keeps its declaration as it is.
+pub struct PassBuilder<'a> {
+    pub(crate) graph: &'a mut GraphState,
+    pub(crate) pass: PassId,
+}
+
+impl PassBuilder<'_> {
+    /// The pass, for [`GraphState::targets`] in `execute`. [`PassId::NONE`] when the graph had no room for it.
+    pub fn id(&self) -> PassId {
+        self.pass
+    }
+
+    fn fail(&mut self, kind: GraphErrorKind, resource: &'static str) {
+        let pass = self.graph.pass_name(self.pass);
+        self.graph.fail(GraphError {
+            kind,
+            pass,
+            resource,
+        });
+    }
+
+    /// Makes `name` with `decl` this frame. The pass that creates a resource comes before every pass that uses it;
+    /// it does not write it by creating it (an attachment does).
+    pub fn create(&mut self, name: &'static str, decl: TextureDecl) -> &mut Self {
+        if self.pass == PassId::NONE {
+            return self;
+        }
+        if name.is_empty() {
+            self.fail(GraphErrorKind::BadDescription, name);
+            return self;
+        }
+        if self.graph.resources.iter().any(|r| r.name == name) {
+            self.fail(GraphErrorKind::CreatedTwice, name);
+            return self;
+        }
+        if self.graph.resources.len() >= MAX_RESOURCES
+            || self.graph.resources.len() == self.graph.resources.capacity()
+        {
+            self.fail(GraphErrorKind::TooMany, name);
+            return self;
+        }
+        self.graph.resources.push(ResourceDecl {
+            name,
+            decl,
+            creator: self.pass.0,
+        });
+        self
+    }
+
+    /// Uses `name` as `access`: the general form of [`Self::colour`], [`Self::depth`] and [`Self::sample`].
+    pub fn access(&mut self, name: &'static str, access: Access) -> &mut Self {
+        if self.pass == PassId::NONE {
+            return self;
+        }
+        let at = usize::from(self.pass.0);
+        let first = self.graph.passes[at].first as usize;
+        if self.graph.accesses[first..]
+            .iter()
+            .any(|other| other.name == name)
+        {
+            self.fail(GraphErrorKind::UsedTwice, name);
+            return self;
+        }
+        if self.graph.accesses.len() >= MAX_ACCESSES
+            || self.graph.accesses.len() == self.graph.accesses.capacity()
+        {
+            self.fail(GraphErrorKind::TooMany, name);
+            return self;
+        }
+        self.graph.accesses.push(AccessDecl { name, access });
+        self.graph.passes[at].count += 1;
+        self
+    }
+
+    /// Draws into `name` as a colour attachment, in the order of these calls (the shader's `@location`s).
+    pub fn colour(&mut self, name: &'static str, load: ColorLoad, store: bool) -> &mut Self {
+        self.access(name, Access::Colour { load, store })
+    }
+
+    /// Draws with `name` as the depth attachment.
+    pub fn depth(&mut self, name: &'static str, load: DepthLoad, store: bool) -> &mut Self {
+        self.access(name, Access::Depth { load, store })
+    }
+
+    /// Samples `name`, which an earlier pass wrote.
+    pub fn sample(&mut self, name: &'static str) -> &mut Self {
+        self.access(name, Access::Sampled)
+    }
+}
+
+impl GraphState {
+    /// Starts the declaration of a pass named `name` (the first part of its objects' labels, and its `passMs` key).
+    /// Passes run in the order they are added. A name that is empty or holds a `/` is a declaration error.
+    pub fn add_pass(&mut self, name: &'static str) -> PassBuilder<'_> {
+        if name.is_empty() || name.contains('/') {
+            self.fail(GraphError {
+                kind: GraphErrorKind::BadDescription,
+                pass: name,
+                resource: "",
+            });
+            return PassBuilder {
+                graph: self,
+                pass: PassId::NONE,
+            };
+        }
+        if self.passes.len() >= MAX_PASSES || self.passes.len() == self.passes.capacity() {
+            self.fail(GraphError {
+                kind: GraphErrorKind::TooMany,
+                pass: name,
+                resource: "",
+            });
+            return PassBuilder {
+                graph: self,
+                pass: PassId::NONE,
+            };
+        }
+        let pass = PassId(self.passes.len() as u16);
+        self.passes.push(PassDecl {
+            name,
+            first: self.accesses.len() as u32,
+            count: 0,
+        });
+        PassBuilder { graph: self, pass }
+    }
+
+    /// The name `pass` was declared with; empty for none.
+    pub(crate) fn pass_name(&self, pass: PassId) -> &'static str {
+        self.passes
+            .get(usize::from(pass.0))
+            .map_or("", |decl| decl.name)
+    }
+}
