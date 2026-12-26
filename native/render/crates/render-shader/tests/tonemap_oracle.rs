@@ -225,30 +225,57 @@ fn babylon_exposed(source: V3, exposure: f64) -> V3 {
 
 /// `aces` (`finishShader.ts:102-109`).
 fn babylon_aces(c0: V3) -> V3 {
-    let input = [0.59719, 0.07600, 0.02840, 0.35458, 0.90834, 0.13383, 0.04823, 0.01566, 0.83777];
-    let output = [1.60475, -0.10208, -0.00327, -0.53108, 1.10813, -0.07276, -0.07367, -0.00605, 1.07602];
+    let input = [
+        0.59719, 0.07600, 0.02840, 0.35458, 0.90834, 0.13383, 0.04823, 0.01566, 0.83777,
+    ];
+    let output = [
+        1.60475, -0.10208, -0.00327, -0.53108, 1.10813, -0.07276, -0.07367, -0.00605, 1.07602,
+    ];
     let c = mul(&input, map(c0, |x| x / 0.6));
-    let ratio = map(c, |x| (x * (x + 0.0245786) - 0.000090537) / (x * (0.983729 * x + 0.4329510) + 0.238081));
+    let ratio = map(c, |x| {
+        (x * (x + 0.0245786) - 0.000090537) / (x * (0.983729 * x + 0.4329510) + 0.238081)
+    });
     clamp01(mul(&output, ratio))
 }
 
 /// `agx` and `agxContrast` (`finishShader.ts:111-128`).
 fn babylon_agx(c0: V3) -> V3 {
-    let to = [0.6274, 0.0691, 0.0164, 0.3293, 0.9195, 0.0880, 0.0433, 0.0113, 0.8956];
-    let from = [1.6605, -0.1246, -0.0182, -0.5876, 1.1329, -0.1006, -0.0728, -0.0083, 1.1187];
+    let to = [
+        0.6274, 0.0691, 0.0164, 0.3293, 0.9195, 0.0880, 0.0433, 0.0113, 0.8956,
+    ];
+    let from = [
+        1.6605, -0.1246, -0.0182, -0.5876, 1.1329, -0.1006, -0.0728, -0.0083, 1.1187,
+    ];
     let inset = [
-        0.856627153315983, 0.137318972929847, 0.11189821299995, 0.0951212405381588, 0.761241990602591,
-        0.0767994186031903, 0.0482516061458583, 0.101439036467562, 0.811302368396859,
+        0.856627153315983,
+        0.137318972929847,
+        0.11189821299995,
+        0.0951212405381588,
+        0.761241990602591,
+        0.0767994186031903,
+        0.0482516061458583,
+        0.101439036467562,
+        0.811302368396859,
     ];
     let outset = [
-        1.1271005818144368, -0.1413297634984383, -0.14132976349843826, -0.11060664309660323, 1.157823702216272,
-        -0.11060664309660294, -0.016493938717834573, -0.016493938717834257, 1.2519364065950405,
+        1.1271005818144368,
+        -0.1413297634984383,
+        -0.14132976349843826,
+        -0.11060664309660323,
+        1.157823702216272,
+        -0.11060664309660294,
+        -0.016493938717834573,
+        -0.016493938717834257,
+        1.2519364065950405,
     ];
     let c = mul(&inset, mul(&to, c0));
-    let c = map(c, |x| ((x.max(1e-10).log2() + 12.47393) / (4.026069 + 12.47393)).clamp(0.0, 1.0));
+    let c = map(c, |x| {
+        ((x.max(1e-10).log2() + 12.47393) / (4.026069 + 12.47393)).clamp(0.0, 1.0)
+    });
     let contrast = map(c, |x| {
         let (x2, x4) = (x * x, x * x * x * x);
-        15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4 - 6.868 * x2 * x + 0.4298 * x2 + 0.1191 * x - 0.00232
+        15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4 - 6.868 * x2 * x + 0.4298 * x2 + 0.1191 * x
+            - 0.00232
     });
     let c = map(mul(&outset, contrast), |x| x.max(0.0).powf(2.2));
     clamp01(mul(&from, c))
@@ -316,25 +343,34 @@ impl Curve {
 
 /// Babylon's finish of a scene-colour texel with post otherwise off (`finishShader.ts:201-220`).
 fn babylon_finish(source: [f32; 3], exposure: f32, curve: Curve) -> V3 {
-    let source = map([source[0] as f64, source[1] as f64, source[2] as f64], |x| x);
+    let source = map(
+        [source[0] as f64, source[1] as f64, source[2] as f64],
+        |x| x,
+    );
     babylon_srgb(curve.babylon(babylon_exposed(source, exposure as f64)))
 }
 
-/// The inputs the acceptance names: black, mid grey, white, an over-range value and a saturated colour.
-const INPUTS: [(&str, [f32; 3]); 5] = [
+/// The inputs the acceptance names: black, mid grey, white, an over-range value and a saturated colour; and a dark
+/// colour, whose smallest channel is inside Neutral's toe (under 0.08: `finishShader.ts:133`).
+const INPUTS: [(&str, [f32; 3]); 6] = [
     ("black", [0.0, 0.0, 0.0]),
     ("mid grey", [0.18, 0.18, 0.18]),
     ("white", [1.0, 1.0, 1.0]),
     ("over range", [6.0, 3.5, 12.0]),
     ("saturated", [1.0, 0.04, 0.0]),
+    ("dark", [0.05, 0.06, 0.07]),
 ];
 
-/// The f32 maths of the GPU against the oracle's f64: well inside one level of the 8-bit finish (1/255 ≈ 0.0039).
-const TOLERANCE: f64 = 2e-4;
+/// The f32 maths of the GPU against the oracle's f64: far inside one level of the 8-bit finish (1/255 ≈ 0.0039); AgX's
+/// `log2` and `pow` in f32 differ from f64 by about 3e-6.
+const TOLERANCE: f64 = 2e-5;
 
 fn assert_close(got: [f32; 3], want: V3, what: &str) {
     for (g, w) in got.iter().zip(want) {
-        assert!((*g as f64 - w).abs() <= TOLERANCE, "{what}: {got:?} against {want:?}");
+        assert!(
+            (*g as f64 - w).abs() <= TOLERANCE,
+            "{what}: {got:?} against {want:?}"
+        );
     }
 }
 
@@ -347,13 +383,17 @@ fn the_shader_parses_and_validates_for_every_curve_the_pass_writes() {
     assert_eq!(SOURCE.matches(CURVE_LINE).count(), 1);
     for curve in 0..4u32 {
         let text = SOURCE.replace(CURVE_LINE, &format!("const TONE_CURVE: u32 = {curve}u;"));
-        let module = naga::front::wgsl::parse_str(&text).unwrap_or_else(|e| panic!("{}", e.emit_to_string(&text)));
+        let module = naga::front::wgsl::parse_str(&text)
+            .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&text)));
         let info = Validator::new(ValidationFlags::all(), Capabilities::empty()).validate(&module);
         if let Err(e) = info {
             panic!("curve {curve}: {}", e.emit_to_string(&text));
         }
         for entry in ["vs_fullscreen", "fs_tonemap"] {
-            assert!(module.entry_points.iter().any(|point| point.name == entry), "{entry}");
+            assert!(
+                module.entry_points.iter().any(|point| point.name == entry),
+                "{entry}"
+            );
         }
     }
 }
@@ -365,7 +405,11 @@ fn the_finish_of_each_input_is_babylons_under_every_curve_and_exposure() {
             for (name, source) in INPUTS {
                 let got = shader_finish(source, exposure, curve);
                 let want = babylon_finish(source, exposure, curve);
-                assert_close(got, want, &format!("{curve:?}, exposure {exposure}, {name}"));
+                assert_close(
+                    got,
+                    want,
+                    &format!("{curve:?}, exposure {exposure}, {name}"),
+                );
             }
         }
     }
@@ -377,10 +421,18 @@ fn black_stays_black_and_white_in_and_over_range_is_white_without_a_curve() {
     for exposure in [1.0f32, 1.3] {
         assert_eq!(shader_finish([0.0; 3], exposure, Curve::None), [0.0; 3]);
         for curve in Curve::ALL {
-            assert_eq!(shader_finish([0.0; 3], exposure, curve), [0.0; 3], "{curve:?}: black");
+            assert_eq!(
+                shader_finish([0.0; 3], exposure, curve),
+                [0.0; 3],
+                "{curve:?}: black"
+            );
         }
     }
-    assert_close(shader_finish([6.0, 3.5, 12.0], 1.0, Curve::None), [1.0; 3], "over range, no curve");
+    assert_close(
+        shader_finish([6.0, 3.5, 12.0], 1.0, Curve::None),
+        [1.0; 3],
+        "over range, no curve",
+    );
 }
 
 #[test]
@@ -389,7 +441,11 @@ fn mid_grey_encodes_by_the_exact_srgb_curve_not_a_gamma() {
     let grey = shader_finish([0.18; 3], 1.0, Curve::None);
     assert_close(grey, [0.461356; 3], "mid grey");
     // the linear toe: below 0.0031308 the curve is 12.92 x
-    assert_close(eval("srgb_encode", &[v3([0.002, 0.0, 0.003])]), [0.02584, 0.0, 0.03876], "the toe");
+    assert_close(
+        eval("srgb_encode", &[v3([0.002, 0.0, 0.003])]),
+        [0.02584, 0.0, 0.03876],
+        "the toe",
+    );
 }
 
 #[test]
@@ -397,7 +453,11 @@ fn the_exposure_multiplies_the_linear_colour_before_the_curve() {
     // exposure 2 on 0.09 is the finish of 0.18 at exposure 1 (`finishShader.ts:162`), for a curve that bends
     for curve in [Curve::Agx, Curve::Aces, Curve::Neutral] {
         let doubled = shader_finish([0.09; 3], 2.0, curve);
-        assert_close(doubled, babylon_finish([0.18; 3], 1.0, curve), &format!("{curve:?}"));
+        assert_close(
+            doubled,
+            babylon_finish([0.18; 3], 1.0, curve),
+            &format!("{curve:?}"),
+        );
     }
     // a negative texel is black before the exposure (`finishShader.ts:156`)
     assert_eq!(shader_finish([-1.0, -0.5, 0.0], 1.3, Curve::None), [0.0; 3]);

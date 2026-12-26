@@ -299,7 +299,8 @@ pub fn execute<D: Device>(state: &mut TonemapState, frame: &mut CoreFrame<'_, D>
 
     state.commands.clear();
     let views = frame.frame.scene.views();
-    let rows = u32::from(frame.frame.settings.view_count).min(frame.frame.scene.rows(VIEWS)) as usize;
+    let rows =
+        u32::from(frame.frame.settings.view_count).min(frame.frame.scene.rows(VIEWS)) as usize;
     // SAFETY: inside `execute_frame`, after the `plan` that published the scene's tables; the view rows are the host's
     // and nothing writes them before the next `frame_begin`.
     let (kinds, rects) = unsafe { (views.column(View::kind), views.column(View::rect)) };
@@ -312,7 +313,9 @@ pub fn execute<D: Device>(state: &mut TonemapState, frame: &mut CoreFrame<'_, D>
         };
         // resolved once a draw, so each draw skipped is counted
         let pipeline = frame.pipelines.resolve(state.slot);
-        if pipeline.is_null() || state.commands.capacity() - state.commands.len() < FIXED_COMMANDS + 2 {
+        if pipeline.is_null()
+            || state.commands.capacity() - state.commands.len() < FIXED_COMMANDS + 2
+        {
             continue;
         }
         if state.commands.is_empty() {
@@ -349,7 +352,9 @@ pub fn execute<D: Device>(state: &mut TonemapState, frame: &mut CoreFrame<'_, D>
         depth: None,
         timestamp: Some(pass_name::TONEMAP),
     };
-    let drawn = frame.device.render_pass(encoder, &desc, &state.commands, &[]);
+    let drawn = frame
+        .device
+        .render_pass(encoder, &desc, &state.commands, &[]);
     let sent = frame.device.submit(encoder);
     if drawn.is_ok() && sent.is_ok() {
         Status::Ok
@@ -445,13 +450,25 @@ mod tests {
 
     #[test]
     fn a_views_rectangle_from_the_bottom_left_is_a_viewport_from_the_top_left_inside_the_target() {
-        assert_eq!(viewport([0.0, 0.0, 1.0, 1.0], [640, 360]), Some([0.0, 0.0, 640.0, 360.0]));
+        assert_eq!(
+            viewport([0.0, 0.0, 1.0, 1.0], [640, 360]),
+            Some([0.0, 0.0, 640.0, 360.0])
+        );
         // the left half, bottom quarter
-        assert_eq!(viewport([0.0, 0.0, 0.5, 0.25], [640, 360]), Some([0.0, 270.0, 320.0, 90.0]));
+        assert_eq!(
+            viewport([0.0, 0.0, 0.5, 0.25], [640, 360]),
+            Some([0.0, 270.0, 320.0, 90.0])
+        );
         // the right half, top half
-        assert_eq!(viewport([0.5, 0.5, 0.5, 0.5], [640, 360]), Some([320.0, 0.0, 320.0, 180.0]));
+        assert_eq!(
+            viewport([0.5, 0.5, 0.5, 0.5], [640, 360]),
+            Some([320.0, 0.0, 320.0, 180.0])
+        );
         // past the edge: kept inside
-        assert_eq!(viewport([0.75, -0.5, 0.5, 1.0], [400, 200]), Some([300.0, 100.0, 100.0, 100.0]));
+        assert_eq!(
+            viewport([0.75, -0.5, 0.5, 1.0], [400, 200]),
+            Some([300.0, 100.0, 100.0, 100.0])
+        );
         assert_eq!(viewport([0.0, 0.0, 0.0, 1.0], [640, 360]), None);
         assert_eq!(viewport([f32::NAN, 0.0, 1.0, 1.0], [640, 360]), None);
     }

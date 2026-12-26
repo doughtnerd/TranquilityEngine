@@ -33,14 +33,23 @@ fn capacities() -> Capacities {
 }
 
 /// One frame over `views`, with `exposure`, drawn on `device`: begin, the host's view rows, plan, execute.
-fn draw_frame(core: &mut Core, device: &mut NullDevice, number: u32, views: &[ViewRow], exposure: f32) {
+fn draw_frame(
+    core: &mut Core,
+    device: &mut NullDevice,
+    number: u32,
+    views: &[ViewRow],
+    exposure: f32,
+) {
     let settings = FrameSettings {
         frame: number,
         view_count: views.len() as u16,
         exposure,
         ..FrameSettings::default()
     };
-    assert_eq!(frame::frame_begin(core, &capacities(), &settings), Status::Ok);
+    assert_eq!(
+        frame::frame_begin(core, &capacities(), &settings),
+        Status::Ok
+    );
     for (row, &(kind, rect)) in views.iter().enumerate() {
         // SAFETY: `cell` checks the row; each column is written with its own row type.
         unsafe {
@@ -60,7 +69,10 @@ fn core_with_surface() -> Core {
 
 /// The log's tone-map passes.
 fn tonemap_passes(log: &DrawLog) -> Vec<&render_null::PassRecord> {
-    log.passes.iter().filter(|pass| pass.label == PASS).collect()
+    log.passes
+        .iter()
+        .filter(|pass| pass.label == PASS)
+        .collect()
 }
 
 /// A split screen: two cameras side by side.
@@ -88,13 +100,17 @@ fn one_fullscreen_draw_a_view_skipped_and_counted_while_the_pipeline_is_pending(
 }
 
 #[test]
-fn each_draw_is_a_fullscreen_triangle_of_the_agx_pipeline_reading_the_scene_colour_into_the_finish() {
+fn each_draw_is_a_fullscreen_triangle_of_the_agx_pipeline_reading_the_scene_colour_into_the_finish()
+{
     let mut core = core_with_surface();
     let mut device = NullDevice::new();
     for number in 1..=3 {
         draw_frame(&mut core, &mut device, number, &SPLIT, 1.3);
     }
-    let scene = core.graph.texture(names::SCENE_COLOUR).expect("the scene colour");
+    let scene = core
+        .graph
+        .texture(names::SCENE_COLOUR)
+        .expect("the scene colour");
     let finish = core.graph.texture(names::FINISH).expect("the finish");
     let log = device.log();
     let pass = *tonemap_passes(log).last().unwrap();
@@ -104,21 +120,40 @@ fn each_draw_is_a_fullscreen_triangle_of_the_agx_pipeline_reading_the_scene_colo
     assert_eq!(pass.color_store, [true]);
     assert_eq!(pass.depth, None);
     assert_eq!(pass.timestamp, Some(pass_name::TONEMAP));
-    assert_eq!(device.texture(finish.texture).unwrap().format, TextureFormat::Rgba8Unorm);
+    assert_eq!(
+        device.texture(finish.texture).unwrap().format,
+        TextureFormat::Rgba8Unorm
+    );
     for draw in &pass.draws {
-        assert_eq!((draw.first, draw.count, draw.instance_count), (0, 3, 1), "a triangle, one instance");
-        assert!(draw.vertex_buffers.iter().all(|buffer| buffer.is_null()), "no vertex buffer");
+        assert_eq!(
+            (draw.first, draw.count, draw.instance_count),
+            (0, 3, 1),
+            "a triangle, one instance"
+        );
+        assert!(
+            draw.vertex_buffers.iter().all(|buffer| buffer.is_null()),
+            "no vertex buffer"
+        );
         let pipeline = device.pipeline(draw.pipeline).unwrap();
         assert_eq!(pipeline.label, PIPELINE);
         assert_eq!(pipeline.vertex_entry, "vs_fullscreen");
         assert_eq!(pipeline.fragment_entry.as_deref(), Some("fs_tonemap"));
         assert_eq!(pipeline.color_formats, [TextureFormat::Rgba8Unorm]);
-        assert_eq!((pipeline.depth, pipeline.cull, pipeline.samples), (None, CullMode::None, 1));
+        assert_eq!(
+            (pipeline.depth, pipeline.cull, pipeline.samples),
+            (None, CullMode::None, 1)
+        );
         assert_eq!(pipeline.layouts.len(), 1);
         // group 0: the scene colour's view, and the uniform
         let entries = device.bind_group(draw.bind_groups[0]).unwrap();
-        assert_eq!(entries[0].resource, BindingResource::TextureView(scene.view));
-        assert!(matches!(entries[1].resource, BindingResource::Buffer { size: 16, .. }));
+        assert_eq!(
+            entries[0].resource,
+            BindingResource::TextureView(scene.view)
+        );
+        assert!(matches!(
+            entries[1].resource,
+            BindingResource::Buffer { size: 16, .. }
+        ));
     }
     // one pipeline and one module, made once
     let pipelines: Vec<_> = log.made_of(MadeKind::Pipeline).collect();
@@ -130,20 +165,26 @@ fn each_draw_is_a_fullscreen_triangle_of_the_agx_pipeline_reading_the_scene_colo
         .made_of(MadeKind::Buffer)
         .find(|made| made.label == "tonemap/values/finish")
         .expect("the uniform buffer");
-    let writes: Vec<_> = log.writes.iter().filter(|write| write.buffer.0 == values.id).collect();
+    let writes: Vec<_> = log
+        .writes
+        .iter()
+        .filter(|write| write.buffer.0 == values.id)
+        .collect();
     assert_eq!(writes.len(), 3);
-    assert!(writes.iter().all(|write| (write.offset, write.bytes) == (0, 16)));
+    assert!(writes
+        .iter()
+        .all(|write| (write.offset, write.bytes) == (0, 16)));
 }
 
 #[test]
 fn only_the_views_that_end_on_a_canvas_and_cover_a_pixel_are_drawn() {
     let views: [ViewRow; 6] = [
-        (0, [0.0, 0.0, 1.0, 1.0]),  // a camera
-        (1, [0.0, 0.0, 1.0, 1.0]),  // a render texture's view: not the canvas's
-        (2, [0.0, 0.0, 0.5, 0.5]),  // the scene view
+        (0, [0.0, 0.0, 1.0, 1.0]),     // a camera
+        (1, [0.0, 0.0, 1.0, 1.0]),     // a render texture's view: not the canvas's
+        (2, [0.0, 0.0, 0.5, 0.5]),     // the scene view
         (3, [0.75, 0.75, 0.25, 0.25]), // a preview
-        (4, [0.0, 0.0, 1.0, 1.0]),  // a probe's
-        (0, [0.25, 0.25, 0.0, 0.5]), // a camera with no width
+        (4, [0.0, 0.0, 1.0, 1.0]),     // a probe's
+        (0, [0.25, 0.25, 0.0, 0.5]),   // a camera with no width
     ];
     let mut core = core_with_surface();
     let capacities = Capacities {
@@ -157,7 +198,10 @@ fn only_the_views_that_end_on_a_canvas_and_cover_a_pixel_are_drawn() {
             view_count: views.len() as u16,
             ..FrameSettings::default()
         };
-        assert_eq!(frame::frame_begin(&mut core, &capacities, &settings), Status::Ok);
+        assert_eq!(
+            frame::frame_begin(&mut core, &capacities, &settings),
+            Status::Ok
+        );
         for (row, &(kind, rect)) in views.iter().enumerate() {
             // SAFETY: as `draw_frame`'s.
             unsafe {
@@ -170,7 +214,11 @@ fn only_the_views_that_end_on_a_canvas_and_cover_a_pixel_are_drawn() {
     }
     let log = device.log();
     let pass = *tonemap_passes(log).last().unwrap();
-    assert_eq!(pass.draws.len(), 3, "the camera, the scene view and the preview");
+    assert_eq!(
+        pass.draws.len(),
+        3,
+        "the camera, the scene view and the preview"
+    );
 }
 
 #[test]
@@ -212,9 +260,14 @@ fn a_device_that_replaces_the_first_gets_its_own_layout_and_pipeline() {
     let draw = tonemap_passes(log).last().unwrap().draws[0];
     let pipeline = second.pipeline(draw.pipeline).unwrap();
     assert_eq!(pipeline.label, PIPELINE);
-    assert_eq!(pipeline.layouts[0].0, layouts[0].id, "described with the second device's layout");
+    assert_eq!(
+        pipeline.layouts[0].0, layouts[0].id,
+        "described with the second device's layout"
+    );
     // a pipeline the draws use was made on this device, of a module made on it
-    assert!(log.made_of(MadeKind::Pipeline).any(|made| made.id == draw.pipeline.0));
+    assert!(log
+        .made_of(MadeKind::Pipeline)
+        .any(|made| made.id == draw.pipeline.0));
 }
 
 #[test]
@@ -239,10 +292,18 @@ fn the_module_of_each_key_is_the_shader_with_the_keys_curve_and_the_drawn_one_is
     let labels: Vec<&str> = found.iter().map(|(label, _)| label.as_str()).collect();
     assert_eq!(
         labels,
-        ["tonemap/none/finish", "tonemap/aces/finish", PIPELINE, "tonemap/neutral/finish"]
+        [
+            "tonemap/none/finish",
+            "tonemap/aces/finish",
+            PIPELINE,
+            "tonemap/neutral/finish"
+        ]
     );
     for (curve, (_, text)) in found.iter().enumerate() {
-        assert!(text.contains(&format!("const TONE_CURVE: u32 = {curve}u;")), "{curve}");
+        assert!(
+            text.contains(&format!("const TONE_CURVE: u32 = {curve}u;")),
+            "{curve}"
+        );
         assert_eq!(text.matches("const TONE_CURVE").count(), 1);
         assert!(text.contains("fn fs_tonemap(") && text.contains("fn vs_fullscreen("));
     }
