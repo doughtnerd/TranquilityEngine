@@ -9,7 +9,8 @@
 //! "runs the frame graph", but `execute` is the hybrid frame's call until F15 removes that frame, so the core
 //! frame's is named `execute_frame` beside it.
 
-use render_core::frame;
+use render_core::graph::spec::host;
+use render_device::Device;
 
 use crate::{with, Status};
 
@@ -21,7 +22,13 @@ use crate::{with, Status};
 #[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub extern "C" fn execute_frame(surface: u32) -> u32 {
     with(Status::NotInitialised, |i| match i.device.device_mut() {
-        Some(device) => frame::execute_frame(&mut i.core, device, surface),
+        Some(device) => {
+            // the host's passes (task D8a) run inside the frame, over the host buffers their handles name now
+            let epoch = device.epoch();
+            let buffers = &i.buffers;
+            i.passes.give(|handle| buffers.given(handle, epoch));
+            host::execute_frame(&mut i.core, &mut i.passes, device, surface)
+        }
         None => Status::NoDevice,
     })
     .code()

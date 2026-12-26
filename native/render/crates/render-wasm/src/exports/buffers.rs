@@ -98,6 +98,19 @@ impl HostBuffers {
         live.then_some(at)
     }
 
+    /// The device's buffer of `handle` for a pass the host declared (`exports/passes.rs`), with a number that
+    /// differs for every buffer a slot ever held; the default (null) for a handle that names no live buffer of the
+    /// device of `epoch`.
+    pub(crate) fn given(&self, handle: u32, epoch: u32) -> render_core::graph::spec::Given {
+        match self.live(handle, epoch) {
+            Some(at) => render_core::graph::spec::Given {
+                buffer: self.slots[at].buffer,
+                generation: handle ^ epoch.rotate_left(24),
+            },
+            None => Default::default(),
+        }
+    }
+
     /// A slot that holds no buffer of the device of `epoch`: a free one, or one whose device is gone.
     fn free(&self, epoch: u32) -> Option<usize> {
         self.slots
