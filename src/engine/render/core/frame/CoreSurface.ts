@@ -10,14 +10,22 @@
  * **Starting** (`started`): the device's owner (`gpu/DeviceOwner.ts`, every adapter feature and its limits, no guest),
  * followed by `Graphics.deviceState` (`followDeviceOwner`); the core (`CoreHost.create`, a host that serves the whole
  * frame) attached to it (`attachCore`); the canvas attached as the core's present surface; the render host made and
- * the hooks' parts made (`hooks.ts`). Resolves true once the device and the core are attached; false, with one console
- * error, when the device or the core cannot be had. A `"null"` device (`CoreSurfaceOptions.device`, ADR 0540) runs the
- * core's null-device build instead of a GPU, for unit tests and headless runs.
+ * the hooks' parts made (`hooks.ts`); every registered render feature built from the render host (`coreFeatures.ts`;
+ * an eager one's factory loaded now, a lazy one's on its World's first need). Resolves true once the device and the
+ * core are attached; false, with one console error, when the device or the core cannot be had. A `"null"` device
+ * (`CoreSurfaceOptions.device`, ADR 0540) runs the core's null-device build instead of a GPU, for unit tests and
+ * headless runs.
  *
- * **A frame**: `sync` runs the row writers; `render` runs the core's frame (`CoreHost.frame`: the writers prepare,
- * `frame_begin`, write, `plan`, apply), the presenter, `execute_frame` on the present surface, then the frame stats
- * (`hooks.ts` says each step). **Seam T12:** until the tasks of CM1 land the core frame draws nothing; the surface
- * says so once on the console.
+ * **A frame**: `sync` scans the World for what the core frame cannot draw yet (`worldScan.ts`), syncs the render
+ * features phase by phase, then runs the row writers; `render` runs the features' `beforeFrame`, the core's frame
+ * (`CoreHost.frame`: the writers prepare, `frame_begin`, write, `plan`, apply), the presenter, `execute_frame` on the
+ * present surface, then the frame stats (`hooks.ts` says each step). Each thing the World holds that the core frame
+ * does not draw yet is said once on the console, naming its task (`cannotDraw.ts`). **Seam T12:** until the tasks of
+ * CM1 land the core frame draws nothing; the surface says so once on the console.
+ *
+ * **Diagnostics** are the engine's facts for the core frame: started, the tier as applied, the draws part's answer, the
+ * device's report, each render feature's own part, and the core frame's own (`features.coreFrame`): the GPU memory
+ * report of the assets handed to the core (`Assets.memory()`), the features built and what was said it cannot draw.
  *
  * **A lost device** is the core's alone (ADR 0834 decision 8): while the owner's state is not `"ready"` no frame runs;
  * when a replacement is ready the core is attached to it and the present surface made again.
@@ -39,12 +47,32 @@ import { renderSpace } from "../../renderOrigin";
 import type { RenderPolicyPort } from "../../renderPolicy";
 import { appliedPixelRatio, noRenderDiagnostics, type ObjectCounts, type PixelGrid, type ReadinessReport, type RenderDiagnostics, type RenderSurface } from "../../RenderSurface";
 import { surfaceOf } from "../../webSurface";
+import type { AssetMemory } from "../assets";
 import type { CoreDevice, CoreHost, FrameCapacities, FrameInputs, PlanResult } from "../CoreHost";
 import type { CoreFeed } from "../feeds";
 import type { DeviceProvider } from "../gpu/DeviceOwner";
 import type { CannotDraw } from "./cannotDraw";
+import type { CoreFeatureSet } from "./coreFeatures";
 import type { CoreRenderHost } from "./CoreRenderHost";
 import type { CoreFrameContext, CoreFramePart, DrawsPart, FrameStatsPart, HookSource, Presenter, RowWriter, WarmWait } from "./hooks";
+import type { WorldScan } from "./worldScan";
+
+/** The core frame's own part of a surface's diagnostics (`RenderDiagnostics.features.coreFrame`). */
+export interface CoreFrameDiagnostics {
+  /** The GPU memory report of the assets handed to the core (`Assets.memory()`, `render/core/assets.ts`). */
+  readonly memory: AssetMemory;
+  /** The render features built from the core's render host, in registration order. */
+  readonly features: readonly string[];
+  /** What the surface said the core frame cannot draw yet, by the table's keys (`cannotDraw.ts`), in the order said. */
+  readonly cannotDraw: readonly string[];
+}
+
+declare module "../../RenderSurface" {
+  interface RenderFeatureDiagnostics {
+    /** A core-frame surface's own part (ADR 0834, task F2): see `CoreFrameDiagnostics`. */
+    coreFrame?: CoreFrameDiagnostics;
+  }
+}
 
 /** How a core surface is made. */
 export interface CoreSurfaceOptions {
@@ -97,6 +125,10 @@ export class CoreSurface implements RenderSurface {
   private bufferHeight = 0;
   private renderHost: CoreRenderHost | null = null;
   private cannotDraw: CannotDraw | null = null;
+  /** Every registered render feature, built from the render host (`coreFeatures.ts`). */
+  private features: CoreFeatureSet | null = null;
+  /** The World's scan for what the core frame cannot draw yet (`worldScan.ts`). */
+  private scan: WorldScan | null = null;
   private rowWriters: RowWriter[] = [];
   private presenter: Presenter | null = null;
   private frameStats: FrameStatsPart | null = null;
@@ -177,12 +209,14 @@ export class CoreSurface implements RenderSurface {
   private async start(): Promise<boolean> {
     let host: CoreHost | null = null;
     try {
-      const [{ CoreHost }, { createDeviceProvider }, { coreFrameHooks }, { CannotDraw }, { CoreRenderHost }] = await Promise.all([
+      const [{ CoreHost }, { createDeviceProvider }, { coreFrameHooks }, { CannotDraw }, { CoreRenderHost }, { CoreFeatureSet }, { WorldScan }] = await Promise.all([
         import("../CoreHost"),
         import("../gpu/DeviceOwner"),
         import("./hooks"),
         import("./cannotDraw"),
         import("./CoreRenderHost"),
+        import("./coreFeatures"),
+        import("./worldScan"),
       ]);
       const hooks = coreFrameHooks();
       // The parts' code loads while the device and the core are made.
@@ -217,11 +251,16 @@ export class CoreSurface implements RenderSurface {
       provider?.onStateChange((state) => this.deviceState(state));
 
       const cannotDraw = (this.cannotDraw = new CannotDraw());
-      // The moment Babylon's renderer makes its feature host and hands it to the render features (task F2 loads them).
+      // The moment Babylon's renderer makes its feature host and hands it to the render features.
       const renderHost = (this.renderHost = new CoreRenderHost({ core, settings: this.settings, cannotDraw, pixelGrid: () => this.pixelGrid(), world: () => this.owner }));
+      this.scan = new WorldScan(cannotDraw);
       const context: CoreFrameContext = { host: core, renderHost, cannotDraw, settings: this.settings, pixelGrid: () => this.pixelGrid() };
-      const [rowWriters, presenter, frameStats, warmWait, draws] = await sources;
-      if (this.disposed) return this.stop();
+      const [[rowWriters, presenter, frameStats, warmWait, draws], features] = await Promise.all([sources, CoreFeatureSet.load({ host: renderHost, cannotDraw })]);
+      if (this.disposed) {
+        features.dispose();
+        return this.stop();
+      }
+      this.features = features;
       this.rowWriters = rowWriters.flatMap((f) => this.make(f, context) ?? []);
       this.presenter = this.make(presenter, context);
       this.frameStats = this.make(frameStats, context);
@@ -362,6 +401,8 @@ export class CoreSurface implements RenderSurface {
     this.claim(world);
     if (!this.host || !this.attached) return;
     if (Graphics._version !== this.appliedQuality) this.applyQuality();
+    this.scan?.sync(world);
+    this.features?.sync(world);
     const writers = this.rowWriters;
     for (let i = 0; i < writers.length; i++) {
       const w = writers[i]!;
@@ -388,6 +429,7 @@ export class CoreSurface implements RenderSurface {
     clock.origin[0] = origin.x;
     clock.origin[1] = origin.y;
     clock.origin[2] = origin.z;
+    this.features?.beforeFrame();
     const summary = host.frame(clock);
     const presenter = this.presenter;
     if (presenter?.frame && !summary.refused) {
@@ -419,6 +461,7 @@ export class CoreSurface implements RenderSurface {
         this.said(w, "row writer's release", err);
       }
     }
+    this.features?.release(c);
     this.renderHost?.release(c);
   }
 
@@ -471,6 +514,10 @@ export class CoreSurface implements RenderSurface {
     }
     this.rowWriters = [];
     this.presenter = this.frameStats = this.warmWait = this.draws = null;
+    // Features before the host they were built from (ADR 0130's order: reverse registration, then the host).
+    this.features?.dispose();
+    this.features = null;
+    this.scan = null;
     this.renderHost?.dispose();
     this.renderHost = null;
     this.attached = false;
@@ -488,6 +535,11 @@ export class CoreSurface implements RenderSurface {
     const out: RenderDiagnostics = { ...noRenderDiagnostics(), started: this.host !== null, quality };
     const draws = this.draws?.draws();
     if (draws) out.draws = draws;
+    const renderHost = this.renderHost, features = this.features;
+    if (renderHost && features) {
+      features.diagnose(out.features);
+      out.features.coreFrame = { memory: renderHost.memory(), features: features.built(), cannotDraw: this.cannotDraw?.saidKeys() ?? [] };
+    }
     const device = deviceReportOf(this);
     if (device) out.device = device;
     return out;
@@ -529,7 +581,7 @@ export class CoreSurface implements RenderSurface {
   }
 
   async preloadTextures(_paths: string[], onProgress?: (p: number) => void): Promise<void> {
-    // The core frame loads no texture yet (task F2 routes textures to the core); nothing to wait for.
+    // The core frame loads no texture yet (material textures come with C15's host half, `frame/materialRows.ts`).
     await this.started;
     onProgress?.(1);
   }

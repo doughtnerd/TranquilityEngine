@@ -92,6 +92,34 @@ describe("the core frame's code path (ADR 0834)", () => {
     expect(offenders).toEqual([]);
   });
 
+  it("nothing a plugin's render feature loads, which the core frame builds from its render host, imports Babylon or the Babylon backend", () => {
+    // The core frame builds every registered render feature (`core/frame/coreFeatures.ts`): each registration's `load`
+    // and `loadWarm` import the feature's module on demand, and that module and all it loads are on the core frame's path.
+    const entries = sources(join(root, "plugins")).flatMap((file) => {
+      const text = code(file);
+      if (!text.includes("registerRenderFeature(")) return [];
+      return [...text.matchAll(/\bload(?:Warm)?\s*:\s*\(\)\s*=>\s*import\(\s*["']([^"']+)["']\s*\)/g)].map((m) => resolveImport(file, m[1]!)).filter((f): f is string => f !== null);
+    });
+    expect(entries.map(rel)).toEqual(expect.arrayContaining(["plugins/meshes/runtime/meshesFeature.ts", "plugins/terrain/runtime/terrainFeature.ts", "plugins/ui/runtime/uiFeature.ts"]));
+    const seen = new Set<string>(entries);
+    const queue = [...entries];
+    const offenders: string[] = [];
+    while (queue.length) {
+      const file = queue.pop()!;
+      if (!/\.(ts|tsx|mts)$/.test(file)) continue;
+      for (const i of importsOf(file)) {
+        if (i.typeOnly) continue;
+        if (forbidden(file, i.specifier)) offenders.push(`${rel(file)} -> ${i.specifier}`);
+        const target = resolveImport(file, i.specifier);
+        if (target && !seen.has(target)) {
+          seen.add(target);
+          queue.push(target);
+        }
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
+
   it("the scan sees a Babylon import where there is one", () => {
     const babylonSurface = join(root, "engine/render/babylon/BabylonSurface.ts");
     expect(importsOf(babylonSurface).some((i) => forbidden(babylonSurface, i.specifier))).toBe(true);
