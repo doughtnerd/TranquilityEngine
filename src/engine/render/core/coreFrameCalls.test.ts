@@ -3,7 +3,7 @@
 // the tasks that fill the exports land, each answers its stub's status; these cases pin what the stubs answer, so a
 // task that fills one changes its case here.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { STATUS_NO_DEVICE, STATUS_NOT_IMPLEMENTED, STATUS_OK } from "./abi";
+import { STATUS_BAD_ARGUMENT, STATUS_NO_DEVICE, STATUS_NOT_IMPLEMENTED, STATUS_OK } from "./abi";
 import { CoreBusyError, CoreHost } from "./CoreHost";
 
 const made: CoreHost[] = [];
@@ -67,12 +67,22 @@ describe("the core host over the null device (seam T15)", () => {
     }
   });
 
-  it("answers the present and draw log calls with their stubs' values", async () => {
+  it("attaches, sizes, presents on and releases a present surface (D23); the draw log answers its stub's value", async () => {
     const h = await host("null");
+    expect(h.presentAttach(undefined)).toBe(0); // no device to make a surface for
     h.attachNullDevice();
-    expect(h.presentAttach({})).toBe(0); // no surface until task D23 (and the null device has no canvas)
-    expect(h.presentConfigure(1, 640, 360)).toBe(STATUS_NOT_IMPLEMENTED);
-    expect(h.presentRelease(1)).toBe(STATUS_NOT_IMPLEMENTED);
+    const surface = h.presentAttach(undefined); // the null build attaches with no canvas
+    expect(surface).toBeGreaterThan(0);
+    expect(h.presentConfigure(surface, 0, 360)).toBe(STATUS_BAD_ARGUMENT);
+    expect(h.presentConfigure(surface, 640, 360)).toBe(STATUS_OK);
+    expect(h.frame(clock).refused).toBe(false);
+    expect(h.executeFrame(surface)).toBe(STATUS_OK);
+    expect(h.presentConfigure(surface, 800, 450)).toBe(STATUS_OK); // a resize, between frames
+    expect(h.frame({ ...clock, frame: 2 }).refused).toBe(false);
+    expect(h.executeFrame(surface)).toBe(STATUS_OK);
+    expect(h.presentRelease(surface)).toBe(STATUS_OK);
+    expect(h.presentRelease(surface)).toBe(STATUS_BAD_ARGUMENT); // the handle means nothing after its release
+    expect(h.presentConfigure(surface, 640, 360)).toBe(STATUS_BAD_ARGUMENT);
     const scratch = h.memory.call.args_ptr() >>> 0;
     expect(h.drawLog(scratch, 16)).toBe(0); // until task F10
   });
