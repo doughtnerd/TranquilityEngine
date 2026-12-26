@@ -4,6 +4,9 @@
 // with its record in the main view and with no instance elsewhere. On Babylon's NullEngine dressed as WebGPU with a
 // recording device (as `clusterDraws.test.ts`), with the skinned glTF fixture and bakes made for it.
 import { FreeCamera } from "@babylonjs/core/Cameras/freeCamera.js";
+import { DirectionalLight } from "@babylonjs/core/Lights/directionalLight.js";
+import { PointLight } from "@babylonjs/core/Lights/pointLight.js";
+import { ShadowGenerator } from "@babylonjs/core/Lights/Shadows/shadowGenerator.js";
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh.js";
@@ -32,6 +35,7 @@ import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import type { FeatureSyncContext, FeatureView } from "./feature";
 import { BabylonMeshes } from "./meshes";
 import { CULL_FLAGS, CULL_PARAM_WORDS } from "../crowds/culling";
+import { CROWD_FILL_BINDINGS } from "../crowds/fill";
 import { CrowdDraws } from "./crowdDraws";
 import { shadowMoves } from "./movingShadows";
 import { steadyAllocations } from "../../tests/allocationProfile";
@@ -381,21 +385,19 @@ describe("crowd draws (ADR 0786 §4.5, T19)", () => {
     const twin = scene.meshes.find((m) => draws.owns(drawableOf(m)) && m.name.endsWith(":caster")) as Mesh;
     const material = twin.material!;
     const subMesh = twin.subMeshes[0]!;
-    // The material's own effect first: the wrapper builds the shadow-depth effect from its WGSL.
-    for (let tries = 0; !material.isReadyForSubMesh(twin, subMesh, true); tries++) {
-      if (tries >= 200) throw new Error("the caster's material never became ready");
-      await new Promise((r) => setTimeout(r, 5));
-    }
-    expect(subMesh.effect!.shaderLanguage).toBe(1); // WGSL
     let vertex = "";
     const create = nullEngine.createEffect.bind(nullEngine);
-    vi.spyOn(nullEngine, "createEffect").mockImplementation(((source: { vertexSource: string }, ...rest: unknown[]) => {
-      vertex = source.vertexSource;
+    vi.spyOn(nullEngine, "createEffect").mockImplementation(((source: { vertexSource?: string }, ...rest: unknown[]) => {
+      // The shadow-depth effect: the wrapper's, made from the depth material's WGSL with the shadow map's code put in.
+      if (source.vertexSource?.includes("#include<shadowMapVertex")) vertex = source.vertexSource;
       return (create as (...args: unknown[]) => unknown)(source, ...rest);
     }) as never);
     // A cascade with a normal bias (the Light's default 0.02 m): `SM_NORMALBIAS 1` reads the world normal.
     const generator = { getShadowMap: () => ({}) } as never;
-    material.shadowDepthWrapper!.isReadyForSubMesh(subMesh, ["#define SM_FLOAT 1", "#define SM_NORMALBIAS 1", "#define SM_DIRECTIONINLIGHTDATA 1"], generator, true, 0);
+    for (let tries = 0; vertex === "" && !material.shadowDepthWrapper!.isReadyForSubMesh(subMesh, ["#define SM_FLOAT 1", "#define SM_NORMALBIAS 1", "#define SM_DIRECTIONINLIGHTDATA 1"], generator, true, 0); tries++) {
+      if (tries >= 200) break;
+      await new Promise((r) => setTimeout(r, 5));
+    }
     expect(vertex).not.toBe("");
     // In WGSL the world normal is the varying `vertexOutputs.vNormalW`; a bare `vNormalW` is unresolved there.
     expect(vertex).toContain("#include<shadowMapVertexNormalBias>(vNormalW,vertexOutputs.vNormalW)");
@@ -411,6 +413,82 @@ describe("crowd draws (ADR 0786 §4.5, T19)", () => {
     const reads = bias.match(/(?:vertexOutputs\.)?\bvNormalW\b/g) ?? [];
     expect(reads.length).toBeGreaterThan(0);
     expect(reads.every((r) => r === "vertexOutputs.vNormalW")).toBe(true);
+  });
+
+  it("binds everything the caster's shadow-depth shader reads when a shadow generator draws it", async () => {
+    // Babylon's WebGPU contexts, as far as a bind writes them: a draw context's buffers and a material context's textures,
+    // made current by the draw wrapper an effect is enabled with.
+    type Ctx = { buffers: Record<string, unknown>; textures: Record<string, unknown> };
+    const made = () => {
+      const c = { buffers: {}, textures: {}, samplers: {}, setBuffer: (n: string, b: unknown) => void ((c.buffers as Record<string, unknown>)[n] = b), setTexture: (n: string, t: unknown) => void ((c.textures as Record<string, unknown>)[n] = t), reset: () => void (c.buffers = {}), dispose: () => {} };
+      return c;
+    };
+    const e = nullEngine as unknown as Record<string, unknown> & { _currentDrawContext: Ctx; _currentMaterialContext: Ctx };
+    (e._features as { useUBOBindingCache: boolean }).useUBOBindingCache = false; // each WebGPU draw binds its own
+    // Uniform blocks, as WebGPU has them (the lights' and the materials' made from here on).
+    Object.defineProperty(nullEngine, "supportsUniformBuffers", { get: () => true, configurable: true });
+    let blocks = 0;
+    e.createUniformBuffer = () => ({ block: ++blocks, references: 1, capacity: 0 });
+    e.createDynamicUniformBuffer = () => ({ block: ++blocks, references: 1, capacity: 0 });
+    e.updateUniformBuffer = () => {};
+    e.bindUniformBuffer = () => {};
+    e._releaseBuffer = () => true;
+    e.createDrawContext = made;
+    e.createMaterialContext = made;
+    const enable = nullEngine.enableEffect.bind(nullEngine);
+    e.enableEffect = (w: { drawContext?: Ctx; materialContext?: Ctx } | null) => {
+      if (w?.drawContext) e._currentDrawContext = w.drawContext;
+      if (w?.materialContext) e._currentMaterialContext = w.materialContext;
+      enable(w as never);
+    };
+    e.bindUniformBufferBase = (buffer: unknown, _at: unknown, name: string) => void ((e._currentDrawContext as unknown as { setBuffer(n: string, b: unknown): void }).setBuffer(name, buffer));
+    e.setStorageBuffer = (name: string, buffer: { getBuffer(): unknown } | null) => void (e._currentDrawContext as unknown as { setBuffer(n: string, b: unknown): void }).setBuffer(name, buffer?.getBuffer());
+    const setTexture = nullEngine.setTexture.bind(nullEngine);
+    e.setTexture = (channel: number, uniform: unknown, texture: unknown, name: string) => {
+      (e._currentMaterialContext as unknown as { setTexture(n: string, t: unknown): void }).setTexture(name, texture);
+      setTexture(channel, uniform as never, texture as never, name);
+    };
+    const sun = new DirectionalLight("sun", new Vector3(0, -1, 0.2), scene);
+    new PointLight("lamp", new Vector3(0, 3, 0), scene);
+    crowd();
+    await settle();
+    const twin = scene.meshes.find((m) => draws.owns(drawableOf(m)) && m.name.endsWith(":caster")) as Mesh;
+    const subMesh = twin.subMeshes[0]!;
+    // The twin as another pass sees it (a pass that lists it draws it with no instance): its lit effect, there.
+    const engineWithPasses = nullEngine as unknown as { currentRenderPassId: number; createRenderPassId(name: string): number };
+    engineWithPasses.currentRenderPassId = engineWithPasses.createRenderPassId("another pass");
+    for (let tries = 0; !twin.isReady(true); tries++) {
+      if (tries >= 200) throw new Error("the caster's material never became ready");
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    // The shadow map's own pass (a cascade with the Light's default normal bias).
+    engineWithPasses.currentRenderPassId = engineWithPasses.createRenderPassId("shadow map");
+    const generator = new ShadowGenerator(256, sun);
+    generator.normalBias = 0.02;
+    for (let tries = 0; !generator.isReady(subMesh, true, false); tries++) {
+      if (tries >= 200) throw new Error("the caster's shadow draw never became ready");
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    const depth = twin.material!.shadowDepthWrapper!.getEffect(subMesh, generator, engineWithPasses.currentRenderPassId)!.effect!;
+    // A depth-only shader: none of the lights' blocks, the environment's maps or the decal buffer, which the shadow pass
+    // has nothing to bind for (the lit shader's, wrapped, declared them all and a WebGPU frame threw).
+    expect(depth.getUniformBuffersNames().filter((n) => /^Light\d/.test(n))).toEqual([]);
+    expect(depth.defines.split("\n").filter((d) => /^#define (LIGHT\d|ENVIRONMENTBRDF|REFLECTION|MYCO_DBUFFER_READ)\b/.test(d))).toEqual([]);
+    // Drawn by the shadow generator: the draw holds the crowd's buffers (the fill reads the agents and their skinning).
+    let drawn: string[] | null = null;
+    const snap = () => void (drawn ??= Object.keys(e._currentDrawContext.buffers));
+    vi.spyOn(nullEngine, "drawElementsType").mockImplementation(snap);
+    vi.spyOn(nullEngine, "drawArraysType").mockImplementation(snap);
+    // NullEngine's program holds no uniforms: the effect's loose setters write nothing; its pipeline is named as WebGPU's.
+    const proto = Object.getPrototypeOf(depth) as Record<string, unknown>;
+    const setters = depth as unknown as Record<string, () => unknown>;
+    for (const k of Object.getOwnPropertyNames(proto)) if (/^set(?!Texture)[A-Z]/.test(k) && typeof proto[k] === "function") vi.spyOn(setters, k).mockImplementation(() => depth);
+    Object.assign(depth.getPipelineContext()!, { shaderProcessingContext: { textureNames: [], samplerNames: [] }, uniformBuffer: { _uniformLocations: { biasAndScaleSM: 0 } } });
+    scene.incrementRenderId();
+    (generator as unknown as { _renderSubMeshForShadowMap(s: unknown, t: boolean): void })._renderSubMeshForShadowMap(subMesh, false);
+    expect(drawn).not.toBeNull();
+    for (const b of CROWD_FILL_BINDINGS) expect(drawn).toContain(b.name);
+    generator.dispose();
   });
 
   it("allocates nothing in a steady frame (rows, cullings, casters' box, palettes, copies)", async () => {

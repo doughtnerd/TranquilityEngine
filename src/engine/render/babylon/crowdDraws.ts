@@ -27,7 +27,8 @@
  * **Shadows** (T25, `render/crowds/shadows.ts`): each skinned carrier has a caster twin, drawn only by shadow passes (a
  * shadow-depth effect is bound) with the records of a third culling that bins the agents the crowds mark `CASTS` within
  * range of the camera (no frustum: a caster off screen casts on screen). The twin's material is a clone of the part's
- * with a `ShadowDepthWrapper`, so the shadow-depth effect is the material's own vertex stage with the fill, and it is
+ * with a standalone `ShadowDepthWrapper` over a depth-only material (unlit, no lights, the fill, the part's cut-out:
+ * `casterMaterial`), so the shadow-depth effect is the fill's vertex stage and reads nothing of lighting, and it is
  * marked as moving (`markShadowMoves`): 0782's caster feed draws it into placed pages through Babylon (its T26 path),
  * composed each frame, and the cascades draw it with their generators. Its world box is the box around the casting
  * agents (`CrowdCasterBounds`), held in its world matrix over a unit local box (the fill ignores the mesh's world), so
@@ -80,12 +81,12 @@ import { renderSpace, type RenderOriginFrame } from "../renderOrigin";
 import { packSkinVertices } from "../skinning/skinKernel";
 import { skinnedSourceOf } from "../skinning/skinData";
 import { clustersUnsupported } from "./clusterDraws";
-import { markCrowdCarrier, canDrawCrowds, type CrowdDrawStorage } from "./crowdVertexPull";
+import { addCrowdFill, markCrowdCarrier, canDrawCrowds, type CrowdDrawStorage } from "./crowdVertexPull";
 import { depthPyramidOf } from "./gpuDraws";
 import type { BabylonMaterialLibrary } from "./materialLibrary";
 import { meshOf } from "./modelVertices";
 import { markShadowMoves } from "./movingShadows";
-import { shadowRemappedVariables } from "./graphMaterial";
+import { shadowRemappedVariables, shareShadowEffects } from "./graphMaterial";
 import type { DrawableId } from "../feature/ids";
 import { meshOfDrawable } from "./drawableIds";
 
@@ -567,15 +568,38 @@ export class CrowdDraws {
     this.placeCasters();
   }
 
-  /** A part material's caster clone: its own shadow-depth effect (the vertex stage with the fill), moving. */
+  /**
+   * A part material's caster clone, moving, whose shadow depth is drawn by a depth-only material of its own (as the graph
+   * and terrain wrappers do, and as Unreal draws a shadow depth pass with a depth-only shader): standalone over an unlit,
+   * unlit-by-lights PBR material with the fill and the part's alpha cut-out. Built over the part's own lit shader, the
+   * depth effect declared the lights' blocks, the environment's maps and the decal buffer, which the shadow pass's bind
+   * of the twin didn't set on WebGPU (every frame threw); the depth-only shader reads none of them.
+   */
   private casterMaterial(material: Material): Material {
     let m = this.casterMaterials.get(material);
     if (m) return m;
     m = material.clone(`${material.name}:crowd caster`)!;
+    const depth = new PBRMaterial(`${material.name}:crowd caster depth`, this.scene);
+    depth.doNotSerialize = true;
+    depth.unlit = true;
+    depth.disableLighting = true;
+    depth.environmentBRDFTexture = null;
+    if (material instanceof PBRMaterial) {
+      // The shadow keeps the part's cut-out edge.
+      depth.albedoTexture = material.albedoTexture;
+      depth.opacityTexture = material.opacityTexture;
+      depth.useAlphaFromAlbedoTexture = material.useAlphaFromAlbedoTexture;
+      depth.transparencyMode = material.transparencyMode;
+      depth.alphaCutOff = material.alphaCutOff;
+      depth.backFaceCulling = material.backFaceCulling;
+    }
+    addCrowdFill(depth);
     // Babylon's injected normal bias reads `vNormalW`; in WGSL the world normal is the varying `vertexOutputs.vNormalW`,
     // so the name is remapped (as the graph, terrain and detail wrappers do), else the caster's shader doesn't compile
     // wherever a cascade has a normal bias (every Light: `shadowNormalBias` is 0.02 m by default).
-    m.shadowDepthWrapper = new ShadowDepthWrapper(m, this.scene, { remappedVariables: shadowRemappedVariables(this.scene) });
+    const wrapper = new ShadowDepthWrapper(depth, this.scene, { standalone: true, remappedVariables: shadowRemappedVariables(this.scene) });
+    shareShadowEffects(wrapper);
+    m.shadowDepthWrapper = wrapper;
     markShadowMoves(m);
     this.casterMaterials.set(material, m);
     return m;
@@ -651,7 +675,13 @@ export class CrowdDraws {
     for (const v of verts) v.dispose();
     this.carriers.length = 0;
     this.carrierOf.clear();
-    for (const m of this.casterMaterials.values()) m.dispose(false, false);
+    for (const m of this.casterMaterials.values()) {
+      const wrapper = m.shadowDepthWrapper;
+      m.shadowDepthWrapper = null;
+      wrapper?.dispose();
+      wrapper?.baseMaterial.dispose(false, false);
+      m.dispose(false, false);
+    }
     this.casterMaterials.clear();
   }
 }
