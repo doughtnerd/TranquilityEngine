@@ -36,8 +36,12 @@
 //   NORMAL_MAP           a tangent-space normal map
 //   METAL_ROUGHNESS_MAP  a metal-roughness texture (glTF's: roughness in green, metal in blue)
 //   EMISSIVE_MAP         an emissive texture (sRGB format); read by the surface evaluation only, no geometry output
-// A map needs UV (the variant drops one without). A variant that does not read a binding does not declare it, so one
-// pipeline layout serves every variant.
+//   VERTEX_COLOR         the mesh's vertex colours (vertex location 3) multiply the base colour's rgb (the material's
+//                        `surface_flags::VERTEX_COLOR`)
+//   NORMAL_MAP_GREEN_DOWN the normal map's green points down (DirectX's; `surface_flags::NORMAL_MAP_GREEN_DOWN`)
+// A map needs UV, and the green-down convention a normal map (the variant drops one without). A variant that does not
+// read a binding does not declare it, so one pipeline layout serves every variant. Each texture has its own sampler
+// (the material's `sampler` column holds one choice a texture), bound after it.
 //
 // THE LIBRARY. A module that defines GEOMETRY_LIBRARY before it includes this one (`#define GEOMETRY_LIBRARY`, then
 // `#include <geometry>`) gets the bindings, the vertex stage and `evaluate_surface` without the geometry fragment stage
@@ -78,8 +82,12 @@ struct Material {
     // x: metal; y: roughness; z: the normal map's strength; w: the alpha cutoff (CUTOUT).
     surface: vec4f,
     // x: the reactive value (the upscaler's mask, geometryFlags.ts); y: the dielectric F0, 0.04 for Babylon's IOR of 1.5
-    // times the material's F0 factor (pbrBaseMaterial.pure.js 1653-1662); zw: 0.
+    // times the material's F0 factor (the material's `f0_factor` column, Babylon's `metallicF0Factor`, the material's
+    // specular intensity: builtinMaterials.ts 115; pbrBaseMaterial.pure.js 1653-1662); zw: 0.
     extra: vec4f,
+    // The UV transform of every texture (the material's `uv_transform` column): xy the scale, zw the offset, a zero
+    // scale read as 1 (`transform_uv`).
+    uv_transform: vec4f,
 }
 
 // One drawn instance (C7b packs them per draw, as the cascades' pass packs its worlds).
@@ -95,21 +103,23 @@ struct Instance {
 
 @group(0) @binding(0) var<uniform> view: View;
 
+// Read by the vertex stage (the UV transform) and the fragment stage.
 @group(1) @binding(0) var<uniform> material: Material;
-#if defined(BASE_COLOUR_MAP) || defined(NORMAL_MAP) || defined(METAL_ROUGHNESS_MAP) || defined(EMISSIVE_MAP)
-@group(1) @binding(1) var material_sampler: sampler;
-#endif
 #ifdef BASE_COLOUR_MAP
-@group(1) @binding(2) var base_colour_texture: texture_2d<f32>;
+@group(1) @binding(1) var base_colour_texture: texture_2d<f32>;
+@group(1) @binding(2) var base_colour_sampler: sampler;
 #endif
 #ifdef NORMAL_MAP
 @group(1) @binding(3) var normal_texture: texture_2d<f32>;
+@group(1) @binding(4) var normal_sampler: sampler;
 #endif
 #ifdef METAL_ROUGHNESS_MAP
-@group(1) @binding(4) var metal_roughness_texture: texture_2d<f32>;
+@group(1) @binding(5) var metal_roughness_texture: texture_2d<f32>;
+@group(1) @binding(6) var metal_roughness_sampler: sampler;
 #endif
 #ifdef EMISSIVE_MAP
-@group(1) @binding(5) var emissive_texture: texture_2d<f32>;
+@group(1) @binding(7) var emissive_texture: texture_2d<f32>;
+@group(1) @binding(8) var emissive_sampler: sampler;
 #endif
 
 @group(2) @binding(0) var<storage, read> instances: array<Instance>;
@@ -128,6 +138,9 @@ struct VertexIn {
 #ifdef UV
     @location(2) uv: vec2f,
 #endif
+#ifdef VERTEX_COLOR
+    @location(3) colour: vec4f,
+#endif
 }
 
 struct VertexOut {
@@ -143,7 +156,11 @@ struct VertexOut {
     @location(5) normal: vec3f,
 #endif
 #ifdef UV
+    // The UV after the material's transform (`transform_uv`): what every texture is read at.
     @location(6) uv: vec2f,
+#endif
+#ifdef VERTEX_COLOR
+    @location(7) colour: vec4f,
 #endif
 }
 
@@ -166,6 +183,15 @@ fn clip_position(view_projection: mat4x4f, world: mat4x4f, position: vec3f) -> v
     return view_projection * (world * vec4f(position, 1.0));
 }
 
+// The UV a texture is read at: Babylon's texture matrix times the UV (samplerVertexImplementation 3: `(matrix *
+// vec4f(uv, 1, 0)).xy`, made in the vertex stage), for the matrix a texture with no rotation has (texture.pure.js
+// 420-430 and 482-487, `getTextureMatrix`'s rows: `u * uScale + uOffset`, `v * vScale + vOffset`, no V flip), xy the
+// scale and zw the offset. A zero scale is read as 1 (the column's rule for a row the host has not given it).
+fn transform_uv(uv: vec2f, transform: vec4f) -> vec2f {
+    let scale = select(transform.xy, vec2f(1.0), transform.xy == vec2f(0.0));
+    return uv * scale + transform.zw;
+}
+
 fn project(in: VertexIn, instance: Instance) -> VertexOut {
     var out: VertexOut;
     let world_position = instance.world * vec4f(in.position, 1.0);
@@ -180,7 +206,10 @@ fn project(in: VertexIn, instance: Instance) -> VertexOut {
     out.normal = world_normal(instance.world, in.normal);
 #endif
 #ifdef UV
-    out.uv = in.uv;
+    out.uv = transform_uv(in.uv, material.uv_transform);
+#endif
+#ifdef VERTEX_COLOR
+    out.colour = in.colour;
 #endif
     return out;
 }
@@ -239,6 +268,12 @@ fn surface_alpha(base_colour: vec4f, base_texel: vec4f) -> f32 {
     return base_colour.a * base_texel.a;
 }
 
+// The base colour times the mesh's vertex colour (VERTEX_COLOR: pbrBlockAlbedoOpacity 44-45 `surfaceAlbedo *=
+// vColor.rgb`, linear, no decode; vertexColorMixing 7 keeps the alpha 1, the engine's meshes having no vertex alpha).
+fn vertex_coloured(base: vec3f, colour: vec4f) -> vec3f {
+    return base * colour.rgb;
+}
+
 // The cutout's plain test (pbrBlockAlbedoOpacity 72: `if (alpha < ALPHATESTVALUE) { discard; }`): whether the pixel
 // stays. The hashed (TAA) and alpha-to-coverage (MSAA) edges of `cutout.ts` (ADR 0760 section 2) come with those modes.
 fn cutout_keeps(alpha: f32, cutoff: f32) -> bool {
@@ -290,6 +325,12 @@ fn perturb_normal(normal: vec3f, normal_texel: vec3f, strength: f32, dp1: vec3f,
     return normalize(tangent * invmax * mapped.x + bitangent * invmax * mapped.y + normal * mapped.z);
 }
 
+// A normal map whose green points down (DirectX's convention, NORMAL_MAP_GREEN_DOWN): its green turned round, so the
+// tangent-space y `g * 2 - 1` is negated before `perturb_normal` reads it.
+fn green_up(normal_texel: vec3f) -> vec3f {
+    return vec3f(normal_texel.x, 1.0 - normal_texel.y, normal_texel.z);
+}
+
 // A two-sided material's normal on a back face turns round (pbrBlockNormalFinal 8-12, not mirrored).
 fn two_sided_normal(normal: vec3f, front: bool) -> vec3f {
     return select(-normal, normal, front);
@@ -317,7 +358,7 @@ struct Surface {
     // The roughness lighting reads, `1 - micro_surface` (pbrBlockReflectivity 156).
     roughness: f32,
     micro_surface: f32,
-    // F0 (pbrBlockReflectance0 1's `specularEnvironmentR0`) and F90 (legacy: the F0 factor, 1, pbrBlockReflectivity 107).
+    // F0 (pbrBlockReflectance0 1's `specularEnvironmentR0`) and F90 (legacy: 1, pbrBlockReflectivity 107).
     f0: vec3f,
     f90: vec3f,
     // The emissive colour, linear (the material's times its texture's).
@@ -337,23 +378,27 @@ fn evaluate_surface(in: VertexOut, front: bool) -> Surface {
 #endif
 
 #ifdef BASE_COLOUR_MAP
-    let base_texel = textureSample(base_colour_texture, material_sampler, uv);
+    let base_texel = textureSample(base_colour_texture, base_colour_sampler, uv);
 #else
     let base_texel = vec4f(1.0);
 #endif
 #ifdef METAL_ROUGHNESS_MAP
-    let metal_roughness_texel = textureSample(metal_roughness_texture, material_sampler, uv);
+    let metal_roughness_texel = textureSample(metal_roughness_texture, metal_roughness_sampler, uv);
 #else
     let metal_roughness_texel = vec4f(1.0);
 #endif
 #ifdef NORMAL_MAP
-    let normal_texel = textureSample(normal_texture, material_sampler, uv).xyz;
+#ifdef NORMAL_MAP_GREEN_DOWN
+    let normal_texel = green_up(textureSample(normal_texture, normal_sampler, uv).xyz);
+#else
+    let normal_texel = textureSample(normal_texture, normal_sampler, uv).xyz;
+#endif
     let tbn_uv = select(-uv, uv, front);
     let duv1 = dpdx(tbn_uv);
     let duv2 = dpdy(tbn_uv);
 #endif
 #ifdef EMISSIVE_MAP
-    let emissive_texel = textureSample(emissive_texture, material_sampler, uv);
+    let emissive_texel = textureSample(emissive_texture, emissive_sampler, uv);
 #else
     let emissive_texel = vec4f(1.0);
 #endif
@@ -381,6 +426,9 @@ fn evaluate_surface(in: VertexOut, front: bool) -> Surface {
     // The base colour and alpha (pbrBlockAlbedoOpacity).
     //@slot albedoBlock
     surface.base_colour = surface_base_colour(material.base_colour, base_texel);
+#ifdef VERTEX_COLOR
+    surface.base_colour = vertex_coloured(surface.base_colour, in.colour);
+#endif
     surface.alpha = surface_alpha(material.base_colour, base_texel);
 #ifdef CUTOUT
     //@slot alphaTestCutoff

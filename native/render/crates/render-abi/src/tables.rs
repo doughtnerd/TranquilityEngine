@@ -191,14 +191,17 @@ wire_flags! {
 
 wire_flags! {
     /// Revision 8. Bits of `View.geometry_targets`: which geometry outputs the view's geometry pass writes (pass kind
-    /// 7; `api-and-models.md` section 4.5, from the host's pass plan). Bits 0 to 5 are colour targets; the geometry
-    /// pass's colour target `i` is the `i`-th set bit of 0 to 5, and its `Pass.load_mask` bit `1 + i` (bit 0 the depth
-    /// buffer, which the pass always has). `REACTIVE` is no target of its own: the reactive mask goes into the
-    /// velocity target's blue.
+    /// 7; `api-and-models.md` section 4.5, from the host's pass plan). Bits 0 to 5 are colour targets. Each has a
+    /// fixed location (the geometry template's fragment output and the pass's colour attachment), whatever else is
+    /// set: view depth 0, normal 1, velocity 2, reflectivity 3, albedo 4, blur velocity 5 (motion blur's, task D11b′,
+    /// when set). The core frame's f1 always writes the first five. A target at location `l` is the pass's
+    /// `Pass.load_mask` bit `1 + l` (bit 0 the depth buffer, which the pass always has). `REACTIVE` is no target of
+    /// its own: the reactive mask goes into the velocity target's blue.
     pub mod geometry_targets: u16 {
         /// Linear view depth (a colour target beside the depth buffer).
         VIEW_DEPTH = 0;
-        /// The shading normal, world space, and the geometry flags in its alpha (ADR 0785 section 6.6).
+        /// The shading normal, view space (as Babylon's geometry renderer writes it), and the geometry flags in its
+        /// alpha (ADR 0785 section 6.6).
         NORMAL = 1;
         /// Linear (screen-space) velocity.
         VELOCITY = 2;
@@ -216,7 +219,8 @@ wire_flags! {
 wire_flags! {
     /// Revision 8. Bits of `Pass.load_mask` (revision 7's column, named here): bit 0 the depth target, bits 1 to 6 the
     /// colour targets in the pass's order; a bit set loads what the target holds, clear clears it. For a geometry pass
-    /// (kind 7) colour target `i` is the `i`-th output its view's `geometry_targets` names.
+    /// (kind 7) colour target `i` is the output at location `i` (`geometry_targets`' fixed locations: view depth 0,
+    /// normal 1, velocity 2, reflectivity 3, albedo 4, blur velocity 5).
     pub mod load_mask: u8 {
         /// The depth target.
         DEPTH = 0;
@@ -244,9 +248,11 @@ wire_flags! {
         /// columns. The plan skips a batch whose material slots do not all have it, and counts it (`core-frame.md`
         /// section 2's warning). Clear: the core frame cannot draw it.
         CORE_COMPOSES = 0;
-        /// The mesh's vertex colours multiply the base colour.
+        /// The mesh's vertex colours multiply the base colour's rgb (linear, as Babylon's `VERTEXCOLOR` without
+        /// vertex alpha).
         VERTEX_COLOR = 1;
-        /// The normal map's green channel points down (DirectX's convention): it is negated when read.
+        /// The normal map's green channel points down (DirectX's convention): it is turned round when read (`1 - g`,
+        /// the tangent-space y negated).
         NORMAL_MAP_GREEN_DOWN = 2;
         /// A transparent surface that also lays depth first (Babylon's `needDepthPrePass`).
         DEPTH_PREPASS_TRANSPARENT = 3;
@@ -1315,10 +1321,11 @@ wire_columns! {
         /// Revision 8. The emissive texture (sRGB colour), a `TextureId`; 0: none.
         cold  emissive_texture: u32   @ Ts, group(ALL);
         /// Revision 8. Scale x, y, then offset x, y of the UV set the four textures are read with (the material's
-        /// tiling; zero is read as scale 1, offset 0).
+        /// tiling): `uv × scale + offset`, as Babylon's texture matrix with no rotation (`uScale`, `vScale`,
+        /// `uOffset`, `vOffset`); a scale of zero is read as 1 (a row the host has not given it).
         cold  uv_transform:  [f32; 4] @ Ts, group(ALL);
         /// Revision 8. The four textures' samplers: bits of `material_sampler`, `MATERIAL_SAMPLER_BITS` a texture, in
-        /// the order of the `MATERIAL_TEXTURE_*` constants.
+        /// the order of the `MATERIAL_TEXTURE_*` constants; each texture is read with its own sampler.
         cold  sampler:       u16      @ Ts, group(ALL);
         /// Revision 8. Bits of `surface_flags`: `CORE_COMPOSES` (the core frame can draw it), vertex colour, the
         /// normal map's convention, a transparent depth prepass.
@@ -1329,6 +1336,10 @@ wire_columns! {
         /// Revision 8. The reactive mask its pixels write into the velocity target's blue (0 to 1; with
         /// `geometry_targets::REACTIVE`).
         cold  reactive:      f32      @ Ts, group(ALL);
+        /// Revision 8. The dielectric F0 factor (Babylon's `metallicF0Factor`, the material's specular intensity,
+        /// `builtinMaterials.ts`): the dielectric F0 is 0.04 (IOR 1.5) times it. 1 for a basic material; zero is
+        /// read as 1 (a row the host has not given it).
+        cold  f0_factor:     f32      @ Ts, group(ALL);
     }
     dirty_groups { ALL }
 }
@@ -1378,9 +1389,9 @@ wire_columns! {
         hot   far:            f32      @ Ts, loop(views);
         /// Vertical field of view.
         hot   fov_y:          f32      @ Ts, loop(views);
-        /// Jitter, x and y.
+        /// Jitter, x and y, in NDC units (`2 × pixels / size`): what the projection adds to x/w and y/w.
         hot   jitter:         [f32; 2] @ Ts, loop(views);
-        /// The view's projection times view, depth 0 to 1.
+        /// The view's projection times view, depth 0 to 1, with this frame's `jitter` already in it.
         hot   view_projection: [f32; 16] @ Ts, loop(cull);
         /// Six planes of four floats: near, far, left, right, bottom, top; a point is inside where the value is at least 0.
         hot   planes:         [f32; 24] @ Ts, loop(cull);
@@ -1414,15 +1425,16 @@ wire_columns! {
         // Revision 8, appended (`core-frame.md` section 5.2, C16): what the core frame's geometry pass reads of a
         // view, and where the view presents. `plan_views` writes them (`render-plan`'s `views.rs` says how): the
         // previous frame's values from what it kept of the view's id, the target values from the view's request.
-        /// Revision 8. The view's `view_projection` of the frame before (velocity); this frame's own for a view new
-        /// this frame, so a still camera has no motion. Origin-relative to the frame before's render origin (see
+        /// Revision 8. The view's `view_projection` of the frame before (velocity), with that frame's jitter in it;
+        /// this frame's own for a view new this frame, so a still camera has no motion. Origin-relative to the frame before's render origin (see
         /// `origin_shift`).
         cold  prev_view_projection: [f32; 16] @ Ts;
         /// Revision 8. Where the view draws in its allocated targets: u0, v0, u1, v1 as fractions of the targets'
         /// size (`ViewportScale`, ADR 0780 section 2.1): the drawn size over the allocated, in texture coordinates (u
         /// from the left, v from the top). 0, 0, 1, 1 at full resolution.
         cold  viewport:       [f32; 4]  @ Ts;
-        /// Revision 8. The view's `jitter` of the frame before (velocity); this frame's own for a view new this frame.
+        /// Revision 8. The view's `jitter` of the frame before (velocity), in NDC units as `jitter` is; this frame's
+        /// own for a view new this frame.
         cold  prev_jitter:    [f32; 2]  @ Ts;
         /// Revision 8. How far the render origin moved since the frame before (ADR 0786): x, y, z in metres, this
         /// frame's `FrameSettings.render_origin` less the frame before's; w unused. A point's place in the frame

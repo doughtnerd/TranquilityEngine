@@ -36,7 +36,9 @@ pub const FINISH: &str = "finish";
 ///   owns it decides from the device's caps and says so in its key).
 /// - `gbuffer.velocity` is `Rg16Float`; `Rgba16Float` when the camera upscales and the reactive mask rides in it
 ///   (CM6).
-/// - `finish` is 8-bit: the tone map writes the sRGB-encoded picture, and present copies it to the surface.
+/// - `finish` is 8-bit (`rgba8unorm`): the tone map writes the sRGB-encoded picture, and present draws it over the
+///   canvas (task D23's fullscreen draw in each camera's viewport). It is never copied: WebGPU refuses a copy from
+///   `rgba8unorm` to a `bgra8unorm` surface.
 pub const FORMATS: [(&str, TextureFormat); 9] = [
     (DEPTH, TextureFormat::Depth32Float),
     (GBUFFER_VIEW_DEPTH, TextureFormat::R32Float),

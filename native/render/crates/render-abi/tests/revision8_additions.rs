@@ -17,7 +17,9 @@
 //!   `RAY_HIT_BOX`), `#28` `QueryRect`, `#29` `DownGrid`, `#30` their block (`query_args_ptr`, `QUERY_ARGS_BYTES`);
 //!   `#31` `Diagnostics.pipeline_fallback_draws`, `#32` `pipeline_skipped_draws`; `#33` `MESH_RESIDENCY_*`; `#34`
 //!   `DrawLogEntry` and `draw_log_flags`;
-//! - the frame: `#35` the core frame's pass names, `#36` `frame_flags::CORE_FRAME`.
+//! - the frame: `#35` the core frame's pass names, `#36` `frame_flags::CORE_FRAME`;
+//! - amended in place by wave 1's review (nothing read revision 8 yet): `#37` the material's `f0_factor` (column 22,
+//!   after `reactive`).
 //!
 //! A later revision appends after these, so the blocks and the strides of records that may grow are "at least";
 //! `FrameSettings`' 520 and `Diagnostics`' 200 are exact (revision 8 took reserved words, it did not append).
@@ -313,6 +315,17 @@ const COLUMNS: &[Col] = &[
         880,
         114032,
     ),
+    (
+        37,
+        &Material::DESC,
+        "f0_factor",
+        22,
+        F32,
+        1,
+        ALL,
+        912,
+        118032,
+    ),
 ];
 
 /// A record field revision 8 added: number, record, name, scalar, lanes, byte offset (the 4-byte header included).
@@ -454,7 +467,7 @@ fn every_new_column_is_where_revision_8_put_it() {
     }
     // they are the last columns of their tables (appended after revision 7's), and a section can still name them all
     assert_eq!(View::DESC.columns.len(), 30);
-    assert_eq!(Material::DESC.columns.len(), 22);
+    assert_eq!(Material::DESC.columns.len(), 23);
     assert_eq!(View::DESC.columns[23].name, "post");
     assert_eq!(Material::DESC.columns[7].name, "version");
 }
@@ -817,8 +830,8 @@ fn the_exports_are_not_changed_here() {
 }
 
 #[test]
-fn every_one_of_the_36_additions_has_a_row_here() {
-    let mut seen = [false; 37];
+fn every_one_of_the_37_additions_has_a_row_here() {
+    let mut seen = [false; 38];
     for c in COLUMNS {
         seen[c.0 as usize] = true;
     }
@@ -834,7 +847,7 @@ fn every_one_of_the_36_additions_has_a_row_here() {
     for c in CONSTANTS {
         seen[c.0 as usize] = true;
     }
-    let missing: Vec<usize> = (1..=36).filter(|&n| !seen[n]).collect();
+    let missing: Vec<usize> = (1..=37).filter(|&n| !seen[n]).collect();
     assert!(
         missing.is_empty(),
         "additions with no layout row: {missing:?}"

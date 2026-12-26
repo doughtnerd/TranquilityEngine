@@ -5,7 +5,7 @@
 export const ABI_FAMILY = { name: "render", id: 32, version: 1 } as const;
 
 /** The 32-bit FNV-1a hash of every descriptor below (api-and-models.md section 4.1). The module's `abi_version()` returns the same number. */
-export const ABI_VERSION = 0x28a6d418;
+export const ABI_VERSION = 0xd0f4312b;
 
 /** The header every record starts with: the opcode (`u16`, the family id in the high byte), then the family's version (`u16`). */
 export const WIRE_HEADER = { bytes: 4, opcode: 0, version: 2 } as const;
@@ -1095,15 +1095,20 @@ export const LOD_GROUP_FLAGS = {
 
 /**
  * Revision 8. Bits of `View.geometry_targets`: which geometry outputs the view's geometry pass writes (pass kind
- * 7; `api-and-models.md` section 4.5, from the host's pass plan). Bits 0 to 5 are colour targets; the geometry
- * pass's colour target `i` is the `i`-th set bit of 0 to 5, and its `Pass.load_mask` bit `1 + i` (bit 0 the depth
- * buffer, which the pass always has). `REACTIVE` is no target of its own: the reactive mask goes into the
- * velocity target's blue.
+ * 7; `api-and-models.md` section 4.5, from the host's pass plan). Bits 0 to 5 are colour targets. Each has a
+ * fixed location (the geometry template's fragment output and the pass's colour attachment), whatever else is
+ * set: view depth 0, normal 1, velocity 2, reflectivity 3, albedo 4, blur velocity 5 (motion blur's, task D11b′,
+ * when set). The core frame's f1 always writes the first five. A target at location `l` is the pass's
+ * `Pass.load_mask` bit `1 + l` (bit 0 the depth buffer, which the pass always has). `REACTIVE` is no target of
+ * its own: the reactive mask goes into the velocity target's blue.
  */
 export const GEOMETRY_TARGETS = {
   /** Linear view depth (a colour target beside the depth buffer). */
   VIEW_DEPTH: 0x1,
-  /** The shading normal, world space, and the geometry flags in its alpha (ADR 0785 section 6.6). */
+  /**
+   * The shading normal, view space (as Babylon's geometry renderer writes it), and the geometry flags in its
+   * alpha (ADR 0785 section 6.6).
+   */
   NORMAL: 0x2,
   /** Linear (screen-space) velocity. */
   VELOCITY: 0x4,
@@ -1120,7 +1125,8 @@ export const GEOMETRY_TARGETS = {
 /**
  * Revision 8. Bits of `Pass.load_mask` (revision 7's column, named here): bit 0 the depth target, bits 1 to 6 the
  * colour targets in the pass's order; a bit set loads what the target holds, clear clears it. For a geometry pass
- * (kind 7) colour target `i` is the `i`-th output its view's `geometry_targets` names.
+ * (kind 7) colour target `i` is the output at location `i` (`geometry_targets`' fixed locations: view depth 0,
+ * normal 1, velocity 2, reflectivity 3, albedo 4, blur velocity 5).
  */
 export const LOAD_MASK = {
   /** The depth target. */
@@ -1151,9 +1157,15 @@ export const SURFACE_FLAGS = {
    * section 2's warning). Clear: the core frame cannot draw it.
    */
   CORE_COMPOSES: 0x1,
-  /** The mesh's vertex colours multiply the base colour. */
+  /**
+   * The mesh's vertex colours multiply the base colour's rgb (linear, as Babylon's `VERTEXCOLOR` without
+   * vertex alpha).
+   */
   VERTEX_COLOR: 0x2,
-  /** The normal map's green channel points down (DirectX's convention): it is negated when read. */
+  /**
+   * The normal map's green channel points down (DirectX's convention): it is turned round when read (`1 - g`,
+   * the tangent-space y negated).
+   */
   NORMAL_MAP_GREEN_DOWN: 0x4,
   /** A transparent surface that also lays depth first (Babylon's `needDepthPrePass`). */
   DEPTH_PREPASS_TRANSPARENT: 0x8,
@@ -2378,12 +2390,13 @@ export const MATERIAL = {
     { name: "emissiveTexture", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
     /**
      * Revision 8. Scale x, y, then offset x, y of the UV set the four textures are read with (the material's
-     * tiling; zero is read as scale 1, offset 0).
+     * tiling): `uv × scale + offset`, as Babylon's texture matrix with no rotation (`uScale`, `vScale`,
+     * `uOffset`, `vOffset`); a scale of zero is read as 1 (a row the host has not given it).
      */
     { name: "uvTransform", scalar: "f32", lanes: 4, stride: 16, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
     /**
      * Revision 8. The four textures' samplers: bits of `material_sampler`, `MATERIAL_SAMPLER_BITS` a texture, in
-     * the order of the `MATERIAL_TEXTURE_*` constants.
+     * the order of the `MATERIAL_TEXTURE_*` constants; each texture is read with its own sampler.
      */
     { name: "sampler", scalar: "u16", lanes: 1, stride: 2, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
     /**
@@ -2401,6 +2414,12 @@ export const MATERIAL = {
      * `geometry_targets::REACTIVE`).
      */
     { name: "reactive", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+    /**
+     * Revision 8. The dielectric F0 factor (Babylon's `metallicF0Factor`, the material's specular intensity,
+     * `builtinMaterials.ts`): the dielectric F0 is 0.04 (IOR 1.5) times it. 1 for a basic material; zero is
+     * read as 1 (a row the host has not given it).
+     */
+    { name: "f0Factor", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
   ],
   /** A column's index: what `table_column_ptr` takes. */
   column: {
@@ -2426,9 +2445,10 @@ export const MATERIAL = {
     surfaceFlags: 19,
     geometryFlags: 20,
     reactive: 21,
+    f0Factor: 22,
   },
   /** What Rust's layout rule gives at 1000 rows, for the test of `columnOffsets`. */
-  check: { capacity: 1000, offsets: [0, 1008, 3008, 4016, 5024, 9024, 13024, 29024, 33024, 49024, 53024, 57024, 61024, 77024, 81024, 85024, 89024, 93024, 109024, 111024, 113024, 114032], bytes: 118032 },
+  check: { capacity: 1000, offsets: [0, 1008, 3008, 4016, 5024, 9024, 13024, 29024, 33024, 49024, 53024, 57024, 61024, 77024, 81024, 85024, 89024, 93024, 109024, 111024, 113024, 114032, 118032], bytes: 122032 },
 } as const;
 
 /**
@@ -2510,9 +2530,9 @@ export const VIEW = {
     { name: "far", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["views"] },
     /** Vertical field of view. */
     { name: "fovY", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["views"] },
-    /** Jitter, x and y. */
+    /** Jitter, x and y, in NDC units (`2 × pixels / size`): what the projection adds to x/w and y/w. */
     { name: "jitter", scalar: "f32", lanes: 2, stride: 8, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["views"] },
-    /** The view's projection times view, depth 0 to 1. */
+    /** The view's projection times view, depth 0 to 1, with this frame's `jitter` already in it. */
     { name: "viewProjection", scalar: "f32", lanes: 16, stride: 64, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["cull"] },
     /** Six planes of four floats: near, far, left, right, bottom, top; a point is inside where the value is at least 0. */
     { name: "planes", scalar: "f32", lanes: 24, stride: 96, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["cull"] },
@@ -2551,8 +2571,8 @@ export const VIEW = {
      */
     { name: "post", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
     /**
-     * Revision 8. The view's `view_projection` of the frame before (velocity); this frame's own for a view new
-     * this frame, so a still camera has no motion. Origin-relative to the frame before's render origin (see
+     * Revision 8. The view's `view_projection` of the frame before (velocity), with that frame's jitter in it;
+     * this frame's own for a view new this frame, so a still camera has no motion. Origin-relative to the frame before's render origin (see
      * `origin_shift`).
      */
     { name: "prevViewProjection", scalar: "f32", lanes: 16, stride: 64, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
@@ -2562,7 +2582,10 @@ export const VIEW = {
      * from the left, v from the top). 0, 0, 1, 1 at full resolution.
      */
     { name: "viewport", scalar: "f32", lanes: 4, stride: 16, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
-    /** Revision 8. The view's `jitter` of the frame before (velocity); this frame's own for a view new this frame. */
+    /**
+     * Revision 8. The view's `jitter` of the frame before (velocity), in NDC units as `jitter` is; this frame's
+     * own for a view new this frame.
+     */
     { name: "prevJitter", scalar: "f32", lanes: 2, stride: 8, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
     /**
      * Revision 8. How far the render origin moved since the frame before (ADR 0786): x, y, z in metres, this

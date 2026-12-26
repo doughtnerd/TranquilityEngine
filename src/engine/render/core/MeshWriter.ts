@@ -88,7 +88,7 @@ export interface MaterialSurface {
   normalTexture: number;
   metalRoughTexture: number;
   emissiveTexture: number;
-  /** Scale x, y, offset x, y of the UV set the textures are read with. */
+  /** Scale x, y, offset x, y of the UV set the textures are read with: `uv × scale + offset` (Babylon's `uScale`, `vScale`, `uOffset`, `vOffset`). */
   uvTransform: ArrayLike<number>;
   /** Bits of `MATERIAL_SAMPLER`, `MATERIAL_SAMPLER_BITS` a texture, in `MATERIAL_TEXTURE_*` order. */
   sampler: number;
@@ -98,6 +98,8 @@ export interface MaterialSurface {
   geometryFlags: number;
   /** The upscaler's reactive mask value, 0 to 1. */
   reactive: number;
+  /** The dielectric F0 factor (Babylon's `metallicF0Factor`, the material's specular intensity): F0 is 0.04 times it. Absent: 1. */
+  f0Factor?: number;
 }
 
 /** See the file's header. */
@@ -456,6 +458,7 @@ export class MeshWriter {
     t.surfaceFlags[row] = surface.surfaceFlags;
     t.geometryFlags[row] = surface.geometryFlags;
     t.reactive[row] = surface.reactive;
+    t.f0Factor[row] = surface.f0Factor ?? 1;
   }
 
   /**
