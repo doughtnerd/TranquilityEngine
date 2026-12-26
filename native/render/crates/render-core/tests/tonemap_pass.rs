@@ -547,3 +547,33 @@ fn the_second_camera_is_drawn_when_the_capacities_hold_exactly_the_views() {
         .collect();
     assert_eq!(buffers.len(), 2, "a buffer of two slots, then one of three");
 }
+
+#[test]
+fn the_diagnostics_count_the_modules_the_core_frame_made() {
+    use render_abi::{Diagnostics, WireRecord};
+    let read = |core: &mut Core| {
+        let mut bytes = [0u8; Diagnostics::STRIDE as usize];
+        assert_eq!(
+            render_core::results::diagnostics(core, &mut bytes),
+            Diagnostics::STRIDE
+        );
+        Diagnostics::decode(&bytes).unwrap().shaders_made
+    };
+    let mut core = core_with_surface();
+    assert_eq!(read(&mut core), 0);
+    let mut device = NullDevice::new();
+    for number in 1..=3 {
+        draw_frame_with(
+            &mut core,
+            &mut device,
+            &capacities(),
+            number,
+            &SPLIT,
+            &TWO_CURVES,
+        );
+    }
+    // every module the frame's passes made went through the pipeline manager: the tone map's two curves among them
+    let made = device.log().made_of(MadeKind::Shader).count() as u32;
+    assert!(made >= 2);
+    assert_eq!(read(&mut core), made);
+}

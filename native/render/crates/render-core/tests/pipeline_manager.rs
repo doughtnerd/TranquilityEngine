@@ -708,3 +708,64 @@ fn the_host_budget_is_the_ceiling() {
         "a slow page starts one, whatever the host allows"
     );
 }
+
+#[test]
+fn the_modules_made_since_start_are_counted_on_every_device() {
+    let mut device = Timed::new();
+    let mut shaders = Shaders::with_keys(0..4);
+    // 3's text is 2's: one module for the two
+    shaders.shared.insert(3, 2);
+    let mut core = Core::new();
+    assert_eq!(core.pipeline.pipelines.shaders_made(), 0);
+    let slots: Vec<u32> = (0..4)
+        .map(|key| core.pipeline.pipelines.request(key, NO_SLOT))
+        .collect();
+    for _ in 0..40 {
+        core.frame(&mut device, &shaders, &slots);
+    }
+    assert_eq!(device.shaders, 3);
+    assert_eq!(core.pipeline.pipelines.shaders_made(), 3);
+    // asked again, nothing new is made
+    core.pipeline.pipelines.request(1, NO_SLOT);
+    core.frame(&mut device, &shaders, &slots);
+    assert_eq!(core.pipeline.pipelines.shaders_made(), 3);
+    // a replacement device makes its modules again: counted on top
+    let mut replaced = Timed::new();
+    for _ in 0..40 {
+        core.frame(&mut replaced, &shaders, &slots);
+    }
+    assert_eq!(replaced.shaders, 3);
+    assert_eq!(core.pipeline.pipelines.shaders_made(), 6);
+}
+
+#[test]
+fn a_made_pipeline_answers_the_key_it_was_asked_under() {
+    let mut device = Timed::new();
+    let shaders = Shaders::with_keys([5, 9, 12]);
+    let mut core = Core::new();
+    let slots: Vec<u32> = [12, 5, 9]
+        .map(|key| core.pipeline.pipelines.request(key, NO_SLOT))
+        .to_vec();
+    let mut last = Frame::default();
+    for _ in 0..40 {
+        last = core.frame(&mut device, &shaders, &slots);
+    }
+    let keys: Vec<Option<u32>> = last
+        .drawn
+        .iter()
+        .map(|&id| core.pipeline.pipelines.key_of(id))
+        .collect();
+    assert_eq!(keys, [Some(12), Some(5), Some(9)]);
+    assert_eq!(core.pipeline.pipelines.key_of(PipelineId::NULL), None);
+    assert_eq!(core.pipeline.pipelines.key_of(PipelineId(9_999)), None);
+    // on a replacement device the old ids name nothing, the new ones their keys
+    let mut replaced = Timed::new();
+    for _ in 0..40 {
+        last = core.frame(&mut replaced, &shaders, &slots);
+    }
+    assert_eq!(
+        core.pipeline.pipelines.key_of(last.drawn[1]),
+        Some(5),
+        "the new device's pipeline of key 5"
+    );
+}
