@@ -8,7 +8,9 @@
 //! **Fed from the bytes the host decoded.** [`GeometryStore::keep`] takes a mesh's vertex and index bytes as
 //! `mesh_alloc` lays them out (the vertices interleaved in one of `render_abi`'s `mesh_vertex_layout`s, then the
 //! indices, 16 or 32 bits as the mesh row's `index_format` says), the room `mesh_commit` reads before it gives it back.
-//! The glue keeps a copy of a mesh whose row has `mesh_flags::HAS_CPU_COPY`; nothing else is kept.
+//! The glue keeps a copy of a mesh whose row has `mesh_flags::HAS_CPU_COPY`; nothing else is kept. A mesh with
+//! streams after its interleaved vertices (R108) gives `keep` the interleaved block only: [`interleaved_bytes`] says
+//! how long it is, for the core's glue and the page's alike.
 //!
 //! **By row, under a handle.** An entry is the mesh row's and remembers the handle it was kept for (index in the low
 //! 22 bits, generation above). [`GeometryStore::get`] answers only for that handle, so a row freed and handed out
@@ -22,13 +24,53 @@
 
 use super::alloc::vec::Vec;
 
-use render_abi::tables::{mesh_index_format, mesh_vertex_layout};
+use render_abi::tables::{mesh_index_format, mesh_stream_bytes, mesh_streams, mesh_vertex_layout};
 use render_abi::Status;
 
 /// Bits of a handle that hold its row (the core's `handles::INDEX_BITS`).
 pub const INDEX_BITS: u32 = 22;
 /// The mask of a handle's row.
 pub const INDEX_MASK: u32 = (1 << INDEX_BITS) - 1;
+
+/// The `mesh_streams` bits a mesh may carry after its interleaved vertices: the streams a draw binds as vertex
+/// buffers (`render-core`'s `passes::kinds::streams::VERTEX_BUFFERS`, ruling R108). The core refuses any other bit,
+/// and so does the page, so that a mesh the page takes is one the worker's core takes.
+const VERTEX_BUFFER_STREAMS: u16 =
+    mesh_streams::TANGENT | mesh_streams::UV2 | mesh_streams::COLOR;
+
+/// The bytes one vertex of the interleaved layout `layout` takes, and the bytes it takes in all with the streams
+/// `mask` after it (each stream's entry, `render_abi::tables::mesh_stream_bytes`), as the core's geometry counts
+/// them. `None` for a layout that is none or a stream that is not a vertex buffer's.
+fn vertex_strides(layout: u16, mask: u16) -> Option<(u32, u32)> {
+    if mask & !VERTEX_BUFFER_STREAMS != 0 {
+        return None;
+    }
+    let stride = u32::from(mesh_vertex_layout::stride(layout)?);
+    let mut total = stride;
+    let mut bits = mask;
+    while bits != 0 {
+        let bit = bits & bits.wrapping_neg();
+        total += mesh_stream_bytes(bit, false);
+        bits &= bits - 1;
+    }
+    Some((stride, total))
+}
+
+/// The bytes of the interleaved vertices at the start of a mesh's `vertex_bytes`, laid out as `mesh_alloc`'s
+/// `layout` word says (ruling R108): the `mesh_vertex_layout` in the low 16 bits, the `mesh_streams` bits in the high
+/// 16; the interleaved vertices first, then each stream's entries in bit order (TANGENT 16 bytes a vertex, UV2 8,
+/// COLOR 16). All of `vertex_bytes` for a mesh of one stream. What [`GeometryStore::keep`] is to be given: a stream
+/// holds no position.
+///
+/// `None` when the word is not one a mesh's bytes can have (a layout that is none, a stream that is not a vertex
+/// buffer's, as the core's geometry refuses) or `vertex_bytes` is not whole vertices of it.
+pub fn interleaved_bytes(layout: u32, vertex_bytes: u32) -> Option<u32> {
+    let (stride, per_vertex) = vertex_strides(layout as u16, (layout >> 16) as u16)?;
+    if !vertex_bytes.is_multiple_of(per_vertex) {
+        return None;
+    }
+    Some(vertex_bytes / per_vertex * stride)
+}
 
 /// One mesh row's copy.
 #[derive(Debug, Default)]
