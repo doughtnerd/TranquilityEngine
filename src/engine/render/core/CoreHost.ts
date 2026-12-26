@@ -21,7 +21,7 @@
  * the writer asks the host to open it (`frame_open`, once a plan), so a renderer moved while the World is synced is
  * written once, into its row. Rows are still made after `beginFrame`, the call that sizes the tables.
  *
- * **Handles.** A row of a row table (`ROW_TABLE_IDS`: 1 to 5, 14 and 19) is made with {@link CoreHost.alloc} and given back with {@link CoreHost.free}.
+ * **Handles.** A row of a row table (`ROW_TABLE_IDS`: 1 to 5, 14, 19, and revision 11's 21, 23 to 26, 28, 30 and 31) is made with {@link CoreHost.alloc} and given back with {@link CoreHost.free}.
  * `alloc` takes from a pool of handles a table, filled again in `beginFrame` (`table_alloc_batch`), so a frame's
  * creates cost no call into the module; past the pool it asks the core for one (`table_try_alloc`), and when the
  * table is full it returns 0 (the core counts the refusal: `diagnostics().createRefused`) and warns once.
@@ -62,6 +62,11 @@
  * reserves or allocates from it (`Handles.ts`, "Tables asked for on demand"): a game without lights or LOD groups
  * sends the frame it always sent.
  *
+ * **Layout revision 11's row tables** (21 skin instances, 23 static blocks, 24 cluster models, 25 cluster pages, 26
+ * crowd archetypes, 28 terrains, 30 terrain details, 31 lightmaps) are tables on demand the same way, their capacities
+ * in the `FrameCapacities` fields of their `Capacities` names; their rows are marked written with
+ * `MeshWriter.markWritten`. The revision's lists (22, 27, 29) have no handles and are not row tables here.
+ *
  * **A stage a feed asks for** ({@link CoreHost.requestStages}): the revision 7 frame flags `LOD_SELECT`, `OCCLUSION`,
  * `LIGHTS` and `LOCAL_CASTERS` are set in the frame's `FrameSettings.flags` when a feed asked for them since the last
  * `beginFrame`, and only while `extraction` is on. Nothing else sets them.
@@ -80,9 +85,17 @@ import {
   PLAN_FLAGS,
   PLAN_SUMMARY,
   STATUS_OK,
+  TABLE_CLUSTER_MODEL,
+  TABLE_CLUSTER_PAGE,
+  TABLE_CROWD_ARCHETYPE,
   TABLE_DRAWABLE,
   TABLE_LIGHT,
+  TABLE_LIGHTMAP,
   TABLE_LOD_GROUP,
+  TABLE_SKIN_INSTANCE,
+  TABLE_STATIC_BLOCK,
+  TABLE_TERRAIN,
+  TABLE_TERRAIN_DETAIL,
   WIRE_HEADER,
   type TableViews,
 } from "./abi";
@@ -134,6 +147,19 @@ export interface FrameCapacities {
    */
   lights?: number;
   lodGroups?: number;
+  /**
+   * Layout revision 11's row tables, asked for on demand as `lights` and `lodGroups` are, with the same meaning: skin
+   * instances (21), static blocks (23), cluster models (24), cluster pages (25), crowd archetypes (26), terrains (28),
+   * terrain details (30) and lightmaps (31). Absent or 0, and nothing reserved or allocated: the table has no row.
+   */
+  skinInstances?: number;
+  staticBlocks?: number;
+  clusterModels?: number;
+  clusterPages?: number;
+  crowdArchetypes?: number;
+  terrains?: number;
+  terrainDetails?: number;
+  lightmaps?: number;
   /**
    * Layout revision 7: joints the skin palette arena holds (task B8, beside what `palettes` lays out), kept at the
    * largest asked as the lists are; absent or 0 unless a caller reserves them.
@@ -267,8 +293,8 @@ export class CoreBusyError extends Error {
   }
 }
 
-/** The `FrameCapacities` field of each row table, by id. */
-const ROW_FIELDS: Readonly<Record<RowTableId, "drawables" | "batches" | "meshes" | "submeshes" | "materials" | "lights" | "lodGroups">> = {
+/** The `FrameCapacities` field of each row table, by id: the `Capacities` field of the same name. */
+const ROW_FIELDS: Readonly<Record<RowTableId, RowField>> = {
   1: "drawables",
   2: "batches",
   3: "meshes",
@@ -276,7 +302,17 @@ const ROW_FIELDS: Readonly<Record<RowTableId, "drawables" | "batches" | "meshes"
   5: "materials",
   [TABLE_LIGHT]: "lights",
   [TABLE_LOD_GROUP]: "lodGroups",
+  [TABLE_SKIN_INSTANCE]: "skinInstances",
+  [TABLE_STATIC_BLOCK]: "staticBlocks",
+  [TABLE_CLUSTER_MODEL]: "clusterModels",
+  [TABLE_CLUSTER_PAGE]: "clusterPages",
+  [TABLE_CROWD_ARCHETYPE]: "crowdArchetypes",
+  [TABLE_TERRAIN]: "terrains",
+  [TABLE_TERRAIN_DETAIL]: "terrainDetails",
+  [TABLE_LIGHTMAP]: "lightmaps",
 };
+/** The row tables' `FrameCapacities` fields. */
+type RowField = "drawables" | "batches" | "meshes" | "submeshes" | "materials" | "lights" | "lodGroups" | "skinInstances" | "staticBlocks" | "clusterModels" | "clusterPages" | "crowdArchetypes" | "terrains" | "terrainDetails" | "lightmaps";
 /** The length of an array by row table id. */
 const BY_ID = ROW_TABLE_IDS[ROW_TABLE_IDS.length - 1] + 1;
 /** The frame flags a feed may ask for ({@link CoreHost.requestStages}): the stages of layout revision 7. */
@@ -488,6 +524,7 @@ export class CoreHost {
     c.drawables = c.batches = c.meshes = c.submeshes = c.materials = 0;
     c.views = c.passes = c.cascades = c.visSlots = c.instances = c.ranges = c.casters = c.arenaBytes = c.logRows = 0;
     c.lights = c.lodGroups = c.paletteJoints = 0;
+    c.skinInstances = c.staticBlocks = c.clusterModels = c.clusterPages = c.crowdArchetypes = c.terrains = c.terrainDetails = c.lightmaps = 0;
     s.frame = clock.frame;
     s.dt = clock.dt;
     s.time = clock.time;
@@ -773,7 +810,7 @@ export class CoreHost {
    * A new row of `table`: its handle, or 0 when the table is full (the core counts it, and it is warned of once; the
    * next `beginFrame` reserves more when its capacities say more objects are wanted). The row is not live in the core
    * until it is first written. Past the pool this is a call on the may-grow list: views taken before it may be stale.
-   * The light and LOD group tables have no row until asked for: reserve them ({@link reserve}) before the first alloc,
+   * Every row table but 1 to 5 (lights, LOD groups, revision 11's) has no row until asked for: reserve it ({@link reserve}) before the first alloc,
    * which otherwise answers 0 and has the next `beginFrame` reserve the table.
    */
   alloc(table: RowTableId): number {
@@ -1158,7 +1195,8 @@ export class CoreHost {
 }
 
 function noCapacities(): FrameCapacities {
-  return { drawables: 0, batches: 0, meshes: 0, submeshes: 0, materials: 0, views: 0, passes: 0, cascades: 0, visSlots: 0, instances: 0, ranges: 0, casters: 0, arenaBytes: 0, logRows: 0, lights: 0, lodGroups: 0, paletteJoints: 0 };
+  return { drawables: 0, batches: 0, meshes: 0, submeshes: 0, materials: 0, views: 0, passes: 0, cascades: 0, visSlots: 0, instances: 0, ranges: 0, casters: 0, arenaBytes: 0, logRows: 0, lights: 0, lodGroups: 0, paletteJoints: 0,
+    skinInstances: 0, staticBlocks: 0, clusterModels: 0, clusterPages: 0, crowdArchetypes: 0, terrains: 0, terrainDetails: 0, lightmaps: 0 };
 }
 
 function writeHeader(data: DataView, at: number, record: { readonly opcode: number; readonly version: number }): void {

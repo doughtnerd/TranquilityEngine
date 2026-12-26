@@ -23,10 +23,10 @@
  * {@link Handles.begun} reads the handles the core wrote through the memory as it is after `table_alloc_batch` (A1):
  * no view is kept across either.
  *
- * **Tables asked for on demand** (the light table, 14, and the LOD group table, 19): a game without lights or LOD
- * groups makes none of their rows, so each costs nothing (no row, not even row 0, and no pool refill) until it is
- * first asked for: by {@link Handles.reserve} or {@link Handles.alloc}. From then on it is a row table like the
- * drawables'. An `alloc` that asks first, with no row reserved, answers 0 as a full table does, and the next
+ * **Tables asked for on demand** (every row table but 1 to 5: the light table, 14, the LOD group table, 19, and layout
+ * revision 11's row tables, 21 to 31): a game without lights, LOD groups, static blocks, terrains and the rest makes
+ * none of their rows, so each costs nothing (no row, not even row 0, and no pool refill) until it is first asked for:
+ * by {@link Handles.reserve} or {@link Handles.alloc}. From then on it is a row table like the drawables'. An `alloc` that asks first, with no row reserved, answers 0 as a full table does, and the next
  * `frame_begin` reserves the table: a writer reserves before it makes its first rows. The proof's tables (1 to 5) are
  * asked for from the start, as they always were.
  *
@@ -34,7 +34,7 @@
  *
  * Internal to the render core: never part of the public API. Imports nothing of the renderer.
  */
-import { STATUS_OK, TABLE_LIGHT, TABLE_LOD_GROUP } from "./abi";
+import { STATUS_OK, TABLE_BATCH, TABLE_DRAWABLE, TABLE_MATERIAL, TABLE_MESH, TABLE_SUBMESH } from "./abi";
 import { ROW_TABLE_IDS, type CoreMemory, type RowTableId } from "./CoreMemory";
 import { HANDLE_INDEX_MASK } from "./MeshWriter";
 
@@ -43,8 +43,8 @@ export const POOL_ROWS = 256;
 
 /** The length of an array by table id. */
 const BY_ID = ROW_TABLE_IDS[ROW_TABLE_IDS.length - 1] + 1;
-/** The row tables that cost nothing until asked for (see the file's header). */
-const ON_DEMAND: readonly RowTableId[] = [TABLE_LIGHT, TABLE_LOD_GROUP];
+/** The row tables asked for from the start, the proof's (1 to 5); every other row table costs nothing until asked for (see the file's header). */
+const FROM_START: readonly RowTableId[] = [TABLE_DRAWABLE, TABLE_BATCH, TABLE_MESH, TABLE_SUBMESH, TABLE_MATERIAL];
 
 /** See the file's header. */
 export class Handles {
@@ -68,7 +68,7 @@ export class Handles {
     for (let i = 0; i < ROW_TABLE_IDS.length; i++) {
       const t = ROW_TABLE_IDS[i]!;
       this.pools[t] = new Uint32Array(POOL_ROWS);
-      this.asked[t] = ON_DEMAND.includes(t) ? 0 : 1;
+      this.asked[t] = FROM_START.includes(t) ? 1 : 0;
     }
   }
 

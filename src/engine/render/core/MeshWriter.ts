@@ -37,7 +37,23 @@
  *
  * Internal to the render core: never part of the public API. Imports nothing of the renderer.
  */
-import { BATCH, DRAWABLE, LIGHT, LOD_GROUP, MATERIAL, MESH, SUBMESH } from "./abi";
+import {
+  BATCH,
+  CLUSTER_MODEL,
+  CLUSTER_PAGE,
+  CROWD_ARCHETYPE,
+  DRAWABLE,
+  LIGHT,
+  LIGHTMAP,
+  LOD_GROUP,
+  MATERIAL,
+  MESH,
+  SKIN_INSTANCE,
+  STATIC_BLOCK,
+  SUBMESH,
+  TERRAIN,
+  TERRAIN_DETAIL,
+} from "./abi";
 import { ROW_TABLE_IDS, type CoreMemory, type RowTableId } from "./CoreMemory";
 
 /** A handle's row: its low 22 bits (ruling R6). */
@@ -60,10 +76,23 @@ const ALL = 0x1;
 
 const NO_ROWS: Uint32Array = new Uint32Array(0);
 
-/** The row tables of one group, `ALL` (2 to 5, 14 and 19), and a row table's hidden columns. */
+/** The row tables of one group, `ALL` (2 to 5, 14, 19 and revision 11's), and a row table's hidden columns. */
 type SmallTable = typeof BATCH | typeof MESH | typeof SUBMESH | typeof MATERIAL | OtherTable;
-/** The row tables whose columns another writer fills, through {@link MeshWriter.markWritten}: the lights' and the LOD groups'. */
-export type OtherTable = typeof LIGHT | typeof LOD_GROUP;
+/**
+ * The row tables whose columns another writer fills, through {@link MeshWriter.markWritten}: the lights', the LOD
+ * groups', and layout revision 11's row tables (21, 23 to 26, 28, 30, 31).
+ */
+export type OtherTable =
+  | typeof LIGHT
+  | typeof LOD_GROUP
+  | typeof SKIN_INSTANCE
+  | typeof STATIC_BLOCK
+  | typeof CLUSTER_MODEL
+  | typeof CLUSTER_PAGE
+  | typeof CROWD_ARCHETYPE
+  | typeof TERRAIN
+  | typeof TERRAIN_DETAIL
+  | typeof LIGHTMAP;
 interface Hidden {
   readonly dirty: Uint8Array;
   readonly gen: Uint16Array;
@@ -361,7 +390,7 @@ export class MeshWriter {
   }
 
   /**
-   * Marks the row `handle` names in `table` (the light table, 14, or the LOD group table, 19) written this frame, all
+   * Marks the row `handle` names in `table` (an {@link OtherTable}: lights, LOD groups, revision 11's row tables) written this frame, all
    * its columns (the tables' one group, `ALL`): its dirty bit is set and, the first time this frame, the row goes into
    * the table's log. Returns the row, whose columns the caller then writes through `memory.views(table)` taken after
    * this call (they hold until the next call on the may-grow list); 0 for the null handle and for a stale one, which
