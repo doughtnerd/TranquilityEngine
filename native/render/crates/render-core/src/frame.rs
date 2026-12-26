@@ -965,6 +965,9 @@ pub fn execute_frame<D: Device>(core: &mut Core, device: &mut D, surface: u32) -
         device,
         surface,
     );
+    // S1: the summary's `draw_calls` and `triangles` are the draws the passes just recorded; the host reads them again
+    // at the address `plan()` returned, after this call
+    frame.publish_summary();
     gpu.context.collect(device, gpu::KEEP_FRAMES);
     match device.frame_end() {
         Err(_) if status.is_ok() => Status::Device,

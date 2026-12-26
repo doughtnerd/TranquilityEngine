@@ -8,7 +8,7 @@
  * |---|---|
  * | `passMs` | the newest frame's `PassTime` records in the results ring, by name (`PassRecord.ts`: `core / geometry`, `core / colour`, `core / tonemap`, `core / present`), ms; one record object for the part's life, its values changing |
  * | `gpuMs` | the sum of those passes, ms, a few frames late (the device reads its timestamp queries back frames after the frame) |
- * | `drawCalls`, `triangles` | the plan's summary (`PlanSummary.draw_calls`, `.triangles`); 0 for a frame whose `execute_frame` did not answer `STATUS_OK` (no pass drew it whole) |
+ * | `drawCalls`, `triangles` | what Babylon's mean (`FrameStats`: in every pass this frame; `babylon/drawCounter.ts`): the device draws every pass of the frame issued (the shadow maps, geometry, colour, tone map, present), one a draw command whatever its instances, and their triangles, every instance counted; a draw skipped for a pipeline not ready is not counted (task S1). `execute_frame` writes them into the summary (`PlanSummary.draw_calls`, `.triangles`), which `CoreHost.executeFrame` reads again after the call; 0 for a frame whose `execute_frame` did not answer `STATUS_OK` (no pass drew it whole) |
  * | `drawListsMs` | the plan's list stages (`Lists`, `Streams`, `Casters` of `stageUs`), ms (ADR 0830: the core fills it from its own plan time) |
  * | `pipelinesMade` | `PipelineDone` records with `STATUS_OK` in the ring since the frame began |
  * | `shadersMade` | the shader modules the core made since the last frame this part filled: the difference of `Diagnostics.shaders_made`, a running count (layout revision 9), between two frames (`Results.diagnostics`) |

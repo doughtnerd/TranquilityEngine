@@ -717,7 +717,7 @@ pub fn execute<D: Device>(state: &mut PresentState, frame: &mut CoreFrame<'_, D>
         depth: None,
         timestamp: Some(timing),
     };
-    let drawn = device.render_pass(encoder, &desc, commands, &[]);
+    let drawn = super::render_pass(device, &mut frame.drawn, encoder, &desc, commands, &[]);
     let sent = device.submit(encoder);
     if drawn.is_ok() && sent.is_ok() {
         Status::Ok

@@ -1140,10 +1140,13 @@ fn draw_set<D: Device>(
     let mut result = Ok(());
     // Sends the commands recorded so far as one device pass; the next one loads what it drew.
     let mut flush = |device: &mut D,
+                     drawn: &mut super::Drawn,
                      commands: &mut Vec<PassCommand>,
                      colour: &mut [ColorAttachment; 1],
                      depth: &mut Option<render_device::DepthAttachment>| {
-        let sent = device.render_pass(
+        let sent = super::render_pass(
+            device,
+            drawn,
             encoder,
             &RenderPassDesc {
                 label: PASS_LABEL,
@@ -1206,7 +1209,13 @@ fn draw_set<D: Device>(
             continue;
         };
         if commands.len() + VIEW_COMMANDS + DRAW_COMMANDS > commands.capacity() {
-            result = flush(frame.device, commands, &mut colour, &mut depth);
+            result = flush(
+                frame.device,
+                &mut frame.drawn,
+                commands,
+                &mut colour,
+                &mut depth,
+            );
             if result.is_err() {
                 break;
             }
@@ -1263,7 +1272,13 @@ fn draw_set<D: Device>(
                 continue;
             }
             if commands.len() + DRAW_COMMANDS > commands.capacity() {
-                result = flush(frame.device, commands, &mut colour, &mut depth);
+                result = flush(
+                    frame.device,
+                    &mut frame.drawn,
+                    commands,
+                    &mut colour,
+                    &mut depth,
+                );
                 if result.is_err() {
                     break 'views;
                 }
@@ -1314,7 +1329,13 @@ fn draw_set<D: Device>(
     }
     if result.is_ok() {
         // the last device pass, or the set's only one (which clears the target with nothing drawn)
-        result = flush(frame.device, commands, &mut colour, &mut depth);
+        result = flush(
+            frame.device,
+            &mut frame.drawn,
+            commands,
+            &mut colour,
+            &mut depth,
+        );
     }
     result
 }

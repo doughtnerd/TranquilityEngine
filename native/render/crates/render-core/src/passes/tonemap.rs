@@ -550,10 +550,14 @@ fn draw_set<D: Device>(
         depth: None,
         timestamp: timed.take(),
     };
-    match frame
-        .device
-        .render_pass(encoder, &desc, &state.commands, &state.offsets)
-    {
+    match super::render_pass(
+        frame.device,
+        &mut frame.drawn,
+        encoder,
+        &desc,
+        &state.commands,
+        &state.offsets,
+    ) {
         Ok(()) => Status::Ok,
         Err(_) => Status::Device,
     }

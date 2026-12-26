@@ -235,6 +235,11 @@ export interface PlanResult {
   instanceCount: number;
   casterCount: number;
   movedCount: number;
+  /**
+   * The frame's draws and their triangles (every instance counted). The plan's count of the lists' draws; on the core
+   * frame, after `executeFrame`, the device draws every pass of the frame issued (task S1), read again from the summary
+   * then.
+   */
   drawCalls: number;
   triangles: number;
   /** Microseconds of each stage: log, bounds, cull, lists, streams, casters. */
@@ -688,6 +693,7 @@ export class CoreHost {
       if (stale) memory.call.table_stale(t, stale);
     }
     const at = memory.call.plan() >>> 0;
+    this.summaryAt = at;
     // The window closes: the next write opens it again (R55).
     this.opened = false;
     this.meshes.close();
@@ -1060,10 +1066,23 @@ export class CoreHost {
    * `STATUS_NOT_IMPLEMENTED`). A call on the may-grow list.
    */
   executeFrame(surface: number): number {
-    const status = this.memory.call.execute_frame(surface >>> 0) >>> 0;
+    const memory = this.memory;
+    const status = memory.call.execute_frame(surface >>> 0) >>> 0;
+    // Task S1: the core wrote the draws its passes issued into the summary `plan` returned; the plan's summary object
+    // takes them (a frame `execute_frame` did not run leaves the plan's counts there).
+    const at = this.summaryAt;
+    if (at !== 0) {
+      memory.sync();
+      const data = memory.data, f = PLAN_SUMMARY.fields, out = this.summary;
+      out.drawCalls = data.getUint32(at + f.drawCalls.offset, true);
+      out.triangles = data.getUint32(at + f.triangles.offset, true);
+    }
     this.readErrors();
     return status;
   }
+
+  /** Where the last {@link plan}'s summary is in the core's memory (0 before the first): `executeFrame` reads its draws there again. */
+  private summaryAt = 0;
 
   /**
    * Task C4b: asks the pipeline manager for the `count` pipeline keys at `keysPtr` in the core's memory (each a

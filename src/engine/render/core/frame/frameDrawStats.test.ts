@@ -1,0 +1,107 @@
+// Task S1: `Graphics.frameStats.drawCalls` and `.triangles` on the core frame (ADR 0834) mean what they mean on Babylon's
+// frame (`FrameStats`: in every pass this frame): the device draws every pass of the frame issued, one a draw command
+// whatever its instances, and their triangles, every instance counted. Through what the engine runs: a `CoreSurface` over
+// the core's null-device build with the engine's parts (`parts.ts`), a World with a camera, a sun and a few cubes. What
+// the core drew is read where the engine's own diagnostics read it (`diagnostics().draws`, the null device's draw log),
+// and the stats are compared with it.
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { World } from "../../../core/World";
+import { Assets, Engine, GameObject, SceneManager } from "../../../index";
+import { Camera } from "../../camera";
+import { Light } from "../../components";
+import { Graphics } from "../../Graphics";
+import { MeshRenderer } from "../../meshRenderer";
+import { PASS_NAME_COLOUR } from "../abi";
+import type { CoreDraw } from "../DrawLog";
+import { CoreSurface } from "./CoreSurface";
+import "./parts";
+
+/** Just enough DOM for a surface in Node (as `draws.test.ts`): an 800 × 450 CSS canvas at ratio 1. */
+function fakeDom(): HTMLElement {
+  const canvas = { style: {}, tabIndex: 0, width: 800, height: 450, clientWidth: 800, clientHeight: 450, remove() {} };
+  vi.stubGlobal("document", { createElement: () => canvas });
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe(): void {}
+      disconnect(): void {}
+    },
+  );
+  return { clientWidth: 800, clientHeight: 450, appendChild() {} } as unknown as HTMLElement;
+}
+
+const tick = (): Promise<void> => new Promise((done) => setTimeout(done, 0));
+
+let surface: CoreSurface | null = null;
+let tier = "";
+
+beforeEach(async () => {
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  tier = Graphics.quality;
+  Graphics._apply("Low");
+  Assets.clearSources();
+  Assets.addSource(Assets.fromObject({ "s.json": { format: "myco.scene@1", nodes: [] } }));
+  await Engine.create({ headless: true });
+  await SceneManager.load("s.json");
+});
+
+afterEach(() => {
+  surface?.dispose();
+  surface = null;
+  Graphics._apply(tier);
+  Assets.clearSources();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+/** One frame of `world`, a frame number of its own; its draws, as the diagnostics give them. */
+async function frame(s: CoreSurface, world: World): Promise<CoreDraw[]> {
+  world.advanceClock(1 / 60);
+  s.sync(world);
+  s.render(world);
+  await tick();
+  return [...((s.diagnostics().draws ?? []) as readonly CoreDraw[])];
+}
+
+/** The draws and triangles of `draws` (every pipeline of the core draws triangle lists). */
+function counted(draws: readonly CoreDraw[]): [number, number] {
+  return [draws.length, draws.reduce((sum, d) => sum + Math.floor(d.count / 3) * d.instances, 0)];
+}
+
+/** A camera looking along +Z at three cubes of one mesh and material (instanced together), lit by a sun that casts nothing. */
+function scene(): void {
+  const camera = GameObject.create("camera");
+  camera.transform!.position.set(0, 0, -8);
+  camera.addBehavior(Camera, { projection: "perspective", fieldOfView: 60, near: 0.1, far: 100 } as never);
+  const sun = GameObject.create("sun");
+  sun.transform!.eulerAngles = [0.9, -0.5, 0];
+  sun.addBehavior(Light, { type: "directional", castShadows: false } as never);
+  for (const x of [-2, 0, 2]) {
+    const cube = GameObject.create(`cube ${x}`);
+    cube.transform!.position.set(x, 0, 0);
+    cube.addBehavior(MeshRenderer, { mesh: "builtin:cube", castShadows: false } as never);
+  }
+}
+
+describe("the core frame's draw calls and triangles (task S1)", () => {
+  it("are the draws every pass issued and their triangles, as the draw log has them", async () => {
+    const world = World.require();
+    scene();
+    const s = (surface = new CoreSurface(fakeDom(), world.settings, "runtime", { device: "null" }));
+    expect(await s.started).toBe(true);
+    // the layouts, then the keys, then the draws: until the scene passes draw
+    let draws: CoreDraw[] = [];
+    for (let i = 0; i < 8 && !draws.some((d) => d.passName === PASS_NAME_COLOUR); i++) draws = await frame(s, world);
+    const stats = Graphics.frameStats;
+    expect([stats.drawCalls, stats.triangles]).toEqual(counted(draws));
+    // `builtin:cube` is six submeshes, a face each (6 indices, 2 triangles): the three cubes are six instanced draws of
+    // three (6 triangles each) in the geometry pass and six again in the colour pass, and the tone map and present each
+    // draw one fullscreen triangle for the camera: 6 + 6 + 1 + 1 = 14 draws, 2 × 36 + 2 = 74 triangles
+    expect([stats.drawCalls, stats.triangles]).toEqual([14, 74]);
+    // a steady frame draws the same
+    draws = await frame(s, world);
+    expect([stats.drawCalls, stats.triangles]).toEqual(counted(draws));
+    expect([stats.drawCalls, stats.triangles]).toEqual([14, 74]);
+  });
+});
