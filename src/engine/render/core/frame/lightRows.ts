@@ -215,8 +215,10 @@ class LightRows implements RowWriter {
    * - **pass rows** (table 8) after the host's (`settings.passCount`, every writer before this one counted: `parts.ts`
    *   registers the light rows after the World's rows, whose views count the geometry rows): the casters' row, then
    *   at most three a layer (a draw, a save or a restore, a draw over it);
-   * - the casters' pass's and each cascade's **instances and ranges** after batching's: at most every drawable and
-   *   every batch each (a cascade lists the casters' pass's instances it keeps);
+   * - the casters' pass's and each view's (a cascade, a spot map, a point light's face) **instances and ranges** after
+   *   batching's: every drawable once a view (its still draw and its movers' draw share them out) and every batch twice
+   *   (each draw can hold a range of each). A list that finds its table full is cut short, and the core says so once
+   *   and draws its layer again rather than keep it (`render-core/src/casters`), but with this room none is;
    * - the **caster feed** the cascade cache reads (`Capacities.casters`: the planner's lists of changed and moving
    *   boxes): two boxes a drawable (a still caster that moved: where it stood and where it stands). With less, every
    *   change is an overflow and the cache draws every cascade again.
@@ -234,9 +236,10 @@ class LightRows implements RowWriter {
     if (views === 0) return;
     capacities.cascades = Math.max(capacities.cascades, views);
     capacities.passes = Math.max(capacities.passes, settings.passCount + 1 + 3 * views);
-    const lists = 1 + cascadeViews;
-    capacities.instances += capacities.drawables * lists;
-    capacities.ranges += capacities.batches * lists;
+    // the casters' list, then each view's, a local light's as a cascade's: its draws (a still one and one of movers)
+    // share out the drawables, but each can hold a range of every batch
+    capacities.instances += capacities.drawables * (1 + views);
+    capacities.ranges += capacities.batches * (1 + 2 * views);
     capacities.casters = Math.max(capacities.casters, 2 * capacities.drawables);
   }
 
