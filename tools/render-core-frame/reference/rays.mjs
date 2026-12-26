@@ -19,6 +19,20 @@
 // y `(r + 0.5) × 2 / height − 1` (row 0 at clip y −1), column c clip x `(c + 0.5) × 2 / width − 1`.
 import { add, cross, dot, invert, length, normalize, scale, sub, transformClip } from "./matrix.mjs";
 
+/**
+ * How far a rasteriser may move a triangle's corner in the map, in texels: half of its sub-pixel grid. A rasteriser
+ * snaps each corner's screen x and y to a fixed-point grid before it decides coverage and interpolates depth: Direct3D
+ * 11 and 12 (the backend under Dawn on Windows, where the harness runs) use 8 bits of sub-pixel precision (the D3D11
+ * functional specification's rasterization rules: vertex positions in 16.8 fixed point; from memory, not re-checked in
+ * this task), a grid of 1/256 texel, so rounding to it moves a corner by at most 1/512 texel on each axis. Two effects
+ * follow (`castMap`'s `low` and `high`): an edge moves by at most `SNAP_TEXELS × (|nx| + |ny|)` along its normal, so a
+ * texel centre that close to an edge may or may not be covered; and the depth at a covered centre is the corners'
+ * depths weighed by barycentric weights that sum to 1, so it moves by at most `(|dz/dx| + |dz/dy|) × SNAP_TEXELS`. H6's
+ * GPU run found exactly those texels off, on both renderers alike: on faces nearly edge-on to the sun, at a sphere's
+ * silhouette, and at the creases of boxes whose faces the normal bias had moved apart.
+ */
+export const SNAP_TEXELS = 1 / 512;
+
 /** The encodings (each map kind's): `cascade`, `plain`, `spot`, `point`. */
 export const ENCODINGS = Object.freeze(["cascade", "plain", "spot", "point"]);
 
@@ -50,6 +64,47 @@ export function biasedVertices(object, normalBias, light) {
     n.set(normal, v * 3);
   }
   return { p, n };
+}
+
+const surfacesOf = new WeakMap();
+
+/**
+ * Each triangle's surface in a mesh (`indices`): the triangles joined by shared vertices, numbered from 0 (union-find
+ * over the index list). A box's faces are six surfaces (each face has vertices of its own, for its normal), so the
+ * normal bias moves them apart along their own normals and their edge is a crease the rasteriser and a ray can settle
+ * either way; a sphere's triangles share their vertices and are one surface, which the bias keeps whole.
+ */
+export function meshSurfaces(indices) {
+  let made = surfacesOf.get(indices);
+  if (made) return made;
+  const parent = new Map();
+  const find = (a) => {
+    while (parent.has(a) && parent.get(a) !== a) {
+      const up = parent.get(parent.get(a)) ?? parent.get(a);
+      parent.set(a, up);
+      a = up;
+    }
+    return a;
+  };
+  const join = (a, b) => {
+    if (!parent.has(a)) parent.set(a, a);
+    if (!parent.has(b)) parent.set(b, b);
+    const ra = find(a), rb = find(b);
+    if (ra !== rb) parent.set(ra, rb);
+  };
+  for (let t = 0; t < indices.length; t += 3) {
+    join(indices[t], indices[t + 1]);
+    join(indices[t], indices[t + 2]);
+  }
+  const number = new Map();
+  made = new Int32Array(indices.length / 3);
+  for (let t = 0; t < indices.length; t += 3) {
+    const root = find(indices[t]);
+    if (!number.has(root)) number.set(root, number.size);
+    made[t / 3] = number.get(root);
+  }
+  surfacesOf.set(indices, made);
+  return made;
 }
 
 /**
@@ -99,8 +154,14 @@ export const halfStep = (v) => 2 ** (Math.max(Math.floor(Math.log2(Math.max(Math
  * One map's reference: `view` `{ transform, encoding, depthBias, normalBias, light, near, far }` (`light`: `{ direction }`
  * or `{ position }`; `near`, `far` a point face's depth values), `objects` the casters it draws (`{ id, positions,
  * normals, uvs, indices, world, twoSided, cutout: { image, cutoff } | null }`), `width × height` texels. Returns `{ depth:
- * Float64Array, id: Int32Array }`: each texel's value in the map's encoding (1 where no caster: the clear) and the caster
- * that put it there (−1 for none).
+ * Float64Array, id: Int32Array, slope: Float64Array, surface: Int32Array }`: each texel's value in the map's encoding
+ * (1 where no caster: the clear), the caster that put it there (−1 for none), the depth slope of the triangle there
+ * (`|dz/dcol| + |dz/drow|`, NDC depth a texel; 0 for none or a triangle seen edge-on or partly behind the eye) and its
+ * surface (`meshSurfaces`, numbered `caster id × 65536 + surface`; −1 for none); and `low`, `high`: the least and the
+ * most a rasteriser may write there once it has snapped the corners (`SNAP_TEXELS`): `low` the least over every
+ * triangle that may cover the centre, `high` the least over those that surely do (the clear, 1, when none surely
+ * does), each with its plane's depth moved by its slope times the snap; null for a point face, whose half-float step
+ * is far above them. judge.mjs reads them all.
  */
 export function castMap(view, objects, width, height) {
   const { transform: M, encoding } = view;
@@ -111,7 +172,8 @@ export function castMap(view, objects, width, height) {
     return [c[0] / c[3], c[1] / c[3], c[2] / c[3]];
   };
   const n = width * height;
-  const depth = new Float64Array(n).fill(1), id = new Int32Array(n).fill(-1);
+  const depth = new Float64Array(n).fill(1), id = new Int32Array(n).fill(-1), slope = new Float64Array(n), surface = new Int32Array(n).fill(-1);
+  const low = new Float64Array(n).fill(Infinity), high = new Float64Array(n).fill(Infinity);
   // the order a texel's nearest is decided in: clip depth (the depth test's), the clamp's for a cascade
   const key = new Float64Array(n).fill(Infinity);
   const perspective = encoding === "spot" || encoding === "point";
@@ -123,6 +185,7 @@ export function castMap(view, objects, width, height) {
   for (const o of objects) {
     const { p, n: nor } = biasedVertices(o, view.normalBias, view.light);
     const idx = o.indices;
+    const surfaces = meshSurfaces(idx), surfaceBase = o.id * 65536;
     const vtx = (i) => [p[i * 3], p[i * 3 + 1], p[i * 3 + 2]];
     for (let t = 0; t < idx.length; t += 3) {
       const ia = idx[t], ib = idx[t + 1], ic = idx[t + 2];
@@ -136,6 +199,29 @@ export function castMap(view, objects, width, height) {
       const clips = [A, B, C].map((q) => transformClip(q, M));
       if (perspective && clips.every((c) => c[3] <= 0)) continue; // wholly behind the eye
       let c0 = 0, c1 = width - 1, r0 = 0, r1 = height - 1;
+      // the triangle's depth slope in the map, |dz/dcol| + |dz/drow| (NDC z is affine in screen x, y over a triangle,
+      // orthographic or perspective): what a rasteriser's snapping of the corners moves the depth by (judge.mjs)
+      let gradient = 0, plane = null;
+      if (clips.every((c) => c[3] > 1e-9)) {
+        const sx = clips.map((c) => ((c[0] / c[3] + 1) * width) / 2), sy = clips.map((c) => ((c[1] / c[3] + 1) * height) / 2), sz = clips.map((c) => c[2] / c[3]);
+        const det = (sx[1] - sx[0]) * (sy[2] - sy[0]) - (sx[2] - sx[0]) * (sy[1] - sy[0]);
+        if (Math.abs(det) > 1e-9) {
+          const zx = ((sz[1] - sz[0]) * (sy[2] - sy[0]) - (sz[2] - sz[0]) * (sy[1] - sy[0])) / det;
+          const zy = ((sx[1] - sx[0]) * (sz[2] - sz[0]) - (sx[2] - sx[0]) * (sz[1] - sz[0])) / det;
+          gradient = Math.abs(zx) + Math.abs(zy);
+          // the snap's coverage (below): each edge's inward unit normal in the map and how far the snap can move it
+          // (a corner moves at most SNAP_TEXELS on each axis, so an edge by SNAP_TEXELS × (|nx| + |ny|))
+          if (encoding !== "point" && !o.cutout) {
+            const sign = det > 0 ? 1 : -1;
+            const edges = [0, 1, 2].map((i) => {
+              const j = (i + 1) % 3, ex = sx[j] - sx[i], ey = sy[j] - sy[i], len = Math.hypot(ex, ey);
+              const nx = (-ey * sign) / len, ny = (ex * sign) / len;
+              return { x: sx[i], y: sy[i], nx, ny, reach: SNAP_TEXELS * (Math.abs(nx) + Math.abs(ny)) };
+            });
+            plane = { x: sx[0], y: sy[0], z: sz[0], zx, zy, edges };
+          }
+        }
+      }
       if (clips.every((c) => c[3] > 1e-9)) {
         const xs = clips.map((c) => ((c[0] / c[3] + 1) * width) / 2 - 0.5), ys = clips.map((c) => ((c[1] / c[3] + 1) * height) / 2 - 0.5);
         c0 = Math.max(0, Math.floor(Math.min(...xs)) - 1);
@@ -147,6 +233,28 @@ export function castMap(view, objects, width, height) {
         for (let col = c0; col <= c1; col++) {
           const ray = rayOf(col, row);
           if (!o.twoSided && dot(geo, ray.dir) >= 0) continue;
+          if (plane) {
+            // What a rasteriser may write here once it has snapped the corners (judge.mjs reads `low` and `high`): the
+            // triangle may cover the texel's centre if it does within each edge's reach, surely if it does by more;
+            // its depth there is its plane's, give or take its slope times the snap.
+            const px = col + 0.5, py = row + 0.5;
+            let maybe = true, sure = true;
+            for (const e of plane.edges) {
+              const d = (px - e.x) * e.nx + (py - e.y) * e.ny;
+              if (d < -e.reach) maybe = false;
+              if (d < e.reach) sure = false;
+            }
+            if (maybe) {
+              const zc = plane.z + plane.zx * (px - plane.x) + plane.zy * (py - plane.y), dz = gradient * SNAP_TEXELS;
+              const encode = (zz) => (encoding === "cascade" ? Math.min(1, Math.max(0, zz + 1.5 * view.depthBias)) : zz + 0.5 * view.depthBias);
+              const inside = encoding === "cascade" || (encode(zc) >= 0 && encode(zc) <= 1);
+              const k = row * width + col;
+              if (inside) {
+                low[k] = Math.min(low[k], encode(zc - dz));
+                if (sure) high[k] = Math.min(high[k], encode(zc + dz));
+              }
+            }
+          }
           const hit = rayTriangle(ray.origin, ray.dir, A, B, C);
           if (!hit) continue;
           const P = add(ray.origin, scale(ray.dir, hit.t));
@@ -172,14 +280,27 @@ export function castMap(view, objects, width, height) {
             value = encoding === "point" ? toHalf((length(sub(P, view.light.position)) + view.near) / (view.near + view.far) + view.depthBias) : biased;
           }
           const k = row * width + col;
+          if (!plane) {
+            // no snap model for this triangle (a cutout's, a point face's, one seen edge-on): its exact coverage counts
+            low[k] = Math.min(low[k], value);
+            high[k] = Math.min(high[k], value);
+          }
           if (order <= key[k]) {
             key[k] = order;
             depth[k] = value;
             id[k] = o.id;
+            slope[k] = gradient;
+            surface[k] = surfaceBase + surfaces[t / 3];
           }
         }
       }
     }
   }
-  return { depth, id };
+  // Nothing surely covering a texel: the rasteriser may leave the clear (1) there.
+  for (let k = 0; k < n; k++) {
+    if (!Number.isFinite(high[k])) high[k] = 1;
+    low[k] = Math.min(low[k], depth[k]);
+    high[k] = Math.max(high[k], depth[k]);
+  }
+  return { depth, id, slope, surface, low: encoding === "point" ? null : low, high: encoding === "point" ? null : high };
 }

@@ -118,6 +118,7 @@ node tools/render-core-frame/run.mjs --compare RUN_DIR [--out DIR]
 export function parseArgs(argv) {
   const o = { build: null, compare: null, project: null, sample: null, out: null, browser: "msedge", headless: false, size: "1280x720", arms: ARMS, loads: 2, captures: 2, stations: parseStations(DEFAULT_STATIONS.join(",")), sets: [...DEFAULT_SETS], sequence: [...DEFAULT_SEQUENCE], tier: "harness", pause: true, warm: 30, hold: 120, between: 30, timeout: 180, port: 0, pngs: true, keepTargets: false, fixture: null, kind: null, reference: null };
   const given = new Set(); // the options the command line set: a registered fixture's entry fills the others
+  let stationList = null;
   const num = (flag, v, min = 0) => {
     const n = Number(v);
     if (!Number.isInteger(n) || n < min) throw new Error(`${flag} wants a whole number of ${min} or more, not "${v}"`);
@@ -147,7 +148,7 @@ export function parseArgs(argv) {
     else if (a === "--arms") o.arms = list(a, value(), ARMS);
     else if (a === "--loads") o.loads = num(a, value(), 1);
     else if (a === "--captures") o.captures = num(a, value(), 1);
-    else if (a === "--stations") o.stations = parseStations(value());
+    else if (a === "--stations") stationList = value(); // read once the fixture's kind (its own stations) is known
     else if (a === "--sets") o.sets = list(a, value(), Object.keys(SETS));
     else if (a === "--sequence") o.sequence = parseSequence(value());
     else if (a === "--tier") o.tier = value();
@@ -170,6 +171,7 @@ export function parseArgs(argv) {
     return o;
   }
   applyFixture(o, given);
+  if (stationList !== null) o.stations = parseStations(stationList, o.kind?.stations ?? {});
   o.sample ??= o.project ? basename(resolve(o.project)) : "playground3d";
   o.out ??= join(root, "test-results/render-core-frame");
   if (!o.build) throw new Error("--build DIR is required: the project's export, from `npm run export -- <projectDir> --out DIR`");
@@ -194,7 +196,7 @@ export function applyFixture(o, given) {
   if (!given.has("--out")) o.out = defaultOut(name);
   if (!given.has("--sets") && entry.sets) o.sets = [...entry.sets];
   if (!given.has("--sequence") && entry.sequence) o.sequence = [...entry.sequence];
-  if (!given.has("--stations") && entry.stations) o.stations = parseStations(entry.stations.join(","));
+  if (!given.has("--stations") && entry.stations) o.stations = parseStations(entry.stations.join(","), entry.kind?.stations ?? {});
   if (!given.has("--tier") && entry.tier) o.tier = entry.tier;
   return o;
 }
@@ -544,7 +546,10 @@ export async function recompare(o) {
   let again;
   try {
     const refProblems = [];
-    const reference = await sceneReference(run.reference ?? o.reference, run.reference?.sample ?? o.fixture ?? run.sample, refProblems);
+    // A run made before the scene reference (H6) names no reference: its project's fixture entry gives it.
+    const f = run.reference ? null : fixtureOf(run.project);
+    const ref = run.reference ?? (f?.entry.reference ? { project: f.dir, scene: f.entry.reference } : null);
+    const reference = await sceneReference(ref, run.reference?.sample ?? f?.name ?? run.sample, refProblems);
     again = recompareRun(run, from, out, reference);
     refProblems.push(...referenceProblems(again.rows));
     again.problems = [...(again.problems ?? []).filter((p) => !p.startsWith("the scene reference")), ...refProblems];
@@ -553,7 +558,8 @@ export async function recompare(o) {
     return 2;
   }
   const notNear = floorsNotNearZero(again.rows);
-  again.problems = [...(run.problems ?? []).filter((p) => !p.startsWith("the noise floor is not near zero")), ...(again.problems ?? []).filter((p) => !(run.problems ?? []).includes(p)), ...(notNear.length ? [`the noise floor is not near zero at ${notNear.length} target(s): something still moves between frames or loads`] : [])];
+  // the run's own problems, but the ones this comparison makes again (the noise floor, the scene reference's proof)
+  again.problems = [...(run.problems ?? []).filter((p) => !p.startsWith("the noise floor is not near zero") && !p.startsWith("the scene reference")),...(again.problems ?? []).filter((p) => !(run.problems ?? []).includes(p)), ...(notNear.length ? [`the noise floor is not near zero at ${notNear.length} target(s): something still moves between frames or loads`] : [])];
   const text = reportText(again);
   writeFileSync(join(out, "report.txt"), text);
   writeFileSync(join(out, "report.json"), JSON.stringify(again, null, 2));
@@ -596,7 +602,7 @@ export async function main(argv) {
   const server = await serve(o.build, o.port, null, null, null);
   const facts = { projectNotes: [], held: false };
   const captures = [], arms = new Map(), problems = [];
-  const kinds = { fixture: o.kind?.fixture ?? null, what: o.kind?.what ?? null, dither: o.kind?.dither ?? null, waits: [], fades: [], stations: [] };
+  const kinds = { fixture: o.kind?.fixture ?? null, what: o.kind?.what ?? null, dither: o.kind?.dither ?? null, ownStations: o.stations.filter((s) => s.says), waits: [], fades: [], stations: [] };
   try {
     for (const at of loadOrder(o.arms, o.loads)) {
       try {

@@ -11,6 +11,19 @@ test("stations: the scene's camera, a yaw, a pitch or both; anything else is ref
   assert.deepEqual(parseStations(DEFAULT_STATIONS.join(",")).map((s) => s.name), ["scene", "yaw15"]);
   assert.throws(() => parseStations("scene,scene"), /twice/);
   assert.throws(() => parseStations(" , "), /no station/);
+  assert.throws(() => parseStation("constructor"), /not a station/, "an own station is the kind's own key, not an object's");
+});
+
+test("a kind's own stations: named in its file, listed beside the built-in ones, checked", () => {
+  const own = { near: { move: [0, 0, 12], says: "the LOD group's first level" }, high: { move: [0, 20, 0], pitch: 30, says: "the cells from above" } };
+  assert.deepEqual(parseStation("near", own), { name: "near", yaw: 0, pitch: 0, move: [0, 0, 12], says: "the LOD group's first level" });
+  assert.deepEqual(parseStations("scene,near,high,yaw15", own).map((s) => [s.name, s.pitch, s.move ?? null]), [["scene", 0, null], ["near", 0, [0, 0, 12]], ["high", 30, [0, 20, 0]], ["yaw15", 0, null]]);
+  assert.throws(() => parseStations("near"), /not a station/, "another kind's station is no station here");
+  assert.throws(() => parseStation("yaw15", { yaw15: { says: "x" } }), /built-in/);
+  assert.throws(() => parseStation("scene", { scene: { says: "x" } }), /built-in/);
+  assert.throws(() => parseStation("far", { far: { move: [0, 0], says: "x" } }), /move/);
+  assert.throws(() => parseStation("far", { far: { pitch: 95, says: "x" } }), /pitch/);
+  assert.throws(() => parseStation("far", { far: { move: [0, 0, 1] } }), /says nothing/);
 });
 
 test("a camera's rectangle: the whole canvas, origin bottom-left, clamped", () => {

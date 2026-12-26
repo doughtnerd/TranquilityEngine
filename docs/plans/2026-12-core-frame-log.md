@@ -1358,6 +1358,25 @@ their own entries above.
   RGBD decode: D24's batch files, D5a); anisotropy and mip bias have no column (hard-coded 4: a sampler
   column at the next layout revision); a per-texture transform (the core has one for a material's four
   textures); `HASHED_ALPHA` is D18′'s; two renderers sharing one instance do not share rows.
+- **H6's fix round, the harness on C20's names and H5's remainder merged (`a38d280e7`, `f2e1935e1`; about 3
+  human-days, est.). The scene reference is proven.** Re-judging the captured run: "proven: yes"; **the core
+  equal to the scene at all 190 judged rows; Babylon off at 20** (the spot map and point faces: 1,760 to 3,480
+  texels a face at first load, 196 to 301 on +X at every restore, the mover: the not-the-reference table's
+  entries, now measured). The two faults were the reference's: the light's quaternion was not normalised as
+  `SceneLoader` does it (for a light pointing straight down a sign of 5e-8 turns the view half a turn), and a
+  rasteriser snaps corners to 1/256 of a texel (a derived term: an edge moves at most 1/512 texel times
+  |nx|+|ny|; 60 texels a renderer pass by it; nothing else widened). The coordinator first merged the branch
+  one commit short and read "NO" again: **merge an agent's branch by its head, not by the last hash its report
+  lists.** The cascade defect is ruled: R113, task C21 after D24.
+- **W12a merged (about 6 human-days, est.).** `render-page`'s `mesh_alloc` refused every mesh with streams
+  (`u16::try_from(layout)`): it takes R108's layout word now. Worker protocol 6 (`meshFree`, spare buffers
+  both ways; transfers, no shared memory); `core/coreBuffers.ts` is the port host code asks for buffers and
+  readbacks (`pageBuffers.ts` on the page side of a worker, refusing at the call what the core would
+  refuse); a steady frame allocates nothing after four fixes (the pacer's queue a ring, the GPU-wait closure
+  out of `frame`). It edited `CoreMemory.ts` (a wrapper of `mesh_free` that tells the worker's tap):
+  accepted, twelve lines. **Known:** on the worker a readback arrives one or two frames later than on the
+  page; a memory or readback-slot refusal happens in the worker and the page does not see it (a counter at
+  the next layout revision). D24 is granted the `mesh_free` export.
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.

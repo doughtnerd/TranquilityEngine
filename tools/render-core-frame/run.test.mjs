@@ -167,6 +167,10 @@ test("--project <fixture>: the registry's entry fills every option not given; a 
   const shadows = parseArgs(["--project", "tools/render-core-frame/fixtures/shadows3d"]);
   assert.deepEqual(shadows.sequence, ["drawn", "enter", "restore", "restore", "restore", "next", "still", "settled"]);
   assert.equal(shadows.kind, null);
+  // the scene reference's scene file (H6) comes with the fixture; a station no kind owns is still refused
+  assert.deepEqual([shadows.reference?.scene, shadows.reference?.project === shadows.project], ["scenes/main.scene.json", true]);
+  assert.equal(parseArgs(["--project", "clusters3d"]).reference, null);
+  assert.throws(() => parseArgs(["--project", "shadows3d", "--stations", "near"]), /"near" is not a station/);
   const mine = parseArgs(["--project", "impostor3d", "--sets", "colour", "--build", "b", "--out", "o", "--sequence", "drawn", "--stations", "scene", "--tier", "Ultra"]);
   assert.deepEqual([mine.sets, mine.build, mine.out, mine.sequence, mine.stations.map((s) => s.name), mine.tier], [["colour"], "b", "o", ["drawn"], ["scene"], "Ultra"]);
   // A project that is not a fixture keeps the old rules: --build is needed.

@@ -43,9 +43,15 @@ import type { CoreDraw } from "../DrawLog";
 /**
  * The protocol's version: a worker that answers another (a stale cached chunk) is not used. 2: W4′ and W9′ (ids, sizes
  * and times with frames, visibility). 3: W5′ (`device`). 4: W11 (a frame's uploads; `framed`'s answers and draws).
- * 5: CM3's seam S0b (a frame's buffers and readback requests among its uploads; `framed`'s readbacks).
+ * 5: CM3's seam S0b (a frame's buffers and readback requests among its uploads; `framed`'s readbacks). 6: CM3's task
+ * W12a (the `meshFree` upload; a frame's `spares` and `framed`'s `spares`, the buffers each side hands back to be
+ * used again, so a steady frame that writes and reads back buffers allocates none on either thread).
+ *
+ * **A mismatch is refused on both sides, loudly:** a worker told another version at `start` answers `failed` with both
+ * numbers and makes nothing (`WorkerCore.ts`); a page whose worker answers `ready` with another version does not hand
+ * it the canvas, says both numbers on the console and draws on the page (`WorkerSurface.ts`).
  */
-export const WORKER_PROTOCOL = 5;
+export const WORKER_PROTOCOL = 6;
 
 /**
  * **What a frame hands the worker's core besides its rows** (task W11): the bytes the page's row writers hand the core
@@ -55,7 +61,18 @@ export const WORKER_PROTOCOL = 5;
  *
  * - `mesh`: mesh row `mesh`'s bytes (its handle, the same on the page and in the worker: the packet writes the page's
  *   rows by their handles), `vertexBytes` of vertices in vertex layout `layout`, then `indexBytes` of indices from the
- *   next 4-byte boundary, as `mesh_alloc`'s room lays them out. The worker allocates and commits them.
+ *   next 4-byte boundary, as `mesh_alloc`'s room lays them out. The worker allocates and commits them. **A mesh of
+ *   several streams** (layout revision 11, ruling R108; the core's `passes/geometry.rs` and
+ *   `passes/kinds/streams.rs`) crosses as one upload, unchanged: `layout`'s low 16 bits are the `mesh_vertex_layout`,
+ *   its high 16 the `mesh_streams` bits of the streams that follow the interleaved vertices (only `TANGENT` 16 bytes a
+ *   vertex, `UV2` 8 and `COLOR` 16: the streams a draw binds as vertex buffers); `vertexBytes` is the vertex count
+ *   times the interleaved stride plus each stream's bytes, laid out as the interleaved block, then each stream's block
+ *   in bit order. The page-side module takes such a mesh as the core does (`render-page`'s `mesh_alloc`), so the bytes
+ *   the page's mesh writer hands it are the bytes the worker's core commits, byte for byte; the worker reads no word of
+ *   them. Whatever arena the page keeps its meshes in, a mesh's bytes cross as the room `mesh_alloc` gave that mesh.
+ * - `meshFree`: the page freed mesh row `mesh`'s geometry (`mesh_free`): the worker's core frees its own, when its
+ *   build has the call (until it does, a freed mesh's buffers live until its row's next mesh is committed). A mesh
+ *   committed and freed before a frame carried it sends only the free.
  * - `texture`: level `mip` of the page's texture `texture` (the page-side module's handle), with what the texture is
  *   (`texture_alloc`'s size, format and mips), so a worker that has no texture for the page's handle yet (its first
  *   level, or a worker started again) makes one. The worker's core gives its own handle, which the worker maps the
@@ -72,9 +89,17 @@ export const WORKER_PROTOCOL = 5;
  * - `readback`: `size` bytes of the page's buffer `buffer` from byte `offset`, asked for after this frame's draw (so
  *   they are what its passes wrote), under the page's `channel`. The answer is a later `framed`'s
  *   ({@link WorkerReadback}), or none: a readback is dropped, never late (`HostBuffers.ts`).
+ *
+ * **What crosses and how** (W12a): every buffer of bytes is **transferred** (the transfer list of `postMessage`; no
+ * shared memory, so no cross-origin isolation header is needed), never copied by the message. The page copies a
+ * caller's bytes once, out of the caller's array (a `buffer` write) or out of the page module's memory (a mesh, a
+ * level); the worker copies them once into its core's memory. The buffers of the steady traffic come back to be used
+ * again: a `buffer` write's bytes in the `framed` that answers its frame (`spares`), a readback's bytes with the next
+ * `frame` once the page's reader has had them (`spares`), each side keeping them by length.
  */
 export type Upload =
   | { readonly kind: "mesh"; readonly mesh: number; readonly layout: number; readonly vertexBytes: number; readonly indexBytes: number; readonly bytes: ArrayBuffer }
+  | { readonly kind: "meshFree"; readonly mesh: number }
   | { readonly kind: "texture"; readonly texture: number; readonly width: number; readonly height: number; readonly format: number; readonly mips: number; readonly mip: number; readonly bytes: ArrayBuffer }
   | { readonly kind: "textureFree"; readonly texture: number }
   | { readonly kind: "buffer"; readonly buffer: number; readonly size: number; readonly usage: number; readonly offset: number; readonly bytes: ArrayBuffer | null }
@@ -84,7 +109,9 @@ export type Upload =
 /**
  * One readback the worker's core answered (CM3, seam S0b): the bytes asked for by a `readback` upload under
  * `channel`, in `bytes` (a buffer of their own, transferred), and the packet's frame number `frame` of the frame
- * whose upload asked.
+ * whose upload asked. `bytes` is exactly the readback's length. The page's reader has the bytes during its drain only;
+ * the buffer then goes back to the worker with a later `frame` (`spares`), which answers a readback of that length
+ * into it.
  */
 export interface WorkerReadback {
   readonly channel: number;
@@ -126,7 +153,9 @@ export type ToWorker =
    * worker gives the canvas and its present surface just before it draws this frame (W9′: in step with the frame).
    * `uploads` (W11, {@link Upload}; null: none) are applied before the packet, so no row arrives before the bytes it
    * names; their buffers are transferred with the packet's. `answers` is a buffer of the page's the worker may fill
-   * with the frame's answers ({@link FrameAnswers}; transferred; null: the worker makes one).
+   * with the frame's answers ({@link FrameAnswers}; transferred; null: the worker makes one). `spares` (W12a; null:
+   * none) are readbacks' buffers the page's reader is done with, handed back (transferred) for the worker to answer
+   * later readbacks into.
    */
   | {
       readonly type: "frame";
@@ -137,6 +166,7 @@ export type ToWorker =
       readonly height: number;
       readonly uploads: readonly Upload[] | null;
       readonly answers: ArrayBuffer | null;
+      readonly spares: readonly ArrayBuffer[] | null;
     }
   /** The page was hidden (`visible` false: the worker draws nothing until it is shown) or shown again. */
   | { readonly type: "visibility"; readonly visible: boolean }
@@ -175,7 +205,8 @@ export type FromWorker =
    * transferred; null when the page gave no buffer and nothing was planned); `draws`, the frame's draws from the null
    * build's draw log (null on the GPU build, which keeps none), for the surface's `diagnostics().draws`;
    * `readbacks` (CM3, seam S0b), the readbacks the core answered since the last `framed`, oldest request first
-   * (null: none), each buffer transferred.
+   * (null: none), each buffer transferred; `spares` (W12a; null: none), the bytes of the frame's `buffer` uploads,
+   * written into the core and handed back (transferred) for the page's next writes of that length.
    */
   | {
       readonly type: "framed";
@@ -200,6 +231,7 @@ export type FromWorker =
       readonly answers: FrameAnswers | null;
       readonly draws: readonly WorkerDraw[] | null;
       readonly readbacks: readonly WorkerReadback[] | null;
+      readonly spares: readonly ArrayBuffer[] | null;
     }
   /**
    * Step 7 (W5′): the worker's device owner counted a failure (`failure`: an error no error scope caught, or a loss; a

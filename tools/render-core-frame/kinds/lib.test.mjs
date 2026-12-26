@@ -1,7 +1,7 @@
 // The kinds' pure part: the idle wait an arm runs, its lines, the checks, the problems (Babylon's only) and the report's lines.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { checkExpect, drawWords, idleLine, idleSpec, kindLines, kindProblems, kindRecord, meets } from "./lib.mjs";
+import { CORE_DRAWS_NOTE, checkExpect, drawComparison, drawWords, idleLine, idleSpec, kindLines, kindProblems, kindRecord, meets } from "./lib.mjs";
 
 const KIND = {
   fixture: "static3d",
@@ -84,4 +84,22 @@ test("kindLines: the kind, its waits, the phase, the fades, and each station's d
   assert.deepEqual(kindLines({ fixture: null, waits: [], fades: [], stations: [kindRecord(null, { arm: "babylon", load: 0, set: "colour", station: "scene" }, { "frame.drawCalls": 3, "frame.triangles": 12 })] }), ["Draws", "  babylon load 1 colour scene: 3 draw calls, 12 triangles"]);
   assert.deepEqual(kindLines(null), []);
   assert.equal(drawWords({}), "? draw calls, ? triangles");
+});
+
+test("the two renderers' draws at the same place, with how the core counts its indirect draws; a kind's own stations said", () => {
+  const at = (arm, station, calls, triangles, load = 0) => kindRecord(null, { arm, load, set: "colour", station }, { "frame.drawCalls": calls, "frame.triangles": triangles });
+  const kinds = {
+    fixture: "clusters3d",
+    what: "cluster meshes",
+    ownStations: [{ name: "near", yaw: 0, pitch: 5, move: [0, 0, 12], says: "the first pages streamed" }],
+    waits: [],
+    fades: [],
+    stations: [at("babylon", "scene", 40, 9000), at("core", "scene", 41, 12000), at("core", "near", 7, 70), at("babylon", "scene", 40, 9000, 1)],
+  };
+  assert.deepEqual(drawComparison(kinds), [{ load: 0, set: "colour", station: "scene", calls: [40, 41], triangles: [9000, 12000] }], "a place one side did not record is left out");
+  const lines = kindLines(kinds);
+  assert.equal(lines[1], "  station near: the first pages streamed (the camera moved 0, 0, 12 m, pitch 5°)");
+  assert.equal(lines.at(-2), `  core vs Babylon draws (${CORE_DRAWS_NOTE}):`);
+  assert.equal(lines.at(-1), "    load 1 colour scene: 41 vs 40 draw calls, 12000 vs 9000 triangles");
+  assert.match(CORE_DRAWS_NOTE, /indirect draw as one.*upper bound/);
 });
