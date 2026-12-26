@@ -240,7 +240,7 @@ use pass_set::PassSet;
 
 /// The passes a frame declares at most: a tier's first frame on Ultra declares up to 215 (16 cascade layers and 48
 /// point-light faces, each a restore, a draw and a save, beside the scene's passes). The compiler keeps sets of passes
-/// as the bits of four words ([`PassSet`]).
+/// as the bits of four words (`pass_set.rs`).
 pub const MAX_PASSES: usize = 256;
 // A pass is a `u16` index ([`PassId`], whose `u16::MAX` is no pass); a set of resources is the bits of a `u64`.
 const _: () = assert!(MAX_PASSES < u16::MAX as usize && MAX_RESOURCES <= 64);
