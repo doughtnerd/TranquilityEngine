@@ -362,6 +362,27 @@ The log of [the core frame's plan](2026-12-core-frame.md). The log of stages (a)
   - *Vertex layouts 4 to 7* differ from `api-and-models.md:701`: the design file is corrected at CM1's exit.
   - *The LOD answer* is tested for near, culled and behind only, not against Babylon's level numbers.
 
+### Wave 3, the joins and the second comparison (2026-12-26)
+
+- **Merged:** `cm1/w3-join-rust` (the geometry pass binds each material row's four textures and samplers through
+  `gpu.material_binding` and follows them with its variant, with the planned key as the fallback so no draw is
+  skipped; view depth cleared to the largest far plane of the views drawn; the null device records a draw's viewport
+  and scissor and the draw log carries them with the pipeline's own key; the texture exports listed). About 2
+  human-days (est.).
+- **Checks:** modules 765,805 / 633,863 / 50,455 bytes, hash ok; cargo workspace 773 pass, 0 fail, 1 ignored, 154
+  targets; `render-wasm` with `null-device` 35 pass (the draw log's tests are behind that feature: the workspace
+  run does not run them, so the batch runs both); module tests 39 pass; tsc clean; Vitest `src/engine/render`
+  and the guards 337 files, 2,763 pass after the draws' test took the pipeline's own key (`tonemap/4`,
+  `present/101`) and each camera's rectangle; the smoke spec 2 passed.
+- **The second comparison against Babylon** (playground, Edge 159, both stations): **the geometry pass agrees with
+  Babylon's to rounding** at depth (at most 4 steps of a 32-bit float), view depth (max 1.5e-4 of a far plane of
+  1000 on 0.0013 % of texels), normal (max 7e-4 on under 0.005 % of texels: edges) and velocity (0). Albedo and
+  reflectivity differ on 0.52 % and 0.65 % of texels: the difference image is the Pillar alone, whose shader-graph
+  material the core draws as the default surface (D6). The colour, finish and canvas rows differ by design until F5.
+- **Carried:** the group cache in `gpu/mod.rs` is a fixed 128 slots (a frame of more than about 120 distinct
+  texture sets would allocate): it should follow `capacities.materials`; the texture table's mip draws log key 0
+  and pass name 0; the textured variant appears 1 to 3 frames after its texture is whole.
+
 ## Lessons
 
 - **Check that every test target printed a result.** A target that aborts (an allocation refused, a stack
