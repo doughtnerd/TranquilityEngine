@@ -20,6 +20,10 @@
 //! ([`Pipelines::request`]) and resolves its draws' slots ([`Pipelines::resolve`]) when it plans and draws, and
 //! [`service`] moves the keys along on the device in `execute`, after the device's poll.
 //!
+//! **The warm-up** (task C4b): [`warm_request`] asks for keys ahead of their first draw and [`warm_progress`] says how
+//! far they are and when the warm-up is drained (`render-wasm`'s `exports/warm.rs`; the host's wait is
+//! `render/core/frame/warmWait.ts`).
+//!
 //! **Memory**, the frame's rule: [`reserve`] is the only place it allocates; [`run`], `request` and `resolve`
 //! allocate nothing, and neither does `service` once every key's module is made.
 //!
@@ -40,8 +44,8 @@ use crate::gpu::GpuContext;
 use crate::FrameContext;
 
 pub use manager::{
-    Counts, KeyState, PipelineSource, Pipelines, COMPILING_AT_ONCE, DONE_FAILED, DONE_READY,
-    KEY_ROOM, MODULES_A_FRAME, NO_SLOT, TEXT_ROOM,
+    Counts, KeyState, PipelineSource, Pipelines, WarmProgress, COMPILING_AT_ONCE, DONE_FAILED,
+    DONE_READY, KEY_ROOM, MODULES_A_FRAME, NO_SLOT, TEXT_ROOM,
 };
 pub use pacing::Pacing;
 
@@ -99,6 +103,30 @@ pub fn run(state: &mut PipelineState, frame: &mut FrameContext) {
         ready,
         failed,
     };
+}
+
+/// `warm_request`'s body (class A1; task C4b): asks the manager for the keys in `keys` (four bytes each, a
+/// little-endian `u32` of [`keys`]' form) for the warm-up ([`Pipelines::warm`]), and starts a new wait for it to drain
+/// ([`Pipelines::warm_mark`]), with no keys too. The device is asked for them in the core frame's services that follow
+/// (`execute_frame`), at the manager's pace. A key in no pass's range, or one its pass has no pipeline for, fails there
+/// and is counted failed. Returns [`Status::MemoryRefused`] when a key found no room (the keys that did are asked;
+/// asking again after the next `frame_begin` asks the rest, and none twice), else `Ok`. Trailing bytes short of a key
+/// are ignored. Allocates nothing.
+pub fn warm_request(state: &mut PipelineState, keys: &[u8]) -> Status {
+    let pipelines = &mut state.pipelines;
+    pipelines.warm_mark();
+    let mut status = Status::Ok;
+    for key in keys.as_chunks::<4>().0 {
+        if pipelines.warm(u32::from_le_bytes(*key)) == NO_SLOT {
+            status = Status::MemoryRefused;
+        }
+    }
+    status
+}
+
+/// `warm_progress`' body (class A0; task C4b): the warm-up's progress ([`Pipelines::warm_progress`]).
+pub fn warm_progress(state: &PipelineState) -> WarmProgress {
+    state.pipelines.warm_progress()
 }
 
 /// Moves the keys along on `device` ([`Pipelines::service`]): called from `execute`, after `Device::poll`, by

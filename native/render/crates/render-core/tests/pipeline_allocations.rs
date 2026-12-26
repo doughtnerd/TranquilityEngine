@@ -137,4 +137,16 @@ fn a_warm_frame_allocates_nothing() {
         assert_ne!(slot, NO_SLOT);
     });
     assert_eq!(asked, 0, "a new key within the room allocates nothing");
+
+    // the warm-up (C4b): a request within the room, and its progress read every frame
+    let keys: Vec<u8> = (2_000u32..2_010).flat_map(|k| k.to_le_bytes()).collect();
+    let warmed = allocations(|| {
+        assert_eq!(pipeline::warm_request(&mut state, &keys), Status::Ok);
+        for _ in 0..3 {
+            NOW.with(|now| now.set(now.get() + 16_000));
+            pipeline::run(&mut state, &mut frame);
+            let _ = pipeline::warm_progress(&state);
+        }
+    });
+    assert_eq!(warmed, 0, "the warm-up's request and progress allocated {warmed} times");
 }
