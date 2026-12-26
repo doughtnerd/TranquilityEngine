@@ -496,7 +496,10 @@ fn parts(key: u32) -> (u32, u32) {
     )
 }
 
-/// The slot of `bits`' key, asked for once a run of draws with the same key. [`NO_SLOT`] before the layouts.
+/// The slot of `bits`' key, asked for once a run of draws with the same key. [`NO_SLOT`] before the layouts. Asked
+/// on the epoch of the device the layouts are of ([`Pipelines::request_on`]): in the frame a new device is first
+/// serviced, `setup` still holds the generation of the device before (the layouts are made in `execute`, after the
+/// service), and such a key is never described with those dead layouts on the new device (the manager's notes).
 fn slot_of(state: &mut ShadowsState, pipelines: &mut Pipelines, bits: u32) -> u32 {
     if state.generation == 0 || !caster::bits_are_valid(bits) {
         return NO_SLOT;
@@ -505,7 +508,7 @@ fn slot_of(state: &mut ShadowsState, pipelines: &mut Pipelines, bits: u32) -> u3
         return NO_SLOT;
     };
     if state.asked.0 != key || state.asked.1 == NO_SLOT {
-        state.asked = (key, pipelines.request(key, NO_SLOT));
+        state.asked = (key, pipelines.request_on(key, NO_SLOT, state.epoch));
     }
     state.asked.1
 }

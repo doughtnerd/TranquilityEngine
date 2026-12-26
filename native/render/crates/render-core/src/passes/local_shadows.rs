@@ -474,7 +474,9 @@ fn parts(key: u32) -> (u32, u32) {
     )
 }
 
-/// The slot of `bits`' key, asked for once a run of draws with the same key. [`NO_SLOT`] before the layouts.
+/// The slot of `bits`' key, asked for once a run of draws with the same key. [`NO_SLOT`] before the layouts. Asked
+/// on the epoch of the device the layouts are of ([`Pipelines::request_on`], the cascade pass's rule): a key of the
+/// generation made on a lost device is never described with its dead layouts on the new one.
 fn slot_of(state: &mut LocalShadowsState, pipelines: &mut Pipelines, bits: u32) -> u32 {
     if state.generation == 0 || !key::bits_are_valid(bits) {
         return NO_SLOT;
@@ -483,7 +485,7 @@ fn slot_of(state: &mut LocalShadowsState, pipelines: &mut Pipelines, bits: u32) 
         return NO_SLOT;
     };
     if state.asked.0 != key || state.asked.1 == NO_SLOT {
-        state.asked = (key, pipelines.request(key, NO_SLOT));
+        state.asked = (key, pipelines.request_on(key, NO_SLOT, state.epoch));
     }
     state.asked.1
 }

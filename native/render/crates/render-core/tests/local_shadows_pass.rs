@@ -941,3 +941,160 @@ fn a_steady_frame_of_restores_and_movers_makes_nothing_and_allocates_nothing() {
         assert_eq!(log.made_of(MadeKind::Texture).count(), 0);
     }
 }
+
+// --- A lost device replaced under the shadow passes ------------------------------------------------------------------
+//
+// The cascade and local shadow passes make their layouts in `execute`, after the pipeline manager is serviced, so in
+// the frame a new device is first drawn on their `setup` still asks for the keys of the generation made on the device
+// before. Those keys must never be described with the dead layouts on the new device (the null device refuses a
+// layout it did not make, as a real one does, and the manager then posts an error and counts a failure).
+
+/// The cascade pass's render passes.
+const CASCADE: &str = "shadows/casters/cascades";
+
+/// The errors the core has posted since it was made (the error ring is never acknowledged here).
+fn errors(host: &mut Host) -> Vec<render_abi::Error> {
+    use render_abi::{RingHeader, WireRecord};
+    let ring = render_core::results::errors_ptr(&mut host.core.frame.results);
+    assert!(!ring.is_null());
+    // SAFETY: a ring starts with its header record, and its data follows `RING_DATA` bytes after the header.
+    let header = unsafe { std::slice::from_raw_parts(ring, RingHeader::STRIDE as usize) };
+    let header = RingHeader::decode(header).unwrap();
+    assert_eq!(header.lost, 0);
+    let bytes = (header.head - header.tail) as usize;
+    // SAFETY: as above; the ring holds `bytes` from its tail, which is 0 (nothing was acknowledged).
+    let data = unsafe {
+        std::slice::from_raw_parts(ring.add(render_core::results::RING_DATA as usize), bytes)
+    };
+    data.chunks(render_abi::Error::STRIDE as usize)
+        .map(|record| render_abi::Error::decode(record).unwrap())
+        .collect()
+}
+
+/// The pipeline manager's failed count.
+fn failed(host: &Host) -> u32 {
+    host.core.pipeline.pipelines.stats()[2]
+}
+
+/// Sends the cube mesh `mesh`'s bytes again and commits them on the scene's device, as the host does on a new device.
+fn commit_again(scene: &mut Scene, mesh: u32) {
+    let (vertices, indices) = gbuffer_host::cube();
+    let vertex_bytes = vertices.len() * 4;
+    let room = passes::mesh_alloc(
+        &mut scene.host.core.passes,
+        mesh,
+        vertex_bytes as u32,
+        (indices.len() * 4) as u32,
+        u32::from(render_abi::tables::mesh_vertex_layout::POSITION_NORMAL_UV),
+    );
+    assert!(!room.is_null());
+    // SAFETY: the core made room for the vertex bytes and, from the next 4-byte boundary, the index bytes.
+    unsafe {
+        let at = room.cast::<f32>();
+        for (i, &value) in vertices.iter().enumerate() {
+            at.add(i).write(value);
+        }
+        let at = room.add(vertex_bytes.next_multiple_of(4)).cast::<u32>();
+        for (i, &index) in indices.iter().enumerate() {
+            at.add(i).write(index);
+        }
+    }
+    passes::mesh_commit(&mut scene.host.core.passes, &mut scene.device, mesh);
+}
+
+/// A scene with a casting sun, a casting spot light and a casting point light over one casting cube (its mesh shared
+/// by nothing else), drawn until the cascade, the spot map and the point light's -Y face have drawn the cube. Answers
+/// the cube's mesh and the frame, counted from 1, by which they all had.
+fn every_light_casting(scene: &mut Scene) -> (u32, u32) {
+    scene.sun();
+    scene.spot(SPOT_AT);
+    scene.point(POINT_AT);
+    let material = scene.opaque();
+    let mesh = scene.host.cube(&mut scene.device);
+    let batch = scene.host.batch(mesh, material);
+    let drawable = scene.host.drawable(batch, cube_at([0.0, 0.0, 0.0], 2.0));
+    scene.casts(drawable, true);
+    let mut log = scene.end();
+    let mut seen = [false; 3];
+    for number in 1..=PATIENCE as u32 {
+        if maps_drawing_the_cube(&log, &mut seen) {
+            return (mesh, number);
+        }
+        log = scene.frame();
+    }
+    panic!("the shadow maps never drew the cube: {seen:?}");
+}
+
+/// Marks in `seen` the maps `log` has drawing the cube (the cascade, the spot map, the point light's -Y face; each is
+/// kept once drawn whole, so they need not draw it in one frame): whether every one has since `seen` was cleared.
+fn maps_drawing_the_cube(log: &render_null::DrawLog, seen: &mut [bool; 3]) -> bool {
+    seen[0] |= labelled(log, CASCADE)
+        .iter()
+        .any(|pass| instances(pass) == 1);
+    seen[1] |= labelled(log, SPOT).iter().any(|pass| instances(pass) == 1);
+    seen[2] |= labelled(log, POINT)
+        .iter()
+        .any(|pass| point_layer(pass).1 == 2 && instances(pass) == 1);
+    seen.iter().all(|&drawn| drawn)
+}
+
+/// Puts a new device under the scene (the present surface was the old device's: none on the new one).
+fn replace_device(scene: &mut Scene) {
+    scene.device = Watched::new();
+    frame::device_attached(&mut scene.host.core, scene.device.epoch());
+    scene.surface = 0;
+}
+
+/// Draws on the scene's new device from its first frame (the mesh's bytes sent again in that frame), until every map
+/// has drawn the cube again: the frame, counted from 1 on this device, by which they all had.
+fn recover(scene: &mut Scene, mesh: u32) -> u32 {
+    let mut seen = [false; 3];
+    for number in 1..=PATIENCE as u32 {
+        scene.begin();
+        if number == 1 {
+            commit_again(scene, mesh);
+        }
+        let log = scene.end();
+        if maps_drawing_the_cube(&log, &mut seen) {
+            return number;
+        }
+    }
+    panic!("the shadow maps did not draw again on the new device: {seen:?}");
+}
+
+#[test]
+fn on_a_replaced_device_the_shadow_passes_describe_no_key_of_the_dead_generation_and_draw_again() {
+    let mut scene = Scene::new();
+    let (mesh, first) = every_light_casting(&mut scene);
+    assert_eq!(errors(&mut scene.host), []);
+
+    replace_device(&mut scene);
+    let frames = recover(&mut scene, mesh);
+    assert_eq!(
+        errors(&mut scene.host),
+        [],
+        "no key of the dead generation was described with its layouts"
+    );
+    assert_eq!(failed(&scene.host), 0);
+    // as on the first device: the first frame makes the layouts, the next asks for the new generation's keys, then
+    // every map draws with them
+    assert_eq!(frames, first);
+}
+
+#[test]
+fn two_losses_in_a_row_under_the_shadow_passes_post_nothing_and_the_last_device_draws() {
+    let mut scene = Scene::new();
+    let (mesh, first) = every_light_casting(&mut scene);
+
+    // the second device draws one frame (its layouts made, nothing ready) and is lost
+    replace_device(&mut scene);
+    scene.begin();
+    commit_again(&mut scene, mesh);
+    scene.end();
+
+    replace_device(&mut scene);
+    let frames = recover(&mut scene, mesh);
+    assert_eq!(errors(&mut scene.host), []);
+    assert_eq!(failed(&scene.host), 0);
+    assert_eq!(frames, first);
+}
