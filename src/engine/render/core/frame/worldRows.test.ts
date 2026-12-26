@@ -405,6 +405,18 @@ describe("the World's rows on the core frame (task F3)", () => {
       expect(got.batchFlags & BATCH_FLAGS.GPU_CULLED).toBe(BATCH_FLAGS.GPU_CULLED);
       expect([live(TABLE_MATERIAL), live(TABLE_BATCH)]).toEqual(rows);
     });
+
+    it("an asset that arrives late gives its kind once it is there (the default material's until then)", async () => {
+      const world = World.require();
+      const r = renderer("builtin:cube", "late.material.json");
+      const s = await startWith(world);
+      expect(drawn(r).kind).toBe(MATERIAL_SURFACE_OPAQUE);
+      files["late.material.json"] = { format: "myco.material@1", color: "#ffffff80" };
+      Assets.notifyChanged("late.material.json");
+      await frames(s, world, 3);
+      expect(drawn(r).kind).toBe(MATERIAL_SURFACE_TRANSPARENT);
+      expect(drawn(r).batchFlags & BATCH_FLAGS.GPU_CULLED).toBe(0);
+    });
   });
 
   it("starts clean for a World claimed again", async () => {
