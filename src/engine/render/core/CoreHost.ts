@@ -560,6 +560,7 @@ export class CoreHost {
     if (hybrid && renderCoreSwitches.extraction) flags |= FRAME_FLAGS.EXTRACTION;
     if (hybrid && renderCoreSwitches.casterFeed) flags |= FRAME_FLAGS.CASTER_FEED;
     if (hybrid && renderCoreSwitches.cascades) flags |= FRAME_FLAGS.CASCADES;
+    if (this.wholeFrame) flags |= FRAME_FLAGS.CORE_FRAME;
     // The stages the feeds asked for since the last beginFrame: theirs to read while extraction is on (ADR 0829).
     if (hybrid && renderCoreSwitches.extraction) flags |= this.stages;
     this.stages = 0;
