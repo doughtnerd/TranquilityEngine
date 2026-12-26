@@ -5,7 +5,8 @@ of why each table and record has the shape it has. `api-and-models.md` §4.5 nam
 written into it in the commit that makes it. This text was written by task C19 from the declarations as they stood at
 layout revision 7 (`ABI_VERSION` `0x6ef91016`), and brought to **layout revision 8** by task C16 (`0x28a6d418`),
 amended in place by wave 1's review (the material's `f0_factor`; nothing read revision 8 yet):
-`ABI_VERSION` `0xd0f4312b`.
+`ABI_VERSION` `0xd0f4312b`; then to **layout revision 9** by the core frame's wave 3 (section 10):
+`ABI_VERSION` `0xfede68a0`.
 
 - **Authority.** The declarations in `native/render/crates/render-abi/src/tables.rs` (and `exports.rs`) are the
   layout; the generated `src/engine/render/core/abi.generated.ts` and `native/render/include/render.h` are written
@@ -16,12 +17,14 @@ amended in place by wave 1's review (the material's `f0_factor`; nothing read re
   [its specification](../../plans/2026-12-render-core-stages-rev7.md) (seam T10), 66 additions numbered `#1` to
   `#66`, each with a layout test in `render-abi/tests/revision7_additions.rs`; revision 8 is `api-and-models.md`
   §4.5's third table as [the core frame's wave 1](../../plans/2026-12-core-frame-wave1.md) gives it (task C16),
-  section 9, with a layout test a row in `render-abi/tests/revision8_additions.rs`.
+  section 9, with a layout test a row in `render-abi/tests/revision8_additions.rs`; revision 9 is the core frame's
+  [wave 3](../../plans/2026-12-core-frame-wave3.md) section "Layout revision 9", section 10, with a layout test a row
+  in `render-abi/tests/revision9_additions.rs`.
 - **Additive.** Every revision after the proof only adds: a new column goes after its table's last, a new record
   field after its record's last or into its reserved words, a new bit takes a free bit, a meaning that changes takes
   a new name. So every offset, index and bit of a revision is where the revision before put it. `ABI_VERSION` is a
   hash over every descriptor's names, types and order, so no module built for one revision is read as another.
-- **The `Rev` column** names the revision that added a row: 6, 7 or 8. Empty: one of the proof's revisions, 1 to 5,
+- **The `Rev` column** names the revision that added a row: 6, 7, 8 or 9. Empty: one of the proof's revisions, 1 to 5,
   which `proof-layouts.md` marks one by one.
 
 ## 1. The rules every layout follows
@@ -145,7 +148,7 @@ A row table, 6 columns, dirty groups ALL; 15 bytes a row, 15008 bytes at 1,000 r
 
 ### Table 5: `Material`
 
-A row table, 23 columns, dirty groups ALL; 122 bytes a row, 122032 bytes at 1,000 rows.
+A row table, 24 columns, dirty groups ALL; 126 bytes a row, 126032 bytes at 1,000 rows.
 
 | # | Column | Type | Writer | Heat | Group | At 1,000 rows | Rev |
 |---|---|---|---|---|---|---|---|
@@ -172,6 +175,7 @@ A row table, 23 columns, dirty groups ALL; 122 bytes a row, 122032 bytes at 1,00
 | 20 | `geometry_flags` | u8 | Ts | cold | ALL | 113024 | 8 |
 | 21 | `reactive` | f32 | Ts | cold | ALL | 114032 | 8 |
 | 22 | `f0_factor` | f32 | Ts | cold | ALL | 118032 | 8 |
+| 23 | `uv_rotation` | f32 | Ts | cold | ALL | 122032 | 9 |
 
 ### Table 6: `ViewInputs`
 
@@ -187,7 +191,7 @@ A list, 5 columns, no dirty group; 8 bytes a row, 8032 bytes at 1,000 rows.
 
 ### Table 7: `View`
 
-A row table, 30 columns, no dirty group; 541 bytes a row, 541024 bytes at 1,000 rows.
+A row table, 32 columns, no dirty group; 546 bytes a row, 546032 bytes at 1,000 rows.
 
 | # | Column | Type | Writer | Heat | Group | At 1,000 rows | Rev |
 |---|---|---|---|---|---|---|---|
@@ -221,6 +225,8 @@ A row table, 30 columns, no dirty group; 541 bytes a row, 541024 bytes at 1,000 
 | 27 | `origin_shift` | f32×4 | Ts | cold |  | 519024 | 8 |
 | 28 | `geometry_targets` | u16 | Ts | cold |  | 535024 | 8 |
 | 29 | `present_surface` | u32 | Ts | cold |  | 537024 | 8 |
+| 30 | `tone_curve` | u8 | Ts | cold |  | 541024 | 9 |
+| 31 | `exposure` | f32 | Ts | cold |  | 542032 | 9 |
 
 ### Table 8: `Pass`
 
@@ -415,7 +421,7 @@ A list, 5 columns, no dirty group; 12 bytes a row, 12008 bytes at 1,000 rows.
 
 ### Table 19: `LodGroup`
 
-A row table, 10 columns, dirty groups ALL; 68 bytes a row, 68016 bytes at 1,000 rows.
+A row table, 12 columns, dirty groups ALL; 70 bytes a row, 70024 bytes at 1,000 rows.
 
 | # | Column | Type | Writer | Heat | Group | At 1,000 rows | Rev |
 |---|---|---|---|---|---|---|---|
@@ -429,6 +435,8 @@ A row table, 10 columns, dirty groups ALL; 68 bytes a row, 68016 bytes at 1,000 
 | 7 | `force_level` | i16 | Ts | hot | ALL | 58016 | 7 |
 | 8 | `fade_duration` | f32 | Ts | hot | ALL | 60016 | 7 |
 | 9 | `owner` | u32 | Ts | cold | ALL | 64016 | 7 |
+| 10 | `level` | u8 | Core | cold |  | 68016 | 9 |
+| 11 | `hidden` | u8 | Core | cold |  | 69024 | 9 |
 
 ### Table 20: `ViewParams`
 
@@ -832,7 +840,7 @@ Opcode `0x2018`, 48 bytes (the 4-byte header included).
 
 ### Record 25: `DrawLogEntry`
 
-Opcode `0x2019`, 40 bytes (the 4-byte header included).
+Opcode `0x2019`, 80 bytes (the 4-byte header included).
 
 | Field | Type | Offset | Rev |
 |---|---|---|---|
@@ -846,6 +854,8 @@ Opcode `0x2019`, 40 bytes (the 4-byte header included).
 | `instance_count` | u32 | 32 | 8 |
 | `flags` | u16 | 36 | 8 |
 | `pass_index` | u16 | 38 | 8 |
+| `viewport` | f32×6 | 40 | 9 |
+| `scissor` | u32×4 | 64 | 9 |
 
 ## 4. Flag sets
 
@@ -1150,6 +1160,8 @@ Each set's bits, by bit number; `Value` is the mask (`1 << bit`). A set's width 
 |---|---|---|---|
 | 0 | `INDEXED` | `0x1` | 8 |
 | 1 | `INDEX_U32` | `0x2` | 8 |
+| 2 | `VIEWPORT_SET` | `0x4` | 9 |
+| 3 | `SCISSOR_SET` | `0x8` | 9 |
 
 ## 5. Constants
 
@@ -1319,6 +1331,20 @@ Each set's bits, by bit number; `Value` is the mask (`1 << bit`). A set's width 
 | `MATERIAL_SAMPLER_BITS` | 4 | 8 |
 | `QUERY_ARGS_BYTES` | 4096 | 8 |
 | `RAY_HIT_BOX` | 1 | 8 |
+| `MESH_VERTEX_LAYOUT_POSITION_COLOR` | 4 | 9 |
+| `MESH_VERTEX_LAYOUT_POSITION_UV_COLOR` | 5 | 9 |
+| `MESH_VERTEX_LAYOUT_POSITION_NORMAL_COLOR` | 6 | 9 |
+| `MESH_VERTEX_LAYOUT_POSITION_NORMAL_UV_COLOR` | 7 | 9 |
+| `TONE_CURVE_NONE` | 0 | 9 |
+| `TONE_CURVE_ACES` | 1 | 9 |
+| `TONE_CURVE_AGX` | 2 | 9 |
+| `TONE_CURVE_NEUTRAL` | 3 | 9 |
+| `HIDDEN_SEEN` | 0 | 9 |
+| `HIDDEN_OFF_SCREEN` | 1 | 9 |
+| `TEXTURE_FORMAT_RGBA8_SRGB` | 1 | 9 |
+| `TEXTURE_FORMAT_RGBA8` | 2 | 9 |
+| `TEXTURE_GENERATE_MIPS` | 0 | 9 |
+| `HIDDEN_OCCLUDED` | 2 | 9 |
 
 ## 6. Exports
 
@@ -1390,6 +1416,8 @@ Each set's bits, by bit number; `Value` is the mask (`1 << bit`). A set's width 
 | `warm_progress` | A0 |
 | `draw_log` | A0 |
 | `device_attach_null` | A2 |
+| `texture_stage` | A1 |
+| `texture_free` | A2 |
 
 
 ## 7. The blocks the exports write (not declared as tables or records)
@@ -1525,13 +1553,67 @@ and `Diagnostics`, so `revision7_additions.rs`'s two rows for those reserved wor
 `revision7.rs`' facts about them) were changed to say so, with a comment naming revision 8; every other row of the
 earlier revisions' tests stands as it was.
 
-## 10. How this file is kept true
+## 10. Revision 9
+
+The core frame's wave 3 ([its section "Layout revision 9"](../../plans/2026-12-core-frame-wave3.md); `ABI_VERSION`
+`0xd0f4312b` → `0xfede68a0`). It only adds: every column, field and bit of revision 8 keeps its name, type, place and
+index; one record grew at its end (the draw log's entry). What the wave's passes and the scripts' answers read that revision 8 lacked:
+
+- **The view's tone map.** Two columns after `present_surface` (30 and 31, cold, the host's): `tone_curve` (one of
+  [`TONE_CURVE_*`](#5-constants): 0 none, 1 ACES, 2 AgX, 3 Khronos PBR Neutral, the tone map shader's own values and
+  Babylon's `TONE_MAPPING_CODE`) and `exposure` (the multiplier before the curve; a value that is not finite and above
+  zero reads 1). Both are the camera's, as Babylon's finish reads them (`babylon/postChain.ts:307` from
+  `postEffects.ts`' `resolvePostEffects`): a camera with no enabled PostProcessing component draws with no curve and
+  exposure 1. `ViewRequest` is unchanged (its 160 bytes fill the args block with 25 requests and the outcome, so it
+  cannot grow): `plan_views` writes 0 in both for every row it writes, and the host writes them into the planned rows
+  after it (`frame/viewRows.ts`), as it writes the pass rows and the views' parameters. The tone map reads them a view:
+  one pipeline a curve, the exposure in the view's slot of its uniform. **The view table now holds 32 columns**, the
+  most a packet section's `u32` mask names: a later per-view input goes into table 20, as revision 7's did.
+- **A vertex layout with colours.** `MESH_VERTEX_LAYOUT_POSITION_COLOR` 4, `_UV_COLOR` 5, `_NORMAL_COLOR` 6 and
+  `_NORMAL_UV_COLOR` 7: the layouts 0 to 3 with the vertex colour (linear rgba, four `f32`) last; a layout is bits, 1 a
+  UV set, 2 a normal, 4 a colour (`mesh_vertex_layout::has_color`). The geometry template's `VERTEX_COLOR` reads
+  location 3 from them.
+- **The material's UV rotation.** `uv_rotation` (23, f32, the host's, dirty group `ALL`): radians about the UV origin,
+  before `uv_transform`'s scale and offset, Babylon's `wAng` as the engine sets it (`homogeneousRotationInUVTransform`,
+  the rotation centre at 0: `babylon/liveTextureTransforms.ts`, `babylon/textureTransform.ts`); 0 none.
+- **The LOD stage's answer a group.** Two core columns after the LOD group table's `owner` (10 and 11): `level` (the
+  level the group draws in the frame's main view, the first view row with `view_flags::MAIN`; `LEVEL_CULLED` 255
+  culled by LOD) and `hidden` (one of [`HIDDEN_*`](#5-constants): 0 seen, 1 off screen by the group's sphere against
+  the view's planes, the visibility service's own test, `visibility/select.ts`; 2 occluded, written by the occlusion
+  stage after it on a frame it tested the view, for a group whose drawables it proved hidden). Both are written on a
+  frame with `frame_flags::LOD_SELECT`, for every group row the stage holds; 0 and 0 on a frame with no main view and
+  in a row never written, level 0 drawn, as the visibility service answers with no camera. The host reads them after
+  `plan` (`frame/visibilityAnswer.ts`: `LODGroup.currentLevel` and `visibility` on the core frame).
+- **The draw log's viewport and scissor.** `DrawLogEntry` appends `viewport` (six `f32` at byte 40: x, y, width,
+  height in pixels from the top left, min and max depth, as the pass's `Command::SetViewport` gave it) and `scissor`
+  (four `u32` at byte 64: x, y, width, height, as `Command::SetScissor` gave it), so the record grows from 40 bytes
+  to 80; each is read only with its bit in the record's `flags`, `draw_log_flags::VIEWPORT_SET` (bit 2) and
+  `SCISSOR_SET` (bit 3). The null device's log fills them (a later merge); a test then sees which part of the target
+  each view's draw covered.
+- **The material textures** (task C15's texture half, `render-core/src/gpu/textures.rs`; the exports' bodies are
+  `render-wasm/src/exports/textures.rs`, merged after this revision). `texture_alloc(w, h, d, fmt, mips) -> handle`
+  (A2): `d` 1; `fmt` one of `TEXTURE_FORMAT_RGBA8_SRGB` (1, a colour texture: base colour, emissive) and
+  `TEXTURE_FORMAT_RGBA8` (2, a data texture: normals, metal and roughness); `mips` `TEXTURE_GENERATE_MIPS` (0: the
+  full chain, made by the core on the GPU from level 0) or `n` (the `n` levels the host writes); 0 when refused. Then
+  per level the host writes, **`texture_stage(len) -> address`** (A1, appended): `len` bytes of the module's memory
+  for one level, valid until the next `texture_stage`, `texture_write` or `texture_free`, 0 when refused;
+  `texture_write(tex, mip, ptr, len)` (A2): the level's texels, rows top to bottom as sampled, `width × 4` bytes a
+  row. Last **`texture_free(tex) -> status`** (A2, appended): destroys the texture, its slot goes to a later one with
+  a new generation; `NotInitialised` without a core, `BadArgument` for a handle not live, `Ok`.
+- **`Diagnostics.shaders_made`** (revision 7's word) is filled from this revision on: the shader modules the pipeline
+  manager made since start (the core frame's passes; the hybrid frame's cascade pass keeps its own, not counted).
+
+Revision 8's tests that counted the view's and the material's columns, the material's and the view's row bytes, the
+LOD group table's columns, the vertex layout one past the last and the draw log entry's stride (`revision8_additions.rs`, `layout.rs`,
+`revision7.rs`) were changed to say so, with a comment naming revision 9; every other row stands as it was.
+
+## 11. How this file is kept true
 
 `native/render/crates/render-abi/tests/layouts_doc.rs` writes sections 2 to 6 from the declarations and compares them
 with this file, line by line, section by section (a heading, its summary line, its table's header and rows, in
 order); the prose between them is not compared. It also checks that the `ABI_VERSION` named at the top is the
 declarations'. When a revision changes the layout, the test fails and its message gives each stale section as it
 should read: paste it, then write the revision's prose (what it added, for whom, its new `ABI_VERSION`) in sections 7
-to 9. `render-abi/tests/revision7_additions.rs` holds each of revision 7's additions to its offset, stride or value in
+to 10. `render-abi/tests/revision7_additions.rs` holds each of revision 7's additions to its offset, stride or value in
 the declarations, the generated TypeScript and the C header; a revision 8 adds its own file beside it and never edits
 revision 7's.

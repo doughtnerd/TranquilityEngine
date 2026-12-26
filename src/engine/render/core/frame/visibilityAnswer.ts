@@ -12,10 +12,13 @@
  * main view (the planned row with `VIEW_FLAGS.MAIN`, the renderer's main camera, `canvasCameras()[0]`), or in a view
  * row the caller names.
  *
- * **What it cannot answer yet.** The level a group draws (`LODGroup.currentLevel`) and "lodCulled": the core's LOD
- * stage keeps its levels in its own scratch (`render-core/src/lod/mod.rs`, "What it writes": the drawable table's
- * `level` column stays 0), which no export reads. So {@link CoreVisibility.groupVisibility} says "drawn" or
- * "offScreen" only, and a level reader has nothing here. Nor "occluded": the core frame's occlusion is a later task's.
+ * **A group** (layout revision 9): the LOD stage answers each group row in the frame's main view into the LOD group
+ * table's core columns `level` (255: LOD-culled) and `hidden` (1 off screen, 2 occluded, written by the occlusion
+ * stage), as the visibility service's `levelOf` and `visibilityOf` answer (`visibility/service.ts:282-299`). A group's
+ * row is its members' drawables' `lod_group`. {@link CoreVisibility.groupLevel} reads `level`;
+ * {@link CoreVisibility.groupVisibility} reads `hidden` and `level` first ("occluded", "offScreen", "lodCulled"), then
+ * the cull's answer for its members ("drawn" or "offScreen"). On a frame the LOD stage did not run the columns keep
+ * what its last frame wrote (0 and 0 in a row it never answered: level 0, and the cull's answer).
  *
  * **Where callers find it.** {@link coreVisibility}`(world)`: the answer of the core frame drawing that World, or null
  * (no core frame draws it, or it has planned no frame yet). `worldRows.ts` binds it when it takes a World and unbinds
@@ -26,7 +29,7 @@
 import type { World } from "../../../core/World";
 import type { LODGroup, MeshRenderer } from "../../meshRenderer";
 import type { LodVisibility } from "../../visibility/types";
-import { DRAWABLE, DRAWABLE_FLAGS, VIEW, VIEW_FLAGS, VIEW_PARAMS } from "../abi";
+import { DRAWABLE, DRAWABLE_FLAGS, HIDDEN_OCCLUDED, HIDDEN_OFF_SCREEN, LEVEL_CULLED, LOD_GROUP, VIEW, VIEW_FLAGS, VIEW_PARAMS } from "../abi";
 import type { CoreHost } from "../CoreHost";
 
 /** What the core frame answers about a World's visibility (see the file's header). */
@@ -36,8 +39,16 @@ export interface CoreVisibility {
    * kept by the cull, visible, on one of the view's layers. Null when it has no rows, or that view was not planned.
    */
   rendererVisible(renderer: MeshRenderer, viewRow?: number): boolean | null;
-  /** "drawn" when some member of `group` was kept in the main view, else "offScreen"; null when it has no members with rows. */
+  /**
+   * Why `group` is or isn't drawn in the main view: "occluded", "offScreen" or "lodCulled" as the LOD stage answered its
+   * row, else "drawn" when some member was kept by the cull, else "offScreen"; null when it has no members with rows.
+   */
   groupVisibility(group: LODGroup): LodVisibility | null;
+  /**
+   * The level `group` draws in the main view, as the LOD stage answered its row: -1 when LOD-culled; null when it has
+   * no member with a row in a group row (a group the core frame does not select for).
+   */
+  groupLevel(group: LODGroup): number | null;
 }
 
 /** Where an answer finds a renderer's rows and a group's members (`worldRows.ts`). */
@@ -123,6 +134,13 @@ export class VisibilityAnswer implements CoreVisibility {
   groupVisibility(group: LODGroup): LodVisibility | null {
     const members = this.rows.membersOf(group);
     if (members === null) return null;
+    const row = this.groupRow(members);
+    if (row > 0) {
+      const t = this.host.table(LOD_GROUP), hidden = t.hidden[row]!;
+      if (hidden === HIDDEN_OCCLUDED) return "occluded";
+      if (hidden === HIDDEN_OFF_SCREEN) return "offScreen";
+      if (t.level[row] === LEVEL_CULLED) return "lodCulled";
+    }
     let answered = false;
     for (let i = 0; i < members.length; i++) {
       const visible = this.rendererVisible(members[i]!.member as MeshRenderer);
@@ -130,5 +148,30 @@ export class VisibilityAnswer implements CoreVisibility {
       if (visible === false) answered = true;
     }
     return answered ? "offScreen" : null;
+  }
+
+  groupLevel(group: LODGroup): number | null {
+    if (!this.ready) return null;
+    const members = this.rows.membersOf(group);
+    if (members === null) return null;
+    const row = this.groupRow(members);
+    if (row <= 0) return null;
+    const level = this.host.table(LOD_GROUP).level[row]!;
+    return level === LEVEL_CULLED ? -1 : level;
+  }
+
+  /** The LOD group table's row `members` name: the first member drawable's `lod_group` that is not 0, else 0. */
+  private groupRow(members: readonly { readonly member: object }[]): number {
+    const host = this.host, d = host.table(DRAWABLE);
+    for (let i = 0; i < members.length; i++) {
+      const handles = this.rows.handlesOf(members[i]!.member as MeshRenderer);
+      if (handles === null) continue;
+      for (let h = 0; h < handles.length; h++) {
+        const row = host.meshes.rowOf(handles[h]!);
+        const group = row === 0 ? 0 : d.lodGroup[row]!;
+        if (group !== 0) return group;
+      }
+    }
+    return 0;
   }
 }

@@ -14,10 +14,12 @@
 //   3. the sRGB encode, the exact piecewise curve (`srgb1`, `finishShader.ts:145-147`), in the shader, into an 8-bit
 //      target that is not an sRGB format; alpha is the source's. No dither: the only noise is film grain, off.
 // The curve and the exposure are the camera's PostProcessing component's (`postEffects.ts:301-306`: with none, curve
-// "none" and exposure 1; `components.ts:366,374`: the component's defaults, AgX and 1).
+// "none" and exposure 1; `components.ts:366,374`: the component's defaults, AgX and 1), which the host writes into
+// the view's row (layout revision 9's `View.tone_curve` and `View.exposure`).
 //
 // **The curve is a constant of the module**, `TONE_CURVE`, which the pass writes from its pipeline key (one module
-// and one pipeline a curve, so the fragment has no branch at run time); the exposure is the uniform's.
+// and one pipeline a curve, so the fragment has no branch at run time); the exposure is the uniform's, the view's own
+// slot of it (bound at a dynamic offset a draw).
 //
 // **The maths' functions are `let` statements and one `return` over their parameters**, calling no other function of
 // this file: `render-shader/tests/tonemap_oracle.rs` evaluates each with naga's constant evaluator against an oracle

@@ -5,7 +5,7 @@
 export const ABI_FAMILY = { name: "render", id: 32, version: 1 } as const;
 
 /** The 32-bit FNV-1a hash of every descriptor below (api-and-models.md section 4.1). The module's `abi_version()` returns the same number. */
-export const ABI_VERSION = 0xd0f4312b;
+export const ABI_VERSION = 0xfede68a0;
 
 /** The header every record starts with: the opcode (`u16`, the family id in the high byte), then the family's version (`u16`). */
 export const WIRE_HEADER = { bytes: 4, opcode: 0, version: 2 } as const;
@@ -619,6 +619,48 @@ export const QUERY_ARGS_BYTES = 4096;
 /** Revision 8. `RayHit.flags`: a hit on the mesh's local box (the core keeps no copy of its geometry). */
 export const RAY_HIT_BOX = 1;
 
+/** Revision 9. `Mesh.vertex_layout`: position, then the vertex colour (linear rgba), 28 bytes a vertex. */
+export const MESH_VERTEX_LAYOUT_POSITION_COLOR = 4;
+
+/** Revision 9. `Mesh.vertex_layout`: position, one UV set, then the vertex colour, 36 bytes a vertex. */
+export const MESH_VERTEX_LAYOUT_POSITION_UV_COLOR = 5;
+
+/** Revision 9. `Mesh.vertex_layout`: position, the normal, then the vertex colour, 40 bytes a vertex. */
+export const MESH_VERTEX_LAYOUT_POSITION_NORMAL_COLOR = 6;
+
+/** Revision 9. `Mesh.vertex_layout`: position, the normal, one UV set, then the vertex colour, 48 bytes a vertex. */
+export const MESH_VERTEX_LAYOUT_POSITION_NORMAL_UV_COLOR = 7;
+
+/** Revision 9. `View.tone_curve`: no curve, the colour clamped (a camera with no PostProcessing component). */
+export const TONE_CURVE_NONE = 0;
+
+/** Revision 9. `View.tone_curve`: ACES, fitted. */
+export const TONE_CURVE_ACES = 1;
+
+/** Revision 9. `View.tone_curve`: AgX, the PostProcessing component's default. */
+export const TONE_CURVE_AGX = 2;
+
+/** Revision 9. `View.tone_curve`: Khronos PBR Neutral. */
+export const TONE_CURVE_NEUTRAL = 3;
+
+/** Revision 9. `LodGroup.hidden`: in the main view's frustum and not occluded. */
+export const HIDDEN_SEEN = 0;
+
+/** Revision 9. `LodGroup.hidden`: outside the main view's frustum. */
+export const HIDDEN_OFF_SCREEN = 1;
+
+/** Revision 9. `texture_alloc`'s `fmt`: rgba8unorm-srgb, a colour texture (base colour, emissive). */
+export const TEXTURE_FORMAT_RGBA8_SRGB = 1;
+
+/** Revision 9. `texture_alloc`'s `fmt`: rgba8unorm, a data texture (normals, metal and roughness). */
+export const TEXTURE_FORMAT_RGBA8 = 2;
+
+/** Revision 9. `texture_alloc`'s `mips`: the full chain, made by the core on the GPU from level 0 (n above 0: n levels the host writes). */
+export const TEXTURE_GENERATE_MIPS = 0;
+
+/** Revision 9. `LodGroup.hidden`: occluded in the main view. */
+export const HIDDEN_OCCLUDED = 2;
+
 /** Bits of `Drawable.flags` (`api-and-models.md` section 3.3, `proof-layouts.md` section 2.1). */
 export const DRAWABLE_FLAGS = {
   /** The row holds a drawable. */
@@ -1191,6 +1233,13 @@ export const DRAW_LOG_FLAGS = {
   INDEXED: 0x1,
   /** With `INDEXED`: the indices are 32-bit; clear, 16-bit. */
   INDEX_U32: 0x2,
+  /**
+   * Revision 9. `viewport` holds the viewport the draw was given; clear, the pass's whole target (the
+   * field is not read).
+   */
+  VIEWPORT_SET: 0x4,
+  /** Revision 9. `scissor` holds the scissor rectangle the draw was given; clear, none (not read). */
+  SCISSOR_SET: 0x8,
 } as const;
 
 /**
@@ -1640,7 +1689,11 @@ export const DIAGNOSTICS = {
      * 0 to 15). As `rows_live`: a row table's live handles, a list's rows filled in the last frame.
      */
     rowsLiveHigh: { offset: 132, type: "u32", lanes: 16 },
-    /** Revision 7, appended. Shader modules the core has made since start. */
+    /**
+     * Revision 7, appended. Shader modules the core has made since start: those the pipeline manager made for the
+     * core frame's passes (filled since revision 9; the hybrid frame's cascade pass keeps its own modules, not
+     * counted). The host takes the difference between two frames for `FrameStats.shadersMade`.
+     */
     shadersMade: { offset: 196, type: "u32", lanes: 1 },
   },
 } as const;
@@ -1990,7 +2043,7 @@ export const DOWN_GRID = {
 export const DRAW_LOG_ENTRY = {
   opcode: 0x2019,
   version: 1,
-  stride: 40,
+  stride: 80,
   fields: {
     /** The frame it was drawn in (the core's frame number). */
     frame: { offset: 4, type: "u32", lanes: 1 },
@@ -2012,6 +2065,17 @@ export const DRAW_LOG_ENTRY = {
     flags: { offset: 36, type: "u16", lanes: 1 },
     /** The pass's place among the frame's passes the log recorded, from 0: draws of one pass share it. */
     passIndex: { offset: 38, type: "u16", lanes: 1 },
+    /**
+     * Revision 9, appended. The viewport in force at the draw, as the pass's `Command::SetViewport` gave it:
+     * x, y, width, height in pixels of the pass's target, from the top left, then the min and max depth. Read
+     * with `draw_log_flags::VIEWPORT_SET`.
+     */
+    viewport: { offset: 40, type: "f32", lanes: 6 },
+    /**
+     * Revision 9, appended. The scissor rectangle in force at the draw, as the pass's `Command::SetScissor`
+     * gave it: x, y, width, height in pixels, from the top left. Read with `draw_log_flags::SCISSOR_SET`.
+     */
+    scissor: { offset: 64, type: "u32", lanes: 4 },
   },
 } as const;
 
@@ -2420,6 +2484,13 @@ export const MATERIAL = {
      * read as 1 (a row the host has not given it).
      */
     { name: "f0Factor", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+    /**
+     * Revision 9, appended. The rotation of the UV set the four textures are read with, radians, about the UV
+     * origin and before `uv_transform`'s scale and offset: Babylon's `wAng` with `homogeneousRotationInUVTransform`
+     * and the rotation centre at 0 (`babylon/liveTextureTransforms.ts`, `babylon/textureTransform.ts`):
+     * `u' = sx·(cos·u − sin·v) + ox`, `v' = sy·(sin·u + cos·v) + oy`. 0: none.
+     */
+    { name: "uvRotation", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
   ],
   /** A column's index: what `table_column_ptr` takes. */
   column: {
@@ -2446,9 +2517,10 @@ export const MATERIAL = {
     geometryFlags: 20,
     reactive: 21,
     f0Factor: 22,
+    uvRotation: 23,
   },
   /** What Rust's layout rule gives at 1000 rows, for the test of `columnOffsets`. */
-  check: { capacity: 1000, offsets: [0, 1008, 3008, 4016, 5024, 9024, 13024, 29024, 33024, 49024, 53024, 57024, 61024, 77024, 81024, 85024, 89024, 93024, 109024, 111024, 113024, 114032, 118032], bytes: 122032 },
+  check: { capacity: 1000, offsets: [0, 1008, 3008, 4016, 5024, 9024, 13024, 29024, 33024, 49024, 53024, 57024, 61024, 77024, 81024, 85024, 89024, 93024, 109024, 111024, 113024, 114032, 118032, 122032], bytes: 126032 },
 } as const;
 
 /**
@@ -2603,6 +2675,18 @@ export const VIEW = {
      * core's); 0: none (a render-texture camera's view, or a frame that presents nothing).
      */
     { name: "presentSurface", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
+    /**
+     * Revision 9. One of `tone_curve`: the curve the view's tone map draws with. 0, none: a camera with no
+     * enabled PostProcessing component.
+     */
+    { name: "toneCurve", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
+    /**
+     * Revision 9. What the view's linear colour is multiplied by before the curve (the camera's exposure,
+     * `resolvePostEffects`' `exposure`). A value that is not finite and above zero (0: a host that said nothing)
+     * reads 1, Babylon's exposure with no PostProcessing component; a host that means 0 writes the least normal
+     * `f32`.
+     */
+    { name: "exposure", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: null, loops: [] },
   ],
   /** A column's index: what `table_column_ptr` takes. */
   column: {
@@ -2636,9 +2720,11 @@ export const VIEW = {
     originShift: 27,
     geometryTargets: 28,
     presentSurface: 29,
+    toneCurve: 30,
+    exposure: 31,
   },
   /** What Rust's layout rule gives at 1000 rows, for the test of `columnOffsets`. */
-  check: { capacity: 1000, offsets: [0, 1008, 3008, 7008, 11008, 12016, 13024, 15024, 17024, 19024, 23024, 27024, 31024, 35024, 43024, 107024, 203024, 235024, 251024, 315024, 379024, 395024, 411024, 427024, 431024, 495024, 511024, 519024, 535024, 537024], bytes: 541024 },
+  check: { capacity: 1000, offsets: [0, 1008, 3008, 7008, 11008, 12016, 13024, 15024, 17024, 19024, 23024, 27024, 31024, 35024, 43024, 107024, 203024, 235024, 251024, 315024, 379024, 395024, 411024, 427024, 431024, 495024, 511024, 519024, 535024, 537024, 541024, 542032], bytes: 546032 },
 } as const;
 
 /** The pass table (id 8), written by TypeScript each frame: what lists to build (`proof-layouts.md` 2.6). */
@@ -3348,6 +3434,17 @@ export const LOD_GROUP = {
     { name: "fadeDuration", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "hot", group: "ALL", loops: ["lod"] },
     /** The ECS entity id of the group's node (the TypeScript side owns it). */
     { name: "owner", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+    /**
+     * Revision 9. The level the group draws in the frame's main view (the first view row with `view_flags::MAIN`),
+     * after the hysteresis; `LEVEL_CULLED` (255): culled by LOD. 0 on a frame with no main view.
+     */
+    { name: "level", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "core", heat: "cold", group: null, loops: ["lod"] },
+    /**
+     * Revision 9. One of `hidden`, in the same view: 0 seen, 1 off screen (the group's sphere outside the view's
+     * planes, the visibility service's own test), 2 occluded (the occlusion stage proved its drawables hidden,
+     * on a frame it ran for the view). 0 on a frame with no main view.
+     */
+    { name: "hidden", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "core", heat: "cold", group: null, loops: ["lod", "occlusion"] },
   ],
   /** A column's index: what `table_column_ptr` takes. */
   column: {
@@ -3361,9 +3458,11 @@ export const LOD_GROUP = {
     forceLevel: 7,
     fadeDuration: 8,
     owner: 9,
+    level: 10,
+    hidden: 11,
   },
   /** What Rust's layout rule gives at 1000 rows, for the test of `columnOffsets`. */
-  check: { capacity: 1000, offsets: [0, 1008, 3008, 5008, 21008, 25008, 57008, 58016, 60016, 64016], bytes: 68016 },
+  check: { capacity: 1000, offsets: [0, 1008, 3008, 5008, 21008, 25008, 57008, 58016, 60016, 64016, 68016, 69024], bytes: 70024 },
 } as const;
 
 /**
@@ -3538,6 +3637,8 @@ export const EXPORT_CLASS = {
   warm_progress: "A0",
   draw_log: "A0",
   device_attach_null: "A2",
+  texture_stage: "A1",
+  texture_free: "A2",
 } as const;
 
 /** The name of an export of the module. */
@@ -3579,4 +3680,6 @@ export const MAY_GROW = [
   "present_surface_release",
   "warm_request",
   "device_attach_null",
+  "texture_stage",
+  "texture_free",
 ] as const satisfies readonly ExportName[];

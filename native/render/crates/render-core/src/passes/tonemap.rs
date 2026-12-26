@@ -5,17 +5,19 @@
 //! `native/render/shaders/tonemap.wgsl`; its oracle test is `render-shader/tests/tonemap_oracle.rs`.
 //!
 //! **A frame.** [`setup`] declares the read of `scene_colour` and makes `finish` at the surface's size, cleared to
-//! opaque black, and asks the pipeline manager for the pass's one key. [`execute`] draws, in one render pass, one
-//! full-screen triangle a view that ends on a canvas (a camera, the scene view, a preview; not a render texture's or a
-//! probe's view), in the view's rectangle (`View.rect`), in view-row order; outside every view the finish keeps the
-//! clear. A draw whose pipeline is not ready is skipped and counted by the manager ([`Pipelines::resolve`]), never
-//! waited for: the finish is then the clear. The pass is timed under `PASS_NAME_TONEMAP`.
+//! opaque black, and asks the pipeline manager for the key of each curve a shown view draws with. [`execute`] draws, in
+//! one render pass, one full-screen triangle a view that ends on a canvas (a camera, the scene view, a preview; not a
+//! render texture's or a probe's view), in the view's rectangle (`View.rect`), with the view's own curve and exposure,
+//! in view-row order; outside every view the finish keeps the clear. A draw whose pipeline is not ready is skipped and
+//! counted by the manager ([`Pipelines::resolve`]), never waited for: the finish is then the clear there. The pass is
+//! timed under `PASS_NAME_TONEMAP`.
 //!
-//! **What the frame carries and what it does not.** The exposure is `FrameSettings.exposure` (a value that is not
-//! finite and above zero, as a writer that has not filled it leaves it, reads as 1: Babylon's exposure with no
-//! PostProcessing component, `postEffects.ts:306`). Nothing carries the curve: it is Babylon's default for a camera
-//! with a PostProcessing component, AgX (`components.ts:366`), until a view column names it (Babylon's curve and
-//! exposure are a camera's, `postChain.ts:307`).
+//! **The curve and the exposure are the view's** (layout revision 9's `View.tone_curve` and `View.exposure`, the
+//! camera's as Babylon's finish reads them, `postChain.ts:307`): the curve one of `tone_curve` (a value past the four
+//! draws with none), the exposure the view's when it is finite and above zero, else 1 (a row the host left: Babylon's
+//! exposure with no PostProcessing component, `postEffects.ts:306`). A camera with no PostProcessing component draws
+//! with no curve. Each view has its own slot of the uniform buffer ([`VALUES_STRIDE`] bytes, a dynamic offset a draw),
+//! written before the pass; each curve is its own pipeline, bound when the curve changes from the draw before.
 //!
 //! **The key** (`keys::Pass::Tonemap`'s range): `local = generation << 2 | curve`. The curve (Babylon's
 //! `TONE_MAPPING_CODE`) is written into the module's text as its `TONE_CURVE` constant, so the fragment has no branch
@@ -33,12 +35,12 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use render_abi::tables::pass_name;
-use render_abi::{Capacities, FrameSettings, Status, View};
+use render_abi::tables::{pass_name, tone_curve};
+use render_abi::{Capacities, Status, View};
 use render_device::{
     buffer_usage, shader_stage, BindGroupLayoutDesc, BindGroupLayoutEntry, BindGroupLayoutId,
     BindingResource, BindingType, ColorLoad, ColorTarget, CullMode, Device, FrontFace, PassCommand,
-    RenderPassDesc, RenderPipelineDesc, ShaderId, TextureFormat, TextureSampleType,
+    PipelineId, RenderPassDesc, RenderPipelineDesc, ShaderId, TextureFormat, TextureSampleType,
     TextureViewDimension, Topology,
 };
 
@@ -53,11 +55,9 @@ const SOURCE: &str = include_str!("../../../../shaders/tonemap.wgsl");
 /// The line of [`SOURCE`] the module's text replaces with the key's curve.
 const CURVE_LINE: &str = "const TONE_CURVE: u32 = 0u;";
 
-/// Babylon's tone curves by `TONE_MAPPING_CODE` (`finishShader.ts:48`), as the labels name them.
+/// Babylon's tone curves by `TONE_MAPPING_CODE` (`finishShader.ts:48`, the values of `tone_curve`), as the labels
+/// name them.
 const CURVES: [&str; 4] = ["none", "aces", "agx", "neutral"];
-/// The curve the frame draws with: AgX, the PostProcessing component's default (`components.ts:366`). No field of the
-/// frame carries a curve yet.
-const CURVE: u32 = 2;
 /// Bits of a key's local value that are its curve.
 const CURVE_BITS: u32 = 2;
 /// The generations a key holds (the local value's bits above the curve's).
@@ -74,16 +74,25 @@ const VIEWS: u32 = 7;
 const SHOWN_KINDS: [u8; 3] = [0, 2, 3];
 /// The uniform's bytes: `ToneValues` in the shader.
 const VALUES_BYTES: u64 = 16;
-/// Commands besides two a view: the pipeline and the bind group.
-const FIXED_COMMANDS: usize = 2;
+/// The bytes between two views' values in the uniform buffer: WebGPU's least `minUniformBufferOffsetAlignment` that
+/// every device meets (256), the step a dynamic offset takes.
+pub const VALUES_STRIDE: u64 = 256;
+/// Commands a view at most: the pipeline (when its curve is not the draw before's), the bind group at the view's
+/// offset, the viewport and the draw.
+const COMMANDS_A_VIEW: usize = 4;
 
 /// The pass's state across frames.
 #[derive(Debug)]
 pub struct TonemapState {
     /// This frame's pass, [`PassId::NONE`] in a frame the pass declared nothing.
     pass: PassId,
-    /// This frame's pipeline slot, [`NO_SLOT`] before the pass has a layout on the device.
-    slot: u32,
+    /// This frame's pipeline slot of each curve, by `tone_curve`; [`NO_SLOT`] for a curve no shown view draws with,
+    /// and for all before the pass has a layout on the device.
+    slots: [u32; 4],
+    /// The views the capacities latched by [`reserve`] hold: the uniform buffer's room is one slot each.
+    views: u32,
+    /// The views the uniform buffer held now has room for.
+    values_views: u32,
     /// The epoch of the device the layout and the uniform buffer are of; 0 before the first.
     epoch: u32,
     /// The layouts made so far (wrapping inside [`GENERATIONS`], never 0 after the first): the key's generation, the
@@ -95,18 +104,23 @@ pub struct TonemapState {
     values: Option<PooledBuffer>,
     /// The render pass's commands, grown in [`reserve`].
     commands: Vec<PassCommand>,
+    /// The render pass's dynamic offsets, one a draw, grown in [`reserve`].
+    offsets: Vec<u32>,
 }
 
 impl Default for TonemapState {
     fn default() -> Self {
         TonemapState {
             pass: PassId::NONE,
-            slot: NO_SLOT,
+            slots: [NO_SLOT; 4],
+            views: 0,
+            values_views: 0,
             epoch: 0,
             generation: 0,
             layout: BindGroupLayoutId::NULL,
             values: None,
             commands: Vec::new(),
+            offsets: Vec::new(),
         }
     }
 }
@@ -122,11 +136,20 @@ fn parts(key: u32) -> (u32, u32) {
     (local >> CURVE_BITS, local & ((1 << CURVE_BITS) - 1))
 }
 
-/// The uniform's values this frame (`ToneValues`): the exposure, `settings.exposure` when it is finite and above
-/// zero, else 1.
-fn tone_values(settings: &FrameSettings) -> [u8; VALUES_BYTES as usize] {
-    let exposure = if settings.exposure.is_finite() && settings.exposure > 0.0 {
-        settings.exposure
+/// The curve a view's `tone_curve` draws with, an index of [`CURVES`]: the value, or none for one past the four.
+fn curve_of(value: u8) -> usize {
+    if usize::from(value) < CURVES.len() {
+        usize::from(value)
+    } else {
+        usize::from(tone_curve::NONE)
+    }
+}
+
+/// A view's uniform values (`ToneValues`): the exposure, the view's `exposure` when it is finite and above zero, else
+/// 1 (a row the host left: Babylon's exposure with no PostProcessing component).
+fn tone_values(exposure: f32) -> [u8; VALUES_BYTES as usize] {
+    let exposure = if exposure.is_finite() && exposure > 0.0 {
+        exposure
     } else {
         1.0
     };
@@ -153,30 +176,42 @@ fn viewport(rect: [f32; 4], size: [u32; 2]) -> Option<[f32; 4]> {
     }
 }
 
-/// Grows the render pass's commands to two a view of `capacities`. The only place the pass allocates.
+/// Grows the render pass's commands to [`COMMANDS_A_VIEW`] a view of `capacities` and its offsets to one a view, and
+/// latches the views the uniform buffer must hold ([`begin`] makes it again when it holds fewer). The only place the
+/// pass allocates.
 pub fn reserve(state: &mut TonemapState, capacities: &Capacities) -> Status {
-    let want = FIXED_COMMANDS + 2 * capacities.views as usize;
-    match state
+    let views = capacities.views as usize;
+    let commands = state
         .commands
-        .try_reserve_exact(want.saturating_sub(state.commands.len()))
-    {
-        Ok(()) => Status::Ok,
-        Err(_) => Status::MemoryRefused,
+        .try_reserve_exact((COMMANDS_A_VIEW * views).saturating_sub(state.commands.len()));
+    let offsets = state
+        .offsets
+        .try_reserve_exact(views.saturating_sub(state.offsets.len()));
+    if commands.is_err() || offsets.is_err() {
+        return Status::MemoryRefused;
     }
+    state.views = capacities.views;
+    Status::Ok
+}
+
+/// The shown views this frame: rows `0..rows` of `kinds`, `rects` and the rest, `rows` the frame's view count, at most
+/// the table's rows.
+fn shown_rows(frame: &FrameContext) -> usize {
+    u32::from(frame.settings.view_count).min(frame.scene.rows(VIEWS)) as usize
 }
 
 /// Declares what the pass reads (`scene_colour`) and writes (`finish`, made at the surface's size and cleared) this
-/// frame, and asks `pipelines` for the key of the layout [`begin`] made or kept ([`Pipelines::request`]), before the manager is
-/// serviced, so the device is asked for it this frame. Allocates nothing. A frame with no surface size declares and
-/// asks nothing.
+/// frame, and asks `pipelines` for the key of each curve a shown view draws with, of the layout [`begin`] made or kept
+/// ([`Pipelines::request`]), before the manager is serviced, so the device is asked for them this frame. Allocates
+/// nothing. A frame with no surface size declares and asks nothing.
 pub fn setup(
     state: &mut TonemapState,
     graph: &mut GraphState,
-    _frame: &FrameContext,
+    frame: &FrameContext,
     pipelines: &mut Pipelines,
 ) {
     state.pass = PassId::NONE;
-    state.slot = NO_SLOT;
+    state.slots = [NO_SLOT; 4];
     if graph.surface_size().contains(&0) {
         return;
     }
@@ -187,16 +222,27 @@ pub fn setup(
         .create(names::FINISH, TextureDecl::surface(format))
         .colour(names::FINISH, ColorLoad::Clear(CLEAR), true)
         .id();
-    if state.generation != 0 {
-        if let Some(key) = key(state.generation, CURVE) {
-            state.slot = pipelines.request(key, NO_SLOT);
+    if state.generation == 0 {
+        return;
+    }
+    let views = frame.scene.views();
+    // SAFETY: the dispatcher sets up after the `plan` that published the scene's tables; the view rows are the host's
+    // and nothing writes them before the next `frame_begin`.
+    let (kinds, curves) = unsafe { (views.column(View::kind), views.column(View::tone_curve)) };
+    for (&kind, &value) in kinds.iter().zip(curves).take(shown_rows(frame)) {
+        let curve = curve_of(value);
+        if !SHOWN_KINDS.contains(&kind) || state.slots[curve] != NO_SLOT {
+            continue;
+        }
+        if let Some(key) = key(state.generation, curve as u32) {
+            state.slots[curve] = pipelines.request(key, NO_SLOT);
         }
     }
 }
 
 /// Before any pass's `setup` and before the pipeline manager is serviced (the dispatcher's call, after
 /// `present::begin` has set the graph's surface size; class A2): brings the pass's device objects, the layout and the
-/// uniform buffer, onto `device`'s epoch. They are first made in a frame with a surface size (one the pass declares
+/// uniform buffer, onto `device`'s epoch, and the buffer to a slot for each view [`reserve`] latched. They are first made in a frame with a surface size (one the pass declares
 /// in), and from then on made again on each new device here, whether or not the frame draws: the manager asks again for
 /// every key on a new device, and the current generation's key is described with the layout this pass holds then,
 /// which must be this device's. Each layout made is a new generation, whose key [`setup`] asks for this same frame.
@@ -210,13 +256,21 @@ pub fn begin<D: Device>(
 ) {
     let epoch = device.epoch();
     if state.epoch == epoch && !state.layout.is_null() {
+        if state.values_views < state.views.max(1) {
+            // the capacities grew: a buffer with a slot for each view, the one before given back to the pool
+            if let Some(old) = state.values.take() {
+                gpu.buffer_release(old);
+            }
+            let _ = hold_values(state, gpu, device);
+        }
         return;
     }
     if state.epoch != epoch {
         // the ids before were the old device's: dead with it, nothing to destroy, never given to this one
         state.layout = BindGroupLayoutId::NULL;
         state.values = None;
-        state.slot = NO_SLOT;
+        state.values_views = 0;
+        state.slots = [NO_SLOT; 4];
     }
     if state.epoch == 0 && graph.surface_size().contains(&0) {
         return;
@@ -241,7 +295,7 @@ fn attach<D: Device>(state: &mut TonemapState, gpu: &mut GpuContext, device: &mu
             binding: 1,
             visibility: shader_stage::FRAGMENT,
             ty: BindingType::UniformBuffer {
-                dynamic_offset: false,
+                dynamic_offset: true,
                 min_size: VALUES_BYTES,
             },
         },
@@ -252,18 +306,12 @@ fn attach<D: Device>(state: &mut TonemapState, gpu: &mut GpuContext, device: &mu
     }) else {
         return Status::Device;
     };
-    let Ok(values) = gpu.buffer(
-        device,
-        Label::new(keys::Pass::Tonemap.name(), "values", "finish"),
-        VALUES_BYTES,
-        buffer_usage::UNIFORM | buffer_usage::COPY_DST,
-    ) else {
+    if hold_values(state, gpu, device) != Status::Ok {
         device.bind_group_layout_destroy(layout);
         return Status::Device;
-    };
+    }
     state.epoch = epoch;
     state.layout = layout;
-    state.values = Some(values);
     state.generation = if state.generation + 1 >= GENERATIONS {
         1
     } else {
@@ -272,9 +320,36 @@ fn attach<D: Device>(state: &mut TonemapState, gpu: &mut GpuContext, device: &mu
     Status::Ok
 }
 
+/// Holds a uniform buffer from the pool with a [`VALUES_STRIDE`] slot for each view [`reserve`] latched (one at
+/// least), or none when the device refuses.
+fn hold_values<D: Device>(
+    state: &mut TonemapState,
+    gpu: &mut GpuContext,
+    device: &mut D,
+) -> Status {
+    let views = state.views.max(1);
+    match gpu.buffer(
+        device,
+        Label::new(keys::Pass::Tonemap.name(), "values", "finish"),
+        VALUES_STRIDE * u64::from(views),
+        buffer_usage::UNIFORM | buffer_usage::COPY_DST,
+    ) {
+        Ok(values) => {
+            state.values = Some(values);
+            state.values_views = views;
+            Status::Ok
+        }
+        Err(_) => {
+            state.values = None;
+            state.values_views = 0;
+            Status::Device
+        }
+    }
+}
+
 /// Tone-maps and encodes every shown view's colour into the finish: one render pass, cleared, with one full-screen
-/// draw a view in its rectangle. A draw whose pipeline is not ready is skipped and counted. Allocates nothing on the
-/// core's heap.
+/// draw a view in its rectangle, with the view's curve's pipeline and the view's slot of the uniform (its exposure,
+/// written here). A draw whose pipeline is not ready is skipped and counted. Allocates nothing on the core's heap.
 pub fn execute<D: Device>(state: &mut TonemapState, frame: &mut CoreFrame<'_, D>) -> Status {
     let Some(targets) = frame.graph.targets(state.pass) else {
         return Status::Ok;
@@ -292,13 +367,6 @@ pub fn execute<D: Device>(state: &mut TonemapState, frame: &mut CoreFrame<'_, D>
     let (Some(values), Some(scene)) = (state.values, scene) else {
         return Status::Device;
     };
-    if frame
-        .device
-        .buffer_write(values.id, 0, &tone_values(&frame.frame.settings))
-        .is_err()
-    {
-        return Status::Device;
-    }
     let group = frame.gpu.bind_group(
         frame.device,
         Label::new(keys::Pass::Tonemap.name(), "group", "finish"),
@@ -325,35 +393,57 @@ pub fn execute<D: Device>(state: &mut TonemapState, frame: &mut CoreFrame<'_, D>
     };
 
     state.commands.clear();
+    state.offsets.clear();
+    let rows = shown_rows(frame.frame);
     let views = frame.frame.scene.views();
-    let rows =
-        u32::from(frame.frame.settings.view_count).min(frame.frame.scene.rows(VIEWS)) as usize;
     // SAFETY: inside `execute_frame`, after the `plan` that published the scene's tables; the view rows are the host's
     // and nothing writes them before the next `frame_begin`.
-    let (kinds, rects) = unsafe { (views.column(View::kind), views.column(View::rect)) };
-    for (&kind, &rect) in kinds.iter().zip(rects).take(rows) {
-        if !SHOWN_KINDS.contains(&kind) {
+    let (kinds, rects, curves, exposures) = unsafe {
+        (
+            views.column(View::kind),
+            views.column(View::rect),
+            views.column(View::tone_curve),
+            views.column(View::exposure),
+        )
+    };
+    let mut bound = PipelineId::NULL;
+    for row in 0..rows.min(kinds.len()) {
+        if !SHOWN_KINDS.contains(&kinds[row]) {
             continue;
         }
-        let Some([x, y, width, height]) = viewport(rect, size) else {
+        let Some([x, y, width, height]) = viewport(rects[row], size) else {
             continue;
         };
         // resolved once a draw, so each draw skipped is counted
-        let pipeline = frame.pipelines.resolve(state.slot);
+        let pipeline = frame.pipelines.resolve(state.slots[curve_of(curves[row])]);
+        // room for this view's commands, whichever view it is (the first binds the pipeline as any other may), and
+        // its slot of the uniform
         if pipeline.is_null()
-            || state.commands.capacity() - state.commands.len() < FIXED_COMMANDS + 2
+            || state.commands.capacity() - state.commands.len() < COMMANDS_A_VIEW
+            || state.offsets.len() == state.offsets.capacity()
+            || row as u32 >= state.values_views
         {
             continue;
         }
-        if state.commands.is_empty() {
-            state.commands.push(PassCommand::SetPipeline(pipeline));
-            state.commands.push(PassCommand::SetBindGroup {
-                index: 0,
-                group,
-                offset_first: 0,
-                offset_count: 0,
-            });
+        let offset = VALUES_STRIDE * row as u64;
+        if frame
+            .device
+            .buffer_write(values.id, offset, &tone_values(exposures[row]))
+            .is_err()
+        {
+            return Status::Device;
         }
+        if pipeline != bound {
+            state.commands.push(PassCommand::SetPipeline(pipeline));
+            bound = pipeline;
+        }
+        state.commands.push(PassCommand::SetBindGroup {
+            index: 0,
+            group,
+            offset_first: state.offsets.len() as u32,
+            offset_count: 1,
+        });
+        state.offsets.push(offset as u32);
         state.commands.push(PassCommand::SetViewport {
             x,
             y,
@@ -384,7 +474,7 @@ pub fn execute<D: Device>(state: &mut TonemapState, frame: &mut CoreFrame<'_, D>
     };
     let drawn = frame
         .device
-        .render_pass(encoder, &desc, &state.commands, &[]);
+        .render_pass(encoder, &desc, &state.commands, &state.offsets);
     let sent = frame.device.submit(encoder);
     if drawn.is_ok() && sent.is_ok() {
         Status::Ok
@@ -458,22 +548,22 @@ impl PipelineSource for TonemapState {
 
 #[cfg(test)]
 mod tests {
-    use super::{tone_values, viewport};
-    use crate::FrameSettings;
+    use super::{curve_of, tone_values, viewport};
 
     fn exposure(value: f32) -> f32 {
-        let settings = FrameSettings {
-            exposure: value,
-            ..FrameSettings::default()
-        };
-        f32::from_le_bytes(tone_values(&settings)[..4].try_into().unwrap())
+        f32::from_le_bytes(tone_values(value)[..4].try_into().unwrap())
     }
 
     #[test]
-    fn the_exposure_is_the_frames_and_one_where_the_frame_has_none() {
+    fn a_views_curve_is_its_column_and_none_past_the_four() {
+        assert_eq!([0u8, 1, 2, 3, 4, 255].map(curve_of), [0, 1, 2, 3, 0, 0]);
+    }
+
+    #[test]
+    fn the_exposure_is_the_views_and_one_where_the_view_has_none() {
         assert_eq!(exposure(1.3), 1.3);
         assert_eq!(exposure(0.25), 0.25);
-        // a writer that has not filled it leaves 0: Babylon's exposure with no PostProcessing component, 1
+        // a host that has not filled it leaves 0: Babylon's exposure with no PostProcessing component, 1
         assert_eq!(exposure(0.0), 1.0);
         assert_eq!(exposure(-2.0), 1.0);
         assert_eq!(exposure(f32::NAN), 1.0);

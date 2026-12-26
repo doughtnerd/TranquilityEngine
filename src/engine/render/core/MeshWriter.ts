@@ -100,6 +100,11 @@ export interface MaterialSurface {
   reactive: number;
   /** The dielectric F0 factor (Babylon's `metallicF0Factor`, the material's specular intensity): F0 is 0.04 times it. Absent: 1. */
   f0Factor?: number;
+  /**
+   * Layout revision 9: the rotation of the UV set, radians about the UV origin, before `uvTransform`'s scale and offset
+   * (Babylon's `wAng` with the rotation centre at 0, as `babylon/liveTextureTransforms.ts` sets it). Absent: 0.
+   */
+  uvRotation?: number;
 }
 
 /** See the file's header. */
@@ -459,6 +464,7 @@ export class MeshWriter {
     t.geometryFlags[row] = surface.geometryFlags;
     t.reactive[row] = surface.reactive;
     t.f0Factor[row] = surface.f0Factor ?? 1;
+    t.uvRotation[row] = surface.uvRotation ?? 0;
   }
 
   /**

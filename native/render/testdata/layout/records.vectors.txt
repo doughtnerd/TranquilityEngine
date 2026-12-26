@@ -559,7 +559,7 @@ w 6 0 fd42262b
 w 3 0 ee7bab43
 w 3 0 d007f140
 end
-record DRAW_LOG_ENTRY 8217 1 40 10
+record DRAW_LOG_ENTRY 8217 1 80 12
 field 0 frame 4 u32 1
 field 1 passName 8 u32 1
 field 2 pipelineKey 12 u32 1
@@ -570,17 +570,19 @@ field 6 firstInstance 28 u32 1
 field 7 instanceCount 32 u32 1
 field 8 flags 36 u16 1
 field 9 passIndex 38 u16 1
-hash 6b8453a8
+field 10 viewport 40 f32 6
+field 11 scissor 64 u32 4
+hash be35a321
 w 0 0 e33216cf
-w 7 0 1ec90830
-w 5 0 b1265047
-w 3 0 f229590b
+w 8 0 0830
+w 6 0 b12650c7
+w 4 0 f229590b
 w 0 0 644e544b
-w 5 0 d0f588c1
-w 5 0 fadf74fb
+w 6 0 d0f58841
+w 6 0 fadf747b
 w 2 0 b4a28c65
-w 9 0 eeac
-w 2 0 6198e0ae
+w 11 3 cd0ceeac
+w 3 0 6198e0ae
 w 1 0 e90c8593
 w 0 0 c449c319
 end

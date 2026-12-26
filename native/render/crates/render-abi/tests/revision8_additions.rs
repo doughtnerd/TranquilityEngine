@@ -391,7 +391,8 @@ const RECORDS: &[(u32, &RecordDesc, u16, u32)] = &[
     (27, &RayHit::DESC, 22, 16),
     (28, &QueryRect::DESC, 23, 32),
     (29, &DownGrid::DESC, 24, 48),
-    (34, &DrawLogEntry::DESC, 25, 40),
+    // 40 as revision 8 made it; layout revision 9 appended the viewport and the scissor (`revision9_additions.rs`)
+    (34, &DrawLogEntry::DESC, 25, 80),
 ];
 
 /// Every bit revision 8 named: number, set, bit name, bit index.
@@ -465,9 +466,12 @@ fn every_new_column_is_where_revision_8_put_it() {
             "{label}: offset at 1000 rows"
         );
     }
-    // they are the last columns of their tables (appended after revision 7's), and a section can still name them all
-    assert_eq!(View::DESC.columns.len(), 30);
-    assert_eq!(Material::DESC.columns.len(), 23);
+    // they came after revision 7's last columns, and a section can still name them all; layout revision 9 appended
+    // the view's two and the material's one after them (`revision9_additions.rs`), so these are the counts it left
+    assert_eq!(View::DESC.columns.len(), 32);
+    assert_eq!(Material::DESC.columns.len(), 24);
+    assert_eq!(View::DESC.columns[29].name, "present_surface");
+    assert_eq!(Material::DESC.columns[22].name, "f0_factor");
     assert_eq!(View::DESC.columns[23].name, "post");
     assert_eq!(Material::DESC.columns[7].name, "version");
 }
@@ -615,7 +619,7 @@ fn the_records_keep_or_take_their_strides_as_revision_8_says() {
             DownGrid::STRIDE,
             DrawLogEntry::STRIDE
         ),
-        (32, 16, 32, 48, 40)
+        (32, 16, 32, 48, 80)
     );
 }
 
@@ -664,6 +668,7 @@ fn the_new_records_round_trip() {
         instance_count: 2,
         flags: draw_log_flags::INDEXED | draw_log_flags::INDEX_U32,
         pass_index: 1,
+        ..DrawLogEntry::default()
     };
     let bytes = draw.encode();
     assert_eq!(DrawLogEntry::decode(&bytes), Ok(draw));
@@ -821,8 +826,16 @@ fn every_new_constant_has_its_value() {
 fn the_exports_are_not_changed_here() {
     // `query_args_ptr` (#30) is declared with its body at C16's merge (the committed module, and the host's typing of
     // its exports, `CoreMemory.ts`, are the coordinator's): until then the core frame's last export is the last
+    // (layout revision 9 appended `texture_stage` and `texture_free` after it: `revision9_additions.rs`)
     let ts = typescript();
-    assert_eq!(EXPORTS.last().unwrap().name, "device_attach_null");
+    let at = EXPORTS
+        .iter()
+        .position(|e| e.name == "device_attach_null")
+        .unwrap();
+    assert_eq!(
+        EXPORTS[at + 1..].iter().map(|e| e.name).collect::<Vec<_>>(),
+        ["texture_stage", "texture_free"]
+    );
     assert!(
         !ts.contains("\n  query_args_ptr: \""),
         "not in EXPORT_CLASS"

@@ -161,6 +161,8 @@ pub struct Pipelines {
     refused: u32,
     /// Pipelines pending, done and failed: `pipeline_stats`' shape.
     stats: [u32; 3],
+    /// Shader modules made since start, on every device (wrapping): `Diagnostics.shaders_made`.
+    shaders_made: u32,
 
     // The warm-up (task C4b).
     /// Keys the warm-up asked for, and those of them ready and failed.
@@ -353,6 +355,26 @@ impl Pipelines {
     /// `pipeline_stats` and `Diagnostics.pipelines_*` show.
     pub fn stats(&self) -> &[u32; 3] {
         &self.stats
+    }
+
+    /// Shader modules the manager made since start, on every device it was given (a module of one text is made once a
+    /// device; a new device makes its modules again, each counted), wrapping: what `Diagnostics.shaders_made` shows,
+    /// whose difference between two frames is the host's `FrameStats.shadersMade`. Allocates nothing.
+    pub fn shaders_made(&self) -> u32 {
+        self.shaders_made
+    }
+
+    /// The key `pipeline` was asked for under ([`Self::request`]), when it is a pipeline the manager made on the
+    /// current device and holds; `None` for [`PipelineId::NULL`] and any other id. A look along the keys (at most the
+    /// keys held): for a log of draws, not a frame's hot path. Allocates nothing.
+    pub fn key_of(&self, pipeline: PipelineId) -> Option<u32> {
+        if pipeline.is_null() {
+            return None;
+        }
+        self.pipelines
+            .iter()
+            .position(|&made| made == pipeline)
+            .map(|at| self.keys[at])
     }
 
     /// Starts frame `budget`'s count: what it may start ([`super::pacing`]). Returns the frame before's counts and
@@ -613,6 +635,7 @@ impl Pipelines {
                 }
                 let shader = gpu.shader(device, label, text)?;
                 self.counts.modules += 1;
+                self.shaders_made = self.shaders_made.wrapping_add(1);
                 let module = self.shaders.len() as u32;
                 self.shaders.push(shader);
                 self.text_index.insert(hash, module);

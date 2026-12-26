@@ -54,6 +54,9 @@
 //!   `FrameSettings.render_origin` less the previous call's (0 on the planner's first call), w 0; and
 //!   **`geometry_targets`** and **`present_surface`** the row's own request's (the preview row: the preview
 //!   request's), which the host fills from its pass plan and the surface the view is shown on.
+//! - **Revision 9's columns**, **`tone_curve`** and **`exposure`**, 0 in every row it writes (no request field holds
+//!   them): the host writes the camera's into the planned rows after the call (`frame/viewRows.ts`), and the tone map
+//!   reads a row the host left as no curve and exposure 1.
 //!
 //! # Ids and units at this boundary
 //!
@@ -289,8 +292,9 @@ enum Output {
 /// wrote. Allocates nothing. Fills the rows' `@ Ts` columns: `view_id`, `key_hash`, `kind`, `cascade_count`, `flags`,
 /// `width`, `height`, `dr_scale`, `near`, `far`, `fov_y`, `jitter`, `view_projection`, `planes`, revision 6's
 /// `view_matrix`, `projection`, `rect`, `clear`, `backdrop`, `post`, and revision 8's `prev_view_projection`,
-/// `viewport`, `prev_jitter`, `origin_shift`, `geometry_targets` and `present_surface`; never the `@ Core` ones (`draws_per_queue`,
-/// `lod_counts`), the hidden `dirty` and `gen`, or a row past the last it writes.
+/// `viewport`, `prev_jitter`, `origin_shift`, `geometry_targets` and `present_surface`, and revision 9's `tone_curve`
+/// and `exposure` (0, for the host to write after it); never the `@ Core` ones (`draws_per_queue`, `lod_counts`), the
+/// hidden `dirty` and `gen`, or a row past the last it writes.
 ///
 /// [`Status::BadArgument`] for more than [`MAX_VIEW_REQUESTS`] requests (nothing written, the ids kept).
 pub fn plan_views(
@@ -416,6 +420,12 @@ pub fn plan_views(
             views.column_mut(View::origin_shift),
             views.column_mut(View::geometry_targets),
             views.column_mut(View::present_surface),
+        )
+    };
+    let (tone_curve, exposure) = unsafe {
+        (
+            views.column_mut(View::tone_curve),
+            views.column_mut(View::exposure),
         )
     };
     let shift = planner.origin_shift(settings.render_origin);
@@ -563,6 +573,10 @@ pub fn plan_views(
         origin_shift[row] = shift;
         geometry_targets[row] = request.geometry_targets;
         present_surface[row] = request.present_surface;
+        // revision 9's: no request field holds them (its 160 bytes fill the args block); the host writes the
+        // camera's into the row after this call, and a row it leaves reads no curve and exposure 1
+        tone_curve[row] = 0;
+        exposure[row] = 0.0;
         planes[row] = matrices.planes;
         view_matrix[row] = matrices.view_matrix;
         projection[row] = matrices.projection;

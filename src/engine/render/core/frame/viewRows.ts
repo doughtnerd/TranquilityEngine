@@ -23,6 +23,10 @@
  * Then one geometry pass row a planned view (pass kind 7): the view's row, its camera's culling mask as the layers it
  * draws, its key, every target cleared (`load_mask` 0: the geometry pass creates and clears its targets, seam T17),
  * and the view's parameters (table 20: eye, projection, distances, layers, drawn size), which the LOD stage reads.
+ * And layout revision 9's tone map of the view, its camera's as Babylon's finish reads them (`postChain.ts:307` from
+ * `postEffects.ts`' `resolvePostEffects`): `toneCurve` the camera's enabled PostProcessing component's curve (none
+ * without one) and `exposure` its exposure (1 without one; an exposure of 0 is written as the least normal `f32`, since
+ * 0 in the column reads 1). The planner writes 0 in both; no view request field holds them.
  *
  * Per frame it allocates nothing once its cameras are seen: one request object, one view record a camera slot
  * (`visibility/views.ts`'s `cameraView` fills it again), a camera's key hashed again only when its key changed.
@@ -32,17 +36,37 @@
 import { fnv1aUtf16 } from "../../../core/hash";
 import type { World } from "../../../core/World";
 import { Camera } from "../../camera";
+import { PostProcessing } from "../../components";
+import { finishExposure, type ToneMappingName } from "../../postEffects";
 import { renderSpace } from "../../renderOrigin";
 import type { PixelGrid } from "../../RenderSurface";
 import { viewportRectInto, type ViewportRect } from "../../viewportRect";
 import { cameraView } from "../../visibility/views";
 import type { VisibilityView } from "../../visibility/types";
-import { GEOMETRY_TARGETS, PASS, PASS_KIND_GEOMETRY, VIEW, VIEW_KIND_CAMERA, VIEW_PARAMS, VIEW_REQUEST_FLAGS } from "../abi";
+import {
+  GEOMETRY_TARGETS,
+  PASS,
+  PASS_KIND_GEOMETRY,
+  TONE_CURVE_ACES,
+  TONE_CURVE_AGX,
+  TONE_CURVE_NEUTRAL,
+  TONE_CURVE_NONE,
+  VIEW,
+  VIEW_KIND_CAMERA,
+  VIEW_PARAMS,
+  VIEW_REQUEST_FLAGS,
+} from "../abi";
 import type { CoreHost, FrameCapacities, FrameInputs } from "../CoreHost";
 import { MAX_VIEW_REQUESTS, type ViewRequest } from "../ViewRequests";
 
 /** The targets every view's geometry pass writes (see the file's header). */
 const CORE_FRAME_GEOMETRY_TARGETS = GEOMETRY_TARGETS.VIEW_DEPTH | GEOMETRY_TARGETS.NORMAL | GEOMETRY_TARGETS.VELOCITY | GEOMETRY_TARGETS.REFLECTIVITY | GEOMETRY_TARGETS.ALBEDO;
+
+/** A PostProcessing component's curve as `View.tone_curve` has it (the tone map shader's and Babylon's codes). */
+const TONE_CURVE: Readonly<Record<ToneMappingName, number>> = { none: TONE_CURVE_NONE, aces: TONE_CURVE_ACES, agx: TONE_CURVE_AGX, neutral: TONE_CURVE_NEUTRAL };
+
+/** The least normal `f32`: what an exposure of 0 is written as, since 0 in `View.exposure` reads 1. */
+const LEAST_EXPOSURE = 1.1754943508222875e-38;
 
 /** See the file's header. One per core host and World. */
 export class ViewRows {
@@ -223,6 +247,11 @@ export class ViewRows {
         params.targetHeight[row] = views.height[row]!;
         params.owner[row] = c.gameObject.entity;
       }
+      const component = c.gameObject.getComponent(PostProcessing);
+      const post = component?.isActiveAndEnabled ? component : null;
+      views.toneCurve[row] = post?.enabled ? (TONE_CURVE[post.toneMapping] ?? TONE_CURVE_NONE) : TONE_CURVE_NONE;
+      const exposure = finishExposure(post);
+      views.exposure[row] = exposure > 0 || Number.isNaN(exposure) ? exposure : LEAST_EXPOSURE;
     }
   }
 

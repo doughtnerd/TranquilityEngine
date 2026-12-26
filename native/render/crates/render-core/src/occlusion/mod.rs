@@ -89,10 +89,13 @@ use alloc::vec::Vec;
 use core::fmt;
 
 use myco_simd::F4;
-use render_abi::{drawable_flags, Capacities, Drawable, Status, View, ViewInputs};
+use render_abi::tables::hidden;
+use render_abi::{
+    drawable_flags, Capacities, Drawable, LodGroup as GroupTable, Status, View, ViewInputs,
+};
 use vis_raster::{Config, Occluders, Occlusion, View as RasterView};
 
-use crate::lod::{LevelSource, NO_LEVEL};
+use crate::lod::{main_view, LevelSource, NO_LEVEL};
 use crate::published::{words_for, Published};
 use crate::FrameContext;
 
@@ -785,7 +788,51 @@ pub fn run(state: &mut OcclusionState, frame: &mut FrameContext) {
     out.occluded = Published::of(&state.occluded[..views as usize * words]);
     out.occluder_first = Published::of(&state.occluder_first[..views as usize + 1]);
     out.occluders = Published::of(&state.occluders[..placed]);
+    if frame.lod.source == LevelSource::Core {
+        // SAFETY: as the columns above; the view flags are the host's.
+        let view_bits = unsafe { view_table.column(View::flags) };
+        let main = main_view(&view_bits[..(views as usize).min(view_bits.len())]);
+        mark_occluded_groups(state, &scene, &c, main, rows, words);
+    }
     frame.occlusion = out;
+}
+
+/// The LOD stage's answer a group, the occluded half (layout revision 9's `LodGroup.hidden`): a group with a member
+/// found occluded in the frame's `main` view reads [`hidden::OCCLUDED`] where the LOD stage left it seen (a group is
+/// tested and found occluded as a whole). Only on a frame the LOD stage answered (its source the core's), which wrote
+/// every group row first. Allocates nothing.
+fn mark_occluded_groups(
+    state: &OcclusionState,
+    scene: &crate::scene::SceneOut,
+    c: &Columns,
+    main: Option<usize>,
+    rows: usize,
+    words: usize,
+) {
+    let Some(v) = main else {
+        return;
+    };
+    let table = scene.lod_groups();
+    // SAFETY: inside `plan`, after the LOD stage wrote the column; `hidden` is the core's, written here through this
+    // one slice, and nothing else writes it inside `plan`.
+    let hiddens = unsafe { table.column_mut(GroupTable::hidden) };
+    let Some(bits) = state.occluded.get(v * words..(v + 1) * words) else {
+        return;
+    };
+    for (w, &word) in bits.iter().enumerate() {
+        let mut word = word;
+        while word != 0 {
+            let row = w * 32 + word.trailing_zeros() as usize;
+            word &= word - 1;
+            if row >= rows {
+                break;
+            }
+            let group = c.lod_group[row] as usize;
+            if group != 0 && hiddens.get(group) == Some(&hidden::SEEN) {
+                hiddens[group] = hidden::OCCLUDED;
+            }
+        }
+    }
 }
 
 /// Each group's key, union box and state this frame (`refreshTestable`, and the occludee boxes of `gatherOccludees`),

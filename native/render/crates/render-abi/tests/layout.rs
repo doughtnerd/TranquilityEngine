@@ -316,17 +316,17 @@ fn the_proof_tables_have_the_rows_the_layouts_give() {
     );
     assert_eq!(
         row_bytes(&Material::DESC),
-        30 + 3 + 89,
+        30 + 3 + 89 + 4,
         "revision 8 added the surface: three f32x4 (48), three f32, the reactive mask and the F0 factor (20), four \
-         texture handles (16), two u16 (4) and a u8 (1)"
+         texture handles (16), two u16 (4) and a u8 (1); revision 9 the UV rotation (4)"
     );
     assert_eq!(row_bytes(&ViewInputs::DESC), 8);
     assert_eq!(
         row_bytes(&View::DESC),
-        248 + 3 + 64 + 64 + 16 + 16 + 16 + 4 + 64 + 16 + 8 + 16 + 2 + 4,
+        248 + 3 + 64 + 64 + 16 + 16 + 16 + 4 + 64 + 16 + 8 + 16 + 2 + 4 + 1 + 4,
         "the spec's 256 B less the 4 B header is 252: see the report; revision 6 added view_matrix, projection, rect, \
          clear, backdrop (176) and post (4); revision 8 prev_view_projection (64), viewport (16), prev_jitter (8), \
-         origin_shift (16), geometry_targets (2) and present_surface (4)"
+         origin_shift (16), geometry_targets (2) and present_surface (4); revision 9 tone_curve (1) and exposure (4)"
     );
     assert_eq!(
         row_bytes(&Pass::DESC),
@@ -823,8 +823,9 @@ fn revision_three_only_adds() {
     assert_eq!(value("MESH_VERTEX_LAYOUT_POSITION_UV"), 1);
     assert_eq!(value("MESH_VERTEX_LAYOUT_POSITION_NORMAL"), 2);
     assert_eq!(value("MESH_VERTEX_LAYOUT_POSITION_NORMAL_UV"), 3);
+    // (revision 9 gave 4 to 7 the layouts with a colour, `revision9_additions.rs`; 8 is still none)
     assert_eq!(
-        [0u16, 1, 2, 3, 4].map(mesh_vertex_layout::stride),
+        [0u16, 1, 2, 3, 8].map(mesh_vertex_layout::stride),
         [Some(12), Some(20), Some(24), Some(32), None]
     );
     assert_eq!(

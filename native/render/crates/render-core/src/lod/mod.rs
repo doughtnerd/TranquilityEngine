@@ -66,8 +66,8 @@
 
 use alloc::vec::Vec;
 
-use render_abi::tables::view_flags;
-use render_abi::{drawable_flags, Capacities, Drawable, Status, View};
+use render_abi::tables::{hidden, view_flags};
+use render_abi::{drawable_flags, Capacities, Drawable, LodGroup as GroupTable, Status, View};
 
 use crate::published::{bit, words_for, Published};
 use crate::FrameContext;
@@ -688,6 +688,8 @@ pub fn run(state: &mut LodState, frame: &mut FrameContext) {
         );
     }
 
+    answer_groups(state, &scene, &view_bits[..views as usize], group_count);
+
     // Each view's block of each column, by drawable row.
     let (r, w) = (rows as usize, words as usize);
     let (mut lod_culled, mut fades) = (0u32, 0u32);
@@ -760,4 +762,67 @@ pub fn run(state: &mut LodState, frame: &mut FrameContext) {
         lod_culled,
         fades,
     };
+}
+
+/// The first of the frame's views flagged `view_flags::MAIN`, by row of `view_bits` (the frame's views' `flags`).
+pub(crate) fn main_view(view_bits: &[u16]) -> Option<usize> {
+    view_bits
+        .iter()
+        .position(|&bits| bits & view_flags::MAIN != 0)
+}
+
+/// Whether the sphere `[x, y, z, r]` is outside one of the six `planes` (`View.planes`, pointing inwards): the
+/// visibility service's own test (`visibility/select.ts`, `selectLevels`).
+fn off_screen(sphere: [f32; 4], planes: &[f32; 24]) -> bool {
+    let [x, y, z, r] = sphere;
+    planes
+        .chunks_exact(4)
+        .any(|p| p[0] * x + p[1] * y + p[2] * z + p[3] < -r)
+}
+
+/// The LOD stage's answer a group for the host (layout revision 9's `LodGroup.level` and `hidden`), for group rows
+/// `0..group_count`: the level the frame's main view draws the group at, and whether its sphere is off that view's
+/// screen; 0 and 0 in every row on a frame with no main view, and in row 0 (no group). The occlusion stage, after
+/// this one, marks the groups it proves hidden ([`hidden::OCCLUDED`]). Allocates nothing.
+fn answer_groups(
+    state: &LodState,
+    scene: &crate::scene::SceneOut,
+    view_bits: &[u16],
+    group_count: usize,
+) {
+    let (table, views) = (scene.lod_groups(), scene.views());
+    // SAFETY: inside `plan`, between the scene's `run` and the next `frame_begin`; `level` and `hidden` are the core's
+    // columns and this stage's and the occlusion stage's (after it) to write, each through its one slice here; the
+    // view planes are the host's and nothing writes them inside `plan`.
+    let (levels, hiddens, planes) = unsafe {
+        (
+            table.column_mut(GroupTable::level),
+            table.column_mut(GroupTable::hidden),
+            views.column(View::planes),
+        )
+    };
+    let n = group_count.min(levels.len()).min(hiddens.len());
+    let g_rows = state.group_rows as usize;
+    match main_view(view_bits) {
+        Some(v) if v < planes.len() => {
+            let block = &state.g_level[v * g_rows..(v + 1) * g_rows];
+            for g in 0..n {
+                if g == 0 {
+                    levels[g] = 0;
+                    hiddens[g] = hidden::SEEN;
+                    continue;
+                }
+                levels[g] = block[g];
+                hiddens[g] = if off_screen(state.sphere[g], &planes[v]) {
+                    hidden::OFF_SCREEN
+                } else {
+                    hidden::SEEN
+                };
+            }
+        }
+        _ => {
+            levels[..n].fill(0);
+            hiddens[..n].fill(hidden::SEEN);
+        }
+    }
 }

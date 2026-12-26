@@ -365,6 +365,9 @@ pub fn errors_ack(state: &mut Results, count: u32) {
 /// - `packets_dropped` (layout revision 6, task B17): packets `packet_apply` refused whole, and two for each
 ///   `packet_merge` that could not be made (`scene::packet`'s doc says exactly when);
 /// - `packets_merged` (layout revision 6, task B17): unread packets `packet_merge` folded into a later one;
+/// - `shaders_made` (layout revision 7's word, filled from revision 9): the shader modules the pipeline manager made
+///   since start ([`crate::pipeline::Pipelines::shaders_made`]: the core frame's passes; the hybrid frame's cascade
+///   pass makes its own, not counted);
 /// - `rows_live_high`, by table id less 16: the live rows of the fog volume table (16); 0 for the overlay's two lists
 ///   (17 and 18), whose filled rows the layout gives the core no count of.
 pub fn diagnostics(core: &mut Core, out: &mut [u8]) -> u32 {
@@ -416,6 +419,8 @@ pub fn diagnostics(core: &mut Core, out: &mut [u8]) -> u32 {
         // The hand-overs since `frame_begin` and the rows the last group call left to the host (C2, R63).
         seams_last_frame: frame.masks.seams(),
         group_passes_left_last_frame: frame.masks.left(),
+        // layout revision 7's word, filled from revision 9: the modules the pipeline manager made since start
+        shaders_made: core.pipeline.pipelines.shaders_made(),
         ..Diagnostics::default()
     };
     match record.encode_into(out) {

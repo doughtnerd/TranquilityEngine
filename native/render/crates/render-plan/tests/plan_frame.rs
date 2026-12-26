@@ -603,3 +603,55 @@ fn revision_8s_columns_carry_the_previous_call_the_origins_move_and_the_requests
     );
     assert_eq!(third[0].5, [0.0; 4], "the origin did not move");
 }
+
+#[test]
+fn revision_9s_tone_columns_are_zero_in_every_row_written_for_the_host_to_fill() {
+    // the table holds 0xab in every byte before the call: what the host's last frame might have left
+    let t = table(8, 0xab);
+    let mut requests = Vec::new();
+    for (i, key) in [10u32, 20].into_iter().enumerate() {
+        let mut r = ViewRequest {
+            key_hash: key,
+            depth: i as f32,
+            target_width: 64,
+            target_height: 32,
+            rect: [0.0, 0.0, 1.0, 1.0],
+            fov_y: 1.0,
+            near: 0.1,
+            far: 10.0,
+            ..ViewRequest::default()
+        };
+        for d in [0, 5, 10, 15] {
+            r.world[d] = 1.0;
+        }
+        requests.push((true, r));
+    }
+    let mut block = requests_block(&requests);
+    let mut planner = ViewPlanner::default();
+    assert_eq!(
+        plan_block(
+            &mut planner,
+            &mut block,
+            2,
+            &FrameSettings::default(),
+            &[],
+            &t.views
+        ),
+        Status::Ok
+    );
+    let v = &t.views;
+    // SAFETY: the table's own columns, after the call that wrote them.
+    unsafe {
+        assert_eq!(
+            v.column(View::tone_curve)[..3],
+            [0, 0, 0xab],
+            "no curve; row 2 not written"
+        );
+        assert_eq!(
+            v.column(View::exposure)[..2],
+            [0.0, 0.0],
+            "exposure 0: the tone map reads 1"
+        );
+        assert_eq!(v.column(View::exposure)[2].to_bits(), 0xabab_abab);
+    }
+}

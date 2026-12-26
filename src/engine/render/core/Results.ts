@@ -38,7 +38,7 @@
  * | `clusterInstances`, `clusters`, `clusterTriangles` | `Counters` of kind `COUNTERS_KIND_CLUSTERS`, lanes 0 to 2 (late; `counterLanes.ts`) |
  * | `sampledLights`, `lightGridIndices`, `lightPagesRequested`, `lightEnergy`, `lightReferenceFrames` | `Counters` of kind `COUNTERS_KIND_MANY_LIGHTS`, lanes 0 to 4 (lane 3 a float; late; `counterLanes.ts`) |
  * | `lightCountersLate` | `PlanSummary.frame` less `Counters.frame` of that record |
- * | `shadersMade` | **missing:** a count of shader modules the core created in the frame (`Diagnostics` has no `shaders_made`; `PipelineDone` is a pipeline, and `shadersMade` is shader programs). Left as the renderer wrote it |
+ * | `shadersMade` | not here: `Diagnostics.shaders_made` (layout revision 9) counts the modules made since start, which {@link Results.diagnostics} reads as `shadersMade`; the frame's count is the difference between two frames, which the renderer takes. Left as the renderer wrote it |
  * | `internalWidth`, `internalHeight`, `scale` | **missing here:** the first camera view's `width: u16`, `height: u16` and `scale` columns of the view table (table 7), which `ViewRequests` (B16) reads and `PlanCounts` does not carry. Left as the renderer wrote them |
  * | `outputWidth`, `outputHeight` | **missing:** no field of the core's holds the output surface's size (`FrameSettings` and the view rows have the drawn size and a rectangle in fractions of the target). Left as the renderer wrote them |
  *
@@ -75,6 +75,11 @@ export interface CoreDiagnostics {
   pipelineFallbackDraws: number;
   /** Layout revision 8: draws of the last frame skipped, their pipeline not ready and no fallback for it. */
   pipelineSkippedDraws: number;
+  /**
+   * Layout revision 9 (the word is revision 7's): shader modules the core has made since it started (a module reused
+   * by several pipelines counted once; wraps past 2^32). The difference between two frames is `FrameStats.shadersMade`.
+   */
+  shadersMade: number;
 }
 
 /**
@@ -113,6 +118,7 @@ export class Results {
     packetsMerged: 0,
     pipelineFallbackDraws: 0,
     pipelineSkippedDraws: 0,
+    shadersMade: 0,
   };
   private readonly decoder = new ResultDecoder();
   private readonly stats = new FrameStatsWriter();
@@ -196,6 +202,7 @@ export class Results {
     out.packetsMerged = data.getUint32(at + f.packetsMerged.offset, true);
     out.pipelineFallbackDraws = data.getUint32(at + f.pipelineFallbackDraws.offset, true);
     out.pipelineSkippedDraws = data.getUint32(at + f.pipelineSkippedDraws.offset, true);
+    out.shadersMade = data.getUint32(at + f.shadersMade.offset, true);
     for (let i = 0; i < out.rowsLiveHigh.length; i++) out.rowsLiveHigh[i] = data.getUint32(at + f.rowsLiveHigh.offset + i * 4, true);
     return out;
   }
