@@ -108,6 +108,27 @@
 //! **The receiver** ([`receiver`], [`receiver::light_values`]): a slot a cascaded light, in cascade view row order (a
 //! light's consecutive cascade rows), filled in `setup` whenever the pass declares the arrays; count 0 otherwise.
 //!
+//! **Plain directional maps** (task C18). Every casting directional light the frame does not cascade (the sun on a
+//! tier of `shadow_cascades` 1; each one past the tier's `cascaded_lights`) has one map, Babylon's `ShadowGenerator`
+//! (`fitShadowArea`; no depth clamp, no cache: drawn whole every frame), at most
+//! `render_plan::shadows::PLAIN_MAPS_MOST` (4) of them, the main light first. **Where it lives:** a layer of
+//! `shadow.cascades` after the cascades' layers, from `shadows_plan::cascade_layers(settings)` (0 on a tier of one
+//! cascade, so Low's array is the plain map alone), the array grown to them ([`names::shadow_cascades_with_plain`]).
+//! A row is plain by its layer alone: no layout changes, the cascade contract keeps its rows, kinds and targets, the
+//! receiver keeps its one array binding, and the local pass's arrays are untouched. A second array (or the spot
+//! array, whose maps are perspective and half the size) would have added a binding to the colour pass, a graph
+//! target and a pass kind for four maps at most. The saved array keeps the cascades' layers only (a plain map saves
+//! nothing), and is declared only on a tier with cascades. Worst frame: four extra full caster passes at the
+//! directional map size (Ultra: 4,096², 64 MiB a layer, 256 MiB more), every frame. Its receiver slot is flagged plain
+//! (`light.y` 1, [`receiver::LightInputs::plain`]); the colour shader reads it with Babylon's plain functions.
+//!
+//! **A layer never drawn reads as lit.** WebGPU makes a texture zeroed, and depth 0 reads as shadow everywhere. On
+//! the frame `shadow.cascades` is made (`GraphState::history_valid` false), [`execute`] clears every layer the frame
+//! does not clear by drawing it (a layer left for want of room, one the plan restores or keeps) to the far depth
+//! ([`clear::clear_layers`], render passes labelled `shadows/clear/cascades`) and tells the plan to forget it. A
+//! restore from a saved array made since the save is skipped (it would copy zeros) and forgotten. The local pass
+//! does the same for `shadow.spot` (far depth) and `shadow.point` (the farthest distance).
+//!
 //! **Left to the host or to later work:** skinned and morphed casters are drawn in their bind pose (as the geometry
 //! pass draws them); a blended surface's depth prepass casters and a `SHADOW_MOVES` material are not drawn (the
 //! hybrid's rule: their shaders are the host's).
@@ -119,7 +140,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use render_abi::tables::{
-    batch_flags, cascade_flags, caster_key, gpu, material_flags, material_surface,
+    batch_flags, cascade_flags, caster_key, gpu, light_flags, material_flags, material_surface,
     mesh_index_format, mesh_vertex_layout, pass_kind, pass_name, shadow_target,
 };
 use render_abi::{
@@ -144,15 +165,21 @@ use crate::scene::handles::index_of;
 use crate::FrameContext;
 
 mod caster;
+mod clear;
 mod receiver;
 
+use render_plan::shadows as shadows_plan;
+
 use caster::GENERATION_SHIFT;
+pub(in crate::passes) use clear::{clear_layers, Cleared};
 use receiver::{CascadeRow, LightInputs};
 
 /// The pass's name: its graph passes', its labels' first part.
 const NAME: &str = keys::Pass::Shadows.name();
 /// The render pass, as the device labels it.
 const PASS_LABEL: &str = "shadows/casters/cascades";
+/// A new array's layer cleared with nothing drawn (`clear`), as the device labels it.
+const CLEAR_LABEL: &str = "shadows/clear/cascades";
 /// What a drawn layer is cleared to: the far depth (depth 0 to 1, tested less-or-equal).
 const CLEAR_DEPTH: f32 = 1.0;
 /// The bytes between two rows of a uniform buffer read at an offset (WebGPU's `minUniformBufferOffsetAlignment`).
@@ -271,6 +298,10 @@ pub struct ShadowsState {
     /// The layers whose rows `setup` left out of the graph this frame for want of room (the module's notes, "Room"),
     /// bit `n` layer `n`: what `execute` tells the plan to forget.
     deferred: u32,
+    /// The layers `shadow.cascades` has this frame (cascades and plain maps), 0 when `setup` declared nothing: on the
+    /// array's first frame `execute` clears every one the frame does not clear by drawing it (the module's notes,
+    /// "A layer never drawn").
+    layers: u32,
 }
 
 impl Default for ShadowsState {
@@ -296,6 +327,7 @@ impl Default for ShadowsState {
             instance_count: 0,
             commands: Vec::new(),
             deferred: 0,
+            layers: 0,
         }
     }
 }
@@ -345,6 +377,7 @@ struct Columns<'a> {
     light_filter: &'a [u8],
     light_params: &'a [[f32; 4]],
     light_source: &'a [f32],
+    light_flags: &'a [u16],
     batch_flags: &'a [u16],
     batch_mesh: &'a [u32],
     batch_material: &'a [u32],
@@ -435,6 +468,7 @@ fn columns(rows: &Rows) -> Columns<'_> {
             light_filter: lights.column(Light::shadow_filter),
             light_params: lights.column(Light::shadow_params),
             light_source: lights.column(Light::source_size),
+            light_flags: lights.column(Light::flags),
             batch_flags: batches.column(Batch::flags),
             batch_mesh: batches.column(Batch::mesh),
             batch_material: batches.column(Batch::material),
@@ -758,45 +792,72 @@ fn write_uniform(state: &mut ShadowsState, c: &Columns<'_>, view: usize) -> u32 
     row
 }
 
-/// The receiver's values: a slot a cascaded light, in cascade view row order.
-fn fill_receiver(state: &mut ShadowsState, c: &Columns<'_>, frame: &FrameContext, map_size: u32) {
+/// The receiver's values: a slot a shadowed sun (a cascaded light's consecutive cascade rows, or a plain map's one row:
+/// its layer at `plain_first` or past it), in cascade view row order, but the frame's main light (`light_flags::MAIN`)
+/// first, so the sun the colour pass shadows always has a slot.
+fn fill_receiver(
+    state: &mut ShadowsState,
+    c: &Columns<'_>,
+    frame: &FrameContext,
+    map_size: u32,
+    plain_first: u32,
+) {
     let settings = &frame.settings;
+    let main = |light: u32| {
+        c.light_flags
+            .get(light as usize)
+            .is_some_and(|f| f & light_flags::MAIN != 0)
+    };
+    let plain = |view: usize| u32::from(c.view_layer[view]) >= plain_first;
     let mut count = 0usize;
-    let mut view = 0usize;
-    while view < c.view_light.len() && count < SHADOW_LIGHTS {
-        if !is_cascade(c, view) {
-            view += 1;
-            continue;
-        }
-        let light = c.view_light[view];
-        let mut rows = [CascadeRow::default(); SHADOW_CASCADES];
-        let mut cascades = 0usize;
-        let first = view;
-        while view < c.view_light.len() && c.view_light[view] == light && is_cascade(c, view) {
-            if cascades < SHADOW_CASCADES {
-                rows[cascades] = CascadeRow {
-                    view_projection: c.view_projection[view],
-                    split: c.view_split[view],
-                    min_z: c.view_min_z[view],
-                    max_z: c.view_max_z[view],
-                };
-                cascades += 1;
+    // the main light's slot, then the others'
+    for mains in [true, false] {
+        let mut view = 0usize;
+        while view < c.view_light.len() && count < SHADOW_LIGHTS {
+            if !is_cascade(c, view) {
+                view += 1;
+                continue;
             }
-            view += 1;
+            let light = c.view_light[view];
+            let first = view;
+            let is_plain = plain(first);
+            let mut rows = [CascadeRow::default(); SHADOW_CASCADES];
+            let mut cascades = 0usize;
+            while view < c.view_light.len()
+                && c.view_light[view] == light
+                && is_cascade(c, view)
+                && plain(view) == is_plain
+                && !(is_plain && view > first)
+            {
+                if cascades < SHADOW_CASCADES {
+                    rows[cascades] = CascadeRow {
+                        view_projection: c.view_projection[view],
+                        split: c.view_split[view],
+                        min_z: c.view_min_z[view],
+                        max_z: c.view_max_z[view],
+                    };
+                    cascades += 1;
+                }
+                view += 1;
+            }
+            if main(light) != mains {
+                continue;
+            }
+            let at = light as usize;
+            let inputs = LightInputs {
+                row: light,
+                filter: c.light_filter.get(at).copied().unwrap_or(0),
+                softness: c.light_params.get(at).map_or(0.0, |params| params[2]),
+                source_size: c.light_source.get(at).copied().unwrap_or(0.0),
+                tier_flags: settings.tier_flags,
+                cascade_blend: settings.cascade_blend,
+                map_size,
+                first_layer: u32::from(c.view_layer[first]),
+                plain: is_plain,
+            };
+            state.receiver.lights[count] = receiver::light_values(&inputs, &rows[..cascades]);
+            count += 1;
         }
-        let at = light as usize;
-        let inputs = LightInputs {
-            row: light,
-            filter: c.light_filter.get(at).copied().unwrap_or(0),
-            softness: c.light_params.get(at).map_or(0.0, |params| params[2]),
-            source_size: c.light_source.get(at).copied().unwrap_or(0.0),
-            tier_flags: settings.tier_flags,
-            cascade_blend: settings.cascade_blend,
-            map_size,
-            first_layer: u32::from(c.view_layer[first]),
-        };
-        state.receiver.lights[count] = receiver::light_values(&inputs, &rows[..cascades]);
-        count += 1;
     }
     state.receiver.count = count as u32;
 }
@@ -822,6 +883,7 @@ pub fn setup(
     state.instance_count = 0;
     state.receiver = ShadowsInputs::default();
     state.deferred = 0;
+    state.layers = 0;
     let rows = Rows::of(frame);
     let c = columns(&rows);
     let ours = (0..c.pass_kind.len()).any(|row| is_ours(&c, row));
@@ -831,21 +893,29 @@ pub fn setup(
         return;
     }
 
-    // The arrays: a layer a cascade of every cascaded light the tier allows, at the largest map of the frame.
+    // The arrays: a layer a cascade of every cascaded light the tier allows (none on a tier of one cascade), then a
+    // layer a plain map the frame has, at the largest map of the frame.
     let settings = &frame.settings;
     let lights = u32::from(settings.cascaded_lights).clamp(1, names::MAX_CASCADED_LIGHTS);
     let cascades = u32::from(settings.shadow_cascades).clamp(1, names::MAX_CASCADES);
-    let layers = lights * cascades;
+    let cascade_layers = shadows_plan::cascade_layers(settings);
+    let mut layers = cascade_layers;
     let mut map_size = names::cascade_size(1 << settings.shadow_map_log2.min(LARGEST_LOG2));
     for view in 0..c.view_map_size.len() {
         if is_cascade(&c, view) {
             map_size = map_size.max(u32::from(c.view_map_size[view]).min(1 << LARGEST_LOG2));
+            let layer = u32::from(c.view_layer[view]);
+            if layer >= cascade_layers && layer < cascade_layers + PLAIN_MOST {
+                layers = layers.max(layer + 1);
+            }
         }
     }
     let arrays = (
-        names::shadow_cascades(map_size, lights, cascades),
-        names::shadow_cascades_saved(map_size, layers),
+        names::shadow_cascades_with_plain(map_size, cascade_layers, layers - cascade_layers),
+        names::shadow_cascades_saved(map_size, cascade_layers),
     );
+    // the saved array only where there are cascades to save (a tier of one cascade has none)
+    let saves = cascade_layers != 0;
 
     // The instances the cascade rows draw, uploaded once.
     let spans = frame.casters.spans();
@@ -869,7 +939,7 @@ pub fn setup(
     // The room (the module's notes): whole layers, nearest cascades and the main light first, as many as fit.
     let mut wanted = [0u8; LAYERS];
     for row in 0..c.pass_kind.len() {
-        if let Some(target) = performed(&c, row, layers) {
+        if let Some(target) = performed(&c, row, layers, cascade_layers) {
             wanted[target as usize] = wanted[target as usize].saturating_add(1);
         }
     }
@@ -883,15 +953,26 @@ pub fn setup(
     };
     let (chosen, deferred) = choose_layers(
         &wanted,
-        lights as usize,
+        if cascade_layers == 0 {
+            0
+        } else {
+            lights as usize
+        },
         cascades as usize,
+        cascade_layers as usize..layers as usize,
         room.saturating_sub(local_share),
     );
     state.deferred = deferred;
 
+    let declare = |builder: &mut graph::PassBuilder<'_>| {
+        builder.create(names::SHADOW_CASCADES, arrays.0);
+        if saves {
+            builder.create(names::SHADOW_CASCADES_SAVED, arrays.1);
+        }
+    };
     let mut created = false;
     for row in 0..c.pass_kind.len() {
-        let Some(target) = performed(&c, row, layers) else {
+        let Some(target) = performed(&c, row, layers, cascade_layers) else {
             continue;
         };
         let bit = layer_bit(target as u16);
@@ -907,9 +988,7 @@ pub fn setup(
         let view = c.pass_view[row] as usize;
         let mut builder = graph.add_pass(NAME);
         if !created {
-            builder
-                .create(names::SHADOW_CASCADES, arrays.0)
-                .create(names::SHADOW_CASCADES_SAVED, arrays.1);
+            declare(&mut builder);
             created = true;
         }
         builder.phase(Phase::Shadows);
@@ -968,13 +1047,12 @@ pub fn setup(
     }
     if !created {
         // every cascade kept whole: the arrays are made, nothing is drawn, and what they hold survives
-        graph
-            .add_pass(NAME)
-            .create(names::SHADOW_CASCADES, arrays.0)
-            .create(names::SHADOW_CASCADES_SAVED, arrays.1)
-            .phase(Phase::Shadows);
+        let mut builder = graph.add_pass(NAME);
+        declare(&mut builder);
+        builder.phase(Phase::Shadows);
     }
-    fill_receiver(state, &c, frame, map_size);
+    state.layers = layers;
+    fill_receiver(state, &c, frame, map_size, cascade_layers);
 }
 
 /// Makes the pass's layouts on `frame`'s device the first time it draws there (a new generation, whose keys `setup`
@@ -1288,11 +1366,43 @@ pub fn execute<D: Device>(state: &mut ShadowsState, frame: &mut CoreFrame<'_, D>
     if deferred != 0 {
         frame.frame.shadow_plan.forget_layers(deferred);
     }
-    if state.steps.is_empty() {
-        return Status::Ok;
-    }
     let mut forget = 0u32;
+    // a layer never drawn reads as lit (`clear`): on the array's first frame, every layer this frame does not clear by
+    // drawing it is cleared to the far depth, and forgotten
+    let layers = state.layers.min(LAYERS as u32);
+    let cleared = if layers != 0 && !frame.graph.history_valid(names::SHADOW_CASCADES) {
+        let mut drawn = 0u32;
+        for step in &state.steps {
+            if step.kept == Kept::Drawn {
+                drawn |= layer_bit(step.layer);
+            }
+        }
+        let undrawn = ((1u64 << layers) - 1) as u32 & !drawn;
+        forget |= undrawn;
+        clear_layers(
+            frame,
+            names::SHADOW_CASCADES,
+            layers,
+            |layer| undrawn & layer_bit(layer as u16) != 0,
+            CLEAR_LABEL,
+            Label::new(NAME, "clear", "cascades"),
+            Cleared::Depth(CLEAR_DEPTH),
+        )
+    } else {
+        Status::Ok
+    };
+    if state.steps.is_empty() {
+        if forget != 0 {
+            frame.frame.shadow_plan.forget_layers(forget);
+        }
+        return cleared;
+    }
     let status = perform(state, frame, &mut forget);
+    let status = if cleared != Status::Ok {
+        cleared
+    } else {
+        status
+    };
     if status != Status::Ok {
         // a refused device: nothing the frame drew or restored is counted on
         for step in &state.steps {
@@ -1307,24 +1417,30 @@ pub fn execute<D: Device>(state: &mut ShadowsState, frame: &mut CoreFrame<'_, D>
     status
 }
 
-/// Layer `layer`'s bit in a mask of `shadow.cascades`' layers (at most 16 of them).
+/// Layer `layer`'s bit in a mask of `shadow.cascades`' layers (at most [`LAYERS`] of them).
 fn layer_bit(layer: u16) -> u32 {
     1u32.checked_shl(u32::from(layer)).unwrap_or(0)
 }
 
-/// The layers `shadow.cascades` has at most: a cascade each of every cascaded light.
-const LAYERS: usize = (names::MAX_CASCADED_LIGHTS * names::MAX_CASCADES) as usize;
+/// The plain directional maps a frame has at most (`render_plan::shadows::PLAIN_MAPS_MOST`).
+const PLAIN_MOST: u32 = shadows_plan::PLAIN_MAPS_MOST as u32;
 
-/// Pass row `row`'s layer of `shadow.cascades` (of `layers`) when the pass performs it (the module's notes, "Which
-/// rows"): one of its kinds, inside the arrays, a cascade's view a cascade that is not reverse-Z.
-fn performed(c: &Columns<'_>, row: usize, layers: u32) -> Option<u32> {
+/// The layers `shadow.cascades` has at most: a cascade each of every cascaded light, then the plain maps.
+const LAYERS: usize = (names::MAX_CASCADED_LIGHTS * names::MAX_CASCADES + PLAIN_MOST) as usize;
+
+/// Pass row `row`'s layer of `shadow.cascades` (of `layers`, the first `cascade_layers` the cascades') when the pass
+/// performs it (the module's notes, "Which rows"): one of its kinds, inside the arrays (a save or a restore inside the
+/// cascades' layers: a plain map has no save), a cascade's view a cascade that is not reverse-Z.
+fn performed(c: &Columns<'_>, row: usize, layers: u32, cascade_layers: u32) -> Option<u32> {
     if !is_ours(c, row) {
         return None;
     }
     let kind = c.pass_kind[row];
     let target = u32::from(c.pass_target_layer[row]);
     let source = u32::from(c.pass_source_layer[row]);
-    if target >= layers || (kind != pass_kind::CASCADE && source >= layers) {
+    if target >= layers
+        || (kind != pass_kind::CASCADE && (source >= cascade_layers || target >= cascade_layers))
+    {
         return None;
     }
     let view = c.pass_view[row] as usize;
@@ -1345,23 +1461,28 @@ pub(super) fn passes_after_shadows(graph: &GraphState, frame: &FrameContext) -> 
 
 /// The layers whose rows the frame declares, and those it leaves for a later frame, each a mask (bit `n` layer `n`),
 /// from `wanted` (the rows each layer has this frame; 0: none) and `room` graph passes: whole layers, the nearest
-/// cascade of every light first (in slot order: the main light first), then the next cascade of each, a layer taken
-/// whenever its rows still fit.
-fn choose_layers(wanted: &[u8; LAYERS], lights: usize, cascades: usize, room: usize) -> (u32, u32) {
+/// cascade of every light first (in slot order: the main light first), then the next cascade of each, then the plain
+/// maps' layers (`plain`, the main light's first), a layer taken whenever its rows still fit.
+fn choose_layers(
+    wanted: &[u8; LAYERS],
+    lights: usize,
+    cascades: usize,
+    plain: core::ops::Range<usize>,
+    room: usize,
+) -> (u32, u32) {
     let (mut chosen, mut deferred, mut taken) = (0u32, 0u32, 0usize);
-    for cascade in 0..cascades {
-        for slot in 0..lights {
-            let layer = slot * cascades + cascade;
-            let rows = usize::from(wanted.get(layer).copied().unwrap_or(0));
-            if rows == 0 {
-                continue;
-            }
-            if taken + rows <= room {
-                taken += rows;
-                chosen |= layer_bit(layer as u16);
-            } else {
-                deferred |= layer_bit(layer as u16);
-            }
+    let cascade_layers =
+        (0..cascades).flat_map(|cascade| (0..lights).map(move |slot| slot * cascades + cascade));
+    for layer in cascade_layers.chain(plain) {
+        let rows = usize::from(wanted.get(layer).copied().unwrap_or(0));
+        if rows == 0 {
+            continue;
+        }
+        if taken + rows <= room {
+            taken += rows;
+            chosen |= layer_bit(layer as u16);
+        } else {
+            deferred |= layer_bit(layer as u16);
         }
     }
     (chosen, deferred)
@@ -1400,7 +1521,9 @@ fn perform<D: Device>(
         let step = state.steps[at];
         if step.copy {
             if step.kept == Kept::Restored && !saved_held {
+                // the saved array was made since the save (zeroed): copied, it would read as shadow everywhere
                 *forget |= layer_bit(step.layer);
+                continue;
             }
             if let Err(error) = graph::copy(frame.graph, step.pass, frame.device, encoder) {
                 result = Err(error);
@@ -1670,22 +1793,22 @@ mod tests {
         // restore with its save (three rows): 18 rows in 10 passes of room
         let mut wanted = [1u8; LAYERS];
         wanted[0] = 3;
-        let (chosen, deferred) = choose_layers(&wanted, 4, 4, 10);
+        let (chosen, deferred) = choose_layers(&wanted, 4, 4, 16..16, 10);
         // the nearest cascade of each light (layers 0, 4, 8, 12: 6 rows), then the next of each (1, 5, 9, 13: 4 rows)
         let nearest_two = 0b0011_0011_0011_0011;
         assert_eq!(chosen, nearest_two);
         assert_eq!(deferred, 0xFFFF & !nearest_two);
         // a layer that does not fit is passed over whole, and a later one that does is still taken
-        let (chosen, deferred) = choose_layers(&wanted, 4, 4, 2);
+        let (chosen, deferred) = choose_layers(&wanted, 4, 4, 16..16, 2);
         assert_eq!(
             (chosen, deferred),
             (0b0001_0001_0000, 0xFFFF & !0b0001_0001_0000)
         );
         // a layer with no row is neither
         let none = [0u8; LAYERS];
-        assert_eq!(choose_layers(&none, 4, 4, 0), (0, 0));
+        assert_eq!(choose_layers(&none, 4, 4, 16..16, 0), (0, 0));
         // room for all: all
-        assert_eq!(choose_layers(&wanted, 4, 4, 18), (0xFFFF, 0));
+        assert_eq!(choose_layers(&wanted, 4, 4, 16..16, 18), (0xFFFF, 0));
     }
 
     #[test]

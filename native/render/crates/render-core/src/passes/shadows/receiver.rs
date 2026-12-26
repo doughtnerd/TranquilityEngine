@@ -57,6 +57,9 @@ pub(super) struct LightInputs {
     pub map_size: u32,
     /// The layer of the light's first cascade in `shadow.cascades`.
     pub first_layer: u32,
+    /// A plain directional map (task C18): one row, read by Babylon's `ShadowGenerator` receiver (`bindShadowLight`
+    /// hands it the same `shadowsInfo` and `depthValues`; its one matrix is `lightMatrix`).
+    pub plain: bool,
 }
 
 /// The engine's default share of a cascade blended into the next (`shadowPasses.ts`: `cascadeBlendPercentage` 0.1).
@@ -168,6 +171,7 @@ pub(super) fn light_values(light: &LightInputs, cascades: &[CascadeRow]) -> Shad
     out.filter = u32::from(soft);
     out.kernel = if soft { 1 } else { kernel(light.softness) };
     out.light = light.row;
+    out.plain = u32::from(light.plain);
     out
 }
 
@@ -244,6 +248,7 @@ mod tests {
             cascade_blend: 0.1,
             map_size: 2048,
             first_layer: 4,
+            plain: false,
         };
         let rows = [
             CascadeRow {

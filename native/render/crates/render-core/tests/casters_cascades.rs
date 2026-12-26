@@ -300,6 +300,44 @@ fn a_pass_takes_the_still_casters_or_the_moving_ones() {
 }
 
 #[test]
+fn a_still_pass_tests_the_box_planes_alone_and_the_others_the_shadowed_sides_too() {
+    // task C18: the plan writes the camera's shadowed sides after a cascade's six box planes; Babylon's
+    // `cascadeCasterList` tests them unless `which` is "still" (`shadowPasses.ts`)
+    let mut host = Host::new(capacities(16, 4, 16, 32, 64));
+    host.settle = 3;
+    let mut planes = Vec::new();
+    for _ in 0..6 {
+        // six box planes that keep everything here
+        planes.extend_from_slice(&[1.0, 0.0, 0.0, 1000.0]);
+    }
+    // a side: the boxes reaching x <= 4.6
+    planes.extend_from_slice(&[-1.0, 0.0, 0.0, 4.6]);
+    host.cascades = vec![Cascade {
+        planes,
+        size: [0.0; 4],
+    }];
+    let all = host.cascade_pass(0, pass_which::ALL, 0);
+    let still = host.cascade_pass(0, pass_which::STILL, 0);
+    let moving = host.cascade_pass(0, pass_which::MOVING, 0);
+    host.begin();
+    let batch = host.plain_batch(cube(0.5));
+    let casters: Vec<u32> = (0..7)
+        .map(|i| host.caster(batch, translation(i as f32, 0.0, 0.0), 0))
+        .collect();
+    let near = host.caster(batch, translation(1.0, 3.0, 0.0), drawable_flags::SKINNED);
+    let far = host.caster(batch, translation(6.0, 3.0, 0.0), drawable_flags::SKINNED);
+    host.run();
+    let rows = |handles: &[u32]| handles.iter().map(|&h| row(h) as u32).collect::<Vec<_>>();
+    // the still pass keeps the still casters past the side, the others leave out what is past it
+    assert_eq!(host.drawn(still), rows(&casters));
+    assert_eq!(host.drawn(moving), rows(&[near]));
+    let mut inside = casters[..6].to_vec();
+    inside.push(near);
+    assert_eq!(host.drawn(all), rows(&inside));
+    let _ = far;
+}
+
+#[test]
 fn the_clusters_flag_leaves_out_the_drawables_drawn_through_clusters() {
     let mut host = Host::new(capacities(16, 4, 16, 32, 64));
     host.cascades = vec![everything()];
@@ -358,7 +396,10 @@ fn a_batch_the_host_casts_gives_a_cascade_none_of_its_instances() {
     host.begin();
     host.set_batch_flags(given, 0);
     host.run();
-    assert_eq!(host.drawn(all), [row(a) as u32, row(c) as u32, row(b) as u32]);
+    assert_eq!(
+        host.drawn(all),
+        [row(a) as u32, row(c) as u32, row(b) as u32]
+    );
 }
 
 #[test]

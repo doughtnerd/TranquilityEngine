@@ -476,6 +476,17 @@ fn pack_shadows_writes_every_byte_where_the_offsets_say() {
     // the slots it was not given are zero, every byte
     assert!(out[shadows_offset::LIGHTS..base].iter().all(|&b| b == 0));
     assert!(out[base + SHADOW_LIGHT_BYTES..].iter().all(|&b| b == 0));
+
+    // a plain map's slot (task C18): `light.y` 1
+    let mut plain = inputs;
+    plain.lights[1].plain = 1;
+    let mut out = [0xAA_u8; SHADOWS_BYTES];
+    pack_shadows(&plain, &mut out);
+    let u = |at: usize| u32::from_le_bytes(out[at..at + 4].try_into().unwrap());
+    assert_eq!(
+        [0, 4, 8, 12].map(|k| u(base + shadows_offset::LIGHT + k)),
+        [7, 1, 0, 0]
+    );
 }
 
 #[test]
