@@ -1,33 +1,14 @@
-The reference harness, the core frame against Babylon's (task F6): 2026-12-26T10:46:43.107Z
+The reference harness, the core frame against Babylon's (task F6): 2026-12-26T11:01:30.275Z
 sample shadows3d; build C:\Users\chris\AppData\Local\Temp\claude\s\888978596943\scratchpad\exp-shadows3d; browser msedge 159.0.4402.78; page 1280x720
 held: the default World starts paused (bootstrap.worlds[0].timeScale 0): Time.time is 0 in every frame; the tier "Harness" is the default (no anti-aliasing, shadows, GI, dynamic resolution, crossfade, volumetrics or occlusion culling); the tier "HarnessShadows" is added for the shadows set (shadow maps medium, 4 cascade(s) over 40 m, PCF, no virtual shadow maps)
 arms: babylon 2 load(s), Graphics.quality HarnessShadows, renderCore extraction=false casterFeed=false cascades=false frame=false worker=false; core 2 load(s), Graphics.quality HarnessShadows, renderCore extraction=false casterFeed=false cascades=false frame=true worker=false
 stations: scene, yaw15; sets: shadows, colour; 2 capture(s) a station and set in each load; 120 presented frames held before a set's first capture, 30 between captures
+[myco] warnings, Babylon's side: none
+[myco] warnings, the core's side: "[myco] the core frame does not draw point and spot lights yet (task D9′); drawn without it." (2x, load 0, 1); "[myco] the core frame does not draw shadows from spot and point lights yet (task C7a); drawn without it." (2x, load 0, 1)
 
-scene held: NO, it differs between captures:
-  babylon load 0 colour capture 0 at scene: 4 mesh renderer pose(s) differ from the first capture's
-  babylon load 0 colour capture 1 at scene: 4 mesh renderer pose(s) differ from the first capture's
-  core load 0 colour capture 0 at scene: 4 mesh renderer pose(s) differ from the first capture's
-  core load 0 colour capture 1 at scene: 4 mesh renderer pose(s) differ from the first capture's
-  babylon load 1 colour capture 0 at scene: 4 mesh renderer pose(s) differ from the first capture's
-  babylon load 1 colour capture 1 at scene: 4 mesh renderer pose(s) differ from the first capture's
-  core load 1 colour capture 0 at scene: 4 mesh renderer pose(s) differ from the first capture's
-  core load 1 colour capture 1 at scene: 4 mesh renderer pose(s) differ from the first capture's
-  babylon load 0 colour capture 0 at yaw15: 4 mesh renderer pose(s) differ from the first capture's
-  babylon load 0 colour capture 1 at yaw15: 4 mesh renderer pose(s) differ from the first capture's
-  core load 0 colour capture 0 at yaw15: 4 mesh renderer pose(s) differ from the first capture's
-  core load 0 colour capture 1 at yaw15: 4 mesh renderer pose(s) differ from the first capture's
-  babylon load 1 colour capture 0 at yaw15: 4 mesh renderer pose(s) differ from the first capture's
-  babylon load 1 colour capture 1 at yaw15: 4 mesh renderer pose(s) differ from the first capture's
-  core load 1 colour capture 0 at yaw15: 4 mesh renderer pose(s) differ from the first capture's
-  core load 1 colour capture 1 at yaw15: 4 mesh renderer pose(s) differ from the first capture's
+scene held: the same clock, camera poses and mesh renderer poses in every capture of a station
 noise floor near zero: yes, Babylon against Babylon is within §10.2 (i) at every target it made
-capture note: core shadows: surface.shadow.spot: drawn in no render pass of the capture; read after the frame
-capture note: core shadows: surface.shadow.point: drawn in no render pass of the capture; read after the frame
-capture note: core shadows: core: shadow.cascades has 16 layer(s) for 1 cascaded sun(s) at 4 cascade(s) each
-capture note: core shadows: surface.shadow.cascades.saved: drawn in no render pass of the capture; read after the frame
-capture note: core shadows: surface.shadow.point.saved: drawn in no render pass of the capture; read after the frame
-360 target file(s) of later captures deleted once compared (--keep-targets keeps them)
+408 target file(s) of later captures deleted once compared (--keep-targets keeps them)
 
 scene / shadows / camera 0 (the core: shares the surface's targets):
   scene_colour: ABOVE THE NOISE FLOOR
@@ -124,9 +105,85 @@ scene@restore / shadows / camera 0 (the core: shares the surface's targets):
     core vs core:       mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (1 pair)
     difference image:   diff/scene@restore.shadows.cam0.canvas.png
 
+scene@restore#2 / shadows / camera 0 (the core: shares the surface's targets):
+  scene_colour: ABOVE THE NOISE FLOOR
+    core vs Babylon:    mean 3.80e-5, max 0.1292, 0.6165 % over 1.00e-5 (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1.00e-5 (1 pair)
+    core vs core:       mean 0, max 0, 0 % over 1.00e-5 (1 pair)
+    difference image:   diff/scene@restore#2.shadows.cam0.scene_colour.png
+  finish: ABOVE THE NOISE FLOOR
+    core vs Babylon:    mean 0.0144, max 77, 0.0724 % over 1, picture MAE 0.0192 levels and 0.0669 % over 8 (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (1 pair)
+    core vs core:       mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (1 pair)
+    difference image:   diff/scene@restore#2.shadows.cam0.finish.png
+    note: Babylon's is bgra8unorm, the core's rgba8unorm
+    note: Babylon drew no finish texture: its canvas at the camera's rectangle stands for it
+  canvas: ABOVE THE NOISE FLOOR
+    core vs Babylon:    mean 0.0144, max 77, 0.0724 % over 1, picture MAE 0.0192 levels and 0.0669 % over 8 (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (1 pair)
+    core vs core:       mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (1 pair)
+    difference image:   diff/scene@restore#2.shadows.cam0.canvas.png
+
+scene@restore#3 / shadows / camera 0 (the core: shares the surface's targets):
+  scene_colour: ABOVE THE NOISE FLOOR
+    core vs Babylon:    mean 3.80e-5, max 0.1292, 0.615 % over 1.00e-5 (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1.00e-5 (1 pair)
+    core vs core:       mean 0, max 0, 0 % over 1.00e-5 (1 pair)
+    difference image:   diff/scene@restore#3.shadows.cam0.scene_colour.png
+  finish: ABOVE THE NOISE FLOOR
+    core vs Babylon:    mean 0.0144, max 77, 0.0724 % over 1, picture MAE 0.0192 levels and 0.0669 % over 8 (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (1 pair)
+    core vs core:       mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (1 pair)
+    difference image:   diff/scene@restore#3.shadows.cam0.finish.png
+    note: Babylon's is bgra8unorm, the core's rgba8unorm
+    note: Babylon drew no finish texture: its canvas at the camera's rectangle stands for it
+  canvas: ABOVE THE NOISE FLOOR
+    core vs Babylon:    mean 0.0144, max 77, 0.0724 % over 1, picture MAE 0.0192 levels and 0.0669 % over 8 (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (1 pair)
+    core vs core:       mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (1 pair)
+    difference image:   diff/scene@restore#3.shadows.cam0.canvas.png
+
+scene@next / shadows / camera 0 (the core: shares the surface's targets):
+  scene_colour: ABOVE THE NOISE FLOOR
+    core vs Babylon:    mean 3.80e-5, max 0.1292, 0.6136 % over 1.00e-5 (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1.00e-5 (1 pair)
+    core vs core:       mean 0, max 0, 0 % over 1.00e-5 (1 pair)
+    difference image:   diff/scene@next.shadows.cam0.scene_colour.png
+  finish: ABOVE THE NOISE FLOOR
+    core vs Babylon:    mean 0.0144, max 77, 0.0724 % over 1, picture MAE 0.0192 levels and 0.0669 % over 8 (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (1 pair)
+    core vs core:       mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (1 pair)
+    difference image:   diff/scene@next.shadows.cam0.finish.png
+    note: Babylon's is bgra8unorm, the core's rgba8unorm
+    note: Babylon drew no finish texture: its canvas at the camera's rectangle stands for it
+  canvas: ABOVE THE NOISE FLOOR
+    core vs Babylon:    mean 0.0144, max 77, 0.0724 % over 1, picture MAE 0.0192 levels and 0.0669 % over 8 (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (1 pair)
+    core vs core:       mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (1 pair)
+    difference image:   diff/scene@next.shadows.cam0.canvas.png
+
+scene@still / shadows / camera 0 (the core: shares the surface's targets):
+  scene_colour: ABOVE THE NOISE FLOOR
+    core vs Babylon:    mean 3.80e-5, max 0.1292, 0.6136 % over 1.00e-5 (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1.00e-5 (1 pair)
+    core vs core:       mean 0, max 0, 0 % over 1.00e-5 (1 pair)
+    difference image:   diff/scene@still.shadows.cam0.scene_colour.png
+  finish: ABOVE THE NOISE FLOOR
+    core vs Babylon:    mean 0.0144, max 77, 0.0724 % over 1, picture MAE 0.0192 levels and 0.0669 % over 8 (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (1 pair)
+    core vs core:       mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (1 pair)
+    difference image:   diff/scene@still.shadows.cam0.finish.png
+    note: Babylon's is bgra8unorm, the core's rgba8unorm
+    note: Babylon drew no finish texture: its canvas at the camera's rectangle stands for it
+  canvas: ABOVE THE NOISE FLOOR
+    core vs Babylon:    mean 0.0144, max 77, 0.0724 % over 1, picture MAE 0.0192 levels and 0.0669 % over 8 (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (1 pair)
+    core vs core:       mean 0, max 0, 0 % over 1, picture MAE 0 levels and 0 % over 8 (1 pair)
+    difference image:   diff/scene@still.shadows.cam0.canvas.png
+
 scene@settled / shadows / camera 0 (the core: shares the surface's targets):
   scene_colour: ABOVE THE NOISE FLOOR
-    core vs Babylon:    mean 3.80e-5, max 0.1292, 0.6146 % over 1.00e-5 (2 pairs)
+    core vs Babylon:    mean 3.80e-5, max 0.1292, 0.6136 % over 1.00e-5 (2 pairs)
     Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1.00e-5 (1 pair)
     core vs core:       mean 0, max 0, 0 % over 1.00e-5 (1 pair)
     difference image:   diff/scene@settled.shadows.cam0.scene_colour.png
@@ -145,7 +202,7 @@ scene@settled / shadows / camera 0 (the core: shares the surface's targets):
 
 scene / colour / camera 0 (the core: shares the surface's targets):
   scene_colour: ABOVE THE NOISE FLOOR
-    core vs Babylon:    mean 3.80e-5, max 0.1292, 0.6137 % over 1.00e-5 (2 pairs)
+    core vs Babylon:    mean 3.80e-5, max 0.1292, 0.6121 % over 1.00e-5 (2 pairs)
     Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1.00e-5 (1 pair); across loads mean 0, max 0, 0 % over 1.00e-5 (2 pairs)
     core vs core:       mean 0, max 0, 0 % over 1.00e-5 (3 pairs)
     difference image:   diff/scene.colour.cam0.scene_colour.png
@@ -164,7 +221,7 @@ scene / colour / camera 0 (the core: shares the surface's targets):
 
 yaw15 / colour / camera 0 (the core: shares the surface's targets):
   scene_colour: ABOVE THE NOISE FLOOR
-    core vs Babylon:    mean 3.66e-5, max 0.1292, 0.6195 % over 1.00e-5 (2 pairs)
+    core vs Babylon:    mean 3.66e-5, max 0.1292, 0.6177 % over 1.00e-5 (2 pairs)
     Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1.00e-5 (1 pair); across loads mean 0, max 0, 0 % over 1.00e-5 (2 pairs)
     core vs core:       mean 0, max 0, 0 % over 1.00e-5 (3 pairs)
     difference image:   diff/yaw15.colour.cam0.scene_colour.png
@@ -182,677 +239,929 @@ yaw15 / colour / camera 0 (the core: shares the surface's targets):
     difference image:   diff/yaw15.colour.cam0.canvas.png
 
 scene / shadows / shadow maps:
-  shadow.cascades/Sun/cascade0: ABOVE THE NOISE FLOOR
-    core vs Babylon:    mean 5.73e-3, max 0.4708, 1.9955 % over 1.00e-5, depth 7.90e+6 steps (2 pairs)
+  (every layer is read after its armed frame, as that frame left it; its passes say whether the frame drew it)
+  shadow.cascades/Sun/cascade0: EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (2 pairs)
     Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair); across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (2 pairs)
     core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (3 pairs)
     the layer this frame: Babylon load 0: left; load 0: left; load 1: left; load 1: left; the core load 0: left; load 0: left; load 1: left; load 1: left
     difference image:   diff/scene.shadows.shadow.cascades_Sun_cascade0.png
-    note: the images look upside down to each other even after the orientation rule (the mean difference halves or better with one flipped)
-  shadow.cascades/Sun/cascade1: ABOVE THE NOISE FLOOR
-    core vs Babylon:    mean 0.0115, max 0.5905, 3.6148 % over 1.00e-5, depth 9.91e+6 steps (2 pairs)
+  shadow.cascades/Sun/cascade1: EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (2 pairs)
     Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair); across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (2 pairs)
     core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (3 pairs)
     the layer this frame: Babylon load 0: left; load 0: left; load 1: left; load 1: left; the core load 0: left; load 0: left; load 1: left; load 1: left
     difference image:   diff/scene.shadows.shadow.cascades_Sun_cascade1.png
-    note: the images look upside down to each other even after the orientation rule (the mean difference halves or better with one flipped)
   shadow.cascades/Sun/cascade2: ABOVE THE NOISE FLOOR
-    core vs Babylon:    mean 0.0177, max 1, 3.1899 % over 1.00e-5, depth 1.68e+7 steps (2 pairs)
+    core vs Babylon:    mean 7.65e-4, max 0.7687, 0.1092 % over 1.00e-5, depth 1.29e+7 steps (2 pairs)
     Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair); across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (2 pairs)
     core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (3 pairs)
     the layer this frame: Babylon load 0: redrawn; load 0: redrawn; load 1: redrawn; load 1: redrawn; the core load 0: redrawn; load 0: redrawn; load 1: redrawn; load 1: redrawn
     difference image:   diff/scene.shadows.shadow.cascades_Sun_cascade2.png
-    note: the images look upside down to each other even after the orientation rule (the mean difference halves or better with one flipped)
   shadow.cascades/Sun/cascade3: ABOVE THE NOISE FLOOR
-    core vs Babylon:    mean 2.01e-3, max 0.8266, 0.5755 % over 1.00e-5, depth 1.39e+7 steps (2 pairs)
+    core vs Babylon:    mean 5.29e-5, max 0.5548, 0.0106 % over 1.00e-5, depth 9.31e+6 steps (2 pairs)
     Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair); across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (2 pairs)
     core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (3 pairs)
     the layer this frame: Babylon load 0: redrawn; load 0: redrawn; load 1: redrawn; load 1: redrawn; the core load 0: redrawn; load 0: redrawn; load 1: redrawn; load 1: redrawn
     difference image:   diff/scene.shadows.shadow.cascades_Sun_cascade3.png
-    note: the images look upside down to each other even after the orientation rule (the mean difference halves or better with one flipped)
-  shadow.cascades/Sun/cascade4: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
-    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (3 pairs)
-    the layer this frame: Babylon none; the core load 0: left; load 0: left; load 1: left; load 1: left
-  shadow.cascades/Sun/cascade5: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
-    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (3 pairs)
-    the layer this frame: Babylon none; the core load 0: left; load 0: left; load 1: left; load 1: left
-  shadow.cascades/Sun/cascade6: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
-    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (3 pairs)
-    the layer this frame: Babylon none; the core load 0: left; load 0: left; load 1: left; load 1: left
-  shadow.cascades/Sun/cascade7: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
-    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (3 pairs)
-    the layer this frame: Babylon none; the core load 0: left; load 0: left; load 1: left; load 1: left
-  shadow.cascades/Sun/cascade8: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
-    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (3 pairs)
-    the layer this frame: Babylon none; the core load 0: left; load 0: left; load 1: left; load 1: left
-  shadow.cascades/Sun/cascade9: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
-    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (3 pairs)
-    the layer this frame: Babylon none; the core load 0: left; load 0: left; load 1: left; load 1: left
-  shadow.cascades/Sun/cascade10: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
-    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (3 pairs)
-    the layer this frame: Babylon none; the core load 0: left; load 0: left; load 1: left; load 1: left
-  shadow.cascades/Sun/cascade11: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
-    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (3 pairs)
-    the layer this frame: Babylon none; the core load 0: left; load 0: left; load 1: left; load 1: left
-  shadow.cascades/Sun/cascade12: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
-    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (3 pairs)
-    the layer this frame: Babylon none; the core load 0: left; load 0: left; load 1: left; load 1: left
-  shadow.cascades/Sun/cascade13: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
-    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (3 pairs)
-    the layer this frame: Babylon none; the core load 0: left; load 0: left; load 1: left; load 1: left
-  shadow.cascades/Sun/cascade14: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
-    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (3 pairs)
-    the layer this frame: Babylon none; the core load 0: left; load 0: left; load 1: left; load 1: left
-  shadow.cascades/Sun/cascade15: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
-    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (3 pairs)
-    the layer this frame: Babylon none; the core load 0: left; load 0: left; load 1: left; load 1: left
   shadow.spot/Spot: ABOVE THE NOISE FLOOR
     core vs Babylon:    mean 1.48e-4, max 0.0102, 1.762 % over 1.00e-5, depth 1.71e+5 steps (2 pairs)
     Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair); across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (2 pairs)
     core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (3 pairs)
     the layer this frame: Babylon load 0: left; load 0: left; load 1: left; load 1: left; the core load 0: left; load 0: left; load 1: left; load 1: left
     difference image:   diff/scene.shadows.shadow.spot_Spot.png
-  shadow.point/Bulb/+x: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
+  shadow.point/Bulb/face0(+x): ABOVE THE NOISE FLOOR
+    core vs Babylon:    mean 0.0285, max 0.7024, 4.4693 % over 4.88e-4, depth 1438.5 steps (2 pairs)
+    Babylon vs Babylon: within a load mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair); across loads mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (2 pairs)
     core vs core:       mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (3 pairs)
-    the layer this frame: Babylon none; the core load 0: left; load 0: left; load 1: left; load 1: left
-  shadow.point/Bulb/-x: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
+    the layer this frame: Babylon load 0: left; load 0: left; load 1: left; load 1: left; the core load 0: left; load 0: left; load 1: left; load 1: left
+    difference image:   diff/scene.shadows.shadow.point_Bulb_face0(+x).png
+  shadow.point/Bulb/face1(-x): ABOVE THE NOISE FLOOR
+    core vs Babylon:    mean 0.0208, max 0.7175, 2.9846 % over 4.88e-4, depth 1469.5 steps (2 pairs)
+    Babylon vs Babylon: within a load mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair); across loads mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (2 pairs)
     core vs core:       mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (3 pairs)
-    the layer this frame: Babylon none; the core load 0: left; load 0: left; load 1: left; load 1: left
-  shadow.point/Bulb/+y: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
+    the layer this frame: Babylon load 0: left; load 0: left; load 1: left; load 1: left; the core load 0: left; load 0: left; load 1: left; load 1: left
+    difference image:   diff/scene.shadows.shadow.point_Bulb_face1(-x).png
+  shadow.point/Bulb/face2(-y): EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (2 pairs)
+    Babylon vs Babylon: within a load mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair); across loads mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (2 pairs)
     core vs core:       mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (3 pairs)
-    the layer this frame: Babylon none; the core load 0: left; load 0: left; load 1: left; load 1: left
-  shadow.point/Bulb/-y: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
+    the layer this frame: Babylon load 0: left; load 0: left; load 1: left; load 1: left; the core load 0: left; load 0: left; load 1: left; load 1: left
+    difference image:   diff/scene.shadows.shadow.point_Bulb_face2(-y).png
+  shadow.point/Bulb/face3(+y): ABOVE THE NOISE FLOOR
+    core vs Babylon:    mean 0.0267, max 0.7024, 3.8147 % over 4.88e-4, depth 1438.5 steps (2 pairs)
+    Babylon vs Babylon: within a load mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair); across loads mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (2 pairs)
     core vs core:       mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (3 pairs)
-    the layer this frame: Babylon none; the core load 0: left; load 0: left; load 1: left; load 1: left
-  shadow.point/Bulb/+z: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
+    the layer this frame: Babylon load 0: left; load 0: left; load 1: left; load 1: left; the core load 0: left; load 0: left; load 1: left; load 1: left
+    difference image:   diff/scene.shadows.shadow.point_Bulb_face3(+y).png
+  shadow.point/Bulb/face4(+z): ABOVE THE NOISE FLOOR
+    core vs Babylon:    mean 0.0419, max 0.7295, 5.9631 % over 4.88e-4, depth 1494 steps (2 pairs)
+    Babylon vs Babylon: within a load mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair); across loads mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (2 pairs)
     core vs core:       mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (3 pairs)
-    the layer this frame: Babylon none; the core load 0: left; load 0: left; load 1: left; load 1: left
-  shadow.point/Bulb/-z: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
+    the layer this frame: Babylon load 0: left; load 0: left; load 1: left; load 1: left; the core load 0: left; load 0: left; load 1: left; load 1: left
+    difference image:   diff/scene.shadows.shadow.point_Bulb_face4(+z).png
+  shadow.point/Bulb/face5(-z): ABOVE THE NOISE FLOOR
+    core vs Babylon:    mean 0.0267, max 0.7024, 3.8147 % over 4.88e-4, depth 1438.5 steps (2 pairs)
+    Babylon vs Babylon: within a load mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair); across loads mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (2 pairs)
     core vs core:       mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (3 pairs)
-    the layer this frame: Babylon none; the core load 0: left; load 0: left; load 1: left; load 1: left
+    the layer this frame: Babylon load 0: left; load 0: left; load 1: left; load 1: left; the core load 0: left; load 0: left; load 1: left; load 1: left
+    difference image:   diff/scene.shadows.shadow.point_Bulb_face5(-z).png
 
 yaw15 / shadows / shadow maps:
-  shadow.cascades/Sun/cascade0: ABOVE THE NOISE FLOOR
-    core vs Babylon:    mean 5.73e-3, max 0.4708, 1.9955 % over 1.00e-5, depth 7.90e+6 steps (2 pairs)
+  shadow.cascades/Sun/cascade0: EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (2 pairs)
     Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair); across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (2 pairs)
     core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (3 pairs)
     the layer this frame: Babylon load 0: left; load 0: left; load 1: left; load 1: left; the core load 0: left; load 0: left; load 1: left; load 1: left
     difference image:   diff/yaw15.shadows.shadow.cascades_Sun_cascade0.png
-    note: the images look upside down to each other even after the orientation rule (the mean difference halves or better with one flipped)
-  shadow.cascades/Sun/cascade1: ABOVE THE NOISE FLOOR
-    core vs Babylon:    mean 0.0115, max 0.5905, 3.6148 % over 1.00e-5, depth 9.91e+6 steps (2 pairs)
+  shadow.cascades/Sun/cascade1: EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (2 pairs)
     Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair); across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (2 pairs)
     core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (3 pairs)
     the layer this frame: Babylon load 0: left; load 0: left; load 1: left; load 1: left; the core load 0: left; load 0: left; load 1: left; load 1: left
     difference image:   diff/yaw15.shadows.shadow.cascades_Sun_cascade1.png
-    note: the images look upside down to each other even after the orientation rule (the mean difference halves or better with one flipped)
   shadow.cascades/Sun/cascade2: ABOVE THE NOISE FLOOR
-    core vs Babylon:    mean 0.0184, max 1, 3.2991 % over 1.00e-5, depth 1.68e+7 steps (2 pairs)
+    core vs Babylon:    mean 5.47e-9, max 5.36e-7, 0 % over 1.00e-5, depth 9 steps (2 pairs)
     Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair); across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (2 pairs)
     core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (3 pairs)
     the layer this frame: Babylon load 0: left; load 0: left; load 1: left; load 1: left; the core load 0: left; load 0: left; load 1: left; load 1: left
     difference image:   diff/yaw15.shadows.shadow.cascades_Sun_cascade2.png
-    note: the images look upside down to each other even after the orientation rule (the mean difference halves or better with one flipped)
   shadow.cascades/Sun/cascade3: ABOVE THE NOISE FLOOR
-    core vs Babylon:    mean 1.87e-3, max 0.8266, 0.5364 % over 1.00e-5, depth 1.39e+7 steps (2 pairs)
+    core vs Babylon:    mean 5.29e-5, max 0.5548, 0.0106 % over 1.00e-5, depth 9.31e+6 steps (2 pairs)
     Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair); across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (2 pairs)
     core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (3 pairs)
     the layer this frame: Babylon load 0: redrawn; load 0: redrawn; load 1: redrawn; load 1: redrawn; the core load 0: redrawn; load 0: redrawn; load 1: redrawn; load 1: redrawn
     difference image:   diff/yaw15.shadows.shadow.cascades_Sun_cascade3.png
-    note: the images look upside down to each other even after the orientation rule (the mean difference halves or better with one flipped)
-  shadow.cascades/Sun/cascade4: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
-    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (3 pairs)
-    the layer this frame: Babylon none; the core load 0: left; load 0: left; load 1: left; load 1: left
-  shadow.cascades/Sun/cascade5: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
-    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (3 pairs)
-    the layer this frame: Babylon none; the core load 0: left; load 0: left; load 1: left; load 1: left
-  shadow.cascades/Sun/cascade6: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
-    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (3 pairs)
-    the layer this frame: Babylon none; the core load 0: left; load 0: left; load 1: left; load 1: left
-  shadow.cascades/Sun/cascade7: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
-    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (3 pairs)
-    the layer this frame: Babylon none; the core load 0: left; load 0: left; load 1: left; load 1: left
-  shadow.cascades/Sun/cascade8: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
-    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (3 pairs)
-    the layer this frame: Babylon none; the core load 0: left; load 0: left; load 1: left; load 1: left
-  shadow.cascades/Sun/cascade9: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
-    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (3 pairs)
-    the layer this frame: Babylon none; the core load 0: left; load 0: left; load 1: left; load 1: left
-  shadow.cascades/Sun/cascade10: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
-    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (3 pairs)
-    the layer this frame: Babylon none; the core load 0: left; load 0: left; load 1: left; load 1: left
-  shadow.cascades/Sun/cascade11: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
-    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (3 pairs)
-    the layer this frame: Babylon none; the core load 0: left; load 0: left; load 1: left; load 1: left
-  shadow.cascades/Sun/cascade12: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
-    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (3 pairs)
-    the layer this frame: Babylon none; the core load 0: left; load 0: left; load 1: left; load 1: left
-  shadow.cascades/Sun/cascade13: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
-    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (3 pairs)
-    the layer this frame: Babylon none; the core load 0: left; load 0: left; load 1: left; load 1: left
-  shadow.cascades/Sun/cascade14: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
-    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (3 pairs)
-    the layer this frame: Babylon none; the core load 0: left; load 0: left; load 1: left; load 1: left
-  shadow.cascades/Sun/cascade15: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
-    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (3 pairs)
-    the layer this frame: Babylon none; the core load 0: left; load 0: left; load 1: left; load 1: left
   shadow.spot/Spot: ABOVE THE NOISE FLOOR
     core vs Babylon:    mean 1.48e-4, max 0.0102, 1.762 % over 1.00e-5, depth 1.71e+5 steps (2 pairs)
     Babylon vs Babylon: within a load mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair); across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (2 pairs)
     core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (3 pairs)
     the layer this frame: Babylon load 0: left; load 0: left; load 1: left; load 1: left; the core load 0: left; load 0: left; load 1: left; load 1: left
     difference image:   diff/yaw15.shadows.shadow.spot_Spot.png
-  shadow.point/Bulb/+x: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
+  shadow.point/Bulb/face0(+x): ABOVE THE NOISE FLOOR
+    core vs Babylon:    mean 0.0285, max 0.7024, 4.4693 % over 4.88e-4, depth 1438.5 steps (2 pairs)
+    Babylon vs Babylon: within a load mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair); across loads mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (2 pairs)
     core vs core:       mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (3 pairs)
-    the layer this frame: Babylon none; the core load 0: left; load 0: left; load 1: left; load 1: left
-  shadow.point/Bulb/-x: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
+    the layer this frame: Babylon load 0: left; load 0: left; load 1: left; load 1: left; the core load 0: left; load 0: left; load 1: left; load 1: left
+    difference image:   diff/yaw15.shadows.shadow.point_Bulb_face0(+x).png
+  shadow.point/Bulb/face1(-x): ABOVE THE NOISE FLOOR
+    core vs Babylon:    mean 0.0208, max 0.7175, 2.9846 % over 4.88e-4, depth 1469.5 steps (2 pairs)
+    Babylon vs Babylon: within a load mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair); across loads mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (2 pairs)
     core vs core:       mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (3 pairs)
-    the layer this frame: Babylon none; the core load 0: left; load 0: left; load 1: left; load 1: left
-  shadow.point/Bulb/+y: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
+    the layer this frame: Babylon load 0: left; load 0: left; load 1: left; load 1: left; the core load 0: left; load 0: left; load 1: left; load 1: left
+    difference image:   diff/yaw15.shadows.shadow.point_Bulb_face1(-x).png
+  shadow.point/Bulb/face2(-y): EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (2 pairs)
+    Babylon vs Babylon: within a load mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair); across loads mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (2 pairs)
     core vs core:       mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (3 pairs)
-    the layer this frame: Babylon none; the core load 0: left; load 0: left; load 1: left; load 1: left
-  shadow.point/Bulb/-y: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
+    the layer this frame: Babylon load 0: left; load 0: left; load 1: left; load 1: left; the core load 0: left; load 0: left; load 1: left; load 1: left
+    difference image:   diff/yaw15.shadows.shadow.point_Bulb_face2(-y).png
+  shadow.point/Bulb/face3(+y): ABOVE THE NOISE FLOOR
+    core vs Babylon:    mean 0.0267, max 0.7024, 3.8147 % over 4.88e-4, depth 1438.5 steps (2 pairs)
+    Babylon vs Babylon: within a load mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair); across loads mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (2 pairs)
     core vs core:       mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (3 pairs)
-    the layer this frame: Babylon none; the core load 0: left; load 0: left; load 1: left; load 1: left
-  shadow.point/Bulb/+z: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
+    the layer this frame: Babylon load 0: left; load 0: left; load 1: left; load 1: left; the core load 0: left; load 0: left; load 1: left; load 1: left
+    difference image:   diff/yaw15.shadows.shadow.point_Bulb_face3(+y).png
+  shadow.point/Bulb/face4(+z): ABOVE THE NOISE FLOOR
+    core vs Babylon:    mean 0.0419, max 0.7295, 5.9631 % over 4.88e-4, depth 1494 steps (2 pairs)
+    Babylon vs Babylon: within a load mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair); across loads mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (2 pairs)
     core vs core:       mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (3 pairs)
-    the layer this frame: Babylon none; the core load 0: left; load 0: left; load 1: left; load 1: left
-  shadow.point/Bulb/-z: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
+    the layer this frame: Babylon load 0: left; load 0: left; load 1: left; load 1: left; the core load 0: left; load 0: left; load 1: left; load 1: left
+    difference image:   diff/yaw15.shadows.shadow.point_Bulb_face4(+z).png
+  shadow.point/Bulb/face5(-z): ABOVE THE NOISE FLOOR
+    core vs Babylon:    mean 0.0267, max 0.7024, 3.8147 % over 4.88e-4, depth 1438.5 steps (2 pairs)
+    Babylon vs Babylon: within a load mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair); across loads mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (2 pairs)
     core vs core:       mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (3 pairs)
-    the layer this frame: Babylon none; the core load 0: left; load 0: left; load 1: left; load 1: left
+    the layer this frame: Babylon load 0: left; load 0: left; load 1: left; load 1: left; the core load 0: left; load 0: left; load 1: left; load 1: left
+    difference image:   diff/yaw15.shadows.shadow.point_Bulb_face5(-z).png
 
 scene@drawn / shadows / shadow maps:
-  shadow.cascades/Sun/cascade0: ABOVE THE NOISE FLOOR
-    core vs Babylon:    mean 5.73e-3, max 0.4708, 1.9955 % over 1.00e-5, depth 7.90e+6 steps (2 pairs)
+  shadow.cascades/Sun/cascade0: EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (2 pairs)
     Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
     core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
     the layer this frame: Babylon load 0: redrawn; load 1: redrawn; the core load 0: redrawn; load 1: redrawn
+    passes: Babylon load 0: clear, draw "[681|2] - light:Sun_CSMShadowMap - RenderPass"; load 1: clear, draw "[526|2] - light:Sun_CSMShadowMap - RenderPass"
+            the core load 0: clear, draw "shadows/casters/cascades"; load 1: clear, draw "shadows/casters/cascades"
     difference image:   diff/scene@drawn.shadows.shadow.cascades_Sun_cascade0.png
-    note: the images look upside down to each other even after the orientation rule (the mean difference halves or better with one flipped)
-  shadow.cascades/Sun/cascade1: ABOVE THE NOISE FLOOR
-    core vs Babylon:    mean 0.0115, max 0.5905, 3.6148 % over 1.00e-5, depth 9.91e+6 steps (2 pairs)
+  shadow.cascades/Sun/cascade1: EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (2 pairs)
     Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
     core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
     the layer this frame: Babylon load 0: redrawn; load 1: redrawn; the core load 0: redrawn; load 1: redrawn
+    passes: Babylon load 0: clear, draw "[681|3] - light:Sun_CSMShadowMap - RenderPass"; load 1: clear, draw "[526|3] - light:Sun_CSMShadowMap - RenderPass"
+            the core load 0: clear, draw "shadows/casters/cascades"; load 1: clear, draw "shadows/casters/cascades"
     difference image:   diff/scene@drawn.shadows.shadow.cascades_Sun_cascade1.png
-    note: the images look upside down to each other even after the orientation rule (the mean difference halves or better with one flipped)
   shadow.cascades/Sun/cascade2: ABOVE THE NOISE FLOOR
-    core vs Babylon:    mean 0.0184, max 1, 3.2991 % over 1.00e-5, depth 1.68e+7 steps (2 pairs)
+    core vs Babylon:    mean 5.47e-9, max 5.36e-7, 0 % over 1.00e-5, depth 9 steps (2 pairs)
     Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
     core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
     the layer this frame: Babylon load 0: redrawn; load 1: redrawn; the core load 0: redrawn; load 1: redrawn
+    passes: Babylon load 0: clear, draw "[681|4] - light:Sun_CSMShadowMap - RenderPass"; load 1: clear, draw "[526|4] - light:Sun_CSMShadowMap - RenderPass"
+            the core load 0: clear, draw "shadows/casters/cascades"; load 1: clear, draw "shadows/casters/cascades"
     difference image:   diff/scene@drawn.shadows.shadow.cascades_Sun_cascade2.png
-    note: the images look upside down to each other even after the orientation rule (the mean difference halves or better with one flipped)
   shadow.cascades/Sun/cascade3: ABOVE THE NOISE FLOOR
-    core vs Babylon:    mean 2.01e-3, max 0.8266, 0.5755 % over 1.00e-5, depth 1.39e+7 steps (2 pairs)
+    core vs Babylon:    mean 5.29e-5, max 0.5548, 0.0106 % over 1.00e-5, depth 9.31e+6 steps (2 pairs)
     Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
     core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
     the layer this frame: Babylon load 0: redrawn; load 1: redrawn; the core load 0: redrawn; load 1: redrawn
+    passes: Babylon load 0: clear, draw "[681|5] - light:Sun_CSMShadowMap - RenderPass"; load 1: clear, draw "[526|5] - light:Sun_CSMShadowMap - RenderPass"
+            the core load 0: clear, draw "shadows/casters/cascades"; load 1: clear, draw "shadows/casters/cascades"
     difference image:   diff/scene@drawn.shadows.shadow.cascades_Sun_cascade3.png
-    note: the images look upside down to each other even after the orientation rule (the mean difference halves or better with one flipped)
-  shadow.cascades/Sun/cascade4: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
-    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
-    the layer this frame: Babylon none; the core load 0: left; load 1: left
-  shadow.cascades/Sun/cascade5: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
-    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
-    the layer this frame: Babylon none; the core load 0: left; load 1: left
-  shadow.cascades/Sun/cascade6: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
-    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
-    the layer this frame: Babylon none; the core load 0: left; load 1: left
-  shadow.cascades/Sun/cascade7: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
-    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
-    the layer this frame: Babylon none; the core load 0: left; load 1: left
-  shadow.cascades/Sun/cascade8: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
-    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
-    the layer this frame: Babylon none; the core load 0: left; load 1: left
-  shadow.cascades/Sun/cascade9: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
-    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
-    the layer this frame: Babylon none; the core load 0: left; load 1: left
-  shadow.cascades/Sun/cascade10: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
-    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
-    the layer this frame: Babylon none; the core load 0: left; load 1: left
-  shadow.cascades/Sun/cascade11: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
-    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
-    the layer this frame: Babylon none; the core load 0: left; load 1: left
-  shadow.cascades/Sun/cascade12: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
-    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
-    the layer this frame: Babylon none; the core load 0: left; load 1: left
-  shadow.cascades/Sun/cascade13: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
-    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
-    the layer this frame: Babylon none; the core load 0: left; load 1: left
-  shadow.cascades/Sun/cascade14: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
-    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
-    the layer this frame: Babylon none; the core load 0: left; load 1: left
-  shadow.cascades/Sun/cascade15: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
-    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
-    the layer this frame: Babylon none; the core load 0: left; load 1: left
-  shadow.spot/Spot: ABOVE THE NOISE FLOOR
-    core vs Babylon:    mean 2.63e-4, max 0.0102, 3.08 % over 1.00e-5, depth 1.71e+5 steps (2 pairs)
+  shadow.spot/Spot: EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (2 pairs)
     Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
     core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
     the layer this frame: Babylon load 0: redrawn; load 1: redrawn; the core load 0: redrawn; load 1: redrawn
+    passes: Babylon load 0: clear, draw "[681|6] - light:Spot_shadowMap - RenderPass"; load 1: clear, draw "[526|6] - light:Spot_shadowMap - RenderPass"
+            the core load 0: clear, draw "localShadows/casters/spot"; load 1: clear, draw "localShadows/casters/spot"
     difference image:   diff/scene@drawn.shadows.shadow.spot_Spot.png
-    note: the images look upside down to each other even after the orientation rule (the mean difference halves or better with one flipped)
-  shadow.point/Bulb/+x: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
+  shadow.point/Bulb/face0(+x): EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
     core vs core:       mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
-    the layer this frame: Babylon none; the core load 0: redrawn; load 1: redrawn
-  shadow.point/Bulb/-x: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
+    the layer this frame: Babylon load 0: redrawn; load 1: redrawn; the core load 0: redrawn; load 1: redrawn
+    passes: Babylon load 0: clear, draw "[681|7] - light:Bulb_shadowMap - RenderPass"; load 1: clear, draw "[526|7] - light:Bulb_shadowMap - RenderPass"
+            the core load 0: clear, draw "localShadows/casters/point"; load 1: clear, draw "localShadows/casters/point"
+    difference image:   diff/scene@drawn.shadows.shadow.point_Bulb_face0(+x).png
+  shadow.point/Bulb/face1(-x): EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
     core vs core:       mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
-    the layer this frame: Babylon none; the core load 0: redrawn; load 1: redrawn
-  shadow.point/Bulb/+y: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
+    the layer this frame: Babylon load 0: redrawn; load 1: redrawn; the core load 0: redrawn; load 1: redrawn
+    passes: Babylon load 0: clear, draw "[681|8] - light:Bulb_shadowMap - RenderPass"; load 1: clear, draw "[526|8] - light:Bulb_shadowMap - RenderPass"
+            the core load 0: clear, draw "localShadows/casters/point"; load 1: clear, draw "localShadows/casters/point"
+    difference image:   diff/scene@drawn.shadows.shadow.point_Bulb_face1(-x).png
+  shadow.point/Bulb/face2(-y): EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
     core vs core:       mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
-    the layer this frame: Babylon none; the core load 0: redrawn; load 1: redrawn
-  shadow.point/Bulb/-y: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
+    the layer this frame: Babylon load 0: redrawn; load 1: redrawn; the core load 0: redrawn; load 1: redrawn
+    passes: Babylon load 0: clear, draw "[681|9] - light:Bulb_shadowMap - RenderPass"; load 1: clear, draw "[526|9] - light:Bulb_shadowMap - RenderPass"
+            the core load 0: clear, draw "localShadows/casters/point"; load 1: clear, draw "localShadows/casters/point"
+    difference image:   diff/scene@drawn.shadows.shadow.point_Bulb_face2(-y).png
+  shadow.point/Bulb/face3(+y): EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
     core vs core:       mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
-    the layer this frame: Babylon none; the core load 0: redrawn; load 1: redrawn
-  shadow.point/Bulb/+z: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
+    the layer this frame: Babylon load 0: redrawn; load 1: redrawn; the core load 0: redrawn; load 1: redrawn
+    passes: Babylon load 0: clear, draw "[681|10] - light:Bulb_shadowMap - RenderPass"; load 1: clear, draw "[526|10] - light:Bulb_shadowMap - RenderPass"
+            the core load 0: clear, draw "localShadows/casters/point"; load 1: clear, draw "localShadows/casters/point"
+    difference image:   diff/scene@drawn.shadows.shadow.point_Bulb_face3(+y).png
+  shadow.point/Bulb/face4(+z): EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
     core vs core:       mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
-    the layer this frame: Babylon none; the core load 0: redrawn; load 1: redrawn
-  shadow.point/Bulb/-z: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
+    the layer this frame: Babylon load 0: redrawn; load 1: redrawn; the core load 0: redrawn; load 1: redrawn
+    passes: Babylon load 0: clear, draw "[681|11] - light:Bulb_shadowMap - RenderPass"; load 1: clear, draw "[526|11] - light:Bulb_shadowMap - RenderPass"
+            the core load 0: clear, draw "localShadows/casters/point"; load 1: clear, draw "localShadows/casters/point"
+    difference image:   diff/scene@drawn.shadows.shadow.point_Bulb_face4(+z).png
+  shadow.point/Bulb/face5(-z): EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
     core vs core:       mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
-    the layer this frame: Babylon none; the core load 0: redrawn; load 1: redrawn
+    the layer this frame: Babylon load 0: redrawn; load 1: redrawn; the core load 0: redrawn; load 1: redrawn
+    passes: Babylon load 0: clear, draw "[681|12] - light:Bulb_shadowMap - RenderPass"; load 1: clear, draw "[526|12] - light:Bulb_shadowMap - RenderPass"
+            the core load 0: clear, draw "localShadows/casters/point"; load 1: clear, draw "localShadows/casters/point"
+    difference image:   diff/scene@drawn.shadows.shadow.point_Bulb_face5(-z).png
 
 scene@enter / shadows / shadow maps:
-  shadow.cascades/Sun/cascade0: ABOVE THE NOISE FLOOR
-    core vs Babylon:    mean 5.73e-3, max 0.4708, 1.9955 % over 1.00e-5, depth 7.90e+6 steps (2 pairs)
+  shadow.cascades/Sun/cascade0: EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (2 pairs)
     Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
     core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
     the layer this frame: Babylon load 0: left; load 1: left; the core load 0: left; load 1: left
+    passes: Babylon load 0: nothing; load 1: nothing
+            the core load 0: nothing; load 1: nothing
     difference image:   diff/scene@enter.shadows.shadow.cascades_Sun_cascade0.png
-    note: the images look upside down to each other even after the orientation rule (the mean difference halves or better with one flipped)
-  shadow.cascades/Sun/cascade1: ABOVE THE NOISE FLOOR
-    core vs Babylon:    mean 0.0119, max 0.5905, 3.6709 % over 1.00e-5, depth 9.91e+6 steps (2 pairs)
+  shadow.cascades/Sun/cascade1: EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (2 pairs)
     Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
     core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
     the layer this frame: Babylon load 0: redrawn, saved, movers drawn over it; load 1: redrawn, saved, movers drawn over it; the core load 0: redrawn, saved, movers drawn over it; load 1: redrawn, saved, movers drawn over it
+    passes: Babylon load 0: clear, draw "[769|2] - light:Sun_CSMShadowMap - RenderPass" > copy out to myco cascade 1 depth (cache) > load, draw "[769|3] - light:Sun_CSMShadowMap - RenderPass"; load 1: clear, draw "[605|2] - light:Sun_CSMShadowMap - RenderPass" > copy out to myco cascade 1 depth (cache) > load, draw "[605|3] - light:Sun_CSMShadowMap - RenderPass"
+            the core load 0: clear, draw "shadows/casters/cascades" > copy out to shadows/target/shadow.cascades.saved (cache) > load, draw "shadows/casters/cascades"; load 1: clear, draw "shadows/casters/cascades" > copy out to shadows/target/shadow.cascades.saved (cache) > load, draw "shadows/casters/cascades"
     difference image:   diff/scene@enter.shadows.shadow.cascades_Sun_cascade1.png
-    note: the images look upside down to each other even after the orientation rule (the mean difference halves or better with one flipped)
   shadow.cascades/Sun/cascade2: ABOVE THE NOISE FLOOR
-    core vs Babylon:    mean 0.0177, max 1, 3.1953 % over 1.00e-5, depth 1.68e+7 steps (2 pairs)
+    core vs Babylon:    mean 7.65e-4, max 0.7687, 0.1092 % over 1.00e-5, depth 1.29e+7 steps (2 pairs)
     Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
     core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
     the layer this frame: Babylon load 0: redrawn; load 1: redrawn; the core load 0: redrawn; load 1: redrawn
+    passes: Babylon load 0: clear, draw "[769|4] - light:Sun_CSMShadowMap - RenderPass"; load 1: clear, draw "[605|4] - light:Sun_CSMShadowMap - RenderPass"
+            the core load 0: clear, draw "shadows/casters/cascades"; load 1: clear, draw "shadows/casters/cascades"
     difference image:   diff/scene@enter.shadows.shadow.cascades_Sun_cascade2.png
-    note: the images look upside down to each other even after the orientation rule (the mean difference halves or better with one flipped)
   shadow.cascades/Sun/cascade3: ABOVE THE NOISE FLOOR
-    core vs Babylon:    mean 2.01e-3, max 0.8266, 0.5759 % over 1.00e-5, depth 1.39e+7 steps (2 pairs)
+    core vs Babylon:    mean 5.29e-5, max 0.5548, 0.0106 % over 1.00e-5, depth 9.31e+6 steps (2 pairs)
     Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
     core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
     the layer this frame: Babylon load 0: redrawn; load 1: redrawn; the core load 0: redrawn; load 1: redrawn
+    passes: Babylon load 0: clear, draw "[769|5] - light:Sun_CSMShadowMap - RenderPass"; load 1: clear, draw "[605|5] - light:Sun_CSMShadowMap - RenderPass"
+            the core load 0: clear, draw "shadows/casters/cascades"; load 1: clear, draw "shadows/casters/cascades"
     difference image:   diff/scene@enter.shadows.shadow.cascades_Sun_cascade3.png
-    note: the images look upside down to each other even after the orientation rule (the mean difference halves or better with one flipped)
-  shadow.cascades/Sun/cascade4: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
-    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
-    the layer this frame: Babylon none; the core load 0: left; load 1: left
-  shadow.cascades/Sun/cascade5: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
-    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
-    the layer this frame: Babylon none; the core load 0: left; load 1: left
-  shadow.cascades/Sun/cascade6: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
-    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
-    the layer this frame: Babylon none; the core load 0: left; load 1: left
-  shadow.cascades/Sun/cascade7: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
-    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
-    the layer this frame: Babylon none; the core load 0: left; load 1: left
-  shadow.cascades/Sun/cascade8: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
-    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
-    the layer this frame: Babylon none; the core load 0: left; load 1: left
-  shadow.cascades/Sun/cascade9: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
-    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
-    the layer this frame: Babylon none; the core load 0: left; load 1: left
-  shadow.cascades/Sun/cascade10: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
-    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
-    the layer this frame: Babylon none; the core load 0: left; load 1: left
-  shadow.cascades/Sun/cascade11: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
-    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
-    the layer this frame: Babylon none; the core load 0: left; load 1: left
-  shadow.cascades/Sun/cascade12: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
-    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
-    the layer this frame: Babylon none; the core load 0: left; load 1: left
-  shadow.cascades/Sun/cascade13: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
-    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
-    the layer this frame: Babylon none; the core load 0: left; load 1: left
-  shadow.cascades/Sun/cascade14: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
-    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
-    the layer this frame: Babylon none; the core load 0: left; load 1: left
-  shadow.cascades/Sun/cascade15: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
-    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
-    the layer this frame: Babylon none; the core load 0: left; load 1: left
-  shadow.spot/Spot: ABOVE THE NOISE FLOOR
-    core vs Babylon:    mean 2.63e-4, max 0.0102, 3.0746 % over 1.00e-5, depth 1.71e+5 steps (2 pairs)
+  shadow.spot/Spot: EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (2 pairs)
     Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
     core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
     the layer this frame: Babylon load 0: redrawn; load 1: redrawn; the core load 0: redrawn; load 1: redrawn
+    passes: Babylon load 0: clear, draw "[769|6] - light:Spot_shadowMap - RenderPass"; load 1: clear, draw "[605|6] - light:Spot_shadowMap - RenderPass"
+            the core load 0: clear, draw "localShadows/casters/spot"; load 1: clear, draw "localShadows/casters/spot"
     difference image:   diff/scene@enter.shadows.shadow.spot_Spot.png
-    note: the images look upside down to each other even after the orientation rule (the mean difference halves or better with one flipped)
-  shadow.point/Bulb/+x: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
+  shadow.point/Bulb/face0(+x): ABOVE THE NOISE FLOOR
+    core vs Babylon:    mean 1.36e-3, max 0.2607, 0.589 % over 4.88e-4, depth 534 steps (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
     core vs core:       mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
-    the layer this frame: Babylon none; the core load 0: restored, saved; load 1: restored, saved
-  shadow.point/Bulb/-x: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
+    the layer this frame: Babylon load 0: redrawn; load 1: redrawn; the core load 0: restored, saved; load 1: restored, saved
+    passes: Babylon load 0: clear, draw "[769|7] - light:Bulb_shadowMap - RenderPass"; load 1: clear, draw "[605|7] - light:Bulb_shadowMap - RenderPass"
+            the core load 0: clear, draw "localShadows/casters/point" > copy out to localShadows/target/shadow.point.saved (cache) > load, restore by "localShadows/casters/point"; load 1: clear, draw "localShadows/casters/point" > copy out to localShadows/target/shadow.point.saved (cache) > load, restore by "localShadows/casters/point"
+    difference image:   diff/scene@enter.shadows.shadow.point_Bulb_face0(+x).png
+    note: the two sides did different things to the layer: Babylon redrawn; the core restored, saved
+  shadow.point/Bulb/face1(-x): EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
     core vs core:       mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
-    the layer this frame: Babylon none; the core load 0: left; load 1: left
-  shadow.point/Bulb/+y: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
+    the layer this frame: Babylon load 0: left; load 1: left; the core load 0: left; load 1: left
+    passes: Babylon load 0: nothing; load 1: nothing
+            the core load 0: nothing; load 1: nothing
+    difference image:   diff/scene@enter.shadows.shadow.point_Bulb_face1(-x).png
+  shadow.point/Bulb/face2(-y): EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
     core vs core:       mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
-    the layer this frame: Babylon none; the core load 0: left; load 1: left
-  shadow.point/Bulb/-y: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
+    the layer this frame: Babylon load 0: left; load 1: left; the core load 0: left; load 1: left
+    passes: Babylon load 0: nothing; load 1: nothing
+            the core load 0: nothing; load 1: nothing
+    difference image:   diff/scene@enter.shadows.shadow.point_Bulb_face2(-y).png
+  shadow.point/Bulb/face3(+y): EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
     core vs core:       mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
-    the layer this frame: Babylon none; the core load 0: left; load 1: left
-  shadow.point/Bulb/+z: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
+    the layer this frame: Babylon load 0: left; load 1: left; the core load 0: left; load 1: left
+    passes: Babylon load 0: nothing; load 1: nothing
+            the core load 0: nothing; load 1: nothing
+    difference image:   diff/scene@enter.shadows.shadow.point_Bulb_face3(+y).png
+  shadow.point/Bulb/face4(+z): EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
     core vs core:       mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
-    the layer this frame: Babylon none; the core load 0: left; load 1: left
-  shadow.point/Bulb/-z: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
+    the layer this frame: Babylon load 0: left; load 1: left; the core load 0: left; load 1: left
+    passes: Babylon load 0: nothing; load 1: nothing
+            the core load 0: nothing; load 1: nothing
+    difference image:   diff/scene@enter.shadows.shadow.point_Bulb_face4(+z).png
+  shadow.point/Bulb/face5(-z): EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
     core vs core:       mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
-    the layer this frame: Babylon none; the core load 0: left; load 1: left
+    the layer this frame: Babylon load 0: left; load 1: left; the core load 0: left; load 1: left
+    passes: Babylon load 0: nothing; load 1: nothing
+            the core load 0: nothing; load 1: nothing
+    difference image:   diff/scene@enter.shadows.shadow.point_Bulb_face5(-z).png
 
 scene@restore / shadows / shadow maps:
-  shadow.cascades/Sun/cascade0: ABOVE THE NOISE FLOOR
-    core vs Babylon:    mean 5.73e-3, max 0.4708, 1.9955 % over 1.00e-5, depth 7.90e+6 steps (2 pairs)
+  shadow.cascades/Sun/cascade0: EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (2 pairs)
     Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
     core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
     the layer this frame: Babylon load 0: left; load 1: left; the core load 0: left; load 1: left
+    passes: Babylon load 0: nothing; load 1: nothing
+            the core load 0: nothing; load 1: nothing
     difference image:   diff/scene@restore.shadows.shadow.cascades_Sun_cascade0.png
-    note: the images look upside down to each other even after the orientation rule (the mean difference halves or better with one flipped)
-  shadow.cascades/Sun/cascade1: ABOVE THE NOISE FLOOR
-    core vs Babylon:    mean 0.0121, max 0.5905, 3.685 % over 1.00e-5, depth 9.91e+6 steps (2 pairs)
+  shadow.cascades/Sun/cascade1: EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (2 pairs)
     Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
     core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
-    the layer this frame: Babylon load 0: restored, movers drawn over it; load 1: restored, movers drawn over it; the core load 0: redrawn, saved, movers drawn over it; load 1: redrawn, saved, movers drawn over it
+    the layer this frame: Babylon load 0: restored, movers drawn over it; load 1: restored, movers drawn over it; the core load 0: restored, movers drawn over it; load 1: restored, movers drawn over it
+    passes: Babylon load 0: load, restore by "myco cascade restore" > load, draw "[816|2] - light:Sun_CSMShadowMap - RenderPass"; load 1: load, restore by "myco cascade restore" > load, draw "[646|2] - light:Sun_CSMShadowMap - RenderPass"
+            the core load 0: copy in from shadows/target/shadow.cascades.saved (cache) > load, draw "shadows/casters/cascades"; load 1: copy in from shadows/target/shadow.cascades.saved (cache) > load, draw "shadows/casters/cascades"
     difference image:   diff/scene@restore.shadows.shadow.cascades_Sun_cascade1.png
-    note: the images look upside down to each other even after the orientation rule (the mean difference halves or better with one flipped)
-    note: the two sides did different things to the layer: Babylon restored, movers drawn over it; the core redrawn, saved, movers drawn over it
   shadow.cascades/Sun/cascade2: ABOVE THE NOISE FLOOR
-    core vs Babylon:    mean 0.0178, max 1, 3.2103 % over 1.00e-5, depth 1.68e+7 steps (2 pairs)
+    core vs Babylon:    mean 8.67e-4, max 0.7687, 0.1242 % over 1.00e-5, depth 1.29e+7 steps (2 pairs)
     Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
     core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
     the layer this frame: Babylon load 0: redrawn; load 1: redrawn; the core load 0: redrawn; load 1: redrawn
+    passes: Babylon load 0: clear, draw "[816|3] - light:Sun_CSMShadowMap - RenderPass"; load 1: clear, draw "[646|3] - light:Sun_CSMShadowMap - RenderPass"
+            the core load 0: clear, draw "shadows/casters/cascades"; load 1: clear, draw "shadows/casters/cascades"
     difference image:   diff/scene@restore.shadows.shadow.cascades_Sun_cascade2.png
-    note: the images look upside down to each other even after the orientation rule (the mean difference halves or better with one flipped)
   shadow.cascades/Sun/cascade3: ABOVE THE NOISE FLOOR
-    core vs Babylon:    mean 2.01e-3, max 0.8266, 0.5762 % over 1.00e-5, depth 1.39e+7 steps (2 pairs)
+    core vs Babylon:    mean 6.00e-5, max 0.5548, 0.012 % over 1.00e-5, depth 9.31e+6 steps (2 pairs)
     Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
     core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
     the layer this frame: Babylon load 0: redrawn; load 1: redrawn; the core load 0: redrawn; load 1: redrawn
+    passes: Babylon load 0: clear, draw "[816|4] - light:Sun_CSMShadowMap - RenderPass"; load 1: clear, draw "[646|4] - light:Sun_CSMShadowMap - RenderPass"
+            the core load 0: clear, draw "shadows/casters/cascades"; load 1: clear, draw "shadows/casters/cascades"
     difference image:   diff/scene@restore.shadows.shadow.cascades_Sun_cascade3.png
-    note: the images look upside down to each other even after the orientation rule (the mean difference halves or better with one flipped)
-  shadow.cascades/Sun/cascade4: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
-    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
-    the layer this frame: Babylon none; the core load 0: left; load 1: left
-  shadow.cascades/Sun/cascade5: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
-    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
-    the layer this frame: Babylon none; the core load 0: left; load 1: left
-  shadow.cascades/Sun/cascade6: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
-    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
-    the layer this frame: Babylon none; the core load 0: left; load 1: left
-  shadow.cascades/Sun/cascade7: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
-    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
-    the layer this frame: Babylon none; the core load 0: left; load 1: left
-  shadow.cascades/Sun/cascade8: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
-    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
-    the layer this frame: Babylon none; the core load 0: left; load 1: left
-  shadow.cascades/Sun/cascade9: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
-    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
-    the layer this frame: Babylon none; the core load 0: left; load 1: left
-  shadow.cascades/Sun/cascade10: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
-    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
-    the layer this frame: Babylon none; the core load 0: left; load 1: left
-  shadow.cascades/Sun/cascade11: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
-    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
-    the layer this frame: Babylon none; the core load 0: left; load 1: left
-  shadow.cascades/Sun/cascade12: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
-    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
-    the layer this frame: Babylon none; the core load 0: left; load 1: left
-  shadow.cascades/Sun/cascade13: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
-    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
-    the layer this frame: Babylon none; the core load 0: left; load 1: left
-  shadow.cascades/Sun/cascade14: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
-    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
-    the layer this frame: Babylon none; the core load 0: left; load 1: left
-  shadow.cascades/Sun/cascade15: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
-    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
-    the layer this frame: Babylon none; the core load 0: left; load 1: left
-  shadow.spot/Spot: ABOVE THE NOISE FLOOR
-    core vs Babylon:    mean 2.63e-4, max 0.0102, 3.0724 % over 1.00e-5, depth 1.71e+5 steps (2 pairs)
+  shadow.spot/Spot: EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 2.27e-13, max 5.96e-8, 0 % over 1.00e-5, depth 1 steps (2 pairs)
     Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
     core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
     the layer this frame: Babylon load 0: redrawn; load 1: redrawn; the core load 0: redrawn; load 1: redrawn
+    passes: Babylon load 0: clear, draw "[816|5] - light:Spot_shadowMap - RenderPass"; load 1: clear, draw "[646|5] - light:Spot_shadowMap - RenderPass"
+            the core load 0: clear, draw "localShadows/casters/spot"; load 1: clear, draw "localShadows/casters/spot"
     difference image:   diff/scene@restore.shadows.shadow.spot_Spot.png
-    note: the images look upside down to each other even after the orientation rule (the mean difference halves or better with one flipped)
-  shadow.point/Bulb/+x: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
+  shadow.point/Bulb/face0(+x): ABOVE THE NOISE FLOOR
+    core vs Babylon:    mean 1.03e-3, max 0.2134, 0.5707 % over 4.88e-4, depth 437 steps (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
     core vs core:       mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
-    the layer this frame: Babylon none; the core load 0: restored, saved; load 1: restored, saved
-  shadow.point/Bulb/-x: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
+    the layer this frame: Babylon load 0: redrawn, movers drawn over it; load 1: redrawn, movers drawn over it; the core load 0: restored; load 1: restored
+    passes: Babylon load 0: clear, draw "[816|6] - light:Bulb_shadowMap - RenderPass" > load, draw "[816|8] - light:Bulb_shadowMap - RenderPass"; load 1: clear, draw "[646|6] - light:Bulb_shadowMap - RenderPass" > load, draw "[646|8] - light:Bulb_shadowMap - RenderPass"
+            the core load 0: copy in from localShadows/target/shadow.point.saved (cache) > load, restore by "localShadows/casters/point"; load 1: copy in from localShadows/target/shadow.point.saved (cache) > load, restore by "localShadows/casters/point"
+    difference image:   diff/scene@restore.shadows.shadow.point_Bulb_face0(+x).png
+    note: the two sides did different things to the layer: Babylon redrawn, movers drawn over it; the core restored
+  shadow.point/Bulb/face1(-x): EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
     core vs core:       mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
-    the layer this frame: Babylon none; the core load 0: left; load 1: left
-  shadow.point/Bulb/+y: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
+    the layer this frame: Babylon load 0: left; load 1: left; the core load 0: left; load 1: left
+    passes: Babylon load 0: nothing; load 1: nothing
+            the core load 0: nothing; load 1: nothing
+    difference image:   diff/scene@restore.shadows.shadow.point_Bulb_face1(-x).png
+  shadow.point/Bulb/face2(-y): EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
     core vs core:       mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
-    the layer this frame: Babylon none; the core load 0: left; load 1: left
-  shadow.point/Bulb/-y: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
+    the layer this frame: Babylon load 0: left; load 1: left; the core load 0: left; load 1: left
+    passes: Babylon load 0: nothing; load 1: nothing
+            the core load 0: nothing; load 1: nothing
+    difference image:   diff/scene@restore.shadows.shadow.point_Bulb_face2(-y).png
+  shadow.point/Bulb/face3(+y): EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
     core vs core:       mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
-    the layer this frame: Babylon none; the core load 0: left; load 1: left
-  shadow.point/Bulb/+z: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
+    the layer this frame: Babylon load 0: left; load 1: left; the core load 0: left; load 1: left
+    passes: Babylon load 0: nothing; load 1: nothing
+            the core load 0: nothing; load 1: nothing
+    difference image:   diff/scene@restore.shadows.shadow.point_Bulb_face3(+y).png
+  shadow.point/Bulb/face4(+z): EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
     core vs core:       mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
-    the layer this frame: Babylon none; the core load 0: left; load 1: left
-  shadow.point/Bulb/-z: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
+    the layer this frame: Babylon load 0: left; load 1: left; the core load 0: left; load 1: left
+    passes: Babylon load 0: nothing; load 1: nothing
+            the core load 0: nothing; load 1: nothing
+    difference image:   diff/scene@restore.shadows.shadow.point_Bulb_face4(+z).png
+  shadow.point/Bulb/face5(-z): EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
     core vs core:       mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
-    the layer this frame: Babylon none; the core load 0: left; load 1: left
+    the layer this frame: Babylon load 0: left; load 1: left; the core load 0: left; load 1: left
+    passes: Babylon load 0: nothing; load 1: nothing
+            the core load 0: nothing; load 1: nothing
+    difference image:   diff/scene@restore.shadows.shadow.point_Bulb_face5(-z).png
+
+scene@restore#2 / shadows / shadow maps:
+  shadow.cascades/Sun/cascade0: EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
+    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
+    the layer this frame: Babylon load 0: left; load 1: left; the core load 0: left; load 1: left
+    passes: Babylon load 0: nothing; load 1: nothing
+            the core load 0: nothing; load 1: nothing
+    difference image:   diff/scene@restore#2.shadows.shadow.cascades_Sun_cascade0.png
+  shadow.cascades/Sun/cascade1: EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
+    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
+    the layer this frame: Babylon load 0: restored, movers drawn over it; load 1: restored, movers drawn over it; the core load 0: restored, movers drawn over it; load 1: restored, movers drawn over it
+    passes: Babylon load 0: load, restore by "myco cascade restore" > load, draw "[863|2] - light:Sun_CSMShadowMap - RenderPass"; load 1: load, restore by "myco cascade restore" > load, draw "[688|2] - light:Sun_CSMShadowMap - RenderPass"
+            the core load 0: copy in from shadows/target/shadow.cascades.saved (cache) > load, draw "shadows/casters/cascades"; load 1: copy in from shadows/target/shadow.cascades.saved (cache) > load, draw "shadows/casters/cascades"
+    difference image:   diff/scene@restore#2.shadows.shadow.cascades_Sun_cascade1.png
+  shadow.cascades/Sun/cascade2: ABOVE THE NOISE FLOOR
+    core vs Babylon:    mean 8.69e-4, max 0.7687, 0.1244 % over 1.00e-5, depth 1.29e+7 steps (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
+    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
+    the layer this frame: Babylon load 0: redrawn; load 1: redrawn; the core load 0: redrawn; load 1: redrawn
+    passes: Babylon load 0: clear, draw "[863|3] - light:Sun_CSMShadowMap - RenderPass"; load 1: clear, draw "[688|3] - light:Sun_CSMShadowMap - RenderPass"
+            the core load 0: clear, draw "shadows/casters/cascades"; load 1: clear, draw "shadows/casters/cascades"
+    difference image:   diff/scene@restore#2.shadows.shadow.cascades_Sun_cascade2.png
+  shadow.cascades/Sun/cascade3: ABOVE THE NOISE FLOOR
+    core vs Babylon:    mean 5.86e-5, max 0.5548, 0.0117 % over 1.00e-5, depth 9.31e+6 steps (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
+    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
+    the layer this frame: Babylon load 0: redrawn; load 1: redrawn; the core load 0: redrawn; load 1: redrawn
+    passes: Babylon load 0: clear, draw "[863|4] - light:Sun_CSMShadowMap - RenderPass"; load 1: clear, draw "[688|4] - light:Sun_CSMShadowMap - RenderPass"
+            the core load 0: clear, draw "shadows/casters/cascades"; load 1: clear, draw "shadows/casters/cascades"
+    difference image:   diff/scene@restore#2.shadows.shadow.cascades_Sun_cascade3.png
+  shadow.spot/Spot: EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
+    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
+    the layer this frame: Babylon load 0: redrawn; load 1: redrawn; the core load 0: redrawn; load 1: redrawn
+    passes: Babylon load 0: clear, draw "[863|5] - light:Spot_shadowMap - RenderPass"; load 1: clear, draw "[688|5] - light:Spot_shadowMap - RenderPass"
+            the core load 0: clear, draw "localShadows/casters/spot"; load 1: clear, draw "localShadows/casters/spot"
+    difference image:   diff/scene@restore#2.shadows.shadow.spot_Spot.png
+  shadow.point/Bulb/face0(+x): ABOVE THE NOISE FLOOR
+    core vs Babylon:    mean 6.71e-4, max 0.168, 0.4974 % over 4.88e-4, depth 344 steps (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
+    core vs core:       mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
+    the layer this frame: Babylon load 0: redrawn, movers drawn over it; load 1: redrawn, movers drawn over it; the core load 0: restored; load 1: restored
+    passes: Babylon load 0: clear, draw "[863|6] - light:Bulb_shadowMap - RenderPass" > load, draw "[863|8] - light:Bulb_shadowMap - RenderPass"; load 1: clear, draw "[688|6] - light:Bulb_shadowMap - RenderPass" > load, draw "[688|8] - light:Bulb_shadowMap - RenderPass"
+            the core load 0: copy in from localShadows/target/shadow.point.saved (cache) > load, restore by "localShadows/casters/point"; load 1: copy in from localShadows/target/shadow.point.saved (cache) > load, restore by "localShadows/casters/point"
+    difference image:   diff/scene@restore#2.shadows.shadow.point_Bulb_face0(+x).png
+    note: the two sides did different things to the layer: Babylon redrawn, movers drawn over it; the core restored
+  shadow.point/Bulb/face1(-x): EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
+    core vs core:       mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
+    the layer this frame: Babylon load 0: left; load 1: left; the core load 0: left; load 1: left
+    passes: Babylon load 0: nothing; load 1: nothing
+            the core load 0: nothing; load 1: nothing
+    difference image:   diff/scene@restore#2.shadows.shadow.point_Bulb_face1(-x).png
+  shadow.point/Bulb/face2(-y): EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
+    core vs core:       mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
+    the layer this frame: Babylon load 0: left; load 1: left; the core load 0: left; load 1: left
+    passes: Babylon load 0: nothing; load 1: nothing
+            the core load 0: nothing; load 1: nothing
+    difference image:   diff/scene@restore#2.shadows.shadow.point_Bulb_face2(-y).png
+  shadow.point/Bulb/face3(+y): EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
+    core vs core:       mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
+    the layer this frame: Babylon load 0: left; load 1: left; the core load 0: left; load 1: left
+    passes: Babylon load 0: nothing; load 1: nothing
+            the core load 0: nothing; load 1: nothing
+    difference image:   diff/scene@restore#2.shadows.shadow.point_Bulb_face3(+y).png
+  shadow.point/Bulb/face4(+z): EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
+    core vs core:       mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
+    the layer this frame: Babylon load 0: left; load 1: left; the core load 0: left; load 1: left
+    passes: Babylon load 0: nothing; load 1: nothing
+            the core load 0: nothing; load 1: nothing
+    difference image:   diff/scene@restore#2.shadows.shadow.point_Bulb_face4(+z).png
+  shadow.point/Bulb/face5(-z): EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
+    core vs core:       mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
+    the layer this frame: Babylon load 0: left; load 1: left; the core load 0: left; load 1: left
+    passes: Babylon load 0: nothing; load 1: nothing
+            the core load 0: nothing; load 1: nothing
+    difference image:   diff/scene@restore#2.shadows.shadow.point_Bulb_face5(-z).png
+
+scene@restore#3 / shadows / shadow maps:
+  shadow.cascades/Sun/cascade0: EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
+    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
+    the layer this frame: Babylon load 0: left; load 1: left; the core load 0: left; load 1: left
+    passes: Babylon load 0: nothing; load 1: nothing
+            the core load 0: nothing; load 1: nothing
+    difference image:   diff/scene@restore#3.shadows.shadow.cascades_Sun_cascade0.png
+  shadow.cascades/Sun/cascade1: EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
+    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
+    the layer this frame: Babylon load 0: restored, movers drawn over it; load 1: restored, movers drawn over it; the core load 0: restored, movers drawn over it; load 1: restored, movers drawn over it
+    passes: Babylon load 0: load, restore by "myco cascade restore" > load, draw "[914|2] - light:Sun_CSMShadowMap - RenderPass"; load 1: load, restore by "myco cascade restore" > load, draw "[728|2] - light:Sun_CSMShadowMap - RenderPass"
+            the core load 0: copy in from shadows/target/shadow.cascades.saved (cache) > load, draw "shadows/casters/cascades"; load 1: copy in from shadows/target/shadow.cascades.saved (cache) > load, draw "shadows/casters/cascades"
+    difference image:   diff/scene@restore#3.shadows.shadow.cascades_Sun_cascade1.png
+  shadow.cascades/Sun/cascade2: ABOVE THE NOISE FLOOR
+    core vs Babylon:    mean 8.70e-4, max 0.7687, 0.1245 % over 1.00e-5, depth 1.29e+7 steps (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
+    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
+    the layer this frame: Babylon load 0: redrawn; load 1: redrawn; the core load 0: redrawn; load 1: redrawn
+    passes: Babylon load 0: clear, draw "[914|3] - light:Sun_CSMShadowMap - RenderPass"; load 1: clear, draw "[728|3] - light:Sun_CSMShadowMap - RenderPass"
+            the core load 0: clear, draw "shadows/casters/cascades"; load 1: clear, draw "shadows/casters/cascades"
+    difference image:   diff/scene@restore#3.shadows.shadow.cascades_Sun_cascade2.png
+  shadow.cascades/Sun/cascade3: ABOVE THE NOISE FLOOR
+    core vs Babylon:    mean 5.82e-5, max 0.5548, 0.0116 % over 1.00e-5, depth 9.31e+6 steps (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
+    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
+    the layer this frame: Babylon load 0: redrawn; load 1: redrawn; the core load 0: redrawn; load 1: redrawn
+    passes: Babylon load 0: clear, draw "[914|4] - light:Sun_CSMShadowMap - RenderPass"; load 1: clear, draw "[728|4] - light:Sun_CSMShadowMap - RenderPass"
+            the core load 0: clear, draw "shadows/casters/cascades"; load 1: clear, draw "shadows/casters/cascades"
+    difference image:   diff/scene@restore#3.shadows.shadow.cascades_Sun_cascade3.png
+  shadow.spot/Spot: EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
+    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
+    the layer this frame: Babylon load 0: redrawn; load 1: redrawn; the core load 0: redrawn; load 1: redrawn
+    passes: Babylon load 0: clear, draw "[914|5] - light:Spot_shadowMap - RenderPass"; load 1: clear, draw "[728|5] - light:Spot_shadowMap - RenderPass"
+            the core load 0: clear, draw "localShadows/casters/spot"; load 1: clear, draw "localShadows/casters/spot"
+    difference image:   diff/scene@restore#3.shadows.shadow.spot_Spot.png
+  shadow.point/Bulb/face0(+x): ABOVE THE NOISE FLOOR
+    core vs Babylon:    mean 3.92e-4, max 0.1206, 0.4456 % over 4.88e-4, depth 247 steps (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
+    core vs core:       mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
+    the layer this frame: Babylon load 0: redrawn, movers drawn over it; load 1: redrawn, movers drawn over it; the core load 0: restored; load 1: restored
+    passes: Babylon load 0: clear, draw "[914|6] - light:Bulb_shadowMap - RenderPass" > load, draw "[914|8] - light:Bulb_shadowMap - RenderPass"; load 1: clear, draw "[728|6] - light:Bulb_shadowMap - RenderPass" > load, draw "[728|8] - light:Bulb_shadowMap - RenderPass"
+            the core load 0: copy in from localShadows/target/shadow.point.saved (cache) > load, restore by "localShadows/casters/point"; load 1: copy in from localShadows/target/shadow.point.saved (cache) > load, restore by "localShadows/casters/point"
+    difference image:   diff/scene@restore#3.shadows.shadow.point_Bulb_face0(+x).png
+    note: the two sides did different things to the layer: Babylon redrawn, movers drawn over it; the core restored
+  shadow.point/Bulb/face1(-x): EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
+    core vs core:       mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
+    the layer this frame: Babylon load 0: left; load 1: left; the core load 0: left; load 1: left
+    passes: Babylon load 0: nothing; load 1: nothing
+            the core load 0: nothing; load 1: nothing
+    difference image:   diff/scene@restore#3.shadows.shadow.point_Bulb_face1(-x).png
+  shadow.point/Bulb/face2(-y): EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
+    core vs core:       mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
+    the layer this frame: Babylon load 0: left; load 1: left; the core load 0: left; load 1: left
+    passes: Babylon load 0: nothing; load 1: nothing
+            the core load 0: nothing; load 1: nothing
+    difference image:   diff/scene@restore#3.shadows.shadow.point_Bulb_face2(-y).png
+  shadow.point/Bulb/face3(+y): EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
+    core vs core:       mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
+    the layer this frame: Babylon load 0: left; load 1: left; the core load 0: left; load 1: left
+    passes: Babylon load 0: nothing; load 1: nothing
+            the core load 0: nothing; load 1: nothing
+    difference image:   diff/scene@restore#3.shadows.shadow.point_Bulb_face3(+y).png
+  shadow.point/Bulb/face4(+z): EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
+    core vs core:       mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
+    the layer this frame: Babylon load 0: left; load 1: left; the core load 0: left; load 1: left
+    passes: Babylon load 0: nothing; load 1: nothing
+            the core load 0: nothing; load 1: nothing
+    difference image:   diff/scene@restore#3.shadows.shadow.point_Bulb_face4(+z).png
+  shadow.point/Bulb/face5(-z): EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
+    core vs core:       mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
+    the layer this frame: Babylon load 0: left; load 1: left; the core load 0: left; load 1: left
+    passes: Babylon load 0: nothing; load 1: nothing
+            the core load 0: nothing; load 1: nothing
+    difference image:   diff/scene@restore#3.shadows.shadow.point_Bulb_face5(-z).png
+
+scene@next / shadows / shadow maps:
+  shadow.cascades/Sun/cascade0: EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
+    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
+    the layer this frame: Babylon load 0: left; load 1: left; the core load 0: left; load 1: left
+    passes: Babylon load 0: nothing; load 1: nothing
+            the core load 0: nothing; load 1: nothing
+    difference image:   diff/scene@next.shadows.shadow.cascades_Sun_cascade0.png
+  shadow.cascades/Sun/cascade1: EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
+    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
+    the layer this frame: Babylon load 0: restored, movers drawn over it; load 1: restored, movers drawn over it; the core load 0: restored, movers drawn over it; load 1: restored, movers drawn over it
+    passes: Babylon load 0: load, restore by "myco cascade restore" > load, draw "[960|2] - light:Sun_CSMShadowMap - RenderPass"; load 1: load, restore by "myco cascade restore" > load, draw "[767|2] - light:Sun_CSMShadowMap - RenderPass"
+            the core load 0: copy in from shadows/target/shadow.cascades.saved (cache) > load, draw "shadows/casters/cascades"; load 1: copy in from shadows/target/shadow.cascades.saved (cache) > load, draw "shadows/casters/cascades"
+    difference image:   diff/scene@next.shadows.shadow.cascades_Sun_cascade1.png
+  shadow.cascades/Sun/cascade2: ABOVE THE NOISE FLOOR
+    core vs Babylon:    mean 8.70e-4, max 0.7687, 0.1244 % over 1.00e-5, depth 1.29e+7 steps (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
+    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
+    the layer this frame: Babylon load 0: redrawn; load 1: redrawn; the core load 0: redrawn; load 1: redrawn
+    passes: Babylon load 0: clear, draw "[960|3] - light:Sun_CSMShadowMap - RenderPass"; load 1: clear, draw "[767|3] - light:Sun_CSMShadowMap - RenderPass"
+            the core load 0: clear, draw "shadows/casters/cascades"; load 1: clear, draw "shadows/casters/cascades"
+    difference image:   diff/scene@next.shadows.shadow.cascades_Sun_cascade2.png
+  shadow.cascades/Sun/cascade3: ABOVE THE NOISE FLOOR
+    core vs Babylon:    mean 5.87e-5, max 0.5548, 0.0117 % over 1.00e-5, depth 9.31e+6 steps (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
+    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
+    the layer this frame: Babylon load 0: redrawn; load 1: redrawn; the core load 0: redrawn; load 1: redrawn
+    passes: Babylon load 0: clear, draw "[960|4] - light:Sun_CSMShadowMap - RenderPass"; load 1: clear, draw "[767|4] - light:Sun_CSMShadowMap - RenderPass"
+            the core load 0: clear, draw "shadows/casters/cascades"; load 1: clear, draw "shadows/casters/cascades"
+    difference image:   diff/scene@next.shadows.shadow.cascades_Sun_cascade3.png
+  shadow.spot/Spot: EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
+    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
+    the layer this frame: Babylon load 0: redrawn; load 1: redrawn; the core load 0: redrawn; load 1: redrawn
+    passes: Babylon load 0: clear, draw "[960|5] - light:Spot_shadowMap - RenderPass"; load 1: clear, draw "[767|5] - light:Spot_shadowMap - RenderPass"
+            the core load 0: clear, draw "localShadows/casters/spot"; load 1: clear, draw "localShadows/casters/spot"
+    difference image:   diff/scene@next.shadows.shadow.spot_Spot.png
+  shadow.point/Bulb/face0(+x): ABOVE THE NOISE FLOOR
+    core vs Babylon:    mean 1.73e-4, max 0.0737, 0.3693 % over 4.88e-4, depth 151 steps (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
+    core vs core:       mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
+    the layer this frame: Babylon load 0: redrawn, movers drawn over it; load 1: redrawn, movers drawn over it; the core load 0: restored; load 1: restored
+    passes: Babylon load 0: clear, draw "[960|6] - light:Bulb_shadowMap - RenderPass" > load, draw "[960|8] - light:Bulb_shadowMap - RenderPass"; load 1: clear, draw "[767|6] - light:Bulb_shadowMap - RenderPass" > load, draw "[767|8] - light:Bulb_shadowMap - RenderPass"
+            the core load 0: copy in from localShadows/target/shadow.point.saved (cache) > load, restore by "localShadows/casters/point"; load 1: copy in from localShadows/target/shadow.point.saved (cache) > load, restore by "localShadows/casters/point"
+    difference image:   diff/scene@next.shadows.shadow.point_Bulb_face0(+x).png
+    note: the two sides did different things to the layer: Babylon redrawn, movers drawn over it; the core restored
+  shadow.point/Bulb/face1(-x): EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
+    core vs core:       mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
+    the layer this frame: Babylon load 0: left; load 1: left; the core load 0: left; load 1: left
+    passes: Babylon load 0: nothing; load 1: nothing
+            the core load 0: nothing; load 1: nothing
+    difference image:   diff/scene@next.shadows.shadow.point_Bulb_face1(-x).png
+  shadow.point/Bulb/face2(-y): EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
+    core vs core:       mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
+    the layer this frame: Babylon load 0: left; load 1: left; the core load 0: left; load 1: left
+    passes: Babylon load 0: nothing; load 1: nothing
+            the core load 0: nothing; load 1: nothing
+    difference image:   diff/scene@next.shadows.shadow.point_Bulb_face2(-y).png
+  shadow.point/Bulb/face3(+y): EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
+    core vs core:       mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
+    the layer this frame: Babylon load 0: left; load 1: left; the core load 0: left; load 1: left
+    passes: Babylon load 0: nothing; load 1: nothing
+            the core load 0: nothing; load 1: nothing
+    difference image:   diff/scene@next.shadows.shadow.point_Bulb_face3(+y).png
+  shadow.point/Bulb/face4(+z): EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
+    core vs core:       mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
+    the layer this frame: Babylon load 0: left; load 1: left; the core load 0: left; load 1: left
+    passes: Babylon load 0: nothing; load 1: nothing
+            the core load 0: nothing; load 1: nothing
+    difference image:   diff/scene@next.shadows.shadow.point_Bulb_face4(+z).png
+  shadow.point/Bulb/face5(-z): EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
+    core vs core:       mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
+    the layer this frame: Babylon load 0: left; load 1: left; the core load 0: left; load 1: left
+    passes: Babylon load 0: nothing; load 1: nothing
+            the core load 0: nothing; load 1: nothing
+    difference image:   diff/scene@next.shadows.shadow.point_Bulb_face5(-z).png
+
+scene@still / shadows / shadow maps:
+  shadow.cascades/Sun/cascade0: EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
+    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
+    the layer this frame: Babylon load 0: left; load 1: left; the core load 0: left; load 1: left
+    passes: Babylon load 0: nothing; load 1: nothing
+            the core load 0: nothing; load 1: nothing
+    difference image:   diff/scene@still.shadows.shadow.cascades_Sun_cascade0.png
+  shadow.cascades/Sun/cascade1: EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
+    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
+    the layer this frame: Babylon load 0: restored, movers drawn over it; load 1: restored, movers drawn over it; the core load 0: restored, movers drawn over it; load 1: restored, movers drawn over it
+    passes: Babylon load 0: load, restore by "myco cascade restore" > load, draw "[1004|2] - light:Sun_CSMShadowMap - RenderPass"; load 1: load, restore by "myco cascade restore" > load, draw "[805|2] - light:Sun_CSMShadowMap - RenderPass"
+            the core load 0: copy in from shadows/target/shadow.cascades.saved (cache) > load, draw "shadows/casters/cascades"; load 1: copy in from shadows/target/shadow.cascades.saved (cache) > load, draw "shadows/casters/cascades"
+    difference image:   diff/scene@still.shadows.shadow.cascades_Sun_cascade1.png
+  shadow.cascades/Sun/cascade2: ABOVE THE NOISE FLOOR
+    core vs Babylon:    mean 8.70e-4, max 0.7687, 0.1244 % over 1.00e-5, depth 1.29e+7 steps (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
+    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
+    the layer this frame: Babylon load 0: redrawn; load 1: redrawn; the core load 0: redrawn; load 1: redrawn
+    passes: Babylon load 0: clear, draw "[1004|3] - light:Sun_CSMShadowMap - RenderPass"; load 1: clear, draw "[805|3] - light:Sun_CSMShadowMap - RenderPass"
+            the core load 0: clear, draw "shadows/casters/cascades"; load 1: clear, draw "shadows/casters/cascades"
+    difference image:   diff/scene@still.shadows.shadow.cascades_Sun_cascade2.png
+  shadow.cascades/Sun/cascade3: ABOVE THE NOISE FLOOR
+    core vs Babylon:    mean 5.87e-5, max 0.5548, 0.0117 % over 1.00e-5, depth 9.31e+6 steps (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
+    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
+    the layer this frame: Babylon load 0: redrawn; load 1: redrawn; the core load 0: redrawn; load 1: redrawn
+    passes: Babylon load 0: clear, draw "[1004|4] - light:Sun_CSMShadowMap - RenderPass"; load 1: clear, draw "[805|4] - light:Sun_CSMShadowMap - RenderPass"
+            the core load 0: clear, draw "shadows/casters/cascades"; load 1: clear, draw "shadows/casters/cascades"
+    difference image:   diff/scene@still.shadows.shadow.cascades_Sun_cascade3.png
+  shadow.spot/Spot: EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
+    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
+    the layer this frame: Babylon load 0: left; load 1: left; the core load 0: redrawn; load 1: redrawn
+    passes: Babylon load 0: nothing; load 1: nothing
+            the core load 0: clear, draw "localShadows/casters/spot"; load 1: clear, draw "localShadows/casters/spot"
+    difference image:   diff/scene@still.shadows.shadow.spot_Spot.png
+    note: the two sides did different things to the layer: Babylon left; the core redrawn
+  shadow.point/Bulb/face0(+x): ABOVE THE NOISE FLOOR
+    core vs Babylon:    mean 5.35e-6, max 0.0381, 0.029 % over 4.88e-4, depth 78 steps (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
+    core vs core:       mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
+    the layer this frame: Babylon load 0: left; load 1: left; the core load 0: restored; load 1: restored
+    passes: Babylon load 0: nothing; load 1: nothing
+            the core load 0: copy in from localShadows/target/shadow.point.saved (cache) > load, restore by "localShadows/casters/point"; load 1: copy in from localShadows/target/shadow.point.saved (cache) > load, restore by "localShadows/casters/point"
+    difference image:   diff/scene@still.shadows.shadow.point_Bulb_face0(+x).png
+    note: the two sides did different things to the layer: Babylon left; the core restored
+  shadow.point/Bulb/face1(-x): EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
+    core vs core:       mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
+    the layer this frame: Babylon load 0: left; load 1: left; the core load 0: left; load 1: left
+    passes: Babylon load 0: nothing; load 1: nothing
+            the core load 0: nothing; load 1: nothing
+    difference image:   diff/scene@still.shadows.shadow.point_Bulb_face1(-x).png
+  shadow.point/Bulb/face2(-y): EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
+    core vs core:       mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
+    the layer this frame: Babylon load 0: left; load 1: left; the core load 0: left; load 1: left
+    passes: Babylon load 0: nothing; load 1: nothing
+            the core load 0: nothing; load 1: nothing
+    difference image:   diff/scene@still.shadows.shadow.point_Bulb_face2(-y).png
+  shadow.point/Bulb/face3(+y): EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
+    core vs core:       mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
+    the layer this frame: Babylon load 0: left; load 1: left; the core load 0: left; load 1: left
+    passes: Babylon load 0: nothing; load 1: nothing
+            the core load 0: nothing; load 1: nothing
+    difference image:   diff/scene@still.shadows.shadow.point_Bulb_face3(+y).png
+  shadow.point/Bulb/face4(+z): EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
+    core vs core:       mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
+    the layer this frame: Babylon load 0: left; load 1: left; the core load 0: left; load 1: left
+    passes: Babylon load 0: nothing; load 1: nothing
+            the core load 0: nothing; load 1: nothing
+    difference image:   diff/scene@still.shadows.shadow.point_Bulb_face4(+z).png
+  shadow.point/Bulb/face5(-z): EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
+    core vs core:       mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
+    the layer this frame: Babylon load 0: left; load 1: left; the core load 0: left; load 1: left
+    passes: Babylon load 0: nothing; load 1: nothing
+            the core load 0: nothing; load 1: nothing
+    difference image:   diff/scene@still.shadows.shadow.point_Bulb_face5(-z).png
 
 scene@settled / shadows / shadow maps:
-  shadow.cascades/Sun/cascade0: ABOVE THE NOISE FLOOR
-    core vs Babylon:    mean 5.73e-3, max 0.4708, 1.9955 % over 1.00e-5, depth 7.90e+6 steps (2 pairs)
+  shadow.cascades/Sun/cascade0: EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (2 pairs)
     Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
     core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
     the layer this frame: Babylon load 0: left; load 1: left; the core load 0: left; load 1: left
+    passes: Babylon load 0: nothing; load 1: nothing
+            the core load 0: nothing; load 1: nothing
     difference image:   diff/scene@settled.shadows.shadow.cascades_Sun_cascade0.png
-    note: the images look upside down to each other even after the orientation rule (the mean difference halves or better with one flipped)
-  shadow.cascades/Sun/cascade1: ABOVE THE NOISE FLOOR
-    core vs Babylon:    mean 0.0121, max 0.5905, 3.685 % over 1.00e-5, depth 9.91e+6 steps (2 pairs)
+  shadow.cascades/Sun/cascade1: EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (2 pairs)
     Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
     core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
     the layer this frame: Babylon load 0: left; load 1: left; the core load 0: left; load 1: left
+    passes: Babylon load 0: nothing; load 1: nothing
+            the core load 0: nothing; load 1: nothing
     difference image:   diff/scene@settled.shadows.shadow.cascades_Sun_cascade1.png
-    note: the images look upside down to each other even after the orientation rule (the mean difference halves or better with one flipped)
   shadow.cascades/Sun/cascade2: ABOVE THE NOISE FLOOR
-    core vs Babylon:    mean 0.0178, max 1, 3.2103 % over 1.00e-5, depth 1.68e+7 steps (2 pairs)
+    core vs Babylon:    mean 8.70e-4, max 0.7687, 0.1244 % over 1.00e-5, depth 1.29e+7 steps (2 pairs)
     Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
     core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
     the layer this frame: Babylon load 0: redrawn; load 1: redrawn; the core load 0: redrawn; load 1: redrawn
+    passes: Babylon load 0: clear, draw "[1199|2] - light:Sun_CSMShadowMap - RenderPass"; load 1: clear, draw "[993|2] - light:Sun_CSMShadowMap - RenderPass"
+            the core load 0: clear, draw "shadows/casters/cascades"; load 1: clear, draw "shadows/casters/cascades"
     difference image:   diff/scene@settled.shadows.shadow.cascades_Sun_cascade2.png
-    note: the images look upside down to each other even after the orientation rule (the mean difference halves or better with one flipped)
   shadow.cascades/Sun/cascade3: ABOVE THE NOISE FLOOR
-    core vs Babylon:    mean 2.01e-3, max 0.8266, 0.5762 % over 1.00e-5, depth 1.39e+7 steps (2 pairs)
+    core vs Babylon:    mean 5.87e-5, max 0.5548, 0.0117 % over 1.00e-5, depth 9.31e+6 steps (2 pairs)
     Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
     core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
     the layer this frame: Babylon load 0: redrawn; load 1: redrawn; the core load 0: redrawn; load 1: redrawn
+    passes: Babylon load 0: clear, draw "[1199|3] - light:Sun_CSMShadowMap - RenderPass"; load 1: clear, draw "[993|3] - light:Sun_CSMShadowMap - RenderPass"
+            the core load 0: clear, draw "shadows/casters/cascades"; load 1: clear, draw "shadows/casters/cascades"
     difference image:   diff/scene@settled.shadows.shadow.cascades_Sun_cascade3.png
-    note: the images look upside down to each other even after the orientation rule (the mean difference halves or better with one flipped)
-  shadow.cascades/Sun/cascade4: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
-    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
-    the layer this frame: Babylon none; the core load 0: left; load 1: left
-  shadow.cascades/Sun/cascade5: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
-    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
-    the layer this frame: Babylon none; the core load 0: left; load 1: left
-  shadow.cascades/Sun/cascade6: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
-    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
-    the layer this frame: Babylon none; the core load 0: left; load 1: left
-  shadow.cascades/Sun/cascade7: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
-    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
-    the layer this frame: Babylon none; the core load 0: left; load 1: left
-  shadow.cascades/Sun/cascade8: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
-    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
-    the layer this frame: Babylon none; the core load 0: left; load 1: left
-  shadow.cascades/Sun/cascade9: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
-    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
-    the layer this frame: Babylon none; the core load 0: left; load 1: left
-  shadow.cascades/Sun/cascade10: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
-    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
-    the layer this frame: Babylon none; the core load 0: left; load 1: left
-  shadow.cascades/Sun/cascade11: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
-    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
-    the layer this frame: Babylon none; the core load 0: left; load 1: left
-  shadow.cascades/Sun/cascade12: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
-    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
-    the layer this frame: Babylon none; the core load 0: left; load 1: left
-  shadow.cascades/Sun/cascade13: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
-    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
-    the layer this frame: Babylon none; the core load 0: left; load 1: left
-  shadow.cascades/Sun/cascade14: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
-    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
-    the layer this frame: Babylon none; the core load 0: left; load 1: left
-  shadow.cascades/Sun/cascade15: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
-    core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
-    the layer this frame: Babylon none; the core load 0: left; load 1: left
-  shadow.spot/Spot: ABOVE THE NOISE FLOOR
-    core vs Babylon:    mean 2.63e-4, max 0.0102, 3.0724 % over 1.00e-5, depth 1.71e+5 steps (2 pairs)
+  shadow.spot/Spot: EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (2 pairs)
     Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
     core vs core:       mean 0, max 0, 0 % over 1.00e-5, depth 0 steps (1 pair)
     the layer this frame: Babylon load 0: left; load 1: left; the core load 0: left; load 1: left
+    passes: Babylon load 0: nothing; load 1: nothing
+            the core load 0: nothing; load 1: nothing
     difference image:   diff/scene@settled.shadows.shadow.spot_Spot.png
-    note: the images look upside down to each other even after the orientation rule (the mean difference halves or better with one flipped)
-  shadow.point/Bulb/+x: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
+  shadow.point/Bulb/face0(+x): EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
     core vs core:       mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
-    the layer this frame: Babylon none; the core load 0: left; load 1: left
-  shadow.point/Bulb/-x: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
+    the layer this frame: Babylon load 0: left; load 1: left; the core load 0: left; load 1: left
+    passes: Babylon load 0: nothing; load 1: nothing
+            the core load 0: nothing; load 1: nothing
+    difference image:   diff/scene@settled.shadows.shadow.point_Bulb_face0(+x).png
+  shadow.point/Bulb/face1(-x): EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
     core vs core:       mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
-    the layer this frame: Babylon none; the core load 0: left; load 1: left
-  shadow.point/Bulb/+y: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
+    the layer this frame: Babylon load 0: left; load 1: left; the core load 0: left; load 1: left
+    passes: Babylon load 0: nothing; load 1: nothing
+            the core load 0: nothing; load 1: nothing
+    difference image:   diff/scene@settled.shadows.shadow.point_Bulb_face1(-x).png
+  shadow.point/Bulb/face2(-y): EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
     core vs core:       mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
-    the layer this frame: Babylon none; the core load 0: left; load 1: left
-  shadow.point/Bulb/-y: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
+    the layer this frame: Babylon load 0: left; load 1: left; the core load 0: left; load 1: left
+    passes: Babylon load 0: nothing; load 1: nothing
+            the core load 0: nothing; load 1: nothing
+    difference image:   diff/scene@settled.shadows.shadow.point_Bulb_face2(-y).png
+  shadow.point/Bulb/face3(+y): EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
     core vs core:       mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
-    the layer this frame: Babylon none; the core load 0: left; load 1: left
-  shadow.point/Bulb/+z: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
+    the layer this frame: Babylon load 0: left; load 1: left; the core load 0: left; load 1: left
+    passes: Babylon load 0: nothing; load 1: nothing
+            the core load 0: nothing; load 1: nothing
+    difference image:   diff/scene@settled.shadows.shadow.point_Bulb_face3(+y).png
+  shadow.point/Bulb/face4(+z): EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
     core vs core:       mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
-    the layer this frame: Babylon none; the core load 0: left; load 1: left
-  shadow.point/Bulb/-z: MISSING ON BABYLON'S SIDE
-    Babylon vs Babylon: within a load none; across loads none
+    the layer this frame: Babylon load 0: left; load 1: left; the core load 0: left; load 1: left
+    passes: Babylon load 0: nothing; load 1: nothing
+            the core load 0: nothing; load 1: nothing
+    difference image:   diff/scene@settled.shadows.shadow.point_Bulb_face4(+z).png
+  shadow.point/Bulb/face5(-z): EQUAL WITHIN §10.2 (I)
+    core vs Babylon:    mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (2 pairs)
+    Babylon vs Babylon: within a load none; across loads mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
     core vs core:       mean 0, max 0, 0 % over 4.88e-4, depth 0 steps (1 pair)
-    the layer this frame: Babylon none; the core load 0: left; load 1: left
+    the layer this frame: Babylon load 0: left; load 1: left; the core load 0: left; load 1: left
+    passes: Babylon load 0: nothing; load 1: nothing
+            the core load 0: nothing; load 1: nothing
+    difference image:   diff/scene@settled.shadows.shadow.point_Bulb_face5(-z).png
+
+12 core layer(s) not listed: no captured frame drew, restored or saved them and Babylon has none to pair (shadow.cascades/slot1/cascade0 to shadow.cascades/slot3/cascade3)
 
 cache sequence (layer captures in each state, each step one armed engine frame):
-  drawn babylon: 10 redrawn
-  drawn core: 22 redrawn, 24 left
-  enter babylon: 2 left, 8 redrawn
-  enter core: 36 left, 8 redrawn, 2 restored
-  restore babylon: 2 left, 2 restored, 6 redrawn
-  restore core: 36 left, 8 redrawn, 2 restored
-  settled babylon: 6 left, 4 redrawn
-  settled core: 42 left, 4 redrawn
+  drawn babylon: 22 redrawn
+  drawn core: 22 redrawn
+  enter babylon: 12 left, 10 redrawn
+  enter core: 12 left, 8 redrawn, 2 restored
+  restore babylon: 12 left, 2 restored, 8 redrawn
+  restore core: 12 left, 4 restored, 6 redrawn
+  restore#2 babylon: 12 left, 2 restored, 8 redrawn
+  restore#2 core: 12 left, 4 restored, 6 redrawn
+  restore#3 babylon: 12 left, 2 restored, 8 redrawn
+  restore#3 core: 12 left, 4 restored, 6 redrawn
+  next babylon: 12 left, 2 restored, 8 redrawn
+  next core: 12 left, 4 restored, 6 redrawn
+  still babylon: 16 left, 2 restored, 4 redrawn
+  still core: 12 left, 4 restored, 6 redrawn
+  settled babylon: 18 left, 4 redrawn
+  settled core: 18 left, 4 redrawn
   redrawn: babylon seen, core seen
   restored: babylon seen, core seen
   left: babylon seen, core seen
-assumed: the core's maps are the frame graph's targets labelled <pass>/target/shadow.cascades, shadow.spot and shadow.point (graph/names.rs), one texture each, layered as names.rs says (cascades light-major, six point faces a light in WebGPU's order)
-assumed: the core numbers its shadowed lights of a kind in the World's order (GameObject.findObjectsOfType(Light)), its cascaded suns the first Graphics.tier.cascadedLights directional lights that cast
-assumed: the core stores a map's rows as its other targets, row 0 at the top of the light's view (Babylon's layers, drawn upside down on WebGPU, are turned to match)
-assumed: the core writes the depth convention Babylon's maps hold (depth32float, the same near and far; not reversed unless Babylon's is) and a point face's normalised distance in red as Babylon's depth shader does
-assumed: the core restores a kept layer by a copy into it from shadow.cascades.saved or shadow.point.saved (ruling R80), or by a pass that samples one, and clears a layer it draws again
-assumed: the core draws a local light's map whether or not its light reaches the camera's view, as Babylon's path does
+cache sequence frames (Graphics.frameStats after each engine frame; nothing public says pipelines pending or a frame not ready):
+  drawn babylon load 0: ? engine frame(s) since the previous step; armed 1 frame(s); 0 pipeline(s) and 0 shader(s) made over 14 logged frame(s) (0 making pipelines; the armed frame 0)
+  enter babylon load 0: 87 engine frame(s) since the previous step; armed 1 frame(s); 0 pipeline(s) and 0 shader(s) made over 88 logged frame(s) (0 making pipelines; the armed frame 0)
+  restore babylon load 0: 46 engine frame(s) since the previous step; armed 1 frame(s); 0 pipeline(s) and 0 shader(s) made over 47 logged frame(s) (0 making pipelines; the armed frame 0)
+  restore#2 babylon load 0: 46 engine frame(s) since the previous step; armed 1 frame(s); 0 pipeline(s) and 0 shader(s) made over 47 logged frame(s) (0 making pipelines; the armed frame 0)
+  restore#3 babylon load 0: 50 engine frame(s) since the previous step; armed 1 frame(s); 0 pipeline(s) and 0 shader(s) made over 51 logged frame(s) (0 making pipelines; the armed frame 0)
+  next babylon load 0: 45 engine frame(s) since the previous step; armed 1 frame(s); 0 pipeline(s) and 0 shader(s) made over 46 logged frame(s) (0 making pipelines; the armed frame 0)
+  still babylon load 0: 43 engine frame(s) since the previous step; armed 1 frame(s); 0 pipeline(s) and 0 shader(s) made over 44 logged frame(s) (0 making pipelines; the armed frame 0)
+  settled babylon load 0: 194 engine frame(s) since the previous step; armed 1 frame(s); 0 pipeline(s) and 0 shader(s) made over 195 logged frame(s) (0 making pipelines; the armed frame 0)
+  drawn babylon load 1: ? engine frame(s) since the previous step; armed 1 frame(s); 0 pipeline(s) and 0 shader(s) made over 13 logged frame(s) (0 making pipelines; the armed frame 0)
+  enter babylon load 1: 78 engine frame(s) since the previous step; armed 1 frame(s); 0 pipeline(s) and 0 shader(s) made over 79 logged frame(s) (0 making pipelines; the armed frame 0)
+  restore babylon load 1: 40 engine frame(s) since the previous step; armed 1 frame(s); 0 pipeline(s) and 0 shader(s) made over 41 logged frame(s) (0 making pipelines; the armed frame 0)
+  restore#2 babylon load 1: 41 engine frame(s) since the previous step; armed 1 frame(s); 0 pipeline(s) and 0 shader(s) made over 42 logged frame(s) (0 making pipelines; the armed frame 0)
+  restore#3 babylon load 1: 39 engine frame(s) since the previous step; armed 1 frame(s); 0 pipeline(s) and 0 shader(s) made over 40 logged frame(s) (0 making pipelines; the armed frame 0)
+  next babylon load 1: 38 engine frame(s) since the previous step; armed 1 frame(s); 0 pipeline(s) and 0 shader(s) made over 39 logged frame(s) (0 making pipelines; the armed frame 0)
+  still babylon load 1: 37 engine frame(s) since the previous step; armed 1 frame(s); 0 pipeline(s) and 0 shader(s) made over 38 logged frame(s) (0 making pipelines; the armed frame 0)
+  settled babylon load 1: 187 engine frame(s) since the previous step; armed 1 frame(s); 0 pipeline(s) and 0 shader(s) made over 188 logged frame(s) (0 making pipelines; the armed frame 0)
+  drawn core load 0: ? engine frame(s) since the previous step; armed 1 frame(s); 0 pipeline(s) and 0 shader(s) made over 13 logged frame(s) (0 making pipelines; the armed frame 0)
+  enter core load 0: 84 engine frame(s) since the previous step; armed 1 frame(s); 0 pipeline(s) and 1 shader(s) made over 85 logged frame(s) (0 making pipelines; the armed frame 0)
+  restore core load 0: 46 engine frame(s) since the previous step; armed 1 frame(s); 1 pipeline(s) and 0 shader(s) made over 47 logged frame(s) (1 making pipelines; the armed frame 0)
+  restore#2 core load 0: 46 engine frame(s) since the previous step; armed 1 frame(s); 0 pipeline(s) and 0 shader(s) made over 47 logged frame(s) (0 making pipelines; the armed frame 0)
+  restore#3 core load 0: 50 engine frame(s) since the previous step; armed 1 frame(s); 0 pipeline(s) and 0 shader(s) made over 51 logged frame(s) (0 making pipelines; the armed frame 0)
+  next core load 0: 46 engine frame(s) since the previous step; armed 1 frame(s); 0 pipeline(s) and 0 shader(s) made over 47 logged frame(s) (0 making pipelines; the armed frame 0)
+  still core load 0: 44 engine frame(s) since the previous step; armed 1 frame(s); 0 pipeline(s) and 0 shader(s) made over 45 logged frame(s) (0 making pipelines; the armed frame 0)
+  settled core load 0: 193 engine frame(s) since the previous step; armed 1 frame(s); 0 pipeline(s) and 0 shader(s) made over 194 logged frame(s) (0 making pipelines; the armed frame 0)
+  drawn core load 1: ? engine frame(s) since the previous step; armed 1 frame(s); 0 pipeline(s) and 0 shader(s) made over 13 logged frame(s) (0 making pipelines; the armed frame 0)
+  enter core load 1: 84 engine frame(s) since the previous step; armed 1 frame(s); 0 pipeline(s) and 1 shader(s) made over 85 logged frame(s) (0 making pipelines; the armed frame 0)
+  restore core load 1: 46 engine frame(s) since the previous step; armed 1 frame(s); 1 pipeline(s) and 0 shader(s) made over 47 logged frame(s) (1 making pipelines; the armed frame 0)
+  restore#2 core load 1: 46 engine frame(s) since the previous step; armed 1 frame(s); 0 pipeline(s) and 0 shader(s) made over 47 logged frame(s) (0 making pipelines; the armed frame 0)
+  restore#3 core load 1: 44 engine frame(s) since the previous step; armed 1 frame(s); 0 pipeline(s) and 0 shader(s) made over 45 logged frame(s) (0 making pipelines; the armed frame 0)
+  next core load 1: 43 engine frame(s) since the previous step; armed 1 frame(s); 0 pipeline(s) and 0 shader(s) made over 44 logged frame(s) (0 making pipelines; the armed frame 0)
+  still core load 1: 42 engine frame(s) since the previous step; armed 1 frame(s); 0 pipeline(s) and 0 shader(s) made over 43 logged frame(s) (0 making pipelines; the armed frame 0)
+  settled core load 1: 192 engine frame(s) since the previous step; armed 1 frame(s); 0 pipeline(s) and 0 shader(s) made over 193 logged frame(s) (0 making pipelines; the armed frame 0)
+assumed: a core layer's light: the cascaded lights take slots main light first (the World's sun, flagged or brightest), then light row order; the local maps go in light row order; the harness takes the World's order (GameObject.findObjectsOfType(Light)) for light row order, which a removed and re-added light, or a local light the core's budget leaves out, would break
+assumed: a point light's layer k pairs with Babylon's layer k (Babylon draws it looking along +X, -X, -Y, +Y, +Z, -Z), the core keeping its faces as Babylon does
+assumed: Babylon's point map is the 6-layer colour target its render passes draw with the depth texture DepthStencilForShadowGenerator-light:<name> (the cube's own label carries no name); its cache cube is the 6-layer colour target a pass draws while sampling the map
+assumed: the core restores a kept layer by a copy into it from a *.saved array (or a pass that samples one) and clears a layer it draws again
+assumed: the frame figures are what Graphics.frameStats says after each engine frame (pipelinesMade, shadersMade, drawCalls) and Graphics.deviceState; nothing public says whether pipelines are still compiling or a frame was not ready
 
-targets: 54 above the noise floor, 108 missing on Babylon's side
-PROBLEM: the scene was not held: 16 difference(s) between captures (listed above)
-DONE WITH 1 PROBLEM(S)
+targets: 74 above the noise floor, 72 equal within §10.2 (i)
+DONE: every load ran; the rows above are recorded, not gated (CM1's exit check is judged at wave 4)
