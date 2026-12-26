@@ -11,9 +11,9 @@ use naga::{
 };
 use render_shader::colour::{
     bind, brdf, compose, entry, lighting_offset, pack_lighting, pack_shadows, shadows_offset,
-    stage, BindingKind, LightingInputs, ShadowLightInputs, ShadowsInputs, GROUP_LIGHTING_ENTRIES,
-    LIGHTING_BYTES, MODULE, SHADOWS_BYTES, SHADOW_CASCADES, SHADOW_LIGHTS, SHADOW_LIGHT_BYTES,
-    SOURCE,
+    stage, sun_shadow_of, BindingKind, LightingInputs, ShadowLightInputs, ShadowsInputs,
+    GROUP_LIGHTING_ENTRIES, LIGHTING_BYTES, MODULE, SHADOWS_BYTES, SHADOW_CASCADES, SHADOW_LIGHTS,
+    SHADOW_LIGHT_BYTES, SOURCE,
 };
 use render_shader::geometry::{self, GeometryVariant, TargetFormat};
 use render_shader::COLOUR_SOURCE;
@@ -163,13 +163,12 @@ fn group_three_reflects_as_the_constants_say() {
                         constant.binding
                     );
                 }
-                // The shadow receiver's bindings (3 to 6) are bound from seam S0a on and read from task D7′ on,
-                // which replaces the fragment's `let shadow = 1.0`; until then the fragment reads none of them.
-                let shadow_binding = constant.binding >= bind::SHADOWS;
+                // Every binding of group 3 is read by the fragment: the lighting's, and from task D7′ on the shadow
+                // receiver's (3 to 6: the block, the cascades, PCF's comparison sampler, PCSS's blocker search's).
                 if ep.name == entry::FRAGMENT {
-                    assert_eq!(
-                        reads, !shadow_binding,
-                        "{variant:?}: colour reads binding {} (the receiver's: not before D7′)",
+                    assert!(
+                        reads,
+                        "{variant:?}: colour does not read binding {}",
                         constant.binding
                     );
                 }
@@ -236,6 +235,7 @@ fn pack_lighting_writes_the_hand_computed_bytes() {
         sun_specular: true,
         ambient_direction: [0.0, 1.0, 0.0],
         ambient_radiance: [0.2, 0.3, 0.4],
+        sun_shadow: 0,
     };
     // Every byte is written: start from a pattern no float below has.
     let mut out = [0xAA_u8; LIGHTING_BYTES];
@@ -264,6 +264,54 @@ fn pack_lighting_writes_the_hand_computed_bytes() {
     assert_eq!(&off[28..32], &[0, 0, 0, 0]);
     assert_eq!(&off[..28], &expected[..28]);
     assert_eq!(&off[32..], &expected[32..]);
+
+    // The sun's shadow slot plus one in w of ambient_direction, as an f32 (2 = 0x40000000), at most the block's four
+    // lights; nothing else changes.
+    let mut shadowed = [0xAA_u8; LIGHTING_BYTES];
+    pack_lighting(
+        &LightingInputs {
+            sun_shadow: 2,
+            ..inputs
+        },
+        &mut shadowed,
+    );
+    assert_eq!(lighting_offset::SUN_SHADOW, 44);
+    assert_eq!(&shadowed[44..48], &[0x00, 0x00, 0x00, 0x40]);
+    assert_eq!(&shadowed[..44], &expected[..44]);
+    assert_eq!(&shadowed[48..], &expected[48..]);
+    pack_lighting(
+        &LightingInputs {
+            sun_shadow: 9,
+            ..inputs
+        },
+        &mut shadowed,
+    );
+    assert_eq!(
+        f32::from_le_bytes(shadowed[44..48].try_into().unwrap()),
+        4.0
+    );
+}
+
+#[test]
+fn the_suns_shadow_is_the_slot_of_its_row_among_the_lights_in_use() {
+    let mut inputs = ShadowsInputs {
+        count: 3,
+        ..ShadowsInputs::default()
+    };
+    for (slot, row) in [4u32, 7, 9].into_iter().enumerate() {
+        inputs.lights[slot].light = row;
+        inputs.lights[slot].cascade_count = 2;
+    }
+    // a light past the count is not in use
+    inputs.lights[3].light = 11;
+    inputs.lights[3].cascade_count = 2;
+    assert_eq!(sun_shadow_of(&inputs, Some(4)), 1);
+    assert_eq!(sun_shadow_of(&inputs, Some(9)), 3);
+    assert_eq!(sun_shadow_of(&inputs, Some(11)), 0, "past the count");
+    assert_eq!(sun_shadow_of(&inputs, Some(5)), 0, "a sun without cascades");
+    assert_eq!(sun_shadow_of(&inputs, None), 0, "the default rig's sun");
+    inputs.lights[1].cascade_count = 0;
+    assert_eq!(sun_shadow_of(&inputs, Some(7)), 0, "no cascade drawn");
 }
 
 #[test]

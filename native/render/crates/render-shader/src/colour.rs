@@ -11,7 +11,8 @@
 //!   the shader reads it.
 //! - [`SHADOWS_BYTES`], [`shadows_offset`], [`ShadowsInputs`], [`pack_shadows`]: the shadow receiver's contract (seam
 //!   S0a of milestone CM2), the `Shadows` uniform and the cascades' depth array with its two samplers (bindings 3 to
-//!   6), which task D7′ reads where the shader's `let shadow = 1.0` stands today.
+//!   6), which the fragment's `sun_shadow` reads (task D7′: Babylon's cascaded receiver) for the light the `Lighting`
+//!   block names ([`LightingInputs::sun_shadow`], [`sun_shadow_of`]).
 //! - [`brdf`]: Babylon's environment BRDF table (the data, its texture's shape and format, its sampler),
 //!   included from `native/render/data/environment_brdf.bin`, which `tools/environment-brdf/make.mjs` makes.
 //!
@@ -56,8 +57,8 @@ pub mod bind {
     /// receiver values, as Babylon's cascaded shadow generator binds them a light.
     pub const SHADOWS: u32 = 3;
     /// `shadow_cascades`: `texture_depth_2d_array`, the frame graph's `shadow.cascades` (a layer a cascade of every
-    /// cascaded light, a light's from its `params.y`); a 1×1 one-layer depth array holding the far plane while no light
-    /// has cascades.
+    /// cascaded light, a light's from its `params.y`), every layer through one `D2Array` view; a 1×1 depth array
+    /// holding the far plane in a frame without it.
     pub const SHADOW_CASCADES: u32 = 4;
     /// `shadow_compare`: a comparison sampler (less, linear, clamped), PCF's: Babylon's map with its comparison
     /// function on (`ShadowGenerator`'s `useHardwarePCF` read with `textureSampleCompareLevel`).
@@ -158,8 +159,11 @@ pub mod lighting_offset {
     pub const SUN_RADIANCE: usize = 16;
     /// `sun_radiance.w`: 1 when the lights have a specular term (Babylon's SPECULARTERM), 0 otherwise.
     pub const SUN_SPECULAR: usize = 28;
-    /// `ambient_direction.xyz`: the ambient light's direction, of length 1. w: 0.
+    /// `ambient_direction.xyz`: the ambient light's direction, of length 1.
     pub const AMBIENT_DIRECTION: usize = 32;
+    /// `ambient_direction.w`: the sun's slot in the `Shadows` block plus one, 0 when the sun has no cascades
+    /// ([`super::LightingInputs::sun_shadow`]), as an `f32` (exact: at most [`super::SHADOW_LIGHTS`]).
+    pub const SUN_SHADOW: usize = 44;
     /// `ambient_radiance.rgb`: the ambient light's linear colour times its intensity (sky and ground alike). w: 0.
     pub const AMBIENT_RADIANCE: usize = 48;
 }
@@ -181,6 +185,9 @@ pub struct LightingInputs {
     pub ambient_direction: [f32; 3],
     /// The ambient light's linear colour times its intensity; black when there is none.
     pub ambient_radiance: [f32; 3],
+    /// The sun's slot in the `Shadows` block plus one (its cascades' light: [`sun_shadow_of`]), 0 when the sun has no
+    /// cascades: the light whose shadow multiplies the sun's terms.
+    pub sun_shadow: u32,
 }
 
 impl LightingInputs {
@@ -199,7 +206,7 @@ fn put3(out: &mut [u8; LIGHTING_BYTES], offset: usize, value: [f32; 3]) {
 }
 
 /// Writes the `Lighting` uniform's bytes (little-endian f32, WebGPU's) for `inputs` into `out`, every byte of it (the
-/// two unused `w` words 0). No allocation. Both directions are written as given: the sun's may have any length (the
+/// unused `w` word 0; the sun's shadow slot at most [`SHADOW_LIGHTS`]). No allocation. Both directions are written as given: the sun's may have any length (the
 /// shader normalises it), the ambient light's must have length 1 (the shader's wrapped NdotL reads it as it is).
 pub fn pack_lighting(inputs: &LightingInputs, out: &mut [u8; LIGHTING_BYTES]) {
     put3(out, lighting_offset::SUN_DIRECTION, inputs.sun_direction);
@@ -215,7 +222,11 @@ pub fn pack_lighting(inputs: &LightingInputs, out: &mut [u8; LIGHTING_BYTES]) {
         lighting_offset::AMBIENT_DIRECTION,
         inputs.ambient_direction,
     );
-    put(out, lighting_offset::AMBIENT_DIRECTION + 12, 0.0);
+    put(
+        out,
+        lighting_offset::SUN_SHADOW,
+        inputs.sun_shadow.min(SHADOW_LIGHTS as u32) as f32,
+    );
     put3(
         out,
         lighting_offset::AMBIENT_RADIANCE,
@@ -380,6 +391,20 @@ pub fn pack_shadows(inputs: &ShadowsInputs, out: &mut [u8; SHADOWS_BYTES]) {
             put_at(out, at(shadows_offset::LIGHT, k), v.to_le_bytes());
         }
     }
+}
+
+/// The `Lighting` block's [`LightingInputs::sun_shadow`] for the sun of the light table's row `sun_row`: the slot of
+/// `inputs` (the cascaded lights in use) whose light is that row, plus one; 0 when the sun has no cascades (or there is
+/// no sun row: the default rig's).
+pub fn sun_shadow_of(inputs: &ShadowsInputs, sun_row: Option<u32>) -> u32 {
+    let Some(row) = sun_row else {
+        return 0;
+    };
+    let count = (inputs.count as usize).min(SHADOW_LIGHTS);
+    inputs.lights[..count]
+        .iter()
+        .position(|light| light.cascade_count > 0 && light.light == row)
+        .map_or(0, |slot| slot as u32 + 1)
 }
 
 /// Babylon's environment BRDF table, as the lit fragment samples it: Babylon 9.32.0's `environmentBRDFTexture`

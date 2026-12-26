@@ -83,9 +83,16 @@
 //! **The shadow receiver's bindings** (seam S0a of milestone CM2; `render_shader::colour`'s bindings 3 to 6). Group 3
 //! also holds the `Shadows` uniform, written from what the cascade pass hands this pass each frame ([`receive_shadows`],
 //! called by the dispatcher between the passes' `setup` and their `execute`; no light, count 0, until task C17 fills
-//! it), in a buffer of its own written only when its bytes change; the cascades' depth array, a 1×1 depth array
-//! holding the far plane (made and written once a device) until task D7′ binds the frame graph's `shadow.cascades`;
-//! PCF's comparison sampler and PCSS's non-filtering one. The fragment reads none of them until D7′.
+//! it), in a buffer of its own written only when its bytes change (the `Lighting` block names the sun's slot in it:
+//! `sun_shadow`, from [`lighting_of`]'s row through `render_shader::colour::sun_shadow_of`, 0 when that sun has no
+//! cascades); the cascades' depth array; PCF's comparison sampler and PCSS's non-filtering one. **The cascades (task D7′).** In a
+//! frame where the cascade pass made `shadow.cascades`, every pass of this one samples it, every layer through one
+//! `D2Array` view (`CASCADES_VIEW`): the read orders the cascade passes before this one, and the one array serves every
+//! view, own targets included. Group 3 binds that view; a frame without the array binds the fallback, a 1×1 depth
+//! array holding the far plane (made and written once a device), which the fragment then never reads (no sun slot).
+//! The fragment's `sun_shadow` is Babylon's cascaded receiver (`colour.wgsl`): PCF or PCSS and the kernel are chosen in
+//! the shader from the light's `params`, uniform, so the pipeline key says nothing of them and a PCF frame pays a
+//! uniform branch.
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -102,8 +109,9 @@ use render_device::{
     VertexFormat, VertexStep,
 };
 use render_shader::colour::{
-    bind as lighting_bind, brdf, entry as colour_entry, pack_lighting, pack_shadows, BindingKind,
-    LightingInputs, ShadowsInputs, GROUP_LIGHTING_ENTRIES, LIGHTING_BYTES, SHADOWS_BYTES,
+    bind as lighting_bind, brdf, entry as colour_entry, pack_lighting, pack_shadows, sun_shadow_of,
+    BindingKind, LightingInputs, ShadowsInputs, GROUP_LIGHTING_ENTRIES, LIGHTING_BYTES,
+    SHADOWS_BYTES,
 };
 use render_shader::geometry::{bind, GeometryVariant};
 
@@ -114,7 +122,7 @@ use super::scene::{
 };
 use super::CoreFrame;
 use crate::gpu::{BindEntry, Label, PooledBuffer, PooledTexture, TextureSpec};
-use crate::graph::{names, GraphState, PassId, Size, TextureDecl};
+use crate::graph::{names, GraphState, PassId, Size, Subresource, TextureDecl};
 use crate::pipeline::{keys, PipelineSource, Pipelines, NO_SLOT};
 use crate::FrameContext;
 
@@ -156,6 +164,9 @@ const FILL_BYTES: u64 = 16;
 const SHADOW_FALLBACK_LAYERS: u32 = 2;
 /// Its bytes: the far plane (65,535) in each layer's texel.
 const SHADOW_FALLBACK_TEXELS: [u8; 4] = [0xFF; 4];
+/// How the pass samples `shadow.cascades`: every layer as one `D2Array` view (`shadow_cascades`'s binding), whatever
+/// its layer count (the pool's whole view of a one-layer texture would be `D2`).
+const CASCADES_VIEW: Subresource = Subresource::layers(0, 0);
 
 /// The commands one device pass takes; a frame with more is drawn in several, the later ones loading.
 const COMMANDS: usize = 4096;
@@ -306,8 +317,9 @@ pub fn reserve(state: &mut ColourState, capacities: &Capacities) -> Status {
     }
 }
 
-/// The `Lighting` block's inputs from the frame's light table (14): see the module's notes. No allocation.
-pub(super) fn lighting_of(frame: &FrameContext) -> LightingInputs {
+/// The `Lighting` block's inputs from the frame's light table (14), and the sun's row in it (`None` for the default
+/// rig's sun or no sun): see the module's notes. No allocation.
+pub(super) fn lighting_of(frame: &FrameContext) -> (LightingInputs, Option<u32>) {
     let scene = &frame.scene;
     let rows = scene.rows(Light::DESC.id) as usize;
     let lights = scene.lights();
@@ -384,17 +396,20 @@ pub(super) fn lighting_of(frame: &FrameContext) -> LightingInputs {
         }
     }
     if !any {
-        return LightingInputs {
+        let rig = LightingInputs {
             sun_direction: default_sun_direction(),
             sun_radius: LightingInputs::BABYLON_SUN_RADIUS,
             sun_radiance: [DEFAULT_SUN; 3],
             sun_specular: true,
             ambient_direction: [0.0, 1.0, 0.0],
             ambient_radiance: [DEFAULT_AMBIENT; 3],
+            sun_shadow: 0,
         };
+        return (rig, None);
     }
+    let sun = flagged.or(brightest);
     // with no sun, a direction of length 1 all the same (the shader normalises it) and no radiance
-    let (sun_direction, sun_radiance) = match flagged.or(brightest) {
+    let (sun_direction, sun_radiance) = match sun {
         Some((row, _)) => {
             let d = directions[row];
             let c = colours[row];
@@ -417,14 +432,16 @@ pub(super) fn lighting_of(frame: &FrameContext) -> LightingInputs {
                 .then(|| [d[0] / length, d[1] / length, d[2] / length])
         })
         .unwrap_or([0.0, 1.0, 0.0]);
-    LightingInputs {
+    let lighting = LightingInputs {
         sun_direction,
         sun_radius: LightingInputs::BABYLON_SUN_RADIUS,
         sun_radiance,
         sun_specular: specular,
         ambient_direction,
         ambient_radiance: ambient,
-    }
+        sun_shadow: 0,
+    };
+    (lighting, sun.map(|(row, _)| row as u32))
 }
 
 /// Babylon's `ToLinearSpace` (`Maths/math.constants.js` 10): the power `Color4.toLinearSpaceToRef` raises each
@@ -534,9 +551,12 @@ pub fn setup(
         state.shadows_dirty = true;
     }
 
-    // the uniform: the lights in row 0, each view's fill in its row after
+    // the uniform: the lights in row 0 (with the sun's slot among the cascaded lights), each view's fill in its row
+    // after
+    let (mut lights, sun_row) = lighting_of(frame);
+    lights.sun_shadow = sun_shadow_of(&state.shadows, sun_row);
     let mut lighting = [0u8; LIGHTING_BYTES];
-    pack_lighting(&lighting_of(frame), &mut lighting);
+    pack_lighting(&lights, &mut lighting);
     state.scratch[..LIGHTING_BYTES].copy_from_slice(&lighting);
     state.used = UNIFORM_STRIDE as usize;
     let views = scene.view_draws();
@@ -593,6 +613,7 @@ pub fn setup(
         state.own_depth[k - 1] = graph.created_in(names::DEPTH, OwnTargets::view(k));
     }
     let any_depth = state.depth || state.own_depth.contains(&true);
+    let cascades = graph.created_in(names::SHADOW_CASCADES, 0);
     let ready = state.generation != 0 && state.made_for == state.generation;
     if ready && state.fills.iter().any(Option::is_some) {
         let local = KEY_FILL | if state.depth { 0 } else { KEY_NO_DEPTH };
@@ -619,6 +640,11 @@ pub fn setup(
     if state.depth {
         pass.depth(names::DEPTH, DepthLoad::Load, true);
     }
+    // the cascades, every layer through one array view, where the cascade pass made them this frame: reading them
+    // orders the cascade passes before this one
+    if cascades {
+        pass.sample_at(names::SHADOW_CASCADES, CASCADES_VIEW);
+    }
     state.pass = pass.id();
 
     // each own set's, in its graph view (V1b): its scene colour at its texture's size, cleared to the view's background,
@@ -641,6 +667,10 @@ pub fn setup(
             );
         if state.own_depth[k - 1] {
             pass.depth(names::DEPTH, DepthLoad::Load, true);
+        }
+        // the frame's one array serves every view
+        if cascades {
+            pass.sample_at(names::SHADOW_CASCADES, CASCADES_VIEW);
         }
         state.own[k - 1] = pass.id();
     }
@@ -914,7 +944,12 @@ fn upload<D: Device>(
             .ok()?;
         state.shadows_dirty = false;
     }
-    let fallback = state.shadow_fallback?;
+    // the frame graph's cascades where a pass of this one reads them (each reads the same array), else the fallback
+    let cascades = [state.pass]
+        .iter()
+        .chain(&state.own)
+        .find_map(|&pass| frame.graph.targets(pass)?.read(names::SHADOW_CASCADES))
+        .or(state.shadow_fallback)?;
     let table = state.brdf?;
     let lighting = frame
         .gpu
@@ -952,11 +987,10 @@ fn upload<D: Device>(
                     },
                     generation: shadows.generation,
                 },
-                // the fallback until D7′ binds `shadow.cascades`
                 BindEntry {
                     binding: lighting_bind::SHADOW_CASCADES,
-                    resource: BindingResource::TextureView(fallback.view),
-                    generation: fallback.generation,
+                    resource: BindingResource::TextureView(cascades.view),
+                    generation: cascades.generation,
                 },
                 BindEntry {
                     binding: lighting_bind::SHADOW_COMPARE,

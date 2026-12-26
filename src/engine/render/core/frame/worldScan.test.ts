@@ -138,7 +138,7 @@ describe("the World's scan for what the core frame cannot draw yet (task F2)", (
     const warnings = new WorldWarnings();
     const scan = new WorldScan(warnings);
     for (let i = 0; i < SCAN_EVERY * 20; i++) scan.sync(world);
-    expect(warnings.saidKeys()).toEqual(expect.arrayContaining(["sunShadows", "localLights", "environmentMap", "fog", "reflectionProbes", "post", "ambientOcclusion"]));
+    expect(warnings.saidKeys()).toEqual(expect.arrayContaining(["localLights", "environmentMap", "fog", "reflectionProbes", "post", "ambientOcclusion"]));
     // The scan goes on (not every key it can say is said), so every 30th sync below is a whole scan.
     expect(warnings.saidKeys().length).toBeLessThan(26);
     const sampled = await allocationsIn(/render\/(core\/frame\/(worldScan|cannotDraw)|postEffects)\.ts/, () => {
@@ -291,6 +291,21 @@ describe("the World's scan for what the core frame cannot draw yet (task F2)", (
     });
 
     describe("lights the core lights differently", () => {
+      it("says nothing of a sun that casts shadows on a tier with shadows (its cascades are drawn, task D7'), and a lamp's still", () => {
+        Graphics._apply("High");
+        Graphics.virtualShadows = false; // the cascades, not the virtual maps (their own row)
+        try {
+          expect(Graphics.tier.shadows).not.toBe("off");
+          light("sun", { type: "directional", castShadows: true });
+          const warnings = scanOnce();
+          expect(warnings.saidKeys()).toEqual([]);
+        } finally {
+          Graphics.virtualShadows = true;
+        }
+        light("lamp", { type: "spot", castShadows: true });
+        expect(scanOnce().hasSaid("localShadows")).toBe(true);
+      });
+
       it("says a second enabled directional light once, in the table's words, and not one light, a point light or a disabled one", () => {
         Graphics._apply("Low");
         light("sun", { type: "directional" });
