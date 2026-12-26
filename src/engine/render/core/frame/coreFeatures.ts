@@ -12,6 +12,10 @@
  * read Babylon's views and culling (`fit`, `fitView`, `prepareViews`, `casters`) and the core's arena (`afterPlan`,
  * whose summary the core frame's present writes, D23) are not called yet; warm items wait for the warm-up API (C4b).
  *
+ * **A feature the "cannot draw yet" table names** (by its spec's name: `tilemaps`, `lines`, `decals`, ...) is said once,
+ * at the first sync whose World needs it (a lazy one: once built; an eager one: once its World holds a component of its
+ * types), whether or not it has made anything to draw yet; the host's services say it too when it makes something.
+ *
  * **A factory not written against the render interface** (one not marked with `defineRenderFeature`, which wants
  * Babylon's own host) cannot be built here: its feature is left out and warned once by its name. Every first-party
  * plugin's is marked (stage (a)).
@@ -39,6 +43,8 @@ interface Slot {
   asked: boolean;
   /** It threw, or could not be built: left out from now on. */
   out: boolean;
+  /** Its name is a row of the "cannot draw yet" table, not said yet: said at the first sync whose World needs it. */
+  unsaid: boolean;
 }
 
 /** What the set is made from. */
@@ -75,7 +81,7 @@ export class CoreFeatureSet {
     private readonly parts: CoreFeatureParts,
     registrations: readonly RenderFeatureRegistration[],
   ) {
-    this.slots = registrations.map((registration) => ({ registration, feature: null, asked: false, out: false }));
+    this.slots = registrations.map((registration) => ({ registration, feature: null, asked: false, out: false, unsaid: parts.cannotDraw.listed(registration.spec.name) }));
     this.specs = this.slots.map((s) => s.registration.spec);
     const order = byPhase(this.specs);
     this.phases = SYNC_PHASES.map((phase) => order.filter((i) => this.specs[i]!.phase === phase).map((i) => this.slots[i]!));
@@ -96,6 +102,11 @@ export class CoreFeatureSet {
         if (!slot.feature) {
           if (!slot.asked && slot.registration.spec.lazy && specNeeded(slot.registration.spec, world)) void this.loadSlot(slot);
           continue;
+        }
+        if (slot.unsaid && (slot.registration.spec.lazy || specNeeded(slot.registration.spec, world))) {
+          // A feature the table names: what it draws is not drawn yet, whether or not it has made anything to draw.
+          slot.unsaid = false;
+          this.parts.cannotDraw.warnOnce(slot.registration.spec.name);
         }
         try {
           slot.feature.sync(world, ctx);
