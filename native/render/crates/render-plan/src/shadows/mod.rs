@@ -369,7 +369,9 @@ fn map_size(kind: u8, base: u32) -> u32 {
     .min(1 << 15)
 }
 
-/// `shadowKernel(softness)`'s normal-bias texels (`NORMAL_BIAS_TEXELS`): low 1, medium 1.5, high 2.
+/// `shadowKernel(softness)`'s normal-bias texels (`NORMAL_BIAS_TEXELS`): low 1, medium 1.5, high 2. The boundaries are
+/// `f32` literals compared with the table's `f32`, so 0.15 and 0.6 themselves fall in medium, as ADR 0688 says ("below
+/// 0.15 low, up to 0.6 medium"; task C22 checked it: the harness's copy compared with the `f64` 0.6 and put it in high).
 fn kernel_texels(softness: f32, pcss: bool) -> f64 {
     if pcss {
         return 1.5;
