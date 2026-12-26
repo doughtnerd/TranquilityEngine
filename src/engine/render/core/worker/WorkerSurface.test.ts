@@ -214,6 +214,13 @@ function fakeDom(): HTMLElement {
  * the page's task; what it answers reaches the page the same way. `hold` keeps the `framed` answers back until
  * `release()`. `answer` replaces the worker's logic with a fixed answer to `start`.
  */
+/**
+ * Each worker's core letting go (the worker ended, or told to `dispose`), which a test's end waits for. A browser's
+ * worker has its own module, so its core is gone with it; here every fake worker's core is in this process's one
+ * module, which holds one core at a time, so a worker still letting go would keep the next test's from starting.
+ */
+const leaving: unknown[] = [];
+
 class FakeWorker implements WorkerLike {
   onmessage: ((event: { readonly data: unknown }) => void) | null = null;
   onerror: ((event: unknown) => void) | null = null;
@@ -258,17 +265,20 @@ class FakeWorker implements WorkerLike {
       this.sentIds.push(message.id);
       this.mostUnanswered = Math.max(this.mostUnanswered, this.sentIds.length - this.answeredIds.length);
     }
-    setTimeout(() => {
-      if (this.terminated) return;
-      if (this.answer && message.type === "start") this.reply(this.answer);
-      else void this.core.handle(message);
-    }, 0);
+    const handled = new Promise<unknown>((done) =>
+      setTimeout(() => {
+        if (this.terminated) done(undefined);
+        else if (this.answer && message.type === "start") done(this.reply(this.answer));
+        else done(this.core.handle(message));
+      }, 0),
+    );
+    if (message.type === "dispose") leaving.push(handled);
   }
 
   /** As a browser ends a worker: nothing more arrives from it, and what it held (its core, its device) is gone with it. */
   terminate(): void {
     this.terminated = true;
-    void this.core.handle({ type: "dispose" });
+    leaving.push(this.core.handle({ type: "dispose" }));
   }
 
   /** The `framed` answers held back, delivered now. */
@@ -359,9 +369,10 @@ beforeEach(async () => {
   await SceneManager.load("s.json");
 });
 
-afterEach(() => {
+afterEach(async () => {
   vi.useRealTimers();
   for (const s of surfaces.splice(0)) s.dispose();
+  await Promise.all(leaving.splice(0));
   Graphics._apply(tier);
   Assets.clearSources();
   vi.unstubAllGlobals();
@@ -1249,7 +1260,7 @@ describe("the core frame in a worker: a worker that dies or hangs (W5′)", { ti
     }
     terminate(): void {
       this.terminated = true;
-      void this.core.handle({ type: "dispose" });
+      leaving.push(this.core.handle({ type: "dispose" }));
     }
   }
 
