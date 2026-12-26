@@ -156,7 +156,19 @@ smoke spec with a case a kind, on the page and in the worker; both browser proje
   cannot change a pixel the camera sees. A cascade drawn whole by its box is then marked drawn (kept), not
   forgotten, which saves the still redraw the next frame pays today. **Task C21** (Opus, about 1 day, est.),
   after D24 merges (`casters/**` is D24's this wave): the fix with a test of both histories giving one map,
-  and H6's scene reference then expects one map, its two-list note removed.
+  and H6's scene reference then expects one map, its two-list note removed. **As built (C21):** the pass of
+  every caster draws the movers too, so a whole draw keeps its layer only when it drew no mover (a layer that
+  holds a mover has no save to restore without it). Local faces of a light with no range take the camera's
+  near and far, and are now keyed by them.
+- **R113a. A kept pass's small-caster rule is a function of the layer (C21's finding, 2026-12-26).** The rule
+  that drops a small caster used the eye's distance to the caster, and the eye moves within the guard while a
+  layer stays kept: history again. For a cascade pass that may be kept (still or whole): a caster is kept when
+  its radius is at least the tier's threshold times **the cascade's near split**, the nearest point that reads
+  the layer (`render_plan::shadows::layer_big_enough`, used by the plan, the core and the harness
+  reference). It is the same criterion, a shadow's angular size, taken at the nearest reader: a caster it
+  drops casts a shadow under the threshold for every pixel that reads the layer, so no shadow the old rule
+  meant to keep is lost. The moving pass and plain maps (drawn and used in that frame) keep the eye's rule.
+  `shadows3d` at Medium drops 0 / 0 / 0 / 10 casters by cascade where the eye's rule dropped 0 / 0 / 1 / 2.
 
 **Wave 1's grants in the coordinator's files (R96), by name:** **C20:** `graph/names.rs` (the local map sizes and
 formats and their tests) and `local_shadows.rs`; nothing in `colour.rs` (no local map is read there until CM4);

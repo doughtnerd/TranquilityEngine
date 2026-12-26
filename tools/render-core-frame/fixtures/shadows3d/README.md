@@ -124,10 +124,11 @@ each texel must hold, worked out in Node from this folder's scene (`reference/`)
   Babylon layer off there makes the run fail ("the scene reference is not proven"). Every shadow row says how each
   renderer stands against the scene; a not-the-reference row drops its core-against-Babylon figures and takes the
   core's verdict.
-- **Cascade 3's two lists**: the local bays' casters (`spot-caster`, `spot-caster-2`, `point-caster-*`) fall inside
-  cascade 3's box but outside the sun's shadowed sides, so the still-caster list draws them and the list of every
-  caster does not: the same scene gives two maps, by cache history. The reference makes both, and a capture equal to
-  the second is noted as such.
+- **Cascade 3 (R113, R113a)**: the local bays' casters (`spot-caster`, `spot-caster-2`, `point-caster-*`) fall
+  inside cascade 3's box but outside the sun's shadowed sides. A kept layer holds every caster its box holds that
+  is big enough for the layer (radius against the tier's threshold times the cascade's near split), whatever drew
+  the layer, so the reference expects one map. Babylon's list of every caster leaves casters out by the camera's
+  sides (not the reference there).
 
 What the engines do for cached local shadow maps, which the core follows (the map is a pure function of the light and
 its casters, redrawn when either changes, and identical when neither has):
