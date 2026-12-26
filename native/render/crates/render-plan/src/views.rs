@@ -47,6 +47,13 @@
 //! - **`kind`** the camera request's (the preview's row: `VIEW_KIND_PREVIEW`). The writer says a render-texture
 //!   camera is `VIEW_KIND_TEXTURE`; the planner orders by `target` and `EDIT_MODE`, never by `kind`.
 //! - **`view_id`**: the core's `ViewId` for the request's `key_hash` (see [`ViewPlanner`]).
+//! - **Revision 8's columns**, what the core frame's passes read: **`prev_view_projection`** and **`prev_jitter`**
+//!   the row's `view_projection` and `jitter` of the planner's previous call for the same `view_id` (its entry's), or
+//!   this call's own for an id new this call, so a still camera has no motion; **`viewport`** the part of the targets
+//!   the view draws in, `0, 0, dr_scale, dr_scale` (0, 0, 1, 1 while `dr_scale` is 1); **`origin_shift`** this call's
+//!   `FrameSettings.render_origin` less the previous call's (0 on the planner's first call), w 0; and
+//!   **`geometry_targets`** and **`present_surface`** the row's own request's (the preview row: the preview
+//!   request's), which the host fills from its pass plan and the surface the view is shown on.
 //!
 //! # Ids and units at this boundary
 //!
@@ -61,7 +68,8 @@
 //! The export `plan_views(requests_ptr, n)` returns only a status (section 5.1), so [`plan_block`] writes what it
 //! did, [`ViewPlanOut`] as three little-endian `u32` (`views`, `left_out`, `refused`: [`OUTCOME_BYTES`]), **right after
 //! the `n` records**, at `requests_ptr + n × ViewRequest::STRIDE`: in the host's argument block, where the requests
-//! came, which holds 26 records and the outcome (26 × 152 + 12 = 3,964 of its 4,096 bytes). The page reads the count
+//! came, which holds 25 records and the outcome (25 × 160 + 12 = 4,012 of its 4,096 bytes; revision 8 made a record
+//! 160 bytes, from 152). The page reads the count
 //! there (`ViewRequests.plan()`), with no new export and no layout field. On a status other than `Ok` the outcome is
 //! zeros.
 //!
@@ -170,12 +178,21 @@ pub struct ViewPlanOut {
 /// call where no written row has that key the id is freed and its entry's generation moves on (10 bits, wrapping), so
 /// a consumer that keeps state by id (a history) sees a new id for a key that comes back. Two rows with one key in a
 /// call get two ids.
+///
+/// Each entry also keeps its row's `view_projection` and `jitter` of the last call that named it (revision 8's
+/// `prev_view_projection` and `prev_jitter`), and the planner keeps that call's render origin (`origin_shift`).
 #[derive(Debug, Default)]
 pub struct ViewPlanner {
     keys: [u32; MAX_VIEWS as usize],
     generations: [u16; MAX_VIEWS as usize],
     /// Bit `e`: entry `e` holds a key.
     live: u32,
+    /// Bit `e`: entry `e`'s `previous` holds its key's values of an earlier call.
+    history: u32,
+    /// Each entry's row's `view_projection` and `jitter` of the last call that named it.
+    previous: [([f32; 16], [f32; 2]); MAX_VIEWS as usize],
+    /// The render origin of the last call, once there was one.
+    origin: Option<[f64; 3]>,
 }
 
 impl ViewPlanner {
@@ -209,6 +226,35 @@ impl ViewPlanner {
         ((self.generations[entry] as u32 & 0x3ff) << 22) | (entry as u32 + 1)
     }
 
+    /// The previous call's `view_projection` and `jitter` of the view `id` names, or `current` when it has none
+    /// (an id new this call, or 0); then keeps `current` as its values for the next call.
+    fn swap_previous(&mut self, id: u32, current: ([f32; 16], [f32; 2])) -> ([f32; 16], [f32; 2]) {
+        let index = (id & 0x3f_ffff) as usize;
+        if index == 0 || index > MAX_VIEWS as usize {
+            return current;
+        }
+        let e = index - 1;
+        let before = if self.history & (1 << e) != 0 {
+            self.previous[e]
+        } else {
+            current
+        };
+        self.previous[e] = current;
+        self.history |= 1 << e;
+        before
+    }
+
+    /// How far the render origin moved since the last call (0 on the first), keeping `origin` for the next.
+    fn origin_shift(&mut self, origin: [f64; 3]) -> [f32; 4] {
+        let before = self.origin.replace(origin).unwrap_or(origin);
+        [
+            (origin[0] - before[0]) as f32,
+            (origin[1] - before[1]) as f32,
+            (origin[2] - before[2]) as f32,
+            0.0,
+        ]
+    }
+
     /// Frees every entry no row of this call named.
     fn release_unnamed(&mut self, named: u32) {
         let gone = self.live & !named;
@@ -218,6 +264,7 @@ impl ViewPlanner {
             }
         }
         self.live &= named;
+        self.history &= named;
     }
 }
 
@@ -240,8 +287,9 @@ enum Output {
 /// `plan_views` (class A0): writes one row of `views` (the view table's accessor over the scene's columns) for each
 /// view that draws this frame, from [`ViewPlanIn`], by the rules of the module's documentation, and returns what it
 /// wrote. Allocates nothing. Fills the rows' `@ Ts` columns: `view_id`, `key_hash`, `kind`, `cascade_count`, `flags`,
-/// `width`, `height`, `dr_scale`, `near`, `far`, `fov_y`, `jitter`, `view_projection`, `planes`, and revision 6's
-/// `view_matrix`, `projection`, `rect`, `clear`, `backdrop`, `post`; never the `@ Core` ones (`draws_per_queue`,
+/// `width`, `height`, `dr_scale`, `near`, `far`, `fov_y`, `jitter`, `view_projection`, `planes`, revision 6's
+/// `view_matrix`, `projection`, `rect`, `clear`, `backdrop`, `post`, and revision 8's `prev_view_projection`,
+/// `viewport`, `prev_jitter`, `origin_shift`, `geometry_targets` and `present_surface`; never the `@ Core` ones (`draws_per_queue`,
 /// `lod_counts`), the hidden `dirty` and `gen`, or a row past the last it writes.
 ///
 /// [`Status::BadArgument`] for more than [`MAX_VIEW_REQUESTS`] requests (nothing written, the ids kept).
@@ -353,6 +401,24 @@ pub fn plan_views(
             views.column_mut(View::post),
         )
     };
+    let (
+        prev_view_projection,
+        viewport,
+        prev_jitter,
+        origin_shift,
+        geometry_targets,
+        present_surface,
+    ) = unsafe {
+        (
+            views.column_mut(View::prev_view_projection),
+            views.column_mut(View::viewport),
+            views.column_mut(View::prev_jitter),
+            views.column_mut(View::origin_shift),
+            views.column_mut(View::geometry_targets),
+            views.column_mut(View::present_surface),
+        )
+    };
+    let shift = planner.origin_shift(settings.render_origin);
 
     let mut named = 0u32;
     for row in 0..written {
@@ -471,7 +537,8 @@ pub fn plan_views(
             height: h,
         });
 
-        view_id[row] = planner.id_for(request.key_hash, &mut named).unwrap_or(0);
+        let id = planner.id_for(request.key_hash, &mut named).unwrap_or(0);
+        view_id[row] = id;
         key_hash[row] = request.key_hash;
         kind[row] = match output {
             Output::Preview(_) => VIEW_KIND_PREVIEW,
@@ -481,12 +548,21 @@ pub fn plan_views(
         flags[row] = bits;
         width[row] = w as u16;
         height[row] = h as u16;
-        dr_scale[row] = 1.0;
+        let row_dr_scale = 1.0;
+        dr_scale[row] = row_dr_scale;
         near[row] = cam.near;
         far[row] = cam.far;
         fov_y[row] = cam.fov_y;
-        jitter[row] = [0.0, 0.0];
+        let row_jitter = [0.0, 0.0];
+        jitter[row] = row_jitter;
         view_projection_col[row] = matrices.view_projection;
+        let (prev_vp, prev_jit) = planner.swap_previous(id, (matrices.view_projection, row_jitter));
+        prev_view_projection[row] = prev_vp;
+        prev_jitter[row] = prev_jit;
+        viewport[row] = [0.0, 0.0, row_dr_scale, row_dr_scale];
+        origin_shift[row] = shift;
+        geometry_targets[row] = request.geometry_targets;
+        present_surface[row] = request.present_surface;
         planes[row] = matrices.planes;
         view_matrix[row] = matrices.view_matrix;
         projection[row] = matrices.projection;
