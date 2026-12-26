@@ -182,7 +182,7 @@ function babylonRows(world: World, built: ReturnType<typeof build>, distance: nu
   const features = (engine as unknown as { _features: { supportCSM: boolean; supportShadowSamplers: boolean } })._features;
   features.supportCSM = true;
   features.supportShadowSamplers = true;
-  engine.isNDCHalfZRange = true; // WebGPU's
+  (engine as unknown as { isNDCHalfZRange: boolean }).isNDCHalfZRange = true; // WebGPU's
   (engine as unknown as { createDepthStencilTexture: () => null }).createDepthStencilTexture = () => null;
   const scene = new Scene(engine);
   const space = renderSpace(world);
