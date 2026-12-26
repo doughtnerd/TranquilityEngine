@@ -4,7 +4,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PACKET_HEADER, STATUS_BAD_ARGUMENT, STATUS_NOT_INITIALISED, STATUS_OK } from "../abi";
 import { CoreHost } from "../CoreHost";
-import { FIRST_ROOM, PacketFeed, type PacketSink } from "./packetFeed";
+import { PacketFeed, type PacketSink } from "./packetFeed";
+
+/** The arena the packet feed first asks for (`packetFeed.ts`). */
+const FIRST_ROOM = 1 << 20;
 import { WORKER_PROTOCOL, type FromWorker, type ToWorker } from "./protocol";
 import { WorkerCore } from "./WorkerCore";
 

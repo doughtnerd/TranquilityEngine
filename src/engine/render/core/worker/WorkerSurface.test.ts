@@ -14,7 +14,10 @@ import { STATUS_OK } from "../abi";
 import "../frame/parts";
 import type { FromWorker, ToWorker } from "./protocol";
 import { WorkerCore } from "./WorkerCore";
-import { MOST_IN_FLIGHT, WorkerSurface, type WorkerLike } from "./WorkerSurface";
+import { WorkerSurface, type WorkerLike } from "./WorkerSurface";
+
+/** The packets the surface lets its worker hold (`WorkerSurface.ts`). */
+const MOST_IN_FLIGHT = 2;
 
 /** A page canvas that can be transferred, and what it was transferred as. */
 interface FakeCanvas {

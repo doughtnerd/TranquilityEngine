@@ -93,9 +93,9 @@ export interface WorkerSurfaceOptions {
 }
 
 /** Packets the worker may hold that it has not answered. */
-export const MOST_IN_FLIGHT = 2;
+const MOST_IN_FLIGHT = 2;
 /** How long the worker has to say it is ready (its module, a GPU device, the core) before the page draws instead. */
-export const START_WAIT_MS = 20_000;
+const START_WAIT_MS = 20_000;
 /** How long a disposed worker has to let go of its device before it is terminated anyway. */
 const DISPOSE_WAIT_MS = 1_000;
 /** `STATUS_OK`, and what the worker says of a frame it did not run (`WorkerCore.NOT_RUN`). */

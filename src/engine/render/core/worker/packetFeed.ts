@@ -21,9 +21,9 @@ import type { CoreHost, FrameCapacities, FrameInputs, PlanResult } from "../Core
 import type { CoreFeed } from "../feeds";
 
 /** The arena's first size for a packet: a mid-sized scene's whole tables (`render_core::scene::packet::pack`'s rule). */
-export const FIRST_ROOM = 1 << 20;
+const FIRST_ROOM = 1 << 20;
 /** The most the arena is grown to for a packet. */
-export const MOST_ROOM = 1 << 28;
+const MOST_ROOM = 1 << 28;
 
 /** A packet copied out of the core's memory: its first `length` bytes of `buffer`. The feed's one object, filled again each frame. */
 export interface Packet {

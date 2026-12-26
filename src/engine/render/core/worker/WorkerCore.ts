@@ -32,8 +32,8 @@ import { createDeviceProvider, type DeviceProvider, type DeviceState } from "../
 import { WORKER_PROTOCOL, type FromWorker, type ToWorker } from "./protocol";
 
 /** Where the page's `Capacities` and `FrameSettings` are in a packet (`render_core::scene::packet::CAPACITIES_AT`, `SETTINGS_AT`). */
-export const PACKET_CAPACITIES_AT = PACKET_HEADER.stride + PACKET_SECTION.stride;
-export const PACKET_SETTINGS_AT = PACKET_CAPACITIES_AT + CAPACITIES.stride;
+const PACKET_CAPACITIES_AT = PACKET_HEADER.stride + PACKET_SECTION.stride;
+const PACKET_SETTINGS_AT = PACKET_CAPACITIES_AT + CAPACITIES.stride;
 /** The shortest packet: its header and frame section. */
 const PACKET_FRAME_END = PACKET_SETTINGS_AT + FRAME_SETTINGS.stride;
 /** What `framed` says of a frame `execute_frame` did not run for. */
