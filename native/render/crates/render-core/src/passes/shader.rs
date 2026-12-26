@@ -92,3 +92,64 @@ impl Source {
         true
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::vec::Vec;
+    use render_shader::fnv1a64;
+
+    const LOCAL_CASTER: &str = include_str!("../../../../shaders/local_caster.wgsl");
+
+    /// Pinned before the kinds' hooks: `resolve` of the cascades' caster for every subset of its `#ifdef` names.
+    const CASTER_DIGEST: u64 = 0xac0e_7898_d527_ae11;
+    /// The same for the local lights' caster.
+    const LOCAL_CASTER_DIGEST: u64 = 0xecb5_533a_0e1f_8f15;
+
+    /// The names of `text`'s `#ifdef` lines that are not a kind's hooks, sorted, once each.
+    fn ifdef_names(text: &str) -> Vec<&str> {
+        let mut names: Vec<&str> = text
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("#ifdef"))
+            .map(str::trim)
+            .filter(|name| !name.starts_with("KIND_"))
+            .collect();
+        names.sort_unstable();
+        names.dedup();
+        names
+    }
+
+    /// FNV-1a 64 over `resolve(text, subset)` for every subset of its names in increasing mask order; a `None` is the
+    /// byte 0xff.
+    fn digest_of_every_subset(text: &str) -> u64 {
+        let names = ifdef_names(text);
+        assert!(names.len() <= 10, "{names:?}");
+        let mut bytes = Vec::new();
+        for mask in 0u32..(1 << names.len()) {
+            let subset: Vec<&str> = names
+                .iter()
+                .enumerate()
+                .filter(|(at, _)| mask & (1 << at) != 0)
+                .map(|(_, name)| *name)
+                .collect();
+            match resolve(text, &subset) {
+                Some(out) => bytes.extend_from_slice(out.as_bytes()),
+                None => bytes.push(0xff),
+            }
+        }
+        fnv1a64(&bytes)
+    }
+
+    #[test]
+    fn the_casters_resolve_to_the_text_pinned_before_the_hooks() {
+        let caster = digest_of_every_subset(CASTER);
+        let local = digest_of_every_subset(LOCAL_CASTER);
+        assert_eq!(
+            (caster, local),
+            (CASTER_DIGEST, LOCAL_CASTER_DIGEST),
+            "caster {caster:#018x}, local caster {local:#018x} ({:?}, {:?})",
+            ifdef_names(CASTER),
+            ifdef_names(LOCAL_CASTER)
+        );
+    }
+}
