@@ -80,6 +80,7 @@ async function coreRows(renderers: MeshRenderer[]): Promise<{ context: CoreFrame
     registerRowWriter(() => (c) => {
       context = c;
       return {
+        sync: () => {},
         prepare: (capacities) => {
           capacities.materials = Math.max(capacities.materials, renderers.length + 4);
         },
