@@ -1,0 +1,789 @@
+//! Task C15's acceptance, the outputs' half: for each geometry output, the value the template computes for chosen
+//! inputs equals the value Babylon's formula gives, computed here (an oracle written in the test, citing the Babylon
+//! line it follows; Babylon 9.32.0's WGSL shader text, as the template's header says).
+//!
+//! **How the template is evaluated.** The crate has no WGSL interpreter, but naga's constant evaluator runs WGSL
+//! expressions at parse time. Each encoding in `geometry.wgsl` is a function of `let` statements and one `return` over
+//! its parameters (the template's header asks that they stay so); [`eval`] takes the function's own text from the
+//! composed module, turns each parameter into a `const` holding the test's input and each statement into a `const`,
+//! and reads the result naga evaluated. So what is tested is the shader's expression text itself, not a Rust twin.
+//! Screen derivatives and texture reads are not constant: the functions take them as parameters
+//! (`evaluate_surface` reads them and passes them on).
+
+use render_shader::geometry::GeometryVariant;
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The evaluator.
+
+/// The template with every variant bit on: the text the functions are taken from (what the device is given).
+fn template() -> String {
+    GeometryVariant::new(GeometryVariant::ALL_BITS)
+        .compose()
+        .unwrap()
+        .into_text()
+}
+
+/// The text between the bracket at `open` and its partner (exclusive), and the index after the partner.
+fn bracketed(text: &str, open: usize) -> (&str, usize) {
+    let bytes = text.as_bytes();
+    let (opener, closer) = match bytes[open] {
+        b'(' => (b'(', b')'),
+        b'{' => (b'{', b'}'),
+        _ => panic!("not a bracket"),
+    };
+    let mut depth = 0;
+    for (i, &b) in bytes.iter().enumerate().skip(open) {
+        if b == opener {
+            depth += 1;
+        } else if b == closer {
+            depth -= 1;
+            if depth == 0 {
+                return (&text[open + 1..i], i + 1);
+            }
+        }
+    }
+    panic!("unclosed bracket")
+}
+
+/// `text` split at the commas outside brackets.
+fn split_top(text: &str, at: u8) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut depth = 0i32;
+    let mut start = 0;
+    for (i, b) in text.bytes().enumerate() {
+        match b {
+            b'(' | b'<' | b'[' => depth += 1,
+            b')' | b'>' | b']' => depth -= 1,
+            _ if b == at && depth == 0 => {
+                out.push(&text[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    out.push(&text[start..]);
+    out.into_iter()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+/// A WGSL text that evaluates `function` of the template for `args` (WGSL constant expressions, one a parameter) into
+/// a constant named `result`.
+fn constant_module(function: &str, args: &[String]) -> String {
+    let text = template();
+    let head = format!("fn {function}(");
+    let start = text
+        .find(&head)
+        .unwrap_or_else(|| panic!("no function {function}"));
+    let (params, after) = bracketed(&text, start + head.len() - 1);
+    let brace = after + text[after..].find('{').unwrap();
+    let returns = text[after..brace]
+        .trim()
+        .strip_prefix("->")
+        .expect("a return type")
+        .trim();
+    let (body, _) = bracketed(&text, brace);
+    let params = split_top(params, b',');
+    assert_eq!(params.len(), args.len(), "{function}'s parameters");
+    let mut out = String::new();
+    for (param, arg) in params.iter().zip(args) {
+        out.push_str(&format!("const {param} = {arg};\n"));
+    }
+    for line in body.lines() {
+        let line = line.trim();
+        assert!(
+            line.is_empty() || line.starts_with("let ") || line.starts_with("return "),
+            "{function} is not `let` statements and a `return`: {line}"
+        );
+    }
+    for statement in split_top(body, b';') {
+        let statement = statement.trim();
+        if let Some(rest) = statement.strip_prefix("let ") {
+            out.push_str(&format!("const {rest};\n"));
+        } else if let Some(rest) = statement.strip_prefix("return ") {
+            out.push_str(&format!("const result: {returns} = {rest};\n"));
+        } else {
+            panic!("{function}: {statement}");
+        }
+    }
+    out
+}
+
+/// The scalars of the constant expression `handle` of `module`, flattened (a matrix column by column).
+fn flatten(module: &naga::Module, handle: naga::Handle<naga::Expression>, out: &mut Vec<f64>) {
+    use naga::{Expression, Literal, TypeInner};
+    match module.global_expressions[handle] {
+        Expression::Literal(Literal::F32(v)) => out.push(v as f64),
+        Expression::Literal(Literal::Bool(b)) => out.push(if b { 1.0 } else { 0.0 }),
+        Expression::Literal(Literal::U32(v)) => out.push(v as f64),
+        Expression::Literal(other) => panic!("a literal of {other:?}"),
+        Expression::Compose { ref components, .. } => {
+            for &c in components {
+                flatten(module, c, out);
+            }
+        }
+        Expression::Splat { size, value } => {
+            for _ in 0..size as usize {
+                flatten(module, value, out);
+            }
+        }
+        Expression::ZeroValue(ty) => {
+            let n = match module.types[ty].inner {
+                TypeInner::Scalar(_) => 1,
+                TypeInner::Vector { size, .. } => size as usize,
+                ref other => panic!("a zero {other:?}"),
+            };
+            out.extend(std::iter::repeat_n(0.0, n));
+        }
+        ref other => panic!("not evaluated: {other:?}"),
+    }
+}
+
+/// `function` of the template evaluated for `args`, flattened.
+fn eval(function: &str, args: &[String]) -> Vec<f64> {
+    let text = constant_module(function, args);
+    let module = naga::front::wgsl::parse_str(&text)
+        .unwrap_or_else(|e| panic!("{function}:\n{text}\n{}", e.emit_to_string(&text)));
+    let (_, result) = module
+        .constants
+        .iter()
+        .find(|(_, c)| c.name.as_deref() == Some("result"))
+        .unwrap();
+    let mut out = Vec::new();
+    flatten(&module, result.init, &mut out);
+    out
+}
+
+// Inputs as WGSL: each f32 written as the exact decimal of its value, so the shader sees the f32 the test holds.
+fn f(x: f32) -> String {
+    format!("f32({:?})", x as f64)
+}
+fn v2(v: [f32; 2]) -> String {
+    format!("vec2f({}, {})", f(v[0]), f(v[1]))
+}
+fn v3(v: [f32; 3]) -> String {
+    format!("vec3f({}, {}, {})", f(v[0]), f(v[1]), f(v[2]))
+}
+fn v4(v: [f32; 4]) -> String {
+    format!("vec4f({}, {}, {}, {})", f(v[0]), f(v[1]), f(v[2]), f(v[3]))
+}
+fn m4(m: &[f64; 16]) -> String {
+    let parts: Vec<String> = m.iter().map(|&x| f(x as f32)).collect();
+    format!("mat4x4f({})", parts.join(", "))
+}
+fn b(x: bool) -> String {
+    format!("{x}")
+}
+fn u(x: u32) -> String {
+    format!("{x}u")
+}
+
+fn assert_close(got: &[f64], want: &[f64], tolerance: f64, what: &str) {
+    assert_eq!(got.len(), want.len(), "{what}: {got:?} against {want:?}");
+    for (g, w) in got.iter().zip(want) {
+        assert!(
+            (g - w).abs() <= tolerance * w.abs().max(1.0),
+            "{what}: {got:?} against {want:?}"
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The oracles' arithmetic, in f64, written from the formulas (not from the template).
+
+type M4 = [f64; 16];
+
+/// Column-major `a * b`.
+fn mul(a: &M4, b: &M4) -> M4 {
+    let mut out = [0.0; 16];
+    for c in 0..4 {
+        for r in 0..4 {
+            out[c * 4 + r] = (0..4).map(|k| a[k * 4 + r] * b[c * 4 + k]).sum();
+        }
+    }
+    out
+}
+
+fn transform(m: &M4, v: [f64; 4]) -> [f64; 4] {
+    let mut out = [0.0; 4];
+    for (r, o) in out.iter_mut().enumerate() {
+        *o = (0..4).map(|k| m[k * 4 + r] * v[k]).sum();
+    }
+    out
+}
+
+fn translation(t: [f64; 3]) -> M4 {
+    let mut m = identity();
+    m[12] = t[0];
+    m[13] = t[1];
+    m[14] = t[2];
+    m
+}
+
+fn identity() -> M4 {
+    let mut m = [0.0; 16];
+    m[0] = 1.0;
+    m[5] = 1.0;
+    m[10] = 1.0;
+    m[15] = 1.0;
+    m
+}
+
+/// A rotation about +Y by `angle` (left-handed, as Babylon's `Matrix.RotationY`), times a scale, then a translation.
+fn trs(angle: f64, scale: [f64; 3], t: [f64; 3]) -> M4 {
+    let (s, c) = angle.sin_cos();
+    let rotation = [
+        c, 0.0, -s, 0.0, //
+        0.0, 1.0, 0.0, 0.0, //
+        s, 0.0, c, 0.0, //
+        0.0, 0.0, 0.0, 1.0,
+    ];
+    let mut scaled = identity();
+    scaled[0] = scale[0];
+    scaled[5] = scale[1];
+    scaled[10] = scale[2];
+    mul(&translation(t), &mul(&rotation, &scaled))
+}
+
+/// Babylon's `Matrix.PerspectiveFovLH` (depth 0 to 1, as WebGPU's): column-major.
+fn perspective_lh(fov_y: f64, aspect: f64, near: f64, far: f64) -> M4 {
+    let t = 1.0 / (fov_y * 0.5).tan();
+    let mut m = [0.0; 16];
+    m[0] = t / aspect;
+    m[5] = t;
+    m[10] = far / (far - near);
+    m[11] = 1.0;
+    m[14] = -near * far / (far - near);
+    m
+}
+
+/// A projection whose clip position has `jitter` (NDC) added: `clip.xy += jitter * clip.w` (taaMaterialManager.js 80).
+fn jittered(projection: &M4, jitter: [f64; 2]) -> M4 {
+    // clip' = S * clip, S's column 3 (column-major indices 12, 13) holding the jitter: x' = x + jx * w.
+    let mut s = identity();
+    s[12] = jitter[0];
+    s[13] = jitter[1];
+    mul(&s, projection)
+}
+
+fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+fn normalize(a: [f64; 3]) -> [f64; 3] {
+    let l = dot(a, a).sqrt();
+    [a[0] / l, a[1] / l, a[2] / l]
+}
+fn scale(a: [f64; 3], s: f64) -> [f64; 3] {
+    [a[0] * s, a[1] * s, a[2] * s]
+}
+fn add(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+}
+fn to32(a: [f64; 3]) -> [f32; 3] {
+    [a[0] as f32, a[1] as f32, a[2] as f32]
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// View depth (location 0).
+
+#[test]
+fn view_depth_is_the_view_space_z() {
+    // Babylon: prePassVertex 2 `vViewPos = (scene.view * worldPos).rgb`; pbrBlockPrePass 65 writes
+    // `vec4f(vViewPos.z, 0, 0, writeGeometryInfo)`. A left-handed view: z is the distance along the camera's forward.
+    // The camera at `eye`, turned 30 degrees about +Y: its forward is (sin 30, 0, cos 30).
+    let eye = [1.0, 2.0, -10.0];
+    let camera = trs(30f64.to_radians(), [1.0; 3], eye);
+    let view = invert_rigid(&camera);
+    let point = [3.0, -1.0, 4.0];
+    let forward = [30f64.to_radians().sin(), 0.0, 30f64.to_radians().cos()];
+    let want = dot(
+        forward,
+        [point[0] - eye[0], point[1] - eye[1], point[2] - eye[2]],
+    );
+
+    let got = eval("view_depth", &[m4(&view), v3(to32(point))]);
+    assert_close(&got, &[want], 1e-6, "view depth");
+    let texel = eval("encode_view_depth", &[f(got[0] as f32), f(1.0)]);
+    assert_close(&texel, &[want, 0.0, 0.0, 1.0], 1e-6, "view depth texel");
+}
+
+/// The inverse of a rotation-and-translation.
+fn invert_rigid(m: &M4) -> M4 {
+    let mut out = identity();
+    for r in 0..3 {
+        for c in 0..3 {
+            out[c * 4 + r] = m[r * 4 + c];
+        }
+    }
+    let t = [m[12], m[13], m[14]];
+    for r in 0..3 {
+        out[12 + r] = -(0..3).map(|k| out[k * 4 + r] * t[k]).sum::<f64>();
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The normal target (location 1): the shading normal, in view space, and the geometry flags.
+
+#[test]
+fn the_world_normal_is_the_inverse_transpose_of_the_instance_matrix() {
+    // Babylon: pbr.vertex 160 (an instance's normal: each axis divided by its squared length). The oracle is the
+    // textbook rule it stands for, the inverse transpose of the 3x3, which agrees for a matrix with orthogonal axes.
+    let world = trs(30f64.to_radians(), [2.0, 1.0, 0.5], [5.0, 6.0, 7.0]);
+    let normal = normalize([1.0, 1.0, 0.0]);
+    let m3 = |r: usize, c: usize| world[c * 4 + r];
+    // The inverse transpose by cofactors: (M^-1)^T = cof(M) / det(M).
+    let cof = |r: usize, c: usize| {
+        let rows: Vec<usize> = (0..3).filter(|&i| i != r).collect();
+        let cols: Vec<usize> = (0..3).filter(|&i| i != c).collect();
+        let minor = m3(rows[0], cols[0]) * m3(rows[1], cols[1])
+            - m3(rows[0], cols[1]) * m3(rows[1], cols[0]);
+        if (r + c).is_multiple_of(2) {
+            minor
+        } else {
+            -minor
+        }
+    };
+    let n = [
+        cof(0, 0) * normal[0] + cof(0, 1) * normal[1] + cof(0, 2) * normal[2],
+        cof(1, 0) * normal[0] + cof(1, 1) * normal[1] + cof(1, 2) * normal[2],
+        cof(2, 0) * normal[0] + cof(2, 1) * normal[1] + cof(2, 2) * normal[2],
+    ];
+    let want = normalize(n);
+    let got = eval("world_normal", &[m4(&world), v3(to32(normal))]);
+    assert_close(&got, &want, 1e-6, "world normal");
+}
+
+#[test]
+fn the_normal_texel_is_the_view_space_normal_with_the_flags_in_alpha() {
+    // Babylon: pbrBlockPrePass 77 `vec4f(normalize((scene.view * vec4f(normalW, 0.0)).rgb), writeGeometryInfo)`, alpha
+    // made `writeGeometryInfo * flags` by the engine (geometryFlags.ts 116). The camera is turned 90 degrees about +Y
+    // (it looks along world +X); the view matrix is its inverse.
+    let camera = trs(90f64.to_radians(), [1.0; 3], [3.0, 4.0, 5.0]);
+    let view = invert_rigid(&camera);
+    let normal = normalize([1.0, 2.0, 0.0]);
+    // The inverse of a +90 degree turn about Y takes world (x, y, z) to view (-z, y, x) for Babylon's RotationY:
+    // its columns are (c, 0, -s), (0, 1, 0), (s, 0, c); the transpose takes (x, y, z) to (c x - s z, y, s x + c z).
+    let want_direction = normalize([-normal[2], normal[1], normal[0]]);
+    let got = eval("view_normal", &[m4(&view), v3(to32(normal))]);
+    assert_close(&got, &want_direction, 1e-6, "view normal");
+
+    for (flags, alpha) in [(0u32, 0.0), (1, 1.0), (2, 2.0), (3, 3.0)] {
+        let texel = eval(
+            "encode_normal",
+            &[v3(to32(want_direction)), u(flags), f(1.0)],
+        );
+        assert_close(
+            &texel,
+            &[
+                want_direction[0],
+                want_direction[1],
+                want_direction[2],
+                alpha,
+            ],
+            1e-6,
+            "normal texel",
+        );
+    }
+}
+
+#[test]
+fn a_normal_map_tilts_the_normal_through_babylons_cotangent_frame() {
+    // Babylon: bumpFragment 13, 40; bumpFragmentMainFunctions 34-43 (NORMALXYSCALE). The oracle does not run the
+    // cotangent frame's formula: it takes the surface's tangent T = dP/du and bitangent B = dP/dv (the mapping below
+    // is made from them), and uses what that formula gives on a flat surface, which follows from it in a few lines of
+    // algebra: its columns are D J grad(u) and D J grad(v), D = det(duv1, duv2), J = (T x B) . N, grad(u) =
+    // (B x N) / J and grad(v) = (N x T) / J the dual basis; both divided by the longer of the two; then
+    // `vTangentSpaceParams` (-1, -1) for the engine's maps (enginePbr.ts 58-59) turns both round.
+    //
+    // A floor facing +Y, u along world +X (2 m a unit), v along (1, 0, 3): P = u T + v B, so v = z / 3 and
+    // u = (x - z / 3) / 2.
+    let normal = [0.0, 1.0, 0.0];
+    let tangent = [2.0, 0.0, 0.0];
+    let bitangent = [1.0, 0.0, 3.0];
+    let uv_of = |d: [f64; 3]| [(d[0] - d[2] / 3.0) / 2.0, d[2] / 3.0];
+    // Screen derivatives of the position, and the UV's that follow.
+    let dp1 = [0.02, 0.0, 0.01];
+    let dp2 = [-0.005, 0.0, 0.03];
+    let duv1 = uv_of(dp1);
+    let duv2 = uv_of(dp2);
+    let det_uv: f64 = duv1[0] * duv2[1] - duv2[0] * duv1[1];
+    let j = dot(cross(tangent, bitangent), normal);
+    let grad_u = scale(cross(bitangent, normal), 1.0 / j);
+    let grad_v = scale(cross(normal, tangent), 1.0 / j);
+    let s = -(det_uv.signum() * j.signum());
+    let m = dot(grad_u, grad_u).sqrt().max(dot(grad_v, grad_v).sqrt());
+
+    for (texel, strength) in [
+        ([0.6, 0.5, 0.9], 1.0),
+        ([0.6, 0.5, 0.9], 0.5),
+        ([0.3, 0.8, 0.7], 2.0),
+    ] {
+        let mapped = normalize([
+            (texel[0] * 2.0 - 1.0) * strength,
+            (texel[1] * 2.0 - 1.0) * strength,
+            texel[2] * 2.0 - 1.0,
+        ]);
+        let want = normalize(add(
+            add(
+                scale(grad_u, s * mapped[0] / m),
+                scale(grad_v, s * mapped[1] / m),
+            ),
+            scale(normal, mapped[2]),
+        ));
+        let got = eval(
+            "perturb_normal",
+            &[
+                v3(to32(normal)),
+                v3(to32(texel)),
+                f(strength as f32),
+                v3(to32(dp1)),
+                v3(to32(dp2)),
+                v2([duv1[0] as f32, duv1[1] as f32]),
+                v2([duv2[0] as f32, duv2[1] as f32]),
+                v2([-1.0, -1.0]),
+            ],
+        );
+        assert_close(&got, &want, 1e-5, "perturbed normal");
+    }
+    // The engine's convention, which the turn above keeps: a map whose texel leans to +x tilts the normal towards +u.
+    let got = eval(
+        "perturb_normal",
+        &[
+            v3(to32(normal)),
+            v3([0.75, 0.5, 0.9]),
+            f(1.0),
+            v3(to32(dp1)),
+            v3(to32(dp2)),
+            v2([duv1[0] as f32, duv1[1] as f32]),
+            v2([duv2[0] as f32, duv2[1] as f32]),
+            v2([-1.0, -1.0]),
+        ],
+    );
+    assert!(
+        dot([got[0], got[1], got[2]], grad_u) > 0.0 && got[1] > 0.0,
+        "{got:?}"
+    );
+    // A flat texel leaves the normal as it was.
+    let got = eval(
+        "perturb_normal",
+        &[
+            v3(to32(normal)),
+            v3([0.5, 0.5, 1.0]),
+            f(1.0),
+            v3(to32(dp1)),
+            v3(to32(dp2)),
+            v2([duv1[0] as f32, duv1[1] as f32]),
+            v2([duv2[0] as f32, duv2[1] as f32]),
+            v2([-1.0, -1.0]),
+        ],
+    );
+    assert_close(&got, &normal, 1e-6, "flat texel");
+}
+
+#[test]
+fn a_back_face_of_a_two_sided_material_turns_its_normal_round() {
+    // Babylon: pbrBlockNormalFinal 12 `normalW = select(-normalW, normalW, frontFacing)`.
+    let n = [0.0f32, 0.6, 0.8];
+    assert_close(
+        &eval("two_sided_normal", &[v3(n), b(true)]),
+        &[0.0, 0.6, 0.8],
+        1e-7,
+        "front",
+    );
+    assert_close(
+        &eval("two_sided_normal", &[v3(n), b(false)]),
+        &[0.0, -0.6, -0.8],
+        1e-7,
+        "back",
+    );
+}
+
+#[test]
+fn a_mesh_without_normals_takes_its_faces_normal() {
+    // Babylon: pbrBlockNormalGeometric 5 `normalize(cross(dpdx(p), dpdy(p))) * vEyePosition.w`; w is -1 for a
+    // left-handed scene that is not a mirror (scene.pure.js 401-403: `useRightHandedSystem === (mirror != null)`).
+    let dp1 = [0.02, 0.0, 0.01];
+    let dp2 = [-0.005, 0.0, 0.03];
+    let want = scale(normalize(cross(dp1, dp2)), -1.0);
+    let got = eval("face_normal", &[v3(to32(dp1)), v3(to32(dp2)), f(-1.0)]);
+    assert_close(&got, &want, 1e-6, "face normal");
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Albedo (location 4), reflectivity (location 3), cutout.
+
+#[test]
+fn the_albedo_texel_is_the_base_colour_less_its_reflectance() {
+    // Babylon: pbrBlockAlbedoOpacity 29, 37 (`surfaceAlbedo = vAlbedoColor.rgb * albedoTexture.rgb`), then the legacy
+    // energy conservation, pbrBlockReflectivity 93: `baseColor * (1 - dielectricF0 * reflectanceColour) * (1 - metal)`,
+    // dielectricF0 = 0.04 (IOR 1.5) times the F0 factor (1), the reflectance colour white; pbrBlockPrePass 27 writes
+    // `vec4f(surfaceAlbedo, writeGeometryInfo)`.
+    let colour = [0.8f32, 0.6, 0.4, 1.0];
+    let texel = [0.5f32, 1.0, 0.25, 1.0];
+    let base = eval("surface_base_colour", &[v4(colour), v4(texel)]);
+    let want_base = [0.8 * 0.5, 0.6 * 1.0, 0.4 * 0.25];
+    assert_close(&base, &want_base, 1e-6, "base colour");
+    // Without a texture the texel is 1: the material's colour.
+    assert_close(
+        &eval("surface_base_colour", &[v4(colour), v4([1.0; 4])]),
+        &[0.8, 0.6, 0.4],
+        1e-7,
+        "untextured",
+    );
+
+    for metal in [0.0f64, 0.3, 1.0] {
+        let want: Vec<f64> = want_base
+            .iter()
+            .map(|c| c * (1.0 - 0.04) * (1.0 - metal))
+            .collect();
+        let base32 = [base[0] as f32, base[1] as f32, base[2] as f32];
+        let albedo = eval("surface_albedo", &[v3(base32), f(metal as f32), f(0.04)]);
+        assert_close(&albedo, &want, 1e-6, "albedo");
+        let texel = eval(
+            "encode_albedo",
+            &[
+                v3([albedo[0] as f32, albedo[1] as f32, albedo[2] as f32]),
+                f(1.0),
+            ],
+        );
+        assert_close(
+            &texel,
+            &[want[0], want[1], want[2], 1.0],
+            1e-6,
+            "albedo texel",
+        );
+    }
+}
+
+#[test]
+fn the_reflectivity_texel_is_f0_and_the_microsurface() {
+    // Babylon: metal and roughness (pbrBlockReflectivity 60, 69, 77: times the map's blue and green), the microsurface
+    // `saturate(1 - roughness)` (88, 156), F0 `mix(0.04 * white, baseColour, metal)` (112), and pbrBlockPrePass 88
+    // `vec4f(specularEnvironmentR0, microSurface) * writeGeometryInfo`.
+    let base = [0.9f32, 0.5, 0.2];
+    for (metal, roughness, texel) in [
+        (0.0f32, 0.5f32, [1.0f32; 4]),
+        (1.0, 0.25, [1.0; 4]),
+        (0.7, 0.9, [0.1, 0.5, 0.8, 1.0]),
+        (0.5, 1.2, [1.0; 4]),
+    ] {
+        let want_metal = metal as f64 * texel[2] as f64;
+        let want_roughness = roughness as f64 * texel[1] as f64;
+        let mr = eval(
+            "surface_metal_roughness",
+            &[f(metal), f(roughness), v4(texel)],
+        );
+        assert_close(
+            &mr,
+            &[want_metal, want_roughness],
+            1e-7,
+            "metal and roughness",
+        );
+
+        let want_micro = (1.0 - want_roughness).clamp(0.0, 1.0);
+        let micro = eval("surface_micro_surface", &[f(mr[1] as f32)]);
+        assert_close(&micro, &[want_micro], 1e-6, "microsurface");
+
+        let want_f0: Vec<f64> = base
+            .iter()
+            .map(|&c| 0.04 * (1.0 - want_metal) + c as f64 * want_metal)
+            .collect();
+        let f0 = eval("surface_f0", &[v3(base), f(mr[0] as f32), f(0.04)]);
+        assert_close(&f0, &want_f0, 1e-6, "F0");
+
+        let texel = eval(
+            "encode_reflectivity",
+            &[
+                v3([f0[0] as f32, f0[1] as f32, f0[2] as f32]),
+                f(micro[0] as f32),
+                f(1.0),
+            ],
+        );
+        assert_close(
+            &texel,
+            &[want_f0[0], want_f0[1], want_f0[2], want_micro],
+            1e-6,
+            "reflectivity texel",
+        );
+    }
+}
+
+#[test]
+fn a_cutout_keeps_what_reaches_its_cutoff() {
+    // Babylon: pbrBlockAlbedoOpacity 32 (`alpha *= albedoTexture.a`) and 72 (`if (alpha < ALPHATESTVALUE) discard`).
+    let alpha = eval(
+        "surface_alpha",
+        &[v4([1.0, 1.0, 1.0, 0.8]), v4([0.2, 0.2, 0.2, 0.5])],
+    );
+    assert_close(&alpha, &[0.4], 1e-7, "alpha");
+    for (alpha, cutoff, keeps) in [
+        (0.39f32, 0.4f32, false),
+        (0.4, 0.4, true),
+        (0.41, 0.4, true),
+        (0.0, 0.0, true),
+        (1.0, 1.0, true),
+        (0.99, 1.0, false),
+    ] {
+        let got = eval("cutout_keeps", &[f(alpha), f(cutoff)]);
+        assert_eq!(
+            got,
+            [if keeps { 1.0 } else { 0.0 }],
+            "alpha {alpha} at {cutoff}"
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Velocity (location 2) and the reactive value.
+
+/// This frame's and the previous frame's clip positions of the local point `position`, as the vertex stage makes
+/// them (`clip_position`), evaluated by the template.
+fn clips(
+    view_projection: &M4,
+    world: &M4,
+    prev_view_projection: &M4,
+    prev_world: &M4,
+    position: [f32; 3],
+) -> (Vec<f64>, Vec<f64>) {
+    let current = eval(
+        "clip_position",
+        &[m4(view_projection), m4(world), v3(position)],
+    );
+    let previous = eval(
+        "clip_position",
+        &[m4(prev_view_projection), m4(prev_world), v3(position)],
+    );
+    (current, previous)
+}
+
+fn velocity(
+    current: &[f64],
+    previous: &[f64],
+    jitter: [f32; 2],
+    prev_jitter: [f32; 2],
+) -> Vec<f64> {
+    let c = [
+        current[0] as f32,
+        current[1] as f32,
+        current[2] as f32,
+        current[3] as f32,
+    ];
+    let p = [
+        previous[0] as f32,
+        previous[1] as f32,
+        previous[2] as f32,
+        previous[3] as f32,
+    ];
+    eval(
+        "linear_velocity",
+        &[
+            v4(c),
+            v4(p),
+            v4([jitter[0], jitter[1], prev_jitter[0], prev_jitter[1]]),
+        ],
+    )
+}
+
+#[test]
+fn a_still_object_seen_by_a_still_camera_has_no_velocity_whatever_the_jitter() {
+    // Babylon's clip positions hold no jitter (taaMaterialManager.js 80 adds it after them; temporalAA.ts 9), so
+    // `0.5 * (previous - current)` (pbrBlockPrePass 23-24) is 0 for a still object and camera. The core's matrices hold
+    // each frame's jitter: the template takes it out, so the answer is 0 here too.
+    let projection = perspective_lh(60f64.to_radians(), 16.0 / 9.0, 0.1, 500.0);
+    let view = invert_rigid(&trs(20f64.to_radians(), [1.0; 3], [0.0, 1.5, -6.0]));
+    let world = trs(10f64.to_radians(), [1.0, 2.0, 1.0], [1.0, 0.0, 3.0]);
+    let jitter = [0.0011f32, -0.0023];
+    let prev_jitter = [-0.0031f32, 0.0007];
+    let vp = mul(
+        &jittered(&projection, [jitter[0] as f64, jitter[1] as f64]),
+        &view,
+    );
+    let prev_vp = mul(
+        &jittered(&projection, [prev_jitter[0] as f64, prev_jitter[1] as f64]),
+        &view,
+    );
+    let (current, previous) = clips(&vp, &world, &prev_vp, &world, [0.3, 0.7, -0.2]);
+    let got = velocity(&current, &previous, jitter, prev_jitter);
+    assert_close(&got, &[0.0, 0.0], 1e-6, "still");
+    // And without jitter, exactly.
+    let vp = mul(&projection, &view);
+    let (current, previous) = clips(&vp, &world, &vp, &world, [0.3, 0.7, -0.2]);
+    assert_eq!(
+        velocity(&current, &previous, [0.0; 2], [0.0; 2]),
+        [0.0, 0.0]
+    );
+}
+
+#[test]
+fn a_moved_object_has_the_velocity_worked_by_hand() {
+    // A 90-degree, square projection (x/w = x/z) and a camera at the origin looking down +Z. The object's origin was at
+    // (0.5, 0, 10) and is now at (1, 0, 10): x/w went from 0.05 to 0.1, so the velocity is 0.5 * (0.05 - 0.1) =
+    // -0.025 along x (Babylon's sign, pbrBlockPrePass 23-24: towards where it was), 0 along y. With jitter in both
+    // frames, the same.
+    let projection = perspective_lh(90f64.to_radians(), 1.0, 0.1, 100.0);
+    let view = identity();
+    let world = translation([1.0, 0.0, 10.0]);
+    let prev_world = translation([0.5, 0.0, 10.0]);
+    for (jitter, prev_jitter) in [
+        ([0.0f32, 0.0], [0.0f32, 0.0]),
+        ([0.002, -0.001], [-0.0015, 0.0025]),
+    ] {
+        let vp = mul(
+            &jittered(&projection, [jitter[0] as f64, jitter[1] as f64]),
+            &view,
+        );
+        let prev_vp = mul(
+            &jittered(&projection, [prev_jitter[0] as f64, prev_jitter[1] as f64]),
+            &view,
+        );
+        let (current, previous) = clips(&vp, &world, &prev_vp, &prev_world, [0.0, 0.0, 0.0]);
+        let got = velocity(&current, &previous, jitter, prev_jitter);
+        assert_close(&got, &[-0.025, 0.0], 1e-6, "moved object");
+    }
+}
+
+#[test]
+fn a_moved_camera_gives_a_still_object_velocity() {
+    // The camera moved from x = -1 to x = 1 between the frames: a still point at (2, 1, 8) was at view x 3 and is at
+    // view x 1. x/w: 3/8 then 1/8, y/w 1/8 both; velocity 0.5 * (3/8 - 1/8) = 0.125 along x, 0 along y.
+    let projection = perspective_lh(90f64.to_radians(), 1.0, 0.1, 100.0);
+    let view = translation([-1.0, 0.0, 0.0]);
+    let prev_view = translation([1.0, 0.0, 0.0]);
+    let world = translation([2.0, 1.0, 8.0]);
+    let vp = mul(&projection, &view);
+    let prev_vp = mul(&projection, &prev_view);
+    let (current, previous) = clips(&vp, &world, &prev_vp, &world, [0.0, 0.0, 0.0]);
+    let got = velocity(&current, &previous, [0.0; 2], [0.0; 2]);
+    assert_close(&got, &[0.125, 0.0], 1e-6, "moved camera");
+    // The oracle's own arithmetic agrees with the hand-worked value.
+    let c = transform(&vp, [2.0, 1.0, 8.0, 1.0]);
+    let p = transform(&prev_vp, [2.0, 1.0, 8.0, 1.0]);
+    assert!((0.5 * (p[0] / p[3] - c[0] / c[3]) - 0.125).abs() < 1e-12);
+}
+
+#[test]
+fn the_velocity_texel_carries_the_reactive_value_in_blue() {
+    // Babylon: pbrBlockPrePass 24 `vec4f(velocity, 0.0, writeGeometryInfo)`, blue made `writeGeometryInfo * reactive` by
+    // the engine (geometryFlags.ts 117).
+    for reactive in [0.0f32, 0.35, 1.0] {
+        let texel = eval(
+            "encode_velocity",
+            &[v2([-0.025, 0.125]), f(reactive), f(1.0)],
+        );
+        assert_close(
+            &texel,
+            &[-0.025, 0.125, reactive as f64, 1.0],
+            1e-7,
+            "velocity texel",
+        );
+    }
+}

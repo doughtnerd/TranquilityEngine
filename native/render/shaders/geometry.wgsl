@@ -1,0 +1,479 @@
+// The PBR surface template's geometry outputs (ADR 0827, task C15; core-frame.md section 3, f1): the vertex stage for
+// a static mesh instance and the fragment stage that writes the geometry pass's targets for a basic opaque or cutout
+// material. The geometry pass (C7b, `render-core/src/passes/gbuffer.rs`) draws with it; the colour pass (F5,
+// `colour.wgsl`) uses its vertex stage and its surface evaluation (below).
+//
+// THE ENCODINGS ARE BABYLON'S, so the core's targets and Babylon's can be compared (core-frame.md section 10.2 (i)).
+// Babylon's geometry pass draws a material's own PBR shader in its geometry configuration
+// (`src/engine/render/babylon/geometryPasses.ts`, `FrameGraphGeometryRendererTask`, its targets at lines 223 to 238), so
+// the formulas below are those of Babylon 9.32.0's WGSL PBR shader (`node_modules/@babylonjs/core/ShadersWGSL/`), with
+// the material values `src/engine/render/babylon/builtinMaterials.ts` and `enginePbr.ts` give a built-in material. Each
+// encoding cites the file and the line of the shader text (the template string in the `.js` file) it follows; "pbr.vertex
+// 160" means line 160 of `ShadersWGSL/pbr.vertex.js`'s shader text, "pbrBlockPrePass 77" the include
+// `ShadersWGSL/ShadersInclude/pbrBlockPrePass.js`'s. Where a line here looks as if it could be simpler, it is that way
+// there.
+//
+// | Location | Target (render-core `graph/names.rs`) | Format | Holds | Babylon |
+// |---|---|---|---|---|
+// | 0 | `gbuffer.view_depth` | r32float (r16float without float32-filterable) | view-space z | pbrBlockPrePass 65; prePassVertex 2 |
+// | 1 | `gbuffer.normal` | rgba16float | view-space shading normal; alpha the geometry flags | pbrBlockPrePass 77; geometryFlags.ts |
+// | 2 | `gbuffer.velocity` | rg16float (rgba16float on an upscaling camera) | linear motion, NDC / 2; blue the reactive value | pbrBlockPrePass 23-24; geometryFlags.ts |
+// | 3 | `gbuffer.reflectivity` | rgba8unorm | F0 colour; alpha the microsurface (1 - roughness) | pbrBlockPrePass 88 |
+// | 4 | `gbuffer.albedo` | rgba8unorm | diffuse albedo | pbrBlockPrePass 27 |
+// | depth | `depth` | depth32float | the clip depth, written `@invariant` so the colour pass's less-or-equal test meets it | |
+//
+// The motion blur's own encoding (`gbuffer.blur_velocity`, pbrBlockPrePass 21: cube-rooted and biased) is not written
+// here: it is motion blur's (D11b'). `writeGeometryInfo` (pbrBlockPrePass 2-6) is 1 for every draw of this template: it
+// is 1 under ALPHATEST, and for an opaque surface it is `finalColor.a > ALPHATESTVALUE` with an alpha of 1
+// (builtinMaterials.ts 163: `m.alpha` is 1 unless the surface blends), which is 1 for every cutoff below 1.
+//
+// VARIANTS are the defines `render_shader::geometry::GeometryVariant` gives (render-shader's composer resolves them):
+//   NORMAL               the mesh has normals (vertex location 1)
+//   UV                   the mesh has a UV set (vertex location 2)
+//   CUTOUT               the material tests alpha (Babylon's ALPHATEST, the plain test at the cutoff)
+//   TWO_SIDED            the material is drawn from both sides (TWOSIDEDLIGHTING: back faces' normals turn round)
+//   BASE_COLOUR_MAP      a base colour texture (sRGB format: the hardware decodes)
+//   NORMAL_MAP           a tangent-space normal map
+//   METAL_ROUGHNESS_MAP  a metal-roughness texture (glTF's: roughness in green, metal in blue)
+//   EMISSIVE_MAP         an emissive texture (sRGB format); read by the surface evaluation only, no geometry output
+// A map needs UV (the variant drops one without). A variant that does not read a binding does not declare it, so one
+// pipeline layout serves every variant.
+//
+// THE LIBRARY. A module that defines GEOMETRY_LIBRARY before it includes this one (`#define GEOMETRY_LIBRARY`, then
+// `#include <geometry>`) gets the bindings, the vertex stage and `evaluate_surface` without the geometry fragment stage
+// and its outputs: that is how the colour pass draws the same positions (so its less-or-equal depth test meets this
+// pass's depth) and the same surface.
+//
+// The encodings' pure functions (`encode_*`, `surface_*`, `perturb_normal`, `world_normal`, `linear_velocity` ...) are
+// each `let` statements and one `return` over their parameters, calling no other function of this file:
+// `render-shader/tests/geometry_outputs.rs` evaluates them with naga's constant evaluator against oracles written in
+// the test. Keep them so.
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Bindings. Group 0: the view. Group 1: the material. Group 2: the instances.
+
+// The view's values (C7b writes them from the view row, layout revision 8).
+struct View {
+    // `View.view_projection`: this frame's projection times view, depth 0 to 1, with this frame's jitter.
+    view_projection: mat4x4f,
+    // Revision 8's `prev_view_projection`: the previous frame's `view_projection`, with the previous frame's jitter.
+    prev_view_projection: mat4x4f,
+    // `View.view_matrix`: world (origin-relative) to view; left-handed, +Z forward.
+    view: mat4x4f,
+    // xy: this frame's jitter; zw: the previous frame's (`prev_jitter`). In NDC: the offset the projection's jitter adds
+    // to x/w and y/w, as Babylon's TAA plugin adds `taa_jitter * w` to the clip position (taaMaterialManager.js 80;
+    // temporalAA.ts 128-129: `2 * pixel / size`). Zero for a view drawn unjittered.
+    jitter: vec4f,
+    // xyz: the camera's position, origin-relative; w: Babylon's `vEyePosition.w`, -1 for a left-handed view that is
+    // not a mirror (scene.pure.js 401-403). The colour pass reads xyz; a mesh without normals reads w.
+    eye: vec4f,
+}
+
+// A material's values (the host half, `frame/materialRows.ts`, writes them from layout revision 8's material columns).
+struct Material {
+    // rgb: the base colour, linear; a: its alpha (1 unless the surface blends).
+    base_colour: vec4f,
+    // rgb: the emissive colour, linear, times its intensity; w: 0.
+    emissive: vec4f,
+    // x: metal; y: roughness; z: the normal map's strength; w: the alpha cutoff (CUTOUT).
+    surface: vec4f,
+    // x: the reactive value (the upscaler's mask, geometryFlags.ts); y: the dielectric F0, 0.04 for Babylon's IOR of 1.5
+    // times the material's F0 factor (pbrBaseMaterial.pure.js 1653-1662); zw: 0.
+    extra: vec4f,
+}
+
+// One drawn instance (C7b packs them per draw, as the cascades' pass packs its worlds).
+struct Instance {
+    // `Drawable.world`: local to world, origin-relative.
+    world: mat4x4f,
+    // `Drawable.prev_world`: the previous frame's `world` (velocity).
+    prev_world: mat4x4f,
+    // x: the draw's geometry flags (`src/engine/render/geometryFlags.ts`: bit 0 receives decals, bit 1 planar receiver),
+    // the mesh's through the material's mask; yzw: 0.
+    tags: vec4u,
+}
+
+@group(0) @binding(0) var<uniform> view: View;
+
+@group(1) @binding(0) var<uniform> material: Material;
+#if defined(BASE_COLOUR_MAP) || defined(NORMAL_MAP) || defined(METAL_ROUGHNESS_MAP) || defined(EMISSIVE_MAP)
+@group(1) @binding(1) var material_sampler: sampler;
+#endif
+#ifdef BASE_COLOUR_MAP
+@group(1) @binding(2) var base_colour_texture: texture_2d<f32>;
+#endif
+#ifdef NORMAL_MAP
+@group(1) @binding(3) var normal_texture: texture_2d<f32>;
+#endif
+#ifdef METAL_ROUGHNESS_MAP
+@group(1) @binding(4) var metal_roughness_texture: texture_2d<f32>;
+#endif
+#ifdef EMISSIVE_MAP
+@group(1) @binding(5) var emissive_texture: texture_2d<f32>;
+#endif
+
+@group(2) @binding(0) var<storage, read> instances: array<Instance>;
+
+//@slot vertex.definitions
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The vertex stage.
+
+struct VertexIn {
+    @builtin(instance_index) instance: u32,
+    @location(0) position: vec3f,
+#ifdef NORMAL
+    @location(1) normal: vec3f,
+#endif
+#ifdef UV
+    @location(2) uv: vec2f,
+#endif
+}
+
+struct VertexOut {
+    // `@invariant`: the colour pass computes the same position from the same inputs and tests less-or-equal against it.
+    @builtin(position) @invariant position: vec4f,
+    @location(0) world_position: vec3f,
+    @location(1) view_z: f32,
+    // This frame's and the previous frame's clip positions, each with its frame's jitter (pbr.vertex 144).
+    @location(2) current: vec4f,
+    @location(3) previous: vec4f,
+    @location(4) @interpolate(flat) flags: u32,
+#ifdef NORMAL
+    @location(5) normal: vec3f,
+#endif
+#ifdef UV
+    @location(6) uv: vec2f,
+#endif
+}
+
+// The world normal of an instance (pbr.vertex 160, Babylon's instanced form, which the engine's batches draw with:
+// each axis divided by its squared length, which is the inverse transpose for a matrix whose axes are orthogonal).
+fn world_normal(world: mat4x4f, normal: vec3f) -> vec3f {
+    let axes = mat3x3f(world[0].xyz, world[1].xyz, world[2].xyz);
+    let scaled = normal / vec3f(dot(axes[0], axes[0]), dot(axes[1], axes[1]), dot(axes[2], axes[2]));
+    return normalize(axes * scaled);
+}
+
+// The view-space depth the view depth target holds (prePassVertex 2: `vViewPos = (view * worldPos).xyz`, of which
+// pbrBlockPrePass 65 writes z).
+fn view_depth(view_matrix: mat4x4f, world_position: vec3f) -> f32 {
+    return (view_matrix * vec4f(world_position, 1.0)).z;
+}
+
+// A clip position: a projection times view, times a local-to-world matrix, times the vertex (pbr.vertex 144, 153, 183).
+fn clip_position(view_projection: mat4x4f, world: mat4x4f, position: vec3f) -> vec4f {
+    return view_projection * (world * vec4f(position, 1.0));
+}
+
+fn project(in: VertexIn, instance: Instance) -> VertexOut {
+    var out: VertexOut;
+    let world_position = instance.world * vec4f(in.position, 1.0);
+    //@slot vertex.world
+    out.position = view.view_projection * world_position;
+    out.world_position = world_position.xyz;
+    out.view_z = view_depth(view.view, world_position.xyz);
+    out.current = clip_position(view.view_projection, instance.world, in.position);
+    out.previous = clip_position(view.prev_view_projection, instance.prev_world, in.position);
+    out.flags = instance.tags.x;
+#ifdef NORMAL
+    out.normal = world_normal(instance.world, in.normal);
+#endif
+#ifdef UV
+    out.uv = in.uv;
+#endif
+    return out;
+}
+
+// A position no triangle is drawn from: every vertex of an instance the draw leaves out lands on it.
+fn left_out() -> VertexOut {
+    var out: VertexOut;
+    out.position = vec4f(0.0, 0.0, 0.0, 0.0);
+    return out;
+}
+
+fn handedness(world: mat4x4f) -> f32 {
+    return determinant(mat3x3f(world[0].xyz, world[1].xyz, world[2].xyz));
+}
+
+// Every instance of the range. A range whose instances all mirror draws with the pipeline whose front face is turned
+// round, as Babylon turns a mirrored mesh's side orientation round, so `front_facing` holds for the faces seen.
+@vertex
+fn vertex_all(in: VertexIn) -> VertexOut {
+    return project(in, instances[in.instance]);
+}
+
+// Of a range with both kinds, the instances whose matrix does not mirror.
+@vertex
+fn vertex_plain(in: VertexIn) -> VertexOut {
+    let instance = instances[in.instance];
+    if (handedness(instance.world) < 0.0) {
+        return left_out();
+    }
+    return project(in, instance);
+}
+
+// Of a range with both kinds, the instances whose matrix mirrors (drawn with the turned-round front face).
+@vertex
+fn vertex_mirrored(in: VertexIn) -> VertexOut {
+    let instance = instances[in.instance];
+    if (handedness(instance.world) < 0.0) {
+        return project(in, instance);
+    }
+    return left_out();
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The surface: the encodings' pure functions, then `evaluate_surface`, which the colour pass calls too.
+
+// The base colour: the material's times the texture's (pbrBlockAlbedoOpacity 29, 37; its line 39 multiplies by the
+// texture's level, which is 1 for a built-in material's base texture). A texture in an sRGB format is decoded by the
+// hardware, as Babylon's `decode: "srgb"` textures are (materialTextures.ts 109); without a texture the texel is 1.
+fn surface_base_colour(base_colour: vec4f, base_texel: vec4f) -> vec3f {
+    return base_colour.rgb * base_texel.rgb;
+}
+
+// The alpha: the material's times the texture's (pbrBlockAlbedoOpacity 29, 32; ALPHAFROMALBEDO or ALPHATEST: a cutout
+// reads its texture's alpha, builtinMaterials.ts 165).
+fn surface_alpha(base_colour: vec4f, base_texel: vec4f) -> f32 {
+    return base_colour.a * base_texel.a;
+}
+
+// The cutout's plain test (pbrBlockAlbedoOpacity 72: `if (alpha < ALPHATESTVALUE) { discard; }`): whether the pixel
+// stays. The hashed (TAA) and alpha-to-coverage (MSAA) edges of `cutout.ts` (ADR 0760 section 2) come with those modes.
+fn cutout_keeps(alpha: f32, cutoff: f32) -> bool {
+    return !(alpha < cutoff);
+}
+
+// Metal and roughness: the material's times the texture's blue and green (pbrBlockReflectivity 60, 69, 77: the engine's
+// metal-roughness map sets METALLNESSSTOREINMETALMAPBLUE and ROUGHNESSSTOREINMETALMAPGREEN, pbrLayers.ts 52-56; the
+// material's values from builtinMaterials.ts 173-174, sent as `vReflectivityColor`'s r and g, pbrBaseMaterial.pure.js
+// 1651-1652). Without a texture the texel is 1.
+fn surface_metal_roughness(metal: f32, roughness: f32, metal_roughness_texel: vec4f) -> vec2f {
+    return vec2f(metal * metal_roughness_texel.b, roughness * metal_roughness_texel.g);
+}
+
+// The microsurface (pbrBlockReflectivity 88: `1 - roughness`, then saturated at 156); the roughness lighting reads is
+// `1 - microsurface` (156).
+fn surface_micro_surface(roughness: f32) -> f32 {
+    return saturate(1.0 - roughness);
+}
+
+// The diffuse albedo, with Babylon's legacy specular energy conservation (on by default: pbrBRDFConfiguration.js 235;
+// pbrBlockReflectivity 93, kept as `surfaceAlbedo` by pbr.fragment 172): the base colour less the dielectric F0 (the
+// metal-reflectance colour is white, pbrBaseMaterial.pure.js 395), and none of it for metal.
+fn surface_albedo(base: vec3f, metal: f32, dielectric_f0: f32) -> vec3f {
+    return base * (vec3f(1.0) - vec3f(dielectric_f0) * vec3f(1.0)) * (1.0 - metal);
+}
+
+// The F0 colour (pbrBlockReflectivity 112: `mix(dielectricF0 * reflectanceColour, baseColour, metal)`; read as
+// `specularEnvironmentR0` by pbrBlockReflectance0 1). `mix` written as WGSL defines it, `a * (1 - t) + b * t`.
+fn surface_f0(base: vec3f, metal: f32, dielectric_f0: f32) -> vec3f {
+    let dielectric = vec3f(dielectric_f0) * vec3f(1.0);
+    return dielectric * (1.0 - metal) + base * metal;
+}
+
+// The shading normal with a tangent-space normal map (bumpFragment 13, 40 and bumpFragmentMainFunctions 34-43:
+// Babylon's cotangent frame from screen derivatives, the engine's meshes having no tangents, and NORMALXYSCALE, on for
+// every PBR material, pbrBaseMaterial.pure.js 114, so the strength scales the map's xy). `dp1`, `dp2` are the world
+// position's `dpdx` and `dpdy`, `duv1`, `duv2` those of the UV the frame takes (turned round on a back face,
+// bumpFragment 13); `tangent_space` is `vTangentSpaceParams`, (-1, -1) for the engine's normal maps (enginePbr.ts 58-59,
+// pbrBaseMaterial.pure.js 1640). `mat3x3f(t, b, n) * v` written out as the sum of its columns.
+fn perturb_normal(normal: vec3f, normal_texel: vec3f, strength: f32, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2: vec2f, tangent_space: vec2f) -> vec3f {
+    let dp2perp = cross(dp2, normal);
+    let dp1perp = cross(normal, dp1);
+    let tangent = (dp2perp * duv1.x + dp1perp * duv2.x) * tangent_space.x;
+    let bitangent = (dp2perp * duv1.y + dp1perp * duv2.y) * tangent_space.y;
+    let det = max(dot(tangent, tangent), dot(bitangent, bitangent));
+    let invmax = select(inverseSqrt(det), 0.0, det == 0.0);
+    let mapped = normalize((normal_texel * 2.0 - 1.0) * vec3f(strength, strength, 1.0));
+    return normalize(tangent * invmax * mapped.x + bitangent * invmax * mapped.y + normal * mapped.z);
+}
+
+// A two-sided material's normal on a back face turns round (pbrBlockNormalFinal 8-12, not mirrored).
+fn two_sided_normal(normal: vec3f, front: bool) -> vec3f {
+    return select(-normal, normal, front);
+}
+
+// A mesh without normals: the face's normal from screen derivatives (pbrBlockNormalGeometric 5), `eye_w` being
+// `vEyePosition.w`.
+fn face_normal(dp1: vec3f, dp2: vec3f, eye_w: f32) -> vec3f {
+    return normalize(cross(dp1, dp2)) * eye_w;
+}
+
+// What the shading surface is: what `evaluate_surface` gives the geometry outputs and the colour pass.
+struct Surface {
+    // The base colour (pbr.fragment 89: `surfaceAlbedo` before the reflectivity block).
+    base_colour: vec3f,
+    // The diffuse albedo (pbr.fragment 172).
+    albedo: vec3f,
+    // The alpha (1 after a cutout's test passes: pbrBlockAlbedoOpacity 75).
+    alpha: f32,
+    // The world shading normal, after the normal map and a back face's turn (pbr.fragment 50-52's `normalW`).
+    normal: vec3f,
+    // The world geometric normal (pbrBlockNormalGeometric 7-10's `geometricNormalW`).
+    geometric_normal: vec3f,
+    metal: f32,
+    // The roughness lighting reads, `1 - micro_surface` (pbrBlockReflectivity 156).
+    roughness: f32,
+    micro_surface: f32,
+    // F0 (pbrBlockReflectance0 1's `specularEnvironmentR0`) and F90 (legacy: the F0 factor, 1, pbrBlockReflectivity 107).
+    f0: vec3f,
+    f90: vec3f,
+    // The emissive colour, linear (the material's times its texture's).
+    emissive: vec3f,
+}
+
+//@slot fragment.definitions
+
+// The surface of the pixel `in` (pbr.fragment 50-187 for a basic material): reads the material and its textures,
+// discards a cutout's pixel that fails the test. Fragment stage only (screen derivatives, `discard`).
+fn evaluate_surface(in: VertexOut, front: bool) -> Surface {
+    var surface: Surface;
+    let dp1 = dpdx(in.world_position);
+    let dp2 = dpdy(in.world_position);
+#ifdef UV
+    let uv = in.uv;
+#endif
+
+#ifdef BASE_COLOUR_MAP
+    let base_texel = textureSample(base_colour_texture, material_sampler, uv);
+#else
+    let base_texel = vec4f(1.0);
+#endif
+#ifdef METAL_ROUGHNESS_MAP
+    let metal_roughness_texel = textureSample(metal_roughness_texture, material_sampler, uv);
+#else
+    let metal_roughness_texel = vec4f(1.0);
+#endif
+#ifdef NORMAL_MAP
+    let normal_texel = textureSample(normal_texture, material_sampler, uv).xyz;
+    let tbn_uv = select(-uv, uv, front);
+    let duv1 = dpdx(tbn_uv);
+    let duv2 = dpdy(tbn_uv);
+#endif
+#ifdef EMISSIVE_MAP
+    let emissive_texel = textureSample(emissive_texture, material_sampler, uv);
+#else
+    let emissive_texel = vec4f(1.0);
+#endif
+
+    //@slot fragment.begin
+    // The normal (pbrBlockNormalGeometric, bumpFragment, pbrBlockNormalFinal).
+#ifdef NORMAL
+    var normal = normalize(in.normal);
+#else
+    var normal = face_normal(dp1, dp2, view.eye.w);
+#endif
+    surface.geometric_normal = normal;
+#if defined(TWO_SIDED) && defined(NORMAL)
+    surface.geometric_normal = two_sided_normal(surface.geometric_normal, front);
+#endif
+#ifdef NORMAL_MAP
+    //@slot surfaceNormal
+    normal = perturb_normal(normal, normal_texel, material.surface.z, dp1, dp2, duv1, duv2, vec2f(-1.0, -1.0));
+#endif
+#if defined(TWO_SIDED) && defined(NORMAL)
+    normal = two_sided_normal(normal, front);
+#endif
+    surface.normal = normal;
+
+    // The base colour and alpha (pbrBlockAlbedoOpacity).
+    //@slot albedoBlock
+    surface.base_colour = surface_base_colour(material.base_colour, base_texel);
+    surface.alpha = surface_alpha(material.base_colour, base_texel);
+#ifdef CUTOUT
+    //@slot alphaTestCutoff
+    if (!cutout_keeps(surface.alpha, material.surface.w)) {
+        discard;
+    }
+    surface.alpha = 1.0;
+#endif
+
+    // Metal, roughness and reflectance (pbrBlockReflectivity, pbrBlockReflectance0).
+    //@slot fragment.metallicRoughness
+    let metal_roughness = surface_metal_roughness(material.surface.x, material.surface.y, metal_roughness_texel);
+    surface.metal = metal_roughness.x;
+    surface.micro_surface = surface_micro_surface(metal_roughness.y);
+    surface.roughness = 1.0 - surface.micro_surface;
+    //@slot reflectivity
+    surface.albedo = surface_albedo(surface.base_colour, surface.metal, material.extra.y);
+    surface.f0 = surface_f0(surface.base_colour, surface.metal, material.extra.y);
+    surface.f90 = vec3f(1.0);
+    surface.emissive = material.emissive.rgb * emissive_texel.rgb;
+    //@slot fragment.beforeLights
+    return surface;
+}
+
+#ifndef GEOMETRY_LIBRARY
+// ---------------------------------------------------------------------------------------------------------------------
+// The geometry outputs.
+
+// The view-space shading normal (pbrBlockPrePass 77: `normalize((scene.view * vec4f(normalW, 0.0)).rgb)`).
+fn view_normal(view_matrix: mat4x4f, normal: vec3f) -> vec3f {
+    return normalize((view_matrix * vec4f(normal, 0.0)).xyz);
+}
+
+// The view depth target's texel (pbrBlockPrePass 65).
+fn encode_view_depth(view_z: f32, write: f32) -> vec4f {
+    return vec4f(view_z, 0.0, 0.0, write);
+}
+
+// The normal target's texel: the view-space normal, the geometry flags in alpha (pbrBlockPrePass 77; the engine's
+// `geometryNormalAlpha` slot, geometryFlags.ts 116: `writeGeometryInfo * flags`). The flags are a small whole number a
+// half float holds exactly (render/geometryFlags.ts).
+fn encode_normal(normal: vec3f, flags: u32, write: f32) -> vec4f {
+    return vec4f(normal, write * f32(flags));
+}
+
+// The linear motion, from this frame's and the previous frame's clip positions with each frame's jitter taken out
+// (pbrBlockPrePass 23-24: `0.5 * (previous.xy / previous.w - current.xy / current.w)`; Babylon's clip positions are
+// unjittered, its jitter added after them, taaMaterialManager.js 80, so "its motion vectors don't hold the offset",
+// temporalAA.ts 9). `jitter` is the view's: xy this frame's, zw the previous frame's.
+fn linear_velocity(current: vec4f, previous: vec4f, jitter: vec4f) -> vec2f {
+    let now = current.xy / current.w - jitter.xy;
+    let before = previous.xy / previous.w - jitter.zw;
+    return vec2f(0.5) * (before - now);
+}
+
+// The velocity target's texel: the motion, the reactive value in blue (the engine's `linearVelocityBlue` slot,
+// geometryFlags.ts 117: `writeGeometryInfo * reactive`), alpha `writeGeometryInfo` (pbrBlockPrePass 24).
+fn encode_velocity(velocity: vec2f, reactive: f32, write: f32) -> vec4f {
+    return vec4f(velocity, write * reactive, write);
+}
+
+// The reflectivity target's texel: F0 and the microsurface (pbrBlockPrePass 88).
+fn encode_reflectivity(f0: vec3f, micro_surface: f32, write: f32) -> vec4f {
+    return vec4f(f0, micro_surface) * write;
+}
+
+// The albedo target's texel (pbrBlockPrePass 27).
+fn encode_albedo(albedo: vec3f, write: f32) -> vec4f {
+    return vec4f(albedo, write);
+}
+
+struct GeometryOut {
+    @location(0) view_depth: vec4f,
+    @location(1) normal: vec4f,
+    @location(2) velocity: vec4f,
+    @location(3) reflectivity: vec4f,
+    @location(4) albedo: vec4f,
+}
+
+@fragment
+fn fragment(in: VertexOut, @builtin(front_facing) front: bool) -> GeometryOut {
+    let surface = evaluate_surface(in, front);
+    // pbrBlockPrePass 2-6 (above): 1 for every draw this template makes.
+    let write = 1.0;
+    var out: GeometryOut;
+    out.view_depth = encode_view_depth(in.view_z, write);
+    //@slot geometryNormalAlpha
+    out.normal = encode_normal(view_normal(view.view, surface.normal), in.flags, write);
+    //@slot linearVelocityBlue
+    out.velocity = encode_velocity(linear_velocity(in.current, in.previous, view.jitter), material.extra.x, write);
+    out.reflectivity = encode_reflectivity(surface.f0, surface.micro_surface, write);
+    out.albedo = encode_albedo(surface.albedo, write);
+    //@slot fragment.end
+    return out;
+}
+#endif
