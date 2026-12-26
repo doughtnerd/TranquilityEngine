@@ -105,17 +105,18 @@ fn with_a_surface_size_the_stubs_make_the_scene_colour_and_the_finish_and_clear_
     for texture in &scene {
         assert_eq!((texture.width, texture.height), (640, 360));
     }
-    // the tone map's stub: the finish cleared once a frame, after the scene colour, into its own target
+    // the tone map (D11a′): the finish cleared once a frame, after the scene colour, into its own target (no view
+    // rows here, so no draws: `tonemap_pass.rs` has them)
     let finishes: Vec<_> = log
         .passes
         .iter()
-        .filter(|pass| pass.label == "tonemap/clear/finish")
+        .filter(|pass| pass.label == "tonemap/draw/finish")
         .collect();
     assert_eq!(finishes.len(), 3);
     assert!(finishes.iter().all(|pass| pass.color == finishes[0].color));
     assert_ne!(finishes[0].color, clears[0].color);
     let order: Vec<&str> = log.passes.iter().map(|pass| pass.label.as_str()).collect();
-    assert_eq!(&order[..2], ["colour/clear/scene", "tonemap/clear/finish"]);
+    assert_eq!(&order[..2], ["colour/clear/scene", "tonemap/draw/finish"]);
 }
 
 /// Every `PassTime` on the results ring, oldest first.
