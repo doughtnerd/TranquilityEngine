@@ -1,25 +1,26 @@
 /**
  * @internal The page's half of the core frame in a worker (ADR 0834 decision 7; task W1): the World's rows written on
  * the page, by the same row writers as the page's own core frame (`frame/hooks.ts`' row writer slot, filled by
- * `frame/parts.ts`), into a core of the page's own that has no device, whose frame ends in a packet for the worker
- * (`packetFeed.ts`). `WorkerSurface.ts` loads this module when it starts, once the worker said it is ready.
+ * `frame/parts.ts`), into a core of the page's own that has no device and whose frames end with the worker's packet in
+ * place of `plan` (`CoreHostOptions.packets`; `packetFeed.ts`). `WorkerSurface.ts` loads this module when it starts,
+ * once the worker presents.
  *
  * **What runs here, as on the page's core frame (`frame/CoreSurface.ts`):** the World's scan for what the core frame
  * cannot draw yet (`worldScan.ts`), the render host the row writers are given (`CoreRenderHost`), every registered row
- * writer's steps in their order (`sync`; `prepare`, `write`, `apply` around `frame_begin` and `plan`; `release`,
- * `releaseWorld`), and the core's reserve for a loader (`reserveObjects`). A part's throw is said once and the frame
- * goes on without that step.
+ * writer's `sync`, `prepare` and `write` around `frame_begin`, `release` and `releaseWorld`, and the core's reserve for
+ * a loader (`reserveObjects`). A part's throw is said once and the frame goes on without that step.
  *
- * **What does not run here:** the presenter (the worker shows each canvas camera's view on its own present surface,
- * `WorkerCore.ts`); the frame stats part, the warm-up wait and the draws (the page core has no device: no pass
- * timings, no pipelines, no draw log; the worker's are W4′'s and ADR 0832 decision 9's); the render features
- * (`coreFeatures.ts`: what they draw goes through the render host's device-side services, which the worker does not
- * receive yet: said once on the console). Mesh bytes (`CoreHost.meshAlloc`, `meshCommit`) stay on the page, which has
- * no device to take them: the worker's geometry pass (C7b) needs them sent, with the page-side store (W2).
+ * **What does not run here:** `plan`, so no row writer's `apply`: the plan's answers (the visibility answer scripts
+ * read, `frame/visibilityAnswer.ts`) are the worker's and do not come back yet (W2 with the page-side store); the
+ * presenter (the worker shows each canvas camera's view on its own present surface, `WorkerCore.ts`); the frame stats
+ * part, the warm-up wait and the draws (the page core has no device: no pass timings, no pipelines, no draw log; the
+ * worker's are W4′'s and ADR 0832 decision 9's); the render features (`coreFeatures.ts`: what they draw goes through the
+ * render host's device-side services, which the worker does not receive yet: said once on the console). Mesh bytes
+ * (`CoreHost.meshAlloc`, `meshCommit`) stay on the page, which has no device to take them: the worker's geometry pass
+ * (C7b) needs them sent, with the page-side store (W2).
  *
- * The page core is the module's browser build (`"gpu"`), never given a device: `frame_begin`, the writes, the packet
- * and `plan` need none. A page has one core (`CoreBusyError`): a second surface waits for the first, as
- * `CoreSurface` does.
+ * The page core is the module's browser build (`"gpu"`), never given a device: `frame_begin`, the writes and the packet
+ * need none. A page has one core (`CoreBusyError`): a second surface waits for the first, as `CoreSurface` does.
  */
 import type { Component } from "../../../core/Component";
 import type { ProjectSettings } from "../../../core/settings";
@@ -61,7 +62,7 @@ export class PageFrame {
     let host: CoreHost | null = null;
     for (let waited = false; !host; ) {
       try {
-        host = await CoreHost.create(page.feeds, { device: "gpu", wholeFrame: true });
+        host = await CoreHost.create(page.feeds, { device: "gpu", wholeFrame: true, packets: true });
       } catch (err) {
         if (!(err instanceof CoreBusyError)) throw err;
         if (!waited) {
@@ -175,14 +176,14 @@ export class PageFrame {
   }
 
   /**
-   * The page's frame: the row writers' rows, packed for the worker (null when no packet was packed: the frame was
-   * refused, the worker holds as many as it may, or the packet did not fit), and the page's plan. The packet is the
-   * feed's object, filled again by the next frame.
+   * The page's frame: the row writers' rows, packed for the worker (null when there is no packet to send: the frame
+   * was refused, the worker holds as many as it may, or the packet did not fit), and the frame's summary (its number
+   * and whether it was refused: the page plans nothing). The packet is the feed's object, filled again by the next frame.
    */
   frame(clock: FrameClock): { summary: PlanResult; packet: Packet | null } {
     const summary = this.host.frame(clock);
     this.result.summary = summary;
-    this.result.packet = this.packets.take();
+    this.result.packet = this.packets.collect(this.host, summary);
     return this.result;
   }
 

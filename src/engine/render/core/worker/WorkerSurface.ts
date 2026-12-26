@@ -50,6 +50,27 @@ import type { PacketSink } from "./packetFeed";
 import type { PageFrame } from "./pageFrame";
 import { isFromWorker, WORKER_PROTOCOL, type FromWorker, type ToWorker } from "./protocol";
 
+/** A worker surface's own part of its diagnostics (`RenderDiagnostics.features.coreWorker`): the worker's last answer. */
+export interface CoreWorkerDiagnostics {
+  /** Packets the worker took (answered), since the surface started. */
+  readonly frames: number;
+  /** Of those, packets the worker's core refused whole, and frames it could not run: each made the next packet whole. */
+  readonly resyncs: number;
+  /** The worker's plan of its last frame: view rows, pass ranges, instance entries (`PlanSummary`). */
+  readonly views: number;
+  readonly ranges: number;
+  readonly instances: number;
+  /** What `execute_frame` answered in the worker for its last frame (`STATUS_*`; -1: not run). */
+  readonly status: number;
+}
+
+declare module "../../RenderSurface" {
+  interface RenderFeatureDiagnostics {
+    /** A worker surface's own part (ADR 0834 decision 7, task W1): see `CoreWorkerDiagnostics`. */
+    coreWorker?: CoreWorkerDiagnostics;
+  }
+}
+
 /** What the surface needs of a `Worker`: a test gives a fake one. */
 export interface WorkerLike {
   postMessage(message: ToWorker, transfer?: Transferable[]): void;
@@ -135,6 +156,7 @@ export class WorkerSurface implements RenderSurface {
   /** The worker plan's counts from its last answer. */
   private drawCalls = 0;
   private triangles = 0;
+  private readonly answered = { frames: 0, resyncs: 0, views: 0, ranges: 0, instances: 0, status: NOT_RUN };
   private syncBegan = -1;
   private syncMs = 0;
   private frameMs = 0;
@@ -284,9 +306,16 @@ export class WorkerSurface implements RenderSurface {
   private framed(data: Extract<FromWorker, { type: "framed" }>): void {
     if (this.inFlight > 0) this.inFlight--;
     if (this.pool.length < POOLED) this.pool.push(data.buffer);
-    const status = data.status;
-    if (data.dropped || status === NOT_RUN) this.page?.resyncNext();
-    else if (status !== OK) this.frameFailed(status);
+    const status = data.status, a = this.answered;
+    a.frames++;
+    if (data.dropped || status === NOT_RUN) {
+      a.resyncs++;
+      this.page?.resyncNext();
+    } else if (status !== OK) this.frameFailed(status);
+    a.status = status;
+    a.views = data.views;
+    a.ranges = data.ranges;
+    a.instances = data.instances;
     this.drawCalls = data.drawCalls;
     this.triangles = data.triangles;
   }
@@ -453,7 +482,9 @@ export class WorkerSurface implements RenderSurface {
     if (this.fallen) return this.fallen.diagnostics();
     const tier = Graphics.tier;
     const quality = { tier: tier.name, pixelRatio: this.pixelRatio, shadows: tier.shadows !== "off", shadowMapSize: SHADOW_MAP_SIZE[tier.shadows], msaa: tier.antialias === "msaa" };
-    return { ...noRenderDiagnostics(), started: this.page !== null && this.presenting, quality };
+    const out: RenderDiagnostics = { ...noRenderDiagnostics(), started: this.page !== null && this.presenting, quality };
+    if (this.transferred) out.features.coreWorker = { ...this.answered };
+    return out;
   }
 
   editorViewport(): EditorViewport {

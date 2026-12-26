@@ -56,14 +56,18 @@ export type FromWorker =
    * Step 5: a packet was taken. `frame` is the packet's frame number; `status` what `execute_frame` returned (-1: not
    * run, the core refused the frame); `dropped` the worker's core refused the packet whole (`packet_apply`; counted in
    * its `Diagnostics.packets_dropped`), so its tables lack the packet's rows and the page sends the next one whole;
-   * `drawCalls` and `triangles` the worker's plan of the frame (`PlanSummary`; 0 unless `status` is `STATUS_OK`), for
-   * `Graphics.frameStats`; `buffer` the packet's buffer, handed back.
+   * `views`, `ranges` and `instances` the worker's plan of the frame (`PlanSummary`: view rows, pass ranges, instance
+   * entries; 0 for a refused frame), for the surface's diagnostics; `drawCalls` and `triangles` the same plan's (0
+   * unless `status` is `STATUS_OK`), for `Graphics.frameStats`; `buffer` the packet's buffer, handed back.
    */
   | {
       readonly type: "framed";
       readonly frame: number;
       readonly status: number;
       readonly dropped: boolean;
+      readonly views: number;
+      readonly ranges: number;
+      readonly instances: number;
       readonly drawCalls: number;
       readonly triangles: number;
       readonly buffer: ArrayBuffer;

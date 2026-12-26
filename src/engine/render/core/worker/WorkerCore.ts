@@ -39,6 +39,16 @@ const PACKET_FRAME_END = PACKET_SETTINGS_AT + FRAME_SETTINGS.stride;
 /** What `framed` says of a frame `execute_frame` did not run for. */
 export const NOT_RUN = -1;
 
+/** The little-endian u32 at `at` of `bytes` (the packet's byte order). */
+function u32At(bytes: Uint8Array, at: number): number {
+  return (bytes[at]! | (bytes[at + 1]! << 8) | (bytes[at + 2]! << 16) | (bytes[at + 3]! << 24)) >>> 0;
+}
+
+/** `count` bytes of `from` at `start` into `to` at `at`, without a view of either (a record of a few hundred bytes). */
+function copyBytes(from: Uint8Array, start: number, count: number, to: Uint8Array, at: number): void {
+  for (let i = 0; i < count; i++) to[at + i] = from[start + i]!;
+}
+
 /** How the worker answers the page: `postMessage` of the worker's global scope, or a test's. */
 export type PostToPage = (message: FromWorker, transfer?: Transferable[]) => void;
 
@@ -147,24 +157,35 @@ export class WorkerCore {
     if (host && surface !== 0) host.presentConfigure(surface, width, height);
   }
 
+  /** The core's memory as bytes: made again only when the memory grew. */
+  private heap: Uint8Array | null = null;
+
+  private heapOf(host: CoreHost): Uint8Array {
+    const buffer = host.memory.memory.buffer;
+    if (this.heap?.buffer !== buffer) this.heap = new Uint8Array(buffer);
+    return this.heap;
+  }
+
   /** What `run` found, for the `framed` answer: one object, filled again each frame. */
-  private readonly ran = { frame: 0, code: 0, dropped: false, drawCalls: 0, triangles: 0 };
+  private readonly ran = { frame: 0, code: 0, dropped: false, views: 0, ranges: 0, instances: 0, drawCalls: 0, triangles: 0 };
 
   /** Step 5: one packet, one frame of the core (the file's header, "A frame"). */
   private frame(buffer: ArrayBuffer, length: number): void {
     const r = this.ran;
     r.dropped = false;
-    r.drawCalls = r.triangles = 0;
+    r.views = r.ranges = r.instances = r.drawCalls = r.triangles = 0;
     r.code = this.run(buffer, length);
-    this.post({ type: "framed", frame: r.frame, status: r.code, dropped: r.dropped, drawCalls: r.drawCalls, triangles: r.triangles, buffer }, [buffer]);
+    this.post({ type: "framed", frame: r.frame, status: r.code, dropped: r.dropped, views: r.views, ranges: r.ranges, instances: r.instances, drawCalls: r.drawCalls, triangles: r.triangles, buffer }, [buffer]);
   }
 
   /** The frame `buffer`'s packet describes, drawn: `execute_frame`'s status (and `ran`'s other fields filled). */
   private run(buffer: ArrayBuffer, length: number): number {
     const host = this.host;
     const r = this.ran;
+    // The one object a frame allocates of its own: a view of the buffer it received (each transfer arrives as a new
+    // `ArrayBuffer` object, so no view of an earlier one can be kept).
     const bytes = new Uint8Array(buffer, 0, Math.min(length >>> 0, buffer.byteLength));
-    r.frame = bytes.length >= PACKET_HEADER.stride ? new DataView(buffer).getUint32(PACKET_HEADER.fields.frame.offset, true) : 0;
+    r.frame = bytes.length >= PACKET_HEADER.stride ? u32At(bytes, PACKET_HEADER.fields.frame.offset) : 0;
     if (!host || this.disposed) return STATUS_NOT_INITIALISED;
     if (!this.attached) return STATUS_NO_DEVICE;
     if (bytes.length < PACKET_FRAME_END) return STATUS_BAD_ARGUMENT;
@@ -173,10 +194,9 @@ export class WorkerCore {
     // The packet's two records, laid out in the arguments area as `CoreHost.beginFrame` lays out its own.
     const at = call.args_ptr() >>> 0;
     const settingsAt = at + Math.ceil(CAPACITIES.stride / 8) * 8;
-    memory.sync();
-    let heap = new Uint8Array(memory.memory.buffer);
-    heap.set(bytes.subarray(PACKET_CAPACITIES_AT, PACKET_CAPACITIES_AT + CAPACITIES.stride), at);
-    heap.set(bytes.subarray(PACKET_SETTINGS_AT, PACKET_SETTINGS_AT + FRAME_SETTINGS.stride), settingsAt);
+    let heap = this.heapOf(host);
+    copyBytes(bytes, PACKET_CAPACITIES_AT, CAPACITIES.stride, heap, at);
+    copyBytes(bytes, PACKET_SETTINGS_AT, FRAME_SETTINGS.stride, heap, settingsAt);
     if (call.frame_begin(at, settingsAt) !== STATUS_OK) {
       host.plan(); // a refused frame is planned as refused (R35), which closes it
       this.acknowledge(host);
@@ -185,11 +205,10 @@ export class WorkerCore {
     }
     // The frame arena is the page's size: the page packed into one as large (`packetFeed.ts`).
     const arena = call.arena_ptr() >>> 0;
-    const room = new DataView(bytes.buffer, bytes.byteOffset).getUint32(PACKET_CAPACITIES_AT + CAPACITIES.fields.arenaBytes.offset, true);
+    const room = u32At(bytes, PACKET_CAPACITIES_AT + CAPACITIES.fields.arenaBytes.offset);
     const droppedBefore = host.diagnostics().packetsDropped;
     if (arena !== 0 && room >= bytes.length) {
-      memory.sync();
-      heap = new Uint8Array(memory.memory.buffer);
+      heap = this.heapOf(host); // `frame_begin` may have grown the memory
       heap.set(bytes, arena);
       call.packet_apply(arena, bytes.length);
     }
@@ -199,6 +218,9 @@ export class WorkerCore {
       this.acknowledge(host);
       return NOT_RUN;
     }
+    r.views = summary.viewCount;
+    r.ranges = summary.rangeCount;
+    r.instances = summary.instanceCount;
     this.showViews(host, summary.viewCount);
     const code = host.executeFrame(this.surface);
     this.acknowledge(host);

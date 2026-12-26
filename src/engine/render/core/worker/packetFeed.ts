@@ -1,28 +1,23 @@
 /**
  * @internal The page's end of a frame for the core frame in a worker (ADR 0834 decision 7; task W1): a feed of the
- * page core's host (`feeds.ts`), last in its list, that packs the frame's rows into the worker's packet
- * (`render_core::scene::packet`; `protocol.ts` says what travels) and copies it out of the core's memory into a buffer
- * the surface transfers to the worker.
+ * page core's host (`feeds.ts`), whose frames end with the worker's packet in place of `plan`
+ * (`CoreHostOptions.packets`; `render_core::scene::packet`, `protocol.ts` says what travels), and the copy of that
+ * packet out of the core's memory into a buffer the surface transfers to the worker.
  *
- * **Before `frame_begin`** ({@link PacketFeed.prepare}) it asks the frame arena for the room a packet needs, and for a
- * full resync (`FrameInputs.fullResync`) when the worker must be brought whole to the page's rows: the first packet,
- * one that did not fit, and the frame after one that was not sent. **Between the writes and `plan`**
- * ({@link PacketFeed.write}, after every other feed's writes) it calls the module's `packet_pack` into the arena: the
- * scene's own stage (the frees, the logs, the dirty bytes), whose output is the packet. Then the host's `plan` runs as
- * on any page frame: it finds the logs read and runs the rest of its stages over the page's rows, which no one draws
- * (the page core has no device) but which the row writers' `apply` still reads (the visibility answer, counts). That
- * page-side plan is the cost W2's page-side store (`render-page`, CM2) removes; the packet's bytes do not change.
- *
- * **A packet the worker has not taken** is not merged (`packet_merge` is B17's and the page-side store's): while
- * {@link PacketFeed} is told the worker holds as many as it may (`sending()` false), the frame is not packed, and the
- * next packed frame is a full resync, so nothing written meanwhile is lost.
+ * **Before `frame_begin`** ({@link PacketFeed.prepare}) it asks the frame arena, where the host packs, for the room a
+ * packet needs, and asks for a full resync (`FrameInputs.fullResync`) when the worker must be brought whole to the
+ * page's rows: the first packet, after one that did not fit, after one that was not sent, and after one the worker
+ * dropped. **After the frame** ({@link PacketFeed.collect}) it copies the packet out, unless the worker holds as many
+ * as it may: the packet is then not sent (`packet_merge` is B17's and the page-side store's) and the next is whole, so
+ * nothing written meanwhile is lost.
  *
  * **Room:** the arena is asked for {@link FIRST_ROOM} bytes, doubled after a packet that did not fit (up to
- * {@link MOST_ROOM}), and never less afterwards: the host keeps the largest capacity a frame asked for.
+ * {@link MOST_ROOM}); the host keeps the largest capacity a frame asked for.
  *
- * Allocates nothing a frame once its buffers exist (the surface hands them back after the worker has taken them).
+ * A frame allocates two typed-array views (the buffer handed back arrives as a new object; the packet's bytes) and no
+ * buffer once the surface's pool holds them (it hands them back after the worker has taken them).
  */
-import type { CoreHost, FrameCapacities, FrameInputs } from "../CoreHost";
+import type { CoreHost, FrameCapacities, FrameInputs, PlanResult } from "../CoreHost";
 import type { CoreFeed } from "../feeds";
 
 /** The arena's first size for a packet: a mid-sized scene's whole tables (`render_core::scene::packet::pack`'s rule). */
@@ -48,61 +43,62 @@ export interface PacketSink {
 export class PacketFeed implements CoreFeed {
   readonly part = null;
   private room = FIRST_ROOM;
-  /** The next packed frame is a full resync. */
+  /** The next frame is a full resync. */
   private resync = true;
-  /** This frame's packet, until the surface takes it. */
-  private packed = false;
   private readonly packet: Packet = { buffer: new ArrayBuffer(0), length: 0 };
+  /** The core's memory as bytes: made again only when the memory grew. */
+  private heap: Uint8Array | null = null;
 
   constructor(private readonly sink: PacketSink) {}
 
   prepare(_host: CoreHost, capacities: FrameCapacities, settings: FrameInputs): void {
-    this.packed = false;
     if (capacities.arenaBytes < this.room) capacities.arenaBytes = this.room;
     if (this.resync) settings.fullResync = true;
   }
 
-  write(host: CoreHost): void {
-    if (!this.sink.sending()) {
-      this.resync = true;
-      return;
-    }
-    const memory = host.memory;
-    const at = memory.call.arena_ptr() >>> 0;
-    const capacity = host.sent.arenaBytes;
-    const length = at === 0 ? 0 : memory.call.packet_pack(at, capacity) >>> 0;
-    if (length === 0) {
-      // Did not fit (or no arena): the next frame asks for more and resyncs, so this frame's rows are not lost.
-      if (at !== 0) this.room = Math.min(MOST_ROOM, Math.max(this.room, capacity) * 2);
-      this.resync = true;
-      return;
-    }
-    this.resync = false;
-    memory.sync();
-    const buffer = this.sink.buffer(length);
-    new Uint8Array(buffer, 0, length).set(new Uint8Array(memory.memory.buffer, at, length));
-    this.packet.buffer = buffer;
-    this.packet.length = length;
-    this.packed = true;
-  }
+  write(): void {}
 
   apply(): void {}
 
-  detach(): void {
-    this.packed = false;
-  }
+  detach(): void {}
 
   /**
-   * This frame's packet, once: null when the frame packed none (refused, not sent, or did not fit). The object is the
-   * feed's and is filled again by the next packed frame: take its buffer before then.
+   * After the host's frame (`summary`): the frame's packet, copied out of the core's memory, or null when there is none
+   * to send (the frame was refused, the packet did not fit, or the worker holds as many as it may). The object is the
+   * feed's and is filled again by the next frame: post its buffer before then.
    */
-  take(): Packet | null {
-    if (!this.packed) return null;
-    this.packed = false;
+  collect(host: CoreHost, summary: PlanResult): Packet | null {
+    const length = host.packetLength;
+    if (summary.refused) {
+      // Refused by the core: nothing was read, and the next frame packs what this one wrote. A feed that threw after
+      // the packet was made (the host refuses that frame too): its rows were read, so the next packet is whole.
+      if (length !== 0) this.resync = true;
+      return null;
+    }
+    if (length === 0) {
+      // Did not fit: the next frame asks for more and resyncs, since this frame's rows were read.
+      this.room = Math.min(MOST_ROOM, Math.max(this.room, host.sent.arenaBytes) * 2);
+      this.resync = true;
+      return null;
+    }
+    if (!this.sink.sending()) {
+      this.resync = true;
+      return null;
+    }
+    this.resync = false;
+    const memory = host.memory;
+    const at = memory.call.arena_ptr() >>> 0;
+    const heap = memory.memory.buffer;
+    if (this.heap?.buffer !== heap) this.heap = new Uint8Array(heap);
+    const buffer = this.sink.buffer(length);
+    // A view of the buffer the worker handed back (each arrives as a new object), and one of the packet's bytes.
+    new Uint8Array(buffer, 0, length).set(this.heap.subarray(at, at + length));
+    this.packet.buffer = buffer;
+    this.packet.length = length;
     return this.packet;
   }
 
-  /** The next packed frame brings the worker whole to the page's rows (a worker that missed packets). */
+  /** The next packet brings the worker whole to the page's rows (a worker that dropped one). */
   resyncNext(): void {
     this.resync = true;
   }
