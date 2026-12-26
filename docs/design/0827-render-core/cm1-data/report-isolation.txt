@@ -1,0 +1,22 @@
+render core isolation check: 2026-12-26T07:40:37.703Z
+browser: msedge; served without COOP/COEP headers
+
+player (C:\Users\chris\git\tranquility_engine\.claude\worktrees\scripting-gaps-a49e1a\test-results\render-core-frame\player-playground3d)
+  size: 27.48 MB with the core, 25.03 MB without (2.46 MB in 4 core files; 521 files)
+  deleted: assets/myco_render-BJPY3SMm.wasm, assets/myco_render-CFzrA4vu.js, assets/myco_render_null-00XW3_vp.js, assets/myco_render_null-B2EBpSIY.wasm
+  page: http://127.0.0.1:58370/index.html
+  frames stepped: 181 (wanted 30); crossOriginIsolated: false
+  Graphics.renderCore: extraction=false casterFeed=false cascades=false frame=false
+  console errors: 0; failed requests: 0
+  PASS
+
+editor (C:\Users\chris\git\tranquility_engine\.claude\worktrees\scripting-gaps-a49e1a\dist\editor)
+  size: 364.18 MB with the core, 359.27 MB without (4.91 MB in 8 core files; 3636 files)
+  deleted: assets/myco_render-BJPY3SMm.wasm, assets/myco_render-CFzrA4vu.js, assets/myco_render_null-00XW3_vp.js, assets/myco_render_null-B2EBpSIY.wasm, player/assets/myco_render-BJPY3SMm.wasm, player/assets/myco_render-CFzrA4vu.js, player/assets/myco_render_null-00XW3_vp.js, player/assets/myco_render_null-B2EBpSIY.wasm
+  page: http://127.0.0.1:50232/editor.html?sample=flappy
+  frames stepped: 181 (wanted 30); crossOriginIsolated: false
+  Graphics.renderCore: extraction=false casterFeed=false cascades=false frame=false
+  console errors: 0; failed requests: 0
+  PASS
+
+PASS: both run with the core's files deleted and every switch off.
