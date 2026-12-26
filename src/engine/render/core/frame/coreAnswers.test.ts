@@ -4,6 +4,8 @@
 // for a group (table 19's `level` and `hidden`) for `LODGroup.currentLevel` and `LODGroup.visibility`.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { World } from "../../../core/World";
+import { _startWorldService } from "../../../core/worldServices";
+import { VISIBILITY_SERVICE_ID } from "../../visibility/service";
 import { Assets, Engine, GameObject, SceneManager } from "../../../index";
 import { Camera } from "../../camera";
 import { PostProcessing } from "../../components";
@@ -124,5 +126,47 @@ describe("layout revision 9 on the core frame's path", () => {
     expect([answer.groupLevel(near), answer.groupVisibility(near)]).toEqual([0, "drawn"]);
     expect([answer.groupLevel(far), answer.groupVisibility(far)]).toEqual([-1, "lodCulled"]);
     expect(answer.groupVisibility(behind)).toBe("offScreen");
+  });
+
+  it("answers scripts' `LODGroup.currentLevel` and `visibility` from the core on a World it draws", async () => {
+    const world = World.require();
+    camera("main", 0, -10);
+    const near = groupAt("near", -7);
+    const far = groupAt("far", 3000);
+    const behind = groupAt("behind", -30);
+    await frames(world, 3);
+    expect([near.currentLevel, near.visibility]).toEqual([0, "drawn"]);
+    expect([far.currentLevel, far.visibility]).toEqual([-1, "lodCulled"]);
+    expect(behind.visibility).toBe("offScreen");
+  });
+
+  it("leaves a World the core frame does not draw to its visibility service", async () => {
+    // a core frame has drawn a World, so its answer is registered for scripts
+    camera("main", 0, -10);
+    groupAt("near", -7);
+    await frames(World.require(), 2);
+    expect(coreVisibility(World.require())).not.toBeNull();
+    // another World, with no core frame: its visibility service answers, as before (`visibility/service.test.ts`)
+    const engine = await Engine.create({ headless: true });
+    try {
+      const eye = GameObject.create("eye").addComponent(Camera); // at the origin, looking along +Z
+      eye.projection = "perspective";
+      eye.fieldOfView = 90;
+      const node = GameObject.create("rock");
+      const group = node.addComponent(LODGroup);
+      group.levels = [0.5, 0.2, 0.05];
+      group.size = 1;
+      GameObject.create("lod0", { parent: node }).addComponent(MeshRenderer);
+      await _startWorldService(engine.world, VISIBILITY_SERVICE_ID);
+      expect(coreVisibility(engine.world)).toBeNull();
+      node.transform!.position.set(0, 0, 2); // h = 0.25: level 1
+      engine.step(1 / 60);
+      expect([group.currentLevel, group.visibility]).toEqual([1, "drawn"]);
+      node.transform!.position.set(0, 0, 30); // h ≈ 0.017: LOD-culled
+      engine.step(1 / 60);
+      expect([group.currentLevel, group.visibility]).toEqual([-1, "lodCulled"]);
+    } finally {
+      engine.dispose();
+    }
   });
 });
