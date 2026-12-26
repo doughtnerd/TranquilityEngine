@@ -249,7 +249,8 @@ review; day figures are estimates):*
   D5a, D8c′, D8b′, D18′ and wave 3's tasks name in the design so that the wave needs no second revision:
   `Material.shader` and `Material.keywords` (and the columns D18′'s list names: anisotropy and mip bias, the
   per-texture transform, if the audit confirms them), D8a's pass record moved into the layout crate, a named
-  key range for host passes, the error-code counter `Results.ts` waits for. Then the links D2 left: the
+  key range for host passes, the error-code counter `Results.ts` waits for. From F-B: the dynamic-offset
+  alignment as a constant of the device seam, and a size for a buffer a kind gives (`Source::Given`). Then the links D2 left: the
   material's shader words in `DrawRecord` and `Of`, `Kinds::shaders()`, a `KeyTable` iterator for the key
   export. Then the host: `CoreMemory.ts`'s types for the three pass exports, `CoreRenderHost.passes` (the
   design's `PassHost.declare`; a worker refuses by name until W12b), `CoreHost.meshFree`. Proof: a registered

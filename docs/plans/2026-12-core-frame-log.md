@@ -1517,6 +1517,21 @@ their own entries above.
   C21's author with the report and the captured run (re-judged in Node); Babylon's sides cull now shows on
   cascade 2 as well, so its not-the-reference entry widens. Wave 2's step 0 and the tasks the wave's review and
   reports added (S0g, R97b, H7, D24b, E1) are in the plan.
+- **F-A merged (`b07896491`; about 1.5 human-days, est.).** Both defects were real. `interleaved_bytes` lives in
+  `render-plan` beside `GeometryStore` (the page module's function moved, not copied); the core's copy keeps
+  the interleaved block; a refused copy is a record on the error ring; `mesh_free` forgets the copy. Fails
+  before: an odd count kept no copy, an index past the vertices hit stream bytes, a freed mesh still answered.
+  Its worktree: 1,204 / 0. Left: the page module's own commit still drops a refused copy silently (no error
+  ring there): W12b's.
+- **F-B merged (`485b75996`; about 1.5 human-days, est.).** A spec's repeated binding is refused when declared
+  if its stride is not a multiple of 256 (`Refusal::Unaligned`, by pass, binding and alignment), and a buffer
+  too short for the frame's repetitions stops the pass that frame, named and counted (`buffers_short`); the
+  null device refuses the wrong number of offsets, an unaligned offset and an offset past the buffer's end, in
+  render and compute passes; two kinds with one key kind and different data fail the frame by name; the two
+  comments say "from memory". Fails before: 6 of its tests, a seventh does not compile. Its worktree: 1,210 / 0.
+  Open, into S0g: the alignment as a constant of the device seam (it has no limits today), a size for a
+  buffer a kind gives (`Source::Given`). **What only a GPU shows: that real validation agrees with the null
+  device's model.**
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.
