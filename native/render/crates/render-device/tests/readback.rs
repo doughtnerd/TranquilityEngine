@@ -41,9 +41,9 @@ fn a_readback_goes_from_recorded_to_in_flight_to_ready_to_free() {
 
     // Another encoder's submit leaves it recorded.
     let mut mapped = Vec::new();
-    ring.submitted(EncoderId(12), |slot| mapped.push(slot));
+    ring.submitted(EncoderId(12), |slot, _| mapped.push(slot));
     assert!(mapped.is_empty());
-    ring.submitted(ENCODER, |slot| mapped.push(slot));
+    ring.submitted(ENCODER, |slot, _| mapped.push(slot));
     assert_eq!(mapped, [slot]);
     assert!(ring.in_flight(slot));
     assert_eq!(ring.state(id), ReadbackState::Pending);
@@ -70,7 +70,7 @@ fn a_readback_goes_from_recorded_to_in_flight_to_ready_to_free() {
 fn a_readback_given_up_while_it_is_mapped_keeps_its_slot_until_the_platform_answers() {
     let mut ring = ReadbackRing::new();
     let (slot, id) = request(&mut ring, 5, 0);
-    ring.submitted(ENCODER, |_| {});
+    ring.submitted(ENCODER, |_, _| {});
     ring.source_destroyed(BufferId(5));
     assert_eq!(ring.state(id), ReadbackState::Gone);
     assert_eq!(ring.dropped(), 1);
@@ -85,7 +85,7 @@ fn a_readback_given_up_while_it_is_mapped_keeps_its_slot_until_the_platform_answ
 
     // One the platform refuses is dropped; one cancelled is not counted.
     let (slot, id) = request(&mut ring, 6, 0);
-    ring.submitted(ENCODER, |_| {});
+    ring.submitted(ENCODER, |_, _| {});
     ring.failed(slot);
     assert_eq!(ring.state(id), ReadbackState::Gone);
     assert_eq!(ring.dropped(), 2);
@@ -100,7 +100,7 @@ fn a_readback_is_dropped_keep_frames_after_its_request_answered_or_not() {
     let mut ring = ReadbackRing::new();
     let (answered_slot, answered) = request(&mut ring, 1, 0);
     let (_, pending) = request(&mut ring, 2, 0);
-    ring.submitted(ENCODER, |_| {});
+    ring.submitted(ENCODER, |_, _| {});
     assert!(ring.answered(answered_slot));
     for _ in 1..READBACK_KEEP_FRAMES {
         ring.frame_end();
@@ -121,7 +121,7 @@ fn every_slot_can_be_alive_at_once_and_no_more() {
         .map(|at| request(&mut ring, at as u32 + 1, at as u32).1)
         .collect();
     assert_eq!(ring.free_slot(), None);
-    ring.submitted(ENCODER, |_| {});
+    ring.submitted(ENCODER, |_, _| {});
     // Answered in reverse: handed out in the order asked.
     for slot in (0..READBACK_SLOTS).rev() {
         assert!(ring.answered(slot));

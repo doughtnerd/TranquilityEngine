@@ -219,6 +219,12 @@ pub const DRAW_INDEXED_INDIRECT_BYTES: u64 = 20;
 /// Bytes of the arguments of a [`ComputeCommand::DispatchIndirect`]: three `u32`, the workgroup counts in x, y, z.
 pub const DISPATCH_INDIRECT_BYTES: u64 = 12;
 
+/// The most workgroups a dispatch runs in one dimension where a device says no more: WebGPU's default
+/// `maxComputeWorkgroupsPerDimension`, which every device has at least. A backend refuses a
+/// [`ComputeCommand::Dispatch`] past its device's limit ([`DeviceError::BadDescriptor`]); a kernel that keeps each
+/// dimension within this runs everywhere.
+pub const DISPATCH_GROUPS_MOST: u32 = 65_535;
+
 /// What a buffer is, as far as a copy, an indirect call or a readback cares: what each backend knows of its buffers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BufferShape {
@@ -1067,7 +1073,8 @@ pub enum ComputeCommand {
         offset_first: u32,
         offset_count: u32,
     },
-    /// Runs the pipeline's entry point over `x * y * z` workgroups. A count of 0 runs nothing.
+    /// Runs the pipeline's entry point over `x * y * z` workgroups. A count of 0 runs nothing; one past the
+    /// device's limit refuses the pass ([`DISPATCH_GROUPS_MOST`]).
     Dispatch { x: u32, y: u32, z: u32 },
     /// A dispatch whose workgroup counts the GPU reads from `buffer` at byte `offset`:
     /// [`DISPATCH_INDIRECT_BYTES`] bytes ([`indirect_check`]).
@@ -1281,8 +1288,8 @@ pub trait Device {
     /// Records one whole compute pass into `encoder`: begin with `desc`, run `commands` in order, end.
     /// `dynamic_offsets` is what [`ComputeCommand::SetBindGroup`] indexes. As [`Device::render_pass`], a command that
     /// names a pipeline which is not `Ready`, or a dead id, refuses the pass and records nothing
-    /// ([`DeviceError::BadHandle`]); so does a dispatch with no pipeline set, and an indirect dispatch
-    /// [`indirect_check`] refuses ([`DeviceError::BadDescriptor`]).
+    /// ([`DeviceError::BadHandle`]); so does a dispatch with no pipeline set, and a dispatch past the device's
+    /// workgroups a dimension or an indirect one [`indirect_check`] refuses ([`DeviceError::BadDescriptor`]).
     fn compute_pass(
         &mut self,
         _encoder: EncoderId,

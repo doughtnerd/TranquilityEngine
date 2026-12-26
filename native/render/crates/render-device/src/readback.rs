@@ -138,13 +138,13 @@ impl ReadbackRing {
         Self::id(slot, held.generation)
     }
 
-    /// `encoder` was submitted: each readback recorded on it is on its way, and `each` is called with its slot so
-    /// the backend asks the platform to map the slot's staging buffer.
-    pub fn submitted(&mut self, encoder: EncoderId, mut each: impl FnMut(usize)) {
+    /// `encoder` was submitted: each readback recorded on it is on its way, and `each` is called with its slot and
+    /// what it asked for, so the backend asks the platform to map the slot's staging buffer.
+    pub fn submitted(&mut self, encoder: EncoderId, mut each: impl FnMut(usize, &ReadbackDesc)) {
         for (at, slot) in self.slots.iter_mut().enumerate() {
             if slot.state == SlotState::Recorded && slot.encoder == encoder {
                 slot.state = SlotState::InFlight;
-                each(at);
+                each(at, &slot.desc);
             }
         }
     }

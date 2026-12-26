@@ -11,7 +11,9 @@
 //! made on the same device ([`render_device::Device::texture_import`]), samplers, shader modules, bind groups, render
 //! pipelines made asynchronously and polled, and render passes recorded and submitted. Proof task P8 added surfaces:
 //! one on a canvas (an `OffscreenCanvas` in a worker, or a page's canvas), configured, a frame's texture acquired,
-//! and presented by `frame_end`. Task F28 added pass timings (`Caps::timestamps` where the device has `timestamp-query`). Not built: the record that tells the
+//! and presented by `frame_end`. Task F28 added pass timings (`Caps::timestamps` where the device has `timestamp-query`). CM3's seam S0b added compute
+//! pipelines (asynchronous, as render pipelines are) and compute passes, indirect draws, buffer copies and buffer
+//! readbacks (`backend.rs` says what is checked before wgpu sees it and what the browser still validates). Not built: the record that tells the
 //! core a frame's GPU work has finished (the host waits on its own `GPUQueue.onSubmittedWorkDone` meanwhile).
 //!
 //! The files:
@@ -19,6 +21,7 @@
 //! - `slots.rs`: which texture each import slot holds, sized from `Capacities.import_slots` (task B20).
 //! - `checks.rs`: what is refused before wgpu sees it, because wgpu or the browser would panic or throw.
 //! - `backend.rs` (wasm32): [`WgpuDevice`] on wgpu.
+//! - `readback.rs` (wasm32): the staging buffers of buffer readbacks, mapped and never awaited (CM3, seam S0b).
 //! - `web.rs` (wasm32): [`web::attach`], the only code that touches the page's `navigator.gpu`.
 
 // The pool and the checks have no user on a target without the backend, where they are built for their tests.
@@ -33,6 +36,8 @@ pub use slots::DEFAULT_IMPORT_SLOTS;
 
 #[cfg(target_arch = "wasm32")]
 mod backend;
+#[cfg(target_arch = "wasm32")]
+mod readback;
 #[cfg(not(target_arch = "wasm32"))]
 mod host;
 #[cfg(target_arch = "wasm32")]

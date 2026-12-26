@@ -311,6 +311,22 @@ fn a_compute_pass_that_cannot_run_is_refused_and_logs_nothing() {
         ),
         Err(DeviceError::BadHandle)
     );
+    // More workgroups in a dimension than a device must run.
+    assert_eq!(
+        run(
+            &mut device,
+            encoder,
+            &[
+                ComputeCommand::SetPipeline(ready),
+                ComputeCommand::Dispatch {
+                    x: 1,
+                    y: render_device::DISPATCH_GROUPS_MOST + 1,
+                    z: 1
+                }
+            ]
+        ),
+        Err(DeviceError::BadDescriptor)
+    );
     // An indirect dispatch from a buffer without the INDIRECT usage, past its end, or off a 4-byte boundary.
     let storage = buffer(&mut device, "storage", 64, buffer_usage::STORAGE);
     let args = buffer(&mut device, "args", 16, buffer_usage::INDIRECT);

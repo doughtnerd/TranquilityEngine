@@ -57,7 +57,8 @@
 //!   - compute pipelines are `Pending` until the next [`Device::poll`] and `Failed` for a module with no text, as
 //!     render pipelines are ([`NullDevice::compute_pipeline`]);
 //!   - a compute pass is checked as a render pass is (its encoder open, its pipeline `Ready`, its bind groups and
-//!     indirect buffers alive, an indirect call's arguments inside a buffer with the `INDIRECT` usage) and logged
+//!     indirect buffers alive, an indirect call's arguments inside a buffer with the `INDIRECT` usage, a dispatch
+//!     within WebGPU's default workgroups a dimension) and logged
 //!     with its dispatches and where it falls among the render passes ([`DrawLog::computes`]). **No shader runs:**
 //!     a compute pass writes nothing into any buffer here;
 //!   - an indirect draw is a [`DrawRecord`] with its arguments' buffer and offset ([`DrawRecord::indirect`]) and no
@@ -104,8 +105,8 @@ use render_device::{
     Readback, ReadbackDesc, ReadbackId, ReadbackState, RenderPassDesc, RenderPipelineDesc,
     SamplerDesc, SamplerId, ShaderDesc, ShaderId, SurfaceDesc, SurfaceId, TextureCopy, TextureDesc,
     TextureDimension, TextureFormat, TextureId, TextureViewDesc, TextureViewDimension,
-    TextureViewId, TextureWrite, Timestamp, DISPATCH_INDIRECT_BYTES, DRAW_INDEXED_INDIRECT_BYTES,
-    DRAW_INDIRECT_BYTES,
+    TextureViewId, TextureWrite, Timestamp, DISPATCH_GROUPS_MOST, DISPATCH_INDIRECT_BYTES,
+    DRAW_INDEXED_INDIRECT_BYTES, DRAW_INDIRECT_BYTES,
 };
 
 /// What a timed pass takes on this device's clock before its draws.
@@ -939,6 +940,9 @@ fn record_compute(
                 if state.pipeline.is_null() {
                     return Err(DeviceError::BadHandle);
                 }
+                if [x, y, z].iter().any(|&count| count > DISPATCH_GROUPS_MOST) {
+                    return Err(DeviceError::BadDescriptor);
+                }
                 dispatches.push(DispatchRecord {
                     groups: [x, y, z],
                     indirect: None,
@@ -1615,7 +1619,7 @@ impl Device for NullDevice {
         }
         let wait = &mut self.readback_wait;
         self.readbacks
-            .submitted(encoder, |slot| wait[slot] = READBACK_LATENCY);
+            .submitted(encoder, |slot, _| wait[slot] = READBACK_LATENCY);
         // The encoder's timed passes run, in the order they were recorded, on this device's clock.
         let (queries, clock) = (&mut self.queries, &mut self.clock);
         self.timed.retain(|pass| {
