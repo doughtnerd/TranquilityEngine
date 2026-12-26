@@ -1136,6 +1136,33 @@ their own entries above.
   it, on other files: **H5a** (Opus): the harness holds the seven kind fixtures still (the impostor's fade
   clock, streamed kinds' idle wait, the crowd's times), reports which path drew, fixes `viewAt`, and gets a
   fixture registry.
+- **ADR 0835 accepted by the owner (2026-12-26)**; the integration branch pushed to `origin` for the first time
+  (`3d894539d`); `master` on `origin` not moved (asked).
+- **H5a merged** (`9f1b1a7dc`; Opus; about 7 human-days, est.; not in the plan's table as a separate task: H5's
+  first half): `tools/render-core-frame/kinds/` (idle waits by public stats with a 600-frame bound and a
+  `NOT IDLE` line; what each renderer drew a kind, a named problem when Babylon did not draw the fixture's
+  kind); every impostor capture on the same step of the card's 64-frame dither, a crossfade frozen at 0.375 on a
+  tier `HarnessFade`; `viewAt`'s right vector corrected (the engine is left-handed) and pinned against the
+  engine's own view code; `fixtures/index.mjs`, so `--project <name>` is enough. Node tests 333 pass, 2 skipped.
+  Public stats it found missing (proposals, nothing built): a frame index the impostor's dither reads, cluster
+  pages in flight, static blocks drawn, draw counts a pass, an LOD group's fade progress.
+- **The run sheet on the GPU (the coordinator, the player rebuilt; S0c's agent building beside it):**
+  `instances3d`, `skinned3d`, `terrain3d`, `static3d` (idle after 31 frames) and `crowds3d` (33 agents, 11 and
+  22) run clean on the checks; the core's new warnings (R97) are said. **Three findings, each caught by the new
+  checks:**
+  1. **`clusters3d`: Babylon does not take the cluster path** (`clusterTriangles`, `clusters`,
+     `clusterInstances` all 0 after 600 frames, every load and station): the fixture does not show its kind yet.
+     Back with its author to find which condition fails (the tier, the export's cluster file, a threshold).
+  2. **`crowds3d` with shadows on: a Babylon vertex shader does not compile** (`Error while parsing WGSL:
+     :1306:20 error: unresolved value 'vNormalW'`; `[myco] a render pipeline didn't compile, so its draws are
+     skipped`); with shadows off it is clean. A defect on Babylon's path, so the reference picture of crowd
+     shadows is wrong until it is fixed. The harness now prints the browser's own warnings once each
+     (`92df587ca`): the `[myco]` line alone did not say which shader.
+  3. **`impostor3d`: still within a load now (0 differences), not across loads (0.016 % of pixels):** the
+     dither's frame id starts at a different offset each load. The card's dither animates with no temporal
+     anti-aliasing to resolve it; Unreal's temporal dither holds its pattern without TAA.
+  Task **B1** (Opus) diagnoses and fixes 2 and 3 on Babylon's path with tests that fail before; the coordinator
+  reruns the run sheet after both.
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.
