@@ -266,18 +266,94 @@ fn a_compute_pass_is_logged_with_its_dispatches_between_the_render_passes_around
                 bind_groups: groups,
                 groups: [4, 2, 1],
                 indirect: None,
+                ..DispatchRecord::default()
             },
             DispatchRecord {
                 pipeline,
                 bind_groups: groups,
                 groups: [0; 3],
                 indirect: Some((args, 12)),
+                ..DispatchRecord::default()
             },
         ]
     );
     assert_eq!(log.dispatch_count(), 2);
     device.submit(encoder).unwrap();
     assert!(device.log().computes[0].submitted);
+}
+
+/// A dispatch is logged with the dynamic offsets its bind group was set with, and a bind group that names offsets
+/// outside the pass's slice is refused (a backend slices them there).
+#[test]
+fn a_dispatch_is_logged_with_its_dynamic_offsets_and_offsets_outside_the_slice_are_refused() {
+    let mut device = NullDevice::new();
+    let pipeline = kernel(&mut device, "cull/views");
+    device.poll();
+    let layout = device
+        .bind_group_layout_create(&BindGroupLayoutDesc {
+            label: "views",
+            entries: &[BindGroupLayoutEntry {
+                binding: 0,
+                visibility: shader_stage::COMPUTE,
+                ty: BindingType::UniformBuffer {
+                    dynamic_offset: true,
+                    min_size: 32,
+                },
+            }],
+        })
+        .unwrap();
+    let views = buffer(&mut device, "views", 1024, buffer_usage::UNIFORM);
+    let group = device
+        .bind_group_create(&BindGroupDesc {
+            label: "views",
+            layout,
+            entries: &[BindGroupEntry {
+                binding: 0,
+                resource: BindingResource::Buffer {
+                    buffer: views,
+                    offset: 0,
+                    size: 32,
+                },
+            }],
+        })
+        .unwrap();
+    let set = |offset_first, offset_count| ComputeCommand::SetBindGroup {
+        index: 0,
+        group,
+        offset_first,
+        offset_count,
+    };
+    let dispatch = ComputeCommand::Dispatch { x: 1, y: 1, z: 1 };
+    let encoder = device.encoder_begin("frame").unwrap();
+    device
+        .compute_pass(
+            encoder,
+            &KERNEL_PASS,
+            &[
+                ComputeCommand::SetPipeline(pipeline),
+                set(0, 1),
+                dispatch,
+                set(1, 1),
+                dispatch,
+            ],
+            &[0, 256],
+        )
+        .unwrap();
+    let dispatches = &device.log().computes[0].dispatches;
+    assert_eq!(dispatches[0].offsets[0], 0);
+    assert_eq!(dispatches[1].offsets[0], 256);
+    assert_eq!(dispatches[1].offset_count, 1);
+    // The second offset is not in a slice of one.
+    assert_eq!(
+        device.compute_pass(
+            encoder,
+            &KERNEL_PASS,
+            &[ComputeCommand::SetPipeline(pipeline), set(1, 1), dispatch],
+            &[0],
+        ),
+        Err(DeviceError::BadDescriptor)
+    );
+    assert_eq!(device.log().computes.len(), 1);
 }
 
 #[test]

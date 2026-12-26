@@ -227,10 +227,10 @@ fn create(spec: &PassSpec<'_>, pass: &mut PassBuilder<'_>, args: &Args<'_>) {
     }
 }
 
-/// The buffer a repetition's use of `source` as `access` names, and its generation.
+/// The buffer a repetition's use of `source` as `access` names, and its generation: the repetition's view's instance
+/// where the pass uses one, else the frame's (what `declare` declared, whichever pass made the instances).
 fn buffer_of(
     targets: &PassTargets<'_>,
-    graph: &GraphState,
     repeat: &Repeat,
     given: &[Given; GIVEN_MOST],
     source: Source,
@@ -242,12 +242,16 @@ fn buffer_of(
             return (!given.buffer.is_null()).then_some((given.buffer, given.generation));
         }
         Source::Graph(name) => (name, 0),
-        Source::GraphOfView(name) => (name, view_of(graph, name, repeat.view)),
+        Source::GraphOfView(name) => (name, repeat.view),
     };
-    targets
-        .buffers
-        .iter()
-        .find(|used| used.name == name && used.access == access && used.view == view)
+    let of = |view: u16| {
+        targets
+            .buffers
+            .iter()
+            .find(|used| used.name == name && used.access == access && used.view == view)
+    };
+    of(view)
+        .or_else(|| of(0))
         .map(|used| (used.buffer.id, used.buffer.generation))
 }
 
@@ -271,7 +275,6 @@ impl Bound<'_> {
         &self,
         spec: &PassSpec<'_>,
         targets: &PassTargets<'_>,
-        graph: &GraphState,
         repeat: &Repeat,
         gpu: &mut GpuContext,
         device: &mut D,
@@ -281,7 +284,7 @@ impl Bound<'_> {
         }
         let mut entries = [BindEntry::default(); BINDINGS_MOST];
         for (at, binding) in spec.bindings.iter().enumerate() {
-            let Some(entry) = self.entry(at, binding, targets, graph, repeat) else {
+            let Some(entry) = self.entry(at, binding, targets, repeat) else {
                 return Ok(None);
             };
             entries[at] = entry;
@@ -300,7 +303,6 @@ impl Bound<'_> {
         at: usize,
         binding: &Binding,
         targets: &PassTargets<'_>,
-        graph: &GraphState,
         repeat: &Repeat,
     ) -> Option<BindEntry> {
         let (resource, generation) = match binding.bind {
@@ -308,13 +310,16 @@ impl Bound<'_> {
             Bind::Texture { .. } => {
                 let (name, view) = match binding.source {
                     Source::Graph(name) => (name, 0),
-                    Source::GraphOfView(name) => (name, view_of(graph, name, repeat.view)),
+                    Source::GraphOfView(name) => (name, repeat.view),
                     Source::Given(_) => return None,
                 };
-                let read = targets
-                    .reads
-                    .iter()
-                    .find(|read| read.name == name && read.view == view)?;
+                let of = |view: u16| {
+                    targets
+                        .reads
+                        .iter()
+                        .find(|read| read.name == name && read.view == view)
+                };
+                let read = of(view).or_else(|| of(0))?;
                 (
                     BindingResource::TextureView(read.texture.view),
                     read.texture.generation,
@@ -323,7 +328,7 @@ impl Bound<'_> {
             bind => {
                 let access = access_of(bind)?;
                 let (buffer, generation) =
-                    buffer_of(targets, graph, repeat, self.given, binding.source, access)?;
+                    buffer_of(targets, repeat, self.given, binding.source, access)?;
                 (
                     BindingResource::Buffer {
                         buffer,
@@ -376,8 +381,11 @@ impl SpecRun {
 
     /// Declares `spec`'s graph passes for this frame (its uploads', its work's, its readbacks': the module's notes)
     /// and asks the manager for its steps' keys, once its layout is this device's. Called from the kind's `setup`,
-    /// at the place the work runs before. Allocates nothing. A spec that is not valid declares nothing.
-    pub fn setup(&mut self, spec: &PassSpec<'_>, setup: &mut Setup<'_>, args: &Args<'_>) {
+    /// at the place the work runs before. Allocates nothing.
+    ///
+    /// [`Status::BadArgument`] for a spec that is not valid ([`PassSpec::is_valid`]): it declares nothing, so the
+    /// frame is drawn without it and `execute` is never reached.
+    pub fn setup(&mut self, spec: &PassSpec<'_>, setup: &mut Setup<'_>, args: &Args<'_>) -> Status {
         self.upload = PassId::NONE;
         self.work = PassId::NONE;
         self.read = PassId::NONE;
@@ -385,7 +393,7 @@ impl SpecRun {
         self.slots = [NO_SLOT; STEPS_MOST];
         self.valid = spec.is_valid();
         if !self.valid {
-            return;
+            return Status::BadArgument;
         }
         self.repeats.clear();
         for repeat in args.repeats {
@@ -477,11 +485,17 @@ impl SpecRun {
                 }
             }
         }
+        Status::Ok
     }
 
     /// The spec's work pass this frame ([`PassId::NONE`] before the first `setup` and for a spec that is not valid).
     pub fn pass(&self) -> PassId {
         self.work
+    }
+
+    /// Whether `run` has the spec's upload pass: the `execute` the kind writes its uploads in ([`Self::write`]).
+    pub fn uploads_in(&self, run: &Run<'_>) -> bool {
+        run.has(self.upload)
     }
 
     /// Whether the work was recorded this frame: every step of every repetition that had something to do. False
@@ -733,8 +747,7 @@ impl SpecRun {
         if !ready {
             return false;
         }
-        let graph = &*frame.graph;
-        let Some(targets) = graph.targets(self.work) else {
+        let Some(targets) = frame.graph.targets(self.work) else {
             return false;
         };
         let bound = Bound {
@@ -751,7 +764,7 @@ impl SpecRun {
                 break;
             }
             let Ok(Some(group)) =
-                bound.group(spec, &targets, graph, repeat, frame.gpu, frame.device)
+                bound.group(spec, &targets, repeat, frame.gpu, frame.device)
             else {
                 return false;
             };
@@ -779,7 +792,6 @@ impl SpecRun {
                     } => {
                         let Some((buffer, _)) = buffer_of(
                             &targets,
-                            graph,
                             repeat,
                             &self.given,
                             source,
@@ -831,8 +843,7 @@ impl SpecRun {
         if !ready {
             return false;
         }
-        let graph = &*frame.graph;
-        let Some(targets) = graph.targets(self.work) else {
+        let Some(targets) = frame.graph.targets(self.work) else {
             return false;
         };
         if targets.colour.len() != spec.targets.len() || targets.resolves() {
@@ -853,7 +864,7 @@ impl SpecRun {
                 break;
             }
             let Ok(Some(group)) =
-                bound.group(spec, &targets, graph, repeat, frame.gpu, frame.device)
+                bound.group(spec, &targets, repeat, frame.gpu, frame.device)
             else {
                 return false;
             };
