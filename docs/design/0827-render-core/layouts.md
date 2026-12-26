@@ -1674,8 +1674,9 @@ name, type, place and index; one record grew at its end (`PlanSummary`), one too
   (`shadowMaxZ`). The kernel, the PCSS light size, a local light's map size and the filter are derived from the light
   table's columns and these, as `babylon/lighting.ts` derives them, so the layout has no column for them.
 - **The bits.** [`tier_flags`](#tier_flags) bit 4 `SOFT_SHADOWS` (the tier's `softShadows`: PCSS where a light asks
-  for it); [`light_flags`](#light_flags) bit 9 `CASCADED` (the light has cascades this frame: a directional light with
-  shadows, among the first `cascaded_lights` with the main light first, when `shadow_cascades` is above 1).
+  for it); [`light_flags`](#light_flags) bit 9 `CASCADED` (the lighting writer's choice, as `babylon/lighting.ts`'
+  `syncLights` makes it: the first `cascaded_lights` directional lights that cast and are on, in the World's order, on
+  a tier with more than one cascade; F8 gives each such light its cascades).
 - **The worker's frames in flight.** `FrameSettings.reserved_byte` (byte 63, revision 6's byte for stage (w)) is named
   `max_frames_in_flight` (0: the worker's default); the page build reads nothing of it.
 - **The names and limits.** `PASS_NAME_SHADOW_FIRST` 16 and `PASS_NAME_SHADOW_MOST` 64: the core frame times the map

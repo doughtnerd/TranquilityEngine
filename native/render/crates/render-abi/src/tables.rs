@@ -2197,7 +2197,9 @@ wire_record! {
         // `syncLights` and `babylon/shadowPasses.ts`' `addShadowTask` feed Babylon's generators the same), in what was
         // reserved. The hybrid frame reads none of them.
         /// Revision 10. The tier's shadow map size as a power of two, `1 << shadow_map_log2` texels a side (the
-        /// quality tier's `shadows` through `SHADOW_MAP_SIZE`: 9 low, 10 medium, 11 high, 12 ultra; 0: no shadows).
+        /// quality tier's `shadows` through `SHADOW_MAP_SIZE`: 9 low, 10 medium, 11 high, 12 ultra; 0 with
+        /// `shadow_quality` off). The value, not the tier, so the core keeps no copy of `core/graphics.ts`' table;
+        /// `shadow_quality` off still means no maps whatever this holds.
         /// A directional light's map is at least 1,024, a spot light's half and a point light's face a quarter, each
         /// at least 256 (`lighting.ts`' `localShadowMapSize`); a light's own `shadow_size_log2` replaces it.
         shadow_map_log2: u8,
