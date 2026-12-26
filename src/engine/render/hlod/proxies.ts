@@ -35,6 +35,11 @@ export class HlodProxies {
   readonly decoded: (HlodProxyDecoded | null)[] = [];
   /** By proxy index: this frame's crossfade value (0 hidden, 1 drawn); empty without a view. */
   opacity: Float32Array = new Float32Array(0);
+  /**
+   * By partition cell: its own content's crossfade value, the complement of the proxies over it (1 shown whole, 0 not
+   * shown; between while a proxy crossfades over it); empty without a view.
+   */
+  cellFade: Float32Array = new Float32Array(0);
   /** Bumped when a proxy is decoded or dropped. */
   version = 0;
   /** Proxies whose entry failed to decode (warned once each). */
@@ -60,6 +65,7 @@ export class HlodProxyView implements PartitionHlodView {
   private readonly asked = {
     cellShown: (cell: number): boolean => this.input!.cellShown(cell),
     proxyReady: (hlod: number): boolean => this.out.decoded[hlod] != null && this.input!.proxyReady(hlod),
+    cellLeaving: (cell: number): boolean => this.input!.cellLeaving?.(cell) ?? false,
   };
 
   constructor(world: World, setup: PartitionHlodSetup) {
@@ -69,12 +75,17 @@ export class HlodProxyView implements PartitionHlodView {
     this.out.decoded.length = 0;
     for (let i = 0; i < n; i++) this.out.decoded.push(null);
     this.out.opacity = this.selection.opacity;
+    this.out.cellFade = this.selection.cellFade;
     this.out.version++;
     this.tried = new Uint8Array(n);
   }
 
   get drawn(): number {
     return this.selection.drawn;
+  }
+
+  mayDeactivate(cell: number): boolean {
+    return this.selection.mayDeactivate(cell);
   }
 
   select(input: PartitionHlodInput, fadeFrames: number): void {
