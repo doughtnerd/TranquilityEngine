@@ -23,9 +23,86 @@ function sources(dir: string): string[] {
 
 /** Source text without comments, so an import written in a comment (`hooks.ts`' registration examples) isn't one. */
 function code(file: string): string {
-  return readFileSync(file, "utf8")
-    .replace(/\/\*[\s\S]*?\*\//g, "")
-    .replace(/(^|[^:"'`])\/\/.*$/gm, "$1");
+  return withoutComments(readFileSync(file, "utf8"));
+}
+
+/** Characters after which a `/` starts a regular expression rather than a division (the last one written, spaces aside). */
+const BEFORE_REGEX = new Set(["", "(", ",", "=", ":", "[", "!", "&", "|", "?", "{", "}", ";", "+", "-", "*", "%", "<", ">", "~", "^"]);
+
+/**
+ * `text` without its comments. String, template and regular-expression literals are kept whole, so a `"**\/*.x"`, a
+ * `"https://"` or a `/\/\*\/` in one starts no comment and hides no import after it; a template's `${...}` is code again.
+ */
+function withoutComments(text: string): string {
+  let out = "";
+  let last = ""; // the last character written that is not a space
+  let depth = 0; // braces open in code
+  const templates: number[] = []; // the brace depth at each open `${`
+  const n = text.length;
+  let i = 0;
+  /** Index just past a quoted run that began at `i` and ends at `close` (or at the line's end for a broken one). */
+  const quoted = (close: string, multiline: boolean): number => {
+    let j = i + 1;
+    while (j < n && text[j] !== close && (multiline || text[j] !== "\n")) j += text[j] === "\\" ? 2 : 1;
+    return Math.min(n, j + 1);
+  };
+  while (i < n) {
+    const c = text[i]!, next = text[i + 1];
+    if (c === "/" && next === "/") {
+      while (i < n && text[i] !== "\n") i++;
+      continue;
+    }
+    if (c === "/" && next === "*") {
+      const end = text.indexOf("*/", i + 2);
+      i = end < 0 ? n : end + 2;
+      out += " ";
+      continue;
+    }
+    if (c === '"' || c === "'") {
+      const end = quoted(c, false);
+      out += text.slice(i, end);
+      i = end;
+      last = c;
+      continue;
+    }
+    if (c === "`" || (c === "}" && templates.length > 0 && depth === templates[templates.length - 1])) {
+      // A template's text, from its opening backtick (or the `}` closing a `${`) to its closing backtick or next `${`.
+      if (c === "}") templates.pop();
+      let j = i + 1;
+      while (j < n && text[j] !== "`" && !(text[j] === "$" && text[j + 1] === "{")) j += text[j] === "\\" ? 2 : 1;
+      if (j < n && text[j] === "`") j++;
+      else if (j < n) {
+        j += 2;
+        templates.push(depth);
+      }
+      out += text.slice(i, j);
+      i = j;
+      last = "`";
+      continue;
+    }
+    if (c === "/" && BEFORE_REGEX.has(last)) {
+      // A regular expression: to the `/` that closes it outside a class, on its line; else a lone `/`.
+      let j = i + 1, inClass = false;
+      while (j < n && text[j] !== "\n" && (inClass || text[j] !== "/")) {
+        if (text[j] === "\\") j++;
+        else if (text[j] === "[") inClass = true;
+        else if (text[j] === "]") inClass = false;
+        j++;
+      }
+      if (j < n && text[j] === "/") {
+        out += text.slice(i, j + 1);
+        i = j + 1;
+        last = "/";
+        continue;
+      }
+    }
+    if (c === "{") depth++;
+    else if (c === "}") depth--;
+    out += c;
+    if (c !== " " && c !== "\t" && c !== "\n" && c !== "\r") last = c;
+    i++;
+  }
+  return out;
 }
 
 interface Import {
@@ -40,8 +117,13 @@ function importsOf(file: string): Import[] {
   const out: Import[] = [];
   for (const m of text.matchAll(/\b(?:import|export)\s+(type\s+)?[\w*{}\s,$]*?\s*from\s*["']([^"']+)["']/g)) out.push({ specifier: m[2]!, typeOnly: m[1] !== undefined });
   for (const m of text.matchAll(/\bimport\s*["']([^"']+)["']/g)) out.push({ specifier: m[1]!, typeOnly: false });
-  for (const m of text.matchAll(/\bimport\s*\(\s*["']([^"']+)["']\s*\)/g)) out.push({ specifier: m[1]!, typeOnly: false });
+  for (const specifier of dynamicImportsOf(text)) out.push({ specifier, typeOnly: false });
   return out;
+}
+
+/** The specifier of every `import("...")` in `text` (comments already gone). */
+function dynamicImportsOf(text: string): string[] {
+  return [...text.matchAll(/\bimport\s*\(\s*["'`]([^"'`]+)["'`]\s*\)/g)].map((m) => m[1]!);
 }
 
 /** The file a relative specifier names, or null for a package (or an asset this scan doesn't read). */
@@ -98,9 +180,19 @@ describe("the core frame's code path (ADR 0834)", () => {
     const entries = sources(join(root, "plugins")).flatMap((file) => {
       const text = code(file);
       if (!text.includes("registerRenderFeature(")) return [];
-      return [...text.matchAll(/\bload(?:Warm)?\s*:\s*\(\)\s*=>\s*import\(\s*["']([^"']+)["']\s*\)/g)].map((m) => resolveImport(file, m[1]!)).filter((f): f is string => f !== null);
+      // Every dynamic import of the file, whatever its shape: `load: () => import(...)`, `Promise.all([import(...), ...])`.
+      return dynamicImportsOf(text).map((specifier) => resolveImport(file, specifier)).filter((f): f is string => f !== null);
     });
-    expect(entries.map(rel)).toEqual(expect.arrayContaining(["plugins/meshes/runtime/meshesFeature.ts", "plugins/terrain/runtime/terrainFeature.ts", "plugins/ui/runtime/uiFeature.ts"]));
+    expect(entries.map(rel)).toEqual(
+      expect.arrayContaining([
+        "plugins/meshes/runtime/meshesFeature.ts",
+        "plugins/terrain/runtime/terrainFeature.ts",
+        "plugins/ui/runtime/uiFeature.ts",
+        // Loaded through `Promise.all([import("./renderFeature"), import("./scene")])`.
+        "plugins/animation/runtime/features/skinning/renderFeature.ts",
+        "plugins/animation/runtime/features/skinning/scene.ts",
+      ]),
+    );
     const seen = new Set<string>(entries);
     const queue = [...entries];
     const offenders: string[] = [];
@@ -118,6 +210,23 @@ describe("the core frame's code path (ADR 0834)", () => {
       }
     }
     expect(offenders).toEqual([]);
+  });
+
+  it("strips comments but not what a string, a template or a regular expression holds", () => {
+    const text = [
+      'const glob = "**/*.x";',
+      'import { a } from "./a";',
+      "const url = 'https://example.com'; // a comment",
+      "const t = `/* ${'x'} */`;",
+      "const r = /\\/\\*/;",
+      'import("./b"); /* import("./c") */',
+      '// import("./d")',
+    ].join("\n");
+    const kept = withoutComments(text);
+    expect(kept).toContain('import { a } from "./a"');
+    expect(kept).toContain("https://example.com");
+    expect(kept).toContain("`/* ${'x'} */`");
+    expect(dynamicImportsOf(kept)).toEqual(["./b"]);
   });
 
   it("the scan sees a Babylon import where there is one", () => {

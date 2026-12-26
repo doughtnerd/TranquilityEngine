@@ -9,18 +9,26 @@
  * **Cost.** A key once said is never looked for again, and the scan stops when every key it can say has been said. It
  * looks at the World's components and the tier on its first sync and then every {@link SCAN_EVERY} syncs (a thing added
  * later, or a tier changed, is said within half a second at 60 frames a second). A scan walks the components of each
- * type it reads once and allocates nothing but what `resolvePostEffects` makes for the main view.
+ * type it reads once and allocates nothing: the main view's post-processing is read by `postEffects.ts`' own rules
+ * (`addPlannedPasses`, into a set the scan keeps) and the few it has no allocation-free rule for are read here, as
+ * `resolvePostEffects` reads them (the scan's tests hold the two to the same answers).
+ *
+ * **A World claimed again** ({@link WorldScan.releaseWorld}, the surface's `releaseWorld`) starts with nothing said: the
+ * surface's warnings ({@link WorldWarnings}) are forgotten with the scan's own state, so the next World's missing things
+ * are named for it.
  *
  * Imports nothing of Babylon and nothing under `render/babylon/` (`src/engine/tests/coreFramePath.test.ts`).
  */
+import type { QualityTier } from "../../../core/graphics";
 import type { World } from "../../../core/World";
 import { Camera } from "../../camera";
 import { Environment, Fog, FogVolume, IndoorFog, LensFlare, Light, ParticleSystem, PlanarReflectionProbe, PostProcessing, ReflectionProbe } from "../../components";
 import { crowdFramesOf } from "../../crowds/frames";
+import { FILM_GRAIN_DEFAULT_INTENSITY } from "../../filmGrain";
 import { Graphics } from "../../Graphics";
-import { resolvePostEffects } from "../../postEffects";
+import { addPlannedPasses, clearPlannedPasses, noPlannedPasses, type PostSettings } from "../../postEffects";
 import type { ComponentClass } from "../../renderFeatures";
-import type { CannotDraw } from "./cannotDraw";
+import { CannotDraw } from "./cannotDraw";
 
 /** Syncs between two scans of the World's components. */
 export const SCAN_EVERY = 30;
@@ -58,12 +66,43 @@ const KEYS = [
 /** A sky asset as the environment map: the Sky plugin's drawer draws it (the `sky` row), not the environment's decode. */
 const SKY_ASSET = /\.sky\.json$/i;
 
+/**
+ * A surface's "cannot draw yet" warnings, said once for each World it draws: a {@link CannotDraw} whose said keys are
+ * forgotten ({@link WorldWarnings.forget}) when the surface lets its World go, so a World claimed after it is warned for
+ * what it holds. The surface hands this one to its render host, its features and its parts as their `CannotDraw`.
+ */
+export class WorldWarnings extends CannotDraw {
+  private current = new CannotDraw();
+
+  override hasSaid(key: string): boolean {
+    return this.current.hasSaid(key);
+  }
+
+  override saidKeys(): string[] {
+    return this.current.saidKeys();
+  }
+
+  override warnOnce(key: string): boolean {
+    return this.current.warnOnce(key);
+  }
+
+  /** Nothing is said any more: each key is said again the next time a World holds its thing. */
+  forget(): void {
+    this.current = new CannotDraw();
+  }
+}
+
 /** One surface's scan: see the file's header. */
 export class WorldScan {
   private syncs = 0;
   private done = false;
+  /** The main view's post passes, by `postEffects.ts`' rules (`addPlannedPasses`): one set, cleared each scan. */
+  private readonly passes = noPlannedPasses();
+  /** The tier those rules read, as the tier but without MSAA (whose tier keeps the lighting passes per camera). */
+  private passTier: QualityTier | null = null;
+  private passTierFrom: Readonly<QualityTier> | null = null;
 
-  constructor(private readonly said: CannotDraw) {}
+  constructor(private readonly said: WorldWarnings) {}
 
   /** The surface's sync of `world`: looks for what it holds when a scan is due. */
   sync(world: World): void {
@@ -75,7 +114,15 @@ export class WorldScan {
     this.cameras(world);
     this.tier(world);
     const said = this.said;
-    if (KEYS.every((k) => said.hasSaid(k))) this.done = true;
+    for (let i = 0; i < KEYS.length; i++) if (!said.hasSaid(KEYS[i]!)) return;
+    this.done = true;
+  }
+
+  /** The surface let its World go: the next World it draws is scanned, and warned, from the start. */
+  releaseWorld(): void {
+    this.syncs = 0;
+    this.done = false;
+    this.said.forget();
   }
 
   private say(key: (typeof KEYS)[number]): void {
@@ -85,7 +132,9 @@ export class WorldScan {
   private lights(world: World): void {
     const tier = Graphics.tier;
     const shadows = tier.shadows !== "off";
-    for (const light of world._componentsOfType(Light)) {
+    const lights = world._componentsOfType(Light);
+    for (let i = 0; i < lights.length; i++) {
+      const light = lights[i]!;
       if (!light.isActiveAndEnabled) continue;
       const type = light.type;
       const casts = shadows && light.castShadows && (type === "directional" || type === "point" || type === "spot");
@@ -104,10 +153,14 @@ export class WorldScan {
   }
 
   private environment(world: World): void {
-    for (const env of world._componentsOfType(Environment)) {
+    const envs = world._componentsOfType(Environment);
+    for (let i = 0; i < envs.length; i++) {
+      const env = envs[i]!;
       if (env.isActiveAndEnabled && env.map !== "" && !SKY_ASSET.test(env.map)) this.say("environmentMap");
     }
-    for (const fog of world._componentsOfType(Fog)) {
+    const fogs = world._componentsOfType(Fog);
+    for (let i = 0; i < fogs.length; i++) {
+      const fog = fogs[i]!;
       if (!fog.isActiveAndEnabled) continue;
       if (fog.mode !== "none") this.say("fog");
       if (fog.volumetric && Graphics.tier.volumetricFog !== "off") this.say("volumetricFog");
@@ -123,7 +176,9 @@ export class WorldScan {
   /** Cameras drawing into a texture, and the passes the main view's post-processing and the tier ask for. */
   private cameras(world: World): void {
     let main: Camera | null = null;
-    for (const camera of world._componentsOfType(Camera)) {
+    const cameras = world._componentsOfType(Camera);
+    for (let i = 0; i < cameras.length; i++) {
+      const camera = cameras[i]!;
       if (!camera.isActiveAndEnabled) continue;
       if (camera.targetTexture !== "") {
         this.say("renderTextures");
@@ -135,20 +190,38 @@ export class WorldScan {
     const component = main.node.getComponent(PostProcessing);
     const settings = component?.isActiveAndEnabled ? component : null;
     const tier = Graphics.tier;
-    const effects = resolvePostEffects(settings, tier, main.projection === "orthographic").composer;
-    if (!effects) return;
+    // What `resolvePostEffects` (`postEffects.ts`) gives the main view, without its allocations: each effect it turns on
+    // runs the composer, as does its anti-aliasing when it is TAA, SMAA or FXAA (an orthographic camera takes SMAA for TAA).
+    const passes = this.passes;
+    clearPlannedPasses(passes);
+    addPlannedPasses(passes, settings, this.passTierOf(tier));
     // Tone mapping and exposure are the core frame's own (task D11a′); every other effect is a later task's.
-    if (effects.bloom || effects.colorGrading || effects.lut || effects.vignette || effects.chromaticAberration || effects.autoExposure || effects.panini || effects.filmGrain || effects.sslf) this.say("post");
-    if (effects.depthOfField) this.say("depthOfField");
-    if (effects.motionBlur) this.say("motionBlur");
-    if (effects.ambientOcclusion) this.say("ambientOcclusion");
-    if (effects.ssr) this.say("ssr");
-    if (effects.ssgi) this.say("ssgi");
-    if (effects.antialias === "taa") {
+    if (passes.bloom || passes.sslf || passes.chromaticAberration || passes.autoExposure || passes.panini || (settings !== null && imageEffects(settings, tier))) this.say("post");
+    if (passes.depthOfField) this.say("depthOfField");
+    if (passes.motionBlur) this.say("motionBlur");
+    if (passes.ambientOcclusion) this.say("ambientOcclusion");
+    if (passes.ssr) this.say("ssr");
+    if (passes.ssgi) this.say("ssgi");
+    const antialias = main.projection === "orthographic" && tier.antialias === "taa" ? "smaa" : tier.antialias;
+    if (antialias === "taa") {
       this.say("taa");
       if (tier.upscaling !== "nativeAA") this.say("upscaling");
     }
-    if (effects.antialias === "fxaa" || effects.antialias === "smaa") this.say("fxaa");
+    if (antialias === "fxaa" || antialias === "smaa") this.say("fxaa");
+  }
+
+  /**
+   * `tier` as `addPlannedPasses` should read it for one camera: without MSAA, under which it leaves out the lighting
+   * passes (a view's graph keeps them per camera there) that `resolvePostEffects` still runs. Made again only when the
+   * tier changes.
+   */
+  private passTierOf(tier: Readonly<QualityTier>): QualityTier {
+    let passTier = this.passTier;
+    if (tier !== this.passTierFrom || !passTier) {
+      this.passTierFrom = tier;
+      this.passTier = passTier = tier.antialias === "msaa" ? { ...tier, antialias: "off" } : (tier as QualityTier);
+    }
+    return passTier;
   }
 
   /** Passes the tier asks for whatever the World holds. */
@@ -156,6 +229,27 @@ export class WorldScan {
     const tier = Graphics.tier;
     if (tier.antialias === "msaa") this.say("msaa");
   }
+}
+
+/**
+ * Whether enabled settings run, on `tier`, an image effect `addPlannedPasses` has no rule for: colour grading, a LUT,
+ * the vignette or film grain. `resolvePostEffects`' own conditions (`postEffects.ts`: `grading`, `lut`, `vignette`,
+ * `filmGrainOf`), read without making their values.
+ */
+function imageEffects(s: PostSettings, tier: Readonly<QualityTier>): boolean {
+  if (!s.enabled || !tier.postProcessing) return false;
+  if (s.brightness !== 0 || s.contrast !== 0 || s.saturation !== 0 || s.hue !== 0 || finiteOr(s.temperature, 0) !== 0 || finiteOr(s.tint, 0) !== 0) return true;
+  if (s.lut && s.lutIntensity > 0) return true;
+  if (s.vignette) return true;
+  const grain = s.filmGrain;
+  if (grain !== "fine" && grain !== "medium" && grain !== "large" && grain !== "custom") return false;
+  if (grain === "custom" && !s.filmGrainTexture) return false;
+  return finiteOr(s.filmGrainIntensity, FILM_GRAIN_DEFAULT_INTENSITY) > 0;
+}
+
+/** A finite number, else `fallback` (`postEffects.ts`' own reading of a field a settings object may lack). */
+function finiteOr(n: number | undefined, fallback: number): number {
+  return n !== undefined && Number.isFinite(n) ? n : fallback;
 }
 
 /** Whether `world` holds an enabled component of `type`. */
