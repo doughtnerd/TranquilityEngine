@@ -7,8 +7,17 @@
 //! never reached when it is not.
 //!
 //! **Device loss.** A lost device is dropped from the slot the next time something asks for it, so the exports that
-//! draw answer "no device" until the host has attached its replacement. Declaring the core's GPU resources again on
-//! the new device is not built: an id the core kept from the old device means nothing on the new one.
+//! draw answer "no device" until the host has attached its replacement. Every device has its own epoch
+//! (`Device::epoch`), and whatever in the core keeps device ids (the GPU context, the pipeline manager, the cascades,
+//! the mesh geometry) keeps the epoch they were made in beside them: the first call that hands it the replacement
+//! forgets the old ids without destroying anything, and what is needed is made again on the new device as it is
+//! next asked for. The meshes' bytes are not kept, so the host allocates and commits its meshes again
+//! (`render_core::passes`' geometry).
+//!
+//! **An attach belongs to the core it began in.** `device_attach_web` resolves later; a `core_dispose` and
+//! `core_init` meanwhile make another core, whose [`Slot`] has another instance number. The attach takes the number
+//! when it starts and lands only in a slot that still has it ([`Slot::land`]): a stale attach resolves to
+//! `NotInitialised`, as one whose core was disposed, and attaches nothing.
 //!
 //! **The canvas** (proof task P8). An attach with a canvas makes the device's surface on it
 //! (`WgpuDevice::attached_surface`), in a worker as on a page. Nothing in this module configures that surface or
@@ -26,6 +35,8 @@
 //! `NotImplemented`. In the default build `device_attach_null` answers `NotImplemented` and nothing else here
 //! changes. [`Backend`], [`DEFAULT_IMPORT_SLOTS`] and [`reserve_import_slots`] are what the other glue files name in
 //! place of the backend's own type, so they build the same over either device.
+
+use core::sync::atomic::{AtomicU32, Ordering};
 
 use render_abi::Status;
 use render_device::DeviceResult;
@@ -66,13 +77,56 @@ fn is_lost(_device: &Backend) -> bool {
     false
 }
 
+/// The instance numbers handed out so far: each [`Slot`] takes the next.
+static INSTANCES: AtomicU32 = AtomicU32::new(0);
+
 /// The instance's device: none until an attach has finished, none again after a loss.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct Slot {
     device: Option<Backend>,
+    /// Which core's slot this is: a number no other slot of the module has had (wrapping after 2³² cores).
+    instance: u32,
+}
+
+impl Default for Slot {
+    fn default() -> Self {
+        Slot {
+            device: None,
+            instance: INSTANCES.fetch_add(1, Ordering::Relaxed).wrapping_add(1),
+        }
+    }
+}
+
+/// Puts `device` in `held` when the attach that made it began in instance `began` and the slot is still instance
+/// `instance`; otherwise attaches nothing and answers `NotInitialised` (the core the attach began in is gone).
+fn land<T>(held: &mut Option<T>, instance: u32, began: u32, device: T) -> Status {
+    if instance != began {
+        return Status::NotInitialised;
+    }
+    *held = Some(device);
+    Status::Ok
 }
 
 impl Slot {
+    /// The number an attach takes when it starts, to land with ([`Self::land`]).
+    #[cfg_attr(
+        any(not(target_arch = "wasm32"), feature = "null-device"),
+        allow(dead_code)
+    )]
+    pub(crate) fn instance(&self) -> u32 {
+        self.instance
+    }
+
+    /// An attach begun in instance `began` ends: `device` becomes the slot's when the slot is still that instance's
+    /// (`Ok`); a slot of a core made since gets nothing (`NotInitialised`), and the device is dropped.
+    #[cfg_attr(
+        any(not(target_arch = "wasm32"), feature = "null-device"),
+        allow(dead_code)
+    )]
+    pub(crate) fn land(&mut self, began: u32, device: Backend) -> Status {
+        land(&mut self.device, self.instance, began, device)
+    }
+
     /// The attached device, for the exports that draw. A device the browser has reported lost is dropped here.
     pub(crate) fn device_mut(&mut self) -> Option<&mut Backend> {
         if self.device.as_ref().is_some_and(is_lost) {
@@ -134,20 +188,20 @@ mod web {
     /// replacement when the host attaches that with the same canvas.
     ///
     /// The statuses: `NotInitialised` before `core_init` (or when the core was disposed while the attach was under
-    /// way), `BadArgument` for a `device` that is not an object, a `queue` that is not its queue or a `canvas` that
+    /// way, whether or not another was made since: the device lands only in the core it began in), `BadArgument` for a `device` that is not an object, a `queue` that is not its queue or a `canvas` that
     /// is not a canvas, and `Device` when the page has no WebGPU, wgpu did not end up with the given device, or the
     /// canvas already has a context of another kind.
     #[cfg(not(feature = "null-device"))]
     pub(crate) fn attach_web(device: JsValue, queue: JsValue, canvas: JsValue) -> js_sys::Promise {
         wasm_bindgen_futures::future_to_promise(async move {
-            // Asked before the page is touched: a module without a core has nothing to attach to.
-            if !crate::with(false, |_| true) {
+            // Asked before the page is touched: a module without a core has nothing to attach to. The core's instance
+            // number is taken now, so a core disposed and made again meanwhile gets nothing.
+            let Some(began) = crate::with(None, |instance| Some(instance.device.instance())) else {
                 return Ok(JsValue::from(Status::NotInitialised.code()));
-            }
+            };
             let status = match render_wgpu::web::attach(device, queue, canvas).await {
                 Ok(attached) => crate::with(Status::NotInitialised, |instance| {
-                    instance.device.device = Some(attached);
-                    Status::Ok
+                    instance.device.land(began, attached)
                 }),
                 Err(error) => status_of(error),
             };
@@ -159,7 +213,11 @@ mod web {
     /// promise resolves to `NotInitialised` before `core_init` and `NotImplemented` after; `device_attach_null` is
     /// the null build's attach.
     #[cfg(feature = "null-device")]
-    pub(crate) fn attach_web(_device: JsValue, _queue: JsValue, _canvas: JsValue) -> js_sys::Promise {
+    pub(crate) fn attach_web(
+        _device: JsValue,
+        _queue: JsValue,
+        _canvas: JsValue,
+    ) -> js_sys::Promise {
         let status = crate::with(Status::NotInitialised, |_| Status::NotImplemented);
         js_sys::Promise::resolve(&JsValue::from(status.code()))
     }
@@ -171,3 +229,62 @@ mod web {
 
 #[cfg(target_arch = "wasm32")]
 pub(crate) use web::{attach_web, status_of, texture_import};
+
+#[cfg(test)]
+mod tests {
+    use super::{land, Status};
+    use crate::with;
+
+    /// The instance number of the module's core, as `device_attach_web` takes it when it starts.
+    fn instance() -> Option<u32> {
+        with(None, |i| Some(i.device.instance()))
+    }
+
+    #[test]
+    fn an_attach_lands_only_in_the_core_it_began_in() {
+        assert_eq!(crate::core_init(0, 0), Status::Ok.code());
+        let began = instance().expect("a core");
+
+        // the same core: the device lands
+        let mut held = None;
+        assert_eq!(
+            land(&mut held, instance().unwrap(), began, 7u32),
+            Status::Ok
+        );
+        assert_eq!(held, Some(7));
+
+        // disposed and made again while the attach was under way: nothing lands, the slot keeps what it had
+        crate::core_dispose();
+        assert_eq!(instance(), None);
+        assert_eq!(crate::core_init(0, 0), Status::Ok.code());
+        let now = instance().expect("another core");
+        assert_ne!(now, began, "each core's slot has its own number");
+        let mut held = None;
+        assert_eq!(land(&mut held, now, began, 7u32), Status::NotInitialised);
+        assert_eq!(held, None);
+        crate::core_dispose();
+    }
+
+    /// The slot's own landing, over the null build's device (the wgpu backend cannot be made natively).
+    #[cfg(feature = "null-device")]
+    #[test]
+    fn a_slot_takes_a_device_only_from_an_attach_of_its_own_core() {
+        assert_eq!(crate::core_init(0, 0), Status::Ok.code());
+        let began = instance().unwrap();
+        let landed = with(Status::NotInitialised, |i| {
+            let status = i.device.land(began, render_null::NullDevice::new());
+            assert!(i.device.device_mut().is_some());
+            status
+        });
+        assert_eq!(landed, Status::Ok);
+        crate::core_dispose();
+        assert_eq!(crate::core_init(0, 0), Status::Ok.code());
+        let landed = with(Status::Ok, |i| {
+            let status = i.device.land(began, render_null::NullDevice::new());
+            assert!(i.device.device_mut().is_none(), "nothing attached");
+            status
+        });
+        assert_eq!(landed, Status::NotInitialised);
+        crate::core_dispose();
+    }
+}
