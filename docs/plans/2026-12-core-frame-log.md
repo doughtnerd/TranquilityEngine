@@ -18,6 +18,11 @@ The log of [the core frame's plan](2026-12-core-frame.md). The log of stages (a)
 - **2026-12-26, the worker switch** ("Yeah, ok accept/commit/push/build", after asking what it is): **ADR 0835 is
   accepted**; the integration branch is pushed to `origin` (the first push of this build; `master` on `origin`
   is not moved until the owner says which branches "push" covers); keep building.
+- **2026-12-26, pushing** ("Yes, push master and commit the harness changes"; "Yes, push it and keep pushing as
+  work merges"): `master` was pushed once on that word (CM1 and CM2); **the integration branch
+  `claude/zen-neumann-0c5df7` is pushed to `origin` after each merge batch, standing.** Agents' branches are
+  never pushed; `master` is pushed again only when a milestone merges to it (the standing "merge each
+  milestone to master" plus this push; ask if unsure); no pull request unless asked.
 - **Standing:** each milestone is merged to local `master` when its checks pass; nothing is pushed; no pull request;
   browser specs at a milestone's end (the smoke spec at a wave's merge); Opus for agents, the strongest model for
   coordination; SIMD unless a significant measured slowdown; no quality traded for speed.
