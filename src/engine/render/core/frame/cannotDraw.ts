@@ -64,6 +64,7 @@ export const CANNOT_DRAW: readonly CannotDrawEntry[] = [
   { key: "graphMaterials", what: "shader graph materials", task: "D6" },
   { key: "physicalMaterials", what: "physical material layers", task: "D4" },
   { key: "hairSkinEyeMaterials", what: "hair, skin, eye and subsurface materials", task: "D18′" },
+  { key: "transparentMaterials", what: "transparent and transmissive materials (glass, fading meshes: neither scene pass plans them)", task: "CM5" },
   { key: "featurePasses", what: "passes a render feature declares", task: "D8a" },
   { key: "shaderSlots", what: "plugin shader contributions", task: "D5a" },
   { key: "screenLayers", what: "the screen's UI layer", task: "E1" },

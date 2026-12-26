@@ -54,7 +54,11 @@
  * **Kinds the core frame has no surface for** draw with what it can and warn once through `cannotDraw`: a shader
  * graph or shader asset draws the default surface (`graphMaterials`, task D6); the physical shader's layers
  * (`physicalMaterials`, D4); hair, skin, eye and subsurface (`hairSkinEyeMaterials`, D18′) and unlit surfaces
- * (`unlitMaterials`, F5: no column says "unlit") draw their base values as lit. Every row is written `CORE_COMPOSES`.
+ * (`unlitMaterials`, F5: no column says "unlit") draw their base values as lit. A surface that resolves to
+ * transparent (blended, with or without a depth prepass) is written in full, but neither scene pass plans a transparent
+ * row (`render-core`'s `passes/scene.rs` plans opaque and cutout rows only), so it is said once
+ * (`transparentMaterials`, CM5); so is the physical shader's glass, transmissive on Babylon's path, which
+ * `assetSurface` still resolves as opaque. Every row is written `CORE_COMPOSES`.
  *
  * **Textures.** A column holds the core's `TextureId` (its texture table, `texture_alloc`), which a
  * {@link MaterialTextureSource} answers; 0 while a texture is not there yet, which the template reads as "no texture":
@@ -83,7 +87,7 @@ import { isShaderAssetPath } from "../../../scene/shaderAsset";
 import { isShaderGraphPath } from "../../../scene/shaderGraph";
 import type { TextureUsage } from "../../feature/services";
 import { GEOMETRY_FLAG_RECEIVES_DECALS } from "../../geometryFlags";
-import { materialAssetRule } from "../../materialSurface";
+import { materialAssetIsGlass, materialAssetRule } from "../../materialSurface";
 import { readAsset, samplingOf, samplingSource } from "../../materialResolution";
 import { resolveSurface, surfaceRule } from "../../surfaceRules";
 import type { Surface } from "../../renderQueue";
@@ -491,6 +495,9 @@ class MaterialRows implements RowWriter, MaterialRuns {
     else if (shader === "hair" || shader === "skin" || shader === "eye" || shader === "subsurface") said.warnOnce("hairSkinEyeMaterials");
     const surface = assetSurface(s);
     const blended = surface.kind === "transparent";
+    // Glass blends and is transmissive on Babylon's path (`builtinMaterials.ts` 185: `materialAssetSurface`'s rule); this
+    // writer's rows resolve it without the glass input, as opaque (`assetSurface`), so it is said whatever kind it has.
+    if (blended || materialAssetIsGlass(s)) said.warnOnce("transparentMaterials");
     const c = s.color, base = out.baseColor as Float32Array, emissive = out.emissive as Float32Array;
     base[0] = linear(c.r);
     base[1] = linear(c.g);
@@ -549,6 +556,7 @@ class MaterialRows implements RowWriter, MaterialRuns {
     if (s.unlit) said.warnOnce("unlitMaterials");
     if (s.physical) said.warnOnce("physicalMaterials");
     const surface = modelSurface(s);
+    if (surface.kind === "transparent") said.warnOnce("transparentMaterials");
     const base = out.baseColor as Float32Array, emissive = out.emissive as Float32Array;
     base[0] = s.color[0];
     base[1] = s.color[1];
