@@ -651,6 +651,10 @@ class WorldRows implements RowWriter {
     if (this.meshes.get(m.src) !== m) return;
     this.meshes.delete(m.src);
     if (m.handle !== 0) {
+      // its geometry back to the core's arena (task D24's `mesh_free`; the worker's core frees its own through the
+      // memory's tap), on a build that has the export: the layout's export list names it once the coordinator adds it
+      const meshFree = (this.host.memory.call as { readonly mesh_free?: (mesh: number) => number }).mesh_free;
+      if (meshFree !== undefined) meshFree(m.handle);
       this.host.free(MESH.id, m.handle);
       for (let i = 0; i < m.submeshes.length; i++) this.host.free(SUBMESH.id, m.submeshes[i]!);
       this.submeshesHeld -= m.submeshes.length;

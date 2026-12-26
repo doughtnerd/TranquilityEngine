@@ -443,3 +443,10 @@ pub extern "C" fn query_probe_ray_down(grid_ptr: u32, out_ptr: u32) -> u32 {
     let out = records::<u64>(out_ptr, words);
     with(0, |p| p.query_probe_ray_down(&grid, out))
 }
+
+/// `mesh_free(mesh) -> u32` (A2; task D24): mesh row `mesh`'s room and picking copy given back, for a mesh row the
+/// host frees (the worker's core frees its geometry: `CoreMemory`'s tap). 1 when the page held either, else 0.
+#[cfg_attr(target_arch = "wasm32", no_mangle)]
+pub extern "C" fn mesh_free(mesh: u32) -> u32 {
+    with(0, |p| u32::from(p.mesh_free(mesh)))
+}
