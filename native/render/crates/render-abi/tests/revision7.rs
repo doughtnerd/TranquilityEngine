@@ -306,8 +306,12 @@ fn the_constants_are_the_rust_values() {
 
 #[test]
 fn the_new_exports_are_declared_last_with_their_class() {
-    let n = EXPORTS.len();
-    let tail: Vec<(&str, Class)> = EXPORTS[n - 10..]
+    // Last when revision 7 declared them; the core frame's (seam T11, `core_frame_exports.rs`) follow them now.
+    let first = EXPORTS
+        .iter()
+        .position(|e| e.name == "execute_group")
+        .expect("revision 7's group call is declared");
+    let tail: Vec<(&str, Class)> = EXPORTS[first..first + 10]
         .iter()
         .map(|e| (e.name, e.class))
         .collect();
