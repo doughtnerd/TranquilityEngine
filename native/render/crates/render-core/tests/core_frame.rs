@@ -63,7 +63,7 @@ fn execute_frame_polls_and_ends_the_devices_frame_and_until_the_passes_are_fille
 }
 
 #[test]
-fn with_a_surface_size_the_colour_pass_makes_the_scene_colour_and_clears_it_once_a_frame() {
+fn with_a_surface_size_the_stubs_make_the_scene_colour_and_the_finish_and_clear_each_once_a_frame() {
     // Seam T17, the declared chain: until F5 draws into it, `scene_colour` exists at the surface's size in its frozen
     // format and is cleared to opaque black, so the tone map and present read what they will read.
     let mut core = Core::new(&[], clock).unwrap();
@@ -92,10 +92,25 @@ fn with_a_surface_size_the_colour_pass_makes_the_scene_colour_and_clears_it_once
     let scene: Vec<_> = (1..=64)
         .filter_map(|id| device.texture(render_device::TextureId(id)))
         .collect();
-    assert_eq!(scene.len(), 1, "the scene colour is the only texture the stubs make");
+    assert_eq!(scene.len(), 2, "the stubs make the scene colour and the finish, once");
     assert_eq!(scene[0].format, names::format(names::SCENE_COLOUR).unwrap());
     assert_eq!(scene[0].format, TextureFormat::Rgba16Float);
-    assert_eq!((scene[0].width, scene[0].height), (640, 360));
+    assert_eq!(scene[1].format, names::format(names::FINISH).unwrap());
+    assert_eq!(scene[1].format, TextureFormat::Rgba8Unorm);
+    for texture in &scene {
+        assert_eq!((texture.width, texture.height), (640, 360));
+    }
+    // the tone map's stub: the finish cleared once a frame, after the scene colour, into its own target
+    let finishes: Vec<_> = log
+        .passes
+        .iter()
+        .filter(|pass| pass.label == "tonemap/clear/finish")
+        .collect();
+    assert_eq!(finishes.len(), 3);
+    assert!(finishes.iter().all(|pass| pass.color == finishes[0].color));
+    assert_ne!(finishes[0].color, clears[0].color);
+    let order: Vec<&str> = log.passes.iter().map(|pass| pass.label.as_str()).collect();
+    assert_eq!(&order[..2], ["colour/clear/scene", "tonemap/clear/finish"]);
 }
 
 #[test]
