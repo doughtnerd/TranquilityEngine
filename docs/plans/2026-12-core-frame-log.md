@@ -281,6 +281,52 @@ The log of [the core frame's plan](2026-12-core-frame.md). The log of stages (a)
 - **Wave 3 launched** (briefs: `2026-12-core-frame-wave3.md`): C7b, F5's shader half, F10, F6, W1 from
   `9038e71a3`; layout revision 9 and C15's texture half from `414a79fb7`.
 
+## CM1, wave 3 (2026-12-25 and 26)
+
+- **Merged so far** (human-days are the agents' estimates): F5's shader half (`shaders/colour.wgsl`, Babylon's PBR
+  terms over the geometry template's surface, a CPU oracle; 2.5), C7b (the geometry pass; 3 against 3.5), F10 (the
+  draw log as `diagnostics().draws`; 2), F6 (the reference harness; 6 to 8), W1 (the worker host, CM2's, early;
+  4.5; **not reachable**: its switch is not wired). Reported and waiting for layout revision 9's export listing:
+  C15's texture half (5 to 6). Running: layout revision 9.
+- **What the merges needed (the coordinator):** `GraphState::created(name)`, and the colour pass loads the
+  geometry pass's `depth` where that pass is in the frame, so the graph does not cull the geometry pass from a
+  presenting frame (test `gbuffer_presenting.rs`); the geometry pass's kind; the draws part registered; two
+  expected counts moved (the tone map draws a frame sooner; the geometry pass is the frame's first pass in the
+  draw log).
+- **Checks:** modules 750,574 / 617,127 / 50,618 bytes (the geometry template's variants are linked in: +68 KB
+  raw, +21 KB brotli), hash ok; cargo 734 pass, 0 fail, 1 ignored, 149 targets; module tests 39; harness tests 84;
+  tsc clean; Vitest `render/core` and guards 48 files, 338 pass; **smoke spec 2 passed on the GPU** with
+  `core / geometry` timed and no validation message.
+- **The harness's first run (Edge 159, playground3d, 1280x720, the held scene, 2 loads an arm):** every load ran.
+  **Babylon against Babylon is exactly 0 at every target, and core against core is 0:** the scene is held, so
+  every difference is real or a convention. **The core's geometry pass drew the playground on the GPU.** Core
+  against Babylon: velocity equal (both zero); depth, normal, reflectivity and albedo differ in about 25 % of
+  texels because the two sides' targets are upside down to each other; view depth differs everywhere (a clear
+  value); scene colour, finish and canvas differ by design until F5 draws. An agent is settling the orientation
+  rule from Babylon's own targets and listing the real causes (branch `cm1/f6-conventions`).
+- **Found by the draw log:** the tone map skipped a second camera's triangle (its room check counted the fixed
+  commands for every view). Layout revision 9 fixes it (it owns the file this wave).
+- **Carried:**
+  - *F5 (wave 4):* the lit pass needs Babylon's BRDF table as data (Apache 2.0: its notice goes into the
+    engine's notices); the ambient term has Babylon's hemispheric specular lobe; the shader's group 3 and its
+    64-byte `Lighting` block need constants in `render-shader`; `Surface.f90` is fixed at 1.
+  - *The geometry pass:* transmissive and transparent surfaces are not drawn (CM5); per-instance geometry flags
+    have no drawable column; per-texture samplers and texture handles are joined when C15's texture half merges
+    (`gpu.material_binding`); buffer regrowth has no test.
+  - *Material textures:* **no coverage-preserving mips for cutout** (the engine's path has them:
+    `coverageBuilder.ts`; a quality item that must match before the cut-over: CM5, or sooner if a capture shows
+    it); no downscale past the size limit; mip pipelines are made outside the pipeline manager, so warm-up does
+    not count them; `materialRows.ts` must release a row's textures (the coordinator's join at merge).
+  - *The draw log:* the pipeline's key needs the manager's `key_of`, and the viewport and scissor need
+    `DrawLogEntry` fields (both asked of layout revision 9) and `render-null` recording them (the
+    coordinator, after the merges); the null device's log grows while nobody reads it.
+  - *The harness:* nothing public pins temporal jitter, so it compares with anti-aliasing off; a developer
+    switch for that comes with anti-aliasing (CM6).
+  - *The worker (CM2):* wiring the switch `Graphics.renderCore.worker`, the Vite worker entry and a browser
+    smoke case; `CoreHost` gained a `packets` option (the page packs instead of planning); the plan's answers
+    (visibility) do not come back to the page until W2; a frame skipped while the worker is busy makes the next
+    packet a full resync (the alternative, merging packets, is B17's).
+
 ## Lessons
 
 - **Check that every test target printed a result.** A target that aborts (an allocation refused, a stack
