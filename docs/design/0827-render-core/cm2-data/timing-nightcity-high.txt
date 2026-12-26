@@ -1,0 +1,187 @@
+# Render core timing station (F9): nightcity, High
+
+- **Method:** in-page: two Worlds of the scene in one page, one on Babylon's frame and one on the core frame, alternating blocks (core-frame.md §4.4 option A, ruling R84).
+- **Row:** recorded, not gated: the core frame draws less than Babylon's: it does not draw the procedural sky (D12b), physical material layers (D4), transparent and transmissive materials (glass, fading meshes: neither scene pass plans them) (CM5), particle systems (D15b), skinned meshes (D14), decals (D15a), virtual shadow maps (D8b″), point and spot lights (D9′), the many-lights pass (D8c″), shadows from spot and point lights (C7a), area lights, light cookies and IES profiles (D9″), fog (D12b), volumetric fog and fog volumes (D12a), reflection probes (D13), planar reflections (D13), post-processing effects (bloom, grading, vignette, film grain, flares, Panini) (D11a″), ambient occlusion (D11c), screen-space reflections (D11d), screen-space global illumination (F19), TAA (D10′), upscaling (D10′), per-renderer and script material changes (material instances, shared Material values, property overrides) (CM5).
+- **Machine:** win32 10.0.26300, AMD RYZEN AI MAX+ 395 w/ Radeon 8060S, 32 logical cores, 63.6 GB, Node v22.24.0
+- **Browser:** msedge 159.0.4402.78, headed
+- **Commit:** d4b096ab7d2c71fe927f5f8bcc2f46ae55afea9a (clean)
+- **Plan:** a pass of 960 path frames; 1 cold and 4 measured pass(es); blocks of 60 frames, the first 15 after each swap not sampled; warm-up at least 120 frames and 60 quiet frames a slot (at most 3000); clock path; size 1920x1080; isolation on.
+- **Launches:** aa, ab, ba, ba, ab, aa (5 usable of 6).
+
+## The rule
+
+Differences are core − Babylon; negative is the core frame faster. A launch's reading is the median over its paired units (two adjacent blocks, one a slot) of the slot-1 block's p50 minus the slot-0 block's. In an `ab` launch slot 1 is the core frame, in a `ba` launch slot 0 is, so with as many of each the slot bias cancels in their mean; the interval is Student's t over those launches. The slot bias β is slot 1 − slot 0: from the A/A launches (Babylon in both slots) and from the A/B launches ((ab + ba) / 2, the core's, which an A/A launch cannot measure: a page has one core). **A difference is claimed only when its interval excludes 0 and its size is above the A/A floor, |β_AA| + its interval's half-width.**
+
+## By measure
+
+| Measure | Babylon p50 / p95 | Core p50 / p95 | Core − Babylon (95 %) | β from A/A (95 %) | β from A/B (95 %) | A/A floor | Claim |
+|---|---:|---:|---|---|---:|---:|---|
+| frameMs | 20.12 / 23.61 | 19.98 / 21.36 | -0.07 (-0.26 to +0.12) | -0.03 (-0.17 to +0.06) | -0.00 (-0.20 to +0.19) | 0.17 | not resolved (the interval holds 0) |
+| pageMs | 20.01 / 20.09 | 20.01 / 20.24 | +0.00 (+0.00 to +0.00) | +0.00 (-0.01 to +0.01) | +0.00 (+0.00 to +0.00) | 0.01 | not resolved (the interval holds 0) |
+| stepMs | 15.66 / 22.90 | 4.72 / 6.09 | -10.64 (-11.38 to -9.90) | -0.41 (-1.18 to +0.33) | -0.01 (-0.75 to +0.73) | 1.18 | resolved |
+| cpuMs | 12.64 / 19.66 | 2.25 / 2.90 | -10.15 (-10.87 to -9.43) | -0.25 (-1.05 to +0.35) | -0.14 (-0.86 to +0.58) | 1.05 | resolved |
+| gpuMs | 8.43 / 14.62 | 0.88 / 1.43 | -7.36 (-7.60 to -7.12) | +0.07 (-0.83 to +0.75) | +0.05 (-0.19 to +0.29) | 0.97 | resolved |
+| syncMs | 3.64 / 5.78 | 0.22 / 0.40 | -3.43 (-3.85 to -3.02) | -0.08 (-0.14 to -0.01) | +0.04 (-0.37 to +0.46) | 0.15 | resolved |
+| prepareMs | 2.15 / 3.93 | 1.28 / 1.58 | -0.90 (-1.25 to -0.54) | -0.22 (-0.43 to -0.01) | -0.07 (-0.42 to +0.29) | 0.43 | resolved |
+| passesMs | 6.43 / 11.41 | 0.73 / 0.92 | -5.48 (-5.98 to -4.98) | +0.07 (-0.47 to +0.63) | -0.13 (-0.63 to +0.37) | 0.63 | resolved |
+| submitMs | 0.07 / 0.09 | 0.00 / 0.00 | -0.06 (-0.08 to -0.05) | +0.00 (+0.00 to +0.00) | -0.00 (-0.02 to +0.01) | 0.00 | resolved |
+| drawListsMs | 3.78 / 5.90 | 0.10 / 0.15 | -3.44 (-4.07 to -2.82) | -0.06 (-0.58 to +0.12) | -0.02 (-0.65 to +0.61) | 0.58 | resolved |
+| drawCalls | 231 / 495 | 280 / 344 | -51 (-54 to -47) | +0 (-33 to +44) | +2 (-1 to +5) | 44 | resolved |
+| triangles | 42195 / 107992 | 128894 / 186142 | +71655 (+67219 to +76091) | +0 (-3762 to +5222) | +251 (-4185 to +4686) | 5222 | resolved |
+| scale | 0.667 / 0.667 | 1.000 / 1.000 | +0.333 (+0.333 to +0.333) | +0.000 (+0.000 to +0.000) | +0.000 (+0.000 to +0.000) | 0.000 | resolved |
+| coreSeamMs | 0.00 / 0.00 | 0.00 / 0.00 | +0.00 (+0.00 to +0.00) | +0.00 (+0.00 to +0.00) | +0.00 (+0.00 to +0.00) | 0.00 | not resolved (the interval holds 0) |
+
+## GPU time by pass (ms, p50; a pass one renderer does not name is blank on the other side)
+
+| Pass | Babylon | Core | Core − Babylon (95 %) |
+|---|---:|---:|---|
+| ao0 | 0.22 | – | – (no interval) |
+| bloomDown0_1 | 0.01 | – | – (no interval) |
+| bloomDown0_2 | 0.00 | – | – (no interval) |
+| bloomDown0_3 | 0.00 | – | – (no interval) |
+| bloomDown0_4 | 0.00 | – | – (no interval) |
+| bloomDown0_5 | 0.00 | – | – (no interval) |
+| bloomPrefilter0 | 0.03 | – | – (no interval) |
+| bloomUp0_0 | 0.02 | – | – (no interval) |
+| bloomUp0_1 | 0.01 | – | – (no interval) |
+| bloomUp0_2 | 0.00 | – | – (no interval) |
+| bloomUp0_3 | 0.00 | – | – (no interval) |
+| bloomUp0_4 | 0.00 | – | – (no interval) |
+| ca0 | 0.07 | – | – (no interval) |
+| clear0 | 0.00 | – | – (no interval) |
+| core / colour | – | 0.25 | – (no interval) |
+| core / geometry | – | 0.53 | – (no interval) |
+| core / present | – | 0.02 | – (no interval) |
+| core / shadow0 | – | 0.00 | – (no interval) |
+| core / shadow1 | – | 0.00 | – (no interval) |
+| core / shadow10 | – | 0.00 | – (no interval) |
+| core / shadow11 | – | 0.00 | – (no interval) |
+| core / shadow12 | – | 0.00 | – (no interval) |
+| core / shadow13 | – | 0.00 | – (no interval) |
+| core / shadow14 | – | 0.00 | – (no interval) |
+| core / shadow15 | – | 0.00 | – (no interval) |
+| core / shadow16 | – | 0.00 | – (no interval) |
+| core / shadow2 | – | 0.00 | – (no interval) |
+| core / shadow3 | – | 0.00 | – (no interval) |
+| core / shadow4 | – | 0.00 | – (no interval) |
+| core / shadow5 | – | 0.00 | – (no interval) |
+| core / shadow6 | – | 0.00 | – (no interval) |
+| core / shadow7 | – | 0.00 | – (no interval) |
+| core / shadow8 | – | 0.00 | – (no interval) |
+| core / shadow9 | – | 0.00 | – (no interval) |
+| core / tonemap | – | 0.06 | – (no interval) |
+| dbuffer0 | 0.01 | – | – (no interval) |
+| decalResolve0 | 0.06 | – | – (no interval) |
+| distanceField | 0.00 | – | – (no interval) |
+| finish0 / main render pass | 0.10 | – | – (no interval) |
+| geometry0 | 0.29 | – | – (no interval) |
+| geometryClear0 | 0.00 | – | – (no interval) |
+| gi0 | 1.03 | – | – (no interval) |
+| giColorHistory0 | 0.04 | – | – (no interval) |
+| giWorld | 1.02 | – | – (no interval) |
+| main render pass | 0.00 | – | – (no interval) |
+| manyLights0 | 0.73 | – | – (no interval) |
+| manyLights0 / many lights denoise medium | 0.56 | – | – (no interval) |
+| manyLights0 / many lights depth chain | 0.04 | – | – (no interval) |
+| manyLights0 / many lights grid | 0.12 | – | – (no interval) |
+| manyLights0 / many lights sampling | 0.20 | – | – (no interval) |
+| manyLights0 / many lights shade | 0.22 | – | – (no interval) |
+| manyLights0 / many lights trace | 0.08 | – | – (no interval) |
+| manyLights0 / many lights vsm requests | 0.02 | – | – (no interval) |
+| manyLights0 / vsm raster | 0.81 | – | – (no interval) |
+| mycoDepthPyramid | 0.04 | – | – (no interval) |
+| particles Rain | 0.02 | – | – (no interval) |
+| planar0_0Clear | 0.00 | – | – (no interval) |
+| planar0_1Clear | 0.00 | – | – (no interval) |
+| planarCompose0 | 0.00 | – | – (no interval) |
+| planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level1 | 0.00 | – | – (no interval) |
+| planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level2 | 0.00 | – | – (no interval) |
+| planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level3 | 0.00 | – | – (no interval) |
+| planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level4 | 0.00 | – | – (no interval) |
+| planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level5 | 0.00 | – | – (no interval) |
+| planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level6 | 0.00 | – | – (no interval) |
+| planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level7 | 0.00 | – | – (no interval) |
+| planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level8 | 0.00 | – | – (no interval) |
+| planarCompose0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level9 | 0.00 | – | – (no interval) |
+| planarCompose0 / BabylonWebGPUDevice1_generateMipmaps_rgba16float_faceIndex0_level1 | – | – | – (no interval) |
+| planarCompose0 / BabylonWebGPUDevice1_generateMipmaps_rgba16float_faceIndex0_level2 | – | – | – (no interval) |
+| planarCompose0 / BabylonWebGPUDevice1_generateMipmaps_rgba16float_faceIndex0_level3 | – | – | – (no interval) |
+| planarCompose0 / BabylonWebGPUDevice1_generateMipmaps_rgba16float_faceIndex0_level4 | – | – | – (no interval) |
+| planarCompose0 / BabylonWebGPUDevice1_generateMipmaps_rgba16float_faceIndex0_level5 | – | – | – (no interval) |
+| planarCompose0 / BabylonWebGPUDevice1_generateMipmaps_rgba16float_faceIndex0_level6 | – | – | – (no interval) |
+| planarCompose0 / BabylonWebGPUDevice1_generateMipmaps_rgba16float_faceIndex0_level7 | – | – | – (no interval) |
+| planarCompose0 / BabylonWebGPUDevice1_generateMipmaps_rgba16float_faceIndex0_level8 | – | – | – (no interval) |
+| planarCompose0 / BabylonWebGPUDevice1_generateMipmaps_rgba16float_faceIndex0_level9 | – | – | – (no interval) |
+| reactive0 | 0.03 | – | – (no interval) |
+| render0 | 0.58 | – | – (no interval) |
+| render0 / mycoCull | 0.01 | – | – (no interval) |
+| render1000 | 0.00 | – | – (no interval) |
+| render1000 / mycoCull | 0.00 | – | – (no interval) |
+| render1001 | 0.00 | – | – (no interval) |
+| renderTransparent0 | 0.10 | – | – (no interval) |
+| sceneColor0 | 0.02 | – | – (no interval) |
+| sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level1 | 0.01 | – | – (no interval) |
+| sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level10 | 0.00 | – | – (no interval) |
+| sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level2 | 0.00 | – | – (no interval) |
+| sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level3 | 0.00 | – | – (no interval) |
+| sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level4 | 0.00 | – | – (no interval) |
+| sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level5 | 0.00 | – | – (no interval) |
+| sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level6 | 0.00 | – | – (no interval) |
+| sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level7 | 0.00 | – | – (no interval) |
+| sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level8 | 0.00 | – | – (no interval) |
+| sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level9 | 0.00 | – | – (no interval) |
+| sceneColor0 / BabylonWebGPUDevice1_generateMipmaps_rgba16float_faceIndex0_level1 | – | – | – (no interval) |
+| sceneColor0 / BabylonWebGPUDevice1_generateMipmaps_rgba16float_faceIndex0_level10 | – | – | – (no interval) |
+| sceneColor0 / BabylonWebGPUDevice1_generateMipmaps_rgba16float_faceIndex0_level2 | – | – | – (no interval) |
+| sceneColor0 / BabylonWebGPUDevice1_generateMipmaps_rgba16float_faceIndex0_level3 | – | – | – (no interval) |
+| sceneColor0 / BabylonWebGPUDevice1_generateMipmaps_rgba16float_faceIndex0_level4 | – | – | – (no interval) |
+| sceneColor0 / BabylonWebGPUDevice1_generateMipmaps_rgba16float_faceIndex0_level5 | – | – | – (no interval) |
+| sceneColor0 / BabylonWebGPUDevice1_generateMipmaps_rgba16float_faceIndex0_level6 | – | – | – (no interval) |
+| sceneColor0 / BabylonWebGPUDevice1_generateMipmaps_rgba16float_faceIndex0_level7 | – | – | – (no interval) |
+| sceneColor0 / BabylonWebGPUDevice1_generateMipmaps_rgba16float_faceIndex0_level8 | – | – | – (no interval) |
+| sceneColor0 / BabylonWebGPUDevice1_generateMipmaps_rgba16float_faceIndex0_level9 | – | – | – (no interval) |
+| unnamed | 0.15 | – | – (no interval) |
+| upscale0 | 0.63 | – | – (no interval) |
+| virtualShadows0 | 0.16 | – | – (no interval) |
+| volumetric0 | 0.21 | – | – (no interval) |
+| volumetric0 / many lights volume | 0.06 | – | – (no interval) |
+| volumetricApply0 | 0.03 | – | – (no interval) |
+| volumetricOpaque0 | 0.03 | – | – (no interval) |
+
+## What each World drew
+
+- **Babylon:** Babylon's frame: the reference, the whole scene.
+- **Core: does not draw yet** (the core frame's console, once each): the procedural sky (task D12b); physical material layers (task D4); transparent and transmissive materials (glass, fading meshes: neither scene pass plans them) (task CM5); particle systems (task D15b); skinned meshes (task D14); decals (task D15a); virtual shadow maps (task D8b″); point and spot lights (task D9′); the many-lights pass (task D8c″); shadows from spot and point lights (task C7a); area lights, light cookies and IES profiles (task D9″); fog (task D12b); volumetric fog and fog volumes (task D12a); reflection probes (task D13); planar reflections (task D13); post-processing effects (bloom, grading, vignette, film grain, flares, Panini) (task D11a″); ambient occlusion (task D11c); screen-space reflections (task D11d); screen-space global illumination (task F19); TAA (task D10′); upscaling (task D10′); per-renderer and script material changes (material instances, shared Material values, property overrides) (task CM5).
+
+## Launches
+
+| # | Mode (slot 0, slot 1) | Seconds | Idle (busy cores) | Settled (warm-up frames) | Frames a slot (excluded) | Problems |
+|---|---|---:|---:|---|---|---|
+| 1 | aa (babylon, babylon) | 135 | 0.68 | – |  | page.evaluate: Target crashed  |
+| 2 | ab (babylon, core) | 122 | 0.51 | yes (198) | 1440 (0), 1440 (0) | none |
+| 3 | ba (core, babylon) | 121 | 0.13 | yes (120) | 1440 (0), 1440 (0) | none |
+| 4 | ba (core, babylon) | 123 | 0.73 | yes (186) | 1440 (0), 1440 (0) | none |
+| 5 | ab (babylon, core) | 122 | 0.21 | yes (198) | 1440 (0), 1440 (0) | none |
+| 6 | aa (babylon, babylon) | 143 | 0.76 | yes (185) | 1440 (0), 1440 (0) | none |
+
+The camera path: the scene's BenchPath (16 points).
+
+## Key
+
+- `frameMs`: the renderer's frame-to-frame time (Graphics.frameStats.frameMs)
+- `pageMs`: the page's frame time: the Engine's step to step, from requestAnimationFrame
+- `stepMs`: the Engine's whole step on the main thread (scripts, systems and the renderer), timed by the station
+- `cpuMs`: renderer CPU, frame start to submit (Graphics.frameStats.cpuMs)
+- `gpuMs`: GPU time from timestamp queries (Graphics.frameStats.gpuMs)
+- `syncMs`: the renderer's sync of the World
+- `prepareMs`: planning the frame and its views
+- `passesMs`: encoding the frame's passes
+- `submitMs`: submit and present
+- `drawListsMs`: building the draw lists
+- `drawCalls`: draw calls
+- `triangles`: triangles
+- `scale`: the drawn scale (dynamic resolution)
+
+## Problems
+
+- launch 1 (aa): page.evaluate: Target crashed 

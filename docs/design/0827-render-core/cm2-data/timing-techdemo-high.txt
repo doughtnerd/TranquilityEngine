@@ -1,0 +1,159 @@
+# Render core timing station (F9): techdemo, High
+
+- **Method:** in-page: two Worlds of the scene in one page, one on Babylon's frame and one on the core frame, alternating blocks (core-frame.md §4.4 option A, ruling R84).
+- **Row:** recorded, not gated: the core frame draws less than Babylon's: it does not draw sprites (D16), tilemaps (D16), the procedural sky (D12b), physical material layers (D4), transparent and transmissive materials (glass, fading meshes: neither scene pass plans them) (CM5), shader graph materials (D6), hair, skin, eye and subsurface materials (D18′), particle systems (D15b), light probe volumes (D8c″), water (D17b), lines and trails (D15b), 2D lights (D16), skinned meshes (D14), skinned 2D sprites (D16), terrain (D17a), decals (D15a), UI canvases (E1), virtual shadow maps (D8b″), contact shadows (D11c), point and spot lights (D9′), the many-lights pass (D8c″), shadows from spot and point lights (C7a), area lights, light cookies and IES profiles (D9″), fog (D12b), volumetric fog and fog volumes (D12a), reflection probes (D13), post-processing effects (bloom, grading, vignette, film grain, flares, Panini) (D11a″), ambient occlusion (D11c), screen-space reflections (D11d), screen-space global illumination (F19), TAA (D10′), upscaling (D10′), lightmaps (baked lights still light at runtime) (CM4), vertex colours on meshes (the core is sent none) (CM3).
+- **Machine:** win32 10.0.26300, AMD RYZEN AI MAX+ 395 w/ Radeon 8060S, 32 logical cores, 63.6 GB, Node v22.24.0
+- **Browser:** msedge 159.0.4402.78, headed
+- **Commit:** d4b096ab7d2c71fe927f5f8bcc2f46ae55afea9a (clean)
+- **Plan:** a pass of 960 path frames; 1 cold and 4 measured pass(es); blocks of 60 frames, the first 15 after each swap not sampled; warm-up at least 120 frames and 60 quiet frames a slot (at most 3000); clock path; size 1920x1080; isolation on.
+- **Launches:** aa, ab, ba, ba, ab, aa (4 usable of 6).
+
+## The rule
+
+Differences are core − Babylon; negative is the core frame faster. A launch's reading is the median over its paired units (two adjacent blocks, one a slot) of the slot-1 block's p50 minus the slot-0 block's. In an `ab` launch slot 1 is the core frame, in a `ba` launch slot 0 is, so with as many of each the slot bias cancels in their mean; the interval is Student's t over those launches. The slot bias β is slot 1 − slot 0: from the A/A launches (Babylon in both slots) and from the A/B launches ((ab + ba) / 2, the core's, which an A/A launch cannot measure: a page has one core). **A difference is claimed only when its interval excludes 0 and its size is above the A/A floor, |β_AA| + its interval's half-width.**
+
+## By measure
+
+| Measure | Babylon p50 / p95 | Core p50 / p95 | Core − Babylon (95 %) | β from A/A (95 %) | β from A/B (95 %) | A/A floor | Claim |
+|---|---:|---:|---|---|---:|---:|---|
+| frameMs | 19.98 / 24.25 | 19.99 / 21.47 | +0.02 (-0.04 to +0.08) | – (no interval) | +0.01 (-0.05 to +0.07) | – | not resolved (the interval holds 0) |
+| pageMs | 20.00 / 20.07 | 20.00 / 20.20 | +0.00 (+0.00 to +0.00) | – (no interval) | +0.00 (+0.00 to +0.00) | – | not resolved (the interval holds 0) |
+| stepMs | 10.88 / 23.43 | 2.75 / 4.06 | -7.78 (-8.11 to -7.45) | – (no interval) | -0.36 (-0.69 to -0.03) | – | resolved, no A/A floor |
+| cpuMs | 8.14 / 20.50 | 0.95 / 1.53 | -6.84 (-7.10 to -6.59) | – (no interval) | -0.22 (-0.47 to +0.04) | – | resolved, no A/A floor |
+| gpuMs | 8.02 / 9.65 | 0.21 / 1.07 | -7.70 (-8.20 to -7.20) | – (no interval) | -0.06 (-0.56 to +0.44) | – | resolved, no A/A floor |
+| syncMs | 3.27 / 5.50 | 0.20 / 0.34 | -3.09 (-3.40 to -2.79) | – (no interval) | -0.14 (-0.44 to +0.17) | – | resolved, no A/A floor |
+| prepareMs | 0.44 / 0.99 | 0.34 / 0.50 | -0.14 (-0.23 to -0.05) | – (no interval) | -0.01 (-0.10 to +0.08) | – | resolved, no A/A floor |
+| passesMs | 3.99 / 15.20 | 0.39 / 0.83 | -3.39 (-3.56 to -3.22) | – (no interval) | -0.04 (-0.20 to +0.13) | – | resolved, no A/A floor |
+| submitMs | 0.10 / 0.14 | 0.00 / 0.00 | -0.10 (-0.10 to -0.09) | – (no interval) | -0.00 (-0.01 to +0.01) | – | resolved, no A/A floor |
+| drawListsMs | 0.59 / 1.13 | 0.04 / 0.06 | -0.54 (-0.67 to -0.40) | – (no interval) | -0.02 (-0.15 to +0.12) | – | resolved, no A/A floor |
+| drawCalls | 116 / 606 | 12 / 1253 | -93 (-93 to -93) | – (no interval) | +0 (+0 to +0) | – | resolved, no A/A floor |
+| triangles | 5865578 / 7204313 | 120002 / 2911268 | -4964452 (-4964452 to -4964452) | – (no interval) | +0 (+0 to +0) | – | resolved, no A/A floor |
+| scale | 0.667 / 0.667 | 1.000 / 1.000 | +0.333 (+0.333 to +0.333) | – (no interval) | +0.000 (+0.000 to +0.000) | – | resolved, no A/A floor |
+| coreSeamMs | 0.00 / 0.00 | 0.00 / 0.00 | +0.00 (+0.00 to +0.00) | – (no interval) | +0.00 (+0.00 to +0.00) | – | not resolved (the interval holds 0) |
+
+## GPU time by pass (ms, p50; a pass one renderer does not name is blank on the other side)
+
+| Pass | Babylon | Core | Core − Babylon (95 %) |
+|---|---:|---:|---|
+| ao0 | 0.17 | – | – (no interval) |
+| bloomDown0_1 | 0.01 | – | – (no interval) |
+| bloomDown0_2 | 0.01 | – | – (no interval) |
+| bloomDown0_3 | 0.00 | – | – (no interval) |
+| bloomDown0_4 | 0.00 | – | – (no interval) |
+| bloomDown0_5 | 0.00 | – | – (no interval) |
+| bloomPrefilter0 | 0.04 | – | – (no interval) |
+| bloomUp0_0 | 0.02 | – | – (no interval) |
+| bloomUp0_1 | 0.01 | – | – (no interval) |
+| bloomUp0_2 | 0.00 | – | – (no interval) |
+| bloomUp0_3 | 0.00 | – | – (no interval) |
+| bloomUp0_4 | 0.00 | – | – (no interval) |
+| clear0 | 0.00 | – | – (no interval) |
+| contactShadows0 | 0.12 | – | – (no interval) |
+| core / colour | – | 0.03 | – (no interval) |
+| core / geometry | – | 0.02 | – (no interval) |
+| core / present | – | 0.02 | – (no interval) |
+| core / shadow0 | – | 0.00 | – (no interval) |
+| core / shadow1 | – | 0.00 | – (no interval) |
+| core / shadow2 | – | 0.00 | – (no interval) |
+| core / shadow3 | – | 0.00 | – (no interval) |
+| core / shadow4 | – | 0.00 | – (no interval) |
+| core / shadow5 | – | 0.00 | – (no interval) |
+| core / tonemap | – | 0.06 | – (no interval) |
+| dbuffer0 | 0.00 | – | – (no interval) |
+| decalResolve0 | 0.07 | – | – (no interval) |
+| depthBehind0 | 0.01 | – | – (no interval) |
+| depthWriteBack0 | 0.16 | – | – (no interval) |
+| distanceField | 0.08 | – | – (no interval) |
+| dof0 | 0.03 | – | – (no interval) |
+| exposureAdapt0 | 0.01 | – | – (no interval) |
+| exposureHistogram0 | 0.00 | – | – (no interval) |
+| exposureLuminance0 | 0.02 | – | – (no interval) |
+| finish0 / main render pass | 0.10 | – | – (no interval) |
+| geometry0 | 0.70 | – | – (no interval) |
+| geometryClear0 | 0.00 | – | – (no interval) |
+| gi0 | 0.58 | – | – (no interval) |
+| giColorHistory0 | 0.04 | – | – (no interval) |
+| giWorld | 1.03 | – | – (no interval) |
+| hairPrepass0 | 0.00 | – | – (no interval) |
+| main render pass | 0.00 | – | – (no interval) |
+| manyLights0 | 0.27 | – | – (no interval) |
+| manyLights0 / many lights denoise medium | 0.40 | – | – (no interval) |
+| manyLights0 / many lights depth chain | 0.04 | – | – (no interval) |
+| manyLights0 / many lights grid | 0.10 | – | – (no interval) |
+| manyLights0 / many lights sampling | 0.08 | – | – (no interval) |
+| manyLights0 / many lights shade | 0.17 | – | – (no interval) |
+| manyLights0 / many lights trace | 0.03 | – | – (no interval) |
+| manyLights0 / many lights vsm requests | 0.01 | – | – (no interval) |
+| manyLights0 / vsm raster | 0.24 | – | – (no interval) |
+| mycoCull | 0.01 | – | – (no interval) |
+| mycoDepthPyramid | 0.03 | – | – (no interval) |
+| particles Column | 0.01 | – | – (no interval) |
+| particles Crown | 0.01 | – | – (no interval) |
+| particles Mist | 0.01 | – | – (no interval) |
+| particles Smoke | 0.04 | – | – (no interval) |
+| particles Smoke fog spheres | 0.00 | – | – (no interval) |
+| reactive0 | 0.02 | – | – (no interval) |
+| render0 | 1.20 | – | – (no interval) |
+| render0 / mycoCull | 0.00 | – | – (no interval) |
+| renderTransparent0 | 0.00 | – | – (no interval) |
+| sceneColor0 | 0.02 | – | – (no interval) |
+| sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level1 | 0.01 | – | – (no interval) |
+| sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level10 | 0.00 | – | – (no interval) |
+| sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level2 | 0.00 | – | – (no interval) |
+| sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level3 | 0.00 | – | – (no interval) |
+| sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level4 | 0.00 | – | – (no interval) |
+| sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level5 | 0.00 | – | – (no interval) |
+| sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level6 | 0.00 | – | – (no interval) |
+| sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level7 | 0.00 | – | – (no interval) |
+| sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level8 | 0.00 | – | – (no interval) |
+| sceneColor0 / BabylonWebGPUDevice0_generateMipmaps_rgba16float_faceIndex0_level9 | 0.00 | – | – (no interval) |
+| sssClear0 | 0.00 | – | – (no interval) |
+| subsurface0 | 0.00 | – | – (no interval) |
+| ui0 / main render pass | 0.05 | – | – (no interval) |
+| unnamed | 0.46 | – | – (no interval) |
+| upscale0 | 0.69 | – | – (no interval) |
+| virtualShadows0 | 0.26 | – | – (no interval) |
+| volumetric0 | 0.25 | – | – (no interval) |
+| volumetric0 / many lights volume | 0.03 | – | – (no interval) |
+| volumetricApply0 | 0.03 | – | – (no interval) |
+| volumetricOpaque0 | 0.02 | – | – (no interval) |
+
+## What each World drew
+
+- **Babylon:** Babylon's frame: the reference, the whole scene.
+- **Core: does not draw yet** (the core frame's console, once each): sprites (task D16); tilemaps (task D16); the procedural sky (task D12b); physical material layers (task D4); transparent and transmissive materials (glass, fading meshes: neither scene pass plans them) (task CM5); shader graph materials (task D6); hair, skin, eye and subsurface materials (task D18′); particle systems (task D15b); light probe volumes (task D8c″); water (task D17b); lines and trails (task D15b); 2D lights (task D16); skinned meshes (task D14); skinned 2D sprites (task D16); terrain (task D17a); decals (task D15a); UI canvases (task E1); virtual shadow maps (task D8b″); contact shadows (task D11c); point and spot lights (task D9′); the many-lights pass (task D8c″); shadows from spot and point lights (task C7a); area lights, light cookies and IES profiles (task D9″); fog (task D12b); volumetric fog and fog volumes (task D12a); reflection probes (task D13); post-processing effects (bloom, grading, vignette, film grain, flares, Panini) (task D11a″); ambient occlusion (task D11c); screen-space reflections (task D11d); screen-space global illumination (task F19); TAA (task D10′); upscaling (task D10′); lightmaps (baked lights still light at runtime) (task CM4); vertex colours on meshes (the core is sent none) (task CM3).
+
+## Launches
+
+| # | Mode (slot 0, slot 1) | Seconds | Idle (busy cores) | Settled (warm-up frames) | Frames a slot (excluded) | Problems |
+|---|---|---:|---:|---|---|---|
+| 1 | aa (babylon, babylon) | 137 | 0.12 | – |  | page.evaluate: Target crashed  |
+| 2 | ab (babylon, core) | 126 | 0.60 | yes (224) | 1440 (0), 1440 (0) | none |
+| 3 | ba (core, babylon) | 125 | 0.95 | yes (195) | 1440 (0), 1440 (0) | none |
+| 4 | ba (core, babylon) | 125 | 0.13 | yes (195) | 1440 (0), 1440 (0) | none |
+| 5 | ab (babylon, core) | 127 | 0.55 | yes (208) | 1440 (0), 1440 (0) | none |
+| 6 | aa (babylon, babylon) | 137 | 0.38 | – |  | page.evaluate: Target crashed  |
+
+The camera path: the bench's fallback orbit (no BenchPath node): radius 30 m around the point ahead of the camera's start.
+
+## Key
+
+- `frameMs`: the renderer's frame-to-frame time (Graphics.frameStats.frameMs)
+- `pageMs`: the page's frame time: the Engine's step to step, from requestAnimationFrame
+- `stepMs`: the Engine's whole step on the main thread (scripts, systems and the renderer), timed by the station
+- `cpuMs`: renderer CPU, frame start to submit (Graphics.frameStats.cpuMs)
+- `gpuMs`: GPU time from timestamp queries (Graphics.frameStats.gpuMs)
+- `syncMs`: the renderer's sync of the World
+- `prepareMs`: planning the frame and its views
+- `passesMs`: encoding the frame's passes
+- `submitMs`: submit and present
+- `drawListsMs`: building the draw lists
+- `drawCalls`: draw calls
+- `triangles`: triangles
+- `scale`: the drawn scale (dynamic resolution)
+
+## Problems
+
+- launch 1 (aa): page.evaluate: Target crashed 
+- launch 6 (aa): page.evaluate: Target crashed 
+- no A/A launch: the slot bias is not measured and no difference can be claimed against it

@@ -920,8 +920,29 @@ Human-days are estimates of a person's time, not agent time.
   1,439,609 / 85,483 bytes); tsc clean; Vitest core and guards 446; node tests 288 pass, 2 skipped.
 - **The CM3 plan is drafted** (`2026-12-core-frame-cm3.md`, rulings R93 to R102) from a read-only audit; it is
   checked again and reviewed by a fresh agent before its wave 0.
-- **Running: CM2's exit**, no agent running: the timing station on Night City and the tech demo at High, then the
-  smoke spec, both browser projects and `npm test`. **Held for the owner:** H4's commit.
+- **CM2's exit, the two timed rows (F11; recorded, not gated: the core draws less than Babylon's frame and at
+  scale 1 where Babylon's is at 0.667).** Quiet machine, no agent running, built player in Edge, 1920 × 1080, High,
+  two Worlds in one page, 4 balanced A/B launches of 4 measured passes of 960 frames
+  (`cm2-data/timing-nightcity-high.txt`, `timing-techdemo-high.txt`). Medians, Babylon then the core, and the
+  difference with its 95 % interval:
+  - **Night City:** renderer CPU 12.64 → 2.25 ms (−10.15, −10.87 to −9.43); the engine's whole step 15.66 → 4.72;
+    GPU 8.43 → 0.88; the World's sync 3.64 → 0.22; draw lists 3.78 → 0.10; passes 6.43 → 0.73. One A/A launch gave
+    the floor (CPU 1.05 ms, GPU 0.97). Draw calls 231 → 280 and **triangles 42,195 → 128,894: the core draws three
+    times Babylon's triangles** (F12's subject in CM3: local shadow maps drawn though not yet received, R78; no
+    GPU culling; clusters not drawn as clusters).
+  - **The tech demo:** renderer CPU 8.14 → 0.95 ms (−6.84, −7.10 to −6.59); step 10.88 → 2.75; GPU 8.02 → 0.21;
+    draw calls 116 → 12; triangles 5,865,578 → 120,002 (the terrain, foliage and the rest are CM3's and later). No
+    A/A floor (below).
+  - Both renderers present at 20 ms a frame (`frameMs`, `pageMs`) on this display, so the frame time itself
+    shows nothing yet.
+- **The A/A control cannot run on the tech demo, and failed once of twice on Night City:** two Babylon Worlds in one
+  page lose both devices ("A valid external Instance reference no longer exists", then `createBuffer` failures)
+  and the page crashes: 6 of 6 launches on the tech demo (one at 1280 × 720, which got further), 1 of 2 on Night
+  City. Babylon's side, not the core's (one core, one device). **Open for F13 (CM7), where the floor gates:** the
+  station needs a control that does not hold two Babylon Worlds of a large scene (its `loads` method, or a
+  smaller control scene). Also an owner item: a game with two Worlds of this size on Babylon would fail the same way.
+- **Running: CM2's exit, the rest:** the smoke spec, both browser projects and `npm test`. **Held for the
+  owner:** H4's commit.
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.
