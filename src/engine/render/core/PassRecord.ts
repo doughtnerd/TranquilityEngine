@@ -5,14 +5,21 @@
  * sums are here in one `Float64Array` and each name is a getter that reads its slot, so a steady frame allocates nothing.
  * The record reads like the other: `record["core / cascadesBefore"]`, spread, or `JSON.stringify`.
  *
- * The names are `core / ` and a label: the two the layout gives the core's passes (`PASS_NAME_CASCADES_*`) are
- * `cascadesBefore` and `cascadesAfter`, and any other text id is `pass <id>`. At most {@link MAX_PASSES} names; the
+ * The names are `core / ` and a label: the layout's names for the core's passes (`PASS_NAME_*`) are `cascadesBefore`,
+ * `cascadesAfter`, `geometry`, `colour`, `tonemap` and `present`, and any other text id is `pass <id>`. At most {@link MAX_PASSES} names; the
  * passes of later ones are summed into `core / other`.
  *
  * Internal to the render core: never part of the public API. Imports only the renderer-neutral naming of pass times.
  */
 import { passName, type PassMs } from "../passTimes";
-import { PASS_NAME_CASCADES_AFTER, PASS_NAME_CASCADES_BEFORE } from "./abi";
+import {
+  PASS_NAME_CASCADES_AFTER,
+  PASS_NAME_CASCADES_BEFORE,
+  PASS_NAME_COLOUR,
+  PASS_NAME_GEOMETRY,
+  PASS_NAME_PRESENT,
+  PASS_NAME_TONEMAP,
+} from "./abi";
 
 /** Names a record holds at most (the frame graph's own `PassTimes` holds 256; the core has a handful of passes). */
 export const MAX_PASSES = 64;
@@ -20,6 +27,10 @@ export const MAX_PASSES = 64;
 const KNOWN = new Map<number, string>([
   [PASS_NAME_CASCADES_BEFORE, "cascadesBefore"],
   [PASS_NAME_CASCADES_AFTER, "cascadesAfter"],
+  [PASS_NAME_GEOMETRY, "geometry"],
+  [PASS_NAME_COLOUR, "colour"],
+  [PASS_NAME_TONEMAP, "tonemap"],
+  [PASS_NAME_PRESENT, "present"],
 ]);
 
 /** See the file's header. */

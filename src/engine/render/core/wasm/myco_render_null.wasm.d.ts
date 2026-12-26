@@ -22,6 +22,7 @@ export const execute_seam: (a: number, b: number) => number;
 export const frame_begin: (a: number, b: number) => number;
 export const frame_open: () => void;
 export const lights_block: (a: number, b: number) => number;
+export const local_casters: (a: number) => number;
 export const log_ptr: (a: number) => number;
 export const mesh_alloc: (a: number, b: number, c: number, d: number) => number;
 export const mesh_commit: (a: number) => void;
@@ -63,7 +64,6 @@ export const texture_alloc: (a: number, b: number, c: number, d: number, e: numb
 export const texture_import: (a: number, b: any) => void;
 export const texture_write: (a: number, b: number, c: number, d: number) => void;
 export const warm_request: (a: number, b: number) => number;
-export const local_casters: (a: number) => number;
 export const present_surface_release: (a: number) => number;
 export const warm_progress: (a: number) => number;
 export const surface_create: (a: number) => number;

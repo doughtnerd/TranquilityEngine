@@ -5,7 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { World } from "../../../core/World";
 import { Graphics } from "../../Graphics";
-import { STATUS_NOT_IMPLEMENTED } from "../abi";
+import { STATUS_OK } from "../abi";
 import { CoreSurface } from "./CoreSurface";
 import { registerDraws, registerFrameStats, registerPresenter, registerRowWriter, registerWarmWait, type RowWriter } from "./hooks";
 
@@ -88,8 +88,8 @@ describe("the core frame's surface (seam T12)", () => {
       "meshes.apply:planned",
       "lights.apply:planned",
       "present.frame",
-      // `execute_frame`'s status, given to the frame stats with Graphics' own record: the export's stub until task C6.
-      `stats.frame:${STATUS_NOT_IMPLEMENTED}:true`,
+      // `execute_frame`'s status, given to the frame stats with Graphics' own record.
+      `stats.frame:${STATUS_OK}:true`,
     ]);
     expect(error).not.toHaveBeenCalled();
   });

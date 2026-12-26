@@ -3,7 +3,7 @@
 // the tasks that fill the exports land, each answers its stub's status; these cases pin what the stubs answer, so a
 // task that fills one changes its case here.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { STATUS_NOT_IMPLEMENTED, STATUS_OK } from "./abi";
+import { STATUS_NO_DEVICE, STATUS_NOT_IMPLEMENTED, STATUS_OK } from "./abi";
 import { CoreBusyError, CoreHost } from "./CoreHost";
 
 const made: CoreHost[] = [];
@@ -38,14 +38,15 @@ describe("the core host over the null device (seam T15)", () => {
     await host("null");
   });
 
-  it("runs a whole frame after the plan, which answers the export's stub status until task C6", async () => {
+  it("runs a whole frame after the plan: no device before an attach, then the passes' status", async () => {
     const h = await host("null");
-    expect(h.attachNullDevice()).toBe(STATUS_OK);
     expect(h.frame(clock).refused).toBe(false);
-    // Until C6 the export answers NotImplemented once a core exists (after C6: Ok here, NoDevice before an attach).
-    expect(h.executeFrame(0)).toBe(STATUS_NOT_IMPLEMENTED);
+    expect(h.executeFrame(0)).toBe(STATUS_NO_DEVICE);
+    expect(h.attachNullDevice()).toBe(STATUS_OK);
     expect(h.frame({ ...clock, frame: 2 }).refused).toBe(false);
-    expect(h.executeFrame(0)).toBe(STATUS_NOT_IMPLEMENTED);
+    expect(h.executeFrame(0)).toBe(STATUS_OK);
+    expect(h.frame({ ...clock, frame: 3 }).refused).toBe(false);
+    expect(h.executeFrame(0)).toBe(STATUS_OK);
   });
 
   it("serves the core frame without the hybrid switches: none of their 'not built' warnings", async () => {

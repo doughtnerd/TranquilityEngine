@@ -10,7 +10,7 @@
 pub const DEPTH: &str = "depth";
 /// Linear view depth (a colour target, beside the depth buffer).
 pub const GBUFFER_VIEW_DEPTH: &str = "gbuffer.view_depth";
-/// World normals.
+/// View-space normals; alpha the geometry flags.
 pub const GBUFFER_NORMAL: &str = "gbuffer.normal";
 /// Linear (screen-space) velocity.
 pub const GBUFFER_VELOCITY: &str = "gbuffer.velocity";

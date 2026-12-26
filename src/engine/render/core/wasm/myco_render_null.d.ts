@@ -59,6 +59,7 @@ export interface InitOutput {
     readonly frame_begin: (a: number, b: number) => number;
     readonly frame_open: () => void;
     readonly lights_block: (a: number, b: number) => number;
+    readonly local_casters: (a: number) => number;
     readonly log_ptr: (a: number) => number;
     readonly mesh_alloc: (a: number, b: number, c: number, d: number) => number;
     readonly mesh_commit: (a: number) => void;
@@ -100,7 +101,6 @@ export interface InitOutput {
     readonly texture_import: (a: number, b: any) => void;
     readonly texture_write: (a: number, b: number, c: number, d: number) => void;
     readonly warm_request: (a: number, b: number) => number;
-    readonly local_casters: (a: number) => number;
     readonly present_surface_release: (a: number) => number;
     readonly warm_progress: (a: number) => number;
     readonly surface_create: (a: number) => number;
