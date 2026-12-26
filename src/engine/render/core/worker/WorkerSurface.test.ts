@@ -823,6 +823,32 @@ describe("the core frame in a worker: pacing (W4′)", { timeout: 30_000 }, () =
     expect(stats.coreSeamMs).toBe(0);
     expect(stats.backend).toBe("webgpu");
   });
+
+  it("carries the draws every pass in the worker issued and their triangles to Graphics.frameStats (task S1)", async () => {
+    const world = World.require();
+    // one camera over three cubes of one mesh and material, as `frame/frameDrawStats.test.ts` draws them on the page
+    const camera = GameObject.create("camera");
+    camera.transform!.position.set(0, 0, -8);
+    camera.addBehavior(Camera, { projection: "perspective", fieldOfView: 60, near: 0.1, far: 100 } as never);
+    for (const x of [-2, 0, 2]) {
+      const cube = GameObject.create(`cube ${x}`);
+      cube.transform!.position.set(x, 0, 0);
+      cube.addBehavior(MeshRenderer, { mesh: "builtin:cube", castShadows: false } as never);
+    }
+    const worker = new FakeWorker();
+    const s = surface(world, worker);
+    expect(await s.started).toBe(true);
+    // the layouts, then the keys, then the draws
+    const stats = Graphics.frameStats;
+    for (let i = 0; i < 8 && stats.triangles < 74; i++) await frames(s, world, 1);
+    // `builtin:cube`'s six submeshes (a face each, 2 triangles) as six instanced draws of three in the geometry pass and
+    // six again in the colour pass, and the tone map's and present's fullscreen triangle each: 14 draws, 2 × 36 + 2
+    // triangles, as on the page
+    expect([stats.drawCalls, stats.triangles]).toEqual([14, 74]);
+    await frames(s, world, 1);
+    expect([stats.drawCalls, stats.triangles]).toEqual([14, 74]);
+    expect(error).not.toHaveBeenCalled();
+  });
 });
 
 /**
