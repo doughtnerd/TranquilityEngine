@@ -8,6 +8,12 @@ import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh.js";
 import { Scene as BabylonScene } from "@babylonjs/core/scene.js";
+// The WGSL shadow-map includes a shadow generator loads before its first draw (the wrapper's effect injects them).
+import "@babylonjs/core/ShadersWGSL/ShadersInclude/shadowMapVertexExtraDeclaration.js";
+import "@babylonjs/core/ShadersWGSL/ShadersInclude/shadowMapVertexNormalBias.js";
+import "@babylonjs/core/ShadersWGSL/ShadersInclude/shadowMapVertexMetric.js";
+import "@babylonjs/core/ShadersWGSL/ShadersInclude/shadowMapFragmentSoftTransparentShadow.js";
+import "@babylonjs/core/ShadersWGSL/ShadersInclude/shadowMapFragment.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Assets, Engine, SceneManager } from "../../index";
 import { encodeCrowdClips } from "../../models/crowd/clipsFile";
@@ -367,6 +373,44 @@ describe("crowd draws (ADR 0786 §4.5, T19)", () => {
     expect([context.indirectDrawBuffer, context.indirectDrawOffset]).toEqual([drawArgs, 20]);
     carrier.onBeforeDrawObservable.notifyObservers(carrier);
     expect(context.indirectDrawBuffer).toBe(none);
+  });
+
+  it("gives the caster's shadow-depth shader Babylon's normal bias on the WGSL world normal (`vertexOutputs.vNormalW`)", async () => {
+    crowd();
+    await settle();
+    const twin = scene.meshes.find((m) => draws.owns(drawableOf(m)) && m.name.endsWith(":caster")) as Mesh;
+    const material = twin.material!;
+    const subMesh = twin.subMeshes[0]!;
+    // The material's own effect first: the wrapper builds the shadow-depth effect from its WGSL.
+    for (let tries = 0; !material.isReadyForSubMesh(twin, subMesh, true); tries++) {
+      if (tries >= 200) throw new Error("the caster's material never became ready");
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    expect(subMesh.effect!.shaderLanguage).toBe(1); // WGSL
+    let vertex = "";
+    const create = nullEngine.createEffect.bind(nullEngine);
+    vi.spyOn(nullEngine, "createEffect").mockImplementation(((source: { vertexSource: string }, ...rest: unknown[]) => {
+      vertex = source.vertexSource;
+      return (create as (...args: unknown[]) => unknown)(source, ...rest);
+    }) as never);
+    // A cascade with a normal bias (the Light's default 0.02 m): `SM_NORMALBIAS 1` reads the world normal.
+    const generator = { getShadowMap: () => ({}) } as never;
+    material.shadowDepthWrapper!.isReadyForSubMesh(subMesh, ["#define SM_FLOAT 1", "#define SM_NORMALBIAS 1", "#define SM_DIRECTIONINLIGHTDATA 1"], generator, true, 0);
+    expect(vertex).not.toBe("");
+    // In WGSL the world normal is the varying `vertexOutputs.vNormalW`; a bare `vNormalW` is unresolved there.
+    expect(vertex).toContain("#include<shadowMapVertexNormalBias>(vNormalW,vertexOutputs.vNormalW)");
+    expect(vertex).not.toMatch(/#include<shadowMapVertexNormalBias>\s*\n/);
+    const effect = material.shadowDepthWrapper!.getEffect(subMesh, generator, 0)!.effect!;
+    for (let tries = 0; !effect.isReady() && !effect.getCompilationError(); tries++) {
+      if (tries >= 200) break;
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    // The expanded shader: every read of the world normal names the varying.
+    const bias = effect.vertexSourceCode.split("\n").filter((line) => /ndlSM|normalBiasSM/.test(line)).join("\n");
+    expect(bias).toContain("ndlSM");
+    const reads = bias.match(/(?:vertexOutputs\.)?\bvNormalW\b/g) ?? [];
+    expect(reads.length).toBeGreaterThan(0);
+    expect(reads.every((r) => r === "vertexOutputs.vNormalW")).toBe(true);
   });
 
   it("allocates nothing in a steady frame (rows, cullings, casters' box, palettes, copies)", async () => {
