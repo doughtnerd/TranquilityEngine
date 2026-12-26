@@ -145,8 +145,8 @@ test("with the switch and the worker switch on, a played World's core frame runs
   });
   await playSample(page, "playground3d", true, true);
 
-  // A worker is running: the page's own public list of its workers (the engine's other workers, the occlusion culler's
-  // and the like, may be there too, so the worker is looked for by its name, `myco-render-core`, which is in its url).
+  // A worker is running: the page's own public list of its workers. (The engine's other workers may be in it too: the
+  // coordinator's run says whether this list is empty with the switch off, which makes this a real control.)
   await expect.poll(() => page.workers().length, { timeout: 60_000 }).toBeGreaterThan(0);
   expect(seen.errors).toEqual([]);
 
