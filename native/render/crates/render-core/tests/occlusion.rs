@@ -512,7 +512,7 @@ fn the_setters_refuse_what_they_cannot_hold() {
     host.begin(1);
     let h = host.drawable(UNIT, placed([0.0; 3], [1.0; 3]), 0, 0);
     let bad = OcclusionRow {
-        role: 4,
+        role: role::PROXY + 1,
         ..OcclusionRow::default()
     };
     assert_eq!(occlusion::set_row(&mut host.core.occlusion, h, bad), Status::BadArgument);
