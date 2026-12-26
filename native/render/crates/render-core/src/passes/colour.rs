@@ -83,9 +83,9 @@
 //! **The shadow receiver's bindings** (seam S0a of milestone CM2; `render_shader::colour`'s bindings 3 to 6). Group 3
 //! also holds the `Shadows` uniform, written from what the cascade pass hands this pass each frame ([`receive_shadows`],
 //! called by the dispatcher between the passes' `setup` and their `execute`; no light, count 0, until task C17 fills
-//! it), in a buffer of its own written only when its bytes change, with `counts.y` the slot of the sun this pass lights
-//! with ([`lighting_of`]'s row, `render_shader::colour::shadows_sun_slot`; 0 when that sun has no cascades); the
-//! cascades' depth array; PCF's comparison sampler and PCSS's non-filtering one. **The cascades (task D7′).** In a
+//! it), in a buffer of its own written only when its bytes change (the `Lighting` block names the sun's slot in it:
+//! `sun_shadow`, from [`lighting_of`]'s row through `render_shader::colour::sun_shadow_of`, 0 when that sun has no
+//! cascades); the cascades' depth array; PCF's comparison sampler and PCSS's non-filtering one. **The cascades (task D7′).** In a
 //! frame where the cascade pass made `shadow.cascades`, every pass of this one samples it, every layer through one
 //! `D2Array` view (`CASCADES_VIEW`): the read orders the cascade passes before this one, and the one array serves every
 //! view, own targets included. Group 3 binds that view; a frame without the array binds the fallback, a 1×1 depth
@@ -109,9 +109,9 @@ use render_device::{
     VertexFormat, VertexStep,
 };
 use render_shader::colour::{
-    bind as lighting_bind, brdf, entry as colour_entry, pack_lighting, pack_shadows,
-    set_shadows_sun, shadows_sun_slot, BindingKind, LightingInputs, ShadowsInputs,
-    GROUP_LIGHTING_ENTRIES, LIGHTING_BYTES, SHADOWS_BYTES,
+    bind as lighting_bind, brdf, entry as colour_entry, pack_lighting, pack_shadows, sun_shadow_of,
+    BindingKind, LightingInputs, ShadowsInputs, GROUP_LIGHTING_ENTRIES, LIGHTING_BYTES,
+    SHADOWS_BYTES,
 };
 use render_shader::geometry::{bind, GeometryVariant};
 
@@ -403,6 +403,7 @@ pub(super) fn lighting_of(frame: &FrameContext) -> (LightingInputs, Option<u32>)
             sun_specular: true,
             ambient_direction: [0.0, 1.0, 0.0],
             ambient_radiance: [DEFAULT_AMBIENT; 3],
+            sun_shadow: 0,
         };
         return (rig, None);
     }
@@ -438,6 +439,7 @@ pub(super) fn lighting_of(frame: &FrameContext) -> (LightingInputs, Option<u32>)
         sun_specular: specular,
         ambient_direction,
         ambient_radiance: ambient,
+        sun_shadow: 0,
     };
     (lighting, sun.map(|(row, _)| row as u32))
 }
@@ -541,17 +543,18 @@ pub fn setup(
     let targets = own_targets(frame, size);
     state.targets = targets;
 
-    let (lights, sun_row) = lighting_of(frame);
-    // the shadow receiver's uniform, with the slot of the sun lit here, written to its buffer only when it changed
+    // the shadow receiver's uniform, written to its buffer only when it changed
     let mut shadows = [0u8; SHADOWS_BYTES];
     pack_shadows(&state.shadows, &mut shadows);
-    set_shadows_sun(&mut shadows, shadows_sun_slot(&state.shadows, sun_row));
     if shadows != state.shadows_bytes {
         state.shadows_bytes = shadows;
         state.shadows_dirty = true;
     }
 
-    // the uniform: the lights in row 0, each view's fill in its row after
+    // the uniform: the lights in row 0 (with the sun's slot among the cascaded lights), each view's fill in its row
+    // after
+    let (mut lights, sun_row) = lighting_of(frame);
+    lights.sun_shadow = sun_shadow_of(&state.shadows, sun_row);
     let mut lighting = [0u8; LIGHTING_BYTES];
     pack_lighting(&lights, &mut lighting);
     state.scratch[..LIGHTING_BYTES].copy_from_slice(&lighting);

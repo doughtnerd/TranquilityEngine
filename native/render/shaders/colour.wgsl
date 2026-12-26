@@ -63,7 +63,8 @@ struct Lighting {
     // otherwise: with it 0 no light has a specular term, the ambient light's included.
     sun_radiance: vec4f,
     // xyz: the ambient light's direction, of length 1 (Babylon's `HemisphericLight.direction` normalised,
-    // hemisphericLight.pure.js 87-88; the engine's is +Y, lighting.ts 1103). w: 0.
+    // hemisphericLight.pure.js 87-88; the engine's is +Y, lighting.ts 1103). w: the sun's slot in `shadows` plus one,
+    // 0 when the sun has no cascades (`render_shader::colour::sun_shadow_of`): whose shadow `sun_shadow` reads.
     ambient_direction: vec4f,
     // rgb: the ambient light's radiance, its linear colour times its intensity: the hemispheric light's sky colour
     // (`vLightDiffuse.rgb`) and its ground colour (`vLightGround`, hemisphericLight.pure.js 89), which the engine sets
@@ -114,8 +115,6 @@ struct ShadowLight {
 }
 
 // The frame's cascaded lights (1,616 bytes): `counts.x` of them, slot 0 the main light when it has cascades.
-// `counts.y`: the slot of the sun this pass lights with (`Lighting`'s) plus one, 0 when the sun has no cascades (the
-// colour pass writes it from its own choice of sun, `shadows_offset::SUN`); z, w 0.
 struct Shadows {
     counts: vec4u,
     lights: array<ShadowLight, 4>,
@@ -497,11 +496,12 @@ fn cascade_shadow(slot: u32, cascade: i32, world: vec4f) -> f32 {
     return csm_pcf5(layer, position_from_light, info.yz, info.x, info.w);
 }
 
-// The sun's shadow at `world` (lightFragment 226-290): 1 when the sun has no cascades (`shadows.counts.y` 0: Babylon's
-// `shadow = 1.` for a light without a generator, 343); else the cascade `cascade_choice` picks, blended into the next
-// over the cascade's blend share. It multiplies the sun's diffuse and specular terms only (lightFragment 349-356).
+// The sun's shadow at `world` (lightFragment 226-290): 1 when the sun has no cascades (`lighting.ambient_direction.w`
+// 0: Babylon's `shadow = 1.` for a light without a generator, 343); else the cascade `cascade_choice` picks, blended
+// into the next over the cascade's blend share. It multiplies the sun's diffuse and specular terms only
+// (lightFragment 349-356).
 fn sun_shadow(world: vec3f) -> f32 {
-    let sun = shadows.counts.y;
+    let sun = u32(lighting.ambient_direction.w);
     if (sun == 0u || sun > min(shadows.counts.x, 4u)) {
         return 1.0;
     }
