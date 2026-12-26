@@ -16,10 +16,18 @@
  * (`CoreSurfaceOptions.device`, ADR 0540) runs the core's null-device build instead of a GPU, for unit tests and
  * headless runs.
  *
+ * **One core a page.** The core's module holds one core, so one surface of a build has it at a time (`CoreBusyError`):
+ * a tile or a prepared surface made beside a World's surface (`boot/viewAllocator.ts`) says once on the console that
+ * it waits, waits for the surface that has the core to be disposed, and starts then (`started` resolves then). Several
+ * waiting take the core one after another. A surface disposed while it waits never takes the core: `started` resolves
+ * false at once.
+ *
  * **A frame**: `sync` scans the World for what the core frame cannot draw yet (`worldScan.ts`), syncs the render
  * features phase by phase, then runs the row writers; `render` runs the features' `beforeFrame`, the core's frame
  * (`CoreHost.frame`: the writers prepare, `frame_begin`, write, `plan`, apply), the presenter, `execute_frame` on the
- * present surface, then the frame stats (`hooks.ts` says each step). Each thing the World holds that the core frame
+ * present surface, then the frame stats (`hooks.ts` says each step). A frame `execute_frame` did not draw (a status
+ * that is a failure) is said once a status for the surface's life, by the ABI's name for it; a frame the device is not
+ * there for (attaching, lost and being recovered) says nothing. Each thing the World holds that the core frame
  * does not draw yet is said once on the console, naming its task (`cannotDraw.ts`). **Seam T12:** until the tasks of
  * CM1 land the core frame draws nothing; the surface says so once on the console.
  *
@@ -28,7 +36,8 @@
  * report of the assets handed to the core (`Assets.memory()`), the features built and what was said it cannot draw.
  *
  * **A lost device** is the core's alone (ADR 0834 decision 8): while the owner's state is not `"ready"` no frame runs;
- * when a replacement is ready the core is attached to it and the present surface made again.
+ * when a replacement is ready the core is attached to it and the present surface made again (a re-attach that fails is
+ * said once on the console, and the surface waits for the owner's next replacement).
  *
  * Imports nothing of Babylon and nothing under `render/babylon/` (`src/engine/tests/coreFramePath.test.ts`).
  */
@@ -86,6 +95,8 @@ export interface CoreSurfaceOptions {
 
 /** The core's status for a call that did what it was asked (`STATUS_OK`). */
 const OK = 0;
+/** `STATUS_NO_DEVICE` and `STATUS_NOT_READY`: what `execute_frame` answers while the device is attaching or lost. */
+const NO_DEVICE = 6, NOT_READY = 8;
 /** What the frame stats are told `execute_frame` returned on a frame it did not run. */
 const NOT_RUN = -1;
 /** The row tables a loader's counts reserve (`ROW_TABLE_IDS`): drawables, meshes, submeshes, materials. */
@@ -138,6 +149,15 @@ export class CoreSurface implements RenderSurface {
   private readonly partsSaid = new Set<object>();
   /** "The core frame draws nothing yet" was said for this surface (seam T12). */
   private nothingSaid = false;
+  /** The `execute_frame` statuses already said for this surface (`frameFailed`). */
+  private readonly failuresSaid = new Set<number>();
+  /** The ABI's statuses by code, as the console names them (`statusNamesOf`); made when the surface starts. */
+  private statusNames: readonly string[] = [];
+  /** "A re-attach failed" was said for this surface. */
+  private reattachSaid = false;
+  /** Settles when the surface is disposed: a start waiting for the core stops waiting then. */
+  private readonly disposal: Promise<void>;
+  private settleDisposal!: () => void;
   private readonly clock = { frame: 0, dt: 0, time: 0, origin: [0, 0, 0] };
 
   /** The one feed the core's host runs each frame: the row writers' steps around `frame_begin` and `plan`. */
@@ -202,6 +222,7 @@ export class CoreSurface implements RenderSurface {
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(container);
     this.resize();
+    this.disposal = new Promise((done) => (this.settleDisposal = done));
     this.started = this.start();
   }
 
@@ -209,15 +230,16 @@ export class CoreSurface implements RenderSurface {
   private async start(): Promise<boolean> {
     let host: CoreHost | null = null;
     try {
-      const [{ CoreHost }, { createDeviceProvider }, { coreFrameHooks }, { CannotDraw }, { CoreRenderHost }, { CoreFeatureSet }, { WorldScan }] = await Promise.all([
+      const [{ CoreHost, CoreBusyError }, { createDeviceProvider }, { coreFrameHooks }, { CoreRenderHost }, { CoreFeatureSet }, { WorldScan, WorldWarnings }, abi] = await Promise.all([
         import("../CoreHost"),
         import("../gpu/DeviceOwner"),
         import("./hooks"),
-        import("./cannotDraw"),
         import("./CoreRenderHost"),
         import("./coreFeatures"),
         import("./worldScan"),
+        import("../abi"),
       ]);
+      this.statusNames = statusNamesOf(abi);
       const hooks = coreFrameHooks();
       // The parts' code loads while the device and the core are made.
       const sources = Promise.all([
@@ -237,11 +259,25 @@ export class CoreSurface implements RenderSurface {
         if (this.disposed) return this.stop();
         followDeviceOwner(this, this.provider);
       }
-      const core = (host = await CoreHost.create([this.feed], { device: this.device, wholeFrame: true }));
-      if (this.disposed) {
-        core.dispose();
-        return this.stop();
+      // One core a page (the file's header, "One core a page"): while another surface has it, wait for that one's end.
+      let taken: CoreHost | null = null;
+      for (let waited = false; !taken; ) {
+        try {
+          taken = host = await CoreHost.create([this.feed], { device: this.device, wholeFrame: true });
+        } catch (err) {
+          if (!(err instanceof CoreBusyError)) throw err;
+          if (!waited) {
+            waited = true;
+            console.warn("[myco] Graphics.renderCore.frame is on, and another World's surface has the render core: a page has one core frame, so this World waits for it and starts when that surface is disposed.");
+          }
+          await Promise.race([err.released, this.disposal]);
+        }
+        if (this.disposed) {
+          taken?.dispose();
+          return this.stop();
+        }
       }
+      const core = taken;
       this.host = core;
       const provider = this.provider;
       const status = provider ? await provider.attachCore((device, queue) => core.attachDevice(device, queue)) : core.attachNullDevice();
@@ -250,7 +286,9 @@ export class CoreSurface implements RenderSurface {
       this.attached = true;
       provider?.onStateChange((state) => this.deviceState(state));
 
-      const cannotDraw = (this.cannotDraw = new CannotDraw());
+      // Said once for each World the surface draws: forgotten with the scan when the surface lets its World go.
+      const cannotDraw = new WorldWarnings();
+      this.cannotDraw = cannotDraw;
       // The moment Babylon's renderer makes its feature host and hands it to the render features.
       const renderHost = (this.renderHost = new CoreRenderHost({ core, settings: this.settings, cannotDraw, pixelGrid: () => this.pixelGrid(), world: () => this.owner }));
       this.scan = new WorldScan(cannotDraw);
@@ -326,7 +364,14 @@ export class CoreSurface implements RenderSurface {
     if (!host || !provider || this.disposed) return;
     void provider.attachCore((device, queue) => host.attachDevice(device, queue)).then(
       (status) => {
-        if (this.disposed || this.host !== host || status !== OK) return;
+        if (this.disposed || this.host !== host) return;
+        if (status !== OK) {
+          if (!this.reattachSaid) {
+            this.reattachSaid = true;
+            console.error(`[myco] the core frame could not attach the render core to the replacement GPU device: the attach returned ${this.statusName(status)}. This World draws nothing until the next replacement. Said once for this surface.`);
+          }
+          return;
+        }
         this.attached = true;
         this.attachPresent();
       },
@@ -440,6 +485,7 @@ export class CoreSurface implements RenderSurface {
       }
     }
     const status = summary.refused ? NOT_RUN : host.executeFrame(this.presentSurface);
+    if (status !== OK && status !== NOT_RUN) this.frameFailed(status);
     const stats = this.frameStats;
     if (stats) {
       try {
@@ -448,6 +494,25 @@ export class CoreSurface implements RenderSurface {
         this.said(stats, "frame stats'", err);
       }
     }
+  }
+
+  /** `execute_frame` answered `status`, not OK: said once a status, unless the device is attaching or being recovered. */
+  private frameFailed(status: number): void {
+    if ((status === NO_DEVICE || status === NOT_READY) && !this.deviceReady()) return;
+    if (this.failuresSaid.has(status)) return;
+    this.failuresSaid.add(status);
+    console.error(`[myco] the core frame was not drawn: execute_frame returned ${this.statusName(status)}. Said once for this status on this surface.`);
+  }
+
+  /** A core status as the console names it: the ABI's name and its code (`NotReady (status 8)`). */
+  private statusName(status: number): string {
+    const name = this.statusNames[status];
+    return name ? `${name} (status ${status})` : `status ${status}`;
+  }
+
+  /** The core has its device: attached, and the owner's device (a GPU's) ready, not attaching or lost. */
+  private deviceReady(): boolean {
+    return this.attached && (this.provider === null || this.provider.state === "ready");
   }
 
   release(c: Component): void {
@@ -467,6 +532,8 @@ export class CoreSurface implements RenderSurface {
 
   releaseWorld(): void {
     this.owner = null;
+    // The next World claimed is warned for what it holds, from nothing said.
+    this.scan?.releaseWorld();
     const writers = this.rowWriters;
     for (let i = 0; i < writers.length; i++) {
       const w = writers[i]!;
@@ -482,6 +549,7 @@ export class CoreSurface implements RenderSurface {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.settleDisposal();
     this.resizeObserver.disconnect();
     this.cssSize.dispose();
     this.stop();
@@ -585,4 +653,17 @@ export class CoreSurface implements RenderSurface {
     await this.started;
     onProgress?.(1);
   }
+}
+
+/** The ABI's `STATUS_*` constants by code, each named as the Rust side names it: `STATUS_NOT_READY` is `NotReady`. */
+function statusNamesOf(abi: Readonly<Record<string, unknown>>): string[] {
+  const names: string[] = [];
+  for (const [key, value] of Object.entries(abi)) {
+    if (!key.startsWith("STATUS_") || typeof value !== "number") continue;
+    names[value] = key
+      .slice("STATUS_".length)
+      .toLowerCase()
+      .replace(/(^|_)([a-z])/g, (_m, _sep: string, c: string) => c.toUpperCase());
+  }
+  return names;
 }

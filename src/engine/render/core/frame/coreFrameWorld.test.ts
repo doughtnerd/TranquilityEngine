@@ -207,6 +207,26 @@ describe("a World on the core frame with every plugin loaded (ADR 0834, task F2)
     expect(warnedKeys(warn).sort()).toEqual(["reflectionProbes", "terrain"]);
   });
 
+  it("warns a World claimed after releaseWorld for what it holds, though the World before it was warned for the same", async () => {
+    Graphics._apply("Low");
+    const world = World.require();
+    GameObject.create("probe").addBehavior(ReflectionProbe, {} as never);
+    const s = surface(world);
+    await s.started;
+    await run(s, world, 3);
+    expect(warnedKeys(warn)).toEqual(["reflectionProbes"]);
+    s.releaseWorld();
+    const next = new World("runtime", {}, { name: "next" });
+    World._runIn(next, () => {
+      GameObject.create("probe").addBehavior(ReflectionProbe, {} as never);
+      GameObject.create("fog").addBehavior(Fog, { mode: "linear" } as never);
+    });
+    await run(s, next, 3);
+    expect(warnedKeys(warn).slice(1).sort()).toEqual(["fog", "reflectionProbes"]);
+    expect([...s.diagnostics().features.coreFrame!.cannotDraw].sort()).toEqual(["fog", "reflectionProbes"]);
+    expect(error).not.toHaveBeenCalled();
+  });
+
   it("lets a destroyed component go to its feature, and a second World run after releaseWorld and another surface", async () => {
     const world = World.require();
     const nodes = holdEverything();

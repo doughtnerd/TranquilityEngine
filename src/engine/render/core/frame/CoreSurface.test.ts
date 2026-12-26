@@ -5,9 +5,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { World } from "../../../core/World";
 import { Graphics } from "../../Graphics";
-import { STATUS_OK } from "../abi";
+import { STATUS_NOT_READY, STATUS_OK } from "../abi";
 import { CoreSurface } from "./CoreSurface";
 import { registerDraws, registerFrameStats, registerPresenter, registerRowWriter, type RowWriter } from "./hooks";
+
+/** The console's line for a surface that waits for the core (the coordinator's browser spec matches on it). */
+const WAITS = "[myco] Graphics.renderCore.frame is on, and another World's surface has the render core: a page has one core frame, so this World waits for it and starts when that surface is disposed.";
 
 /** Just enough DOM for a surface to be made in Node: a canvas, a container and a resize observer that never reports. */
 function fakeDom(): HTMLElement {
@@ -189,4 +192,86 @@ describe("the core frame's surface (seam T12)", () => {
     expect(String(error.mock.calls[0]![0])).toMatch(/WebGPU gave no device/);
     expect(s.diagnostics().started).toBe(false);
   });
+
+  it("a second surface waits for the core, says so once, and starts when the first is disposed", async () => {
+    const first = surface(new World());
+    expect(await first.started).toBe(true);
+    const second = surface(new World());
+    let settled = false;
+    void second.started.then(() => (settled = true));
+    await vi.waitFor(() => expect(waits()).toBe(1));
+    await new Promise((done) => setTimeout(done, 20));
+    expect(settled).toBe(false);
+    expect(second.diagnostics().started).toBe(false);
+    first.dispose();
+    expect(await second.started).toBe(true);
+    expect(second.diagnostics().started).toBe(true);
+    const world = new World();
+    second.sync(world);
+    second.render(world);
+    expect(waits()).toBe(1);
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it("a surface disposed while it waits resolves started false at once and never takes the core", async () => {
+    const first = surface(new World());
+    expect(await first.started).toBe(true);
+    const second = surface(new World());
+    await vi.waitFor(() => expect(waits()).toBe(1));
+    second.dispose();
+    expect(await second.started).toBe(false); // without the first being disposed
+    first.dispose();
+    await new Promise((done) => setTimeout(done, 20));
+    expect(second.diagnostics().started).toBe(false);
+    // The core is free: a third surface starts without waiting.
+    const third = surface(new World());
+    expect(await third.started).toBe(true);
+    expect(waits()).toBe(1);
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it("surfaces waiting in a queue each take the core once, in the order they asked", async () => {
+    const a = surface(new World());
+    expect(await a.started).toBe(true);
+    const b = surface(new World());
+    await vi.waitFor(() => expect(waits()).toBe(1));
+    const c = surface(new World());
+    await vi.waitFor(() => expect(waits()).toBe(2));
+    const order: string[] = [];
+    void b.started.then((ok) => order.push(`b:${ok}`));
+    void c.started.then((ok) => order.push(`c:${ok}`));
+    a.dispose();
+    expect(await b.started).toBe(true);
+    await new Promise((done) => setTimeout(done, 20));
+    expect(order).toEqual(["b:true"]);
+    expect(c.diagnostics().started).toBe(false);
+    b.dispose();
+    expect(await c.started).toBe(true);
+    expect(order).toEqual(["b:true", "c:true"]);
+    expect(waits()).toBe(2); // once a surface, however often it was refused
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it("says once, by the ABI's name for the status, that a frame was not drawn, and nothing for a frame drawn", async () => {
+    // A presenter that begins the core's frame again after its plan: `execute_frame` then finds no planned frame.
+    const statuses: number[] = [];
+    removers.push(
+      registerPresenter(() => (context) => ({ frame: () => void context.host.beginFrame(context.host.capacities, context.host.settings) })),
+      registerFrameStats(() => () => ({ frame: (_out, _summary, status) => void statuses.push(status) })),
+    );
+    const world = new World();
+    const s = surface(world);
+    expect(await s.started).toBe(true);
+    for (let i = 0; i < 3; i++) {
+      s.sync(world);
+      s.render(world);
+    }
+    expect(statuses).toEqual([STATUS_NOT_READY, STATUS_NOT_READY, STATUS_NOT_READY]);
+    expect(error.mock.calls.map((c) => c[0])).toEqual([`[myco] the core frame was not drawn: execute_frame returned NotReady (status ${STATUS_NOT_READY}). Said once for this status on this surface.`]);
+  });
 });
+
+/** How many times a surface said it waits for the core. */
+function waits(): number {
+  return warn.mock.calls.filter((c) => c[0] === WAITS).length;
+}
