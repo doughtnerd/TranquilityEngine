@@ -1,4 +1,4 @@
-The reference harness, the core frame against Babylon's (task F6): 2026-12-26T12:46:42.366Z
+The reference harness, the core frame against Babylon's (task F6): 2026-12-26T15:24:21.783Z
 sample shadows3d; build C:\Users\chris\AppData\Local\Temp\claude\s\888978596943\scratchpad\exp-shadows3d; browser msedge 159.0.4402.78; page 1280x720
 held: the default World starts paused (bootstrap.worlds[0].timeScale 0): Time.time is 0 in every frame
 arms: babylon 2 load(s), Graphics.quality Low, renderCore extraction=false casterFeed=false cascades=false frame=false worker=false; core 2 load(s), Graphics.quality Low, renderCore extraction=false casterFeed=false cascades=false frame=true worker=false

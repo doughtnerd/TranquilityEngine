@@ -1,4 +1,4 @@
-Drawn texels (red channel not 1) of the point light's +X face and the spot light's map, each side, each step (after C19; shadows3d fixture, load 0)
+Drawn texels (red channel not 1) of the point light's +X face and the spot light's map, each side, each step (after C21; shadows3d fixture, load 0)
 columns: station, capture, +X face Babylon, +X face core, spot map Babylon, spot map core (the layer's state in brackets)
 scene            capture-0 babylon:0(left)  core:2929(left)  babylon:0(left)  core:4619(left)
 scene            capture-1 babylon:0(left)  core:2929(left)  babylon:0(left)  core:4619(left)
