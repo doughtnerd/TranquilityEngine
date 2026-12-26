@@ -361,7 +361,9 @@ fn assert_scenes_equal(a: &mut Core, b: &mut Core, settings: &FrameSettings, wha
 #[test]
 fn merged_runs_of_random_edits_apply_to_the_scene_of_every_packet_applied_in_order() {
     let (mut merges, mut recreated, mut whole_older, mut runs_merged) = (0u32, 0, 0, 0);
-    for seed in [1u64, 2, 3, 4, 5, 6] {
+    // (seeds 7 and 8 since layout revision 11: its batch, mesh and material columns draw more of each seed's numbers,
+    // which moved the runs, and six seeds no longer opened more than three runs on a packet with a whole table)
+    for seed in [1u64, 2, 3, 4, 5, 6, 7, 8] {
         let mut page = Page::new(seed);
         let merges_before = merges;
         let mut each = core();
