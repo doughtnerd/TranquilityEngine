@@ -97,7 +97,33 @@ describe("the core frame's surface (seam T12)", () => {
     expect(error).not.toHaveBeenCalled();
   });
 
-  it("draws nothing yet and says so once for the surface", async () => {
+  it("writes where the frame's CPU time went and the drawing buffer's size into Graphics.frameStats", async () => {
+    // A clock the hooks move: 2 ms in a row writer's sync, 5 in its write (inside the plan), 3 in the presenter's frame
+    // (after the plan, with the passes), 16 between frames.
+    let t = 1000;
+    vi.spyOn(performance, "now").mockImplementation(() => t);
+    removers.push(
+      registerRowWriter(() => () => ({ sync: () => void (t += 2), write: () => void (t += 5) })),
+      registerPresenter(() => () => ({ frame: () => void (t += 3) })),
+    );
+    const world = new World();
+    const s = surface(world);
+    await s.started;
+    const stats = Graphics._frameStats;
+    const before = { ...stats };
+    removers.push(() => Object.assign(Graphics._frameStats, before));
+    for (let i = 0; i < 2; i++) {
+      s.sync(world);
+      s.render(world);
+      t += 16;
+    }
+    expect([stats.syncMs, stats.prepareMs, stats.passesMs, stats.submitMs, stats.cpuMs, stats.frameMs]).toEqual([2, 5, 3, 0, 10, 26]);
+    const canvas = (document as unknown as { createElement(): { width: number; height: number } }).createElement();
+    expect(canvas.width).toBeGreaterThan(0);
+    expect([stats.internalWidth, stats.internalHeight, stats.outputWidth, stats.outputHeight, stats.scale]).toEqual([canvas.width, canvas.height, canvas.width, canvas.height, 1]);
+  });
+
+  it("draws no geometry yet and says so once for the surface", async () => {
     const world = new World();
     const s = surface(world);
     await s.started;
@@ -105,7 +131,7 @@ describe("the core frame's surface (seam T12)", () => {
       s.sync(world);
       s.render(world);
     }
-    const said = warn.mock.calls.filter((c) => String(c[0]).includes("the core frame draws nothing yet"));
+    const said = warn.mock.calls.filter((c) => String(c[0]).includes("the core frame draws no geometry yet"));
     expect(said).toHaveLength(1);
   });
 

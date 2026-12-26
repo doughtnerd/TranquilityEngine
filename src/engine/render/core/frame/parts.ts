@@ -12,6 +12,7 @@
 import { registerFrameStats, registerPresenter, registerRowWriter, registerWarmWait } from "./hooks";
 
 registerRowWriter(() => import("./worldRows").then((m) => m.worldRows)); // F3
+registerRowWriter(() => import("./materialRows").then((m) => m.materialRows)); // C15: before the World's rows, whose runs it fills
 registerRowWriter(() => import("./lightRows").then((m) => m.lightRows)); // F4
 registerPresenter(() => import("./present").then((m) => m.presenter)); // D23
 registerFrameStats(() => import("./frameStats").then((m) => m.frameStats)); // C9

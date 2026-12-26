@@ -13,6 +13,7 @@ import { MeshRenderer } from "../../meshRenderer";
 import {
   BATCH_FLAGS,
   DRAWABLE,
+  MATERIAL,
   DRAWABLE_FLAGS,
   GEOMETRY_TARGETS,
   PASS,
@@ -61,7 +62,7 @@ beforeEach(async () => {
   tier = Graphics.quality;
   Graphics._apply("High");
   Assets.clearSources();
-  Assets.addSource(Assets.fromObject({ "s.json": { format: "myco.scene@1", nodes: [] } }));
+  Assets.addSource(Assets.fromObject({ "s.json": { format: "myco.scene@1", nodes: [] }, "red.material.json": { format: "myco.material@1", shader: "lit", color: "#ff0000", metalness: 0.25 } }));
   await Engine.create({ headless: true });
   await SceneManager.load("s.json");
   // The F3 writer is the engine's registration (`parts.ts`, imported above as the engine imports it); this one keeps
@@ -173,6 +174,14 @@ describe("the World's rows on the core frame (task F3)", () => {
       expect(d.matCount[row]).toBe(1);
       expect([d.world[row * 16 + 12], d.world[row * 16 + 13], d.world[row * 16 + 14]]).toEqual([x, 0, z]);
     }
+    // The material rows a drawable names hold their material's surface (the material writer, C15, fills the rows the
+    // World's rows make): the sphere's "red" file, and the cubes' default surface (white, dielectric).
+    const mat = host!.table(MATERIAL);
+    const red = d.matFirst[rowOf(c)]!, plain = d.matFirst[rowOf(a)]!;
+    expect(Array.from(mat.baseColor.subarray(red * 4, red * 4 + 4))).toEqual([1, 0, 0, 1]);
+    expect(mat.metallic[red]).toBeCloseTo(0.25, 6);
+    expect(Array.from(mat.baseColor.subarray(plain * 4, plain * 4 + 4))).toEqual([1, 1, 1, 1]);
+    expect(mat.metallic[plain]).toBe(0);
     expect(d.levelBatch[rowOf(a) * 8]).toBe(d.levelBatch[rowOf(b) * 8]);
     expect(d.levelBatch[rowOf(a) * 8]).not.toBe(d.levelBatch[rowOf(c) * 8]);
 

@@ -62,6 +62,7 @@ import {
 } from "../abi";
 import type { CoreHost, FrameCapacities, FrameInputs } from "../CoreHost";
 import { DRAWABLE_LEVELS, HANDLE_INDEX_MASK, NO_VIS_SLOT } from "../MeshWriter";
+import { materialRunsOf } from "./materialRows";
 import type { CoreFrameContext, RowWriter, RowWriterFactory } from "./hooks";
 import { LodRows } from "./lodRows";
 import { fillVertices, vertexFloats, vertexLayout } from "./meshBytes";
@@ -553,6 +554,7 @@ class WorldRows implements RowWriter {
   private dropRun(run: MaterialRun): void {
     if (this.runs.get(run.key) !== run) return;
     this.runs.delete(run.key);
+    if (run.handles.length) materialRunsOf(this.host).runFreed(run.handles); // the material writer forgets the rows (C15)
     for (let i = 0; i < run.handles.length; i++) this.host.free(MATERIAL.id, run.handles[i]!);
     this.materialsHeld -= run.handles.length;
     run.handles = NO_RUN;
@@ -627,6 +629,7 @@ class WorldRows implements RowWriter {
         if (kind !== MATERIAL_SURFACE_TRANSPARENT) flags |= MATERIAL_FLAGS.CASTS;
         w.writeMaterial(run.handles[j]!, kind, flags, kind === MATERIAL_SURFACE_CUTOUT ? (surface.alphaCutoff ?? 0.5) : 0, 0, NO_UV_TRANSFORM, 1);
       }
+      materialRunsOf(host).runMade(run.handles, run.surfaces, run.paths); // the surface columns of the same rows (C15)
     }
     list.length = kept;
   }

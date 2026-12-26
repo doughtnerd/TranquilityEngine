@@ -28,8 +28,10 @@
  * present surface, then the frame stats (`hooks.ts` says each step). A frame `execute_frame` did not draw (a status
  * that is a failure) is said once a status for the surface's life, by the ABI's name for it; a frame the device is not
  * there for (attaching, lost and being recovered) says nothing. Each thing the World holds that the core frame
- * does not draw yet is said once on the console, naming its task (`cannotDraw.ts`). **Seam T12:** until the tasks of
- * CM1 land the core frame draws nothing; the surface says so once on the console.
+ * does not draw yet is said once on the console, naming its task (`cannotDraw.ts`). Until the geometry and colour
+ * passes land (CM1, waves 3 and 4) the frame is the cleared scene colour, tone-mapped and presented; the surface says
+ * so once on the console. The surface also writes its own part of `Graphics.frameStats`: where the frame's CPU time
+ * went (sync, the plan, the passes) and the drawing buffer's size.
  *
  * **Diagnostics** are the engine's facts for the core frame: started, the tier as applied, the draws part's answer, the
  * device's report, each render feature's own part, and the core frame's own (`features.coreFrame`): the GPU memory
@@ -147,8 +149,12 @@ export class CoreSurface implements RenderSurface {
   private draws: DrawsPart | null = null;
   /** The parts whose throw was already said (`said`). */
   private readonly partsSaid = new Set<object>();
-  /** "The core frame draws nothing yet" was said for this surface (seam T12). */
+  /** "The core frame draws no geometry yet" was said for this surface. */
   private nothingSaid = false;
+  /** This frame's `sync`: when it began (-1 before the first), what it took, and the time since the frame before's. */
+  private syncBegan = -1;
+  private syncMs = 0;
+  private frameMs = 0;
   /** The `execute_frame` statuses already said for this surface (`frameFailed`). */
   private readonly failuresSaid = new Set<number>();
   /** The ABI's statuses by code, as the console names them (`statusNamesOf`); made when the surface starts. */
@@ -447,6 +453,7 @@ export class CoreSurface implements RenderSurface {
   sync(world: World): void {
     this.claim(world);
     if (!this.host || !this.attached) return;
+    const began = performance.now();
     if (Graphics._version !== this.appliedQuality) this.applyQuality();
     this.scan?.sync(world);
     this.features?.sync(world);
@@ -459,6 +466,9 @@ export class CoreSurface implements RenderSurface {
         this.said(w, "row writer's sync", err);
       }
     }
+    this.frameMs = this.syncBegan >= 0 ? began - this.syncBegan : 0;
+    this.syncBegan = began;
+    this.syncMs = performance.now() - began;
   }
 
   render(world: World): void {
@@ -467,7 +477,7 @@ export class CoreSurface implements RenderSurface {
     if (!host || !this.attached) return;
     if (!this.nothingSaid) {
       this.nothingSaid = true;
-      console.warn("[myco] Graphics.renderCore.frame is on: the core frame draws nothing yet (its passes come with the tasks of milestone CM1); this World's canvas stays blank.");
+      console.warn("[myco] Graphics.renderCore.frame is on: the core frame draws no geometry yet (its geometry and colour passes come with the tasks of milestone CM1); this World's canvas shows the cleared frame.");
     }
     const clock = this.clock, time = world.time, origin = renderSpace(world).frame;
     clock.frame = time.frameCount;
@@ -476,8 +486,10 @@ export class CoreSurface implements RenderSurface {
     clock.origin[0] = origin.x;
     clock.origin[1] = origin.y;
     clock.origin[2] = origin.z;
+    const renderBegan = performance.now();
     this.features?.beforeFrame();
     const summary = host.frame(clock);
+    const planned = performance.now();
     const presenter = this.presenter;
     if (presenter?.frame && !summary.refused) {
       try {
@@ -496,6 +508,20 @@ export class CoreSurface implements RenderSurface {
         this.said(stats, "frame stats'", err);
       }
     }
+    if (summary.refused) return; // a refused frame leaves the stats as they were
+    // The surface's own keys (Babylon's frame fills the same, `BabylonRenderer.ts`): where this frame's CPU time went
+    // and what it drew into. The plan is "prepare"; the presenter and `execute_frame` (which submits) are "passes".
+    const s = Graphics._frameStats, now = performance.now();
+    s.syncMs = this.syncMs;
+    s.syncParts = "";
+    s.prepareMs = planned - renderBegan;
+    s.passesMs = now - planned;
+    s.submitMs = 0;
+    s.cpuMs = this.syncMs + (now - renderBegan);
+    s.frameMs = this.frameMs;
+    s.internalWidth = s.outputWidth = this.bufferWidth;
+    s.internalHeight = s.outputHeight = this.bufferHeight;
+    s.scale = 1;
   }
 
   /** `execute_frame` answered `status`, not OK: said once a status, unless the device is attaching or being recovered. */
