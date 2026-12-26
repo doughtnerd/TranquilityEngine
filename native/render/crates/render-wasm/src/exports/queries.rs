@@ -21,22 +21,28 @@
 use std::cell::RefCell;
 
 use render_abi::tables::mesh_flags;
-use render_abi::{Drawable, Mesh, Submesh, View};
+use render_abi::{Capacities, Drawable, Error, Mesh, Status, Submesh, View};
+use render_core::results;
 use render_core::scene::{self, SceneState};
-use render_plan::query::store::GeometryStore;
+use render_plan::query::store::{interleaved_bytes, GeometryStore};
 use render_plan::query::{self, DownGrid, QueryRay, QueryRect, RayHit, Scene, DOWN_BYTES_PER_RAY};
 
 use crate::{with, Instance};
 
-/// Where `mesh_alloc` put a mesh's room: its handle, the address, the vertex and index bytes, the vertex layout.
+/// Where `mesh_alloc` put a mesh's room: its handle, the address, the vertex and index bytes, and `mesh_alloc`'s
+/// whole `layout` word (the vertex layout in the low 16 bits, the stream bits in the high 16; R108).
 #[derive(Clone, Copy, Debug, Default)]
 struct Room {
     mesh: u32,
     at: usize,
     vertex_bytes: u32,
     index_bytes: u32,
-    layout: u16,
+    layout: u32,
 }
+
+/// The error ring's severity of a CPU copy refused (as the stages' errors: a thing the host asked for and did not
+/// get, the frame goes on).
+const ERROR_SEVERITY_COPY: u8 = 1;
 
 #[derive(Default)]
 struct Picking {
@@ -80,7 +86,7 @@ pub(crate) fn mesh_allocated(
                 at: at as usize,
                 vertex_bytes,
                 index_bytes,
-                layout: layout as u16,
+                layout,
             }
         };
     });
@@ -88,6 +94,13 @@ pub(crate) fn mesh_allocated(
 
 /// Called by `mesh_commit` before the passes take mesh `mesh`'s bytes: keeps a copy when the mesh row has
 /// `HAS_CPU_COPY`, drops the copy when it has not. Nothing for a mesh with no room allocated under that handle.
+///
+/// The copy is of the interleaved vertices only (`interleaved_bytes`, the function the page's module uses too): the
+/// streams after them (R108) hold no position. A copy the store refuses (bytes that are not whole vertices, indices
+/// or triangles, an index past the last vertex, memory) is said on the **error ring**, as the core says a refused
+/// argument elsewhere (`frame_begin`'s counts): one `Error` record, its code the status (`BadArgument` or
+/// `MemoryRefused`), its argument the mesh's handle. `mesh_commit` returns nothing, and the queries then answer for
+/// the mesh on its box (`RAY_HIT_BOX`), which the host can tell from a triangle hit, so the record says why.
 pub(crate) fn mesh_committing(instance: &mut Instance, mesh: u32) {
     let row = (mesh & query::store::INDEX_MASK) as usize;
     let s = &mut instance.core.scene;
@@ -98,33 +111,73 @@ pub(crate) fn mesh_committing(instance: &mut Instance, mesh: u32) {
     let (Some(&flags), Some(&format)) = (flags.get(row), format.get(row)) else {
         return;
     };
-    PICKING.with(|p| {
+    let refused = PICKING.with(|p| {
         let p = &mut *p.borrow_mut();
         let Some(room) = p.rooms.get_mut(row) else {
-            return;
+            return Status::Ok;
         };
         let taken = core::mem::take(room);
         if taken.mesh != mesh || taken.at == 0 {
-            return;
+            return Status::Ok;
         }
         if flags & mesh_flags::HAS_CPU_COPY == 0 {
             p.store.forget(mesh);
-            return;
+            return Status::Ok;
         }
+        // the interleaved vertices only: a mesh's streams after them hold no position
+        let Some(interleaved) = interleaved_bytes(taken.layout, taken.vertex_bytes) else {
+            // a word the core's geometry took and the shared rule does not: keep nothing for the handle
+            p.store.forget(mesh);
+            return Status::BadArgument;
+        };
         // SAFETY: `mesh_alloc` returned this room for this handle and nothing has given it back (the passes do so
         // at the commit this runs before): `vertex_bytes`, then `index_bytes` from the next 4-byte boundary.
+        // `interleaved` is at most `vertex_bytes`.
         let (vertex, index) = unsafe {
             let at = taken.at as *const u8;
             (
-                core::slice::from_raw_parts(at, taken.vertex_bytes as usize),
+                core::slice::from_raw_parts(at, interleaved as usize),
                 core::slice::from_raw_parts(
                     at.add(padded(taken.vertex_bytes)),
                     taken.index_bytes as usize,
                 ),
             )
         };
-        let _ = p.store.keep(mesh, taken.layout, vertex, format, index);
+        p.store.keep(mesh, taken.layout as u16, vertex, format, index)
     });
+    if !refused.is_ok() {
+        let frame = &mut instance.core.frame;
+        // the ring is made once, on the first frame or here (its size is the configuration's, not the capacities')
+        if results::reserve(&mut frame.results, &Capacities::default()).is_ok() {
+            frame.results.push_error(&Error {
+                severity: ERROR_SEVERITY_COPY,
+                code: refused as u16,
+                text_id: 0,
+                arg: mesh,
+            });
+        }
+    }
+}
+
+/// Called by `mesh_free` (task D24): mesh `mesh`'s CPU copy and the room `mesh_alloc` made for it (allocated and
+/// not committed) forgotten, as the page's module does, so a World that streams meshes out gives their positions
+/// and indices back. Whether either was held for that handle. A row handed out again under a new handle has no copy
+/// until one is kept for that handle (the store answers by handle, and a query checks the mesh row's generation).
+pub(crate) fn mesh_freed(mesh: u32) -> bool {
+    let row = (mesh & query::store::INDEX_MASK) as usize;
+    PICKING.with(|p| {
+        let p = &mut *p.borrow_mut();
+        let mut held = false;
+        if let Some(room) = p.rooms.get_mut(row) {
+            if room.mesh == mesh && mesh != 0 {
+                *room = Room::default();
+                held = true;
+            }
+        }
+        held |= p.store.get(mesh).is_some();
+        p.store.forget(mesh);
+        held
+    })
 }
 
 /// Called by `core_dispose`: drops every kept copy and every remembered room.
