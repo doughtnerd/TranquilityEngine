@@ -810,8 +810,25 @@ Human-days are estimates of a person's time, not agent time.
   sampled as whatever it held (a new texture reads as shadow): **in C18** (a layer never drawn reads as lit).
   `passes_after_shadows` hard-codes the scene modules' pass count (a module that adds a pass makes the graph refuse
   a frame; `forget_all` keeps the cache right): carried.
+- **The smoke spec after R1: 9 of 9** (2.2 min): the page path's lost-device case passes again.
+- **The shadow fixture after R1** (`cm2-data/report-shadows3d.txt`; drawn texels of the point light's +X face and
+  the spot map at every step, each side: `cm2-data/shadows3d-local-map-texels.txt`). **A correction to the entry
+  above:** the core's +X face is not empty; a scratch script of the coordinator's mislabelled the sides. What the
+  files say:
+  - **When both sides draw a local map in the armed frame, it is equal bit for bit** (the `drawn` step: 2,929 and
+    4,619 drawn texels each side; the spot map at every moving step; both at `settled`).
+  - **At the first station Babylon's point face and spot map hold nothing** (0 drawn texels, "left") and the core's
+    hold their casters: Babylon has not drawn the maps of lights whose reach is out of the view until the sequence
+    touches them. Either Babylon skips such a light's map (then the core draws maps Babylon saves: a cost to match)
+    or the harness reads Babylon's texture before its first draw. To C19.
+  - **A mover in a point face:** at `enter` Babylon redraws the face with the mover (2,886 texels) and the core
+    restores it without (2,500); at the moving steps Babylon's face reads 2,500 ("redrawn, movers drawn over it")
+    and the core's 2,792 to 2,874 ("restored", the mover over it). One of the two reads is a frame apart from the
+    other, or Babylon's read is its cache cube; and at `enter` the core draws no mover into the face. To C19, with
+    the question put exactly: in the frame a mover first moves, is its shadow in the core's point face?
+  - At `still` the core's spot map is redrawn and its point face restored one armed frame after Babylon left them.
 - **Running:** G1 (the graph's pass limit), C18 (plain directional maps, the view-side caster rule of R92, a spot
-  light with no range), the full smoke spec and the shadow fixture after R1.
+  light with no range).
 
 ## Lessons
 
