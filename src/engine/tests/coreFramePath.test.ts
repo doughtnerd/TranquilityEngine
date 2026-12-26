@@ -150,9 +150,10 @@ describe("the core frame's code path (ADR 0834)", () => {
   });
 
   it("nothing the core frame's surface loads, statically or on demand, imports Babylon or the Babylon backend", () => {
-    const entry = join(root, "engine/render/core/frame/CoreSurface.ts");
-    const seen = new Set<string>([entry]);
-    const queue = [entry];
+    // Two entries: the surface, and the parts the place a surface is chosen registers (`frame/parts.ts`).
+    const entries = [join(root, "engine/render/core/frame/CoreSurface.ts"), join(root, "engine/render/core/frame/parts.ts")];
+    const seen = new Set<string>(entries);
+    const queue = [...entries];
     const offenders: string[] = [];
     while (queue.length) {
       const file = queue.pop()!;
@@ -168,7 +169,7 @@ describe("the core frame's code path (ADR 0834)", () => {
       }
     }
     // The walk reaches what the surface loads on demand: the core's host and module, the device's owner, the hooks.
-    for (const module of ["engine/render/core/CoreHost.ts", "engine/render/core/CoreMemory.ts", "engine/render/core/gpu/DeviceOwner.ts", "engine/render/core/frame/hooks.ts"]) {
+    for (const module of ["engine/render/core/CoreHost.ts", "engine/render/core/CoreMemory.ts", "engine/render/core/gpu/DeviceOwner.ts", "engine/render/core/frame/hooks.ts", "engine/render/core/frame/lightRows.ts", "engine/render/core/frame/warmWait.ts"]) {
       expect([...seen].map(rel)).toContain(module);
     }
     expect(offenders).toEqual([]);

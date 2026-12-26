@@ -9,8 +9,10 @@
  * {@link CoreFrameContext}; the part it returns is that surface's for its life. A slot left empty is a no-op: the surface
  * does what the slot's comment says it does without it.
  *
- * **A task's registration is one line** in the list at the bottom of this file, which the coordinator adds at the
- * task's merge, for example `registerRowWriter(() => import("./worldRows").then((m) => m.worldRows)); // F3`.
+ * **A task's registration is one line** in `parts.ts`, which the coordinator adds at the task's merge, for example
+ * `registerRowWriter(() => import("./worldRows").then((m) => m.worldRows)); // F3`. `parts.ts` is imported where a
+ * World's surface is chosen (`render/createRenderSurface.ts`), not here: this file holds the slots and registers
+ * nothing, so a unit test of the surface or of one part fills them itself.
  *
  * **When each runs**, in a frame of a surface that has started (`CoreSurface.ts`):
  *
@@ -223,10 +225,3 @@ export function coreFrameHooks(): CoreFrameHooks {
   return { rowWriters: [...rowWriters], ...single };
 }
 
-// --- The tasks' registrations: one line each, added by the coordinator at the task's merge --------------------------
-// registerRowWriter(() => import("./worldRows").then((m) => m.worldRows)); // F3
-registerRowWriter(() => import("./lightRows").then((m) => m.lightRows)); // F4
-// registerPresenter(() => import("./present").then((m) => m.presenter)); // D23
-// registerFrameStats(() => import("./frameStats").then((m) => m.frameStats)); // C9
-registerWarmWait(() => import("./warmWait").then((m) => m.warmWait)); // C4b
-// registerDraws(() => import("../DrawLog").then((m) => m.draws)); // F10

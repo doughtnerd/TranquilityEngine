@@ -9,6 +9,7 @@ import type { WorldKind } from "../core/World";
 import { BabylonSurface } from "./babylon/BabylonSurface";
 import { renderCoreSwitches } from "./core/flags";
 import { CoreSurface } from "./core/frame/CoreSurface";
+import "./core/frame/parts";
 import type { RenderSurface } from "./RenderSurface";
 
 /**

@@ -1,0 +1,19 @@
+/**
+ * @internal The core frame's parts, registered (ADR 0834; `hooks.ts`): one line a task, added by the coordinator at
+ * the task's merge. Each line fills a slot of `hooks.ts` with a source that imports the task's own module on demand,
+ * so a part's code loads when a core frame's surface starts and never while `Graphics.renderCore.frame` is off.
+ *
+ * **Imported by `render/createRenderSurface.ts`, the one place a World's surface is chosen**, and by nothing else:
+ * the surface (`CoreSurface.ts`) is the mechanism that calls whatever the slots hold, and this file is the engine's
+ * choice of what they hold. A unit test of the surface or of one part fills the slots itself.
+ *
+ * Imports only `hooks.ts`.
+ */
+import { registerFrameStats, registerRowWriter, registerWarmWait } from "./hooks";
+
+// registerRowWriter(() => import("./worldRows").then((m) => m.worldRows)); // F3
+registerRowWriter(() => import("./lightRows").then((m) => m.lightRows)); // F4
+// registerPresenter(() => import("./present").then((m) => m.presenter)); // D23
+registerFrameStats(() => import("./frameStats").then((m) => m.frameStats)); // C9
+registerWarmWait(() => import("./warmWait").then((m) => m.warmWait)); // C4b
+// registerDraws(() => import("../DrawLog").then((m) => m.draws)); // F10

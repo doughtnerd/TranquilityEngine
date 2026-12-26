@@ -7,7 +7,7 @@ import { World } from "../../../core/World";
 import { Graphics } from "../../Graphics";
 import { STATUS_NOT_READY, STATUS_OK } from "../abi";
 import { CoreSurface } from "./CoreSurface";
-import { registerDraws, registerFrameStats, registerPresenter, registerRowWriter, type RowWriter } from "./hooks";
+import { registerDraws, registerFrameStats, registerPresenter, registerRowWriter, registerWarmWait, type RowWriter } from "./hooks";
 
 /** The console's line for a surface that waits for the core (the coordinator's browser spec matches on it). */
 const WAITS = "[myco] Graphics.renderCore.frame is on, and another World's surface has the render core: a page has one core frame, so this World waits for it and starts when that surface is disposed.";
@@ -165,18 +165,29 @@ describe("the core frame's surface (seam T12)", () => {
     expect(error).toHaveBeenCalledTimes(1);
   });
 
-  it("answers the loading screen's waits from the warm-up wait (C4b): a set with no keys at once, a load by its deadline, no wait for unchanged settings", async () => {
-    const world = new World("runtime", {}, { name: "warm" });
-    const s = surface(world);
-    expect(await s.started).toBe(true);
+  it("waits for the warm-up wait's answers, and for none with the slot empty", async () => {
+    const world = new World();
+    const empty = surface(world);
+    await empty.warmUp({} as never);
+    await empty.loadReadiness(world, () => {}, Date.now() + 1000);
+    expect(empty.settingsReadiness(world, Date.now())).toBeNull();
+    empty.dispose();
+
+    const asked: string[] = [];
+    removers.push(
+      registerWarmWait(() => () => ({
+        warmUp: async () => void asked.push("warmUp"),
+        loadReadiness: async () => void asked.push("loadReadiness"),
+        activationReadiness: async () => void asked.push("activationReadiness"),
+        settingsReadiness: () => (asked.push("settingsReadiness"), Promise.resolve()),
+      })),
+    );
+    const s = surface(new World());
     await s.warmUp({} as never);
-    s.sync(world);
-    s.render(world);
-    let reported = 0;
-    await s.loadReadiness(world, () => void reported++, Date.now() + 300);
-    await s.activationReadiness(world, Date.now() + 300);
-    expect(s.settingsReadiness(world, Date.now())).toBeNull();
-    expect(error).not.toHaveBeenCalled();
+    await s.loadReadiness(world, () => {}, 0);
+    await s.activationReadiness(world, 0);
+    await s.settingsReadiness(world, 0);
+    expect(asked).toEqual(["warmUp", "loadReadiness", "activationReadiness", "settingsReadiness"]);
   });
 
   it("refuses a second registration of a one-part slot", () => {
