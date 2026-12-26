@@ -86,8 +86,25 @@ const COLOUR_TARGETS: [&str; 5] = [
     names::GBUFFER_REFLECTIVITY,
     names::GBUFFER_ALBEDO,
 ];
-/// What the colour targets are cleared to: zero, as Babylon's geometry renderer clears its textures.
+/// What the colour targets but the view depth are cleared to: zero, as Babylon's geometry renderer clears its textures.
 const CLEAR_COLOUR: [f64; 4] = [0.0; 4];
+
+/// What `gbuffer.view_depth` is cleared to: the far plane of the views the pass draws (`View.far`, "far plane
+/// distance", metres: the hot view column `render_plan` writes from the view request's `far`, which
+/// `frame/viewRows.ts` takes from the camera; the view's matrices carry it only implicitly), as Babylon's geometry
+/// renderer clears its depth texture to the camera's `maxZ` (the engine's patch for ADR 0075: a screen-space effect must
+/// not read the background as nearest; `cameraRig.ts` sets `maxZ` to the camera's far). The targets are shared by the
+/// canvas's views and cleared once a frame (the ruling on where a view draws), so with views of different far planes
+/// the clear is the largest: a view with a nearer far plane then reads a background farther than its own far, which is
+/// still background. A far that is not a positive number is passed over; with none, the clear is 0 (the clear before).
+fn view_depth_clear(c: &Columns<'_>, views: &[ViewDraws]) -> [f64; 4] {
+    let far = views
+        .iter()
+        .filter_map(|drawn| c.view_far.get(drawn.view as usize).copied())
+        .filter(|far| far.is_finite() && *far > 0.0)
+        .fold(0.0f32, f32::max);
+    [f64::from(far), 0.0, 0.0, 0.0]
+}
 /// What the depth buffer is cleared to: the far plane (depth 0 to 1, tested less-or-equal).
 const CLEAR_DEPTH: f32 = 1.0;
 
@@ -353,6 +370,7 @@ struct Columns<'a> {
     view_matrix: &'a [[f32; 16]],
     view_jitter: &'a [[f32; 2]],
     view_prev_jitter: &'a [[f32; 2]],
+    view_far: &'a [f32],
     vis_mask: &'a [u32],
     range_batch: &'a [u32],
     range_first: &'a [u32],
@@ -444,6 +462,7 @@ fn columns(rows: &Rows) -> Columns<'_> {
             view_matrix: &views.column(View::view_matrix)[..view_rows],
             view_jitter: &views.column(View::jitter)[..view_rows],
             view_prev_jitter: &views.column(View::prev_jitter)[..view_rows],
+            view_far: &views.column(View::far)[..view_rows],
             vis_mask: drawables.column(Drawable::vis_mask),
             range_batch: ranges.column(PassRange::batch),
             range_first: ranges.column(PassRange::first),
@@ -783,8 +802,14 @@ pub fn setup(
         let format = names::format(name).unwrap_or(TextureFormat::Rgba16Float);
         builder.create(name, TextureDecl::surface(format));
     }
+    let view_depth = view_depth_clear(&c, &state.view_draws);
     for name in COLOUR_TARGETS {
-        builder.colour(name, ColorLoad::Clear(CLEAR_COLOUR), true);
+        let clear = if name == names::GBUFFER_VIEW_DEPTH {
+            view_depth
+        } else {
+            CLEAR_COLOUR
+        };
+        builder.colour(name, ColorLoad::Clear(clear), true);
     }
     builder.depth(names::DEPTH, DepthLoad::Clear(CLEAR_DEPTH), true);
     builder.kind(PassKind::Geometry);

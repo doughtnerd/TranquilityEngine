@@ -56,13 +56,17 @@ pub fn at_x(x: f32) -> [f32; 16] {
 }
 
 /// A camera view: its rectangle (fractions from the bottom left), its planes (six of `a, b, c, d`, inside where
-/// `a·x + b·y + c·z + d ≥ 0`; zeros keep everything) and what targets it wants.
+/// `a·x + b·y + c·z + d ≥ 0`; zeros keep everything), what targets it wants and its far plane (metres).
 #[derive(Clone, Copy, Debug)]
 pub struct ViewRow {
     pub rect: [f32; 4],
     pub planes: [f32; 24],
     pub targets: u16,
+    pub far: f32,
 }
+
+/// The far plane of [`ViewRow::camera`].
+pub const FAR: f32 = 100.0;
 
 impl ViewRow {
     pub fn camera(rect: [f32; 4]) -> ViewRow {
@@ -70,6 +74,7 @@ impl ViewRow {
             rect,
             planes: [0.0; 24],
             targets: F1_TARGETS,
+            far: FAR,
         }
     }
 }
@@ -161,6 +166,7 @@ impl Host {
             self.put(VIEWS, View::projection.index(), row, identity);
             self.put(VIEWS, View::planes.index(), row, view.planes);
             self.put(VIEWS, View::geometry_targets.index(), row, view.targets);
+            self.put(VIEWS, View::far.index(), row, view.far);
             self.put(PASSES, Pass::kind.index(), row, pass_kind::GEOMETRY);
             self.put(PASSES, Pass::which.index(), row, 0u8);
             self.put(PASSES, Pass::flags.index(), row, 0u16);

@@ -104,6 +104,15 @@ fn each_frame_presents_once_with_one_draw_a_camera_shown_on_the_surface() {
             assert_eq!((draw.first, draw.count, draw.instance_count), (0, 3, 1));
             assert!(draw.index_format.is_none());
         }
+        // each camera's triangle in its own rectangle of the canvas, in pixels from the top left
+        let rects: Vec<_> = pass.draws.iter().map(|draw| (draw.viewport, draw.scissor)).collect();
+        assert_eq!(
+            rects,
+            [
+                (Some([0.0, 0.0, 320.0, 360.0, 0.0, 1.0]), Some([0, 0, 320, 360])),
+                (Some([320.0, 0.0, 320.0, 360.0, 0.0, 1.0]), Some([320, 0, 320, 360])),
+            ]
+        );
     }
     // after the tone map, last of the frame's passes
     let order: Vec<&str> = log.passes.iter().map(|pass| pass.label.as_str()).collect();
