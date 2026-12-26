@@ -1,13 +1,14 @@
 //! Task D11a′'s acceptance, the pass's half (`render-core/src/passes/tonemap.rs`), on the null device through the
 //! interface `render-wasm` uses (`frame::frame_begin`, `frame::plan`, `frame::execute_frame`): one full-screen draw a
 //! view that ends on a canvas, into the finish, reading the scene colour; skipped and counted while the pipeline is not
-//! ready; one pipeline, AgX's, asked for in `setup`; made again on a device that replaces the first. The shader's
-//! maths is `render-shader/tests/tonemap_oracle.rs`'s.
+//! ready; one pipeline a curve the views draw with (layout revision 9's `View.tone_curve`), asked for in `setup`; each
+//! view's exposure in its own slot of the uniform; made again on a device that replaces the first. The shader's maths
+//! is `render-shader/tests/tonemap_oracle.rs`'s.
 
 mod common;
 
 use common::cell;
-use render_abi::tables::pass_name;
+use render_abi::tables::{pass_name, tone_curve};
 use render_abi::View;
 use render_core::graph::names;
 use render_core::passes;
@@ -32,7 +33,8 @@ fn capacities() -> Capacities {
     }
 }
 
-/// One frame over `views`, with `exposure`, drawn on `device`: begin, the host's view rows, plan, execute.
+/// One frame over `views`, every one with the AgX curve and `exposure`, drawn on `device`: begin, the host's view
+/// rows, plan, execute.
 fn draw_frame(
     core: &mut Core,
     device: &mut NullDevice,
@@ -40,21 +42,32 @@ fn draw_frame(
     views: &[ViewRow],
     exposure: f32,
 ) {
+    let tones: Vec<(u8, f32)> = views.iter().map(|_| (tone_curve::AGX, exposure)).collect();
+    draw_frame_with(core, device, &capacities(), number, views, &tones);
+}
+
+/// One frame over `views`, each with its `(tone_curve, exposure)` of `tones`, at `capacities`.
+fn draw_frame_with(
+    core: &mut Core,
+    device: &mut NullDevice,
+    capacities: &Capacities,
+    number: u32,
+    views: &[ViewRow],
+    tones: &[(u8, f32)],
+) {
     let settings = FrameSettings {
         frame: number,
         view_count: views.len() as u16,
-        exposure,
         ..FrameSettings::default()
     };
-    assert_eq!(
-        frame::frame_begin(core, &capacities(), &settings),
-        Status::Ok
-    );
-    for (row, &(kind, rect)) in views.iter().enumerate() {
+    assert_eq!(frame::frame_begin(core, capacities, &settings), Status::Ok);
+    for (row, (&(kind, rect), &(curve, exposure))) in views.iter().zip(tones).enumerate() {
         // SAFETY: `cell` checks the row; each column is written with its own row type.
         unsafe {
             cell::<u8>(core, VIEWS, View::kind.index(), row).write(kind);
             cell::<[f32; 4]>(core, VIEWS, View::rect.index(), row).write(rect);
+            cell::<u8>(core, VIEWS, View::tone_curve.index(), row).write(curve);
+            cell::<f32>(core, VIEWS, View::exposure.index(), row).write(exposure);
         }
     }
     frame::plan(core);
@@ -165,20 +178,19 @@ fn each_draw_is_a_fullscreen_triangle_of_the_agx_pipeline_reading_the_scene_colo
     assert_eq!(pipelines.len(), 1);
     assert_eq!(pipelines[0].label, PIPELINE);
     assert_eq!(log.made_of(MadeKind::Shader).count(), 1);
-    // the uniform, written once a frame
+    // the uniform, a slot of 256 bytes a view of the capacities (4), each drawn view's written once a frame
     let values = log
         .made_of(MadeKind::Buffer)
         .find(|made| made.label == "tonemap/values/finish")
         .expect("the uniform buffer");
-    let writes: Vec<_> = log
+    let writes: Vec<(u64, u64)> = log
         .writes
         .iter()
         .filter(|write| write.buffer.0 == values.id)
+        .map(|write| (write.offset, write.bytes))
         .collect();
-    assert_eq!(writes.len(), 3);
-    assert!(writes
-        .iter()
-        .all(|write| (write.offset, write.bytes) == (0, 16)));
+    // frame 1 drew nothing (the pipeline pending), so wrote nothing; frames 2 and 3 the two views'
+    assert_eq!(writes, [(0, 16), (256, 16), (0, 16), (256, 16)]);
 }
 
 #[test]
@@ -393,4 +405,145 @@ fn the_module_of_each_key_is_the_shader_with_the_keys_curve_and_the_drawn_one_is
     // the drawn pipeline is AgX's (`each_draw_is_...` reads its label off the draws)
     let drawn = tonemap_passes(device.log()).last().unwrap().draws[0];
     assert_eq!(device.pipeline(drawn.pipeline).unwrap().label, PIPELINE);
+}
+
+/// Two cameras side by side, the left with AgX at exposure 1.3, the right with ACES at 0.5.
+const TWO_CURVES: [(u8, f32); 2] = [(tone_curve::AGX, 1.3), (tone_curve::ACES, 0.5)];
+
+#[test]
+fn two_cameras_with_two_curves_draw_each_with_its_own_pipeline_and_slot() {
+    let mut core = core_with_surface();
+    let mut device = NullDevice::new();
+    for number in 1..=3 {
+        draw_frame_with(
+            &mut core,
+            &mut device,
+            &capacities(),
+            number,
+            &SPLIT,
+            &TWO_CURVES,
+        );
+    }
+    let log = device.log();
+    // two pipelines, one a curve, of two modules, each made once
+    let mut made: Vec<&str> = log
+        .made_of(MadeKind::Pipeline)
+        .map(|made| made.label.as_str())
+        .collect();
+    made.sort_unstable();
+    assert_eq!(made, ["tonemap/aces/finish", PIPELINE]);
+    assert_eq!(log.made_of(MadeKind::Shader).count(), 2);
+    // each view drawn with its own curve's pipeline, in view-row order
+    let pass = *tonemap_passes(log).last().unwrap();
+    let drawn: Vec<&str> = pass
+        .draws
+        .iter()
+        .map(|draw| device.pipeline(draw.pipeline).unwrap().label.as_str())
+        .collect();
+    assert_eq!(drawn, [PIPELINE, "tonemap/aces/finish"]);
+    // the uniform binds 16 bytes at a dynamic offset: each view's exposure is written into its own slot
+    let values = log
+        .made_of(MadeKind::Buffer)
+        .find(|made| made.label == "tonemap/values/finish")
+        .unwrap();
+    let last_frame: Vec<(u64, u64)> = log
+        .writes
+        .iter()
+        .filter(|write| write.buffer.0 == values.id)
+        .map(|write| (write.offset, write.bytes))
+        .rev()
+        .take(2)
+        .collect();
+    assert_eq!(last_frame, [(256, 16), (0, 16)]);
+    for draw in &pass.draws {
+        let entries = device.bind_group(draw.bind_groups[0]).unwrap();
+        assert!(matches!(
+            entries[1].resource,
+            BindingResource::Buffer {
+                offset: 0,
+                size: 16,
+                ..
+            }
+        ));
+    }
+}
+
+#[test]
+fn a_camera_with_no_curve_draws_with_the_none_pipeline_and_a_switch_asks_for_the_new_curve() {
+    let mut core = core_with_surface();
+    let mut device = NullDevice::new();
+    let one = [SPLIT[0]];
+    // a row the host left: no curve (0), exposure 0, read as 1
+    for number in 1..=3 {
+        draw_frame_with(
+            &mut core,
+            &mut device,
+            &capacities(),
+            number,
+            &one,
+            &[(0, 0.0)],
+        );
+    }
+    let draw = tonemap_passes(device.log()).last().unwrap().draws[0];
+    assert_eq!(
+        device.pipeline(draw.pipeline).unwrap().label,
+        "tonemap/none/finish"
+    );
+    // the camera's curve becomes Neutral: asked for that frame, drawn from the next
+    let mut draws = Vec::new();
+    for number in 4..=5 {
+        draw_frame_with(
+            &mut core,
+            &mut device,
+            &capacities(),
+            number,
+            &one,
+            &[(tone_curve::NEUTRAL, 1.0)],
+        );
+        let pass = *tonemap_passes(device.log()).last().unwrap();
+        draws.push(
+            pass.draws
+                .iter()
+                .map(|d| device.pipeline(d.pipeline).unwrap().label.clone())
+                .collect::<Vec<_>>(),
+        );
+    }
+    assert_eq!(draws, [vec![], vec!["tonemap/neutral/finish".to_string()]]);
+}
+
+#[test]
+fn the_second_camera_is_drawn_when_the_capacities_hold_exactly_the_views() {
+    // two views of a capacity of two: each view's commands fit, the first's as the second's
+    let tight = Capacities {
+        views: 2,
+        ..Capacities::default()
+    };
+    let mut core = core_with_surface();
+    let mut device = NullDevice::new();
+    for number in 1..=3 {
+        draw_frame_with(&mut core, &mut device, &tight, number, &SPLIT, &TWO_CURVES);
+    }
+    assert_eq!(tonemap_passes(device.log()).last().unwrap().draws.len(), 2);
+    // and a third view on a capacity grown to three gets a slot of the buffer made again for it
+    let three = Capacities {
+        views: 3,
+        ..Capacities::default()
+    };
+    let views: [ViewRow; 3] = [
+        (0, [0.0, 0.0, 0.25, 1.0]),
+        (0, [0.25, 0.0, 0.25, 1.0]),
+        (0, [0.5, 0.0, 0.5, 1.0]),
+    ];
+    let tones = [TWO_CURVES[0], TWO_CURVES[1], TWO_CURVES[0]];
+    for number in 4..=5 {
+        draw_frame_with(&mut core, &mut device, &three, number, &views, &tones);
+    }
+    let log = device.log();
+    assert_eq!(tonemap_passes(log).last().unwrap().draws.len(), 3);
+    let buffers: Vec<u32> = log
+        .made_of(MadeKind::Buffer)
+        .filter(|made| made.label == "tonemap/values/finish")
+        .map(|made| made.id)
+        .collect();
+    assert_eq!(buffers.len(), 2, "a buffer of two slots, then one of three");
 }

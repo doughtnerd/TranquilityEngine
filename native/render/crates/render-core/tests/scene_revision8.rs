@@ -31,7 +31,11 @@ fn the_material_surface_columns_are_held_written_and_read_by_the_stages() {
     assert_eq!(begin(&mut core, &capacities(), 1), Status::Ok);
     // every column of the table, revision 8's included, is where the layout rule puts it at the table's capacity
     let desc = &FAMILY.tables[MATERIAL as usize - 1];
-    assert_eq!(desc.columns.len(), 23);
+    assert_eq!(
+        desc.columns.len(),
+        24,
+        "revision 8's 23 and revision 9's uv_rotation"
+    );
     let rows = scene::capacity(&core.scene, MATERIAL);
     let first = scene::column_ptr(&mut core.scene, MATERIAL, 0) as usize;
     for column in [Material::base_color.index(), Material::reactive.index()] {
@@ -213,7 +217,11 @@ fn the_view_columns_are_held_written_and_read_by_the_stages() {
     let mut core = core();
     assert_eq!(begin(&mut core, &capacities(), 1), Status::Ok);
     let desc = &FAMILY.tables[VIEW as usize - 1];
-    assert_eq!(desc.columns.len(), 30);
+    assert_eq!(
+        desc.columns.len(),
+        32,
+        "revision 8's 30 and revision 9's tone_curve and exposure"
+    );
     let rows = scene::capacity(&core.scene, VIEW);
     let first = scene::column_ptr(&mut core.scene, VIEW, 0) as usize;
     let at =
