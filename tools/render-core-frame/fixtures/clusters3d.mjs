@@ -278,11 +278,21 @@ export function instances() {
 export const FLOOR = Object.freeze({ position: [0, 0, 32], scale: [6, 1, 10] });
 
 /** The scene file's JSON. */
+/**
+ * A node holding only an empty `LODGroup` (no mesh under it, so it chooses nothing). Babylon draws a renderer through
+ * clusters only in a World running the visibility service (render/babylon/meshes.ts `syncCluster`: `this.perView`,
+ * set from `visibilityService(world)`), and that service starts only for a scene with an `engine.LODGroup` component
+ * (render/visibility/service.ts, its `neededBy`). A cluster mesh doesn't ask for it, so without this node the ridges
+ * draw their classic mesh.
+ */
+export const VISIBILITY_NODE = Object.freeze({ id: "visibility", name: "visibility", components: [{ type: "engine.Transform", data: {} }, { type: "engine.LODGroup", data: { levels: [], fade: "none" } }] });
+
 export function scene() {
   const nodes = baseNodes({ floor: FLOOR });
   for (const o of instances()) {
     nodes.push({ id: o.id, name: o.name, components: [transform(o.position, o.rotation, o.scale), { type: "engine.MeshRenderer", data: { mesh: `asset:${RIDGE.path}`, material: "asset:materials/ridge.material.json", castShadows: true, receiveShadows: true } }] });
   }
+  nodes.push(structuredClone(VISIBILITY_NODE));
   return { format: "myco.scene@5", nodes };
 }
 

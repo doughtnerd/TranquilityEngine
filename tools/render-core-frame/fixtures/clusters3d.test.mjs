@@ -26,10 +26,10 @@ test("clusters3d: the strip's far end and the far instance are in the frame at s
   assert.deepEqual(layoutProblems(), []);
 });
 
-test("clusters3d: the project loads as the export reads it; only a camera, lights, an environment and lit opaque meshes", async () => {
+test("clusters3d: the project loads as the export reads it; only a camera, lights, an environment, lit opaque meshes and the empty LOD group", async () => {
   const { scene, project, Assets } = await loadFixture(FIXTURE_DIR);
   const components = scene.nodes.flatMap((n) => n.components.map((c) => ({ node: n.name, ...c })));
-  const allowed = ["engine.Transform", "engine.Camera", "engine.PostProcessing", "engine.Light", "engine.Environment", "engine.MeshRenderer"];
+  const allowed = ["engine.Transform", "engine.Camera", "engine.PostProcessing", "engine.Light", "engine.Environment", "engine.MeshRenderer", "engine.LODGroup"];
   assert.deepEqual(components.filter((c) => !allowed.includes(c.type)).map((c) => `${c.node}: ${c.type}`), []);
   const lights = components.filter((c) => c.type === "engine.Light").map((c) => c.data);
   assert.deepEqual(lights.map((l) => [l.type, !!l.castShadows]), [["directional", true], ["ambient", false]]);
@@ -57,6 +57,56 @@ test("clusters3d: the export's cluster build of the ridge, and the cut each stat
     // Far: levels 1 and 2, none finer.
     assert.deepEqual(Object.keys(far.byLevel).sort(), ["1", "2"], JSON.stringify(far));
   }
+}, 120_000);
+
+// Every condition between the ridge and Babylon drawing it through clusters that files and the engine's pure code can
+// say (render/babylon/meshes.ts `syncCluster`; render/babylon/clusterDraws.ts `create` and `ready`). Not here: WebGPU
+// with compute and `indirect-first-instance` (`clustersUnsupported`), the culling's shaders compiling, a pool with room.
+test("clusters3d: every condition for Babylon's cluster path that Node can check", async () => {
+  const { scene, project, src, Assets } = await loadFixture(FIXTURE_DIR);
+  // 1. `this.perView`: the visibility service runs, and it starts only for a scene with an engine.LODGroup
+  //    (render/visibility/service.ts, its `neededBy`; core/worldServices.ts `servicesNeededBy` reads the scene's
+  //    component types, which SceneManager.ts `sceneComponentTypes` takes from `resolvedComponents`).
+  const { resolvedComponents } = await src("engine/scene/resolvedScene.ts");
+  assert.ok(resolvedComponents("scenes/main.scene.json").some((c) => c.type === "engine.LODGroup"), "no engine.LODGroup: the visibility service won't start and the ridges draw classic");
+  const lodNodes = scene.nodes.filter((n) => n.components.some((c) => c.type === "engine.LODGroup"));
+  assert.deepEqual(lodNodes.map((n) => [n.name, n.components.map((c) => c.type)]), [["visibility", ["engine.Transform", "engine.LODGroup"]]], "the LODGroup governs no mesh");
+  // 2. `Graphics.clusters` (the switch `ready` reads) is on by default and nothing in the project turns it off.
+  const { Graphics } = await src("engine/render/Graphics.ts");
+  assert.equal(Graphics.clusters, true);
+  // 3. The tier the harness makes default reads a positive cluster error and pool (core/graphics.ts `parseGraphics`).
+  const { harnessProject, HARNESS_TIER_VALUES, HARNESS_SHADOW_TIER_VALUES } = await import("../project.mjs");
+  const { parseGraphics } = await src("engine/core/graphics.ts");
+  const served = harnessProject(JSON.parse(read("project.json")), { shadowTier: HARNESS_SHADOW_TIER_VALUES }).project;
+  const { graphics, problems } = parseGraphics(served.graphics);
+  assert.deepEqual(problems, []);
+  for (const name of [HARNESS_TIER_VALUES.name, HARNESS_SHADOW_TIER_VALUES.name]) {
+    const tier = graphics.tiers.find((t) => t.name === name);
+    assert.ok(tier.clusterPixelError > 0 && tier.clusterMemory > 0, `${name}: ${tier.clusterPixelError} px, ${tier.clusterMemory} MB`);
+  }
+  // 4. Each ridge renderer: receives decals (a refusing one draws classic), lit opaque material (`clusterMaterial`), no
+  //    lightmap (none in the scene; the import makes no lightmap UVs).
+  for (const n of scene.nodes.filter((x) => instances().some((o) => o.id === x.id))) {
+    const r = n.components.find((c) => c.type === "engine.MeshRenderer").data;
+    assert.notEqual(r.receiveDecals, false, n.name);
+    const m = project.assets.get(r.material.replace(/^asset:/, ""));
+    assert.equal(m.shader ?? "lit", "lit");
+    assert.equal(m.alphaMode ?? "opaque", "opaque");
+  }
+  assert.equal(Assets.importSettings(RIDGE.path).lightmapUVs, "off");
+  // 5. The export bakes a cluster file for the ridge (src/export/node.ts `bake: bakeModelFile`), and the baked model
+  //    read with it, as a game reads it (models/parse.ts `parseModel` → `decodeBakedModel`), carries `lods.clusters`.
+  const { bakeModelFile } = await src("engine/models/parse.ts");
+  const { decodeBakedModel } = await src("engine/models/bakedModel.ts");
+  const baked = await bakeModelFile(RIDGE.path);
+  assert.ok(baked.clusters?.byteLength > 0, "the export built no .mycoclusters for the ridge");
+  const own = (u) => u.buffer.slice(u.byteOffset, u.byteOffset + u.byteLength);
+  const warnings = [];
+  const data = decodeBakedModel(own(baked.bytes), Assets.importSettings(RIDGE.path), (p) => p, { clusters: own(baked.clusters), warn: (w) => warnings.push(w) });
+  assert.deepEqual(warnings, []);
+  assert.equal(data.meshes.length, 1);
+  assert.ok(data.meshes[0].lods?.clusters?.mesh, "the baked ridge carries no cluster mesh");
+  assert.ok(data.meshes[0].surfaces.every((s) => !s.transparent && (s.alphaMode ?? "opaque") !== "blend"));
 }, 120_000);
 
 test("clusters3d: the README names every instance and gives the harness's commands", () => {

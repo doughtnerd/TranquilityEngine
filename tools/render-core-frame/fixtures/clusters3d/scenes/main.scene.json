@@ -191,6 +191,23 @@
           }
         }
       ]
+    },
+    {
+      "id": "visibility",
+      "name": "visibility",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {}
+        },
+        {
+          "type": "engine.LODGroup",
+          "data": {
+            "levels": [],
+            "fade": "none"
+          }
+        }
+      ]
     }
   ]
 }
