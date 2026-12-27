@@ -4,6 +4,7 @@
 
 use render_abi::{Batch, Drawable, Instance, Material, Mesh, PassRange, Submesh};
 
+use super::ShaderWords;
 use crate::FrameContext;
 
 /// The scene's accessors a view's columns are taken from ([`tables`]).
@@ -34,6 +35,57 @@ impl Rows {
     }
 }
 
+/// The material table's columns a draw's shader words are read from (layout revision 12's `shader`, `keywords` and
+/// `features`, revision 11's `shading_model`), by material row.
+#[derive(Clone, Copy)]
+pub struct MaterialShader<'a> {
+    pub shader: &'a [u32],
+    pub keywords: &'a [[u32; 2]],
+    pub features: &'a [[u32; 2]],
+    pub shading_model: &'a [u8],
+}
+
+impl<'a> MaterialShader<'a> {
+    /// No row.
+    pub const NONE: MaterialShader<'static> = MaterialShader {
+        shader: &[],
+        keywords: &[],
+        features: &[],
+        shading_model: &[],
+    };
+
+    /// The columns of `materials`.
+    ///
+    /// # Safety
+    /// As [`tables`]': nothing writes the table while the slices are alive.
+    unsafe fn of(materials: &'a Material) -> Self {
+        // SAFETY: the caller's.
+        unsafe {
+            MaterialShader {
+                shader: materials.column(Material::shader),
+                keywords: materials.column(Material::keywords),
+                features: materials.column(Material::features),
+                shading_model: materials.column(Material::shading_model),
+            }
+        }
+    }
+
+    /// The shader words of material row `row`: what a record of a draw of that row carries
+    /// ([`super::DrawRecord::with_shader`]). Row 0 (no material row) and a row past the table: the default, the
+    /// built-in `lit`.
+    pub fn words(&self, row: usize) -> ShaderWords {
+        if row == 0 || row >= self.shader.len() {
+            return ShaderWords::default();
+        }
+        ShaderWords::of_material(
+            self.shader[row],
+            self.keywords.get(row).copied().unwrap_or_default(),
+            self.features.get(row).copied().unwrap_or_default(),
+            self.shading_model.get(row).copied().unwrap_or_default(),
+        )
+    }
+}
+
 /// What a kind reads to plan a view's draws: the batch stage's ranges and instance streams, and every row of the
 /// batch, mesh, submesh and material tables. Rows are indices into the tables (row 0 is never a row).
 pub struct Tables<'a> {
@@ -60,6 +112,8 @@ pub struct Tables<'a> {
     pub material_geometry_flags: &'a [u8],
     /// The four textures' handles, in `MATERIAL_TEXTURE_*` order.
     pub material_textures: [&'a [u32]; 4],
+    /// The rows' shader words.
+    pub material_shader: MaterialShader<'a>,
     /// The instance streams: an entry's world matrix, the frame before's, and its drawable row.
     pub inst_world: &'a [[f32; 16]],
     pub inst_prev: &'a [[f32; 16]],
@@ -110,6 +164,7 @@ pub fn tables(rows: &Rows) -> Tables<'_> {
                 materials.column(Material::metal_rough_texture),
                 materials.column(Material::emissive_texture),
             ],
+            material_shader: MaterialShader::of(materials),
             inst_world: instances.column(Instance::inst_world),
             inst_prev: instances.column(Instance::inst_prev),
             inst_row: instances.column(Instance::inst_row),
@@ -167,6 +222,8 @@ pub struct CasterTables<'a> {
     pub material_texture: &'a [u32],
     /// The UV set's rotation, radians.
     pub material_rotation: &'a [f32],
+    /// The rows' shader words.
+    pub material_shader: MaterialShader<'a>,
     /// The casters' instance streams: an entry's world matrix.
     pub inst_world: &'a [[f32; 16]],
 }
@@ -203,6 +260,7 @@ pub fn caster_tables(rows: &CasterRows) -> CasterTables<'_> {
             material_flags: materials.column(Material::flags),
             material_texture: materials.column(Material::base_color_texture),
             material_rotation: materials.column(Material::uv_rotation),
+            material_shader: MaterialShader::of(materials),
             inst_world: instances.column(Instance::inst_world),
         }
     }

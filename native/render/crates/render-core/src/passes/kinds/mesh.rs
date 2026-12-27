@@ -179,6 +179,7 @@ pub(super) fn view_range(kind: u8, range: &Range, plan: &mut ViewPlan<'_>) {
                         count: instances,
                     })
                     .with_surface(material, variant, split | mirrored)
+                    .with_shader(c.material_shader.words(material as usize))
                     .with_maps(maps, if needs_base { BASE_MAP } else { 0 }),
             );
         }
@@ -279,7 +280,9 @@ pub(super) fn caster_range(kind: u8, range: &Range, plan: &mut CasterPlan<'_>) {
         let record = DrawRecord::mesh(kind, mesh_row as u32, mesh_handle)
             .with_vertices(layout, 0, index_u32)
             .with_indices(index_start, index_count)
-            .with_instances(Instances::Packed { first, count });
+            .with_instances(Instances::Packed { first, count })
+            // the row it is cast with, tested or solid: its shader may move the caster or cut it
+            .with_shader(c.material_shader.words(material));
         let variant = (of_mesh | of_material) as u16;
         let sides: [Option<u8>; 2] = if of_material & caster_key::DOUBLE_SIDED != 0 {
             // nothing is culled, so the winding does not matter

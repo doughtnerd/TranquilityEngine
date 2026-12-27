@@ -33,10 +33,18 @@
 //! Code in a slot with contexts is placed once the template holds them (it includes `composer/contexts`: the
 //! geometry template's move, task D3′); until then the composer refuses it by name and the key has no pipeline.
 //!
-//! **What is still to be handed in** (edits outside this file, each one line or a field): the frame's registered
-//! shaders reach [`registered`] through the kinds a pass already hands in (`Kinds` gains a `shaders()` beside
-//! `hooks()`); a material's shader, keywords and model reach a key through [`Of`] (`DrawRecord` gains the material's
-//! `ShaderKey` words, [`Of::record`] reads them, [`scene`] and [`caster`] write them).
+//! **How it is handed in** (seam S0g; layout revision 12). The frame's registered shaders, features and plugins
+//! reach [`registered`] through the kinds a pass already hands in: the kind that holds them answers
+//! `Kind::shaders` (`fn shaders(&self) -> Option<Shaders<'_>> { Some(self.registered.view()) }`, one line in its
+//! file), and `Kinds::shaders` gives the first kind's. A material's shader, keywords, features and shading model
+//! reach a key through [`Of`]: they are four columns of its row (`Material.shader`, `keywords`, `features`,
+//! `shading_model`), a kind that plans a draw of a material row gives the record the row's words
+//! (`DrawRecord::with_shader(ShaderWords::of_material(..))`, as the mesh kinds do), [`Of::record`] reads them and
+//! [`scene`] and [`caster`] write them into the full key. So a row that names a registered shader draws with that
+//! shader's module in all four passes, and one that names what is not registered has no module and is not drawn.
+//!
+//! The caster templates hold no slot yet (the templates are task D3′'s): a registered shader's code is placed in
+//! the geometry and colour templates, and a caster of it is a module of its own with the template's text.
 //!
 //! # Keys across sessions (task D19's warm-up)
 //!
@@ -51,21 +59,26 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use render_shader::frame::{Library, Request, Shaders, Template};
+use render_shader::frame::{
+    Library, Request, Shaders, Template, WORD_FEATURES, WORD_KEYWORDS, WORD_MODELS, WORD_TEMPLATE,
+};
 use render_shader::geometry::GeometryVariant;
 use render_shader::key::{ShaderKey, SHADER_KEY_BYTES};
 use render_shader::Define;
 
-use super::kinds::{DrawRecord, Kinds};
+use super::kinds::{DrawRecord, Kinds, ShaderWords};
 use super::scene::VARIANT_BITS;
-use crate::pipeline::keys::{self, FullKey, KeyTable};
+use crate::pipeline::keys::{FullKey, KeyTable};
 
-/// What a draw's key is of beyond its pass's own bits: its kind (whose chunks fill the template's hooks) and its
-/// vertex streams (`mesh_streams`). The default is the plain mesh kind's with no stream: the colour pass's fill.
+/// What a draw's key is of beyond its pass's own bits: its kind (whose chunks fill the template's hooks), its
+/// vertex streams (`mesh_streams`) and its material's shader words (the shader, its keywords, the features and the
+/// shading models: the composer's key past its first word). The default is the plain mesh kind's with no stream,
+/// of the built-in `lit` with nothing on: the colour pass's fill.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct Of {
     pub kind: u8,
     pub streams: u16,
+    pub shader: ShaderWords,
 }
 
 impl Of {
@@ -74,15 +87,34 @@ impl Of {
         Of {
             kind: record.kind,
             streams: record.streams,
+            shader: record.shader,
         }
     }
 
     /// What `full` is of.
     fn full(full: &FullKey) -> Self {
+        let words = &full.shader.features;
         Of {
             kind: full.kind,
             streams: full.streams,
+            shader: ShaderWords {
+                keywords: words[WORD_KEYWORDS],
+                features: words[WORD_FEATURES],
+                shader: full.shader.shader,
+                // the set a record gives is eight bits wide ([`Self::write`] wrote it)
+                models: words[WORD_MODELS] as u8,
+            },
         }
+    }
+
+    /// Writes what the key is of into `full`: the kind, the streams, and the composer's key past its first word.
+    fn write(&self, full: &mut FullKey) {
+        full.kind = self.kind;
+        full.streams = self.streams;
+        full.shader.shader = self.shader.shader;
+        full.shader.features[WORD_KEYWORDS] = self.shader.keywords;
+        full.shader.features[WORD_FEATURES] = self.shader.features;
+        full.shader.features[WORD_MODELS] = u64::from(self.shader.models);
     }
 }
 
@@ -93,11 +125,10 @@ pub(super) fn scene(generation: u32, local: u32, of: Of) -> FullKey {
     let mut full = FullKey {
         generation,
         state: local >> VARIANT_BITS,
-        streams: of.streams,
-        kind: of.kind,
         ..FullKey::default()
     };
-    full.shader.features[0] = u64::from(local & ((1 << VARIANT_BITS) - 1));
+    of.write(&mut full);
+    full.shader.features[WORD_TEMPLATE] = u64::from(local & ((1 << VARIANT_BITS) - 1));
     full
 }
 
@@ -118,11 +149,10 @@ pub(super) fn scene_parts(full: &FullKey) -> (u32, u32, GeometryVariant, Of) {
 pub(super) fn caster(generation: u32, local: u32, of: Of) -> FullKey {
     let mut full = FullKey {
         generation,
-        streams: of.streams,
-        kind: of.kind,
         ..FullKey::default()
     };
-    full.shader.features[0] = u64::from(local);
+    of.write(&mut full);
+    full.shader.features[WORD_TEMPLATE] = u64::from(local);
     full
 }
 
@@ -140,19 +170,31 @@ fn variant_of(full: &FullKey) -> GeometryVariant {
     GeometryVariant::new(full.shader.features[0] as u16)
 }
 
-/// What the frame composes from beside the templates and the kinds (the module's notes, "What is still to be handed
-/// in"): until the kinds hand in what was registered, the built-in shaders alone.
-fn registered<K: Kinds>(_kinds: &K) -> Shaders<'static> {
-    Shaders::BUILTIN
+/// What the frame composes from beside the templates and the kinds' chunks: what the frame's kinds hold registered
+/// (`Kinds::shaders`: the first kind's that holds any), else the built-in shaders alone. Borrowed: allocates nothing.
+fn registered<K: Kinds>(kinds: &K) -> Shaders<'_> {
+    kinds.shaders()
 }
 
 /// The number modules of one pass are shared by: `bits` (the bits of the key's first word that change the template's
 /// text, below `shift`), and above them the chunks of the key's kind and whatever of the key past its first word
 /// chooses a text (`Shaders::identity`: 0 for the default key, so the number is then the template's bits and the
 /// kind's alone). Allocates nothing.
+///
+/// **A key the composer refuses** (a shader nobody registered, with no model named) has `identity` 0 as the default
+/// key has: it is given [`REFUSED`] in its place, a number no module is ever kept under, so it is never drawn with
+/// the default key's module that happens to be made already: it has no module, its pipeline fails and is counted.
 fn module_of(shaders: &Shaders<'_>, bits: u64, shift: u32, full: &FullKey, hooks_hash: u64) -> u64 {
-    bits ^ (hooks_hash ^ shaders.identity(&full.shader)) << shift
+    let key = &full.shader;
+    let mut identity = shaders.identity(key);
+    if identity == 0 && (key.shader != 0 || key.features[WORD_KEYWORDS..] != [0; 3]) {
+        identity = REFUSED;
+    }
+    bits ^ (hooks_hash ^ identity) << shift
 }
+
+/// What [`module_of`] gives a refused key in the place of the composer's identity ("refused", in ASCII).
+const REFUSED: u64 = 0x7265_6675_7365_6400;
 
 /// The text of `full`'s module: `template` composed for the pass's `defines`, the chunks of the key's kind and the
 /// key's shader (`render_shader::frame`). False for a key that has no module (the composer refuses it).
@@ -304,13 +346,7 @@ pub(super) fn export<K: Kinds>(pass: u8, table: &KeyTable, kinds: &K, out: &mut 
         return 0;
     }
     let mut added = 0u32;
-    for index in 1..=table.len() as u32 {
-        // a key's number repeats ten bits of its first word: the table gives the key back for the one that fits
-        let Some(full) = (0..=keys::ECHO_MASK).find_map(|echo| {
-            table.full(keys::key_in(pass, index << keys::ECHO_BITS | echo)?)
-        }) else {
-            continue;
-        };
+    for (_, full) in table.iter(pass) {
         out.push(pass);
         out.push(full.kind);
         out.extend_from_slice(&full.streams.to_le_bytes());
@@ -369,19 +405,22 @@ mod tests {
 
     use render_shader::context::ShadingModel;
     use render_shader::fill::Contribution;
-    use render_shader::frame::{model_bit, Code, Plugin, Shader, WORD_KEYWORDS, WORD_MODELS};
+    use render_abi::tables::shading_model;
+    use render_shader::frame::{model_bit, Code, Plugin, Shader};
     use render_shader::frame::{COLOUR, GEOMETRY};
     use render_shader::kind::{Hook, Hooks};
 
-    use super::super::kinds::End;
+    use super::super::kinds::{And, End, Kind};
     use super::super::shader;
     use super::*;
+    use crate::pipeline::keys;
 
     #[test]
     fn a_full_key_gives_back_what_it_was_made_of() {
         let of = Of {
             kind: 9,
             streams: 0x21,
+            ..Of::default()
         };
         // a scene pass's: the variant below, the pass's bits above
         let variant = (1 << VARIANT_BITS) - 3;
@@ -582,6 +621,190 @@ mod tests {
         assert!(text.is_empty());
     }
 
+    /// A registered shader's id: past the built-ins, and no count of what was loaded.
+    const GLOW: u32 = 0x676c_6f77;
+
+    static GLOW_CODE: [Code<'static>; 1] = [Code::new(Contribution::new(
+        "asset",
+        "fragment.definitions",
+        "#ifdef KW_BRIGHT\nconst GLOW_GAIN: f32 = 4.0;\n#else\nconst GLOW_GAIN: f32 = 1.0;\n#endif",
+        &[],
+    ))];
+
+    static GLOW_SHADERS: [Shader<'static>; 1] = [Shader {
+        id: GLOW,
+        name: "shaders/glow",
+        model: ShadingModel::Default,
+        keywords: &["KW_BRIGHT"],
+        code: &GLOW_CODE,
+    }];
+
+    /// A kind that holds what is registered (one shader with one keyword) and draws nothing.
+    struct Holder;
+
+    impl Kind for Holder {
+        const NAME: &'static str = "holder";
+
+        fn shaders(&self) -> Option<Shaders<'_>> {
+            Some(Shaders {
+                shaders: &GLOW_SHADERS,
+                features: &[],
+                plugins: &[],
+            })
+        }
+    }
+
+    #[test]
+    fn a_material_rows_words_are_its_records_and_its_keys_past_the_first_word() {
+        // the row's columns as the composer's words: two `u32` a word, the low one first; a model by its bit
+        let words = ShaderWords::of_material(GLOW, [1, 0x8000_0000], [3, 1], shading_model::HAIR);
+        assert_eq!(
+            words,
+            ShaderWords {
+                keywords: 1 | 1 << 63,
+                features: 3 | 1 << 32,
+                shader: GLOW,
+                models: model_bit(ShadingModel::Hair),
+            }
+        );
+        // a row of before revision 12 (zeros), and a model that is no composer model, leave the default
+        let none = [0u32; 2];
+        assert_eq!(
+            ShaderWords::of_material(0, none, none, shading_model::DEFAULT),
+            ShaderWords::default()
+        );
+        for model in [shading_model::IMPOSTOR, 8, 200] {
+            assert_eq!(ShaderWords::of_material(0, none, none, model).models, 0);
+        }
+        for model in shading_model::UNLIT..=shading_model::SPRITE {
+            assert_eq!(ShaderWords::of_material(0, none, none, model).models, 1 << model);
+        }
+        // a record carries them, and what its key is of reads them
+        let record = DrawRecord::mesh(3, 1, 1)
+            .with_vertices(0, 8, false)
+            .with_shader(words);
+        let of = Of::record(&record);
+        assert_eq!((of.kind, of.streams, of.shader), (3, 8, words));
+        // a scene pass's key and a caster's: the composer's key word for word, and taken apart again
+        let variant = u32::from(GeometryVariant::NORMAL);
+        let full = scene(5, 0b1 << VARIANT_BITS | variant, of);
+        assert_eq!(full.shader.shader, GLOW);
+        assert_eq!(
+            full.shader.features,
+            [
+                u64::from(variant),
+                words.keywords,
+                words.features,
+                u64::from(words.models)
+            ]
+        );
+        assert_eq!(scene_parts(&full).3, of);
+        let cast = caster(5, 0b11, of);
+        assert_eq!(cast.shader.shader, GLOW);
+        assert_eq!(cast.shader.features[WORD_KEYWORDS..], full.shader.features[WORD_KEYWORDS..]);
+        assert_eq!(caster_parts(&cast), (5, 0b11, of));
+        // a record with no words: the key every pass asked for before
+        let plain = Of::record(&DrawRecord::mesh(3, 1, 1).with_vertices(0, 8, false));
+        let before = scene(5, variant, plain);
+        assert_eq!((before.shader.shader, before.shader.features), (0, [u64::from(variant), 0, 0, 0]));
+        assert_ne!(scene(5, variant, of), before);
+        assert_ne!(caster(5, 0b11, of), caster(5, 0b11, plain));
+    }
+
+    #[test]
+    fn what_the_kinds_registered_composes_and_what_nobody_registered_has_no_module_nor_another_keys() {
+        let kinds = And(Holder, End);
+        // the table's first kind that holds any answers; a table of none: the built-in shaders alone
+        assert_eq!(kinds.shaders().shaders.len(), 1);
+        assert_eq!(And(Holder, And(Holder, End)).shaders().shaders[0].id, GLOW);
+        assert!(End.shaders().shaders.is_empty());
+        let variant = u32::from(GeometryVariant::NORMAL);
+        let lit = scene(1, variant, Of::default());
+        let bright = scene(
+            1,
+            variant,
+            Of {
+                shader: ShaderWords::of_material(GLOW, [1, 0], [0, 0], shading_model::DEFAULT),
+                ..Of::default()
+            },
+        );
+        let mut plain = String::new();
+        assert!(scene_text(&GEOMETRY, &lit, &kinds, &mut plain));
+        assert_eq!(plain, GeometryVariant::new(variant as u16).compose().unwrap().text());
+        for template in [&GEOMETRY, &COLOUR] {
+            let mut text = String::new();
+            assert!(scene_text(template, &bright, &kinds, &mut text));
+            assert!(text.contains("GLOW_GAIN: f32 = 4.0"), "{}", template.name);
+        }
+        assert_ne!(scene_module(&bright, &kinds), scene_module(&lit, &kinds));
+        // a caster of it: the template's text (the caster templates hold no slot), a module number of its own
+        let cast = caster(1, 0, Of::full(&bright));
+        let cast_lit = caster(1, 0, Of::default());
+        let (mut text, mut text_lit) = (String::new(), String::new());
+        assert!(caster_text("caster", shader::CASTER, &[], &cast, &kinds, &mut text));
+        assert!(caster_text("caster", shader::CASTER, &[], &cast_lit, &kinds, &mut text_lit));
+        assert_eq!(text, text_lit);
+        assert_ne!(caster_module(0, &cast, &kinds), caster_module(0, &cast_lit, &kinds));
+        // with nothing registered the key has no module, and its number is never the default key's: the manager
+        // looks a module up by its number first, and would draw the row with `lit`'s that is there already
+        text.clear();
+        assert!(!scene_text(&GEOMETRY, &bright, &End, &mut text));
+        assert!(!caster_text("caster", shader::CASTER, &[], &cast, &End, &mut text));
+        assert_ne!(scene_module(&bright, &End), scene_module(&lit, &End));
+        assert_ne!(caster_module(0, &cast, &End), caster_module(0, &cast_lit, &End));
+        // a keyword the shader has not, a feature the frame has not, a model no shader has: no module either
+        for (word, bit) in [(WORD_KEYWORDS, 1u64 << 1), (WORD_FEATURES, 1), (WORD_MODELS, 1 << 7)] {
+            let mut bad = bright;
+            bad.shader.features[word] = bit;
+            assert!(!scene_text(&GEOMETRY, &bad, &kinds, &mut text), "word {word}");
+            assert_ne!(scene_module(&bad, &kinds), scene_module(&lit, &kinds), "word {word}");
+        }
+    }
+
+    #[test]
+    fn a_key_with_a_materials_words_is_recorded_whole_and_read_back_into_the_key_that_composes_its_shader() {
+        let kinds = And(Holder, End);
+        let g = keys::Pass::Gbuffer.id();
+        let variant = u32::from(GeometryVariant::NORMAL);
+        let words = ShaderWords::of_material(GLOW, [1, 0], [0, 0], shading_model::UNLIT);
+        let record = DrawRecord::mesh(0, 1, 1).with_shader(words);
+        let asked = [
+            scene(5, variant, Of::default()),
+            scene(5, variant, Of::record(&record)),
+        ];
+        let mut table = KeyTable::default();
+        let numbers = asked.map(|full| table.key(g, &full).unwrap());
+        assert_ne!(numbers[0], numbers[1], "a material's shader is a key of its own");
+        let mut set = Vec::new();
+        export_begin(&mut set);
+        assert_eq!(export(g, &table, &kinds, &mut set), 2);
+        let read: Vec<Recorded> = import(&set).unwrap().collect();
+        assert_eq!(read.len(), 2);
+        // the shader, its keyword and the model come back with the key
+        let restored = FullKey {
+            generation: 9,
+            ..read[1].full
+        };
+        assert_eq!(restored.shader, asked[1].shader);
+        assert_eq!(scene_parts(&restored).3.shader, words);
+        // another session: the keys asked in the recorded order get the same numbers, and the restored key
+        // composes the module the first session's did
+        let mut next = KeyTable::default();
+        for (recorded, number) in read.iter().zip(&numbers) {
+            let full = FullKey {
+                generation: 9,
+                ..recorded.full
+            };
+            assert_eq!(next.key(recorded.pass, &full), Some(*number));
+        }
+        let (mut first, mut second) = (String::new(), String::new());
+        assert!(scene_text(&GEOMETRY, &asked[1], &kinds, &mut first));
+        assert!(scene_text(&GEOMETRY, &restored, &kinds, &mut second));
+        assert!(first.contains("GLOW_GAIN: f32 = 4.0"));
+        assert_eq!(first, second);
+        assert_eq!(scene_module(&asked[1], &kinds), scene_module(&restored, &kinds));
+    }
+
     #[test]
     fn a_tables_keys_are_recorded_less_their_generation_and_read_back_into_the_same_numbers_order() {
         let mut gbuffer = KeyTable::default();
@@ -590,6 +813,7 @@ mod tests {
         let skinned = Of {
             kind: 3,
             streams: 8,
+            ..Of::default()
         };
         let asked = [
             (g, scene(5, 0b11 << VARIANT_BITS | 0x7ff, Of::default())),
