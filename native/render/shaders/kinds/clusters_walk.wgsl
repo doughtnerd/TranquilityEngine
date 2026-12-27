@@ -1,0 +1,159 @@
+// The clusters' walk (task D8b'): a thread an instance tests the instance (`walk`) and then walks its hierarchy on
+// a stack of its own (`walk_from`), pushing the clusters of the groups it reaches for the cut. The twin:
+// `render-core/src/clusters/twin.rs`' `walk`, `walk_from`, `push_group`.
+//
+// The tests are the TypeScript's instance and hierarchy kernels' (`clusters/kernels/instances.ts`, `bvh.ts`). The
+// hierarchy is not walked a level a dispatch as there: a pass spec's steps share one bind group, and a buffer a
+// group binds for writing cannot size a dispatch of the same pass, so a level's dispatch could not be sized by
+// the level before it. One dispatch walks every level; the cut's size is raised as clusters are pushed.
+
+struct Queue {
+    count: atomic<u32>,
+    pad0: u32,
+    pad1: u32,
+    pad2: u32,
+    first: u32,
+    capacity: u32,
+    dropped: atomic<u32>,
+    pad3: u32,
+}
+
+@group(0) @binding(0) var<uniform> view: View;
+@group(0) @binding(1) var<storage, read> instances: array<ClusterInstance>;
+@group(0) @binding(2) var<storage, read> models: array<Model>;
+@group(0) @binding(3) var<storage, read> nodes: array<NodeSlot>;
+@group(0) @binding(4) var<storage, read> groups: array<Group>;
+@group(0) @binding(5) var<storage, read_write> queues: array<Queue>;
+@group(0) @binding(6) var<storage, read_write> items: array<Item>;
+@group(0) @binding(7) var<storage, read_write> counters: array<atomic<u32>>;
+// The cut's sizes: a record a view.
+@group(0) @binding(8) var<storage, read_write> cut_sizes: array<atomic<u32>>;
+@group(0) @binding(9) var<storage, read> pyramid: array<f32>;
+
+fn count(which: u32, n: u32) {
+    atomicAdd(&counters[view.index * COUNTERS_WORDS + which], n);
+}
+
+// Room for `n` items in the view's queue `q`: where they go, and how many fit.
+fn reserve(q: u32, n: u32) -> vec2u {
+    let h = view.first_queue + q;
+    let at = atomicAdd(&queues[h].count, n);
+    let room = queues[h].capacity;
+    let fit = select(0u, min(n, room - at), at < room);
+    if (fit < n) {
+        atomicAdd(&queues[h].dropped, n - fit);
+    }
+    return vec2u(queues[h].first + at, fit);
+}
+
+fn push_item(q: u32, instance: u32, index: u32) -> bool {
+    let room = reserve(q, 1u);
+    if (room.y == 0u) {
+        return false;
+    }
+    items[room.x] = Item(instance, index);
+    return true;
+}
+
+fn push_group(q: u32, instance: u32, g: u32) {
+    let group = groups[g];
+    if ((group.flags & GROUP_RESIDENT) == 0u) {
+        return;
+    }
+    let room = reserve(q, group.clusters);
+    for (var k = 0u; k < room.y; k++) {
+        items[room.x + k] = Item(instance, group.first_cluster + k);
+    }
+    if (room.y < group.clusters) {
+        count(COUNTER_DROPPED_CLUSTERS, group.clusters - room.y);
+    }
+    if (q == QUEUE_CLUSTERS && room.y > 0u) {
+        let end = room.x - queues[view.first_queue + q].first + room.y;
+        atomicMax(&cut_sizes[view.index * DISPATCH_WORDS], (end + WORKGROUP - 1u) / WORKGROUP);
+    }
+}
+
+fn walk_from(i: u32, node: u32) {
+    let late = is_late();
+    let world = instances[i].world;
+    let occlusion = tests_occlusion(instances[i].flags);
+    var stack: array<u32, 64>;
+    var top = 1u;
+    stack[0] = node;
+    while (top > 0u) {
+        top--;
+        let at = stack[top];
+        for (var c = 0u; c < NODE_CHILDREN; c++) {
+            let slot = nodes[at * NODE_CHILDREN + c];
+            let child = slot.child;
+            if (child == CHILD_EMPTY) {
+                continue;
+            }
+            if (imperceptible(i, slot.sphere, slot.error)) {
+                continue;
+            }
+            if (!in_planes(to_world(world, slot.box_min, slot.box_max))) {
+                continue;
+            }
+            let leaf = (child & CHILD_LEAF) != 0u;
+            if (occlusion && occluded(to_world(seen_world(i), slot.box_min, slot.box_max))) {
+                if (late) {
+                    continue;
+                }
+                if (leaf) {
+                    push_group(QUEUE_LATE_CLUSTERS, i, child & ~CHILD_LEAF);
+                } else if (!push_item(QUEUE_LATE_NODES, i, child)) {
+                    count(COUNTER_DROPPED_NODES, 1u);
+                }
+                continue;
+            }
+            if (leaf) {
+                push_group(select(QUEUE_CLUSTERS, QUEUE_LATE_CLUSTERS, late), i, child & ~CHILD_LEAF);
+            } else if (top < WALK_STACK) {
+                stack[top] = child;
+                top++;
+            } else {
+                count(COUNTER_DROPPED_NODES, 1u);
+            }
+        }
+    }
+}
+
+fn still(i: u32) -> bool {
+    let a = instances[i].world;
+    let b = instances[i].previous;
+    return all(a[0] == b[0]) && all(a[1] == b[1]) && all(a[2] == b[2]) && all(a[3] == b[3]);
+}
+
+@compute @workgroup_size(64)
+fn walk(@builtin(global_invocation_id) id: vec3u) {
+    let i = id.x;
+    if (i >= view.instances || i >= arrayLength(&instances)) {
+        return;
+    }
+    let late = is_late();
+    let flags = instances[i].flags;
+    if ((flags & INSTANCE_HIDDEN) != 0u || (instances[i].layers & view.layers) == 0u) {
+        return;
+    }
+    if (view.bin_set == BIN_SET_SHADOW && (flags & INSTANCE_CASTS) == 0u) {
+        return;
+    }
+    let model = instances[i].model;
+    if (model >= arrayLength(&models)) {
+        return;
+    }
+    let b = Bounds(instances[i].box_min, instances[i].box_max);
+    if (!in_planes(b) || !big_enough(b)) {
+        return;
+    }
+    let root = models[model].first_node;
+    if (tests_occlusion(flags) && (late || still(i)) && occluded(b)) {
+        if (!late && !push_item(QUEUE_LATE_INSTANCES, i, root)) {
+            count(COUNTER_DROPPED_NODES, 1u);
+        }
+        return;
+    }
+    count(COUNTER_VISIBLE_INSTANCES, 1u);
+    walk_from(i, root);
+}
