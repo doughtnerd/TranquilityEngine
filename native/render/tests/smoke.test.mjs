@@ -82,6 +82,12 @@ const PLAIN_EXPORTS = [
   "material_plugin_register",
   "material_feature",
   "material_refusals",
+  // a cluster model's records and pages (CM3, task D8b″)
+  "cluster_records",
+  "cluster_page",
+  "cluster_pool_limit",
+  "cluster_state",
+  "cluster_refusals",
   "shader_register",
   "shader_layout",
   "pipeline_request",

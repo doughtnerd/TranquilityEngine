@@ -10,14 +10,21 @@
 //! Then one indirect draw a bin a view in the geometry pass ([`Kind::view_draws`]), and the same in the colour pass,
 //! which tests the depth they laid `Equal` (R104), through the same chunks.
 //!
+//! **The models' records and their pages** (task D8b″) are the kind's [`Store`] (`crate::clusters::store`), which
+//! the boundary's `cluster_records` and `cluster_page` fill (`crate::clusters::with_store`). While the store holds
+//! anything, [`STORE_PASS`] is declared before everything above, every frame, drawn or not: it keeps [`NODES`],
+//! [`GROUPS`], [`RECORDS`] and the pool (`Store::pool`'s name) declared, so the graph keeps their bytes, and writes
+//! what changed since the frame before; a frame whose pool grows copies the old pool into the new first
+//! ([`GROW_PASS`], declared after it and performed before its writes: both are this kind's, in one run, and a page
+//! written before the copy would be copied over). An instance whose model row's `data` is not the store's token
+//! for the row is hidden in its record and counted ([`ClustersEarly::instances_stale`]).
+//!
 //! **What this does not do yet** (the task's report says each): a view tests no occlusion, so everything the
 //! frustum, the size and the error keep is drawn in this one phase (the geometry pass draws a kind's records once:
-//! a late phase needs it to draw them again after the pyramid); the model's node, group and cluster records and its
-//! pages' bytes have no way into [`NODES`], [`GROUPS`], [`RECORDS`] and [`POOL`] (a model is drawn once
-//! `ClusterModel.data` says they are in, and nothing sets it); no cluster casts a shadow; the marks are written
+//! a late phase needs it to draw them again after the pyramid); no cluster casts a shadow; the marks are written
 //! and not read back (the streaming's requests).
 //!
-//! A frame with no cluster view or no cluster instance declares nothing. The limits are `crate::clusters::plan`'s
+//! A frame with no cluster view or no cluster instance declares no cull. The limits are `crate::clusters::plan`'s
 //! (views, instances, bins a frame, a view's queues) and are counted there and in the kernels' counters, which are
 //! read back a frame late ([`ClustersEarly::counters`]).
 
@@ -36,17 +43,22 @@ use super::{
 use crate::clusters::kernels;
 use crate::clusters::layout::*;
 use crate::clusters::plan::{self, Plan};
+use crate::clusters::store::{PoolFrame, Store, RECORD_WORDS, TABLE_CLUSTERS, TABLE_GROUPS, TABLE_NODES};
 use crate::gpu::Label;
 use crate::graph::spec::{
     Args, Bind, Binding, Dispatch, PassSpec, Readback, Repeat, Source, SpecRun, Step,
 };
-use crate::graph::{BufferDecl, BufferRange, GraphState, PassId};
+use crate::graph::{self, BufferDecl, BufferRange, GraphState, PassId, PassWork};
 use crate::passes::CoreFrame;
 use crate::pipeline::keys::Pass;
 use crate::{Capacities, FrameContext, Status};
 
 /// The graph pass that makes the frame's buffers and uploads its records.
 pub const FRAME_PASS: &str = "clustersFrame";
+/// The graph pass that keeps the store's buffers and writes what changed in them.
+pub const STORE_PASS: &str = "clustersStore";
+/// The graph pass that copies the pool into the larger one, in a frame that grows it.
+pub const GROW_PASS: &str = "clustersPoolGrow";
 /// The views' blocks (`VIEW_*`), [`VIEW_STRIDE`] bytes apart.
 pub const VIEWS: &str = "clusters.views";
 /// The instances' records (`INSTANCE_*`).
@@ -55,11 +67,11 @@ pub const INSTANCES: &str = "clusters.instances";
 pub const MODELS: &str = "clusters.models";
 /// The bin map (`BIN_MAP_WORDS` words an entry).
 pub const BIN_MAP: &str = "clusters.binMap";
-/// The scene's node, group and cluster records and its pages' bytes: persistent, and filled by nothing yet.
+/// The scene's node, group and cluster records: persistent, the store's words. The pages' bytes are the pool,
+/// whose name is the store's (`Store::pool`).
 pub const NODES: &str = "clusters.nodes";
 pub const GROUPS: &str = "clusters.groups";
 pub const RECORDS: &str = "clusters.records";
-pub const POOL: &str = "clusters.pool";
 /// The queues' headers and their items.
 pub const QUEUES: &str = "clusters.queues";
 pub const ITEMS: &str = "clusters.items";
@@ -219,8 +231,16 @@ pub struct ClustersEarly {
     walk: SpecRun,
     cut: SpecRun,
     bin: SpecRun,
-    /// This frame's [`FRAME_PASS`].
+    /// The models' records and pages.
+    store: Store,
+    /// This frame's [`FRAME_PASS`], [`STORE_PASS`] and [`GROW_PASS`].
     frame_pass: PassId,
+    store_pass: PassId,
+    grow_pass: PassId,
+    /// The pool's buffers this frame, as declared.
+    pool: Option<PoolFrame>,
+    /// Instances of the frame whose model row's `data` is not the store's token: hidden.
+    pub instances_stale: u32,
     /// The instance records a write carries.
     scratch: Vec<u32>,
     /// The counters last read back, by cluster view.
@@ -243,6 +263,100 @@ impl ClustersEarly {
         self.counted.get(slot).copied().unwrap_or_default()
     }
 
+    /// The models' records and pages in the core.
+    pub fn store(&self) -> &Store {
+        &self.store
+    }
+
+    /// The store, for the boundary's calls (`crate::clusters::with_store`).
+    pub fn store_mut(&mut self) -> &mut Store {
+        &mut self.store
+    }
+
+    /// Declares the store's buffers, their uploads, and the pool's copy in a frame that grows it.
+    fn declare_store(&mut self, graph: &mut GraphState) {
+        // sized in powers of two, so a model more seldom makes a table anew; with every usage a frame may make of
+        // them, so a frame that draws no cluster keeps the same buffers
+        let table = |records: u32, words: usize| {
+            BufferDecl::array(4, u64::from(records.max(1).next_power_of_two()) * words as u64)
+                .usage(buffer_usage::STORAGE)
+                .persistent()
+        };
+        let pool_decl = |bytes: u64| {
+            BufferDecl::new(bytes)
+                .usage(buffer_usage::STORAGE | buffer_usage::COPY_SRC | buffer_usage::COPY_DST)
+                .persistent()
+        };
+        self.pool = self.store.pool();
+        let [nodes, groups, clusters] = self.store.counts();
+        // one pass makes every buffer of the store, the pool it grows from too: a buffer is its maker's (the graph
+        // names it by the pass that makes it), and the pool must stay the buffer it was
+        let mut pass = graph.add_pass(STORE_PASS);
+        pass.create_buffer(NODES, table(nodes, RECORD_WORDS[TABLE_NODES]))
+            .create_buffer(GROUPS, table(groups, RECORD_WORDS[TABLE_GROUPS]))
+            .create_buffer(RECORDS, table(clusters, RECORD_WORDS[TABLE_CLUSTERS]))
+            .upload(NODES)
+            .upload(GROUPS)
+            .upload(RECORDS);
+        if let Some(pool) = self.pool {
+            pass.create_buffer(pool.name, pool_decl(pool.bytes)).upload(pool.name);
+            if let Some((from, from_bytes)) = pool.from {
+                pass.create_buffer(from, pool_decl(from_bytes));
+            }
+        }
+        self.store_pass = pass.id();
+        if let Some(PoolFrame {
+            name,
+            from: Some((from, from_bytes)),
+            ..
+        }) = self.pool
+        {
+            let mut pass = graph.add_pass(GROW_PASS);
+            pass.work(PassWork::Copy)
+                .copy_buffer(from, BufferRange::new(0, from_bytes), name, 0);
+            self.grow_pass = pass.id();
+        }
+    }
+
+    /// The pool's copy into the larger one: [`GROW_PASS`]'s work, in an encoder of its own.
+    fn grow<D: Device>(&mut self, frame: &mut CoreFrame<'_, D>) -> Status {
+        let device = &mut *frame.device;
+        let Ok(encoder) = device.encoder_begin(GROW_PASS) else {
+            return Status::Device;
+        };
+        let copied = graph::copy(frame.graph, self.grow_pass, device, encoder);
+        match (copied, device.submit(encoder)) {
+            (Ok(_), Ok(())) => Status::Ok,
+            _ => Status::Device,
+        }
+    }
+
+    /// Writes what the store holds that its buffers do not: [`STORE_PASS`]'s work.
+    fn upload_store<D: Device>(&mut self, frame: &mut CoreFrame<'_, D>) -> Status {
+        let Some(targets) = frame.graph.targets(self.store_pass) else {
+            return Status::Ok;
+        };
+        let mut ok = true;
+        if let Some(pool) = self.pool {
+            // the pool it grows from is the copy's source: with no such buffer nothing was copied, and the upload
+            // finds the pages' bytes gone
+            let grow = frame.graph.targets(self.grow_pass);
+            let from = pool
+                .from
+                .and_then(|(name, _)| grow.as_ref().and_then(|grow| grow.buffer(name)));
+            if let Some(buffer) = targets.buffer(pool.name) {
+                ok &= self.store.upload_pool(frame.device, buffer, from);
+            }
+        }
+        let buffers = [NODES, GROUPS, RECORDS].map(|name| targets.buffer(name));
+        ok &= self.store.upload(frame.device, buffers);
+        if ok {
+            Status::Ok
+        } else {
+            Status::Device
+        }
+    }
+
     /// The bins of every cluster view: the frame's.
     fn bins_total(&self) -> u64 {
         (self.plan.view_count * self.plan.bins().len()) as u64
@@ -255,7 +369,7 @@ impl ClustersEarly {
         let bins = self.bins_total().max(1);
         let instances = u64::from(p.instances());
         let words = |count: u64| BufferDecl::array(4, count.max(1));
-        let persistent = |count: u64| words(count).persistent();
+        let groups = self.store.counts()[TABLE_GROUPS];
         let args = BufferDecl::array(4, bins * DRAW_ARGS_WORDS as u64).usage(buffer_usage::INDIRECT);
         let sizes = BufferDecl::array(4, views * DISPATCH_WORDS as u64).usage(buffer_usage::INDIRECT);
         let corners = BufferDecl::new(bins * u64::from(DRAW_VERTICES) * CORNER_BYTES)
@@ -268,10 +382,6 @@ impl ClustersEarly {
             .create_buffer(INSTANCES, words(instances * INSTANCE_WORDS as u64))
             .create_buffer(MODELS, words(u64::from(p.model_rows) * MODEL_WORDS as u64))
             .create_buffer(BIN_MAP, words(p.bin_map().len() as u64))
-            .create_buffer(NODES, persistent(u64::from(p.nodes) * NODE_SLOT_WORDS as u64))
-            .create_buffer(GROUPS, persistent(u64::from(p.groups) * GROUP_WORDS as u64))
-            .create_buffer(RECORDS, persistent(u64::from(p.clusters) * CLUSTER_WORDS as u64))
-            .create_buffer(POOL, persistent(p.pool_bytes.div_ceil(4)))
             .create_buffer(QUEUES, words(views * u64::from(QUEUES_A_VIEW) * QUEUE_WORDS as u64))
             .create_buffer(
                 ITEMS,
@@ -283,7 +393,7 @@ impl ClustersEarly {
             .create_buffer(BINS, words(bins * BIN_WORDS as u64))
             .create_buffer(LIST, words(list))
             .create_buffer(ARGS, args)
-            .create_buffer(MARKS, words(marks_words(p.groups) as u64))
+            .create_buffer(MARKS, words(marks_words(groups) as u64))
             .create_buffer(NO_PYRAMID, words(4))
             .create_buffer(CORNERS, corners)
             .create_buffer(INSTANCE, BufferDecl::new(INSTANCE_BYTES).persistent());
@@ -334,23 +444,30 @@ impl ClustersEarly {
             put(upload::SCATTER_SIZES, (slot * DISPATCH_WORDS * 4) as u64, &size);
         }
 
+        // the models' tokens, as their rows hold them: a row whose token is not the store's has no records here
+        let token = |row: usize| Plan::token(context, row);
         let instances = self.plan.instances() as usize;
         let mut record = [0u32; INSTANCE_WORDS];
         let mut first = 0;
+        self.instances_stale = 0;
         while first < instances {
             let count = (instances - first).min(CHUNK);
             self.scratch.clear();
             for i in first..first + count {
                 self.plan.instance(context, i, &mut record);
+                let model = record[INSTANCE_MODEL] as usize;
+                if !self.store.holds(model, token(model)) {
+                    record[INSTANCE_FLAGS] |= INSTANCE_HIDDEN;
+                    self.instances_stale += 1;
+                }
                 self.scratch.extend_from_slice(&record);
             }
             put(upload::INSTANCES, (first * INSTANCE_WORDS * 4) as u64, &self.scratch);
             first += count;
         }
 
-        let mut model = [0u32; MODEL_WORDS];
         for row in 0..self.plan.model_rows as usize {
-            Plan::model(context, row, &mut model);
+            let model = self.store.model(row, token(row)).unwrap_or([0; MODEL_WORDS]);
             put(upload::MODELS, (row * MODEL_WORDS * 4) as u64, &model);
         }
         put(upload::BIN_MAP, 0, self.plan.bin_map());
@@ -360,7 +477,7 @@ impl ClustersEarly {
         clear(&mut put, upload::BINS, bins * BIN_WORDS as u64);
         // no bin draws until the bins' kernel has run this frame
         clear(&mut put, upload::ARGS, bins * DRAW_ARGS_WORDS as u64);
-        clear(&mut put, upload::MARKS, marks_words(self.plan.groups) as u64);
+        clear(&mut put, upload::MARKS, marks_words(self.store.counts()[TABLE_GROUPS]) as u64);
         clear(&mut put, upload::NO_PYRAMID, 4);
         if ok {
             Status::Ok
@@ -408,7 +525,8 @@ impl Kind for ClustersEarly {
             return true;
         }
         let room = CHUNK * INSTANCE_WORDS;
-        self.plan.reserve(capacities)
+        self.store.reserve(capacities.cluster_models)
+            && self.plan.reserve(capacities)
             && self
                 .scratch
                 .try_reserve_exact(room.saturating_sub(self.scratch.len()))
@@ -419,11 +537,17 @@ impl Kind for ClustersEarly {
     }
 
     fn passes_wanted(&self, before: Pass, _graph: &GraphState, frame: &FrameContext) -> usize {
-        if before == Self::BEFORE && Plan::wanted(frame) {
-            1 + SPECS.iter().map(|spec| spec.passes()).sum::<usize>()
-        } else {
-            0
+        if before != Self::BEFORE {
+            return 0;
         }
+        let mut passes = 0;
+        if self.store.held() {
+            passes += 1 + usize::from(self.store.pool().is_some_and(|pool| pool.from.is_some()));
+        }
+        if Plan::wanted(frame) {
+            passes += 1 + SPECS.iter().map(|spec| spec.passes()).sum::<usize>();
+        }
+        passes
     }
 
     fn setup(&mut self, before: Pass, setup: &mut Setup<'_>) {
@@ -431,8 +555,15 @@ impl Kind for ClustersEarly {
             return;
         }
         self.frame_pass = PassId::NONE;
+        self.store_pass = PassId::NONE;
+        self.grow_pass = PassId::NONE;
+        self.pool = None;
         self.plan.build(setup.frame);
-        if !self.plan.draws() {
+        if self.store.held() {
+            self.declare_store(setup.graph);
+        }
+        // nothing to walk while no model's records are in
+        if !self.plan.draws() || self.store.models() == 0 {
             self.walk.idle();
             self.cut.idle();
             self.bin.idle();
@@ -480,6 +611,18 @@ impl Kind for ClustersEarly {
                 }
             });
         }
+        if run.has(self.grow_pass) {
+            let status = self.grow(frame);
+            if status != Status::Ok {
+                return status;
+            }
+        }
+        if run.has(self.store_pass) {
+            let status = self.upload_store(frame);
+            if status != Status::Ok {
+                return status;
+            }
+        }
         if run.has(self.frame_pass) {
             let status = self.upload(frame);
             if status != Status::Ok {
@@ -508,6 +651,13 @@ impl Kind for ClustersEarly {
         let Some(slot) = self.plan.slot_of(plan.view as u32) else {
             return;
         };
+        // no page was ever in: no cluster has a vertex to pull
+        let Some(pool) = self.store.pool() else {
+            return;
+        };
+        if self.store.models() == 0 {
+            return;
+        }
         let first_bin = self.plan.views[slot].first_bin;
         let corners = plan.buffer(Buffer::Graph(CORNERS));
         let instance = plan.buffer(Buffer::Graph(INSTANCE));
@@ -516,7 +666,7 @@ impl Kind for ClustersEarly {
             plan.buffer(Buffer::Graph(LIST)),
             plan.buffer(Buffer::Graph(INSTANCES)),
             plan.buffer(Buffer::Graph(RECORDS)),
-            plan.buffer(Buffer::Graph(POOL)),
+            plan.buffer(Buffer::Graph(pool.name)),
         ];
         let c = plan.tables;
         for (b, bin) in self.plan.bins().iter().enumerate() {

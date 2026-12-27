@@ -12,12 +12,16 @@ mod clusters_host;
 mod gbuffer_host;
 mod kinds_host;
 
-use clusters_frame_host::World;
-use clusters_host::Model;
+use clusters_frame_host::{page_bytes, World};
+use clusters_host::{within, Model, PAGES};
 use kinds_host::{COLOUR, GEOMETRY};
 use render_abi::drawable_flags;
 use render_core::clusters::layout::*;
 use render_core::clusters::plan;
+use render_core::clusters::store::{
+    POOL_BYTES_FIRST, TABLE_CLUSTERS, TABLE_GROUPS, TABLE_NODES,
+};
+use render_core::clusters::store_of;
 use render_core::clusters::twin;
 use render_core::passes::kinds::BuiltIn;
 use render_device::{BindingResource, BufferId};
@@ -171,12 +175,35 @@ fn a_world_with_clusters_culls_before_the_geometry_pass_and_draws_each_bin_indir
     let at_row = (world.model * MODEL_WORDS * 4) as u64;
     let uploaded_model = written_at(&writes, bound(&world, walk, 2), at_row);
     assert_eq!(uploaded_model, shape.models[..MODEL_WORDS]);
+    // the model's nodes, groups and clusters are the store's, both pages in: what the fixture's model is with
+    // every group resident
+    let held = store_of(&mut kinds);
+    let (nodes, groups) = (held.words(TABLE_NODES), held.words(TABLE_GROUPS));
+    assert_eq!(nodes, shape.nodes);
+    for (g, (group, model)) in groups
+        .chunks_exact(GROUP_WORDS)
+        .zip(shape.groups.chunks_exact(GROUP_WORDS))
+        .enumerate()
+    {
+        // the page word is the model's own index, which no kernel reads
+        assert_eq!(group[..GROUP_PAGE], model[..GROUP_PAGE], "group {g}");
+        assert_eq!(group[GROUP_FLAGS], model[GROUP_FLAGS], "group {g}");
+    }
+    let clusters = held.words(TABLE_CLUSTERS);
+    for (i, (cluster, model)) in clusters
+        .chunks_exact(CLUSTER_WORDS)
+        .zip(shape.clusters.chunks_exact(CLUSTER_WORDS))
+        .enumerate()
+    {
+        assert_eq!(cluster[..CLUSTER_VERTEX], model[..CLUSTER_VERTEX], "cluster {i}");
+        assert_eq!(cluster[CLUSTER_GROUP..], model[CLUSTER_GROUP..], "cluster {i}");
+    }
     let culled = twin::cull(
         &twin::Scene {
             models: &models,
-            nodes: &shape.nodes,
-            groups: &shape.groups,
-            clusters: &shape.clusters,
+            nodes,
+            groups,
+            clusters,
             instances: &instances,
             bin_map: &bin_map,
         },
@@ -289,7 +316,7 @@ fn a_model_whose_records_are_not_in_the_core_and_a_pass_without_clusters_draw_no
     assert!(computes(&log, WALK_LABEL).is_empty());
     assert!(indirect(&log, GEOMETRY).is_empty());
 
-    world.data(1);
+    world.data(world.token);
     world.clusters = false;
     let log = world.next(&mut kinds);
     assert!(computes(&log, WALK_LABEL).is_empty());
@@ -326,4 +353,210 @@ fn a_device_lost_and_restored_culls_and_draws_the_same() {
     // no handle of the lost device: the arguments are a buffer of the new one
     let args = now[0].indirect.expect("indirect").0;
     assert!(world.scene.device.inner.buffer(args).is_some());
+}
+
+// Task D8b″: the bytes' route. A model's records and its pages go in through the store (what the boundary's
+// `cluster_records` and `cluster_page` call) and the frame writes them where the kernels and the draws read.
+
+/// Whether a bind group of `draw` binds `buffer`.
+fn binds(world: &World, draw: &DrawRecord, buffer: BufferId) -> bool {
+    draw.bind_groups.iter().any(|&group| {
+        world
+            .scene
+            .device
+            .inner
+            .bind_group(group)
+            .is_some_and(|entries| {
+                entries.iter().any(|entry| {
+                    matches!(entry.resource, BindingResource::Buffer { buffer: bound, .. } if bound == buffer)
+                })
+            })
+    })
+}
+
+/// The buffer a write of exactly `bytes` went to.
+fn holder(writes: &[(BufferId, u64, Vec<u8>)], bytes: &[u8]) -> Option<(BufferId, u64)> {
+    writes
+        .iter()
+        .find(|(_, _, written)| written == bytes)
+        .map(|(id, offset, _)| (*id, *offset))
+}
+
+#[test]
+fn the_records_and_pages_handed_in_are_written_where_the_kernels_and_the_draws_read() {
+    let mut kinds = BuiltIn::default();
+    let mut world = World::new(&mut kinds);
+    world.warm(&mut kinds);
+    // every write since the model was handed in
+    let writes = world.scene.device.take_writes();
+    let log = world.next(&mut kinds);
+    let (walk, cut) = (computes(&log, WALK_LABEL)[0], computes(&log, CUT_LABEL)[0]);
+    let store = store_of(&mut kinds);
+    assert_eq!((store.models(), store.pages_in()), (1, 2));
+
+    // each table whole, in the buffer its kernels bind
+    for (table, buffer) in [
+        (TABLE_NODES, bound(&world, walk, 3)),
+        (TABLE_GROUPS, bound(&world, walk, 4)),
+        (TABLE_CLUSTERS, bound(&world, cut, 2)),
+    ] {
+        assert_eq!(written(&writes, buffer), store.words(table), "table {table}");
+    }
+
+    // both pages in one pool of the first size, each where its clusters say their vertex block and index bytes are
+    let clusters = store.words(TABLE_CLUSTERS);
+    let word = |cluster: usize, at: usize| clusters[cluster * CLUSTER_WORDS + at];
+    // page 0 is group 2 (cluster 4); page 1 is groups 0 and 1 (clusters 0 to 3)
+    let at = [word(4, CLUSTER_VERTEX) - within(4)[0], word(0, CLUSTER_VERTEX) - within(0)[0]];
+    assert_eq!(word(3, CLUSTER_VERTEX), at[1] + within(3)[0]);
+    assert_eq!(word(4, CLUSTER_INDEX), at[0] * 4 + within(4)[1]);
+    assert_eq!(word(2, CLUSTER_INDEX), at[1] * 4 + within(2)[1]);
+    let (pool, _) = holder(&writes, &page_bytes(0)).expect("page 0 was written");
+    for page in 0..PAGES.len() {
+        assert_eq!(
+            holder(&writes, &page_bytes(page)),
+            Some((pool, u64::from(at[page]) * 4)),
+            "page {page}"
+        );
+    }
+    let size = world.scene.device.inner.buffer(pool).expect("the pool").size;
+    assert_eq!(size, POOL_BYTES_FIRST);
+    // the bins' draws pull their vertices from it, in the geometry pass and in the colour pass
+    for label in [GEOMETRY, COLOUR] {
+        let draws = indirect(&log, label);
+        assert!(binds(&world, draws[0], pool), "{label}");
+        assert!(binds(&world, draws[0], bound(&world, cut, 2)), "{label}: the clusters' records");
+    }
+    // a steady frame writes none of it again
+    let again = world.scene.device.take_writes();
+    assert!(again.iter().all(|(id, ..)| *id != pool && *id != bound(&world, cut, 2)));
+}
+
+#[test]
+fn a_model_row_whose_data_is_not_the_store_s_token_is_hidden_and_counted() {
+    let mut kinds = BuiltIn::default();
+    let mut world = World::new(&mut kinds);
+    world.warm(&mut kinds);
+
+    // a row's `data` left over from records the store has since forgotten
+    world.data(world.token + 7);
+    let log = world.next(&mut kinds);
+    let writes = world.scene.device.take_writes();
+    let walk = computes(&log, WALK_LABEL)[0];
+    let instances = written(&writes, bound(&world, walk, 1));
+    assert_ne!(instances[INSTANCE_FLAGS] & INSTANCE_HIDDEN, 0, "the walk skips it");
+    let models = written(&writes, bound(&world, walk, 2));
+    assert!(models.iter().all(|&word| word == 0), "no model record: {models:?}");
+
+    world.data(world.token);
+    let log = world.next(&mut kinds);
+    let writes = world.scene.device.take_writes();
+    let walk = computes(&log, WALK_LABEL)[0];
+    let instances = written(&writes, bound(&world, walk, 1));
+    assert_eq!(instances[INSTANCE_FLAGS] & INSTANCE_HIDDEN, 0);
+}
+
+#[test]
+fn a_page_past_the_pool_s_size_grows_it_with_one_copy_and_no_page_handed_again() {
+    let mut kinds = BuiltIn::default();
+    let mut world = World::new(&mut kinds);
+    world.warm(&mut kinds);
+    let before = world.scene.device.take_writes();
+    let (old, _) = holder(&before, &page_bytes(0)).expect("page 0 was written");
+
+    // the finest page again, now as large as the whole pool: it fits only in a pool twice the size
+    let large = vec![9u8; POOL_BYTES_FIRST as usize];
+    store_of(&mut kinds)
+        .page(world.model, 1, &large)
+        .expect("the pool grows");
+    let log = world.next(&mut kinds);
+    let writes = world.scene.device.take_writes();
+    assert_eq!(log.buffer_copies.len(), 1, "the old pool into the new");
+    let copy = &log.buffer_copies[0];
+    assert_eq!((copy.copy.source, copy.copy.size), (old, POOL_BYTES_FIRST));
+    let new = copy.copy.destination;
+    assert_eq!(
+        world.scene.device.inner.buffer(new).expect("the new pool").size,
+        POOL_BYTES_FIRST * 2
+    );
+    assert_eq!((copy.passes, copy.computes), (0, 0), "before every pass of the frame");
+    // the large page is written to the new pool, from where the page it replaces was (a range the copy covers: the
+    // kind records the copy before it writes); page 0 is not written again
+    assert_eq!(holder(&writes, &large), Some((new, clusters_host::PAGE_BYTES as u64)));
+    assert_eq!(holder(&writes, &page_bytes(0)), None);
+    let store = store_of(&mut kinds);
+    assert_eq!((store.pages_in(), store.pools_lost()), (2, 0));
+    // the draws read the new pool from this frame on, and the next frame copies nothing
+    assert!(binds(&world, indirect(&log, GEOMETRY)[0], new));
+    let log = world.next(&mut kinds);
+    assert!(log.buffer_copies.is_empty());
+    assert!(binds(&world, indirect(&log, GEOMETRY)[0], new));
+    assert_eq!(store_of(&mut kinds).pools_lost(), 0);
+}
+
+#[test]
+fn a_device_replaced_loses_the_pages_which_are_counted_and_handed_again() {
+    let mut kinds = BuiltIn::default();
+    let mut world = World::new(&mut kinds);
+    world.warm(&mut kinds);
+    world.scene.device.take_writes();
+
+    world.scene.restore();
+    world.frame(&mut kinds);
+    let store = store_of(&mut kinds);
+    assert_eq!(store.pools_lost(), 1);
+    assert_eq!(store.pages_in(), 0, "the pool's bytes went with the device");
+    // no group is resident, so the walk queues no cluster; the records are on the new device whole
+    let groups = store.words(TABLE_GROUPS).to_vec();
+    assert!(groups.chunks_exact(GROUP_WORDS).all(|group| group[GROUP_FLAGS] & GROUP_RESIDENT == 0));
+    let writes = world.scene.device.take_writes();
+    assert!(holder(&writes, &le(&groups)).is_some(), "the groups, whole, on the new device");
+    assert_eq!(holder(&writes, &page_bytes(0)), None);
+
+    // the host hands its pages again: they are written to the new device's pool
+    for page in 0..PAGES.len() {
+        store_of(&mut kinds)
+            .page(world.model, page, &page_bytes(page))
+            .expect("the page");
+    }
+    world.frame(&mut kinds);
+    let writes = world.scene.device.take_writes();
+    let (pool, _) = holder(&writes, &page_bytes(0)).expect("page 0 on the new device");
+    assert!(world.scene.device.inner.buffer(pool).is_some());
+    let store = store_of(&mut kinds);
+    assert_eq!((store.pages_in(), store.pools_lost()), (2, 1));
+}
+
+#[test]
+fn records_handed_in_before_any_instance_is_seen_wait_in_the_store_s_own_pass() {
+    let mut kinds = BuiltIn::default();
+    let mut world = World::new(&mut kinds);
+    // hidden from the first frame: no cull is declared, and the store's buffers are written all the same
+    world.flags(drawable_flags::CLUSTERED);
+    world.warm(&mut kinds);
+    let writes = world.scene.device.take_writes();
+    let log = world.next(&mut kinds);
+    assert!(computes(&log, WALK_LABEL).is_empty());
+    let (pool, _) = holder(&writes, &page_bytes(0)).expect("page 0 was written");
+
+    // shown: the cull's kernels bind the buffers written then, and nothing is written again
+    world.flags(drawable_flags::VISIBLE | drawable_flags::CLUSTERED);
+    world.scene.device.take_writes();
+    for _ in 0..clusters_frame_host::WARM {
+        world.frame(&mut kinds);
+    }
+    let shown = world.scene.device.take_writes();
+    let log = world.next(&mut kinds);
+    assert_eq!(holder(&shown, &page_bytes(0)), None);
+    let store = store_of(&mut kinds);
+    assert_eq!(store.pools_lost(), 0);
+    let groups = le(store.words(TABLE_GROUPS));
+    let (held, _) = holder(&writes, &groups).expect("the groups were written");
+    assert_eq!(bound(&world, computes(&log, WALK_LABEL)[0], 4), held);
+    assert!(binds(&world, indirect(&log, GEOMETRY)[0], pool));
+}
+
+/// Words as the bytes a buffer holds.
+fn le(words: &[u32]) -> Vec<u8> {
+    words.iter().flat_map(|word| word.to_le_bytes()).collect()
 }

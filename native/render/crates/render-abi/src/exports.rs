@@ -109,6 +109,15 @@ pub const EXPORTS: &[ExportDesc] = &[
     export("material_plugin_register", Class::A1),
     export("material_feature", Class::A1),
     export("material_refusals", Class::A0),
+    // CM3, task D8b″ (`render-wasm/src/exports/clusters.rs`): a cluster model's records and its pages' bytes (each
+    // copied into the module's memory, which may grow, and written to the device by the next core frame: A1), the
+    // pool's limit, its state and the refusals (allocate nothing). Beside the registry's, for the reason the note
+    // above the buffers gives.
+    export("cluster_records", Class::A1),
+    export("cluster_page", Class::A1),
+    export("cluster_pool_limit", Class::A0),
+    export("cluster_state", Class::A0),
+    export("cluster_refusals", Class::A0),
     export("shader_register", Class::A1),
     export("shader_layout", Class::A0),
     export("pipeline_request", Class::A1),

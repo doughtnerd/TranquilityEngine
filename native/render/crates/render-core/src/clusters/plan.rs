@@ -18,12 +18,9 @@
 use alloc::vec::Vec;
 
 use render_abi::tables::{
-    cluster_model_flags, cluster_page_flags, drawable_flags, material_surface, pass_flags,
-    pass_kind, surface_flags,
+    cluster_model_flags, drawable_flags, material_surface, pass_flags, pass_kind, surface_flags,
 };
-use render_abi::{
-    Batch, Capacities, ClusterModel, ClusterPage, Drawable, Material, Mesh, Pass, View,
-};
+use render_abi::{Batch, Capacities, ClusterModel, Drawable, Material, Mesh, Pass, View};
 
 use super::layout::*;
 use crate::scene::handles::index_of;
@@ -86,12 +83,6 @@ pub struct Plan {
     bin_map: Vec<u32>,
     /// By material row and winding: the frame it was last given a bin in (plus 1), and the bin.
     bin_of: Vec<[u32; 2]>,
-    /// The scene's nodes, groups and clusters, over every live model, and the bytes of its live pages: what the
-    /// core's copies of them hold.
-    pub nodes: u32,
-    pub groups: u32,
-    pub clusters: u32,
-    pub pool_bytes: u64,
     /// The model table's rows: a record each (row 0 and a row that is not live: zeros).
     pub model_rows: u32,
 }
@@ -193,8 +184,6 @@ impl Plan {
         self.first_bin.clear();
         self.bins.clear();
         self.bin_map.clear();
-        (self.nodes, self.groups, self.clusters) = (0, 0, 0);
-        self.pool_bytes = 0;
         self.model_rows = 0;
         let scene = &frame.scene;
         if scene.rows(Pass::DESC.id) == 0
@@ -235,33 +224,7 @@ impl Plan {
                 },
             )
         };
-        // SAFETY: as above.
-        let (model_nodes, model_groups, model_clusters) = unsafe {
-            (
-                models.column(ClusterModel::nodes),
-                models.column(ClusterModel::groups),
-                models.column(ClusterModel::clusters),
-            )
-        };
         self.model_rows = c.model_flags.len() as u32;
-        for (m, &flags) in c.model_flags.iter().enumerate().skip(1) {
-            if flags & cluster_model_flags::LIVE != 0 {
-                self.nodes += model_nodes[m];
-                self.groups += model_groups[m];
-                self.clusters += model_clusters[m];
-            }
-        }
-        if scene.rows(ClusterPage::DESC.id) != 0 {
-            let pages = scene.cluster_pages();
-            // SAFETY: as above.
-            let (page_flags, page_bytes) =
-                unsafe { (pages.column(ClusterPage::flags), pages.column(ClusterPage::bytes)) };
-            for (p, &flags) in page_flags.iter().enumerate().skip(1) {
-                if flags & cluster_page_flags::LIVE != 0 {
-                    self.pool_bytes += u64::from(page_bytes[p]);
-                }
-            }
-        }
 
         self.instances_of(&c, serial);
 
@@ -424,37 +387,16 @@ impl Plan {
         out[INSTANCE_TAGS] = 0;
     }
 
-    /// Model row `row`'s record: where its nodes, groups, clusters and pages start in the scene's tables (the live
-    /// models back to back in row order) and how many it has. All zero for a row that is not live.
-    pub fn model(frame: &FrameContext, row: usize, out: &mut [u32; MODEL_WORDS]) {
-        *out = [0; MODEL_WORDS];
+    /// Model row `row`'s `data`: the token of the model's records in the core (`crate::clusters::store`), 0 for a
+    /// row whose records are not in and for a row the frame has not.
+    pub fn token(frame: &FrameContext, row: usize) -> u32 {
+        if frame.scene.rows(ClusterModel::DESC.id) == 0 {
+            return 0;
+        }
         let models = frame.scene.cluster_models();
         // SAFETY: as `wanted`'s.
-        let (flags, nodes, groups, clusters, pages, surfaces) = unsafe {
-            (
-                models.column(ClusterModel::flags),
-                models.column(ClusterModel::nodes),
-                models.column(ClusterModel::groups),
-                models.column(ClusterModel::clusters),
-                models.column(ClusterModel::pages),
-                models.column(ClusterModel::surfaces),
-            )
-        };
-        if flags.get(row).is_none_or(|&f| f & cluster_model_flags::LIVE == 0) {
-            return;
-        }
-        for before in 1..row {
-            if flags[before] & cluster_model_flags::LIVE != 0 {
-                out[MODEL_FIRST_NODE] += nodes[before];
-                out[MODEL_FIRST_GROUP] += groups[before];
-                out[MODEL_FIRST_CLUSTER] += clusters[before];
-                out[MODEL_FIRST_PAGE] += pages[before];
-            }
-        }
-        out[MODEL_NODES] = nodes[row];
-        out[MODEL_GROUPS] = groups[row];
-        out[MODEL_CLUSTERS] = clusters[row];
-        out[MODEL_SURFACES] = u32::from(surfaces[row]);
+        let data = unsafe { models.column(ClusterModel::data) };
+        data.get(row).copied().unwrap_or(0)
     }
 
     /// Cluster view `slot`'s block (`VIEW_*`), `index` its place among the frame's.
