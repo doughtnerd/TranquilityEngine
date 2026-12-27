@@ -2674,3 +2674,38 @@ bound`); it draws from the frame the texture is whole. A record that names none 
 
 A scene pass makes the group once for a run of draws of one row and one pair of textures (from the context's
 cache: nothing is made in a steady frame); a caster pass keeps its cached group by row, own row and textures.
+
+### The crowd's two kinds of draws
+
+`crowdAnimated` (key kind 13) and `crowdCards` (14) are in the engine's table after `crowds`, as stubs
+(`kinds/crowd_animated.rs`, `crowd_cards.rs`; task D8c′ fills them). They are **kinds of draws alone**: each has
+its key kind (one kind fills a pipeline's hooks, so a second vertex stage is a second kind) and **no pass, no pass
+name and no range of pipeline keys**; the crowd's passes are `crowds`' and `crowdShadowCull`'s. No layout
+constant was added for them.
+
+### The host's port
+
+`src/engine/render/core/frame/shaderRegistry.ts`, one registry a core (`shaderRegistry(host: CoreHost)`):
+
+| Call | Does | Answers |
+|---|---|---|
+| `registerShader({ id, name, owner, model?, keywords?, code })` | registers a material shader; `code` is `{ slot, wgsl, models?, layer?, reads?, source?, line? }[]` | true; false refused, warned once with the core's words |
+| `registerPlugin(contribution, feature)` | registers a `SlotContribution`'s WGSL as a plugin's, turned on by the feature named (`null`: in every pipeline) | true; false refused |
+| `featureBit(name)` | the feature's bit in a row's `features` | 0 to 63; -1 refused |
+| `keywordBit(shader, keyword)` | the keyword's bit in the `keywords` of a row drawn with a registered shader | its index; -1 |
+| `contribute(contribution)` | `RenderHost.slots.register`'s core side: on in every material until what it returns is called | the removal |
+| `refusals()`, `lastRefusal()` | the core's count and its last refusal's words | |
+
+**The one converter** (`contributionCode`): a slot's `wgsl` string is the entry's text, `{ after }` too (a slot of
+the core's templates is one function, called where the template's value stands); `{ before }`, and a
+contribution's own `uniforms`, `textures` and `viewValues`, are refused by name (a plugin has no block or texture
+of its own yet: task D5a); `glsl` is not read; `shadingModel` becomes each entry's `models`.
+
+**Features over a material** (`materialResolvers.ts`): `registerMaterialFeatures({ name, claims(source),
+features?, keywords?, version? })` turns the named features and keywords on in the rows of every material it
+claims, whoever resolves the material (the model surface's own too, a source of kind `surface`), after the row's
+resolver wrote; it only turns bits on. `MaterialResolver.write` is handed the row's `CoreHost` as its fifth
+argument, so a resolver registers its shader and keeps its values' buffer on the core its row is in.
+
+**A core frame drawn in a worker** registers nothing until task W12b carries a registration in the frame's packet:
+each call answers false (or -1), said once by name.

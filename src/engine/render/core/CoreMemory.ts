@@ -124,11 +124,29 @@ export interface PassCalls {
 }
 
 /**
+ * The core's registry of material shaders, plugins and features (CM3 seam S0h;
+ * `render-wasm/src/exports/materials.rs`, which gives each call's contract), with their arguments named. The record
+ * the two register calls read is the registry's own (`layouts.md` section 15, "The registry").
+ * `frame/shaderRegistry.ts` is their caller. Absent from the page-side module of the worker build (it has no
+ * registry).
+ */
+export interface MaterialCalls {
+  /** A1: registers the material shader the record at `ptr` (`length` bytes of the module's memory) describes; 1 when it is registered (now, or before with the same bytes), 0 when refused. Needs no device. */
+  material_shader_register(ptr: number, length: number): number;
+  /** A1: registers the plugin the record at `ptr` describes, its code and the feature that turns it on; 1 or 0 as `material_shader_register`. */
+  material_plugin_register(ptr: number, length: number): number;
+  /** A1: the bit of the feature named by the `length` UTF-8 bytes at `ptr`, plus 1 (a name with no bit is given the next); 0 when refused. */
+  material_feature(ptr: number, length: number): number;
+  /** A0: how many refusals the registry has counted; with `outLength` of 4 or more, the last one's words at `outPtr` (their byte length as a `u32`, then as many of the UTF-8 bytes as fit). */
+  material_refusals(outPtr: number, outLength: number): number;
+}
+
+/**
  * Every export of the module (`api-and-models.md` section 5.1), by its name there. A pointer comes back as the
  * signed `i32` WebAssembly returns: read it with `>>> 0`.
  */
 export type CoreCalls = Pick<
-  Omit<Raw, keyof GlueCalls | keyof Revision7Calls | keyof BufferCalls | keyof PassCalls> & GlueCalls & Revision7Calls & BufferCalls & PassCalls,
+  Omit<Raw, keyof GlueCalls | keyof Revision7Calls | keyof BufferCalls | keyof PassCalls | keyof MaterialCalls> & GlueCalls & Revision7Calls & BufferCalls & PassCalls & MaterialCalls,
   ExportName
 >;
 
