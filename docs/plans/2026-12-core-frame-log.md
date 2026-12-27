@@ -1704,6 +1704,32 @@ their own entries above.
   to wrap up within 15 minutes with what it has); a check batch between steps 30 minutes, with only the
   fixtures and browser cases the merged work touched; a wave-end batch 45 minutes; every long command under
   `timeout`, an overrun stopped and reported, not rerun. The briefs carry the rule.
+- **T1 merged (`81c952cf8`; about 1.5 human-days, est.), stopped at the time limit.** *The several-streams case*
+  (reproduced 5 of 24 loaded runs): the first number is the draw log's pass index, counted across the frames
+  drawn before, and how many frames that is depends on the pipeline manager's pacing (2 pipelines a frame, 1
+  after a gap over 100 ms): the product is right, the test now counts the pass place within its frame (0 of 24
+  after). *The sampled allocation* (1 of 24; every time with the optimiser off): `pageFrame`'s answer loop boxed
+  mask words over 2^30 until V8 optimised it; **fixed in the product** (one cached `subarray` and `set`, no
+  allocation in any tier) and the test holds V8's tiers still while it samples. *The device-loss case:* not
+  reproduced in 24 loaded runs, untouched.
+- **Step 0's batch, in two boxed parts (about 5 and 13 minutes; no agent running):**
+  - cargo 1,241 / 0; null device 47; node tests 452 (450 pass, 2 skipped); tsc clean; Vitest (the core, HLOD and
+    partition folders) 690 of 691: `WorldPartition.test.ts`'s "streams HLOD proxies…" read `hlodDrawn` 2 for 1
+    in the run and passes alone (first sighting; rerun once, left).
+  - The player built. **`shadowplane3d` (H7's hand-computed fixture, first GPU run): every core row equal to
+    the scene** (four cascades, the spot map, six point faces, in every load). Babylon's cascade 3 lacks the
+    spot and point bays' casters (R113's defect again): recorded as not the reference, and the reference then
+    reads proven. **`shadows3d` (shadows and plain sets): no problem, reference proven, 332 rows equal to the
+    scene** (C22's and C23's plain map on the GPU). `impostor3d`, `static3d`: no problem.
+  - Browser: the smoke spec, **O1's case (first GPU run of occlusion in the core frame: 22 draws occluding
+    against 24 with the camera's occlusion off and 24 at Low, the picture unchanged)** and D24b's `static3d`
+    case pass (core against Babylon 0.18 levels; draws 100 against 26). D24b's `impostor3d` case failed on its
+    own unseen assertion (it bounded core against Babylon by `static3d`'s figure on a fixture whose impostors
+    the core does not draw until D14): now it asserts the steady picture is unchanged by the fade change and
+    records the other figure; passes.
+  - To watch at the exit's timing: `static3d` draws 100 against Babylon's 26 (the core's count is every pass's).
+- **Wave 2's step 0 is closed** (S0g 6, R97b 0.5, H7 2, E1 1, D24b 6, C22 1.5, O1 4, C23 2, T1 1.5: about 24.5
+  human-days, est., against 10.5 planned for the first five; four tasks were added from findings).
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.

@@ -178,5 +178,9 @@ test("impostor3d: an LODGroup's fade changed alone takes effect at once on the c
   const numbers = `core moved ${moved.mae.toFixed(4)} levels on the change; core against Babylon after it ${vs.mae.toFixed(4)} levels; led shares ${b0.map((v) => v.toFixed(3)).join("/")} -> ${b1.map((v) => v.toFixed(3)).join("/")}`;
   test.info().annotations.push({ type: "picture", description: numbers });
   console.log(`[render-core-d24b] impostor3d: ${numbers}`);
-  expect(vs.mae, "the snapped levels agree with Babylon's").toBeLessThanOrEqual(D24_FIGURE);
+  // The camera stands still, so no level is mid-fade: changing `fade` alone must leave the steady picture as it was
+  // (no re-listing glitch, nothing dropped). That a fade in progress stops at once is the unit tests' (`lodRows`,
+  // `hlodRows.test.ts`). The figure against Babylon is recorded, not bounded: this fixture's impostors are not drawn
+  // by the core until task D14, and D24's figure was static3d's.
+  expect(moved.mae, "the steady picture is unchanged by the change").toBeLessThanOrEqual(0.05);
 });

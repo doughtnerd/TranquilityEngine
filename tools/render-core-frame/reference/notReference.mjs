@@ -31,6 +31,12 @@ export const NOT_REFERENCE = Object.freeze([
     date: "2026-12-26",
   }),
   Object.freeze({
+    sample: "shadowplane3d",
+    target: "^shadow\\.cascades/Sun/cascade3$",
+    evidence: "the same defect as shadows3d's cascades 2 and 3 (R113): Babylon's cascade 3 lacks the spot bay's and the point bay's plane and box (12,772 and 14,626 texels missing, 0 extra, in all four loads of the 2026-12-26 run), casters inside the cascade's box that its list of every caster drops by the camera's shadowed sides; the core's four cascades are equal to the hand-computed scene",
+    date: "2026-12-26",
+  }),
+  Object.freeze({
     sample: "crowds3d",
     target: "^shadow\\.",
     evidence: "the shadows of a crowd's baked-animation and impostor tiers: Babylon casts none, the core casts them as Unreal's vertex-animated and impostor meshes do (plan R107 item 3, D8c′); the scene reference knows only built-in shapes, so these rows say \"not judged\" until a reference for the kind exists",
