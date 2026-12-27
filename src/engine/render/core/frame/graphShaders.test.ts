@@ -13,6 +13,7 @@ import { Graphics } from "../../Graphics";
 import { MeshRenderer } from "../../meshRenderer";
 import { MATERIAL, MATERIAL_FLAGS, MATERIAL_SAMPLER, MATERIAL_SURFACE_CUTOUT, MATERIAL_SURFACE_OPAQUE, MATERIAL_SURFACE_TRANSPARENT, STATUS_OK, SURFACE_FLAGS } from "../abi";
 import { coreBuffers } from "../coreBuffers";
+import { HostBuffers } from "../HostBuffers";
 import { CoreSurface } from "./CoreSurface";
 import { registerRowWriter, type CoreFrameContext } from "./hooks";
 import type { MaterialTextureRef } from "./materialResolvers";
@@ -382,6 +383,40 @@ describe("shader graphs on the core frame", () => {
     }
     expect([...buffers]).toEqual([row(keep).values.buffer]);
     expect(values.floats(keep)[0]).toBe(0); // never taken from under the row that draws
+  });
+
+  it("says once, by the material's path, that the core has no buffer for its values, and draws it once there is one", async () => {
+    let refuse = true;
+    const alloc = HostBuffers.prototype.alloc;
+    vi.spyOn(HostBuffers.prototype, "alloc").mockImplementation(function (this: HostBuffers, bytes, usage) {
+      return refuse ? 0 : alloc.call(this, bytes, usage);
+    });
+    const { frames, rows } = await project({ "g/waves.shadergraph.json": WAVES, "m/a.material.json": material({ shader: "g/waves.shadergraph.json" }) }, ["m/a.material.json"]);
+    frames(3);
+    expect(warnings("m/a.material.json")).toEqual([expect.stringContaining("no buffer left")]);
+    refuse = false;
+    // the row waits, as one whose texture is loading: written again when the texture table moves
+    textures.load("tex/a.png", 77);
+    frames(2);
+    expect(row(rows[0]!)).toMatchObject({ values: { bytes: 32 }, textures: [77, 0, 0, 0, 0, 0, 0, 0] });
+    expect(row(rows[0]!).values.buffer).not.toBe(0);
+    expect(row(rows[0]!).shader).toBeGreaterThanOrEqual(FIRST_SHADER_ID);
+  });
+
+  it("draws the graph's own value for an override that does not suit the property", async () => {
+    const { frames, rows } = await project({ "g/waves.shadergraph.json": WAVES }, ["g/waves.shadergraph.json"]);
+    const values = watchValues(), own = [0.5, 0, 0, 0, 1, 1, 1, 1];
+    const drawnWith = (name: string, value: unknown): number[] => {
+      rows[0]!.r.setMaterialProperty(name, value as never);
+      frames(1);
+      return values.floats(rows[0]!);
+    };
+    expect(drawnWith("Tint", [1, 0, 0])).toEqual([0.5, 0, 0, 0, 1, 0, 0, 1]);
+    expect(drawnWith("Tint", [0, 1, 0, 0.5])).toEqual([0.5, 0, 0, 0, 0, 1, 0, 0.5]);
+    expect(drawnWith("Tint", "#0000FF")).toEqual([0.5, 0, 0, 0, 0, 0, 1, 1]);
+    for (const wrong of [[1, 0], [1, 0, Infinity], [1, 0, "1"], "red", 3]) expect(drawnWith("Tint", wrong), JSON.stringify(wrong)).toEqual(own);
+    expect(drawnWith("Gain", [2, 2])).toEqual(own);
+    expect(drawnWith("Gain", 2)).toEqual([2, ...own.slice(1)]);
   });
 
   it("is taken out with the last surface that draws with it", async () => {

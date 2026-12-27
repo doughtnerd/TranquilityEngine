@@ -42,10 +42,10 @@ import type { Color } from "../../../core/math";
 import { Assets } from "../../../scene/Assets";
 import { normalizeAssetPath } from "../../../scene/assetPath";
 import { defaultMaterialSettings, type MaterialSettings } from "../../../scene/material";
-import { diffusionProfileFile, resolveDiffusionProfile, type ResolvedDiffusionProfile } from "../../diffusionProfiles";
+import { diffusionProfileFile, resolveDiffusionProfile } from "../../diffusionProfiles";
 import { Graphics } from "../../Graphics";
-import { readAsset, samplingOf, samplingSource } from "../../materialResolution";
-import { SUBSURFACE_PROFILE_ROW_FLOATS, anonymousDiffusionProfile, iorF0, packDiffusionProfileRow } from "../../subsurface";
+import { readAsset } from "../../materialResolution";
+import { SUBSURFACE_PROFILE_ROW_FLOATS, anonymousDiffusionProfile, iorF0, packDiffusionProfileRow, type DiffusionProfile } from "../../subsurface";
 import { MATERIAL_SAMPLER, MATERIAL_SAMPLER_BITS, STATUS_OK, SURFACE_FLAGS } from "../abi";
 import type { CoreHost } from "../CoreHost";
 import { coreBuffers } from "../coreBuffers";
@@ -63,15 +63,16 @@ import {
 } from "./hairSkinEyeWgsl";
 import type { MaterialColumns, MaterialResolver, MaterialResolverTextures, MaterialSource } from "./materialResolvers";
 import { slotNumber } from "./materialValues";
+import { RowImages } from "./rowImages";
 import { shaderRegistry, type MaterialShader } from "./shaderRegistry";
 
-/** The shaders' ids: the letters of their names, the same in every session. */
-export const HAIR_SHADER = 0x68616972;
-export const SKIN_SHADER = 0x736b696e;
-export const EYE_SHADER = 0x00657965;
+/** The shaders' ids: the letters of their names, the same in every session (`layouts.md` section 15 lists them). */
+const HAIR_SHADER = 0x68616972;
+const SKIN_SHADER = 0x736b696e;
+const EYE_SHADER = 0x00657965;
 
 /** The material shaders registered, by the settings' `shader`. */
-export const HAIR_SKIN_EYE_SHADERS: Readonly<Record<"hair" | "skin" | "eye", MaterialShader>> = {
+const HAIR_SKIN_EYE_SHADERS: Readonly<Record<"hair" | "skin" | "eye", MaterialShader>> = {
   hair: { id: HAIR_SHADER, name: "hair", owner: "hair", model: "hair", keywords: ["KW_FLOW_MAP"], code: HAIR_CODE },
   skin: { id: SKIN_SHADER, name: "skin", owner: "skin", model: "skin", keywords: ["KW_SPECULAR_MAP", "KW_CURVATURE_MAP"], code: SKIN_CODE },
   eye: { id: EYE_SHADER, name: "eye", owner: "eye", model: "eye", keywords: ["KW_IRIS_MAP", "KW_SCLERA_MAP"], code: EYE_CODE },
@@ -99,17 +100,24 @@ let version = 0;
 
 // --- What the rows were written from ------------------------------------------------------------------------------------
 
-/** What a file's part gave when a row read it: a profile's parsed file, an image's import settings. */
+/** What a diffusion profile's file gave when a row read it, and the profile each material's row took. */
 const profileFiles = new Map<string, unknown>();
-const images = new Map<string, unknown>();
+let profiles = new WeakMap<MaterialSource, TakenProfile>();
+const images = new RowImages();
 let assetsSeen = -1;
 let hashed = false;
 
-/** Whether a file a row was written from gives something else now. */
+/** Whether a file a row was written from gives something else now; what was made from it is forgotten. */
 function filesChanged(): boolean {
-  for (const [path, raw] of profileFiles) if (readAsset(path) !== raw) return true;
-  for (const [path, settings] of images) if (samplingSource(path) !== settings) return true;
-  return false;
+  let changed = images.changed();
+  for (const [path, raw] of profileFiles) {
+    if (readAsset(path) === raw) continue;
+    profileFiles.clear();
+    profiles = new WeakMap();
+    changed = true;
+    break;
+  }
+  return changed;
 }
 
 // --- The eyes' values -------------------------------------------------------------------------------------------------
@@ -121,8 +129,9 @@ interface Slice {
   readonly offset: number;
   /** The device the buffer is on (`EyeValues.device`): a slice of one before is dead. */
   readonly device: number;
-  /** What it holds. */
+  /** What it holds, and the bytes of that. */
   readonly held: Float32Array;
+  readonly bytes: Uint8Array;
 }
 
 /** The eyes' values of one core. */
@@ -155,9 +164,16 @@ class EyeValues {
       this.slices.set(source, slice);
       this.collected.register(source, slice);
     }
-    if (values.some((v, i) => v !== slice.held[i])) {
-      if (buffers.write(slice.buffer, slice.offset, new Uint8Array(values.buffer, values.byteOffset, EYE_VALUES_BYTES)) !== STATUS_OK) return false;
-      slice.held.set(values);
+    const held = slice.held;
+    let moved = false;
+    for (let i = 0; i < held.length; i++) {
+      if (held[i] === values[i]) continue;
+      held[i] = values[i]!;
+      moved = true;
+    }
+    if (moved && buffers.write(slice.buffer, slice.offset, slice.bytes) !== STATUS_OK) {
+      held.fill(NaN); // sent again with the next write
+      return false;
     }
     out[0] = slice.buffer;
     out[1] = slice.offset;
@@ -170,7 +186,10 @@ class EyeValues {
   private more(): Slice | undefined {
     const buffer = coreBuffers(this.host).alloc(SLICE_BYTES * SLICES, BUFFER_USAGE.UNIFORM | BUFFER_USAGE.COPY_DST);
     if (buffer === 0) return undefined;
-    for (let i = SLICES - 1; i >= 0; i--) this.free.push({ buffer, offset: i * SLICE_BYTES, device: this.device, held: new Float32Array(EYE_VALUES_BYTES / 4) });
+    for (let i = SLICES - 1; i >= 0; i--) {
+      const held = new Float32Array(EYE_VALUES_BYTES / 4);
+      this.free.push({ buffer, offset: i * SLICE_BYTES, device: this.device, held, bytes: new Uint8Array(held.buffer) });
+    }
     return this.free.pop();
   }
 }
@@ -192,31 +211,28 @@ function putColor(out: Float32Array, at: number, c: Color): void {
   out[at + 2] = linear(c.b);
 }
 
-/** Whether a script Material or the renderer set `name` on the material (whatever it was set to). */
-const isSet = (source: MaterialSource, name: string): boolean => typeof source.values?.[name] === "number";
-
 /** Number `name` as the slot's override or the renderer's sets it, or `value`. */
 function overridden(source: MaterialSource, name: string, value: number): number {
   const slot = source.slotValues === null ? undefined : slotNumber(source.slotValues, name);
+  // (`+`: V8 boxes `value` where it joins one it does not know for a number)
+  if (slot !== undefined) return +slot;
   const set = source.values?.[name];
-  return slot ?? (typeof set === "number" ? set : value);
+  return typeof set === "number" ? +set : value;
 }
 
-/** Takes map `ref` in own slot `slot` with its sampler and turns `keyword` on once it is there; true while it is not. */
-function takeMap(ref: string, slot: number, usage: "color" | "data", keyword: string, tiled: boolean, out: MaterialColumns, textures: MaterialResolverTextures, host: CoreHost): boolean {
+/**
+ * Takes map `ref` in own slot `slot` with its sampler and turns its keyword (number `keyword` of the shader's) on once
+ * it is there; true while it is not.
+ */
+function takeMap(ref: string, slot: number, usage: "color" | "data", keyword: 0 | 1, tiled: boolean, out: MaterialColumns, textures: MaterialResolverTextures): boolean {
   const image = normalizeAssetPath(ref);
   if (!image) return false;
-  images.set(image, samplingSource(image));
+  const sampler = images.sampler(image); // (asked for now, so the row is written again when its settings change)
   if (textures.take(slot, image, usage) === 0) return true;
   // `materialRows.ts`' table: a tiled texture repeats
-  const sampling = samplingOf(Assets.importSettings(image), "surface");
-  let bits = 0;
-  if (sampling.wrap === "clamp" && !tiled) bits |= MATERIAL_SAMPLER.CLAMP_U | MATERIAL_SAMPLER.CLAMP_V;
-  if (sampling.wrap === "mirror" && !tiled) bits |= MATERIAL_SAMPLER.MIRROR;
-  if (sampling.filter === "nearest") bits |= MATERIAL_SAMPLER.NEAREST;
+  const bits = tiled ? sampler & MATERIAL_SAMPLER.NEAREST : sampler;
   out.textureSamplers = (out.textureSamplers | (bits << ((slot - 4) * MATERIAL_SAMPLER_BITS))) >>> 0;
-  const bit = shaderRegistry(host).keywordBit(out.shader, keyword);
-  if (bit >= 0) out.keywords[bit >> 5]! |= 1 << (bit & 31);
+  out.keywords[0]! |= 1 << keyword;
   return false;
 }
 
@@ -237,31 +253,60 @@ function writeHair(source: MaterialSource, s: MaterialSettings, out: MaterialCol
   putColor(p, 5, s.rimTint);
 }
 
-/** The material's diffusion profile, or null (skin and the sclera then scatter by their inline values). */
-function profileOf(source: MaterialSource, s: MaterialSettings): ResolvedDiffusionProfile | null {
-  const file = diffusionProfileFile(s.diffusionProfile);
-  if (file !== null) profileFiles.set(file, readAsset(file));
-  const { resolved, problems } = resolveDiffusionProfile(s.diffusionProfile, readAsset, source.path || "material");
-  for (const problem of problems) warnOnce(problem);
-  return resolved;
+/** The diffusion profile a material's row took. */
+interface TakenProfile {
+  /** The material's `diffusionProfile`. */
+  readonly ref: string;
+  /** Null: none, and skin and the sclera scatter by their inline values. */
+  readonly profile: DiffusionProfile | null;
+  /** The F0 its index of refraction gives, over the template's. */
+  readonly f0: number;
 }
+
+/** The material's diffusion profile; read once a material, until a profile's file changes. */
+function profileOf(source: MaterialSource, s: MaterialSettings): TakenProfile {
+  const ref = s.diffusionProfile;
+  let taken = profiles.get(source);
+  if (taken === undefined || taken.ref !== ref) {
+    const file = diffusionProfileFile(ref);
+    if (file !== null) profileFiles.set(file, readAsset(file));
+    const { resolved, problems } = resolveDiffusionProfile(ref, readAsset, source.path || "material");
+    for (const problem of problems) warnOnce(problem);
+    taken = { ref, profile: resolved === null ? null : resolved.profile, f0: resolved === null ? 1 : iorF0(resolved.asset.ior) / iorF0(BASE_IOR) };
+    profiles.set(source, taken);
+  }
+  return taken;
+}
+
+/** The `specularIntensity` of a file that gives none. */
+const SKIN_SPECULAR = defaultMaterialSettings("skin").specularIntensity;
+const EYE_SPECULAR = defaultMaterialSettings("eye").specularIntensity;
 
 /**
  * F0 of skin and the eye: a profile's index of refraction gives it, unless the material or an override sets
  * `specularIntensity` (ADR 0785 §5.1, `builtinMaterials.ts`' `applyProfileF0`).
  */
-function putF0(source: MaterialSource, s: MaterialSettings, profile: ResolvedDiffusionProfile | null, out: MaterialColumns): void {
-  const own = isSet(source, "specularIntensity") || s.specularIntensity !== defaultMaterialSettings(s.shader).specularIntensity;
-  out.f0Factor = overridden(source, "specularIntensity", profile !== null && !own ? iorF0(profile.asset.ior) / iorF0(BASE_IOR) : s.specularIntensity);
+function putF0(source: MaterialSource, s: MaterialSettings, taken: TakenProfile, out: MaterialColumns): void {
+  const own = s.specularIntensity !== (s.shader === "skin" ? SKIN_SPECULAR : EYE_SPECULAR);
+  out.f0Factor = overridden(source, "specularIntensity", taken.profile !== null && !own ? taken.f0 : s.specularIntensity);
 }
 
+/** The inline scattering of the skin being written, as a profile, and the row of the profile it scatters by. */
+const inlineColor: [number, number, number] = [0, 0, 0];
+const inlineProfile: Omit<DiffusionProfile, "multiplier"> & { multiplier: number } = anonymousDiffusionProfile({ color: inlineColor, radius: 0 });
 const profileRow = new Float32Array(SUBSURFACE_PROFILE_ROW_FLOATS);
 
 function writeSkin(source: MaterialSource, s: MaterialSettings, out: MaterialColumns): void {
-  const resolved = profileOf(source, s);
-  putF0(source, s, resolved, out);
-  const c = s.scatteringColor;
-  const profile = resolved?.profile ?? anonymousDiffusionProfile({ color: [linear(c.r), linear(c.g), linear(c.b)], radius: s.scatteringRadius });
+  const taken = profileOf(source, s);
+  putF0(source, s, taken, out);
+  if (taken.profile === null) {
+    const c = s.scatteringColor;
+    inlineColor[0] = linear(c.r);
+    inlineColor[1] = linear(c.g);
+    inlineColor[2] = linear(c.b);
+    inlineProfile.multiplier = s.scatteringRadius;
+  }
+  const profile = taken.profile ?? inlineProfile;
   packDiffusionProfileRow(profile, profileRow, 0);
   const p = out.shadingParams;
   p[0] = profileRow[0]!;
@@ -285,6 +330,17 @@ function writeEye(source: MaterialSource, s: MaterialSettings, out: MaterialColu
   p[7] = s.limbalRingWidth;
 }
 
+/** Whether each core took each shader: asked once, as the registry says a refusal. */
+const registrations = new WeakMap<CoreHost, Map<MaterialShader, boolean>>();
+
+function isRegistered(shader: MaterialShader, host: CoreHost): boolean {
+  let taken = registrations.get(host);
+  if (taken === undefined) registrations.set(host, (taken = new Map()));
+  let registered = taken.get(shader);
+  if (registered === undefined) taken.set(shader, (registered = shaderRegistry(host).registerShader(shader)));
+  return registered;
+}
+
 /** The resolver for `hair`, `skin` and `eye` materials (registered in `parts.ts`). */
 export const hairSkinEyeResolver: MaterialResolver = {
   name: "hair, skin and eye (D18′)",
@@ -297,12 +353,7 @@ export const hairSkinEyeResolver: MaterialResolver = {
     const assets = Assets._version;
     if (assets !== assetsSeen) {
       assetsSeen = assets;
-      if (filesChanged()) {
-        // the rows written again say what they read
-        profileFiles.clear();
-        images.clear();
-        version++;
-      }
+      if (filesChanged()) version++; // the rows written again say what they read
     }
     return version;
   },
@@ -314,29 +365,23 @@ export const hairSkinEyeResolver: MaterialResolver = {
     const s = source.settings!, model = s.shader as "hair" | "skin" | "eye";
     const shader = HAIR_SKIN_EYE_SHADERS[model];
     // Without its shader (a core in a worker) the row keeps the built-in surface, with the model's values.
-    const registered = shaderRegistry(host).registerShader(shader);
+    const registered = isRegistered(shader, host);
     if (registered) out.shader = shader.id;
     const tiled = s.tiling[0] !== 1 || s.tiling[1] !== 1;
-    let waiting = false;
-    const map = (ref: string, slot: number, usage: "color" | "data", keyword: string, repeats: boolean): void => {
-      if (registered && takeMap(ref, slot, usage, keyword, repeats, out, textures, host)) waiting = true;
-    };
-    if (model === "hair") {
-      writeHair(source, s, out);
-      map(s.flowMap, HAIR_FLOW_SLOT, "data", "KW_FLOW_MAP", tiled);
-    } else if (model === "skin") {
-      writeSkin(source, s, out);
-      map(s.specularMap, SKIN_SPECULAR_SLOT, "data", "KW_SPECULAR_MAP", tiled);
-      map(s.curvatureMap, SKIN_CURVATURE_SLOT, "data", "KW_CURVATURE_MAP", tiled);
-    } else {
-      writeEye(source, s, out);
-      // With no device yet the row is written again once there is one (`version`).
-      if (registered && !eyeValuesOf(host).put(source, out.shadingParams, out.values) && host.deviceAttaches > 0)
-        warnOnce(`${source.path || "an eye material"}: the render core has no buffer left for the eye's values; it draws without its iris`);
-      // read at the mesh's own UV, whatever the tiling
-      map(s.irisTexture, EYE_IRIS_SLOT, "color", "KW_IRIS_MAP", false);
-      map(s.scleraTexture, EYE_SCLERA_SLOT, "color", "KW_SCLERA_MAP", false);
+    if (model === "hair") writeHair(source, s, out);
+    else if (model === "skin") writeSkin(source, s, out);
+    else writeEye(source, s, out);
+    if (!registered) return false;
+    if (model === "hair") return takeMap(s.flowMap, HAIR_FLOW_SLOT, "data", 0, tiled, out, textures);
+    if (model === "skin") {
+      const specular = takeMap(s.specularMap, SKIN_SPECULAR_SLOT, "data", 0, tiled, out, textures);
+      return takeMap(s.curvatureMap, SKIN_CURVATURE_SLOT, "data", 1, tiled, out, textures) || specular;
     }
-    return waiting;
+    // With no device yet the row is written again once there is one (`version`).
+    if (!eyeValuesOf(host).put(source, out.shadingParams, out.values) && host.deviceAttaches > 0)
+      warnOnce(`${source.path || "an eye material"}: the render core has no buffer left for the eye's values; it draws without its iris`);
+    // read at the mesh's own UV, whatever the tiling
+    const iris = takeMap(s.irisTexture, EYE_IRIS_SLOT, "color", 0, false, out, textures);
+    return takeMap(s.scleraTexture, EYE_SCLERA_SLOT, "color", 1, false, out, textures) || iris;
   },
 };

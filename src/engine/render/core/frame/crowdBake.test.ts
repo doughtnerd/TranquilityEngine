@@ -10,7 +10,7 @@ import { loadMeshes, type ModelMesh } from "../../../scene/models";
 import { CrowdAgentTable, type CrowdBakes } from "../../crowds/agents";
 import { CrowdFrame, CrowdFrames, type CrowdFrameArchetype } from "../../crowds/frames";
 import { CROWD_LOD_IMPOSTOR, CROWD_LOD_LOD0, CROWD_LOD_VAT } from "../abi";
-import { CROWD_BAKE, crowdParts, crowdSurfaces, encodeCrowdBake } from "./crowdBake";
+import { crowdParts, crowdSurfaces, encodeCrowdBake } from "./crowdBake";
 
 const MODELS = new URL("../../../../../tools/render-core-frame/fixtures/crowds3d/models/", import.meta.url);
 const file = (name: string): Uint8Array => new Uint8Array(readFileSync(new URL(name, MODELS)));
@@ -55,21 +55,22 @@ function table(archetypes: readonly CrowdFrameArchetype[], given: CrowdBakes = b
 }
 
 describe("the crowds' bake for the core (task D8c′)", () => {
-  it("counts in the core's words", () => {
-    const B = CROWD_BAKE;
-    expect({ ...B }).toEqual({
-      MAGIC: core("BAKE_MAGIC"),
-      HEADER_WORDS: core("BAKE_HEADER_WORDS"),
-      CLIP_WORDS: core("BAKE_CLIP_WORDS"),
-      ROW_WORDS: core("BAKE_ROW_WORDS"),
-      PART_WORDS: core("BAKE_PART_WORDS"),
-      JOINT_WORDS: core("BAKE_JOINT_WORDS"),
-      VERTEX_JOINTS: core("BAKE_VERTEX_JOINTS"),
-      TEXEL_WORDS: core("BAKE_TEXEL_WORDS"),
-      NONE: core("CROWD_NONE"),
-      MESH_CORNERS_MASK: core("MESH_CORNERS_MASK"),
-      MESH_JOINTS_SHIFT: core("MESH_JOINTS_SHIFT"),
-    });
+  it("counts in the core's words: whole records, a clip that starts inside the palettes, the most a mesh may have", () => {
+    const palettes = bakes.clips.palettes, walk = palettes.clips[0]!, bones = palettes.bones;
+    // the walk from its second frame on: its rows are a frame's joints into the palettes
+    const later = { ...bakes, clips: { ...bakes.clips, palettes: { ...palettes, clips: [{ ...walk, firstRow: walk.firstRow + bones, frames: walk.frames - 1 }] } } };
+    const { words } = encodeCrowdBake(table([archetype], later), [0], () => meshes, 1 << 26)!, floats = new Float32Array(words.buffer);
+    const rowsAt = words[words[core("BAKE_HEADER_CLIPS_AT")]! + core("BAKE_CLIP_WORDS") + core("BAKE_CLIP_ROWS_AT")]!, joint = core("BAKE_JOINT_WORDS");
+    expect(floats.slice(rowsAt, rowsAt + bones * joint)).toEqual(palettes.rows.slice((walk.firstRow + bones) * joint, (walk.firstRow + 2 * bones) * joint));
+    expect(rowsAt - bones * joint).toBeGreaterThanOrEqual(core("BAKE_HEADER_WORDS"));
+    // a part's record is whole: the words after the ones it names are its own zeroes, not the next piece's
+    const near = words[words[core("BAKE_HEADER_ROWS_AT")]! + core("BAKE_ROW_PARTS") + CROWD_LOD_LOD0]!;
+    expect(Array.from(words.subarray(near + core("BAKE_PART_VAT_AT"), near + core("BAKE_PART_WORDS")))).toEqual(Array(core("BAKE_PART_WORDS") - core("BAKE_PART_VAT_AT")).fill(0));
+    // the corners' bits and the joints' above them, full
+    const most = core("MESH_CORNERS_MASK"), cornered = (n: number) => () => [{ ...meshes[0]!, data: { ...meshes[0]!.data, indices: new Uint32Array(n) } }] as unknown as ModelMesh[];
+    const full = encodeCrowdBake(table([archetype]), [0], cornered(most), 1 << 30)!;
+    expect(full.meshes[0]![CROWD_LOD_LOD0]).toBe((most | (bones << core("MESH_JOINTS_SHIFT"))) >>> 0);
+    expect(encodeCrowdBake(table([archetype]), [0], cornered(most + 1), 1 << 30)!.left).toEqual([expect.stringContaining(`${most + 1} corners of at most ${most}`)]);
   });
 
   it("holds the clips, the skinned mesh, the vertex animation and the card where the core reads them", () => {

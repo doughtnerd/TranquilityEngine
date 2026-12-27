@@ -3,9 +3,8 @@
 // `materialRows.kinds.test.ts`), and what is read is the core's own material table, the calls to the core's buffers,
 // and what the core's shader registry takes and refuses. The oracles are the authored values under Babylon's backend's
 // rules (`babylon/builtinMaterials.ts`, `materialOverrides.ts`, `hairMaterial.ts`, `skinMaterial.ts`,
-// `eyeMaterial.ts`). The maths of the shaders runs as JavaScript from the KSL they compile; that their text is valid
-// WGSL in the frame's four templates, for every variant and keyword, is `render-shader/tests/hair_skin_eye.rs`'s, over
-// the golden files this test keeps (`native/render/testdata/shaders/hair-skin-eye/`; `npx vitest run <this file> -u` writes them).
+// `eyeMaterial.ts`). The maths of the shaders is `hairSkinSurface.test.ts`'s; that their text is valid WGSL in the
+// frame's four templates, for every variant and keyword, is `render-shader/tests/hair_skin_eye.rs`'s, over the golden files this test keeps (`native/render/testdata/shaders/hair-skin-eye/`; `npx vitest run <this file> -u` writes them).
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
@@ -19,12 +18,14 @@ import { MATERIAL, MATERIAL_SAMPLER, MATERIAL_SURFACE_CUTOUT, MATERIAL_SURFACE_O
 import { CoreHost } from "../CoreHost";
 import { HostBuffers } from "../HostBuffers";
 import { CoreSurface } from "./CoreSurface";
-import { EYE_SHADER, HAIR_SHADER, HAIR_SKIN_EYE_SHADERS, SKIN_SHADER, hairSkinEyeResolver } from "./hairSkinEye";
-import { HAIR_STRAND, SKIN_SURFACE } from "./hairSkinEyeWgsl";
+import { hairSkinEyeResolver } from "./hairSkinEye";
 import { registerRowWriter, type CoreFrameContext } from "./hooks";
 import { registerMaterialResolver } from "./materialResolvers";
 import { materialRowsWith, materialRunsOf, type MaterialRowState, type MaterialTextureRef, type MaterialTextureSource } from "./materialRows";
-import { shaderRegistry, type ShaderCode } from "./shaderRegistry";
+import { ShaderRegistry, shaderRegistry, type MaterialShader, type ShaderCode } from "./shaderRegistry";
+
+/** The three shaders' ids, as `docs/design/0827-render-core/layouts.md` section 15 lists them. */
+const HAIR_SHADER = 0x68616972, SKIN_SHADER = 0x736b696e, EYE_SHADER = 0x00657965;
 
 /** Just enough DOM for a surface to be made in Node (as `materialRows.test.ts`). */
 function fakeDom(): HTMLElement {
@@ -516,23 +517,42 @@ const REFUSED: readonly { model: "hair" | "skin" | "eye"; what: string; code: Sh
   { model: "eye", what: "the coat's reflection", code: { slot: "clearcoatRadiance", wgsl: "return value;", reads: [] }, says: /`clearcoatRadiance`.*CM4 \(D5b\)/ },
 ];
 
+/** The shader each model's rows are drawn with, as the resolver hands it to the core's registry. */
+async function shadersDrawn(): Promise<Record<"hair" | "skin" | "eye", MaterialShader>> {
+  const given = new Map<string, MaterialShader>(), take = ShaderRegistry.prototype.registerShader;
+  vi.spyOn(ShaderRegistry.prototype, "registerShader").mockImplementation(function (this: ShaderRegistry, shader) {
+    given.set(shader.name, shader);
+    return take.call(this, shader);
+  });
+  register();
+  for (const name of ["hair", "skin", "eye"]) {
+    files[`m/${name}.material.json`] = material({ shader: name });
+    slotOf(`m/${name}.material.json`);
+  }
+  await start();
+  return Object.fromEntries(given) as Record<"hair" | "skin" | "eye", MaterialShader>;
+}
+
 describe("the three models' shaders", () => {
   it("register whole on the core, and each lighting half with them is refused by its slot's name until CM4", async () => {
+    const shaders = await shadersDrawn();
+    surfaces.pop()!.dispose(); // a module holds one core
     const core = await CoreHost.create([], { device: "null", wholeFrame: true });
     cores.push(core);
     const registry = shaderRegistry(core);
     REFUSED.forEach(({ model, what, code, says }, i) => {
-      const shader = HAIR_SKIN_EYE_SHADERS[model];
+      const shader = shaders[model];
       expect(registry.registerShader({ ...shader, code: [...shader.code, code] }), `${model}: ${what}`).toBe(false);
       expect(registry.lastRefusal(), `${model}: ${what}`).toMatch(says);
       expect(registry.refusals()).toBe(i + 1);
     });
-    for (const shader of Object.values(HAIR_SKIN_EYE_SHADERS)) expect(registry.registerShader(shader), shader.name).toBe(true);
+    expect(Object.values(shaders).map((s) => s.id)).toEqual([HAIR_SHADER, SKIN_SHADER, EYE_SHADER]);
+    for (const shader of Object.values(shaders)) expect(registry.registerShader(shader), shader.name).toBe(true);
     expect(registry.refusals()).toBe(REFUSED.length);
   });
 
   it("are the golden files the shader crate's test composes and validates", async () => {
-    for (const shader of Object.values(HAIR_SKIN_EYE_SHADERS)) {
+    for (const shader of Object.values(await shadersDrawn())) {
       const text = [
         `shader ${shader.id} ${shader.model}`,
         `keywords ${shader.keywords!.join(" ")}`,
@@ -540,58 +560,5 @@ describe("the three models' shaders", () => {
       ].join("\n");
       await expect(`${text}\n`).toMatchFileSnapshot(`../../../../../native/render/testdata/shaders/hair-skin-eye/${shader.name}.txt`);
     }
-  });
-});
-
-type V2 = [number, number];
-type V3 = [number, number, number];
-
-describe("the surface maths, run from the KSL the shaders compile", () => {
-  const strand = HAIR_STRAND.js().fn("mycoHairStrand") as unknown as (N: V3, tangent: number[], dp1: V3, dp2: V3, duv1: V2, duv2: V2, flow: V2) => V3;
-  const N: V3 = [0, 0, 1], NONE = [0, 0, 0, 0];
-  /** A card facing +Z whose u runs along `u` and v along `v` (unit, in its plane), a pixel right and up being 1 mm of +X and +Y. */
-  const card = (u: V2, v: V2): [V3, V3, V2, V2] => [[0.001, 0, 0], [0, 0.001, 0], [u[0] * 0.001, v[0] * 0.001], [u[1] * 0.001, v[1] * 0.001]];
-  const flat = card([1, 0], [0, 1]);
-  /** The same card drawn the other way up (Babylon's `dpdy`): both y derivatives turn. */
-  const flipped = ([dp1, dp2, duv1, duv2]: [V3, V3, V2, V2]): [V3, V3, V2, V2] => [dp1, dp2.map((x) => -x) as V3, duv1, duv2.map((x) => -x) as V2];
-
-  it("runs hair's strand along the tangent, or along u where the mesh has none, whichever way up the frame is drawn", () => {
-    near(strand(N, NONE, ...flat, [0, 0]), [1, 0, 0]);
-    near(strand(N, NONE, ...flipped(flat), [0, 0]), [1, 0, 0]);
-    near(strand(N, NONE, ...card([0, 1], [-1, 0]), [0, 0]), [0, 1, 0]);
-    near(strand(N, [0, 1, 0, 1], ...flat, [0, 0]), [0, 1, 0]); // the mesh's own tangent wins
-    near(strand([0, Math.SQRT1_2, Math.SQRT1_2], [0, 1, 0, 1], ...flat, [0, 0]), [0, Math.SQRT1_2, -Math.SQRT1_2]); // along the surface
-    near(strand(N, NONE, [0.001, 0, 0], [0, 0.001, 0], [0, 0], [0, 0], [0, 0]), [0, 0, 0]); // no UV: no strand
-  });
-
-  it("turns it by the flow map: red along u, green along v, mirrored UVs and tangents of either hand alike", () => {
-    const d = Math.SQRT1_2;
-    near(strand(N, NONE, ...flat, [0, 1]), [0, 1, 0]);
-    near(strand(N, NONE, ...flipped(flat), [0, 1]), [0, 1, 0]);
-    near(strand(N, NONE, ...flat, [-0.5, 0.5]), [-d, d, 0]);
-    const mirrored = card([-1, 0], [0, 1]);
-    near(strand(N, NONE, ...mirrored, [1, 0]), [-1, 0, 0]);
-    near(strand(N, NONE, ...mirrored, [0, 1]), [0, 1, 0]);
-    near(strand(N, [1, 0, 0, 1], ...flat, [0, 1]), [0, 1, 0]);
-    near(strand(N, [-1, 0, 0, -1], ...mirrored, [0, 1]), [0, 1, 0]);
-    // 8 bits have no exact 0.5: 127 and 128 are both none
-    for (const b of [127, 128]) near(strand(N, NONE, ...flat, [(b / 255) * 2 - 1, (b / 255) * 2 - 1]), [1, 0, 0]);
-  });
-
-  it("takes skin's curvature from how fast the normal turns: 1/12 per mm on a 12 mm ball", () => {
-    const curvature = SKIN_SURFACE.js().fn("mycoSkinCurvature") as unknown as (dn: V3, dp: V3) => number;
-    const angle = 0.001;
-    const dn: V3 = [Math.sin(angle), 0, Math.cos(angle) - 1];
-    expect(curvature(dn, dn.map((x) => x * 0.012) as V3)).toBeCloseTo(1 / 12, 5);
-    expect(curvature([0, 0, 0], [0.001, 0, 0])).toBe(0);
-    expect(curvature([0, 0, 0], [0, 0, 0])).toBe(0);
-  });
-
-  it("gives the diffuse what the specular map takes from F0 (Babylon's reflectivity block)", () => {
-    const scale = SKIN_SURFACE.js().fn("mycoSkinDiffuse") as unknown as (f0: number, specular: number) => number;
-    const f0 = 0.028, base = 0.6;
-    // the template made `base * (1 - f0)`; Babylon makes `base * (1 - f0 * specular)`
-    for (const specular of [0, 0.5, 1]) expect(base * (1 - f0) * scale(f0, specular)).toBeCloseTo(base * (1 - f0 * specular), 9);
-    expect(Number.isFinite(scale(1, 0.5))).toBe(true);
   });
 });

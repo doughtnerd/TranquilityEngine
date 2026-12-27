@@ -69,6 +69,30 @@ fn goldens() -> Vec<Golden> {
         .collect()
 }
 
+impl Golden {
+    /// `template`'s text for `defines` with the keywords of `on`, the golden registered as a material's shader.
+    fn compose(&self, template: &Template<'_>, defines: &[Define<'_>], on: u64) -> String {
+        const ID: u32 = 0x6d79_636f;
+        let keywords: Vec<&str> = self.keywords.iter().map(String::as_str).collect();
+        let code: Vec<Code<'_>> = self
+            .code
+            .iter()
+            .map(|(slot, wgsl)| Code::new(Contribution::new("graph", slot, wgsl, &[])))
+            .collect();
+        let shaders = Shaders {
+            shaders: &[Shader { id: ID, name: &self.name, model: self.model, keywords: &keywords, code: &code }],
+            features: &[],
+            plugins: &[],
+        };
+        let mut key = ShaderKey::new(ID);
+        key.features[WORD_KEYWORDS] = on;
+        shaders
+            .compose(&Request { template, defines, hooks: &Hooks::NONE, key: &key })
+            .unwrap_or_else(|e| panic!("{} in {} {defines:?} with keywords {on:b}: {e}", self.name, template.name))
+            .into_text()
+    }
+}
+
 fn model(name: &str) -> ShadingModel {
     match name {
         "default" => ShadingModel::Default,
@@ -82,12 +106,13 @@ fn model(name: &str) -> ShadingModel {
     }
 }
 
-/// The scene variants: a mesh with no normals or UVs, the usual one, a cutout, every bit.
+/// The scene variants: a mesh with no normals or UVs, the usual one, one with tangents, a cutout, every bit.
 fn scene() -> Vec<Vec<Define<'static>>> {
     use GeometryVariant as V;
     [
         0,
         V::NORMAL | V::UV,
+        V::NORMAL | V::UV | V::TANGENT,
         V::NORMAL | V::UV | V::CUTOUT,
         V::NORMAL | V::UV | V::VERTEX_COLOR | V::TWO_SIDED,
         V::ALL_BITS,
@@ -118,9 +143,40 @@ fn names(sets: &[&[&'static str]]) -> Vec<Vec<Define<'static>>> {
         .collect()
 }
 
+/// The lit template reads its normal map in the mesh's own frame where the mesh has tangents and vertex normals, and in
+/// the screen derivatives' otherwise (`geometry.wgsl`, `perturb_normal_mesh`): a graph's normal takes the same one.
+#[test]
+fn a_graphs_normal_map_is_read_in_the_meshs_own_frame_where_it_has_tangents() {
+    use GeometryVariant as V;
+    let goldens = goldens();
+    let mapped: Vec<&Golden> = goldens
+        .iter()
+        .filter(|golden| golden.code.iter().any(|(slot, wgsl)| slot == "albedoBlock" && wgsl.contains("surface.normal_w = ")))
+        .collect();
+    let names: Vec<&str> = mapped.iter().map(|golden| golden.name.as_str()).collect();
+    assert_eq!(names, ["asset", "decal", "hair", "lit", "skin"]);
+    for golden in mapped {
+        for template in [&GEOMETRY, &COLOUR] {
+            for (bits, mesh) in [
+                (V::NORMAL | V::UV, false),
+                (V::UV | V::TANGENT, false),
+                (V::NORMAL | V::UV | V::TANGENT, true),
+                (V::NORMAL | V::UV | V::TANGENT | V::TWO_SIDED, true),
+            ] {
+                let text = golden.compose(template, &V::new(bits).defines().to_vec(), 0);
+                let label = format!("{} in {} {bits:#x}", golden.name, template.name);
+                assert_eq!(text.contains("return mycoMeshNormal(n, tangent, across, mapped);"), mesh, "{label}");
+                assert_eq!(text.contains("mycoFaceNormal(mycoTangentFrame("), !mesh, "{label}");
+                // which face it is, is asked of the derivatives on a two-sided surface alone
+                let asks = text.contains("let across = mycoTangentFrame(");
+                assert_eq!(asks, mesh && bits & V::TWO_SIDED != 0, "{label}");
+            }
+        }
+    }
+}
+
 #[test]
 fn every_golden_composes_into_the_four_templates_and_validates() {
-    const ID: u32 = 0x6d79_636f;
     let goldens = goldens();
     assert!(goldens.len() >= 12, "a golden a target, and more");
     let templates: [(&Template<'_>, Vec<Vec<Define<'static>>>); 4] = [
@@ -130,40 +186,12 @@ fn every_golden_composes_into_the_four_templates_and_validates() {
         (&LOCAL_CASTER, names(&LOCAL_SETS)),
     ];
     for golden in &goldens {
-        let keywords: Vec<&str> = golden.keywords.iter().map(String::as_str).collect();
-        let code: Vec<Code<'_>> = golden
-            .code
-            .iter()
-            .map(|(slot, wgsl)| Code::new(Contribution::new("graph", slot, wgsl, &[])))
-            .collect();
-        let registered = [Shader {
-            id: ID,
-            name: &golden.name,
-            model: golden.model,
-            keywords: &keywords,
-            code: &code,
-        }];
-        let shaders = Shaders {
-            shaders: &registered,
-            features: &[],
-            plugins: &[],
-        };
         let moves = golden.code.iter().any(|(slot, _)| slot == "vertex.position");
         for (template, variants) in &templates {
             for defines in variants {
-                for on in [0, (1u64 << keywords.len()) - 1] {
-                    let mut key = ShaderKey::new(ID);
-                    key.features[WORD_KEYWORDS] = on;
+                for on in [0, (1u64 << golden.keywords.len()) - 1] {
                     let label = format!("{} in {} {defines:?} with keywords {on:b}", golden.name, template.name);
-                    let text = shaders
-                        .compose(&Request {
-                            template,
-                            defines,
-                            hooks: &Hooks::NONE,
-                            key: &key,
-                        })
-                        .unwrap_or_else(|e| panic!("{label}: {e}"))
-                        .into_text();
+                    let text = golden.compose(template, defines, on);
                     validated(&label, &text);
                     // the displacement reaches every pass, the shadows' too
                     assert_eq!(text.contains("graph__vertex_position(&vertex);"), moves, "{label}");
