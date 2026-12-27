@@ -20,6 +20,11 @@
  * - `presentSurface`: 0. The surface the views are shown on is the presenter's (task D23's `present.ts`), which this
  *   writer cannot see; the frame's present surface goes to `executeFrame` beside the plan.
  *
+ * After the plan, a planned view whose camera asks for occlusion (task O1: `cameraView`'s `occlusion`, its
+ * `occlusionCulling` on a perspective camera) has `VIEW_FLAGS.OCCLUDE` in the view table, and its parameters below carry
+ * what the occlusion stage reads (eye, near, far, the projection's scales); {@link ViewRows.occludes} says whether any
+ * camera asks, so `worldRows.ts` asks the core for the stage.
+ *
  * Then one geometry pass row a planned view (pass kind 7): the view's row, its camera's culling mask as the layers it
  * draws, its key, every target cleared (`load_mask` 0: the geometry pass creates and clears its targets, seam T17),
  * and the view's parameters (table 20: eye, projection, distances, layers, drawn size), which the LOD stage reads.
@@ -53,6 +58,7 @@ import {
   TONE_CURVE_NONE,
   VIEW,
   VIEW_KIND_CAMERA,
+  VIEW_FLAGS,
   VIEW_PARAMS,
   VIEW_REQUEST_FLAGS,
 } from "../abi";
@@ -120,6 +126,16 @@ export class ViewRows {
   /** How many cameras this frame counts (after {@link prepare}). */
   get cameraCount(): number {
     return this.cameras.length;
+  }
+
+  /**
+   * Whether a camera this frame counts asks for occlusion (after {@link prepare}): its `occlusionCulling` on and a
+   * perspective projection, as `cameraView` decides a canvas camera's `occlusion` (task O1).
+   */
+  get occludes(): boolean {
+    const cameras = this.cameras;
+    for (let i = 0; i < cameras.length; i++) if (cameras[i]!.occlusionCulling && cameras[i]!.projection === "perspective") return true;
+    return false;
   }
 
   /**
@@ -216,6 +232,10 @@ export class ViewRows {
       const i = this.cameraAt(views.keyHash[row]!);
       if (i < 0) continue;
       const c = cameras[i]!, v = this.views[i]!, mask = c.cullingMask >>> 0;
+      // Task O1: `OCCLUDE` on a view whose camera asks (`cameraView`'s `occlusion`: its `occlusionCulling`, a
+      // perspective camera drawing to the canvas), over the flags the planner wrote; the stage takes no orthographic
+      // view whatever its flag, and the core's own rows (the casters', the shadow maps') are not these rows.
+      views.flags[row] = v.occlusion ? views.flags[row]! | VIEW_FLAGS.OCCLUDE : views.flags[row]! & ~VIEW_FLAGS.OCCLUDE;
       const p = this.firstPass + row;
       if (p < pass.kind.length) {
         pass.kind[p] = PASS_KIND_GEOMETRY;

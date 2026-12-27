@@ -38,6 +38,15 @@
  * layer, then the views; `apply` reads the visibility answer's main view. A steady frame reads each renderer's
  * `tVersion` and layer, writes nothing and allocates nothing.
  *
+ * **Occlusion** (task O1; Babylon's frame: `coreMeshRows.ts` and `coreViewRows.ts`' `askOcclusion`). One core frame
+ * `Occluders` writer for the World, shared with its HLOD proxies' rows (`hlodRows.ts`): what each renderer occludes with
+ * (`rendererOccluder`: its meshes' occluder geometries, their box, whether its material is opaque) is declared as it is
+ * resolved, and its rows carry its occlusion role, its first row the occluder's id once the core holds it. While the
+ * quality tier occludes and a camera asks (`ViewRows.occludes`), the core is asked for the `OCCLUSION` stage with the
+ * tier's fields; the core then leaves out of a view's lists what its occlusion hides (`render_core::occlusion`, which
+ * on a core frame takes a row with no visibility slot as drawn where the batch stage lists it), and a group's answer
+ * reads "occluded" (`visibilityAnswer.ts`).
+ *
  * **A replaced device** (task F7). The core keeps no mesh bytes, and on another device every mesh is uncommitted
  * (`render-core`'s `passes/geometry.rs`): the rows stay, their geometry does not. `write` compares the core's device
  * (`CoreHost.deviceAttaches`, which moves once the replacement is attached) with the one the bytes were sent to, and
@@ -64,8 +73,15 @@ import {
   MESH,
   MESH_FLAGS,
   MESH_INDEX_FORMAT_U32,
+  OCCLUSION_ROLE_AUTO,
+  OCCLUSION_ROLE_NONE,
+  OCCLUSION_ROLE_OCCLUDEE,
+  OCCLUSION_ROLE_OCCLUDER,
   SUBMESH,
 } from "../abi";
+import { Graphics } from "../../Graphics";
+import { rendererOccluder } from "../../visibility/occlusion/occluders";
+import { Occluders, occlusionTier } from "../Occluders";
 import type { CoreHost, FrameCapacities, FrameInputs } from "../CoreHost";
 import { DRAWABLE_LEVELS, HANDLE_INDEX_MASK, NO_VIS_SLOT } from "../MeshWriter";
 import { materialRunsOf, type MaterialRowState } from "./materialRows";
@@ -132,6 +148,8 @@ interface Entry {
   layer: number;
   flags: number;
   group: number;
+  /** The occlusion role (`OCCLUSION_ROLE_*`) its rows were last written with; -1: none yet (task O1). */
+  role: number;
   /** Its rows are written up to what it draws. */
   settled: boolean;
   /** Its group crossfades (`LodRows.crossfades`) as it was last resolved: its batches have twins, its rows `FADE`. */
@@ -193,6 +211,16 @@ class WorldRows implements RowWriter {
   private readonly bounds = new Float32Array(6);
   /** The core's device the mesh bytes were sent to (`CoreHost.deviceAttaches`). */
   private attaches: number;
+  /**
+   * Task O1: what the World's renderers and its HLOD proxies occlude with, one writer for both (the proxies' rows are
+   * given it), the core frame's (it declares whatever `extraction` says).
+   */
+  private readonly occluders = new Occluders(true);
+  /** A renderer whose occluder the core holds from this frame on: its first row names it. */
+  private readonly occluderDeclared = (owner: object, id: number): void => {
+    const e = owner as Entry;
+    if (e.seen !== -1 && e.handles.length > 0 && e.handles[0] !== 0 && e.role >= 0) this.host.drawables.setOcclusion(e.handles[0]!, e.role, id);
+  };
 
   constructor(private readonly context: CoreFrameContext) {
     const host = (this.host = context.host);
@@ -209,7 +237,7 @@ class WorldRows implements RowWriter {
       sortId: () => ++this.sortIds,
     };
     this.statics = new StaticBlockRows(host, shared);
-    this.proxies = new HlodRows(host, shared);
+    this.proxies = new HlodRows(host, shared, this.occluders);
   }
 
   sync(world: World): void {
@@ -270,6 +298,15 @@ class WorldRows implements RowWriter {
     capacities.materials = Math.max(capacities.materials, this.materialsHeld + materialRuns);
     this.lod.prepare(capacities, settings);
     this.views.prepare(world, capacities, settings, this.held, this.batches.size);
+    // Task O1: the occlusion stage, as Babylon's frame asks for it (`coreViewRows.ts`' `askOcclusion`): while the
+    // quality tier occludes (a buffer, a budget, a view) and a camera asks (`OCCLUDE` on its view row, `viewRows.ts`),
+    // with the tier's fields in the frame's settings and the arena's room for the declarations waiting.
+    const tier = Graphics.tier;
+    if (tier.occlusionBuffer !== "off" && tier.occluderBudget > 0 && tier.occlusionViews > 0 && this.views.occludes) {
+      this.occluders.request(this.host);
+      occlusionTier(tier, settings);
+      this.occluders.prepare(capacities);
+    }
   }
 
   write(): void {
@@ -294,6 +331,8 @@ class WorldRows implements RowWriter {
       else pending[kept++] = e;
     }
     pending.length = kept;
+    // the renderers' occluders waiting, after the rows that name them were made (each owner told through its own)
+    if (this.occluders.pending) this.occluders.flush(this.host);
     // The settled renderers: a moved node's matrix, a changed layer, a changed LOD group's row.
     const recheck = this.recheck, groups = recheck || this.lod.version !== this.lodVersion;
     this.recheck = false;
@@ -343,6 +382,7 @@ class WorldRows implements RowWriter {
     this.proxies.forget();
     this.lod.forget();
     this.forget();
+    this.occluders.reset(); // the core's declarations went with its host
   }
 
   // --- Renderers ----------------------------------------------------------------------------------------------------
@@ -356,7 +396,7 @@ class WorldRows implements RowWriter {
       const r = list[i]!;
       let e = this.byRenderer.get(r);
       if (e === undefined) {
-        e = { renderer: r, entity: r.node.entity, sources: null, levels: [], runs: [], handles: [], sortIds: [], tv: -1, layer: -1, flags: -1, group: -2, settled: false, fades: false, queued: false, seen: -2 };
+        e = { renderer: r, entity: r.node.entity, sources: null, levels: [], runs: [], handles: [], sortIds: [], tv: -1, layer: -1, flags: -1, group: -2, role: -1, settled: false, fades: false, queued: false, seen: -2 };
         this.byRenderer.set(r, e);
         entries.push(e);
       }
@@ -392,6 +432,9 @@ class WorldRows implements RowWriter {
     const levels: BatchRow[][] = [], runs: MaterialRun[] = [];
     const fades = this.lod.crossfades(r);
     if (sources !== null) {
+      // What it occludes with (task O1, as `coreMeshRows.ts`' `resolve`), declared before `frame_begin` sizes the arena.
+      const o = rendererOccluder(r.materials, r.material, sources);
+      this.occluders.occluder(e, o.geometries, o.local, o.opaque, this.occluderDeclared);
       const slots = materialSlots(sources);
       let flags: number = BATCH_FLAGS.LIVE | BATCH_FLAGS.THIN;
       if (r.castShadows) flags |= BATCH_FLAGS.CAST_SHADOW;
@@ -466,6 +509,7 @@ class WorldRows implements RowWriter {
     e.tv = world.tVersion[e.entity]!;
     e.flags = -1;
     e.group = -2;
+    e.role = -1; // a row made reuses a row another drawable had: its role is written whatever it is
     this.writeFlags(e);
     this.writeGroup(e);
     e.settled = done && e.group >= 0;
@@ -490,6 +534,14 @@ class WorldRows implements RowWriter {
     if (e.fades) flags |= DRAWABLE_FLAGS.FADE;
     // its group's crossfade switched (its `LODGroup.fade`, or the tier): resolved again, with or without twins
     if (this.lod.crossfades(r) !== e.fades) this.queue(e);
+    // Layout revision 7: its occlusion role, and on its first row the occluder it occludes with, once the core holds it
+    // (task O1, as `coreMeshRows.ts`; until then `occluderDeclared` names it when a flush declares it).
+    const role = occlusionRole(r.occlusion);
+    if (role !== e.role) {
+      e.role = role;
+      const d = this.host.drawables, id = this.occluders.idOf(e);
+      for (let i = 0; i < e.handles.length; i++) if (e.handles[i]) d.setOcclusion(e.handles[i]!, role, i === 0 ? id : 0);
+    }
     const layer = world.layers[e.entity]!;
     if (flags === e.flags && layer === e.layer) return;
     e.flags = flags;
@@ -528,6 +580,8 @@ class WorldRows implements RowWriter {
 
   /** A renderer's rows given back, and the shared rows it used let go. */
   private drop(e: Entry): void {
+    this.occluders.release(e);
+    e.role = -1;
     const d = this.host.drawables;
     for (let i = 0; i < e.handles.length; i++) if (e.handles[i]) d.release(e.handles[i]!);
     this.held -= e.handles.length;
@@ -790,6 +844,11 @@ class WorldRows implements RowWriter {
     this.recheck = false;
     this.world = null;
   }
+}
+
+/** A renderer's `occlusion` as the core's `OCCLUSION_ROLE_*` (as `coreMeshRows.ts`); anything else is `AUTO`. */
+function occlusionRole(occlusion: string): number {
+  return occlusion === "occluder" ? OCCLUSION_ROLE_OCCLUDER : occlusion === "occludee" ? OCCLUSION_ROLE_OCCLUDEE : occlusion === "none" ? OCCLUSION_ROLE_NONE : OCCLUSION_ROLE_AUTO;
 }
 
 /** The alpha texture transform of a row with no alpha texture: scale 1, offset 0. */

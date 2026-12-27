@@ -14,7 +14,13 @@
  * frame is used by that frame's `plan`. Declarations are made only once the stage was asked for through this writer
  * ({@link Occluders.request}) and while `Graphics.renderCore.extraction` is on (the core occludes for no one else): a
  * World that never asks (one with no LOD group lists nothing in the core) declares nothing, and the queue keeps the
- * declarations until it asks.
+ * declarations until it asks. **The core frame's writer** (task O1; `new Occluders(true)`, one a World on the core
+ * frame, shared by its renderers' rows and its HLOD proxies' rows, `frame/worldRows.ts`) declares whatever
+ * `extraction` says: the core frame occludes for itself (its host ignores the hybrid switches, ADR 0834 decision 6).
+ *
+ * **Whom a flush tells.** An owner may name, as it is given its id, who hears that the core holds its occluder
+ * ({@link Occluders.occluder}'s `declared`); one that names none is told through the callback the flush is given. So
+ * two writers of rows sharing one `Occluders` each write their own rows, whichever of them flushes.
  *
  * **The stage.** The core occludes only in a frame a feed asks for the `OCCLUSION` stage ({@link Occluders.request},
  * in its `prepare`; only while `extraction` is on, `CoreHost.requestStages`), with the tier's buffer, budget and views
@@ -82,6 +88,8 @@ interface Declared {
   live: boolean;
   /** Who it is: the owner {@link Occluders.occluder} was given; null once given back. */
   owner: object | null;
+  /** Who hears that the core holds it (the owner's own, else the flush's); null: the flush's. */
+  told: OccluderDeclared | null;
 }
 
 /** Called by {@link Occluders.flush} for an owner whose occluder the core holds from this frame on, with its id. */
@@ -114,20 +122,33 @@ export class Occluders {
   private wanted = false;
 
   /**
+   * @param coreFrame The core frame's writer (see the file's header): it declares whatever `extraction` says. Default
+   *   false: the hybrid frame's, which declares only while `extraction` is on.
+   */
+  constructor(private readonly coreFrame = false) {}
+
+  /** Whether declarations may be made now: the core frame's writer always; the hybrid frame's while `extraction` is on. */
+  private get declaring(): boolean {
+    return this.coreFrame || renderCoreSwitches.extraction;
+  }
+
+  /**
    * The occluder `owner` occludes with: its meshes' `geometries` (in order; an empty list occludes with nothing), the
    * model-space box of every mesh it draws (`local`: min x, y, z, max x, y, z) and whether its material is `opaque`.
    * Returns its id (1 and up), the same for the owner until {@link release}; queued for declaration when it is new or
-   * says otherwise than it last did.
+   * says otherwise than it last did. `declared`, when given, is who hears (in place of the flush's callback) that the
+   * core holds it.
    */
-  occluder(owner: object, geometries: readonly OccluderGeometrySource[], local: ArrayLike<number>, opaque: boolean): number {
+  occluder(owner: object, geometries: readonly OccluderGeometrySource[], local: ArrayLike<number>, opaque: boolean, declared?: OccluderDeclared): number {
     let id = this.ids.get(owner);
     if (id === undefined) {
       id = this.free.pop() ?? this.nextOccluder++;
       this.ids.set(owner, id);
     }
     let d = this.declared[id];
-    if (!d) d = this.declared[id] = { geometries: NO_GEOMETRIES, local: new Float32Array(6), opaque: false, made: false, live: false, owner };
+    if (!d) d = this.declared[id] = { geometries: NO_GEOMETRIES, local: new Float32Array(6), opaque: false, made: false, live: false, owner, told: null };
     d.owner = owner;
+    d.told = declared ?? null;
     let same = d.made && d.opaque === opaque && d.geometries.length === geometries.length;
     for (let k = 0; same && k < 6; k++) same = d.local[k] === Math.fround(local[k]!);
     for (let k = 0; same && k < geometries.length; k++) same = d.geometries[k] === geometries[k];
@@ -161,6 +182,7 @@ export class Occluders {
     d.geometries = NO_GEOMETRIES;
     d.opaque = false;
     d.owner = null;
+    d.told = null;
     this.queue(id);
     this.free.push(id);
   }
@@ -197,21 +219,25 @@ export class Occluders {
     return most;
   }
 
-  /** A feed's `prepare`: the frame arena holds the largest declaration waiting (only while `extraction` is on). */
+  /**
+   * A feed's `prepare`: the frame arena holds the largest declaration waiting (only while `extraction` is on, or always
+   * for the core frame's writer).
+   */
   prepare(capacities: FrameCapacities): void {
-    if (!this.wanted || !renderCoreSwitches.extraction || !this.pending) return;
+    if (!this.wanted || !this.declaring || !this.pending) return;
     capacities.arenaBytes = Math.max(capacities.arenaBytes, this.bytes);
   }
 
   /**
    * Declares what waits and fits in the frame arena, between `beginFrame` and `plan` (a feed's `write`), only while
-   * `extraction` is on: the geometries first, then the occluders. A declaration that does not fit, or that the core
-   * refused, waits for the next frame, and so does an occluder whose geometries wait (it would count them as no
-   * triangles). `declared` hears of each owner whose occluder the core holds from now on (its first declaration to
-   * this core): its rows name the id from then on. True when nothing waits any more.
+   * `extraction` is on (always for the core frame's writer): the geometries first, then the occluders. A declaration
+   * that does not fit, or that the core refused, waits for the next frame, and so does an occluder whose geometries
+   * wait (it would count them as no triangles). Each owner whose occluder the core holds from now on (its first
+   * declaration to this core) is told, through its own callback ({@link occluder}'s `declared`), else `declared`: its
+   * rows name the id from then on. True when nothing waits any more.
    */
   flush(host: CoreHost, declared?: OccluderDeclared): boolean {
-    if (!this.wanted || !renderCoreSwitches.extraction || !this.pending) return !this.pending;
+    if (!this.wanted || !this.declaring || !this.pending) return !this.pending;
     this.number();
     const room = host.sent.arenaBytes;
     let kept = 0;
@@ -232,7 +258,8 @@ export class Occluders {
         this.queued[id] = false;
         if (!d.live) {
           d.live = true;
-          if (d.owner && declared) declared(d.owner, id);
+          const told = d.told ?? declared;
+          if (d.owner && told) told(d.owner, id);
         }
       }
     }
