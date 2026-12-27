@@ -16,11 +16,19 @@
  * - **The quad, decal and dynamic-mesh services** (2D batches, decal volumes, ribbons): what a feature makes with them
  *   draws nothing yet; the first one made warns with the feature's own name (its registration's spec: `tilemaps`,
  *   `lines`, `decals`, `lights2dVolumes`, `skinnedSprites`), which the table names with its task.
- * - **Drawables, meshes, materials, textures, shader slots, the screen layer**: no plugin reaches these directly
+ * - **Drawables, meshes, materials, textures, the screen layer**: no plugin reaches these directly
  *   today (only Babylon's own drawers do, and those have no core half yet); each answers a handle of this host's own, so
  *   a caller can hold and free it, and the first use warns with the service's row (`featureDrawables`, ...). The core's
  *   rows for them are F3's (drawables and mesh bytes, `frame/worldRows.ts`, `meshBytes.ts`) and C15's host half
  *   (material rows and textures, `frame/materialRows.ts`), which take these members over.
+ * - **Shader slots** ({@link CoreRenderHost.slots}; CM3 seam S0h): a contribution is linted as on every backend
+ *   (`feature/slotRegistry.ts`: a fault throws, and so does a second contribution of one owner) and registered with
+ *   the core's shader registry (`shaderRegistry.ts`, `ShaderRegistry.contribute`): its WGSL is composed into the
+ *   frame's templates for **every material**, as Babylon's backend puts a contribution on every material, until what
+ *   `register` returned is called. What the core's frame cannot take (a slot with no point yet, a contribution's own
+ *   uniforms and textures, text that does not compose, a core drawn in a worker) is warned once by name and leaves
+ *   the frame as it was. The `shaderSlots` row is still said, once: no plugin's contribution is written for the
+ *   core's templates until task D5a ports them and removes the row.
  * - **Passes** ({@link CoreRenderHost.passes}): a kernel or a full-screen draw a feature declares as a `PassSpec` runs
  *   inside the core frame (`hostPasses.ts`, over task D8a's runner); what a spec asks that a host pass is not is
  *   refused by name, and a core frame drawn in a worker refuses every pass until task W12b.
@@ -46,6 +54,7 @@ import type { DynamicMesh, DynamicMeshHost } from "../../dynamicMeshes";
 import type { DrawableId, Handle, MaterialId, MeshId, TextureId } from "../../feature/ids";
 import type { BuiltinFeatureKey, BuiltinFeatures, RenderFeature, RenderHost, WarmItem } from "../../feature/host";
 import type { DrawableHost, LightDesc, LightingContribution, LightingHost, MaterialHost, MeshHost, ProbeLookup, ScreenLayersHook, TextureHost } from "../../feature/services";
+import { SlotContributions } from "../../feature/slotRegistry";
 import type { SlotRegistry } from "../../feature/slots";
 import type { QuadBatch, QuadBatchHost } from "../../quadBatches";
 import type { PixelGrid } from "../../RenderSurface";
@@ -55,6 +64,7 @@ import { Assets, type AssetMemory } from "../assets";
 import type { CoreHost } from "../CoreHost";
 import type { CannotDraw } from "./cannotDraw";
 import { HostPasses } from "./hostPasses";
+import { shaderRegistry } from "./shaderRegistry";
 
 /** What the core's render host is made from: the surface's core and the surface's own answers. */
 export interface CoreRenderHostParts {
@@ -146,6 +156,7 @@ export class CoreRenderHost implements RenderHost {
    */
   readonly passes: HostPasses;
   readonly lighting: LightingHost;
+  /** Plugins' shader contributions, registered with the core's shader registry (see the header, "Shader slots"). */
   readonly slots: SlotRegistry;
   readonly probes: ProbeLookup = { any: false, version: 0, lookup: () => null, reflected: nothing };
   readonly quads: QuadBatchHost;
@@ -188,7 +199,18 @@ export class CoreRenderHost implements RenderHost {
       () => parts.core,
       (key, message) => this.warnOnce(key, message),
     );
-    this.slots = { register: () => (said.warnOnce("shaderSlots"), nothing) };
+    const contributions = new SlotContributions();
+    this.slots = {
+      register: (contribution) => {
+        said.warnOnce("shaderSlots");
+        const forget = contributions.register(contribution);
+        const off = shaderRegistry(parts.core).contribute(contribution);
+        return () => {
+          forget();
+          off();
+        };
+      },
+    };
     const contributed = this.contributed;
     this.lighting = {
       contribute(c: LightingContribution): void {

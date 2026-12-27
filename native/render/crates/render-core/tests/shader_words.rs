@@ -8,9 +8,8 @@
 //! The device keeps the text it was given for each module and each draw names its pipeline, so a draw's module is
 //! read back: a row of shader 0 draws with the modules it drew with before, a row that names the registered shader
 //! with modules of its own in the geometry and colour passes (the shader's code in the text, the keyword's branch
-//! chosen) and in the three caster passes (modules of their own with the caster template's text: the caster
-//! templates hold no slot yet), and a row that names a shader nobody registered is not drawn and its keys are
-//! counted failed.
+//! chosen) and in the three caster passes (the same: the caster templates hold the slots a shadow needs, seam S0h),
+//! and a row that names a shader nobody registered is not drawn and its keys are counted failed.
 
 mod gbuffer_host;
 mod kinds_host;
@@ -118,6 +117,12 @@ fn with_words(
     frame_of(scene, kinds)
 }
 
+/// Whether every line of `plain` is in `text`, in its order: `text` is `plain` with lines added.
+fn holds_in_order(text: &str, plain: &str) -> bool {
+    let mut lines = text.lines();
+    plain.lines().all(|line| lines.any(|other| other == line))
+}
+
 /// The pipelines failed since start, as `pipeline_stats` and the diagnostics record report them.
 fn failed(scene: &Scene) -> u32 {
     scene.host.core.pipeline.pipelines.stats()[2]
@@ -164,13 +169,20 @@ fn a_material_rows_shader_draws_in_all_four_passes_with_modules_of_its_own() {
             assert!(text.contains("const STAND_IN_TINT: f32 = 2.0;"), "{label}");
             assert!(!text.contains("STAND_IN_TINT: f32 = 1.0"), "{label}");
             assert!(
-                was.texts.iter().any(|plain| text.starts_with(plain.as_str())),
-                "{label}: the template's text of the same variant, then the shader's"
+                was.texts.iter().any(|plain| holds_in_order(text, plain)),
+                "{label}: the template's text of the same variant with the slots' contexts and the shader's code"
             );
         } else {
-            // the caster templates hold no slot yet (task D3′): the shader's key composes the template's text,
-            // and one text is one module on the device
-            assert_eq!((modules.len(), texts.len()), (0, 0), "{label}");
+            // the caster templates hold the module-scope slots too (seam S0h): modules of the shader's own, its
+            // code in each text beside a `lit` caster's lines
+            assert!(!modules.is_empty() && modules.len() == texts.len(), "{label}");
+            for text in texts {
+                assert!(text.contains("const STAND_IN_TINT: f32 = 2.0;"), "{label}");
+                assert!(
+                    was.texts.iter().any(|plain| holds_in_order(text, plain)),
+                    "{label}: a `lit` caster's text with lines added"
+                );
+            }
         }
         warm_pipelines.push(new);
     }

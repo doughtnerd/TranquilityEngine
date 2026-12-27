@@ -75,6 +75,30 @@ pub mod bind {
     pub const EMISSIVE_TEXTURE: u32 = 7;
     /// The emissive texture's sampler (`MATERIAL_TEXTURE_EMISSIVE`'s bits).
     pub const EMISSIVE_SAMPLER: u32 = 8;
+    /// **A material's own block** (seam S0h; layout revision 12's `Material.values`): a uniform a registered
+    /// shader's or a plugin's module-scope code declares (`@group(1) @binding(9) var<uniform> …`), at most
+    /// [`OWN_VALUES_BYTES_MOST`] bytes. The same number in all four templates' group 1 (the casters' too), visible
+    /// to both stages; a material that names no block binds zeroes.
+    pub const MATERIAL_VALUES: u32 = 9;
+    /// The most bytes a material's own block holds: what is bound for a row that names none.
+    pub const OWN_VALUES_BYTES_MOST: u32 = 1024;
+    /// The material's first texture slot of its own (`Material.textures`: slots 4 to 11), and how many there are.
+    pub const OWN_TEXTURE_FIRST: u32 = 4;
+    pub const OWN_TEXTURES: usize = 8;
+    /// The binding of own texture slot `slot` (4 to 11), a `texture_2d<f32>` (filterable), visible to both stages:
+    /// 10, 12, … 24. The same in all four templates.
+    pub const fn own_texture(slot: u32) -> u32 {
+        10 + 2 * (slot - OWN_TEXTURE_FIRST)
+    }
+    /// The binding of that slot's sampler (the row's `texture_samplers` bits of the slot): 11, 13, … 25.
+    pub const fn own_sampler(slot: u32) -> u32 {
+        own_texture(slot) + 1
+    }
+    /// **A draw's own textures** ([`DRAW_TEXTURES`] at most; `DrawRecord::with_textures` in the core): texture `i`
+    /// is bound at the material's own slot `DRAW_TEXTURE_SLOTS[i]`, in the place of the row's, with that slot's
+    /// sampler.
+    pub const DRAW_TEXTURES: usize = 2;
+    pub const DRAW_TEXTURE_SLOTS: [u32; DRAW_TEXTURES] = [10, 11];
     /// Group 2: the draw's instances.
     pub const GROUP_INSTANCES: u32 = 2;
     /// The instances, a read-only storage array of [`super::INSTANCE_STRIDE`]-byte records ([`super::write_instance`]),
@@ -99,8 +123,10 @@ pub mod location {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct GeometryVariant(u16);
 
-/// The defines of the variant bits, bit `i`'s at index `i`.
-const DEFINE_NAMES: [&str; 11] = [
+/// The defines of the variant bits, bit `i`'s at index `i`: the bits a variant has ([`GeometryVariant::ALL_BITS`]),
+/// then the reserved ones ([`GeometryVariant::RESERVED`]), whose names are fixed here and which no variant has until
+/// their task fills them.
+const DEFINE_NAMES: [&str; GeometryVariant::BITS as usize] = [
     "NORMAL",
     "UV",
     "CUTOUT",
@@ -112,6 +138,11 @@ const DEFINE_NAMES: [&str; 11] = [
     "VERTEX_COLOR",
     "NORMAL_MAP_GREEN_DOWN",
     "FADE",
+    "NORMAL_MAP_OBJECT_SPACE",
+    "UV2",
+    "TANGENT",
+    "ALPHA_HASHED",
+    "RESERVED_15",
 ];
 
 impl GeometryVariant {
@@ -147,8 +178,26 @@ impl GeometryVariant {
     /// else, in the geometry pass and in the colour pass alike (`evaluate_surface`).
     pub const FADE: u16 = 1 << 10;
 
-    /// Every bit a variant has.
-    pub const ALL_BITS: u16 = (1 << DEFINE_NAMES.len()) - 1;
+    /// **Reserved** (seam S0h; the template has no `#ifdef` of it yet, and [`Self::new`] drops it): the normal map
+    /// is in object space (an HLOD proxy's atlas), read with no tangent frame. Task D3′ fills it.
+    pub const NORMAL_MAP_OBJECT_SPACE: u16 = 1 << 11;
+    /// **Reserved:** the mesh has a second UV set (the `UV2` stream, vertex location 5; R108): a lightmap's (D5a),
+    /// a detail map's. Task D3′ fills it.
+    pub const UV2: u16 = 1 << 12;
+    /// **Reserved:** the mesh has tangents (the `TANGENT` stream, vertex location 4; R108): the normal map's frame
+    /// is the mesh's and not the derivatives', and a hair's direction is its tangent (D18′). Task D3′ fills it.
+    pub const TANGENT: u16 = 1 << 13;
+    /// **Reserved:** the alpha is hashed, not tested at a cutoff (a hashed cutout, hair cards). Task D3′ fills it.
+    pub const ALPHA_HASHED: u16 = 1 << 14;
+
+    /// The bits a pipeline key keeps for a variant: the ones a variant has and the reserved ones. The scene passes'
+    /// own bits start above them (`passes/scene.rs`' `VARIANT_BITS`), so filling a reserved bit moves no key.
+    pub const BITS: u32 = 16;
+    /// Every bit a variant has: the ones the template reads. A reserved bit is filled by adding it here and writing
+    /// its `#ifdef` (its define's name is in the names already), in this file and the templates alone.
+    pub const ALL_BITS: u16 = (1 << 11) - 1;
+    /// The bits reserved and not yet a variant's: the four named above, and bit 15, left free.
+    pub const RESERVED: u16 = !Self::ALL_BITS;
     /// The maps, every one of which needs [`Self::UV`].
     pub const MAPS: u16 =
         Self::BASE_COLOUR_MAP | Self::NORMAL_MAP | Self::METAL_ROUGHNESS_MAP | Self::EMISSIVE_MAP;

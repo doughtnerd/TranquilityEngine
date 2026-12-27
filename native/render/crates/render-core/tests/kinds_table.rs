@@ -12,6 +12,14 @@ use render_core::passes::kinds::{key, And, BuiltIn, End, Kind};
 use render_core::passes::CORE_FRAME;
 use render_core::pipeline::keys::{self, Pass};
 
+/// The kinds of draws alone, one line each: a key kind of their own (their chunks fill a pipeline's hooks) and no
+/// pass, no pass name and no range of pipeline keys (their draws go to the frame's record-drawing passes; the passes
+/// they need are another kind's).
+const DRAWS_ALONE: [&str; 2] = [
+    "crowdAnimated", // D8c′: the vertex-animated tier; its passes are `crowds`'
+    "crowdCards",    // D8c′: the impostor cards; its passes are `crowds`'
+];
+
 /// What a kind states of itself.
 #[derive(Clone, Copy, Debug)]
 struct Stated {
@@ -97,7 +105,15 @@ fn a_kinds_key_range_and_pass_name_are_its_modules_in_the_keys_table_and_in_the_
     let kinds = built_in();
     let mut ranges = Vec::new();
     let mut names = Vec::new();
+    for name in DRAWS_ALONE {
+        assert!(kinds.iter().any(|kind| kind.name == name), "{name}: not in the table");
+    }
     for kind in kinds.iter().filter(|kind| kind.key != key::MESH) {
+        if DRAWS_ALONE.contains(&kind.name) {
+            // draws alone: nothing of a pass
+            assert_eq!((kind.keys, kind.pass_name), (None, 0), "{}", kind.name);
+            continue;
+        }
         // its range of pipeline keys: the one `pipeline::keys` gives the module of its name, and no pass module's
         let id = kind
             .keys

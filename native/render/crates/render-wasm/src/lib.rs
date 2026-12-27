@@ -79,6 +79,7 @@ mod exports {
     pub(crate) mod group;
     pub(crate) mod lights;
     pub(crate) mod lists;
+    pub(crate) mod materials;
     pub(crate) mod occlusion;
     pub(crate) mod packets;
     pub(crate) mod passes;
@@ -115,6 +116,11 @@ pub use exports::buffers::{
 
 // Host passes (task D8a).
 pub use exports::passes::{pass_declare, pass_free, pass_ran, PASS_RECORD_VERSION};
+
+// The registry of material shaders, plugins and features (seam S0h).
+pub use exports::materials::{
+    material_feature, material_plugin_register, material_refusals, material_shader_register,
+};
 
 /// The source hash `build.rs` embedded.
 static SOURCE_HASH: [u8; 16] = *include_bytes!(concat!(env!("OUT_DIR"), "/source_hash.bin"));

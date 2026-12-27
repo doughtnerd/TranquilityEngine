@@ -154,6 +154,12 @@ impl PassesState {
     pub(crate) fn put_kinds(&mut self, kinds: kinds::BuiltIn) {
         self.kinds = kinds;
     }
+
+    /// The engine's registry (seam S0h; [`kinds::Registry`], the first of [`kinds::BuiltIn`]): what the boundary
+    /// registers shaders and plugins with, gives the host's buffers to before a frame, and reads refusals from.
+    pub fn registry(&mut self) -> &mut kinds::Registry {
+        &mut self.kinds.0
+    }
 }
 
 /// The core frame's passes, in the order [`execute_core_frame`] sets them up (the order they declare in): the shadow

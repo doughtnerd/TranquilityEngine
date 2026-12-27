@@ -1807,6 +1807,10 @@ Each set's bits, by bit number; `Value` is the mask (`1 << bit`). A set's width 
 | `pass_declare` | A2 |
 | `pass_free` | A1 |
 | `pass_ran` | A1 |
+| `material_shader_register` | A1 |
+| `material_plugin_register` | A1 |
+| `material_feature` | A1 |
+| `material_refusals` | A0 |
 | `shader_register` | A1 |
 | `shader_layout` | A0 |
 | `pipeline_request` | A1 |
@@ -2392,3 +2396,316 @@ should read: paste it, then write the revision's prose (what it added, for whom,
 to 13. `render-abi/tests/revision7_additions.rs` holds each of revision 7's additions to its offset, stride or value in
 the declarations, the generated TypeScript and the C header; a revision 8 adds its own file beside it and never edits
 revision 7's.
+
+## 15. The second seam: slots, a material's own bindings, the registry (no revision)
+
+Milestone CM3's seam S0h ([the briefs](../../plans/2026-12-core-frame-cm3-wave2-briefs.md), "S0h"), made before
+wave 2's material tasks (D3′, D5a, D6, D8c′, D18′) so that none of them edits a template's bindings, a key's bits or
+the composer in parallel. **No layout changed**: `ABI_VERSION` is revision 12's. What it fixed is below, a
+subsection a part; none of it is compared with the declarations (section 14).
+
+### Slots as placed
+
+The slot contract is the engine's (`src/engine/render/feature/slots.ts`, 47 slots; `render-shader`'s `slots.rs`
+copies it). This table says where the frame's four templates hold each slot, and what its code may read and write
+there. `render-shader`'s `placed.rs` is the same table as data, and `tests/slots_placed.rs` holds the two and the
+templates' text together.
+
+**How a slot is held.** A marker line `//@slot <name>` where a `var` of the slot's context is in scope; the
+composer writes the call there (`api-and-models.md` §6.2). The composer defines `SLOTS` for a variant whose key
+selects code, and `SLOTS_VERTEX`, `SLOTS_SURFACE` (and `SLOTS_LIGHTING`, which no template reads yet) when some of
+that code is for a slot of that context; every marker but the two module-scope ones the geometry template had
+before, and all that copies a context in and out, is under those conditionals. **A variant with no code composes
+to the text it had before the slots**, less the eleven marker comments the geometry template held outside them.
+One owner's code composes into all four templates: a template takes the slots it holds and gives nothing for
+another's; `TEMPLATE_GEOMETRY`, `TEMPLATE_COLOUR`, `TEMPLATE_CASTER` and `TEMPLATE_LOCAL_CASTER` are defined for a
+variant with code, so module-scope text can differ between them.
+
+**The contexts.** `vertex: VertexCtx`: `pos_local`, `pos_world`, `prev_world`, `normal`, `uv`, `instance`.
+`surface: SurfaceCtx`: `albedo`, `alpha`, `normal_w`, `pos_w`, `uv`, `roughness`, `metallic`, `reflectivity`,
+`occlusion`, `emissive`, `view_dir`, `ndv`. A field the row does not name holds 0 there, or a value the template
+overwrites after the slot. "Kept" is what the template goes on with after the slot's code.
+
+| Slot | Templates | In scope |
+|---|---|---|
+| `vertex.definitions` | all four | Module scope: declarations (bindings, helpers). |
+| `vertex.position` | all four | After the kind's vertex hook. Reads `pos_local`, the mesh's local `normal` (with `NORMAL`) and `uv` (the scene passes with `UV`, the casters with `CUTOUT`), `instance`. Kept: `pos_local`, `normal`, `uv`. |
+| `vertex.world` | all four | After the world position and normal are made. Kept: `pos_world`, the world `normal` (the scene passes' varying; the casters' normal bias), `uv`. |
+| `vertex.end` | all four | The last vertex slot: the context whole. Kept: as `vertex.world` (the template's outputs are made from the context after it). |
+| `fragment.top` | all four | Module scope, before `fragment.definitions`. |
+| `fragment.definitions` | all four | Module scope. |
+| `fragment.begin` | all four | The scene passes: after the textures are read, before the surface is made; reads `pos_w`, `uv`, `view_dir`; nothing kept. The casters (a `CUTOUT` variant's fragment stage): reads `alpha` (the alpha texture's), `uv`, `pos_w`; kept: `alpha`. |
+| `fragment.metallicRoughness` | geometry, colour | After metal and roughness are read (the material's times the texture's). Kept: `metallic`, `roughness`, and `albedo` (the base colour), `alpha`, `normal_w`. |
+| `fragment.beforeLights` | geometry, colour | The surface complete, after the kind's surface hook. `albedo` is the diffuse albedo, `roughness` the roughness lighting reads, `reflectivity` F0. Kept: all of those, `alpha`, `normal_w`, `metallic`, `emissive`. |
+| `fragment.alpha` | all four | After the cutout's test (`alpha` is 1 for a kept cutout pixel in the scene passes; the texture's in the casters). Kept: `alpha` (the scene passes' output alpha); `albedo`, `normal_w` in the scene passes. In a caster, a `discard` here moves the shadow. |
+| `fragment.beforeFinalColor` | CM4 (D5b) | |
+| `fragment.beforeFog` | colour | After the colour is lit, before it is written. The surface as `fragment.beforeLights` left it. Kept: `alpha`. |
+| `fragment.beforeOutput` | geometry, colour | Geometry: before the targets are written; kept: `normal_w`, `albedo`, `reflectivity`, `roughness`. Colour: after `fragment.beforeFog`; kept: `alpha`. |
+| `fragment.end` | geometry, colour | After the outputs are made. Reads the surface; nothing kept. |
+| `worldPosition` | all four | With `vertex.world`, after it. Kept: as `vertex.world`. |
+| `previousPosition` | geometry, colour | After `prev_world` is made (the previous world matrix times the local position the slots left, or the kind's previous position moved by what `vertex.position` added). Kept: `prev_world` (the velocity's previous clip position). |
+| `albedoBlock` | all four | The scene passes: after the base colour (with the vertex colour) and the alpha are made, before the cutout's test; kept: `albedo`, `alpha`, `normal_w`. The casters: before the test; kept: `alpha`. |
+| `surfaceNormal` | geometry, colour | After the normal map and a back face's turn. Kept: `normal_w`. |
+| `reflectivity` | geometry, colour | With `fragment.metallicRoughness`, after it: before the reflectance (F0, the diffuse albedo) is made from the base colour, metal and roughness. Kept: as there. |
+| `clearcoatNormal` | the layer's task | |
+| `reflectanceFactors` | geometry, colour | After F0 and the diffuse albedo are made. Kept: `reflectivity` (F0), `albedo`, `roughness`, `metallic`, `emissive`. F90 is not in the context. |
+| `probeReflection` | CM4 (D5b) | |
+| `clearcoatRadiance` | CM4 (D5b) | |
+| `lightShadow` | CM4 (D5b) | |
+| `lightSkip` | CM4 (D5b) | |
+| `lightTotals` | CM4 (D5b) | |
+| `areaLighting` | CM4 (D5b) | |
+| `areaSpecularFresnel` | CM4 (D5b) | |
+| `geometryNormalAlpha` | geometry | A value: the normal target's alpha (the draw's geometry flags), as `var normal_alpha`. Reads the surface. |
+| `linearVelocityBlue` | geometry | A value: the velocity target's blue (the reactive value), as `var velocity_blue`. Reads the surface. |
+| `irradiance` | CM4 (D5b) | |
+| `translucencyFront` | CM4 (D5b) | |
+| `translucencyIrradiance` | CM4 (D5b) | |
+| `directDiffuse` | CM4 (D5b) | |
+| `directSpecular` | CM4 (D5b) | |
+| `finalDiffuse` | CM4 (D5b) | |
+| `alphaTestCutoff` | all four | In a `CUTOUT` variant, before the test. A value: the cutoff, as `var cutoff`. Reads the surface (the casters: `alpha`, `uv`, `pos_w`). |
+| `parallaxMaxSamples` | the layer's task | |
+| `parallaxIterations` | the layer's task | |
+| `clearcoatParams` | the layer's task | |
+| `sheenColor` | the layer's task | |
+| `sheenRoughness` | the layer's task | |
+| `subSurfaceIntensity` | the layer's task | |
+| `thicknessParam` | the layer's task | |
+| `refractionInfos` | the layer's task | |
+| `iridescenceParams` | the layer's task | |
+| `anisotropy` | the layer's task | |
+
+22 slots have a point today: the geometry template holds 21, the colour template 20, each caster 11 (the vertex
+slots and the alpha's, which is what a material needs to move its shadow as it moves its surface, ruling R100).
+
+**Refused by name, never dropped.** The 14 lighting slots are **"CM4 (D5b)"**: the colour template lights with the
+sun and the ambient light alone, and has neither the light loop, the environment's terms, nor the G-buffer's
+shading model and parameters the lighting contexts hold, until CM4's lighting. 11 slots are **"the layer's task"**:
+the surface has no clear coat, sheen, subsurface, iridescence, anisotropy or parallax, so there is no layer input to
+read; the task that adds a layer adds its slots. Code for either is refused with the owner's and the slot's name
+(`FrameError::NotPlaced`; the registry refuses it when it is registered), in every template.
+
+**Where the placement is the contract's and not Babylon's** (ruling R107: Babylon's order is a property of its PBR
+template, read this session in `ShadersWGSL/pbr.fragment.js` and `pbr.vertex.js`):
+
+- `fragment.beforeLights` is after the reflectance is made, where the surface is complete. Babylon's
+  `CUSTOM_FRAGMENT_BEFORE_LIGHTS` comes before its reflectivity block (it sits just after `depthPrePass`), so code
+  there cannot read F0; the slot's name and the design's row ("the surface complete") are what the core follows.
+- `albedoBlock` is after the base colour and alpha are made (the design's "mutable albedo/alpha"); Babylon's point
+  replaces text before its albedo block runs.
+- `fragment.metallicRoughness` and `reflectivity` are after metal and roughness are read and before the reflectance
+  is made, which is where Babylon's `CUSTOM_FRAGMENT_UPDATE_METALLICROUGHNESS` and its reflectivity block's
+  argument are; the geometry template had both markers before the values were read.
+- `surfaceNormal` is in every variant, after the final normal; the geometry template had it inside the normal
+  map's conditional, before the map was applied.
+- `vertex.end` cannot write a varying (the context has none), so it is the last of the vertex slots and what it
+  writes is kept, where Babylon's `CUSTOM_VERTEX_MAIN_END` follows the outputs.
+- The previous position follows Babylon: its previous clip position is made from the updated local position
+  (`pbr.vertex` 183, `positionUpdated`), so a displacement in `vertex.position` gives no motion by itself.
+
+**Goldens.** The geometry and colour templates' pinned texts (`render-shader/tests/kind_hooks.rs`) moved by comment
+lines alone: the markers `vertex.world`, `fragment.begin`, `surfaceNormal`, `albedoBlock`, `alphaTestCutoff`,
+`fragment.metallicRoughness`, `reflectivity`, `fragment.beforeLights`, `geometryNormalAlpha`, `linearVelocityBlue`
+and `fragment.end` are no longer in a text with no code. No line of code moved. The casters' texts did not move at
+all, as the composer gives them and as the hybrid's resolver does (`passes/shader.rs`' digests stand).
+
+### A material's own bindings
+
+Revision 12's `Material.values`, `textures` and `texture_samplers` are bound in **group 1 of all four
+record-drawing passes at the same binding numbers** (`render_shader::geometry::bind`), after each pass's own
+entries (the scene passes' record and four surface textures at 0 to 8; a caster pass's record and alpha texture at
+0 to 2):
+
+| Binding | What | Visible to |
+|---|---|---|
+| 9 | The material's block: a uniform buffer, `Material.values`' bytes of a host buffer (`buffer_alloc` with `UNIFORM`), at most 1,024 bytes, its offset a multiple of 256 | both stages |
+| 10 + 2 × (slot − 4) | The texture of slot 4 to 11 (`Material.textures`; slot 4 is occlusion's): 2D, float, filterable | both stages |
+| 11 + 2 × (slot − 4) | Its sampler: the slot's four bits of `Material.texture_samplers` (`material_sampler`) | both stages |
+
+**The defaults.** A row that names no block (`values[0]` 0) binds 1,024 zero bytes; a slot it leaves empty binds
+the white fallback with its sampler. Every row before revision 12, and row 0, binds these, so a template with no
+code reads nothing it did not read.
+
+**A slot named and not there is a refusal, never a fallback.** A block whose handle names no live host buffer of
+the device (freed, or of a device since replaced), whose offset is no multiple of 256, whose bytes are more than
+1,024 or run past the buffer's end; a texture handle that is not whole (no pixels yet, or freed). The row's group is
+not made: its draws are left out of the scene passes and counted (`pipeline_stats`' skipped draws), its casters
+are not drawn (their map stays incomplete and is drawn again), and the registry counts the refusal and keeps its
+words, which name the row and the slot (`material row 7 is not drawn: its texture slot 9 (Material.textures) is
+named and not bound`). The check is the core's, so the null device refuses what a GPU build does. A caster binds
+the own block and textures of the row its record names (`DrawRecord::with_own`: the mesh kinds name the material
+row of every caster whose row has shader words of its own, solid casters too).
+
+**The host's buffers** live at the boundary, beside the device; before each frame the boundary gives the live
+ones to the registry (`Registry::give`; at most 64, the boundary's own limit), and the passes look a handle up
+there. Nothing is allocated in a frame.
+
+**The counts a stage** (WebGPU's defaults: 16 sampled textures and 16 samplers a shader stage, over a pipeline's
+layouts; `render-core/tests/material_own.rs` reads them from the layouts):
+
+| Pass | Fragment stage: textures | samplers | Vertex stage: textures | samplers |
+|---|---|---|---|---|
+| Geometry | 12 (surface 4, own 8) | 12 | 8 | 8 |
+| Colour | 14 (surface 4, own 8, the environment's table, the shadow maps) | 15 (surface 4, own 8, the table's, the shadow maps' two) | 8 | 8 |
+| Cascades | 9 (alpha, own 8) | 9 | 8 | 8 |
+| Local maps | 10 (alpha, own 8, the kept face under a mover) | 9 | 8 | 8 |
+
+**What is left is the template's**: 4 textures and 4 samplers in the geometry pass's fragment stage, **2 textures
+and 1 sampler in the colour pass's** (CM4's lighting adds its clustered lights as buffers; an environment map, a
+light cookie atlas and a lightmap are textures: at the default limits they share samplers, and take a draw's own
+textures' places below, or the limit is raised with `maxSampledTexturesPerShaderStage` where the adapter gives
+more), 8 of each in a vertex stage.
+
+**The pinned draw log** (`tests/draw_log_pinned.rs`) moved by three buffers and three writes: the 1,024 zero
+bytes, once a device for each of the three states that bind a material.
+
+### The bits reserved
+
+Reserved once, so the tasks that fill them move no key and edit no pass's file. **Reserved, not filled:** no
+template has an `#ifdef` of one, no draw has one, and a variant asked with one is the variant without it.
+
+**The scene template's variant** (`render_shader::geometry::GeometryVariant`; a key keeps `BITS` = 16 for it):
+
+| Bit | Name (its define) | For | Filled by |
+|---|---|---|---|
+| 0 to 10 | the eleven a variant has | | built |
+| 11 | `NORMAL_MAP_OBJECT_SPACE` | an HLOD proxy's object-space atlas | D3′ |
+| 12 | `UV2` | the second UV set (stream `UV2`, location 5): a lightmap's (D5a) | D3′ |
+| 13 | `TANGENT` | the tangent stream (location 4): the mesh's own frame, a hair's direction (D18′) | D3′ |
+| 14 | `ALPHA_HASHED` | hashed alpha: a hashed cutout, hair cards | D3′ |
+| 15 | free | | |
+
+A reserved bit is filled in `render-shader/src/geometry.rs` and the templates alone: it joins `ALL_BITS`, its
+`#ifdef` is written, and its define's name is already in the names. A shading model needs no bit: the composer
+defines `MODEL_HAIR`, `MODEL_SKIN`, `MODEL_EYE` from the key's model word.
+
+**The scene passes' own bits** (`passes/scene.rs`) start above the variant's sixteen: `KEY_MIRRORED` 16,
+`KEY_SPLIT` 17, `KEY_COLOUR_BYTES` 18, a pass's own from 19 (the colour pass's `KEY_FILL` 19 and `KEY_NO_DEPTH`
+20, the geometry pass's `KEY_HALF_VIEW_DEPTH` 19), and **three more reserved** (21 to 23) for the passes' options
+to come (the hair's depth prepass, D18′). They were at 11 to 15. A full key keeps the variant in the shader key's
+first word and the bits above it, shifted down, in `FullKey::state`, so **every full key holds the state it
+held**: no key's number, no module and no recorded key of a scene pass moved.
+
+**The casters' keys** (`passes/shadows/caster.rs`, the core's own bits beside `caster_key`'s nine, `TURN` and
+`COLOUR`):
+
+| Bit | Name | For | Filled by |
+|---|---|---|---|
+| 11 | `HASHED` | the alpha is hashed, as the scene's `ALPHA_HASHED` | D3′ |
+| 12 | `BLENDED` | a blended surface with a depth prepass casts through its alpha (R100) | D5a |
+| 13 | `ATTRIBUTES` | the vertex stage declares every attribute the mesh has (its UV set without a cutout, its colour, the streams of the key's mask), for a material whose vertex slots read them (R100) | D5a |
+
+Each has its place in a key's local value after the eleven a draw has (which keep theirs). The local maps'
+`POINT` and `OVER` moved above them, from bits 11 and 12 to 14 and 15: a local map's full key holds another first
+word, so **recorded key sets are version 2** (`shader_key::EXPORT_VERSION`; a set of version 1 is not read and
+the warm-up records again). A key's number repeats only its first word's low ten bits, which did not move.
+
+**Nothing pinned moved**: no golden text (a variant's defines and every template are what they were), and the
+pinned draw log is the one part 2 pinned (the same passes, draws, pipelines and digest).
+
+### The registry
+
+The first of the engine's kinds (`passes/kinds/registry.rs`) holds the material shaders, the plugins and the
+features the frame's composer reads beside the templates. A material row that names a registered shader
+(`Material.shader`) or turns a registered plugin's feature on (`Material.features`) draws with that code in all
+four passes. **Kept across devices**: a registration needs no device and outlives each one.
+
+| Export | Does | Answers |
+|---|---|---|
+| `material_shader_register(ptr, len)` | registers a shader from a record | 1; 0 refused |
+| `material_plugin_register(ptr, len)` | registers a plugin's code and its feature | 1; 0 refused |
+| `material_feature(ptr, len)` | the bit of the feature named (UTF-8), given the next one when it has none | bit + 1; 0 refused |
+| `material_refusals(out_ptr, out_len)` | the last refusal's words: a `u32` length, then UTF-8 | the count |
+
+**The record** (`registry::record`; **no layout revision**: it is the boundary's, with its own version in word 0,
+and the host's writer `frame/shaderRegistry.ts` holds the same numbers): little-endian `u32` words, then the text
+its offsets name (bytes from the record's start, UTF-8), in the host passes' record's manner. At most 1 MiB.
+
+| Words | What |
+|---|---|
+| 0 | `VERSION` = 1 |
+| 1 | `KIND`: 0 a shader, 1 a plugin |
+| 2 | `ID`: a shader's id, 9 or more, the same from session to session (0 for a plugin) |
+| 3 | `MODEL`: a shader's shading model (`shading_model`) |
+| 4, 5 | `NAME`: a shader's name; a plugin's feature (length 0: none, its code is for every key) |
+| 6, 7 | `OWNER`: the owner of the record's code (a letter, then letters, digits, `_`, `-`) |
+| 8 | the keywords' count (at most 64; a plugin has none) |
+| 9 | the code entries' count (at most 64) |
+| 10, 11 | reserved, 0 |
+| then 2 a keyword | its name's offset and length: bit `i` of `Material.keywords` defines keyword `i` |
+| then 12 an entry | `SLOT` (offset, length), `MODELS` (bit `m`: shading model `m`; 0: every model), `LAYER`, `TEXT` (offset, length), `READS` (offset, length: context fields, separated by commas), `SOURCE` (offset, length: the file the text is from, for the line map), `LINE`, one reserved |
+
+**Limits:** 256 shaders, 64 plugins, 64 features (the bits of a key's feature word).
+
+**Refused with the name, counted, nothing kept** (`material_refusals`): a record that is none (another version,
+the other kind, cut short); a built-in's id; **an id or an owner registered with other code** (an id names one
+shader while the core lives, since a key's pipeline keeps the module it was made with: a changed shader takes
+another id; the same bytes again are registered already); a full table; a 65th feature; a slot the contract does
+not have; a slot the frame's templates have no point for yet (`CM4 (D5b)`, `the layer's task`); and code that
+does not compose into the four templates (a context field the slot does not have, an owner twice in a slot).
+**Whether the WGSL compiles is the device's to say** when a pipeline of it is made (the core carries no WGSL
+front end): such a key has no pipeline and is counted with the failed, on a GPU build; the null device compiles
+nothing.
+
+A material row must name only what is registered: register, then write the row.
+
+### A draw's own textures
+
+`DrawRecord::with_textures([a, b])`: at most **two** textures a draw (`bind::DRAW_TEXTURES`), handles of the
+core's texture table, 0 for none. A batch's lightmap atlas, a crowd's impostor atlas, a cluster's page texture.
+
+**Where: group 1, at the material's own slots 10 and 11** (`bind::DRAW_TEXTURE_SLOTS`: texture bindings 22 and
+24, with those slots' samplers of the draw's row at 23 and 25), in the place of what the row names there. A
+kind's chunk reads `own_texture_10`, `own_sampler_10` (and 11) as a material's code does.
+
+**Why there.** Group 3 is the lighting's. Group 2 is the instances' and a kind's storage buffers, and its layout
+goes by kind (R111a): textures there would be a second statement a kind makes and a layout for each. Any new
+binding in any group adds sampled textures to the colour pass's fragment stage, which holds 14 of WebGPU's
+default 16 and 15 of 16 samplers. The material's own slots are already in every layout of all four passes and
+inside the counts, so a draw's textures cost no binding, no layout and no key: the group differs, nothing else.
+The price: a material that names slots 10 or 11 and is drawn by such a draw sees the draw's textures there (a
+material's graph keeps to slots 4 to 9 where its draws bring textures of their own).
+
+**A record a texture short is left out**, as a record a buffer short is: a named texture that is not bound (not
+whole yet, or freed) leaves the draw out of every pass, counted with the skipped draws in the scene passes, and
+named in the registry's refusals (`a draw of material row N is not drawn: a draw's own texture 1 is named and not
+bound`); it draws from the frame the texture is whole. A record that names none binds its row's.
+
+A scene pass makes the group once for a run of draws of one row and one pair of textures (from the context's
+cache: nothing is made in a steady frame); a caster pass keeps its cached group by row, own row and textures.
+
+### The crowd's two kinds of draws
+
+`crowdAnimated` (key kind 13) and `crowdCards` (14) are in the engine's table after `crowds`, as stubs
+(`kinds/crowd_animated.rs`, `crowd_cards.rs`; task D8c′ fills them). They are **kinds of draws alone**: each has
+its key kind (one kind fills a pipeline's hooks, so a second vertex stage is a second kind) and **no pass, no pass
+name and no range of pipeline keys**; the crowd's passes are `crowds`' and `crowdShadowCull`'s. No layout
+constant was added for them.
+
+### The host's port
+
+`src/engine/render/core/frame/shaderRegistry.ts`, one registry a core (`shaderRegistry(host: CoreHost)`):
+
+| Call | Does | Answers |
+|---|---|---|
+| `registerShader({ id, name, owner, model?, keywords?, code })` | registers a material shader; `code` is `{ slot, wgsl, models?, layer?, reads?, source?, line? }[]` | true; false refused, warned once with the core's words |
+| `registerPlugin(contribution, feature)` | registers a `SlotContribution`'s WGSL as a plugin's, turned on by the feature named (`null`: in every pipeline) | true; false refused |
+| `featureBit(name)` | the feature's bit in a row's `features` | 0 to 63; -1 refused |
+| `keywordBit(shader, keyword)` | the keyword's bit in the `keywords` of a row drawn with a registered shader | its index; -1 |
+| `contribute(contribution)` | `RenderHost.slots.register`'s core side: on in every material until what it returns is called | the removal |
+| `refusals()`, `lastRefusal()` | the core's count and its last refusal's words | |
+
+**The one converter** (`contributionCode`): a slot's `wgsl` string is the entry's text, `{ after }` too (a slot of
+the core's templates is one function, called where the template's value stands); `{ before }`, and a
+contribution's own `uniforms`, `textures` and `viewValues`, are refused by name (a plugin has no block or texture
+of its own yet: task D5a); `glsl` is not read; `shadingModel` becomes each entry's `models`.
+
+**Features over a material** (`materialResolvers.ts`): `registerMaterialFeatures({ name, claims(source),
+features?, keywords?, version? })` turns the named features and keywords on in the rows of every material it
+claims, whoever resolves the material (the model surface's own too, a source of kind `surface`), after the row's
+resolver wrote; it only turns bits on. `MaterialResolver.write` is handed the row's `CoreHost` as its fifth
+argument, so a resolver registers its shader and keeps its values' buffer on the core its row is in.
+
+**A core frame drawn in a worker** registers nothing until task W12b carries a registration in the frame's packet:
+each call answers false (or -1), said once by name.

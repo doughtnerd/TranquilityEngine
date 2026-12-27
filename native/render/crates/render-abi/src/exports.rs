@@ -102,6 +102,13 @@ pub const EXPORTS: &[ExportDesc] = &[
     export("pass_declare", Class::A2),
     export("pass_free", Class::A1),
     export("pass_ran", Class::A1),
+    // CM3, seam S0h (`render-wasm/src/exports/materials.rs`): the registry of material shaders, plugins and
+    // features (a registration and a feature's first bit may grow the memory and touch no device: A1; the refusals
+    // read allocate nothing). Beside the passes', for the reason the note above the buffers gives.
+    export("material_shader_register", Class::A1),
+    export("material_plugin_register", Class::A1),
+    export("material_feature", Class::A1),
+    export("material_refusals", Class::A0),
     export("shader_register", Class::A1),
     export("shader_layout", Class::A0),
     export("pipeline_request", Class::A1),

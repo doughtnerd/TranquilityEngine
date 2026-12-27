@@ -56,8 +56,21 @@ use render_shader::geometry::GeometryVariant;
 /// the local maps (`gbuffer/layout/kind`, `shadows/layout/kind`, `localShadows/layout/kind`) where it made none.
 /// The text was compared before and after: those three records more (15 lines), and the ids of the objects made
 /// after them one, two or three higher; every count below is the same (the digest before was S0f's
-/// `0x7425_79a0_e0d6_9a0b`).
-const GOLDEN: u64 = 0x3e80_c067_489f_25ce;
+/// `0x7425_79a0_e0d6_9a0b`; with this alone it was `0x3e80_c067_489f_25ce`).
+///
+/// Seam S0h moved it from S0f's `0x7425_79a0_e0d6_9a0b` (to `0x7f36_264d_036e_def7` with this alone), with the
+/// buffers made (20 to 23) and the buffer writes (310 to
+/// 313): each of the three states that bind a material (the scene passes', the cascade pass's, the local maps')
+/// makes one buffer of 1,024 zero bytes on a device and writes it once, what a material that names no block of its
+/// own binds at group 1's binding 9 (`passes/kinds/registry.rs`). Passes, draws, instances, pipelines, bind groups,
+/// textures, shaders and submits are the same. The text was compared before and after: 36 lines more (the three
+/// buffers' `MadeRecord`s, labelled `frame/material/zeroes`, and their three `WriteRecord`s), and every other line
+/// that differs is an id made after one of them.
+///
+/// The two together (S0h merged with D8b′'s first part) hash to the digest below: the counts are those each task
+/// pinned (D8b′ moved none; S0h the buffers and the writes), and the text holds both tasks' records, each compared
+/// on its own branch as said above.
+const GOLDEN: u64 = 0xdfb5_67f5_2cff_0b68;
 /// Render passes recorded.
 const PASSES_RECORDED: usize = 317;
 /// Draws over every pass (`DrawLog::draw_count`).
@@ -66,14 +79,14 @@ const DRAWS: usize = 1266;
 const INSTANCES: u64 = 2030;
 /// Objects made, by kind.
 const PIPELINES_MADE: usize = 39;
-const BUFFERS_MADE: usize = 20;
+const BUFFERS_MADE: usize = 23;
 const BIND_GROUPS_MADE: usize = 23;
 const TEXTURES_MADE: usize = 27;
 const SHADERS_MADE: usize = 16;
 /// Encoders submitted.
 const SUBMITS: u32 = 138;
 /// Buffer writes.
-const BUFFER_WRITES: usize = 310;
+const BUFFER_WRITES: usize = 313;
 
 // --- The scene ---------------------------------------------------------------------------------------------------
 

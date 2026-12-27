@@ -33,6 +33,11 @@
 // (No kind defines KIND_HOOKS_CONTRACT: these lines give no line in a resolved text.) A kind's hooks here are the
 // cascades' caster's, KIND_VERTEX_INPUTS and KIND_CASTER_VERTEX, with the same contract: see `caster.wgsl`'s head.
 #endif
+#ifdef SLOTS_CONTRACT
+// (Nothing defines SLOTS_CONTRACT: these lines give no line in a resolved text.) The slots here are the cascades'
+// caster's, under the same conditionals (SLOTS, SLOTS_VERTEX, SLOTS_SURFACE) and with the same contexts: see
+// `caster.wgsl`'s head.
+#endif
 
 struct LocalView {
     view_projection: mat4x4f,
@@ -62,6 +67,12 @@ struct Material {
 #ifdef OVER
 @group(3) @binding(0) var kept_face: texture_2d<f32>;
 #endif
+#ifdef SLOTS
+#include <composer/contexts>
+//@slot vertex.definitions
+//@slot fragment.top
+//@slot fragment.definitions
+#endif
 
 struct VertexIn {
     @builtin(instance_index) instance: u32,
@@ -88,6 +99,12 @@ struct VertexOut {
 #ifdef FADE
     @location(2) fade: f32,
 #endif
+#ifdef SLOTS_SURFACE
+#ifdef CUTOUT
+    // The world position before the bias, for the surface slots.
+    @location(3) slots_world: vec3f,
+#endif
+#endif
 }
 
 // `shadowMapFragment`'s `depthSM` with `SM_USEDISTANCE` 1: the distance from the light over the depth range, plus the
@@ -98,6 +115,35 @@ fn distance_metric(world: vec3f, light: vec3f, depth_values: vec2f, depth_bias: 
     return (distance + depth_values.x) / depth_values.y + depth_bias;
 }
 
+#ifdef SLOTS_VERTEX
+// The vertex slots (`caster.wgsl`'s head): the vertex `in` of the instance whose matrix is `world`, as the slots
+// leave it.
+fn slots_vertex(in: VertexIn, world: mat4x4f) -> VertexCtx {
+    var vertex: VertexCtx;
+    vertex.pos_local = in.position;
+#ifdef NORMAL
+    vertex.normal = in.normal;
+#endif
+#ifdef CUTOUT
+    vertex.uv = in.uv;
+#endif
+    vertex.instance = in.instance;
+    //@slot vertex.position
+    vertex.pos_world = (world * vec4f(vertex.pos_local, 1.0)).xyz;
+#ifdef NORMAL
+    {
+        let axes = mat3x3f(world[0].xyz, world[1].xyz, world[2].xyz);
+        let scaled = vertex.normal / vec3f(dot(axes[0], axes[0]), dot(axes[1], axes[1]), dot(axes[2], axes[2]));
+        vertex.normal = normalize(axes * scaled);
+    }
+#endif
+    //@slot vertex.world
+    //@slot worldPosition
+    //@slot vertex.end
+    return vertex;
+}
+
+#endif
 #ifdef KIND_CASTER_VERTEX
 #include <kind/caster_vertex>
 
@@ -107,12 +153,26 @@ fn project(vertex: VertexIn, world: mat4x4f) -> VertexOut {
 #else
 fn project(in: VertexIn, world: mat4x4f) -> VertexOut {
 #endif
+#ifdef SLOTS_VERTEX
+    let slots = slots_vertex(in, world);
+    var at = vec4f(slots.pos_world, 1.0);
+#else
     var at = world * vec4f(in.position, 1.0);
+#endif
+#ifdef SLOTS_SURFACE
+#ifdef CUTOUT
+    let slots_world = at.xyz;
+#endif
+#endif
 #ifdef NORMAL
     if (local_view.bias.y != 0.0) {
+#ifdef SLOTS_VERTEX
+        var normal = slots.normal;
+#else
         let axes = mat3x3f(world[0].xyz, world[1].xyz, world[2].xyz);
         var normal = in.normal / vec3f(dot(axes[0], axes[0]), dot(axes[1], axes[1]), dot(axes[2], axes[2]));
         normal = normalize(axes * normal);
+#endif
         // `SM_DIRECTIONINLIGHTDATA` 0: towards the light's position from this vertex
         let to_light = normalize(local_view.light.xyz - at.xyz);
         let n_dot_l = dot(normal, to_light);
@@ -131,12 +191,26 @@ fn project(in: VertexIn, world: mat4x4f) -> VertexOut {
 #endif
     out.position.y *= local_view.light.w;
 #ifdef CUTOUT
+#ifdef SLOTS_VERTEX
+    // The UV set as the vertex slots leave it, transformed as below.
+#ifdef TURN
+    let turn = material.alpha.zw;
+    let turned = vec2f(slots.uv.x * turn.x - slots.uv.y * turn.y, slots.uv.x * turn.y + slots.uv.y * turn.x);
+    out.uv = turned * material.uv.xy + material.uv.zw;
+#else
+    out.uv = slots.uv * material.uv.xy + material.uv.zw;
+#endif
+#else
 #ifdef TURN
     let turn = material.alpha.zw;
     let turned = vec2f(in.uv.x * turn.x - in.uv.y * turn.y, in.uv.x * turn.y + in.uv.y * turn.x);
     out.uv = turned * material.uv.xy + material.uv.zw;
 #else
     out.uv = in.uv * material.uv.xy + material.uv.zw;
+#endif
+#endif
+#ifdef SLOTS_SURFACE
+    out.slots_world = slots_world;
 #endif
 #endif
 #ifdef FADE
@@ -209,9 +283,26 @@ fn fragment(in: VertexOut) {
     }
 #endif
 #ifdef CUTOUT
+#ifdef SLOTS_SURFACE
+    {
+        var surface: SurfaceCtx;
+        surface.alpha = textureSample(alpha_texture, alpha_sampler, in.uv).a;
+        surface.uv = in.uv;
+        surface.pos_w = in.slots_world;
+        var cutoff = material.alpha.x;
+        //@slot fragment.begin
+        //@slot albedoBlock
+        //@slot alphaTestCutoff
+        if (surface.alpha < cutoff) {
+            discard;
+        }
+        //@slot fragment.alpha
+    }
+#else
     if (textureSample(alpha_texture, alpha_sampler, in.uv).a < material.alpha.x) {
         discard;
     }
+#endif
 #endif
 #ifdef POINT
     let depth = distance_metric(in.world, local_view.light.xyz, local_view.bias.zw, local_view.bias.x);

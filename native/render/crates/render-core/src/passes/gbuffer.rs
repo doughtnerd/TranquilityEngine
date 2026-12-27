@@ -620,7 +620,7 @@ fn draw_set<D: Device>(
             if pipeline.is_null() {
                 continue;
             }
-            let Some(ready) = scene::ready(scene, frame, pass, groups[1], draw) else {
+            let Some(ready) = scene::ready(scene, frame, pass, groups[1], at, draw) else {
                 continue;
             };
             if commands.len() + ready.commands(&bound) > commands.capacity() {

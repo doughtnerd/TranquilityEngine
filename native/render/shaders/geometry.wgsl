@@ -80,6 +80,24 @@
 //                       Surface>)`, called at the end of `evaluate_surface`, just before `fragment.beforeLights`.
 // (KIND_CASTER_VERTEX is the casters' hook: `caster.wgsl`.) A chunk may use this file's conditionals (`#ifdef NORMAL`).
 #endif
+#ifdef SLOTS_CONTRACT
+// (Nothing defines SLOTS_CONTRACT: these lines document the slots and never reach a composed text.)
+//
+// THE SLOTS (seam S0h; `render_shader::frame`, `render_shader::placed`; `layouts.md`, "Slots as placed"). A registered
+// shader's or a plugin's code is placed at the `//@slot <name>` markers. The composer defines SLOTS for a variant whose
+// key selects code, SLOTS_VERTEX when some of it is for a slot of the vertex context and SLOTS_SURFACE for the
+// surface context; every marker but the two module-scope ones this file had before the seam, and all that copies a
+// context in and out, is under those conditionals, so a variant with no code composes to the text it had without them.
+//   The vertex slots (`slots_vertex`) see `vertex: VertexCtx`: `pos_local` and the mesh's `normal` and `uv` at
+//   `vertex.position` (after the kind's `kind_vertex`), `pos_world` and the world normal from `vertex.world` on,
+//   `prev_world` at `previousPosition`. What a slot writes is what the vertex stage goes on with.
+//   The surface slots see `surface: SurfaceCtx`, copied from this file's `Surface` before the slot and back after
+//   (`slots_surface`, `slots_keep`): `albedo` is the base colour until the reflectance is made and the diffuse albedo
+//   from `reflectanceFactors` on; `roughness` is the material's times its texture's until then and the roughness
+//   lighting reads after. The value slots change a `var` of this file: `cutoff`, `normal_alpha`, `velocity_blue`.
+// A slot whose point this file does not have (the lighting slots until CM4, the layers') has no marker: the composer
+// refuses code for it by name.
+#endif
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Bindings. Group 0: the view. Group 1: the material. Group 2: the instances.
@@ -164,6 +182,9 @@ struct Instance {
 
 @group(2) @binding(0) var<storage, read> instances: array<Instance>;
 
+#ifdef SLOTS
+#include <composer/contexts>
+#endif
 //@slot vertex.definitions
 #ifdef KIND_VERTEX
 #include <kind/vertex>
@@ -253,6 +274,40 @@ fn transform_uv(uv: vec2f, transform: vec4f, turn: vec2f) -> vec2f {
     return turned * scale + transform.zw;
 }
 
+#ifdef SLOTS_VERTEX
+// The vertex slots (the head's notes): the vertex `in` of `instance` as the slots leave it. `previous` is the previous
+// frame's local position before the slots (the kind's, or the vertex's own): what `vertex.position` adds to the local
+// position it adds to the previous one too, as Babylon's previous clip position is made from the updated position
+// (pbr.vertex 183: `positionUpdated`), so a displacement that does not change over time gives no motion; one that
+// does writes `prev_world` at `previousPosition`.
+fn slots_vertex(in: VertexIn, previous: vec3f, instance: Instance) -> VertexCtx {
+    var vertex: VertexCtx;
+    vertex.pos_local = in.position;
+#ifdef NORMAL
+    vertex.normal = in.normal;
+#endif
+#ifdef UV
+    vertex.uv = in.uv;
+#endif
+    vertex.instance = in.instance;
+    //@slot vertex.position
+    vertex.pos_world = (instance.world * vec4f(vertex.pos_local, 1.0)).xyz;
+#ifdef NORMAL
+    vertex.normal = world_normal(instance.world, vertex.normal);
+#endif
+    //@slot vertex.world
+    //@slot worldPosition
+#ifdef KIND_VERTEX
+    vertex.prev_world = (instance.prev_world * vec4f(previous + (vertex.pos_local - in.position), 1.0)).xyz;
+#else
+    vertex.prev_world = (instance.prev_world * vec4f(vertex.pos_local, 1.0)).xyz;
+#endif
+    //@slot previousPosition
+    //@slot vertex.end
+    return vertex;
+}
+
+#endif
 #ifdef KIND_VERTEX
 fn project(vertex: VertexIn, instance: Instance) -> VertexOut {
     var in = vertex;
@@ -261,26 +316,47 @@ fn project(vertex: VertexIn, instance: Instance) -> VertexOut {
 fn project(in: VertexIn, instance: Instance) -> VertexOut {
 #endif
     var out: VertexOut;
+#ifdef SLOTS_VERTEX
+#ifdef KIND_VERTEX
+    let slots = slots_vertex(in, kind_previous, instance);
+#else
+    let slots = slots_vertex(in, in.position, instance);
+#endif
+    let world_position = vec4f(slots.pos_world, 1.0);
+#else
     let world_position = instance.world * vec4f(in.position, 1.0);
-    //@slot vertex.world
+#endif
     out.position = view.view_projection * world_position;
     out.world_position = world_position.xyz;
     out.view_z = view_depth(view.view, world_position.xyz);
+#ifdef SLOTS_VERTEX
+    out.current = out.position;
+    out.previous = view.prev_view_projection * vec4f(slots.prev_world, 1.0);
+#else
     out.current = clip_position(view.view_projection, instance.world, in.position);
 #ifdef KIND_VERTEX
     out.previous = clip_position(view.prev_view_projection, instance.prev_world, kind_previous);
 #else
     out.previous = clip_position(view.prev_view_projection, instance.prev_world, in.position);
 #endif
+#endif
     out.flags = instance.tags.x;
 #ifdef FADE
     out.fade = bitcast<f32>(instance.tags.y);
 #endif
 #ifdef NORMAL
+#ifdef SLOTS_VERTEX
+    out.normal = slots.normal;
+#else
     out.normal = world_normal(instance.world, in.normal);
 #endif
+#endif
 #ifdef UV
+#ifdef SLOTS_VERTEX
+    out.uv = transform_uv(slots.uv, material.uv_transform, material.extra.zw);
+#else
     out.uv = transform_uv(in.uv, material.uv_transform, material.extra.zw);
+#endif
 #endif
 #ifdef VERTEX_COLOR
     out.colour = in.colour;
@@ -442,7 +518,52 @@ struct Surface {
     emissive: vec3f,
 }
 
+#ifdef SLOTS
+//@slot fragment.top
+#endif
 //@slot fragment.definitions
+#ifdef SLOTS_SURFACE
+// The surface slots (the head's notes). The surface `made` as a slot sees it at the pixel `in`: `lit` once the
+// reflectance is made (`albedo` the diffuse albedo, not the base colour). The occlusion is 1: no map reads it yet.
+fn slots_surface(made: Surface, lit: bool, in: VertexOut) -> SurfaceCtx {
+    var s: SurfaceCtx;
+    s.albedo = select(made.base_colour, made.albedo, lit);
+    s.alpha = made.alpha;
+    s.normal_w = made.normal;
+    s.pos_w = in.world_position;
+#ifdef UV
+    s.uv = in.uv;
+#endif
+    s.roughness = made.roughness;
+    s.metallic = made.metal;
+    s.reflectivity = made.f0;
+    s.occlusion = 1.0;
+    s.emissive = made.emissive;
+    s.view_dir = normalize(view.eye.xyz - in.world_position);
+    s.ndv = abs(dot(made.normal, s.view_dir)) + 0.0000001;
+    return s;
+}
+
+// What a slot left in `s`, kept in `made`. Once `lit`, a roughness the slot changed is the roughness lighting reads,
+// and the microsurface follows it; one it left alone keeps its microsurface to the bit.
+fn slots_keep(s: SurfaceCtx, lit: bool, made: ptr<function, Surface>) {
+    if (lit) {
+        (*made).albedo = s.albedo;
+        if (s.roughness != (*made).roughness) {
+            (*made).micro_surface = saturate(1.0 - s.roughness);
+            (*made).roughness = 1.0 - (*made).micro_surface;
+        }
+    } else {
+        (*made).base_colour = s.albedo;
+        (*made).roughness = s.roughness;
+    }
+    (*made).alpha = s.alpha;
+    (*made).normal = s.normal_w;
+    (*made).metal = s.metallic;
+    (*made).f0 = s.reflectivity;
+    (*made).emissive = s.emissive;
+}
+#endif
 #ifdef FADE
 // THE LOD CROSSFADE (the batch's `batch_flags::FADE`): a feature of this template, so a draw of any kind has it. The
 // engine's dither (`src/engine/render/babylon/lodFade.ts`, `MycoLodFadePlugin`), which the shadow casters share
@@ -523,7 +644,13 @@ fn evaluate_surface(in: VertexOut, front: bool) -> Surface {
     let emissive_texel = vec4f(1.0);
 #endif
 
-    //@slot fragment.begin
+#ifdef SLOTS_SURFACE
+    {
+        let made = &surface;
+        var surface = slots_surface(*made, false, in);
+        //@slot fragment.begin
+    }
+#endif
     // The normal (pbrBlockNormalGeometric, bumpFragment, pbrBlockNormalFinal).
 #ifdef NORMAL
     var normal = normalize(in.normal);
@@ -535,44 +662,103 @@ fn evaluate_surface(in: VertexOut, front: bool) -> Surface {
     surface.geometric_normal = two_sided_normal(surface.geometric_normal, front);
 #endif
 #ifdef NORMAL_MAP
-    //@slot surfaceNormal
     normal = perturb_normal(normal, normal_texel, material.surface.z, dp1, dp2, duv1, duv2, vec2f(-1.0, -1.0));
 #endif
 #if defined(TWO_SIDED) && defined(NORMAL)
     normal = two_sided_normal(normal, front);
 #endif
     surface.normal = normal;
+#ifdef SLOTS_SURFACE
+    {
+        let made = &surface;
+        var surface = slots_surface(*made, false, in);
+        //@slot surfaceNormal
+        slots_keep(surface, false, made);
+    }
+#endif
 
     // The base colour and alpha (pbrBlockAlbedoOpacity).
-    //@slot albedoBlock
     surface.base_colour = surface_base_colour(material.base_colour, base_texel);
 #ifdef VERTEX_COLOR
     surface.base_colour = vertex_coloured(surface.base_colour, in.colour);
 #endif
     surface.alpha = surface_alpha(material.base_colour, base_texel);
+#ifdef SLOTS_SURFACE
+    {
+        let made = &surface;
+        var surface = slots_surface(*made, false, in);
+        //@slot albedoBlock
+        slots_keep(surface, false, made);
+    }
+#endif
 #ifdef CUTOUT
-    //@slot alphaTestCutoff
+#ifdef SLOTS_SURFACE
+    var cutoff = material.surface.w;
+    {
+        let made = &surface;
+        var surface = slots_surface(*made, false, in);
+        //@slot alphaTestCutoff
+    }
+    if (!cutout_keeps(surface.alpha, cutoff)) {
+        discard;
+    }
+#else
     if (!cutout_keeps(surface.alpha, material.surface.w)) {
         discard;
     }
+#endif
     surface.alpha = 1.0;
+#endif
+#ifdef SLOTS_SURFACE
+    {
+        let made = &surface;
+        var surface = slots_surface(*made, false, in);
+        //@slot fragment.alpha
+        slots_keep(surface, false, made);
+    }
 #endif
 
     // Metal, roughness and reflectance (pbrBlockReflectivity, pbrBlockReflectance0).
-    //@slot fragment.metallicRoughness
     let metal_roughness = surface_metal_roughness(material.surface.x, material.surface.y, metal_roughness_texel);
+#ifdef SLOTS_SURFACE
+    surface.metal = metal_roughness.x;
+    surface.roughness = metal_roughness.y;
+    {
+        let made = &surface;
+        var surface = slots_surface(*made, false, in);
+        //@slot fragment.metallicRoughness
+        //@slot reflectivity
+        slots_keep(surface, false, made);
+    }
+    surface.micro_surface = surface_micro_surface(surface.roughness);
+#else
     surface.metal = metal_roughness.x;
     surface.micro_surface = surface_micro_surface(metal_roughness.y);
+#endif
     surface.roughness = 1.0 - surface.micro_surface;
-    //@slot reflectivity
     surface.albedo = surface_albedo(surface.base_colour, surface.metal, material.extra.y);
     surface.f0 = surface_f0(surface.base_colour, surface.metal, material.extra.y);
     surface.f90 = vec3f(1.0);
     surface.emissive = material.emissive.rgb * emissive_texel.rgb;
+#ifdef SLOTS_SURFACE
+    {
+        let made = &surface;
+        var surface = slots_surface(*made, true, in);
+        //@slot reflectanceFactors
+        slots_keep(surface, true, made);
+    }
+#endif
 #ifdef KIND_SURFACE
     kind_surface(in, front, &surface);
 #endif
-    //@slot fragment.beforeLights
+#ifdef SLOTS_SURFACE
+    {
+        let made = &surface;
+        var surface = slots_surface(*made, true, in);
+        //@slot fragment.beforeLights
+        slots_keep(surface, true, made);
+    }
+#endif
     return surface;
 }
 
@@ -633,18 +819,43 @@ struct GeometryOut {
 
 @fragment
 fn fragment(in: VertexOut, @builtin(front_facing) front: bool) -> GeometryOut {
+#ifdef SLOTS_SURFACE
+    var surface = evaluate_surface(in, front);
+#else
     let surface = evaluate_surface(in, front);
+#endif
     // pbrBlockPrePass 2-6 (above): 1 for every draw this template makes.
     let write = 1.0;
     var out: GeometryOut;
     out.view_depth = encode_view_depth(in.view_z, write);
-    //@slot geometryNormalAlpha
+#ifdef SLOTS_SURFACE
+    // The two values the slots may change: the normal target's alpha and the velocity target's blue, as
+    // `encode_normal` and `encode_velocity` write them.
+    var normal_alpha = write * f32(in.flags);
+    var velocity_blue = write * material.extra.x;
+    {
+        let made = &surface;
+        var surface = slots_surface(*made, true, in);
+        //@slot fragment.beforeOutput
+        slots_keep(surface, true, made);
+        //@slot geometryNormalAlpha
+        //@slot linearVelocityBlue
+    }
+    out.normal = vec4f(view_normal(view.view, surface.normal), normal_alpha);
+    out.velocity = vec4f(linear_velocity(in.current, in.previous, view.jitter), velocity_blue, write);
+#else
     out.normal = encode_normal(view_normal(view.view, surface.normal), in.flags, write);
-    //@slot linearVelocityBlue
     out.velocity = encode_velocity(linear_velocity(in.current, in.previous, view.jitter), material.extra.x, write);
+#endif
     out.reflectivity = encode_reflectivity(surface.f0, surface.micro_surface, write);
     out.albedo = encode_albedo(surface.albedo, write);
-    //@slot fragment.end
+#ifdef SLOTS_SURFACE
+    {
+        let made = &surface;
+        var surface = slots_surface(*made, true, in);
+        //@slot fragment.end
+    }
+#endif
     return out;
 }
 #endif

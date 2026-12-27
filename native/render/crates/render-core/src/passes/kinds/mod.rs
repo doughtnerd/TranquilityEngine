@@ -70,12 +70,15 @@ pub mod data;
 mod instanced;
 mod mesh;
 mod objects;
+pub mod registry;
 pub mod streams;
 pub mod tables;
 
 mod cluster_shadow_cull;
 mod clusters_early;
 mod clusters_late;
+mod crowd_animated;
+mod crowd_cards;
 mod crowd_shadow_cull;
 mod crowds;
 mod hair_prepass;
@@ -99,6 +102,8 @@ use crate::pipeline::Pipelines;
 use crate::FrameContext;
 
 pub use data::DataLayout;
+/// The most textures of its own a draw names ([`DrawRecord::with_textures`]).
+pub use render_shader::geometry::bind::DRAW_TEXTURES;
 pub use render_shader::frame::Shaders;
 pub use render_shader::kind::{Hook, Hooks};
 pub use tables::{CasterTables, Tables};
@@ -106,6 +111,8 @@ pub use tables::{CasterTables, Tables};
 pub use cluster_shadow_cull::ClusterShadowCull;
 pub use clusters_early::ClustersEarly;
 pub use clusters_late::ClustersLate;
+pub use crowd_animated::CrowdAnimated;
+pub use crowd_cards::CrowdCards;
 pub use crowd_shadow_cull::CrowdShadowCull;
 pub use crowds::Crowds;
 pub use hair_prepass::HairPrepass;
@@ -113,6 +120,7 @@ pub use instance_cull::InstanceCull;
 pub use instanced::Instanced;
 pub use objects::Objects;
 pub use pyramid::Pyramid;
+pub use registry::{HostBuffer, Registry};
 pub use skin::Skin;
 pub use terrain::Terrain;
 pub use terrain_details::TerrainDetails;
@@ -158,9 +166,10 @@ pub mod key {
     /// Reserved for D14, wave 3: impostor cards (a vertex stage of their own; one kind fills a pipeline's hooks, so
     /// a second vertex stage is a second kind).
     pub const IMPOSTORS: u8 = 12;
-    /// Reserved for D8c′, wave 2: the crowds' vertex-animated tier (`CROWD_LOD_*` slot 3).
+    /// D8c′, wave 2: the crowds' vertex-animated tier (`CROWD_LOD_*` slot 3). A kind of draws alone
+    /// (`crowd_animated.rs`): no pass, no range of pipeline keys.
     pub const CROWD_ANIMATED: u8 = 13;
-    /// Reserved for D8c′, wave 2: the crowds' impostor cards (slot 4).
+    /// D8c′, wave 2: the crowds' impostor cards (slot 4). A kind of draws alone (`crowd_cards.rs`).
     pub const CROWD_CARDS: u8 = 14;
     /// Reserved for D24, wave 1, **unused by the ruling** (blocks and proxies draw as [`MESH`]): held so that a
     /// block that turns out to need a vertex chunk has a number without a renumbering.
@@ -448,7 +457,7 @@ impl ShaderWords {
 }
 
 /// One draw, kind-neutral: what a pass needs to draw it and nothing of the kind that made it. Made with
-/// [`DrawRecord::mesh`] or [`DrawRecord::own`] and the `with_*` methods; plain data, 104 bytes.
+/// [`DrawRecord::mesh`] or [`DrawRecord::own`] and the `with_*` methods; plain data, 128 bytes.
 ///
 /// **Units and ids.** `mesh_row` is a row of the mesh table and `mesh_handle` its handle (index and generation);
 /// `material` a row of the material table (0: the default material; for a caster 0: drawn solid, else the cutout
@@ -475,6 +484,17 @@ pub struct DrawRecord {
     pub first_instance: u32,
     pub instances: u32,
     pub material: u32,
+    /// **A caster's row of its own bindings** ([`Self::with_own`]; seam S0h): the material row whose own block and
+    /// textures (layout revision 12's `Material.values`, `textures`) the caster's group 1 holds, 0 for the pass's
+    /// solid or cutout group alone. A caster's `material` is the cutout row it tests or 0, so a solid caster whose
+    /// material's shader moves it names its row here. A view's draw binds its `material` row's and leaves this 0.
+    pub own: u32,
+    /// **The draw's own textures** ([`Self::with_textures`]; seam S0h): handles of the core's texture table (0:
+    /// none), bound in group 1 at the material's own texture slots `render_shader::geometry::bind::
+    /// DRAW_TEXTURE_SLOTS` (10 and 11: bindings 22 to 25, each with that slot's sampler of the row) in the place
+    /// of what the draw's material row names there, in every pass that draws the record. A batch's lightmap
+    /// atlas, a crowd's impostor atlas, a cluster's page texture.
+    pub textures: [u32; DRAW_TEXTURES],
     /// An indirect draw's byte offset in `indirect` and its stated triangles.
     pub indirect_offset: u32,
     pub triangles: u32,
@@ -612,6 +632,23 @@ impl DrawRecord {
     /// it is cast with, whether or not it is drawn solid).
     pub fn with_shader(mut self, shader: ShaderWords) -> Self {
         self.shader = shader;
+        self
+    }
+
+    /// A caster's row of its own bindings ([`Self::own`]): the row it is cast with, when that row's shader words
+    /// are not the built-in's.
+    pub fn with_own(mut self, row: u32) -> Self {
+        self.own = row;
+        self
+    }
+
+    /// The draw's own textures ([`Self::textures`]): at most [`DRAW_TEXTURES`] handles of the core's texture
+    /// table, 0 for none. **A record a texture short is left out**: one that names a texture that is not bound
+    /// (not whole yet, or freed) is not drawn in any pass, counted with the skipped draws, and named in the
+    /// registry's refusals; it draws from the frame the texture is whole. A record that names none binds what its
+    /// material row has in those slots (the white fallback when that names none either).
+    pub fn with_textures(mut self, textures: [u32; DRAW_TEXTURES]) -> Self {
+        self.textures = textures;
         self
     }
 
@@ -876,6 +913,19 @@ pub trait Kind {
         None
     }
 
+    /// The host's buffers given for this frame, when this kind holds them ([`Registry`]): what a pass that binds a
+    /// material's own block (`Material.values`) looks its handle up in. `None` (the default): it holds none.
+    fn host_buffers(&self) -> Option<&[HostBuffer]> {
+        None
+    }
+
+    /// Takes `count` refusals, the last of them `what` in words that name what was refused and why (a material
+    /// row's own binding that is not there, a registration). True when this kind keeps them ([`Registry`]: the
+    /// host reads the count and the last one's words); false (the default): it does not.
+    fn refuse(&mut self, _count: u32, _what: core::fmt::Arguments<'_>) -> bool {
+        false
+    }
+
     /// The vertex buffer of the kind's own stream, for a draw with the stream mask `streams`.
     fn stream_layout(&self, _streams: u16) -> StreamLayout {
         StreamLayout::NONE
@@ -996,6 +1046,11 @@ pub trait Kinds {
     /// feature these do not hold has no module (`passes::shader_key`), so no pipeline: it is not drawn, and its key
     /// is counted with the pipelines that failed.
     fn shaders(&self) -> Shaders<'_>;
+    /// The host's buffers given for this frame ([`Kind::host_buffers`]): the first kind's that holds them, else
+    /// none.
+    fn host_buffers(&self) -> &[HostBuffer];
+    /// Hands `count` refusals to the first kind that keeps them ([`Kind::refuse`]); a table with none drops them.
+    fn refuse(&mut self, count: u32, what: core::fmt::Arguments<'_>);
     /// That kind's stream layout.
     fn stream_layout(&self, key: u8, streams: u16) -> StreamLayout;
     /// Each kind's key kind and data layout ([`Kind::data_layout`]), in table order.
@@ -1061,6 +1116,10 @@ impl Kinds for End {
     fn shaders(&self) -> Shaders<'_> {
         Shaders::BUILTIN
     }
+    fn host_buffers(&self) -> &[HostBuffer] {
+        &[]
+    }
+    fn refuse(&mut self, _count: u32, _what: core::fmt::Arguments<'_>) {}
     fn stream_layout(&self, _key: u8, _streams: u16) -> StreamLayout {
         StreamLayout::NONE
     }
@@ -1188,6 +1247,17 @@ impl<K: Kind, Rest: Kinds> Kinds for And<K, Rest> {
             None => self.1.shaders(),
         }
     }
+    fn host_buffers(&self) -> &[HostBuffer] {
+        match self.0.host_buffers() {
+            Some(buffers) => buffers,
+            None => self.1.host_buffers(),
+        }
+    }
+    fn refuse(&mut self, count: u32, what: core::fmt::Arguments<'_>) {
+        if !self.0.refuse(count, what) {
+            self.1.refuse(count, what);
+        }
+    }
     fn stream_layout(&self, key: u8, streams: u16) -> StreamLayout {
         if K::KEY == key {
             self.0.stream_layout(streams)
@@ -1271,6 +1341,7 @@ macro_rules! kinds {
 /// are seam S0c's stubs: each holds its place, its pass name and its key range, and declares and draws nothing until
 /// its task fills its file.
 pub type BuiltIn = kinds![
+    Registry,          // S0h: the registered shaders, the host's buffers given, refusals; no pass, no draw
     Skin,              // D14: the skin kernel, before the shadow maps
     ClusterShadowCull, // D8b′: before the shadow passes
     CrowdShadowCull,   // D8c′: before the shadow passes
@@ -1278,7 +1349,9 @@ pub type BuiltIn = kinds![
     ClustersEarly,     // D8b′: with the geometry pass, before the pyramid
     Pyramid,           // F25: after the geometry pass
     ClustersLate,      // D8b′: after the pyramid
-    Crowds,            // D8c′
+    Crowds,            // D8c′: the crowd's passes, and its skinned tiers' draws
+    CrowdAnimated,     // D8c′: the vertex-animated tier's draws; no pass, no keys of its own
+    CrowdCards,        // D8c′: the impostor cards' draws; no pass, no keys of its own
     Terrain,           // D17a
     TerrainDetails,    // D17a
     HairPrepass,       // D18′: before the colour pass

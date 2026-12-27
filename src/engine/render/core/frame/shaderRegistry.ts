@@ -1,0 +1,398 @@
+/**
+ * @internal The core frame's shader registry, host half (CM3 seam S0h; `docs/design/0827-render-core/layouts.md`
+ * section 15, "The registry"): through it a material shader (a shader graph's, a shader asset's: task D6), a plugin's
+ * shader code (task D5a) or a shading model's own (task D18′) reaches the core's composer, which places it in the
+ * slots of the frame's four templates (the geometry pass, the colour pass and the two shadow casters). One a core:
+ * {@link shaderRegistry} gives the registry of a `CoreHost`.
+ *
+ * **What a caller does.**
+ * - {@link ShaderRegistry.registerShader} registers a material shader under an id (9 on, the same from session to
+ *   session). A material row that names the id (`MaterialColumns.shader`) draws with its code in all four passes;
+ *   its keywords are the bits of the row's `keywords` ({@link ShaderRegistry.keywordBit}).
+ * - {@link ShaderRegistry.registerPlugin} registers a plugin's contribution **with its feature's name**: the code is
+ *   placed in the pipelines of the material rows that have the feature's bit (`MaterialColumns.features`), and of no
+ *   other row. `null` for the feature: the code is in every pipeline (a shading model's own code, limited by the
+ *   contribution's `shadingModel`). A feature is turned on in a material through
+ *   `registerMaterialFeatures` (`materialResolvers.ts`) or by the material's resolver.
+ * - {@link ShaderRegistry.featureBit} gives a feature's bit, for good: the first asker of a name gives it the next
+ *   bit (64 at most).
+ * - {@link ShaderRegistry.contribute} is `RenderHost.slots.register`'s core side (`CoreRenderHost.ts`): the
+ *   contribution is on every material, as on Babylon's backend, until it is taken back.
+ *
+ * **A registration is for the core's life.** The core keeps it across devices (nothing is registered again after a
+ * loss) and has no call that takes one out: an id names one shader and an owner one plugin, and the same content
+ * registered again is the same registration. Changed content takes another id (a shader) or owner (a plugin); the
+ * core refuses it under the old one, by name.
+ *
+ * **Refusals are named.** What the core refuses (a slot the templates have no point for yet, such as the lighting
+ * slots until CM4's task D5b; text that does not compose; a full table; a name no shader can test) and what the
+ * converter refuses (see {@link contributionCode}) answer false, or -1 for a bit, and are warned once each with the
+ * core's own words; {@link ShaderRegistry.refusals} counts the core's. **A core frame drawn in a worker registers
+ * nothing** until task W12b carries a registration in the frame's packet (the page-side module has no registry):
+ * said once, by name.
+ *
+ * **The record** the core reads is `render_core::passes::kinds::registry::record`'s (layouts.md section 15 has it
+ * whole): little-endian `u32` words (a header, each keyword, each code entry), then the text the words name by
+ * offset and length. Its numbers are mirrored here by hand: it is the boundary's own record, with its version in
+ * word 0, and no layout constant (`shaderRegistry.test.ts` holds this writer to the built module).
+ *
+ * Costs: a registration encodes its record and crosses once; a bit is asked of the core once a name. Nothing a frame.
+ *
+ * Imports nothing of Babylon and nothing under `render/babylon/` (`src/engine/tests/coreFramePath.test.ts`).
+ */
+import { SHADING_MODELS, type ShadingModel, type SlotContribution, type SlotName } from "../../feature/slots";
+import { coreBuffers } from "../coreBuffers";
+import type { CoreHost } from "../CoreHost";
+import type { MaterialCalls } from "../CoreMemory";
+import { HostBuffers } from "../HostBuffers";
+
+// --- The record (`registry::record`) ---------------------------------------------------------------------------------
+
+const RECORD_VERSION = 1;
+const RECORD_KIND_SHADER = 0;
+const RECORD_KIND_PLUGIN = 1;
+const RECORD_HEADER_WORDS = 12;
+const RECORD_KEYWORD_WORDS = 2;
+const RECORD_ENTRY_WORDS = 12;
+const WORD_VERSION = 0, WORD_KIND = 1, WORD_ID = 2, WORD_MODEL = 3, WORD_NAME = 4, WORD_OWNER = 6, WORD_KEYWORDS = 8, WORD_ENTRIES = 9;
+const ENTRY_WORD_SLOT = 0, ENTRY_WORD_MODELS = 2, ENTRY_WORD_LAYER = 3, ENTRY_WORD_TEXT = 4, ENTRY_WORD_READS = 6, ENTRY_WORD_SOURCE = 8, ENTRY_WORD_LINE = 10;
+
+/** The first id a registered shader may have (`render_shader::frame::FIRST_SHADER_ID`): 0 to 8 are the built-in shaders. */
+export const FIRST_SHADER_ID = 9;
+
+/** One slot's code as the core takes it: WGSL, the body of the slot's function over the slot's contexts. */
+export interface ShaderCode {
+  readonly slot: SlotName;
+  readonly wgsl: string;
+  /** The shading models the code is for; every model when left out. */
+  readonly models?: readonly ShadingModel[];
+  /** Its place among the slot's contributions, lower first; 0 when left out. */
+  readonly layer?: number;
+  /** The context fields it reads (required in a lighting slot). */
+  readonly reads?: readonly string[];
+  /** Where the text comes from, for the line map: a file or asset name (the owner's when left out) and the line its first line is on (1 when left out). */
+  readonly source?: string;
+  readonly line?: number;
+}
+
+/** A material shader as it is registered. */
+export interface MaterialShader {
+  /** {@link FIRST_SHADER_ID} on; the same from session to session (a recorded pipeline key names it). */
+  readonly id: number;
+  /** Its asset's name, for messages and labels. */
+  readonly name: string;
+  /** The owner of its code: a letter, then letters, digits, `_` and `-` (it names the slots' functions). */
+  readonly owner: string;
+  /** The shading model of its draws when the material row names none; `default` when left out. */
+  readonly model?: ShadingModel;
+  /** Its keywords (`KW_*`), at most 64: bit `i` of a material row's `keywords` turns on the `i`-th. */
+  readonly keywords?: readonly string[];
+  readonly code: readonly ShaderCode[];
+}
+
+/** What {@link contributionCode} answers: the code the core takes, and what it refuses of the contribution, a sentence a fault. */
+export interface ConvertedContribution {
+  readonly code: readonly ShaderCode[];
+  readonly faults: readonly string[];
+}
+
+/**
+ * **The one converter** from the engine's `SlotContribution` (`render/feature/slots.ts`) to the code the core takes:
+ * - a slot's `wgsl` text is the entry's; `glsl` is not read (the core frame is WebGPU's); a slot with no WGSL
+ *   (`wgsl: null`) gives no entry;
+ * - a slot whose `wgsl` is `{ after }` gives that text: a slot of the core's templates is one function, called where
+ *   the template's value stands, which is after the statement Babylon's template restates. **`{ before }` is a
+ *   fault**: there is no point before the template's own statement, and placing the text after it would change what
+ *   it means;
+ * - `shadingModel` becomes each entry's `models`; `layer` and `reads` are the entry's;
+ * - **`uniforms`, `textures` and `viewValues` are faults**: a plugin has no block, texture or view value of its own
+ *   in the core frame (a registered shader's material has: `MaterialColumns.values` and texture slots 4 to 11);
+ *   task D5a brings a plugin's;
+ * - a contribution with no WGSL at all is a fault.
+ *
+ * `features` is not the converter's: it names what the contribution turns on, which its caller lays over materials.
+ */
+export function contributionCode(contribution: SlotContribution): ConvertedContribution {
+  const code: ShaderCode[] = [], faults: string[] = [];
+  const models = contribution.shadingModel;
+  for (const entry of contribution.slots) {
+    let wgsl: string | null | undefined;
+    if (entry.wgsl === null || typeof entry.wgsl === "string") wgsl = entry.wgsl;
+    else if (entry.wgsl.before !== undefined) {
+      faults.push(`slot "${entry.slot}" gives text before the template's statement: a slot of the core's templates is one function, called where the template's value stands (give the text as \`after\`, or as one string)`);
+      continue;
+    } else wgsl = entry.wgsl.after;
+    if (wgsl === null || wgsl === undefined) continue;
+    code.push({ slot: entry.slot, wgsl, models, layer: entry.layer, reads: entry.reads });
+  }
+  if (contribution.uniforms?.length) faults.push("it declares uniforms: a plugin has no block of its own in the core frame yet (task D5a)");
+  if (contribution.textures?.length) faults.push("it declares textures: a plugin has no texture of its own in the core frame yet (task D5a)");
+  if (contribution.viewValues?.length) faults.push("it declares view values: a plugin has none in the core frame yet (task D5a)");
+  if (code.length === 0 && faults.length === 0) faults.push("it has no WGSL: the core frame is WebGPU's");
+  return { code, faults };
+}
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+
+/** The record of a shader (`feature` unused) or a plugin (`id`, `model` and `keywords` unused), as the core reads it. */
+function encode(kind: number, id: number, model: number, name: string, owner: string, keywords: readonly string[], code: readonly ShaderCode[]): Uint8Array {
+  const words = RECORD_HEADER_WORDS + keywords.length * RECORD_KEYWORD_WORDS + code.length * RECORD_ENTRY_WORDS;
+  const head = new Uint32Array(words);
+  const texts: Uint8Array[] = [];
+  let end = words * 4;
+  /** `text` after the words: its offset at `word`, its length at the next. */
+  const put = (word: number, text: string): void => {
+    const bytes = encoder.encode(text);
+    head[word] = end;
+    head[word + 1] = bytes.length;
+    texts.push(bytes);
+    end += bytes.length;
+  };
+  head[WORD_VERSION] = RECORD_VERSION;
+  head[WORD_KIND] = kind;
+  head[WORD_ID] = id;
+  head[WORD_MODEL] = model;
+  put(WORD_NAME, name);
+  put(WORD_OWNER, owner);
+  head[WORD_KEYWORDS] = keywords.length;
+  head[WORD_ENTRIES] = code.length;
+  let at = RECORD_HEADER_WORDS;
+  for (const keyword of keywords) {
+    put(at, keyword);
+    at += RECORD_KEYWORD_WORDS;
+  }
+  for (const entry of code) {
+    put(at + ENTRY_WORD_SLOT, entry.slot);
+    let mask = 0;
+    for (const m of entry.models ?? []) mask |= 1 << SHADING_MODELS.indexOf(m);
+    head[at + ENTRY_WORD_MODELS] = mask;
+    head[at + ENTRY_WORD_LAYER] = entry.layer ?? 0;
+    put(at + ENTRY_WORD_TEXT, entry.wgsl);
+    put(at + ENTRY_WORD_READS, (entry.reads ?? []).join(","));
+    put(at + ENTRY_WORD_SOURCE, entry.source ?? "");
+    head[at + ENTRY_WORD_LINE] = entry.line ?? 0;
+    at += RECORD_ENTRY_WORDS;
+  }
+  const bytes = new Uint8Array(end);
+  const view = new DataView(bytes.buffer);
+  for (let w = 0; w < words; w++) view.setUint32(w * 4, head[w]!, true);
+  let offset = words * 4;
+  for (const text of texts) {
+    bytes.set(text, offset);
+    offset += text.length;
+  }
+  return bytes;
+}
+
+function same(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+/** A shading model named that is none (a caller outside TypeScript's check): the fault's words, or null. */
+function unknownModel(models: readonly ShadingModel[] | undefined): string | null {
+  for (const m of models ?? []) if (!SHADING_MODELS.includes(m)) return `it names the shading model "${m}", which is not one of ${SHADING_MODELS.join(", ")}`;
+  return null;
+}
+
+/** The bytes the core's last refusal is read into: a length, then its words. */
+const REFUSAL_BYTES = 1024;
+const REFUSAL_ROOM = new Uint8Array(REFUSAL_BYTES);
+
+const nothing = (): void => {};
+
+/** The feature a contribution registered through `RenderHost.slots` is turned on by: its owner's, a `-` made `_`. */
+const ownFeature = (owner: string): string => `PLUGIN_${owner.replace(/-/g, "_")}`;
+
+/** The shader registry of one core: see the file's header. */
+export class ShaderRegistry {
+  /** Moves when {@link everywhere} changes: the material writer writes every row again. */
+  version = 0;
+  /**
+   * The features on in every material row (`MaterialColumns.features`' 64 bits, the low word first): those of the
+   * contributions registered through {@link contribute} and not taken back.
+   */
+  readonly everywhere = new Uint32Array(2);
+
+  /** The shaders registered, by id: the record's bytes and the keywords. */
+  private readonly shaders = new Map<number, { readonly bytes: Uint8Array; readonly keywords: readonly string[] }>();
+  /** The plugins registered, by owner: the record's bytes. */
+  private readonly plugins = new Map<string, Uint8Array>();
+  /** Each feature's bit as the core answered it (-1: refused). */
+  private readonly bits = new Map<string, number>();
+  /** How many contributions hold each bit of {@link everywhere}. */
+  private readonly held = new Uint16Array(64);
+  private readonly warned = new Set<string>();
+
+  constructor(private readonly host: CoreHost) {}
+
+  /**
+   * Registers `shader` with the core; true when it is registered (now, or before with the same content). False,
+   * warned once with the reason: an id below {@link FIRST_SHADER_ID} or held by a shader of other content, an owner
+   * that cannot name a function, a slot the templates have no point for yet, text that does not compose into the
+   * four templates, 256 shaders, or a core frame drawn in a worker.
+   */
+  registerShader(shader: MaterialShader): boolean {
+    const who = `shader ${shader.id} "${shader.name}"`;
+    let fault = unknownModel(shader.model === undefined ? undefined : [shader.model]);
+    for (const code of shader.code) fault ??= unknownModel(code.models);
+    if (fault !== null) return this.refuse(who, fault);
+    const keywords = shader.keywords ?? [];
+    const record = encode(RECORD_KIND_SHADER, shader.id, SHADING_MODELS.indexOf(shader.model ?? "default"), shader.name, shader.owner, keywords, shader.code);
+    const before = this.shaders.get(shader.id);
+    if (before !== undefined && same(before.bytes, record)) return true;
+    if (!this.cross(who, "material_shader_register", record)) return false;
+    this.shaders.set(shader.id, { bytes: record, keywords: keywords.slice() });
+    return true;
+  }
+
+  /**
+   * Registers `contribution`'s code with the core as a plugin's, turned on by the feature named `feature` (given a
+   * bit when it has none); `null`: the code is in every pipeline. True when it is registered (now, or before with the
+   * same content and feature). False, warned once with the reason: what {@link contributionCode} refuses, an owner
+   * registered with other content, a feature that is no name a shader can test (a letter or `_`, then letters,
+   * digits and `_`), and what {@link registerShader} says of slots, text, a full table (64 plugins, 64 features) and
+   * a worker.
+   */
+  registerPlugin(contribution: SlotContribution, feature: string | null): boolean {
+    const who = `contribution "${contribution.owner}"`;
+    const { code, faults } = contributionCode(contribution);
+    const model = unknownModel(contribution.shadingModel);
+    if (faults.length !== 0 || model !== null) return this.refuse(who, model === null ? faults.join("; ") : [...faults, model].join("; "));
+    const record = encode(RECORD_KIND_PLUGIN, 0, 0, feature ?? "", contribution.owner, [], code);
+    const before = this.plugins.get(contribution.owner);
+    if (before !== undefined && same(before, record)) return true;
+    if (!this.cross(who, "material_plugin_register", record)) return false;
+    this.plugins.set(contribution.owner, record);
+    return true;
+  }
+
+  /**
+   * The bit of the feature named `name` in a material row's `features` (0 to 63: word `bit >> 5`, bit `bit & 31`),
+   * the same for the core's life; a name with none is given the next. -1, warned once: a name no shader can test,
+   * 64 features, or a core frame drawn in a worker.
+   */
+  featureBit(name: string): number {
+    const known = this.bits.get(name);
+    if (known !== undefined) return known;
+    let bit = -1;
+    const call = this.calls().material_feature;
+    if (call === undefined) this.worker(`feature "${name}"`);
+    else {
+      const bytes = encoder.encode(name);
+      const at = this.staged(bytes);
+      // the core answers the bit plus 1; 0: refused
+      bit = (at === 0 ? 0 : call(at, bytes.length) >>> 0) - 1;
+      if (bit < 0) this.refuse(`feature "${name}"`, at === 0 ? "it is no name (or the module has no memory for it)" : this.lastRefusal());
+    }
+    this.bits.set(name, bit);
+    return bit;
+  }
+
+  /** The bit of `keyword` in the `keywords` of a material row drawn with registered shader `shader`; -1 for a shader not registered here or a keyword it does not have. */
+  keywordBit(shader: number, keyword: string): number {
+    return this.shaders.get(shader)?.keywords.indexOf(keyword) ?? -1;
+  }
+
+  /**
+   * `RenderHost.slots.register`'s core side: `contribution` is on **every material**, as a contribution registered
+   * with Babylon's backend is. Its code is registered as a plugin's under a feature of its own
+   * (`PLUGIN_<owner>`), and that feature and those the contribution names (`features`: defines its text tests) are
+   * turned on in every material row ({@link everywhere}). Returns what takes it back: the features are turned off
+   * again, so no pipeline holds the code (the registration itself is for the core's life; the same contribution
+   * given again is on again). A contribution the core refuses is warned of and nothing is turned on.
+   */
+  contribute(contribution: SlotContribution): () => void {
+    const own = ownFeature(contribution.owner);
+    if (!this.registerPlugin(contribution, own)) return nothing;
+    const bits: number[] = [];
+    for (const name of [own, ...(contribution.features ?? [])]) {
+      const bit = this.featureBit(name);
+      if (bit >= 0 && !bits.includes(bit)) bits.push(bit);
+    }
+    this.hold(bits, 1);
+    let on = true;
+    return () => {
+      if (!on) return;
+      on = false;
+      this.hold(bits, -1);
+    };
+  }
+
+  /** How many refusals the core's registry has counted since the core was made: registrations and features refused, and the material rows a pass left out for a block or a texture of their own that was not there, each frame it was. */
+  refusals(): number {
+    return (this.calls().material_refusals?.(0, 0) ?? 0) >>> 0;
+  }
+
+  /** The words of the core's last refusal ("" when it has refused nothing, and in a worker). */
+  lastRefusal(): string {
+    const call = this.calls().material_refusals;
+    if (call === undefined) return "";
+    const at = this.staged(REFUSAL_ROOM);
+    if (at === 0) return "";
+    call(at, REFUSAL_BYTES);
+    const heap = new Uint8Array(this.host.buffer(), at, REFUSAL_BYTES);
+    const length = Math.min(new DataView(heap.buffer, at, 4).getUint32(0, true), REFUSAL_BYTES - 4);
+    return decoder.decode(heap.slice(4, 4 + length));
+  }
+
+  private hold(bits: readonly number[], by: number): void {
+    for (const bit of bits) {
+      const count = (this.held[bit] = this.held[bit]! + by);
+      if (count > 0) this.everywhere[bit >> 5]! |= 1 << (bit & 31);
+      else this.everywhere[bit >> 5]! &= ~(1 << (bit & 31));
+    }
+    if (bits.length !== 0) this.version++;
+  }
+
+  /** The module's registry calls: each absent on a build without it (the page-side module of a core in a worker). */
+  private calls(): Partial<MaterialCalls> {
+    return this.host.memory.call;
+  }
+
+  /** `record` to the core through `call`; false, warned with the core's words, when it is refused. */
+  private cross(who: string, name: "material_shader_register" | "material_plugin_register", record: Uint8Array): boolean {
+    const call = this.calls()[name];
+    if (call === undefined) return this.worker(who);
+    const at = this.staged(record);
+    if (at !== 0 && call(at, record.length) >>> 0 === 1) return true;
+    return this.refuse(who, at === 0 ? "the module has no memory for its record" : this.lastRefusal());
+  }
+
+  /**
+   * `bytes` in the buffers' staging block, which is theirs alone (`HostBuffers.staged`): their address until the
+   * buffers' next call, 0 when there is no room. Where the core is in a worker the port is another's, and nothing
+   * gets this far.
+   */
+  private staged(bytes: Uint8Array): number {
+    const buffers = coreBuffers(this.host);
+    return buffers instanceof HostBuffers ? buffers.staged(bytes) : 0;
+  }
+
+  private worker(who: string): false {
+    this.say("worker", `${who}: a core frame drawn in a worker registers no shader, plugin or feature yet (task W12b carries the registration in the frame's packet); it and every later one is left out`);
+    return false;
+  }
+
+  private refuse(who: string, why: string): false {
+    this.say(`${who}:${why}`, `${who} is not registered with the render core: ${why}`);
+    return false;
+  }
+
+  private say(key: string, message: string): void {
+    if (this.warned.has(key)) return;
+    this.warned.add(key);
+    console.warn(`[myco] ${message}`);
+  }
+}
+
+const registries = new WeakMap<CoreHost, ShaderRegistry>();
+
+/** The shader registry of `host`'s core, made once a host. */
+export function shaderRegistry(host: CoreHost): ShaderRegistry {
+  let registry = registries.get(host);
+  if (!registry) registries.set(host, (registry = new ShaderRegistry(host)));
+  return registry;
+}

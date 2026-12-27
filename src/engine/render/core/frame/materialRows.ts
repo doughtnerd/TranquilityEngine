@@ -87,6 +87,13 @@
  * plans a transparent row (`render-core`'s `passes/scene.rs`), so it is said once (`transparentMaterials`, CM5).
  * Every row is written `CORE_COMPOSES`.
  *
+ * **Features laid over a row** (CM3 seam S0h). Once a row's columns are set (by its resolver or by this file), the
+ * layers of features that claim its material (`registerMaterialFeatures`, `materialResolvers.ts`: asked of every
+ * material, the model surface's own too) turn their features and keywords on in it, and so do the features on in
+ * every material (`ShaderRegistry.everywhere`: the contributions registered through `RenderHost.slots`). Bits are
+ * only turned on; a row nothing is laid over holds what was written. Each name's bit is the core's
+ * (`shaderRegistry.ts`): asked once a name, when a row is written, never in a steady frame.
+ *
  * **Textures.** A column holds the core's `TextureId` (its texture table, `texture_alloc`), which a
  * {@link MaterialTextureSource} answers; 0 while a texture is not there yet, which the template reads as "no texture":
  * for the base colour, the metal and roughness and the emissive texture that is a white one (the factor alone), for the
@@ -145,9 +152,12 @@ import {
 import type { CoreHost } from "../CoreHost";
 import type { CoreFrameContext, RowWriter, RowWriterFactory } from "./hooks";
 import {
+  materialFeaturesCount,
+  materialFeaturesFor,
   materialResolverFor,
   materialResolversVersion,
   type MaterialColumns,
+  type MaterialFeatures,
   type MaterialResolver,
   type MaterialResolverTextures,
   type MaterialRowState,
@@ -157,6 +167,7 @@ import {
 } from "./materialResolvers";
 import { materialTextures } from "./materialTextures";
 import { applyBuiltinValues, copySettings, SLOT_PARTS, slotLayers, slotNumber, slotValue, type ValueEffects } from "./materialValues";
+import { shaderRegistry, type ShaderRegistry } from "./shaderRegistry";
 
 export type { MaterialRowState, MaterialTextureRef } from "./materialResolvers";
 
@@ -248,6 +259,9 @@ export function materialRunsOf(host: CoreHost): MaterialRuns {
 /** The first character of a key of a renderer's own (never the first of a project path). */
 const OWN_KEY = "\u0001";
 
+/** The model surface's own material as a layer of features is shown it: a row with no entry draws it. */
+const SURFACE_SOURCE: MaterialSource = { kind: "surface", path: "", settings: null, graph: null, values: null, slotValues: null };
+
 /**
  * One material a key draws: a path's (shared by every row drawn with it) or a renderer's slot's (its own rows). It is
  * the {@link MaterialSource} the resolvers are shown.
@@ -282,6 +296,8 @@ interface Entry extends MaterialSource {
   readonly images: string[];
   readonly sidecars: unknown[];
   resolver: MaterialResolver | null;
+  /** The layers of features that claim it (`materialResolvers.ts`), in registration order; empty: none. */
+  readonly laid: MaterialFeatures[];
   readonly rows: Row[];
   /** The frame it was last resolved in (a renderer's slot: once a frame however many rows ask). */
   frame: number;
@@ -428,6 +444,11 @@ class MaterialRows implements RowWriter, MaterialRuns {
   private texturesSeen: number;
   private resolversSeen: number;
   private sharedSeen: number;
+  /** The core's shader registry (seam S0h): the features' bits, and the features on in every material. */
+  private readonly shaders: ShaderRegistry;
+  private shadersSeen: number;
+  /** The layers of features that claim the model surface's own material (a row with no entry). */
+  private readonly surfaceLaid: MaterialFeatures[] = [];
   private frame = 0;
   /** The one surface every write fills. */
   private readonly out: MaterialColumns = {
@@ -492,6 +513,9 @@ class MaterialRows implements RowWriter, MaterialRuns {
     this.texturesSeen = this.textures.version;
     this.resolversSeen = materialResolversVersion();
     this.sharedSeen = ScriptMaterial._sharedCount;
+    this.shaders = shaderRegistry(context.host);
+    this.shadersSeen = this.shaders.version;
+    materialFeaturesFor(SURFACE_SOURCE, this.surfaceLaid);
     writers.set(context.host, this);
   }
 
@@ -579,15 +603,32 @@ class MaterialRows implements RowWriter, MaterialRuns {
   write(): void {
     if (writers.get(this.context.host) !== this) return;
     this.textures.step?.();
-    const assets = Assets._version, resolvers = materialResolversVersion(), shared = ScriptMaterial._sharedCount;
-    if (assets !== this.assets || resolvers !== this.resolversSeen || shared !== this.sharedSeen) {
-      // Files read anew, a resolver registered, or a script touched a shared Material for the first time: every entry
-      // resolved again; one whose material changed writes its rows.
-      const all = resolvers !== this.resolversSeen || shared !== this.sharedSeen;
+    const assets = Assets._version, resolvers = materialResolversVersion(), shared = ScriptMaterial._sharedCount, everywhere = this.shaders.version;
+    if (assets !== this.assets || resolvers !== this.resolversSeen || shared !== this.sharedSeen || everywhere !== this.shadersSeen) {
+      // Files read anew, a resolver or a layer of features registered, a script touched a shared Material for the
+      // first time, or the features on in every material changed: every entry resolved again; one whose material
+      // changed writes its rows.
+      const claims = resolvers !== this.resolversSeen, laid = everywhere !== this.shadersSeen;
+      const all = claims || laid || shared !== this.sharedSeen;
       this.assets = assets;
       this.resolversSeen = resolvers;
       this.sharedSeen = shared;
-      for (const entry of this.entries.values()) this.refresh(entry, all);
+      this.shadersSeen = everywhere;
+      // The model surface's own material, which has no entry: its rows are written again when what is laid over them
+      // may have changed.
+      let own = laid;
+      if (claims) {
+        const before = this.surfaceLaid.length;
+        if (materialFeaturesFor(SURFACE_SOURCE, this.surfaceLaid) + before !== 0) own = true;
+      }
+      for (const entry of this.entries.values()) {
+        // A renderer's slot's entry is claimed each time it is resolved (`refresh`); a path's only when its file is
+        // read anew, so it is claimed here when the claimants changed (a resolver or a layer registered or removed
+        // after the file was read is asked too).
+        if (claims && entry.renderer === null) this.claim(entry);
+        this.refresh(entry, all);
+      }
+      if (own) for (const row of this.byHandle.values()) if (row.entry === null) this.writeRow(row);
     } else {
       const list = this.withMaterial;
       let kept = 0;
@@ -660,6 +701,7 @@ class MaterialRows implements RowWriter, MaterialRuns {
       images: ["", "", "", ""],
       sidecars: [undefined, undefined, undefined, undefined],
       resolver: null,
+      laid: [],
       rows: [],
       frame: -1,
     };
@@ -891,9 +933,36 @@ class MaterialRows implements RowWriter, MaterialRuns {
     entry.layers = effects.layers;
   }
 
-  /** The first resolver that claims `entry`, kept on it. */
+  /** The first resolver that claims `entry` and the layers of features that claim it, kept on it. */
   private claim(entry: Entry): void {
     entry.resolver = materialResolverFor(entry);
+    if (entry.laid.length !== 0 || materialFeaturesCount() !== 0) materialFeaturesFor(entry, entry.laid);
+  }
+
+  /**
+   * Turns on, in the row being written, the features and keywords of the layers `laid` (those that claim its
+   * material) and the features on in every material. Only turns bits on (see the file's header).
+   */
+  private lay(laid: readonly MaterialFeatures[]): void {
+    const out = this.out, shaders = this.shaders;
+    for (let i = 0; i < laid.length; i++) {
+      const features = laid[i]!.features, keywords = laid[i]!.keywords;
+      if (features) {
+        for (let f = 0; f < features.length; f++) {
+          const bit = shaders.featureBit(features[f]!);
+          if (bit >= 0) out.features[bit >> 5]! |= 1 << (bit & 31);
+        }
+      }
+      // A keyword is its shader's: the built-in shaders (ids below a registered shader's) have none.
+      if (keywords && out.shader !== 0) {
+        for (let k = 0; k < keywords.length; k++) {
+          const bit = shaders.keywordBit(out.shader, keywords[k]!);
+          if (bit >= 0) out.keywords[bit >> 5]! |= 1 << (bit & 31);
+        }
+      }
+    }
+    out.features[0]! |= shaders.everywhere[0]!;
+    out.features[1]! |= shaders.everywhere[1]!;
   }
 
   /** The images `entry` reads and their import settings, again; true when they changed. */
@@ -995,7 +1064,8 @@ class MaterialRows implements RowWriter, MaterialRuns {
     if (entry !== null && resolver === null && entry.layers) said.warnOnce("physicalMaterials");
     if (entry !== null && entry.slotValues !== null) this.applySlot(entry, surface, resolver !== null);
     let waiting = this.takingWaits;
-    if (resolver !== null && resolver.write(entry!, surface, out, this.take)) waiting = true;
+    if (resolver !== null && resolver.write(entry!, surface, out, this.take, this.context.host)) waiting = true;
+    this.lay(entry !== null ? entry.laid : this.surfaceLaid);
     row.waiting = waiting;
     if (waiting !== wasWaiting) this.waiting += waiting ? 1 : -1;
     // The new references are taken (above); the old ones are given back now, so a texture both hold is never freed.

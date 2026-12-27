@@ -26,8 +26,8 @@ use render_shader::geometry::GeometryVariant;
 
 use super::streams::VERTEX_BUFFERS;
 use super::{
-    handed, mirrors, raster, CasterPlan, DrawRecord, Instances, Range, ViewPlan, BASE_MAP,
-    CASTER_COLOUR, CASTER_TURN,
+    handed, mirrors, raster, CasterPlan, DrawRecord, Instances, Range, ShaderWords, ViewPlan,
+    BASE_MAP, CASTER_COLOUR, CASTER_TURN,
 };
 use crate::scene::handles::index_of;
 
@@ -283,6 +283,12 @@ pub(super) fn caster_range(kind: u8, range: &Range, plan: &mut CasterPlan<'_>) {
             .with_instances(Instances::Packed { first, count })
             // the row it is cast with, tested or solid: its shader may move the caster or cut it
             .with_shader(c.material_shader.words(material));
+        // and a shader that is not the built-in reads the row's own block and textures (seam S0h)
+        let record = if record.shader == ShaderWords::default() {
+            record
+        } else {
+            record.with_own(material as u32)
+        };
         let variant = (of_mesh | of_material) as u16;
         let sides: [Option<u8>; 2] = if of_material & caster_key::DOUBLE_SIDED != 0 {
             // nothing is culled, so the winding does not matter

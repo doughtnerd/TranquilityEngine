@@ -30,8 +30,10 @@
 //! | D18′, hair, eye, skin, glass | a `frame::Plugin` with no feature whose code is `Code::of(.., model_bit(model))` in the lighting slots, each with its `reads` (the G-buffer's fields and the slot's own: `fill::SLOT_RULES`); the material's model is the key's model word | `render_shader`, [`registered`] |
 //! | D22, a user's shader asset | a `frame::Shader`: its text at `fragment.definitions`, its call in a surface slot, its `KW_*` keywords (bit `i` of the key's keyword word), the asset's file and line in each `Contribution` | [`registered`] |
 //!
-//! Code in a slot with contexts is placed once the template holds them (it includes `composer/contexts`: the
-//! geometry template's move, task D3′); until then the composer refuses it by name and the key has no pipeline.
+//! Code in a slot with contexts is placed where the template holds the slot (seam S0h: the four templates include
+//! `composer/contexts` for a key with code and hold the slots of `render_shader::placed`'s table, written out in
+//! `layouts.md`, "Slots as placed"). Code for a slot no template holds yet (the lighting slots until CM4, a
+//! layer's until its task) is refused by name (`FrameError::NotPlaced`) and the key has no pipeline.
 //!
 //! **How it is handed in** (seam S0g; layout revision 12). The frame's registered shaders, features and plugins
 //! reach [`registered`] through the kinds a pass already hands in: the kind that holds them answers
@@ -43,8 +45,9 @@
 //! [`scene`] and [`caster`] write them into the full key. So a row that names a registered shader draws with that
 //! shader's module in all four passes, and one that names what is not registered has no module and is not drawn.
 //!
-//! The caster templates hold no slot yet (the templates are task D3′'s): a registered shader's code is placed in
-//! the geometry and colour templates, and a caster of it is a module of its own with the template's text.
+//! The caster templates hold the vertex slots and the alpha's (ruling R100: what moves a surface moves its shadow):
+//! a registered shader's code is placed in all four templates, each taking the slots it holds, and a caster of it is
+//! a module of its own.
 //!
 //! # Keys across sessions (task D19's warm-up)
 //!
@@ -308,8 +311,11 @@ pub(super) fn caster_text<K: Kinds>(
 /// how many records follow (u32), little-endian.
 const EXPORT_MAGIC: [u8; 4] = *b"MYKS";
 /// The format's version: a change of a record's layout, or of what a pass's number or a state bit means, counts it up
-/// (a set of another version is not read).
-const EXPORT_VERSION: u16 = 1;
+/// (a set of another version is not read). **2** (seam S0h): the local maps' `POINT` and `OVER` moved from bits 11
+/// and 12 of a caster key's first word to 14 and 15, above the casters' three reserved places; the scene passes'
+/// recorded keys did not move (their state is the bits above the variant, shifted down, whatever the variant's
+/// width).
+const EXPORT_VERSION: u16 = 2;
 /// The bytes before the records.
 const EXPORT_HEADER_BYTES: usize = 12;
 /// One recorded key: the pass's range (u8), the kind (u8), the streams (u16), the state (u32), the hash of the
@@ -416,6 +422,25 @@ mod tests {
     use crate::pipeline::keys;
 
     #[test]
+    fn the_passes_bits_sit_above_the_reserved_variant_bits_and_a_keys_state_is_what_it_was() {
+        use super::super::scene::{KEY_COLOUR_BYTES, KEY_MIRRORED, KEY_SPLIT, PASS_KEY_BITS};
+        // the variant keeps sixteen bits: the eleven a variant has and the reserved ones (seam S0h)
+        assert_eq!(VARIANT_BITS, 16);
+        assert_eq!(
+            [KEY_MIRRORED, KEY_SPLIT, KEY_COLOUR_BYTES],
+            [1 << 16, 1 << 17, 1 << 18]
+        );
+        assert_eq!(VARIANT_BITS + PASS_KEY_BITS, keys::LOCAL_BITS);
+        // a full key's state is the bits above the variant, shifted down: what it was with eleven bits below
+        let full = scene(3, KEY_MIRRORED | KEY_COLOUR_BYTES | 0x7ff, Of::default());
+        assert_eq!((full.state, full.shader.features[WORD_TEMPLATE]), (0b101, 0x7ff));
+        // a reserved bit is no variant's yet: a key asked with one is the key without it
+        let reserved = u32::from(GeometryVariant::UV2 | GeometryVariant::TANGENT);
+        let with = scene(3, KEY_SPLIT | reserved | 0b11, Of::default());
+        assert_eq!(scene_parts(&with), scene_parts(&scene(3, KEY_SPLIT | 0b11, Of::default())));
+    }
+
+    #[test]
     fn a_full_key_gives_back_what_it_was_made_of() {
         let of = Of {
             kind: 9,
@@ -499,6 +524,12 @@ mod tests {
     /// `text` less its empty lines.
     fn lines_of(text: &str) -> Vec<&str> {
         text.lines().filter(|line| !line.is_empty()).collect()
+    }
+
+    /// Whether every line of `plain` is in `text`, in its order: `text` is `plain` with lines added.
+    fn holds_in_order(text: &str, plain: &str) -> bool {
+        let mut lines = text.lines();
+        plain.lines().all(|line| lines.any(|other| other == line))
     }
 
     #[test]
@@ -602,7 +633,10 @@ mod tests {
         let plain = text_of(&default).unwrap();
         assert_eq!(plain, variant.compose().unwrap().text());
         let glow_text = text_of(&glow).unwrap();
-        assert!(glow_text.starts_with(&plain) && glow_text.contains("GLOW_GAIN: f32 = 1.0"));
+        // the default key's text with lines added: the slots' contexts (a key with code has them) and the code
+        assert!(holds_in_order(&glow_text, &plain) && !holds_in_order(&plain, &glow_text));
+        assert!(glow_text.contains("GLOW_GAIN: f32 = 1.0") && glow_text.contains("struct SurfaceCtx {"));
+        assert!(!plain.contains("struct SurfaceCtx {"));
         assert!(text_of(&bright).unwrap().contains("GLOW_GAIN: f32 = 4.0"));
         assert!(text_of(&haired).unwrap().contains("HAIR_SHIFT"));
         // four keys of one variant and one kind: four modules
@@ -737,13 +771,15 @@ mod tests {
             assert!(text.contains("GLOW_GAIN: f32 = 4.0"), "{}", template.name);
         }
         assert_ne!(scene_module(&bright, &kinds), scene_module(&lit, &kinds));
-        // a caster of it: the template's text (the caster templates hold no slot), a module number of its own
+        // a caster of it: the template's text with the shader's code in the slots the casters hold (seam S0h), a
+        // module number of its own
         let cast = caster(1, 0, Of::full(&bright));
         let cast_lit = caster(1, 0, Of::default());
         let (mut text, mut text_lit) = (String::new(), String::new());
         assert!(caster_text("caster", shader::CASTER, &[], &cast, &kinds, &mut text));
         assert!(caster_text("caster", shader::CASTER, &[], &cast_lit, &kinds, &mut text_lit));
-        assert_eq!(text, text_lit);
+        assert!(text.contains("GLOW_GAIN: f32 = 4.0") && !text_lit.contains("GLOW_GAIN"));
+        assert!(holds_in_order(&text, &text_lit));
         assert_ne!(caster_module(0, &cast, &kinds), caster_module(0, &cast_lit, &kinds));
         // with nothing registered the key has no module, and its number is never the default key's: the manager
         // looks a module up by its number first, and would draw the row with `lit`'s that is there already
@@ -873,7 +909,7 @@ mod tests {
         // bytes that are no set of this version are not read: cut short, another version, another magic
         assert!(import(&set[..set.len() - 1]).is_none());
         let mut other = set.clone();
-        other[4] = 2;
+        other[4] = other[4].wrapping_add(1);
         assert!(import(&other).is_none());
         other = set.clone();
         other[0] = b'X';

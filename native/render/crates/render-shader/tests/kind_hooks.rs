@@ -1,6 +1,8 @@
 //! Seam S0c of milestone CM3: the kinds' hooks in the geometry and colour templates. The goldens below were pinned on
 //! the templates before they had hooks: a variant with no kind composes to exactly those bytes, so they must never be
-//! pinned again for a change that only adds hooks.
+//! pinned again for a change that only adds hooks. (Seam S0h pinned the whole texts' two again for the slot markers
+//! that left a text with no code, and pinned the texts less their markers on the templates before it: no line of code
+//! moved.)
 //!
 //! Then a kind written here (its chunks as constants) that fills every hook: the geometry and colour modules of a
 //! spread of variants composed with it, and with each hook alone where that makes sense, validate with naga (every
@@ -12,16 +14,26 @@ use naga::valid::{Capabilities, ValidationFlags, Validator};
 use render_shader::fnv1a64;
 use render_shader::geometry::GeometryVariant;
 use render_shader::kind::{Hook, Hooks};
+use render_shader::slots::SLOT_MARKER;
 use render_shader::{compose, Define};
 
 /// How many canonical geometry variants there were when the goldens were pinned: those without the crossfade
 /// (`GeometryVariant::FADE`, a feature of the template added after them; a variant with the bit off composes to the
 /// bytes it did, which is what the goldens show).
 const VARIANT_COUNT: usize = 400;
-/// FNV-1a 64 over every variant's geometry text, in variant order, each preceded by its bits (2 bytes, LE).
-const GEOMETRY_DIGEST: u64 = 0x5d08_dc25_8618_b1c9;
-/// The same over every variant's colour text.
-const COLOUR_DIGEST: u64 = 0x7bc1_64d4_ccdb_5341;
+/// FNV-1a 64 over every variant's geometry text, in variant order, each preceded by its bits (2 bytes, LE). Pinned
+/// again once, by seam S0h (from `0x5d08_dc25_8618_b1c9`), for eleven comment lines: see [`GEOMETRY_CODE_DIGEST`].
+const GEOMETRY_DIGEST: u64 = 0x306f_3c2a_54d3_9105;
+/// The same over every variant's colour text (before seam S0h, `0x7bc1_64d4_ccdb_5341`).
+const COLOUR_DIGEST: u64 = 0xa700_ccad_b295_aff5;
+
+/// The geometry digest over the same texts less their slot marker lines (`//@slot <name>`, comments), **computed on
+/// the templates as they were before the slots** (seam S0h's base). The slots moved eleven markers under the
+/// composer's conditionals, so [`GEOMETRY_DIGEST`] and [`COLOUR_DIGEST`] were pinned again then; these two were not,
+/// and never are for a change that adds slots: they show that no line of code moved.
+const GEOMETRY_CODE_DIGEST: u64 = 0xdc9a_4852_beb1_e97d;
+/// The same for the colour texts.
+const COLOUR_CODE_DIGEST: u64 = 0x3a82_49b4_018f_41ed;
 
 fn digest(texts: &[(GeometryVariant, String)]) -> u64 {
     let mut bytes = Vec::new();
@@ -30,6 +42,23 @@ fn digest(texts: &[(GeometryVariant, String)]) -> u64 {
         bytes.extend_from_slice(text.as_bytes());
     }
     fnv1a64(&bytes)
+}
+
+/// [`digest`] of the texts less their slot marker lines.
+fn code_digest(texts: &[(GeometryVariant, String)]) -> u64 {
+    let code: Vec<(GeometryVariant, String)> = texts
+        .iter()
+        .map(|(variant, text)| {
+            let mut kept = String::with_capacity(text.len());
+            for line in text.split_inclusive('\n') {
+                if !line.trim_start().starts_with(SLOT_MARKER) {
+                    kept.push_str(line);
+                }
+            }
+            (*variant, kept)
+        })
+        .collect();
+    digest(&code)
 }
 
 /// The variants the goldens were pinned over: every one without the crossfade.
@@ -65,9 +94,18 @@ fn every_variant_without_a_kind_composes_to_the_text_pinned_before_the_hooks() {
     let geometry = geometry_texts();
     let colour = colour_texts();
     let (g, c) = (digest(&geometry), digest(&colour));
+    let (g_code, c_code) = (code_digest(&geometry), code_digest(&colour));
     println!(
-        "variants {} geometry {g:#018x} colour {c:#018x}",
+        "variants {} geometry {g:#018x} colour {c:#018x} code: geometry {g_code:#018x} colour {c_code:#018x}",
         geometry.len()
+    );
+    assert_eq!(
+        g_code, GEOMETRY_CODE_DIGEST,
+        "a line of the geometry texts that is no slot's marker moved"
+    );
+    assert_eq!(
+        c_code, COLOUR_CODE_DIGEST,
+        "a line of the colour texts that is no slot's marker moved"
     );
     assert_eq!(
         geometry.len(),

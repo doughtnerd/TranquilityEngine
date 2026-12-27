@@ -1,0 +1,481 @@
+//! The second seam, end to end (seam S0h): what a host registers is what a material row draws with, in the four
+//! record-drawing passes. On the null device, through `frame::execute_frame_with`, with the engine's kinds (whose
+//! first is the registry) and one kind of the test's that draws with textures of its own.
+//!
+//! - A shader registered from the boundary's record, with code in `fragment.alpha`, draws through a material row
+//!   that names it, a block of a host buffer and a texture in slot 5: in every pass the row's draws have a module
+//!   of their own with the code in it and bind the block and the texture; no other draw changes.
+//! - A plugin's feature turned on by a row changes that row's draws (their module, so their key) and no other's.
+//! - A draw that names a texture of its own (`DrawRecord::with_textures`) binds it at slot 10 in every pass; one
+//!   whose texture is not whole is left out, counted and named, and drawn once it is.
+//! - After the device is lost and another attached, the registrations are there and the row draws the same.
+//!
+//! A contribution to a slot of CM4's is refused by name: `tests/registry.rs`.
+
+mod gbuffer_host;
+mod kinds_host;
+mod registry_record;
+
+use std::collections::HashSet;
+
+use kinds_host::{variant_of, Made, Scene, CASCADE, COLOUR, CUBE_INDICES, GEOMETRY, POINT, SPOT};
+use registry_record::{Entry, Record};
+use render_abi::tables::{caster_key, material_surface, shading_model, texture_format};
+use render_core::graph::spec::Given;
+use render_core::passes::kinds::registry::record;
+use render_core::passes::kinds::{
+    And, BuiltIn, CasterPlan, DrawRecord, HostBuffer, Instances, Kind, Kinds, Range, Registry, ViewPlan,
+};
+use render_core::Status;
+use render_device::{
+    buffer_usage, BindGroupEntry, BindingResource, BufferDesc, BufferId, Device, PipelineId, TextureViewId,
+};
+use render_shader::geometry::bind;
+
+/// Frames before the ones asserted on: the pipelines are ready.
+const WARM: usize = 8;
+
+/// The four passes that draw records, by the label of their draws' device passes (the local maps' twice).
+const PASSES: [&str; 5] = [GEOMETRY, COLOUR, CASCADE, SPOT, POINT];
+
+/// The registered shader's id, and its code.
+const EMBER: u32 = 0x656d_6265;
+const EMBER_ALPHA: &str = "surface.alpha *= EMBER_FADE;";
+/// The plugin's code.
+const WIND_CODE: &str = "vertex.pos_local.x += WIND_REACH;";
+
+/// The host buffer's handle, as the boundary's `buffer_alloc` would name it, its bytes, and the block a row names.
+const HANDLE: u32 = (3 << 16) | 5;
+const BUFFER_BYTES: u64 = 2048;
+const BLOCK: (u32, u32) = (256, 64);
+
+/// The kind of the test's: it claims the scene's special batch (two still cubes) and draws it, in the views and in
+/// the shadow maps, with the textures of its own it is told.
+#[derive(Default)]
+struct Carded {
+    made: Made,
+    textures: [u32; 2],
+}
+
+impl Kind for Carded {
+    const NAME: &'static str = "carded";
+    const KEY: u8 = 52;
+
+    fn range_draws(&mut self, range: &Range, plan: &mut ViewPlan<'_>) -> bool {
+        if range.batch != self.made.batch {
+            return false;
+        }
+        let (first, count, _) = plan.pack_range(range.first, range.count, 0);
+        if count != 0 {
+            let (row, handle, layout) = self.made.first;
+            plan.push(
+                DrawRecord::mesh(Self::KEY, row, handle)
+                    .with_vertices(layout, 0, true)
+                    .with_indices(0, CUBE_INDICES)
+                    .with_instances(Instances::Packed { first, count })
+                    .with_surface(self.made.material, variant_of(layout), 0)
+                    .with_textures(self.textures),
+            );
+        }
+        true
+    }
+
+    fn caster_range_draws(&mut self, range: &Range, plan: &mut CasterPlan<'_>) -> bool {
+        if range.batch != self.made.batch {
+            return false;
+        }
+        let (row, handle, layout) = self.made.first;
+        plan.push(
+            DrawRecord::mesh(Self::KEY, row, handle)
+                .with_vertices(layout, 0, true)
+                .with_indices(0, CUBE_INDICES)
+                .with_instances(Instances::Packed {
+                    first: range.first,
+                    count: range.count,
+                })
+                .with_surface(0, (caster_key::NORMAL | caster_key::UV) as u16, 0)
+                .with_textures(self.textures),
+        );
+        true
+    }
+}
+
+type Table = render_core::kinds![Carded; BuiltIn];
+
+fn registry(kinds: &mut Table) -> &mut Registry {
+    &mut kinds.1 .0
+}
+
+/// One draw: its pipeline, its module's text, and what its group 1 holds of a material's own.
+#[derive(Clone, Debug)]
+struct Drawn {
+    pipeline: PipelineId,
+    text: String,
+    /// The block: its buffer, offset and bytes.
+    values: (BufferId, u64, u64),
+    /// The views of slots 4 to 11.
+    textures: [TextureViewId; 8],
+}
+
+fn drawn_of(scene: &Scene, pipeline: PipelineId, entries: &[BindGroupEntry]) -> Drawn {
+    let at = |binding: u32| {
+        entries
+            .iter()
+            .find(|entry| entry.binding == binding)
+            .unwrap_or_else(|| panic!("binding {binding} of group 1"))
+            .resource
+    };
+    let BindingResource::Buffer { buffer, offset, size } = at(bind::MATERIAL_VALUES) else {
+        panic!("binding 9 is the block");
+    };
+    let mut textures = [TextureViewId::NULL; 8];
+    for (n, view) in textures.iter_mut().enumerate() {
+        let BindingResource::TextureView(texture) = at(bind::own_texture(bind::OWN_TEXTURE_FIRST + n as u32)) else {
+            panic!("slot {}'s texture", 4 + n);
+        };
+        *view = texture;
+    }
+    Drawn {
+        pipeline,
+        text: scene.device.module_text(pipeline).to_owned(),
+        values: (buffer, offset, size),
+        textures,
+    }
+}
+
+/// `frames` more frames, and every draw of them by pass (a still caster is in a shadow map's first drawing only,
+/// so the frames are read one at a time).
+fn frames_of(scene: &mut Scene, kinds: &mut Table, frames: usize) -> Vec<Vec<Drawn>> {
+    let mut by_pass: Vec<Vec<Drawn>> = PASSES.iter().map(|_| Vec::new()).collect();
+    for _ in 0..frames {
+        scene.device.inner.take_log();
+        scene.frame(kinds);
+        let log = scene.device.inner.log();
+        for (label, drawn) in PASSES.iter().zip(&mut by_pass) {
+            for draw in log
+                .passes
+                .iter()
+                .filter(|pass| pass.label == *label)
+                .flat_map(|pass| pass.draws.iter())
+            {
+                let entries = scene
+                    .device
+                    .inner
+                    .bind_group(draw.bind_groups[1])
+                    .expect("the draw's group 1");
+                drawn.push(drawn_of(scene, draw.pipeline, entries));
+            }
+        }
+    }
+    by_pass
+}
+
+fn texts(drawn: &[Drawn]) -> HashSet<&str> {
+    drawn.iter().map(|draw| draw.text.as_str()).collect()
+}
+
+/// A 4 × 4 colour texture in the core's table: whole when `whole`, else allocated and not written.
+fn texture(scene: &mut Scene, whole: bool) -> u32 {
+    let handle = scene.host.core.gpu.context.texture_alloc(
+        Some(&mut scene.device),
+        [4, 4, 1],
+        texture_format::RGBA8,
+        1,
+    );
+    assert_ne!(handle, 0);
+    if whole {
+        fill(scene, handle);
+    }
+    handle
+}
+
+fn fill(scene: &mut Scene, handle: u32) {
+    assert_eq!(
+        scene
+            .host
+            .core
+            .gpu
+            .context
+            .texture_write(&mut scene.device, handle, 0, &[200u8; 64]),
+        Status::Ok
+    );
+}
+
+/// A host buffer on the scene's device, given to the registry for the frames after as the boundary gives its live
+/// buffers before each frame.
+fn give(scene: &mut Scene, kinds: &mut Table) -> BufferId {
+    let buffer = scene
+        .device
+        .buffer_create(&BufferDesc {
+            label: "host/buffer/values",
+            size: BUFFER_BYTES,
+            usage: buffer_usage::UNIFORM | buffer_usage::COPY_DST,
+        })
+        .expect("a buffer");
+    registry(kinds).give(core::iter::once(HostBuffer {
+        handle: HANDLE,
+        given: Given {
+            buffer,
+            generation: 1,
+            size: BUFFER_BYTES,
+        },
+    }));
+    buffer
+}
+
+fn ember() -> Vec<u8> {
+    Record::shader(EMBER, "graphs/ember", "ember")
+        .model(shading_model::DEFAULT as u32)
+        .entry(Entry::new("fragment.definitions", "const EMBER_FADE: f32 = 0.5;"))
+        .entry(Entry::new("fragment.alpha", EMBER_ALPHA))
+        .bytes()
+}
+
+fn wind() -> Vec<u8> {
+    Record::plugin("WIND", "wind")
+        .entry(Entry::new("vertex.definitions", "const WIND_REACH: f32 = 0.5;"))
+        .entry(Entry::new("vertex.position", WIND_CODE))
+        .bytes()
+}
+
+/// The scene with a material of its own on the mover (of surface `surface`: a cutout tests the alpha of a base
+/// colour texture made here, so its casters have a fragment stage), and the test's kind with `textures`: the
+/// scene, the material's handle, and the kinds.
+fn start(surface: u8, textures: impl FnOnce(&mut Scene) -> [u32; 2]) -> (Scene, u32, Table) {
+    let mut scene = Scene::new();
+    let material = scene.shaded_as(surface);
+    if surface == material_surface::CUTOUT {
+        let base = texture(&mut scene, true);
+        scene.host.material_texture(material, 0, base);
+    }
+    let row = material;
+    let textures = textures(&mut scene);
+    let mut kinds: Table = And(
+        Carded {
+            made: scene.made,
+            textures,
+        },
+        BuiltIn::default(),
+    );
+    assert!(kinds.reserve(&scene.host.capacities));
+    scene.end(&mut kinds);
+    (scene, row, kinds)
+}
+
+/// Writes the words of `material`'s row and what it names of its own in a frame of its own (with its base colour
+/// texture `base`, when it is given one again), then draws until the pipelines are ready.
+#[allow(clippy::too_many_arguments)]
+fn write_row(
+    scene: &mut Scene,
+    kinds: &mut Table,
+    material: u32,
+    base: Option<u32>,
+    shader: u32,
+    values: [u32; 4],
+    textures: [u32; 8],
+    features: [u32; 2],
+) {
+    let row = gbuffer_host::common::row(material);
+    scene.begin();
+    if let Some(base) = base {
+        scene.host.material_texture(material, 0, base);
+    }
+    scene.material_shader(row, shader, [0, 0], shading_model::DEFAULT);
+    scene.material_own(row, values, textures, 0, features);
+    scene.end(kinds);
+    for _ in 0..2 * WARM {
+        scene.frame(kinds);
+    }
+}
+
+#[test]
+fn a_registered_shader_with_alpha_code_a_block_and_a_texture_in_slot_5_draws_in_all_four_passes_and_after_a_device_loss() {
+    // the row is a cutout: its alpha is tested in the shadow maps too, so the casters have the fragment's slots
+    let (mut scene, material, mut kinds) = start(material_surface::CUTOUT, |_| [0, 0]);
+    let plain = frames_of(&mut scene, &mut kinds, 2 * WARM);
+
+    // registered through the record, as the boundary's `material_shader_register` does; then the row names it
+    assert!(registry(&mut kinds).register(record::KIND_SHADER, &ember()));
+    let buffer = give(&mut scene, &mut kinds);
+    let handle = texture(&mut scene, true);
+    let mut textures = [0u32; 8];
+    textures[1] = handle;
+    write_row(&mut scene, &mut kinds, material, None, EMBER, [HANDLE, BLOCK.0, BLOCK.1, 0], textures, [0, 0]);
+    let named = frames_of(&mut scene, &mut kinds, 2);
+
+    let check = |label: &str, was: &[Drawn], now: &[Drawn], buffer: BufferId, same_device: bool| {
+        let before = texts(was);
+        assert!(before.iter().all(|text| !text.contains(EMBER_ALPHA)), "{label}");
+        let of_row: Vec<&Drawn> = now.iter().filter(|draw| draw.values.0 == buffer).collect();
+        assert!(!of_row.is_empty(), "{label}: no draw binds the row's block");
+        for draw in &of_row {
+            // its module: the shader's code in it, so a key and a pipeline no draw had before
+            assert!(draw.text.contains(EMBER_ALPHA), "{label}: the contribution is in the row's module");
+            assert!(draw.text.contains("const EMBER_FADE: f32 = 0.5;"), "{label}");
+            assert!(!before.contains(draw.text.as_str()), "{label}: a module of its own");
+            if same_device {
+                assert!(was.iter().all(|other| other.pipeline != draw.pipeline), "{label}: a pipeline of its own");
+            }
+            // its bindings: the block's place in the host's buffer, the texture in slot 5 and nowhere else
+            assert_eq!((draw.values.1, draw.values.2), (u64::from(BLOCK.0), u64::from(BLOCK.1)), "{label}");
+            let white = draw.textures[0];
+            for (n, view) in draw.textures.iter().enumerate() {
+                assert_eq!(*view == white, n != 1, "{label}: slot {}", 4 + n);
+            }
+        }
+        // every other draw: a module it had before
+        for draw in now.iter().filter(|draw| draw.values.0 != buffer) {
+            assert!(before.contains(draw.text.as_str()), "{label}: another draw's module changed");
+        }
+    };
+    for ((label, was), now) in PASSES.iter().zip(&plain).zip(&named) {
+        check(label, was, now, buffer, true);
+    }
+    assert_eq!(registry(&mut kinds).refusals().count(), 0);
+    assert_eq!(scene.host.core.frame.pipeline.skipped_draws, 0);
+    let row_texts: Vec<HashSet<String>> = named
+        .iter()
+        .map(|drawn| {
+            drawn
+                .iter()
+                .filter(|draw| draw.values.0 == buffer)
+                .map(|draw| draw.text.clone())
+                .collect()
+        })
+        .collect();
+
+    // the device is lost and another attached: the host commits its meshes and gives its buffer and its textures
+    // again (they were the device's), and registers nothing: the registration is the core's
+    scene.restore();
+    scene.commit_meshes();
+    let buffer = give(&mut scene, &mut kinds);
+    let base = texture(&mut scene, true);
+    let handle = texture(&mut scene, true);
+    textures[1] = handle;
+    write_row(&mut scene, &mut kinds, material, Some(base), EMBER, [HANDLE, BLOCK.0, BLOCK.1, 0], textures, [0, 0]);
+    let restored = frames_of(&mut scene, &mut kinds, 2);
+    assert_eq!(registry(&mut kinds).counts(), [1, 0, 0]);
+    for (at, label) in PASSES.iter().enumerate() {
+        check(label, &plain[at], &restored[at], buffer, false);
+        let now: HashSet<String> = restored[at]
+            .iter()
+            .filter(|draw| draw.values.0 == buffer)
+            .map(|draw| draw.text.clone())
+            .collect();
+        assert_eq!(now, row_texts[at], "{label}: the row's modules after the restore");
+    }
+    assert_eq!(registry(&mut kinds).refusals().count(), 0);
+    assert_eq!(scene.host.core.frame.pipeline.skipped_draws, 0);
+}
+
+#[test]
+fn a_plugins_feature_on_a_row_changes_that_rows_draws_and_no_other_draws() {
+    let (mut scene, material, mut kinds) = start(material_surface::OPAQUE, |_| [0, 0]);
+    let plain = frames_of(&mut scene, &mut kinds, 2 * WARM);
+
+    // a feature asked before the plugin's: the plugin's is the second bit
+    assert_eq!(registry(&mut kinds).feature("LIGHTMAP"), Some(0));
+    assert!(registry(&mut kinds).register(record::KIND_PLUGIN, &wind()));
+    let bit = registry(&mut kinds).feature("WIND").expect("the plugin's feature");
+    assert_eq!(bit, 1);
+
+    // registered and on no row: every draw is what it was
+    let off = frames_of(&mut scene, &mut kinds, 2);
+    for ((label, was), now) in PASSES.iter().zip(&plain).zip(&off) {
+        let before = texts(was);
+        assert!(now.iter().all(|draw| before.contains(draw.text.as_str())), "{label}");
+    }
+
+    // the row turns the feature on (and names a block, so its draws are told from the others')
+    let buffer = give(&mut scene, &mut kinds);
+    write_row(&mut scene, &mut kinds, material, None, 0, [HANDLE, BLOCK.0, BLOCK.1, 0], [0; 8], [1 << bit, 0]);
+    let on = frames_of(&mut scene, &mut kinds, 2);
+    for ((label, was), now) in PASSES.iter().zip(&plain).zip(&on) {
+        let before = texts(was);
+        let of_row: Vec<&Drawn> = now.iter().filter(|draw| draw.values.0 == buffer).collect();
+        assert!(!of_row.is_empty(), "{label}: no draw binds the row's block");
+        for draw in &of_row {
+            assert!(draw.text.contains(WIND_CODE), "{label}: the plugin's code is in the row's module");
+            assert!(was.iter().all(|other| other.pipeline != draw.pipeline), "{label}: a pipeline of its own");
+        }
+        let others: Vec<&Drawn> = now.iter().filter(|draw| draw.values.0 != buffer).collect();
+        if *label == GEOMETRY || *label == COLOUR {
+            assert!(!others.is_empty(), "{label}");
+        }
+        for draw in others {
+            assert!(!draw.text.contains(WIND_CODE), "{label}: another draw has the plugin's code");
+            assert!(before.contains(draw.text.as_str()), "{label}: another draw's module changed");
+        }
+    }
+    assert_eq!(registry(&mut kinds).refusals().count(), 0);
+    assert_eq!(scene.host.core.frame.pipeline.skipped_draws, 0);
+}
+
+#[test]
+fn a_draw_with_a_texture_of_its_own_binds_it_in_all_four_passes() {
+    let mut atlas = 0;
+    let (mut scene, _, mut kinds) = start(material_surface::OPAQUE, |scene| {
+        atlas = texture(scene, true);
+        [atlas, 0]
+    });
+    assert_ne!(atlas, 0);
+    // from the first frame: the kind's casters stand still, so each shadow map draws them once
+    let drawn = frames_of(&mut scene, &mut kinds, 2 * WARM);
+    for (label, drawn) in PASSES.iter().zip(&drawn) {
+        // the kind's draws: slot 10 is the draw's texture, every other slot the white fallback
+        let own: Vec<&Drawn> = drawn
+            .iter()
+            .filter(|draw| draw.textures[6] != draw.textures[0])
+            .collect();
+        assert!(!own.is_empty(), "{label}: no draw binds a texture of its own in slot 10");
+        for draw in &own {
+            let white = draw.textures[0];
+            for (n, view) in draw.textures.iter().enumerate() {
+                assert_eq!(*view == white, n != 6, "{label}: slot {}", 4 + n);
+            }
+            assert_eq!(draw.textures[6], own[0].textures[6], "{label}: one texture");
+        }
+        // and the others bind none: the mesh kinds' draws
+        assert!(drawn.iter().any(|draw| draw.textures[6] == draw.textures[0]), "{label}");
+    }
+    assert_eq!(registry(&mut kinds).refusals().count(), 0);
+    assert_eq!(scene.host.core.frame.pipeline.skipped_draws, 0);
+}
+
+#[test]
+fn a_draw_whose_own_texture_is_not_whole_is_left_out_counted_and_named_until_it_is() {
+    let (mut scene, _, mut kinds) = start(material_surface::OPAQUE, |_| [0, 0]);
+    frames_of(&mut scene, &mut kinds, 2 * WARM);
+    let plain = frames_of(&mut scene, &mut kinds, 3);
+    let scene_draws = [plain[0].len() / 3, plain[1].len() / 3];
+    assert!(scene_draws[0] > 1 && scene_draws[1] > 1);
+
+    // the second of its textures is allocated and not written yet
+    let late = texture(&mut scene, false);
+    kinds.0.textures = [0, late];
+    let short = frames_of(&mut scene, &mut kinds, 3);
+    for (at, label) in [GEOMETRY, COLOUR].iter().enumerate() {
+        assert_eq!(short[at].len() / 3, scene_draws[at] - 1, "{label}: the draw is left out, the others drawn");
+    }
+    assert_eq!(scene.host.core.frame.pipeline.skipped_draws, 2, "one in each scene pass");
+    let refusals = *registry(&mut kinds).refusals();
+    assert!(refusals.count() > 0);
+    assert!(
+        refusals.last().contains("a draw's own texture 1 is named and not bound"),
+        "{}",
+        refusals.last()
+    );
+    assert!(refusals.last().contains("a draw of material row"), "{}", refusals.last());
+
+    // written: drawn from the next frame, with the texture in slot 11
+    fill(&mut scene, late);
+    let whole = frames_of(&mut scene, &mut kinds, 3);
+    for (at, label) in [GEOMETRY, COLOUR].iter().enumerate() {
+        assert_eq!(whole[at].len() / 3, scene_draws[at], "{label}");
+        assert!(
+            whole[at].iter().any(|draw| draw.textures[7] != draw.textures[0] && draw.textures[6] == draw.textures[0]),
+            "{label}: slot 11"
+        );
+    }
+    assert_eq!(scene.host.core.frame.pipeline.skipped_draws, 0);
+}

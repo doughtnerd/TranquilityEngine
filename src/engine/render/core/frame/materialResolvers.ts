@@ -28,6 +28,27 @@
  * 5. **Its version.** `version`, when present, moves whenever what it answers for a source may have changed (a graph
  *    recompiled): every source is resolved again and asked again. A steady frame reads it once.
  * 6. **Costs.** Nothing a frame: a resolver is asked only as above, and allocates only when it is.
+ * 7. **The core it writes for** (CM3 seam S0h). {@link MaterialResolver.write}'s last argument is the `CoreHost`
+ *    whose material table the row is in: a resolver that registers a shader for the row (`shaderRegistry(host)`,
+ *    `shaderRegistry.ts`: the id it sets in `out.shader`, its keywords' bits) or keeps the material's own values in
+ *    a buffer of that core (`coreBuffers(host)`: the handle it sets in `out.values`) does so there. One resolver
+ *    serves every surface's core.
+ *
+ * **Features and keywords laid over a material** (seam S0h; {@link registerMaterialFeatures}). Only the first
+ * claimant resolves a material; a plugin whose shader code belongs on materials it does not resolve (a decal's
+ * surface code on every lit material, a lightmap's on those a baked renderer draws) registers a **layer** instead:
+ * 1. {@link MaterialFeatures.claims} is asked as a resolver's is (point 2), of every material a row draws, **whoever
+ *    resolves it**, and of the model surface's own material too (a source of kind `surface`, which no resolver is
+ *    shown). Every layer that claims a source is laid, in registration order.
+ * 2. After the row's resolver (or the writer) has set the row's columns, each claiming layer's `features` are turned
+ *    on in the row's `features` (each name's bit is the core's, `ShaderRegistry.featureBit`; a name the core refuses
+ *    a bit is left out, warned once by the registry) and its `keywords` in the row's `keywords` (each the bit the
+ *    row's registered shader gives the keyword; a keyword the row's shader does not have is no keyword of that
+ *    material and turns nothing on, as a material's keyword its shader does not declare does nothing).
+ * 3. A layer only turns bits on: it never clears what the resolver set, and changes no other column. A row no layer
+ *    claims holds exactly what its resolver wrote.
+ * 4. Its `version`, when present, moves when what it claims may have changed: every row is written again, as when a
+ *    layer is registered or removed. Nothing a frame.
  *
  * Imports nothing of Babylon and nothing under `render/babylon/` (`src/engine/tests/coreFramePath.test.ts`).
  */
@@ -36,6 +57,7 @@ import type { SurfaceInfo, TextureInfo } from "../../../scene/models";
 import type { GraphValue } from "../../../scene/shaderGraph";
 import type { TextureUsage } from "../../feature/services";
 import type { MaterialPropertyValue } from "../../meshRenderer";
+import type { CoreHost } from "../CoreHost";
 import type { MaterialSurface } from "../MeshWriter";
 
 /** A texture a material reads: an image's project path (a material asset's), or a model's own texture. */
@@ -136,14 +158,34 @@ export interface MaterialResolver {
   claims(source: MaterialSource): boolean;
   /** Changes the draw columns resolved into `out` (point 3). */
   rowState?(source: MaterialSource, surface: SurfaceInfo, out: MaterialRowState): void;
-  /** Sets the surface columns of a row of `surface` drawn with `source` (point 4); true while a texture is not there yet. */
-  write(source: MaterialSource, surface: SurfaceInfo, out: MaterialColumns, textures: MaterialResolverTextures): boolean;
+  /**
+   * Sets the surface columns of a row of `surface` drawn with `source` (point 4); true while a texture is not there
+   * yet. `host` is the core the row is in (point 7).
+   */
+  write(source: MaterialSource, surface: SurfaceInfo, out: MaterialColumns, textures: MaterialResolverTextures, host: CoreHost): boolean;
+}
+
+/** Features and keywords laid over the materials it claims, whoever resolves them (see the header). */
+export interface MaterialFeatures {
+  /** For messages: the task or plugin it comes from. */
+  readonly name: string;
+  /** Moves when what it claims may have changed. */
+  readonly version?: number;
+  /** Whether its features and keywords are laid over `source`. */
+  claims(source: MaterialSource): boolean;
+  /** The frame's features turned on in the rows of a material it claims, by name (`ShaderRegistry.featureBit`). */
+  readonly features?: readonly string[];
+  /** The keywords turned on in those rows, by name (`KW_*`): each in the rows whose registered shader has it. */
+  readonly keywords?: readonly string[];
 }
 
 const resolvers: MaterialResolver[] = [];
 /** Each resolver's `version` when last read, by index. */
 const seen: number[] = [];
-/** Counts registrations, removals and moves of a resolver's `version`: only ever grows. */
+const layers: MaterialFeatures[] = [];
+/** Each layer's `version` when last read, by index. */
+const layersSeen: number[] = [];
+/** Counts registrations, removals and moves of a resolver's or a layer's `version`: only ever grows. */
 let changes = 0;
 
 /** Registers `resolver` after those registered before it; returns its removal. Every source is resolved again. */
@@ -160,7 +202,27 @@ export function registerMaterialResolver(resolver: MaterialResolver): () => void
   };
 }
 
-/** Moves when a resolver is registered or removed, or a resolver's own `version` moves. Allocates nothing. */
+/**
+ * Registers `layer` after those registered before it; returns its removal. Every material is asked again and its
+ * rows written again.
+ */
+export function registerMaterialFeatures(layer: MaterialFeatures): () => void {
+  layers.push(layer);
+  layersSeen.push(layer.version ?? 0);
+  changes++;
+  return () => {
+    const i = layers.indexOf(layer);
+    if (i < 0) return;
+    layers.splice(i, 1);
+    layersSeen.splice(i, 1);
+    changes++;
+  };
+}
+
+/**
+ * Moves when a resolver or a layer of features is registered or removed, or one's own `version` moves. Allocates
+ * nothing.
+ */
 export function materialResolversVersion(): number {
   for (let i = 0; i < resolvers.length; i++) {
     const v = resolvers[i]!.version ?? 0;
@@ -169,7 +231,26 @@ export function materialResolversVersion(): number {
       changes++;
     }
   }
+  for (let i = 0; i < layers.length; i++) {
+    const v = layers[i]!.version ?? 0;
+    if (layersSeen[i] !== v) {
+      layersSeen[i] = v;
+      changes++;
+    }
+  }
   return changes;
+}
+
+/** How many layers of features are registered. */
+export function materialFeaturesCount(): number {
+  return layers.length;
+}
+
+/** The registered layers that claim `source`, in registration order, into `out` (emptied first); how many. */
+export function materialFeaturesFor(source: MaterialSource, out: MaterialFeatures[]): number {
+  out.length = 0;
+  for (let i = 0; i < layers.length; i++) if (layers[i]!.claims(source)) out.push(layers[i]!);
+  return out.length;
 }
 
 /** The first registered resolver that claims `source`, or null. */

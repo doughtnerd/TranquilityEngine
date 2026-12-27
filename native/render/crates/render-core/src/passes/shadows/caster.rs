@@ -32,10 +32,23 @@ pub(super) const CASTER_BITS: u32 = caster_key::NORMAL
 pub(super) const TURN: u32 = 1 << 9;
 /// The mesh's vertices carry a colour after the UV set: the vertex stride is 16 bytes longer.
 pub(super) const COLOUR: u32 = 1 << 10;
+/// **Reserved** (seam S0h; no draw has it and the templates have no `#ifdef` of it yet): the alpha is hashed, not
+/// tested at a cutoff, as the scene's `GeometryVariant::ALPHA_HASHED`. Task D3′ fills it.
+pub(super) const HASHED: u32 = 1 << 11;
+/// **Reserved:** a blended surface with a depth prepass casts through its alpha (ruling R100). Task D5a fills it.
+pub(super) const BLENDED: u32 = 1 << 12;
+/// **Reserved:** the vertex stage declares every attribute the mesh has (its UV set without a cutout, its colour,
+/// and the streams of the key's mask), for a caster whose material's vertex slots read them: what moves a surface
+/// moves its shadow (ruling R100). Task D5a fills it.
+pub(super) const ATTRIBUTES: u32 = 1 << 13;
+/// The bits reserved: a place each in a key's local value, so the task that fills one moves no key.
+pub(super) const RESERVED_BITS: u32 = HASHED | BLENDED | ATTRIBUTES;
 /// Every bit a draw's bits may have.
 pub(super) const KEY_BITS: u32 = CASTER_BITS | TURN | COLOUR;
-/// Where a key's generation starts.
-pub(super) const GENERATION_SHIFT: u32 = 11;
+/// Where a key's generation starts: above every bit a draw has and the reserved ones.
+pub(super) const GENERATION_SHIFT: u32 = 14;
+// no reserved bit is one a draw has yet, and each has a place below the generation
+const _: () = assert!(RESERVED_BITS & KEY_BITS == 0 && (KEY_BITS | RESERVED_BITS).count_ones() <= GENERATION_SHIFT);
 
 /// A key's local value holds the bits in this order, the five that change the shader's text first, so a key's module
 /// is its low [`MODULE_BITS`] bits (the dispatcher keeps a pass's module key as the pass gives it).
@@ -51,6 +64,10 @@ const ORDER: [u32; GENERATION_SHIFT as usize] = [
     caster_key::FLIP_Y,
     caster_key::SPLIT,
     COLOUR,
+    // reserved (seam S0h): each changes the shader's text, so its task adds its place to `module_of`
+    HASHED,
+    BLENDED,
+    ATTRIBUTES,
 ];
 /// The low bits of a key's local value that choose its module.
 pub(super) const MODULE_BITS: u32 = 5;
@@ -205,6 +222,20 @@ mod tests {
         ));
         assert!(!bits_are_valid(1 << GENERATION_SHIFT));
         assert!(bits_are_valid(COLOUR | caster_key::NORMAL));
+    }
+
+    #[test]
+    fn the_reserved_bits_have_places_of_their_own_and_no_draw_has_one_yet() {
+        // a place each above the bits a draw has, below the generation: filling one moves no key
+        for (at, bit) in [HASHED, BLENDED, ATTRIBUTES].into_iter().enumerate() {
+            assert_eq!(encode(bit), 1 << (11 + at));
+            assert_eq!(decode(encode(bit)), bit);
+            assert!(encode(bit) < 1 << GENERATION_SHIFT);
+            assert!(!bits_are_valid(bit | caster_key::NORMAL), "reserved, not a draw's");
+        }
+        assert_eq!(RESERVED_BITS & KEY_BITS, 0);
+        // every bit a draw has keeps the place it had
+        assert_eq!(encode(KEY_BITS), (1 << 11) - 1);
     }
 
     #[test]

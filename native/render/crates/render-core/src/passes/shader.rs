@@ -16,7 +16,14 @@
 //! `#include <kind/...>` gives no line of its own: where lines are kept it gives the hook's chunk, its lines resolved by
 //! the same rules (an `#ifdef` of an ordinary name inside it works as anywhere else, and counts toward its own
 //! [`DEPTH`]), once per resolution as the composer includes a module once; it gives nothing when the hook is not
-//! filled or where an ordinary conditional cuts the lines around it. An `#include` of any other name fails the text.
+//! filled or where an ordinary conditional cuts the lines around it. An `#include` of any other name fails the text
+//! where its line would be kept, and gives nothing where a conditional cuts it.
+//!
+//! **The composer's slots** (seam S0h; `render_shader::frame`). A conditional whose name starts with `SLOTS` is the
+//! composer's: a template holds its slots' contexts and markers under one, and only the composer, with a key that
+//! selects code, defines it. This resolver has no code to place, so such a conditional never holds here, whatever
+//! `defined` says, and it gives no line at all, as an unfilled hook's: a text resolved here is the text it was before
+//! the slots.
 
 use alloc::string::String;
 
@@ -104,8 +111,12 @@ fn resolve_into(
                 return None;
             }
             let name = name.trim();
-            let hook = name.starts_with("KIND_");
-            let holds = if hook {
+            // a hook's conditional or the composer's slots': no line of its own, none for its branch not taken
+            let slots = name.starts_with("SLOTS");
+            let hook = slots || name.starts_with("KIND_");
+            let holds = if slots {
+                false
+            } else if hook {
                 Hook::of_define(name).is_some_and(|hook| hooks.get(hook).is_some())
             } else {
                 defined.contains(&name)
@@ -128,11 +139,13 @@ fn resolve_into(
             (!this.hook && around != Gives::Nothing).then_some("")
         } else if let Some(argument) = trimmed.strip_prefix("#include") {
             let name = argument.trim().strip_prefix('<')?.strip_suffix('>')?;
-            let hook = Hook::of_module(name)?;
-            if gives(&open[..depth]) == Gives::Line && !included[hook.index()] {
-                if let Some(chunk) = hooks.get(hook) {
-                    included[hook.index()] = true;
-                    resolve_into(chunk, defined, hooks, included, out)?;
+            if gives(&open[..depth]) == Gives::Line {
+                let hook = Hook::of_module(name)?;
+                if !included[hook.index()] {
+                    if let Some(chunk) = hooks.get(hook) {
+                        included[hook.index()] = true;
+                        resolve_into(chunk, defined, hooks, included, out)?;
+                    }
                 }
             }
             None
@@ -201,13 +214,14 @@ mod tests {
     /// The same for the local lights' caster.
     const LOCAL_CASTER_DIGEST: u64 = 0xecb5_533a_0e1f_8f15;
 
-    /// The names of `text`'s `#ifdef` lines that are not a kind's hooks, sorted, once each.
+    /// The names of `text`'s `#ifdef` lines that are not a kind's hooks nor the composer's slots' (neither holds by
+    /// being defined here), sorted, once each.
     fn ifdef_names(text: &str) -> Vec<&str> {
         let mut names: Vec<&str> = text
             .lines()
             .filter_map(|line| line.trim().strip_prefix("#ifdef"))
             .map(str::trim)
-            .filter(|name| !name.starts_with("KIND_"))
+            .filter(|name| !name.starts_with("KIND_") && !name.starts_with("SLOTS"))
             .collect();
         names.sort_unstable();
         names.dedup();

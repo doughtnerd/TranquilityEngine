@@ -191,18 +191,6 @@ impl Host {
     /// the mesh row and in the high half of `mesh_alloc`'s layout, and each stream's bytes follow the interleaved
     /// vertices in bit order.
     pub fn cube_streams<D: Device>(&mut self, device: &mut D, layout: u16, streams: u16) -> u32 {
-        let (mut vertices, indices) = cube_in(layout);
-        for (bit, entry) in [
-            (mesh_streams::TANGENT, &[1.0f32, 0.0, 0.0, 1.0][..]),
-            (mesh_streams::UV2, &[0.0, 0.0][..]),
-            (mesh_streams::COLOR, &[1.0, 1.0, 1.0, 1.0][..]),
-        ] {
-            if streams & bit != 0 {
-                for _ in 0..24 {
-                    vertices.extend_from_slice(entry);
-                }
-            }
-        }
         let mesh = self.alloc(MESH);
         self.write(MESH, Mesh::streams.index(), mesh, streams, ALL);
         self.write(MESH, Mesh::flags.index(), mesh, mesh_flags::LIVE, ALL);
@@ -218,6 +206,26 @@ impl Host {
         );
         self.write(MESH, Mesh::vertex_count.index(), mesh, 24u32, ALL);
         self.write(MESH, Mesh::index_count.index(), mesh, 36u32, ALL);
+        self.cube_commit(device, mesh, layout, streams);
+        mesh
+    }
+
+    /// Commits the cube `mesh` (made by [`Self::cube_streams`] with `layout` and `streams`) to `device`: its bytes
+    /// given to the core and uploaded. What a host does again for each mesh after a device is lost and another
+    /// attached.
+    pub fn cube_commit<D: Device>(&mut self, device: &mut D, mesh: u32, layout: u16, streams: u16) {
+        let (mut vertices, indices) = cube_in(layout);
+        for (bit, entry) in [
+            (mesh_streams::TANGENT, &[1.0f32, 0.0, 0.0, 1.0][..]),
+            (mesh_streams::UV2, &[0.0, 0.0][..]),
+            (mesh_streams::COLOR, &[1.0, 1.0, 1.0, 1.0][..]),
+        ] {
+            if streams & bit != 0 {
+                for _ in 0..24 {
+                    vertices.extend_from_slice(entry);
+                }
+            }
+        }
         let vertex_bytes = vertices.len() * 4;
         let room = passes::mesh_alloc(
             &mut self.core.passes,
@@ -239,7 +247,6 @@ impl Host {
             }
         }
         passes::mesh_commit(&mut self.core.passes, device, mesh);
-        mesh
     }
 
     /// A material the core frame can draw, of surface `surface` (`material_surface`) and flags `flags`.
