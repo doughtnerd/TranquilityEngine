@@ -66,6 +66,10 @@ export interface InitOutput {
     readonly lights_block: (a: number, b: number) => number;
     readonly local_casters: (a: number) => number;
     readonly log_ptr: (a: number) => number;
+    readonly material_feature: (a: number, b: number) => number;
+    readonly material_plugin_register: (a: number, b: number) => number;
+    readonly material_refusals: (a: number, b: number) => number;
+    readonly material_shader_register: (a: number, b: number) => number;
     readonly mesh_alloc: (a: number, b: number, c: number, d: number) => number;
     readonly mesh_commit: (a: number) => void;
     readonly mesh_free: (a: number) => number;
