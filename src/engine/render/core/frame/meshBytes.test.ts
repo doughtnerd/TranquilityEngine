@@ -107,6 +107,20 @@ describe("the core frame's mesh bytes (task F3)", () => {
     fillMesh(coloured, out2);
     expect(Array.from(out2.subarray(18))).toEqual(Array.from(colors));
 
+    // the mesh's tangents, which stand beside its data: first of the streams (16 bytes a vertex)
+    const tangents = new Float32Array([1, 0, 0, 1, 0, 1, 0, -1, 0, 0, 1, 1]);
+    expect(meshStreams(both, tangents)).toBe(MESH_STREAMS.TANGENT | MESH_STREAMS.UV2 | MESH_STREAMS.COLOR);
+    expect(meshLayoutWord(both, tangents)).toBe(MESH_VERTEX_LAYOUT_POSITION_NORMAL_UV | ((MESH_STREAMS.TANGENT | MESH_STREAMS.UV2 | MESH_STREAMS.COLOR) << 16));
+    const out3 = new Float32Array(meshVertexBytes(both, tangents) / 4);
+    expect(out3.length).toBe(3 * (8 + 4 + 2 + 4));
+    fillMesh(both, out3, tangents);
+    expect(Array.from(out3.subarray(0, 24))).toEqual(Array.from(interleaved));
+    expect(Array.from(out3.subarray(24, 36))).toEqual(Array.from(tangents));
+    expect(Array.from(out3.subarray(36, 42))).toEqual(Array.from(uvs2));
+    expect(Array.from(out3.subarray(42, 54))).toEqual(Array.from(colors));
+    expect(meshStreams(plain, new Float32Array(9))).toBe(0); // three numbers a vertex: not tangents
+    expect(meshStreams(plain, null)).toBe(0);
+
     // a set of the wrong length is not a stream: never read past its end
     const broken = mesh(p, [0, 1, 2], { uvs2: new Float32Array(4), colors: new Float32Array(3) });
     expect(meshStreams(broken)).toBe(0);

@@ -58,7 +58,6 @@ const KEYS = [
   "motionBlur",
   "renderTextures",
   "crowds",
-  "vertexColours",
   "studioLight",
   "extraDirectionalLights",
   "lightmaps",
@@ -208,10 +207,6 @@ export class WorldScan {
   /**
    * What the drawn renderers (active and enabled, their model loaded: what `worldRows.ts` draws) ask for that the core
    * does not draw, in one walk that ends once each of its keys is said or cannot be:
-   * - `vertexColours`: a model mesh whose vertex colours the material asks for: the mesh has a colour stream
-   *   (`MeshData.colors`, which `render/babylon/modelVertices.ts` uploads when it holds RGBA for every vertex) and a
-   *   surface that uses it (`SurfaceInfo.vertexColors`, which `materialRows.ts` writes as `SURFACE_FLAGS.VERTEX_COLOR`).
-   *   `meshBytes.ts` sends the core no colour stream.
    * - `materialVariants`: a `variant`, which changes the model's own materials on Babylon's path (`modelMaterials.ts`)
    *   and is not read by `worldRows.ts`.
    * - `lightmaps`: a renderer drawn with a lightmap (`WorldLightmaps.slotsOf`, as `render/babylon/meshes.ts` asks it):
@@ -228,7 +223,7 @@ export class WorldScan {
     const said = this.said;
     const studio = this.studio && !said.hasSaid("studioLight");
     const mask = said.hasSaid("lightLayers") ? ALL_LAYERS : this.lightMask;
-    if (!studio && mask === ALL_LAYERS && said.hasSaid("vertexColours") && said.hasSaid("materialVariants") && said.hasSaid("lightmaps") && said.hasSaid("clusters") && said.hasSaid("impostors") && said.hasSaid("morphTargets")) return;
+    if (!studio && mask === ALL_LAYERS && said.hasSaid("materialVariants") && said.hasSaid("lightmaps") && said.hasSaid("clusters") && said.hasSaid("impostors") && said.hasSaid("morphTargets")) return;
     const renderers = world._componentsOfType(MeshRenderer);
     const layers = world.layers;
     let lightmaps: WorldLightmaps | null = null;
@@ -261,15 +256,6 @@ export class WorldScan {
           if (morphs !== undefined && morphs.length > 0) this.say("morphTargets");
           if (surfaces.length === 0) lit = true; // the default slot: the default lit material
           for (let s = 0; s < surfaces.length; s++) if (!surfaces[s]!.unlit) lit = true;
-          if (said.hasSaid("vertexColours")) continue;
-          const colors = mesh.data.colors;
-          if (!colors || colors.length < (mesh.data.positions.length / 3) * 4) continue;
-          for (let s = 0; s < surfaces.length; s++) {
-            if (surfaces[s]!.vertexColors) {
-              this.say("vertexColours");
-              break;
-            }
-          }
         }
         if (lit && studio) this.say("studioLight");
       }

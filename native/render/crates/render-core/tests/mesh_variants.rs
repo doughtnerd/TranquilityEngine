@@ -10,7 +10,7 @@
 //!   material with the flag is not.
 //!
 //! Each for a plain batch and an instanced one (`batch_flags::THIN`): what a static block's group and an HLOD proxy
-//! draw as too (`render/core/tests/coreMeshStreams.test.ts` draws those from a World).
+//! draw as too (`src/engine/render/core/frame/coreMeshStreams.test.ts` draws those from a World).
 
 mod gbuffer_host;
 mod kinds_host;

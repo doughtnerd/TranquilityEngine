@@ -22,10 +22,11 @@
  * origin (its meshes are relative to it), in doubles. A merged proxy's mesh draws its material asset (the header's
  * `materials`); an approximate proxy's one mesh draws its model's own surface, the baked material, through the
  * material rows' model-surface path: the albedo atlas as `baseColorTexture`, the ORM atlas as `metalRoughTexture`
- * (glTF's packing: roughness G, metalness B), the emissive atlas as `emissiveTexture` times `emissiveScale`. Not bound
- * (task D24b, reported): the ORM's occlusion (R), which the material table has no column for, and the normal atlas,
- * which is in object space where the row's `normalTexture` is tangent space; the proxy shades with its own normals
- * until the layout carries an object-space normal flag (as Babylon's proxy, which binds no normal atlas either).
+ * (glTF's packing: roughness G, metalness B), the emissive atlas as `emissiveTexture` times `emissiveScale`, and the
+ * normal atlas as `normalTexture`, in object space (`SurfaceInfo.normalMapSpace`, which the material row says as
+ * `SURFACE_FLAGS.NORMAL_MAP_OBJECT_SPACE`): the detail the simplification took from the mesh. Babylon's proxy binds no
+ * normal atlas (`babylon/hlodProxies.ts`), so the two renderers differ there. Not bound (task D24b, reported): the
+ * ORM's occlusion (R), which the material table has no column for.
  *
  * A steady frame reads each proxy's opacity and writes the block rows whose opacity moved. Allocates only when a
  * proxy is decoded or dropped (`HlodProxies.version`).
@@ -47,12 +48,12 @@ const DRAW_FLAGS = DRAWABLE_FLAGS.LIVE | DRAWABLE_FLAGS.VISIBLE | DRAWABLE_FLAGS
 const BATCH_BITS = BATCH_FLAGS.LIVE | BATCH_FLAGS.THIN | BATCH_FLAGS.CAST_SHADOW | BATCH_FLAGS.RECEIVE_SHADOW;
 
 /**
- * An approximate proxy's mesh as the core draws it: its surfaces without the normal atlas, which is in object space
- * (`HlodBakedMaterial.normalSpace`, the cell's axes) where the material row's `normalTexture` is read in tangent space.
- * Made once a decode; its vertex arrays are the mesh's own.
+ * An approximate proxy's mesh as the core draws it: its surfaces say their normal atlas is in object space
+ * (`HlodBakedMaterial.normalSpace`: the cell's axes, which are the proxy's own). Made once a decode; its vertex arrays
+ * are the mesh's own.
  */
-function withoutNormalAtlas(mesh: ModelMesh): ModelMesh {
-  return { ...mesh, surfaces: mesh.surfaces.map((s) => (s.normalMap ? { ...s, normalMap: null } : s)) };
+function withObjectNormals(mesh: ModelMesh): ModelMesh {
+  return { ...mesh, surfaces: mesh.surfaces.map((s) => (s.normalMap ? { ...s, normalMapSpace: "object" as const } : s)) };
 }
 
 /** A proxy mesh's occluder owner: the drawable that names it (0 until made). */
@@ -128,6 +129,11 @@ export class HlodRows {
     }
   }
 
+  /** The drawables of the proxies held, made or not. */
+  get drawablesHeld(): number {
+    return this.drawables;
+  }
+
   /** Room for the rows held: the drawables (beside `others`) and the block rows (beside `otherBlocks`). */
   prepare(capacities: FrameCapacities, others: number, otherBlocks: number, origin: ArrayLike<number>): void {
     capacities.drawables = Math.max(capacities.drawables, others + this.drawables);
@@ -187,8 +193,8 @@ export class HlodRows {
     const { header, meshes } = proxy;
     const approximate = header.baked !== undefined;
     const batches: StaticBatch[] = [], handles: number[] = [], sortIds: number[] = [], occluders: (ProxyOccluder | null)[] = [];
-    // the meshes as drawn: an object-space normal atlas is not bound as a tangent-space one (see the file's header)
-    const drawn = header.baked?.normalSpace === "object" ? meshes.map(withoutNormalAtlas) : meshes;
+    // the meshes as drawn: the normal atlas said to be in object space (see the file's header)
+    const drawn = header.baked?.normalSpace === "object" ? meshes.map(withObjectNormals) : meshes;
     for (let i = 0; i < meshes.length; i++) {
       const mesh = meshes[i]!, material = approximate ? "" : (header.materials[i] ?? "");
       batches.push(this.shared.hold(drawn[i]!, drawn, { material, materials: NO_PATHS }, BATCH_BITS, true));

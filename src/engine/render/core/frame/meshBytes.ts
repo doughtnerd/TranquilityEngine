@@ -17,8 +17,10 @@
  *
  * **The streams (task D24, layout revision 11's `MESH_STREAMS`; the contract the worker carries).** After the
  * interleaved vertices a mesh's bytes hold the streams it has beside them, each its own run of `vertexCount` entries,
- * in bit order: `TANGENT` (f32 × 4, 16 bytes a vertex; the engine's `MeshData` carries none yet), `UV2` (f32 × 2, 8
- * bytes: `uvs2`, v up as `uvs`) and `COLOR` (f32 × 4, 16 bytes: `colors`, linear rgba; the interleaved layouts here
+ * in bit order: `TANGENT` (f32 × 4, 16 bytes a vertex: `ModelMesh.tangents`, which stand beside the `MeshData`, so
+ * every function here that counts or writes the streams takes them as its last argument, the same in each call for a
+ * mesh; w is the sign of the bitangent `cross(normal, tangent) * w` along the engine's v), `UV2` (f32 × 2, 8 bytes:
+ * `uvs2`, v up as `uvs`) and `COLOR` (f32 × 4, 16 bytes: `colors`, linear rgba; the interleaved layouts here
  * hold no colour, so a mesh's colours are always this stream). {@link meshStreams} says which a mesh has,
  * {@link meshLayoutWord} the one `layout` word `mesh_alloc` takes (the vertex layout in its low 16 bits, the streams'
  * bits in its high 16), {@link meshVertexBytes} the vertex bytes in all and {@link fillMesh} writes them. The indices
@@ -30,6 +32,9 @@
  */
 import type { MeshData } from "../../../scene/models";
 import { MESH_STREAMS, MESH_VERTEX_LAYOUT_POSITION_NORMAL, MESH_VERTEX_LAYOUT_POSITION_NORMAL_UV } from "../abi";
+
+/** A mesh's tangents (`ModelMesh.tangents`): x, y, z, w a vertex, or none. */
+export type MeshTangents = ArrayLike<number> | null | undefined;
 
 /** The normals computed for a positions array with no normals of its own (see the file's header). */
 const computed = new WeakMap<ArrayLike<number>, Float32Array>();
@@ -93,21 +98,22 @@ export function vertexFloats(data: MeshData): number {
 }
 
 /**
- * The `MESH_STREAMS` bits of the streams `data` has beside its interleaved vertices (the file's header): `UV2` when it
- * has a second UV set of two numbers a vertex, `COLOR` when it has colours of four. A set of another length (a broken
- * import) is left out rather than read past its end.
+ * The `MESH_STREAMS` bits of the streams `data` has beside its interleaved vertices (the file's header): `TANGENT` when
+ * its mesh's `tangents` hold four numbers a vertex, `UV2` when it has a second UV set of two, `COLOR` when it has
+ * colours of four. A set of another length (a broken import) is left out rather than read past its end.
  */
-export function meshStreams(data: MeshData): number {
+export function meshStreams(data: MeshData, tangents: MeshTangents = null): number {
   const n = data.positions.length / 3;
   let streams = 0;
+  if (tangents && tangents.length === n * 4) streams |= MESH_STREAMS.TANGENT;
   if (data.uvs2 && data.uvs2.length === n * 2) streams |= MESH_STREAMS.UV2;
   if (data.colors && data.colors.length === n * 4) streams |= MESH_STREAMS.COLOR;
   return streams;
 }
 
 /** `mesh_alloc`'s `layout` word for `data`: {@link vertexLayout} in the low 16 bits, {@link meshStreams} in the high 16. */
-export function meshLayoutWord(data: MeshData): number {
-  return (vertexLayout(data) | (meshStreams(data) << 16)) >>> 0;
+export function meshLayoutWord(data: MeshData, tangents: MeshTangents = null): number {
+  return (vertexLayout(data) | (meshStreams(data, tangents) << 16)) >>> 0;
 }
 
 /** The 32-bit floats one vertex of each stream takes, by `MESH_STREAMS` bit (the vertex-buffer streams only). */
@@ -116,18 +122,22 @@ function streamFloats(streams: number): number {
 }
 
 /** `data`'s vertex bytes in all: the interleaved vertices, then its streams (the file's header). */
-export function meshVertexBytes(data: MeshData): number {
-  return (data.positions.length / 3) * (vertexFloats(data) + streamFloats(meshStreams(data))) * 4;
+export function meshVertexBytes(data: MeshData, tangents: MeshTangents = null): number {
+  return (data.positions.length / 3) * (vertexFloats(data) + streamFloats(meshStreams(data, tangents))) * 4;
 }
 
 /**
  * `data`'s vertex bytes into `out` (at least {@link meshVertexBytes} / 4 floats): the interleaved vertices
  * ({@link fillVertices}), then each stream {@link meshStreams} names, in bit order, `vertexCount` entries each.
  */
-export function fillMesh(data: MeshData, out: Float32Array): void {
+export function fillMesh(data: MeshData, out: Float32Array, tangents: MeshTangents = null): void {
   fillVertices(data, out);
-  const n = data.positions.length / 3, streams = meshStreams(data);
+  const n = data.positions.length / 3, streams = meshStreams(data, tangents);
   let o = n * vertexFloats(data);
+  if (streams & MESH_STREAMS.TANGENT) {
+    out.set(tangents!, o);
+    o += n * 4;
+  }
   if (streams & MESH_STREAMS.UV2) {
     out.set(data.uvs2!, o);
     o += n * 2;
