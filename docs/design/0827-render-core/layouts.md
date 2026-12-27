@@ -2063,7 +2063,8 @@ name, type, place and index; one record grew at its end (`PlanSummary`), one too
   **`Pass.graph_target`** (15, u8, cold) names which, one of [`SHADOW_TARGET_*`](#5-constants): 1 `shadow.cascades`
   (the cascaded lights' depth array, a layer a cascade; *task C18, no layout change:* after the cascades' layers, a
   layer for each casting directional light not cascaded, its plain map: a kind 2 row, `which` all, cascade view row
-  flags `FLIP_Y` alone, six planes; a cascade's row may hold up to four more planes after its six, the camera's
+  flags `FLIP_Y` and `DEPTH_CLAMP` (`FLIP_Y` alone with PCSS, whose depth range begins before the casters instead: S5
+  of CM3's reviews), six planes; a cascade's row may hold up to four more planes after its six, the camera's
   shadowed sides, `plane_count` up to 10), 2 `shadow.spot` (a layer a spot light), 3 `shadow.point` (a
   layer a point light's face); 0 `IMPORT` for every hybrid row (whose `target_slot` and `source_slot` stay import
   slots) and rows of kinds 0, 1 and 7. On a core frame `target_slot` and `source_slot` are 0 and `target_layer` and
@@ -2073,7 +2074,8 @@ name, type, place and index; one record grew at its end (`PlanSummary`), one too
 - **The cascade's split.** **`CascadeView.split`** (17, f32×2, cold): the cascade's near and far distance in metres
   along the view space +Z of the view the cascades follow (the frame's first view row with `view_flags::MAIN`), so `y`
   is the receiver's `viewFrustumZ` and `y − x` its `frustumLengths`, as Babylon's `CascadedShadowGenerator` gives
-  them. 0 for a local shadow view and on the hybrid frame.
+  them (on an orthographic view, or one whose near is not above 0, the splits are even: S7). 0 for a local shadow
+  view and on the hybrid frame.
 - **The tier's shadow values** (`FrameSettings`, four of the reserved words from byte 280; the reserved words go from
   59 to 55 and the record keeps its 520 bytes): `shadow_map_log2` (u8, the tier's map size as a power of two, 9 to 12;
   0 no shadows), `shadow_cascades` (u8, 1 to 4), `cascaded_lights` (u8, 1 to 4, after the device's `cascadeLimit`), a

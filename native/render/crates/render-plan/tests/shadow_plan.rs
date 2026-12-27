@@ -10,6 +10,9 @@ use render_abi::tables::{
 use render_abi::{Capacities, FrameSettings, Status};
 use render_plan::shadows::{plan_shadows, ShadowIn, ShadowOut, ShadowPlanner};
 
+mod babylon_tie;
+use babylon_tie::off_babylon;
+
 const VECTORS: &str = include_str!("../../../testdata/shadows/vectors.txt");
 
 #[repr(C, align(64))]
@@ -129,6 +132,7 @@ impl Tables {
                 map_size: self.cascades.column(CascadeView::map_size)[i],
                 transform: self.cascades.column(CascadeView::view_projection)[i],
                 split: self.cascades.column(CascadeView::split)[i],
+                depth_bias: self.cascades.column(CascadeView::depth_bias)[i],
                 normal_bias: self.cascades.column(CascadeView::normal_bias)[i],
                 caster_size: self.cascades.column(CascadeView::caster_size)[i],
                 plane_count: self.cascades.column(CascadeView::plane_count)[i],
@@ -166,6 +170,7 @@ struct ViewOut {
     map_size: u16,
     transform: [f32; 16],
     split: [f32; 2],
+    depth_bias: f32,
     normal_bias: f32,
     caster_size: [f32; 4],
     plane_count: u8,
@@ -252,15 +257,15 @@ fn matrix_error(got: &[f32; 16], want: &[f32; 16]) -> f64 {
     worst / scale
 }
 
-/// Tolerances: none. The plan repeats Babylon's operations in its order with its `f32` stores (`render-plan/src/shadows/`
-/// `babylon.rs`), the inverse of the camera's view-projection included, so every element is Babylon's to the bit.
+/// Tolerances: none for a local light's view and a cascade's splits. The plan repeats Babylon's operations in its order
+/// with its `f32` stores (`render-plan/src/shadows/babylon.rs`), so every element is Babylon's to the bit. A cascade's
+/// matrix is not, by the differences `babylon_tie` states and bounds.
 const MATRIX_TOLERANCE: f64 = 0.0;
 const SPLIT_TOLERANCE: f64 = 0.0;
 
 #[test]
-fn the_cascades_equal_babylons_cascaded_shadow_generator() {
+fn the_cascades_are_babylons_cascaded_shadow_generators_within_the_stated_differences() {
     let mut cases = 0;
-    let mut worst = 0f64;
     let mut lines = VECTORS.lines().filter(|l| !l.starts_with('#')).peekable();
     while let Some(line) = lines.next() {
         if !line.starts_with("cascade_case") {
@@ -310,13 +315,11 @@ fn the_cascades_equal_babylons_cascaded_shadow_generator() {
             let w: Vec<&str> = lines.next().unwrap().split(' ').skip(2).collect();
             let transform: [f32; 16] = floats(&w[..16]);
             let split: [f32; 2] = floats(&w[16..18]);
-            let scale_x = f(w[18]) as f64;
             let row = t.view_row(i);
-            let e = matrix_error(&row.transform, &transform);
-            worst = worst.max(e);
+            let off = off_babylon(&row.transform, &transform, split[1], 1 << size_log2);
             assert!(
-                e <= MATRIX_TOLERANCE,
-                "{line} cascade {i}: error {e:e}\n got {:?}\nwant {transform:?}",
+                off.is_none(),
+                "{line} cascade {i} (pcss {pcss}): {off:?}\n got {:?}\nwant {transform:?}",
                 row.transform
             );
             for k in 0..2 {
@@ -328,12 +331,12 @@ fn the_cascades_equal_babylons_cascaded_shadow_generator() {
                     row.split
                 );
             }
-            // `cascadeNormalBias` with the cascade's projection: PCSS's kernel is medium, PCF's from softness 0.3
-            let texels = 1.5;
-            let want = 0.02f32 as f64 + texels * 2.0 / (scale_x.abs() * (1u32 << size_log2) as f64);
-            assert_eq!(
-                row.normal_bias, want as f32,
-                "{line} cascade {i} normal bias"
+            // `cascadeNormalBias` with the drawn map's texel: PCSS's kernel is medium, PCF's from softness 0.3
+            let want = 0.02f32 as f64 + 1.5 * drawn_texel(&row);
+            assert!(
+                (row.normal_bias as f64 / want - 1.0).abs() < 1e-6,
+                "{line} cascade {i} normal bias {} against {want}",
+                row.normal_bias
             );
             assert_eq!(row.map_size as u32, 1 << size_log2);
             assert_eq!(row.layer as usize, i);
@@ -341,7 +344,7 @@ fn the_cascades_equal_babylons_cascaded_shadow_generator() {
         cases += 1;
     }
     assert!(cases >= 20, "{cases} cases");
-    println!("cascades: {cases} cases, worst matrix error {worst:e}");
+    println!("cascades: {cases} cases");
 }
 
 #[test]
@@ -473,8 +476,9 @@ fn a_sun_that_is_not_cascaded_takes_a_plain_map_after_the_cascades_layers() {
     );
     let r = t.view_row(0);
     assert_eq!((r.light, r.layer, r.map_size), (0, 16, 2048));
-    // a plain generator: no depth clamp, never kept, six planes (the near one opened), no split
-    assert_eq!(r.flags, cascade_flags::FLIP_Y);
+    // never kept, six planes (the near one opened, its casters clamped to it: S5, not a plain Babylon generator's
+    // clip), no split
+    assert_eq!(r.flags, cascade_flags::FLIP_Y | cascade_flags::DEPTH_CLAMP);
     assert_eq!(r.plane_count, 6);
     assert_eq!(&r.planes[..4], &[0.0, 0.0, 0.0, 1.0]);
     assert_eq!(r.split, [0.0, 0.0]);
@@ -791,7 +795,10 @@ fn four_suns_take_their_rows_main_first_then_in_light_order_with_their_layers() 
     assert_eq!(out.cascades, 13);
     let plain = t.view_row(12);
     assert_eq!((plain.light, plain.layer), (7, 12));
-    assert_eq!(plain.flags, cascade_flags::FLIP_Y);
+    assert_eq!(
+        plain.flags,
+        cascade_flags::FLIP_Y | cascade_flags::DEPTH_CLAMP
+    );
     let lights: Vec<u32> = (0..12).map(|i| t.view_row(i).light).collect();
     assert_eq!(lights, [4, 4, 4, 1, 1, 1, 3, 3, 3, 6, 6, 6]);
     let layers: Vec<u8> = (0..12).map(|i| t.view_row(i).layer).collect();
@@ -1431,4 +1438,299 @@ fn the_plan_allocates_nothing_after_its_reserve() {
         layer0(&t, &out),
         vec![(pass_kind::CASCADE, pass_which::STILL, 0, 0)]
     );
+}
+
+// --- The cascades' fit, their depth range and the plain map's (fix round 2: S2, S3, S4, S5, S7) ------------------
+
+/// How many layers a plan from pass row 0 clears and draws (their still casters or every one).
+fn redrawn(t: &Tables, out: &ShadowOut) -> usize {
+    t.pass_rows(1, out.passes as usize - 1)
+        .iter()
+        .filter(|r| r.0 == pass_kind::CASCADE && r.1 != pass_which::MOVING)
+        .count()
+}
+
+/// The nearest and farthest depth in a row's map of the corners of a box (min, max).
+fn depths(r: &ViewOut, b: ([f64; 3], [f64; 3])) -> [f64; 2] {
+    let m = r.transform.map(f64::from);
+    let mut out = [f64::INFINITY, f64::NEG_INFINITY];
+    for k in 0..8 {
+        let p: [f64; 3] = core::array::from_fn(|a| if k >> a & 1 == 0 { b.0[a] } else { b.1[a] });
+        let z = p[0] * m[2] + p[1] * m[6] + p[2] * m[10] + m[14];
+        out = [out[0].min(z), out[1].max(z)];
+    }
+    out
+}
+
+/// The map's half-width in metres: one over the length of its x row.
+fn half_width(r: &ViewOut) -> f64 {
+    drawn_texel(r) * r.map_size as f64 / 2.0
+}
+
+/// The main camera's lens at `eye`, turned `yaw` about the world's up and pitched `pitch` down.
+fn turned_camera(t: &Tables, eye: [f64; 3], yaw: f64, pitch: f64) {
+    let (sy, cy) = yaw.sin_cos();
+    let (sp, cp) = pitch.sin_cos();
+    let axes = [
+        [cy, 0.0, -sy],
+        [sy * sp, cp, cy * sp],
+        [sy * cp, -sp, cy * cp],
+    ];
+    let mut view = [0.0f32; 16];
+    view[15] = 1.0;
+    for (a, axis) in axes.iter().enumerate() {
+        for k in 0..3 {
+            view[k * 4 + a] = axis[k] as f32;
+        }
+        view[12 + a] = -(axis[0] * eye[0] + axis[1] * eye[1] + axis[2] * eye[2]) as f32;
+    }
+    let scale = 1.0 / (30f32.to_radians()).tan();
+    t.camera(0, view_flags::MAIN, view, scale / (16.0 / 9.0), scale, 0.1, 1000.0);
+}
+
+/// Tables with the main camera and a cascaded main sun along `direction` filtered with `filter`, and the settings of a
+/// tier with soft shadows (so PCSS is PCSS).
+fn sun_scene(direction: [f32; 3], filter: u8) -> (Tables, FrameSettings) {
+    let t = tables(2, 32, 8);
+    t.main_camera(0.0);
+    t.sun(0, light_flags::MAIN, direction);
+    // SAFETY: one column at a time.
+    unsafe {
+        t.lights.column_mut(Light::shadow_filter)[0] = filter;
+    }
+    let mut s = settings();
+    s.tier_flags = tier_flags::SOFT_SHADOWS;
+    (t, s)
+}
+
+const SUNS: [([f32; 3], u8); 4] = [
+    ([0.0, -1.0, 0.0], shadow_filter::PCF),
+    ([0.3, -1.0, 0.2], shadow_filter::PCF),
+    ([0.0, -1.0, 0.0], shadow_filter::PCSS),
+    ([0.3, -1.0, 0.2], shadow_filter::PCSS),
+];
+
+#[test]
+fn a_cascade_whose_depth_ends_at_the_casters_is_kept_while_nothing_moves() {
+    // S2: a small world under a high sun. Each cascade's depth range ends at the farthest caster, nearer than the end
+    // of its slice's ball; the cache asked for the ball's end, so it drew all four whole on every frame
+    let world = Some(([-50.0, 0.0, -50.0], [50.0, 10.0, 50.0]));
+    for (sun, filter) in SUNS {
+        let (t, s) = sun_scene(sun, filter);
+        let mut p = planner(&t);
+        let out = run_with(&mut p, &t, &s, 0, world);
+        assert_eq!((out.cascades, redrawn(&t, &out)), (4, 4), "{sun:?} {filter}");
+        let out = run_with(&mut p, &t, &s, 0, world);
+        assert_eq!(out.passes, 1, "{sun:?} {filter}: the casters' row alone");
+        for i in 0..4 {
+            let flags = t.view_row(i).flags;
+            assert_ne!(flags & cascade_flags::CACHED, 0, "{sun:?} {filter}: cascade {i}");
+        }
+        // a caster that changes still draws the layers it reaches again
+        p.feed().changed([-1.0, 0.0, -9.0, 1.0, 2.0, -6.0]);
+        let out = run_with(&mut p, &t, &s, 0, world);
+        assert!(redrawn(&t, &out) > 0, "{sun:?} {filter}: a change");
+    }
+}
+
+#[test]
+fn a_caster_that_rises_above_a_kept_cascades_near_plane_places_it_again() {
+    // S3 and R113 (one scene, one map): crates 1 m high, then a 30 m tower among them. The kept near plane was at the
+    // crates' tops and the tower's upper part drawn flat onto it, so nothing above the crates was in its shadow
+    let crates = Some(([-50.0, 0.0, -50.0], [50.0, 1.0, 50.0]));
+    let city = Some(([-50.0, 0.0, -50.0], [50.0, 30.0, 50.0]));
+    for (sun, filter) in SUNS {
+        let (t, s) = sun_scene(sun, filter);
+        let mut p = planner(&t);
+        for _ in 0..6 {
+            run_with(&mut p, &t, &s, 0, crates);
+        }
+        p.feed().changed([-1.0, 0.0, -6.0, 1.0, 30.0, -4.0]);
+        run_with(&mut p, &t, &s, 0, city);
+        let kept: Vec<ViewOut> = (0..4).map(|i| t.view_row(i)).collect();
+        run_with(&mut planner(&t), &t, &s, 0, city);
+        for (i, r) in kept.iter().enumerate() {
+            assert_eq!(r.transform, t.view_row(i).transform, "{sun:?} {filter}: cascade {i}");
+        }
+    }
+}
+
+#[test]
+fn casters_that_bob_at_the_ends_of_the_scene_do_not_place_the_cascades_again() {
+    // the highest and the lowest caster (boats on a swell) change the casters' box every frame; the depth range a
+    // cascade is drawn with is a tenth of its radius deeper than the casters at both ends, which holds them
+    let (t, s) = sun_scene([0.0, -1.0, 0.0], shadow_filter::PCF);
+    let mut p = planner(&t);
+    let mut again = 0;
+    for frame in 0..200 {
+        let bob = 0.1 * (frame as f64 * 0.1).sin();
+        let casters = Some(([-50.0, bob - 0.2, -50.0], [50.0, 1.0 + bob, 50.0]));
+        let out = run_with(&mut p, &t, &s, 0, casters);
+        if frame > 0 {
+            again += redrawn(&t, &out);
+        }
+    }
+    // the refresh alone: cascades 1 to 3 once each (180, 120 and 60 frames in)
+    assert_eq!(again, 3);
+}
+
+#[test]
+fn a_cascades_size_does_not_change_as_the_camera_turns_or_moves() {
+    // S4: the ball around a slice is a function of the lens and the splits alone (Unreal's `GetShadowSplitBounds`): a
+    // cascade whose size changed as the camera turned shimmered, and lost its kept layer at each change
+    let (t, s) = sun_scene([0.3, -1.0, 0.2], shadow_filter::PCF);
+    turned_camera(&t, [0.0, 2.0, -10.0], 0.0, 0.0);
+    run(&mut planner(&t), &t, &s, 0);
+    let first: Vec<f64> = (0..4).map(|i| half_width(&t.view_row(i))).collect();
+    let mut changed = [0; 4];
+    for step in 1..=600 {
+        let a = step as f64;
+        let eye = [a * 0.7, 2.0 + a * 0.01, a * -0.3];
+        turned_camera(&t, eye, a * core::f64::consts::TAU / 600.0, 0.6 * (a * 0.05).sin());
+        run(&mut planner(&t), &t, &s, 0);
+        for (i, first) in first.iter().enumerate() {
+            if (half_width(&t.view_row(i)) / first - 1.0).abs() > 1e-6 {
+                changed[i] += 1;
+            }
+        }
+    }
+    assert_eq!(changed, [0; 4], "steps at which a cascade's size was another");
+}
+
+#[test]
+fn a_cascades_box_is_its_slices_ball_and_a_tenth() {
+    // the ball against the frustum itself, for a turned camera: every corner of a cascade's slice is in its map, which
+    // is centred on them and 10 % wider than the farthest (its distance rounded up to 1/16 m)
+    let (t, s) = sun_scene([0.3, -1.0, 0.2], shadow_filter::PCF);
+    let (yaw, pitch, eye) = (0.7f64, 0.3f64, [30.0, 5.0, -20.0]);
+    turned_camera(&t, eye, yaw, pitch);
+    run(&mut planner(&t), &t, &s, 0);
+    let tan = 30f64.to_radians().tan();
+    for i in 0..4 {
+        let r = t.view_row(i);
+        let half = half_width(&r);
+        let middle = f64::from(r.split[0] + r.split[1]) / 2.0;
+        let (mut farthest, mut centre) = (0f64, [0.0; 2]);
+        for z in r.split.map(f64::from) {
+            for (sx, sy) in [(-1.0, -1.0), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)] {
+                let (x, y) = (sx * tan * 16.0 / 9.0 * z, sy * tan * z);
+                farthest = farthest.max((x * x + y * y + (z - middle) * (z - middle)).sqrt());
+                // pitched down, then turned about the world's up
+                let up = y * pitch.cos() - z * pitch.sin();
+                let ahead = y * pitch.sin() + z * pitch.cos();
+                let world = [
+                    eye[0] + x * yaw.cos() + ahead * yaw.sin(),
+                    eye[1] + up,
+                    eye[2] - x * yaw.sin() + ahead * yaw.cos(),
+                ];
+                let c = texel_of(&r.transform, world, r.map_size as f64);
+                assert!(c.iter().all(|v| v.abs() < r.map_size as f64 / 2.0), "cascade {i}: {c:?}");
+                centre = [centre[0] + c[0] / 8.0, centre[1] + c[1] / 8.0];
+            }
+        }
+        let radius = half / 1.1;
+        assert!(
+            radius > farthest - 1e-3 && radius < farthest + 1.0 / 16.0 + 1e-3,
+            "cascade {i}: {radius} for a slice of {farthest}"
+        );
+        assert!(centre.iter().all(|v| v.abs() < 1.0), "cascade {i}: {centre:?} texels off");
+    }
+}
+
+/// A plan of one plain sun map (`shadowArea` 20, the sun straight down, `filter`) for the main camera over a 400 m
+/// ground: its row with a building 28 m to 30 m up, up-light of the view, that building's depths in it, and its row
+/// without the building.
+fn plain_under_a_building(filter: u8) -> (ViewOut, [f64; 2], ViewOut) {
+    let building = ([-2.0, 28.0, -8.0], [2.0, 30.0, -4.0]);
+    let ground = ([-200.0, -1.0, -200.0], [200.0, 0.0, 200.0]);
+    let both = ([-200.0, -1.0, -200.0], [200.0, 30.0, 200.0]);
+    let (t, mut s) = sun_scene([0.0, -1.0, 0.0], filter);
+    s.shadow_cascades = 1;
+    // SAFETY: one column at a time.
+    unsafe {
+        t.lights.column_mut(Light::shadow_params)[0] = [0.0005, 0.02, 0.3, 20.0];
+    }
+    let mut p = planner(&t);
+    assert_eq!(run_with(&mut p, &t, &s, 0, Some(ground)).cascades, 1);
+    let without = t.view_row(0);
+    assert_eq!(run_with(&mut p, &t, &s, 0, Some(both)).cascades, 1);
+    let with = t.view_row(0);
+    let d = depths(&with, building);
+    (with, d, without)
+}
+
+#[test]
+fn a_plain_map_draws_a_caster_nearer_the_sun_than_its_box() {
+    // S5: the map's near plane clipped it, so it cast nothing
+    let (row, building, without) = plain_under_a_building(shadow_filter::PCF);
+    assert!(building[0] < 0.0, "before the near plane: {building:?}");
+    assert_ne!(row.flags & cascade_flags::DEPTH_CLAMP, 0, "clipped, not clamped");
+    // the depth range is the view's alone. The stored bias is what it was unclamped, half the Light's: the caster
+    // shader adds half the row's in the vertex stage and, clamped, the whole of it again in the fragment stage
+    assert_eq!(row.transform, without.transform);
+    assert!((f64::from(row.depth_bias) * 1.5 / (0.0005 * 0.5) - 1.0).abs() < 1e-6);
+}
+
+#[test]
+fn a_plain_pcss_map_begins_before_the_casters_that_can_shadow_it() {
+    // S5: PCSS reads how far off a blocker is, so its casters are not flattened: the depth range takes them in
+    let (row, building, without) = plain_under_a_building(shadow_filter::PCSS);
+    assert_eq!(row.flags & cascade_flags::DEPTH_CLAMP, 0);
+    // and begins at them: 30 m up under a sun straight down
+    assert!(building[0] > 0.0 && building[0] < 0.01, "{building:?}");
+    assert!(building[1] < 1.0, "{building:?}");
+    // the bias is the same distance in metres as in the shorter range
+    let metres = |r: &ViewOut| {
+        let m = r.transform.map(f64::from);
+        f64::from(r.depth_bias) / (m[2] * m[2] + m[6] * m[6] + m[10] * m[10]).sqrt()
+    };
+    assert!((metres(&row) / metres(&without) - 1.0).abs() < 1e-5);
+}
+
+#[test]
+fn a_view_whose_near_is_not_above_zero_or_that_is_orthographic_splits_its_range_evenly() {
+    // S7: a logarithmic split needs a near above 0 (it made every cascade NaN), and an orthographic view's pixel is one
+    // size at every depth, so nothing asks for finer cascades near it
+    for near in [0.0f32, -50.0, 0.5] {
+        let (t, s) = sun_scene([0.3, -1.0, 0.2], shadow_filter::PCF);
+        let mut view = [0.0; 16];
+        for (i, v) in [(0, 1.0), (5, 1.0), (10, 1.0), (13, -2.0), (14, 10.0), (15, 1.0)] {
+            view[i] = v;
+        }
+        // 40 m wide and 24 m high
+        let flags = view_flags::MAIN | view_flags::ORTHOGRAPHIC;
+        t.camera(0, flags, view, 1.0 / 20.0, 1.0 / 12.0, near, 1000.0);
+        let mut p = planner(&t);
+        assert_eq!(run(&mut p, &t, &s, 0).cascades, 4);
+        let step = (150.0 - near) / 4.0;
+        for i in 0..4 {
+            let r = t.view_row(i);
+            let what = format!("near {near}, cascade {i}");
+            assert!(r.transform.iter().all(|v| v.is_finite()), "{what}: {:?}", r.transform);
+            assert!(r.planes.iter().all(|v| v.is_finite()), "{what}: {:?}", r.planes);
+            for k in 0..2 {
+                let want = near + step * (i + k) as f32;
+                assert!((r.split[k] - want).abs() < 1e-3, "{what}: {:?}", r.split);
+            }
+            // half the slice's diagonal, rounded up to 1/16 m
+            let slice = (400.0 + 144.0 + f64::from(step * step) / 4.0).sqrt();
+            let radius = half_width(&r) / 1.1;
+            assert!(radius > slice - 1e-3 && radius < slice + 0.0635, "{what}: {radius}, {slice}");
+            // nor is a caster smaller on it for being far: no small-caster rule by distance
+            assert_eq!(r.caster_size, [0.0; 4], "{what}");
+        }
+        assert_eq!(run(&mut p, &t, &s, 0).passes, 1, "near {near}: kept");
+    }
+    // a perspective view whose near is 0
+    let (t, s) = sun_scene([0.3, -1.0, 0.2], shadow_filter::PCF);
+    // SAFETY: one column at a time.
+    unsafe {
+        t.views.column_mut(View::near)[0] = 0.0;
+    }
+    run(&mut planner(&t), &t, &s, 0);
+    for i in 0..4 {
+        let r = t.view_row(i);
+        assert!(r.transform.iter().all(|v| v.is_finite()), "cascade {i}: {:?}", r.transform);
+        assert!((r.split[1] - 37.5 * (i + 1) as f32).abs() < 1e-3, "{:?}", r.split);
+    }
 }
