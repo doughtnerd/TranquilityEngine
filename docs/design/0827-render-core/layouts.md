@@ -2505,3 +2505,53 @@ lines alone: the markers `vertex.world`, `fragment.begin`, `surfaceNormal`, `alb
 `fragment.metallicRoughness`, `reflectivity`, `fragment.beforeLights`, `geometryNormalAlpha`, `linearVelocityBlue`
 and `fragment.end` are no longer in a text with no code. No line of code moved. The casters' texts did not move at
 all, as the composer gives them and as the hybrid's resolver does (`passes/shader.rs`' digests stand).
+
+### A material's own bindings
+
+Revision 12's `Material.values`, `textures` and `texture_samplers` are bound in **group 1 of all four
+record-drawing passes at the same binding numbers** (`render_shader::geometry::bind`), after each pass's own
+entries (the scene passes' record and four surface textures at 0 to 8; a caster pass's record and alpha texture at
+0 to 2):
+
+| Binding | What | Visible to |
+|---|---|---|
+| 9 | The material's block: a uniform buffer, `Material.values`' bytes of a host buffer (`buffer_alloc` with `UNIFORM`), at most 1,024 bytes, its offset a multiple of 256 | both stages |
+| 10 + 2 × (slot − 4) | The texture of slot 4 to 11 (`Material.textures`; slot 4 is occlusion's): 2D, float, filterable | both stages |
+| 11 + 2 × (slot − 4) | Its sampler: the slot's four bits of `Material.texture_samplers` (`material_sampler`) | both stages |
+
+**The defaults.** A row that names no block (`values[0]` 0) binds 1,024 zero bytes; a slot it leaves empty binds
+the white fallback with its sampler. Every row before revision 12, and row 0, binds these, so a template with no
+code reads nothing it did not read.
+
+**A slot named and not there is a refusal, never a fallback.** A block whose handle names no live host buffer of
+the device (freed, or of a device since replaced), whose offset is no multiple of 256, whose bytes are more than
+1,024 or run past the buffer's end; a texture handle that is not whole (no pixels yet, or freed). The row's group is
+not made: its draws are left out of the scene passes and counted (`pipeline_stats`' skipped draws), its casters
+are not drawn (their map stays incomplete and is drawn again), and the registry counts the refusal and keeps its
+words, which name the row and the slot (`material row 7 is not drawn: its texture slot 9 (Material.textures) is
+named and not bound`). The check is the core's, so the null device refuses what a GPU build does. A caster binds
+the own block and textures of the row its record names (`DrawRecord::with_own`: the mesh kinds name the material
+row of every caster whose row has shader words of its own, solid casters too).
+
+**The host's buffers** live at the boundary, beside the device; before each frame the boundary gives the live
+ones to the registry (`Registry::give`; at most 64, the boundary's own limit), and the passes look a handle up
+there. Nothing is allocated in a frame.
+
+**The counts a stage** (WebGPU's defaults: 16 sampled textures and 16 samplers a shader stage, over a pipeline's
+layouts; `render-core/tests/material_own.rs` reads them from the layouts):
+
+| Pass | Fragment stage: textures | samplers | Vertex stage: textures | samplers |
+|---|---|---|---|---|
+| Geometry | 12 (surface 4, own 8) | 12 | 8 | 8 |
+| Colour | 14 (surface 4, own 8, the environment's table, the shadow maps) | 15 (surface 4, own 8, the table's, the shadow maps' two) | 8 | 8 |
+| Cascades | 9 (alpha, own 8) | 9 | 8 | 8 |
+| Local maps | 10 (alpha, own 8, the kept face under a mover) | 9 | 8 | 8 |
+
+**What is left is the template's**: 4 textures and 4 samplers in the geometry pass's fragment stage, **2 textures
+and 1 sampler in the colour pass's** (CM4's lighting adds its clustered lights as buffers; an environment map, a
+light cookie atlas and a lightmap are textures: at the default limits they share samplers, and take a draw's own
+textures' places below, or the limit is raised with `maxSampledTexturesPerShaderStage` where the adapter gives
+more), 8 of each in a vertex stage.
+
+**The pinned draw log** (`tests/draw_log_pinned.rs`) moved by three buffers and three writes: the 1,024 zero
+bytes, once a device for each of the three states that bind a material.

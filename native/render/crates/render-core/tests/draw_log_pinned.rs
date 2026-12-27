@@ -50,7 +50,13 @@ use render_shader::geometry::GeometryVariant;
 /// from four to eight (`render_null::VERTEX_SLOTS`), so each of the log's draws prints four more null slots. The
 /// text was compared before and after: the same but for those slots (the digest with four was C20's
 /// `0x3143_e602_087b_c6eb`).
-const GOLDEN: u64 = 0x7425_79a0_e0d6_9a0b;
+///
+/// Seam S0h moved it from `0x7425_79a0_e0d6_9a0b`, with the buffers made (20 to 23) and the buffer writes (310 to
+/// 313): each of the three states that bind a material (the scene passes', the cascade pass's, the local maps')
+/// makes one buffer of 1,024 zero bytes on a device and writes it once, what a material that names no block of its
+/// own binds at group 1's binding 9 (`passes/kinds/registry.rs`). Passes, draws, instances, pipelines, bind groups,
+/// textures, shaders and submits are the same.
+const GOLDEN: u64 = 0x7f36_264d_036e_def7;
 /// Render passes recorded.
 const PASSES_RECORDED: usize = 317;
 /// Draws over every pass (`DrawLog::draw_count`).
@@ -59,14 +65,14 @@ const DRAWS: usize = 1266;
 const INSTANCES: u64 = 2030;
 /// Objects made, by kind.
 const PIPELINES_MADE: usize = 39;
-const BUFFERS_MADE: usize = 20;
+const BUFFERS_MADE: usize = 23;
 const BIND_GROUPS_MADE: usize = 23;
 const TEXTURES_MADE: usize = 27;
 const SHADERS_MADE: usize = 16;
 /// Encoders submitted.
 const SUBMITS: u32 = 138;
 /// Buffer writes.
-const BUFFER_WRITES: usize = 310;
+const BUFFER_WRITES: usize = 313;
 
 // --- The scene ---------------------------------------------------------------------------------------------------
 

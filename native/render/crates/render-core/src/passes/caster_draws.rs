@@ -28,8 +28,11 @@ use render_device::{
     Device, PassCommand, PipelineId,
 };
 
+use super::kinds::registry::{own, HOST_BUFFERS_MOST};
 use super::kinds::tables::CasterTables;
-use super::kinds::{self, data, raster, streams, Buffers, CasterPlan, DrawRecord, Kinds, Range};
+use super::kinds::{
+    self, data, raster, streams, Buffers, CasterPlan, DrawRecord, HostBuffer, Kinds, Range,
+};
 use super::CoreFrame;
 use crate::gpu::{BindEntry, Label, PooledBuffer};
 use crate::graph::PassId;
@@ -39,6 +42,108 @@ use crate::FrameContext;
 /// the draw). A record with streams (the mesh's, or its kind's own) or instances of its kind's own adds more
 /// ([`Ready::commands`]).
 pub(super) const RECORD_COMMANDS: usize = 5;
+
+/// The entries of a caster pass's material group: its record, its alpha texture and sampler, then a material's own
+/// (`own::ENTRIES`; seam S0h), the same binding numbers as in the scene passes' group 1. **A stage's counts**
+/// (`own::STAGE_MOST`, 16 of each): the fragment stage reads 9 textures and 9 samplers of this group (the alpha's
+/// and the material's own eight), the vertex stage 8 and 8; the local maps' kept face (group 3) is one texture more.
+pub(super) const MATERIAL_ENTRIES: usize = 3 + own::ENTRIES;
+/// A material's own entries among them ([`Own::entries`]).
+pub(super) const OWN_ENTRIES: usize = own::ENTRIES;
+const _: () = assert!(MATERIAL_ENTRIES <= crate::gpu::MAX_ENTRIES);
+// the fragment stage: the alpha texture, the material's own eight, and the local maps' kept face
+const _: () = assert!(1 + own::ENTRIES / 2 + 1 <= own::STAGE_MOST);
+const _: () = assert!(own::VERTEX_TEXTURES_LEFT == own::STAGE_MOST - own::ENTRIES / 2);
+
+/// A caster pass's layout entries of group 1: `first` (bindings 0 to 2), then a material's own.
+pub(super) fn material_layout(
+    first: [BindGroupLayoutEntry; 3],
+) -> [BindGroupLayoutEntry; MATERIAL_ENTRIES] {
+    let mut entries = [first[0]; MATERIAL_ENTRIES];
+    entries[..3].copy_from_slice(&first);
+    entries[3..].copy_from_slice(&own::layout_entries());
+    entries
+}
+
+/// What a caster pass keeps to bind a material row's own block and textures (`kinds::registry::own`): the zeroes
+/// of its device, the host's buffers given for the frame, and the rows it refused since its last setup.
+#[derive(Debug)]
+pub(super) struct Own {
+    zeroes: Option<PooledBuffer>,
+    given: [HostBuffer; HOST_BUFFERS_MOST],
+    given_count: usize,
+    refusals: u32,
+    refused: Option<(u32, own::Short)>,
+}
+
+impl Default for Own {
+    fn default() -> Self {
+        Own {
+            zeroes: None,
+            given: [HostBuffer::default(); HOST_BUFFERS_MOST],
+            given_count: 0,
+            refusals: 0,
+            refused: None,
+        }
+    }
+}
+
+impl Own {
+    /// From the pass's setup: takes the host's buffers given for this frame, and hands the kinds what the frame
+    /// before refused (named `pass`). Allocates nothing.
+    pub(super) fn setup<K: Kinds>(&mut self, kinds: &mut K, pass: &str) {
+        let given = kinds.host_buffers();
+        self.given_count = given.len().min(HOST_BUFFERS_MOST);
+        self.given[..self.given_count].copy_from_slice(&given[..self.given_count]);
+        if let Some((row, short)) = self.refused.take() {
+            kinds.refuse(
+                self.refusals,
+                format_args!("material row {row} casts no shadow in {pass}: {short}"),
+            );
+            self.refusals = 0;
+        }
+    }
+
+    /// A new device: its buffers are gone.
+    pub(super) fn attach(&mut self) {
+        self.zeroes = None;
+    }
+
+    /// The zeroes on this device, made when they are not. False when the device refused.
+    pub(super) fn upload<D: Device>(&mut self, frame: &mut CoreFrame<'_, D>) -> bool {
+        self.zeroes = own::zeroes(frame, self.zeroes);
+        self.zeroes.is_some()
+    }
+
+    /// The own entries of material row `row` (0: zeroes and the white fallback), with the samplers' generation
+    /// `samplers`. `None` when something is short; a block or a texture the row names that is not there is kept
+    /// for the next [`Self::setup`] to hand on.
+    pub(super) fn entries<D: Device>(
+        &mut self,
+        frame: &mut CoreFrame<'_, D>,
+        row: u32,
+        samplers: u32,
+    ) -> Option<[BindEntry; own::ENTRIES]> {
+        let zeroes = self.zeroes?;
+        let of_row = own::Row::of(frame.frame, row as usize);
+        match own::entries(
+            frame,
+            &self.given[..self.given_count],
+            zeroes,
+            &of_row,
+            [0; render_shader::geometry::bind::DRAW_TEXTURES],
+            samplers,
+        ) {
+            Ok(entries) => Some(entries),
+            Err(own::Short::Device) => None,
+            Err(short) => {
+                self.refusals += 1;
+                self.refused = Some((row, short));
+                None
+            }
+        }
+    }
+}
 
 /// The casters' tables of a frame whose casters stage published no list: no range, no row.
 pub(super) const NO_TABLES: CasterTables<'static> = CasterTables {

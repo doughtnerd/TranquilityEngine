@@ -262,6 +262,8 @@ pub struct LocalShadowsState {
     /// Group 2 of the kinds with data of their own (`kinds::data`): the worlds and the fades, then the kind's
     /// buffers. Made with the layouts above, so of the same generation.
     kind_groups: kinds::data::Groups,
+    /// What binds a material row's own block and textures (seam S0h; `caster_draws::Own`).
+    own: caster_draws::Own,
     buffers: Buffers,
 
     steps: Vec<Step>,
@@ -318,6 +320,7 @@ impl Default for LocalShadowsState {
             generation: 0,
             layouts: [BindGroupLayoutId::NULL; 4],
             kind_groups: kinds::data::Groups::default(),
+            own: caster_draws::Own::default(),
             buffers: Buffers::default(),
             steps: Vec::new(),
             draws: Vec::new(),
@@ -742,6 +745,8 @@ pub fn setup<K: Kinds>(
     state.deferred.clear();
     // the data each kind states: before a key is asked for or a row drawn (`kinds::data`)
     state.kind_groups.note(kinds);
+    // the host's buffers a material's own block may be in, and what the frame before refused of a row
+    state.own.setup(kinds, NAME);
     let rows = Rows::of(frame);
     let c = columns(&rows);
     // the casters stage's lists, for the kinds: none on a frame the stage published none
@@ -1041,6 +1046,8 @@ fn attach<D: Device>(state: &mut LocalShadowsState, frame: &mut CoreFrame<'_, D>
             ty: BindingType::Sampler(SamplerBinding::Filtering),
         },
     ];
+    // then a material's own block and textures, at the scene passes' binding numbers (seam S0h)
+    let material = caster_draws::material_layout(material);
     let instances = caster_draws::instance_entries();
     let kept = [BindGroupLayoutEntry {
         binding: 0,
@@ -1078,6 +1085,7 @@ fn attach<D: Device>(state: &mut LocalShadowsState, frame: &mut CoreFrame<'_, D>
     state.layouts = layouts;
     state.kind_groups.attach(layouts[2]);
     state.buffers = Buffers::default();
+    state.own.attach();
     state.generation = if state.generation + 1 >= key::GENERATIONS {
         1
     } else {
@@ -1242,7 +1250,12 @@ fn upload<D: Device>(
             &[whole(worlds, 0), whole(fades, 1)],
         )
         .ok()?;
-    let solid = material_group(state, frame, 0, 0, 0)?;
+    if !state.own.upload(frame) {
+        return None;
+    }
+    let generation = state.generation;
+    let of_none = state.own.entries(frame, 0, generation)?;
+    let solid = material_group(state, frame, 0, 0, 0, &of_none)?;
     Some([view_group, instance_group, solid])
 }
 
@@ -1255,6 +1268,7 @@ fn material_group<D: Device>(
     row: u32,
     handle: u32,
     sampler: u32,
+    of_row: &[BindEntry; caster_draws::OWN_ENTRIES],
 ) -> Option<BindGroupId> {
     let materials = state.buffers.materials?;
     let bound = frame
@@ -1264,7 +1278,7 @@ fn material_group<D: Device>(
     if row != 0 && !bound.textured {
         return None;
     }
-    let entries = [
+    let first = [
         BindEntry {
             binding: 0,
             resource: BindingResource::Buffer {
@@ -1285,6 +1299,10 @@ fn material_group<D: Device>(
             generation: state.generation,
         },
     ];
+    // then the own block and textures of the row the caster is cast with (`of_row`; zeroes and white for none)
+    let mut entries = [first[0]; caster_draws::MATERIAL_ENTRIES];
+    entries[..3].copy_from_slice(&first);
+    entries[3..].copy_from_slice(of_row);
     let feature = if row == 0 { "solid" } else { "cutout" };
     frame
         .gpu
@@ -1631,7 +1649,7 @@ fn perform<D: Device>(
         };
         // the triangles the indirect draws recorded since the last device pass state
         let mut stated = 0u32;
-        let mut cutout = (0u32, None);
+        let mut cutout = ((0u32, 0u32), None);
         for draw_at in step.first as usize..(step.first + step.count) as usize {
             let draw = state.draws[draw_at];
             let slot = state.slots.get(draw_at).copied().unwrap_or(NO_SLOT);
@@ -1646,16 +1664,21 @@ fn perform<D: Device>(
                 complete = false;
                 continue;
             };
-            let group = if draw.material == 0 {
+            let group = if draw.material == 0 && draw.own == 0 {
                 groups[2]
             } else {
-                if cutout.0 != draw.material {
+                if cutout.0 != (draw.material, draw.own) {
                     let row = draw.material as usize;
                     let handle = handles.get(row).copied().unwrap_or(0);
                     let sampler = u32::from(samplers.get(row).copied().unwrap_or(0));
+                    // the own block and textures of the row it is cast with, beside the pass's entries
+                    let generation = state.generation;
+                    let of_row = state.own.entries(frame, draw.own, generation);
                     cutout = (
-                        draw.material,
-                        material_group(state, frame, draw.material, handle, sampler),
+                        (draw.material, draw.own),
+                        of_row.and_then(|of_row| {
+                            material_group(state, frame, draw.material, handle, sampler, &of_row)
+                        }),
                     );
                 }
                 match cutout.1 {

@@ -17,8 +17,10 @@ use render_device::{BindGroupId, BindGroupLayoutId, BindingResource};
 
 use super::label::Fnv;
 
-/// The most entries a cached group has. A group of more is refused.
-pub const MAX_ENTRIES: usize = 16;
+/// The most entries a cached group has. A group of more is refused. 32 since seam S0h (16 before): a material's
+/// group is its record, its four textures with their samplers, then its own block and eight more textures with
+/// theirs (layout revision 12's columns), 26 entries.
+pub const MAX_ENTRIES: usize = 32;
 
 /// One entry of a cached group: the binding, what it binds, and the generation of that resource.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

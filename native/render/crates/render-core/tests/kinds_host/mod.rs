@@ -1003,6 +1003,24 @@ impl Scene {
         self.write(table, Material::shading_model.index(), row, shading_model, ALL);
     }
 
+    /// Writes, in the frame begun, what material row `row` names of its own (layout revision 12's `values`,
+    /// `textures` and `texture_samplers`) and the frame's features it turns on (`features`), with the row's `ALL`
+    /// bit.
+    pub fn material_own(
+        &mut self,
+        row: usize,
+        values: [u32; 4],
+        textures: [u32; 8],
+        samplers: u32,
+        features: [u32; 2],
+    ) {
+        let table = Material::DESC.id;
+        self.write(table, Material::values.index(), row, values, ALL);
+        self.write(table, Material::textures.index(), row, textures, ALL);
+        self.write(table, Material::texture_samplers.index(), row, samplers, ALL);
+        self.write(table, Material::features.index(), row, features, ALL);
+    }
+
     /// Adds, to the frame begun, a batch of the first cube that crossfades (`batch_flags::FADE`: the fade variant a
     /// level's batch names, whose instances carry `inst_fade`) with one drawable, away from the others: the batch's
     /// row.

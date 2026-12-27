@@ -27,6 +27,8 @@ pub extern "C" fn execute_frame(surface: u32) -> u32 {
             let epoch = device.epoch();
             let buffers = &i.buffers;
             i.passes.give(|handle| buffers.given(handle, epoch));
+            // and the passes that bind a material's own block look its buffer up in the registry (seam S0h)
+            i.core.passes.registry().give(buffers.live_of(epoch));
             host::execute_frame(&mut i.core, &mut i.passes, device, surface)
         }
         None => Status::NoDevice,

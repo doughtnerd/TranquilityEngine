@@ -112,6 +112,25 @@ impl HostBuffers {
         }
     }
 
+    /// Every live buffer of the device of `epoch`, as the registry takes them before a frame (seam S0h: a
+    /// material's own block is in one, `Material.values`): each with its handle and what [`Self::given`] gives.
+    pub(crate) fn live_of(
+        &self,
+        epoch: u32,
+    ) -> impl Iterator<Item = render_core::passes::kinds::HostBuffer> + '_ {
+        self.slots
+            .iter()
+            .enumerate()
+            .filter(move |(_, slot)| !slot.buffer.is_null() && slot.epoch == epoch)
+            .map(move |(at, slot)| {
+                let handle = u32::from(slot.generation) << 16 | (at as u32 + 1);
+                render_core::passes::kinds::HostBuffer {
+                    handle,
+                    given: self.given(handle, epoch),
+                }
+            })
+    }
+
     /// A slot that holds no buffer of the device of `epoch`: a free one, or one whose device is gone.
     fn free(&self, epoch: u32) -> Option<usize> {
         self.slots
