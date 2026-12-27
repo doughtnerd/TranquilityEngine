@@ -39,4 +39,5 @@
 
 pub mod kernels;
 pub mod layout;
+pub mod plan;
 pub mod twin;

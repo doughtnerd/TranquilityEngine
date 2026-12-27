@@ -50,7 +50,14 @@ use render_shader::geometry::GeometryVariant;
 /// from four to eight (`render_null::VERTEX_SLOTS`), so each of the log's draws prints four more null slots. The
 /// text was compared before and after: the same but for those slots (the digest with four was C20's
 /// `0x3143_e602_087b_c6eb`).
-const GOLDEN: u64 = 0x7425_79a0_e0d6_9a0b;
+///
+/// Task D8b′ pinned it again for three layouts, not for a draw: the clusters' kind states data (four read-only
+/// storage buffers at group 2), so the frame makes the kinds' group 2 layout of the geometry pass, the cascades and
+/// the local maps (`gbuffer/layout/kind`, `shadows/layout/kind`, `localShadows/layout/kind`) where it made none.
+/// The text was compared before and after: those three records more (15 lines), and the ids of the objects made
+/// after them one, two or three higher; every count below is the same (the digest before was S0f's
+/// `0x7425_79a0_e0d6_9a0b`).
+const GOLDEN: u64 = 0x3e80_c067_489f_25ce;
 /// Render passes recorded.
 const PASSES_RECORDED: usize = 317;
 /// Draws over every pass (`DrawLog::draw_count`).

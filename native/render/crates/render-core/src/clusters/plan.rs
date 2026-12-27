@@ -1,0 +1,581 @@
+//! The clusters' frame, from the scene's rows (task D8b′): which views draw clusters, which drawables are cluster
+//! instances, which bins they draw in, and each record the kernels read of them ([`super::layout`]). The
+//! bookkeeping `src/engine/render/babylon/clusterDraws.ts` keeps by object, kept here by row.
+//!
+//! - **A cluster view** is a view whose pass row is flagged `pass_flags::CLUSTERS` (a view pass or the core
+//!   frame's geometry pass): [`VIEWS_MOST`] a frame; one past that draws no cluster and is counted.
+//! - **A cluster instance** is a drawable that is live, visible and `CLUSTERED`, whose level 0 batch's mesh names a
+//!   live cluster model (`Mesh.cluster_model`): [`INSTANCES_MOST`] a frame, the rest counted. The batch stage has
+//!   already left such a row out of a `CLUSTERS` pass's lists (`batch/lists.rs`).
+//! - **A bin** is a material row and a winding: the materials of the instances' level 0 batches that the core
+//!   composes and that are opaque or cutout. A surface whose material is not such has no bin, and its clusters are
+//!   not drawn (the host flags a drawable `CLUSTERED` only when every surface has one, as `clusterDraws.ts` does).
+//!   Every cluster view has the frame's bins, back to back: [`BINS_A_FRAME`] over all views.
+//!
+//! Allocates in [`Plan::reserve`] alone. The drawable scan is a plain loop over the flags column (one test a row);
+//! it is not yet on the SIMD path.
+
+use alloc::vec::Vec;
+
+use render_abi::tables::{
+    cluster_model_flags, cluster_page_flags, drawable_flags, material_surface, pass_flags,
+    pass_kind, surface_flags,
+};
+use render_abi::{
+    Batch, Capacities, ClusterModel, ClusterPage, Drawable, Material, Mesh, Pass, View,
+};
+
+use super::layout::*;
+use crate::scene::handles::index_of;
+use crate::FrameContext;
+
+/// The cluster views a frame has at most.
+pub const VIEWS_MOST: usize = 16;
+/// The cluster instances a frame has at most.
+pub const INSTANCES_MOST: u32 = 65_536;
+/// The bins a frame has at most, over every view: the draw list's header has a word each.
+pub const BINS_A_FRAME: u32 = LIST_HEADER_WORDS;
+/// A view's queues' rooms, in items: the clusters the walk pushes, the clusters to draw, and what the early phase
+/// keeps for the late one.
+pub const ROOM_CLUSTERS: u32 = 262_144;
+pub const ROOM_VISIBLE: u32 = 131_072;
+pub const ROOM_LATE_INSTANCES: u32 = 4_096;
+pub const ROOM_LATE_NODES: u32 = 16_384;
+pub const ROOM_LATE_CLUSTERS: u32 = 65_536;
+/// A view's items, over its queues.
+pub const ITEMS_A_VIEW: u32 =
+    ROOM_CLUSTERS + ROOM_VISIBLE + ROOM_LATE_INSTANCES + ROOM_LATE_NODES + ROOM_LATE_CLUSTERS;
+/// An error under this many pixels is not seen (ADR 0781 section 4.4's threshold; from memory, not re-read).
+pub const PIXEL_ERROR: f32 = 1.0;
+
+/// A bin: the material row its clusters draw with (0: the default material) and whether its instances mirror.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Bin {
+    pub material: u32,
+    pub mirrored: bool,
+}
+
+/// A cluster view: its view row, its pass row, and its first bin of the frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ViewSlot {
+    pub view: u32,
+    pub pass: u32,
+    pub first_bin: u32,
+}
+
+/// The frame's clusters: see the module's notes.
+#[derive(Debug, Default)]
+pub struct Plan {
+    /// The frame it was built for, plus 1; 0: none.
+    built: u32,
+    pub views: [ViewSlot; VIEWS_MOST],
+    pub view_count: usize,
+    /// Cluster views past [`VIEWS_MOST`] or whose bins did not fit [`BINS_A_FRAME`]: they draw no cluster.
+    pub views_left_out: u32,
+    /// By instance: its drawable row.
+    rows: Vec<u32>,
+    /// By instance: its first entry of the bin map.
+    first_bin: Vec<u32>,
+    /// Instances past [`INSTANCES_MOST`]: not drawn.
+    pub instances_left_out: u32,
+    /// Instances flagged `CLUSTERED` whose model's records are not in the core (`ClusterModel.data` 0): not drawn.
+    pub instances_without_data: u32,
+    /// The frame's bins: every cluster view has them all.
+    bins: Vec<Bin>,
+    /// The bin map ([`BIN_MAP_WORDS`] words an entry).
+    bin_map: Vec<u32>,
+    /// By material row and winding: the frame it was last given a bin in (plus 1), and the bin.
+    bin_of: Vec<[u32; 2]>,
+    /// The scene's nodes, groups and clusters, over every live model, and the bytes of its live pages: what the
+    /// core's copies of them hold.
+    pub nodes: u32,
+    pub groups: u32,
+    pub clusters: u32,
+    pub pool_bytes: u64,
+    /// The model table's rows: a record each (row 0 and a row that is not live: zeros).
+    pub model_rows: u32,
+}
+
+/// The columns [`Plan::build`] reads.
+struct Columns<'a> {
+    flags: &'a [u16],
+    level_batch: &'a [[u32; 8]],
+    batch_mesh: &'a [u32],
+    batch_material: &'a [u32],
+    batch_material_count: &'a [u16],
+    mesh_model: &'a [u32],
+    model_flags: &'a [u16],
+    model_data: &'a [u32],
+    model_surfaces: &'a [u16],
+    material_surface: &'a [u8],
+    material_surface_flags: &'a [u16],
+}
+
+impl Plan {
+    /// Makes room for a frame at `capacities`. False when there is no memory.
+    pub fn reserve(&mut self, capacities: &Capacities) -> bool {
+        fn grow<T: Clone + Default>(list: &mut Vec<T>, room: usize, fill: bool) -> bool {
+            if list.try_reserve_exact(room.saturating_sub(list.len())).is_err() {
+                return false;
+            }
+            if fill {
+                list.resize(room, T::default());
+            }
+            true
+        }
+        let instances = (capacities.drawables.min(INSTANCES_MOST)) as usize;
+        let materials = capacities.materials as usize + 1;
+        grow(&mut self.rows, instances, false)
+            && grow(&mut self.first_bin, instances, false)
+            && grow(&mut self.bins, BINS_A_FRAME as usize, false)
+            // eight surfaces an instance on average; an instance whose entries do not fit is left out and counted
+            && grow(&mut self.bin_map, instances * 8 * BIN_MAP_WORDS, false)
+            && grow(&mut self.bin_of, materials * 2, true)
+    }
+
+    /// The cluster instances of the frame.
+    pub fn instances(&self) -> u32 {
+        self.rows.len() as u32
+    }
+
+    /// The frame's bins: every cluster view's.
+    pub fn bins(&self) -> &[Bin] {
+        &self.bins
+    }
+
+    /// The bin map's words.
+    pub fn bin_map(&self) -> &[u32] {
+        &self.bin_map
+    }
+
+    /// The cluster views.
+    pub fn views(&self) -> &[ViewSlot] {
+        &self.views[..self.view_count]
+    }
+
+    /// The slot of view row `view`, where it draws clusters.
+    pub fn slot_of(&self, view: u32) -> Option<usize> {
+        self.views().iter().position(|slot| slot.view == view)
+    }
+
+    /// Whether the frame draws clusters: a cluster view and an instance.
+    pub fn draws(&self) -> bool {
+        self.view_count != 0 && !self.rows.is_empty()
+    }
+
+    /// Whether any pass row of the frame is a cluster view's: what [`Self::build`] finds views from, without
+    /// building.
+    pub fn wanted(frame: &FrameContext) -> bool {
+        let scene = &frame.scene;
+        if scene.rows(Pass::DESC.id) == 0 || scene.rows(ClusterModel::DESC.id) == 0 {
+            return false;
+        }
+        let passes = scene.passes();
+        let rows = usize::from(frame.settings.pass_count).min(passes.capacity() as usize);
+        // SAFETY: read between the plan that published the tables and the frame's last pass; nothing writes them.
+        let (kinds, flags) = unsafe { (passes.column(Pass::kind), passes.column(Pass::flags)) };
+        (0..rows).any(|p| is_cluster_pass(kinds[p], flags[p]))
+    }
+
+    /// Builds the frame's views, instances and bins from `frame`'s rows, once a frame (a second call in the frame
+    /// does nothing). Allocates nothing.
+    pub fn build(&mut self, frame: &FrameContext) {
+        let serial = frame.settings.frame.wrapping_add(1).max(1);
+        if self.built == serial {
+            return;
+        }
+        self.built = serial;
+        self.view_count = 0;
+        self.views_left_out = 0;
+        self.instances_left_out = 0;
+        self.instances_without_data = 0;
+        self.rows.clear();
+        self.first_bin.clear();
+        self.bins.clear();
+        self.bin_map.clear();
+        (self.nodes, self.groups, self.clusters) = (0, 0, 0);
+        self.pool_bytes = 0;
+        self.model_rows = 0;
+        let scene = &frame.scene;
+        if scene.rows(Pass::DESC.id) == 0
+            || scene.rows(View::DESC.id) == 0
+            || scene.rows(ClusterModel::DESC.id) == 0
+        {
+            return;
+        }
+        let (passes, drawables, batches, meshes, models, materials) = (
+            scene.passes(),
+            scene.drawables(),
+            scene.batches(),
+            scene.meshes(),
+            scene.cluster_models(),
+            scene.materials(),
+        );
+        let pass_rows = usize::from(frame.settings.pass_count).min(passes.capacity() as usize);
+        let view_rows = u32::from(frame.settings.view_count);
+        let drawable_rows = (scene.rows(Drawable::DESC.id) as usize).min(drawables.capacity() as usize);
+        // SAFETY: as `wanted`'s.
+        let (pass_kind, pass_flags, pass_view, c) = unsafe {
+            (
+                &passes.column(Pass::kind)[..pass_rows],
+                &passes.column(Pass::flags)[..pass_rows],
+                &passes.column(Pass::view)[..pass_rows],
+                Columns {
+                    flags: &drawables.column(Drawable::flags)[..drawable_rows],
+                    level_batch: drawables.column(Drawable::level_batch),
+                    batch_mesh: batches.column(Batch::mesh),
+                    batch_material: batches.column(Batch::material),
+                    batch_material_count: batches.column(Batch::material_count),
+                    mesh_model: meshes.column(Mesh::cluster_model),
+                    model_flags: models.column(ClusterModel::flags),
+                    model_data: models.column(ClusterModel::data),
+                    model_surfaces: models.column(ClusterModel::surfaces),
+                    material_surface: materials.column(Material::surface),
+                    material_surface_flags: materials.column(Material::surface_flags),
+                },
+            )
+        };
+        // SAFETY: as above.
+        let (model_nodes, model_groups, model_clusters) = unsafe {
+            (
+                models.column(ClusterModel::nodes),
+                models.column(ClusterModel::groups),
+                models.column(ClusterModel::clusters),
+            )
+        };
+        self.model_rows = c.model_flags.len() as u32;
+        for (m, &flags) in c.model_flags.iter().enumerate().skip(1) {
+            if flags & cluster_model_flags::LIVE != 0 {
+                self.nodes += model_nodes[m];
+                self.groups += model_groups[m];
+                self.clusters += model_clusters[m];
+            }
+        }
+        if scene.rows(ClusterPage::DESC.id) != 0 {
+            let pages = scene.cluster_pages();
+            // SAFETY: as above.
+            let (page_flags, page_bytes) =
+                unsafe { (pages.column(ClusterPage::flags), pages.column(ClusterPage::bytes)) };
+            for (p, &flags) in page_flags.iter().enumerate().skip(1) {
+                if flags & cluster_page_flags::LIVE != 0 {
+                    self.pool_bytes += u64::from(page_bytes[p]);
+                }
+            }
+        }
+
+        self.instances_of(&c, serial);
+
+        // the views: a view once, whichever of its passes is flagged
+        let bins = self.bins.len() as u32;
+        for p in 0..pass_rows {
+            let view = u32::from(pass_view[p]);
+            if !is_cluster_pass(pass_kind[p], pass_flags[p]) || view >= view_rows {
+                continue;
+            }
+            if self.slot_of(view).is_some() {
+                continue;
+            }
+            let first_bin = self.view_count as u32 * bins;
+            if self.view_count == VIEWS_MOST || first_bin + bins > BINS_A_FRAME {
+                self.views_left_out += 1;
+                continue;
+            }
+            self.views[self.view_count] = ViewSlot {
+                view,
+                pass: p as u32,
+                first_bin,
+            };
+            self.view_count += 1;
+        }
+    }
+
+    /// The instances and the bins.
+    fn instances_of(&mut self, c: &Columns<'_>, serial: u32) {
+        const WANTED: u16 = drawable_flags::LIVE | drawable_flags::VISIBLE | drawable_flags::CLUSTERED;
+        for (row, &flags) in c.flags.iter().enumerate().skip(1) {
+            if flags & WANTED != WANTED {
+                continue;
+            }
+            let batch = index_of(c.level_batch[row][0]) as usize;
+            let Some(&mesh) = c.batch_mesh.get(batch) else {
+                continue;
+            };
+            let model = c.mesh_model.get(index_of(mesh) as usize).copied().unwrap_or(0) as usize;
+            if batch == 0
+                || model == 0
+                || c.model_flags.get(model).is_none_or(|&f| f & cluster_model_flags::LIVE == 0)
+            {
+                continue;
+            }
+            // the model's records are not in the core yet: nothing to walk (the host keeps such a drawable out of
+            // `CLUSTERED`, so it draws as a mesh; one that is flagged all the same is counted)
+            if c.model_data[model] == 0 {
+                self.instances_without_data += 1;
+                continue;
+            }
+            let surfaces = usize::from(c.model_surfaces[model]);
+            let entries = surfaces * BIN_MAP_WORDS;
+            if self.rows.len() == self.rows.capacity()
+                || self.bin_map.capacity() - self.bin_map.len() < entries
+            {
+                self.instances_left_out += 1;
+                continue;
+            }
+            let mirrored = flags & drawable_flags::MIRRORED != 0;
+            let base = index_of(c.batch_material[batch]);
+            let count = usize::from(c.batch_material_count[batch]).max(1);
+            self.rows.push(row as u32);
+            self.first_bin.push((self.bin_map.len() / BIN_MAP_WORDS) as u32);
+            for surface in 0..surfaces {
+                let mut material = 0u32;
+                if base != 0 && surface < count && ((base as usize + surface) < c.material_surface.len()) {
+                    material = base + surface as u32;
+                }
+                let bin = self.bin_for(c, material, mirrored, serial);
+                // the shadow maps' bins are not built yet (the module's report): no cluster casts
+                self.bin_map.extend_from_slice(&[bin, NONE]);
+            }
+        }
+    }
+
+    /// The camera's bin of a material and a winding: [`NONE`] for a material the core does not draw in the geometry
+    /// pass, and past [`BINS_A_FRAME`].
+    fn bin_for(&mut self, c: &Columns<'_>, material: u32, mirrored: bool, serial: u32) -> u32 {
+        let at = material as usize;
+        if material != 0 {
+            let surface = c.material_surface[at];
+            if (surface != material_surface::OPAQUE && surface != material_surface::CUTOUT)
+                || c.material_surface_flags[at] & surface_flags::CORE_COMPOSES == 0
+            {
+                return NONE;
+            }
+        }
+        let Some(known) = self.bin_of.get_mut(at * 2 + usize::from(mirrored)) else {
+            return NONE;
+        };
+        if known[0] == serial {
+            return known[1];
+        }
+        if self.bins.len() == self.bins.capacity() {
+            return NONE;
+        }
+        *known = [serial, self.bins.len() as u32];
+        self.bins.push(Bin { material, mirrored });
+        known[1]
+    }
+
+    /// Instance `i`'s record.
+    pub fn instance(&self, frame: &FrameContext, i: usize, out: &mut [u32; INSTANCE_WORDS]) {
+        let row = self.rows[i] as usize;
+        let scene = &frame.scene;
+        let (drawables, batches, meshes) = (scene.drawables(), scene.batches(), scene.meshes());
+        // SAFETY: as `wanted`'s; `row` is a row `build` read this frame.
+        let (world, previous, bounds, flags, layers, batch) = unsafe {
+            (
+                &drawables.column(Drawable::world)[row],
+                &drawables.column(Drawable::prev_world)[row],
+                &drawables.column(Drawable::world_bounds)[row],
+                drawables.column(Drawable::flags)[row],
+                drawables.column(Drawable::layer_mask)[row],
+                index_of(drawables.column(Drawable::level_batch)[row][0]) as usize,
+            )
+        };
+        // SAFETY: as above; `build` found the batch and its mesh inside their tables.
+        let model = unsafe {
+            let mesh = index_of(batches.column(Batch::mesh)[batch]) as usize;
+            meshes.column(Mesh::cluster_model)[mesh]
+        };
+        *out = [0; INSTANCE_WORDS];
+        for k in 0..16 {
+            out[INSTANCE_WORLD + k] = world[k].to_bits();
+            out[INSTANCE_PREVIOUS + k] = previous[k].to_bits();
+        }
+        // the lightmap's scale: none yet (the geometry template reads no lightmap)
+        out[INSTANCE_SCALE_OFFSET] = 1.0f32.to_bits();
+        out[INSTANCE_SCALE_OFFSET + 1] = 1.0f32.to_bits();
+        for k in 0..3 {
+            out[INSTANCE_BOX_MIN + k] = bounds[k].to_bits();
+            out[INSTANCE_BOX_MAX + k] = bounds[4 + k].to_bits();
+        }
+        // a model's errors are in its own units: the largest of the matrix's three scales carries them to the world
+        let scale = (0..3)
+            .map(|axis| {
+                let a = &world[axis * 4..axis * 4 + 3];
+                libm::sqrtf(a[0] * a[0] + a[1] * a[1] + a[2] * a[2])
+            })
+            .fold(0.0f32, f32::max);
+        out[INSTANCE_ERROR_SCALE] = scale.to_bits();
+        out[INSTANCE_MODEL] = model;
+        out[INSTANCE_FIRST_BIN] = self.first_bin[i];
+        let mut bits = 0;
+        if flags & drawable_flags::CAST_SHADOW != 0 {
+            bits |= INSTANCE_CASTS;
+        }
+        if flags & drawable_flags::OCCLUDABLE != 0 {
+            bits |= INSTANCE_OCCLUDABLE;
+        }
+        if flags & drawable_flags::MIRRORED != 0 {
+            bits |= INSTANCE_MIRRORED;
+        }
+        out[INSTANCE_FLAGS] = bits;
+        out[INSTANCE_LAYERS] = layers;
+        // the geometry template's flags varying (a material's geometry flags: receives decals, planar receiver):
+        // none yet, as an instance has one word and its surfaces' materials may differ
+        out[INSTANCE_TAGS] = 0;
+    }
+
+    /// Model row `row`'s record: where its nodes, groups, clusters and pages start in the scene's tables (the live
+    /// models back to back in row order) and how many it has. All zero for a row that is not live.
+    pub fn model(frame: &FrameContext, row: usize, out: &mut [u32; MODEL_WORDS]) {
+        *out = [0; MODEL_WORDS];
+        let models = frame.scene.cluster_models();
+        // SAFETY: as `wanted`'s.
+        let (flags, nodes, groups, clusters, pages, surfaces) = unsafe {
+            (
+                models.column(ClusterModel::flags),
+                models.column(ClusterModel::nodes),
+                models.column(ClusterModel::groups),
+                models.column(ClusterModel::clusters),
+                models.column(ClusterModel::pages),
+                models.column(ClusterModel::surfaces),
+            )
+        };
+        if flags.get(row).is_none_or(|&f| f & cluster_model_flags::LIVE == 0) {
+            return;
+        }
+        for before in 1..row {
+            if flags[before] & cluster_model_flags::LIVE != 0 {
+                out[MODEL_FIRST_NODE] += nodes[before];
+                out[MODEL_FIRST_GROUP] += groups[before];
+                out[MODEL_FIRST_CLUSTER] += clusters[before];
+                out[MODEL_FIRST_PAGE] += pages[before];
+            }
+        }
+        out[MODEL_NODES] = nodes[row];
+        out[MODEL_GROUPS] = groups[row];
+        out[MODEL_CLUSTERS] = clusters[row];
+        out[MODEL_SURFACES] = u32::from(surfaces[row]);
+    }
+
+    /// Cluster view `slot`'s block (`VIEW_*`), `index` its place among the frame's.
+    pub fn view(&self, frame: &FrameContext, slot: usize, out: &mut [u32; VIEW_WORDS]) {
+        *out = [0; VIEW_WORDS];
+        let at = self.views[slot];
+        let (v, p) = (at.view as usize, at.pass as usize);
+        let scene = &frame.scene;
+        let (views, passes) = (scene.views(), scene.passes());
+        // SAFETY: as `wanted`'s; the rows are rows `build` read this frame.
+        let (planes, clip, previous, matrix, projection, height, scale, near, far, lo, hi) = unsafe {
+            (
+                &views.column(View::planes)[v],
+                &views.column(View::view_projection)[v],
+                &views.column(View::prev_view_projection)[v],
+                &views.column(View::view_matrix)[v],
+                &views.column(View::projection)[v],
+                views.column(View::height)[v],
+                views.column(View::dr_scale)[v],
+                views.column(View::near)[v],
+                views.column(View::far)[v],
+                passes.column(Pass::layer_mask_lo)[p],
+                passes.column(Pass::layer_mask_hi)[p],
+            )
+        };
+        for k in 0..24 {
+            out[VIEW_PLANES + k] = planes[k].to_bits();
+        }
+        for k in 0..16 {
+            out[VIEW_CLIP + k] = clip[k].to_bits();
+            out[VIEW_PYRAMID_CLIP + k] = previous[k].to_bits();
+        }
+        // the eye: the view matrix's translation back through its rotation
+        for axis in 0..3 {
+            let eye = -(matrix[axis * 4] * matrix[12]
+                + matrix[axis * 4 + 1] * matrix[13]
+                + matrix[axis * 4 + 2] * matrix[14]);
+            out[VIEW_EYE + axis] = eye.to_bits();
+        }
+        // pixels a world unit one unit away (perspective) or anywhere (orthographic), at the resolution the view
+        // draws at
+        let drawn = f32::from(height) * if scale > 0.0 { scale } else { 1.0 };
+        out[VIEW_PIXEL_SCALE] = (drawn * projection[5].abs() * 0.5).to_bits();
+        out[VIEW_PIXEL_ERROR] = PIXEL_ERROR.to_bits();
+        out[VIEW_NEAR] = near.to_bits();
+        out[VIEW_PLANE_COUNT] = 6;
+        let orthographic = projection[15] == 1.0;
+        // no view tests the pyramid until the geometry pass draws a late phase (the kind's notes)
+        out[VIEW_FLAGS] = if orthographic { VIEW_ORTHOGRAPHIC } else { 0 };
+        out[VIEW_BIN_SET] = BIN_SET_CAMERA;
+        out[VIEW_LAYERS] = u32::from(lo) | (u32::from(hi) << 16);
+        out[VIEW_VISIBLE_FIRST] = slot as u32 * ROOM_VISIBLE;
+        out[VIEW_VISIBLE_CAPACITY] = ROOM_VISIBLE;
+        out[VIEW_FIRST_BIN] = at.first_bin;
+        out[VIEW_FIRST_QUEUE] = slot as u32 * QUEUES_A_VIEW;
+        out[VIEW_INDEX] = slot as u32;
+        out[VIEW_INSTANCES] = self.instances();
+        out[VIEW_BINS] = self.bins.len() as u32;
+        out[VIEW_PHASE] = PHASE_EARLY;
+        let far_inverse = if far.is_finite() && far > 0.0 { 1.0 / far } else { 0.0 };
+        let (a, b) = if orthographic {
+            (far - near, near)
+        } else {
+            (far_inverse - 1.0 / near, 1.0 / near)
+        };
+        out[VIEW_UNPROJECT_A] = a.to_bits();
+        out[VIEW_UNPROJECT_B] = b.to_bits();
+    }
+
+    /// Cluster view `slot`'s queues, empty: each queue's first item and its room.
+    pub fn queues(slot: usize, out: &mut [u32; QUEUE_WORDS * QUEUES_A_VIEW as usize]) {
+        *out = [0; QUEUE_WORDS * QUEUES_A_VIEW as usize];
+        let rooms = [
+            ROOM_CLUSTERS,
+            ROOM_VISIBLE,
+            ROOM_LATE_INSTANCES,
+            ROOM_LATE_NODES,
+            ROOM_LATE_CLUSTERS,
+        ];
+        let mut first = slot as u32 * ITEMS_A_VIEW;
+        for (q, room) in rooms.into_iter().enumerate() {
+            out[q * QUEUE_WORDS + QUEUE_FIRST] = first;
+            out[q * QUEUE_WORDS + QUEUE_CAPACITY] = room;
+            first += room;
+        }
+    }
+}
+
+/// The view rows of the frame's cluster views, in the order [`Plan::build`] gives them slots (a view once, in pass
+/// order; [`VIEWS_MOST`] at most): what the depth pyramid is built for. Returns how many.
+pub fn cluster_views(frame: &FrameContext, out: &mut [u32; VIEWS_MOST]) -> usize {
+    if !Plan::wanted(frame) || frame.scene.rows(View::DESC.id) == 0 {
+        return 0;
+    }
+    let passes = frame.scene.passes();
+    let rows = usize::from(frame.settings.pass_count).min(passes.capacity() as usize);
+    let view_rows = u32::from(frame.settings.view_count);
+    // SAFETY: as `Plan::wanted`'s.
+    let (kinds, flags, views) = unsafe {
+        (
+            passes.column(Pass::kind),
+            passes.column(Pass::flags),
+            passes.column(Pass::view),
+        )
+    };
+    let mut count = 0;
+    for p in 0..rows {
+        let view = u32::from(views[p]);
+        if is_cluster_pass(kinds[p], flags[p])
+            && view < view_rows
+            && count < VIEWS_MOST
+            && !out[..count].contains(&view)
+        {
+            out[count] = view;
+            count += 1;
+        }
+    }
+    count
+}
+
+/// Whether a pass row is a cluster view's.
+fn is_cluster_pass(kind: u8, flags: u16) -> bool {
+    (kind == pass_kind::VIEW || kind == pass_kind::GEOMETRY) && flags & pass_flags::CLUSTERS != 0
+}
