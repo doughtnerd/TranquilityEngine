@@ -2555,3 +2555,47 @@ more), 8 of each in a vertex stage.
 
 **The pinned draw log** (`tests/draw_log_pinned.rs`) moved by three buffers and three writes: the 1,024 zero
 bytes, once a device for each of the three states that bind a material.
+
+### The bits reserved
+
+Reserved once, so the tasks that fill them move no key and edit no pass's file. **Reserved, not filled:** no
+template has an `#ifdef` of one, no draw has one, and a variant asked with one is the variant without it.
+
+**The scene template's variant** (`render_shader::geometry::GeometryVariant`; a key keeps `BITS` = 16 for it):
+
+| Bit | Name (its define) | For | Filled by |
+|---|---|---|---|
+| 0 to 10 | the eleven a variant has | | built |
+| 11 | `NORMAL_MAP_OBJECT_SPACE` | an HLOD proxy's object-space atlas | D3′ |
+| 12 | `UV2` | the second UV set (stream `UV2`, location 5): a lightmap's (D5a) | D3′ |
+| 13 | `TANGENT` | the tangent stream (location 4): the mesh's own frame, a hair's direction (D18′) | D3′ |
+| 14 | `ALPHA_HASHED` | hashed alpha: a hashed cutout, hair cards | D3′ |
+| 15 | free | | |
+
+A reserved bit is filled in `render-shader/src/geometry.rs` and the templates alone: it joins `ALL_BITS`, its
+`#ifdef` is written, and its define's name is already in the names. A shading model needs no bit: the composer
+defines `MODEL_HAIR`, `MODEL_SKIN`, `MODEL_EYE` from the key's model word.
+
+**The scene passes' own bits** (`passes/scene.rs`) start above the variant's sixteen: `KEY_MIRRORED` 16,
+`KEY_SPLIT` 17, `KEY_COLOUR_BYTES` 18, a pass's own from 19 (the colour pass's `KEY_FILL` 19 and `KEY_NO_DEPTH`
+20, the geometry pass's `KEY_HALF_VIEW_DEPTH` 19), and **three more reserved** (21 to 23) for the passes' options
+to come (the hair's depth prepass, D18′). They were at 11 to 15. A full key keeps the variant in the shader key's
+first word and the bits above it, shifted down, in `FullKey::state`, so **every full key holds the state it
+held**: no key's number, no module and no recorded key of a scene pass moved.
+
+**The casters' keys** (`passes/shadows/caster.rs`, the core's own bits beside `caster_key`'s nine, `TURN` and
+`COLOUR`):
+
+| Bit | Name | For | Filled by |
+|---|---|---|---|
+| 11 | `HASHED` | the alpha is hashed, as the scene's `ALPHA_HASHED` | D3′ |
+| 12 | `BLENDED` | a blended surface with a depth prepass casts through its alpha (R100) | D5a |
+| 13 | `ATTRIBUTES` | the vertex stage declares every attribute the mesh has (its UV set without a cutout, its colour, the streams of the key's mask), for a material whose vertex slots read them (R100) | D5a |
+
+Each has its place in a key's local value after the eleven a draw has (which keep theirs). The local maps'
+`POINT` and `OVER` moved above them, from bits 11 and 12 to 14 and 15: a local map's full key holds another first
+word, so **recorded key sets are version 2** (`shader_key::EXPORT_VERSION`; a set of version 1 is not read and
+the warm-up records again). A key's number repeats only its first word's low ten bits, which did not move.
+
+**Nothing pinned moved**: no golden text (a variant's defines and every template are what they were), and the
+pinned draw log is the one part 2 pinned (the same passes, draws, pipelines and digest).

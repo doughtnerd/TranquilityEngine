@@ -5,7 +5,8 @@
 //! shader's `OVER`, which reads the face's cache layer). Pure: no table, no device.
 //!
 //! **A key's local value** (`keys::Pass::LocalShadows`' range): the caster's eleven bits in its own order
-//! ([`super::caster::encode`], the text's bits lowest), [`POINT`] and [`OVER`] at bits 11 and 12, then the generation
+//! ([`super::caster::encode`], the text's bits lowest) and its three reserved places (seam S0h), [`POINT`] and
+//! [`OVER`] above them at bits 14 and 15 (moved once, from 11 and 12, with that reservation), then the generation
 //! of the pass's layouts from [`GENERATION_SHIFT`]. A key's module is the caster's module bits and these two
 //! ([`module_of`]).
 
@@ -15,13 +16,13 @@ use super::caster;
 use crate::pipeline::keys;
 
 /// A point light's face: the distance to the light in red (`SM_USEDISTANCE`), a colour target, no clip depth bias.
-pub(super) const POINT: u32 = 1 << 11;
+pub(super) const POINT: u32 = 1 << caster::GENERATION_SHIFT;
 /// With [`POINT`]: the movers drawn over a restored face, a farther one discarded against the face's cache layer.
-pub(super) const OVER: u32 = 1 << 12;
+pub(super) const OVER: u32 = 1 << (caster::GENERATION_SHIFT + 1);
 /// Every bit a draw's bits may have.
 pub(super) const KEY_BITS: u32 = (caster::KEY_BITS & !caster_key::CLAMP) | POINT | OVER;
 /// Where a key's generation starts.
-pub(super) const GENERATION_SHIFT: u32 = 13;
+pub(super) const GENERATION_SHIFT: u32 = caster::GENERATION_SHIFT + 2;
 /// The generations a key holds.
 pub(super) const GENERATIONS: u32 = 1 << (keys::LOCAL_BITS - GENERATION_SHIFT);
 /// The caster's part of a local value.
@@ -74,7 +75,7 @@ pub(super) fn defines(bits: u32, out: &mut [&'static str; 7]) -> usize {
 
 /// The module a key's local value is made of: the caster's module bits, then [`POINT`] and [`OVER`].
 pub(super) fn module_of(local: u32) -> u32 {
-    caster::module_of(local) | ((local >> 11) & 0b11) << caster::MODULE_BITS
+    caster::module_of(local) | ((local >> caster::GENERATION_SHIFT) & 0b11) << caster::MODULE_BITS
 }
 
 /// A label's last part: which map the pipeline draws.

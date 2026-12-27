@@ -123,8 +123,10 @@ pub mod location {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct GeometryVariant(u16);
 
-/// The defines of the variant bits, bit `i`'s at index `i`.
-const DEFINE_NAMES: [&str; 11] = [
+/// The defines of the variant bits, bit `i`'s at index `i`: the bits a variant has ([`GeometryVariant::ALL_BITS`]),
+/// then the reserved ones ([`GeometryVariant::RESERVED`]), whose names are fixed here and which no variant has until
+/// their task fills them.
+const DEFINE_NAMES: [&str; GeometryVariant::BITS as usize] = [
     "NORMAL",
     "UV",
     "CUTOUT",
@@ -136,6 +138,11 @@ const DEFINE_NAMES: [&str; 11] = [
     "VERTEX_COLOR",
     "NORMAL_MAP_GREEN_DOWN",
     "FADE",
+    "NORMAL_MAP_OBJECT_SPACE",
+    "UV2",
+    "TANGENT",
+    "ALPHA_HASHED",
+    "RESERVED_15",
 ];
 
 impl GeometryVariant {
@@ -171,8 +178,26 @@ impl GeometryVariant {
     /// else, in the geometry pass and in the colour pass alike (`evaluate_surface`).
     pub const FADE: u16 = 1 << 10;
 
-    /// Every bit a variant has.
-    pub const ALL_BITS: u16 = (1 << DEFINE_NAMES.len()) - 1;
+    /// **Reserved** (seam S0h; the template has no `#ifdef` of it yet, and [`Self::new`] drops it): the normal map
+    /// is in object space (an HLOD proxy's atlas), read with no tangent frame. Task D3′ fills it.
+    pub const NORMAL_MAP_OBJECT_SPACE: u16 = 1 << 11;
+    /// **Reserved:** the mesh has a second UV set (the `UV2` stream, vertex location 5; R108): a lightmap's (D5a),
+    /// a detail map's. Task D3′ fills it.
+    pub const UV2: u16 = 1 << 12;
+    /// **Reserved:** the mesh has tangents (the `TANGENT` stream, vertex location 4; R108): the normal map's frame
+    /// is the mesh's and not the derivatives', and a hair's direction is its tangent (D18′). Task D3′ fills it.
+    pub const TANGENT: u16 = 1 << 13;
+    /// **Reserved:** the alpha is hashed, not tested at a cutoff (a hashed cutout, hair cards). Task D3′ fills it.
+    pub const ALPHA_HASHED: u16 = 1 << 14;
+
+    /// The bits a pipeline key keeps for a variant: the ones a variant has and the reserved ones. The scene passes'
+    /// own bits start above them (`passes/scene.rs`' `VARIANT_BITS`), so filling a reserved bit moves no key.
+    pub const BITS: u32 = 16;
+    /// Every bit a variant has: the ones the template reads. A reserved bit is filled by adding it here and writing
+    /// its `#ifdef` (its define's name is in the names already), in this file and the templates alone.
+    pub const ALL_BITS: u16 = (1 << 11) - 1;
+    /// The bits reserved and not yet a variant's: the four named above, and bit 15, left free.
+    pub const RESERVED: u16 = !Self::ALL_BITS;
     /// The maps, every one of which needs [`Self::UV`].
     pub const MAPS: u16 =
         Self::BASE_COLOUR_MAP | Self::NORMAL_MAP | Self::METAL_ROUGHNESS_MAP | Self::EMISSIVE_MAP;

@@ -311,8 +311,11 @@ pub(super) fn caster_text<K: Kinds>(
 /// how many records follow (u32), little-endian.
 const EXPORT_MAGIC: [u8; 4] = *b"MYKS";
 /// The format's version: a change of a record's layout, or of what a pass's number or a state bit means, counts it up
-/// (a set of another version is not read).
-const EXPORT_VERSION: u16 = 1;
+/// (a set of another version is not read). **2** (seam S0h): the local maps' `POINT` and `OVER` moved from bits 11
+/// and 12 of a caster key's first word to 14 and 15, above the casters' three reserved places; the scene passes'
+/// recorded keys did not move (their state is the bits above the variant, shifted down, whatever the variant's
+/// width).
+const EXPORT_VERSION: u16 = 2;
 /// The bytes before the records.
 const EXPORT_HEADER_BYTES: usize = 12;
 /// One recorded key: the pass's range (u8), the kind (u8), the streams (u16), the state (u32), the hash of the
@@ -417,6 +420,25 @@ mod tests {
     use super::super::shader;
     use super::*;
     use crate::pipeline::keys;
+
+    #[test]
+    fn the_passes_bits_sit_above_the_reserved_variant_bits_and_a_keys_state_is_what_it_was() {
+        use super::super::scene::{KEY_COLOUR_BYTES, KEY_MIRRORED, KEY_SPLIT, PASS_KEY_BITS};
+        // the variant keeps sixteen bits: the eleven a variant has and the reserved ones (seam S0h)
+        assert_eq!(VARIANT_BITS, 16);
+        assert_eq!(
+            [KEY_MIRRORED, KEY_SPLIT, KEY_COLOUR_BYTES],
+            [1 << 16, 1 << 17, 1 << 18]
+        );
+        assert_eq!(VARIANT_BITS + PASS_KEY_BITS, keys::LOCAL_BITS);
+        // a full key's state is the bits above the variant, shifted down: what it was with eleven bits below
+        let full = scene(3, KEY_MIRRORED | KEY_COLOUR_BYTES | 0x7ff, Of::default());
+        assert_eq!((full.state, full.shader.features[WORD_TEMPLATE]), (0b101, 0x7ff));
+        // a reserved bit is no variant's yet: a key asked with one is the key without it
+        let reserved = u32::from(GeometryVariant::UV2 | GeometryVariant::TANGENT);
+        let with = scene(3, KEY_SPLIT | reserved | 0b11, Of::default());
+        assert_eq!(scene_parts(&with), scene_parts(&scene(3, KEY_SPLIT | 0b11, Of::default())));
+    }
 
     #[test]
     fn a_full_key_gives_back_what_it_was_made_of() {
@@ -887,7 +909,7 @@ mod tests {
         // bytes that are no set of this version are not read: cut short, another version, another magic
         assert!(import(&set[..set.len() - 1]).is_none());
         let mut other = set.clone();
-        other[4] = 2;
+        other[4] = other[4].wrapping_add(1);
         assert!(import(&other).is_none());
         other = set.clone();
         other[0] = b'X';

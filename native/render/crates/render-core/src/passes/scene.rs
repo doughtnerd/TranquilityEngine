@@ -75,9 +75,16 @@ use crate::FrameContext;
 /// `minUniformBufferOffsetAlignment`, which no device lowers).
 pub(super) const UNIFORM_STRIDE: u32 = 256;
 
-/// The variant's bits in a key's local value (`GeometryVariant::ALL_BITS`: eleven with the crossfade's).
-pub(super) const VARIANT_BITS: u32 = 11;
-const _: () = assert!(GeometryVariant::ALL_BITS as u32 == (1 << VARIANT_BITS) - 1);
+/// The variant's bits in a key's local value (`GeometryVariant::BITS`): the eleven a variant has, the four reserved
+/// by name (the object-space normal map, the second UV set, the tangent stream, hashed alpha) and one left free. The
+/// bits above them were moved once (seam S0h), so the task that fills a reserved bit moves none: a full key keeps
+/// the variant in the shader key's first word and what is above it, shifted down, in its `state`
+/// (`shader_key::scene`), so every key holds the state it held.
+pub(super) const VARIANT_BITS: u32 = GeometryVariant::BITS;
+const _: () = assert!(GeometryVariant::ALL_BITS as u32 <= (1 << VARIANT_BITS) - 1);
+const _: () = assert!(
+    GeometryVariant::ALL_BITS as u32 | GeometryVariant::RESERVED as u32 == (1 << VARIANT_BITS) - 1
+);
 /// A key's bit: the draw's instances mirror, so the front face is turned round.
 pub(super) const KEY_MIRRORED: u32 = 1 << VARIANT_BITS;
 /// A key's bit: the range has both kinds, and this draw takes one of them (`vertex_plain`, or with
@@ -88,12 +95,16 @@ pub(super) const KEY_SPLIT: u32 = 1 << (VARIANT_BITS + 1);
 pub(super) const KEY_COLOUR_BYTES: u32 = 1 << (VARIANT_BITS + 2);
 /// The bits beyond the variant, below the generation, a pass's key may use: the three both passes' keys have (the
 /// handedness' two and the colour bytes) and the pass's own
-/// (the colour pass's background fill).
-pub(super) const PASS_KEY_BITS: u32 = 5;
-/// Bits of a key's local value below the generation (both passes').
+/// (the colour pass's background fill and its lack of a depth buffer, the geometry pass's half-float view depth).
+/// Three more are reserved (seam S0h) for the passes' options to come: the hair's depth prepass (D18′) is one.
+pub(super) const PASS_KEY_BITS: u32 = 8;
+/// Bits of a key's local value (both passes'): the variant's and the passes'.
 pub(super) const GENERATION_SHIFT: u32 = VARIANT_BITS + PASS_KEY_BITS;
-/// The generations a key holds.
-const GENERATIONS: u32 = 1 << (keys::LOCAL_BITS - GENERATION_SHIFT);
+const _: () = assert!(GENERATION_SHIFT <= u32::BITS);
+/// The generations a pass's layouts count through before they wrap. A full key holds its generation in a word of
+/// its own (`FullKey::generation`), not above the local value, so the count is no longer what a key's bits leave:
+/// it is the 256 it was.
+const GENERATIONS: u32 = 1 << 8;
 
 /// The key's bits beyond the variant that `record` states (the three both passes share): its handedness, and whether its vertices
 /// carry a colour (its layout's).

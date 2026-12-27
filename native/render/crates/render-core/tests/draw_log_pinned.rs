@@ -55,7 +55,9 @@ use render_shader::geometry::GeometryVariant;
 /// 313): each of the three states that bind a material (the scene passes', the cascade pass's, the local maps')
 /// makes one buffer of 1,024 zero bytes on a device and writes it once, what a material that names no block of its
 /// own binds at group 1's binding 9 (`passes/kinds/registry.rs`). Passes, draws, instances, pipelines, bind groups,
-/// textures, shaders and submits are the same.
+/// textures, shaders and submits are the same. The text was compared before and after: 36 lines more (the three
+/// buffers' `MadeRecord`s, labelled `frame/material/zeroes`, and their three `WriteRecord`s), and every other line
+/// that differs is an id made after one of them.
 const GOLDEN: u64 = 0x7f36_264d_036e_def7;
 /// Render passes recorded.
 const PASSES_RECORDED: usize = 317;

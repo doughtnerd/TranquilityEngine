@@ -110,6 +110,24 @@ fn a_variant_is_canonical() {
 }
 
 #[test]
+fn the_reserved_bits_have_their_places_and_no_variant_has_one_yet() {
+    use GeometryVariant as V;
+    // a key keeps sixteen bits for a variant: the eleven it has, four reserved by name, one free (seam S0h)
+    assert_eq!(V::BITS, 16);
+    assert_eq!(
+        [V::NORMAL_MAP_OBJECT_SPACE, V::UV2, V::TANGENT, V::ALPHA_HASHED],
+        [1 << 11, 1 << 12, 1 << 13, 1 << 14]
+    );
+    assert_eq!(V::RESERVED, 0xf800);
+    // reserved, not filled: the variant of a reserved bit is the variant without it, so no text and no key moves
+    let plain = V::new(V::NORMAL | V::UV | V::NORMAL_MAP);
+    for bit in [V::NORMAL_MAP_OBJECT_SPACE, V::UV2, V::TANGENT, V::ALPHA_HASHED, 1 << 15] {
+        assert_eq!(V::new(plain.bits() | bit), plain);
+    }
+    assert_eq!(V::all().count(), 800, "the variants there were");
+}
+
+#[test]
 fn each_variant_declares_the_bindings_it_says_and_no_others() {
     for variant in GeometryVariant::all() {
         let module = variant_module(variant);
