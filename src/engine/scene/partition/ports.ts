@@ -41,6 +41,8 @@ export interface PartitionHlodInput {
   cellShown(cell: number): boolean;
   /** HLOD proxy `hlod` is loaded and ready. */
   proxyReady(hlod: number): boolean;
+  /** Active cell `cell` is wanted gone and waits on `PartitionHlodView.mayDeactivate` (absent: none waits). */
+  cellLeaving?(cell: number): boolean;
   /** A loaded proxy's entry (`models/hlod/proxyFile.ts`), for the renderer to decode and draw (T22); null otherwise. */
   proxyBytes(hlod: number): Uint8Array | null;
 }
@@ -50,6 +52,11 @@ export interface PartitionHlodView {
   select(input: PartitionHlodInput, fadeFrames: number): void;
   /** Proxies drawn after the last `select`. */
   readonly drawn: number;
+  /**
+   * Whether active cell `cell` may deactivate now: the proxy crossfading in over it is whole, or none will draw over
+   * it. The streaming service keeps a leaving cell active until this says yes (absent: at once).
+   */
+  mayDeactivate?(cell: number): boolean;
 }
 
 /** The ports a streamed World is given. Every one is optional. */

@@ -24,11 +24,16 @@ describe("the core frame's 'cannot draw yet' warnings", () => {
     expect(warn).toHaveBeenCalledTimes(2);
   });
 
-  it("lists the mesh, partition and LOD rows and the retasked ones, each naming its task", () => {
+  it("lists the mesh and LOD rows and the retasked ones, each naming its task", () => {
     const task = (key: string): string | undefined => CANNOT_DRAW.find((e) => e.key === key)?.task;
-    expect(["clusters", "impostors", "staticBlocks", "hlodProxies", "lodCrossfade", "morphTargets"].map(task)).toEqual(["D8b′", "D14", "D24", "D24", "D24", "D14"]);
-    expect([task("vertexColours"), task("materialOverrides")]).toEqual(["D3′", "D21′"]);
+    expect(["clusters", "impostors", "morphTargets"].map(task)).toEqual(["D8b′", "D14", "D14"]);
+    expect(task("vertexColours")).toBe("D3′");
     for (const entry of CANNOT_DRAW) expect(entry.task).not.toBe("");
+  });
+
+  it("has no row for what the GPU draws now: static blocks, HLOD proxies, LOD crossfade (task D24), material overrides (task D21′)", () => {
+    const keys = new Set(CANNOT_DRAW.map((e) => e.key));
+    for (const key of ["staticBlocks", "hlodProxies", "lodCrossfade", "materialOverrides"]) expect(keys.has(key)).toBe(false);
   });
 
   it("names a table entry's thing and task in the design's words, each entry's key unique", () => {

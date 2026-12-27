@@ -542,8 +542,11 @@ export class CoreHost {
     readonly device: CoreBuild,
     /** The host serves the core frame and ignores the hybrid switches (`CoreHostOptions.wholeFrame`). */
     private readonly wholeFrame: boolean,
-    /** The host's frames end with the worker's packet (`CoreHostOptions.packets`). */
-    private readonly packets: boolean,
+    /**
+     * The host's frames end with the worker's packet (`CoreHostOptions.packets`): its module is the page's, which
+     * plans nothing, so what only a planning module takes (occluder declarations) is not sent to it.
+     */
+    readonly packets: boolean,
   ) {
     this.meshes = new MeshWriter(memory, this.open);
     this.handles = new Handles(memory);

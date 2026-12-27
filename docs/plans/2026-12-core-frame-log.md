@@ -1563,6 +1563,82 @@ their own entries above.
   beside a browser run; a browser case's baseline is taken after a cycle, not at the first steady frame; every
   browser case written unseen was wrong somewhere (the rules are in wave 2's briefs); a ruling of the
   coordinator's is checked on the GPU like anyone's code (R113a's first form was wrong).
+- **Wave 2, step 0 launched from `bb1e1f70e`:** S0g (the strongest model), R97b (Sonnet), H7, D24b, E1 (Opus).
+- **R97b merged (`5dc318fbb`; about 0.5 human-days, est.).** The four rows and what only served them are gone
+  from `cannotDraw.ts` and `worldScan.ts`; five tests fail on the base. `coreFrameWorld.test.ts` failed once
+  under load in its worktree and passed alone and on rerun (first sighting).
+- **H7 merged (`cc39b63b4`; about 2 human-days, est.). An agent that did not read the core wrote the design's
+  formulas and found what a self-agreeing reference could not:**
+  - *The plain sun map snaps and sizes on the wrong texel:* drawn 1.2 times wider than the fitted box
+    (`SHADOW_ORTHO_SCALE`, Babylon's `shadowOrthoScale`, copied into `render-plan`), but snapped and biased
+    on the fitted box's texel: the step is 0.833 of a drawn texel (the map shimmers as the camera moves) and
+    the normal bias a quarter texel short. ADR 0719 says the map's own texels. Babylon's defect, inherited.
+  - *Softness exactly 0.6* takes the wide kernel by an f32 comparison; ADR 0688 puts it in medium.
+  - *A design sentence is wrong* (`proof-layouts.md`: the normal bias "along light_dir"; it is against the
+    normal by bias × sine, as Babylon's).
+  - *Constants with no written source:* the depth-bias factors (1.5, 0.5, 1), the cascade radius rounded up
+    to 1/16 m, the cascade depth range, the local near plane 0.05 m, the point face's near term.
+  - Equal: the kernels at the fixtures' softness, every cascade's normal bias, the spot's, the plain map's reach.
+  - A new fixture, `shadowplane3d`: a sun, a spot and a point light each straight over a plane and a box, zero
+    bias, the depths worked by hand in its README (0.5 and 0 for the sun; 0.9946… and 0.9928… for the spot;
+    the point face by formula). The report's header gains "the reference's bias and fit checked against the
+    design: yes / NO". Node tests 335 (333 pass, 2 skipped). **To run on the GPU: every `shadowplane3d` row
+    equal to the scene.**
+- **C22 launched (Opus) from `cc39b63b4`:** the plain map's snap and bias on the drawn texel (R107: the core is
+  built right, not like Babylon), the 0.6 boundary, the design's sentence, and the constants written down with
+  "right on first principles" or "Babylon's value" for each.
+- **E1 merged (`97220a00d`; about 1 human-day, est.).** The selection is `src/engine/render/hlod/selection.ts`
+  with the streaming service (`scene/partition/service.ts`): a leaving cell stays active and shown until its
+  proxy is opaque (a `deactivation` gate), and `cellFade` is the complement of the proxy's opacity. Under ADR
+  0786 §2.1 and 0542 §4, no contradiction; `onCellDeactivating` fires up to `hlodFadeFrames` frames later (the
+  status row says so). Six tests fail on the base. No renderer edited: **neither reads `cellFade` yet, so the
+  cell draws opaque while the proxy dithers in (no hole; the cell's side does not dither).** The core's reader
+  (block rows' fade twins) goes to D24b's follow-up in wave 3 with D14's dither; Babylon's is not built (R107's
+  default: its path is removed at the cut-over). Its `vitest related` run of 2,048 files had three timeouts
+  under load that pass alone (`babylonFrame`, `volumetricFog`, `WorkerSurface`).
+- **D24b merged (`2b12316f9`; about 6 human-days, est., against 3).** A block write whose flags, layers and fade
+  are unchanged (an origin move) asks the batching rules about 0 rows, a fade about its block's rows only
+  (before: every drawable row; a 2,000-frame test holds the lists equal to the whole walk's, and a mutation
+  broke it); `LODGroup.fade` alone moves the version; a proxy occludes whatever its width and declares an
+  occluder through `Occluders`; the baked albedo, ORM and emissive atlases **were already bound** (D24's own
+  note was wrong) and the object-space normal atlas is now withheld instead of read as tangent-space. Asked of
+  revision 12 (sent to S0g): an occlusion texture column, an object-space normal flag.
+- **A gap the plan did not have, found by D24b: the whole core frame runs no occlusion.** The core's software
+  occlusion runs for Babylon's draws (extraction) and is not switched on in `Graphics.renderCore.frame`: no
+  view carries `OCCLUDE`, `Occluders` declares only in extraction, the tier is not passed, the frame stats
+  have no occlusion figure. No CM1 to CM3 task turned it on. **Task O1 launched (Opus) from `2b12316f9`**:
+  the same occluders, tier rule and conservative rules as today, the proxies' occluders with them, proof on the
+  null build and a browser case on the draw count with the picture unchanged.
+- **C22 merged (`e27ba5949`; about 1.5 human-days, est.).** H7's first finding was real in the core: the plain
+  sun map was snapped on `2·half/size` and drawn 1.2 times wider (a step of 0.833 drawn texels; the normal bias
+  1.25 drawn texels for 1.5). A second defect found with it: for a sun within 2.6° of vertical the snap took +Z
+  as up where the view's look-at takes +Y (0.894 texels a step). **Fixed: the widening is gone** (Babylon's
+  margin for a box fitted to casters; the core's square already holds every receiver of the frustum sphere's
+  disc, and the widening broke ADR 0719's "at most `shadowArea`"), the snap uses the view's own axes; texels
+  are 1.2 times finer. H7's second finding (softness 0.6) was the harness's copy only, not the core. The
+  constants are written in `proof-layouts.md` ("Shadow constants as built"): the cascade radius' rounding, the
+  cascade depth range and the local near plane are right on first principles; **the depth-bias factors (1.5,
+  0.5, 1) and the point face's near term are Babylon's values**, proposals recorded (the bias once in every
+  kind; `(d − near)/(far − near)`), not taken: no defect is shown, and a bias change is a picture change to
+  decide with CM4's receiving side. Its worktree: 1,220 / 0. The coordinator added the not-the-reference
+  entry for `shadow.plain/Sun`. **To see on the GPU: `shadows3d --sets plain`, the core's plain map equal to
+  the scene.**
+- **O1 merged (`029316583`; about 4 human-days, est., against 2).** The gap was wider than D24b's list: the
+  host wrote no occlusion role or occluder id for renderers; the core's stage could not hide a core-frame row
+  (no `vis_slot`: a live, visible, slotless row outside a static block is now a member); geometry passes lacked
+  `SEEN_ONLY`, so hidden rows were still listed for a GPU test that does not run yet (F25 clears it for the
+  views it culls); no tier fields were set. Eight tests (seven fail on the base; the orthographic one cannot
+  fail by design). Its worktree: cargo 1,223 / 0. **The coordinator's edit after the merge:** `CoreHost.packets`
+  readable, and `Occluders` declares nothing into a packet host (the page module plans nothing); with the
+  modules rebuilt, worker and occlusion tests 97 / 97. **A World drawn in a worker gets no occluder
+  declarations (it hides nothing, which is safe): a packet section for them goes to W12b (wave 3).**
+  Proposed to the owner, not built: `Graphics.frameStats` occlusion figures (`occlusionTested`,
+  `occlusionCulled`, `occluders`); no such public field exists on either path. Sent to S0g: `ViewParams.
+  layer_mask` read by the occlusion stage too.
+- **Found by O1, not its task: with an `LODGroup` in the World the null build draws no sun map, and the sun
+  map draws only the ground block.** Unverified by the coordinator; task C23 looks at it.
+- **Lesson:** after Rust merges, the coordinator's Vitest runs on a stale module until `build:render`: six of
+  O1's tests "failed" on the merged tree for that reason alone. Rebuild before judging a merge's tests.
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.

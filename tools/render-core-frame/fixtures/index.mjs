@@ -34,6 +34,7 @@ export const FIXTURES = Object.freeze({
   basic3d: Object.freeze({ readme: "lit opaque meshes and textures (F6)", sets: ["geometry", "colour"], kind: null }),
   cameras3d: Object.freeze({ readme: "several cameras: an inset, an overlay, a split screen (F6)", sets: ["geometry", "colour"], kind: null }),
   shadows3d: Object.freeze({ readme: "the shadow maps and the cache sequence (H1)", sets: ["shadows", "colour"], sequence: ["drawn", "enter", "restore", "restore", "restore", "next", "still", "settled"], kind: null, reference: "scenes/main.scene.json" }),
+  shadowplane3d: Object.freeze({ readme: "shadow maps whose depth is written down by hand, zero bias (H7)", sets: ["shadows"], sequence: NO_SEQUENCE, kind: null, reference: "scenes/main.scene.json" }),
   instances3d: Object.freeze({ readme: "instanced draws (D24, F25)", sets: ["shadows", "colour"], sequence: NO_SEQUENCE, kind: null }),
   skinned3d: Object.freeze({ readme: "skinned and morphed meshes held still (D14)", sets: ["shadows", "colour"], sequence: NO_SEQUENCE, kind: null }),
   terrain3d: Object.freeze({ readme: "terrain patches, splats and details (D17a)", sets: ["shadows", "colour"], sequence: NO_SEQUENCE, kind: null }),

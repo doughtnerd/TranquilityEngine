@@ -20,6 +20,11 @@
  * - `presentSurface`: 0. The surface the views are shown on is the presenter's (task D23's `present.ts`), which this
  *   writer cannot see; the frame's present surface goes to `executeFrame` beside the plan.
  *
+ * After the plan, a planned view whose camera asks for occlusion (task O1: `cameraView`'s `occlusion`, its
+ * `occlusionCulling` on a perspective camera) has `VIEW_FLAGS.OCCLUDE` in the view table, and its parameters below carry
+ * what the occlusion stage reads (eye, near, far, the projection's scales); {@link ViewRows.occludes} says whether any
+ * camera asks, so `worldRows.ts` asks the core for the stage.
+ *
  * Then one geometry pass row a planned view (pass kind 7): the view's row, its camera's culling mask as the layers it
  * draws, its key, every target cleared (`load_mask` 0: the geometry pass creates and clears its targets, seam T17),
  * and the view's parameters (table 20: eye, projection, distances, layers, drawn size), which the LOD stage reads.
@@ -46,6 +51,7 @@ import type { VisibilityView } from "../../visibility/types";
 import {
   GEOMETRY_TARGETS,
   PASS,
+  PASS_FLAGS,
   PASS_KIND_GEOMETRY,
   TONE_CURVE_ACES,
   TONE_CURVE_AGX,
@@ -53,6 +59,7 @@ import {
   TONE_CURVE_NONE,
   VIEW,
   VIEW_KIND_CAMERA,
+  VIEW_FLAGS,
   VIEW_PARAMS,
   VIEW_REQUEST_FLAGS,
 } from "../abi";
@@ -123,26 +130,40 @@ export class ViewRows {
   }
 
   /**
+   * Whether a camera this frame counts asks for occlusion (after {@link prepare}): its `occlusionCulling` on and a
+   * perspective projection, as `cameraView` decides a canvas camera's `occlusion` (task O1).
+   */
+  get occludes(): boolean {
+    const cameras = this.cameras;
+    for (let i = 0; i < cameras.length; i++) if (cameras[i]!.occlusionCulling && cameras[i]!.projection === "perspective") return true;
+    return false;
+  }
+
+  /**
    * Before `frame_begin`: this frame's cameras, a view and a geometry pass each counted into `settings` and
    * `capacities`, with room for `drawables` instances and `batches` ranges a pass.
    */
   prepare(world: World, capacities: FrameCapacities, settings: FrameInputs, drawables: number, batches: number): void {
     const cameras = this.cameras;
-    cameras.length = 0;
     const all = world._componentsOfType(Camera);
+    // filled in place and cut to length once (task O1): emptied and pushed again, the list's room was given back and
+    // taken again every frame
+    let n = 0;
     for (let i = 0; i < all.length; i++) {
       const c = all[i]!;
       if (!c.isActiveAndEnabled || c.targetTexture !== "" || world.inEditMode(c.gameObject.entity)) continue;
-      if (cameras.length === MAX_VIEW_REQUESTS) {
+      if (n === MAX_VIEW_REQUESTS) {
         if (!this.warnedMany) {
           this.warnedMany = true;
           console.warn(`[myco] the core frame draws ${MAX_VIEW_REQUESTS} cameras a frame: the cameras past that are not drawn. Said once.`);
         }
         break;
       }
-      cameras.push(c);
+      if (n < cameras.length) cameras[n] = c;
+      else cameras.push(c);
+      n++;
     }
-    const n = cameras.length;
+    if (cameras.length !== n) cameras.length = n;
     this.firstView = settings.viewCount;
     this.firstPass = settings.passCount;
     if (n === 0) return;
@@ -216,11 +237,19 @@ export class ViewRows {
       const i = this.cameraAt(views.keyHash[row]!);
       if (i < 0) continue;
       const c = cameras[i]!, v = this.views[i]!, mask = c.cullingMask >>> 0;
+      // Task O1: `OCCLUDE` on a view whose camera asks (`cameraView`'s `occlusion`: its `occlusionCulling`, a
+      // perspective camera drawing to the canvas), over the flags the planner wrote; the stage takes no orthographic
+      // view whatever its flag, and the core's own rows (the casters', the shadow maps') are not these rows.
+      views.flags[row] = v.occlusion ? views.flags[row]! | VIEW_FLAGS.OCCLUDE : views.flags[row]! & ~VIEW_FLAGS.OCCLUDE;
       const p = this.firstPass + row;
       if (p < pass.kind.length) {
         pass.kind[p] = PASS_KIND_GEOMETRY;
         pass.which[p] = 0;
-        pass.flags[p] = 0;
+        // `SEEN_ONLY` (task O1): the pass leaves out what its view does not see (the occlusion stage's `hidden` 2), as
+        // Babylon's frame flags a view the GPU does not cull (`coreViewRows.ts`, `MeshBatches.culledOnGpu`). The core
+        // frame culls no view on the GPU yet (task F25, which clears it for the views it culls): without it, an
+        // occluded row of a `GPU_CULLED` batch would be listed for a GPU test that never runs.
+        pass.flags[p] = PASS_FLAGS.SEEN_ONLY;
         pass.view[p] = row;
         pass.layerMaskLo[p] = mask & 0xffff;
         pass.layerMaskHi[p] = mask >>> 16;

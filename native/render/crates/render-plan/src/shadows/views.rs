@@ -12,7 +12,9 @@
 //!   `_setDefaultShadowProjectionMatrix` (a cube's six faces by `PointLight.getShadowDirection`);
 //! - [`fit_directional_shadow`] and [`plain_view`] (task C18): a directional light's plain map, `shadowFit.ts`'
 //!   `fitDirectionalShadow` and `lighting.ts`' `fitShadowArea` with `DirectionalLight`'s projection of the box it is
-//!   given; [`shadowed_sides`] (ruling R92): `shadowCulling.ts`' `shadowedSides`, the camera's sides a cascade's
+//!   given, **not as Babylon** in two places (task C22, R107): the map is drawn as wide as the box (no
+//!   `shadowOrthoScale` widening) and the centre is snapped on that map's texels along that map's axes;
+//!   [`shadowed_sides`] (ruling R92): `shadowCulling.ts`' `shadowedSides`, the camera's sides a cascade's
 //!   caster lists also test.
 //!
 //! The camera's frustum corners come from inverting its `f32` view-projection, as Babylon finds them (far from exact:
@@ -421,9 +423,17 @@ pub struct FitIn {
 }
 
 /// `shadowFit.ts`' `fitDirectionalShadow` (ADR 0719, the plain map of a directional light when a perspective camera
-/// draws the view), operation for operation in `f64` as the TypeScript does it: the box centred on the bounding sphere
-/// of the camera's frustum out to `distance`, as wide as the sphere and at most `max_width`, its centre snapped to whole
-/// texels across the light's view. Returns the centre and half the box's width.
+/// draws the view), in `f64`: the box centred on the bounding sphere of the camera's frustum out to `distance`, as wide
+/// as the sphere and at most `max_width`, its centre snapped to whole texels across the light's view. Returns the centre
+/// and half the box's width.
+///
+/// The snap is on the texels the map is drawn with (ADR 0719 line 37; task C22, ruling R107): [`plain_view`] draws
+/// exactly this box (no widening), so a texel is `2 × half / map_size`, and the right and up axes are the ones
+/// [`plain_view`]'s look-at builds from [`light_direction`] (`cross(UP, d)`, then `d × right`). A camera translation then
+/// moves the centre, and so every caster's place in the map, by whole texels: the map does not shimmer. Two defects of
+/// the TypeScript (and of Babylon's `shadowOrthoScale`, which it relies on) are not copied: its snap step was the fitted
+/// box's texel while the map was drawn 1.2 times wider (0.833 of a drawn texel), and its axes for a light within 2.6°
+/// of vertical (`|d.y| > 0.999`) took +Z as up where the view takes +Y, so they were not the map's.
 pub fn fit_directional_shadow(o: &FitIn) -> (Vec3, f64) {
     let d = if o.distance > 1.0 { o.distance } else { 1.0 };
     let tan_v = o.tan_v;
@@ -452,7 +462,7 @@ pub fn fit_directional_shadow(o: &FitIn) -> (Vec3, f64) {
     let cx = eye[0] + forward[0] * along;
     let cy = eye[1] + forward[1] * along;
     let cz = eye[2] + forward[2] * along;
-    // the light's right and up axes, from its direction alone, in steps of one texel
+    // the light's right and up axes as `plain_view`'s look-at makes them, in steps of one drawn texel
     let direction = o.direction;
     let dl = {
         let l = sqrt(
@@ -465,26 +475,25 @@ pub fn fit_directional_shadow(o: &FitIn) -> (Vec3, f64) {
             1.0
         }
     };
-    let (dx, dy, dz) = (direction[0] / dl, direction[1] / dl, direction[2] / dl);
-    let straight = dy.abs() > 0.999;
-    let (ux, uy, uz) = (
-        0.0,
-        if straight { 0.0 } else { 1.0 },
-        if straight { 1.0 } else { 0.0 },
-    );
-    let (mut rx, mut ry, mut rz) = (uy * dz - uz * dy, uz * dx - ux * dz, ux * dy - uy * dx);
-    let rl = {
-        let l = sqrt(rx * rx + ry * ry + rz * rz);
-        if l != 0.0 && !l.is_nan() {
-            l
-        } else {
-            1.0
-        }
+    let (dx, dy) = (direction[0] / dl, direction[1] / dl);
+    // `light_direction`'s nudge off the up axis, which the view takes too
+    let dz = if dy.abs() == 1.0 {
+        0.000_000_000_000_1
+    } else {
+        direction[2] / dl
     };
-    rx /= rl;
-    ry /= rl;
-    rz /= rl;
+    // `cross(UP, d)`, normalised; a direction along UP (or none) takes +X as `look_at_lh` does
+    let (mut rx, mut ry, mut rz) = (dz, 0.0, -dx);
+    let rl = sqrt(rx * rx + ry * ry + rz * rz);
+    if rl != 0.0 && !rl.is_nan() {
+        rx /= rl;
+        ry /= rl;
+        rz /= rl;
+    } else {
+        (rx, ry, rz) = (1.0, 0.0, 0.0);
+    }
     let (vx, vy, vz) = (dy * rz - dz * ry, dz * rx - dx * rz, dx * ry - dy * rx);
+    // the map is drawn exactly as wide as the box (`plain_view`): its texel
     let texel = (half * 2.0) / if o.map_size > 1.0 { o.map_size } else { 1.0 };
     let x = round((cx * rx + cy * ry + cz * rz) / texel) * texel;
     let y = round((cx * vx + cy * vy + cz * vz) / texel) * texel;
@@ -499,14 +508,18 @@ pub fn fit_directional_shadow(o: &FitIn) -> (Vec3, f64) {
     )
 }
 
-/// `DirectionalLight.shadowOrthoScale`'s default: the share of the box's width Babylon's projection adds on each side.
-pub const SHADOW_ORTHO_SCALE: f64 = 0.1;
-
 /// A directional light's plain map as `lighting.ts`' `fitShadowArea` sets the light and `ShadowGenerator.
 /// getTransformMatrix` builds it: the light placed `reach` behind the box's `centre` along its `direction` (the
-/// light's own, as it shines), `orthoLeft` to `orthoTop` ±`half` with `autoUpdateExtends` off, `shadowMinZ` 0 and
-/// `shadowMaxZ` twice the reach. `DirectionalLight._setDefaultAutoExtendShadowProjectionMatrix` then widens the box by
-/// [`SHADOW_ORTHO_SCALE`] of its width on every side (the branch that keeps the extents it was given).
+/// light's own, as it shines), `orthoLeft` to `orthoTop` ±`half`, `shadowMinZ` 0 and `shadowMaxZ` twice the reach.
+///
+/// The map is drawn exactly as wide as the fitted box (task C22, ruling R107). Babylon's
+/// `DirectionalLight._setDefaultAutoExtendShadowProjectionMatrix` widens it by `shadowOrthoScale` (0.1) of its width on
+/// every side, a margin made for its auto-extended box (the casters' own bounds, whose filter taps at the edge would
+/// fall off the map); here the box is fitted to the receivers instead. The square ±`half` holds the disc the bounding
+/// sphere of the camera's frustum out to the shadow distance casts across the light's view, so every receiver ADR 0719
+/// shadows is inside it, and a caster that shadows one lies in the same square, toward the light (an orthographic
+/// light's shadow falls straight along its direction). The widening bought nothing but 1.2 times coarser texels, a map wider
+/// than ADR 0719's "at most `shadowArea`", and a snap off the drawn texels.
 pub fn plain_view(centre: Vec3, half: f64, area: f64, direction: Vec3) -> LocalView {
     let reach = if half * 2.0 > area / 2.0 {
         half * 2.0
@@ -520,17 +533,7 @@ pub fn plain_view(centre: Vec3, half: f64, area: f64, direction: Vec3) -> LocalV
     ];
     let shadow_direction = light_direction(direction);
     let view = look_at_lh(position, add(position, shadow_direction), UP);
-    let (left, right, bottom, top) = (-half, half, -half, half);
-    let x_offset = right - left;
-    let y_offset = top - bottom;
-    let projection = ortho_off_center_lh(
-        left - x_offset * SHADOW_ORTHO_SCALE,
-        right + x_offset * SHADOW_ORTHO_SCALE,
-        bottom - y_offset * SHADOW_ORTHO_SCALE,
-        top + y_offset * SHADOW_ORTHO_SCALE,
-        0.0,
-        reach * 2.0,
-    );
+    let projection = ortho_off_center_lh(-half, half, -half, half, 0.0, reach * 2.0);
     LocalView {
         view,
         projection,
@@ -700,10 +703,11 @@ mod tests {
 
     // The reference numbers below are what `shadowFit.ts`' `fitDirectionalShadow` and Babylon.js 9.32's
     // `ShadowGenerator.getTransformMatrix` give for the same inputs (a `DirectionalLight` set as `lighting.ts`'
-    // `fitShadowArea` sets it, half-Z, on the NullEngine), run once under Node (task C18).
+    // `fitShadowArea` sets it, half-Z, on the NullEngine), run once under Node (task C18), changed where task C22 left
+    // Babylon (R107): the map drawn as wide as the box, the snap on the view's axes.
 
     #[test]
-    fn the_plain_fit_is_the_typescripts_to_the_bit() {
+    fn the_plain_fit_is_the_typescripts_on_the_views_axes() {
         let cases: [(FitIn, Vec3, f64); 4] = [
             (
                 FitIn {
@@ -738,7 +742,8 @@ mod tests {
                 20.0,
             ),
             (
-                // straight down: the light's up axis is +Z
+                // straight down: the view's axes (right +X, up +Z by the nudge), within 4e-12 of the TypeScript's
+                // (-119.99628326847129, 40, 432.92776708624933), which took +Z as up without the nudge
                 FitIn {
                     eye: [-120.0, 40.0, 33.0],
                     forward: [0.0, 0.0, 1.0],
@@ -749,11 +754,12 @@ mod tests {
                     direction: [0.0, -1.0, 0.0],
                     map_size: 4096.0,
                 },
-                [-119.99628326847129, 40.0, 432.92776708624933],
+                [-119.99628326847129, 39.99999999999999, 432.92776708624535],
                 438.06129792126416,
             ),
             (
-                // a zero direction and the smallest box
+                // a zero direction and the smallest box: the look-at's fallback right axis, +X, keeps the eye's x
+                // snapped to the texel (1 m); the TypeScript had no axis at all and gave the origin
                 FitIn {
                     eye: [1.0, 1.0, 1.0],
                     forward: [0.0, 0.0, 1.0],
@@ -764,7 +770,7 @@ mod tests {
                     direction: [0.0, 0.0, 0.0],
                     map_size: 1.0,
                 },
-                [0.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0],
                 0.5,
             ),
         ];
@@ -775,7 +781,12 @@ mod tests {
         }
     }
 
+    /// Babylon's matrix `want` with its `shadowOrthoScale` widening taken out: the map's x and y (the first two of each
+    /// four) 1.2 times larger, depth as it was.
     fn close_to(m: &Mat, want: [f64; 16]) {
+        let want: [f64; 16] = core::array::from_fn(|k| {
+            want[k] * if k % 4 < 2 { 1.0 + 2.0 * 0.1 } else { 1.0 }
+        });
         for k in 0..16 {
             let tolerance = 1e-6 * want[k].abs().max(1.0);
             assert!(
@@ -788,7 +799,7 @@ mod tests {
     }
 
     #[test]
-    fn the_plain_view_is_babylons() {
+    fn the_plain_view_is_babylons_drawn_as_wide_as_the_box() {
         let v = plain_view(
             [0.0012556354413980897, 2.0119495640810565, 30.0159687351533],
             35.32914021241032,

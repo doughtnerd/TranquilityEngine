@@ -25,6 +25,12 @@ export const NOT_REFERENCE = Object.freeze([
     date: "2026-12-26",
   }),
   Object.freeze({
+    sample: "shadows3d",
+    target: "^shadow\\.plain/Sun$",
+    evidence: "the plain sun map's snap: Babylon draws the map 1 + 2 x shadowOrthoScale (1.2 times) wider than the box its centre was snapped on, so a snap step is 0.833 of a drawn texel and the map shimmers as the camera moves; the core draws the fitted square itself and snaps on its own texels with the view's own axes (task C22, ADR 0719 lines 37 and 42; found by H7's independent check), so its map covers 1 / 1.2 of Babylon's width at finer texels",
+    date: "2026-12-26",
+  }),
+  Object.freeze({
     sample: "crowds3d",
     target: "^shadow\\.",
     evidence: "the shadows of a crowd's baked-animation and impostor tiers: Babylon casts none, the core casts them as Unreal's vertex-animated and impostor meshes do (plan R107 item 3, D8c′); the scene reference knows only built-in shapes, so these rows say \"not judged\" until a reference for the kind exists",

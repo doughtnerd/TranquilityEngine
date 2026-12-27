@@ -33,9 +33,7 @@ import type { ComponentClass } from "../../renderFeatures";
 import { normalizeAssetPath } from "../../../scene/assetPath";
 import { beginMeshLookups, endMeshLookups, meshesIfLoaded } from "../../../scene/models";
 import { worldLightmaps, type WorldLightmaps } from "../../lightmaps/worldLightmaps";
-import { hlodProxiesOf } from "../../hlod/proxies";
-import { LODGroup, MeshRenderer } from "../../meshRenderer";
-import { staticBlockRoute } from "../../staticBlocks";
+import { MeshRenderer } from "../../meshRenderer";
 import { CannotDraw } from "./cannotDraw";
 
 /** Syncs between two scans of the World's components. */
@@ -65,14 +63,10 @@ const KEYS = [
   "extraDirectionalLights",
   "lightmaps",
   "lightLayers",
-  "materialOverrides",
   "materialVariants",
   "clusters",
   "impostors",
   "morphTargets",
-  "staticBlocks",
-  "hlodProxies",
-  "lodCrossfade",
   "msaa",
   "taa",
   "fxaa",
@@ -140,7 +134,6 @@ export class WorldScan {
     this.environment(world);
     this.cameras(world);
     this.renderers(world);
-    this.partition(world);
     this.tier(world);
     const said = this.said;
     for (let i = 0; i < KEYS.length; i++) if (!said.hasSaid(KEYS[i]!)) return;
@@ -219,12 +212,6 @@ export class WorldScan {
    *   (`MeshData.colors`, which `render/babylon/modelVertices.ts` uploads when it holds RGBA for every vertex) and a
    *   surface that uses it (`SurfaceInfo.vertexColors`, which `materialRows.ts` writes as `SURFACE_FLAGS.VERTEX_COLOR`).
    *   `meshBytes.ts` sends the core no colour stream.
-   * - `materialOverrides`: what `worldRows.ts` does not read (it reads `material` and `materials` alone): a property
-   *   override (`setMaterialProperty`, the renderer's or a slot's), or a slot drawing a Material that sets values (an
-   *   instance from `getMaterialInstance` or `setSharedMaterial`, or an asset's shared Material a script changed:
-   *   `_drawMaterial`, what Babylon's path draws a slot with). An assigned Material that sets nothing draws its asset,
-   *   which the core draws too. Assigned slots are at most `materials.length` (a slot past 0 extends the list), and
-   *   every slot past the list draws `material`, so the slots up to the list's length are each one to look at.
    * - `materialVariants`: a `variant`, which changes the model's own materials on Babylon's path (`modelMaterials.ts`)
    *   and is not read by `worldRows.ts`.
    * - `lightmaps`: a renderer drawn with a lightmap (`WorldLightmaps.slotsOf`, as `render/babylon/meshes.ts` asks it):
@@ -241,7 +228,7 @@ export class WorldScan {
     const said = this.said;
     const studio = this.studio && !said.hasSaid("studioLight");
     const mask = said.hasSaid("lightLayers") ? ALL_LAYERS : this.lightMask;
-    if (!studio && mask === ALL_LAYERS && said.hasSaid("vertexColours") && said.hasSaid("materialOverrides") && said.hasSaid("materialVariants") && said.hasSaid("lightmaps") && said.hasSaid("clusters") && said.hasSaid("impostors") && said.hasSaid("morphTargets")) return;
+    if (!studio && mask === ALL_LAYERS && said.hasSaid("vertexColours") && said.hasSaid("materialVariants") && said.hasSaid("lightmaps") && said.hasSaid("clusters") && said.hasSaid("impostors") && said.hasSaid("morphTargets")) return;
     const renderers = world._componentsOfType(MeshRenderer);
     const layers = world.layers;
     let lightmaps: WorldLightmaps | null = null;
@@ -255,7 +242,6 @@ export class WorldScan {
         if (meshes === null) continue;
         if (mask !== ALL_LAYERS && ((1 << layers[renderer.node.entity]!) & ~mask) !== 0) this.say("lightLayers");
         if (renderer.variant !== "") this.say("materialVariants");
-        if (overrides(renderer)) this.say("materialOverrides");
         if (renderer.contributeGI && !said.hasSaid("lightmaps") && meshes.length > 0) {
           lightmaps ??= worldLightmaps(world);
           if (lightmaps.slotsOf(renderer) !== null) this.say("lightmaps");
@@ -289,40 +275,6 @@ export class WorldScan {
       }
     } finally {
       endMeshLookups();
-    }
-  }
-
-  /**
-   * What a streamed or LOD-grouped World holds that the core does not draw (task D24):
-   * - `staticBlocks`: a streamed cell's block (`staticBlockRoute(world)`, `render/staticBlocks.ts`): one the apply half
-   *   holds, or one it refused and waits (with no apply half attached, as on the core frame, each block waits).
-   * - `hlodProxies`: a decoded HLOD proxy (`hlodProxiesOf(world).decoded`, `render/hlod/proxies.ts`).
-   * - `lodCrossfade`: an active `LODGroup` set to crossfade, on a tier that allows it (`Graphics.tier.lodCrossfade`).
-   */
-  private partition(world: World): void {
-    const said = this.said;
-    if (!said.hasSaid("staticBlocks")) {
-      const blocks = staticBlockRoute(world).blocks;
-      if (blocks.stats.blocks > 0 || blocks.waitingBlocks > 0) this.say("staticBlocks");
-    }
-    if (!said.hasSaid("hlodProxies")) {
-      const decoded = hlodProxiesOf(world).decoded;
-      for (let i = 0; i < decoded.length; i++) {
-        if (decoded[i]) {
-          this.say("hlodProxies");
-          break;
-        }
-      }
-    }
-    if (!said.hasSaid("lodCrossfade") && Graphics.tier.lodCrossfade) {
-      const groups = world._componentsOfType(LODGroup);
-      for (let i = 0; i < groups.length; i++) {
-        const group = groups[i]!;
-        if (group.isActiveAndEnabled && group.fade === "crossfade") {
-          this.say("lodCrossfade");
-          break;
-        }
-      }
     }
   }
 
@@ -403,20 +355,6 @@ function imageEffects(s: PostSettings, tier: Readonly<QualityTier>): boolean {
 /** A finite number, else `fallback` (`postEffects.ts`' own reading of a field a settings object may lack). */
 function finiteOr(n: number | undefined, fallback: number): number {
   return n !== undefined && Number.isFinite(n) ? n : fallback;
-}
-
-/**
- * Whether `r` draws a material change `worldRows.ts` does not read (see `WorldScan.renderers`): a property override,
- * or a slot drawing a Material that sets values.
- */
-function overrides(r: MeshRenderer): boolean {
-  if (r._materialProperties.size > 0 || r._slotMaterialProperties.size > 0) return true;
-  const slots = r.materials.length;
-  for (let slot = 0; slot <= slots; slot++) {
-    const m = r._drawMaterial(slot);
-    if (m !== null && !m._empty) return true;
-  }
-  return false;
 }
 
 /** Whether `world` holds an enabled component of `type`. */
