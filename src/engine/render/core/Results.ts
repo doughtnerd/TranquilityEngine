@@ -98,6 +98,18 @@ export interface CoreDiagnostics {
   terrainPatches: number;
   /** Terrain tiles with a patch drawn (task D17a). */
   terrainTiles: number;
+  // Layout revision 12 (CM3 seam S0g): four counters since the core started, in words revision 11 reserved.
+  /**
+   * Errors the core reported: every record it put in the error ring and every one a full ring lost (`errorsLost` is
+   * those). {@link Results.readErrors} warns of an error's code once; this says how many errors there were in all.
+   */
+  errorsReported: number;
+  /** Readbacks dropped: asked and never answered (their buffer freed, eight frames passed). 0 until a kernel that reads back fills it (tasks F25, D8b′). */
+  readbacksDropped: number;
+  /** Dispatches and passes run from a spec that the core refused. 0 until a kernel fills it (tasks F25, D8b′). */
+  dispatchesRefused: number;
+  /** Calls of the host's the core refused for want of memory or of a free slot, which a page whose core is in a worker never saw the status of. 0 until task W12b fills it. */
+  hostRefusals: number;
 }
 
 /**
@@ -145,6 +157,10 @@ export class Results {
     crowdInstances: 0,
     terrainPatches: 0,
     terrainTiles: 0,
+    errorsReported: 0,
+    readbacksDropped: 0,
+    dispatchesRefused: 0,
+    hostRefusals: 0,
   };
   private readonly decoder = new ResultDecoder();
   private readonly stats = new FrameStatsWriter();
@@ -193,8 +209,9 @@ export class Results {
 
   /**
    * Reads the error ring to its head and acknowledges what it read, so the ring never fills with errors already
-   * seen. Each kind of error (its code) is warned of once for this object; `diagnostics().errorsLost` counts those the
-   * ring could not hold.
+   * seen. Each kind of error (its code) is warned of once for this object; `diagnostics().errorsReported` counts every
+   * error the core reported, however often its code was (layout revision 12), and `errorsLost` those the ring could
+   * not hold.
    */
   readErrors(): void {
     const memory = this.memory;
@@ -238,6 +255,10 @@ export class Results {
     out.crowdInstances = data.getUint32(at + f.crowdInstances.offset, true);
     out.terrainPatches = data.getUint32(at + f.terrainPatches.offset, true);
     out.terrainTiles = data.getUint32(at + f.terrainTiles.offset, true);
+    out.errorsReported = data.getUint32(at + f.errorsReported.offset, true);
+    out.readbacksDropped = data.getUint32(at + f.readbacksDropped.offset, true);
+    out.dispatchesRefused = data.getUint32(at + f.dispatchesRefused.offset, true);
+    out.hostRefusals = data.getUint32(at + f.hostRefusals.offset, true);
     return out;
   }
 
@@ -267,6 +288,6 @@ export class Results {
       code === STATUS_BAD_ARGUMENT
         ? `frame ${arg} was skipped: its settings count more view, pass or cascade rows than its capacities hold (a feed raised a count and not the capacity)`
         : `code ${code}, severity ${data.getUint8(at + f.severity.offset)}, text ${data.getUint32(at + f.textId.offset, true)}, argument ${arg}`;
-    console.warn(`[myco] the render core reported an error: ${what}. An error of this kind is reported once.`);
+    console.warn(`[myco] the render core reported an error: ${what}. An error of this kind is reported once; the core's diagnostics count every one (errorsReported).`);
   };
 }

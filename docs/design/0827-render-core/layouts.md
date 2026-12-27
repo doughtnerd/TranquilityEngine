@@ -2320,7 +2320,7 @@ The additions, with the task that reads each:
 | The occlusion map's slot | `MATERIAL_TEXTURE_OCCLUSION` 4 | — | D24b; the lit surface |
 | An object-space normal map | `surface_flags` 5 `NORMAL_MAP_OBJECT_SPACE` | — | D3′ (for D24b) |
 | The frame's texture filtering | `FrameSettings.texture_anisotropy` (328, u32), `texture_mip_bias` (332, f32) | 8 | unread; D10′ |
-| The host's pass record | `PASS_RECORD_*` (35 constants) | — | `pass_declare`; `HostPasses.ts` |
+| The host's pass record | `PASS_RECORD_*` (35 constants) | — | `pass_declare`; `frame/hostPasses.ts` |
 | The host passes' key range | `KEY_RANGE_HOST` 255 | — | the pass-spec runner; `passNames.ts` |
 | Counters | `Diagnostics` 232 to 247 (named), 4 reserved words to 263 | 32 | `Results.ts` |
 | Indirect draws in the draw log | `draw_log_flags` 4 `INDIRECT` | — | F25 |
@@ -2363,7 +2363,7 @@ The additions, with the task that reads each:
   buffer's handle, the byte offset of its three counts, 0), the entry point's offset and length. It is words and
   constants, not a `wire_record!`: it has two counted arrays and text, which a fixed-stride record cannot hold. A
   pass's handle is `(generation << 16) | (slot + 1)`, at most `PASSES_MOST` 8 live. The host's encoder is
-  `src/engine/render/core/HostPasses.ts`, written from the same constants.
+  `src/engine/render/core/frame/hostPasses.ts`, written from the same constants.
 - **The host passes' key range.** `KEY_RANGE_HOST` 255: the high byte of a host pass's pipeline keys, what its draw
   log entries and `PipelineDone` records begin with. The core's passes have 0 to 17; 18 to 254 are free.
 - **Counters** (`Diagnostics`; `Results.ts` decodes each into `CoreDiagnostics`). `errors_reported`: every record

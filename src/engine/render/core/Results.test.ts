@@ -300,17 +300,23 @@ describe("Results.diagnostics: the whole record", () => {
       "terrainTiles",
     ] as const;
     counters.forEach((name, i) => u32(r, ARGS + f[name].offset, 0x8000_0000 + i + 1));
+    // layout revision 12's four (seam S0g), in the words revision 11 reserved after them
+    const since = ["errorsReported", "readbacksDropped", "dispatchesRefused", "hostRefusals"] as const;
+    since.forEach((name, i) => u32(r, ARGS + f[name].offset, 0x9000_0000 + i + 1));
     // the reserved words after them hold something the decoder must not read as a counter
     for (let i = 0; i < f.reservedKinds.lanes; i++) u32(r, ARGS + f.reservedKinds.offset + i * 4, 0xdead);
     const a = new Results(r.memory).diagnostics();
     counters.forEach((name, i) => expect(a[name], name).toBe(0x8000_0000 + i + 1));
+    since.forEach((name, i) => expect(a[name], name).toBe(0x9000_0000 + i + 1));
     // the words follow `shadersMade`, the record's last field before revision 11
     expect(f.gpuCulledInstances.offset).toBe(f.shadersMade.offset + 4);
-    expect(f.terrainTiles.offset + 4).toBe(f.reservedKinds.offset);
+    expect(f.terrainTiles.offset + 4).toBe(f.errorsReported.offset);
+    expect(f.hostRefusals.offset + 4).toBe(f.reservedKinds.offset);
+    expect(f.reservedKinds.offset + f.reservedKinds.lanes * 4).toBe(DIAGNOSTICS.stride);
     // and a record of revision 10's fields alone reads each as 0: what today's core writes
     const empty = rig();
     const b = new Results(empty.memory).diagnostics();
-    for (const name of counters) expect(b[name], name).toBe(0);
+    for (const name of [...counters, ...since]) expect(b[name], name).toBe(0);
   });
 });
 

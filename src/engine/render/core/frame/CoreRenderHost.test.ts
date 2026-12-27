@@ -128,14 +128,14 @@ describe("the core frame's render host (task F2)", () => {
     const material = h.materials.resolve({ path: "m.material.json" });
     const texture = h.textures.create({ kind: "asset", path: "t.png", usage: "color" });
     const drawable = h.drawables.create({ mesh, materials: [material], flags: 0, owner: 1 });
-    h.passes.declare({} as never);
     h.slots.register({} as never)();
     h.setScreenLayer(() => []);
     h.meshes.create({} as never);
     expect(new Set([mesh, material, texture, drawable]).size).toBe(4); // distinct, never 0
     expect([mesh, material, texture, drawable]).not.toContain(0);
-    expect(said.saidKeys()).toEqual(["featureMeshes", "featureMaterials", "featureTextures", "featureDrawables", "featurePasses", "shaderSlots", "screenLayers"]);
-    expect(warnings()).toHaveLength(7);
+    // a pass a feature declares runs (seam S0g, `hostPasses.test.ts`): its row is said no more
+    expect(said.saidKeys()).toEqual(["featureMeshes", "featureMaterials", "featureTextures", "featureDrawables", "shaderSlots", "screenLayers"]);
+    expect(warnings()).toHaveLength(6);
   });
 
   it("gives the World's first canvas camera as the main view: enabled, not into a texture, least depth", () => {

@@ -638,12 +638,15 @@ describe("a frame and its feeds", () => {
     const errors = warn.mock.calls.filter(([message]) => String(message).includes("the render core reported an error"));
     expect(errors.length).toBe(1);
     expect(String(errors[0]![0])).toContain("frame 1 was skipped");
+    // said once, counted every time (layout revision 12's `errors_reported`): three frames, three errors
+    expect(host.diagnostics().errorsReported).toBe(3);
     // every error was read and acknowledged: none was lost for want of room, however many frames were refused
     for (let frame = 4; frame < 600; frame++) {
       host.beginFrame(capacities({ drawables: 4, views: 1 }), settings(frame, { viewCount: 2 }));
       host.plan();
     }
     expect(host.diagnostics().errorsLost).toBe(0);
+    expect(host.diagnostics().errorsReported).toBe(599);
     expect(warn.mock.calls.filter(([message]) => String(message).includes("the render core reported an error")).length).toBe(1);
 
     // a frame whose counts fit runs

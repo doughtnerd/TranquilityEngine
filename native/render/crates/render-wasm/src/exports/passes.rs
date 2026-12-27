@@ -9,7 +9,7 @@
 //! record's start, UTF-8). A header of eight words (the version, the work, the module of the core frame the pass
 //! runs before, the target, the bindings' and the steps' counts, the module text's offset and length), four words
 //! a binding, six a step. Every word's place, every value and every limit read here is a constant of that module,
-//! which the host's encoder (`src/engine/render/core/HostPasses.ts`) reads from the generated layout.
+//! which the host's encoder (`src/engine/render/core/frame/hostPasses.ts`) reads from the generated layout.
 //!
 //! A full-screen draw's steps are fragment entry points (their four size words are not read); its module reads
 //! `FullscreenOut` (`render_core::graph::spec::FULLSCREEN_VERTEX`, which the runner puts before the text).
