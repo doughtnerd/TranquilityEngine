@@ -12,6 +12,7 @@ import type { ProjectSettings } from "../../../core/settings";
 import { Assets, Engine, GameObject, Material, SceneManager } from "../../../index";
 import { DEFAULT_SLOT, type SurfaceInfo } from "../../../scene/models";
 import type { SlotContribution, UniformType } from "../../feature/slots";
+import { steadyAllocations } from "../../../tests/allocationProfile";
 import { MeshRenderer } from "../../meshRenderer";
 import { MATERIAL, MATERIAL_SAMPLER, STATUS_OK } from "../abi";
 import { CoreHost } from "../CoreHost";
@@ -595,6 +596,16 @@ describe("a plugin's own values and textures in the material rows (task D5a)", (
     }
     expect(buffers.size).toBe(2);
     expect(new Set(kept.map((slot) => own(slot).values.slice(0, 2).join(":"))).size).toBe(201);
+  });
+
+  it("allocates nothing in a steady frame over rows with blocks", async () => {
+    removers.push(registerMaterialFeatures({ name: "gust", plugin: GUST, claims: (s) => s.kind === "surface" }));
+    const { s, world, own: bare } = await scene();
+    for (let i = 0; i < 20; i++) slotOf("");
+    frames(s, world, 4);
+    expect(own(bare).values[2]).toBe(1024);
+    await tick();
+    expect(await steadyAllocations(/render\/core\/frame\/(material(Rows|Blocks|Resolvers)|shaderRegistry|uniformBlock)\.ts/, () => frames(s, world, 1), { tries: 40 })).toEqual([]);
   });
 });
 

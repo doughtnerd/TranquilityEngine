@@ -2827,3 +2827,14 @@ neither keeps the key, the module and the one vertex buffer it had.
 a mesh with no UV set; anything that reads `view` (time) or `inst_st`, which a caster does not have: such code goes
 inside `#ifdef TEMPLATE_GEOMETRY` / `TEMPLATE_COLOUR`, and a time a shadow must follow is a value of the owner's
 block. Such a block's write does not mark a kept shadow map for drawing; `SHADOW_MOVES` does.
+
+### A lightmapped batch's inputs
+
+Task D5a (ruling R99). A `Batch` with `batch_flags::LIGHTMAP` names a live `Lightmap` row (table 31) in
+`Batch.lightmap`; the mesh kinds bind that row's textures as the draw's own (`Tables::lightmap_textures`): slot **10**
+the RGBD light, slot **11** the direction, with `lightmap_flags::DIRECTIONAL` alone. Handle 0 there is an atlas still
+loading: the white fallback is bound, since a draw that names a texture not whole is left out. The instance's
+rectangle is `VertexCtx.inst_st` and the second UV set `VertexCtx.uv2` (`uv` until a view draw brings the `UV2`
+stream). The host sends an atlas with the PNG's top row first (v 0), linear, one level, its bytes unpremultiplied
+(`frame/lightmapRows.ts`). Nothing reads them until the decode (CM4), which has to fetch at level 0 inside the
+chart itself: the slots' sampler is the material row's, not the atlas's (`POINT`, clamp).

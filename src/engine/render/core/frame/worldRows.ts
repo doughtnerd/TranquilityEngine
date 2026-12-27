@@ -53,6 +53,10 @@
  * when it moved hands every mesh row's bytes over again, once each, before the frame's rows are written; a mesh not
  * sent yet is sent once as before.
  *
+ * **Lightmaps** (task D5a). A mesh with a place in its scene's bake (`WorldLightmaps.slotsOf`, as Babylon's mesh
+ * feature asks) draws from batches of its own, one a lightmap atlas (`LIGHTMAP`, the atlas's row: `lightmapRows.ts`),
+ * and its row carries its rectangle. Resolved again when a bake is read, and when its node moves off its place.
+ *
  * **Release.** A destroyed renderer's rows go at once (`release`); a World let go gives every row back
  * (`releaseWorld`), and the next World starts clean. The surface's host going (`dispose`) frees nothing: its rows went
  * with it.
@@ -86,6 +90,8 @@ import type { CoreHost, FrameCapacities, FrameInputs } from "../CoreHost";
 import { DRAWABLE_LEVELS, HANDLE_INDEX_MASK, NO_VIS_SLOT } from "../MeshWriter";
 import { materialRunsOf, type MaterialRowState } from "./materialRows";
 import type { CoreFrameContext, RowWriter, RowWriterFactory } from "./hooks";
+import { worldLightmaps, type LightmapAtlas, type RendererLightmap } from "../../lightmaps/worldLightmaps";
+import { LightmapRows, type LightmapRow } from "./lightmapRows";
 import { LodRows } from "./lodRows";
 import { fillMesh, meshLayoutWord, meshStreams, meshVertexBytes, vertexLayout } from "./meshBytes";
 import { HlodRows } from "./hlodRows";
@@ -127,6 +133,8 @@ interface BatchRow {
    * dither by it (`Batch.fade_batch`); null for a batch whose drawables never fade. Held by this batch.
    */
   readonly twin: BatchRow | null;
+  /** Its lightmap atlas's row (`Batch.lightmap`), held by this batch; null for a batch that is not lightmapped. */
+  readonly lightmap: LightmapRow | null;
   handle: number;
   users: number;
 }
@@ -139,6 +147,8 @@ interface Entry {
   sources: readonly ModelMesh[] | null;
   levels: BatchRow[][];
   runs: MaterialRun[];
+  /** Where its model meshes sample their lightmaps; null when none does. */
+  lightmap: RendererLightmap | null;
   /** Its drawable rows, one a model mesh (0: not made yet). */
   handles: number[];
   /** Its drawable rows' sort ids. */
@@ -174,6 +184,9 @@ class WorldRows implements RowWriter {
   private readonly statics: StaticBlockRows;
   /** The World's decoded HLOD proxies (`hlodRows.ts`), drawn from the same shared rows. */
   private readonly proxies: HlodRows;
+  /** The atlases the World's batches draw with, and the bake generation the renderers were last resolved under. */
+  private readonly lightmaps: LightmapRows;
+  private baked = -1;
   private world: World | null = null;
 
   private readonly entries: Entry[] = [];
@@ -226,6 +239,7 @@ class WorldRows implements RowWriter {
     const host = (this.host = context.host);
     this.attaches = host.deviceAttaches;
     this.lod = new LodRows(host);
+    this.lightmaps = new LightmapRows(context);
     this.views = new ViewRows(host, () => context.pixelGrid());
     this.answer = new VisibilityAnswer(host, {
       handlesOf: (renderer) => this.byRenderer.get(renderer)?.handles ?? null,
@@ -272,9 +286,11 @@ class WorldRows implements RowWriter {
     }
     // A material file loaded or changed: every renderer's runs are keyed again (a run whose rows resolve the same is
     // kept; one of another kind is made, and the old one freed with its last user).
-    const materials = materialRunsOf(this.host).version;
-    if (materials !== this.materials) {
+    // A bake read or written: every renderer's place in it likewise.
+    const materials = materialRunsOf(this.host).version, baked = worldLightmaps(world).generation;
+    if (materials !== this.materials || baked !== this.baked) {
       this.materials = materials;
+      this.baked = baked;
       const entries = this.entries;
       for (let i = 0; i < entries.length; i++) this.queue(entries[i]!);
     }
@@ -296,6 +312,7 @@ class WorldRows implements RowWriter {
     capacities.meshes = Math.max(capacities.meshes, this.meshes.size);
     capacities.submeshes = Math.max(capacities.submeshes, this.submeshesHeld + submeshRuns);
     capacities.materials = Math.max(capacities.materials, this.materialsHeld + materialRuns);
+    this.lightmaps.prepare(capacities);
     this.lod.prepare(capacities, settings);
     this.views.prepare(world, capacities, settings, this.held, this.batches.size);
     // Task O1: the occlusion stage, as Babylon's frame asks for it (`coreViewRows.ts`' `askOcclusion`): while the
@@ -320,6 +337,7 @@ class WorldRows implements RowWriter {
     }
     this.makeMeshes();
     this.makeRuns();
+    this.lightmaps.write();
     this.writeBatches();
     this.statics.write();
     this.proxies.write();
@@ -396,7 +414,7 @@ class WorldRows implements RowWriter {
       const r = list[i]!;
       let e = this.byRenderer.get(r);
       if (e === undefined) {
-        e = { renderer: r, entity: r.node.entity, sources: null, levels: [], runs: [], handles: [], sortIds: [], tv: -1, layer: -1, flags: -1, group: -2, role: -1, settled: false, fades: false, queued: false, seen: -2 };
+        e = { renderer: r, entity: r.node.entity, sources: null, levels: [], runs: [], lightmap: null, handles: [], sortIds: [], tv: -1, layer: -1, flags: -1, group: -2, role: -1, settled: false, fades: false, queued: false, seen: -2 };
         this.byRenderer.set(r, e);
         entries.push(e);
       }
@@ -431,6 +449,7 @@ class WorldRows implements RowWriter {
     const sources = meshesIfLoaded(r.mesh);
     const levels: BatchRow[][] = [], runs: MaterialRun[] = [];
     const fades = this.lod.crossfades(r);
+    const lightmap = sources === null ? null : worldLightmaps(this.world!).slotsOf(r);
     if (sources !== null) {
       // What it occludes with (task O1, as `coreMeshRows.ts`' `resolve`), declared before `frame_begin` sizes the arena.
       const o = rendererOccluder(r.materials, r.material, sources);
@@ -445,9 +464,10 @@ class WorldRows implements RowWriter {
         runs.push(run);
         const perLevel: BatchRow[] = [];
         const n = src.lods?.levels.length ?? 1;
+        const atlas = lightmap?.slot(i)?.atlas ?? null;
         for (let k = 0; k < DRAWABLE_LEVELS; k++) {
           const mesh = src.lods ? src.lods.levels[Math.min(k, n - 1)]!.mesh : src;
-          perLevel.push(this.batchFor(mesh, run, run.transparent ? flags : flags | BATCH_FLAGS.GPU_CULLED, fades));
+          perLevel.push(this.batchFor(mesh, run, run.transparent ? flags : flags | BATCH_FLAGS.GPU_CULLED, fades, atlas));
         }
         levels.push(perLevel);
       }
@@ -461,6 +481,7 @@ class WorldRows implements RowWriter {
     e.fades = fades;
     e.flags = -1; // its `FADE` bit is written again
     e.sources = sources;
+    e.lightmap = lightmap;
     e.levels = levels;
     e.runs = runs;
     const n = levels.length;
@@ -505,6 +526,8 @@ class WorldRows implements RowWriter {
       d.setLevels(handle, levelRows, casterRows, levels[0]!.mesh.handle & HANDLE_INDEX_MASK);
       d.setMaterials(handle, run.handles[0]! & HANDLE_INDEX_MASK, run.handles.length);
       this.host.transforms.writeWorld(handle, world.worldMatrix64(e.entity), e.entity * 16);
+      const st = e.lightmap?.slot(i)?.scaleOffset;
+      if (st) d.setParams(handle, 0, st[0]!, st[1]!, st[2]!, st[3]!);
     }
     e.tv = world.tVersion[e.entity]!;
     e.flags = -1;
@@ -521,6 +544,8 @@ class WorldRows implements RowWriter {
     const m = world.worldMatrix64(e.entity), at = e.entity * 16, transforms = this.host.transforms;
     for (let i = 0; i < e.handles.length; i++) if (e.handles[i]) transforms.writeWorld(e.handles[i]!, m, at);
     e.tv = world.tVersion[e.entity]!;
+    // it moved off its baked place: resolved without a lightmap for the next frame
+    if (e.lightmap !== null && worldLightmaps(world).slotsOf(e.renderer) === null) this.queue(e);
   }
 
   /** The flags and layers of a renderer's rows, written when they differ from what they were written with. */
@@ -587,6 +612,7 @@ class WorldRows implements RowWriter {
     this.held -= e.handles.length;
     e.handles.length = e.sortIds.length = 0;
     this.unuse(e);
+    e.lightmap = null;
     e.sources = null;
     e.levels = [];
     e.runs = [];
@@ -646,13 +672,17 @@ class WorldRows implements RowWriter {
     return run;
   }
 
-  /** The batch of `mesh` drawn with `run` under `flags` (made, and its mesh's rows, when nothing has it). */
-  private batchFor(mesh: ModelMesh, run: MaterialRun, flags: number, fades = false): BatchRow {
-    const key = `${this.id(mesh)}|${run.key}|${flags}${fades ? "|twin" : ""}`;
+  /**
+   * The batch of `mesh` drawn with `run` under `flags`, lightmapped from `atlas` when one is given (made, and its
+   * mesh's rows, when nothing has it).
+   */
+  private batchFor(mesh: ModelMesh, run: MaterialRun, flags: number, fades = false, atlas: LightmapAtlas | null = null): BatchRow {
+    if (atlas !== null) flags |= BATCH_FLAGS.LIGHTMAP;
+    const key = `${this.id(mesh)}|${run.key}|${flags}${fades ? "|twin" : ""}${atlas === null ? "" : `|a${this.id(atlas)}`}`;
     let batch = this.batches.get(key);
     if (batch === undefined) {
       // the twin first, so it is in the list of batches to write before the batch that names it
-      const twin = fades ? this.batchFor(mesh, run, flags | BATCH_FLAGS.FADE) : null;
+      const twin = fades ? this.batchFor(mesh, run, flags | BATCH_FLAGS.FADE, false, atlas) : null;
       if (twin !== null) twin.users++; // the batch's hold on its twin
       let m = this.meshes.get(mesh);
       if (m === undefined) {
@@ -662,7 +692,7 @@ class WorldRows implements RowWriter {
       }
       m.users++;
       run.users++; // the batch's hold on its run
-      batch = { key, mesh: m, run, flags, twin, handle: 0, users: 0 };
+      batch = { key, mesh: m, run, flags, twin, lightmap: atlas === null ? null : this.lightmaps.hold(atlas), handle: 0, users: 0 };
       this.batches.set(key, batch);
       this.newBatches.push(batch);
     }
@@ -697,6 +727,7 @@ class WorldRows implements RowWriter {
     const m = batch.mesh;
     if (--m.users === 0) this.dropMesh(m);
     if (--batch.run.users === 0) this.dropRun(batch.run);
+    if (batch.lightmap !== null) this.lightmaps.drop(batch.lightmap);
     const twin = batch.twin;
     if (twin !== null && --twin.users === 0) this.dropBatch(twin);
   }
@@ -814,7 +845,8 @@ class WorldRows implements RowWriter {
       if (this.batches.get(batch.key) !== batch) continue;
       const m = batch.mesh, run = batch.run;
       const twin = batch.twin;
-      if (m.handle === 0 || run.handles.length === 0 || (twin !== null && twin.handle === 0)) {
+      const lightmap = batch.lightmap;
+      if (m.handle === 0 || run.handles.length === 0 || (twin !== null && twin.handle === 0) || lightmap?.handle === 0) {
         list[kept++] = batch;
         continue;
       }
@@ -823,6 +855,7 @@ class WorldRows implements RowWriter {
         continue;
       }
       w.writeBatch(batch.handle, batch.flags, m.handle & HANDLE_INDEX_MASK, run.handles[0]! & HANDLE_INDEX_MASK, run.handles.length, m.submeshes[0]! & HANDLE_INDEX_MASK, m.submeshes.length, twin === null ? 0 : twin.handle & HANDLE_INDEX_MASK);
+      if (lightmap !== null) host.table(BATCH).lightmap[batch.handle & HANDLE_INDEX_MASK] = lightmap.handle & HANDLE_INDEX_MASK;
     }
     list.length = kept;
   }
@@ -837,6 +870,8 @@ class WorldRows implements RowWriter {
     this.meshes.clear();
     this.runs.clear();
     this.batches.clear();
+    this.lightmaps.forget();
+    this.baked = -1;
     this.newMeshes.length = this.newRuns.length = this.newBatches.length = 0;
     this.held = this.submeshesHeld = this.materialsHeld = 0;
     this.structure = this.cursor = this.loads = this.lodVersion = this.materials = -1;

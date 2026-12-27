@@ -1,0 +1,256 @@
+// A scene's baked lightmaps on the core frame's path (task D5a), through the surface over the core's null-device build:
+// a World whose scene has a `myco.lightmaps@1` file is drawn, and what is read back is the core's own tables (each
+// renderer's batch, its flag, the atlas row it names, its rectangle) and the bytes the core was given for each atlas.
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
+import { encodePng } from "../../../core/png";
+import { World } from "../../../core/World";
+import { Assets, Engine, SceneManager, GameObject } from "../../../index";
+import { loadModel, meshesIfLoaded, setModelImporter, type ModelMesh } from "../../../scene/models";
+import { steadyAllocations } from "../../../tests/allocationProfile";
+import { Graphics } from "../../Graphics";
+import { _reloadLightmaps } from "../../lightmaps/worldLightmaps";
+import { MeshRenderer } from "../../meshRenderer";
+import { BATCH, BATCH_FLAGS, DRAWABLE, DRAWABLE_FLAGS, LIGHTMAP, LIGHTMAP_FLAGS, TABLE_LIGHTMAP } from "../abi";
+import type { CoreHost } from "../CoreHost";
+import { CoreSurface } from "./CoreSurface";
+import { registerRowWriter, type RowWriter } from "./hooks";
+import "./parts";
+
+function fakeDom(): HTMLElement {
+  const canvas = { style: {}, tabIndex: 0, width: 800, height: 450, clientWidth: 800, clientHeight: 450, remove() {} };
+  vi.stubGlobal("document", { createElement: () => canvas });
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe(): void {}
+      disconnect(): void {}
+    },
+  );
+  return { clientWidth: 800, clientHeight: 450, appendChild() {} } as unknown as HTMLElement;
+}
+
+const tick = (): Promise<void> => new Promise((done) => setTimeout(done, 0));
+
+/** An atlas of 4 × 2 texels whose bytes are all different, some with an alpha a canvas would lose colour to. */
+const texels = (from: number): Uint8Array => Uint8Array.from({ length: 32 }, (_, i) => from + i);
+const LIGHT = texels(1), DIRECTION = texels(101), FLAT = texels(201);
+const url = async (data: Uint8Array): Promise<string> => `data:image/png;base64,${Buffer.from(await encodePng({ width: 4, height: 2, channels: 4, depth: 8, data })).toString("base64")}`;
+
+type Entry = { atlas: number; scaleOffset: number[] } | { meshes: ({ atlas: number; scaleOffset: number[] } | null)[] };
+const bake = (renderers: Record<string, Entry>, filtering = "bilinear"): object => ({
+  format: "myco.lightmaps@1",
+  settings: { filtering },
+  inputHash: "0",
+  atlases: [{ width: 4, height: 2, light: "light-0.png", direction: "dir-0.png", scale: 16 }, { width: 4, height: 2, light: "light-1.png" }],
+  renderers,
+});
+const node = (id: string, x: number, props: object = {}): object => ({
+  id,
+  name: id,
+  components: [{ type: "engine.Transform", data: { position: [x, 0, 0] } }, { type: "engine.MeshRenderer", data: { mesh: "builtin:cube", contributeGI: true, ...props } }],
+});
+const camera = { id: "eye", name: "eye", components: [{ type: "engine.Transform", data: { position: [0, 0, -10] } }, { type: "engine.Camera", data: {} }] };
+
+let files: Record<string, unknown> = {};
+let host: CoreHost | null = null;
+let surface: CoreSurface | null = null;
+let off: (() => void) | null = null;
+let warn: MockInstance<typeof console.warn>;
+let tier = "";
+
+beforeEach(async () => {
+  warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  tier = Graphics.quality;
+  Graphics._apply("High");
+  Assets.clearSources();
+  files = {
+    "s.scene.json": { format: "myco.scene@5", nodes: [camera, node("a", -3), node("b", -1), node("c", 1), node("d", 3)] },
+    "s.lightmaps/lightmaps.json": bake({ a: { atlas: 0, scaleOffset: [0.5, 0.25, 0.125, 0.75] }, b: { atlas: 0, scaleOffset: [0.25, 0.25, 0, 0] }, c: { atlas: 1, scaleOffset: [1, 0.5, 0, 0.5] } }),
+    "s.lightmaps/light-0.png": await url(LIGHT),
+    "s.lightmaps/dir-0.png": await url(DIRECTION),
+    "s.lightmaps/light-1.png": await url(FLAT),
+  };
+  Assets.addSource(Assets.fromObject(files));
+  _reloadLightmaps();
+  await Engine.create({ headless: true });
+  off = registerRowWriter(() => (context): RowWriter => {
+    host = context.host;
+    return { sync() {} };
+  });
+});
+
+afterEach(() => {
+  surface?.dispose();
+  surface = null;
+  host = null;
+  off?.();
+  Graphics._apply(tier);
+  Assets.clearSources();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+async function start(): Promise<World> {
+  await SceneManager.load("s.scene.json");
+  const world = World.require();
+  surface = new CoreSurface(fakeDom(), world.settings, "runtime", { device: "null" });
+  expect(await surface.started).toBe(true);
+  return world;
+}
+
+/** Frames, each with time for an atlas to be read and unpacked. */
+async function frames(world: World, n = 4): Promise<void> {
+  for (let i = 0; i < n; i++) {
+    surface!.sync(world);
+    surface!.render(world);
+    await new Promise((done) => setTimeout(done, 10));
+  }
+}
+
+const find = (name: string): GameObject => GameObject.findObjectsOfType(MeshRenderer).find((r) => r.node.name === name)!.node;
+const rowsOf = (name: string): number[] => {
+  const t = host!.table(DRAWABLE), entity = find(name).entity, rows: number[] = [];
+  for (let row = 1; row < t.owner.length; row++) if (t.owner[row] === entity && t.flags[row]! & DRAWABLE_FLAGS.LIVE) rows.push(row);
+  return rows;
+};
+/** What drawable row `row` draws with: whether its batch is lightmapped, the atlas's columns, its rectangle. */
+function drawn(row: number, level = 0): { lightmapped: boolean; atlas: number; flags: number; light: number; direction: number; scale: number; st: number[] } {
+  const d = host!.table(DRAWABLE), b = host!.table(BATCH), l = host!.table(LIGHTMAP);
+  const batch = d.levelBatch[row * 8 + level]!;
+  const lightmapped = (b.flags[batch]! & BATCH_FLAGS.LIGHTMAP) !== 0, atlas = lightmapped ? b.lightmap[batch]! : 0;
+  return { lightmapped, atlas, flags: l.flags[atlas]!, light: l.light[atlas]!, direction: l.direction[atlas]!, scale: l.scale[atlas]!, st: [...d.params.subarray(row * 16, row * 16 + 4)] };
+}
+const of = (name: string): ReturnType<typeof drawn> => drawn(rowsOf(name)[0]!);
+const live = (): number => host!.diagnostics().rowsLiveHigh[TABLE_LIGHTMAP - 16]!;
+
+describe("a baked scene's lightmaps on the core frame", () => {
+  it("draws each lightmapped renderer from a batch that names its atlas, with its rectangle, and the others as before", async () => {
+    const alloc = vi.fn(), given = new Map<number, Uint8Array>();
+    const world = await start();
+    const call = host!.memory.call, texture_alloc = call.texture_alloc!, texture_write = call.texture_write!;
+    vi.spyOn(call, "texture_alloc").mockImplementation((...args) => (alloc(...args), texture_alloc(...args)));
+    vi.spyOn(call, "texture_write").mockImplementation((handle, level, at, length) => {
+      given.set(handle, new Uint8Array(host!.memory.memory.buffer, at, length).slice());
+      return texture_write(handle, level, at, length);
+    });
+    await frames(world);
+    const [a, b, c, d] = [of("a"), of("b"), of("c"), of("d")];
+    expect([a.lightmapped, b.lightmapped, c.lightmapped, d.lightmapped]).toEqual([true, true, true, false]);
+    expect([a.st, b.st, c.st]).toEqual([[0.5, 0.25, 0.125, 0.75], [0.25, 0.25, 0, 0], [1, 0.5, 0, 0.5]]);
+    expect(a.atlas).toBe(b.atlas);
+    expect(c.atlas).not.toBe(a.atlas);
+    expect(live()).toBe(2);
+    // directional with its scale; flat, without a direction, at scale 1
+    expect([a.flags, a.scale]).toEqual([LIGHTMAP_FLAGS.LIVE | LIGHTMAP_FLAGS.DIRECTIONAL, 16]);
+    expect([c.flags, c.scale, c.direction]).toEqual([LIGHTMAP_FLAGS.LIVE, 1, 0]);
+    // each atlas's exact bytes, the top row first, linear, one level
+    expect([given.get(a.light), given.get(a.direction), given.get(c.light)]).toEqual([LIGHT, DIRECTION, FLAT]);
+    const linear = alloc.mock.calls[0]![3];
+    expect(alloc.mock.calls).toEqual(Array.from({ length: 3 }, () => [4, 2, 1, linear, 1]));
+    expect(warn.mock.calls.filter((w) => /texture|is full/.test(String(w[0])))).toEqual([]);
+    expect(host!.diagnostics().staleWrites).toBe(0);
+  });
+
+  it("names a point-filtered bake, and each mesh of a model by its own placement", async () => {
+    const cube = meshesIfLoaded("builtin:cube")![0]!;
+    const mesh = (name: string): ModelMesh => ({ name, data: cube.data, surfaces: cube.surfaces });
+    setModelImporter({ load: () => Promise.resolve({ meshes: [mesh("x"), mesh("y"), mesh("z")] }), dispose() {} });
+    try {
+      files["two.glb"] = "two.glb";
+      files["s.scene.json"] = { format: "myco.scene@5", nodes: [camera, node("a", 0,{ mesh: "two.glb" })] };
+      files["s.lightmaps/lightmaps.json"] = bake({ a: { meshes: [{ atlas: 0, scaleOffset: [0.5, 0.5, 0, 0] }, null, { atlas: 1, scaleOffset: [0.5, 0.5, 0.5, 0.5] }] } }, "point");
+      _reloadLightmaps();
+      const world = await start();
+      await loadModel("two.glb", world);
+      await frames(world);
+      const [x, y, z] = rowsOf("a").map((row) => drawn(row));
+      expect([x!.lightmapped, y!.lightmapped, z!.lightmapped]).toEqual([true, false, true]);
+      expect([x!.st, z!.st]).toEqual([[0.5, 0.5, 0, 0], [0.5, 0.5, 0.5, 0.5]]);
+      expect([x!.flags, z!.flags]).toEqual([LIGHTMAP_FLAGS.LIVE | LIGHTMAP_FLAGS.DIRECTIONAL | LIGHTMAP_FLAGS.POINT, LIGHTMAP_FLAGS.LIVE | LIGHTMAP_FLAGS.POINT]);
+    } finally {
+      setModelImporter(null);
+    }
+  });
+
+  it("lightmaps a crossfading renderer's fade twin from the same atlas, every level of it", async () => {
+    const a = node("a", 0) as { components: object[] };
+    a.components.push({ type: "engine.LODGroup", data: { levels: [0.5, 0.1], fade: "crossfade" } });
+    files["s.scene.json"] = { format: "myco.scene@5", nodes: [camera, a] };
+    const world = await start();
+    await frames(world);
+    const row = rowsOf("a")[0]!, b = host!.table(BATCH), batch = host!.table(DRAWABLE).levelBatch[row * 8]!, twin = b.fadeBatch[batch]!;
+    expect(twin).not.toBe(0);
+    expect(b.flags[twin]! & (BATCH_FLAGS.LIGHTMAP | BATCH_FLAGS.FADE)).toBe(BATCH_FLAGS.LIGHTMAP | BATCH_FLAGS.FADE);
+    expect(b.lightmap[twin]).toBe(b.lightmap[batch]);
+    expect(Array.from({ length: 8 }, (_, level) => drawn(row, level).atlas)).toEqual(new Array(8).fill(b.lightmap[batch]));
+    // the twin held the atlas too: both go
+    surface!.release(find("a").getBehavior(MeshRenderer)!);
+    GameObject.destroy(find("a"));
+    await frames(world, 2);
+    expect(live()).toBe(0);
+  });
+
+  it("draws with no texture named until an atlas is whole, and for good when it can't be read, said once", async () => {
+    files["s.lightmaps/light-1.png"] = "data:image/png;base64,AAAA";
+    const world = await start();
+    surface!.sync(world);
+    surface!.render(world);
+    expect([of("a").lightmapped, of("a").light, of("a").direction, of("a").flags]).toEqual([true, 0, 0, LIGHTMAP_FLAGS.LIVE]);
+    await frames(world);
+    expect(of("a").light).not.toBe(0);
+    expect([of("c").lightmapped, of("c").light]).toEqual([true, 0]);
+    expect(warn.mock.calls.filter((w) => String(w[0]).includes("couldn't load the texture"))).toHaveLength(1);
+  });
+
+  it("lets a renderer that moves, is turned off or is destroyed go back, and frees an atlas with its last batch", async () => {
+    const world = await start();
+    await frames(world);
+    const version = of("a").atlas;
+    find("c").transform!.position.x += 1;
+    await frames(world, 2);
+    expect(of("c").lightmapped).toBe(false);
+    expect(live()).toBe(1); // the flat atlas had one renderer
+    find("a").getBehavior(MeshRenderer)!.contributeGI = false;
+    await frames(world, 2);
+    expect([of("a").lightmapped, of("b").lightmapped, of("b").atlas]).toEqual([false, true, version]);
+    const b = find("b");
+    surface!.release(b.getBehavior(MeshRenderer)!); // the engine's own call as a renderer goes
+    GameObject.destroy(b);
+    await frames(world, 2);
+    expect(live()).toBe(0);
+    // a new bake is read afresh: what moved has its lightmap again, from where it stands
+    _reloadLightmaps();
+    await frames(world);
+    expect([of("a").lightmapped, of("c").lightmapped, live()]).toEqual([false, true, 1]);
+    expect(host!.diagnostics().staleWrites).toBe(0);
+  });
+
+  it("names no texture on a new device until it holds the atlases again", async () => {
+    const world = await start();
+    await frames(world);
+    const before = of("a");
+    host!.attachNullDevice();
+    surface!.sync(world);
+    surface!.render(world);
+    expect([of("a").light, of("a").direction, of("a").atlas]).toEqual([0, 0, before.atlas]);
+    await frames(world);
+    expect(of("a")).toEqual(before);
+  });
+
+  it("writes nothing and allocates nothing in a steady frame", async () => {
+    const world = await start();
+    await frames(world, 6);
+    expect([of("a").lightmapped, of("a").light !== 0]).toEqual([true, true]);
+    const marked = vi.spyOn(host!.meshes, "markWritten"), params = vi.spyOn(host!.drawables, "setParams"), alloc = vi.spyOn(host!, "alloc");
+    const frame = (): void => {
+      surface!.sync(world);
+      surface!.render(world);
+    };
+    for (let i = 0; i < 3; i++) frame();
+    expect([marked.mock.calls.filter((c) => c[0] === LIGHTMAP).length, params.mock.calls.length, alloc.mock.calls.length]).toEqual([0, 0, 0]);
+    vi.restoreAllMocks();
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    await tick();
+    expect(await steadyAllocations(/render\/core\/frame\/(lightmapRows|worldRows|materialTextures)\.ts|worldLightmaps\.ts/, frame, { tries: 40 })).toEqual([]);
+  });
+});
