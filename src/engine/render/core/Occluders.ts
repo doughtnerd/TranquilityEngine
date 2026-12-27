@@ -267,9 +267,14 @@ export class Occluders {
     return !this.pending;
   }
 
-  /** Asks the host for the `OCCLUSION` stage this frame (a feed's `prepare`; only while `extraction` is on). */
+  /**
+   * Asks the host for the `OCCLUSION` stage this frame (a feed's `prepare`; only while `extraction` is on). Declarations
+   * are made from then on, where the host's module takes them: the page-side module of a World drawn in a worker
+   * (`CoreBuild` `"page"`) has no occlusion calls (task O1), so nothing is declared there, and the worker's stage,
+   * holding no occluder, hides nothing.
+   */
   request(host: CoreHost): void {
-    this.wanted = true;
+    this.wanted = "occlusion_geometry" in host.memory.call;
     host.requestStages(FRAME_FLAGS.OCCLUSION);
   }
 
