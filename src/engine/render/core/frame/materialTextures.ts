@@ -441,7 +441,6 @@ function readback(width: number, height: number): OffscreenCanvasRenderingContex
 
 /** `source` decoded by the platform and read back through a canvas: exact where it is opaque (see the file's header). */
 async function decodeBitmap(source: ImageBitmapSource): Promise<DecodedImage> {
-  if (typeof createImageBitmap === "undefined") throw new Error("this platform can't decode images (no createImageBitmap)");
   const bitmap = await createImageBitmap(source, BITMAP_OPTIONS);
   try {
     const { width, height } = bitmap;
@@ -468,6 +467,7 @@ const warnRounded = onceWarner({ prefix: "[render] " });
 
 /** The page's decoder (see the file's header). */
 export const decodeOnPage: ImageDecoder = async (texture) => {
+  if (typeof createImageBitmap === "undefined") throw new Error("this platform can't decode images (no createImageBitmap)");
   const bytes = await encodedBytes(texture);
   let refused = "";
   if (bytes !== null && pngHasAlpha(bytes)) {
@@ -480,7 +480,7 @@ export const decodeOnPage: ImageDecoder = async (texture) => {
   const image = await decodeBitmap(bytes !== null ? new Blob([bytes as BlobPart], { type: (typeof texture !== "string" && texture.mimeType) || "" }) : ((texture as TextureInfo).image as ImageBitmapSource));
   if (!opaque(image.data)) {
     const name = nameOf(texture);
-    warnRounded(name, `the texture ${name} has transparency, and its colour there was rounded by its alpha for the core frame: ${refused ? `its PNG couldn't be read as it is (${refused}); a PNG saved without interlacing keeps it` : "a PNG keeps it"}`);
+    warnRounded(name, `the texture ${name} has transparency, and its colour there was rounded by its alpha for the core frame: ${refused ? `its PNG couldn't be read as it is (${refused}); a PNG saved again without interlacing keeps it` : "a PNG keeps it"}`);
   }
   return image;
 };
