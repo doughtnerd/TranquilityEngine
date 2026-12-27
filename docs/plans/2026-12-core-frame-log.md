@@ -1772,6 +1772,16 @@ their own entries above.
   fast-forwarded from `claude/zen-neumann-0c5df7`. **No GPU here** (the owner's rule for cloud sessions): fixture
   runs, browser cases and timed rows collect into a run sheet for the backup laptop at the step's batch.
   **Baseline in the container (4 cores, quiet): cargo workspace 1,287 passed, 0 failed, 3 ignored, 4 min 38 s.**
+- **The container's tools (2026-12-27):** the pinned toolchain, the wasm target and wasm-bindgen 0.2.130 installed;
+  null-device tests 49 / 0; `npm run build:render` 2 min 20 s, `--check` ok. **The modules built on Linux are
+  not the bytes built on the owner's Windows machine from the same sources** (`myco_render.wasm` 2,046,016
+  against 2,052,833 bytes; the crates' symbol hashes differ, as cargo's metadata takes the host): the source
+  and tools hashes are equal and `--check` accepts either. The committed modules were left as they were (no
+  source changed); from the next Rust merge the committed modules are this container's, and a rebuild on the
+  Windows machine will show them as changed without a source change. Agents share one cargo directory
+  (`/tmp/myco-target`, 1.2 GB against 9.4 GB a worktree) and run heavy commands one at a time under a lock.
+- **Step 2 relaunched (2026-12-27):** six agents from `6be42aba5`. Two grants to D8c′ since: R128 (a kind reads
+  the frame's host buffers from `Setup`) and R129 (a crowd's casting agents fed to the shadow plan as movers).
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.
