@@ -38,8 +38,15 @@
 //!   (`raster::LATE`): the geometry pass draws them in a second pass over its targets after the late bins are
 //!   filled, and the colour pass with the rest.
 //!
-//! **What this does not do yet** (the task's report says each): no cluster casts a shadow; the marks are written
-//! and not read back (the streaming's requests).
+//! **Streaming** (task D8b″; `crate::clusters::streaming`). The cuts of both phases mark the groups they drew and
+//! the finer groups they found out of the pool ([`MARKS`]). [`MARKS_PASS`], declared before the tonemap's module (so
+//! after the late kind's cut, whichever frame has one) reads the marks back, at most [`MARKS_IN_FLIGHT`] requests on
+//! their way at once. An answer is handed to the store, which keeps each page's last frame wanted and drawn, and the
+//! cluster page table's `wanted` and `drawn` are written from it in the kind's first run of the frame that finds
+//! the answer. Marks asked for under another `Store::layout` than the store's when they are answered are of other
+//! groups: dropped and counted ([`ClustersEarly::marks_dropped`]), as is an answer that is not the marks' size.
+//!
+//! **What this does not do yet** (the task's report says each): no cluster casts a shadow.
 //!
 //! A frame with no cluster view, no cluster instance or no view with a pixel declares no cull. The limits are
 //! `crate::clusters::plan`'s (views, instances, bins a frame, a view's queues) and are counted there and in the
@@ -51,7 +58,9 @@ use alloc::vec::Vec;
 use render_abi::tables::{
     material_flags, material_surface, mesh_vertex_layout, pass_name, surface_flags,
 };
-use render_device::{buffer_usage, ComputePipelineDesc, Device, ShaderId};
+use render_device::{
+    buffer_usage, ComputePipelineDesc, Device, DeviceError, ReadbackId, ReadbackState, ShaderId,
+};
 use render_shader::geometry::GeometryVariant;
 
 use super::pyramid::{self, Place};
@@ -63,6 +72,7 @@ use crate::clusters::kernels;
 use crate::clusters::layout::*;
 use crate::clusters::plan::{self, Phase, Plan, Tested};
 use crate::clusters::store::{PoolFrame, Store, RECORD_WORDS, TABLE_CLUSTERS, TABLE_GROUPS, TABLE_NODES};
+use crate::clusters::streaming;
 use crate::gpu::Label;
 use crate::graph::spec::{
     Args, Bind, Binding, Dispatch, PassSpec, Readback, Repeat, Source, SpecRun, Step,
@@ -78,6 +88,13 @@ pub const FRAME_PASS: &str = "clustersFrame";
 pub const STORE_PASS: &str = "clustersStore";
 /// The graph pass that copies the pool into the larger one, in a frame that grows it.
 pub const GROW_PASS: &str = "clustersPoolGrow";
+/// The graph pass that reads the frame's marks back (the module's notes, "Streaming").
+pub const MARKS_PASS: &str = "clustersMarks";
+/// The module of the core frame [`MARKS_PASS`] is declared before: every cut of the frame is declared by then.
+pub const MARKS_BEFORE: Pass = Pass::Tonemap;
+/// The requests for the marks on their way at once, at most: an answer takes a frame at least, so one alone would
+/// give marks every other frame at best.
+pub const MARKS_IN_FLIGHT: usize = 2;
 /// The views' blocks (`VIEW_*`), [`VIEW_STRIDE`] bytes apart.
 pub const VIEWS: &str = "clusters.views";
 /// The instances' records (`INSTANCE_*`).
@@ -249,6 +266,12 @@ pub static BIN: PassSpec<'static> = PassSpec {
 
 const SPECS: [&PassSpec<'static>; 3] = [&WALK, &CUT, &BIN];
 
+/// The channel the marks are read back under: one of the cut's own (a spec's channels are sixteen), past the
+/// indices a spec's readbacks take (`graph::spec::READBACKS_MOST`), so the cut's `answers` never takes it.
+fn marks_channel() -> u32 {
+    CUT.channel(0xF)
+}
+
 /// What a view's cull counted, a frame or more ago (`COUNTER_*`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Counted {
@@ -291,6 +314,17 @@ pub struct ClustersEarly {
     counted: [Counted; plan::VIEWS_MOST],
     /// Readbacks of the counters the device dropped or answered short.
     pub readbacks_dropped: u32,
+    /// This frame's [`MARKS_PASS`].
+    marks_pass: PassId,
+    /// The marks asked for and not taken yet, and the store's layout each was asked under.
+    marks_asked: [ReadbackId; MARKS_IN_FLIGHT],
+    marks_layout: [u32; MARKS_IN_FLIGHT],
+    /// The frame of the marks the page rows were last written from.
+    marks_written: u32,
+    /// Marks answered and not taken: asked for under another layout of the store, or not the marks' size.
+    pub marks_dropped: u32,
+    /// Requests for the marks the device had no readback slot for: asked again the frame after.
+    pub marks_refused: u32,
 }
 
 impl ClustersEarly {
@@ -398,6 +432,86 @@ impl ClustersEarly {
             Status::Ok
         } else {
             Status::Device
+        }
+    }
+
+    /// Takes the marks the device has answered, oldest first, into the store; then writes the page rows' `wanted`
+    /// and `drawn` when the store's marks are newer than the rows'. The module's notes, "Streaming".
+    fn take_marks<D: Device>(&mut self, frame: &mut CoreFrame<'_, D>) {
+        let channel = marks_channel();
+        for _ in 0..MARKS_IN_FLIGHT {
+            let Some(answer) = frame.device.readback_next_in(channel, channel) else {
+                break;
+            };
+            let place = self.marks_asked.iter().position(|&id| id == answer.id);
+            let layout = place.map(|place| self.marks_layout[place]);
+            if let Some(place) = place {
+                self.marks_asked[place] = ReadbackId::NULL;
+            }
+            if layout != Some(self.store.layout()) || answer.size as usize != self.store.marks_bytes() {
+                frame.device.readback_cancel(answer.id);
+                self.marks_dropped += 1;
+                continue;
+            }
+            let device = &mut *frame.device;
+            let taken = self
+                .store
+                .marks(answer.frame, |room| device.readback_take(answer.id, room).ok());
+            if taken.is_none() {
+                frame.device.readback_cancel(answer.id);
+                self.marks_dropped += 1;
+            }
+        }
+        let (_, marked) = self.store.marked();
+        if marked != self.marks_written {
+            streaming::publish(&*frame.frame, &self.store);
+            self.marks_written = marked;
+        }
+    }
+
+    /// Asks for the frame's marks: [`MARKS_PASS`]'s work, in an encoder of its own, after the frame's cuts were
+    /// submitted. Nothing while [`MARKS_IN_FLIGHT`] requests are on their way.
+    fn ask_marks<D: Device>(&mut self, frame: &mut CoreFrame<'_, D>) -> Status {
+        let device = &mut *frame.device;
+        let mut free = None;
+        for (place, id) in self.marks_asked.iter_mut().enumerate() {
+            // a request the device dropped gives its place back
+            if !id.is_null() && device.readback_state(*id) == ReadbackState::Gone {
+                *id = ReadbackId::NULL;
+            }
+            if id.is_null() && free.is_none() {
+                free = Some(place);
+            }
+        }
+        let Some(place) = free else {
+            return Status::Ok;
+        };
+        let Ok(encoder) = device.encoder_begin(MARKS_PASS) else {
+            return Status::Device;
+        };
+        let asked = graph::readback(
+            frame.graph,
+            self.marks_pass,
+            MARKS,
+            device,
+            encoder,
+            marks_channel(),
+            frame.frame.settings.frame,
+        );
+        let mut status = Status::Ok;
+        match asked {
+            Ok(Some(id)) => {
+                self.marks_asked[place] = id;
+                self.marks_layout[place] = self.store.layout();
+            }
+            Ok(None) => {}
+            // every readback slot of the device is in use
+            Err(DeviceError::OutOfMemory) => self.marks_refused += 1,
+            Err(_) => status = Status::Device,
+        }
+        match device.submit(encoder) {
+            Ok(()) => status,
+            Err(_) => Status::Device,
         }
     }
 
@@ -622,6 +736,9 @@ impl Kind for ClustersEarly {
             let mut rows = [0u32; plan::VIEWS_MOST];
             return plan::cluster_views(frame, &mut rows);
         }
+        if before == MARKS_BEFORE {
+            return usize::from(Plan::wanted(frame) && self.store.held());
+        }
         if before != Self::BEFORE {
             return 0;
         }
@@ -636,9 +753,21 @@ impl Kind for ClustersEarly {
     }
 
     fn setup(&mut self, before: Pass, setup: &mut Setup<'_>) {
+        if before == MARKS_BEFORE {
+            // the marks of a frame that declared a cull, once every cut that writes them is declared
+            let bytes = self.store.marks_bytes() as u64;
+            if self.culled == Some(setup.frame.settings.frame) && bytes != 0 {
+                let mut pass = setup.graph.add_pass(MARKS_PASS);
+                pass.work(PassWork::Copy)
+                    .readback_at(MARKS, BufferRange::new(0, bytes));
+                self.marks_pass = pass.id();
+            }
+            return;
+        }
         if before != Self::BEFORE {
             return;
         }
+        self.marks_pass = PassId::NONE;
         self.frame_pass = PassId::NONE;
         self.store_pass = PassId::NONE;
         self.grow_pass = PassId::NONE;
@@ -713,6 +842,7 @@ impl Kind for ClustersEarly {
                     }
                 }
             });
+            self.take_marks(frame);
         }
         if run.has(self.grow_pass) {
             let status = self.grow(frame);
@@ -739,6 +869,12 @@ impl Kind for ClustersEarly {
             (&BIN, &mut self.bin),
         ] {
             let this = spec_run.execute(spec, run, frame);
+            if status == Status::Ok {
+                status = this;
+            }
+        }
+        if run.has(self.marks_pass) {
+            let this = self.ask_marks(frame);
             if status == Status::Ok {
                 status = this;
             }

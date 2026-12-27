@@ -35,6 +35,8 @@ pub struct World {
     pub model: usize,
     pub token: u32,
     pub drawable: usize,
+    /// The model's page rows, by page: the coarse level's, then the fine level's.
+    pub pages: [usize; 2],
     /// Whether the geometry pass is flagged `CLUSTERS` in the frames to come.
     pub clusters: bool,
 }
@@ -101,12 +103,14 @@ impl World {
         put!(table, ClusterModel::surfaces, row, 1u16);
         // the coarse level's page (pinned) and the fine level's
         let table = ClusterPage::DESC.id;
+        let mut pages = [0usize; 2];
         for (index, (first_group, group_count, level, pinned)) in
             [(2u32, 1u16, 1u8, true), (0, 2, 0, false)].into_iter().enumerate()
         {
             let page = render_core::scene::try_alloc(&mut core.scene, table);
             assert_ne!(page, 0, "no cluster page row");
             let page = common::row(page);
+            pages[index] = page;
             let mut flags = cluster_page_flags::LIVE | cluster_page_flags::RESIDENT;
             if pinned {
                 flags |= cluster_page_flags::PINNED;
@@ -130,6 +134,7 @@ impl World {
             model: row,
             token: 0,
             drawable: common::row(drawable),
+            pages,
             clusters: true,
         };
         world.flags(drawable_flags::VISIBLE | drawable_flags::CLUSTERED | drawable_flags::OCCLUDABLE);
@@ -163,6 +168,16 @@ impl World {
             common::all_groups(),
             log_rows,
         );
+    }
+
+    /// Page `page`'s `wanted` and `drawn`: the core's columns of its row.
+    pub fn page_frames(&mut self, page: usize) -> [u32; 2] {
+        let core = &mut self.scene.host.core;
+        let (table, row) = (ClusterPage::DESC.id, self.pages[page]);
+        [
+            common::read(core, table, ClusterPage::wanted.index(), row),
+            common::read(core, table, ClusterPage::drawn.index(), row),
+        ]
     }
 
     fn flag_pass(&mut self) {

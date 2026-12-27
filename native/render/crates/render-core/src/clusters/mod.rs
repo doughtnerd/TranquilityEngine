@@ -43,11 +43,17 @@
 //! [`store`] (task D8b″): what the boundary's `cluster_records` and `cluster_page` hand in, as the kernels read it.
 //! It is the early kind's (`passes/kinds/clusters_early.rs`, which declares its buffers and writes them); the
 //! boundary reaches it through [`with_store`], a test with a table of its own through [`store_of`].
+//!
+//! # Streaming
+//!
+//! [`streaming`] (task D8b″): the cuts' marks, read back by the early kind after the frame's last cut, become the
+//! cluster page table's `wanted` and `drawn`, from which the host fetches and evicts pages.
 
 pub mod kernels;
 pub mod layout;
 pub mod plan;
 pub mod store;
+pub mod streaming;
 pub mod twin;
 
 use crate::passes::kinds::{BuiltIn, ClustersEarly};

@@ -2805,8 +2805,10 @@ group, cluster or page the model has not, is refused.
 **The token** is the row's `data`. An instance whose model row's `data` is not the store's token for that row is
 not walked (hidden in its record, counted): a row whose records are not in, or a row freed and made again.
 
-**`cluster_state`'s words**: pools lost (below), pages in the pool, models whose records are in, the pool's
-bytes, the bytes its pages take, a number that steps whenever records or a page come in or leave.
+**`cluster_state`'s words** (nine): pools lost (below), pages in the pool, models whose records are in, the pool's
+bytes, the bytes its pages take, a number that steps whenever records or a page come in or leave; then the frame
+of the latest marks read back (0: none yet), the pages those marks drew and the pages they wanted (Streaming,
+below). A caller with room for fewer words gets the first ones.
 
 **Where the bytes are.** The records are three buffers the graph keeps from frame to frame (`clusters.nodes`,
 `clusters.groups`, `clusters.records`), written by the pass `clustersStore`, which the frame declares whenever the
@@ -2852,3 +2854,26 @@ uncovered.
   early cull keeps back).
 - `clusters.pyramidBefore` is a copy because the graph refuses a pass that names a resource before the pass that
   makes it; it costs a buffer copy of the pyramid's bytes (`w × h × 4 / 3` a view) a frame and as much memory.
+
+**Streaming** (task D8b″). The cuts of a frame, early and late, of every view, mark two bits a group of the scene
+in `clusters.marks`: a group a cluster was **drawn** from, and the finer group a drawn cluster stands for when that
+group's page is not in (**wanted**). The frame's upload clears the marks.
+
+- **The readback.** The pass `clustersMarks` (a copy pass of the early kind, before the tonemap module, so after
+  the frame's last cut) asks for the marks' bytes (`marks_words(groups) × 4`) on the readback channel of the cut's
+  kernel with index 15. At most two requests are in flight; a frame that finds two unanswered asks for none. A
+  device with no slot left refuses the request, which is counted and asked again the next frame.
+- **The answer** comes a frame or more later. An answer asked for under another layout of the store's records
+  (a model's records came in or left since) is dropped and counted: its group indices are not this layout's. An
+  answer taken sets, for every page of the store with a marked group, the frame it was **wanted** in and the frame
+  it was **drawn** in (frame 0 counts as 1: 0 is "never"), and words 6 to 8 of `cluster_state`.
+- **The rows.** The frame after an answer was taken, `ClusterPage.wanted` and `ClusterPage.drawn` of every live
+  page row whose model's `data` is the store's token hold those frames (core-written columns; the host reads them).
+- **The host** (`frame/clusterRows.ts`) hands a model's roots (its coarsest level's pages) whatever the budget, then
+  pages coarsest first while the pages in the core take less than the quality tier's `clusterMemory`, then a page
+  whose row's `wanted` is the latest marks' frame: the pages it depends on first, at most 16 reads of a
+  `ClusterMesh.pageSource` at once. Over the budget it takes out the resident page drawn longest ago that is no
+  root, that no resident page depends on, that the latest marks did not draw, and that has been in more than eight
+  frames (the answer's delay); when there is none, a wanted page is not handed and a warning says so once a budget.
+- The null device runs no kernel: its marks are zeros, read back and answered all the same.
+- In a worker the page-side module has no `cluster_state`: nothing is streamed (W12b).

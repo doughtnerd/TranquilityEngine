@@ -21,11 +21,17 @@
 //!   [`Store::pools_lost`] counts it; the host hands its pages again. The records are words in memory and are
 //!   written to a new buffer whole ([`Store::upload`]).
 //!
+//! - **The streaming marks** a frame's cuts wrote (two bits a group of the scene) come back a frame or more later
+//!   ([`Store::marks`]): the store, which knows each model's pages by group, keeps for each page the last frame it
+//!   was wanted and the last frame it was drawn ([`Store::page_frames`]; `super::streaming` writes them to the
+//!   cluster page table). Marks are of the groups the store held when they were written: [`Store::layout`] steps
+//!   when records come in or leave, and marks from before a step are not taken.
+//!
 //! A block that is not a model's records, a model or a page there is no room for, and bytes there is no room to
 //! keep until the frame are refused, named ([`Refusal`]) and counted ([`Store::refused`]): nothing is taken in part.
 //!
 //! Allocates in [`Store::reserve`], [`Store::records`] and [`Store::page`]: the exports' calls. A frame
-//! ([`Store::upload`], [`Store::upload_pool`], [`Store::model`]) allocates nothing.
+//! ([`Store::upload`], [`Store::upload_pool`], [`Store::model`], [`Store::marks`]) allocates nothing.
 
 use alloc::vec::Vec;
 
@@ -216,6 +222,9 @@ struct Page {
     at: Span,
     /// Its bytes wait for the frame's upload.
     staged: bool,
+    /// The last frame whose marks had one of its groups wanted, and drawn ([`Store::marks`]); 0: never.
+    wanted: u32,
+    drawn: u32,
 }
 
 /// A model whose records are in.
@@ -332,6 +341,13 @@ pub struct Store {
     staged_pages: Vec<Staged>,
     /// Steps whenever records or a page come in or leave.
     version: u32,
+    /// Steps whenever records come in or leave ([`Store::layout`]).
+    layout: u32,
+    /// What the last marks counted, and their frame ([`Store::marked`]).
+    marked: [u32; 2],
+    marks_frame: u32,
+    /// Where marks are read back into: [`Store::marks_bytes`] bytes at least, grown with the records.
+    marks_room: Vec<u8>,
     refused: [u32; REFUSALS],
     last: Option<Refusal>,
     pools_lost: u32,
@@ -353,6 +369,10 @@ impl Default for Store {
             staged: Vec::new(),
             staged_pages: Vec::new(),
             version: 0,
+            layout: 0,
+            marked: [0; 2],
+            marks_frame: 0,
+            marks_room: Vec::new(),
             refused: [0; REFUSALS],
             last: None,
             pools_lost: 0,
@@ -574,6 +594,17 @@ impl Store {
                 words.resize(needed, 0);
             }
         }
+        // the room the marks of this many groups are read back into ([`Store::marks`])
+        let needed = marks_words(self.tables[TABLE_GROUPS].spans.end) * 4;
+        if needed > self.marks_room.len() {
+            if self.marks_room.try_reserve(needed - self.marks_room.len()).is_err() {
+                for (table, span) in spans.iter().enumerate() {
+                    self.tables[table].spans.give(*span);
+                }
+                return self.refuse(Refusal::NoMemory);
+            }
+            self.marks_room.resize(needed, 0);
+        }
         let [n, g, c] = spans;
 
         let out = &mut self.tables[TABLE_NODES].words[n.first as usize * RECORD_WORDS[TABLE_NODES]..]
@@ -635,6 +666,8 @@ impl Store {
                 group_count: page[1],
                 at: Span::default(),
                 staged: false,
+                wanted: 0,
+                drawn: 0,
             });
         }
         for (table, span) in spans.iter().enumerate() {
@@ -649,6 +682,7 @@ impl Store {
         self.entries[row] = entry;
         self.models += 1;
         self.version = self.version.wrapping_add(1);
+        self.layout = self.layout.wrapping_add(1);
         Ok(self.tokens)
     }
 
@@ -673,7 +707,93 @@ impl Store {
         }
         self.models -= 1;
         self.version = self.version.wrapping_add(1);
+        self.layout = self.layout.wrapping_add(1);
         true
+    }
+
+    /// Steps whenever a model's records come in or leave: while it holds, a group of the scene is the same group
+    /// of the same model, so marks read back under one value are of the models that are in under it.
+    pub fn layout(&self) -> u32 {
+        self.layout
+    }
+
+    /// The bytes the scene's streaming marks take, as a cull writes them (`MARK_*`: two bits a group of the scene,
+    /// little-endian words): what a frame reads back of them.
+    pub fn marks_bytes(&self) -> usize {
+        marks_words(self.counts()[TABLE_GROUPS]) * 4
+    }
+
+    /// Takes the streaming marks of frame `frame` (a frame 0 counts as 1: 0 is "never"): `fill` writes them into
+    /// the store's room for them ([`Store::marks_bytes`] bytes) and answers how many bytes it wrote, the rest being
+    /// taken as 0, or `None` when it has none to give: nothing changes then, and `None` is answered. Each page
+    /// with a group drawn is drawn that frame; each page with a group wanted (the finer group of a cluster drawn,
+    /// which is not in the pool) is wanted that frame. Returns how many pages were drawn and how many wanted.
+    /// Marks of another [`Store::layout`] than the store's are of other groups: the caller drops them. Allocates
+    /// nothing.
+    pub fn marks(
+        &mut self,
+        frame: u32,
+        fill: impl FnOnce(&mut [u8]) -> Option<usize>,
+    ) -> Option<[u32; 2]> {
+        let frame = frame.max(1);
+        let bytes = self.marks_bytes().min(self.marks_room.len());
+        let room = &mut self.marks_room[..bytes];
+        let written = fill(room)?.min(bytes);
+        room[written..].fill(0);
+        let room = &self.marks_room[..bytes];
+        // whether any of `count` groups from `first` has mark `which`: whole words where the range covers them
+        let any = |first: u32, count: u32, which: u32| -> bool {
+            let end = first + count;
+            let mut group = first;
+            while group < end {
+                let low = group & 31;
+                let take = (32 - low).min(end - group);
+                let mask = if take == 32 { u32::MAX } else { ((1u32 << take) - 1) << low };
+                let at = mark_word(0, group, which) as usize * 4;
+                let word = room
+                    .get(at..at + 4)
+                    .map_or(0, |four| u32::from_le_bytes([four[0], four[1], four[2], four[3]]));
+                if word & mask != 0 {
+                    return true;
+                }
+                group += take;
+            }
+            false
+        };
+        let mut counted = [0u32; 2];
+        for entry in self.entries.iter_mut().filter(|entry| entry.token != 0) {
+            let base = entry.groups.first;
+            for page in &mut entry.pages {
+                if any(base + page.first_group, page.group_count, MARK_DRAWN) {
+                    page.drawn = frame;
+                    counted[0] += 1;
+                }
+                if any(base + page.first_group, page.group_count, MARK_WANTED) {
+                    page.wanted = frame;
+                    counted[1] += 1;
+                }
+            }
+        }
+        self.marked = counted;
+        self.marks_frame = frame;
+        Some(counted)
+    }
+
+    /// The pages the last marks had drawn and wanted, and the frame those marks were of (0: none yet).
+    pub fn marked(&self) -> ([u32; 2], u32) {
+        (self.marked, self.marks_frame)
+    }
+
+    /// The last frames page `page` of model row `row` was wanted and drawn ([`Store::marks`]; 0: never), when
+    /// `token` is the row's records' token.
+    pub fn page_frames(&self, row: usize, token: u32, page: usize) -> Option<[u32; 2]> {
+        if !self.holds(row, token) {
+            return None;
+        }
+        self.entries[row]
+            .pages
+            .get(page)
+            .map(|page| [page.wanted, page.drawn])
     }
 
     /// Puts page `page` of model row `row` in the pool: `data` is the page's bytes as the model pipeline built them

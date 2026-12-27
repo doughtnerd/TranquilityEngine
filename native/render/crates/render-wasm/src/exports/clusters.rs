@@ -97,17 +97,20 @@ pub extern "C" fn cluster_pool_limit(bytes: u32) -> u32 {
 }
 
 /// The words [`cluster_state`] writes.
-pub const STATE_WORDS: usize = 6;
+pub const STATE_WORDS: usize = 9;
 
 /// `cluster_state(out_ptr, out_len) -> u32` (A0): how many times the pool's bytes were lost (the host hands every
 /// page again when the count steps). With `out_len` of 4 or more, writes at `out_ptr` as many of these
 /// little-endian `u32` words as fit: that count, the pages in the pool, the models whose records are in, the
-/// pool's bytes, the bytes its pages take, and a number that steps whenever records or a page come in or leave. 0
-/// without a core.
+/// pool's bytes, the bytes its pages take, a number that steps whenever records or a page come in or leave; then
+/// the streaming's (task D8b″): the frame (the core's number) of the latest marks the core read back, which the
+/// cluster page table's `wanted` and `drawn` are up to once a core frame has run since (0: none yet), and the
+/// pages those marks had drawn and wanted. 0 without a core.
 #[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub extern "C" fn cluster_state(out_ptr: u32, out_len: u32) -> u32 {
     with(0, |i| {
         with_store(&mut i.core, |store| {
+            let ([drawn, wanted], marks) = store.marked();
             let words: [u32; STATE_WORDS] = [
                 store.pools_lost(),
                 store.pages_in(),
@@ -115,6 +118,9 @@ pub extern "C" fn cluster_state(out_ptr: u32, out_len: u32) -> u32 {
                 store.pool().map_or(0, |pool| pool.bytes as u32),
                 store.pool_used() as u32,
                 store.version(),
+                marks,
+                drawn,
+                wanted,
             ];
             // SAFETY: the boundary's contract (see `bytes`).
             let out = unsafe { bytes_mut(out_ptr, out_len) };

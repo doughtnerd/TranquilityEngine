@@ -768,6 +768,101 @@ fn records_handed_in_before_any_instance_is_seen_wait_in_the_store_s_own_pass() 
     assert!(binds(&world, indirect(&log, GEOMETRY)[0], pool));
 }
 
+/// The readbacks of `buffer` asked for in `log`.
+fn readbacks(log: &DrawLog, buffer: BufferId) -> Vec<render_null::ReadbackRecord> {
+    log.readbacks
+        .iter()
+        .filter(|asked| asked.desc.source == buffer)
+        .copied()
+        .collect()
+}
+
+#[test]
+fn the_marks_are_read_back_after_the_frame_s_last_cut_and_reach_the_store() {
+    let mut kinds = BuiltIn::default();
+    let mut world = World::new(&mut kinds);
+    world.warm(&mut kinds);
+    let log = world.next(&mut kinds);
+
+    // the buffer both cuts mark in, read back whole (three groups: a word of each mark) once the late cut is in
+    let (early_cut, late_cut) = (computes(&log, CUT_LABEL)[0], computes(&log, LATE_CUT_LABEL)[0]);
+    let marks = bound(&world, early_cut, 8);
+    assert_eq!(bound(&world, late_cut, 8), marks);
+    let asked = readbacks(&log, marks);
+    assert_eq!(asked.len(), 1, "one request a frame");
+    assert_eq!((asked[0].desc.offset, asked[0].desc.size), (0, 8));
+    let late_cut_at = log
+        .computes
+        .iter()
+        .position(|pass| pass.label == LATE_CUT_LABEL)
+        .expect("the late cut");
+    assert!(asked[0].computes > late_cut_at, "after the late cut: {asked:?}");
+    assert_eq!(asked[0].passes, log.passes.len() - 2, "before the tonemap and the present: {asked:?}");
+    let frame = asked[0].desc.frame;
+
+    // the frame after asks for its own; the answers come while two at most are on their way, and none is refused
+    let next = readbacks(&world.next(&mut kinds), marks);
+    assert_eq!(next.len(), 1);
+    assert_eq!(next[0].desc.frame, frame + 1);
+    for _ in 0..4 {
+        world.frame(&mut kinds);
+    }
+    let kind = early(&kinds);
+    assert_eq!((kind.marks_dropped, kind.marks_refused), (0, 0));
+    // the store has taken the marks of a frame that is not older than the readback takes (no kernel runs on this
+    // device: nothing is marked)
+    let (counted, of) = store_of(&mut kinds).marked();
+    assert_eq!(counted, [0, 0]);
+    assert!(of > frame && of <= frame + 5, "marks of frame {of}, asked from {frame} on");
+    assert_eq!([world.page_frames(0), world.page_frames(1)], [[0, 0]; 2]);
+}
+
+#[test]
+fn what_the_marks_say_of_a_page_is_written_in_its_row_by_the_next_frame() {
+    let mut kinds = BuiltIn::default();
+    let mut world = World::new(&mut kinds);
+    world.warm(&mut kinds);
+    assert_eq!([world.page_frames(0), world.page_frames(1)], [[0, 0]; 2]);
+    // what a device's cuts would have marked with the fine page out: the coarse group (2) drawn, the group that
+    // refines its cluster (0) wanted. Handed to the store as the readback's answer is
+    let marks: Vec<u8> = le(&[1 << 0, 1 << 2]);
+    let counted = store_of(&mut kinds).marks(1000, |room| {
+        room.copy_from_slice(&marks);
+        Some(marks.len())
+    });
+    assert_eq!(counted, Some([1, 1]));
+    assert_eq!([world.page_frames(0), world.page_frames(1)], [[0, 0]; 2], "not before a frame");
+    world.frame(&mut kinds);
+    assert_eq!(world.page_frames(0), [0, 1000], "the coarse page: drawn");
+    assert_eq!(world.page_frames(1), [1000, 0], "the fine page: wanted");
+    // the frames after keep them: marks with nothing of a page leave its frames
+    for _ in 0..4 {
+        world.frame(&mut kinds);
+    }
+    assert_eq!([world.page_frames(0), world.page_frames(1)], [[0, 1000], [1000, 0]]);
+}
+
+#[test]
+fn marks_asked_for_before_a_model_s_records_changed_are_dropped_and_counted() {
+    let mut kinds = BuiltIn::default();
+    let mut world = World::new(&mut kinds);
+    world.warm(&mut kinds);
+    let before = store_of(&mut kinds).marked().1;
+    assert_eq!(early(&kinds).marks_dropped, 0);
+    // the records handed again: every group is the model's anew, and the marks on their way are of the old ones
+    world.begin();
+    world.hand(&mut kinds);
+    assert_eq!(world.end(&mut kinds), render_core::Status::Ok);
+    for _ in 0..6 {
+        world.frame(&mut kinds);
+    }
+    let dropped = early(&kinds).marks_dropped;
+    assert!((1..=2).contains(&dropped), "the requests on their way then: {dropped}");
+    // and the marks asked for since are taken
+    let after = store_of(&mut kinds).marked().1;
+    assert!(after > before + 2, "marks of frame {after}, of {before} before");
+}
+
 /// Words as the bytes a buffer holds.
 fn le(words: &[u32]) -> Vec<u8> {
     words.iter().flat_map(|word| word.to_le_bytes()).collect()

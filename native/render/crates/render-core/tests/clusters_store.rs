@@ -235,3 +235,72 @@ fn a_page_with_no_model_no_room_or_too_many_bytes_waiting_is_refused_and_counted
     assert_eq!(store.refused(Refusal::StagingFull), 1);
     assert_eq!(store.pages_in(), 2, "a page handed again replaces itself");
 }
+
+/// Marks as a readback answers them: `words` written at the start of the store's room.
+fn answer(words: &[u32]) -> impl FnOnce(&mut [u8]) -> Option<usize> + '_ {
+    move |room| {
+        for (four, word) in room.chunks_exact_mut(4).zip(words) {
+            four.copy_from_slice(&word.to_le_bytes());
+        }
+        Some(words.len() * 4)
+    }
+}
+
+#[test]
+fn the_marks_a_cut_wrote_say_which_pages_were_drawn_and_which_are_wanted() {
+    let mut store = store(4);
+    let block = Model::two_levels(1).block(&PAGES);
+    let other = store.records(1, &block).expect("a model before it");
+    let token = store.records(2, &block).expect("the model");
+    let layout = store.layout();
+    store.page(2, 0, &page()).expect("the coarse page");
+    assert_eq!(store.layout(), layout, "a page in leaves every group where it was");
+    assert_eq!(store.marks_bytes(), 8, "six groups: a word of each mark");
+    assert_eq!(store.marked(), ([0, 0], 0));
+    assert_eq!(store.page_frames(2, token, 0), Some([0, 0]), "never wanted, never drawn");
+
+    // the model's groups are the scene's 3, 4 and 5. Its coarse cluster drawn (group 5) where its error can be
+    // seen: the group that refines it (the scene's 3, in the model's fine page) is wanted
+    let wanted_drawn = [1 << 3, 1 << 5];
+    assert_eq!(store.marks(7, answer(&wanted_drawn)), Some([1, 1]));
+    assert_eq!(store.page_frames(2, token, 0), Some([0, 7]), "the coarse page: drawn");
+    assert_eq!(store.page_frames(2, token, 1), Some([7, 0]), "the fine page: wanted");
+    assert_eq!(store.page_frames(1, other, 0), Some([0, 0]), "the other model's groups are not these");
+    assert_eq!(store.page_frames(1, other, 1), Some([0, 0]));
+    assert_eq!(store.marked(), ([1, 1], 7));
+    assert_eq!(store.page_frames(2, other, 1), None, "not the row's token");
+    assert_eq!(store.page_frames(2, token, 2), None, "past its pages");
+
+    // the fine page in and drawn two frames on (groups 3 and 4): a page keeps the last frame of each
+    store.page(2, 1, &page()).expect("the fine page");
+    assert_eq!(store.marks(9, answer(&[0, 0b11 << 3])), Some([1, 0]));
+    assert_eq!(store.page_frames(2, token, 1), Some([7, 9]));
+    assert_eq!(store.page_frames(2, token, 0), Some([0, 7]), "not drawn in these marks");
+    assert_eq!(store.marked(), ([1, 0], 9));
+
+    // an answer shorter than the marks: what it does not hold is no mark. The other model's group 0 wanted
+    assert_eq!(store.marks(11, answer(&[1])), Some([0, 1]));
+    assert_eq!(store.page_frames(1, other, 1), Some([11, 0]));
+    assert_eq!(store.page_frames(2, token, 1), Some([7, 9]), "the drawn word of frame 9 is not read again");
+
+    // no answer to give: nothing changes
+    assert_eq!(store.marks(12, |_| None), None);
+    assert_eq!(store.marked(), ([0, 1], 11));
+
+    // records that leave or come in move the groups: the layout steps, and the model's frames go with it
+    assert!(store.release(1));
+    assert_ne!(store.layout(), layout);
+    assert_eq!(store.page_frames(1, other, 1), None);
+    let again = store.layout();
+    store.records(1, &block).expect("the model again");
+    assert_ne!(store.layout(), again);
+}
+
+#[test]
+fn marks_of_frame_0_count_as_frame_1_since_0_is_never() {
+    let mut store = store(2);
+    let token = store.records(1, &Model::two_levels(1).block(&PAGES)).expect("the model");
+    assert_eq!(store.marks(0, answer(&[0, 1 << 2])), Some([1, 0]));
+    assert_eq!(store.page_frames(1, token, 0), Some([0, 1]));
+    assert_eq!(store.marked(), ([1, 0], 1));
+}

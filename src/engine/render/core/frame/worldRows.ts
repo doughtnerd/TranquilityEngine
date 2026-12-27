@@ -343,7 +343,9 @@ class WorldRows implements RowWriter {
     const world = this.world;
     if (world === null) return;
     this.lod.write();
-    this.clusters.write(); // (D8b″) the cluster models' rows, records and pages, before the flags that say they draw
+    // (D8b″) the cluster models' rows, records and pages (streamed within the tier's `clusterMemory`, in megabytes),
+    // before the flags that say they draw
+    this.clusters.write(Graphics.tier.clusterMemory * 1024 * 1024);
     const attaches = this.host.deviceAttaches;
     if (attaches !== this.attaches) {
       this.attaches = attaches;
