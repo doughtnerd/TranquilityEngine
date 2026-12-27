@@ -1639,6 +1639,32 @@ their own entries above.
   map draws only the ground block.** Unverified by the coordinator; task C23 looks at it.
 - **Lesson:** after Rust merges, the coordinator's Vitest runs on a stale module until `build:render`: six of
   O1's tests "failed" on the merged tree for that reason alone. Rebuild before judging a merge's tests.
+- **S0g merged (`17290a828`; about 6 human-days, est.). Layout revision 12** (`ABI_VERSION` `0x3ea29ab8`; no
+  new table, record or export; `layouts.md` §13), from an audit of what wave 2 and 3's tasks need:
+  `Material.shader`, `keywords`, `features` (the audit's find: shader, keywords and shading model were not all
+  of a shader's key), `values`, `textures`[8] with samplers; the frame's texture anisotropy and mip bias; the
+  pass record's 35 names and the host's key range in the layout crate; counters (`readbacks_dropped`,
+  `dispatches_refused`, `host_refusals`, `errors_reported`); an indirect flag in the draw log; D24b's occlusion
+  map slot and object-space normal flag (the flag only: its key bit and template line are D3′'s); O1's
+  annotation. The material table is full (32 columns). Left out, with reasons: a per-texture transform,
+  anisotropy as a column, a `setEnabled` export.
+  - **A draw carries its own shader:** `DrawRecord::with_shader(ShaderWords::of_material(…))`, a kind's
+    `shaders()`; the host's `CoreRenderHost.passes` (`frame/hostPasses.ts`: declare, ran, free, setEnabled,
+    buffer), redeclared after a device attaches; `CoreHost.meshFree`.
+  - **Found and fixed by it:** a key the composer refuses had identity 0 and drew with `lit`'s module; it now
+    has no module (skipped, counted).
+  - Its worktree: cargo 1,239 / 0, null 47, Vitest core and guards 593. Goldens and the pinned draw log unchanged.
+  - **Built, unseen on a GPU:** a registered shader's module compiling, a kernel's writes, a full-screen pass's
+    picture. **No browser case:** no public path declares a host pass yet (wave 2's D5a and D6 give the first).
+  - The coordinator after the merge: modules rebuilt (`f441fd9ac`); `worldRows` frees a mesh through
+    `CoreHost.meshFree`; the `featurePasses` cannot-draw row, which nothing said any more, removed. Left: its
+    note that `HostBuffers.test.ts` makes a second `HostBuffers` beside the port's (a stale staging address
+    risk in the test only).
+- **On the merged tree (C23 running beside): tsc clean; Vitest core 582 of 583.** The one failure,
+  `WorkerSurface.test.ts`'s several-streams case (a first number 35 for 28), passes alone 3 of 3: **its third
+  sighting under load, so it has a task, T1 (Opus), with the two other worker cases that failed once under
+  load** (the sampled allocation, the device loss): reproduce under load on purpose, find the cause, fix at
+  the cause, no retries or longer timeouts.
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.

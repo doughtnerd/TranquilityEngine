@@ -283,6 +283,8 @@ review; day figures are estimates):*
   (wave 3) then adds the pyramid on top of it.
 - **C23 (Opus, about 1.5), a report from O1 to check:** with an `LODGroup` in the World the null build draws
   no sun map, and a sun map's casters are a static block's only. Reproduce first; fix at the cause.
+- **T1 (Opus, about 1.5):** three worker tests that fail under load and pass alone (the several-streams case
+  at its third sighting): the cause found and fixed, in the product if an id depends on arrival order.
 - **To wave 3 from this step:** W12b carries occluder declarations in the worker's packet (a World drawn in a
   worker hides nothing until then); the block rows' fade twins read E1's `cellFade` (with D14's dither).
 - **For the owner, not built:** `Graphics.frameStats` occlusion figures (`occlusionTested`, `occlusionCulled`,
