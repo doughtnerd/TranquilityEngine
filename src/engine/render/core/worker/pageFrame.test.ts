@@ -5,6 +5,7 @@
 // the worker, whose `packet_apply` is the same code either way; the packets are then drawn by the worker's own logic
 // (`WorkerCore`, over the null-device build) to show it plans the World from them. Also: a World that grows its tables
 // past their capacity, the pacing byte in every packet, and a steady frame that allocates nothing in the packet path.
+import v8 from "node:v8";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { World } from "../../../core/World";
 import { World as WorldClass } from "../../../core/World";
@@ -45,6 +46,32 @@ function sink(buffers = 2): PacketSink & { pool: ArrayBuffer[] } {
       return pool[at]!;
     },
   };
+}
+
+/**
+ * Runs `sample` with V8's tiers held still, so a heap sample holds what the frames allocate and nothing V8's compilers
+ * do meanwhile. V8 optimises on threads of its own and installs what they finish on this thread at its next check; the
+ * install's bytes (code, its deoptimisation data, the objects of a frame it deoptimises) are sampled under whatever
+ * function runs then. A loaded machine holds those threads back, so a compile started in the warm-up landed inside a
+ * sample (12,200 bytes once, read as the builtin `get length` under `collect`). Here no new optimisation is started
+ * (V8's `--no-maglev` and `--no-turbofan`, which its tiering reads each time it decides), `frame` runs a few times so a
+ * function already marked starts its compile, and every compile under way is finished and installed
+ * (`%FinalizeOptimization`); then `sample`, then V8's flags as they were. What the frames allocate in the tier V8 had
+ * reached is still sampled, in every run, whatever the load.
+ */
+async function withTiersStill<T>(frame: () => void, sample: () => Promise<T>): Promise<T> {
+  v8.setFlagsFromString("--no-maglev");
+  v8.setFlagsFromString("--no-turbofan");
+  try {
+    for (let i = 0; i < 8; i++) frame();
+    v8.setFlagsFromString("--allow-natives-syntax");
+    new Function("%FinalizeOptimization()")();
+    v8.setFlagsFromString("--no-allow-natives-syntax");
+    return await sample();
+  } finally {
+    v8.setFlagsFromString("--maglev");
+    v8.setFlagsFromString("--turbofan");
+  }
 }
 
 /** Two canvas cameras and `n` cubes in a row from `x0` (the shape of `frame/worldRows.test.ts`' scene). */
@@ -225,17 +252,20 @@ describe("the page half of a World drawn in a worker, through the page-side modu
       };
       for (let i = 0; i < 400; i++) frame();
       expect(uploads).toBe(0); // the cubes' mesh went with the first packet; a steady frame carries none
-      // The packet's copy, in one sample: what the builtins `collect` calls allocate for it (a typed array's constructor,
-      // `subarray`: builtins have no script, so their bytes are their own, under their caller's name). One sample, because
-      // an optimised frame elides a view that does not escape, so a later sample would not see one made each frame.
-      // Only the builtins under `collect`: the entries the sample keeps are those whose caller is `packetFeed.ts:collect`.
-      const builtins = await steadyAllocations(/^$|render\/core\/worker\/packetFeed\.ts/, frame, {
-        frames: 200,
-        ignore: /^(?!:[^:]*:[0-9]+ <- packetFeed\.ts:collect:)/,
-      });
+      const { builtins, allocated } = await withTiersStill(frame, async () => ({
+        // The packet's copy, in one sample: what the builtins `collect` calls allocate for it (a typed array's
+        // constructor, `subarray`: builtins have no script, so their bytes are their own, under their caller's name). One
+        // sample, because an optimised frame elides a view that does not escape, so a later sample would not see one
+        // made each frame. Only the builtins under `collect`: the entries the sample keeps are those whose caller is
+        // `packetFeed.ts:collect`.
+        builtins: await steadyAllocations(/^$|render\/core\/worker\/packetFeed\.ts/, frame, {
+          frames: 200,
+          ignore: /^(?!:[^:]*:[0-9]+ <- packetFeed\.ts:collect:)/,
+        }),
+        // The page half's own code, as far as V8 optimised it (as the engine's other zero-allocation tests sample).
+        allocated: await steadyAllocations(/render\/core\/worker\/(packetFeed|pageFrame|pageUploads)\.ts/, frame, { frames: 200, tries: 40 }),
+      }));
       expect(builtins).toEqual([]);
-      // The page half's own code, once optimised (as the engine's other zero-allocation tests sample).
-      const allocated = await steadyAllocations(/render\/core\/worker\/(packetFeed|pageFrame|pageUploads)\.ts/, frame, { frames: 200, tries: 40 });
       expect(allocated).toEqual([]);
       expect(sent).toBe(n); // every frame sent its packet: the copy ran each time
     } finally {
