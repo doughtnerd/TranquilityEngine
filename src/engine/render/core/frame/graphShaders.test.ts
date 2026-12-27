@@ -8,11 +8,13 @@ import { World } from "../../../core/World";
 import { Assets, Engine, GameObject, Material, SceneManager } from "../../../index";
 import { DEFAULT_SLOT, type SurfaceInfo } from "../../../scene/models";
 import { SHADER_GRAPH_TARGETS } from "../../../scene/shaderGraph";
+import { steadyAllocations } from "../../../tests/allocationProfile";
 import { SHADING_MODELS } from "../../feature/slots";
 import { Graphics } from "../../Graphics";
 import { MeshRenderer } from "../../meshRenderer";
 import { MATERIAL, MATERIAL_FLAGS, MATERIAL_SAMPLER, MATERIAL_SURFACE_CUTOUT, MATERIAL_SURFACE_OPAQUE, MATERIAL_SURFACE_TRANSPARENT, STATUS_OK, SURFACE_FLAGS } from "../abi";
 import { coreBuffers } from "../coreBuffers";
+import { HostBuffers } from "../HostBuffers";
 import { CoreSurface } from "./CoreSurface";
 import { registerRowWriter, type CoreFrameContext } from "./hooks";
 import type { MaterialTextureRef } from "./materialResolvers";
@@ -74,9 +76,10 @@ function fakeDom(): HTMLElement {
 class Textures {
   version = 0;
   readonly loaded = new Map<string, number>();
-  readonly asked: string[] = [];
+  /** The images asked for, each by its last use. */
+  readonly asked = new Map<MaterialTextureRef, string>();
   textureId(texture: MaterialTextureRef, usage: string): number {
-    this.asked.push(`${String(texture)} ${usage}`);
+    this.asked.set(texture, usage);
     return this.loaded.get(texture as string) ?? 0;
   }
   release(): void {}
@@ -233,7 +236,7 @@ describe("shader graphs on the core frame", () => {
     expect(before).toMatchObject({ model: "default", keywords: [0, 0], textures: [0, 0, 0, 0, 0, 0, 0, 0] });
     expect(before.flags & SURFACE_FLAGS.CORE_COMPOSES).not.toBe(0);
     expect(shaderRegistry(context.host).refusals()).toBe(0);
-    expect(textures.asked).toContain("tex/a.png color");
+    expect(textures.asked.get("tex/a.png")).toBe("color");
     // the image arrives: at the material's slot 4, with its import settings' sampler
     textures.load("tex/a.png", 77);
     frames(2);
@@ -383,6 +386,46 @@ describe("shader graphs on the core frame", () => {
     expect([...buffers]).toEqual([row(keep).values.buffer]);
     expect(values.floats(keep)[0]).toBe(0); // never taken from under the row that draws
   });
+
+  it("says once, by the material's path, that the core has no buffer for its values, and draws it once there is one", async () => {
+    let refuse = true;
+    const alloc = HostBuffers.prototype.alloc;
+    vi.spyOn(HostBuffers.prototype, "alloc").mockImplementation(function (this: HostBuffers, bytes, usage) {
+      return refuse ? 0 : alloc.call(this, bytes, usage);
+    });
+    const { frames, rows } = await project({ "g/waves.shadergraph.json": WAVES, "m/a.material.json": material({ shader: "g/waves.shadergraph.json" }) }, ["m/a.material.json"]);
+    frames(3);
+    expect(warnings("m/a.material.json")).toEqual([expect.stringContaining("no buffer left")]);
+    refuse = false;
+    // the row waits, as one whose texture is loading: written again when the texture table moves
+    textures.load("tex/a.png", 77);
+    frames(2);
+    expect(row(rows[0]!)).toMatchObject({ values: { bytes: 32 }, textures: [77, 0, 0, 0, 0, 0, 0, 0] });
+    expect(row(rows[0]!).values.buffer).not.toBe(0);
+    expect(row(rows[0]!).shader).toBeGreaterThanOrEqual(FIRST_SHADER_ID);
+  });
+
+  it("allocates nothing in frames in which a renderer's overrides animate a graph's values", async () => {
+    const keyed = { ...WAVES, keywords: [{ name: "WET" }, { name: "LOOK", values: ["A", "B"] }] };
+    const { frames, rows } = await project({ "g/waves.shadergraph.json": keyed, "m/a.material.json": material({ shader: "g/waves.shadergraph.json", keywords: { WET: true, LOOK: "B" }, properties: { Tint: "#ff8040" } }) }, ["m/a.material.json", "m/a.material.json"]);
+    textures.load("tex/a.png", 77);
+    frames(2);
+    // (a colour: a number is boxed as it is read from `source.values`, a record that keeps it unboxed, and so shows here)
+    const tint = [0, 0.5, 1];
+    let n = 0;
+    const animate = (): void => {
+      n++;
+      tint[0] = (n % 100) / 100;
+      for (const { r } of rows) r.setMaterialProperty("Tint", tint);
+      frames(1);
+    };
+    for (let i = 0; i < 200; i++) animate();
+    expect(await steadyAllocations(/graphShaders\.ts|rowImages\.ts/, animate, { tries: 40 })).toEqual([]);
+    const values = watchValues();
+    for (let i = 0; i < 3; i++) animate();
+    expect(values.writes(), "each frame wrote both rows' values").toBe(6);
+    expect(row(rows[0]!).keywords[0]).not.toBe(0);
+  }, 60_000);
 
   it("is taken out with the last surface that draws with it", async () => {
     const { s, rows } = await project({ "g/waves.shadergraph.json": WAVES }, ["g/waves.shadergraph.json"]);
