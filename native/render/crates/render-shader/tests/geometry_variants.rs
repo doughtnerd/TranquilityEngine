@@ -8,7 +8,7 @@ use naga::proc::Layouter;
 use naga::valid::{Capabilities, ValidationFlags, Validator};
 use naga::{AddressSpace, Binding, BuiltIn, Module, ShaderStage, TypeInner};
 use render_shader::geometry::{
-    bind, entry, location, write_instance, GeometryVariant, MaterialValues, ViewValues,
+    bind, entry, location, varying, write_instance, GeometryVariant, MaterialValues, ViewValues,
     INSTANCE_STRIDE, LIBRARY_DEFINE, MATERIAL_BYTES, MATERIAL_TEXTURES, MODULE, SOURCE, TARGETS,
     VIEW_BYTES, VIEW_RECORD_BYTES,
 };
@@ -70,11 +70,11 @@ fn every_variant_composes_and_validates() {
         variant_module(variant);
         count += 1;
     }
-    // Without UV: NORMAL, CUTOUT, TWO_SIDED and VERTEX_COLOR, 2^4 = 16 (no maps). With UV: those four and three maps
-    // free (2^7 = 128), times the normal map's three states (none, green up, green down): 384. 16 + 384 = 400. Each
-    // with the crossfade and without: 800. Each of those with and without the second UV set and the tangents
-    // (task D3′): 3,200.
-    assert_eq!(count, 4 * 2 * (16 + 384));
+    // Without UV: NORMAL, TWO_SIDED and VERTEX_COLOR, 2^3, times the cutout's three states (none, tested, hashed): 24
+    // (no maps). With UV: those and three maps free (24 * 2^3 = 192), times the normal map's four states (none, green
+    // up, green down, object space): 768. 24 + 768 = 792. Each with the crossfade and without, with and without the
+    // second UV set and the tangents (task D3′).
+    assert_eq!(count, 2 * 4 * (24 + 768));
 }
 
 #[test]
@@ -99,8 +99,16 @@ fn a_variant_is_canonical() {
         GeometryVariant::UV | GeometryVariant::NORMAL_MAP | GeometryVariant::NORMAL_MAP_GREEN_DOWN,
     );
     assert!(v.has(GeometryVariant::NORMAL_MAP_GREEN_DOWN));
-    // the eleven bits, and the second UV set and the tangents (task D3′, part A)
-    assert_eq!(GeometryVariant::ALL_BITS, 0x37ff);
+    // an object-space map needs a map and has no green convention; a hashed alpha needs a cutout (task D3′, part B)
+    use GeometryVariant as V;
+    let object = V::new(
+        V::UV | V::NORMAL_MAP | V::NORMAL_MAP_OBJECT_SPACE | V::NORMAL_MAP_GREEN_DOWN | V::ALPHA_HASHED,
+    );
+    assert_eq!(object.bits(), V::UV | V::NORMAL_MAP | V::NORMAL_MAP_OBJECT_SPACE);
+    assert_eq!(V::new(V::UV | V::NORMAL_MAP_OBJECT_SPACE).bits(), V::UV);
+    assert_eq!(V::new(V::NORMAL_MAP | V::NORMAL_MAP_OBJECT_SPACE).bits(), 0, "no UV set, no map");
+    assert!(V::new(V::CUTOUT | V::ALPHA_HASHED).has(V::ALPHA_HASHED));
+    assert_eq!(GeometryVariant::ALL_BITS, 0x7fff);
     // the crossfade stands alone: it needs no other bit and no other bit needs it
     assert!(GeometryVariant::new(GeometryVariant::FADE).has(GeometryVariant::FADE));
     assert_eq!(
@@ -112,35 +120,154 @@ fn a_variant_is_canonical() {
 }
 
 #[test]
-fn the_reserved_bits_have_their_places_and_no_variant_has_one_yet() {
+fn the_bits_once_reserved_have_the_places_kept_for_them() {
     use GeometryVariant as V;
-    // a key keeps sixteen bits for a variant: the eleven it has, four reserved by name, one free (seam S0h)
+    // a key keeps sixteen bits for a variant: the fifteen it has (four of them reserved by seam S0h, filled by task
+    // D3′) and one free
     assert_eq!(V::BITS, 16);
     assert_eq!(
         [V::NORMAL_MAP_OBJECT_SPACE, V::UV2, V::TANGENT, V::ALPHA_HASHED],
         [1 << 11, 1 << 12, 1 << 13, 1 << 14]
     );
-    // UV2 and TANGENT are filled (task D3′, part A): each stands alone, needing no other bit
-    assert_eq!(V::RESERVED, 0xc800);
-    // reserved, not filled: the variant of a reserved bit is the variant without it, so no text and no key moves
+    // reserved, not filled: the variant of the free bit is the variant without it, so no text and no key moves
+    assert_eq!(V::RESERVED, 0x8000);
     let plain = V::new(V::NORMAL | V::UV | V::NORMAL_MAP);
-    for bit in [V::NORMAL_MAP_OBJECT_SPACE, V::ALPHA_HASHED, 1 << 15] {
-        assert_eq!(V::new(plain.bits() | bit), plain);
-    }
+    assert_eq!(V::new(plain.bits() | 1 << 15), plain);
+    // UV2 and TANGENT stand alone, needing no other bit
     for bit in [V::UV2, V::TANGENT] {
         assert!(V::new(bit).has(bit) && V::new(plain.bits() | bit).has(bit));
     }
+    let filled = V::UV2 | V::TANGENT | V::NORMAL_MAP_OBJECT_SPACE | V::ALPHA_HASHED;
     assert_eq!(
-        V::all().count(),
-        4 * 800,
-        "the variants there were, each with and without each stream"
+        V::all().filter(|v| v.bits() & filled == 0).count(),
+        800,
+        "the variants there were before them"
     );
-    assert_eq!(
-        V::all()
-            .filter(|v| v.bits() & (V::UV2 | V::TANGENT) == 0)
-            .count(),
-        800
-    );
+}
+
+/// The locations of the fragment stage's inputs in a composed template.
+fn varyings(module: &Module) -> Vec<u32> {
+    let ep = module.entry_points.iter().find(|ep| ep.stage == ShaderStage::Fragment).unwrap();
+    let mut out = Vec::new();
+    for arg in &ep.function.arguments {
+        if let TypeInner::Struct { members, .. } = &module.types[arg.ty].inner {
+            for m in members {
+                if let Some(Binding::Location { location, .. }) = m.binding {
+                    out.push(location);
+                }
+            }
+        }
+    }
+    out
+}
+
+#[test]
+fn the_object_frame_and_the_hashed_position_ride_their_varyings_within_a_devices_count() {
+    use GeometryVariant as V;
+    let contexts = render_shader::context::contexts_wgsl();
+    let includes: [(&str, &str); 1] = [("composer/contexts", contexts.as_str())];
+    for variant in V::all() {
+        // the worst case: code of its own that writes the own varyings
+        let mut defines = variant.defines().to_vec();
+        defines.extend(["SLOTS", "SLOTS_VERTEX", "SLOTS_SURFACE", "SLOTS_OWN"].map(Define::on));
+        let composed = compose(MODULE, SOURCE, &defines, &includes[..]).unwrap();
+        let module = validated(&format!("{variant:?} with code"), composed.text());
+        let held = varyings(&module);
+        let object = variant.has(V::NORMAL_MAP_OBJECT_SPACE);
+        assert_eq!(held.contains(&varying::OBJECT_X), object, "{variant:?}");
+        assert_eq!(held.contains(&varying::OBJECT_Y), object, "{variant:?}");
+        assert_eq!(held.contains(&varying::HASHED), variant.has(V::ALPHA_HASHED), "{variant:?}");
+        assert!(held.len() <= varying::MOST, "{variant:?}: {held:?}");
+    }
+}
+
+#[test]
+fn the_geometry_and_the_colour_pass_run_one_text_for_a_hashed_cutout() {
+    // A pixel the colour pass kept or cut otherwise than the geometry pass would be a hole (the colour pass tests the
+    // depth Equal): from the struct the vertex stage gives to the surface's last line, both passes' modules hold the
+    // same bytes, the hash of the same varying in them.
+    use GeometryVariant as V;
+    let colour = "#define GEOMETRY_LIBRARY\n#include <geometry>\n";
+    let includes: [(&str, &str); 1] = [(MODULE, SOURCE)];
+    let shared = |text: &str| {
+        let start = text.find("struct VertexOut {").unwrap();
+        let surface = start + text[start..].find("fn evaluate_surface(").unwrap();
+        let end = surface + text[surface..].find("\n}\n").unwrap();
+        text[start..end].to_owned()
+    };
+    for bits in [0, V::UV | V::BASE_COLOUR_MAP, V::UV | V::BASE_COLOUR_MAP | V::FADE | V::NORMAL | V::TWO_SIDED] {
+        let variant = V::new(bits | V::CUTOUT | V::ALPHA_HASHED);
+        let geometry = shared(variant.compose().unwrap().text());
+        let lit = compose("colour", colour, &variant.defines(), &includes[..]).unwrap();
+        assert_eq!(geometry, shared(lit.text()), "{variant:?}");
+        assert_eq!(geometry.matches("out.hashed_position = in.position;").count(), 1);
+        assert_eq!(geometry.matches("hashed_cut(hashed, material.surface.w)").count(), 1);
+        // and a plain cutout has none of it
+        let plain = V::new(bits | V::CUTOUT).compose().unwrap().into_text();
+        assert!(!plain.contains("hashed_"), "{variant:?}");
+    }
+}
+
+#[test]
+fn both_casters_cut_a_hashed_surface_as_the_scene_does() {
+    use GeometryVariant as V;
+    let scene = V::new(V::UV | V::CUTOUT | V::ALPHA_HASHED).compose().unwrap().into_text();
+    // a function's lines without their comments
+    let function = |text: &str, head: &str| {
+        let start = text.find(head).unwrap_or_else(|| panic!("{head}"));
+        text[start..start + text[start..].find("\n}\n").unwrap()].to_owned()
+    };
+    for (name, source, sets) in [
+        (
+            "caster",
+            include_str!("../../../shaders/caster.wgsl"),
+            [&["CUTOUT", "FRAGMENT"][..], &["NORMAL", "CUTOUT", "CLAMP", "FADE", "TURN", "FRAGMENT"][..]],
+        ),
+        (
+            "local_caster",
+            include_str!("../../../shaders/local_caster.wgsl"),
+            [&["CUTOUT", "FRAGMENT"][..], &["NORMAL", "CUTOUT", "FADE", "TURN", "POINT", "OVER", "FRAGMENT"][..]],
+        ),
+    ] {
+        for set in sets {
+            let mut defines: Vec<Define<'_>> = set.iter().map(|n| Define::on(n)).collect();
+            let plain = compose(name, source, &defines, &render_shader::NoIncludes).unwrap().into_text();
+            assert!(!plain.contains("hashed"), "{name} {set:?}: the plain test's text has none of it");
+            defines.push(Define::on("HASHED"));
+            let text = compose(name, source, &defines, &render_shader::NoIncludes).unwrap().into_text();
+            let module = validated(name, &text);
+            assert!(varyings(&module).contains(&varying::HASHED), "{name} {set:?}");
+            for head in ["fn hashed_cell(", "fn hashed_threshold(", "fn hashed_cut("] {
+                assert_eq!(function(&text, head), function(&scene, head), "{name} {head}");
+            }
+            for line in ["    let hashed_width = ", "    let hashed_level = "] {
+                let of = |text: &str| text.lines().find(|l| l.starts_with(line)).map(str::to_owned);
+                assert_eq!(of(&text), of(&scene), "{name}: the same width of a pixel");
+            }
+            assert!(text.contains(".a < hashed_cut(hashed, material.alpha.x)"), "{name} {set:?}");
+        }
+    }
+}
+
+#[test]
+fn a_normal_map_is_read_in_the_frame_the_variant_has() {
+    use GeometryVariant as V;
+    let map = V::NORMAL | V::UV | V::NORMAL_MAP;
+    for (bits, call) in [
+        (map, "normal = perturb_normal(normal, normal_texel"),
+        (map | V::TANGENT, "normal = perturb_normal_mesh(in.normal, in.tangent"),
+        // a mesh with tangents and no normals has no frame of its own
+        (V::UV | V::NORMAL_MAP | V::TANGENT, "normal = perturb_normal(normal, normal_texel"),
+        (map | V::NORMAL_MAP_OBJECT_SPACE, "normal = object_space_normal(normal_texel"),
+        (map | V::TANGENT | V::NORMAL_MAP_OBJECT_SPACE, "normal = object_space_normal(normal_texel"),
+    ] {
+        let text = V::new(bits).compose().unwrap().into_text();
+        assert_eq!(text.matches(call).count(), 1, "{bits:#x}");
+        let frames = ["= perturb_normal(", "= perturb_normal_mesh(", "= object_space_normal("];
+        assert_eq!(frames.iter().map(|f| text.matches(f).count()).sum::<usize>(), 1, "{bits:#x}");
+        // the UV's derivatives are taken only for the frame made of them
+        assert_eq!(text.contains("tbn_uv"), call.contains("perturb_normal(normal"), "{bits:#x}");
+    }
 }
 
 #[test]
@@ -285,9 +412,12 @@ fn the_records_lay_out_as_written() {
     // every variant is bound the whole record; one without the crossfade declares it up to the dither's index
     let (view, span) = struct_layout(&module, "View");
     assert_eq!(span as usize, VIEW_RECORD_BYTES);
-    let plain = variant_module(GeometryVariant::new(
-        GeometryVariant::ALL_BITS & !GeometryVariant::FADE,
-    ));
+    let undithered =
+        GeometryVariant::ALL_BITS & !(GeometryVariant::FADE | GeometryVariant::ALPHA_HASHED);
+    let plain = variant_module(GeometryVariant::new(undithered));
+    // a hashed cutout reads the dither's index as its salt
+    let hashed = variant_module(GeometryVariant::new(undithered | GeometryVariant::ALPHA_HASHED));
+    assert_eq!(struct_layout(&hashed, "View"), struct_layout(&module, "View"));
     let (without, span) = struct_layout(&plain, "View");
     assert_eq!(span as usize, VIEW_BYTES);
     assert_eq!(without[..], view[..without.len()], "the same members first");
@@ -318,7 +448,7 @@ fn the_records_lay_out_as_written() {
     // with code (SLOTS), a shader's view values follow the dither's index (ruling R120): the time, then the size
     let contexts = render_shader::context::contexts_wgsl();
     let includes: [(&str, &str); 1] = [("composer/contexts", contexts.as_str())];
-    let defines = GeometryVariant::new(GeometryVariant::ALL_BITS & !GeometryVariant::FADE)
+    let defines = GeometryVariant::new(undithered)
         .defines()
         .with("SLOTS");
     let composed = compose(MODULE, SOURCE, &defines, &includes[..]).unwrap();

@@ -1791,7 +1791,7 @@ impl LocalShadowsState {
         if generation == 0 || generation > self.generation || !key::bits_are_valid(bits) {
             return false;
         }
-        let mut names = [""; 7];
+        let mut names = [""; 8];
         let count = key::defines(bits, &mut names);
         // the local caster template composed for the names of the bits and the whole key (`shader_key`, the
         // composer's link)
@@ -1922,7 +1922,7 @@ mod tests {
     #[test]
     fn every_variant_of_the_local_caster_resolves() {
         let names = [
-            "NORMAL", "CUTOUT", "FADE", "TURN", "POINT", "OVER", "FRAGMENT",
+            "NORMAL", "CUTOUT", "FADE", "TURN", "HASHED", "POINT", "OVER", "FRAGMENT",
         ];
         for mask in 0..(1u32 << names.len()) {
             let defined: alloc::vec::Vec<&str> = names

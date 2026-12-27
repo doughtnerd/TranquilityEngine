@@ -424,7 +424,7 @@ mod tests {
     #[test]
     fn the_passes_bits_sit_above_the_reserved_variant_bits_and_a_keys_state_is_what_it_was() {
         use super::super::scene::{KEY_COLOUR_BYTES, KEY_MIRRORED, KEY_SPLIT, PASS_KEY_BITS};
-        // the variant keeps sixteen bits: the eleven a variant has and the reserved ones (seam S0h)
+        // the variant keeps sixteen bits: the fifteen a variant has and the free one (seam S0h)
         assert_eq!(VARIANT_BITS, 16);
         assert_eq!(
             [KEY_MIRRORED, KEY_SPLIT, KEY_COLOUR_BYTES],
@@ -434,9 +434,8 @@ mod tests {
         // a full key's state is the bits above the variant, shifted down: what it was with eleven bits below
         let full = scene(3, KEY_MIRRORED | KEY_COLOUR_BYTES | 0x7ff, Of::default());
         assert_eq!((full.state, full.shader.features[WORD_TEMPLATE]), (0b101, 0x7ff));
-        // a reserved bit is no variant's yet: a key asked with one is the key without it (UV2 and TANGENT are filled
-        // since task D3′)
-        let reserved = u32::from(GeometryVariant::NORMAL_MAP_OBJECT_SPACE | GeometryVariant::ALPHA_HASHED);
+        // the free bit is no variant's yet: a key asked with it is the key without it
+        let reserved = u32::from(GeometryVariant::RESERVED);
         let with = scene(3, KEY_SPLIT | reserved | 0b11, Of::default());
         assert_eq!(scene_parts(&with), scene_parts(&scene(3, KEY_SPLIT | 0b11, Of::default())));
     }
@@ -543,16 +542,16 @@ mod tests {
             (
                 "caster",
                 shader::CASTER,
-                &["NORMAL", "CUTOUT", "CLAMP", "FADE", "TURN", "FRAGMENT"][..],
+                &["NORMAL", "CUTOUT", "CLAMP", "FADE", "TURN", "HASHED", "FRAGMENT"][..],
             ),
             (
                 "local_caster",
                 LOCAL,
-                &["NORMAL", "CUTOUT", "FADE", "TURN", "POINT", "OVER", "FRAGMENT"][..],
+                &["NORMAL", "CUTOUT", "FADE", "TURN", "HASHED", "POINT", "OVER", "FRAGMENT"][..],
             ),
         ] {
             for set in 0..1u32 << names.len() {
-                let mut on = [""; 7];
+                let mut on = [""; 8];
                 let mut count = 0;
                 for (at, define) in names.iter().enumerate() {
                     if set & (1 << at) != 0 {
@@ -586,7 +585,7 @@ mod tests {
                 compared += 2;
             }
         }
-        assert_eq!(compared, 2 * (64 + 128));
+        assert_eq!(compared, 2 * (128 + 256));
         // a caster's module key: the pass's text bits alone for the default key
         assert_eq!(caster_module(0b10110, &full, &End), 0b10110);
     }

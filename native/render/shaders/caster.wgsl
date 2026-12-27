@@ -143,6 +143,10 @@ struct VertexOut {
     @location(11) own0: vec4f,
     @location(12) own1: vec4f,
 #endif
+#ifdef HASHED
+    // The object-space position the hashed threshold is made from, as `geometry.wgsl`'s: before any slot moves it.
+    @location(15) hashed_position: vec3f,
+#endif
 }
 
 #ifdef SLOTS
@@ -153,7 +157,8 @@ fn world_tangent(world: mat4x4f, tangent: vec4f) -> vec4f {
     let axes = mat3x3f(world[0].xyz, world[1].xyz, world[2].xyz);
     let turned = axes * tangent.xyz;
     let length2 = dot(turned, turned);
-    return vec4f(select(turned * inverseSqrt(length2), vec3f(0.0), length2 == 0.0), tangent.w);
+    let mirrors = dot(axes[0], cross(axes[1], axes[2])) < 0.0;
+    return vec4f(select(turned * inverseSqrt(length2), vec3f(0.0), length2 == 0.0), select(tangent.w, -tangent.w, mirrors));
 }
 
 #endif
@@ -300,6 +305,9 @@ fn project(in: VertexIn, world: mat4x4f) -> VertexOut {
 #ifdef FADE
     out.fade = fades[in.instance];
 #endif
+#ifdef HASHED
+    out.hashed_position = in.position;
+#endif
     return out;
 }
 
@@ -350,6 +358,34 @@ fn bayer4(p: vec2f) -> f32 {
 }
 #endif
 
+#ifdef HASHED
+// THE HASHED CUTOUT (with CUTOUT; task D3′; the hybrid never defines it): the scene passes' test, `geometry.wgsl`'s
+// three functions word for word (their notes are there), so a hashed surface casts the coverage it shows. A map has
+// no dither index and may be kept from frame to frame, so the salt is 0: its noise holds still.
+fn hashed_cell(position: vec3f, level: f32, salt: u32) -> f32 {
+    let cell = vec3u(vec3i(floor(position * exp2(level) + vec3f(0.3711, 0.5693, 0.2207)))) + vec3u(salt * 2654435769u);
+    let a = cell * 1664525u + 1013904223u;
+    let x1 = a.x + a.y * a.z;
+    let y1 = a.y + a.z * x1;
+    let z1 = a.z + x1 * y1;
+    let b = vec3u(x1, y1, z1) ^ (vec3u(x1, y1, z1) >> vec3u(16u));
+    return f32((b.x + b.y * b.z) >> 8u) / 16777216.0;
+}
+
+fn hashed_threshold(coarse: f32, fine: f32, blend: f32) -> f32 {
+    let x = (1.0 - blend) * coarse + blend * fine;
+    let a = max(min(blend, 1.0 - blend), 0.0001);
+    let low = x * x / (2.0 * a * (1.0 - a));
+    let middle = (x - 0.5 * a) / (1.0 - a);
+    let high = 1.0 - (1.0 - x) * (1.0 - x) / (2.0 * a * (1.0 - a));
+    return clamp(select(select(high, middle, x < 1.0 - a), low, x < a), 0.000001, 1.0);
+}
+
+fn hashed_cut(threshold: f32, cutoff: f32) -> f32 {
+    return select(cutoff + (2.0 * threshold - 1.0) * (1.0 - cutoff), 2.0 * threshold * cutoff, threshold < 0.5);
+}
+#endif
+
 #ifdef FRAGMENT
 @fragment
 #ifdef CLAMP
@@ -367,6 +403,12 @@ fn fragment(in: VertexOut) {
     }
 #endif
 #ifdef CUTOUT
+#ifdef HASHED
+    let hashed_width = max(length(dpdx(in.hashed_position)), length(dpdy(in.hashed_position)));
+    let hashed_level = clamp(-log2(max(hashed_width, 0.00000001)), -24.0, 24.0);
+    let hashed = hashed_threshold(hashed_cell(in.hashed_position, floor(hashed_level), 0u),
+        hashed_cell(in.hashed_position, floor(hashed_level) + 1.0, 0u), fract(hashed_level));
+#endif
 #ifdef SLOTS_SURFACE
     {
         var surface: SurfaceCtx;
@@ -394,13 +436,20 @@ fn fragment(in: VertexOut) {
         //@slot fragment.begin
         //@slot albedoBlock
         //@slot alphaTestCutoff
+#ifdef HASHED
+        cutoff = hashed_cut(hashed, cutoff);
+#endif
         if (surface.alpha < cutoff) {
             discard;
         }
         //@slot fragment.alpha
     }
 #else
+#ifdef HASHED
+    if (textureSample(alpha_texture, alpha_sampler, in.uv).a < hashed_cut(hashed, material.alpha.x)) {
+#else
     if (textureSample(alpha_texture, alpha_sampler, in.uv).a < material.alpha.x) {
+#endif
         discard;
     }
 #endif

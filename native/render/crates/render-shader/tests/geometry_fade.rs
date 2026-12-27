@@ -17,6 +17,9 @@ const FADE_LINES: [&str; 6] = [
     "    if (!fade_keeps(in.position.xy, in.fade, view.dither)) {",
 ];
 
+/// Those of them that name the fade's own varying.
+const OWN_VARYING: [&str; 3] = [FADE_LINES[1], FADE_LINES[2], FADE_LINES[5]];
+
 /// A kind that moves the vertex and tests a coverage of its own: a skinned mesh, a GPU-culled batch.
 const KIND: Hooks = Hooks::NONE
     .with(
@@ -72,10 +75,22 @@ fn texts(variant: GeometryVariant, hooks: &Hooks) -> [(&'static str, String); 2]
 fn only_a_fading_variant_has_the_crossfade_in_both_scene_passes() {
     for variant in GeometryVariant::all() {
         let fades = variant.has(GeometryVariant::FADE);
+        // with an object-space normal map the fade rides the normal matrix's spare number, not a varying of its own
+        let packed = variant.has(GeometryVariant::NORMAL_MAP_OBJECT_SPACE);
         for (pass, text) in texts(variant, &Hooks::NONE) {
             for line in FADE_LINES {
-                assert_eq!(text.contains(line), fades, "{pass} {variant:?}: `{line}`");
+                let wanted = if line.contains("dither: u32") {
+                    fades || variant.has(GeometryVariant::ALPHA_HASHED)
+                } else {
+                    fades && !(packed && OWN_VARYING.contains(&line))
+                };
+                assert_eq!(text.contains(line), wanted, "{pass} {variant:?}: `{line}`");
             }
+            assert_eq!(
+                text.contains("    if (!fade_keeps(in.position.xy, in.object_y.w, view.dither)) {"),
+                fades && packed,
+                "{pass} {variant:?}"
+            );
             assert_eq!(text.contains("fn bayer4("), fades, "{pass} {variant:?}");
             assert!(!text.contains("#ifdef"), "{pass} {variant:?}: a directive left");
         }
@@ -90,7 +105,8 @@ fn a_fading_draw_of_a_kind_has_the_kinds_chunks_and_the_crossfade_in_one_module(
         V::FADE,
         V::FADE | V::NORMAL,
         V::FADE | V::NORMAL | V::UV | V::CUTOUT | V::BASE_COLOUR_MAP,
-        V::ALL_BITS,
+        // a kind with varyings of its own has no object-space normal map (its matrix rides the kinds' locations)
+        V::ALL_BITS & !V::NORMAL_MAP_OBJECT_SPACE,
     ] {
         let variant = V::new(bits);
         for (pass, text) in texts(variant, &KIND) {

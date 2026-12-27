@@ -226,6 +226,8 @@ pub struct CasterTables<'a> {
     pub material_texture: &'a [u32],
     /// The UV set's rotation, radians.
     pub material_rotation: &'a [f32],
+    /// `surface_flags`: whether a cutout's threshold is hashed.
+    pub material_surface_flags: &'a [u16],
     /// The rows' shader words.
     pub material_shader: MaterialShader<'a>,
     /// The casters' instance streams: an entry's world matrix.
@@ -264,6 +266,7 @@ pub fn caster_tables(rows: &CasterRows) -> CasterTables<'_> {
             material_flags: materials.column(Material::flags),
             material_texture: materials.column(Material::base_color_texture),
             material_rotation: materials.column(Material::uv_rotation),
+            material_surface_flags: materials.column(Material::surface_flags),
             material_shader: MaterialShader::of(materials),
             inst_world: instances.column(Instance::inst_world),
         }

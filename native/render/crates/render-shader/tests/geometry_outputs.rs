@@ -52,8 +52,11 @@ fn split_top(text: &str, at: u8) -> Vec<&str> {
     let mut start = 0;
     for (i, b) in text.bytes().enumerate() {
         match b {
-            b'(' | b'<' | b'[' => depth += 1,
-            b')' | b'>' | b']' => depth -= 1,
+            b'(' | b'[' => depth += 1,
+            b')' | b']' => depth -= 1,
+            // a type's, among parameters; in statements they compare and shift
+            b'<' if at == b',' => depth += 1,
+            b'>' if at == b',' => depth -= 1,
             _ if b == at && depth == 0 => {
                 out.push(&text[start..i]);
                 start = i + 1;
@@ -487,6 +490,235 @@ fn a_normal_map_tilts_the_normal_through_babylons_cotangent_frame() {
         ],
     );
     assert_close(&got, &normal, 1e-6, "flat texel");
+}
+
+#[test]
+fn the_meshs_own_frame_tilts_the_normal_as_mikktspace_does_and_as_the_derivatives_frame_does() {
+    // A wall facing the viewer at -Z in the left-handed world, u along +X and v along +Y (up). MikkTSpace's frame of
+    // it: the bitangent is cross(normal, tangent) times the handedness and runs along +v, so the handedness is -1
+    // (a file's +1, turned round by the import's mirror: `models/rig.ts`, `meshTangents`).
+    let normal = [0.0, 0.0, -1.0];
+    let tangent = [1.0, 0.0, 0.0];
+    let handedness = -1.0;
+    let bitangent = scale(cross(normal, tangent), handedness);
+    assert_eq!(bitangent, [0.0, 1.0, 0.0]);
+    // what each side's viewer sees of a step right and a step up, and the UV's (turned round on the back face, as
+    // `evaluate_surface` turns it)
+    let sides = [
+        ([0.01, 0.0, 0.0], [0.01, 0.0], [0.0, 0.01]),
+        ([-0.01, 0.0, 0.0], [0.01, 0.0], [0.0, -0.01]),
+    ];
+    for (texel, strength) in [([0.6, 0.5, 0.9], 1.0), ([0.5, 0.8, 0.9], 0.5), ([0.3, 0.7, 0.8], 2.0)] {
+        let mapped = [
+            (texel[0] * 2.0 - 1.0) * strength,
+            (texel[1] * 2.0 - 1.0) * strength,
+            texel[2] * 2.0 - 1.0,
+        ];
+        let want = normalize(add(
+            add(scale(tangent, mapped[0]), scale(bitangent, mapped[1])),
+            scale(normal, mapped[2]),
+        ));
+        let got = eval(
+            "perturb_normal_mesh",
+            &[
+                v3(to32(normal)),
+                v4([1.0, 0.0, 0.0, handedness as f32]),
+                v3(to32(texel)),
+                f(strength as f32),
+            ],
+        );
+        assert_close(&got, &want, 1e-6, "the mesh's frame");
+        for (dp1, duv1, duv2) in sides {
+            let derived = eval(
+                "perturb_normal",
+                &[
+                    v3(to32(normal)),
+                    v3(to32(texel)),
+                    f(strength as f32),
+                    v3(to32(dp1)),
+                    v3([0.0, 0.01, 0.0]),
+                    v2(duv1),
+                    v2(duv2),
+                    v2([-1.0, -1.0]),
+                ],
+            );
+            assert_close(&derived, &want, 1e-5, "the derivatives' frame, from either side");
+        }
+    }
+    // interpolated vectors are used as they come: shorter ones weigh less against the map's z of the vertex normal
+    let (short_n, short_t) = ([0.0, 0.3, -0.8], [0.7, 0.1, 0.0]);
+    let b = scale(cross(short_n, short_t), 1.0);
+    let want = normalize(add(add(scale(short_t, 0.2), scale(b, -0.4)), scale(short_n, 0.6)));
+    let got = eval(
+        "perturb_normal_mesh",
+        &[v3(to32(short_n)), v4([0.7, 0.1, 0.0, 1.0]), v3([0.6, 0.3, 0.8]), f(1.0)],
+    );
+    assert_close(&got, &want, 1e-6, "MikkTSpace's interpolated frame");
+    // a zero tangent leaves the vertex normal
+    let got = eval(
+        "perturb_normal_mesh",
+        &[v3(to32(normal)), v4([0.0, 0.0, 0.0, 1.0]), v3([0.9, 0.2, 0.7]), f(1.0)],
+    );
+    assert_close(&got, &normal, 1e-6, "a zero tangent");
+}
+
+#[test]
+fn a_mirroring_instance_turns_the_tangents_handedness_so_the_bitangent_still_runs_along_v() {
+    // P = u T + v B on the surface; the instance's matrix takes the bitangent as any vector of the surface.
+    let normal = [0.0, 0.0, -1.0];
+    let tangent = [1.0, 0.0, 0.0, -1.0f32];
+    for scales in [[2.0, 3.0, 0.5], [-2.0, 3.0, 0.5], [1.0, 1.0, -1.0], [-1.0, -1.0, 1.0]] {
+        let world = trs(0.7, scales, [1.0, 2.0, 3.0]);
+        let along = |v: [f64; 3]| {
+            let t = transform(&world, [v[0], v[1], v[2], 0.0]);
+            normalize([t[0], t[1], t[2]])
+        };
+        let t = eval("world_tangent", &[m4(&world), v4(tangent)]);
+        assert_close(&t[..3], &along([1.0, 0.0, 0.0]), 1e-6, "the tangent's direction");
+        let n = eval("world_normal", &[m4(&world), v3(to32(normal))]);
+        let b = scale(cross([n[0], n[1], n[2]], [t[0], t[1], t[2]]), t[3]);
+        assert_close(&b, &along([0.0, 1.0, 0.0]), 1e-6, &format!("+v under {scales:?}"));
+    }
+}
+
+#[test]
+fn an_object_space_normal_map_is_turned_to_the_world_as_a_vertex_normal_is() {
+    // Babylon: bumpFragment's OBJECTSPACE_NORMALMAP, `normalize(mat3(normalMatrix) * (texel * 2 - 1))`; the oracle is
+    // the inverse transpose by its definition: the normal of a plane carried by the matrix (each axis over its squared
+    // length, for orthogonal axes).
+    for scales in [[1.0, 1.0, 1.0], [2.0, 1.0, 0.5], [-1.0, 1.0, 1.0], [-2.0, -3.0, -0.25]] {
+        let world = trs(0.6, scales, [5.0, 6.0, 7.0]);
+        let frame = eval("object_frame", &[m4(&world)]);
+        let part = |at: usize| v4([frame[at] as f32, frame[at + 1] as f32, frame[at + 2] as f32, frame[at + 3] as f32]);
+        for held in [[0.0, 0.0, -1.0], [0.6, 0.0, 0.8], [-0.48, 0.64, 0.6]] {
+            let texel = held.map(|x: f64| x * 0.5 + 0.5);
+            let got = eval("object_space_normal", &[v3(to32(texel)), part(0), part(4)]);
+            let mut want = [0.0; 3];
+            for axis in 0..3 {
+                let column = [world[axis * 4], world[axis * 4 + 1], world[axis * 4 + 2]];
+                want = add(want, scale(column, held[axis] / dot(column, column)));
+            }
+            assert_close(&got, &normalize(want), 1e-5, &format!("{held:?} under {scales:?}"));
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The hashed cutout (ALPHA_HASHED).
+
+/// The oracle of `hashed_cell`: PCG3D as its paper writes it (Jarzynski and Olano, JCGT 9(3), 2020: a multiply-add of
+/// each word, two rounds of each word taking the product of the others, a fold between them), of the cell of a grid
+/// of 2^level cells a unit, moved by the template's part of a cell.
+fn pcg3d_cell(position: [f32; 3], level: i32, salt: u32) -> f64 {
+    let offset = [0.3711f32, 0.5693, 0.2207];
+    let mut v = [0u32; 3];
+    for i in 0..3 {
+        let cell = (position[i] * 2f32.powi(level) + offset[i]).floor() as i32 as u32;
+        v[i] = cell.wrapping_add(salt.wrapping_mul(0x9E37_79B9));
+        v[i] = v[i].wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+    }
+    for round in 0..2 {
+        for i in 0..3 {
+            v[i] = v[i].wrapping_add(v[(i + 1) % 3].wrapping_mul(v[(i + 2) % 3]));
+        }
+        if round == 0 {
+            v = v.map(|w| w ^ (w >> 16));
+        }
+    }
+    f64::from(v[0] >> 8) / 16_777_216.0
+}
+
+/// The oracle of `hashed_threshold`: the share of blends no greater than this one, for two uniform values blended by
+/// `t` (the area under x of the sum of two uniforms of widths `1 - t` and `t`).
+fn uniform_blend(coarse: f64, fine: f64, t: f64) -> f64 {
+    let x = coarse * (1.0 - t) + fine * t;
+    let a = t.min(1.0 - t).max(0.0001);
+    let area = |d: f64| if d > 0.0 { d * d / 2.0 } else { 0.0 };
+    ((area(x) - area(x - a) - area(x - (1.0 - a)) + area(x - 1.0)) / (a * (1.0 - a))).clamp(0.000001, 1.0)
+}
+
+#[test]
+fn the_hashed_threshold_is_a_hash_of_the_object_space_cell_and_uniform() {
+    let mut points = Vec::new();
+    for i in 0..12u32 {
+        let at = |k: u32| (pcg3d_cell([i as f32, k as f32, 0.5], 0, 7) as f32 - 0.5) * 40.0;
+        points.push([at(1), at(2), at(3)]);
+    }
+    // round coordinates and negative ones: a card at z = 0, a cube's faces
+    points.extend([[0.0, 0.0, 0.0], [0.25, -0.5, 0.0], [-1.0, -1.0, 0.5], [0.123, 0.5, -0.5]]);
+    for &p in &points {
+        for (level, salt) in [(-2, 0), (0, 0), (7, 0), (7, 5), (10, 15)] {
+            let got = eval("hashed_cell", &[v3(p), f(level as f32), u(salt)]);
+            assert_eq!(got, [pcg3d_cell(p, level, salt)], "{p:?} level {level} salt {salt}: to the bit");
+        }
+    }
+    for (coarse, fine) in [(0.1f32, 0.9f32), (0.5, 0.5), (0.02, 0.01), (0.97, 0.99), (0.0, 0.0)] {
+        for blend in [0.0f32, 0.1, 0.5, 0.75, 0.999] {
+            let got = eval("hashed_threshold", &[f(coarse), f(fine), f(blend)]);
+            let want = uniform_blend(coarse.into(), fine.into(), blend.into());
+            assert_close(&got, &[want], 2e-3, &format!("{coarse} and {fine} by {blend}"));
+        }
+    }
+    // the values the shader's functions were just shown to give, over many cells: uniform at every blend, so a pixel
+    // of alpha a stays with chance a (a tenth of them in each tenth, within 1%)
+    for blend in [0.0, 0.3, 0.5, 0.9] {
+        let mut tenths = [0u32; 10];
+        let side = 200;
+        for x in 0..side {
+            for y in 0..side {
+                let p = [x as f32 / 64.0, y as f32 / 64.0, 0.0];
+                let h = uniform_blend(pcg3d_cell(p, 6, 0), pcg3d_cell([p[0] * 2.0, p[1] * 2.0, 0.0], 7, 0), blend);
+                tenths[((h * 10.0) as usize).min(9)] += 1;
+            }
+        }
+        for count in tenths {
+            let share = f64::from(count) / f64::from(side * side);
+            assert!((share - 0.1).abs() < 0.01, "blend {blend}: {tenths:?}");
+        }
+    }
+}
+
+#[test]
+fn the_hash_holds_still_on_the_surface_and_across_a_levels_change() {
+    // Within a cell the value is one value: what a pixel reads does not change as the surface moves under it by less
+    // than a cell, or the object moves in the world (the position is the object's own).
+    let p = [0.5f32, 0.25, 0.0];
+    let near = [p[0] + 0.0005, p[1] - 0.0004, p[2]];
+    let at = |p: [f32; 3], level: f32, salt: u32| eval("hashed_cell", &[v3(p), f(level), u(salt)])[0];
+    assert_eq!(at(p, 7.0, 0), at(near, 7.0, 0));
+    assert_ne!(at(p, 7.0, 0), at([p[0] + 1.0 / 128.0, p[1], p[2]], 7.0, 0), "the next cell");
+    assert_ne!(at(p, 7.0, 0), at(p, 7.0, 1), "the view's dither index salts it");
+    // the last bit of a flat card's interpolated coordinate does not choose its cell, at any level
+    for z in [0.0f32, 0.5, 1.0] {
+        for level in 0..12 {
+            for off in [-6e-8f32, 6e-8] {
+                assert_eq!(at([0.3, 0.2, z], level as f32, 0), at([0.3, 0.2, z + off], level as f32, 0), "z {z} level {level}");
+            }
+        }
+    }
+    // coming nearer, the blend's end at one level is its start at the next: no pop
+    let levels = [at(p, 6.0, 0), at(p, 7.0, 0), at(p, 8.0, 0)].map(|x| x as f32);
+    let end = eval("hashed_threshold", &[f(levels[0]), f(levels[1]), f(0.9999)]);
+    let start = eval("hashed_threshold", &[f(levels[1]), f(levels[2]), f(0.0001)]);
+    assert_close(&end, &start, 1e-3, "across a level");
+}
+
+#[test]
+fn a_hashed_cutout_is_centred_on_the_cutoff() {
+    // `render/hashedAlpha.ts`, `mycoHashedCut`: half the thresholds below the cutoff, half above; alpha 1 always
+    // stays, alpha 0 never
+    for cutoff in [0.1f32, 0.4, 0.5, 0.9] {
+        let cut = |h: f32| eval("hashed_cut", &[f(h), f(cutoff)])[0];
+        assert_close(&[cut(0.5)], &[cutoff.into()], 1e-6, "the middle");
+        assert_close(&[cut(0.25)], &[f64::from(cutoff) / 2.0], 1e-6, "a quarter");
+        assert_close(&[cut(0.75)], &[(1.0 + f64::from(cutoff)) / 2.0], 1e-6, "three quarters");
+        let keeps = |alpha: f32, h: f32| eval("cutout_keeps", &[f(alpha), f(cut(h) as f32)]) == [1.0];
+        for h in [0.000001f32, 0.3, 0.5, 0.8, 1.0] {
+            assert!(keeps(1.0, h), "a solid pixel, {h}");
+            assert!(!keeps(0.0, h), "an empty one, {h}");
+            assert_eq!(keeps(cutoff, h), h <= 0.5, "one at the cutoff, {h}");
+        }
+    }
 }
 
 #[test]

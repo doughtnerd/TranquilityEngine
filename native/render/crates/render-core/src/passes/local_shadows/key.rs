@@ -4,8 +4,8 @@
 //! an `Rgba16Float` target) and [`OVER`] (with `POINT`: a face's movers drawn over its restored still casters, the
 //! shader's `OVER`, which reads the face's cache layer). Pure: no table, no device.
 //!
-//! **A key's local value** (`keys::Pass::LocalShadows`' range): the caster's eleven bits in its own order
-//! ([`super::caster::encode`], the text's bits lowest) and its three reserved places (seam S0h), [`POINT`] and
+//! **A key's local value** (`keys::Pass::LocalShadows`' range): the caster's twelve bits in its own order
+//! ([`super::caster::encode`]) and its two reserved places (seam S0h), [`POINT`] and
 //! [`OVER`] above them at bits 14 and 15 (moved once, from 11 and 12, with that reservation), then the generation
 //! of the pass's layouts from [`GENERATION_SHIFT`]. A key's module is the caster's module bits and these two
 //! ([`module_of`]).
@@ -51,13 +51,14 @@ pub(super) fn has_fragment(bits: u32) -> bool {
 }
 
 /// The shader's names `bits` defines, into `out`; how many.
-pub(super) fn defines(bits: u32, out: &mut [&'static str; 7]) -> usize {
+pub(super) fn defines(bits: u32, out: &mut [&'static str; 8]) -> usize {
     let mut count = 0;
     for (bit, name) in [
         (caster_key::NORMAL, "NORMAL"),
         (caster_key::CUTOUT, "CUTOUT"),
         (caster_key::FADE, "FADE"),
         (caster::TURN, "TURN"),
+        (caster::HASHED, "HASHED"),
         (POINT, "POINT"),
         (OVER, "OVER"),
     ] {
@@ -113,7 +114,12 @@ mod tests {
 
     #[test]
     fn a_point_face_and_its_over_variant_are_their_own_modules_with_a_fragment_stage() {
-        let mut names = [""; 7];
+        let mut names = [""; 8];
+        let hashed = caster_key::CUTOUT | caster_key::UV | caster::HASHED;
+        let count = defines(hashed | POINT, &mut names);
+        assert_eq!(&names[..count], &["CUTOUT", "HASHED", "POINT", "FRAGMENT"]);
+        assert_ne!(module_of(encode(hashed)), module_of(encode(hashed & !caster::HASHED)));
+        assert_ne!(module_of(encode(hashed)), module_of(encode(hashed & !caster::HASHED | POINT)));
         let count = defines(caster_key::NORMAL, &mut names);
         assert_eq!(
             &names[..count],

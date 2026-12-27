@@ -62,11 +62,12 @@ fn code_digest(texts: &[(GeometryVariant, String)]) -> u64 {
 }
 
 /// The variants the goldens were pinned over: every one without the crossfade and without the second UV set and the
-/// tangents (streams the template reads since task D3′; a variant with neither composes to the bytes it did).
+/// tangents (streams the template reads since task D3′), an object-space normal map and a hashed cutout (that task's
+/// too); a variant with none of them composes to the bytes it did.
 fn pinned_variants() -> impl Iterator<Item = GeometryVariant> {
-    GeometryVariant::all().filter(|v| {
-        v.bits() & (GeometryVariant::FADE | GeometryVariant::UV2 | GeometryVariant::TANGENT) == 0
-    })
+    use GeometryVariant as V;
+    let since = V::FADE | V::UV2 | V::TANGENT | V::NORMAL_MAP_OBJECT_SPACE | V::ALPHA_HASHED;
+    GeometryVariant::all().filter(move |v| v.bits() & since == 0)
 }
 
 fn geometry_texts() -> Vec<(GeometryVariant, String)> {
@@ -208,7 +209,8 @@ fn spread() -> Vec<GeometryVariant> {
         V::TWO_SIDED,
         V::VERTEX_COLOR,
         V::NORMAL | V::UV | V::MAPS | V::NORMAL_MAP_GREEN_DOWN,
-        V::ALL_BITS,
+        // a kind with varyings of its own has no object-space normal map (its matrix rides the kinds' locations)
+        V::ALL_BITS & !V::NORMAL_MAP_OBJECT_SPACE,
     ]
     .into_iter()
     .map(V::new)

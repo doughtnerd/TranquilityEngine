@@ -209,10 +209,11 @@ mod tests {
 
     const LOCAL_CASTER: &str = include_str!("../../../../shaders/local_caster.wgsl");
 
-    /// Pinned before the kinds' hooks: `resolve` of the cascades' caster for every subset of its `#ifdef` names.
-    const CASTER_DIGEST: u64 = 0xac0e_7898_d527_ae11;
+    /// The text pinned before the kinds' hooks: `resolve` of the cascades' caster for every subset of its `#ifdef`
+    /// names. (Taken again over the lines that are not empty, from the same sources, before `HASHED` was filled.)
+    const CASTER_DIGEST: u64 = 0xc3e3_6e8e_fbf6_559d;
     /// The same for the local lights' caster.
-    const LOCAL_CASTER_DIGEST: u64 = 0xecb5_533a_0e1f_8f15;
+    const LOCAL_CASTER_DIGEST: u64 = 0x46c0_a3e4_67f5_8605;
 
     /// The names of `text`'s `#ifdef` lines that are not a kind's hooks nor the composer's slots' (neither holds by
     /// being defined here), sorted, once each. A name whose `#ifdef` lines are all inside the first branch of a
@@ -244,10 +245,15 @@ mod tests {
         names
     }
 
-    /// FNV-1a 64 over `resolve(text, subset)` for every subset of its names in increasing mask order; a `None` is the
-    /// byte 0xff.
+    /// The core frame's own names, which no hybrid key defines, filled since the pins: left out of the subsets.
+    const FILLED_SINCE: [&str; 1] = ["HASHED"];
+
+    /// FNV-1a 64 over the lines of `resolve(text, subset)` that are not empty (a conditional added since leaves empty
+    /// lines in the hybrid's text, nothing else) for every subset of its names but [`FILLED_SINCE`]'s, in increasing
+    /// mask order; a `None` is the byte 0xff.
     fn digest_of_every_subset(text: &str) -> u64 {
-        let names = ifdef_names(text);
+        let mut names = ifdef_names(text);
+        names.retain(|name| !FILLED_SINCE.contains(name));
         assert!(names.len() <= 10, "{names:?}");
         let mut bytes = Vec::new();
         for mask in 0u32..(1 << names.len()) {
@@ -258,7 +264,12 @@ mod tests {
                 .map(|(_, name)| *name)
                 .collect();
             match resolve(text, &subset) {
-                Some(out) => bytes.extend_from_slice(out.as_bytes()),
+                Some(out) => {
+                    for line in filled_lines(&out) {
+                        bytes.extend_from_slice(line.as_bytes());
+                        bytes.push(b'\n');
+                    }
+                }
                 None => bytes.push(0xff),
             }
         }
