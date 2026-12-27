@@ -309,6 +309,8 @@ describe("shader graphs on the core frame", () => {
       [MATERIAL_SURFACE_CUTOUT, CASTS],
     ]);
     expect(rows.every((r) => row(r).shader >= FIRST_SHADER_ID)).toBe(true);
+    // a row its resolver made blended is said once, as the writer's own blended rows are: neither scene pass plans it
+    expect(warnings("transparent and transmissive materials")).toHaveLength(1);
   });
 
   it("registers a graph of every surface target with its shading model, and says by name what is not drawn yet", async () => {

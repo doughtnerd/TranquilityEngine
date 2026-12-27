@@ -573,6 +573,15 @@ describe("the core frame's material rows (task C15's host half)", () => {
     expect(other.handles).toHaveLength(2);
   });
 
+  it("says a model surface's normal map holds object-space normals where the surface says so (an HLOD proxy's baked atlas)", async () => {
+    register();
+    const r = run(["", ""], [{ ...DEFAULT_SLOT, normalMapSpace: "object" }, DEFAULT_SLOT]);
+    const world = World.require();
+    const s = await start(world);
+    await settle(s, world);
+    expect(r.handles.map((h) => columns(h).surfaceFlags)).toEqual([SURFACE_FLAGS.CORE_COMPOSES | SURFACE_FLAGS.NORMAL_MAP_OBJECT_SPACE, SURFACE_FLAGS.CORE_COMPOSES]);
+  });
+
   it("writes the shader's columns of every row, past the rows the drawables' table has (a material handle is a row of the material table)", async () => {
     files["m/skin.material.json"] = material({ shader: "skin" });
     register();

@@ -1169,7 +1169,8 @@ class MaterialRows implements RowWriter, MaterialRuns {
       this.fromSettings(this.defaults, null, true);
     } else this.fromSettings(entry.settings!, entry, resolver !== null);
     // What the resolved surface says (with the slot's overrides): the opacity, decals, reactive, the prepass.
-    const blended = resolved.kind === "transparent";
+    // (blended as the writer resolved it, or as the row's resolver made it: `state` is what the row draws as)
+    const blended = resolved.kind === "transparent" || state.kind === MATERIAL_SURFACE_TRANSPARENT;
     if (blended) said.warnOnce("transparentMaterials");
     (out.baseColor as Float32Array)[3] = blended ? this.alpha : 1;
     out.geometryFlags = geometryFlagsOf(resolved);
@@ -1321,7 +1322,8 @@ class MaterialRows implements RowWriter, MaterialRuns {
     emissive[2] = e ? e[2] : 0;
     out.f0Factor = s.physical ? s.physical.specularIntensity : 1;
     out.shadingModel = s.unlit ? SHADING_MODEL_UNLIT : SHADING_MODEL_DEFAULT;
-    out.surfaceFlags = SURFACE_FLAGS.CORE_COMPOSES | (s.vertexColors ? SURFACE_FLAGS.VERTEX_COLOR : 0);
+    // (an HLOD proxy's baked normal atlas holds object-space normals: `hlodRows.ts`)
+    out.surfaceFlags = SURFACE_FLAGS.CORE_COMPOSES | (s.vertexColors ? SURFACE_FLAGS.VERTEX_COLOR : 0) | (s.normalMapSpace === "object" ? SURFACE_FLAGS.NORMAL_MAP_OBJECT_SPACE : 0);
     const live = s.animatedTextureTransform;
     if (live === undefined) {
       const uv = out.uvTransform as Float32Array;
