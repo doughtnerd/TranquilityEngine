@@ -165,11 +165,9 @@ export class HlodRows {
   prepare(capacities: FrameCapacities, others: number, otherBlocks: number, origin: ArrayLike<number>): void {
     capacities.drawables = Math.max(capacities.drawables, others + this.drawables);
     capacities.staticBlocks = Math.max(capacities.staticBlocks ?? 0, otherBlocks + this.blockRows);
-    if (this.drawables > 0) {
-      // the occlusion stage, and the arena room the declarations waiting need
-      this.occluders.request(this.host);
-      this.occluders.prepare(capacities);
-    }
+    // the occlusion stage, and the arena room the declarations waiting need (the last proxies' given back among them)
+    if (this.drawables > 0) this.occluders.request(this.host);
+    this.occluders.prepare(capacities);
     const o = this.origin;
     if (origin[0] !== o[0] || origin[1] !== o[1] || origin[2] !== o[2]) {
       o[0] = origin[0]!;

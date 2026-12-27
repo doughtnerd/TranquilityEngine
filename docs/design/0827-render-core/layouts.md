@@ -665,7 +665,9 @@ Twenty records, kinds 1 to 20 of the render family (32). `FrameSettings` and `Ca
 into the args block before `frame_begin`; `PlanSummary` and `Diagnostics` are the core's answers; kinds 4 and 5 are
 the worker packet's; 6 to 10 and 14 to 17 are ring entries, and each ring starts with a `RingHeader` (12);
 `CoreConfig` is read once by `core_init`; `ViewRequest` is what `plan_views` reads, back to back, and
-`OccluderGeometry` and `Occluder` are what `occlusion_geometry` and `occlusion_occluder` read. `FrameSettings` keeps
+`OccluderGeometry` and `Occluder` are what `occlusion_geometry` and `occlusion_occluder` read (a geometry of no
+triangles, and an occluder of no geometries, free what the id held; the host may then use the id again, a geometry's
+once no occluder names it). `FrameSettings` keeps
 its 520 bytes for good: revisions 6 and 7 took its reserved words, and what is left of them is `reserved`.
 
 ### Record 1: `FrameSettings`

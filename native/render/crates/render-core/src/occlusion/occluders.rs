@@ -49,6 +49,11 @@ pub(super) struct Occluder {
 
 /// The host's geometries and occluders. Grown by the setters (between frames, like an asset declaration), never by a
 /// stage's `run`.
+///
+/// **Freeing.** A geometry set with no triangles, and an occluder set with no geometries, hold no room: what they held
+/// is dead, as is an old place too small for what replaced it. A setter that would grow an arena first slides its live
+/// entries together when at least a quarter of it is dead, so a host that sets and frees all session holds a constant
+/// times the most it had set at once. Ids are the host's to use again.
 #[derive(Debug, Default)]
 pub(super) struct Store {
     geometries: Vec<Geometry>,
@@ -67,9 +72,34 @@ fn room<T>(values: &mut Vec<T>, extra: usize) -> Result<(), Status> {
         .map_err(|_| Status::MemoryRefused)
 }
 
+/// Whether to give an arena's dead entries back before `extra` more are appended to its `len`: they do not fit in
+/// `capacity`, and at least a quarter of it is dead (so the arena stays within a constant of what is live, and moving
+/// the live ones is paid for by the entries freed since the last time).
+fn worth_compacting(len: usize, capacity: usize, live: usize, extra: usize) -> bool {
+    len + extra > capacity && (len - live) * 4 >= len
+}
+
+/// The ids of `count` entries whose place (`place(id)`: first, length) is not empty, in the arena's order; `None` when
+/// there is no memory to list them (the arena then grows instead).
+fn in_order(count: usize, place: impl Fn(usize) -> (u32, u32)) -> Option<Vec<u32>> {
+    let mut ids = Vec::new();
+    ids.try_reserve_exact(count).ok()?;
+    ids.extend((0..count as u32).filter(|&id| place(id as usize).1 > 0));
+    ids.sort_unstable_by_key(|&id| place(id as usize).0);
+    Some(ids)
+}
+
+/// Entries `first..first + len` of `values` moved down to `to`.
+fn slide<T: Copy>(values: &mut [T], first: u32, len: u32, to: usize) {
+    values.copy_within(first as usize..(first + len) as usize, to);
+}
+
 /// `values` replaced from `first` (an old place of `old_len` entries) with `new`: in place when it fits, else appended.
-/// Returns the new place's first entry.
+/// Returns the new place's first entry (0 for an empty one, which has no place).
 fn place<T: Copy>(values: &mut Vec<T>, first: u32, old_len: u32, new: &[T]) -> Result<u32, Status> {
+    if new.is_empty() {
+        return Ok(0);
+    }
     if new.len() <= old_len as usize {
         let at = first as usize;
         values[at..at + new.len()].copy_from_slice(new);
@@ -82,6 +112,77 @@ fn place<T: Copy>(values: &mut Vec<T>, first: u32, old_len: u32, new: &[T]) -> R
 }
 
 impl Store {
+    /// Room made for `extra` more floats of positions by sliding the live ones together, when that is worth it.
+    fn compact_positions(&mut self, extra: usize) {
+        let live: usize = self.geometries.iter().map(|g| g.pos_len as usize).sum();
+        if !worth_compacting(self.positions.len(), self.positions.capacity(), live, extra) {
+            return;
+        }
+        let geometries = &mut self.geometries;
+        let Some(ids) = in_order(geometries.len(), |id| (geometries[id].pos_first, geometries[id].pos_len)) else {
+            return;
+        };
+        let mut to = 0usize;
+        for id in ids {
+            let g = &mut geometries[id as usize];
+            slide(&mut self.positions, g.pos_first, g.pos_len, to);
+            g.pos_first = to as u32;
+            to += g.pos_len as usize;
+        }
+        self.positions.truncate(to);
+    }
+
+    /// As [`Self::compact_positions`], for `extra` more triangles: the three triangle columns move together.
+    fn compact_triangles(&mut self, extra: usize) {
+        let live: usize = self.geometries.iter().map(|g| g.tri_count as usize).sum();
+        let len = self.errors.len();
+        let capacity = self
+            .errors
+            .capacity()
+            .min(self.indices.capacity() / 3)
+            .min(self.neighbors.capacity() / 3);
+        if !worth_compacting(len, capacity, live, extra) {
+            return;
+        }
+        let geometries = &mut self.geometries;
+        let Some(ids) = in_order(geometries.len(), |id| (geometries[id].tri_first, geometries[id].tri_count)) else {
+            return;
+        };
+        let mut to = 0usize;
+        for id in ids {
+            let g = &mut geometries[id as usize];
+            slide(&mut self.errors, g.tri_first, g.tri_count, to);
+            slide(&mut self.indices, g.tri_first * 3, g.tri_count * 3, to * 3);
+            slide(&mut self.neighbors, g.tri_first * 3, g.tri_count * 3, to * 3);
+            g.tri_first = to as u32;
+            to += g.tri_count as usize;
+        }
+        self.errors.truncate(to);
+        self.indices.truncate(to * 3);
+        self.neighbors.truncate(to * 3);
+    }
+
+    /// As [`Self::compact_positions`], for `extra` more geometry ids of occluders.
+    fn compact_names(&mut self, extra: usize) {
+        let live: usize = self.occluders.iter().map(|o| o.geo_count as usize).sum();
+        let names = &mut self.occluder_geometries;
+        if !worth_compacting(names.len(), names.capacity(), live, extra) {
+            return;
+        }
+        let occluders = &mut self.occluders;
+        let Some(ids) = in_order(occluders.len(), |id| (occluders[id].geo_first, occluders[id].geo_count)) else {
+            return;
+        };
+        let mut to = 0usize;
+        for id in ids {
+            let o = &mut occluders[id as usize];
+            slide(names, o.geo_first, o.geo_count, to);
+            o.geo_first = to as u32;
+            to += o.geo_count as usize;
+        }
+        names.truncate(to);
+    }
+
     /// Geometry `id`: model-space `positions` (3 floats a vertex), `indices` (3 a triangle, into the positions),
     /// `errors` (one a triangle, a share of `diagonal`, before doubling) and `neighbors` (3 a triangle: the triangle
     /// across edge a to b, b to c, c to a, an index into this geometry's triangles, or [`NO_NEIGHBOR`]).
@@ -125,17 +226,28 @@ impl Store {
             room(&mut self.geometries, extra)?;
             self.geometries.resize(at + 1, Geometry::default());
         }
+        // before the old place is read: it moves with the rest
+        if positions.len() > self.geometries[at].pos_len as usize {
+            self.compact_positions(positions.len());
+        }
+        if errors.len() > self.geometries[at].tri_count as usize {
+            self.compact_triangles(errors.len());
+        }
         let old = self.geometries[at];
         let pos_first = place(&mut self.positions, old.pos_first, old.pos_len, positions)?;
         // the three triangle columns move together: the indices' and neighbours' places are 3 times the errors'
-        let tri_first = if errors.len() <= old.tri_count as usize {
+        let tri_first = if errors.is_empty() {
+            0
+        } else if errors.len() <= old.tri_count as usize {
             old.tri_first
         } else {
             u32::try_from(self.errors.len()).map_err(|_| Status::MemoryRefused)?
         };
-        room(&mut self.errors, errors.len())?;
-        room(&mut self.indices, indices.len())?;
-        room(&mut self.neighbors, neighbors.len())?;
+        if errors.len() > old.tri_count as usize {
+            room(&mut self.errors, errors.len())?;
+            room(&mut self.indices, indices.len())?;
+            room(&mut self.neighbors, neighbors.len())?;
+        }
         if tri_first as usize == self.errors.len() {
             self.errors.extend_from_slice(errors);
             self.indices.extend_from_slice(indices);
@@ -174,6 +286,9 @@ impl Store {
             let extra = at + 1 - self.occluders.len();
             room(&mut self.occluders, extra)?;
             self.occluders.resize(at + 1, Occluder::default());
+        }
+        if geometries.len() > self.occluders[at].geo_count as usize {
+            self.compact_names(geometries.len());
         }
         let old = self.occluders[at];
         let geo_first = place(&mut self.occluder_geometries, old.geo_first, old.geo_count, geometries)?;
