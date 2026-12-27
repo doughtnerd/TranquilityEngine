@@ -265,8 +265,15 @@ fn a_plugins_code_is_placed_for_the_keys_that_have_its_feature() {
     );
 }
 
+/// A template that holds no context of the slots: a marker with nothing in scope for it.
+const BARE: Template<'static> = Template {
+    name: "bare",
+    source: "//@slot fragment.definitions\n@fragment\nfn fragment() -> @location(0) vec4f {\n    //@slot fragment.beforeLights\n    return vec4f(1.0);\n}\n",
+    library: render_shader::frame::Library::Modules(&[]),
+};
+
 #[test]
-fn the_frames_templates_take_module_scope_code_and_refuse_the_rest_by_name_until_they_hold_the_contexts(
+fn the_frames_templates_take_a_plugins_code_and_a_template_with_no_contexts_refuses_all_but_module_scope_code_by_name(
 ) {
     let variant = GeometryVariant::new(GeometryVariant::NORMAL | GeometryVariant::UV);
     let helpers = [Code::new(WET_HELPERS)];
@@ -296,12 +303,40 @@ fn the_frames_templates_take_module_scope_code_and_refuse_the_rest_by_name_until
         }],
         ..shaders
     };
+    // the frame's templates hold the surface's context where the slot is (seam S0h): the code is called there
+    for template in [&GEOMETRY, &COLOUR] {
+        let module = ask(&shaders, template, &variant.defines(), &Hooks::NONE, &key).unwrap();
+        assert!(
+            module
+                .text()
+                .contains("        wetness__fragment_beforeLights(&surface);\n"),
+            "{}",
+            template.name
+        );
+        validated(template.name, module.text());
+    }
+    // a template with a marker and no context takes the module-scope code and refuses the rest by name
+    let bare = ask(
+        &Shaders {
+            plugins: &[Plugin {
+                feature: Some("WETNESS"),
+                code: &helpers,
+            }],
+            ..shaders
+        },
+        &BARE,
+        &[],
+        &Hooks::NONE,
+        &key,
+    )
+    .unwrap();
+    assert!(bare.text().contains("fn wetness_amount("));
     assert_eq!(
-        ask(&shaders, &GEOMETRY, &variant.defines(), &Hooks::NONE, &key).unwrap_err(),
+        ask(&shaders, &BARE, &[], &Hooks::NONE, &key).unwrap_err(),
         FrameError::NoContexts {
             owner: "wetness".into(),
             slot: "fragment.beforeLights".into(),
-            template: "geometry".into(),
+            template: "bare".into(),
         }
     );
 }

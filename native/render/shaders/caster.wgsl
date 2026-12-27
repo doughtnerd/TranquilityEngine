@@ -29,6 +29,21 @@
 //                       `project` copies its vertex to a `var in` and calls it first.
 // A chunk may use this file's conditionals (`#ifdef NORMAL`), resolved with the same defines.
 #endif
+#ifdef SLOTS_CONTRACT
+// (Nothing defines SLOTS_CONTRACT: these lines document the slots and give no line in a resolved text.)
+//
+// THE SLOTS (seam S0h; `render_shader::frame`, `render_shader::placed`; `layouts.md`, "Slots as placed"; this file's
+// and `local_caster.wgsl`'s): the ones a material needs to move its shadow as it moves its surface (ruling R100). The
+// composer defines SLOTS for a variant whose key selects code, SLOTS_VERTEX and SLOTS_SURFACE when some of it is for
+// a slot of that context; a conditional on a `SLOTS` name is the composer's, and the hybrid's resolver
+// (`passes/shader.rs`), which never has code, gives no line at all for it, so its text is what it was.
+//   The vertex slots (`slots_vertex`) see `vertex: VertexCtx` as the scene passes' do (`geometry.wgsl`): `pos_local`
+//   and the mesh's `normal` (NORMAL) and `uv` (CUTOUT) at `vertex.position`, after the kind's `kind_caster_vertex`;
+//   `pos_world` and the world normal from `vertex.world` on. The normal bias reads the normal the slots leave.
+//   The surface slots, in a CUTOUT variant's fragment stage, see `surface: SurfaceCtx` with `alpha` (the alpha
+//   texture's), `uv` and `pos_w` (the world position before the bias) alone, and the value `cutoff`; code at
+//   `fragment.alpha`, after the test, moves the shadow by a `discard` of its own.
+#endif
 
 struct Cascade {
     view_projection: mat4x4f,
@@ -54,6 +69,12 @@ struct Material {
 @group(2) @binding(0) var<storage, read> worlds: array<mat4x4f>;
 #ifdef FADE
 @group(2) @binding(1) var<storage, read> fades: array<f32>;
+#endif
+#ifdef SLOTS
+#include <composer/contexts>
+//@slot vertex.definitions
+//@slot fragment.top
+//@slot fragment.definitions
 #endif
 
 struct VertexIn {
@@ -81,8 +102,42 @@ struct VertexOut {
 #ifdef FADE
     @location(2) fade: f32,
 #endif
+#ifdef SLOTS_SURFACE
+#ifdef CUTOUT
+    // The world position before the bias, for the surface slots.
+    @location(3) slots_world: vec3f,
+#endif
+#endif
 }
 
+#ifdef SLOTS_VERTEX
+// The vertex slots (the head's notes): the vertex `in` of the instance whose matrix is `world`, as the slots leave it.
+fn slots_vertex(in: VertexIn, world: mat4x4f) -> VertexCtx {
+    var vertex: VertexCtx;
+    vertex.pos_local = in.position;
+#ifdef NORMAL
+    vertex.normal = in.normal;
+#endif
+#ifdef CUTOUT
+    vertex.uv = in.uv;
+#endif
+    vertex.instance = in.instance;
+    //@slot vertex.position
+    vertex.pos_world = (world * vec4f(vertex.pos_local, 1.0)).xyz;
+#ifdef NORMAL
+    {
+        let axes = mat3x3f(world[0].xyz, world[1].xyz, world[2].xyz);
+        let scaled = vertex.normal / vec3f(dot(axes[0], axes[0]), dot(axes[1], axes[1]), dot(axes[2], axes[2]));
+        vertex.normal = normalize(axes * scaled);
+    }
+#endif
+    //@slot vertex.world
+    //@slot worldPosition
+    //@slot vertex.end
+    return vertex;
+}
+
+#endif
 #ifdef KIND_CASTER_VERTEX
 #include <kind/caster_vertex>
 
@@ -92,12 +147,26 @@ fn project(vertex: VertexIn, world: mat4x4f) -> VertexOut {
 #else
 fn project(in: VertexIn, world: mat4x4f) -> VertexOut {
 #endif
+#ifdef SLOTS_VERTEX
+    let slots = slots_vertex(in, world);
+    var at = vec4f(slots.pos_world, 1.0);
+#else
     var at = world * vec4f(in.position, 1.0);
+#endif
+#ifdef SLOTS_SURFACE
+#ifdef CUTOUT
+    let slots_world = at.xyz;
+#endif
+#endif
 #ifdef NORMAL
     if (cascade.bias.y != 0.0) {
+#ifdef SLOTS_VERTEX
+        var normal = slots.normal;
+#else
         let axes = mat3x3f(world[0].xyz, world[1].xyz, world[2].xyz);
         var normal = in.normal / vec3f(dot(axes[0], axes[0]), dot(axes[1], axes[1]), dot(axes[2], axes[2]));
         normal = normalize(axes * normal);
+#endif
         let to_light = normalize(-cascade.light.xyz);
         let n_dot_l = dot(normal, to_light);
         // Babylon takes the root of `1 - n_dot_l * n_dot_l` as it is; rounding can put that a hair under 0 for a
@@ -115,6 +184,16 @@ fn project(in: VertexIn, world: mat4x4f) -> VertexOut {
 #endif
     out.position.y *= cascade.light.w;
 #ifdef CUTOUT
+#ifdef SLOTS_VERTEX
+    // The UV set as the vertex slots leave it, transformed as below.
+#ifdef TURN
+    let turn = material.alpha.zw;
+    let turned = vec2f(slots.uv.x * turn.x - slots.uv.y * turn.y, slots.uv.x * turn.y + slots.uv.y * turn.x);
+    out.uv = turned * material.uv.xy + material.uv.zw;
+#else
+    out.uv = slots.uv * material.uv.xy + material.uv.zw;
+#endif
+#else
 #ifdef TURN
     // The core frame's cutout (task C17): the UV set turned by the material's rotation (cosine, sine in alpha z, w)
     // before its scale and offset, as the geometry pass's `transform_uv` turns it (Babylon's `wAng`).
@@ -123,6 +202,10 @@ fn project(in: VertexIn, world: mat4x4f) -> VertexOut {
     out.uv = turned * material.uv.xy + material.uv.zw;
 #else
     out.uv = in.uv * material.uv.xy + material.uv.zw;
+#endif
+#endif
+#ifdef SLOTS_SURFACE
+    out.slots_world = slots_world;
 #endif
 #endif
 #ifdef FADE
@@ -195,9 +278,26 @@ fn fragment(in: VertexOut) {
     }
 #endif
 #ifdef CUTOUT
+#ifdef SLOTS_SURFACE
+    {
+        var surface: SurfaceCtx;
+        surface.alpha = textureSample(alpha_texture, alpha_sampler, in.uv).a;
+        surface.uv = in.uv;
+        surface.pos_w = in.slots_world;
+        var cutoff = material.alpha.x;
+        //@slot fragment.begin
+        //@slot albedoBlock
+        //@slot alphaTestCutoff
+        if (surface.alpha < cutoff) {
+            discard;
+        }
+        //@slot fragment.alpha
+    }
+#else
     if (textureSample(alpha_texture, alpha_sampler, in.uv).a < material.alpha.x) {
         discard;
     }
+#endif
 #endif
 #ifdef CLAMP
     let depth = (in.z + cascade.bias.z) / cascade.bias.w + cascade.bias.x;

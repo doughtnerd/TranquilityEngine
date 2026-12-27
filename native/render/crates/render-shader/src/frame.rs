@@ -29,9 +29,18 @@
 //!    A contribution's own text is resolved with the same defines first (a line a conditional cuts stays as an empty
 //!    line, so its line numbers hold).
 //!
-//! A template that has no context of the slots yet (it does not include `composer/contexts`) takes module-scope code
+//! **A variant with code** (seam S0h) is composed with the defines [`SLOTS`] (the key selects code), and
+//! [`SLOTS_VERTEX`], [`SLOTS_SURFACE`], [`SLOTS_LIGHTING`] (it selects code for a slot with that context): a template
+//! holds its slots' contexts, their markers and what copies a context in and out under those conditionals, so a
+//! variant with no code composes to the text it had before the slots. The template's own define
+//! ([`template_define`]: `TEMPLATE_GEOMETRY`, `TEMPLATE_CASTER`, ...) is given with them, so one owner's module-scope
+//! text can differ between the four templates it composes into.
+//!
+//! A template that has no context of the slots (it does not include `composer/contexts`) takes module-scope code
 //! (`*.definitions`) only: code for another slot is refused by name ([`FrameError::NoContexts`]), never composed into
-//! text that cannot compile.
+//! text that cannot compile. Code for a slot whose point the frame's templates do not have yet ([`crate::placed`]:
+//! the lighting slots until CM4, the layers' slots) is refused by name too ([`FrameError::NotPlaced`]) wherever the
+//! template's text holds no marker for it, never composed into nothing.
 //!
 //! **The shading models follow Unreal**: a material's base pass is compiled for the one model it has
 //! (`MATERIAL_SHADINGMODEL_*`, with `MATERIAL_SINGLE_SHADINGMODEL` set), and where one shader lights several the model
@@ -41,7 +50,8 @@
 //! runs in the forward colour pass (one model a key) and in a resolve pass (several) alike.
 //!
 //! With the default key (shader 0, no word past the first) and nothing registered, a module is byte for byte what
-//! composer v0 gives the template: the frame's four templates draw what they drew.
+//! composer v0 gives the template with the pass's and the kind's defines alone: the frame's four templates draw what
+//! they drew.
 //!
 //! Not a per-frame path: composing allocates; a module is composed when its pipeline is first asked for.
 
@@ -55,10 +65,12 @@ use crate::compose::{
 };
 use crate::context::{
     contexts_wgsl, shading_models_wgsl, ShadingModel, BUILTIN_SHADERS, GBUFFER, SHADING_MODELS,
+    SURFACE, VERTEX,
 };
 use crate::fill::{check_contributions, fill_guarded, rule, Contribution, FillError, SlotKind};
 use crate::key::ShaderKey;
 use crate::kind::Hooks;
+use crate::placed::{has_marker, placed};
 use crate::text::{fnv1a64, fnv1a64_extend};
 use crate::{colour, geometry};
 
@@ -77,6 +89,31 @@ pub const CONTEXTS_MODULE: &str = "composer/contexts";
 pub const SHADING_MODELS_MODULE: &str = "composer/shading_models";
 /// The define of a variant that shades more than one shading model.
 pub const MANY_MODELS: &str = "MODELS_MANY";
+/// The define of a variant whose key selects code for a slot, whatever the slot: a template includes
+/// [`CONTEXTS_MODULE`] under it.
+pub const SLOTS: &str = "SLOTS";
+/// The define of a variant with code for a slot of the vertex context (`crate::context::VERTEX`).
+pub const SLOTS_VERTEX: &str = "SLOTS_VERTEX";
+/// The define of a variant with code for a slot of the surface context (`crate::context::SURFACE`), the value slots
+/// among them.
+pub const SLOTS_SURFACE: &str = "SLOTS_SURFACE";
+/// The define of a variant with code for a lighting slot (the G-buffer's context).
+pub const SLOTS_LIGHTING: &str = "SLOTS_LIGHTING";
+
+/// The define a variant with code has for its template: `TEMPLATE_` and the template's name in capitals, a character
+/// that is no letter or digit made `_` (`TEMPLATE_GEOMETRY`, `TEMPLATE_COLOUR`, `TEMPLATE_CASTER`,
+/// `TEMPLATE_LOCAL_CASTER`).
+pub fn template_define(name: &str) -> String {
+    let mut out = String::from("TEMPLATE_");
+    out.extend(name.chars().map(|c| {
+        if c.is_ascii_alphanumeric() {
+            c.to_ascii_uppercase()
+        } else {
+            '_'
+        }
+    }));
+    out
+}
 
 /// The define of a variant that shades `model`.
 pub const fn model_define(model: ShadingModel) -> &'static str {
@@ -234,6 +271,14 @@ pub enum FrameError {
         slot: String,
         template: String,
     },
+    /// Code for a slot whose point the frame's templates do not have yet (`crate::placed`), in a template whose text
+    /// holds no marker for it: `until` says who brings the point.
+    NotPlaced {
+        owner: String,
+        slot: String,
+        template: String,
+        until: &'static str,
+    },
     /// Code for some shading models only, outside a lighting slot, in a variant that shades several: there is no
     /// G-buffer to read the pixel's model from.
     ModelOutsideLighting { owner: String, slot: String },
@@ -260,6 +305,15 @@ impl core::fmt::Display for FrameError {
             } => write!(
                 f,
                 "{owner} in `{slot}`: the template `{template}` holds no context of the slots yet (it does not include `{CONTEXTS_MODULE}`)"
+            ),
+            FrameError::NotPlaced {
+                owner,
+                slot,
+                template,
+                until,
+            } => write!(
+                f,
+                "{owner} in `{slot}`: the template `{template}` has no point for the slot yet ({until})"
             ),
             FrameError::ModelOutsideLighting { owner, slot } => write!(
                 f,
@@ -497,14 +551,45 @@ impl<'a> Shaders<'a> {
     pub fn compose(&self, request: &Request<'_>) -> Result<Module, FrameError> {
         let key = request.key;
         let own = self.defines(key)?;
+        let template = request.template;
+        // the code the key selects
+        let mut codes: Vec<(Code<'a>, u8)> = Vec::new();
+        self.selected(key, |code, guard| {
+            codes.push((*code, guard));
+            Ok(())
+        })?;
+        // the defines of a variant with code: which contexts its slots take, and the template's own
+        let has = |context: &str| {
+            codes.iter().any(|(code, _)| {
+                rule(code.contribution.slot)
+                    .is_some_and(|r| r.contexts.iter().any(|ctx| ctx.name == context))
+            })
+        };
+        let of_template = template_define(template.name);
+        let mut slots = [Define::on(""); 5];
+        let mut slot_count = 0;
+        if !codes.is_empty() {
+            for (name, on) in [
+                (SLOTS, true),
+                (SLOTS_VERTEX, has(VERTEX.name)),
+                (SLOTS_SURFACE, has(SURFACE.name)),
+                (SLOTS_LIGHTING, has(GBUFFER.name)),
+                (of_template.as_str(), true),
+            ] {
+                if on {
+                    slots[slot_count] = Define::on(name);
+                    slot_count += 1;
+                }
+            }
+        }
         let mut kind = [Define::on(""); 6];
         let kind_count = request.hooks.defines(&mut kind);
         let mut defines: Vec<Define<'_>> =
-            Vec::with_capacity(request.defines.len() + kind_count + own.len());
+            Vec::with_capacity(request.defines.len() + kind_count + own.len() + slot_count);
         defines.extend_from_slice(request.defines);
         defines.extend_from_slice(&kind[..kind_count]);
         defines.extend_from_slice(&own);
-        let template = request.template;
+        defines.extend_from_slice(&slots[..slot_count]);
         // the generated modules are written only for a template that may name them
         let names = |text: &str| text.contains("composer/");
         let generated = names(template.source)
@@ -526,16 +611,17 @@ impl<'a> Shaders<'a> {
         let composed = compose(template.name, template.source, &defines, &includes)
             .map_err(FrameError::Compose)?;
 
-        // the code the key selects, each text resolved with the variant's defines
-        let mut codes: Vec<(Code<'a>, u8)> = Vec::new();
-        self.selected(key, |code, guard| {
-            codes.push((*code, guard));
-            Ok(())
-        })?;
+        // each selected text resolved with the variant's defines
         if codes.is_empty() {
             return Ok(module_of(composed));
         }
         let has_contexts = composed.modules().iter().any(|m| m == CONTEXTS_MODULE);
+        // whether any text of the template, in any variant, holds the slot's marker
+        let marked = |slot: &str| {
+            has_marker(template.source, slot)
+                || has_marker(composed.text(), slot)
+                || matches!(template.library, Library::Modules(modules) if modules.iter().any(|m| has_marker(m.1, slot)))
+        };
         let mut texts: Vec<Option<String>> = Vec::with_capacity(codes.len());
         let mut guards: Vec<Option<String>> = Vec::with_capacity(codes.len());
         for (code, guard) in &codes {
@@ -546,6 +632,16 @@ impl<'a> Shaders<'a> {
                     slot: String::from(c.slot),
                 })
             })?;
+            if let Some(until) = placed(c.slot).map(|p| p.until).filter(|u| !u.is_empty()) {
+                if !marked(c.slot) {
+                    return Err(FrameError::NotPlaced {
+                        owner: String::from(c.owner),
+                        slot: String::from(c.slot),
+                        template: String::from(template.name),
+                        until,
+                    });
+                }
+            }
             if slot_rule.kind != SlotKind::Definitions && !has_contexts {
                 return Err(FrameError::NoContexts {
                     owner: String::from(c.owner),

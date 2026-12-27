@@ -686,7 +686,11 @@ fn sun_shadow(world: vec3f) -> f32 {
 // cutout's pixel that fails its test is discarded by `evaluate_surface`.
 @fragment
 fn colour(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) vec4f {
+#ifdef SLOTS_SURFACE
+    var surface = evaluate_surface(in, front);
+#else
     let surface = evaluate_surface(in, front);
+#endif
     let n = surface.normal;
     let v = view_direction(view.eye.xyz, in.world_position);
     let n_dot_v = normal_dot_view(n, v);
@@ -720,5 +724,18 @@ fn colour(in: VertexOut, @builtin(front_facing) front: bool) -> @location(0) vec
     // the image-based light, are CM4's slots: none in CM1.
     let energy = energy_conservation(surface.f0, brdf.y);
     let lit = compose_colour(diffuse_base, specular_base, surface.albedo, energy, surface.emissive);
+#ifdef SLOTS_SURFACE
+    // The output's slots (seam S0h; `geometry.wgsl`'s head): the surface is lit, so of what a slot writes here the
+    // alpha alone reaches the target. The lighting slots (the light loop's, the environment's, the totals') have no
+    // point until CM4's lighting (task D5b): the composer refuses code for one by name.
+    {
+        let made = &surface;
+        var surface = slots_surface(*made, true, in);
+        //@slot fragment.beforeFog
+        //@slot fragment.beforeOutput
+        slots_keep(surface, true, made);
+        //@slot fragment.end
+    }
+#endif
     return vec4f(lit, surface.alpha);
 }

@@ -2392,3 +2392,116 @@ should read: paste it, then write the revision's prose (what it added, for whom,
 to 13. `render-abi/tests/revision7_additions.rs` holds each of revision 7's additions to its offset, stride or value in
 the declarations, the generated TypeScript and the C header; a revision 8 adds its own file beside it and never edits
 revision 7's.
+
+## 15. The second seam: slots, a material's own bindings, the registry (no revision)
+
+Milestone CM3's seam S0h ([the briefs](../../plans/2026-12-core-frame-cm3-wave2-briefs.md), "S0h"), made before
+wave 2's material tasks (D3′, D5a, D6, D8c′, D18′) so that none of them edits a template's bindings, a key's bits or
+the composer in parallel. **No layout changed**: `ABI_VERSION` is revision 12's. What it fixed is below, a
+subsection a part; none of it is compared with the declarations (section 14).
+
+### Slots as placed
+
+The slot contract is the engine's (`src/engine/render/feature/slots.ts`, 47 slots; `render-shader`'s `slots.rs`
+copies it). This table says where the frame's four templates hold each slot, and what its code may read and write
+there. `render-shader`'s `placed.rs` is the same table as data, and `tests/slots_placed.rs` holds the two and the
+templates' text together.
+
+**How a slot is held.** A marker line `//@slot <name>` where a `var` of the slot's context is in scope; the
+composer writes the call there (`api-and-models.md` §6.2). The composer defines `SLOTS` for a variant whose key
+selects code, and `SLOTS_VERTEX`, `SLOTS_SURFACE` (and `SLOTS_LIGHTING`, which no template reads yet) when some of
+that code is for a slot of that context; every marker but the two module-scope ones the geometry template had
+before, and all that copies a context in and out, is under those conditionals. **A variant with no code composes
+to the text it had before the slots**, less the eleven marker comments the geometry template held outside them.
+One owner's code composes into all four templates: a template takes the slots it holds and gives nothing for
+another's; `TEMPLATE_GEOMETRY`, `TEMPLATE_COLOUR`, `TEMPLATE_CASTER` and `TEMPLATE_LOCAL_CASTER` are defined for a
+variant with code, so module-scope text can differ between them.
+
+**The contexts.** `vertex: VertexCtx`: `pos_local`, `pos_world`, `prev_world`, `normal`, `uv`, `instance`.
+`surface: SurfaceCtx`: `albedo`, `alpha`, `normal_w`, `pos_w`, `uv`, `roughness`, `metallic`, `reflectivity`,
+`occlusion`, `emissive`, `view_dir`, `ndv`. A field the row does not name holds 0 there, or a value the template
+overwrites after the slot. "Kept" is what the template goes on with after the slot's code.
+
+| Slot | Templates | In scope |
+|---|---|---|
+| `vertex.definitions` | all four | Module scope: declarations (bindings, helpers). |
+| `vertex.position` | all four | After the kind's vertex hook. Reads `pos_local`, the mesh's local `normal` (with `NORMAL`) and `uv` (the scene passes with `UV`, the casters with `CUTOUT`), `instance`. Kept: `pos_local`, `normal`, `uv`. |
+| `vertex.world` | all four | After the world position and normal are made. Kept: `pos_world`, the world `normal` (the scene passes' varying; the casters' normal bias), `uv`. |
+| `vertex.end` | all four | The last vertex slot: the context whole. Kept: as `vertex.world` (the template's outputs are made from the context after it). |
+| `fragment.top` | all four | Module scope, before `fragment.definitions`. |
+| `fragment.definitions` | all four | Module scope. |
+| `fragment.begin` | all four | The scene passes: after the textures are read, before the surface is made; reads `pos_w`, `uv`, `view_dir`; nothing kept. The casters (a `CUTOUT` variant's fragment stage): reads `alpha` (the alpha texture's), `uv`, `pos_w`; kept: `alpha`. |
+| `fragment.metallicRoughness` | geometry, colour | After metal and roughness are read (the material's times the texture's). Kept: `metallic`, `roughness`, and `albedo` (the base colour), `alpha`, `normal_w`. |
+| `fragment.beforeLights` | geometry, colour | The surface complete, after the kind's surface hook. `albedo` is the diffuse albedo, `roughness` the roughness lighting reads, `reflectivity` F0. Kept: all of those, `alpha`, `normal_w`, `metallic`, `emissive`. |
+| `fragment.alpha` | all four | After the cutout's test (`alpha` is 1 for a kept cutout pixel in the scene passes; the texture's in the casters). Kept: `alpha` (the scene passes' output alpha); `albedo`, `normal_w` in the scene passes. In a caster, a `discard` here moves the shadow. |
+| `fragment.beforeFinalColor` | CM4 (D5b) | |
+| `fragment.beforeFog` | colour | After the colour is lit, before it is written. The surface as `fragment.beforeLights` left it. Kept: `alpha`. |
+| `fragment.beforeOutput` | geometry, colour | Geometry: before the targets are written; kept: `normal_w`, `albedo`, `reflectivity`, `roughness`. Colour: after `fragment.beforeFog`; kept: `alpha`. |
+| `fragment.end` | geometry, colour | After the outputs are made. Reads the surface; nothing kept. |
+| `worldPosition` | all four | With `vertex.world`, after it. Kept: as `vertex.world`. |
+| `previousPosition` | geometry, colour | After `prev_world` is made (the previous world matrix times the local position the slots left, or the kind's previous position moved by what `vertex.position` added). Kept: `prev_world` (the velocity's previous clip position). |
+| `albedoBlock` | all four | The scene passes: after the base colour (with the vertex colour) and the alpha are made, before the cutout's test; kept: `albedo`, `alpha`, `normal_w`. The casters: before the test; kept: `alpha`. |
+| `surfaceNormal` | geometry, colour | After the normal map and a back face's turn. Kept: `normal_w`. |
+| `reflectivity` | geometry, colour | With `fragment.metallicRoughness`, after it: before the reflectance (F0, the diffuse albedo) is made from the base colour, metal and roughness. Kept: as there. |
+| `clearcoatNormal` | the layer's task | |
+| `reflectanceFactors` | geometry, colour | After F0 and the diffuse albedo are made. Kept: `reflectivity` (F0), `albedo`, `roughness`, `metallic`, `emissive`. F90 is not in the context. |
+| `probeReflection` | CM4 (D5b) | |
+| `clearcoatRadiance` | CM4 (D5b) | |
+| `lightShadow` | CM4 (D5b) | |
+| `lightSkip` | CM4 (D5b) | |
+| `lightTotals` | CM4 (D5b) | |
+| `areaLighting` | CM4 (D5b) | |
+| `areaSpecularFresnel` | CM4 (D5b) | |
+| `geometryNormalAlpha` | geometry | A value: the normal target's alpha (the draw's geometry flags), as `var normal_alpha`. Reads the surface. |
+| `linearVelocityBlue` | geometry | A value: the velocity target's blue (the reactive value), as `var velocity_blue`. Reads the surface. |
+| `irradiance` | CM4 (D5b) | |
+| `translucencyFront` | CM4 (D5b) | |
+| `translucencyIrradiance` | CM4 (D5b) | |
+| `directDiffuse` | CM4 (D5b) | |
+| `directSpecular` | CM4 (D5b) | |
+| `finalDiffuse` | CM4 (D5b) | |
+| `alphaTestCutoff` | all four | In a `CUTOUT` variant, before the test. A value: the cutoff, as `var cutoff`. Reads the surface (the casters: `alpha`, `uv`, `pos_w`). |
+| `parallaxMaxSamples` | the layer's task | |
+| `parallaxIterations` | the layer's task | |
+| `clearcoatParams` | the layer's task | |
+| `sheenColor` | the layer's task | |
+| `sheenRoughness` | the layer's task | |
+| `subSurfaceIntensity` | the layer's task | |
+| `thicknessParam` | the layer's task | |
+| `refractionInfos` | the layer's task | |
+| `iridescenceParams` | the layer's task | |
+| `anisotropy` | the layer's task | |
+
+22 slots have a point today: the geometry template holds 21, the colour template 20, each caster 11 (the vertex
+slots and the alpha's, which is what a material needs to move its shadow as it moves its surface, ruling R100).
+
+**Refused by name, never dropped.** The 14 lighting slots are **"CM4 (D5b)"**: the colour template lights with the
+sun and the ambient light alone, and has neither the light loop, the environment's terms, nor the G-buffer's
+shading model and parameters the lighting contexts hold, until CM4's lighting. 11 slots are **"the layer's task"**:
+the surface has no clear coat, sheen, subsurface, iridescence, anisotropy or parallax, so there is no layer input to
+read; the task that adds a layer adds its slots. Code for either is refused with the owner's and the slot's name
+(`FrameError::NotPlaced`; the registry refuses it when it is registered), in every template.
+
+**Where the placement is the contract's and not Babylon's** (ruling R107: Babylon's order is a property of its PBR
+template, read this session in `ShadersWGSL/pbr.fragment.js` and `pbr.vertex.js`):
+
+- `fragment.beforeLights` is after the reflectance is made, where the surface is complete. Babylon's
+  `CUSTOM_FRAGMENT_BEFORE_LIGHTS` comes before its reflectivity block (it sits just after `depthPrePass`), so code
+  there cannot read F0; the slot's name and the design's row ("the surface complete") are what the core follows.
+- `albedoBlock` is after the base colour and alpha are made (the design's "mutable albedo/alpha"); Babylon's point
+  replaces text before its albedo block runs.
+- `fragment.metallicRoughness` and `reflectivity` are after metal and roughness are read and before the reflectance
+  is made, which is where Babylon's `CUSTOM_FRAGMENT_UPDATE_METALLICROUGHNESS` and its reflectivity block's
+  argument are; the geometry template had both markers before the values were read.
+- `surfaceNormal` is in every variant, after the final normal; the geometry template had it inside the normal
+  map's conditional, before the map was applied.
+- `vertex.end` cannot write a varying (the context has none), so it is the last of the vertex slots and what it
+  writes is kept, where Babylon's `CUSTOM_VERTEX_MAIN_END` follows the outputs.
+- The previous position follows Babylon: its previous clip position is made from the updated local position
+  (`pbr.vertex` 183, `positionUpdated`), so a displacement in `vertex.position` gives no motion by itself.
+
+**Goldens.** The geometry and colour templates' pinned texts (`render-shader/tests/kind_hooks.rs`) moved by comment
+lines alone: the markers `vertex.world`, `fragment.begin`, `surfaceNormal`, `albedoBlock`, `alphaTestCutoff`,
+`fragment.metallicRoughness`, `reflectivity`, `fragment.beforeLights`, `geometryNormalAlpha`, `linearVelocityBlue`
+and `fragment.end` are no longer in a text with no code. No line of code moved. The casters' texts did not move at
+all, as the composer gives them and as the hybrid's resolver does (`passes/shader.rs`' digests stand).
