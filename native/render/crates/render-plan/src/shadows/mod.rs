@@ -58,6 +58,7 @@ mod views;
 
 pub use views::CasterBox;
 
+use crate::views::math::sqrt;
 use babylon::{frustum_planes, Mat};
 use cache::{decide, CachedCascade, Draw, FaceCache, Wanted};
 use views::{
@@ -494,6 +495,35 @@ pub fn layer_big_enough(b: &[f32; 6], near: f32, threshold: f32) -> bool {
     );
     let least = threshold * near;
     ex * ex + ey * ey + ez * ez >= least * least
+}
+
+/// **How far along the camera's view a plain sun map reaches** (task C23; ADR 0719 §2): the distance whose frustum
+/// [`fit_directional_shadow`] is given, the tier's `distance` while the bounding sphere of the view out to it is at
+/// most `area` wide, else the distance whose sphere is exactly that wide. Read the same way as the fit reads its
+/// input (`distance` at least 1, `area` at least 1, the aspect at least 0.01).
+///
+/// Without it the fit, capped at `area`, kept the centre of the uncapped sphere: on a view whose sphere out to the
+/// shadow distance is wider than the light's `shadowArea` (High's 120 m against the default 20 m, Low's 30 m too) the
+/// box sat at the far end of the view, 120 m (30 m) ahead of the camera and 20 m wide, and nothing near the camera
+/// was in the map: no caster, no receiver, only a caster reaching that far (a ground block). A shadow distance says
+/// how far shadows reach *from the camera* (Unity's `Shadow Distance`, Unreal's `Dynamic Shadow Distance`: the
+/// shadowed range starts at the camera; from memory, not re-read), and `shadowArea` caps the box's width: so a capped
+/// map covers the view from the camera out to the distance it can hold at that width, and shadows end there, nearer
+/// than the tier's distance, rather than beginning there.
+///
+/// The sphere's radius is linear in the distance (`d · c`; `c = √k` once its centre reaches `d`, else `(1 + k) / 2`,
+/// `k = tan_h² + tan_v²`), so the reach is `area / (2c)` when that is nearer.
+pub fn plain_reach(tan_v: f64, aspect: f64, distance: f64, area: f64) -> f64 {
+    let d = if distance > 1.0 { distance } else { 1.0 };
+    let tan_h = tan_v * if aspect > 0.01 { aspect } else { 0.01 };
+    let k = tan_h * tan_h + tan_v * tan_v;
+    let c = if k >= 1.0 { sqrt(k) } else { (1.0 + k) / 2.0 };
+    let widest = (if area > 1.0 { area } else { 1.0 }) / 2.0;
+    if c > 0.0 && d * c > widest {
+        widest / c
+    } else {
+        d
+    }
 }
 
 /// The pass rows' writer: the columns of table 8 and the next row.
@@ -1186,14 +1216,16 @@ pub fn plan_shadow_rows(
         let (centre, half) = match followed {
             Some(cam) if !cam.orthographic => {
                 let e = |i: usize| cam.view[i] as f64;
+                // `tan(fovY / 2)`: the projection's y scale is its reciprocal
+                let tan_v = 1.0 / cam.sy as f64;
+                let aspect = cam.sy as f64 / cam.sx as f64;
                 fit_directional_shadow(&FitIn {
                     eye: cam.eye,
                     // the view's third axis (Babylon's `getDirectionToRef(FORWARD)`)
                     forward: [e(2), e(6), e(10)],
-                    // `tan(fovY / 2)`: the projection's y scale is its reciprocal
-                    tan_v: 1.0 / cam.sy as f64,
-                    aspect: cam.sy as f64 / cam.sx as f64,
-                    distance: s.shadow_distance,
+                    tan_v,
+                    aspect,
+                    distance: plain_reach(tan_v, aspect, s.shadow_distance, area),
                     max_width: area,
                     direction: raw,
                     map_size: size as f64,
