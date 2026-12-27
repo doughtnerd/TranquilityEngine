@@ -21,8 +21,10 @@ use std::collections::HashSet;
 use kinds_host::{variant_of, Made, Scene, CASCADE, COLOUR, CUBE_INDICES, GEOMETRY, POINT, SPOT};
 use registry_record::{Entry, Record};
 use render_abi::tables::{
-    caster_key, material_flags, material_surface, mesh_streams, mesh_vertex_layout, shading_model, texture_format,
+    batch_flags, caster_key, lightmap_flags, material_flags, material_surface, mesh_streams, mesh_vertex_layout,
+    shading_model, texture_format,
 };
+use render_abi::{Batch, Drawable, Lightmap};
 use render_core::graph::spec::Given;
 use render_core::passes::kinds::registry::record;
 use render_core::passes::kinds::{
@@ -577,6 +579,116 @@ fn a_draw_with_a_texture_of_its_own_binds_it_in_all_four_passes() {
         }
         // and the others bind none: the mesh kinds' draws
         assert!(drawn.iter().any(|draw| draw.textures[6] == draw.textures[0]), "{label}");
+    }
+    assert_eq!(registry(&mut kinds).refusals().count(), 0);
+    assert_eq!(scene.host.core.frame.pipeline.skipped_draws, 0);
+}
+
+/// Writes one column of a row in the frame begun (the tables' one group, `ALL`).
+fn column<T>(scene: &mut Scene, table: u32, column: usize, handle: u32, value: T, group: u8) {
+    let log_rows = scene.host.capacities.log_rows;
+    let row = gbuffer_host::common::row(handle);
+    gbuffer_host::common::write(&mut scene.host.core, table, column, row, value, group, log_rows);
+}
+
+/// A plugin that carries the lightmap coordinate to the fragment as code would before it reads the atlas (CM4's
+/// decode): the second UV set by the instance's rectangle, on a varying of its own.
+const CARRY_CODE: &str = "vertex.own0 = vec4f(vertex.uv2 * vertex.inst_st.xy + vertex.inst_st.zw, 0.0, 0.0);";
+const READ_CODE: &str = "surface.alpha *= textureSampleLevel(own_texture_10, own_sampler_10, surface.own0.xy, 0.0).a;";
+
+#[test]
+fn a_lightmapped_batch_binds_its_atlases_and_its_instances_carry_their_rectangle_to_the_fragment() {
+    const ALL: u8 = 1;
+    const RECTANGLE: [f32; 4] = [0.5, 0.25, 0.125, 0.75];
+    let mut scene = Scene::new();
+    let mut kinds: Table = And(Carded::default(), BuiltIn::default());
+    assert!(kinds.reserve(&scene.host.capacities));
+    let carry = Record::plugin("CARRY", "carry")
+        .entry(Entry::new("vertex.end", CARRY_CODE))
+        .entry(Entry::new("fragment.alpha", READ_CODE))
+        .bytes();
+    assert!(registry(&mut kinds).register(record::KIND_PLUGIN, &carry), "{:?}", registry(&mut kinds).refusals().last());
+    assert_eq!(registry(&mut kinds).feature("CARRY"), Some(0));
+    scene.end(&mut kinds);
+
+    // the lightmap table has room from the next frame on: a directional atlas, a batch that names it, one drawable
+    scene.host.capacities.lightmaps = 4;
+    let [light, direction] = [texture(&mut scene, true), texture(&mut scene, true)];
+    scene.begin();
+    let material = scene.host.material(material_surface::OPAQUE, 0);
+    let batch = scene.host.batch(scene.made.first.1, material);
+    let drawable = scene.host.drawable(batch, kinds_host::cube_at([0.0, 0.0, 2.0], 1.0));
+    scene.material_own(gbuffer_host::common::row(material), [0; 4], [0; 8], 0, [1, 0]);
+    let atlas = render_core::scene::try_alloc(&mut scene.host.core.scene, Lightmap::DESC.id);
+    assert_ne!(atlas, 0);
+    let table = Lightmap::DESC.id;
+    let live = lightmap_flags::LIVE | lightmap_flags::DIRECTIONAL;
+    column(&mut scene, table, Lightmap::flags.index(), atlas, live, ALL);
+    column(&mut scene, table, Lightmap::light.index(), atlas, light, ALL);
+    column(&mut scene, table, Lightmap::direction.index(), atlas, direction, ALL);
+    let table = Batch::DESC.id;
+    let flags = batch_flags::LIVE | batch_flags::LIGHTMAP;
+    column(&mut scene, table, Batch::flags.index(), batch, flags, ALL);
+    let row = gbuffer_host::common::row(atlas) as u32;
+    column(&mut scene, table, Batch::lightmap.index(), batch, row, ALL);
+    let mut params = [0.0f32; 16];
+    params[..4].copy_from_slice(&RECTANGLE);
+    let group = gbuffer_host::common::group("PARAMS");
+    column(&mut scene, Drawable::DESC.id, Drawable::params.index(), drawable, params, group);
+    scene.end(&mut kinds);
+    frames_of(&mut scene, &mut kinds, 2 * WARM);
+
+    let atlases = |scene: &mut Scene, kinds: &mut Table| -> Vec<(Drawn, [u32; 2])> {
+        scene.device.inner.take_log();
+        scene.device.writes.clear();
+        scene.frame(kinds);
+        let writes = &scene.device.writes;
+        let log = scene.device.inner.log();
+        let mut of_code = Vec::new();
+        for draw in log.passes.iter().filter(|p| p.label == GEOMETRY || p.label == COLOUR).flat_map(|p| p.draws.iter()) {
+            let entries = scene.device.inner.bind_group(draw.bind_groups[1]).expect("group 1");
+            let drawn = drawn_of(scene, draw.pipeline, entries, 0);
+            if !drawn.text.contains(CARRY_CODE) {
+                assert!(drawn.textures[6..].iter().all(|view| *view == drawn.textures[0]), "another draw has an atlas");
+                continue;
+            }
+            assert!(drawn.text.contains(READ_CODE) && drawn.text.contains("@location(11) own0: vec4f"));
+            // its record's words 34 and 35: the rectangle in 16-bit fixed point
+            let instances = scene.device.inner.bind_group(draw.bind_groups[2]).expect("group 2");
+            let BindingResource::Buffer { buffer, offset, .. } = instances[0].resource else { panic!("the instances") };
+            let at = offset as usize + draw.first_instance as usize * 144 + 34 * 4;
+            let written = writes.iter().rev().find_map(|(to, from, bytes)| {
+                let from = at.checked_sub(*from as usize)?;
+                (*to == buffer).then(|| bytes.get(from..from + 8))?
+            });
+            let bytes = written.expect("the frame wrote its instances' records");
+            let word = |from: usize| u32::from_le_bytes(bytes[from..from + 4].try_into().unwrap());
+            of_code.push((drawn, [word(0), word(4)]));
+        }
+        of_code
+    };
+    let pack = |x: f32, y: f32| (x * 65535.0 + 0.5) as u32 | ((y * 65535.0 + 0.5) as u32) << 16;
+    let bound = atlases(&mut scene, &mut kinds);
+    assert_eq!(bound.len(), 2, "drawn in both scene passes");
+    for (drawn, rectangle) in &bound {
+        let [light, direction] = [drawn.textures[6], drawn.textures[7]];
+        assert!(light != drawn.textures[0] && direction != drawn.textures[0] && light != direction);
+        assert_eq!(*rectangle, [pack(0.5, 0.25), pack(0.125, 0.75)]);
+    }
+
+    // a flat atlas binds its light alone, and one still loading (no handle) the fallback: drawn either way
+    let table = Lightmap::DESC.id;
+    for (live, light, bindings) in [(lightmap_flags::LIVE, light, [true, false]), (live, 0, [false, true])] {
+        scene.begin();
+        column(&mut scene, table, Lightmap::flags.index(), atlas, live, ALL);
+        column(&mut scene, table, Lightmap::light.index(), atlas, light, ALL);
+        scene.end(&mut kinds);
+        let bound = atlases(&mut scene, &mut kinds);
+        assert_eq!(bound.len(), 2);
+        for (drawn, _) in &bound {
+            let white = drawn.textures[0];
+            assert_eq!([drawn.textures[6] != white, drawn.textures[7] != white], bindings);
+        }
     }
     assert_eq!(registry(&mut kinds).refusals().count(), 0);
     assert_eq!(scene.host.core.frame.pipeline.skipped_draws, 0);

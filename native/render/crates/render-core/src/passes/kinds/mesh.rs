@@ -187,6 +187,7 @@ pub(super) fn view_range(kind: u8, range: &Range, plan: &mut ViewPlan<'_>) {
                     })
                     .with_surface(material, variant, split | mirrored)
                     .with_shader(c.material_shader.words(material as usize))
+                    .with_textures(c.lightmap_textures(batch))
                     .with_maps(maps, if needs_base { BASE_MAP } else { 0 }),
             );
         }
