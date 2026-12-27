@@ -12,7 +12,17 @@
 import { registerDraws, registerFrameStats, registerPresenter, registerRowWriter, registerWarmWait } from "./hooks";
 
 registerRowWriter(() => import("./worldRows").then((m) => m.worldRows)); // F3
-registerRowWriter(() => import("./materialRows").then((m) => m.materialRows)); // C15: fills the World's rows' material runs; after them, though no order is needed (`runMade` is synchronous)
+/**
+ * The material resolvers (`materialResolvers.ts`), registered once, not once a surface, before the material rows first
+ * ask: the first registered that claims a material draws it, so a task's line goes where its claim belongs.
+ */
+let resolvers: Promise<void> | undefined;
+const materialResolvers = (): Promise<void> =>
+  (resolvers ??= Promise.all([import("./materialResolvers"), import("./hairSkinEye")]).then(([port, hairSkinEye]) => {
+    port.registerMaterialResolver(hairSkinEye.hairSkinEyeResolver); // D18′
+  }));
+// C15: fills the World's rows' material runs; after them, though no order is needed (`runMade` is synchronous)
+registerRowWriter(() => materialResolvers().then(() => import("./materialRows")).then((m) => m.materialRows));
 registerRowWriter(() => import("./lightRows").then((m) => m.lightRows)); // F4
 registerPresenter(() => import("./present").then((m) => m.presenter)); // D23
 registerFrameStats(() => import("./frameStats").then((m) => m.frameStats)); // C9

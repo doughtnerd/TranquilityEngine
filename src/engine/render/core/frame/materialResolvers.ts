@@ -1,7 +1,7 @@
 /**
  * @internal The port through which a material kind the core frame's material rows do not resolve themselves delivers
  * its resolver (task D21′, `docs/design/0827-render-core/core-frame.md` §5's row D21′): the shader graph and shader
- * assets (D6), plugin shader contributions (D5a), hair, skin, eye and subsurface (D18′). Each registers once with
+ * assets (D6), plugin shader contributions (D5a), hair, skin and eye (D18′). Each registers once with
  * {@link registerMaterialResolver}; the material writer (`materialRows.ts`) asks it, and no later task edits that file.
  *
  * **The contract.**

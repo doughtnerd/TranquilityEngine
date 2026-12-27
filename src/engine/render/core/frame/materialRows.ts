@@ -80,9 +80,10 @@
  * **Kinds this file has no surface for** are delivered by later tasks through the resolver port
  * (`materialResolvers.ts`: D6 graphs, D5a plugin shaders, D18′ hair, skin and eye). Until one claims a material, it
  * draws with what it can and warns once through `cannotDraw`: a shader graph or shader asset draws the default surface
- * (`graphMaterials`, D6); the physical shader's layers, or a value switching one on (`physicalMaterials`, D4); hair,
- * skin, eye and subsurface (`hairSkinEyeMaterials`, D18′) and unlit surfaces (`unlitMaterials`, F5: the shading model
- * says unlit, the template does not read it yet) draw their base values as lit. A surface that resolves to
+ * (`graphMaterials`, D6); the physical shader's layers, or a value switching one on (`physicalMaterials`, D4);
+ * subsurface (`subsurfaceMaterials`, CM4) and unlit surfaces (`unlitMaterials`, F5: the shading model says unlit, the
+ * template does not read it yet) draw their base values as lit. Hair, skin and eye are said once whoever draws them
+ * (`hairSkinEyeMaterials`, CM4: their lights are the built-in surface's until then). A surface that resolves to
  * transparent (blended, with or without a depth prepass, or thin glass) is written in full, but neither scene pass
  * plans a transparent row (`render-core`'s `passes/scene.rs`), so it is said once (`transparentMaterials`, CM5).
  * Every row is written `CORE_COMPOSES`.
@@ -1108,16 +1109,18 @@ class MaterialRows implements RowWriter, MaterialRuns {
 
   /**
    * The default surface's values, or a material's settings (`entry` names its textures): see the header. `claimed`: a
-   * resolver draws it (nothing is warned of its shader).
+   * resolver draws it (nothing is warned of its shader, but of the lights hair, skin and eye wait for).
    */
   private fromSettings(s: MaterialSettings, entry: Entry | null, claimed: boolean): void {
     const out = this.out, said = this.context.cannotDraw;
     const shader = s.shader;
     const unlit = isUnlitShader(shader);
+    // claimed or not: D18′'s resolver draws their surfaces, and their lights are the built-in surface's until CM4
+    if (shader === "hair" || shader === "skin" || shader === "eye") said.warnOnce("hairSkinEyeMaterials");
     if (!claimed) {
       if (unlit) said.warnOnce("unlitMaterials");
       else if (shader === "physical") said.warnOnce("physicalMaterials");
-      else if (shader === "hair" || shader === "skin" || shader === "eye" || shader === "subsurface") said.warnOnce("hairSkinEyeMaterials");
+      else if (shader === "subsurface") said.warnOnce("subsurfaceMaterials");
     }
     const c = s.color, base = out.baseColor as Float32Array, emissive = out.emissive as Float32Array;
     base[0] = linear(c.r);

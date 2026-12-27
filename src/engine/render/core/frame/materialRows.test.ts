@@ -368,7 +368,7 @@ describe("the core frame's material rows (task C15's host half)", () => {
     expect(coat!.f0Factor).toBeCloseTo(0.5, 6); // pbrLayers.ts 144: the physical shader's F0 factor
     const lines = said();
     // each as the table (`cannotDraw.ts`) names it, with its task
-    for (const key of ["shader graph materials yet (task D6)", "unlit materials yet (task F5)", "physical material layers yet (task D4)", "hair, skin, eye and subsurface materials yet (task D18′)"]) {
+    for (const key of ["shader graph materials yet (task D6)", "unlit materials yet (task F5)", "physical material layers yet (task D4)", "the lights of hair, skin and eye materials (they are lit as the built-in surface) yet (task CM4)"]) {
       expect(lines.filter((l) => l.includes(key))).toHaveLength(1);
     }
   });

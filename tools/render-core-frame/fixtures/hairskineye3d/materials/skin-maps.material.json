@@ -1,0 +1,8 @@
+{
+  "format": "myco.material@1",
+  "shader": "skin",
+  "color": "#d8a488",
+  "roughness": 0.5,
+  "specularMap": "asset:textures/skin-specular.png",
+  "curvatureMap": "asset:textures/skin-curvature.png"
+}

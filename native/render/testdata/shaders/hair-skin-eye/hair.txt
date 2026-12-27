@@ -1,0 +1,43 @@
+shader 1751214450 hair
+keywords KW_FLOW_MAP
+//@@ fragment.definitions
+#ifdef TEMPLATE_COLOUR
+#ifdef KW_FLOW_MAP
+@group(1) @binding(12) var mycoHairFlow: texture_2d<f32>;
+@group(1) @binding(13) var mycoHairFlowSampler: sampler;
+#endif
+var<private> mycoHairT: vec3f;
+var<private> mycoHairN: vec3f;
+
+fn mycoHairStrand(N: vec3f, tangent: vec4f, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2: vec2f, flow: vec2f) -> vec3f {
+  var along: vec3f = vec3f(tangent.x, tangent.y, tangent.z);
+  var hand: f32 = tangent.w;
+  if (dot(along, along) < 0.25) {
+    var turn: f32 = select(1.0, -1.0, duv1.x * duv2.y - duv2.x * duv1.y < 0.0);
+    along = (dp1 * duv2.y - dp2 * duv1.y) * turn;
+    var up: vec3f = (dp2 * duv1.x - dp1 * duv2.x) * turn;
+    hand = select(1.0, -1.0, dot(cross(N, along), up) < 0.0);
+  }
+  along = along - N * dot(N, along);
+  var size: f32 = length(along);
+  if (size < 1e-16) {
+    return vec3f(0.0, 0.0, 0.0);
+  }
+  along = along / size;
+  if (dot(flow, flow) < 0.0004) {
+    return along;
+  }
+  return normalize(along * flow.x + cross(N, along) * (hand * flow.y));
+}
+
+#endif
+//@@ fragment.beforeLights
+#ifdef TEMPLATE_COLOUR
+#ifdef KW_FLOW_MAP
+let hair_flow = textureSample(mycoHairFlow, mycoHairFlowSampler, surface.uv).rg * 2.0 - vec2f(1.0);
+#else
+let hair_flow = vec2f(0.0);
+#endif
+mycoHairN = surface.normal_w;
+mycoHairT = mycoHairStrand(surface.normal_w, surface.tangent, dpdx(surface.pos_w), dpdy(surface.pos_w), dpdx(surface.uv), dpdy(surface.uv), hair_flow);
+#endif
