@@ -1740,6 +1740,20 @@ their own entries above.
   Vitest core 587/587. No GPU run: nothing it built can draw yet. **Lesson:** a task this size on a kind
   whose data has no route into the core should have had its route in the seam's audit; the survey before
   wave 3 asks of every kind "how do its bytes arrive" as well as "which files".
+- **S0h merged; wave 2's step 1 is closed (2026-12-26; S0h about 7 human-days, est.).** 47 slots, 22 placed;
+  a material's block and textures in group 1 of all four passes; variant bits 11 to 14 reserved, 15 free; the
+  registry and its four exports; a draw's two textures; no revision 13. Its edits outside its list (the pass
+  shader, `gpu/bind.rs`'s 32 entries, the casters' keys, tests) taken. On the merged tree, no agent running:
+  cargo 1,282 passed, 0 failed; null device 49; node 452 (450 pass, 2 skipped); tsc clean; Vitest core and
+  materials 593/593; modules rebuilt and committed. **GPU, 10 minutes of a 20-minute box:** `shadows3d`
+  (shadows, plain), `basic3d`, `static3d`, `instances3d`: every load ran, no problem line; the smoke spec 9
+  passed. The colour pass's fragment stage has 2 textures and 1 sampler left: CM4's lighting inputs must fit
+  or share.
+- **Step 2's survey came before its briefs** (R117's lesson applied) and found the second seam short again:
+  no varying for UV2, the tangent or a shader's own data; no view time or size; a plugin could have no
+  uniforms or textures; an instance's lightmap rectangle never reached the shader; no route for the crowds'
+  bakes. Ruled R119 to R127 instead of a third seam task: D3′'s first part is the contract, the rest run
+  beside it.
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.

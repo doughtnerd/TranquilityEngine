@@ -214,6 +214,36 @@ smoke spec with a case a kind, on the page and in the worker; both browser proje
   (a view-sized device-depth pyramid and one depth-first walk an instance): not-the-reference entries are
   written with D8b″'s station, judged against the scene (R107). D8b″ runs beside step 2 if its files are
   disjoint from step 2's (`worldRows.ts` and `viewRows.ts` are the hotspots to settle in the briefs).
+- **R119. The varyings' map.** `uv2` at location 9, the tangent at 10, a registered shader's or plugin's own
+  two `vec4f` (`own0`, `own1`) at 11 and 12, a kind's from 13 (it was "from 9"; no kind uses one). The
+  contexts gain `uv2`, `tangent`, `own0`, `own1`, `inst_st`. D3′'s part A.
+- **R120. A shader's view values in CM3 are `view.time` and `view.size`,** in the view record's spare bytes;
+  the main light's direction and colour are the colour pass's alone, so a graph's main-light nodes are
+  refused by name until CM4.
+- **R121. An instance's lightmap rectangle rides the instance record's two spare words** as 16-bit fixed
+  point (no stride change, no pinned log moved for size). CM4's decode task measures it against full floats;
+  a visible difference means a 160-byte record in CM4's revision (no quality is traded: the decode does not
+  run until then).
+- **R122. A plugin has its own values and textures:** a byte range of the material's block after the
+  shader's and own slots among 4 to 9, filled by an optional `write` on its feature layer (D5a). S0h's
+  registry refused them, and the survey found no real Babylon plugin portable without them.
+- **R123. No unregister in CM3.** A shader's id is keyed by its content (a graph compiled twice takes one
+  id); an editor session that recompiles past the cap of 256 is CM8's to solve.
+- **R124. The hair depth prepass is no pass in a core frame** (R116's question): the geometry pass and the
+  colour pass's `Equal` test already shade each pixel once. `kinds/hair_prepass.rs` stays a stub; scene bits
+  21 to 23 stay reserved. Babylon tests less-or-equal after its prepass: a note for the comparison, not a
+  defect of either.
+- **R125. The crowds' bakes ride host buffers** (`CrowdArchetype.clips` holds a host buffer's handle); the
+  cards' atlas is the impostor material's own texture. No export, no column. The skinned tier uses the
+  crowd's own palettes and does not wait on D14.
+- **R126. An indirect draw's per-draw word stays `first_vertex` in steps** (R118's B) for clusters and crowds
+  in CM3: same picture, no shared file. Its replacement by `first_instance` (the feature Babylon's crowd path
+  already requires) is a wave 4 item, measured.
+- **R127. Step 2 is six tasks at once** (D3′, D5a, D6, D18′, D8c′, D8b″), cut from a second survey made
+  before the briefs ([the survey](2026-12-core-frame-cm3-wave2-step2-survey.md)). D3′ lands a contract first
+  (its part A: R119 to R121's names, frozen in the briefs); D5a's lightmap inputs, D6's varyings and D18′'s
+  tangent merge it when they reach it. R115 is corrected: the graph's twelve targets include subsurface.
+  Hashed cutout has no Babylon control until CM6's TAA: it is judged by a unit oracle and against the scene.
 
 **Wave 1's grants in the coordinator's files (R96), by name:** **C20:** `graph/names.rs` (the local map sizes and
 formats and their tests) and `local_shadows.rs`; nothing in `colour.rs` (no local map is read there until CM4);

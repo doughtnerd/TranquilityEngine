@@ -3,7 +3,7 @@
 Every agent of this wave reads **"What holds for every task" in
 [the wave 1 briefs](2026-12-core-frame-cm3-wave1-briefs.md)** and **"What changed since wave 1's rules" in
 [the step 0 briefs](2026-12-core-frame-cm3-wave2-step0-briefs.md)** (both hold, with the changes below), then its
-own task here. The plan is [2026-12-core-frame-cm3.md](2026-12-core-frame-cm3.md) (rulings R93 to R117); the
+own task here. The plan is [2026-12-core-frame-cm3.md](2026-12-core-frame-cm3.md) (rulings R93 to R127); the
 build's memory is [the log](2026-12-core-frame-log.md), section "### CM3 (every object kind)".
 
 ## What changed since step 0's rules
@@ -220,20 +220,233 @@ files not yours, what is left for W12b and F25, human-days (est.).
 
 ---
 
-## Step 2 (briefs added after S0h merges, from its API)
+## Step 2 (ruled 2026-12-26 from a second read-only survey; R119 to R127 in the plan)
 
-**D3′, D6, D5a, D8c′, D18′.** What the survey settled for them, to carry into their briefs:
+**Six tasks, launched together: D3′, D5a, D6, D18′, D8c′, D8b″.** The survey they were cut from is
+[2026-12-core-frame-cm3-wave2-step2-survey.md](2026-12-core-frame-cm3-wave2-step2-survey.md): every agent reads
+section 0 (what S0h gives), its own section of 1, and sections 2 (hotspots) and 5 (cut). Its `file:line` citations
+are a guide: check each before relying on it (two were wrong and are corrected in the file's head).
 
-- **D3′** is the single writer of the templates and `render-shader/src/geometry.rs` after S0h. Vertex colours
-  look largely built by D24 (`kinds/mesh.rs` sets `VERTEX_COLOR`; `meshBytes.ts` sends a COLOR stream): D3′
-  verifies and removes the `vertexColours` row, fills the `#ifdef`s S0h reserved (object-space normal, UV2,
-  tangent, hashed alpha), binds the HLOD proxy's object-space atlas (`frame/hlodRows.ts`), and needs a fixture
-  with vertex colours and a hashed cutout (none has them). Its acceptance covers the mesh kinds (R104).
-- **D6:** of the shader graph's 12 targets only those with a core pass in CM3 can capture (R115 in the plan).
-- **D5a:** the lightmap's decode runs at a lighting slot (CM4): D5a binds the atlas through S0h's per-draw
-  textures and carries UV2 and `inst_st`; the `lightmaps` row stays (R99). Its features lie over materials D6 or
-  D18′ claim through S0h's additive hook. `kinds/mesh.rs`'s `caster_range` is granted to it by name.
-- **D8c′:** three kinds (skinned, animated, cards), one kind a pipeline's hooks; the cards' atlas through S0h's
-  per-draw textures; a not-the-reference entry for the shadows of the animated and card tiers (R107 item 3).
-- **D18′:** what the hair prepass does in a frame whose colour pass already tests Equal, and glass (transmissive:
-  CM5), are ruled before its brief (R116 in the plan).
+### What holds for all six
+
+- **Your base** is the commit titled "CM3 wave 2, step 2: the briefs"
+  (`git log --all --oneline --grep "CM3 wave 2, step 2: the briefs" -1`).
+- **S0h's API is the seam** (`docs/design/0827-render-core/layouts.md`: "Slots as placed", the registry's record,
+  §6; `frame/shaderRegistry.ts`; `frame/materialResolvers.ts`). No task renames a kind hook, a slot, a registry
+  export or a host port method. A task that finds the seam short says so in the first line of its report and
+  builds the rest (D8b′ did; that is the model).
+- **D3′ lands a contract first (its part A), and three tasks read it** (D5a's lightmap inputs, D6's varyings and
+  view values, D18′'s tangent). Its names are frozen here, so those tasks write against them from the start:
+  - `VertexCtx.uv2: vec2f`, `VertexCtx.tangent: vec4f` (xyz the mesh's tangent in object space, w its handedness),
+    `SurfaceCtx.uv2: vec2f`, `SurfaceCtx.tangent: vec4f` (xyz in world space). Without the stream: `uv2 = uv`,
+    `tangent = vec4f(0)`.
+  - **A shader's or plugin's own varyings:** `VertexCtx.own0`, `VertexCtx.own1` (`vec4f`, written by code at
+    `vertex.end` or before), read as `SurfaceCtx.own0`, `SurfaceCtx.own1` from `fragment.begin` on (R119).
+  - `view.time: f32` (seconds, the frame's) and `view.size: vec2f` (the view's target, pixels) in every
+    template's `View` (R120). `view.dither` is declared whenever `FADE` or `ALPHA_HASHED` is.
+  - `VertexCtx.inst_st: vec4f` (the instance's lightmap scale xy and offset zw, R121).
+  **Until part A is merged those names do not compose.** Build everything that does not need them first. When
+  you reach the part that does: `git fetch` nothing; run `git merge claude/zen-neumann-0c5df7` in your worktree
+  and look for `own0` in `native/render/crates/render-shader/src/context.rs`. If it is not there yet, finish and
+  commit what you have, and hand back with "waiting on D3′ part A" as your first line and the exact list of what
+  is left: the coordinator continues you when it lands. Do not write the fields yourself.
+- **`frame/parts.ts`, `frame/cannotDraw.ts`, `tools/render-core-frame/notReference.mjs` and `passes/mod.rs` stay
+  the coordinator's** (R96), but for a line this file grants by name. Put the line you need in your report; your
+  host-level test fills the slot itself, as `parts.ts`'s header says.
+- **Hotspots and their one writer** (section 2 of the survey, as ruled):
+  - the four templates, `render-shader/src/{geometry,context,placed,slots}.rs`, `kinds/mesh.rs`,
+    `frame/worldScan.ts`, `frame/hlodRows.ts`: **D3′**. Granted in them: to **D5a**, `kinds/mesh.rs`'s
+    `caster_range` whole and one `.with_textures(…)` line in `view_range`; to **D8c′**, the `"crowds"` key and its
+    scan block in `worldScan.ts`.
+  - `kinds/registry.rs`, `render-shader/src/frame.rs`, `frame/shaderRegistry.ts`, `frame/materialResolvers.ts`,
+    `frame/materialRows.ts`: **D5a**.
+  - `frame/worldRows.ts`, `frame/viewRows.ts`, `passes/gbuffer.rs`, `render-wasm/src/lib.rs`,
+    `render-abi/src/exports.rs`, `native/render/tests/smoke.test.mjs`, `CoreMemory.ts`, and in `kinds/mod.rs`
+    one new hook or flag for late records (no existing signature changes): **D8b″**. Granted in `worldRows.ts`:
+    to **D8c′**, constructing its row writer and calling it (beside `HlodRows` and `StaticBlockRows`); to
+    **D5a**, constructing `LightmapRows` and the per-renderer lightmap write.
+  - `render-core/src/lib.rs`: one `pub mod` line a task that adds a module (D8c′).
+  - `tools/render-core-frame/fixtures/index.mjs`: one line a new fixture, appended.
+  - `layouts.md`: each task appends its own new subsection at the end of §15 (or a new §16…), and edits no
+    other task's text; §6's export list is D8b″'s.
+  A second writer of a shared file merges the integration branch before its final report and resolves there.
+- **Fixtures.** A new fixture is a folder under `tools/render-core-frame/fixtures/` with its `.mjs` generator and
+  `.test.mjs`, made from what the milestone draws (no studio light, no post). You cannot run it on a GPU: the
+  coordinator does. Say in your report what its report should show.
+- **Checks, once, at the end** (the time limits above hold): `cargo test --workspace --no-fail-fast --locked`
+  under `timeout 900` (sum the `test result` lines and grep for `^error`), the null-device tests,
+  `npm run build:render` (not committed) then your Vitest files and the guards, `tsc`, `node
+  native/render/build.mjs --check`. No Playwright, no browser. Delete `native/render/target` before your report.
+- **Babylon is not edited** (the owner, 2026-12-26). One exception, D6's, is named in its section.
+- **Report** as wave 1's briefs say, at most 450 words, the seam's gaps first.
+
+### D3′ — the contract, then vertex colours' proof, the reserved variants, hashed cutout (Opus; about 6, est.)
+
+**Part A, the contract (hand back when it is committed and checked; the coordinator merges it and continues
+you for part B).** In the templates and `render-shader`:
+1. **Varyings (R119):** `uv2` at location 9 under `UV2`, the tangent at 10 under `TANGENT`, a shader's own two
+   `vec4f` at 11 and 12, declared only when the composed code of the draw's shader or plugins uses them (how the
+   composer knows is yours: say it in `layouts.md`), a kind's from 13. Move the kind contract's comment
+   (`geometry.wgsl`, `render-shader/src/kind.rs`) from "from 9 on" to "from 13 on"; no kind uses one today.
+2. **Vertex inputs** at locations 4 (tangent) and 5 (uv2) under their bits, in the geometry template and, under
+   the casters' `ATTRIBUTES` bit, in both caster templates (a caster whose material moves the shadow or cuts by a
+   texture on another set needs every stream, R100; D5a sets the bit).
+3. **The contexts' fields** as frozen above (`uv2`, `tangent`, `own0`, `own1`, `inst_st`) in `context.rs`,
+   `placed.rs` and the templates' context code, each with a default that leaves every existing golden's
+   *behaviour* unchanged (a digest that moves is compared before and after, as S0h did).
+4. **View values (R120):** `time` and `size` in the view record's spare bytes and every template's `View`,
+   written by the core from the frame's settings and the view's target (the one call site outside your files,
+   in `passes/scene.rs`, is granted). `view.dither` under `ALPHA_HASHED` as well as `FADE`.
+5. **The instance's lightmap rectangle (R121):** `inst_st` into the shader's instance record's two spare words
+   (34 and 35) as 16-bit fixed point, decoded into `VertexCtx.inst_st`; the scene's writer (`write_instance` and
+   its call in `passes/scene.rs`, granted) and the casters' record writer. State the encoding and its worst
+   error in texels of a 4,096 atlas in `layouts.md`; CM4's decode task measures it against full floats.
+Part A changes no picture: every fixture's report must read as before (the coordinator checks). Report the
+exact names and where each is declared.
+
+**Part B.**
+- **Vertex colours** already draw (the survey, D3′): prove it with a host-level test from a real World on the
+  null build and a new fixture `vertexcolour3d` (a mesh with COLOR_0 and a material that uses it, tangents with a
+  tangent-space normal map, a second UV set, a cutout), remove the `vertexColours` key, its scan and its stale
+  comment from `worldScan.ts`, and give the coordinator the `cannotDraw.ts` row to drop.
+- **The reserved variants filled** (bits 11 to 14, `geometry.rs` `ALL_BITS` and their canonical form; set in
+  `kinds/mesh.rs` `view_range` from the mesh's streams and the material's flags): the mesh's own tangent frame
+  under `TANGENT` in place of the derivative frame; **object-space normal maps** under
+  `NORMAL_MAP_OBJECT_SPACE` (the flag is in revision 12, `render-abi/src/tables.rs`,
+  `surface_flags::NORMAL_MAP_OBJECT_SPACE`: no tangent frame, the object's normal matrix), and with it the HLOD
+  proxy's atlas bound (`frame/hlodRows.ts`: `withoutNormalAtlas` goes; D24b withheld it for this).
+- **Hashed cutout** (`ALPHA_HASHED` in the scene passes, `HASHED` in both casters): Wyman and McGuire's hashed
+  alpha as Unreal's and Godot's use it (stable under motion: the hash of object-space position scaled by the
+  screen-space derivative; state your source), salted by `view.dither`, **bit-identical in the geometry and
+  colour passes** (the colour pass tests depth `Equal`: a pixel the two disagree on is a hole). Babylon draws
+  hashed only under TAA, which the core has not until CM6: there is no Babylon control, so it is judged by a
+  unit oracle of the hash and against the scene (R107).
+- Acceptance covers the mesh kinds (R104): plain, instanced, static block, HLOD proxy.
+
+**Not yours:** the registry and the composer's frame (`frame.rs`: D5a), `gbuffer.rs` (D8b″), any kind file but
+`mesh.rs`, `materialRows.ts` (if the HLOD proxy's flag cannot be written from `hlodRows.ts`, report the one line).
+
+### D5a — a plugin's own block and textures, plugin shaders, the lightmap's inputs (Opus; about 7, est.)
+
+The survey found every Babylon plugin a CM3 core could draw declares uniforms or textures, which S0h's registry
+refuses. So, in order:
+1. **A plugin's own values and textures (R122).** A registered plugin declares its uniforms and textures; the
+   registry gives it a byte range of the material's own block after the shader's (its offset and size in the
+   plugin's record; the composer emits its struct at that offset) and own texture slots among 4 to 9;
+   `registerMaterialFeatures` grows an optional `write(source, out)` that fills the plugin's range and takes its
+   slots; `materialRows.ts` owns the block's one allocation when a resolver and layers both write. No new
+   binding (the block is binding 9; the slots exist). `contributionCode` stops refusing `uniforms` and
+   `textures` for a plugin; `{before}` text and view values beyond `view.time` and `view.size` stay refused by
+   name. Files: `kinds/registry.rs`, `render-shader/src/frame.rs`, `frame/shaderRegistry.ts`,
+   `frame/materialResolvers.ts`, `frame/materialRows.ts`. If the registry's record must change, version it in
+   word 0 as S0h did and say so first.
+2. **Plugins ported** as `registerPlugin` contributions under `src/engine/render/core/plugins/` (new), from the
+   catalogue in the survey: those whose slots are placed and whose owner is not a later task (the survey's
+   "CM3 verdict" column; decals, particles, sprites, terrain details, fog, planar, refraction and every lighting
+   slot are cut, section 5). If none remains but a stand-in, port the nearest real one that exercises a uniform
+   and a texture at a placed slot and say which, and prove the mechanism with it on a new fixture; the
+   `shaderSlots` row goes only with that proof.
+3. **R100's casters:** `kinds/mesh.rs` `caster_range` (granted whole): a material whose shader or plugin moves
+   the vertex or cuts by its own code casts through its own code (`ATTRIBUTES`; D3′ part A gives the casters
+   their streams). Blended casters stay CM5.
+4. **The lightmap's inputs (needs D3′ part A):** new `frame/lightmapRows.ts` (table 31's rows: the atlas and the
+   directional atlas), `Batch.lightmap`, the batch flag and each renderer's rectangle from
+   `render/lightmaps/worldLightmaps.ts` (granted lines in `worldRows.ts`), the two atlases bound as the draw's
+   own textures (one `.with_textures` line in `mesh.rs` `view_range`), `uv2` and `inst_st` carried to the
+   fragment through the contexts. **The decode is a lighting slot: CM4.** The `lightmaps` row stays (R99); a
+   fixture `lightmap3d` proves the binding and the carried coordinates, not light.
+
+### D6 — the shader graph on the core (Opus; about 6, est.)
+
+- **What:** a graph material resolved on the core path: new `frame/graphShaders.ts` (a `MaterialResolver` that
+  claims `kind === "graph"`), compiling with the engine's compiler (`render/shaderGraph/compile.ts`) against a
+  **core builtin table** (new, beside `render/shaderGraph/wgsl.ts`: the contexts' names for the graph's inputs),
+  registered with `registerShader` under an id keyed by the compiled graph's content, its properties packed into
+  the row's values block, its textures taken at own slots 4 to 9.
+- **All twelve targets compile** (lit, unlit, physical, hair, skin, eye, subsurface, decal, sprite-lit,
+  sprite-unlit, sprite-custom-lit, fog; R115 as corrected): a golden of each target's registered code or its
+  named refusal (a slot refused until CM4 or "the layer's task" is the expected result for the lighting halves
+  and the physical layers; fog is KSL: refused by name until D12b). **Only the lit target captures** (new
+  fixture `graph3d`: a lit graph with a property, a texture and a vertex displacement).
+- **Vertex displacement** is flattened into the slot's text in your own code (`{before}` stays refused).
+  **The graph's varyings** (object-space position and normal) ride `own0` and `own1`, **time and resolution**
+  are `view.time` and `view.size` (D3′ part A). **Main-light nodes are refused by name until CM4** (R120).
+- **No unregister (R123):** ids are keyed by content, so a graph compiled twice takes one id; an editor session
+  that recompiles past the cap is CM8's.
+- **The one Babylon edit allowed:** a pure function both backends need (the slot placement in
+  `babylon/graphMaterial.ts`) may move into `render/shaderGraph/`, imported back by the Babylon file, if
+  Babylon's tests pass unchanged. Otherwise nothing under `render/babylon/` changes.
+- **Not yours:** the registry, `materialRows.ts`, `materialResolvers.ts` (D5a), the templates (D3′).
+
+### D18′ — hair, skin and eye: the geometry halves (Opus; about 4, est.)
+
+- **Ruled (R124): the hair depth prepass has nothing left to do in a core frame.** The geometry pass lays every
+  cutout draw's depth and the colour pass shades each pixel once under `Equal`: that is what Babylon's prepass is
+  for. `kinds/hair_prepass.rs` stays a stub with no pass; do not touch it. Babylon tests less-or-equal after its
+  prepass; the core's `Equal` is the note for the comparison, written in your report.
+- **What:** new `frame/hairSkinEye.ts`: the resolver for the hair, skin and eye shading models
+  (`materialRows.ts` says "D18′'s resolver fills them": `shading_model`, `shading_params`), registering each
+  model's **geometry half** with `registerShader` (WGSL as TS string modules beside it) from Babylon's
+  `hairMaterial.ts`, `skinMaterial.ts`, `eyeMaterial.ts`: hair's cut (hashed where the material says so, through
+  D3′'s variant, salted by `view.dither`) and strand tangent (the flow map, or `SurfaceCtx.tangent`); skin's
+  specular map, F0 and curvature; the eye's iris refraction of the UV, mask, limbal ring and albedo from its two
+  maps. The outputs are the five existing targets; the colour pass reads the model from the row.
+- **Every lighting lobe, skin's profile target and the cornea's coat are CM4** (the survey, section 5): their
+  slots are refused by name and your golden expects the refusal. The `hair/skin/eye` cannot-draw row is split or
+  kept by the coordinator from your report.
+- New fixture `hairskineye3d` (hair cards with a flow map and tangents, a skin material, an eye). The tangent
+  needs D3′ part A.
+- **Not yours:** the templates, `mesh.rs` (D3′), the registry and `materialRows.ts` (D5a).
+
+### D8c′ — crowds: three tiers, their cull and their shadows (Opus; about 9, est.)
+
+- **What:** the crowd kinds filled: `kinds/crowds.rs`, `crowd_shadow_cull.rs`, `crowd_animated.rs`,
+  `crowd_cards.rs` (only these in `passes/`), chunks under `native/render/shaders/kinds/crowd*.wgsl`, a twin and
+  plan under a new `render-core/src/crowds/` (as `clusters/` is laid out: layout, twin, plan, kernels), host rows
+  in a new `frame/crowdRows.ts` (archetypes, each frame's agents from `render/crowds/frames.ts`, the bakes), and
+  its granted lines in `worldRows.ts` and `worldScan.ts`. Behaviour from `babylon/crowdDraws.ts`,
+  `crowdVertexPull.ts` and `render/crowds/**`.
+- **Tiers** (`render/crowds/rules.ts`): 0 to 2 skinned from the crowd's own palettes (its baked clips and bones;
+  **not** the general skinning of D14: nothing here waits on wave 3), 3 vertex-animated (the bake is a storage
+  buffer, not a texture), 4 impostor cards (alpha-tested at 0.5).
+- **Ruled (R125): the bakes ride host buffers.** `CrowdArchetype.clips` holds a host buffer's handle
+  (`coreBuffers(host)`; the core looks it up as it does a material's block); the cards' atlas is the impostor
+  material's own texture, taken by its resolver. No new export, no new column. If host buffers cannot carry it
+  (their count or size), say so first.
+- **Ruled (R126): an indirect draw's per-draw word** is carried the way the clusters do it
+  (`shaders/kinds/clusters_pull.wgsl`: `first_vertex` in steps over an empty vertex buffer), with your own
+  constant. Its replacement by `first_instance` for both kinds is a wave 4 item.
+- **Shadows for every tier.** Babylon casts only the skinned tier: the animated and card tiers' shadows are
+  judged against the scene (R107 item 3); write the not-the-reference entry's text in your report.
+- **Fixture:** `crowds3d` gains agents on tiers 2 and 3 (its generator and README are yours; the station
+  `tools/render-core-frame/kinds/crowds3d.mjs` too). A browser case `tests/e2e/render-core-d8c.spec.ts`, written
+  and not run.
+- **Not yours:** `kinds/mod.rs`, `gbuffer.rs` (D8b″), `kinds/skin.rs` (D14), the templates (D3′).
+
+### D8b″ — clusters, the second half (the strongest model; about 10, est.)
+
+Read R118 and D8b′'s section above, then the headers D8b′ left in `clusters_early.rs`, `clusters_late.rs`,
+`cluster_shadow_cull.rs`, `pyramid.rs` and `frame/clusterRows.ts`: they say what is built and what each stub
+lacks. In order:
+1. **(A) The bytes' route:** new `render-wasm/src/exports/clusters.rs` (a model's node, group and cluster
+   records; a page's bytes), its lines in `render-wasm/src/lib.rs`, `render-abi/src/exports.rs`, `layouts.md` §6
+   and `smoke.test.mjs`, a `CoreMemory.ts` interface, and a `ClusterBytes` in `clusterRows.ts` in place of
+   `NO_CLUSTER_BYTES`. If the model row's reserved `data` column is not enough, announce revision 13 (R95 yields)
+   as your report's first line and in `layouts.md`.
+2. **The wiring:** `ClusterRows` constructed and written from `worldRows.ts`, drawables flagged `CLUSTERED` when
+   their model is in, the views' flags in `viewRows.ts`. **First GPU-drawable state: commit here** with a
+   host-level test from a real World on the null build (a clustered mesh draws by its clusters).
+3. **(C) The late phase:** a second geometry pass over the same targets (loads, no clear) after the pyramid, in
+   `passes/gbuffer.rs`, drawing a kind's late records (one new hook or flag in `kinds/mod.rs`; the order line in
+   `passes/mod.rs` is granted); `clusters_late.rs` filled; `VIEW_OCCLUSION` on.
+4. **Shadows:** `cluster_shadow_cull.rs` (cascades, the plain map, local maps; a layer's box alone and its
+   small-caster rule, R113 and R113a), the caster draws.
+5. **Streaming:** the marks read back, the page requests to the host.
+6. **(B) stays as built** (R126: `first_vertex` steps); no `render-device` change.
+7. A browser case `tests/e2e/render-core-d8b.spec.ts` (written, not run) and the `clusters3d` station
+   (`tools/render-core-frame/kinds/clusters3d.mjs`) extended for the late phase and the shadow layers, with the
+   not-the-reference entries' text (Babylon's 512 by 256 linear-depth pyramid and level-by-level queues differ by
+   design) in your report.
+**Commit after each numbered part.** If you cannot finish, hand back after a whole part with the tree green.
+**Not yours:** the templates and `mesh.rs` (D3′), the crowd kinds (D8c′), the registry (D5a). D8c′ and D5a add
+named lines to `worldRows.ts`: merge the integration branch before your final report.
