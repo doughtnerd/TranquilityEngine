@@ -115,6 +115,8 @@ export class PageFrame {
   /** A view of each answers buffer the worker handed back, while the buffer lives: its bytes and its words. */
   private readonly answerBytes = new WeakMap<ArrayBuffer, Uint8Array>();
   private readonly answerWords = new WeakMap<ArrayBuffer, Uint32Array>();
+  /** The drawables' words of each answers buffer, as many as the last answer copied: made again when that count changes. */
+  private readonly answerRows = new WeakMap<ArrayBuffer, Uint32Array>();
   /** The summary the row writers' `apply` is given for a frame the worker answered. */
   private readonly answeredSummary: PlanResult = { frame: 0, refused: false, fullResync: false, viewCount: 0, passCount: 0, rangeCount: 0, instanceCount: 0, casterCount: 0, movedCount: 0, drawCalls: 0, triangles: 0, stageUs: new Uint32Array(6) };
   /** "The worker build runs no render feature yet" was said. */
@@ -259,7 +261,12 @@ export class PageFrame {
     }
     const visMask = host.table(DRAWABLE).visMask;
     const rows = Math.min(answers.drawables, visMask.length, words.length);
-    for (let i = 0; i < rows; i++) visMask[i] = words[i]!;
+    // One typed array copy, not a loop of elements: a loop reads each word as a number, which V8 boxes for a mask
+    // over 2^30 until its optimising compiler has compiled the loop, on a thread of its own that a busy machine holds
+    // back; the copy boxes nothing in any tier. The view is the buffer's, made again only when the count changes.
+    let from = this.answerRows.get(buffer);
+    if (!from || from.length !== rows) this.answerRows.set(buffer, (from = words.subarray(0, rows)));
+    visMask.set(from);
     const groups = host.table(LOD_GROUP), at = answers.drawables * 4, n = answers.groups;
     const count = Math.min(n, groups.level.length, Math.max(0, (bytes.length - at) >> 1));
     for (let i = 0; i < count; i++) {
