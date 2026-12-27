@@ -43,6 +43,13 @@
 //   The surface slots, in a CUTOUT variant's fragment stage, see `surface: SurfaceCtx` with `alpha` (the alpha
 //   texture's), `uv` and `pos_w` (the world position before the bias) alone, and the value `cutoff`; code at
 //   `fragment.alpha`, after the test, moves the shadow by a `discard` of its own.
+//   The contexts' second half (task D3′, part A; `geometry.wgsl`'s SLOTS_CONTRACT): with ATTRIBUTES (the key's bit
+//   for a material whose code reads the mesh's streams, ruling R100; read only in a variant with code) the vertex
+//   stage declares the streams the pass names, UV (its UV set without a cutout, location 2), TANGENT (4) and UV2
+//   (5), and gives them as `VertexCtx.uv`, `tangent` (object space), `uv2`; a CUTOUT variant carries the second UV set
+//   and the world tangent to the surface slots (varyings 9 and 10). `own0`, `own1` ride varyings 11 and 12 under
+//   SLOTS_OWN. Without a stream: `uv2` is `uv`, `tangent` 0. `inst_st` is 0 here (a caster's record is its matrix
+//   alone), and there is no `view` (the cascade's record is group 0's).
 #endif
 
 struct Cascade {
@@ -86,6 +93,22 @@ struct VertexIn {
 #ifdef CUTOUT
     @location(2) uv: vec2f,
 #endif
+#ifdef SLOTS
+#ifdef ATTRIBUTES
+#ifdef CUTOUT
+#else
+#ifdef UV
+    @location(2) uv: vec2f,
+#endif
+#endif
+#ifdef TANGENT
+    @location(4) tangent: vec4f,
+#endif
+#ifdef UV2
+    @location(5) uv2: vec2f,
+#endif
+#endif
+#endif
 #ifdef KIND_VERTEX_INPUTS
 #include <kind/vertex_inputs>
 #endif
@@ -106,10 +129,36 @@ struct VertexOut {
 #ifdef CUTOUT
     // The world position before the bias, for the surface slots.
     @location(3) slots_world: vec3f,
+#ifdef ATTRIBUTES
+#ifdef UV2
+    @location(9) uv2: vec2f,
 #endif
+#ifdef TANGENT
+    @location(10) tangent: vec4f,
+#endif
+#endif
+#endif
+#endif
+#ifdef SLOTS_OWN
+    @location(11) own0: vec4f,
+    @location(12) own1: vec4f,
 #endif
 }
 
+#ifdef SLOTS
+#ifdef ATTRIBUTES
+#ifdef TANGENT
+// The world tangent, as `geometry.wgsl`'s `world_tangent`.
+fn world_tangent(world: mat4x4f, tangent: vec4f) -> vec4f {
+    let axes = mat3x3f(world[0].xyz, world[1].xyz, world[2].xyz);
+    let turned = axes * tangent.xyz;
+    let length2 = dot(turned, turned);
+    return vec4f(select(turned * inverseSqrt(length2), vec3f(0.0), length2 == 0.0), tangent.w);
+}
+
+#endif
+#endif
+#endif
 #ifdef SLOTS_VERTEX
 // The vertex slots (the head's notes): the vertex `in` of the instance whose matrix is `world`, as the slots leave it.
 fn slots_vertex(in: VertexIn, world: mat4x4f) -> VertexCtx {
@@ -122,6 +171,24 @@ fn slots_vertex(in: VertexIn, world: mat4x4f) -> VertexCtx {
     vertex.uv = in.uv;
 #endif
     vertex.instance = in.instance;
+#ifdef ATTRIBUTES
+#ifdef CUTOUT
+#else
+#ifdef UV
+    vertex.uv = in.uv;
+#endif
+#endif
+#ifdef UV2
+    vertex.uv2 = in.uv2;
+#else
+    vertex.uv2 = vertex.uv;
+#endif
+#ifdef TANGENT
+    vertex.tangent = in.tangent;
+#endif
+#else
+    vertex.uv2 = vertex.uv;
+#endif
     //@slot vertex.position
     vertex.pos_world = (world * vec4f(vertex.pos_local, 1.0)).xyz;
 #ifdef NORMAL
@@ -206,6 +273,28 @@ fn project(in: VertexIn, world: mat4x4f) -> VertexOut {
 #endif
 #ifdef SLOTS_SURFACE
     out.slots_world = slots_world;
+#ifdef ATTRIBUTES
+#ifdef UV2
+#ifdef SLOTS_VERTEX
+    out.uv2 = slots.uv2;
+#else
+    out.uv2 = in.uv2;
+#endif
+#endif
+#ifdef TANGENT
+#ifdef SLOTS_VERTEX
+    out.tangent = world_tangent(world, slots.tangent);
+#else
+    out.tangent = world_tangent(world, in.tangent);
+#endif
+#endif
+#endif
+#endif
+#endif
+#ifdef SLOTS_OWN
+#ifdef SLOTS_VERTEX
+    out.own0 = slots.own0;
+    out.own1 = slots.own1;
 #endif
 #endif
 #ifdef FADE
@@ -284,6 +373,23 @@ fn fragment(in: VertexOut) {
         surface.alpha = textureSample(alpha_texture, alpha_sampler, in.uv).a;
         surface.uv = in.uv;
         surface.pos_w = in.slots_world;
+        surface.uv2 = in.uv;
+#ifdef ATTRIBUTES
+#ifdef UV2
+        surface.uv2 = in.uv2;
+#endif
+#ifdef TANGENT
+        {
+            let tangent_length2 = dot(in.tangent.xyz, in.tangent.xyz);
+            surface.tangent = vec4f(select(in.tangent.xyz * inverseSqrt(tangent_length2), vec3f(0.0),
+                tangent_length2 == 0.0), select(1.0, -1.0, in.tangent.w < 0.0));
+        }
+#endif
+#endif
+#ifdef SLOTS_OWN
+        surface.own0 = in.own0;
+        surface.own1 = in.own1;
+#endif
         var cutoff = material.alpha.x;
         //@slot fragment.begin
         //@slot albedoBlock

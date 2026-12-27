@@ -144,11 +144,10 @@ pub(super) fn view_range(kind: u8, range: &Range, plan: &mut ViewPlan<'_>) {
                 (start, packed_count, kinds)
             }
             _ => {
-                let (start, packed_count, kinds) = if fades {
-                    plan.pack_fading(first, count, flags)
-                } else {
-                    plan.pack_range(first, count, flags)
-                };
+                // each record with its fade where the batch fades and its lightmap rectangle where it is
+                // lightmapped (`VertexCtx.inst_st`, R121)
+                let batch_bits = c.batch_flags.get(batch).copied().unwrap_or(0);
+                let (start, packed_count, kinds) = plan.pack_batch(first, count, flags, batch_bits);
                 packed = Some((start, packed_count, kinds, flags));
                 (start, packed_count, kinds)
             }

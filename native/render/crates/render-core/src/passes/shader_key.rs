@@ -434,8 +434,9 @@ mod tests {
         // a full key's state is the bits above the variant, shifted down: what it was with eleven bits below
         let full = scene(3, KEY_MIRRORED | KEY_COLOUR_BYTES | 0x7ff, Of::default());
         assert_eq!((full.state, full.shader.features[WORD_TEMPLATE]), (0b101, 0x7ff));
-        // a reserved bit is no variant's yet: a key asked with one is the key without it
-        let reserved = u32::from(GeometryVariant::UV2 | GeometryVariant::TANGENT);
+        // a reserved bit is no variant's yet: a key asked with one is the key without it (UV2 and TANGENT are filled
+        // since task D3′)
+        let reserved = u32::from(GeometryVariant::NORMAL_MAP_OBJECT_SPACE | GeometryVariant::ALPHA_HASHED);
         let with = scene(3, KEY_SPLIT | reserved | 0b11, Of::default());
         assert_eq!(scene_parts(&with), scene_parts(&scene(3, KEY_SPLIT | 0b11, Of::default())));
     }

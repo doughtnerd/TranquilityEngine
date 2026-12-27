@@ -38,7 +38,18 @@ const fn f(name: &'static str, ty: &'static str) -> Field {
 }
 
 /// `V`: the vertex stage's (section 6.3: `pos_local`, `pos_world`, `normal`, `uv`, `instance`), with the previous
-/// frame's world position that `previousPosition` writes.
+/// frame's world position that `previousPosition` writes, and the contract of milestone CM3's step 2 (task D3′,
+/// rulings R119 and R121; `layouts.md`, "The contexts' second half"):
+///
+/// - `uv2`: the mesh's second UV set (the `UV2` stream, variant `UV2`); without it, the UV set (`uv`) as it was given.
+/// - `tangent`: xyz the mesh's tangent **in object space** at every vertex slot, w its handedness (the `TANGENT`
+///   stream, variant `TANGENT`); `vec4f(0)` without it. The template turns it to world space after `vertex.end`.
+/// - `own0`, `own1`: a registered shader's or a plugin's own varyings, written by code at `vertex.end` or before and
+///   read as `SurfaceCtx.own0`, `own1` from `fragment.begin` on; 0 until written. The varyings are declared only for
+///   a variant whose code names them ([`uses_own_varyings`], the define [`OWN_VARYINGS`]).
+/// - `inst_st`: the instance's lightmap rectangle, xy the scale and zw the offset (the instance record's words 34
+///   and 35 as 16-bit fixed point, `render_shader::geometry::write_instance`); 0 for an instance with none, and in
+///   the casters, whose records hold a matrix alone.
 pub const VERTEX: Context = Context {
     name: "VertexCtx",
     var: "vertex",
@@ -49,10 +60,18 @@ pub const VERTEX: Context = Context {
         f("normal", "vec3f"),
         f("uv", "vec2f"),
         f("instance", "u32"),
+        f("uv2", "vec2f"),
+        f("tangent", "vec4f"),
+        f("own0", "vec4f"),
+        f("own1", "vec4f"),
+        f("inst_st", "vec4f"),
     ],
 };
 
-/// `S`: the surface the base pass computes.
+/// `S`: the surface the base pass computes, with step 2's contract (as [`VERTEX`]'s): `uv2` (the second UV set's
+/// varying; without it, `uv`), `tangent` (xyz the tangent **in world space**, unit length, w its handedness;
+/// `vec4f(0)` without the stream), `own0` and `own1` (the vertex stage's own varyings, as interpolated; 0 where no
+/// code wrote them). They are read: what a slot writes to them is not kept.
 pub const SURFACE: Context = Context {
     name: "SurfaceCtx",
     var: "surface",
@@ -69,8 +88,37 @@ pub const SURFACE: Context = Context {
         f("emissive", "vec3f"),
         f("view_dir", "vec3f"),
         f("ndv", "f32"),
+        f("uv2", "vec2f"),
+        f("tangent", "vec4f"),
+        f("own0", "vec4f"),
+        f("own1", "vec4f"),
     ],
 };
+
+/// The define of a variant whose code names a context's own varyings (`own0` or `own1`, [`uses_own_varyings`]):
+/// the templates declare the two `vec4f` varyings at locations 11 and 12 under it (R119). It starts with `SLOTS`, as
+/// the composer's other defines do, so the casters' hybrid resolver (`passes/shader.rs`) never takes it.
+pub const OWN_VARYINGS: &str = "SLOTS_OWN";
+
+/// Whether `text` (a contribution's WGSL) names a context's own varyings: a field access `.own0` or `.own1` (as
+/// `vertex.own0`, `(*surface).own1`), outside a `//` comment. How the composer decides to declare them: the code of a
+/// variant either names them or reads nothing from them.
+pub fn uses_own_varyings(text: &str) -> bool {
+    text.lines().any(|line| {
+        let code = match line.find("//") {
+            Some(at) => &line[..at],
+            None => line,
+        };
+        ["own0", "own1"].iter().any(|name| {
+            code.match_indices(name).any(|(at, _)| {
+                let before = code[..at].trim_end_matches([' ', '\t']);
+                let after = code[at + name.len()..].chars().next();
+                before.ends_with('.')
+                    && !after.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_')
+            })
+        })
+    })
+}
 
 /// What a G-buffer could hold: all a lighting slot reads of the surface. `params` is the material's `shadingParams`.
 pub const GBUFFER: Context = Context {

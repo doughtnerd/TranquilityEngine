@@ -9,12 +9,12 @@ use render_shader::kind::{Hook, Hooks};
 
 /// What only a fading variant's text has.
 const FADE_LINES: [&str; 6] = [
-    "    dither: vec4u,",
+    "    dither: u32,",
     "    @location(8) @interpolate(flat) fade: f32,",
     "    out.fade = bitcast<f32>(instance.tags.y);",
     "fn fade_keeps(pixel: vec2f, fade: f32, index: u32) -> bool {",
     "    let threshold = floor(abs(fade) * 16.0 + 0.5);",
-    "    if (!fade_keeps(in.position.xy, in.fade, view.dither.x)) {",
+    "    if (!fade_keeps(in.position.xy, in.fade, view.dither)) {",
 ];
 
 /// A kind that moves the vertex and tests a coverage of its own: a skinned mesh, a GPU-culled batch.
@@ -36,7 +36,7 @@ fn kind_varyings(in: VertexIn, instance: Instance, out: ptr<function, VertexOut>
 }
 ",
     )
-    .with(Hook::Varyings, "    @location(9) kind_weight: f32,\n")
+    .with(Hook::Varyings, "    @location(13) kind_weight: f32,\n")
     .with(
         Hook::Coverage,
         "fn kind_keeps(in: VertexOut) -> bool {
@@ -100,7 +100,7 @@ fn a_fading_draw_of_a_kind_has_the_kinds_chunks_and_the_crossfade_in_one_module(
             }
             for line in [
                 "    @location(8) kind_offset: vec3f,",
-                "    @location(9) kind_weight: f32,",
+                "    @location(13) kind_weight: f32,",
                 "    if (!kind_keeps(in)) {",
             ] {
                 assert!(text.contains(line), "{pass} {variant:?}: `{line}`");

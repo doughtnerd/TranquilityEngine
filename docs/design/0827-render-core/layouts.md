@@ -2709,3 +2709,60 @@ argument, so a resolver registers its shader and keeps its values' buffer on the
 
 **A core frame drawn in a worker** registers nothing until task W12b carries a registration in the frame's packet:
 each call answers false (or -1), said once by name.
+
+### The contexts' second half
+
+Task D3′, part A (rulings R119 to R121): what a shader's or a plugin's code reads beyond the first half, frozen by
+name. No picture moves: a variant with no code and neither stream composes to the bytes it did.
+
+**The variant's two streams are filled.** `GeometryVariant::UV2` (bit 12) and `TANGENT` (bit 13) join `ALL_BITS`
+(now `0x37ff`; `RESERVED` is `0xc800`, `NORMAL_MAP_OBJECT_SPACE`, `ALPHA_HASHED` and bit 15). Each stands alone, so
+the canonical variants are 3,200 (the 800 there were, each with and without each stream). "The bits reserved"
+above holds for the other three. No draw sets either yet (the mesh kind's part B).
+
+| Name | Type | Where it comes from | Without it |
+|---|---|---|---|
+| `VertexCtx.uv2` | `vec2f` | vertex location 5 (`UV2`), varying 9 | `uv` |
+| `VertexCtx.tangent` | `vec4f` | vertex location 4 (`TANGENT`), object space, w the handedness | `vec4f(0)` |
+| `VertexCtx.own0`, `own1` | `vec4f` | written by code at `vertex.end` or before; varyings 11 and 12 | not declared |
+| `VertexCtx.inst_st` | `vec4f` | the instance record's tags zw (below) | 0 |
+| `SurfaceCtx.uv2` | `vec2f` | varying 9 | `uv` |
+| `SurfaceCtx.tangent` | `vec4f` | varying 10: world space, unit length (0 stays 0), w ±1 | `vec4f(0)` |
+| `SurfaceCtx.own0`, `own1` | `vec4f` | varyings 11 and 12, read from `fragment.begin` on | not declared |
+| `view.time` | `f32` | the frame's seconds (`FrameSettings.time`) | |
+| `view.size` | `vec2f` | the view's target in pixels: its own set's texture, or the surface's | |
+
+The locations are `render_shader::geometry::location::{TANGENT, UV2}` (4, 5) and
+`render_shader::geometry::varying::{UV2, TANGENT, OWN0, OWN1, KIND_FIRST}` (9, 10, 11, 12, 13). **A kind's
+varyings are from 13 on** (`kind/varyings`, was 9). The tangent goes to world space by the instance matrix's axes
+(`world_tangent`), not the normal's inverse transpose.
+
+**When the own varyings are declared.** The composer defines `SLOTS_OWN` (`render_shader::context::OWN_VARYINGS`)
+when any code it selected for the pipeline names `.own0` or `.own1` as a member outside a comment
+(`render_shader::context::uses_own_varyings`, a scan of each contribution's WGSL); the templates declare
+`@location(11) own0` and `@location(12) own1` and pass them under it alone. The name starts with `SLOTS`, so the
+casters' hybrid resolver never takes it.
+
+**The view record** (240 bytes; every variant is bound the whole record): byte 224 the dither index, now declared
+`dither: u32` (was `vec4u`, of which x was read: the same word) under `FADE`, `ALPHA_HASHED` or `SLOTS`; byte 228
+`time: f32` and byte 232 `size: vec2f`, under `SLOTS` alone. `ViewValues` gains `time` and `size`;
+`passes/scene.rs` writes them for each geometry view.
+
+**The lightmap rectangle** (`inst_st`, the instance table's column, xy the scale and zw the offset) rides the
+instance record's words 34 and 35 (tags zw), which were 0: word 34 is `pack2x16unorm(st.xy)`, word 35
+`pack2x16unorm(st.zw)`, each half `floor(0.5 + 65,535 × clamp(v, 0, 1))`, a NaN 0
+(`render_shader::geometry::write_instance`). The template's vertex slots read `unpack2x16unorm` of each. A step is
+1 / 65,535; rounding to the nearest step errs by half of one, so a lightmap coordinate `uv2 × scale + offset` (uv2
+in [0, 1]) errs by at most 1 / 65,535: **0.0625 of a texel of a 4,096 atlas**. The scene's packer writes it for the
+ranges of a batch with `batch_flags::LIGHTMAP` alone (`ViewPlan::pack_batch`), 0 for every other.
+
+**The casters** declare the streams' inputs at 4 and 5 under `SLOTS` and their key's `ATTRIBUTES` (D5a sets it),
+the UV set without a cutout there too, the streams' varyings for a cutout's surface slots, and the own varyings
+under `SLOTS_OWN`. They have **no `view`** (their group 0 is the light's record) and **no `inst_st`** (their
+records are matrices alone): code that reads either is for the scene templates (`TEMPLATE_GEOMETRY`,
+`TEMPLATE_COLOUR`), until a caster's record carries them.
+
+**Nothing pinned moved but the crossfade's dither member's type**: the goldens of `kind_hooks.rs` (over the 400
+variants without the crossfade and without either stream) and the casters' resolver digests
+(`passes/shader.rs`, whose name enumeration now skips a name whose every `#ifdef` lies inside a `SLOTS`
+conditional) are the ones pinned before; a `FADE` variant's text reads `view.dither` as a `u32`.

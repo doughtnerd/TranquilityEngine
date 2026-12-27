@@ -72,8 +72,9 @@ fn every_variant_composes_and_validates() {
     }
     // Without UV: NORMAL, CUTOUT, TWO_SIDED and VERTEX_COLOR, 2^4 = 16 (no maps). With UV: those four and three maps
     // free (2^7 = 128), times the normal map's three states (none, green up, green down): 384. 16 + 384 = 400. Each
-    // with the crossfade and without: 800.
-    assert_eq!(count, 2 * (16 + 384));
+    // with the crossfade and without: 800. Each of those with and without the second UV set and the tangents
+    // (task D3′): 3,200.
+    assert_eq!(count, 4 * 2 * (16 + 384));
 }
 
 #[test]
@@ -98,7 +99,8 @@ fn a_variant_is_canonical() {
         GeometryVariant::UV | GeometryVariant::NORMAL_MAP | GeometryVariant::NORMAL_MAP_GREEN_DOWN,
     );
     assert!(v.has(GeometryVariant::NORMAL_MAP_GREEN_DOWN));
-    assert_eq!(GeometryVariant::ALL_BITS, 0x7ff);
+    // the eleven bits, and the second UV set and the tangents (task D3′, part A)
+    assert_eq!(GeometryVariant::ALL_BITS, 0x37ff);
     // the crossfade stands alone: it needs no other bit and no other bit needs it
     assert!(GeometryVariant::new(GeometryVariant::FADE).has(GeometryVariant::FADE));
     assert_eq!(
@@ -118,13 +120,27 @@ fn the_reserved_bits_have_their_places_and_no_variant_has_one_yet() {
         [V::NORMAL_MAP_OBJECT_SPACE, V::UV2, V::TANGENT, V::ALPHA_HASHED],
         [1 << 11, 1 << 12, 1 << 13, 1 << 14]
     );
-    assert_eq!(V::RESERVED, 0xf800);
+    // UV2 and TANGENT are filled (task D3′, part A): each stands alone, needing no other bit
+    assert_eq!(V::RESERVED, 0xc800);
     // reserved, not filled: the variant of a reserved bit is the variant without it, so no text and no key moves
     let plain = V::new(V::NORMAL | V::UV | V::NORMAL_MAP);
-    for bit in [V::NORMAL_MAP_OBJECT_SPACE, V::UV2, V::TANGENT, V::ALPHA_HASHED, 1 << 15] {
+    for bit in [V::NORMAL_MAP_OBJECT_SPACE, V::ALPHA_HASHED, 1 << 15] {
         assert_eq!(V::new(plain.bits() | bit), plain);
     }
-    assert_eq!(V::all().count(), 800, "the variants there were");
+    for bit in [V::UV2, V::TANGENT] {
+        assert!(V::new(bit).has(bit) && V::new(plain.bits() | bit).has(bit));
+    }
+    assert_eq!(
+        V::all().count(),
+        4 * 800,
+        "the variants there were, each with and without each stream"
+    );
+    assert_eq!(
+        V::all()
+            .filter(|v| v.bits() & (V::UV2 | V::TANGENT) == 0)
+            .count(),
+        800
+    );
 }
 
 #[test]
@@ -179,6 +195,12 @@ fn each_variant_reads_the_vertex_locations_its_mesh_has() {
         }
         if variant.has(GeometryVariant::VERTEX_COLOR) {
             wanted.push(location::COLOUR);
+        }
+        if variant.has(GeometryVariant::TANGENT) {
+            wanted.push(location::TANGENT);
+        }
+        if variant.has(GeometryVariant::UV2) {
+            wanted.push(location::UV2);
         }
         assert_eq!(locations, wanted, "{variant:?}");
     }
@@ -290,12 +312,31 @@ fn the_records_lay_out_as_written() {
         &[4.0, 5.0, 6.0, 7.0]
     );
     assert_eq!(&written[at("eye")..at("eye") + 4], &[8.0, 9.0, 10.0, -1.0]);
-    let dither: Vec<u32> = written[at("dither")..at("dither") + 4]
-        .iter()
-        .map(|word| word.to_bits())
-        .collect();
-    assert_eq!(dither, [11, 0, 0, 0], "x the dither's index, an integer");
+    assert_eq!(written[at("dither")].to_bits(), 11, "the dither's index, an integer");
     assert_eq!(at("dither") * 4, VIEW_BYTES, "after the members every variant has");
+
+    // with code (SLOTS), a shader's view values follow the dither's index (ruling R120): the time, then the size
+    let contexts = render_shader::context::contexts_wgsl();
+    let includes: [(&str, &str); 1] = [("composer/contexts", contexts.as_str())];
+    let defines = GeometryVariant::new(GeometryVariant::ALL_BITS & !GeometryVariant::FADE)
+        .defines()
+        .with("SLOTS");
+    let composed = compose(MODULE, SOURCE, &defines, &includes[..]).unwrap();
+    let coded = validated("with code", composed.text());
+    let (with_code, span) = struct_layout(&coded, "View");
+    assert_eq!(span as usize, VIEW_RECORD_BYTES);
+    assert_eq!(without[..], with_code[..without.len()], "the same members first");
+    let offsets: Vec<(&str, u32)> = with_code[without.len()..]
+        .iter()
+        .map(|(name, offset)| (name.as_str(), *offset))
+        .collect();
+    assert_eq!(offsets, [("dither", 224), ("time", 228), ("size", 232)]);
+    values.time = 12.5;
+    values.size = [640.0, 360.0];
+    values.write(&mut written);
+    assert_eq!(written[228 / 4], 12.5);
+    assert_eq!(&written[232 / 4..240 / 4], &[640.0, 360.0]);
+    assert_eq!(written[224 / 4].to_bits(), 11);
 
     let (material, span) = struct_layout(&module, "Material");
     assert_eq!(span as usize, MATERIAL_BYTES);
@@ -346,15 +387,24 @@ fn the_records_lay_out_as_written() {
     let mut prev = [0f32; 16];
     prev[0] = 2.5;
     let mut written = [0u32; INSTANCE_STRIDE / 4];
-    write_instance(&world, &prev, 3, -0.25, &mut written);
+    write_instance(&world, &prev, 3, -0.25, &[0.0; 4], &mut written);
     let at = |name: &str| floats(instance.iter().find(|(n, _)| n == name).unwrap().1) as usize;
     assert_eq!(f32::from_bits(written[at("world")]), 1.5);
     assert_eq!(f32::from_bits(written[at("prev_world")]), 2.5);
-    // tags: x the geometry flags, y the crossfade as a float's bits, zw 0
+    // tags: x the geometry flags, y the crossfade as a float's bits, zw the lightmap rectangle (none: 0)
     assert_eq!(
         written[at("tags")..at("tags") + 4],
         [3, (-0.25f32).to_bits(), 0, 0]
     );
+    // the rectangle (R121): pack2x16unorm of xy, then of zw, each half rounded to the nearest 65,535th, clamped
+    write_instance(&world, &prev, 3, 0.0, &[0.25, 1.0, 0.5, 2.0], &mut written);
+    let half = |v: f32| (0.5 + 65_535.0 * v) as u32;
+    assert_eq!(
+        written[at("tags") + 2..at("tags") + 4],
+        [half(0.25) | (65_535 << 16), half(0.5) | (65_535 << 16)]
+    );
+    write_instance(&world, &prev, 3, 0.0, &[-1.0, f32::NAN, 0.0, 1.0], &mut written);
+    assert_eq!(written[at("tags") + 2..at("tags") + 4], [0, 65_535 << 16]);
 
     // The storage array's stride is the record's.
     let instances = module

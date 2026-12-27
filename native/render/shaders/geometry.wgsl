@@ -68,8 +68,9 @@
 //                       the vertex (writes `(*in).position`, and `(*in).normal` under NORMAL) and returns the previous
 //                       frame's local position, which `out.previous` is made from. `project` copies its vertex to a
 //                       `var in`, calls it first, and reads the moved vertex from then on.
-//   KIND_VARYINGS       `kind/varyings`: ONLY members added at the end of `struct VertexOut`, at `@location`s from 9 on
-//                       (8 is the crossfade's, FADE).
+//   KIND_VARYINGS       `kind/varyings`: ONLY members added at the end of `struct VertexOut`, at `@location`s from 13 on
+//                       (8 is the crossfade's, FADE; 9 and 10 the second UV set's and the tangent's, 11 and 12 a
+//                       shader's own: ruling R119).
 //                       A kind that fills it fills KIND_VERTEX too, whose chunk declares
 //                       `fn kind_varyings(in: VertexIn, instance: Instance, out: ptr<function, VertexOut>)`; `project`
 //                       calls it after the built-in members are written.
@@ -97,6 +98,18 @@
 //   lighting reads after. The value slots change a `var` of this file: `cutoff`, `normal_alpha`, `velocity_blue`.
 // A slot whose point this file does not have (the lighting slots until CM4, the layers') has no marker: the composer
 // refuses code for it by name.
+//
+// THE CONTEXTS' SECOND HALF (task D3′, part A; rulings R119 to R121; `layouts.md`, "The contexts' second half"):
+//   VertexCtx.uv2       the mesh's second UV set (variant UV2: vertex location 5, varying 9); `uv` without it.
+//   VertexCtx.tangent   xyz the mesh's tangent in object space, w its handedness (variant TANGENT: vertex location 4);
+//                       0 without it. Turned to world space after `vertex.end` (varying 10), as SurfaceCtx.tangent.
+//   VertexCtx.own0/1    a shader's or plugin's own varyings, written at `vertex.end` or before, read as
+//                       SurfaceCtx.own0/1 from `fragment.begin` on (varyings 11 and 12, declared under SLOTS_OWN, which
+//                       the composer defines for code that names them: `render_shader::context::uses_own_varyings`).
+//   VertexCtx.inst_st   the instance's lightmap rectangle, the record's tags zw as 16-bit fixed point (R121); 0 for none.
+//   view.time, view.size  the frame's seconds and the view's target in pixels (R120), declared for a variant with code;
+//                       view.dither (the dither index) for one with code, FADE or ALPHA_HASHED.
+// A kind's varyings are from location 13 on.
 #endif
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -117,11 +130,18 @@ struct View {
     // xyz: the camera's position, origin-relative; w: Babylon's `vEyePosition.w`, -1 for a left-handed view that is
     // not a mirror (scene.pure.js 401-403). The colour pass reads xyz; a mesh without normals reads w.
     eye: vec4f,
-#ifdef FADE
-    // x: the crossfade dither's index for this view this frame, 0 to 15 (`render_shader::geometry::dither_index`: it
-    // moves each frame only while a temporal resolve accumulates the view's frames, and is 0 otherwise); yzw: 0. The
-    // view's record holds it for every variant; only a FADE variant declares it.
-    dither: vec4u,
+#if defined(FADE) || defined(ALPHA_HASHED) || defined(SLOTS)
+    // The crossfade's and the hashed alpha's dither index for this view this frame, 0 to 15
+    // (`render_shader::geometry::dither_index`: it moves each frame only while a temporal resolve accumulates the
+    // view's frames, and is 0 otherwise). The view's record holds it for every variant; a FADE or ALPHA_HASHED
+    // variant declares it, and so does one with code (a slot may salt by it), where it is the place before `time`.
+    dither: u32,
+#endif
+#ifdef SLOTS
+    // A shader's view values (ruling R120), declared for a variant with code: the frame's time in seconds
+    // (`FrameSettings.time`) and the view's target in pixels (its texture's size).
+    time: f32,
+    size: vec2f,
 #endif
 }
 
@@ -155,6 +175,10 @@ struct Instance {
 #ifdef FADE
     // (With FADE, y is the instance's crossfade as a float's bits: the instance table's `inst_fade`, its size the
     // progress in sixteenths, negative for the level coming in, 0 for none. Every record holds it; FADE reads it.)
+#endif
+#ifdef SLOTS
+    // (z and w are the instance's lightmap rectangle, R121: `inst_st` as `pack2x16unorm` of its xy (the scale) and
+    // its zw (the offset), 0 for none. Every record holds it; the slots read it as `VertexCtx.inst_st`.)
 #endif
     tags: vec4u,
 }
@@ -205,6 +229,13 @@ struct VertexIn {
 #ifdef VERTEX_COLOR
     @location(3) colour: vec4f,
 #endif
+#ifdef TANGENT
+    // xyz the tangent, w its handedness (the `TANGENT` stream).
+    @location(4) tangent: vec4f,
+#endif
+#ifdef UV2
+    @location(5) uv2: vec2f,
+#endif
 #ifdef KIND_VERTEX_INPUTS
 #include <kind/vertex_inputs>
 #endif
@@ -233,6 +264,19 @@ struct VertexOut {
     // The instance's crossfade (`Instance.tags.y`).
     @location(8) @interpolate(flat) fade: f32,
 #endif
+#ifdef UV2
+    // The second UV set as given (no material transform).
+    @location(9) uv2: vec2f,
+#endif
+#ifdef TANGENT
+    // The tangent in world space (unit length; 0 for a mesh's zero tangent) and its handedness.
+    @location(10) tangent: vec4f,
+#endif
+#ifdef SLOTS_OWN
+    // A shader's or plugin's own varyings (`VertexCtx.own0`, `own1`).
+    @location(11) own0: vec4f,
+    @location(12) own1: vec4f,
+#endif
 #ifdef KIND_VARYINGS
 #include <kind/varyings>
 #endif
@@ -246,6 +290,17 @@ fn world_normal(world: mat4x4f, normal: vec3f) -> vec3f {
     return normalize(axes * scaled);
 }
 
+#ifdef TANGENT
+// The world tangent of an instance (TANGENT): a tangent lies in the surface, so it moves with the matrix's axes (not
+// their inverse transpose, as the normal does), made unit length; a zero tangent stays 0. w, the handedness, as given.
+fn world_tangent(world: mat4x4f, tangent: vec4f) -> vec4f {
+    let axes = mat3x3f(world[0].xyz, world[1].xyz, world[2].xyz);
+    let turned = axes * tangent.xyz;
+    let length2 = dot(turned, turned);
+    return vec4f(select(turned * inverseSqrt(length2), vec3f(0.0), length2 == 0.0), tangent.w);
+}
+
+#endif
 // The view-space depth the view depth target holds (prePassVertex 2: `vViewPos = (view * worldPos).xyz`, of which
 // pbrBlockPrePass 65 writes z).
 fn view_depth(view_matrix: mat4x4f, world_position: vec3f) -> f32 {
@@ -290,6 +345,15 @@ fn slots_vertex(in: VertexIn, previous: vec3f, instance: Instance) -> VertexCtx 
     vertex.uv = in.uv;
 #endif
     vertex.instance = in.instance;
+#ifdef UV2
+    vertex.uv2 = in.uv2;
+#else
+    vertex.uv2 = vertex.uv;
+#endif
+#ifdef TANGENT
+    vertex.tangent = in.tangent;
+#endif
+    vertex.inst_st = vec4f(unpack2x16unorm(instance.tags.z), unpack2x16unorm(instance.tags.w));
     //@slot vertex.position
     vertex.pos_world = (instance.world * vec4f(vertex.pos_local, 1.0)).xyz;
 #ifdef NORMAL
@@ -360,6 +424,26 @@ fn project(in: VertexIn, instance: Instance) -> VertexOut {
 #endif
 #ifdef VERTEX_COLOR
     out.colour = in.colour;
+#endif
+#ifdef UV2
+#ifdef SLOTS_VERTEX
+    out.uv2 = slots.uv2;
+#else
+    out.uv2 = in.uv2;
+#endif
+#endif
+#ifdef TANGENT
+#ifdef SLOTS_VERTEX
+    out.tangent = world_tangent(instance.world, slots.tangent);
+#else
+    out.tangent = world_tangent(instance.world, in.tangent);
+#endif
+#endif
+#ifdef SLOTS_OWN
+#ifdef SLOTS_VERTEX
+    out.own0 = slots.own0;
+    out.own1 = slots.own1;
+#endif
 #endif
 #ifdef KIND_VARYINGS
     kind_varyings(in, instance, &out);
@@ -534,6 +618,21 @@ fn slots_surface(made: Surface, lit: bool, in: VertexOut) -> SurfaceCtx {
 #ifdef UV
     s.uv = in.uv;
 #endif
+#ifdef UV2
+    s.uv2 = in.uv2;
+#else
+    s.uv2 = s.uv;
+#endif
+#ifdef TANGENT
+    // the interpolated tangent made unit length again (0 stays 0), its handedness a sign
+    let tangent_length2 = dot(in.tangent.xyz, in.tangent.xyz);
+    s.tangent = vec4f(select(in.tangent.xyz * inverseSqrt(tangent_length2), vec3f(0.0), tangent_length2 == 0.0),
+        select(1.0, -1.0, in.tangent.w < 0.0));
+#endif
+#ifdef SLOTS_OWN
+    s.own0 = in.own0;
+    s.own1 = in.own1;
+#endif
     s.roughness = made.roughness;
     s.metallic = made.metal;
     s.reflectivity = made.f0;
@@ -598,7 +697,7 @@ fn fade_keeps(pixel: vec2f, fade: f32, index: u32) -> bool {
 // discards a cutout's pixel that fails the test. Fragment stage only (screen derivatives, `discard`).
 fn evaluate_surface(in: VertexOut, front: bool) -> Surface {
 #ifdef FADE
-    if (!fade_keeps(in.position.xy, in.fade, view.dither.x)) {
+    if (!fade_keeps(in.position.xy, in.fade, view.dither)) {
         discard;
     }
 #endif

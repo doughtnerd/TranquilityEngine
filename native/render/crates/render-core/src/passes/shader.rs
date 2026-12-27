@@ -215,14 +215,30 @@ mod tests {
     const LOCAL_CASTER_DIGEST: u64 = 0xecb5_533a_0e1f_8f15;
 
     /// The names of `text`'s `#ifdef` lines that are not a kind's hooks nor the composer's slots' (neither holds by
-    /// being defined here), sorted, once each.
+    /// being defined here), sorted, once each. A name whose `#ifdef` lines are all inside the first branch of a
+    /// conditional of the composer's slots is left out too: this resolver gives nothing there, so defining it changes
+    /// no text (the casters' `ATTRIBUTES` and its streams, task D3′). Such a conditional's `#else` branch holds here.
     fn ifdef_names(text: &str) -> Vec<&str> {
-        let mut names: Vec<&str> = text
-            .lines()
-            .filter_map(|line| line.trim().strip_prefix("#ifdef"))
-            .map(str::trim)
-            .filter(|name| !name.starts_with("KIND_") && !name.starts_with("SLOTS"))
-            .collect();
+        let mut names: Vec<&str> = Vec::new();
+        // each open conditional: whether this resolver gives nothing in its current branch
+        let mut open: Vec<(bool, bool)> = Vec::new();
+        for line in text.lines().map(str::trim) {
+            if let Some(name) = line.strip_prefix("#ifdef") {
+                let name = name.trim();
+                let slots = name.starts_with("SLOTS");
+                let inside = open.iter().any(|&(_, dropped)| dropped);
+                if !inside && !slots && !name.starts_with("KIND_") {
+                    names.push(name);
+                }
+                open.push((slots, slots));
+            } else if line == "#else" {
+                if let Some(top) = open.last_mut() {
+                    top.1 = false;
+                }
+            } else if line == "#endif" {
+                open.pop();
+            }
+        }
         names.sort_unstable();
         names.dedup();
         names

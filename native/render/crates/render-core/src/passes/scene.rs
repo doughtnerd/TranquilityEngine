@@ -543,8 +543,16 @@ fn write_material(state: &mut SceneState, frame: &FrameContext, row: u32) {
 /// here from the view's row.
 const TEMPORAL_RESOLVE: bool = false;
 
-/// Writes view row `view`'s record into the scratch, for frame number `number`.
-fn write_view(state: &mut SceneState, c: &Columns<'_>, view: usize, number: u32) {
+/// Writes view row `view`'s record into the scratch, for frame number `number` at `time` seconds, the view's target
+/// being `target` pixels (a shader's view values, ruling R120).
+fn write_view(
+    state: &mut SceneState,
+    c: &Columns<'_>,
+    view: usize,
+    number: u32,
+    time: f64,
+    target: [u32; 2],
+) {
     let projection = c.view_projection[view];
     let prev = c.view_prev[view];
     let matrix = c.view_matrix[view];
@@ -563,6 +571,8 @@ fn write_view(state: &mut SceneState, c: &Columns<'_>, view: usize, number: u32)
         // a left-handed view that is not a mirror (Babylon's `vEyePosition.w`)
         eye_w: -1.0,
         dither: dither_index(number, TEMPORAL_RESOLVE),
+        time: time as f32,
+        size: [target[0] as f32, target[1] as f32],
     };
     let mut floats = [0.0f32; VIEW_RECORD_BYTES / 4];
     values.write(&mut floats);
@@ -573,8 +583,9 @@ fn write_view(state: &mut SceneState, c: &Columns<'_>, view: usize, number: u32)
 
 /// Packs the instances `first..first + count` of the streams that view bit `bit` sees (every one with `bit` 0) into
 /// instance records from `state.instance_count` on, with the geometry flags `flags` and, when `fades`, each
-/// instance's crossfade (`inst_fade`). Returns the first record, how many were packed, and which kinds of handedness
-/// they have.
+/// instance's crossfade (`inst_fade`) and, when `lightmapped`, its lightmap rectangle (`inst_st`, ruling R121). Returns
+/// the first record, how many were packed, and which kinds of handedness they have.
+#[allow(clippy::too_many_arguments)]
 fn pack(
     state: &mut SceneState,
     c: &Tables<'_>,
@@ -583,6 +594,7 @@ fn pack(
     bit: u32,
     flags: u32,
     fades: bool,
+    lightmapped: bool,
 ) -> (u32, u32, u8) {
     const WORDS: usize = INSTANCE_STRIDE / 4;
     let start = state.instance_count;
@@ -614,7 +626,13 @@ fn pack(
         } else {
             0.0
         };
-        render_shader::geometry::write_instance(world, &c.inst_prev[entry], flags, fade, out);
+        // the rectangle likewise, for a lightmapped batch's ranges alone: 0 (none) for every other
+        let st = if lightmapped {
+            c.inst_st.get(entry).copied().unwrap_or([0.0; 4])
+        } else {
+            [0.0; 4]
+        };
+        render_shader::geometry::write_instance(world, &c.inst_prev[entry], flags, fade, &st, out);
         state.instance_count += 1;
     }
     (start, state.instance_count - start, kinds)
@@ -659,7 +677,17 @@ impl ViewPlan<'_> {
     /// instance records (the template's 144-byte record), with the geometry flags `flags`. Returns the first record,
     /// how many were packed, and their handedness ([`handed`] bits).
     pub fn pack_range(&mut self, first: u32, count: u32, flags: u32) -> (u32, u32, u8) {
-        pack(self.scene, self.tables, first, count, self.bit, flags, false)
+        pack(self.scene, self.tables, first, count, self.bit, flags, false, false)
+    }
+
+    /// [`Self::pack_range`] for a range of a batch with `batch_flags`: each record carries its instance's crossfade
+    /// where the batch has `batch_flags::FADE` (as [`Self::pack_fading`]) and its lightmap rectangle where it has
+    /// `batch_flags::LIGHTMAP` (the only ranges the batch stage writes `inst_st` for; the record's words 34 and 35,
+    /// read as `VertexCtx.inst_st`, ruling R121).
+    pub fn pack_batch(&mut self, first: u32, count: u32, flags: u32, batch_flags: u16) -> (u32, u32, u8) {
+        let fades = batch_flags & render_abi::tables::batch_flags::FADE != 0;
+        let lightmapped = batch_flags & render_abi::tables::batch_flags::LIGHTMAP != 0;
+        pack(self.scene, self.tables, first, count, self.bit, flags, fades, lightmapped)
     }
 
     /// [`Self::pack_range`] for a range of a batch that crossfades (`batch_flags::FADE`, the only ranges the batch
@@ -667,7 +695,7 @@ impl ViewPlan<'_> {
     /// `GeometryVariant::FADE` in its variant dithers by. A kind whose instances are in a buffer of its own writes
     /// the fade itself (the record's second tag word, `render_shader::geometry::write_instance`).
     pub fn pack_fading(&mut self, first: u32, count: u32, flags: u32) -> (u32, u32, u8) {
-        pack(self.scene, self.tables, first, count, self.bit, flags, true)
+        pack(self.scene, self.tables, first, count, self.bit, flags, true, false)
     }
 
     /// Adds a draw of the view, after those added so far; its material row's record is written for the frame. False
@@ -785,6 +813,7 @@ pub fn plan<K: Kinds>(
     };
     let c = columns(&rows);
     let t = tables::tables(&table_rows);
+    let own = own_targets(frame, size);
     for pass in 0..c.pass_kind.len() {
         if c.pass_kind[pass] != pass_kind::GEOMETRY {
             continue;
@@ -802,7 +831,13 @@ pub fn plan<K: Kinds>(
         let geometry = c.view_targets[view] != 0;
         let first = state.draws.len() as u32;
         if geometry {
-            write_view(state, &c, view, frame.settings.frame);
+            // the view's target: its own set's texture, or the surface's shared targets
+            let target = match own.of(view as u32) {
+                0 => size,
+                set => own.size(set),
+            };
+            let time = frame.settings.time;
+            write_view(state, &c, view, frame.settings.frame, time, target);
             plan_pass(state, kinds, frame, &t, pass, view);
         }
         state.view_draws.push(ViewDraws {
