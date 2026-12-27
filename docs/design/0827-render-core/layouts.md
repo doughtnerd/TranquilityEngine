@@ -2766,3 +2766,29 @@ records are matrices alone): code that reads either is for the scene templates (
 variants without the crossfade and without either stream) and the casters' resolver digests
 (`passes/shader.rs`, whose name enumeration now skips a name whose every `#ifdef` lies inside a `SLOTS`
 conditional) are the ones pinned before; a `FADE` variant's text reads `view.dither` as a `u32`.
+
+### The hair, skin and eye shaders
+
+Task D18′ registers three material shaders (`frame/hairSkinEye.ts`, their WGSL `frame/hairSkinEyeWgsl.ts`; the
+composed declarations are pinned by `native/render/testdata/shaders/hair-skin-eye/`). Their ids are the letters of
+their names, so a content id must not take them.
+
+| | hair | skin | eye |
+|---|---|---|---|
+| id | `0x68616972` | `0x736b696e` | `0x00657965` |
+| keywords | `KW_FLOW_MAP` | `KW_SPECULAR_MAP`, `KW_CURVATURE_MAP` | `KW_IRIS_MAP`, `KW_SCLERA_MAP` |
+| texture slots | 5 flow | 5 specular, 6 curvature | 5 iris, 6 sclera |
+| `shading_params[0]` | primary shift, secondary shift, primary roughness, secondary roughness | shape distance r, g, b (mm), secondary roughness | iris radius (UV), iris depth (mm), pupil scale, cornea index of refraction |
+| `shading_params[1]` | transmission, rim tint r, g, b (linear) | lobe mix, translucency, diffuse shading power, 0 | limbal ring r, g, b (linear), its half width (iris radii) |
+| group 1, binding 9 | none | none | `MycoEyeValues`, 32 bytes: `shape: vec4f`, `ring: vec4f`, the two rows above |
+
+The templates' `Material` does not declare `shading_params`, so the eye, whose geometry half reads the numbers, has
+them in its values block as well. The eye's block is a 256-byte slice of a host buffer of 64.
+
+Without a map its keyword is off and its slot is not read. Hair's rows are always cutouts, and carry
+`SURFACE_FLAGS.HASHED_ALPHA` while the quality tier's anti-aliasing is TAA.
+
+**Refused by the slot's name until CM4**: the lighting slots (`directDiffuse`, `directSpecular`, `irradiance`,
+`finalDiffuse`, the translucency's), so hair's fibre lobes, skin's second lobe and pre-integrated diffuse and the
+eye's caustic; the cornea's coat (`clearcoatNormal`, `clearcoatRadiance`); and skin's profile target, whose
+`irradiance` no `fragment.end` context holds. The three are lit as the built-in surface.
