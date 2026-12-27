@@ -51,6 +51,7 @@ import type { VisibilityView } from "../../visibility/types";
 import {
   GEOMETRY_TARGETS,
   PASS,
+  PASS_FLAGS,
   PASS_KIND_GEOMETRY,
   TONE_CURVE_ACES,
   TONE_CURVE_AGX,
@@ -240,7 +241,11 @@ export class ViewRows {
       if (p < pass.kind.length) {
         pass.kind[p] = PASS_KIND_GEOMETRY;
         pass.which[p] = 0;
-        pass.flags[p] = 0;
+        // `SEEN_ONLY` (task O1): the pass leaves out what its view does not see (the occlusion stage's `hidden` 2), as
+        // Babylon's frame flags a view the GPU does not cull (`coreViewRows.ts`, `MeshBatches.culledOnGpu`). The core
+        // frame culls no view on the GPU yet (task F25, which clears it for the views it culls): without it, an
+        // occluded row of a `GPU_CULLED` batch would be listed for a GPU test that never runs.
+        pass.flags[p] = PASS_FLAGS.SEEN_ONLY;
         pass.view[p] = row;
         pass.layerMaskLo[p] = mask & 0xffff;
         pass.layerMaskHi[p] = mask >>> 16;
