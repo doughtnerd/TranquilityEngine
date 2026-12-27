@@ -42,6 +42,7 @@ export const FIXTURES = Object.freeze({
   crowds3d: Object.freeze({ readme: "a crowd held still: skinned agents and impostor cards (D8c′)", sets: ["shadows", "colour"], sequence: NO_SEQUENCE, kind: crowds3d }),
   static3d: Object.freeze({ readme: "static blocks and HLOD proxies, cells streamed (D24)", sets: ["shadows", "colour"], sequence: NO_SEQUENCE, kind: static3d }),
   impostor3d: Object.freeze({ readme: "LOD groups ending in an impostor, and a crossfade held (D24, D14)", sets: ["shadows", "colour"], sequence: NO_SEQUENCE, kind: impostor3d }),
+  hairskineye3d: Object.freeze({ readme: "hair cards, skin and an eye: the shading models' geometry halves (D18′)", sets: ["geometry", "colour"], kind: null }),
 });
 
 /**

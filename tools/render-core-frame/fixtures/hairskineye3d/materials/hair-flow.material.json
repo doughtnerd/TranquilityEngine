@@ -1,0 +1,11 @@
+{
+  "format": "myco.material@1",
+  "shader": "hair",
+  "color": "#ffffff",
+  "alphaCutoff": 0.5,
+  "doubleSided": true,
+  "primaryRoughness": 0.35,
+  "secondaryRoughness": 0.55,
+  "texture": "asset:textures/waves.png",
+  "flowMap": "asset:textures/waves-flow.png"
+}
