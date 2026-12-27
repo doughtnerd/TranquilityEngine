@@ -1665,6 +1665,25 @@ their own entries above.
   sighting under load, so it has a task, T1 (Opus), with the two other worker cases that failed once under
   load** (the sampled allocation, the device loss): reproduce under load on purpose, find the cause, fix at
   the cause, no retries or longer timeouts.
+- **C23 merged (`26d3e4abd`; about 2 human-days, est.). Both of O1's claims were real, with separate causes:**
+  - *An `LODGroup` in the World emptied the sun's maps.* The group turns on the core's LOD stage, which gives
+    caster levels only to a view flagged `VIEW_FLAGS.CASTERS`; the core frame flagged none, so every caster
+    level was "none", the casters' pass listed nothing, and the empty layers were kept. Fixed in
+    `frame/viewRows.ts` (the main row carries `CASTERS`, as Babylon's `coreViewRows.ts`); a caster's level in a
+    shadow view is the engine's existing rule (`select.rs`). **The GPU fixtures hid it:** `impostor3d`, the
+    one fixture with a group, has its shadow targets marked not-the-reference and nothing judged them against
+    the scene. A lesson for the exit's comparison: a not-the-reference target is judged against the scene or
+    it is judged by nothing.
+  - *The plain sun map sat ahead of the camera.* Its fit was capped at `shadowArea` (20 m by default) but kept
+    the centre of the uncapped frustum sphere: a 20 m box 120 m ahead at High's distance, 30 m at Low's; only
+    a large ground reached it. Fixed in `render-plan` (`plain_reach`: the distance whose sphere is exactly
+    `shadowArea` wide). **The engine's own fit (`src/engine/render/lights/shadowFit.ts`, Babylon's path) has the
+    same defect:** a one-cascade tier's sun map there holds no caster near the camera. Not fixed (R107's
+    default); for the owner.
+  - Four host tests and two `render-plan` tests fail on the base. Its worktree: cargo 1,227 / 0.
+  - The coordinator after the merge: the harness's reference takes the reach (`views.mjs` `plainReach`), the
+    not-the-reference entry and the design's constants table say it, a stale test comment removed; harness
+    tests 335 (333 pass, 2 skipped); modules rebuilt.
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.

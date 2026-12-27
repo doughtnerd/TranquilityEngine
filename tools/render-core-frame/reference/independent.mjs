@@ -33,7 +33,7 @@
 // 480), to say which side the source the design names supports.
 import { castMap, biasedVertices, halfStep } from "./rays.mjs";
 import { captureCamera, cascadeHistory, layerReference, lightRow } from "./scene.mjs";
-import { CASCADE_GUARD, CASCADE_LAMBDA, CascadePlacement, cameraCorners, cascade, cascadeNormalBias, fitDirectionalShadow, kernelTexels, plainView, shadowMaxZ, splits } from "./views.mjs";
+import { CASCADE_GUARD, CASCADE_LAMBDA, CascadePlacement, cameraCorners, cascade, cascadeNormalBias, fitDirectionalShadow, kernelTexels, plainReach, plainView, shadowMaxZ, splits } from "./views.mjs";
 import { UP, lookAtLH, multiply, orthoOffCenterLH, perspectiveFovLH, transformCoordinates } from "./matrix.mjs";
 
 /**
@@ -325,7 +325,7 @@ export function compareScene(scene, capture, { sizes = { cascade: 1024, spot: 51
       // the plain map a one-cascade tier draws for this sun (scene.mjs `layerReference`'s arguments)
       const dir = lightRow(light).direction;
       const area = f32(light.area) > 1 ? f32(light.area) : 1;
-      const fitIn = { eye: cam.eye, forward: [cam.view[2], cam.view[6], cam.view[10]], tanV: 1 / cam.sy, aspect: cam.sy / cam.sx, distance: tier.shadowDistance, maxWidth: area, direction: dir };
+      const fitIn = { eye: cam.eye, forward: [cam.view[2], cam.view[6], cam.view[10]], tanV: 1 / cam.sy, aspect: cam.sy / cam.sx, distance: plainReach(1 / cam.sy, cam.sy / cam.sx, tier.shadowDistance, area), maxWidth: area, direction: dir };
       const fit = fitDirectionalShadow({ ...fitIn, mapSize: sizes.cascade });
       const plain = plainView(fit.centre, fit.half, area, dir);
       const drawnTexel = 2 / (Math.abs(plain.projection[0]) * sizes.cascade);

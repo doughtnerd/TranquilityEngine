@@ -24,7 +24,7 @@ import { join } from "node:path";
 import { decodeOwnPng } from "../fixtures/basic3d.mjs";
 import { frustumPlanes, rotate, worldMatrix } from "./matrix.mjs";
 import { castMap } from "./rays.mjs";
-import { CascadePlacement, LOCAL_SHADOW_NEAR, bigEnough, boxInPlanes, cameraCorners, cascade, cascadeNormalBias, cascadePlanes, casterBox, fitDirectionalShadow, followedCamera, kernelTexels, layerBigEnough, lightDirection, splitNear, plainView, pointFace, shadowMaxZ, shadowedSides, splits, spotView, CASCADE_GUARD, CASCADE_LAMBDA } from "./views.mjs";
+import { CascadePlacement, LOCAL_SHADOW_NEAR, bigEnough, boxInPlanes, cameraCorners, cascade, cascadeNormalBias, cascadePlanes, casterBox, fitDirectionalShadow, followedCamera, kernelTexels, layerBigEnough, plainReach, lightDirection, splitNear, plainView, pointFace, shadowMaxZ, shadowedSides, splits, spotView, CASCADE_GUARD, CASCADE_LAMBDA } from "./views.mjs";
 
 const f32 = Math.fround;
 /** The engine's built-in meshes (TypeScript Node runs with its types stripped): the triangles the engine uploads. */
@@ -267,7 +267,7 @@ export function layerReference(scene, capture, layer, cascades) {
   } else if (layer.map === "shadow.plain") {
     const cam = captureCamera(scene, capture.held);
     const area = f32(light.area) > 1 ? f32(light.area) : 1;
-    const fit = fitDirectionalShadow({ eye: cam.eye, forward: [cam.view[2], cam.view[6], cam.view[10]], tanV: 1 / cam.sy, aspect: cam.sy / cam.sx, distance: tier.distance, maxWidth: area, direction: row.direction, mapSize: size });
+    const fit = fitDirectionalShadow({ eye: cam.eye, forward: [cam.view[2], cam.view[6], cam.view[10]], tanV: 1 / cam.sy, aspect: cam.sy / cam.sx, distance: plainReach(1 / cam.sy, cam.sy / cam.sx, tier.distance, area), maxWidth: area, direction: row.direction, mapSize: size });
     const plain = plainView(fit.centre, fit.half, area, row.direction);
     objects = placed.filter((c) => boxInPlanes(c.box, cascadePlanes(plain.transform)) && bigEnough(c.box, cam.eye, tier.threshold));
     view = { transform: plain.transform, encoding: "plain", depthBias, normalBias: f32(cascadeNormalBias(nb, 1 / fit.half, size, kernelTexels(light.softness))), light: { direction: plain.direction } };

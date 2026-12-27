@@ -248,6 +248,20 @@ export function cascadeNormalBias(normalBias, scaleX, size, texels) {
 }
 
 /**
+ * `plain_reach` (mod.rs): the distance the plain map's fit takes. The frustum's sphere to the tier's distance, capped
+ * at `area` wide, kept the uncapped sphere's centre and so sat ahead of the camera (task C23); the reach is the
+ * distance whose sphere is exactly `area` wide when that is nearer, so the map covers the view from the camera out.
+ */
+export function plainReach(tanV, aspect, distance, area) {
+  const d = distance > 1 ? distance : 1;
+  const tanH = tanV * (aspect > 0.01 ? aspect : 0.01);
+  const k = tanH * tanH + tanV * tanV;
+  const c = k >= 1 ? Math.sqrt(k) : (1 + k) / 2;
+  const widest = (area > 1 ? area : 1) / 2;
+  return c > 0 && d * c > widest ? widest / c : d;
+}
+
+/**
  * `fit_directional_shadow` (views.rs): `{ centre, half }`. The snap is on the drawn map's texel (`2 × half / size`:
  * `plainView` draws the box as it is) along `plainView`'s look-at axes (`cross(UP, d)` with `lightDirection`'s nudge).
  */

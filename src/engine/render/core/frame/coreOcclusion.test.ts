@@ -227,8 +227,7 @@ describe("occlusion in the whole core frame (task O1)", () => {
     const wall = at(GameObject.create("wall"), 0, 0, 0);
     wall.transform!.scale.set(10, 9, 0.5);
     wall.addBehavior(MeshRenderer, { mesh: "builtin:cube", castShadows: false } as never);
-    // casters behind the wall, of no LOD group (a World with an LOD group draws no sun map on the core frame today, on
-    // the base as well: not this task's)
+    // casters behind the wall
     for (const x of [-1, 1]) at(GameObject.create(`caster ${x}`), x, 0, 5).addBehavior(MeshRenderer, { mesh: "builtin:sphere" } as never);
     const sun = GameObject.create("sun");
     sun.transform!.eulerAngles = [0.9, -0.5, 0];
