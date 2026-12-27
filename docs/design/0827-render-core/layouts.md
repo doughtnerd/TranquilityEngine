@@ -2372,6 +2372,9 @@ The additions, with the task that reads each:
   `host_refusals` are 0 until the first kernel that reads back (F25, D8b′) and the worker's host passes (W12b) fill
   them. Then 4 words `reserved_kinds`, zero.
 - **`draw_log_flags::INDIRECT`.** An indirect draw's counts are the GPU's, so its entry's are zero; the bit says so.
+- **An annotation, no layout.** `ViewParams.layer_mask` (table 20) lists the occlusion stage beside the lights loop
+  as its readers (task O1's whole-frame occlusion reads it). The loops a column lists are in no version: the
+  generated file's `loops` changes, `ABI_VERSION` does not.
 
 The tests that held the material table's last columns and row bytes, `FrameSettings`' reserved words and the stride
 and last words of `Diagnostics` (`layout.rs`, `revision6.rs`, `revision7.rs`, `revision8_additions.rs`,

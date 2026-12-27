@@ -7297,8 +7297,12 @@ typedef double RenderViewParamsSx;
 #define RENDER_VIEW_PARAMS_COL_SY_HEAT RENDER_HEAT_HOT
 #define RENDER_VIEW_PARAMS_COL_SY_CHECK_OFFSET 64000u
 typedef double RenderViewParamsSy;
-/** The layers the camera draws (its culling mask). */
-/*   hot, written by ts, read by: lights; dirty group: none. */
+/**
+ * The layers the camera draws (its culling mask). The occlusion stage reads it too (task O1: on a core
+ * frame a row is a member of a view only on one of the view's layers); the annotation, which is in no
+ * version, says so from revision 12.
+ */
+/*   hot, written by ts, read by: lights, occlusion; dirty group: none. */
 #define RENDER_VIEW_PARAMS_COL_LAYER_MASK 7u
 #define RENDER_VIEW_PARAMS_COL_LAYER_MASK_TYPE RENDER_SCALAR_U32
 #define RENDER_VIEW_PARAMS_COL_LAYER_MASK_LANES 1u

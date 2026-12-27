@@ -4218,8 +4218,12 @@ export const VIEW_PARAMS = {
     { name: "sx", scalar: "f64", lanes: 1, stride: 8, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["occlusion"] },
     /** The projection's y scale, `cot(fovY / 2)`. */
     { name: "sy", scalar: "f64", lanes: 1, stride: 8, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["occlusion"] },
-    /** The layers the camera draws (its culling mask). */
-    { name: "layerMask", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["lights"] },
+    /**
+     * The layers the camera draws (its culling mask). The occlusion stage reads it too (task O1: on a core
+     * frame a row is a member of a view only on one of the view's layers); the annotation, which is in no
+     * version, says so from revision 12.
+     */
+    { name: "layerMask", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["lights", "occlusion"] },
     /** LOD levels coarser than the height chooses (a planar reflection's mirrored view: 1). */
     { name: "levelOffset", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["lod"] },
     /**

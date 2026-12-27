@@ -431,4 +431,13 @@ fn revision_12_adds_no_table_no_record_and_no_export_and_is_another_version() {
     }
     // a module of revision 11 is refused by a host of this one: the version is another
     assert_ne!(ABI_VERSION, REVISION_11);
+    // the view's layers name both their readers (task O1's occlusion beside the lights loop): an annotation, which
+    // is in no version (the `ABI_VERSION` `layouts.md` names, which `layouts_doc.rs` compares, stands with it)
+    assert_eq!(ABI_VERSION, 0x3ea2_9ab8);
+    let layers = render_abi::ViewParams::DESC
+        .columns
+        .iter()
+        .find(|column| column.name == "layer_mask")
+        .expect("ViewParams.layer_mask");
+    assert_eq!(layers.loops, ["lights", "occlusion"]);
 }

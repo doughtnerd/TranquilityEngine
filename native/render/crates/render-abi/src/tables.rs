@@ -2528,8 +2528,10 @@ wire_columns! {
         hot   sx:             f64      @ Ts, loop(occlusion);
         /// The projection's y scale, `cot(fovY / 2)`.
         hot   sy:             f64      @ Ts, loop(occlusion);
-        /// The layers the camera draws (its culling mask).
-        hot   layer_mask:     u32      @ Ts, loop(lights);
+        /// The layers the camera draws (its culling mask). The occlusion stage reads it too (task O1: on a core
+        /// frame a row is a member of a view only on one of the view's layers); the annotation, which is in no
+        /// version, says so from revision 12.
+        hot   layer_mask:     u32      @ Ts, loop(lights, occlusion);
         /// LOD levels coarser than the height chooses (a planar reflection's mirrored view: 1).
         hot   level_offset:   u8       @ Ts, loop(lod);
         /// 0: the view selects its own levels; `n`: it takes view row `n - 1`'s levels this frame (`levelsFrom:
