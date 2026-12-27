@@ -1730,6 +1730,16 @@ their own entries above.
   - To watch at the exit's timing: `static3d` draws 100 against Babylon's 26 (the core's count is every pass's).
 - **Wave 2's step 0 is closed** (S0g 6, R97b 0.5, H7 2, E1 1, D24b 6, C22 1.5, O1 4, C23 2, T1 1.5: about 24.5
   human-days, est., against 10.5 planned for the first five; four tasks were added from findings).
+- **D8b′ merged, partly built (2026-12-26; about 9 human-days, est., of a task that now reads about 19).** Its
+  report: rows, culls, early draws and the pyramid built; late phase, shadows, streaming, wiring, browser case
+  and station not; three holes in revision 12 (R118 in the plan). Read critically: its edits outside its files
+  are `lib.rs` (one `pub mod`), a new naga test in `render-shader`, `draw_log_pinned.rs` re-pinned for three
+  more group 2 layouts (counts equal) and `kinds_data.rs`'s helper subtracting the one built-in layout; all
+  taken. It ran the workspace once before its last fixes; the coordinator ran it on the merged tree with S0h
+  building beside: cargo 1,262 passed, 0 failed, no `^error` line; modules rebuilt, `--check` ok; tsc clean;
+  Vitest core 587/587. No GPU run: nothing it built can draw yet. **Lesson:** a task this size on a kind
+  whose data has no route into the core should have had its route in the seam's audit; the survey before
+  wave 3 asks of every kind "how do its bytes arrive" as well as "which files".
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.
