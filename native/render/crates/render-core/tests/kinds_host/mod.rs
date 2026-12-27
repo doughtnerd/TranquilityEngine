@@ -1016,6 +1016,11 @@ impl Scene {
         self.write(table, Material::shading_model.index(), row, shading_model, ALL);
     }
 
+    /// Writes, in the frame begun, material row `row`'s `material_flags`, with the row's `ALL` bit.
+    pub fn material_flags(&mut self, row: usize, flags: u8) {
+        self.write(Material::DESC.id, Material::flags.index(), row, flags, ALL);
+    }
+
     /// Writes, in the frame begun, what material row `row` names of its own (layout revision 12's `values`,
     /// `textures` and `texture_samplers`) and the frame's features it turns on (`features`), with the row's `ALL`
     /// bit.

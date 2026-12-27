@@ -2,7 +2,8 @@
 //! ([`Tables`]), for a shadow row the casters stage's ([`CasterTables`]). Read only, as the frame's `plan` left them;
 //! a kind that needs a column these do not hold reads it from `frame.scene` itself, by the same rule.
 
-use render_abi::{Batch, Drawable, Instance, Material, Mesh, PassRange, Submesh};
+use render_abi::tables::{batch_flags, lightmap_flags};
+use render_abi::{Batch, Drawable, Instance, Lightmap, Material, Mesh, PassRange, Submesh};
 
 use super::ShaderWords;
 use crate::FrameContext;
@@ -16,6 +17,7 @@ pub struct Rows {
     submeshes: Submesh,
     materials: Material,
     instances: Instance,
+    lightmaps: Lightmap,
 }
 
 impl Rows {
@@ -31,6 +33,7 @@ impl Rows {
             submeshes: scene.submeshes(),
             materials: scene.materials(),
             instances: scene.instances(frame.batch.instances)?,
+            lightmaps: scene.lightmaps(),
         })
     }
 }
@@ -124,6 +127,35 @@ pub struct Tables<'a> {
     /// An entry's lightmap rectangle (xy the scale, zw the offset): written for the ranges of a batch with
     /// `batch_flags::LIGHTMAP` alone.
     pub inst_st: &'a [[f32; 4]],
+    /// The lightmap row a batch names, read with `batch_flags::LIGHTMAP`, and the lightmap table's columns.
+    pub batch_lightmap: &'a [u32],
+    pub lightmap_flags: &'a [u16],
+    pub lightmap_light: &'a [u32],
+    pub lightmap_direction: &'a [u32],
+}
+
+impl Tables<'_> {
+    /// The atlases of the lightmap batch `batch` names, as a draw's own textures ([`super::DrawRecord::with_textures`]:
+    /// slot 10 the RGBD light, slot 11 the direction where the atlas has one); none for a batch without
+    /// `batch_flags::LIGHTMAP` and for a row that is not live. A handle of 0 is an atlas still loading: the white
+    /// fallback is bound in its place.
+    pub fn lightmap_textures(&self, batch: usize) -> [u32; super::DRAW_TEXTURES] {
+        let lightmapped = |flags: &u16| flags & batch_flags::LIGHTMAP != 0;
+        if !self.batch_flags.get(batch).is_some_and(lightmapped) {
+            return [0; super::DRAW_TEXTURES];
+        }
+        let row = self.batch_lightmap.get(batch).copied().unwrap_or(0) as usize;
+        let flags = self.lightmap_flags.get(row).copied().unwrap_or(0);
+        if row == 0 || flags & lightmap_flags::LIVE == 0 {
+            return [0; super::DRAW_TEXTURES];
+        }
+        let direction = if flags & lightmap_flags::DIRECTIONAL != 0 {
+            self.lightmap_direction[row]
+        } else {
+            0
+        };
+        [self.lightmap_light[row], direction]
+    }
 }
 
 /// The columns of `rows`.
@@ -136,6 +168,7 @@ pub fn tables(rows: &Rows) -> Tables<'_> {
         submeshes,
         materials,
         instances,
+        lightmaps,
     } = rows;
     // SAFETY: the passes only read these columns, inside `execute_frame` after the `plan` that published them; nothing
     // writes a table between `plan` and the frame's last seam, and no `&mut` of them is alive here.
@@ -173,6 +206,10 @@ pub fn tables(rows: &Rows) -> Tables<'_> {
             inst_row: instances.column(Instance::inst_row),
             inst_fade: instances.column(Instance::inst_fade),
             inst_st: instances.column(Instance::inst_st),
+            batch_lightmap: batches.column(Batch::lightmap),
+            lightmap_flags: lightmaps.column(Lightmap::flags),
+            lightmap_light: lightmaps.column(Lightmap::light),
+            lightmap_direction: lightmaps.column(Lightmap::direction),
         }
     }
 }

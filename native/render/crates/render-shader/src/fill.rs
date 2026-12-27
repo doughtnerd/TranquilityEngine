@@ -465,7 +465,8 @@ fn function_name(c: &Contribution<'_>) -> String {
     name
 }
 
-fn function_owner(owner: &str) -> impl Iterator<Item = char> + '_ {
+/// `owner` as a WGSL name holds it: a `-` made `_`.
+pub(crate) fn function_owner(owner: &str) -> impl Iterator<Item = char> + '_ {
     owner.chars().map(|ch| if ch == '-' { '_' } else { ch })
 }
 

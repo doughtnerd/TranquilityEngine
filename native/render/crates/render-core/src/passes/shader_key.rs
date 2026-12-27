@@ -269,8 +269,8 @@ pub(super) fn caster_module<K: Kinds>(bits: u32, full: &FullKey, kinds: &K) -> u
     )
 }
 
-/// The most names a caster's bits define.
-const CASTER_NAMES_MOST: usize = 8;
+/// The most names a caster's bits define (`shadows/caster.rs`' `NAMES_MOST`).
+const CASTER_NAMES_MOST: usize = 13;
 
 /// A shadow pass's module of `full`, onto `text`: the caster template `source` (named `name` in the line map)
 /// composed for the names the pass's bits define and the key.

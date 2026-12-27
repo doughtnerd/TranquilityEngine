@@ -20,7 +20,11 @@ use std::collections::HashSet;
 
 use kinds_host::{variant_of, Made, Scene, CASCADE, COLOUR, CUBE_INDICES, GEOMETRY, POINT, SPOT};
 use registry_record::{Entry, Record};
-use render_abi::tables::{caster_key, material_surface, shading_model, texture_format};
+use render_abi::tables::{
+    batch_flags, caster_key, lightmap_flags, material_flags, material_surface, mesh_streams, mesh_vertex_layout,
+    shading_model, texture_format,
+};
+use render_abi::{Batch, Drawable, Lightmap};
 use render_core::graph::spec::Given;
 use render_core::passes::kinds::registry::record;
 use render_core::passes::kinds::{
@@ -31,6 +35,7 @@ use render_device::{
     buffer_usage, BindGroupEntry, BindingResource, BufferDesc, BufferId, Device, PipelineId, TextureViewId,
 };
 use render_shader::geometry::bind;
+use render_shader::own::ValueType;
 
 /// Frames before the ones asserted on: the pipelines are ready.
 const WARM: usize = 8;
@@ -43,6 +48,13 @@ const EMBER: u32 = 0x656d_6265;
 const EMBER_ALPHA: &str = "surface.alpha *= EMBER_FADE;";
 /// The plugin's code.
 const WIND_CODE: &str = "vertex.pos_local.x += WIND_REACH;";
+/// Where its value is in the row's block, and what the composer declares of its value and its texture (slot 9).
+const WIND_OFFSET: u32 = 48;
+const WIND_DECLARED: [&str; 3] = [
+    "@align(16) @size(16) wind: plugin_wind,",
+    "@group(1) @binding(9) var<uniform> plugin: plugin_values;",
+    "@group(1) @binding(20) var wind_gusts: texture_2d<f32>;",
+];
 
 /// The host buffer's handle, as the boundary's `buffer_alloc` would name it, its bytes, and the block a row names.
 const HANDLE: u32 = (3 << 16) | 5;
@@ -115,9 +127,11 @@ struct Drawn {
     values: (BufferId, u64, u64),
     /// The views of slots 4 to 11.
     textures: [TextureViewId; 8],
+    /// The vertex buffers it binds.
+    buffers: usize,
 }
 
-fn drawn_of(scene: &Scene, pipeline: PipelineId, entries: &[BindGroupEntry]) -> Drawn {
+fn drawn_of(scene: &Scene, pipeline: PipelineId, entries: &[BindGroupEntry], buffers: usize) -> Drawn {
     let at = |binding: u32| {
         entries
             .iter()
@@ -140,6 +154,7 @@ fn drawn_of(scene: &Scene, pipeline: PipelineId, entries: &[BindGroupEntry]) -> 
         text: scene.device.module_text(pipeline).to_owned(),
         values: (buffer, offset, size),
         textures,
+        buffers,
     }
 }
 
@@ -163,7 +178,8 @@ fn frames_of(scene: &mut Scene, kinds: &mut Table, frames: usize) -> Vec<Vec<Dra
                     .inner
                     .bind_group(draw.bind_groups[1])
                     .expect("the draw's group 1");
-                drawn.push(drawn_of(scene, draw.pipeline, entries));
+                let buffers = draw.vertex_buffers.iter().filter(|buffer| !buffer.is_null()).count();
+                drawn.push(drawn_of(scene, draw.pipeline, entries, buffers));
             }
         }
     }
@@ -235,6 +251,12 @@ fn wind() -> Vec<u8> {
     Record::plugin("WIND", "wind")
         .entry(Entry::new("vertex.definitions", "const WIND_REACH: f32 = 0.5;"))
         .entry(Entry::new("vertex.position", WIND_CODE))
+        .entry(Entry::new(
+            "vertex.world",
+            "vertex.pos_world.y += plugin.wind.sway * textureSampleLevel(wind_gusts, wind_gusts_sampler, vertex.uv, 0.0).r;",
+        ))
+        .values(WIND_OFFSET, &[("sway", ValueType::F32)])
+        .texture("gusts", 9)
         .bytes()
 }
 
@@ -388,7 +410,9 @@ fn a_plugins_feature_on_a_row_changes_that_rows_draws_and_no_other_draws() {
 
     // the row turns the feature on (and names a block, so its draws are told from the others')
     let buffer = give(&mut scene, &mut kinds);
-    write_row(&mut scene, &mut kinds, material, None, 0, [HANDLE, BLOCK.0, BLOCK.1, 0], [0; 8], [1 << bit, 0]);
+    let mut textures = [0; 8];
+    textures[5] = texture(&mut scene, true);
+    write_row(&mut scene, &mut kinds, material, None, 0, [HANDLE, BLOCK.0, BLOCK.1, 0], textures, [1 << bit, 0]);
     let on = frames_of(&mut scene, &mut kinds, 2);
     for ((label, was), now) in PASSES.iter().zip(&plain).zip(&on) {
         let before = texts(was);
@@ -396,6 +420,14 @@ fn a_plugins_feature_on_a_row_changes_that_rows_draws_and_no_other_draws() {
         assert!(!of_row.is_empty(), "{label}: no draw binds the row's block");
         for draw in &of_row {
             assert!(draw.text.contains(WIND_CODE), "{label}: the plugin's code is in the row's module");
+            for declared in WIND_DECLARED {
+                assert!(draw.text.contains(declared), "{label}: {declared}");
+            }
+            // its value is in the row's block, its texture in slot 9 and nowhere else
+            assert!(draw.values.2 >= u64::from(WIND_OFFSET) + 16, "{label}");
+            for (n, view) in draw.textures.iter().enumerate() {
+                assert_eq!(*view == draw.textures[0], n != 5, "{label}: slot {}", 4 + n);
+            }
             assert!(was.iter().all(|other| other.pipeline != draw.pipeline), "{label}: a pipeline of its own");
         }
         let others: Vec<&Drawn> = now.iter().filter(|draw| draw.values.0 != buffer).collect();
@@ -406,6 +438,116 @@ fn a_plugins_feature_on_a_row_changes_that_rows_draws_and_no_other_draws() {
             assert!(!draw.text.contains(WIND_CODE), "{label}: another draw has the plugin's code");
             assert!(before.contains(draw.text.as_str()), "{label}: another draw's module changed");
         }
+    }
+    assert_eq!(registry(&mut kinds).refusals().count(), 0);
+    assert_eq!(scene.host.core.frame.pipeline.skipped_draws, 0);
+}
+
+/// A plugin whose vertex code reads every attribute a mesh may have.
+const SWAY_CODE: &str =
+    "vertex.pos_local += vertex.tangent.xyz * (vertex.uv.x + vertex.uv2.y) * SWAY_REACH;";
+
+fn sway() -> Vec<u8> {
+    Record::plugin("SWAY", "sway")
+        .entry(Entry::new("vertex.definitions", "const SWAY_REACH: f32 = 0.5;"))
+        .entry(Entry::new("vertex.position", SWAY_CODE))
+        .bytes()
+}
+
+/// The shadow passes of [`PASSES`].
+const CASTERS: std::ops::Range<usize> = 2..5;
+
+/// The scene whose mover is a cube with the streams `streams`, drawn with an opaque material of its own (`flags`)
+/// that turns the sway plugin on when `on`: every draw of the row in the shadow passes, by pass. The plugin is
+/// registered either way.
+fn swaying(streams: u16, flags: u8, on: bool) -> Vec<Vec<Drawn>> {
+    let mut scene = Scene::new();
+    let layout = mesh_vertex_layout::POSITION_NORMAL_UV;
+    let mesh = scene.host.cube_streams(&mut scene.device, layout, streams);
+    scene.made.first = (gbuffer_host::common::row(mesh) as u32, mesh, layout);
+    let material = scene.shaded_as(material_surface::OPAQUE);
+    let row = gbuffer_host::common::row(material);
+    scene.material_flags(row, flags);
+    let mut kinds: Table = And(Carded::default(), BuiltIn::default());
+    assert!(kinds.reserve(&scene.host.capacities));
+    assert!(registry(&mut kinds).register(record::KIND_PLUGIN, &sway()));
+    assert_eq!(registry(&mut kinds).feature("SWAY"), Some(0));
+    let buffer = give(&mut scene, &mut kinds);
+    scene.material_own(row, [HANDLE, BLOCK.0, BLOCK.1, 0], [0; 8], 0, [u32::from(on), 0]);
+    scene.end(&mut kinds);
+    let mut drawn = frames_of(&mut scene, &mut kinds, 3 * WARM);
+    assert_eq!(registry(&mut kinds).refusals().count(), 0);
+    assert_eq!(scene.host.core.frame.pipeline.skipped_draws, 0);
+    drawn
+        .drain(CASTERS)
+        .map(|of_pass| of_pass.into_iter().filter(|draw| draw.values.0 == buffer || !on).collect())
+        .collect()
+}
+
+#[test]
+fn a_caster_whose_plugin_moves_it_reads_what_the_mesh_has_in_every_shadow_pass() {
+    let both = mesh_streams::TANGENT | mesh_streams::UV2;
+    let (uv, tangent, uv2) = ("@location(2) uv: vec2f", "@location(4) tangent: vec4f", "@location(5) uv2: vec2f");
+    // the colours are a stream no caster's code can read: not bound
+    for (streams, reads, buffers) in [
+        (both | mesh_streams::COLOR, &[uv, tangent, uv2][..], 3),
+        (mesh_streams::UV2, &[uv, uv2][..], 2),
+        (0, &[uv][..], 1),
+    ] {
+        for (label, drawn) in PASSES[CASTERS].iter().zip(swaying(streams, material_flags::CASTS, true)) {
+            assert!(!drawn.is_empty(), "{label}: the row casts");
+            for draw in &drawn {
+                assert!(draw.text.contains(SWAY_CODE), "{label}: the plugin's code");
+                for declared in [uv, tangent, uv2] {
+                    assert_eq!(draw.text.contains(declared), reads.contains(&declared), "{label}: {declared}");
+                }
+                assert_eq!(draw.buffers, buffers, "{label}: the streams bound");
+            }
+        }
+    }
+    // the plugin off: the casters read the position and the normal, whatever the mesh has
+    for (label, drawn) in PASSES[CASTERS].iter().zip(swaying(both, material_flags::CASTS, false)) {
+        assert!(!drawn.is_empty(), "{label}");
+        for draw in &drawn {
+            for declared in [uv, tangent, uv2] {
+                assert!(!draw.text.contains(declared), "{label}: {declared}");
+            }
+            assert_eq!(draw.buffers, 1, "{label}");
+        }
+    }
+}
+
+#[test]
+fn a_material_whose_shadow_moves_casts_when_its_row_names_the_code_that_moves_it() {
+    let moves = material_flags::CASTS | material_flags::SHADOW_MOVES;
+    for (label, drawn) in PASSES[CASTERS].iter().zip(swaying(0, moves, true)) {
+        assert!(!drawn.is_empty(), "{label}: its own code casts");
+    }
+    // the code off: its shadow is the host's, so it draws less than a material whose shadow stands
+    for ((label, moving), still) in PASSES[CASTERS]
+        .iter()
+        .zip(swaying(0, moves, false))
+        .zip(swaying(0, material_flags::CASTS, false))
+    {
+        assert!(moving.len() < still.len(), "{label}: {} of {}", moving.len(), still.len());
+    }
+}
+
+#[test]
+fn a_cutout_with_no_texture_is_cut_in_the_shadow_maps_by_its_own_shaders_code() {
+    let mut scene = Scene::new();
+    let material = scene.shaded_as(material_surface::CUTOUT);
+    let mut kinds: Table = And(Carded::default(), BuiltIn::default());
+    assert!(kinds.reserve(&scene.host.capacities));
+    assert!(registry(&mut kinds).register(record::KIND_SHADER, &ember()));
+    let buffer = give(&mut scene, &mut kinds);
+    scene.end(&mut kinds);
+    write_row(&mut scene, &mut kinds, material, None, EMBER, [HANDLE, BLOCK.0, BLOCK.1, 0], [0; 8], [0, 0]);
+    let drawn = frames_of(&mut scene, &mut kinds, 2);
+    for (label, drawn) in PASSES.iter().zip(&drawn) {
+        let of_row: Vec<&Drawn> = drawn.iter().filter(|draw| draw.values.0 == buffer).collect();
+        assert!(!of_row.is_empty(), "{label}: the row is drawn");
+        assert!(of_row.iter().all(|draw| draw.text.contains(EMBER_ALPHA)), "{label}: cut by its code");
     }
     assert_eq!(registry(&mut kinds).refusals().count(), 0);
     assert_eq!(scene.host.core.frame.pipeline.skipped_draws, 0);
@@ -437,6 +579,116 @@ fn a_draw_with_a_texture_of_its_own_binds_it_in_all_four_passes() {
         }
         // and the others bind none: the mesh kinds' draws
         assert!(drawn.iter().any(|draw| draw.textures[6] == draw.textures[0]), "{label}");
+    }
+    assert_eq!(registry(&mut kinds).refusals().count(), 0);
+    assert_eq!(scene.host.core.frame.pipeline.skipped_draws, 0);
+}
+
+/// Writes one column of a row in the frame begun (the tables' one group, `ALL`).
+fn column<T>(scene: &mut Scene, table: u32, column: usize, handle: u32, value: T, group: u8) {
+    let log_rows = scene.host.capacities.log_rows;
+    let row = gbuffer_host::common::row(handle);
+    gbuffer_host::common::write(&mut scene.host.core, table, column, row, value, group, log_rows);
+}
+
+/// A plugin that carries the lightmap coordinate to the fragment as code would before it reads the atlas (CM4's
+/// decode): the second UV set by the instance's rectangle, on a varying of its own.
+const CARRY_CODE: &str = "vertex.own0 = vec4f(vertex.uv2 * vertex.inst_st.xy + vertex.inst_st.zw, 0.0, 0.0);";
+const READ_CODE: &str = "surface.alpha *= textureSampleLevel(own_texture_10, own_sampler_10, surface.own0.xy, 0.0).a;";
+
+#[test]
+fn a_lightmapped_batch_binds_its_atlases_and_its_instances_carry_their_rectangle_to_the_fragment() {
+    const ALL: u8 = 1;
+    const RECTANGLE: [f32; 4] = [0.5, 0.25, 0.125, 0.75];
+    let mut scene = Scene::new();
+    let mut kinds: Table = And(Carded::default(), BuiltIn::default());
+    assert!(kinds.reserve(&scene.host.capacities));
+    let carry = Record::plugin("CARRY", "carry")
+        .entry(Entry::new("vertex.end", CARRY_CODE))
+        .entry(Entry::new("fragment.alpha", READ_CODE))
+        .bytes();
+    assert!(registry(&mut kinds).register(record::KIND_PLUGIN, &carry), "{:?}", registry(&mut kinds).refusals().last());
+    assert_eq!(registry(&mut kinds).feature("CARRY"), Some(0));
+    scene.end(&mut kinds);
+
+    // the lightmap table has room from the next frame on: a directional atlas, a batch that names it, one drawable
+    scene.host.capacities.lightmaps = 4;
+    let [light, direction] = [texture(&mut scene, true), texture(&mut scene, true)];
+    scene.begin();
+    let material = scene.host.material(material_surface::OPAQUE, 0);
+    let batch = scene.host.batch(scene.made.first.1, material);
+    let drawable = scene.host.drawable(batch, kinds_host::cube_at([0.0, 0.0, 2.0], 1.0));
+    scene.material_own(gbuffer_host::common::row(material), [0; 4], [0; 8], 0, [1, 0]);
+    let atlas = render_core::scene::try_alloc(&mut scene.host.core.scene, Lightmap::DESC.id);
+    assert_ne!(atlas, 0);
+    let table = Lightmap::DESC.id;
+    let live = lightmap_flags::LIVE | lightmap_flags::DIRECTIONAL;
+    column(&mut scene, table, Lightmap::flags.index(), atlas, live, ALL);
+    column(&mut scene, table, Lightmap::light.index(), atlas, light, ALL);
+    column(&mut scene, table, Lightmap::direction.index(), atlas, direction, ALL);
+    let table = Batch::DESC.id;
+    let flags = batch_flags::LIVE | batch_flags::LIGHTMAP;
+    column(&mut scene, table, Batch::flags.index(), batch, flags, ALL);
+    let row = gbuffer_host::common::row(atlas) as u32;
+    column(&mut scene, table, Batch::lightmap.index(), batch, row, ALL);
+    let mut params = [0.0f32; 16];
+    params[..4].copy_from_slice(&RECTANGLE);
+    let group = gbuffer_host::common::group("PARAMS");
+    column(&mut scene, Drawable::DESC.id, Drawable::params.index(), drawable, params, group);
+    scene.end(&mut kinds);
+    frames_of(&mut scene, &mut kinds, 2 * WARM);
+
+    let atlases = |scene: &mut Scene, kinds: &mut Table| -> Vec<(Drawn, [u32; 2])> {
+        scene.device.inner.take_log();
+        scene.device.writes.clear();
+        scene.frame(kinds);
+        let writes = &scene.device.writes;
+        let log = scene.device.inner.log();
+        let mut of_code = Vec::new();
+        for draw in log.passes.iter().filter(|p| p.label == GEOMETRY || p.label == COLOUR).flat_map(|p| p.draws.iter()) {
+            let entries = scene.device.inner.bind_group(draw.bind_groups[1]).expect("group 1");
+            let drawn = drawn_of(scene, draw.pipeline, entries, 0);
+            if !drawn.text.contains(CARRY_CODE) {
+                assert!(drawn.textures[6..].iter().all(|view| *view == drawn.textures[0]), "another draw has an atlas");
+                continue;
+            }
+            assert!(drawn.text.contains(READ_CODE) && drawn.text.contains("@location(11) own0: vec4f"));
+            // its record's words 34 and 35: the rectangle in 16-bit fixed point
+            let instances = scene.device.inner.bind_group(draw.bind_groups[2]).expect("group 2");
+            let BindingResource::Buffer { buffer, offset, .. } = instances[0].resource else { panic!("the instances") };
+            let at = offset as usize + draw.first_instance as usize * 144 + 34 * 4;
+            let written = writes.iter().rev().find_map(|(to, from, bytes)| {
+                let from = at.checked_sub(*from as usize)?;
+                (*to == buffer).then(|| bytes.get(from..from + 8))?
+            });
+            let bytes = written.expect("the frame wrote its instances' records");
+            let word = |from: usize| u32::from_le_bytes(bytes[from..from + 4].try_into().unwrap());
+            of_code.push((drawn, [word(0), word(4)]));
+        }
+        of_code
+    };
+    let pack = |x: f32, y: f32| (x * 65535.0 + 0.5) as u32 | ((y * 65535.0 + 0.5) as u32) << 16;
+    let bound = atlases(&mut scene, &mut kinds);
+    assert_eq!(bound.len(), 2, "drawn in both scene passes");
+    for (drawn, rectangle) in &bound {
+        let [light, direction] = [drawn.textures[6], drawn.textures[7]];
+        assert!(light != drawn.textures[0] && direction != drawn.textures[0] && light != direction);
+        assert_eq!(*rectangle, [pack(0.5, 0.25), pack(0.125, 0.75)]);
+    }
+
+    // a flat atlas binds its light alone, and one still loading (no handle) the fallback: drawn either way
+    let table = Lightmap::DESC.id;
+    for (live, light, bindings) in [(lightmap_flags::LIVE, light, [true, false]), (live, 0, [false, true])] {
+        scene.begin();
+        column(&mut scene, table, Lightmap::flags.index(), atlas, live, ALL);
+        column(&mut scene, table, Lightmap::light.index(), atlas, light, ALL);
+        scene.end(&mut kinds);
+        let bound = atlases(&mut scene, &mut kinds);
+        assert_eq!(bound.len(), 2);
+        for (drawn, _) in &bound {
+            let white = drawn.textures[0];
+            assert_eq!([drawn.textures[6] != white, drawn.textures[7] != white], bindings);
+        }
     }
     assert_eq!(registry(&mut kinds).refusals().count(), 0);
     assert_eq!(scene.host.core.frame.pipeline.skipped_draws, 0);

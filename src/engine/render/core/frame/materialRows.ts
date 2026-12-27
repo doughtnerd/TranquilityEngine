@@ -95,6 +95,13 @@
  * only turned on; a row nothing is laid over holds what was written. Each name's bit is the core's
  * (`shaderRegistry.ts`): asked once a name, when a row is written, never in a steady frame.
  *
+ * **A row's own values** (task D5a; `materialResolvers.ts`, layers' point 6). One block a row, on the core's device, is
+ * the only place a material's own values are, whoever writes them: its resolver from byte 0 (`MaterialColumns.block`),
+ * then each plugin laid over it at the plugin's own place. This file owns the blocks (`materialBlocks.ts`: carved out
+ * of few shared buffers): taken when a row first has values, given back when it has none or is forgotten, all taken
+ * and written again when the core's device was replaced. A plugin whose place is taken is left off the row, warned
+ * once by name.
+ *
  * **Textures.** A column holds the core's `TextureId` (its texture table, `texture_alloc`), which a
  * {@link MaterialTextureSource} answers; 0 while a texture is not there yet, which the template reads as "no texture":
  * for the base colour, the metal and roughness and the emissive texture that is a white one (the factor alone), for the
@@ -165,10 +172,14 @@ import {
   type MaterialSource,
   type MaterialSourceKind,
   type MaterialTextureRef,
+  type PluginColumns,
 } from "./materialResolvers";
+import { coreBuffers } from "../coreBuffers";
+import { MaterialBlocks } from "./materialBlocks";
 import { materialTextures } from "./materialTextures";
 import { applyBuiltinValues, copySettings, SLOT_PARTS, slotLayers, slotNumber, slotValue, type ValueEffects } from "./materialValues";
-import { shaderRegistry, type ShaderRegistry } from "./shaderRegistry";
+import { shaderRegistry, type PluginPlace, type ShaderRegistry } from "./shaderRegistry";
+import { MATERIAL_BLOCK_BYTES, writeUniform } from "./uniformBlock";
 
 export type { MaterialRowState, MaterialTextureRef } from "./materialResolvers";
 
@@ -312,6 +323,9 @@ interface Row {
   readonly entry: Entry | null;
   /** A texture it names had no handle when last written. */
   waiting: boolean;
+  /** It has values of its own, and their block (`materialBlocks.ts`; 0: none, or the core gave it none). */
+  valued: boolean;
+  block: number;
   /** The textures it holds a reference to, one a slot (null: none), as last written, and how each is read. */
   readonly held: (MaterialTextureRef | null)[];
   readonly heldUsage: TextureUsage[];
@@ -450,6 +464,11 @@ class MaterialRows implements RowWriter, MaterialRuns {
   private shadersSeen: number;
   /** The layers of features that claim the model surface's own material (a row with no entry). */
   private readonly surfaceLaid: MaterialFeatures[] = [];
+  /** The rows' own values on the core's device, and the device they were written on (`CoreHost.deviceAttaches`). */
+  private readonly blocks: MaterialBlocks;
+  private attaches: number;
+  /** What was said once: a plugin left off a material, a value or texture it does not declare, a block refused. */
+  private readonly said = new Set<string>();
   private frame = 0;
   /** The one surface every write fills. */
   private readonly out: MaterialColumns = {
@@ -474,6 +493,8 @@ class MaterialRows implements RowWriter, MaterialRuns {
     shader: 0,
     keywords: new Uint32Array(2),
     features: new Uint32Array(2),
+    block: new Uint8Array(MATERIAL_BLOCK_BYTES),
+    blockBytes: 0,
     values: new Uint32Array(4),
     textures: new Uint32Array(SLOTS - OWN_SLOTS),
     textureSamplers: 0,
@@ -483,6 +504,8 @@ class MaterialRows implements RowWriter, MaterialRuns {
   private readonly takingUsage: TextureUsage[] = USAGE.slice();
   /** Whether a texture the row being written takes has no handle yet. */
   private takingWaits = false;
+  /** The bytes of `out.block` the row being written fills: past the last value of its shader's and its plugins'. */
+  private blockEnd = 0;
   private readonly defaults = defaultMaterialSettings();
   private readonly state: MaterialRowState = { kind: 0, flags: 0, alphaCutoff: 0 };
   private readonly inputs = { alpha: 1, glass: false };
@@ -506,10 +529,36 @@ class MaterialRows implements RowWriter, MaterialRuns {
     },
   };
 
+  /** `out.block` as its values are written, and the plugin a layer's `write` is filling: its name and place. */
+  private readonly blockView = new DataView(this.out.block.buffer);
+  private filling = "";
+  private place: PluginPlace | null = null;
+  private readonly plugin: PluginColumns = {
+    set: (name, value) => {
+      const field = this.place!.layout.at.get(name);
+      if (field === undefined) this.sayOnce(`plugin "${this.filling}" sets the value "${name}", which its contribution does not declare; it is left out`);
+      else if (!writeUniform(this.blockView, this.place!.offset + field.offset, field.type, value)) {
+        this.sayOnce(`plugin "${this.filling}" gives one number for its value "${name}", which is a ${field.type}; it is left out`);
+      }
+    },
+    texture: (name, texture, usage, sampler = 0) => {
+      const slot = this.place!.slots.get(name);
+      if (slot === undefined) {
+        this.sayOnce(`plugin "${this.filling}" takes the texture "${name}", which its contribution does not declare; it is left out`);
+        return 0;
+      }
+      const shift = (slot - OWN_SLOTS) * MATERIAL_SAMPLER_BITS, mask = (1 << MATERIAL_SAMPLER_BITS) - 1;
+      this.out.textureSamplers = ((this.out.textureSamplers & ~(mask << shift)) | ((sampler & mask) << shift)) >>> 0;
+      return this.take.take(slot, texture, usage);
+    },
+  };
+
   constructor(
     private readonly context: CoreFrameContext,
     textures: MaterialTextureSourceFactory,
   ) {
+    this.blocks = new MaterialBlocks(coreBuffers(context.host));
+    this.attaches = context.host.deviceAttaches;
     this.textures = textures(context);
     this.texturesSeen = this.textures.version;
     this.resolversSeen = materialResolversVersion();
@@ -565,6 +614,7 @@ class MaterialRows implements RowWriter, MaterialRuns {
 
   runMade(handles: readonly number[], surfaces: readonly SurfaceInfo[], paths: readonly string[]): void {
     if (writers.get(this.context.host) !== this) return;
+    this.followDevice();
     for (let j = 0; j < handles.length; j++) {
       const handle = handles[j]!;
       if (handle === 0) continue;
@@ -575,6 +625,8 @@ class MaterialRows implements RowWriter, MaterialRuns {
         surface: surfaces[j]!,
         entry: this.entryOfKey(paths[j] ?? ""),
         waiting: false,
+        valued: false,
+        block: 0,
         held: noTextures(),
         heldUsage: USAGE.slice(),
         kind: 0,
@@ -604,6 +656,7 @@ class MaterialRows implements RowWriter, MaterialRuns {
   write(): void {
     if (writers.get(this.context.host) !== this) return;
     this.textures.step?.();
+    this.followDevice();
     const assets = Assets._version, resolvers = materialResolversVersion(), shared = ScriptMaterial._sharedCount, everywhere = this.shaders.version;
     if (assets !== this.assets || resolvers !== this.resolversSeen || shared !== this.sharedSeen || everywhere !== this.shadersSeen) {
       // Files read anew, a resolver or a layer of features registered, a script touched a shared Material for the
@@ -661,8 +714,21 @@ class MaterialRows implements RowWriter, MaterialRuns {
     orphans.length = 0;
   }
 
+  /** On the core's first device, and on each that replaces one: the blocks went with the one before, so every row with values is written again. */
+  private followDevice(): void {
+    const attaches = this.context.host.deviceAttaches;
+    if (attaches === this.attaches) return;
+    this.attaches = attaches;
+    this.blocks.reset();
+    for (const row of this.byHandle.values()) row.block = 0;
+    for (const row of this.byHandle.values()) if (row.valued) this.writeRow(row);
+  }
+
   releaseWorld(): void {
-    for (const row of this.byHandle.values()) this.releaseHeld(row);
+    for (const row of this.byHandle.values()) {
+      this.releaseHeld(row);
+      this.blocks.give(row.block);
+    }
     this.byHandle.clear();
     this.entries.clear();
     this.slotEntries = new WeakMap();
@@ -674,6 +740,7 @@ class MaterialRows implements RowWriter, MaterialRuns {
 
   dispose(): void {
     this.releaseWorld();
+    if (this.context.host.deviceAttaches === this.attaches) this.blocks.dispose();
     if (writers.get(this.context.host) === this) writers.delete(this.context.host);
   }
 
@@ -942,18 +1009,15 @@ class MaterialRows implements RowWriter, MaterialRuns {
 
   /**
    * Turns on, in the row being written, the features and keywords of the layers `laid` (those that claim its
-   * material) and the features on in every material. Only turns bits on (see the file's header).
+   * material, `source`), their plugins' code with its values and textures, and the features on in every material. Only
+   * turns bits on and fills the plugins' own places (see the file's header).
    */
-  private lay(laid: readonly MaterialFeatures[]): void {
+  private lay(laid: readonly MaterialFeatures[], source: MaterialSource): void {
     const out = this.out, shaders = this.shaders;
     for (let i = 0; i < laid.length; i++) {
       const features = laid[i]!.features, keywords = laid[i]!.keywords;
-      if (features) {
-        for (let f = 0; f < features.length; f++) {
-          const bit = shaders.featureBit(features[f]!);
-          if (bit >= 0) out.features[bit >> 5]! |= 1 << (bit & 31);
-        }
-      }
+      if (laid[i]!.plugin !== undefined) this.layPlugin(laid[i]!, source);
+      if (features) for (let f = 0; f < features.length; f++) this.turnOn(features[f]!);
       // A keyword is its shader's: the built-in shaders (ids below a registered shader's) have none.
       if (keywords && out.shader !== 0) {
         for (let k = 0; k < keywords.length; k++) {
@@ -964,6 +1028,52 @@ class MaterialRows implements RowWriter, MaterialRuns {
     }
     out.features[0]! |= shaders.everywhere[0]!;
     out.features[1]! |= shaders.everywhere[1]!;
+  }
+
+  /** Turns the feature named `name` on in the row being written (a name the core refuses a bit is left out). */
+  private turnOn(name: string): void {
+    const bit = this.shaders.featureBit(name);
+    if (bit >= 0) this.out.features[bit >> 5]! |= 1 << (bit & 31);
+  }
+
+  /** Lays `layer`'s plugin over the row being written: its code on, its values and textures filled by the layer. */
+  private layPlugin(layer: MaterialFeatures, source: MaterialSource): void {
+    const contribution = layer.plugin!, out = this.out;
+    const place = this.shaders.pluginPlace(contribution);
+    if (place === null) return; // refused, and said, by the registry
+    const taken = this.placeTaken(place);
+    if (taken !== null) {
+      this.sayOnce(`plugin "${contribution.owner}" is left off material "${source.path || "a model's own"}": ${taken}`);
+      return;
+    }
+    this.turnOn(place.feature);
+    const features = contribution.features;
+    if (features) for (let f = 0; f < features.length; f++) this.turnOn(features[f]!);
+    if (place.layout.bytes !== 0) this.blockEnd = Math.max(this.blockEnd, place.offset + place.layout.bytes);
+    if (layer.write === undefined) return;
+    this.filling = contribution.owner;
+    this.place = place;
+    try {
+      layer.write(source, this.plugin);
+    } finally {
+      this.place = null;
+    }
+  }
+
+  /** What of the row being written already has a part of `place`, in words; null when the plugin has it all. */
+  private placeTaken(place: PluginPlace): string | null {
+    const out = this.out, bytes = place.layout.bytes;
+    if (bytes !== 0 && out.values[0] !== 0) return "the material keeps its own values in a buffer of its own";
+    if (bytes !== 0 && out.blockBytes > place.offset) return `the material's own values take ${out.blockBytes} bytes, and the plugin's begin at byte ${place.offset}`;
+    for (const slot of place.slots.values()) if (this.taking[slot] !== null) return `the material has a texture of its own in slot ${slot}, the plugin's`;
+    if (this.shaders.declares(out.shader, place)) return "its shader's text declares by hand a binding the plugin's place needs (declare the shader's `uniforms` and `textures` instead)";
+    return null;
+  }
+
+  private sayOnce(message: string): void {
+    if (this.said.has(message)) return;
+    this.said.add(message);
+    console.warn(`[myco] ${message}`);
   }
 
   /** The images `entry` reads and their import settings, again; true when they changed. */
@@ -1047,6 +1157,8 @@ class MaterialRows implements RowWriter, MaterialRuns {
     out.shader = 0;
     out.keywords.fill(0);
     out.features.fill(0);
+    out.block.fill(0);
+    out.blockBytes = 0;
     out.values.fill(0);
     out.textures.fill(0);
     out.textureSamplers = 0;
@@ -1066,7 +1178,11 @@ class MaterialRows implements RowWriter, MaterialRuns {
     if (entry !== null && entry.slotValues !== null) this.applySlot(entry, surface, resolver !== null);
     let waiting = this.takingWaits;
     if (resolver !== null && resolver.write(entry!, surface, out, this.take, this.context.host)) waiting = true;
-    this.lay(entry !== null ? entry.laid : this.surfaceLaid);
+    this.blockEnd = Math.min(out.blockBytes, MATERIAL_BLOCK_BYTES);
+    this.takingWaits = false;
+    this.lay(entry !== null ? entry.laid : this.surfaceLaid, entry ?? SURFACE_SOURCE);
+    if (this.takingWaits) waiting = true;
+    this.writeBlock(row);
     row.waiting = waiting;
     if (waiting !== wasWaiting) this.waiting += waiting ? 1 : -1;
     // The new references are taken (above); the old ones are given back now, so a texture both hold is never freed.
@@ -1094,6 +1210,24 @@ class MaterialRows implements RowWriter, MaterialRuns {
       t.values.set(out.values, at * 4);
       t.textures.set(out.textures, at * out.textures.length);
       t.textureSamplers[at] = out.textureSamplers;
+    }
+  }
+
+  /** Writes the values in `out.block` into `row`'s block and names it in `out.values`; gives the block back when the row has none. */
+  private writeBlock(row: Row): void {
+    const out = this.out, blocks = this.blocks;
+    // (a resolver that keeps its values elsewhere: `placeTaken` let no plugin's in)
+    const bytes = out.values[0] !== 0 ? 0 : Math.ceil(this.blockEnd / 16) * 16;
+    row.valued = bytes !== 0;
+    if (bytes === 0) {
+      blocks.give(row.block);
+      row.block = 0;
+      return;
+    }
+    if (row.block === 0) row.block = blocks.take();
+    // No device yet: written when there is one (`write`). With one, the core has no buffer left: the values read zero.
+    if (!blocks.write(row.block, out.block, bytes, out.values) && this.attaches !== 0) {
+      this.sayOnce("the render core gave no buffer for a material's own values: materials with a shader's or a plugin's values draw with them zero");
     }
   }
 
@@ -1275,6 +1409,7 @@ class MaterialRows implements RowWriter, MaterialRuns {
   /** Forgets `row` (its handle is freed by its maker). */
   private forget(row: Row): void {
     this.releaseHeld(row);
+    this.blocks.give(row.block);
     this.byHandle.delete(row.handle);
     if (row.waiting) this.waiting--;
     const entry = row.entry;
