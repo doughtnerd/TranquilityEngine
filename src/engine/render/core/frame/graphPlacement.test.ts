@@ -144,7 +144,9 @@ function golden(c: CompiledShaderGraph): string {
   const p = placeGraph(c);
   expect(p.fault).toBeNull();
   const head = [`//@@ model ${p.model}`, `//@@ keywords ${allKeywordDefines(c.keywords).join(" ")}`.trimEnd(), `//@@ values ${coreValueLayout(c.uniforms).bytes}`, ...p.refused.map((r) => `//@@ refused ${r}`)];
-  return `${[...head, ...p.code.flatMap((s) => [`//@@ slot ${s.slot}`, s.wgsl])].join("\n")}\n`;
+  // A colour made linear differs in a double's last digit between versions of Node: ten decimals are more than an f32 has.
+  const wgsl = `${[...head, ...p.code.flatMap((s) => [`//@@ slot ${s.slot}`, s.wgsl])].join("\n")}\n`;
+  return wgsl.replace(/\b\d+\.\d{11,}\b/g, (n) => String(Number(Number(n).toFixed(10))));
 }
 
 describe("shader graphs in the core frame's slots", () => {
