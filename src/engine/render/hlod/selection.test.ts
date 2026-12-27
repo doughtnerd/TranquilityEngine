@@ -263,7 +263,11 @@ describe("HLOD selection: a switch covers the cell throughout (ADR 0786 §2.1, 0
     const s = new HlodSelection({ settings: { cellSize: 128 }, cells, hlodCells, layers: [{ cells: 1 }] });
     const c = cell(3, 3), near = proxy(0, 3, 3);
     const ready = new Set<number>(), coming = new Set<number>([near]);
-    const input: HlodSelectionInput = { cellShown: (i) => i === c, proxyReady: (h) => ready.has(h), proxyComing: (h) => coming.has(h), cellLeaving: (i) => i === c };
+    let leaving = false;
+    const input: HlodSelectionInput = { cellShown: (i) => i === c, proxyReady: (h) => ready.has(h), proxyComing: (h) => coming.has(h), cellLeaving: (i) => leaving && i === c };
+    s.select(input, 0);
+    expect(s.mayDeactivate(c), "its first leaving frame waits too").toBe(false);
+    leaving = true;
     for (let f = 0; f < 3; f++) {
       s.select(input, 0);
       expect([s.opacity[near], s.mayDeactivate(c)]).toEqual([0, false]); // the cell's own content still covers it

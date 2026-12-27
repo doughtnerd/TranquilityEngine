@@ -4,8 +4,8 @@
  * proxies that loaded (`readHlodProxyEntry`, then `decodeBakedModel` with `HLOD_PROXY_BAKE_SETTINGS`), runs the draw rule
  * and crossfade (`selection.ts`) over the decoded ones only (a proxy is ready once it can draw, so a late decode shows
  * the coarser proxy, never a hole; a backend that answers `HlodProxies.drawable` says when), and drops a proxy's meshes
- * when it unloads. The backend reads the World's proxies (`hlodProxiesOf(world)`): each decoded proxy's header (origin, world bounds, materials, the baked material) and
- * meshes, and its opacity this frame.
+ * when it unloads. The backend reads the World's proxies (`hlodProxiesOf(world)`): each decoded proxy's header (origin,
+ * world bounds, materials, the baked material) and meshes, its opacity this frame and which way it fades.
  *
  * **Decoding** is bounded: at most `HLOD_DECODES_A_FRAME` proxies a frame (a proxy is a few hundred kilobytes; its PNG
  * atlases are decoded by the backend's textures, not here). Decoding allocates; a steady frame (nothing loading) does

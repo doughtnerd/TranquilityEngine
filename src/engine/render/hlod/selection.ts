@@ -179,15 +179,16 @@ export class HlodSelection {
     // Each cell's side of the crossfade, and whether its content may go.
     const fade = this.cellFade, release = this.release, start = this.proxyStart, proxies = this.proxiesOf;
     for (let c = 0; c < fade.length; c++) {
+      const shown = input.cellShown(c);
       let cover = 0, targeted = false, ready = false, coming = false;
       for (let k = start[c]!; k < start[c + 1]!; k++) {
         const h = proxies[k]!;
         if (opacity[h]! > cover) cover = opacity[h]!;
         if (target[h] === 1) targeted = true;
         else if (!ready && input.proxyReady(h)) ready = true;
-        if (!coming && input.proxyComing?.(h)) coming = true;
+        if (shown && !coming && input.proxyComing?.(h)) coming = true;
       }
-      fade[c] = input.cellShown(c) ? 1 - cover : 0;
+      fade[c] = shown ? 1 - cover : 0;
       // Whole cover, or no proxy will draw over it: none on its way, and asked while leaving or with none ready to.
       release[c] = cover >= 1 || (!targeted && !coming && (leaving[c] === 1 || !ready)) ? 1 : 0;
     }
