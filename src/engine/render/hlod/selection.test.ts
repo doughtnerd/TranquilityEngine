@@ -259,6 +259,24 @@ describe("HLOD selection: a switch covers the cell throughout (ADR 0786 §2.1, 0
     expect(s.mayDeactivate(c)).toBe(false);
   });
 
+  it("a leaving cell waits for a loaded proxy that is not ready to draw yet, and goes at once if it never will be", () => {
+    const s = new HlodSelection({ settings: { cellSize: 128 }, cells, hlodCells, layers: [{ cells: 1 }] });
+    const c = cell(3, 3), near = proxy(0, 3, 3);
+    const ready = new Set<number>(), coming = new Set<number>([near]);
+    const input: HlodSelectionInput = { cellShown: (i) => i === c, proxyReady: (h) => ready.has(h), proxyComing: (h) => coming.has(h), cellLeaving: (i) => i === c };
+    for (let f = 0; f < 3; f++) {
+      s.select(input, 0);
+      expect([s.opacity[near], s.mayDeactivate(c)]).toEqual([0, false]); // the cell's own content still covers it
+    }
+    coming.delete(near);
+    ready.add(near);
+    s.select(input, 0);
+    expect([s.opacity[near], s.mayDeactivate(c)]).toEqual([1, true]);
+    ready.delete(near); // its entry could not be read: nothing will stand in for the cell
+    s.select(input, 0);
+    expect(s.mayDeactivate(c)).toBe(true);
+  });
+
   it("a leave reversed mid-fade runs back from where it is, still in complement", () => {
     const s = new HlodSelection({ settings: { cellSize: 128 }, cells, hlodCells, layers: [{ cells: 1 }] });
     const input = new Input();

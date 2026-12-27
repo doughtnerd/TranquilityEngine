@@ -65,6 +65,44 @@ describe("HLOD proxies (ADR 0786 §2.3, T22)", () => {
     expect(out.opacity[FAR]).toBe(1);
   });
 
+  it("a decoded proxy the renderer cannot draw yet is not ready: a leaving cell stays, and the coarser proxy does (C7)", () => {
+    const world = new World();
+    const view = new HlodProxyView(world, setup);
+    const out = hlodProxiesOf(world);
+    const drawable = new Set<number>();
+    out.drawable = (h) => drawable.has(h);
+    // cell 0 leaves, its near proxy loaded
+    const bytes: (Uint8Array | null)[] = [proxy("0,0,0", [0, 0, 0], "m"), null, null, null, null];
+    const at: PartitionHlodInput = { ...input(bytes), cellShown: (c) => c === 0, cellLeaving: (c) => c === 0 };
+    for (let f = 0; f < 3; f++) {
+      view.select(at, 0);
+      expect(out.decoded[0]).not.toBeNull();
+      expect([out.opacity[0], view.mayDeactivate(0)], `frame ${f}: nothing of the proxy is on the device`).toEqual([0, false]);
+    }
+    drawable.add(0);
+    view.select(at, 0);
+    expect([out.opacity[0], view.mayDeactivate(0)]).toEqual([1, true]);
+    // a renderer that makes its rows again (another device) does not take back a proxy that draws
+    drawable.clear();
+    view.select(at, 0);
+    expect(out.opacity[0]).toBe(1);
+  });
+
+  it("says which way each proxy's crossfade runs (C2)", () => {
+    const world = new World();
+    const view = new HlodProxyView(world, setup);
+    const out = hlodProxiesOf(world);
+    const bytes: (Uint8Array | null)[] = [null, null, null, null, proxy("1,0,0", [0, 0, 0], "m")];
+    const at = input(bytes);
+    view.select(at, 0); // the far proxy alone
+    expect([out.opacity[FAR], out.target[FAR]]).toEqual([1, 1]);
+    for (let h = 0; h < 4; h++) bytes[h] = proxy(hlodCells[h]!.key, [0, 0, 0], "m");
+    for (let f = 0; f < 3 && out.target[FAR] === 1; f++) view.select(at, 4);
+    // the children dissolve in while their parent dissolves out, in complement
+    expect([...out.opacity]).toEqual([0.25, 0.25, 0.25, 0.25, 0.75]);
+    expect([...out.target]).toEqual([1, 1, 1, 1, 0]);
+  });
+
   it("warns once for an entry it can't read and never tries it again while loaded", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const world = new World();

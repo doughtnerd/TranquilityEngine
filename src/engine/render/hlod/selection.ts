@@ -26,8 +26,15 @@
  * Going far, a shown cell the streaming wants gone (`cellLeaving`) counts as not shown in rule 1, so its proxy fades
  * in while the cell stays shown at the complement, and the cell may deactivate (`mayDeactivate`, which the streaming
  * service waits on) only once the proxy over it is whole, or at once when no ready proxy would draw over it: a cell
- * with nothing to stand in for it goes as before. Unreal's LOD dither crossfade draws the outgoing and the incoming
- * level in complement over the transition (from memory, not re-read).
+ * with nothing to stand in for it goes as before. A loaded proxy that cannot draw yet (`proxyComing`: still to be
+ * decoded, or its mesh and pipelines still to reach the device) is something to stand in for it: the cell waits for it.
+ * Unreal's LOD dither crossfade draws the outgoing and the incoming level in complement over the transition (from
+ * memory, not re-read).
+ *
+ * **Which way a proxy fades** is its `target`: a proxy between 0 and 1 wanted drawn dissolves in, one not wanted
+ * dissolves out. Between two layers both sides are proxies, their opacities adding up to 1, so the renderer draws the
+ * one going out with the complement of the dither pattern the ones coming in use: with the same pattern on both sides
+ * half the pixels would be drawn twice and half not at all.
  */
 import { cellLevel, cellX, cellZ, levelCellSize, parseCellKey } from "../../scene/partition/grid";
 import type { HlodCellRecord, PartitionSettings } from "../../scene/partition/types";
@@ -49,6 +56,8 @@ export interface HlodSelectionInput {
   cellShown(cell: number): boolean;
   /** Whether proxy `hlod` is loaded and ready to draw. */
   proxyReady(hlod: number): boolean;
+  /** Whether proxy `hlod` is loaded and will be ready, but cannot draw yet. Absent: none is. */
+  proxyComing?(hlod: number): boolean;
   /**
    * Whether shown cell `cell` is wanted gone (beyond its deactivate band) and waits on `mayDeactivate` before it goes.
    * Absent: no cell waits.
@@ -170,16 +179,17 @@ export class HlodSelection {
     // Each cell's side of the crossfade, and whether its content may go.
     const fade = this.cellFade, release = this.release, start = this.proxyStart, proxies = this.proxiesOf;
     for (let c = 0; c < fade.length; c++) {
-      let cover = 0, targeted = false, ready = false;
+      let cover = 0, targeted = false, ready = false, coming = false;
       for (let k = start[c]!; k < start[c + 1]!; k++) {
         const h = proxies[k]!;
         if (opacity[h]! > cover) cover = opacity[h]!;
         if (target[h] === 1) targeted = true;
         else if (!ready && input.proxyReady(h)) ready = true;
+        if (!coming && input.proxyComing?.(h)) coming = true;
       }
       fade[c] = input.cellShown(c) ? 1 - cover : 0;
-      // Whole cover, or no proxy will draw over it: asked while leaving, or with none ready to.
-      release[c] = cover >= 1 || (!targeted && (leaving[c] === 1 || !ready)) ? 1 : 0;
+      // Whole cover, or no proxy will draw over it: none on its way, and asked while leaving or with none ready to.
+      release[c] = cover >= 1 || (!targeted && !coming && (leaving[c] === 1 || !ready)) ? 1 : 0;
     }
   }
 
@@ -190,8 +200,9 @@ export class HlodSelection {
 
   /**
    * Whether partition cell `cell`'s content may go after the last `select`: a proxy over it is whole, or none will draw
-   * over it (none is ready, or the draw rule, asked with the cell leaving, chose none). A shown cell that isn't leaving
-   * yet with a ready proxy over it answers no, so its first leaving frame waits for the rule's answer.
+   * over it (none is ready or on its way, or the draw rule, asked with the cell leaving, chose none and none is on its
+   * way). A shown cell that isn't leaving yet with a ready proxy over it answers no, so its first leaving frame waits
+   * for the rule's answer.
    */
   mayDeactivate(cell: number): boolean {
     return (this.release[cell] ?? 1) === 1;

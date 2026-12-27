@@ -95,7 +95,7 @@ describe("a World's HLOD proxies on the core frame (task D24)", () => {
     proxies.opacity = new Float32Array([0]);
     proxies.version++;
     const s = await start(world);
-    await frames(s, world, 2);
+    await frames(s, world, 5); // past the frames it is listed at a fade that keeps no pixel, for its pipelines
     const rows = blockDrawables();
     expect(rows).toHaveLength(1);
     const d = host!.table(DRAWABLE), sb = host!.table(STATIC_BLOCK), b = host!.table(BATCH), mat = host!.table(MATERIAL);
@@ -132,6 +132,64 @@ describe("a World's HLOD proxies on the core frame (task D24)", () => {
     expect(blockDrawables()).toEqual([]);
     expect(live(TABLE_DRAWABLE)).toBe(drawables - 1);
     expect(live(TABLE_BATCH)).toBe(0); // the batch and its twin went with their last user
+  });
+
+  it("dissolves a proxy out by the complement of the pattern its children dissolve in with (C2)", async () => {
+    const world = World.require();
+    const proxies = hlodProxiesOf(world);
+    const cube = meshesIfLoaded("builtin:cube")!;
+    const header = { cell: "0,0,0", layer: "hlod", origin: [0, 0, 20], bounds: [-0.5, -0.5, 19.5, 0.5, 0.5, 20.5], triangles: 12, sourceTriangles: 48, materials: ["red.material.json"], casterTexel: 0 };
+    proxies.decoded.push({ header: header as never, meshes: cube }, { header: { ...header, cell: "1,0,0" } as never, meshes: cube });
+    proxies.opacity = new Float32Array([1, 0]);
+    proxies.target = new Uint8Array([1, 0]);
+    proxies.version++;
+    const s = await start(world);
+    await frames(s, world, 4);
+    const d = host!.table(DRAWABLE), sb = host!.table(STATIC_BLOCK);
+    const [parent, child] = blockDrawables().map((row) => d.block[row]!) as [number, number];
+    expect([sb.fade[parent], sb.layerMask[parent]]).toEqual([0, 0xffffffff]);
+    // The parent gives way to the child. The shader keeps the ranks at or above 16 · f of a positive fade, and those
+    // below 16 · |f| of a negative one: 0.25 and -0.25 share no pixel and leave none out.
+    proxies.target.set([0, 1]);
+    proxies.opacity.set([0.75, 0.25]);
+    await frames(s, world, 1);
+    expect([sb.fade[parent], sb.fade[child]]).toEqual([0.25, -0.25]);
+    expect([sb.layerMask[parent], sb.layerMask[child]]).toEqual([0xffffffff, 0xffffffff]);
+    // turned round at the same opacities: the complement still
+    proxies.target.set([1, 0]);
+    await frames(s, world, 1);
+    expect([sb.fade[parent], sb.fade[child]]).toEqual([-0.75, 0.75]);
+    proxies.opacity.set([1, 0]);
+    await frames(s, world, 1);
+    expect([sb.fade[parent], sb.layerMask[parent], sb.fade[child], sb.layerMask[child]]).toEqual([0, 0xffffffff, 0, 0]);
+  });
+
+  it("answers that a proxy can be drawn once its rows are made, its meshes sent and its pipelines made (C7)", async () => {
+    const world = World.require();
+    const proxies = hlodProxiesOf(world);
+    const header = { cell: "0,0,0", layer: "hlod", origin: [0, 0, 20], bounds: [-0.5, -0.5, 19.5, 0.5, 0.5, 20.5], triangles: 12, sourceTriangles: 48, materials: ["red.material.json"], casterTexel: 0 };
+    const s = await start(world);
+    await frames(s, world, 1);
+    expect(proxies.drawable, "the core frame answers for its World's proxies").not.toBeNull();
+    // the core has no room for the mesh's bytes: the proxy is not drawable, whatever was decoded
+    const refuse = vi.spyOn(host!, "meshAlloc").mockReturnValue(0);
+    proxies.decoded.push({ header: header as never, meshes: meshesIfLoaded("builtin:cube")! });
+    proxies.opacity = new Float32Array([0]);
+    proxies.target = new Uint8Array([0]);
+    proxies.version++;
+    await frames(s, world, 4);
+    expect(blockDrawables()).toHaveLength(1);
+    expect(proxies.drawable!(0)).toBe(false);
+    refuse.mockRestore();
+    await frames(s, world, 1);
+    expect(proxies.drawable!(0), "its first draw's pipelines are still to be asked for").toBe(false);
+    await frames(s, world, 4);
+    expect(proxies.drawable!(0)).toBe(true);
+    const sb = host!.table(STATIC_BLOCK), block = host!.table(DRAWABLE).block[blockDrawables()[0]!]!;
+    expect([sb.layerMask[block], sb.fade[block]], "hidden until the selection draws it").toEqual([0, 0]);
+    s.dispose();
+    surface = null;
+    expect(proxies.drawable).toBeNull();
   });
 
   it("names each proxy mesh's occluder in its drawable, declared to the core, and gives it back with the proxy (task D24b)", async () => {

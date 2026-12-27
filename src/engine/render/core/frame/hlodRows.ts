@@ -5,10 +5,18 @@
  * `worldRows.ts`, which hands it the shared rows (`StaticShared`, as `staticBlockRows.ts`).
  *
  * **The block row** carries what the selection decides each frame, so a crossfade writes one row a proxy and never a
- * drawable: `layer_mask` every layer while the proxy's opacity is above 0, else 0 (hidden); `fade` minus the opacity
- * while it is below 1, 0 whole (the batch's rule 4 then lists its drawables in their batches' crossfade twins with
- * that value, as Babylon's `mycoLodFade`; occlusion takes the proxy as an occluder only whole); `caster_texel` its
- * header's (`casterTexel`: it casts into the cascades at least that coarse); its world bounds less the render origin.
+ * drawable: `layer_mask` every layer while the proxy's opacity `o` is above 0, else 0 (hidden); `fade` while it is below
+ * 1, 0 whole (the batch's rule 4 then lists its drawables in their batches' crossfade twins with that value; occlusion
+ * takes the proxy as an occluder only whole); `caster_texel` its header's (`casterTexel`: it casts into the cascades at
+ * least that coarse); its world bounds less the render origin. `fade` is signed as `inst_fade` is: `-o` for a proxy
+ * dissolving in, which keeps the pixels whose rank in the 4 × 4 pattern is under 16 · o, and `1 - o` for one dissolving
+ * out (`HlodProxies.target` 0), which keeps the ranks from 16 · (1 - o) up. So a proxy at `o` and the finer ones that
+ * replace it at `1 - o` share no pixel and leave none out.
+ *
+ * **When a proxy may stand in** (`HlodProxies.drawable`, which the rows answer for their World): once its rows are made,
+ * its meshes' bytes are in the core, and the pipelines its first draw asks for are made. For the last, a proxy still
+ * hidden is listed at {@link WARMING}, a fade that keeps no pixel, until the core has no pipeline pending. Until then
+ * the selection leaves the cell, or the coarser proxy, drawn.
  *
  * **Occlusion** (ADR 0786 §2.4; `layouts.md` §12, `occlusion_role` 4; as `OcclusionPass.gatherProxyOccluders`): each
  * mesh's drawable names an occluder declared through an `Occluders` writer (one of its own, or the World's shared one
@@ -28,7 +36,7 @@
  * normal atlas (`babylon/hlodProxies.ts`), so the two renderers differ there. Not bound (task D24b, reported): the
  * ORM's occlusion (R), which the material table has no column for.
  *
- * A steady frame reads each proxy's opacity and writes the block rows whose opacity moved. Allocates only when a
+ * A steady frame reads each proxy's opacity and direction and writes the block rows whose fade moved. Allocates only when a
  * proxy is decoded or dropped (`HlodProxies.version`).
  */
 import type { World } from "../../../core/World";
@@ -56,6 +64,16 @@ function withObjectNormals(mesh: ModelMesh): ModelMesh {
   return { ...mesh, surfaces: mesh.surfaces.map((s) => (s.normalMap ? { ...s, normalMapSpace: "object" as const } : s)) };
 }
 
+/** The fade of a proxy listed only so its pipelines are asked for: an incoming one that keeps none of the 16 ranks. */
+const WARMING = -1e-6;
+
+/** How far a proxy is from drawing: its meshes on their way, listed at {@link WARMING}, drawable. */
+const enum Stage {
+  Sending,
+  Warming,
+  Drawable,
+}
+
 /** A proxy mesh's occluder owner: the drawable that names it (0 until made). */
 interface ProxyOccluder {
   handle: number;
@@ -74,8 +92,10 @@ interface Entry {
   block: number;
   /** Every row made and written. */
   made: boolean;
-  /** The opacity and render origin its block row was last written with (NaN: never). */
-  opacity: number;
+  stage: Stage;
+  /** Whether its block row was last written shown, and the fade it was written with (NaN: never written). */
+  shown: boolean;
+  fade: number;
 }
 
 /** See the file's header. */
@@ -99,6 +119,12 @@ export class HlodRows {
     if (handle !== 0) this.host.drawables.setOcclusion(handle, OCCLUSION_ROLE_PROXY, id);
   };
 
+  /** `HlodProxies.drawable` for the World's proxies. */
+  private readonly drawable = (hlod: number): boolean => {
+    const e = this.entries[hlod];
+    return e != null && e.stage === Stage.Drawable && e.proxy === this.proxies!.decoded[hlod];
+  };
+
   constructor(
     private readonly host: CoreHost,
     private readonly shared: StaticShared,
@@ -116,6 +142,7 @@ export class HlodRows {
       this.proxies = proxies;
       this.version = -1;
     }
+    proxies.drawable ??= this.drawable;
     if (proxies.version === this.version) return;
     this.version = proxies.version;
     const decoded = proxies.decoded, entries = this.entries;
@@ -152,19 +179,25 @@ export class HlodRows {
     }
   }
 
-  /** The proxies' rows made where missing, and each block row whose opacity moved written. */
+  /** The proxies' rows made where missing, and each block row whose fade moved written. */
   write(): void {
-    const entries = this.entries, opacity = this.proxies?.opacity;
+    const entries = this.entries, opacity = this.proxies?.opacity, target = this.proxies?.target;
     const moved = this.originMoved;
     this.originMoved = false;
     for (let h = 0; h < entries.length; h++) {
       const e = entries[h];
       if (!e) continue;
       if (!e.made && !(e.made = this.make(e))) continue;
+      if (e.stage !== Stage.Drawable) this.advance(e);
       const o = opacity !== undefined && h < opacity.length ? opacity[h]! : 0;
-      if (o === e.opacity && !moved) continue;
-      e.opacity = o;
-      this.writeBlock(e, o);
+      const warming = o <= 0 && e.stage === Stage.Warming;
+      // without a target (nothing selects) a proxy counts as coming in
+      const out = target !== undefined && h < target.length && target[h] === 0;
+      const shown = o > 0 || warming, fade = warming ? WARMING : o > 0 && o < 1 ? Math.fround(out ? 1 - o : -o) : 0;
+      if (shown === e.shown && fade === e.fade && !moved) continue;
+      e.shown = shown;
+      e.fade = fade;
+      this.writeBlock(e);
     }
     // the occluders waiting, after the drawables that name them were made
     if (this.drawables > 0 || this.occluders.pending) this.occluders.flush(this.host, this.declared);
@@ -183,6 +216,7 @@ export class HlodRows {
   }
 
   private clear(): void {
+    if (this.proxies?.drawable === this.drawable) this.proxies.drawable = null;
     this.entries.length = 0;
     this.proxies = null;
     this.version = -1;
@@ -215,7 +249,15 @@ export class HlodRows {
     matrix[14] = header.origin[2];
     this.drawables += meshes.length;
     this.blockRows++;
-    return { proxy, batches, handles, occluders, sortIds, matrix, block: 0, made: false, opacity: NaN };
+    return { proxy, batches, handles, occluders, sortIds, matrix, block: 0, made: false, stage: Stage.Sending, shown: false, fade: NaN };
+  }
+
+  /** A made proxy one step nearer to drawing (the file's header, "When a proxy may stand in"). */
+  private advance(e: Entry): void {
+    if (e.stage === Stage.Sending) {
+      for (let i = 0; i < e.batches.length; i++) if (!e.batches[i]!.mesh.sent) return;
+      e.stage = Stage.Warming; // listed by this frame, whose draws ask for its pipelines
+    } else if (this.host.diagnostics().pipelinesPending === 0) e.stage = Stage.Drawable;
   }
 
   private make(e: Entry): boolean {
@@ -250,15 +292,14 @@ export class HlodRows {
     return done;
   }
 
-  /** A proxy's block row for opacity `o`: shown while above 0, fading (minus `o`) while below 1. */
-  private writeBlock(e: Entry, o: number): void {
+  /** A proxy's block row, as `e.shown` and `e.fade` say. */
+  private writeBlock(e: Entry): void {
     const header = e.proxy.header, box = this.box, origin = this.origin;
     for (let k = 0; k < 3; k++) {
       box[k] = header.bounds[k]! - origin[k]!;
       box[3 + k] = header.bounds[3 + k]! - origin[k]!;
     }
-    const fade = o > 0 && o < 1 ? -o : 0;
-    this.host.meshes.writeStaticBlock(e.block, STATIC_BLOCK_FLAGS.LIVE | STATIC_BLOCK_FLAGS.PROXY, o > 0 ? ALL_LAYERS : 0, fade, box, header.casterTexel ?? 0, 0, 0);
+    this.host.meshes.writeStaticBlock(e.block, STATIC_BLOCK_FLAGS.LIVE | STATIC_BLOCK_FLAGS.PROXY, e.shown ? ALL_LAYERS : 0, e.fade, box, header.casterTexel ?? 0, 0, 0);
   }
 
   private free(h: number): void {

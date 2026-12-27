@@ -2187,7 +2187,9 @@ The additions, with the task that reads each:
 - **Static blocks and HLOD proxies** (D24). Table 23 `StaticBlock`, one row a loaded cell's block
   (`babylon/staticBlocks.ts`, whose rows each make drawables) or an HLOD proxy (`hlodProxies.ts`, flag `PROXY`):
   `layer_mask` (the block's shown layers, `show(id, layers)`; 0xFFFFFFFF all), `fade` (a proxy's crossfade, signed as
-  `inst_fade`: minus its opacity while it fades, 0 when whole), `bounds`, `caster_texel` (a proxy casts only into a
+  `inst_fade`: minus its opacity `o` while it dissolves in, `1 - o` while it dissolves out, so that a proxy and the finer
+  ones replacing it share no pixel and leave none out, 0 when whole; a hidden proxy whose pipelines are still to be made
+  is listed for a few frames at -10⁻⁶, which keeps no pixel), `bounds`, `caster_texel` (a proxy casts only into a
   cascade whose texel is at least this many metres; 0 every map), `cell` (the host's cell id, or the FNV-1a hash of a
   proxy's key) and `level` (the HLOD layer). The drawable's 32nd and last column, **`Drawable.block`**, names its
   block's row (0 none); the drawable table is now full. **`occlusion_role` 4 `PROXY`** (the role B26 found missing):

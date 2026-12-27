@@ -3,8 +3,8 @@
  * a backend. The partition runtime asks its HLOD view each frame (`PartitionHlodView.select`); this view decodes the
  * proxies that loaded (`readHlodProxyEntry`, then `decodeBakedModel` with `HLOD_PROXY_BAKE_SETTINGS`), runs the draw rule
  * and crossfade (`selection.ts`) over the decoded ones only (a proxy is ready once it can draw, so a late decode shows
- * the coarser proxy, never a hole), and drops a proxy's meshes when it unloads. The backend reads the World's proxies
- * (`hlodProxiesOf(world)`): each decoded proxy's header (origin, world bounds, materials, the baked material) and
+ * the coarser proxy, never a hole; a backend that answers `HlodProxies.drawable` says when), and drops a proxy's meshes
+ * when it unloads. The backend reads the World's proxies (`hlodProxiesOf(world)`): each decoded proxy's header (origin, world bounds, materials, the baked material) and
  * meshes, and its opacity this frame.
  *
  * **Decoding** is bounded: at most `HLOD_DECODES_A_FRAME` proxies a frame (a proxy is a few hundred kilobytes; its PNG
@@ -36,6 +36,18 @@ export class HlodProxies {
   /** By proxy index: this frame's crossfade value (0 hidden, 1 drawn); empty without a view. */
   opacity: Float32Array = new Float32Array(0);
   /**
+   * By proxy index: 1 while the draw rule wants it drawn, else 0; empty without a view. The direction of its crossfade:
+   * at an opacity between 0 and 1 it dissolves in (1) or out (0), and a proxy going out draws the complement of the
+   * pattern the proxies coming in draw (`selection.ts`).
+   */
+  target: Uint8Array = new Uint8Array(0);
+  /**
+   * Whether the renderer could draw decoded proxy `hlod` whole now (its rows made, its meshes and pipelines on the
+   * device), set by a backend that answers; null: every decoded proxy counts as drawable. Until it answers yes the
+   * proxy is not ready: the cell or the coarser proxy it would replace stays.
+   */
+  drawable: ((hlod: number) => boolean) | null = null;
+  /**
    * By partition cell: its own content's crossfade value, the complement of the proxies over it (1 shown whole, 0 not
    * shown; between while a proxy crossfades over it); empty without a view.
    */
@@ -60,11 +72,18 @@ export class HlodProxyView implements PartitionHlodView {
   private readonly selection: HlodSelection;
   private readonly out: HlodProxies;
   private readonly tried: Uint8Array;
+  /**
+   * Per proxy: 1 once the renderer could draw it (`HlodProxies.drawable`), until it is dropped. Kept: a renderer that
+   * makes its rows again (another device) must not take back a proxy that stands in for a cell already gone.
+   */
+  private readonly drawable: Uint8Array;
   private input: PartitionHlodInput | null = null;
-  /** What the selection is asked: the runtime's answers, a proxy ready once decoded (made once). */
+  /** What the selection is asked: the runtime's answers, a proxy ready once decoded and drawable (made once). */
   private readonly asked = {
     cellShown: (cell: number): boolean => this.input!.cellShown(cell),
-    proxyReady: (hlod: number): boolean => this.out.decoded[hlod] != null && this.input!.proxyReady(hlod),
+    proxyReady: (hlod: number): boolean => this.drawable[hlod] === 1 && this.input!.proxyReady(hlod),
+    // loaded, and neither ready nor given up on (an entry that couldn't be read)
+    proxyComing: (hlod: number): boolean => this.drawable[hlod] === 0 && this.input!.proxyBytes(hlod) !== null && (this.out.decoded[hlod] != null || this.tried[hlod] === 0),
     cellLeaving: (cell: number): boolean => this.input!.cellLeaving?.(cell) ?? false,
   };
 
@@ -75,9 +94,11 @@ export class HlodProxyView implements PartitionHlodView {
     this.out.decoded.length = 0;
     for (let i = 0; i < n; i++) this.out.decoded.push(null);
     this.out.opacity = this.selection.opacity;
+    this.out.target = this.selection.target;
     this.out.cellFade = this.selection.cellFade;
     this.out.version++;
     this.tried = new Uint8Array(n);
+    this.drawable = new Uint8Array(n);
   }
 
   get drawn(): number {
@@ -90,12 +111,12 @@ export class HlodProxyView implements PartitionHlodView {
 
   select(input: PartitionHlodInput, fadeFrames: number): void {
     this.input = input;
-    const out = this.out, decoded = out.decoded;
+    const out = this.out, decoded = out.decoded, drawable = this.drawable;
     let budget = HLOD_DECODES_A_FRAME;
     for (let h = 0; h < decoded.length; h++) {
       const bytes = input.proxyBytes(h);
       if (!bytes) {
-        this.tried[h] = 0;
+        this.tried[h] = drawable[h] = 0;
         if (decoded[h]) {
           decoded[h] = null;
           out.version++;
@@ -108,6 +129,7 @@ export class HlodProxyView implements PartitionHlodView {
       decoded[h] = decodeProxy(bytes, out);
       if (decoded[h]) out.version++;
     }
+    for (let h = 0; h < decoded.length; h++) if (drawable[h] === 0 && decoded[h] && (out.drawable === null || out.drawable(h))) drawable[h] = 1;
     this.selection.select(this.asked, fadeFrames);
   }
 }
