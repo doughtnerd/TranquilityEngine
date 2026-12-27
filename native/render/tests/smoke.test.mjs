@@ -77,6 +77,11 @@ const PLAIN_EXPORTS = [
   "pass_declare",
   "pass_free",
   "pass_ran",
+  // the registry of material shaders, plugins and features (CM3, seam S0h)
+  "material_shader_register",
+  "material_plugin_register",
+  "material_feature",
+  "material_refusals",
   "shader_register",
   "shader_layout",
   "pipeline_request",

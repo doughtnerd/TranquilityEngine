@@ -1807,6 +1807,10 @@ Each set's bits, by bit number; `Value` is the mask (`1 << bit`). A set's width 
 | `pass_declare` | A2 |
 | `pass_free` | A1 |
 | `pass_ran` | A1 |
+| `material_shader_register` | A1 |
+| `material_plugin_register` | A1 |
+| `material_feature` | A1 |
+| `material_refusals` | A0 |
 | `shader_register` | A1 |
 | `shader_layout` | A0 |
 | `pipeline_request` | A1 |
@@ -2599,3 +2603,49 @@ the warm-up records again). A key's number repeats only its first word's low ten
 
 **Nothing pinned moved**: no golden text (a variant's defines and every template are what they were), and the
 pinned draw log is the one part 2 pinned (the same passes, draws, pipelines and digest).
+
+### The registry
+
+The first of the engine's kinds (`passes/kinds/registry.rs`) holds the material shaders, the plugins and the
+features the frame's composer reads beside the templates. A material row that names a registered shader
+(`Material.shader`) or turns a registered plugin's feature on (`Material.features`) draws with that code in all
+four passes. **Kept across devices**: a registration needs no device and outlives each one.
+
+| Export | Does | Answers |
+|---|---|---|
+| `material_shader_register(ptr, len)` | registers a shader from a record | 1; 0 refused |
+| `material_plugin_register(ptr, len)` | registers a plugin's code and its feature | 1; 0 refused |
+| `material_feature(ptr, len)` | the bit of the feature named (UTF-8), given the next one when it has none | bit + 1; 0 refused |
+| `material_refusals(out_ptr, out_len)` | the last refusal's words: a `u32` length, then UTF-8 | the count |
+
+**The record** (`registry::record`; **no layout revision**: it is the boundary's, with its own version in word 0,
+and the host's writer `frame/shaderRegistry.ts` holds the same numbers): little-endian `u32` words, then the text
+its offsets name (bytes from the record's start, UTF-8), in the host passes' record's manner. At most 1 MiB.
+
+| Words | What |
+|---|---|
+| 0 | `VERSION` = 1 |
+| 1 | `KIND`: 0 a shader, 1 a plugin |
+| 2 | `ID`: a shader's id, 9 or more, the same from session to session (0 for a plugin) |
+| 3 | `MODEL`: a shader's shading model (`shading_model`) |
+| 4, 5 | `NAME`: a shader's name; a plugin's feature (length 0: none, its code is for every key) |
+| 6, 7 | `OWNER`: the owner of the record's code (a letter, then letters, digits, `_`, `-`) |
+| 8 | the keywords' count (at most 64; a plugin has none) |
+| 9 | the code entries' count (at most 64) |
+| 10, 11 | reserved, 0 |
+| then 2 a keyword | its name's offset and length: bit `i` of `Material.keywords` defines keyword `i` |
+| then 12 an entry | `SLOT` (offset, length), `MODELS` (bit `m`: shading model `m`; 0: every model), `LAYER`, `TEXT` (offset, length), `READS` (offset, length: context fields, separated by commas), `SOURCE` (offset, length: the file the text is from, for the line map), `LINE`, one reserved |
+
+**Limits:** 256 shaders, 64 plugins, 64 features (the bits of a key's feature word).
+
+**Refused with the name, counted, nothing kept** (`material_refusals`): a record that is none (another version,
+the other kind, cut short); a built-in's id; **an id or an owner registered with other code** (an id names one
+shader while the core lives, since a key's pipeline keeps the module it was made with: a changed shader takes
+another id; the same bytes again are registered already); a full table; a 65th feature; a slot the contract does
+not have; a slot the frame's templates have no point for yet (`CM4 (D5b)`, `the layer's task`); and code that
+does not compose into the four templates (a context field the slot does not have, an owner twice in a slot).
+**Whether the WGSL compiles is the device's to say** when a pipeline of it is made (the core carries no WGSL
+front end): such a key has no pipeline and is counted with the failed, on a GPU build; the null device compiles
+nothing.
+
+A material row must name only what is registered: register, then write the row.
