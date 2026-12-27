@@ -652,3 +652,79 @@ Tests at the decoder's own interface (no test-only export): the PNG the register
 with alpha 0, comes back with its colour. The browser case for the sheet: the same PNG on an opaque unlit
 material, the captured colour not black, on the core frame.
 
+### FX11 — the null device refuses what WebGPU refuses (the strongest model; about 5, est.). Branch `cm3/fx11-null`
+Ids **D6, D7**. Yours: `native/render/crates/render-null/**`, `native/render/crates/render-wgpu/src/checks.rs`
+(the backend's own checks, where the same gap is), their tests. **The point is what the new refusals find**: the
+unit tests run on the null device, nothing in this session has run on a GPU, and every rule the null device does
+not check is a class of failure only the owner's laptop can show. Add the refusals in the register's order
+(`buffer_write`'s rules; bound buffers' usage and ranges; bind groups against their layouts at creation, and
+against the pipeline's layouts at a draw or dispatch; one texture as an attachment and sampled, or written and
+read as storage, in one pass; attachment sizes and texture usages; then the limits a stage: sampled textures 16,
+samplers 16, storage buffers 8, uniform buffers 12, vertex attributes 16 and buffers 8, colour attachments 8 and
+32 bytes a sample, inter-stage variables 16), each refused by a name that says the rule, each with its own unit
+test. After each, run the workspace (`cargo test --workspace --no-fail-fast --locked` and the null-device tests
+of `render-wasm`) and the host's core folder on the rebuilt module: **a test that now fails is a defect of the
+core found, or a test that asked for something no GPU allows.** You fix neither outside your files: list each,
+with the rule it breaks, the file and line that asks for it and the smallest fix, and keep your refusal (mark
+nothing as expected; if the workspace cannot stay green, your report says which tests fail because of which
+finding, and the coordinator gives each to its owner). WebGPU's rules are the specification's (W3C WebGPU, the
+default limits of a core-features adapter); where you are not sure of a rule's exact text, say so instead of
+guessing, and leave that refusal out. D7's three questions: trace each and report; the layer-count one (a
+one-cascade tier's shadow array viewed whole) with the lines of every pass that samples a shadow array.
+**Not yours:** every other crate's sources.
+
+### FX10 — device loss, the worker's handles (Opus; about 3, est.). Branch `cm3/fx10-device`
+Ids **D1, D2, D3, D4, D5**. Yours: `native/render/crates/render-wasm/src/exports/buffers.rs`,
+`native/render/crates/render-core/src/gpu/textures.rs`, `src/engine/render/core/worker/workerAssets.ts`,
+`worker/WorkerCore.ts`, `src/engine/render/core/gpu/DeviceOwner.ts`, and their tests. D1's second half (the
+crowd rows' `release` compares attaches) is in `frame/crowdRows.ts`: do it only if your launch message says the
+file is free, else give the lines. D2: the lightmaps' two columns now; the crowd's `clips` through the worker's
+buffer map if that map is there to use, else say what W12b must add (crowd buffers in a worker are W12b's).
+
+### FX4 — the casters' feed and the shadow passes' failure (Opus; about 3, est.). Branch `cm3/fx4-casters`
+Ids **S1, S6, S8**. Yours: `native/render/crates/render-core/src/casters/**`, `src/frame.rs`'s `casters_box`,
+`passes/shadows.rs` and `passes/local_shadows.rs` from their failure handling down (FX5 has their lists' sizes:
+the same two files, other functions; touch nothing of the sizing), their tests. S6 after FX3's planner fixes are
+merged (your launch message says): the crowd's boxes join the box the planner is given, and FX3's S3 then makes
+a kept cascade follow a crowd that rises above it.
+
+### FX5 — room for every draw and every instance (the strongest model; about 4, est.). Branch `cm3/fx5-room`
+Ids **P1 (= C5), C3**. Yours: `passes/scene.rs` (`draws_of` and the list), `passes/kinds/mesh.rs` (the ignored
+`push`, the instance packing), the lists' sizes in `passes/shadows.rs` and `passes/local_shadows.rs`,
+`batch/**` where `instances_left_out` is counted, the error ring's record for a list cut short, and on the host
+`frame/viewRows.ts` and `frame/worldRows.ts`' capacities and `frame/lightRows.ts` 250 to 253, with their tests.
+**The rule:** room is sized from a bound that is true (the host counts what it asks to be drawn: the sum over
+batches of their submeshes, by the views that draw them, doubled where a range mirrors; instances: drawables
+and the rows that fade, by views), never from a guess; and where a list is cut short all the same, it is said
+once on the error ring by name, with the count, and the host warns. Also: with no casting light static blocks
+and HLOD proxies get no instance room (`worldRows.ts`' views line passes `this.held` alone: the log's open
+item) if D8b″ did not fix it. Look for the same shape in every other fixed-size list of a frame (the casters'
+lists, the kinds' draw lists, the crowd's and the clusters' indirect lists): list each with its bound and
+whether the bound is true; fix the ones in your files, report the others.
+
+### FX6 — the shaders' mathematics (Opus; about 4, est.). Branch `cm3/fx6-maths`
+Ids **P2, P4, P5, P6**. Yours: `native/render/shaders/geometry.wgsl`, `caster.wgsl` and `local_caster.wgsl`
+(the normal's function and its copies), the kinds' shaders where they call it, `tonemap.wgsl`, `colour.wgsl`'s
+output clamp, `native/render/crates/render-shader/src/geometry.rs` (`dielectric_f0_of` and the oracle),
+`passes/rect.rs` and the planner's view sizes that follow it, `frame/materialRows.ts` and `MeshWriter.ts` where
+the specular factor is written, their tests, goldens and pinned digests (say which lines moved each digest).
+P2: the cofactor form is exact for every matrix and costs three cross products a vertex; `object_frame` then
+carries what the fragment stage needs for the same result (it has two varyings: if two are not enough, say what
+a third costs before taking one). The depth-`Equal` rule holds only if the position's expression is untouched:
+your change is to normals and frames, never to `project`. P6 changes which pixel a view's edge lands on: the
+harness's rectangles and Babylon's will differ by a pixel on odd sizes (say which fixtures have such sizes).
+
+### FX9 — the host's rows follow their inputs (Opus; about 5, est.). Branch `cm3/fx9-rows`
+Ids **H1, H2, H3, H4, H5 (the texture reload only), T-c, T-d**. Yours: `frame/worldRows.ts`,
+`frame/staticBlockRows.ts`, `frame/hlodRows.ts`, `frame/lightmapRows.ts`, `frame/viewRows.ts` (the key),
+`frame/materialTextures.ts` (the reload), `src/engine/render/visibility/membership.ts` if T-c is there, and
+their tests. T-c: `coreOcclusion.test.ts`' steady frame samples about 40 bytes a frame under `worldRows.ts`
+`sync` (V8 names the outermost optimised function: the LOD rows' `sync`, the membership's `gather` and the
+other calls it inlines are the candidates; a throwaway copy of the test with
+`v8.setFlagsFromString("--no-turbo-inlining")` shows callees apart, though with inlining off every fraction
+crossing a call is boxed and shows too): find the one object or boxed number a frame and remove it. T-d:
+`coreFrameWorld.test.ts` fails about 2 runs in 5 because a lazily imported feature's warning arrives in real
+time while the test steps frames: make the test wait on what it means (the feature loaded: a promise the
+product already has, never a new test-only one; if the product has none, the surface's `started` or a frame
+loop until the row is written, bounded by frames not by time) and show 20 runs green.
+
