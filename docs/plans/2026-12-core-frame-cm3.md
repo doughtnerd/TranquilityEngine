@@ -251,6 +251,13 @@ smoke spec with a case a kind, on the page and in the worker; both browser proje
   handles it holds there and keeps what it resolved. Refused: a `take_host_buffers` hook handed down the kind
   table (it reaches only the kinds after the registry, silently, and adds a method where D8b″ adds its own).
   Granted to D8c′ by name: the one field in `kinds/mod.rs` and the copy in `passes/mod.rs`.
+- **R129. A crowd's casting agents are movers to the shadow plan (D8c′, 2026-12-27).** The plan learns what
+  moves from `CasterFeed` alone, which only the casters stage fills: a cascade of still drawables was kept and
+  a crowd in it cast nothing. One call in `casters/mod.rs` after `motion.begin` feeds each live archetype's
+  casting agents' box (R107 item 4: movers over the restored copy; the layer's small-caster rule, R113a).
+  Refused: forgetting the layers each frame (still casters redrawn, the shadow a frame late). Granted to D8c′
+  by name. D14's skinned meshes will want the same feed in wave 3: the survey before wave 3 asks whether a
+  kind-neutral feed replaces the direct call.
 
 **Wave 1's grants in the coordinator's files (R96), by name:** **C20:** `graph/names.rs` (the local map sizes and
 formats and their tests) and `local_shadows.rs`; nothing in `colour.rs` (no local map is read there until CM4);
