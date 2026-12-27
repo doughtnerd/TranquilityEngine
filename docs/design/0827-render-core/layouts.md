@@ -2806,3 +2806,24 @@ bytes a row that has values, carved out of shared uniform buffers of 64, 256, 1,
 fills it through `write(source, out)`: `out.set(name, value)`, `out.texture(name, texture, usage, sampler?)`. Where a
 material already has the plugin's place, the plugin is left off that material and the host says so by name.
 `RenderHost.slots.register` refuses a contribution with either: on every material, nothing gives them values.
+
+### The casters of a material with code of its own
+
+Task D5a (ruling R100). The casters' `ATTRIBUTES` (bit 13 of a caster's bits) is filled; `HASHED` and `BLENDED`
+above stay reserved. The mesh kinds (`kinds/mesh.rs`, `caster_range`) set it on a caster whose material row names a
+registered shader or turns a feature on, and give that record the mesh's `TANGENT` and `UV2` streams; a row with
+neither keeps the key, the module and the one vertex buffer it had.
+
+- **What it declares:** `ATTRIBUTES`, and of the mesh `UV` (location 2 without a cutout), `TANGENT` (4), `UV2` (5).
+  Colours are not bound: a caster's contexts have none.
+- **The module key** holds the five bits every caster's text depends on, then, only with `ATTRIBUTES`, that bit,
+  `UV` and the two streams (`caster::module_of`, 9 bits; the local maps' `POINT` and `OVER` follow, 11 in all of
+  the 16 a pass's module key keeps). No recorded key moved: the full key had all of it.
+- **A cutout with code and no base colour texture** is a cutout caster over the white fallback, its row's cutoff
+  and transform bound, so a surface slot can cut it.
+- **`SHADOW_MOVES`** with code of its own casts (it was left to the host); without, it still does not.
+
+**Not cut or moved in a shadow:** an opaque surface's `discard` (only a cutout has the surface slots); a cutout on
+a mesh with no UV set; anything that reads `view` (time) or `inst_st`, which a caster does not have: such code goes
+inside `#ifdef TEMPLATE_GEOMETRY` / `TEMPLATE_COLOUR`, and a time a shadow must follow is a value of the owner's
+block. Such a block's write does not mark a kept shadow map for drawing; `SHADOW_MOVES` does.
