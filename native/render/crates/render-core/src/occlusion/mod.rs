@@ -56,7 +56,14 @@
 //! levels (`LodOut::source` is `LevelSource::Core`, the frame's `LOD_SELECT`; the LOD stage runs first), the level is
 //! the core's, read by drawable row from `LodOut::levels` ([`crate::lod::NO_LEVEL`]: culled), and only `hidden` is
 //! the host's. A host `hidden` of 2 (its own
-//! occlusion) does not keep a row out: the stage tests it again. That chooses the occluders and the occludees. **A
+//! occlusion) does not keep a row out: the stage tests it again. **On a core frame** (`frame_flags::CORE_FRAME`, task
+//! O1), which has no selection (no visibility service: every row has no slot, `vis_slot`'s "always drawn at level 0"),
+//! a live, visible row of no static block is a lone member: drawn in a view where the batch stage would list it (the
+//! cull keeps it, it is on one of the view's layers, `ViewParams.layer_mask`, and the core's LOD level, when the LOD
+//! stage selected, is not culled); its group is its `LODGroup`, else the row alone (a renderer of several model meshes
+//! is tested a mesh at a time, each on its own box, where the TypeScript tests their union: each still hidden only
+//! when the rasteriser proves it). A proxy and a streamed static block's row are not lone members (they have a
+//! block). That chooses the occluders and the occludees. **A
 //! bit** is set only for a row the cull also keeps in the view, on a frame the cull ran for it (`CullOut::views`): its
 //! `vis_mask` bit; so an occluded drawable is always one the cull kept.
 //!
@@ -95,8 +102,8 @@ use core::fmt;
 use myco_simd::F4;
 use render_abi::tables::{hidden, static_block_flags};
 use render_abi::{
-    drawable_flags, Capacities, Drawable, LodGroup as GroupTable, StaticBlock, Status, View,
-    ViewInputs,
+    drawable_flags, frame_flags, Capacities, Drawable, LodGroup as GroupTable, StaticBlock,
+    Status, View, ViewInputs, ViewParams,
 };
 use vis_raster::{Config, Occluders, Occlusion, View as RasterView};
 
@@ -501,7 +508,8 @@ fn try_reserve(state: &mut OcclusionState, capacities: &Capacities) -> Result<()
     let views = capacities.views.min(MAX_VIEWS).max(state.view_cap);
     let budget = state.tier.budget.max(state.budget_cap);
     let (r, v, b) = (rows as usize, views as usize, budget as usize);
-    let keys = r + slots as usize;
+    // group keys: `LODGroup` rows, lone renderers by slot, and a core frame's lone rows (`group_key`)
+    let keys = 2 * r + slots as usize;
     let words = words_for(rows) as usize;
 
     grow(&mut state.backoff, BACKOFF_SLOTS, Backoff::default())?;
@@ -527,8 +535,9 @@ fn try_reserve(state: &mut OcclusionState, capacities: &Capacities) -> Result<()
     // a view's occluders are drawable rows, each with at least one of the budget's triangles
     grow(&mut state.occluders, v * r.min(b), 0)?;
 
-    // A group key moved when the rows grew (a lone renderer's is `row_cap + vis_slot`): last frame's keys are stale.
-    if rows != state.row_cap {
+    // A group key moved when the rows grew (a lone renderer's is `row_cap + vis_slot`, a core frame's lone row's
+    // `row_cap + slot_cap + row`): last frame's keys are stale.
+    if rows != state.row_cap || slots != state.slot_cap {
         state.g_state.fill(0);
         state.g_tested.fill(0);
         state.g_hidden.fill(0);
@@ -646,26 +655,74 @@ struct Columns<'a> {
     block_flags: &'a [u16],
     block_layers: &'a [u32],
     block_fade: &'a [f32],
+    /// The views' layers (`ViewParams.layer_mask`, the camera's culling mask): what a lone row is drawn on.
+    view_layers: &'a [u32],
+    /// The frame is a core frame (`frame_flags::CORE_FRAME`): a row with no slot is a lone member ([`Member::Lone`]).
+    lone: bool,
+}
+
+/// How a drawable row is a member of what the stage tests (see [`Columns::member`]).
+#[derive(Clone, Copy)]
+enum Member {
+    /// A member of the host's selection, by its visibility slot.
+    Slot(usize),
+    /// Task O1: on a core frame, which has no selection (no visibility service: every row has no slot and draws at
+    /// level 0, `Drawable.vis_slot`'s "always drawn at level 0", or at the core's level when the LOD stage selects),
+    /// a live, visible row of no static block: drawn in a view where the cull keeps it, it is on one of the view's
+    /// layers and the core's LOD level (when the stage selected) does not cull it, which is what the batch stage lists.
+    /// Its group is its `LODGroup` (`lod_group`), else the row alone.
+    Lone,
 }
 
 impl Columns<'_> {
-    /// Drawable row `row`'s slot when it is a live member of the selection; none otherwise.
+    /// Drawable row `row` as a live member: of the selection by its slot, or (a core frame) a lone row; none otherwise.
+    /// An HLOD proxy or a streamed static block's row is neither (it has a block): a proxy occludes on its own terms.
     #[inline]
-    fn member(&self, row: usize) -> Option<usize> {
+    fn member(&self, row: usize) -> Option<Member> {
         let slot = self.vis_slot[row];
-        if self.flags[row] & drawable_flags::LIVE == 0
-            || slot == NO_SLOT
-            || slot as usize >= self.slots
-        {
+        let flags = self.flags[row];
+        if flags & drawable_flags::LIVE == 0 {
             return None;
         }
-        Some(slot as usize)
+        if slot != NO_SLOT && (slot as usize) < self.slots {
+            return Some(Member::Slot(slot as usize));
+        }
+        if self.lone
+            && slot == NO_SLOT
+            && flags & drawable_flags::VISIBLE != 0
+            && self.block.get(row).copied().unwrap_or(0) == 0
+        {
+            return Some(Member::Lone);
+        }
+        None
+    }
+
+    /// Whether drawable row `row`, a member as `member` says, is drawn in view `view`: of the selection, as
+    /// [`Columns::selected_slot`]; lone, as [`Member::Lone`] says.
+    #[inline]
+    fn selected(&self, view: usize, row: usize, member: Member) -> bool {
+        match member {
+            Member::Slot(slot) => self.selected_slot(view, row, slot),
+            Member::Lone => {
+                let layers = self.view_layers.get(view).copied().unwrap_or(0);
+                let level = match self.core_levels {
+                    Some(levels) => row < self.core_rows
+                        && levels
+                            .get(view * self.core_rows + row)
+                            .is_some_and(|&l| l != LOD_CULLED),
+                    None => true,
+                };
+                level
+                    && self.layer_mask.get(row).copied().unwrap_or(0) & layers != 0
+                    && self.kept(view as u32, row)
+            }
+        }
     }
 
     /// Whether the selection draws drawable row `row`, of slot `slot`, in view `view`: not off screen (the host's
     /// `hidden`, by slot), not culled by LOD (the core's level by row when it selected them, else the host's by slot).
     #[inline]
-    fn selected(&self, view: usize, row: usize, slot: usize) -> bool {
+    fn selected_slot(&self, view: usize, row: usize, slot: usize) -> bool {
         let at = view * self.slots + slot;
         let level = match self.core_levels {
             Some(levels) => levels
@@ -727,6 +784,7 @@ pub fn run(state: &mut OcclusionState, frame: &mut FrameContext) {
     let view_table = scene.views();
     let inputs = scene.view_inputs();
     let blocks = scene.static_blocks();
+    let params = scene.view_params();
     let slots = (frame.capacities.vis_slots as usize).min(state.slot_cap as usize);
     // SAFETY (each slice): made between the scene's `run` and the next `frame_begin`; the columns are the host's or
     // the scene's and the cull's (`world_bounds`, `vis_mask`, `gen`), and nothing writes them inside this stage.
@@ -759,6 +817,8 @@ pub fn run(state: &mut OcclusionState, frame: &mut FrameContext) {
             block_flags: blocks.column(StaticBlock::flags),
             block_layers: blocks.column(StaticBlock::layer_mask),
             block_fade: blocks.column(StaticBlock::fade),
+            view_layers: params.column(ViewParams::layer_mask),
+            lone: settings.flags & frame_flags::CORE_FRAME != 0,
         }
     };
     let (keys, kinds, matrices) = unsafe {
@@ -889,12 +949,12 @@ fn gather_groups(state: &mut OcclusionState, c: &Columns, rows: usize) {
         state.g_hidden[k] = 0;
     }
     state.seen = 0;
-    let row_cap = state.row_cap as usize;
+    let (row_cap, slot_cap) = (state.row_cap as usize, state.slot_cap as usize);
     for row in 1..rows {
-        let Some(slot) = c.member(row) else {
+        let Some(member) = c.member(row) else {
             continue;
         };
-        let k = group_key(c, row, slot, row_cap);
+        let k = group_key(c, row, member, row_cap, slot_cap);
         let Some(&st) = state.g_state.get(k) else {
             continue;
         };
@@ -929,14 +989,17 @@ fn gather_groups(state: &mut OcclusionState, c: &Columns, rows: usize) {
 }
 
 /// Row `row`'s group key: its `LODGroup` (`lod_group`, when it is a row the groups have room for), else its renderer
-/// (`row_cap + vis_slot`).
+/// (`row_cap + vis_slot`), or for a lone row (a core frame's, which names no slot) the row alone
+/// (`row_cap + slot_cap + row`).
 #[inline]
-fn group_key(c: &Columns, row: usize, slot: usize, row_cap: usize) -> usize {
+fn group_key(c: &Columns, row: usize, member: Member, row_cap: usize, slot_cap: usize) -> usize {
     let group = c.lod_group[row] as usize;
     if group != 0 && group < row_cap {
-        group
-    } else {
-        row_cap + slot
+        return group;
+    }
+    match member {
+        Member::Slot(slot) => row_cap + slot,
+        Member::Lone => row_cap + slot_cap + row,
     }
 }
 
@@ -983,9 +1046,10 @@ fn occlude_view(
         if role != role::AUTO && role != role::OCCLUDER && role != role::PROXY {
             continue;
         }
-        // A member as its selection draws it; an HLOD proxy outside the selection as the cull keeps it.
+        // A member as its selection draws it (a lone row as the batch stage lists it); an HLOD proxy outside the
+        // selection as the cull keeps it.
         let drawn = match member {
-            Some(slot) => c.selected(v, row, slot),
+            Some(m) => c.selected(v, row, m),
             None => role == role::PROXY && c.kept(view, row),
         };
         if !drawn || !c.block_whole(row) {
@@ -1126,12 +1190,12 @@ fn occlude_view(
     if m > 0 {
         let words = out.words as usize;
         let bits = &mut state.occluded[v * words..(v + 1) * words];
-        let row_cap = state.row_cap as usize;
+        let (row_cap, slot_cap) = (state.row_cap as usize, state.slot_cap as usize);
         for row in 1..rows {
-            let Some(slot) = c.member(row) else {
+            let Some(member) = c.member(row) else {
                 continue;
             };
-            let k = group_key(c, row, slot, row_cap);
+            let k = group_key(c, row, member, row_cap, slot_cap);
             let Some(&tested) = state.g_tested.get(k) else {
                 continue;
             };
