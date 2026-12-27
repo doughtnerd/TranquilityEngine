@@ -280,6 +280,49 @@ are a guide: check each before relying on it (two were wrong and are corrected i
 - **Babylon is not edited** (the owner, 2026-12-26). One exception, D6's, is named in its section.
 - **Report** as wave 1's briefs say, at most 450 words, the seam's gaps first.
 
+### Step 2 relaunched in a cloud session (2026-12-27): what changed, for all six
+
+The owner's computer went down with the six tasks running; only D3′ part A was merged. The tasks start again from
+their briefs below, in a Linux cloud container. **Where this section and an older rule disagree, this section wins.**
+
+- **Your base** is the commit titled "CM3 wave 2, step 2: relaunched in the cloud"
+  (`git log --all --oneline --grep "step 2: relaunched in the cloud" -1`); if HEAD is not it or a descendant,
+  `git checkout -b <your branch> <that sha>`, else `git checkout -b <your branch>`. Branch names:
+  `cm3/d3-part-b`, `cm3/d5a-plugins`, `cm3/d6-graph`, `cm3/d18-hair-skin-eye`, `cm3/d8c-crowds`,
+  `cm3/d8b2-clusters`.
+- **D3′ part A is merged**: `uv2`, `tangent`, `own0`, `own1`, `inst_st`, `view.time`, `view.size` compose now.
+  Nobody waits on it; D3′ does part B only. **Part A's finding binds D5a, D6 and D18′:** the casters have no
+  `view` and no `inst_st` (group 0 there is the light's record), so a shadow cannot follow a time-animated
+  displacement; D6 reports the smallest change that would give the casters a time, and builds none of it.
+- **The integration branch here is `claude/quirky-bell-s3hug7`** wherever a brief says
+  `claude/zen-neumann-0c5df7` (a second writer of a shared file runs `git merge claude/quirky-bell-s3hug7`).
+- **The machine:** Linux, Node and cargo on `PATH` (drop the Windows `PATH` prefix the older rules give), **4 cores
+  and 15 GB shared by every agent**. So:
+  - **One cargo build directory for every agent** (a debug build of the workspace is 9 GB; six would fill the
+    disk). Before any cargo command, and before `npm run build:render` and `node native/render/build.mjs`:
+    `export CARGO_TARGET_DIR=/tmp/myco-target CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0
+    CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS=2`. The dependencies are built there already; your worktree's own crates
+    build beside the other agents' (cargo keys them by path). Cargo locks the directory while it builds, so a
+    command may print "Blocking waiting for file lock" for some minutes: give cargo calls a 10-minute limit and
+    wait, do not kill it. **Never delete or clean `/tmp/myco-target`** (the older rule "delete
+    `native/render/target`" has nothing to delete; do not create that folder).
+  - While working: `cargo test -p <crate>` for the crate you touch, and single Vitest files. Nothing wider.
+  - **Every `npm run build:render`, and the end-of-task checks, run one agent at a time** under the shared lock:
+    `flock -w 3600 /tmp/myco-heavy.lock timeout 1800 <command>` for `npm run build:render` (always: two builds at
+    once in the shared directory would hand one agent the other's module), `cargo test --workspace --no-fail-fast
+    --locked`, `cargo test -p render-wasm --features null-device --locked`, `npx tsc --noEmit` (with
+    `NODE_OPTIONS=--max-old-space-size=6144`) and `npx vitest run src/engine/render/core`. A command that runs
+    over its `timeout` is reported with what it printed, not rerun. A command killed for memory (exit 137) waits
+    two minutes and runs once more.
+  - `npm ci` once in your worktree, as before.
+- **No GPU and no browser in this session** (the owner's rule for cloud sessions): nobody here runs a fixture, a
+  capture, a bake or Playwright, the coordinator included. The owner runs a sheet on a laptop with a GPU. So the
+  part of your report that says what the GPU run must show is **the exact command lines and the line or figure
+  each must print**, ready to paste; "built, unseen" stands for every draw until that sheet comes back.
+- **A fixture with baked or binary inputs** (an impostor bake, a lightmap, a crowd bake) is made by its generator
+  in Node without a renderer, or it is not made here: say so first if yours cannot be.
+- Never push; the coordinator pushes the integration branch.
+
 ### D3′ — the contract, then vertex colours' proof, the reserved variants, hashed cutout (Opus; about 6, est.)
 
 **Part A, the contract (hand back when it is committed and checked; the coordinator merges it and continues

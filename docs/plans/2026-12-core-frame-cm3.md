@@ -280,6 +280,9 @@ passes; diagnostics counters (decoded in `Results.ts`); the new tables in the wo
 F-A, F-B merged; the checks in the log). **Wave 2's step 0** ([its briefs](2026-12-core-frame-cm3-wave2-step0-briefs.md)): S0g, R97b, H7, D24b, E1, C22, O1,
 C23, T1 merged and the step closed (the batch in the log). **Wave 2 runs in two steps (R117;
 [its briefs](2026-12-core-frame-cm3-wave2-briefs.md)):** S0h beside D8b′, then D3′, D6, D5a, D8c′, D18′.
+**Step 1 is closed (S0h, D8b′'s first half); step 2 has D3′ part A merged and its six tasks relaunched in a cloud
+session on 2026-12-27** (the owner's computer went down with them running; the log's entry and the briefs' section
+"Step 2 relaunched in a cloud session").
 
 **Wave 0, the seams.**
 - *Step 1, in parallel:* **S0a** revision 11 (about 3). **S0b** (about 8; the strongest model: one trait across wgpu
