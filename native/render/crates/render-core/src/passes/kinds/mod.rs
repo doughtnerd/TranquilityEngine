@@ -77,6 +77,8 @@ pub mod tables;
 mod cluster_shadow_cull;
 mod clusters_early;
 mod clusters_late;
+mod crowd_animated;
+mod crowd_cards;
 mod crowd_shadow_cull;
 mod crowds;
 mod hair_prepass;
@@ -109,6 +111,8 @@ pub use tables::{CasterTables, Tables};
 pub use cluster_shadow_cull::ClusterShadowCull;
 pub use clusters_early::ClustersEarly;
 pub use clusters_late::ClustersLate;
+pub use crowd_animated::CrowdAnimated;
+pub use crowd_cards::CrowdCards;
 pub use crowd_shadow_cull::CrowdShadowCull;
 pub use crowds::Crowds;
 pub use hair_prepass::HairPrepass;
@@ -162,9 +166,10 @@ pub mod key {
     /// Reserved for D14, wave 3: impostor cards (a vertex stage of their own; one kind fills a pipeline's hooks, so
     /// a second vertex stage is a second kind).
     pub const IMPOSTORS: u8 = 12;
-    /// Reserved for D8c′, wave 2: the crowds' vertex-animated tier (`CROWD_LOD_*` slot 3).
+    /// D8c′, wave 2: the crowds' vertex-animated tier (`CROWD_LOD_*` slot 3). A kind of draws alone
+    /// (`crowd_animated.rs`): no pass, no range of pipeline keys.
     pub const CROWD_ANIMATED: u8 = 13;
-    /// Reserved for D8c′, wave 2: the crowds' impostor cards (slot 4).
+    /// D8c′, wave 2: the crowds' impostor cards (slot 4). A kind of draws alone (`crowd_cards.rs`).
     pub const CROWD_CARDS: u8 = 14;
     /// Reserved for D24, wave 1, **unused by the ruling** (blocks and proxies draw as [`MESH`]): held so that a
     /// block that turns out to need a vertex chunk has a number without a renumbering.
@@ -1344,7 +1349,9 @@ pub type BuiltIn = kinds![
     ClustersEarly,     // D8b′: with the geometry pass, before the pyramid
     Pyramid,           // F25: after the geometry pass
     ClustersLate,      // D8b′: after the pyramid
-    Crowds,            // D8c′
+    Crowds,            // D8c′: the crowd's passes, and its skinned tiers' draws
+    CrowdAnimated,     // D8c′: the vertex-animated tier's draws; no pass, no keys of its own
+    CrowdCards,        // D8c′: the impostor cards' draws; no pass, no keys of its own
     Terrain,           // D17a
     TerrainDetails,    // D17a
     HairPrepass,       // D18′: before the colour pass
