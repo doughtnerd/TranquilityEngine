@@ -53,9 +53,22 @@ Status words: **open**, **task** (which), **merged**, **refuted**, **owner** (wa
 ## Where the five merges meet (X): the first review, in the fix round FX1 and FX2
 
 In the log's entry "The review of where the five meet": X1 crowds and vertex code (R132), X2 a coded cutout on a
-crowd, X3 the casters' albedo, X4 `own0`/`own1` one writer, X8a the trial compile (FX1); X5 a graph refused a
-buffer, X6 allocation when a value animates, X7 test-only exports, X8b a graph's normal map frame, the registry's
-declared blocks (FX2).
+crowd, X3 the casters' albedo, X4 `own0`/`own1` one writer, X8a the trial compile (FX1: building).
+
+**FX2 merged (`5914c37c2`, about 2 human-days):** X5 a graph refused a buffer warns once by path and waits; X6 an
+animated value: 1,757 / 4,084 / 20,246 / 20,924 bytes a rewritten row (graph, hair, skin, eye) down to about 18 /
+0.5 / 17 / 0.5 (a 16-byte boxed number remains in graph and skin rows: `subsurface.ts`' and a graph's; the
+measure is `materialResolvers.allocation.test.ts`, through the resolvers' port, limit 32 bytes a row); X7 the
+four test-only exports gone (`hairSkinSurface.ts` a library module; the shader table, ids and the bake's words
+private); X8b a graph's normal map in the mesh's tangent frame (`meshNormal.ts`; goldens `lit`, `hair`, `skin`,
+`decal`, `asset` moved). **Found beside:** the hair/skin/eye resolver registered, and so encoded, its shader again
+on every row write (now once a core); an eye block kept values the core had refused (now sent again).
+
+| Id | Finding | Status |
+|---|---|---|
+| X9 | The eye's and a graph's value blocks are hand-declared at binding 9, so a plugin with values of its own is left off such a material: declare them through the registry's record (version 2). Needs `materialRows.ts` (values in `out.block` are refused there with a generic message and no wait), both golden tests on `Code::bringing`, `materialBlocks.ts` without its `subarray` a write, `coreWgsl.ts`' names, `layouts.md` §15 to 16; textures stay hand-declared (a user's code names them). About 1.5 human-days | open (after FX1: `materialRows.ts`) |
+| X10 | Still allocating per changed override in `materialRows.ts`: `layerValues`, `graphValues` | open (with X9) |
+| X11 | No fixture has a graph with a normal map, so X8b's picture is unchecked (and needs tangents from a World: D8b″) | open (a fixture change after D8b″) |
 
 ## Host rows, handles, lifetimes (H)
 
