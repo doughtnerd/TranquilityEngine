@@ -45,6 +45,7 @@ export const FIXTURES = Object.freeze({
   hairskineye3d: Object.freeze({ readme: "hair cards, skin and an eye: the shading models' geometry halves (D18′)", sets: ["geometry", "colour"], kind: null }),
   vertexcolour3d: Object.freeze({ readme: "vertex colours, tangents, a second UV set and a cutout, from models (D3′)", sets: ["shadows", "geometry", "colour"], sequence: NO_SEQUENCE, kind: null }),
   lightmap3d: Object.freeze({ readme: "a baked scene: draws that bind their atlases, not yet lit by them (D5a)", sets: ["shadows", "colour"], sequence: NO_SEQUENCE, kind: null }),
+  graph3d: Object.freeze({ readme: "a lit shader graph: a texture, properties and a vertex displacement (D6)", sets: ["shadows", "colour"], sequence: NO_SEQUENCE, kind: null }),
 });
 
 /**

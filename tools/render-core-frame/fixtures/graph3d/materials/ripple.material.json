@@ -1,0 +1,8 @@
+{
+  "format": "myco.material@1",
+  "shader": "shaders/ripple.shadergraph.json",
+  "properties": {
+    "Tint": "#f0a070",
+    "Bulge": 0.06
+  }
+}

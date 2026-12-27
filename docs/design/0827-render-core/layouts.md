@@ -2833,6 +2833,48 @@ caster's module bits (`caster.rs`, `MODULE_BITS`). Their salt is 0: a light's re
 kept over frames could not follow one. `CasterTables` holds the column `material_surface_flags`, read for the flag.
 The hybrid never defines `HASHED`, and a set that only `HASHED` reaches is outside the resolver's pinned digests.
 
+### A shader graph's shader (task D6)
+
+`frame/graphShaders.ts` resolves a material of kind `graph` (a shader graph or a shader asset): it compiles the file in
+the core's dialect (`shaderGraph/coreWgsl.ts`), places it in slots (`frame/graphPlacement.ts`), registers it and fills
+the row's own columns. No layout revision: everything goes through what sections 13 and 15 declare.
+
+**The id** is `9 + FNV-1a(model, keywords, code) mod (2^32 − 9)`: the content's, the same from session to session. Two
+files that compile to one code share an id; an edited graph takes another, and none is ever given back (256 a core).
+The owner is `graph_<id in hex>`.
+
+**The values' block** (group 1, binding 9): `struct MycoGraphValues`, declared by the graph's own code under the name
+`uniforms`: every number or vector property the code reads as an `f32`, `vec2f`, `vec3f` or `vec4f`, placed by WGSL's
+rules in the order its uniforms were made, a colour linear with its alpha as written. At most 1,024 bytes; none when the
+graph reads no property. The blocks are in host buffers of 65,536 bytes at offsets of 256, one a material source,
+rewritten in place. A plugin's block at the same binding must not be declared beside it.
+
+**Its textures** take the material's own slots from 4 in the order the code names them, at most six (4 to 9), so slots
+10 and 11 stay a draw's own. Their samplers are the image's import settings, in `textureSamplers`; id 0 binds white.
+
+**Where the code goes** (no other slot is used; each only when the graph gives something for it, `vertex.definitions`
+and `albedoBlock` always):
+
+| Slot | What |
+|---|---|
+| `vertex.definitions` | the block, the textures, both stages' helpers and custom functions, and a `var<private>` for each value a later surface slot reads |
+| `vertex.position` | the vertex offset, added to `pos_local` in the object's space, then the own varyings |
+| `albedoBlock` | the fragment stage's statements; the base colour, alpha and normal; the values the later slots read |
+| `alphaTestCutoff` | the Alpha Clip output, for the rows that test |
+| `fragment.alpha` | the clip of a row that does not test (a blended one), and thin glass's share |
+| `fragment.metallicRoughness` | metalness and roughness |
+| `reflectanceFactors` | the physical specular inputs' F0, and the emission |
+
+The object's position and normal reach the fragment stage in `own0.xyz` and `own1.xyz`. Time and resolution are
+`view.time` and `view.size`; a caster has no `view`, so there the time, the resolution, the camera's position and its
+matrix read 0.
+
+**Refused by name**, the rest drawn: the physical layers and the Refraction output (the layer's task), translucency
+(CM4), and what a target draws with that the frame does not have (its lighting, its opacities, its sprite textures).
+**A node that reads 0**, a named problem: a main-light node (CM4), a 2D light's (D16), the vertex colour in the vertex
+stage. **Not drawn at all** (the default surface): a fog graph (KSL, D12b), more than six textures or 1,024 bytes, and
+code that reads a name of Babylon's shaders (D22).
+
 ## 16. An owner's own values and textures (no revision; the registry's record is version 2)
 
 Task D5a (ruling R122). A plugin's contribution, and a registered shader, may declare `uniforms` and 2D `textures`.

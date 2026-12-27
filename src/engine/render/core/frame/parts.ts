@@ -23,6 +23,7 @@ const materialResolvers = (): Promise<void> =>
   }));
 // C15: fills the World's rows' material runs; after them, though no order is needed (`runMade` is synchronous)
 registerRowWriter(() => materialResolvers().then(() => import("./materialRows")).then((m) => m.materialRows));
+registerRowWriter(() => import("./graphShaders").then((m) => m.graphShaders)); // D6: brings the shader graphs' resolver while a surface draws; writes no row
 registerRowWriter(() => import("./lightRows").then((m) => m.lightRows)); // F4
 registerPresenter(() => import("./present").then((m) => m.presenter)); // D23
 registerFrameStats(() => import("./frameStats").then((m) => m.frameStats)); // C9
