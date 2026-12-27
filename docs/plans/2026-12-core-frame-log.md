@@ -1684,6 +1684,16 @@ their own entries above.
   - The coordinator after the merge: the harness's reference takes the reach (`views.mjs` `plainReach`), the
     not-the-reference entry and the design's constants table say it, a stale test comment removed; harness
     tests 335 (333 pass, 2 skipped); modules rebuilt.
+- **A read-only survey before wave 2's briefs (Opus) found the six tasks cannot branch as drawn (R117).** The
+  geometry template includes no composer contexts and has 13 slot markers; the two caster templates and the
+  colour template have none, so plugin, graph and hair code cannot compose, and the templates are D3′'s files.
+  No registry of shaders or plugins exists in the core (`Kind::shaders()` is answered by no kind; the host's
+  `slots` is a stub). Group 1 binds four textures and no values block. A draw cannot bind a texture (a batch's
+  lightmap, a crowd's impostor atlas). The material port lets one resolver speak. A new variant bit breaks an
+  assert in `scene.rs`. Also settled: D6's twelve targets cannot all capture in CM3 (R115); glass has no
+  geometry output (R116); the clusters' late pass needs a pyramid that was F25's (R114); vertex colours look
+  largely built by D24. **Wave 2 becomes: S0h (the second seam) beside D8b′, then the other five.**
+  [The briefs](2026-12-core-frame-cm3-wave2-briefs.md).
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.

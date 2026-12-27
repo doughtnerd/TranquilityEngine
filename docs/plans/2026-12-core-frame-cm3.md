@@ -173,6 +173,28 @@ smoke spec with a case a kind, on the page and in the worker; both browser proje
   the movers by the layer's rule, so a moving pass on the eye's rule put a mover near the threshold in the layer
   by one pass and not by the other. One rule a cascade, the layer's, for every pass of it (still, moving,
   whole); only a plain, uncached map keeps the eye's rule.
+- **R114. The depth pyramid's first builder is D8b′** (wave 2), not F25 (wave 3): the clusters' late pass tests
+  what the early pass rejected against the pyramid of the depth the early pass drew, so its first reader builds
+  it (`kinds/pyramid.rs`: one dispatch a view inside one pass, the farthest depth kept, odd edges covered), with
+  its header written as a contract. F25 reads it for instances and may extend it.
+- **R115. D6's acceptance in CM3:** all twelve shader graph targets compile on the slot layer with the builtin
+  tables swapped (text goldens beside Babylon's); a target is captured in the milestone that draws its pass.
+  In CM3 that is the lit target; `unlit`, `physical`, `hair`, `skin`, `eye`, `decal`, the three sprite targets
+  and `fog` capture with their own tasks (the design's "the 12 targets compile and capture" assumed passes CM3
+  does not have).
+- **R116. D18′ is the geometry outputs of hair, skin and eye.** Glass is transmissive, in neither scene pass
+  until CM5 (`transparentMaterials`): it has no geometry output and leaves D18′. What the hair depth prepass
+  does in a frame whose colour pass already tests depth Equal is ruled with D18′'s brief, from
+  `babylon/hairPrepass.ts`.
+- **R117. Wave 2 runs in two steps, with a second seam (S0h).** A read-only survey before the briefs found the
+  six tasks could not branch on disjoint files: the templates carry no slot markers for plugin, graph or hair
+  code and are one task's files; no shader or plugin registry exists; a material's values and textures 4 to 11
+  are bound nowhere; a draw cannot bind a texture of its own; only one resolver may speak for a material.
+  **S0h** (the strongest model, about 7, est.) builds those; **D8b′ runs beside it** (its files are its own
+  behind the kind hooks, which S0h must not rename); D3′, D6, D5a, D8c′ and D18′ follow, briefed from S0h's
+  API. S0g's audit covered the layout and missed the templates and the registry: R95's "one revision a wave"
+  yields if S0h must announce revision 13. **The lesson, for wave 3: the survey of files and seams comes before
+  the seam task, not after it.**
 
 **Wave 1's grants in the coordinator's files (R96), by name:** **C20:** `graph/names.rs` (the local map sizes and
 formats and their tests) and `local_shadows.rs`; nothing in `colour.rs` (no local map is read there until CM4);
@@ -206,8 +228,9 @@ passes; diagnostics counters (decoded in `Results.ts`); the new tables in the wo
 ## Waves (every task lead is Opus unless it says otherwise; day figures are estimates)
 
 **Status (2026-12-26): waves 0 and 1 are closed** (wave 1: C20, S0f, D8a, D21′, D24, W12a, H6 with H5, D2, C21,
-F-A, F-B merged; the checks in the log). **Wave 2's step 0 is next**
-([its briefs](2026-12-core-frame-cm3-wave2-step0-briefs.md)): S0g, R97b, H7, D24b, E1; then the wave's six tasks.
+F-A, F-B merged; the checks in the log). **Wave 2's step 0** ([its briefs](2026-12-core-frame-cm3-wave2-step0-briefs.md)): S0g, R97b, H7, D24b, E1, C22, O1,
+C23 merged; T1 running. **Then wave 2 in two steps (R117;
+[its briefs](2026-12-core-frame-cm3-wave2-briefs.md)):** S0h beside D8b′, then D3′, D6, D5a, D8c′, D18′.
 
 **Wave 0, the seams.**
 - *Step 1, in parallel:* **S0a** revision 11 (about 3). **S0b** (about 8; the strongest model: one trait across wgpu
