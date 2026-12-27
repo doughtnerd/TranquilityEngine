@@ -792,6 +792,10 @@ pub struct Setup<'a> {
     pub graph: &'a mut GraphState,
     pub frame: &'a FrameContext,
     pub pipelines: &'a mut Pipelines,
+    /// The host's buffers given for this frame ([`Kinds::host_buffers`]), wherever in the table the kind that holds
+    /// them is; empty when none holds any. A kind resolves the handles it holds here, at setup, and keeps what it
+    /// resolved for the frame.
+    pub host: &'a [HostBuffer],
 }
 
 /// A run: consecutive passes of the graph's order that one module (or one kind) declared, which its `execute`

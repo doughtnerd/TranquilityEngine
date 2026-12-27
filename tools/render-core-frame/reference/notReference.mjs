@@ -37,12 +37,6 @@ export const NOT_REFERENCE = Object.freeze([
     date: "2026-12-26",
   }),
   Object.freeze({
-    sample: "crowds3d",
-    target: "^shadow\\.",
-    evidence: "the shadows of a crowd's baked-animation and impostor tiers: Babylon casts none, the core casts them as Unreal's vertex-animated and impostor meshes do (plan R107 item 3, D8c′); the scene reference knows only built-in shapes, so these rows say \"not judged\" until a reference for the kind exists",
-    date: "2026-12-26",
-  }),
-  Object.freeze({
     sample: "impostor3d",
     target: "^shadow\\.",
     evidence: "an impostor's shadow and its dither under a non-temporal view: Babylon casts no impostor shadow and dithered by tier until B1, the core decides the dither by view (plan R107 item 3, D14); not judged by the scene reference (not built-in shapes)",

@@ -2875,6 +2875,26 @@ matrix read 0.
 stage. **Not drawn at all** (the default surface): a fog graph (KSL, D12b), more than six textures or 1,024 bytes, and
 code that reads a name of Babylon's shaders (D22).
 
+### The crowds' rows and their bake (task D8c′)
+
+**What the host puts in two columns of table 26** (`frame/crowdRows.ts`), which their comments leave open or say
+otherwise:
+
+- `clips`: the handle of the host buffer that holds the bake (R125). One buffer holds every running archetype's, so
+  every live row has the same handle; a row with another, or with one the host did not give, is counted and not drawn.
+- `meshes[slot]`: not a mesh row's id but the slot's corners (bits 0 to 21) and, for a skinned slot, its palette's
+  joints (from bit 22), so that the plan needs no word of the bake. 0: the slot has none, and an agent on it draws
+  the nearest slot before it that has one.
+
+**The bake** is 32-bit words, offsets in words from its start: a header, the clip table the agents' `clips` index, a
+directory by archetype row, a record a part, and the arrays they point at. Its one definition is
+`render-core/src/crowds/layout.rs` (`BAKE_*`); `shaders/kinds/crowd_records.wgsl` and `frame/crowdBake.ts` repeat it,
+held to it by `tests/crowds_wgsl.rs` and `crowdBake.test.ts`.
+
+**When it is read.** The core copies the buffer into its own when its handle or generation changes, at the setup of the
+frame it is first given in, and plans a frame's draws from the buffers given the frame before. So the host names a new
+buffer in the rows from the frame after it gave it.
+
 ## 16. An owner's own values and textures (no revision; the registry's record is version 2)
 
 Task D5a (ruling R122). A plugin's contribution, and a registered shader, may declare `uniforms` and 2D `textures`.

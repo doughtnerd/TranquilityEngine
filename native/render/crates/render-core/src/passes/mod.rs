@@ -446,6 +446,12 @@ pub fn execute_core_frame_with<D: Device, K: Kinds>(
     // whose a pass is
     let mut spans = [PassSpan::default(); CORE_FRAME.len()];
     let mut owners = kinds::Owners::default();
+    // the host's buffers given for this frame, for every kind's setup wherever it sits in the table (a copy: `setup`
+    // borrows the table that holds them)
+    let mut given = [kinds::HostBuffer::default(); kinds::registry::HOST_BUFFERS_MOST];
+    let host = kinds.host_buffers();
+    let given_count = host.len().min(given.len());
+    given[..given_count].copy_from_slice(&host[..given_count]);
     for (span, pass) in spans.iter_mut().zip(CORE_FRAME) {
         // the kinds' passes that sit before this module's
         kinds.setup(
@@ -455,6 +461,7 @@ pub fn execute_core_frame_with<D: Device, K: Kinds>(
                 graph: &mut *graph,
                 frame: &*frame,
                 pipelines: &mut *pipelines,
+                host: &given[..given_count],
             },
             &mut owners,
         );
