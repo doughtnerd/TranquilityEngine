@@ -1,0 +1,8 @@
+{
+  "format": "myco.material@1",
+  "color": "#d0b070",
+  "metalness": 1,
+  "roughness": 1,
+  "metalRoughMap": "asset:textures/metal-hidden.png",
+  "alphaMode": "opaque"
+}

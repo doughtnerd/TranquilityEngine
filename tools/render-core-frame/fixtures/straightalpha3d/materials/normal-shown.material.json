@@ -1,0 +1,7 @@
+{
+  "format": "myco.material@1",
+  "color": "#c0c0c0",
+  "roughness": 0.8,
+  "normalMap": "asset:textures/normal-shown.png",
+  "alphaMode": "opaque"
+}
