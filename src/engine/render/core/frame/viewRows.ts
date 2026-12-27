@@ -233,6 +233,22 @@ export class ViewRows {
     if (count !== n) return this.notPlanned();
     this.plannedCount = count;
     const views = host.table(VIEW), pass = host.table(PASS), params = host.table(VIEW_PARAMS);
+    // Task C23: the view the casters' levels are of (`VIEW_FLAGS.CASTERS`) is the main camera's, the row the planner
+    // flags `MAIN` (row 0 when none is): the plan's casters pass draws the levels of the first row flagged `CASTERS`
+    // (`render_plan::shadows` `followed_views`, else the main row), and the core's LOD stage gives a row caster levels
+    // only when it has the flag (`render_core::lod`). Without it, a World with an `LODGroup` (the LOD stage on) listed
+    // no caster at all, its groups' or any other renderer's, and the sun's map was drawn empty and kept so. A caster
+    // draws in every shadow view the level its group shows the main camera (the outgoing one until a crossfade's
+    // midpoint; the last level for a group culled by LOD within the shadow distance: `selectLevels`, `lod/select.rs`),
+    // as `coreViewRows.ts` flags the view its casters' result is of on Babylon's frame.
+    let castersRow = 0;
+    for (let row = 0; row < count; row++) {
+      if (views.flags[row]! & VIEW_FLAGS.MAIN) {
+        castersRow = row;
+        break;
+      }
+    }
+    for (let row = 0; row < count; row++) views.flags[row] = row === castersRow ? views.flags[row]! | VIEW_FLAGS.CASTERS : views.flags[row]! & ~VIEW_FLAGS.CASTERS;
     for (let row = 0; row < count; row++) {
       const i = this.cameraAt(views.keyHash[row]!);
       if (i < 0) continue;

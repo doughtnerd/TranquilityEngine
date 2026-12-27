@@ -554,6 +554,56 @@ fn plain_row(eye: [f32; 3], direction: [f32; 3], softness: f32) -> ViewOut {
     t.view_row(0)
 }
 
+#[test]
+fn a_plain_map_narrower_than_the_view_covers_the_view_from_the_camera_out() {
+    // Task C23: the light's `shadowArea` (20 m, the default) caps a map whose view out to the shadow distance is wider
+    // (120 m at High, 30 m at Low); the capped box covers the view from the camera out to the distance it can hold,
+    // never only its far end (where it was centred, 120 m or 30 m ahead, so nothing near the camera cast or received)
+    for distance in [120.0f64, 30.0] {
+        let t = tables(2, 32, 16);
+        let sy = 1.0 / (30f32.to_radians()).tan();
+        let view = [
+            1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, -2.0, 10.0, 1.0,
+        ];
+        t.camera(0, view_flags::MAIN, view, sy / (16.0 / 9.0), sy, 0.1, 1000.0);
+        t.light(0, CASTING | light_flags::MAIN, light_kind::DIRECTIONAL, [0.0; 4], [0.3, -0.9, 0.316]);
+        // SAFETY: one column at a time.
+        unsafe {
+            t.lights.column_mut(Light::shadow_params)[0] = [0.001, 0.02, 0.3, 20.0];
+            t.lights.column_mut(Light::shadow_size_log2)[0] = 10;
+        }
+        let mut s = settings();
+        s.shadow_cascades = 1;
+        s.shadow_distance = distance;
+        let mut p = planner(&t);
+        assert_eq!(run(&mut p, &t, &s, 0).cascades, 1);
+        let r = t.view_row(0);
+        // the box is the area wide: 20 m
+        assert!((drawn_texel(&r) * r.map_size as f64 - 20.0).abs() < 1e-3, "{distance}: {}", drawn_texel(&r) * r.map_size as f64);
+        // the camera (0, 2, -10) and the ground 1, 4 and 8 m ahead of it, on and off the view's axis, are in the map
+        for p in [[0.0, 2.0, -10.0], [0.0, 0.0, -9.0], [1.5, 0.0, -6.0], [-3.0, 0.0, -2.0]] {
+            let [x, y] = texel_of(&r.transform, p, 2.0);
+            assert!(x.abs() < 1.0 && y.abs() < 1.0, "{distance}: {p:?} at {x} {y}, off the map");
+        }
+    }
+}
+
+#[test]
+fn a_plain_maps_reach_is_the_shadow_distance_until_its_sphere_is_wider_than_the_area() {
+    use render_plan::shadows::plain_reach;
+    let tan_v = (30f64).to_radians().tan();
+    let aspect = 16.0 / 9.0;
+    // wide enough: the tier's distance (`the_plain_map_is_fitted_to_the_view_as_lighting_ts_fits_it`'s 30 m and 250 m)
+    assert_eq!(plain_reach(tan_v, aspect, 30.0, 250.0), 30.0);
+    // capped: the distance whose sphere is 20 m wide, `10 / √k` (k ≥ 1 at 60° and 16:9)
+    let k = (tan_v * aspect).powi(2) + tan_v * tan_v;
+    assert!((plain_reach(tan_v, aspect, 120.0, 20.0) - 10.0 / k.sqrt()).abs() < 1e-12);
+    // a narrow lens (k < 1): the sphere's centre stops short of the distance, its radius `d (1 + k) / 2`
+    let (tv, a) = (0.2, 1.0);
+    let k = 2.0 * tv * tv;
+    assert!((plain_reach(tv, a, 120.0, 20.0) - 10.0 / ((1.0 + k) / 2.0)).abs() < 1e-12);
+}
+
 /// A world point's place in a map of `size` texels a side, in texels from its centre (x, y).
 fn texel_of(m: &[f32; 16], p: [f64; 3], size: f64) -> [f64; 2] {
     let m = m.map(|v| v as f64);
