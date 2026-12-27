@@ -1459,7 +1459,13 @@ describe("the core frame in a worker: mesh bytes, texture levels and answers (W1
       expect(await s.started).toBe(true);
       await untilDrawn(s, world);
       await frames(s, world, 2);
-      const draws = geometryDraws(s).map((d) => [d.passIndex, d.indexed, d.instances, d.count]);
+      // Each draw's pass by its place after the frame's first pass that drew, not by `passIndex` itself: the World
+      // never steps here, so every frame carries frame number 0 and the draw log counts a pass's place among all the
+      // passes drawn under that number (`DrawLog.ts`), which is how many frames the worker drew first. That number is
+      // the pipeline manager's: it starts two pipelines a frame, one after a frame gap over 100 ms of the core's clock
+      // (`performance.now()`, `pipeline/pacing.rs`), so a loaded machine draws the World a frame later or sooner.
+      const first = Math.min(...drawsOf(s).map((d) => d.passIndex));
+      const draws = geometryDraws(s).map((d) => [d.passIndex - first, d.indexed, d.instances, d.count]);
       const meshes = uploadsOf(worker, "mesh").flat();
       s.dispose();
       surfaces.splice(surfaces.indexOf(s), 1);
