@@ -178,6 +178,24 @@ fn every_template_takes_the_second_half_and_the_varyings_ride_their_locations() 
     assert_eq!(texts, 2 * (2 * 7 + CASTER_SETS.len() + LOCAL_SETS.len()));
 }
 
+/// A cutout's code runs in the casters over a surface whose albedo is white, as a mesh with no vertex colours has it:
+/// alpha made from a vertex colour is not 0 in the shadow alone.
+#[test]
+fn a_casters_surface_is_white_before_the_first_surface_slot() {
+    let code = [Code::new(Contribution::new("d3", "fragment.begin", "surface.alpha *= surface.albedo.r;", &[]))];
+    for (template, sets) in [(&CASTER, names(&CASTER_SETS)), (&LOCAL_CASTER, names(&LOCAL_SETS))] {
+        for (text, defines) in compose(template, &sets, &code).iter().zip(&sets) {
+            let label = format!("{} {defines:?}", template.name);
+            validated(&label, text);
+            let white = text.find("surface.albedo = vec3f(1.0);");
+            let call = text.find("d3__fragment_begin(&surface);");
+            assert_eq!(call.is_some(), has(defines, "CUTOUT"), "{label}");
+            assert_eq!(white.is_some(), call.is_some(), "{label}: set where a surface is");
+            assert!(white <= call, "{label}: set before the code");
+        }
+    }
+}
+
 #[test]
 fn the_scene_templates_give_a_shader_the_views_time_and_size() {
     let code = [Code::new(Contribution::new("d3", "fragment.begin", VIEW_READ, &[]))];
