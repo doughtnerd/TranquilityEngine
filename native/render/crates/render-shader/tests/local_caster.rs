@@ -21,7 +21,7 @@ fn source() -> String {
 
 /// The names the pass defines for each variant (`passes/local_shadows/key.rs` `defines`): FRAGMENT with CUTOUT, FADE
 /// or POINT; OVER only with POINT.
-const NAMES: [&str; 6] = ["NORMAL", "CUTOUT", "FADE", "TURN", "POINT", "OVER"];
+const NAMES: [&str; 7] = ["NORMAL", "CUTOUT", "FADE", "TURN", "HASHED", "POINT", "OVER"];
 
 fn variants() -> Vec<Vec<&'static str>> {
     let mut out = Vec::new();
@@ -75,7 +75,7 @@ fn every_variant_composes_and_naga_validates_it() {
         );
         seen += 1;
     }
-    assert_eq!(seen, 48);
+    assert_eq!(seen, 96);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

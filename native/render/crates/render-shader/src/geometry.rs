@@ -139,6 +139,16 @@ pub mod varying {
     pub const OWN1: u32 = 12;
     /// A kind's first.
     pub const KIND_FIRST: u32 = 13;
+    /// The instance's normal matrix (variant `NORMAL_MAP_OBJECT_SPACE`), two flat `vec4f`, the second's w the
+    /// instance's crossfade: in the kinds' band, so a kind with varyings of its own has no object-space normal map.
+    pub const OBJECT_X: u32 = 13;
+    pub const OBJECT_Y: u32 = 14;
+    /// The object-space position a hashed cutout's threshold is made from (variant `ALPHA_HASHED`; the casters'
+    /// `HASHED`), `vec3f`: a hashed variant leaves a kind 13 and 14.
+    pub const HASHED: u32 = 15;
+    /// The most varyings a variant may have: WebGPU's default of 16, less one for the fragment stage's
+    /// `front_facing`.
+    pub const MOST: usize = 15;
 }
 
 /// One variant of the template: a set of the bits below, made canonical by [`GeometryVariant::new`].
@@ -178,7 +188,7 @@ impl GeometryVariant {
     pub const TWO_SIDED: u16 = 1 << 3;
     /// A base colour texture (sRGB format). Needs [`Self::UV`].
     pub const BASE_COLOUR_MAP: u16 = 1 << 4;
-    /// A tangent-space normal map (linear format). Needs [`Self::UV`].
+    /// A normal map (linear format), tangent-space unless [`Self::NORMAL_MAP_OBJECT_SPACE`]. Needs [`Self::UV`].
     pub const NORMAL_MAP: u16 = 1 << 5;
     /// A metal-roughness texture: roughness in green, metal in blue (linear format). Needs [`Self::UV`].
     pub const METAL_ROUGHNESS_MAP: u16 = 1 << 6;
@@ -200,8 +210,10 @@ impl GeometryVariant {
     /// else, in the geometry pass and in the colour pass alike (`evaluate_surface`).
     pub const FADE: u16 = 1 << 10;
 
-    /// **Reserved** (seam S0h; the template has no `#ifdef` of it yet, and [`Self::new`] drops it): the normal map
-    /// is in object space (an HLOD proxy's atlas), read with no tangent frame. Task D3′ fills it.
+    /// The normal map is in object space (an HLOD proxy's atlas; the material's
+    /// `surface_flags::NORMAL_MAP_OBJECT_SPACE`), read with no tangent frame: the texel's normal turned to the world
+    /// by the instance's normal matrix (varyings 13 and 14). The strength and the green's convention are not read.
+    /// Needs [`Self::NORMAL_MAP`].
     pub const NORMAL_MAP_OBJECT_SPACE: u16 = 1 << 11;
     /// The mesh has a second UV set (the `UV2` stream, vertex location 5; R108): a lightmap's (D5a), a detail map's.
     /// The template carries it to the fragment stage at varying location 9 (R119) and gives it to the slots as
@@ -209,10 +221,13 @@ impl GeometryVariant {
     pub const UV2: u16 = 1 << 12;
     /// The mesh has tangents (the `TANGENT` stream, vertex location 4; R108): xyz the tangent, w its handedness. The
     /// template carries it, turned to world space, at varying location 10 (R119) and gives it to the slots as
-    /// `VertexCtx.tangent` (object space) and `SurfaceCtx.tangent` (world space): a hair's direction (D18′). The
-    /// normal map's frame stays the derivatives' until task D3′'s part B makes it the mesh's.
+    /// `VertexCtx.tangent` (object space) and `SurfaceCtx.tangent` (world space): a hair's direction (D18′). With
+    /// [`Self::NORMAL`] a tangent-space normal map is read in the mesh's own frame (MikkTSpace's rule); without, or
+    /// without this bit, in the frame of the screen derivatives.
     pub const TANGENT: u16 = 1 << 13;
-    /// **Reserved:** the alpha is hashed, not tested at a cutoff (a hashed cutout, hair cards). Task D3′ fills it.
+    /// The alpha is tested against a hashed threshold centred on the cutoff, not the cutoff itself (the material's
+    /// `surface_flags::HASHED_ALPHA`: foliage and hair cards), the same in the geometry and the colour pass: a hash of
+    /// the object-space position (varying 15) salted by the view's dither index. Needs [`Self::CUTOUT`].
     pub const ALPHA_HASHED: u16 = 1 << 14;
 
     /// The bits a pipeline key keeps for a variant: the ones a variant has and the reserved ones. The scene passes'
@@ -220,24 +235,30 @@ impl GeometryVariant {
     pub const BITS: u32 = 16;
     /// Every bit a variant has: the ones the template reads. A reserved bit is filled by adding it here and writing
     /// its `#ifdef` (its define's name is in the names already), in this file and the templates alone.
-    pub const ALL_BITS: u16 = (1 << 11) - 1 | Self::UV2 | Self::TANGENT;
-    /// The bits reserved and not yet a variant's: [`Self::NORMAL_MAP_OBJECT_SPACE`], [`Self::ALPHA_HASHED`], and bit
-    /// 15, left free.
+    pub const ALL_BITS: u16 = (1 << 15) - 1;
+    /// The bits reserved and not yet a variant's: bit 15, left free.
     pub const RESERVED: u16 = !Self::ALL_BITS;
     /// The maps, every one of which needs [`Self::UV`].
     pub const MAPS: u16 =
         Self::BASE_COLOUR_MAP | Self::NORMAL_MAP | Self::METAL_ROUGHNESS_MAP | Self::EMISSIVE_MAP;
 
     /// The variant of `bits`, canonical: a bit that is no variant's is dropped, so is a map without [`Self::UV`]
-    /// (nothing to read it at), and so is [`Self::NORMAL_MAP_GREEN_DOWN`] without [`Self::NORMAL_MAP`]. Two inputs that
-    /// give the same variant draw the same.
+    /// (nothing to read it at), so are [`Self::NORMAL_MAP_GREEN_DOWN`] and [`Self::NORMAL_MAP_OBJECT_SPACE`] without
+    /// [`Self::NORMAL_MAP`], the green's convention with an object-space map (it is a tangent space's), and
+    /// [`Self::ALPHA_HASHED`] without [`Self::CUTOUT`]. Two inputs that give the same variant draw the same.
     pub const fn new(bits: u16) -> Self {
         let mut bits = bits & Self::ALL_BITS;
         if bits & Self::UV == 0 {
             bits &= !Self::MAPS;
         }
         if bits & Self::NORMAL_MAP == 0 {
+            bits &= !(Self::NORMAL_MAP_GREEN_DOWN | Self::NORMAL_MAP_OBJECT_SPACE);
+        }
+        if bits & Self::NORMAL_MAP_OBJECT_SPACE != 0 {
             bits &= !Self::NORMAL_MAP_GREEN_DOWN;
+        }
+        if bits & Self::CUTOUT == 0 {
+            bits &= !Self::ALPHA_HASHED;
         }
         GeometryVariant(bits)
     }
@@ -373,7 +394,7 @@ pub const MATERIAL_TEXTURES: [MaterialTexture; 4] = [
         sampler: bind::NORMAL_SAMPLER,
         variant: GeometryVariant::NORMAL_MAP,
         srgb: false,
-        holds: "a tangent-space normal, xyz * 0.5 + 0.5, +X along u and +Y along v (glTF's)",
+        holds: "a tangent-space normal, xyz * 0.5 + 0.5, +X along u and +Y along v (glTF's); an object-space one with NORMAL_MAP_OBJECT_SPACE",
     },
     MaterialTexture {
         name: "metal_roughness",

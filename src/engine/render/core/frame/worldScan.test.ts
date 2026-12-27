@@ -177,9 +177,9 @@ describe("the World's scan for what the core frame cannot draw yet (task F2)", (
     });
   });
 
-  describe("vertex colours (meshBytes.ts sends the core none)", () => {
-    /** A one-triangle glTF, with a COLOR_0 stream when `colours`. */
-    const triangle = (colours: boolean): string => {
+  describe("what a drawn renderer asks for", () => {
+    /** A one-triangle glTF with a COLOR_0 stream. */
+    const triangle = ((): string => {
       const bin = new Uint8Array(36 + 48 + 8);
       bin.set(new Uint8Array(new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]).buffer), 0);
       bin.set(new Uint8Array(new Float32Array([1, 0, 0, 1, 0, 1, 0, 1, 0, 0, 1, 1]).buffer), 36);
@@ -189,7 +189,7 @@ describe("the World's scan for what the core frame cannot draw yet (task F2)", (
         scene: 0,
         scenes: [{ nodes: [0] }],
         nodes: [{ name: "Tri", mesh: 0 }],
-        meshes: [{ name: "Tri", primitives: [{ attributes: colours ? { POSITION: 0, COLOR_0: 1 } : { POSITION: 0 }, indices: 2, material: 0 }] }],
+        meshes: [{ name: "Tri", primitives: [{ attributes: { POSITION: 0, COLOR_0: 1 }, indices: 2, material: 0 }] }],
         materials: [{ name: "Plain" }],
         accessors: [
           { bufferView: 0, componentType: 5126, count: 3, type: "VEC3", min: [0, 0, 0], max: [1, 1, 0] },
@@ -204,45 +204,31 @@ describe("the World's scan for what the core frame cannot draw yet (task F2)", (
         buffers: [{ uri: `data:application/octet-stream;base64,${Buffer.from(bin).toString("base64")}`, byteLength: bin.length }],
       };
       return `data:model/gltf+json;base64,${Buffer.from(JSON.stringify(json)).toString("base64")}`;
-    };
+    })();
 
-    const said = async (mesh: string, files: Record<string, unknown>): Promise<boolean> => {
+    it("says nothing of vertex colours: the core draws them (task D3′)", async () => {
       Graphics._apply("Low");
-      Assets.addSource(Assets.fromObject(files));
-      await loadModel(mesh);
-      GameObject.create("drawn").addBehavior(MeshRenderer, { mesh } as never);
+      Assets.addSource(Assets.fromObject({ "coloured.gltf": triangle }));
+      await loadModel("coloured.gltf");
+      GameObject.create("drawn").addBehavior(MeshRenderer, { mesh: "coloured.gltf" } as never);
       const warnings = new WorldWarnings();
       new WorldScan(warnings).sync(World.require());
-      return warnings.hasSaid("vertexColours");
-    };
-
-    it("warns once for a drawn mesh with a colour stream and a material that uses it, in the design's words", async () => {
-      expect(await said("coloured.gltf", { "coloured.gltf": triangle(true) })).toBe(true);
-      const said1 = vi.mocked(console.warn).mock.calls.filter((c) => String(c[0]).includes("vertex colours"));
-      expect(said1).toHaveLength(1);
-      expect(String(said1[0]![0])).toContain("(task D3′)");
+      expect(warnings.saidKeys()).toEqual(["studioLight"]); // the lit mesh's, and nothing else
     });
 
-    it("says nothing for a mesh without colours", async () => {
-      expect(await said("plain.gltf", { "plain.gltf": triangle(false) })).toBe(false);
-      expect(vi.mocked(console.warn).mock.calls.filter((c) => String(c[0]).includes("vertex colours"))).toHaveLength(0);
-    });
-
-    it("does not count a disabled renderer, and says one enabled later within the scan's period", async () => {
+    it("does not count a disabled renderer, and says one enabled later within the scan's period", () => {
       Graphics._apply("Low");
-      Assets.addSource(Assets.fromObject({ "coloured.gltf": triangle(true) }));
-      await loadModel("coloured.gltf");
-      const renderer = GameObject.create("drawn").addBehavior(MeshRenderer, { mesh: "coloured.gltf" } as never) as MeshRenderer;
+      const renderer = GameObject.create("drawn").addBehavior(MeshRenderer, { mesh: "builtin:cube", variant: "winter" } as never) as MeshRenderer;
       renderer.enabled = false;
       const warnings = new WorldWarnings();
       const scan = new WorldScan(warnings);
       scan.sync(World.require());
-      expect(warnings.hasSaid("vertexColours")).toBe(false);
+      expect(warnings.hasSaid("materialVariants")).toBe(false);
       renderer.enabled = true;
       for (let i = 1; i < SCAN_EVERY; i++) scan.sync(World.require());
-      expect(warnings.hasSaid("vertexColours")).toBe(false); // between scans
+      expect(warnings.hasSaid("materialVariants")).toBe(false); // between scans
       scan.sync(World.require());
-      expect(warnings.hasSaid("vertexColours")).toBe(true);
+      expect(warnings.hasSaid("materialVariants")).toBe(true);
     });
   });
 

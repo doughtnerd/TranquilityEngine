@@ -77,7 +77,7 @@ afterEach(() => {
 });
 
 describe("an approximate HLOD proxy's baked atlases on the core frame (task D24b)", () => {
-  it("binds the albedo, ORM and emissive atlases in its material row, and not the object-space normal atlas", async () => {
+  it("binds the albedo, normal, ORM and emissive atlases in its material row", async () => {
     const world = World.require();
     const cube = meshesIfLoaded("builtin:cube")![0]!;
     // the baked material as `models/hlod/proxyFile.ts` writes it, emissive scale 3
@@ -102,12 +102,12 @@ describe("an approximate HLOD proxy's baked atlases on the core frame (task D24b
     const material = b.material[d.levelBatch[row * 8]!]!;
     const textures = [m.baseColorTexture[material]!, m.normalTexture[material]!, m.metalRoughTexture[material]!, m.emissiveTexture[material]!];
     expect(textures[0]).not.toBe(0); // the albedo atlas
-    expect(textures[1]).toBe(0); // the normal atlas is in object space: not read as a tangent-space map
+    expect(textures[1]).not.toBe(0); // the normal atlas (object space: task D3′)
     expect(textures[2]).not.toBe(0); // the ORM atlas: roughness G, metalness B
     expect(textures[3]).not.toBe(0); // the emissive atlas
-    expect(new Set([textures[0], textures[2], textures[3]]).size).toBe(3);
+    expect(new Set(textures).size).toBe(4);
     expect(Array.from(m.emissive.subarray(material * 4, material * 4 + 3))).toEqual([3, 3, 3]);
     expect([m.metallic[material], m.roughness[material]]).toEqual([1, 1]);
-    expect(asked).not.toContain(normal);
+    expect(asked).toContain(normal);
   });
 });

@@ -5,7 +5,9 @@
 //! **The mesh's streams.** A view's draw names the streams the mesh has that a vertex stage reads (`Mesh.streams`'
 //! tangents, second UV set and colours: [`super::streams::VERTEX_BUFFERS`]), and the passes bind each at its slot;
 //! a caster names none (a shadow reads the position, the normal for its bias and the UV set for a cutout). A mesh
-//! of revision 10 has none, and draws as it did.
+//! of revision 10 has none, and draws as it did. The variant follows them: a tangent stream gives a normal map the
+//! mesh's own frame, a second UV set is read as one, and a colour, in the stream or in the layout, multiplies the
+//! base colour of a material that says so (`surface_flags::VERTEX_COLOR`).
 //!
 //! **What is drawn in a view.** A submesh whose material row is opaque or a cutout and says the core frame can draw it
 //! (`surface_flags::CORE_COMPOSES`); a submesh with no material row draws with the template's default material. A
@@ -30,6 +32,10 @@ use super::{
     BASE_MAP, CASTER_COLOUR, CASTER_TURN,
 };
 use crate::scene::handles::index_of;
+
+/// A caster's bit for a cutout tested against a hashed threshold (`passes/shadows/caster.rs`, `HASHED`), beside
+/// [`CASTER_TURN`] and [`CASTER_COLOUR`].
+const CASTER_HASHED: u32 = 1 << 11;
 
 /// Plans `range`'s draws in a view, as draws of kind `kind`.
 pub(super) fn view_range(kind: u8, range: &Range, plan: &mut ViewPlan<'_>) {
@@ -70,6 +76,14 @@ pub(super) fn view_range(kind: u8, range: &Range, plan: &mut ViewPlan<'_>) {
     if has_colour {
         stream_mask &= !mesh_streams::COLOR;
     }
+    if stream_mask & mesh_streams::TANGENT != 0 {
+        of_mesh |= GeometryVariant::TANGENT;
+    }
+    if stream_mask & mesh_streams::UV2 != 0 {
+        of_mesh |= GeometryVariant::UV2;
+    }
+    // the colours are the variant's from either place: the template reads one location
+    let has_colour = has_colour || stream_mask & mesh_streams::COLOR != 0;
     let index_u32 = c.mesh_index_format[mesh_row] == mesh_index_format::U32;
     let material_base = index_of(c.batch_material[batch]);
     let material_count = u32::from(c.batch_material_count[batch]).max(1);
@@ -115,6 +129,13 @@ pub(super) fn view_range(kind: u8, range: &Range, plan: &mut ViewPlan<'_>) {
             flags = u32::from(c.material_geometry_flags[at]);
             if c.material_surface_flags[at] & surface_flags::NORMAL_MAP_GREEN_DOWN != 0 {
                 variant |= GeometryVariant::NORMAL_MAP_GREEN_DOWN;
+            }
+            if c.material_surface_flags[at] & surface_flags::NORMAL_MAP_OBJECT_SPACE != 0 {
+                variant |= GeometryVariant::NORMAL_MAP_OBJECT_SPACE;
+            }
+            // read with a cutout alone (the variant drops it otherwise)
+            if c.material_surface_flags[at] & surface_flags::HASHED_ALPHA != 0 {
+                variant |= GeometryVariant::ALPHA_HASHED;
             }
             // the mesh's colours multiply the base colour where the material says so (Babylon's VERTEXCOLOR)
             if has_colour && c.material_surface_flags[at] & surface_flags::VERTEX_COLOR != 0 {
@@ -272,6 +293,9 @@ pub(super) fn caster_range(kind: u8, range: &Range, plan: &mut CasterPlan<'_>) {
                 let radians = c.material_rotation[material];
                 if radians != 0.0 && radians.is_finite() {
                     of_material |= u32::from(CASTER_TURN);
+                }
+                if c.material_surface_flags[material] & surface_flags::HASHED_ALPHA != 0 {
+                    of_material |= CASTER_HASHED;
                 }
                 tested = material as u32;
             }

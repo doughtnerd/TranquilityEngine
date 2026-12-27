@@ -214,8 +214,9 @@ fn a_variant_with_no_code_declares_none_of_it() {
             for absent in ["own0", "time: f32", "inst_st", "VertexCtx"] {
                 assert!(!text.contains(absent), "{} {defines:?}: {absent}", template.name);
             }
-            // the dither's index is declared only where a FADE variant reads it
-            assert_eq!(text.contains("dither: u32"), has(&defines, "FADE"), "{defines:?}");
+            // the dither's index is declared only where the crossfade or a hashed cutout reads it
+            let read = has(&defines, "FADE") || has(&defines, "ALPHA_HASHED");
+            assert_eq!(text.contains("dither: u32"), read, "{defines:?}");
         }
     }
 }

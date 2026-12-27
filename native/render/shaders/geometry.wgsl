@@ -111,6 +111,27 @@
 //                       view.dither (the dither index) for one with code, FADE or ALPHA_HASHED.
 // A kind's varyings are from location 13 on.
 #endif
+#ifdef VARIANTS_CONTRACT
+// (Nothing defines VARIANTS_CONTRACT: these lines document the variants task D3′'s part B filled and never reach a
+// composed text, so a variant without them keeps its bytes.)
+//
+//   TANGENT              the mesh has tangents (vertex location 4). A tangent-space normal map is then read in the
+//                        mesh's own frame (`perturb_normal_mesh`: MikkTSpace's, the one bakers write maps for) and not
+//                        in the derivatives'. Needs NORMAL for that: a mesh with tangents and no normals keeps the
+//                        derivatives' frame.
+//   NORMAL_MAP_OBJECT_SPACE  the normal map holds object-space normals (an HLOD proxy's atlas): no tangent frame; the
+//                        texel is turned to the world as a vertex normal is (`object_space_normal`). Babylon's
+//                        OBJECTSPACE_NORMALMAP (bumpFragment) likewise reads no strength. The instance's normal
+//                        matrix rides varyings 13 and 14, flat, so a kind with varyings of its own cannot have it.
+//   ALPHA_HASHED         with CUTOUT: the alpha is tested against a hashed threshold (Wyman and McGuire, "Hashed Alpha
+//                        Testing", I3D 2017, the isotropic form; the engine's `render/hashedAlpha.ts`) centred on the
+//                        cutoff: a pixel at the cutoff stays half the time, one of alpha 1 always, one of 0 never. The
+//                        hash is of the object-space position (varying 15) on a grid about a pixel wide, so the noise
+//                        stays on the surface as it moves. Both scene passes run the same text on the same varying: a
+//                        colour pass that disagreed with the depth written here would leave a hole (its test is Equal).
+// A variant has at most 15 varyings (a device's 16, less one for `front_facing`): with an object-space map the
+// crossfade rides `object_y.w`, not a location of its own.
+#endif
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Bindings. Group 0: the view. Group 1: the material. Group 2: the instances.
@@ -261,8 +282,10 @@ struct VertexOut {
     @location(7) colour: vec4f,
 #endif
 #ifdef FADE
+#ifndef NORMAL_MAP_OBJECT_SPACE
     // The instance's crossfade (`Instance.tags.y`).
     @location(8) @interpolate(flat) fade: f32,
+#endif
 #endif
 #ifdef UV2
     // The second UV set as given (no material transform).
@@ -276,6 +299,15 @@ struct VertexOut {
     // A shader's or plugin's own varyings (`VertexCtx.own0`, `own1`).
     @location(11) own0: vec4f,
     @location(12) own1: vec4f,
+#endif
+#ifdef NORMAL_MAP_OBJECT_SPACE
+    // The instance's normal matrix (`object_frame`); `object_y.w` its crossfade.
+    @location(13) @interpolate(flat) object_x: vec4f,
+    @location(14) @interpolate(flat) object_y: vec4f,
+#endif
+#ifdef ALPHA_HASHED
+    // The object-space position the hashed threshold is made from: the kind's vertex, before any slot moves it.
+    @location(15) hashed_position: vec3f,
 #endif
 #ifdef KIND_VARYINGS
 #include <kind/varyings>
@@ -292,12 +324,28 @@ fn world_normal(world: mat4x4f, normal: vec3f) -> vec3f {
 
 #ifdef TANGENT
 // The world tangent of an instance (TANGENT): a tangent lies in the surface, so it moves with the matrix's axes (not
-// their inverse transpose, as the normal does), made unit length; a zero tangent stays 0. w, the handedness, as given.
+// their inverse transpose, as the normal does), made unit length; a zero tangent stays 0. w, the handedness, turns round
+// where the matrix mirrors: the bitangent is `cross(normal, tangent) * w` of the world's two, and a cross product of
+// mirrored vectors is the mirrored one negated.
 fn world_tangent(world: mat4x4f, tangent: vec4f) -> vec4f {
     let axes = mat3x3f(world[0].xyz, world[1].xyz, world[2].xyz);
     let turned = axes * tangent.xyz;
     let length2 = dot(turned, turned);
-    return vec4f(select(turned * inverseSqrt(length2), vec3f(0.0), length2 == 0.0), tangent.w);
+    let mirrors = dot(axes[0], cross(axes[1], axes[2])) < 0.0;
+    return vec4f(select(turned * inverseSqrt(length2), vec3f(0.0), length2 == 0.0), select(tangent.w, -tangent.w, mirrors));
+}
+
+#endif
+#ifdef NORMAL_MAP_OBJECT_SPACE
+// The normal matrix of an instance as two vectors: its first two columns, each axis divided by its squared length as
+// `world_normal` divides them, and in the first's w what `cross` of the two is multiplied by to give the third (the
+// axes are orthogonal, `world_normal`'s assumption; negative where the matrix mirrors).
+fn object_frame(world: mat4x4f) -> mat2x4f {
+    let x = world[0].xyz / dot(world[0].xyz, world[0].xyz);
+    let y = world[1].xyz / dot(world[1].xyz, world[1].xyz);
+    let z = world[2].xyz / dot(world[2].xyz, world[2].xyz);
+    let across = cross(x, y);
+    return mat2x4f(vec4f(x, dot(z, across) / dot(across, across)), vec4f(y, 0.0));
 }
 
 #endif
@@ -406,7 +454,17 @@ fn project(in: VertexIn, instance: Instance) -> VertexOut {
 #endif
     out.flags = instance.tags.x;
 #ifdef FADE
+#ifndef NORMAL_MAP_OBJECT_SPACE
     out.fade = bitcast<f32>(instance.tags.y);
+#endif
+#endif
+#ifdef NORMAL_MAP_OBJECT_SPACE
+    let object = object_frame(instance.world);
+    out.object_x = object[0];
+    out.object_y = vec4f(object[1].xyz, bitcast<f32>(instance.tags.y));
+#endif
+#ifdef ALPHA_HASHED
+    out.hashed_position = in.position;
 #endif
 #ifdef NORMAL
 #ifdef SLOTS_VERTEX
@@ -568,6 +626,62 @@ fn green_up(normal_texel: vec3f) -> vec3f {
     return vec3f(normal_texel.x, 1.0 - normal_texel.y, normal_texel.z);
 }
 
+#ifdef NORMAL_MAP_OBJECT_SPACE
+// The shading normal of an object-space normal map: the texel's normal turned to the world by the instance's normal
+// matrix (`object_frame`).
+fn object_space_normal(normal_texel: vec3f, x: vec4f, y: vec4f) -> vec3f {
+    let held = normal_texel * 2.0 - 1.0;
+    return normalize(x.xyz * held.x + y.xyz * held.y + cross(x.xyz, y.xyz) * (x.w * held.z));
+}
+
+#endif
+#if defined(TANGENT) && defined(NORMAL)
+// The shading normal with a tangent-space normal map in the mesh's own frame (TANGENT), as MikkTSpace says to rebuild it:
+// the vertex normal and tangent as interpolated, not made unit length again, and the bitangent their cross product times
+// the handedness, which runs along +v as the derivatives' frame does. The strength scales the map's xy as in
+// `perturb_normal`. The frame is the surface's from either side, so a back face needs no turn of its own before
+// `two_sided_normal`. A zero tangent leaves the vertex normal.
+fn perturb_normal_mesh(normal: vec3f, tangent: vec4f, normal_texel: vec3f, strength: f32) -> vec3f {
+    let bitangent = cross(normal, tangent.xyz) * tangent.w;
+    let mapped = (normal_texel * 2.0 - 1.0) * vec3f(strength, strength, 1.0);
+    return normalize(tangent.xyz * mapped.x + bitangent * mapped.y + normal * mapped.z);
+}
+
+#endif
+#ifdef ALPHA_HASHED
+// THE HASHED CUTOUT. One value in [0, 1) for the cell `position` lies in on the grid of 2^level cells a unit: PCG3D's
+// first word (Jarzynski and Olano, "Hash Functions for GPU Rendering", JCGT 9(3), 2020) of the cell and `salt`, whole
+// numbers throughout, so every device gives the same one (a sine hash's digits are each device's own). The cells are
+// moved off the origin by a fixed part of a cell: a flat face at a round coordinate (a card at z = 0 or 0.5) would lie
+// on a boundary of every level, and the last bit of its interpolated position choose its cell.
+fn hashed_cell(position: vec3f, level: f32, salt: u32) -> f32 {
+    let cell = vec3u(vec3i(floor(position * exp2(level) + vec3f(0.3711, 0.5693, 0.2207)))) + vec3u(salt * 2654435769u);
+    let a = cell * 1664525u + 1013904223u;
+    let x1 = a.x + a.y * a.z;
+    let y1 = a.y + a.z * x1;
+    let z1 = a.z + x1 * y1;
+    let b = vec3u(x1, y1, z1) ^ (vec3u(x1, y1, z1) >> vec3u(16u));
+    return f32((b.x + b.y * b.z) >> 8u) / 16777216.0;
+}
+
+// The threshold of two levels' values: blended by where the pixel's width lies between the levels (`blend`, 0 at the
+// coarser), so the noise neither swims nor pops, then the blend's distribution undone so it is uniform over (0, 1]
+// (Wyman and McGuire, listing 1; `mycoHashedThreshold`).
+fn hashed_threshold(coarse: f32, fine: f32, blend: f32) -> f32 {
+    let x = (1.0 - blend) * coarse + blend * fine;
+    let a = max(min(blend, 1.0 - blend), 0.0001);
+    let low = x * x / (2.0 * a * (1.0 - a));
+    let middle = (x - 0.5 * a) / (1.0 - a);
+    let high = 1.0 - (1.0 - x) * (1.0 - x) / (2.0 * a * (1.0 - a));
+    return clamp(select(select(high, middle, x < 1.0 - a), low, x < a), 0.000001, 1.0);
+}
+
+// The threshold centred on the material's cutoff (`mycoHashedCut`): half of it below the cutoff, half above.
+fn hashed_cut(threshold: f32, cutoff: f32) -> f32 {
+    return select(cutoff + (2.0 * threshold - 1.0) * (1.0 - cutoff), 2.0 * threshold * cutoff, threshold < 0.5);
+}
+
+#endif
 // A two-sided material's normal on a back face turns round (pbrBlockNormalFinal 8-12, not mirrored).
 fn two_sided_normal(normal: vec3f, front: bool) -> vec3f {
     return select(-normal, normal, front);
@@ -697,7 +811,11 @@ fn fade_keeps(pixel: vec2f, fade: f32, index: u32) -> bool {
 // discards a cutout's pixel that fails the test. Fragment stage only (screen derivatives, `discard`).
 fn evaluate_surface(in: VertexOut, front: bool) -> Surface {
 #ifdef FADE
+#ifdef NORMAL_MAP_OBJECT_SPACE
+    if (!fade_keeps(in.position.xy, in.object_y.w, view.dither)) {
+#else
     if (!fade_keeps(in.position.xy, in.fade, view.dither)) {
+#endif
         discard;
     }
 #endif
@@ -733,9 +851,18 @@ fn evaluate_surface(in: VertexOut, front: bool) -> Surface {
 #else
     let normal_texel = textureSample(normal_texture, normal_sampler, uv).xyz;
 #endif
+#if !defined(NORMAL_MAP_OBJECT_SPACE) && !(defined(TANGENT) && defined(NORMAL))
     let tbn_uv = select(-uv, uv, front);
     let duv1 = dpdx(tbn_uv);
     let duv2 = -dpdy(tbn_uv); // as `dp2`: along Babylon's y
+#endif
+#endif
+#ifdef ALPHA_HASHED
+    // How wide a pixel is on the surface in object space, and the two levels of cells about that wide.
+    let hashed_width = max(length(dpdx(in.hashed_position)), length(dpdy(in.hashed_position)));
+    let hashed_level = clamp(-log2(max(hashed_width, 0.00000001)), -24.0, 24.0);
+    let hashed = hashed_threshold(hashed_cell(in.hashed_position, floor(hashed_level), view.dither),
+        hashed_cell(in.hashed_position, floor(hashed_level) + 1.0, view.dither), fract(hashed_level));
 #endif
 #ifdef EMISSIVE_MAP
     let emissive_texel = textureSample(emissive_texture, emissive_sampler, uv);
@@ -761,7 +888,13 @@ fn evaluate_surface(in: VertexOut, front: bool) -> Surface {
     surface.geometric_normal = two_sided_normal(surface.geometric_normal, front);
 #endif
 #ifdef NORMAL_MAP
+#if defined(NORMAL_MAP_OBJECT_SPACE)
+    normal = object_space_normal(normal_texel, in.object_x, in.object_y);
+#elif defined(TANGENT) && defined(NORMAL)
+    normal = perturb_normal_mesh(in.normal, in.tangent, normal_texel, material.surface.z);
+#else
     normal = perturb_normal(normal, normal_texel, material.surface.z, dp1, dp2, duv1, duv2, vec2f(-1.0, -1.0));
+#endif
 #endif
 #if defined(TWO_SIDED) && defined(NORMAL)
     normal = two_sided_normal(normal, front);
@@ -798,11 +931,18 @@ fn evaluate_surface(in: VertexOut, front: bool) -> Surface {
         var surface = slots_surface(*made, false, in);
         //@slot alphaTestCutoff
     }
+#ifdef ALPHA_HASHED
+    cutoff = hashed_cut(hashed, cutoff);
+#endif
     if (!cutout_keeps(surface.alpha, cutoff)) {
         discard;
     }
 #else
+#ifdef ALPHA_HASHED
+    if (!cutout_keeps(surface.alpha, hashed_cut(hashed, material.surface.w))) {
+#else
     if (!cutout_keeps(surface.alpha, material.surface.w)) {
+#endif
         discard;
     }
 #endif

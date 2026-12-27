@@ -1615,7 +1615,7 @@ impl ShadowsState {
         if generation == 0 || generation > self.generation || !caster::bits_are_valid(bits) {
             return false;
         }
-        let mut names = [""; 6];
+        let mut names = [""; 7];
         let count = caster::defines(bits, &mut names);
         // the caster template composed for the names of the bits and the whole key (`shader_key`, the composer's
         // link)

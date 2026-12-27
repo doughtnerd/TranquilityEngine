@@ -86,7 +86,6 @@ export const CANNOT_DRAW: readonly CannotDrawEntry[] = [
   { key: "motionBlur", what: "motion blur", task: "D11b′" },
   { key: "renderTextures", what: "cameras drawing into render textures", task: "F27" },
   { key: "crowds", what: "crowds", task: "D8c′" },
-  { key: "vertexColours", what: "vertex colours on meshes (the core is sent none)", task: "D3′" },
   { key: "studioLight", what: "the studio room's light on lit materials when no environment map lights the World", task: "CM4" },
   { key: "extraDirectionalLights", what: "more than one directional light (it lights with the sun alone)", task: "CM4" },
   { key: "lightmaps", what: "lightmaps (baked lights still light at runtime)", task: "CM4" },
