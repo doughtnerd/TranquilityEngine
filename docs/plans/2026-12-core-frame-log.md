@@ -1623,6 +1623,22 @@ their own entries above.
   decide with CM4's receiving side. Its worktree: 1,220 / 0. The coordinator added the not-the-reference
   entry for `shadow.plain/Sun`. **To see on the GPU: `shadows3d --sets plain`, the core's plain map equal to
   the scene.**
+- **O1 merged (`029316583`; about 4 human-days, est., against 2).** The gap was wider than D24b's list: the
+  host wrote no occlusion role or occluder id for renderers; the core's stage could not hide a core-frame row
+  (no `vis_slot`: a live, visible, slotless row outside a static block is now a member); geometry passes lacked
+  `SEEN_ONLY`, so hidden rows were still listed for a GPU test that does not run yet (F25 clears it for the
+  views it culls); no tier fields were set. Eight tests (seven fail on the base; the orthographic one cannot
+  fail by design). Its worktree: cargo 1,223 / 0. **The coordinator's edit after the merge:** `CoreHost.packets`
+  readable, and `Occluders` declares nothing into a packet host (the page module plans nothing); with the
+  modules rebuilt, worker and occlusion tests 97 / 97. **A World drawn in a worker gets no occluder
+  declarations (it hides nothing, which is safe): a packet section for them goes to W12b (wave 3).**
+  Proposed to the owner, not built: `Graphics.frameStats` occlusion figures (`occlusionTested`,
+  `occlusionCulled`, `occluders`); no such public field exists on either path. Sent to S0g: `ViewParams.
+  layer_mask` read by the occlusion stage too.
+- **Found by O1, not its task: with an `LODGroup` in the World the null build draws no sun map, and the sun
+  map draws only the ground block.** Unverified by the coordinator; task C23 looks at it.
+- **Lesson:** after Rust merges, the coordinator's Vitest runs on a stale module until `build:render`: six of
+  O1's tests "failed" on the merged tree for that reason alone. Rebuild before judging a merge's tests.
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.

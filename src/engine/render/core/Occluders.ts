@@ -274,7 +274,7 @@ export class Occluders {
    * holding no occluder, hides nothing.
    */
   request(host: CoreHost): void {
-    this.wanted = "occlusion_geometry" in host.memory.call;
+    this.wanted = !host.packets && "occlusion_geometry" in host.memory.call;
     host.requestStages(FRAME_FLAGS.OCCLUSION);
   }
 
