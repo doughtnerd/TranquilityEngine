@@ -50,8 +50,12 @@ pub(super) fn has_fragment(bits: u32) -> bool {
     bits & (caster_key::CUTOUT | caster_key::FADE | POINT) != 0
 }
 
-/// The shader's names `bits` defines, into `out`; how many.
-pub(super) fn defines(bits: u32, out: &mut [&'static str; 7]) -> usize {
+/// The shader's names `bits` and the key's stream mask define, into `out`; how many.
+pub(super) fn defines(
+    bits: u32,
+    streams: u16,
+    out: &mut [&'static str; caster::NAMES_MOST],
+) -> usize {
     let mut count = 0;
     for (bit, name) in [
         (caster_key::NORMAL, "NORMAL"),
@@ -70,12 +74,14 @@ pub(super) fn defines(bits: u32, out: &mut [&'static str; 7]) -> usize {
         out[count] = "FRAGMENT";
         count += 1;
     }
-    count
+    count + caster::attribute_names(bits, streams, &mut out[count..])
 }
 
-/// The module a key's local value is made of: the caster's module bits, then [`POINT`] and [`OVER`].
-pub(super) fn module_of(local: u32) -> u32 {
-    caster::module_of(local) | ((local >> caster::GENERATION_SHIFT) & 0b11) << caster::MODULE_BITS
+/// The module a key's local value and its stream mask are made of: the caster's module bits, then [`POINT`] and
+/// [`OVER`].
+pub(super) fn module_of(local: u32, streams: u16) -> u32 {
+    let own = (local >> caster::GENERATION_SHIFT) & 0b11;
+    caster::module_of(local & CASTER_MASK, streams) | own << caster::MODULE_BITS
 }
 
 /// A label's last part: which map the pipeline draws.
@@ -113,21 +119,28 @@ mod tests {
 
     #[test]
     fn a_point_face_and_its_over_variant_are_their_own_modules_with_a_fragment_stage() {
-        let mut names = [""; 7];
-        let count = defines(caster_key::NORMAL, &mut names);
+        let mut names = [""; caster::NAMES_MOST];
+        let count = defines(caster_key::NORMAL, 0, &mut names);
         assert_eq!(
             &names[..count],
             &["NORMAL"],
             "a solid spot caster is depth only"
         );
-        let count = defines(POINT | OVER, &mut names);
+        let count = defines(POINT | OVER, 0, &mut names);
         assert_eq!(&names[..count], &["POINT", "OVER", "FRAGMENT"]);
-        let spot = module_of(encode(caster_key::NORMAL));
-        let point = module_of(encode(caster_key::NORMAL | POINT));
-        let over = module_of(encode(caster_key::NORMAL | POINT | OVER));
+        let spot = module_of(encode(caster_key::NORMAL), 0);
+        let point = module_of(encode(caster_key::NORMAL | POINT), 0);
+        let over = module_of(encode(caster_key::NORMAL | POINT | OVER), 0);
         assert!(spot != point && point != over && spot != over);
         // the bits that change no text share a module
         let quiet = caster_key::FLIP_Y | caster_key::MIRRORED | caster_key::SPLIT | caster::COLOUR;
-        assert_eq!(module_of(encode(POINT | quiet)), module_of(encode(POINT)));
+        assert_eq!(module_of(encode(POINT | quiet), 0), module_of(encode(POINT), 0));
+        // a caster of a material with code: the mesh's UV set and streams are named, and a stream is a module
+        let coded = POINT | caster::ATTRIBUTES | caster_key::UV;
+        let tangents = render_abi::tables::mesh_streams::TANGENT;
+        let count = defines(coded, tangents, &mut names);
+        assert_eq!(&names[..count], &["POINT", "FRAGMENT", "ATTRIBUTES", "UV", "TANGENT"]);
+        assert_ne!(module_of(encode(coded), tangents), module_of(encode(coded), 0));
+        assert_ne!(module_of(encode(coded), 0), module_of(encode(coded & !POINT), 0));
     }
 }

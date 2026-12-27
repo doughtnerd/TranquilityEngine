@@ -131,7 +131,8 @@
 //!
 //! **Left to the host or to later work:** skinned and morphed casters are drawn in their bind pose (as the geometry
 //! pass draws them); a blended surface's depth prepass casters and a `SHADOW_MOVES` material are not drawn (the
-//! hybrid's rule: their shaders are the host's).
+//! hybrid's rule: their shaders are the host's), the latter unless its row names the code that moves it
+//! (`kinds/mesh.rs`, "What casts").
 //!
 //! **Memory.** [`reserve`] sizes every list from the capacities; `setup` and `execute` allocate nothing on the core's
 //! heap (a module's text is the pipeline manager's, once a key).
@@ -1183,7 +1184,8 @@ fn material_group<D: Device>(
         .gpu
         .material_binding(frame.device, 0, handle, sampler)
         .ok()?;
-    if row != 0 && !bound.textured {
+    // a cutout that names no texture (its own code cuts it) tests the white fallback's alpha
+    if row != 0 && handle != 0 && !bound.textured {
         return None;
     }
     let first = [
@@ -1596,8 +1598,8 @@ impl ShadowsState {
             // the low bits of the bits' local value, and the kind's chunks: the generation and the bits that change
             // no text share a module
             Some(full) => {
-                let (_, local, _) = shader_key::caster_parts(full);
-                shader_key::caster_module(caster::module_of(local), full, kinds)
+                let (_, local, of) = shader_key::caster_parts(full);
+                shader_key::caster_module(caster::module_of(local, of.streams), full, kinds)
             }
             None => u64::from(keys::local(key)),
         }
@@ -1609,14 +1611,14 @@ impl ShadowsState {
         text: &mut String,
         kinds: &K,
     ) -> bool {
-        let Some((generation, bits, _)) = parts(&self.keys, key) else {
+        let Some((generation, bits, of)) = parts(&self.keys, key) else {
             return false;
         };
         if generation == 0 || generation > self.generation || !caster::bits_are_valid(bits) {
             return false;
         }
-        let mut names = [""; 6];
-        let count = caster::defines(bits, &mut names);
+        let mut names = [""; caster::NAMES_MOST];
+        let count = caster::defines(bits, of.streams, &mut names);
         // the caster template composed for the names of the bits and the whole key (`shader_key`, the composer's
         // link)
         self.keys.full(key).is_some_and(|full| {

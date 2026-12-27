@@ -114,7 +114,8 @@
 //!
 //! **Left out:** skinned and morphed casters are drawn in their bind pose (as the geometry and cascade passes draw
 //! them); a blended surface's depth prepass casters (Babylon's soft transparent shadow) and `SHADOW_MOVES` materials are
-//! not drawn (their shaders are the host's).
+//! not drawn (their shaders are the host's), the latter unless the row names the code that moves it
+//! (`kinds/mesh.rs`, "What casts").
 //!
 //! **Memory.** [`reserve`] sizes every list; `setup` and `execute` allocate nothing on the core's heap.
 
@@ -1275,7 +1276,8 @@ fn material_group<D: Device>(
         .gpu
         .material_binding(frame.device, 0, handle, sampler)
         .ok()?;
-    if row != 0 && !bound.textured {
+    // a cutout that names no texture (its own code cuts it) tests the white fallback's alpha
+    if row != 0 && handle != 0 && !bound.textured {
         return None;
     }
     let first = [
@@ -1772,8 +1774,8 @@ impl LocalShadowsState {
             // the low bits of the bits' local value, and the kind's chunks: the generation and the bits that change
             // no text share a module
             Some(full) => {
-                let (_, local, _) = shader_key::caster_parts(full);
-                shader_key::caster_module(key::module_of(local), full, kinds)
+                let (_, local, of) = shader_key::caster_parts(full);
+                shader_key::caster_module(key::module_of(local, of.streams), full, kinds)
             }
             None => u64::from(keys::local(key)),
         }
@@ -1785,14 +1787,14 @@ impl LocalShadowsState {
         text: &mut String,
         kinds: &K,
     ) -> bool {
-        let Some((generation, bits, _)) = parts(&self.keys, key) else {
+        let Some((generation, bits, of)) = parts(&self.keys, key) else {
             return false;
         };
         if generation == 0 || generation > self.generation || !key::bits_are_valid(bits) {
             return false;
         }
-        let mut names = [""; 7];
-        let count = key::defines(bits, &mut names);
+        let mut names = [""; caster::NAMES_MOST];
+        let count = key::defines(bits, of.streams, &mut names);
         // the local caster template composed for the names of the bits and the whole key (`shader_key`, the
         // composer's link)
         self.keys.full(key).is_some_and(|full| {
