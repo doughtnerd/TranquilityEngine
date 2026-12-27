@@ -225,6 +225,14 @@ pub const DISPATCH_INDIRECT_BYTES: u64 = 12;
 /// dimension within this runs everywhere.
 pub const DISPATCH_GROUPS_MOST: u32 = 65_535;
 
+/// What a dynamic offset of a `SetBindGroup` is a multiple of where a device says no other: WebGPU's default
+/// `minUniformBufferOffsetAlignment` and `minStorageBufferOffsetAlignment`, which is also the largest value the
+/// specification lets a device state for either, so an offset that is a multiple of it is valid on every device.
+/// [`Caps`] carries neither limit (as it carries no workgroup limit: [`DISPATCH_GROUPS_MOST`]); this is the seam's one
+/// number for both. The spec runner refuses a stride that is not a multiple of it when a pass is declared
+/// (`render_core::graph::spec`), and the recording device refuses such an offset as a GPU would (`render_null`).
+pub const DYNAMIC_OFFSET_ALIGNMENT: u64 = 256;
+
 /// What a buffer is, as far as a copy, an indirect call or a readback cares: what each backend knows of its buffers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BufferShape {

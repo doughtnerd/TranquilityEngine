@@ -134,6 +134,18 @@ export class HostBuffers {
     return taken;
   }
 
+  /**
+   * `bytes` copied into the staging block: where they are in the module's memory, for a call of the module's that
+   * reads bytes there (the record of a host pass, `frame/hostPasses.ts`); 0 when the module refused the room, and for
+   * no bytes. The address holds until this object's next call. The block is this object's alone: a `buffer_stage`
+   * called by another would move it under the address kept here, which is why another's bytes go through this.
+   */
+  staged(bytes: Uint8Array): number {
+    if (bytes.byteLength === 0 || this.stage(bytes.byteLength) === 0) return 0;
+    this.bytes().set(bytes, this.stageAt);
+    return this.stageAt;
+  }
+
   /** The staging block with room for `length` bytes: its address, 0 when the module refused (the block before is kept). */
   private stage(length: number): number {
     if (length <= this.stageBytes) return this.stageAt;

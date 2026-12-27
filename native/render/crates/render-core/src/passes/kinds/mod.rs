@@ -99,6 +99,7 @@ use crate::pipeline::Pipelines;
 use crate::FrameContext;
 
 pub use data::DataLayout;
+pub use render_shader::frame::Shaders;
 pub use render_shader::kind::{Hook, Hooks};
 pub use tables::{CasterTables, Tables};
 
@@ -410,8 +411,44 @@ pub enum Call {
     },
 }
 
+/// The material's shader words (layout revision 12: `Material.shader`, `keywords`, `features` and revision 11's
+/// `shading_model`): what a draw's pipeline key holds of its material beyond the template's bits, word for word the
+/// composer's key (`render_shader::frame`, "A key's words"). The default is the built-in `lit` with nothing on:
+/// every row before revision 12, and the key every pass asked for then.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ShaderWords {
+    /// The material shader's keywords that are on: bit `i` its keyword `i`.
+    pub keywords: u64,
+    /// The frame's features the material turns on: bit `i` the frame's feature `i`.
+    pub features: u64,
+    /// The material's shader: 0 the built-in `lit`, else a registered shader's id ([`Kind::shaders`]).
+    pub shader: u32,
+    /// The shading models the draw shades, bit `id` (the composer's set): 0 the shader's own.
+    pub models: u8,
+}
+
+impl ShaderWords {
+    /// The words of a material row's columns: its `shader`, its `keywords` and `features` (two `u32` each, the low
+    /// word first) and its `shading_model` (a `render_abi::tables::shading_model` value). A model the composer has
+    /// (1 to 6) is that model's bit; the default (0) and a model that is no composer model (the impostor card's,
+    /// which is a kind's chunks, and any value past it) leave the shader's own.
+    pub fn of_material(shader: u32, keywords: [u32; 2], features: [u32; 2], shading_model: u8) -> Self {
+        let wide = |words: [u32; 2]| u64::from(words[0]) | u64::from(words[1]) << 32;
+        let models = match shading_model {
+            1..=6 => 1 << shading_model,
+            _ => 0,
+        };
+        ShaderWords {
+            keywords: wide(keywords),
+            features: wide(features),
+            shader,
+            models,
+        }
+    }
+}
+
 /// One draw, kind-neutral: what a pass needs to draw it and nothing of the kind that made it. Made with
-/// [`DrawRecord::mesh`] or [`DrawRecord::own`] and the `with_*` methods; plain data, 80 bytes.
+/// [`DrawRecord::mesh`] or [`DrawRecord::own`] and the `with_*` methods; plain data, 104 bytes.
 ///
 /// **Units and ids.** `mesh_row` is a row of the mesh table and `mesh_handle` its handle (index and generation);
 /// `material` a row of the material table (0: the default material; for a caster 0: drawn solid, else the cutout
@@ -423,6 +460,9 @@ pub struct DrawRecord {
     /// The sort key: unused by the opaque passes, which draw in the order records were given; CM5's sorted queues
     /// read it.
     pub sort: u64,
+    /// The material's shader words: in the pipeline's key, so the draw's module is its material's shader's
+    /// ([`Self::with_shader`]). The default: the built-in `lit`.
+    pub shader: ShaderWords,
     /// The mesh whose buffers the draw reads (vertex buffer 0 and the index buffer); row 0: the kind's own
     /// (`vertex`, `index`).
     pub mesh_row: u32,
@@ -565,6 +605,13 @@ impl DrawRecord {
     /// The material row, the template's variant bits and the raster bits.
     pub fn with_surface(mut self, material: u32, variant: u16, raster: u8) -> Self {
         (self.material, self.variant, self.raster) = (material, variant, raster);
+        self
+    }
+
+    /// The material's shader words ([`ShaderWords::of_material`] of the draw's material row; for a caster the row
+    /// it is cast with, whether or not it is drawn solid).
+    pub fn with_shader(mut self, shader: ShaderWords) -> Self {
+        self.shader = shader;
         self
     }
 
@@ -820,6 +867,15 @@ pub trait Kind {
         Hooks::NONE
     }
 
+    /// What the frame composes from beside the templates and the kinds' chunks, when this kind holds it: the
+    /// registered material shaders (a shader graph's, a shader asset's), the frame's features and the plugins' code
+    /// (`render_shader::frame::Shaders`). `None` (the default): this kind holds none. **One kind of a table
+    /// answers** (the first, [`Kinds::shaders`]): the lists are the frame's, append-only while it draws (a shader's
+    /// id and a feature's bit keep their meaning), and they are borrowed, so giving them allocates nothing.
+    fn shaders(&self) -> Option<Shaders<'_>> {
+        None
+    }
+
     /// The vertex buffer of the kind's own stream, for a draw with the stream mask `streams`.
     fn stream_layout(&self, _streams: u16) -> StreamLayout {
         StreamLayout::NONE
@@ -935,6 +991,11 @@ pub trait Kinds {
     fn caster_draws(&mut self, plan: &mut CasterPlan<'_>);
     /// The chunks of the kind whose key kind is `key` (the first in the table); none for a key kind no kind has.
     fn hooks(&self, key: u8) -> Hooks;
+    /// What the frame composes from beside the templates and the kinds' chunks ([`Kind::shaders`]): the first
+    /// kind's that holds any, else the built-in shaders alone. A draw whose material names a shader, a keyword or a
+    /// feature these do not hold has no module (`passes::shader_key`), so no pipeline: it is not drawn, and its key
+    /// is counted with the pipelines that failed.
+    fn shaders(&self) -> Shaders<'_>;
     /// That kind's stream layout.
     fn stream_layout(&self, key: u8, streams: u16) -> StreamLayout;
     /// Each kind's key kind and data layout ([`Kind::data_layout`]), in table order.
@@ -996,6 +1057,9 @@ impl Kinds for End {
     fn caster_draws(&mut self, _plan: &mut CasterPlan<'_>) {}
     fn hooks(&self, _key: u8) -> Hooks {
         Hooks::NONE
+    }
+    fn shaders(&self) -> Shaders<'_> {
+        Shaders::BUILTIN
     }
     fn stream_layout(&self, _key: u8, _streams: u16) -> StreamLayout {
         StreamLayout::NONE
@@ -1116,6 +1180,12 @@ impl<K: Kind, Rest: Kinds> Kinds for And<K, Rest> {
             self.0.hooks()
         } else {
             self.1.hooks(key)
+        }
+    }
+    fn shaders(&self) -> Shaders<'_> {
+        match self.0.shaders() {
+            Some(shaders) => shaders,
+            None => self.1.shaders(),
         }
     }
     fn stream_layout(&self, key: u8, streams: u16) -> StreamLayout {

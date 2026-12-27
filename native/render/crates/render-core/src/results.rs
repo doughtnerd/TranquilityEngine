@@ -278,6 +278,8 @@ fn ring_bytes(asked: u32, default: u32) -> u32 {
 pub struct Results {
     results: Ring,
     errors: Ring,
+    /// Errors reported since the core started, kept or lost (`Diagnostics.errors_reported`); wraps.
+    errors_reported: u32,
 }
 
 impl Default for Results {
@@ -294,6 +296,7 @@ impl Results {
         Results {
             results: Ring::new(ring_bytes(config.result_ring_bytes, RESULT_RING_BYTES)),
             errors: Ring::new(ring_bytes(config.error_ring_bytes, ERROR_RING_BYTES)),
+            errors_reported: 0,
         }
     }
 
@@ -305,8 +308,10 @@ impl Results {
     }
 
     /// Appends `error` to the error ring, which is never overwritten: when it is full the error is counted lost and
-    /// false is returned. Allocates nothing.
+    /// false is returned. Either way it is counted reported (`Diagnostics.errors_reported`, layout revision 12): the
+    /// host shows a code once and reads there how many errors there were. Allocates nothing.
     pub fn push_error(&mut self, error: &Error) -> bool {
+        self.errors_reported = self.errors_reported.wrapping_add(1);
         self.errors.push(error, false)
     }
 
@@ -362,6 +367,8 @@ pub fn errors_ack(state: &mut Results, count: u32) {
 ///   gives them (the cascade pass's pipelines, as the last `execute` or `execute_seam` found them; layout revision 6,
 ///   task B1: before it these were left at zero);
 /// - `results_lost`, `errors_lost`: each ring's `lost`;
+/// - `errors_reported` (layout revision 12): every error [`Results::push_error`] was given since the core started,
+///   kept in the ring or lost;
 /// - `packets_dropped` (layout revision 6, task B17): packets `packet_apply` refused whole, and two for each
 ///   `packet_merge` that could not be made (`scene::packet`'s doc says exactly when);
 /// - `packets_merged` (layout revision 6, task B17): unread packets `packet_merge` folded into a later one;
@@ -414,6 +421,8 @@ pub fn diagnostics(core: &mut Core, out: &mut [u8]) -> u32 {
         pipelines_failed,
         results_lost: rings.results.lost,
         errors_lost: rings.errors.lost,
+        // layout revision 12: every error reported since start, in the ring or lost
+        errors_reported: rings.errors_reported,
         packets_dropped: packets.dropped,
         packets_merged: packets.merged,
         // The hand-overs since `frame_begin` and the rows the last group call left to the host (C2, R63).

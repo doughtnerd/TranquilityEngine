@@ -1888,6 +1888,7 @@ mod tests {
         let kind = super::Of {
             kind: 4,
             streams: 8,
+            ..super::Of::default()
         };
         let other = key_of(&mut table, most, bits, kind).unwrap();
         assert!(other != key);

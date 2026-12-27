@@ -273,7 +273,10 @@ const FIELDS: &[Field] = &[
     (11, &Diagnostics::DESC, "crowd_instances", U32, 1, 220),
     (11, &Diagnostics::DESC, "terrain_patches", U32, 1, 224),
     (11, &Diagnostics::DESC, "terrain_tiles", U32, 1, 228),
-    (11, &Diagnostics::DESC, "reserved_kinds", U32, 4, 232),
+    // revision 11's four reserved words, 232 to 247: revision 12 named them and appended four more
+    // (revision12_additions.rs)
+    (11, &Diagnostics::DESC, "errors_reported", U32, 1, 232),
+    (11, &Diagnostics::DESC, "host_refusals", U32, 1, 244),
     (12, &Capacities::DESC, "skin_instances", U32, 1, 96),
     (12, &Capacities::DESC, "morph_weights", U32, 1, 100),
     (12, &Capacities::DESC, "static_blocks", U32, 1, 104),
@@ -290,7 +293,8 @@ const FIELDS: &[Field] = &[
     (13, &FrameSettings::DESC, "terrain_patch_count", U32, 1, 304),
     (6, &FrameSettings::DESC, "detail_wind", F32, 4, 308),
     (6, &FrameSettings::DESC, "detail_pulse", F32, 1, 324),
-    (13, &FrameSettings::DESC, "reserved", U32, 47, 328),
+    // revision 12 took two more of the reserved words (revision12_additions.rs)
+    (13, &FrameSettings::DESC, "reserved", U32, 45, 336),
 ];
 
 /// Every constant revision 11 added: number, name, value.
@@ -400,7 +404,9 @@ fn every_new_column_is_where_revision_11_put_it() {
     // the old tables' new columns are their last, after the columns of revisions 1 to 10
     assert_eq!(Mesh::DESC.columns.len(), 20);
     assert_eq!(Mesh::DESC.columns[15].name, "cpu_geom_len");
-    assert_eq!(Material::DESC.columns.len(), 26);
+    // (revision 12 appended the material's six after them, filling the table: revision12_additions.rs)
+    assert_eq!(Material::DESC.columns.len(), 26 + 6);
+    assert_eq!(Material::DESC.columns[25].name, "shading_params");
     assert_eq!(Material::DESC.columns[23].name, "uv_rotation");
     assert_eq!(Batch::DESC.columns.len(), 10);
     assert_eq!(Batch::DESC.columns[8].name, "material_count");
@@ -553,16 +559,20 @@ fn every_new_record_field_is_at_its_offset() {
 #[test]
 fn the_records_grow_at_their_ends_and_frame_settings_keep_their_stride() {
     // #11 and #12 appended: Diagnostics from 200 bytes to 248, Capacities from 96 to 140; #6 and #13 took eight of
-    // the settings' reserved words, so the payload is still 512 bytes
-    assert_eq!(Diagnostics::STRIDE, 248);
+    // the settings' reserved words, so the payload is still 512 bytes (revision 12 appended four words to
+    // Diagnostics: revision12_additions.rs)
+    assert_eq!(Diagnostics::STRIDE, 248 + 16);
     assert_eq!(Capacities::STRIDE, 140);
     assert_eq!(FrameSettings::STRIDE, 520);
     let defines = c_defines();
-    assert_eq!(c_check::value(&defines, "RENDER_DIAGNOSTICS_STRIDE"), 248);
+    assert_eq!(
+        c_check::value(&defines, "RENDER_DIAGNOSTICS_STRIDE"),
+        248 + 16
+    );
     assert_eq!(c_check::value(&defines, "RENDER_CAPACITIES_STRIDE"), 140);
     assert_eq!(Diagnostics::DESC.fields.last(), Some(&"reserved_kinds"));
     assert_eq!(Capacities::DESC.fields.last(), Some(&"lightmaps"));
-    assert_eq!(328 + 47 * 4, 4 + 512);
+    assert_eq!(336 + 45 * 4, 4 + 512);
     // the fields before them stand where revision 10 left them
     let at = |d: &myco_wire::RecordDesc, name: &str| {
         d.offset(d.fields.iter().position(|f| *f == name).unwrap())
@@ -583,7 +593,7 @@ fn the_records_grow_at_their_ends_and_frame_settings_keep_their_stride() {
         ..Diagnostics::default()
     };
     let bytes = diagnostics.encode();
-    assert_eq!(bytes.len(), 248);
+    assert_eq!(bytes.len(), 248 + 16);
     for (k, at) in (200..232).step_by(4).enumerate() {
         assert_eq!(&bytes[at..at + 4], &(k as u32 + 1).to_le_bytes(), "byte {at}");
     }
@@ -614,7 +624,7 @@ fn the_records_grow_at_their_ends_and_frame_settings_keep_their_stride() {
     assert_eq!(FrameSettings::decode(&bytes), Ok(settings));
     // every new field defaults to 0: what today's frame does
     assert_eq!(Capacities::default().encode()[96..], [0; 44]);
-    assert_eq!(Diagnostics::default().encode()[200..], [0; 48]);
+    assert_eq!(Diagnostics::default().encode()[200..248], [0; 48]);
 }
 
 #[test]

@@ -16,11 +16,14 @@
  * - **The quad, decal and dynamic-mesh services** (2D batches, decal volumes, ribbons): what a feature makes with them
  *   draws nothing yet; the first one made warns with the feature's own name (its registration's spec: `tilemaps`,
  *   `lines`, `decals`, `lights2dVolumes`, `skinnedSprites`), which the table names with its task.
- * - **Drawables, meshes, materials, textures, passes, shader slots, the screen layer**: no plugin reaches these directly
+ * - **Drawables, meshes, materials, textures, shader slots, the screen layer**: no plugin reaches these directly
  *   today (only Babylon's own drawers do, and those have no core half yet); each answers a handle of this host's own, so
  *   a caller can hold and free it, and the first use warns with the service's row (`featureDrawables`, ...). The core's
  *   rows for them are F3's (drawables and mesh bytes, `frame/worldRows.ts`, `meshBytes.ts`) and C15's host half
  *   (material rows and textures, `frame/materialRows.ts`), which take these members over.
+ * - **Passes** ({@link CoreRenderHost.passes}): a kernel or a full-screen draw a feature declares as a `PassSpec` runs
+ *   inside the core frame (`hostPasses.ts`, over task D8a's runner); what a spec asks that a host pass is not is
+ *   refused by name, and a core frame drawn in a worker refuses every pass until task W12b.
  * - **The lighting rig**: what features contribute is kept ({@link CoreRenderHost.contributed}) for the rig's writer
  *   (task F4) to read; **assets** ({@link CoreRenderHost.assets}) are the core's mesh and texture uploads, one per host,
  *   whose memory report is the surface's diagnostics' (`Assets.memory()`, `render/core/assets.ts`); the row writers
@@ -40,9 +43,8 @@ import { Camera } from "../../camera";
 import { Environment } from "../../components";
 import type { DecalBatch, DecalHost, DecalLook } from "../../decals";
 import type { DynamicMesh, DynamicMeshHost } from "../../dynamicMeshes";
-import type { DrawableId, Handle, MaterialId, MeshId, PassId, TextureId } from "../../feature/ids";
+import type { DrawableId, Handle, MaterialId, MeshId, TextureId } from "../../feature/ids";
 import type { BuiltinFeatureKey, BuiltinFeatures, RenderFeature, RenderHost, WarmItem } from "../../feature/host";
-import type { PassHost } from "../../feature/passes";
 import type { DrawableHost, LightDesc, LightingContribution, LightingHost, MaterialHost, MeshHost, ProbeLookup, ScreenLayersHook, TextureHost } from "../../feature/services";
 import type { SlotRegistry } from "../../feature/slots";
 import type { QuadBatch, QuadBatchHost } from "../../quadBatches";
@@ -52,6 +54,7 @@ import { GAME_POLICY, type RenderPolicy } from "../../renderPolicy";
 import { Assets, type AssetMemory } from "../assets";
 import type { CoreHost } from "../CoreHost";
 import type { CannotDraw } from "./cannotDraw";
+import { HostPasses } from "./hostPasses";
 
 /** What the core's render host is made from: the surface's core and the surface's own answers. */
 export interface CoreRenderHostParts {
@@ -136,7 +139,12 @@ export class CoreRenderHost implements RenderHost {
   readonly meshes: MeshHost;
   readonly materials: MaterialHost;
   readonly textures: TextureHost;
-  readonly passes: PassHost;
+  /**
+   * The passes a feature declares as data (`hostPasses.ts`, the design's `PassHost`): each runs inside the core
+   * frame, with its buffers by name, and is declared again on a replaced device. Beyond `PassHost`'s two calls it
+   * answers whether a pass ran, frees one, and gives a named buffer's handle.
+   */
+  readonly passes: HostPasses;
   readonly lighting: LightingHost;
   readonly slots: SlotRegistry;
   readonly probes: ProbeLookup = { any: false, version: 0, lookup: () => null, reflected: nothing };
@@ -176,7 +184,10 @@ export class CoreRenderHost implements RenderHost {
     this.meshes = { create: () => (said.warnOnce("featureMeshes"), handles.next<MeshId>()), update: nothing, free: nothing };
     this.materials = { resolve: () => (said.warnOnce("featureMaterials"), handles.next<MaterialId>()), setValue: nothing, setTexture: nothing };
     this.textures = { create: () => (said.warnOnce("featureTextures"), handles.next<TextureId>()), upload: nothing, free: nothing };
-    this.passes = { declare: () => (said.warnOnce("featurePasses"), handles.next<PassId>()), setEnabled: nothing };
+    this.passes = new HostPasses(
+      () => parts.core,
+      (key, message) => this.warnOnce(key, message),
+    );
     this.slots = { register: () => (said.warnOnce("shaderSlots"), nothing) };
     const contributed = this.contributed;
     this.lighting = {
@@ -301,8 +312,12 @@ export class CoreRenderHost implements RenderHost {
   /** A component a feature built from this host owned was destroyed (the surface's `release`): nothing is held for it. */
   release(_component: Component): void {}
 
-  /** The surface is disposed: what the assets still name is forgotten (the core that held their bytes goes with it). */
+  /**
+   * The surface is disposed: the passes declared here are ended and their buffers freed, and what the assets still
+   * name is forgotten (the core that held their bytes goes with it).
+   */
   dispose(): void {
+    this.passes.dispose();
     this.assets.meshes.forget();
   }
 

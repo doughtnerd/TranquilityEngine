@@ -79,8 +79,8 @@
 //! - dynamic offsets (CM3 wave 1's review): a `SetBindGroup` in a render or a compute pass is refused
 //!   ([`DeviceError::BadDescriptor`]) as WebGPU refuses it: a number of offsets other than the group's layout has
 //!   bindings with a dynamic offset, an offset that is not a multiple of [`DYNAMIC_OFFSET_ALIGNMENT`] (WebGPU's
-//!   default `minUniformBufferOffsetAlignment` and `minStorageBufferOffsetAlignment`, which the device seam does not
-//!   carry), or a binding's offset plus its size past its buffer's end. The offsets go to the bindings in binding
+//!   default `minUniformBufferOffsetAlignment` and `minStorageBufferOffsetAlignment`, the device seam's constant
+//!   `render_device::DYNAMIC_OFFSET_ALIGNMENT`), or a binding's offset plus its size past its buffer's end. The offsets go to the bindings in binding
 //!   order, as WebGPU gives them.
 //!
 //! What it does not: it keeps no texture contents, and no buffer's but those above; it checks no descriptor but a
@@ -127,9 +127,9 @@ pub const TIMESTAMP_LATENCY: u32 = 2;
 pub const READBACK_LATENCY: u32 = 2;
 /// Where this device's clock starts, so a pass's begin is never 0 (which reads as "never ran").
 const CLOCK_START: u64 = 1_000_000;
-/// What a dynamic offset is a multiple of: WebGPU's default `minUniformBufferOffsetAlignment` and
-/// `minStorageBufferOffsetAlignment` (the largest a device may state), as the device seam carries neither.
-pub const DYNAMIC_OFFSET_ALIGNMENT: u64 = 256;
+/// What a dynamic offset is a multiple of: the device seam's constant (WebGPU's default
+/// `minUniformBufferOffsetAlignment` and `minStorageBufferOffsetAlignment`, the largest a device may state).
+pub use render_device::DYNAMIC_OFFSET_ALIGNMENT;
 
 /// How many devices have been made: the next one's [`Device::epoch`] is one more.
 static EPOCHS: AtomicU32 = AtomicU32::new(0);

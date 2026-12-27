@@ -102,6 +102,7 @@ fn frame(scene: &mut Scene, kinds: &mut Table, data: BufferId) -> DrawLog {
         7 if !data.is_null() => Given {
             buffer: data,
             generation: 1,
+            size: 256,
         },
         _ => Given::default(),
     });
@@ -346,6 +347,7 @@ fn the_frame_with_host_passes_is_the_engine_s_frame_with_them_added() {
             passes.give(|_| Given {
                 buffer: data,
                 generation: 1,
+                size: 256,
             });
             scene.device.inner.take_log();
             scene.begin_moved();
@@ -387,6 +389,7 @@ fn a_draw_over_the_finished_frame_waits_while_no_pass_finishes_one() {
         passes.give(|_| Given {
             buffer: data,
             generation: 1,
+            size: 256,
         });
         scene.device.inner.take_log();
         scene.begin_moved();

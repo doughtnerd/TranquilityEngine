@@ -19,7 +19,8 @@
  *    what the writer resolved (filled in `out` before the call). It must answer the same for the same source and
  *    surface until its `version` moves: the World's rows key their runs by it.
  * 4. **The surface columns.** {@link MaterialResolver.write} is called with `out` filled as the writer would write the
- *    row (the built-in surface, the slot overrides applied, `shadingModel` from the shader, `shadingParams` zero) and
+ *    row (the built-in surface, the slot overrides applied, `shadingModel` from the shader, `shadingParams` zero,
+ *    revision 12's shader words, values and further textures zero: the built-in `lit`) and
  *    sets what its kind holds. Textures are taken through `textures.take`, one a slot (`MATERIAL_TEXTURE_*`): the row
  *    then holds that texture and gives it back when it is rewritten or freed; a slot not taken holds what the writer
  *    took for it. It returns true while a texture it named has no handle yet (0): the row is written again when the
@@ -80,17 +81,48 @@ export interface MaterialSource {
   readonly slotValues: ReadonlyMap<string, MaterialPropertyValue> | null;
 }
 
-/** A material row's columns as a resolver sets them: the surface columns and revision 11's shading model. */
+/**
+ * A material row's columns as a resolver sets them: the surface columns, revision 11's shading model, and revision
+ * 12's words of the row's pipelines (CM3 seam S0g). The core draws a row with the shader its `shader`, `keywords`,
+ * `features` and `shadingModel` compose, in all four passes: a shader, a keyword or a feature nobody registered with
+ * the core has no pipeline, and the row's draws are skipped and counted.
+ */
 export interface MaterialColumns extends MaterialSurface {
   /** One of `SHADING_MODEL_*` (revision 11). */
   shadingModel: number;
   /** The shading model's two vec4 of values (revision 11's `shading_params`); zero unless set. */
   readonly shadingParams: Float32Array;
+  /**
+   * The material's shader (revision 12's `shader`): 0, the built-in `lit`, unless set; from 9 on the id a shader
+   * graph or a shader asset was registered with (tasks D6, D22).
+   */
+  shader: number;
+  /** The shader's keywords the material turns on (revision 12's `keywords`): 64 bits, the low word first, bit `i` the shader's keyword `i`; zero unless set. */
+  readonly keywords: Uint32Array;
+  /** The frame's features the material turns on (revision 12's `features`; task D5a): 64 bits, the low word first; zero unless set. */
+  readonly features: Uint32Array;
+  /**
+   * Where the material's own values are (revision 12's `values`; reserved for task D6, the first with such a block):
+   * a host buffer's handle, the byte offset of this material's block, its bytes, and a word that stays zero. Zero
+   * unless set.
+   */
+  readonly values: Uint32Array;
+  /**
+   * The textures beyond the surface's four (revision 12's `textures`): slot `MATERIAL_TEXTURE_OCCLUSION` (4) and the
+   * seven after it, at lanes 0 to 7. Set through `textures.take`, which holds each for the row; read-only here.
+   */
+  readonly textures: Uint32Array;
+  /** The samplers of `textures` (revision 12's `texture_samplers`): `MATERIAL_SAMPLER` bits, four a texture, slot `4 + t` at bits `4t`; 0 unless set. */
+  textureSamplers: number;
 }
 
 /** How a resolver takes the textures a row reads (see the header, point 4). */
 export interface MaterialResolverTextures {
-  /** The core's `TextureId` of `texture` read as `usage`, held by the row in slot `slot` (`MATERIAL_TEXTURE_*`); 0 while it has none. */
+  /**
+   * The core's `TextureId` of `texture` read as `usage`, held by the row in slot `slot`: one of the surface's four
+   * (`MATERIAL_TEXTURE_*`, 0 to 3) or of revision 12's eight more (4, `MATERIAL_TEXTURE_OCCLUSION`, to 11). 0 while
+   * it has none, and for a slot a row does not have.
+   */
   take(slot: number, texture: MaterialTextureRef, usage: TextureUsage): number;
 }
 

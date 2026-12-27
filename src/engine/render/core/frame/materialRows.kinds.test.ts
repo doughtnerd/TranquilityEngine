@@ -23,6 +23,7 @@ import {
   MATERIAL_SURFACE_OPAQUE,
   MATERIAL_SURFACE_TRANSPARENT,
   MATERIAL_TEXTURE_BASE_COLOR,
+  MATERIAL_TEXTURE_OCCLUSION,
   SHADING_MODEL_DEFAULT,
   SHADING_MODEL_EYE,
   SHADING_MODEL_HAIR,
@@ -224,6 +225,13 @@ function columns(handle: number) {
     alphaCutoff: t.alphaCutoff[row]!,
     shadingModel: t.shadingModel[row]!,
     shadingParams: Array.from(t.shadingParams.subarray(row * 8, row * 8 + 8)),
+    // layout revision 12 (seam S0g)
+    shader: t.shader[row]!,
+    keywords: Array.from(t.keywords.subarray(row * 2, row * 2 + 2)),
+    features: Array.from(t.features.subarray(row * 2, row * 2 + 2)),
+    values: Array.from(t.values.subarray(row * 4, row * 4 + 4)),
+    moreTextures: Array.from(t.textures.subarray(row * 8, row * 8 + 8)),
+    textureSamplers: t.textureSamplers[row]!,
   };
 }
 
@@ -573,7 +581,15 @@ describe("the core frame's material rows, every kind the library resolves (task 
           (out.baseColor as Float32Array).set([1, 0, 0, 1]);
           out.shadingModel = SHADING_MODEL_SKIN;
           out.shadingParams[0] = typeof source.values?.glow === "number" ? source.values.glow : -1;
-          return textures.take(MATERIAL_TEXTURE_BASE_COLOR, "t/graph.png", "color") === 0;
+          // revision 12: the shader it registered, two of its keywords, a feature, its values' block, an occlusion map
+          out.shader = 9;
+          out.keywords.set([0b101, 0x8000_0000]);
+          out.features.set([0b10, 1]);
+          out.values.set([3, 512, 64, 0]);
+          out.textureSamplers = 0x21;
+          expect(textures.take(MATERIAL_TEXTURE_OCCLUSION + 8, "t/none.png", "data")).toBe(0); // a row has twelve slots
+          const occlusion = textures.take(MATERIAL_TEXTURE_OCCLUSION, "t/orm.png", "data") === 0;
+          return textures.take(MATERIAL_TEXTURE_BASE_COLOR, "t/graph.png", "color") === 0 || occlusion;
         },
       };
     }
@@ -601,11 +617,22 @@ describe("the core frame's material rows, every kind the library resolves (task 
       expect(c.shadingModel).toBe(SHADING_MODEL_SKIN);
       expect(c.shadingParams[0]).toBe(5);
       expect(c.textures[0]).toBe(0); // not loaded yet: the row waits
+      // revision 12's columns as the resolver set them
+      expect([c.shader, c.keywords, c.features, c.values, c.textureSamplers]).toEqual([9, [0b101, 0x8000_0000], [0b10, 1], [3, 512, 64, 0], 0x21]);
+      expect(c.moreTextures).toEqual([0, 0, 0, 0, 0, 0, 0, 0]);
       textures.load("t/graph.png", 77);
       frames(s, world, 1);
       expect(columns(g.handle).textures[0]).toBe(77);
+      expect(columns(g.handle).moreTextures[0]).toBe(0); // the occlusion map still on its way: the row still waits
+      textures.load("t/orm.png", 78);
+      frames(s, world, 1);
+      expect(columns(g.handle).moreTextures).toEqual([78, 0, 0, 0, 0, 0, 0, 0]);
+      expect([...textures.refs.keys()].sort()).toEqual(["t/graph.png:color", "t/orm.png:data"]);
       expect(resolver.seen.every((src) => src.kind === "graph" && src.graph === "g/water.shadergraph.json")).toBe(true);
       near(columns(lit.handle).baseColor, [0, 1, 0, 1]); // not claimed: the writer's own
+      // and a row no resolver draws holds the built-in `lit`, no keyword, no feature, no values, no further texture
+      const own = columns(lit.handle);
+      expect([own.shader, own.keywords, own.features, own.values, own.moreTextures, own.textureSamplers]).toEqual([0, [0, 0], [0, 0], [0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0], 0]);
       expect(said().filter((l) => l.includes("shader graph materials"))).toEqual([]);
 
       // a resolver's version moving asks it again
@@ -620,7 +647,8 @@ describe("the core frame's material rows, every kind the library resolves (task 
       near(d.baseColor, [1, 1, 1, 1]); // the default surface again
       expect(d.surface).toBe(MATERIAL_SURFACE_OPAQUE);
       expect(d.shadingModel).toBe(SHADING_MODEL_DEFAULT);
-      expect([...textures.refs.keys()]).toEqual([]); // the resolver's texture given back
+      expect([d.shader, d.keywords, d.features, d.values, d.moreTextures, d.textureSamplers]).toEqual([0, [0, 0], [0, 0], [0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0], 0]);
+      expect([...textures.refs.keys()]).toEqual([]); // the resolver's textures given back, the occlusion map's too
       expect(said().filter((l) => l.includes("shader graph materials"))).toHaveLength(1);
     });
   });

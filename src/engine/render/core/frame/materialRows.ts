@@ -305,8 +305,17 @@ interface Row {
 }
 
 const TEXTURE_SLOTS = [MATERIAL_TEXTURE_BASE_COLOR, MATERIAL_TEXTURE_NORMAL, MATERIAL_TEXTURE_METAL_ROUGH, MATERIAL_TEXTURE_EMISSIVE] as const;
-/** How each texture slot is read: colour or data. */
-const USAGE: readonly TextureUsage[] = ["color", "data", "data", "color"];
+/** The surface's own texture slots: the four this file fills. */
+const OWN_SLOTS = TEXTURE_SLOTS.length;
+/**
+ * The texture slots a row holds: the surface's four, then layout revision 12's `Material.textures` (slot
+ * `MATERIAL_TEXTURE_OCCLUSION`, 4, and the seven after it), which only a resolver takes.
+ */
+const SLOTS = OWN_SLOTS + MATERIAL.columns[MATERIAL.column.textures]!.lanes;
+/** How each texture slot is read, until a resolver takes it another way: colour or data. */
+const USAGE: readonly TextureUsage[] = Array.from({ length: SLOTS }, (_, t): TextureUsage => (t === 0 || t === 3 ? "color" : "data"));
+/** A row's slots, none taken. */
+const noTextures = (): (MaterialTextureRef | null)[] => new Array<MaterialTextureRef | null>(SLOTS).fill(null);
 
 /** Babylon's `toLinearSpace`: a 2.2 power (`linearColor.ts` 27). */
 const linear = (c: number): number => Math.pow(c, 2.2);
@@ -440,10 +449,16 @@ class MaterialRows implements RowWriter, MaterialRuns {
     uvRotation: 0,
     shadingModel: 0,
     shadingParams: new Float32Array(8),
+    shader: 0,
+    keywords: new Uint32Array(2),
+    features: new Uint32Array(2),
+    values: new Uint32Array(4),
+    textures: new Uint32Array(SLOTS - OWN_SLOTS),
+    textureSamplers: 0,
   };
   /** The textures the row being written takes, one a slot (null: none), and how each is read: its `held` once written. */
-  private readonly taking: (MaterialTextureRef | null)[] = [null, null, null, null];
-  private readonly takingUsage: TextureUsage[] = ["color", "data", "data", "color"];
+  private readonly taking: (MaterialTextureRef | null)[] = noTextures();
+  private readonly takingUsage: TextureUsage[] = USAGE.slice();
   /** Whether a texture the row being written takes has no handle yet. */
   private takingWaits = false;
   private readonly defaults = defaultMaterialSettings();
@@ -455,7 +470,8 @@ class MaterialRows implements RowWriter, MaterialRuns {
   /** The textures a resolver takes, into the row being written. */
   private readonly take: MaterialResolverTextures = {
     take: (slot, texture, usage) => {
-      const t = TEXTURE_SLOTS.indexOf(slot as (typeof TEXTURE_SLOTS)[number]);
+      // a slot is its own number: the surface's four, then revision 12's eight more
+      const t = Number.isInteger(slot) && slot >= 0 && slot < SLOTS ? slot : -1;
       if (t < 0) return 0;
       const id = this.textures.textureId(texture, usage);
       const before = this.taking[t]!;
@@ -534,8 +550,8 @@ class MaterialRows implements RowWriter, MaterialRuns {
         surface: surfaces[j]!,
         entry: this.entryOfKey(paths[j] ?? ""),
         waiting: false,
-        held: [null, null, null, null],
-        heldUsage: ["color", "data", "data", "color"],
+        held: noTextures(),
+        heldUsage: USAGE.slice(),
         kind: 0,
         flags: 0,
         cutoff: 0,
@@ -956,6 +972,14 @@ class MaterialRows implements RowWriter, MaterialRuns {
     const wasWaiting = row.waiting;
     this.takingWaits = false;
     out.shadingParams.fill(0);
+    // Revision 12's words of the row's pipelines, its values and its further textures: the built-in `lit`, none,
+    // until a resolver sets them (D6, D5a, D22; the occlusion map, D24b).
+    out.shader = 0;
+    out.keywords.fill(0);
+    out.features.fill(0);
+    out.values.fill(0);
+    out.textures.fill(0);
+    out.textureSamplers = 0;
     if (entry === null || entry.kind === "surface") this.fromSurface(surface, resolver !== null);
     else if (entry.kind === "graph") {
       if (resolver === null) said.warnOnce("graphMaterials");
@@ -976,7 +1000,7 @@ class MaterialRows implements RowWriter, MaterialRuns {
     if (waiting !== wasWaiting) this.waiting += waiting ? 1 : -1;
     // The new references are taken (above); the old ones are given back now, so a texture both hold is never freed.
     const held = row.held, taking = this.taking;
-    for (let t = 0; t < 4; t++) {
+    for (let t = 0; t < SLOTS; t++) {
       const old = held[t]!;
       if (old !== null) this.textures.release(old, row.heldUsage[t]!);
       held[t] = taking[t]!;
@@ -986,19 +1010,26 @@ class MaterialRows implements RowWriter, MaterialRuns {
     }
     const host = this.context.host;
     host.meshes.writeMaterialSurface(row.handle, out);
-    // Revision 11's shading model: its columns, on the row the write just marked (`MeshWriter` writes the rest).
+    // Revision 11's shading model and revision 12's columns, on the row the write just marked (`MeshWriter` writes
+    // the rest).
     const at = host.meshes.rowOf(row.handle);
     if (at !== 0) {
       const t = host.table(MATERIAL);
       t.shadingModel[at] = out.shadingModel;
       t.shadingParams.set(out.shadingParams, at * 8);
+      t.shader[at] = out.shader;
+      t.keywords.set(out.keywords, at * 2);
+      t.features.set(out.features, at * 2);
+      t.values.set(out.values, at * 4);
+      t.textures.set(out.textures, at * out.textures.length);
+      t.textureSamplers[at] = out.textureSamplers;
     }
   }
 
   /** Gives back every texture reference `row` holds. */
   private releaseHeld(row: Row): void {
     const held = row.held;
-    for (let t = 0; t < 4; t++) {
+    for (let t = 0; t < SLOTS; t++) {
       const old = held[t]!;
       if (old !== null) this.textures.release(old, row.heldUsage[t]!);
       held[t] = null;
@@ -1164,7 +1195,8 @@ class MaterialRows implements RowWriter, MaterialRuns {
     if (t === 0) out.baseColorTexture = id;
     else if (t === 1) out.normalTexture = id;
     else if (t === 2) out.metalRoughTexture = id;
-    else out.emissiveTexture = id;
+    else if (t === 3) out.emissiveTexture = id;
+    else out.textures[t - OWN_SLOTS] = id;
   }
 
   /** Forgets `row` (its handle is freed by its maker). */

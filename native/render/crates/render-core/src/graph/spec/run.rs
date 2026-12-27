@@ -47,11 +47,14 @@ use crate::passes::{self, CoreFrame};
 use crate::pipeline::{keys, NO_SLOT};
 
 /// A buffer a kind gives a spec ([`Source::Given`]): its id, and a number that steps whenever the id names another
-/// buffer (the bind-group cache's generation; a pooled buffer's is `PooledBuffer::generation`).
+/// buffer (the bind-group cache's generation; a pooled buffer's is `PooledBuffer::generation`), and the bytes it
+/// holds, by which the run checks what the spec binds of it as it checks a graph buffer ([`Refusal::Short`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Given {
     pub buffer: BufferId,
     pub generation: u32,
+    /// The buffer's bytes.
+    pub size: u64,
 }
 
 /// One repetition of a spec's steps in a frame: a view, usually (R112). Repetition `n` binds its bindings' bytes from
@@ -367,44 +370,60 @@ fn push_offsets(spec: &PassSpec<'_>, index: usize, offsets: &mut Vec<u32>) -> Op
     Some(first as u32)
 }
 
-/// The first binding with a stride whose graph buffer holds fewer bytes than repetition `index` reads from it
-/// (`index × stride + size`), as [`Refusal::Short`]; `None` when every one holds them. A buffer the kind gives is not
-/// checked here: its bytes are the kind's (the module's notes of [`super`]).
+/// The first binding whose buffer holds fewer bytes than repetition `index` reads from it, as [`Refusal::Short`];
+/// `None` when every one holds them. A binding with a stride reads `index × stride + size` bytes of a graph buffer
+/// or of a buffer the kind gives; a binding of a stated size and no stride is checked against a given buffer's bytes
+/// too (the graph sizes its own buffers by their declarations). The module's notes of [`super`].
 fn short(
     spec: &PassSpec<'_>,
     targets: &PassTargets<'_>,
     repeat: &Repeat,
+    given: &[Given; GIVEN_MOST],
     index: usize,
 ) -> Option<Refusal> {
-    for binding in spec.bindings.iter().filter(|b| b.stride != 0) {
-        let (name, view) = match binding.source {
-            Source::Graph(name) => (name, 0),
-            Source::GraphOfView(name) => (name, repeat.view),
-            Source::Given(_) => continue,
-        };
-        let Some(access) = access_of(binding.bind) else {
-            continue;
-        };
-        let of = |view: u16| {
-            targets
-                .buffers
-                .iter()
-                .find(|used| used.name == name && used.access == access && used.view == view)
-        };
-        let Some(used) = of(view).or_else(|| of(0)) else {
-            continue; // not there: the bind group waits for it
+    for binding in spec.bindings.iter().filter(|b| b.bind.is_buffer()) {
+        let held = match binding.source {
+            Source::Given(at) => {
+                let Some(given) = given.get(usize::from(at)).filter(|g| !g.buffer.is_null())
+                else {
+                    continue; // not there: the bind group waits for it
+                };
+                if binding.size == 0 {
+                    continue; // the whole buffer
+                }
+                given.size
+            }
+            Source::Graph(_) | Source::GraphOfView(_) if binding.stride == 0 => continue,
+            Source::Graph(name) | Source::GraphOfView(name) => {
+                let view = match binding.source {
+                    Source::GraphOfView(_) => repeat.view,
+                    _ => 0,
+                };
+                let Some(access) = access_of(binding.bind) else {
+                    continue;
+                };
+                let of = |view: u16| {
+                    targets.buffers.iter().find(|used| {
+                        used.name == name && used.access == access && used.view == view
+                    })
+                };
+                let Some(used) = of(view).or_else(|| of(0)) else {
+                    continue; // not there: the bind group waits for it
+                };
+                used.size
+            }
         };
         let needed = binding
             .stride
             .checked_mul(index as u64)
             .and_then(|start| start.checked_add(binding.size))
             .unwrap_or(u64::MAX);
-        if needed > used.size {
+        if needed > held {
             return Some(Refusal::Short {
                 pass: spec.name,
                 binding: binding.binding,
                 needed,
-                size: used.size,
+                size: held,
             });
         }
     }
@@ -830,7 +849,7 @@ impl SpecRun {
                 self.stats.repeats_dropped += 1;
                 break;
             }
-            if let Some(refusal) = short(spec, &targets, repeat, index) {
+            if let Some(refusal) = short(spec, &targets, repeat, &self.given, index) {
                 self.refusal = Some(refusal);
                 self.stats.buffers_short += 1;
                 return false;
@@ -935,7 +954,7 @@ impl SpecRun {
                 self.stats.repeats_dropped += 1;
                 break;
             }
-            if let Some(refusal) = short(spec, &targets, repeat, index) {
+            if let Some(refusal) = short(spec, &targets, repeat, &self.given, index) {
                 self.refusal = Some(refusal);
                 self.stats.buffers_short += 1;
                 return false;

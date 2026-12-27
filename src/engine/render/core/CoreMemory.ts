@@ -110,10 +110,27 @@ export interface BufferCalls {
 }
 
 /**
+ * The host's passes (CM3 task D8a; `render-wasm/src/exports/passes.rs`, which gives each call's contract), with their
+ * arguments named. The record `pass_declare` reads is the layout's (`PASS_RECORD_*`, layout revision 12).
+ * `frame/hostPasses.ts` is their caller. Absent from the page-side module of the worker build (it has no device).
+ */
+export interface PassCalls {
+  /** A2: declares the host pass the record at `ptr` (`length` bytes of the module's memory) describes; its handle (never 0), 0 when refused. Needs no device. */
+  pass_declare(ptr: number, length: number): number;
+  /** A1: ends host pass `pass`: no later frame runs it and its handle is dead; a status (`STATUS_BAD_ARGUMENT`: a handle that names no pass). */
+  pass_free(pass: number): number;
+  /** A1: 1 when host pass `pass` ran in the last core frame drawn (its pipelines ready, its buffers there), else 0. */
+  pass_ran(pass: number): number;
+}
+
+/**
  * Every export of the module (`api-and-models.md` section 5.1), by its name there. A pointer comes back as the
  * signed `i32` WebAssembly returns: read it with `>>> 0`.
  */
-export type CoreCalls = Pick<Omit<Raw, keyof GlueCalls | keyof Revision7Calls | keyof BufferCalls> & GlueCalls & Revision7Calls & BufferCalls, ExportName>;
+export type CoreCalls = Pick<
+  Omit<Raw, keyof GlueCalls | keyof Revision7Calls | keyof BufferCalls | keyof PassCalls> & GlueCalls & Revision7Calls & BufferCalls & PassCalls,
+  ExportName
+>;
 
 /** A generated table: an entry of `TABLES`. */
 export type CoreTable = (typeof TABLES)[number];

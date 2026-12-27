@@ -15,15 +15,18 @@ import {
   CORE_CONFIG,
   CROWD_AGENT,
   DIAGNOSTICS,
+  DRAW_LOG_FLAGS,
   DRAWABLE,
   FRAME_FLAGS,
   FRAME_SETTINGS,
   INSTANCE,
+  KEY_RANGE_HOST,
   LIGHTMAP,
   makeViews,
   MATERIAL,
   MATERIAL_FLAGS,
   MATERIAL_SURFACE_TRANSPARENT,
+  MATERIAL_TEXTURE_OCCLUSION,
   MESH,
   MESH_INDEX_FORMAT_U32,
   MESH_STREAMS,
@@ -35,6 +38,14 @@ import {
   PASS_NAME_HAIR_PREPASS,
   PASS_NAME_SKIN,
   PASS_RANGE,
+  PASS_RECORD_BINDING_WORDS,
+  PASS_RECORD_BINDINGS_MOST,
+  PASS_RECORD_HEADER_WORDS,
+  PASS_RECORD_MODULE_BYTES_MOST,
+  PASS_RECORD_PASSES_MOST,
+  PASS_RECORD_STEP_WORDS,
+  PASS_RECORD_STEPS_MOST,
+  PASS_RECORD_VERSION,
   PASS_WHICH_MOVING,
   PLAN_SUMMARY,
   RING_HEADER,
@@ -45,6 +56,7 @@ import {
   SKIN_INSTANCE,
   STATUS_DEVICE,
   STATUS_NOT_READY,
+  SURFACE_FLAGS,
   TABLES,
   TERRAIN,
   VIEW_INPUTS,
@@ -63,6 +75,16 @@ describe("the version check (api-and-models.md section 4.3)", () => {
     expect(() => checkAbiVersion(other)).toThrow(hex(other));
     expect(() => checkAbiVersion(other)).toThrow(hex(ABI_VERSION));
     expect(() => checkAbiVersion(other)).toThrow("npm run build:render");
+  });
+
+  it("refuses a module of layout revision 11 against this host of revision 12 (CM3 seam S0g)", () => {
+    // what a module built before revision 12 answers from `abi_version()` (`layouts.md` section 12)
+    const revision11 = 0x2f5aa420;
+    expect(ABI_VERSION).toBe(0x3ea29ab8);
+    expect(() => checkAbiVersion(revision11)).toThrow("the module reports ABI 0x2f5aa420, this engine was generated for ABI 0x3ea29ab8");
+    expect(() => checkAbiVersion(revision11 | 0)).toThrow("npm run build:render");
+    // and a revision 12 module against a host generated for revision 11
+    expect(() => checkAbiVersion(ABI_VERSION, revision11)).toThrow("the module reports ABI 0x3ea29ab8");
   });
 });
 
@@ -113,9 +135,10 @@ describe("the generated layout", () => {
     // One slot of `rowsLive` a table id; layout revision 6 appended `rowsLiveHigh` for the ids from 16.
     expect(DIAGNOSTICS.fields.rowsLive.lanes).toBe(16);
     expect(Math.max(...TABLES.map((table) => table.id))).toBeLessThan(DIAGNOSTICS.fields.rowsLive.lanes + DIAGNOSTICS.fields.rowsLiveHigh.lanes);
-    // Layout revision 7 appended `shadersMade` (196) to revision 6's 196 bytes; revision 11 its kinds' counters after it.
+    // Layout revision 7 appended `shadersMade` (196) to revision 6's 196 bytes; revision 11 its kinds' counters after
+    // it; revision 12 named four of revision 11's reserved words and appended four more.
     expect(DIAGNOSTICS.fields.shadersMade.offset).toBe(196);
-    expect(DIAGNOSTICS.stride).toBe(248);
+    expect(DIAGNOSTICS.stride).toBe(264);
     expect([PASS_WHICH_MOVING, MATERIAL_SURFACE_TRANSPARENT, MESH_INDEX_FORMAT_U32]).toEqual([2, 3, 1]);
   });
 
@@ -145,11 +168,41 @@ describe("the generated layout", () => {
     expect(DIAGNOSTICS.fields.terrainTiles.offset).toBe(228);
     expect(FRAME_SETTINGS.fields.morphWeightCount.offset).toBe(296);
     expect(FRAME_SETTINGS.fields.detailPulse.offset).toBe(324);
-    expect(FRAME_SETTINGS.fields.reserved).toMatchObject({ offset: 328, lanes: 47 });
+    // (layout revision 12 took two of the reserved words that followed: the case below)
+    expect(FRAME_SETTINGS.fields.reserved.offset + FRAME_SETTINGS.fields.reserved.lanes * 4).toBe(328 + 47 * 4);
     // free bits, and the names of the kinds' passes after the shadow maps'
     expect([FRAME_FLAGS.GPU_CULLING, BATCH_FLAGS.INDIRECT]).toEqual([0x800, 0x400]);
     expect(Object.values(MESH_STREAMS)).toEqual([1, 2, 4, 8, 16, 32]);
     expect([PASS_NAME_SKIN, PASS_NAME_HAIR_PREPASS, SHADING_MODEL_IMPOSTOR]).toEqual([80, 90, 7]);
+  });
+
+  it("carries layout revision 12's seam after what revision 11 had (milestone CM3, seam S0g)", () => {
+    // the material's shader words, values and further textures: appended, and the table is full
+    const column = MATERIAL.column;
+    expect([column.shader, column.keywords, column.features, column.values, column.textures, column.textureSamplers]).toEqual([26, 27, 28, 29, 30, 31]);
+    expect(column.shader).toBe(column.shadingParams + 1);
+    expect(MATERIAL.columns).toHaveLength(32);
+    expect(MATERIAL.columns[column.shader]).toMatchObject({ scalar: "u32", lanes: 1, writer: "ts" });
+    expect(MATERIAL.columns[column.keywords]).toMatchObject({ scalar: "u32", lanes: 2, writer: "ts" });
+    expect(MATERIAL.columns[column.features]).toMatchObject({ scalar: "u32", lanes: 2, writer: "ts" });
+    expect(MATERIAL.columns[column.values]).toMatchObject({ scalar: "u32", lanes: 4 });
+    expect(MATERIAL.columns[column.textures]).toMatchObject({ scalar: "u32", lanes: 8 });
+    expect([MATERIAL_TEXTURE_OCCLUSION, SURFACE_FLAGS.NORMAL_MAP_OBJECT_SPACE, DRAW_LOG_FLAGS.INDIRECT]).toEqual([4, 0x20, 0x10]);
+    // the frame's texture filtering, in two of the settings' reserved words
+    expect(FRAME_SETTINGS.fields.textureAnisotropy).toMatchObject({ offset: 328, type: "u32" });
+    expect(FRAME_SETTINGS.fields.textureMipBias).toMatchObject({ offset: 332, type: "f32" });
+    expect(FRAME_SETTINGS.fields.reserved).toMatchObject({ offset: 336, lanes: 45 });
+    expect(FRAME_SETTINGS.stride).toBe(520);
+    // the counters, named in what revision 11 reserved
+    const counters = DIAGNOSTICS.fields;
+    expect([counters.errorsReported.offset, counters.readbacksDropped.offset, counters.dispatchesRefused.offset, counters.hostRefusals.offset]).toEqual([232, 236, 240, 244]);
+    expect(counters.reservedKinds).toMatchObject({ offset: 248, lanes: 4 });
+    // the host's pass record and its key range
+    expect([PASS_RECORD_VERSION, PASS_RECORD_HEADER_WORDS, PASS_RECORD_BINDING_WORDS, PASS_RECORD_STEP_WORDS]).toEqual([1, 8, 4, 6]);
+    expect([PASS_RECORD_BINDINGS_MOST, PASS_RECORD_STEPS_MOST, PASS_RECORD_PASSES_MOST, PASS_RECORD_MODULE_BYTES_MOST]).toEqual([8, 16, 8, 65536]);
+    expect(KEY_RANGE_HOST).toBe(255);
+    // nothing new to carry: the tables and the exports are revision 11's
+    expect(TABLES).toHaveLength(31);
   });
 
   it("carries what ABI revision 3 added for the cascade pass, after what revision 2 had (rulings R48 to R51)", () => {

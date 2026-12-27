@@ -1565,6 +1565,7 @@ mod tests {
         let kind = Of {
             kind: 2,
             streams: 1,
+            ..Of::default()
         };
         let other = key(&mut table, 5, local, kind).unwrap();
         assert!(other != draw);

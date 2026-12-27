@@ -6,7 +6,8 @@
  * 1 to 6 for the fixed passes, `PASS_NAME_SHADOW_FIRST` and the `PASS_NAME_SHADOW_MOST` after it for the shadow maps,
  * 80 to 90 for the kinds' passes. A *key range* is the high byte of a pipeline key (`render_core::pipeline::keys::Pass`,
  * ids 0 to 17); the layout does not generate it, so {@link KEY_RANGE_NAMES} mirrors `keys.rs` by hand and
- * `passNames.test.ts` reads that file to check it. A kind's range name and its pass name are the same word.
+ * `passNames.test.ts` reads that file to check it. A kind's range name and its pass name are the same word. The one
+ * range the layout does name is the host passes' (`KEY_RANGE_HOST`, 255: the keys of a pass a host declared).
  *
  * **What the low 24 bits of a key are.** The geometry (`gbuffer`), `colour`, `shadows` and `localShadows` passes draw the
  * kinds' draw records, and their local part is `index << 10 | echo`: `index` (14 bits, from 1) is the place of the draw's
@@ -18,6 +19,7 @@
  * Imports only the generated layout. Internal to the render core.
  */
 import {
+  KEY_RANGE_HOST,
   PASS_NAME_CASCADES_AFTER,
   PASS_NAME_CASCADES_BEFORE,
   PASS_NAME_CLUSTER_SHADOW_CULL,
@@ -94,7 +96,11 @@ export const KEY_RANGE_NAMES: readonly string[] = [
   "hairPrepass",
 ];
 
-/** The name of key range `id` (a key's high byte): `pass <id>` for one no pass has. */
+/** The name of the host passes' key range (`KEY_RANGE_HOST`, layout revision 12): `keys.rs`' `HOST_RANGE_NAME`. */
+export const KEY_RANGE_HOST_NAME = "hostPasses";
+
+/** The name of key range `id` (a key's high byte): the host passes' for `KEY_RANGE_HOST`, `pass <id>` for one no pass has. */
 export function keyRangeLabel(id: number): string {
+  if (id === KEY_RANGE_HOST) return KEY_RANGE_HOST_NAME;
   return KEY_RANGE_NAMES[id] ?? `pass ${id}`;
 }

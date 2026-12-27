@@ -227,10 +227,19 @@ fn a_full_error_ring_keeps_its_first_errors_and_counts_the_rest() {
     assert_eq!(codes, (0..kept).collect::<Vec<_>>());
     assert_eq!(header(ring).lost, 11);
     assert_eq!(diagnostics(&mut core).errors_lost, 11);
+    // every one of them was reported, kept or lost (layout revision 12): what a host that shows a code once counts by
+    assert_eq!(
+        diagnostics(&mut core).errors_reported,
+        u32::from(kept) + 11
+    );
 
     // once the host has read some there is room again
     results::errors_ack(&mut core.frame.results, 3);
     assert!(core.frame.results.push_error(&error(77)));
+    assert_eq!(
+        diagnostics(&mut core).errors_reported,
+        u32::from(kept) + 12
+    );
     let codes: Vec<u16> = read_ring(ring)
         .iter()
         .map(|(_, bytes)| Error::decode(bytes).unwrap().code)

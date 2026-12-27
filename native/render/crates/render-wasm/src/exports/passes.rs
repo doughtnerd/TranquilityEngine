@@ -4,23 +4,12 @@
 //! (`render_core::graph::spec::host`). What a pass computes reaches the host by a readback of a host buffer
 //! (`readback_request`, `readback_take`).
 //!
-//! **The record** [`pass_declare`] reads, little-endian `u32` words, then the text its offsets name (bytes from the
-//! record's start, UTF-8):
-//!
-//! ```text
-//! word 0  the record's version, 1
-//! word 1  the work: 0 a compute pass, 1 a full-screen draw
-//! word 2  the module of the core frame the pass runs before (`pipeline::keys::Pass`'s id: 1 the geometry pass,
-//!         2 the colour pass, 3 the tone map, 4 present, ...)
-//! word 3  the target of a full-screen draw: 1 the finished frame (tone mapped, before present); 0 for a compute pass
-//! word 4  the bindings, at most 8 buffers in all
-//! word 5  the steps, at most 16
-//! word 6  the module text's offset           word 7  its length in bytes
-//! then, a binding each: the binding number; its use (0 a uniform block, 1 storage read, 2 storage read and
-//!         written); the host buffer's handle; the bytes bound (0: to the buffer's end)
-//! then, a step each: its size (0 fixed workgroups, 1 indirect); x, y, z (or the host buffer's handle of an
-//!         indirect dispatch, the byte offset of its three counts, 0); the entry point's offset; its length
-//! ```
+//! **The record** [`pass_declare`] reads is the layout's (`render_abi::tables::pass_record`, layout revision 12;
+//! `layouts.md` section 13 has it whole): little-endian `u32` words, then the text its offsets name (bytes from the
+//! record's start, UTF-8). A header of eight words (the version, the work, the module of the core frame the pass
+//! runs before, the target, the bindings' and the steps' counts, the module text's offset and length), four words
+//! a binding, six a step. Every word's place, every value and every limit read here is a constant of that module,
+//! which the host's encoder (`src/engine/render/core/frame/hostPasses.ts`) reads from the generated layout.
 //!
 //! A full-screen draw's steps are fragment entry points (their four size words are not read); its module reads
 //! `FullscreenOut` (`render_core::graph::spec::FULLSCREEN_VERTEX`, which the runner puts before the text).
@@ -31,23 +20,24 @@
 //! records nothing meanwhile. [`pass_ran`] says whether a pass ran in the last frame drawn: not while its pipelines
 //! compile, not while a buffer of it is gone.
 
+use render_abi::tables::pass_record::{self, binding_word, step_word, word as header};
 use render_core::graph::spec::host::{
     HostBinding, HostDispatch, HostPassDesc, HostStep, HostTarget,
 };
-use render_core::graph::spec::{Bind, Work, GIVEN_MOST, STEPS_MOST};
+use render_core::graph::spec::{Bind, Work};
 use render_core::passes::CORE_FRAME;
 
 use crate::{bytes, with, Status};
 
-/// The version of the record [`pass_declare`] reads.
-pub const PASS_RECORD_VERSION: u32 = 1;
-/// The record's header, a binding and a step, in words.
-const HEADER_WORDS: usize = 8;
-const BINDING_WORDS: usize = 4;
-const STEP_WORDS: usize = 6;
+/// The version of the record [`pass_declare`] reads (the layout's `PASS_RECORD_VERSION`).
+pub const PASS_RECORD_VERSION: u32 = pass_record::VERSION;
+/// The bindings and the steps a record holds at most.
+const BINDINGS_MOST: usize = pass_record::BINDINGS_MOST as usize;
+const STEPS_MOST: usize = pass_record::STEPS_MOST as usize;
 
-fn word(record: &[u8], at: usize) -> Option<u32> {
-    let bytes = record.get(at * 4..at * 4 + 4)?;
+fn word(record: &[u8], at: u32) -> Option<u32> {
+    let at = at as usize * 4;
+    let bytes = record.get(at..at + 4)?;
     Some(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]))
 }
 
@@ -58,79 +48,88 @@ fn text(record: &[u8], offset: u32, len: u32) -> Option<&str> {
 
 /// Reads the record and calls `body` with the pass it declares; `None` for bytes that are not one.
 fn parse<R>(record: &[u8], body: impl FnOnce(&HostPassDesc<'_>) -> R) -> Option<R> {
-    if word(record, 0)? != PASS_RECORD_VERSION {
+    if word(record, header::VERSION)? != PASS_RECORD_VERSION {
         return None;
     }
-    let work = match word(record, 1)? {
-        0 => Work::Compute,
-        1 => Work::Fullscreen,
+    let work = match word(record, header::WORK)? {
+        pass_record::WORK_COMPUTE => Work::Compute,
+        pass_record::WORK_FULLSCREEN => Work::Fullscreen,
         _ => return None,
     };
-    let before = word(record, 2)?;
+    let before = word(record, header::BEFORE)?;
     let before = *CORE_FRAME
         .iter()
         .find(|pass| u32::from(pass.id()) == before)?;
-    let target = match word(record, 3)? {
-        0 => None,
-        1 => Some(HostTarget::Finish),
+    let target = match word(record, header::TARGET)? {
+        pass_record::TARGET_NONE => None,
+        pass_record::TARGET_FINISH => Some(HostTarget::Finish),
         _ => return None,
     };
-    let binding_count = word(record, 4)? as usize;
-    let step_count = word(record, 5)? as usize;
-    if binding_count > GIVEN_MOST || step_count > STEPS_MOST {
+    let binding_count = word(record, header::BINDING_COUNT)?;
+    let step_count = word(record, header::STEP_COUNT)?;
+    if binding_count > pass_record::BINDINGS_MOST || step_count > pass_record::STEPS_MOST {
         return None;
     }
-    let module = text(record, word(record, 6)?, word(record, 7)?)?;
+    let module = text(
+        record,
+        word(record, header::MODULE_OFFSET)?,
+        word(record, header::MODULE_LENGTH)?,
+    )?;
 
     let mut bindings = [HostBinding {
         binding: 0,
         bind: Bind::Uniform,
         buffer: 0,
         size: 0,
-    }; GIVEN_MOST];
-    for (at, binding) in bindings[..binding_count].iter_mut().enumerate() {
-        let first = HEADER_WORDS + at * BINDING_WORDS;
+    }; BINDINGS_MOST];
+    let mut first = pass_record::HEADER_WORDS;
+    for binding in &mut bindings[..binding_count as usize] {
         *binding = HostBinding {
-            binding: word(record, first)?,
-            bind: match word(record, first + 1)? {
-                0 => Bind::Uniform,
-                1 => Bind::StorageRead,
-                2 => Bind::StorageReadWrite,
+            binding: word(record, first + binding_word::BINDING)?,
+            bind: match word(record, first + binding_word::USE)? {
+                pass_record::USE_UNIFORM => Bind::Uniform,
+                pass_record::USE_STORAGE_READ => Bind::StorageRead,
+                pass_record::USE_STORAGE_READ_WRITE => Bind::StorageReadWrite,
                 _ => return None,
             },
-            buffer: word(record, first + 2)?,
-            size: u64::from(word(record, first + 3)?),
+            buffer: word(record, first + binding_word::BUFFER)?,
+            size: u64::from(word(record, first + binding_word::SIZE)?),
         };
+        first += pass_record::BINDING_WORDS;
     }
     let mut steps = [HostStep {
         entry: "",
         dispatch: HostDispatch::Fixed([0; 3]),
     }; STEPS_MOST];
-    for (at, step) in steps[..step_count].iter_mut().enumerate() {
-        let first = HEADER_WORDS + binding_count * BINDING_WORDS + at * STEP_WORDS;
+    for step in &mut steps[..step_count as usize] {
         let [a, b, c] = [
-            word(record, first + 1)?,
-            word(record, first + 2)?,
-            word(record, first + 3)?,
+            word(record, first + step_word::A)?,
+            word(record, first + step_word::B)?,
+            word(record, first + step_word::C)?,
         ];
         *step = HostStep {
-            entry: text(record, word(record, first + 4)?, word(record, first + 5)?)?,
-            dispatch: match word(record, first)? {
-                0 => HostDispatch::Fixed([a, b, c]),
-                1 => HostDispatch::Indirect {
+            entry: text(
+                record,
+                word(record, first + step_word::ENTRY_OFFSET)?,
+                word(record, first + step_word::ENTRY_LENGTH)?,
+            )?,
+            dispatch: match word(record, first + step_word::SIZE)? {
+                pass_record::SIZE_FIXED => HostDispatch::Fixed([a, b, c]),
+                pass_record::SIZE_INDIRECT => HostDispatch::Indirect {
                     buffer: a,
                     offset: u64::from(b),
                 },
                 _ => return None,
             },
         };
+        first += pass_record::STEP_WORDS;
     }
     Some(body(&HostPassDesc {
         work,
         before,
         target,
-        bindings: &bindings[..binding_count],
-        steps: &steps[..step_count],
+        bindings: &bindings[..binding_count as usize],
+        steps: &steps[..step_count as usize],
         module,
     }))
 }

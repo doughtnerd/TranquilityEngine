@@ -47,12 +47,14 @@
 //!   ([`PassSpec::check`]: [`Refusal::Unaligned`], naming the pass, the binding and the alignment), as any spec that
 //!   is not valid: it declares nothing and its `setup` answers `BadArgument`. 256 is both limits' WebGPU default and
 //!   the largest value the specification lets a device state for either, so a stride that is a multiple of it is
-//!   valid on every device. The device seam carries no limit for it (`render_device::Caps` holds none, as it holds
-//!   no workgroup limit: `DISPATCH_GROUPS_MOST` is the default too), so the default is the rule here.
-//! - **a graph buffer too small for the frame's repetitions is refused for that frame** ([`Refusal::Short`],
+//!   valid on every device. The number is the device seam's (`render_device::DYNAMIC_OFFSET_ALIGNMENT`, beside
+//!   `DISPATCH_GROUPS_MOST`: `render_device::Caps` holds neither limit), and the null device checks offsets by it.
+//! - **a buffer too small for what the frame binds of it is refused for that frame** ([`Refusal::Short`],
 //!   [`Stats::buffers_short`]): repetition `n` reads `n × stride + size` bytes. The work does not run (all or
-//!   nothing, as with its pipelines). A buffer the kind gives ([`Source::Given`]) is the kind's to size: the run does
-//!   not know its bytes, and the device refuses it (the null device does, as a GPU would).
+//!   nothing, as with its pipelines). A buffer the kind gives ([`Source::Given`]) is checked like a graph buffer, by
+//!   the bytes the kind says it holds ([`Given::size`]): a binding with a stride as above, and a binding of a stated
+//!   size (no stride) against that size, which a GPU refuses when the bind group is made. A binding of the whole
+//!   buffer (size 0) reads what there is and is not checked.
 
 use alloc::string::String;
 
@@ -84,9 +86,10 @@ pub const GIVEN_MOST: usize = 8;
 /// The counters of a repetition ([`Repeat::counts`]) and the row counts of a frame ([`Args::rows`]).
 pub const COUNTERS: usize = 4;
 pub const ROWS: usize = 4;
-/// What a binding's stride ([`Binding::stride`]) is a multiple of: WebGPU's default `minUniformBufferOffsetAlignment`
-/// and `minStorageBufferOffsetAlignment`, the largest a device may state ([the module's notes](self)).
-pub const DYNAMIC_OFFSET_ALIGNMENT: u64 = 256;
+/// What a binding's stride ([`Binding::stride`]) is a multiple of: the device seam's constant (WebGPU's default
+/// `minUniformBufferOffsetAlignment` and `minStorageBufferOffsetAlignment`, the largest a device may state; [the
+/// module's notes](self)). The recording device refuses an offset by the same number.
+pub use render_device::DYNAMIC_OFFSET_ALIGNMENT;
 
 /// Why a spec does not run: when declared ([`PassSpec::check`]) or in a frame ([`SpecRun::refusal`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

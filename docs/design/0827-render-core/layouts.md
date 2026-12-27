@@ -9,11 +9,12 @@ amended in place by wave 1's review (the material's `f0_factor`; nothing read re
 `ABI_VERSION` `0xfede68a0`, amended in place by wave 3's review (the sampler bit `MIRROR`; nothing shipped revision 9
 yet): `ABI_VERSION` `0xffbc4a4b`; then to **layout revision 10** by milestone CM2's seam S0a (section 11):
 `ABI_VERSION` `0xfa850107`; then to **layout revision 11** by milestone CM3's seam S0a (section 12):
-`ABI_VERSION` `0x2f5aa420`.
+`ABI_VERSION` `0x2f5aa420`; then to **layout revision 12** by milestone CM3's seam S0g (section 13):
+`ABI_VERSION` `0x3ea29ab8`.
 
 - **Authority.** The declarations in `native/render/crates/render-abi/src/tables.rs` (and `exports.rs`) are the
   layout; the generated `src/engine/render/core/abi.generated.ts` and `native/render/include/render.h` are written
-  from them. Sections 2 to 6 below are written from the same declarations, and a test keeps them so (section 13): a
+  from them. Sections 2 to 6 below are written from the same declarations, and a test keeps them so (section 14): a
   row here that differs from the declarations fails `cargo test -p render-abi`. What the declarations cannot say (why
   a field exists, who reads it, the blocks the exports write) is in the prose, and in the documents it cites.
 - **The specifications.** Revision 6 is `api-and-models.md` §4.5's first table (task B1, seam T1); revision 7 is
@@ -162,7 +163,7 @@ A row table, 6 columns, dirty groups ALL; 15 bytes a row, 15008 bytes at 1,000 r
 
 ### Table 5: `Material`
 
-A row table, 26 columns, dirty groups ALL; 159 bytes a row, 159040 bytes at 1,000 rows.
+A row table, 32 columns, dirty groups ALL; 231 bytes a row, 231040 bytes at 1,000 rows.
 
 | # | Column | Type | Writer | Heat | Group | At 1,000 rows | Rev |
 |---|---|---|---|---|---|---|---|
@@ -192,6 +193,12 @@ A row table, 26 columns, dirty groups ALL; 159 bytes a row, 159040 bytes at 1,00
 | 23 | `uv_rotation` | f32 | Ts | cold | ALL | 122032 | 9 |
 | 24 | `shading_model` | u8 | Ts | cold | ALL | 126032 | 11 |
 | 25 | `shading_params` | f32×8 | Ts | cold | ALL | 127040 | 11 |
+| 26 | `shader` | u32 | Ts | cold | ALL | 159040 | 12 |
+| 27 | `keywords` | u32×2 | Ts | cold | ALL | 163040 | 12 |
+| 28 | `features` | u32×2 | Ts | cold | ALL | 171040 | 12 |
+| 29 | `values` | u32×4 | Ts | cold | ALL | 179040 | 12 |
+| 30 | `textures` | u32×8 | Ts | cold | ALL | 195040 | 12 |
+| 31 | `texture_samplers` | u32 | Ts | cold | ALL | 227040 | 12 |
 
 ### Table 6: `ViewInputs`
 
@@ -723,7 +730,9 @@ Opcode `0x2001`, 520 bytes (the 4-byte header included).
 | `terrain_patch_count` | u32 | 304 | 11 |
 | `detail_wind` | f32×4 | 308 | 11 |
 | `detail_pulse` | f32 | 324 | 11 |
-| `reserved` | u32×47 | 328 |  |
+| `texture_anisotropy` | u32 | 328 | 12 |
+| `texture_mip_bias` | f32 | 332 | 12 |
+| `reserved` | u32×45 | 336 |  |
 
 ### Record 2: `Capacities`
 
@@ -865,7 +874,7 @@ Opcode `0x200a`, 16 bytes (the 4-byte header included).
 
 ### Record 11: `Diagnostics`
 
-Opcode `0x200b`, 248 bytes (the 4-byte header included).
+Opcode `0x200b`, 264 bytes (the 4-byte header included).
 
 | Field | Type | Offset | Rev |
 |---|---|---|---|
@@ -896,7 +905,11 @@ Opcode `0x200b`, 248 bytes (the 4-byte header included).
 | `crowd_instances` | u32 | 220 | 11 |
 | `terrain_patches` | u32 | 224 | 11 |
 | `terrain_tiles` | u32 | 228 | 11 |
-| `reserved_kinds` | u32×4 | 232 | 11 |
+| `errors_reported` | u32 | 232 | 12 |
+| `readbacks_dropped` | u32 | 236 | 12 |
+| `dispatches_refused` | u32 | 240 | 12 |
+| `host_refusals` | u32 | 244 | 12 |
+| `reserved_kinds` | u32×4 | 248 | 12 |
 
 ### Record 12: `RingHeader`
 
@@ -1375,6 +1388,7 @@ Each set's bits, by bit number; `Value` is the mask (`1 << bit`). A set's width 
 | 2 | `NORMAL_MAP_GREEN_DOWN` | `0x4` | 8 |
 | 3 | `DEPTH_PREPASS_TRANSPARENT` | `0x8` | 8 |
 | 4 | `HASHED_ALPHA` | `0x10` | 11 |
+| 5 | `NORMAL_MAP_OBJECT_SPACE` | `0x20` | 12 |
 
 ### `material_sampler`
 
@@ -1393,6 +1407,7 @@ Each set's bits, by bit number; `Value` is the mask (`1 << bit`). A set's width 
 | 1 | `INDEX_U32` | `0x2` | 8 |
 | 2 | `VIEWPORT_SET` | `0x4` | 9 |
 | 3 | `SCISSOR_SET` | `0x8` | 9 |
+| 4 | `INDIRECT` | `0x10` | 12 |
 
 ### `mesh_streams`
 
@@ -1709,6 +1724,43 @@ Each set's bits, by bit number; `Value` is the mask (`1 << bit`). A set's width 
 | `CROWD_LOD_VAT` | 3 | 11 |
 | `CROWD_LOD_IMPOSTOR` | 4 | 11 |
 | `TERRAIN_LAYERS_MOST` | 8 | 11 |
+| `MATERIAL_TEXTURE_OCCLUSION` | 4 | 12 |
+| `KEY_RANGE_HOST` | 255 | 12 |
+| `PASS_RECORD_VERSION` | 1 | 12 |
+| `PASS_RECORD_HEADER_WORDS` | 8 | 12 |
+| `PASS_RECORD_BINDING_WORDS` | 4 | 12 |
+| `PASS_RECORD_STEP_WORDS` | 6 | 12 |
+| `PASS_RECORD_BINDINGS_MOST` | 8 | 12 |
+| `PASS_RECORD_STEPS_MOST` | 16 | 12 |
+| `PASS_RECORD_PASSES_MOST` | 8 | 12 |
+| `PASS_RECORD_MODULE_BYTES_MOST` | 65536 | 12 |
+| `PASS_RECORD_WORK_COMPUTE` | 0 | 12 |
+| `PASS_RECORD_WORK_FULLSCREEN` | 1 | 12 |
+| `PASS_RECORD_TARGET_NONE` | 0 | 12 |
+| `PASS_RECORD_TARGET_FINISH` | 1 | 12 |
+| `PASS_RECORD_USE_UNIFORM` | 0 | 12 |
+| `PASS_RECORD_USE_STORAGE_READ` | 1 | 12 |
+| `PASS_RECORD_USE_STORAGE_READ_WRITE` | 2 | 12 |
+| `PASS_RECORD_SIZE_FIXED` | 0 | 12 |
+| `PASS_RECORD_SIZE_INDIRECT` | 1 | 12 |
+| `PASS_RECORD_WORD_VERSION` | 0 | 12 |
+| `PASS_RECORD_WORD_WORK` | 1 | 12 |
+| `PASS_RECORD_WORD_BEFORE` | 2 | 12 |
+| `PASS_RECORD_WORD_TARGET` | 3 | 12 |
+| `PASS_RECORD_WORD_BINDING_COUNT` | 4 | 12 |
+| `PASS_RECORD_WORD_STEP_COUNT` | 5 | 12 |
+| `PASS_RECORD_WORD_MODULE_OFFSET` | 6 | 12 |
+| `PASS_RECORD_WORD_MODULE_LENGTH` | 7 | 12 |
+| `PASS_RECORD_BINDING_WORD_BINDING` | 0 | 12 |
+| `PASS_RECORD_BINDING_WORD_USE` | 1 | 12 |
+| `PASS_RECORD_BINDING_WORD_BUFFER` | 2 | 12 |
+| `PASS_RECORD_BINDING_WORD_SIZE` | 3 | 12 |
+| `PASS_RECORD_STEP_WORD_SIZE` | 0 | 12 |
+| `PASS_RECORD_STEP_WORD_A` | 1 | 12 |
+| `PASS_RECORD_STEP_WORD_B` | 2 | 12 |
+| `PASS_RECORD_STEP_WORD_C` | 3 | 12 |
+| `PASS_RECORD_STEP_WORD_ENTRY_OFFSET` | 4 | 12 |
+| `PASS_RECORD_STEP_WORD_ENTRY_LENGTH` | 5 | 12 |
 
 ## 6. Exports
 
@@ -2041,7 +2093,7 @@ pass and cascade view tables' last columns and row bytes, `FrameSettings`' reser
 name, and `PlanSummary`'s stride (`layout.rs`, `revision6.rs`, `revision7.rs`, `revision8_additions.rs`) were changed
 to say so, with a comment naming revision 10; every other row stands as it was. R79 changes who writes revision 7's
 pass and cascade view columns, the one change to an earlier revision's rows here, so `revision7_additions.rs` was
-edited where section 13 says a later revision leaves it alone.
+edited where section 14 says a later revision leaves it alone.
 
 ## 12. Revision 11
 
@@ -2208,13 +2260,135 @@ ids, `FrameSettings`' reserved words, the strides of `Capacities` and `Diagnosti
 `revision10_additions.rs`) were changed to say so, each with a comment naming revision 11; every other row stands as
 it was. `layouts_doc.rs` learned the `Rev` value 11.
 
-## 13. How this file is kept true
+## 13. Revision 12
+
+Milestone CM3's seam S0g ([the plan](../../plans/2026-12-core-frame-cm3.md), "Wave 2's step 0"; `ABI_VERSION`
+`0x2f5aa420` → `0x3ea29ab8`), made before wave 2 branches so that waves 2 and 3 change no layout. It only adds: every
+column, field and bit of revision 11 keeps its name, type, place and index, except that the four words
+`Diagnostics.reserved_kinds` held (232 to 247) are now named and `reserved_kinds` is the record's new last four.
+`FrameSettings` keeps its 520 bytes (it took 2 reserved words; 45 are left), `Diagnostics` grew at its end (248 →
+264 bytes), the material table took its last six columns (26 → 32: **it is full**, as the drawable and view tables
+are). No table, no record and no export was added. A row of revision 11 has shader 0, no keyword, no feature, no
+values and no further texture, and draws as it did.
+
+**The audit** it was made from: what each task of waves 2 and 3 needs of a table, a record or an export beyond
+revision 11, and where the design names it.
+
+| Task | Needs | Named by | In revision 12 |
+|---|---|---|---|
+| D6 (shader graph), D22 (user shaders) | the material's shader and its keywords in the pipeline's key | `api-and-models.md` §3.3 (`shader`), §6.7 (keywords) | `Material.shader`, `Material.keywords` |
+| D5a (plugin text) | the features a material turns on | §3.3 (`featureMask`), §6.2 (`SlotContribution.features`) | `Material.features` |
+| D6, D5a, D22 | a material's own uniform values and textures, beyond the surface columns | §3.3 (`valuesOffset`, `valuesSize`, `textures[16]`) | `Material.values`, `textures`, `texture_samplers` |
+| D6, D22 | registering a shader | §6.6 (`shader_register`), §5 (`shader_layout`) | nothing: both exports are declared (the proof's); their bodies are the tasks' |
+| D18′ (hair, eye, skin, glass) | the shading model in the key | §6.4 | nothing: `shading_model` (revision 11) is the key's models' word |
+| D18′'s list (D21′'s open items) | anisotropy and `textureMipBias` | `core-frame.md` §5.4 ("C15, D21′") | `FrameSettings.texture_anisotropy`, `texture_mip_bias`: frame values, not columns |
+| D3′ (vertex stages, vertex colours, cutouts) | — | — | nothing: `Mesh.streams` and `HASHED_ALPHA` are revision 11's |
+| D24b (HLOD proxies; asked at its report) | the baked atlas's occlusion channel; an object-space normal map | the lit material's `occlusionMap` (`scene/material.ts`) | `MATERIAL_TEXTURE_OCCLUSION` (slot 4, `textures[0]`), `surface_flags::NORMAL_MAP_OBJECT_SPACE` |
+| D8a's host passes; W12b | the record `pass_declare` reads; a key range | §6.6 (`PassHost.declare`) | `PASS_RECORD_*`, `KEY_RANGE_HOST`; `Diagnostics.host_refusals` |
+| D8b′ (clusters), F25 (GPU culling) | a count of readbacks dropped and dispatches refused (the log, S0b) | — | `Diagnostics.readbacks_dropped`, `dispatches_refused` |
+| F25, S0b | an indirect draw told apart in the draw log | the log, S0b | `draw_log_flags::INDIRECT` |
+| C20's limits; `Results.ts` | how many errors there were, of a code shown once | the log, wave 1 | `Diagnostics.errors_reported` |
+| D8c′, D14, D17a | — | — | nothing: their tables, lists, counts and counters are revision 11's |
+
+**Left out, and why:**
+
+- *An anisotropy or mip-bias column of the material.* Neither is a material's: the anisotropy is the tier's
+  (`Graphics.tier.anisotropy`) and the bias the project's (`graphics.textureMipBias`) plus each view's own from its
+  drawn scale. They are the two `FrameSettings` fields above.
+- *A transform a texture.* The engine has one transform a material (`uv_transform` and `uv_rotation`, revisions 8
+  and 9); no design row names more.
+- *A drawable column for per-mesh geometry flags* (the log's note). The drawable table is full (32 columns: a packet
+  section's column mask is a `u32`); a wider mask is a change of the packet's format, not an addition.
+- *The variant bit and `#ifdef` of `NORMAL_MAP_OBJECT_SPACE`.* The bit is the template's variant
+  (`render-shader`'s `GeometryVariant`), which D3′ owns from wave 2: a bit with no `#ifdef` would make two pipelines
+  of one text. Until D3′ adds both, a host withholds an object-space map.
+- *The occlusion map's strength.* It is one of the material's own values (`Material.values`); 1 without them.
+- *A values arena of the core's with an export of its own* (the design's byte arena). `Material.values` names a host
+  buffer (`buffer_alloc`), which exists; D6 says if another store is needed.
+- *`PassHost.setEnabled`.* No export: a host frees a pass and declares it again.
+- *The shapes of `ClusterModel.data`, `CrowdArchetype.clips` and `TerrainDetail.instances`.* They stay revision 11's
+  reserved words; a handle fits each.
+
+The additions, with the task that reads each:
+
+| Addition | Where | Bytes | Read by |
+|---|---|---|---|
+| The material's shader | `Material.shader` (26, u32) | 4 | D6, D22 |
+| Its keywords and features | `Material.keywords` (27, u32×2), `features` (28, u32×2) | 16 | D6, D22; D5a |
+| Its own values | `Material.values` (29, u32×4) | 16 | D6, D5a, D22 |
+| Eight more textures and their samplers | `Material.textures` (30, u32×8), `texture_samplers` (31, u32) | 36 | D6, D5a, D22; D24b |
+| The occlusion map's slot | `MATERIAL_TEXTURE_OCCLUSION` 4 | — | D24b; the lit surface |
+| An object-space normal map | `surface_flags` 5 `NORMAL_MAP_OBJECT_SPACE` | — | D3′ (for D24b) |
+| The frame's texture filtering | `FrameSettings.texture_anisotropy` (328, u32), `texture_mip_bias` (332, f32) | 8 | unread; D10′ |
+| The host's pass record | `PASS_RECORD_*` (35 constants) | — | `pass_declare`; `frame/hostPasses.ts` |
+| The host passes' key range | `KEY_RANGE_HOST` 255 | — | the pass-spec runner; `passNames.ts` |
+| Counters | `Diagnostics` 232 to 247 (named), 4 reserved words to 263 | 32 | `Results.ts` |
+| Indirect draws in the draw log | `draw_log_flags` 4 `INDIRECT` | — | F25 |
+
+- **The material's shader words** (D6, D5a, D18′, D22). The composer's key (`render-shader`'s `ShaderKey`) is a
+  shader id and four 64-bit words: the template's bits (the pass's own: its variant), the shader's keywords, the
+  frame's features and the shading models. `Material.shader`, `keywords`, `features` and revision 11's
+  `shading_model` are the last four of those five, so a material row names its pipeline's module whole. `shader` is
+  0 for the built-in `lit` (1 to 8 the other built-in shaders, from 9 on a registered one's id); bit `i` of
+  `keywords` is the shader's `i`-th keyword and bit `i` of `features` the `i`-th registered feature, each 64 bits as
+  two `u32`, the low word first (a `u64` column would be the generated TypeScript's first `BigUint64Array` a writer
+  touches). `shading_model` 0 leaves the models' word 0 (the shader's own model), 1 to 6 set that model's bit, and 7
+  (an impostor card, which is not a composer's model) leaves it 0. A shader nobody registered, or a bit past what is
+  registered, has no pipeline: its draws are skipped and counted, as any failed pipeline's are.
+- **The material's own values and textures** (D6, D5a, D22; D24b). `values`: the host buffer (`buffer_alloc`,
+  uniform usage) the block is in, its byte offset (a multiple of 256, the dynamic-offset alignment the device seam
+  names), its bytes, and a reserved word; all 0, none. It is **reserved for D6**, the first task with such a block,
+  as revision 11 reserved the kinds' data handles. `textures`: eight more `TextureId`s, slots 4 to 11 of the
+  material, with `texture_samplers` holding their sampler bits four a texture (texture `4 + t` at bits `4t`), as
+  `sampler` holds the first four's. Twelve in all, not the design's sixteen: a pass binds its own textures beside a
+  material's under WebGPU's default of 16 sampled textures a stage. **Slot 4 is the ambient occlusion map**
+  (`MATERIAL_TEXTURE_OCCLUSION`), read by its red channel; a packed occlusion, roughness and metal atlas (an HLOD
+  proxy's) is named there and in `metal_rough_texture` both, since revision 11 read that texture's green and blue
+  only. **`surface_flags::NORMAL_MAP_OBJECT_SPACE`**: `normal_texture` holds object-space normals (`n × 0.5 + 0.5`),
+  turned by the instance's world matrix; no tangent frame is read.
+- **The frame's texture filtering.** `texture_anisotropy`: the tier's level, 1 to 16; 0 (a host that said nothing)
+  is the core's 4, which is what Babylon's path gives every material whatever the tier. `texture_mip_bias`: the
+  project's offset, -2 to 2. A WebGPU sampler has no bias, so the templates add it where they sample. Nothing reads
+  either yet.
+- **The host's pass record** (D8a's, moved here from `render-wasm/src/exports/passes.rs`; **its bytes are
+  unchanged**, so a host of revision 11's record is read as it was). Little-endian `u32` words, then the text its
+  offsets name (UTF-8, offsets in bytes from the record's start). `PASS_RECORD_HEADER_WORDS` 8: the version
+  (`PASS_RECORD_VERSION` 1), the work (`WORK_COMPUTE` 0, `WORK_FULLSCREEN` 1), the module of the core frame the pass
+  runs before (its key range: 1 the geometry pass, 2 colour, 3 tone map, 4 present, 5 the cascades, 6 the local
+  shadow maps), the target (`TARGET_NONE` 0, `TARGET_FINISH` 1: the finished frame, before present), the bindings'
+  and the steps' counts (at most `BINDINGS_MOST` 8 and `STEPS_MOST` 16), the module text's offset and length (at
+  most `MODULE_BYTES_MOST` 64 KiB). Then `BINDING_WORDS` 4 a binding: the binding number, its use (`USE_UNIFORM` 0,
+  `USE_STORAGE_READ` 1, `USE_STORAGE_READ_WRITE` 2), the host buffer's handle, the bytes bound (0: to the buffer's
+  end). Then `STEP_WORDS` 6 a step: its size (`SIZE_FIXED` 0: x, y, z workgroups; `SIZE_INDIRECT` 1: a host
+  buffer's handle, the byte offset of its three counts, 0), the entry point's offset and length. It is words and
+  constants, not a `wire_record!`: it has two counted arrays and text, which a fixed-stride record cannot hold. A
+  pass's handle is `(generation << 16) | (slot + 1)`, at most `PASSES_MOST` 8 live. The host's encoder is
+  `src/engine/render/core/frame/hostPasses.ts`, written from the same constants.
+- **The host passes' key range.** `KEY_RANGE_HOST` 255: the high byte of a host pass's pipeline keys, what its draw
+  log entries and `PipelineDone` records begin with. The core's passes have 0 to 17; 18 to 254 are free.
+- **Counters** (`Diagnostics`; `Results.ts` decodes each into `CoreDiagnostics`). `errors_reported`: every record
+  the core put in the error ring and every one a full ring lost, since it started; the core fills it. The host shows
+  an error's code once and reads here how many there were. `readbacks_dropped`, `dispatches_refused` and
+  `host_refusals` are 0 until the first kernel that reads back (F25, D8b′) and the worker's host passes (W12b) fill
+  them. Then 4 words `reserved_kinds`, zero.
+- **`draw_log_flags::INDIRECT`.** An indirect draw's counts are the GPU's, so its entry's are zero; the bit says so.
+- **An annotation, no layout.** `ViewParams.layer_mask` (table 20) lists the occlusion stage beside the lights loop
+  as its readers (task O1's whole-frame occlusion reads it). The loops a column lists are in no version: the
+  generated file's `loops` changes, `ABI_VERSION` does not.
+
+The tests that held the material table's last columns and row bytes, `FrameSettings`' reserved words and the stride
+and last words of `Diagnostics` (`layout.rs`, `revision6.rs`, `revision7.rs`, `revision8_additions.rs`,
+`revision9_additions.rs`, `revision10_additions.rs`, `revision11_additions.rs`) were changed to say so, each with a
+comment naming revision 12; every other row stands as it was. `revision12_additions.rs` holds each addition to its
+number. `layouts_doc.rs` learned the `Rev` value 12.
+
+## 14. How this file is kept true
 
 `native/render/crates/render-abi/tests/layouts_doc.rs` writes sections 2 to 6 from the declarations and compares them
 with this file, line by line, section by section (a heading, its summary line, its table's header and rows, in
 order); the prose between them is not compared. It also checks that the `ABI_VERSION` named at the top is the
 declarations'. When a revision changes the layout, the test fails and its message gives each stale section as it
 should read: paste it, then write the revision's prose (what it added, for whom, its new `ABI_VERSION`) in sections 7
-to 12. `render-abi/tests/revision7_additions.rs` holds each of revision 7's additions to its offset, stride or value in
+to 13. `render-abi/tests/revision7_additions.rs` holds each of revision 7's additions to its offset, stride or value in
 the declarations, the generated TypeScript and the C header; a revision 8 adds its own file beside it and never edits
 revision 7's.

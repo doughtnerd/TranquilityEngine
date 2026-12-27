@@ -5,7 +5,7 @@
 export const ABI_FAMILY = { name: "render", id: 32, version: 1 } as const;
 
 /** The 32-bit FNV-1a hash of every descriptor below (api-and-models.md section 4.1). The module's `abi_version()` returns the same number. */
-export const ABI_VERSION = 0x2f5aa420;
+export const ABI_VERSION = 0x3ea29ab8;
 
 /** The header every record starts with: the opcode (`u16`, the family id in the high byte), then the family's version (`u16`). */
 export const WIRE_HEADER = { bytes: 4, opcode: 0, version: 2 } as const;
@@ -802,6 +802,117 @@ export const CROWD_LOD_IMPOSTOR = 4;
 /** Revision 11. The most splat layers a terrain blends. */
 export const TERRAIN_LAYERS_MOST = 8;
 
+/** Revision 12. The ambient occlusion map (red): `Material.textures[0]`, the first of the eight more. */
+export const MATERIAL_TEXTURE_OCCLUSION = 4;
+
+/** Revision 12. The high byte of the pipeline keys of the passes the host declares (`hostPasses`). */
+export const KEY_RANGE_HOST = 255;
+
+/** Revision 12. The version of the record `pass_declare` reads: its word 0. */
+export const PASS_RECORD_VERSION = 1;
+
+/** Revision 12. Words (u32) of the pass record's header. */
+export const PASS_RECORD_HEADER_WORDS = 8;
+
+/** Revision 12. Words of each binding of a pass record, after the header. */
+export const PASS_RECORD_BINDING_WORDS = 4;
+
+/** Revision 12. Words of each step of a pass record, after the bindings. */
+export const PASS_RECORD_STEP_WORDS = 6;
+
+/** Revision 12. The bindings (and the host buffers in all) a host pass has at most. */
+export const PASS_RECORD_BINDINGS_MOST = 8;
+
+/** Revision 12. The steps a host pass has at most. */
+export const PASS_RECORD_STEPS_MOST = 16;
+
+/** Revision 12. The host passes alive at once. */
+export const PASS_RECORD_PASSES_MOST = 8;
+
+/** Revision 12. The bytes of a host pass's module text at most. */
+export const PASS_RECORD_MODULE_BYTES_MOST = 65536;
+
+/** Revision 12. A pass record's work: a compute pass. */
+export const PASS_RECORD_WORK_COMPUTE = 0;
+
+/** Revision 12. A pass record's work: a full-screen draw. */
+export const PASS_RECORD_WORK_FULLSCREEN = 1;
+
+/** Revision 12. A pass record's target: none (a compute pass). */
+export const PASS_RECORD_TARGET_NONE = 0;
+
+/** Revision 12. A pass record's target: the finished frame, before present. */
+export const PASS_RECORD_TARGET_FINISH = 1;
+
+/** Revision 12. A binding's use: a uniform block. */
+export const PASS_RECORD_USE_UNIFORM = 0;
+
+/** Revision 12. A binding's use: storage, read. */
+export const PASS_RECORD_USE_STORAGE_READ = 1;
+
+/** Revision 12. A binding's use: storage, read and written. */
+export const PASS_RECORD_USE_STORAGE_READ_WRITE = 2;
+
+/** Revision 12. A step's size: fixed workgroups (x, y, z). */
+export const PASS_RECORD_SIZE_FIXED = 0;
+
+/** Revision 12. A step's size: three counts in a host buffer (its handle, the byte offset). */
+export const PASS_RECORD_SIZE_INDIRECT = 1;
+
+/** Revision 12. Header word: the version. */
+export const PASS_RECORD_WORD_VERSION = 0;
+
+/** Revision 12. Header word: the work. */
+export const PASS_RECORD_WORD_WORK = 1;
+
+/** Revision 12. Header word: the module of the core frame the pass runs before (its key range). */
+export const PASS_RECORD_WORD_BEFORE = 2;
+
+/** Revision 12. Header word: the target. */
+export const PASS_RECORD_WORD_TARGET = 3;
+
+/** Revision 12. Header word: the bindings' count. */
+export const PASS_RECORD_WORD_BINDING_COUNT = 4;
+
+/** Revision 12. Header word: the steps' count. */
+export const PASS_RECORD_WORD_STEP_COUNT = 5;
+
+/** Revision 12. Header word: the module text's offset, bytes from the record's start. */
+export const PASS_RECORD_WORD_MODULE_OFFSET = 6;
+
+/** Revision 12. Header word: the module text's bytes. */
+export const PASS_RECORD_WORD_MODULE_LENGTH = 7;
+
+/** Revision 12. Binding word: the binding number. */
+export const PASS_RECORD_BINDING_WORD_BINDING = 0;
+
+/** Revision 12. Binding word: its use. */
+export const PASS_RECORD_BINDING_WORD_USE = 1;
+
+/** Revision 12. Binding word: the host buffer's handle. */
+export const PASS_RECORD_BINDING_WORD_BUFFER = 2;
+
+/** Revision 12. Binding word: the bytes bound; 0 to the buffer's end. */
+export const PASS_RECORD_BINDING_WORD_SIZE = 3;
+
+/** Revision 12. Step word: how the step is sized. */
+export const PASS_RECORD_STEP_WORD_SIZE = 0;
+
+/** Revision 12. Step word: x workgroups, or the indirect buffer's handle. */
+export const PASS_RECORD_STEP_WORD_A = 1;
+
+/** Revision 12. Step word: y workgroups, or the byte offset of the indirect counts. */
+export const PASS_RECORD_STEP_WORD_B = 2;
+
+/** Revision 12. Step word: z workgroups, or 0. */
+export const PASS_RECORD_STEP_WORD_C = 3;
+
+/** Revision 12. Step word: the entry point's offset, bytes from the record's start. */
+export const PASS_RECORD_STEP_WORD_ENTRY_OFFSET = 4;
+
+/** Revision 12. Step word: the entry point's bytes. */
+export const PASS_RECORD_STEP_WORD_ENTRY_LENGTH = 5;
+
 /** Bits of `Drawable.flags` (`api-and-models.md` section 3.3, `proof-layouts.md` section 2.1). */
 export const DRAWABLE_FLAGS = {
   /** The row holds a drawable. */
@@ -1384,6 +1495,14 @@ export const SURFACE_FLAGS = {
    * alone (`render/hashedAlpha.ts`: hair always, and a cutout under TAA), so its edge is dithered.
    */
   HASHED_ALPHA: 0x10,
+  /**
+   * Revision 12 (task D24b's HLOD proxies, whose bake writes such an atlas). The normal map holds
+   * object-space normals (`n × 0.5 + 0.5` in rgb), turned by the instance's world matrix, not tangent-space
+   * ones: no tangent frame is read and `NORMAL_MAP_GREEN_DOWN` and `normal_scale` do not apply. Until the
+   * templates read it (a variant bit and its `#ifdef`: D3′), a host withholds such a map, since it would be
+   * read as tangent space.
+   */
+  NORMAL_MAP_OBJECT_SPACE: 0x20,
 } as const;
 
 /**
@@ -1419,6 +1538,11 @@ export const DRAW_LOG_FLAGS = {
   VIEWPORT_SET: 0x4,
   /** Revision 9. `scissor` holds the scissor rectangle the draw was given; clear, none (not read). */
   SCISSOR_SET: 0x8,
+  /**
+   * Revision 12. An indirect draw: the GPU reads its counts from a buffer, so the entry's counts are zero
+   * and say nothing (S0b's note; set by the draw log's writer once a kind draws indirect: task F25).
+   */
+  INDIRECT: 0x10,
 } as const;
 
 /**
@@ -1761,10 +1885,22 @@ export const FRAME_SETTINGS = {
     /** Revision 11. The wind's pulse (gusts a second). */
     detailPulse: { offset: 324, type: "f32", lanes: 1 },
     /**
-     * Reserved: the rest of the 512 payload bytes (revision 6 took 41 of the 114 words, revision 7 13 more,
-     * revision 8 one, revision 10 four, revision 11 eight).
+     * Revision 12. The tier's `anisotropy`, 1 (off) to 16: the anisotropic filtering of a material's
+     * textures. 0, a host that said nothing: the core's 4 (Babylon's default level, which Babylon's path
+     * gives every material whatever the tier). Unread until a task takes the tier's value.
      */
-    reserved: { offset: 328, type: "u32", lanes: 47 },
+    textureAnisotropy: { offset: 328, type: "u32", lanes: 1 },
+    /**
+     * Revision 12. The project's `textureMipBias`, -2 to 2 (ADR 0780 section 1.2): added to the mip bias each
+     * view takes from its drawn scale (`render/upscaling.ts`' `mipBias`). A device sampler has no bias, so
+     * the templates add it where they sample. Unread until the upscaler's task (D10′) takes it.
+     */
+    textureMipBias: { offset: 332, type: "f32", lanes: 1 },
+    /**
+     * Reserved: the rest of the 512 payload bytes (revision 6 took 41 of the 114 words, revision 7 13 more,
+     * revision 8 one, revision 10 four, revision 11 eight, revision 12 two).
+     */
+    reserved: { offset: 336, type: "u32", lanes: 45 },
   },
 } as const;
 
@@ -2028,7 +2164,7 @@ export const ERROR = {
 export const DIAGNOSTICS = {
   opcode: 0x200b,
   version: 1,
-  stride: 248,
+  stride: 264,
   fields: {
     /** Writes to stale handles. */
     staleWrites: { offset: 4, type: "u32", lanes: 1 },
@@ -2110,8 +2246,32 @@ export const DIAGNOSTICS = {
     terrainPatches: { offset: 224, type: "u32", lanes: 1 },
     /** Revision 11 (task D17a). Terrain tiles (rows of the terrain table) with a patch drawn. */
     terrainTiles: { offset: 228, type: "u32", lanes: 1 },
-    /** Revision 11. Reserved for the kinds' counters a task finds it needs; zero. */
-    reservedKinds: { offset: 232, type: "u32", lanes: 4 },
+    /**
+     * Revision 12. Errors the core reported: every record it put in the error ring and every one the full ring
+     * lost (`errors_lost` is those). The host warns of an error's code once; this says how many there were
+     * (a light limited after the first, a key table refused again).
+     */
+    errorsReported: { offset: 232, type: "u32", lanes: 1 },
+    /**
+     * Revision 12 (S0b's note). Readbacks dropped: asked and never answered (their buffer freed, eight frames
+     * passed, the device's ring full), a kind's and the host's. 0 until the first kernel that reads back fills
+     * it (tasks F25, D8b′).
+     */
+    readbacksDropped: { offset: 236, type: "u32", lanes: 1 },
+    /**
+     * Revision 12 (S0b's note). Dispatches and passes run from a spec that were refused: a step past the
+     * device's workgroup limit, a buffer short of what the frame binds of it, a repetition left out. 0 until
+     * the first kernel fills it (tasks F25, D8b′).
+     */
+    dispatchesRefused: { offset: 240, type: "u32", lanes: 1 },
+    /**
+     * Revision 12 (W12a's note). Calls of the host's the core refused for want of memory or of a free slot (a
+     * host buffer, a readback, a host pass): in a worker the page never saw the status. 0 until the worker's
+     * host passes fill it (task W12b).
+     */
+    hostRefusals: { offset: 244, type: "u32", lanes: 1 },
+    /** Revision 12, appended. Reserved for the kinds' counters a task finds it needs; zero. */
+    reservedKinds: { offset: 248, type: "u32", lanes: 4 },
   },
 } as const;
 
@@ -2957,6 +3117,49 @@ export const MATERIAL = {
      * model names nothing for are reserved and zero.
      */
     { name: "shadingParams", scalar: "f32", lanes: 8, stride: 32, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+    /**
+     * Revision 12. The material's shader: 0 the built-in `lit` (every row of revision 11), 1 to 8 the other
+     * built-in shaders (`render_shader::context::BUILTIN_SHADERS`), from 9 on a registered shader's id (a
+     * shader graph's or a shader asset's: `shader_register`), the same from session to session. A shader
+     * nobody registered has no pipeline: its draws are skipped and counted.
+     */
+    { name: "shader", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+    /**
+     * Revision 12. The keywords the material turns on, 64 bits as two words, the low word first: bit `i` is
+     * the `i`-th keyword of the material's shader (`KW_*`, in the order the shader was registered with). 0 for
+     * a built-in shader. A bit past the shader's keywords has no pipeline.
+     */
+    { name: "keywords", scalar: "u32", lanes: 2, stride: 8, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+    /**
+     * Revision 12. The frame's features the material turns on (a plugin's code behind a feature), 64 bits as
+     * two words, the low word first: bit `i` is the `i`-th feature the core has registered (append-only, the
+     * design's `features.json`). 0: none. A bit past the registered features has no pipeline.
+     */
+    { name: "features", scalar: "u32", lanes: 2, stride: 8, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+    /**
+     * Revision 12 (the design's `valuesOffset` and `valuesSize`, `api-and-models.md` section 3.3; tasks D6, D5a,
+     * D22). Where the material's own values are, the uniform block its registered shader or its plugins
+     * declare beyond the surface columns: the host buffer's handle (`buffer_alloc`, uniform usage) they are in,
+     * the byte offset of this material's block (a multiple of 256, the device's dynamic-offset alignment), the
+     * block's bytes, and one word reserved, zero. All 0: none, every row of revision 11. **Reserved for D6**,
+     * the first task with such a block, as revision 11 reserved the kinds' data handles: it binds what these
+     * name, and may read the handle as another store's if a host buffer proves the wrong one.
+     */
+    { name: "values", scalar: "u32", lanes: 4, stride: 16, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+    /**
+     * Revision 12 (the design's `textures[16]`, section 3.3; tasks D6, D5a, D22). The textures a registered
+     * shader or a plugin reads beyond the surface's four: `TextureId`s of the core's texture table, 0 none,
+     * slots 4 to 11 of the material, the first the built-in surface's ambient occlusion map
+     * (`material_texture::OCCLUSION`, task D24b's ask). 12 in all, not the design's 16: a pass binds its own
+     * textures beside a material's, and WebGPU's default limit is 16 sampled textures a stage; how many a
+     * shader may read is checked when it is registered.
+     */
+    { name: "textures", scalar: "u32", lanes: 8, stride: 32, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
+    /**
+     * Revision 12. The samplers of `textures`: bits of `material_sampler`, `MATERIAL_SAMPLER_BITS` a texture,
+     * texture `4 + t` at bits `4t`, as `sampler` holds the first four's.
+     */
+    { name: "textureSamplers", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
   ],
   /** A column's index: what `table_column_ptr` takes. */
   column: {
@@ -2986,9 +3189,15 @@ export const MATERIAL = {
     uvRotation: 23,
     shadingModel: 24,
     shadingParams: 25,
+    shader: 26,
+    keywords: 27,
+    features: 28,
+    values: 29,
+    textures: 30,
+    textureSamplers: 31,
   },
   /** What Rust's layout rule gives at 1000 rows, for the test of `columnOffsets`. */
-  check: { capacity: 1000, offsets: [0, 1008, 3008, 4016, 5024, 9024, 13024, 29024, 33024, 49024, 53024, 57024, 61024, 77024, 81024, 85024, 89024, 93024, 109024, 111024, 113024, 114032, 118032, 122032, 126032, 127040], bytes: 159040 },
+  check: { capacity: 1000, offsets: [0, 1008, 3008, 4016, 5024, 9024, 13024, 29024, 33024, 49024, 53024, 57024, 61024, 77024, 81024, 85024, 89024, 93024, 109024, 111024, 113024, 114032, 118032, 122032, 126032, 127040, 159040, 163040, 171040, 179040, 195040, 227040], bytes: 231040 },
 } as const;
 
 /**
@@ -4009,8 +4218,12 @@ export const VIEW_PARAMS = {
     { name: "sx", scalar: "f64", lanes: 1, stride: 8, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["occlusion"] },
     /** The projection's y scale, `cot(fovY / 2)`. */
     { name: "sy", scalar: "f64", lanes: 1, stride: 8, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["occlusion"] },
-    /** The layers the camera draws (its culling mask). */
-    { name: "layerMask", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["lights"] },
+    /**
+     * The layers the camera draws (its culling mask). The occlusion stage reads it too (task O1: on a core
+     * frame a row is a member of a view only on one of the view's layers); the annotation, which is in no
+     * version, says so from revision 12.
+     */
+    { name: "layerMask", scalar: "u32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["lights", "occlusion"] },
     /** LOD levels coarser than the height chooses (a planar reflection's mirrored view: 1). */
     { name: "levelOffset", scalar: "u8", lanes: 1, stride: 1, alignment: 16, writer: "ts", heat: "hot", group: null, loops: ["lod"] },
     /**

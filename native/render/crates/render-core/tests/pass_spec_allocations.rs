@@ -175,6 +175,7 @@ fn a_steady_frame_with_passes_the_host_declared_allocates_nothing() {
     passes.give(|_| Given {
         buffer: data,
         generation: 1,
+        size: 256,
     });
     let mut kinds: render_core::kinds![HostPasses; BuiltIn] = And(passes, BuiltIn::default());
     let counted = steady(&mut scene, &mut kinds);

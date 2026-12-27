@@ -818,6 +818,7 @@ mod tests {
         let skinned = Of {
             kind: 3,
             streams: 8,
+            ..Of::default()
         };
         let other = key(&mut table, 5, local, skinned).unwrap();
         assert!(other != plain && other != half);

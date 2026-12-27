@@ -99,7 +99,7 @@ import {
   WIRE_HEADER,
   type TableViews,
 } from "./abi";
-import { CoreMemory, ROW_TABLE_IDS, type CoreBuild, type CoreDevice, type CoreTable, type RowTableId } from "./CoreMemory";
+import { CoreMemory, ROW_TABLE_IDS, type CoreBuild, type CoreCalls, type CoreDevice, type CoreTable, type RowTableId } from "./CoreMemory";
 import type { CoreFeed, CorePart } from "./feeds";
 import type { MutableFrameStats } from "../frameStats";
 import { DrawableWriter } from "./DrawableWriter";
@@ -460,9 +460,38 @@ export class CoreHost {
    * the writers hand their bytes over again.
    */
   deviceReplacedElsewhere(): void {
-    if (!this.disposed) this.attaches++;
+    if (!this.disposed) this.attached();
   }
 
+  /**
+   * Calls `heard` after each device the core is given from here on, once {@link deviceAttaches} has moved: for what
+   * holds things of the device and has no step of the frame to compare that count in (the host's passes,
+   * `frame/hostPasses.ts`, which make their buffers and declare their passes again). The row writers compare the
+   * count in their own step instead. Returns what stops it. A listener's throw is said on the console and the others
+   * still hear.
+   */
+  onDeviceAttached(heard: () => void): () => void {
+    this.attachHeard.push(heard);
+    return () => {
+      const at = this.attachHeard.indexOf(heard);
+      if (at >= 0) this.attachHeard.splice(at, 1);
+    };
+  }
+
+  /** A device was given to the core (or to the worker's): the count moves, then the listeners hear. */
+  private attached(): void {
+    this.attaches++;
+    const heard = this.attachHeard;
+    for (let i = 0; i < heard.length; i++) {
+      try {
+        heard[i]!();
+      } catch (err) {
+        console.error("[myco] The render core's device was replaced, and something that makes its part again threw:", err);
+      }
+    }
+  }
+
+  private readonly attachHeard: (() => void)[] = [];
   private attaches = 0;
   private disposed = false;
   private refused = false;
@@ -1002,7 +1031,7 @@ export class CoreHost {
       // The core forgot its imports with the device before: so do the import slots (task B20).
       this.slots.forget();
       this.readErrors();
-      if (status === STATUS_OK) this.attaches++;
+      if (status === STATUS_OK) this.attached();
     }
     return status;
   }
@@ -1020,6 +1049,21 @@ export class CoreHost {
   meshCommit(mesh: number): void {
     this.memory.call.mesh_commit(mesh);
     this.readErrors();
+  }
+
+  /**
+   * Task D24: mesh row `mesh`'s geometry given back (`mesh_free`): its buffers on the device into the core's arena (or,
+   * not committed yet, the room {@link meshAlloc} made) and the copy the queries kept of it. Called for a mesh row the
+   * host is about to free, between frames, as {@link meshCommit}. True when the core held anything for that handle;
+   * false too on a build of the module without the export (the worker's page-side module of before task D24, whose
+   * worker frees its own through the memory's tap).
+   */
+  meshFree(mesh: number): boolean {
+    const free = (this.memory.call as Partial<CoreCalls>).mesh_free;
+    if (free === undefined) return false;
+    const held = free(mesh >>> 0) >>> 0 === 1;
+    this.readErrors();
+    return held;
   }
 
   /** The core's memory as it is now: what `meshAlloc`'s address is in. */
@@ -1095,7 +1139,7 @@ export class CoreHost {
     const status = this.memory.call.device_attach_null() >>> 0;
     this.slots.forget();
     this.readErrors();
-    if (status === STATUS_OK) this.attaches++;
+    if (status === STATUS_OK) this.attached();
     return status;
   }
 

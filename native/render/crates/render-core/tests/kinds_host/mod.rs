@@ -27,7 +27,9 @@ use render_abi::tables::{
     material_surface, mesh_streams, mesh_vertex_layout, pass_kind, shadow_filter, shadow_quality,
     view_flags,
 };
-use render_abi::{drawable_flags, Batch, Drawable, Instance, Light, Pass as PassRow, View};
+use render_abi::{
+    drawable_flags, Batch, Drawable, Instance, Light, Material, Pass as PassRow, View,
+};
 use render_core::gpu::{Label, PooledBuffer};
 use render_core::graph::{names, BufferDecl, PassWork};
 use render_core::passes::kinds::{
@@ -976,6 +978,29 @@ impl Scene {
         let batch = self.host.batch(mesh, self.made.material_handle);
         self.cast(batch, cube_at([0.0, 0.0, 3.0], 1.0));
         (common::row(mesh) as u32, mesh, layout)
+    }
+
+    /// Adds, to the frame begun, a material of its own (opaque, casting) and a batch of the first cube drawn with it,
+    /// with one drawable that casts where the mover is (in the camera's view, under the point light, in the spot's
+    /// cone), **which is the scene's mover from here on** (the caster a frame moves, so every shadow pass draws it
+    /// in every frame; the mover before stays where it was): the material's row, whose shader words
+    /// [`Scene::material_shader`] writes.
+    pub fn shaded(&mut self) -> usize {
+        let material = self
+            .host
+            .material(material_surface::OPAQUE, material_flags::CASTS);
+        let batch = self.host.batch(self.made.first.1, material);
+        self.made.mover = self.cast(batch, cube_at([0.0, 0.0, 0.0], 1.0));
+        common::row(material)
+    }
+
+    /// Writes, in the frame begun, material row `row`'s shader words as the host's material writer does (layout
+    /// revision 12's `shader` and `keywords`, revision 11's `shading_model`), with the row's `ALL` bit.
+    pub fn material_shader(&mut self, row: usize, shader: u32, keywords: [u32; 2], shading_model: u8) {
+        let table = Material::DESC.id;
+        self.write(table, Material::shader.index(), row, shader, ALL);
+        self.write(table, Material::keywords.index(), row, keywords, ALL);
+        self.write(table, Material::shading_model.index(), row, shading_model, ALL);
     }
 
     /// Adds, to the frame begun, a batch of the first cube that crossfades (`batch_flags::FADE`: the fade variant a

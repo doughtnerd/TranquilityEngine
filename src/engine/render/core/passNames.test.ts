@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import * as abi from "./abi";
-import { KEY_RANGE_NAMES, PASS_NAMES, keyRangeLabel, passNameLabel } from "./passNames";
+import { KEY_RANGE_HOST_NAME, KEY_RANGE_NAMES, PASS_NAMES, keyRangeLabel, passNameLabel } from "./passNames";
 
 const KEYS_RS = readFileSync(fileURLToPath(new URL("../../../../native/render/crates/render-core/src/pipeline/keys.rs", import.meta.url)), "utf8");
 
@@ -37,6 +37,14 @@ describe("the key ranges' names", () => {
     }
     expect(enumIds.map((e) => e.id)).toEqual(enumIds.map((_, i) => i));
     expect(keyRangeLabel(enumIds.length)).toBe(`pass ${enumIds.length}`);
+  });
+
+  it("name the host passes' range, the layout's KEY_RANGE_HOST, as the Rust file does", () => {
+    expect(KEYS_RS).toContain("pub const HOST_RANGE: u8 = render_abi::tables::KEY_RANGE_HOST as u8;");
+    const name = /pub const HOST_RANGE_NAME: &str = "([A-Za-z]+)";/.exec(KEYS_RS)?.[1];
+    expect(name).toBe(KEY_RANGE_HOST_NAME);
+    expect(keyRangeLabel(abi.KEY_RANGE_HOST)).toBe(name);
+    expect(keyRangeLabel(abi.KEY_RANGE_HOST - 1)).toBe(`pass ${abi.KEY_RANGE_HOST - 1}`);
   });
 
   it("name the kinds' passes as the layout's pass names do (ranges 7 to 17, names 80 to 90)", () => {

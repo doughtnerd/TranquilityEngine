@@ -197,12 +197,14 @@ fn frame_settings_keep_their_stride_and_take_reserved_words() {
         ("shadow_map_log2", 280),
         // and revision 11 eight more (revision11_additions.rs)
         ("morph_weight_count", 296),
-        ("reserved", 328),
+        // and revision 12 two more (revision12_additions.rs)
+        ("texture_anisotropy", 328),
+        ("reserved", 336),
     ] {
         assert_eq!(at(d, name), offset, "{name}");
     }
     let reserved = d.fields.iter().position(|f| *f == "reserved").unwrap();
-    assert_eq!(328 + d.lanes(reserved) * 4, 4 + 512);
+    assert_eq!(336 + d.lanes(reserved) * 4, 4 + 512);
     let settings = FrameSettings {
         lod_bias: 1.25,
         shadow_distance: 1.0e5,
@@ -235,7 +237,8 @@ fn the_records_grow_after_their_last_field() {
     assert_eq!(at(d, "shaders_made"), 196);
     // revision 11 appended its counters after it (revision11_additions.rs)
     assert_eq!(at(d, "gpu_culled_instances"), 200);
-    assert_eq!(Diagnostics::STRIDE, 200 + 48);
+    // and revision 12 four words after those (revision12_additions.rs)
+    assert_eq!(Diagnostics::STRIDE, 200 + 48 + 16);
 
     let p = &PlanSummary::DESC;
     assert_eq!(at(p, "pass_us"), 68);

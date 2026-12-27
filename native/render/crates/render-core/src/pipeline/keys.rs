@@ -26,7 +26,8 @@
 //! | 15 | [`Pass::Terrain`] | `0x0f00_0000..` | D17a, in `passes/kinds/terrain.rs` |
 //! | 16 | [`Pass::TerrainDetails`] | `0x1000_0000..` | D17a, in `passes/kinds/terrain_details.rs` |
 //! | 17 | [`Pass::HairPrepass`] | `0x1100_0000..` | D18′, in `passes/kinds/hair_prepass.rs` |
-//! | 18 to 255 | none yet | | later passes ([`FIRST_FREE_ID`]): a variant of [`Pass`] and a kind's file each; a kind registered from outside the table (a test's) takes a range by its number ([`key_in`], [`range_of`]) |
+//! | 18 to 254 | none yet | | later passes ([`FIRST_FREE_ID`]): a variant of [`Pass`] and a kind's file each; a kind registered from outside the table (a test's) takes a range by its number ([`key_in`], [`range_of`]) |
+//! | 255 | [`HOST_RANGE`], the host's passes | `0xff00_0000..` | the passes the host declares (`graph::spec::host`, `pass_declare`): sixteen keys a declaration, never used again. The layout names it too (`render_abi::tables::KEY_RANGE_HOST`), for the host's draw log |
 //!
 //! # The key of a draw, frozen for CM3 (seam S0c)
 //!
@@ -76,6 +77,23 @@ pub const LOCAL_BITS: u32 = 24;
 pub const LOCAL_MASK: u32 = (1 << LOCAL_BITS) - 1;
 /// The first pass id no pass has: room for the passes after f1 (D1's pass kinds).
 pub const FIRST_FREE_ID: u8 = 18;
+/// The range of the passes the host declares (`graph::spec::host::HostPasses`): the last one, which no pass of the
+/// engine's and no kind takes (the free ids are [`FIRST_FREE_ID`] to 254). It is no variant of [`Pass`]: no module of
+/// the frame owns it, the host's table of passes answers for its keys. The layout's `KEY_RANGE_HOST`.
+pub const HOST_RANGE: u8 = render_abi::tables::KEY_RANGE_HOST as u8;
+/// The name of [`HOST_RANGE`], as a pass's name is its range's ([`Pass::name`]).
+pub const HOST_RANGE_NAME: &str = "hostPasses";
+
+/// The name of key range `id`: its pass's, or the host's passes'; `None` for a range nobody named.
+pub const fn range_name(id: u8) -> Option<&'static str> {
+    if id == HOST_RANGE {
+        return Some(HOST_RANGE_NAME);
+    }
+    match Pass::from_id(id) {
+        Some(pass) => Some(pass.name()),
+        None => None,
+    }
+}
 
 /// A pass that owns a range of pipeline keys.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -353,6 +371,16 @@ impl KeyTable {
         self.keys.is_empty()
     }
 
+    /// Every full key the table holds with its number (range `id`'s), in the order they were first asked for: what
+    /// a recorded set of keys is written from (`passes::shader_key::export`). Allocates nothing.
+    pub fn iter(&self, id: u8) -> impl ExactSizeIterator<Item = (u32, &FullKey)> + '_ {
+        self.keys.iter().enumerate().map(move |(at, full)| {
+            // an index is at most `FULL_KEYS_MOST`, so the number fits its range
+            let local = (at as u32 + 1) << ECHO_BITS | full.echo();
+            ((u32::from(id) << LOCAL_BITS) | local, full)
+        })
+    }
+
     /// Puts index `index` at the first free place from its key's hash on.
     fn place(&mut self, index: u32) {
         let mask = self.places.len() - 1;
@@ -550,6 +578,48 @@ mod tests {
         // a kind from outside the table names its range by number
         assert_eq!(range_of(key_in(FIRST_FREE_ID, 5).unwrap()), FIRST_FREE_ID);
         assert_eq!(pass_of(key_in(FIRST_FREE_ID, 5).unwrap()), None);
+    }
+
+    #[test]
+    fn a_table_gives_every_key_it_holds_with_its_number_in_the_order_asked() {
+        let mut table = KeyTable::default();
+        let id = Pass::Shadows.id();
+        assert_eq!(table.iter(id).len(), 0);
+        // variants whose echoes differ, a kind, a word past the first: 300 keys, past the table's first room
+        let asked: alloc::vec::Vec<(u32, FullKey)> = (0..300u64)
+            .map(|at| {
+                let mut full = of(at * 7 % 1024, (at % 5) as u8, 3);
+                full.shader.features[1] = at;
+                (table.key(id, &full).unwrap(), full)
+            })
+            .collect();
+        let held: alloc::vec::Vec<(u32, FullKey)> =
+            table.iter(id).map(|(key, full)| (key, *full)).collect();
+        assert_eq!(held, asked);
+        // each number is the one the table reads back
+        for (key, full) in table.iter(id) {
+            assert_eq!(table.full(key), Some(full));
+            assert_eq!(range_of(key), id);
+        }
+        // after a restore's re-stamp: the same numbers, the new generation
+        let again = table.key(id, &FullKey { generation: 4, ..asked[0].1 }).unwrap();
+        assert_eq!(again, asked[0].0);
+        assert!(table.iter(id).zip(&asked).all(|((key, full), (number, was))| {
+            key == *number && *full == FullKey { generation: 4, ..*was }
+        }));
+    }
+
+    #[test]
+    fn the_hosts_range_is_the_last_and_named() {
+        assert_eq!(HOST_RANGE, 255);
+        assert_eq!(range_name(HOST_RANGE), Some("hostPasses"));
+        assert_eq!(range_name(Pass::Colour.id()), Some("colour"));
+        // no pass and no free id is the host's, and a free id has no name
+        assert_eq!(Pass::from_id(HOST_RANGE), None);
+        for id in FIRST_FREE_ID..HOST_RANGE {
+            assert_eq!(range_name(id), None);
+        }
+        assert!(PASSES.iter().all(|pass| pass.name() != HOST_RANGE_NAME));
     }
 
     /// A full key of `variant` and `kind`, of the layouts of `generation`.
