@@ -403,6 +403,10 @@ impl Kind for ClustersEarly {
     const KEYS: Option<u8> = Some(Pass::ClustersEarly.id());
 
     fn reserve(&mut self, capacities: &Capacities) -> bool {
+        // a World with no cluster model has no cluster instance: nothing is kept for one
+        if capacities.cluster_models == 0 {
+            return true;
+        }
         let room = CHUNK * INSTANCE_WORDS;
         self.plan.reserve(capacities)
             && self

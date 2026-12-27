@@ -105,14 +105,19 @@ fn data_entry(binding: u32, visibility: u32) -> (u32, u32, BindingType) {
     (binding, visibility, ty)
 }
 
-/// How many layouts the device made under `label`.
+/// The layouts the engine's own kinds make under each of the kinds' labels, whatever a frame draws: one, the
+/// clusters' four data buffers (`passes/kinds/clusters_early.rs`, task D8b′), which no kind here states.
+const BUILT_IN_LAYOUTS: usize = 1;
+
+/// How many layouts the device made under `label` for the kinds of a test: beyond the engine's own.
 fn made_layouts(scene: &Scene, label: &str) -> usize {
-    scene
+    let made = scene
         .device
         .layouts
         .iter()
         .filter(|(_, made, _)| made == label)
-        .count()
+        .count();
+    made - BUILT_IN_LAYOUTS
 }
 
 fn key_of(scene: &Scene, id: PipelineId) -> u32 {
