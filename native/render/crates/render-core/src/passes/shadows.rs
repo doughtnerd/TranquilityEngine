@@ -1162,7 +1162,7 @@ fn upload<D: Device>(
         return None;
     }
     let generation = state.generation;
-    let of_none = state.own.entries(frame, 0, generation)?;
+    let of_none = state.own.entries(frame, 0, [0; 2], generation)?;
     let solid = material_group(state, frame, 0, 0, 0, &of_none)?;
     Some([view_group, instance_group, solid])
 }
@@ -1468,7 +1468,7 @@ fn perform<D: Device>(
         };
         // the triangles the indirect draws recorded since the last device pass state
         let mut stated = 0u32;
-        let mut cutout = ((0u32, 0u32), None);
+        let mut cutout = ((0u32, 0u32, [0u32; 2]), None);
         for draw_at in step.first as usize..(step.first + step.count) as usize {
             let draw = state.draws[draw_at];
             let slot = state.slots.get(draw_at).copied().unwrap_or(NO_SLOT);
@@ -1484,18 +1484,19 @@ fn perform<D: Device>(
                 complete = false;
                 continue;
             };
-            let group = if draw.material == 0 && draw.own == 0 {
+            let group = if draw.material == 0 && draw.own == 0 && draw.textures == [0; 2] {
                 groups[2]
             } else {
-                if cutout.0 != (draw.material, draw.own) {
+                if cutout.0 != (draw.material, draw.own, draw.textures) {
                     let row = draw.material as usize;
                     let handle = handles.get(row).copied().unwrap_or(0);
                     let sampler = u32::from(samplers.get(row).copied().unwrap_or(0));
-                    // the own block and textures of the row it is cast with, beside the pass's entries
+                    // the own block and textures of the row it is cast with (the draw's own textures in their
+                    // slots), beside the pass's entries
                     let generation = state.generation;
-                    let of_row = state.own.entries(frame, draw.own, generation);
+                    let of_row = state.own.entries(frame, draw.own, draw.textures, generation);
                     cutout = (
-                        (draw.material, draw.own),
+                        (draw.material, draw.own, draw.textures),
                         of_row.and_then(|of_row| {
                             material_group(state, frame, draw.material, handle, sampler, &of_row)
                         }),

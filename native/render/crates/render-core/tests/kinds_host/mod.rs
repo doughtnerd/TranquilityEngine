@@ -935,6 +935,14 @@ impl Scene {
         frame::device_attached(&mut self.host.core, self.device.epoch());
     }
 
+    /// After [`Scene::restore`]: the scene's two cubes committed to the new device, as a host commits its meshes
+    /// again, so the frames after draw them.
+    pub fn commit_meshes(&mut self) {
+        for (_, mesh, layout) in [self.made.first, self.made.second] {
+            self.host.cube_commit(&mut self.device, mesh, layout, 0);
+        }
+    }
+
     fn light(&mut self, kind: u8, flags: u16) -> usize {
         let handle = render_core::scene::try_alloc(&mut self.host.core.scene, LIGHTS);
         assert_ne!(handle, 0);
@@ -986,12 +994,17 @@ impl Scene {
     /// in every frame; the mover before stays where it was): the material's row, whose shader words
     /// [`Scene::material_shader`] writes.
     pub fn shaded(&mut self) -> usize {
-        let material = self
-            .host
-            .material(material_surface::OPAQUE, material_flags::CASTS);
+        common::row(self.shaded_as(material_surface::OPAQUE))
+    }
+
+    /// As [`Scene::shaded`], with a material of surface `surface` (`material_surface`): the material's handle. A
+    /// cutout's base colour texture is the caller's to name (`Host::material_texture`): its casters have a fragment
+    /// stage, so a shader's fragment code is in their modules too.
+    pub fn shaded_as(&mut self, surface: u8) -> u32 {
+        let material = self.host.material(surface, material_flags::CASTS);
         let batch = self.host.batch(self.made.first.1, material);
         self.made.mover = self.cast(batch, cube_at([0.0, 0.0, 0.0], 1.0));
-        common::row(material)
+        material
     }
 
     /// Writes, in the frame begun, material row `row`'s shader words as the host's material writer does (layout

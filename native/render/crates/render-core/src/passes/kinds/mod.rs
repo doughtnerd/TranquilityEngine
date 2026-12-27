@@ -100,6 +100,8 @@ use crate::pipeline::Pipelines;
 use crate::FrameContext;
 
 pub use data::DataLayout;
+/// The most textures of its own a draw names ([`DrawRecord::with_textures`]).
+pub use render_shader::geometry::bind::DRAW_TEXTURES;
 pub use render_shader::frame::Shaders;
 pub use render_shader::kind::{Hook, Hooks};
 pub use tables::{CasterTables, Tables};
@@ -450,7 +452,7 @@ impl ShaderWords {
 }
 
 /// One draw, kind-neutral: what a pass needs to draw it and nothing of the kind that made it. Made with
-/// [`DrawRecord::mesh`] or [`DrawRecord::own`] and the `with_*` methods; plain data, 120 bytes.
+/// [`DrawRecord::mesh`] or [`DrawRecord::own`] and the `with_*` methods; plain data, 128 bytes.
 ///
 /// **Units and ids.** `mesh_row` is a row of the mesh table and `mesh_handle` its handle (index and generation);
 /// `material` a row of the material table (0: the default material; for a caster 0: drawn solid, else the cutout
@@ -482,6 +484,12 @@ pub struct DrawRecord {
     /// solid or cutout group alone. A caster's `material` is the cutout row it tests or 0, so a solid caster whose
     /// material's shader moves it names its row here. A view's draw binds its `material` row's and leaves this 0.
     pub own: u32,
+    /// **The draw's own textures** ([`Self::with_textures`]; seam S0h): handles of the core's texture table (0:
+    /// none), bound in group 1 at the material's own texture slots `render_shader::geometry::bind::
+    /// DRAW_TEXTURE_SLOTS` (10 and 11: bindings 22 to 25, each with that slot's sampler of the row) in the place
+    /// of what the draw's material row names there, in every pass that draws the record. A batch's lightmap
+    /// atlas, a crowd's impostor atlas, a cluster's page texture.
+    pub textures: [u32; DRAW_TEXTURES],
     /// An indirect draw's byte offset in `indirect` and its stated triangles.
     pub indirect_offset: u32,
     pub triangles: u32,
@@ -626,6 +634,16 @@ impl DrawRecord {
     /// are not the built-in's.
     pub fn with_own(mut self, row: u32) -> Self {
         self.own = row;
+        self
+    }
+
+    /// The draw's own textures ([`Self::textures`]): at most [`DRAW_TEXTURES`] handles of the core's texture
+    /// table, 0 for none. **A record a texture short is left out**: one that names a texture that is not bound
+    /// (not whole yet, or freed) is not drawn in any pass, counted with the skipped draws, and named in the
+    /// registry's refusals; it draws from the frame the texture is whole. A record that names none binds what its
+    /// material row has in those slots (the white fallback when that names none either).
+    pub fn with_textures(mut self, textures: [u32; DRAW_TEXTURES]) -> Self {
+        self.textures = textures;
         self
     }
 

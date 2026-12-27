@@ -190,7 +190,8 @@ struct Owned {
     bytes: Box<[u8]>,
     /// A shader's keywords.
     keywords: Box<[&'static str]>,
-    /// Each entry's `reads`.
+    /// Each entry's `reads`: held for the code's views of them, read through those.
+    #[allow(dead_code)]
     reads: Box<[Box<[&'static str]>]>,
     code: Box<[Code<'static>]>,
 }

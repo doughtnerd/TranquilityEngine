@@ -2649,3 +2649,28 @@ front end): such a key has no pipeline and is counted with the failed, on a GPU 
 nothing.
 
 A material row must name only what is registered: register, then write the row.
+
+### A draw's own textures
+
+`DrawRecord::with_textures([a, b])`: at most **two** textures a draw (`bind::DRAW_TEXTURES`), handles of the
+core's texture table, 0 for none. A batch's lightmap atlas, a crowd's impostor atlas, a cluster's page texture.
+
+**Where: group 1, at the material's own slots 10 and 11** (`bind::DRAW_TEXTURE_SLOTS`: texture bindings 22 and
+24, with those slots' samplers of the draw's row at 23 and 25), in the place of what the row names there. A
+kind's chunk reads `own_texture_10`, `own_sampler_10` (and 11) as a material's code does.
+
+**Why there.** Group 3 is the lighting's. Group 2 is the instances' and a kind's storage buffers, and its layout
+goes by kind (R111a): textures there would be a second statement a kind makes and a layout for each. Any new
+binding in any group adds sampled textures to the colour pass's fragment stage, which holds 14 of WebGPU's
+default 16 and 15 of 16 samplers. The material's own slots are already in every layout of all four passes and
+inside the counts, so a draw's textures cost no binding, no layout and no key: the group differs, nothing else.
+The price: a material that names slots 10 or 11 and is drawn by such a draw sees the draw's textures there (a
+material's graph keeps to slots 4 to 9 where its draws bring textures of their own).
+
+**A record a texture short is left out**, as a record a buffer short is: a named texture that is not bound (not
+whole yet, or freed) leaves the draw out of every pass, counted with the skipped draws in the scene passes, and
+named in the registry's refusals (`a draw of material row N is not drawn: a draw's own texture 1 is named and not
+bound`); it draws from the frame the texture is whole. A record that names none binds its row's.
+
+A scene pass makes the group once for a run of draws of one row and one pair of textures (from the context's
+cache: nothing is made in a steady frame); a caster pass keeps its cached group by row, own row and textures.

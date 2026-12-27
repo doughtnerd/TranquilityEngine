@@ -47,6 +47,8 @@ pub(super) const RESERVED_BITS: u32 = HASHED | BLENDED | ATTRIBUTES;
 pub(super) const KEY_BITS: u32 = CASTER_BITS | TURN | COLOUR;
 /// Where a key's generation starts: above every bit a draw has and the reserved ones.
 pub(super) const GENERATION_SHIFT: u32 = 14;
+// no reserved bit is one a draw has yet, and each has a place below the generation
+const _: () = assert!(RESERVED_BITS & KEY_BITS == 0 && (KEY_BITS | RESERVED_BITS).count_ones() <= GENERATION_SHIFT);
 
 /// A key's local value holds the bits in this order, the five that change the shader's text first, so a key's module
 /// is its low [`MODULE_BITS`] bits (the dispatcher keeps a pass's module key as the pass gives it).
