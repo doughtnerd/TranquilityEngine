@@ -42,7 +42,7 @@ import type { Color } from "../../../core/math";
 import { Assets } from "../../../scene/Assets";
 import { normalizeAssetPath } from "../../../scene/assetPath";
 import { defaultMaterialSettings, type MaterialSettings } from "../../../scene/material";
-import { diffusionProfileFile, resolveDiffusionProfile, type ResolvedDiffusionProfile } from "../../diffusionProfiles";
+import { diffusionProfileFile, resolveDiffusionProfile } from "../../diffusionProfiles";
 import { Graphics } from "../../Graphics";
 import { readAsset } from "../../materialResolution";
 import { SUBSURFACE_PROFILE_ROW_FLOATS, anonymousDiffusionProfile, iorF0, packDiffusionProfileRow, type DiffusionProfile } from "../../subsurface";
@@ -258,11 +258,13 @@ interface TakenProfile {
   /** The material's `diffusionProfile`. */
   readonly ref: string;
   /** Null: none, and skin and the sclera scatter by their inline values. */
-  readonly resolved: ResolvedDiffusionProfile | null;
+  readonly profile: DiffusionProfile | null;
+  /** The F0 its index of refraction gives, over the template's. */
+  readonly f0: number;
 }
 
-/** The material's diffusion profile, or null; read once a material, until a profile's file changes. */
-function profileOf(source: MaterialSource, s: MaterialSettings): ResolvedDiffusionProfile | null {
+/** The material's diffusion profile; read once a material, until a profile's file changes. */
+function profileOf(source: MaterialSource, s: MaterialSettings): TakenProfile {
   const ref = s.diffusionProfile;
   let taken = profiles.get(source);
   if (taken === undefined || taken.ref !== ref) {
@@ -270,9 +272,10 @@ function profileOf(source: MaterialSource, s: MaterialSettings): ResolvedDiffusi
     if (file !== null) profileFiles.set(file, readAsset(file));
     const { resolved, problems } = resolveDiffusionProfile(ref, readAsset, source.path || "material");
     for (const problem of problems) warnOnce(problem);
-    profiles.set(source, (taken = { ref, resolved }));
+    taken = { ref, profile: resolved === null ? null : resolved.profile, f0: resolved === null ? 1 : iorF0(resolved.asset.ior) / iorF0(BASE_IOR) };
+    profiles.set(source, taken);
   }
-  return taken.resolved;
+  return taken;
 }
 
 /** The `specularIntensity` of a file that gives none. */
@@ -283,14 +286,9 @@ const EYE_SPECULAR = defaultMaterialSettings("eye").specularIntensity;
  * F0 of skin and the eye: a profile's index of refraction gives it, unless the material or an override sets
  * `specularIntensity` (ADR 0785 §5.1, `builtinMaterials.ts`' `applyProfileF0`).
  */
-function putF0(source: MaterialSource, s: MaterialSettings, profile: ResolvedDiffusionProfile | null, out: MaterialColumns): void {
+function putF0(source: MaterialSource, s: MaterialSettings, taken: TakenProfile, out: MaterialColumns): void {
   const own = s.specularIntensity !== (s.shader === "skin" ? SKIN_SPECULAR : EYE_SPECULAR);
-  // (each in a store of its own: one made here is boxed on its way through a call)
-  if (profile !== null && !own) out.f0Factor = iorF0(profile.asset.ior) / iorF0(BASE_IOR);
-  else out.f0Factor = s.specularIntensity;
-  const slot = source.slotValues === null ? undefined : slotNumber(source.slotValues, "specularIntensity");
-  const set = slot ?? source.values?.specularIntensity;
-  if (typeof set === "number") out.f0Factor = set;
+  out.f0Factor = overridden(source, "specularIntensity", taken.profile !== null && !own ? taken.f0 : s.specularIntensity);
 }
 
 /** The inline scattering of the skin being written, as a profile, and the row of the profile it scatters by. */
@@ -299,16 +297,16 @@ const inlineProfile: Omit<DiffusionProfile, "multiplier"> & { multiplier: number
 const profileRow = new Float32Array(SUBSURFACE_PROFILE_ROW_FLOATS);
 
 function writeSkin(source: MaterialSource, s: MaterialSettings, out: MaterialColumns): void {
-  const resolved = profileOf(source, s);
-  putF0(source, s, resolved, out);
-  if (resolved === null) {
+  const taken = profileOf(source, s);
+  putF0(source, s, taken, out);
+  if (taken.profile === null) {
     const c = s.scatteringColor;
     inlineColor[0] = linear(c.r);
     inlineColor[1] = linear(c.g);
     inlineColor[2] = linear(c.b);
     inlineProfile.multiplier = s.scatteringRadius;
   }
-  const profile = resolved !== null ? resolved.profile : inlineProfile;
+  const profile = taken.profile ?? inlineProfile;
   packDiffusionProfileRow(profile, profileRow, 0);
   const p = out.shadingParams;
   p[0] = profileRow[0]!;

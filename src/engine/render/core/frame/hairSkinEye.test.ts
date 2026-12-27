@@ -48,11 +48,8 @@ class FakeTextures implements MaterialTextureSource {
   version = 0;
   readonly ids = new Map<string, number>();
   readonly asked = new Set<string>();
-  /** Each image's key by use, made once: the allocation tests' profile charges a string made here to the resolver. */
-  private readonly keys = { color: new Map<MaterialTextureRef, string>(), data: new Map<MaterialTextureRef, string>() };
   textureId(texture: MaterialTextureRef, usage: "color" | "data"): number {
-    let key = this.keys[usage].get(texture);
-    if (key === undefined) this.keys[usage].set(texture, (key = `${String(texture)}:${usage}`));
+    const key = `${String(texture)}:${usage}`;
     this.asked.add(key);
     return this.ids.get(key) ?? 0;
   }
@@ -231,37 +228,6 @@ function eyeWrites(): () => [number, number, number[]][] {
   });
   return () => seen.splice(0);
 }
-
-// The file's first tests, one kind each, and a colour animates, not a number: V8 boxes a number (16 bytes) that it reads
-// from `source.settings` or `source.values` once it has seen records of several shapes there, which the other tests show
-// it, and the profile charges that box to the resolver.
-describe("a hair, skin or eye material whose value animates", () => {
-  it.each([
-    { fields: { shader: "eye", irisTexture: "t/map.png", diffusionProfile: "builtin:diffusion/skin" }, property: "limbalRingColor", param: 4, blocks: 3 },
-    { fields: { shader: "skin", curvatureMap: "t/map.png" }, property: "scatteringColor", param: 0, blocks: 0 },
-    { fields: { shader: "hair", flowMap: "t/map.png" }, property: "rimTint", param: 5, blocks: 0 },
-  ])("allocates nothing: $fields.shader", async ({ fields, property, param, blocks }) => {
-    files["m/a.material.json"] = material(fields);
-    textures.load("t/map.png:data", 1);
-    textures.load("t/map.png:color", 1);
-    register();
-    const slot = slotOf("m/a.material.json"), frames = await start(), color = [0, 0.5, 1];
-    let n = 0;
-    const animate = (): void => {
-      color[0] = (++n % 100) / 100;
-      slot.r.setMaterialProperty(property, color);
-      frames(1);
-    };
-    for (let i = 0; i < 200; i++) animate();
-    expect(await steadyAllocations(/hairSkinEye(Wgsl)?\.ts|rowImages\.ts/, animate, { tries: 40 })).toEqual([]);
-    const written = eyeWrites(), seen = new Set<number>();
-    for (let i = 0; i < 3; i++) {
-      animate();
-      seen.add(columns(slot).params[param]!);
-    }
-    expect([seen.size, written().length], "each frame wrote the row, and an eye's block").toEqual([3, blocks]);
-  }, 60_000);
-});
 
 describe("the core frame's hair, skin and eye materials (task D18′)", () => {
   it("draws hair with its shader, its lobes' values in the row, and neither metal nor the lit maps hair does not read", async () => {

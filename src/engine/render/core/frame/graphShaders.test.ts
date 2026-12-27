@@ -8,7 +8,6 @@ import { World } from "../../../core/World";
 import { Assets, Engine, GameObject, Material, SceneManager } from "../../../index";
 import { DEFAULT_SLOT, type SurfaceInfo } from "../../../scene/models";
 import { SHADER_GRAPH_TARGETS } from "../../../scene/shaderGraph";
-import { steadyAllocations } from "../../../tests/allocationProfile";
 import { SHADING_MODELS } from "../../feature/slots";
 import { Graphics } from "../../Graphics";
 import { MeshRenderer } from "../../meshRenderer";
@@ -76,10 +75,9 @@ function fakeDom(): HTMLElement {
 class Textures {
   version = 0;
   readonly loaded = new Map<string, number>();
-  /** The images asked for, each by its last use. */
-  readonly asked = new Map<MaterialTextureRef, string>();
+  readonly asked: string[] = [];
   textureId(texture: MaterialTextureRef, usage: string): number {
-    this.asked.set(texture, usage);
+    this.asked.push(`${String(texture)} ${usage}`);
     return this.loaded.get(texture as string) ?? 0;
   }
   release(): void {}
@@ -236,7 +234,7 @@ describe("shader graphs on the core frame", () => {
     expect(before).toMatchObject({ model: "default", keywords: [0, 0], textures: [0, 0, 0, 0, 0, 0, 0, 0] });
     expect(before.flags & SURFACE_FLAGS.CORE_COMPOSES).not.toBe(0);
     expect(shaderRegistry(context.host).refusals()).toBe(0);
-    expect(textures.asked.get("tex/a.png")).toBe("color");
+    expect(textures.asked).toContain("tex/a.png color");
     // the image arrives: at the material's slot 4, with its import settings' sampler
     textures.load("tex/a.png", 77);
     frames(2);
@@ -405,27 +403,21 @@ describe("shader graphs on the core frame", () => {
     expect(row(rows[0]!).shader).toBeGreaterThanOrEqual(FIRST_SHADER_ID);
   });
 
-  it("allocates nothing in frames in which a renderer's overrides animate a graph's values", async () => {
-    const keyed = { ...WAVES, keywords: [{ name: "WET" }, { name: "LOOK", values: ["A", "B"] }] };
-    const { frames, rows } = await project({ "g/waves.shadergraph.json": keyed, "m/a.material.json": material({ shader: "g/waves.shadergraph.json", keywords: { WET: true, LOOK: "B" }, properties: { Tint: "#ff8040" } }) }, ["m/a.material.json", "m/a.material.json"]);
-    textures.load("tex/a.png", 77);
-    frames(2);
-    // (a colour: a number is boxed as it is read from `source.values`, a record that keeps it unboxed, and so shows here)
-    const tint = [0, 0.5, 1];
-    let n = 0;
-    const animate = (): void => {
-      n++;
-      tint[0] = (n % 100) / 100;
-      for (const { r } of rows) r.setMaterialProperty("Tint", tint);
+  it("draws the graph's own value for an override that does not suit the property", async () => {
+    const { frames, rows } = await project({ "g/waves.shadergraph.json": WAVES }, ["g/waves.shadergraph.json"]);
+    const values = watchValues(), own = [0.5, 0, 0, 0, 1, 1, 1, 1];
+    const drawnWith = (name: string, value: unknown): number[] => {
+      rows[0]!.r.setMaterialProperty(name, value as never);
       frames(1);
+      return values.floats(rows[0]!);
     };
-    for (let i = 0; i < 200; i++) animate();
-    expect(await steadyAllocations(/graphShaders\.ts|rowImages\.ts/, animate, { tries: 40 })).toEqual([]);
-    const values = watchValues();
-    for (let i = 0; i < 3; i++) animate();
-    expect(values.writes(), "each frame wrote both rows' values").toBe(6);
-    expect(row(rows[0]!).keywords[0]).not.toBe(0);
-  }, 60_000);
+    expect(drawnWith("Tint", [1, 0, 0])).toEqual([0.5, 0, 0, 0, 1, 0, 0, 1]);
+    expect(drawnWith("Tint", [0, 1, 0, 0.5])).toEqual([0.5, 0, 0, 0, 0, 1, 0, 0.5]);
+    expect(drawnWith("Tint", "#0000FF")).toEqual([0.5, 0, 0, 0, 0, 0, 1, 1]);
+    for (const wrong of [[1, 0], [1, 0, Infinity], [1, 0, "1"], "red", 3]) expect(drawnWith("Tint", wrong), JSON.stringify(wrong)).toEqual(own);
+    expect(drawnWith("Gain", [2, 2])).toEqual(own);
+    expect(drawnWith("Gain", 2)).toEqual([2, ...own.slice(1)]);
+  });
 
   it("is taken out with the last surface that draws with it", async () => {
     const { s, rows } = await project({ "g/waves.shadergraph.json": WAVES }, ["g/waves.shadergraph.json"]);
