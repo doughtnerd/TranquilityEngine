@@ -532,7 +532,7 @@ fn a_batch_that_crossfades_draws_with_the_templates_fade_from_its_instances_and_
             let text = scene.device.module_text(fading.pipeline);
             assert!(text.contains("    out.fade = bitcast<f32>(instance.tags.y);"), "{label}");
             assert!(
-                text.contains("    if (!fade_keeps(in.position.xy, in.fade, view.dither.x)) {"),
+                text.contains("    if (!fade_keeps(in.position.xy, in.fade, view.dither)) {"),
                 "{label}"
             );
             // the instances' records: the fading draw's holds its instance's fade in its second tag word; a draw
@@ -550,12 +550,18 @@ fn a_batch_that_crossfades_draws_with_the_templates_fade_from_its_instances_and_
                     assert!(!scene.device.module_text(draw.pipeline).contains("fade_keeps"));
                 }
             }
-            // the view's record: the dither's index after the 224 bytes every variant reads, 0 on every frame
+            // the view's record: the dither's index after the 224 bytes every variant reads, 0 on every frame (then
+            // a shader's view values, task D3′: the time and the view target's size, which is no zero)
             let views = bound_buffer(&scene, fading, 0, 0).expect("the view's record");
             assert_eq!(
-                written(&scene, views, 224, 4),
-                [0, 0, 0, 0],
+                written(&scene, views, 224, 1),
+                [0],
                 "{label}, frame {frame}: one fixed pattern"
+            );
+            let size = written(&scene, views, 232, 2);
+            assert!(
+                size.iter().all(|&word| f32::from_bits(word) >= 1.0),
+                "{label}: the target's size, {size:?}"
             );
         }
     }
