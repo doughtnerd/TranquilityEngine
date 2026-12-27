@@ -16,6 +16,11 @@ export type PortType = ValueType | "dynamic";
 
 /** Values an unconnected input can read instead of an inline value. */
 export type Builtin = "uv" | "objectPosition" | "worldPosition" | "viewPosition" | "objectNormal" | "worldNormal" | "viewNormal" | "viewDirection" | "vertexColor";
+/**
+ * The frame's values, which only nodes of their own read: the time in seconds, the view's size in pixels, the pixel
+ * being shaded (Screen Position is `pixel / resolution`), and the 2D lights' colour and direction there (ADR 0415).
+ */
+export type FrameValue = "time" | "resolution" | "pixel" | "lightColor2D" | "lightDirection2D";
 
 export interface PortDef {
   id: string;
@@ -84,7 +89,7 @@ export interface EmitContext {
   /** The shader level the graph is compiled for (ADR 0050). */
   shaderLevel: ShaderLevel;
   /** A built-in value's expression in this stage. */
-  builtin(b: Builtin | "time" | "resolution"): string;
+  builtin(b: Builtin | FrameValue): string;
   /** Add a helper function (from `wgslHelpers.ts`) to this stage's declarations. */
   helper(name: HelperName): void;
   /** The uniform for an inline texture (an asset path); empty paths read white. */
@@ -384,7 +389,7 @@ export const NODES: readonly NodeDef[] = [
     fragmentOnly: true,
     inputs: [],
     outputs: [out("vec2")],
-    emit: (c) => ({ out: `(fragmentInputs.position.xy / ${c.builtin("resolution")})` }),
+    emit: (c) => ({ out: `(${c.builtin("pixel")} / ${c.builtin("resolution")})` }),
   },
   { type: "float", title: "Float", category: "Input", keywords: "number constant value vector1", inputs: [float("x", "X", 0)], outputs: [out("float")], emit: (c) => ({ out: c.in.x }) },
   {
@@ -534,7 +539,7 @@ export const NODES: readonly NodeDef[] = [
     outputs: [out("vec3", "out", "Color")],
     fragmentOnly: true,
     targets: ["sprite-custom-lit"],
-    emit: () => ({ out: "mycoL2DLightColor(fragmentInputs.position.xy)" }),
+    emit: (c) => ({ out: c.builtin("lightColor2D") }),
   },
   {
     type: "lightDirection2D",
@@ -545,7 +550,7 @@ export const NODES: readonly NodeDef[] = [
     outputs: [out("vec3", "out", "Direction")],
     fragmentOnly: true,
     targets: ["sprite-custom-lit"],
-    emit: () => ({ out: "mycoL2DLightDirection(fragmentInputs.position.xy)" }),
+    emit: (c) => ({ out: c.builtin("lightDirection2D") }),
   },
   // ADR 0691 §1: parallax occlusion for lit graphs: the UV a height map's surface shows at this pixel, for the graph's
   // other samples. Height in red (white high); Scale in UV units, as a material's heightScale; Steps at most 64.

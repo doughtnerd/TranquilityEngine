@@ -14,7 +14,7 @@ import { Assets, normalizeAssetPath } from "../../scene/Assets";
 import { projectFileKind } from "../../scene/projectFiles";
 import { keywordClash, keywordConstant, type ShaderKeyword } from "../../scene/shaderKeywords";
 import { OUTPUT_NODE_TYPE, portRef, splitPortRef, type GraphNode, type GraphPropertyType, type GraphValue, type InputValue, type ShaderGraph, type ShaderGraphTarget } from "../../scene/shaderGraph";
-import { PORT_SIZE, canConnectTypes, nodeDef, nodePorts, nodeWorksIn, type Builtin, type EmitContext, type PortDef, type ShaderStage, type ValueType } from "./nodes";
+import { PORT_SIZE, canConnectTypes, nodeDef, nodePorts, nodeWorksIn, type Builtin, type EmitContext, type FrameValue, type PortDef, type ShaderStage, type ValueType } from "./nodes";
 import { HELPER_DEPS, type HelperName } from "./wgslHelpers";
 import { resolveSubGraph } from "./subGraphs";
 import { wgslType } from "./wgsl";
@@ -40,7 +40,7 @@ export interface GraphLanguage {
   /** A local's declaration. */
   declare(type: ValueType, name: string, expr: string): string;
   /** A built-in value's expression in a stage, or null where the graph can't read it (it reads zero, reported). */
-  builtin(stage: ShaderStage, b: Builtin | "time" | "resolution"): string | null;
+  builtin(stage: ShaderStage, b: Builtin | FrameValue): string | null;
   /** The uniform of the graph's `index`th property, named `property`. */
   uniformName(index: number, property: string): string;
   /** A uniform read: `uniforms.<name>`, `UNI(<name>)`. */
@@ -59,7 +59,7 @@ export interface Value {
   type: ValueType;
 }
 
-const BUILTIN_TYPES: Record<Builtin, ValueType> = {
+const BUILTIN_TYPES: Record<Builtin | FrameValue, ValueType> = {
   uv: "vec2",
   objectPosition: "vec3",
   worldPosition: "vec3",
@@ -69,10 +69,15 @@ const BUILTIN_TYPES: Record<Builtin, ValueType> = {
   viewNormal: "vec3",
   viewDirection: "vec3",
   vertexColor: "vec4",
+  time: "float",
+  resolution: "vec2",
+  pixel: "vec2",
+  lightColor2D: "vec3",
+  lightDirection2D: "vec3",
 };
 
 /** Built-in values as problems name them. */
-const BUILTIN_LABELS: Record<Builtin | "time" | "resolution", string> = {
+const BUILTIN_LABELS: Record<Builtin | FrameValue, string> = {
   uv: "UV",
   objectPosition: "object position",
   worldPosition: "world position",
@@ -84,6 +89,9 @@ const BUILTIN_LABELS: Record<Builtin | "time" | "resolution", string> = {
   vertexColor: "vertex colour",
   time: "time",
   resolution: "screen resolution",
+  pixel: "screen position",
+  lightColor2D: "2D light colour",
+  lightDirection2D: "2D light direction",
 };
 
 /** A float literal: `1` → `1.0`. */
@@ -239,7 +247,7 @@ export interface WalkStage {
   /** Texture uniforms this stage samples (WGSL declares them per stage). */
   readonly textures: Set<string>;
   /** A built-in value; where the language can't read it, zero, and `problem` hears why. */
-  builtin(b: Builtin | "time" | "resolution", problem?: (m: string) => void): string;
+  builtin(b: Builtin | FrameValue, problem?: (m: string) => void): string;
   sample(texture: string, uv: string): string;
   helper(name: HelperName): void;
   /** A node input's expression, converted to the port's type (`dynamic` resolved to `dynamic`). */
@@ -348,12 +356,12 @@ export function walkShaderGraph(graph: ShaderGraph, options: { language: GraphLa
     readonly textures = new Set<string>();
     constructor(readonly stage: ShaderStage) {}
 
-    builtin(b: Builtin | "time" | "resolution", problem?: (m: string) => void): string {
+    builtin(b: Builtin | FrameValue, problem?: (m: string) => void): string {
       const e = lang.builtin(this.stage, b);
       if (e !== null) return e;
       const label = BUILTIN_LABELS[b];
       problem?.(`${label[0].toUpperCase()}${label.slice(1)} ${unavailable}`);
-      return literalOf(0, b === "time" ? "float" : b === "resolution" ? "vec2" : BUILTIN_TYPES[b], false);
+      return literalOf(0, BUILTIN_TYPES[b], false);
     }
 
     /** A texture sample in this stage. */

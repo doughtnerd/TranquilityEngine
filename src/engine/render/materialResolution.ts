@@ -28,6 +28,7 @@ import type { ShaderLevel } from "../core/graphics";
 import type { Material } from "./Material";
 import type { MaterialPropertyValue } from "./components";
 import { compileShaderGraph, type CompiledShaderGraph } from "./shaderGraph/compile";
+import type { SurfaceDialect } from "./shaderGraph/surfaceDialect";
 import { diffusionProfileFile } from "./diffusionProfiles";
 import { compileShaderAsset, type ShaderAssetSources } from "./shaderGraph/shaderAsset";
 
@@ -115,9 +116,10 @@ export function isStampCurrent(stamp: MaterialStamp, path: string, shaderLevel: 
 
 /**
  * Compile a shader graph (ADR 0047) or, with `shaderAsset`, a hand-written shader asset (ADR 0106),
- * whose code files are read with `read` and become dependencies. Problems come back as warnings.
+ * whose code files are read with `read` and become dependencies. Problems come back as warnings. `dialect`: the
+ * renderer its WGSL is written for (Babylon's when left out).
  */
-export function compileMaterialShader(graphRaw: unknown, graphWhere: string, shaderAsset: boolean, opts: { shaderLevel: ShaderLevel; target: ShaderTarget; read?: AssetRead }): { compiled: CompiledShaderGraph; warnings: MaterialWarning[] } {
+export function compileMaterialShader(graphRaw: unknown, graphWhere: string, shaderAsset: boolean, opts: { shaderLevel: ShaderLevel; target: ShaderTarget; read?: AssetRead; dialect?: SurfaceDialect }): { compiled: CompiledShaderGraph; warnings: MaterialWarning[] } {
   const read = opts.read ?? readAsset;
   const warnings: MaterialWarning[] = [];
   let compiled: CompiledShaderGraph;
@@ -139,13 +141,13 @@ export function compileMaterialShader(graphRaw: unknown, graphWhere: string, sha
         else problems.push(`${graphWhere}: its ${lang.toUpperCase()} file "${file}" isn't in the project.`);
       }
     }
-    compiled = compileShaderAsset(parsed.shader, sources, deps);
+    compiled = compileShaderAsset(parsed.shader, sources, deps, opts.dialect);
     const webgpu = opts.target === "wgsl";
     if (webgpu ? compiled.noWgsl : !compiled.glsl) warnings.push({ key: `shader|lang|${graphWhere}`, message: `${graphWhere}: has no ${webgpu ? "WGSL" : "GLSL"} code for this ${webgpu ? "WebGPU" : "WebGL2"} engine; it draws as plain PBR.` });
   } else {
     const parsed = parseShaderGraph(graphRaw, graphWhere);
     problems = parsed.problems;
-    compiled = compileShaderGraph(parsed.graph, { shaderLevel: opts.shaderLevel });
+    compiled = compileShaderGraph(parsed.graph, { shaderLevel: opts.shaderLevel, dialect: opts.dialect });
     // Fog graphs compile to KSL for the froxel media pass (ADR 0676), which runs on WebGL2 too.
     if (opts.target !== "wgsl" && compiled.target !== "fog") warnings.push({ key: "graph|webgl", message: "shader graph materials need WebGPU; on the WebGL2 fallback they draw as plain PBR." });
   }
