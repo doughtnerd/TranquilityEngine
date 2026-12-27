@@ -49,6 +49,12 @@
 //! drawn by a pass of its own in the graph's view `k` (its own set), into instances of the same names at its texture's
 //! size, over the whole of them. Each set's first device pass is timed under `PASS_NAME_GEOMETRY`; the host sums them.
 //!
+//! **The late pass** (task D8b″, the clusters' two-phase occlusion): a record flagged `kinds::raster::LATE` is left
+//! out of its set's pass above and drawn by a second pass of the set, [`LATE_PASS`], which loads the same targets,
+//! clears nothing, and runs after the graph pass named `kinds::LATE_AFTER` (the pass that fills what the late records
+//! read, from the depth the first pass laid: the depth pyramid's cull). It is declared only for a set a view of which
+//! has a late record, so a frame with none has the passes it had. The colour pass draws late records with the rest.
+//!
 //! **The view depth's format** (task C-f): `gbuffer.view_depth` is `R32Float`, which the passes after sample with a
 //! filtering sampler; on a device without `float32-filterable` (`Caps::float32_filterable`) it is `R16Float`, chosen
 //! once a device and declared from the frame after, with the pipelines keyed by it (`KEY_HALF_VIEW_DEPTH`). The
@@ -173,6 +179,9 @@ pub struct GbufferState {
     /// draw), by set − 1.
     targets: OwnTargets,
     own: [PassId; MAX_OWN],
+    /// The late passes (task D8b″), by set (0: the shared targets'): [`PassId::NONE`] for a set none of whose views
+    /// has a late record this frame.
+    late: [PassId; 1 + MAX_OWN],
     /// The view depth's format (task C-f, [`view_depth_format`]): chosen once a device, from its caps, the first frame
     /// the pass executes on it (`chosen_for`, its epoch; 0 before any), and declared from the frame after. Until then
     /// `R32Float`: the targets are made and cleared, and no key is asked before the shared layouts are on the device,
@@ -197,6 +206,7 @@ impl Default for GbufferState {
             commands: Vec::new(),
             targets: OwnTargets::default(),
             own: [PassId::NONE; MAX_OWN],
+            late: [PassId::NONE; 1 + MAX_OWN],
             view_depth: TextureFormat::R32Float,
             chosen_for: 0,
             half: 0,
@@ -293,6 +303,7 @@ pub fn setup(
 ) {
     state.pass = PassId::NONE;
     state.own = [PassId::NONE; MAX_OWN];
+    state.late = [PassId::NONE; 1 + MAX_OWN];
     state.slots.clear();
     state.asked = (u32::MAX, NO_SLOT);
     state.generation = scene.generation();
@@ -359,6 +370,53 @@ pub fn setup(
             view_depth_clear(&mut of_set),
         );
     }
+    // the late passes (task D8b″): one a set that draws and has a view with a late record, declared after every
+    // first pass so the frame's first passes stay next to each other
+    let draws = scene.draws();
+    for set in 0..=targets.count() {
+        let first = if set == 0 { state.pass } else { state.own[set - 1] };
+        if first == PassId::NONE {
+            continue;
+        }
+        let late = views
+            .iter()
+            .filter(|view| view.geometry && targets.of(view.view) == set)
+            .any(|view| {
+                draws
+                    .get(view.first as usize..(view.first + view.count) as usize)
+                    .is_some_and(|of_view| of_view.iter().any(is_late))
+            });
+        if late {
+            let view = if set == 0 { 0 } else { OwnTargets::view(set) };
+            state.late[set] = declare_late(graph, scene, view);
+        }
+    }
+}
+
+/// Whether a record is drawn in the late pass (`kinds::raster::LATE`).
+fn is_late(record: &super::kinds::DrawRecord) -> bool {
+    record.raster & super::kinds::raster::LATE != 0
+}
+
+/// The late pass's name in the graph.
+pub(super) const LATE_PASS: &str = "gbufferLate";
+
+/// Declares one late geometry pass (task D8b″) in the graph's view `view`: the targets its set's first pass made,
+/// loaded and kept, the reads of the graph buffers the frame's records name, and its place: after the pass named
+/// `kinds::LATE_AFTER`, which fills what the late records read from the depth the first pass laid.
+fn declare_late(graph: &mut GraphState, scene: &SceneState, view: u16) -> PassId {
+    let mut builder = graph.add_pass(LATE_PASS);
+    if view != 0 {
+        builder.view(view);
+    }
+    for name in COLOUR_TARGETS {
+        builder.colour(name, ColorLoad::Load, true);
+    }
+    builder.depth(names::DEPTH, DepthLoad::Load, true);
+    scene.declare_buffers(&mut builder);
+    builder.kind(PassKind::Geometry);
+    builder.after(super::kinds::LATE_AFTER);
+    builder.id()
 }
 
 /// Declares one geometry pass in the graph's view `view` (0: the shared targets; `k`: own set `k`'s instances of the
@@ -399,7 +457,9 @@ fn declare(
 }
 
 /// The graph passes [`setup`] declares at most on a frame with `sets` own target sets: the shared targets' and one
-/// each own set (what the shadow passes leave of the graph's room, `passes::passes_after`).
+/// each own set (what the shadow passes leave of the graph's room, `passes::passes_after`). A late pass is not
+/// counted here: the kind whose late records make one counts it among its own (`kinds::raster::LATE`), so a frame
+/// with no such kind keeps the room for its shadow maps.
 pub(super) fn passes_wanted(sets: usize) -> usize {
     1 + sets
 }
@@ -423,11 +483,14 @@ pub fn execute<D: Device>(
         state.chosen_for = epoch;
         state.view_depth = view_depth_format(frame.device.caps());
     }
-    // the shared targets' pass first, then each own set's: the passes the graph kept
-    let mut passes = [PassId::NONE; 1 + MAX_OWN];
+    // the shared targets' pass first, then each own set's, then the late passes the same way: the passes the graph
+    // kept
+    let mut passes = [PassId::NONE; 2 * (1 + MAX_OWN)];
     passes[0] = state.pass;
-    passes[1..].copy_from_slice(&state.own);
-    // of them, the ones of this run (`passes::schedule`: the passes the graph's order puts here)
+    passes[1..=MAX_OWN].copy_from_slice(&state.own);
+    passes[1 + MAX_OWN..].copy_from_slice(&state.late);
+    // of them, the ones of this run (`passes::schedule`: the passes the graph's order puts here; the late passes
+    // run after the pass they name, so they are a run of their own)
     for pass in &mut passes {
         if !run.has(*pass) {
             *pass = PassId::NONE;
@@ -446,7 +509,8 @@ pub fn execute<D: Device>(
         return Status::Device;
     };
     let generation = state.generation;
-    {
+    // the bindings are followed once a frame: a later run draws with the slots the first one left
+    if run.first {
         let (pipelines, epoch, half) = (&mut *frame.pipelines, state.epoch, state.half);
         let GbufferState { slots, keys, .. } = &mut *state;
         scene::follow_bindings(scene, generation, slots, |draw, local, planned| {
@@ -466,10 +530,12 @@ pub fn execute<D: Device>(
         return Status::Device;
     };
     let mut result = Ok(());
-    for (set, pass) in passes.into_iter().enumerate() {
-        // each set's first device pass is timed under the pass's one name, which the host sums (V1b)
+    for (at, pass) in passes.into_iter().enumerate() {
+        let (set, late) = (at % (1 + MAX_OWN), at > MAX_OWN);
+        // each set's first device pass, and its late pass's, is timed under the pass's one name, which the host
+        // sums (V1b)
         let mut timed = Some(timing);
-        result = draw_set(state, scene, frame, encoder, groups, set, pass, &mut timed);
+        result = draw_set(state, scene, frame, encoder, groups, set, late, pass, &mut timed);
         if result.is_err() {
             break;
         }
@@ -483,8 +549,9 @@ pub fn execute<D: Device>(
 }
 
 /// Records the views of set `set` (0: the shared targets, each view in its rectangle; `k`: own set `k`, its view over
-/// the whole of its targets) into `pass`'s targets, in one device pass or more. The set's first device pass carries
-/// `timed` (taken).
+/// the whole of its targets) into `pass`'s targets, in one device pass or more: the records that are not late, or
+/// with `late` the late ones alone (`kinds::raster::LATE`; the pass loads what the first one drew). The set's first
+/// device pass carries `timed` (taken).
 #[allow(clippy::too_many_arguments)]
 fn draw_set<D: Device>(
     state: &mut GbufferState,
@@ -493,6 +560,7 @@ fn draw_set<D: Device>(
     encoder: render_device::EncoderId,
     groups: [BindGroupId; 2],
     set: usize,
+    late: bool,
     pass: PassId,
     timed: &mut Option<u32>,
 ) -> render_device::DeviceResult<()> {
@@ -613,6 +681,10 @@ fn draw_set<D: Device>(
         let mut bound = scene::Bound::new(groups[1]);
         for at in view.first as usize..(view.first + view.count) as usize {
             let draw = &draws[at];
+            // the other phase's record: drawn by the set's other pass
+            if is_late(draw) != late {
+                continue;
+            }
             // resolved once a draw, so each draw skipped is counted
             let pipeline = frame
                 .pipelines

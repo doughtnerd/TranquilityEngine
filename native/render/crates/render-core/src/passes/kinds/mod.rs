@@ -217,7 +217,20 @@ pub mod raster {
     /// The range has instances that mirror and instances that do not, and this draw takes one of the two (the
     /// template's `vertex_plain`, or with [`MIRRORED`] `vertex_mirrored`).
     pub const SPLIT: u8 = 1 << 1;
+    /// **A late record** (task D8b″; no raster state of its own): what the draw draws is known only after passes
+    /// that read the depth the geometry pass laid (a cull against the depth pyramid). The geometry pass leaves it
+    /// out of its first pass and draws it in a second one over the same targets, which loads them and runs after
+    /// the pass named [`super::LATE_AFTER`] (the kind's last pass that fills what the record reads). Every other
+    /// pass draws it with the rest, in the order it was given. No pipeline key holds the bit. The kind counts the
+    /// second pass of each view it gives late records in among the passes it wants before the colour pass
+    /// (`Kind::passes_wanted`): the geometry pass's own count has none.
+    pub const LATE: u8 = 1 << 7;
 }
+
+/// The graph pass the geometry pass's late pass runs after ([`raster::LATE`]): a kind that gives late records
+/// declares, under this name, the last of its passes that fill what those records read (one such pass a frame;
+/// today the clusters' late bins). A frame with no pass of the name draws the late records right after the others.
+pub const LATE_AFTER: &str = "lateFill";
 
 /// The maps' bit of the base colour texture (`MATERIAL_TEXTURE_BASE_COLOR`): [`DrawRecord::maps`],
 /// [`DrawRecord::required`].

@@ -1,5 +1,5 @@
 // The clusters' cull tests (task D8b'): `render-core/src/clusters/twin.rs`' functions of the same names, line for
-// line. They read the module's `view` (the repetition's block), `instances` and `pyramid`.
+// line. They read the module's `view` (the repetition's block), `instances`, `pyramid` and `late_state`.
 //
 // From `src/engine/render/clusters/kernels/shared.ts`, with the pyramid the core builds
 // (`passes/kinds/pyramid.rs`): its level 0 is half the view's depth, row 0 the top of the picture, device depth.
@@ -54,12 +54,20 @@ fn metres(depth: f32) -> f32 {
     return 1.0 / linear;
 }
 
-fn tests_occlusion(flags: u32) -> bool {
-    return (view.flags & VIEW_OCCLUSION) != 0u && (flags & INSTANCE_OCCLUDABLE) != 0u && view.pyramid_width != 0u;
-}
-
 fn is_late() -> bool {
     return view.phase == PHASE_LATE;
+}
+
+fn tests_occlusion(flags: u32) -> bool {
+    if ((view.flags & VIEW_OCCLUSION) == 0u || (flags & INSTANCE_OCCLUDABLE) == 0u || view.pyramid_width == 0u) {
+        return false;
+    }
+    // What an early cull finds behind the pyramid is drawn by the late kernels alone: it tests when they ran.
+    if (!is_late() && late_state.ran == 0u) {
+        return false;
+    }
+    // A pyramid never written is zeros, and depth 0 would hide everything.
+    return pyramid[view.pyramid_top] != 0.0;
 }
 
 fn seen_world(instance: u32) -> mat4x4f {

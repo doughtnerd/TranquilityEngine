@@ -10,7 +10,10 @@
 //! - **A bin** is a material row and a winding: the materials of the instances' level 0 batches that the core
 //!   composes and that are opaque or cutout. A surface whose material is not such has no bin, and its clusters are
 //!   not drawn (the host flags a drawable `CLUSTERED` only when every surface has one, as `clusterDraws.ts` does).
-//!   Every cluster view has the frame's bins, back to back: [`BINS_A_FRAME`] over all views.
+//!   Every cluster view has the frame's bins ([`BINS_A_FRAME`] at most), back to back, and has them again for its
+//!   late phase after every view's ([`Plan::late_first_bin`]).
+//! - **A view's two phases** (task D8b″) are two blocks ([`Plan::view`]): the early one tests the pyramid the
+//!   frame before drew, the late one this frame's, each where the caller says the view's pyramid is.
 //!
 //! Allocates in [`Plan::reserve`] alone. The drawable scan is a plain loop over the flags column (one test a row);
 //! it is not yet on the SIMD path.
@@ -30,8 +33,10 @@ use crate::FrameContext;
 pub const VIEWS_MOST: usize = 16;
 /// The cluster instances a frame has at most.
 pub const INSTANCES_MOST: u32 = 65_536;
-/// The bins a frame has at most, over every view: the draw list's header has a word each.
-pub const BINS_A_FRAME: u32 = LIST_HEADER_WORDS;
+/// The bins a frame has at most: every cluster view has them all, once for each phase, and the draw list's header
+/// has a word for each of those. A surface whose material would make one more has no bin, and is counted
+/// ([`Plan::surfaces_without_bin`]).
+pub const BINS_A_FRAME: u32 = LIST_HEADER_WORDS / (2 * VIEWS_MOST as u32);
 /// A view's queues' rooms, in items: the clusters the walk pushes, the clusters to draw, and what the early phase
 /// keeps for the late one.
 pub const ROOM_CLUSTERS: u32 = 262_144;
@@ -52,6 +57,24 @@ pub struct Bin {
     pub mirrored: bool,
 }
 
+/// A view's pyramid, as a phase of its cull tests it (`passes/kinds/pyramid.rs`' contract): the size of the depth
+/// it was built from, and the view's first texel in the buffer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Tested {
+    pub size: [u32; 2],
+    pub first: u32,
+}
+
+/// Which of a view's two blocks [`Plan::view`] writes. The early phase tests the pyramid the frame before drew
+/// (through the view-projection that frame drew with, and where each instance was) and counts in the view's early
+/// bins; the late phase tests this frame's and counts in its late bins. `pyramid`: where the view's is, `None`
+/// for a phase that tests none (everything the other tests keep is drawn).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Phase {
+    pub late: bool,
+    pub pyramid: Option<Tested>,
+}
+
 /// A cluster view: its view row, its pass row, and its first bin of the frame.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ViewSlot {
@@ -67,8 +90,10 @@ pub struct Plan {
     built: u32,
     pub views: [ViewSlot; VIEWS_MOST],
     pub view_count: usize,
-    /// Cluster views past [`VIEWS_MOST`] or whose bins did not fit [`BINS_A_FRAME`]: they draw no cluster.
+    /// Cluster views past [`VIEWS_MOST`]: they draw no cluster.
     pub views_left_out: u32,
+    /// Surfaces of the frame's instances whose material is one past [`BINS_A_FRAME`]: not drawn.
+    pub surfaces_without_bin: u32,
     /// By instance: its drawable row.
     rows: Vec<u32>,
     /// By instance: its first entry of the bin map.
@@ -178,6 +203,7 @@ impl Plan {
         self.built = serial;
         self.view_count = 0;
         self.views_left_out = 0;
+        self.surfaces_without_bin = 0;
         self.instances_left_out = 0;
         self.instances_without_data = 0;
         self.rows.clear();
@@ -228,7 +254,9 @@ impl Plan {
 
         self.instances_of(&c, serial);
 
-        // the views: a view once, whichever of its passes is flagged
+        // the views: a view once, whichever of its passes is flagged (the views `cluster_views` gives, in its
+        // order: the bins a frame has at most fit the header for every view there can be, so none is left out
+        // for its bins)
         let bins = self.bins.len() as u32;
         for p in 0..pass_rows {
             let view = u32::from(pass_view[p]);
@@ -238,18 +266,27 @@ impl Plan {
             if self.slot_of(view).is_some() {
                 continue;
             }
-            let first_bin = self.view_count as u32 * bins;
-            if self.view_count == VIEWS_MOST || first_bin + bins > BINS_A_FRAME {
+            if self.view_count == VIEWS_MOST {
                 self.views_left_out += 1;
                 continue;
             }
             self.views[self.view_count] = ViewSlot {
                 view,
                 pass: p as u32,
-                first_bin,
+                first_bin: self.view_count as u32 * bins,
             };
             self.view_count += 1;
         }
+    }
+
+    /// The bins of the frame, over every cluster view and both phases.
+    pub fn bins_total(&self) -> u32 {
+        2 * self.view_count as u32 * self.bins.len() as u32
+    }
+
+    /// Cluster view `slot`'s first bin of its late phase: the late bins follow every view's early ones.
+    pub fn late_first_bin(&self, slot: usize) -> u32 {
+        (self.view_count + slot) as u32 * self.bins.len() as u32
     }
 
     /// The instances and the bins.
@@ -319,7 +356,8 @@ impl Plan {
         if known[0] == serial {
             return known[1];
         }
-        if self.bins.len() == self.bins.capacity() {
+        if self.bins.len() >= BINS_A_FRAME as usize || self.bins.len() == self.bins.capacity() {
+            self.surfaces_without_bin += 1;
             return NONE;
         }
         *known = [serial, self.bins.len() as u32];
@@ -399,8 +437,8 @@ impl Plan {
         data.get(row).copied().unwrap_or(0)
     }
 
-    /// Cluster view `slot`'s block (`VIEW_*`), `index` its place among the frame's.
-    pub fn view(&self, frame: &FrameContext, slot: usize, out: &mut [u32; VIEW_WORDS]) {
+    /// Cluster view `slot`'s block (`VIEW_*`) for one of its two phases.
+    pub fn view(&self, frame: &FrameContext, slot: usize, phase: Phase, out: &mut [u32; VIEW_WORDS]) {
         *out = [0; VIEW_WORDS];
         let at = self.views[slot];
         let (v, p) = (at.view as usize, at.pass as usize);
@@ -444,18 +482,25 @@ impl Plan {
         out[VIEW_NEAR] = near.to_bits();
         out[VIEW_PLANE_COUNT] = 6;
         let orthographic = projection[15] == 1.0;
-        // no view tests the pyramid until the geometry pass draws a late phase (the kind's notes)
         out[VIEW_FLAGS] = if orthographic { VIEW_ORTHOGRAPHIC } else { 0 };
+        if let Some(Tested { size, first }) = phase.pyramid.filter(|tested| tested.size != [0, 0]) {
+            out[VIEW_FLAGS] |= VIEW_OCCLUSION;
+            out[VIEW_PYRAMID_WIDTH] = size[0];
+            out[VIEW_PYRAMID_HEIGHT] = size[1];
+            out[VIEW_PYRAMID_FIRST] = first;
+            let last = pyramid_levels(size[0], size[1]) - 1;
+            out[VIEW_PYRAMID_TOP] = first + pyramid_start(size[0], size[1], last);
+        }
         out[VIEW_BIN_SET] = BIN_SET_CAMERA;
         out[VIEW_LAYERS] = u32::from(lo) | (u32::from(hi) << 16);
         out[VIEW_VISIBLE_FIRST] = slot as u32 * ROOM_VISIBLE;
         out[VIEW_VISIBLE_CAPACITY] = ROOM_VISIBLE;
-        out[VIEW_FIRST_BIN] = at.first_bin;
+        out[VIEW_FIRST_BIN] = if phase.late { self.late_first_bin(slot) } else { at.first_bin };
         out[VIEW_FIRST_QUEUE] = slot as u32 * QUEUES_A_VIEW;
         out[VIEW_INDEX] = slot as u32;
         out[VIEW_INSTANCES] = self.instances();
         out[VIEW_BINS] = self.bins.len() as u32;
-        out[VIEW_PHASE] = PHASE_EARLY;
+        out[VIEW_PHASE] = if phase.late { PHASE_LATE } else { PHASE_EARLY };
         let far_inverse = if far.is_finite() && far > 0.0 { 1.0 / far } else { 0.0 };
         let (a, b) = if orthographic {
             (far - near, near)

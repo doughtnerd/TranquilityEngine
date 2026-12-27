@@ -55,6 +55,12 @@ let built: { source: LodSource; mesh: ClusterMesh } | null = null;
 /** The grid's index count: what a plain draw of it draws. */
 let INDICES = 0;
 
+/**
+ * The geometry pass's indirect draws of one bin: the bin for what the early cull kept, in the pass's first pass, and
+ * the bin again for what the late cull uncovered behind the frame before's depth, in its second.
+ */
+const BIN = 2;
+
 /** `grid.glb`: the grid as one model mesh, with the cluster mesh the builder makes of it. */
 async function injectGrid(): Promise<void> {
   let made = built;
@@ -180,8 +186,8 @@ describe("cluster meshes on the core frame (task D8b″)", () => {
     GameObject.create("grid").addBehavior(MeshRenderer, { mesh: "grid.glb", castShadows: false } as never);
     const s = await start(w);
     const drawn = await settled(s, w);
-    // one surface, one material row: one bin, one indirect draw in the camera's pass
-    expect(drawn).toEqual({ plain: 0, bins: 1, others: CUBE });
+    // one surface, one material row: one bin, drawn once a phase in the camera's pass
+    expect(drawn).toEqual({ plain: 0, bins: BIN, others: CUBE });
     // nothing was refused on the way (`clusterRows.ts` says a refusal once)
     expect(warn!.mock.calls.filter((call: unknown[]) => String(call[0]).includes("did not reach the render core"))).toEqual([]);
   });
@@ -190,7 +196,7 @@ describe("cluster meshes on the core frame (task D8b″)", () => {
     const w = await world();
     const renderer = GameObject.create("grid").addBehavior(MeshRenderer, { mesh: "grid.glb", castShadows: false } as never);
     const s = await start(w);
-    expect(await settled(s, w)).toEqual({ plain: 0, bins: 1, others: CUBE });
+    expect(await settled(s, w)).toEqual({ plain: 0, bins: BIN, others: CUBE });
     renderer.receiveDecals = false;
     let last = { plain: 0, bins: 0, others: 0 };
     for (let i = 0; i < 3; i++) last = geometry(await frame(s, w));
@@ -198,7 +204,7 @@ describe("cluster meshes on the core frame (task D8b″)", () => {
     // and by its clusters again when it takes decals again: the model's rows, records and pages are made anew
     renderer.receiveDecals = true;
     for (let i = 0; i < 3; i++) last = geometry(await frame(s, w));
-    expect(last).toEqual({ plain: 0, bins: 1, others: CUBE });
+    expect(last).toEqual({ plain: 0, bins: BIN, others: CUBE });
   });
 
   it("draws a renderer that refuses decals by its plain mesh beside one that draws by clusters", async () => {
@@ -208,14 +214,14 @@ describe("cluster meshes on the core frame (task D8b″)", () => {
     plain.transform!.position.set(-2.5, 0, 0);
     plain.addBehavior(MeshRenderer, { mesh: "grid.glb", castShadows: false, receiveDecals: false } as never);
     const s = await start(w);
-    expect(await settled(s, w)).toEqual({ plain: 1, bins: 1, others: CUBE });
+    expect(await settled(s, w)).toEqual({ plain: 1, bins: BIN, others: CUBE });
   });
 
   it("allocates nothing in a steady frame of a World drawn by clusters (the cluster rows, the World's rows, the views')", async () => {
     const w = await world();
     GameObject.create("grid").addBehavior(MeshRenderer, { mesh: "grid.glb", castShadows: false } as never);
     const s = await start(w);
-    expect(await settled(s, w)).toEqual({ plain: 0, bins: 1, others: CUBE });
+    expect(await settled(s, w)).toEqual({ plain: 0, bins: BIN, others: CUBE });
     const steady = (): void => {
       w.advanceClock(1 / 60);
       s.sync(w);

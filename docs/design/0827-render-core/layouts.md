@@ -2827,3 +2827,28 @@ written whole to a buffer they were not last written to.
 **A core frame drawn in a worker** takes no cluster records or pages until task W12b carries them in the frame's
 packet: the page-side module has none of the five exports, the host's port says so by name, and a cluster mesh
 draws as a plain mesh.
+
+**The two phases** (task D8b″; the kinds `clusters_early.rs` and `clusters_late.rs`). A view is culled twice a
+frame, and each of its bins is drawn twice: once for what the early cull kept, once for what the late cull
+uncovered.
+
+| In frame order | Pass | Does |
+|---|---|---|
+| before the geometry pass | `clustersFrame`, `clustersWalk`, `clustersCut`, `clustersBin` | the early cull: tests **the frame before's** pyramid (`clusters.pyramidBefore`) through that frame's view-projection; what is behind it goes to the late queues |
+| | `gbuffer` | each view's early bins, with the rest of the scene |
+| | `pyramid` | this frame's pyramid from the depth laid so far |
+| | `clustersLateWalk`, `clustersLateCut`, `lateFill` | the late cull: the late queues against this frame's pyramid; the late bins' arguments and slots |
+| | `gbufferLate` | a second geometry pass over the same targets (loads, no clear) for records flagged `raster::LATE`: each view's late bins |
+| | `clustersLateState`, `clustersPyramidKeep` | whether the late kernels ran (for the next frame's early kernels), and the pyramid copied into `clusters.pyramidBefore` |
+| the colour pass | `colour` | both phases' bins, depth `Equal` |
+
+- A view's late bins follow every view's early bins: with `v` cluster views of `b` bins, view `s`'s late bin `i`
+  is the frame's bin `(v + s) × b + i`. A frame has `LIST_HEADER_WORDS / (2 × 16)` = 4 096 bins a phase a view at
+  most (`LIST_HEADER_WORDS` is 131 072); a surface past that is left out and counted.
+- A view's block has `VIEW_PYRAMID_TOP` at word 105: the pyramid's coarsest texel for the view. A cull tests
+  only when that texel is not 0 (a pyramid never written is zeros, and depth 0 would hide everything).
+- An early cull tests only when the frame before declared a cull with the same pyramid places, and its kernels
+  only when `clusters.lateState` word 0 is not 0: the late kernels ran the frame before (they alone draw what an
+  early cull keeps back).
+- `clusters.pyramidBefore` is a copy because the graph refuses a pass that names a resource before the pass that
+  makes it; it costs a buffer copy of the pyramid's bytes (`w × h × 4 / 3` a view) a frame and as much memory.

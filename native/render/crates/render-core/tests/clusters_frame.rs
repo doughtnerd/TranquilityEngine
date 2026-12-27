@@ -164,7 +164,14 @@ fn a_world_with_clusters_culls_before_the_geometry_pass_and_draws_each_bin_indir
     assert_eq!(bin_map, [0, NONE], "one surface: the camera's bin 0, no shadow bin");
     assert_eq!(view[VIEW_INSTANCES], 1);
     assert_eq!(view[VIEW_BINS], 1);
-    assert_eq!(view[VIEW_FLAGS] & VIEW_OCCLUSION, 0, "no view tests occlusion yet");
+    // the early block tests the frame before's pyramid: the whole 640 by 360 view's, from the buffer's start
+    assert_ne!(view[VIEW_FLAGS] & VIEW_OCCLUSION, 0);
+    assert_eq!(view[VIEW_PHASE], PHASE_EARLY);
+    assert_eq!(
+        [view[VIEW_PYRAMID_WIDTH], view[VIEW_PYRAMID_HEIGHT], view[VIEW_PYRAMID_FIRST]],
+        [640, 360, 0]
+    );
+    assert_eq!(view[VIEW_PYRAMID_TOP], pyramid_texels(640, 360) - 1, "the 1 by 1 level's texel");
     assert_eq!(instances[INSTANCE_MODEL], world.model as u32);
     assert_eq!(f32::from_bits(instances[INSTANCE_WORLD + 14]), clusters_frame_host::AT[2]);
     assert_ne!(instances[INSTANCE_FLAGS] & INSTANCE_OCCLUDABLE, 0);
@@ -206,6 +213,7 @@ fn a_world_with_clusters_culls_before_the_geometry_pass_and_draws_each_bin_indir
             clusters,
             instances: &instances,
             bin_map: &bin_map,
+            late_ran: true,
         },
         &view,
         &twin::Room {
@@ -215,7 +223,8 @@ fn a_world_with_clusters_culls_before_the_geometry_pass_and_draws_each_bin_indir
             late_clusters: plan::ROOM_LATE_CLUSTERS,
         },
         shape.group_count(),
-        &[],
+        // the null device runs no kernel: the pyramid was never written, and nothing is tested against it
+        &vec![0.0; pyramid_texels(640, 360) as usize],
     );
     assert_eq!(culled.counters[COUNTER_VISIBLE_INSTANCES], 1, "the instance is in view");
     assert!(culled.counters[COUNTER_VISIBLE_CLUSTERS] > 0);
@@ -225,8 +234,9 @@ fn a_world_with_clusters_culls_before_the_geometry_pass_and_draws_each_bin_indir
 
     // the geometry pass draws the twin's bins: one indirect draw a bin, its arguments the bin's record, not
     // indexed, from the corners' buffer
+    // (each bin once more in the geometry pass's late pass: the late phase's test below)
     let draws = indirect(&log, GEOMETRY);
-    assert_eq!(draws.len(), culled.args.len());
+    assert_eq!(draws.len(), 2 * culled.args.len());
     let (args, offset) = draws[0].indirect.expect("indirect");
     assert_eq!(args, bound(&world, bin, 8), "the arguments the bins' kernel wrote");
     assert_eq!(offset, u64::from(culled.args[0][2] / DRAW_VERTICES) * 16);
@@ -235,6 +245,203 @@ fn a_world_with_clusters_culls_before_the_geometry_pass_and_draws_each_bin_indir
     let lit = indirect(&log, COLOUR);
     assert_eq!(lit.len(), draws.len());
     assert_eq!(lit[0].indirect, draws[0].indirect);
+}
+
+/// The late phase's device passes.
+const LATE_WALK_LABEL: &str = "clustersLateWalk/kernel/hierarchy";
+const LATE_CUT_LABEL: &str = "clustersLateCut/kernel/clusters";
+const LATE_BIN_LABEL: &str = "lateFill/kernel/draws";
+
+/// The early and the late cluster kinds of the engine's table.
+fn early(kinds: &BuiltIn) -> &render_core::passes::kinds::ClustersEarly {
+    &kinds.1 .1 .1 .1 .1 .0
+}
+
+fn late(kinds: &BuiltIn) -> &render_core::passes::kinds::ClustersLate {
+    &kinds.1 .1 .1 .1 .1 .1 .1 .0
+}
+
+#[test]
+fn the_late_phase_culls_after_the_pyramid_and_its_bins_are_drawn_in_the_geometry_passes_second_pass() {
+    let mut kinds = BuiltIn::default();
+    let mut world = World::new(&mut kinds);
+    world.warm(&mut kinds);
+    let ran = late(&kinds).frames_ran();
+    let log = world.next(&mut kinds);
+    let writes = world.scene.device.take_writes();
+
+    // frame order: the early culls, the geometry pass, the pyramid, the late culls, the geometry pass's late pass,
+    // the colour pass
+    let order = order(&log);
+    let late_geometry = order.iter().rposition(|&name| name == GEOMETRY).expect("a geometry pass");
+    let places = [
+        at(&order, BIN_LABEL),
+        at(&order, GEOMETRY),
+        at(&order, PYRAMID_LABEL),
+        at(&order, LATE_WALK_LABEL),
+        at(&order, LATE_CUT_LABEL),
+        at(&order, LATE_BIN_LABEL),
+        late_geometry,
+        at(&order, COLOUR),
+    ];
+    assert!(places.is_sorted() && places.windows(2).all(|pair| pair[0] != pair[1]), "{order:?}");
+
+    // one device pass each, one dispatch a view a step (R112): the walk's and the cut's a thread an item of their
+    // queues' whole room, the scatter sized by the cuts
+    let (walks, cuts, bins) = (
+        computes(&log, LATE_WALK_LABEL),
+        computes(&log, LATE_CUT_LABEL),
+        computes(&log, LATE_BIN_LABEL),
+    );
+    assert_eq!((walks.len(), cuts.len(), bins.len()), (1, 1, 1));
+    let (walk, cut, bin) = (walks[0], cuts[0], bins[0]);
+    let groups = |pass: &ComputeRecord| -> Vec<[u32; 3]> {
+        pass.dispatches.iter().map(|dispatch| dispatch.groups).collect()
+    };
+    assert_eq!(
+        groups(walk),
+        [
+            [plan::ROOM_LATE_INSTANCES / WORKGROUP, 1, 1],
+            [plan::ROOM_LATE_NODES / WORKGROUP, 1, 1]
+        ]
+    );
+    assert_eq!(groups(cut), [[plan::ROOM_LATE_CLUSTERS / WORKGROUP, 1, 1]]);
+    assert_eq!(bin.dispatches.len(), 2);
+    let early_cut = computes(&log, CUT_LABEL)[0];
+    let (scatter_sizes, _) = bin.dispatches[1].indirect.expect("the scatter is sized by the cuts");
+    assert_eq!(scatter_sizes, bound(&world, early_cut, 9));
+    assert_eq!(scatter_sizes, bound(&world, cut, 9), "both cuts raise the one record");
+    let device = &world.scene.device.inner;
+    let entry = |pass: &ComputeRecord, step: usize| {
+        device
+            .compute_pipeline(pass.dispatches[step].pipeline)
+            .expect("a kernel")
+            .entry
+            .clone()
+    };
+    assert_eq!(
+        [entry(walk, 0), entry(walk, 1), entry(cut, 0), entry(bin, 0), entry(bin, 1)],
+        ["walk_late_instances", "walk_late_nodes", "cut_late", "prefix", "scatter"]
+    );
+
+    // the late kernels read the frame's records, the early kernels' queues and this frame's pyramid
+    let early_walk = computes(&log, WALK_LABEL)[0];
+    let pyramid = computes(&log, PYRAMID_LABEL)[0];
+    for binding in 1..=8 {
+        assert_eq!(bound(&world, walk, binding), bound(&world, early_walk, binding), "walk {binding}");
+    }
+    for binding in 1..=9 {
+        assert_eq!(bound(&world, cut, binding), bound(&world, early_cut, binding), "cut {binding}");
+    }
+    let texels = bound(&world, pyramid, 2);
+    assert_eq!(bound(&world, walk, 9), texels);
+    assert_eq!(bound(&world, cut, 10), texels);
+    // the early kernels read the frame before's: a buffer the frame's pyramid is copied into whole, after
+    // every pass that reads either
+    let before = bound(&world, early_walk, 9);
+    assert_ne!(before, texels);
+    assert_eq!(bound(&world, early_cut, 10), before);
+    let bytes = u64::from(pyramid_texels(640, 360)) * 4;
+    let copies: Vec<_> = log.buffer_copies.iter().map(|record| record.copy).collect();
+    assert_eq!(
+        copies,
+        [render_device::BufferCopy {
+            source: texels,
+            source_offset: 0,
+            destination: before,
+            destination_offset: 0,
+            size: bytes,
+        }]
+    );
+    assert_eq!(world.scene.device.inner.buffer(before).expect("a buffer").size, bytes);
+    let late_pass = log.passes.iter().rposition(|pass| pass.label == GEOMETRY).expect("a pass");
+    assert!(log.buffer_copies[0].passes > late_pass, "after the geometry pass's late pass");
+
+    // the view's late block: the early one with the late phase, this frame's pyramid and the view's late bins
+    let block = written(&writes, bound(&world, walk, 0));
+    let before = written(&writes, bound(&world, early_walk, 0));
+    assert_ne!(bound(&world, walk, 0), bound(&world, early_walk, 0));
+    assert_eq!(block[VIEW_PHASE], PHASE_LATE);
+    assert_ne!(block[VIEW_FLAGS] & VIEW_OCCLUSION, 0);
+    assert_eq!(block[VIEW_FIRST_BIN], 1, "one view of one bin: its late bin follows");
+    assert_eq!(before[VIEW_FIRST_BIN], 0);
+    let same = |word: usize| assert_eq!(block[word], before[word], "word {word}");
+    for word in (0..VIEW_WORDS).filter(|&word| word != VIEW_PHASE && word != VIEW_FIRST_BIN) {
+        same(word);
+    }
+
+    // the late state: one buffer for both phases' kernels, written after the late kernels ran
+    let state = bound(&world, walk, 10);
+    assert_eq!(state, bound(&world, early_walk, 10));
+    assert_eq!(state, bound(&world, cut, 11));
+    assert_eq!(state, bound(&world, early_cut, 11));
+    assert_eq!(written(&writes, state), [1, 0, 0, 0], "the three late kernels ran");
+    assert_eq!(late(&kinds).frames_ran(), ran + 1);
+    assert!(early(&kinds).early_tests());
+
+    // the geometry pass: the early bin in its first pass, the late bin alone in a second that loads the targets
+    let geometry: Vec<_> = log.passes.iter().filter(|pass| pass.label == GEOMETRY).collect();
+    assert_eq!(geometry.len(), 2);
+    let args = bound(&world, bin, 8);
+    assert_eq!(args, bound(&world, computes(&log, BIN_LABEL)[0], 8), "one buffer of arguments");
+    let indirect_of = |pass: &render_null::PassRecord| -> Vec<(BufferId, u64)> {
+        pass.draws.iter().filter_map(|draw| draw.indirect).collect()
+    };
+    assert_eq!(indirect_of(geometry[0]), [(args, 0)]);
+    assert_eq!(indirect_of(geometry[1]), [(args, 16)], "the late bin's arguments");
+    assert_eq!(geometry[1].draws.len(), 1, "late records only");
+    assert!(geometry[1]
+        .color_load
+        .iter()
+        .all(|load| *load == render_device::ColorLoad::Load));
+    assert_eq!(geometry[1].depth_load, Some(render_device::DepthLoad::Load));
+    // and the colour pass draws both
+    let lit: Vec<(BufferId, u64)> = indirect(&log, COLOUR)
+        .iter()
+        .filter_map(|draw| draw.indirect)
+        .collect();
+    assert_eq!(lit, [(args, 0), (args, 16)]);
+}
+
+#[test]
+fn an_early_cull_tests_the_pyramid_from_the_frame_after_one_that_laid_it_out_the_same() {
+    let mut kinds = BuiltIn::default();
+    let mut world = World::new(&mut kinds);
+    let early_flags = |world: &mut World, kinds: &mut BuiltIn| -> Option<u32> {
+        let log = world.next(kinds);
+        let writes = world.scene.device.take_writes();
+        let walk = computes(&log, WALK_LABEL);
+        let walk = walk.first()?;
+        Some(written(&writes, bound(world, walk, 0))[VIEW_FLAGS])
+    };
+    // the first frame with a cull has no frame before it: its early block tests nothing
+    assert_eq!(world.end(&mut kinds), render_core::Status::Ok);
+    assert!(!early(&kinds).early_tests());
+    world.frame(&mut kinds);
+    assert!(early(&kinds).early_tests(), "the frame before laid the pyramid out the same");
+    for _ in 0..clusters_frame_host::WARM {
+        world.frame(&mut kinds);
+    }
+    let flags = early_flags(&mut world, &mut kinds).expect("the walk");
+    assert_ne!(flags & VIEW_OCCLUSION, 0);
+
+    // a frame with no cull (the instance hidden), then one with: no frame before it again
+    world.begin();
+    world.flags(drawable_flags::CLUSTERED);
+    assert_eq!(world.end(&mut kinds), render_core::Status::Ok);
+    world.begin();
+    world.flags(drawable_flags::VISIBLE | drawable_flags::CLUSTERED | drawable_flags::OCCLUDABLE);
+    assert_eq!(world.end(&mut kinds), render_core::Status::Ok);
+    assert!(!early(&kinds).early_tests());
+    world.frame(&mut kinds);
+    assert!(early(&kinds).early_tests());
+
+    // the view over half the surface: its place in the pyramid is another, and what the copy holds is not its depth
+    world.scene.host.views[0].rect = [0.0, 0.0, 0.5, 0.5];
+    world.frame(&mut kinds);
+    assert!(!early(&kinds).early_tests(), "the pyramid was laid out for another size");
+    let flags = early_flags(&mut world, &mut kinds).expect("the walk");
+    assert_ne!(flags & VIEW_OCCLUSION, 0, "and the frame after tests again");
 }
 
 #[test]
@@ -302,7 +509,7 @@ fn a_hidden_instance_declares_and_draws_nothing() {
     world.flags(drawable_flags::VISIBLE | drawable_flags::CLUSTERED);
     let log = world.next(&mut kinds);
     assert_eq!(computes(&log, WALK_LABEL).len(), 1);
-    assert_eq!(indirect(&log, GEOMETRY).len(), 1);
+    assert_eq!(indirect(&log, GEOMETRY).len(), 2, "the bin, and its late bin");
 }
 
 #[test]
@@ -324,7 +531,7 @@ fn a_model_whose_records_are_not_in_the_core_and_a_pass_without_clusters_draw_no
 
     world.clusters = true;
     let log = world.next(&mut kinds);
-    assert_eq!(indirect(&log, GEOMETRY).len(), 1);
+    assert_eq!(indirect(&log, GEOMETRY).len(), 2, "the bin, and its late bin");
 }
 
 #[test]
@@ -471,7 +678,8 @@ fn a_page_past_the_pool_s_size_grows_it_with_one_copy_and_no_page_handed_again()
         .expect("the pool grows");
     let log = world.next(&mut kinds);
     let writes = world.scene.device.take_writes();
-    assert_eq!(log.buffer_copies.len(), 1, "the old pool into the new");
+    // (the frame's other copy is the pyramid's, kept for the next frame's early cull)
+    assert_eq!(log.buffer_copies.len(), 2, "the old pool into the new, and the pyramid kept");
     let copy = &log.buffer_copies[0];
     assert_eq!((copy.copy.source, copy.copy.size), (old, POOL_BYTES_FIRST));
     let new = copy.copy.destination;
@@ -489,7 +697,11 @@ fn a_page_past_the_pool_s_size_grows_it_with_one_copy_and_no_page_handed_again()
     // the draws read the new pool from this frame on, and the next frame copies nothing
     assert!(binds(&world, indirect(&log, GEOMETRY)[0], new));
     let log = world.next(&mut kinds);
-    assert!(log.buffer_copies.is_empty());
+    assert!(log
+        .buffer_copies
+        .iter()
+        .all(|record| record.copy.source != new && record.copy.destination != new));
+    assert_eq!(log.buffer_copies.len(), 1, "the pyramid's alone");
     assert!(binds(&world, indirect(&log, GEOMETRY)[0], new));
     assert_eq!(store_of(&mut kinds).pools_lost(), 0);
 }

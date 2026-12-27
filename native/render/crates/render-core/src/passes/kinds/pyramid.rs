@@ -22,10 +22,16 @@
 //!   front of drawn depth is ever called hidden.
 //! - **When it is valid.** From this kind's pass to the end of the frame it holds this frame's depth: what a
 //!   late cull, or any pass declared after it, reads. The buffer is persistent, so until the next frame's pass it
-//!   holds the frame before's: what an early cull reads, with the view-projection that frame drew with
-//!   (`View.prev_view_projection`). It is not valid on the first frame of a device, after a resize or a change of
-//!   the views (the buffer is made again, zeroed: depth 0 hides everything, so **a reader checks
-//!   [`Pyramid::valid`]** before it believes it), nor for a view that drew no geometry pass.
+//!   holds the frame before's, with the view-projection that frame drew with (`View.prev_view_projection`). It
+//!   is not valid on the first frame of a device, after a resize or a change of the views (the buffer is made
+//!   again, zeroed: depth 0 hides everything, so **a reader checks [`Pyramid::valid`]** before it believes it),
+//!   nor for a view that drew no geometry pass.
+//! - **A reader before this kind's pass** (an early cull) cannot name [`PYRAMID`]: the graph refuses a pass that
+//!   uses a resource before the pass that makes it (`GraphErrorKind::CreatedAfterUse`), persistent or not. The
+//!   clusters' early cull reads a copy its late kind keeps (`clusters_early::PYRAMID_BEFORE`, task D8b″), lays
+//!   the frame out with [`lay_out`] as this kind does to know where a view's texels are and whether they are the
+//!   frame before's, and takes a pyramid whose coarsest texel is 0 as never written (a kind sees its own state
+//!   only, so it cannot ask [`Pyramid::valid`]).
 //!
 //! It is built for the frame's cluster views (a view pass or geometry pass flagged `pass_flags::CLUSTERS`). Task
 //! F25 widens that to the views it needs (one line in [`Kind::setup`]) and reads [`PYRAMID`] by name.
@@ -122,15 +128,59 @@ const _: () = assert!(SPEC.steps.len() == PYRAMID_LEVELS_MOST as usize);
 
 /// A view's place in the pyramid this frame.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct Place {
+pub struct Place {
     /// Its view row.
-    view: u32,
+    pub view: u32,
     /// The graph's view its depth is an instance of.
-    graph_view: u16,
+    pub graph_view: u16,
     /// Its rectangle of the depth texture, in texels: x, y, width, height.
-    rect: [u32; 4],
+    pub rect: [u32; 4],
     /// Its first texel in [`PYRAMID`].
-    first: u32,
+    pub first: u32,
+}
+
+/// The frame's places (the contract's sizes): each cluster view's rectangle of its depth texture, and its texels
+/// after the view before's; a view with no pixel is left out. Returns how many, and the texels of them all. A pure
+/// function of the frame's rows and the surface's size: a reader in another kind (the clusters' culls) lays the
+/// frame out with it and finds the places this kind writes ([`Pyramid::first`], [`Pyramid::size`]).
+pub fn lay_out(
+    graph: &GraphState,
+    frame: &FrameContext,
+    places: &mut [Place; VIEWS_MOST],
+) -> (usize, u64) {
+    let mut rows = [0u32; VIEWS_MOST];
+    let views = cluster_views(frame, &mut rows);
+    if views == 0 {
+        return (0, 0);
+    }
+    let surface = graph.surface_size();
+    let targets = own_targets(frame, surface);
+    let table = frame.scene.views();
+    // SAFETY: read between the plan that published the views and the frame's last pass; nothing writes them.
+    let rects = unsafe { table.column(View::rect) };
+    let mut count = 0;
+    let mut texels = 0u32;
+    for &view in &rows[..views] {
+        let set = targets.of(view);
+        let (graph_view, rect) = if set == 0 {
+            (0, view_pixels(rects[view as usize], surface))
+        } else {
+            let [width, height] = targets.size(set);
+            (OwnTargets::view(set), Some([0, 0, width, height]))
+        };
+        let Some(rect) = rect.filter(|rect| rect[2] != 0 && rect[3] != 0) else {
+            continue;
+        };
+        places[count] = Place {
+            view,
+            graph_view,
+            rect,
+            first: texels,
+        };
+        count += 1;
+        texels += pyramid_texels(rect[2], rect[3]);
+    }
+    (count, u64::from(texels))
 }
 
 /// The depth pyramid.
@@ -172,42 +222,11 @@ impl Pyramid {
         self.places[..self.count].iter().find(|place| place.view == view)
     }
 
-    /// The frame's places: each cluster view's rectangle of its depth texture, and its texels after the view
-    /// before's. A view with no pixel is left out.
+    /// The frame's places ([`lay_out`]).
     fn lay_out(&mut self, graph: &GraphState, frame: &FrameContext) -> u64 {
-        let mut rows = [0u32; VIEWS_MOST];
-        let views = cluster_views(frame, &mut rows);
-        self.count = 0;
-        if views == 0 {
-            return 0;
-        }
-        let surface = graph.surface_size();
-        let targets = own_targets(frame, surface);
-        let table = frame.scene.views();
-        // SAFETY: read between the plan that published the views and the frame's last pass; nothing writes them.
-        let rects = unsafe { table.column(View::rect) };
-        let mut texels = 0u32;
-        for &view in &rows[..views] {
-            let set = targets.of(view);
-            let (graph_view, rect) = if set == 0 {
-                (0, view_pixels(rects[view as usize], surface))
-            } else {
-                let [width, height] = targets.size(set);
-                (OwnTargets::view(set), Some([0, 0, width, height]))
-            };
-            let Some(rect) = rect.filter(|rect| rect[2] != 0 && rect[3] != 0) else {
-                continue;
-            };
-            self.places[self.count] = Place {
-                view,
-                graph_view,
-                rect,
-                first: texels,
-            };
-            self.count += 1;
-            texels += pyramid_texels(rect[2], rect[3]);
-        }
-        u64::from(texels)
+        let (count, texels) = lay_out(graph, frame, &mut self.places);
+        self.count = count;
+        texels
     }
 }
 

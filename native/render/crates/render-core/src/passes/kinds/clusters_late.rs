@@ -1,31 +1,208 @@
-//! The clusters' late pass: what the pyramid uncovers, culled and drawn after it (task D8b′). **A stub** (CM3's seam S0c): it holds the
-//! module's place in the table (`super::BuiltIn`), its pass name (`pass_name::CLUSTERS_LATE`, which `PassRecord.ts` reports
-//! under), its key kind and its range of pipeline keys (`keys::Pass::ClustersLate`), and declares and draws nothing.
-//! Task D8b′ fills this file and no other in `passes/`: its passes before `keys::Pass::Colour`'s
-//! ([`Kind::setup`], [`Kind::passes_wanted`], [`Kind::execute`]), and the cluster pages' late draws.
+//! The clusters' late phase (task D8b″; `crate::clusters` says how a view is culled): after the pyramid and before
+//! the colour pass, what the early phase found behind the frame before's pyramid is looked at again against this
+//! frame's, and what that uncovers is put in the views' late bins, which the geometry pass then draws in its
+//! second pass (`kinds::raster::LATE`) and the colour pass with the rest. In frame order:
 //!
-//! **Still a stub after D8b′'s first session, and why.** The late phase culls what the early phase kept back
-//! (the kernels already defer an occluded instance, node and cluster into the late queues, `clusters::layout`'s
-//! `QUEUE_LATE_*`, when a view's block has `VIEW_OCCLUSION`) against the pyramid `pyramid.rs` builds, and draws
-//! what it uncovers **into the G-buffer**. The geometry pass draws a view's records once, before the pyramid; a
-//! kind cannot draw into its targets after it. Until `gbuffer.rs` draws a kind's late records in a second pass
-//! over the same targets (loads, no clear), no view block sets `VIEW_OCCLUSION` (`clusters::plan`), so the early
-//! phase draws everything the frustum, the size and the error keep and the late queues stay empty. What is left
-//! here: the walk, the cut and the bins again with `VIEW_PHASE` late over the late queues (the same three
-//! modules), their draw records, and the merge of the two phases' counters.
+//! 1. [`WALK`]: the instances and the nodes the early walk kept back (`walk_late_instances`, `walk_late_nodes`).
+//! 2. [`CUT`]: the late queue's clusters, which the early cut and the walk above filled (`cut_late`); then the
+//!    frame's counters are read back ([`ClustersLate::counters`]: both phases', as both count in one record).
+//! 3. [`BIN`], under the name `kinds::LATE_AFTER`: the late bins' starts and arguments, and the clusters into
+//!    their slots. The geometry pass's late pass runs after it.
+//! 4. [`STATE_PASS`]: whether the three ran, written for the next frame's early kernels (`clusters_early`'s
+//!    `LATE_STATE`): an early cull keeps back what is behind the pyramid only when the late kernels ran the frame
+//!    before, since they alone draw what it keeps back.
+//! 5. [`KEEP_PASS`]: the frame's pyramid copied into the early kind's `PYRAMID_BEFORE`, which the next frame's
+//!    early kernels test (a copy of `w × h × 4 / 3` bytes a view a frame; `clusters_early.rs` says why the early
+//!    kernels cannot bind the pyramid itself).
+//!
+//! Each is **one dispatch a view inside one pass** (R112), with the view's late block. The walk and the cut are
+//! sized by their queues' whole room, not by what the queues hold: the early kernels count the queues in a buffer
+//! these passes bind for writing, which cannot size a dispatch of the same pass; a thread past a queue's count
+//! returns after one read (`ROOM_LATE_*`: 5 376 threads a view for the walk, 65 536 for the cut).
+//!
+//! **A kind sees its own state only**, so this one finds the frame by name: it declares its passes when the early
+//! kind made the frame's records ([`LATE_VIEWS`] was created) and the pyramid's kind its pyramid,
+//! for the views `clusters::plan::cluster_views` gives (the plan's, in its order). The plan, the records, both
+//! phases' view blocks and both phases' draw records are the early kind's.
+//!
+//! Not here yet: the marks' readback (the streaming's requests, which must follow this phase).
 
 use render_abi::tables::pass_name;
+use render_device::{ComputePipelineDesc, Device, ShaderId};
 
-use super::{key, Kind};
+use super::clusters_early::{
+    read, read_write, uniform, view_block, write, Counted, ARGS, BINS, BIN_MAP, COUNTERS,
+    CUT_SIZES, GROUPS, INSTANCES, ITEMS, LATE_STATE, LATE_VIEWS, LIST, MARKS, MODELS, NODES,
+    PYRAMID, PYRAMID_BEFORE, QUEUES, RECORDS, SCATTER_SIZES,
+};
+use super::pyramid::{self, Place};
+use super::{key, Kind, Run, Setup, LATE_AFTER};
+use crate::clusters::kernels;
+use crate::clusters::layout::*;
+use crate::clusters::plan::{
+    self, cluster_views, ROOM_LATE_CLUSTERS, ROOM_LATE_INSTANCES, ROOM_LATE_NODES,
+};
+use crate::gpu::Label;
+use crate::graph::spec::{Args, Dispatch, PassSpec, Readback, Repeat, Source, SpecRun, Step};
+use crate::graph::{self, BufferRange, GraphState, PassId, PassWork};
+use crate::passes::CoreFrame;
 use crate::pipeline::keys::Pass;
+use crate::{Capacities, FrameContext, Status};
 
-/// The clusters' late pass.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct ClustersLate;
+/// The graph pass that writes [`LATE_STATE`].
+pub const STATE_PASS: &str = "clustersLateState";
+/// The graph pass that copies the frame's pyramid into [`PYRAMID_BEFORE`].
+pub const KEEP_PASS: &str = "clustersPyramidKeep";
+
+pub const WALK_LABEL: &str = "clustersLateWalk/kernel/hierarchy";
+pub const CUT_LABEL: &str = "clustersLateCut/kernel/clusters";
+pub const BIN_LABEL: &str = "lateFill/kernel/draws";
+
+/// The counters' bytes: what is read back.
+const COUNTERS_BYTES: u64 = (plan::VIEWS_MOST * COUNTERS_WORDS * 4) as u64;
+
+/// A thread an item of a queue's whole room.
+const fn room(items: u32) -> Dispatch {
+    Dispatch::Fixed([items.div_ceil(WORKGROUP), 1, 1])
+}
+
+/// The late walk: what the early walk kept back, an instance or a node a thread.
+pub static WALK: PassSpec<'static> = PassSpec {
+    first_key: 0,
+    timing: pass_name::CLUSTERS_LATE,
+    bindings: &[
+        view_block(0, LATE_VIEWS),
+        read(1, INSTANCES),
+        read(2, MODELS),
+        read(3, NODES),
+        read(4, GROUPS),
+        read_write(5, QUEUES),
+        read_write(6, ITEMS),
+        read_write(7, COUNTERS),
+        read_write(8, CUT_SIZES),
+        read(9, PYRAMID),
+        uniform(10, LATE_STATE),
+    ],
+    steps: &[
+        Step {
+            entry: "walk_late_instances",
+            dispatch: room(ROOM_LATE_INSTANCES),
+        },
+        Step {
+            entry: "walk_late_nodes",
+            dispatch: room(ROOM_LATE_NODES),
+        },
+    ],
+    module: kernels::WALK_LATE,
+    ..PassSpec::compute("clustersLateWalk", WALK_LABEL, Pass::ClustersLate.id())
+};
+
+/// The late cut: a thread a cluster of the late queue; the frame's counters read back after it.
+pub static CUT: PassSpec<'static> = PassSpec {
+    first_key: 8,
+    bindings: &[
+        view_block(0, LATE_VIEWS),
+        read(1, INSTANCES),
+        read(2, RECORDS),
+        read(3, BIN_MAP),
+        read_write(4, QUEUES),
+        read_write(5, ITEMS),
+        read_write(6, BINS),
+        read_write(7, COUNTERS),
+        read_write(8, MARKS),
+        read_write(9, SCATTER_SIZES),
+        read(10, PYRAMID),
+        uniform(11, LATE_STATE),
+    ],
+    steps: &[Step {
+        entry: "cut_late",
+        dispatch: room(ROOM_LATE_CLUSTERS),
+    }],
+    readbacks: &[Readback {
+        name: COUNTERS,
+        range: BufferRange::new(0, COUNTERS_BYTES),
+        in_flight: 2,
+    }],
+    module: kernels::CUT_LATE,
+    ..PassSpec::compute("clustersLateCut", CUT_LABEL, Pass::ClustersLate.id())
+};
+
+/// The late bins: their starts and draw arguments, then the clusters the late cut kept scattered into the draw
+/// list after the early phase's. The pass the geometry pass's late pass runs after.
+pub static BIN: PassSpec<'static> = PassSpec {
+    first_key: 16,
+    bindings: &[
+        view_block(0, LATE_VIEWS),
+        read(1, INSTANCES),
+        read(2, RECORDS),
+        read(3, BIN_MAP),
+        read(4, QUEUES),
+        read(5, ITEMS),
+        read_write(6, BINS),
+        write(7, LIST),
+        read_write(8, ARGS),
+    ],
+    steps: &[
+        Step {
+            entry: "prefix",
+            dispatch: Dispatch::Fixed([1, 1, 1]),
+        },
+        Step {
+            entry: "scatter",
+            dispatch: Dispatch::Indirect {
+                source: Source::Graph(SCATTER_SIZES),
+                offset: 0,
+                stride: (DISPATCH_WORDS * 4) as u64,
+            },
+        },
+    ],
+    module: kernels::BIN,
+    ..PassSpec::compute(LATE_AFTER, BIN_LABEL, Pass::ClustersLate.id())
+};
+
+const SPECS: [&PassSpec<'static>; 3] = [&WALK, &CUT, &BIN];
+
+/// The clusters' late phase.
+#[derive(Debug, Default)]
+pub struct ClustersLate {
+    walk: SpecRun,
+    cut: SpecRun,
+    bin: SpecRun,
+    /// This frame's [`STATE_PASS`] and [`KEEP_PASS`].
+    state_pass: PassId,
+    keep_pass: PassId,
+    /// The frames whose three kernels all ran.
+    frames_ran: u32,
+    /// The frame's counters last read back, by cluster view: both phases'.
+    counted: [Counted; plan::VIEWS_MOST],
+    /// Readbacks of the counters the device dropped or answered short.
+    pub readbacks_dropped: u32,
+}
 
 impl ClustersLate {
     /// The module of the core frame its passes are declared before.
     pub const BEFORE: Pass = Pass::Colour;
+
+    /// What cluster view `slot`'s culls counted over both phases, when last read back.
+    pub fn counters(&self, slot: usize) -> Counted {
+        self.counted.get(slot).copied().unwrap_or_default()
+    }
+
+    /// The frames whose late kernels all ran: what [`LATE_STATE`] told the frame after each.
+    pub fn frames_ran(&self) -> u32 {
+        self.frames_ran
+    }
+
+    /// Whether the frame's three kernels were recorded.
+    fn ran(&self) -> bool {
+        self.walk.ran() && self.cut.ran() && self.bin.ran()
+    }
+
+    fn idle(&mut self) {
+        self.walk.idle();
+        self.cut.idle();
+        self.bin.idle();
+    }
 }
 
 impl Kind for ClustersLate {
@@ -33,4 +210,173 @@ impl Kind for ClustersLate {
     const KEY: u8 = key::CLUSTERS_LATE;
     const PASS_NAME: u32 = pass_name::CLUSTERS_LATE;
     const KEYS: Option<u8> = Some(Pass::ClustersLate.id());
+
+    fn reserve(&mut self, capacities: &Capacities) -> bool {
+        // a World with no cluster model has no cluster instance: nothing is kept for one
+        if capacities.cluster_models == 0 {
+            return true;
+        }
+        self.walk.reserve(&WALK, plan::VIEWS_MOST, 0)
+            && self.cut.reserve(&CUT, plan::VIEWS_MOST, COUNTERS_BYTES as usize)
+            && self.bin.reserve(&BIN, plan::VIEWS_MOST, 0)
+    }
+
+    fn passes_wanted(&self, before: Pass, _graph: &GraphState, frame: &FrameContext) -> usize {
+        if before == Self::BEFORE && plan::Plan::wanted(frame) {
+            2 + SPECS.iter().map(|spec| spec.passes()).sum::<usize>()
+        } else {
+            0
+        }
+    }
+
+    fn setup(&mut self, before: Pass, setup: &mut Setup<'_>) {
+        if before != Self::BEFORE {
+            return;
+        }
+        self.state_pass = PassId::NONE;
+        self.keep_pass = PassId::NONE;
+        let mut rows = [0u32; plan::VIEWS_MOST];
+        let views = cluster_views(setup.frame, &mut rows);
+        // the early kind made this frame's records, and the pyramid's kind its pyramid: both are bound below
+        let made = setup.graph.created(LATE_VIEWS) && setup.graph.created(PYRAMID);
+        if !made || views == 0 {
+            self.idle();
+            return;
+        }
+        let repeats = [Repeat::ONCE; plan::VIEWS_MOST];
+        let args = Args {
+            repeats: &repeats[..views],
+            rows: [0; 4],
+            given: &[],
+        };
+        self.walk.setup(&WALK, setup, &args);
+        self.cut.setup(&CUT, setup, &args);
+        self.bin.setup(&BIN, setup, &args);
+        let mut pass = setup.graph.add_pass(STATE_PASS);
+        pass.upload(LATE_STATE);
+        self.state_pass = pass.id();
+        // the pyramid's bytes this frame: what its kind made it with, and the early kind its copy
+        let mut places = [Place::default(); plan::VIEWS_MOST];
+        let (_, texels) = pyramid::lay_out(setup.graph, setup.frame, &mut places);
+        let mut pass = setup.graph.add_pass(KEEP_PASS);
+        pass.work(PassWork::Copy).copy_buffer(
+            PYRAMID,
+            BufferRange::new(0, texels * 4),
+            PYRAMID_BEFORE,
+            0,
+        );
+        self.keep_pass = pass.id();
+    }
+
+    fn execute<D: Device>(&mut self, run: &Run<'_>, frame: &mut CoreFrame<'_, D>) -> Status {
+        if run.first {
+            let ClustersLate {
+                cut,
+                counted,
+                readbacks_dropped,
+                ..
+            } = self;
+            cut.answers(&CUT, frame.device, |_, asked, answer| {
+                if answer.len() != COUNTERS_BYTES as usize {
+                    *readbacks_dropped += 1;
+                    return;
+                }
+                for (slot, view) in counted.iter_mut().enumerate() {
+                    view.frame = asked;
+                    for (k, word) in view.words.iter_mut().enumerate() {
+                        let at = (slot * COUNTERS_WORDS + k) * 4;
+                        *word = u32::from_le_bytes([
+                            answer[at],
+                            answer[at + 1],
+                            answer[at + 2],
+                            answer[at + 3],
+                        ]);
+                    }
+                }
+            });
+        }
+        let mut status = Status::Ok;
+        for (spec, spec_run) in [
+            (&WALK, &mut self.walk),
+            (&CUT, &mut self.cut),
+            (&BIN, &mut self.bin),
+        ] {
+            let this = spec_run.execute(spec, run, frame);
+            if status == Status::Ok {
+                status = this;
+            }
+        }
+        // the state's pass follows the three: they have run, or have not
+        if run.has(self.state_pass) {
+            let ran = self.ran();
+            self.frames_ran += u32::from(ran);
+            let mut words = [0u32; LATE_STATE_WORDS];
+            words[LATE_STATE_RAN] = u32::from(ran);
+            let mut bytes = [0u8; LATE_STATE_WORDS * 4];
+            for (four, word) in bytes.chunks_exact_mut(4).zip(words) {
+                four.copy_from_slice(&word.to_le_bytes());
+            }
+            let buffer = frame
+                .graph
+                .targets(self.state_pass)
+                .and_then(|targets| targets.buffer(LATE_STATE));
+            if let Some(buffer) = buffer {
+                if frame.device.buffer_write(buffer.id, 0, &bytes).is_err() && status == Status::Ok {
+                    status = Status::Device;
+                }
+            }
+        }
+        if run.has(self.keep_pass) {
+            // in an encoder of its own, after the pyramid's pass was submitted
+            let device = &mut *frame.device;
+            let copied = match device.encoder_begin(KEEP_PASS) {
+                Ok(encoder) => {
+                    let copied = graph::copy(frame.graph, self.keep_pass, device, encoder);
+                    copied.is_ok() && device.submit(encoder).is_ok()
+                }
+                Err(_) => false,
+            };
+            if !copied && status == Status::Ok {
+                status = Status::Device;
+            }
+        }
+        status
+    }
+
+    fn pipeline_module_key(&self, key: u32) -> u64 {
+        SPECS
+            .iter()
+            .find_map(|spec| spec.module_key(key))
+            .unwrap_or(0)
+    }
+
+    fn pipeline_module_text(&self, key: u32, text: &mut alloc::string::String) -> bool {
+        SPECS.iter().any(|spec| spec.module_text(key, text))
+    }
+
+    fn pipeline_label(&self, key: u32) -> Label<'_> {
+        SPECS
+            .iter()
+            .find_map(|spec| spec.label(key))
+            .unwrap_or(Label::new(Self::NAME, "none", "none"))
+    }
+
+    fn pipeline_is_compute(&self, key: u32) -> bool {
+        SPECS.iter().any(|spec| spec.is_compute(key))
+    }
+
+    fn pipeline_describe_compute<R>(
+        &self,
+        key: u32,
+        shader: ShaderId,
+        make: impl FnOnce(&ComputePipelineDesc<'_>) -> R,
+    ) -> Option<R> {
+        if WALK.step_of(key).is_some() {
+            self.walk.describe_compute(&WALK, key, shader, make)
+        } else if CUT.step_of(key).is_some() {
+            self.cut.describe_compute(&CUT, key, shader, make)
+        } else {
+            self.bin.describe_compute(&BIN, key, shader, make)
+        }
+    }
 }
