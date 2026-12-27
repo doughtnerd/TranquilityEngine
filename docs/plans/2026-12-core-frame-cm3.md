@@ -269,6 +269,21 @@ smoke spec with a case a kind, on the page and in the worker; both browser proje
   and the plugin is unchanged. A tier setting that casts the animated and card tiers is a product decision with
   its own record, when someone wants it. The not-the-reference entry written ahead for `crowds3d`'s shadows left:
   both renderers cast the same agents there, and an entry needs a run's evidence.
+- **R131. An authored colour is decoded with the sRGB curve, not a 2.2 power (the step's review, 2026-12-27).**
+  The material rows, the light rows and the clear colour decode a hex colour as `pow(c, 2.2)`, copied from Babylon;
+  a texture of the same colour is decoded by the GPU with the exact curve, and so is a shader graph's colour
+  (`core/colorSpace.ts`), so one hex differs between a lit material, its 1 by 1 texture and a graph. The exact
+  curve is the correct one and Unreal's (R107: Babylon is not the reference). **Applied in wave 3, after step 2's
+  GPU batch** (so the batch judges the six tasks against Babylon without it), in one change with one function,
+  its colour rows' differences against Babylon recorded as a not-the-reference entry from that run.
+- **R132. A kind that deforms a vertex itself does not run a material's vertex code until the seam lets the slots
+  see the deformed vertex (the step's review, 2026-12-27).** The crowd kind (and, to be checked by D8b″, the
+  cluster kind) writes position, normal and motion from its own records after the vertex slots, so in a view a
+  graph's Vertex Offset did nothing, and in the shadow the offset was applied in world space: surface and shadow
+  disagreed. Until wave 3's seam (the kind hands the slots the deformed vertex and its matrix, and the varyings
+  come from the slots' result: D14's skinning needs the same, so the survey before wave 3 designs it once), **a
+  material with vertex code on such a kind draws and casts as that kind without the vertex code, said once by
+  the material's name**; its fragment code runs as on a mesh.
 
 **Wave 1's grants in the coordinator's files (R96), by name:** **C20:** `graph/names.rs` (the local map sizes and
 formats and their tests) and `local_shadows.rs`; nothing in `colour.rs` (no local map is read there until CM4);

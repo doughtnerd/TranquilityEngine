@@ -1845,6 +1845,21 @@ their own entries above.
   resolvers are not told when a source is freed (two resolvers each found their own way to take blocks back);
   live graph edits use up the 256 shader ids; no public path turns on a plugin's code or a coded caster, so D5a's
   two have no fixture.
+- **The review of where the five meet (2026-12-27; a fresh reader, read-only, 5 minutes) found what no task's
+  tests could:** (1) a crowd ignores a material's vertex code in a view and applies it, in world space, in its
+  shadow (R132: off on such kinds until wave 3's seam, said by name); (2) a graph's cutout on a crowd casts solid
+  (the crowd kind lacks the mesh kind's "has code" rule); (3) a graph cutout whose alpha comes from vertex colour
+  loses its whole shadow (the casters leave `surface.albedo` 0); (4) nothing refuses a plugin and a shader both
+  writing `own0`/`own1`; (5) a graph refused a values buffer draws white and says nothing; (6) an animated
+  material value allocates each frame it is rewritten (graphs, the eye); (7) four exports only tests use
+  (`HAIR_STRAND`, `SKIN_SURFACE`, `HAIR_SKIN_EYE_SHADERS`, `CROWD_BAKE`); (8) a shader's trial compile never
+  tries the casters' `HASHED` and attribute names, and a graph's normal map always uses the derivative frame.
+  It also listed the 2.2 power (R131). **Holds, as read:** the casters' merged keys (10 and 12 module bits of 16,
+  at most 11 and 12 names in 13), the hashed cut under `Equal`, group 1's bindings (values 9; shaders' textures
+  10 to 21; plugins from 21 down; the lightmap 22 to 25), shader ids refused when taken, the capacities, no
+  varying or flag bit used twice. A correction to the entry above: a graph's cutout on a mesh with UVs does cut
+  its shadow already (`mesh.rs`' coded rule); it is crowds and meshes without UVs that cast solid. **A fix round
+  of two tasks runs beside D8b″** (the briefs' last section).
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.
