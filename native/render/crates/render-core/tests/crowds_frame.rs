@@ -1,0 +1,184 @@
+//! Crowds in the core frame on the null device (task D8c′), through the engine's own table of kinds: the frame's
+//! records, the palettes and the culls, one indirect draw a tier in the geometry pass and again in the colour pass,
+//! whose arguments and records are the ones the kernels' twin fills; the bake looked up among the host's buffers
+//! wherever the registry sits in the table, and a crowd with none given counted and not drawn.
+//!
+//! The null device runs no kernel: what a kernel computes is `crowds_twin.rs`'s, and that its WGSL is the twin's is
+//! `crowds_wgsl.rs`'s and `render-shader`'s `kinds_crowds.rs`'s.
+
+mod crowds_frame_host;
+mod crowds_host;
+mod gbuffer_host;
+mod kinds_host;
+
+use crowds_frame_host::{agent, computes, indirect, written, World, BAKE};
+use kinds_host::{COLOUR, GEOMETRY};
+use render_core::crowds::layout::*;
+use render_core::crowds::twin::{self, Tier};
+use render_core::passes::kinds::{BuiltIn, CrowdAnimated, CrowdCards, CrowdShadowCull, Crowds, Registry};
+
+const PALETTES: &str = "crowdPalettes/kernel/joints";
+const CULL: &str = "crowdCull/kernel/agents";
+
+fn builtin(kinds: &mut BuiltIn) -> &mut Registry {
+    &mut kinds.0
+}
+
+/// An agent a tier, 12 m in front of the camera (at z -10): nearer than the archetype's LOD1, 15 m.
+fn every_tier() -> Vec<crowds_frame_host::Agent> {
+    (1..=4).map(|tier| agent([tier as f32 - 2.5, -1.0, 2.0], tier)).collect()
+}
+
+#[test]
+fn a_crowd_draws_each_tier_with_one_indirect_draw_the_twins_culls_fill() {
+    let mut kinds = BuiltIn::default();
+    let mut world = World::new(&mut kinds, every_tier());
+    world.warm(&mut kinds, builtin);
+    let log = world.next(&mut kinds, builtin);
+    let writes = world.scene.device.take_writes();
+
+    // a thread a joint of both poses of the two skinned agents: eight joints, one workgroup; a thread an agent
+    let (palettes, culls) = (computes(&log, PALETTES), computes(&log, CULL));
+    assert_eq!((palettes.len(), culls.len()), (1, 1));
+    assert_eq!(palettes[0].dispatches[0].groups, [1, 1, 1]);
+    assert_eq!(culls[0].dispatches.len(), 1, "one camera");
+    assert_eq!(culls[0].dispatches[0].groups, [1, 1, 1]);
+    let geometry_at = log.passes.iter().position(|pass| pass.label == GEOMETRY).unwrap();
+    assert!(palettes[0].passes <= culls[0].passes && culls[0].passes <= geometry_at);
+
+    // a draw a slot the agents may take: tier 1 has both its LODs
+    let draws = indirect(&log, GEOMETRY);
+    assert_eq!(draws.len(), 5);
+    let lit = indirect(&log, COLOUR);
+    assert_eq!(
+        lit.iter().map(|draw| draw.indirect).collect::<Vec<_>>(),
+        draws.iter().map(|draw| draw.indirect).collect::<Vec<_>>(),
+        "the lit draws are the geometry pass's (R104)"
+    );
+
+    // the twin over what the frame uploaded: the arguments end as one agent a tier, and each draw's vertices are
+    // its agent's
+    let groups = &culls[0].dispatches[0].bind_groups;
+    let view = written(&writes, world.bound(groups, 0, 0));
+    let frame = written(&writes, world.bound(groups, 0, 1));
+    let mut args = written(&writes, world.bound(groups, 0, 3));
+    assert!(args.chunks_exact(CROWD_ARGS_WORDS).all(|a| a[1] == 0), "nothing draws before the cull");
+    let mut list = vec![CROWD_NONE; 256];
+    twin::cull(&view[..CROWD_VIEW_WORDS], &frame, &mut list, &mut args);
+    let bake = crowds_host::bake();
+    let poses = twin::palettes(&frame, &bake);
+    let mut seen = Vec::new();
+    for draw in &draws {
+        let (buffer, offset) = draw.indirect.unwrap();
+        assert_eq!(buffer, world.bound(groups, 0, 3), "the arguments the cull wrote");
+        assert_eq!(world.bound(&draw.bind_groups, 2, 8), world.bound(groups, 0, 2), "its list");
+        assert_eq!(world.bound(&draw.bind_groups, 2, 9), world.bound(groups, 0, 1), "the frame's records");
+        assert!(draw.index_format.is_none());
+        let at = (offset / 4) as usize;
+        let [count, instances, first, first_instance] = args[at..at + 4] else { unreachable!() };
+        assert_eq!(first_instance, 0);
+        if instances == 0 {
+            continue;
+        }
+        let entries = world.scene.device.inner.bind_group(draw.bind_groups[2]).unwrap();
+        let skinned = entries.iter().any(|entry| entry.binding == 11);
+        let bin = frame[CROWD_FRAME_BINS_AT] as usize + (first / CROWD_STEP) as usize * CROWD_BIN_WORDS;
+        let slot = frame[bin + CROWD_BIN_PART] & 7;
+        assert_eq!(skinned, slot <= CROWD_SLOT_FAR, "the palettes are bound for the skinned tiers alone");
+        let tier = match slot {
+            CROWD_SLOT_CARD => Tier::Card,
+            3 => Tier::Animated,
+            _ => Tier::Skinned,
+        };
+        let pulled = twin::pull(tier, &frame, &bake, &list, &poses, first, 0).expect("a corner");
+        assert_eq!(count, crowds_host::CORNERS[slot as usize].min(CROWD_STEP));
+        assert_eq!(instances, crowds_host::CORNERS[slot as usize].div_ceil(CROWD_STEP));
+        assert!((pulled.world[0] - world.agents[pulled.agent as usize].at[0]).abs() <= 0.5);
+        seen.push((pulled.agent, slot));
+    }
+    seen.sort_unstable();
+    assert_eq!(seen, [(0, 0), (1, 2), (2, 3), (3, 4)]);
+
+    // each tier's pipeline has its own kind's chunk
+    let texts: Vec<&str> = draws.iter().map(|draw| world.scene.device.module_text(draw.pipeline)).collect();
+    for (name, uses) in [("fn crowd_texel(", 1), ("fn crowd_card(", 1), ("crowd_palettes[b]", 3)] {
+        assert_eq!(texts.iter().filter(|text| text.contains(name)).count(), uses, "{name}");
+    }
+}
+
+#[test]
+fn the_bake_is_copied_when_it_changes_and_not_on_the_frames_between() {
+    let mut kinds = BuiltIn::default();
+    let mut world = World::new(&mut kinds, every_tier());
+    world.scene.device.inner.take_log();
+    world.warm(&mut kinds, builtin);
+    let log = world.scene.device.inner.take_log();
+    assert_eq!(log.buffer_copies.len(), 1);
+    assert_eq!(log.buffer_copies[0].copy.source, world.given[0].given.buffer);
+    assert!(world.next(&mut kinds, builtin).buffer_copies.is_empty());
+    // the host writes another bake under the same handle
+    let buffer = world.give_bake(2);
+    let copies = world.next(&mut kinds, builtin).buffer_copies;
+    assert_eq!(copies.len(), 1);
+    assert_eq!(copies[0].copy.source, buffer);
+}
+
+type Last = render_core::kinds![CrowdShadowCull, Crowds, CrowdAnimated, CrowdCards, Registry];
+
+fn last(kinds: &mut Last) -> &mut Registry {
+    &mut kinds.1 .1 .1 .1 .0
+}
+
+#[test]
+fn the_hosts_buffers_reach_a_crowd_kind_before_the_registry_in_the_table() {
+    let mut kinds = Last::default();
+    let mut world = World::new(&mut kinds, every_tier());
+    world.warm(&mut kinds, last);
+    let log = world.next(&mut kinds, last);
+    assert_eq!(indirect(&log, GEOMETRY).len(), 5);
+    assert_eq!(kinds.0.plan().bake, BAKE);
+}
+
+#[test]
+fn a_crowd_whose_bake_the_host_did_not_give_is_counted_and_never_drawn() {
+    let mut kinds = Last::default();
+    let mut world = World::new(&mut kinds, every_tier());
+    let given = std::mem::take(&mut world.given);
+    world.warm(&mut kinds, last);
+    let log = world.next(&mut kinds, last);
+    assert!(indirect(&log, GEOMETRY).is_empty() && indirect(&log, COLOUR).is_empty());
+    assert!(computes(&log, CULL).is_empty());
+    assert_eq!(kinds.1 .0.plan().left_out.bakes, 1);
+    // given at last, it draws
+    world.given = given;
+    for _ in 0..crowds_frame_host::WARM {
+        world.frame(&mut kinds, last);
+    }
+    assert_eq!(indirect(&world.next(&mut kinds, last), GEOMETRY).len(), 5);
+    assert_eq!(kinds.1 .0.plan().left_out.bakes, 0);
+    // taken back: the frame it goes in draws the core's copy, the next none
+    world.given.clear();
+    let log = world.next(&mut kinds, last);
+    assert!(log.buffer_copies.is_empty(), "the buffer may be destroyed: nothing reads it");
+    assert_eq!(indirect(&log, GEOMETRY).len(), 5);
+    assert!(indirect(&world.next(&mut kinds, last), GEOMETRY).is_empty());
+}
+
+#[test]
+fn a_device_lost_and_restored_draws_the_crowd_the_same() {
+    let mut kinds = BuiltIn::default();
+    let mut world = World::new(&mut kinds, every_tier());
+    world.warm(&mut kinds, builtin);
+    let before = indirect(&world.next(&mut kinds, builtin), GEOMETRY).len();
+    world.scene.restore();
+    world.give_bake(1);
+    for _ in 0..crowds_frame_host::WARM {
+        world.frame(&mut kinds, builtin);
+    }
+    let log = world.next(&mut kinds, builtin);
+    let draws = indirect(&log, GEOMETRY);
+    assert_eq!(draws.len(), before);
+    for draw in draws {
+        assert!(world.scene.device.inner.buffer(draw.indirect.unwrap().0).is_some());
+    }
+}
