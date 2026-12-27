@@ -1,0 +1,138 @@
+/**
+ * @internal Where a compiled shader graph or shader asset goes in the core frame's templates (CM3 task D6;
+ * `docs/design/0827-render-core/layouts.md` section 15): the code of each slot, from a graph compiled in the core's
+ * dialect (`shaderGraph/coreWgsl.ts`), and by name what of it the frame cannot draw yet. Pure: no host, no assets.
+ *
+ * **The slots.** All module-scope text (values, textures, helpers) is at `vertex.definitions`, once: the two stages
+ * are one module. The displacement is part of the slot's own text at `vertex.position`: it is added to `pos_local`,
+ * so the world position, the motion and the shadow casters all follow it. The surface runs once, at `albedoBlock`
+ * (the point where the normal is known, which every template that shades or cuts out holds); what it computes for
+ * the later points is carried in private module variables, since each slot is a function of its own.
+ *
+ * **What is refused** ({@link PlacedGraph.refused}; each a phrase with who brings it) is left out and the rest drawn:
+ * an output whose slot has no point in the templates, a target's lighting. {@link PlacedGraph.fault} is a graph that
+ * cannot be drawn at all: a fog graph, more values or textures than a material holds, a project's own WGSL written
+ * over Babylon's names.
+ */
+import type { ShadingModel } from "../../feature/slots";
+import type { CompiledShaderGraph, PhysicalInput } from "../../shaderGraph/compile";
+import { CORE_TEXTURES_MOST, CORE_VALUES_BYTES_MOST, coreValueLayout } from "../../shaderGraph/coreWgsl";
+import type { ShaderCode } from "./shaderRegistry";
+
+/** A graph as the core's shader registry takes it. */
+export interface PlacedGraph {
+  readonly model: ShadingModel;
+  readonly code: readonly ShaderCode[];
+  /** Outputs and halves the frame does not draw yet, by name; the rest is drawn. */
+  readonly refused: readonly string[];
+  /** Why none of it can be drawn, or null. */
+  readonly fault: string | null;
+  /** Its surface reads the vertex colour. */
+  readonly vertexColor: boolean;
+}
+
+const LIGHTING = "CM4 (D5b)";
+const LAYERS = "the layer's task";
+const HAIR_CLIP = "0.5"; // the hair shader's own cutoff (`graphMaterial.ts`, HAIR_GRAPH)
+
+const MODELS: Partial<Record<CompiledShaderGraph["target"], ShadingModel>> = { unlit: "unlit", hair: "hair", skin: "skin", eye: "eye", subsurface: "subsurface", "sprite-lit": "sprite", "sprite-unlit": "sprite", "sprite-custom-lit": "sprite" };
+
+/** What each target draws with that the frame does not have yet. */
+const TARGET_REFUSALS: Partial<Record<CompiledShaderGraph["target"], string>> = {
+  unlit: "the unlit look (it is lit until F5)",
+  hair: "hair's lighting (CM4, D18′)",
+  skin: "skin's lighting and scattering (CM4, D18′)",
+  eye: "the eye's refraction and lighting (CM4, D18′)",
+  subsurface: "subsurface scattering (CM4, D18′)",
+  decal: "a decal's opacities, occlusion and projection (D15a)",
+  "sprite-lit": "2D lights, the sprite's textures, tint and mask (D16)",
+  "sprite-unlit": "the sprite's textures and tint (D16)",
+  "sprite-custom-lit": "2D lights, the sprite's textures and tint (D16)",
+};
+
+/** The physical inputs whose slots no template holds, by the layer they belong to. */
+const PHYSICAL_LAYERS: Partial<Record<PhysicalInput, string>> = { clearcoat: "clear coat", sheenColor: "sheen", iridescence: "iridescence", anisotropy: "anisotropy" };
+
+/** Names only Babylon's shaders have, which a project's own WGSL (a Custom Function, a shader asset) may use. */
+const BABYLON_NAME = /\b(fragmentInputs|fragmentOutputs|vertexInputs|vertexOutputs|scene)\s*\.\s*\w+|\bfinalWorld\b|\buniforms\s*\.\s*uMyco\w+|\bmycoL2D\w+/;
+const stripComments = (code: string): string => code.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
+
+function faultOf(c: CompiledShaderGraph): string | null {
+  if (c.target === "fog") return "a fog graph shades no surface; the core frame's fog is task D12b's";
+  if (c.noWgsl) return "it has no WGSL code";
+  const textures = c.uniforms.filter((u) => u.type === "sampler2D").length;
+  if (textures > CORE_TEXTURES_MOST) return `it reads ${textures} textures; a material of the render core's frame has ${CORE_TEXTURES_MOST} of its own`;
+  const { bytes } = coreValueLayout(c.uniforms);
+  if (bytes > CORE_VALUES_BYTES_MOST) return `its properties take ${bytes} bytes; a material of the render core's frame has ${CORE_VALUES_BYTES_MOST}`;
+  const babylon = BABYLON_NAME.exec(stripComments(`${c.vertex.declarations}\n${c.vertex.body}\n${c.fragment.body}`));
+  if (babylon) return `its WGSL reads "${babylon[0]}", which ${/uMycoMainLight/.test(babylon[0]) ? "the render core's frame has from CM4" : "is a name of the Babylon renderer's shaders (task D22)"}`;
+  return null;
+}
+
+/** `c`, compiled in the core's dialect, as slot code: see the file's header. */
+export function placeGraph(c: CompiledShaderGraph): PlacedGraph {
+  const model = MODELS[c.target] ?? "default";
+  const fault = faultOf(c);
+  if (fault !== null) return { model, code: [], refused: [], fault, vertexColor: false };
+  const f = c.fragment, physical = f.physical ?? {};
+  const code: ShaderCode[] = [];
+  const add = (slot: ShaderCode["slot"], lines: readonly (string | null)[]): void => {
+    const wgsl = lines.filter((l) => l).join("\n");
+    if (wgsl) code.push({ slot, wgsl });
+  };
+
+  const refused: string[] = [];
+  const target = TARGET_REFUSALS[c.target];
+  if (target) refused.push(target);
+  for (const [input, layer] of Object.entries(PHYSICAL_LAYERS)) if (physical[input as PhysicalInput]) refused.push(`${layer} (${LAYERS})`);
+  if (f.refraction) refused.push(`the Refraction output (${LAYERS})`);
+  if (f.skin?.translucent || f.subsurface?.thickness) refused.push(`translucency (${LIGHTING})`);
+
+  // What the surface computes for the later slots.
+  const metalRough = f.metalness !== null || f.roughness !== null;
+  const specular = !!(physical.ior || physical.specularIntensity || physical.specularColor);
+  const clip = f.hair ? (f.alphaClip ?? HAIR_CLIP) : f.alphaClip;
+  add("vertex.definitions", [
+    c.vertex.declarations,
+    clip ? "var<private> mycoGraphClip: f32;" : null,
+    metalRough ? "var<private> mycoGraphMetalRough: vec2f;" : null,
+    f.emission ? "var<private> mycoGraphEmission: vec3f;" : null,
+    specular ? "var<private> mycoGraphBase: vec3f;\nvar<private> mycoGraphSpecular: vec3f;" : null,
+    physical.transmission ? "var<private> mycoGraphTransmission: f32;" : null,
+  ]);
+
+  add("vertex.position", [c.vertex.body, c.vertex.offset ? `vertex.pos_local = vertex.pos_local + (${c.vertex.offset});` : null, c.vertex.varyings]);
+
+  const body = [f.eye?.prelude ?? "", f.body].filter(Boolean).join("\n");
+  const vertexColor = /\bmycoVColor\b/.test(body);
+  const ior = physical.ior;
+  add("albedoBlock", [
+    // The resolver's row is white with no texture: the base colour here is the vertex colour alone.
+    vertexColor ? "let mycoVColor: vec4f = vec4f(surface.albedo, 1.0);" : null,
+    body,
+    `surface.albedo = ${f.baseColor};`,
+    `surface.alpha = ${f.alpha};`,
+    f.normal && !c.target.startsWith("sprite-") ? `surface.normal_w = mycoFaceNormal(mycoTangentFrame(surface.pos_w, mycoFaceNormal(surface.normal_w), surface.uv) * (${f.normal}));` : null,
+    clip ? `mycoGraphClip = ${clip};` : null,
+    metalRough ? `mycoGraphMetalRough = vec2f(${f.metalness ?? "0.0"}, ${f.roughness ?? "1.0"});` : null,
+    f.emission ? `mycoGraphEmission = ${f.emission};` : null,
+    // F0 of an index of refraction against air, ((ior - 1) / (ior + 1))², or the default surface's 0.04.
+    specular ? `mycoGraphSpecular = vec3f(${ior ? `pow((${ior} - 1.0) / (${ior} + 1.0), 2.0)` : "0.04"} * (${physical.specularIntensity ?? "1.0"})) * (${physical.specularColor ?? "vec3f(1.0)"});` : null,
+    physical.transmission ? `mycoGraphTransmission = clamp(${physical.transmission}, 0.0, 1.0);` : null,
+  ]);
+
+  // An opaque or cutout row tests at the slot; a blended one, which the scene templates do not test, here.
+  if (clip) add("alphaTestCutoff", ["return mycoGraphClip;"]);
+  add("fragment.alpha", [
+    clip ? "#ifndef CUTOUT\nif (surface.alpha < mycoGraphClip) {\n  discard;\n}\n#endif" : null,
+    // Thin glass: the share of what is behind that shows through (ADR 0764).
+    physical.transmission ? "surface.alpha = surface.alpha * (1.0 - mycoGraphTransmission);" : null,
+  ]);
+  add("fragment.metallicRoughness", [specular ? "mycoGraphBase = surface.albedo;" : null, metalRough ? "surface.metallic = mycoGraphMetalRough.x;\nsurface.roughness = mycoGraphMetalRough.y;" : null]);
+  add("reflectanceFactors", [
+    // The template's own formulas (`surface_albedo`, `surface_f0`) with the graph's dielectric F0.
+    specular ? "surface.albedo = mycoGraphBase * (vec3f(1.0) - mycoGraphSpecular) * (1.0 - surface.metallic);\nsurface.reflectivity = mycoGraphSpecular * (1.0 - surface.metallic) + mycoGraphBase * surface.metallic;" : null,
+    f.emission ? "surface.emissive = mycoGraphEmission;" : null,
+  ]);
+  return { model, code, refused, fault: null, vertexColor };
+}

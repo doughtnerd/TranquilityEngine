@@ -1,0 +1,198 @@
+// Shader graphs in the core frame's slots (task D6): a graph of every target, compiled in the core's dialect and
+// placed, against the registered code written out in `graphPlacement/<case>.wgsl`; what cannot be drawn is refused by
+// name. The Rust side composes the same files into the frame's four templates and validates them with naga
+// (`native/render/crates/render-shader/tests/graph_goldens.rs`), so a golden is code that compiles.
+import { afterEach, describe, expect, it } from "vitest";
+import { Assets } from "../../../index";
+import { defaultShaderGraph, SHADER_GRAPH_TARGETS, type GraphNode, type ShaderGraph, type ShaderGraphTarget } from "../../../scene/shaderGraph";
+import { parseShaderAsset } from "../../../scene/shaderAsset";
+import { allKeywordDefines } from "../../../scene/shaderKeywords";
+import { compileShaderGraph, type CompiledShaderGraph } from "../../shaderGraph/compile";
+import { CORE_DIALECT, coreValueLayout } from "../../shaderGraph/coreWgsl";
+import { compileShaderAsset } from "../../shaderGraph/shaderAsset";
+import { placeGraph } from "./graphPlacement";
+
+afterEach(() => Assets.clearSources());
+
+const node = (id: string, type: string, extra: Partial<GraphNode> = {}): GraphNode => ({ id, type, position: [0, 0], ...extra });
+
+/** A graph whose output node has `inputs`. */
+const graph = (target: ShaderGraphTarget, inputs: GraphNode["inputs"], nodes: GraphNode[], edges: [string, string][], extra: Partial<ShaderGraph> = {}): ShaderGraph => ({
+  ...defaultShaderGraph(),
+  target,
+  nodes: [node("output", "output", { inputs }), ...nodes],
+  edges: edges.map(([from, to]) => ({ from, to })),
+  ...extra,
+});
+
+const PROPERTIES: ShaderGraph["properties"] = [
+  { name: "Gain", type: "float", value: 0.5 },
+  { name: "Tint", type: "color", value: "#ff8040" },
+  { name: "Sway", type: "vector3", value: [0, 0.25, 0] },
+  { name: "Tile", type: "vector2", value: [2, 3] },
+  { name: "Map", type: "texture", value: "tex/a.png" },
+];
+const property = (name: string): GraphNode => node(name, "property", { settings: { property: name } });
+
+/** Nodes the surface targets share: a textured tint, a normal map, the time. */
+const SURFACE: GraphNode[] = [property("Tint"), property("Gain"), property("Map"), node("map", "sampleTexture"), node("bumps", "sampleTexture", { settings: { texture: "tex/n.png", type: "normal" } }), node("lit", "multiply"), node("t", "time")];
+const SURFACE_EDGES: [string, string][] = [
+  ["Map.out", "map.texture"],
+  ["map.rgb", "lit.a"],
+  ["Tint.out", "lit.b"],
+  ["lit.out", "output.baseColor"],
+  ["map.a", "output.alpha"],
+];
+const NORMAL: [string, string] = ["bumps.rgb", "output.normal"];
+
+const MOVED: GraphNode[] = [property("Sway"), node("at", "position"), node("n", "normal", { settings: { space: "object" } }), node("push", "multiply"), node("sum", "add")];
+const MOVED_EDGES: [string, string][] = [
+  ["n.out", "push.a"],
+  ["Gain.out", "push.b"],
+  ["push.out", "sum.a"],
+  ["Sway.out", "sum.b"],
+  ["sum.out", "output.vertexOffset"],
+];
+
+const spaces = (type: string): GraphNode[] => ["object", "world", "view"].map((space) => node(`${type}_${space}`, type, { settings: { space } }));
+const sum = (id: string, a: string, b: string): { nodes: GraphNode[]; edges: [string, string][] } => ({ nodes: [node(id, "add")], edges: [[a, `${id}.a`], [b, `${id}.b`]] });
+
+/** Every built-in value the vertex stage reads, into the displacement, and every one of the fragment's, into the emission. */
+function builtins(): ShaderGraph {
+  const sums = [
+    sum("v1", "position_object.out", "position_world.out"),
+    sum("v2", "position_view.out", "normal_object.out"),
+    sum("v3", "normal_world.out", "normal_view.out"),
+    sum("v4", "v1.out", "v2.out"),
+    sum("v5", "v3.out", "view.out"),
+    sum("v6", "v4.out", "v5.out"),
+    sum("v7", "v6.out", "wave.out"),
+    sum("f1", "v7.out", "color.rgb"),
+    sum("f2", "f1.out", "rim.out"),
+    sum("f3", "f2.out", "frame.rgb"),
+  ];
+  return graph(
+    "lit",
+    {},
+    [...spaces("position"), ...spaces("normal"), node("view", "viewDirection"), node("wave", "simpleNoise"), node("color", "particleColor"), node("rim", "fresnel"), node("t", "time"), node("screen", "screenPosition"), node("frame", "combine"), node("cut", "split"), ...sums.flatMap((s) => s.nodes)],
+    [["screen.out", "cut.in"], ["cut.r", "frame.r"], ["cut.g", "frame.g"], ["t.time", "frame.b"],...sums.flatMap((s) => s.edges), ["v7.out", "output.vertexOffset"], ["f3.out", "output.emission"]],
+  );
+}
+
+const compile = (g: ShaderGraph): CompiledShaderGraph => compileShaderGraph(g, { dialect: CORE_DIALECT });
+
+const ASSET_CODE = `// uniforms.uMycoMainLight is only named here
+fn lift(p: vec3f) -> f32 {
+  return sin(p.x + uniforms.uMycoTime) * uniforms.Gain;
+}
+fn vertexOffset(v: MycoVertex) -> vec3f {
+  return v.normal * lift(v.position);
+}
+fn surface(s: MycoSurfaceInput, out: ptr<function, MycoSurface>) {
+  let base = textureSample(Map, MapSampler, s.uv) * uniforms.Tint;
+  (*out).baseColor = base.rgb;
+  (*out).alpha = base.a;
+#ifdef KW_FROST
+  (*out).roughness = 0.9;
+#endif
+  (*out).emission = s.viewDir * uniforms.uMycoResolution.x * 0.0;
+  (*out).normal = vec3f(0.1, 0.0, 1.0);
+}`;
+const asset = (code: string, extra: Record<string, unknown> = {}): CompiledShaderGraph =>
+  compileShaderAsset(
+    parseShaderAsset({ format: "myco.shader@1", target: "lit", properties: PROPERTIES, keywords: [{ name: "FROST" }], wgsl: { code }, ...extra }, "s/frost.shader.json").shader,
+    { wgsl: code },
+    [],
+    CORE_DIALECT,
+  );
+
+const PHYSICAL = { ior: 1.4, specularIntensity: 0.8, specularColor: [0.9, 0.8, 0.7], metalness: 0.2 };
+
+/** A graph of every target, and the shapes whose code differs. */
+const CASES: Record<string, () => CompiledShaderGraph> = {
+  lit: () => compile(graph("lit", { metalness: 0.3 }, [...SURFACE, ...MOVED], [...SURFACE_EDGES, NORMAL, ...MOVED_EDGES, ["Gain.out", "output.roughness"], ["Tint.out", "output.emission"]], { properties: PROPERTIES })),
+  unlit: () => compile(graph("unlit", {}, SURFACE, SURFACE_EDGES, { properties: PROPERTIES, surface: "transparent" })),
+  physical: () => compile(graph("physical", PHYSICAL, SURFACE, [...SURFACE_EDGES, ["Gain.out", "output.transmission"]], { properties: PROPERTIES })),
+  "physical-layers": () => compile(graph("physical", { clearcoat: 1, sheenColor: [1, 0, 0], iridescence: 0.5, anisotropy: 0.5 }, SURFACE, SURFACE_EDGES, { properties: PROPERTIES })),
+  hair: () => compile(graph("hair", {}, SURFACE, [...SURFACE_EDGES, NORMAL], { properties: PROPERTIES })),
+  skin: () => compile(graph("skin", { translucency: 0.5 }, SURFACE, [...SURFACE_EDGES, NORMAL], { properties: PROPERTIES })),
+  eye: () => compile(graph("eye", {}, [...SURFACE, property("Tile"), node("uv", "tilingOffset")], [...SURFACE_EDGES, ["Tile.out", "uv.tiling"], ["uv.out", "output.eyeIrisUv"]], { properties: PROPERTIES })),
+  subsurface: () => compile(graph("subsurface", {}, SURFACE, [...SURFACE_EDGES, ["Gain.out", "output.subsurfaceMask"], ["Gain.out", "output.skinThickness"]], { properties: PROPERTIES })),
+  decal: () => compile(graph("decal", { baseColorOpacity: 0.5 }, SURFACE, [...SURFACE_EDGES, NORMAL], { properties: PROPERTIES })),
+  "sprite-lit": () => compile(graph("sprite-lit", {}, [node("own", "spriteTexture"), node("map", "sampleTexture")], [["own.out", "map.texture"], ["map.rgb", "output.baseColor"], ["map.a", "output.alpha"], ["map.rgb", "output.normal"], ["map.rgba", "output.mask"]])),
+  "sprite-unlit": () => compile(graph("sprite-unlit", { alphaClip: 0.2 }, [node("own", "spriteTexture"), node("map", "sampleTexture")], [["own.out", "map.texture"], ["map.rgb", "output.baseColor"], ["map.a", "output.alpha"]])),
+  "sprite-custom-lit": () => compile(graph("sprite-custom-lit", {}, [node("light", "lightColor2D")], [["light.out", "output.baseColor"]])),
+  builtins: () => compile(builtins()),
+  "clip-blended": () => compile(graph("lit", { alphaClip: 0.25 }, SURFACE, SURFACE_EDGES, { properties: PROPERTIES, surface: "transparent" })),
+  cutout: () => compile(graph("lit", {}, SURFACE, SURFACE_EDGES, { properties: PROPERTIES, surface: "cutout" })),
+  parallax: () => compile(graph("lit", {}, [node("pom", "parallaxOcclusion", { settings: { texture: "tex/h.png" } }), node("map", "sampleTexture", { settings: { texture: "tex/a.png" } })], [["pom.uv", "map.uv"], ["map.rgb", "output.baseColor"]])),
+  keywords: () =>
+    compile(
+      graph("lit", {}, [node("wet", "keyword", { settings: { keyword: "WET" } }), node("look", "keyword", { settings: { keyword: "LOOK" }, inputs: { A: 0.1, B: 0.5, C: 0.9 } })], [["wet.out", "output.metalness"], ["look.out", "output.roughness"]], {
+        keywords: [{ name: "WET" }, { name: "LOOK", values: ["A", "B", "C"] }],
+      }),
+    ),
+  function: () =>
+    compile(
+      graph("lit", {}, [node("fn", "customFunction", { function: { name: "Glow", inputs: [{ name: "a", type: "float" }], outputs: [{ name: "o", type: "vec3" }], wgsl: "o = vec3f(a * sin(uniforms.uMycoTime));" } as never, inputs: { a: 2 } })], [["fn.o", "output.emission"], ["fn.o", "output.vertexOffset"]]),
+    ),
+  asset: () => asset(ASSET_CODE),
+};
+
+/** A placed graph as its golden's text: `//@@` lines, then each slot's code. The Rust test reads the same. */
+function golden(c: CompiledShaderGraph): string {
+  const p = placeGraph(c);
+  expect(p.fault).toBeNull();
+  const head = [`//@@ model ${p.model}`, `//@@ keywords ${allKeywordDefines(c.keywords).join(" ")}`.trimEnd(), `//@@ values ${coreValueLayout(c.uniforms).bytes}`, ...p.refused.map((r) => `//@@ refused ${r}`)];
+  return `${[...head, ...p.code.flatMap((s) => [`//@@ slot ${s.slot}`, s.wgsl])].join("\n")}\n`;
+}
+
+describe("shader graphs in the core frame's slots", () => {
+  for (const [name, make] of Object.entries(CASES)) {
+    it(`places ${name}`, async () => {
+      const c = make();
+      // Only the 2D lights, the core has none, are a problem of the graph's own.
+      expect(c.problems).toEqual(name === "sprite-custom-lit" ? [expect.stringMatching(/2D light colour .*the render core's frame yet/)] : []);
+      await expect(golden(c)).toMatchFileSnapshot(`./graphPlacement/${name}.wgsl`);
+    });
+  }
+
+  it("covers every target: a golden, or a fog graph's refusal by name", () => {
+    const placed = Object.values(CASES).map((make) => make().target);
+    expect(SHADER_GRAPH_TARGETS.filter((t) => !placed.includes(t))).toEqual(["fog"]);
+    const fog = placeGraph(compile({ ...defaultShaderGraph(), target: "fog" }));
+    expect(fog.fault).toMatch(/fog.*D12b/);
+    expect(fog.code).toEqual([]);
+  });
+
+  it("names nothing of Babylon's shaders", () => {
+    for (const [name, make] of Object.entries(CASES)) expect(placeGraph(make()).code.map((s) => s.wgsl).join("\n").replace(/\/\/.*$/gm, ""), name).not.toMatch(/fragmentInputs|vertexInputs|vertexOutputs|finalWorld|scene\.|uMyco|varying|mycoL2D/);
+  });
+
+  it("refuses what it cannot draw by name: the main light, a vertex stage's colour, Babylon's names, too much of its own", () => {
+    const sun = compile(graph("lit", {}, [node("sun", "mainLightColor")], [["sun.out", "output.emission"]]));
+    expect(sun.problems.join()).toMatch(/Main Light.*the render core's frame yet/);
+    expect(placeGraph(sun).fault).toBeNull(); // the rest of it is drawn
+    expect(placeGraph(sun).code.map((s) => s.wgsl).join()).not.toMatch(/mainLight/i);
+    const tinted = compile(graph("lit", {}, [node("c", "particleColor")], [["c.rgb", "output.vertexOffset"]]));
+    expect(tinted.problems.join()).toMatch(/Vertex colour.*the render core's frame yet/);
+
+    const body = (line: string): string => `fn surface(s: MycoSurfaceInput, out: ptr<function, MycoSurface>) {\n  ${line}\n}`;
+    expect(placeGraph(asset(body("(*out).alpha = fragmentInputs.vMycoUv.x;"))).fault).toMatch(/"fragmentInputs\.vMycoUv".*D22/);
+    expect(placeGraph(asset(body("(*out).baseColor = uniforms.uMycoMainLightColor.rgb;"))).fault).toMatch(/"uniforms\.uMycoMainLightColor".*CM4/);
+
+    // A shader asset declares every property of its own.
+    const many = (length: number) => asset(body("(*out).alpha = 1.0;"), { properties: Array.from({ length }, (_, i) => ({ name: `T${i}`, type: "texture", value: "" })) });
+    expect([placeGraph(many(6)).fault, placeGraph(many(7)).fault]).toEqual([null, expect.stringMatching(/reads 7 textures; .* has 6/)]);
+    const wide = (length: number) => asset(body("(*out).alpha = 1.0;"), { properties: Array.from({ length }, (_, i) => ({ name: `V${i}`, type: "vector4", value: [0, 0, 0, 0] })) });
+    expect([placeGraph(wide(64)).fault, placeGraph(wide(65)).fault]).toEqual([null, expect.stringMatching(/take 1040 bytes; .* has 1024/)]);
+  });
+
+  it("lays numbers out as WGSL's uniform layout does", () => {
+    const u = (name: string, type: "float" | "vec2" | "vec3" | "vec4" | "sampler2D") => ({ name, type, value: 0 });
+    const { values, bytes } = coreValueLayout([u("a", "float"), u("t", "sampler2D"), u("b", "vec3"), u("c", "float"), u("d", "vec2"), u("e", "vec4"), u("f", "float")]);
+    expect(values.map((v) => [v.uniform.name, v.offset])).toEqual([["a", 0], ["b", 16], ["c", 28], ["d", 32], ["e", 48], ["f", 64]]);
+    expect(bytes).toBe(80);
+    expect(coreValueLayout([u("t", "sampler2D")])).toEqual({ values: [], bytes: 0 });
+  });
+});
