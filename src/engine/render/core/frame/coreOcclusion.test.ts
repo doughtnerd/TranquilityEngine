@@ -51,7 +51,18 @@ beforeEach(async () => {
   await SceneManager.load("s.json");
   // High (a low occlusion buffer, a budget of 10 000 triangles, one view) and the same with its buffer off
   const high = defaults.tiers.find((t) => t.name === "High")!;
-  Graphics._configure({ ...defaults, tiers: [...defaults.tiers, { ...high, name: "Occluding" }, { ...high, name: "Open", occlusionBuffer: "off" }] });
+  // (and both with one cascade and no virtual shadow maps: the sun's plain map, which the core frame draws every frame,
+  // where cascades keep still casters' between frames)
+  Graphics._configure({
+    ...defaults,
+    tiers: [
+      ...defaults.tiers,
+      { ...high, name: "Occluding" },
+      { ...high, name: "Open", occlusionBuffer: "off" },
+      { ...high, name: "Occluding1", shadowCascades: 1, virtualShadows: false },
+      { ...high, name: "Open1", occlusionBuffer: "off", shadowCascades: 1, virtualShadows: false },
+    ],
+  });
 });
 
 afterEach(() => {
@@ -144,8 +155,6 @@ describe("occlusion in the whole core frame (task O1)", () => {
     expect(behind.map((g) => g.visibility)).toEqual(["occluded", "occluded", "occluded"]);
     // what is beside the wall and in front of it is drawn
     expect([beside.visibility, front.visibility]).toEqual(["drawn", "drawn"]);
-    const show = (ds: CoreDraw[]) => ds.filter((d) => d.passName === PASS_NAME_COLOUR).map((d) => `${d.count}x${d.instances}`).join(" ");
-    console.log("OPEN", openStats, show(open), "\nOCC", occludingStats, show(occluding));
     // the spheres' one instanced draw goes from the geometry and colour passes: two draws fewer, and their triangles
     expect(occludingStats[0]).toBe(openStats[0] - 2);
     expect(occludingStats[1]).toBeLessThan(openStats[1]);
@@ -214,23 +223,37 @@ describe("occlusion in the whole core frame (task O1)", () => {
 
   it("leaves the shadow maps' casters to the shadow passes: the camera's buffer hides nothing from them", async () => {
     const world = World.require();
-    const { behind } = walled();
-    for (const g of behind) g.node.children[0]!.getComponent(MeshRenderer)!.castShadows = true;
+    at(GameObject.create("camera"), 0, 0, -8).addBehavior(Camera, { projection: "perspective", fieldOfView: 60, near: 0.1, far: 100 } as never);
+    const wall = at(GameObject.create("wall"), 0, 0, 0);
+    wall.transform!.scale.set(10, 9, 0.5);
+    wall.addBehavior(MeshRenderer, { mesh: "builtin:cube", castShadows: false } as never);
+    // casters behind the wall, of no LOD group (a World with an LOD group draws no sun map on the core frame today, on
+    // the base as well: not this task's)
+    for (const x of [-1, 1]) at(GameObject.create(`caster ${x}`), x, 0, 5).addBehavior(MeshRenderer, { mesh: "builtin:sphere" } as never);
     const sun = GameObject.create("sun");
     sun.transform!.eulerAngles = [0.9, -0.5, 0];
-    sun.addBehavior(Light, { type: "directional", castShadows: true, sun: true } as never);
-    expect(Graphics._apply("Open")).toBe(true);
+    sun.addBehavior(Light, { type: "directional", intensity: 1.4, castShadows: true, sun: true } as never);
+    // a floor the spheres' shadows fall on, and the ground block deep under it that bounds the sun's map in depth (as
+    // `coreShadows.test.ts` lays its World out)
+    const floor = at(GameObject.create("floor"), 0, -1.5, 0);
+    floor.transform!.scale.set(40, 1, 40);
+    floor.addBehavior(MeshRenderer, { mesh: "builtin:cube", castShadows: false } as never);
+    const ground = at(GameObject.create("ground"), 0, -202, 0);
+    ground.transform!.scale.set(400, 400, 400);
+    ground.addBehavior(MeshRenderer, { mesh: "builtin:cube" } as never);
+    expect(Graphics._apply("Open1")).toBe(true);
     const s = (surface = new CoreSurface(fakeDom(), world.settings, "runtime", { device: "null" }));
     expect(await s.started).toBe(true);
     const open = await settle(s, world);
-    const shadow = triangles(open, PASS_NAME_SHADOW_FIRST);
-    expect(shadow, JSON.stringify([...new Set(open.map((d) => `${d.passName}:${d.pass}`))])).toBeGreaterThan(0);
-    expect(Graphics._apply("Occluding")).toBe(true);
+    // what the sun's map draws: each draw's count and instances
+    const sunMap = (draws: CoreDraw[]): string[] => draws.filter((d) => d.passName === PASS_NAME_SHADOW_FIRST).map((d) => `${d.first}+${d.count}x${d.instances}`);
+    expect(sunMap(open).length).toBeGreaterThan(0);
+    expect(Graphics._apply("Occluding1")).toBe(true);
     const occluding = await settle(s, world);
-    expect(behind.map((g) => g.visibility)).toEqual(["occluded", "occluded", "occluded"]);
-    // the camera's passes leave the spheres out; the sun's still draws them
-    expect(triangles(occluding, PASS_NAME_COLOUR)).toBeLessThan(triangles(open, PASS_NAME_COLOUR));
-    expect(triangles(occluding, PASS_NAME_SHADOW_FIRST)).toBe(shadow);
+    // the camera's passes leave the two spheres out; the sun's map draws what it drew
+    const sphere = meshesIfLoaded("builtin:sphere")![0]!.data.indices.length / 3;
+    expect(triangles(occluding, PASS_NAME_COLOUR)).toBe(triangles(open, PASS_NAME_COLOUR) - 2 * sphere);
+    expect(sunMap(occluding)).toEqual(sunMap(open));
   });
 
   it("takes an HLOD proxy drawn whole as an occluder of what is behind it, and never while it dissolves and its cell's objects fade in", async () => {
@@ -268,14 +291,12 @@ describe("occlusion in the whole core frame (task O1)", () => {
     const s = (surface = new CoreSurface(fakeDom(), world.settings, "runtime", { device: "null" }));
     expect(await s.started).toBe(true);
     await settle(s, world, 5);
-    expect(behind.map((g) => g.visibility)).toEqual(["occluded", "occluded", "occluded"]);
     const steady = (): void => {
       world.advanceClock(1 / 60);
       s.sync(world);
       s.render(world);
     };
-    const a = await steadyAllocations(/Occluders|frame[\\/](worldRows|viewRows|hlodRows)/, steady, { tries: 40 });
-    console.log("ALLOC", JSON.stringify(a));
-    expect(a).toEqual([]);
+    expect(await steadyAllocations(/Occluders|frame[\\/](worldRows|viewRows|hlodRows)/, steady, { tries: 40 })).toEqual([]);
+    expect(behind.map((g) => g.visibility)).toEqual(["occluded", "occluded", "occluded"]);
   });
 });

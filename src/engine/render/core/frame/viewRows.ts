@@ -145,21 +145,25 @@ export class ViewRows {
    */
   prepare(world: World, capacities: FrameCapacities, settings: FrameInputs, drawables: number, batches: number): void {
     const cameras = this.cameras;
-    cameras.length = 0;
     const all = world._componentsOfType(Camera);
+    // filled in place and cut to length once (task O1): emptied and pushed again, the list's room was given back and
+    // taken again every frame
+    let n = 0;
     for (let i = 0; i < all.length; i++) {
       const c = all[i]!;
       if (!c.isActiveAndEnabled || c.targetTexture !== "" || world.inEditMode(c.gameObject.entity)) continue;
-      if (cameras.length === MAX_VIEW_REQUESTS) {
+      if (n === MAX_VIEW_REQUESTS) {
         if (!this.warnedMany) {
           this.warnedMany = true;
           console.warn(`[myco] the core frame draws ${MAX_VIEW_REQUESTS} cameras a frame: the cameras past that are not drawn. Said once.`);
         }
         break;
       }
-      cameras.push(c);
+      if (n < cameras.length) cameras[n] = c;
+      else cameras.push(c);
+      n++;
     }
-    const n = cameras.length;
+    if (cameras.length !== n) cameras.length = n;
     this.firstView = settings.viewCount;
     this.firstPass = settings.passCount;
     if (n === 0) return;
