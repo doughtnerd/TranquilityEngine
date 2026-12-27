@@ -97,6 +97,11 @@ export interface SurfaceInfo {
   readonly emissiveMap?: TextureInfo | null;
   /** Tangent-space normal map and its strength. */
   readonly normalMap?: TextureInfo | null;
+  /**
+   * @internal `"object"`: the normal map holds object-space normals, not tangent-space ones (an HLOD proxy's baked
+   * atlas, which `render/core/frame/hlodRows.ts` says so of). Absent: tangent space.
+   */
+  readonly normalMapSpace?: "object";
   readonly normalScale?: number;
   /** glTF metallic-roughness texture: roughness in green, metalness in blue (times the factors). */
   readonly metalRoughMap?: TextureInfo | null;

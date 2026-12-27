@@ -1,0 +1,197 @@
+{
+  "format": "myco.shadergraph@1",
+  "properties": [
+    {
+      "name": "Map",
+      "type": "texture",
+      "value": "textures/checks.png"
+    },
+    {
+      "name": "Tint",
+      "type": "color",
+      "value": "#ffffff"
+    },
+    {
+      "name": "Bulge",
+      "type": "float",
+      "value": 0
+    }
+  ],
+  "nodes": [
+    {
+      "id": "output",
+      "type": "output",
+      "position": [
+        900,
+        0
+      ],
+      "inputs": {
+        "roughness": 0.6
+      }
+    },
+    {
+      "id": "map",
+      "type": "property",
+      "position": [
+        0,
+        0
+      ],
+      "settings": {
+        "property": "Map"
+      }
+    },
+    {
+      "id": "texel",
+      "type": "sampleTexture",
+      "position": [
+        200,
+        0
+      ]
+    },
+    {
+      "id": "tint",
+      "type": "property",
+      "position": [
+        200,
+        160
+      ],
+      "settings": {
+        "property": "Tint"
+      }
+    },
+    {
+      "id": "colour",
+      "type": "multiply",
+      "position": [
+        500,
+        0
+      ]
+    },
+    {
+      "id": "position",
+      "type": "position",
+      "position": [
+        0,
+        320
+      ],
+      "settings": {
+        "space": "object"
+      }
+    },
+    {
+      "id": "parts",
+      "type": "split",
+      "position": [
+        160,
+        320
+      ]
+    },
+    {
+      "id": "angle",
+      "type": "multiply",
+      "position": [
+        320,
+        320
+      ],
+      "inputs": {
+        "b": 24
+      }
+    },
+    {
+      "id": "wave",
+      "type": "sine",
+      "position": [
+        460,
+        320
+      ]
+    },
+    {
+      "id": "bulge",
+      "type": "property",
+      "position": [
+        460,
+        440
+      ],
+      "settings": {
+        "property": "Bulge"
+      }
+    },
+    {
+      "id": "height",
+      "type": "multiply",
+      "position": [
+        600,
+        320
+      ]
+    },
+    {
+      "id": "normal",
+      "type": "normal",
+      "position": [
+        460,
+        540
+      ],
+      "settings": {
+        "space": "object"
+      }
+    },
+    {
+      "id": "push",
+      "type": "multiply",
+      "position": [
+        740,
+        320
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "from": "map.out",
+      "to": "texel.texture"
+    },
+    {
+      "from": "texel.rgb",
+      "to": "colour.a"
+    },
+    {
+      "from": "tint.out",
+      "to": "colour.b"
+    },
+    {
+      "from": "colour.out",
+      "to": "output.baseColor"
+    },
+    {
+      "from": "position.out",
+      "to": "parts.in"
+    },
+    {
+      "from": "parts.g",
+      "to": "angle.a"
+    },
+    {
+      "from": "angle.out",
+      "to": "wave.in"
+    },
+    {
+      "from": "wave.out",
+      "to": "height.a"
+    },
+    {
+      "from": "bulge.out",
+      "to": "height.b"
+    },
+    {
+      "from": "normal.out",
+      "to": "push.a"
+    },
+    {
+      "from": "height.out",
+      "to": "push.b"
+    },
+    {
+      "from": "push.out",
+      "to": "output.vertexOffset"
+    }
+  ]
+}

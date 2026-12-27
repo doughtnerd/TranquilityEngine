@@ -1,0 +1,7 @@
+{
+  "format": "myco.material@1",
+  "shader": "shaders/ripple.shadergraph.json",
+  "properties": {
+    "Tint": "#8fd18a"
+  }
+}

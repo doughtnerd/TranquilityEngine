@@ -21,25 +21,38 @@ import { WorkerCore } from "./WorkerCore";
 
 const RW = BUFFER_USAGE.COPY_SRC | BUFFER_USAGE.COPY_DST;
 
-/** A worker clock whose animation frames run when the test says, with no GPU to wait for (the null device). */
+/**
+ * A worker clock whose animation frames run when the test says, with no GPU to wait for (the null device). It allocates
+ * nothing in a steady frame itself: V8 counts what an inlined callee allocates as its caller's, so an array emptied
+ * and pushed to again here (a new backing store a frame) read as an allocation of the pacer's.
+ */
 class StepClock implements WorkerClock {
   t = 0;
-  private readonly frames: (() => void)[] = [];
+  private waiting: ((() => void) | null)[] = new Array<(() => void) | null>(8).fill(null);
+  private running: ((() => void) | null)[] = new Array<(() => void) | null>(8).fill(null);
+  private count = 0;
   now(): number {
     return this.t;
   }
   nextFrame(run: () => void): void {
-    this.frames.push(run);
+    if (this.count === this.waiting.length) throw new Error("StepClock: more callbacks wait for a frame than it has room for");
+    this.waiting[this.count++] = run;
   }
   workDone(): Promise<void> | null {
     return null;
   }
-  /** The worker's animation frame: what waits for it runs now. */
+  /** The worker's animation frame: what waits for it runs now (what asks during it waits for the next). */
   vsync(): void {
     this.t += 16;
-    const n = this.frames.length;
-    for (let i = 0; i < n; i++) this.frames[i]!();
-    this.frames.splice(0, n);
+    const run = this.waiting, n = this.count;
+    this.waiting = this.running;
+    this.running = run;
+    this.count = 0;
+    for (let i = 0; i < n; i++) {
+      const f = run[i]!;
+      run[i] = null;
+      f();
+    }
   }
 }
 

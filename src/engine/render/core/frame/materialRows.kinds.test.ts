@@ -540,7 +540,7 @@ describe("the core frame's material rows, every kind the library resolves (task 
     expect(columns(inside.handle)).toEqual(before);
   });
 
-  it("writes revision 11's shading model from the shader, its values zero", async () => {
+  it("writes revision 11's shading model from the shader, its values zero but for hair, skin and eye, whose resolver fills them", async () => {
     for (const shader of ["lit", "unlit", "physical", "hair", "skin", "eye", "subsurface"]) files[`m/${shader}.material.json`] = material({ shader });
     register();
     const rows = ["lit", "unlit", "physical", "hair", "skin", "eye", "subsurface"].map((shader) => slotOf({ material: `m/${shader}.material.json` }));
@@ -558,7 +558,10 @@ describe("the core frame's material rows, every kind the library resolves (task 
       SHADING_MODEL_SUBSURFACE,
     ]);
     expect(columns(unlitSurface.handle).shadingModel).toBe(SHADING_MODEL_UNLIT);
-    for (const r of rows) expect(columns(r.handle).shadingParams).toEqual([0, 0, 0, 0, 0, 0, 0, 0]);
+    // hair, skin and eye are their resolver's (D18′, registered in `parts.ts`; its values: `hairSkinEye.test.ts`)
+    const params = rows.map((r) => columns(r.handle).shadingParams);
+    for (const i of [0, 1, 2, 6]) expect(params[i]).toEqual([0, 0, 0, 0, 0, 0, 0, 0]);
+    for (const i of [3, 4, 5]) expect(params[i]!.some((v) => v !== 0)).toBe(true);
   });
 
   describe("the resolver port (materialResolvers.ts)", () => {
@@ -594,7 +597,7 @@ describe("the core frame's material rows, every kind the library resolves (task 
       };
     }
 
-    it("lets a registered resolver draw what it claims, with the values the library resolves, and draws the default again without it", async () => {
+    it("lets a registered resolver draw what it claims, with the values the library resolves, and leaves it to the next claimant without it", async () => {
       files["g/water.shadergraph.json"] = { format: "myco.shadergraph@1" };
       files["m/water.material.json"] = material({ shader: "g/water.shadergraph.json", properties: { glow: 2 } });
       files["m/lit.material.json"] = material({ color: "#00ff00" });
@@ -649,7 +652,9 @@ describe("the core frame's material rows, every kind the library resolves (task 
       expect(d.shadingModel).toBe(SHADING_MODEL_DEFAULT);
       expect([d.shader, d.keywords, d.features, d.values, d.moreTextures, d.textureSamplers]).toEqual([0, [0, 0], [0, 0], [0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0], 0]);
       expect([...textures.refs.keys()]).toEqual([]); // the resolver's textures given back, the occlusion map's too
-      expect(said().filter((l) => l.includes("shader graph materials"))).toHaveLength(1);
+      // the next claimant draws it: the engine's shader graphs (D6, `parts.ts`), for which an empty graph is a plain
+      // lit surface with no code of its own, so nothing is said of it
+      expect(said().filter((l) => l.includes("shader graph"))).toEqual([]);
     });
   });
 

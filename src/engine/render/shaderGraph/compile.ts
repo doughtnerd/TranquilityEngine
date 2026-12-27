@@ -14,8 +14,9 @@ import { DEFAULT_CUTOUT_CLIP, OUTPUT_NODE_TYPE, portRef, splitPortRef, type Shad
 import { defaultSurfaceAuthoring, writeSurfaceAuthoring, type SurfaceBlendMode } from "../../scene/surfaceSettings";
 import { OUTPUT_INPUTS, nodePorts, outputPorts, type ValueType } from "./nodes";
 import { HELPERS_WGSL, type HelperName } from "./wgslHelpers";
-import { BUILTINS_WGSL, FACE_NORMAL_WGSL, SHARED_UNIFORM_EXPR, sampleWgsl, textureDeclarationsWgsl, usedVaryings, varyingDeclarationsWgsl, varyingsWgsl, wgslType } from "./wgsl";
+import { BUILTINS_WGSL, FACE_NORMAL_WGSL, FRAME_VALUES_WGSL, isFrameValue, sampleWgsl, textureDeclarationsWgsl, usedVaryings, varyingDeclarationsWgsl, varyingsWgsl, wgslType } from "./wgsl";
 import { convertIn, hash, ident, walkShaderGraph, type CompiledUniform, type GraphLanguage, type WalkStage } from "./graphWalk";
+import type { SurfaceDialect } from "./surfaceDialect";
 import { compileFogGraph, fogHelpersKsl } from "./fogGraph";
 import { deepEqual } from "../../core/deepEqual";
 import { srgbToLinear } from "../../core/colorSpace";
@@ -202,18 +203,57 @@ const GRAPH_SAMPLE_WGSL = [
   "}",
 ].join("\n");
 
+/** A stage's helpers (in the library's order, so each after those it needs) and custom functions. */
+const helperTextsWgsl = (s: WalkStage): string[] => [...(Object.keys(HELPERS_WGSL) as HelperName[]).filter((h) => s.helpers.has(h)).map((h) => HELPERS_WGSL[h]), ...s.functions.values()];
+
 /** Surfaces are WGSL (ADR 0081): Babylon's dialect, inside its PBR material through a material plugin. */
 const WGSL_LANGUAGE: GraphLanguage = {
   id: "wgsl",
   typeName: wgslType,
   declare: (type, name, expr) => `var ${name}: ${wgslType(type)} = ${expr};`,
-  builtin: (stage, b) => (b === "time" ? SHARED_UNIFORM_EXPR.time : b === "resolution" ? SHARED_UNIFORM_EXPR.resolution : BUILTINS_WGSL[stage][b]),
+  builtin: (stage, b) => (isFrameValue(b) ? FRAME_VALUES_WGSL[b] : BUILTINS_WGSL[stage][b]),
   uniformName: (index, property) => `uP${index}_${ident(property)}`,
   readUniform: (name) => `uniforms.${name}`,
   sample: (texture, uv, stage) => (stage === "fragment" ? `${GRAPH_SAMPLE_FN}(${texture}, ${texture}Sampler, ${uv})` : sampleWgsl(texture, uv, stage)),
   hasHelper: () => true,
   limitedIn: "WGSL",
 };
+
+const textureLines = (names: readonly string[]): string[] => names.flatMap(textureDeclarationsWgsl);
+const textureNames = (uniforms: readonly CompiledUniform[]): string[] => uniforms.filter((u) => u.type === "sampler2D").map((u) => u.name);
+
+/**
+ * Babylon's PBR material: the two stages are two texts, each with the declarations it uses (`wgsl.ts` has the
+ * conventions). The default of every surface compile.
+ */
+const BABYLON_DIALECT: SurfaceDialect = {
+  language: WGSL_LANGUAGE,
+  graph({ keywords, uniforms, vertex, fragment, fragmentText, tangentFrame, offset }) {
+    // Uniforms are the plugin's (read as `uniforms.<name>`); textures are declared here: all in the fragment stage, and those a vertex node samples in the vertex stage too.
+    const usedV = usedVaryings(fragmentText, tangentFrame);
+    const keywordLines = keywords.length ? [keywordConstantsWgsl(keywords)] : [];
+    return {
+      vertex: ["// Myco shader graph", ...keywordLines, ...textureLines(textureNames(uniforms).filter((n) => vertex.textures.has(n))), ...varyingDeclarationsWgsl(usedV), ...helperTextsWgsl(vertex)].join("\n"),
+      fragment: ["// Myco shader graph", ...keywordLines, ...textureLines(textureNames(uniforms)), ...varyingDeclarationsWgsl(usedV), FACE_NORMAL_WGSL, ...(fragment.textures.size ? [GRAPH_SAMPLE_WGSL] : []), ...helperTextsWgsl(fragment)].join("\n"),
+      varyings: varyingsWgsl(offset, usedV),
+    };
+  },
+  asset({ uniforms, structs, code, surface, vertexOffset }) {
+    const varying = "varying vMycoUv: vec2f;";
+    const textures = textureLines(textureNames(uniforms));
+    return {
+      vertex: ["// Myco shader asset", structs, varying, ...(vertexOffset ? [...textures, code] : [])].join("\n"),
+      fragment: ["// Myco shader asset", structs, varying, ...textures, surface ? code : ""].join("\n"),
+      varyings: "vertexOutputs.vMycoUv = mycoVUv;",
+    };
+  },
+  assetVertex: `mycoVPos, mycoVNormal, mycoVUv, uniforms.${SHARED_UNIFORMS.time}`,
+  assetSurface: `fragmentInputs.vMycoUv, fragmentInputs.vPositionW, normalize(fragmentInputs.vNormalW), normalize(scene.vEyePosition.xyz - fragmentInputs.vPositionW), uniforms.${SHARED_UNIFORMS.time}`,
+  assetCall: "surface",
+};
+
+/** The dialect a surface compiles in when its caller names none: Babylon's. */
+export const DEFAULT_DIALECT: SurfaceDialect = BABYLON_DIALECT;
 
 /** Convert an expression between value types: floats fill every component, wider vectors are truncated, narrower ones padded (alpha with 1). */
 export const convert = (expr: string, from: ValueType, to: ValueType): string => convertIn(wgslType, expr, from, to);
@@ -290,11 +330,15 @@ function alphaReach(lines: readonly string[], alpha: string, clip: string | null
   return { textures, clipValue };
 }
 
-/** Compile a graph (or a sub-graph, drawn as its first output). Never throws for a bad graph; see `problems`. */
-export function compileShaderGraph(graph: ShaderGraph, options: { shaderLevel?: ShaderLevel } = {}): CompiledShaderGraph {
+/**
+ * Compile a graph (or a sub-graph, drawn as its first output) for `dialect`'s renderer (Babylon's when left out). Never
+ * throws for a bad graph; see `problems`.
+ */
+export function compileShaderGraph(graph: ShaderGraph, options: { shaderLevel?: ShaderLevel; dialect?: SurfaceDialect } = {}): CompiledShaderGraph {
   const shaderLevel = options.shaderLevel ?? "high";
+  const dialect = options.dialect ?? DEFAULT_DIALECT;
   if (graph.target === "fog" && !graph.subgraph) return fogGraphAsSurface(graph, shaderLevel);
-  const walk = walkShaderGraph(graph, { language: WGSL_LANGUAGE, target: graph.target, shaderLevel });
+  const walk = walkShaderGraph(graph, { language: dialect.language, target: graph.target, shaderLevel });
   const { root, uniforms, problems, nodeProblems, dependencies, keywords, declare } = walk;
   const convertTo = walk.convert;
 
@@ -430,22 +474,20 @@ export function compileShaderGraph(graph: ShaderGraph, options: { shaderLevel?: 
   const { portTypes, dynamicTypes } = walk.types();
   const usesShaderLevel = walk.usesShaderLevel();
 
-  const helperText = (s: WalkStage) => [...(Object.keys(HELPERS_WGSL) as HelperName[]).filter((h) => s.helpers.has(h)).map((h) => HELPERS_WGSL[h]), ...s.functions.values()];
-  // Uniforms are the plugin's (read as `uniforms.<name>`); textures are declared here: all in the fragment stage, and those a vertex node samples in the vertex stage too.
-  const usedV = usedVaryings([eye?.prelude ?? "", ...fragment.lines, ...fragment.functions.values()].join("\n"), tangentFrame);
-  const textureLines = (names: string[]) => names.flatMap(textureDeclarationsWgsl);
-  const keywordLines = keywords.length ? [keywordConstantsWgsl(keywords)] : [];
-  const vertexDeclarations = ["// Myco shader graph", ...keywordLines, ...textureLines(uniforms.filter((u) => u.type === "sampler2D" && vertex.textures.has(u.name)).map((u) => u.name)), ...varyingDeclarationsWgsl(usedV), ...helperText(vertex)].join("\n");
-  const fragmentDeclarations = [
-    "// Myco shader graph",
-    ...keywordLines,
-    ...textureLines(uniforms.filter((u) => u.type === "sampler2D").map((u) => u.name)),
-    ...varyingDeclarationsWgsl(usedV),
-    FACE_NORMAL_WGSL,
-    ...(fragment.textures.size ? [GRAPH_SAMPLE_WGSL] : []),
-    ...helperText(fragment),
-  ].join("\n");
-  const varyings = varyingsWgsl(offset, usedV);
+  const {
+    vertex: vertexDeclarations,
+    fragment: fragmentDeclarations,
+    varyings,
+  } = dialect.graph({
+    keywords,
+    uniforms,
+    vertex,
+    fragment,
+    fragmentText: [eye?.prelude ?? "", ...fragment.lines, ...fragment.functions.values()].join("\n"),
+    vertexText: [...vertex.lines, ...vertex.functions.values()].join("\n"),
+    tangentFrame,
+    offset,
+  });
   const vertexBody = vertex.lines.join("\n");
   const fragmentBody = fragment.lines.join("\n");
   const target = sub ? "unlit" : graph.target;

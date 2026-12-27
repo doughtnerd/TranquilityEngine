@@ -4,8 +4,11 @@
 //!
 //! **The mesh's streams.** A view's draw names the streams the mesh has that a vertex stage reads (`Mesh.streams`'
 //! tangents, second UV set and colours: [`super::streams::VERTEX_BUFFERS`]), and the passes bind each at its slot;
-//! a caster names none (a shadow reads the position, the normal for its bias and the UV set for a cutout). A mesh
-//! of revision 10 has none, and draws as it did.
+//! a caster names none (a shadow reads the position, the normal for its bias and the UV set for a cutout) unless its
+//! material brings code of its own, which may read the tangents and the second UV set as it does in a view. A mesh of
+//! revision 10 has none, and draws as it did. The variant follows them: a tangent stream gives a normal map the
+//! mesh's own frame, a second UV set is read as one, and a colour, in the stream or in the layout, multiplies the
+//! base colour of a material that says so (`surface_flags::VERTEX_COLOR`).
 //!
 //! **What is drawn in a view.** A submesh whose material row is opaque or a cutout and says the core frame can draw it
 //! (`surface_flags::CORE_COMPOSES`); a submesh with no material row draws with the template's default material. A
@@ -17,6 +20,13 @@
 //! **What casts.** A submesh whose material casts (`material_flags::CASTS`), is opaque or a cutout and whose shadow
 //! does not move (`SHADOW_MOVES`: the host's, ruling R48); a submesh with no material row is a solid caster. A cutout
 //! with a base colour texture on a mesh with a UV set tests it.
+//!
+//! **A material with code of its own** (a registered shader, or a plugin's feature on the row) casts through that
+//! code (ruling R100): its vertex slots move the caster, `SHADOW_MOVES` or not; its surface slots cut it when the
+//! surface is a cutout, over the texture's alpha or the white fallback's. Not cut in a shadow: an opaque surface's
+//! `discard` (a cutout says it cuts, and an opaque caster keeps its depth-only pipeline), and a mesh with no UV set
+//! (the casters' cutout variant reads one). The casters have no `view`, so code that moves by time cannot name it
+//! there, and a blended surface does not cast (CM5).
 
 use render_abi::tables::{
     batch_flags, caster_key, material_flags, material_surface, mesh_index_format, mesh_streams,
@@ -30,6 +40,10 @@ use super::{
     BASE_MAP, CASTER_COLOUR, CASTER_TURN,
 };
 use crate::scene::handles::index_of;
+
+/// A caster's bit for a cutout tested against a hashed threshold (`passes/shadows/caster.rs`, `HASHED`), beside
+/// [`CASTER_TURN`] and [`CASTER_COLOUR`].
+const CASTER_HASHED: u32 = 1 << 11;
 
 /// Plans `range`'s draws in a view, as draws of kind `kind`.
 pub(super) fn view_range(kind: u8, range: &Range, plan: &mut ViewPlan<'_>) {
@@ -70,6 +84,14 @@ pub(super) fn view_range(kind: u8, range: &Range, plan: &mut ViewPlan<'_>) {
     if has_colour {
         stream_mask &= !mesh_streams::COLOR;
     }
+    if stream_mask & mesh_streams::TANGENT != 0 {
+        of_mesh |= GeometryVariant::TANGENT;
+    }
+    if stream_mask & mesh_streams::UV2 != 0 {
+        of_mesh |= GeometryVariant::UV2;
+    }
+    // the colours are the variant's from either place: the template reads one location
+    let has_colour = has_colour || stream_mask & mesh_streams::COLOR != 0;
     let index_u32 = c.mesh_index_format[mesh_row] == mesh_index_format::U32;
     let material_base = index_of(c.batch_material[batch]);
     let material_count = u32::from(c.batch_material_count[batch]).max(1);
@@ -115,6 +137,13 @@ pub(super) fn view_range(kind: u8, range: &Range, plan: &mut ViewPlan<'_>) {
             flags = u32::from(c.material_geometry_flags[at]);
             if c.material_surface_flags[at] & surface_flags::NORMAL_MAP_GREEN_DOWN != 0 {
                 variant |= GeometryVariant::NORMAL_MAP_GREEN_DOWN;
+            }
+            if c.material_surface_flags[at] & surface_flags::NORMAL_MAP_OBJECT_SPACE != 0 {
+                variant |= GeometryVariant::NORMAL_MAP_OBJECT_SPACE;
+            }
+            // read with a cutout alone (the variant drops it otherwise)
+            if c.material_surface_flags[at] & surface_flags::HASHED_ALPHA != 0 {
+                variant |= GeometryVariant::ALPHA_HASHED;
             }
             // the mesh's colours multiply the base colour where the material says so (Babylon's VERTEXCOLOR)
             if has_colour && c.material_surface_flags[at] & surface_flags::VERTEX_COLOR != 0 {
@@ -179,10 +208,21 @@ pub(super) fn view_range(kind: u8, range: &Range, plan: &mut ViewPlan<'_>) {
                     })
                     .with_surface(material, variant, split | mirrored)
                     .with_shader(c.material_shader.words(material as usize))
+                    .with_textures(c.lightmap_textures(batch))
                     .with_maps(maps, if needs_base { BASE_MAP } else { 0 }),
             );
         }
     }
+}
+
+/// The caster key's bit for a material with code of its own (`shadows/caster.rs`' `ATTRIBUTES`: the vertex stage then
+/// declares the mesh's UV set and streams for the code to read).
+const CASTER_ATTRIBUTES: u32 = 1 << 13;
+
+/// Whether a row of these words may bring code of its own: a registered shader's, or a plugin's behind a feature.
+/// Keywords are a registered shader's, and a shading model alone brings none that moves or cuts a surface.
+fn brings_code(words: &ShaderWords) -> bool {
+    words.shader != 0 || words.features != 0
 }
 
 /// Plans `range`'s casters in a shadow row, as draws of kind `kind`.
@@ -215,6 +255,9 @@ pub(super) fn caster_range(kind: u8, range: &Range, plan: &mut CasterPlan<'_>) {
     if c.batch_flags[batch] & batch_flags::FADE != 0 {
         of_mesh |= caster_key::FADE;
     }
+    // the streams a material's own code may read here (a caster's vertex context has no colour)
+    let code_streams = c.mesh_streams.get(mesh_row).copied().unwrap_or(0)
+        & (mesh_streams::TANGENT | mesh_streams::UV2);
     // the range's handedness, once for all its submeshes
     let from = (first as usize).min(c.inst_world.len());
     let to = (from + count as usize).min(c.inst_world.len());
@@ -249,23 +292,28 @@ pub(super) fn caster_range(kind: u8, range: &Range, plan: &mut CasterPlan<'_>) {
                 material = row;
             }
         }
-        let mut of_material = 0u32;
+        // the row it is cast with, tested or solid: its shader or a plugin may move the caster or cut it
+        let shader = c.material_shader.words(material);
+        let coded = brings_code(&shader);
+        let mut of_material = if coded { CASTER_ATTRIBUTES } else { 0 };
         let mut tested = 0u32;
         if material != 0 {
             let bits = c.material_flags[material];
             let surface = c.material_surface[material];
             if bits & material_flags::CASTS == 0
                 || (surface != material_surface::OPAQUE && surface != material_surface::CUTOUT)
-                || bits & material_flags::SHADOW_MOVES != 0
+                || (bits & material_flags::SHADOW_MOVES != 0 && !coded)
             {
-                // not a caster here: a blended surface's prepass and a moving shadow are the host's (R48)
+                // not a caster here: a blended surface's prepass (CM5), and a moving shadow whose code the row does
+                // not name (the host's, R48)
                 continue;
             }
             if bits & material_flags::DOUBLE_SIDED != 0 {
                 of_material |= caster_key::DOUBLE_SIDED;
             }
+            // a cutout tests its texture, or runs its own code over the white fallback's alpha
             if surface == material_surface::CUTOUT
-                && c.material_texture[material] != 0
+                && (c.material_texture[material] != 0 || coded)
                 && of_mesh & caster_key::UV != 0
             {
                 of_material |= caster_key::CUTOUT;
@@ -273,15 +321,17 @@ pub(super) fn caster_range(kind: u8, range: &Range, plan: &mut CasterPlan<'_>) {
                 if radians != 0.0 && radians.is_finite() {
                     of_material |= u32::from(CASTER_TURN);
                 }
+                if c.material_surface_flags[material] & surface_flags::HASHED_ALPHA != 0 {
+                    of_material |= CASTER_HASHED;
+                }
                 tested = material as u32;
             }
         }
         let record = DrawRecord::mesh(kind, mesh_row as u32, mesh_handle)
-            .with_vertices(layout, 0, index_u32)
+            .with_vertices(layout, if coded { code_streams } else { 0 }, index_u32)
             .with_indices(index_start, index_count)
             .with_instances(Instances::Packed { first, count })
-            // the row it is cast with, tested or solid: its shader may move the caster or cut it
-            .with_shader(c.material_shader.words(material));
+            .with_shader(shader);
         // and a shader that is not the built-in reads the row's own block and textures (seam S0h)
         let record = if record.shader == ShaderWords::default() {
             record

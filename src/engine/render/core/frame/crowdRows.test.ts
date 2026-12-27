@@ -1,0 +1,355 @@
+// A World's crowds on the core frame (task D8c′): from the port the crowds plugin writes, and from an `engine.Crowd` of a
+// scene, to the core's rows, its bake buffer and its draws, over the null-device build. The model and its bakes are the
+// crowds3d fixture's. The null device runs no compute, so a draw's instances are not known here (they are the cull's,
+// `render-core/tests/crowds_twin.rs`): a tier's draw is told by the pipeline it has of its own.
+import { readFileSync } from "node:fs";
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
+import { World } from "../../../core/World";
+import { Assets, Engine, GameObject, SceneManager } from "../../../index";
+import { steadyAllocations } from "../../../tests/allocationProfile";
+import { Camera } from "../../camera";
+import { Light } from "../../components";
+import { CrowdFrame, crowdFramesOf, type CrowdFrameArchetype } from "../../crowds/frames";
+import { AGENT_FLAGS, writeAgentRow } from "../../crowds/layout";
+import { Graphics } from "../../Graphics";
+import { MeshRenderer } from "../../meshRenderer";
+import { CROWD_AGENT, CROWD_ARCHETYPE, CROWD_ARCHETYPE_FLAGS, CROWD_LOD_IMPOSTOR, CROWD_LOD_LOD0, CROWD_LOD_VAT, MATERIAL, TABLE_CROWD_ARCHETYPE, TABLE_MATERIAL } from "../abi";
+import { coreBuffers } from "../coreBuffers";
+import type { CoreHost } from "../CoreHost";
+import { CoreSurface } from "./CoreSurface";
+import { registerRowWriter, type RowWriter } from "./hooks";
+import "./parts";
+
+const FIXTURE = new URL("../../../../../tools/render-core-frame/fixtures/crowds3d/", import.meta.url);
+const data = (path: string): string => `data:application/octet-stream;base64,${readFileSync(new URL(path, FIXTURE)).toString("base64")}`;
+const json = (path: string): unknown => JSON.parse(readFileSync(new URL(path, FIXTURE), "utf8"));
+const WALKER = "models/walker.glb", WALK = "asset:models/walker.glb#Walk";
+
+/** Just enough DOM for a surface in Node (as `worldRows.test.ts`). */
+function fakeDom(): HTMLElement {
+  const canvas = { style: {}, tabIndex: 0, width: 800, height: 450, clientWidth: 800, clientHeight: 450, remove() {} };
+  vi.stubGlobal("document", { createElement: () => canvas });
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe(): void {}
+      disconnect(): void {}
+    },
+  );
+  return { clientWidth: 800, clientHeight: 450, appendChild() {} } as unknown as HTMLElement;
+}
+
+const tick = (): Promise<void> => new Promise((done) => setTimeout(done, 0));
+
+let host: CoreHost | null = null;
+let unregister: () => void = () => {};
+let surface: CoreSurface | null = null;
+let tier = "";
+let warn: MockInstance<typeof console.warn>;
+let error: MockInstance<typeof console.error>;
+
+/** What the project holds: the walker, its bakes under two models' names, and an empty scene. */
+function assets(more: Record<string, unknown> = {}): void {
+  const files: Record<string, unknown> = { "s.json": { format: "myco.scene@1", nodes: [] }, "other.glb": data(WALKER) };
+  for (const kind of ["", ".crowdclips", ".crowdvat", ".crowdimpostor"]) files[`${WALKER}${kind}`] = data(`${WALKER}${kind}`);
+  Assets.clearSources();
+  Assets.addSource(Assets.fromObject({ ...files, ...more }));
+}
+
+beforeEach(async () => {
+  warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  error = vi.spyOn(console, "error").mockImplementation(() => {});
+  tier = Graphics.quality;
+  Graphics._apply("High");
+  assets();
+  await Engine.create({ headless: true });
+  await SceneManager.load("s.json");
+  unregister = registerRowWriter(() => (context): RowWriter => {
+    host = context.host;
+    return { sync() {} };
+  });
+});
+
+afterEach(() => {
+  surface?.dispose();
+  surface = host = null;
+  unregister();
+  Graphics._apply(tier);
+  Assets.clearSources();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+async function start(world: World): Promise<CoreSurface> {
+  const s = (surface = new CoreSurface(fakeDom(), world.settings, "runtime", { device: "null" }));
+  expect(await s.started).toBe(true);
+  return s;
+}
+
+async function frame(s: CoreSurface, world: World): Promise<void> {
+  world.advanceClock(1 / 60);
+  s.sync(world);
+  s.render(world);
+  await tick();
+}
+
+/** Frames until the crowds' agents are in the core's list (their model and bakes load over a few turns). */
+async function until(s: CoreSurface, world: World, ready = (): boolean => drawnAgents().length > 0): Promise<void> {
+  for (let i = 0; i < 400; i++) {
+    await frame(s, world);
+    if (ready()) return;
+  }
+  throw new Error("the crowd was not drawn");
+}
+
+const archetype = (over: Partial<CrowdFrameArchetype> = {}): CrowdFrameArchetype => ({
+  model: WALKER,
+  tints: Float32Array.of(1, 1, 1),
+  variants: 1,
+  slots: 1,
+  clips: [WALK],
+  palettes: `${WALKER}.crowdclips`,
+  vat: `${WALKER}.crowdvat`,
+  impostor: `${WALKER}.crowdimpostor`,
+  radius: 0.4,
+  ...over,
+});
+
+/** A running crowd, as the plugin adds one: an agent a tier of `tiers`, 1 m apart from x `x`. */
+function crowd(world: World, tiers: readonly number[], x = 0, a = archetype()): CrowdFrame {
+  const f = new CrowdFrame(tiers.length, [a]);
+  tiers.forEach((t, i) => writeAgentRow(f.f32, f.u32, i, x + i, 0, 5, 0.25, 0, 0, 0.5, 0, 0, 0, t, 1, 0, AGENT_FLAGS.CASTS));
+  f.count = tiers.length;
+  f.version++;
+  crowdFramesOf(world).add(f);
+  return f;
+}
+
+function camera(): void {
+  const node = GameObject.create("camera");
+  node.transform!.position.set(0, 1, -5);
+  node.addBehavior(Camera, { projection: "perspective" });
+}
+
+interface AgentRow {
+  readonly x: number;
+  readonly tier: number;
+  readonly archetype: number;
+  readonly flags: number;
+}
+
+/** This frame's agents that are not hidden. */
+function drawnAgents(): AgentRow[] {
+  const t = host!.table(CROWD_AGENT), out: AgentRow[] = [];
+  for (let i = 0; i < (host!.settings.crowdAgentCount ?? 0); i++) {
+    if (!(t.flags[i]! & AGENT_FLAGS.HIDDEN)) out.push({ x: t.position[i * 3]!, tier: (t.look[i]! >>> 16) & 0xff, archetype: t.archetype[i]!, flags: t.flags[i]! });
+  }
+  return out;
+}
+
+/** The live archetype rows. */
+function archetypes(): number[] {
+  const t = host!.table(CROWD_ARCHETYPE), out: number[] = [];
+  for (let row = 1; row < t.flags.length; row++) if (t.flags[row]! & CROWD_ARCHETYPE_FLAGS.LIVE) out.push(row);
+  return out;
+}
+
+/** The pipelines of the draws of `pass` in the last frame. */
+const pipelines = (s: CoreSurface, pass: string): string[] => s.diagnostics().draws!.filter((d) => d.pass === pass).map((d) => d.pipeline);
+const live = (table: number): number => (table < 16 ? host!.diagnostics().rowsLive[table]! : host!.diagnostics().rowsLiveHigh[table - 16]!);
+/** Frames in which every pipeline a new draw needs is made (a few a frame). */
+const PIPELINES = 12;
+const said = (): string[] => warn.mock.calls.map((c) => String(c[0])).filter((t) => t.includes("crowds:"));
+
+describe("a World's crowds on the core frame (task D8c′)", () => {
+  it("draws a crowd by its tiers: its agents, its archetype, its bake and its materials, in the geometry and lit passes", async () => {
+    const world = World.require();
+    camera();
+    const s = await start(world);
+    await frame(s, world);
+    const materials = live(TABLE_MATERIAL);
+    expect([pipelines(s, "geometry"), pipelines(s, "colour")]).toEqual([[], []]);
+    crowd(world, [1, 2, 3, 4]);
+    await until(s, world);
+    for (let i = 0; i < PIPELINES; i++) await frame(s, world);
+
+    expect(drawnAgents().map((a) => [a.x, a.tier])).toEqual([[0, 1], [1, 2], [2, 3], [3, 4]]);
+    const [row] = archetypes(), t = host!.table(CROWD_ARCHETYPE), m = host!.table(MATERIAL);
+    expect(drawnAgents().map((a) => a.archetype)).toEqual([row, row, row, row]);
+    const slots = Array.from(t.meshes.subarray(row! * 5, row! * 5 + 5));
+    expect([0, 1, 2, 3, 4].filter((slot) => slots[slot] !== 0)).toEqual([CROWD_LOD_LOD0, CROWD_LOD_VAT, CROWD_LOD_IMPOSTOR]);
+    expect([t.size[row! * 2], t.lod1[row!], t.maxDistance[row!]]).toEqual([Math.fround(0.4), 15, 0]);
+    expect(t.clips[row!]).not.toBe(0);
+    expect(live(TABLE_MATERIAL)).toBe(materials + 2);
+    expect(m.baseColor[t.material[row!]! * 4]).toBeCloseTo(0.8, 5); // the walker's own colour
+    expect(m.alphaCutoff[t.impostorMaterial[row!]!]).toBe(0.5); // the card's cut-out
+
+    // tiers 1 and 2 share the one skinned mesh; the vertex-animated and the cards have a pipeline each
+    for (const pass of ["geometry", "colour"]) {
+      expect(pipelines(s, pass), pass).toHaveLength(3);
+      expect(new Set(pipelines(s, pass)).size, pass).toBe(3);
+    }
+    expect(said()).toEqual([]);
+    expect(warn.mock.calls.map((c) => String(c[0])).filter((t) => t.includes("is full"))).toEqual([]);
+    expect(error).not.toHaveBeenCalled();
+    expect(s.diagnostics().features.coreFrame!.cannotDraw).not.toContain("crowds");
+  });
+
+  it("casts a crowd's shadow in the sun's cascades", async () => {
+    const world = World.require();
+    camera();
+    const sun = GameObject.create("sun");
+    sun.transform!.eulerAngles = [0.9, -0.5, 0];
+    sun.addBehavior(Light, { type: "directional", castShadows: true, sun: true } as never);
+    GameObject.create("floor").addBehavior(MeshRenderer, { mesh: "builtin:plane", castShadows: false } as never);
+    const s = await start(world);
+    for (let i = 0; i < PIPELINES; i++) await frame(s, world);
+    const shadows = (): string[] => s.diagnostics().draws!.filter((d) => d.pass.startsWith("shadow")).map((d) => d.pipeline);
+    expect(shadows()).toEqual([]);
+    crowd(world, [1, 3, 4]);
+    await until(s, world);
+    for (let i = 0; i < PIPELINES; i++) await frame(s, world);
+    expect(new Set(shadows()).size).toBe(3); // a pipeline a tier, in each cascade the crowd reaches
+  });
+
+  it("keeps the running crowd drawn in every frame while another starts, and says every row is new once", async () => {
+    const world = World.require();
+    camera();
+    const s = await start(world);
+    crowd(world, [1, 4]);
+    await until(s, world);
+    expect(drawnAgents().every((a) => a.flags & AGENT_FLAGS.NEW)).toBe(true); // the first frame of a layout
+    await frame(s, world);
+    expect(drawnAgents().some((a) => a.flags & AGENT_FLAGS.NEW)).toBe(false);
+    const was = host!.table(CROWD_ARCHETYPE).clips[archetypes()[0]!]!;
+
+    crowd(world, [3], 10);
+    const counts: number[] = [], fresh: number[] = [];
+    for (let i = 0; i < 6; i++) {
+      await frame(s, world);
+      counts.push(drawnAgents().length);
+      fresh.push(drawnAgents().filter((a) => a.flags & AGENT_FLAGS.NEW).length);
+    }
+    expect(counts).toEqual([2, 3, 3, 3, 3, 3]); // the frame the new bake is given in draws the frame before's rows
+    expect(fresh).toEqual([0, 3, 0, 0, 0, 0]);
+    expect(archetypes()).toHaveLength(2);
+    const clips = archetypes().map((row) => host!.table(CROWD_ARCHETYPE).clips[row]!);
+    expect(clips[0]).toBe(clips[1]); // one bake for both
+    expect(clips[0]).not.toBe(was);
+  });
+
+  it("gives everything back when the last crowd stops: its rows, its materials and its bake", async () => {
+    const world = World.require();
+    camera();
+    const s = await start(world);
+    await frame(s, world);
+    const materials = live(TABLE_MATERIAL), rows = live(TABLE_CROWD_ARCHETYPE);
+    const f = crowd(world, [1, 3, 4]);
+    await until(s, world);
+    const buffer = host!.table(CROWD_ARCHETYPE).clips[archetypes()[0]!]!;
+    expect(live(TABLE_CROWD_ARCHETYPE)).toBe(rows + 1);
+    crowdFramesOf(world).remove(f);
+    for (let i = 0; i < 3; i++) await frame(s, world);
+    expect([live(TABLE_CROWD_ARCHETYPE), live(TABLE_MATERIAL)]).toEqual([rows, materials]);
+    expect(host!.settings.crowdAgentCount ?? 0).toBe(0);
+    expect(coreBuffers(host!).write(buffer, 0, new Uint8Array(4))).not.toBe(0); // the handle is dead
+    // and it comes back
+    crowdFramesOf(world).add(f);
+    await until(s, world);
+    expect(drawnAgents()).toHaveLength(3);
+  });
+
+  it("gives the bake again to a device that replaced the first", async () => {
+    const world = World.require();
+    camera();
+    const s = await start(world);
+    crowd(world, [1, 3, 4]);
+    await until(s, world);
+    const was = host!.table(CROWD_ARCHETYPE).clips[archetypes()[0]!]!;
+    host!.deviceReplacedElsewhere(); // as the worker's page half says it
+    await frame(s, world);
+    expect(drawnAgents()).toEqual([]); // no row names the buffer that went
+    await frame(s, world);
+    expect(drawnAgents()).toHaveLength(3);
+    expect(drawnAgents().every((a) => a.flags & AGENT_FLAGS.NEW)).toBe(true);
+    expect(host!.table(CROWD_ARCHETYPE).clips[archetypes()[0]!]).not.toBe(was);
+  });
+
+  it("says once, by name, a model with no baked clips, and draws the other crowds", async () => {
+    const world = World.require();
+    camera();
+    const s = await start(world);
+    crowd(world, [1], 0, archetype({ model: "other.glb", palettes: "other.glb.crowdclips", vat: "other.glb.crowdvat", impostor: "other.glb.crowdimpostor" }));
+    crowd(world, [1], 10);
+    await until(s, world);
+    for (let i = 0; i < 3; i++) await frame(s, world);
+    expect(said()).toEqual([expect.stringMatching(/other\.glb has no baked clips .*; run Bake crowd on its crowd set\.$/)]);
+    expect(drawnAgents().map((a) => a.x)).toEqual([10]);
+  });
+
+  it("draws a model with no vertex animation or impostor on every tier with its skinned mesh, with no card material", async () => {
+    const world = World.require();
+    camera();
+    const s = await start(world);
+    crowd(world, [1, 3, 4], 0, archetype({ vat: "none.crowdvat", impostor: "none.crowdimpostor" }));
+    await until(s, world);
+    const row = archetypes()[0]!, t = host!.table(CROWD_ARCHETYPE);
+    expect(Array.from(t.meshes.subarray(row * 5 + 1, row * 5 + 5))).toEqual([0, 0, 0, 0]);
+    expect(t.impostorMaterial[row]).toBe(0);
+    expect(drawnAgents()).toHaveLength(3);
+    expect(said()).toEqual([]);
+  });
+
+  it("tells the crowds the render origin and what the main view sees", async () => {
+    const world = World.require();
+    camera(); // at (0, 1, -5), looking along +z
+    const s = await start(world);
+    const frames = crowdFramesOf(world);
+    const f = crowd(world, [1]);
+    await until(s, world);
+    expect(Array.from(frames.origin)).toEqual([0, 0, 0]);
+    expect([frames.view!.inView(0, 1, 5), frames.view!.inView(0, 1, -20), frames.view!.inView(100, 1, 5)]).toEqual([true, false, false]);
+    frames.remove(f);
+    await frame(s, world);
+    expect(frames.view).toBeNull();
+  });
+
+  it("allocates nothing in a steady frame", async () => {
+    const world = World.require();
+    camera();
+    const s = await start(world);
+    crowd(world, [1, 2, 3, 4]);
+    await until(s, world);
+    const steady = (): void => {
+      world.advanceClock(1 / 60);
+      s.sync(world);
+      s.render(world);
+    };
+    for (let i = 0; i < 200; i++) steady();
+    expect(await steadyAllocations(/crowdRows|crowds[\\/]agents/, steady, { tries: 40 })).toEqual([]);
+    expect(drawnAgents()).toHaveLength(4);
+  }, 120_000);
+
+  it("draws the crowd of a scene: the crowds3d fixture's Crowd component, through the plugin", async () => {
+    const files: Record<string, unknown> = {};
+    for (const path of ["scenes/main.scene.json", "crowd/walkers.crowdset.json", "crowd/lanes.crowdlanes.json", "materials/floor.material.json"]) files[path] = json(path);
+    assets(files);
+    const engine = await Engine.create({ headless: true });
+    await SceneManager.load("scenes/main.scene.json");
+    const world = engine.world, s = await start(world);
+    engine.step(1 / 60);
+    const agents = 42; // the fixture's
+    for (let i = 0; i < 400 && drawnAgents().length < agents; i++) {
+      engine.step(0);
+      s.sync(world);
+      s.render(world);
+      await tick();
+    }
+    expect(drawnAgents()).toHaveLength(agents);
+    expect([1, 2, 3, 4].map((t) => drawnAgents().filter((a) => a.tier === t).length)).toEqual([8, 8, 10, 16]);
+    for (let i = 0; i < PIPELINES; i++) await frame(s, world);
+    expect([pipelines(s, "geometry").length, pipelines(s, "colour").length]).toEqual([4, 4]); // its three meshes, and the floor
+    expect(said()).toEqual([]);
+    expect(error).not.toHaveBeenCalled();
+  });
+});

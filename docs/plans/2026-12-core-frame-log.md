@@ -1772,6 +1772,94 @@ their own entries above.
   fast-forwarded from `claude/zen-neumann-0c5df7`. **No GPU here** (the owner's rule for cloud sessions): fixture
   runs, browser cases and timed rows collect into a run sheet for the backup laptop at the step's batch.
   **Baseline in the container (4 cores, quiet): cargo workspace 1,287 passed, 0 failed, 3 ignored, 4 min 38 s.**
+- **The container's tools (2026-12-27):** the pinned toolchain, the wasm target and wasm-bindgen 0.2.130 installed;
+  null-device tests 49 / 0; `npm run build:render` 2 min 20 s, `--check` ok. **The modules built on Linux are
+  not the bytes built on the owner's Windows machine from the same sources** (`myco_render.wasm` 2,046,016
+  against 2,052,833 bytes; the crates' symbol hashes differ, as cargo's metadata takes the host): the source
+  and tools hashes are equal and `--check` accepts either. The committed modules were left as they were (no
+  source changed); from the next Rust merge the committed modules are this container's, and a rebuild on the
+  Windows machine will show them as changed without a source change. Agents share one cargo directory
+  (`/tmp/myco-target`, 1.2 GB against 9.4 GB a worktree) and run heavy commands one at a time under a lock.
+- **Step 2 relaunched (2026-12-27):** six agents from `6be42aba5`. Two grants to D8c′ since: R128 (a kind reads
+  the frame's host buffers from `Setup`) and R129 (a crowd's casting agents fed to the shadow plan as movers).
+- **Five of step 2's six merged (2026-12-27), D8b″ still building.** In the order merged, each checked on the
+  merged tree in the coordinator's own cargo directory (below), human-day figures the agents' estimates:
+  - **D18′, hair, skin and eye (about 7; 93 minutes of agent time).** A resolver and three registered shaders: the
+    geometry halves. Registered in `parts.ts`. The cannot-draw row is split: the lights of the three (CM4), said of
+    every such material whoever draws it, and subsurface materials (CM4). Hair's hashed cut is on only under TAA
+    (`material.ts`; the abi's comment says always: the product's doc wins). The eye's block is hand-declared at
+    binding 9 (see the open items).
+  - **D3′ part B, the reserved variants (about 6; 97 minutes).** Vertex colours, the tangent stream's bytes, the
+    second UV set, object-space normal maps, the hashed cutout in both scene passes and both casters (Wyman and
+    McGuire 2017, a PCG3D hash, a MikkTSpace frame). The cannot-draw row for vertex colours left. **Base did not
+    draw vertex colours at all** (the plan thought it did).
+  - **D5a, plugins' own values and textures, coded casters, the lightmap's inputs (about 10; 99 minutes).** The
+    registry's record is version 2. Where it met part B in the casters' keys the merge was real: a module is the
+    five low text bits, the hashed cutout's, then the attributes' four (10 bits of 16); the names' buffers hold 13.
+    Only cutouts cut shadows (Unreal's masked materials). The cloud shadow plugin is ported and unregistered: its
+    term waits for CM4's lighting slots.
+  - **D6, shader graphs and shader assets (about 8; 112 minutes).** Eleven targets compile to goldens that naga
+    validates in all four templates; fog is refused (D12b), unlit draws lit until F5. Registered in `parts.ts`. Its
+    id hash was a copy of FNV-1a, which the ADR 0475 guard refused at the merge: it is `core/hash.ts`' now.
+  - **D8c′, crowds (about 11; 107 minutes).** Four tiers, the camera and shadow culls, indirect draws, the bakes on
+    host buffers, the mover feed (R128, R129). The cannot-draw row for crowds left. Ruled R130 at the merge: which
+    tiers cast is the plugin's (ADR 0786 §4.6), so the not-the-reference entry written ahead for `crowds3d`'s
+    shadows left as well (no run stands behind it, and on the fixture both renderers cast the same agents).
+  - **On the tree after the fifth merge, one agent building beside:** cargo workspace 1,346 passed, 0 failed, 3
+    ignored, no `error` line (3 min 53 s); null device 49; node (fixtures, reference, kinds, the render tests) 224;
+    tsc and the engine's tsc clean; Vitest, the core folder and the guards, 707 of 710 (the three below); modules
+    rebuilt and committed at the three Rust merges (`myco_render.wasm` 2,219,853 bytes). **Shown failing without
+    the change, by the coordinator:** a broken golden (D18′), the streams' test on the module before (D3′ B, 4 of
+    5), the registry's on the module before (D5a, 9 of 18), the crowd's shadows without the feed line (D8c′, 4 of
+    7). **No GPU run yet:** every fixture and browser case of the five is on the run sheet.
+- **Three fixes at the merges (2026-12-27), each with a test that failed before.** (1) **A material row past the
+  drawables' rows lost its shader's columns, silently** (found by D6; in since S0g): the writer tested a material
+  handle against the drawables' generations, so from row 257 of a World of few drawables the shading model, shader
+  words, values and further textures stayed unwritten; 344 of 600 rows in the test. (2) A surface whose normal map
+  holds object-space normals says so in its row (the HLOD proxy's atlas, part B's gap). (3) A row its resolver
+  made blended is said once not to be drawn (a transparent graph).
+- **What fails in this container on the base too (2026-12-27; `6808d16aa` in a scratch worktree, quiet):** the
+  three sampled-allocation tests (`Results.allocation`, `coreOcclusion`, `pageBuffers`), and Babylon's
+  `materialPluginCode` eye snapshot (a double's last digit); `coreFrameWorld` fails 2 runs in 5 there (a lazy
+  feature's warning arrives late: `skinnedSprites`). None is the step's. The first four go on the laptop's run
+  sheet as plain Vitest runs, to see whether they are the container's (Linux, Node 22.24) or the code's;
+  `coreFrameWorld` waits on wall time and wants a task (it has now failed in two sessions).
+- **Lessons from the five merges.** (1) **A shared cargo directory goes stale between worktrees** (cargo keys a
+  workspace's crates by path inside the workspace, so six checkouts are one crate to it): four agents saw another
+  worktree's library and had to touch `lib.rs`. The coordinator's checks run in a directory of their own
+  (`/tmp/myco-main-target`); the next wave's agents get one each with debug info off (1.2 GB), or one shared with a
+  `touch` rule written into the brief. (2) **`parts.ts` reaches every test that imports the engine's index**, so
+  registering a resolver changed three test files that tested the writer's fallback; the coordinator runs the
+  whole core folder at each merge, not the task's files (the first merge ran three files and missed one).
+  (3) **Name the hash guard** (`src/engine/core/hash.test.ts`) in briefs that mint ids. (4) Two ways to bring a
+  resolver now exist (once for good, `parts.ts`; with the first surface and gone with the last, D6): wave 3's
+  survey picks one.
+- **Open after the five, for D8b″'s merge or wave 3's survey:** tangents never reach the core from a World (four
+  lines in `worldRows.ts`, D8b″'s file; part B built the bytes and the variant); with no casting light static
+  blocks and HLOD proxies get no instance room (`worldRows.ts` 300, a bug from before the step; needs its test);
+  the casters have no time (D6 gives the change: a `frame` vector in the casters' uniforms at bytes 96 to 112,
+  and cached maps must redraw animated casters); a graph's cutout casts a solid shadow until its caster is wired
+  to D5a's coded casters; D6's and the eye's blocks are hand-declared at binding 9, so a plugin with values of its
+  own is left off such a material, by name (they should declare through the registry's version 2); `SurfaceCtx`
+  has no `f90` and no `inst_st`, `Material` no `shading_params` (CM4's lobes and the lightmap's decode need them);
+  resolvers are not told when a source is freed (two resolvers each found their own way to take blocks back);
+  live graph edits use up the 256 shader ids; no public path turns on a plugin's code or a coded caster, so D5a's
+  two have no fixture.
+- **The review of where the five meet (2026-12-27; a fresh reader, read-only, 5 minutes) found what no task's
+  tests could:** (1) a crowd ignores a material's vertex code in a view and applies it, in world space, in its
+  shadow (R132: off on such kinds until wave 3's seam, said by name); (2) a graph's cutout on a crowd casts solid
+  (the crowd kind lacks the mesh kind's "has code" rule); (3) a graph cutout whose alpha comes from vertex colour
+  loses its whole shadow (the casters leave `surface.albedo` 0); (4) nothing refuses a plugin and a shader both
+  writing `own0`/`own1`; (5) a graph refused a values buffer draws white and says nothing; (6) an animated
+  material value allocates each frame it is rewritten (graphs, the eye); (7) four exports only tests use
+  (`HAIR_STRAND`, `SKIN_SURFACE`, `HAIR_SKIN_EYE_SHADERS`, `CROWD_BAKE`); (8) a shader's trial compile never
+  tries the casters' `HASHED` and attribute names, and a graph's normal map always uses the derivative frame.
+  It also listed the 2.2 power (R131). **Holds, as read:** the casters' merged keys (10 and 12 module bits of 16,
+  at most 11 and 12 names in 13), the hashed cut under `Equal`, group 1's bindings (values 9; shaders' textures
+  10 to 21; plugins from 21 down; the lightmap 22 to 25), shader ids refused when taken, the capacities, no
+  varying or flag bit used twice. A correction to the entry above: a graph's cutout on a mesh with UVs does cut
+  its shadow already (`mesh.rs`' coded rule); it is crowds and meshes without UVs that cast solid. **A fix round
+  of two tasks runs beside D8b″** (the briefs' last section).
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.

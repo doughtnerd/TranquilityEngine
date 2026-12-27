@@ -3,7 +3,8 @@
 //! text their offsets name.
 #![allow(dead_code)]
 
-use render_core::passes::kinds::registry::record::{self, entry_word, word};
+use render_core::passes::kinds::registry::record::{self, entry_word, field_word, texture_word, word};
+use render_shader::own::{layout, ValueType};
 
 /// One code entry.
 pub struct Entry {
@@ -61,6 +62,11 @@ pub struct Record {
     owner: String,
     keywords: Vec<String>,
     entries: Vec<Entry>,
+    offset: u32,
+    fields: Vec<(String, u32)>,
+    /// What the record says its values take, when it is not what they do.
+    bytes: Option<u32>,
+    textures: Vec<(String, u32)>,
 }
 
 impl Record {
@@ -74,6 +80,10 @@ impl Record {
             owner: owner.to_owned(),
             keywords: Vec::new(),
             entries: Vec::new(),
+            offset: 0,
+            fields: Vec::new(),
+            bytes: None,
+            textures: Vec::new(),
         }
     }
 
@@ -82,12 +92,34 @@ impl Record {
         Record {
             kind: record::KIND_PLUGIN,
             id: 0,
-            model: 0,
-            name: feature.to_owned(),
-            owner: owner.to_owned(),
-            keywords: Vec::new(),
-            entries: Vec::new(),
+            ..Record::shader(0, feature, owner)
         }
+    }
+
+    /// Values of its own from byte `offset` of the material's block.
+    pub fn values(mut self, offset: u32, fields: &[(&str, ValueType)]) -> Record {
+        self.offset = offset;
+        self.fields = fields.iter().map(|(name, ty)| ((*name).to_owned(), *ty as u32)).collect();
+        self.bytes = Some(layout(fields.iter().map(|field| field.1), |_| {}));
+        self
+    }
+
+    /// The bytes the record says its values take.
+    pub fn values_bytes(mut self, bytes: u32) -> Record {
+        self.bytes = Some(bytes);
+        self
+    }
+
+    /// A value whose type is the number `ty`.
+    pub fn value_of(mut self, name: &str, ty: u32) -> Record {
+        self.fields.push((name.to_owned(), ty));
+        self
+    }
+
+    /// A texture of its own in `slot`.
+    pub fn texture(mut self, name: &str, slot: u32) -> Record {
+        self.textures.push((name.to_owned(), slot));
+        self
     }
 
     pub fn model(mut self, model: u32) -> Record {
@@ -109,7 +141,9 @@ impl Record {
     pub fn bytes(&self) -> Vec<u8> {
         let words = record::HEADER_WORDS as usize
             + self.keywords.len() * record::KEYWORD_WORDS as usize
-            + self.entries.len() * record::ENTRY_WORDS as usize;
+            + self.entries.len() * record::ENTRY_WORDS as usize
+            + self.fields.len() * record::FIELD_WORDS as usize
+            + self.textures.len() * record::TEXTURE_WORDS as usize;
         let mut head = vec![0u32; words];
         let mut tail: Vec<u8> = Vec::new();
         let mut put = |text: &str| -> (u32, u32) {
@@ -125,6 +159,10 @@ impl Record {
         (head[word::OWNER as usize], head[word::OWNER_LEN as usize]) = put(&self.owner);
         head[word::KEYWORDS as usize] = self.keywords.len() as u32;
         head[word::ENTRIES as usize] = self.entries.len() as u32;
+        head[word::VALUES as usize] = self.offset;
+        head[word::VALUES_BYTES as usize] = self.bytes.unwrap_or(0);
+        head[word::FIELDS as usize] = self.fields.len() as u32;
+        head[word::TEXTURES as usize] = self.textures.len() as u32;
         let mut at = record::HEADER_WORDS as usize;
         for keyword in &self.keywords {
             (head[at], head[at + 1]) = put(keyword);
@@ -144,6 +182,16 @@ impl Record {
             head[at + entry_word::LAYER as usize] = entry.layer;
             head[at + entry_word::LINE as usize] = entry.line;
             at += record::ENTRY_WORDS as usize;
+        }
+        for (name, ty) in &self.fields {
+            (head[at + field_word::NAME as usize], head[at + field_word::NAME_LEN as usize]) = put(name);
+            head[at + field_word::TYPE as usize] = *ty;
+            at += record::FIELD_WORDS as usize;
+        }
+        for (name, slot) in &self.textures {
+            (head[at + texture_word::NAME as usize], head[at + texture_word::NAME_LEN as usize]) = put(name);
+            head[at + texture_word::SLOT as usize] = *slot;
+            at += record::TEXTURE_WORDS as usize;
         }
         let mut bytes: Vec<u8> = head.iter().flat_map(|word| word.to_le_bytes()).collect();
         bytes.extend_from_slice(&tail);

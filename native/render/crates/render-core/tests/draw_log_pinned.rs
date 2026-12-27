@@ -70,7 +70,12 @@ use render_shader::geometry::GeometryVariant;
 /// The two together (S0h merged with D8b′'s first part) hash to the digest below: the counts are those each task
 /// pinned (D8b′ moved none; S0h the buffers and the writes), and the text holds both tasks' records, each compared
 /// on its own branch as said above.
-const GOLDEN: u64 = 0xdfb5_67f5_2cff_0b68;
+///
+/// Task D8c′ pinned it again for three layouts, not for a draw: the crowds' vertex-animated tier and cards state three
+/// data buffers, which no kind did, so each of the three `*/layout/kind` families above has one layout more (the
+/// skinned tiers' four are the clusters' layout). Shown by stating no data for those two kinds: the digest was then
+/// the one before (`0xdfb5_67f5_2cff_0b68`).
+const GOLDEN: u64 = 0x225a_4237_7add_fb78;
 /// Render passes recorded.
 const PASSES_RECORDED: usize = 317;
 /// Draws over every pass (`DrawLog::draw_count`).

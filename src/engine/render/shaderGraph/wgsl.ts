@@ -11,7 +11,7 @@
  *    the vertex stage too);
  *  - the vertex stage defines `mycoVUv`, `mycoVPos`, `mycoVNormal` and `mycoVColor` (white without vertex or instance colours) before the graph's body runs.
  */
-import type { Builtin, ShaderStage, ValueType } from "./nodes";
+import type { Builtin, FrameValue, ShaderStage, ValueType } from "./nodes";
 
 const WGSL_TYPES: Record<Exclude<ValueType, "texture">, string> = { float: "f32", vec2: "vec2f", vec3: "vec3f", vec4: "vec4f" };
 
@@ -53,6 +53,18 @@ export const BUILTINS_WGSL: Record<ShaderStage, Record<Builtin, string>> = {
     vertexColor: "mycoVColor",
   },
 };
+
+/** The frame's values as Babylon's shader has them, the same text in both stages (`pixel` and the 2D lights are asked for per pixel only). */
+export const FRAME_VALUES_WGSL: Record<FrameValue, string> = {
+  time: SHARED_UNIFORM_EXPR.time,
+  resolution: SHARED_UNIFORM_EXPR.resolution,
+  pixel: "fragmentInputs.position.xy",
+  lightColor2D: "mycoL2DLightColor(fragmentInputs.position.xy)",
+  lightDirection2D: "mycoL2DLightDirection(fragmentInputs.position.xy)",
+};
+
+/** Whether a built-in is one of the frame's values. */
+export const isFrameValue = (b: Builtin | FrameValue): b is FrameValue => Object.hasOwn(FRAME_VALUES_WGSL, b);
 
 /** The fragment stage's face-normal helper. WGSL has no front-facing flip here, so it only normalizes. */
 export const FACE_NORMAL_WGSL = "fn mycoFaceNormal(n: vec3f) -> vec3f { return normalize(n); }";

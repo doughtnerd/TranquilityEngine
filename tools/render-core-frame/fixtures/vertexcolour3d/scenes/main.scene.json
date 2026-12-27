@@ -1,0 +1,481 @@
+{
+  "format": "myco.scene@5",
+  "nodes": [
+    {
+      "id": "camera",
+      "name": "Camera",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [0, 2.5, -8],
+            "rotation": [0.1045285, 0, 0, 0.9945219]
+          }
+        },
+        {
+          "type": "engine.Camera",
+          "data": {
+            "projection": "perspective",
+            "fieldOfView": 55
+          }
+        },
+        {
+          "type": "engine.PostProcessing",
+          "data": {}
+        }
+      ]
+    },
+    {
+      "id": "sun",
+      "name": "Sun",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [0, 6, 0],
+            "rotation": [0.2849746, -0.4703967, 0.163681, 0.818978]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "directional",
+            "color": [1, 0.96, 0.9, 1],
+            "intensity": 1.4,
+            "castShadows": true,
+            "shadowQuality": "pcf"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ambient",
+      "name": "Ambient Light",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {}
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "ambient",
+            "intensity": 0.3
+          }
+        }
+      ]
+    },
+    {
+      "id": "environment",
+      "name": "Environment",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {}
+        },
+        {
+          "type": "engine.Environment",
+          "data": {
+            "map": "",
+            "intensity": 0,
+            "skybox": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "floor",
+      "name": "floor",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "scale": [4, 1, 4]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:plane",
+            "material": "asset:materials/floor.material.json",
+            "castShadows": false,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "row-0",
+      "name": "row-0",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [-1.6, 0.3, -4],
+            "scale": [0.6, 0.6, 0.6]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/coloured.gltf",
+            "castShadows": true,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "row-1",
+      "name": "row-1",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [-0.98, 0.3, -4],
+            "rotation": [0, 0.3826834, 0, 0.9238795],
+            "scale": [0.6, 0.6, 0.6]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/coloured.gltf",
+            "castShadows": true,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "row-2",
+      "name": "row-2",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [-0.36, 0.3, -4],
+            "rotation": [0, 0.7071068, 0, 0.7071068],
+            "scale": [0.6, 0.6, 0.6]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/coloured.gltf",
+            "castShadows": true,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "row-3",
+      "name": "row-3",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [0.26, 0.3, -4],
+            "rotation": [0, 0.9238795, 0, 0.3826834],
+            "scale": [0.6, 0.6, 0.6]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/coloured.gltf",
+            "castShadows": true,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "row-4",
+      "name": "row-4",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [0.88, 0.3, -4],
+            "rotation": [0, 1, 0, 0],
+            "scale": [0.6, 0.6, 0.6]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/coloured.gltf",
+            "castShadows": true,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "row-5",
+      "name": "row-5",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [1.5, 0.3, -4],
+            "rotation": [0, 0.9238795, 0, -0.3826834],
+            "scale": [0.6, 0.6, 0.6]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/coloured.gltf",
+            "castShadows": true,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "row-6",
+      "name": "row-6",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [2.12, 0.3, -4],
+            "rotation": [0, 0.7071068, 0, -0.7071068],
+            "scale": [-0.6, 0.6, 0.6]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/coloured.gltf",
+            "castShadows": true,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "row-7",
+      "name": "row-7",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [2.74, 0.3, -4],
+            "rotation": [0, 0.3826834, 0, -0.9238795],
+            "scale": [0.6, 0.6, 0.6]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/coloured.gltf",
+            "castShadows": true,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "coloured-plain",
+      "name": "coloured-plain",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [-2.2, 0.8, -1],
+            "rotation": [0, 0.258819, 0, 0.9659258],
+            "scale": [1.5, 1.5, 1.5]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/coloured.gltf",
+            "castShadows": true,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "coloured-stretched",
+      "name": "coloured-stretched",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [-2.98, 0.9, 2],
+            "rotation": [0.1631759, -0.3368241, 0.0593912, 0.9254166],
+            "scale": [1, 1.7, 1.2]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/coloured.gltf",
+            "castShadows": true,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "coloured-mirrored",
+      "name": "coloured-mirrored",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [-1.42, 0.7, 2],
+            "rotation": [0, 0.258819, 0, 0.9659258],
+            "scale": [-1.3, 1.3, 1.3]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/coloured.gltf",
+            "castShadows": true,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "tangents-plain",
+      "name": "tangents-plain",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [0.9, 0.8, -1],
+            "rotation": [0, 0.258819, 0, 0.9659258],
+            "scale": [1.5, 1.5, 1.5]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/tangents.gltf",
+            "castShadows": true,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "tangents-stretched",
+      "name": "tangents-stretched",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [0.12, 0.9, 2],
+            "rotation": [0.1631759, -0.3368241, 0.0593912, 0.9254166],
+            "scale": [1, 1.7, 1.2]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/tangents.gltf",
+            "castShadows": true,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "tangents-mirrored",
+      "name": "tangents-mirrored",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [1.68, 0.7, 2],
+            "rotation": [0, 0.258819, 0, 0.9659258],
+            "scale": [-1.3, 1.3, 1.3]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/tangents.gltf",
+            "castShadows": true,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cutout-plain",
+      "name": "cutout-plain",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [4, 0.8, -1],
+            "rotation": [0, 0.258819, 0, 0.9659258],
+            "scale": [1.5, 1.5, 1.5]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/cutout.gltf",
+            "castShadows": true,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cutout-stretched",
+      "name": "cutout-stretched",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [3.22, 0.9, 2],
+            "rotation": [0.1631759, -0.3368241, 0.0593912, 0.9254166],
+            "scale": [1, 1.7, 1.2]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/cutout.gltf",
+            "castShadows": true,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "cutout-mirrored",
+      "name": "cutout-mirrored",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [4.78, 0.7, 2],
+            "rotation": [0, 0.258819, 0, 0.9659258],
+            "scale": [-1.3, 1.3, 1.3]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/cutout.gltf",
+            "castShadows": true,
+            "receiveShadows": true
+          }
+        }
+      ]
+    }
+  ]
+}

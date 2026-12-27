@@ -38,11 +38,15 @@ export class PassRecord {
     this.sums.fill(0);
   }
 
-  /** Adds a pass of text id `id` that took `ms`. */
-  add(id: number, ms: number): void {
+  /**
+   * Adds a pass of text id `id` that took `micros` microseconds (the ring's own unit, a whole number). The division to
+   * ms is here, not at the caller: a fraction passed to a call V8 does not inline is boxed, a small allocation each
+   * pass each frame, while a whole number under 2³¹ is not.
+   */
+  add(id: number, micros: number): void {
     let slot = this.slots.get(id);
     if (slot === undefined) slot = this.define(id);
-    this.sums[slot] = this.sums[slot]! + ms;
+    this.sums[slot] = this.sums[slot]! + micros / 1000;
   }
 
   private define(id: number): number {

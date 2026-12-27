@@ -174,6 +174,7 @@ pub(super) const NO_TABLES: CasterTables<'static> = CasterTables {
     material_flags: &[],
     material_texture: &[],
     material_rotation: &[],
+    material_surface_flags: &[],
     material_shader: super::kinds::tables::MaterialShader::NONE,
     inst_world: &[],
 };

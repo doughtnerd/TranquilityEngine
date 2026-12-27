@@ -107,6 +107,8 @@ interface Entry {
   readonly usage: TextureUsage;
   /** The core's `TextureId`; 0 until sent (and after a failure). */
   handle: number;
+  /** The core's device its level 0 was taken on ({@link MaterialTextures.whole}); -1: none yet. */
+  device: number;
   /** References given out by `textureId` and not given back. */
   refs: number;
   /** Its id in {@link MaterialTextures.assets} once sent, else 0. */
@@ -159,9 +161,14 @@ export class MaterialTextures implements MaterialTextureSource {
   private readonly lossListeners: LossListener[] = [];
   private readonly restoreSteps: (() => unknown)[] = [];
 
+  /** Levels the core has taken, one more each: while it stands, {@link whole} answers nothing new. */
+  taken = 0;
+
+  /** `levels`: every texture's `texture_alloc` `mips` (1: level 0 alone, a lightmap's), or absent, by the image's own settings. */
   constructor(
     private readonly context: CoreFrameContext,
     private readonly decode: ImageDecoder,
+    private readonly levels?: 1,
   ) {
     this.calls = textureCalls(context.host);
     this.attaches = context.host.deviceAttaches;
@@ -185,14 +192,24 @@ export class MaterialTextures implements MaterialTextureSource {
     const key = this.keyOf(texture, usage);
     let entry = this.byKey.get(key);
     if (entry === undefined) {
-      const mips = typeof texture === "string" && !Assets.importSettings(normalizeAssetPath(texture)).mipmaps ? 1 : GENERATE_MIPS;
-      entry = { key, texture: this.loadable(texture), usage, handle: 0, refs: 0, asset: 0, refetch: this.nextRefetch++, failed: false, mips, waiting: null, refetching: null };
+      const mips = this.levels ?? (typeof texture === "string" && !Assets.importSettings(normalizeAssetPath(texture)).mipmaps ? 1 : GENERATE_MIPS);
+      entry = { key, texture: this.loadable(texture), usage, handle: 0, device: -1, refs: 0, asset: 0, refetch: this.nextRefetch++, failed: false, mips, waiting: null, refetching: null };
       this.byKey.set(key, entry);
       this.byRefetch.set(entry.refetch, entry);
       this.load(entry);
     }
     entry.refs++;
     return entry.handle;
+  }
+
+  /**
+   * The handle of `texture` read as `usage` while the core holds its level 0 on the device it is on, else 0: a texture
+   * loading, waiting to be taken, or lost with a device and not back. For a row whose draws a texture not whole leaves
+   * out. Takes no reference; asks for nothing; for a model texture object it allocates nothing but the key it is found by.
+   */
+  whole(texture: MaterialTextureRef, usage: TextureUsage): number {
+    const entry = this.byKey.get(this.keyOf(texture, usage));
+    return entry !== undefined && entry.device === this.context.host.deviceAttaches ? entry.handle : 0;
   }
 
   /** Gives back one reference to `texture` read as `usage`; the last frees the core's texture. */
@@ -251,7 +268,10 @@ export class MaterialTextures implements MaterialTextureSource {
     const offering = this.offering;
     for (let i = offering.length - 1; i >= 0; i--) {
       const entry = offering[i]!;
-      if (this.write(entry.handle, entry.waiting!) === 1) this.stopOffering(entry);
+      if (this.write(entry.handle, entry.waiting!) !== 1) continue;
+      this.stopOffering(entry);
+      entry.device = attaches;
+      this.taken++;
     }
   }
 
@@ -302,6 +322,9 @@ export class MaterialTextures implements MaterialTextureSource {
         if (taken === 0) {
           entry.waiting = image;
           this.offering.push(entry);
+        } else {
+          entry.device = this.context.host.deviceAttaches;
+          this.taken++;
         }
         entry.handle = handle;
         entry.asset = this.assets.declare(handle, chainBytes(image.width, image.height, entry.mips), entry.refetch);

@@ -12,7 +12,7 @@
  *   name, as its registration's spec gives it; drawables, meshes, materials, textures, passes, shader slots and the
  *   screen layer: the `feature*` rows and their kin);
  * - the World's scan (`worldScan.ts`): the engine's own components (lights and their shadows, the environment, fog,
- *   probes, post-processing, cameras drawing into textures, crowds) and the passes the quality tier asks for.
+ *   probes, post-processing, cameras drawing into textures) and the passes the quality tier asks for.
  *
  * **A row leaves at its task's merge** (the plan's section 7: the coordinator's, after wave 1), and the table is empty at
  * f6's exit, which task F13 checks. A built-in drawer whose row has left is drawn by its core half and its feature here
@@ -63,7 +63,8 @@ export const CANNOT_DRAW: readonly CannotDrawEntry[] = [
   { key: "unlitMaterials", what: "unlit materials", task: "F5" },
   { key: "graphMaterials", what: "shader graph materials", task: "D6" },
   { key: "physicalMaterials", what: "physical material layers", task: "D4" },
-  { key: "hairSkinEyeMaterials", what: "hair, skin, eye and subsurface materials", task: "D18′" },
+  { key: "hairSkinEyeMaterials", what: "the lights of hair, skin and eye materials (they are lit as the built-in surface)", task: "CM4" },
+  { key: "subsurfaceMaterials", what: "subsurface materials", task: "CM4" },
   { key: "transparentMaterials", what: "transparent and transmissive materials (glass, fading meshes: neither scene pass plans them)", task: "CM5" },
   { key: "shaderSlots", what: "plugin shader contributions", task: "D5a" },
   { key: "screenLayers", what: "the screen's UI layer", task: "E1" },
@@ -84,8 +85,6 @@ export const CANNOT_DRAW: readonly CannotDrawEntry[] = [
   { key: "depthOfField", what: "depth of field", task: "D11b′" },
   { key: "motionBlur", what: "motion blur", task: "D11b′" },
   { key: "renderTextures", what: "cameras drawing into render textures", task: "F27" },
-  { key: "crowds", what: "crowds", task: "D8c′" },
-  { key: "vertexColours", what: "vertex colours on meshes (the core is sent none)", task: "D3′" },
   { key: "studioLight", what: "the studio room's light on lit materials when no environment map lights the World", task: "CM4" },
   { key: "extraDirectionalLights", what: "more than one directional light (it lights with the sun alone)", task: "CM4" },
   { key: "lightmaps", what: "lightmaps (baked lights still light at runtime)", task: "CM4" },

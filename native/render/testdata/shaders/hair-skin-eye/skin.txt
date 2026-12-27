@@ -1,0 +1,46 @@
+shader 1936419182 skin
+keywords KW_SPECULAR_MAP KW_CURVATURE_MAP
+//@@ fragment.definitions
+#if defined(TEMPLATE_GEOMETRY) || defined(TEMPLATE_COLOUR)
+#ifdef KW_SPECULAR_MAP
+@group(1) @binding(12) var mycoSkinSpecular: texture_2d<f32>;
+@group(1) @binding(13) var mycoSkinSpecularSampler: sampler;
+#endif
+#ifdef TEMPLATE_COLOUR
+#ifdef KW_CURVATURE_MAP
+@group(1) @binding(14) var mycoSkinCurvatureMap: texture_2d<f32>;
+@group(1) @binding(15) var mycoSkinCurvatureMapSampler: sampler;
+#endif
+var<private> mycoSkinCurv: f32;
+#endif
+
+fn mycoSkinCurvature(dn: vec3f, dp: vec3f) -> f32 {
+  return length(dn) / max(length(dp) * 1000.0, 0.00000001);
+}
+
+fn mycoSkinDiffuse(f0: f32, specular: f32) -> f32 {
+  return (1.0 - f0 * specular) / max(1.0 - f0, 0.0001);
+}
+
+#endif
+//@@ vertex.end
+#ifdef TEMPLATE_COLOUR
+vertex.own1 = vec4f(vertex.normal, 0.0);
+#endif
+//@@ fragment.begin
+#ifdef TEMPLATE_COLOUR
+#ifdef KW_CURVATURE_MAP
+mycoSkinCurv = textureSample(mycoSkinCurvatureMap, mycoSkinCurvatureMapSampler, surface.uv).r * 0.500000;
+#elif defined(NORMAL)
+mycoSkinCurv = mycoSkinCurvature(fwidth(surface.own1.xyz), fwidth(surface.pos_w));
+#endif
+#endif
+//@@ reflectanceFactors
+#if defined(TEMPLATE_GEOMETRY) || defined(TEMPLATE_COLOUR)
+#ifdef KW_SPECULAR_MAP
+let skin_f0 = material.extra.y;
+let skin_specular = textureSample(mycoSkinSpecular, mycoSkinSpecularSampler, surface.uv).r;
+surface.albedo = surface.albedo * mycoSkinDiffuse(skin_f0, skin_specular);
+surface.reflectivity = surface.reflectivity - vec3f(skin_f0 * (1.0 - skin_specular) * (1.0 - surface.metallic));
+#endif
+#endif

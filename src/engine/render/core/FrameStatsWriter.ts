@@ -157,14 +157,14 @@ export class FrameStatsWriter {
             this.passes.begin();
           }
           s[S.PassMicros] = s[S.PassMicros]! + micros;
-          this.passes.add(id, micros / 1000);
+          this.passes.add(id, micros);
           return;
         }
         if (!s[S.PassTimeSeen]) {
           s[S.PassTimeSeen] = 1;
           this.passes.begin();
         }
-        this.passes.add(id, micros / 1000);
+        this.passes.add(id, micros);
         return;
       }
       case COUNTERS.opcode: {

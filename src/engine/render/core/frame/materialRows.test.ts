@@ -9,7 +9,7 @@ import { World } from "../../../core/World";
 import { Assets, Engine, SceneManager } from "../../../index";
 import { DEFAULT_SLOT, type SurfaceInfo, type TextureInfo } from "../../../scene/models";
 import { steadyAllocations } from "../../../tests/allocationProfile";
-import { MATERIAL, MATERIAL_SAMPLER, MATERIAL_SURFACE_OPAQUE, SURFACE_FLAGS } from "../abi";
+import { MATERIAL, MATERIAL_SAMPLER, MATERIAL_SURFACE_OPAQUE, SHADING_MODEL_SKIN, SURFACE_FLAGS } from "../abi";
 import { GEOMETRY_FLAG_RECEIVES_DECALS } from "../../geometryFlags";
 import { MeshWriter } from "../MeshWriter";
 import { CoreSurface } from "./CoreSurface";
@@ -343,24 +343,21 @@ describe("the core frame's material rows (task C15's host half)", () => {
     expect([d.metallic, d.roughness]).toEqual([0, 0.5]);
   });
 
-  it("draws a missing material, a shader graph and the kinds without a surface with what it can, warning once each", async () => {
-    files["g/water.shadergraph.json"] = { format: "myco.shadergraph@1" };
-    files["m/graph.material.json"] = material({ shader: "g/water.shadergraph.json", color: "#ff0000" });
+  // (a shader graph is its resolver's, which the engine's parts bring: `graphShaders.test.ts`)
+  it("draws a missing material and the kinds without a surface with what it can, warning once each", async () => {
     files["m/flat.material.json"] = material({ shader: "unlit", color: "#ff0000", emission: "#ffffff", normalMap: "t/n.png" });
     files["m/coat.material.json"] = material({ shader: "physical", specularIntensity: 0.5 });
     files["m/hair.material.json"] = material({ shader: "hair" });
     register();
-    const r = run(["m/missing.material.json", "g/water.shadergraph.json", "m/graph.material.json", "m/flat.material.json", "m/coat.material.json", "m/hair.material.json"]);
+    const r = run(["m/missing.material.json", "m/flat.material.json", "m/coat.material.json", "m/hair.material.json"]);
     const world = World.require();
     const s = await start(world);
     await settle(s, world);
     frames(s, world, 3);
 
-    const [missing, graph, graphAsset, flat, coat] = r.handles.map(columns);
-    for (const c of [missing!, graph!, graphAsset!]) {
-      near(c.baseColor, [1, 1, 1, 1]); // the default surface: white, dielectric, roughness 0.5
-      expect([c.metallic, c.roughness, c.surfaceFlags]).toEqual([0, 0.5, SURFACE_FLAGS.CORE_COMPOSES]);
-    }
+    const [missing, flat, coat] = r.handles.map(columns);
+    near(missing!.baseColor, [1, 1, 1, 1]); // the default surface: white, dielectric, roughness 0.5
+    expect([missing!.metallic, missing!.roughness, missing!.surfaceFlags]).toEqual([0, 0.5, SURFACE_FLAGS.CORE_COMPOSES]);
     near(flat!.baseColor, [1, 0, 0, 1]);
     near(flat!.emissive, [0, 0, 0]); // builtinMaterials.ts 170 to 176: unlit sets no emission
     expect(flat!.textures[1]).toBe(0); // 222: unlit reads its base texture only
@@ -368,7 +365,7 @@ describe("the core frame's material rows (task C15's host half)", () => {
     expect(coat!.f0Factor).toBeCloseTo(0.5, 6); // pbrLayers.ts 144: the physical shader's F0 factor
     const lines = said();
     // each as the table (`cannotDraw.ts`) names it, with its task
-    for (const key of ["shader graph materials yet (task D6)", "unlit materials yet (task F5)", "physical material layers yet (task D4)", "hair, skin, eye and subsurface materials yet (task D18′)"]) {
+    for (const key of ["unlit materials yet (task F5)", "physical material layers yet (task D4)", "the lights of hair, skin and eye materials (they are lit as the built-in surface) yet (task CM4)"]) {
       expect(lines.filter((l) => l.includes(key))).toHaveLength(1);
     }
   });
@@ -574,6 +571,28 @@ describe("the core frame's material rows (task C15's host half)", () => {
     expect(textures.freed.sort()).toEqual(["t/keep.png:color", "t/new.png:data", "t/old.png:data"]);
     expect([...textures.refs.keys()]).toEqual(["[object Object]:color"]);
     expect(other.handles).toHaveLength(2);
+  });
+
+  it("says a model surface's normal map holds object-space normals where the surface says so (an HLOD proxy's baked atlas)", async () => {
+    register();
+    const r = run(["", ""], [{ ...DEFAULT_SLOT, normalMapSpace: "object" }, DEFAULT_SLOT]);
+    const world = World.require();
+    const s = await start(world);
+    await settle(s, world);
+    expect(r.handles.map((h) => columns(h).surfaceFlags)).toEqual([SURFACE_FLAGS.CORE_COMPOSES | SURFACE_FLAGS.NORMAL_MAP_OBJECT_SPACE, SURFACE_FLAGS.CORE_COMPOSES]);
+  });
+
+  it("writes the shader's columns of every row, past the rows the drawables' table has (a material handle is a row of the material table)", async () => {
+    files["m/skin.material.json"] = material({ shader: "skin" });
+    register();
+    const many = run(Array.from({ length: 600 }, () => "m/skin.material.json"));
+    const world = World.require();
+    const s = await start(world);
+    await settle(s, world);
+    frames(s, world, 2);
+    expect(many.handles).toHaveLength(600);
+    const models = context.host.table(MATERIAL).shadingModel;
+    expect(many.handles.filter((h) => models[h & 0x3fffff] !== SHADING_MODEL_SKIN)).toEqual([]);
   });
 
   it("frees a texture two rows share only with the last of them, keeps one reference a row through its rewrites, and frees all with the World", async () => {

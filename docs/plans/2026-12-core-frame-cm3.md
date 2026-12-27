@@ -245,6 +245,46 @@ smoke spec with a case a kind, on the page and in the worker; both browser proje
   tangent merge it when they reach it. R115 is corrected: the graph's twelve targets include subsurface.
   Hashed cutout has no Babylon control until CM6's TAA: it is judged by a unit oracle and against the scene.
 
+- **R128. A kind reads the frame's host buffers from `Setup` (D8c′'s gap in R125, 2026-12-27).** A kind could
+  not look a host buffer up: only the passes that bind a material read `kinds.host_buffers()`. `Setup` gains
+  `host: &[HostBuffer]`, copied once a frame in `passes/mod.rs` before the kinds' setup; a kind resolves the
+  handles it holds there and keeps what it resolved. Refused: a `take_host_buffers` hook handed down the kind
+  table (it reaches only the kinds after the registry, silently, and adds a method where D8b″ adds its own).
+  Granted to D8c′ by name: the one field in `kinds/mod.rs` and the copy in `passes/mod.rs`.
+- **R129. A crowd's casting agents are movers to the shadow plan (D8c′, 2026-12-27).** The plan learns what
+  moves from `CasterFeed` alone, which only the casters stage fills: a cascade of still drawables was kept and
+  a crowd in it cast nothing. One call in `casters/mod.rs` after `motion.begin` feeds each live archetype's
+  casting agents' box (R107 item 4: movers over the restored copy; the layer's small-caster rule, R113a).
+  Refused: forgetting the layers each frame (still casters redrawn, the shadow a frame late). Granted to D8c′
+  by name. **Amended the same day:** the feed keeps last frame's boxes (one fixed-size field, `crowds`, in
+  `CastersState`) and feeds them as touched, so a crowd that leaves a spot light's reach, is hidden or is freed
+  clears its shadow (a spot map redraws only when a box touches it; `casters/motion.rs` does the same for
+  drawables); "last frame" is counted by the stage's `tick`, as motion counts it, so a refused `frame_begin`
+  drops nothing. D14's skinned meshes will want the same feed in wave 3: the survey before wave 3 asks whether a
+  kind-neutral feed replaces the direct call.
+- **R130. Which of a crowd's tiers cast is the plugin's to say, not the core's (D8c′'s merge, 2026-12-27).** The
+  core draws and culls a shadow for any agent marked `CASTS`, on every tier, and its tests cover all four. The
+  crowds plugin marks tiers 0 to 1 (`crowdShadows: "near"`) or 0 to 2 (`"all"`), as ADR 0786 §4.6 and the public
+  documentation say: a quality setting of the product, not a defect of Babylon's, so R107 item 3 does not reach it
+  and the plugin is unchanged. A tier setting that casts the animated and card tiers is a product decision with
+  its own record, when someone wants it. The not-the-reference entry written ahead for `crowds3d`'s shadows left:
+  both renderers cast the same agents there, and an entry needs a run's evidence.
+- **R131. An authored colour is decoded with the sRGB curve, not a 2.2 power (the step's review, 2026-12-27).**
+  The material rows, the light rows and the clear colour decode a hex colour as `pow(c, 2.2)`, copied from Babylon;
+  a texture of the same colour is decoded by the GPU with the exact curve, and so is a shader graph's colour
+  (`core/colorSpace.ts`), so one hex differs between a lit material, its 1 by 1 texture and a graph. The exact
+  curve is the correct one and Unreal's (R107: Babylon is not the reference). **Applied in wave 3, after step 2's
+  GPU batch** (so the batch judges the six tasks against Babylon without it), in one change with one function,
+  its colour rows' differences against Babylon recorded as a not-the-reference entry from that run.
+- **R132. A kind that deforms a vertex itself does not run a material's vertex code until the seam lets the slots
+  see the deformed vertex (the step's review, 2026-12-27).** The crowd kind (and, to be checked by D8b″, the
+  cluster kind) writes position, normal and motion from its own records after the vertex slots, so in a view a
+  graph's Vertex Offset did nothing, and in the shadow the offset was applied in world space: surface and shadow
+  disagreed. Until wave 3's seam (the kind hands the slots the deformed vertex and its matrix, and the varyings
+  come from the slots' result: D14's skinning needs the same, so the survey before wave 3 designs it once), **a
+  material with vertex code on such a kind draws and casts as that kind without the vertex code, said once by
+  the material's name**; its fragment code runs as on a mesh.
+
 **Wave 1's grants in the coordinator's files (R96), by name:** **C20:** `graph/names.rs` (the local map sizes and
 formats and their tests) and `local_shadows.rs`; nothing in `colour.rs` (no local map is read there until CM4);
 a new shadow name lowers `MAX_OWN` in `scene.rs`: it says so and the coordinator makes that edit. **D2:**
@@ -282,7 +322,8 @@ C23, T1 merged and the step closed (the batch in the log). **Wave 2 runs in two 
 [its briefs](2026-12-core-frame-cm3-wave2-briefs.md)):** S0h beside D8b′, then D3′, D6, D5a, D8c′, D18′.
 **Step 1 is closed (S0h, D8b′'s first half); step 2 has D3′ part A merged and its six tasks relaunched in a cloud
 session on 2026-12-27** (the owner's computer went down with them running; the log's entry and the briefs' section
-"Step 2 relaunched in a cloud session").
+"Step 2 relaunched in a cloud session"). **Five of the six are merged (D18′, D3′ part B, D5a, D6, D8c′; the log's
+entry); D8b″ is building. The step's GPU batch is owed on the owner's backup laptop.**
 
 **Wave 0, the seams.**
 - *Step 1, in parallel:* **S0a** revision 11 (about 3). **S0b** (about 8; the strongest model: one trait across wgpu

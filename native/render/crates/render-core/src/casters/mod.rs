@@ -285,6 +285,8 @@ pub struct CastersState {
     /// A shadow list cut short, or a shadowed light the plan left out, was said in the error ring (once for the
     /// stage's life: the module's notes, "Full lists").
     said_short: bool,
+    /// *(Task D8c′.)* The crowds' casting boxes of the frame before (`crate::crowds::plan::CrowdFeed`).
+    crowds: crate::crowds::plan::CrowdFeed,
 }
 
 impl fmt::Debug for CastersState {
@@ -676,6 +678,7 @@ pub fn run_with(
     let mut feed = if follow {
         let feed = frame.shadow_plan.feed();
         state.motion.begin(tick, freed, feed);
+        state.crowds.feed(tick, scene, &settings, feed);
         Some(feed)
     } else {
         None

@@ -493,3 +493,89 @@ lacks. In order:
 **Commit after each numbered part.** If you cannot finish, hand back after a whole part with the tree green.
 **Not yours:** the templates and `mesh.rs` (D3′), the crowd kinds (D8c′), the registry (D5a). D8c′ and D5a add
 named lines to `worldRows.ts`: merge the integration branch before your final report.
+
+---
+
+## Step 2's fix round (2026-12-27, from the review of where the five merges meet)
+
+Two tasks, beside D8b″. **Read first:** "What holds for every task" in
+[wave 1's briefs](2026-12-core-frame-cm3-wave1-briefs.md), "What changed since wave 1's rules" in
+[step 0's](2026-12-core-frame-cm3-wave2-step0-briefs.md), "What holds for all six" and "Step 2 relaunched in a cloud
+session" above (the machine, no GPU, no browser), and the log's entries "Five of step 2's six merged" and "The
+review of where the five meet". Rulings R131 and R132 are in the plan.
+
+**What differs from the relaunch section:**
+- **Your base** is the commit titled "CM3 wave 2, step 2: the fix round's briefs"
+  (`git log --all --oneline --grep "the fix round's briefs" -1`); branch from it.
+- **Your own cargo directory**, not the shared one (a shared one went stale between worktrees):
+  `export CARGO_TARGET_DIR=/tmp/myco-target-<your branch's last word> CARGO_PROFILE_DEV_DEBUG=0
+  CARGO_PROFILE_TEST_DEBUG=0 CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS=2`. The first build takes about six minutes.
+  Heavy commands still run under `flock -w 3600 /tmp/myco-heavy.lock timeout 1800 <command>`; D8b″ shares it.
+- **D8b″ is still building.** Not yours, whatever you find in them: `frame/worldRows.ts`, `frame/viewRows.ts`,
+  `passes/gbuffer.rs`, `passes/kinds/mod.rs`, `passes/mod.rs`, everything named `clusters*`. Report what you
+  would change there.
+- **Run the whole core folder before you report** (`npx vitest run src/engine/render/core` and the guards
+  `src/engine/tests/coreFramePath.test.ts`, `coreImports.test.ts`, `domainImports.test.ts`,
+  `babylonImports.test.ts`, `src/engine/core/hash.test.ts`), not only your files: `parts.ts` reaches every test
+  that imports the engine's index. **Fail here on the base too, not yours:** the sampled-allocation tests
+  `Results.allocation`, `coreOcclusion`, `pageBuffers`; `coreFrameWorld` about 2 runs in 5.
+- **Every fix has a test that fails before it**, shown in your report with how you showed it. No test-only export,
+  member or flag (CLAUDE.md): a check a module's interface cannot express moves the code into a library module the
+  original imports.
+- The wasm modules: FX1 rebuilds and does not commit them (the coordinator rebuilds at the merge); FX2 changes no
+  Rust and must not rebuild.
+
+### FX1 — kinds and casters against a material's code (Opus; about 3, est.). Branch `cm3/fx1-kinds-casters`
+
+1. **R132, crowds.** A crowd whose material has vertex code (a graph's Vertex Offset, a plugin's vertex slot)
+   draws and casts **without that vertex code**, in the view passes and in both casters alike, said once by the
+   material's name; its fragment code runs. Decide where it is cheapest and cannot be forgotten (the kind's
+   module request, the composer's kind hooks, or the row): say which and why. Tests: the view's text and the
+   casters' text for such a material hold none of the vertex slots' code; a material with fragment code alone is
+   unchanged; the warning is said once. Files: `native/render/shaders/kinds/crowd_*.wgsl`,
+   `passes/kinds/crowds.rs`, `crowd_animated.rs`, `crowd_cards.rs`, `crowd_shadow_cull.rs`, `frame/crowdRows.ts`.
+2. **A coded cutout on a crowd cuts its shadow.** `passes/kinds/crowds.rs` (about line 196) requires a base
+   texture; the mesh kind's rule (`kinds/mesh.rs` 297 to 319: `|| coded`, `ATTRIBUTES` for the UV set, and
+   `SHADOW_MOVES` kept when the material has code) is the one to follow, in all three places the review names,
+   less the vertex code (part 1).
+3. **The casters give a material's code a white albedo.** `caster.wgsl` and `local_caster.wgsl` leave
+   `surface.albedo` 0 before `fragment.begin`, so a graph whose alpha comes from vertex colour discards every
+   shadow fragment. Set what a mesh without colours has. The casters' pinned digests move: pin them again and say
+   which lines moved them.
+4. **A shader's trial compile covers the casters' names.** `passes/kinds/registry.rs` (about 307): add `HASHED`
+   and the attribute names (`ATTRIBUTES`, `UV`, `UV2`, `TANGENT`) to the sets tried in each caster, so text that
+   fails only there is refused at registration, by name, not at its pipeline.
+5. **`own0`/`own1` have one writer.** A plugin's code and the material's shader may both write
+   `vertex.own0`/`own1` (the eye uses both, skin `own1`, graphs both for object position and normal). Refuse it
+   in the composer by name (`render-shader/src/fill.rs` `check_contributions` is where contributions are
+   checked) and leave the plugin off on the host as a colliding binding is (`frame/materialRows.ts`
+   `placeTaken`, about 1041 to 1072: the only lines of that file that are yours).
+**Not yours:** the mesh kind's own behaviour, the templates' scene passes (`geometry.wgsl`, `colour.wgsl`), the
+graph and hair modules (FX2).
+
+### FX2 — the host's modules (Opus; about 2, est.). Branch `cm3/fx2-host`
+
+1. **A graph refused a values buffer says so and waits.** `frame/graphShaders.ts` (about 313): warn once by the
+   material's path and return true (the row waits and is written again), as the eye's and a plugin's blocks do.
+2. **No allocation when a value animates.** `graphShaders.ts` (about 323 and 367: two typed arrays, a closure, a
+   keyword array a rewrite) and `hairSkinEye.ts` (about 158: a closure and a `Uint8Array`): scratch kept by the
+   module, plain loops, a kept byte view. Tests with `steadyAllocations` (as the modules' own steady tests) over
+   frames in which a renderer's override changes every frame.
+3. **Exports only tests use.** `HAIR_STRAND` and `SKIN_SURFACE` (`frame/hairSkinEyeWgsl.ts`): move the two sets of
+   WGSL functions into a library module that `hairSkinEyeWgsl.ts` imports and the test targets through its own
+   interface. `HAIR_SKIN_EYE_SHADERS` (`hairSkinEye.ts`) and `CROWD_BAKE` (`crowdBake.ts`): private, tested
+   through the module that uses them, or the same move if they are a real contract; say which and why. The
+   shader ids stay documented in `layouts.md`.
+4. **A graph's normal map uses the mesh's tangents when it has them** (`frame/graphPlacement.ts` about 115 always
+   builds the derivative frame; the lit template uses the tangent stream's frame since D3′ part B, MikkTSpace),
+   so one map shades the same on a graph and on lit. The goldens move: say which.
+5. **The eye's and a graph's blocks are declared through the registry** (D5a's record, version 2: `uniforms` and
+   `textures` on `registerShader`, `frame/shaderRegistry.ts`, `layouts.md` §16), not hand-written at binding 9,
+   so a plugin with values of its own can share the material. **If this is more than a day, stop after parts 1
+   to 4 and report what it takes.**
+**Not yours:** `materialRows.ts` (FX1 has a few lines of it), every Rust file except the golden tests your parts
+move (`render-shader/tests/hair_skin_eye.rs`, `graph_goldens.rs` and their `testdata`).
+
+**Reports** as the step's: the branch and head, each part done or not with what you found, the fails-before
+evidence, the checks' figures, anything outside your list you touched, the exact GPU command lines if a part
+changes a picture, and a human-day estimate.

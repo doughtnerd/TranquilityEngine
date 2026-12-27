@@ -2772,6 +2772,134 @@ variants without the crossfade and without either stream) and the casters' resol
 (`passes/shader.rs`, whose name enumeration now skips a name whose every `#ifdef` lies inside a `SLOTS`
 conditional) are the ones pinned before; a `FADE` variant's text reads `view.dither` as a `u32`.
 
+### The hair, skin and eye shaders
+
+Task D18′ registers three material shaders (`frame/hairSkinEye.ts`, their WGSL `frame/hairSkinEyeWgsl.ts`; the
+composed declarations are pinned by `native/render/testdata/shaders/hair-skin-eye/`). Their ids are the letters of
+their names, so a content id must not take them.
+
+| | hair | skin | eye |
+|---|---|---|---|
+| id | `0x68616972` | `0x736b696e` | `0x00657965` |
+| keywords | `KW_FLOW_MAP` | `KW_SPECULAR_MAP`, `KW_CURVATURE_MAP` | `KW_IRIS_MAP`, `KW_SCLERA_MAP` |
+| texture slots | 5 flow | 5 specular, 6 curvature | 5 iris, 6 sclera |
+| `shading_params[0]` | primary shift, secondary shift, primary roughness, secondary roughness | shape distance r, g, b (mm), secondary roughness | iris radius (UV), iris depth (mm), pupil scale, cornea index of refraction |
+| `shading_params[1]` | transmission, rim tint r, g, b (linear) | lobe mix, translucency, diffuse shading power, 0 | limbal ring r, g, b (linear), its half width (iris radii) |
+| group 1, binding 9 | none | none | `MycoEyeValues`, 32 bytes: `shape: vec4f`, `ring: vec4f`, the two rows above |
+
+The templates' `Material` does not declare `shading_params`, so the eye, whose geometry half reads the numbers, has
+them in its values block as well. The eye's block is a 256-byte slice of a host buffer of 64.
+
+Without a map its keyword is off and its slot is not read. Hair's rows are always cutouts, and carry
+`SURFACE_FLAGS.HASHED_ALPHA` while the quality tier's anti-aliasing is TAA.
+
+**Refused by the slot's name until CM4**: the lighting slots (`directDiffuse`, `directSpecular`, `irradiance`,
+`finalDiffuse`, the translucency's), so hair's fibre lobes, skin's second lobe and pre-integrated diffuse and the
+eye's caustic; the cornea's coat (`clearcoatNormal`, `clearcoatRadiance`); and skin's profile target, whose
+`irradiance` no `fragment.end` context holds. The three are lit as the built-in surface.
+
+### The reserved variants filled
+
+Task D3′, part B. `GeometryVariant::ALL_BITS` is `0x7fff` and `RESERVED` is bit 15 alone. The mesh kind
+(`kinds/mesh.rs`, the first to) sets them, from the mesh's own row and the material's; no table gains a column.
+
+| Bit | Set for a draw when | What the shader does |
+|---|---|---|
+| `VERTEX_COLOR` | the material's `surface_flags::VERTEX_COLOR`, and colours in the mesh's `streams` or its layout | multiplies them into the base colour and alpha |
+| `UV2` | the mesh's `streams` has the second set | reads location 5 |
+| `TANGENT` | the mesh's `streams` has tangents | reads location 4; with a tangent-space map and vertex normals, the map's texel in the mesh's own frame (`perturb_normal_mesh`: MikkTSpace's, neither vector normalised before the frame is made) in place of the derivative frame |
+| `NORMAL_MAP_OBJECT_SPACE` | the material's flag of that name, with its map bound | the texel is an object-space normal, turned to the world by the instance's normal matrix (`object_space_normal`); no tangent frame, the texel's green as stored |
+| `ALPHA_HASHED` | the material's `HASHED_ALPHA`, with a cutout | the hashed cutout, below |
+
+**A mirrored instance** flips the tangent's w: `world_tangent` multiplies it by the sign of the instance matrix's
+determinant, in the scene templates and both casters. "w the handedness" above means the mesh's in object space and,
+in `SurfaceCtx.tangent`, the world's. The normal is not negated by a mirror, so without the sign a mirrored map's
+green would point the wrong way.
+
+| Location | Name | Under | What it carries |
+|---|---|---|---|
+| 13 | `object_x` | `NORMAL_MAP_OBJECT_SPACE` | the normal matrix's first row, flat |
+| 14 | `object_y` | `NORMAL_MAP_OBJECT_SPACE` | its second (the third is their cross product, `object_x.w` its sign), and in w the crossfade in place of varying 8's own location |
+| 15 | `hashed_position` | `ALPHA_HASHED` | the vertex's object-space position after a kind's vertex hook, before any slot |
+
+These are of the kinds' varyings (from 13 on): **a kind that takes 13 or 14 can have no object-space map, and one
+that takes 15 no hashed cutout.** No kind of today that does is given either.
+
+**The hashed cutout** (Wyman and McGuire, "Hashed Alpha Testing", I3D 2017, the isotropic form; the engine's own
+`render/hashedAlpha.ts` for the blend, the uniform remap and the threshold centred on the material's cutoff). The
+threshold is one of the object-space position alone, on a grid of 2^level cells a unit at the two levels about the
+pixel's width, so it stays on the surface as the view or the object moves. The cell's value is PCG3D's first word
+(Jarzynski and Olano, JCGT 9(3), 2020) in whole numbers, not the paper's sine, so each device gives the same.
+`view.dither` salts the cell: it is 0 without temporal anti-aliasing. The geometry and the colour pass compute it
+with the same statements from the same varying, so they keep the same texels.
+
+**The casters** take it as `HASHED`: bit 11 of `caster_range`'s key (`kinds/mesh.rs` sets it), the sixth of a cascade
+caster's module bits (`caster.rs`, `MODULE_BITS`). Their salt is 0: a light's record holds no dither index, and a map
+kept over frames could not follow one. `CasterTables` holds the column `material_surface_flags`, read for the flag.
+The hybrid never defines `HASHED`, and a set that only `HASHED` reaches is outside the resolver's pinned digests.
+
+### A shader graph's shader (task D6)
+
+`frame/graphShaders.ts` resolves a material of kind `graph` (a shader graph or a shader asset): it compiles the file in
+the core's dialect (`shaderGraph/coreWgsl.ts`), places it in slots (`frame/graphPlacement.ts`), registers it and fills
+the row's own columns. No layout revision: everything goes through what sections 13 and 15 declare.
+
+**The id** is `9 + FNV-1a(model, keywords, code) mod (2^32 − 9)`: the content's, the same from session to session. Two
+files that compile to one code share an id; an edited graph takes another, and none is ever given back (256 a core).
+The owner is `graph_<id in hex>`.
+
+**The values' block** (group 1, binding 9): `struct MycoGraphValues`, declared by the graph's own code under the name
+`uniforms`: every number or vector property the code reads as an `f32`, `vec2f`, `vec3f` or `vec4f`, placed by WGSL's
+rules in the order its uniforms were made, a colour linear with its alpha as written. At most 1,024 bytes; none when the
+graph reads no property. The blocks are in host buffers of 65,536 bytes at offsets of 256, one a material source,
+rewritten in place. A plugin's block at the same binding must not be declared beside it.
+
+**Its textures** take the material's own slots from 4 in the order the code names them, at most six (4 to 9), so slots
+10 and 11 stay a draw's own. Their samplers are the image's import settings, in `textureSamplers`; id 0 binds white.
+
+**Where the code goes** (no other slot is used; each only when the graph gives something for it, `vertex.definitions`
+and `albedoBlock` always):
+
+| Slot | What |
+|---|---|
+| `vertex.definitions` | the block, the textures, both stages' helpers and custom functions, and a `var<private>` for each value a later surface slot reads |
+| `vertex.position` | the vertex offset, added to `pos_local` in the object's space, then the own varyings |
+| `albedoBlock` | the fragment stage's statements; the base colour, alpha and normal; the values the later slots read |
+| `alphaTestCutoff` | the Alpha Clip output, for the rows that test |
+| `fragment.alpha` | the clip of a row that does not test (a blended one), and thin glass's share |
+| `fragment.metallicRoughness` | metalness and roughness |
+| `reflectanceFactors` | the physical specular inputs' F0, and the emission |
+
+The object's position and normal reach the fragment stage in `own0.xyz` and `own1.xyz`. Time and resolution are
+`view.time` and `view.size`; a caster has no `view`, so there the time, the resolution, the camera's position and its
+matrix read 0.
+
+**Refused by name**, the rest drawn: the physical layers and the Refraction output (the layer's task), translucency
+(CM4), and what a target draws with that the frame does not have (its lighting, its opacities, its sprite textures).
+**A node that reads 0**, a named problem: a main-light node (CM4), a 2D light's (D16), the vertex colour in the vertex
+stage. **Not drawn at all** (the default surface): a fog graph (KSL, D12b), more than six textures or 1,024 bytes, and
+code that reads a name of Babylon's shaders (D22).
+
+### The crowds' rows and their bake (task D8c′)
+
+**What the host puts in two columns of table 26** (`frame/crowdRows.ts`), which their comments leave open or say
+otherwise:
+
+- `clips`: the handle of the host buffer that holds the bake (R125). One buffer holds every running archetype's, so
+  every live row has the same handle; a row with another, or with one the host did not give, is counted and not drawn.
+- `meshes[slot]`: not a mesh row's id but the slot's corners (bits 0 to 21) and, for a skinned slot, its palette's
+  joints (from bit 22), so that the plan needs no word of the bake. 0: the slot has none, and an agent on it draws
+  the nearest slot before it that has one.
+
+**The bake** is 32-bit words, offsets in words from its start: a header, the clip table the agents' `clips` index, a
+directory by archetype row, a record a part, and the arrays they point at. Its one definition is
+`render-core/src/crowds/layout.rs` (`BAKE_*`); `shaders/kinds/crowd_records.wgsl` and `frame/crowdBake.ts` repeat it,
+held to it by `tests/crowds_wgsl.rs` and `crowdBake.test.ts`.
+
+**When it is read.** The core copies the buffer into its own when its handle or generation changes, at the setup of the
+frame it is first given in, and plans a frame's draws from the buffers given the frame before. So the host names a new
+buffer in the rows from the frame after it gave it.
+
 ### The clusters' records
 
 Task D8b″ (no revision: the cluster model row's `data`, reserved by revision 11, is enough). A cluster model's
@@ -2877,3 +3005,75 @@ group's page is not in (**wanted**). The frame's upload clears the marks.
   frames (the answer's delay); when there is none, a wanted page is not handed and a warning says so once a budget.
 - The null device runs no kernel: its marks are zeros, read back and answered all the same.
 - In a worker the page-side module has no `cluster_state`: nothing is streamed (W12b).
+
+## 16. An owner's own values and textures (no revision; the registry's record is version 2)
+
+Task D5a (ruling R122). A plugin's contribution, and a registered shader, may declare `uniforms` and 2D `textures`.
+**No binding is new**: the values are a range of the material's block (group 1, binding 9) and the textures some of
+its own slots, so a material's shader and every plugin laid over it share one block and one set of slots. This
+replaces what section 15 says of the converter refusing them, and of `viewValues`: `time` (`f32`) and `size`
+(`vec2f`) are taken, any other refused by name. `{ before }` text stays refused.
+
+**The record** (`registry::record`, `VERSION` 2; a record of version 1 is refused by name). The header is 16 words,
+the first ten as before:
+
+| Word | Meaning |
+|---|---|
+| 10 | the first byte of the owner's values in the block, a multiple of 16; 0 with none |
+| 11 | their bytes, a multiple of 16; refused when it is not what the core lays the declared types out to |
+| 12, 13 | how many values (at most 256), how many textures (at most 8) |
+| 14, 15 | reserved, 0 |
+
+After the code entries: 4 words a value (its name's offset and length; its type, an index into f32, i32, u32, vec2f,
+vec3f, vec4f, vec2i, vec4i, vec4u, mat3x3f, mat4x4f; 0), then 4 words a texture (its name's offset and length; its
+slot, 4 to 11; 0).
+
+**What the composer declares** (`render_shader::own`), in a module that holds code of an owner with either, and in
+no other: `struct plugin_<owner>` with the values in order; one `struct plugin_values` with each such owner's struct
+at its byte; `@group(1) @binding(9) var<uniform> plugin: plugin_values`; and `<owner>_<name>` with
+`<owner>_<name>_sampler` for each texture. Code reads `plugin.<owner>.<name>` (a `-` of the owner is `_`). WGSL lets
+an entry point declare a binding once, hence the one variable: text that declares binding 9, or a taken slot's, by
+hand does not compose with an owner that has it, and is refused by name, as are two owners whose places meet.
+
+**Who gives the places** (`shaderRegistry.ts`): a shader's values are from byte 0 up and its textures from slot 4
+up; a plugin's from byte 1,024 down and from slot 9 down (10 and 11 are the draw's), at its first registration, for
+the core's life. So all the plugins of a core share 1,024 bytes and six slots; one with no room is refused by name.
+
+**Who writes the bytes** (`materialRows.ts`, `materialBlocks.ts`): the material writer alone, one block of 1,024
+bytes a row that has values, carved out of shared uniform buffers of 64, 256, 1,024, … blocks. A resolver fills
+`MaterialColumns.block` and `blockBytes`; a layer of features (`registerMaterialFeatures`) names its `plugin` and
+fills it through `write(source, out)`: `out.set(name, value)`, `out.texture(name, texture, usage, sampler?)`. Where a
+material already has the plugin's place, the plugin is left off that material and the host says so by name.
+`RenderHost.slots.register` refuses a contribution with either: on every material, nothing gives them values.
+
+### The casters of a material with code of its own
+
+Task D5a (ruling R100). The casters' `ATTRIBUTES` (bit 13 of a caster's bits) is filled; `HASHED` and `BLENDED`
+above stay reserved. The mesh kinds (`kinds/mesh.rs`, `caster_range`) set it on a caster whose material row names a
+registered shader or turns a feature on, and give that record the mesh's `TANGENT` and `UV2` streams; a row with
+neither keeps the key, the module and the one vertex buffer it had.
+
+- **What it declares:** `ATTRIBUTES`, and of the mesh `UV` (location 2 without a cutout), `TANGENT` (4), `UV2` (5).
+  Colours are not bound: a caster's contexts have none.
+- **The module key** holds the five bits every caster's text depends on, then, only with `ATTRIBUTES`, that bit,
+  `UV` and the two streams (`caster::module_of`, 9 bits; the local maps' `POINT` and `OVER` follow, 11 in all of
+  the 16 a pass's module key keeps). No recorded key moved: the full key had all of it.
+- **A cutout with code and no base colour texture** is a cutout caster over the white fallback, its row's cutoff
+  and transform bound, so a surface slot can cut it.
+- **`SHADOW_MOVES`** with code of its own casts (it was left to the host); without, it still does not.
+
+**Not cut or moved in a shadow:** an opaque surface's `discard` (only a cutout has the surface slots); a cutout on
+a mesh with no UV set; anything that reads `view` (time) or `inst_st`, which a caster does not have: such code goes
+inside `#ifdef TEMPLATE_GEOMETRY` / `TEMPLATE_COLOUR`, and a time a shadow must follow is a value of the owner's
+block. Such a block's write does not mark a kept shadow map for drawing; `SHADOW_MOVES` does.
+
+### A lightmapped batch's inputs
+
+Task D5a (ruling R99). A `Batch` with `batch_flags::LIGHTMAP` names a live `Lightmap` row (table 31) in
+`Batch.lightmap`; the mesh kinds bind that row's textures as the draw's own (`Tables::lightmap_textures`): slot **10**
+the RGBD light, slot **11** the direction, with `lightmap_flags::DIRECTIONAL` alone. Handle 0 there is an atlas still
+loading: the white fallback is bound, since a draw that names a texture not whole is left out. The instance's
+rectangle is `VertexCtx.inst_st` and the second UV set `VertexCtx.uv2` (`uv` until a view draw brings the `UV2`
+stream). The host sends an atlas with the PNG's top row first (v 0), linear, one level, its bytes unpremultiplied
+(`frame/lightmapRows.ts`). Nothing reads them until the decode (CM4), which has to fetch at level 0 inside the
+chart itself: the slots' sampler is the material row's, not the atlas's (`POINT`, clamp).

@@ -1,7 +1,7 @@
 /**
  * @internal The port through which a material kind the core frame's material rows do not resolve themselves delivers
  * its resolver (task D21′, `docs/design/0827-render-core/core-frame.md` §5's row D21′): the shader graph and shader
- * assets (D6), plugin shader contributions (D5a), hair, skin, eye and subsurface (D18′). Each registers once with
+ * assets (D6), plugin shader contributions (D5a), hair, skin and eye (D18′). Each registers once with
  * {@link registerMaterialResolver}; the material writer (`materialRows.ts`) asks it, and no later task edits that file.
  *
  * **The contract.**
@@ -45,10 +45,22 @@
  *    a bit is left out, warned once by the registry) and its `keywords` in the row's `keywords` (each the bit the
  *    row's registered shader gives the keyword; a keyword the row's shader does not have is no keyword of that
  *    material and turns nothing on, as a material's keyword its shader does not declare does nothing).
- * 3. A layer only turns bits on: it never clears what the resolver set, and changes no other column. A row no layer
- *    claims holds exactly what its resolver wrote.
+ * 3. A layer turns bits on and fills its plugin's own values and textures (point 5): it never clears what the resolver
+ *    set, and changes no other column. A row no layer claims holds exactly what its resolver wrote.
  * 4. Its `version`, when present, moves when what it claims may have changed: every row is written again, as when a
  *    layer is registered or removed. Nothing a frame.
+ * 5. **Its plugin's code, values and textures** (task D5a). A layer that names a `plugin` (a `SlotContribution`) needs
+ *    register nothing itself: the writer registers it with each core at the first row it is laid over
+ *    (`ShaderRegistry.pluginPlace`), turns its code on in the claimed rows (and the contribution's own `features`),
+ *    and calls the layer's `write` with the row's `out`, which holds the plugin's range of the material's block, all
+ *    zero, and its texture slots, all white. A value is set by the name the contribution declares it under; a texture
+ *    is taken as a resolver takes one (held by the row, read by its image, 0 and written again until it is there).
+ * 6. **One block a row**, whose bytes and buffers are the writer's: a resolver whose shader has values writes them
+ *    into `out.block` from byte 0 and says how many in `out.blockBytes`, and a plugin's are laid after them, at its
+ *    own place. Where a plugin finds its place taken (the material's values reach into it, a texture of the
+ *    material's is in its slot, the material keeps its values in a buffer of its own, or its shader's text declares
+ *    the binding by hand) **the plugin is left off that material**, warned once by name, and the material draws
+ *    without it.
  *
  * Imports nothing of Babylon and nothing under `render/babylon/` (`src/engine/tests/coreFramePath.test.ts`).
  */
@@ -56,6 +68,7 @@ import type { MaterialSettings } from "../../../scene/material";
 import type { SurfaceInfo, TextureInfo } from "../../../scene/models";
 import type { GraphValue } from "../../../scene/shaderGraph";
 import type { TextureUsage } from "../../feature/services";
+import type { SlotContribution } from "../../feature/slots";
 import type { MaterialPropertyValue } from "../../meshRenderer";
 import type { CoreHost } from "../CoreHost";
 import type { MaterialSurface } from "../MeshWriter";
@@ -124,9 +137,19 @@ export interface MaterialColumns extends MaterialSurface {
   /** The frame's features the material turns on (revision 12's `features`; task D5a): 64 bits, the low word first; zero unless set. */
   readonly features: Uint32Array;
   /**
-   * Where the material's own values are (revision 12's `values`; reserved for task D6, the first with such a block):
-   * a host buffer's handle, the byte offset of this material's block, its bytes, and a word that stays zero. Zero
-   * unless set.
+   * The material's own values (task D5a): `MATERIAL_BLOCK_BYTES` bytes, zero unless set, whose first
+   * {@link blockBytes} a resolver filled from byte 0, as `uniformLayout` lays its shader's `uniforms` out
+   * (little-endian). The writer keeps them on the core's device and names them in `values`: a resolver that has no
+   * reason for a buffer of its own writes here.
+   */
+  readonly block: Uint8Array;
+  /** How many bytes of {@link block} hold the shader's values: its layout's `bytes`; 0 unless set. */
+  blockBytes: number;
+  /**
+   * Where the material's own values are (revision 12's `values`): a host buffer's handle, the byte offset of this
+   * material's block, its bytes, and a word that stays zero. Zero unless set, and the writer's when there is a
+   * {@link block}. A resolver sets it only to keep the values in a buffer of its own (shared by many rows, written by
+   * the GPU): `block` is then not read, and no plugin with values is laid over the row.
    */
   readonly values: Uint32Array;
   /**
@@ -165,7 +188,18 @@ export interface MaterialResolver {
   write(source: MaterialSource, surface: SurfaceInfo, out: MaterialColumns, textures: MaterialResolverTextures, host: CoreHost): boolean;
 }
 
-/** Features and keywords laid over the materials it claims, whoever resolves them (see the header). */
+/** A plugin's own values and textures in the row being written (see the header, layers' point 5). Used during `write` only. */
+export interface PluginColumns {
+  /** Sets the value the contribution declares as `name`: a number, or its type's numbers in order. A name or a value that does not fit is left out, warned once. */
+  set(name: string, value: number | ArrayLike<number>): void;
+  /**
+   * Puts `texture`, read as `usage` with `sampler` (`MATERIAL_SAMPLER` bits; 0: repeated, linear, with mips), in the
+   * slot of the texture the contribution declares as `name`, held by the row. Its `TextureId`, 0 while it has none.
+   */
+  texture(name: string, texture: MaterialTextureRef, usage: TextureUsage, sampler?: number): number;
+}
+
+/** Features, keywords and a plugin's code laid over the materials it claims, whoever resolves them (see the header). */
 export interface MaterialFeatures {
   /** For messages: the task or plugin it comes from. */
   readonly name: string;
@@ -177,6 +211,10 @@ export interface MaterialFeatures {
   readonly features?: readonly string[];
   /** The keywords turned on in those rows, by name (`KW_*`): each in the rows whose registered shader has it. */
   readonly keywords?: readonly string[];
+  /** The plugin whose code the rows it claims draw with (point 5): the same object from one read to the next. */
+  readonly plugin?: SlotContribution;
+  /** Fills `plugin`'s values and takes its textures for a row drawn with `source` (point 5); all zero and white without it. */
+  write?(source: MaterialSource, out: PluginColumns): void;
 }
 
 const resolvers: MaterialResolver[] = [];

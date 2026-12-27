@@ -1,7 +1,7 @@
 /**
  * @internal The World's scan for what the core frame cannot draw yet (ADR 0834 decision 2; `core-frame.md` §2; task F2):
  * the things a World holds that no render feature owns (the engine's own components: lights and their shadows, the
- * environment, fog, probes, lens flares, post-processing, cameras drawing into textures, crowds), how Babylon's path
+ * environment, fog, probes, lens flares, post-processing, cameras drawing into textures), how Babylon's path
  * lights what the core lights with one sun (the studio room, more directional lights, light layers, lightmaps), what a
  * drawn renderer asks for that the World's rows do not read (vertex colours, material overrides and variants), and the
  * passes the quality tier and the main view's post-processing ask for. Each one found is said once through the surface's
@@ -25,7 +25,6 @@ import type { QualityTier } from "../../../core/graphics";
 import type { World } from "../../../core/World";
 import { Camera } from "../../camera";
 import { Environment, Fog, FogVolume, IndoorFog, LensFlare, Light, ParticleSystem, PlanarReflectionProbe, PostProcessing, ReflectionProbe } from "../../components";
-import { crowdFramesOf } from "../../crowds/frames";
 import { FILM_GRAIN_DEFAULT_INTENSITY } from "../../filmGrain";
 import { Graphics } from "../../Graphics";
 import { addPlannedPasses, clearPlannedPasses, noPlannedPasses, type PostSettings } from "../../postEffects";
@@ -57,8 +56,6 @@ const KEYS = [
   "depthOfField",
   "motionBlur",
   "renderTextures",
-  "crowds",
-  "vertexColours",
   "studioLight",
   "extraDirectionalLights",
   "lightmaps",
@@ -201,17 +198,12 @@ export class WorldScan {
     if (any(world, ReflectionProbe)) this.say("reflectionProbes");
     if (any(world, PlanarReflectionProbe) && Graphics.tier.planarReflections > 0) this.say("planarReflections");
     if (any(world, LensFlare)) this.say("lensFlares");
-    if (crowdFramesOf(world).list.length > 0) this.say("crowds");
     if (Graphics.tier.halfResParticles && any(world, ParticleSystem)) this.say("halfResParticles");
   }
 
   /**
    * What the drawn renderers (active and enabled, their model loaded: what `worldRows.ts` draws) ask for that the core
    * does not draw, in one walk that ends once each of its keys is said or cannot be:
-   * - `vertexColours`: a model mesh whose vertex colours the material asks for: the mesh has a colour stream
-   *   (`MeshData.colors`, which `render/babylon/modelVertices.ts` uploads when it holds RGBA for every vertex) and a
-   *   surface that uses it (`SurfaceInfo.vertexColors`, which `materialRows.ts` writes as `SURFACE_FLAGS.VERTEX_COLOR`).
-   *   `meshBytes.ts` sends the core no colour stream.
    * - `materialVariants`: a `variant`, which changes the model's own materials on Babylon's path (`modelMaterials.ts`)
    *   and is not read by `worldRows.ts`.
    * - `lightmaps`: a renderer drawn with a lightmap (`WorldLightmaps.slotsOf`, as `render/babylon/meshes.ts` asks it):
@@ -228,7 +220,7 @@ export class WorldScan {
     const said = this.said;
     const studio = this.studio && !said.hasSaid("studioLight");
     const mask = said.hasSaid("lightLayers") ? ALL_LAYERS : this.lightMask;
-    if (!studio && mask === ALL_LAYERS && said.hasSaid("vertexColours") && said.hasSaid("materialVariants") && said.hasSaid("lightmaps") && said.hasSaid("clusters") && said.hasSaid("impostors") && said.hasSaid("morphTargets")) return;
+    if (!studio && mask === ALL_LAYERS && said.hasSaid("materialVariants") && said.hasSaid("lightmaps") && said.hasSaid("clusters") && said.hasSaid("impostors") && said.hasSaid("morphTargets")) return;
     const renderers = world._componentsOfType(MeshRenderer);
     const layers = world.layers;
     let lightmaps: WorldLightmaps | null = null;
@@ -261,15 +253,6 @@ export class WorldScan {
           if (morphs !== undefined && morphs.length > 0) this.say("morphTargets");
           if (surfaces.length === 0) lit = true; // the default slot: the default lit material
           for (let s = 0; s < surfaces.length; s++) if (!surfaces[s]!.unlit) lit = true;
-          if (said.hasSaid("vertexColours")) continue;
-          const colors = mesh.data.colors;
-          if (!colors || colors.length < (mesh.data.positions.length / 3) * 4) continue;
-          for (let s = 0; s < surfaces.length; s++) {
-            if (surfaces[s]!.vertexColors) {
-              this.say("vertexColours");
-              break;
-            }
-          }
         }
         if (lit && studio) this.say("studioLight");
       }

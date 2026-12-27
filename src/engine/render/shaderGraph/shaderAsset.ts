@@ -27,8 +27,8 @@
  * normal `(0, 0, 1)` (tangent space). Colour properties arrive linear. Keywords are `#ifdef KW_NAME`.
  */
 import type { ShaderAsset } from "../../scene/shaderAsset";
-import { hash, PROPERTY_UNIFORM, SHARED_UNIFORMS, type CompiledShaderGraph, type CompiledUniform } from "./compile";
-import { textureDeclarationsWgsl } from "./wgsl";
+import { DEFAULT_DIALECT, hash, PROPERTY_UNIFORM, SHARED_UNIFORMS, type CompiledShaderGraph, type CompiledUniform } from "./compile";
+import type { SurfaceDialect } from "./surfaceDialect";
 import { writeSurfaceAuthoring } from "../../scene/surfaceSettings";
 
 /** A threshold as a float literal both languages read (GLSL needs the point: `1` is an int there). */
@@ -69,9 +69,10 @@ const stripComments = (code: string) => code.replace(/\/\*[\s\S]*?\*\//g, "").re
 
 /**
  * A shader asset compiled for the material plugin: `sources` holds the code of each language present.
- * Problems (no code, no `surface` function) are reported, never thrown: the asset then draws plain.
+ * Problems (no code, no `surface` function) are reported, never thrown: the asset then draws plain. The WGSL half is
+ * declared for `dialect`'s renderer (Babylon's when left out).
  */
-export function compileShaderAsset(shader: ShaderAsset, sources: ShaderAssetSources, dependencies: string[] = []): CompiledShaderGraph {
+export function compileShaderAsset(shader: ShaderAsset, sources: ShaderAssetSources, dependencies: string[] = [], dialect: SurfaceDialect = DEFAULT_DIALECT): CompiledShaderGraph {
   const problems: string[] = [];
   const uniforms: CompiledUniform[] = shader.properties.map((p) => ({ name: p.name, type: PROPERTY_UNIFORM[p.type], property: p.name, propertyType: p.type, value: p.value }));
   const textures = uniforms.filter((u) => u.type === "sampler2D").map((u) => u.name);
@@ -90,21 +91,20 @@ export function compileShaderAsset(shader: ShaderAsset, sources: ShaderAssetSour
   // --- WGSL -------------------------------------------------------------------------------------------
   const hasVertexW = !!sources.wgsl && defines(wgslCode, "vertexOffset", true);
   const normalW = !!sources.wgsl && lit && usesNormal(wgslCode);
-  const texDeclW = textures.flatMap(textureDeclarationsWgsl);
-  const varyingW = "varying vMycoUv: vec2f;";
   const okW = !!sources.wgsl && defines(wgslCode, "surface", true);
+  const declared = dialect.asset({ keywords: shader.keywords, uniforms, structs: STRUCTS_WGSL, code: wgslCode, surface: okW, vertexOffset: hasVertexW });
   const vertexW: CompiledShaderGraph["vertex"] = {
-    declarations: ["// Myco shader asset", STRUCTS_WGSL, varyingW, ...(hasVertexW ? [...texDeclW, wgslCode] : [])].join("\n"),
-    body: hasVertexW ? `let mycoOffset: vec3f = vertexOffset(MycoVertex(mycoVPos, mycoVNormal, mycoVUv, uniforms.${SHARED_UNIFORMS.time}));` : "",
+    declarations: declared.vertex,
+    body: hasVertexW ? `let mycoOffset: vec3f = vertexOffset(MycoVertex(${dialect.assetVertex}));` : "",
     offset: hasVertexW ? "mycoOffset" : null,
-    varyings: "vertexOutputs.vMycoUv = mycoVUv;",
+    varyings: declared.varyings,
   };
   const fragmentW: CompiledShaderGraph["fragment"] = {
-    declarations: ["// Myco shader asset", STRUCTS_WGSL, varyingW, ...texDeclW, okW ? wgslCode : ""].join("\n"),
+    declarations: declared.fragment,
     body: okW
       ? [
           `var ${S}: MycoSurface = MycoSurface(vec3f(1.0), 1.0, 0.0, 0.5, vec3f(0.0), vec3f(0.0, 0.0, 1.0));`,
-          `surface(MycoSurfaceInput(fragmentInputs.vMycoUv, fragmentInputs.vPositionW, normalize(fragmentInputs.vNormalW), normalize(scene.vEyePosition.xyz - fragmentInputs.vPositionW), uniforms.${SHARED_UNIFORMS.time}), &${S});`,
+          `${dialect.assetCall}(MycoSurfaceInput(${dialect.assetSurface}), &${S});`,
         ].join("\n")
       : `var ${S}_unused: f32 = 0.0;`,
     baseColor: okW ? `${S}.baseColor` : "vec3f(1.0)",

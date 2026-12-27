@@ -28,6 +28,9 @@
 //!    `if (gbuffer.shading_model == …)`: only a lighting slot can ask (its contexts hold the G-buffer's).
 //!    A contribution's own text is resolved with the same defines first (a line a conditional cuts stays as an empty
 //!    line, so its line numbers hold).
+//! 3. The declarations of the values and textures the owners of that code bring ([`Own`], `crate::own`): one block
+//!    for all of them, each at its own offset, and their textures at their own slots. The module `composer/own` in the
+//!    line map. An owner none of whose code the key places declares nothing.
 //!
 //! **A variant with code** (seam S0h) is composed with the defines [`SLOTS`] (the key selects code), and
 //! [`SLOTS_VERTEX`], [`SLOTS_SURFACE`], [`SLOTS_LIGHTING`] (it selects code for a slot with that context): a template
@@ -70,6 +73,7 @@ use crate::context::{
 use crate::fill::{check_contributions, fill_guarded, rule, Contribution, FillError, SlotKind};
 use crate::key::ShaderKey;
 use crate::kind::Hooks;
+use crate::own::{self, Own, OwnError};
 use crate::placed::{has_marker, placed};
 use crate::text::{fnv1a64, fnv1a64_extend};
 use crate::{colour, geometry};
@@ -182,6 +186,10 @@ pub struct Code<'a> {
     pub contribution: Contribution<'a>,
     /// The shading models it is for ([`model_bit`]s); 0: every model.
     pub models: u8,
+    /// The values and textures its owner brings (`crate::own`), which its text reads as `plugin.<owner>` and
+    /// `<owner>_<name>`: the same for all of an owner's code. [`Own::NONE`] when there are none, and for a shader
+    /// whose own text declares its bindings (which no plugin with values can then share).
+    pub own: Own<'a>,
 }
 
 impl<'a> Code<'a> {
@@ -190,6 +198,7 @@ impl<'a> Code<'a> {
         Code {
             contribution,
             models: 0,
+            own: Own::NONE,
         }
     }
 
@@ -198,7 +207,13 @@ impl<'a> Code<'a> {
         Code {
             contribution,
             models,
+            own: Own::NONE,
         }
+    }
+
+    /// The same code, of an owner that brings `own`.
+    pub const fn bringing(self, own: Own<'a>) -> Self {
+        Code { own, ..self }
     }
 }
 
@@ -282,6 +297,8 @@ pub enum FrameError {
     /// Code for some shading models only, outside a lighting slot, in a variant that shades several: there is no
     /// G-buffer to read the pixel's model from.
     ModelOutsideLighting { owner: String, slot: String },
+    /// The values and textures of the owners the key selects cannot be declared together.
+    Own(OwnError),
     Fill(FillError),
     Compose(ComposeError),
 }
@@ -319,6 +336,7 @@ impl core::fmt::Display for FrameError {
                 f,
                 "{owner} in `{slot}`: code for some shading models only, in a variant that shades several, must be in a lighting slot"
             ),
+            FrameError::Own(e) => write!(f, "{e}"),
             FrameError::Fill(e) => write!(f, "{e}"),
             FrameError::Compose(e) => write!(f, "{e}"),
         }
@@ -394,6 +412,9 @@ impl Includes for FrameIncludes<'_> {
         }
     }
 }
+
+/// The module the owners' declarations are of, in the line map.
+const OWN_MODULE: &str = "composer/own";
 
 impl Shaders<'static> {
     /// Nothing registered: the built-in shaders alone, no feature, no plugin.
@@ -495,6 +516,17 @@ impl<'a> Shaders<'a> {
             }
             hash = fnv1a64_extend(hash, &[guard]);
             hash = fnv1a64_extend(hash, &c.layer.to_le_bytes());
+            if !code.own.is_empty() {
+                let own = &code.own;
+                hash = fnv1a64_extend(hash, &own.offset.to_le_bytes());
+                let fields = own.fields.iter().map(|field| (field.name, field.ty as u32));
+                let textures = own.textures.iter().map(|texture| (texture.name, texture.slot));
+                for (name, number) in fields.chain(textures) {
+                    hash = fnv1a64_extend(hash, name.as_bytes());
+                    hash = fnv1a64_extend(hash, &[0]);
+                    hash = fnv1a64_extend(hash, &number.to_le_bytes());
+                }
+            }
             Ok(())
         });
         let plain = key.shader == 0 && key.features[WORD_KEYWORDS..] == [0; 3] && !any;
@@ -679,7 +711,22 @@ impl<'a> Shaders<'a> {
             .collect();
         check_contributions(&contributions).map_err(FrameError::Fill)?;
         let guard_refs: Vec<Option<&str>> = guards.iter().map(|g| g.as_deref()).collect();
-        let lines = fill_guarded(&composed, &contributions, &guard_refs);
+        let mut lines = fill_guarded(&composed, &contributions, &guard_refs);
+        // what the owners bring, each once
+        let mut owners: Vec<(&str, Own<'_>)> = Vec::new();
+        for (code, _) in &codes {
+            let owner = code.contribution.owner;
+            if !code.own.is_empty() && !owners.contains(&(owner, code.own)) {
+                owners.push((owner, code.own));
+            }
+        }
+        let declared = own::declare(&owners, &contributions).map_err(FrameError::Own)?;
+        if !declared.is_empty() {
+            let module = lines.module(OWN_MODULE);
+            for (at, line) in declared.lines().enumerate() {
+                lines.emit(module, at as u32 + 1, line);
+            }
+        }
         Ok(Module {
             hash: fnv1a64(lines.text.as_bytes()),
             text: lines.text,

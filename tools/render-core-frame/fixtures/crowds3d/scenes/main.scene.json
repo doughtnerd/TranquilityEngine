@@ -149,8 +149,8 @@
           "data": {
             "set": "asset:crowd/walkers.crowdset.json",
             "lanes": "asset:crowd/lanes.crowdlanes.json",
-            "capacity": 40,
-            "seed": 7,
+            "capacity": 48,
+            "seed": 39,
             "density": 1,
             "range": 64,
             "heroPrefab": ""

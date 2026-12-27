@@ -30,6 +30,7 @@ use render_shader::frame::{
 use render_shader::geometry::GeometryVariant;
 use render_shader::key::ShaderKey;
 use render_shader::kind::Hooks;
+use render_shader::own::{self as own_values, Field, Own, OwnTexture, VALUE_TYPES};
 use render_shader::{placed, Define};
 use render_device::{
     buffer_usage, shader_stage, BindGroupLayoutEntry, BindingResource, BindingType, Device,
@@ -111,27 +112,39 @@ impl Write for Refusals {
 /// The record a shader or a plugin is registered from ([`Registry::register`]): little-endian `u32` words, then the
 /// text its offsets name (bytes from the record's start, UTF-8), in the manner of the host passes' record
 /// (`render_abi::tables::pass_record`). A header of [`HEADER_WORDS`](record::HEADER_WORDS), then
-/// [`KEYWORD_WORDS`](record::KEYWORD_WORDS) a keyword, then [`ENTRY_WORDS`](record::ENTRY_WORDS) a code entry.
+/// [`KEYWORD_WORDS`](record::KEYWORD_WORDS) a keyword, then [`ENTRY_WORDS`](record::ENTRY_WORDS) a code entry, then
+/// [`FIELD_WORDS`](record::FIELD_WORDS) a value and [`TEXTURE_WORDS`](record::TEXTURE_WORDS) a texture of the
+/// owner's own.
 ///
 /// **It is the boundary's, not the layout's** (no layout revision): its first word is its own version, a record of
 /// another version is refused by name, and the host's writer (`src/engine/render/core/frame/shaderRegistry.ts`)
 /// holds the same numbers, checked by registering through the built module.
 pub mod record {
-    /// The record's version: its word 0.
-    pub const VERSION: u32 = 1;
+    /// The record's version: its word 0. 2 (task D5a): the header is 16 words, and an owner's values and textures
+    /// follow the code entries.
+    pub const VERSION: u32 = 2;
     /// What the record registers ([`word::KIND`]).
     pub const KIND_SHADER: u32 = 0;
     pub const KIND_PLUGIN: u32 = 1;
     /// Words of the header.
-    pub const HEADER_WORDS: u32 = 12;
+    pub const HEADER_WORDS: u32 = 16;
     /// Words of each keyword after the header: its name's offset and length.
     pub const KEYWORD_WORDS: u32 = 2;
     /// Words of each code entry after the keywords.
     pub const ENTRY_WORDS: u32 = 12;
+    /// Words of each value after the code entries: its name's offset and length, its type
+    /// (`render_shader::own::VALUE_TYPES`' index), one reserved.
+    pub const FIELD_WORDS: u32 = 4;
+    /// Words of each texture after the values: its name's offset and length, its slot of the material's own (4 to
+    /// 11), one reserved.
+    pub const TEXTURE_WORDS: u32 = 4;
     /// The most keywords a shader has (the key's keyword word), code entries a record has, and bytes a record is.
     pub const KEYWORDS_MOST: u32 = 64;
     pub const ENTRIES_MOST: u32 = 64;
     pub const BYTES_MOST: u32 = 1 << 20;
+    /// The most values an owner has (the block's 1,024 bytes of `f32`), and textures (a material's own slots).
+    pub const FIELDS_MOST: u32 = 256;
+    pub const TEXTURES_MOST: u32 = 8;
 
     /// The header's words.
     pub mod word {
@@ -152,6 +165,27 @@ pub mod record {
         pub const OWNER_LEN: u32 = 7;
         pub const KEYWORDS: u32 = 8;
         pub const ENTRIES: u32 = 9;
+        /// Where the owner's values are in the material's block: the byte offset (a multiple of 16), and the bytes
+        /// its values take, which must be what `render_shader::own::layout` gives them. 0 and 0: none.
+        pub const VALUES: u32 = 10;
+        pub const VALUES_BYTES: u32 = 11;
+        /// How many values and textures of its own follow the code entries. 14 and 15 are reserved.
+        pub const FIELDS: u32 = 12;
+        pub const TEXTURES: u32 = 13;
+    }
+
+    /// A value's words.
+    pub mod field_word {
+        pub const NAME: u32 = 0;
+        pub const NAME_LEN: u32 = 1;
+        pub const TYPE: u32 = 2;
+    }
+
+    /// A texture's words.
+    pub mod texture_word {
+        pub const NAME: u32 = 0;
+        pub const NAME_LEN: u32 = 1;
+        pub const SLOT: u32 = 2;
     }
 
     /// A code entry's words.
@@ -193,6 +227,11 @@ struct Owned {
     /// Each entry's `reads`: held for the code's views of them, read through those.
     #[allow(dead_code)]
     reads: Box<[Box<[&'static str]>]>,
+    /// The values and textures the owner brings: held for the code's views of them, as `reads` is.
+    #[allow(dead_code)]
+    fields: Box<[Field<'static>]>,
+    #[allow(dead_code)]
+    textures: Box<[OwnTexture<'static>]>,
     code: Box<[Code<'static>]>,
 }
 
@@ -281,8 +320,10 @@ impl Registry {
     /// than the key's word has bits; a slot the contract does not have; a slot no template has a point for yet
     /// (a lighting slot until CM4, a layer's until its task); and code that does not compose into the frame's four
     /// templates (a context field a slot does not have, an owner twice in a slot, model code outside a lighting
-    /// slot). Whether the WGSL compiles is the device's to say, when a pipeline of it is made: a key whose module
-    /// the device refuses has no pipeline and is counted with the failed.
+    /// slot); and values or textures of its own with no place in a material (`render_shader::own::check`). Whether
+    /// two owners' places meet is asked when a key selects both: such a key has no pipeline. Whether the WGSL
+    /// compiles is the device's to say, when a pipeline of it is made: a key whose module the device refuses has no
+    /// pipeline and is counted with the failed.
     pub fn register(&mut self, kind: u32, record: &[u8]) -> bool {
         match self.registered(kind, record) {
             Ok(()) => true,
@@ -294,7 +335,7 @@ impl Registry {
     }
 
     fn registered(&mut self, kind: u32, bytes: &[u8]) -> Result<(), String> {
-        use record::{entry_word, word};
+        use record::{entry_word, field_word, texture_word, word};
         let what = if kind == record::KIND_SHADER { "shader" } else { "plugin" };
         let short = || format!("a {what}'s record is cut short or names text outside itself");
         if bytes.len() > record::BYTES_MOST as usize {
@@ -326,6 +367,15 @@ impl Registry {
                 "{named} has {keyword_count} keywords and {entry_count} code entries (at most {} and {})",
                 record::KEYWORDS_MOST,
                 record::ENTRIES_MOST
+            ));
+        }
+        let field_count = header(word::FIELDS)?;
+        let texture_count = header(word::TEXTURES)?;
+        if field_count > record::FIELDS_MOST || texture_count > record::TEXTURES_MOST {
+            return Err(format!(
+                "{named} has {field_count} values and {texture_count} textures of its own (at most {} and {})",
+                record::FIELDS_MOST,
+                record::TEXTURES_MOST
             ));
         }
         let model = match ShadingModel::from_id(header(word::MODEL)?) {
@@ -430,6 +480,44 @@ impl Registry {
             reads.push(fields.into_boxed_slice());
             code.push((slot, wgsl, source, models as u8, entry(entry_word::LAYER)?, entry(entry_word::LINE)?));
         }
+        // the values and textures the owner brings
+        let fields_at = record::HEADER_WORDS + keyword_count * record::KEYWORD_WORDS + entry_count * record::ENTRY_WORDS;
+        let mut fields = Vec::with_capacity(field_count as usize);
+        for at in 0..field_count {
+            let base = fields_at + at * record::FIELD_WORDS;
+            let field = text_at(bytes, header(base + field_word::NAME)?, header(base + field_word::NAME_LEN)?)
+                .ok_or_else(short)?;
+            let ty = header(base + field_word::TYPE)?;
+            let Some(&ty) = VALUE_TYPES.get(ty as usize) else {
+                return Err(format!("{named}'s value `{field}` is of type {ty}, which is none"));
+            };
+            // SAFETY: as above.
+            fields.push(Field { name: unsafe { kept(field) }, ty });
+        }
+        let mut textures = Vec::with_capacity(texture_count as usize);
+        for at in 0..texture_count {
+            let base = fields_at + field_count * record::FIELD_WORDS + at * record::TEXTURE_WORDS;
+            let texture = text_at(bytes, header(base + texture_word::NAME)?, header(base + texture_word::NAME_LEN)?)
+                .ok_or_else(short)?;
+            // SAFETY: as above.
+            textures.push(OwnTexture { name: unsafe { kept(texture) }, slot: header(base + texture_word::SLOT)? });
+        }
+        let fields = fields.into_boxed_slice();
+        let textures = textures.into_boxed_slice();
+        let own = Own {
+            offset: header(word::VALUES)?,
+            // SAFETY: the slices are in boxes kept with the bytes.
+            fields: unsafe { &*(&*fields as *const [Field<'static>]) },
+            textures: unsafe { &*(&*textures as *const [OwnTexture<'static>]) },
+        };
+        own_values::check(owner, &own).map_err(|error| format!("{named} is not registered: {error}"))?;
+        if own.bytes() != header(word::VALUES_BYTES)? {
+            return Err(format!(
+                "{named}'s record gives its values {} bytes: they take {}",
+                header(word::VALUES_BYTES)?,
+                own.bytes()
+            ));
+        }
         let reads = reads.into_boxed_slice();
         let code: Box<[Code<'static>]> = code
             .into_iter()
@@ -448,6 +536,7 @@ impl Registry {
                         line: line.max(1),
                     },
                     models,
+                    own,
                 }
             })
             .collect();
@@ -455,6 +544,8 @@ impl Registry {
             bytes: held,
             keywords: keywords.into_boxed_slice(),
             reads,
+            fields,
+            textures,
             code,
         };
         // SAFETY: the slices are in boxes of `owned`, kept below (or dropped with their views when refused).
