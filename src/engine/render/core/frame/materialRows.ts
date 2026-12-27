@@ -1068,7 +1068,7 @@ class MaterialRows implements RowWriter, MaterialRuns {
     if (bytes !== 0 && out.blockBytes > place.offset) return `the material's own values take ${out.blockBytes} bytes, and the plugin's begin at byte ${place.offset}`;
     for (const slot of place.slots.values()) if (this.taking[slot] !== null) return `the material has a texture of its own in slot ${slot}, the plugin's`;
     if (this.shaders.declares(out.shader, place)) return "its shader's text declares by hand a binding the plugin's place needs (declare the shader's `uniforms` and `textures` instead)";
-    return null;
+    return this.shaders.ownTaken(out.shader, out.features[0]!, out.features[1]!, out.shadingModel, place);
   }
 
   private sayOnce(message: string): void {

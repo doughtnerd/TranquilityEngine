@@ -6,9 +6,9 @@
 
 mod common;
 
-use render_shader::context::{uses_own_varyings, OWN_VARYINGS, SURFACE, VERTEX};
+use render_shader::context::{uses_own_varyings, writes_own_varying, ShadingModel, OWN_VARYINGS, SURFACE, VERTEX};
 use render_shader::fill::Contribution;
-use render_shader::frame::{Code, Plugin, Request, Shaders, Template, CASTER, COLOUR, GEOMETRY, LOCAL_CASTER};
+use render_shader::frame::{Code, Plugin, Request, Shader, Shaders, Template, CASTER, COLOUR, GEOMETRY, LOCAL_CASTER};
 use render_shader::geometry::{varying, GeometryVariant};
 use render_shader::key::ShaderKey;
 use render_shader::kind::Hooks;
@@ -176,6 +176,56 @@ fn every_template_takes_the_second_half_and_the_varyings_ride_their_locations() 
         }
     }
     assert_eq!(texts, 2 * (2 * 7 + CASTER_SETS.len() + LOCAL_SETS.len()));
+}
+
+#[test]
+fn an_own_varying_is_written_by_an_assignment_or_an_address_and_not_by_a_read() {
+    for (text, lanes) in [
+        ("vertex.own0 = vec4f(1.0);", [true, false]),
+        ("(*vertex).own1.xy *= 2.0;", [false, true]),
+        ("vertex . own0 [ 1 ]\n    = 1.0;", [true, false]),
+        ("vertex.own1.w /* one */ += 1.0;", [false, true]),
+        ("pack(&vertex.own0, &(*vertex).own1);", [true, true]),
+        ("let a = vertex.own0;\nvertex.own1 = a;", [false, true]),
+        ("let a = vertex.own0.x == 1.0 && vertex.own1.x <= 2.0 || vertex.own0.y != 0.0;", [false, false]),
+        ("// vertex.own0 = vec4f(1.0);\n/* vertex.own1 = vec4f(1.0); */", [false, false]),
+        ("vertex.own01 = 1.0; own0 = 1.0; vertex.uv = vertex.own1.xy / vertex.own0.xy;", [false, false]),
+    ] {
+        assert_eq!([0, 1].map(|lane| writes_own_varying(text, lane)), lanes, "{text}");
+    }
+}
+
+/// `own0` and `own1` are one value each in a module: two owners that write one are refused, both named.
+#[test]
+fn an_own_varying_has_one_writer_in_a_module() {
+    const GRAPH: [Code<'static>; 2] = [
+        Code::new(Contribution::new("graph", "vertex.position", "vertex.own0 = vec4f(vertex.pos_local, 1.0);", &[])),
+        Code::new(Contribution::new("graph", "fragment.begin", "surface.alpha *= surface.own0.x;", &[])),
+    ];
+    let ask = |template: &Template<'_>, plugin: Code<'static>| {
+        let shader = Shader { id: 9, name: "graphs/graph", model: ShadingModel::Default, keywords: &[], code: &GRAPH };
+        let code = [plugin];
+        let shaders = Shaders { shaders: &[shader], features: &[], plugins: &[Plugin { feature: None, code: &code }] };
+        shaders
+            .compose(&Request { template, defines: &[], hooks: &Hooks::NONE, key: &ShaderKey::new(9) })
+            .map(|module| module.into_text())
+            .map_err(|error| error.to_string())
+    };
+    let plugin = |slot, text| Code::new(Contribution::new("gust", slot, text, &[]));
+    for template in [&GEOMETRY, &COLOUR, &CASTER, &LOCAL_CASTER] {
+        for (slot, text) in [
+            ("vertex.end", "vertex.own0 = vec4f(0.0);"),
+            ("vertex.world", "vertex.own0.w += 1.0;"),
+            ("vertex.definitions", "fn gust_keep(v: ptr<function, VertexCtx>) {\n    (*v).own0 = vec4f(0.0);\n}"),
+        ] {
+            let error = ask(template, plugin(slot, text)).unwrap_err();
+            assert!(["graph", "gust", "`vertex.own0`"].iter().all(|name| error.contains(name)), "{}: {error}", template.name);
+        }
+        // the other lane, and a read of the graph's
+        for text in ["vertex.own1 = vec4f(0.0);", "vertex.pos_world.y += vertex.own0.w;"] {
+            validated(template.name, &ask(template, plugin("vertex.end", text)).unwrap());
+        }
+    }
 }
 
 /// A cutout's code runs in the casters over a surface whose albedo is white, as a mesh with no vertex colours has it:

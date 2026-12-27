@@ -74,7 +74,7 @@ use crate::context::{
     contexts_wgsl, shading_models_wgsl, uses_own_varyings, ShadingModel, BUILTIN_SHADERS, GBUFFER,
     OWN_VARYINGS, SHADING_MODELS, SURFACE, VERTEX,
 };
-use crate::fill::{check_contributions, fill_guarded, rule, Contribution, FillError, SlotKind};
+use crate::fill::{check_contributions, fill_guarded, in_vertex, rule, Contribution, FillError, SlotKind};
 use crate::key::ShaderKey;
 use crate::kind::Hooks;
 use crate::own::{self, Own, OwnError};
@@ -741,12 +741,6 @@ impl<'a> Shaders<'a> {
             runs: lines.runs,
         })
     }
-}
-
-/// Whether `slot`'s code runs in the vertex stage: its function takes the vertex context. (`vertex.definitions` is
-/// module-scope text, which the surface slots read too.)
-fn in_vertex(slot: &str) -> bool {
-    rule(slot).is_some_and(|r| r.contexts.iter().any(|ctx| ctx.name == VERTEX.name))
 }
 
 fn module_of(composed: Composed) -> Module {

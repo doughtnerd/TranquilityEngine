@@ -468,6 +468,26 @@ export class ShaderRegistry {
     return false;
   }
 
+  /**
+   * Who writes an own varying (`vertex.own0`, `own1`) that `place`'s plugin writes too, in a material row of these
+   * words: the row's shader, or a plugin its features turn on. In words; null when each has one writer. The composer
+   * refuses a module in which one has two, so the plugin is left off such a material, as for {@link declares}.
+   */
+  ownTaken(shader: number, low: number, high: number, model: number, place: PluginPlace): string | null {
+    let mine: CodeFacts | undefined;
+    for (const plugin of this.plugins.values()) if (plugin.place === place) mine = plugin.facts;
+    if (mine === undefined || (mine.own[0] | mine.own[1]) === 0) return null;
+    const drawn = this.shaders.get(shader), bit = 1 << (model || (drawn?.model ?? 0));
+    for (let lane = 0; lane < 2; lane++) {
+      if ((mine.own[lane]! & bit) === 0) continue;
+      if (drawn !== undefined && (drawn.facts.own[lane]! & bit) !== 0) return `its shader's vertex code writes \`own${lane}\`, which the plugin's writes too (a varying has one writer)`;
+      for (const [owner, { place: other, facts }] of this.plugins) {
+        if (other !== place && (facts.own[lane]! & bit) !== 0 && this.isOn(other.feature, low, high)) return `the plugin "${owner}" writes \`own${lane}\` there, which this one writes too (a varying has one writer)`;
+      }
+    }
+    return null;
+  }
+
   /** Whether the feature `name` is on in a row's features (`low` and `high`); a plugin's with no feature always is. */
   private isOn(name: string, low: number, high: number): boolean {
     if (name === "") return true;
@@ -509,12 +529,20 @@ export class ShaderRegistry {
    * turned on in every material row ({@link everywhere}). Returns what takes it back: the features are turned off
    * again, so no pipeline holds the code (the registration itself is for the core's life; the same contribution
    * given again is on again). A contribution the core refuses is warned of and nothing is turned on; so is one with
-   * `uniforms` or `textures`, whose values nothing here gives (a layer's `write` does: `registerMaterialFeatures`).
+   * `uniforms` or `textures`, whose values nothing here gives (a layer's `write` does: `registerMaterialFeatures`),
+   * and one whose vertex code writes `own0` or `own1`, which have one writer in a module.
    */
   contribute(contribution: SlotContribution): () => void {
     const own = ownFeature(contribution.owner);
     if (contribution.uniforms?.length || contribution.textures?.length) {
       this.refuse(`contribution "${contribution.owner}"`, "it declares uniforms or textures: on every material nothing gives them values (a layer of features does, `registerMaterialFeatures`)");
+      return nothing;
+    }
+    // a varying has one writer in a module: on every material it would take every graph's that writes it, and the
+    // composer refuses those whole; a layer's plugin is left off them one by one (`ownTaken`)
+    const { own: lanes } = factsOf(contributionCode(contribution).code);
+    if ((lanes[0] | lanes[1]) !== 0) {
+      this.refuse(`contribution "${contribution.owner}"`, "its vertex code writes `own0` or `own1`: on every material it would leave no graph that writes them drawn (a layer of features is left off those alone, `registerMaterialFeatures`)");
       return nothing;
     }
     if (!this.registerPlugin(contribution, own)) return nothing;
