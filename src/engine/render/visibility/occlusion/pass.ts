@@ -1,7 +1,7 @@
 /**
  * Occlusion culling for one World's visibility stage (ADR 0543, 0553): after a view's levels are selected, it picks the
- * occluders (in the frustum and drawn, opaque, with geometry, wide enough on screen; biggest first up to the tier's
- * triangle budget), gathers each drawn group's box as an occludee, runs the core and marks what the buffer proves
+ * occluders (in the frustum and drawn, not dissolving in from nothing, opaque, with geometry, wide enough on screen;
+ * biggest first up to the tier's triangle budget), gathers each drawn group's box as an occludee, runs the core and marks what the buffer proves
  * hidden. It also owns the per-frame view limit, each view's back-off, the core's lazy load, the debug captures and the
  * effective-role rule the Inspector shows. Renderer-neutral; it reads members and groups through the narrow shapes
  * below, so it knows nothing of how membership is kept. Not public API.
@@ -15,13 +15,13 @@
 import type { QualityTier } from "../../../core/graphics";
 import type { World } from "../../../core/World";
 import { Assets } from "../../../scene/Assets";
-import { modelLoadVersion, type ModelMesh } from "../../../scene/models";
+import { materialSlots, modelLoadVersion, type ModelMesh } from "../../../scene/models";
 import { MeshRenderer } from "../../components";
 import type { GroupBounds, RendererBounds } from "../bounds";
 import type { SelectionOut } from "../select";
 import { LOD_CULLED, type LodMember, type ViewKey, type VisibilityStats, type VisibilityView } from "../types";
 import { loadOcclusionCore, type OcclusionCoreLoader, type WasmOcclusionCore } from "./core";
-import { occluderGeometry, opaqueMaterial, worldOccluder, type OccluderGeometry, type WorldOccluder } from "./occluders";
+import { occluderGeometry, occluderParts, opaqueMaterial, slotMaterialPath, worldOccluder, type OccluderGeometry, type WorldOccluder } from "./occluders";
 import { sortIndicesDescending } from "../../../core/sortIndices";
 import { effectiveOcclusionRole, type EffectiveOcclusionRole } from "./role";
 import { renderSpace, type RenderOriginFrame } from "../../renderOrigin";
@@ -84,22 +84,28 @@ export interface OcclusionBackoff {
 /** A view's occlusion statistics as a run fills them (`VisibilityStats["occlusion"]`): the caller's record, reused. */
 export type OcclusionStatsRecord = { -readonly [K in keyof NonNullable<VisibilityStats["occlusion"]>]: NonNullable<VisibilityStats["occlusion"]>[K] };
 
-/** What a renderer could occlude with, for the meshes, material path and material file value it was worked out for. */
-interface OccluderInfo {
-  readonly meshes: readonly ModelMesh[];
+/** A material slot as a renderer's occluder was worked out with: its surface's name, its material asset and that file's value. */
+interface SlotFacts {
+  readonly name: string;
   readonly path: string;
   readonly raw: unknown;
-  readonly geometries: OccluderGeometry[];
+}
+
+/** What a renderer could occlude with, for the meshes and the material of every slot it was worked out for. */
+interface OccluderInfo {
+  readonly meshes: readonly ModelMesh[];
+  readonly slots: readonly SlotFacts[];
+  readonly geometries: readonly OccluderGeometry[];
   readonly triangles: number;
   readonly opaque: boolean;
 }
 
-/** A member's cached occluder: its facts, and its triangles in world space for a `tVersion` and meshes. */
+/** A member's cached occluder: its facts, and those facts' triangles in world space for a `tVersion`. */
 interface OccluderCache {
   info: OccluderInfo | null;
   /** The facts epoch `info` was last checked at (`factsEpoch`): while it holds, the check is skipped (ADR 0801). */
   epoch: number;
-  world: { tv: number; origin: number; meshes: readonly ModelMesh[]; triangles: WorldOccluder } | null;
+  world: { tv: number; origin: number; info: OccluderInfo; triangles: WorldOccluder } | null;
 }
 
 /** Frames of low culling before occlusion pauses, and frames it pauses for (ADR 0543 §4). */
@@ -425,9 +431,9 @@ export class OcclusionPass {
       const tv = m.entity >= 0 ? world.tVersion[m.entity] : 0;
       // ADR 0786 §3.2: the triangles are render space; a rebase remakes them, as a move does.
       const origin = space.frame.epoch;
-      if (!cache.world || cache.world.tv !== tv || cache.world.meshes !== m.meshes || cache.world.origin !== origin) {
+      if (!cache.world || cache.world.tv !== tv || cache.world.info !== info || cache.world.origin !== origin) {
         const mat = m.entity >= 0 ? space.matrix(world, m.entity) : IDENTITY;
-        cache.world = { tv, origin, meshes: m.meshes!, triangles: worldOccluder(info.geometries, mat, m.entity >= 0 ? m.entity * 16 : 0) };
+        cache.world = { tv, origin, info, triangles: worldOccluder(info.geometries, mat, m.entity >= 0 ? m.entity * 16 : 0) };
       }
       const wo = cache.world.triangles;
       if (byRef) this.refs.push(wo);
@@ -592,13 +598,16 @@ export class OcclusionPass {
     // storage and grow it again every run (`babylon/refill.ts`).
     let nc = 0;
     const facts = this.facts, measured = this.measured;
-    const members = scene.members;
+    const members = scene.members, fadeFrom = out.fadeFrom;
     for (let k = 0; k < members.length; k++) {
       const m = members[k]!;
       const role = m.member.occlusion;
       if ((role !== "auto" && role !== "occluder") || !(m.member instanceof MeshRenderer)) continue;
       const g = m.group!.index;
       if (out.hidden[g] || out.levels[g] === LOD_CULLED || !m.meshes || !m.bounds.hasLocal) continue;
+      // Dissolving in from a culled level, with nothing drawn where it isn't yet: it may show what it hides. (Between
+      // two drawn levels every pixel is one's or the other's.)
+      if (out.fade[g] !== 0 && fadeFrom?.[g] === LOD_CULLED) continue;
       const info = this.infoOf(m, m.member, m.meshes);
       // Two kept records, one with a width and one without: a number written where null was is boxed each time.
       const f = role === "auto" ? measured : facts;
@@ -657,8 +666,7 @@ export class OcclusionPass {
     const info = cache.info;
     if (!checked && info && cache.epoch === this.factsEpoch && info.meshes === meshes) return info;
     cache.epoch = this.factsEpoch;
-    const path = materialPath(r), raw = materialRaw(path);
-    if (info && info.meshes === meshes && info.path === path && info.raw === raw) return info;
+    if (info && info.meshes === meshes && sameSlots(r, info.slots)) return info;
     return (cache.info = occluderFacts(r, meshes));
   }
 
@@ -720,9 +728,13 @@ export function occlusionRoleWithout(member: LodMember): EffectiveOcclusionRole 
   return effectiveOcclusionRole(member.occlusion, { geometry: info.geometries.length > 0, opaque: info.opaque, widthPx: null });
 }
 
-/** A renderer's slot 0 material asset path (empty: the models' own surfaces). */
-function materialPath(r: MeshRenderer): string {
-  return r.materials[0] || r.material;
+/** Whether every slot of `r` still draws the material asset, and that file's value, its occluder was worked out with. */
+function sameSlots(r: MeshRenderer, slots: readonly SlotFacts[]): boolean {
+  for (let i = 0; i < slots.length; i++) {
+    const s = slots[i]!, path = slotMaterialPath(r.materials, r.material, r.mesh, i, s.name);
+    if (path !== s.path || materialRaw(path) !== s.raw) return false;
+  }
+  return true;
 }
 
 /** The material asset's parsed value now (null without a path, undefined when it can't be read). */
@@ -735,19 +747,16 @@ function materialRaw(path: string): unknown {
   }
 }
 
-/** What a renderer drawing `meshes` could occlude with (ADR 0543 §3): its meshes' occluder geometry, their triangles, and whether its material is opaque. */
+/** What a renderer drawing `meshes` could occlude with (ADR 0543 §3): what its materials leave of its meshes' occluder geometry (`occluderParts`), and its triangles. */
 function occluderFacts(r: MeshRenderer, meshes: readonly ModelMesh[]): OccluderInfo {
-  const path = materialPath(r), raw = materialRaw(path);
-  const geometries: OccluderGeometry[] = [];
+  const slots = materialSlots(meshes).map(({ surface }, i): SlotFacts => {
+    const path = slotMaterialPath(r.materials, r.material, r.mesh, i, surface.name);
+    return { name: surface.name, path, raw: materialRaw(path) };
+  });
+  const { geometries, opaque } = occluderParts(r.materials, r.material, meshes, r.mesh);
   let triangles = 0;
-  for (const mesh of meshes) {
-    const geo = occluderGeometry(mesh);
-    if (geo) {
-      geometries.push(geo);
-      triangles += geo.indices.length / 3;
-    }
-  }
-  return { meshes, path, raw, geometries, triangles, opaque: opaqueMaterial(path, meshes) };
+  for (const geo of geometries) triangles += geo.indices.length / 3;
+  return { meshes, slots, geometries, triangles, opaque };
 }
 
 /** A renderer's narrowest world-box side on screen, in pixels of a buffer `height` high (the width test, ADR 0543 §3). */
