@@ -9,7 +9,7 @@ import { World } from "../../../core/World";
 import { Assets, Engine, SceneManager } from "../../../index";
 import { DEFAULT_SLOT, type SurfaceInfo, type TextureInfo } from "../../../scene/models";
 import { steadyAllocations } from "../../../tests/allocationProfile";
-import { MATERIAL, MATERIAL_SAMPLER, MATERIAL_SURFACE_OPAQUE, SURFACE_FLAGS } from "../abi";
+import { MATERIAL, MATERIAL_SAMPLER, MATERIAL_SURFACE_OPAQUE, SHADING_MODEL_SKIN, SURFACE_FLAGS } from "../abi";
 import { GEOMETRY_FLAG_RECEIVES_DECALS } from "../../geometryFlags";
 import { MeshWriter } from "../MeshWriter";
 import { CoreSurface } from "./CoreSurface";
@@ -571,6 +571,19 @@ describe("the core frame's material rows (task C15's host half)", () => {
     expect(textures.freed.sort()).toEqual(["t/keep.png:color", "t/new.png:data", "t/old.png:data"]);
     expect([...textures.refs.keys()]).toEqual(["[object Object]:color"]);
     expect(other.handles).toHaveLength(2);
+  });
+
+  it("writes the shader's columns of every row, past the rows the drawables' table has (a material handle is a row of the material table)", async () => {
+    files["m/skin.material.json"] = material({ shader: "skin" });
+    register();
+    const many = run(Array.from({ length: 600 }, () => "m/skin.material.json"));
+    const world = World.require();
+    const s = await start(world);
+    await settle(s, world);
+    frames(s, world, 2);
+    expect(many.handles).toHaveLength(600);
+    const models = context.host.table(MATERIAL).shadingModel;
+    expect(many.handles.filter((h) => models[h & 0x3fffff] !== SHADING_MODEL_SKIN)).toEqual([]);
   });
 
   it("frees a texture two rows share only with the last of them, keeps one reference a row through its rewrites, and frees all with the World", async () => {

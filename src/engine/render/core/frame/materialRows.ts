@@ -158,6 +158,7 @@ import {
   SURFACE_FLAGS,
 } from "../abi";
 import type { CoreHost } from "../CoreHost";
+import { HANDLE_GENERATION_SHIFT, HANDLE_INDEX_MASK } from "../MeshWriter";
 import type { CoreFrameContext, RowWriter, RowWriterFactory } from "./hooks";
 import {
   materialFeaturesCount,
@@ -1198,10 +1199,10 @@ class MaterialRows implements RowWriter, MaterialRuns {
     const host = this.context.host;
     host.meshes.writeMaterialSurface(row.handle, out);
     // Revision 11's shading model and revision 12's columns, on the row the write just marked (`MeshWriter` writes
-    // the rest).
-    const at = host.meshes.rowOf(row.handle);
-    if (at !== 0) {
-      const t = host.table(MATERIAL);
+    // the rest). The handle is a row of the material table: tested against that table's generations, not the
+    // drawables' (`MeshWriter.rowOf`), which left these columns unwritten past the drawables' rows.
+    const t = host.table(MATERIAL), at = row.handle & HANDLE_INDEX_MASK;
+    if (at !== 0 && t.gen[at] === row.handle >>> HANDLE_GENERATION_SHIFT) {
       t.shadingModel[at] = out.shadingModel;
       t.shadingParams.set(out.shadingParams, at * 8);
       t.shader[at] = out.shader;

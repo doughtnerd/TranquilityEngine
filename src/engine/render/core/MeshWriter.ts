@@ -59,7 +59,8 @@ import { ROW_TABLE_IDS, type CoreMemory, type RowTableId } from "./CoreMemory";
 /** A handle's row: its low 22 bits (ruling R6). */
 export const HANDLE_INDEX_MASK = 0x3fffff;
 /** A handle's generation is the bits above its row. */
-const GENERATION_SHIFT = 22;
+export const HANDLE_GENERATION_SHIFT = 22;
+const GENERATION_SHIFT = HANDLE_GENERATION_SHIFT;
 /** `Drawable.vis_slot` of a drawable with no slot in the visibility service: always drawn. */
 export const NO_VIS_SLOT = 0xffffffff;
 /** The levels a drawable's `level_batch` and `caster_batch` have. */
