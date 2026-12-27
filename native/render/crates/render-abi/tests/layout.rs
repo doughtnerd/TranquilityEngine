@@ -334,10 +334,11 @@ fn the_proof_tables_have_the_rows_the_layouts_give() {
     );
     assert_eq!(
         row_bytes(&Material::DESC),
-        30 + 3 + 89 + 4 + 33,
+        30 + 3 + 89 + 4 + 33 + 20 + 52,
         "revision 8 added the surface: three f32x4 (48), three f32, the reactive mask and the F0 factor (20), four \
          texture handles (16), two u16 (4) and a u8 (1); revision 9 the UV rotation (4); revision 11 the shading \
-         model (1) and its values (32)"
+         model (1) and its values (32); revision 12 the shader (4), the keywords (8) and the features (8), then \
+         the material's own values (16), eight more textures (32) and their samplers (4)"
     );
     assert_eq!(row_bytes(&ViewInputs::DESC), 8);
     assert_eq!(
@@ -397,9 +398,9 @@ fn the_proof_records_have_the_strides_the_layouts_give() {
     assert_eq!(Error::STRIDE, 16, "4 + 1, padded to 2, 2, 4, 4: 12");
     assert_eq!(
         Diagnostics::STRIDE,
-        200 + 48,
+        200 + 48 + 16,
         "4 + 128 payload, revision 6's rows_live_high (64) and revision 7's shaders_made (4); revision 11's eight \
-         kind counters (32) and four reserved words (16)"
+         kind counters (32) and four reserved words (16), which revision 12 named, appending four more (16)"
     );
     // R45: a slot of `rows_live` for each table id, in the reserved space, so the payload is still 128 B; revision 6
     // appended `rows_live_high` for the ids from 16.
@@ -469,13 +470,16 @@ fn frame_settings_offsets() {
     // revision 11 took eight more, from 296
     assert_eq!(at("morph_weight_count"), 296);
     assert_eq!(at("detail_pulse"), 324);
-    assert_eq!(at("reserved"), 328);
+    // revision 12 took two more, from 328
+    assert_eq!(at("texture_anisotropy"), 328);
+    assert_eq!(at("texture_mip_bias"), 332);
+    assert_eq!(at("reserved"), 336);
     assert_eq!(
         d.lanes(d.fields.iter().position(|f| *f == "reserved").unwrap()),
-        47
+        45
     );
-    // 328 + 47 * 4 = 516 = 4 + 512: the payload is still 512 bytes and the stride 520.
-    assert_eq!(328 + 47 * 4, 4 + 512);
+    // 336 + 45 * 4 = 516 = 4 + 512: the payload is still 512 bytes and the stride 520.
+    assert_eq!(336 + 45 * 4, 4 + 512);
     assert_eq!(FrameSettings::STRIDE, 520);
 }
 
@@ -554,8 +558,8 @@ fn the_records_round_trip_and_default_to_zero() {
         ..FrameSettings::default()
     };
     // the last reserved word (revision 7 took 13 of revision 6's 73, revision 8 one more, revision 10 four, revision
-    // 11 eight)
-    settings.reserved[46] = 0xFFFF_FFFF;
+    // 11 eight, revision 12 two)
+    settings.reserved[44] = 0xFFFF_FFFF;
     settings.fog_color = [0.7, 0.75, 0.8, 0.0];
     settings.height_fog = [0.05, -12.5, 0.2, 0.0];
     let bytes = settings.encode();

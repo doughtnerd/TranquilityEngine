@@ -482,7 +482,9 @@ fn frame_settings_keep_their_size_and_the_fields_before() {
         ("shadow_map_log2", 280),
         // and revision 11 eight more (revision11_additions.rs)
         ("morph_weight_count", 296),
-        ("reserved", 328),
+        // and revision 12 two more (revision12_additions.rs)
+        ("texture_anisotropy", 328),
+        ("reserved", 336),
     ] {
         assert_eq!(at(d, name), offset, "{name}");
     }

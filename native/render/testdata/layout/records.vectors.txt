@@ -1,4 +1,4 @@
-record FRAME_SETTINGS 8193 1 520 57
+record FRAME_SETTINGS 8193 1 520 59
 field 0 frame 4 u32 1
 field 1 flags 8 u32 1
 field 2 dt 12 f32 1
@@ -55,20 +55,22 @@ field 52 crowdAgentCount 300 u32 1
 field 53 terrainPatchCount 304 u32 1
 field 54 detailWind 308 f32 4
 field 55 detailPulse 324 f32 1
-field 56 reserved 328 u32 47
-hash fb36b636
+field 56 textureAnisotropy 328 u32 1
+field 57 textureMipBias 332 f32 1
+field 58 reserved 336 u32 45
+hash fafdc190
 w 3 0 a5ac
-w 41 2 ee
-w 24 3 2b6b99c5
-w 1 0 485a5d19
-w 14 0 d5
-w 41 0 53
-w 36 0 ba
-w 27 0 6bd2943e
-w 26 2 ddbd29c7
-w 14 0 47
-w 49 0 4645b1c0
-w 15 0 26f65ac7
+w 42 3 a20bad42
+w 55 0 09b7603f
+w 34 0 fa39d23f
+w 0 0 235d16ba
+w 4 0 71a3
+w 27 2 7d5bebbc
+w 38 0 77
+w 32 0 4bd18501a5288640
+w 40 0 e0
+w 42 0 3a04bbc0
+w 33 0 8dc055fd
 end
 record CAPACITIES 8194 1 140 34
 field 0 drawables 4 u32 1
@@ -280,7 +282,7 @@ w 1 0 4e2a
 w 1 0 b3a3
 w 1 0 572d
 end
-record DIAGNOSTICS 8203 1 248 28
+record DIAGNOSTICS 8203 1 264 32
 field 0 staleWrites 4 u32 1
 field 1 createRefused 8 u32 1
 field 2 logOverflows 12 u32 1
@@ -308,20 +310,24 @@ field 23 clusterPagesRequested 216 u32 1
 field 24 crowdInstances 220 u32 1
 field 25 terrainPatches 224 u32 1
 field 26 terrainTiles 228 u32 1
-field 27 reservedKinds 232 u32 4
-hash 14276af2
-w 1 0 124bff3a
-w 8 0 38db481f
-w 25 0 4afbb644
-w 8 0 9790c2c5
-w 11 0 cf0ab98b
-w 3 0 f4d7f125
-w 4 0 cbd22fa3
-w 16 0 0e6edd5e
-w 2 0 16e55363
-w 2 0 896bcfdd
-w 10 0 0161e3e6
-w 9 0 9f125f81
+field 27 errorsReported 232 u32 1
+field 28 readbacksDropped 236 u32 1
+field 29 dispatchesRefused 240 u32 1
+field 30 hostRefusals 244 u32 1
+field 31 reservedKinds 248 u32 4
+hash bd5e91f1
+w 2 0 124bff3a
+w 9 0 38db481f
+w 29 0 4afbb644
+w 9 0 9790c2c5
+w 13 0 cf0ab98b
+w 4 0 f4d7f125
+w 5 4 cbd22fa3
+w 19 0 0e6edd5e
+w 3 0 16e55363
+w 3 0 896bcfdd
+w 11 0 0161e3e6
+w 11 0 9f125f81
 end
 record RING_HEADER 8204 1 20 4
 field 0 head 4 u32 1

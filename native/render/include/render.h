@@ -23,7 +23,7 @@ extern "C" {
 #define RENDER_FAMILY_ID 32u
 #define RENDER_FAMILY_VERSION 1u
 /** The 32-bit FNV-1a hash of every descriptor below; the core's abi_version() returns the same number. */
-#define RENDER_ABI_VERSION 0x2f5aa420u
+#define RENDER_ABI_VERSION 0x3ea29ab8u
 /** The header every record starts with: the opcode (uint16_t, the family id in the high byte), then the family's version (uint16_t). */
 #define RENDER_WIRE_HEADER_BYTES 4u
 #define RENDER_WIRE_HEADER_OPCODE 0u
@@ -736,6 +736,117 @@ typedef char render_check_scalars[(sizeof(float) == 4 && sizeof(double) == 8 && 
 /** Revision 11. The most splat layers a terrain blends. */
 #define RENDER_TERRAIN_LAYERS_MOST 8u
 
+/** Revision 12. The ambient occlusion map (red): `Material.textures[0]`, the first of the eight more. */
+#define RENDER_MATERIAL_TEXTURE_OCCLUSION 4u
+
+/** Revision 12. The high byte of the pipeline keys of the passes the host declares (`hostPasses`). */
+#define RENDER_KEY_RANGE_HOST 255u
+
+/** Revision 12. The version of the record `pass_declare` reads: its word 0. */
+#define RENDER_PASS_RECORD_VERSION 1u
+
+/** Revision 12. Words (u32) of the pass record's header. */
+#define RENDER_PASS_RECORD_HEADER_WORDS 8u
+
+/** Revision 12. Words of each binding of a pass record, after the header. */
+#define RENDER_PASS_RECORD_BINDING_WORDS 4u
+
+/** Revision 12. Words of each step of a pass record, after the bindings. */
+#define RENDER_PASS_RECORD_STEP_WORDS 6u
+
+/** Revision 12. The bindings (and the host buffers in all) a host pass has at most. */
+#define RENDER_PASS_RECORD_BINDINGS_MOST 8u
+
+/** Revision 12. The steps a host pass has at most. */
+#define RENDER_PASS_RECORD_STEPS_MOST 16u
+
+/** Revision 12. The host passes alive at once. */
+#define RENDER_PASS_RECORD_PASSES_MOST 8u
+
+/** Revision 12. The bytes of a host pass's module text at most. */
+#define RENDER_PASS_RECORD_MODULE_BYTES_MOST 65536u
+
+/** Revision 12. A pass record's work: a compute pass. */
+#define RENDER_PASS_RECORD_WORK_COMPUTE 0u
+
+/** Revision 12. A pass record's work: a full-screen draw. */
+#define RENDER_PASS_RECORD_WORK_FULLSCREEN 1u
+
+/** Revision 12. A pass record's target: none (a compute pass). */
+#define RENDER_PASS_RECORD_TARGET_NONE 0u
+
+/** Revision 12. A pass record's target: the finished frame, before present. */
+#define RENDER_PASS_RECORD_TARGET_FINISH 1u
+
+/** Revision 12. A binding's use: a uniform block. */
+#define RENDER_PASS_RECORD_USE_UNIFORM 0u
+
+/** Revision 12. A binding's use: storage, read. */
+#define RENDER_PASS_RECORD_USE_STORAGE_READ 1u
+
+/** Revision 12. A binding's use: storage, read and written. */
+#define RENDER_PASS_RECORD_USE_STORAGE_READ_WRITE 2u
+
+/** Revision 12. A step's size: fixed workgroups (x, y, z). */
+#define RENDER_PASS_RECORD_SIZE_FIXED 0u
+
+/** Revision 12. A step's size: three counts in a host buffer (its handle, the byte offset). */
+#define RENDER_PASS_RECORD_SIZE_INDIRECT 1u
+
+/** Revision 12. Header word: the version. */
+#define RENDER_PASS_RECORD_WORD_VERSION 0u
+
+/** Revision 12. Header word: the work. */
+#define RENDER_PASS_RECORD_WORD_WORK 1u
+
+/** Revision 12. Header word: the module of the core frame the pass runs before (its key range). */
+#define RENDER_PASS_RECORD_WORD_BEFORE 2u
+
+/** Revision 12. Header word: the target. */
+#define RENDER_PASS_RECORD_WORD_TARGET 3u
+
+/** Revision 12. Header word: the bindings' count. */
+#define RENDER_PASS_RECORD_WORD_BINDING_COUNT 4u
+
+/** Revision 12. Header word: the steps' count. */
+#define RENDER_PASS_RECORD_WORD_STEP_COUNT 5u
+
+/** Revision 12. Header word: the module text's offset, bytes from the record's start. */
+#define RENDER_PASS_RECORD_WORD_MODULE_OFFSET 6u
+
+/** Revision 12. Header word: the module text's bytes. */
+#define RENDER_PASS_RECORD_WORD_MODULE_LENGTH 7u
+
+/** Revision 12. Binding word: the binding number. */
+#define RENDER_PASS_RECORD_BINDING_WORD_BINDING 0u
+
+/** Revision 12. Binding word: its use. */
+#define RENDER_PASS_RECORD_BINDING_WORD_USE 1u
+
+/** Revision 12. Binding word: the host buffer's handle. */
+#define RENDER_PASS_RECORD_BINDING_WORD_BUFFER 2u
+
+/** Revision 12. Binding word: the bytes bound; 0 to the buffer's end. */
+#define RENDER_PASS_RECORD_BINDING_WORD_SIZE 3u
+
+/** Revision 12. Step word: how the step is sized. */
+#define RENDER_PASS_RECORD_STEP_WORD_SIZE 0u
+
+/** Revision 12. Step word: x workgroups, or the indirect buffer's handle. */
+#define RENDER_PASS_RECORD_STEP_WORD_A 1u
+
+/** Revision 12. Step word: y workgroups, or the byte offset of the indirect counts. */
+#define RENDER_PASS_RECORD_STEP_WORD_B 2u
+
+/** Revision 12. Step word: z workgroups, or 0. */
+#define RENDER_PASS_RECORD_STEP_WORD_C 3u
+
+/** Revision 12. Step word: the entry point's offset, bytes from the record's start. */
+#define RENDER_PASS_RECORD_STEP_WORD_ENTRY_OFFSET 4u
+
+/** Revision 12. Step word: the entry point's bytes. */
+#define RENDER_PASS_RECORD_STEP_WORD_ENTRY_LENGTH 5u
+
 /* ------------------------------------------------------------------------------------------------------------------
  * Flag bits
  */
@@ -1267,6 +1378,14 @@ typedef char render_check_scalars[(sizeof(float) == 4 && sizeof(double) == 8 && 
  * alone (`render/hashedAlpha.ts`: hair always, and a cutout under TAA), so its edge is dithered.
  */
 #define RENDER_SURFACE_FLAGS_HASHED_ALPHA 0x10u
+/**
+ * Revision 12 (task D24b's HLOD proxies, whose bake writes such an atlas). The normal map holds
+ * object-space normals (`n x 0.5 + 0.5` in rgb), turned by the instance's world matrix, not tangent-space
+ * ones: no tangent frame is read and `NORMAL_MAP_GREEN_DOWN` and `normal_scale` do not apply. Until the
+ * templates read it (a variant bit and its `#ifdef`: D3?), a host withholds such a map, since it would be
+ * read as tangent space.
+ */
+#define RENDER_SURFACE_FLAGS_NORMAL_MAP_OBJECT_SPACE 0x20u
 
 /**
  * Revision 8. The bits of one texture's sampler in `Material.sampler`, which holds four of these, one a texture,
@@ -1298,6 +1417,11 @@ typedef char render_check_scalars[(sizeof(float) == 4 && sizeof(double) == 8 && 
 #define RENDER_DRAW_LOG_FLAGS_VIEWPORT_SET 0x4u
 /** Revision 9. `scissor` holds the scissor rectangle the draw was given; clear, none (not read). */
 #define RENDER_DRAW_LOG_FLAGS_SCISSOR_SET 0x8u
+/**
+ * Revision 12. An indirect draw: the GPU reads its counts from a buffer, so the entry's counts are zero
+ * and say nothing (S0b's note; set by the draw log's writer once a kind draws indirect: task F25).
+ */
+#define RENDER_DRAW_LOG_FLAGS_INDIRECT 0x10u
 
 /**
  * Revision 11 (tasks D24, D14, D3?). Bits of `Mesh.streams`: the vertex streams a mesh has **beside** the one
@@ -1417,7 +1541,7 @@ typedef char render_check_scalars[(sizeof(float) == 4 && sizeof(double) == 8 && 
 #define RENDER_FRAME_SETTINGS_OPCODE 0x2001u
 #define RENDER_FRAME_SETTINGS_VERSION 1u
 #define RENDER_FRAME_SETTINGS_STRIDE 520u
-#define RENDER_FRAME_SETTINGS_FIELD_COUNT 57u
+#define RENDER_FRAME_SETTINGS_FIELD_COUNT 59u
 #define RENDER_FRAME_SETTINGS_FRAME_OFFSET 4u
 #define RENDER_FRAME_SETTINGS_FRAME_SIZE 4u
 #define RENDER_FRAME_SETTINGS_FRAME_LANES 1u
@@ -1642,9 +1766,17 @@ typedef char render_check_scalars[(sizeof(float) == 4 && sizeof(double) == 8 && 
 #define RENDER_FRAME_SETTINGS_DETAIL_PULSE_SIZE 4u
 #define RENDER_FRAME_SETTINGS_DETAIL_PULSE_LANES 1u
 #define RENDER_FRAME_SETTINGS_DETAIL_PULSE_TYPE RENDER_SCALAR_F32
-#define RENDER_FRAME_SETTINGS_RESERVED_OFFSET 328u
-#define RENDER_FRAME_SETTINGS_RESERVED_SIZE 188u
-#define RENDER_FRAME_SETTINGS_RESERVED_LANES 47u
+#define RENDER_FRAME_SETTINGS_TEXTURE_ANISOTROPY_OFFSET 328u
+#define RENDER_FRAME_SETTINGS_TEXTURE_ANISOTROPY_SIZE 4u
+#define RENDER_FRAME_SETTINGS_TEXTURE_ANISOTROPY_LANES 1u
+#define RENDER_FRAME_SETTINGS_TEXTURE_ANISOTROPY_TYPE RENDER_SCALAR_U32
+#define RENDER_FRAME_SETTINGS_TEXTURE_MIP_BIAS_OFFSET 332u
+#define RENDER_FRAME_SETTINGS_TEXTURE_MIP_BIAS_SIZE 4u
+#define RENDER_FRAME_SETTINGS_TEXTURE_MIP_BIAS_LANES 1u
+#define RENDER_FRAME_SETTINGS_TEXTURE_MIP_BIAS_TYPE RENDER_SCALAR_F32
+#define RENDER_FRAME_SETTINGS_RESERVED_OFFSET 336u
+#define RENDER_FRAME_SETTINGS_RESERVED_SIZE 180u
+#define RENDER_FRAME_SETTINGS_RESERVED_LANES 45u
 #define RENDER_FRAME_SETTINGS_RESERVED_TYPE RENDER_SCALAR_U32
 typedef struct RenderFrameSettings {
     /** RENDER_FRAME_SETTINGS_OPCODE. */
@@ -1854,10 +1986,22 @@ typedef struct RenderFrameSettings {
     /** Revision 11. The wind's pulse (gusts a second). */
     float detail_pulse;
     /**
-     * Reserved: the rest of the 512 payload bytes (revision 6 took 41 of the 114 words, revision 7 13 more,
-     * revision 8 one, revision 10 four, revision 11 eight).
+     * Revision 12. The tier's `anisotropy`, 1 (off) to 16: the anisotropic filtering of a material's
+     * textures. 0, a host that said nothing: the core's 4 (Babylon's default level, which Babylon's path
+     * gives every material whatever the tier). Unread until a task takes the tier's value.
      */
-    uint32_t reserved[47];
+    uint32_t texture_anisotropy;
+    /**
+     * Revision 12. The project's `textureMipBias`, -2 to 2 (ADR 0780 section 1.2): added to the mip bias each
+     * view takes from its drawn scale (`render/upscaling.ts`' `mipBias`). A device sampler has no bias, so
+     * the templates add it where they sample. Unread until the upscaler's task (D10?) takes it.
+     */
+    float texture_mip_bias;
+    /**
+     * Reserved: the rest of the 512 payload bytes (revision 6 took 41 of the 114 words, revision 7 13 more,
+     * revision 8 one, revision 10 four, revision 11 eight, revision 12 two).
+     */
+    uint32_t reserved[45];
     uint8_t pad_1_[4];
 } RenderFrameSettings;
 typedef char render_check_frame_settings[(sizeof(RenderFrameSettings) == RENDER_FRAME_SETTINGS_STRIDE) ? 1 : -1];
@@ -2458,8 +2602,8 @@ typedef char render_check_error[(sizeof(RenderError) == RENDER_ERROR_STRIDE) ? 1
 /** `Diagnostics` (kind 11): the counters the host reads (`proof-layouts.md` section 4). Payload 128 B. */
 #define RENDER_DIAGNOSTICS_OPCODE 0x200bu
 #define RENDER_DIAGNOSTICS_VERSION 1u
-#define RENDER_DIAGNOSTICS_STRIDE 248u
-#define RENDER_DIAGNOSTICS_FIELD_COUNT 28u
+#define RENDER_DIAGNOSTICS_STRIDE 264u
+#define RENDER_DIAGNOSTICS_FIELD_COUNT 32u
 #define RENDER_DIAGNOSTICS_STALE_WRITES_OFFSET 4u
 #define RENDER_DIAGNOSTICS_STALE_WRITES_SIZE 4u
 #define RENDER_DIAGNOSTICS_STALE_WRITES_LANES 1u
@@ -2568,7 +2712,23 @@ typedef char render_check_error[(sizeof(RenderError) == RENDER_ERROR_STRIDE) ? 1
 #define RENDER_DIAGNOSTICS_TERRAIN_TILES_SIZE 4u
 #define RENDER_DIAGNOSTICS_TERRAIN_TILES_LANES 1u
 #define RENDER_DIAGNOSTICS_TERRAIN_TILES_TYPE RENDER_SCALAR_U32
-#define RENDER_DIAGNOSTICS_RESERVED_KINDS_OFFSET 232u
+#define RENDER_DIAGNOSTICS_ERRORS_REPORTED_OFFSET 232u
+#define RENDER_DIAGNOSTICS_ERRORS_REPORTED_SIZE 4u
+#define RENDER_DIAGNOSTICS_ERRORS_REPORTED_LANES 1u
+#define RENDER_DIAGNOSTICS_ERRORS_REPORTED_TYPE RENDER_SCALAR_U32
+#define RENDER_DIAGNOSTICS_READBACKS_DROPPED_OFFSET 236u
+#define RENDER_DIAGNOSTICS_READBACKS_DROPPED_SIZE 4u
+#define RENDER_DIAGNOSTICS_READBACKS_DROPPED_LANES 1u
+#define RENDER_DIAGNOSTICS_READBACKS_DROPPED_TYPE RENDER_SCALAR_U32
+#define RENDER_DIAGNOSTICS_DISPATCHES_REFUSED_OFFSET 240u
+#define RENDER_DIAGNOSTICS_DISPATCHES_REFUSED_SIZE 4u
+#define RENDER_DIAGNOSTICS_DISPATCHES_REFUSED_LANES 1u
+#define RENDER_DIAGNOSTICS_DISPATCHES_REFUSED_TYPE RENDER_SCALAR_U32
+#define RENDER_DIAGNOSTICS_HOST_REFUSALS_OFFSET 244u
+#define RENDER_DIAGNOSTICS_HOST_REFUSALS_SIZE 4u
+#define RENDER_DIAGNOSTICS_HOST_REFUSALS_LANES 1u
+#define RENDER_DIAGNOSTICS_HOST_REFUSALS_TYPE RENDER_SCALAR_U32
+#define RENDER_DIAGNOSTICS_RESERVED_KINDS_OFFSET 248u
 #define RENDER_DIAGNOSTICS_RESERVED_KINDS_SIZE 16u
 #define RENDER_DIAGNOSTICS_RESERVED_KINDS_LANES 4u
 #define RENDER_DIAGNOSTICS_RESERVED_KINDS_TYPE RENDER_SCALAR_U32
@@ -2657,7 +2817,31 @@ typedef struct RenderDiagnostics {
     uint32_t terrain_patches;
     /** Revision 11 (task D17a). Terrain tiles (rows of the terrain table) with a patch drawn. */
     uint32_t terrain_tiles;
-    /** Revision 11. Reserved for the kinds' counters a task finds it needs; zero. */
+    /**
+     * Revision 12. Errors the core reported: every record it put in the error ring and every one the full ring
+     * lost (`errors_lost` is those). The host warns of an error's code once; this says how many there were
+     * (a light limited after the first, a key table refused again).
+     */
+    uint32_t errors_reported;
+    /**
+     * Revision 12 (S0b's note). Readbacks dropped: asked and never answered (their buffer freed, eight frames
+     * passed, the device's ring full), a kind's and the host's. 0 until the first kernel that reads back fills
+     * it (tasks F25, D8b?).
+     */
+    uint32_t readbacks_dropped;
+    /**
+     * Revision 12 (S0b's note). Dispatches and passes run from a spec that were refused: a step past the
+     * device's workgroup limit, a buffer short of what the frame binds of it, a repetition left out. 0 until
+     * the first kernel fills it (tasks F25, D8b?).
+     */
+    uint32_t dispatches_refused;
+    /**
+     * Revision 12 (W12a's note). Calls of the host's the core refused for want of memory or of a free slot (a
+     * host buffer, a readback, a host pass): in a worker the page never saw the status. 0 until the worker's
+     * host passes fill it (task W12b).
+     */
+    uint32_t host_refusals;
+    /** Revision 12, appended. Reserved for the kinds' counters a task finds it needs; zero. */
     uint32_t reserved_kinds[4];
 } RenderDiagnostics;
 typedef char render_check_diagnostics[(sizeof(RenderDiagnostics) == RENDER_DIAGNOSTICS_STRIDE) ? 1 : -1];
@@ -4342,7 +4526,7 @@ static inline uint64_t render_submesh_column_offset(uint32_t column, uint32_t ca
 #define RENDER_MATERIAL_KIND RENDER_TABLE_KIND_ROW
 #define RENDER_MATERIAL_ROWS_TYPE RENDER_SCALAR_U32
 #define RENDER_MATERIAL_ALIGNMENT 16u
-#define RENDER_MATERIAL_COLUMN_COUNT 26u
+#define RENDER_MATERIAL_COLUMN_COUNT 32u
 #define RENDER_MATERIAL_GROUP_ALL 0x1u
 /** Mask of the dirty groups written since the log was last read; the core clears it. */
 /*   hot, written by both, read by: log; dirty group: none. */
@@ -4682,12 +4866,109 @@ typedef uint8_t RenderMaterialShadingModel;
 #define RENDER_MATERIAL_COL_SHADING_PARAMS_HEAT RENDER_HEAT_COLD
 #define RENDER_MATERIAL_COL_SHADING_PARAMS_CHECK_OFFSET 127040u
 typedef float RenderMaterialShadingParams[8];
-#define RENDER_MATERIAL_CHECK_BYTES 159040u
+/**
+ * Revision 12. The material's shader: 0 the built-in `lit` (every row of revision 11), 1 to 8 the other
+ * built-in shaders (`render_shader::context::BUILTIN_SHADERS`), from 9 on a registered shader's id (a
+ * shader graph's or a shader asset's: `shader_register`), the same from session to session. A shader
+ * nobody registered has no pipeline: its draws are skipped and counted.
+ */
+/*   cold, written by ts, read by: -; dirty group: ALL. */
+#define RENDER_MATERIAL_COL_SHADER 26u
+#define RENDER_MATERIAL_COL_SHADER_TYPE RENDER_SCALAR_U32
+#define RENDER_MATERIAL_COL_SHADER_LANES 1u
+#define RENDER_MATERIAL_COL_SHADER_SIZE 4u
+#define RENDER_MATERIAL_COL_SHADER_ALIGN 16u
+#define RENDER_MATERIAL_COL_SHADER_WRITER RENDER_WRITER_TS
+#define RENDER_MATERIAL_COL_SHADER_HEAT RENDER_HEAT_COLD
+#define RENDER_MATERIAL_COL_SHADER_CHECK_OFFSET 159040u
+typedef uint32_t RenderMaterialShader;
+/**
+ * Revision 12. The keywords the material turns on, 64 bits as two words, the low word first: bit `i` is
+ * the `i`-th keyword of the material's shader (`KW_*`, in the order the shader was registered with). 0 for
+ * a built-in shader. A bit past the shader's keywords has no pipeline.
+ */
+/*   cold, written by ts, read by: -; dirty group: ALL. */
+#define RENDER_MATERIAL_COL_KEYWORDS 27u
+#define RENDER_MATERIAL_COL_KEYWORDS_TYPE RENDER_SCALAR_U32
+#define RENDER_MATERIAL_COL_KEYWORDS_LANES 2u
+#define RENDER_MATERIAL_COL_KEYWORDS_SIZE 8u
+#define RENDER_MATERIAL_COL_KEYWORDS_ALIGN 16u
+#define RENDER_MATERIAL_COL_KEYWORDS_WRITER RENDER_WRITER_TS
+#define RENDER_MATERIAL_COL_KEYWORDS_HEAT RENDER_HEAT_COLD
+#define RENDER_MATERIAL_COL_KEYWORDS_CHECK_OFFSET 163040u
+typedef uint32_t RenderMaterialKeywords[2];
+/**
+ * Revision 12. The frame's features the material turns on (a plugin's code behind a feature), 64 bits as
+ * two words, the low word first: bit `i` is the `i`-th feature the core has registered (append-only, the
+ * design's `features.json`). 0: none. A bit past the registered features has no pipeline.
+ */
+/*   cold, written by ts, read by: -; dirty group: ALL. */
+#define RENDER_MATERIAL_COL_FEATURES 28u
+#define RENDER_MATERIAL_COL_FEATURES_TYPE RENDER_SCALAR_U32
+#define RENDER_MATERIAL_COL_FEATURES_LANES 2u
+#define RENDER_MATERIAL_COL_FEATURES_SIZE 8u
+#define RENDER_MATERIAL_COL_FEATURES_ALIGN 16u
+#define RENDER_MATERIAL_COL_FEATURES_WRITER RENDER_WRITER_TS
+#define RENDER_MATERIAL_COL_FEATURES_HEAT RENDER_HEAT_COLD
+#define RENDER_MATERIAL_COL_FEATURES_CHECK_OFFSET 171040u
+typedef uint32_t RenderMaterialFeatures[2];
+/**
+ * Revision 12 (the design's `valuesOffset` and `valuesSize`, `api-and-models.md` section 3.3; tasks D6, D5a,
+ * D22). Where the material's own values are, the uniform block its registered shader or its plugins
+ * declare beyond the surface columns: the host buffer's handle (`buffer_alloc`, uniform usage) they are in,
+ * the byte offset of this material's block (a multiple of 256, the device's dynamic-offset alignment), the
+ * block's bytes, and one word reserved, zero. All 0: none, every row of revision 11. **Reserved for D6**,
+ * the first task with such a block, as revision 11 reserved the kinds' data handles: it binds what these
+ * name, and may read the handle as another store's if a host buffer proves the wrong one.
+ */
+/*   cold, written by ts, read by: -; dirty group: ALL. */
+#define RENDER_MATERIAL_COL_VALUES 29u
+#define RENDER_MATERIAL_COL_VALUES_TYPE RENDER_SCALAR_U32
+#define RENDER_MATERIAL_COL_VALUES_LANES 4u
+#define RENDER_MATERIAL_COL_VALUES_SIZE 16u
+#define RENDER_MATERIAL_COL_VALUES_ALIGN 16u
+#define RENDER_MATERIAL_COL_VALUES_WRITER RENDER_WRITER_TS
+#define RENDER_MATERIAL_COL_VALUES_HEAT RENDER_HEAT_COLD
+#define RENDER_MATERIAL_COL_VALUES_CHECK_OFFSET 179040u
+typedef uint32_t RenderMaterialValues[4];
+/**
+ * Revision 12 (the design's `textures[16]`, section 3.3; tasks D6, D5a, D22). The textures a registered
+ * shader or a plugin reads beyond the surface's four: `TextureId`s of the core's texture table, 0 none,
+ * slots 4 to 11 of the material, the first the built-in surface's ambient occlusion map
+ * (`material_texture::OCCLUSION`, task D24b's ask). 12 in all, not the design's 16: a pass binds its own
+ * textures beside a material's, and WebGPU's default limit is 16 sampled textures a stage; how many a
+ * shader may read is checked when it is registered.
+ */
+/*   cold, written by ts, read by: -; dirty group: ALL. */
+#define RENDER_MATERIAL_COL_TEXTURES 30u
+#define RENDER_MATERIAL_COL_TEXTURES_TYPE RENDER_SCALAR_U32
+#define RENDER_MATERIAL_COL_TEXTURES_LANES 8u
+#define RENDER_MATERIAL_COL_TEXTURES_SIZE 32u
+#define RENDER_MATERIAL_COL_TEXTURES_ALIGN 16u
+#define RENDER_MATERIAL_COL_TEXTURES_WRITER RENDER_WRITER_TS
+#define RENDER_MATERIAL_COL_TEXTURES_HEAT RENDER_HEAT_COLD
+#define RENDER_MATERIAL_COL_TEXTURES_CHECK_OFFSET 195040u
+typedef uint32_t RenderMaterialTextures[8];
+/**
+ * Revision 12. The samplers of `textures`: bits of `material_sampler`, `MATERIAL_SAMPLER_BITS` a texture,
+ * texture `4 + t` at bits `4t`, as `sampler` holds the first four's.
+ */
+/*   cold, written by ts, read by: -; dirty group: ALL. */
+#define RENDER_MATERIAL_COL_TEXTURE_SAMPLERS 31u
+#define RENDER_MATERIAL_COL_TEXTURE_SAMPLERS_TYPE RENDER_SCALAR_U32
+#define RENDER_MATERIAL_COL_TEXTURE_SAMPLERS_LANES 1u
+#define RENDER_MATERIAL_COL_TEXTURE_SAMPLERS_SIZE 4u
+#define RENDER_MATERIAL_COL_TEXTURE_SAMPLERS_ALIGN 16u
+#define RENDER_MATERIAL_COL_TEXTURE_SAMPLERS_WRITER RENDER_WRITER_TS
+#define RENDER_MATERIAL_COL_TEXTURE_SAMPLERS_HEAT RENDER_HEAT_COLD
+#define RENDER_MATERIAL_COL_TEXTURE_SAMPLERS_CHECK_OFFSET 227040u
+typedef uint32_t RenderMaterialTextureSamplers;
+#define RENDER_MATERIAL_CHECK_BYTES 231040u
 /** Where column `column` of the table starts for `capacity` rows; `column == RENDER_MATERIAL_COLUMN_COUNT` gives the block's size. */
 static inline uint64_t render_material_column_offset(uint32_t column, uint32_t capacity) {
-    static const uint32_t stride[26] = {1u, 2u, 1u, 1u, 4u, 4u, 16u, 4u, 16u, 4u, 4u, 4u, 16u, 4u, 4u, 4u, 4u, 16u, 2u, 2u, 1u, 4u, 4u, 4u, 1u, 32u};
-    static const uint32_t align[26] = {16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u};
-    return render_column_offset(stride, align, 26u, column, capacity);
+    static const uint32_t stride[32] = {1u, 2u, 1u, 1u, 4u, 4u, 16u, 4u, 16u, 4u, 4u, 4u, 16u, 4u, 4u, 4u, 4u, 16u, 2u, 2u, 1u, 4u, 4u, 4u, 1u, 32u, 4u, 8u, 8u, 16u, 32u, 4u};
+    static const uint32_t align[32] = {16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u, 16u};
+    return render_column_offset(stride, align, 32u, column, capacity);
 }
 
 /**

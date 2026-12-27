@@ -15,6 +15,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use render_abi::tables::pass_record;
 use render_abi::Status;
 use render_device::{
     ColorLoad, ComputePipelineDesc, Device, RenderPipelineDesc, ShaderId, TextureFormat,
@@ -32,12 +33,17 @@ use crate::passes::{CoreFrame, CORE_FRAME};
 use crate::pipeline::keys::{self, Pass};
 use crate::{Capacities, Core, FrameContext};
 
-/// The host passes alive at once.
-pub const HOST_PASSES: usize = 8;
-/// The range of pipeline keys the host passes' pipelines are in: the last one, far from the engine's passes'.
-pub const HOST_KEYS: u8 = 255;
-/// The bytes of a host pass's module text at most.
-pub const HOST_MODULE_BYTES_MOST: usize = 64 << 10;
+/// The host passes alive at once (the layout's `PASS_RECORD_PASSES_MOST`).
+pub const HOST_PASSES: usize = pass_record::PASSES_MOST as usize;
+/// The range of pipeline keys the host passes' pipelines are in: the last one, far from the engine's passes'
+/// (`keys::HOST_RANGE`, which the layout names `KEY_RANGE_HOST`).
+pub const HOST_KEYS: u8 = keys::HOST_RANGE;
+/// The bytes of a host pass's module text at most (the layout's `PASS_RECORD_MODULE_BYTES_MOST`).
+pub const HOST_MODULE_BYTES_MOST: usize = pass_record::MODULE_BYTES_MOST as usize;
+
+// The record `pass_declare` reads (the layout's `pass_record`) holds at most what the runner takes of one spec.
+const _: () = assert!(pass_record::BINDINGS_MOST as usize == GIVEN_MOST);
+const _: () = assert!(pass_record::STEPS_MOST as usize == STEPS_MOST);
 
 /// The graph names of the host passes, by slot.
 const NAMES: [&str; HOST_PASSES] = [

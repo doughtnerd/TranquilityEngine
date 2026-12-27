@@ -202,9 +202,10 @@ fn every_new_column_is_where_revision_9_put_it() {
         );
     }
     // they are the last columns of their tables, after revision 8's (and revision 7's, for the LOD group table);
-    // revision 11 appended the material's shading model and values after them (revision11_additions.rs)
+    // revision 11 appended the material's shading model and values after them (revision11_additions.rs), revision 12
+    // six more (revision12_additions.rs)
     assert_eq!(View::DESC.columns.len(), 32);
-    assert_eq!(Material::DESC.columns.len(), 26);
+    assert_eq!(Material::DESC.columns.len(), 26 + 6);
     assert_eq!(Material::DESC.columns[23].name, "uv_rotation");
     assert_eq!(LodGroup::DESC.columns.len(), 12);
     assert_eq!(View::DESC.columns[29].name, "present_surface");
@@ -359,8 +360,8 @@ fn the_records_revision_9_did_not_grow_keep_their_strides() {
     // the view request fills the args block with 25 requests and the outcome: revision 9 left it as revision 8 did
     assert_eq!(ViewRequest::STRIDE, 160);
     assert_eq!(FrameSettings::STRIDE, 520);
-    // (revision 11 appended its counters: revision11_additions.rs)
-    assert_eq!(Diagnostics::STRIDE, 200 + 48);
+    // (revision 11 appended its counters: revision11_additions.rs; revision 12 four words more)
+    assert_eq!(Diagnostics::STRIDE, 200 + 48 + 16);
 }
 
 #[test]
