@@ -39,6 +39,10 @@
 //! ([`template_define`]: `TEMPLATE_GEOMETRY`, `TEMPLATE_CASTER`, ...) is given with them, so one owner's module-scope
 //! text can differ between the four templates it composes into.
 //!
+//! **A kind that makes the vertex itself** ([`Hooks::takes_vertex_code`]: a crowd) has no vertex slot's code in any of
+//! its modules (ruling R132): the selected code but for the slots with the vertex context is composed, here and so in
+//! all four templates alike.
+//!
 //! A template that has no context of the slots (it does not include `composer/contexts`) takes module-scope code
 //! (`*.definitions`) only: code for another slot is refused by name ([`FrameError::NoContexts`]), never composed into
 //! text that cannot compile. Code for a slot whose point the frame's templates do not have yet ([`crate::placed`]:
@@ -586,8 +590,11 @@ impl<'a> Shaders<'a> {
         let template = request.template;
         // the code the key selects
         let mut codes: Vec<(Code<'a>, u8)> = Vec::new();
+        let vertex_code = request.hooks.takes_vertex_code();
         self.selected(key, |code, guard| {
-            codes.push((*code, guard));
+            if vertex_code || !in_vertex(code.contribution.slot) {
+                codes.push((*code, guard));
+            }
             Ok(())
         })?;
         // the defines of a variant with code: which contexts its slots take, and the template's own
@@ -734,6 +741,12 @@ impl<'a> Shaders<'a> {
             runs: lines.runs,
         })
     }
+}
+
+/// Whether `slot`'s code runs in the vertex stage: its function takes the vertex context. (`vertex.definitions` is
+/// module-scope text, which the surface slots read too.)
+fn in_vertex(slot: &str) -> bool {
+    rule(slot).is_some_and(|r| r.contexts.iter().any(|ctx| ctx.name == VERTEX.name))
 }
 
 fn module_of(composed: Composed) -> Module {

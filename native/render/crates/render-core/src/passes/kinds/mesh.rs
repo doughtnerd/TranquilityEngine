@@ -221,7 +221,7 @@ const CASTER_ATTRIBUTES: u32 = 1 << 13;
 
 /// Whether a row of these words may bring code of its own: a registered shader's, or a plugin's behind a feature.
 /// Keywords are a registered shader's, and a shading model alone brings none that moves or cuts a surface.
-fn brings_code(words: &ShaderWords) -> bool {
+pub(super) fn brings_code(words: &ShaderWords) -> bool {
     words.shader != 0 || words.features != 0
 }
 
