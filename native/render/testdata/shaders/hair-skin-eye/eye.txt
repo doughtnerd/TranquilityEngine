@@ -1,0 +1,129 @@
+shader 6650213 eye
+keywords KW_IRIS_MAP KW_SCLERA_MAP
+//@@ fragment.definitions
+#if defined(TEMPLATE_GEOMETRY) || defined(TEMPLATE_COLOUR)
+struct MycoEyeValues {
+  shape: vec4f,
+  ring: vec4f,
+}
+@group(1) @binding(9) var<uniform> mycoEyeValues: MycoEyeValues;
+#ifdef KW_IRIS_MAP
+@group(1) @binding(12) var mycoEyeIrisMap: texture_2d<f32>;
+@group(1) @binding(13) var mycoEyeIrisMapSampler: sampler;
+#endif
+#ifdef KW_SCLERA_MAP
+@group(1) @binding(14) var mycoEyeScleraMap: texture_2d<f32>;
+@group(1) @binding(15) var mycoEyeScleraMapSampler: sampler;
+#endif
+
+const MYCO_EYE_CAUSTIC: f32 = 1.5000;
+const MYCO_EYE_EDGE: f32 = 0.0400;
+
+var<private> mycoEyeUv: vec2f;
+var<private> mycoEyeIris: vec2f;
+var<private> mycoEyeMask: f32;
+var<private> mycoEyeRing: f32;
+var<private> mycoEyeDir: vec3f;
+
+fn mycoEyeRefract(I: vec3f, N: vec3f, eta: f32) -> vec3f {
+  var c: f32 = dot(N, I);
+  var k: f32 = 1.0 - eta * eta * (1.0 - c * c);
+  if (k < 0.0) {
+    return vec3f(0.0, 0.0, 0.0);
+  }
+  return I * eta - N * (eta * c + sqrt(k));
+}
+
+fn mycoEyeChamberDepth(rho: f32, depth: f32) -> f32 {
+  return depth * max(1.0 - rho * rho, 0.0);
+}
+
+fn mycoEyeIrisOffset(V: vec3f, N: vec3f, ior: f32, h: f32) -> vec3f {
+  var t: vec3f = mycoEyeRefract(vec3f(0.0, 0.0, 0.0) - V, N, 1.0 / max(ior, 1.0));
+  var down: f32 = max(0.0 - dot(t, N), 0.05);
+  var o: vec3f = t * (h / down);
+  return o - N * dot(o, N);
+}
+
+fn mycoEyeUvOffset(off: vec3f, N: vec3f, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2: vec2f) -> vec2f {
+  var p2: vec3f = cross(dp2, N);
+  var p1: vec3f = cross(N, dp1);
+  var det: f32 = dot(dp1, p2);
+  if (abs(det) < 1e-30) {
+    return vec2f(0.0, 0.0);
+  }
+  var gu: vec3f = (p2 * duv1.x + p1 * duv2.x) / det;
+  var gv: vec3f = (p2 * duv1.y + p1 * duv2.y) / det;
+  return vec2f(dot(off, gu), dot(off, gv));
+}
+
+fn mycoEyeUvDirection(d: vec2f, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2: vec2f) -> vec3f {
+  var det: f32 = duv1.x * duv2.y - duv2.x * duv1.y;
+  var w: vec3f = (dp1 * (duv2.y * d.x - duv2.x * d.y) + dp2 * (duv1.x * d.y - duv1.y * d.x)) * select(1.0, -1.0, det < 0.0);
+  var l: f32 = length(w);
+  if (l < 1e-20) {
+    return vec3f(0.0, 0.0, 0.0);
+  }
+  return w / l;
+}
+
+fn mycoEyeIrisUv(uv: vec2f, irisRadius: f32, pupilScale: f32) -> vec2f {
+  var c: vec2f = (uv - vec2f(0.5, 0.5)) / max(irisRadius, 0.0001);
+  var rho: f32 = min(length(c), 1.0);
+  var s: f32 = max(pupilScale, 0.01);
+  var p: vec2f = c / (s + (1.0 - s) * rho);
+  return p * 0.5 + vec2f(0.5, 0.5);
+}
+
+fn mycoEyeIrisMask(rho: f32) -> f32 {
+  return 1.0 - smoothstep(1.0 - MYCO_EYE_EDGE, 1.0, rho);
+}
+
+fn mycoEyeLimbal(rho: f32, width: f32) -> f32 {
+  return 1.0 - smoothstep(0.0, max(width, 0.0001), abs(rho - 1.0));
+}
+
+fn mycoEyeCaustic(dir: vec3f, L: vec3f, N: vec3f) -> f32 {
+  var lt: vec3f = L - N * dot(L, N);
+  return 1.0 + MYCO_EYE_CAUSTIC * max(0.0 - dot(dir, lt), 0.0);
+}
+
+fn mycoEyeResolve(uv: vec2f, N: vec3f, V: vec3f, dp1: vec3f, dp2: vec3f, duv1: vec2f, duv2: vec2f, iris: vec4f, ringWidth: f32) {
+  var radius: f32 = max(iris.x, 0.0001);
+  var rhoS: f32 = length(uv - vec2f(0.5, 0.5)) / radius;
+  var h: f32 = mycoEyeChamberDepth(rhoS, iris.y) * 0.001;
+  var off: vec3f = mycoEyeIrisOffset(V, N, iris.w, h);
+  var refr: vec2f = uv + mycoEyeUvOffset(off, N, dp1, dp2, duv1, duv2);
+  var rhoR: f32 = length(refr - vec2f(0.5, 0.5)) / radius;
+  mycoEyeMask = mycoEyeIrisMask(rhoS);
+  mycoEyeUv = mix(uv, refr, mycoEyeMask);
+  mycoEyeIris = mycoEyeIrisUv(refr, radius, iris.z);
+  mycoEyeRing = mycoEyeLimbal(mix(rhoS, rhoR, mycoEyeMask), ringWidth);
+  mycoEyeDir = mycoEyeUvDirection(refr - vec2f(0.5, 0.5), dp1, dp2, duv1, duv2) * (min(rhoR, 1.0) * mycoEyeMask);
+}
+
+#endif
+//@@ vertex.end
+#if defined(TEMPLATE_GEOMETRY) || defined(TEMPLATE_COLOUR)
+vertex.own0 = vec4f(vertex.uv, 0.0, 0.0);
+vertex.own1 = vec4f(vertex.normal, 0.0);
+#endif
+//@@ fragment.begin
+#if defined(TEMPLATE_GEOMETRY) || defined(TEMPLATE_COLOUR)
+#ifdef NORMAL
+let eye_uv = surface.own0.xy;
+mycoEyeResolve(eye_uv, normalize(surface.own1.xyz), surface.view_dir, dpdx(surface.pos_w), dpdy(surface.pos_w), dpdx(eye_uv), dpdy(eye_uv), mycoEyeValues.shape, mycoEyeValues.ring.w);
+#endif
+#endif
+//@@ albedoBlock
+#if defined(TEMPLATE_GEOMETRY) || defined(TEMPLATE_COLOUR)
+var eye_iris = vec3f(1.0);
+#ifdef KW_IRIS_MAP
+eye_iris = textureSample(mycoEyeIrisMap, mycoEyeIrisMapSampler, mycoEyeIris).rgb;
+#endif
+var eye_sclera = vec3f(1.0);
+#ifdef KW_SCLERA_MAP
+eye_sclera = textureSample(mycoEyeScleraMap, mycoEyeScleraMapSampler, surface.own0.xy).rgb;
+#endif
+surface.albedo = mix(surface.albedo * mix(eye_sclera, eye_iris, mycoEyeMask), mycoEyeValues.ring.rgb, mycoEyeRing);
+#endif
