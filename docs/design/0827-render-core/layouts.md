@@ -2766,3 +2766,43 @@ records are matrices alone): code that reads either is for the scene templates (
 variants without the crossfade and without either stream) and the casters' resolver digests
 (`passes/shader.rs`, whose name enumeration now skips a name whose every `#ifdef` lies inside a `SLOTS`
 conditional) are the ones pinned before; a `FADE` variant's text reads `view.dither` as a `u32`.
+
+## 16. An owner's own values and textures (no revision; the registry's record is version 2)
+
+Task D5a (ruling R122). A plugin's contribution, and a registered shader, may declare `uniforms` and 2D `textures`.
+**No binding is new**: the values are a range of the material's block (group 1, binding 9) and the textures some of
+its own slots, so a material's shader and every plugin laid over it share one block and one set of slots. This
+replaces what section 15 says of the converter refusing them, and of `viewValues`: `time` (`f32`) and `size`
+(`vec2f`) are taken, any other refused by name. `{ before }` text stays refused.
+
+**The record** (`registry::record`, `VERSION` 2; a record of version 1 is refused by name). The header is 16 words,
+the first ten as before:
+
+| Word | Meaning |
+|---|---|
+| 10 | the first byte of the owner's values in the block, a multiple of 16; 0 with none |
+| 11 | their bytes, a multiple of 16; refused when it is not what the core lays the declared types out to |
+| 12, 13 | how many values (at most 256), how many textures (at most 8) |
+| 14, 15 | reserved, 0 |
+
+After the code entries: 4 words a value (its name's offset and length; its type, an index into f32, i32, u32, vec2f,
+vec3f, vec4f, vec2i, vec4i, vec4u, mat3x3f, mat4x4f; 0), then 4 words a texture (its name's offset and length; its
+slot, 4 to 11; 0).
+
+**What the composer declares** (`render_shader::own`), in a module that holds code of an owner with either, and in
+no other: `struct plugin_<owner>` with the values in order; one `struct plugin_values` with each such owner's struct
+at its byte; `@group(1) @binding(9) var<uniform> plugin: plugin_values`; and `<owner>_<name>` with
+`<owner>_<name>_sampler` for each texture. Code reads `plugin.<owner>.<name>` (a `-` of the owner is `_`). WGSL lets
+an entry point declare a binding once, hence the one variable: text that declares binding 9, or a taken slot's, by
+hand does not compose with an owner that has it, and is refused by name, as are two owners whose places meet.
+
+**Who gives the places** (`shaderRegistry.ts`): a shader's values are from byte 0 up and its textures from slot 4
+up; a plugin's from byte 1,024 down and from slot 9 down (10 and 11 are the draw's), at its first registration, for
+the core's life. So all the plugins of a core share 1,024 bytes and six slots; one with no room is refused by name.
+
+**Who writes the bytes** (`materialRows.ts`, `materialBlocks.ts`): the material writer alone, one block of 1,024
+bytes a row that has values, carved out of shared uniform buffers of 64, 256, 1,024, … blocks. A resolver fills
+`MaterialColumns.block` and `blockBytes`; a layer of features (`registerMaterialFeatures`) names its `plugin` and
+fills it through `write(source, out)`: `out.set(name, value)`, `out.texture(name, texture, usage, sampler?)`. Where a
+material already has the plugin's place, the plugin is left off that material and the host says so by name.
+`RenderHost.slots.register` refuses a contribution with either: on every material, nothing gives them values.

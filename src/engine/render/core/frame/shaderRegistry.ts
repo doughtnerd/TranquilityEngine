@@ -19,6 +19,20 @@
  * - {@link ShaderRegistry.contribute} is `RenderHost.slots.register`'s core side (`CoreRenderHost.ts`): the
  *   contribution is on every material, as on Babylon's backend, until it is taken back.
  *
+ * **Values and textures of its own** (task D5a). A plugin's contribution may declare `uniforms` and `textures` (2D),
+ * and so may a material shader. All of them live in the one block a material row has (`MATERIAL_BLOCK_BYTES`) and its
+ * own texture slots, which every row drawn with a plugin shares with its shader:
+ * - a shader's values are from byte 0 up and its textures from slot 4 up; a **plugin's** are given a place at its
+ *   first registration, from the block's end down and from slot 9 down (10 and 11 are the draw's own), which no other
+ *   plugin has and which is its for the core's life: {@link PluginPlace}. A plugin that finds no room is refused, by
+ *   name. The record tells the core each place; the core's composer declares it;
+ * - the code reads a value as `plugin.<owner>.<name>` and a texture as `<owner>_<name>`, with the sampler
+ *   `<owner>_<name>_sampler` (a `-` of the owner's name is `_` in WGSL). It declares no binding itself: a shader whose
+ *   text does ({@link ShaderRegistry.declares}) shares no material with a plugin that has a place there;
+ * - the values are written where the material's row is (`materialRows.ts`): a plugin's by its layer's `write`
+ *   (`registerMaterialFeatures`), a shader's by its resolver (`MaterialColumns.block`). So a contribution that no
+ *   layer brings (`RenderHost.slots`, or one in every pipeline) has none.
+ *
  * **A registration is for the core's life.** The core keeps it across devices (nothing is registered again after a
  * loss) and has no call that takes one out: an id names one shader and an owner one plugin, and the same content
  * registered again is the same registration. Changed content takes another id (a shader) or owner (a plugin); the
@@ -45,17 +59,32 @@ import { coreBuffers } from "../coreBuffers";
 import type { CoreHost } from "../CoreHost";
 import type { MaterialCalls } from "../CoreMemory";
 import { HostBuffers } from "../HostBuffers";
+import { MATERIAL_BLOCK_BYTES, UNIFORM_TYPES, uniformLayout, type UniformField, type UniformLayout } from "./uniformBlock";
 
 // --- The record (`registry::record`) ---------------------------------------------------------------------------------
 
-const RECORD_VERSION = 1;
+const RECORD_VERSION = 2;
 const RECORD_KIND_SHADER = 0;
 const RECORD_KIND_PLUGIN = 1;
-const RECORD_HEADER_WORDS = 12;
+const RECORD_HEADER_WORDS = 16;
 const RECORD_KEYWORD_WORDS = 2;
 const RECORD_ENTRY_WORDS = 12;
+const RECORD_FIELD_WORDS = 4;
+const RECORD_TEXTURE_WORDS = 4;
 const WORD_VERSION = 0, WORD_KIND = 1, WORD_ID = 2, WORD_MODEL = 3, WORD_NAME = 4, WORD_OWNER = 6, WORD_KEYWORDS = 8, WORD_ENTRIES = 9;
+const WORD_VALUES = 10, WORD_VALUES_BYTES = 11, WORD_FIELDS = 12, WORD_TEXTURES = 13;
 const ENTRY_WORD_SLOT = 0, ENTRY_WORD_MODELS = 2, ENTRY_WORD_LAYER = 3, ENTRY_WORD_TEXT = 4, ENTRY_WORD_READS = 6, ENTRY_WORD_SOURCE = 8, ENTRY_WORD_LINE = 10;
+const FIELD_WORD_NAME = 0, FIELD_WORD_TYPE = 2;
+const TEXTURE_WORD_NAME = 0, TEXTURE_WORD_SLOT = 2;
+
+// --- Where a material's own values and textures are (`render_shader::geometry::bind`) ----------------------------------
+
+/** The first of a material's own texture slots, and the last a plugin may have (the two after it are the draw's own). */
+const FIRST_OWN_SLOT = 4;
+const LAST_PLUGIN_SLOT = 9;
+/** The bindings of the material's block and of own texture slot 4 (its sampler the next, slot 5's two after it, …). */
+const VALUES_BINDING = 9;
+const OWN_TEXTURE_BINDING = 10;
 
 /** The first id a registered shader may have (`render_shader::frame::FIRST_SHADER_ID`): 0 to 8 are the built-in shaders. */
 export const FIRST_SHADER_ID = 9;
@@ -87,7 +116,34 @@ export interface MaterialShader {
   readonly model?: ShadingModel;
   /** Its keywords (`KW_*`), at most 64: bit `i` of a material row's `keywords` turns on the `i`-th. */
   readonly keywords?: readonly string[];
+  /**
+   * Its own values, from byte 0 of the material's block in this order (`uniformLayout` says where each is): its
+   * resolver writes them into `MaterialColumns.block`. A shader that declares them here, and not a binding in its
+   * text, can share a material with a plugin that has values.
+   */
+  readonly uniforms?: readonly UniformField[];
+  /** Its own textures' names, from texture slot 4 up, at most eight: its resolver takes each slot. */
+  readonly textures?: readonly string[];
   readonly code: readonly ShaderCode[];
+}
+
+/** The values and textures of an owner's own, and where they are in a material. */
+interface OwnRecord {
+  readonly offset: number;
+  readonly layout: UniformLayout;
+  readonly uniforms: readonly UniformField[];
+  readonly textures: readonly { readonly name: string; readonly slot: number }[];
+}
+
+/** Where a registered plugin's values and textures are in every material it is laid over. */
+export interface PluginPlace {
+  /** The feature that turns its code on. */
+  readonly feature: string;
+  /** The first byte of its values in the material's block, and where each is from there (`bytes` 0: it has none). */
+  readonly offset: number;
+  readonly layout: UniformLayout;
+  /** The material texture slot of each of its textures, by name. */
+  readonly slots: ReadonlyMap<string, number>;
 }
 
 /** What {@link contributionCode} answers: the code the core takes, and what it refuses of the contribution, a sentence a fault. */
@@ -105,9 +161,11 @@ export interface ConvertedContribution {
  *   fault**: there is no point before the template's own statement, and placing the text after it would change what
  *   it means;
  * - `shadingModel` becomes each entry's `models`; `layer` and `reads` are the entry's;
- * - **`uniforms`, `textures` and `viewValues` are faults**: a plugin has no block, texture or view value of its own
- *   in the core frame (a registered shader's material has: `MaterialColumns.values` and texture slots 4 to 11);
- *   task D5a brings a plugin's;
+ * - **`uniforms` and `textures`** are the registry's to place (the file's header); a texture that is not `2d` is a
+ *   fault (a material's own slots bind 2D textures);
+ * - **`viewValues`** are what the templates' `view` already has, by name and type: `time` (`f32`) and `size`
+ *   (`vec2f`), read as `view.time` and `view.size` in the scene templates (a shadow caster has no view). Any other is
+ *   a fault;
  * - a contribution with no WGSL at all is a fault.
  *
  * `features` is not the converter's: it names what the contribution turns on, which its caller lays over materials.
@@ -125,19 +183,26 @@ export function contributionCode(contribution: SlotContribution): ConvertedContr
     if (wgsl === null || wgsl === undefined) continue;
     code.push({ slot: entry.slot, wgsl, models, layer: entry.layer, reads: entry.reads });
   }
-  if (contribution.uniforms?.length) faults.push("it declares uniforms: a plugin has no block of its own in the core frame yet (task D5a)");
-  if (contribution.textures?.length) faults.push("it declares textures: a plugin has no texture of its own in the core frame yet (task D5a)");
-  if (contribution.viewValues?.length) faults.push("it declares view values: a plugin has none in the core frame yet (task D5a)");
+  for (const { name, dim } of contribution.textures ?? []) {
+    if (dim !== "2d") faults.push(`its texture "${name}" is ${dim}: a material's own texture slots bind 2d textures`);
+  }
+  for (const { name, type } of contribution.viewValues ?? []) {
+    if (VIEW_VALUES[name] !== type) faults.push(`it declares the view value "${name}" (${type}): the core frame's view gives a slot \`time\` (f32) and \`size\` (vec2f)`);
+  }
   if (code.length === 0 && faults.length === 0) faults.push("it has no WGSL: the core frame is WebGPU's");
   return { code, faults };
 }
+
+/** The view values the scene templates' `view` has (`render_shader::context`), with their types. */
+const VIEW_VALUES: Readonly<Record<string, string | undefined>> = { time: "f32", size: "vec2f" };
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
 /** The record of a shader (`feature` unused) or a plugin (`id`, `model` and `keywords` unused), as the core reads it. */
-function encode(kind: number, id: number, model: number, name: string, owner: string, keywords: readonly string[], code: readonly ShaderCode[]): Uint8Array {
-  const words = RECORD_HEADER_WORDS + keywords.length * RECORD_KEYWORD_WORDS + code.length * RECORD_ENTRY_WORDS;
+function encode(kind: number, id: number, model: number, name: string, owner: string, keywords: readonly string[], code: readonly ShaderCode[], own: OwnRecord): Uint8Array {
+  const words =
+    RECORD_HEADER_WORDS + keywords.length * RECORD_KEYWORD_WORDS + code.length * RECORD_ENTRY_WORDS + own.uniforms.length * RECORD_FIELD_WORDS + own.textures.length * RECORD_TEXTURE_WORDS;
   const head = new Uint32Array(words);
   const texts: Uint8Array[] = [];
   let end = words * 4;
@@ -157,6 +222,10 @@ function encode(kind: number, id: number, model: number, name: string, owner: st
   put(WORD_OWNER, owner);
   head[WORD_KEYWORDS] = keywords.length;
   head[WORD_ENTRIES] = code.length;
+  head[WORD_VALUES] = own.offset;
+  head[WORD_VALUES_BYTES] = own.layout.bytes;
+  head[WORD_FIELDS] = own.uniforms.length;
+  head[WORD_TEXTURES] = own.textures.length;
   let at = RECORD_HEADER_WORDS;
   for (const keyword of keywords) {
     put(at, keyword);
@@ -173,6 +242,16 @@ function encode(kind: number, id: number, model: number, name: string, owner: st
     put(at + ENTRY_WORD_SOURCE, entry.source ?? "");
     head[at + ENTRY_WORD_LINE] = entry.line ?? 0;
     at += RECORD_ENTRY_WORDS;
+  }
+  for (const field of own.uniforms) {
+    put(at + FIELD_WORD_NAME, field.name);
+    head[at + FIELD_WORD_TYPE] = UNIFORM_TYPES.indexOf(field.type);
+    at += RECORD_FIELD_WORDS;
+  }
+  for (const texture of own.textures) {
+    put(at + TEXTURE_WORD_NAME, texture.name);
+    head[at + TEXTURE_WORD_SLOT] = texture.slot;
+    at += RECORD_TEXTURE_WORDS;
   }
   const bytes = new Uint8Array(end);
   const view = new DataView(bytes.buffer);
@@ -197,6 +276,19 @@ function unknownModel(models: readonly ShadingModel[] | undefined): string | nul
   return null;
 }
 
+/** A value's type that is none (a caller outside TypeScript's check): the fault's words, or null. */
+function unknownType(fields: readonly UniformField[] | undefined): string | null {
+  for (const { name, type } of fields ?? []) if (!UNIFORM_TYPES.includes(type)) return `its value "${name}" is of type "${type}", which is not one of ${UNIFORM_TYPES.join(", ")}`;
+  return null;
+}
+
+/** The bindings `code`'s text declares by hand in a material's group. */
+function handBindings(code: readonly ShaderCode[]): Set<number> {
+  const found = new Set<number>();
+  for (const { wgsl } of code) for (const match of wgsl.matchAll(/@binding\(\s*(\d+)/g)) found.add(Number(match[1]));
+  return found;
+}
+
 /** The bytes the core's last refusal is read into: a length, then its words. */
 const REFUSAL_BYTES = 1024;
 const REFUSAL_ROOM = new Uint8Array(REFUSAL_BYTES);
@@ -217,9 +309,14 @@ export class ShaderRegistry {
   readonly everywhere = new Uint32Array(2);
 
   /** The shaders registered, by id: the record's bytes and the keywords. */
-  private readonly shaders = new Map<number, { readonly bytes: Uint8Array; readonly keywords: readonly string[] }>();
-  /** The plugins registered, by owner: the record's bytes. */
-  private readonly plugins = new Map<string, Uint8Array>();
+  private readonly shaders = new Map<number, { readonly bytes: Uint8Array; readonly keywords: readonly string[]; readonly bindings: ReadonlySet<number> }>();
+  /** The plugins registered, by owner: the record's bytes, and where its values and textures are. */
+  private readonly plugins = new Map<string, { readonly bytes: Uint8Array; readonly place: PluginPlace }>();
+  /** What {@link pluginPlace} answered for a contribution. */
+  private readonly places = new WeakMap<SlotContribution, PluginPlace | null>();
+  /** The plugins' values are from this byte of a material's block on, and their textures in the slots after this one. */
+  private valuesFrom = MATERIAL_BLOCK_BYTES;
+  private slotsAfter = LAST_PLUGIN_SLOT;
   /** Each feature's bit as the core answered it (-1: refused). */
   private readonly bits = new Map<string, number>();
   /** How many contributions hold each bit of {@link everywhere}. */
@@ -238,13 +335,15 @@ export class ShaderRegistry {
     const who = `shader ${shader.id} "${shader.name}"`;
     let fault = unknownModel(shader.model === undefined ? undefined : [shader.model]);
     for (const code of shader.code) fault ??= unknownModel(code.models);
+    fault ??= unknownType(shader.uniforms);
     if (fault !== null) return this.refuse(who, fault);
-    const keywords = shader.keywords ?? [];
-    const record = encode(RECORD_KIND_SHADER, shader.id, SHADING_MODELS.indexOf(shader.model ?? "default"), shader.name, shader.owner, keywords, shader.code);
+    const keywords = shader.keywords ?? [], uniforms = shader.uniforms ?? [];
+    const own = { offset: 0, layout: uniformLayout(uniforms), uniforms, textures: (shader.textures ?? []).map((name, n) => ({ name, slot: FIRST_OWN_SLOT + n })) };
+    const record = encode(RECORD_KIND_SHADER, shader.id, SHADING_MODELS.indexOf(shader.model ?? "default"), shader.name, shader.owner, keywords, shader.code, own);
     const before = this.shaders.get(shader.id);
     if (before !== undefined && same(before.bytes, record)) return true;
     if (!this.cross(who, "material_shader_register", record)) return false;
-    this.shaders.set(shader.id, { bytes: record, keywords: keywords.slice() });
+    this.shaders.set(shader.id, { bytes: record, keywords: keywords.slice(), bindings: handBindings(shader.code) });
     return true;
   }
 
@@ -254,19 +353,64 @@ export class ShaderRegistry {
    * same content and feature). False, warned once with the reason: what {@link contributionCode} refuses, an owner
    * registered with other content, a feature that is no name a shader can test (a letter or `_`, then letters,
    * digits and `_`), and what {@link registerShader} says of slots, text, a full table (64 plugins, 64 features) and
-   * a worker.
+   * a worker; values or textures of its own with no feature to lay them by (`null`), or with no room left for them
+   * (all plugins share {@link MATERIAL_BLOCK_BYTES} bytes and texture slots 4 to 9 of a material).
    */
   registerPlugin(contribution: SlotContribution, feature: string | null): boolean {
     const who = `contribution "${contribution.owner}"`;
-    const { code, faults } = contributionCode(contribution);
-    const model = unknownModel(contribution.shadingModel);
-    if (faults.length !== 0 || model !== null) return this.refuse(who, model === null ? faults.join("; ") : [...faults, model].join("; "));
-    const record = encode(RECORD_KIND_PLUGIN, 0, 0, feature ?? "", contribution.owner, [], code);
+    const { code, faults: said } = contributionCode(contribution), faults = said.slice();
+    for (const fault of [unknownModel(contribution.shadingModel), unknownType(contribution.uniforms)]) if (fault !== null) faults.push(fault);
+    const uniforms = contribution.uniforms ?? [], textures = contribution.textures ?? [];
+    if (feature === null && uniforms.length + textures.length !== 0) faults.push("it declares uniforms or textures and is in every pipeline: only a layer of features (`registerMaterialFeatures`) gives a material's values");
+    if (faults.length !== 0) return this.refuse(who, faults.join("; "));
+
     const before = this.plugins.get(contribution.owner);
-    if (before !== undefined && same(before, record)) return true;
+    const layout = uniformLayout(uniforms);
+    // the place it has (other content under its name is the core's to refuse), or the next free one, kept only when
+    // the core takes the registration
+    const offset = layout.bytes === 0 ? 0 : (before?.place.offset ?? this.valuesFrom - layout.bytes);
+    if (before === undefined) {
+      const slots = this.slotsAfter - FIRST_OWN_SLOT + 1;
+      if (offset < 0) return this.refuse(who, `its values take ${layout.bytes} bytes and the plugins before it left ${this.valuesFrom} of a material's ${MATERIAL_BLOCK_BYTES}`);
+      if (textures.length > slots) return this.refuse(who, `it has ${textures.length} textures and the plugins before it left ${slots} of a material's slots`);
+    }
+    const placed = textures.map(({ name }, n) => ({ name, slot: before?.place.slots.get(name) ?? this.slotsAfter - n }));
+    const record = encode(RECORD_KIND_PLUGIN, 0, 0, feature ?? "", contribution.owner, [], code, { offset, layout, uniforms, textures: placed });
+    if (before !== undefined && same(before.bytes, record)) return true;
     if (!this.cross(who, "material_plugin_register", record)) return false;
-    this.plugins.set(contribution.owner, record);
+    if (layout.bytes !== 0) this.valuesFrom = offset;
+    this.slotsAfter -= textures.length;
+    this.plugins.set(contribution.owner, { bytes: record, place: { feature: feature ?? "", offset, layout, slots: new Map(placed.map(({ name, slot }) => [name, slot])) } });
     return true;
+  }
+
+  /**
+   * Where the plugin of a layer of features keeps its values and textures: `contribution` registered under a feature
+   * of its own (`PLUGIN_<owner>`) the first time it is asked, which its caller turns on. Null when it is refused
+   * (warned once, as {@link registerPlugin} says). Asked of the same object again, it answers as the first time.
+   */
+  pluginPlace(contribution: SlotContribution): PluginPlace | null {
+    let place = this.places.get(contribution);
+    if (place === undefined) {
+      place = this.registerPlugin(contribution, ownFeature(contribution.owner)) ? this.plugins.get(contribution.owner)!.place : null;
+      this.places.set(contribution, place);
+    }
+    return place;
+  }
+
+  /**
+   * Whether registered shader `shader`'s own text declares a binding that `place` has: such a shader's module can't
+   * hold the plugin's code too (a binding is declared once), so the plugin is left off its materials.
+   */
+  declares(shader: number, place: PluginPlace): boolean {
+    const bindings = this.shaders.get(shader)?.bindings;
+    if (bindings === undefined || bindings.size === 0) return false;
+    if (place.layout.bytes !== 0 && bindings.has(VALUES_BINDING)) return true;
+    for (const slot of place.slots.values()) {
+      const at = OWN_TEXTURE_BINDING + 2 * (slot - FIRST_OWN_SLOT);
+      if (bindings.has(at) || bindings.has(at + 1)) return true;
+    }
+    return false;
   }
 
   /**
@@ -302,10 +446,15 @@ export class ShaderRegistry {
    * (`PLUGIN_<owner>`), and that feature and those the contribution names (`features`: defines its text tests) are
    * turned on in every material row ({@link everywhere}). Returns what takes it back: the features are turned off
    * again, so no pipeline holds the code (the registration itself is for the core's life; the same contribution
-   * given again is on again). A contribution the core refuses is warned of and nothing is turned on.
+   * given again is on again). A contribution the core refuses is warned of and nothing is turned on; so is one with
+   * `uniforms` or `textures`, whose values nothing here gives (a layer's `write` does: `registerMaterialFeatures`).
    */
   contribute(contribution: SlotContribution): () => void {
     const own = ownFeature(contribution.owner);
+    if (contribution.uniforms?.length || contribution.textures?.length) {
+      this.refuse(`contribution "${contribution.owner}"`, "it declares uniforms or textures: on every material nothing gives them values (a layer of features does, `registerMaterialFeatures`)");
+      return nothing;
+    }
     if (!this.registerPlugin(contribution, own)) return nothing;
     const bits: number[] = [];
     for (const name of [own, ...(contribution.features ?? [])]) {

@@ -11,17 +11,19 @@ import { World } from "../../../core/World";
 import type { ProjectSettings } from "../../../core/settings";
 import { Assets, Engine, GameObject, Material, SceneManager } from "../../../index";
 import { DEFAULT_SLOT, type SurfaceInfo } from "../../../scene/models";
-import type { SlotContribution } from "../../feature/slots";
+import type { SlotContribution, UniformType } from "../../feature/slots";
 import { MeshRenderer } from "../../meshRenderer";
-import { MATERIAL, STATUS_OK } from "../abi";
+import { MATERIAL, MATERIAL_SAMPLER, STATUS_OK } from "../abi";
 import { CoreHost } from "../CoreHost";
+import { HostBuffers } from "../HostBuffers";
 import { CannotDraw } from "./cannotDraw";
 import { CoreRenderHost } from "./CoreRenderHost";
 import { CoreSurface } from "./CoreSurface";
 import { registerRowWriter, type CoreFrameContext } from "./hooks";
-import { registerMaterialFeatures, registerMaterialResolver, type MaterialResolver } from "./materialResolvers";
+import { registerMaterialFeatures, registerMaterialResolver, type MaterialResolver, type PluginColumns } from "./materialResolvers";
 import { materialRowsWith, materialRunsOf, type MaterialRowState, type MaterialTextureSource } from "./materialRows";
 import { FIRST_SHADER_ID, contributionCode, shaderRegistry, type MaterialShader } from "./shaderRegistry";
+import { UNIFORM_TYPES, uniformLayout, writeUniform } from "./uniformBlock";
 
 let warn: MockInstance<typeof console.warn>;
 const cores: CoreHost[] = [];
@@ -29,6 +31,7 @@ const surfaces: CoreSurface[] = [];
 const removers: (() => void)[] = [];
 
 beforeEach(() => {
+  textures = NO_TEXTURES;
   warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   vi.spyOn(console, "error").mockImplementation(() => {});
 });
@@ -137,13 +140,14 @@ describe("the core's shader registry (S0h), over the null-device build", () => {
     expect(warnings().at(-1)).toMatch(/^\[myco\] feature "not a name" is not registered with the render core: feature `not a name` is no name a shader can test/);
     expect(registry.refusals()).toBe(6);
 
-    // what the converter refuses never crosses: text before the template's statement, a plugin's own uniforms,
-    // textures and view values, and a contribution with no WGSL
+    // what the converter refuses never crosses: text before the template's statement, a texture that is not 2D, a view
+    // value the frame's view has not, and a contribution with no WGSL
     const count = warnings().length;
     expect(registry.registerPlugin({ owner: "early", slots: [{ slot: "worldPosition", wgsl: { before: "let a = 1.0;" } }] }, null)).toBe(false);
     expect(warnings().at(-1)).toMatch(/contribution "early" is not registered with the render core: slot "worldPosition" gives text before the template's statement/);
-    expect(registry.registerPlugin(wind({ owner: "own", uniforms: [{ name: "strength", type: "f32" }], textures: [{ name: "noise", dim: "2d" }], viewValues: [{ name: "time", type: "f32" }] }), null)).toBe(false);
-    expect(warnings().at(-1)).toMatch(/it declares uniforms: .*it declares textures: .*it declares view values: /);
+    const views = [{ name: "time", type: "f32" }, { name: "size", type: "vec2f" }, { name: "time", type: "vec4f" }, { name: "sun", type: "vec4f" }] as const;
+    expect(registry.registerPlugin(wind({ owner: "own", textures: [{ name: "noise", dim: "3d" }], viewValues: views }), "OWN")).toBe(false);
+    expect(warnings().at(-1)).toMatch(/core: its texture "noise" is 3d: [^;]*; it declares the view value "time" \(vec4f\): [^;]*; it declares the view value "sun" \(vec4f\): [^;]*$/);
     expect(registry.registerPlugin({ owner: "gl", slots: [{ slot: "fragment.alpha", wgsl: null, glsl: "alpha *= 0.5;" }] }, null)).toBe(false);
     expect(warnings().at(-1)).toMatch(/contribution "gl" is not registered with the render core: it has no WGSL/);
     expect(warnings()).toHaveLength(count + 3);
@@ -151,6 +155,47 @@ describe("the core's shader registry (S0h), over the null-device build", () => {
     // each refusal once: the same again says nothing more
     expect(registry.registerShader(ember({ id: 3 }))).toBe(false);
     expect(warnings()).toHaveLength(count + 3);
+  });
+
+  it("gives a plugin's values and textures a place of their own for good, and refuses by name one there is no room for", async () => {
+    const core = await nullCore();
+    const registry = shaderRegistry(core);
+    const value = (type: UniformType, name = "v") => ({ name, type });
+    const texture = (name: string) => ({ name, dim: "2d" as const });
+    // every type, its size taken by the core as this side laid it out (the core refuses another), from the end down
+    const all = wind({ uniforms: UNIFORM_TYPES.map((type, i) => value(type, `v${i}`)), textures: [texture("gusts"), texture("map")], viewValues: [{ name: "time", type: "f32" }] });
+    const place = registry.pluginPlace(all)!;
+    expect(warnings()).toEqual([]);
+    expect(registry.pluginPlace(all)).toBe(place);
+    expect([place.feature, place.offset, place.layout.bytes, [...place.slots]]).toEqual(["PLUGIN_wind", 1024 - 224, 224, [["gusts", 9], ["map", 8]]]);
+    const dust = registry.pluginPlace({ owner: "dust-2", slots: [{ slot: "fragment.alpha", wgsl: "surface.alpha *= plugin.dust_2.v;" }], uniforms: [value("f32")], textures: [texture("grain")] })!;
+    expect([dust.feature, dust.offset, dust.layout.bytes, [...dust.slots]]).toEqual(["PLUGIN_dust_2", 1024 - 224 - 16, 16, [["grain", 7]]]);
+    // a plugin with neither takes no room
+    expect(registry.pluginPlace(wind({ owner: "plain" }))!.layout.bytes).toBe(0);
+
+    // no room: by name, with what is left, and nothing of it is kept
+    const many = { owner: "many", slots: wind().slots, textures: ["a", "b", "c", "d"].map(texture) };
+    expect(registry.pluginPlace(many)).toBeNull();
+    expect(warnings().at(-1)).toMatch(/contribution "many" is not registered with the render core: it has 4 textures and the plugins before it left 3 of a material's slots/);
+    const big = { owner: "big", slots: wind().slots, uniforms: Array.from({ length: 13 }, (_, i) => value("mat4x4f", `m${i}`)) };
+    expect(registry.pluginPlace(big)).toBeNull();
+    expect(warnings().at(-1)).toMatch(/contribution "big" .*its values take 832 bytes and the plugins before it left 784 of a material's 1024/);
+    expect([...registry.pluginPlace({ ...many, owner: "three", textures: many.textures.slice(1) })!.slots.values()]).toEqual([6, 5, 4]);
+    expect(registry.pluginPlace({ ...big, owner: "fits", uniforms: big.uniforms.slice(1) })!.offset).toBe(784 - 768);
+
+    // what the core refuses: other content under an owner, a name that names nothing; and a type that is none
+    expect(registry.pluginPlace(wind({ uniforms: [value("vec4f")] }))).toBeNull();
+    expect(warnings().at(-1)).toMatch(/contribution "wind" .*registered with other/);
+    expect(registry.pluginPlace(wind({ owner: "odd", uniforms: [value("f32", "two words")] }))).toBeNull();
+    expect(warnings().at(-1)).toMatch(/contribution "odd" .*`two words`/);
+    expect(registry.pluginPlace(wind({ owner: "half", uniforms: [value("f16" as UniformType)] }))).toBeNull();
+    expect(warnings().at(-1)).toMatch(/contribution "half" .*its value "v" is of type "f16"/);
+    // values nothing gives: in every pipeline, or on every material
+    expect(registry.registerPlugin(wind({ owner: "all", uniforms: [value("f32")] }), null)).toBe(false);
+    expect(warnings().at(-1)).toMatch(/contribution "all" .*in every pipeline/);
+    registry.contribute(wind({ owner: "everyone", textures: [texture("t")] }));
+    expect(warnings().at(-1)).toMatch(/contribution "everyone" .*on every material nothing gives them values/);
+    expect([...registry.everywhere]).toEqual([0, 0]);
   });
 
   it("converts a contribution's slots to the code the core takes", () => {
@@ -204,6 +249,8 @@ const tick = (): Promise<void> => new Promise((done) => setTimeout(done, 0));
 
 /** No material here names a texture. */
 const NO_TEXTURES: MaterialTextureSource = { version: 0, textureId: () => 0, release: () => {} };
+/** The next surface's texture source. */
+let textures = NO_TEXTURES;
 
 /** One slot of a renderer the stand-in draws. */
 interface Slot {
@@ -221,7 +268,7 @@ let slots: Slot[];
 /** The material writer and, after it, the stand-in for the World's rows: a slot's row is made with the key and state the port gives, and made again when they change. */
 function register(): void {
   slots = [];
-  removers.push(registerRowWriter(() => materialRowsWith(() => NO_TEXTURES)));
+  removers.push(registerRowWriter(() => materialRowsWith(() => textures)));
   let cursor = -1, version = -1;
   removers.push(
     registerRowWriter(() => (c) => {
@@ -336,6 +383,220 @@ function graphResolver(): MaterialResolver & { hosts: CoreHost[] } {
 }
 
 const NONE = { shader: 0, keywords: [0, 0], features: [0, 0] };
+
+/** What the host wrote into its buffers on the core's device, by handle: the bytes a material's block holds there. */
+function deviceBytes(): Map<number, Uint8Array> {
+  const buffers = new Map<number, Uint8Array>();
+  const alloc = HostBuffers.prototype.alloc, write = HostBuffers.prototype.write;
+  vi.spyOn(HostBuffers.prototype, "alloc").mockImplementation(function (this: HostBuffers, bytes, usage) {
+    const handle = alloc.call(this, bytes, usage);
+    if (handle !== 0) buffers.set(handle, new Uint8Array(bytes));
+    return handle;
+  });
+  vi.spyOn(HostBuffers.prototype, "write").mockImplementation(function (this: HostBuffers, buffer, offset, data) {
+    const status = write.call(this, buffer, offset, data);
+    if (status === STATUS_OK) buffers.get(buffer)!.set(data, offset);
+    return status;
+  });
+  return buffers;
+}
+
+/** Revision 12's `values` and `textures` of a material row, as the core holds them. */
+function own(slot: Slot): { values: number[]; textures: number[]; samplers: number } {
+  const t = context.host.table(MATERIAL), row = slot.handle & 0x3fffff;
+  return { values: Array.from(t.values.subarray(row * 4, row * 4 + 4)), textures: Array.from(t.textures.subarray(row * 8, row * 8 + 8)), samplers: t.textureSamplers[row]! };
+}
+
+/** A plugin with a value and a texture of its own, read in vertex code. */
+const GUST: SlotContribution = {
+  owner: "gust",
+  slots: [{ slot: "vertex.world", wgsl: "vertex.pos_world.y += plugin.gust.sway.y * textureSampleLevel(gust_field, gust_field_sampler, vertex.uv, 0.0).r;" }],
+  uniforms: [{ name: "speed", type: "f32" }, { name: "sway", type: "vec4f" }],
+  textures: [{ name: "field", dim: "2d" }],
+  features: ["GUST_ON"],
+};
+
+describe("a plugin's own values and textures in the material rows (task D5a)", () => {
+  /** A source whose images all have handles from the start but `late.png`, which has one when it is given. */
+  const source = { version: 0, ids: new Map([["gust.png", 41], ["base.png", 42]]), held: [] as string[] };
+  const counting: MaterialTextureSource = {
+    get version() {
+      return source.version;
+    },
+    textureId: (texture) => (source.held.push(String(texture)), source.ids.get(String(texture)) ?? 0),
+    release: (texture) => void source.held.splice(source.held.indexOf(String(texture)), 1),
+  };
+  beforeEach(() => {
+    source.version = 0;
+    source.held = [];
+    source.ids.delete("late.png");
+  });
+
+  it("one block a row holds its shader's values and each plugin's at its own place, in the claimed rows alone, through a device loss", async () => {
+    const buffers = deviceBytes();
+    textures = counting;
+    // the graph's shader has values and a texture of its own, declared with it
+    const shader = ember({
+      uniforms: [{ name: "gain", type: "f32" }, { name: "tint", type: "vec3f" }],
+      textures: ["noise"],
+      code: [{ slot: "fragment.alpha", wgsl: "surface.alpha *= plugin.ember.gain * textureSample(ember_noise, ember_noise_sampler, surface.uv).r;" }],
+    });
+    const layout = uniformLayout(shader.uniforms!);
+    removers.push(
+      registerMaterialResolver({
+        name: "graphs",
+        claims: (s) => s.kind === "graph",
+        write(_s, _surface, out, taken, host) {
+          if (shaderRegistry(host).registerShader(shader)) out.shader = EMBER;
+          const view = new DataView(out.block.buffer, out.block.byteOffset);
+          writeUniform(view, layout.at.get("gain")!.offset, "f32", 7);
+          writeUniform(view, layout.at.get("tint")!.offset, "vec3f", [1, 2, 3]);
+          out.blockBytes = layout.bytes;
+          return taken.take(4, "base.png", "data") === 0;
+        },
+      }),
+    );
+    let sway = 5;
+    const layer = {
+      name: "gust",
+      version: 0,
+      plugin: GUST,
+      claims: (s: { path: string; kind: string }) => s.kind === "graph" || s.kind === "surface",
+      write(s: { kind: string }, out: PluginColumns) {
+        out.set("speed", 0.25);
+        out.set("sway", [0, sway, 0, s.kind === "graph" ? 1 : 2]);
+        out.texture("field", s.kind === "graph" ? "gust.png" : "late.png", "data", MATERIAL_SAMPLER.NEAREST);
+        out.set("nothing", 1);
+        out.set("sway", 1);
+        expect(out.texture("nowhere", "gust.png", "data")).toBe(0);
+      },
+    };
+    removers.push(registerMaterialFeatures(layer));
+    const { s, world, water, lit, own: bare } = await scene();
+    const registry = shaderRegistry(context.host);
+    const on = (1 << registry.featureBit("PLUGIN_gust")) | (1 << registry.featureBit("GUST_ON"));
+    expect([words(water).features, words(lit).features, words(bare).features]).toEqual([[on, 0], [0, 0], [on, 0]]);
+    expect(registry.refusals()).toBe(0);
+    const PLACE = 1024 - 32;
+    const floats = (slot: Slot, at: number, n: number): number[] => {
+      const [buffer, offset, bytes] = own(slot).values;
+      expect(bytes).toBe(1024);
+      expect(offset! % 256).toBe(0);
+      const view = new DataView(buffers.get(buffer!)!.buffer, offset! + at);
+      return Array.from({ length: n }, (_, i) => view.getFloat32(i * 4, true));
+    };
+    const holds = (): void => {
+      expect(floats(water, 0, 8)).toEqual([7, 0, 0, 0, 1, 2, 3, 0]);
+      expect(floats(water, PLACE, 8)).toEqual([0.25, 0, 0, 0, 0, sway, 0, 1]);
+      expect(floats(bare, 0, 8)).toEqual([0, 0, 0, 0, 0, 0, 0, 0]);
+      expect(floats(bare, PLACE, 8)).toEqual([0.25, 0, 0, 0, 0, sway, 0, 2]);
+    };
+    holds();
+    // two rows, two blocks of one buffer; the row nothing is laid over has none
+    expect(own(water).values[0]).toBe(own(bare).values[0]);
+    expect(own(water).values[1]).not.toBe(own(bare).values[1]);
+    expect(own(lit)).toEqual({ values: [0, 0, 0, 0], textures: [0, 0, 0, 0, 0, 0, 0, 0], samplers: 0 });
+    // the shader's texture in slot 4, the plugin's in slot 9, read with the sampler it asked for
+    expect(own(water)).toMatchObject({ textures: [42, 0, 0, 0, 0, 41, 0, 0], samplers: MATERIAL_SAMPLER.NEAREST << 20 });
+    // a texture not there yet is there when it lands
+    expect(own(bare).textures).toEqual([0, 0, 0, 0, 0, 0, 0, 0]);
+    source.ids.set("late.png", 43);
+    source.version++;
+    frames(s, world, 1);
+    expect(own(bare).textures[5]).toBe(43);
+    // names and values that do not fit: each said once, however many rows
+    for (const said of [/plugin "gust" sets the value "nothing"/, /plugin "gust" gives one number for its value "sway", which is a vec4f/, /plugin "gust" takes the texture "nowhere"/]) {
+      expect(warnings().filter((line) => said.test(line))).toHaveLength(1);
+    }
+
+    // the layer's version moves: written again, in the blocks they have
+    const [before, writes] = [own(water).values, vi.mocked(HostBuffers.prototype.write).mock.calls.length];
+    frames(s, world, 3);
+    expect(vi.mocked(HostBuffers.prototype.write).mock.calls).toHaveLength(writes); // nothing in a steady frame
+    sway = 9;
+    layer.version++;
+    frames(s, world, 1);
+    expect(own(water).values).toEqual(before);
+    holds();
+
+    // the device replaced: the buffers went with it, and the rows name new ones, written again
+    buffers.clear();
+    expect(context.host.attachNullDevice()).toBe(STATUS_OK);
+    frames(s, world, 1);
+    expect(buffers.size).toBe(1);
+    holds();
+    expect(source.held.sort()).toEqual(["base.png", "gust.png", "late.png"]); // one reference a row and slot
+  });
+
+  it("leaves a plugin off a material that has its place taken, by name, and the material draws without it", async () => {
+    let take: MaterialResolver["write"] = () => false;
+    removers.push(registerMaterialResolver({ name: "graphs", version: 0, claims: (s) => s.kind === "graph", write: (...args) => take(...args) }));
+    const layer = { name: "gust", version: 0, plugin: GUST, claims: (s: { kind: string }) => s.kind !== "default", write: (_s: unknown, out: PluginColumns) => out.set("speed", 1) };
+    removers.push(registerMaterialFeatures(layer));
+    textures = counting;
+    const { s, world, water, lit } = await scene();
+    const registry = shaderRegistry(context.host);
+    const on = (1 << registry.featureBit("PLUGIN_gust")) | (1 << registry.featureBit("GUST_ON"));
+    const again = (write: MaterialResolver["write"]): void => {
+      take = write;
+      layer.version++;
+      frames(s, world, 1);
+    };
+    expect(words(water).features).toEqual([on, 0]);
+    const cases: [MaterialResolver["write"], RegExp][] = [
+      [(_s, _f, out) => ((out.blockBytes = 1008), false), /the material's own values take 1008 bytes, and the plugin's begin at byte 992/],
+      [(_s, _f, out) => (out.values.set([77, 256, 64, 0]), false), /keeps its own values in a buffer of its own/],
+      [(_s, _f, _out, taken) => (taken.take(9, "base.png", "data"), false), /has a texture of its own in slot 9/],
+      [
+        (_s, _f, out, _taken, host) => {
+          const code = [{ slot: "fragment.definitions" as const, wgsl: "struct Own { a: vec4f }\n@group(1) @binding( 9 ) var<uniform> own: Own;" }];
+          if (shaderRegistry(host).registerShader(ember({ id: 12, owner: "byhand", code }))) out.shader = 12;
+          return false;
+        },
+        /its shader's text declares by hand a binding/,
+      ],
+      [
+        (_s, _f, out, _taken, host) => {
+          const code = [{ slot: "fragment.definitions" as const, wgsl: "@group(1) @binding(21) var own_sampler: sampler;" }];
+          if (shaderRegistry(host).registerShader(ember({ id: 13, name: "graphs/other", owner: "sampled", code }))) out.shader = 13;
+          return false;
+        },
+        /its shader's text declares by hand a binding/,
+      ],
+    ];
+    for (const [write, said] of cases) {
+      again(write);
+      expect(words(water).features).toEqual([0, 0]);
+      expect(words(lit).features).toEqual([on, 0]); // every other material has it
+      expect(warnings().filter((line) => line.startsWith('[myco] plugin "gust" is left off material "m/water.material.json": ') && said.test(line))).toHaveLength(1);
+    }
+    expect(own(water).values).toEqual([0, 0, 0, 0]);
+    again(() => false);
+    expect(words(water).features).toEqual([on, 0]);
+    expect(own(water).values[2]).toBe(1024);
+    expect(registry.refusals()).toBe(0);
+  });
+
+  it("takes few buffers for many rows, and uses a freed row's block again", async () => {
+    const buffers = deviceBytes();
+    removers.push(registerMaterialFeatures({ name: "gust", plugin: GUST, claims: (s) => s.kind === "surface" }));
+    const { s, world } = await scene();
+    expect(buffers.size).toBe(1);
+    for (let i = 0; i < 200; i++) slotOf("");
+    frames(s, world, 3);
+    const blocks = new Set(slots.filter((slot) => slot.key === "").map((slot) => own(slot).values.slice(0, 2).join(":")));
+    expect(blocks.size).toBe(201);
+    expect(buffers.size).toBe(2); // 64 blocks, then 256
+    // each row forgotten and made again: no buffer more, and no block shared
+    const kept = slots.filter((slot) => slot.key === "");
+    for (const slot of kept) {
+      materialRunsOf(context.host).runFreed([slot.handle]);
+      materialRunsOf(context.host).runMade([slot.handle], [DEFAULT_SLOT as SurfaceInfo], [""]);
+    }
+    expect(buffers.size).toBe(2);
+    expect(new Set(kept.map((slot) => own(slot).values.slice(0, 2).join(":"))).size).toBe(201);
+  });
+});
 
 describe("features laid over a material (S0h)", () => {
   it("a plugin's feature laid over a material another resolver claimed is on in that material's rows and in no other's, until it is taken away", async () => {
