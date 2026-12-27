@@ -65,13 +65,13 @@ import type { MaterialColumns, MaterialResolver, MaterialResolverTextures, Mater
 import { slotNumber } from "./materialValues";
 import { shaderRegistry, type MaterialShader } from "./shaderRegistry";
 
-/** The shaders' ids: the letters of their names, the same in every session. */
-export const HAIR_SHADER = 0x68616972;
-export const SKIN_SHADER = 0x736b696e;
-export const EYE_SHADER = 0x00657965;
+/** The shaders' ids: the letters of their names, the same in every session (`layouts.md` section 15 lists them). */
+const HAIR_SHADER = 0x68616972;
+const SKIN_SHADER = 0x736b696e;
+const EYE_SHADER = 0x00657965;
 
 /** The material shaders registered, by the settings' `shader`. */
-export const HAIR_SKIN_EYE_SHADERS: Readonly<Record<"hair" | "skin" | "eye", MaterialShader>> = {
+const HAIR_SKIN_EYE_SHADERS:Readonly<Record<"hair" | "skin" | "eye", MaterialShader>> = {
   hair: { id: HAIR_SHADER, name: "hair", owner: "hair", model: "hair", keywords: ["KW_FLOW_MAP"], code: HAIR_CODE },
   skin: { id: SKIN_SHADER, name: "skin", owner: "skin", model: "skin", keywords: ["KW_SPECULAR_MAP", "KW_CURVATURE_MAP"], code: SKIN_CODE },
   eye: { id: EYE_SHADER, name: "eye", owner: "eye", model: "eye", keywords: ["KW_IRIS_MAP", "KW_SCLERA_MAP"], code: EYE_CODE },
