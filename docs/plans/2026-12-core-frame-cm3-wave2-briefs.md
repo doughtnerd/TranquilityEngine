@@ -21,6 +21,11 @@ build's memory is [the log](2026-12-core-frame-log.md), section "### CM3 (every 
 - **A target marked "Babylon is not the reference" must be judged against the scene** (the harness's reference) or
   by a test of your own on the null build. Step 0 found a World with an `LODGroup` drew no sun shadow at all; the
   one fixture that held a group had its shadow targets marked not-the-reference and nothing judged them.
+- **Every run has a time limit (the owner, 2026-12-26: "Can we timebox these load & smoke tests? Hours of running
+  isn't sustainable or acceptable").** Your checks are the shared list, once, at the end (and the tests of the
+  files you touch as you go): no repeated full runs, no loops "until it fails", no load reproduction longer than
+  15 minutes in all. Wrap a long command in `timeout`; one that runs over is stopped and reported with what it
+  had printed, not rerun. A test that fails under load and passes alone once is reported and left.
 - **Occlusion runs in the whole core frame now** (task O1): a kind's rows are members of the occlusion stage when
   they are live, visible and outside a static block. A kind that culls on the GPU says so by its flags (`SEEN_ONLY`
   is the geometry passes' default until F25).

@@ -1699,6 +1699,11 @@ their own entries above.
   (`render-plan`), and only Babylon's lighting reads that file: not fixed. R107 item 5 stands without the
   "unless the owner asks" question being put again. The disk question is closed too ("the cleanup we've done is
   good for now"): the two kept worktree folders and the Tauri build folders stay.
+- **The owner (2026-12-26): "Can we timebox these load & smoke tests? Hours of running isn't sustainable or
+  acceptable."** The limits from now on: an agent's load reproduction or flake hunt 15 minutes in all (T1 told
+  to wrap up within 15 minutes with what it has); a check batch between steps 30 minutes, with only the
+  fixtures and browser cases the merged work touched; a wave-end batch 45 minutes; every long command under
+  `timeout`, an overrun stopped and reported, not rerun. The briefs carry the rule.
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.
