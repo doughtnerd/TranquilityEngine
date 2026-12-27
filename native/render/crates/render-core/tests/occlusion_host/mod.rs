@@ -181,10 +181,22 @@ impl Host {
         }
     }
 
-    /// Every slot of view `view` drawn at level 0.
+    /// Slot `slot` of view `view`'s crossfade: the level it leaves (255: none, or a culled one) and its value.
+    pub fn crossfade(&mut self, view: usize, slot: u32, from: u8, fade: f32) {
+        let at = view * self.capacities.vis_slots as usize + slot as usize;
+        let core = &mut self.core;
+        // SAFETY (each write): `cell` checked the row.
+        unsafe {
+            common::cell::<u8>(core, VIEW_INPUTS, ViewInputs::fade_levels.index(), at).write(from);
+            common::cell::<f32>(core, VIEW_INPUTS, ViewInputs::fade.index(), at).write(fade);
+        }
+    }
+
+    /// Every slot of view `view` drawn at level 0, none fading.
     pub fn all_drawn(&mut self, view: usize) {
         for slot in 0..self.capacities.vis_slots {
             self.input(view, slot, 0, 0);
+            self.crossfade(view, slot, 255, 0.0);
         }
     }
 
