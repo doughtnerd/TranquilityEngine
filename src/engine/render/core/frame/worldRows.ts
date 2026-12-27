@@ -89,6 +89,7 @@ import type { CoreFrameContext, RowWriter, RowWriterFactory } from "./hooks";
 import { LodRows } from "./lodRows";
 import { fillMesh, meshLayoutWord, meshStreams, meshVertexBytes, vertexLayout } from "./meshBytes";
 import { HlodRows } from "./hlodRows";
+import { CrowdRows } from "./crowdRows";
 import { StaticBlockRows, type StaticBatch, type StaticPaths, type StaticShared } from "./staticBlockRows";
 import { staticBlockRoute } from "../../staticBlocks";
 import { ViewRows } from "./viewRows";
@@ -174,6 +175,8 @@ class WorldRows implements RowWriter {
   private readonly statics: StaticBlockRows;
   /** The World's decoded HLOD proxies (`hlodRows.ts`), drawn from the same shared rows. */
   private readonly proxies: HlodRows;
+  /** The World's crowds (`crowdRows.ts`). */
+  private readonly crowds: CrowdRows;
   private world: World | null = null;
 
   private readonly entries: Entry[] = [];
@@ -238,6 +241,7 @@ class WorldRows implements RowWriter {
     };
     this.statics = new StaticBlockRows(host, shared);
     this.proxies = new HlodRows(host, shared, this.occluders);
+    this.crowds = new CrowdRows(host);
   }
 
   sync(world: World): void {
@@ -252,6 +256,7 @@ class WorldRows implements RowWriter {
     if (route.attached === null) route.attach(this.statics);
     if (route.attached === this.statics) route.frame();
     this.proxies.sync(world);
+    this.crowds.sync(world);
     this.lod.sync(world);
     const changes = MeshRenderer._changes;
     if (world.structureVersion !== this.structure || !changes.readable(this.cursor)) {
@@ -296,6 +301,7 @@ class WorldRows implements RowWriter {
     capacities.meshes = Math.max(capacities.meshes, this.meshes.size);
     capacities.submeshes = Math.max(capacities.submeshes, this.submeshesHeld + submeshRuns);
     capacities.materials = Math.max(capacities.materials, this.materialsHeld + materialRuns);
+    this.crowds.prepare(capacities, settings); // after the materials' line: its rows are beside theirs
     this.lod.prepare(capacities, settings);
     this.views.prepare(world, capacities, settings, this.held, this.batches.size);
     // Task O1: the occlusion stage, as Babylon's frame asks for it (`coreViewRows.ts`' `askOcclusion`): while the
@@ -348,6 +354,7 @@ class WorldRows implements RowWriter {
       if (groups) this.writeGroup(e);
     }
     this.views.write();
+    this.crowds.write(this.views.planned);
   }
 
   apply(): void {
@@ -369,6 +376,7 @@ class WorldRows implements RowWriter {
     for (let i = 0; i < entries.length; i++) this.drop(entries[i]!);
     this.statics.release();
     this.proxies.release();
+    this.crowds.release();
     const world = this.world;
     if (world !== null && staticBlockRoute(world).attached === this.statics) staticBlockRoute(world).attach(null);
     this.lod.release();
@@ -380,6 +388,7 @@ class WorldRows implements RowWriter {
     if (world !== null && staticBlockRoute(world).attached === this.statics) staticBlockRoute(world).attach(null);
     this.statics.forget();
     this.proxies.forget();
+    this.crowds.forget();
     this.lod.forget();
     this.forget();
     this.occluders.reset(); // the core's declarations went with its host

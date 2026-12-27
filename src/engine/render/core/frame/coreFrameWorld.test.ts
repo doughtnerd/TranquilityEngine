@@ -17,8 +17,7 @@ import { Tilemap } from "../../../../plugins/tilemaps/runtime/Tilemap";
 import { formatSky, defaultSky } from "../../../sky/skyFormat";
 import { Camera } from "../../camera";
 import { Environment, Fog, LensFlare, Light, Light2D, ParticleSystem, PlanarReflectionProbe, PostProcessing, ReflectionProbe, SpriteRenderer } from "../../components";
-import type { CrowdFrame } from "../../crowds/frames";
-import { crowdFramesOf } from "../../crowds/frames";
+import { CrowdFrame, crowdFramesOf } from "../../crowds/frames";
 import { Graphics } from "../../Graphics";
 import { MeshRenderer } from "../../meshRenderer";
 import { LightProbeVolume } from "../../probeVolume/LightProbeVolume";
@@ -152,7 +151,6 @@ const EVERYTHING_HELD = [
   "planarReflections",
   "lensFlares",
   "renderTextures",
-  "crowds",
   "post",
   "depthOfField",
   "motionBlur",
@@ -167,7 +165,7 @@ describe("a World on the core frame with every plugin loaded (ADR 0834, task F2)
   it("builds every registered render feature from the core's render host and runs 100 frames, warning once a missing thing", async () => {
     const world = World.require();
     holdEverything();
-    crowdFramesOf(world).add({} as CrowdFrame); // a running crowd, as the crowds plugin adds its frame
+    crowdFramesOf(world).add(new CrowdFrame(4, [])); // a running crowd, as the crowds plugin adds its frame: drawn (task D8c′)
     const s = surface(world);
     expect(await s.started).toBe(true);
     await run(s, world, 100);
