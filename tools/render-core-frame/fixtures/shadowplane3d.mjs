@@ -43,13 +43,27 @@ export const SIZES = Object.freeze({ cascade: 1024, spot: 512, point: 256 });
 /** A texel's centre in NDC along one axis: `(i + 0.5) × 2 / n − 1`. */
 export const ndc = (i, n) => ((i + 0.5) * 2) / n - 1;
 
+/** The tier's cascades: 4 over 40 m, split 0.8 of the way from even to logarithmic. */
+const CASCADES = Object.freeze({ count: 4, distance: 40, lambda: 0.8 });
+
+/** The room a sun cascade's depth range leaves past the casters at each end, metres: a tenth of its ball's radius, `z` metres of far split on a slice `length` long (README). */
+function sunMargin(z, length) {
+  const slope = Math.tan((CAMERA.fieldOfView * Math.PI) / 360);
+  return Math.ceil(Math.hypot(z * slope * CAMERA.aspect, z * slope, length / 2) * 16) / 16 / 10;
+}
+
 /**
- * A sun cascade's stored depth with zero bias (the depth clamp's): the light looks straight down, so a point's depth
- * in the cascade's orthographic view is `(z − near) / (far − near)` with z its height below the light's eye. The near
- * is the casters' nearest (the boxes' tops, 0.5 m up) and, the casters spanning 0.5 m, under 1 m, the far is the near
- * plus 1 m. The plane: (0.5 − 0) / 1 = 0.5; a box's top: 0.
+ * Each sun cascade's stored depths with zero bias (the depth clamp's): the light looks straight down, so a point's
+ * depth in the cascade's orthographic view is `(z − near) / (far − near)` with z its height below the light's eye. The
+ * near is a margin m before the casters' nearest (the boxes' tops, 0.5 m up), the far m past their farthest (the
+ * planes): a box's top is m / (0.5 + 2m), a plane (0.5 + m) / (0.5 + 2m), m the cascade's own (`sunMargin`).
  */
-export const SUN_DEPTH = Object.freeze({ plane: 0.5, boxTop: 0 });
+export const SUN_DEPTH = Object.freeze(Array.from({ length: CASCADES.count }, (_, k) => {
+  const { count, distance, lambda } = CASCADES, near = CAMERA.near;
+  const split = (i) => lambda * near * (distance / near) ** (i / count) + (1 - lambda) * (near + ((distance - near) * i) / count);
+  const m = sunMargin(split(k + 1), split(k + 1) - split(k)), range = BOX.height + 2 * m;
+  return Object.freeze({ margin: m, plane: (BOX.height + m) / range, boxTop: m / range });
+}));
 
 /**
  * A spot map's stored depth with zero bias: z / w of the half-Z perspective, `far (v − near) / (v (far − near))` for a

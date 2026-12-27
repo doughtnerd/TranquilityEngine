@@ -47,19 +47,26 @@ square about the map's centre, so it does not depend on which way up the map is 
 ### The sun's cascades (every cascade, 1024 × 1024)
 
 The light looks straight down, so a cascade's orthographic depth of a point is (z − near)/(far − near), z the point's
-distance below the view's eye. Under the depth clamp a cascade's depth range is the casters' own: the near is the
-nearest caster (the boxes' tops: every bay's box top is 0.5 m up, every plane at 0), and since the casters span 0.5 m,
-under 1 m, the far is the near plus 1 m (Babylon's `CascadedShadowGenerator`, `viewMaxZ = max(viewMinZ + 1, viewMaxZ)`,
-which the reference ports). Hence, whatever the cascade's place and size:
+distance below the view's eye. Under the depth clamp a cascade's depth range is the casters' own and a margin m past
+them at each end: the near is m above the boxes' tops (every bay's 0.5 m up), the far m below the planes (every one at
+0), 0.5 + 2m in all. m is a tenth of the radius of the ball around the cascade's slice of the view, rounded up to
+1/16 m: r = √((z·tan 27.5°·16/9)² + (z·tan 27.5°)² + (l/2)²) for a slice that ends z metres ahead and is l long, the
+splits 0.8 of the way from even to logarithmic between 0.1 and 40 m. (Babylon's range has no margin and is at least 1 m
+deep: 0.5 and 0 at every cascade, which the core gave until fix round 2 of CM3, ruling R107.) Hence:
 
-- a texel whose centre sees a plane: (0.5 − 0)/1 = **0.5**;
-- a texel whose centre sees a box's top: (0.5 − 0.5)/1 = **0**;
-- a texel that sees neither: the clear, **1**.
+| Cascade | ends at | r | m | a texel that sees a plane, (0.5 + m)/(0.5 + 2m) | a box's top, m/(0.5 + 2m) |
+|---|---|---|---|---|---|
+| 0 | 2.373 m | 2.8125 | 0.28125 | 0.7352941 | 0.2647059 |
+| 1 | 5.610 m | 6.1875 | 0.61875 | 0.6438849 | 0.3561151 |
+| 2 | 13.160 m | 14.5 | 1.45000 | 0.5735294 | 0.4264706 |
+| 3 | 40 m | 44.5625 | 4.45625 | 0.5265604 | 0.4734396 |
+
+A texel that sees neither: the clear, **1**.
 
 No box side is seen (the sides are edge-on to a light straight above). Cascade 0 (to 2.37 m of view depth) holds the sun
 bay's plane alone, cascades 1 to 3 its plane and box, cascade 3 the local bays' planes and boxes too, at the same two
-depths. The reference gives 0.500001 and 0.000001 in places: its view is stored in f32 (as the core stores it), within
-the judge's 2⁻¹⁶.
+depths. The reference is a millionth off in places: its view is stored in f32 (as the core stores it), within the
+judge's 2⁻¹⁶.
 
 ### The spot map (512 × 512)
 
@@ -95,5 +102,5 @@ nothing: the clear.
 With zero bias the core's layers must be **equal to the scene** at every texel of the regions above (judge.mjs: within
 2⁻¹⁶ for a depth map, one half-float step for a point face), with `0 texel(s) off` on every row:
 `shadow.cascades/Sun/cascade0` to `cascade3`, `shadow.spot/Spot` and `shadow.point/Bulb/face0` to `face5`. Babylon's
-cascades must be equal to the scene too (the proof line reads yes). A row off here is the core's projection, encoding or
-rasteriser, not its biases.
+cascades are not equal to the scene any more (its depth range and ball are its own: above). A row off here is the
+core's projection, encoding or rasteriser, not its biases.

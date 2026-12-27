@@ -84,15 +84,17 @@ test("a mirrored caster (scale −1 in x) casts the same depth as the unmirrored
   for (let i = 0; i < a.depth.length; i++) assert.ok(Math.abs(a.depth[i] - b.depth[i]) < 1e-9, `texel ${i}`);
 });
 
-test("a cascade clamps to 0..1 and adds 1.5 depth biases; a plain map adds half of one and clips", () => {
+test("a sun's maps clamp to 0..1; a cascade adds 1.5 depth biases, a plain map half of one", () => {
   const t = ortho([0, 0, -10], [0, 0, 1], 1, 20);
   const bias = Math.fround(0.0005);
   assert.ok(Math.abs(centre(castMap({ ...plain(t), encoding: "cascade", depthBias: bias }, [caster("cube")], 9, 9), 9) - (0.475 + 1.5 * bias)) < 1e-7);
   assert.ok(Math.abs(centre(castMap({ ...plain(t), depthBias: bias }, [caster("cube")], 9, 9), 9) - (0.475 + 0.5 * bias)) < 1e-7);
-  // a caster before the near plane (between the light and the box): 0 in a cascade, clipped from a plain map
+  // a caster before the near plane (between the light and the box): 0 in both (a plain map clipped it until S5)
   const before = [caster("cube", { position: [0, 0, -12] })];
   assert.equal(centre(castMap({ ...plain(t), encoding: "cascade" }, before, 9, 9), 9), 0);
-  assert.equal(castMap(plain(t), before, 9, 9).id[40], -1);
+  const map = castMap(plain(t), before, 9, 9);
+  assert.equal(centre(map, 9), 0);
+  assert.equal(map.id[40], 0);
 });
 
 test("a spot map holds z / w plus half the depth bias; a point face the biased distance as a half float", () => {

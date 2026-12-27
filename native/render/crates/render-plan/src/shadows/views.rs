@@ -22,8 +22,8 @@
 //! cascade's size, and its place to a texel or so, are Babylon's within that inversion's error and no longer to the bit;
 //! and its depth range is a tenth of the radius deeper than the casters at each end (S3). The splits (but an orthographic
 //! view's, and a near's that is not above 0, which are even: S7), the light's look-at, the projection and the snap
-//! are still Babylon's operations. The camera is rebuilt from the view row: its view matrix is the row's `view_matrix`, its projection `PerspectiveFovLH`'s from the row's
-//! scales, near and far.
+//! are still Babylon's operations. The camera is rebuilt from the view row: its view matrix is the row's `view_matrix`,
+//! its projection `PerspectiveFovLH`'s from the row's scales, near and far.
 
 use super::babylon::{
     add, ceil, from_values, frustum_planes, look_at_lh, multiply, normalize,
