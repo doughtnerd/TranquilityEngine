@@ -46,7 +46,8 @@ describe("the PNG codec", () => {
     for (const depth of [8, 16] as const) {
       for (const channels of [1, 2, 3, 4] as const) {
         const n = 5 * 3 * channels, most = depth === 16 ? 65535 : 255;
-        const data = (depth === 16 ? Uint16Array : Uint8Array).from({ length: n }, (_, i) => (i * 2477 + 91) % (most + 1));
+        const samples = Array.from({ length: n }, (_, i) => (i * 2477 + 91) % (most + 1));
+        const data = depth === 16 ? Uint16Array.from(samples) : Uint8Array.from(samples);
         const image: PngImage = { width: 5, height: 3, channels, depth, data };
         expect(await decodePng(await encodePng(image)), `${channels} channels, ${depth} bits`).toEqual(image);
       }
