@@ -281,6 +281,13 @@ review; day figures are estimates):*
   occlusion ran only for Babylon's draws). Switched on with today's occluders, tier rule and conservative
   rules; HLOD proxies occlude through the same `Occluders`; the frame stats' occlusion figures filled. F25
   (wave 3) then adds the pyramid on top of it.
+- **C23 (Opus, about 1.5), a report from O1 to check:** with an `LODGroup` in the World the null build draws
+  no sun map, and a sun map's casters are a static block's only. Reproduce first; fix at the cause.
+- **To wave 3 from this step:** W12b carries occluder declarations in the worker's packet (a World drawn in a
+  worker hides nothing until then); the block rows' fade twins read E1's `cellFade` (with D14's dither).
+- **For the owner, not built:** `Graphics.frameStats` occlusion figures (`occlusionTested`, `occlusionCulled`,
+  `occluders`); the depth bias applied once in every map kind and the point face's depth term
+  `(d − near)/(far − near)` (C22's two "Babylon's value" constants, to decide with CM4's receiving side).
 - **To see, not to build:** C20's map sizes at Low, High and Ultra (a harness run a tier at the wave's close);
   the two tests that failed once under load (`worker/pageFrame.test.ts`'s sampled allocation case, the
   worker's device-loss case) get a task at their next sighting.
