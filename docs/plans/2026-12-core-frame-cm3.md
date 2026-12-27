@@ -262,6 +262,13 @@ smoke spec with a case a kind, on the page and in the worker; both browser proje
   drawables); "last frame" is counted by the stage's `tick`, as motion counts it, so a refused `frame_begin`
   drops nothing. D14's skinned meshes will want the same feed in wave 3: the survey before wave 3 asks whether a
   kind-neutral feed replaces the direct call.
+- **R130. Which of a crowd's tiers cast is the plugin's to say, not the core's (D8c′'s merge, 2026-12-27).** The
+  core draws and culls a shadow for any agent marked `CASTS`, on every tier, and its tests cover all four. The
+  crowds plugin marks tiers 0 to 1 (`crowdShadows: "near"`) or 0 to 2 (`"all"`), as ADR 0786 §4.6 and the public
+  documentation say: a quality setting of the product, not a defect of Babylon's, so R107 item 3 does not reach it
+  and the plugin is unchanged. A tier setting that casts the animated and card tiers is a product decision with
+  its own record, when someone wants it. The not-the-reference entry written ahead for `crowds3d`'s shadows left:
+  both renderers cast the same agents there, and an entry needs a run's evidence.
 
 **Wave 1's grants in the coordinator's files (R96), by name:** **C20:** `graph/names.rs` (the local map sizes and
 formats and their tests) and `local_shadows.rs`; nothing in `colour.rs` (no local map is read there until CM4);
@@ -300,7 +307,8 @@ C23, T1 merged and the step closed (the batch in the log). **Wave 2 runs in two 
 [its briefs](2026-12-core-frame-cm3-wave2-briefs.md)):** S0h beside D8b′, then D3′, D6, D5a, D8c′, D18′.
 **Step 1 is closed (S0h, D8b′'s first half); step 2 has D3′ part A merged and its six tasks relaunched in a cloud
 session on 2026-12-27** (the owner's computer went down with them running; the log's entry and the briefs' section
-"Step 2 relaunched in a cloud session").
+"Step 2 relaunched in a cloud session"). **Five of the six are merged (D18′, D3′ part B, D5a, D6, D8c′; the log's
+entry); D8b″ is building. The step's GPU batch is owed on the owner's backup laptop.**
 
 **Wave 0, the seams.**
 - *Step 1, in parallel:* **S0a** revision 11 (about 3). **S0b** (about 8; the strongest model: one trait across wgpu
