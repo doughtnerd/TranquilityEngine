@@ -6,12 +6,24 @@
  *
  * **Decoded on the page** as Babylon's path decodes the same asset, with no new dependency: a material asset's image is
  * read through the engine's asset layer (`Assets.url`, `fetchAssetBytes`), a model's own texture from what the model
- * gives (its URL, its bytes or its decoded image, as `babylon/modelMaterials.ts` 34 to 42 reads them), and decoded by the
- * platform's `createImageBitmap` with no premultiplied alpha and no colour-space conversion, read back through a 2D
- * canvas, as the engine's own decoder for coverage mips does (`render/textures/coverageBuilder.ts` 43 to 87). The rows go
- * bottom first, as Babylon uploads an `invertY` texture (`materialTextures.ts` 116 and `modelMaterials.ts` 31:
- * `invertY: true`), so the UVs read the same texels. A compressed (KTX2) image has no pixels the page can read: it stays
- * the fallback (compressed formats are CM5's).
+ * gives (its URL, its bytes or its decoded image, as `babylon/modelMaterials.ts` 34 to 42 reads them). The rows go bottom
+ * first, as Babylon uploads an `invertY` texture (`materialTextures.ts` 116 and `modelMaterials.ts` 31: `invertY: true`),
+ * so the UVs read the same texels. A compressed (KTX2) image has no pixels the page can read: it stays the fallback
+ * (compressed formats are CM5's).
+ *
+ * **A texture's bytes are its file's**, alpha or not (a normal map may keep a height in its alpha, and an opaque surface
+ * shows the colour under it). A 2D canvas can't give them back: it stores colour multiplied by its alpha in 8 bits, so
+ * colour is rounded by a low alpha and gone under none. So:
+ * - a PNG that can hold transparency (`pngHasAlpha`) is decoded by the engine's own codec (`core/png.ts`), as the
+ *   lightmaps' atlases are, to 8 bits a channel (the high byte of 16);
+ * - any other image is decoded by the platform's `createImageBitmap` with no premultiplied alpha and no colour-space
+ *   conversion, and read back through a 2D canvas: exact where alpha is 255 everywhere, as in every PNG without
+ *   transparency and every JPEG, and faster;
+ * - an image that comes back that way with a texel not opaque (a WebP, an AVIF, a GIF, a PNG the codec refuses such as an
+ *   interlaced one, a model's image given decoded) had its colour rounded there, which is said once by its name.
+ *
+ * Neither way converts colour: the codec ignores the file's profile and gamma, and `colorSpaceConversion: "none"` has
+ * the platform ignore them.
  *
  * **Formats by use:** a colour texture (`"color"`: base colour, emissive) is the table's sRGB format, which the GPU
  * decodes when it samples, as Babylon's `gammaSpace` textures; a data texture (`"data"`: normals, metal and roughness)
@@ -53,6 +65,8 @@
  * **Without a texture table** (a module whose export list has no `texture_stage` and `texture_free`: before layout
  * revision 9 lists them) every texture answers 0 and the first asked warns once.
  */
+import { onceWarner } from "../../../core/onceWarnings";
+import { decodePng, pngHasAlpha, type PngImage } from "../../../core/png";
 import { Assets, fetchAssetBytes } from "../../../scene/Assets";
 import { normalizeAssetPath } from "../../../scene/assetPath";
 import type { TextureInfo } from "../../../scene/models";
@@ -354,8 +368,7 @@ export class MaterialTextures implements MaterialTextureSource {
   private fail(entry: Entry, why: string): void {
     if (entry.failed) return;
     entry.failed = true;
-    const name = typeof entry.texture === "string" ? entry.texture : (entry.texture.path ?? entry.texture.src ?? "a model's texture");
-    console.warn(`[render] couldn't load the texture ${name} for the core frame (${why}); it draws as the fallback`);
+    console.warn(`[render] couldn't load the texture ${nameOf(entry.texture)} for the core frame (${why}); it draws as the fallback`);
   }
 }
 
@@ -366,14 +379,47 @@ export function materialTexturesWith(decode: ImageDecoder): MaterialTextureSourc
 
 const BITMAP_OPTIONS: ImageBitmapOptions = { premultiplyAlpha: "none", colorSpaceConversion: "none" };
 
-/** The encoded or decoded image of `texture`, as the platform's decoder takes it. */
-async function imageSource(texture: MaterialTextureRef): Promise<ImageBitmapSource> {
-  if (typeof texture === "string") return new Blob([(await fetchAssetBytes(Assets.url(normalizeAssetPath(texture)))) as BlobPart]);
+/** What a warning calls `texture`. */
+const nameOf = (texture: MaterialTextureRef): string => (typeof texture === "string" ? texture : (texture.path ?? texture.src ?? "a model's texture"));
+
+/** The encoded image of `texture`: its file's bytes, or null when the model gives it decoded alone. */
+async function encodedBytes(texture: MaterialTextureRef): Promise<Uint8Array | null> {
+  if (typeof texture === "string") return fetchAssetBytes(Assets.url(normalizeAssetPath(texture)));
   if (texture.mimeType === "image/ktx2") throw new Error("a compressed image (CM5)");
-  if (texture.src) return new Blob([(await fetchAssetBytes(texture.src)) as BlobPart]);
-  if (texture.bytes) return new Blob([texture.bytes as BlobPart], texture.mimeType ? { type: texture.mimeType } : {});
-  if (texture.image) return texture.image as ImageBitmapSource;
+  if (texture.src) return fetchAssetBytes(texture.src);
+  if (texture.bytes) return texture.bytes;
+  if (texture.image) return null;
   throw new Error("the model gives no image");
+}
+
+/** A decoded PNG as a texture's level 0. An 8-bit RGBA one is turned where it is; any other is written out once. */
+function pngTexels(png: PngImage): DecodedImage {
+  const { width, height, channels, depth, data, transparent } = png;
+  const row = width * 4;
+  if (channels === 4 && depth === 8) {
+    const texels = data as Uint8Array, held = new Uint8Array(row);
+    for (let top = 0, bottom = (height - 1) * row; top < bottom; top += row, bottom -= row) {
+      held.set(texels.subarray(top, top + row));
+      texels.copyWithin(top, bottom, bottom + row);
+      texels.set(held, bottom);
+    }
+    return { width, height, data: texels };
+  }
+  const out = new Uint8Array(row * height);
+  const shift = depth === 16 ? 8 : 0;
+  // where each of red, green, blue and alpha is among the file's channels (grey is all three colours)
+  const g = channels > 2 ? 1 : 0, b = channels > 2 ? 2 : 0, a = channels === 2 ? 1 : channels === 4 ? 3 : -1;
+  for (let y = 0, i = 0; y < height; y++) {
+    for (let o = (height - 1 - y) * row, end = o + row; o < end; o += 4, i += channels) {
+      out[o] = data[i]! >> shift;
+      out[o + 1] = data[i + g]! >> shift;
+      out[o + 2] = data[i + b]! >> shift;
+      // the transparent colour is compared at the file's own depth
+      if (a >= 0) out[o + 3] = data[i + a]! >> shift;
+      else out[o + 3] = transparent && data[i] === transparent[0] && data[i + g] === transparent[g] && data[i + b] === transparent[b] ? 0 : 255;
+    }
+  }
+  return { width, height, data: out };
 }
 
 /** A 2D context of `width` × `height` to read pixels back through: an OffscreenCanvas's, else a document canvas's. */
@@ -393,10 +439,10 @@ function readback(width: number, height: number): OffscreenCanvasRenderingContex
   throw new Error("no canvas to decode the image with");
 }
 
-/** The page's decoder (see the file's header). */
-export const decodeOnPage: ImageDecoder = async (texture) => {
+/** `source` decoded by the platform and read back through a canvas: exact where it is opaque (see the file's header). */
+async function decodeBitmap(source: ImageBitmapSource): Promise<DecodedImage> {
   if (typeof createImageBitmap === "undefined") throw new Error("this platform can't decode images (no createImageBitmap)");
-  const bitmap = await createImageBitmap(await imageSource(texture), BITMAP_OPTIONS);
+  const bitmap = await createImageBitmap(source, BITMAP_OPTIONS);
   try {
     const { width, height } = bitmap;
     if (!width || !height) throw new Error("the image is empty");
@@ -410,6 +456,33 @@ export const decodeOnPage: ImageDecoder = async (texture) => {
   } finally {
     bitmap.close();
   }
+}
+
+function opaque(texels: Uint8Array): boolean {
+  for (let i = 3; i < texels.length; i += 4) if (texels[i] !== 255) return false;
+  return true;
+}
+
+/** Says once a texture, however often it is decoded (as colour and as data, after a lost device). */
+const warnRounded = onceWarner({ prefix: "[render] " });
+
+/** The page's decoder (see the file's header). */
+export const decodeOnPage: ImageDecoder = async (texture) => {
+  const bytes = await encodedBytes(texture);
+  let refused = "";
+  if (bytes !== null && pngHasAlpha(bytes)) {
+    try {
+      return pngTexels(await decodePng(bytes));
+    } catch (err) {
+      refused = (err as Error)?.message ?? String(err); // the platform may still read it
+    }
+  }
+  const image = await decodeBitmap(bytes !== null ? new Blob([bytes as BlobPart], { type: (typeof texture !== "string" && texture.mimeType) || "" }) : ((texture as TextureInfo).image as ImageBitmapSource));
+  if (!opaque(image.data)) {
+    const name = nameOf(texture);
+    warnRounded(name, `the texture ${name} has transparency, and its colour there was rounded by its alpha for the core frame: ${refused ? `its PNG couldn't be read as it is (${refused}); a PNG saved without interlacing keeps it` : "a PNG keeps it"}`);
+  }
+  return image;
 };
 
 /** The engine's texture source (`materialRows.ts`'s): images decoded on the page. */
