@@ -579,3 +579,76 @@ move (`render-shader/tests/hair_skin_eye.rs`, `graph_goldens.rs` and their `test
 **Reports** as the step's: the branch and head, each part done or not with what you found, the fails-before
 evidence, the checks' figures, anything outside your list you touched, the exact GPU command lines if a part
 changes a picture, and a human-day estimate.
+
+---
+
+## Fix round 2 (2026-12-27, from the correctness reviews)
+
+The owner (2026-12-27): "I want you to be thorough in checking/fixing bugs and overall correctness of the
+renderer." Five read-only reviews by area; their findings, each with where, the fix and the test that fails before,
+are the register [2026-12-core-frame-cm3-review-findings.md](2026-12-core-frame-cm3-review-findings.md). **A task
+here is a list of register ids: the register's row is the brief for each**, this section says what is around it.
+
+**What holds for every task of this round** (beside "Step 2's fix round" above, whose rules on the machine, your
+own cargo directory `/tmp/myco-target-<your branch's last word>`, the heavy lock, the whole core folder before you
+report, the tests known to fail on the base, and the wasm modules not committed all stand):
+- **Your base** is the commit titled "CM3 wave 2, step 2: fix round 2's briefs"
+  (`git log --all --oneline --grep "fix round 2's briefs" -1`), or the commit your launch message names.
+- **Reproduce first.** The reviewers read and ran nothing. For each id: write the test the register names (or a
+  better one at the same level), see it fail for the reason the finding gives, then fix. **A finding that does not
+  reproduce is a result**: report it refuted with the lines that show why, and change nothing for it. A finding
+  that is real but other than described: fix what is real and say how it differs.
+- **Right, not Babylon's** (R107). Where a test pins Babylon's bits or Babylon's rule for the thing you fix, the
+  test changes with a comment that says what is right and why; where the Babylon host shares the code you fix
+  (a renderer-neutral module under `src/engine/render/`), both get the fix; code under
+  `src/engine/render/babylon/` is not edited. A picture that will now differ from Babylon's on a fixture: say
+  which fixture and row in your report (a not-the-reference entry is the coordinator's, from a run's evidence).
+- **No quality traded for speed, zero allocation in a steady frame, no test-only export** (CLAUDE.md, the owner's
+  rules). A fix that adds work a frame says how much.
+- **Files of other tasks running now** are named in your launch message: not yours, whatever you find there.
+- **Design text**: where a fix changes a contract in `docs/design/0827-render-core/layouts.md` or the planner's
+  design, change the text in the same commit.
+- **Report**: for each id: reproduced or refuted (how you showed it), fixed or not, the test; then the checks'
+  figures, files outside your list, GPU command lines where a picture changes, a human-day estimate. Under 500
+  words.
+
+### FX3 — the shadow planner (the strongest model; about 5, est.). Branch `cm3/fx3-planner`
+Ids **S2, S3, S4, S5, S7**. Yours: `native/render/crates/render-plan/src/shadows/**` and that crate's tests.
+The planner has a TypeScript twin on Babylon's side (the reviewer: "the TypeScript has the same rule"): find what
+ties the two (a parity test, `tests/cascade_bits.rs`), keep every tie that still holds, and turn the ones your
+fixes break into a stated, tested difference; the twin is not edited unless it is renderer-neutral code the core's
+host also runs (say which it is). S4 is the largest: the slice's sphere from the projection's terms in `f64`
+(Unreal's fit: the radius depends on the projection and the split distances alone, never on the camera's
+rotation or position), then S2 and S3 against it (the cache's `place` compares what it must, both sides). After
+each fix, the planner's own cache tests still show a still scene held (no shadow rows on the second of two equal
+frames) and a moved caster redrawn. `render-core`'s tests that read the planner's rows (`shadows_pass.rs`,
+`plan_casters_join.rs`, `crowds_shadows.rs`) run before you report; `render-core`'s sources are not yours.
+
+### FX7 — occluders, HLOD fades, LOD fades in the occlusion stage (Opus; about 4, est.). Branch `cm3/fx7-occlusion`
+Ids **C1, C2, C4, C6, C7**. Yours: `src/engine/render/visibility/occlusion/**`, `src/engine/render/hlod/**`
+(renderer-neutral: Babylon's host gets C1's and C2's fixes through them; `src/engine/render/babylon/` is not
+edited, and if Babylon's frame then draws C2's complement wrongly because its own shader reads the sign
+otherwise, stop and report rather than edit it), `src/engine/render/core/frame/hlodRows.ts`,
+`src/engine/render/core/Occluders.ts`, `native/render/crates/render-core/src/occlusion/**` and their tests.
+C1: every slot's resolved material decides; if leaving out only the non-opaque submeshes' triangles is small,
+do that (a wall with a window should still occlude through its wall), else the whole renderer is no occluder and
+you say what the better version takes. `worldRows.ts` is not yours (its call at about 464 only passes the answer
+on). C7 is suspected only: reproduce or refute.
+
+### FX8 — a texture's bytes are its file's (Opus; about 2, est.). Branch `cm3/fx8-textures`
+Id **P3**. Yours: `src/engine/render/core/frame/materialTextures.ts`, `src/engine/core/png.ts` and their tests,
+one new fixture or browser spec for the laptop's sheet.
+**The design:** a 2D canvas cannot give back unpremultiplied bytes, so an image with alpha does not go through
+one. (1) A PNG whose colour type has alpha (4, 6) or that carries a `tRNS` chunk is decoded by the engine's own
+decoder (`core/png.ts`, as the lightmaps' atlases are): 8 bits a channel out (the high byte of 16), rows turned
+bottom first as the canvas path does, grey expanded; teach `png.ts` palette images with `tRNS` and sub-byte
+greys (a pure decoder: test it against files made in the test, both ways); an interlaced one falls to (3).
+(2) A PNG with no alpha, and a JPEG, keep the bitmap path: with alpha 255 everywhere it is exact, and it is the
+faster one. (3) Any other image with alpha (WebP, AVIF, GIF, an interlaced PNG): the bitmap path, and when the
+bytes that come back hold any alpha under 255, one warning by the texture's path that its colour under
+transparency was rounded and a PNG keeps it. Colour management stays as `BITMAP_OPTIONS` has it (none); say
+what `png.ts` does with `gAMA`, `iCCP` and `sRGB` chunks (ignored, as the bitmap path ignores them: check).
+Tests at the decoder's own interface (no test-only export): the PNG the register names, RGB (200, 100, 50)
+with alpha 0, comes back with its colour. The browser case for the sheet: the same PNG on an opaque unlit
+material, the captured colour not black, on the core frame.
+
