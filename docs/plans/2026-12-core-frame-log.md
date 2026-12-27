@@ -1694,6 +1694,11 @@ their own entries above.
   geometry output (R116); the clusters' late pass needs a pyramid that was F25's (R114); vertex colours look
   largely built by D24. **Wave 2 becomes: S0h (the second seam) beside D8b′, then the other five.**
   [The briefs](2026-12-core-frame-cm3-wave2-briefs.md).
+- **The owner (2026-12-26), on the plain sun map's placement in the engine's own `render/lights/shadowFit.ts`:
+  "I'd rather not waste time fixing Babylon stuff unless our renderer will use it."** The core has its own fit
+  (`render-plan`), and only Babylon's lighting reads that file: not fixed. R107 item 5 stands without the
+  "unless the owner asks" question being put again. The disk question is closed too ("the cleanup we've done is
+  good for now"): the two kept worktree folders and the Tauri build folders stay.
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.
