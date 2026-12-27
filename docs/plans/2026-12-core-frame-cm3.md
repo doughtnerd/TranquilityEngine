@@ -195,6 +195,25 @@ smoke spec with a case a kind, on the page and in the worker; both browser proje
   API. S0g's audit covered the layout and missed the templates and the registry: R95's "one revision a wave"
   yields if S0h must announce revision 13. **The lesson, for wave 3: the survey of files and seams comes before
   the seam task, not after it.**
+- **R118. Clusters take a second task, D8b″, after S0h merges.** D8b′ came back partly built (2026-12-26): the
+  rows' layout and twin, the three culls' kernels and WGSL, the early pass's indirect draws (one a bin a view,
+  geometry and colour, R104) and the depth pyramid (`pyramid.rs`, R114) are merged and inert; nothing is wired
+  (`frame/clusterRows.ts` is not read by `worldRows.ts` or `viewRows.ts`, the `clusters` cannot-draw row
+  stays) and no cluster draw has run on a GPU. It found revision 12 short in three places, which D8b″ owns:
+  **(A)** no route for a cluster model's records or a page's bytes into the core (an export in `render-wasm`
+  and a `CoreMemory` method; this is the wave's second layout announcement if S0h has not already made
+  one, R95 yields as in R117); **(B)** an indirect draw carries no per-draw word (the workaround,
+  `first_vertex = bin × 384` over a zero vertex buffer, is replaced or ruled kept in D8b″'s brief);
+  **(C)** `gbuffer.rs` draws a kind's records once, so the late phase has nowhere to draw: a second geometry
+  pass over the same targets (loads, no clear) after the pyramid, granted to D8b″ by name. Also left: the
+  shadow cull and caster draws, streaming's read-back, the wiring, the browser case and the `clusters3d`
+  station (about 10, est.). **The pyramid's contract for F25** (wave 3): `pyramid.depth`, f32 device depth,
+  row 0 the top; level `l` is `max(1, size >> (l+1))`, the views back to back; each texel the farthest of its
+  2×2 plus an odd edge's extra texel; valid from its pass to the frame's end (`Pyramid::valid`), last
+  frame's before it. Babylon's 512×256 linear-depth pyramid and level-by-level queues differ by design
+  (a view-sized device-depth pyramid and one depth-first walk an instance): not-the-reference entries are
+  written with D8b″'s station, judged against the scene (R107). D8b″ runs beside step 2 if its files are
+  disjoint from step 2's (`worldRows.ts` and `viewRows.ts` are the hotspots to settle in the briefs).
 
 **Wave 1's grants in the coordinator's files (R96), by name:** **C20:** `graph/names.rs` (the local map sizes and
 formats and their tests) and `local_shadows.rs`; nothing in `colour.rs` (no local map is read there until CM4);

@@ -1,0 +1,43 @@
+//! Cluster meshes in the core frame (task D8b′ of CM3; ADR 0781 is the TypeScript renderer's): what the four cluster
+//! kinds (`passes/kinds/cluster_shadow_cull.rs`, `clusters_early.rs`, `pyramid.rs`, `clusters_late.rs`) share.
+//!
+//! - [`layout`]: the GPU records, in words. The model's records are `src/engine/render/clusters/layout.ts`' word
+//!   for word; the view block and the queues are the core's.
+//! - [`twin`]: every kernel as a pure function over those words. The WGSL is written from it line for line, and the
+//!   null device runs no kernel, so what a GPU must answer for a scene is what the twin answers.
+//! - [`kernels`]: the WGSL (`native/render/shaders/kinds/`), put together.
+//!
+//! # How a view is culled
+//!
+//! Three kernels a view, each a pass spec of its own (`graph::spec`), a repetition a view (ruling R112):
+//!
+//! 1. **The walk** (`walk`, a thread an instance): hidden, layers, casting, the planes, the smallest size, the
+//!    pyramid; then the instance's hierarchy on the thread's own stack, down to the groups whose parent's error can
+//!    be seen, whose clusters are pushed for the cut.
+//! 2. **The cut** (`cut`, a thread a cluster pushed): drawn when its own error cannot be seen or nothing finer is in
+//!    the pool (a page not resident is drawn by its parent: never a hole), inside the planes, not behind the pyramid.
+//!    A cluster drawn counts in its bin and marks its group drawn; one whose error can be seen marks the group that
+//!    refines it wanted (the streaming's requests, read back a frame late).
+//! 3. **The bins** (`prefix`, `scatter`): each bin its first slot of the draw list and its indirect arguments, each
+//!    cluster into its bin's next slot.
+//!
+//! The cut's size is written by the walk and the scatter's by the cut, each into a buffer of its own: a buffer a
+//! spec's group binds for writing cannot size a dispatch of that spec (WebGPU's usage scope of a dispatch holds the
+//! group and the indirect buffer), which is also why the hierarchy is not walked a level a dispatch as the
+//! TypeScript's is (`kernels/bvh.ts`): one dispatch walks every level, and the passes are three whatever the depth.
+//! Unreal's Nanite walks its hierarchy in one dispatch too, with threads that share a queue (Karis, Stubbe,
+//! Wihlidal, "Nanite: A Deep Dive", SIGGRAPH 2021; from memory, not re-read); here a thread keeps to its instance.
+//!
+//! # How a bin is drawn
+//!
+//! One indirect draw a bin a view, of [`layout::DRAW_VERTICES`] vertices a cluster, its vertices pulled from the
+//! pool (`clusters_pull.wgsl`). The device starts an indirect draw at instance 0 and binds a buffer whole, so a bin's
+//! draw cannot start at its first slot of the draw list as the TypeScript's does (`firstInstance`); it starts at a
+//! first vertex of its own instead, by which the vertex stage finds the bin. The templates want a vertex buffer and
+//! an instance record a draw, which a cluster's draw has no use for: the kind binds a buffer of zeros for the first
+//! and rewrites what the template made of the second (`clusters_scene.wgsl`, `clusters_caster.wgsl`).
+
+pub mod kernels;
+pub mod layout;
+pub mod plan;
+pub mod twin;

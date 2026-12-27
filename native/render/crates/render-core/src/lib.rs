@@ -66,6 +66,7 @@ extern crate alloc;
 
 pub mod batch;
 pub mod casters;
+pub mod clusters;
 pub mod cull;
 pub mod frame;
 pub mod gpu;

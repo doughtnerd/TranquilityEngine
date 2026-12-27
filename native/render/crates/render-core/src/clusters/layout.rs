@@ -1,0 +1,276 @@
+//! The clusters' GPU records (task D8b′), in `u32` words: what the kernels (`shaders/kinds/clusters_cull.wgsl`), the
+//! vertex pull (`shaders/kinds/clusters_vertex.wgsl`) and the twin ([`super::twin`]) all read.
+//!
+//! The model's records are `src/engine/render/clusters/layout.ts`' word for word (`MESH`, `NODE_SLOT`, `GROUP`,
+//! `CLUSTER`, `INSTANCE`, `WORK_ITEM`, `VISIBLE`, `BIN`, `DRAW_ARGS`, `COUNTERS`, the marks), so a page built by the
+//! model pipeline (`models/clusters/`) is the same bytes in both renderers. The view block and the queues are the
+//! core's own: a view's record and its kernel parameters are one uniform block a view ([`VIEW_STRIDE`] bytes apart,
+//! a dynamic offset a repetition, ruling R112), and the hierarchy is walked by its instance's thread, so there is no
+//! node queue a level ([`super`]'s notes say why).
+//!
+//! Every constant here that a kernel reads is declared in the WGSL under the same name
+//! (`native/render/crates/render-core/tests/clusters_wgsl.rs` compares them).
+
+/// A record's field that names nothing (`CLUSTER_NONE`).
+pub const NONE: u32 = 0xffff_ffff;
+
+/// A model (`MESH`): where its nodes, groups, clusters and pages start in the scene's tables, and how many.
+pub const MODEL_WORDS: usize = 8;
+pub const MODEL_FIRST_NODE: usize = 0;
+pub const MODEL_FIRST_GROUP: usize = 1;
+pub const MODEL_FIRST_CLUSTER: usize = 2;
+pub const MODEL_FIRST_PAGE: usize = 3;
+pub const MODEL_NODES: usize = 4;
+pub const MODEL_GROUPS: usize = 5;
+pub const MODEL_CLUSTERS: usize = 6;
+pub const MODEL_SURFACES: usize = 7;
+
+/// A hierarchy node is [`NODE_CHILDREN`] slots of [`NODE_SLOT_WORDS`] words: a child's bounding sphere, box, the
+/// largest error under it, and the child (a node; a group with [`CHILD_LEAF`]; [`CHILD_EMPTY`]).
+pub const NODE_SLOT_WORDS: usize = 12;
+pub const NODE_SPHERE: usize = 0;
+pub const NODE_BOX_MIN: usize = 4;
+pub const NODE_ERROR: usize = 7;
+pub const NODE_BOX_MAX: usize = 8;
+pub const NODE_CHILD: usize = 11;
+pub const NODE_CHILDREN: u32 = 8;
+pub const CHILD_LEAF: u32 = 0x8000_0000;
+pub const CHILD_EMPTY: u32 = 0xffff_ffff;
+
+/// A group: its clusters, its page, whether the page is in the pool.
+pub const GROUP_WORDS: usize = 4;
+pub const GROUP_FIRST_CLUSTER: usize = 0;
+pub const GROUP_CLUSTERS: usize = 1;
+pub const GROUP_PAGE: usize = 2;
+pub const GROUP_FLAGS: usize = 3;
+pub const GROUP_RESIDENT: u32 = 1;
+
+/// A cluster: the sphere and error its level of detail is chosen by, its box, its triangles and surface, where its
+/// vertex block and index bytes are in the pool, its group and the group that refines it.
+pub const CLUSTER_WORDS: usize = 16;
+pub const CLUSTER_SPHERE: usize = 0;
+pub const CLUSTER_BOX_MIN: usize = 4;
+pub const CLUSTER_ERROR: usize = 7;
+pub const CLUSTER_BOX_MAX: usize = 8;
+pub const CLUSTER_PACKED: usize = 11;
+pub const CLUSTER_VERTEX: usize = 12;
+pub const CLUSTER_INDEX: usize = 13;
+pub const CLUSTER_GROUP: usize = 14;
+pub const CLUSTER_REFINED: usize = 15;
+pub const TRIANGLES_MASK: u32 = 0xff;
+pub const SURFACE_SHIFT: u32 = 8;
+pub const SURFACE_MASK: u32 = 0xffff;
+pub const LEVEL_SHIFT: u32 = 24;
+pub const LEVEL_MASK: u32 = 0x7f;
+/// The group that refines the cluster is in the pool: the cluster is drawn only where its own error is fine enough.
+pub const FINER_RESIDENT: u32 = 0x8000_0000;
+
+/// An instance: world matrix, last frame's, lightmap scale and offset, world box, the scale its model's errors are
+/// multiplied by, its model, its first entry of the bin map, flags, layers, and the scene instance's tags.
+pub const INSTANCE_WORDS: usize = 48;
+pub const INSTANCE_WORLD: usize = 0;
+pub const INSTANCE_PREVIOUS: usize = 16;
+pub const INSTANCE_SCALE_OFFSET: usize = 32;
+pub const INSTANCE_BOX_MIN: usize = 36;
+pub const INSTANCE_ERROR_SCALE: usize = 39;
+pub const INSTANCE_BOX_MAX: usize = 40;
+pub const INSTANCE_MODEL: usize = 43;
+pub const INSTANCE_FIRST_BIN: usize = 44;
+pub const INSTANCE_FLAGS: usize = 45;
+pub const INSTANCE_LAYERS: usize = 46;
+/// The scene instance's `tags.x` (the geometry template's `flags` varying): `layout.ts`' padding word.
+pub const INSTANCE_TAGS: usize = 47;
+pub const INSTANCE_CASTS: u32 = 1;
+pub const INSTANCE_OCCLUDABLE: u32 = 2;
+pub const INSTANCE_HIDDEN: u32 = 4;
+pub const INSTANCE_MIRRORED: u32 = 8;
+
+/// The bin map: an instance's surface `s` draws in bin `map[first_bin + s][set]`, [`NONE`] for none.
+pub const BIN_MAP_WORDS: usize = 2;
+pub const BIN_SET_CAMERA: u32 = 0;
+pub const BIN_SET_SHADOW: u32 = 1;
+
+/// The planes a view has at most.
+pub const MAX_PLANES: u32 = 12;
+
+/// A view's block: `layout.ts`' `VIEW` (96 words), then the kernel's parameters for the view.
+pub const VIEW_WORDS: usize = 108;
+/// Bytes of the block a repetition binds, and bytes between two views' blocks (a multiple of the device's dynamic
+/// offset alignment).
+pub const VIEW_BYTES: u64 = (VIEW_WORDS * 4) as u64;
+pub const VIEW_STRIDE: u64 = 512;
+pub const VIEW_PLANES: usize = 0;
+pub const VIEW_CLIP: usize = 48;
+/// The view-projection the pyramid was drawn with (last frame's).
+pub const VIEW_PYRAMID_CLIP: usize = 64;
+pub const VIEW_EYE: usize = 80;
+pub const VIEW_PIXEL_SCALE: usize = 84;
+pub const VIEW_PIXEL_ERROR: usize = 85;
+pub const VIEW_NEAR: usize = 86;
+pub const VIEW_MIN_SIZE: usize = 87;
+pub const VIEW_PLANE_COUNT: usize = 88;
+pub const VIEW_FLAGS: usize = 89;
+pub const VIEW_BIN_SET: usize = 90;
+pub const VIEW_LAYERS: usize = 91;
+/// The first slot of the view's part of the draw list, and its slots.
+pub const VIEW_VISIBLE_FIRST: usize = 92;
+pub const VIEW_VISIBLE_CAPACITY: usize = 93;
+/// The view's first bin of the frame (its bins are back to back): a bin's arguments and its start are at this
+/// plus its index.
+pub const VIEW_FIRST_BIN: usize = 94;
+/// The view's first queue.
+pub const VIEW_FIRST_QUEUE: usize = 95;
+/// The view's place among the frame's cluster views (its counters' and its dispatch records').
+pub const VIEW_INDEX: usize = 96;
+/// The instances the kernels test.
+pub const VIEW_INSTANCES: usize = 97;
+/// The bins the view has.
+pub const VIEW_BINS: usize = 98;
+/// [`PHASE_EARLY`], [`PHASE_LATE`].
+pub const VIEW_PHASE: usize = 99;
+/// The pyramid's level 0, in texels (0: the view has no pyramid yet).
+pub const VIEW_PYRAMID_WIDTH: usize = 100;
+pub const VIEW_PYRAMID_HEIGHT: usize = 101;
+/// A pyramid texel's depth `d` is `1 / (d * a + b)` metres from the camera's plane (perspective), `d * a + b`
+/// (orthographic).
+pub const VIEW_UNPROJECT_A: usize = 102;
+pub const VIEW_UNPROJECT_B: usize = 103;
+/// The first texel of the view's pyramid in the pyramid buffer.
+pub const VIEW_PYRAMID_FIRST: usize = 104;
+pub const VIEW_ORTHOGRAPHIC: u32 = 1;
+pub const VIEW_OCCLUSION: u32 = 2;
+
+pub const PHASE_EARLY: u32 = 0;
+pub const PHASE_LATE: u32 = 1;
+
+/// A queue: how many items were pushed (past `capacity`: dropped, and counted), where its items start, its room.
+pub const QUEUE_WORDS: usize = 8;
+pub const QUEUE_COUNT: usize = 0;
+pub const QUEUE_FIRST: usize = 4;
+pub const QUEUE_CAPACITY: usize = 5;
+pub const QUEUE_DROPPED: usize = 6;
+/// A view's queues, in order: the clusters of the groups the walk reached; the clusters to draw, not yet by bin;
+/// and what the early phase found behind the pyramid (instances, nodes, clusters), for the late phase.
+pub const QUEUES_A_VIEW: u32 = 5;
+pub const QUEUE_CLUSTERS: u32 = 0;
+pub const QUEUE_VISIBLE: u32 = 1;
+pub const QUEUE_LATE_INSTANCES: u32 = 2;
+pub const QUEUE_LATE_NODES: u32 = 3;
+pub const QUEUE_LATE_CLUSTERS: u32 = 4;
+
+/// An item of a queue: an instance and a node or a cluster of its model.
+pub const WORK_ITEM_WORDS: usize = 2;
+/// A slot of the draw list: an instance and a cluster.
+pub const VISIBLE_WORDS: usize = 2;
+/// A bin of a view: its clusters this phase, its first slot of the draw list, the scatter's cursor, and the clusters
+/// the phases before this one drew (the late phase's draws start after them).
+pub const BIN_WORDS: usize = 4;
+pub const BIN_COUNT: usize = 0;
+pub const BIN_START: usize = 1;
+pub const BIN_CURSOR: usize = 2;
+pub const BIN_BEFORE: usize = 3;
+/// A bin's indirect arguments (`drawIndirect`): vertices, instances, first vertex, first instance.
+pub const DRAW_ARGS_WORDS: usize = 4;
+/// A view's counters.
+pub const COUNTERS_WORDS: usize = 8;
+pub const COUNTER_VISIBLE_INSTANCES: usize = 0;
+pub const COUNTER_VISIBLE_CLUSTERS: usize = 1;
+pub const COUNTER_TRIANGLES: usize = 2;
+pub const COUNTER_TESTED_CLUSTERS: usize = 3;
+pub const COUNTER_DROPPED_NODES: usize = 4;
+pub const COUNTER_DROPPED_CLUSTERS: usize = 5;
+pub const COUNTER_DROPPED_VISIBLE: usize = 6;
+/// A view's dispatch record in each of the two dispatch buffers (the cut's sizes, written by the walk; the
+/// scatter's, written by the cut): three workgroup counts and a word of padding. The host writes `[0, 1, 1, 0]`
+/// each frame and a kernel raises the first.
+pub const DISPATCH_WORDS: usize = 4;
+/// The bins a frame has at most, over every view: the draw list starts with as many words, a bin's first slot
+/// each (the vertex stage reads its bin's there), and its slots follow.
+pub const LIST_HEADER_WORDS: u32 = 4096;
+
+/// The marks: two words for every 32 groups, the groups a view wants finer and the groups it drew.
+pub const MARKS_PER_32: usize = 2;
+pub const MARK_WANTED: u32 = 0;
+pub const MARK_DRAWN: u32 = 1;
+
+/// The vertices a cluster's draw has: three for each of the triangles a cluster has at most
+/// (`CLUSTER_MAX_TRIANGLES`). A triangle past the cluster's count is degenerate.
+pub const DRAW_VERTICES: u32 = 384;
+/// The items a workgroup takes.
+pub const WORKGROUP: u32 = 64;
+/// The entries of a thread's stack as it walks a hierarchy: seven siblings a level and the node itself, for
+/// [`WALK_DEPTH`] levels. A node pushed past it is dropped and counted (`COUNTER_DROPPED_NODES`).
+pub const WALK_STACK: u32 = 64;
+pub const WALK_DEPTH: u32 = 9;
+
+/// A vertex block's header (`models/clusters/types.ts`' `QUANTIZED`): the mesh's streams, the position grid's origin
+/// and step, the cluster's UV range; then the records, two position words and one for each stream.
+pub const BLOCK_HEADER_WORDS: u32 = 9;
+pub const BLOCK_STREAMS: u32 = 0;
+pub const BLOCK_ORIGIN: u32 = 1;
+pub const BLOCK_STEP: u32 = 4;
+pub const BLOCK_UV_ORIGIN: u32 = 5;
+pub const BLOCK_UV_STEP: u32 = 7;
+pub const BLOCK_POSITION_WORDS: u32 = 2;
+pub const STREAM_NORMAL: u32 = 1;
+pub const STREAM_TANGENT: u32 = 2;
+pub const STREAM_UV: u32 = 4;
+pub const STREAM_LIGHTMAP_UV: u32 = 8;
+pub const STREAM_COLOR: u32 = 16;
+
+/// The words of the marks of `groups` groups.
+pub const fn marks_words(groups: u32) -> usize {
+    groups.div_ceil(32) as usize * MARKS_PER_32
+}
+
+/// The word of group `group`'s mark `which` ([`MARK_WANTED`], [`MARK_DRAWN`]) in marks that start at word `first`,
+/// and its bit.
+pub const fn mark_word(first: u32, group: u32, which: u32) -> u32 {
+    first + (group >> 5) * MARKS_PER_32 as u32 + which
+}
+
+pub const fn mark_bit(group: u32) -> u32 {
+    1 << (group & 31)
+}
+
+/// The depth pyramid (`passes/kinds/pyramid.rs`' contract): the levels a pyramid has at most, a level's size from
+/// the size of the depth it was built from, and where a level starts in the buffer.
+pub const PYRAMID_LEVELS_MOST: u32 = 12;
+
+/// Level `level`'s width or height for a depth of `size` texels on that axis: half the level before it, rounded
+/// down, never less than 1. Level 0 is half the depth.
+pub const fn pyramid_extent(size: u32, level: u32) -> u32 {
+    let extent = size >> (level + 1);
+    if extent == 0 {
+        1
+    } else {
+        extent
+    }
+}
+
+/// The levels of the pyramid of a `width` × `height` depth: down to 1 × 1, [`PYRAMID_LEVELS_MOST`] at most.
+pub const fn pyramid_levels(width: u32, height: u32) -> u32 {
+    let mut levels = 1;
+    while levels < PYRAMID_LEVELS_MOST
+        && (pyramid_extent(width, levels - 1) > 1 || pyramid_extent(height, levels - 1) > 1)
+    {
+        levels += 1;
+    }
+    levels
+}
+
+/// The first texel of level `level` in the buffer: the levels are row by row, level after level.
+pub const fn pyramid_start(width: u32, height: u32, level: u32) -> u32 {
+    let mut start = 0;
+    let mut at = 0;
+    while at < level {
+        start += pyramid_extent(width, at) * pyramid_extent(height, at);
+        at += 1;
+    }
+    start
+}
+
+/// The texels of the whole pyramid of a `width` × `height` depth.
+pub const fn pyramid_texels(width: u32, height: u32) -> u32 {
+    pyramid_start(width, height, pyramid_levels(width, height))
+}
