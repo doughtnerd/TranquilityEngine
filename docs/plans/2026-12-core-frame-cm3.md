@@ -256,7 +256,11 @@ smoke spec with a case a kind, on the page and in the worker; both browser proje
   a crowd in it cast nothing. One call in `casters/mod.rs` after `motion.begin` feeds each live archetype's
   casting agents' box (R107 item 4: movers over the restored copy; the layer's small-caster rule, R113a).
   Refused: forgetting the layers each frame (still casters redrawn, the shadow a frame late). Granted to D8c′
-  by name. D14's skinned meshes will want the same feed in wave 3: the survey before wave 3 asks whether a
+  by name. **Amended the same day:** the feed keeps last frame's boxes (one fixed-size field, `crowds`, in
+  `CastersState`) and feeds them as touched, so a crowd that leaves a spot light's reach, is hidden or is freed
+  clears its shadow (a spot map redraws only when a box touches it; `casters/motion.rs` does the same for
+  drawables); "last frame" is counted by the stage's `tick`, as motion counts it, so a refused `frame_begin`
+  drops nothing. D14's skinned meshes will want the same feed in wave 3: the survey before wave 3 asks whether a
   kind-neutral feed replaces the direct call.
 
 **Wave 1's grants in the coordinator's files (R96), by name:** **C20:** `graph/names.rs` (the local map sizes and
