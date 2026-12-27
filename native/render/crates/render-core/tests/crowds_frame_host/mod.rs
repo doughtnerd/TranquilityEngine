@@ -26,11 +26,12 @@ pub struct Agent {
     pub tier: u32,
     pub flags: u16,
     pub archetype: u16,
+    pub phases: u32,
 }
 
 /// A casting agent of the archetype at `at`.
 pub fn agent(at: [f32; 3], tier: u32) -> Agent {
-    Agent { at, tier, flags: crowd_agent_flags::CASTS, archetype: crowds_host::ROW as u16 }
+    Agent { at, tier, flags: crowd_agent_flags::CASTS, archetype: crowds_host::ROW as u16, phases: 0 }
 }
 
 pub struct World {
@@ -110,7 +111,7 @@ impl World {
                 common::cell::<[f32; 3]>(core, table, CrowdAgent::position.index(), row).write(a.at);
                 common::cell::<f32>(core, table, CrowdAgent::heading.index(), row).write(0.0);
                 common::cell::<u32>(core, table, CrowdAgent::clips.index(), row).write(0);
-                common::cell::<u32>(core, table, CrowdAgent::phases.index(), row).write(0);
+                common::cell::<u32>(core, table, CrowdAgent::phases.index(), row).write(a.phases);
                 common::cell::<u32>(core, table, CrowdAgent::look.index(), row).write(a.tier << 16);
                 common::cell::<u16>(core, table, CrowdAgent::archetype.index(), row).write(a.archetype);
                 common::cell::<u16>(core, table, CrowdAgent::flags.index(), row).write(a.flags);

@@ -13,9 +13,12 @@ mod kinds_host;
 
 use crowds_frame_host::{agent, computes, indirect, written, World, BAKE};
 use kinds_host::{COLOUR, GEOMETRY};
+use render_abi::tables::crowd_agent_flags;
 use render_core::crowds::layout::*;
+use render_core::crowds::plan;
 use render_core::crowds::twin::{self, Tier};
 use render_core::passes::kinds::{BuiltIn, CrowdAnimated, CrowdCards, CrowdShadowCull, Crowds, Registry};
+use render_core::Status;
 
 const PALETTES: &str = "crowdPalettes/kernel/joints";
 const CULL: &str = "crowdCull/kernel/agents";
@@ -162,6 +165,87 @@ fn a_crowd_whose_bake_the_host_did_not_give_is_counted_and_never_drawn() {
     assert!(log.buffer_copies.is_empty(), "the buffer may be destroyed: nothing reads it");
     assert_eq!(indirect(&log, GEOMETRY).len(), 5);
     assert!(indirect(&world.next(&mut kinds, last), GEOMETRY).is_empty());
+}
+
+#[test]
+fn an_archetype_past_the_rows_a_frame_draws_is_counted_and_the_others_draw() {
+    assert_eq!(plan::ROWS_MOST, plan::ARCHETYPES_MOST as usize + 1, "row 0 is none");
+    let mut kinds = Last::default();
+    let mut agents = every_tier();
+    for row in [plan::ROWS_MOST, 200] {
+        let mut past = agent([0.0, -1.0, 2.0], 1);
+        past.archetype = row as u16;
+        agents.push(past);
+    }
+    let mut world = World::new(&mut kinds, agents);
+    world.warm(&mut kinds, last);
+    let log = world.next(&mut kinds, last);
+    assert_eq!(kinds.0.plan().left_out, plan::LeftOut { agents: 2, ..Default::default() });
+    assert_eq!(indirect(&log, GEOMETRY).len(), 5);
+    let words = records(&mut world, &log);
+    for (i, hidden) in [(0, 0), (3, 0), (4, CROWD_HIDDEN), (5, CROWD_HIDDEN)] {
+        assert_eq!(record(&words, i)[CROWD_AGENT_ARCHETYPE] >> 16 & CROWD_HIDDEN, hidden, "agent {i}");
+    }
+}
+
+/// The frame's records, as uploaded.
+fn records(world: &mut World, log: &render_null::DrawLog) -> Vec<u32> {
+    let writes = world.scene.device.take_writes();
+    written(&writes, world.bound(&computes(log, CULL)[0].dispatches[0].bind_groups, 0, 1))
+}
+
+fn record(words: &[u32], agent: usize) -> &[u32] {
+    &words[words[CROWD_FRAME_AGENTS_AT] as usize + agent * CROWD_AGENT_WORDS..][..CROWD_AGENT_WORDS]
+}
+
+/// An agent's x now and before, and its phases now and before.
+fn poses(words: &[u32], agent: usize) -> (f32, f32, u32, u32) {
+    let r = record(words, agent);
+    (
+        f32::from_bits(r[CROWD_AGENT_POSITION]),
+        f32::from_bits(r[CROWD_AGENT_BEFORE]),
+        r[CROWD_AGENT_PHASES],
+        r[CROWD_AGENT_PHASES_BEFORE],
+    )
+}
+
+#[test]
+fn an_agent_carries_what_it_showed_the_frame_before() {
+    let mut kinds = BuiltIn::default();
+    // near ones, and two of the far tier, whose poses change every second frame, one on each turn
+    let mut world = World::new(&mut kinds, [1, 1, 2, 2].map(|tier| agent([0.0, -1.0, 2.0], tier)).to_vec());
+    world.warm(&mut kinds, builtin);
+    let step = |world: &mut World, kinds: &mut BuiltIn, to: u32, new: bool, origin: Option<f64>| {
+        for (i, a) in world.agents.iter_mut().enumerate() {
+            (a.at[0], a.phases) = (to as f32, to);
+            a.flags = crowd_agent_flags::CASTS | if new && i == 1 { crowd_agent_flags::NEW } else { 0 };
+        }
+        world.scene.device.inner.take_log();
+        world.scene.device.take_writes();
+        world.begin();
+        if let Some(x) = origin {
+            world.scene.host.core.frame.settings.render_origin[0] = x;
+        }
+        assert_eq!(world.end(kinds, builtin), Status::Ok);
+        let log = world.scene.device.inner.take_log();
+        records(world, &log)
+    };
+    step(&mut world, &mut kinds, 1, false, None);
+    let two = step(&mut world, &mut kinds, 2, true, None);
+    assert_eq!(poses(&two, 0), (2.0, 1.0, 2, 1));
+    assert_eq!(poses(&two, 1), (2.0, 2.0, 2, 2), "a new one reads still");
+    // the far tier: always at its place of now, one of the two with the pose of the frame before
+    let held = usize::from(poses(&two, 2).2 == 2);
+    let (holds, turns) = (2 + held, 3 - held);
+    assert_eq!(poses(&two, holds), (2.0, 1.0, 1, 1));
+    assert_eq!(poses(&two, turns).2, 2);
+    let three = step(&mut world, &mut kinds, 3, false, None);
+    assert_eq!(poses(&three, holds), (3.0, 2.0, 3, 1), "and they take turns");
+    assert_eq!(poses(&three, turns), (3.0, 2.0, 2, 2));
+    // the origin moves by 1,024 m: before is still in the space of the frame before, and a new agent's too
+    let four = step(&mut world, &mut kinds, 4, true, Some(1024.0));
+    assert_eq!(poses(&four, 0), (4.0, 3.0, 4, 3));
+    assert_eq!(poses(&four, 1), (4.0, 1028.0, 4, 4));
 }
 
 #[test]

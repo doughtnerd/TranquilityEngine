@@ -1,9 +1,10 @@
 # crowds3d: the reference harness's crowd fixture
 
 A project for the reference harness (`tools/render-core-frame/`) that shows one object kind, **crowds** (ADR 0786 §4:
-many animated agents drawn in groups, impostors at distance), for core-frame task **D8c′**: one crowd of 33 agents on
-two lanes, held still, the near lane's agents drawn as skinned meshes that cast shadows and the far lane's as animated
-impostors, under one cascaded sun casting PCF shadows, on a plain ground that receives. Nothing else the core frame
+many animated agents drawn in groups, impostors at distance), for core-frame task **D8c′**: one crowd of 42 agents on
+four lanes, a lane a drawn tier, held still: from the camera out, skinned meshes that cast shadows, the skinned far
+tier, the vertex animation and animated impostors, under one cascaded sun casting PCF shadows, on a plain ground that
+receives. Nothing else the core frame
 cannot draw: lit opaque materials, no transparency, post effects, particles, sky, water, UI or navigation. Every file
 here but this README is made by `node tools/render-core-frame/fixtures/crowds3d.mjs`; change the script and run it
 again, never the files.
@@ -29,7 +30,7 @@ load draws the same crowd, each agent frozen at its own moment of the walk. Two 
 
 - **The crowd must start on the World's first step.** A spawn is refused where the renderer says it is in view
   (`sim.ts` 266), and the renderer first says what is in view when it draws (`crowdDraws.ts` 260): on the first step
-  nothing is, so all 33 spawn there (the target, `round(22 m × 1.5 a metre)`, is under the 64 spawns a step allows).
+  nothing is, so all 42 spawn there (the target, 42 m of lanes at one a metre, is under the 64 spawns a step allows).
   The set and lanes are JSON, read with the project, so the crowd starts on that step; if a load ever started it later,
   agents in view would be refused and the crowd would come up short. Not verified without a browser.
 - **The tier record must not change after the start** (a changed tier restarts the crowd, `crowdService.ts` 164): the
@@ -58,13 +59,22 @@ instances3d.mjs `viewAt`). The sun is
 basic3d's, casting; an ambient light of 0.3; no image-based light (an `Environment` with no map and intensity 0, as
 basic3d). The floor is 40 × 60 m.
 
-The crowd (`crowd`: `engine.Crowd`, seed 7, room for 40, density 1, range 64 m around the camera) runs on two lanes
-(`crowd/lanes.crowdlanes.json`), 2 m wide, both ways: a near lane across the view at z −1 (from x 3.5 to −2.5, about
-7 to 9 m from the camera) and a far one at z 18 (x 10 to −6, about 26 to 28 m out). The set
-(`crowd/walkers.crowdset.json`) has one archetype, the walker in four colours, with tier distances 1, 12, 14 and 16 m:
-skinned under 12 m (tier 1), the skinned far mesh under 14, the vertex animation under 16, impostors beyond (`sim.ts`
-`tierFor`). So the near lane's 11 agents are tier 1, drawn skinned and casting (the tier's `crowdShadows` `near`), and
-the far lane's 22 are tier 4, impostor cards, which cast nothing (`crowdDraws.ts` 538); no agent is on tier 2 or 3.
+The crowd (`crowd`: `engine.Crowd`, seed 39, room for 48, density 1, range 64 m around the camera) runs on four lanes
+(`crowd/lanes.crowdlanes.json`), 2 m wide, both ways, one agent a metre, each across the view. The set
+(`crowd/walkers.crowdset.json`) has one archetype, the walker in four colours, with tier distances 1, 11, 17 and 23 m
+(`sim.ts` `tierFor`), and each lane keeps clear of them:
+
+| Lane | x | From the camera | Tier | Agents |
+| --- | --- | --- | --- | --- |
+| z −1 | 3.5 to −2.5 | 6 to 9 m | 1, skinned | 8 |
+| z 6 | 5 to −3 | 13 to 16 m | 2, the skinned far tier | 8 |
+| z 12 | 7 to −5 | 19 to 22 m | 3, the vertex animation | 10 |
+| z 18 | 10 to −6 | 25 to 29 m | 4, impostor cards | 16 |
+
+**Shadows.** An agent casts when the crowds plugin says so, by the quality tier's `crowdShadows`: `near` (High, which
+the harness's tiers share) casts tier 1, `all` (Ultra) tiers 1 and 2. So on the harness's tiers the nearest lane alone
+casts, on either renderer. The core draws the shadow of any tier that is marked (`render-core/tests/crowds_shadows.rs`);
+Babylon draws none for tiers 3 and 4 (`crowdDraws.ts` 538).
 
 ## What its test checks
 
@@ -73,9 +83,10 @@ megabyte; the project loads as `npm run export` reads it (`readProject`, `resolv
 nothing the core frame cannot draw; the bakes decode, hold the walker's clip, its 144 vertices and the impostor's
 layout, the card is the walker's height, the atlas has its figures, and the set's clip is what the bake measured
 (`withBakedClips` changes nothing); the crowd's own simulation (`sim.ts` `CrowdSim`), started as the crowd service
-starts it on the harness's tiers with the camera as its source, spawns 33 agents whose cards are all in the frame at
-`scene` and `yaw15`, 11 on tier 1 and 22 on tier 4 by the tier rule, each with its own phase, and ten more paused steps
-change nothing; the check refuses an agent out of the frame and an agent on another tier.
+starts it on the harness's tiers with the camera as its source, spawns 42 agents whose cards are all in the frame at
+`scene` and `yaw15`, 8, 8, 10 and 16 on tiers 1 to 4 by the tier rule, each with its own phase, and ten more paused
+steps change nothing; the check refuses an agent out of the frame, an agent on another tier than its lane's and a lane
+with no agents.
 
 ## Not verified without a GPU
 

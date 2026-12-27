@@ -1,8 +1,8 @@
 // The crowds3d fixture: its committed files are what fixtures/crowds3d.mjs makes (the bakes by the engine's crowd bake);
 // the project loads as the export reads it, with the crowd plugin's component and nothing the core frame cannot draw;
-// the bakes decode and match the walker; the crowd's own simulation, started as the crowd service starts it, puts 33
-// agents in the frame at both stations, the near lane's on tier 1 (skinned, casting) and the far lane's on tier 4
-// (impostors), and further steps of a paused World change nothing.
+// the bakes decode and match the walker; the crowd's own simulation, started as the crowd service starts it, puts 42
+// agents in the frame at both stations, a lane a drawn tier (1 skinned and casting, 2 skinned far, 3 vertex-animated,
+// 4 impostors), and further steps of a paused World change nothing.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync, statSync } from "node:fs";
@@ -64,10 +64,10 @@ test("crowds3d: the bakes decode, are of the walker's walk, and the set's clip i
   assert.deepEqual(withBakedClips(set, 0, baked), set);
 });
 
-test("crowds3d: 33 agents in the frame at scene and yaw15, near ones on tier 1 and far ones on tier 4 (sim.ts tierFor)", async () => {
+test("crowds3d: 42 agents in the frame at scene and yaw15, each on its lane's tier, 1 to 4 (sim.ts tierFor)", async () => {
   const r = await crowdAgents();
   assert.deepEqual(agentProblems(r), []);
-  assert.deepEqual(r.stats.byTier, [0, 11, 0, 0, 22, 0]);
+  assert.deepEqual(r.stats.byTier, [0, 8, 8, 10, 16, 0]);
   // Still animation times: every agent has its own phase, and a paused World's steps move nothing.
   assert.equal(new Set(r.agents.map((g) => g.phase)).size, r.agents.length);
   assert.deepEqual((await crowdAgents(FIXTURE_DIR, 10)).agents, r.agents);
@@ -75,10 +75,12 @@ test("crowds3d: 33 agents in the frame at scene and yaw15, near ones on tier 1 a
 
 test("crowds3d: the layout check refuses an agent out of the frame and a lane on another tier", async () => {
   const r = await crowdAgents();
-  const moved = { ...r, agents: r.agents.map((g, i) => (i === 0 ? { ...g, x: 30 } : i === 1 ? { ...g, tier: 2 } : g)) };
+  const moved = { ...r, agents: r.agents.map((g, i) => (i === 0 ? { ...g, x: 30 } : i === 1 ? { ...g, tier: 0 } : g)) };
   const problems = agentProblems(moved);
   assert.ok(problems.some((p) => /scene: agent 0 .* leaves the frame/.test(p)));
-  assert.ok(problems.some((p) => /on tier 2/.test(p)));
+  assert.ok(problems.some((p) => /is on tier 0/.test(p)));
+  const without = { ...r, agents: r.agents.filter((g) => g.tier !== 3) };
+  assert.deepEqual(agentProblems(without), ["tier 3's lane has 0 agents"]);
 });
 
 test("crowds3d: the README gives the harness's commands and says the impostor's layout", () => {

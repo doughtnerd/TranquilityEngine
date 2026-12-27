@@ -285,7 +285,7 @@ impl Plan {
         let (agent_table, archetype_table) = (scene.crowd_agents(), scene.crowd_archetypes());
         let agents = Agents::of(&agent_table, agent_rows(scene, &frame.settings));
         let c = Archetypes::of(&archetype_table);
-        self.agents =(agents.flags.len() as u32).min(AGENTS_MOST);
+        self.agents = (agents.flags.len() as u32).min(AGENTS_MOST);
         self.left_out.room = agents.flags.len() as u32 - self.agents;
 
         // the agents of each archetype and tier, and those that cast

@@ -1,7 +1,8 @@
 #!/usr/bin/env node
-// The reference harness's crowd fixture (task S0d-2, for D8c′; core-frame.md §3 f3): one crowd of 33 agents on two
-// lanes, held still (the World paused: no step moves an agent or its animation), the near lane's agents drawn as
-// skinned meshes that cast, the far lane's as animated impostors, under the cascaded sun on a plain ground. This script
+// The reference harness's crowd fixture (tasks S0d-2 and D8c′; core-frame.md §3 f3): one crowd of 42 agents on four
+// lanes, a lane a drawn tier, held still (the World paused: no step moves an agent or its animation): the nearest
+// lane's agents drawn as skinned meshes that cast, then the skinned far tier, the vertex animation and, farthest, the
+// animated impostors, under the cascaded sun on a plain ground. This script
 // makes every file of `fixtures/crowds3d/`: the project, the scene, the floor's material, the crowd set and lanes, the
 // walker (`models/walker.glb`: a skinned figure of boxes with a one-second walk, written here as glTF binary) and the
 // crowd bakes beside it (`walker.glb.crowdclips`, `.crowdvat`, `.crowdimpostor`).
@@ -176,11 +177,23 @@ export function walkerGlb() {
 
 /**
  * Where the crowd's tiers start (the set's first archetype's `tierDistances`, scaled by the tier's
- * `crowdTierDistances`, 1 on the harness's tiers): skinned near (tier 1) under 12 m, the skinned far mesh under 14, the
- * vertex animation under 16, impostors from 16 m to the draw range (sim.ts `tierFor`). The lanes keep clear of 12–16 m,
- * so every agent is tier 1 or tier 4.
+ * `crowdTierDistances`, 1 on the harness's tiers): skinned near (tier 1) under 11 m, the skinned far mesh under 17, the
+ * vertex animation under 23, impostors from 23 m to the draw range (sim.ts `tierFor`). Each lane keeps clear of the
+ * boundaries, so all its agents are of its tier.
  */
-export const TIER_DISTANCES = Object.freeze([1, 12, 14, 16]);
+export const TIER_DISTANCES = Object.freeze([1, 11, 17, 23]);
+
+/** The lanes, each straight across the view at its `z` from x `from` to `to`, and the tier its agents are on. */
+export const LANES = Object.freeze([
+  Object.freeze({ tier: 1, z: -1, from: 3.5, to: -2.5 }),
+  Object.freeze({ tier: 2, z: 6, from: 5, to: -3 }),
+  Object.freeze({ tier: 3, z: 12, from: 7, to: -5 }),
+  Object.freeze({ tier: 4, z: 18, from: 10, to: -6 }),
+]);
+
+/** Agents a metre of lane, and so in all: 42 m of lanes. */
+export const AGENTS_PER_METRE = 1;
+export const AGENTS = 42;
 
 /** The impostor bake's layout (see the head of the file): 8 directions as §4.2, 4 frames a clip, 32 × 64 texels a tile. */
 export const IMPOSTOR_BAKE = Object.freeze({ directions: 8, frames: 4, tileWidth: 32, tileHeight: 64 });
@@ -194,15 +207,15 @@ export function crowdSet() {
 }
 
 /**
- * The lanes: a near one across the view 7 m out (6 m long, z −1) and a far one 26 m out (16 m long, z 18), 2 m wide,
- * both ways; 1.5 agents a metre, so 33 agents (`round(22 × 1.5)`), all spawned on the crowd's first step.
+ * The lanes file: `LANES` (7, 14, 20 and 26 m out; 6, 8, 12 and 16 m long), 2 m wide, both ways, one agent a metre: 42
+ * agents, all spawned on the crowd's first step (which spawns 64 at most).
  */
 export function crowdLanes() {
-  return { format: "myco.crowdlanes@1", nodes: [[3.5, 0, -1], [-2.5, 0, -1], [10, 0, 18], [-6, 0, 18]], edges: [[0, 1, 2], [2, 3, 2]], agentsPerMetre: 1.5 };
+  return { format: "myco.crowdlanes@1", nodes: LANES.flatMap((l) => [[l.from, 0, l.z], [l.to, 0, l.z]]), edges: LANES.map((_, i) => [i * 2, i * 2 + 1, 2]), agentsPerMetre: AGENTS_PER_METRE };
 }
 
-/** The Crowd component's fields: room for 40, the seed, the set's density, a 64 m range around the camera (the source). */
-export const CROWD = Object.freeze({ set: "asset:crowd/walkers.crowdset.json", lanes: "asset:crowd/lanes.crowdlanes.json", capacity: 40, seed: 7, density: 1, range: 64 });
+/** The Crowd component's fields: room for 48, the seed, the set's density, a 64 m range around the camera (the source). */
+export const CROWD = Object.freeze({ set: "asset:crowd/walkers.crowdset.json", lanes: "asset:crowd/lanes.crowdlanes.json", capacity: 48, seed: 39, density: 1, range: 64 });
 
 /** The floor: 40 × 60 m. */
 export const FLOOR = Object.freeze({ position: [0, 0, 10], scale: [4, 1, 6] });
@@ -308,11 +321,12 @@ export async function crowdAgents(dir = FIXTURE_DIR, steps = 0) {
 
 /**
  * Where the layout fails: an agent's card (the impostor's box: `halfWidth` either side, `bottom` to `top`) leaves the
- * frame at a station, an agent is on a tier other than 1 or 4, a lane has no agent, or the crowd is short of its target.
+ * frame at a station, an agent is on another tier than its lane's (the lane nearest it), a lane has fewer than three
+ * agents, or the crowd is short of its target.
  */
 export function agentProblems({ agents, stats, impostor }) {
   const problems = [];
-  if (stats.agents !== stats.target || stats.target !== 33) problems.push(`${stats.agents} agents of a target of ${stats.target} (33 wanted)`);
+  if (stats.agents !== stats.target || stats.target !== AGENTS) problems.push(`${stats.agents} agents of a target of ${stats.target} (${AGENTS} wanted)`);
   for (const s of STATIONS) {
     const v = view(s);
     agents.forEach((g, i) => {
@@ -321,10 +335,14 @@ export function agentProblems({ agents, stats, impostor }) {
       if (!corners.every((p) => inFrame(v, p, 0.02))) problems.push(`${s.name}: agent ${i} (at ${g.x.toFixed(2)}, ${g.z.toFixed(2)}) leaves the frame`);
     });
   }
-  const near = agents.filter((g) => g.z < 5), far = agents.filter((g) => g.z >= 5);
-  if (!near.length || !far.length) problems.push(`the near lane has ${near.length} agents and the far one ${far.length}`);
-  for (const g of near) if (g.tier !== 1) problems.push(`a near agent at ${g.x.toFixed(2)}, ${g.z.toFixed(2)} is on tier ${g.tier}`);
-  for (const g of far) if (g.tier !== 4) problems.push(`a far agent at ${g.x.toFixed(2)}, ${g.z.toFixed(2)} is on tier ${g.tier}`);
+  const on = LANES.map(() => 0);
+  for (const g of agents) {
+    let lane = 0;
+    LANES.forEach((l, i) => Math.abs(g.z - l.z) < Math.abs(g.z - LANES[lane].z) && (lane = i));
+    on[lane]++;
+    if (g.tier !== LANES[lane].tier) problems.push(`an agent of tier ${LANES[lane].tier}'s lane at ${g.x.toFixed(2)}, ${g.z.toFixed(2)} is on tier ${g.tier}`);
+  }
+  on.forEach((n, i) => n < 3 && problems.push(`tier ${LANES[i].tier}'s lane has ${n} agents`));
   return problems;
 }
 

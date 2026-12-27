@@ -19,6 +19,7 @@ use render_core::crowds::layout::*;
 use render_core::crowds::{plan, twin};
 use render_core::passes::kinds::{BuiltIn, Registry};
 use render_core::{frame, Status};
+use render_device::TextureId;
 use render_null::DrawLog;
 
 const CULL: &str = "crowdShadowCull/kernel/agents";
@@ -137,6 +138,12 @@ fn a_crowd_outside_a_local_lights_reach_leaves_its_map_kept() {
     assert_eq!(drawn(&log, POINT), (0, 0));
 }
 
+/// The shadow maps' layers the frame copied into: the ones it made again from their still casters (nothing is saved in
+/// these scenes once they are warm).
+fn restored(log: &DrawLog) -> Vec<(TextureId, u32)> {
+    log.copies.iter().map(|record| (record.copy.destination, record.copy.destination_layer)).collect()
+}
+
 /// What a crowd does that must clear its shadow, in the frame begun.
 type Change = fn(&mut World);
 
@@ -152,13 +159,23 @@ fn a_crowd_that_goes_leaves_no_shadow_from_the_next_frame_on() {
         let (mut world, mut kinds) = start(vec![agent(IN, 2)]);
         let log = world.next(&mut kinds, builtin);
         assert_ne!(shown(&mut world, &log, SPOT), 0, "{what}: it stands in the light");
+        let before = restored(&log);
         change(&mut world);
         let log = world.next(&mut kinds, builtin);
         assert_ne!(drawn(&log, SPOT).0, 0, "{what}: the map is drawn once more");
+        // the cascades and the point faces keep their still casters apart: each layer the crowd was drawn over is
+        // copied from them once more, without it
+        let cleared = restored(&log);
+        assert!(!before.is_empty() && before.iter().all(|layer| cleared.contains(layer)), "{what}");
         assert_eq!(shown(&mut world, &log, SPOT), 0, "{what}: without it");
         let log = world.next(&mut kinds, builtin);
-        for label in [SPOT, POINT] {
+        // (60 m off, it still casts into a cascade)
+        let kept: &[&str] = if what == "walks out" { &[SPOT, POINT] } else { &[SPOT, POINT, CASCADE] };
+        for label in kept {
             assert_eq!(drawn(&log, label), (0, 0), "{what}: {label} is kept from then on");
+        }
+        if what != "walks out" {
+            assert!(restored(&log).is_empty(), "{what}");
         }
     }
     // its archetype freed
@@ -172,7 +189,9 @@ fn a_crowd_that_goes_leaves_no_shadow_from_the_next_frame_on() {
     assert_ne!(drawn(&log, SPOT).0, 0);
     assert_eq!(shown(&mut world, &log, SPOT), 0);
     let log = world.next(&mut kinds, builtin);
-    assert_eq!(drawn(&log, SPOT), (0, 0));
+    for label in [SPOT, POINT, CASCADE] {
+        assert_eq!(drawn(&log, label), (0, 0), "{label}: a dead archetype's agents leave it kept");
+    }
 }
 
 #[test]
