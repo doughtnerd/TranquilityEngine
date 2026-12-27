@@ -207,6 +207,20 @@ describe("cluster meshes on the core frame (task D8b″)", () => {
     expect(last).toEqual({ plain: 0, bins: BIN, others: CUBE });
   });
 
+  it("draws every plain mesh while Graphics.clusters is off, and by clusters again once it is on", async () => {
+    const w = await world();
+    GameObject.create("grid").addBehavior(MeshRenderer, { mesh: "grid.glb", castShadows: false } as never);
+    const s = await start(w);
+    expect(await settled(s, w)).toEqual({ plain: 0, bins: BIN, others: CUBE });
+    Graphics.clusters = false;
+    try {
+      expect(await settled(s, w)).toEqual({ plain: 1, bins: 0, others: CUBE });
+    } finally {
+      Graphics.clusters = true;
+    }
+    expect(await settled(s, w)).toEqual({ plain: 0, bins: BIN, others: CUBE });
+  });
+
   it("draws a renderer that refuses decals by its plain mesh beside one that draws by clusters", async () => {
     const w = await world();
     GameObject.create("grid").addBehavior(MeshRenderer, { mesh: "grid.glb", castShadows: false } as never);

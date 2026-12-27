@@ -58,7 +58,9 @@
  * flagged `CLUSTERED`, and the mesh row of its level 0 names the model (`Mesh.cluster_model`), once the model's records
  * and its coarsest pages are in the core (`ClusterRows.drawn`); until then, and whenever the core refuses them, the row
  * draws its plain mesh and levels. The views' passes are flagged `CLUSTERS` while the World holds a cluster mesh
- * (`viewRows.ts`). What draws plain on purpose: a renderer that refuses decals (a bin's draw has no bit a renderer), a
+ * (`viewRows.ts`) and `Graphics.clusters` is on (the public switch, read every frame): a pass without the flag draws
+ * every row's plain mesh.
+ * What draws plain on purpose: a renderer that refuses decals (a bin's draw has no bit a renderer), a
  * mesh with a surface whose material is not opaque or cutout (a bin is one of those), a renderer in an `LODGroup` (the
  * cluster plan does not read a group's level yet), a node-space part (its cluster mesh is its model-space twin's,
  * drawn through a pose the instance has no column for yet), a static block's rows and an HLOD proxy's.
@@ -350,7 +352,9 @@ class WorldRows implements RowWriter {
     this.crowds.prepare(capacities, settings); // after the materials' line: its rows are beside theirs
     this.lod.prepare(capacities, settings);
     this.clusters.prepare(capacities);
-    this.views.prepare(world, capacities, settings, this.held, this.batches.size);
+    // (every drawable these rows hold: with no light that casts, the cameras' passes alone ask for instance room, and
+    // a static block's rows and a proxy's are drawn by them as a renderer's are)
+    this.views.prepare(world, capacities, settings, this.held + this.statics.drawablesHeld + this.proxies.drawablesHeld, this.batches.size);
     // Task O1: the occlusion stage, as Babylon's frame asks for it (`coreViewRows.ts`' `askOcclusion`): while the
     // quality tier occludes (a buffer, a budget, a view) and a camera asks (`OCCLUDE` on its view row, `viewRows.ts`),
     // with the tier's fields in the frame's settings and the arena's room for the declarations waiting.
@@ -407,7 +411,8 @@ class WorldRows implements RowWriter {
       if (groups || layers[entity] !== e.layer || (clusters && this.clustered.has(e))) this.writeFlags(e);
       if (groups) this.writeGroup(e);
     }
-    this.views.write(this.clusters.any);
+    // (`Graphics.clusters` off: no pass draws clusters, so every row draws its plain mesh, `CLUSTERED` or not)
+    this.views.write(this.clusters.any && Graphics.clusters);
     this.crowds.write(this.views.planned);
   }
 
@@ -896,7 +901,8 @@ class WorldRows implements RowWriter {
         const b = meshBounds(m.src), bounds = this.bounds;
         for (let k = 0; k < 6; k++) bounds[k] = b[k]!;
         // No CPU copy (`gpuOnly`): the bytes go to the device and their room is given back at the commit.
-        w.writeMesh(handle, MESH_FLAGS.LIVE, vertexLayout(data), MESH_INDEX_FORMAT_U32, data.positions.length / 3, data.indices.length, bounds, m.submeshes[0]! & HANDLE_INDEX_MASK, count, meshStreams(data));
+        // (the streams count the mesh's own tangents, which stand beside its data: the same value in `send`)
+        w.writeMesh(handle, MESH_FLAGS.LIVE, vertexLayout(data), MESH_INDEX_FORMAT_U32, data.positions.length / 3, data.indices.length, bounds, m.submeshes[0]! & HANDLE_INDEX_MASK, count, meshStreams(data, m.src.tangents));
       }
       if (!m.sent && !(m.sent = this.send(m))) list[kept++] = m;
     }
@@ -914,13 +920,13 @@ class WorldRows implements RowWriter {
 
   /** Hands mesh `m`'s bytes to the core (`meshBytes.ts`'s layout, 32-bit indices after the vertices). False when refused. */
   private send(m: MeshRow): boolean {
-    const host = this.host, data = m.src.data;
-    const vertexBytes = meshVertexBytes(data), indexBytes = data.indices.length * 4;
+    const host = this.host, data = m.src.data, tangents = m.src.tangents;
+    const vertexBytes = meshVertexBytes(data, tangents), indexBytes = data.indices.length * 4;
     if (vertexBytes === 0 || indexBytes === 0) return true; // nothing to draw: nothing to hand over
-    const at = host.meshAlloc(m.handle, vertexBytes, indexBytes, meshLayoutWord(data));
+    const at = host.meshAlloc(m.handle, vertexBytes, indexBytes, meshLayoutWord(data, tangents));
     if (at === 0) return false;
     const buffer = host.buffer();
-    fillMesh(data, new Float32Array(buffer, at, vertexBytes / 4));
+    fillMesh(data, new Float32Array(buffer, at, vertexBytes / 4), tangents);
     new Uint32Array(buffer, at + Math.ceil(vertexBytes / 4) * 4, data.indices.length).set(data.indices);
     host.meshCommit(m.handle);
     return true;
