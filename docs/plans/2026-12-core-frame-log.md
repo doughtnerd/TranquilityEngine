@@ -1754,6 +1754,13 @@ their own entries above.
   uniforms or textures; an instance's lightmap rectangle never reached the shader; no route for the crowds'
   bakes. Ruled R119 to R127 instead of a third seam task: D3′'s first part is the contract, the rest run
   beside it.
+- **D3′ part A merged (2026-12-26, 31 minutes of agent time): the contract.** The contexts' second half, the
+  varyings at 9 to 12, `view.time` and `view.size`, `inst_st` in the instance record (0.0625 texel worst on a
+  4,096 atlas), the casters' streams. It edited `frame.rs` (D5a's: `SLOTS_OWN`) and `kinds/tables.rs`; taken.
+  With five agents building beside: `render-shader` and `render-core` 947 passed, 0 failed; tsc clean; Vitest
+  core 593/593; modules rebuilt. **Found: the casters have no `view` and no `inst_st`** (group 0 there is the
+  light's record), so a shadow cannot follow a time-animated displacement of a graph or plugin: D6 reports the
+  smallest change; the three readers were told. No GPU run: it changes no picture, judged at the step's batch.
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.
