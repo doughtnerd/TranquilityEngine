@@ -2,8 +2,8 @@
  * @internal The crowds' bake as the core frame reads it (task D8c′; ruling R125): one buffer of words for every running
  * archetype, handed to the core as a host buffer (`crowdRows.ts`): the clips' palettes, the skinned mesh, the vertex
  * animation, the cards' atlas grid and the tints. The layout is the core's
- * (`native/render/crates/render-core/src/crowds/layout.rs`, `BAKE_*`; `crowdBake.test.ts` holds the numbers below to
- * that file's). Offsets are words from the buffer's start.
+ * (`native/render/crates/render-core/src/crowds/layout.rs`, `BAKE_*`; `crowdBake.test.ts` reads encoded buffers by that
+ * file's numbers). Offsets are words from the buffer's start.
  *
  * **One part a tier's mesh.** A model's skinned meshes are joined into one part, in the order the crowd bake joined
  * them (`babylon/crowdDraws.ts`' `skinnedParts`: hidden ones and those of other influences left out), so an agent is one
@@ -22,7 +22,7 @@ import { jointsNeeded, skinnedSourceOf } from "../../skinning/skinData";
 import { CROWD_LOD_IMPOSTOR, CROWD_LOD_LOD0, CROWD_LOD_VAT } from "../abi";
 
 /** The words of each record, and the bits of `CrowdArchetype.meshes` (`crowds/layout.rs`). */
-export const CROWD_BAKE = {
+const CROWD_BAKE = {
   MAGIC: 0x4b424343,
   HEADER_WORDS: 8,
   CLIP_WORDS: 6,

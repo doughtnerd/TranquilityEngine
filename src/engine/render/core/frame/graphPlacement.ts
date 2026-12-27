@@ -7,7 +7,8 @@
  * are one module. The displacement is part of the slot's own text at `vertex.position`: it is added to `pos_local`,
  * so the world position, the motion and the shadow casters all follow it. The surface runs once, at `albedoBlock`
  * (the point where the normal is known, which every template that shades or cuts out holds); what it computes for
- * the later points is carried in private module variables, since each slot is a function of its own.
+ * the later points is carried in private module variables, since each slot is a function of its own. Its normal is read
+ * in the mesh's own tangent frame where the mesh has tangents, as the lit template reads its map.
  *
  * **What is refused** ({@link PlacedGraph.refused}; each a phrase with who brings it) is left out and the rest drawn:
  * an output whose slot has no point in the templates, a target's lighting. {@link PlacedGraph.fault} is a graph that
@@ -17,6 +18,7 @@
 import type { ShadingModel } from "../../feature/slots";
 import type { CompiledShaderGraph, PhysicalInput } from "../../shaderGraph/compile";
 import { CORE_TEXTURES_MOST, CORE_VALUES_BYTES_MOST, coreValueLayout } from "../../shaderGraph/coreWgsl";
+import { MESH_NORMAL } from "./meshNormal";
 import type { ShaderCode } from "./shaderRegistry";
 
 /** A graph as the core's shader registry takes it. */
@@ -69,6 +71,24 @@ function faultOf(c: CompiledShaderGraph): string | null {
   return null;
 }
 
+/**
+ * The world normal of a graph's tangent-space one, in the frame the lit template reads its own normal map in: the mesh's
+ * tangents where it has them (`meshNormal.ts`), else the one of the screen's derivatives.
+ */
+const GRAPH_NORMAL = `${MESH_NORMAL.text("wgsl").trim()}
+fn mycoGraphNormal(pos: vec3f, n: vec3f, uv: vec2f, tangent: vec4f, mapped: vec3f) -> vec3f {
+#if defined(TANGENT) && defined(NORMAL)
+#ifdef TWO_SIDED
+  let across = mycoTangentFrame(pos, n, uv)[1];
+#else
+  let across = vec3f(0.0);
+#endif
+  return mycoMeshNormal(n, tangent, across, mapped);
+#else
+  return mycoFaceNormal(mycoTangentFrame(pos, n, uv) * mapped);
+#endif
+}`;
+
 /** `c`, compiled in the core's dialect, as slot code: see the file's header. */
 export function placeGraph(c: CompiledShaderGraph): PlacedGraph {
   const model = MODELS[c.target] ?? "default";
@@ -92,8 +112,10 @@ export function placeGraph(c: CompiledShaderGraph): PlacedGraph {
   const metalRough = f.metalness !== null || f.roughness !== null;
   const specular = !!(physical.ior || physical.specularIntensity || physical.specularColor);
   const clip = f.hair ? (f.alphaClip ?? HAIR_CLIP) : f.alphaClip;
+  const mapped = f.normal !== null && !c.target.startsWith("sprite-");
   add("vertex.definitions", [
     c.vertex.declarations,
+    mapped ? GRAPH_NORMAL : null,
     clip ? "var<private> mycoGraphClip: f32;" : null,
     metalRough ? "var<private> mycoGraphMetalRough: vec2f;" : null,
     f.emission ? "var<private> mycoGraphEmission: vec3f;" : null,
@@ -112,7 +134,7 @@ export function placeGraph(c: CompiledShaderGraph): PlacedGraph {
     body,
     `surface.albedo = ${f.baseColor};`,
     `surface.alpha = ${f.alpha};`,
-    f.normal && !c.target.startsWith("sprite-") ? `surface.normal_w = mycoFaceNormal(mycoTangentFrame(surface.pos_w, mycoFaceNormal(surface.normal_w), surface.uv) * (${f.normal}));` : null,
+    mapped ? `surface.normal_w = mycoGraphNormal(surface.pos_w, mycoFaceNormal(surface.normal_w), surface.uv, surface.tangent, ${f.normal});` : null,
     clip ? `mycoGraphClip = ${clip};` : null,
     metalRough ? `mycoGraphMetalRough = vec2f(${f.metalness ?? "0.0"}, ${f.roughness ?? "1.0"});` : null,
     f.emission ? `mycoGraphEmission = ${f.emission};` : null,

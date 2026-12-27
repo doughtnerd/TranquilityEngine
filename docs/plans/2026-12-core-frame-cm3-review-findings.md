@@ -53,9 +53,22 @@ Status words: **open**, **task** (which), **merged**, **refuted**, **owner** (wa
 ## Where the five merges meet (X): the first review, in the fix round FX1 and FX2
 
 In the log's entry "The review of where the five meet": X1 crowds and vertex code (R132), X2 a coded cutout on a
-crowd, X3 the casters' albedo, X4 `own0`/`own1` one writer, X8a the trial compile (FX1); X5 a graph refused a
-buffer, X6 allocation when a value animates, X7 test-only exports, X8b a graph's normal map frame, the registry's
-declared blocks (FX2).
+crowd, X3 the casters' albedo, X4 `own0`/`own1` one writer, X8a the trial compile (FX1: building).
+
+**FX2 merged (`5914c37c2`, about 2 human-days):** X5 a graph refused a buffer warns once by path and waits; X6 an
+animated value: 1,757 / 4,084 / 20,246 / 20,924 bytes a rewritten row (graph, hair, skin, eye) down to about 18 /
+0.5 / 17 / 0.5 (a 16-byte boxed number remains in graph and skin rows: `subsurface.ts`' and a graph's; the
+measure is `materialResolvers.allocation.test.ts`, through the resolvers' port, limit 32 bytes a row); X7 the
+four test-only exports gone (`hairSkinSurface.ts` a library module; the shader table, ids and the bake's words
+private); X8b a graph's normal map in the mesh's tangent frame (`meshNormal.ts`; goldens `lit`, `hair`, `skin`,
+`decal`, `asset` moved). **Found beside:** the hair/skin/eye resolver registered, and so encoded, its shader again
+on every row write (now once a core); an eye block kept values the core had refused (now sent again).
+
+| Id | Finding | Status |
+|---|---|---|
+| X9 | The eye's and a graph's value blocks are hand-declared at binding 9, so a plugin with values of its own is left off such a material: declare them through the registry's record (version 2). Needs `materialRows.ts` (values in `out.block` are refused there with a generic message and no wait), both golden tests on `Code::bringing`, `materialBlocks.ts` without its `subarray` a write, `coreWgsl.ts`' names, `layouts.md` §15 to 16; textures stay hand-declared (a user's code names them). About 1.5 human-days | open (after FX1: `materialRows.ts`) |
+| X10 | Still allocating per changed override in `materialRows.ts`: `layerValues`, `graphValues` | open (with X9) |
+| X11 | No fixture has a graph with a normal map, so X8b's picture is unchecked (and needs tangents from a World: D8b″) | open (a fixture change after D8b″) |
 
 ## Host rows, handles, lifetimes (H)
 
@@ -69,7 +82,17 @@ declared blocks (FX2).
 
 ## Device, graph, worker (D)
 
-Its reviewer has not reported yet; rows are added here when it does.
+`RC/` = `native/render/crates/`, `CO/` = `src/engine/render/core/`.
+
+| Id | Finding | Where | Fix, and the test that fails before | Status |
+|---|---|---|---|---|
+| D1 | After a device loss a dead host-buffer handle can name another owner's live buffer (page build): a slot of an old epoch is refilled with its generation unchanged, so a late `free` or write of the old handle hits the new owner's buffer (a host pass silently stops) | `RC/render-wasm/src/exports/buffers.rs` (`free`, `alloc`, `live`); `CO/frame/crowdRows.ts` 139, 176, 226 (`release` before the attach count is compared) | `alloc` bumps the generation when the slot still holds a buffer of another epoch; `crowdRows.release` compares attaches. `render-wasm/tests/buffer_exports.rs`, null device: alloc H, `device_attach_null()`, alloc H2: `H2 != H` and `buffer_free(H)` is `BadArgument` | task FX10 |
+| D2 | In a worker, lightmap rows and crowd bakes carry the page's handles unmapped (it works while both allocators happen to count alike): after a worker restart or a re-bake a lightmap reads another image, a crowd disappears | `CO/worker/workerAssets.ts` `mapRows` (MATERIAL's four texture columns only); `LIGHTMAP.light`, `.direction`; `CROWD_ARCHETYPE.clips` | Map LIGHTMAP's two columns as MATERIAL's (with the rewrite when the map moves) and `clips` through `WorkerBuffers`' map. `workerAssets.test.ts`: a level uploaded for a page handle that differs from the core's, a LIGHTMAP row naming it: after mapping `light` is the core's handle. (Crowd buffers in a worker were W12b's already; lightmaps were nobody's) | task FX10 |
+| D3 | In a worker, a failed re-attach after a device loss is reported ready and never retried: a refused present attach leaves the canvas frozen (the page path retries with backoff) | `CO/worker/WorkerCore.ts` 611 to 623 | Retry `attachPresent` on later frames; fail the worker on a refused core attach so the surface restarts it. `WorkerCore.test.ts`, null build: `presentAttach` answers 0 once after a loss, frames sent: a second attach is asked for | task FX10 |
+| D4 | `mip_pass` leaks a layout and a sampler each time a pipeline request is refused synchronously (low) | `RC/render-core/src/gpu/textures.rs` 621 to 699 | Keep the parts already made. A null device refusing the pipeline twice: one layout made | task FX10 |
+| D5 | Suspected: a throwing state listener stops device recovery (`set("lost")` runs before `recover(0)` and does not catch) | `CO/gpu/DeviceOwner.ts` (`hold`'s `lost` handler) | Catch a listener. A throwing listener on a fake GPU: a second `requestAdapter` | task FX10 |
+| D6 | **The null device accepts what WebGPU rejects**, so the unit tests cannot see a class of real-GPU failures: `buffer_write` with an offset or length not a multiple of 4, without COPY_DST or out of range; bound buffers without their usage, vertex and index ranges; bind groups against their layouts (entry count, binding numbers, resource kind, view dimension, sample type, minimum size); a group over a destroyed buffer (the wgpu backend's own check has the same gap); groups missing for or incompatible with a pipeline's layouts at a draw; one texture as attachment and sampled in a pass; attachments of different sizes; texture usages; viewport and scissor bounds; creation limits (a stage's textures, samplers and storage buffers, attributes, colour bytes a sample); a filterable `R32Float` | `RC/render-null/src/lib.rs` (889 to 904, 1159 to 1177, 1404 to 1421, 799 to 806) | The lesson of CM2 again ("the null device must refuse what a real device refuses"). First the four most useful: `buffer_write`'s rules, bound-buffer usage, groups against layouts at creation and at a draw, attachment and sampled in one pass; then the per-stage limits. Each new refusal is run against the whole workspace: **what then fails is a real defect found**, reported one by one | task FX11 |
+| D7 | Not determined: whether wgpu panics on an empty slice when a vertex or index offset equals the buffer's end; whether a wgpu web call can throw through wasm and leave the borrow held (every later call would trap); whether a layer count of 1 breaks a pass that samples a shadow array by its whole view (`gpu/mod.rs` 104 returns a 2D view) | `RC/render-wgpu` `checks.rs` 82, `backend.rs` 1600; `gpu/mod.rs` 104 | Trace each; the third matters at tier Low (one cascade) | task FX11 |
 
 ## The container's failing tests (T)
 

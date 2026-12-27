@@ -29,26 +29,28 @@ import { fnv1a } from "../../../core/hash";
 import { onceWarner } from "../../../core/onceWarnings";
 import { Assets } from "../../../scene/Assets";
 import { normalizeAssetPath } from "../../../scene/assetPath";
+import type { MaterialSettings } from "../../../scene/material";
 import type { SurfaceInfo } from "../../../scene/models";
 import { isShaderAssetPath } from "../../../scene/shaderAsset";
-import { propertyOverride, type GraphValue } from "../../../scene/shaderGraph";
+import { propertyOverride, propertySize, type GraphPropertyType, type GraphValue } from "../../../scene/shaderGraph";
 import { allKeywordDefines, keywordDefines, resolveKeywords } from "../../../scene/shaderKeywords";
 import { SHADING_MODELS } from "../../feature/slots";
 import { GEOMETRY_FLAG_RECEIVES_DECALS } from "../../geometryFlags";
 import { Graphics } from "../../Graphics";
-import { compileMaterialShader, readAsset, samplingOf, samplingSource } from "../../materialResolution";
+import { compileMaterialShader, readAsset } from "../../materialResolution";
 import type { Surface } from "../../renderQueue";
 import type { CompiledShaderGraph, CompiledUniform } from "../../shaderGraph/compile";
-import { CORE_DIALECT, CORE_TEXTURE_FIRST, coreValueLayout, type CoreValue } from "../../shaderGraph/coreWgsl";
+import { CORE_DIALECT, CORE_TEXTURE_FIRST, CORE_VALUES_BYTES_MOST, coreValueLayout, type CoreValue } from "../../shaderGraph/coreWgsl";
 import { linearColor } from "../../shaderGraph/graphWalk";
 import { fixedRule, resolveSurface } from "../../surfaceRules";
-import { MATERIAL, MATERIAL_FLAGS, MATERIAL_SAMPLER, MATERIAL_SAMPLER_BITS, MATERIAL_SURFACE_CUTOUT, MATERIAL_SURFACE_OPAQUE, MATERIAL_SURFACE_TRANSPARENT, SURFACE_FLAGS } from "../abi";
+import { MATERIAL, MATERIAL_FLAGS, MATERIAL_SAMPLER_BITS, MATERIAL_SURFACE_CUTOUT, MATERIAL_SURFACE_OPAQUE, MATERIAL_SURFACE_TRANSPARENT, SURFACE_FLAGS } from "../abi";
 import { coreBuffers } from "../coreBuffers";
 import type { CoreHost } from "../CoreHost";
 import { BUFFER_USAGE } from "../HostBuffers";
 import { placeGraph, type PlacedGraph } from "./graphPlacement";
 import type { RowWriterFactory } from "./hooks";
 import { registerMaterialResolver, type MaterialColumns, type MaterialResolver, type MaterialResolverTextures, type MaterialRowState, type MaterialSource } from "./materialResolvers";
+import { RowImages } from "./rowImages";
 import { FIRST_SHADER_ID, shaderRegistry } from "./shaderRegistry";
 
 // --- A graph file, compiled and placed --------------------------------------------------------------------------------
@@ -78,7 +80,13 @@ interface Drawn {
   readonly values: readonly CoreValue[];
   readonly valueBytes: number;
   readonly textures: readonly Texture[];
+  /** The bits (`MaterialColumns.keywords`) of the keywords each material drawn with it chose, by the file's own list of them. */
+  readonly chosen: WeakMap<Keywords, Uint32Array>;
 }
+
+/** A material file's `keywords`: the same object until the file is read anew. */
+type Keywords = MaterialSettings["keywords"];
+const NO_KEYWORDS: Keywords = {};
 
 /** An id for `content`, the same in every session: 32 bits of hash over the ids a registered shader may have. */
 function shaderId(content: string): number {
@@ -99,25 +107,69 @@ function drawnOf(compiled: CompiledShaderGraph, placed: PlacedGraph): Drawn {
   const id = shaderId(JSON.stringify([placed.model, keywords, placed.code]));
   const { values, bytes } = coreValueLayout(compiled.uniforms);
   const textures = compiled.uniforms.filter((u) => u.type === "sampler2D").map((uniform, i) => ({ uniform, slot: CORE_TEXTURE_FIRST + i }));
-  return { compiled, placed, surface: surfaceOfGraph(compiled), keywords, id, owner: `graph_${id.toString(16)}`, values, valueBytes: bytes, textures };
+  return { compiled, placed, surface: surfaceOfGraph(compiled), keywords, id, owner: `graph_${id.toString(16)}`, values, valueBytes: bytes, textures, chosen: new WeakMap() };
 }
 
 // --- Values -----------------------------------------------------------------------------------------------------------
 
 type Values = Readonly<Record<string, GraphValue>> | null;
 
-/** A property's numbers (colours linear) into `out` at `at`: the material's value when it suits the type, else the graph's default. */
+/** Whether `v` is a list of the numbers a property of `type` takes (`propertyOverride`'s rule, which copies the list). */
+function listSuits(type: GraphPropertyType, v: unknown): v is readonly number[] {
+  if (!Array.isArray(v) || type === "float" || type === "texture") return false;
+  if (v.length !== propertySize(type) && !(type === "color" && v.length === 3)) return false;
+  for (let i = 0; i < v.length; i++) {
+    const x: unknown = v[i];
+    // (finite, asked by a subtraction: `Number.isFinite` boxes what it is given)
+    if (typeof x !== "number" || x - x !== 0) return false;
+  }
+  return true;
+}
+
+/** What `u` draws with: the material's value when it suits the property's type, else the graph's default. */
+function valueOf(u: CompiledUniform, values: Values): GraphValue {
+  const own = u.property && u.propertyType ? values?.[u.property] : undefined;
+  if (own === undefined) return u.value;
+  const type = u.propertyType!;
+  if (listSuits(type, own) || (type === "color" && typeof own === "string" && hexColor(own) !== null)) return own;
+  return propertyOverride(type, own) ?? u.value;
+}
+
+/** Hex colours read before, linear (null: not one): a graph's defaults and a file's values, read again at every rewrite of a row. */
+const hexColors = new Map<string, readonly number[] | null>();
+const HEX_COLORS_MOST = 4096;
+
+function hexColor(hex: string): readonly number[] | null {
+  let c = hexColors.get(hex);
+  if (c === undefined) {
+    if (hexColors.size >= HEX_COLORS_MOST) hexColors.clear();
+    hexColors.set(hex, (c = propertyOverride("color", hex) === null ? null : linearColor(hex)));
+  }
+  return c;
+}
+
+/** A property's numbers (colours linear) into `out` at `at`. */
 function writeNumbers(u: CompiledUniform, values: Values, size: number, out: Float32Array, at: number): void {
-  const own = u.property && u.propertyType ? propertyOverride(u.propertyType, values?.[u.property]) : null;
-  const v: GraphValue = own ?? u.value;
+  const v = valueOf(u, values), list = Array.isArray(v);
   if (u.propertyType === "color") {
     // A script's colour is a list of sRGB numbers, a file's a hex text.
-    const c = Array.isArray(v) ? [srgbToLinear(v[0] ?? 1), srgbToLinear(v[1] ?? 1), srgbToLinear(v[2] ?? 1), v[3] ?? 1] : linearColor(String(v));
-    out.set(c, at);
+    if (list) {
+      for (let i = 0; i < 3; i++) out[at + i] = srgbToLinear(v[i]!);
+      out[at + 3] = v.length > 3 ? v[3]! : 1;
+    } else {
+      const hex = String(v), c = hexColor(hex) ?? linearColor(hex);
+      for (let i = 0; i < 4; i++) out[at + i] = c[i]!;
+    }
     return;
   }
-  for (let i = 0; i < size; i++) out[at + i] = Array.isArray(v) ? (v[i] ?? 0) : i === 0 && typeof v === "number" ? v : 0;
+  for (let i = 0; i < size; i++) out[at + i] = 0;
+  if (list) for (let i = 0; i < size && i < v.length; i++) out[at + i] = v[i]!;
+  else if (typeof v === "number") out[at] = v;
 }
+
+/** The values of the row being written, as numbers and as the bytes of them. */
+const numbers = new Float32Array(CORE_VALUES_BYTES_MOST / 4);
+const numberBytes = new Uint8Array(numbers.buffer);
 
 /** The image a texture property reads ("": white, as a texture its draw gives, `@sprite`, reads until D16). */
 function imageOf(u: CompiledUniform, values: Values): string {
@@ -155,8 +207,8 @@ class ValueBlocks {
 
   constructor(private readonly host: CoreHost) {}
 
-  /** `bytes` as `source`'s block, into a row's `values` column; false when the core has no buffer for it. */
-  write(source: MaterialSource, bytes: Uint8Array, out: Uint32Array): boolean {
+  /** The first `length` of `bytes` as `source`'s block, into a row's `values` column; false when the core has no buffer for it. */
+  write(source: MaterialSource, bytes: Uint8Array, length: number, out: Uint32Array): boolean {
     if (this.attaches !== this.host.deviceAttaches) {
       // The buffers went with their device.
       this.attaches = this.host.deviceAttaches;
@@ -165,14 +217,15 @@ class ValueBlocks {
     }
     let block = this.blocks.get(source);
     const held = block !== undefined && block.page.owners[block.unit] === block.number;
-    if (!held || block!.bytes.length !== bytes.length) {
+    if (!held || block!.bytes.length !== length) {
       if (held) this.release(block!);
-      block = this.take(bytes.length);
+      block = this.take(length);
       if (!block) return false;
       this.blocks.set(source, block);
     } else if (same(block!.bytes, bytes)) return this.name(block!, out);
-    block!.bytes.set(bytes);
-    if (coreBuffers(this.host).write(block!.page.buffer, block!.unit * UNIT_BYTES, bytes) !== 0) {
+    const kept = block!.bytes;
+    for (let i = 0; i < length; i++) kept[i] = bytes[i]!;
+    if (coreBuffers(this.host).write(block!.page.buffer, block!.unit * UNIT_BYTES, kept) !== 0) {
       this.release(block!);
       return false;
     }
@@ -250,8 +303,8 @@ function same(a: Uint8Array, b: Uint8Array): boolean {
 
 /** One core's side: the shaders registered with it and its value blocks. */
 interface CoreSide {
-  /** Whether each id was taken, by id. Asked once: a refusal is said by the registry. */
-  readonly registered: Map<number, boolean>;
+  /** Whether each id was taken, by the id's owner (an id is past the small integers, so a map's look-up by it allocates). Asked once: a refusal is said by the registry. */
+  readonly registered: Map<string, boolean>;
   readonly blocks: ValueBlocks;
 }
 
@@ -261,8 +314,7 @@ class GraphShaders implements MaterialResolver {
   private assets = -1;
   private level: ShaderLevel | undefined;
   private readonly builds = new Map<string, Build>();
-  /** Every image a row was written with, and its import settings then. */
-  private readonly images = new Map<string, object | undefined>();
+  private readonly images = new RowImages();
   private readonly cores = new WeakMap<CoreHost, CoreSide>();
   private warn = onceWarner({ prefix: "[myco] " });
 
@@ -278,12 +330,7 @@ class GraphShaders implements MaterialResolver {
       this.builds.delete(path);
       moved = true;
     }
-    for (const [path, settings] of this.images) {
-      const now = samplingSource(path);
-      if (now === settings) continue;
-      this.images.set(path, now);
-      moved = true;
-    }
+    if (this.images.changed()) moved = true;
     if (moved) this.moves++;
     return this.moves;
   }
@@ -310,7 +357,17 @@ class GraphShaders implements MaterialResolver {
     if (!drawn) return false;
     const core = this.core(host);
     if (!this.registered(drawn, source.graph!, core, host)) return false;
-    if (drawn.valueBytes !== 0 && !core.blocks.write(source, this.bytesOf(drawn, source.values), out.values)) return false;
+    if (drawn.valueBytes !== 0) {
+      for (let i = 0; i < drawn.values.length; i++) {
+        const { uniform, offset, size } = drawn.values[i]!;
+        writeNumbers(uniform, source.values, size, numbers, offset / 4);
+      }
+      if (!core.blocks.write(source, numberBytes, drawn.valueBytes, out.values)) {
+        // (with no device yet the row is written again once there is one: `version`)
+        if (host.deviceAttaches > 0) this.warn(`${source.path}|values`, `${normalizeAssetPath(source.path)}: the render core has no buffer left for its shader graph's values; it draws the default surface until there is one`);
+        return true;
+      }
+    }
     out.shader = drawn.id;
     out.shadingModel = SHADING_MODELS.indexOf(drawn.placed.model);
     if (drawn.placed.vertexColor) out.surfaceFlags |= SURFACE_FLAGS.VERTEX_COLOR;
@@ -318,14 +375,23 @@ class GraphShaders implements MaterialResolver {
     if (blended && drawn.surface.depthPrepass) out.surfaceFlags |= SURFACE_FLAGS.DEPTH_PREPASS_TRANSPARENT;
     out.geometryFlags = blended ? 0 : GEOMETRY_FLAG_RECEIVES_DECALS;
     out.reactive = drawn.surface.reactive;
-    const registry = shaderRegistry(host);
-    const chosen = source.settings?.keywords ?? {};
-    resolveKeywords(drawn.compiled.keywords, chosen, (m) => this.warn(`${source.path}|${m}`, `${normalizeAssetPath(source.path)}: ${m}`));
-    for (const keyword of keywordDefines(drawn.compiled.keywords, chosen)) {
-      const bit = registry.keywordBit(drawn.id, keyword);
-      if (bit >= 0) out.keywords[bit >> 5]! |= 1 << (bit & 31);
-    }
+    const chosen = source.settings?.keywords ?? NO_KEYWORDS;
+    const on = drawn.chosen.get(chosen) ?? this.keywordBits(drawn, chosen, source.path);
+    out.keywords[0] = on[0]!;
+    out.keywords[1] = on[1]!;
     return this.textures(drawn, source.values, out, textures);
+  }
+
+  /** The bits of the keywords a material's `chosen` turn on, kept with `drawn`; what of them it has not is said. */
+  private keywordBits(drawn: Drawn, chosen: Keywords, path: string): Uint32Array {
+    const bits = new Uint32Array(2);
+    resolveKeywords(drawn.compiled.keywords, chosen, (m) => this.warn(`${path}|${m}`, `${normalizeAssetPath(path)}: ${m}`));
+    for (const keyword of keywordDefines(drawn.compiled.keywords, chosen)) {
+      const bit = drawn.keywords.indexOf(keyword);
+      bits[bit >> 5]! |= 1 << (bit & 31);
+    }
+    drawn.chosen.set(chosen, bits);
+    return bits;
   }
 
   /** The surface the graph's code starts from: white, rough, with nothing of the default material's or the slot's. */
@@ -351,41 +417,32 @@ class GraphShaders implements MaterialResolver {
       const image = imageOf(uniform, values);
       if (image === "") continue; // the core binds white
       if (textures.take(slot, image, uniform.linear ? "data" : "color") === 0) waiting = true;
-      if (!this.images.has(image)) this.images.set(image, samplingSource(image));
-      const sampling = samplingOf(Assets.importSettings(image), "surface");
-      let bits = 0;
-      if (sampling.wrap === "clamp") bits |= MATERIAL_SAMPLER.CLAMP_U | MATERIAL_SAMPLER.CLAMP_V;
-      if (sampling.wrap === "mirror") bits |= MATERIAL_SAMPLER.MIRROR;
-      if (sampling.filter === "nearest") bits |= MATERIAL_SAMPLER.NEAREST;
-      samplers |= bits << ((slot - CORE_TEXTURE_FIRST) * MATERIAL_SAMPLER_BITS);
+      samplers |= this.images.sampler(image) << ((slot - CORE_TEXTURE_FIRST) * MATERIAL_SAMPLER_BITS);
     }
     out.textureSamplers = samplers >>> 0;
     return waiting;
   }
 
-  private bytesOf(drawn: Drawn, values: Values): Uint8Array {
-    const numbers = new Float32Array(drawn.valueBytes / 4);
-    for (const { uniform, offset, size } of drawn.values) writeNumbers(uniform, values, size, numbers, offset / 4);
-    return new Uint8Array(numbers.buffer);
+  private core(host: CoreHost): CoreSide {
+    return this.cores.get(host) ?? this.newCore(host);
   }
 
-  private core(host: CoreHost): CoreSide {
-    let core = this.cores.get(host);
-    if (!core) {
-      this.cores.set(host, (core = { registered: new Map(), blocks: new ValueBlocks(host) }));
-      // A new device has none of the values' buffers: every row is written again.
-      host.onDeviceAttached(() => this.moves++);
-    }
+  /** (A function of its own: one with a closure in it allocates whenever it is entered.) */
+  private newCore(host: CoreHost): CoreSide {
+    const core: CoreSide = { registered: new Map(), blocks: new ValueBlocks(host) };
+    this.cores.set(host, core);
+    // A new device has none of the values' buffers: every row is written again.
+    host.onDeviceAttached(() => this.moves++);
     return core;
   }
 
   private registered(drawn: Drawn, graph: string, core: CoreSide, host: CoreHost): boolean {
-    let taken = core.registered.get(drawn.id);
+    let taken = core.registered.get(drawn.owner);
     if (taken === undefined) {
       const name = normalizeAssetPath(graph);
       const code = drawn.placed.code.map((c) => ({ ...c, source: name }));
       taken = shaderRegistry(host).registerShader({ id: drawn.id, name, owner: drawn.owner, model: drawn.placed.model, keywords: drawn.keywords, code });
-      core.registered.set(drawn.id, taken);
+      core.registered.set(drawn.owner, taken);
     }
     return taken;
   }

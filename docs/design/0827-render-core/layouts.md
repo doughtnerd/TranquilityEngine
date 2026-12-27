@@ -2880,6 +2880,8 @@ matrix read 0.
 stage. **Not drawn at all** (the default surface): a fog graph (KSL, D12b), more than six textures or 1,024 bytes, and
 code that reads a name of Babylon's shaders (D22).
 
+**A graph's normal output (FX2, 2026-12-27)** is read in the mesh's tangent frame where the mesh has tangents and normals (the frame the lit surface uses: MikkTSpace, `meshNormal.ts`), else in the screen derivatives' frame; front and back faces alike. A graph's slot code is given normalised vectors, so between vertices it can differ slightly from the lit surface's.
+
 ### The crowds' rows and their bake (task D8c′)
 
 **What the host puts in two columns of table 26** (`frame/crowdRows.ts`), which their comments leave open or say

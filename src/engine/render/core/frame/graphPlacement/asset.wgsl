@@ -73,6 +73,29 @@ fn mycoFaceNormal(n: vec3f) -> vec3f {
   let length2 = dot(n, n);
   return select(n * inverseSqrt(length2), vec3f(0.0), length2 == 0.0);
 }
+fn mycoMeshNormal(n: vec3f, tangent: vec4f, across: vec3f, mapped: vec3f) -> vec3f {
+  var along: vec3f = vec3f(tangent.x, tangent.y, tangent.z);
+  var up: vec3f = cross(n, along) * tangent.w;
+  var side: f32 = select(1.0, -1.0, dot(up, across) < 0.0);
+  var turned: vec3f = along * (side * mapped.x) + up * mapped.y + n * mapped.z;
+  var size: f32 = length(turned);
+  if (size == 0.0) {
+    return vec3f(0.0, 0.0, 0.0);
+  }
+  return turned / size;
+}
+fn mycoGraphNormal(pos: vec3f, n: vec3f, uv: vec2f, tangent: vec4f, mapped: vec3f) -> vec3f {
+#if defined(TANGENT) && defined(NORMAL)
+#ifdef TWO_SIDED
+  let across = mycoTangentFrame(pos, n, uv)[1];
+#else
+  let across = vec3f(0.0);
+#endif
+  return mycoMeshNormal(n, tangent, across, mapped);
+#else
+  return mycoFaceNormal(mycoTangentFrame(pos, n, uv) * mapped);
+#endif
+}
 var<private> mycoGraphMetalRough: vec2f;
 var<private> mycoGraphEmission: vec3f;
 //@@ slot vertex.position
@@ -83,7 +106,7 @@ var mycoS: MycoSurface = MycoSurface(vec3f(1.0), 1.0, 0.0, 0.5, vec3f(0.0), vec3
 mycoAssetSurface(MycoSurfaceInput(surface.uv, surface.pos_w, mycoFaceNormal(surface.normal_w), mycoFaceNormal(mycoEye() - surface.pos_w), mycoTime()), &mycoS);
 surface.albedo = mycoS.baseColor;
 surface.alpha = mycoS.alpha;
-surface.normal_w = mycoFaceNormal(mycoTangentFrame(surface.pos_w, mycoFaceNormal(surface.normal_w), surface.uv) * (mycoS.normal));
+surface.normal_w = mycoGraphNormal(surface.pos_w, mycoFaceNormal(surface.normal_w), surface.uv, surface.tangent, mycoS.normal);
 mycoGraphMetalRough = vec2f(mycoS.metalness, mycoS.roughness);
 mycoGraphEmission = mycoS.emission;
 //@@ slot fragment.metallicRoughness
