@@ -2766,3 +2766,43 @@ records are matrices alone): code that reads either is for the scene templates (
 variants without the crossfade and without either stream) and the casters' resolver digests
 (`passes/shader.rs`, whose name enumeration now skips a name whose every `#ifdef` lies inside a `SLOTS`
 conditional) are the ones pinned before; a `FADE` variant's text reads `view.dither` as a `u32`.
+
+### The reserved variants filled
+
+Task D3′, part B. `GeometryVariant::ALL_BITS` is `0x7fff` and `RESERVED` is bit 15 alone. The mesh kind
+(`kinds/mesh.rs`, the first to) sets them, from the mesh's own row and the material's; no table gains a column.
+
+| Bit | Set for a draw when | What the shader does |
+|---|---|---|
+| `VERTEX_COLOR` | the material's `surface_flags::VERTEX_COLOR`, and colours in the mesh's `streams` or its layout | multiplies them into the base colour and alpha |
+| `UV2` | the mesh's `streams` has the second set | reads location 5 |
+| `TANGENT` | the mesh's `streams` has tangents | reads location 4; with a tangent-space map and vertex normals, the map's texel in the mesh's own frame (`perturb_normal_mesh`: MikkTSpace's, neither vector normalised before the frame is made) in place of the derivative frame |
+| `NORMAL_MAP_OBJECT_SPACE` | the material's flag of that name, with its map bound | the texel is an object-space normal, turned to the world by the instance's normal matrix (`object_space_normal`); no tangent frame, the texel's green as stored |
+| `ALPHA_HASHED` | the material's `HASHED_ALPHA`, with a cutout | the hashed cutout, below |
+
+**A mirrored instance** flips the tangent's w: `world_tangent` multiplies it by the sign of the instance matrix's
+determinant, in the scene templates and both casters. "w the handedness" above means the mesh's in object space and,
+in `SurfaceCtx.tangent`, the world's. The normal is not negated by a mirror, so without the sign a mirrored map's
+green would point the wrong way.
+
+| Location | Name | Under | What it carries |
+|---|---|---|---|
+| 13 | `object_x` | `NORMAL_MAP_OBJECT_SPACE` | the normal matrix's first row, flat |
+| 14 | `object_y` | `NORMAL_MAP_OBJECT_SPACE` | its second (the third is their cross product, `object_x.w` its sign), and in w the crossfade in place of varying 8's own location |
+| 15 | `hashed_position` | `ALPHA_HASHED` | the vertex's object-space position after a kind's vertex hook, before any slot |
+
+These are of the kinds' varyings (from 13 on): **a kind that takes 13 or 14 can have no object-space map, and one
+that takes 15 no hashed cutout.** No kind of today that does is given either.
+
+**The hashed cutout** (Wyman and McGuire, "Hashed Alpha Testing", I3D 2017, the isotropic form; the engine's own
+`render/hashedAlpha.ts` for the blend, the uniform remap and the threshold centred on the material's cutoff). The
+threshold is one of the object-space position alone, on a grid of 2^level cells a unit at the two levels about the
+pixel's width, so it stays on the surface as the view or the object moves. The cell's value is PCG3D's first word
+(Jarzynski and Olano, JCGT 9(3), 2020) in whole numbers, not the paper's sine, so each device gives the same.
+`view.dither` salts the cell: it is 0 without temporal anti-aliasing. The geometry and the colour pass compute it
+with the same statements from the same varying, so they keep the same texels.
+
+**The casters** take it as `HASHED`: bit 11 of `caster_range`'s key (`kinds/mesh.rs` sets it), the sixth of a cascade
+caster's module bits (`caster.rs`, `MODULE_BITS`). Their salt is 0: a light's record holds no dither index, and a map
+kept over frames could not follow one. `CasterTables` holds the column `material_surface_flags`, read for the flag.
+The hybrid never defines `HASHED`, and a set that only `HASHED` reaches is outside the resolver's pinned digests.
