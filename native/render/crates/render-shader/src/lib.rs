@@ -13,6 +13,7 @@
 //! - [`slots`]: the slot table of `src/engine/render/feature/slots.ts` (the contract), for the `//@slot` markers and
 //!   the pack's stamp.
 //! - [`placed`]: which of the frame's four templates holds each slot, and who brings the point of one none holds yet.
+//! - [`own`]: the values and textures a registered shader or a plugin brings beside its code, and their declarations.
 //! - [`geometry`]: the PBR surface template's geometry outputs (task C15, `native/render/shaders/geometry.wgsl`): its
 //!   variants, entry points, bindings, records and targets, the contract the geometry pass draws it by.
 //! - [`kind`]: a kind's hooks, the places of the four templates a source of draws fills with chunks of its own (seam
@@ -38,6 +39,7 @@ pub mod geometry;
 pub mod key;
 pub mod kind;
 pub mod layout;
+pub mod own;
 pub mod pack;
 pub mod placed;
 pub mod slots;

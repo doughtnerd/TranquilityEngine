@@ -31,6 +31,7 @@ use render_device::{
     buffer_usage, BindGroupEntry, BindingResource, BufferDesc, BufferId, Device, PipelineId, TextureViewId,
 };
 use render_shader::geometry::bind;
+use render_shader::own::ValueType;
 
 /// Frames before the ones asserted on: the pipelines are ready.
 const WARM: usize = 8;
@@ -43,6 +44,13 @@ const EMBER: u32 = 0x656d_6265;
 const EMBER_ALPHA: &str = "surface.alpha *= EMBER_FADE;";
 /// The plugin's code.
 const WIND_CODE: &str = "vertex.pos_local.x += WIND_REACH;";
+/// Where its value is in the row's block, and what the composer declares of its value and its texture (slot 9).
+const WIND_OFFSET: u32 = 48;
+const WIND_DECLARED: [&str; 3] = [
+    "@align(16) @size(16) wind: plugin_wind,",
+    "@group(1) @binding(9) var<uniform> plugin: plugin_values;",
+    "@group(1) @binding(20) var wind_gusts: texture_2d<f32>;",
+];
 
 /// The host buffer's handle, as the boundary's `buffer_alloc` would name it, its bytes, and the block a row names.
 const HANDLE: u32 = (3 << 16) | 5;
@@ -235,6 +243,12 @@ fn wind() -> Vec<u8> {
     Record::plugin("WIND", "wind")
         .entry(Entry::new("vertex.definitions", "const WIND_REACH: f32 = 0.5;"))
         .entry(Entry::new("vertex.position", WIND_CODE))
+        .entry(Entry::new(
+            "vertex.world",
+            "vertex.pos_world.y += plugin.wind.sway * textureSampleLevel(wind_gusts, wind_gusts_sampler, vertex.uv, 0.0).r;",
+        ))
+        .values(WIND_OFFSET, &[("sway", ValueType::F32)])
+        .texture("gusts", 9)
         .bytes()
 }
 
@@ -388,7 +402,9 @@ fn a_plugins_feature_on_a_row_changes_that_rows_draws_and_no_other_draws() {
 
     // the row turns the feature on (and names a block, so its draws are told from the others')
     let buffer = give(&mut scene, &mut kinds);
-    write_row(&mut scene, &mut kinds, material, None, 0, [HANDLE, BLOCK.0, BLOCK.1, 0], [0; 8], [1 << bit, 0]);
+    let mut textures = [0; 8];
+    textures[5] = texture(&mut scene, true);
+    write_row(&mut scene, &mut kinds, material, None, 0, [HANDLE, BLOCK.0, BLOCK.1, 0], textures, [1 << bit, 0]);
     let on = frames_of(&mut scene, &mut kinds, 2);
     for ((label, was), now) in PASSES.iter().zip(&plain).zip(&on) {
         let before = texts(was);
@@ -396,6 +412,14 @@ fn a_plugins_feature_on_a_row_changes_that_rows_draws_and_no_other_draws() {
         assert!(!of_row.is_empty(), "{label}: no draw binds the row's block");
         for draw in &of_row {
             assert!(draw.text.contains(WIND_CODE), "{label}: the plugin's code is in the row's module");
+            for declared in WIND_DECLARED {
+                assert!(draw.text.contains(declared), "{label}: {declared}");
+            }
+            // its value is in the row's block, its texture in slot 9 and nowhere else
+            assert!(draw.values.2 >= u64::from(WIND_OFFSET) + 16, "{label}");
+            for (n, view) in draw.textures.iter().enumerate() {
+                assert_eq!(*view == draw.textures[0], n != 5, "{label}: slot {}", 4 + n);
+            }
             assert!(was.iter().all(|other| other.pipeline != draw.pipeline), "{label}: a pipeline of its own");
         }
         let others: Vec<&Drawn> = now.iter().filter(|draw| draw.values.0 != buffer).collect();

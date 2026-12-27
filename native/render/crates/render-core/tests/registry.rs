@@ -12,6 +12,7 @@ use render_shader::frame::{Request, CASTER, COLOUR, GEOMETRY, WORD_FEATURES, WOR
 use render_shader::geometry::GeometryVariant;
 use render_shader::key::ShaderKey;
 use render_shader::kind::Hooks;
+use render_shader::own::ValueType;
 
 const ID: u32 = 0x6772_6170;
 
@@ -93,6 +94,45 @@ fn a_shader_and_a_plugin_are_registered_from_their_records_and_compose() {
     let mut kinds = BuiltIn::default();
     assert!(kinds.0.register(record::KIND_PLUGIN, &wind().bytes()));
     assert_eq!(Kinds::shaders(&kinds).features, &["WIND"]);
+}
+
+#[test]
+fn a_plugins_values_and_textures_are_declared_where_its_record_says() {
+    let mut registry = Registry::default();
+    let record = wind()
+        .entry(Entry::new(
+            "vertex.end",
+            "vertex.pos_world.y += plugin.wind.reach.x * textureSampleLevel(wind_gusts, wind_gusts_sampler, vertex.uv, 0.0).r;",
+        ))
+        .values(992, &[("reach", ValueType::Vec4f), ("phase", ValueType::F32)])
+        .texture("gusts", 9);
+    assert!(registry.register(record::KIND_PLUGIN, &record.bytes()), "{:?}", refused(&registry));
+    // the same values at another byte are another record: refused under the owner that has one
+    let moved = wind().values(976, &[("reach", ValueType::Vec4f), ("phase", ValueType::F32)]);
+    assert!(!registry.register(record::KIND_PLUGIN, &moved.bytes()));
+
+    let shaders = registry.shaders().unwrap();
+    let mut key = ShaderKey::default();
+    key.features[WORD_FEATURES] = 1;
+    let defines = GeometryVariant::new(GeometryVariant::NORMAL | GeometryVariant::UV).defines();
+    let compose = |key: &ShaderKey| {
+        let request = Request { template: &GEOMETRY, defines: &defines, hooks: &Hooks::NONE, key };
+        shaders.compose(&request).expect("composes").into_text()
+    };
+    let text = compose(&key);
+    for line in [
+        "struct plugin_wind {",
+        "    reach: vec4f,",
+        "    phase: f32,",
+        "    @size(992) before_: vec4f,",
+        "    @align(16) @size(32) wind: plugin_wind,",
+        "@group(1) @binding(9) var<uniform> plugin: plugin_values;",
+        "@group(1) @binding(20) var wind_gusts: texture_2d<f32>;",
+        "@group(1) @binding(21) var wind_gusts_sampler: sampler;",
+    ] {
+        assert!(text.lines().any(|found| found == line), "{line}");
+    }
+    assert!(!compose(&ShaderKey::default()).contains("plugin_wind"));
 }
 
 #[test]
@@ -191,7 +231,26 @@ fn each_refusal_is_named_and_counted_and_keeps_nothing() {
     // a record that is none: another version, the other kind, cut short, text outside it
     let mut other = graph().bytes();
     other[0] = 9;
-    refuse(&mut registry, record::KIND_SHADER, other, &["version 9", "version 1"]);
+    refuse(&mut registry, record::KIND_SHADER, other, &["version 9", "version 2"]);
+    let mut old = graph().bytes();
+    old[0] = 1;
+    refuse(&mut registry, record::KIND_SHADER, old, &["version 1", "version 2"]);
+    // values and textures of its own that have no place in a material, or are not what the record says they are
+    let own = || wind().values(1008, &[("reach", ValueType::Vec4f)]);
+    for (record, names) in [
+        (own().values(1000, &[("reach", ValueType::F32)]), &["byte 1000"][..]),
+        (own().values(1008, &[("reach", ValueType::Mat3x3f)]), &["48 bytes", "byte 1008"]),
+        (own().values_bytes(32), &["32 bytes", "they take 16"]),
+        (own().value_of("sway", 11), &["`sway`", "type 11"]),
+        (own().values(1008, &[("two words", ValueType::F32)]), &["`two words`"]),
+        (own().texture("gusts", 3), &["`gusts`", "slot 3"]),
+        (own().texture("reach", 9), &["`reach`"]),
+    ] {
+        let names: Vec<&str> = ["plugin `wind`"].into_iter().chain(names.iter().copied()).collect();
+        refuse(&mut registry, record::KIND_PLUGIN, record.bytes(), &names);
+    }
+    let many = (0..9).fold(own(), |record, at| record.texture(&format!("t{at}"), 4 + at));
+    refuse(&mut registry, record::KIND_PLUGIN, many.bytes(), &["plugin `wind`", "9 textures", "8"]);
     refuse(&mut registry, record::KIND_PLUGIN, graph().bytes(), &["kind 0", "plugin"]);
     let whole = graph().bytes();
     refuse(&mut registry, record::KIND_SHADER, whole[..whole.len() - 1].to_vec(), &["cut short"]);
