@@ -64,8 +64,8 @@ use crate::compose::{
     compose, ComposeError, Composed, Define, Includes, LineRun, NoIncludes, SourceLine,
 };
 use crate::context::{
-    contexts_wgsl, shading_models_wgsl, ShadingModel, BUILTIN_SHADERS, GBUFFER, SHADING_MODELS,
-    SURFACE, VERTEX,
+    contexts_wgsl, shading_models_wgsl, uses_own_varyings, ShadingModel, BUILTIN_SHADERS, GBUFFER,
+    OWN_VARYINGS, SHADING_MODELS, SURFACE, VERTEX,
 };
 use crate::fill::{check_contributions, fill_guarded, rule, Contribution, FillError, SlotKind};
 use crate::key::ShaderKey;
@@ -566,14 +566,19 @@ impl<'a> Shaders<'a> {
             })
         };
         let of_template = template_define(template.name);
-        let mut slots = [Define::on(""); 5];
+        let mut slots = [Define::on(""); 6];
         let mut slot_count = 0;
         if !codes.is_empty() {
+            // the own varyings (R119): declared where the code names them
+            let own = codes
+                .iter()
+                .any(|(code, _)| uses_own_varyings(code.contribution.wgsl));
             for (name, on) in [
                 (SLOTS, true),
                 (SLOTS_VERTEX, has(VERTEX.name)),
                 (SLOTS_SURFACE, has(SURFACE.name)),
                 (SLOTS_LIGHTING, has(GBUFFER.name)),
+                (OWN_VARYINGS, own),
                 (of_template.as_str(), true),
             ] {
                 if on {

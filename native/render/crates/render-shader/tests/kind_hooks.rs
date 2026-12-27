@@ -61,9 +61,12 @@ fn code_digest(texts: &[(GeometryVariant, String)]) -> u64 {
     digest(&code)
 }
 
-/// The variants the goldens were pinned over: every one without the crossfade.
+/// The variants the goldens were pinned over: every one without the crossfade and without the second UV set and the
+/// tangents (streams the template reads since task D3′; a variant with neither composes to the bytes it did).
 fn pinned_variants() -> impl Iterator<Item = GeometryVariant> {
-    GeometryVariant::all().filter(|v| !v.has(GeometryVariant::FADE))
+    GeometryVariant::all().filter(|v| {
+        v.bits() & (GeometryVariant::FADE | GeometryVariant::UV2 | GeometryVariant::TANGENT) == 0
+    })
 }
 
 fn geometry_texts() -> Vec<(GeometryVariant, String)> {
@@ -159,7 +162,7 @@ fn kind_varyings(in: VertexIn, instance: Instance, out: ptr<function, VertexOut>
 #endif
 ";
 
-const VARYINGS: &str = "    @location(9) kind_fade: f32,
+const VARYINGS: &str = "    @location(13) kind_fade: f32,
 ";
 
 const COVERAGE: &str = "fn kind_keeps(in: VertexOut) -> bool {
@@ -244,7 +247,7 @@ fn a_kind_filling_every_scene_hook_composes_and_validates_in_both_scene_passes()
             validated(&format!("{pass} {variant:?}"), &text);
             for needle in [
                 "    @location(8) kind_offset: vec3f,",
-                "    @location(9) kind_fade: f32,",
+                "    @location(13) kind_fade: f32,",
                 "fn kind_vertex(in: ptr<function, VertexIn>, instance: Instance) -> vec3f {",
                 "fn project(vertex: VertexIn, instance: Instance) -> VertexOut {",
                 "    let kind_previous = kind_vertex(&in, instance);",

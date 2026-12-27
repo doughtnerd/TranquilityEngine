@@ -22,7 +22,8 @@
 //!   which the velocity's previous clip position is made from. `project` copies its vertex to a `var in`, calls it
 //!   first and reads the moved vertex from then on.
 //! - [`Hook::Varyings`] (`kind/varyings`; geometry): members added at the end of `struct VertexOut`, at `@location`s
-//!   from 9 on (the built-in ones use 0 to 7, and 8 is the crossfade's, the template's `FADE`). **Only the members**:
+//!   from 13 on (the built-in ones use 0 to 7, 8 is the crossfade's, the template's `FADE`, 9 and 10 the second UV
+//!   set's and the tangent's, 11 and 12 a shader's own: ruling R119, `crate::geometry::varying`). **Only the members**:
 //!   a kind that fills it fills [`Hook::Vertex`] too,
 //!   whose chunk declares `fn kind_varyings(in: VertexIn, instance: Instance, out: ptr<function, VertexOut>)`, which
 //!   `project` calls after it has written the built-in members.

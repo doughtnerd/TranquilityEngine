@@ -117,6 +117,28 @@ pub mod location {
     /// The vertex colour, linear rgba, `vec4f` (variant [`super::GeometryVariant::VERTEX_COLOR`]): the last four
     /// floats of `render_abi`'s `mesh_vertex_layout` 4 to 7.
     pub const COLOUR: u32 = 3;
+    /// The tangent, `vec4f`: xyz the tangent, w its handedness (variant [`super::GeometryVariant::TANGENT`]; the
+    /// `TANGENT` stream's buffer, R108).
+    pub const TANGENT: u32 = 4;
+    /// The second UV set, `vec2f` (variant [`super::GeometryVariant::UV2`]; the `UV2` stream's buffer, R108).
+    pub const UV2: u32 = 5;
+}
+
+/// The varyings' locations past the built-in ones (ruling R119): the vertex stage's outputs the fragment stage reads,
+/// in all four templates. 0 to 8 are the geometry template's own (8 the crossfade's, `FADE`); a kind's
+/// (`KIND_VARYINGS`) are from [`varying::KIND_FIRST`] on, to the device's last inter-stage location (15 at WebGPU's
+/// default of 16).
+pub mod varying {
+    /// The second UV set (variant `UV2`), `vec2f`.
+    pub const UV2: u32 = 9;
+    /// The tangent in world space and its handedness (variant `TANGENT`), `vec4f`.
+    pub const TANGENT: u32 = 10;
+    /// A shader's or plugin's own two `vec4f` (`VertexCtx.own0`, `own1`), declared under
+    /// [`crate::context::OWN_VARYINGS`].
+    pub const OWN0: u32 = 11;
+    pub const OWN1: u32 = 12;
+    /// A kind's first.
+    pub const KIND_FIRST: u32 = 13;
 }
 
 /// One variant of the template: a set of the bits below, made canonical by [`GeometryVariant::new`].
@@ -181,11 +203,14 @@ impl GeometryVariant {
     /// **Reserved** (seam S0h; the template has no `#ifdef` of it yet, and [`Self::new`] drops it): the normal map
     /// is in object space (an HLOD proxy's atlas), read with no tangent frame. Task D3′ fills it.
     pub const NORMAL_MAP_OBJECT_SPACE: u16 = 1 << 11;
-    /// **Reserved:** the mesh has a second UV set (the `UV2` stream, vertex location 5; R108): a lightmap's (D5a),
-    /// a detail map's. Task D3′ fills it.
+    /// The mesh has a second UV set (the `UV2` stream, vertex location 5; R108): a lightmap's (D5a), a detail map's.
+    /// The template carries it to the fragment stage at varying location 9 (R119) and gives it to the slots as
+    /// `VertexCtx.uv2` and `SurfaceCtx.uv2` (task D3′, part A).
     pub const UV2: u16 = 1 << 12;
-    /// **Reserved:** the mesh has tangents (the `TANGENT` stream, vertex location 4; R108): the normal map's frame
-    /// is the mesh's and not the derivatives', and a hair's direction is its tangent (D18′). Task D3′ fills it.
+    /// The mesh has tangents (the `TANGENT` stream, vertex location 4; R108): xyz the tangent, w its handedness. The
+    /// template carries it, turned to world space, at varying location 10 (R119) and gives it to the slots as
+    /// `VertexCtx.tangent` (object space) and `SurfaceCtx.tangent` (world space): a hair's direction (D18′). The
+    /// normal map's frame stays the derivatives' until task D3′'s part B makes it the mesh's.
     pub const TANGENT: u16 = 1 << 13;
     /// **Reserved:** the alpha is hashed, not tested at a cutoff (a hashed cutout, hair cards). Task D3′ fills it.
     pub const ALPHA_HASHED: u16 = 1 << 14;
@@ -195,8 +220,9 @@ impl GeometryVariant {
     pub const BITS: u32 = 16;
     /// Every bit a variant has: the ones the template reads. A reserved bit is filled by adding it here and writing
     /// its `#ifdef` (its define's name is in the names already), in this file and the templates alone.
-    pub const ALL_BITS: u16 = (1 << 11) - 1;
-    /// The bits reserved and not yet a variant's: the four named above, and bit 15, left free.
+    pub const ALL_BITS: u16 = (1 << 11) - 1 | Self::UV2 | Self::TANGENT;
+    /// The bits reserved and not yet a variant's: [`Self::NORMAL_MAP_OBJECT_SPACE`], [`Self::ALPHA_HASHED`], and bit
+    /// 15, left free.
     pub const RESERVED: u16 = !Self::ALL_BITS;
     /// The maps, every one of which needs [`Self::UV`].
     pub const MAPS: u16 =
@@ -367,11 +393,12 @@ pub const MATERIAL_TEXTURES: [MaterialTexture; 4] = [
     },
 ];
 
-/// Bytes of the view's uniform (`struct View`) as a variant without [`GeometryVariant::FADE`] declares it.
+/// Bytes of the view's uniform (`struct View`) as a variant with neither [`GeometryVariant::FADE`],
+/// [`GeometryVariant::ALPHA_HASHED`] nor code declares it.
 pub const VIEW_BYTES: usize = 224;
-/// Bytes of a view's record as it is written and bound ([`ViewValues::write`]): `struct View` with the member a
-/// [`GeometryVariant::FADE`] variant adds after the others (the dither's index). Every variant is bound this many
-/// bytes; one without the feature declares the first [`VIEW_BYTES`] and reads no more.
+/// Bytes of a view's record as it is written and bound ([`ViewValues::write`]): `struct View` with the members after
+/// the others (the dither's index; with code, the time and the target's size). Every variant is bound this many
+/// bytes; one without them declares the first [`VIEW_BYTES`] and reads no more.
 pub const VIEW_RECORD_BYTES: usize = 240;
 /// The frames the crossfade's dither pattern repeats after under a temporal resolve: the sixteen ranks of the 4×4
 /// pattern.
@@ -416,13 +443,21 @@ pub struct ViewValues {
     /// normals face the camera with it).
     pub eye_w: f32,
     /// The crossfade dither's index for this view this frame ([`dither_index`]; 0 to [`DITHER_PERIOD`] − 1): read
-    /// by a [`GeometryVariant::FADE`] variant alone.
+    /// by a [`GeometryVariant::FADE`] or [`GeometryVariant::ALPHA_HASHED`] variant, and one with code.
     pub dither: u32,
+    /// **A shader's view values** (ruling R120; read by a variant with code, `view.time`): the frame's time in
+    /// seconds (`FrameSettings.time`, as a 32-bit float, as Babylon's graph materials are given `uMycoTime`).
+    pub time: f32,
+    /// `view.size`: the view's target in pixels, width and height (the surface's for a view that draws into the
+    /// shared targets, its own texture's for one with targets of its own: what Babylon's `uMycoResolution` is for
+    /// the main camera, the engine's render size).
+    pub size: [f32; 2],
 }
 
 impl ViewValues {
     /// The record's 60 words ([`VIEW_RECORD_BYTES`]), as floats: the uniform's 56 floats, then the dither's index
-    /// as an integer's bits and three zero words.
+    /// as an integer's bits (byte 224), the time (228) and the target's size (232 and 236), which were the record's
+    /// three spare words.
     pub fn write(&self, out: &mut [f32; VIEW_RECORD_BYTES / 4]) {
         out[0..16].copy_from_slice(&self.view_projection);
         out[16..32].copy_from_slice(&self.prev_view_projection);
@@ -432,9 +467,8 @@ impl ViewValues {
         out[52..55].copy_from_slice(&self.eye);
         out[55] = self.eye_w;
         out[56] = f32::from_bits(self.dither);
-        out[57] = 0.0;
-        out[58] = 0.0;
-        out[59] = 0.0;
+        out[57] = self.time;
+        out[58..60].copy_from_slice(&self.size);
     }
 }
 
@@ -526,12 +560,19 @@ impl Default for MaterialValues {
 /// One instance record, as 36 words: `world`, `prev_world` (column-major, origin-relative), then the geometry flags
 /// (`render/geometryFlags.ts`: bit 0 receives decals, bit 1 planar receiver), the instance's crossfade `fade` as a
 /// float's bits (the instance table's `inst_fade`: |f| the progress in sixteenths, negative for the level coming in,
-/// 0 for none; read by a [`GeometryVariant::FADE`] variant alone) and two zero words.
+/// 0 for none; read by a [`GeometryVariant::FADE`] variant alone), and **the instance's lightmap rectangle** `st`
+/// (ruling R121: the instance table's `inst_st`, xy the scale and zw the offset in the atlas; zeroes for an instance
+/// with none) in the record's last two words, as 16-bit fixed point: word 34 holds x in its low half and y in its
+/// high half, word 35 z and w, each `round(clamp(v, 0, 1) × 65,535)` (WGSL's `pack2x16unorm`, which the template's
+/// `unpack2x16unorm` undoes into `VertexCtx.inst_st`). An atlas rectangle lies in [0, 1]: a value outside is clamped,
+/// one that is not a number is 0. The worst error of a lightmap coordinate `uv2 × scale + offset` (uv2 in [0, 1]) is
+/// half a step of each, 1 / 65,535: 0.0625 of a texel of a 4,096 atlas (`layouts.md`, "The contexts' second half").
 pub fn write_instance(
     world: &[f32; 16],
     prev_world: &[f32; 16],
     flags: u32,
     fade: f32,
+    st: &[f32; 4],
     out: &mut [u32; INSTANCE_STRIDE / 4],
 ) {
     for i in 0..16 {
@@ -540,8 +581,17 @@ pub fn write_instance(
     }
     out[32] = flags;
     out[33] = fade.to_bits();
-    out[34] = 0;
-    out[35] = 0;
+    out[34] = unorm16(st[0]) | (unorm16(st[1]) << 16);
+    out[35] = unorm16(st[2]) | (unorm16(st[3]) << 16);
+}
+
+/// `value` as WGSL's `pack2x16unorm` writes one half: `floor(0.5 + 65,535 × clamp(value, 0, 1))`; 0 for a value that
+/// is not a number.
+fn unorm16(value: f32) -> u32 {
+    if value.is_nan() {
+        return 0;
+    }
+    (0.5 + 65_535.0 * value.clamp(0.0, 1.0)) as u32
 }
 
 /// A target's texel format (WebGPU's names).
