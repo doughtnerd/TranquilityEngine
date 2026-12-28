@@ -84,6 +84,7 @@ mod crowd_cards;
 mod crowd_shadow_cull;
 mod crowds;
 mod hair_prepass;
+mod impostors;
 mod instance_cull;
 mod skin;
 mod terrain;
@@ -117,6 +118,7 @@ pub use crowd_cards::CrowdCards;
 pub use crowd_shadow_cull::CrowdShadowCull;
 pub use crowds::Crowds;
 pub use hair_prepass::HairPrepass;
+pub use impostors::Impostors;
 pub use instance_cull::InstanceCull;
 pub use instanced::Instanced;
 pub use objects::Objects;
@@ -164,8 +166,9 @@ pub mod key {
     pub const TERRAIN_DETAILS: u8 = 10;
     /// D18′, wave 2.
     pub const HAIR_PREPASS: u8 = 11;
-    /// Reserved for D14, wave 3: impostor cards (a vertex stage of their own; one kind fills a pipeline's hooks, so
-    /// a second vertex stage is a second kind).
+    /// D14, wave 3: a model's impostor cards (a vertex stage of their own; one kind fills a pipeline's hooks, so a
+    /// second vertex stage is a second kind). A kind of draws alone (`impostors.rs`, a stub since seam S0i): no
+    /// pass, no range of pipeline keys.
     pub const IMPOSTORS: u8 = 12;
     /// D8c′, wave 2: the crowds' vertex-animated tier (`CROWD_LOD_*` slot 3). A kind of draws alone
     /// (`crowd_animated.rs`): no pass, no range of pipeline keys.
@@ -1388,6 +1391,7 @@ pub type BuiltIn = kinds![
     Terrain,           // D17a
     TerrainDetails,    // D17a
     HairPrepass,       // D18′: before the colour pass
+    Impostors,         // D14: the impostor batches' ranges, claimed before the mesh kinds; a stub (S0i)
     Objects,           // the per-object meshes; a static block's and an HLOD proxy's rows (D24)
     Instanced,         // the instanced batches
 ];

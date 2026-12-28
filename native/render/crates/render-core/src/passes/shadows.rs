@@ -48,6 +48,18 @@
 //!   `cascade_count` (settings and summary) count every row, the host's included; on a core frame the cascade count is
 //!   the plan's (0 without a `MAIN` view, whatever the host wrote). A frame with no shadowed light (or
 //!   `FrameSettings.shadow_quality` off) has no row of kinds 2 to 6.
+//! - **A shadow row's `flags`** (CM3 seam S0i; the contract only, task D8b4 builds the plan's half, and until then
+//!   every shadow row's `flags` is 0). `pass_flags::CLUSTERS` is allowed on a cascade's rows (kind 2: all, still and
+//!   moving alike) and on no other shadow row; it means **the clusters draw their instances into this layer**. The
+//!   casters stage already reads it: a row with the flag lists no caster of a drawable flagged
+//!   `drawable_flags::CLUSTERED` (`casters/cascades.rs`), so the plain mesh and the clusters never both cast. The
+//!   plan sets it from **one input, whether the clusters can draw this frame** (a `bool` of `ShadowIn`'s that
+//!   `frame.rs` gives it; the kind that draws the clusters' casters says how it is known), on every cascade row of
+//!   the frame or on none: two cascades never differ in it. **A change of that input from one plan to the next is a
+//!   change of what every cascade's layer holds**, so the plan lets every cascade's cache go as
+//!   `ShadowPlanner::forget_layers` does for all of them (each is drawn whole that frame: its casters went from one
+//!   way of drawing to the other, and a kept layer would hold the old way's). The input is not a part of a row's
+//!   `key`. No other bit of `pass_flags` has a meaning on a shadow row.
 //!
 //! **What this pass tells F8** ([`execute`]): the layers the cache must not keep, `ShadowPlanner::forget_layers`, read
 //! by the next plan. A layer drawn on a clear (all or still) with some of its casters skipped (a pipeline or a
