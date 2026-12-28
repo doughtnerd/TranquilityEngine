@@ -92,7 +92,8 @@
 //!   with the rule as its error, as a browser answers. The limits are WebGPU's defaults ([`limits`]).
 //!
 //! - **a shader against its pipeline** (CM3, FX18): naga reads and validates a module's text when it is made, as a
-//!   browser compiles it, and a pipeline is refused where a stage's bindings do not match its layouts (the binding
+//!   browser compiles it on a device with no optional feature of the language (`shader-f16`, subgroups: [`Caps`] says
+//!   none, so a shader that uses one fails here as on a GPU without it), and a pipeline is refused where a stage's bindings do not match its layouts (the binding
 //!   there and visible to the stage; a uniform buffer, a storage buffer of the same access, a texture of the same
 //!   dimension, sample type and multisampling, a sampler that compares or not; a stated minimum size no smaller than
 //!   the variable; a filtering sampler on filterable floats alone), where its vertex inputs do not match the vertex

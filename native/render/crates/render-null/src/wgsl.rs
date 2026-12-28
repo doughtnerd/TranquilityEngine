@@ -606,6 +606,15 @@ const fn components(format: TextureFormat) -> u8 {
     }
 }
 
+/// What a shader may use beyond the least naga validates: what WebGPU has on every device with
+/// `core-features-and-limits`. The optional features (`shader-f16`, `subgroups`, `primitive-index`, `clip-distances`,
+/// `dual-source-blending`) and what no browser has are left out: the host turns on whatever its GPU has, but
+/// [`render_device::Caps`] says none of them, so a shader that uses one works on some GPUs and fails on the others. A
+/// feature the core comes to use is a cap first, and is added here where the cap says so.
+const CAPABILITIES: Capabilities = Capabilities::CUBE_ARRAY_TEXTURES
+    .union(Capabilities::MULTISAMPLED_SHADING)
+    .union(Capabilities::LINEAR_INTERPOLATION);
+
 fn read(text: &str) -> Held<Vec<Entry>> {
     if text.trim().is_empty() {
         return Err(Rule::ShaderText.into());
@@ -616,7 +625,7 @@ fn read(text: &str) -> Held<Vec<Entry>> {
     };
     let module = naga::front::wgsl::parse_str(text)
         .map_err(|error| invalid(error.emit_to_string(text).trim_end().to_string()))?;
-    let info = Validator::new(ValidationFlags::all(), Capabilities::all())
+    let info = Validator::new(ValidationFlags::all(), CAPABILITIES)
         .validate(&module)
         .map_err(|error| invalid(error.emit_to_string(text).trim_end().to_string()))?;
     Ok(module
