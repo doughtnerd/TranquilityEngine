@@ -19,7 +19,7 @@ use render_core::instance_cull::{ARGS, COUNTERS, CULLED, ITEMS, LABEL, RECORDS, 
 use render_core::passes::kinds::{BuiltIn, InstanceCull, Kinds};
 use render_core::Status;
 use render_device::{BindingResource, BufferId};
-use render_null::{DrawLog, DrawRecord};
+use render_null::{DrawLog, DrawRecord, MadeKind};
 use render_shader::geometry::write_instance;
 
 const CULLED_BATCH: u16 = batch_flags::LIVE | batch_flags::THIN | batch_flags::GPU_CULLED;
@@ -145,6 +145,16 @@ impl World {
         let entries = self.scene.device.inner.bind_group(draw.bind_groups[2])?;
         entries.iter().find_map(|entry| match entry.resource {
             BindingResource::Buffer { buffer, .. } if entry.binding == 0 => Some(buffer),
+            _ => None,
+        })
+    }
+
+    /// What `draw` binds as its instances (binding 0 of its group 2): the buffer, the byte it is bound from and
+    /// the bytes bound (0: to the buffer's end).
+    fn bound_of(&self, draw: &DrawRecord) -> Option<(BufferId, u64, u64)> {
+        let entries = self.scene.device.inner.bind_group(draw.bind_groups[2])?;
+        entries.iter().find_map(|entry| match entry.resource {
+            BindingResource::Buffer { buffer, offset, size } if entry.binding == 0 => Some((buffer, offset, size)),
             _ => None,
         })
     }
@@ -619,6 +629,99 @@ fn a_multi_material_batch_packs_once_for_each_value_of_the_geometry_flags() {
     let slot = world.kind().plan().views()[0];
     assert_eq!((slot.items, slot.draws), (6, 2));
     assert_eq!(world.kind().plan().region_of(1), (REGION_ALIGN, 3));
+}
+
+/// The frame's indirect draws of the pass labelled `label`, each with the region its arguments name (its first
+/// record and its room, from the frame's uploads) and what it binds as its instances.
+fn regions_bound(world: &World, frame: &Frame, label: &str) -> Vec<((u32, u32), Option<(BufferId, u64, u64)>)> {
+    let args = world.written(frame, ARGS).last().expect("the arguments").1.clone();
+    let regions = world.upload(frame, REGIONS);
+    draws_of(&frame.log, label)
+        .iter()
+        .filter_map(|draw| draw.indirect.map(|(_, offset)| (offset as usize / 4, *draw)))
+        .map(|(at, draw)| {
+            let region = args[at + ARGS_REGION] as usize * REGION_WORDS;
+            ((regions[region + REGION_FIRST], regions[region + REGION_INSTANCES]), world.bound_of(draw))
+        })
+        .collect()
+}
+
+#[test]
+fn each_culled_draw_binds_its_own_region_of_the_records_kept() {
+    const STRIDE: u64 = INSTANCE_WORDS as u64 * 4;
+    // two submeshes whose materials differ in the geometry flags: two regions of three records, a draw each
+    let mut world = two_materials(1);
+    // the scene's own pipelines are made in frames the GPU does not cull, so the first frame it culls draws
+    for _ in 0..WARM {
+        world.frame_with(false, 0, |_| {});
+    }
+    // that frame's kernel did not run: the records kept are written by the CPU, so what each draw reads is known
+    let frame = world.culled();
+    assert_eq!(world.kind().kept_all(), 1);
+    let kept = world.upload(&frame, CULLED);
+    let culled = world.buffer(CULLED).expect("culled");
+    for label in [GEOMETRY, COLOUR] {
+        let bound = regions_bound(&world, &frame, label);
+        assert_eq!(
+            bound,
+            [
+                ((0, 3), Some((culled, 0, 3 * STRIDE))),
+                ((REGION_ALIGN, 3), Some((culled, u64::from(REGION_ALIGN) * STRIDE, 3 * STRIDE))),
+            ],
+            "{label}"
+        );
+        // an indirect draw's instances count from 0 of what it binds: the second draw's are the second region's
+        // records (the flags its material carries), never the first region's
+        for (region, (_, binding)) in bound.iter().enumerate() {
+            let (_, offset, size) = binding.expect("bound");
+            let read = &kept[(offset / 4) as usize..((offset + size) / 4) as usize];
+            assert_eq!(read.len(), 3 * INSTANCE_WORDS);
+            for (at, record) in read.chunks_exact(INSTANCE_WORDS).enumerate() {
+                assert_eq!(record[32], region as u32, "{label}: record {at} of draw {region}");
+            }
+        }
+    }
+    // every other draw binds what it bound: the packed records, whole
+    let packed = world.bound_of(
+        draws_of(&frame.log, GEOMETRY).iter().find(|draw| draw.indirect.is_none() && draw.count == CUBE_INDICES).expect("a cube"),
+    );
+    let (buffer, offset, size) = packed.expect("the packed records");
+    assert_ne!(buffer, culled);
+    assert_eq!((offset, size), (0, 0));
+
+    // once the kernel runs the draws bind the same regions, and a steady frame makes no group for them
+    for _ in 0..WARM {
+        world.culled();
+    }
+    let frame = world.culled();
+    assert!(frame.log.computes.iter().any(|compute| compute.label == LABEL));
+    for label in [GEOMETRY, COLOUR] {
+        let bound: Vec<_> = regions_bound(&world, &frame, label).iter().map(|(_, binding)| binding.expect("bound")).collect();
+        assert_eq!(bound, [(culled, 0, 3 * STRIDE), (culled, u64::from(REGION_ALIGN) * STRIDE, 3 * STRIDE)], "{label}");
+    }
+    assert_eq!(frame.log.made_of(MadeKind::BindGroup).count(), 0);
+}
+
+#[test]
+fn the_two_draws_of_a_region_of_both_handednesses_bind_the_one_region() {
+    let mut mirrored = cube_at([1.5, 0.0, 4.0], 1.0);
+    mirrored[0] = -1.0;
+    let mut world = World::with(&[cube_at([-1.5, 0.0, 4.0], 1.0), mirrored], CULLED_BATCH, None);
+    let mut last = None;
+    for _ in 0..WARM {
+        last = Some(world.culled());
+    }
+    let frame = last.expect("a frame");
+    let culled = world.buffer(CULLED).expect("culled");
+    for label in [GEOMETRY, COLOUR] {
+        let draws = draws_of(&frame.log, label);
+        let indirect: Vec<&&DrawRecord> = draws.iter().filter(|draw| draw.indirect.is_some()).collect();
+        assert_eq!(indirect.len(), 2, "{label}");
+        let stride = INSTANCE_WORDS as u64 * 4;
+        assert_eq!(world.bound_of(indirect[0]), Some((culled, 0, 2 * stride)), "{label}");
+        // the same region: the same group, set once for the two draws
+        assert_eq!(indirect[0].bind_groups[2], indirect[1].bind_groups[2], "{label}");
+    }
 }
 
 #[test]
