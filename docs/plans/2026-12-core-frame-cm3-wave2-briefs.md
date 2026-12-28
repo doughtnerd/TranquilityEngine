@@ -1083,3 +1083,56 @@ nothing: reproduce first). Yours: `frame/staticBlockRows.ts`, `frame/worldRows.t
 `render-wasm/**`, `frame/CoreSurface.ts`, `occlusion/**`, `frame.rs`, `render-plan/**` (FX25);
 `src/plugins/crowds/**` (the bake's writer stays as it is: the reader takes a bake up whole).
 
+### FX27 — a bake is a transaction: lightmaps and crowd bakes read whole (Opus; about 3, est.). Branch `cm3/fx27-bakes`
+Ids **Q24, Q26, Q22, Q25, H11** (traced by an independent reader who ran nothing: reproduce first). FX26 made the
+readers guess a multi-file write from which files were announced and from their contents; three of the review's
+six findings are in that guess. **The guess goes; the writer says when its bake begins and ends.** Yours:
+`src/engine/render/lightmaps/**`, `frame/lightmapRows.ts`, `frame/materialTextures.ts` (what it answers for a
+texture it gave up on), `frame/crowdRows.ts`, `frame/crowdBakeFiles.ts`, `src/plugins/lightmaps/editor/bake.ts`
+and `src/plugins/crowds/editor/bakeCrowd.ts` with whatever calls it (the bracket only).
+- **The rule, for both:** (1) a writer of the editor brackets its writes (an engine-internal call beside
+  `_reloadLightmaps`, answering its end; not public API, nothing in `src/engine/index.ts`): inside a bracket
+  nothing of that folder or model is taken up, whatever is announced; at its end the set is read whole, once,
+  also when the writer threw (the end runs in a `finally`; a bracket never ended does not hold a folder for
+  good: say what ends it). (2) Outside a bracket (a checkout, a tool outside the editor, a file retouched by
+  hand: Q22) a change of any file of the set is read after a quiet period with no word of that set, images and
+  single files too; no reader decides from which files were heard or from comparing their bytes (`late`,
+  `namedBy`, `same(impostor.color…)` go). The quiet period is counted on the frame's own clock where there is
+  one, and stated; what a slow outside writer can still show (a mix, set right by its last file's own quiet
+  read) is written in the header, truthfully.
+- **Q26:** nothing is parsed to decide; a World's lightmap generation is latched once a frame (`beginFrame`),
+  so every renderer of a frame resolves against one bake, on Babylon's path too (the shared file's behaviour
+  for Babylon otherwise stays: `src/engine/render/babylon/**` is not edited).
+- **Q25:** a new atlas the core refuses (decoded, then `texture_alloc` or `texture_stage` answers 0) counts as
+  broken: that scene keeps its old bake, said once by scene with the reason, and the other scenes' new bakes
+  are taken; no set is made a frame while a bake waits. Say whether old and new atlases side by side can fill
+  the table in a fixture-sized scene, and if so free what the new bake replaces first where that is safe.
+- **H11** falls to the rule; its test: only two of three files announced (the third unchanged), outside a
+  bracket: the bake is taken after the quiet period.
+- Tests: the editor's bake path through `bake.ts` and `bakeCrowd.ts` with their real ports' doubles (reads
+  that end between the writes; a write that throws), and the outside path with single announcements. The
+  existing tests of FX26 that pin the guess are rewritten to the rule, each named in the report.
+**Not yours:** `worker/**`, `frame/CoreSurface.ts`, `MeshWriter.ts`, `render-core/src/**` (FX28); the rest of
+both plugins.
+
+### FX28 — the worker's refused meshes, a re-used row and the attach, after their review (Opus; about 2, est.). Branch `cm3/fx28-rows`
+Ids **Q27, Q28, Q29, Q23, D35, D36, D37** (read, not run: reproduce first). Yours: `worker/**`, `MeshWriter.ts`,
+`assetsMeshes.ts`, `frame/CoreSurface.ts`, `render-core/src/scene/packet.rs`, `casters/owners.rs`, `frame.rs`
+(`feed_lod`), `lod/**`, `drawlog.rs`, `render-wasm/src/exports/buffers.rs`.
+- **D35 first** (a wrong picture): in a merged packet a row freed and used again is forgotten as a freed one
+  is: no mover memory, LOD level or fade of the object before it. Through the packet interface, as
+  `new_page_history.rs` does it.
+- **Q28:** in a worker, with a view that draws on demand, a frame is owed while a mesh waits for its answer:
+  a static cell does not wait for good on a World that asks for no further frame. Reproduce first.
+- **Q27:** nothing is allocated a frame while a mesh stays refused; a refusal that cannot change (a size past
+  the device's limit) is not tried again each frame, and the worker does not keep its whole upload for the
+  session (say what is kept and why). **Q23:** a buffer the worker's device refuses for want of memory is
+  told to the page as a refusal, by `framed`, as a mesh is.
+- **Q29:** `drawlog.rs` and `exports/buffers.rs` take the buffer refusal Q15 added; a test where they did not.
+- **D36:** a mesh in flight at a device loss, then refused by the new device, does not let a cell read ready
+  early (the page path too). **D37:** a device loss that settles a task after the attach failed is not
+  counted as the core's fault (one macrotask of grace for `lost`); the count of real faults is unchanged, and
+  the tests of D28, D32 and D33 stay green.
+**Not yours:** `src/engine/render/lightmaps/**`, `frame/lightmapRows.ts`, `frame/materialTextures.ts`,
+`frame/crowdRows.ts`, `frame/crowdBakeFiles.ts`, both plugins (FX27); `deviceState.ts` (D29 is the owner's).
+
