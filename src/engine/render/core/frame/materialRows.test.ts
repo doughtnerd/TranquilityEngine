@@ -11,6 +11,7 @@ import { DEFAULT_SLOT, type SurfaceInfo, type TextureInfo } from "../../../scene
 import { steadyAllocations } from "../../../tests/allocationProfile";
 import { MATERIAL, MATERIAL_SAMPLER, MATERIAL_SURFACE_OPAQUE, SHADING_MODEL_SKIN, SURFACE_FLAGS } from "../abi";
 import { GEOMETRY_FLAG_RECEIVES_DECALS } from "../../geometryFlags";
+import { errorWords } from "../errorWords";
 import { MeshWriter } from "../MeshWriter";
 import { CoreSurface } from "./CoreSurface";
 import { registerRowWriter, type CoreFrameContext } from "./hooks";
@@ -251,6 +252,29 @@ describe("the core frame's material rows (task C15's host half)", () => {
     expect(c.reactive).toBeCloseTo(0.4, 2); // materialSurface.ts 14: the authored reactive, kept to 8 bits
     expect(c.f0Factor).toBe(1); // Babylon's metallicF0Factor default for lit
     expect(error).not.toHaveBeenCalled();
+  });
+
+  it("names the material of a row the core reports by its row (P11)", async () => {
+    files["m/brick.material.json"] = material({});
+    register();
+    const r = run(["m/brick.material.json", ""]);
+    const world = World.require();
+    const s = await start(world);
+    await settle(s, world);
+    // the core's words for text id `row` are of that row (`render-core`'s `refused.rs`): stood in for, as the null
+    // device refuses nothing a true frame asks
+    const memory = context.host.memory;
+    const words = (row: number, at: number): number => new TextEncoder().encodeInto(`material row ${row} is not drawn: a rule`, new Uint8Array(memory.data.buffer, at, 256)).written;
+    Object.defineProperty(memory, "call", { value: { ...memory.call, error_text: words } });
+    const row = (n: number): number => r.handles[n]! & 0x3fffff;
+    expect(errorWords(memory, row(0))).toBe('material "m/brick.material.json" is not drawn: a rule');
+    expect(errorWords(memory, row(1))).toBe("a model's own material is not drawn: a rule");
+    expect(errorWords(memory, 0)).toBe("the default material is not drawn: a rule");
+    expect(errorWords(memory, 9999)).toBe("material row 9999 is not drawn: a rule");
+    const was = row(0);
+    r.freed = true;
+    frames(s, world, 1);
+    expect(errorWords(memory, was)).toBe(`material row ${was} is not drawn: a rule`); // the row is no material's now
   });
 
   it("clamps an untiled texture its image clamps, and blends by the colour's alpha only where the surface blends", async () => {

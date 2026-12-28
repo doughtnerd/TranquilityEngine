@@ -8,8 +8,8 @@
 //! frame where a wall just left: the frame after tests it again), and its count is in the view's counters.
 //!
 //! **What is said.** An error of severity "pass", code [`Status::MemoryRefused`], whose `text_id` is [`TEXT`] plus
-//! the counter's word (so [`text_of`] names the cause and the phase) and whose `arg` is the count over the frame's
-//! views. A cause is said when it begins, and again only when its count has doubled since it was last said, so a
+//! the counter's word (the host has the words of each: `src/engine/render/core/listShort.ts`, held to these ids and
+//! rooms by `tests/clusters_drops.rs` and `Results.test.ts`) and whose `arg` is the count over the frame's views. A cause is said when it begins, and again only when its count has doubled since it was last said, so a
 //! reveal that lasts says a few lines and not one a frame; a frame without it ends the episode. The early kind says
 //! the early phase's words from the early cut's answer and the late kind the late phase's from the late cut's: no
 //! count is said twice.
@@ -28,22 +28,6 @@ pub const LATE: Range<usize> = COUNTER_LATE_DROPPED_NODES..COUNTER_LATE_DROPPED_
 
 /// The severity of an error a pass reports and goes on from.
 const SEVERITY_PASS: u8 = 1;
-
-/// What an error's `text_id` says: the cause and the phase. `None` for another module's.
-pub fn text_of(text_id: u32) -> Option<&'static str> {
-    Some(match text_id.checked_sub(TEXT)? as usize {
-        COUNTER_DROPPED_NODES => "clusters: nodes past a walk's stack of 64 (early phase)",
-        COUNTER_DROPPED_CLUSTERS => "clusters: clusters past the walk's queue of 262,144 a view",
-        COUNTER_DROPPED_VISIBLE => "clusters: clusters to draw past the visible queue of 131,072 a view (early phase)",
-        COUNTER_DROPPED_LATE_INSTANCES => "clusters: hidden instances past the late queue of 4,096 a view",
-        COUNTER_DROPPED_LATE_NODES => "clusters: hidden nodes past the late queue of 16,384 a view",
-        COUNTER_DROPPED_LATE_CLUSTERS => "clusters: hidden clusters past the late queue of 65,536 a view",
-        COUNTER_LATE_DROPPED_NODES => "clusters: nodes past a walk's stack of 64 (late phase)",
-        COUNTER_LATE_DROPPED_CLUSTERS => "clusters: uncovered clusters past the late queue of 65,536 a view",
-        COUNTER_LATE_DROPPED_VISIBLE => "clusters: clusters to draw past the visible queue of 131,072 a view (late phase)",
-        _ => return None,
-    })
-}
 
 /// What was last said of each cause: the count, 0 while it is not happening.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

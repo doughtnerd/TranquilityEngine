@@ -108,7 +108,8 @@ mod tonemap;
 
 use render_abi::Status;
 use render_device::{
-    ComputeCommand, ComputePassDesc, Device, DeviceResult, EncoderId, PassCommand, RenderPassDesc,
+    ComputeCommand, ComputePassDesc, Device, DeviceError, DeviceResult, EncoderId, PassCommand,
+    RenderPassDesc,
 };
 
 use crate::gpu::GpuContext;
@@ -559,6 +560,28 @@ pub fn execute_core_frame_with<D: Device, K: Kinds>(
     context.frame.summary.draw_calls = context.drawn.calls;
     context.frame.summary.triangles = context.drawn.triangles;
     first
+}
+
+/// Says that what draws with material row `row` is left out of `pass` (`left_out`: "is not drawn", "casts no shadow"),
+/// for what the device just refused of its group ([`crate::refused`]): once a pass and row. A device that is lost
+/// refused nothing of the row's. False when the device refused nothing.
+fn say_material<D: Device>(
+    frame: &mut CoreFrame<'_, D>,
+    pass: &str,
+    row: u32,
+    left_out: &str,
+) -> bool {
+    let Some(refused) = frame.gpu.take_refused() else {
+        return false;
+    };
+    if refused.error != DeviceError::Lost {
+        frame.frame.results.push_refused(
+            pass,
+            row,
+            format_args!("material row {row} {left_out}: {refused}"),
+        );
+    }
+    true
 }
 
 /// Who performs a run of the core frame ([`schedule`]).

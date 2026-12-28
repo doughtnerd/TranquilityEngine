@@ -37,9 +37,12 @@ use render_device::{
     TextureFormat, TextureId, TextureViewDesc, TextureViewDimension, TextureViewId,
 };
 
+use crate::refused::{why, Refused};
+use crate::results::Results;
 use crate::FrameContext;
 
 pub use bind::{BindEntry, MAX_ENTRIES};
+pub(crate) use label::Fnv;
 pub use label::{Label, LabelText, LABEL_BYTES};
 pub use textures::{full_chain, texture_format, MaterialBinding, GENERATE_MIPS, MAX_TEXTURES};
 
@@ -194,9 +197,74 @@ pub struct GpuContext {
     /// Objects made since the last [`run`].
     made: u32,
     attaches: u32,
+    /// The last refusal, until its caller takes it ([`Self::take_refused`]).
+    refused: Option<Refused>,
+    /// This frame's refusals no caller took, one a label: said by [`run`].
+    unsaid: alloc::vec::Vec<Refused>,
 }
 
 impl GpuContext {
+    /// What the call that just answered an error was refused for: whoever names it better than its label does (a
+    /// material's row, a pipeline's key) takes it here and says it ([`crate::results::Results::push_refused`]). One
+    /// nobody takes is said by its label when the next frame begins.
+    pub fn take_refused(&mut self) -> Option<Refused> {
+        self.refused.take()
+    }
+
+    /// Leaves a refusal no caller took to be said by its label, so that [`Self::take_refused`] answers only for the
+    /// calls after this one.
+    pub fn leave_refused(&mut self) {
+        if let Some(untaken) = self.refused.take() {
+            self.leave(untaken);
+        }
+    }
+
+    /// Why the call that just answered `error` was refused, in words, taken as [`Self::take_refused`] takes it.
+    pub fn take_why(&mut self, error: DeviceError) -> &'static str {
+        self.take_refused()
+            .and_then(|refused| refused.rule)
+            .unwrap_or(why(error))
+    }
+
+    /// Keeps that `what` named `label` was refused, and answers `error`. `rule`: the device's words, for a refusal
+    /// of the device's own.
+    fn refuse(
+        &mut self,
+        what: &'static str,
+        label: &LabelText,
+        error: DeviceError,
+        rule: Option<&'static str>,
+    ) -> DeviceError {
+        let refused = Refused {
+            what,
+            label: *label,
+            error,
+            rule,
+        };
+        if let Some(untaken) = self.refused.replace(refused) {
+            self.leave(untaken);
+        }
+        error
+    }
+
+    /// Keeps `refused` for [`run`] to say, unless one of its label is kept.
+    fn leave(&mut self, refused: Refused) {
+        let known = |held: &Refused| held.label.as_str() == refused.label.as_str();
+        if self.unsaid.len() < crate::refused::MOST && !self.unsaid.iter().any(known) {
+            self.unsaid.push(refused);
+        }
+    }
+
+    /// Says the refusals nobody took. A lost device's are not refusals of what was asked: they are dropped.
+    fn say_refused(&mut self, results: &mut Results) {
+        self.leave_refused();
+        for refused in self.unsaid.drain(..) {
+            if refused.error != DeviceError::Lost {
+                results.push_refused(refused.label.as_str(), 0, format_args!("{refused}"));
+            }
+        }
+    }
+
     /// Room for the default slots ([`BUFFER_SLOTS`], [`TEXTURE_SLOTS`], [`GROUP_SLOTS`]) without allocating; the
     /// stage's [`reserve`] adds the groups of its capacities' material rows.
     pub fn reserve(&mut self) {
@@ -487,10 +555,13 @@ impl GpuContext {
         layout: BindGroupLayoutId,
         entries: &[BindEntry],
     ) -> DeviceResult<BindGroupId> {
+        const WHAT: &str = "bind group";
         self.sync(device);
-        let text = label.text()?;
+        let text = label
+            .text()
+            .map_err(|error| self.refuse(WHAT, &LabelText::NONE, error, None))?;
         if entries.len() > MAX_ENTRIES {
-            return Err(DeviceError::BadDescriptor);
+            return Err(self.refuse(WHAT, &text, DeviceError::BadDescriptor, None));
         }
         let hash = bind::key(layout, entries);
         if let Some(slot) = self.groups.find(hash, layout, entries) {
@@ -507,11 +578,13 @@ impl GpuContext {
                 resource: entry.resource,
             };
         }
-        let group = device.bind_group_create(&BindGroupDesc {
-            label: text.as_str(),
-            layout,
-            entries: &made[..entries.len()],
-        })?;
+        let group = device
+            .bind_group_create(&BindGroupDesc {
+                label: text.as_str(),
+                layout,
+                entries: &made[..entries.len()],
+            })
+            .map_err(|error| self.refuse(WHAT, &text, error, device.refusal()))?;
         self.made += 1;
         let slot = match self.groups.room(self.frame) {
             Some(slot) => {
@@ -625,8 +698,10 @@ pub fn reserve(state: &mut GpuState, capacities: &Capacities) -> Status {
     Status::Ok
 }
 
-/// Moves the context to the next frame and publishes its counts. Allocates nothing.
+/// Moves the context to the next frame, says what the device refused in the last one that no pass said itself, and
+/// publishes its counts. Allocates nothing but the words of a refusal said the first time.
 pub fn run(state: &mut GpuState, frame: &mut FrameContext) {
     state.context.next_frame();
+    state.context.say_refused(&mut frame.results);
     frame.gpu = state.context.publish();
 }

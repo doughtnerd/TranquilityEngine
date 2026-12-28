@@ -13,7 +13,7 @@ use crate::{refused, sampled, uniform, Stage, COLOR, FLOAT, SAMPLER};
 const FRAGMENT: u32 = shader_stage::FRAGMENT;
 
 /// Asks for the pipeline: it is refused by `rule`, or made when that is `None`.
-fn asked(stage: &mut Stage, desc: &RenderPipelineDesc<'_>, rule: Option<Rule>) {
+pub(crate) fn asked(stage: &mut Stage, desc: &RenderPipelineDesc<'_>, rule: Option<Rule>) {
     let before = stage.device.refusals().len();
     let pipeline = stage.device.render_pipeline_request(desc).unwrap();
     assert_eq!(
@@ -28,7 +28,13 @@ fn asked(stage: &mut Stage, desc: &RenderPipelineDesc<'_>, rule: Option<Rule>) {
         None => PipelineState::Ready,
     };
     assert_eq!(stage.device.render_pipeline_state(pipeline), state);
-    assert_eq!(stage.device.pipeline_error(pipeline), rule.map(Rule::says));
+    // the rule in words, then where it was broken
+    let error = stage.device.pipeline_error(pipeline);
+    let words = refusals.first().map(|refusal| match refusal.at.as_str() {
+        "" => refusal.rule.says().to_owned(),
+        at => format!("{}: {at}", refusal.rule.says()),
+    });
+    assert_eq!(error, words.as_deref());
 }
 
 /// `most` bindings of `ty` a stage are taken, one more refused by `rule`; and so when they are of two layouts of one

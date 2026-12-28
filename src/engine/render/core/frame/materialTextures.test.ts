@@ -209,21 +209,16 @@ describe("the engine's material textures on the core frame (C15's texture half)"
     expect(sent).toEqual([[base, 10], [base, 30]]);
     const asked = images.asked.length;
 
-    // saved unreadable, or at another size: it draws as it was, and that is said
+    // saved unreadable: it draws as it was, and that is said
     warn.mockClear();
     const said = (): string[] => warn.mock.calls.map((c) => String(c[0])).filter((l) => l.includes("t/albedo.png"));
     images.file = null;
     Assets.notifyChanged("t/albedo.png");
     await images.arrive();
     expect(said()).toEqual([expect.stringContaining("not an image")]);
-    images.file = { width: 16, fill: 40 };
-    Assets.notifyChanged("t/albedo.png");
-    await images.arrive();
-    expect(said()).toHaveLength(2);
-    expect(said()[1]).toContain("16 × 4");
     frames(s, world, 2);
     expect(sent).toHaveLength(2);
-    expect(images.asked).toHaveLength(asked + 2);
+    expect(images.asked).toHaveLength(asked + 1);
 
     // an image that could not be read, and then can
     images.file = null;
@@ -243,6 +238,71 @@ describe("the engine's material textures on the core frame (C15's texture half)"
     const before = images.asked.length;
     Assets.notifyChanged("t/albedo.png");
     expect(images.asked).toHaveLength(before);
+  });
+
+  it("makes a changed image of another size a texture of its new size, which every row that draws it is given (H6)", async () => {
+    files["m/brick.material.json"] = material({ texture: "t/albedo.png" });
+    files["m/wall.material.json"] = material({ texture: "t/albedo.png", normalMap: "t/normal.png" });
+    register();
+    const brick = run(["m/brick.material.json"]), wall = run(["m/wall.material.json"]);
+    const world = World.require();
+    const s = await start(world);
+    const call = context.host.memory.call, alloc = vi.spyOn(call, "texture_alloc"), free = vi.spyOn(call, "texture_free");
+    frames(s, world, 2);
+    await images.arrive();
+    frames(s, world, 2);
+    const [before] = textures(brick.handles[0]!), [, normal] = textures(wall.handles[0]!);
+    expect(textures(wall.handles[0]!)).toEqual([before, normal, 0, 0]);
+
+    warn.mockClear();
+    alloc.mockClear();
+    images.file = { width: 16, fill: 40 };
+    Assets.notifyChanged("t/albedo.png");
+    await images.arrive();
+    frames(s, world, 1);
+    const [after] = textures(brick.handles[0]!);
+    expect([after === 0, after === before]).toEqual([false, false]);
+    expect(alloc.mock.calls.map((c) => c.slice(0, 2))).toEqual([[16, 4]]);
+    expect(textures(wall.handles[0]!)).toEqual([after, normal, 0, 0]);
+    expect(free.mock.calls.map((c) => c[0])).toEqual([before]);
+    expect(warn.mock.calls).toEqual([]);
+
+    // each row still holds one reference: the last to go frees the texture there is now
+    free.mockClear();
+    materialRunsOf(context.host).runFreed(brick.handles);
+    expect(free).not.toHaveBeenCalled();
+    materialRunsOf(context.host).runFreed(wall.handles);
+    expect(free.mock.calls.map((c) => c[0]).sort()).toEqual([after, normal].sort());
+  });
+
+  it("makes an image's texture again when its import settings turn mips off or on, and for no other setting (H6)", async () => {
+    files["m/brick.material.json"] = material({ texture: "t/albedo.png" });
+    register();
+    const r = run(["m/brick.material.json"]);
+    const world = World.require();
+    const s = await start(world);
+    const alloc = vi.spyOn(context.host.memory.call, "texture_alloc");
+    frames(s, world, 2);
+    await images.arrive();
+    frames(s, world, 2);
+    const levels = (): number[] => alloc.mock.calls.map((c) => c[4]);
+    const set = async (settings: Record<string, unknown>): Promise<number> => {
+      files["t/albedo.png.meta.json"] = { format: "myco.import@1", ...settings };
+      Assets.notifyChanged("t/albedo.png.meta.json");
+      await images.arrive();
+      frames(s, world, 2);
+      return textures(r.handles[0]!)[0]!;
+    };
+    const [chain] = textures(r.handles[0]!);
+    expect(levels()).toEqual([0]);
+    const flat = await set({ mipmaps: false });
+    expect(levels()).toEqual([0, 1]);
+    expect([flat === 0, flat === chain]).toEqual([false, false]);
+    const asked = images.asked.length;
+    expect(await set({ mipmaps: false, filter: "point" }), "its sampler is the row's").toBe(flat);
+    expect(images.asked).toHaveLength(asked);
+    expect(await set({ mipmaps: true })).not.toBe(flat);
+    expect(levels()).toEqual([0, 1, 0]);
   });
 
   it("shares one texture between two materials that read one image the same way, and not across uses", async () => {
@@ -442,6 +502,64 @@ describe("the engine's material textures on the core frame (C15's texture half)"
     source.step();
     expect(writes.mock.calls.map((c) => c[0])).toEqual([a]);
     expect(writes.mock.results.map((r) => r.value)).toEqual([1]);
+  });
+
+  /** A source on a device with `t/a.png` whole, and the texture sizes the core was asked for and the levels it took. */
+  async function whole(): Promise<{ host: CoreHost; source: MaterialTextures; allocs: () => number[]; free: MockInstance }> {
+    const host = await CoreHost.create([], { device: "null" });
+    removers.push(() => host.dispose());
+    host.attachNullDevice();
+    const alloc = vi.spyOn(host.memory.call, "texture_alloc"), free = vi.spyOn(host.memory.call, "texture_free");
+    const source = new MaterialTextures({ host } as unknown as CoreFrameContext, images.decode);
+    source.textureId("t/a.png", "color");
+    await images.arrive();
+    source.step();
+    expect(source.whole("t/a.png", "color")).not.toBe(0);
+    return { host, source, allocs: () => alloc.mock.calls.map((c) => c[0]!), free };
+  }
+
+  it("makes a texture at the size its file has now when the device was replaced, and tells its rows (V3)", async () => {
+    const { host, source, allocs, free } = await whole();
+    const before = source.whole("t/a.png", "color"), remade = source.remade;
+    images.file = { width: 16, fill: 9 }; // saved while nobody listened
+    host.attachNullDevice();
+    source.step();
+    await images.arrive();
+    source.step();
+    const after = source.whole("t/a.png", "color");
+    expect([after === 0, after === before, source.remade]).toEqual([false, false, remade + 1]);
+    expect(allocs()).toEqual([8, 16]);
+    expect(free.mock.calls.map((c) => c[0])).toEqual([before]);
+  });
+
+  it("writes the image fetched after a replacement though its file changed to an unreadable one meanwhile (V3)", async () => {
+    const { host, source } = await whole();
+    const before = source.whole("t/a.png", "color");
+    host.attachNullDevice();
+    source.step(); // fetched again, on its way
+    images.file = null;
+    Assets.notifyChanged("t/a.png");
+    await images.arrive();
+    source.step();
+    expect(source.whole("t/a.png", "color")).toBe(before);
+    expect(warn.mock.calls.map((c) => String(c[0]))).toEqual([expect.stringContaining("the core frame draws it as it was")]);
+  });
+
+  it("says a texture that can't be read again after a replacement, and draws it once its file is right (V3)", async () => {
+    const { host, source } = await whole();
+    images.file = null;
+    host.attachNullDevice();
+    source.step();
+    await images.arrive();
+    source.step();
+    expect(source.whole("t/a.png", "color")).toBe(0);
+    expect(warn.mock.calls.map((c) => String(c[0]))).toEqual([expect.stringMatching(/t\/a\.png.*new device.*not an image.*fallback/)]);
+    images.file = { width: 16, fill: 3 };
+    Assets.notifyChanged("t/a.png");
+    await images.arrive();
+    source.step();
+    expect(source.whole("t/a.png", "color")).not.toBe(0);
+    expect(warn).toHaveBeenCalledTimes(1);
   });
 
   it("offers a level still waiting for the core as it is after a replacement, without decoding it again", async () => {

@@ -179,6 +179,7 @@ import {
   type PluginColumns,
 } from "./materialResolvers";
 import { coreBuffers } from "../coreBuffers";
+import { nameMaterialRows } from "../errorWords";
 import { MaterialBlocks } from "./materialBlocks";
 import { materialTextures } from "./materialTextures";
 import { SettingsCopy, SLOT_PARTS, slotLayers, slotNumber, slotValue } from "./materialValues";
@@ -204,6 +205,8 @@ export interface MaterialTextureSource {
   release(texture: MaterialTextureRef, usage: TextureUsage): void;
   /** Moves whenever a texture this source was asked for gets (or loses) its handle. */
   readonly version: number;
+  /** Moves, with {@link version}, when a texture that had a handle is given another: every row that holds one is written again. */
+  readonly remade?: number;
   /**
    * The frame's step, first in the writer's: what the source does each frame (`materialTextures.ts` offers the core
    * again the levels it has not taken). Nothing to do: nothing done, nothing allocated.
@@ -357,6 +360,7 @@ const SLOTS = OWN_SLOTS + MATERIAL.columns[MATERIAL.column.textures]!.lanes;
 const USAGE: readonly TextureUsage[] = Array.from({ length: SLOTS }, (_, t): TextureUsage => (t === 0 || t === 3 ? "color" : "data"));
 /** A row's slots, none taken. */
 const noTextures = (): (MaterialTextureRef | null)[] => new Array<MaterialTextureRef | null>(SLOTS).fill(null);
+const isHeld = (texture: MaterialTextureRef | null): boolean => texture !== null;
 
 /** Babylon's `toLinearSpace` is an sRGB component to this power (`linearColor.ts` 27). */
 const GAMMA = 2.2;
@@ -482,6 +486,7 @@ class MaterialRows implements RowWriter, MaterialRuns {
   private waiting = 0;
   private assets = -1;
   private texturesSeen: number;
+  private remadeSeen = 0;
   private resolversSeen: number;
   private sharedSeen: number;
   /** The core's shader registry (seam S0h): the features' bits, and the features on in every material. */
@@ -594,6 +599,16 @@ class MaterialRows implements RowWriter, MaterialRuns {
     this.shadersSeen = this.shaders.version;
     materialFeaturesFor(SURFACE_SOURCE, this.surfaceLaid);
     writers.set(context.host, this);
+    nameMaterialRows(context.host.memory, (row) => this.nameOf(row));
+  }
+
+  /** The material row `index` of the table was last written for, in words, for the core's errors (`errorWords.ts`); null for a row this writer has none of. */
+  private nameOf(index: number): string | null {
+    if (index === 0) return "the default material";
+    for (const [handle, row] of this.byHandle) {
+      if ((handle & HANDLE_INDEX_MASK) === index) return row.entry?.path ? `material "${normalizeAssetPath(row.entry.path)}"` : "a model's own material";
+    }
+    return null;
   }
 
   // --- The port (F3) ------------------------------------------------------------------------------------------------
@@ -735,7 +750,9 @@ class MaterialRows implements RowWriter, MaterialRuns {
     const version = this.textures.version;
     if (version !== this.texturesSeen) {
       this.texturesSeen = version;
-      if (this.waiting > 0) for (const r of this.byHandle.values()) if (r.waiting) this.writeRow(r);
+      const remade = this.textures.remade ?? 0, another = remade !== this.remadeSeen;
+      this.remadeSeen = remade;
+      if (another || this.waiting > 0) for (const r of this.byHandle.values()) if (r.waiting || (another && r.held.some(isHeld))) this.writeRow(r);
     }
     const orphans = this.orphans;
     for (let i = 0; i < orphans.length; i++) {

@@ -282,10 +282,6 @@ pub struct CastersState {
     local: local::LocalState,
     /// *(Task J1.)* The core frame's caster feed for the shadow plan ([`motion`]).
     motion: motion::Motion,
-    /// The most instances the shadow lists, and the most shadowed lights the plan, were said to leave out
-    /// (`Results::push_short`; the module's notes, "Full lists").
-    said_instances: u32,
-    said_lights: u32,
     /// *(Task D8c′.)* The crowds' casting boxes: of the frame before until [`run_with`] feeds the shadow plan, this
     /// frame's from then on.
     crowds: CrowdFeed,
@@ -1083,12 +1079,8 @@ pub fn run_with(
     // said once each (the module's notes): instances the passes' lists lost, shadowed lights the plan had no rows for
     let unplanned = frame.shadow_plan.left_out();
     let results = &mut frame.results;
-    results.push_short(
-        short::SHADOW_INSTANCES,
-        built.instances_left_out,
-        &mut state.said_instances,
-    );
-    results.push_short(short::SHADOW_LIGHTS, unplanned, &mut state.said_lights);
+    results.push_short(short::SHADOW_INSTANCES, built.instances_left_out);
+    results.push_short(short::SHADOW_LIGHTS, unplanned);
 
     // 6. The local lights' face lists, over the boxes and bits the row loop left.
     let local = if local_active {

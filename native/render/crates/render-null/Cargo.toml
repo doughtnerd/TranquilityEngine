@@ -8,3 +8,6 @@ publish.workspace = true
 
 [dependencies]
 render-device.workspace = true
+# Reads and validates a module's text, so a pipeline is checked against its shader (src/wgsl.rs, task FX18). In this
+# crate alone: the shipped module is built without render-null (render-wasm's `null-device` feature), so without naga.
+naga.workspace = true

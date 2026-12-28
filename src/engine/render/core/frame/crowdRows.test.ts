@@ -302,6 +302,26 @@ describe("a World's crowds on the core frame (task D8c′)", () => {
     expect(drawnAgents().map((a) => a.x)).toEqual([10]);
   });
 
+  it("draws the model's own surface while the material its import settings name gives none, and that material once it does (H6)", async () => {
+    const files: Record<string, unknown> = { [`${WALKER}.meta.json`]: { format: "myco.import@1", materials: { Walker: "gone.material.json" } } };
+    Assets.addSource(Assets.fromObject(files));
+    const world = World.require();
+    camera();
+    const s = await start(world);
+    crowd(world, [1]);
+    await until(s, world);
+    const colour = (): number[] => {
+      const m = host!.table(CROWD_ARCHETYPE).material[archetypes()[0]!]! & 0x3fffff, t = host!.table(MATERIAL);
+      return [...Array.from(t.baseColor.subarray(m * 4, m * 4 + 3)), t.roughness[m]!];
+    };
+    // the walker's own "Walker": its colour and roughness in the glTF
+    expect(colour()).toEqual([0.8, 0.8, 0.8, 0.7].map(Math.fround));
+    files["gone.material.json"] = { format: "myco.material@1", color: "#00ff00", roughness: 0.25 };
+    Assets.notifyChanged("gone.material.json");
+    for (let i = 0; i < PIPELINES; i++) await frame(s, world);
+    expect(colour()).toEqual([0, 1, 0, 0.25]);
+  });
+
   it("draws a model with no vertex animation or impostor on every tier with its skinned mesh, with no card material", async () => {
     const world = World.require();
     camera();

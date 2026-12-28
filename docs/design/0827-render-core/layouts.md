@@ -1821,6 +1821,8 @@ Each set's bits, by bit number; `Value` is the mask (`1 << bit`). A set's width 
 | `cluster_pixel_error` | A0 |
 | `cluster_state` | A0 |
 | `cluster_refusals` | A0 |
+| `error_text` | A0 |
+| `errors_forget` | A0 |
 | `shader_register` | A1 |
 | `shader_layout` | A0 |
 | `pipeline_request` | A1 |
@@ -3063,8 +3065,8 @@ another. No clusters kernel binds more than eight, and `PassSpec::check` refuses
 stack are fixed rooms; what does not fit is not drawn in its frame (the frame after tests it again: a hole of one
 frame where a wall just left), is counted in the view's counters by cause and phase (16 words a view since this
 round), and is put on the error ring by name with the count over the frame's views: severity "pass", code
-`MemoryRefused`, `text_id` `0x636c0000` plus the counter's word, `arg` the count (`clusters/drops.rs`, whose
-`text_of` gives each line). A cause is said when it begins and again when its count has doubled; a frame without
+`MemoryRefused`, `text_id` `0x636c0000` plus the counter's word, `arg` the count (`clusters/drops.rs`;
+the host's `listShort.ts` has the words of each). A cause is said when it begins and again when its count has doubled; a frame without
 it ends the episode.
 
 | Counter word | Phase | What had no room | Room |
@@ -3381,6 +3383,24 @@ leaves out more, so a list short every frame fills no ring; the host warns once 
 any other error (FX9, K16). The values are not in the declarations (no revision): `tests/list_room.rs` and
 `tests/local_shadows_pass.rs` hold the core to them, `frame/coreDrawRoom.test.ts` and `Results.test.ts` the host's
 names.
+
+**What the device refused, by name** (FX18, P11 and P12; `render-core/src/refused.rs`, `Results::push_refused`): an
+`Error` of `severity` 1, `code` `Device`, whose `text_id` is `0x72650000` plus the refusal's place in the core's own
+list and whose `arg` is the material's row, the pipeline's key, or 0. **`error_text(text_id, out_ptr, out_len)`** (A0)
+writes the words of such an id at `out_ptr` (UTF-8, whole characters) and answers their bytes, 0 for any
+other id. Said once a pipeline (its label and key:
+"the pipeline … was not made: …"), once a pass and material row ("material row 3 is not drawn: the device refused the
+bind group …", "… casts no shadow: …"; the host puts the material's path in the row's place), and once a label for any
+other bind group, shader module, fallback texture or sampler (when the next frame begins). After the words comes the
+rule the null device names, the browser's message for a pipeline, else what the `DeviceError` means. The core names
+64; the last place says that the rest is not. **The draws left out** for a refused group are counted with those of a
+pipeline not ready (`Diagnostics.pipeline_skipped_draws`); a shadow draw that waits for its cutout texture is not a
+refusal and is not counted. A lost device's refusals are not said.
+
+**Once is once a World** (V5). When the host lets its World go (`releaseWorld`) it reads the ring, calls
+**`errors_forget()`** (A0; `Results::forget_said`) and drops its own memory of the codes warned of, so the next World
+on the surface is told of the lists it cuts and of what is refused it. A pipeline that failed is the core's and stays
+failed: it is not said again. A core in a worker is not told of the release yet, and says these once a worker.
 
 **A fading draw's two keys** (C10). While a batch that crossfades (`batch_flags::FADE`) is in a camera's list, the
 geometry and the colour pass ask for the key without `GeometryVariant::FADE` beside the fading one, so the frame the
