@@ -2046,6 +2046,26 @@ describe("the core frame in a worker: what is said once is said once a World (V7
     expect(uploadsOf(worker, "worldGone").flat()).toHaveLength(1);
     expect(s.diagnostics().device).toMatchObject({ state: "ready", failures: 1 });
   });
+
+  it("still tells the worker when its device is lost and replaced between the release and the next frame (FX23)", async () => {
+    vi.spyOn(console, "info").mockImplementation(() => {});
+    const { gpu, devices } = standInGpu();
+    const worker = new FakeWorker(null, workerClock(), gpu);
+    const s = await drawnShort(worker);
+    s.releaseWorld();
+    const second = await nextWorld();
+    room = 2;
+    const sent = worker.frames().length;
+    devices.at(-1)!.lose("the driver was reset");
+    for (let i = 0; i < 20 && s.diagnostics().device.failures !== 1; i++) await settle();
+    for (let i = 0; i < 20 && s.diagnostics().device.state !== "ready"; i++) await settle();
+    expect(s.diagnostics().device).toMatchObject({ state: "ready", failures: 1 });
+    expect(devices).toHaveLength(2);
+    expect(worker.frames()).toHaveLength(sent); // the whole loss passed with no frame to carry it
+    await frames(s, second, 10);
+    expect(uploadsOf(worker, "worldGone").flat()).toHaveLength(1);
+    expect(cut()).toHaveLength(2);
+  });
 });
 
 describe("the core frame in a worker: a static cell and its HLOD proxy wait for the worker's pipelines (Q2)", { timeout: 60_000 }, () => {
