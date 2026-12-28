@@ -497,6 +497,28 @@ fn a_row_set_for_an_earlier_generation_reads_as_an_occludee() {
 }
 
 #[test]
+fn a_wall_the_view_inputs_dissolve_in_from_nothing_does_not_occlude() {
+    // the reviews' finding C4, with the host's levels: a wall and a box behind it
+    let boxes = [
+        ([0.0, 0.0, 6.0], [14.0, 9.0, 0.5], role::AUTO),
+        ([0.5, 0.3, 12.0], [1.0, 1.0, 1.0], role::OCCLUDEE),
+    ];
+    let mut scene = Scene::new(&boxes, &[[0.0; 3]], 10_000, 1);
+    scene.plan();
+    assert_eq!((scene.occluders(0), scene.occluded(0)), (vec![0], BTreeSet::from([1])));
+    // from a culled level: what is behind shows through what is not there yet
+    scene.next_frame(1);
+    scene.host.crossfade(0, 0, 255, -0.5);
+    scene.plan();
+    assert_eq!((scene.occluders(0), scene.occluded(0)), (vec![], BTreeSet::new()));
+    // from a drawn level: every pixel is one level's or the other's
+    scene.next_frame(1);
+    scene.host.crossfade(0, 0, 1, -0.5);
+    scene.plan();
+    assert_eq!((scene.occluders(0), scene.occluded(0)), (vec![0], BTreeSet::from([1])));
+}
+
+#[test]
 fn the_setters_refuse_what_they_cannot_hold() {
     let mut state = occlusion::OcclusionState::default();
     let view = OcclusionView::default();

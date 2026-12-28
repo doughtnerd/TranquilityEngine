@@ -7,7 +7,7 @@ mod occlusion_host;
 
 use occlusion_host::common;
 use occlusion_host::{capacities, cube, looking_z, placed, Host, VIEW};
-use render_abi::tables::{lod_group_flags, view_flags};
+use render_abi::tables::{lod_group_flags, tier_flags, view_flags};
 use render_abi::{frame_flags, Drawable, LodGroup as Row, View, ViewParams};
 use render_core::lod::{LevelSource, MAX_LEVELS, NO_LEVEL};
 use render_core::occlusion::role;
@@ -28,6 +28,8 @@ fn settings(number: u32) -> FrameSettings {
         occlusion_buffer: 1,
         occluder_budget: 4000,
         occlusion_views: 1,
+        time: f64::from(number) * 0.1,
+        tier_flags: tier_flags::LOD_CROSSFADE,
         ..FrameSettings::default()
     }
 }
@@ -139,6 +141,21 @@ fn frame_with_wall_threshold(threshold: f32) -> (Host, u32, u32) {
     (host, wall, behind)
 }
 
+/// The next frame, `number`, of `frame_with_wall_threshold`'s scene, with the wall's group drawn down to `threshold`
+/// and its level changes crossfading over `duration` seconds (a frame is 0.1 s).
+fn next_frame(host: &mut Host, number: u32, threshold: f32, duration: f32) {
+    assert_eq!(
+        frame::frame_begin(&mut host.core, &host.capacities, &settings(number)),
+        Status::Ok
+    );
+    let mut heights = [0.0f32; MAX_LEVELS];
+    heights[0] = threshold;
+    write(host, LOD_GROUP, Row::heights.index(), 1, heights, ALL);
+    write(host, LOD_GROUP, Row::fade_duration.index(), 1, duration, ALL);
+    host.all_drawn(0);
+    host.plan();
+}
+
 /// The core's level for drawable `handle` in view 0.
 fn core_level(host: &Host, handle: u32) -> u8 {
     let out = &host.core.frame.lod;
@@ -161,4 +178,25 @@ fn a_group_the_cores_lod_culls_does_not_occlude() {
     // the host's levels still draw the wall; occlusion reads the core's
     assert_eq!(culled.occluders(0), Vec::<u32>::new());
     assert_eq!(culled.occluded(0), Vec::<u32>::new());
+}
+
+#[test]
+fn a_group_dissolving_in_from_nothing_occludes_only_once_it_is_whole() {
+    // the reviews' finding C4: a wall fading in from a culled level has holes in it, and nothing drawn behind them
+    let (mut host, wall, behind) = frame_with_wall_threshold(50.0);
+    assert_eq!(core_level(&host, wall), NO_LEVEL);
+    let (w, b) = (common::row(wall) as u32, common::row(behind) as u32);
+    for number in 2..=4 {
+        next_frame(&mut host, number, 0.01, 0.35);
+        assert_eq!(core_level(&host, wall), 0, "frame {number}: drawn");
+        // SAFETY: read after the plan that published it, before the next frame_begin.
+        assert!(unsafe { host.core.frame.lod.fades_in(0, w) }, "frame {number}: dissolving in");
+        assert_eq!(host.occluders(0), Vec::<u32>::new(), "frame {number}");
+        assert_eq!(host.occluded(0), Vec::<u32>::new(), "frame {number}");
+    }
+    next_frame(&mut host, 8, 0.01, 0.35);
+    // SAFETY: as above.
+    assert!(!unsafe { host.core.frame.lod.fades_in(0, w) }, "whole");
+    assert_eq!(host.occluders(0), vec![w]);
+    assert_eq!(host.occluded(0), vec![b]);
 }

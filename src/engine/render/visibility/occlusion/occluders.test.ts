@@ -5,7 +5,7 @@ import { Assets } from "../../../scene/Assets";
 import type { ModelMesh } from "../../../scene/models";
 import { createOcclusionCoreLoader, loadOcclusionCore } from "./core";
 import { edgeNeighbors, NO_NEIGHBOR } from "./neighbors";
-import { opaqueMaterial, worldOccluder, type OccluderGeometry } from "./occluders";
+import { opaqueMaterial, rendererOccluder, worldOccluder, type OccluderGeometry } from "./occluders";
 import { makeView } from "../views";
 
 const N = NO_NEIGHBOR;
@@ -102,6 +102,76 @@ describe("occluder opacity", () => {
     const layers = { clearcoat: 0, clearcoatRoughness: 0, sheen: 0, sheenColor: [0, 0, 0], sheenRoughness: 0, thickness: 0, ior: 1.5 };
     expect(opaqueMaterial("", [mesh([{ physical: { ...layers, transmission: 1 } } as never])])).toBe(false);
     expect(opaqueMaterial("", [mesh([{ physical: { ...layers, transmission: 0 } } as never])])).toBe(true);
+  });
+});
+
+describe("what a renderer of several materials occludes with (C1)", () => {
+  const surface = (name: string, over: object = {}) => ({ name, color: [1, 1, 1], opacity: 1, transparent: false, metalness: 0, roughness: 0.5, doubleSided: false, map: null, ...over });
+  /** A wall (triangles 0 and 1) with a window beside it (triangles 2 and 3), a surface each. */
+  const walled = (over: object = {}, surfaces = [surface("wall"), surface("window")]): ModelMesh =>
+    ({
+      surfaces,
+      data: {
+        positions: new Float32Array([0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 2, 0, 0, 3, 0, 0, 3, 1, 0, 2, 1, 0]),
+        indices: new Uint32Array([0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7]),
+        groups: [
+          { start: 0, count: 6, materialIndex: 0 },
+          { start: 6, count: 6, materialIndex: 1 },
+        ],
+      },
+      ...over,
+    }) as unknown as ModelMesh;
+  const WALL = "wall.material.json", WINDOW = "pane.material.json";
+  const sources = () =>
+    Assets.addSource(
+      Assets.fromObject({
+        [WALL]: { format: "myco.material@1", alphaMode: "opaque" },
+        [WINDOW]: { format: "myco.material@1", shader: "physical", color: "#ffffff", transmission: 1 },
+      }),
+    );
+  /** The corners a renderer's occluder draws, by vertex. */
+  const drawn = (o: ReturnType<typeof rendererOccluder>) => (o.opaque ? o.geometries.flatMap((g) => [...g.indices]) : []);
+
+  it("occludes with its opaque slots' triangles only, whichever slot the window is", () => {
+    sources();
+    const mesh = walled();
+    expect(drawn(rendererOccluder([WALL, WALL], "", [mesh]))).toEqual([0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7]);
+    const front = rendererOccluder([WALL, WINDOW], "", [mesh]);
+    expect(drawn(front)).toEqual([0, 1, 2, 0, 2, 3]);
+    expect([...front.geometries[0]!.neighbors]).toEqual([N, N, 1, 0, N, N]);
+    expect([...front.geometries[0]!.errors]).toEqual([0, 0]);
+    expect([...front.local], "the box is every mesh's, drawn opaque or not").toEqual([0, 0, 0, 3, 1, 0]);
+    expect(drawn(rendererOccluder([WINDOW, WALL], "", [mesh]))).toEqual([4, 5, 6, 4, 6, 7]);
+    expect(drawn(rendererOccluder([WINDOW, WINDOW], "", [mesh]))).toEqual([]);
+    expect(rendererOccluder([WALL, WINDOW], "", [mesh]).geometries[0], "one object a mesh and choice: the core holds it once").toBe(front.geometries[0]);
+  });
+
+  it("resolves each slot as the renderer draws it: its own material, the renderer's, the import settings', the model's", () => {
+    sources();
+    Assets.addSource(Assets.fromObject({ "shop.glb": "", "shop.glb.meta.json": { format: "myco.import@1", materials: { window: WINDOW } } }));
+    expect(drawn(rendererOccluder([WALL], "", [walled()], "shop.glb")), "the import settings map the window").toEqual([0, 1, 2, 0, 2, 3]);
+    expect(drawn(rendererOccluder([WALL], WALL, [walled()], "shop.glb")), "the renderer's own comes first").toHaveLength(12);
+    expect(drawn(rendererOccluder(["", WINDOW], WALL, [walled()]))).toEqual([0, 1, 2, 0, 2, 3]);
+    expect(drawn(rendererOccluder([WALL], WINDOW, [walled()])), "slot 1 has none of its own: the renderer's glass").toEqual([0, 1, 2, 0, 2, 3]);
+    expect(drawn(rendererOccluder([WALL], "", [walled({}, [surface("wall"), surface("window", { opacity: 0.4, transparent: true })])])), "the model's own").toEqual([0, 1, 2, 0, 2, 3]);
+    // slots count each distinct surface over the meshes, in order of first use
+    const a = walled(), b = walled({}, [a.surfaces[1]!, surface("door")] as never);
+    expect(rendererOccluder([WALL, WINDOW, WALL], "", [a, b]).geometries.map((g) => [...g.indices])).toEqual([
+      [0, 1, 2, 0, 2, 3],
+      [4, 5, 6, 4, 6, 7],
+    ]);
+  });
+
+  it("never cuts an import stand-in up (it may span the window), nor takes more than 512 of the mesh's own triangles", () => {
+    sources();
+    const indices = new Uint32Array([0, 1, 2]);
+    const lods = { levels: [], occluder: { indices, triangleErrors: new Float32Array(1), neighbors: new Uint32Array([N, N, N]) }, bounds: [0, 0, 0, 3, 1, 0] };
+    const stood = walled({ lods });
+    expect(drawn(rendererOccluder([WALL, WALL], "", [stood]))).toEqual([0, 1, 2]);
+    expect(drawn(rendererOccluder([WALL, WINDOW], "", [stood]))).toEqual([0, 1, 2, 0, 2, 3]);
+    const many = new Uint32Array(513 * 3 + 3).map((_, i) => i % 3);
+    const data = { ...walled().data, indices: many, groups: [{ start: 0, count: 513 * 3, materialIndex: 0 }, { start: 513 * 3, count: 3, materialIndex: 1 }] };
+    expect(drawn(rendererOccluder([WALL, WINDOW], "", [walled({ data })]))).toEqual([]);
   });
 });
 
