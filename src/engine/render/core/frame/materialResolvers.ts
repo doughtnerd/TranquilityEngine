@@ -30,9 +30,8 @@
  * 6. **Costs.** Nothing a frame: a resolver is asked only as above, and allocates only when it is.
  * 7. **The core it writes for** (CM3 seam S0h). {@link MaterialResolver.write}'s last argument is the `CoreHost`
  *    whose material table the row is in: a resolver that registers a shader for the row (`shaderRegistry(host)`,
- *    `shaderRegistry.ts`: the id it sets in `out.shader`, its keywords' bits) or keeps the material's own values in
- *    a buffer of that core (`coreBuffers(host)`: the handle it sets in `out.values`) does so there. One resolver
- *    serves every surface's core.
+ *    `shaderRegistry.ts`: the id it sets in `out.shader`, its keywords' bits) does so there. One resolver serves every
+ *    surface's core.
  *
  * **Features and keywords laid over a material** (seam S0h; {@link registerMaterialFeatures}). Only the first
  * claimant resolves a material; a plugin whose shader code belongs on materials it does not resolve (a decal's
@@ -55,18 +54,19 @@
  *    and calls the layer's `write` with the row's `out`, which holds the plugin's range of the material's block, all
  *    zero, and its texture slots, all white. A value is set by the name the contribution declares it under; a texture
  *    is taken as a resolver takes one (held by the row, read by its image, 0 and written again until it is there).
- * 6. **One block a row**, whose bytes and buffers are the writer's: a resolver whose shader has values writes them
- *    into `out.block` from byte 0 and says how many in `out.blockBytes`, and a plugin's are laid after them, at its
- *    own place. Where a plugin finds its place taken (the material's values reach into it, a texture of the
- *    material's is in its slot, the material keeps its values in a buffer of its own, or its shader's text declares
- *    the binding by hand) **the plugin is left off that material**, warned once by name, and the material draws
- *    without it.
+ * 6. **One block a row**, whose bytes and buffers are the writer's: a resolver whose shader has values registers them
+ *    with it (`MaterialShader.uniforms`), writes them into `out.block` from byte 0 and says how many in
+ *    `out.blockBytes`, and a plugin's are laid after them, at its own place: so do the eye and every shader graph. A
+ *    row whose block the core has no buffer for is said by the material's path and waits for one: a graph's draws the
+ *    default surface until then, any other its own with the values zero. Where a plugin finds its place taken (the
+ *    material's values reach into it, a texture of the material's is in its slot, the material keeps its values in a
+ *    buffer of its own, or its shader's text declares the binding by hand) **the plugin is left off that material**,
+ *    warned once by name, and the material draws without it.
  *
  * Imports nothing of Babylon and nothing under `render/babylon/` (`src/engine/tests/coreFramePath.test.ts`).
  */
 import type { MaterialSettings } from "../../../scene/material";
 import type { SurfaceInfo, TextureInfo } from "../../../scene/models";
-import type { GraphValue } from "../../../scene/shaderGraph";
 import type { TextureUsage } from "../../feature/services";
 import type { SlotContribution } from "../../feature/slots";
 import type { MaterialPropertyValue } from "../../meshRenderer";
@@ -110,8 +110,13 @@ export interface MaterialSource {
   readonly settings: MaterialSettings | null;
   /** The shader graph or shader asset (`graph`), else null. */
   readonly graph: string | null;
-  /** The script Material's and the renderer's values over the asset's `properties`, as material-file data (`graph`); null when none. */
-  readonly values: Readonly<Record<string, GraphValue>> | null;
+  /**
+   * The script Material's and the renderer's values, over the asset's `properties` for a `graph`; null when none. A
+   * property of the asset is material-file data (a colour a hex text), a value as the script set it (a `Color` or a list
+   * of sRGB numbers, a vector): its colour draws as a file's does, 0 to 1 in 8 bits (`materialValues.ts`' `fileColor`).
+   * A name whose value is undefined has none.
+   */
+  readonly values: Readonly<Record<string, MaterialPropertyValue | undefined>> | null;
   /** The renderer's overrides of this slot (`setMaterialProperty(name, value, slot)`: linear colours), or null. */
   readonly slotValues: ReadonlyMap<string, MaterialPropertyValue> | null;
 }
@@ -143,6 +148,8 @@ export interface MaterialColumns extends MaterialSurface {
    * reason for a buffer of its own writes here.
    */
   readonly block: Uint8Array;
+  /** {@link block}'s memory as 32-bit floats: number `i` at byte `4i`. */
+  readonly blockNumbers: Float32Array;
   /** How many bytes of {@link block} hold the shader's values: its layout's `bytes`; 0 unless set. */
   blockBytes: number;
   /**
@@ -284,11 +291,12 @@ export function materialFeaturesCount(): number {
   return layers.length;
 }
 
-/** The registered layers that claim `source`, in registration order, into `out` (emptied first); how many. */
+/** The registered layers that claim `source`, in registration order, into `out` in place of what it held; how many. */
 export function materialFeaturesFor(source: MaterialSource, out: MaterialFeatures[]): number {
-  out.length = 0;
-  for (let i = 0; i < layers.length; i++) if (layers[i]!.claims(source)) out.push(layers[i]!);
-  return out.length;
+  let n = 0;
+  for (let i = 0; i < layers.length; i++) if (layers[i]!.claims(source)) out[n++] = layers[i]!;
+  if (out.length !== n) out.length = n; // (emptied first, the list would make its elements again at every call)
+  return n;
 }
 
 /** The first registered resolver that claims `source`, or null. */

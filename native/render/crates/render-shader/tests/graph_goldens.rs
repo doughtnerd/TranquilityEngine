@@ -17,6 +17,7 @@ use render_shader::frame::{
 use render_shader::geometry::GeometryVariant;
 use render_shader::key::ShaderKey;
 use render_shader::kind::Hooks;
+use render_shader::own::{layout, Field, Own, ValueType, VALUE_TYPES};
 use render_shader::Define;
 
 use common::validated;
@@ -26,6 +27,8 @@ struct Golden {
     name: String,
     model: ShadingModel,
     keywords: Vec<String>,
+    /// Its numbers, from byte 0 of the material's block.
+    values: Vec<(String, ValueType)>,
     /// Each slot and its text.
     code: Vec<(String, String)>,
 }
@@ -46,8 +49,10 @@ fn goldens() -> Vec<Golden> {
                 name: path.file_stem().unwrap().to_string_lossy().into_owned(),
                 model: ShadingModel::Default,
                 keywords: Vec::new(),
+                values: Vec::new(),
                 code: Vec::new(),
             };
+            let mut bytes = 0;
             for line in text.lines() {
                 if let Some(head) = line.strip_prefix("//@@ ") {
                     let (what, rest) = head.split_once(' ').unwrap_or((head, ""));
@@ -55,7 +60,13 @@ fn goldens() -> Vec<Golden> {
                         "model" => golden.model = model(rest),
                         "keywords" => golden.keywords = rest.split_whitespace().map(String::from).collect(),
                         "slot" => golden.code.push((rest.into(), String::new())),
-                        "values" | "refused" => {}
+                        "values" => bytes = rest.parse().unwrap(),
+                        "value" => {
+                            let (name, ty) = rest.split_once(' ').unwrap();
+                            let ty = VALUE_TYPES.into_iter().find(|t| t.wgsl().0 == ty).expect("a value's type");
+                            golden.values.push((name.into(), ty));
+                        }
+                        "refused" => {}
                         _ => panic!("{}: an unknown line {line}", golden.name),
                     }
                 } else {
@@ -64,6 +75,8 @@ fn goldens() -> Vec<Golden> {
                     wgsl.push('\n');
                 }
             }
+            // the bytes the host writes are the bytes the composer lays out
+            assert_eq!(layout(golden.values.iter().map(|(_, ty)| *ty), |_| {}), bytes, "{}", golden.name);
             golden
         })
         .collect()
@@ -74,10 +87,12 @@ impl Golden {
     fn compose(&self, template: &Template<'_>, defines: &[Define<'_>], on: u64) -> String {
         const ID: u32 = 0x6d79_636f;
         let keywords: Vec<&str> = self.keywords.iter().map(String::as_str).collect();
+        let fields: Vec<Field<'_>> = self.values.iter().map(|(name, ty)| Field { name, ty: *ty }).collect();
+        let own = Own { offset: 0, fields: &fields, textures: &[] };
         let code: Vec<Code<'_>> = self
             .code
             .iter()
-            .map(|(slot, wgsl)| Code::new(Contribution::new("graph", slot, wgsl, &[])))
+            .map(|(slot, wgsl)| Code::new(Contribution::new("myco_graph", slot, wgsl, &[])).bringing(own))
             .collect();
         let shaders = Shaders {
             shaders: &[Shader { id: ID, name: &self.name, model: self.model, keywords: &keywords, code: &code }],
@@ -194,7 +209,7 @@ fn every_golden_composes_into_the_four_templates_and_validates() {
                     let text = golden.compose(template, defines, on);
                     validated(&label, &text);
                     // the displacement reaches every pass, the shadows' too
-                    assert_eq!(text.contains("graph__vertex_position(&vertex);"), moves, "{label}");
+                    assert_eq!(text.contains("myco_graph__vertex_position(&vertex);"), moves, "{label}");
                 }
             }
         }

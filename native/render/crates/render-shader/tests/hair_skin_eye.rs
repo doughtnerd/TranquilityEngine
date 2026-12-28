@@ -16,16 +16,18 @@ use render_shader::frame::{
 use render_shader::geometry::GeometryVariant as V;
 use render_shader::key::ShaderKey;
 use render_shader::kind::Hooks;
+use render_shader::own::{Field, Own, ValueType, VALUE_TYPES};
 use render_shader::Define;
 
 use common::validated;
 
-/// A golden file: the shader's id and keywords, and its code slot by slot.
+/// A golden file: the shader's id, its keywords and its values, and its code slot by slot.
 struct Golden {
     name: &'static str,
     model: ShadingModel,
     id: u32,
     keywords: Vec<String>,
+    values: Vec<(String, ValueType)>,
     code: Vec<(String, String)>,
 }
 
@@ -40,11 +42,19 @@ fn golden(name: &'static str, model: ShadingModel) -> Golden {
     let mut head = parts.next().unwrap().lines();
     let id = head.next().unwrap().split(' ').nth(1).unwrap().parse().unwrap();
     let keywords = head.next().unwrap().split(' ').skip(1).map(String::from).collect();
+    let values = head
+        .next()
+        .and_then(|line| line.strip_prefix("values"))
+        .expect("the values' line")
+        .split_whitespace()
+        .map(|value| value.split_once(':').unwrap())
+        .map(|(name, ty)| (name.to_string(), VALUE_TYPES.into_iter().find(|t| t.wgsl().0 == ty).expect("a value's type")))
+        .collect();
     let code = parts
         .map(|part| part.split_once('\n').unwrap())
         .map(|(slot, wgsl)| (slot.to_string(), wgsl.to_string()))
         .collect();
-    Golden { name, model, id, keywords, code }
+    Golden { name, model, id, keywords, values, code }
 }
 
 fn goldens() -> [Golden; 3] {
@@ -58,10 +68,12 @@ fn goldens() -> [Golden; 3] {
 impl Golden {
     /// `template`'s text for `defines` with the keywords of `bits`.
     fn compose(&self, template: &Template<'_>, defines: &[Define<'_>], bits: u64) -> String {
+        let fields: Vec<Field<'_>> = self.values.iter().map(|(name, ty)| Field { name, ty: *ty }).collect();
+        let own = Own { offset: 0, fields: &fields, textures: &[] };
         let code: Vec<Code<'_>> = self
             .code
             .iter()
-            .map(|(slot, wgsl)| Code::new(Contribution::new(self.name, slot, wgsl, &[])))
+            .map(|(slot, wgsl)| Code::new(Contribution::new(self.name, slot, wgsl, &[])).bringing(own))
             .collect();
         let keywords: Vec<&str> = self.keywords.iter().map(String::as_str).collect();
         let shaders = Shaders {
