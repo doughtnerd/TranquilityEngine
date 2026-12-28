@@ -66,6 +66,7 @@ import {
 } from "../abi";
 import type { CoreHost, FrameCapacities, FrameInputs } from "../CoreHost";
 import { MAX_VIEW_REQUESTS, type ViewRequest } from "../ViewRequests";
+import { viewPixelSize, type PixelSize } from "./viewPixels";
 
 /** The targets every view's geometry pass writes (see the file's header). */
 const CORE_FRAME_GEOMETRY_TARGETS = GEOMETRY_TARGETS.VIEW_DEPTH | GEOMETRY_TARGETS.NORMAL | GEOMETRY_TARGETS.VELOCITY | GEOMETRY_TARGETS.REFLECTIVITY | GEOMETRY_TARGETS.ALBEDO;
@@ -95,6 +96,8 @@ export class ViewRows {
   private warnedPlan = false;
   private warnedClusters = false;
   private readonly rect: ViewportRect = { x: 0, y: 0, width: 1, height: 1 };
+  /** A camera's view in pixels, filled for each camera (`viewPixelSize`). */
+  private readonly size: PixelSize = { width: 0, height: 0 };
   private readonly request: ViewRequest = {
     keyHash: 0,
     owner: 0,
@@ -208,8 +211,11 @@ export class ViewRows {
     for (let i = 0; i < n; i++) {
       const c = cameras[i]!;
       const rect = viewportRectInto(this.rect, c.viewportPosition, c.viewportSize);
-      const width = Math.max(1, Math.round(rect.width * targetWidth)), height = Math.max(1, Math.round(rect.height * targetHeight));
-      const v = (this.views[i] = cameraView(c, width, height, undefined, this.views[i] ?? null));
+      // The pixels the planner will give the view (`viewPixels.ts`: the rectangle's edges rounded, the size between
+      // them), which a pixel-perfect camera's orthographic size is counted from: a width or a height rounded on its
+      // own is a pixel off for the view that starts on an odd edge (P7).
+      const size = viewPixelSize(this.size, rect, targetWidth, targetHeight);
+      const v = (this.views[i] = cameraView(c, Math.max(1, size.width), Math.max(1, size.height), undefined, this.views[i] ?? null));
       // The view's key: `cameraView`'s (the node's id), or for a node with no id (made at run time) its entity's, so
       // two cameras never share a key and the planner's history (previous view-projection) is each camera's own.
       const node = c.gameObject;
