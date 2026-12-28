@@ -298,7 +298,7 @@ fn plan(case: &Case) -> Vec<([f32; 16], [f32; 2], f32, f32, f32)> {
         casters: 64,
         ..Capacities::default()
     };
-    assert_eq!(planner.reserve(&caps), Status::Ok);
+    assert_eq!(planner.reserve(&caps, 0), Status::Ok);
     let c = case.casters.map(f64::from_bits);
     let input = ShadowIn {
         settings: &settings,

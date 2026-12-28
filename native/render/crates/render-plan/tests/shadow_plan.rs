@@ -200,7 +200,7 @@ fn planner(t: &Tables) -> ShadowPlanner {
         casters: 64,
         ..Capacities::default()
     };
-    assert_eq!(p.reserve(&caps), Status::Ok);
+    assert_eq!(p.reserve(&caps, 0), Status::Ok);
     p
 }
 
@@ -1185,7 +1185,8 @@ fn a_world_whose_only_casters_are_crowds_has_room_for_their_boxes() {
         crowd_archetypes: 2,
         ..Capacities::default()
     };
-    assert_eq!(p.reserve(&caps), Status::Ok);
+    // what the crowds' source says for two archetypes (`render-core`'s `CrowdFeed::reserve`): two boxes each
+    assert_eq!(p.reserve(&caps, 2 * 2), Status::Ok);
     run(&mut p, &t, &s, 0);
     let still = run(&mut p, &t, &s, 0);
     assert_eq!(layer0(&t, &still), vec![], "nothing moves");

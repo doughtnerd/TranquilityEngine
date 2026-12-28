@@ -93,7 +93,6 @@ use render_abi::{
 };
 
 use crate::batch::PassSpan;
-use crate::crowds::plan::CrowdFeed;
 use crate::results::short;
 use crate::scene::handles::index_of;
 use crate::scene::Written;
@@ -104,6 +103,9 @@ mod ids;
 pub mod local;
 mod motion;
 mod owners;
+pub mod sources;
+
+use sources::{Boxes, Sources};
 
 pub use local::{set_local_casters, set_local_light, LocalFace, LocalOut, LocalRange};
 
@@ -282,9 +284,10 @@ pub struct CastersState {
     local: local::LocalState,
     /// *(Task J1.)* The core frame's caster feed for the shadow plan ([`motion`]).
     motion: motion::Motion,
-    /// *(Task D8c′.)* The crowds' casting boxes: of the frame before until [`run_with`] feeds the shadow plan, this
+    /// *(Seam S0i; task D8c′'s crowds were the first.)* The caster feed's sources ([`sources`]): the casters no
+    /// drawable row holds. Their boxes are the frame before's until [`run_with`] feeds the shadow plan, this
     /// frame's from then on.
-    crowds: CrowdFeed,
+    sources: sources::BuiltIn,
 }
 
 impl fmt::Debug for CastersState {
@@ -468,7 +471,14 @@ fn take_back(
 
 /// The caster rows, the moved list and the cascade passes. Allocates nothing.
 pub fn run(state: &mut CastersState, frame: &mut FrameContext) {
-    run_with(state, frame, |_, _| {});
+    run_with(state, &mut (), frame, |_, _| {});
+}
+
+/// The boxes the caster feed's sources tell a frame at most, for `capacities`: the engine's ([`sources::BuiltIn`])
+/// and `more`'s (the caller's table, as [`run_with`] takes it). What `frame_begin` sizes the shadow plan's feed by,
+/// beside the caster rows.
+pub fn sources_reserve<X: Sources>(state: &CastersState, more: &X, capacities: &Capacities) -> usize {
+    state.sources.reserve(capacities).saturating_add(more.reserve(capacities))
 }
 
 /// The local maps' mover rule (`localShadows.ts`' `SETTLE_FRAMES`, task C19): `owner` moved within `settle` frames of
@@ -480,12 +490,16 @@ fn local_moving(owner: &owners::Owner, tick: u32, settle: u16) -> bool {
 /// [`run`], with `between` run after the caster rows are classified and before the cascade passes' ranges are built:
 /// on a core frame with shadows on, the frame's caster feed is in the shadow plan's feed ([`motion`]) by then, and
 /// `between` is where the plan writes the shadow rows from it (`frame.rs`), so the cascade cache decides on the frame
-/// a caster starts moving, stops or appears, as Babylon's does. It is given the crowds' feed, whose boxes are this
-/// frame's by then: casters no drawable row holds. `between`'s time is not the stage's.
-pub fn run_with(
+/// a caster starts moving, stops or appears, as Babylon's does. It is given the boxes of the feed's sources
+/// ([`sources`]), which are this frame's by then: casters no drawable row holds. `between`'s time is not the stage's.
+///
+/// `more` is a table of sources of the caller's, fed after the engine's own and read by `between` with them (seam
+/// S0i; the engine passes `()`).
+pub fn run_with<X: Sources>(
     state: &mut CastersState,
+    more: &mut X,
     frame: &mut FrameContext,
-    between: impl FnOnce(&mut FrameContext, &CrowdFeed),
+    between: impl FnOnce(&mut FrameContext, &dyn Boxes),
 ) {
     let started = frame.now_micros();
     let scene = frame.scene;
@@ -694,7 +708,9 @@ pub fn run_with(
     let mut feed = if follow {
         let feed = frame.shadow_plan.feed();
         state.motion.begin(tick, freed.iter().chain(renewed), feed);
-        state.crowds.feed(tick, scene, &settings, feed);
+        // the casters no drawable row holds, between the feed's begin and its end (`sources`)
+        state.sources.feed(tick, scene, &settings, feed);
+        more.feed(tick, scene, &settings, feed);
         Some(feed)
     } else {
         None
@@ -967,7 +983,7 @@ pub fn run_with(
     // The core frame's shadow plan, from the feed made above (`run_with`): it writes pass rows (table 8) and cascade
     // views (table 9), so every slice of those is taken again after it, and the settings' counts with them.
     frame.stage_end(Stage::Casters, started);
-    between(frame, &state.crowds);
+    between(frame, &sources::Both(&state.sources, &*more));
     let started = frame.now_micros();
     let settings = frame.settings;
     let pass_count = u32::from(settings.pass_count).min(scene.rows(PASSES)) as usize;
