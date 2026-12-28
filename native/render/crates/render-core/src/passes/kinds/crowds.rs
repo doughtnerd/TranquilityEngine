@@ -167,6 +167,10 @@ impl Kind for Crowds {
                 if c.material_surface_flags[at] & surface_flags::NORMAL_MAP_GREEN_DOWN != 0 {
                     variant |= GeometryVariant::NORMAL_MAP_GREEN_DOWN;
                 }
+                // the frame is the agent's (`crowd_scene.wgsl`)
+                if c.material_surface_flags[at] & surface_flags::NORMAL_MAP_OBJECT_SPACE != 0 {
+                    variant |= GeometryVariant::NORMAL_MAP_OBJECT_SPACE;
+                }
                 maps = plan.maps(bin.material);
                 for (texture, handles) in c.material_textures.iter().enumerate() {
                     if handles.get(at).is_none_or(|&handle| handle == 0) {

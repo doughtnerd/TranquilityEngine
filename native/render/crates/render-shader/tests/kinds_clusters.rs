@@ -29,6 +29,7 @@ const SCENE: &str = include_str!("../../../shaders/kinds/clusters_scene.wgsl");
 const CASTER: &str = include_str!("../../../shaders/kinds/clusters_caster.wgsl");
 /// `render_core::clusters::kernels::SLOT_FRAME`'s texts.
 const SLOT_FRAME: SlotFrame = SlotFrame {
+    position: "cluster_slots_position(vertex);",
     world: "cluster_slots_world(vertex);",
     previous: "cluster_slots_previous(vertex);",
     end: "cluster_slots_end(vertex);",
@@ -179,7 +180,7 @@ fn the_clusters_place_wins_after_a_materials_vertex_code_in_views_and_in_the_cas
         let text = coded(&shader(&both), template, defines, &hooks);
         let calls: Vec<&str> = text.lines().filter_map(|line| line.trim().strip_suffix("(&vertex);")).collect();
         let in_view = [frame::GEOMETRY.name, frame::COLOUR.name].contains(&name);
-        let mut expected = vec!["ember__vertex_position", "myco_kind__vertex_world", "ember__vertex_world"];
+        let mut expected = vec!["myco_kind__vertex_position", "ember__vertex_position", "myco_kind__vertex_world", "ember__vertex_world"];
         if in_view {
             expected.extend(["myco_kind__previousPosition", "ember__previousPosition"]);
         }

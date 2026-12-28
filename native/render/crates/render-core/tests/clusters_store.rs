@@ -236,6 +236,17 @@ fn a_page_with_no_model_no_room_or_too_many_bytes_waiting_is_refused_and_counted
     assert_eq!(store.pages_in(), 2, "a page handed again replaces itself");
 }
 
+/// A page larger than the staging would be refused "until the next frame" at every frame there is (K17).
+#[test]
+fn a_page_larger_than_what_may_wait_is_taken_when_nothing_waits() {
+    let mut store = store(1);
+    store.records(1, &Model::two_levels(1).block(&PAGES)).expect("the model");
+    store.set_pool_limit(POOL_BYTES_MOST);
+    store.page(1, 0, &vec![1u8; STAGED_BYTES_MOST + 4]).expect("alone in the staging");
+    assert!(store.resident(1, 0));
+    assert_eq!(store.page(1, 1, &page()), Err(Refusal::StagingFull), "the next waits for a frame");
+}
+
 /// Marks as a readback answers them: `words` written at the start of the store's room.
 fn answer(words: &[u32]) -> impl FnOnce(&mut [u8]) -> Option<usize> + '_ {
     move |room| {

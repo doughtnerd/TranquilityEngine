@@ -34,6 +34,9 @@ fn kind_vertex(in: ptr<function, VertexIn>, instance: Instance) -> vec3f {
 #ifdef UV
     (*in).uv = pulled.uv;
 #endif
+#ifdef VERTEX_COLOR
+    (*in).colour = pulled.colour;
+#endif
     return pulled.position;
 }
 
@@ -53,17 +56,24 @@ fn kind_varyings(in: VertexIn, instance: Instance, out: ptr<function, VertexOut>
     (*out).current = clip_position(view.view_projection, world, in.position);
     (*out).previous = clip_position(view.prev_view_projection, previous, in.position);
     // the bin's geometry flags, where the variant carries them: with an object-space normal map they ride the frame's
-    // first column, and the frame is the cluster's instance's (the fade beside them is the template's, kept)
+    // first column, and the frame is the cluster's instance's. The crossfade is 0, none, wherever it rides: a renderer
+    // that fades (one of a `LODGroup`) draws plain, so no cluster's instance has one.
     let flags = cluster_bin_flags(in.kind_vertex_index);
 #ifdef NORMAL_MAP_OBJECT_SPACE
     let object = object_frame(world);
     (*out).object_x = vec4f(object[0], f32(flags));
-    (*out).object_y = vec4f(object[1], (*out).object_y.w);
+    (*out).object_y = vec4f(object[1], 0.0);
     (*out).object_z = object[2];
 #else
     (*out).flags = flags;
+#ifdef FADE
+    (*out).fade = 0.0;
+#endif
 #endif
 #ifdef NORMAL
     (*out).normal = world_normal(world, in.normal);
+#endif
+#ifdef TANGENT
+    (*out).tangent = world_tangent(world, in.tangent);
 #endif
 }

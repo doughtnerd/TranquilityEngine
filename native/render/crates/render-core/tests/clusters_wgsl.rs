@@ -70,6 +70,7 @@ const LAYOUT: &[(&str, u32)] = &[
     ("BLOCK_POSITION_WORDS", l::BLOCK_POSITION_WORDS),
     ("STREAM_NORMAL", l::STREAM_NORMAL),
     ("STREAM_UV", l::STREAM_UV),
+    ("STREAM_COLOR", l::STREAM_COLOR),
 ];
 
 /// The `const NAME: u32 = Nu;` lines of `text`.

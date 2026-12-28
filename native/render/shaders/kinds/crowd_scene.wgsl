@@ -53,8 +53,25 @@ fn kind_varyings(in: VertexIn, instance: Instance, out: ptr<function, VertexOut>
     (*out).view_z = view_depth(view.view, world_position.xyz);
     (*out).current = clip_position(view.view_projection, world, in.position);
     (*out).previous = clip_position(view.prev_view_projection, previous, crowd_before);
-    (*out).flags = 0u;
+    // the bin's geometry flags, where the variant carries them: with an object-space normal map they ride the frame's
+    // first column, and the frame is the agent's (its turn; the map is of the bind pose, so what a joint turns is not
+    // in it, as on a skinned mesh). The crossfade is 0, none, wherever it rides: a crowd's tiers switch.
+    let flags = crowd_bin_flags(in.kind_vertex_index);
+#ifdef NORMAL_MAP_OBJECT_SPACE
+    let object = object_frame(world);
+    (*out).object_x = vec4f(object[0], f32(flags));
+    (*out).object_y = vec4f(object[1], 0.0);
+    (*out).object_z = object[2];
+#else
+    (*out).flags = flags;
+#ifdef FADE
+    (*out).fade = 0.0;
+#endif
+#endif
 #ifdef NORMAL
     (*out).normal = world_normal(world, in.normal);
+#endif
+#ifdef TANGENT
+    (*out).tangent = world_tangent(world, in.tangent);
 #endif
 }

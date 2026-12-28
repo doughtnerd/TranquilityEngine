@@ -54,13 +54,23 @@ maps: FX4's failure handling), `render-core-d24` and `render-core-d24b` (static 
 uploads: FX10), `render-core-lists` (the draw lists: FX5 when merged), `render-core-d2` and `render-core-s0f`
 (the shader key and group 2: FX1, FX6). The fixture `instances3d` as a regression for the instance room.
 
-**A core call that throws (FX13, D10 and D12; never run in a browser).** In `render-core-frame.spec.ts`'s page,
-beside the device-loss case: patch `GPUQueue.prototype.submit` to throw once. Expect one `[myco] the render core
-threw or trapped (… TypeError …) … restart 1 of 3 in a row`, one `the graphics device was lost`,
-`Graphics.deviceState` ready, lost, ready, and the scene back. **No `RangeError` from a synchronous
-`WebAssembly.Instance`** (D12: if there is one, the restart must instantiate asynchronously; a fix task before the
-step closes) and no unhandled "closure from previous WASM instance". Once on the page path and once with the
-worker (`?worker` as `render-core-w12a` runs it).
+**A core call that throws (FX13 and FX17; D10, D12, D19; never run in a browser).** In
+`render-core-frame.spec.ts`'s page, beside the device-loss case.
+- **Page path:** patch `GPUQueue.prototype.submit` to throw once. Expect, once each:
+  `[myco] the render core threw or trapped (a call into the module threw TypeError: <text>): its module instance is
+  dead. The core frame starts again on a new instance and a new GPU device, and draws this World again from its
+  rows after a few frames not drawn (restart 1 of 3 in a row).` and `[myco] the graphics device was lost:
+  <browser's text>; asking for another.`; `Graphics.deviceState` ready, lost, ready; the scene back.
+- **Worker path** (patch `submit` inside the worker): `[myco] Graphics.renderCore.worker is on, and the core
+  frame's worker failed once it presented (the render core threw or trapped (…)): a new worker takes its place
+  (restart 1 of 3 in a row).`; no "graphics device was lost" line; the state still ready, lost, ready.
+- If wgpu panics instead of the browser throwing, the reason reads `the module panicked: …`.
+- **No `RangeError` from a synchronous `WebAssembly.Instance`** (D12: if there is one, the restart must
+  instantiate asynchronously; a fix task before the step closes), no unhandled "closure from previous WASM
+  instance", no unhandled rejection from a lost or map callback of the dead instance (D19).
+- Three throws in a row: one final error, `Graphics.deviceState` `"unavailable"`.
+- **D19's cost:** frame times of `basic3d` and `shadows3d` at the commit before `Merge FX13` and at the head
+  (every export now goes through one wrapper).
 
 **After fix round 3:** `graph3d` and `hairskineye3d` again (FX15 moved their value blocks: no picture change
 expected); `clusters3d` (FX12: no storage-buffer validation error, `frame.clusterTriangles > 0`, no

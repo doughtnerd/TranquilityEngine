@@ -41,6 +41,12 @@ fn crowd_baked3(at: u32) -> vec3f {
     return vec3f(crowd_baked(at), crowd_baked(at + 1u), crowd_baked(at + 2u));
 }
 
+// The geometry flags of the bin a corner draws in (its material's: receives decals, planar receiver), which a mesh's
+// draw reads from its instance's tags.
+fn crowd_bin_flags(vertex_index: u32) -> u32 {
+    return crowd_frame[crowd_frame[CROWD_FRAME_BINS_AT] + (vertex_index / CROWD_STEP) * CROWD_BIN_WORDS + CROWD_BIN_FLAGS];
+}
+
 fn crowd_corner(vertex_index: u32, instance: u32) -> CrowdCorner {
     var out: CrowdCorner;
     let header = crowd_frame[CROWD_FRAME_BINS_AT] + (vertex_index / CROWD_STEP) * CROWD_BIN_WORDS;

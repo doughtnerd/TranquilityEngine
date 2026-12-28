@@ -57,6 +57,7 @@ pub const VERTEX_INPUTS: &str = "    @builtin(vertex_index) kind_vertex_index: u
 /// What the clusters put around a material's vertex code (`clusters_slots.wgsl`; ruling R132 as amended): the
 /// cluster's own instance's matrix, now and before, and the cluster's own place last, in views and casters alike.
 pub const SLOT_FRAME: SlotFrame = SlotFrame {
+    position: "cluster_slots_position(vertex);",
     world: "cluster_slots_world(vertex);",
     previous: "cluster_slots_previous(vertex);",
     end: "cluster_slots_end(vertex);",

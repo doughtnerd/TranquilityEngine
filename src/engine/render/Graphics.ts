@@ -177,7 +177,8 @@ export class Graphics {
   /**
    * Whether the game's graphics device is there (ADR 0833): `"ready"`; `"lost"` while the engine gets another (the
    * browser took it away: a driver update, the GPU process restarted), which usually comes back within seconds and
-   * needs nothing of the game; `"unavailable"` when none came back, and nothing will be drawn until the page reloads:
+   * needs nothing of the game; `"unavailable"` when none came back or the renderer could not be started again (it
+   * failed three times in a row), and nothing will be drawn until the page reloads:
    * show your own message (in HTML, since the canvas keeps its last picture), save, and offer a reload. Read it in a
    * behaviour's `update` or a system, like `quality`; there is no event. It is the game's surface's device, never an
    * editor preview's, and `"ready"` before anything has drawn.

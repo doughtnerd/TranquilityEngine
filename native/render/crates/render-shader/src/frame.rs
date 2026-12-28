@@ -40,8 +40,8 @@
 //! text can differ between the four templates it composes into.
 //!
 //! **A kind that places the vertex itself** ([`Hooks::slot_frame`]: a crowd) has its own statements around the vertex
-//! code of its modules (ruling R132), in all four templates alike: the first at `vertex.world` and `previousPosition`,
-//! the last at `vertex.end`.
+//! code of its modules (ruling R132), in all four templates alike: the first at `vertex.position`, `vertex.world` and
+//! `previousPosition`, the last at `vertex.end`.
 //!
 //! A template that has no context of the slots (it does not include `composer/contexts`) takes module-scope code
 //! (`*.definitions`) only: code for another slot is refused by name ([`FrameError::NoContexts`]), never composed into
@@ -606,8 +606,9 @@ impl<'a> Shaders<'a> {
             .filter(|_| codes.iter().any(|(code, _)| in_vertex(code.contribution.slot)));
         if let Some(frame) = frame {
             let of_kind = |slot, wgsl| (Code::new(Contribution::new(KIND_OWNER, slot, wgsl, &[])), 0);
-            codes.insert(0, of_kind("vertex.world", frame.world));
-            codes.insert(1, of_kind("previousPosition", frame.previous));
+            codes.insert(0, of_kind("vertex.position", frame.position));
+            codes.insert(1, of_kind("vertex.world", frame.world));
+            codes.insert(2, of_kind("previousPosition", frame.previous));
             let mut end = of_kind("vertex.end", frame.end);
             end.0.contribution.layer = u32::MAX;
             codes.push(end);

@@ -22,6 +22,7 @@ const BLOCK_UV_STEP: u32 = 7u;
 const BLOCK_POSITION_WORDS: u32 = 2u;
 const STREAM_NORMAL: u32 = 1u;
 const STREAM_UV: u32 = 4u;
+const STREAM_COLOR: u32 = 16u;
 
 struct Cluster {
     sphere: vec4f,
@@ -60,6 +61,10 @@ struct ClusterPulled {
     position: vec3f,
     normal: vec3f,
     uv: vec2f,
+#ifdef VERTEX_COLOR
+    // Linear; white where the block has no colours (a bin is coloured once one of its meshes is).
+    colour: vec4f,
+#endif
     // The cluster instance the corner is of.
     instance: u32,
     // The corner is of a triangle the cluster has.
@@ -141,5 +146,9 @@ fn cluster_pull(vertex_index: u32, instance_index: u32) -> ClusterPulled {
     let uv_origin = vec2f(cluster_pool_f32(block + BLOCK_UV_ORIGIN), cluster_pool_f32(block + BLOCK_UV_ORIGIN + 1u));
     let uv_step = vec2f(cluster_pool_f32(block + BLOCK_UV_STEP), cluster_pool_f32(block + BLOCK_UV_STEP + 1u));
     out.uv = uv_origin + vec2f(f32(uv & 65535u), f32(uv >> 16u)) * uv_step;
+#ifdef VERTEX_COLOR
+    let colour = unpack4x8unorm(cluster_field(v, streams, STREAM_COLOR));
+    out.colour = select(colour, vec4f(1.0), (streams & STREAM_COLOR) == 0u);
+#endif
     return out;
 }
