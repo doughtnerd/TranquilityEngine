@@ -1,29 +1,26 @@
 //@@ model default
 //@@ keywords KW_FROST
 //@@ values 64
+//@@ value Gain f32
+//@@ value Tint vec4f
+//@@ value Sway vec3f
+//@@ value Tile vec2f
 //@@ slot vertex.definitions
 // Myco shader asset
 struct MycoVertex { position: vec3f, normal: vec3f, uv: vec2f, time: f32 }
 struct MycoSurfaceInput { uv: vec2f, position: vec3f, normal: vec3f, viewDir: vec3f, time: f32 }
 struct MycoSurface { baseColor: vec3f, alpha: f32, metalness: f32, roughness: f32, emission: vec3f, normal: vec3f }
-struct MycoGraphValues {
-  Gain: f32,
-  Tint: vec4f,
-  Sway: vec3f,
-  Tile: vec2f,
-}
-@group(1) @binding(9) var<uniform> uniforms: MycoGraphValues;
 @group(1) @binding(10) var Map: texture_2d<f32>;
 @group(1) @binding(11) var MapSampler: sampler;
 // uniforms.uMycoMainLight is only named here
 fn lift(p: vec3f) -> f32 {
-  return sin(p.x + mycoTime()) * uniforms.Gain;
+  return sin(p.x + mycoTime()) * plugin.myco_graph.Gain;
 }
 fn vertexOffset(v: MycoVertex) -> vec3f {
   return v.normal * lift(v.position);
 }
 fn surface(s: MycoSurfaceInput, out: ptr<function, MycoSurface>) {
-  let base = textureSample(Map, MapSampler, s.uv) * uniforms.Tint;
+  let base = textureSample(Map, MapSampler, s.uv) * plugin.myco_graph.Tint;
   (*out).baseColor = base.rgb;
   (*out).alpha = base.a;
 #ifdef KW_FROST

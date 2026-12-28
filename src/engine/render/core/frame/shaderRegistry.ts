@@ -28,7 +28,8 @@
  *   name. The record tells the core each place; the core's composer declares it;
  * - the code reads a value as `plugin.<owner>.<name>` and a texture as `<owner>_<name>`, with the sampler
  *   `<owner>_<name>_sampler` (a `-` of the owner's name is `_` in WGSL). It declares no binding itself: a shader whose
- *   text does ({@link ShaderRegistry.declares}) shares no material with a plugin that has a place there;
+ *   text does ({@link ShaderRegistry.declares}) shares no material with a plugin that has a place there. The eye and the
+ *   shader graphs declare their values here and their textures in their text (a project's code names those);
  * - the values are written where the material's row is (`materialRows.ts`): a plugin's by its layer's `write`
  *   (`registerMaterialFeatures`), a shader's by its resolver (`MaterialColumns.block`). So a contribution that no
  *   layer brings (`RenderHost.slots`, or one in every pipeline) has none.

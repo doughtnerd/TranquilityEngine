@@ -100,7 +100,8 @@
  * then each plugin laid over it at the plugin's own place. This file owns the blocks (`materialBlocks.ts`: carved out
  * of few shared buffers): taken when a row first has values, given back when it has none or is forgotten, all taken
  * and written again when the core's device was replaced. A plugin whose place is taken is left off the row, warned
- * once by name.
+ * once by name. A row whose block the core has no buffer for is warned of once by its material's path and waits as one
+ * whose texture is not there: a graph's draws the default surface, any other its own with the values zero.
  *
  * **Textures.** A column holds the core's `TextureId` (its texture table, `texture_alloc`), which a
  * {@link MaterialTextureSource} answers; 0 while a texture is not there yet, which the template reads as "no texture":
@@ -494,6 +495,8 @@ class MaterialRows implements RowWriter, MaterialRuns {
   /** What was said once: a plugin left off a material, a value or texture it does not declare, a block refused. */
   private readonly said = new Set<string>();
   private frame = 0;
+  /** The values of the row being written: `out.block`'s memory. */
+  private readonly blockNumbers = new Float32Array(MATERIAL_BLOCK_BYTES / 4);
   /** The one surface every write fills. */
   private readonly out: MaterialColumns = {
     baseColor: new Float32Array(4),
@@ -517,7 +520,8 @@ class MaterialRows implements RowWriter, MaterialRuns {
     shader: 0,
     keywords: new Uint32Array(2),
     features: new Uint32Array(2),
-    block: new Uint8Array(MATERIAL_BLOCK_BYTES),
+    block: new Uint8Array(this.blockNumbers.buffer),
+    blockNumbers: this.blockNumbers,
     blockBytes: 0,
     values: new Uint32Array(4),
     textures: new Uint32Array(SLOTS - OWN_SLOTS),
@@ -1224,7 +1228,7 @@ class MaterialRows implements RowWriter, MaterialRuns {
     this.takingWaits = false;
     this.lay(entry !== null ? entry.laid : this.surfaceLaid, entry ?? SURFACE_SOURCE);
     if (this.takingWaits) waiting = true;
-    this.writeBlock(row);
+    if (!this.writeBlock(row)) waiting = true;
     row.waiting = waiting;
     if (waiting !== wasWaiting) this.waiting += waiting ? 1 : -1;
     // The new references are taken (above); the old ones are given back now, so a texture both hold is never freed.
@@ -1255,22 +1259,33 @@ class MaterialRows implements RowWriter, MaterialRuns {
     }
   }
 
-  /** Writes the values in `out.block` into `row`'s block and names it in `out.values`; gives the block back when the row has none. */
-  private writeBlock(row: Row): void {
+  /**
+   * Writes the values in `out.block` into `row`'s block and names it in `out.values`; gives the block back when the row
+   * has none. False when the core has no buffer for them (said once by the material's path): the row waits for one.
+   */
+  private writeBlock(row: Row): boolean {
     const out = this.out, blocks = this.blocks;
-    // (a resolver that keeps its values elsewhere: `placeTaken` let no plugin's in)
+    // (a resolver that keeps its values in a buffer of its own: `placeTaken` let no plugin's in)
     const bytes = out.values[0] !== 0 ? 0 : Math.ceil(this.blockEnd / 16) * 16;
     row.valued = bytes !== 0;
     if (bytes === 0) {
       blocks.give(row.block);
       row.block = 0;
-      return;
+      return true;
     }
     if (row.block === 0) row.block = blocks.take();
-    // No device yet: written when there is one (`write`). With one, the core has no buffer left: the values read zero.
-    if (!blocks.write(row.block, out.block, bytes, out.values) && this.attaches !== 0) {
-      this.sayOnce("the render core gave no buffer for a material's own values: materials with a shader's or a plugin's values draw with them zero");
-    }
+    // (no device yet: written when there is one, `followDevice`)
+    if (blocks.write(row.block, out.block, bytes, out.values) || this.attaches === 0) return true;
+    const path = row.entry?.path ? normalizeAssetPath(row.entry.path) : "a model's own material";
+    if (row.entry?.kind === "graph" && out.blockBytes !== 0) {
+      // A graph with its properties zero may be black, or nothing: the default surface, which its other columns hold.
+      out.shader = 0;
+      out.keywords.fill(0);
+      out.shadingModel = shadingModelOf(this.defaults.shader);
+      out.surfaceFlags &= ~SURFACE_FLAGS.VERTEX_COLOR;
+      this.sayOnce(`${path}: the render core has no buffer left for its shader graph's values; it draws the default surface until there is one`);
+    } else this.sayOnce(`${path}: the render core has no buffer left for its own values; they read zero until there is one`);
+    return false;
   }
 
   /** Gives back every texture reference `row` holds. */

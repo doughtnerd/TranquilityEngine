@@ -1,5 +1,6 @@
 shader 1936419182 skin
 keywords KW_SPECULAR_MAP KW_CURVATURE_MAP
+values
 //@@ fragment.definitions
 #if defined(TEMPLATE_GEOMETRY) || defined(TEMPLATE_COLOUR)
 #ifdef KW_SPECULAR_MAP

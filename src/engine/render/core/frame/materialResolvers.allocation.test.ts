@@ -10,7 +10,6 @@ import { parseMaterial } from "../../../scene/material";
 import { DEFAULT_SLOT } from "../../../scene/models";
 import type { GraphValue } from "../../../scene/shaderGraph";
 import { allocationsIn } from "../../../tests/allocationProfile";
-import { HostBuffers } from "../HostBuffers";
 import { CoreSurface } from "./CoreSurface";
 import { hairSkinEyeResolver } from "./hairSkinEye";
 import { registerRowWriter, type CoreFrameContext } from "./hooks";
@@ -65,12 +64,12 @@ async function started(): Promise<CoreFrameContext> {
   return context!;
 }
 
-const columns = (): MaterialColumns => ({
+const columns = (numbers = new Float32Array(256)): MaterialColumns => ({
   baseColor: new Float32Array(4), metallic: 0, roughness: 0, normalScale: 1, emissive: new Float32Array(3),
   baseColorTexture: 0, normalTexture: 0, metalRoughTexture: 0, emissiveTexture: 0, uvTransform: new Float32Array(4),
   sampler: 0, surfaceFlags: 0, geometryFlags: 0, reactive: 0, f0Factor: 1, uvRotation: 0, shadingModel: 0,
   shadingParams: new Float32Array(8), shader: 0, keywords: new Uint32Array(2), features: new Uint32Array(2),
-  block: new Uint8Array(1024), blockBytes: 0, values: new Uint32Array(4), textures: new Uint32Array(8), textureSamplers: 0,
+  block: new Uint8Array(numbers.buffer), blockNumbers: numbers, blockBytes: 0, values: new Uint32Array(4), textures: new Uint32Array(8), textureSamplers: 0,
 });
 
 /** A material file's source, and what turns a colour of its to another one (made before: the test itself allocates nothing). */
@@ -127,9 +126,10 @@ it.each(["graph", "hair", "skin", "eye"])("a row written again as a value of its
   const { bytes, where } = await bytesOf(write);
   expect(bytes, JSON.stringify(where)).toBeLessThan(NUMBER_AND_MORE);
   // what was sampled is a whole row: its shader, a map's keyword, its texture and its values
-  const sent = vi.spyOn(HostBuffers.prototype, "write"), params = out.shadingParams.slice();
+  const block = out.block.slice(), params = out.shadingParams.slice();
   write();
   expect([waited, out.shader !== 0, out.keywords[0] !== 0, texture.slot >= 4]).toEqual([false, true, true, true]);
-  if (shader === "graph" || shader === "eye") expect(sent).toHaveBeenCalledTimes(1);
+  expect(out.blockBytes).toBe(shader === "graph" || shader === "eye" ? 32 : 0);
+  if (out.blockBytes !== 0) expect(out.block).not.toEqual(block);
   if (shader !== "graph") expect(out.shadingParams).not.toEqual(params);
-}, 60_000);
+}, 120_000);

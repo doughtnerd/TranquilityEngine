@@ -2791,10 +2791,11 @@ their names, so a content id must not take them.
 | texture slots | 5 flow | 5 specular, 6 curvature | 5 iris, 6 sclera |
 | `shading_params[0]` | primary shift, secondary shift, primary roughness, secondary roughness | shape distance r, g, b (mm), secondary roughness | iris radius (UV), iris depth (mm), pupil scale, cornea index of refraction |
 | `shading_params[1]` | transmission, rim tint r, g, b (linear) | lobe mix, translucency, diffuse shading power, 0 | limbal ring r, g, b (linear), its half width (iris radii) |
-| group 1, binding 9 | none | none | `MycoEyeValues`, 32 bytes: `shape: vec4f`, `ring: vec4f`, the two rows above |
+| values (section 16) | none | none | 32 bytes: `shape: vec4f`, `ring: vec4f`, the two rows above |
 
 The templates' `Material` does not declare `shading_params`, so the eye, whose geometry half reads the numbers, has
-them in its values block as well. The eye's block is a 256-byte slice of a host buffer of 64.
+them as values of its own as well: registered with it (owner `eye`, read as `plugin.eye.shape` and `plugin.eye.ring`),
+in the row's one block with its plugins'. Its maps are declared by its own text, each with its keyword.
 
 Without a map its keyword is off and its slot is not read. Hair's rows are always cutouts, and carry
 `SURFACE_FLAGS.HASHED_ALPHA` while the quality tier's anti-aliasing is TAA.
@@ -2856,15 +2857,17 @@ The hybrid never defines `HASHED`, and a set that only `HASHED` reaches is outsi
 the core's dialect (`shaderGraph/coreWgsl.ts`), places it in slots (`frame/graphPlacement.ts`), registers it and fills
 the row's own columns. No layout revision: everything goes through what sections 13 and 15 declare.
 
-**The id** is `9 + FNV-1a(model, keywords, code) mod (2^32 − 9)`: the content's, the same from session to session. Two
-files that compile to one code share an id; an edited graph takes another, and none is ever given back (256 a core).
-The owner is `graph_<id in hex>`.
+**The id** is `9 + FNV-1a(model, keywords, values, code) mod (2^32 − 9)`: the content's, the same from session to
+session. Two files that compile to one code share an id; an edited graph takes another, and none is ever given back (256
+a core). The owner is `myco_graph` for all of them (a material draws one).
 
-**The values' block** (group 1, binding 9): `struct MycoGraphValues`, declared by the graph's own code under the name
-`uniforms`: every number or vector property the code reads as an `f32`, `vec2f`, `vec3f` or `vec4f`, placed by WGSL's
-rules in the order its uniforms were made, a colour linear with its alpha as written. At most 1,024 bytes; none when the
-graph reads no property. The blocks are in host buffers of 65,536 bytes at offsets of 256, one a material source,
-rewritten in place. A plugin's block at the same binding must not be declared beside it.
+**Its values** are registered with it (section 16): every number or vector property the code reads as an `f32`,
+`vec2f`, `vec3f` or `vec4f`, placed by WGSL's rules from the block's first byte in the order its uniforms were made, a
+colour linear with its alpha as written. At most 1,024 bytes; none when the graph reads no property. The code reads
+`plugin.myco_graph.<name>`; a project's own WGSL (a Custom Function, a shader asset) goes on reading `uniforms.<Name>`,
+which the compiler rewrites, so a function of its own cannot call a parameter or a local `uniforms` and read a member of
+it, nor call one `plugin` and read a property where it is in scope. A row whose block the core has no buffer for draws
+the default surface until it has one.
 
 **Its textures** take the material's own slots from 4 in the order the code names them, at most six (4 to 9), so slots
 10 and 11 stay a draw's own. Their samplers are the image's import settings, in `textureSamplers`; id 0 binds white.
@@ -3056,8 +3059,12 @@ the core's life. So all the plugins of a core share 1,024 bytes and six slots; o
 **Who writes the bytes** (`materialRows.ts`, `materialBlocks.ts`): the material writer alone, one block of 1,024
 bytes a row that has values, carved out of shared uniform buffers of 64, 256, 1,024, … blocks. A resolver fills
 `MaterialColumns.block` and `blockBytes`; a layer of features (`registerMaterialFeatures`) names its `plugin` and
-fills it through `write(source, out)`: `out.set(name, value)`, `out.texture(name, texture, usage, sampler?)`. Where a
-material already has the plugin's place, the plugin is left off that material and the host says so by name.
+fills it through `write(source, out)`: `out.set(name, value)`, `out.texture(name, texture, usage, sampler?)`. The eye and
+every graph and shader asset declare their values so, and share the block with a plugin; their textures are still
+declared by their own text (a project's code names them), at the slots their rows take. Where a material already has the
+plugin's place (its values reach the plugin's first byte, it has a texture in, or declares, one of the plugin's slots),
+the plugin is left off that material and the host says so by name. A row whose block the core has no buffer for is said
+once by the material's path and waits for one, its values zero until then (a graph's row draws the default surface).
 `RenderHost.slots.register` refuses a contribution with either: on every material, nothing gives them values.
 
 ### The casters of a material with code of its own

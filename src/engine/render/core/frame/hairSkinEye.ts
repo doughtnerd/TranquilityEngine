@@ -12,7 +12,7 @@
  * | `shader` | {@link HAIR_SHADER} | {@link SKIN_SHADER} | {@link EYE_SHADER} |
  * | `shadingParams` 0 to 3 | primary shift, secondary shift, primary roughness, secondary roughness | shape distance r, g, b (mm: the profile's, or the inline scattering's), secondary roughness | iris radius (UV), iris depth (mm), pupil scale, cornea index of refraction |
  * | `shadingParams` 4 to 7 | transmission, rim tint r, g, b (linear) | lobe mix, translucency, diffuse shading power, 0 | limbal ring r, g, b (linear), its half width (iris radii) |
- * | `values` | none | none | the same eight numbers (`MycoEyeValues`): the template's `Material` does not carry `shading_params` |
+ * | `block` | none | none | the same eight numbers ({@link EYE_VALUES}): the template's `Material` does not carry `shading_params` |
  * | textures | 5 flow (data) | 5 specular, 6 curvature (data) | 5 iris, 6 sclera (colour) |
  * | `f0Factor` | an override's, or 1 | `specularIntensity`, or its diffusion profile's index of refraction | as skin |
  *
@@ -28,11 +28,11 @@
  * is written again when it arrives.
  *
  * **What moves {@link MaterialResolver.version}**, so that every row is written again: the tier starts or stops hashing;
- * a diffusion profile's file or a map's import settings a row was written from changed; a core got a new device, which
- * forgets the eyes' values. A steady frame compares two numbers.
+ * a diffusion profile's file or a map's import settings a row was written from changed. A steady frame compares two
+ * numbers.
  *
- * **The eyes' values** are slices of host buffers of the row's core (`coreBuffers`), {@link SLICE_BYTES} each, one a
- * material source, given back once the source is collected (the resolver port does not say when a row is freed).
+ * **The eyes' values** are registered with the eye's shader and written into the row's block, which the material rows
+ * keep on the core's device and share with the plugins laid over the material (`MaterialColumns.blockNumbers`).
  *
  * In a core frame drawn in a worker nothing registers (`shaderRegistry.ts` says so once): the three draw as lit.
  *
@@ -46,15 +46,13 @@ import { diffusionProfileFile, resolveDiffusionProfile } from "../../diffusionPr
 import { Graphics } from "../../Graphics";
 import { readAsset } from "../../materialResolution";
 import { SUBSURFACE_PROFILE_ROW_FLOATS, anonymousDiffusionProfile, iorF0, packDiffusionProfileRow, type DiffusionProfile } from "../../subsurface";
-import { MATERIAL_SAMPLER, MATERIAL_SAMPLER_BITS, STATUS_OK, SURFACE_FLAGS } from "../abi";
+import { MATERIAL_SAMPLER, MATERIAL_SAMPLER_BITS, SURFACE_FLAGS } from "../abi";
 import type { CoreHost } from "../CoreHost";
-import { coreBuffers } from "../coreBuffers";
-import { BUFFER_USAGE } from "../HostBuffers";
 import {
   EYE_CODE,
   EYE_IRIS_SLOT,
   EYE_SCLERA_SLOT,
-  EYE_VALUES_BYTES,
+  EYE_VALUES,
   HAIR_CODE,
   HAIR_FLOW_SLOT,
   SKIN_CODE,
@@ -65,6 +63,7 @@ import type { MaterialColumns, MaterialResolver, MaterialResolverTextures, Mater
 import { slotNumber } from "./materialValues";
 import { RowImages } from "./rowImages";
 import { shaderRegistry, type MaterialShader } from "./shaderRegistry";
+import { uniformLayout } from "./uniformBlock";
 
 /** The shaders' ids: the letters of their names, the same in every session (`layouts.md` section 15 lists them). */
 const HAIR_SHADER = 0x68616972;
@@ -75,12 +74,10 @@ const EYE_SHADER = 0x00657965;
 const HAIR_SKIN_EYE_SHADERS: Readonly<Record<"hair" | "skin" | "eye", MaterialShader>> = {
   hair: { id: HAIR_SHADER, name: "hair", owner: "hair", model: "hair", keywords: ["KW_FLOW_MAP"], code: HAIR_CODE },
   skin: { id: SKIN_SHADER, name: "skin", owner: "skin", model: "skin", keywords: ["KW_SPECULAR_MAP", "KW_CURVATURE_MAP"], code: SKIN_CODE },
-  eye: { id: EYE_SHADER, name: "eye", owner: "eye", model: "eye", keywords: ["KW_IRIS_MAP", "KW_SCLERA_MAP"], code: EYE_CODE },
+  eye: { id: EYE_SHADER, name: "eye", owner: "eye", model: "eye", keywords: ["KW_IRIS_MAP", "KW_SCLERA_MAP"], uniforms: EYE_VALUES, code: EYE_CODE },
 };
 
-/** A block's place in a buffer: a multiple of the device's uniform offset alignment. */
-const SLICE_BYTES = 256;
-const SLICES = 64;
+const EYE_VALUES_BYTES = uniformLayout(EYE_VALUES).bytes;
 
 /** Babylon's index of refraction (`PBRBaseMaterial.indexOfRefraction`), which the template's 0.04 stands for. */
 const BASE_IOR = 1.5;
@@ -118,88 +115,6 @@ function filesChanged(): boolean {
     break;
   }
   return changed;
-}
-
-// --- The eyes' values -------------------------------------------------------------------------------------------------
-
-/** One eye's values in a buffer of a core's. */
-interface Slice {
-  /** The buffer, and the slice's place in it. */
-  readonly buffer: number;
-  readonly offset: number;
-  /** The device the buffer is on (`EyeValues.device`): a slice of one before is dead. */
-  readonly device: number;
-  /** What it holds, and the bytes of that. */
-  readonly held: Float32Array;
-  readonly bytes: Uint8Array;
-}
-
-/** The eyes' values of one core. */
-class EyeValues {
-  private slices = new WeakMap<MaterialSource, Slice>();
-  private free: Slice[] = [];
-  /** Counts the core's devices: the buffers of one before went with it. */
-  private device = 0;
-  private readonly collected = new FinalizationRegistry<Slice>((slice) => {
-    if (slice.device === this.device) this.free.push(slice);
-  });
-
-  constructor(private readonly host: CoreHost) {
-    host.onDeviceAttached(() => {
-      this.device++;
-      this.slices = new WeakMap();
-      this.free = [];
-      version++;
-    });
-  }
-
-  /** `values` in `source`'s slice, its place set in `out` (`MaterialColumns.values`); false when the core has no room (or no device). */
-  put(source: MaterialSource, values: Float32Array, out: Uint32Array): boolean {
-    const buffers = coreBuffers(this.host);
-    let slice = this.slices.get(source);
-    if (slice === undefined) {
-      slice = this.free.pop() ?? this.more();
-      if (slice === undefined) return false;
-      slice.held.fill(NaN); // whatever it held was another eye's
-      this.slices.set(source, slice);
-      this.collected.register(source, slice);
-    }
-    const held = slice.held;
-    let moved = false;
-    for (let i = 0; i < held.length; i++) {
-      if (held[i] === values[i]) continue;
-      held[i] = values[i]!;
-      moved = true;
-    }
-    if (moved && buffers.write(slice.buffer, slice.offset, slice.bytes) !== STATUS_OK) {
-      held.fill(NaN); // sent again with the next write
-      return false;
-    }
-    out[0] = slice.buffer;
-    out[1] = slice.offset;
-    out[2] = EYE_VALUES_BYTES;
-    out[3] = 0;
-    return true;
-  }
-
-  /** A slice of a new buffer, whose others are free; undefined when the core gives none. */
-  private more(): Slice | undefined {
-    const buffer = coreBuffers(this.host).alloc(SLICE_BYTES * SLICES, BUFFER_USAGE.UNIFORM | BUFFER_USAGE.COPY_DST);
-    if (buffer === 0) return undefined;
-    for (let i = SLICES - 1; i >= 0; i--) {
-      const held = new Float32Array(EYE_VALUES_BYTES / 4);
-      this.free.push({ buffer, offset: i * SLICE_BYTES, device: this.device, held, bytes: new Uint8Array(held.buffer) });
-    }
-    return this.free.pop();
-  }
-}
-
-const eyeValues = new WeakMap<CoreHost, EyeValues>();
-
-function eyeValuesOf(host: CoreHost): EyeValues {
-  let values = eyeValues.get(host);
-  if (values === undefined) eyeValues.set(host, (values = new EyeValues(host)));
-  return values;
 }
 
 // --- The columns ------------------------------------------------------------------------------------------------------
@@ -377,9 +292,8 @@ export const hairSkinEyeResolver: MaterialResolver = {
       const specular = takeMap(s.specularMap, SKIN_SPECULAR_SLOT, "data", 0, tiled, out, textures);
       return takeMap(s.curvatureMap, SKIN_CURVATURE_SLOT, "data", 1, tiled, out, textures) || specular;
     }
-    // With no device yet the row is written again once there is one (`version`).
-    if (!eyeValuesOf(host).put(source, out.shadingParams, out.values) && host.deviceAttaches > 0)
-      warnOnce(`${source.path || "an eye material"}: the render core has no buffer left for the eye's values; it draws without its iris`);
+    out.blockNumbers.set(out.shadingParams);
+    out.blockBytes = EYE_VALUES_BYTES;
     // read at the mesh's own UV, whatever the tiling
     const iris = takeMap(s.irisTexture, EYE_IRIS_SLOT, "color", 0, false, out, textures);
     return takeMap(s.scleraTexture, EYE_SCLERA_SLOT, "color", 1, false, out, textures) || iris;

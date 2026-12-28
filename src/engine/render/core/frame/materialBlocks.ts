@@ -8,8 +8,10 @@
  * the owner compares `CoreHost.deviceAttaches`, calls {@link MaterialBlocks.reset} when it moved, and takes and writes
  * its blocks again. A block given back is used again before a new buffer is made; a buffer is freed by `dispose` only.
  *
- * Costs: a block taken, written or given back is a few comparisons and, for a write, one call with its bytes. Nothing
- * a frame.
+ * Costs: a block taken or given back is a few comparisons; a write compares its bytes with those the block holds and is
+ * one call when they differ. The page keeps a copy of each block's bytes for that and to hand the call, so a write makes
+ * no object (a view of its caller's bytes would be one a write); a block's first write, or one of another size, makes
+ * the copy. Nothing a frame.
  */
 import type { CoreBuffers } from "../coreBuffers";
 import { STATUS_OK } from "../abi";
@@ -33,6 +35,8 @@ export class MaterialBlocks {
   private readonly spare: number[] = [];
   /** The blocks handed out of the buffers so far, spare ones included. */
   private used = 0;
+  /** What the core's buffer holds of each block, by its number: exactly the bytes last written (undefined: none, or a write refused). */
+  private held: (Uint8Array | undefined)[] = [];
 
   constructor(private readonly buffers: CoreBuffers) {}
 
@@ -57,8 +61,9 @@ export class MaterialBlocks {
   }
 
   /**
-   * Writes the first `bytes` (a multiple of 4) of `data` into `block`, and where it is into `out` as a material row's
-   * `values` names it: the buffer, the block's offset, `bytes`, 0. False when the core refused the write.
+   * Writes the first `bytes` (a multiple of 4) of `data` into `block` unless it holds them, and where it is into `out`
+   * as a material row's `values` names it: the buffer, the block's offset, `bytes`, 0. False when the core refused the
+   * write. `data` is the caller's own to change once it is back.
    */
   write(block: number, data: Uint8Array, bytes: number, out: Uint32Array): boolean {
     const pages = this.pages;
@@ -67,7 +72,20 @@ export class MaterialBlocks {
     const page = pages[p];
     if (block === 0 || page === undefined) return false;
     const offset = (block - 1 - page.first) * MATERIAL_BLOCK_BYTES;
-    if (this.buffers.write(page.buffer, offset, data.subarray(0, bytes)) !== STATUS_OK) return false;
+    let held = this.held[block];
+    let same = held !== undefined && held.length === bytes;
+    if (!same) held = this.held[block] = new Uint8Array(bytes);
+    const kept = held!;
+    for (let i = 0; i < bytes; i++) {
+      const byte = data[i]!;
+      if (kept[i] === byte) continue;
+      kept[i] = byte;
+      same = false;
+    }
+    if (!same && this.buffers.write(page.buffer, offset, kept) !== STATUS_OK) {
+      this.held[block] = undefined; // sent again with the next write
+      return false;
+    }
     out[0] = page.buffer;
     out[1] = offset;
     out[2] = bytes;
@@ -78,6 +96,7 @@ export class MaterialBlocks {
   /** The buffers are gone with their device: every block is nobody's. */
   reset(): void {
     this.pages = [];
+    this.held = [];
     this.spare.length = 0;
     this.used = 0;
   }

@@ -476,7 +476,7 @@ describe("the core frame's hair, skin and eye materials (task D18′)", () => {
     const frames = await start();
     frames(3);
     expect([columns(eye).shader, columns(eye).values]).toEqual([EYE_SHADER, [0, 0, 0, 0]]); // zeroes: no iris, no ring
-    expect(said()).toEqual([LIGHTS, "[myco] m/eye.material.json: the render core has no buffer left for the eye's values; it draws without its iris"]);
+    expect(said()).toEqual([LIGHTS, "[myco] m/eye.material.json: the render core has no buffer left for its own values; they read zero until there is one"]);
   });
 
   it("shares an eye with a plugin that has values of its own, and says by name a texture slot the two both want", async () => {
@@ -585,6 +585,7 @@ describe("the three models' shaders", () => {
       const text = [
         `shader ${shader.id} ${shader.model}`,
         `keywords ${shader.keywords!.join(" ")}`,
+        ["values", ...(shader.uniforms ?? []).map((u) => `${u.name}:${u.type}`)].join(" "),
         ...shader.code.map((c) => `//@@ ${c.slot}\n${c.wgsl}`),
       ].join("\n");
       await expect(`${text}\n`).toMatchFileSnapshot(`../../../../../native/render/testdata/shaders/hair-skin-eye/${shader.name}.txt`);

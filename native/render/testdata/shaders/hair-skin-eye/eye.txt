@@ -1,12 +1,8 @@
 shader 6650213 eye
 keywords KW_IRIS_MAP KW_SCLERA_MAP
+values shape:vec4f ring:vec4f
 //@@ fragment.definitions
 #if defined(TEMPLATE_GEOMETRY) || defined(TEMPLATE_COLOUR)
-struct MycoEyeValues {
-  shape: vec4f,
-  ring: vec4f,
-}
-@group(1) @binding(9) var<uniform> mycoEyeValues: MycoEyeValues;
 #ifdef KW_IRIS_MAP
 @group(1) @binding(12) var mycoEyeIrisMap: texture_2d<f32>;
 @group(1) @binding(13) var mycoEyeIrisMapSampler: sampler;
@@ -112,7 +108,7 @@ vertex.own1 = vec4f(vertex.normal, 0.0);
 #if defined(TEMPLATE_GEOMETRY) || defined(TEMPLATE_COLOUR)
 #ifdef NORMAL
 let eye_uv = surface.own0.xy;
-mycoEyeResolve(eye_uv, normalize(surface.own1.xyz), surface.view_dir, dpdx(surface.pos_w), dpdy(surface.pos_w), dpdx(eye_uv), dpdy(eye_uv), mycoEyeValues.shape, mycoEyeValues.ring.w);
+mycoEyeResolve(eye_uv, normalize(surface.own1.xyz), surface.view_dir, dpdx(surface.pos_w), dpdy(surface.pos_w), dpdx(eye_uv), dpdy(eye_uv), plugin.eye.shape, plugin.eye.ring.w);
 #endif
 #endif
 //@@ albedoBlock
@@ -125,5 +121,5 @@ var eye_sclera = vec3f(1.0);
 #ifdef KW_SCLERA_MAP
 eye_sclera = textureSample(mycoEyeScleraMap, mycoEyeScleraMapSampler, surface.own0.xy).rgb;
 #endif
-surface.albedo = mix(surface.albedo * mix(eye_sclera, eye_iris, mycoEyeMask), mycoEyeValues.ring.rgb, mycoEyeRing);
+surface.albedo = mix(surface.albedo * mix(eye_sclera, eye_iris, mycoEyeMask), plugin.eye.ring.rgb, mycoEyeRing);
 #endif
