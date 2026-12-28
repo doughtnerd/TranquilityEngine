@@ -604,7 +604,7 @@ export class CoreMeshRows {
     const sources = e.sources, keys = e.keys;
     // What it occludes with, declared before `frame_begin` sizes the arena, so its rows name it this frame (B25).
     if (sources) {
-      const o = rendererOccluder(e.renderer.materials, e.renderer.material, sources);
+      const o = rendererOccluder(e.renderer.materials, e.renderer.material, sources, e.renderer.mesh);
       this.occluders.occluder(e, o.geometries, o.local, o.opaque);
     }
     const n = Math.min(drawableRows(sources), keys.length);

@@ -121,9 +121,10 @@ const parts = new WeakMap<ModelMesh, Map<string, OccluderGeometry | null>>();
 
 /**
  * What `mesh` occludes with when only the surfaces marked in `opaque` (by `materialIndex`) hide what is behind them:
- * their triangles of the mesh itself, at most {@link SELF_OCCLUDER_TRIANGLES}, else null. Never a cut of its import
- * stand-in, whose triangles may span surfaces and are only proven to stay within the whole mesh. Cached per mesh and
- * choice.
+ * their triangles of the mesh itself. Of more than {@link SELF_OCCLUDER_TRIANGLES}, the largest that many (any of a
+ * mesh's own triangles hide only what the mesh hides), or null when those are less than half of the opaque area: a
+ * sieve costs the budget and hides next to nothing. Never a cut of its import stand-in, whose triangles may span
+ * surfaces and are only proven to stay within the whole mesh. Cached per mesh and choice.
  */
 function opaquePart(mesh: ModelMesh, opaque: readonly boolean[]): OccluderGeometry | null {
   let made = parts.get(mesh);
@@ -135,18 +136,39 @@ function opaquePart(mesh: ModelMesh, opaque: readonly boolean[]): OccluderGeomet
   const data = mesh.data;
   let count = 0;
   for (const s of data?.groups ?? []) if (opaque[s.materialIndex]) count += s.count;
-  if (data && count > 0 && count / 3 <= SELF_OCCLUDER_TRIANGLES) {
-    const indices = new Uint32Array(count);
+  if (data && count > 0) {
+    let indices: Uint32Array | null = new Uint32Array(count);
     let n = 0;
     for (const s of data.groups) {
       if (!opaque[s.materialIndex]) continue;
       indices.set(data.indices.subarray(s.start, s.start + s.count), n);
       n += s.count;
     }
-    g = { positions: data.positions, indices, errors: new Float32Array(count / 3), neighbors: edgeNeighbors(indices), diagonal: 0 };
+    if (count / 3 > SELF_OCCLUDER_TRIANGLES) indices = largest(data.positions, indices, SELF_OCCLUDER_TRIANGLES);
+    if (indices) g = { positions: data.positions, indices, errors: new Float32Array(indices.length / 3), neighbors: edgeNeighbors(indices), diagonal: 0 };
   }
   made.set(key, g);
   return g;
+}
+
+/** The `most` largest triangles of `indices`, in their order; null when they are less than half of its area. */
+function largest(positions: ArrayLike<number>, indices: Uint32Array, most: number): Uint32Array | null {
+  const count = Math.floor(indices.length / 3), areas = new Float64Array(count);
+  let all = 0;
+  for (let t = 0; t < count; t++) {
+    const a = indices[t * 3]! * 3, b = indices[t * 3 + 1]! * 3, c = indices[t * 3 + 2]! * 3;
+    const ux = positions[b]! - positions[a]!, uy = positions[b + 1]! - positions[a + 1]!, uz = positions[b + 2]! - positions[a + 2]!;
+    const vx = positions[c]! - positions[a]!, vy = positions[c + 1]! - positions[a + 1]!, vz = positions[c + 2]! - positions[a + 2]!;
+    all += areas[t] = Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx) / 2;
+  }
+  const taken = Array.from(areas.keys()).sort((a, b) => areas[b]! - areas[a]! || a - b).slice(0, most).sort((a, b) => a - b);
+  const out = new Uint32Array(taken.length * 3);
+  let area = 0;
+  taken.forEach((t, i) => {
+    area += areas[t]!;
+    out.set(indices.subarray(t * 3, t * 3 + 3), i * 3);
+  });
+  return area > 0 && area * 2 >= all ? out : null;
 }
 
 /** What a renderer's meshes occlude with, by its materials ({@link occluderParts}). */

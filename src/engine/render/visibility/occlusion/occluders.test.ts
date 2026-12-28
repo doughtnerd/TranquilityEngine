@@ -162,6 +162,30 @@ describe("what a renderer of several materials occludes with (C1)", () => {
     ]);
   });
 
+  it("occludes with the 512 largest opaque triangles of a mixed mesh of more, when they are most of it (C1's limit)", () => {
+    sources();
+    // `count` triangles of the wall's surface, their sizes given, then one of the window's
+    const wallOf = (count: number, size: (i: number) => number): ModelMesh => {
+      const positions = new Float32Array((count + 1) * 9);
+      for (let i = 0; i <= count; i++) positions.set([i, 0, 0, i + size(i), 0, 0, i, size(i), 0], i * 9);
+      const indices = new Uint32Array((count + 1) * 3).map((_, i) => i);
+      const groups = [{ start: 0, count: count * 3, materialIndex: 0 }, { start: count * 3, count: 3, materialIndex: 1 }];
+      return walled({ data: { positions, indices, groups } });
+    };
+    // 1,000 triangles, every third large: 334 large ones and the first 178 of the small, in the mesh's order
+    const large = (i: number): boolean => i % 3 === 0;
+    const mesh = wallOf(1000, (i) => (large(i) ? 1 : 0.01));
+    const front = rendererOccluder([WALL, WINDOW], "", [mesh]), taken = drawn(front).filter((_, i) => i % 3 === 0).map((v) => v / 3);
+    expect(taken).toHaveLength(512);
+    expect(taken.filter(large)).toHaveLength(334);
+    expect(taken).toEqual([...taken].sort((a, b) => a - b));
+    expect(taken.every((t) => t < 1000), "none of the window's").toBe(true);
+    expect(front.geometries[0]!.errors).toHaveLength(512);
+    expect(front.geometries[0]!.neighbors).toHaveLength(512 * 3);
+    // 2,000 alike: the best 512 are a quarter of the wall, a sieve that hides next to nothing for its cost
+    expect(drawn(rendererOccluder([WALL, WINDOW], "", [wallOf(2000, () => 1)]))).toEqual([]);
+  });
+
   it("never cuts an import stand-in up (it may span the window), nor takes more than 512 of the mesh's own triangles", () => {
     sources();
     const indices = new Uint32Array([0, 1, 2]);
@@ -171,7 +195,8 @@ describe("what a renderer of several materials occludes with (C1)", () => {
     expect(drawn(rendererOccluder([WALL, WINDOW], "", [stood]))).toEqual([0, 1, 2, 0, 2, 3]);
     const many = new Uint32Array(513 * 3 + 3).map((_, i) => i % 3);
     const data = { ...walled().data, indices: many, groups: [{ start: 0, count: 513 * 3, materialIndex: 0 }, { start: 513 * 3, count: 3, materialIndex: 1 }] };
-    expect(drawn(rendererOccluder([WALL, WINDOW], "", [walled({ data })]))).toEqual([]);
+    // (513 alike: 512 of them, where the rule used to give none; C1's limit)
+    expect(drawn(rendererOccluder([WALL, WINDOW], "", [walled({ data })]))).toHaveLength(512 * 3);
   });
 });
 
