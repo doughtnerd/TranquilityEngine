@@ -2,7 +2,7 @@
 //! texture of its own (the register's X9): the host's own code for each (the goldens `hairSkinEye.test.ts` and
 //! `graphPlacement.test.ts` hold) and the plugin's compose into one module with the one block at binding 9, the
 //! shader's values from its first byte and the plugin's at its end. Naga takes each text in the four templates, for a
-//! mesh, a crowd's agents and, where the shader has no vertex code (which they do not run), the clusters.
+//! mesh, each tier of a crowd and the clusters, whose own statements stand around the shader's vertex code.
 
 mod common;
 
@@ -90,20 +90,24 @@ fn chunk(parts: &[&str]) -> &'static str {
 const VERTEX_INPUTS: &str = "    @builtin(vertex_index) kind_vertex_index: u32,\n";
 const VARYINGS: &str = "    // (no varying more; `kind_varyings` rewrites the template's)\n";
 
-/// A crowd's skinned tier, as render-core's `crowds::kernels` joins its parts.
-fn crowd() -> Hooks {
+const SKINNED: &str = include_str!("../../../shaders/kinds/crowd_skinned.wgsl");
+const ANIMATED: &str = include_str!("../../../shaders/kinds/crowd_animated.wgsl");
+const CARDS: &str = include_str!("../../../shaders/kinds/crowd_cards.wgsl");
+
+/// A crowd's tier, whose vertex is `tier`'s, as render-core's `crowds::kernels` joins its parts.
+fn crowd(tier: &str) -> Hooks {
     const RECORDS: &str = include_str!("../../../shaders/kinds/crowd_records.wgsl");
     const PULL: &str = include_str!("../../../shaders/kinds/crowd_pull.wgsl");
-    const SKINNED: &str = include_str!("../../../shaders/kinds/crowd_skinned.wgsl");
     const SLOTS: &str = include_str!("../../../shaders/kinds/crowd_slots.wgsl");
     const SCENE: &str = include_str!("../../../shaders/kinds/crowd_scene.wgsl");
     const CAST: &str = include_str!("../../../shaders/kinds/crowd_caster.wgsl");
     Hooks::NONE
         .with(Hook::VertexInputs, VERTEX_INPUTS)
-        .with(Hook::Vertex, chunk(&[RECORDS, PULL, SKINNED, SLOTS, SCENE]))
+        .with(Hook::Vertex, chunk(&[RECORDS, PULL, tier, SLOTS, SCENE]))
         .with(Hook::Varyings, VARYINGS)
-        .with(Hook::CasterVertex, chunk(&[RECORDS, PULL, SKINNED, SLOTS, CAST]))
+        .with(Hook::CasterVertex, chunk(&[RECORDS, PULL, tier, SLOTS, CAST]))
         .around_vertex_code(SlotFrame {
+            position: "crowd_slots_position(vertex);",
             world: "crowd_slots_world(vertex);",
             previous: "crowd_slots_previous(vertex);",
             end: "crowd_slots_end(vertex);",
@@ -113,13 +117,20 @@ fn crowd() -> Hooks {
 /// The clusters, as render-core's `clusters::kernels` joins their parts.
 fn clusters() -> Hooks {
     const PULL: &str = include_str!("../../../shaders/kinds/clusters_pull.wgsl");
+    const SLOTS: &str = include_str!("../../../shaders/kinds/clusters_slots.wgsl");
     const SCENE: &str = include_str!("../../../shaders/kinds/clusters_scene.wgsl");
     const CAST: &str = include_str!("../../../shaders/kinds/clusters_caster.wgsl");
     Hooks::NONE
         .with(Hook::VertexInputs, VERTEX_INPUTS)
-        .with(Hook::Vertex, chunk(&[PULL, SCENE]))
+        .with(Hook::Vertex, chunk(&[PULL, SLOTS, SCENE]))
         .with(Hook::Varyings, VARYINGS)
-        .with(Hook::CasterVertex, chunk(&[PULL, CAST]))
+        .with(Hook::CasterVertex, chunk(&[PULL, SLOTS, CAST]))
+        .around_vertex_code(SlotFrame {
+            position: "cluster_slots_position(vertex);",
+            world: "cluster_slots_world(vertex);",
+            previous: "cluster_slots_previous(vertex);",
+            end: "cluster_slots_end(vertex);",
+        })
 }
 
 /// The members of the block at group 1, binding 9, each with its byte, and the struct's bytes.
@@ -139,13 +150,18 @@ fn block(module: &naga::Module) -> (Vec<(String, u32)>, u32) {
 
 #[test]
 fn an_eye_and_a_graph_have_one_block_with_a_plugins_on_a_mesh_a_crowd_and_the_clusters() {
-    let every = [("mesh", Hooks::NONE), ("crowd", crowd())];
-    let fixed = [("mesh", Hooks::NONE), ("crowd", crowd()), ("clusters", clusters())];
-    for (name, owner, model, (values, code), kinds) in [
-        ("eye", "eye", ShadingModel::Eye, eye(), &every[..]),
-        ("graph", "myco_graph", ShadingModel::Default, graph(GRAPH), &every[..]),
-        ("asset", "myco_graph", ShadingModel::Default, graph(ASSET), &every[..]),
-        ("surface graph", "myco_graph", ShadingModel::Default, graph(SURFACE), &fixed[..]),
+    let kinds = [
+        ("mesh", Hooks::NONE),
+        ("crowd's skinned tier", crowd(SKINNED)),
+        ("crowd's animated tier", crowd(ANIMATED)),
+        ("crowd's cards", crowd(CARDS)),
+        ("clusters", clusters()),
+    ];
+    for (name, owner, model, (values, code)) in [
+        ("eye", "eye", ShadingModel::Eye, eye()),
+        ("graph", "myco_graph", ShadingModel::Default, graph(GRAPH)),
+        ("asset", "myco_graph", ShadingModel::Default, graph(ASSET)),
+        ("surface graph", "myco_graph", ShadingModel::Default, graph(SURFACE)),
     ] {
         let fields: Vec<Field<'_>> = values.iter().map(|(name, ty)| Field { name, ty: *ty }).collect();
         assert!(!fields.is_empty(), "{name} has values");
@@ -162,7 +178,7 @@ fn an_eye_and_a_graph_have_one_block_with_a_plugins_on_a_mesh_a_crowd_and_the_cl
         };
         let mut key = ShaderKey::new(ID);
         key.features[WORD_FEATURES] = 1;
-        for (kind, hooks) in kinds {
+        for (kind, hooks) in &kinds {
             for (template, defines) in templates() {
                 let label = format!("{name} on a {kind} in {}", template.name);
                 let text = shaders
