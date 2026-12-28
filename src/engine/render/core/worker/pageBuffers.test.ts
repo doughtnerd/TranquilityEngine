@@ -21,6 +21,8 @@ import { WORKER_PROTOCOL, type FromWorker } from "./protocol";
 import { WorkerCore } from "./WorkerCore";
 
 const RW = BUFFER_USAGE.COPY_SRC | BUFFER_USAGE.COPY_DST;
+/** A usage the core gives no buffer of a host's: one is refused for good, whatever the device has room for. */
+const MAP_READ = 1;
 
 /**
  * A worker clock whose animation frames run when the test says, with no GPU to wait for (the null device). It allocates
@@ -94,7 +96,9 @@ async function pageAndWorker() {
   const clock = new StepClock();
   let answers: ArrayBuffer | null = null;
   let answered = 0, failed = 0;
-  let refused: readonly number[] | null = null;
+  let refused: readonly number[] | null = null, never: readonly number[] | null = null;
+  /** The usage every buffer reaches the worker with (0: its own), for one its device can make of none. */
+  const wire = { usage: 0 };
   // allocates nothing itself (V8 counts what an inlined callee allocates as its caller's): no `expect` in here
   const core = new WorkerCore((m: FromWorker) => {
     if (m.type !== "framed") return;
@@ -103,8 +107,9 @@ async function pageAndWorker() {
     answers = m.answers?.buffer ?? null;
     if (m.spares) port.handedBack(m.spares);
     if (m.readbacks) port.received(m.readbacks);
-    if (m.refusedBuffers) port.refused(m.refusedBuffers);
+    port.refused(m.refusedBuffers, m.impossibleBuffers);
     refused = m.refusedBuffers;
+    never = m.impossibleBuffers;
   }, clock);
   workers.push(core);
   await core.handle({ type: "start", protocol: WORKER_PROTOCOL, device: "null" });
@@ -117,12 +122,13 @@ async function pageAndWorker() {
     const summary = page.frame(clockOf);
     const packet = packets.collect(page, summary)!;
     const taken = uploads.take();
+    if (wire.usage !== 0 && taken?.uploads) for (const u of taken.uploads) if (u.kind === "buffer") (u as { usage: number }).usage = wire.usage;
     void core.handle({ type: "frame", id: n, buffer: packet.buffer, length: packet.length, width: 64, height: 64, uploads: taken?.uploads ?? null, answers, spares: taken?.spares ?? null });
     answers = null;
     clock.vsync();
   };
   afterChecks.push(() => expect(failed, "frames the worker's core did not draw").toBe(0));
-  return { page, frame, uploads, answeredCount: () => answered, refused: () => [...(refused ?? [])] };
+  return { page, frame, uploads, answeredCount: () => answered, refused: () => [...(refused ?? [])], never: () => [...(never ?? [])], wire };
 }
 
 describe("a mesh's geometry freed on the page (W12a)", () => {
@@ -317,6 +323,56 @@ describe("the host's buffers through the worker (W12a)", { timeout: 120_000 }, (
       for (let i = 0; i < 400; i++) one();
       expect(await steadyAllocations(/render\/core\/worker\/(pageBuffers|pageUploads|reuse|workerBuffers|WorkerCore|workerAssets)\.ts/, one, { frames: 200, tries: 40 })).toEqual([]);
       expect(refused()).toEqual([handle]);
+    }, 120_000);
+  });
+
+  describe("a buffer the worker's device can never make (FX29, Q38)", () => {
+    it("is not tried again, keeps no byte of its writes, is said once as it is, and is let go of when freed", async () => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const alloc = vi.spyOn(HostBuffers.prototype, "alloc");
+      try {
+        const { page, frame, refused, never, wire } = await pageAndWorker();
+        const buffers = coreBuffers(page), data = new Uint8Array(256);
+        const spares = vi.spyOn(buffers as PageBuffers, "handedBack");
+        let handle = 0;
+        frame(() => {
+          handle = buffers.alloc(256, RW);
+          buffers.write(handle, 0, data);
+          wire.usage = MAP_READ;
+        });
+        expect([refused(), never()]).toEqual([[], [handle]]);
+        for (let n = 0; n < 5; n++) frame(() => void buffers.write(handle, 0, data));
+        expect(alloc.mock.calls.length, "asked once").toBe(1);
+        // each write's bytes come back with their frame: none is kept there
+        expect(spares.mock.calls.map(([list]) => list.map((b) => b.byteLength))).toEqual(Array.from({ length: 6 }, () => [256]));
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(warn.mock.calls[0]![0]).toMatch(/can never make a buffer of 1 KiB/);
+        frame(() => void buffers.free(handle));
+        expect(never()).toEqual([]);
+        wire.usage = 0;
+        const next = buffers.alloc(256, RW);
+        frame(() => undefined);
+        expect([refused(), never(), alloc.mock.results.at(-1)!.value !== 0, next !== handle]).toEqual([[], [], true, true]);
+      } finally {
+        vi.restoreAllMocks();
+      }
+    });
+
+    it("written each frame, it allocates nothing in a steady one", async () => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        const { page, frame, never, wire } = await pageAndWorker();
+        const buffers = coreBuffers(page);
+        const handle = buffers.alloc(256, RW), data = new Uint8Array(256);
+        wire.usage = MAP_READ;
+        const use = (): void => void buffers.write(handle, 0, data);
+        const one = (): void => frame(use);
+        for (let i = 0; i < 400; i++) one();
+        expect(await steadyAllocations(/render\/core\/worker\/(pageBuffers|pageUploads|reuse|workerBuffers|WorkerCore|workerAssets)\.ts/, one, { frames: 200, tries: 40 })).toEqual([]);
+        expect(never()).toEqual([handle]);
+      } finally {
+        warn.mockRestore();
+      }
     }, 120_000);
   });
 

@@ -387,10 +387,11 @@ export class PageFrame {
 
   /**
    * Whether a row writer waits for the worker and needs a frame of the page to go on: for a mesh taken or on its way, or
-   * for pipelines (`pageMeshes.ts`, `pagePipelines.ts`). Asked after each answer; no refused mesh counts of itself.
+   * for pipelines (`pageMeshes.ts`, `pagePipelines.ts`); or whether the worker's core has no room yet for a buffer, which
+   * it tries again in a frame (`pageBuffers.ts`). Asked after each answer; no refused mesh counts of itself.
    */
   waiting(): boolean {
-    return this.meshes.waits() || this.pipelines.waiting();
+    return this.meshes.waits() || this.pipelines.waiting() || this.buffers?.waits() === true;
   }
 
   /** The worker drew `frame` message `id` (its `execute_frame` answered well), `pending` pipelines still to be made after it. */
@@ -470,9 +471,9 @@ export class PageFrame {
     if (readbacks) buffers.received(readbacks);
   }
 
-  /** The numbers of the buffers the worker's core refuses as of an answer: said on the console (`pageBuffers.ts`). */
-  buffersRefused(refused: readonly number[]): void {
-    this.buffers?.refused(refused);
+  /** The numbers of the buffers the worker's core refuses as of an answer, for now and for good: said on the console (`pageBuffers.ts`). */
+  buffersRefused(refused: readonly number[] | null, impossible: readonly number[] | null): void {
+    this.buffers?.refused(refused, impossible);
   }
 
   release(c: Component): void {

@@ -55,7 +55,10 @@ fn without_a_device_no_buffer_is_made_and_nothing_is_asked() {
 #[cfg(feature = "null-device")]
 mod on_the_null_device {
     use super::*;
-    use render_wasm::{HOST_BUFFERS, HOST_BUFFER_BYTES_MOST, HOST_CHANNEL, READBACK_HEADER_BYTES};
+    use render_wasm::{
+        BUFFER_REFUSED_FOR_GOOD, HOST_BUFFERS, HOST_BUFFER_BYTES_MOST, HOST_CHANNEL,
+        READBACK_HEADER_BYTES,
+    };
 
     const STORAGE: u32 = 0x0080;
 
@@ -81,15 +84,18 @@ mod on_the_null_device {
             (64, 0),                                // no usage
             (64, COPY_SRC | 0x0001),                // a map bit: the device maps its own buffers only
         ] {
+            // for good (FX29, Q38): no device can make it, however often it is asked
             assert_eq!(
                 render_wasm::buffer_alloc(bytes, usage),
-                0,
+                BUFFER_REFUSED_FOR_GOOD,
                 "{bytes} bytes, usage {usage:#x}"
             );
         }
+        // the answer is no handle: nothing takes it for a buffer
+        let bad = Status::BadArgument.code();
+        assert_eq!(render_wasm::buffer_free(BUFFER_REFUSED_FOR_GOOD), bad);
         // a write with no bytes is inside the buffer; one outside, off a boundary, or with a null address is not
         assert_eq!(render_wasm::buffer_write(buffer, 60, 0, 0), Status::Ok.code());
-        let bad = Status::BadArgument.code();
         assert_eq!(render_wasm::buffer_write(buffer, 68, 0, 0), bad);
         assert_eq!(render_wasm::buffer_write(buffer, 2, 0, 0), bad);
         assert_eq!(render_wasm::buffer_write(buffer, 0, 0, 16), bad);

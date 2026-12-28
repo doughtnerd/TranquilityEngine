@@ -105,6 +105,7 @@ function blankAnswer(): Answer {
     spares: null,
     refusedMeshes: null,
     refusedBuffers: null,
+    impossibleBuffers: null,
   };
 }
 
@@ -495,8 +496,9 @@ export class WorkerCore {
     a.spares = this.bufferAnswer.spares;
     this.assets.refusedMeshes(slot.refused);
     a.refusedMeshes = slot.refused.posted();
-    this.buffers.refusedBuffers(slot.refusedBuffers);
+    this.buffers.refusedBuffers(slot.refusedBuffers, slot.impossibleBuffers);
     a.refusedBuffers = slot.refusedBuffers.posted();
+    a.impossibleBuffers = slot.impossibleBuffers.posted();
     // What it transfers: the packet's buffer, the answers' when it has one, each readback's and each spare's.
     const transfer = slot.transfer;
     transfer.clear();
@@ -521,6 +523,7 @@ export class WorkerCore {
     answers: { buffer: new ArrayBuffer(0), planned: false, drawables: 0, groups: 0 } as Mutable<FrameAnswers>,
     refused: new ReusedList<number>(),
     refusedBuffers: new ReusedList<number>(),
+    impossibleBuffers: new ReusedList<number>(),
     transfer: new ReusedList<Transferable>(),
     list: [] as Transferable[],
   }));

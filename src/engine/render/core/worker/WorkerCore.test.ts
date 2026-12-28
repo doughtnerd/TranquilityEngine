@@ -121,8 +121,8 @@ describe("the core frame in a worker: the worker's half (W1)", () => {
   });
 
   it("refuses a page that speaks another protocol, before making anything", async () => {
-    // 10: `framed`'s `refusedBuffers` (FX28). A page built before speaks 9.
-    expect(WORKER_PROTOCOL).toBe(10);
+    // 11: `framed`'s `impossibleBuffers` (FX29). A page built before speaks 10.
+    expect(WORKER_PROTOCOL).toBe(11);
     const w = worker();
     await w.send({ type: "start", protocol: WORKER_PROTOCOL + 1, device: "null" });
     expect(w.said).toEqual([{ type: "failed", stage: "start", reason: `the page speaks protocol ${WORKER_PROTOCOL + 1} and this worker ${WORKER_PROTOCOL}` }]);

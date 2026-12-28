@@ -15,7 +15,8 @@
  *   core refuses (`render-wasm`'s `exports/buffers.rs`), 64 buffers live, more than 16 MiB read back. **What only the
  *   worker's core can refuse** answers yes here, at the call. For want of room, a buffer or a write of one: the worker
  *   keeps it and tries it again each frame, so a caller has nothing to do again, and what names the buffer draws nothing
- *   until it is whole; it is said on the console once a buffer ({@link PageBuffers.refused}). All 16 readback slots on
+ *   until it is whole; it is said on the console once a buffer ({@link PageBuffers.refused}). A buffer
+ *   the device can never make is said so, once, and what names it draws nothing on that device. All 16 readback slots on
  *   their way: a readback never answered, dropped, never late, as a readback the core drops.
  * - **When the bytes come:** a readback is asked after the frame that carries it is drawn in the worker, answered a
  *   later frame there, and arrives with that frame's `framed`: the page's 2 to 4 frames, plus the one or two frames
@@ -50,14 +51,17 @@ const EMPTY = new ArrayBuffer(0);
 interface Shape {
   readonly size: number;
   readonly usage: number;
-  /** It was said that the worker's core refused it. */
+  /** It was said that the worker's core refused it: for now, for good. */
   said: boolean;
+  saidNever: boolean;
 }
 
 /** See the file's header. One a page half. */
 export class PageBuffers implements CoreBuffers {
   private readonly live = new Map<number, Shape>();
   private next = 1;
+  /** See {@link waits}. */
+  private awaited = false;
   /** The host's attach count the live numbers are of. */
   private attaches: number;
   /** Write buffers the worker handed back, by length. */
@@ -83,7 +87,7 @@ export class PageBuffers implements CoreBuffers {
     if (!sized || usage === 0 || (usage & ~USAGE_MASK) !== 0 || this.live.size >= HOST_BUFFERS) return 0;
     const buffer = this.next;
     this.next = this.next >= 0x7fff_ffff ? 1 : this.next + 1;
-    this.live.set(buffer, { size: bytes, usage, said: false });
+    this.live.set(buffer, { size: bytes, usage, said: false, saidNever: false });
     this.outbox.buffer(buffer, bytes, usage, 0, null);
     return buffer;
   }
@@ -155,15 +159,33 @@ export class PageBuffers implements CoreBuffers {
     }
   }
 
-  /** The surface's: the buffers the worker's core refuses as of an answer (`protocol.ts`' `refusedBuffers`), each said once. */
-  refused(numbers: readonly number[]): void {
+  /**
+   * The surface's: the buffers the worker's core refuses as of an answer (`protocol.ts`' `refusedBuffers`, for now, and
+   * `impossibleBuffers`, for good; null: none), each said once a reason.
+   */
+  refused(now: readonly number[] | null, never: readonly number[] | null): void {
     this.follow();
-    for (let i = 0; i < numbers.length; i++) {
-      const shape = this.live.get(numbers[i]!);
-      if (!shape || shape.said) continue; // freed since, or of a core before
+    this.awaited = false;
+    if (never) for (let i = 0; i < never.length; i++) {
+      const shape = this.live.get(never[i]!);
+      if (!shape || shape.saidNever) continue; // freed since, or of a core before
+      shape.saidNever = true;
+      console.warn(`[myco] the GPU device of the render core's worker can never make a buffer of ${Math.ceil(shape.size / 1024)} KiB (its size or its use is past what the device takes): what is drawn from it (a crowd's bakes, a material's own values) is not drawn on this device. Said once a buffer.`);
+    }
+    if (now) for (let i = 0; i < now.length; i++) {
+      const shape = this.live.get(now[i]!);
+      if (!shape) continue;
+      this.awaited = true;
+      if (shape.said) continue;
       shape.said = true;
       console.warn(`[myco] the render core has no room in its worker for a buffer of ${Math.ceil(shape.size / 1024)} KiB, or for what is written into it: what is drawn from it (a crowd's bakes, a material's own values) waits until it has. Said once a buffer.`);
     }
+  }
+
+  /** Whether the worker's core had no room yet for a buffer of the page's as of its last answer: it tries again in a frame. */
+  waits(): boolean {
+    this.follow();
+    return this.awaited;
   }
 
   /** The surface's: buffers of the page's writes, written into the worker's core and handed back. */
@@ -180,6 +202,7 @@ export class PageBuffers implements CoreBuffers {
     if (attaches === this.attaches) return;
     this.attaches = attaches;
     this.live.clear();
+    this.awaited = false;
     this.outbox.buffersGone();
     const inbox = this.inbox;
     for (let i = 0; i < inbox.length; i++) {

@@ -3487,12 +3487,23 @@ again, that one's too, and none counts as sent until the new core took it (D36):
 waiting for its pipelines waits for its meshes again.
 **A frame is owed while something waits** (Q28): the row writers ask in a frame only, so on a World that builds none (a
 paused game drawn again after an edit) the surface asks for one after each answer, while a mesh waits for its answer or
-its writer, or a mark for its pipelines (`PageFrame.waiting`). A refused mesh alone asks for none.
+its writer, or a mark for its pipelines (`PageFrame.waiting`). A refused mesh alone asks for none; a buffer the worker's core has no room for yet (below) does.
+**Frames owed end** (Q35, Q39): of its own the surface asks for at most 120 in a row (two seconds at 60 Hz, twice the 60
+a static cell waits for a refused mesh), whether the worker drops them, does not run them, answers a failing status or
+goes on waiting; a pipeline still being made begins the count again, as each ends made or failed. A device lost within
+ten seconds of a frame is owed a frame on its replacement three times in a row. Then the surface stops, says so once a
+reason, and tries again with the World's next frame of its own, a resize or a new worker (`worker/owedFrames.ts`). A
+mark is not settled by a frame that was not drawn.
 **A buffer the worker's core refuses** (Q23): `buffer_alloc` answered 0, or `buffer_write` had no room to stage the
 bytes. The page was answered at its call, so the worker keeps what was refused (the writes in order, less those a later
 one covers), tries it again each frame, and names the page's number of it in every `framed` meanwhile (`refusedBuffers`,
 protocol 10). No row is given the buffer before it is whole; the page says it once a buffer. As with a mesh, a browser
 that finds no memory after the call says so as an uncaptured error, and neither side by the buffer's name.
+**A buffer refused for good** (Q38): `buffer_alloc` answers `0xFFFF_FFFF` (`BUFFER_REFUSED_FOR_GOOD`; no handle has its low
+16 bits) for a size or usage that is not one, and for a descriptor the device says it can never take, as `mesh_commit`
+answers 2; 0 stays the refusal that may pass (no device, 64 live, no memory). The worker keeps no byte of such a buffer
+and asks no more until it is freed or the device replaced; `framed` names it apart (`impossibleBuffers`, protocol 11),
+the page says once that the device can never make it, and no frame is owed for it.
 
 **Once is once a World** (V5). When the host lets its World go (`releaseWorld`) it reads the ring, calls
 **`errors_forget()`** (A0; `Results::forget_said`) and drops its own memory of the codes warned of, so the next World

@@ -48,12 +48,13 @@ import type { CoreDraw } from "../DrawLog";
  * used again, so a steady frame that writes and reads back buffers allocates none on either thread). 7: CM3's task FX20
  * (the `worldGone` upload). 8: CM3's task FX23 (`framed`'s `pipelinesPending`; the `warned` message). 9: CM3's task
  * FX25 (`framed`'s `refusedMeshes`; `warned`'s `id`). 10: CM3's task FX28 (`framed`'s `refusedBuffers`).
+ * 11: CM3's task FX29 (`framed`'s `impossibleBuffers`, which `refusedBuffers` named before).
  *
  * **A mismatch is refused on both sides, loudly:** a worker told another version at `start` answers `failed` with both
  * numbers and makes nothing (`WorkerCore.ts`); a page whose worker answers `ready` with another version does not hand
  * it the canvas, says both numbers on the console and draws on the page (`WorkerSurface.ts`).
  */
-export const WORKER_PROTOCOL = 10;
+export const WORKER_PROTOCOL = 11;
 
 /**
  * **What a frame hands the worker's core besides its rows** (task W11): the bytes the page's row writers hand the core
@@ -89,7 +90,8 @@ export const WORKER_PROTOCOL = 10;
  * - `buffer`: the page's buffer `buffer`, `size` bytes with `usage` (`HostBuffers.ts`' `BUFFER_USAGE`): the worker
  *   makes its own when it has none for that number (the first upload, or after its device was replaced), then
  *   writes `bytes` (transferred; null: nothing) into it at byte `offset`. Sizes and offsets are multiples of 4. What
- *   its core refuses of it is kept and tried again each frame, and each `framed` names the buffer (`refusedBuffers`).
+ *   its core refuses of it is kept and tried again each frame, and each `framed` names the buffer (`refusedBuffers`);
+ *   of one its device can never make nothing is kept, and each `framed` names it apart (`impossibleBuffers`).
  * - `bufferFree`: the page freed its buffer `buffer`: the worker frees its own.
  * - `readback`: `size` bytes of the page's buffer `buffer` from byte `offset`, asked for after this frame's draw (so
  *   they are what its passes wrote), under the page's `channel`. The answer is a later `framed`'s
@@ -230,6 +232,7 @@ export type FromWorker =
    *
    * **The buffers likewise** (FX28): `refusedBuffers`, the page's number of every buffer made up to this frame, and not
    * freed since, that the worker's core has not made, or has not written whole, for want of room; null: none.
+   * `impossibleBuffers` (FX29): those its device can never make, which `refusedBuffers` does not name; null: none.
    */
   | {
       readonly type: "framed";
@@ -258,6 +261,7 @@ export type FromWorker =
       readonly spares: readonly ArrayBuffer[] | null;
       readonly refusedMeshes: readonly number[] | null;
       readonly refusedBuffers: readonly number[] | null;
+      readonly impossibleBuffers: readonly number[] | null;
     }
   /**
    * Step 7 (W5′): the worker's device owner counted a failure (`failure`: an error no error scope caught, or a loss; a

@@ -46,7 +46,14 @@
  * worker's answer (or the resize) comes, the surface asks for one animation frame, and redraws the World there
  * (`World.redraw`) only if the engine's own frame did not build first, so a paused World still shows its last change and
  * its new size. So does an answer while a row writer waits for the worker (`PageFrame.waiting`: a static cell or an HLOD
- * proxy, for its mesh and then its pipelines), since the writers look in a frame only.
+ * proxy, for its mesh and then its pipelines), since the writers look in a frame only, or while the worker's core has
+ * no room for a buffer, which it tries again in a frame only.
+ *
+ * **Frames owed end** (task FX29; `owedFrames.ts`): of its own, the surface asks for at most 120 in a row while the
+ * worker does not draw them or something goes on waiting, and for one on each of at most three devices in a row lost
+ * soon after a frame. Then it stops, once said on the console a reason; the World's next frame of its own, a new size
+ * or a new worker begins again, with a whole packet where one was not drawn. A World that draws every frame never
+ * comes near it.
  *
  * **Visibility:** while the page is hidden nothing is built, and the worker is told (`visibility`), so it stops
  * drawing; both resume when the page is shown.
@@ -96,6 +103,7 @@ import { surfaceOf } from "../../webSurface";
 import type { CoreDevice } from "../CoreMemory";
 import { HEALTHY_FRAMES, MAX_RESTARTS } from "../restartBound";
 import { CanvasStandIn } from "./canvasStandIn";
+import { MOST_ASKED, OwedFrames } from "./owedFrames";
 import type { PacketSink } from "./packetFeed";
 import { MAX_FRAMES_IN_FLIGHT, PagePacer } from "./pacing";
 import type { PageFrame } from "./pageFrame";
@@ -267,6 +275,13 @@ export class WorkerSurface implements RenderSurface {
   /** The World is owed a frame (a frame waited, or the canvas was resized), and an animation frame is asked for it. */
   private owed = false;
   private owedAsked = false;
+  /** The surface's own redraw is running ({@link owe}); how many frames it asked for in a row; why it stopped, as said. */
+  private asking = false;
+  private readonly asked = new OwedFrames();
+  private readonly stopsSaid = new Set<string>();
+  /** The page's clock when the last frame was sent, and how long after it the worker's device was lost. */
+  private sentAt = -Infinity;
+  private lostAfterMs = Infinity;
   /** The page half, once started. */
   private page: PageFrame | null = null;
   /** The page's own surface, when the worker could not start. */
@@ -466,6 +481,7 @@ export class WorkerSurface implements RenderSurface {
       if (failed === null) {
         this.followed.set("ready");
         this.page?.deviceReplaced(); // the new worker's core holds nothing: its first packet brings the World whole, and its bytes
+        this.asked.again(); // (the restarts in a row are bounded above)
         this.owe();
         return;
       }
@@ -517,6 +533,7 @@ export class WorkerSurface implements RenderSurface {
    */
   private pageRestarted(): void {
     this.pacer.dropInFlight();
+    this.asked.again(); // (its restarts in a row are bounded there)
     this.owe();
   }
 
@@ -598,10 +615,14 @@ export class WorkerSurface implements RenderSurface {
       this.deviceHeld = false;
       // The frames answered while the device was lost applied nothing, and the core on the replacement holds no bytes.
       this.page?.deviceReplaced();
-      this.owe();
+      if (this.asked.deviceReplaced(this.lostAfterMs)) this.owe();
+      else this.stopped(`its GPU device was lost soon after a frame, ${MAX_RESTARTS + 1} times in a row`, "Nothing new is shown");
       return;
     }
-    if (!this.deviceHeld) this.pacer.dropInFlight();
+    if (!this.deviceHeld) {
+      this.pacer.dropInFlight();
+      this.lostAfterMs = this.clock.now() - this.sentAt;
+    }
     this.deviceHeld = true; // lost: until ready; unavailable: for good, as on the page
   }
 
@@ -618,9 +639,10 @@ export class WorkerSurface implements RenderSurface {
     if (data.readbacks) this.page?.answeredBuffers(data.readbacks, null);
     if (!data.dropped) {
       this.page?.meshesAnswered(data.id, data.refusedMeshes);
-      if (data.refusedBuffers) this.page?.buffersRefused(data.refusedBuffers);
+      this.page?.buffersRefused(data.refusedBuffers, data.impossibleBuffers);
     }
-    if (data.status === OK && !data.dropped) this.page?.drew(data.id, data.pipelinesPending);
+    const drew = data.status === OK && !data.dropped;
+    if (drew) this.page?.drew(data.id, data.pipelinesPending);
     // The plan's answers a game reads (W11), into the page module's columns, then the row writers' `apply`.
     if (answers?.planned && !data.dropped) this.page?.answered(answers, data.frame, data.views);
     if (data.draws) this.draws = data.draws;
@@ -634,12 +656,16 @@ export class WorkerSurface implements RenderSurface {
     this.drawListsMs = data.drawListsMs;
     this.pipelinesMade += data.pipelinesMade;
     this.shadersMade += data.shadersMade;
-    if (this.owed || this.page?.waiting()) this.owe();
+    const lost = data.dropped || status === NOT_RUN; // its rows are in no picture yet
+    const waits = this.page?.waiting() === true;
+    if (drew && (data.pipelinesPending > 0 || !waits)) this.asked.again();
+    if (this.owed || ((lost || waits) && this.asked.more())) this.owe();
+    else if (lost || (!drew && waits)) this.stopped(`after ${MOST_ASKED} in a row the worker still does not draw them (its last answer: ${data.dropped ? "the packet refused" : `status ${status}`})`, "What changed last is not shown");
+    else if (waits) this.stopped(`after ${MOST_ASKED} in a row the worker still has not taken a mesh or a buffer`, "What is drawn from it is not shown");
     a.frames++;
-    if (data.dropped || status === NOT_RUN) {
+    if (lost) {
       a.resyncs++;
       this.page?.resyncNext();
-      this.owe(); // its rows are in no picture yet
     } else if (status !== OK) this.frameFailed(status);
     a.status = status;
     a.views = data.views;
@@ -680,8 +706,21 @@ export class WorkerSurface implements RenderSurface {
     this.clock.nextFrame(() => {
       this.owedAsked = false;
       const world = this.owner;
-      if (this.owed && world && !this.disposed && this.room()) world.redraw(this);
+      if (!this.owed || !world || this.disposed || !this.room()) return;
+      this.asking = true;
+      try {
+        world.redraw(this);
+      } finally {
+        this.asking = false;
+      }
     });
+  }
+
+  /** The surface asks for no more frames of its own (`owedFrames.ts`): said once for each `loss`, what the user does not see meanwhile. */
+  private stopped(why: string, loss: string): void {
+    if (this.stopsSaid.has(loss)) return;
+    this.stopsSaid.add(loss);
+    console.warn(`[myco] the core frame in a worker stops asking for frames for a World that asks for none itself (paused, or drawn on demand): ${why}. ${loss} until the World draws a frame of its own (a step, an edit, play) or is resized, which tries again. Said once for this reason.`);
   }
 
   /** The page was hidden or shown: the worker is told (it draws nothing while hidden); shown, an owed frame is asked for. */
@@ -742,6 +781,7 @@ export class WorkerSurface implements RenderSurface {
       if (this.canvas.height !== this.bufferHeight) this.canvas.height = this.bufferHeight;
     } else if (this.presenting && (this.bufferWidth !== this.sentWidth || this.bufferHeight !== this.sentHeight)) {
       // The worker's buffer takes the new size with the next frame (the file's header, "Resize"): one is owed.
+      this.asked.again();
       this.owe();
     }
   }
@@ -781,6 +821,7 @@ export class WorkerSurface implements RenderSurface {
       const shown = !clock.hidden();
       this.pacer.waited(shown);
       this.owed = true;
+      this.asked.again(); // the World's own frame, sent late by the surface
       // No answer for as long as a hang takes, shown, over enough page frames: the worker is replaced (the file's header).
       if (shown && this.pacer.hung) this.restart(`did not answer its frames for ${Math.round(this.pacer.stalledMs / 1000)} s (${this.pacer.stalls} page frames)`);
       return;
@@ -837,6 +878,8 @@ export class WorkerSurface implements RenderSurface {
       this.sentWidth = width;
       this.sentHeight = height;
       this.owed = false;
+      this.asked.sent(this.asking);
+      this.sentAt = this.clock.now();
     }
     if (summary.refused) return; // a refused frame leaves the stats as they were
     // The surface's keys, as `CoreSurface` fills them: the page's plan and packet are "prepare", the post "passes"; the

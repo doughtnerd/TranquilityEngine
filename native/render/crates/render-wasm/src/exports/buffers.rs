@@ -45,6 +45,8 @@ use crate::{bytes, bytes_mut, with, Instance, Status};
 pub const HOST_BUFFERS: usize = 64;
 /// The largest host buffer, in bytes.
 pub const HOST_BUFFER_BYTES_MOST: u32 = 64 << 20;
+/// What [`buffer_alloc`] answers of a buffer the device refused for good. Never a handle: no slot has its low 16 bits.
+pub const BUFFER_REFUSED_FOR_GOOD: u32 = u32::MAX;
 /// The channels of the host's own readbacks: this bit and above. Below it are the core's passes'.
 pub const HOST_CHANNEL: u32 = 0x8000_0000;
 /// The bytes [`readback_take`] writes before a readback's own: its channel, its frame and its length, a
@@ -182,28 +184,41 @@ pub extern "C" fn buffer_stage(len: u32) -> u32 {
 
 /// `buffer_alloc(bytes, usage) -> u32` (A2): a buffer of `bytes` bytes (a multiple of 4, at most
 /// [`HOST_BUFFER_BYTES_MOST`]) with `usage` (bits of `render_device::buffer_usage`) on the attached device, zeroed.
-/// Returns its handle, 0 when refused: no core, no device, a size or usage that is not one, [`HOST_BUFFERS`] live, or
-/// the device's refusal.
+/// Returns its handle, or when refused 0 or [`BUFFER_REFUSED_FOR_GOOD`]. 0 may pass: no core, no device,
+/// [`HOST_BUFFERS`] live, a device with no memory for it or lost. [`BUFFER_REFUSED_FOR_GOOD`] is what every later call
+/// on this device would answer too: a size or usage that is not one, or a buffer the device can never make.
 #[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub extern "C" fn buffer_alloc(bytes: u32, usage: u32) -> u32 {
-    with(0, |i| alloc(i, bytes, usage).unwrap_or(0))
+    with(0, |i| alloc(i, bytes, usage).unwrap_or_else(|refused| refused))
 }
 
-fn alloc(i: &mut Instance, bytes: u32, usage: u32) -> Option<u32> {
-    let device = i.device.device_mut()?;
+/// What [`buffer_alloc`] answers when the device refused a buffer with `error`: for good when it would answer so again
+/// however often it is asked (as `mesh_commit` tells a mesh's refusals apart); the others pass.
+const fn refusal(error: DeviceError) -> u32 {
+    match error {
+        DeviceError::BadDescriptor | DeviceError::Unsupported | DeviceError::NotImplemented => {
+            BUFFER_REFUSED_FOR_GOOD
+        }
+        _ => 0,
+    }
+}
+
+/// The handle of the buffer made, or what [`buffer_alloc`] answers of its refusal.
+fn alloc(i: &mut Instance, bytes: u32, usage: u32) -> Result<u32, u32> {
+    let device = i.device.device_mut().ok_or(0u32)?;
     let sized = bytes > 0 && bytes.is_multiple_of(4) && bytes <= HOST_BUFFER_BYTES_MOST;
     if !sized || usage == 0 || usage & !USAGE_MASK != 0 {
-        return None;
+        return Err(BUFFER_REFUSED_FOR_GOOD);
     }
     let epoch = device.epoch();
-    let at = i.buffers.free(epoch)?;
+    let at = i.buffers.free(epoch).ok_or(0u32)?;
     let buffer = device
         .buffer_create(&BufferDesc {
             label: "host/buffer/data",
             size: u64::from(bytes),
             usage,
         })
-        .ok()?;
+        .map_err(refusal)?;
     let slot = &mut i.buffers.slots[at];
     // a buffer that died with its device was never freed: its handle ends here
     let died = !slot.buffer.is_null();
@@ -214,7 +229,7 @@ fn alloc(i: &mut Instance, bytes: u32, usage: u32) -> Option<u32> {
         size: bytes,
         usage,
     };
-    Some(u32::from(slot.generation) << 16 | (at as u32 + 1))
+    Ok(u32::from(slot.generation) << 16 | (at as u32 + 1))
 }
 
 /// `buffer_write(buffer, offset, ptr, len) -> u32` (A2): `len` bytes at `ptr` in the module's memory into host buffer
@@ -349,4 +364,21 @@ fn take(i: &mut Instance, out_ptr: u32, cap: u32) -> Option<u32> {
     // An answer the device can no longer give (its map lost with the device) is over: nothing to hand on.
     device.readback_take(next.id, body).ok()?;
     Some(total)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Here, not through the export: the null device has WebGPU's default limits, all past the largest host buffer, so
+    // no buffer the export asks a device for is one that device can never make.
+    #[test]
+    fn a_device_s_word_says_whether_a_buffer_is_refused_for_good_or_for_now() {
+        for error in [DeviceError::BadDescriptor, DeviceError::Unsupported, DeviceError::NotImplemented] {
+            assert_eq!(refusal(error), BUFFER_REFUSED_FOR_GOOD, "{error:?}");
+        }
+        for error in [DeviceError::OutOfMemory, DeviceError::Lost] {
+            assert_eq!(refusal(error), 0, "{error:?}");
+        }
+    }
 }
