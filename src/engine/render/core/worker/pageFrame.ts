@@ -151,8 +151,6 @@ export class PageFrame {
   /** Which meshes the worker's core has taken (`pageMeshes.ts`): what this half's hosts answer a mesh's commit with. */
   private readonly meshes = new PageMeshes();
   private readonly meshTaken = (mesh: number): boolean => this.meshes.taken(mesh);
-  /** The core that draws is another one, and the writers hear of it after one frame more ({@link deviceReplaced}). */
-  private replaced = false;
   /** The last `frame` message sent, and the last one of the page module before this one ({@link named}). */
   private lastSent = 0;
   private lastOfBefore = 0;
@@ -284,7 +282,6 @@ export class PageFrame {
     this.letGo(again);
     this.uploads = uploads;
     this.meshes.clear();
-    this.replaced = false; // (the next module's writers hand everything over anyway)
     this.lastOfBefore = this.lastSent;
     this.packets.startAgain();
     if (again) void this.restart();
@@ -346,15 +343,6 @@ export class PageFrame {
     result.packet = result.uploads = null;
     if (!host || this.died()) return result;
     try {
-      if (this.replaced) {
-        // The writers learn which meshes the core before had taken, and only then that it is another ({@link deviceReplaced}).
-        const asked = host.frame(clock);
-        if (asked.refused) {
-          result.summary = asked;
-          return result;
-        }
-        this.handOverAgain(host);
-      }
       const summary = host.frame(clock);
       const packet = this.packets.collect(host, summary);
       result.uploads = packet ? this.uploads.take() : null;
@@ -397,6 +385,14 @@ export class PageFrame {
     this.meshes.answered(id, refused);
   }
 
+  /**
+   * Whether a row writer waits for the worker and needs a frame of the page to go on: for a mesh taken or on its way, or
+   * for pipelines (`pageMeshes.ts`, `pagePipelines.ts`). Asked after each answer; no refused mesh counts of itself.
+   */
+  waiting(): boolean {
+    return this.meshes.waits() || this.pipelines.waiting();
+  }
+
   /** The worker drew `frame` message `id` (its `execute_frame` answered well), `pending` pipelines still to be made after it. */
   drew(id: number, pending: number): void {
     this.pipelines.drew(id, pending);
@@ -405,25 +401,16 @@ export class PageFrame {
   /**
    * The worker's core is on another device, or a new worker took the old one's place: it holds none of the bytes the
    * writers handed over, so they hand them over again (`CoreHost.deviceReplacedElsewhere`), and the next packet brings
-   * the tables whole.
-   *
-   * With a mesh on its way or refused at that moment (`pageMeshes.ts`), whose bytes its writer believes the core still
-   * holds, the next {@link frame} first runs one that goes nowhere, in which the writer is told they were taken; it then
-   * hands them over again with the rest (task FX25).
+   * the tables whole. A mesh on its way or refused at that moment is handed over again with the rest (`worldRows.ts`).
    */
   deviceReplaced(): void {
-    const host = this.host; // (a core being started again hands everything over anyway)
-    this.replaced = host !== null && this.meshes.elsewhere();
-    if (host && !this.replaced) this.handOverAgain(host);
+    const host = this.host; // (null: a core being started again hands everything over anyway)
+    this.meshes.clear();
+    if (host) {
+      host.deviceReplacedElsewhere();
+      this.buffers?.follow(); // before the next buffer is asked for: what waits for the core before is of dead numbers
+    }
     this.pipelines.forget();
-    this.packets.resyncNext();
-  }
-
-  /** The writers are told that the core that draws `host`'s rows is on another device. */
-  private handOverAgain(host: CoreHost): void {
-    this.replaced = false;
-    host.deviceReplacedElsewhere();
-    this.buffers?.follow(); // before the next buffer is asked for: what waits for the core before is of dead numbers
     this.packets.resyncNext();
   }
 
@@ -481,6 +468,11 @@ export class PageFrame {
     if (!buffers) return;
     if (spares) buffers.handedBack(spares);
     if (readbacks) buffers.received(readbacks);
+  }
+
+  /** The numbers of the buffers the worker's core refuses as of an answer: said on the console (`pageBuffers.ts`). */
+  buffersRefused(refused: readonly number[]): void {
+    this.buffers?.refused(refused);
   }
 
   release(c: Component): void {

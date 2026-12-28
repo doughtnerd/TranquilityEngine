@@ -398,6 +398,8 @@ function reclaim(place: Place): void {
  * The looks are counted, not the time: a page that was blocked, throttled or asleep waits for longer, never shorter.
  */
 const ATTACH_LOOK_MS = 250, ATTACH_LOOKS = 40;
+/** `mesh_commit`'s answer of a mesh a device refused for good (`render-wasm`'s `MESH_REFUSED_FOR_GOOD`). */
+const REFUSED_FOR_GOOD = 2;
 
 /** How a host is made ({@link CoreHost.create}). */
 export interface CoreHostOptions {
@@ -1194,16 +1196,28 @@ export class CoreHost {
   /**
    * Task P7b: mesh row `mesh`'s bytes to the device, and their room given back (`mesh_commit`). False when the device
    * refused them (said once by the core on the error ring): the core keeps the bytes, so another try is this call
-   * alone, with no {@link meshAlloc}. **On the page host of a World drawn in a worker** the module has no device and
-   * answers nothing: the answer is the worker's core's (`CoreHostOptions.meshTaken`), so it is false until a `framed`
-   * says that core took them, one or two frames later at the soonest; the same call asks again. The worker says and
-   * retries a refusal itself.
+   * alone, with no {@link meshAlloc}; unless {@link meshRefusedForGood} says it let them go. **On the page host of a
+   * World drawn in a worker** the module has no device and answers nothing: the answer is the worker's core's
+   * (`CoreHostOptions.meshTaken`), so it is false until a `framed` says that core took them, one or two frames later at
+   * the soonest; the same call asks again. The worker says and retries a refusal itself. **After another device**
+   * ({@link deviceAttaches} moved) the bytes of every mesh are handed over again, a refused one's too.
    */
   meshCommit(mesh: number): boolean {
-    const taken = (this.memory.call.mesh_commit(mesh) as number | undefined) !== 0;
+    const answer = this.memory.call.mesh_commit(mesh) as number | undefined; // (the page-side module's answers nothing)
+    this.refusedForGood = answer === REFUSED_FOR_GOOD;
     this.readErrors();
-    return taken && (this.meshTaken === null || this.meshTaken(mesh));
+    return answer !== 0 && !this.refusedForGood && (this.meshTaken === null || this.meshTaken(mesh));
   }
+
+  /**
+   * Whether the last {@link meshCommit} was refused because no device of this kind can ever hold the mesh (a size past
+   * its limit), not for want of room now: the core keeps no byte of it, and each later commit answers the same, until
+   * the mesh is allocated again.
+   */
+  get meshRefusedForGood(): boolean {
+    return this.refusedForGood;
+  }
+  private refusedForGood = false;
 
   /**
    * Task D24: mesh row `mesh`'s geometry given back (`mesh_free`): its buffers on the device into the core's arena (or,

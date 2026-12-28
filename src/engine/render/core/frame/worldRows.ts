@@ -1084,9 +1084,13 @@ class WorldRows implements RowWriter {
     list.length = kept;
   }
 
-  /** The core is on another device: every mesh row's bytes are handed over again (`makeMeshes`), once each. */
+  /**
+   * The core is on another device: every mesh row's bytes are handed over again (`makeMeshes`), once each. So are those
+   * the core before refused, or was still taking: that core let them go, or is another worker's.
+   */
   private sendAgain(): void {
     for (const m of this.meshes.values()) {
+      m.staged = false;
       if (m.handle === 0 || !m.sent) continue; // not made or not sent yet: still listed, sent once
       m.sent = false;
       this.newMeshes.push(m);

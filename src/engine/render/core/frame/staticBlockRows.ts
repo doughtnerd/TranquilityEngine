@@ -319,6 +319,8 @@ export class StaticBlockRows implements StaticBlockSink {
         b.warming = b.listed = false;
         continue;
       }
+      // another device since it was listed: its meshes are handed over again, and it waits for them as before (D36)
+      if (b.listed && b.refused < REFUSED_FRAMES && unsent(b.rows) >= 0) b.listed = false;
       if (b.listed) {
         settled ??= pipelines.settled(); // (once a frame, whatever waits)
         b.ready = settled >= b.mark;

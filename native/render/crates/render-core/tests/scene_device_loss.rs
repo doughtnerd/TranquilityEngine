@@ -236,6 +236,38 @@ fn a_mesh_the_device_refuses_is_said_by_name_once_and_drawn_at_the_commit_it_tak
     assert!(commit(&mut host, &mut device, mesh), "nothing left to hand over");
 }
 
+#[test]
+fn a_mesh_past_the_devices_limit_is_refused_for_good_and_taken_once_allocated_again() {
+    let mut first = Watched::new();
+    let (mut host, mesh) = drawing(&mut first);
+    let mut device = Watched::new();
+    host.begin();
+    // no room for the bytes now: refused, not for good
+    device.refuse_writes = true;
+    commit_again(&mut host, &mut device, mesh);
+    assert!(!host.core.passes.mesh_refused_for_good(mesh));
+    device.refuse_writes = false;
+    // one position more than WebGPU's default `maxBufferSize` holds, which is the null device's
+    const VERTEX: u32 = 12;
+    let bytes = (256 << 20) / VERTEX * VERTEX + VERTEX;
+    let layout = u32::from(mesh_vertex_layout::POSITION);
+    assert!(!passes::mesh_alloc(&mut host.core.passes, mesh, bytes, 12, layout).is_null());
+    assert!(!commit(&mut host, &mut device, mesh));
+    assert!(host.core.passes.mesh_refused_for_good(mesh));
+    assert_eq!(errors(&mut host).len(), 2);
+    // asked again, here or on another device: the same answer, for nothing, and nothing more said
+    let mut next = Watched::new();
+    assert!(!commit(&mut host, &mut device, mesh));
+    assert!(!commit(&mut host, &mut next, mesh));
+    assert_eq!(errors(&mut host).len(), 2);
+    assert_eq!(next.inner.log().made_of(MadeKind::Buffer).count(), 0);
+    // allocated again: another mesh, and no refusal
+    commit_again(&mut host, &mut next, mesh);
+    assert!(!host.core.passes.mesh_refused_for_good(mesh));
+    assert!(commit(&mut host, &mut next, mesh), "taken: nothing left to hand over");
+    assert!(next.inner.log().made_of(MadeKind::Buffer).count() > 0);
+}
+
 /// The pipeline key of the cube's draw in the last render pass labelled `label`.
 fn key_drawn(host: &Host, device: &Watched, label: &str) -> u32 {
     let pass = device

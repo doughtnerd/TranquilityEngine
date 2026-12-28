@@ -47,13 +47,13 @@ import type { CoreDraw } from "../DrawLog";
  * W12a (the `meshFree` upload; a frame's `spares` and `framed`'s `spares`, the buffers each side hands back to be
  * used again, so a steady frame that writes and reads back buffers allocates none on either thread). 7: CM3's task FX20
  * (the `worldGone` upload). 8: CM3's task FX23 (`framed`'s `pipelinesPending`; the `warned` message). 9: CM3's task
- * FX25 (`framed`'s `refusedMeshes`; `warned`'s `id`).
+ * FX25 (`framed`'s `refusedMeshes`; `warned`'s `id`). 10: CM3's task FX28 (`framed`'s `refusedBuffers`).
  *
  * **A mismatch is refused on both sides, loudly:** a worker told another version at `start` answers `failed` with both
  * numbers and makes nothing (`WorkerCore.ts`); a page whose worker answers `ready` with another version does not hand
  * it the canvas, says both numbers on the console and draws on the page (`WorkerSurface.ts`).
  */
-export const WORKER_PROTOCOL = 9;
+export const WORKER_PROTOCOL = 10;
 
 /**
  * **What a frame hands the worker's core besides its rows** (task W11): the bytes the page's row writers hand the core
@@ -64,7 +64,8 @@ export const WORKER_PROTOCOL = 9;
  * - `mesh`: mesh row `mesh`'s bytes (its handle, the same on the page and in the worker: the packet writes the page's
  *   rows by their handles), `vertexBytes` of vertices in vertex layout `layout`, then `indexBytes` of indices from the
  *   next 4-byte boundary, as `mesh_alloc`'s room lays them out. The worker allocates and commits them; what its core
- *   refuses it keeps and tries again each frame, and says so in each `framed` (`refusedMeshes`). **A mesh of
+ *   refuses for want of room is kept and tried again each frame, what its device can never hold is let go of, and each
+ *   `framed` names either (`refusedMeshes`). **A mesh of
  *   several streams** (layout revision 11, ruling R108; the core's `passes/geometry.rs` and
  *   `passes/kinds/streams.rs`) crosses as one upload, unchanged: `layout`'s low 16 bits are the `mesh_vertex_layout`,
  *   its high 16 the `mesh_streams` bits of the streams that follow the interleaved vertices (only `TANGENT` 16 bytes a
@@ -87,7 +88,8 @@ export const WORKER_PROTOCOL = 9;
  *
  * - `buffer`: the page's buffer `buffer`, `size` bytes with `usage` (`HostBuffers.ts`' `BUFFER_USAGE`): the worker
  *   makes its own when it has none for that number (the first upload, or after its device was replaced), then
- *   writes `bytes` (transferred; null: nothing) into it at byte `offset`. Sizes and offsets are multiples of 4.
+ *   writes `bytes` (transferred; null: nothing) into it at byte `offset`. Sizes and offsets are multiples of 4. What
+ *   its core refuses of it is kept and tried again each frame, and each `framed` names the buffer (`refusedBuffers`).
  * - `bufferFree`: the page freed its buffer `buffer`: the worker frees its own.
  * - `readback`: `size` bytes of the page's buffer `buffer` from byte `offset`, asked for after this frame's draw (so
  *   they are what its passes wrote), under the page's `channel`. The answer is a later `framed`'s
@@ -225,6 +227,9 @@ export type FromWorker =
    * bytes went with frame `id` or an earlier one, and which is not listed, was taken; the page then counts it as sent
    * (`pageMeshes.ts`), and not before. Nothing is said of a mesh whose bytes ride a later frame, whatever its handle
    * had before, and nothing at all where `dropped` is true: the frame's uploads may not have been applied.
+   *
+   * **The buffers likewise** (FX28): `refusedBuffers`, the page's number of every buffer made up to this frame, and not
+   * freed since, that the worker's core has not made, or has not written whole, for want of room; null: none.
    */
   | {
       readonly type: "framed";
@@ -252,6 +257,7 @@ export type FromWorker =
       readonly readbacks: readonly WorkerReadback[] | null;
       readonly spares: readonly ArrayBuffer[] | null;
       readonly refusedMeshes: readonly number[] | null;
+      readonly refusedBuffers: readonly number[] | null;
     }
   /**
    * Step 7 (W5′): the worker's device owner counted a failure (`failure`: an error no error scope caught, or a loss; a

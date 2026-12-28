@@ -962,6 +962,47 @@ describe("an attach to a replacement device that rejects, the core alive and the
     expect(said().filter((text) => text.includes("restart"))).toEqual([]);
     expect(creates).toHaveBeenCalledTimes(1);
   }, 120_000);
+
+  // The browser tells the loss a task after the attach that it made fail: no fault of the core's (task FX28, D37). That
+  // a failed attach with no loss is counted is the tests above.
+  describe("of a device whose loss is told a task after the attach failed (D37)", () => {
+    const lostATaskLater = (fails: Attach): Attach => async (call, device) => {
+      const lost = device as { destroy(): void };
+      return fails(call, device).finally(() => void setTimeout(() => lost.destroy(), 0));
+    };
+
+    for (const [how, fails] of [
+      ["throws", rejects],
+      ["returns a status that is not Ok", returns(NOT_READY)],
+    ] as const) {
+      it(`to the replacement (the attach ${how}): nothing is counted, no device dropped, and the core is attached to the next`, async () => {
+        const world = World.require();
+        scene();
+        const s = await start(world, "gpu");
+        await frames(s, world, 30);
+        const before = await drawsOfAFrame(s, world);
+        nextAttach(lostATaskLater(fails));
+        devices.at(-1)!.destroy();
+        await frames(s, world, 2);
+        await framesUntilDrawn(s, world, before);
+        expect(said().filter((text) => text.includes("restart"))).toEqual([]);
+        expect(creates).toHaveBeenCalledTimes(1);
+        expect(devices.map((d) => d.destroyed)).toEqual([true, true, false]);
+      }, 120_000);
+
+      it(`at the start (the attach ${how}): no fault of the core's is said`, async () => {
+        const world = World.require();
+        scene();
+        nextAttach(lostATaskLater(fails));
+        const s = await start(world, "gpu");
+        await frames(s, world, 40);
+        expect((await drawsOfAFrame(s, world)).some((d) => d.pass === "colour" && d.indexed)).toBe(true);
+        expect(said().filter((text) => text.includes("could not be attached"))).toEqual([]);
+        expect(devices.map((d) => d.destroyed)).toEqual([true, false]);
+        expect(error).not.toHaveBeenCalled();
+      }, 120_000);
+    }
+  });
 });
 
 describe("Graphics.deviceState after a surface stopped for good (task FX17, D17)", () => {

@@ -49,14 +49,29 @@ describe("PageMeshes", () => {
     }
   });
 
-  it("another device: what was carried is asked for once more, and what the outbox still holds goes on waiting", () => {
+  it("another device: a mesh handed over again waits for the answer of its new carrier (FX28, D36)", () => {
     const m = new PageMeshes();
-    expect(m.elsewhere()).toBe(false);
     m.committed(7);
     m.sent(1);
-    m.committed(8); // not sent yet
-    expect(m.elsewhere()).toBe(true);
-    expect([m.taken(7), m.taken(8)]).toEqual([true, false]);
-    expect(m.elsewhere()).toBe(false);
+    m.clear();
+    m.committed(7);
+    m.sent(2);
+    expect(m.taken(7)).toBe(false);
+    m.answered(2, [7]);
+    expect(m.taken(7)).toBe(false);
+  });
+
+  it("a mesh waits for a frame until its writer has heard of it, but not while it is refused (FX28, Q28)", () => {
+    const m = new PageMeshes();
+    expect(m.waits()).toBe(false);
+    m.committed(7);
+    m.sent(1);
+    expect(m.waits()).toBe(true);
+    m.answered(1, [7]);
+    expect(m.waits()).toBe(false);
+    m.answered(2, null);
+    expect(m.waits(), "taken, and nobody has asked").toBe(true);
+    expect(m.taken(7)).toBe(true);
+    expect(m.waits()).toBe(false);
   });
 });

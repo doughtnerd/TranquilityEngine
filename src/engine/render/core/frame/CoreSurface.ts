@@ -86,6 +86,7 @@ import type { CoreDevice, CoreHost, FrameCapacities, FrameInputs, KeptPlace, Pla
 import type { CoreDeadError } from "../CoreMemory";
 import type { CoreFeed } from "../feeds";
 import type { DeviceProvider } from "../gpu/DeviceOwner";
+import { lossUnderAttach } from "../gpu/lossUnderAttach";
 import { MAX_RESTARTS, RestartBound } from "../restartBound";
 import type { CannotDraw } from "./cannotDraw";
 import type { CoreFeatureSet } from "./coreFeatures";
@@ -469,6 +470,8 @@ export class CoreSurface implements RenderSurface {
       if (this.disposed) return this.stop();
       // A device lost under the attach: whatever it answered is of a device that is gone. `provide` waits for the next.
       if (status !== OK) {
+        await lossUnderAttach(provider, generation);
+        if (this.disposed) return this.stop();
         try {
           await provider.provide();
         } catch (err) {
@@ -694,7 +697,8 @@ export class CoreSurface implements RenderSurface {
    * is started again on another device; while its parts are being made {@link bring} takes that up, once they are.
    */
   private async reattachFailed(host: CoreHost, provider: DeviceProvider, generation: number, fault: AttachFault): Promise<void> {
-    await provider.provide().catch(() => {}); // a loss under the attach: its owner has heard by now
+    await lossUnderAttach(provider, generation);
+    await provider.provide().catch(() => {}); // (none comes: its state says so)
     if (this.disposed || this.host !== host || provider.state !== "ready" || provider.generation !== generation) return;
     if (host.dead) return this.recover(host);
     if (this.building) this.reattachFault = fault;
@@ -1068,7 +1072,8 @@ export class CoreSurface implements RenderSurface {
     const quality = { tier: tier.name, pixelRatio: this.pixelRatio, shadows: tier.shadows !== "off", shadowMapSize: SHADOW_MAP_SIZE[tier.shadows], msaa: tier.antialias === "msaa" };
     const out: RenderDiagnostics = { ...noRenderDiagnostics(), started: this.host !== null, quality };
     try {
-      const draws = this.draws?.draws();
+      // (the log keeps its last frame's: that one was on a device since lost while the core waits for the next)
+      const draws = this.deviceReady() ? this.draws?.draws() : undefined;
       if (draws) out.draws = draws;
       const renderHost = this.renderHost, features = this.features;
       if (renderHost && features) {

@@ -61,6 +61,7 @@ import type { CoreDevice } from "../CoreMemory";
 import { DrawLog } from "../DrawLog";
 import { FrameStatsWriter } from "../FrameStatsWriter";
 import { createDeviceProvider, type DeviceFailure, type DeviceProvider, type DeviceState } from "../gpu/DeviceOwner";
+import { lossUnderAttach } from "../gpu/lossUnderAttach";
 import type { Gpu } from "../gpu/webgpu";
 import { MAX_RESTARTS } from "../restartBound";
 import { WorkerPacer, workerClock, type WorkerClock } from "./pacing";
@@ -103,6 +104,7 @@ function blankAnswer(): Answer {
     readbacks: null,
     spares: null,
     refusedMeshes: null,
+    refusedBuffers: null,
   };
 }
 
@@ -260,7 +262,8 @@ export class WorkerCore {
         if (core.dead) throw err;
         thrown = { err };
       }
-      if (status !== STATUS_OK && !this.disposed) await provider.provide(); // a device lost under a refused attach: its owner has heard by now
+      if (status !== STATUS_OK && !this.disposed) await lossUnderAttach(provider, generation);
+      if (status !== STATUS_OK && !this.disposed) await provider.provide(); // a device lost under the attach: the next
       if (thrown && !this.disposed && provider.state === "ready" && provider.generation === generation) throw thrown.err;
       if (this.disposed || (provider.state === "ready" && provider.generation === generation)) return status;
     }
@@ -492,6 +495,8 @@ export class WorkerCore {
     a.spares = this.bufferAnswer.spares;
     this.assets.refusedMeshes(slot.refused);
     a.refusedMeshes = slot.refused.posted();
+    this.buffers.refusedBuffers(slot.refusedBuffers);
+    a.refusedBuffers = slot.refusedBuffers.posted();
     // What it transfers: the packet's buffer, the answers' when it has one, each readback's and each spare's.
     const transfer = slot.transfer;
     transfer.clear();
@@ -515,6 +520,7 @@ export class WorkerCore {
     answer: blankAnswer(),
     answers: { buffer: new ArrayBuffer(0), planned: false, drawables: 0, groups: 0 } as Mutable<FrameAnswers>,
     refused: new ReusedList<number>(),
+    refusedBuffers: new ReusedList<number>(),
     transfer: new ReusedList<Transferable>(),
     list: [] as Transferable[],
   }));
@@ -757,7 +763,7 @@ export class WorkerCore {
       (status) => {
         // (of a device lost again meanwhile: the owner's next "ready" attaches the core to the next)
         if (this.disposed || this.host !== host || provider.state !== "ready" || provider.generation !== generation) return;
-        if (status !== STATUS_OK) return void this.reattachFailed(`returned status ${status}`);
+        if (status !== STATUS_OK) return void this.reattachFailed(host, provider, generation, `returned status ${status}`);
         this.attached = true;
         // The core draws, whatever becomes of the present surface: the page's frames are what asks for it again.
         try {
@@ -771,15 +777,19 @@ export class WorkerCore {
       (err: unknown) => {
         if (this.disposed || this.host !== host) return;
         if (this.coreDied()) return; // the attach threw in the core
-        // Lost again before the attach: the owner's next "ready" tries again.
-        if (provider.state !== "ready") return;
-        this.reattachFailed(`failed: ${String(err)}`);
+        void this.reattachFailed(host, provider, generation, `failed: ${String(err)}`);
       },
     );
   }
 
-  /** The core has no device to draw on though the owner has one, and nothing here would try again: the page starts another worker. */
-  private reattachFailed(what: string): void {
+  /**
+   * `host` did not take the device of `generation`. Lost again before or under the attach: the owner's next "ready" tries
+   * again. Still there: the core has no device to draw on though the owner has one, and nothing here would try again, so
+   * the page starts another worker.
+   */
+  private async reattachFailed(host: CoreHost, provider: DeviceProvider, generation: number, what: string): Promise<void> {
+    await lossUnderAttach(provider, generation);
+    if (this.disposed || this.host !== host || provider.state !== "ready" || provider.generation !== generation) return;
     this.fail(this.presenting ? "present" : "start", `the render core's attach to the replacement GPU device ${what}`);
   }
 

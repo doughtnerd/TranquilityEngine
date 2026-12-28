@@ -173,9 +173,9 @@ impl Motion {
         feed.touched(seen.last);
     }
 
-    /// A frame's feed starts (`tick` the stage's frame count): `feed` emptied, the rows `freed` this frame give the
-    /// boxes they stood in.
-    pub fn begin(&mut self, tick: u32, freed: &[u32], feed: &mut CasterFeed) {
+    /// A frame's feed starts (`tick` the stage's frame count): `feed` emptied, the rows whose caster of last frame is
+    /// `gone` (freed this frame, or holding another one now) give the boxes they stood in.
+    pub fn begin<'a>(&mut self, tick: u32, gone: impl Iterator<Item = &'a u32>, feed: &mut CasterFeed) {
         feed.clear();
         if self.followed != tick.wrapping_sub(1) {
             // a frame was not followed: nothing kept is known to be last frame's
@@ -188,7 +188,7 @@ impl Motion {
         }
         self.followed = tick;
         let last = tick.wrapping_sub(1);
-        for &row in freed {
+        for &row in gone {
             if let Some(seen) = self.seen.get_mut(row as usize) {
                 if seen.at == last {
                     Self::gone(seen, feed);

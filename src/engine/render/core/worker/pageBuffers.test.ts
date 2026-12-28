@@ -5,9 +5,9 @@
 // made them, for the next. Driven here as the surface drives it, in one thread (`WorkerSurface.ts`: a frame's packet
 // and uploads posted, the `framed` answer's readbacks and spares handed to the page half), so a steady frame can be
 // sampled on both sides at once.
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { steadyAllocations } from "../../../tests/allocationProfile";
-import { STATUS_BAD_ARGUMENT, STATUS_OK } from "../abi";
+import { STATUS_BAD_ARGUMENT, STATUS_MEMORY_REFUSED, STATUS_OK } from "../abi";
 import { coreBuffers, provideBuffers } from "../coreBuffers";
 import { CoreHost } from "../CoreHost";
 import type { CoreFeed } from "../feeds";
@@ -94,6 +94,7 @@ async function pageAndWorker() {
   const clock = new StepClock();
   let answers: ArrayBuffer | null = null;
   let answered = 0, failed = 0;
+  let refused: readonly number[] | null = null;
   // allocates nothing itself (V8 counts what an inlined callee allocates as its caller's): no `expect` in here
   const core = new WorkerCore((m: FromWorker) => {
     if (m.type !== "framed") return;
@@ -102,6 +103,8 @@ async function pageAndWorker() {
     answers = m.answers?.buffer ?? null;
     if (m.spares) port.handedBack(m.spares);
     if (m.readbacks) port.received(m.readbacks);
+    if (m.refusedBuffers) port.refused(m.refusedBuffers);
+    refused = m.refusedBuffers;
   }, clock);
   workers.push(core);
   await core.handle({ type: "start", protocol: WORKER_PROTOCOL, device: "null" });
@@ -119,7 +122,7 @@ async function pageAndWorker() {
     clock.vsync();
   };
   afterChecks.push(() => expect(failed, "frames the worker's core did not draw").toBe(0));
-  return { page, frame, uploads, answeredCount: () => answered };
+  return { page, frame, uploads, answeredCount: () => answered, refused: () => [...(refused ?? [])] };
 }
 
 describe("a mesh's geometry freed on the page (W12a)", () => {
@@ -244,6 +247,77 @@ describe("the host's buffers through the worker (W12a)", { timeout: 120_000 }, (
     expect(uploads.take()).toBeNull();
     const next = buffers.alloc(16, RW);
     expect(uploads.take()!.uploads!.map((u) => [u.kind, "buffer" in u ? u.buffer : -1])).toEqual([["buffer", next]]);
+  });
+
+  describe("a buffer the worker's core has no room for (FX28, Q23)", () => {
+    /** What the worker's core refuses meanwhile: a buffer made, or the bytes of a write. */
+    let refusing: "alloc" | "write" | null = null;
+    let warn: MockInstance<typeof console.warn>;
+    beforeEach(() => {
+      refusing = null;
+      warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const alloc = HostBuffers.prototype.alloc, write = HostBuffers.prototype.write;
+      vi.spyOn(HostBuffers.prototype, "alloc").mockImplementation(function (this: HostBuffers, bytes, usage) {
+        return refusing === "alloc" ? 0 : alloc.call(this, bytes, usage);
+      });
+      vi.spyOn(HostBuffers.prototype, "write").mockImplementation(function (this: HostBuffers, buffer, offset, data) {
+        return refusing === "write" ? STATUS_MEMORY_REFUSED : write.call(this, buffer, offset, data);
+      });
+    });
+    afterEach(() => void vi.restoreAllMocks());
+
+    it.each(["alloc", "write"] as const)("its %s refused: named to the page, said once, and holding every write of it, in order, once there is room", async (what) => {
+      const { page, frame, refused } = await pageAndWorker();
+      const buffers = coreBuffers(page);
+      refusing = what;
+      const handle = buffers.alloc(8, RW);
+      frame(() => void buffers.write(handle, 0, Uint8Array.of(1, 1, 1, 1, 1, 1, 1, 1)));
+      expect(refused()).toEqual([handle]);
+      frame(() => void buffers.write(handle, 4, Uint8Array.of(2, 2, 2, 2)));
+      frame(() => void buffers.write(handle, 4, Uint8Array.of(3, 3, 3, 3)));
+      expect(refused()).toEqual([handle]);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn.mock.calls[0]![0]).toMatch(/no room in its worker for a buffer of 1 KiB/);
+      refusing = null;
+      frame(() => void buffers.request(handle, 0, 8, 1)); // nothing written anew: the worker kept what it was handed
+      expect(refused()).toEqual([]);
+      const seen: number[][] = [];
+      for (let n = 0; n < 4; n++) frame(() => void buffers.drain((_c, _f, heap, at, length) => void seen.push([...heap.subarray(at, at + length)])));
+      expect(seen).toEqual([[1, 1, 1, 1, 3, 3, 3, 3]]);
+      expect(warn).toHaveBeenCalledTimes(1);
+    });
+
+    it("freed before there was room, it is let go of and never made", async () => {
+      const { page, frame, refused } = await pageAndWorker();
+      const buffers = coreBuffers(page);
+      refusing = "alloc";
+      const handle = buffers.alloc(16, RW);
+      frame(() => undefined);
+      expect(refused()).toEqual([handle]);
+      refusing = null;
+      const alloc = vi.mocked(HostBuffers.prototype.alloc);
+      alloc.mockClear();
+      frame(() => void buffers.free(handle));
+      frame(() => undefined);
+      expect(refused()).toEqual([]);
+      expect(alloc).not.toHaveBeenCalled();
+    });
+
+    it("written each frame, it allocates nothing in a steady one while it is refused", async () => {
+      const { page, frame, refused } = await pageAndWorker();
+      vi.restoreAllMocks(); // (a spy records its calls)
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      const buffers = coreBuffers(page);
+      const alloc = HostBuffers.prototype.alloc;
+      HostBuffers.prototype.alloc = () => 0;
+      afterChecks.push(() => void (HostBuffers.prototype.alloc = alloc));
+      const handle = buffers.alloc(256, RW), data = new Uint8Array(256);
+      const use = (): void => void buffers.write(handle, 0, data);
+      const one = (): void => frame(use);
+      for (let i = 0; i < 400; i++) one();
+      expect(await steadyAllocations(/render\/core\/worker\/(pageBuffers|pageUploads|reuse|workerBuffers|WorkerCore|workerAssets)\.ts/, one, { frames: 200, tries: 40 })).toEqual([]);
+      expect(refused()).toEqual([handle]);
+    }, 120_000);
   });
 
   it("a steady frame that writes a buffer and reads it back allocates nothing on either side", async () => {

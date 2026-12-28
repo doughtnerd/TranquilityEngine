@@ -489,16 +489,19 @@ test("a mesh past the device's maxBufferSize is refused before the browser is as
   assert.equal(beginFrame(1, 4), Status.Ok);
   const mesh = wasm.table_try_alloc(MESH.id);
   assert.notEqual(wasm.mesh_alloc(mesh, 36, 6, MESH_VERTEX_LAYOUT_POSITION), 0);
-  assert.equal(wasm.mesh_commit(mesh), 0, "36 bytes of vertices on a device whose buffers hold 32");
-  assert.equal(wasm.mesh_commit(mesh), 0, "nor when asked again");
+  const forGood = 2; // `mesh_commit`'s answer of a mesh the device can never hold: the core let the bytes go
+  assert.equal(wasm.mesh_commit(mesh), forGood, "36 bytes of vertices on a device whose buffers hold 32");
+  assert.equal(wasm.mesh_commit(mesh), forGood, "nor when asked again");
   assert.deepEqual(device.made.filter((object) => object.descriptor.size > 32), [], "the browser would have answered an invalid buffer");
   assert.deepEqual(device.writes, []);
 
-  // the replacement of a lost device: the bytes the core kept go to it
+  // the replacement of a lost device: the bytes are the host's to hand over again, as every mesh's are
   device.lose();
   await settled();
   const roomy = recordingDevice();
   assert.equal(await attach(roomy), Status.Ok);
+  assert.equal(wasm.mesh_commit(mesh), forGood);
+  assert.notEqual(wasm.mesh_alloc(mesh, 36, 6, MESH_VERTEX_LAYOUT_POSITION), 0);
   assert.equal(wasm.mesh_commit(mesh), 1);
   assert.deepEqual(roomy.made.filter((object) => object.kind === "Buffer").map((buffer) => buffer.descriptor.size), [36, 8]);
   wasm.core_dispose();

@@ -2293,6 +2293,47 @@ describe("the core frame in a worker: a static cell and its HLOD proxy wait for 
       });
     }
 
+    /** Frames built only where the surface asks for one (a paused game drawn again after an edit), until it asks for none: how many were sent. */
+    async function untilQuiet(worker: FakeWorker, most = 120): Promise<number> {
+      const from = worker.sentIds.length;
+      for (let i = 0; i < most; i++) {
+        const before = worker.sentIds.length;
+        page.animationFrame();
+        await settle();
+        if (worker.sentIds.length === before) return before - from;
+      }
+      throw new Error(`the surface still asks for frames after ${most}`);
+    }
+
+    it("on a World that builds no frame of its own (paused): the frames they wait for are asked for, and no more (FX28, Q28)", async () => {
+      const worker = new FakeWorker();
+      const { world, route, proxies, s } = await drawn(worker);
+      await untilQuiet(worker);
+      route.blocks.show(cubeCell(7), 1);
+      decodeSphere(proxies);
+      compiling = 3;
+      await frames(s, world, 1);
+      for (let i = 0; i < 6; i++) {
+        page.animationFrame();
+        await settle();
+      }
+      expect([route.blocks.drawn(7), proxies.drawable!(0)]).toEqual([false, false]);
+      compiling = 0;
+      await untilQuiet(worker);
+      expect([route.blocks.drawn(7), proxies.drawable!(0)]).toEqual([true, true]);
+      expect(error).not.toHaveBeenCalled();
+    });
+
+    it("nor for good on such a World where the core refuses their mesh (FX28, Q28)", async () => {
+      const worker = new FakeWorker();
+      const { world, route, s } = await drawn(worker);
+      refusing = "commit";
+      route.blocks.show(cubeCell(7), 1);
+      await frames(s, world, 1);
+      await untilQuiet(worker);
+      expect(route.blocks.drawn(7), "drawn without it, as said").toBe(true);
+    });
+
     it("a worker started in place of one that refused it: the bytes are sent to it once, and the cell is drawn", async () => {
       const workers: FakeWorker[] = [];
       const { world, route, s } = await drawn(() => {
@@ -2338,6 +2379,41 @@ describe("the core frame in a worker: a static cell and its HLOD proxy wait for 
       expect(took).toHaveLength(2);
       expect(route.blocks.drawn(7)).toBe(true);
     });
+
+    // FX28, D36: what the core before had taken, or was taking, says nothing of what the next one takes.
+    for (const [when, before] of [
+      ["on its way", 1],
+      ["taken, and its pipelines being made", 6],
+    ] as const) {
+      it(`the worker's device replaced with the mesh ${when}, and refused by the next: neither is ready until that one took it`, async () => {
+        const gpu = standInGpu();
+        const worker = new FakeWorker(null, workerClock(), gpu.gpu);
+        const { world, route, proxies, s } = await drawn(worker);
+        compiling = 3;
+        worker.hold = before === 1;
+        route.blocks.show(cubeCell(7), 1);
+        decodeSphere(proxies);
+        await frames(s, world, before);
+        expect(took).toHaveLength(1);
+        gpu.devices[0]!.lose("driver reset");
+        await settle();
+        expect(Graphics.deviceState).toBe("ready");
+        refusing = "commit";
+        compiling = 0;
+        worker.hold = false;
+        worker.release();
+        await settle();
+        const states: boolean[] = [];
+        for (let i = 0; i < 12; i++) {
+          await frames(s, world, 1);
+          states.push(route.blocks.drawn(7), proxies.drawable!(0));
+        }
+        expect(states).toEqual(states.map(() => false));
+        refusing = null;
+        await frames(s, world, 8);
+        expect([route.blocks.drawn(7), proxies.drawable!(0)]).toEqual([true, true]);
+      });
+    }
   });
 });
 

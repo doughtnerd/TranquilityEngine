@@ -178,6 +178,10 @@ struct RowTable {
     /// The rows the last [`run`] read as written, and each one's dirty mask.
     written: Vec<u32>,
     masks: Vec<u8>,
+    /// The live rows a packet gave another object since the last [`run`] ([`Written::renewed`]).
+    renewed: Vec<u32>,
+    /// The last [`run`] read `renewed`: the next row starts the list anew.
+    told: bool,
     /// The last [`run`] read the table as written whole.
     whole: bool,
     /// Every dirty group of the table.
@@ -191,8 +195,22 @@ impl RowTable {
             log: Log::new(),
             written: Vec::new(),
             masks: Vec::new(),
+            renewed: Vec::new(),
+            told: false,
             whole: false,
             all: ALL_GROUPS[slot],
+        }
+    }
+
+    /// Row `row`, live here, holds another object from now on (a packet's: freed and handed out again since this
+    /// core's last one): fresh again, so its next write is a first write, and among the plan's [`Written::renewed`].
+    fn hold_another(&mut self, row: u32) {
+        if core::mem::take(&mut self.told) {
+            self.renewed.clear();
+        }
+        // in capacity: a row is live again only after a plan, and `reserve_row_table` made room for every row
+        if self.handles.renew(row) && self.renewed.len() < self.renewed.capacity() {
+            self.renewed.push(row);
         }
     }
 
@@ -201,6 +219,7 @@ impl RowTable {
             + self.log.bytes()
             + 4 * self.written.capacity()
             + self.masks.capacity()
+            + 4 * self.renewed.capacity()
     }
 }
 
@@ -264,6 +283,8 @@ pub struct Written {
     count: u32,
     freed: *const u32,
     freed_count: u32,
+    renewed: *const u32,
+    renewed_count: u32,
     /// The table was read as written whole (its log overflowed, or the frame is a full resync): the written rows are
     /// every live row, each with every group.
     pub whole: bool,
@@ -277,6 +298,8 @@ impl Default for Written {
             count: 0,
             freed: ptr::null(),
             freed_count: 0,
+            renewed: ptr::null(),
+            renewed_count: 0,
             whole: false,
         }
     }
@@ -314,6 +337,19 @@ impl Written {
     #[inline]
     pub unsafe fn freed<'a>(&self) -> &'a [u32] {
         span(self.freed, self.freed_count)
+    }
+
+    /// The rows that were live at the last plan and hold **another object** now: the page freed them and handed them
+    /// out again, and no packet that reached this core said so between (a merged packet, or a resync after a lost
+    /// one). None is among [`Self::freed`] for that free; a live one is among the written, with every group. A stage
+    /// forgets what it keeps by a row for these as for the freed ones. Empty on a core the host writes directly, and
+    /// for a new page's rows ([`SceneOut::new_page`]).
+    ///
+    /// # Safety
+    /// Called inside the `plan` that published this.
+    #[inline]
+    pub unsafe fn renewed<'a>(&self) -> &'a [u32] {
+        span(self.renewed, self.renewed_count)
     }
 }
 
@@ -593,6 +629,10 @@ fn reserve_row_table(state: &mut SceneState, slot: usize, log_rows: Option<u32>)
     let more = (rows as usize).saturating_sub(row_table.written.len());
     if row_table.written.try_reserve_exact(more).is_err()
         || row_table.masks.try_reserve_exact(more).is_err()
+        || row_table
+            .renewed
+            .try_reserve_exact((rows as usize).saturating_sub(row_table.renewed.len()))
+            .is_err()
     {
         return Status::MemoryRefused;
     }
@@ -814,6 +854,10 @@ pub fn run(state: &mut SceneState, frame: &mut FrameContext) {
         rows.log.clear();
         rows.whole = whole;
         debug_assert_eq!(rows.log.count(), 0);
+        if core::mem::replace(&mut rows.told, true) {
+            // none since the last plan, which read the ones still listed
+            rows.renewed.clear();
+        }
 
         out.written[id] = Written {
             rows: rows.written.as_ptr(),
@@ -821,6 +865,8 @@ pub fn run(state: &mut SceneState, frame: &mut FrameContext) {
             count: rows.written.len() as u32,
             freed: freed_at,
             freed_count,
+            renewed: rows.renewed.as_ptr(),
+            renewed_count: rows.renewed.len() as u32,
             whole,
         };
     }
