@@ -512,7 +512,20 @@ fn a_corner_is_pulled_from_its_block() {
     assert_eq!(second.position, [2.0, 4.0, 6.0]);
     assert_eq!(second.normal, [1.0, 0.0, 0.0]);
     assert_eq!(second.uv, [0.75, 1.0]);
+    assert_eq!([first.colour, second.colour], [[1.0; 4]; 2], "a block with no colours is white");
     assert_eq!(twin::pull(&pool, &cluster, 3), None, "the cluster has one triangle");
+
+    // the same block with colours, the last field of a vertex: red in the word's lowest byte
+    pool.truncate(index_word as usize);
+    pool[BLOCK_STREAMS as usize] |= STREAM_COLOR;
+    pool.insert(BLOCK_HEADER_WORDS as usize + 4, 0xff00_00ff);
+    pool.push(0x33ff_6600);
+    cluster[CLUSTER_INDEX] = pool.len() as u32 * 4;
+    pool.push(1 << 8);
+    let first = twin::pull(&pool, &cluster, 0).expect("a corner");
+    assert_eq!((first.position, first.uv, first.colour), ([1.0, 2.0, 3.0], [0.25, 0.5], [1.0, 0.0, 0.0, 1.0]));
+    let second = twin::pull(&pool, &cluster, 1).expect("a corner");
+    assert_eq!((second.position, second.uv, second.colour), ([2.0, 4.0, 6.0], [0.75, 1.0], [0.0, 0.4, 1.0, 0.2]));
 }
 
 #[test]

@@ -3011,6 +3011,11 @@ uncovered.
   material), which the frame's upload writes for every view's bins of both phases (fix round 2, K5). A bin's draw
   gives that word as the template's `flags` varying, where a mesh's draw gives its instance's `tags.x` (receives
   decals, planar receiver): a cluster instance has surfaces of several materials, so the word is the bin's.
+- **Vertex colours** (K13). A bin is coloured when its material multiplies by them (`surface_flags::VERTEX_COLOR`) and
+  one of its instances is of a mesh that has them, in its layout or in a stream: its draws have the template's
+  `VERTEX_COLOR` and pull the block's colour (`STREAM_COLOR`, four unorm8, linear), white for a block with none.
+  `clusters.corners`, the zeros a bin's draws take their vertices from, is 32 bytes a corner, and 48 (the layout with a
+  colour) in a frame with a coloured bin.
 - A view's block has `VIEW_PYRAMID_TOP` at word 105: the pyramid's coarsest texel for the view. A cull tests
   only when that texel is not 0 (a pyramid never written is zeros, and depth 0 would hide everything).
 - An early cull tests only when the frame before declared a cull with the same pyramid places, and its kernels

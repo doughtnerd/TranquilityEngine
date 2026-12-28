@@ -635,12 +635,14 @@ pub fn cull_late(scene: &Scene<'_>, view: &[u32], room: &Room, pyramid: &[f32], 
     scatter(scene, view, out);
 }
 
-/// A vertex of a cluster's draw as the vertex pull decodes it (`clusters_vertex.wgsl`): position, normal, UV.
+/// A vertex of a cluster's draw as the vertex pull decodes it (`clusters_vertex.wgsl`): position, normal, UV and
+/// (in a coloured bin) the linear colour, white for a block with none.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pulled {
     pub position: [f32; 3],
     pub normal: [f32; 3],
     pub uv: [f32; 2],
+    pub colour: [f32; 4],
 }
 
 fn stream_count(bits: u32) -> u32 {
@@ -710,5 +712,10 @@ pub fn pull(pool: &[u32], cluster: &[u32], corner: u32) -> Option<Pulled> {
             f32::from_bits(word(BLOCK_UV_ORIGIN + 1))
                 + (uv >> 16) as f32 * f32::from_bits(word(BLOCK_UV_STEP + 1)),
         ],
+        colour: if streams & STREAM_COLOR == 0 {
+            [1.0; 4]
+        } else {
+            field(STREAM_COLOR).to_le_bytes().map(|byte| f32::from(byte) / 255.0)
+        },
     })
 }

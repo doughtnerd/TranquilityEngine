@@ -962,6 +962,58 @@ fn a_bin_of_a_hashed_cutout_is_drawn_hashed_as_a_mesh_of_the_material_is() {
     assert_eq!(world.scene.host.core.frame.pipeline.skipped_draws, 0);
 }
 
+/// Finding K13: the mesh's colours multiply the base colour where the material says so (`surface_flags::VERTEX_COLOR`),
+/// in a bin as in a mesh's draw. A bin is a material's, whatever its instances' meshes: it is coloured once one of
+/// them has colours, in the mesh's layout or in a stream, and the ones that have none pull white.
+#[test]
+fn a_bin_draws_the_colours_of_its_meshes_where_the_material_reads_them() {
+    use render_abi::tables::{mesh_streams, mesh_vertex_layout, surface_flags};
+    use render_abi::Mesh;
+    let of_uv = mesh_vertex_layout::POSITION_NORMAL_UV;
+    for (reads, layout, streams, coloured) in [
+        (true, of_uv, mesh_streams::COLOR, true),
+        (true, mesh_vertex_layout::POSITION_NORMAL_UV_COLOR, 0, true),
+        (true, of_uv, 0, false),
+        (false, of_uv, mesh_streams::COLOR, false),
+    ] {
+        let mut kinds = BuiltIn::default();
+        let mut world = World::new(&mut kinds);
+        let material = world.scene.made.material_handle;
+        let flags = surface_flags::CORE_COMPOSES | if reads { surface_flags::VERTEX_COLOR } else { 0 };
+        world.scene.host.material_surface_flags(material, flags);
+        // a second instance in the first one's bin, of a mesh of its own
+        let mesh = world.scene.host.cube_streams(&mut world.scene.device, layout, streams);
+        let log_rows = world.scene.host.capacities.log_rows;
+        let (column, row) = (Mesh::cluster_model.index(), gbuffer_host::common::row(mesh));
+        let groups = gbuffer_host::common::all_groups();
+        let model = world.model as u32;
+        gbuffer_host::common::write(&mut world.scene.host.core, Mesh::DESC.id, column, row, model, groups, log_rows);
+        let batch = world.scene.host.batch(mesh, material);
+        let drawable = world.scene.host.drawable(batch, kinds_host::cube_at([1.0, 0.0, 3.0], 1.0));
+        world.drawable = gbuffer_host::common::row(drawable);
+        world.flags(drawable_flags::VISIBLE | drawable_flags::CLUSTERED);
+        world.warm(&mut kinds);
+        let log = world.next(&mut kinds);
+        assert_eq!(early(&kinds).plan().instances(), 2);
+        for label in [GEOMETRY, COLOUR] {
+            let draws = indirect(&log, label);
+            assert_eq!(draws.len(), 2, "{label}: one bin, early and late");
+            for draw in draws {
+                let text = world.scene.device.module_text(draw.pipeline);
+                let what = format!("{label}: read {reads}, layout {layout:#x}, streams {streams:#x}");
+                assert_eq!(text.contains("(*in).colour = pulled.colour;"), coloured, "{what}");
+                assert_eq!(text.contains("@location(7) colour: vec4f"), coloured, "{what}");
+                // the corners' buffer holds the vertices a bin's draw starts at (R126), at the layout's stride
+                let strides = &world.scene.device.inner.pipeline(draw.pipeline).unwrap().vertex_strides;
+                assert_eq!(strides[0], if coloured { 48 } else { 32 }, "{what}");
+                let corners = world.scene.device.inner.buffer(draw.vertex_buffers[0]).expect("the corners");
+                let last = u64::from(2 * DRAW_VERTICES);
+                assert!(corners.size >= last * u64::from(strides[0]), "{what}: {} bytes", corners.size);
+            }
+        }
+    }
+}
+
 /// The readbacks of `buffer` from byte `at` asked for in `log`.
 fn readbacks(log: &DrawLog, buffer: BufferId, at: u64) -> Vec<render_null::ReadbackRecord> {
     log.readbacks

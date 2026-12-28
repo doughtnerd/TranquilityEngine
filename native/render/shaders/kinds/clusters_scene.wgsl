@@ -34,6 +34,9 @@ fn kind_vertex(in: ptr<function, VertexIn>, instance: Instance) -> vec3f {
 #ifdef UV
     (*in).uv = pulled.uv;
 #endif
+#ifdef VERTEX_COLOR
+    (*in).colour = pulled.colour;
+#endif
     return pulled.position;
 }
 
