@@ -17,6 +17,7 @@ import { MeshRenderer } from "../../meshRenderer";
 import { MATERIAL, MATERIAL_SAMPLER, STATUS_OK } from "../abi";
 import { CoreHost } from "../CoreHost";
 import { HostBuffers } from "../HostBuffers";
+import { provideWorkerCalls, type WorkerCalls } from "../workerCalls";
 import { CannotDraw } from "./cannotDraw";
 import { CoreRenderHost } from "./CoreRenderHost";
 import { CoreSurface } from "./CoreSurface";
@@ -214,22 +215,26 @@ describe("the core's shader registry (S0h), over the null-device build", () => {
     ]);
   });
 
-  it("refuses by name, once, in a core frame drawn in a worker, until task W12b", async () => {
+  it("hands each registration to the port of a core in a worker, and turns a contribution's features on under the bits the port gave (W12b)", async () => {
     // the page half's host is over the page-side module (`worker/pageFrame.ts`), which has no registry
     const core = await CoreHost.create([], { device: "page", wholeFrame: true, packets: true });
     cores.push(core);
+    const names: string[] = [], register = vi.fn();
+    provideWorkerCalls(core, { register, feature: (name: string) => names.push(name) - 1 } as Partial<WorkerCalls> as WorkerCalls);
     const registry = shaderRegistry(core);
-    expect(registry.registerShader(ember())).toBe(false);
-    expect(registry.registerPlugin(wind(), "WIND")).toBe(false);
-    expect(registry.featureBit("WIND")).toBe(-1);
-    expect([registry.refusals(), registry.lastRefusal()]).toEqual([0, ""]);
-    expect(warnings()).toHaveLength(1);
-    expect(warnings()[0]).toMatch(/^\[myco\] shader 9 "graphs\/ember": a core frame drawn in a worker registers no shader, plugin or feature yet \(task W12b/);
-    // and `RenderHost.slots` over it: linted, said, nothing turned on
+    expect(registry.registerShader(ember())).toBe(true);
+    expect(registry.keywordBit(EMBER, "KW_DEEP")).toBe(1);
+    // and `RenderHost.slots` over it: on in every material until it is taken back
     const host = new CoreRenderHost({ core, settings: {} as ProjectSettings, cannotDraw: new CannotDraw(), pixelGrid: () => ({ width: 800, height: 450, pixelRatio: 1 }), world: () => null });
-    host.slots.register(wind())();
+    const back = host.slots.register(wind({ features: ["GUSTS"] }));
+    expect(names).toEqual(["PLUGIN_wind", "GUSTS"]);
+    expect(register.mock.calls.map(([kind]) => kind as string)).toEqual(["shader", "plugin"]);
+    expect([...registry.everywhere]).toEqual([0b11, 0]);
+    back();
     expect([...registry.everywhere]).toEqual([0, 0]);
+    expect(warnings().filter((said) => said.includes("not registered"))).toEqual([]);
     host.dispose();
+    provideWorkerCalls(core, null);
   });
 });
 

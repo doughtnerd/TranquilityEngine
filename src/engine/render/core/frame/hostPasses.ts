@@ -30,8 +30,13 @@
  * `view` or `count` dispatch; more than `PASS_RECORD_BINDINGS_MOST` (8) buffers, a module over
  * `PASS_RECORD_MODULE_BYTES_MOST` (64 KiB), more than `PASS_RECORD_PASSES_MOST` (8) passes at once; whatever else
  * the core refuses (text that is no entry point's name). A uniform binding cannot be asked for (a `PassSpec` has no
- * field for it): a kernel declares its inputs as read-only storage. **A core frame drawn in a worker refuses every
- * pass** until task W12b carries the declaration in the frame's packet (the page-side module has no `pass_declare`).
+ * field for it): a kernel declares its inputs as read-only storage.
+ *
+ * **In a worker** (task W12b; the port `workerCalls(host)`) a declaration goes with the frame's uploads, with this
+ * page's buffer numbers for the worker to put its own in, and is taken here at once: what only the core refuses of it is
+ * said by the worker and counted (`Results.diagnostics().hostRefusals`). **{@link HostPasses.ran} answers false there**:
+ * nothing of the worker's answer says which passes ran. An owner that waits for a pass's result asks for its buffer's
+ * readback, whose bytes are what the frame's passes wrote.
  *
  * **A device lost and replaced.** The buffers and the passes' pipelines go with the device. When the core is given
  * its next (`CoreHost.onDeviceAttached`), every buffer is made again under its name, zeroed, and every pass is
@@ -84,6 +89,7 @@ import type { CoreHost } from "../CoreHost";
 import type { PassCalls } from "../CoreMemory";
 import { BUFFER_USAGE, HostBuffers } from "../HostBuffers";
 import { KEY_RANGE_NAMES } from "../passNames";
+import { workerCalls } from "../workerCalls";
 
 /** What a named buffer is made with: a kernel reads and writes it, the host writes it and reads it back, a dispatch reads its sizes. */
 const USAGE = BUFFER_USAGE.STORAGE | BUFFER_USAGE.COPY_SRC | BUFFER_USAGE.COPY_DST | BUFFER_USAGE.INDIRECT;
@@ -133,7 +139,7 @@ interface Translated {
 interface Declared {
   readonly name: string;
   readonly pass: Translated;
-  /** The core's handle of it; 0 while it is not declared there (disabled, refused, or waiting for a device's buffers). */
+  /** The core's handle of it, or its number in a worker; 0 while it is not declared there (disabled, refused, or waiting for a device's buffers). */
   handle: number;
   enabled: boolean;
 }
@@ -193,8 +199,8 @@ export class HostPasses implements PassHost {
 
   /**
    * Whether pass `p` ran in the last core frame drawn: its pipelines ready and its buffers there. What its owner
-   * waits for before it reads the pass's buffers back. False for an id that names no pass, a pass turned off, and
-   * while a replaced device's pipelines compile.
+   * waits for before it reads the pass's buffers back. False for an id that names no pass, a pass turned off,
+   * while a replaced device's pipelines compile, and for every pass of a core in a worker (the file's header).
    */
   ran(p: PassId): boolean {
     const declared = this.passes.get(p);
@@ -223,7 +229,6 @@ export class HostPasses implements PassHost {
     let buffer = this.buffers.get(name);
     if (bytes !== undefined && (!buffer || !buffer.held)) {
       if (!buffer) {
-        if (!this.runs(`host buffer "${name}"`)) return 0;
         if (!sized(bytes)) {
           this.say(`hostBuffer:${name}:size`, `host buffer "${name}": ${bytes} bytes is not a size (a multiple of 4, above 0)`);
           return 0;
@@ -266,13 +271,6 @@ export class HostPasses implements PassHost {
     return this.core().memory.call;
   }
 
-  /** Whether this core runs host passes; says once, naming `what` (the first pass or buffer asked for), when it cannot: a core frame drawn in a worker. */
-  private runs(what: string): boolean {
-    if (this.calls().pass_declare !== undefined) return true;
-    this.say("hostPasses:worker", `${what}: a core frame drawn in a worker runs no host pass yet (task W12b carries the declaration in the frame's packet); it and every later one is left out`);
-    return false;
-  }
-
   /** Hears of the core's devices from the first pass or buffer on. */
   private listen(): void {
     this.unhear ??= this.core().onDeviceAttached(() => this.restore());
@@ -298,7 +296,6 @@ export class HostPasses implements PassHost {
   /** `spec` as the record has it, its buffers made and counted; null (said once) for a spec that is not a host pass. */
   private translate(spec: PassSpec): Translated | null {
     const name = spec.name;
-    if (!this.runs(`pass "${name}"`)) return null;
     if (spec.kind !== "compute" && spec.kind !== "fullscreen") {
       return this.refuse(name, "kind", `a "${spec.kind}" pass is not a host pass (a host pass is a kernel, "compute", or a draw over the finished frame, "fullscreen")`);
     }
@@ -398,9 +395,12 @@ export class HostPasses implements PassHost {
     const pass = declared.pass;
     for (let i = 0; i < pass.bindings.length; i++) if (pass.bindings[i]!.buffer.handle === 0) return;
     if (pass.indirect && pass.indirect.buffer.handle === 0) return;
-    const record = encode(pass);
-    // the record crosses in the buffers' staging block, which is theirs alone (`HostBuffers.staged`); where the core
-    // is in a worker the port is another's and no pass gets this far (`runs`)
+    const { bytes: record, handles } = encode(pass), worker = workerCalls(this.core());
+    if (worker) {
+      declared.handle = worker.declarePass(record, handles);
+      return;
+    }
+    // the record crosses in the buffers' staging block, which is theirs alone (`HostBuffers.staged`)
     const buffers = coreBuffers(this.core());
     const at = buffers instanceof HostBuffers ? buffers.staged(record) : 0;
     if (at !== 0) declared.handle = (this.calls().pass_declare?.(at, record.length) ?? 0) >>> 0;
@@ -411,7 +411,10 @@ export class HostPasses implements PassHost {
 
   /** Ends `declared` in the core, if it is declared there. */
   private unmake(declared: Declared): void {
-    if (declared.handle !== 0) this.calls().pass_free?.(declared.handle);
+    if (declared.handle === 0) return;
+    const worker = workerCalls(this.core());
+    if (worker) worker.freePass(declared.handle);
+    else this.calls().pass_free?.(declared.handle);
     declared.handle = 0;
   }
 }
@@ -421,8 +424,12 @@ function sized(bytes: number): boolean {
   return Number.isInteger(bytes) && bytes > 0 && bytes % 4 === 0;
 }
 
-/** The record `pass_declare` reads, of `pass` over its buffers' handles of now: the layout's words, then the module's text and the entry point's. */
-function encode(pass: Translated): Uint8Array {
+/**
+ * The record `pass_declare` reads, of `pass` over its buffers' handles of now: the layout's words, then the module's text
+ * and the entry point's. `handles`: the byte offsets of the words that hold a buffer's handle.
+ */
+function encode(pass: Translated): { readonly bytes: Uint8Array; readonly handles: readonly number[] } {
+  const handles: number[] = [];
   const count = pass.bindings.length;
   const words = PASS_RECORD_HEADER_WORDS + count * PASS_RECORD_BINDING_WORDS + PASS_RECORD_STEP_WORDS;
   const moduleAt = words * 4, entryAt = moduleAt + pass.module.length;
@@ -445,6 +452,7 @@ function encode(pass: Translated): Uint8Array {
     put(first + PASS_RECORD_BINDING_WORD_BINDING, i);
     put(first + PASS_RECORD_BINDING_WORD_USE, binding.use);
     put(first + PASS_RECORD_BINDING_WORD_BUFFER, binding.buffer.handle);
+    handles.push((first + PASS_RECORD_BINDING_WORD_BUFFER) * 4);
     // 0: the buffer to its end
     put(first + PASS_RECORD_BINDING_WORD_SIZE, 0);
     first += PASS_RECORD_BINDING_WORDS;
@@ -452,6 +460,7 @@ function encode(pass: Translated): Uint8Array {
   if (pass.indirect) {
     put(first + PASS_RECORD_STEP_WORD_SIZE, PASS_RECORD_SIZE_INDIRECT);
     put(first + PASS_RECORD_STEP_WORD_A, pass.indirect.buffer.handle);
+    handles.push((first + PASS_RECORD_STEP_WORD_A) * 4);
     put(first + PASS_RECORD_STEP_WORD_B, pass.indirect.offset);
     put(first + PASS_RECORD_STEP_WORD_C, 0);
   } else {
@@ -463,5 +472,5 @@ function encode(pass: Translated): Uint8Array {
   }
   put(first + PASS_RECORD_STEP_WORD_ENTRY_OFFSET, entryAt);
   put(first + PASS_RECORD_STEP_WORD_ENTRY_LENGTH, pass.entry.length);
-  return bytes;
+  return { bytes, handles };
 }

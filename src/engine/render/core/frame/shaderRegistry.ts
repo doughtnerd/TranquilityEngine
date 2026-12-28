@@ -42,9 +42,13 @@
  * **Refusals are named.** What the core refuses (a slot the templates have no point for yet, such as the lighting
  * slots until CM4's task D5b; text that does not compose; a full table; a name no shader can test) and what the
  * converter refuses (see {@link contributionCode}) answer false, or -1 for a bit, and are warned once each with the
- * core's own words; {@link ShaderRegistry.refusals} counts the core's. **A core frame drawn in a worker registers
- * nothing** until task W12b carries a registration in the frame's packet (the page-side module has no registry):
- * said once, by name.
+ * core's own words; {@link ShaderRegistry.refusals} counts the core's.
+ *
+ * **In a worker** (task W12b; the port `workerCalls(host)`) a registration goes with the frame's uploads and is taken
+ * here at once: what only the core can say of it (a slot with no point, text that does not compose, a full table) the
+ * worker says on the console and counts (`Results.diagnostics().hostRefusals`), and the materials draw without the
+ * code. What the page can tell is refused here as above: another content under a taken id or owner, and a feature's
+ * name or the 65th. A feature's bit is given here, and the worker's core gives the same (`worker/pageCalls.ts`).
  *
  * **The record** the core reads is `render_core::passes::kinds::registry::record`'s (layouts.md section 15 has it
  * whole): little-endian `u32` words (a header, each keyword, each code entry), then the text the words name by
@@ -60,6 +64,7 @@ import { coreBuffers } from "../coreBuffers";
 import type { CoreHost } from "../CoreHost";
 import type { MaterialCalls } from "../CoreMemory";
 import { HostBuffers } from "../HostBuffers";
+import { workerCalls } from "../workerCalls";
 import { MATERIAL_BLOCK_BYTES, UNIFORM_TYPES, uniformLayout, type UniformField, type UniformLayout } from "./uniformBlock";
 
 // --- The record (`registry::record`) ---------------------------------------------------------------------------------
@@ -390,7 +395,7 @@ export class ShaderRegistry {
    * Registers `shader` with the core; true when it is registered (now, or before with the same content). False,
    * warned once with the reason: an id below {@link FIRST_SHADER_ID} or held by a shader of other content, an owner
    * that cannot name a function, a slot the templates have no point for yet, text that does not compose into the
-   * four templates, 256 shaders, or a core frame drawn in a worker.
+   * four templates, or 256 shaders (in a worker, the last three are the worker's to say: the file's header).
    */
   registerShader(shader: MaterialShader): boolean {
     const who = `shader ${shader.id} "${shader.name}"`;
@@ -403,7 +408,7 @@ export class ShaderRegistry {
     const record = encode(RECORD_KIND_SHADER, shader.id, SHADING_MODELS.indexOf(shader.model ?? "default"), shader.name, shader.owner, keywords, shader.code, own);
     const before = this.shaders.get(shader.id);
     if (before !== undefined && same(before.bytes, record)) return true;
-    if (!this.cross(who, "material_shader_register", record)) return false;
+    if (!this.cross(who, "shader", record, before !== undefined)) return false;
     const model = SHADING_MODELS.indexOf(shader.model ?? "default");
     this.shaders.set(shader.id, { bytes: record, keywords: keywords.slice(), bindings: handBindings(shader.code), model, facts: factsOf(shader.code) });
     return true;
@@ -414,8 +419,8 @@ export class ShaderRegistry {
    * bit when it has none); `null`: the code is in every pipeline. True when it is registered (now, or before with the
    * same content and feature). False, warned once with the reason: what {@link contributionCode} refuses, an owner
    * registered with other content or that is an engine shader's or another plugin's name in WGSL, a feature that is no
-   * name a shader can test (a letter or `_`, then letters, digits and `_`), and what {@link registerShader} says of slots, text, a full table (64 plugins, 64 features) and
-   * a worker; values or textures of its own with no feature to lay them by (`null`), or with no room left for them
+   * name a shader can test (a letter or `_`, then letters, digits and `_`), and what {@link registerShader} says of slots, text and a full table (64 plugins, 64 features);
+   * values or textures of its own with no feature to lay them by (`null`), or with no room left for them
    * (all plugins share {@link MATERIAL_BLOCK_BYTES} bytes and texture slots 4 to 9 of a material).
    */
   registerPlugin(contribution: SlotContribution, feature: string | null): boolean {
@@ -441,7 +446,9 @@ export class ShaderRegistry {
     const placed = textures.map(({ name }, n) => ({ name, slot: before?.place.slots.get(name) ?? this.slotsAfter - n }));
     const record = encode(RECORD_KIND_PLUGIN, 0, 0, feature ?? "", contribution.owner, [], code, { offset, layout, uniforms, textures: placed });
     if (before !== undefined && same(before.bytes, record)) return true;
-    if (!this.cross(who, "material_plugin_register", record)) return false;
+    // (in a worker the feature's bit goes before the plugin that would ask the core for it: the page's order is the bits')
+    if (before === undefined && feature !== null && workerCalls(this.host) !== null && this.featureBit(feature) < 0) return false;
+    if (!this.cross(who, "plugin", record, before !== undefined)) return false;
     if (layout.bytes !== 0) this.valuesFrom = offset;
     this.slotsAfter -= textures.length;
     const place: PluginPlace = { feature: feature ?? "", offset, layout, slots: new Map(placed.map(({ name, slot }) => [name, slot])), taken: placed.map(({ slot }) => slot) };
@@ -535,19 +542,21 @@ export class ShaderRegistry {
   /**
    * The bit of the feature named `name` in a material row's `features` (0 to 63: word `bit >> 5`, bit `bit & 31`),
    * the same for the core's life; a name with none is given the next. -1, warned once: a name no shader can test,
-   * 64 features, or a core frame drawn in a worker.
+   * or 64 features.
    */
   featureBit(name: string): number {
     const known = this.bits.get(name);
     if (known !== undefined) return known;
-    let bit = -1;
-    const call = this.calls().material_feature;
-    if (call === undefined) this.worker(`feature "${name}"`);
-    else {
+    let bit: number;
+    const worker = workerCalls(this.host);
+    if (worker) {
+      bit = worker.feature(name);
+      if (bit < 0) this.refuse(`feature "${name}"`, "it is no name a shader can test (a letter or `_`, then letters, digits and `_`), or 64 features have a bit, the most");
+    } else {
       const bytes = encoder.encode(name);
       const at = this.staged(bytes);
       // the core answers the bit plus 1; 0: refused
-      bit = (at === 0 ? 0 : call(at, bytes.length) >>> 0) - 1;
+      bit = (at === 0 ? 0 : (this.calls().material_feature?.(at, bytes.length) ?? 0) >>> 0) - 1;
       if (bit < 0) this.refuse(`feature "${name}"`, at === 0 ? "it is no name (or the module has no memory for it)" : this.lastRefusal());
     }
     this.bits.set(name, bit);
@@ -628,12 +637,17 @@ export class ShaderRegistry {
     return this.host.memory.call;
   }
 
-  /** `record` to the core through `call`; false, warned with the core's words, when it is refused. */
-  private cross(who: string, name: "material_shader_register" | "material_plugin_register", record: Uint8Array): boolean {
-    const call = this.calls()[name];
-    if (call === undefined) return this.worker(who);
+  /** `record` to the core; false, warned with the core's words, when it is refused. `taken`: its id or owner has other content. */
+  private cross(who: string, kind: "shader" | "plugin", record: Uint8Array, taken: boolean): boolean {
+    const worker = workerCalls(this.host);
+    if (worker) {
+      if (taken) return this.refuse(who, `its ${kind === "shader" ? "id" : "owner"} is registered with other code: changed code takes another`);
+      worker.register(kind, record);
+      return true;
+    }
     const at = this.staged(record);
-    if (at !== 0 && call(at, record.length) >>> 0 === 1) return true;
+    const call = kind === "shader" ? this.calls().material_shader_register : this.calls().material_plugin_register;
+    if (at !== 0 && (call?.(at, record.length) ?? 0) >>> 0 === 1) return true;
     return this.refuse(who, at === 0 ? "the module has no memory for its record" : this.lastRefusal());
   }
 
@@ -645,11 +659,6 @@ export class ShaderRegistry {
   private staged(bytes: Uint8Array): number {
     const buffers = coreBuffers(this.host);
     return buffers instanceof HostBuffers ? buffers.staged(bytes) : 0;
-  }
-
-  private worker(who: string): false {
-    this.say("worker", `${who}: a core frame drawn in a worker registers no shader, plugin or feature yet (task W12b carries the registration in the frame's packet); it and every later one is left out`);
-    return false;
   }
 
   private refuse(who: string, why: string): false {

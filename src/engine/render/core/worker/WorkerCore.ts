@@ -69,7 +69,9 @@ import { WORKER_PROTOCOL, type FrameAnswers, type FromWorker, type ToWorker, typ
 import { RING, ReusedList } from "./reuse";
 import { WorkerAssets } from "./workerAssets";
 import { WorkerBuffers, type WorkerBufferAnswer } from "./workerBuffers";
+import { WorkerPasses } from "./workerPasses";
 import { WorkerRefusals } from "./workerRefusals";
+import { WorkerRegistry } from "./workerRegistry";
 import { UnbuiltUploads } from "./workerUnbuilt";
 
 /** A `frame` message, as the pacer holds it until its animation frame. */
@@ -185,6 +187,10 @@ export class WorkerCore {
   private readonly buffers = new WorkerBuffers(this.refusals);
   /** The page's mesh bytes and texture levels given the core, and its handles in the rows mapped (W11, `workerAssets.ts`). */
   private readonly assets = new WorkerAssets(this.buffers.handles, this.refusals);
+  /** The page's shaders, plugins and features registered with the core (W12b, `workerRegistry.ts`). */
+  private readonly registry = new WorkerRegistry(this.refusals);
+  /** The page's host passes declared in the core over those buffers (W12b, `workerPasses.ts`). */
+  private readonly passes = new WorkerPasses(this.buffers.handles, this.refusals);
   /** The uploads of the protocol no builder takes yet, refused by name and counted (seam S0i, `workerUnbuilt.ts`). */
   private readonly unbuilt = new UnbuiltUploads();
   /** The null build's draw log, whose draws each answer carries (null on the GPU build, which keeps none). */
@@ -644,8 +650,10 @@ export class WorkerCore {
     }
     // The bytes the packet's rows name, before its rows (W11, `workerAssets.ts`). Dropped while no device: the page hands
     // them over again when one is ready.
+    this.registry.apply(host, uploads);
     this.assets.apply(host, uploads);
     this.buffers.apply(host, uploads);
+    this.passes.apply(host, uploads); // (over the buffers just made)
     if (bytes.length < PACKET_FRAME_END) return STATUS_BAD_ARGUMENT;
     const memory = host.memory;
     const call = memory.call;

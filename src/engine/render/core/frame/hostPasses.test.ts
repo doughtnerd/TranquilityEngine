@@ -1,8 +1,8 @@
 // The core frame's `PassHost` (CM3 seam S0g; `hostPasses.ts`), through `CoreRenderHost.passes` over the null-device
 // build of the module (`CoreHostOptions.device: "null"`, as `HostBuffers.test.ts`): a pass a feature declares as a
 // `PassSpec` runs inside the core frame, reports that it ran, is declared again over new buffers when the core is
-// given another device, and is freed; what a spec asks that a host pass is not is refused by name, as is every pass
-// of a core frame drawn in a worker (the page-side module). The null device runs no kernel: what one writes, and
+// given another device, and is freed; what a spec asks that a host pass is not is refused by name. A core in a worker
+// is `worker/workerPasses.test.ts`'. The null device runs no kernel: what one writes, and
 // what a draw over the finished frame puts on the canvas, is a browser's to show (`tests/e2e/render-core-d8a.spec.ts`
 // makes the module's calls on a GPU).
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
@@ -379,22 +379,4 @@ describe("what a host pass is not is refused by name", () => {
     expect(warnings()).toHaveLength(1);
   });
 
-  it("every pass of a core frame drawn in a worker, until task W12b: said once, with the first pass's name", async () => {
-    // the page half's host is over the page-side module (`worker/pageFrame.ts`), which has no device and no pass call
-    const core = await CoreHost.create([], { device: "page", wholeFrame: true, packets: true });
-    made.push(core);
-    const host = renderHost(core);
-    const first = host.passes.declare(kernel("bloom"));
-    const second = host.passes.declare(kernel("blur"));
-    expect(first).not.toBe(0);
-    expect(second).not.toBe(first);
-    expect(host.passes.buffer("inputs", 16)).toBe(0);
-    expect(warnings()).toHaveLength(1);
-    expect(warnings()[0]).toMatch(/^\[myco\] pass "bloom": a core frame drawn in a worker runs no host pass yet \(task W12b/);
-    expect(host.passes.ran(first)).toBe(false);
-    host.passes.setEnabled(first, false);
-    host.passes.free(first);
-    host.dispose();
-    expect(warnings()).toHaveLength(1);
-  });
 });
