@@ -3105,9 +3105,10 @@ meaning.
   normal and the previous position by the agent's matrix, and what it writes to `own0` and `own1` reaches the surface
   slots in views and casters alike. The crowd's place and normal win: a displacement moves neither surface nor shadow,
   which the host says once, by the material's name (`crowdRows.ts`). A changed `uv` is kept in both. The normal shown at
-  `vertex.world` is the crowd's, not what `vertex.position` made of it; a card's vertex is the card's. **Open:** a
-  graph's world-space nodes in the vertex stage read the bound matrix themselves (`coreWgsl.ts`, `mycoWorldMatrix`:
-  `instances[instance].world`, `worlds[instance]`), which on a crowd is not the agent's; what they hand on is wrong.
+  `vertex.world` is the crowd's, not what `vertex.position` made of it; a card's vertex is the card's. Code
+  that reads the matrix itself (a graph's world-space nodes in the vertex stage: `coreWgsl.ts`, `mycoWorldMatrix`)
+  reads `kind_world()` under `KIND_WORLD`, which the composer defines with the statements and the kind's chunks
+  declare; a plugin's text that reads `instances[vertex.instance]` gets the bound instance's, not the agent's.
 - **A coded cutout on a crowd** follows "The casters of a material with code of its own" above, but for `ATTRIBUTES`:
   what it declares is the vertex slots', and a crowd's UV set comes from its bake.
 - **`SurfaceCtx.albedo` in the casters** is `vec3f(1)` before the first surface slot, as on a mesh with no vertex

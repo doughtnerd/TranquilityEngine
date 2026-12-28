@@ -109,7 +109,8 @@ export const FRAME_FUNCTIONS: Readonly<Record<string, string>> = {
   mycoViewMatrix: `fn mycoViewMatrix() -> mat4x4f {\n${byTemplate("return view.view;", "return mat4x4f();")}\n}`,
   // The pixel at a world position, y up from the bottom as Babylon's fragment position runs.
   mycoPixel: `fn mycoPixel(world: vec3f) -> vec2f {\n${byTemplate("let clip = view.view_projection * vec4f(world, 1.0);\n  return (clip.xy / clip.w * 0.5 + 0.5) * view.size;", "return vec2f(0.0);")}\n}`,
-  mycoWorldMatrix: `fn mycoWorldMatrix(instance: u32) -> mat4x4f {\n${byTemplate("return instances[instance].world;", "return worlds[instance];")}\n}`,
+  // A kind that places the vertex itself (a crowd) has a matrix of its own (`render_shader::frame::KIND_WORLD`).
+  mycoWorldMatrix: `fn mycoWorldMatrix(instance: u32) -> mat4x4f {\n#if defined(KIND_WORLD)\n  return kind_world();\n${byTemplate("return instances[instance].world;", "return worlds[instance];").replace("#if", "#elif")}\n}`,
   // A zero vector (a mesh without normals, a caster's missing normal) stays zero.
   mycoFaceNormal: `fn mycoFaceNormal(n: vec3f) -> vec3f {\n  let length2 = dot(n, n);\n  return select(n * inverseSqrt(length2), vec3f(0.0), length2 == 0.0);\n}`,
 };

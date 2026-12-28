@@ -105,6 +105,9 @@ pub const SLOTS_VERTEX: &str = "SLOTS_VERTEX";
 /// The define of a variant with code for a slot of the surface context (`crate::context::SURFACE`), the value slots
 /// among them.
 pub const SLOTS_SURFACE: &str = "SLOTS_SURFACE";
+/// The define of a variant with vertex code around which its kind has a [`crate::kind::SlotFrame`]: the matrix of the
+/// vertex is `kind_world()`, not the bound instance's.
+pub const KIND_WORLD: &str = "KIND_WORLD";
 /// The owner a kind's own statements are placed under ([`Hooks::slot_frame`]).
 const KIND_OWNER: &str = "myco-kind";
 /// The define of a variant with code for a lighting slot (the G-buffer's context).
@@ -597,15 +600,17 @@ impl<'a> Shaders<'a> {
             Ok(())
         })?;
         // the kind's statements around the vertex code: first and last of their slots, whatever the owners' layers
-        if let Some(frame) = request.hooks.slot_frame() {
-            if codes.iter().any(|(code, _)| in_vertex(code.contribution.slot)) {
-                let of_kind = |slot, wgsl| (Code::new(Contribution::new(KIND_OWNER, slot, wgsl, &[])), 0);
-                codes.insert(0, of_kind("vertex.world", frame.world));
-                codes.insert(1, of_kind("previousPosition", frame.previous));
-                let mut end = of_kind("vertex.end", frame.end);
-                end.0.contribution.layer = u32::MAX;
-                codes.push(end);
-            }
+        let frame = request
+            .hooks
+            .slot_frame()
+            .filter(|_| codes.iter().any(|(code, _)| in_vertex(code.contribution.slot)));
+        if let Some(frame) = frame {
+            let of_kind = |slot, wgsl| (Code::new(Contribution::new(KIND_OWNER, slot, wgsl, &[])), 0);
+            codes.insert(0, of_kind("vertex.world", frame.world));
+            codes.insert(1, of_kind("previousPosition", frame.previous));
+            let mut end = of_kind("vertex.end", frame.end);
+            end.0.contribution.layer = u32::MAX;
+            codes.push(end);
         }
         // the defines of a variant with code: which contexts its slots take, and the template's own
         let has = |context: &str| {
@@ -615,7 +620,7 @@ impl<'a> Shaders<'a> {
             })
         };
         let of_template = template_define(template.name);
-        let mut slots = [Define::on(""); 6];
+        let mut slots = [Define::on(""); 7];
         let mut slot_count = 0;
         if !codes.is_empty() {
             // the own varyings (R119): declared where the code names them
@@ -628,6 +633,7 @@ impl<'a> Shaders<'a> {
                 (SLOTS_SURFACE, has(SURFACE.name)),
                 (SLOTS_LIGHTING, has(GBUFFER.name)),
                 (OWN_VARYINGS, own),
+                (KIND_WORLD, frame.is_some()),
                 (of_template.as_str(), true),
             ] {
                 if on {

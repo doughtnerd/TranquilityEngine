@@ -13,9 +13,10 @@ import { CrowdFrame, crowdFramesOf, type CrowdFrameArchetype } from "../../crowd
 import { AGENT_FLAGS, writeAgentRow } from "../../crowds/layout";
 import { Graphics } from "../../Graphics";
 import { MeshRenderer } from "../../meshRenderer";
-import { CROWD_AGENT, CROWD_ARCHETYPE, CROWD_ARCHETYPE_FLAGS, CROWD_LOD_IMPOSTOR, CROWD_LOD_LOD0, CROWD_LOD_VAT, MATERIAL, TABLE_CROWD_ARCHETYPE, TABLE_MATERIAL } from "../abi";
+import { CROWD_AGENT, CROWD_ARCHETYPE, CROWD_ARCHETYPE_FLAGS, CROWD_LOD_IMPOSTOR, CROWD_LOD_LOD0, CROWD_LOD_VAT, MATERIAL, STATUS_OK, TABLE_CROWD_ARCHETYPE, TABLE_MATERIAL } from "../abi";
 import { coreBuffers } from "../coreBuffers";
 import type { CoreHost } from "../CoreHost";
+import { BUFFER_USAGE } from "../HostBuffers";
 import { CoreSurface } from "./CoreSurface";
 import { registerRowWriter, type RowWriter } from "./hooks";
 import { registerMaterialFeatures } from "./materialResolvers";
@@ -322,6 +323,25 @@ describe("a World's crowds on the core frame (task D8c′)", () => {
     } finally {
       for (const remove of removers) remove();
     }
+  });
+
+  it("released after the device was replaced, frees no buffer another owner was given since", async () => {
+    const world = World.require();
+    camera();
+    const s = await start(world);
+    const f = crowd(world, [1]);
+    await until(s, world);
+    const buffers = coreBuffers(host!), usage = BUFFER_USAGE.COPY_DST;
+    expect(host!.attachNullDevice()).toBe(STATUS_OK);
+    // every slot is taken again, the bake's among them, before the crowd's rows see a frame
+    const others: number[] = [];
+    for (let b = buffers.alloc(16, usage); b !== 0; b = buffers.alloc(16, usage)) others.push(b);
+    expect(others).toHaveLength(64);
+    const rows = live(TABLE_CROWD_ARCHETYPE);
+    crowdFramesOf(world).remove(f);
+    s.sync(world);
+    expect(live(TABLE_CROWD_ARCHETYPE)).toBe(rows - 1); // its row was given back, and with it the bake's handle
+    for (const b of others) expect(buffers.write(b, 0, new Uint8Array(4))).toBe(STATUS_OK);
   });
 
   it("tells the crowds the render origin and what the main view sees", async () => {

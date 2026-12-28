@@ -128,7 +128,9 @@ pub struct Hooks {
 
 /// What a kind that places the vertex itself puts around a material's vertex code: statements over
 /// `vertex: ptr<function, VertexCtx>`, as a slot's own (they may call the kind's chunk). The composer places them in a
-/// module that has vertex code, and in no other.
+/// module that has vertex code, and in no other, and gives it the define `crate::frame::KIND_WORLD`: there the kind's
+/// vertex chunks declare `fn kind_world() -> mat4x4f`, the matrix of the vertex the slots are shown, for code that
+/// reads the matrix itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SlotFrame {
     /// Before every owner's code at `vertex.world`: the world position and normal by the kind's own matrix.
