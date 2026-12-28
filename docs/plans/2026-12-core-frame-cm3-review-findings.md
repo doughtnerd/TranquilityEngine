@@ -288,6 +288,20 @@ static blocks and proxies counts them with no casting light (both asked of it fo
 | K18 | Clusters and crowds shade with derivative tangent frames; no seam feeds them stored tangents (a normal map on a mirrored UV island can differ from the mesh path) (FX16) | the kinds' streams | Wave 3's survey (the vertex seam for deforming kinds) | open |
 | K19 | Crowds never set `ALPHA_HASHED` or `CASTER_HASHED`: a hashed cutout on a crowd uses the plain test (FX1's leftover, confirmed by FX16) | `FR/crowdRows.ts`, the crowd's keys | Reproduce on the host; set the key from the material | open (FX19) |
 | K20 | A crowd's object-space normal map turns by the agent's matrix, not its joints (no host path sets one today) | the crowd's chunk | With the vertex seam | open, noted |
+| K21 | **Wrong picture (review of FX12 and FX16, traced; the order predates FX12):** `want()` checks a page's dependencies, then `room(size)` evicts to fit the budget while nothing holds them: a dependency can go and the page is placed without it; its coarser parents lose `FINER_RESIDENT` and draw over the new page's clusters until it returns | `FR/clusterRows.ts` 726 to 736, 862 to 868 | Hold the dependencies across `room`, or check them again after it | open (FX21) |
+| K22 | **Loud failure, new with FX12's limit by device:** `pool_spans.end` never shrinks: after a 1 GB pool, a replacement device that allows 128 MB is declared the pool at the old size though every page is out; creating or binding it fails every frame | `RC/clusters/store.rs` 448 to 451, 458 to 471, 872 to 887 | Reset the spans and words when no page is in and the pool is over the limit; also when the last page leaves | open (FX21) |
+| K23 | Per-frame cost: `room()` evicts every page it may before finding the request cannot fit: the cache emptied for a page never placed, and read again when the camera turns back | `FR/clusterRows.ts` 862 to 868 | Sum what can go first; take nothing if it is too little | open (FX21) |
+| K24 | The cluster drops' text ids are not mapped by the host (they carry `MemoryRefused`; `listShortText` answers only for `BadArgument`): the user reads "code …, text 1668022…"; **`drops::text_of` is called only by a test (test-only product code, CLAUDE.md)**; the count shown is the first one | `RC/clusters/drops.rs` 33, 73; `CO/listShort.ts` 52 to 55; `CO/Results.ts` 292 to 301 | The nine names on the host; `text_of` goes | open (FX18: K16's leftover) |
+| K25 | Latent: `PAGE_FULL` is also the answer when the module has no memory to stage a page; with nothing resident `refusedBytes` then blocks every page that large, and `again()` resets it only through `take()`: not even a replaced device clears it (the mesh stays plain) | `FR/clusterRows.ts` 804 to 807, 581 to 597 | `again()` forgets it; a refusal for memory is not remembered | open (FX21) |
+| K26 | (K8, sized) `clusters.corners` is all zeros and takes bins × 384 × 48 bytes over both phases and all views once a bin is coloured: one view at the 4,096-bin limit is 151 MB, two pass WebGPU's default 256 MB buffer limit | `RC/passes/kinds/clusters_early.rs` 568 to 573 | A vertex layout of stride 0 over one zero vertex (K8's seam: the kind declares slot 0 constant) | open (FX21) |
+
+**FX12 and FX16 reviewed (independent, read only; 2026-12-28): sound as read:** `clusters.counted`'s offsets, clears,
+readbacks and atomics in WGSL and Rust; `INSTANCE_ROOT`; the threshold (0, NaN, infinities ignored, clamped 1/64 to
+64, one value both phases; no shadow view draws clusters); no use after evict; the no-victim memo; a refused root
+handed again; a given-up mesh draws plain; the device limit's fallback and units; coloured bins' stride and white
+fallback; mirroring by determinant; the crowd's 5-word bin, fade 0 and tangent w; `PassSpec::check`; the odd-size
+pyramid; LOD group members and lightmapped meshes draw plain. **Not read:** `clusters/twin.rs` past line 460, the
+crowd's twin, most of the cluster tests.
 
 **FX12 merged (`Merge FX12`, about 14 human-days by its report).** New export `cluster_pixel_error`; `cluster_state`
 is 11 words.
