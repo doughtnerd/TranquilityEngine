@@ -39,6 +39,18 @@
  * Looking again costs about 120 calls into the module and allocates nothing while no address changed; `sync` alone
  * is one comparison.
  *
+ * **An instance that threw or trapped is dead** (task FX13; `layouts.md`, "A core instance that threw or trapped"). The
+ * module is built with `panic = "abort"`, and an exception a browser call throws passes through it without unwinding:
+ * either way the core's borrow stays held and its state is half written, so nothing can be asked of that instance
+ * again. Every export of {@link CoreMemory.call} is called inside one `try` (made once an export, when the memory is
+ * made: a call costs no closure and no object): whatever comes out of the module, a `WebAssembly.RuntimeError` or
+ * anything else, marks the memory {@link CoreMemory.dead} with {@link CoreMemory.death} (the panic's text from
+ * `panic_ptr` when the module wrote one) and is thrown on to the caller; every later call throws that death at once,
+ * **without entering the module**. A panic outside a call (a callback the browser runs) is found by
+ * {@link CoreMemory.panicked}, which a host asks once a frame. The views stay readable and writable (the memory is
+ * still there), so a writer that goes on for the rest of a frame harms nothing. {@link CoreMemory.load} gives a new
+ * instance of the build once the one it has is dead.
+ *
  * Internal to the render core: never part of the public API. Imports nothing of the renderer.
  */
 import { wasmModuleSource } from "../../wasm/moduleSource";
@@ -196,6 +208,8 @@ const ROW_SLOT = new Uint8Array(ROW_TABLE_IDS[ROW_TABLES - 1] + 1);
 for (let slot = 0; slot < ROW_TABLES; slot++) ROW_SLOT[ROW_TABLE_IDS[slot]!] = slot;
 
 const NO_LOG = new Uint32Array(0);
+/** The most bytes of a panic's text the module's block holds after its length (`render-wasm/src/panic.rs`: 4 KiB less the length). */
+const PANIC_TEXT_MOST = 4092;
 
 /**
  * A build of the module, as {@link CoreMemory.load} takes it: a {@link CoreDevice}, or `"page"`, the page-side module
@@ -207,8 +221,11 @@ const NO_LOG = new Uint32Array(0);
  */
 export type CoreBuild = CoreDevice | "page";
 
-/** Each build's one instance, by {@link CoreBuild}: made on the first `load` that asks for it. */
-const loading: Partial<Record<CoreBuild, Promise<CoreMemory>>> = {};
+/**
+ * Each build's one live instance, by {@link CoreBuild}: made on the first `load` that asks for it, and made again by the
+ * first `load` after it died (`memory` is the instance once `loading` settled).
+ */
+const builds: Partial<Record<CoreBuild, { loading: Promise<CoreMemory>; memory: CoreMemory | null }>> = {};
 
 /** The null build's glue and module: reached only by `load("null")`, so a page bundles its fetch in a chunk it never loads. */
 async function nullModule(): Promise<{ glue: Glue; source: URL | Uint8Array }> {
@@ -216,15 +233,67 @@ async function nullModule(): Promise<{ glue: Glue; source: URL | Uint8Array }> {
   return { glue, source: await wasmModuleSource(new URL("./wasm/myco_render_null.wasm", import.meta.url)) };
 }
 
+/** The page-side module, compiled once: every instance of it is made from this. */
+let pageCompiled: Promise<WebAssembly.Module> | null = null;
+
 /**
- * The page-side module, instantiated: it imports nothing and has no glue, so it is compiled and instantiated as it is.
- * Reached only by `load("page")`.
+ * The page-side module, instantiated: it imports nothing and has no glue, so it is compiled and instantiated as it is,
+ * a new instance each call. Reached only by `load("page")`.
  */
 async function pageModule(): Promise<Raw> {
-  const source = await wasmModuleSource(new URL("./wasm/myco_render_page.wasm", import.meta.url));
-  const bytes = source instanceof URL ? await (await fetch(source)).arrayBuffer() : source;
-  const instance = await WebAssembly.instantiate(await WebAssembly.compile(bytes as BufferSource), {});
+  pageCompiled ??= (async () => {
+    const source = await wasmModuleSource(new URL("./wasm/myco_render_page.wasm", import.meta.url));
+    const bytes = source instanceof URL ? await (await fetch(source)).arrayBuffer() : source;
+    return WebAssembly.compile(bytes as BufferSource);
+  })();
+  const instance = await WebAssembly.instantiate(await pageCompiled, {});
   return instance.exports as unknown as Raw;
+}
+
+/**
+ * A new instance of a build whose glue already holds one (`again`), or its first. The glue keeps one instance at a
+ * time: `__wbg_reset_state` (wasm-bindgen's, asked for by `native/render/build.mjs`) instantiates the compiled module
+ * again in its place, after which the glue's functions and `initSync()`'s answer are the new instance's, and a closure
+ * the instance before handed the browser throws rather than run in the new one's memory. A glue built without it
+ * cannot give a second instance: the load rejects and says how to rebuild.
+ */
+async function glueModule(device: CoreDevice, again: boolean): Promise<{ glue: Glue; raw: Raw }> {
+  let glue: Glue, source: URL | Uint8Array;
+  if (device === "null") ({ glue, source } = await nullModule());
+  else {
+    glue = await import("./wasm/myco_render.js");
+    source = await wasmModuleSource(new URL("./wasm/myco_render.wasm", import.meta.url));
+  }
+  if (!again) return { glue, raw: await glue.default({ module_or_path: source }) };
+  const reset = (glue as { __wbg_reset_state?: () => void }).__wbg_reset_state;
+  if (typeof reset !== "function") throw new Error("The render core's module instance is dead, and this build of its glue cannot make another (it has no __wbg_reset_state): run `npm run build:render`.");
+  reset();
+  // With an instance in place `initSync` answers its exports and reads no argument.
+  return { glue, raw: (glue.initSync as (module?: unknown) => Raw)() };
+}
+
+/**
+ * What every call on a dead instance throws (the file's header, "An instance that threw or trapped is dead"): `cause`
+ * is what came out of the module first, `panic` the module's panic text (`panic_ptr`), empty when it wrote none (an
+ * exception a browser call threw through it, a trap that is no Rust panic).
+ */
+export class CoreDeadError extends Error {
+  constructor(
+    readonly panic: string,
+    cause: unknown,
+  ) {
+    super(`The render core's module instance is dead: a call into it threw or trapped${panic ? ` (${panic})` : ""}, so nothing more can be asked of it. First thrown: ${describe(cause)}`, { cause });
+    this.name = "CoreDeadError";
+  }
+}
+
+function describe(thrown: unknown): string {
+  if (thrown instanceof Error) return `${thrown.name}: ${thrown.message}`;
+  try {
+    return String(thrown);
+  } catch {
+    return "a value with no text";
+  }
 }
 
 /** The page-side module's stand-in for the glue: it has none of the glue's calls. */
@@ -248,27 +317,32 @@ export interface UploadTap {
 /** The module, its memory and the current views of every table. */
 export class CoreMemory {
   /**
-   * The page's one instance of the module's `device` build (`"gpu"` unless asked), instantiated on the first call for
-   * that build. Rejects when the module was built for another layout than this engine (`checkAbiVersion`: the message
-   * names both and the command to rebuild).
+   * The page's one live instance of the module's `device` build (`"gpu"` unless asked), instantiated on the first call
+   * for that build, and **again by the first call after that instance died** ({@link dead}): the dead one's memory is
+   * let go of (whoever still holds its `CoreMemory` gets {@link CoreDeadError} from every call), and the build's glue,
+   * which keeps one instance, serves the new one from then on. Rejects when the module was built for another layout
+   * than this engine (`checkAbiVersion`: the message names both and the command to rebuild), and when a dead instance
+   * cannot be replaced.
    */
   static load(device: CoreBuild = "gpu"): Promise<CoreMemory> {
-    return (loading[device] ??= (async () => {
-      if (device === "page") {
-        const raw = await pageModule();
+    const held = builds[device];
+    if (held && !held.memory?.dead) return held.loading;
+    const again = held !== undefined;
+    const slot: { loading: Promise<CoreMemory>; memory: CoreMemory | null } = {
+      memory: null,
+      loading: (async () => {
+        if (device === "page") {
+          const raw = await pageModule();
+          checkAbiVersion(raw.abi_version());
+          return (slot.memory = new CoreMemory(NO_GLUE, raw));
+        }
+        const { glue, raw } = await glueModule(device, again);
         checkAbiVersion(raw.abi_version());
-        return new CoreMemory(NO_GLUE, raw);
-      }
-      let glue: Glue, source: URL | Uint8Array;
-      if (device === "null") ({ glue, source } = await nullModule());
-      else {
-        glue = await import("./wasm/myco_render.js");
-        source = await wasmModuleSource(new URL("./wasm/myco_render.wasm", import.meta.url));
-      }
-      const raw = await glue.default({ module_or_path: source });
-      checkAbiVersion(raw.abi_version());
-      return new CoreMemory(glue, raw);
-    })());
+        return (slot.memory = new CoreMemory(glue, raw));
+      })(),
+    };
+    builds[device] = slot;
+    return slot.loading;
   }
 
   /** The module's linear memory. Its `buffer` is replaced when it grows. */
@@ -302,49 +376,142 @@ export class CoreMemory {
     this.memory = raw.memory;
     const grows = new Set<string>(MAY_GROW);
     const fromGlue = new Set<string>(GLUE_CALLS);
-    const settled = <T>(out: T): T => (this.refresh(), out);
+    // A promise an export answered has settled: the tables are looked at again, inside the death's `try` as a call is.
+    const settled = <T>(out: T): T => {
+      if (this.gone !== null) return out;
+      try {
+        this.refresh();
+      } catch (err) {
+        throw this.died(err);
+      }
+      return out;
+    };
     const call: Record<string, unknown> = {};
     for (const name of Object.keys(EXPORT_CLASS)) {
       const fn = (fromGlue.has(name) ? glue[name as keyof GlueCalls] : raw[name as keyof Raw]) as ((...args: unknown[]) => unknown) | undefined;
       // A build without the export (the page-side module has no device, plan or texture calls): absent, as a caller
       // that asks whether the module has it (`frame/materialTextures.ts`) expects.
       if (typeof fn !== "function") continue;
-      // Five arguments is the most an export takes; a WebAssembly function ignores those past its own.
+      // The one place an exception out of the module is caught (the file's header): each export's function is made
+      // here, once, so a call makes nothing. Five arguments is the most an export takes; a WebAssembly function ignores
+      // those past its own.
       call[name] = !grows.has(name)
-        ? fn
+        ? (a: unknown, b: unknown, c: unknown, d: unknown, e: unknown): unknown => {
+            if (this.gone !== null) throw this.gone;
+            try {
+              return fn(a, b, c, d, e);
+            } catch (err) {
+              throw this.died(err);
+            }
+          }
         : (a: unknown, b: unknown, c: unknown, d: unknown, e: unknown): unknown => {
-            const out = settled(fn(a, b, c, d, e));
-            return out instanceof Promise ? out.then(settled) : out;
+            if (this.gone !== null) throw this.gone;
+            try {
+              const out = fn(a, b, c, d, e);
+              this.refresh();
+              return out instanceof Promise ? out.then(settled) : out;
+            } catch (err) {
+              throw this.died(err);
+            }
           };
     }
     // The logs hold what the last `frame_begin` that returned Ok asked for (`log_ptr`'s contract in the core's scene).
     call.frame_begin = (capacities: number, settings: number): number => {
-      const status = raw.frame_begin(capacities, settings);
-      if (this.memory.buffer !== this.buffer) this.refresh(); // the record is read through the memory as it is now
-      if (status === STATUS_OK) {
-        const asked = this.record.getUint32((capacities >>> 0) + CAPACITIES.fields.logRows.offset, true);
-        if (asked > this.logCapacity) this.logCapacity = asked;
-        // The masks block grows with the pass capacity and never shrinks (`SeamMasks::reserve`).
-        const words = seamMaskWords(this.record.getUint32((capacities >>> 0) + CAPACITIES.fields.passes.offset, true));
-        if (words > this.maskWords) this.maskWords = words;
+      if (this.gone !== null) throw this.gone;
+      try {
+        const status = raw.frame_begin(capacities, settings);
+        if (this.memory.buffer !== this.buffer) this.refresh(); // the record is read through the memory as it is now
+        if (status === STATUS_OK) {
+          const asked = this.record.getUint32((capacities >>> 0) + CAPACITIES.fields.logRows.offset, true);
+          if (asked > this.logCapacity) this.logCapacity = asked;
+          // The masks block grows with the pass capacity and never shrinks (`SeamMasks::reserve`).
+          const words = seamMaskWords(this.record.getUint32((capacities >>> 0) + CAPACITIES.fields.passes.offset, true));
+          if (words > this.maskWords) this.maskWords = words;
+        }
+        this.refresh();
+        return status;
+      } catch (err) {
+        throw this.died(err);
       }
-      this.refresh();
-      return status;
     };
     call.core_init = (config: number, length: number): number => {
-      const status = raw.core_init(config, length);
-      if (status === STATUS_OK) this.logCapacity = this.maskWords = 0;
-      this.refresh();
-      return status;
+      if (this.gone !== null) throw this.gone;
+      try {
+        const status = raw.core_init(config, length);
+        if (status === STATUS_OK) this.logCapacity = this.maskWords = 0;
+        this.refresh();
+        return status;
+      } catch (err) {
+        throw this.died(err);
+      }
     };
     call.core_dispose = (): void => {
-      raw.core_dispose();
-      this.logCapacity = this.maskWords = 0;
-      this.refresh();
+      if (this.gone !== null) throw this.gone;
+      try {
+        raw.core_dispose();
+        this.logCapacity = this.maskWords = 0;
+        this.refresh();
+      } catch (err) {
+        throw this.died(err);
+      }
     };
     if (glue === NO_GLUE) this.tapBytes(call);
     this.call = call as unknown as CoreCalls;
+    // Where the module writes a panic's text (`panic_ptr`: static, so the address holds for the instance's life); 0 on
+    // a build without one (the page-side module).
+    this.panicAt = typeof raw.panic_ptr === "function" ? raw.panic_ptr() >>> 0 : 0;
     this.refresh();
+  }
+
+  /** The death every later call throws; null while the instance lives. */
+  private gone: CoreDeadError | null = null;
+  private readonly panicAt: number;
+
+  /** The instance threw or trapped (the file's header): nothing more can be asked of it, and `load` gives another. */
+  get dead(): boolean {
+    return this.gone !== null;
+  }
+
+  /** Why the instance is dead (what every call on it throws); null while it lives. */
+  get death(): CoreDeadError | null {
+    return this.gone;
+  }
+
+  /**
+   * Whether the module has panicked, looked up in its panic block (one read of the memory, no call): true marks the
+   * instance {@link dead}. It finds a panic no call saw: one in a callback the browser ran (a pipeline's promise, a
+   * mapped buffer), after which the instance's state is as half written as after any other. A host asks once a frame.
+   * Always false on a build with no panic block (the page-side module).
+   */
+  panicked(): boolean {
+    if (this.gone !== null) return true;
+    const at = this.panicAt;
+    if (at === 0) return false;
+    try {
+      // The record is a view of the memory as it was at the last look: look again when it grew since.
+      if (this.memory.buffer !== this.buffer) this.refresh();
+      if (this.record.getUint32(at, true) === 0) return false;
+      this.died(new Error("the module panicked outside a call (in a callback the browser ran)"));
+    } catch (err) {
+      this.died(err);
+    }
+    return true;
+  }
+
+  /** Marks the instance dead for `thrown`, what came out of the module (once: the first death stands). Returns `thrown`, for the caller to throw on. */
+  private died(thrown: unknown): unknown {
+    if (this.gone === null) {
+      let panic = "";
+      try {
+        const at = this.panicAt, buffer = this.memory.buffer;
+        const length = at === 0 ? 0 : Math.min(new DataView(buffer).getUint32(at, true), PANIC_TEXT_MOST);
+        if (length > 0) panic = new TextDecoder().decode(new Uint8Array(buffer, at + 4, length).slice()).trim();
+      } catch {
+        // a memory that cannot be read has no text to give
+      }
+      this.gone = new CoreDeadError(panic, thrown);
+    }
+    return thrown;
   }
 
   /**
@@ -476,7 +643,17 @@ export class CoreMemory {
    * call this object wraps. One comparison when it did not. Every build runs it; nothing is thrown.
    */
   sync(): void {
-    if (this.memory.buffer !== this.buffer) this.refresh();
+    if (this.memory.buffer !== this.buffer) this.resync();
+  }
+
+  /** {@link sync}'s look, which asks the module: not of a dead instance (its views stay as they were), and a throw out of it is a death. */
+  private resync(): void {
+    if (this.gone !== null) return;
+    try {
+      this.refresh();
+    } catch (err) {
+      throw this.died(err);
+    }
   }
 
   /** Looks at every table's addresses again and makes new views where the memory or a table moved. */

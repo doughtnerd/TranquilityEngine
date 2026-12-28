@@ -397,8 +397,12 @@ export class CoreHost {
       const load = feeds[i]!.load?.();
       if (load) loads.push(load);
     }
-    const [memory] = await Promise.all([CoreMemory.load(device), ...loads]);
     const slot = hosts[device];
+    // A host whose instance died holds nothing any more (task FX13): its slot is given back here, whether or not its
+    // owner has noticed, so the build's next instance has no host when it is asked for below.
+    if (slot.current?.dead) slot.current.dispose();
+    const [memory] = await Promise.all([CoreMemory.load(device), ...loads]);
+    if (slot.current?.dead) slot.current.dispose();
     if (slot.current) throw new CoreBusyError(slot.released!);
     const config = memory.call.args_ptr() >>> 0;
     memory.sync();
@@ -571,6 +575,9 @@ export class CoreHost {
    * told by the summary, `refused`, which its caller reads), so the renderer draws it whole without the core, and the
    * next frame tries again. What threw is said once a feed, never swallowed. A throw while the feeds write still
    * closes the write window with `plan`, as a refused `frame_begin` does, so the next frame starts from a planned one.
+   *
+   * **A core call that throws or traps** (task FX13) is not a feed's throw: the instance is dead ({@link dead}), and
+   * what came out of the module is thrown on to the caller, from this and from every other method that asks the module.
    */
   frame(clock: FrameClock): PlanResult {
     const c = this.capacities, s = this.settings;
@@ -630,6 +637,9 @@ export class CoreHost {
 
   /** Says once for `feed` that it threw `err` in `step`, and that the frame is drawn without the core. */
   private feedThrew(feed: CoreFeed, step: string, err: unknown): void {
+    // A throw out of a dead instance is not the feed's (task FX13): the frame cannot go on, and the host's owner, which
+    // catches this, says the death once and makes another host.
+    if (this.memory.dead) throw err;
     if (this.feedsSaid.has(feed)) return;
     this.feedsSaid.add(feed);
     const what = feed.part === null ? "feed of the scene's rows" : `${feed.part} feed`;
@@ -1238,20 +1248,47 @@ export class CoreHost {
     return this.results.diagnostics();
   }
 
-  /** Drops the core and tells the feeds. Every handle and view taken from this host is dead. */
+  /**
+   * The core's module instance threw or trapped (task FX13; `CoreMemory.ts`, "An instance that threw or trapped is
+   * dead"), in a call or, looked up here in the module's panic block, outside one: every call of this host that reaches
+   * the module throws from then on, and the host's owner lets it go ({@link dispose}, which then asks the module
+   * nothing) and makes another, on the build's next instance. One read of the memory: asked once a frame.
+   */
+  get dead(): boolean {
+    return this.memory.panicked();
+  }
+
+  /**
+   * Drops the core and tells the feeds. Every handle and view taken from this host is dead. **The slot is always given
+   * back**, so the next host can be made: a feed whose `detach` throws is said and the others still hear, and a core
+   * whose instance is dead (or dies in this call) is not asked to drop anything: its memory goes with the instance.
+   */
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    const feeds = this.feeds;
-    for (let i = 0; i < feeds.length; i++) feeds[i]!.detach(this);
-    this.memory.call.core_dispose();
-    const slot = hosts[this.device];
-    if (slot.current === this) {
-      slot.current = null;
-      slot.released = null;
-      const done = slot.release;
-      slot.release = null;
-      done?.();
+    const memory = this.memory;
+    try {
+      const feeds = this.feeds;
+      for (let i = 0; i < feeds.length; i++) {
+        try {
+          feeds[i]!.detach(this);
+        } catch (err) {
+          // On a dead instance a detach that asks the module anything throws its death: nothing to say twice.
+          if (!memory.dead) console.error("[myco] a feed of the render core threw as the core's host was disposed; the others are still told:", err);
+        }
+      }
+      if (!memory.dead) memory.call.core_dispose();
+    } catch (err) {
+      if (!memory.dead) throw err;
+    } finally {
+      const slot = hosts[this.device];
+      if (slot.current === this) {
+        slot.current = null;
+        slot.released = null;
+        const done = slot.release;
+        slot.release = null;
+        done?.();
+      }
     }
   }
 
