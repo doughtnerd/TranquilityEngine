@@ -152,6 +152,13 @@ fn a_frame_whose_ranges_count_a_batch_once_leaves_draws_out_and_says_how_many_on
     assert!(left_out > 0, "{} draws", draws.len());
     // four frames, said once: the cameras' draw list, by the count
     assert_eq!(said(&mut host), [(short::VIEW_DRAWS, left_out)]);
+
+    // the host's World goes (V5): the next one's frames say it again, once
+    host.core.frame.results.forget_said();
+    drawn(&mut host, &mut device);
+    drawn(&mut host, &mut device);
+    let list = (short::VIEW_DRAWS, left_out);
+    assert_eq!(said(&mut host), [list, list]);
 }
 
 #[test]

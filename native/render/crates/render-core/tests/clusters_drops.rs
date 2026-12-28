@@ -61,7 +61,7 @@ fn a_queue_cut_short_is_said_once_by_name_with_the_count_over_the_views() {
 }
 
 #[test]
-fn each_phase_says_its_own_words_and_every_cause_has_a_name() {
+fn each_phase_says_its_own_causes_by_the_ids_and_rooms_the_host_names() {
     let both = [view(&[
         (COUNTER_DROPPED_NODES, 1),
         (COUNTER_DROPPED_CLUSTERS, 2),
@@ -77,31 +77,29 @@ fn each_phase_says_its_own_words_and_every_cause_has_a_name() {
     let late = said(&mut Said::default(), &both, drops::LATE);
     assert_eq!(early.iter().map(|&(_, count)| count).collect::<Vec<_>>(), [1, 2, 3, 4, 5, 6]);
     assert_eq!(late.iter().map(|&(_, count)| count).collect::<Vec<_>>(), [7, 8, 9]);
-    let mut names = Vec::new();
-    for (text, _) in early.into_iter().chain(late) {
-        let name = drops::text_of(text).expect("a name");
-        assert!(name.starts_with("clusters: "), "{name}");
-        assert!(!names.contains(&name), "{name} twice");
-        names.push(name);
-    }
-    // the rooms the names state are the plan's
+    // The ids, in the order the counts above are in, as the host's table has them (`listShort.ts`; `Results.test.ts`
+    // pins the same nine with the words): change one side with the other.
+    let ids: Vec<u32> = early.into_iter().chain(late).map(|(text, _)| text).collect();
+    assert_eq!(
+        ids,
+        [
+            0x636c_0004, // nodes past a walk's stack, early
+            0x636c_0005, // clusters past the walk's queue
+            0x636c_0006, // clusters to draw past the draw queue, early
+            0x636c_0007, // hidden instances past the late queue
+            0x636c_0008, // hidden nodes
+            0x636c_0009, // hidden clusters
+            0x636c_000a, // nodes past a walk's stack, late
+            0x636c_000b, // uncovered clusters past the late queue
+            0x636c_000c, // clusters to draw past the draw queue, late
+        ]
+    );
+    // and the rooms its words state
     use render_core::clusters::plan;
-    for (word, room) in [
-        (COUNTER_DROPPED_CLUSTERS, plan::ROOM_CLUSTERS),
-        (COUNTER_DROPPED_VISIBLE, plan::ROOM_VISIBLE),
-        (COUNTER_DROPPED_LATE_INSTANCES, plan::ROOM_LATE_INSTANCES),
-        (COUNTER_DROPPED_LATE_NODES, plan::ROOM_LATE_NODES),
-        (COUNTER_DROPPED_LATE_CLUSTERS, plan::ROOM_LATE_CLUSTERS),
-        (COUNTER_LATE_DROPPED_CLUSTERS, plan::ROOM_LATE_CLUSTERS),
-        (COUNTER_LATE_DROPPED_VISIBLE, plan::ROOM_VISIBLE),
-        (COUNTER_DROPPED_NODES, WALK_STACK),
-        (COUNTER_LATE_DROPPED_NODES, WALK_STACK),
-    ] {
-        let name = drops::text_of(drops::TEXT + word as u32).unwrap();
-        let digits: String = name.chars().filter(|c| c.is_ascii_digit()).collect();
-        assert_eq!(digits, room.to_string(), "{name}");
-    }
-    // another module's text, and a counter that is no drop
-    assert_eq!(drops::text_of(3), None);
-    assert_eq!(drops::text_of(drops::TEXT + COUNTER_TRIANGLES as u32), None);
+    assert_eq!(WALK_STACK, 64);
+    assert_eq!(plan::ROOM_CLUSTERS, 262_144);
+    assert_eq!(plan::ROOM_VISIBLE, 131_072);
+    assert_eq!(plan::ROOM_LATE_INSTANCES, 4_096);
+    assert_eq!(plan::ROOM_LATE_NODES, 16_384);
+    assert_eq!(plan::ROOM_LATE_CLUSTERS, 65_536);
 }

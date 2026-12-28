@@ -17,7 +17,8 @@
  * A replaced device loses the buffer: it is encoded and given again.
  *
  * **Materials.** An archetype draws with one material: the first its model's skinned meshes draw with, resolved as
- * Babylon's path does (the asset the model's import settings map its name to, else the model's own). A model whose
+ * Babylon's path does (the asset the model's import settings map its name to, once it gives a material, else the model's
+ * own). A model whose
  * meshes draw with more is said once, by name. Its cards draw with a surface of their own: the impostor's colour atlas,
  * cut out at half coverage, rough and two-sided (`crowdDraws.ts`' `impostorMaterial`). A material's vertex code (a
  * graph's Vertex Offset, a plugin's vertex slot) runs for the varyings it writes and moves nothing of a crowd, in view
@@ -39,13 +40,14 @@ import { DEFAULT_SLOT, loadMeshes, meshesIfLoaded, type ModelMesh, type SurfaceI
 import { CrowdAgentTable, type CrowdBakes } from "../../crowds/agents";
 import { crowdFramesOf, type CrowdFrameArchetype, type CrowdFrames, type CrowdViewTest } from "../../crowds/frames";
 import { AGENT_FLAGS, AGENT_WORDS } from "../../crowds/layout";
-import { modelMaterialMap } from "../../materialResolution";
+import type { MeshRenderer } from "../../meshRenderer";
 import { CROWD_AGENT, CROWD_ARCHETYPE, CROWD_ARCHETYPE_FLAGS, MATERIAL, STATUS_OK, VIEW, VIEW_FLAGS } from "../abi";
 import { coreBuffers } from "../coreBuffers";
 import type { CoreHost, FrameCapacities, FrameInputs } from "../CoreHost";
 import { BUFFER_USAGE } from "../HostBuffers";
 import { HANDLE_INDEX_MASK } from "../MeshWriter";
 import { crowdParts, crowdSurfaces, encodeCrowdBake, type EncodedCrowdBake } from "./crowdBake";
+import { slotSource } from "./heldDraws";
 import { materialRunsOf, type MaterialRowState } from "./materialRows";
 import { shaderRegistry } from "./shaderRegistry";
 
@@ -63,6 +65,7 @@ const MESH_SLOTS = 5;
 const PLANES = 24;
 const NEW_BIT = (AGENT_FLAGS.NEW << 16) >>> 0;
 const NO_UV_TRANSFORM: readonly number[] = [1, 1, 0, 0];
+const NO_PATHS: readonly string[] = [];
 
 /** One material row of its own: the surface and path it is of, its draw columns, its handle (0: not made yet). */
 interface OwnMaterial {
@@ -319,9 +322,16 @@ export class CrowdRows {
   }
 
   private own(model: string, surface: SurfaceInfo): OwnMaterial {
-    const own: OwnMaterial = { surface, path: modelMaterialMap(model)?.[surface.name] ?? "", state: { kind: 0, flags: 0, alphaCutoff: 0 }, handle: 0, code: new Uint32Array(4) };
+    const own: OwnMaterial = { surface, path: this.pathOf(surface, model), state: { kind: 0, flags: 0, alphaCutoff: 0 }, handle: 0, code: new Uint32Array(4) };
     materialRunsOf(this.host).rowState(surface, own.path, own.state);
     return own;
+  }
+
+  /** The material `surface` of `model` ("": of none) draws with, by the slot rule: the one its import settings name while that gives one (H6), else its own (""). */
+  private pathOf(surface: SurfaceInfo, model: string): string {
+    if (model === "") return "";
+    const source = slotSource({ mesh: model, material: "", materials: NO_PATHS });
+    return materialRunsOf(this.host).slotPath(source as MeshRenderer, 0, surface); // (its type names a renderer; it reads what a `SlotSource` has)
   }
 
   /** The material writer's answers moved: the rows whose material is now of another kind, or another, are made again. */
@@ -336,7 +346,7 @@ export class CrowdRows {
   }
 
   private resolve(own: OwnMaterial, model: string): void {
-    const path = modelMaterialMap(model)?.[own.surface.name] ?? "", now = this.state, was = own.state;
+    const path = this.pathOf(own.surface, model), now = this.state, was = own.state;
     materialRunsOf(this.host).rowState(own.surface, path, now);
     if (path === own.path && now.kind === was.kind && now.flags === was.flags && now.alphaCutoff === was.alphaCutoff) return;
     this.drop(own);

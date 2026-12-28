@@ -14,6 +14,7 @@
  * one whose new batch has no room yet draws as it did. A frame in which no material moved does neither.
  */
 import type { ModelMesh } from "../../../scene/models";
+import type { MeshRenderer } from "../../meshRenderer";
 
 /**
  * What such a row draws as the slot rule reads it (`MaterialRuns.slotPath`): a renderer's `mesh` (the model, whose
@@ -24,6 +25,22 @@ export interface StaticPaths {
   readonly material: string;
   readonly materials: readonly string[];
 }
+
+/** What the material port reads of a renderer to resolve its slots. */
+export type SlotSource = Pick<MeshRenderer, "mesh" | "material" | "materials" | "_materialProperties" | "_slotMaterialProperties" | "_drawMaterial">;
+const NO_PROPERTIES: MeshRenderer["_materialProperties"] = new Map();
+const NO_SLOT_PROPERTIES: MeshRenderer["_slotMaterialProperties"] = new Map();
+const noMaterial = (): null => null;
+
+/** Such a row's paths as the material port reads a renderer: one with no override and no script Material (H2). */
+export const slotSource = ({ mesh, material, materials }: StaticPaths): SlotSource => ({
+  mesh,
+  material,
+  materials: materials as string[],
+  _materialProperties: NO_PROPERTIES,
+  _slotMaterialProperties: NO_SLOT_PROPERTIES,
+  _drawMaterial: noMaterial,
+});
 
 /** A shared batch row, as such rows read it. */
 export interface StaticBatch {

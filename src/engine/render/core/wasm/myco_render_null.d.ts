@@ -63,7 +63,9 @@ export interface InitOutput {
     readonly device_attach_web: (a: any, b: any, c: any) => any;
     readonly diagnostics: (a: number, b: number) => number;
     readonly draw_log: (a: number, b: number) => number;
+    readonly error_text: (a: number, b: number, c: number) => number;
     readonly errors_ack: (a: number) => void;
+    readonly errors_forget: () => void;
     readonly errors_ptr: () => number;
     readonly execute: () => number;
     readonly execute_frame: (a: number) => number;

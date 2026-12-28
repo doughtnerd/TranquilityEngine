@@ -60,12 +60,12 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use render_abi::{Error, PipelineDone, Status};
+use render_abi::{PipelineDone, Status};
 use render_device::{ComputePipelineDesc, ComputePipelineId, RenderPipelineDesc, ShaderId};
 use render_device::{Device, DeviceError, DeviceResult, PipelineId, PipelineState as Made};
 
 use super::index::Index;
-use crate::gpu::{GpuContext, Label};
+use crate::gpu::{GpuContext, Label, LabelText};
 use crate::FrameContext;
 
 /// The slot no key has.
@@ -83,8 +83,6 @@ pub const TEXT_ROOM: usize = 64 * 1024;
 pub const DONE_READY: u32 = 0;
 /// `PipelineDone.status` of a pipeline that will not be.
 pub const DONE_FAILED: u32 = 1;
-/// `Error.severity` of a pipeline that failed: the draws that need it use the fallback until the text changes.
-const ERROR_SEVERITY_PASS: u8 = 1;
 
 /// What a pass tells the manager of its keys. The manager asks only when it makes a key's module or pipeline.
 pub trait PipelineSource {
@@ -719,7 +717,13 @@ impl Pipelines {
                     }
                     Made::Failed => {
                         self.compiling -= 1;
-                        self.fail(at, frame, micros);
+                        let said = if self.kernels[at].is_null() {
+                            device.pipeline_error(self.pipelines[at])
+                        } else {
+                            device.compute_pipeline_error(self.kernels[at])
+                        };
+                        let why = said.unwrap_or("the device gave no reason");
+                        self.fail(at, frame, micros, source.label(self.keys[at]), why);
                     }
                 }
             }
@@ -786,9 +790,14 @@ impl Pipelines {
                     match made {
                         Ok(module) => self.modules[at] = module,
                         Err(DeviceError::Lost) => return Err(DeviceError::Lost),
-                        Err(_) => {
+                        Err(error) => {
+                            let why = if found {
+                                gpu.take_why(error)
+                            } else {
+                                "its pass has no shader text for it"
+                            };
                             self.waiting -= 1;
-                            self.fail(at, frame, 0);
+                            self.fail(at, frame, 0, source.label(key), why);
                             return Ok(());
                         }
                     }
@@ -823,8 +832,8 @@ impl Pipelines {
                 self.compiling += 1;
                 Ok(())
             }
-            Err(_) => {
-                self.fail(at, frame, 0);
+            Err(error) => {
+                self.fail(at, frame, 0, label, gpu.take_why(error));
                 Ok(())
             }
         }
@@ -862,8 +871,22 @@ impl Pipelines {
         Ok(module)
     }
 
-    /// `at`'s key will not be: a `PipelineDone` and an `Error` in the rings, once.
-    fn fail(&mut self, at: usize, frame: &mut FrameContext, micros: u32) {
+    /// A draw or a dispatch left out for want of something other than its pipeline (a bind group the device
+    /// refused): counted with those [`Self::resolve`] leaves out ([`Counts::skipped_draws`]).
+    pub fn skip(&mut self) {
+        self.counts.skipped_draws = self.counts.skipped_draws.saturating_add(1);
+    }
+
+    /// `at`'s key will not be: a `PipelineDone` and an `Error` in the rings, once, the error with the pipeline's
+    /// label and `why` in words ([`crate::refused`]).
+    fn fail(
+        &mut self,
+        at: usize,
+        frame: &mut FrameContext,
+        micros: u32,
+        label: Label<'_>,
+        why: &str,
+    ) {
         self.states[at] = KeyState::Failed;
         self.failed += 1;
         if self.warm[at] {
@@ -875,11 +898,12 @@ impl Pipelines {
             status: DONE_FAILED,
             micros,
         });
-        frame.results.push_error(&Error {
-            severity: ERROR_SEVERITY_PASS,
-            code: Status::Device as u16,
-            text_id: 0,
-            arg: key,
-        });
+        let text = label.text();
+        let name = text.as_ref().map_or("(no label)", LabelText::as_str);
+        frame.results.push_refused(
+            name,
+            key,
+            format_args!("the pipeline {name} was not made: {why}"),
+        );
     }
 }

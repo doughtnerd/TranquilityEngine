@@ -40,10 +40,7 @@ impl<'a> Label<'a> {
         if !parts_ok || len > LABEL_BYTES {
             return Err(DeviceError::BadDescriptor);
         }
-        let mut text = LabelText {
-            bytes: [0; LABEL_BYTES],
-            len: 0,
-        };
+        let mut text = LabelText::NONE;
         text.push(self.pass);
         text.push("/");
         text.push(self.feature);
@@ -73,6 +70,12 @@ pub struct LabelText {
 }
 
 impl LabelText {
+    /// No label: what an object whose label was refused is reported under.
+    pub(super) const NONE: LabelText = LabelText {
+        bytes: [0; LABEL_BYTES],
+        len: 0,
+    };
+
     fn push(&mut self, part: &str) {
         self.bytes[self.len..self.len + part.len()].copy_from_slice(part.as_bytes());
         self.len += part.len();

@@ -4969,6 +4969,8 @@ export const EXPORT_CLASS = {
   cluster_pixel_error: "A0",
   cluster_state: "A0",
   cluster_refusals: "A0",
+  error_text: "A0",
+  errors_forget: "A0",
   shader_register: "A1",
   shader_layout: "A0",
   pipeline_request: "A1",

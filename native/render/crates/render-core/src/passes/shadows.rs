@@ -271,10 +271,8 @@ pub struct ShadowsState {
     draws: Vec<DrawRecord>,
     slots: Vec<u32>,
     kind_buffers: kinds::Buffers,
-    /// The draws this frame's list had no room for, and the most of them a frame was said to leave out
-    /// (`Results::push_short`).
+    /// The draws this frame's list had no room for (said by `Results::push_short`).
     draws_left_out: u32,
-    said_draws: u32,
     /// The full keys asked for so far (`pipeline::keys`: a key's number names one of these).
     keys: KeyTable,
     /// The last key asked for and its slot: a run of draws with one key asks the manager once.
@@ -325,7 +323,6 @@ impl Default for ShadowsState {
             slots: Vec::new(),
             kind_buffers: kinds::Buffers::default(),
             draws_left_out: 0,
-            said_draws: 0,
             keys: KeyTable::default(),
             asked: (u32::MAX, NO_SLOT),
             uniforms: Vec::new(),
@@ -1259,11 +1256,8 @@ pub fn execute<D: Device>(
         .keys
         .say_refused(keys::Pass::Shadows.id(), &mut frame.frame.results);
     // and draws the frame's list had no room for (their layers are drawn again: `Step::full`), once with the count
-    frame.frame.results.push_short(
-        short::CASCADE_DRAWS,
-        state.draws_left_out,
-        &mut state.said_draws,
-    );
+    let results = &mut frame.frame.results;
+    results.push_short(short::CASCADE_DRAWS, state.draws_left_out);
     // the layers left for a later frame (the module's notes, "Room"): the plan draws them again rather than keep them
     let deferred = core::mem::take(&mut state.deferred);
     if deferred != 0 {
@@ -1496,6 +1490,8 @@ fn perform<D: Device>(
         // the triangles the indirect draws recorded since the last device pass state
         let mut stated = 0u32;
         let mut cutout = ((0u32, 0u32, [0u32; 2]), None);
+        // whether the device refused `cutout`'s group (else it waits for a texture)
+        let mut refused = false;
         for draw_at in step.first as usize..(step.first + step.count) as usize {
             let draw = state.draws[draw_at];
             let slot = state.slots.get(draw_at).copied().unwrap_or(NO_SLOT);
@@ -1521,6 +1517,7 @@ fn perform<D: Device>(
                     // the own block and textures of the row it is cast with (the draw's own textures in their
                     // slots), beside the pass's entries
                     let generation = state.generation;
+                    frame.gpu.leave_refused();
                     let of_row = state.own.entries(frame, draw.own, draw.textures, generation);
                     cutout = (
                         (draw.material, draw.own, draw.textures),
@@ -1528,10 +1525,15 @@ fn perform<D: Device>(
                             material_group(state, frame, draw.material, handle, sampler, &of_row)
                         }),
                     );
+                    refused =
+                        cutout.1.is_none() && caster_draws::say_material(frame, NAME, &draw);
                 }
                 match cutout.1 {
                     Some(group) => group,
                     None => {
+                        if refused {
+                            frame.pipelines.skip();
+                        }
                         complete = false;
                         continue;
                     }

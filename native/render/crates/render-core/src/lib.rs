@@ -78,6 +78,7 @@ pub mod occlusion;
 pub mod passes;
 pub mod pipeline;
 pub mod published;
+pub mod refused;
 pub mod results;
 pub mod scene;
 pub mod skin;

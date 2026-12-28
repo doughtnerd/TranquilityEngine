@@ -1135,6 +1135,12 @@ pub trait Device {
     /// this one, where the same number may name something else.
     fn epoch(&self) -> u32;
 
+    /// The rule the call just refused broke, in words, for a log: asked right after a call that answered an error.
+    /// `None` from a device that has nothing to say beyond the [`DeviceError`].
+    fn refusal(&self) -> Option<&'static str> {
+        None
+    }
+
     /// Moves asynchronous work along: pipelines that have finished become [`PipelineState::Ready`] or `Failed`,
     /// timings and readbacks that have arrived become readable. Called once a frame, before any pass. Never blocks.
     fn poll(&mut self);

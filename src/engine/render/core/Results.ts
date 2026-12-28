@@ -47,6 +47,7 @@
 import type { MutableFrameStats } from "../frameStats";
 import { DIAGNOSTICS, ERROR, STATUS_BAD_ARGUMENT } from "./abi";
 import type { CoreMemory } from "./CoreMemory";
+import { errorWords } from "./errorWords";
 import { FrameStatsWriter } from "./FrameStatsWriter";
 import { listShortText } from "./listShort";
 import { ResultDecoder, type ResultSink } from "./ResultRecords";
@@ -210,9 +211,10 @@ export class Results {
 
   /**
    * Reads the error ring to its head and acknowledges what it read, so the ring never fills with errors already
-   * seen. Each kind of error (its code and text id) is warned of once for this object, what a frame left out by name
-   * with the count (`listShort.ts`); `diagnostics().errorsReported` counts every error the core reported, however
-   * often its kind was (layout revision 12), and `errorsLost` those the ring could not hold.
+   * seen. Each kind of error (its code and text id) is warned of once a World ({@link Results.forgetErrors}), what a frame left out by name
+   * with the count (`listShort.ts`), what the device refused by name (`errorWords.ts`);
+   * `diagnostics().errorsReported` counts every error the core reported, however often its kind was (layout revision
+   * 12), and `errorsLost` those the ring could not hold.
    */
   readErrors(): void {
     const memory = this.memory;
@@ -220,6 +222,17 @@ export class Results {
     memory.sync();
     const read = readRing(memory.data, ring, this.sayError);
     if (read) memory.call.errors_ack(read);
+  }
+
+  /**
+   * The World went: every kind of error is warned of again for the next one, and the core says again what it says once
+   * (`errors_forget`; absent on a build without it, the page-side module of a core in a worker). What the ring still
+   * holds is the old World's, and read first.
+   */
+  forgetErrors(): void {
+    this.readErrors();
+    this.errorsSaid.length = 0;
+    (this.memory.call as { errors_forget?(): void }).errors_forget?.();
   }
 
   /** The core's counters, as of now. The object is this one's and is filled again by the next call. */
@@ -294,10 +307,13 @@ export class Results {
       console.warn(`[myco] the render core reported a list cut short: ${short}. A list is reported once; the core's diagnostics count every report (errorsReported).`);
       return;
     }
+    // what the core itself has words for (`errorWords.ts`): a refusal, by name
+    const words = text === 0 ? null : errorWords(this.memory, text);
     const what =
-      code === STATUS_BAD_ARGUMENT && text === 0
+      words ??
+      (code === STATUS_BAD_ARGUMENT && text === 0
         ? `frame ${arg} was skipped: its settings count more view, pass or cascade rows than its capacities hold (a feed raised a count and not the capacity)`
-        : `code ${code}, severity ${data.getUint8(at + f.severity.offset)}, text ${text}, argument ${arg}`;
+        : `code ${code}, severity ${data.getUint8(at + f.severity.offset)}, text ${text}, argument ${arg}`);
     console.warn(`[myco] the render core reported an error: ${what}. An error of this kind is reported once; the core's diagnostics count every one (errorsReported).`);
   };
 }

@@ -592,6 +592,10 @@ pub struct Watched {
     pub refuse_writes: bool,
     /// While set, every render pipeline asked for answers that the device is lost.
     pub lose_pipelines: bool,
+    /// The label of the bind groups given to the device without their last entry, which it refuses.
+    pub refuse_group: Option<&'static str>,
+    /// The start of the labels of the render pipelines given to the device without their layouts, which fail.
+    pub bare_pipelines: Option<&'static str>,
 }
 
 impl Watched {
@@ -604,6 +608,8 @@ impl Watched {
             layouts: Vec::new(),
             refuse_writes: false,
             lose_pipelines: false,
+            refuse_group: None,
+            bare_pipelines: None,
         }
     }
 
@@ -654,6 +660,9 @@ impl Device for Watched {
     }
     fn epoch(&self) -> u32 {
         quiet(|| self.inner.epoch())
+    }
+    fn refusal(&self) -> Option<&'static str> {
+        self.inner.refusal()
     }
     fn poll(&mut self) {
         quiet(|| self.inner.poll())
@@ -739,7 +748,11 @@ impl Device for Watched {
         quiet(|| self.inner.bind_group_layout_destroy(layout))
     }
     fn bind_group_create(&mut self, desc: &BindGroupDesc<'_>) -> DeviceResult<BindGroupId> {
-        quiet(|| self.inner.bind_group_create(desc))
+        let mut given = *desc;
+        if self.refuse_group == Some(desc.label) {
+            given.entries = &desc.entries[..desc.entries.len() - 1];
+        }
+        quiet(|| self.inner.bind_group_create(&given))
     }
     fn bind_group_destroy(&mut self, group: BindGroupId) {
         quiet(|| self.inner.bind_group_destroy(group))
@@ -751,7 +764,11 @@ impl Device for Watched {
         if self.lose_pipelines {
             return Err(render_device::DeviceError::Lost);
         }
-        quiet(|| self.inner.render_pipeline_request(desc))
+        let mut given = *desc;
+        if self.bare_pipelines.is_some_and(|start| desc.label.starts_with(start)) {
+            given.layouts = &[];
+        }
+        quiet(|| self.inner.render_pipeline_request(&given))
     }
     fn render_pipeline_state(&self, pipeline: PipelineId) -> PipelineState {
         quiet(|| self.inner.render_pipeline_state(pipeline))
