@@ -263,6 +263,21 @@ describe("occlusion in the whole core frame (task O1)", () => {
     expect(await seen(), "its file cut out").toEqual(drawn);
   });
 
+  it("does not occlude with a wall whose material is a shader graph named directly: its vertices may move", async () => {
+    Assets.addSource(Assets.fromObject({ "plain.shadergraph.json": { format: "myco.shadergraph@1", nodes: [{ id: "output", type: "output", position: [0, 0], inputs: {} }], edges: [] } }));
+    const world = World.require();
+    const { behind, wall } = walled();
+    const r = wall.getComponent(MeshRenderer)!;
+    expect(Graphics._apply("Occluding")).toBe(true);
+    const s = (surface = new CoreSurface(fakeDom(), world.settings, "runtime", { device: "null" }));
+    expect(await s.started).toBe(true);
+    await settle(s, world);
+    expect(behind.map((g) => g.visibility), "its model's own opaque surface").toEqual(["occluded", "occluded", "occluded"]);
+    r.material = "plain.shadergraph.json";
+    await settle(s, world);
+    expect(behind.map((g) => g.visibility), "an opaque graph").toEqual(["drawn", "drawn", "drawn"]);
+  });
+
   it("does not occlude with a wall its model's import settings make glass (C8)", async () => {
     const files: Record<string, unknown> = { "wall.gltf": quads(), "wall.gltf.meta.json": { format: "myco.import@1", materials: { Pane: "glass.material.json" } } };
     Assets.addSource(Assets.fromObject(files));
