@@ -49,7 +49,7 @@ use render_abi::tables::{
     mesh_index_format, mesh_vertex_layout, pass_group, pass_which, seam,
 };
 use render_abi::{
-    Batch, CascadeView, Error, Instance, Material, Mesh, Pass, PassRange, PassTime, PipelineDone,
+    Batch, CascadeView, Instance, Material, Mesh, Pass, PassRange, PassTime, PipelineDone,
     Status, Submesh, CONSTS,
 };
 use render_device::{
@@ -132,8 +132,8 @@ const COMMANDS: usize = 4096;
 const PLAIN: u8 = 1;
 const MIRRORED: u8 = 2;
 
-/// `Error.severity` of something the pass cannot draw with until it changes.
-const ERROR_SEVERITY_PASS: u8 = 1;
+/// The label of the pass's modules and pipelines.
+const LABEL: &str = "cascades/casters";
 /// `PipelineDone.status`.
 const PIPELINE_READY: u32 = 0;
 const PIPELINE_FAILED: u32 = 1;
@@ -920,7 +920,7 @@ impl Cascades {
                         Err(DeviceError::Lost) => return Err(DeviceError::Lost),
                         Err(_) => {
                             key.state = KeyState::Failed;
-                            Self::failed(frame, held.key, 0);
+                            Self::failed(frame, held.key, 0, device.refusal());
                         }
                     }
                 }
@@ -938,7 +938,8 @@ impl Cascades {
                     PipelineState::Failed => {
                         self.keys[at].state = KeyState::Failed;
                         let micros = u32::try_from(now.saturating_sub(held.asked));
-                        Self::failed(frame, held.key, micros.unwrap_or(u32::MAX));
+                        let why = device.pipeline_error(held.pipeline);
+                        Self::failed(frame, held.key, micros.unwrap_or(u32::MAX), why);
                     }
                 },
                 KeyState::Ready | KeyState::Failed => {}
@@ -954,18 +955,19 @@ impl Cascades {
     }
 
     /// A pipeline that will not be: a record in each ring, once.
-    fn failed(frame: &mut FrameContext, key: u32, micros: u32) {
+    /// `why`: what the device said of it.
+    fn failed(frame: &mut FrameContext, key: u32, micros: u32, why: Option<&str>) {
         frame.results.push(&PipelineDone {
             key_hash: key,
             status: PIPELINE_FAILED,
             micros,
         });
-        frame.results.push_error(&Error {
-            severity: ERROR_SEVERITY_PASS,
-            code: Status::Device as u16,
-            text_id: 0,
-            arg: key,
-        });
+        let why = why.unwrap_or("the device gave no reason");
+        frame.results.push_refused(
+            LABEL,
+            key,
+            format_args!("the pipeline {LABEL} was not made: {why}"),
+        );
     }
 
     /// Asks the device for `key`'s pipeline, making its module first.

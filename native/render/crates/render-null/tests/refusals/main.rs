@@ -5,6 +5,7 @@ mod buffers;
 mod groups;
 mod passes;
 mod pipelines;
+mod shaders;
 mod textures;
 
 use render_device::{

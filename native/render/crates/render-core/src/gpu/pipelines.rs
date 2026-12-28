@@ -11,7 +11,10 @@ use render_device::{
     ShaderDesc, ShaderId,
 };
 
-use super::{GpuContext, Label};
+use super::{GpuContext, Label, LabelText};
+
+/// What a refusal of a pipeline is said of.
+const PIPELINE: &str = "pipeline";
 
 impl GpuContext {
     /// A shader module of `wgsl` named `label`. Refused with [`render_device::DeviceError::BadDescriptor`] for a
@@ -22,12 +25,17 @@ impl GpuContext {
         label: Label<'_>,
         wgsl: &str,
     ) -> DeviceResult<ShaderId> {
+        const WHAT: &str = "shader module";
         self.sync(device);
-        let text = label.text()?;
-        let shader = device.shader_create(&ShaderDesc {
-            label: text.as_str(),
-            wgsl,
-        })?;
+        let text = label
+            .text()
+            .map_err(|error| self.refuse(WHAT, &LabelText::NONE, error, None))?;
+        let shader = device
+            .shader_create(&ShaderDesc {
+                label: text.as_str(),
+                wgsl,
+            })
+            .map_err(|error| self.refuse(WHAT, &text, error, device.refusal()))?;
         self.made += 1;
         Ok(shader)
     }
@@ -41,11 +49,15 @@ impl GpuContext {
         desc: &RenderPipelineDesc<'_>,
     ) -> DeviceResult<PipelineId> {
         self.sync(device);
-        let text = label.text()?;
-        let pipeline = device.render_pipeline_request(&RenderPipelineDesc {
-            label: text.as_str(),
-            ..*desc
-        })?;
+        let text = label
+            .text()
+            .map_err(|error| self.refuse(PIPELINE, &LabelText::NONE, error, None))?;
+        let pipeline = device
+            .render_pipeline_request(&RenderPipelineDesc {
+                label: text.as_str(),
+                ..*desc
+            })
+            .map_err(|error| self.refuse(PIPELINE, &text, error, device.refusal()))?;
         self.made += 1;
         Ok(pipeline)
     }
@@ -58,11 +70,15 @@ impl GpuContext {
         desc: &ComputePipelineDesc<'_>,
     ) -> DeviceResult<ComputePipelineId> {
         self.sync(device);
-        let text = label.text()?;
-        let pipeline = device.compute_pipeline_request(&ComputePipelineDesc {
-            label: text.as_str(),
-            ..*desc
-        })?;
+        let text = label
+            .text()
+            .map_err(|error| self.refuse(PIPELINE, &LabelText::NONE, error, None))?;
+        let pipeline = device
+            .compute_pipeline_request(&ComputePipelineDesc {
+                label: text.as_str(),
+                ..*desc
+            })
+            .map_err(|error| self.refuse(PIPELINE, &text, error, device.refusal()))?;
         self.made += 1;
         Ok(pipeline)
     }

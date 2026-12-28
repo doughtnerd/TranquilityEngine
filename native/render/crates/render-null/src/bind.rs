@@ -1,6 +1,7 @@
 //! What a bind-group layout, a bind group and a pipeline keep so that passes can be checked against them, and what a
 //! bind group is checked for when it is made (`createBindGroup`'s validation).
 
+use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
@@ -12,6 +13,7 @@ use render_device::{
 
 use crate::pass::writes;
 use crate::rules::{inside, limits, must, sample_type_fits, vertex_bytes, Checked, Rule};
+use crate::wgsl::Least;
 use crate::{ComputePipelineRecord, NullDevice, PipelineRecord};
 
 /// A bind-group layout: its entries, by binding number.
@@ -117,10 +119,12 @@ impl VertexNeed {
 pub(crate) struct HeldPipeline {
     pub(crate) record: PipelineRecord,
     pub(crate) layouts: Vec<SharedLayout>,
+    /// What its draws' buffer bindings are held to.
+    pub(crate) least: Vec<Least>,
     pub(crate) vertex: Vec<VertexNeed>,
     pub(crate) strip: bool,
-    /// The rule its descriptor broke: it fails at the next poll, as a browser answers a pipeline asked for.
-    pub(crate) broken: Option<Rule>,
+    /// The rule its descriptor broke, in words: it fails at the next poll, as a browser answers a pipeline asked for.
+    pub(crate) broken: Option<String>,
 }
 
 pub(crate) const fn is_strip(topology: Topology) -> bool {
@@ -132,7 +136,8 @@ pub(crate) const fn is_strip(topology: Topology) -> bool {
 pub(crate) struct HeldCompute {
     pub(crate) record: ComputePipelineRecord,
     pub(crate) layouts: Vec<SharedLayout>,
-    pub(crate) broken: Option<Rule>,
+    pub(crate) least: Vec<Least>,
+    pub(crate) broken: Option<String>,
 }
 
 /// Checks a bind group and makes what is kept of it.
