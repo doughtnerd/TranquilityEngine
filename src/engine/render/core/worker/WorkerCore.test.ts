@@ -121,8 +121,8 @@ describe("the core frame in a worker: the worker's half (W1)", () => {
   });
 
   it("refuses a page that speaks another protocol, before making anything", async () => {
-    // 6: the `meshFree` upload and both sides' `spares` (W12a). A page built before speaks 5.
-    expect(WORKER_PROTOCOL).toBe(6);
+    // 7: the `worldGone` upload (FX20). A page built before speaks 6.
+    expect(WORKER_PROTOCOL).toBe(7);
     const w = worker();
     await w.send({ type: "start", protocol: WORKER_PROTOCOL + 1, device: "null" });
     expect(w.said).toEqual([{ type: "failed", stage: "start", reason: `the page speaks protocol ${WORKER_PROTOCOL + 1} and this worker ${WORKER_PROTOCOL}` }]);

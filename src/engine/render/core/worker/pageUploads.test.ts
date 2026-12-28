@@ -5,7 +5,7 @@ import { PageUploads } from "./pageUploads";
 
 const bytes = (): ArrayBuffer => new ArrayBuffer(16);
 const kinds = (outbox: PageUploads): unknown[] =>
-  (outbox.take()?.uploads ?? []).map((u) => [u.kind, u.kind === "mesh" || u.kind === "meshFree" ? u.mesh : u.kind === "texture" || u.kind === "textureFree" ? u.texture : u.buffer]);
+  (outbox.take()?.uploads ?? []).map((u) => [u.kind, u.kind === "mesh" || u.kind === "meshFree" ? u.mesh : u.kind === "texture" || u.kind === "textureFree" ? u.texture : u.kind === "worldGone" ? 0 : u.buffer]);
 
 describe("an outbox that succeeds another", () => {
   it("frees what the one before sent and did not free, and what it freed and had not sent, then carries its own", () => {
@@ -27,6 +27,19 @@ describe("an outbox that succeeds another", () => {
     before.clear();
     next.meshCommitted(1, 0, 8, 8, bytes());
     expect(kinds(next)).toEqual([["meshFree", 1], ["meshFree", 2], ["textureFree", 1], ["textureFree", 2], ["bufferFree", 1], ["bufferFree", 2], ["mesh", 1]]);
+  });
+
+  it("tells the worker of a World's end the one before had not told, and of none it had (V7)", () => {
+    const before = new PageUploads();
+    before.worldGone();
+    expect(kinds(before)).toEqual([["worldGone", 0]]);
+    const told = new PageUploads();
+    told.succeed(before);
+    expect(told.take()).toBeNull();
+    before.worldGone();
+    const next = new PageUploads();
+    next.succeed(before);
+    expect(kinds(next)).toEqual([["worldGone", 0]]);
   });
 
   it("frees nothing twice: what was freed and sent is the worker's no more", () => {

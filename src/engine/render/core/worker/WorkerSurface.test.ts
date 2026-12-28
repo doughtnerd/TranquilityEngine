@@ -1926,6 +1926,71 @@ describe("the core frame in a worker: the page half's module dies (task FX17, D1
   });
 });
 
+describe("the core frame in a worker: what is said once is said once a World (V7)", { timeout: 60_000 }, () => {
+  /** A list the worker's core cut short, by the page's own miscount of its instances: `room` is what the packet says. */
+  let room = 1;
+  let unregister: (() => void) | null = null;
+  beforeEach(() => {
+    room = 1;
+    unregister = registerRowWriter(() => () => ({ sync: () => {}, prepare: (capacities) => void (capacities.instances = room) }));
+  });
+  afterEach(() => unregister?.());
+
+  const cut = (): string[] => warn.mock.calls.map((c) => String(c[0])).filter((text) => text.includes("the passes' instance streams were cut short"));
+
+  /** The surface with its first World drawn, a list of it cut short and said, once. */
+  async function drawnShort(worker: FakeWorker): Promise<WorkerSurface> {
+    const world = World.require();
+    scene();
+    const s = surface(world, worker);
+    expect(await s.started).toBe(true);
+    await untilDrawn(s, world);
+    await frames(s, world, 6);
+    expect(cut()).toHaveLength(1);
+    return s;
+  }
+
+  /** The next World, after the last one ended, in the same engine. */
+  async function nextWorld(): Promise<World> {
+    await Engine.create({ headless: true });
+    await SceneManager.load("s.json");
+    scene();
+    return World.require();
+  }
+
+  it("says a list the worker's core cut again for the next World on the surface, however little it is short by then", async () => {
+    const worker = new FakeWorker();
+    const s = await drawnShort(worker);
+    const first = World.require();
+    s.releaseWorld();
+    const second = await nextWorld();
+    expect(second).not.toBe(first);
+    room = 2; // one fewer left out than of the World before, which the core says only once it forgot that one
+    await frames(s, second, 8);
+    expect(cut()).toHaveLength(2);
+    // Told once, with the first frame of the World after: a steady frame carries nothing.
+    expect(uploadsOf(worker, "worldGone").flat()).toHaveLength(1);
+    expect(worker.frames().at(-1)!.uploads).toBeNull();
+  });
+
+  it("tells a worker whose device is away as the next World's first frame arrives", async () => {
+    vi.spyOn(console, "info").mockImplementation(() => {});
+    const { gpu, devices } = standInGpu();
+    const worker = new FakeWorker(null, workerClock(), gpu);
+    const s = await drawnShort(worker);
+    s.releaseWorld();
+    const second = await nextWorld();
+    room = 2;
+    devices.at(-1)!.lose("the driver was reset");
+    quickFrames(s, second, 1); // sent before the page hears of the loss: its rows are dropped, and it is the one that tells
+    await settle();
+    await frames(s, second, 10);
+    expect(cut()).toHaveLength(2);
+    expect(uploadsOf(worker, "worldGone").flat()).toHaveLength(1);
+    expect(s.diagnostics().device).toMatchObject({ state: "ready", failures: 1 });
+  });
+});
+
 describe("the core frame in a worker: readbacks with a frame's answer (S0b, W12a)", { timeout: 30_000 }, () => {
   it("hands the page's buffers port each readback a frame's answer carries, once, for its reader's drain", async () => {
     const world = World.require();

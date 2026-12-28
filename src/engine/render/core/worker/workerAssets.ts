@@ -98,7 +98,7 @@ export class WorkerAssets {
       else if (u.kind === "meshFree") (host.memory.call as unknown as Partial<MeshFreeCall>).mesh_free?.(u.mesh);
       else if (u.kind === "texture") this.texture(host, calls, u);
       else if (u.kind === "textureFree") this.free(calls, u.texture);
-      // the buffers' and readbacks' kinds are `workerBuffers.ts`'s
+      // the buffers' and readbacks' kinds are `workerBuffers.ts`'s, the World's end `WorkerCore.ts`'s
     }
   }
 

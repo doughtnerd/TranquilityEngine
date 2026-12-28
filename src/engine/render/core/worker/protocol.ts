@@ -45,13 +45,14 @@ import type { CoreDraw } from "../DrawLog";
  * and times with frames, visibility). 3: W5′ (`device`). 4: W11 (a frame's uploads; `framed`'s answers and draws).
  * 5: CM3's seam S0b (a frame's buffers and readback requests among its uploads; `framed`'s readbacks). 6: CM3's task
  * W12a (the `meshFree` upload; a frame's `spares` and `framed`'s `spares`, the buffers each side hands back to be
- * used again, so a steady frame that writes and reads back buffers allocates none on either thread).
+ * used again, so a steady frame that writes and reads back buffers allocates none on either thread). 7: CM3's task FX20
+ * (the `worldGone` upload).
  *
  * **A mismatch is refused on both sides, loudly:** a worker told another version at `start` answers `failed` with both
  * numbers and makes nothing (`WorkerCore.ts`); a page whose worker answers `ready` with another version does not hand
  * it the canvas, says both numbers on the console and draws on the page (`WorkerSurface.ts`).
  */
-export const WORKER_PROTOCOL = 6;
+export const WORKER_PROTOCOL = 7;
 
 /**
  * **What a frame hands the worker's core besides its rows** (task W11): the bytes the page's row writers hand the core
@@ -90,6 +91,10 @@ export const WORKER_PROTOCOL = 6;
  *   they are what its passes wrote), under the page's `channel`. The answer is a later `framed`'s
  *   ({@link WorkerReadback}), or none: a readback is dropped, never late (`HostBuffers.ts`).
  *
+ * **The World's end** (task FX20, V7): `worldGone`, once, among the uploads of the first frame sent after the page let
+ * its World go, where the frees of that World's meshes, textures and buffers travel too. The worker's core says again,
+ * from this frame on, what it says once a World (`CoreHost.forgetErrors`), whether or not it has a device then.
+ *
  * **What crosses and how** (W12a): every buffer of bytes is **transferred** (the transfer list of `postMessage`; no
  * shared memory, so no cross-origin isolation header is needed), never copied by the message. The page copies a
  * caller's bytes once, out of the caller's array (a `buffer` write) or out of the page module's memory (a mesh, a
@@ -104,6 +109,7 @@ export type Upload =
   | { readonly kind: "textureFree"; readonly texture: number }
   | { readonly kind: "buffer"; readonly buffer: number; readonly size: number; readonly usage: number; readonly offset: number; readonly bytes: ArrayBuffer | null }
   | { readonly kind: "bufferFree"; readonly buffer: number }
+  | { readonly kind: "worldGone" }
   | { readonly kind: "readback"; readonly buffer: number; readonly offset: number; readonly size: number; readonly channel: number };
 
 /**

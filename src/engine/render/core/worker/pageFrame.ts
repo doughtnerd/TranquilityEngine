@@ -424,6 +424,7 @@ export class PageFrame {
   releaseWorld(): void {
     this.scan.releaseWorld();
     for (const w of this.rowWriters) if (w.releaseWorld) this.step(w, "row writer's releaseWorld", () => w.releaseWorld!());
+    this.uploads.worldGone(); // (V7: the core that says what it says once a World is the worker's)
   }
 
   /** A loader's word that it is about to make `counts` objects (`RenderSurface.reserveObjects`). */

@@ -90,7 +90,8 @@ export class PageUploads implements UploadTap {
    * This outbox takes the place of `before`, whose page module died (task FX17; `pageFrame.ts`): the module after it
    * hands out the same handles and numbers from the first again, and the worker still maps them to what they named. So
    * the first uploads here free, in the worker, whatever `before` may have left in it: what it sent and did not free,
-   * and what it freed and had not sent yet. A free of what the worker does not hold does nothing.
+   * and what it freed and had not sent yet. A free of what the worker does not hold does nothing. A World's end not
+   * sent yet is told by this one.
    */
   succeed(before: PageUploads): void {
     const meshes = new Set(before.meshes), textures = new Set(before.shapes.keys()), buffers = new Set(before.buffers);
@@ -100,6 +101,7 @@ export class PageUploads implements UploadTap {
       if (u.kind === "meshFree") meshes.add(u.mesh);
       else if (u.kind === "textureFree") textures.add(u.texture);
       else if (u.kind === "bufferFree") buffers.add(u.buffer);
+      else if (u.kind === "worldGone") this.worldGone();
     }
     for (const mesh of meshes) this.meshFreed(mesh);
     for (const texture of textures) this.textureFreed(texture);
@@ -160,6 +162,11 @@ export class PageUploads implements UploadTap {
     u.size = size;
     u.channel = channel;
     this.slot.uploads.push(u);
+  }
+
+  /** The page let its World go: the worker's core says again, for the next one, what it says once a World (V7). */
+  worldGone(): void {
+    this.slot.uploads.push({ kind: "worldGone" });
   }
 
   /** A readback's buffer the page's reader is done with: back to the worker with the next frame sent. */

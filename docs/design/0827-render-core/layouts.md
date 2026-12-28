@@ -3400,7 +3400,8 @@ refusal and is not counted. A lost device's refusals are not said.
 **Once is once a World** (V5). When the host lets its World go (`releaseWorld`) it reads the ring, calls
 **`errors_forget()`** (A0; `Results::forget_said`) and drops its own memory of the codes warned of, so the next World
 on the surface is told of the lists it cuts and of what is refused it. A pipeline that failed is the core's and stays
-failed: it is not said again. A core in a worker is not told of the release yet, and says these once a worker.
+failed: it is not said again. A core in a worker is told of the release among the uploads of the first frame sent after it
+(`worldGone`, `worker/protocol.ts`), device or not, and does the same (V7).
 
 **A fading draw's two keys** (C10). While a batch that crossfades (`batch_flags::FADE`) is in a camera's list, the
 geometry and the colour pass ask for the key without `GeometryVariant::FADE` beside the fading one, so the frame the
