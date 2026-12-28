@@ -12,6 +12,7 @@ export const buffer_free: (a: number) => number;
 export const buffer_stage: (a: number) => number;
 export const buffer_write: (a: number, b: number, c: number, d: number) => number;
 export const cluster_page: (a: number, b: number, c: number, d: number) => number;
+export const cluster_pixel_error: (a: number) => number;
 export const cluster_pool_limit: (a: number) => number;
 export const cluster_records: (a: number, b: number, c: number) => number;
 export const cluster_refusals: (a: number, b: number) => number;

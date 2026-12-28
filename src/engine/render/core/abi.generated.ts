@@ -4966,6 +4966,7 @@ export const EXPORT_CLASS = {
   cluster_records: "A1",
   cluster_page: "A1",
   cluster_pool_limit: "A0",
+  cluster_pixel_error: "A0",
   cluster_state: "A0",
   cluster_refusals: "A0",
   shader_register: "A1",

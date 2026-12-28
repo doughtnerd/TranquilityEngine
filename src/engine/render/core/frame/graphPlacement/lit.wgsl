@@ -1,14 +1,11 @@
 //@@ model default
 //@@ keywords
 //@@ values 48
+//@@ value uP0_Gain f32
+//@@ value uP2_Sway vec3f
+//@@ value uP1_Tint vec4f
 //@@ slot vertex.definitions
 // Myco shader graph
-struct MycoGraphValues {
-  uP0_Gain: f32,
-  uP2_Sway: vec3f,
-  uP1_Tint: vec4f,
-}
-@group(1) @binding(9) var<uniform> uniforms: MycoGraphValues;
 @group(1) @binding(10) var uP4_Map: texture_2d<f32>;
 @group(1) @binding(11) var uP4_MapSampler: sampler;
 @group(1) @binding(12) var uTex0: texture_2d<f32>;
@@ -57,9 +54,9 @@ var<private> mycoGraphMetalRough: vec2f;
 var<private> mycoGraphEmission: vec3f;
 //@@ slot vertex.position
 var m10_out: vec3f = mycoFaceNormal(vertex.normal);
-var m2_out: f32 = uniforms.uP0_Gain;
+var m2_out: f32 = plugin.myco_graph.uP0_Gain;
 var m11_out: vec3f = (m10_out * vec3f(m2_out));
-var m8_out: vec3f = uniforms.uP2_Sway;
+var m8_out: vec3f = plugin.myco_graph.uP2_Sway;
 var m12_out: vec3f = (m11_out + m8_out);
 var mOut_vertexOffset: vec3f = m12_out;
 vertex.pos_local = vertex.pos_local + (mOut_vertexOffset);
@@ -70,12 +67,12 @@ var m4_r: f32 = textureSample(uP4_Map, uP4_MapSampler, surface.uv).rgb.r;
 var m4_g: f32 = textureSample(uP4_Map, uP4_MapSampler, surface.uv).rgb.g;
 var m4_b: f32 = textureSample(uP4_Map, uP4_MapSampler, surface.uv).rgb.b;
 var m4_a: f32 = textureSample(uP4_Map, uP4_MapSampler, surface.uv).a;
-var m1_out: vec4f = uniforms.uP1_Tint;
+var m1_out: vec4f = plugin.myco_graph.uP1_Tint;
 var m6_out: vec4f = (vec4f(m4_rgb, 1.0) * m1_out);
 var mOut_baseColor: vec3f = m6_out.xyz;
 var mOut_alpha: f32 = m4_a;
 var mOut_metalness: f32 = 0.3;
-var m2_out: f32 = uniforms.uP0_Gain;
+var m2_out: f32 = plugin.myco_graph.uP0_Gain;
 var mOut_roughness: f32 = m2_out;
 var mOut_emission: vec3f = m1_out.xyz;
 var m5_rgba: vec4f = vec4f((textureSample(uTex0, uTex0Sampler, surface.uv).rgb * 2.0 - 1.0), textureSample(uTex0, uTex0Sampler, surface.uv).a);

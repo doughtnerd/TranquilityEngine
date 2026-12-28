@@ -8,7 +8,7 @@ import { World } from "../../../core/World";
 import { Assets, Engine, GameObject, Material, SceneManager } from "../../../index";
 import { DEFAULT_SLOT, type SurfaceInfo } from "../../../scene/models";
 import { SHADER_GRAPH_TARGETS } from "../../../scene/shaderGraph";
-import { SHADING_MODELS } from "../../feature/slots";
+import { SHADING_MODELS, type SlotContribution } from "../../feature/slots";
 import { Graphics } from "../../Graphics";
 import { MeshRenderer } from "../../meshRenderer";
 import { MATERIAL, MATERIAL_FLAGS, MATERIAL_SAMPLER, MATERIAL_SURFACE_CUTOUT, MATERIAL_SURFACE_OPAQUE, MATERIAL_SURFACE_TRANSPARENT, STATUS_OK, SURFACE_FLAGS } from "../abi";
@@ -16,7 +16,7 @@ import { coreBuffers } from "../coreBuffers";
 import { HostBuffers } from "../HostBuffers";
 import { CoreSurface } from "./CoreSurface";
 import { registerRowWriter, type CoreFrameContext } from "./hooks";
-import type { MaterialTextureRef } from "./materialResolvers";
+import { registerMaterialFeatures, type MaterialTextureRef, type PluginColumns } from "./materialResolvers";
 import { materialRowsWith, materialRunsOf, type MaterialRowState } from "./materialRows";
 import { FIRST_SHADER_ID, shaderRegistry } from "./shaderRegistry";
 
@@ -360,7 +360,7 @@ describe("shader graphs on the core frame", () => {
     expect(row(late).shader).toBeGreaterThanOrEqual(FIRST_SHADER_ID);
   });
 
-  it("writes every block again on the next device, and takes a block back when its page is full of ones nobody draws", async () => {
+  it("writes every block again on the next device, and takes a block back when nobody draws with it", async () => {
     // blocks as large as they come: 1,024 bytes, 64 to a page
     const properties = Array.from({ length: 64 }, (_, i) => ({ name: `V${i}`, type: "vector4", value: [0, 0, 0, i] }));
     const files: Json = { "s/wide.shader.json": { format: "myco.shader@1", target: "lit", properties, wgsl: { code: "fn surface(s: MycoSurfaceInput, out: ptr<function, MycoSurface>) {\n  (*out).baseColor = uniforms.V0.xyz * uniforms.V63.w;\n}" } } };
@@ -401,6 +401,42 @@ describe("shader graphs on the core frame", () => {
     expect(row(rows[0]!)).toMatchObject({ values: { bytes: 32 }, textures: [77, 0, 0, 0, 0, 0, 0, 0] });
     expect(row(rows[0]!).values.buffer).not.toBe(0);
     expect(row(rows[0]!).shader).toBeGreaterThanOrEqual(FIRST_SHADER_ID);
+  });
+
+  it("shares its material with a plugin that has values of its own: one block, the graph's numbers first and the plugin's at its place", async () => {
+    let level = 3;
+    const gust = (uniforms: SlotContribution["uniforms"]): SlotContribution => ({ owner: "gust", slots: [{ slot: "fragment.alpha", wgsl: "surface.alpha *= plugin.gust.level;" }], uniforms });
+    const layer = { name: "gust", version: 0, plugin: gust([{ name: "level", type: "f32" }]), claims: (s: { kind: string }) => s.kind === "graph", write: (_s: unknown, out: PluginColumns) => out.set("level", level) };
+    removers.push(registerMaterialFeatures(layer));
+    // the same numbers in a graph and in a shader asset, whose code a project wrote; and one whose numbers fill the block
+    const asset = (properties: Json[], line: string): Json => ({ format: "myco.shader@1", target: "lit", properties, wgsl: { code: `fn surface(s: MycoSurfaceInput, out: ptr<function, MycoSurface>) {\n  ${line}\n}` } });
+    const wide = Array.from({ length: 64 }, (_, i) => ({ name: `V${i}`, type: "vector4", value: [0, 0, 0, i] }));
+    const { frames, rows } = await project(
+      {
+        "g/waves.shadergraph.json": WAVES,
+        "s/own.shader.json": asset(WAVES.properties as Json[], "(*out).baseColor = uniforms.Tint.rgb * uniforms.Gain;"),
+        "s/wide.shader.json": asset(wide, "(*out).baseColor = uniforms.V63.xyz;"),
+      },
+      ["g/waves.shadergraph.json", "s/own.shader.json", "s/wide.shader.json"],
+    );
+    const values = watchValues(), registry = shaderRegistry(context.host), on = 1 << registry.featureBit("PLUGIN_gust");
+    const features = (slot: Slot): number => context.host.table(MATERIAL).features[(slot.handle & 0x3fffff) * 2]!;
+    const [waves, own, full] = rows as [Slot, Slot, Slot];
+    level = 4;
+    layer.version++;
+    waves.r.setMaterialProperty("Gain", 2);
+    frames(2);
+    expect([waves, own, full].map(features)).toEqual([on, on, 0]);
+    for (const [slot, gain] of [[waves, 2], [own, 0.5]] as const) {
+      expect(row(slot).shader).toBeGreaterThanOrEqual(FIRST_SHADER_ID);
+      expect(row(slot).values.bytes).toBe(1024);
+      expect(values.floats(slot).slice(0, 8)).toEqual([gain, 0, 0, 0, 1, 1, 1, 1]);
+      expect(values.floats(slot).slice(252)).toEqual([4, 0, 0, 0]);
+    }
+    // no room: left off, by name, and the material draws without it
+    expect(row(full).shader).toBeGreaterThanOrEqual(FIRST_SHADER_ID);
+    expect(warnings("is left off")).toEqual(['[myco] plugin "gust" is left off material "s/wide.shader.json": the material\'s own values take 1024 bytes, and the plugin\'s begin at byte 1008']);
+    expect(registry.refusals()).toBe(0);
   });
 
   it("draws the graph's own value for an override that does not suit the property", async () => {

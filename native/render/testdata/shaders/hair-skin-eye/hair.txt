@@ -1,5 +1,6 @@
 shader 1751214450 hair
 keywords KW_FLOW_MAP
+values
 //@@ fragment.definitions
 #ifdef TEMPLATE_COLOUR
 #ifdef KW_FLOW_MAP

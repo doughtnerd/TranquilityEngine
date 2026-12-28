@@ -143,7 +143,7 @@ const CASES: Record<string, () => CompiledShaderGraph> = {
 function golden(c: CompiledShaderGraph): string {
   const p = placeGraph(c);
   expect(p.fault).toBeNull();
-  const head = [`//@@ model ${p.model}`, `//@@ keywords ${allKeywordDefines(c.keywords).join(" ")}`.trimEnd(), `//@@ values ${coreValueLayout(c.uniforms).bytes}`, ...p.refused.map((r) => `//@@ refused ${r}`)];
+  const head = [`//@@ model ${p.model}`, `//@@ keywords ${allKeywordDefines(c.keywords).join(" ")}`.trimEnd(), `//@@ values ${coreValueLayout(c.uniforms).bytes}`, ...p.uniforms.map((u) => `//@@ value ${u.name} ${u.type}`), ...p.refused.map((r) => `//@@ refused ${r}`)];
   // A colour made linear differs in a double's last digit between versions of Node: ten decimals are more than an f32 has.
   const wgsl = `${[...head, ...p.code.flatMap((s) => [`//@@ slot ${s.slot}`, s.wgsl])].join("\n")}\n`;
   return wgsl.replace(/\b\d+\.\d{11,}\b/g, (n) => String(Number(Number(n).toFixed(10))));
@@ -196,5 +196,14 @@ describe("shader graphs in the core frame's slots", () => {
     expect(values.map((v) => [v.uniform.name, v.offset])).toEqual([["a", 0], ["b", 16], ["c", 28], ["d", 32], ["e", 48], ["f", 64]]);
     expect(bytes).toBe(80);
     expect(coreValueLayout([u("t", "sampler2D")])).toEqual({ values: [], bytes: 0 });
+  });
+
+  it("reads a property by `uniforms.<Name>` where the composer declares it, and leaves a struct's own member of that name", () => {
+    const placed = placeGraph(asset("struct Box { uniforms: f32 }\nfn surface(s: MycoSurfaceInput, out: ptr<function, MycoSurface>) {\n  var box: Box;\n  box.uniforms = uniforms . Gain;\n  let all = uniforms;\n  (*out).alpha = box.uniforms * all.Gain;\n}"));
+    const text = placed.code.map((s) => s.wgsl).join("\n");
+    expect(placed.fault).toBeNull();
+    for (const line of ["struct Box { uniforms: f32 }", "box.uniforms = plugin.myco_graph . Gain;", "let all = plugin.myco_graph;", "(*out).alpha = box.uniforms * all.Gain;"]) expect(text).toContain(line);
+    expect(text).not.toContain("@binding(9)");
+    expect(placed.uniforms).toContainEqual({ name: "Gain", type: "f32" });
   });
 });

@@ -813,3 +813,18 @@ Ids **X9, X10** (the register's rows are the brief). Yours: `frame/materialRows.
 golden). Not yours: `frame/crowdRows.ts`, `worldRows.ts`, `viewRows.ts` (FX9), `CoreHost.ts` and `CoreMemory.ts`
 (FX13).
 
+### FX16 — the clusters' and the crowd's leftovers (Opus; about 3, est.). Branch `cm3/fx16-leftovers`
+Ids **K13, K14, K15, K17** (the register's clusters section; all four were read, not run, by FX12: reproduce
+first, and refuted with the lines that show why is a full answer). Yours: everything named `clusters*` (Rust,
+shaders, `frame/clusterRows.ts`, `frame/clusterRecords.ts`), `native/render/shaders/kinds/crowd_scene.wgsl` and
+the crowd kind's shader chunks, with their tests. K14 is the one to take first: the scene template reads
+`instances[in.instance]` (and `out.fade` under `FADE`) where the clusters bind a one-record buffer; say what the
+template reads from a kind that brings its own records, for every define, and make the kind write each of them
+(naga and the null device's range rule are the tests). K13: a cluster mesh with vertex colours. K15: a crowd
+under a material with an object-space normal map (`flags = 0u`; FX6 made those maps carry three columns). K17: a
+root that can never be placed is given up once, by name. **Not yours:** `Results.ts`, `frame/worldRows.ts`,
+`crowdRows.ts` (FX9); `materialRows.ts` and the registry (FX15); `CoreHost.ts`, `CoreMemory.ts` (FX13); the
+templates' own text (`geometry.wgsl`, the casters): a kind writes what a template reads, the template is not
+bent to a kind; `passes/shadows.rs` and `local_shadows.rs` (FX14's C13); part 4 and the lightmap (R133, K12) and
+K8 (wave 3's survey).
+
