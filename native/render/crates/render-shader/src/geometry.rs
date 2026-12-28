@@ -139,10 +139,13 @@ pub mod varying {
     pub const OWN1: u32 = 12;
     /// A kind's first.
     pub const KIND_FIRST: u32 = 13;
-    /// The instance's normal matrix (variant `NORMAL_MAP_OBJECT_SPACE`), two flat `vec4f`, the second's w the
-    /// instance's crossfade: in the kinds' band, so a kind with varyings of its own has no object-space normal map.
+    /// The first two columns of the instance's normal matrix (variant `NORMAL_MAP_OBJECT_SPACE`), two flat `vec4f`,
+    /// the first's w the draw's geometry flags and the second's the instance's crossfade: in the kinds' band, so a
+    /// kind with varyings of its own has no object-space normal map.
     pub const OBJECT_X: u32 = 13;
     pub const OBJECT_Y: u32 = 14;
+    /// The third column, `vec3f`, in the place of the flags' own varying.
+    pub const OBJECT_Z: u32 = 4;
     /// The object-space position a hashed cutout's threshold is made from (variant `ALPHA_HASHED`; the casters'
     /// `HASHED`), `vec3f`: a hashed variant leaves a kind 13 and 14.
     pub const HASHED: u32 = 15;
@@ -212,7 +215,7 @@ impl GeometryVariant {
 
     /// The normal map is in object space (an HLOD proxy's atlas; the material's
     /// `surface_flags::NORMAL_MAP_OBJECT_SPACE`), read with no tangent frame: the texel's normal turned to the world
-    /// by the instance's normal matrix (varyings 13 and 14). The strength and the green's convention are not read.
+    /// by the instance's normal matrix (varyings 13, 14 and 4). The strength and the green's convention are not read.
     /// Needs [`Self::NORMAL_MAP`].
     pub const NORMAL_MAP_OBJECT_SPACE: u16 = 1 << 11;
     /// The mesh has a second UV set (the `UV2` stream, vertex location 5; R108): a lightmap's (D5a), a detail map's.
@@ -525,10 +528,12 @@ impl MaterialValues {
     /// Babylon's dielectric F0 for its IOR of 1.5: `((1.5 - 1) / (1.5 + 1))²` (pbrBaseMaterial.pure.js 1653-1660, the material's F0 factor 1).
     pub const DIELECTRIC_F0: f32 = 0.04;
 
-    /// The dielectric F0 of a material whose `f0_factor` column holds `f0_factor`: [`Self::DIELECTRIC_F0`] times it,
-    /// a zero factor read as 1 (a row the host has not given it).
+    /// The dielectric F0 of a material whose `f0_factor` column holds `f0_factor`: [`Self::DIELECTRIC_F0`] times it.
+    /// 0 is a value like any other, a surface that reflects nothing (Babylon's `metallicF0Factor` of 0 too), not a
+    /// row the host has yet to fill: such a row has no `surface_flags::CORE_COMPOSES`, which the write that gives the
+    /// factor sets, and is not drawn.
     pub fn dielectric_f0_of(f0_factor: f32) -> f32 {
-        Self::DIELECTRIC_F0 * if f0_factor == 0.0 { 1.0 } else { f0_factor }
+        Self::DIELECTRIC_F0 * f0_factor
     }
 
     /// [`Self::uv_turn`] of a rotation of `radians` and its cosine and sine (the caller's, so this crate needs no

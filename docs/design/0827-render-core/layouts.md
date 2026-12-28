@@ -1962,9 +1962,9 @@ and the build log's collected items read:
   shader from these columns rather than from `surface`'s template), `geometry_flags` (the flags its pixels carry
   in the normal target's alpha, ADR 0785 §6.6), `reactive` (the upscaler's reactive mask value, written into the
   velocity target's blue) and `f0_factor` (the dielectric F0 factor, Babylon's `metallicF0Factor` from the material's
-  specular intensity, `builtinMaterials.ts`: the dielectric F0 is 0.04 times it; 1 for a basic material, zero reads
-  1; added by wave 1's review). `surface_flags`' `VERTEX_COLOR` multiplies the base colour's rgb by the mesh's
-  vertex colour (linear) and `NORMAL_MAP_GREEN_DOWN` turns the normal map's green round; each is a variant of the
+  specular intensity, `builtinMaterials.ts`: the dielectric F0 is 0.04 times it; 1 for a basic material, 0 no
+  reflection, the authored value (FX6: it read 1 before); added by wave 1's review). `surface_flags`' `VERTEX_COLOR`
+  multiplies the base colour's rgb by the mesh's vertex colour (linear) and `NORMAL_MAP_GREEN_DOWN` turns the normal map's green round; each is a variant of the
   template. `alpha_cutoff` (revision 1) is the cutoff. These are the values C15's template reads.
 - **The build log's collected items.** `FrameSettings.palette_bytes` (the first of revision 7's reserved words, at
   276; 59 stay, the stride stays 520): the bytes of the skin palette the host wrote this frame. The live queries' four
@@ -2824,12 +2824,18 @@ green would point the wrong way.
 
 | Location | Name | Under | What it carries |
 |---|---|---|---|
-| 13 | `object_x` | `NORMAL_MAP_OBJECT_SPACE` | the normal matrix's first row, flat |
-| 14 | `object_y` | `NORMAL_MAP_OBJECT_SPACE` | its second (the third is their cross product, `object_x.w` its sign), and in w the crossfade in place of varying 8's own location |
+| 13 | `object_x` | `NORMAL_MAP_OBJECT_SPACE` | the normal matrix's first column (`object_frame`: the instance matrix's cofactors, up to a scale), flat; in w the draw's geometry flags as a number |
+| 14 | `object_y` | `NORMAL_MAP_OBJECT_SPACE` | its second, and in w the crossfade in place of varying 8's own location |
+| 4 | `object_z` | `NORMAL_MAP_OBJECT_SPACE` | its third, in place of `flags` (FX6: under shear, or with an axis of no scale, it does not follow from the other two; no varying more, three numbers more) |
 | 15 | `hashed_position` | `ALPHA_HASHED` | the vertex's object-space position after a kind's vertex hook, before any slot |
 
-These are of the kinds' varyings (from 13 on): **a kind that takes 13 or 14 can have no object-space map, and one
-that takes 15 no hashed cutout.** No kind of today that does is given either.
+13 to 15 are of the kinds' varyings (from 13 on): **a kind that takes 13 or 14, or writes `flags`, can have no
+object-space map, and one that takes 15 no hashed cutout.** No kind of today that does is given either.
+
+**The world normal** (`world_normal`, one text in `geometry.wgsl` and both casters; FX6, 2026-12-28) is the instance
+matrix's cofactors times the mesh's normal, turned round where the matrix mirrors, made unit length: the inverse
+transpose's direction for every matrix, shear and an axis of no scale with it, where Babylon's (each axis over its
+squared length) is right for orthogonal axes only. A normal with nothing left of it is 0, never not a number.
 
 **The hashed cutout** (Wyman and McGuire, "Hashed Alpha Testing", I3D 2017, the isotropic form; the engine's own
 `render/hashedAlpha.ts` for the blend, the uniform remap and the threshold centred on the material's cutoff). The

@@ -11,18 +11,20 @@
 // WHICH OF THE CORE'S TARGETS A CAMERA DREW (task V1b; `coreViews`). Babylon gives every camera targets of its own, the
 // camera's texture's size (`cameraView.ts` `viewSize`). The core shares the surface's targets among the canvas's cameras
 // but gives a camera whose rectangle shares a pixel with an earlier camera's a set of its own (`scene.rs` `own_sets`),
-// the same size as Babylon's. So, for each camera:
+// its rectangle's size (edges rounded, `render-plan/src/rect.rs`: a pixel from Babylon's texture for some fractional
+// rectangles, FX6). So, for each camera:
 // - **shares the surface's targets**: its part is cut out of the core's target at its rectangle (stations.mjs
 //   `cameraRect`) and compared with Babylon's whole;
-// - **own targets (set k)**: the core's `own<k>.<target>` is compared whole with Babylon's whole. Both are the camera's
-//   texture's size; where they still differ (a pixel of rounding), the row says `sizes differ` and gives both sizes: it is
-//   never cropped to fit.
+// - **own targets (set k)**: the core's `own<k>.<target>` is compared whole with Babylon's whole. Where
+//   their sizes differ (that pixel of rounding), the row says `sizes differ` and gives both sizes: it is never cropped
+//   to fit.
 // The canvas is compared whole on both sides. Babylon draws its finish straight into the canvas when nothing follows it
 // (`postChain.ts`: `finishToLdr` only with FXAA or SMAA), so the core's `finish` is compared with Babylon's `finish` where
-// Babylon made one and else with its canvas at the camera's rectangle; the row says which. Against Babylon's canvas, a
-// camera with its own set stands on the core's canvas at the same rectangle too (present stretched its finish there, as
-// Babylon's finish pass did), since its finish is the texture's size and the rectangle a pixel smaller; so does a camera a
-// later camera draws over (Babylon's canvas holds the later camera there, the core's shared finish does not).
+// Babylon made one and else with its canvas at the camera's rectangle (the core's, the same pixels of both canvases, of
+// which Babylon's floored rectangle can leave a line at an edge to what is behind); the row says which. Against Babylon's
+// canvas, a camera with its own set stands on the core's canvas at the same rectangle too (where present drew its
+// finish); so does a camera a later camera draws over (Babylon's canvas holds the later camera there, the core's shared
+// finish does not).
 // Any size check that fails turns a row's change pairs into the `sizes differ` status, a shared camera's crop included.
 //
 // ORIENTATION: both sides are compared as the canvas shows them, row 0 the top of the picture (`storedUpsideDown`).
@@ -42,7 +44,7 @@
 // rule holds: a change pair that still reads better flipped is noted.
 import { compareCapture } from "./babylon/lib.mjs";
 import { median, round } from "../render-core-proof/stats.mjs";
-import { cameraOrder, cameraRect, cameraTextureSize, ownSets, rectsOverlap } from "./stations.mjs";
+import { cameraOrder, cameraRect, ownSets, rectsOverlap } from "./stations.mjs";
 
 /** The geometry targets f1 makes (`graph/names.rs`), compared in the `geometry` set. */
 export const GEOMETRY_TARGETS = Object.freeze(["depth", "gbuffer.view_depth", "gbuffer.normal", "gbuffer.velocity", "gbuffer.reflectivity", "gbuffer.albedo"]);
@@ -99,7 +101,7 @@ const size = (s) => (s ? `${s.width}x${s.height}` : "?");
  * view's rectangle in whole pixels (`passes/present.rs`), so a camera is the set whose finish was drawn at exactly its
  * rectangle (`cameraRect`, the same rounding as the core's `view_pixels`). Cameras with the same rectangle take the draws
  * at it in order (present draws in the cameras' order). It is checked against the core's rule applied to the held
- * rectangles (stations.mjs `ownSets`) and each own set's texture against the camera's texture size (`cameraTextureSize`);
+ * rectangles (stations.mjs `ownSets`) and each own set's texture against the camera's rectangle's size;
  * a disagreement is a note on every row of the camera, never silent. Pairing by the order of own sets alone (the k-th
  * camera over an earlier one is set k) would take a different camera order, or a camera the rule skips, for a pairing
  * without a sign; matching the viewport to the rectangle cannot pair a camera with a set drawn elsewhere. Where the capture
@@ -121,8 +123,7 @@ export function coreViews(capture) {
   const used = new Set();
   const notes = [];
   const cameras = rects.map((r, camera) => {
-    const c = held.cameras[r.index];
-    const entry = { camera, index: r.index, rect: r.rect, set: null, size: null, expectedSize: cameraTextureSize(c.viewportPosition, c.viewportSize, W, H), how: "", notes: [] };
+    const entry = { camera, index: r.index, rect: r.rect, set: null, size: null, expectedSize: r.rect ? { width: r.rect.width, height: r.rect.height } : null, how: "", notes: [] };
     const at = draws ? draws.findIndex((d, i) => !used.has(i) && sameRect(r.rect, d.viewport ?? [0, 0, W, H]) && finishes(d).length) : -1;
     if (at >= 0) {
       used.add(at);
@@ -157,7 +158,7 @@ export function coreViews(capture) {
     if (e.set) {
       const t = capture.targets.find((x) => ownSetOf(x.key) === e.set && x.target === "finish") ?? capture.targets.find((x) => ownSetOf(x.key) === e.set);
       e.size = t ? { width: t.width, height: t.height } : null;
-      if (e.size && e.expectedSize && (e.size.width !== e.expectedSize.width || e.size.height !== e.expectedSize.height)) e.notes.push(`own set ${e.set}'s targets are ${size(e.size)}, the camera's texture ${size(e.expectedSize)} (rect.rs view_target_size, Babylon's viewSize)`);
+      if (e.size && e.expectedSize && (e.size.width !== e.expectedSize.width || e.size.height !== e.expectedSize.height)) e.notes.push(`own set ${e.set}'s targets are ${size(e.size)}, the camera's rectangle ${size(e.expectedSize)} (rect.rs view_pixels)`);
     } else if (e.set === 0) e.size = e.rect ? { width: e.rect.width, height: e.rect.height } : null;
   }
   const paired = new Set(cameras.map((e) => e.set).filter(Boolean));

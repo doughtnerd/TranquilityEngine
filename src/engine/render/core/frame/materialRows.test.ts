@@ -348,14 +348,17 @@ describe("the core frame's material rows (task C15's host half)", () => {
     files["m/flat.material.json"] = material({ shader: "unlit", color: "#ff0000", emission: "#ffffff", normalMap: "t/n.png" });
     files["m/coat.material.json"] = material({ shader: "physical", specularIntensity: 0.5 });
     files["m/hair.material.json"] = material({ shader: "hair" });
+    files["m/dull.material.json"] = material({ shader: "physical", specularIntensity: 0 });
     register();
-    const r = run(["m/missing.material.json", "m/flat.material.json", "m/coat.material.json", "m/hair.material.json"]);
+    const r = run(["m/missing.material.json", "m/flat.material.json", "m/coat.material.json", "m/hair.material.json", "m/dull.material.json"]);
     const world = World.require();
     const s = await start(world);
     await settle(s, world);
     frames(s, world, 3);
 
-    const [missing, flat, coat] = r.handles.map(columns);
+    const [missing, flat, coat, , dull] = r.handles.map(columns);
+    expect(missing!.f0Factor).toBe(1);
+    expect(dull!.f0Factor).toBe(0); // no reflection, as authored: 0 is not "unset"
     near(missing!.baseColor, [1, 1, 1, 1]); // the default surface: white, dielectric, roughness 0.5
     expect([missing!.metallic, missing!.roughness, missing!.surfaceFlags]).toEqual([0, 0.5, SURFACE_FLAGS.CORE_COMPOSES]);
     near(flat!.baseColor, [1, 0, 0, 1]);

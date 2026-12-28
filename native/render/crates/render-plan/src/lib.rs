@@ -17,6 +17,7 @@
 
 
 pub mod query;
+pub mod rect;
 pub mod shadows;
 pub mod views;
 

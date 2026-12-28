@@ -300,11 +300,13 @@ fn energy_conservation(f0: vec3f, brdf_bias: f32) -> vec3f {
 // The final colour (pbrBlockFinalUnlitComponents 1 and 8, pbrBlockFinalLitComponents 51 and 53,
 // pbrBlockFinalColorComposition 1-30, 40 and 42): the lights' diffuse sum times the diffuse albedo, the lights' specular
 // sum times the energy conservation (each floored at 0, the intensities 1, the ambient occlusion 1 without a map), the
-// ambient colour term 0 (above), then the emissive added and the whole floored at 0.
+// ambient colour term 0 (above), then the emissive added and the whole floored at 0. Bounded by the largest half
+// float, 65504, too: past it `scene_colour` (rgba16float) would hold +Inf, which every later pass that weighs texels
+// would spread (Babylon writes it: ruling R107).
 fn compose_colour(diffuse_base: vec3f, specular_base: vec3f, albedo: vec3f, energy: vec3f, emissive: vec3f) -> vec3f {
     let final_diffuse = max(diffuse_base * albedo, vec3f(0.0));
     let final_specular = max(specular_base, vec3f(0.0)) * energy;
-    return max(final_specular + final_diffuse + emissive, vec3f(0.0));
+    return min(max(final_specular + final_diffuse + emissive, vec3f(0.0)), vec3f(65504.0));
 }
 
 // The cascade a pixel reads and the weight of that cascade's shadow against the next one's (lightFragment 226-243 and

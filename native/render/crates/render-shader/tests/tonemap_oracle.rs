@@ -435,6 +435,39 @@ fn black_stays_black_and_white_in_and_over_range_is_white_without_a_curve() {
     );
 }
 
+/// The largest finite value of the scene colour's half floats.
+const HALF_MAX: f32 = 65504.0;
+
+#[test]
+fn a_channel_past_the_scene_colours_range_is_the_brightest_it_holds_under_every_curve() {
+    // A pixel brighter than a half float holds is +Inf in `scene_colour`, and the white balance's negative terms made
+    // `Inf - Inf` of it: not a number, a black pixel in the middle of the highlight. It is read as the brightest value
+    // the target holds. naga's evaluator refuses a literal of +Inf, so the largest f32 stands for it here: both are over
+    // the bound the same `min` puts on them, and without the bound the first product already leaves f32's range.
+    for curve in Curve::ALL {
+        for exposure in [1e-4f32, 1.0, 1.3, 65536.0] {
+            for lit in [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [1.0, 1.0, 0.0], [1.0; 3]] {
+                let brightest = lit.map(|x: f32| x * HALF_MAX);
+                let want = shader_finish(brightest, exposure, curve);
+                assert!(
+                    want.iter().all(|x| (0.0..=1.0).contains(x)) && want.iter().any(|x| *x > 0.0),
+                    "{curve:?}, exposure {exposure}: {brightest:?} gives {want:?}"
+                );
+                for over in [f32::MAX, 1e10, 65520.0] {
+                    let got = shader_finish(lit.map(|x: f32| x * over), exposure, curve);
+                    assert_eq!(got, want, "{curve:?}, exposure {exposure}, {lit:?} at {over}");
+                }
+            }
+        }
+        // the bound takes nothing from what the target holds: the brightest texel is still Babylon's
+        assert_close(
+            shader_finish([HALF_MAX, HALF_MAX / 2.0, 0.0], 1e-4, curve),
+            babylon_finish([HALF_MAX, HALF_MAX / 2.0, 0.0], 1e-4, curve),
+            &format!("{curve:?}: the brightest texel, exposed down"),
+        );
+    }
+}
+
 #[test]
 fn mid_grey_encodes_by_the_exact_srgb_curve_not_a_gamma() {
     // 0.18 linear is 0.4613561 by the piecewise curve (`finishShader.ts:146`); a 2.2 gamma would give 0.4587.

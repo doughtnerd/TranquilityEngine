@@ -3095,8 +3095,8 @@ export const MATERIAL = {
     { name: "reactive", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
     /**
      * Revision 8. The dielectric F0 factor (Babylon's `metallicF0Factor`, the material's specular intensity,
-     * `builtinMaterials.ts`): the dielectric F0 is 0.04 (IOR 1.5) times it. 1 for a basic material; zero is
-     * read as 1 (a row the host has not given it).
+     * `builtinMaterials.ts`): the dielectric F0 is 0.04 (IOR 1.5) times it. 1 for a basic material; 0 is no
+     * reflection (a row the host has not given it has no `surface_flags::CORE_COMPOSES` and is not drawn).
      */
     { name: "f0Factor", scalar: "f32", lanes: 1, stride: 4, alignment: 16, writer: "ts", heat: "cold", group: "ALL", loops: [] },
     /**

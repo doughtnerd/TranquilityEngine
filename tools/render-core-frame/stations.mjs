@@ -59,44 +59,31 @@ function fractions(position, size) {
 }
 
 /**
- * The slack `render-core/src/passes/rect.rs` adds before a floor (`SNAP`, a 256th of a pixel): the core's `View.rect`
- * holds `f32`s, so an edge whole in doubles (0.7 × 1000) can land just under it (699.99999).
+ * The slack `render-plan/src/rect.rs` adds before a floor (`SNAP`, a 256th of a pixel): the core's `View.rect` holds
+ * `f32`s, so an edge half a pixel in doubles (0.7 × 5) can land just under it.
  */
 const SNAP = 1 / 256;
-/** `fraction × size` floored as rect.rs `floored` does: the fraction as the core's `f32`, the product in doubles, plus `SNAP`. */
-const floored = (fraction, size) => Math.floor(Math.fround(fraction) * size + SNAP);
+/** The pixel edge nearest to `fraction × size`, kept on the surface, as rect.rs `edge` has it. */
+const edge = (fraction, size) => Math.min(size, Math.max(0, Math.floor(fraction * size + 0.5 + SNAP)));
 
 /**
- * Where a camera draws on a surface of `width` × `height` pixels, from its `viewportPosition` and `viewportSize`
- * (fractions, origin bottom-left; `[x, y]` each): the clamp of `src/engine/render/viewportRect.ts`, then Babylon's
- * rounding as the core mirrors it (`render-core/src/passes/rect.rs` `view_pixels`; Babylon's `_applyViewport`): x, y
- * (from the bottom), the width and the height **each floored on its own**, so the right edge is `floor(x·W) +
- * floor(w·W)` and views that share an edge never overlap (an odd width's split screen leaves the last column undrawn).
- * As `{ x, y, width, height }` in pixels from the top left, clamped to the surface. Null for a rectangle that covers no
- * pixel. On 1280 × 720 the cameras3d inset (0.66, 0.62, 0.32 × 0.34) is 409 × 244 at 844, 30.
+ * Where the core draws a camera on a surface of `width` × `height` pixels, from its `viewportPosition` and
+ * `viewportSize` (fractions, origin bottom-left; `[x, y]` each): the clamp of `src/engine/render/viewportRect.ts`, then
+ * the core's rounding (`render-plan/src/rect.rs` `view_pixels`): **each edge rounded**, the size what lies between, so
+ * views that share an edge meet at it. As `{ x, y, width, height }` in pixels from the top left, kept on the surface; a
+ * camera's own targets are that size too. Null for a rectangle that covers no pixel. On 1280 × 720 the cameras3d inset
+ * (0.66, 0.62, 0.32 × 0.34) is 409 × 245 at 845, 29.
+ *
+ * Babylon floors x, y, the width and the height each on its own (`_applyViewport`: 409 × 244 at 844, 30) and rounds the
+ * camera's texture's sides (`cameraView.ts` `viewSize`: 410 × 245), so a fractional rectangle is up to a pixel off
+ * there. The core's rectangle is the one the harness cuts both canvases at: the same pixels of both.
  */
 export function cameraRect(position, size, width, height) {
-  const [x, y, w, h] = fractions(position, size);
+  const [x, y, w, h] = fractions(position, size).map(Math.fround);
   if (![x, y, w, h].every(Number.isFinite)) return null;
-  const clamp = (v, n) => Math.min(n, Math.max(0, v));
-  const left0 = floored(x, width), low0 = floored(y, height);
-  const left = clamp(left0, width), right = clamp(left0 + floored(w, width), width);
-  const low = clamp(low0, height), high = clamp(low0 + floored(h, height), height);
-  const top = height - high, bottom = height - low;
-  return right > left && bottom > top ? { x: left, y: top, width: right - left, height: bottom - top } : null;
-}
-
-/**
- * The size of the texture a camera with targets of its own draws into (rect.rs `view_target_size`; Babylon's
- * `viewSize`, `src/engine/render/babylon/cameraView.ts`): its rectangle's width and height times the surface's, each
- * rounded half up, at least 1 and at most 65,535, as `{ width, height }`. Null when `cameraRect` has no pixel for it.
- * The cameras3d inset's is 410 × 245 where its rectangle on the canvas is 409 × 244.
- */
-export function cameraTextureSize(position, size, width, height) {
-  if (!cameraRect(position, size, width, height)) return null;
-  const [, , w, h] = fractions(position, size);
-  const side = (f, n) => Math.min(65535, Math.max(1, Math.floor(Math.fround(f) * n + 0.5)));
-  return { width: side(w, width), height: side(h, height) };
+  const left = edge(x, width), right = edge(x + w, width);
+  const low = edge(y, height), high = edge(y + h, height);
+  return right > left && high > low ? { x: left, y: height - high, width: right - left, height: high - low } : null;
 }
 
 /** The own-target sets the core's frame has at most (`render-core/src/passes/scene.rs` `MAX_OWN`). */
