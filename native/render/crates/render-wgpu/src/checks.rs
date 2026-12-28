@@ -7,8 +7,8 @@
 
 use render_device::{
     texture_usage, ColorLoad, CopyTarget, DepthLoad, DeviceError, PassCommand, PipelineId,
-    PresentMode, RenderPassDesc, SurfaceDesc, TextureDimension, TextureFormat, TextureViewDesc,
-    TextureViewDimension, TextureWrite,
+    PresentMode, RenderPassDesc, SamplerDesc, SurfaceDesc, TextureDimension, TextureFormat,
+    TextureViewDesc, TextureViewDimension, TextureWrite,
 };
 
 /// Whether a canvas can be configured as `desc` asks, on a device whose largest texture side is `max_side`: the
@@ -199,6 +199,24 @@ pub(crate) fn pass_numbers_finite(desc: &RenderPassDesc<'_>, commands: &[PassCom
         })
 }
 
+/// Whether a sampler's two LOD clamps are finite numbers. They are Web IDL `float`s, as a viewport's: on a NaN or an
+/// infinity `createSampler` throws a `TypeError` as it is called, and wgpu's web backend makes that call with nothing
+/// around it, so the exception would leave through the module and end its instance (task FX13).
+pub(crate) fn sampler_numbers_finite(desc: &SamplerDesc<'_>) -> bool {
+    desc.lod_min.is_finite() && desc.lod_max.is_finite()
+}
+
+/// The largest whole number a JavaScript number holds exactly (`Number.MAX_SAFE_INTEGER`).
+const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
+
+/// Whether a buffer's size can be said to the browser at all. `GPUBufferDescriptor.size` is an `[EnforceRange]
+/// unsigned long long` given as a JavaScript number: above 2^53 - 1 `createBuffer` throws a `TypeError` as it is
+/// called, which wgpu's web backend unwraps into a panic (task FX13). A size the device has no room for, under that,
+/// is the browser's validation error, which throws nothing.
+pub(crate) fn buffer_size_sayable(size: u64) -> bool {
+    size <= MAX_SAFE_INTEGER
+}
+
 /// Whether a pass draws indices with a pipeline `strip` says draws strips. WebGPU refuses it of a pipeline made with
 /// no `stripIndexFormat`, which is every one here: the browser would drop the whole pass's encoder at its finish.
 pub(crate) fn draws_an_indexed_strip(
@@ -246,7 +264,9 @@ pub(crate) fn view_fits(levels: u32, layers: u32, desc: &TextureViewDesc<'_>) ->
 
 #[cfg(test)]
 mod tests {
-    use render_device::{ColorAttachment, DepthAttachment, TextureViewId};
+    use render_device::{
+        AddressMode, ColorAttachment, DepthAttachment, FilterMode, TextureViewId,
+    };
 
     use super::*;
 
@@ -570,6 +590,40 @@ mod tests {
         };
         assert!(texture_region_fits(&depth, &all));
         assert!(!texture_region_fits(&depth, &part(0, [0; 3], [8, 8, 1])));
+    }
+
+    #[test]
+    fn a_sampler_s_lod_clamps_are_finite_numbers() {
+        let ok = |lod_min: f32, lod_max: f32| {
+            sampler_numbers_finite(&SamplerDesc {
+                label: "sampler",
+                address: [AddressMode::Repeat; 3],
+                mag: FilterMode::Linear,
+                min: FilterMode::Linear,
+                mip: FilterMode::Linear,
+                compare: None,
+                lod_min,
+                lod_max,
+                anisotropy: 1,
+            })
+        };
+        assert!(ok(0.0, 32.0));
+        assert!(ok(0.0, 0.0));
+        // what the browser's validation refuses without a throw is not this check's to refuse
+        assert!(ok(-1.0, 4.0));
+        assert!(ok(2.0, 1.0));
+        assert!(!ok(f32::NAN, 32.0));
+        assert!(!ok(0.0, f32::NAN));
+        assert!(!ok(0.0, f32::INFINITY));
+        assert!(!ok(f32::NEG_INFINITY, 32.0));
+    }
+
+    #[test]
+    fn a_buffer_s_size_is_a_number_the_browser_takes() {
+        assert!(buffer_size_sayable(1));
+        assert!(buffer_size_sayable((1 << 53) - 1));
+        assert!(!buffer_size_sayable(1 << 53));
+        assert!(!buffer_size_sayable(u64::MAX));
     }
 
     #[test]

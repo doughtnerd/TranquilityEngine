@@ -207,6 +207,14 @@ const ROW_TABLES = ROW_TABLE_IDS.length;
 const ROW_SLOT = new Uint8Array(ROW_TABLE_IDS[ROW_TABLES - 1] + 1);
 for (let slot = 0; slot < ROW_TABLES; slot++) ROW_SLOT[ROW_TABLE_IDS[slot]!] = slot;
 
+/**
+ * The exports that only give something back to the core (a row, a mesh's geometry, a texture, a buffer, a host pass, a
+ * present surface, an import slot's hold). On a dead instance each answers 0 (`STATUS_OK`; for `mesh_free`, "held
+ * nothing") and does not throw: what it would free went with the instance's memory, and the parts built on a core are
+ * let go of through these (their `dispose`), which must run to its end for what they hold outside the core.
+ */
+const GIVES_BACK: ReadonlySet<string> = new Set<ExportName>(["table_free", "mesh_free", "texture_free", "buffer_free", "pass_free", "present_surface_release", "seam_texture_release"]);
+
 const NO_LOG = new Uint32Array(0);
 /** The most bytes of a panic's text the module's block holds after its length (`render-wasm/src/panic.rs`: 4 KiB less the length). */
 const PANIC_TEXT_MOST = 4092;
@@ -328,20 +336,22 @@ export class CoreMemory {
     const held = builds[device];
     if (held && !held.memory?.dead) return held.loading;
     const again = held !== undefined;
-    const slot: { loading: Promise<CoreMemory>; memory: CoreMemory | null } = {
-      memory: null,
-      loading: (async () => {
-        if (device === "page") {
-          const raw = await pageModule();
-          checkAbiVersion(raw.abi_version());
-          return (slot.memory = new CoreMemory(NO_GLUE, raw));
-        }
-        const { glue, raw } = await glueModule(device, again);
+    const made = async (): Promise<CoreMemory> => {
+      if (device === "page") {
+        const raw = await pageModule();
         checkAbiVersion(raw.abi_version());
-        return (slot.memory = new CoreMemory(glue, raw));
-      })(),
+        return new CoreMemory(NO_GLUE, raw);
+      }
+      const { glue, raw } = await glueModule(device, again);
+      checkAbiVersion(raw.abi_version());
+      return new CoreMemory(glue, raw);
     };
+    const slot: { loading: Promise<CoreMemory>; memory: CoreMemory | null } = { memory: null, loading: made() };
     builds[device] = slot;
+    void slot.loading.then(
+      (memory) => (slot.memory = memory),
+      () => {}, // the caller hears the rejection through `loading`
+    );
     return slot.loading;
   }
 
@@ -395,9 +405,13 @@ export class CoreMemory {
       // The one place an exception out of the module is caught (the file's header): each export's function is made
       // here, once, so a call makes nothing. Five arguments is the most an export takes; a WebAssembly function ignores
       // those past its own.
+      const gives = GIVES_BACK.has(name);
       call[name] = !grows.has(name)
         ? (a: unknown, b: unknown, c: unknown, d: unknown, e: unknown): unknown => {
-            if (this.gone !== null) throw this.gone;
+            if (this.gone !== null) {
+              if (gives) return 0;
+              throw this.gone;
+            }
             try {
               return fn(a, b, c, d, e);
             } catch (err) {
@@ -405,7 +419,10 @@ export class CoreMemory {
             }
           }
         : (a: unknown, b: unknown, c: unknown, d: unknown, e: unknown): unknown => {
-            if (this.gone !== null) throw this.gone;
+            if (this.gone !== null) {
+              if (gives) return 0;
+              throw this.gone;
+            }
             try {
               const out = fn(a, b, c, d, e);
               this.refresh();
