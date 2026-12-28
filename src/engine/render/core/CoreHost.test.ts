@@ -368,7 +368,7 @@ describe("the mesh writer", () => {
     expect(host.meshAlloc(mesh, 36, 6, MESH_VERTEX_LAYOUT_POSITION)).not.toBe(0);
     expect([host.meshCommit(mesh), host.meshWaits, host.meshAnswer(mesh)]).toEqual([true, true, "waits"]);
     host.plan();
-    expect(host.executeFrame()).toBe(STATUS_OK);
+    expect(host.executeFrame(0)).toBe(STATUS_OK);
     expect(host.meshAnswer(mesh)).toBe("taken");
     expect([host.meshCommit(mesh), host.meshWaits]).toEqual([true, false]);
     // the words of the other answers, which this device never gives
