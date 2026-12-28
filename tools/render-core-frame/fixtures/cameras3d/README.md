@@ -32,13 +32,21 @@ overlaps the other.
 
 ### Where the two paths are expected to differ
 
-**Rectangles.** Both paths use Babylon's rounding (task V1b): the rectangle's x, y, width and height on the canvas are
-each floored (`@babylonjs/core` `Engines/webgpuEngine.pure.js` `_applyViewport`, lines 1027-1040), and a camera's own
-texture has each side rounded (`src/engine/render/babylon/cameraView.ts` `viewSize`, lines 79-82;
-`native/render/crates/render-core/src/passes/rect.rs`). On 1280 × 720 the inset is drawn at 844, 30 (from the top
-left), 409 × 244, from a 410 × 245 texture; the overlay at 25, 448, 384 × 244, from a 384 × 245 texture. The core
-reads its texture's nearest texel across the rectangle (`shaders/present.wgsl`); Babylon samples it bilinearly, so
-edges inside the small views can differ by a texel.
+**Rectangles: up to a pixel apart, the core's on purpose** (task FX6). The core rounds each edge of a rectangle and
+draws, on the canvas and in a camera's own targets, what lies between
+(`native/render/crates/render-plan/src/rect.rs`), so views that share an edge meet at it on every canvas size. Babylon
+floors the rectangle's x, y, width and height each on its own (`@babylonjs/core` `Engines/webgpuEngine.pure.js`
+`_applyViewport`, lines 1027-1040), which leaves split screen's last column undrawn on an odd width, and rounds each
+side of the camera's texture (`src/engine/render/babylon/cameraView.ts` `viewSize`, lines 79-82), which its finish pass
+stretches over the rectangle. On 1280 × 720, from the top left:
+
+| Camera | Core: rectangle and targets | Babylon: rectangle | Babylon: texture |
+|---|---|---|---|
+| Inset | 845, 29, 409 × 245 | 844, 30, 409 × 244 | 410 × 245 |
+| Overlay | 26, 446, 384 × 245 | 25, 448, 384 × 244 | 384 × 245 |
+
+So the inset's own-target rows say `sizes differ` (409 × 245 against 410 × 245), the overlay's are compared, and on the
+canvas the two small views' borders and contents sit up to two pixels apart. Babylon samples its texture bilinearly.
 
 **The inset's and the overlay's aspect: a Babylon defect, not the core's.** On Babylon's path every camera after the
 first projects with the canvas's aspect (1280 / 720 = 1.78), not its rectangle's: the object renderer computes the
@@ -48,9 +56,9 @@ camera's projection (`ObjectRenderer.initRender`, `@babylonjs/core` `Rendering/o
 lines 28-30) reads the size of what is still bound, the canvas, after the camera before drew its finish to it.
 `src/engine/render/babylon/cameraRig.ts` sets the viewport to the whole texture (line 297) and leaves a perspective
 camera's aspect to Babylon (lines 300-307). The core projects with the rectangle's aspect (`Camera.aspect`,
-`src/engine/render/camera.ts` lines 136-139), which is right. So Babylon's inset (aspect 409 / 244 = 1.68) is squeezed
+`src/engine/render/camera.ts` lines 136-139), which is right. So Babylon's inset (aspect 409 / 245 = 1.67) is squeezed
 across by about 6 % (its objects sit about 0.94 × as far from its centre across as the core's), and its overlay (384 /
-244 = 1.57) by about 13 %. The background colours play no part. Until Babylon's path is fixed, the harness's diff of
+245 = 1.57) by about 13 %. The background colours play no part. Until Babylon's path is fixed, the harness's diff of
 the two small views is expected to show this.
 
 ## The split scene (`scenes/split.scene.json`)
