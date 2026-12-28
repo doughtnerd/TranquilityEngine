@@ -5,6 +5,8 @@
 import { describe, expect, it } from "vitest";
 import { DRAWABLE, LIGHT, STATUS_OK, TABLES, VIEW } from "../abi";
 import { CoreMemory } from "../CoreMemory";
+import { PageMeshes } from "./pageMeshes";
+import { PageUploads } from "./pageUploads";
 
 describe("the page-side module as a build of the core's memory", () => {
   it("is a module of this layout with the core's tables, logs and handles, and no device", async () => {
@@ -34,6 +36,36 @@ describe("the page-side module as a build of the core's memory", () => {
       expect(memory.call.results_ptr()).toBe(0);
       expect(memory.call.errors_ptr()).toBe(0);
     } finally {
+      memory.call.core_dispose();
+    }
+  });
+
+  it("hands its tap an array's layer count and the layer each level is of, so the outbox sends them (S0i)", async () => {
+    const memory = await CoreMemory.load("page");
+    expect(memory.call.core_init(0, 0)).toBe(STATUS_OK);
+    const outbox = new PageUploads(new PageMeshes());
+    memory.tap = outbox;
+    try {
+      // the texture table's calls, read as a record: the layer is the write's last argument, which a call of four leaves out
+      const call = memory.call as unknown as {
+        texture_alloc(width: number, height: number, depth: number, format: number, mips: number): number;
+        texture_stage(length: number): number;
+        texture_write(texture: number, mip: number, ptr: number, length: number, layer?: number): number;
+      };
+      const level = (texture: number, fill: number, layer?: number): number => {
+        const at = call.texture_stage(32) >>> 0;
+        new Uint8Array(memory.memory.buffer, at, 32).fill(fill);
+        return (layer === undefined ? call.texture_write(texture, 0, at, 32) : call.texture_write(texture, 0, at, 32, layer)) >>> 0;
+      };
+      const array = call.texture_alloc(4, 2, 3, 1, 1) >>> 0, plain = call.texture_alloc(4, 2, 1, 1, 1) >>> 0;
+      expect([array, plain].includes(0)).toBe(false);
+      expect([level(array, 7, 2), level(array, 8), level(plain, 9)]).toEqual([1, 1, 1]);
+      // a layer the array has not is not taken, and nothing of it is sent
+      expect(level(array, 6, 3)).not.toBe(1);
+      const sent = (outbox.take()?.uploads ?? []).flatMap((u) => (u.kind === "texture" ? [[u.texture, u.layers, u.layer, new Uint8Array(u.bytes)[0]]] : []));
+      expect(sent).toEqual([[array, 3, 2, 7], [array, 3, 0, 8], [plain, 1, 0, 9]]);
+    } finally {
+      memory.tap = null;
       memory.call.core_dispose();
     }
   });

@@ -48,13 +48,16 @@ import type { CoreDraw } from "../DrawLog";
  * used again, so a steady frame that writes and reads back buffers allocates none on either thread). 7: CM3's task FX20
  * (the `worldGone` upload). 8: CM3's task FX23 (`framed`'s `pipelinesPending`; the `warned` message). 9: CM3's task
  * FX25 (`framed`'s `refusedMeshes`; `warned`'s `id`). 10: CM3's task FX28 (`framed`'s `refusedBuffers`).
- * 11: CM3's task FX29 (`framed`'s `impossibleBuffers`, which `refusedBuffers` named before).
+ * 11: CM3's task FX29 (`framed`'s `impossibleBuffers`, which `refusedBuffers` named before). 12: CM3's seam S0i
+ * (every upload wave 3 is known to need, named with its type: `shader`, `shaderFeature`, `plugin`, `hostPass`,
+ * `clusterRecords`, `clusterPage`, `occluder` and their frees, `palette`; a `texture`'s `layers` and `layer`;
+ * `framed`'s `hostRefusals`). No task of wave 3 moves it again: one that finds a type short says so first.
  *
  * **A mismatch is refused on both sides, loudly:** a worker told another version at `start` answers `failed` with both
  * numbers and makes nothing (`WorkerCore.ts`); a page whose worker answers `ready` with another version does not hand
  * it the canvas, says both numbers on the console and draws on the page (`WorkerSurface.ts`).
  */
-export const WORKER_PROTOCOL = 11;
+export const WORKER_PROTOCOL = 12;
 
 /**
  * **What a frame hands the worker's core besides its rows** (task W11): the bytes the page's row writers hand the core
@@ -78,10 +81,12 @@ export const WORKER_PROTOCOL = 11;
  * - `meshFree`: the page freed mesh row `mesh`'s geometry (`mesh_free`): the worker's core frees its own, when its
  *   build has the call (until it does, a freed mesh's buffers live until its row's next mesh is committed). A mesh
  *   committed and freed before a frame carried it sends only the free.
- * - `texture`: level `mip` of the page's texture `texture` (the page-side module's handle), with what the texture is
- *   (`texture_alloc`'s size, format and mips), so a worker that has no texture for the page's handle yet (its first
- *   level, or a worker started again) makes one. The worker's core gives its own handle, which the worker maps the
- *   page's to in the material rows' texture columns (`workerAssets.ts`).
+ * - `texture`: level `mip` of layer `layer` of the page's texture `texture` (the page-side module's handle), with
+ *   what the texture is (`texture_alloc`'s size, layer count, format and mips), so a worker that has no texture for
+ *   the page's handle yet (its first level, or a worker started again) makes one. `layers` is 1 for a plain texture
+ *   (then `layer` is 0) and more for a 2D array (protocol 12, seam S0i; `render-core`'s `gpu/textures.rs`). The
+ *   worker's core gives its own handle, which the worker maps the page's to in the material rows' texture columns
+ *   (`workerAssets.ts`).
  * - `textureFree`: the page freed its texture `texture`: the worker frees its own.
  *
  * **Buffers and their readbacks** (CM3, seam S0b; `HostBuffers.ts`, `workerBuffers.ts`): the host's buffers on the
@@ -107,16 +112,105 @@ export const WORKER_PROTOCOL = 11;
  * level); the worker copies them once into its core's memory. The buffers of the steady traffic come back to be used
  * again: a `buffer` write's bytes in the `framed` that answers its frame (`spares`), a readback's bytes with the next
  * `frame` once the page's reader has had them (`spares`), each side keeping them by length.
+ *
+ * **Named for wave 3, not built yet** (protocol 12, CM3's seam S0i; {@link UNBUILT_UPLOADS}): what the page hands
+ * its own core today through calls the page-side module does not have, each named once here so the tasks that build
+ * them (W12b, with D14 for the palettes) move no version. **The page sends none of them**, and a worker that is sent
+ * one refuses it by its name ("not built: W12b", `workerUnbuilt.ts`), draws the frame without it and counts it in
+ * `framed`'s `hostRefusals`. Each carries what the core's own call takes, as the page's writer makes it:
+ *
+ * - `shader`, `plugin`: the registration record `material_shader_register` or `material_plugin_register` reads
+ *   (`frame/shaderRegistry.ts`; `layouts.md` section 15), whole. The record holds its own id or owner. A
+ *   registration is for the core's life: there is no free.
+ * - `shaderFeature`: the feature named `name`, which the page gave bit `bit` of a material row's `features`
+ *   (`material_feature`). The worker's core hands bits out in the order it is asked, as the page does, so the
+ *   uploads' order is the bits' order; a core that answers another bit refuses the upload. No free.
+ * - `hostPass`: the page's host pass `pass` (a number of the page's own, never 0), the record `pass_declare` reads
+ *   (`frame/hostPasses.ts`), with the page's buffer numbers where the core's record holds buffer handles; `handles`
+ *   are the byte offsets in `record` of those words, which the worker writes its core's handles into
+ *   (`workerBuffers.ts`' map) before it declares the pass, and again after a device replaced its buffers.
+ *   `hostPassFree`: the page ended pass `pass` (`pass_free`).
+ * - `clusterRecords`: cluster model `model`'s records (`cluster_records`; `frame/clusterRows.ts`): `model` is the
+ *   page's number for it, which the worker maps to the token its core answers, in the cluster model rows' `data`.
+ *   `clusterRecordsFree`: the page forgot the model (`cluster_records` with no bytes).
+ * - `clusterPage`: page `page` of cluster model `model` (`cluster_page`). `clusterPageFree`: the page evicted it
+ *   (`cluster_page` with no bytes).
+ * - `occluder`: one declaration of the occlusion stage's (`Occluders.ts`), `what` it is and its id `id` as the page
+ *   numbered it: a geometry's (`occlusion_geometry`: the `OCCLUDER_GEOMETRY` record, then its arrays) or an
+ *   occluder's (`occlusion_occluder`: the `OCCLUDER` record, then its geometries' ids), in `bytes` as the page's
+ *   writer lays it out in the frame arena, each pointer of the record a byte offset from the record's start (the
+ *   worker adds the address it copies the block to). Applied after the worker's `frame_begin`, before its `plan`,
+ *   as on the page. `occluderFree`: declared again with nothing, which is how the core gives one back.
+ * - `palette`: the frame's skin palettes (`Palettes.ts`; `skin_palette_ptr`): the arena's first `joints` joints, 12
+ *   `f32` each, the header joint first, copied whole into the worker core's arena after its `frame_begin`. The
+ *   arena is the frame's: there is no free.
  */
 export type Upload =
   | { readonly kind: "mesh"; readonly mesh: number; readonly layout: number; readonly vertexBytes: number; readonly indexBytes: number; readonly bytes: ArrayBuffer }
   | { readonly kind: "meshFree"; readonly mesh: number }
-  | { readonly kind: "texture"; readonly texture: number; readonly width: number; readonly height: number; readonly format: number; readonly mips: number; readonly mip: number; readonly bytes: ArrayBuffer }
+  | {
+      readonly kind: "texture";
+      readonly texture: number;
+      readonly width: number;
+      readonly height: number;
+      readonly layers: number;
+      readonly format: number;
+      readonly mips: number;
+      readonly mip: number;
+      readonly layer: number;
+      readonly bytes: ArrayBuffer;
+    }
   | { readonly kind: "textureFree"; readonly texture: number }
   | { readonly kind: "buffer"; readonly buffer: number; readonly size: number; readonly usage: number; readonly offset: number; readonly bytes: ArrayBuffer | null }
   | { readonly kind: "bufferFree"; readonly buffer: number }
   | { readonly kind: "worldGone" }
-  | { readonly kind: "readback"; readonly buffer: number; readonly offset: number; readonly size: number; readonly channel: number };
+  | { readonly kind: "readback"; readonly buffer: number; readonly offset: number; readonly size: number; readonly channel: number }
+  | { readonly kind: "shader"; readonly record: ArrayBuffer }
+  | { readonly kind: "shaderFeature"; readonly name: string; readonly bit: number }
+  | { readonly kind: "plugin"; readonly record: ArrayBuffer }
+  | { readonly kind: "hostPass"; readonly pass: number; readonly record: ArrayBuffer; readonly handles: readonly number[] }
+  | { readonly kind: "hostPassFree"; readonly pass: number }
+  | { readonly kind: "clusterRecords"; readonly model: number; readonly bytes: ArrayBuffer }
+  | { readonly kind: "clusterRecordsFree"; readonly model: number }
+  | { readonly kind: "clusterPage"; readonly model: number; readonly page: number; readonly bytes: ArrayBuffer }
+  | { readonly kind: "clusterPageFree"; readonly model: number; readonly page: number }
+  | { readonly kind: "occluder"; readonly what: OccluderUpload; readonly id: number; readonly bytes: ArrayBuffer }
+  | { readonly kind: "occluderFree"; readonly what: OccluderUpload; readonly id: number }
+  | { readonly kind: "palette"; readonly joints: number; readonly bytes: ArrayBuffer };
+
+/** What an `occluder` upload declares: a mesh's occluder geometry, or an occluder made of geometries. */
+export type OccluderUpload = "geometry" | "occluder";
+
+/**
+ * Whether each kind of upload has a builder on the worker's side yet. Every kind is listed (a new one does not
+ * compile until it is), so none is dropped without a word: a kind listed false is refused by its name
+ * (`workerUnbuilt.ts`), and the task that builds it turns its line.
+ */
+export const UPLOAD_BUILT: Readonly<Record<Upload["kind"], boolean>> = {
+  mesh: true,
+  meshFree: true,
+  texture: true,
+  textureFree: true,
+  buffer: true,
+  bufferFree: true,
+  worldGone: true,
+  readback: true,
+  shader: false,
+  shaderFeature: false,
+  plugin: false,
+  hostPass: false,
+  hostPassFree: false,
+  clusterRecords: false,
+  clusterRecordsFree: false,
+  clusterPage: false,
+  clusterPageFree: false,
+  occluder: false,
+  occluderFree: false,
+  palette: false,
+};
+
+/** The task that builds the uploads listed false in {@link UPLOAD_BUILT}: what a refusal names. */
+export const UNBUILT_UPLOADS = "not built: W12b";
 
 /**
  * One readback the worker's core answered (CM3, seam S0b): the bytes asked for by a `readback` upload under
@@ -233,6 +327,12 @@ export type FromWorker =
    * **The buffers likewise** (FX28): `refusedBuffers`, the page's number of every buffer made up to this frame, and not
    * freed since, that the worker's core has not made, or has not written whole, for want of room; null: none.
    * `impossibleBuffers` (FX29): those its device can never make, which `refusedBuffers` does not name; null: none.
+   *
+   * **The page's calls the worker's side refused** (protocol 12, seam S0i): `hostRefusals`, how many of the calls
+   * the page's uploads carried the worker has refused since it started, a running count that only grows: what
+   * `Results.hostRefusals` is for on a page whose core is in a worker, which never sees a call's status. Today it
+   * counts the uploads refused for want of a builder ({@link UPLOAD_BUILT}); task W12b adds what the worker's core
+   * refuses of the calls it builds, and gives the count to the page's `Results`.
    */
   | {
       readonly type: "framed";
@@ -262,6 +362,7 @@ export type FromWorker =
       readonly refusedMeshes: readonly number[] | null;
       readonly refusedBuffers: readonly number[] | null;
       readonly impossibleBuffers: readonly number[] | null;
+      readonly hostRefusals: number;
     }
   /**
    * Step 7 (W5′): the worker's device owner counted a failure (`failure`: an error no error scope caught, or a loss; a

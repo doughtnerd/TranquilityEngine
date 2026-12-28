@@ -143,9 +143,10 @@ describe("a baked scene's lightmaps on the core frame", () => {
     const world = await start();
     const call = host!.memory.call, texture_alloc = call.texture_alloc!, texture_write = call.texture_write!;
     vi.spyOn(call, "texture_alloc").mockImplementation((...args) => (alloc(...args), texture_alloc(...args)));
-    vi.spyOn(call, "texture_write").mockImplementation((handle, level, at, length) => {
+    // (`layer`: the call's last argument since CM3's seam S0i; handed on as it came, whichever build's types these are)
+    vi.spyOn(call, "texture_write").mockImplementation((handle, level, at, length, ...layer) => {
       given.set(handle, new Uint8Array(host!.memory.memory.buffer, at, length).slice());
-      return texture_write(handle, level, at, length);
+      return texture_write(handle, level, at, length, ...layer);
     });
     await frames(world);
     // the atlases' bytes written, and the rows naming them: a decode ends in real time, and its rows follow a frame later
@@ -252,9 +253,9 @@ describe("a baked scene's lightmaps on the core frame", () => {
       given.set(handle, { size: [width, height], bytes: new Uint8Array(0) });
       return handle;
     });
-    vi.spyOn(call, "texture_write").mockImplementation((handle, level, at, length) => {
+    vi.spyOn(call, "texture_write").mockImplementation((handle, level, at, length, ...layer) => {
       given.get(handle)!.bytes = new Uint8Array(host!.memory.memory.buffer, at, length).slice();
-      return texture_write(handle, level, at, length);
+      return texture_write(handle, level, at, length, ...layer);
     });
     const light = (name: string): Uint8Array | undefined => given.get(of(name).light)?.bytes;
     await framesUntil(world, () => light("a") !== undefined && light("c") !== undefined);
@@ -434,7 +435,7 @@ describe("a baked scene's lightmaps on the core frame", () => {
     else if (refusing === "texture_stage") vi.spyOn(call, "texture_stage").mockImplementation((length) => (length === larger.length ? 0 : texture_stage(length)));
     else {
       const texture_write = vi.mocked(call.texture_write!).getMockImplementation()!;
-      vi.spyOn(call, "texture_write").mockImplementation((handle, level, at, length) => (length === larger.length ? 2 : texture_write(handle, level, at, length))); // 2: refused for good
+      vi.spyOn(call, "texture_write").mockImplementation((handle, level, at, length, ...layer) => (length === larger.length ? 2 : texture_write(handle, level, at, length, ...layer))); // 2: refused for good
     }
     warn.mockClear();
     written("light-0.png", wide);

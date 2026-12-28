@@ -9,8 +9,9 @@
  * carries them with its packet ({@link PageUploads.take}) and transfers their buffers: the page keeps nothing.
  *
  * **Once each.** A mesh committed again before the frame that carries it was sent goes once, with its last bytes; a
- * mesh freed before then sends only its free; a texture's level written again likewise. A texture freed before its
- * levels were sent sends none of them, and its free. Buffers keep their order whole (made, written, read back, freed:
+ * mesh freed before then sends only its free; a texture's level written again likewise (a level is of one layer:
+ * each layer of a 2D array sends its own, CM3's seam S0i). A texture freed before its levels were sent sends none of
+ * them, and its free. Buffers keep their order whole (made, written, read back, freed:
  * the worker applies them in that order).
  *
  * **Bounded?** No: as on the page's own surface, where a World's first frame hands the core every mesh's bytes in its
@@ -35,6 +36,8 @@ import { RING, ReusedList } from "./reuse";
 interface TextureShape {
   readonly width: number;
   readonly height: number;
+  /** 1: a plain texture; more: a 2D array of that many layers (CM3's seam S0i). */
+  readonly layers: number;
   readonly format: number;
   readonly mips: number;
 }
@@ -121,15 +124,16 @@ export class PageUploads implements UploadTap {
     this.slot.uploads.push({ kind: "meshFree", mesh });
   }
 
-  textureAllocated(texture: number, width: number, height: number, format: number, mips: number): void {
-    this.shapes.set(texture, { width, height, format, mips });
+  textureAllocated(texture: number, width: number, height: number, format: number, mips: number, layers: number): void {
+    this.shapes.set(texture, { width, height, layers, format, mips });
   }
 
-  textureWritten(texture: number, mip: number, bytes: ArrayBuffer): void {
+  /** A level of one layer: the same level of the same layer not sent yet is not sent; another layer's is its own upload. */
+  textureWritten(texture: number, mip: number, bytes: ArrayBuffer, layer: number): void {
     const shape = this.shapes.get(texture);
     if (!shape) return; // not a texture this outbox saw made: the module refuses such a write
-    this.drop((u) => u.kind === "texture" && u.texture === texture && u.mip === mip);
-    this.push({ kind: "texture", texture, width: shape.width, height: shape.height, format: shape.format, mips: shape.mips, mip, bytes });
+    this.drop((u) => u.kind === "texture" && u.texture === texture && u.mip === mip && u.layer === layer);
+    this.push({ kind: "texture", texture, width: shape.width, height: shape.height, layers: shape.layers, format: shape.format, mips: shape.mips, mip, layer, bytes });
   }
 
   textureFreed(texture: number): void {

@@ -28,7 +28,7 @@ const PAGE_ALBEDO = (3 << 16) | 7;
 const PAGE_NORMAL = (2 << 16) | 9;
 
 /** Level 0 of a 4 × 2 page texture (32 bytes), as the page sends it. */
-const level = (texture: number, format = 1): Upload => ({ kind: "texture", texture, width: 4, height: 2, format, mips: 0, mip: 0, bytes: new Uint8Array(32).fill(9).buffer });
+const level = (texture: number, format = 1): Upload => ({ kind: "texture", texture, width: 4, height: 2, layers: 1, format, mips: 0, mip: 0, layer: 0, bytes: new Uint8Array(32).fill(9).buffer });
 
 const made: CoreHost[] = [];
 afterEach(() => {
@@ -117,6 +117,39 @@ describe("the worker's uploads and texture handles (W11)", () => {
     assets.mapRows(host, false);
     expect(columns(host, material)).toEqual([0, both[1], 0, 0]);
     expect(logged(host, material)).toBe(true);
+    expect(host.plan().refused).toBe(false);
+  });
+
+  it("makes a page's array texture with its layers, writes each level into the layer it names, and maps its handle (S0i)", async () => {
+    const host = await workerHost();
+    const assets = new WorkerAssets(new HandleMap());
+    const calls = host.memory.call as unknown as {
+      texture_alloc(width: number, height: number, depth: number, format: number, mips: number): number;
+      texture_write(texture: number, mip: number, ptr: number, length: number, layer: number): number;
+    };
+    const allocs = vi.spyOn(calls, "texture_alloc"), writes = vi.spyOn(calls, "texture_write");
+    /** Level 0 of layer `layer` of a 4 × 2 page array of three layers. */
+    const layer = (n: number): Upload => ({ kind: "texture", texture: PAGE_ALBEDO, width: 4, height: 2, layers: 3, format: 1, mips: 1, mip: 0, layer: n, bytes: new Uint8Array(32).fill(n).buffer });
+    assets.apply(host, [layer(0), layer(2)]);
+    // one texture, made with the three layers the upload carries; each level into its own layer, taken by the core
+    expect(allocs.mock.calls).toEqual([[4, 2, 3, 1, 1]]);
+    expect(writes.mock.calls.map((c) => [c[1], c[4]])).toEqual([[0, 0], [0, 2]]);
+    expect(writes.mock.results.map((r) => r.value)).toEqual([1, 1]);
+    const core = allocs.mock.results[0]!.value as number;
+    expect(core).not.toBe(0);
+    expect(writes.mock.calls.every((c) => c[0] === core)).toBe(true);
+    // a layer the array has not: the core refuses it for good (2), which no plain texture's write is
+    assets.apply(host, [layer(3)]);
+    expect(allocs).toHaveBeenCalledTimes(1);
+    expect(writes.mock.results.at(-1)!.value).toBe(2);
+    // the page's handle in a material row's own slot is the core's array from then on
+    expect(host.beginFrame(capacities(), settings(1))).toBe(true);
+    const material = host.alloc(MATERIAL.id);
+    host.meshes.writeMaterial(material, MATERIAL_SURFACE_OPAQUE, 0, 0, 0, [1, 1, 0, 0], 1);
+    const row = material & HANDLE_INDEX_MASK;
+    host.memory.views(MATERIAL).textures[row * 8] = PAGE_ALBEDO;
+    assets.mapRows(host, false);
+    expect(host.memory.views(MATERIAL).textures[row * 8]).toBe(core);
     expect(host.plan().refused).toBe(false);
   });
 

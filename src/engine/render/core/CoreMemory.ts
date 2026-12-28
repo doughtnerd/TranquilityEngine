@@ -334,8 +334,10 @@ export interface UploadTap {
   meshCommitted(mesh: number, layout: number, vertexBytes: number, indexBytes: number, bytes: ArrayBuffer): void;
   /** Mesh `mesh`'s geometry was freed (`mesh_free`, on a build of the module that has it; CM3 task W12a). */
   meshFreed?(mesh: number): void;
-  textureAllocated(texture: number, width: number, height: number, format: number, mips: number): void;
-  textureWritten(texture: number, mip: number, bytes: ArrayBuffer): void;
+  /** Texture `texture` was made: `layers` is 1 for a plain texture, more for a 2D array (`texture_alloc`'s depth; CM3's seam S0i). */
+  textureAllocated(texture: number, width: number, height: number, format: number, mips: number, layers: number): void;
+  /** Level `mip` of layer `layer` of `texture` was taken (`layer` is 0 for a plain texture). */
+  textureWritten(texture: number, mip: number, bytes: ArrayBuffer, layer: number): void;
   textureFreed(texture: number): void;
 }
 
@@ -603,14 +605,15 @@ export class CoreMemory {
     if (texture_alloc && texture_write && texture_free) {
       call.texture_alloc = (width: number, height: number, depth: number, format: number, mips: number): number => {
         const texture = texture_alloc(width, height, depth, format, mips) >>> 0;
-        if (texture !== 0) this.tap?.textureAllocated(texture, width, height, format, mips);
+        if (texture !== 0) this.tap?.textureAllocated(texture, width, height, format, mips, depth >>> 0);
         return texture;
       };
-      call.texture_write = (texture: number, mip: number, ptr: number, length: number): number => {
+      // `layer` is the call's last argument, so a caller that names none writes layer 0 (a plain texture's only one).
+      call.texture_write = (texture: number, mip: number, ptr: number, length: number, layer = 0): number => {
         // copied before the call, which gives the staging block back
         const bytes = this.tap ? new Uint8Array(this.memory.buffer, ptr >>> 0, length >>> 0).slice().buffer : null;
-        const taken = texture_write(texture, mip, ptr, length) >>> 0;
-        if (taken === 1 && bytes) this.tap?.textureWritten(texture, mip, bytes);
+        const taken = texture_write(texture, mip, ptr, length, layer) >>> 0;
+        if (taken === 1 && bytes) this.tap?.textureWritten(texture, mip, bytes, layer >>> 0);
         return taken;
       };
       call.texture_free = (texture: number): number => {
