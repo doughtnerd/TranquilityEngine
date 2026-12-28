@@ -231,8 +231,9 @@ pub struct ShadowPlanner {
 }
 
 impl ShadowPlanner {
-    /// Grows the kept state for `capacities` (a light row each, the feed a caster row each). The only place the plan
-    /// allocates; [`Status::MemoryRefused`] when the memory is refused (what was kept stays).
+    /// Grows the kept state for `capacities` (a light row each; the feed a caster row each, and for the crowds, which
+    /// have no caster row, two boxes an archetype: where it is and where it was). The only place the plan allocates;
+    /// [`Status::MemoryRefused`] when the memory is refused (what was kept stays).
     pub fn reserve(&mut self, capacities: &Capacities) -> Status {
         let lights = capacities.lights as usize;
         if self.locals.len() < lights {
@@ -245,7 +246,7 @@ impl ShadowPlanner {
             }
             self.locals.resize(lights, Local::default());
         }
-        let boxes = capacities.casters as usize;
+        let boxes = capacities.casters as usize + 2 * capacities.crowd_archetypes as usize;
         for list in [
             &mut self.feed.changed,
             &mut self.feed.movers,

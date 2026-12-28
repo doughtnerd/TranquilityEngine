@@ -543,6 +543,10 @@ fn parts(table: &KeyTable, key: u32) -> Option<(u32, u32, Of)> {
 /// frame a mover first moves, its draws would be skipped then, and the face would hold its still casters alone in the
 /// frame the mover first moves; Babylon makes its movers' pipelines before any mover with its warm-up draws
 /// (`localShadows.ts`, ADR 0816 §3), so the core makes them with the face's own.
+///
+/// **A fading draw's key without the fade is asked for beside it**, and that one's movers' (the correctness review's
+/// C13; `scene::unfaded` for the scene passes): made while the caster crossfades, so its shadow is drawn in the frame
+/// it no longer does.
 fn slot_of(state: &mut LocalShadowsState, pipelines: &mut Pipelines, bits: u32, of: Of) -> u32 {
     if state.generation == 0 || !key::bits_are_valid(bits) {
         return NO_SLOT;
@@ -552,9 +556,19 @@ fn slot_of(state: &mut LocalShadowsState, pipelines: &mut Pipelines, bits: u32, 
     };
     if state.asked.0 != key || state.asked.1 == NO_SLOT {
         state.asked = (key, pipelines.request_on(key, NO_SLOT, state.epoch));
-        if bits & (key::POINT | key::OVER) == key::POINT {
-            if let Some(over) = key_of(&mut state.keys, state.generation, bits | key::OVER, of) {
-                pipelines.request_on(over, NO_SLOT, state.epoch);
+        let point = bits & (key::POINT | key::OVER) == key::POINT;
+        let fades = bits & caster_key::FADE != 0;
+        let whole = bits & !caster_key::FADE;
+        for (wanted, beside) in [
+            (point, bits | key::OVER),
+            (fades, whole),
+            (fades && point, whole | key::OVER),
+        ] {
+            if !wanted {
+                continue;
+            }
+            if let Some(key) = key_of(&mut state.keys, state.generation, beside, of) {
+                pipelines.request_on(key, NO_SLOT, state.epoch);
             }
         }
     }

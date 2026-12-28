@@ -1171,6 +1171,44 @@ fn the_cache_draws_keeps_saves_restores_and_redraws_as_babylons_does() {
 }
 
 #[test]
+fn a_world_whose_only_casters_are_crowds_has_room_for_their_boxes() {
+    // `capacities.casters` counts the drawables' caster rows, of which such a World has none
+    let t = tables(4, 32, 8);
+    t.main_camera(0.0);
+    t.sun(0, light_flags::MAIN, [0.3, -1.0, 0.2]);
+    let mut s = settings();
+    s.shadow_cascades = 2;
+    s.cascaded_lights = 1;
+    let mut p = ShadowPlanner::default();
+    let caps = Capacities {
+        lights: t.lights.capacity(),
+        crowd_archetypes: 2,
+        ..Capacities::default()
+    };
+    assert_eq!(p.reserve(&caps), Status::Ok);
+    run(&mut p, &t, &s, 0);
+    let still = run(&mut p, &t, &s, 0);
+    assert_eq!(layer0(&t, &still), vec![], "nothing moves");
+    // a frame's most: two crowds that moved, each a mover touched where it was and where it is
+    for at in [0.0, 2.0] {
+        let b = [at, 0.0, 5.0, at + 1.0, 2.0, 6.0];
+        p.feed().touched(b);
+        p.feed().mover(b);
+        p.feed().local_mover(b);
+        p.feed().touched(b);
+    }
+    let out = run(&mut p, &t, &s, 0);
+    assert_eq!(
+        layer0(&t, &out),
+        vec![
+            (pass_kind::CACHE_SAVE, pass_which::ALL, 0, 0),
+            (pass_kind::CASCADE, pass_which::MOVING, 0, 1)
+        ],
+        "the crowds are drawn over the kept layer"
+    );
+}
+
+#[test]
 fn a_mover_too_small_for_the_cascade_gives_it_no_movers_pass() {
     // the moving list leaves out a caster too small for the tier's threshold as its other lists do (R113a: by the
     // layer's rule, `layer_big_enough`, the one rule of every pass of a cascade), and notes only the boxes it lists: a
