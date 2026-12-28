@@ -136,8 +136,14 @@ pub const CORNERS: &str = "clusters.corners";
 /// The template's instance record of a cluster draw: one, which the chunks do not read.
 pub const INSTANCE: &str = "clusters.instance";
 
-/// A corner's bytes in [`CORNERS`]: the layout of position, normal and UV.
-const CORNER_BYTES: u64 = 32;
+/// The layout a bin's draws read [`CORNERS`] by: position, normal, UV, and a colour where the bin draws its meshes'.
+const fn corner_layout(coloured: bool) -> u16 {
+    if coloured {
+        mesh_vertex_layout::POSITION_NORMAL_UV_COLOR
+    } else {
+        mesh_vertex_layout::POSITION_NORMAL_UV
+    }
+}
 /// The template's instance record.
 const INSTANCE_BYTES: u64 = 144;
 /// The counters' bytes: what is read back.
@@ -559,7 +565,10 @@ impl ClustersEarly {
         // the layout's whatever the frame's views
         let counted = BufferDecl::array(4, (COUNTED_MARKS + marks_words(groups)) as u64)
             .usage(buffer_usage::INDIRECT);
-        let corners = BufferDecl::new(bins * u64::from(DRAW_VERTICES) * CORNER_BYTES)
+        // every bin's draws start in the one buffer: at the widest layout one of them reads it by
+        let layout = corner_layout(p.bins().iter().any(|bin| bin.coloured));
+        let corner_bytes = u64::from(mesh_vertex_layout::stride(layout).unwrap_or(0));
+        let corners = BufferDecl::new(bins * u64::from(DRAW_VERTICES) * corner_bytes)
             .usage(buffer_usage::VERTEX)
             .persistent();
         let list = u64::from(LIST_HEADER_WORDS)
@@ -950,12 +959,15 @@ impl Kind for ClustersEarly {
                 }
                 // as a mesh of the material (`passes/kinds/mesh.rs`): an object-space normal map's frame is the
                 // cluster's instance's (`clusters_scene.wgsl`), a hashed cutout's threshold is made from the
-                // pulled vertex. (Not the mesh's colours: the pull reads no colour stream.)
+                // pulled vertex, and its meshes' colours are pulled where it multiplies by them.
                 if c.material_surface_flags[at] & surface_flags::NORMAL_MAP_OBJECT_SPACE != 0 {
                     variant |= GeometryVariant::NORMAL_MAP_OBJECT_SPACE;
                 }
                 if c.material_surface_flags[at] & surface_flags::HASHED_ALPHA != 0 {
                     variant |= GeometryVariant::ALPHA_HASHED;
+                }
+                if bin.coloured {
+                    variant |= GeometryVariant::VERTEX_COLOR;
                 }
                 maps = plan.maps(material);
                 for (texture, handles) in c.material_textures.iter().enumerate() {
@@ -979,7 +991,7 @@ impl Kind for ClustersEarly {
             };
             let winding = if bin.mirrored { raster::MIRRORED } else { 0 };
             let early = DrawRecord::own(Self::KEY, corners, BufferSlot::NONE)
-                .with_vertices(mesh_vertex_layout::POSITION_NORMAL_UV, 0, false)
+                .with_vertices(corner_layout(bin.coloured), 0, false)
                 .with_instances(Instances::Buffers {
                     buffers: [instance, BufferSlot::NONE],
                     first: 0,

@@ -2976,7 +2976,8 @@ when it changes; the frame's view blocks (`VIEW_PIXEL_ERROR`, both phases) carry
 store holds anything, drawn or not. A page's bytes are copied into the module's memory by `cluster_page` (which
 needs no device) and written to the pool (`clusters.pool`, or `clusters.pool.grown`) by the next frame's
 `clustersStore`, before any kernel or draw of that frame. **At most 32 MiB of pages wait between two frames**: a
-page past that is refused (`cluster_refusals` counts it) and the host hands it again after the frame.
+page past that is refused (`cluster_refusals` counts it) and the host hands it again after the frame. A page larger
+than 32 MiB is taken when nothing else waits.
 
 **The pool grows** by doubling, from 1 MiB to the limit: the frame that grows it declares the pool's other name
 at the new size and one pass, `clustersPoolGrow`, that copies the old pool into it; no page is handed again. A page
@@ -3014,6 +3015,11 @@ uncovered.
   material), which the frame's upload writes for every view's bins of both phases (fix round 2, K5). A bin's draw
   gives that word as the template's `flags` varying, where a mesh's draw gives its instance's `tags.x` (receives
   decals, planar receiver): a cluster instance has surfaces of several materials, so the word is the bin's.
+- **Vertex colours** (K13). A bin is coloured when its material multiplies by them (`surface_flags::VERTEX_COLOR`) and
+  one of its instances is of a mesh that has them, in its layout or in a stream: its draws have the template's
+  `VERTEX_COLOR` and pull the block's colour (`STREAM_COLOR`, four unorm8, linear), white for a block with none.
+  `clusters.corners`, the zeros a bin's draws take their vertices from, is 32 bytes a corner, and 48 (the layout with a
+  colour) in a frame with a coloured bin.
 - A view's block has `VIEW_PYRAMID_TOP` at word 105: the pyramid's coarsest texel for the view. A cull tests
   only when that texel is not 0 (a pyramid never written is zeros, and depth 0 would hide everything).
 - An early cull tests only when the frame before declared a cull with the same pyramid places, and its kernels
@@ -3094,6 +3100,10 @@ marks.
   "None may go" is remembered until a page moves, the marks step or a page's eight frames end, so a frame over its
   budget with nothing to take out reads no page row. The budget in effect is the smaller of the tier's and the
   pool's limit (above).
+- **A mesh whose roots can never all be in** (K17: together they are more than the pool's limit, or the read of one
+  failed) is given up once, by the mesh's name: its roots that are in leave the pool, nothing of it is handed or read
+  again until every page is (a device replaced, a pool lost), and it draws as a plain mesh. Roots that only other
+  meshes' roots leave no room for wait for one of those to go, and no page is taken out for them meanwhile.
 - The null device runs no kernel: its marks are zeros, read back and answered all the same.
 - In a worker the page-side module has no `cluster_state`: nothing is streamed (W12b).
 
@@ -3180,8 +3190,8 @@ meaning.
 
 - **A kind that places the vertex itself** gives its hooks statements around a material's vertex code
   (`Hooks::around_vertex_code`, a `SlotFrame`; in the hooks' hash, so in the module's key). The composer places them, in
-  a module that has vertex code, first at `vertex.world` and `previousPosition` and last at `vertex.end`, whatever the
-  owners' layers, in all four templates. The crowds' three kinds are such (`kinds/crowds.rs`, `tier_hooks`;
+  a module that has vertex code, first at `vertex.position` (there `inst_st` is 0: neither kind is lightmapped),
+  `vertex.world` and `previousPosition` and last at `vertex.end`, whatever the owners' layers, in all four templates. The crowds' three kinds are such (`kinds/crowds.rs`, `tier_hooks`;
   `crowd_slots.wgsl`): the code sees the agent's posed vertex in the agent's own space, then the world position, the
   normal and the previous position by the agent's matrix, and what it writes to `own0` and `own1` reaches the surface
   slots in views and casters alike. The crowd's place and normal win: a displacement moves neither surface nor shadow,
@@ -3198,6 +3208,13 @@ meaning.
   its plain mesh, whose caster is the mesh kind's and takes its position from the code, so a displacement still
   moves that shadow and not the surface (`tests/clusters_code.rs` pins it for D8b4 to turn round). `kind_world()`
   is the cluster's instance's matrix (`clusters_slots.wgsl`), so a graph's world-space nodes read it as on a crowd.
+- **What a kind of its own records writes for the instance's** (K14; `render-shader/tests/kinds_instance.rs` reads the
+  list from the template's text). The scene templates read `instances[in.instance]`, and such a kind binds one record
+  for a draw of many instances, so its `kind_varyings` writes every varying the template made of it, under every define:
+  the position, world position, view depth, both clip positions and the normal by its own matrices; the geometry flags
+  from its bin (`Material.geometry_flags`: a word a bin of the clusters' draw list and of the crowds' bins,
+  `CROWD_BIN_FLAGS`); an object-space normal map's frame by its own matrix; the tangent by it; and the crossfade as 0,
+  because no kind of these fades.
 - **A coded cutout on a crowd** follows "The casters of a material with code of its own" above, but for `ATTRIBUTES`:
   what it declares is the vertex slots', and a crowd's UV set comes from its bake.
 - **`SurfaceCtx.albedo` in the casters** is `vec3f(1)` before the first surface slot, as on a mesh with no vertex

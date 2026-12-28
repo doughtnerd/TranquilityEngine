@@ -68,7 +68,7 @@ pub const POOL_BYTES_MOST: u64 = TABLE_BYTES_MOST;
 /// The largest limit the host may set: a cluster's index bytes are addressed by a `u32` byte offset.
 pub const POOL_BYTES_EVER: u64 = 1 << 31;
 /// The pages' bytes the store keeps between two frames at most: a page past it is refused
-/// ([`Refusal::StagingFull`]) and handed again after the next frame.
+/// ([`Refusal::StagingFull`]) and handed again after the next frame. A page larger than this waits alone.
 pub const STAGED_BYTES_MOST: usize = 32 << 20;
 /// The pool's two names: the buffer that holds the pages, and the one a growing frame copies them into.
 pub const POOL_NAMES: [&str; 2] = ["clusters.pool", "clusters.pool.grown"];
@@ -807,7 +807,8 @@ impl Store {
             return self.refuse(Refusal::NoPage);
         }
         let padded = data.len().div_ceil(4) * 4;
-        if self.staged.len() + padded > STAGED_BYTES_MOST {
+        // (one larger than the bound itself goes alone: it would be refused at every frame else)
+        if !self.staged.is_empty() && self.staged.len() + padded > STAGED_BYTES_MOST {
             return self.refuse(Refusal::StagingFull);
         }
         if self.staged.try_reserve(padded).is_err() || self.staged_pages.try_reserve(1).is_err() {

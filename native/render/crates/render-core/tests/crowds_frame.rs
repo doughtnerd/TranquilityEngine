@@ -13,7 +13,7 @@ mod kinds_host;
 
 use crowds_frame_host::{agent, computes, indirect, written, World, BAKE};
 use kinds_host::{COLOUR, GEOMETRY};
-use render_abi::tables::crowd_agent_flags;
+use render_abi::tables::{crowd_agent_flags, material_surface};
 use render_core::crowds::layout::*;
 use render_core::crowds::plan;
 use render_core::crowds::twin::{self, Tier};
@@ -246,6 +246,71 @@ fn an_agent_carries_what_it_showed_the_frame_before() {
     let four = step(&mut world, &mut kinds, 4, true, Some(1024.0));
     assert_eq!(poses(&four, 0), (4.0, 3.0, 4, 3));
     assert_eq!(poses(&four, 1), (4.0, 1028.0, 4, 4));
+}
+
+/// Finding K14: a mesh's draw carries its material's `geometry_flags` in its instance's tags; a crowd's draws bind one
+/// record for every agent, so the word is their bin's (the meshes' slots and the cards', each its own material).
+#[test]
+fn a_bin_carries_its_materials_geometry_flags() {
+    use render_abi::{CrowdArchetype, Material};
+    let mut kinds = BuiltIn::default();
+    let mut world = World::new(&mut kinds, every_tier());
+    let ([receives, planar], log_rows) = ([1u8, 2], world.scene.host.capacities.log_rows);
+    for (column, flags) in [(CrowdArchetype::material.index(), receives), (CrowdArchetype::impostor_material.index(), planar)] {
+        let material = world.scene.host.material(material_surface::OPAQUE, 0);
+        let row = gbuffer_host::common::row(material);
+        let groups = gbuffer_host::common::all_groups();
+        let (table, flag) = (Material::DESC.id, Material::geometry_flags.index());
+        gbuffer_host::common::write(&mut world.scene.host.core, table, flag, row, flags, groups, log_rows);
+        world.put(column, material);
+    }
+    world.warm(&mut kinds, builtin);
+    let log = world.next(&mut kinds, builtin);
+    let words = records(&mut world, &log);
+    // every view's bins, which the agents follow
+    let bins = &words[words[CROWD_FRAME_BINS_AT] as usize..words[CROWD_FRAME_AGENTS_AT] as usize];
+    assert!(bins.len() >= 5 * CROWD_BIN_WORDS && bins.len().is_multiple_of(CROWD_BIN_WORDS));
+    for bin in bins.chunks_exact(CROWD_BIN_WORDS) {
+        let card = bin[CROWD_BIN_PART] & 7 == CROWD_SLOT_CARD;
+        assert_eq!(bin[CROWD_BIN_FLAGS], u32::from(if card { planar } else { receives }), "{bin:?}");
+    }
+    // the draws read the words from the records the frame uploaded, and every module of them reads its bin's
+    for label in [GEOMETRY, COLOUR] {
+        for draw in indirect(&log, label) {
+            let text = world.scene.device.module_text(draw.pipeline);
+            assert!(text.contains("let flags = crowd_bin_flags(in.kind_vertex_index);"), "{label}");
+        }
+    }
+}
+
+/// Finding K15: a crowd whose material's normal map is in object space read it as a tangent-space one: the kind never
+/// asked for the variant, whose varyings its vertex stage could not be composed with.
+#[test]
+fn a_crowds_object_space_normal_map_is_read_in_the_agents_space() {
+    use render_abi::tables::{surface_flags, texture_format};
+    use render_abi::CrowdArchetype;
+    for (flags, frame) in [(0, "normal = perturb_normal("), (surface_flags::NORMAL_MAP_OBJECT_SPACE, "normal = object_space_normal(")] {
+        let mut kinds = BuiltIn::default();
+        let mut world = World::new(&mut kinds, every_tier());
+        let context = &mut world.scene.host.core.gpu.context;
+        let map = context.texture_alloc(Some(&mut world.scene.device), [4, 4, 1], texture_format::RGBA8, 1);
+        assert_eq!(context.texture_write(&mut world.scene.device, map, 0, &[200u8; 64]), Status::Ok);
+        let material = world.scene.host.material(material_surface::OPAQUE, 0);
+        world.scene.host.material_texture(material, 1, map);
+        world.scene.host.material_surface_flags(material, surface_flags::CORE_COMPOSES | flags);
+        world.put(CrowdArchetype::material.index(), material);
+        world.put(CrowdArchetype::impostor_material.index(), material);
+        world.warm(&mut kinds, builtin);
+        let log = world.next(&mut kinds, builtin);
+        for label in [GEOMETRY, COLOUR] {
+            let draws = indirect(&log, label);
+            assert_eq!(draws.len(), 5, "{label}");
+            for draw in draws {
+                assert!(world.scene.device.module_text(draw.pipeline).contains(frame), "{label}: {frame}");
+            }
+        }
+        assert_eq!(world.scene.host.core.frame.pipeline.skipped_draws, 0);
+    }
 }
 
 #[test]

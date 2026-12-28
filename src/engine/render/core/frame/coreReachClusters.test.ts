@@ -5,8 +5,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildClusterMesh } from "../../../models/clusters/index";
 import type { LodSource } from "../../../models/lod/generate";
-import type { ModelMesh } from "../../../scene/models";
-import { CoreReach, EVERY, image, material, renderer, waves } from "./coreReach.testSupport";
+import { DEFAULT_SLOT, type ModelMesh } from "../../../scene/models";
+import { CoreReach, EVERY, image, material, renderer, SCENE, VIEWS, waves } from "./coreReach.testSupport";
 import { registerMaterialFeatures } from "./materialResolvers";
 
 const injected = vi.hoisted(() => new Map<string, readonly unknown[]>());
@@ -44,15 +44,21 @@ function bumpy(n: number): LodSource {
   return { streams: { positions, normals, uvs, uvs2: null, colors: null, tangents: null, joints: null, weights: null, influences: 0, morphs: [] }, indices: Uint32Array.from(indices), groups: [] };
 }
 
-/** `grid.glb`: the grid as one model mesh, with the cluster mesh the builder makes of it. Answers its index count. */
-async function injectGrid(): Promise<number> {
-  const source = bumpy(32);
+/**
+ * `grid.glb`: the grid as one model mesh, with the cluster mesh the builder makes of it; `coloured`: with a colour a
+ * vertex, which its own surface multiplies by. Answers its index count.
+ */
+async function injectGrid(coloured = false): Promise<number> {
+  const plain = bumpy(32);
+  const colors = coloured ? Float32Array.from({ length: (plain.streams.positions.length / 3) * 4 }, (_, i) => (i % 4 === 3 ? 1 : (i % 7) / 7)) : null;
+  const source = { ...plain, streams: { ...plain.streams, colors } };
   const mesh = (await buildClusterMesh(source, { maxError: 0, attributes: true, minTriangles: 0 }))!;
   expect(mesh).not.toBeNull();
   const { meshesIfLoaded } = await vi.importActual<typeof import("../../../scene/models")>("../../../scene/models");
   const sphere = meshesIfLoaded("builtin:sphere")![0]!;
   const { positions, normals, uvs } = source.streams;
-  const grid = { ...sphere, name: "grid", data: { ...sphere.data, positions, normals, uvs, indices: source.indices, groups: [] } } as ModelMesh & { lods?: unknown };
+  const surfaces = coloured ? [{ ...DEFAULT_SLOT, vertexColors: true }] : sphere.surfaces;
+  const grid = { ...sphere, name: "grid", surfaces, data: { ...sphere.data, positions, normals, uvs, colors, indices: source.indices, groups: [] } } as ModelMesh & { lods?: unknown };
   grid.lods = {
     levels: [{ mesh: grid, error: 0, drawError: 0, triangles: source.indices.length / 3 }],
     occluder: null,
@@ -111,5 +117,24 @@ describe("a cluster mesh, in every pass that draws it, refused nothing", () => {
         expect(last.filter((d) => d.indexed && d.count === indices)).toEqual([]);
       });
     }
+  }
+  for (const tier of ["High", "Plain"]) {
+    it(`vertex colours its surface multiplies by (${tier})`, async () => {
+      const r = (reach.now = new CoreReach());
+      await r.start(tier, {}, async () => {
+        await injectGrid(true);
+        renderer("grid.glb");
+      });
+      expect(r.refused()).toEqual([]);
+      expect(r.reached()).toEqual(EVERY);
+      // by its clusters, and with the colours in both passes
+      r.forget();
+      await r.frames(2);
+      for (const pass of VIEWS) {
+        const clustered = r.drawn(pass).filter((d) => !d.indexed && d.count === 0);
+        expect(clustered.length, pass).toBeGreaterThan(0);
+        for (const d of clustered) expect(d.pipelineKey & SCENE.VERTEX_COLOR, pass).not.toBe(0);
+      }
+    });
   }
 });

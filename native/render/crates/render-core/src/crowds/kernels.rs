@@ -24,6 +24,7 @@ pub const VARYINGS: &str = "    // (the crowds add no varying; `kind_varyings` r
 /// What every tier puts around a material's vertex code (`crowd_slots.wgsl`): the agent's matrix, now and before, and
 /// the crowd's own place last.
 pub const SLOT_FRAME: SlotFrame = SlotFrame {
+    position: "crowd_slots_position(vertex);",
     world: "crowd_slots_world(vertex);",
     previous: "crowd_slots_previous(vertex);",
     end: "crowd_slots_end(vertex);",

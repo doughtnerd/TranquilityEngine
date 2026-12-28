@@ -52,7 +52,7 @@ fn frame(agents: &[Agent], facing: [f32; 4]) -> Vec<u32> {
     w[CROWD_FRAME_BINS_AT] = w.len() as u32;
     for slot in 0..CROWD_SLOTS {
         let first = slot * agents.len() as u32;
-        w.extend([first, 0, ROW << 3 | slot, CORNERS[slot as usize].div_ceil(CROWD_STEP)]);
+        w.extend([first, 0, ROW << 3 | slot, CORNERS[slot as usize].div_ceil(CROWD_STEP), 0]);
     }
     w[CROWD_FRAME_AGENTS_AT] = w.len() as u32;
     for (i, a) in agents.iter().enumerate() {

@@ -21,7 +21,8 @@
 use alloc::vec::Vec;
 
 use render_abi::tables::{
-    cluster_model_flags, drawable_flags, material_surface, pass_flags, pass_kind, surface_flags,
+    cluster_model_flags, drawable_flags, material_surface, mesh_streams, mesh_vertex_layout, pass_flags, pass_kind,
+    surface_flags,
 };
 use render_abi::{Batch, Capacities, ClusterModel, Drawable, Material, Mesh, Pass, View};
 
@@ -59,11 +60,13 @@ pub const PIXEL_ERROR_MOST: f32 = 64.0;
 
 /// A bin: the material row its clusters draw with (0: the default material), whether its instances mirror, and
 /// the material's `geometry_flags` (0 for the default material), which its draws carry as a mesh's do
-/// (`layout::LIST_FLAGS`).
+/// (`layout::LIST_FLAGS`). `coloured`: the material multiplies by vertex colours and one of the bin's instances is of
+/// a mesh that has them (an instance of one that has none pulls white: what its own draw would show).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Bin {
     pub material: u32,
     pub mirrored: bool,
+    pub coloured: bool,
     pub flags: u32,
 }
 
@@ -132,6 +135,8 @@ struct Columns<'a> {
     batch_material: &'a [u32],
     batch_material_count: &'a [u16],
     mesh_model: &'a [u32],
+    mesh_layout: &'a [u16],
+    mesh_streams: &'a [u16],
     model_flags: &'a [u16],
     model_data: &'a [u32],
     model_surfaces: &'a [u16],
@@ -274,6 +279,8 @@ impl Plan {
                     batch_material: batches.column(Batch::material),
                     batch_material_count: batches.column(Batch::material_count),
                     mesh_model: meshes.column(Mesh::cluster_model),
+                    mesh_layout: meshes.column(Mesh::vertex_layout),
+                    mesh_streams: meshes.column(Mesh::streams),
                     model_flags: models.column(ClusterModel::flags),
                     model_data: models.column(ClusterModel::data),
                     model_surfaces: models.column(ClusterModel::surfaces),
@@ -331,7 +338,8 @@ impl Plan {
             let Some(&mesh) = c.batch_mesh.get(batch) else {
                 continue;
             };
-            let model = c.mesh_model.get(index_of(mesh) as usize).copied().unwrap_or(0) as usize;
+            let mesh = index_of(mesh) as usize;
+            let model = c.mesh_model.get(mesh).copied().unwrap_or(0) as usize;
             if batch == 0
                 || model == 0
                 || c.model_flags.get(model).is_none_or(|&f| f & cluster_model_flags::LIVE == 0)
@@ -354,6 +362,9 @@ impl Plan {
             }
             // its matrix's to say, as for a mesh's range: no host writes `drawable_flags::MIRRORED`
             let mirrored = c.world.get(row).is_some_and(mirrors);
+            // the colours are in the layout or in a stream, as for a mesh's range
+            let coloured = mesh_vertex_layout::has_color(c.mesh_layout[mesh])
+                || c.mesh_streams[mesh] & mesh_streams::COLOR != 0;
             let base = index_of(c.batch_material[batch]);
             let count = usize::from(c.batch_material_count[batch]).max(1);
             self.rows.push(row as u32);
@@ -364,6 +375,14 @@ impl Plan {
                     material = base + surface as u32;
                 }
                 let bin = self.bin_for(c, material, mirrored, serial);
+                if coloured
+                    && material != 0
+                    && c.material_surface_flags[material as usize] & surface_flags::VERTEX_COLOR != 0
+                {
+                    if let Some(bin) = self.bins.get_mut(bin as usize) {
+                        bin.coloured = true;
+                    }
+                }
                 // the shadow maps' bins are not built yet (the module's report): no cluster casts
                 self.bin_map.extend_from_slice(&[bin, NONE]);
             }
@@ -402,6 +421,7 @@ impl Plan {
         self.bins.push(Bin {
             material,
             mirrored,
+            coloured: false,
             flags,
         });
         known[1]
