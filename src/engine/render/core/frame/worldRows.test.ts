@@ -448,6 +448,43 @@ describe("the World's rows on the core frame (task F3)", () => {
       expect([live(TABLE_MATERIAL), live(TABLE_BATCH)]).toEqual(rows);
     });
 
+    it("a model whose file changes is loaded again and drawn, though nothing else asks for it (Q10)", async () => {
+      const world = World.require();
+      const whole = renderer("glass.gltf"), part = renderer("glass.gltf#Tri"), late = renderer("later.gltf");
+      const s = await startWith(world);
+      expect([drawn(whole).kind, drawn(part).kind, rowOf(late)]).toEqual([MATERIAL_SURFACE_TRANSPARENT, MATERIAL_SURFACE_TRANSPARENT, 0]);
+      const rows = [live(TABLE_DRAWABLE), live(TABLE_MATERIAL), live(TABLE_BATCH), live(TABLE_MESH)];
+      const solid = triangle({ name: "Glass", pbrMetallicRoughness: { baseColorFactor: [1, 1, 1, 1] } });
+      files["glass.gltf"] = solid;
+      Assets.notifyChanged("glass.gltf");
+      for (let i = 0; i < 100 && (rowOf(whole) === 0 || drawn(whole).kind !== MATERIAL_SURFACE_OPAQUE); i++) await frames(s, world);
+      await frames(s, world, 2);
+      expect([drawn(whole).kind, drawn(part).kind]).toEqual([MATERIAL_SURFACE_OPAQUE, MATERIAL_SURFACE_OPAQUE]);
+      expect([live(TABLE_DRAWABLE), live(TABLE_MATERIAL), live(TABLE_BATCH), live(TABLE_MESH)]).toEqual(rows);
+      // a file that was not there likewise
+      files["later.gltf"] = solid;
+      Assets.notifyChanged("later.gltf");
+      for (let i = 0; i < 100 && rowOf(late) === 0; i++) await frames(s, world);
+      expect(rowOf(late)).not.toBe(0);
+    });
+
+    it("writes no renderer again while other models load: of a model, of one mesh of it, of one that failed (Q14)", async () => {
+      files["bad.gltf"] = "data:model/gltf+json;base64,e30=x";
+      const world = World.require();
+      for (const mesh of ["glass.gltf", "glass.gltf#Tri", "glass.gltf#Tri#model", "glass.gltf#Gone", "bad.gltf", "none.gltf"]) renderer(mesh);
+      const s = await startWith(world);
+      await expect(loadModel("bad.gltf")).rejects.toThrow();
+      await frames(s, world, 4);
+      const spies = [vi.spyOn(host!.drawables, "setLevels"), vi.spyOn(host!.drawables, "setMaterials"), vi.spyOn(host!, "alloc"), vi.spyOn(host!, "free")];
+      for (const name of ["one.gltf", "two.gltf"]) {
+        files[name] = files["glass.gltf"];
+        Assets.notifyChanged(name);
+        await loadModel(name);
+        await frames(s, world, 2);
+      }
+      expect(spies.map((spy) => spy.mock.calls.length)).toEqual([0, 0, 0, 0]);
+    });
+
     it("an asset that arrives late gives its kind once it is there (the default material's until then)", async () => {
       const world = World.require();
       const r = renderer("builtin:cube", "late.material.json");

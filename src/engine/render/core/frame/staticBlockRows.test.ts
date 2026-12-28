@@ -493,6 +493,31 @@ describe("a World's static blocks on the core frame (task D24)", () => {
     expect(host!.diagnostics().staleWrites).toBe(0);
   });
 
+  it("loads a changed model again that static blocks alone draw, and draws it whole meanwhile (Q10)", async () => {
+    files["tri.gltf"] = triangle();
+    const world = World.require();
+    const route = staticBlockRoute(world);
+    route.bind(["builtin:cube", "red.material.json", "tri.gltf"]);
+    const s = await start(world);
+    await loadModel("tri.gltf");
+    await frames(s, world, 1);
+    route.blocks.show(cell(8, [0, 0, 0], true), (1 << 0) | (1 << 3));
+    await frames(s, world, 3);
+    const width = (): number => {
+      const d = host!.table(DRAWABLE), row = blockDrawables().find((r) => d.world[r * 16 + 12] === 4)!;
+      return -host!.table(MESH).localBounds[host!.table(BATCH).mesh[d.levelBatch[row * 8]!]! * 6]!;
+    };
+    const rows = blockDrawables().length;
+    expect(width()).toBe(1);
+    files["tri.gltf"] = triangle(3);
+    Assets.notifyChanged("tri.gltf");
+    for (let i = 0; i < 100 && width() !== 3; i++) {
+      await frames(s, world, 1);
+      expect(blockDrawables(), `drawn whole in frame ${i}`).toHaveLength(rows);
+    }
+    expect(width()).toBe(3);
+  });
+
   it("keeps its rows while other models load, those of one mesh of a model and of a model that failed too (Q1)", async () => {
     files["tri.gltf"] = triangle();
     files["bad.gltf"] = "data:model/gltf+json;base64,e30=x";

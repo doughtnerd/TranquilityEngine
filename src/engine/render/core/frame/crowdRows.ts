@@ -54,6 +54,7 @@ import { HANDLE_INDEX_MASK } from "../MeshWriter";
 import { crowdParts, crowdSurfaces, encodeCrowdBake, type EncodedCrowdBake } from "./crowdBake";
 import { slotSource } from "./heldDraws";
 import { materialRunsOf, type MaterialRowState } from "./materialRows";
+import { sameMeshes } from "./meshLists";
 import { shaderRegistry } from "./shaderRegistry";
 
 /** The agent rows a frame may hold, every crowd's capacity together (`crowds/plan.rs`' `AGENTS_MOST`). */
@@ -529,13 +530,6 @@ export class CrowdRows {
     this.said.add(what);
     console.warn(`[myco] crowds: ${what}.`);
   }
-}
-
-/** Whether `a` and `b` are the same meshes (a reference to one mesh of a model is answered with a new list each time). */
-function sameMeshes(a: readonly ModelMesh[], b: readonly ModelMesh[]): boolean {
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
-  return true;
 }
 
 /** The surface an impostor's cards draw with: its colour atlas, whose first row is the cards' top. */
