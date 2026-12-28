@@ -112,7 +112,8 @@ pub use exports::warm::{warm_progress, warm_request};
 // Host buffers and their readbacks (CM3, seam S0b).
 pub use exports::buffers::{
     buffer_alloc, buffer_free, buffer_stage, buffer_write, readback_request, readback_take,
-    HOST_BUFFERS, HOST_BUFFER_BYTES_MOST, HOST_CHANNEL, READBACK_HEADER_BYTES, STAGE_BYTES_MOST,
+    BUFFER_REFUSED_FOR_GOOD, HOST_BUFFERS, HOST_BUFFER_BYTES_MOST, HOST_CHANNEL,
+    READBACK_HEADER_BYTES, STAGE_BYTES_MOST,
 };
 
 // Host passes (task D8a).

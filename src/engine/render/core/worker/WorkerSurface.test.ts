@@ -26,6 +26,7 @@ import { CoreHost as CoreHostClass, type CoreHost } from "../CoreHost";
 import type { CoreDraw } from "../DrawLog";
 import { CoreSurface } from "../frame/CoreSurface";
 import { registerRowWriter } from "../frame/hooks";
+import { BUFFER_USAGE, HostBuffers } from "../HostBuffers";
 import "../frame/parts";
 import type { Gpu, GpuDeviceDescriptor } from "../gpu/webgpu";
 import { HANG_MIN_FRAMES, HANG_MS, workerClock, type WorkerClock } from "./pacing";
@@ -33,6 +34,8 @@ import { WORKER_PROTOCOL, type FromWorker, type ToWorker, type Upload } from "./
 import { WorkerCore } from "./WorkerCore";
 import { WorkerSurface, type PageClock, type WorkerLike } from "./WorkerSurface";
 
+/** The frames a static cell waits for a mesh the core refuses (`staticBlockRows.ts`' `REFUSED_FRAMES`): the frames owed must outlast them. */
+const REFUSED_CELL_FRAMES = 60;
 /** The frames the surface lets its worker hold unanswered (`pacing.ts`' `MAX_FRAMES_IN_FLIGHT`). */
 const MOST_IN_FLIGHT = 2;
 
@@ -2332,6 +2335,178 @@ describe("the core frame in a worker: a static cell and its HLOD proxy wait for 
       await frames(s, world, 1);
       await untilQuiet(worker);
       expect(route.blocks.drawn(7), "drawn without it, as said").toBe(true);
+    });
+
+    describe("on such a World the frames owed end, whatever the worker goes on answering (FX29, Q35 and Q39)", () => {
+      /** The most frames the surface asks for of its own in a row (`owedFrames.ts`). */
+      const MOST = 120;
+      const STOPPED = "stops asking for frames";
+
+      for (const [what, fault] of [
+        ["execute_frame failing", { status: STATUS_DEVICE }],
+        ["frames not run", { status: -1 }],
+        ["packets dropped", { dropped: true }],
+        ["frames its core will not begin", { status: -1, dropped: true }],
+      ] as const) {
+        it(`${what} for good: a bounded count, said once; the next frame of the World's own finishes the cell`, async () => {
+          const worker = new FakeWorker();
+          const { world, route, proxies, s } = await drawn(worker);
+          await untilQuiet(worker);
+          let failing = true;
+          worker.rewrite = (m) => (m.type === "framed" && failing ? { ...m, ...fault } : m);
+          route.blocks.show(cubeCell(7), 1);
+          decodeSphere(proxies);
+          await frames(s, world, 1);
+          const asked = await untilQuiet(worker, 400);
+          expect(asked).toBeGreaterThan(REFUSED_CELL_FRAMES);
+          expect(asked).toBeLessThanOrEqual(MOST);
+          expect(saidOnce(warn, STOPPED)).toBe(1);
+          expect([route.blocks.drawn(7), proxies.drawable!(0)]).toEqual([false, false]);
+          // an edit is a new try, as long as the first, and says nothing again
+          await frames(s, world, 1);
+          expect(await untilQuiet(worker, 400)).toBeGreaterThan(REFUSED_CELL_FRAMES);
+          expect(saidOnce(warn, STOPPED)).toBe(1);
+          failing = false;
+          await frames(s, world, 1);
+          await untilQuiet(worker);
+          expect([route.blocks.drawn(7), proxies.drawable!(0)]).toEqual([true, true]);
+        });
+
+        it(`${what} for a while: the cell is finished with no frame of the World's own`, async () => {
+          const worker = new FakeWorker();
+          const { world, route, proxies, s } = await drawn(worker);
+          await untilQuiet(worker);
+          let failing = 20;
+          worker.rewrite = (m) => (m.type === "framed" && failing-- > 0 ? { ...m, ...fault } : m);
+          route.blocks.show(cubeCell(7), 1);
+          decodeSphere(proxies);
+          await frames(s, world, 1);
+          await untilQuiet(worker);
+          expect([route.blocks.drawn(7), proxies.drawable!(0)]).toEqual([true, true]);
+          expect(saidOnce(warn, STOPPED)).toBe(0);
+        });
+      }
+
+      it("pipelines that take longer than the bound are waited for: their end is an event", async () => {
+        const worker = new FakeWorker();
+        const { world, route, s } = await drawn(worker);
+        await untilQuiet(worker);
+        compiling = 3;
+        route.blocks.show(cubeCell(7), 1);
+        await frames(s, world, 1);
+        for (let i = 0; i < MOST + 20; i++) {
+          page.animationFrame();
+          await settle();
+        }
+        expect(route.blocks.drawn(7)).toBe(false);
+        compiling = 0;
+        await untilQuiet(worker);
+        expect(route.blocks.drawn(7)).toBe(true);
+        expect(saidOnce(warn, STOPPED)).toBe(0);
+      });
+
+      it("a device lost by each frame drawn on it: a bounded count of devices, said once", async () => {
+        const gpu = standInGpu();
+        const worker = new FakeWorker(null, workerClock(), gpu.gpu);
+        const { world, s } = await drawn(worker);
+        await untilQuiet(worker);
+        worker.outgoing = (m) => {
+          if (m.type === "frame") gpu.devices.at(-1)!.lose("this frame's doing");
+          return m;
+        };
+        await frames(s, world, 1);
+        for (let i = 0; i < 40; i++) {
+          page.animationFrame();
+          await settle();
+        }
+        const lost = gpu.devices.length;
+        expect(lost).toBeLessThan(10);
+        for (let i = 0; i < 5; i++) {
+          page.animationFrame();
+          await settle();
+        }
+        expect(gpu.devices).toHaveLength(lost);
+        expect(saidOnce(warn, STOPPED)).toBe(1);
+        worker.outgoing = null;
+        await frames(s, world, 1);
+        expect(pacing(s)).toMatchObject({ inFlight: 0, status: STATUS_OK, instances: 6 });
+      });
+
+      it("a World that draws every frame is sent every frame, and nothing is said of the frames owed", async () => {
+        const worker = new FakeWorker();
+        const { world, route, s } = await drawn(worker);
+        worker.rewrite = (m) => (m.type === "framed" ? { ...m, status: STATUS_DEVICE } : m);
+        route.blocks.show(cubeCell(7), 1);
+        const sent = worker.sentIds.length;
+        await frames(s, world, MOST + 20);
+        expect(worker.sentIds.length - sent).toBe(MOST + 20);
+        expect(saidOnce(warn, STOPPED)).toBe(0);
+        worker.rewrite = null;
+        await frames(s, world, 4);
+        expect(route.blocks.drawn(7)).toBe(true);
+      });
+
+      describe("a buffer the worker's core refuses", () => {
+        let host: CoreHost | null = null;
+        let stop: () => void;
+        let full = true;
+        beforeEach(() => {
+          full = true;
+          stop = registerRowWriter(() => (context) => ((host = context.host), { sync: () => {} }));
+          const alloc = HostBuffers.prototype.alloc;
+          vi.spyOn(HostBuffers.prototype, "alloc").mockImplementation(function (this: HostBuffers, bytes, usage) {
+            return full ? 0 : alloc.call(this, bytes, usage);
+          });
+        });
+        afterEach(() => stop());
+
+        it("is tried again on frames the surface asks for, until there is room", async () => {
+          const worker = new FakeWorker();
+          const { world, s } = await drawn(worker);
+          await untilQuiet(worker);
+          coreBuffers(host!).alloc(64, BUFFER_USAGE.COPY_DST | BUFFER_USAGE.STORAGE);
+          await frames(s, world, 1);
+          for (let i = 0; i < 10; i++) {
+            page.animationFrame();
+            await settle();
+          }
+          full = false;
+          const tries = vi.mocked(HostBuffers.prototype.alloc);
+          tries.mockClear();
+          expect(await untilQuiet(worker)).toBeLessThan(3);
+          expect(tries).toHaveBeenCalledTimes(1);
+          expect(tries.mock.results[0]!.value).not.toBe(0);
+          expect(saidOnce(warn, STOPPED)).toBe(0);
+        });
+
+        it("for good so far: a bounded count of frames, said once", async () => {
+          const worker = new FakeWorker();
+          const { world, s } = await drawn(worker);
+          await untilQuiet(worker);
+          coreBuffers(host!).alloc(64, BUFFER_USAGE.COPY_DST | BUFFER_USAGE.STORAGE);
+          await frames(s, world, 1);
+          const asked = await untilQuiet(worker, 400);
+          expect(asked).toBeGreaterThan(REFUSED_CELL_FRAMES);
+          expect(asked).toBeLessThanOrEqual(MOST);
+          expect(saidOnce(warn, STOPPED)).toBe(1);
+        });
+
+        it("that no device can make asks for no frame (Q38)", async () => {
+          const worker = new FakeWorker();
+          const { world, s } = await drawn(worker);
+          await untilQuiet(worker);
+          full = false;
+          worker.outgoing = (m) => {
+            if (m.type !== "frame" || !m.uploads) return m;
+            return { ...m, uploads: m.uploads.map((u) => (u.kind === "buffer" ? { ...u, usage: 1 } : u)) }; // (a map bit: no buffer of a host's)
+          };
+          coreBuffers(host!).alloc(64, BUFFER_USAGE.COPY_DST | BUFFER_USAGE.STORAGE);
+          await frames(s, world, 1);
+          expect(await untilQuiet(worker)).toBeLessThan(3);
+          expect(saidOnce(warn, "can never make")).toBe(1);
+          expect(saidOnce(warn, STOPPED)).toBe(0);
+        });
+      });
     });
 
     it("a worker started in place of one that refused it: the bytes are sent to it once, and the cell is drawn", async () => {

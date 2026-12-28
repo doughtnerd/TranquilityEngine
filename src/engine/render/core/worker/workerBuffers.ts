@@ -22,6 +22,10 @@
  * given stays theirs, with the bytes it had, as on the page's own surface. It is let go of when it is taken, freed, or
  * its device is replaced.
  *
+ * **A buffer the device can never make** (task FX29, Q38; the core says so, `HostBuffers.allocRefusedForGood`) is not
+ * tried again and keeps nothing: the bytes of every write of it go back to the page. It is remembered until it is freed
+ * or its device replaced, and named apart, so nothing waits for it.
+ *
  * **Memory.** A write's bytes go into the core's staging block and their buffer back to the page with the frame's
  * `framed` (`spares`); an answered readback's bytes are copied out of the module once, into a buffer the page handed
  * back of that length (else a new one), transferred to the page. The lists each frame posts are reused (`reuse.ts`).
@@ -51,6 +55,8 @@ interface Slot {
 interface Waiting {
   /** The core's handle; 0: not made yet. */
   handle: number;
+  /** The device can never make it: nothing is kept or tried. */
+  never: boolean;
   readonly size: number;
   readonly usage: number;
   /** The writes to come, in order. */
@@ -71,8 +77,9 @@ export class WorkerBuffers {
   private readonly refused = new Map<number, Waiting>();
   /** The buffers made by the uploads being applied: no row names one to the core yet. */
   private readonly fresh = new Set<number>();
-  /** Where {@link refusedBuffers} writes. */
+  /** Where {@link refusedBuffers} writes: those refused for now, and those for good. */
   private named: ReusedList<number> | null = null;
+  private namedNever: ReusedList<number> | null = null;
   private buffers: HostBuffers | null = null;
   private host: CoreHost | null = null;
   /** The host's attach count the map is of. */
@@ -163,7 +170,7 @@ export class WorkerBuffers {
     }
     if (handle !== 0 && (!bytes || this.write(buffers, handle, u.offset, bytes))) return;
     if (this.fresh.has(u.buffer)) this.handles.take(u.buffer); // no row was given it yet
-    const refused: Waiting = { handle, size: u.size, usage: u.usage, writes: [] };
+    const refused: Waiting = { handle, never: handle === 0 && buffers.allocRefusedForGood, size: u.size, usage: u.usage, writes: [] };
     if (bytes) this.keep(refused, u.offset, bytes);
     this.refused.set(u.buffer, refused);
   }
@@ -173,6 +180,7 @@ export class WorkerBuffers {
    * go back to the page, and the record of one of them is this one's (so a buffer written each frame makes nothing here).
    */
   private keep(waiting: Waiting, offset: number, bytes: ArrayBuffer): void {
+    if (waiting.never) return this.ring[this.filling]!.spares.push(bytes);
     const writes = waiting.writes, end = offset + bytes.byteLength;
     let record: Waiting["writes"][number] | null = null;
     for (let i = 0; i < writes.length; ) {
@@ -203,9 +211,14 @@ export class WorkerBuffers {
 
   /** What the core refused of one buffer, tried again. */
   private readonly again = (waiting: Waiting, buffer: number): void => {
-    const buffers = this.buffers!;
-    if (waiting.handle === 0 && (waiting.handle = buffers.alloc(waiting.size, waiting.usage)) === 0) return;
-    const writes = waiting.writes;
+    if (waiting.never) return;
+    const buffers = this.buffers!, writes = waiting.writes;
+    if (waiting.handle === 0 && (waiting.handle = buffers.alloc(waiting.size, waiting.usage)) === 0) {
+      if (!buffers.allocRefusedForGood) return;
+      waiting.never = true;
+      while (writes.length > 0) this.ring[this.filling]!.spares.push(writes.pop()!.bytes);
+      return;
+    }
     while (writes.length > 0) {
       if (!this.write(buffers, waiting.handle, writes[0]!.offset, writes[0]!.bytes)) return;
       writes.shift();
@@ -214,17 +227,19 @@ export class WorkerBuffers {
     if (this.handles.get(buffer) === 0) this.handles.set(buffer, waiting.handle);
   };
 
-  /** The page's numbers of the buffers the core refuses now, into `into`: what `framed` says of them (`refusedBuffers`). */
-  refusedBuffers(into: ReusedList<number>): void {
-    into.clear();
+  /** The page's numbers of the buffers the core refuses: for now into `now`, for good into `never` (`framed`'s `refusedBuffers` and `impossibleBuffers`). */
+  refusedBuffers(now: ReusedList<number>, never: ReusedList<number>): void {
+    now.clear();
+    never.clear();
     if (this.refused.size === 0) return;
-    this.named = into;
+    this.named = now;
+    this.namedNever = never;
     this.refused.forEach(this.name);
-    this.named = null;
+    this.named = this.namedNever = null;
   }
 
-  private readonly name = (_waiting: Waiting, buffer: number): void => {
-    this.named!.push(buffer);
+  private readonly name = (waiting: Waiting, buffer: number): void => {
+    (waiting.never ? this.namedNever! : this.named!).push(buffer);
   };
 
   /**

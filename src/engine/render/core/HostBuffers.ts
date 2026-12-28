@@ -48,6 +48,8 @@ export const BUFFER_USAGE = {
 
 /** The bytes `readback_take` writes before a readback's own: its channel, its frame and its length, a little-endian `u32` each. */
 const HEADER_BYTES = 12;
+/** `buffer_alloc`'s answer of a buffer refused for good (`render-wasm`'s `BUFFER_REFUSED_FOR_GOOD`). */
+const REFUSED_FOR_GOOD = 0xffff_ffff;
 
 /**
  * What takes a readback's bytes: `length` bytes of `heap` (the module's memory) from `at`, a multiple of 4, asked for
@@ -64,14 +66,25 @@ export class HostBuffers {
   private stageBytes = 0;
   /** The module's memory as bytes: made again only when the memory grew. */
   private heap: Uint8Array | null = null;
+  private refusedForGood = false;
 
   constructor(private readonly host: CoreHost) {
     this.calls = host.memory.call;
   }
 
-  /** A buffer of `bytes` bytes with `usage`, zeroed, on the device the core has now. Its handle; 0 when refused (no device, a size or usage that is not one, 64 buffers live). */
+  /**
+   * A buffer of `bytes` bytes with `usage`, zeroed, on the device the core has now. Its handle; 0 when refused: for now
+   * (no device, 64 buffers live, no memory for it), or for good ({@link allocRefusedForGood}).
+   */
   alloc(bytes: number, usage: number): number {
-    return (this.calls.buffer_alloc?.(bytes >>> 0, usage >>> 0) ?? 0) >>> 0;
+    const answer = (this.calls.buffer_alloc?.(bytes >>> 0, usage >>> 0) ?? 0) >>> 0;
+    this.refusedForGood = answer === REFUSED_FOR_GOOD;
+    return this.refusedForGood ? 0 : answer;
+  }
+
+  /** The last {@link alloc} was refused for good: a size or usage that is not one, or one this device can never make. Asking it again changes nothing. */
+  get allocRefusedForGood(): boolean {
+    return this.refusedForGood;
   }
 
   /**
