@@ -435,3 +435,49 @@ fn the_casters_with_a_kinds_caster_hooks_compose_and_validate() {
         }
     }
 }
+
+/// The text of function `name`, to the line of its closing brace.
+fn function<'a>(text: &'a str, name: &str) -> &'a str {
+    let start = text.find(&format!("fn {name}(")).unwrap_or_else(|| panic!("{name} is in the text"));
+    text[start..].split("\n}").next().expect("a function ends")
+}
+
+/// The handedness under a kind (the vertex seam's decision): the entry points that split a range by handedness hand
+/// `project` the side they draw and read no matrix; `project` tests the matrix the kind's vertex is placed by, after
+/// the kind has said it, and a vertex of the other side is left out with the ones the kind leaves out. So a kind
+/// that places its own records is split by its own instance's matrix, not by the one bound at the instance index.
+/// Without a kind the entry points test the bound matrix, as before.
+#[test]
+fn under_a_kind_a_range_is_split_by_the_handedness_of_the_kinds_own_matrix() {
+    const SPLIT: &str = "    if (kind.left_out || (side != SIDE_ALL && (handedness(kind.world) < 0.0) != (side == SIDE_MIRRORED))) {
+        return left_out();
+    }";
+    let variant = GeometryVariant::new(GeometryVariant::NORMAL | GeometryVariant::UV);
+    let caster = ["NORMAL", "FADE", "FRAGMENT"];
+    for (name, text, plain) in [
+        ("geometry", geometry_with(variant, &SCENE_KIND), geometry_with(variant, &Hooks::NONE)),
+        ("colour", colour_with(variant, &SCENE_KIND), colour_with(variant, &Hooks::NONE)),
+        ("caster", caster_with("caster", CASTER, &caster, &CASTER_KIND), caster_with("caster", CASTER, &caster, &Hooks::NONE)),
+        (
+            "local_caster",
+            caster_with("local_caster", LOCAL_CASTER, &caster, &CASTER_KIND),
+            caster_with("local_caster", LOCAL_CASTER, &caster, &Hooks::NONE),
+        ),
+    ] {
+        let project = function(&text, "project");
+        let (said, split) = (project.find("let kind = kind_vertex(&in);").expect("the kind's vertex"), project.find(SPLIT));
+        assert!(split.is_some_and(|split| said < split), "{name}: the split is not by the kind's matrix");
+        // nothing of the vertex is read before the split but the kind's own word
+        assert!(split.unwrap() < project.find("in.position = kind.position;").expect("the kind's position"), "{name}");
+        assert_eq!(text.matches("handedness(").count(), 2, "{name}: the function, and the one test");
+        for (entry, side) in [("vertex_all", "SIDE_ALL"), ("vertex_plain", "SIDE_PLAIN"), ("vertex_mirrored", "SIDE_MIRRORED")] {
+            let body = function(&text, entry);
+            assert!(body.ends_with(&format!("{{\n    return project(in, {side});")), "{name} {entry}: {body}");
+            // without a kind: the bound instance's matrix, tested by the entry point
+            let bound = function(&plain, entry);
+            assert_eq!(bound.contains("handedness("), entry != "vertex_all", "{name} {entry}");
+            assert!(bound.contains("[in.instance]"), "{name} {entry}");
+        }
+        assert!(!plain.contains("SIDE_"), "{name}");
+    }
+}
