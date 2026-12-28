@@ -1957,9 +1957,9 @@ and the build log's collected items read:
   shader from these columns rather than from `surface`'s template), `geometry_flags` (the flags its pixels carry
   in the normal target's alpha, ADR 0785 §6.6), `reactive` (the upscaler's reactive mask value, written into the
   velocity target's blue) and `f0_factor` (the dielectric F0 factor, Babylon's `metallicF0Factor` from the material's
-  specular intensity, `builtinMaterials.ts`: the dielectric F0 is 0.04 times it; 1 for a basic material, zero reads
-  1; added by wave 1's review). `surface_flags`' `VERTEX_COLOR` multiplies the base colour's rgb by the mesh's
-  vertex colour (linear) and `NORMAL_MAP_GREEN_DOWN` turns the normal map's green round; each is a variant of the
+  specular intensity, `builtinMaterials.ts`: the dielectric F0 is 0.04 times it; 1 for a basic material, 0 no
+  reflection, the authored value (FX6: it read 1 before); added by wave 1's review). `surface_flags`' `VERTEX_COLOR`
+  multiplies the base colour's rgb by the mesh's vertex colour (linear) and `NORMAL_MAP_GREEN_DOWN` turns the normal map's green round; each is a variant of the
   template. `alpha_cutoff` (revision 1) is the cutoff. These are the values C15's template reads.
 - **The build log's collected items.** `FrameSettings.palette_bytes` (the first of revision 7's reserved words, at
   276; 59 stay, the stride stays 520): the bytes of the skin palette the host wrote this frame. The live queries' four

@@ -617,6 +617,13 @@ fn surface_f0(base: vec3f, metal: f32, dielectric_f0: f32) -> vec3f {
     return dielectric * (1.0 - metal) + base * metal;
 }
 
+// F90, the reflectance at a grazing angle (pbrBlockReflectivity 110, LEGACY_SPECULAR_ENERGY_CONSERVATION, on by
+// default: `specularWeight`, the material's F0 factor, whatever the metal; `colorReflectanceF90` is the same): the
+// dielectric F0 less its 0.04. Exactly 1 for a basic material, 0 for a specular intensity of 0.
+fn surface_f90(dielectric_f0: f32) -> vec3f {
+    return vec3f(dielectric_f0 * 25.0);
+}
+
 // The shading normal with a tangent-space normal map (bumpFragment 13, 40 and bumpFragmentMainFunctions 34-43:
 // Babylon's cotangent frame from screen derivatives, the engine's meshes having no tangents, and NORMALXYSCALE, on for
 // every PBR material, pbrBaseMaterial.pure.js 114, so the strength scales the map's xy). `dp1`, `dp2` are the world
@@ -725,7 +732,7 @@ struct Surface {
     // The roughness lighting reads, `1 - micro_surface` (pbrBlockReflectivity 156).
     roughness: f32,
     micro_surface: f32,
-    // F0 (pbrBlockReflectance0 1's `specularEnvironmentR0`) and F90 (legacy: 1, pbrBlockReflectivity 107).
+    // F0 (pbrBlockReflectance0 1's `specularEnvironmentR0`) and F90 (`surface_f90`).
     f0: vec3f,
     f90: vec3f,
     // The emissive colour, linear (the material's times its texture's).
@@ -993,7 +1000,7 @@ fn evaluate_surface(in: VertexOut, front: bool) -> Surface {
     surface.roughness = 1.0 - surface.micro_surface;
     surface.albedo = surface_albedo(surface.base_colour, surface.metal, material.extra.y);
     surface.f0 = surface_f0(surface.base_colour, surface.metal, material.extra.y);
-    surface.f90 = vec3f(1.0);
+    surface.f90 = surface_f90(material.extra.y);
     surface.emissive = material.emissive.rgb * emissive_texel.rgb;
 #ifdef SLOTS_SURFACE
     {

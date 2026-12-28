@@ -1931,8 +1931,8 @@ wire_columns! {
         /// `geometry_targets::REACTIVE`).
         cold  reactive:      f32      @ Ts, group(ALL);
         /// Revision 8. The dielectric F0 factor (Babylon's `metallicF0Factor`, the material's specular intensity,
-        /// `builtinMaterials.ts`): the dielectric F0 is 0.04 (IOR 1.5) times it. 1 for a basic material; zero is
-        /// read as 1 (a row the host has not given it).
+        /// `builtinMaterials.ts`): the dielectric F0 is 0.04 (IOR 1.5) times it. 1 for a basic material; 0 is no
+        /// reflection (a row the host has not given it has no `surface_flags::CORE_COMPOSES` and is not drawn).
         cold  f0_factor:     f32      @ Ts, group(ALL);
         /// Revision 9, appended. The rotation of the UV set the four textures are read with, radians, about the UV
         /// origin and before `uv_transform`'s scale and offset: Babylon's `wAng` with `homogeneousRotationInUVTransform`

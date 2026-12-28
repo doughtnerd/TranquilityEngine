@@ -762,10 +762,10 @@ fn the_default_material_is_dielectric_with_untransformed_uvs() {
     rotated.write(&mut written);
     assert_eq!(&written[14..16], &turn);
     // The F0 factor (the material's `f0_factor` column; skin's specular intensity 0.7, builtinMaterials.ts 115): F0
-    // 0.04 times it; a zero column reads 1.
+    // 0.04 times it, down to none at 0 (an authored value: a surface with no highlight and no environment in it).
     assert!((MaterialValues::dielectric_f0_of(0.7) - 0.028).abs() < 1e-7);
     assert_eq!(MaterialValues::dielectric_f0_of(1.0), 0.04);
-    assert_eq!(MaterialValues::dielectric_f0_of(0.0), 0.04);
+    assert_eq!(MaterialValues::dielectric_f0_of(0.0), 0.0);
 }
 
 #[test]

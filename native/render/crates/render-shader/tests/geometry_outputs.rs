@@ -1357,4 +1357,15 @@ fn the_dielectric_f0_follows_the_materials_f0_factor() {
         &[v3(base), f(metal as f32), f(dielectric)],
     );
     assert_close(&albedo, &want_albedo, 1e-6, "albedo with the factor");
+    // The reflectance at grazing angles is the factor itself, of metal and dielectric alike (`specularWeight`,
+    // pbrBlockReflectivity 110 and its `colorReflectanceF90`): exactly 1 for a basic material, and nothing at all for
+    // an authored specular intensity of 0, whose F0 is 0 too.
+    for factor in [0.0f32, 0.5, 0.7, 1.0, 2.0] {
+        let dielectric = render_shader::geometry::MaterialValues::dielectric_f0_of(factor);
+        let f90 = eval("surface_f90", &[f(dielectric)]);
+        assert_close(&f90, &[factor as f64; 3], 1e-6, "F90 with the factor");
+        if factor == 0.0 || factor == 1.0 {
+            assert_eq!(f90, [factor as f64; 3], "F90 of a factor of {factor}, exactly");
+        }
+    }
 }

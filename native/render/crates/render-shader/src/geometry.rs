@@ -528,10 +528,12 @@ impl MaterialValues {
     /// Babylon's dielectric F0 for its IOR of 1.5: `((1.5 - 1) / (1.5 + 1))²` (pbrBaseMaterial.pure.js 1653-1660, the material's F0 factor 1).
     pub const DIELECTRIC_F0: f32 = 0.04;
 
-    /// The dielectric F0 of a material whose `f0_factor` column holds `f0_factor`: [`Self::DIELECTRIC_F0`] times it,
-    /// a zero factor read as 1 (a row the host has not given it).
+    /// The dielectric F0 of a material whose `f0_factor` column holds `f0_factor`: [`Self::DIELECTRIC_F0`] times it.
+    /// 0 is a value like any other, a surface that reflects nothing (Babylon's `metallicF0Factor` of 0 too), not a
+    /// row the host has yet to fill: such a row has no `surface_flags::CORE_COMPOSES`, which the write that gives the
+    /// factor sets, and is not drawn.
     pub fn dielectric_f0_of(f0_factor: f32) -> f32 {
-        Self::DIELECTRIC_F0 * if f0_factor == 0.0 { 1.0 } else { f0_factor }
+        Self::DIELECTRIC_F0 * f0_factor
     }
 
     /// [`Self::uv_turn`] of a rotation of `radians` and its cosine and sine (the caller's, so this crate needs no
