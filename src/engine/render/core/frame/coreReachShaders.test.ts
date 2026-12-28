@@ -1,0 +1,95 @@
+// Task FX14: every material with code of its own on the core frame (shader graphs, hair, skin, eye, a plugin's code), in
+// every pass that draws it, and every tone curve the present pass has, from a real World on the null device (what it
+// checks and what not: `coreReach.testSupport.ts`). Each case makes its pipelines and layouts, draws, and is
+// refused nothing. What the materials' rows hold is `graphShaders.test.ts`' and `hairSkinEye.test.ts`'.
+import { afterEach, describe, expect, it } from "vitest";
+import { Camera } from "../../camera";
+import { PostProcessing } from "../../components";
+import { GameObject } from "../../../index";
+import { loadModel } from "../../../scene/models";
+import { TONE_CURVE_ACES, TONE_CURVE_AGX, TONE_CURVE_NEUTRAL, TONE_CURVE_NONE, VIEW } from "../abi";
+import { CASTER, CoreReach, EVERY, graph, image, material, quad, renderer, SCENE, waves } from "./coreReach.testSupport";
+import { registerMaterialFeatures } from "./materialResolvers";
+
+const reach = { now: null as CoreReach | null };
+const removers: (() => void)[] = [];
+afterEach(() => {
+  reach.now?.end();
+  reach.now = null;
+  for (const remove of removers.splice(0)) remove();
+});
+
+async function files(): Promise<Record<string, unknown>> {
+  return {
+    "a.png": await image(),
+    "plain.gltf": quad(),
+    "full.gltf": quad(["tangents", "uv2", "colours"]),
+    "g/plain.shadergraph.json": graph([], []),
+    "g/waves.shadergraph.json": waves(false),
+    "g/clipped.shadergraph.json": waves(true),
+    "g/keyed.shadergraph.json": graph([{ id: "wet", type: "keyword", position: [0, 0], settings: { keyword: "WET" } }],["wet.out>output.metalness"], { keywords: [{ name: "WET" }] }),
+    ...Object.fromEntries(["plain", "waves", "clipped"].map((name) => [`${name}.material.json`, material({ shader: `g/${name}.shadergraph.json` })])),
+    "keyed.material.json": material({ shader: "g/keyed.shadergraph.json", keywords: { WET: true } }),
+    "hair.material.json": material({ shader: "hair", texture: "a.png", alphaMode: "cutout", flowMap: "a.png", doubleSided: true }),
+    "hair-bare.material.json": material({ shader: "hair" }),
+    "skin.material.json": material({ shader: "skin", texture: "a.png", normalMap: "a.png", curvatureMap: "a.png", specularMap: "a.png", thicknessMap: "a.png", translucency: 0.5 }),
+    "skin-bare.material.json": material({ shader: "skin" }),
+    "eye.material.json": material({ shader: "eye", irisTexture: "a.png", scleraTexture: "a.png" }),
+    "eye-bare.material.json": material({ shader: "eye" }),
+  };
+}
+
+describe("a material with code of its own, in every pass that draws it, refused nothing", () => {
+  for (const tier of ["High", "Medium"]) { // (hair's cutout is hashed on a tier with TAA, High, and not on Medium)
+    for (const mesh of ["plain.gltf", "full.gltf"]) {
+      for (const name of ["plain", "waves", "clipped", "keyed", "hair", "hair-bare", "skin", "skin-bare", "eye", "eye-bare"]) {
+        it(`${name} on ${mesh} (${tier})`, async () => {
+          const r = (reach.now = new CoreReach());
+          await r.start(tier, await files(), async () => {
+            await loadModel(mesh);
+            renderer(mesh, { material: `${name}.material.json` });
+          });
+          expect(r.refused()).toEqual([]);
+          expect(r.reached()).toEqual(EVERY);
+          if (name === "hair" || name === "clipped") {
+            expect(r.drewWith("geometry", SCENE.CUTOUT)).toBe(true);
+            for (const pass of ["sun", "spot", "point"] as const) expect(r.drewWith(pass, CASTER.CUTOUT), pass).toBe(true);
+          }
+        });
+      }
+    }
+  }
+
+  for (const mesh of ["plain.gltf", "full.gltf"]) {
+    it(`a plugin's code in the surface and the vertices of ${mesh}`, async () => {
+      const code = (owner: string, slot: "vertex.position" | "albedoBlock", wgsl: string): void => {
+        removers.push(registerMaterialFeatures({ name: owner, plugin: { owner, slots: [{ slot, wgsl }] }, claims: (source) => source.kind === "surface" }));
+      };
+      code("tinted", "albedoBlock", "surface.albedo *= 0.5;");
+      code("swaying", "vertex.position", "vertex.pos_local.x += 0.125;");
+      const r = (reach.now = new CoreReach());
+      await r.start("High", await files(), async () => {
+        await loadModel(mesh);
+        renderer(mesh);
+      });
+      expect(r.refused()).toEqual([]);
+      expect(r.reached()).toEqual(EVERY);
+    });
+  }
+});
+
+describe("every tone curve, refused nothing", () => {
+  for (const [toneMapping, curve] of [["none", TONE_CURVE_NONE], ["aces", TONE_CURVE_ACES], ["agx", TONE_CURVE_AGX], ["neutral", TONE_CURVE_NEUTRAL]] as const) {
+    it(toneMapping, async () => {
+      const r = (reach.now = new CoreReach());
+      await r.start("High", {}, () => {
+        const camera = GameObject.findObjectsOfType(Camera)[0]!;
+        camera.node.addBehavior(PostProcessing, { toneMapping } as never);
+        renderer("builtin:cube");
+      });
+      expect(r.refused()).toEqual([]);
+      expect(r.host.table(VIEW).toneCurve[0]).toBe(curve);
+      expect(r.reached()).toEqual(EVERY);
+    });
+  }
+});
