@@ -123,8 +123,9 @@ fn what_webgpu_refuses_of_a_multisampled_texture_or_a_resolve_is_a_status() {
         (
             "a multisampled chain of levels",
             |graph| {
-                graph.add_pass("p").create("a", MSAA.mips(2)).colour(
+                graph.add_pass("p").create("a", MSAA.mips(2)).colour_at(
                     "a",
+                    render_core::graph::Subresource::mip(0),
                     ColorLoad::Clear([0.0; 4]),
                     true,
                 );

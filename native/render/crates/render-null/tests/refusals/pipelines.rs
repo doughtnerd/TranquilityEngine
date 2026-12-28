@@ -362,10 +362,10 @@ fn a_pass_of_other_formats_than_its_pipeline_is_refused() {
 fn module(stage: &mut Stage, takes: &str, gives: &str, reads: &str) {
     let text = format!(
         "// a comment: struct Fake {{ @location(9) no: f32 }}
-        struct In {{ {takes} }}
+        struct In {{ @builtin(instance_index) which: u32, {takes} }}
         /* and /* another */ @location(8) */
         struct Out {{ @builtin(position) position: vec4f, {gives} }}
-        struct Read {{ {reads} }}
+        struct Read {{ @builtin(position) at: vec4f, {reads} }}
         @group(0) @binding(0) var<storage, read> list: array<vec4f, 4>;
         @vertex fn vs(@builtin(vertex_index) at: u32, in: In) -> Out {{ return Out(); }}
         @fragment fn fs(in: Read) -> @location(0) vec4f {{ return vec4f(); }}"
@@ -413,9 +413,8 @@ fn a_vertex_stage_that_reads_a_location_no_buffer_has_is_refused() {
 #[test]
 fn more_than_16_variables_between_the_stages_are_refused() {
     let facing = "@builtin(front_facing) front: bool, ";
-    let position = "@builtin(position) at: vec4f, ";
     for (gives, reads, rule) in [
-        (members(0, 16), String::from(position), None),
+        (members(0, 16), String::new(), None),
         (
             members(1, 16),
             String::new(),
