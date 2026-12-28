@@ -948,3 +948,76 @@ reproduce first). Yours: `frame/clusterRows.ts`, `clusterRecords.ts`, `native/re
 `local_shadows.rs`, `staticBlockRows.ts` (FX18); the material and graph files, `viewRows.ts`, `crowdRows.ts`
 (FX19); `CoreSurface.ts`, the worker, `scene/packet.rs` (FX20); in `worldRows.ts` only the cluster lines.
 
+### FX22 — refusals and reloads after their review (Opus; about 3, est.). Branch `cm3/fx22-refused`
+Ids **Q1, Q3, Q4, Q5, Q6, Q7, Q8** and what is left of **V7** (the register's scene passes section; traced by an
+independent reader who ran nothing: reproduce first). Yours: `frame/staticBlockRows.ts` but its `ready` lines
+(FX23 has those for Q2), `frame/worldRows.ts` (the mesh's send only), `render-core/src/passes/mod.rs`
+(`mesh_commit`), `render-core/src/refused.rs`, `results.rs`, `render-null/**`, `render-wgpu/**`, the crowd limits'
+and the key table's said-once memos, `clusters/drops.rs` (its memo only).
+- **Q1 first** (a cost every streaming game pays): the test uses a slice reference (`t.glb#LOD0`) and a model
+  that failed, bumps the models' load version by loading another model, and reads that no drawable or block row
+  was made or freed.
+- **Q3:** a device that refuses the mesh's buffer at the commit (the null device can): the mesh is not counted
+  as sent, is retried, and V6's 60-frame rule sees it. **Q6:** the same rule for a reloaded model's `next`.
+- **Q5:** the memo's key holds the words; a row's memo goes when its group is next made; more than 64 names in
+  one World are still said (say what bounds the memo). **V7's rest:** one "forget" at a World's release reaches
+  every said-once memo in the core (crowd limits, cluster drops, the full key table), on the page path; FX20
+  carries the release to a worker's core (`worldGone`): the same forget runs there.
+- **Q4:** the real device refuses at once, by name, what the null device refuses for a bind group: the entries
+  are checked against the layout in `render-wgpu/checks.rs` with the same rules (shared code where the two
+  devices can share it without a new dependency; `render-wgpu` has no naga, and needs none for this: a bind
+  group's entries against its layout need no shader). Tested without a GPU as `checks.rs`'s other checks are.
+  Where a rule cannot be had on the real device, `layouts.md` says so as a limit, and the laptop's sheet gets
+  the line a browser prints instead (in your report).
+- **Q7, Q8** as the register says (Q7: the capabilities come from what the device enables; say which features
+  the core requests today).
+**Not yours:** the worker, `render-page/**`, `frame.rs`, `lod/**`, `CoreSurface.ts`, `hlodRows.ts`, the `ready`
+lines (FX23); `shaderGraph/**`, `graphPlacement.ts`, `materialRows.ts`, `clusterRows.ts`, `clusters/store.rs`,
+the crowd's shaders (FX24).
+
+### FX23 — the worker path and a page half's restart after their reviews (Opus; about 3, est.). Branch `cm3/fx23-relay`
+Ids **Q2, Q9, D28, D30, D31** (traced by independent readers who ran nothing: reproduce first). Yours: `worker/**`,
+`render-page/**`, `render-core/src/frame.rs` (`feed_lod` and what carries `NEW_PAGE` to it), `lod/**`, the
+planner's view history, `frame/CoreSurface.ts` (the re-attach, D28), `frame/hlodRows.ts`, and in
+`frame/staticBlockRows.ts` the `ready` lines only.
+- **D30 first** (the wrong picture): after a page half restarts, a `LodGroup` row that holds another group has no
+  level or crossfade of the old one; tested in Rust through the packet interface (a group at a far level, a
+  `NEW_PAGE` resync with another group in its row, the level shown and no fade) and FX20's drawables cases stay
+  green. **D31** with it: what the planner keeps per view key across `NEW_PAGE` (reproduce the swap first; if
+  the order cannot change, refuted with the lines).
+- **Q2:** on the worker path a static block and an HLOD proxy read "no pipeline pending" from the worker, by an
+  answer at or after the frame that listed them (the count with its frame number in the frame's answer; say
+  what the page reads before the first answer: not ready). A test from a real World on the worker surface with
+  the attach double: the block's proxy stays while the worker compiles. No allocation in a steady frame (the
+  worker path's sampled tests stay green).
+- **Q9:** a refusal said from a worker names the material's file, as on the page path.
+- **D28:** a re-attach that rejects with a live core and a ready owner of the same generation is said, counted
+  in the restart's bound, and the World is not left blank without a word.
+**Not yours:** `staticBlockRows.ts` beyond `ready`, `worldRows.ts`, `passes/mod.rs`, `refused.rs`, `results.rs`,
+`render-null/**`, `render-wgpu/**` (FX22); `shaderGraph/**`, `graphPlacement.ts`, `materialRows.ts`,
+`clusterRows.ts`, `clusters/store.rs`, the crowd's shaders (FX24); `deviceState.ts` (D29 is the owner's).
+
+### FX24 — names, cluster reads and the crowd's hash after their review (Opus; about 2, est.). Branch `cm3/fx24-names`
+Ids **B8, B10, B11, B12, K28, K30, K31** and **H7** (traced or suspected by independent readers who ran nothing:
+reproduce first). Yours: `shaderGraph/wgslNames.ts` with its test, `frame/graphPlacement.ts`, `frame/materialRows.ts`
+(B10 only), `frame/clusterRows.ts`, `render-core/src/clusters/store.rs`, the crowd's shaders and `crowds/` code,
+`frame/crowdRows.ts`, `frame/lightmapRows.ts`.
+- **B11, B12:** names inside `@builtin(…)`, `@interpolate(…)`, `@diagnostic(…)` are the language's; identifiers
+  are Unicode (`XID_Start`, `XID_Continue`). Read WGSL's grammar for what else takes a context-dependent name
+  (`enable`, `requires`, `diagnostic` directives; swizzles; the names of `@interpolate`'s sampling) and test
+  each; the goldens under `shaderGraph` move only where a name's treatment changed.
+- **B8:** a module-scope `uniforms` under a keyword that is off is not in the text placed, so it is not refused
+  (Babylon draws it); under a keyword that is on it is refused as now, by name. **B10:** reproduce; the core
+  warns once of a script keyword on a built-in material as Babylon does, or the lines that show it does.
+- **K30:** ordinary skinned meshes hash the mesh's own vertex before skinning (`caster.wgsl` 321: `in.position`);
+  the crowd gives the posed one (`crowd_caster.wgsl` 15, `crowd_scene.wgsl`), so a limb's dither crawls as it
+  moves. The crowd gives the vertex before its pose, in the views and in every caster; the test compares the
+  hashed position of one vertex at two poses.
+- **K28:** a page write the device refuses is told to the host with the page's id, which no longer counts it
+  resident. **K31:** travelling bytes count as used in `enough()`.
+- **H7:** a running crowd follows a reloaded model (reproduce first: FX18 saw it by reading); a lightmap's
+  texture is remade when its file changes (its sources are URLs, which the file watcher's match does not see:
+  say what a rebake in the editor does today, and fix it if a rebake shows the old light).
+**Not yours:** `staticBlockRows.ts`, `worldRows.ts`, `passes/mod.rs`, `refused.rs`, `render-null/**`,
+`render-wgpu/**`, `clusters/drops.rs` (FX22); the worker, `render-page/**`, `frame.rs`, `lod/**`,
+`CoreSurface.ts`, `hlodRows.ts` (FX23).
