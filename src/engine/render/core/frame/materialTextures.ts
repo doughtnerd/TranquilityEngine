@@ -31,8 +31,7 @@
  * Babylon's WebGPU `generateMipmaps` does); nothing here builds levels. A material asset's image whose import settings
  * turn mips off is made with one level (`mips` 1), as Babylon makes it (`babylon/materialTextures.ts` 116: `noMipmap:
  * sampling.mipmaps === "none"`), so its sampler reads level 0 alone, bilinear or nearest (`materialRows.ts`' sampler
- * table). A model's own texture has its chain (Babylon's default, `babylon/modelMaterials.ts` 30). Chosen when the
- * texture is made: as on Babylon's path, a later change of the setting applies once the texture is made again.
+ * table). A model's own texture has its chain (Babylon's default, `babylon/modelMaterials.ts` 30).
  *
  * **Shared** by path and use, as Babylon's material textures are kept "once per path and use" (`materialTextures.ts`'s
  * header): two materials naming one image as colour read one texture; a model's own texture is shared by its project
@@ -64,9 +63,11 @@
  *
  * **A file that changes** (`Assets.onChanged`: edited on disk, imported again, another language's variant; H5) is
  * decoded again and written into the texture it has, so the rows that draw it need no write; the read asked for last
- * is the one that counts, whichever lands last. An image that could not be read before is made then. One that can't be
- * read now, or is of another size (the core's textures keep theirs, and the rows hold this one's handle), leaves the
- * texture as it was, which is said each time. Listened for while a texture is held, so a source let go hears nothing.
+ * is the one that counts, whichever lands last. An image that could not be read before is made then. One of another size,
+ * or whose import settings turned its mips on or off, is made another texture (the core's keep their size and levels):
+ * the old one is freed when the new one is there, and {@link MaterialTextures.remade} moves, so `materialRows.ts`
+ * writes the rows that hold it before the next frame draws (H6). An image that can't be read now leaves the texture as
+ * it was, which is said each time. Listened for while a texture is held, so a source let go hears nothing.
  *
  * **Without a texture table** (a module whose export list has no `texture_stage` and `texture_free`: before layout
  * revision 9 lists them) every texture answers 0 and the first asked warns once.
@@ -75,6 +76,7 @@ import { onceWarner } from "../../../core/onceWarnings";
 import { decodePng, pngHasAlpha, type PngImage } from "../../../core/png";
 import { Assets, fetchAssetBytes } from "../../../scene/Assets";
 import { normalizeAssetPath } from "../../../scene/assetPath";
+import { isSidecarPath, sidecarAsset } from "../../../scene/importSettings";
 import type { TextureInfo } from "../../../scene/models";
 import type { TextureUsage } from "../../feature/services";
 import { TextureAssets } from "../assetsTextures";
@@ -144,8 +146,11 @@ interface Entry {
   asset: number;
   /** Its re-fetch key (the asset's re-fetch handle). */
   readonly refetch: number;
-  /** `texture_alloc`'s `mips`: {@link GENERATE_MIPS}, or 1 for an image whose mips are off. */
-  readonly mips: number;
+  /** Its image is a material asset's: its import settings say whether it has mips (a model's own texture has its chain). */
+  readonly imported: boolean;
+  /** `texture_alloc`'s `mips` it is to have: {@link GENERATE_MIPS}, or 1 for an image whose mips are off; and those its texture was made with. */
+  mips: number;
+  made: number;
   /** Its level 0 decoded and not yet taken by the core (offered again at each step), else null. */
   waiting: DecodedImage | null;
   /** Its re-fetch after a replaced device, while the image is being decoded again; else null. */
@@ -171,6 +176,7 @@ function chainBytes(width: number, height: number, mips: number): number {
 /** See the file's header. One per surface, made by the material writer's factory. */
 export class MaterialTextures implements MaterialTextureSource {
   version = 0;
+  remade = 0;
   /** Every texture sent to the core, with its GPU bytes and re-fetch key (`assetsTextures.ts`). */
   readonly assets = new TextureAssets();
   private readonly byKey = new Map<string, Entry>();
@@ -223,8 +229,8 @@ export class MaterialTextures implements MaterialTextureSource {
     const key = this.keyOf(texture, usage);
     let entry = this.byKey.get(key);
     if (entry === undefined) {
-      const mips = this.levels ?? (typeof texture === "string" && !Assets.importSettings(normalizeAssetPath(texture)).mipmaps ? 1 : GENERATE_MIPS);
-      entry = { key, texture: this.loadable(texture), usage, read: 0, width: 0, height: 0, handle: 0, device: -1, refs: 0, asset: 0, refetch: this.nextRefetch++, failed: false, mips, waiting: null, refetching: null };
+      const imported = typeof texture === "string", mips = imported ? this.mipsOf(normalizeAssetPath(texture)) : (this.levels ?? GENERATE_MIPS);
+      entry = { key, texture: this.loadable(texture), usage, read: 0, width: 0, height: 0, handle: 0, device: -1, refs: 0, asset: 0, refetch: this.nextRefetch++, failed: false, imported, mips, made: mips, waiting: null, refetching: null };
       this.byKey.set(key, entry);
       this.byRefetch.set(entry.refetch, entry);
       this.unheard ??= Assets.onChanged(this.fileChanged);
@@ -288,7 +294,15 @@ export class MaterialTextures implements MaterialTextureSource {
         if (entry.read !== read) return entry.refetching ?? handle; // asked for again since
         entry.refetching = null;
         if (this.byRefetch.get(entry.refetch) !== entry || entry.handle !== handle) return null;
-        if (image.width !== entry.width || image.height !== entry.height) return kept(`it is ${image.width} × ${image.height} now and was ${entry.width} × ${entry.height}: load the scene again to see it`);
+        if (image.width !== entry.width || image.height !== entry.height || entry.mips !== entry.made) {
+          // the core's textures keep their size and levels: another takes its place, and the rows are told
+          const { asset } = entry;
+          if (!this.make(entry, image)) return kept(`the core refused it at ${image.width} × ${image.height}`);
+          this.assets.free(asset);
+          this.calls!.texture_free(handle);
+          this.remade++;
+          return entry.handle;
+        }
         if (entry.waiting === null) this.offering.push(entry);
         entry.waiting = image;
         return handle;
@@ -303,16 +317,28 @@ export class MaterialTextures implements MaterialTextureSource {
   }
 
   /** The project file at `path` changed: each texture read from it is decoded again (the file's header). */
-  private readonly fileChanged = (path: string): void => {
+  private readonly fileChanged = (changed: string): void => {
+    const settings = isSidecarPath(changed), path = settings ? sidecarAsset(changed) : changed;
     for (const usage of USAGES) {
       const entry = this.byKey.get(`p:${path}:${usage}`);
       if (entry === undefined) continue;
+      if (settings) {
+        const mips = entry.imported ? this.mipsOf(path) : entry.mips;
+        if (mips === entry.mips) continue; // its sampler is the material row's
+        entry.mips = mips;
+        if (entry.handle === 0) continue; // made with it when its image lands
+      }
       entry.texture = path;
       entry.failed = false;
       if (entry.handle !== 0) void this.readAgain(entry, true);
       else this.load(entry);
     }
   };
+
+  /** `texture_alloc`'s `mips` for the project's image at `path`, by its import settings. */
+  private mipsOf(path: string): number {
+    return this.levels ?? (Assets.importSettings(path).mipmaps ? GENERATE_MIPS : 1);
+  }
 
   /**
    * The frame's step (`materialRows.ts`' `write`): after a replaced device, every texture fetched again (the file's
@@ -372,31 +398,40 @@ export class MaterialTextures implements MaterialTextureSource {
     this.decode(entry.texture).then(
       (image) => {
         if (this.byKey.get(entry.key) !== entry || entry.read !== read) return; // released, or its file changed, meanwhile
-        const calls = this.calls!;
-        const handle = calls.texture_alloc(image.width, image.height, 1, entry.usage === "color" ? FORMAT_SRGB : FORMAT_LINEAR, entry.mips) >>> 0;
-        const taken = handle === 0 ? -1 : this.write(handle, image);
-        if (taken < 0) {
-          if (handle !== 0) calls.texture_free(handle);
-          return this.fail(entry, "the core refused it");
-        }
-        // not taken (no device yet): offered again at each step until it is
-        if (taken === 0) {
-          entry.waiting = image;
-          this.offering.push(entry);
-        } else {
-          entry.device = this.context.host.deviceAttaches;
-          this.taken++;
-        }
-        entry.handle = handle;
-        entry.width = image.width;
-        entry.height = image.height;
-        entry.asset = this.assets.declare(handle, chainBytes(image.width, image.height, entry.mips), entry.refetch);
-        this.version++;
+        if (!this.make(entry, image)) this.fail(entry, "the core refused it");
       },
       (err: unknown) => {
         if (this.byKey.get(entry.key) === entry && entry.read === read) this.fail(entry, (err as Error)?.message ?? String(err));
       },
     );
+  }
+
+  /** Makes `entry` a texture of `image`'s size with its level 0, and moves `version`; false, with `entry` as it was, when the core refused it. */
+  private make(entry: Entry, image: DecodedImage): boolean {
+    const calls = this.calls!;
+    const handle = calls.texture_alloc(image.width, image.height, 1, entry.usage === "color" ? FORMAT_SRGB : FORMAT_LINEAR, entry.mips) >>> 0;
+    const taken = handle === 0 ? -1 : this.write(handle, image);
+    if (taken < 0) {
+      if (handle !== 0) calls.texture_free(handle);
+      return false;
+    }
+    if (entry.waiting !== null) this.stopOffering(entry); // (the level of the texture it had)
+    // not taken (no device yet): offered again at each step until it is
+    if (taken === 0) {
+      entry.device = -1;
+      entry.waiting = image;
+      this.offering.push(entry);
+    } else {
+      entry.device = this.context.host.deviceAttaches;
+      this.taken++;
+    }
+    entry.handle = handle;
+    entry.width = image.width;
+    entry.height = image.height;
+    entry.made = entry.mips;
+    entry.asset = this.assets.declare(handle, chainBytes(image.width, image.height, entry.mips), entry.refetch);
+    this.version++;
+    return true;
   }
 
   /**

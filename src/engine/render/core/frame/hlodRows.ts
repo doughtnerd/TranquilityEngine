@@ -266,6 +266,7 @@ export class HlodRows {
     matrix[14] = header.origin[2];
     this.drawables += meshes.length;
     this.blockRows++;
+    this.host.reserve(STATIC_BLOCK.id, 1); // the table has no rows until it is asked for some (P13)
     const entry: Entry = { proxy, draws, handles, occluders, sortIds, matrix, block: 0, made: false, stage: Stage.Sending, shown: false, fade: NaN };
     for (let i = 0; i < meshes.length; i++) this.occlude(entry, i);
     return entry;

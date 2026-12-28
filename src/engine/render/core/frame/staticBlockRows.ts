@@ -31,6 +31,9 @@
  * changed by a script gives the rows that draw it the batch a renderer's rows would have
  * ({@link StaticBlockRows.materialsChanged}). A block stays shown, and `ready`, while its rows are written again.
  *
+ * **Models that change** (H6): a model loaded again gives the blocks that draw it rows of its new meshes
+ * ({@link StaticBlockRows.modelsChanged}), which replace the old ones in one frame, once they can draw.
+ *
  * **Not here** (reported, not built): the statics section (decals, lights, distance-field rows, probes) and cluster
  * instances.
  *
@@ -71,16 +74,26 @@ interface Layer {
   handle: number;
 }
 
-interface Block {
-  readonly id: StaticBlockId;
-  readonly cell: number;
+/** A block's rows, of its models' meshes as they were loaded. */
+interface Rows {
   readonly parts: Part[];
   readonly layers: Layer[];
   readonly matrices: Float64Array;
-  /** The content layers shown (bit `l` for manifest layer `l`; 0: hidden). */
-  shown: number;
+  /** Each draw row's model meshes (`meshesIfLoaded`), by row: another list once its model was loaded again. */
+  readonly sources: (readonly ModelMesh[])[];
   /** Every row made and written. */
   made: boolean;
+}
+
+interface Block {
+  readonly id: StaticBlockId;
+  /** What it was made from; its views hold until the block is removed. */
+  readonly add: StaticBlockAdd;
+  rows: Rows;
+  /** Its rows of a model loaded again, which take the place of `rows` once they are made and their meshes sent. */
+  next: Rows | null;
+  /** The content layers shown (bit `l` for manifest layer `l`; 0: hidden). */
+  shown: number;
   /** `ready` answered yes since its rows were made. */
   ready: boolean;
   /** Its block rows are to be written again (shown, hidden, made, or the origin moved). */
@@ -94,6 +107,15 @@ const NO_PATHS: readonly string[] = [];
 const NO_SET: readonly number[] = [];
 const ORIGIN = [0, 0, 0] as const;
 const ALL_LAYERS = 0xffffffff;
+
+/** Whether every mesh `rows` draw has its bytes handed to the core. */
+function sent(rows: Rows): boolean {
+  for (let i = 0; i < rows.parts.length; i++) if (!rows.parts[i]!.draw.batch.mesh.sent) return false;
+  return true;
+}
+
+/** The model draw row `r` of `add` names. */
+const modelOf = (add: StaticBlockAdd, r: number): string => add.assets[add.words[r * STATIC_ROW.WORDS + STATIC_ROW.ASSET]!] ?? "";
 
 /** Unions the world box of model-space box `local` under the doubles matrix `m` (at `o`) into `out`. */
 function unionBox(local: ArrayLike<number>, m: ArrayLike<number>, o: number, out: Float64Array): void {
@@ -131,28 +153,66 @@ export class StaticBlockRows implements StaticBlockSink {
   }
 
   add(add: StaticBlockAdd): boolean {
-    const { words, rows, assets } = add;
-    const statics = (add.statics as CellStaticsSection | null) ?? null;
     beginMeshLookups();
     try {
-      let parts = 0;
-      for (let r = 0; r < rows; r++) {
-        const meshes = meshesIfLoaded(assets[words[r * STATIC_ROW.WORDS + STATIC_ROW.ASSET]!] ?? "");
-        if (!meshes) return false;
-        parts += meshes.length;
-      }
-      if (this.drawables + parts > STATIC_ROW_CAPACITY) return false;
-      const block: Block = { id: add.id, cell: add.cell, parts: [], layers: [], matrices: new Float64Array(parts * 16), shown: 0, made: false, ready: false, dirty: true, queued: false, removed: false };
-      for (let r = 0; r < rows; r++) this.addRow(block, add, statics, r);
+      const rows = this.rowsOf(add, this.drawables);
+      if (rows === null) return false;
+      const block: Block = { id: add.id, add, rows, next: null, shown: 0, ready: false, dirty: true, queued: false, removed: false };
       this.blocks.set(block.id, block);
       this.list.push(block);
-      this.drawables += block.parts.length;
-      this.blockRows += block.layers.length;
       this.queue(block);
       return true;
     } finally {
       endMeshLookups();
     }
+  }
+
+  /**
+   * A model was loaded, or loaded again (`modelLoadVersion`): each block that draws one whose meshes are others now is
+   * given rows of those, and draws the ones it has until they are ready to draw ({@link write}). While a model loads,
+   * its blocks draw what they did; one that failed to load draws nothing, as a renderer of it.
+   */
+  modelsChanged(): void {
+    beginMeshLookups();
+    try {
+      for (let i = 0; i < this.list.length; i++) {
+        const b = this.list[i]!;
+        if (!this.reloaded(b.add, (b.next ?? b.rows).sources)) continue;
+        const next = this.rowsOf(b.add, this.drawables - b.rows.parts.length);
+        if (next === null) continue; // one still loads (looked at again when it has), or there is no room for it
+        if (b.next !== null) this.freeRows(b.next);
+        b.next = next;
+        this.queue(b);
+      }
+    } finally {
+      endMeshLookups();
+    }
+  }
+
+  /** Whether a draw row's model has other meshes than `sources`, those the row was made of. */
+  private reloaded(add: StaticBlockAdd, sources: readonly (readonly ModelMesh[])[]): boolean {
+    for (let r = 0; r < sources.length; r++) if (meshesIfLoaded(modelOf(add, r)) !== sources[r]) return true;
+    return false;
+  }
+
+  /** `add`'s rows, held and still to be made; null while one of its models loads, or when they don't fit beside `held` drawables. */
+  private rowsOf(add: StaticBlockAdd, held: number): Rows | null {
+    const statics = (add.statics as CellStaticsSection | null) ?? null, sources: (readonly ModelMesh[])[] = [];
+    let parts = 0;
+    for (let r = 0; r < add.rows; r++) {
+      const meshes = meshesIfLoaded(modelOf(add, r));
+      if (!meshes) return null;
+      sources.push(meshes);
+      parts += meshes.length;
+    }
+    if (held + parts > STATIC_ROW_CAPACITY) return null;
+    const rows: Rows = { parts: [], layers: [], matrices: new Float64Array(parts * 16), sources, made: false };
+    for (let r = 0; r < add.rows; r++) this.addRow(rows, add, statics, r);
+    this.drawables += rows.parts.length;
+    this.blockRows += rows.layers.length;
+    // the table has no rows until it is asked for some (P13)
+    this.host.reserve(STATIC_BLOCK.id, rows.layers.length);
+    return rows;
   }
 
   show(id: StaticBlockId, layers: number): void {
@@ -179,10 +239,9 @@ export class StaticBlockRows implements StaticBlockSink {
 
   ready(id: StaticBlockId): boolean {
     const b = this.blocks.get(id);
-    if (!b || b.shown === 0 || !b.made) return false;
+    if (!b || b.shown === 0 || !b.rows.made) return false;
     if (b.ready) return true; // (asked each frame for every active cell: once is enough)
-    for (let i = 0; i < b.parts.length; i++) if (!b.parts[i]!.draw.batch.mesh.sent) return false;
-    return (b.ready = true);
+    return (b.ready = sent(b.rows));
   }
 
   /** The material writer's answers moved (`MaterialRuns.version`), before {@link prepare}: each draw's batch is asked for again. */
@@ -219,8 +278,8 @@ export class StaticBlockRows implements StaticBlockSink {
   write(): void {
     if (this.draws.advance()) {
       for (let i = 0; i < this.list.length; i++) {
-        const parts = this.list[i]!.parts;
-        for (let j = 0; j < parts.length; j++) if (parts[j]!.draw.moved && parts[j]!.handle !== 0) this.writeDraw(parts[j]!);
+        this.writeMoved(this.list[i]!.rows);
+        if (this.list[i]!.next !== null) this.writeMoved(this.list[i]!.next!);
       }
       this.draws.settle();
     }
@@ -229,15 +288,28 @@ export class StaticBlockRows implements StaticBlockSink {
     for (let i = 0; i < pending.length; i++) {
       const b = pending[i]!;
       if (b.removed) continue;
-      if (!b.made) b.made = this.make(b);
-      if (b.made && b.dirty) {
+      const next = b.next;
+      if (next !== null && (next.made ||= this.make(next)) && sent(next)) {
+        this.freeRows(b.rows);
+        b.rows = next;
+        b.next = null;
+        b.dirty = true;
+      }
+      if (b.next === null && !b.rows.made) b.rows.made = this.make(b.rows);
+      if (b.rows.made && b.dirty) {
         this.writeLayers(b);
         b.dirty = false;
       }
-      if (b.made && !b.dirty) b.queued = false;
+      if (b.next === null && !b.dirty) b.queued = false;
       else pending[kept++] = b;
     }
     pending.length = kept;
+  }
+
+  /** The drawables of `rows` whose draw was given another batch, written again. */
+  private writeMoved(rows: Rows): void {
+    const parts = rows.parts;
+    for (let i = 0; i < parts.length; i++) if (parts[i]!.draw.moved && parts[i]!.handle !== 0) this.writeDraw(parts[i]!);
   }
 
   /** Every block's rows given back (the World goes). */
@@ -257,10 +329,10 @@ export class StaticBlockRows implements StaticBlockSink {
 
   // --- rows ---------------------------------------------------------------------------------------------------------
 
-  private addRow(block: Block, add: StaticBlockAdd, statics: CellStaticsSection | null, r: number): void {
+  private addRow(block: Rows, add: StaticBlockAdd, statics: CellStaticsSection | null, r: number): void {
     const { words, assets } = add;
     const o = r * STATIC_ROW.WORDS;
-    const mesh = assets[words[o + STATIC_ROW.ASSET]!] ?? "", meshes = meshesIfLoaded(mesh)!;
+    const mesh = modelOf(add, r), meshes = block.sources[r]!;
     const flags = words[o + STATIC_ROW.FLAGS]!;
     const material = words[o + STATIC_ROW.MATERIAL]!;
     let paths: StaticPaths;
@@ -300,7 +372,7 @@ export class StaticBlockRows implements StaticBlockSink {
   }
 
   /** Makes a block's rows that are missing; true once every one is made and written. */
-  private make(b: Block): boolean {
+  private make(b: Rows): boolean {
     const host = this.host, d = host.drawables, w = host.meshes;
     let done = true;
     for (let i = 0; i < b.layers.length; i++) {
@@ -344,14 +416,15 @@ export class StaticBlockRows implements StaticBlockSink {
   /** The block's rows of table 23: its layers shown or not, its bounds for the render origin. */
   private writeLayers(b: Block): void {
     const w = this.host.meshes, box = this.box, o = this.origin;
-    for (let i = 0; i < b.layers.length; i++) {
-      const l = b.layers[i]!;
+    const layers = b.rows.layers;
+    for (let i = 0; i < layers.length; i++) {
+      const l = layers[i]!;
       for (let k = 0; k < 3; k++) {
         box[k] = l.bounds[k]! - o[k]!;
         box[3 + k] = l.bounds[3 + k]! - o[k]!;
       }
       const shown = (b.shown >>> l.layer) & 1;
-      w.writeStaticBlock(l.handle, STATIC_BLOCK_FLAGS.LIVE, shown ? ALL_LAYERS : 0, 0, box, 0, b.cell, 0);
+      w.writeStaticBlock(l.handle, STATIC_BLOCK_FLAGS.LIVE, shown ? ALL_LAYERS : 0, 0, box, 0, b.add.cell, 0);
     }
   }
 
@@ -363,6 +436,13 @@ export class StaticBlockRows implements StaticBlockSink {
 
   /** A block's rows given back, and the shared rows it held let go. */
   private free(b: Block): void {
+    this.freeRows(b.rows);
+    if (b.next !== null) this.freeRows(b.next);
+    b.next = null;
+    b.removed = true;
+  }
+
+  private freeRows(b: Rows): void {
     const host = this.host;
     for (let i = 0; i < b.parts.length; i++) {
       const p = b.parts[i]!;
@@ -377,6 +457,5 @@ export class StaticBlockRows implements StaticBlockSink {
     }
     this.drawables -= b.parts.length;
     this.blockRows -= b.layers.length;
-    b.removed = true;
   }
 }

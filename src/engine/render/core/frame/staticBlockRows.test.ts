@@ -4,7 +4,7 @@ import { Assets, Engine, SceneManager } from "../../../index";
 import { DRAW_FLAGS, NO_INDEX } from "../../../scene/partition/cellFile";
 import { Graphics } from "../../Graphics";
 import { STATIC_ROW, staticBlockRoute, type StaticBlockCell } from "../../staticBlocks";
-import { BATCH, BATCH_FLAGS, DRAWABLE, DRAWABLE_FLAGS, MATERIAL, MATERIAL_SURFACE_CUTOUT, MATERIAL_SURFACE_OPAQUE, MATERIAL_SURFACE_TRANSPARENT, OCCLUSION_ROLE_OCCLUDER, STATIC_BLOCK, STATIC_BLOCK_FLAGS, TABLE_BATCH, TABLE_DRAWABLE, TABLE_MATERIAL } from "../abi";
+import { BATCH, BATCH_FLAGS, DRAWABLE, DRAWABLE_FLAGS, MATERIAL, MATERIAL_SURFACE_CUTOUT, MATERIAL_SURFACE_OPAQUE, MATERIAL_SURFACE_TRANSPARENT, MESH, OCCLUSION_ROLE_OCCLUDER, STATIC_BLOCK, STATIC_BLOCK_FLAGS, TABLE_BATCH, TABLE_DRAWABLE, TABLE_MATERIAL, TABLE_MESH } from "../abi";
 import { loadModel } from "../../../scene/models";
 import type { CoreHost } from "../CoreHost";
 import { NO_VIS_SLOT } from "../MeshWriter";
@@ -88,10 +88,10 @@ function liveBlocks(): number {
   return n;
 }
 
-/** An embedded glTF of one triangle, as a data URL: a model that loads (asynchronously) rather than a builtin. */
-function triangle(): string {
+/** An embedded glTF of one triangle `size` metres wide, as a data URL: a model that loads (asynchronously) rather than a builtin. */
+function triangle(size = 1): string {
   const bin = new Uint8Array(36 + 8);
-  bin.set(new Uint8Array(new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]).buffer), 0);
+  bin.set(new Uint8Array(new Float32Array([0, 0, 0, size, 0, 0, 0, size, 0]).buffer), 0);
   bin.set(new Uint8Array(new Uint16Array([0, 1, 2, 0]).buffer), 36);
   const json = {
     asset: { version: "2.0" },
@@ -101,7 +101,7 @@ function triangle(): string {
     meshes: [{ name: "Tri", primitives: [{ attributes: { POSITION: 0 }, indices: 1, material: 0 }] }],
     materials: [{ name: "Bark", pbrMetallicRoughness: { baseColorFactor: [0, 0, 1, 1] } }],
     accessors: [
-      { bufferView: 0, componentType: 5126, count: 3, type: "VEC3", min: [0, 0, 0], max: [1, 1, 0] },
+      { bufferView: 0, componentType: 5126, count: 3, type: "VEC3", min: [0, 0, 0], max: [size, size, 0] },
       { bufferView: 1, componentType: 5123, count: 3, type: "SCALAR" },
     ],
     bufferViews: [
@@ -154,7 +154,10 @@ describe("a World's static blocks on the core frame (task D24)", () => {
     await frames(s, world, 1);
     expect(route.attached).not.toBeNull(); // the core's writer took the World's blocks
     route.blocks.show(cell(7, [1000, 0, -2000]), 1 << 0);
-    await frames(s, world, 3);
+    await frames(s, world, 1);
+    // the first block has its rows in the frame it is shown, and none was refused (P13)
+    expect([host!.diagnostics().createRefused, liveBlocks(), blockDrawables().length]).toEqual([0, 2, 3]);
+    await frames(s, world, 2);
     expect(route.blocks.stats).toMatchObject({ blocks: 1, shown: 1, refused: 0 });
     expect(liveBlocks()).toBe(2); // content layers 0 and 3
     const rows = blockDrawables();
@@ -284,6 +287,49 @@ describe("a World's static blocks on the core frame (task D24)", () => {
     route.blocks.release(9);
     await frames(s, world, 2);
     expect([live(TABLE_DRAWABLE), live(TABLE_BATCH), live(TABLE_MATERIAL)]).toEqual([0, 0, 0]);
+    expect(host!.diagnostics().staleWrites).toBe(0);
+  });
+
+  it("follows a reloaded model's meshes, and draws the old ones until the new are there (H6)", async () => {
+    files["tri.gltf"] = triangle();
+    const world = World.require();
+    const route = staticBlockRoute(world);
+    route.bind(["builtin:cube", "red.material.json", "tri.gltf"]);
+    const s = await start(world);
+    await loadModel("tri.gltf");
+    await frames(s, world, 1);
+    route.blocks.show(cell(8, [0, 0, 0], true), (1 << 0) | (1 << 3));
+    route.blocks.show(cell(9, [50, 0, 0]), 1 << 0); // draws no model that is reloaded
+    await frames(s, world, 3);
+    const other = blockDrawables().filter((row) => host!.table(DRAWABLE).world[row * 16 + 12]! >= 50);
+    /** The mesh row of the triangle's drawable (the only one at x 4), its model-space width (towards -x), and its block row's left and top. */
+    const triangleRow = (): { mesh: number; width: number; box: number[]; shown: boolean } => {
+      const d = host!.table(DRAWABLE), sb = host!.table(STATIC_BLOCK);
+      const row = blockDrawables().find((r) => d.world[r * 16 + 12] === 4)!, mesh = host!.table(BATCH).mesh[d.levelBatch[row * 8]!]!, block = d.block[row]!;
+      return { mesh, width: -host!.table(MESH).localBounds[mesh * 6]!, box: [sb.bounds[block * 6]!, sb.bounds[block * 6 + 4]!], shown: sb.layerMask[block] !== 0 };
+    };
+    const rows = [live(TABLE_DRAWABLE), live(TABLE_BATCH), live(TABLE_MATERIAL), live(TABLE_MESH), liveBlocks()];
+    const before = triangleRow();
+    expect(before).toMatchObject({ width: 1, box: [1.5, 1.5], shown: true });
+
+    files["tri.gltf"] = triangle(3);
+    Assets.notifyChanged("tri.gltf");
+    await frames(s, world, 1);
+    expect(triangleRow(), "loading: as it was").toEqual(before);
+    await loadModel("tri.gltf");
+    for (let i = 0; i < 3; i++) {
+      await frames(s, world, 1);
+      expect(blockDrawables(), `drawn whole in frame ${i}`).toHaveLength(6);
+    }
+    expect(triangleRow()).toMatchObject({ width: 3, box: [1, 3.5], shown: true });
+    expect(route.blocks.ready(8)).toBe(true);
+    expect([live(TABLE_DRAWABLE), live(TABLE_BATCH), live(TABLE_MATERIAL), live(TABLE_MESH), liveBlocks()], "the old rows went").toEqual(rows);
+    expect(blockDrawables().filter((row) => host!.table(DRAWABLE).world[row * 16 + 12]! >= 50), "the other cell's stay").toEqual(other);
+
+    route.blocks.release(8);
+    route.blocks.release(9);
+    await frames(s, world, 2);
+    expect([live(TABLE_DRAWABLE), live(TABLE_BATCH), live(TABLE_MATERIAL), live(TABLE_MESH), liveBlocks()]).toEqual([0, 0, 0, 0, 0]);
     expect(host!.diagnostics().staleWrites).toBe(0);
   });
 

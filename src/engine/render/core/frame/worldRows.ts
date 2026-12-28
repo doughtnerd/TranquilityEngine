@@ -120,7 +120,7 @@ import { LodRows } from "./lodRows";
 import { fillMesh, meshLayoutWord, meshStreams, meshVertexBytes, vertexLayout } from "./meshBytes";
 import { HlodRows } from "./hlodRows";
 import { CrowdRows } from "./crowdRows";
-import type { StaticBatch, StaticPaths, StaticShared } from "./heldDraws";
+import { slotSource, type SlotSource, type StaticBatch, type StaticPaths, type StaticShared } from "./heldDraws";
 import { StaticBlockRows } from "./staticBlockRows";
 import { staticBlockRoute } from "../../staticBlocks";
 import { ViewRows } from "./viewRows";
@@ -227,22 +227,6 @@ interface Entry {
 const NO_RUN: readonly number[] = [];
 /** The runs of a renderer that draws nothing by clusters from now on (`useClusters`). */
 const NO_RUNS: readonly MaterialRun[] = [];
-
-/** What the material port reads of a renderer to resolve its slots. */
-type SlotSource = Pick<MeshRenderer, "mesh" | "material" | "materials" | "_materialProperties" | "_slotMaterialProperties" | "_drawMaterial">;
-const NO_PROPERTIES: MeshRenderer["_materialProperties"] = new Map();
-const NO_SLOT_PROPERTIES: MeshRenderer["_slotMaterialProperties"] = new Map();
-const noMaterial = (): null => null;
-
-/** A static row's paths as the material port reads a renderer: one with no override and no script Material (H2). */
-const slotSource = ({ mesh, material, materials }: StaticPaths): SlotSource => ({
-  mesh,
-  material,
-  materials: materials as string[],
-  _materialProperties: NO_PROPERTIES,
-  _slotMaterialProperties: NO_SLOT_PROPERTIES,
-  _drawMaterial: noMaterial,
-});
 
 /** See the file's header. */
 export const worldRows: RowWriterFactory = (context) => new WorldRows(context);
@@ -375,6 +359,7 @@ class WorldRows implements RowWriter {
     const loads = modelLoadVersion();
     if (loads !== this.loads) {
       this.loads = loads;
+      this.statics.modelsChanged();
       const entries = this.entries;
       for (let i = 0; i < entries.length; i++) if (meshesIfLoaded(entries[i]!.renderer.mesh) !== entries[i]!.sources) this.queue(entries[i]!);
     }
