@@ -11,7 +11,7 @@ use alloc::vec::Vec;
 
 use render_device::{
     indirect_check, BindGroupId, BindGroupLayoutEntry, BindingResource, BindingType, BufferId,
-    ComputeCommand, DepthLoad, IndexFormat, PassCommand, PipelineState, RenderPassDesc,
+    ColorLoad, ComputeCommand, DepthLoad, IndexFormat, PassCommand, PipelineState, RenderPassDesc,
     TextureFormat, TextureId, TextureViewId, VertexStep, DISPATCH_GROUPS_MOST,
     DISPATCH_INDIRECT_BYTES, DRAW_INDEXED_INDIRECT_BYTES, DRAW_INDIRECT_BYTES,
     DYNAMIC_OFFSET_ALIGNMENT,
@@ -93,6 +93,12 @@ pub(crate) fn attachments(
     let mut samples = None;
     let mut count = 0;
     for color in desc.color {
+        if let ColorLoad::Clear(to) = color.load {
+            must(
+                to.iter().all(|channel| channel.is_finite()),
+                Rule::ClearColor,
+            )?;
+        }
         let Some(target) = device.target(color.view) else {
             continue;
         };

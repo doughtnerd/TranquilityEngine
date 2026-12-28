@@ -1,9 +1,10 @@
 //! A pass's attachments, its viewport and scissor, and what it does to one resource twice.
 
 use render_device::{
-    buffer_usage, shader_stage, texture_usage, BindingResource, ComputeCommand, DepthAttachment,
-    DepthLoad, Device, PassCommand, RenderPassDesc, TextureAspect, TextureDesc, TextureDimension,
-    TextureFormat, TextureViewDesc, TextureViewDimension, TextureViewId,
+    buffer_usage, shader_stage, texture_usage, BindingResource, ColorAttachment, ColorLoad,
+    ComputeCommand, DepthAttachment, DepthLoad, Device, PassCommand, RenderPassDesc, TextureAspect,
+    TextureDesc, TextureDimension, TextureFormat, TextureViewDesc, TextureViewDimension,
+    TextureViewId,
 };
 use render_null::Rule;
 
@@ -223,6 +224,25 @@ fn one_layer_attached_twice_is_refused_and_two_layers_of_a_texture_are_not() {
         stage.pass(&pass(&[first, again]), &[])
     );
     stage.pass(&pass(&[first, second]), &[]).unwrap();
+}
+
+#[test]
+fn a_colour_cleared_to_no_number_is_refused() {
+    let mut stage = Stage::new();
+    let target = stage.target;
+    let clear = |to| ColorAttachment {
+        load: ColorLoad::Clear([0.0, to, 0.0, 1.0]),
+        ..attach(target)
+    };
+    for to in [f64::NAN, f64::INFINITY] {
+        refused!(
+            stage.device,
+            Rule::ClearColor,
+            stage.pass(&pass(&[clear(to)]), &[])
+        );
+    }
+    // one past what the format holds is a clear
+    stage.pass(&pass(&[clear(-2.5)]), &[]).unwrap();
 }
 
 #[test]

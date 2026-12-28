@@ -1498,12 +1498,14 @@ impl Device for WgpuDevice {
         if desc.color.len() > COLOR_TARGETS || resolve.len() > desc.color.len() {
             return Err(DeviceError::BadDescriptor);
         }
+        if !checks::pass_numbers_finite(desc, commands) {
+            return Err(DeviceError::BadDescriptor);
+        }
         for command in commands {
             self.check(command, dynamic_offsets)?;
         }
-        let strip = |id: PipelineId| {
-            matches!(self.pipelines.get(id.0), Some(Pipeline::Ready(_, true)))
-        };
+        let strip =
+            |id: PipelineId| matches!(self.pipelines.get(id.0), Some(Pipeline::Ready(_, true)));
         if checks::draws_an_indexed_strip(commands, strip) {
             return Err(DeviceError::BadDescriptor);
         }

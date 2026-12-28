@@ -6,8 +6,9 @@
 //! No wgpu in this file, so it builds and is tested on the host.
 
 use render_device::{
-    texture_usage, CopyTarget, DeviceError, PassCommand, PipelineId, PresentMode, SurfaceDesc,
-    TextureDimension, TextureFormat, TextureViewDesc, TextureViewDimension, TextureWrite,
+    texture_usage, ColorLoad, CopyTarget, DepthLoad, DeviceError, PassCommand, PipelineId,
+    PresentMode, RenderPassDesc, SurfaceDesc, TextureDimension, TextureFormat, TextureViewDesc,
+    TextureViewDimension, TextureWrite,
 };
 
 /// Whether a canvas can be configured as `desc` asks, on a device whose largest texture side is `max_side`: the
@@ -91,7 +92,11 @@ pub(crate) fn buffer_range(whole: u64, offset: u64, size: u64) -> Option<(u64, u
 /// The part of a pass's dynamic offsets that a bind group takes: `count` of them from `first`, of the `len` the
 /// pass was given; `None` when they are not all there. wgpu's web backend slices them, and a slice past the end
 /// panics.
-pub(crate) fn dynamic_offsets(first: u32, count: u32, len: usize) -> Option<core::ops::Range<usize>> {
+pub(crate) fn dynamic_offsets(
+    first: u32,
+    count: u32,
+    len: usize,
+) -> Option<core::ops::Range<usize>> {
     let first = first as usize;
     let end = first.checked_add(count as usize)?;
     (end <= len).then_some(first..end)
@@ -166,6 +171,34 @@ pub(crate) fn texture_region_fits(of: &CopyTarget, write: &TextureWrite) -> bool
         })
 }
 
+/// Whether every clear and viewport of a pass is of finite numbers. On another, the browser throws a `TypeError` as the
+/// call is made (Web IDL's `double` and `float` have no NaN and no infinity), and an exception ends the module instance.
+pub(crate) fn pass_numbers_finite(desc: &RenderPassDesc<'_>, commands: &[PassCommand]) -> bool {
+    let colors = desc.color.iter().all(|target| match target.load {
+        ColorLoad::Clear(to) => to.iter().all(|channel| channel.is_finite()),
+        ColorLoad::Load => true,
+    });
+    let depth = match desc.depth.map(|target| target.load) {
+        Some(DepthLoad::Clear(to)) => to.is_finite(),
+        _ => true,
+    };
+    colors
+        && depth
+        && commands.iter().all(|command| match *command {
+            PassCommand::SetViewport {
+                x,
+                y,
+                width,
+                height,
+                min_depth,
+                max_depth,
+            } => [x, y, width, height, min_depth, max_depth]
+                .iter()
+                .all(|number| number.is_finite()),
+            _ => true,
+        })
+}
+
 /// Whether a pass draws indices with a pipeline `strip` says draws strips. WebGPU refuses it of a pipeline made with
 /// no `stripIndexFormat`, which is every one here: the browser would drop the whole pass's encoder at its finish.
 pub(crate) fn draws_an_indexed_strip(
@@ -213,6 +246,8 @@ pub(crate) fn view_fits(levels: u32, layers: u32, desc: &TextureViewDesc<'_>) ->
 
 #[cfg(test)]
 mod tests {
+    use render_device::{ColorAttachment, DepthAttachment, TextureViewId};
+
     use super::*;
 
     #[test]
@@ -491,11 +526,26 @@ mod tests {
         assert!(texture_region_fits(&volume, &part(1, [0; 3], [8, 4, 2])));
         assert!(!texture_region_fits(&volume, &part(1, [0; 3], [8, 4, 4])));
 
-        assert!(!texture_region_fits(&array, &part(3, [0; 3], [1, 1, 1])), "a level it has not");
-        assert!(!texture_region_fits(&array, &part(1, [0; 3], [16, 8, 1])), "level 0's size");
-        assert!(!texture_region_fits(&array, &part(0, [1, 0, 0], [16, 8, 1])));
-        assert!(!texture_region_fits(&array, &part(0, [0, 0, 4], [16, 8, 1])));
-        assert!(!texture_region_fits(&array, &part(0, [u32::MAX, 0, 0], [2, 1, 1])));
+        assert!(
+            !texture_region_fits(&array, &part(3, [0; 3], [1, 1, 1])),
+            "a level it has not"
+        );
+        assert!(
+            !texture_region_fits(&array, &part(1, [0; 3], [16, 8, 1])),
+            "level 0's size"
+        );
+        assert!(!texture_region_fits(
+            &array,
+            &part(0, [1, 0, 0], [16, 8, 1])
+        ));
+        assert!(!texture_region_fits(
+            &array,
+            &part(0, [0, 0, 4], [16, 8, 1])
+        ));
+        assert!(!texture_region_fits(
+            &array,
+            &part(0, [u32::MAX, 0, 0], [2, 1, 1])
+        ));
     }
 
     #[test]
@@ -507,13 +557,53 @@ mod tests {
             ..array
         };
         assert!(!texture_region_fits(&sampled, &all));
-        assert!(!texture_region_fits(&CopyTarget { samples: 4, ..array }, &all));
+        assert!(!texture_region_fits(
+            &CopyTarget {
+                samples: 4,
+                ..array
+            },
+            &all
+        ));
         let depth = CopyTarget {
             format: TextureFormat::Depth16Unorm,
             ..array
         };
         assert!(texture_region_fits(&depth, &all));
         assert!(!texture_region_fits(&depth, &part(0, [0; 3], [8, 8, 1])));
+    }
+
+    #[test]
+    fn a_pass_s_clears_and_viewports_are_finite_numbers() {
+        let ok = |red: f64, depth: f32, x: f32| {
+            let color = [ColorAttachment {
+                view: TextureViewId(1),
+                load: ColorLoad::Clear([red, 0.0, 0.0, 1.0]),
+                store: true,
+            }];
+            let desc = RenderPassDesc {
+                label: "pass",
+                color: &color,
+                depth: Some(DepthAttachment {
+                    view: TextureViewId(2),
+                    load: DepthLoad::Clear(depth),
+                    store: true,
+                }),
+                timestamp: None,
+            };
+            let viewport = PassCommand::SetViewport {
+                x,
+                y: 0.0,
+                width: 8.0,
+                height: 8.0,
+                min_depth: 0.0,
+                max_depth: 1.0,
+            };
+            pass_numbers_finite(&desc, &[viewport])
+        };
+        assert!(ok(-3.0, 1.0, 0.5));
+        assert!(!ok(f64::NAN, 1.0, 0.5));
+        assert!(!ok(0.0, f32::NAN, 0.5));
+        assert!(!ok(0.0, 1.0, f32::INFINITY));
     }
 
     #[test]

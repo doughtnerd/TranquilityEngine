@@ -133,6 +133,7 @@ rules! {
     AttachmentSize => BadDescriptor, "a pass's attachments have one size";
     AttachmentSamples => BadDescriptor, "a pass's attachments have one sample count";
     AttachmentTwice => BadDescriptor, "a pass's colour attachments and resolve targets are different layers and levels";
+    ClearColor => BadDescriptor, "a colour attachment is cleared to finite numbers (the browser throws on others)";
     ClearDepth => BadDescriptor, "a depth attachment is cleared to a depth from 0 to 1";
     ResolveTarget => BadDescriptor, "a resolve is what resolve_check takes, one for each colour attachment at most";
     PipelineTargets => BadDescriptor, "a pipeline's targets have its pass's formats and samples";
