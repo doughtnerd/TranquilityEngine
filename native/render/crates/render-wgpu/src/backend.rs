@@ -1890,6 +1890,7 @@ impl Device for WgpuDevice {
     }
 
     fn readback_take(&mut self, readback: ReadbackId, out: &mut [u8]) -> DeviceResult<usize> {
+        self.refused.set(None);
         self.readbacks.take(readback, out)
     }
 
@@ -1935,6 +1936,7 @@ impl Device for WgpuDevice {
     }
 
     fn submit(&mut self, encoder: EncoderId) -> DeviceResult<()> {
+        self.refused.set(None);
         let held = self
             .encoders
             .remove(encoder.0)
@@ -1994,6 +1996,7 @@ impl Device for WgpuDevice {
 
     /// The browser's preferred canvas format (`navigator.gpu.getPreferredCanvasFormat()`).
     fn surface_format(&self, surface: SurfaceId) -> DeviceResult<TextureFormat> {
+        self.refused.set(None);
         let held = self.surfaces.get(surface.0).ok_or(DeviceError::BadHandle)?;
         match held.surface.get_capabilities(&self.adapter).formats.first() {
             Some(wgpu::TextureFormat::Bgra8Unorm) => Ok(TextureFormat::Bgra8Unorm),

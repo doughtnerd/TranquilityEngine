@@ -93,9 +93,9 @@
 //!
 //! - **a shader against its pipeline** (CM3, FX18): naga reads and validates a module's text when it is made, as a
 //!   browser compiles it on a device with no optional feature of the language (`shader-f16`, subgroups: [`Caps`] says
-//!   none, so a shader that uses one fails here as on a GPU without it), and a pipeline is refused where a stage's bindings do not match its layouts (the binding
-//!   there and visible to the stage; a uniform buffer, a storage buffer of the same access, a texture of the same
-//!   dimension, sample type and multisampling, a sampler that compares or not; a stated minimum size no smaller than
+//!   none, so a shader that uses one fails here as on a GPU without it), and a pipeline is refused where a stage's
+//!   bindings do not match its layouts (the binding there and visible to the stage; a uniform buffer, a storage buffer
+//!   of the same access, a texture of the same dimension, sample type and multisampling, a sampler that compares or not; a stated minimum size no smaller than
 //!   the variable; a filtering sampler on filterable floats alone), where its vertex inputs do not match the vertex
 //!   buffers' locations and kinds of number, where its stages do not match each other, and where its outputs do not
 //!   match its targets. A layout may hold what no stage uses. A buffer whose layout states no minimum is held to the
@@ -127,6 +127,7 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::any::Any;
+use core::cell::Cell;
 use core::sync::atomic::{AtomicU32, Ordering};
 
 use render_device::groups::SamplerKind;
@@ -572,6 +573,8 @@ pub struct NullDevice {
     /// began.
     destroyed: u32,
     refusals: Vec<Refusal>,
+    /// The rule the last call broke ([`Device::refusal`]); emptied as the next begins ([`Self::begin`]).
+    refused: Cell<Option<Rule>>,
     imported: Vec<(u32, TextureId)>,
     /// The surfaces. A surface's view is a target only while its surface holds it as the frame's: ids are never used
     /// again, so a view of a frame that is over is no live view and no surface's, and a pass naming it is refused
@@ -684,6 +687,7 @@ impl NullDevice {
             used: Vec::new(),
             destroyed: 0,
             refusals: Vec::new(),
+            refused: Cell::new(None),
             imported: Vec::new(),
             surfaces: Vec::new(),
             log: DrawLog::default(),
@@ -906,8 +910,14 @@ impl NullDevice {
         })
     }
 
+    /// Begins a call that may be refused: what the last one was refused for is over.
+    fn begin(&self) {
+        self.refused.set(None);
+    }
+
     /// Logs a refusal and answers its error.
     fn refuse(&mut self, rule: Rule, label: &str, id: u32) -> DeviceError {
+        self.refused.set(Some(rule));
         self.refusals.push(Refusal {
             rule,
             label: String::from(label),
@@ -917,9 +927,10 @@ impl NullDevice {
         rule.error()
     }
 
-    /// Logs what broke a pipeline that will fail, and gives its error in words; `None` for one nothing broke.
+    /// Logs what broke a pipeline that will fail, and gives its error in words. The call that asks for it is taken.
     fn refuse_pipeline(&mut self, label: &str, fault: wgsl::Fault) -> String {
         self.refuse(fault.rule, label, 0);
+        self.begin();
         let says = fault.rule.says();
         let words = if fault.at.is_empty() {
             String::from(says)
@@ -987,7 +998,7 @@ impl Device for NullDevice {
     }
 
     fn refusal(&self) -> Option<&'static str> {
-        self.refusals.last().map(|refusal| refusal.rule.says())
+        self.refused.get().map(Rule::says)
     }
 
     fn poll(&mut self) {
@@ -1041,6 +1052,7 @@ impl Device for NullDevice {
     }
 
     fn buffer_create(&mut self, desc: &BufferDesc<'_>) -> DeviceResult<BufferId> {
+        self.begin();
         // as the real backend: a buffer of no bytes is not one
         must(
             desc.size > 0 && desc.size <= limits::MAX_BUFFER_SIZE,
@@ -1065,6 +1077,7 @@ impl Device for NullDevice {
     }
 
     fn buffer_write(&mut self, buffer: BufferId, offset: u64, data: &[u8]) -> DeviceResult<()> {
+        self.begin();
         self.buffer_write_check(buffer, offset, data.len() as u64)
             .map_err(|rule| self.refuse(rule, "", buffer.0))?;
         if let Ok(at) = self
@@ -1090,6 +1103,7 @@ impl Device for NullDevice {
 
     /// What it was made as is [`NullDevice::texture`].
     fn texture_create(&mut self, desc: &TextureDesc<'_>) -> DeviceResult<TextureId> {
+        self.begin();
         rules::texture_check(desc, &self.caps).map_err(|rule| self.refuse(rule, desc.label, 0))?;
         let texture = TextureId(self.make(MadeKind::Texture, desc.label));
         self.textures.push((texture, Some(TextureRecord::of(desc))));
@@ -1102,6 +1116,7 @@ impl Device for NullDevice {
         write: &TextureWrite,
         data: &[u8],
     ) -> DeviceResult<()> {
+        self.begin();
         must(self.texture_alive(texture), Rule::DeadHandle)
             .and_then(|()| match self.texture(texture) {
                 Some(record) => rules::texture_write_check(write, data.len(), &record),
@@ -1122,6 +1137,7 @@ impl Device for NullDevice {
         texture: TextureId,
         desc: &TextureViewDesc<'_>,
     ) -> DeviceResult<TextureViewId> {
+        self.begin();
         must(self.texture_alive(texture), Rule::DeadHandle)
             .and_then(|()| match self.texture(texture) {
                 Some(record) => rules::view_check(desc, &record),
@@ -1147,6 +1163,7 @@ impl Device for NullDevice {
         _source: &dyn Any,
         desc: Option<&TextureDesc<'_>>,
     ) -> DeviceResult<TextureId> {
+        self.begin();
         let texture = TextureId(self.next_id());
         self.textures.push((texture, desc.map(TextureRecord::of)));
         match self.imported.iter_mut().find(|(s, _)| *s == slot) {
@@ -1178,6 +1195,7 @@ impl Device for NullDevice {
     }
 
     fn sampler_create(&mut self, desc: &SamplerDesc<'_>) -> DeviceResult<SamplerId> {
+        self.begin();
         rules::sampler_check(desc).map_err(|rule| self.refuse(rule, desc.label, 0))?;
         let sampler = SamplerId(self.make(MadeKind::Sampler, desc.label));
         self.samplers.push((sampler, SamplerKind::of(desc)));
@@ -1189,6 +1207,7 @@ impl Device for NullDevice {
     }
 
     fn shader_create(&mut self, desc: &ShaderDesc<'_>) -> DeviceResult<ShaderId> {
+        self.begin();
         let shader = ShaderId(self.make(MadeKind::Shader, desc.label));
         self.shaders.push((shader, wgsl::Module::of(desc.wgsl)));
         Ok(shader)
@@ -1204,6 +1223,7 @@ impl Device for NullDevice {
     ) -> DeviceResult<BindGroupLayoutId> {
         let mut entries = desc.entries.to_vec();
         entries.sort_by_key(|entry| entry.binding);
+        self.begin();
         rules::layout_check(&entries).map_err(|rule| self.refuse(rule, desc.label, 0))?;
         let layout = BindGroupLayoutId(self.make(MadeKind::BindGroupLayout, desc.label));
         self.layouts.push((layout, Layout::of(entries)));
@@ -1215,6 +1235,7 @@ impl Device for NullDevice {
     }
 
     fn bind_group_create(&mut self, desc: &BindGroupDesc<'_>) -> DeviceResult<BindGroupId> {
+        self.begin();
         let made = bind::group(self, desc).map_err(|rule| self.refuse(rule, desc.label, 0))?;
         let group = BindGroupId(self.make(MadeKind::BindGroup, desc.label));
         self.groups.push((group, Arc::new(made)));
@@ -1229,6 +1250,7 @@ impl Device for NullDevice {
         &mut self,
         desc: &RenderPipelineDesc<'_>,
     ) -> DeviceResult<PipelineId> {
+        self.begin();
         let layouts = must(held!(self.shaders, desc.shader).is_some(), Rule::DeadHandle)
             .and_then(|()| self.pipeline_layouts(desc.layouts))
             .map_err(|rule| self.refuse(rule, desc.label, 0))?;
@@ -1294,6 +1316,7 @@ impl Device for NullDevice {
         &mut self,
         desc: &ComputePipelineDesc<'_>,
     ) -> DeviceResult<ComputePipelineId> {
+        self.begin();
         let layouts = must(held!(self.shaders, desc.shader).is_some(), Rule::DeadHandle)
             .and_then(|()| self.pipeline_layouts(desc.layouts))
             .map_err(|rule| self.refuse(rule, desc.label, 0))?;
@@ -1340,6 +1363,7 @@ impl Device for NullDevice {
     }
 
     fn encoder_begin(&mut self, _label: &str) -> DeviceResult<EncoderId> {
+        self.begin();
         let encoder = EncoderId(self.next_id());
         self.open.push((encoder, self.destroyed));
         Ok(encoder)
@@ -1371,6 +1395,7 @@ impl Device for NullDevice {
     /// Checks the copy as WebGPU would ([`TextureCopy::extent`]) where this device knows both textures (an import
     /// without a descriptor is taken as it is), and logs it ([`DrawLog::copies`]).
     fn texture_copy(&mut self, encoder: EncoderId, copy: &TextureCopy) -> DeviceResult<()> {
+        self.begin();
         self.recording(encoder)
             .map_err(|rule| self.refuse(rule, "", encoder.0))?;
         for texture in [copy.source, copy.destination] {
@@ -1408,6 +1433,7 @@ impl Device for NullDevice {
         commands: &[ComputeCommand],
         dynamic_offsets: &[u32],
     ) -> DeviceResult<()> {
+        self.begin();
         let dispatches = self
             .recording(encoder)
             .and_then(|()| pass::compute(self, commands, dynamic_offsets))
@@ -1446,6 +1472,7 @@ impl Device for NullDevice {
     /// Checks the copy as WebGPU would ([`BufferCopy::check`]) and logs it ([`DrawLog::buffer_copies`]); the bytes
     /// move when the encoder is submitted.
     fn buffer_copy(&mut self, encoder: EncoderId, copy: &BufferCopy) -> DeviceResult<()> {
+        self.begin();
         self.recording(encoder)
             .and_then(|()| {
                 let source = self.buffer_shape(copy.source).ok_or(Rule::DeadHandle)?;
@@ -1470,6 +1497,7 @@ impl Device for NullDevice {
         encoder: EncoderId,
         desc: &ReadbackDesc,
     ) -> DeviceResult<ReadbackId> {
+        self.begin();
         self.recording(encoder)
             .and_then(|()| {
                 let source = self.buffer_shape(desc.source).ok_or(Rule::DeadHandle)?;
@@ -1498,6 +1526,7 @@ impl Device for NullDevice {
     }
 
     fn readback_take(&mut self, readback: ReadbackId, out: &mut [u8]) -> DeviceResult<usize> {
+        self.begin();
         let slot = self
             .readbacks
             .slot_of(readback)
@@ -1521,6 +1550,7 @@ impl Device for NullDevice {
     }
 
     fn submit(&mut self, encoder: EncoderId) -> DeviceResult<()> {
+        self.begin();
         let Some(at) = self.open.iter().position(|&(open, _)| open == encoder) else {
             return Err(self.refuse(Rule::ClosedEncoder, "", encoder.0));
         };
@@ -1587,6 +1617,7 @@ impl Device for NullDevice {
     }
 
     fn frame_end(&mut self) -> DeviceResult<()> {
+        self.begin();
         self.log.frames += 1;
         // The frame's slot is resolved now: a pass of it whose encoder runs later writes nothing it reads.
         if let Some((slot, _)) = self.timing.end_frame() {
@@ -1609,6 +1640,7 @@ impl Device for NullDevice {
 
     /// Any `target` is taken: there is nothing behind a surface here.
     fn surface_create(&mut self, _target: &dyn Any) -> DeviceResult<SurfaceId> {
+        self.begin();
         let id = SurfaceId(self.next_id());
         self.surfaces.push(Surface {
             id,
@@ -1619,6 +1651,7 @@ impl Device for NullDevice {
     }
 
     fn surface_format(&self, surface: SurfaceId) -> DeviceResult<TextureFormat> {
+        self.begin();
         if self.surfaces.iter().any(|held| held.id == surface) {
             Ok(TextureFormat::Bgra8Unorm)
         } else {
@@ -1627,6 +1660,7 @@ impl Device for NullDevice {
     }
 
     fn surface_configure(&mut self, surface: SurfaceId, desc: &SurfaceDesc) -> DeviceResult<()> {
+        self.begin();
         let Some(at) = self.surfaces.iter().position(|held| held.id == surface) else {
             return Err(self.refuse(Rule::DeadHandle, "", surface.0));
         };
@@ -1640,6 +1674,7 @@ impl Device for NullDevice {
     }
 
     fn surface_acquire(&mut self, surface: SurfaceId) -> DeviceResult<TextureViewId> {
+        self.begin();
         let at = self
             .surfaces
             .iter()
@@ -1758,6 +1793,7 @@ impl NullDevice {
         commands: &[PassCommand],
         dynamic_offsets: &[u32],
     ) -> DeviceResult<()> {
+        self.begin();
         let draws = self
             .recording(encoder)
             .and_then(|()| pass::attachments(self, desc, resolve))
