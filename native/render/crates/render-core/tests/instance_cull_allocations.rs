@@ -1,8 +1,9 @@
 //! A steady frame of the GPU instance cull allocates nothing (task F25): the frame's plan and its execution, with a
 //! batch the GPU culls claimed for the view (its region, its items, its records and its draws written into what
 //! `reserve` made), the uploads, the kernel's two dispatches, the read-back of its counters and its indirect draws,
-//! touch no heap of the core's. Sampled: one frame after the scene is warm, and one of a frame whose range has no
-//! room (left whole to the mesh kinds, counted).
+//! touch no heap of the core's. Sampled: one frame after the scene is warm, one of a frame of two regions whose
+//! draws each bind their own (task F25b: the groups are the context's cache's, and the frame makes none), and one
+//! of a frame whose range has no room (left whole to the mesh kinds, counted).
 //!
 //! Counted as `kinds_allocations.rs` counts: the test thread's allocations outside the device
 //! (`gbuffer_host::Watched` marks its calls; the null device's log allocates for each pass and draw it records,
@@ -14,13 +15,15 @@ mod kinds_host;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
-use gbuffer_host::{common, BATCH, IN_DEVICE};
+use gbuffer_host::{common, BATCH, IN_DEVICE, MATERIAL};
 use kinds_host::{cube_at, Scene, COLOUR, GEOMETRY};
-use render_abi::tables::{batch_flags, frame_flags};
-use render_abi::{Batch, Capacities};
+use render_abi::tables::{batch_flags, frame_flags, material_flags, material_surface};
+use render_abi::{Batch, Capacities, Material};
 use render_core::instance_cull::LABEL;
 use render_core::passes::kinds::{BuiltIn, Kinds};
 use render_core::Status;
+use render_device::BindingResource;
+use render_null::MadeKind;
 
 thread_local! {
     static ALLOCATIONS: Cell<u64> = const { Cell::new(0) };
@@ -119,6 +122,56 @@ fn a_steady_frame_of_the_gpu_instance_cull_allocates_nothing() {
             .count();
         assert_eq!(indirect, 1, "{label}");
     }
+    assert_eq!(counted, 0);
+}
+
+#[test]
+fn a_steady_frame_whose_draws_bind_a_region_each_allocates_nothing() {
+    // (task F25b) the batch's cube in two halves whose materials differ in the geometry flags: two regions of the
+    // records kept, the second 16 records in, and a draw of each in both scene passes, each with the group of its
+    // region from the context's cache
+    let mut scene = Scene::new();
+    let materials = [
+        scene.host.material(material_surface::OPAQUE, material_flags::CASTS),
+        scene.host.material(material_surface::OPAQUE, material_flags::CASTS),
+    ];
+    let log_rows = scene.host.capacities.log_rows;
+    let column = Material::geometry_flags.index();
+    common::write(&mut scene.host.core, MATERIAL, column, common::row(materials[1]), 1u8, 1, log_rows);
+    let batch = scene.host.two_slot_batch(scene.made.first.1, materials);
+    let flags = batch_flags::LIVE | batch_flags::THIN | batch_flags::GPU_CULLED;
+    common::write(&mut scene.host.core, BATCH, Batch::flags.index(), common::row(batch), flags, 1, log_rows);
+    for i in 0..3 {
+        scene.host.drawable(batch, cube_at([i as f32 * 1.5 - 3.0, 0.0, 4.0], 1.0));
+    }
+    let mut kinds = BuiltIn::default();
+    assert!(kinds.reserve(&scene.host.capacities));
+    scene.end(&mut kinds);
+    let counted = steady(&mut scene, &mut kinds);
+    let log = scene.device.inner.log();
+    assert!(log.computes.iter().any(|compute| compute.label == LABEL), "the kernel ran");
+    for label in [GEOMETRY, COLOUR] {
+        let regions: Vec<(u64, u64)> = log
+            .passes
+            .iter()
+            .filter(|pass| pass.label == label)
+            .flat_map(|pass| pass.draws.iter())
+            .filter(|draw| draw.indirect.is_some())
+            .map(|draw| {
+                let entries = scene.device.inner.bind_group(draw.bind_groups[2]).expect("the instances' group");
+                entries
+                    .iter()
+                    .find_map(|entry| match entry.resource {
+                        BindingResource::Buffer { offset, size, .. } if entry.binding == 0 => Some((offset, size)),
+                        _ => None,
+                    })
+                    .expect("the instance records")
+            })
+            .collect();
+        assert_eq!(regions, [(0, 3 * 144), (16 * 144, 3 * 144)], "{label}");
+    }
+    // the groups were in the cache: the frame made none
+    assert_eq!(log.made_of(MadeKind::BindGroup).count(), 0);
     assert_eq!(counted, 0);
 }
 

@@ -566,6 +566,8 @@ pub fn execute_core_frame_with<D: Device, K: Kinds>(
     }
     context.frame.summary.draw_calls = context.drawn.calls;
     context.frame.summary.triangles = context.drawn.triangles;
+    // F25b: of those calls, the indirect ones, for the diagnostics record (`Diagnostics.indirect_draws`)
+    context.frame.results.drew(context.drawn.indirect_calls);
     first
 }
 
@@ -734,6 +736,9 @@ pub fn run(state: &mut PassesState, frame: &mut FrameContext) {
     frame.passes = PassesOut { draws, triangles };
     frame.summary.draw_calls = draws;
     frame.summary.triangles = triangles;
+    // F25b: no pass has recorded an indirect draw yet; a core frame's passes say how many they did
+    // ([`execute_core_frame_with`]), and a frame whose passes the core does not draw keeps none
+    frame.results.drew(0);
     let micros = frame.now_micros().saturating_sub(started);
     frame.summary.pass_us = u32::try_from(micros).unwrap_or(u32::MAX);
 }
