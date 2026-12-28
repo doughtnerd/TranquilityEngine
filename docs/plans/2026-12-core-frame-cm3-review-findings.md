@@ -331,7 +331,7 @@ static blocks and proxies counts them with no casting light (both asked of it fo
 | K-c | `drawlog.rs`: the `INDIRECT` flag and the clusters' diagnostics are not written. **On the GPU (2026-12-28):** `Graphics.frameStats.clusters`, `clusterTriangles` and `clusterInstances` read 0 on the core's frame at every capture of `clusters3d` (the cut's counters are read back, `ClustersLate::counters`, and nothing publishes them as `Counters` of kind `COUNTERS_KIND_CLUSTERS`, which `FrameStatsWriter` already reads) | open (F12 reads the draw log at the exit: wave 4; the published counters with it) |
 | K-d | What draws plain on purpose: pose parts, lightmapped meshes, static blocks and proxies, `LODGroup` members, a renderer that refuses decals, a surface that is not opaque or cutout | by design; `LODGroup` members and pose parts are D14's and wave 3's survey |
 | K-e | No clusters in a worker (pages and read-backs do not cross) | W12b |
-| K-f | A reader before the pyramid's pass cannot name `pyramid.depth`; the early cull reads a kept copy (`clusters.pyramidBefore`). F25's early readers meet the same limit | wave 3's survey |
+| K-f | A reader before the pyramid's pass cannot name `pyramid.depth`; the early cull reads a kept copy (`clusters.pyramidBefore`). F25's early readers meet the same limit | **settled by S0i (2026-12-28):** the kept copy is the pyramid kind's (`pyramid.before`), present for any reader of `pyramid::views` |
 | K-g | `render-shader/tests/kinds_clusters.rs` did not validate the late kernels | merged (the coordinator: `walk late`, `cut late`) |
 
 **The independent review of the merge** (2026-12-28; a fresh reader, read-only; every row read, not run; `RC/` =

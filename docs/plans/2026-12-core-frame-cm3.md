@@ -319,6 +319,10 @@ smoke spec with a case a kind, on the page and in the worker; both browser proje
   are not traded for memory). **R139:** an occlusion answer a frame late is accepted for plain meshes (no second
   late pass). **R140:** shader registrations, host passes and cluster bytes in the worker are W12b's (the worker
   draws what the page draws). Open until W12b's brief (C5): whether render features run in the worker in CM3.
+  **R141 (S0i's question):** the clusters' shadow counters are words 0 and 1 of `Diagnostics.reserved_kinds`,
+  read by index; they are named when the layout is next revised for another cause (S0i moved no layout: there is
+  no revision 13). **S0i merged 2026-12-28** (`layouts.md` section 18 holds its frozen names and the vertex
+  contract as corrected against the code); C5 goes to W12b part b.
 
 **Wave 1's grants in the coordinator's files (R96), by name:** **C20:** `graph/names.rs` (the local map sizes and
 formats and their tests) and `local_shadows.rs`; nothing in `colour.rs` (no local map is read there until CM4);

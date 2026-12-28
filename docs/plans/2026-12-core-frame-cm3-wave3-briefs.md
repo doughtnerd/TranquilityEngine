@@ -142,12 +142,34 @@ is enough. Q34 (the survey's "Smaller items") is step 1b's, after you, in the te
 **Report first:** the first hour's answer; whether the layout moved; each of the six pieces with the name of the
 test that uses it; every name frozen for the wave, as one list the next briefs can quote.
 
-## Step 1 (drafted 2026-12-28 while S0i ran; final when S0i merges)
+## Step 1 (final: S0i merged 2026-12-28)
 
-**Four tasks, launched together after S0i: the vertex seam, F25, W12b part a, D22.** Their files are disjoint
-after S0i (the survey, section 2). Three build Rust (at most three load-heavy agents at once); D22 is TypeScript
-alone. **Their base and S0i's frozen names are added here by the coordinator when S0i merges**; until then this
-section is a draft and nobody is launched from it.
+**Four tasks, launched together: the vertex seam, F25, W12b part a, D22.** Their files are disjoint after S0i
+(the survey, section 2). Three build Rust (at most three load-heavy agents at once); D22 is TypeScript alone.
+
+- **Base: the commit titled "CM3 wave 3: step 1's briefs final, after S0i".**
+- **S0i's names are frozen** and are in `docs/design/0827-render-core/layouts.md` section 18 ("The third seam"):
+  read it whole before your first edit. It says what S0i built, what each later task does with it, and the vertex
+  contract as corrected against the code. A task that finds a frozen name short says so first in its report and
+  does not change it.
+- **The layout did not move** (`ABI_VERSION` is revision 12's) **and does not move in step 1**; the worker
+  protocol is 12 and does not move again.
+- **What S0i settled for each task:**
+  - *The vertex seam:* the contract is section 18's last part, with three corrections of the survey (`in` stays a
+    pointer; `kind_vertex`, `kind_caster_vertex`, `kind_hashed` and `kind_world` are today's hooks, all replaced
+    at once by the one function; a caster reads `tags.y` alone). **One thing is yours to decide and say:** the
+    entry points that split a range by handedness test the bound instance's matrix before `project`; under a kind
+    the matrix is the kind's.
+  - *F25:* your reader's rule is already in `pyramid::views` (`frame_flags::GPU_CULLING` and a view or geometry
+    pass without `pass_flags::SEEN_ONLY`); the kept pyramid is `pyramid::BEFORE`. You read it as section 18 says
+    a reader does (`GraphState::created`, `lay_out`, last frame's places remembered, a coarsest texel of 0 is
+    never written), and the frame after a frame nobody asked in holds bytes not to believe.
+  - *W12b part a:* each upload is a line of `UPLOAD_BUILT` (`worker/protocol.ts`) turned to true, a branch where
+    the worker applies uploads, and its refusal's case in `WorkerCore.test.ts` replaced by the builder's.
+    `framed.hostRefusals` reaches `Results.hostRefusals`. **`palette` stays unbuilt** (part b, with C5).
+  - *D22:* nothing of S0i's.
+- **R141 (the coordinator, on S0i's question):** the clusters' shadow counters stay words 0 and 1 of
+  `Diagnostics.reserved_kinds`, read by index; naming them waits for a revision made for another cause.
 
 - **Hotspots and their one writer in step 1** (the survey, section 2, as ruled):
   - the four templates (`shaders/{geometry,colour,caster,local_caster}.wgsl`), `render-shader/src/{kind,frame,

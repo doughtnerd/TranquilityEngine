@@ -2135,6 +2135,29 @@ their own entries above.
     mistakes, each within a minute of a probe. A cache key must hold everything its value is made from: the
     judge's reference took a new input (the passes) and its key did not. And a steadiness test accepts a
     steady blank: wait for the thing in the picture, then for steadiness.
+- **Wave 3, S0i merged (2026-12-28): the third seam.** Six pieces, each with a test that uses it; nothing a
+  frame draws changed (every pinned draw log, composed module and planner output as before).
+  - **Its first hour's answer:** a group 1 layout that differs by kind fits the material group cache (the cache
+    keys a group by its layout's id; the scene's and the casters' run memos gained the kind's shape; the layout
+    is chosen by the key's kind, as group 2's is; no key bit).
+  - **The layout did not move:** no revision 13 (`texture_write` gained a last parameter, `layer`; export
+    signatures are not hashed). Worker protocol 12.
+  - **Built:** `registerBuiltinDrawer`; the kept pyramid as the pyramid kind's (`pyramid.before`, made at the
+    head of the frame, filled straight after the pyramid's pass; `pyramid::views` the one list, F25's rule
+    already in it); `CasterSource` with the crowds its first source; array textures (a layer count in the
+    texture table, a write names its layer, a kind states which of a draw's two own slots is an array); the
+    impostors' line; eight uploads named and refused by name until W12b builds them.
+  - **The vertex contract** is written in `layouts.md` section 18 with three corrections of the survey (`in`
+    stays a pointer; the name `kind_vertex` is today's hook, replaced at once with the casters' two; a caster
+    reads `tags.y` alone) and one question left to the vertex seam (the handedness split under a kind).
+  - **Checks on the merged result:** cargo 1,646 passed, 0 failed (259 result lines); Vitest 127 files, 1,450
+    passed; the three compilers clean; node's tests 413 (411 pass, 2 skipped); the file names clean. The wasm
+    rebuilt (2,426,702 bytes; the page module 88,736). Spot-checked: with the GPU cull's rule taken out of
+    `pyramid::views`, two of `pyramid_kept.rs`' four tests fail.
+  - **Ruled:** R141 (the clusters' shadow counters by index, no revision for them alone).
+  - **For a GPU, when one next runs:** `clusters3d`, `crowds3d` and `shadows3d` as in the first pass (0.003,
+    0.065, 0.023 at `scene`), and `render-core-d8b`, `-d8c`, `-w12a`: nothing drawn should change.
+  - **Estimate against actual:** about 6 days estimated; one agent, about two and a half hours.
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.
