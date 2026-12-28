@@ -3,10 +3,12 @@
 //! pass's label and its pipeline's (`NullDevice::draws`, what `RenderDiagnostics.draws` reports).
 
 use render_device::{
-    buffer_usage, texture_usage, AddressMode, BindGroupDesc, BindGroupEntry, BindGroupLayoutDesc,
-    BindingResource, BufferDesc, BufferId, CullMode, Device, FilterMode, FrontFace, PassCommand,
-    RenderPassDesc, RenderPipelineDesc, SamplerDesc, ShaderDesc, TextureDesc, TextureDimension,
-    TextureFormat, TextureViewDesc, Topology,
+    buffer_usage, shader_stage, texture_usage, AddressMode, BindGroupDesc, BindGroupEntry,
+    BindGroupLayoutDesc, BindGroupLayoutEntry, BindingResource, BindingType, BufferDesc, BufferId,
+    ColorAttachment, ColorLoad, ColorTarget, CullMode, Device, FilterMode, FrontFace, PassCommand,
+    RenderPassDesc, RenderPipelineDesc, SamplerBinding, SamplerDesc, ShaderDesc, TextureDesc,
+    TextureDimension, TextureFormat, TextureSampleType, TextureViewDesc, TextureViewDimension,
+    Topology,
 };
 use render_null::{MadeKind, MadeRecord, NullDevice};
 
@@ -36,7 +38,11 @@ fn pipeline_desc(label: &str, shader: render_device::ShaderId) -> RenderPipeline
         cull: CullMode::Back,
         front_face: FrontFace::Cw,
         depth: None,
-        color_targets: &[],
+        color_targets: &[ColorTarget {
+            format: TextureFormat::Rgba8Unorm,
+            blend: None,
+            write_mask: 0xF,
+        }],
         samples: 1,
     }
 }
@@ -85,7 +91,22 @@ fn every_object_made_is_logged_with_its_kind_id_and_label_in_call_order() {
     let layout = device
         .bind_group_layout_create(&BindGroupLayoutDesc {
             label: "post/bloom/layout",
-            entries: &[],
+            entries: &[
+                BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: shader_stage::FRAGMENT,
+                    ty: BindingType::Texture {
+                        sample: TextureSampleType::Float { filterable: true },
+                        dimension: TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                },
+                BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: shader_stage::FRAGMENT,
+                    ty: BindingType::Sampler(SamplerBinding::Filtering),
+                },
+            ],
         })
         .unwrap();
     let group = device
@@ -202,6 +223,14 @@ fn every_draw_reads_back_with_its_pass_and_its_pipeline_label() {
         .render_pipeline_request(&pipeline_desc("geometry/opaque/unlit", shader))
         .unwrap();
     device.poll();
+    let target = device.texture_create(&texture("geometry/target")).unwrap();
+    let color = [ColorAttachment {
+        view: device
+            .texture_view_create(target, &TextureViewDesc::layer("geometry/target", 0))
+            .unwrap(),
+        load: ColorLoad::Clear([0.0; 4]),
+        store: true,
+    }];
     let encoder = device.encoder_begin("geometry").unwrap();
     let draw = |first_instance, instance_count| PassCommand::Draw {
         first_vertex: 0,
@@ -211,7 +240,7 @@ fn every_draw_reads_back_with_its_pass_and_its_pipeline_label() {
     };
     let pass = |label| RenderPassDesc {
         label,
-        color: &[],
+        color: &color,
         depth: None,
         timestamp: None,
     };

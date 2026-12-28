@@ -83,9 +83,18 @@
 //!   `render_device::DYNAMIC_OFFSET_ALIGNMENT`), or a binding's offset plus its size past its buffer's end. The offsets go to the bindings in binding
 //!   order, as WebGPU gives them.
 //!
-//! What it does not: it keeps no texture contents, and no buffer's but those above; it checks no descriptor but a
-//! surface's size, the levels of a texture write or view, the match of a pass's pipelines and targets, and what the
-//! list above names. A surface here always has a frame: nothing makes it lost or outdated.
+//! - **what WebGPU refuses** (CM3, FX11): each call is held to the rules WebGPU validates it by, so that what a browser
+//!   would refuse fails a native test. A rule has a name and a sentence ([`Rule`]), and a refused call logs it with
+//!   what it was about ([`NullDevice::refusals`]). A resource is checked when it is made; a bind group against its
+//!   layout when it is made, and against its pipeline's when it is drawn or dispatched with; a pass whole, before
+//!   anything of it is logged; the bind groups a submit runs, for what was destroyed since they were set. A render or
+//!   compute pipeline asked for with a descriptor WebGPU refuses is made, and `Failed` at the next [`Device::poll`]
+//!   with the rule as its error, as a browser answers. The limits are WebGPU's defaults ([`limits`]).
+//!
+//! What it does not: it keeps no texture contents, and no buffer's but those above. No shader is compiled: only the
+//! locations of its entry points are read from its text, so a module's bindings are not compared with its pipeline's
+//! layouts, nor are the types of what crosses its stages. A
+//! surface here always has a frame: nothing makes it lost or outdated.
 //!
 //! **Surfaces without a canvas.** [`Device::surface_create`] takes any target (`&()`, or the `undefined` the null
 //! build's `present_surface_attach` is given), [`Device::surface_format`] answers `Bgra8Unorm`, and
@@ -96,7 +105,15 @@
 
 extern crate alloc;
 
+mod bind;
+mod pass;
+mod rules;
+mod wgsl;
+
+pub use rules::{limits, Rule};
+
 use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::any::Any;
 use core::sync::atomic::{AtomicU32, Ordering};
@@ -104,18 +121,19 @@ use core::sync::atomic::{AtomicU32, Ordering};
 use render_device::readback::{ReadbackRing, READBACK_SLOTS};
 use render_device::timing::{TimingRing, QUERIES_PER_FRAME, QUERY_BYTES, TIMING_FRAMES};
 use render_device::{
-    buffer_usage, indirect_check, storage_binding_valid, BindGroupDesc, BindGroupEntry,
-    BindGroupId, BindGroupLayoutDesc, BindGroupLayoutId, BindingResource, BindingType, BufferCopy,
-    BufferDesc,
-    BufferId, BufferShape, Caps, ColorLoad, ComputeCommand, ComputePassDesc, ComputePipelineDesc,
-    ComputePipelineId, CopyTarget, CullMode, DepthLoad, DepthState, Device, DeviceError,
-    DeviceResult, EncoderId, FrontFace, IndexFormat, PassCommand, PipelineId, PipelineState,
-    Readback, ReadbackDesc, ReadbackId, ReadbackState, RenderPassDesc, RenderPipelineDesc,
-    SamplerDesc, SamplerId, ShaderDesc, ShaderId, SurfaceDesc, SurfaceId, TextureCopy, TextureDesc,
-    TextureDimension, TextureFormat, TextureId, TextureViewDesc, TextureViewDimension,
-    TextureViewId, TextureWrite, Timestamp, DISPATCH_GROUPS_MOST, DISPATCH_INDIRECT_BYTES,
-    DRAW_INDEXED_INDIRECT_BYTES, DRAW_INDIRECT_BYTES,
+    buffer_usage, texture_usage, BindGroupDesc, BindGroupEntry, BindGroupId, BindGroupLayoutDesc,
+    BindGroupLayoutId, BufferCopy, BufferDesc, BufferId, BufferShape, Caps, ColorLoad,
+    ComputeCommand, ComputePassDesc, ComputePipelineDesc, ComputePipelineId, CopyTarget, CullMode,
+    DepthLoad, DepthState, Device, DeviceError, DeviceResult, EncoderId, FrontFace, IndexFormat,
+    PassCommand, PipelineId, PipelineState, Readback, ReadbackDesc, ReadbackId, ReadbackState,
+    RenderPassDesc, RenderPipelineDesc, SamplerDesc, SamplerId, ShaderDesc, ShaderId, SurfaceDesc,
+    SurfaceId, TextureAspect, TextureCopy, TextureDesc, TextureDimension, TextureFormat, TextureId,
+    TextureViewDesc, TextureViewDimension, TextureViewId, TextureWrite, Timestamp,
 };
+
+use bind::{Group, HeldCompute, HeldPipeline, Layout, SharedLayout, VertexNeed};
+use pass::{Region, Target};
+use rules::{must, Checked, SamplerKind};
 
 /// What a timed pass takes on this device's clock before its draws.
 pub const PASS_NANOS: u64 = 10_000;
@@ -454,6 +472,17 @@ pub struct DrawLog {
     pub presents: Vec<PresentRecord>,
 }
 
+/// One refused call: the rule it broke and what it was about.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Refusal {
+    pub rule: Rule,
+    /// The label of the pass, or of the object that was not made; empty for a call that has none.
+    pub label: String,
+    /// The number of the object the call was about (the buffer written, the texture viewed), or of the encoder of a
+    /// pass; 0 for an object that was not made.
+    pub id: u32,
+}
+
 impl DrawLog {
     /// Draws over every pass.
     pub fn draw_count(&self) -> usize {
@@ -503,22 +532,30 @@ pub struct NullDevice {
     caps: Caps,
     epoch: u32,
     last_id: u32,
-    pipelines: Vec<(PipelineId, PipelineRecord)>,
+    // The live objects of each kind, in the order of their ids: an id is one more than the last made and none is used
+    // again, so a new one goes last and any is found by a binary search ([`held`]).
+    pipelines: Vec<(PipelineId, HeldPipeline)>,
     /// The live buffers, textures (with what each was made as; `None` for one imported without a descriptor) and
-    /// shaders (a shader with whether it has text), views and bind groups.
+    /// shaders (a shader with whether it has text), views, samplers and bind groups.
     buffers: Vec<(BufferId, BufferRecord)>,
     textures: Vec<(TextureId, Option<TextureRecord>)>,
-    shaders: Vec<(ShaderId, bool)>,
+    shaders: Vec<(ShaderId, wgsl::Module)>,
     /// The live bind-group layouts: a pipeline or a bind group naming any other is refused, as a real device refuses
     /// a layout it did not make (one of a device before) or has destroyed.
-    layouts: Vec<BindGroupLayoutId>,
-    /// The live layouts with bindings of dynamic offsets: those bindings, in binding order (the order a
-    /// `SetBindGroup`'s offsets are theirs in).
-    dynamic: Vec<(BindGroupLayoutId, Vec<u32>)>,
-    views: Vec<(TextureViewId, ViewRecord)>,
-    /// The live bind groups, each with its layout and its entries.
-    groups: Vec<(BindGroupId, BindGroupLayoutId, Vec<BindGroupEntry>)>,
-    open: Vec<EncoderId>,
+    layouts: Vec<(BindGroupLayoutId, SharedLayout)>,
+    /// The live views, each with the aspect it shows.
+    views: Vec<(TextureViewId, (ViewRecord, TextureAspect))>,
+    samplers: Vec<(SamplerId, SamplerKind)>,
+    groups: Vec<(BindGroupId, Arc<Group>)>,
+    /// The open encoders, each with how many objects had been destroyed when it began ([`Self::destroyed`]).
+    open: Vec<(EncoderId, u32)>,
+    /// The bind groups the passes of the open encoders set, which their submit asks for: whole, though their ids
+    /// may be gone by then, as WebGPU's groups live as long as commands name them.
+    used: Vec<(EncoderId, Arc<Group>)>,
+    /// Buffers and textures destroyed so far: a submit looks at its groups only when this moved since its encoder
+    /// began.
+    destroyed: u32,
+    refusals: Vec<Refusal>,
     imported: Vec<(u32, TextureId)>,
     /// The surfaces. A surface's view is a target only while its surface holds it as the frame's: ids are never used
     /// again, so a view of a frame that is over is no live view and no surface's, and a pass naming it is refused
@@ -537,7 +574,7 @@ pub struct NullDevice {
     queries: [u64; TIMING_FRAMES * QUERIES_PER_FRAME as usize],
     /// The slots on their way back, with the polls left before they arrive.
     returning: Vec<(usize, u32)>,
-    compute_pipelines: Vec<(ComputePipelineId, ComputePipelineRecord)>,
+    compute_pipelines: Vec<(ComputePipelineId, HeldCompute)>,
     /// The bytes of each live buffer made with `COPY_SRC` (the crate's documentation).
     contents: Vec<(BufferId, Vec<u8>)>,
     /// The copies and readbacks recorded into encoders not yet submitted, in call order: they run at the submit.
@@ -570,6 +607,16 @@ impl Default for NullDevice {
     fn default() -> Self {
         NullDevice::new()
     }
+}
+
+/// What `$list` (a list of live objects, in the order of their ids) holds for `$id`.
+macro_rules! held {
+    ($list:expr, $id:expr) => {{
+        let list = &$list;
+        list.binary_search_by_key(&$id.0, |(id, _)| id.0)
+            .ok()
+            .map(|at| &list[at].1)
+    }};
 }
 
 /// What [`NullDevice::new`] can do: timings, WebGPU's default limits for 2D textures and layers, and filtering of
@@ -614,10 +661,13 @@ impl NullDevice {
             textures: Vec::new(),
             shaders: Vec::new(),
             layouts: Vec::new(),
-            dynamic: Vec::new(),
             views: Vec::new(),
+            samplers: Vec::new(),
             groups: Vec::new(),
             open: Vec::new(),
+            used: Vec::new(),
+            destroyed: 0,
+            refusals: Vec::new(),
             imported: Vec::new(),
             surfaces: Vec::new(),
             log: DrawLog::default(),
@@ -626,58 +676,117 @@ impl NullDevice {
 
     /// What a live view shows; `None` for an id that is no view, and for a view whose texture is gone.
     pub fn view(&self, view: TextureViewId) -> Option<ViewRecord> {
-        self.views
-            .iter()
-            .find(|(id, record)| *id == view && self.texture_alive(record.texture))
-            .map(|&(_, record)| record)
+        self.view_aspect(view).map(|(record, _)| record)
+    }
+
+    /// The same, with the aspect the view shows.
+    fn view_aspect(&self, view: TextureViewId) -> Option<(ViewRecord, TextureAspect)> {
+        held!(self.views, view)
+            .copied()
+            .filter(|(record, _)| self.texture_alive(record.texture))
     }
 
     /// What a live texture was made as; `None` for an id that is no live texture, and for one imported without a
     /// descriptor (this device can't know what it is).
     pub fn texture(&self, texture: TextureId) -> Option<TextureRecord> {
-        self.textures
-            .iter()
-            .find(|(id, _)| *id == texture)
-            .and_then(|&(_, record)| record)
+        held!(self.textures, texture).copied().flatten()
     }
 
     fn texture_alive(&self, texture: TextureId) -> bool {
-        self.textures.iter().any(|&(id, _)| id == texture)
+        held!(self.textures, texture).is_some()
     }
 
-    /// The format and samples a pass's target has: a live view's texture's, or a surface's frame's. `None` where
-    /// this device can't know (an import without a descriptor).
-    fn target_shape(&self, view: TextureViewId) -> Option<(TextureFormat, u32)> {
-        if let Some(record) = self.view(view) {
-            return self
-                .texture(record.texture)
-                .map(|texture| (texture.format, texture.samples));
+    fn texture_is_imported(&self, texture: TextureId) -> bool {
+        self.imported.iter().any(|&(_, held)| held == texture)
+    }
+
+    fn sampler(&self, sampler: SamplerId) -> Option<SamplerKind> {
+        held!(self.samplers, sampler).copied()
+    }
+
+    fn layout(&self, layout: BindGroupLayoutId) -> Option<SharedLayout> {
+        held!(self.layouts, layout).cloned()
+    }
+
+    /// The layouts a pipeline names, or that one of them is dead.
+    fn pipeline_layouts(&self, layouts: &[BindGroupLayoutId]) -> Checked<Vec<SharedLayout>> {
+        layouts
+            .iter()
+            .map(|&layout| self.layout(layout).ok_or(Rule::DeadHandle))
+            .collect()
+    }
+
+    /// What a pass knows of a target: a live view's, or a surface's frame's. `None` where this device can't know (an
+    /// import without a descriptor).
+    fn target(&self, view: TextureViewId) -> Option<Target> {
+        if let Some((record, aspect)) = self.view_aspect(view) {
+            let texture = self.texture(record.texture)?;
+            let flat = texture.dimension == TextureDimension::D2;
+            let one = |count: u32, base: u32, whole: u32| {
+                count == 1 || (count == 0 && base + 1 == whole.max(1))
+            };
+            return Some(Target {
+                format: texture.format,
+                samples: texture.samples,
+                size: [
+                    (texture.width >> record.base_mip).max(1),
+                    (texture.height >> record.base_mip).max(1),
+                ],
+                attaches: texture.usage & texture_usage::RENDER_ATTACHMENT != 0,
+                region: Some(Region {
+                    texture: record.texture,
+                    mip: record.base_mip,
+                    layer: record.base_layer,
+                }),
+                renderable: flat
+                    && aspect == TextureAspect::All
+                    && matches!(
+                        record.dimension,
+                        TextureViewDimension::D2 | TextureViewDimension::D2Array
+                    )
+                    && one(record.mip_count, record.base_mip, texture.mip_levels)
+                    && one(
+                        record.layer_count,
+                        record.base_layer,
+                        texture.depth_or_layers,
+                    ),
+            });
         }
         self.surfaces
             .iter()
             .find(|surface| surface.acquired == Some(view))
             .and_then(|surface| surface.desc)
-            .map(|desc| (desc.format, 1))
+            .map(|desc| Target {
+                format: desc.format,
+                samples: 1,
+                size: [desc.width, desc.height],
+                attaches: true,
+                region: None,
+                renderable: true,
+            })
     }
 
     /// Whether `pipeline` can draw into a pass begun with `desc`, as WebGPU asks: as many colour targets, each of the
     /// same format, a depth target exactly when the pipeline tests depth and of its format, and the same samples. What
     /// this device can't know matches.
     fn pipeline_fits(&self, pipeline: &PipelineRecord, desc: &RenderPassDesc<'_>) -> bool {
-        if pipeline.color_formats.len() != desc.color.len()
-            || pipeline.depth.is_some() != desc.depth.is_some()
-        {
+        // the backend gives a pipeline of no fragment stage no colour targets
+        let formats = match pipeline.fragment_entry {
+            Some(_) => pipeline.color_formats.as_slice(),
+            None => &[],
+        };
+        if formats.len() != desc.color.len() || pipeline.depth.is_some() != desc.depth.is_some() {
             return false;
         }
         let samples = pipeline.samples.max(1);
-        let fits = |view: TextureViewId, format: TextureFormat| match self.target_shape(view) {
-            Some((held, held_samples)) => held == format && held_samples == samples,
-            None => true,
+        let fits = |view: TextureViewId, format: TextureFormat| {
+            self.target(view)
+                .is_none_or(|held| held.format == format && held.samples == samples)
         };
         let colors = desc
             .color
             .iter()
-            .zip(&pipeline.color_formats)
+            .zip(formats)
             .all(|(target, &format)| fits(target.view, format));
         let depth = match (desc.depth, pipeline.depth) {
             (Some(target), Some(state)) => fits(target.view, state.format),
@@ -688,76 +797,38 @@ impl NullDevice {
 
     /// What a pipeline was asked for, and its state.
     pub fn pipeline(&self, pipeline: PipelineId) -> Option<&PipelineRecord> {
-        self.pipelines
-            .iter()
-            .find(|(id, _)| *id == pipeline)
-            .map(|(_, record)| record)
+        self.held_pipeline(pipeline).map(|held| &held.record)
+    }
+
+    fn held_pipeline(&self, pipeline: PipelineId) -> Option<&HeldPipeline> {
+        held!(self.pipelines, pipeline)
+    }
+
+    fn held_compute(&self, pipeline: ComputePipelineId) -> Option<&HeldCompute> {
+        held!(self.compute_pipelines, pipeline)
     }
 
     /// The entries a live bind group was made with.
     pub fn bind_group(&self, group: BindGroupId) -> Option<&[BindGroupEntry]> {
-        self.groups
-            .iter()
-            .find(|(id, _, _)| *id == group)
-            .map(|(_, _, entries)| entries.as_slice())
+        held!(self.groups, group).map(|held| held.entries.as_slice())
     }
 
-    /// Checks the dynamic offsets `given` a `SetBindGroup` of `group` is set with, as WebGPU does: one for each
-    /// binding of its layout with a dynamic offset (in binding order), each a multiple of
-    /// [`DYNAMIC_OFFSET_ALIGNMENT`], and each binding's bytes from its offset inside its buffer. Allocates nothing.
-    fn offsets_check(&self, group: BindGroupId, given: &[u32]) -> DeviceResult<()> {
-        let Some((_, layout, entries)) = self.groups.iter().find(|(id, _, _)| *id == group) else {
-            return Err(DeviceError::BadHandle);
-        };
-        let dynamic = self
-            .dynamic
-            .iter()
-            .find(|(held, _)| held == layout)
-            .map_or(&[][..], |(_, bindings)| bindings.as_slice());
-        if dynamic.len() != given.len() {
-            return Err(DeviceError::BadDescriptor);
-        }
-        for (&binding, &offset) in dynamic.iter().zip(given) {
-            let offset = u64::from(offset);
-            if !offset.is_multiple_of(DYNAMIC_OFFSET_ALIGNMENT) {
-                return Err(DeviceError::BadDescriptor);
-            }
-            let Some(entry) = entries.iter().find(|entry| entry.binding == binding) else {
-                return Err(DeviceError::BadDescriptor);
-            };
-            let BindingResource::Buffer {
-                buffer,
-                offset: start,
-                size,
-            } = entry.resource
-            else {
-                return Err(DeviceError::BadDescriptor);
-            };
-            let whole = self.buffer_shape(buffer).ok_or(DeviceError::BadHandle)?.size;
-            // a size of 0 binds to the buffer's end from the entry's offset
-            let bytes = if size == 0 { whole.saturating_sub(start) } else { size };
-            let end = start
-                .checked_add(offset)
-                .and_then(|from| from.checked_add(bytes));
-            if end.is_none_or(|end| end > whole) {
-                return Err(DeviceError::BadDescriptor);
-            }
-        }
-        Ok(())
+    /// A bind group that can be set: it is alive, and so is every buffer and view it was made with.
+    fn live_group(&self, group: BindGroupId) -> Option<&Group> {
+        held!(self.groups, group)
+            .map(|held| &**held)
+            .filter(|held| held.usable(self))
     }
 
     /// Whether `buffer` is one this device made and has not destroyed.
     pub fn buffer_alive(&self, buffer: BufferId) -> bool {
-        self.buffers.iter().any(|&(id, _)| id == buffer)
+        held!(self.buffers, buffer).is_some()
     }
 
     /// What a live buffer was made as (D1b: a frame graph's buffer is checked against what its passes declared);
     /// `None` for an id that is no live buffer.
     pub fn buffer(&self, buffer: BufferId) -> Option<BufferRecord> {
-        self.buffers
-            .iter()
-            .find(|&&(id, _)| id == buffer)
-            .map(|&(_, record)| record)
+        held!(self.buffers, buffer).copied()
     }
 
     /// What a copy, an indirect call or a readback checks of a live buffer.
@@ -771,18 +842,12 @@ impl NullDevice {
     /// The bytes of a live buffer made with `COPY_SRC` (the crate's documentation says what they hold); `None` for
     /// any other buffer, whose bytes this device does not keep.
     pub fn buffer_bytes(&self, buffer: BufferId) -> Option<&[u8]> {
-        self.contents
-            .iter()
-            .find(|(id, _)| *id == buffer)
-            .map(|(_, bytes)| bytes.as_slice())
+        held!(self.contents, buffer).map(Vec::as_slice)
     }
 
     /// What a compute pipeline was asked for, and its state.
     pub fn compute_pipeline(&self, pipeline: ComputePipelineId) -> Option<&ComputePipelineRecord> {
-        self.compute_pipelines
-            .iter()
-            .find(|(id, _)| *id == pipeline)
-            .map(|(_, record)| record)
+        self.held_compute(pipeline).map(|held| &held.record)
     }
 
     /// Whether a pass can draw into `view`: a surface's view of the frame under way, or a live view of a live
@@ -795,19 +860,15 @@ impl NullDevice {
                 .any(|surface| surface.acquired == Some(view))
     }
 
-    /// Whether a bind group can be set: it is alive, and so is every view it was made with.
-    fn group_usable(&self, group: BindGroupId) -> bool {
-        self.bind_group(group).is_some_and(|entries| {
-            entries.iter().all(|entry| match entry.resource {
-                BindingResource::TextureView(view) => self.view(view).is_some(),
-                _ => true,
-            })
-        })
-    }
-
     /// What has been recorded so far.
     pub fn log(&self) -> &DrawLog {
         &self.log
+    }
+
+    /// Every call refused so far, in call order: what a browser writes to its console. A [`DeviceError`] says that a
+    /// call was refused; this says by which rule. [`Self::take_log`] leaves them.
+    pub fn refusals(&self) -> &[Refusal] {
+        &self.refusals
     }
 
     /// Hands the log over and starts an empty one (a test reads one frame at a time).
@@ -829,6 +890,33 @@ impl NullDevice {
         })
     }
 
+    /// Logs a refusal and answers its error.
+    fn refuse(&mut self, rule: Rule, label: &str, id: u32) -> DeviceError {
+        self.refusals.push(Refusal {
+            rule,
+            label: String::from(label),
+            id,
+        });
+        rule.error()
+    }
+
+    /// Whether `encoder` is open.
+    fn recording(&self, encoder: EncoderId) -> Checked {
+        must(
+            self.open.iter().any(|&(open, _)| open == encoder),
+            Rule::ClosedEncoder,
+        )
+    }
+
+    /// Keeps the bind groups a recorded pass set, for its encoder's submit.
+    fn keep_groups(&mut self, encoder: EncoderId, groups: impl Iterator<Item = BindGroupId>) {
+        for group in groups {
+            if let Some(held) = held!(self.groups, group) {
+                self.used.push((encoder, Arc::clone(held)));
+            }
+        }
+    }
+
     fn next_id(&mut self) -> u32 {
         self.last_id += 1;
         self.last_id
@@ -844,225 +932,6 @@ impl NullDevice {
         });
         id
     }
-}
-
-/// Runs `commands` as a pass would on `device` and returns its draws, or the reason the pass is refused.
-fn record(
-    device: &NullDevice,
-    desc: &RenderPassDesc<'_>,
-    commands: &[PassCommand],
-    dynamic_offsets: &[u32],
-) -> DeviceResult<Vec<DrawRecord>> {
-    let mut state = DrawRecord::default();
-    let mut draws = Vec::new();
-    for command in commands {
-        match *command {
-            PassCommand::SetPipeline(pipeline) => {
-                let record = device
-                    .pipeline(pipeline)
-                    .filter(|record| record.state == PipelineState::Ready)
-                    .ok_or(DeviceError::BadHandle)?;
-                if !device.pipeline_fits(record, desc) {
-                    return Err(DeviceError::BadDescriptor);
-                }
-                state.pipeline = pipeline;
-            }
-            PassCommand::SetBindGroup {
-                index,
-                group,
-                offset_first,
-                offset_count,
-            } => {
-                if !device.group_usable(group) {
-                    return Err(DeviceError::BadHandle);
-                }
-                let given = (offset_first as usize)
-                    .checked_add(offset_count as usize)
-                    .and_then(|end| dynamic_offsets.get(offset_first as usize..end))
-                    .ok_or(DeviceError::BadDescriptor)?;
-                device.offsets_check(group, given)?;
-                *state
-                    .bind_groups
-                    .get_mut(index as usize)
-                    .ok_or(DeviceError::BadDescriptor)? = group;
-            }
-            PassCommand::SetVertexBuffer { slot, buffer, .. } => {
-                if !device.buffer_alive(buffer) {
-                    return Err(DeviceError::BadHandle);
-                }
-                *state
-                    .vertex_buffers
-                    .get_mut(slot as usize)
-                    .ok_or(DeviceError::BadDescriptor)? = buffer;
-            }
-            PassCommand::SetIndexBuffer { buffer, format, .. } => {
-                if !device.buffer_alive(buffer) {
-                    return Err(DeviceError::BadHandle);
-                }
-                state.index_buffer = buffer;
-                state.index_format = Some(format);
-            }
-            PassCommand::SetViewport {
-                x,
-                y,
-                width,
-                height,
-                min_depth,
-                max_depth,
-            } => state.viewport = Some([x, y, width, height, min_depth, max_depth]),
-            PassCommand::SetScissor {
-                x,
-                y,
-                width,
-                height,
-            } => state.scissor = Some([x, y, width, height]),
-            PassCommand::Draw {
-                first_vertex,
-                vertex_count,
-                first_instance,
-                instance_count,
-            } => {
-                if state.pipeline.is_null() {
-                    return Err(DeviceError::BadHandle);
-                }
-                draws.push(DrawRecord {
-                    index_buffer: BufferId::NULL,
-                    index_format: None,
-                    first: first_vertex,
-                    count: vertex_count,
-                    base_vertex: 0,
-                    first_instance,
-                    instance_count,
-                    ..state
-                });
-            }
-            PassCommand::DrawIndexed {
-                first_index,
-                index_count,
-                base_vertex,
-                first_instance,
-                instance_count,
-            } => {
-                if state.pipeline.is_null() || state.index_buffer.is_null() {
-                    return Err(DeviceError::BadHandle);
-                }
-                draws.push(DrawRecord {
-                    first: first_index,
-                    count: index_count,
-                    base_vertex,
-                    first_instance,
-                    instance_count,
-                    ..state
-                });
-            }
-            PassCommand::DrawIndirect { buffer, offset } => {
-                if state.pipeline.is_null() {
-                    return Err(DeviceError::BadHandle);
-                }
-                let shape = device
-                    .buffer_shape(buffer)
-                    .ok_or(DeviceError::BadHandle)?;
-                indirect_check(&shape, offset, DRAW_INDIRECT_BYTES)?;
-                draws.push(DrawRecord {
-                    index_buffer: BufferId::NULL,
-                    index_format: None,
-                    indirect: Some((buffer, offset)),
-                    ..state
-                });
-            }
-            PassCommand::DrawIndexedIndirect { buffer, offset } => {
-                if state.pipeline.is_null() || state.index_buffer.is_null() {
-                    return Err(DeviceError::BadHandle);
-                }
-                let shape = device
-                    .buffer_shape(buffer)
-                    .ok_or(DeviceError::BadHandle)?;
-                indirect_check(&shape, offset, DRAW_INDEXED_INDIRECT_BYTES)?;
-                draws.push(DrawRecord {
-                    indirect: Some((buffer, offset)),
-                    ..state
-                });
-            }
-        }
-    }
-    Ok(draws)
-}
-
-/// Runs `commands` as a compute pass would on `device` and returns its dispatches, or the reason the pass is
-/// refused.
-fn record_compute(
-    device: &NullDevice,
-    commands: &[ComputeCommand],
-    dynamic_offsets: &[u32],
-) -> DeviceResult<Vec<DispatchRecord>> {
-    let mut state = DispatchRecord::default();
-    let mut dispatches = Vec::new();
-    for command in commands {
-        match *command {
-            ComputeCommand::SetPipeline(pipeline) => {
-                device
-                    .compute_pipeline(pipeline)
-                    .filter(|record| record.state == PipelineState::Ready)
-                    .ok_or(DeviceError::BadHandle)?;
-                state.pipeline = pipeline;
-            }
-            ComputeCommand::SetBindGroup {
-                index,
-                group,
-                offset_first,
-                offset_count,
-            } => {
-                if !device.group_usable(group) {
-                    return Err(DeviceError::BadHandle);
-                }
-                // the offsets it names are inside the pass's slice (a backend slices it there)
-                let given = (offset_first as usize)
-                    .checked_add(offset_count as usize)
-                    .and_then(|end| dynamic_offsets.get(offset_first as usize..end))
-                    .ok_or(DeviceError::BadDescriptor)?;
-                device.offsets_check(group, given)?;
-                *state
-                    .bind_groups
-                    .get_mut(index as usize)
-                    .ok_or(DeviceError::BadDescriptor)? = group;
-                if index == 0 {
-                    state.offsets = [0; SLOTS];
-                    for (kept, &offset) in state.offsets.iter_mut().zip(given) {
-                        *kept = offset;
-                    }
-                    state.offset_count = offset_count;
-                }
-            }
-            ComputeCommand::Dispatch { x, y, z } => {
-                if state.pipeline.is_null() {
-                    return Err(DeviceError::BadHandle);
-                }
-                if [x, y, z].iter().any(|&count| count > DISPATCH_GROUPS_MOST) {
-                    return Err(DeviceError::BadDescriptor);
-                }
-                dispatches.push(DispatchRecord {
-                    groups: [x, y, z],
-                    indirect: None,
-                    ..state
-                });
-            }
-            ComputeCommand::DispatchIndirect { buffer, offset } => {
-                if state.pipeline.is_null() {
-                    return Err(DeviceError::BadHandle);
-                }
-                let shape = device
-                    .buffer_shape(buffer)
-                    .ok_or(DeviceError::BadHandle)?;
-                indirect_check(&shape, offset, DISPATCH_INDIRECT_BYTES)?;
-                dispatches.push(DispatchRecord {
-                    groups: [0; 3],
-                    indirect: Some((buffer, offset)),
-                    ..state
-                });
-            }
-        }
-    }
-    Ok(dispatches)
 }
 
 impl Device for NullDevice {
@@ -1108,25 +977,23 @@ impl Device for NullDevice {
             }
         }
         let shaders = &self.shaders;
-        for (_, record) in &mut self.compute_pipelines {
+        for (_, held) in &mut self.compute_pipelines {
+            let record = &mut held.record;
             if record.state == PipelineState::Pending {
-                let compiles = shaders
-                    .iter()
-                    .any(|&(id, has_text)| id == record.shader && has_text);
-                record.state = if compiles {
+                let compiles = held!(*shaders, record.shader).is_some_and(|held| held.has_text);
+                record.state = if compiles && held.broken.is_none() {
                     PipelineState::Ready
                 } else {
                     PipelineState::Failed
                 };
             }
         }
-        for (_, record) in &mut self.pipelines {
+        for (_, held) in &mut self.pipelines {
+            let record = &mut held.record;
             if record.state == PipelineState::Pending {
                 // A module with no text does not compile, and what is made of it fails.
-                let compiles = shaders
-                    .iter()
-                    .any(|&(id, has_text)| id == record.shader && has_text);
-                record.state = if compiles {
+                let compiles = held!(*shaders, record.shader).is_some_and(|held| held.has_text);
+                record.state = if compiles && held.broken.is_none() {
                     PipelineState::Ready
                 } else {
                     PipelineState::Failed
@@ -1137,9 +1004,12 @@ impl Device for NullDevice {
 
     fn buffer_create(&mut self, desc: &BufferDesc<'_>) -> DeviceResult<BufferId> {
         // as the real backend: a buffer of no bytes is not one
-        if desc.size == 0 {
-            return Err(DeviceError::BadDescriptor);
-        }
+        must(
+            desc.size > 0 && desc.size <= limits::MAX_BUFFER_SIZE,
+            Rule::BufferSize,
+        )
+        .and_then(|()| must(desc.usage != 0, Rule::BufferUsage))
+        .map_err(|rule| self.refuse(rule, desc.label, 0))?;
         let buffer = BufferId(self.make(MadeKind::Buffer, desc.label));
         self.buffers.push((
             buffer,
@@ -1157,16 +1027,13 @@ impl Device for NullDevice {
     }
 
     fn buffer_write(&mut self, buffer: BufferId, offset: u64, data: &[u8]) -> DeviceResult<()> {
-        if !self.buffer_alive(buffer) {
-            return Err(DeviceError::BadHandle);
-        }
-        if let Some((_, bytes)) = self.contents.iter_mut().find(|(id, _)| *id == buffer) {
-            // As WebGPU: a write past the buffer's end is refused whole.
-            let end = (offset as usize)
-                .checked_add(data.len())
-                .filter(|&end| end <= bytes.len())
-                .ok_or(DeviceError::BadDescriptor)?;
-            bytes[offset as usize..end].copy_from_slice(data);
+        self.buffer_write_check(buffer, offset, data.len() as u64)
+            .map_err(|rule| self.refuse(rule, "", buffer.0))?;
+        if let Ok(at) = self
+            .contents
+            .binary_search_by_key(&buffer.0, |(id, _)| id.0)
+        {
+            self.contents[at].1[offset as usize..][..data.len()].copy_from_slice(data);
         }
         self.log.writes.push(WriteRecord {
             buffer,
@@ -1179,60 +1046,30 @@ impl Device for NullDevice {
     fn buffer_destroy(&mut self, buffer: BufferId) {
         self.buffers.retain(|&(held, _)| held != buffer);
         self.contents.retain(|(held, _)| *held != buffer);
+        self.destroyed = self.destroyed.wrapping_add(1);
         self.readbacks.source_destroyed(buffer);
     }
 
-    /// Any format is made; what it was made as is [`NullDevice::texture`].
+    /// What it was made as is [`NullDevice::texture`].
     fn texture_create(&mut self, desc: &TextureDesc<'_>) -> DeviceResult<TextureId> {
+        rules::texture_check(desc, &self.caps).map_err(|rule| self.refuse(rule, desc.label, 0))?;
         let texture = TextureId(self.make(MadeKind::Texture, desc.label));
         self.textures.push((texture, Some(TextureRecord::of(desc))));
         Ok(texture)
     }
 
-    /// Refused, as WebGPU refuses it, for a level the texture has not, a region past the level's size, or fewer bytes
-    /// than the region needs (for the 4-byte and 1-byte formats; other formats' lengths are not checked).
     fn texture_write(
         &mut self,
         texture: TextureId,
         write: &TextureWrite,
         data: &[u8],
     ) -> DeviceResult<()> {
-        if !self.texture_alive(texture) {
-            return Err(DeviceError::BadHandle);
-        }
-        if let Some(record) = self.texture(texture) {
-            let level = |side: u32| (side >> write.mip).max(1);
-            let fits = |origin: u32, size: u32, side: u32| {
-                origin.checked_add(size).is_some_and(|end| end <= side)
-            };
-            if write.mip >= record.mip_levels.max(1)
-                || !fits(write.origin[0], write.size[0], level(record.width))
-                || !fits(write.origin[1], write.size[1], level(record.height))
-                || !fits(
-                    write.origin[2],
-                    write.size[2],
-                    record.depth_or_layers.max(1),
-                )
-            {
-                return Err(DeviceError::BadDescriptor);
-            }
-            let texel = match record.format {
-                TextureFormat::R8Unorm => Some(1u64),
-                TextureFormat::Rgba8Unorm
-                | TextureFormat::Rgba8UnormSrgb
-                | TextureFormat::Bgra8Unorm
-                | TextureFormat::Bgra8UnormSrgb => Some(4),
-                _ => None,
-            };
-            let [width, height, depth] = write.size.map(u64::from);
-            if let (Some(texel), true) = (texel, width * height * depth != 0) {
-                let row = u64::from(write.bytes_per_row).max(width * texel);
-                let image = u64::from(write.rows_per_image).max(height) * row;
-                if (data.len() as u64) < (depth - 1) * image + (height - 1) * row + width * texel {
-                    return Err(DeviceError::BadDescriptor);
-                }
-            }
-        }
+        must(self.texture_alive(texture), Rule::DeadHandle)
+            .and_then(|()| match self.texture(texture) {
+                Some(record) => rules::texture_write_check(write, data.len(), &record),
+                None => Ok(()),
+            })
+            .map_err(|rule| self.refuse(rule, "", texture.0))?;
         self.log.texture_writes.push(TextureWriteRecord {
             texture,
             mip: write.mip,
@@ -1242,68 +1079,27 @@ impl Device for NullDevice {
         Ok(())
     }
 
-    /// Refused for levels or layers past the texture's (when this device knows them), and for a cube view whose
-    /// layers are not six (a cube array's, a multiple of six).
     fn texture_view_create(
         &mut self,
         texture: TextureId,
         desc: &TextureViewDesc<'_>,
     ) -> DeviceResult<TextureViewId> {
-        if !self.texture_alive(texture) {
-            return Err(DeviceError::BadHandle);
-        }
-        if let Some(record) = self.texture(texture) {
-            let levels = record.mip_levels.max(1);
-            let count = if desc.mip_count == 0 {
-                levels.saturating_sub(desc.base_mip)
-            } else {
-                desc.mip_count
-            };
-            if count == 0
-                || desc
-                    .base_mip
-                    .checked_add(count)
-                    .is_none_or(|end| end > levels)
-            {
-                return Err(DeviceError::BadDescriptor);
-            }
-            let layers = match record.dimension {
-                TextureDimension::D2 => record.depth_or_layers.max(1),
-                TextureDimension::D3 => 1,
-            };
-            let shown = if desc.layer_count == 0 {
-                layers.saturating_sub(desc.base_layer)
-            } else {
-                desc.layer_count
-            };
-            let cube_fits = match desc.dimension {
-                TextureViewDimension::Cube => shown == 6,
-                TextureViewDimension::CubeArray => shown % 6 == 0,
-                TextureViewDimension::D2 => shown == 1,
-                TextureViewDimension::D2Array | TextureViewDimension::D3 => true,
-            };
-            if shown == 0
-                || !cube_fits
-                || desc
-                    .base_layer
-                    .checked_add(shown)
-                    .is_none_or(|end| end > layers)
-            {
-                return Err(DeviceError::BadDescriptor);
-            }
-        }
+        must(self.texture_alive(texture), Rule::DeadHandle)
+            .and_then(|()| match self.texture(texture) {
+                Some(record) => rules::view_check(desc, &record),
+                None => Ok(()),
+            })
+            .map_err(|rule| self.refuse(rule, desc.label, texture.0))?;
         let view = TextureViewId(self.make(MadeKind::View, desc.label));
-        self.views.push((
-            view,
-            ViewRecord {
-                texture,
-                dimension: desc.dimension,
-                base_layer: desc.base_layer,
-                layer_count: desc.layer_count,
-                base_mip: desc.base_mip,
-                mip_count: desc.mip_count,
-            },
-        ));
+        let record = ViewRecord {
+            texture,
+            dimension: desc.dimension,
+            base_layer: desc.base_layer,
+            layer_count: desc.layer_count,
+            base_mip: desc.base_mip,
+            mip_count: desc.mip_count,
+        };
+        self.views.push((view, (record, desc.aspect)));
         Ok(view)
     }
 
@@ -1340,17 +1136,23 @@ impl Device for NullDevice {
     fn texture_destroy(&mut self, texture: TextureId) {
         self.textures.retain(|&(held, _)| held != texture);
         self.imported.retain(|&(_, held)| held != texture);
+        self.destroyed = self.destroyed.wrapping_add(1);
     }
 
     fn sampler_create(&mut self, desc: &SamplerDesc<'_>) -> DeviceResult<SamplerId> {
-        Ok(SamplerId(self.make(MadeKind::Sampler, desc.label)))
+        rules::sampler_check(desc).map_err(|rule| self.refuse(rule, desc.label, 0))?;
+        let sampler = SamplerId(self.make(MadeKind::Sampler, desc.label));
+        self.samplers.push((sampler, SamplerKind::of(desc)));
+        Ok(sampler)
     }
 
-    fn sampler_destroy(&mut self, _sampler: SamplerId) {}
+    fn sampler_destroy(&mut self, sampler: SamplerId) {
+        self.samplers.retain(|&(held, _)| held != sampler);
+    }
 
     fn shader_create(&mut self, desc: &ShaderDesc<'_>) -> DeviceResult<ShaderId> {
         let shader = ShaderId(self.make(MadeKind::Shader, desc.label));
-        self.shaders.push((shader, !desc.wgsl.trim().is_empty()));
+        self.shaders.push((shader, wgsl::Module::of(desc.wgsl)));
         Ok(shader)
     }
 
@@ -1362,84 +1164,54 @@ impl Device for NullDevice {
         &mut self,
         desc: &BindGroupLayoutDesc<'_>,
     ) -> DeviceResult<BindGroupLayoutId> {
-        // As WebGPU: a read-write storage buffer is not seen from the vertex stage.
-        if !desc
-            .entries
-            .iter()
-            .all(|entry| storage_binding_valid(&entry.ty, entry.visibility))
-        {
-            return Err(DeviceError::BadDescriptor);
-        }
+        let mut entries = desc.entries.to_vec();
+        entries.sort_by_key(|entry| entry.binding);
+        rules::layout_check(&entries).map_err(|rule| self.refuse(rule, desc.label, 0))?;
         let layout = BindGroupLayoutId(self.make(MadeKind::BindGroupLayout, desc.label));
-        self.layouts.push(layout);
-        let mut dynamic: Vec<u32> = desc
-            .entries
-            .iter()
-            .filter(|entry| {
-                matches!(
-                    entry.ty,
-                    BindingType::UniformBuffer {
-                        dynamic_offset: true,
-                        ..
-                    } | BindingType::StorageBuffer {
-                        dynamic_offset: true,
-                        ..
-                    }
-                )
-            })
-            .map(|entry| entry.binding)
-            .collect();
-        if !dynamic.is_empty() {
-            dynamic.sort_unstable();
-            self.dynamic.push((layout, dynamic));
-        }
+        self.layouts.push((layout, Layout::of(entries)));
         Ok(layout)
     }
 
     fn bind_group_layout_destroy(&mut self, layout: BindGroupLayoutId) {
-        self.layouts.retain(|&held| held != layout);
-        self.dynamic.retain(|(held, _)| *held != layout);
+        self.layouts.retain(|(held, _)| *held != layout);
     }
 
     fn bind_group_create(&mut self, desc: &BindGroupDesc<'_>) -> DeviceResult<BindGroupId> {
-        if !self.layouts.contains(&desc.layout) {
-            return Err(DeviceError::BadHandle);
-        }
-        for entry in desc.entries {
-            let alive = match entry.resource {
-                BindingResource::Buffer { buffer, .. } => self.buffer_alive(buffer),
-                BindingResource::TextureView(view) => self.view(view).is_some(),
-                BindingResource::Sampler(sampler) => !sampler.is_null(),
-            };
-            if !alive {
-                return Err(DeviceError::BadHandle);
-            }
-        }
+        let made = bind::group(self, desc).map_err(|rule| self.refuse(rule, desc.label, 0))?;
         let group = BindGroupId(self.make(MadeKind::BindGroup, desc.label));
-        self.groups.push((group, desc.layout, desc.entries.to_vec()));
+        self.groups.push((group, Arc::new(made)));
         Ok(group)
     }
 
     fn bind_group_destroy(&mut self, group: BindGroupId) {
-        self.groups.retain(|(held, _, _)| *held != group);
+        self.groups.retain(|(held, _)| *held != group);
     }
 
     fn render_pipeline_request(
         &mut self,
         desc: &RenderPipelineDesc<'_>,
     ) -> DeviceResult<PipelineId> {
-        if !self.shaders.iter().any(|&(held, _)| held == desc.shader)
-            || !desc
-                .layouts
-                .iter()
-                .all(|layout| self.layouts.contains(layout))
-        {
-            return Err(DeviceError::BadHandle);
+        let layouts = must(held!(self.shaders, desc.shader).is_some(), Rule::DeadHandle)
+            .and_then(|()| self.pipeline_layouts(desc.layouts))
+            .map_err(|rule| self.refuse(rule, desc.label, 0))?;
+        let entries = layouts.iter().flat_map(|layout| &layout.entries);
+        let broken = rules::layouts_check(layouts.len(), entries)
+            .and_then(|()| rules::pipeline_check(desc))
+            .and_then(|()| match held!(self.shaders, desc.shader) {
+                Some(module) => module.render_check(desc),
+                None => Ok(()),
+            })
+            .err();
+        if let Some(rule) = broken {
+            self.refuse(rule, desc.label, 0);
         }
         let pipeline = PipelineId(self.make(MadeKind::Pipeline, desc.label));
-        self.pipelines.push((
-            pipeline,
-            PipelineRecord {
+        let held = HeldPipeline {
+            layouts,
+            vertex: desc.vertex_buffers.iter().map(VertexNeed::of).collect(),
+            strip: bind::is_strip(desc.topology),
+            broken,
+            record: PipelineRecord {
                 label: String::from(desc.label),
                 shader: desc.shader,
                 vertex_entry: String::from(desc.vertex_entry),
@@ -1459,7 +1231,8 @@ impl Device for NullDevice {
                 samples: desc.samples,
                 state: PipelineState::Pending,
             },
-        ));
+        };
+        self.pipelines.push((pipeline, held));
         Ok(pipeline)
     }
 
@@ -1469,12 +1242,9 @@ impl Device for NullDevice {
     }
 
     fn pipeline_error(&self, pipeline: PipelineId) -> Option<&str> {
-        match self.pipeline(pipeline) {
-            Some(record) if record.state == PipelineState::Failed => {
-                Some("the shader module has no text")
-            }
-            _ => None,
-        }
+        self.held_pipeline(pipeline)
+            .filter(|held| held.record.state == PipelineState::Failed)
+            .map(|held| failure(held.broken))
     }
 
     fn render_pipeline_destroy(&mut self, pipeline: PipelineId) {
@@ -1485,25 +1255,32 @@ impl Device for NullDevice {
         &mut self,
         desc: &ComputePipelineDesc<'_>,
     ) -> DeviceResult<ComputePipelineId> {
-        if !self.shaders.iter().any(|&(held, _)| held == desc.shader)
-            || !desc
-                .layouts
-                .iter()
-                .all(|layout| self.layouts.contains(layout))
-        {
-            return Err(DeviceError::BadHandle);
+        let layouts = must(held!(self.shaders, desc.shader).is_some(), Rule::DeadHandle)
+            .and_then(|()| self.pipeline_layouts(desc.layouts))
+            .map_err(|rule| self.refuse(rule, desc.label, 0))?;
+        let entries = layouts.iter().flat_map(|layout| &layout.entries);
+        let broken = rules::layouts_check(layouts.len(), entries)
+            .and_then(|()| match held!(self.shaders, desc.shader) {
+                Some(module) => module.compute_check(desc.entry),
+                None => Ok(()),
+            })
+            .err();
+        if let Some(rule) = broken {
+            self.refuse(rule, desc.label, 0);
         }
         let pipeline = ComputePipelineId(self.make(MadeKind::ComputePipeline, desc.label));
-        self.compute_pipelines.push((
-            pipeline,
-            ComputePipelineRecord {
+        let held = HeldCompute {
+            layouts,
+            broken,
+            record: ComputePipelineRecord {
                 label: String::from(desc.label),
                 shader: desc.shader,
                 entry: String::from(desc.entry),
                 layouts: desc.layouts.to_vec(),
                 state: PipelineState::Pending,
             },
-        ));
+        };
+        self.compute_pipelines.push((pipeline, held));
         Ok(pipeline)
     }
 
@@ -1513,12 +1290,9 @@ impl Device for NullDevice {
     }
 
     fn compute_pipeline_error(&self, pipeline: ComputePipelineId) -> Option<&str> {
-        match self.compute_pipeline(pipeline) {
-            Some(record) if record.state == PipelineState::Failed => {
-                Some("the shader module has no text")
-            }
-            _ => None,
-        }
+        self.held_compute(pipeline)
+            .filter(|held| held.record.state == PipelineState::Failed)
+            .map(|held| failure(held.broken))
     }
 
     fn compute_pipeline_destroy(&mut self, pipeline: ComputePipelineId) {
@@ -1527,7 +1301,7 @@ impl Device for NullDevice {
 
     fn encoder_begin(&mut self, _label: &str) -> DeviceResult<EncoderId> {
         let encoder = EncoderId(self.next_id());
-        self.open.push(encoder);
+        self.open.push((encoder, self.destroyed));
         Ok(encoder)
     }
 
@@ -1557,18 +1331,20 @@ impl Device for NullDevice {
     /// Checks the copy as WebGPU would ([`TextureCopy::extent`]) where this device knows both textures (an import
     /// without a descriptor is taken as it is), and logs it ([`DrawLog::copies`]).
     fn texture_copy(&mut self, encoder: EncoderId, copy: &TextureCopy) -> DeviceResult<()> {
-        if !self.open.contains(&encoder)
-            || !self.texture_alive(copy.source)
-            || !self.texture_alive(copy.destination)
-        {
-            return Err(DeviceError::BadHandle);
+        self.recording(encoder)
+            .map_err(|rule| self.refuse(rule, "", encoder.0))?;
+        for texture in [copy.source, copy.destination] {
+            must(self.texture_alive(texture), Rule::DeadHandle)
+                .map_err(|rule| self.refuse(rule, "", texture.0))?;
         }
         let extent = match (self.texture(copy.source), self.texture(copy.destination)) {
-            (Some(source), Some(destination)) => copy.extent(
-                &source.copy_target(),
-                &destination.copy_target(),
-                copy.source == copy.destination,
-            )?,
+            (Some(source), Some(destination)) => copy
+                .extent(
+                    &source.copy_target(),
+                    &destination.copy_target(),
+                    copy.source == copy.destination,
+                )
+                .map_err(|_| self.refuse(Rule::CopyTextures, "", copy.destination.0))?,
             (Some(source), None) => [
                 (source.width >> copy.source_mip).max(1),
                 (source.height >> copy.source_mip).max(1),
@@ -1592,10 +1368,17 @@ impl Device for NullDevice {
         commands: &[ComputeCommand],
         dynamic_offsets: &[u32],
     ) -> DeviceResult<()> {
-        if !self.open.contains(&encoder) {
-            return Err(DeviceError::BadHandle);
-        }
-        let dispatches = record_compute(self, commands, dynamic_offsets)?;
+        let dispatches = self
+            .recording(encoder)
+            .and_then(|()| pass::compute(self, commands, dynamic_offsets))
+            .map_err(|rule| self.refuse(rule, desc.label, encoder.0))?;
+        self.keep_groups(
+            encoder,
+            commands.iter().filter_map(|command| match *command {
+                ComputeCommand::SetBindGroup { group, .. } => Some(group),
+                _ => None,
+            }),
+        );
         if let (Some(tag), true) = (desc.timestamp, self.caps.timestamps) {
             if let Some((slot, query)) = self.timing.begin_pass(tag) {
                 let first = slot * QUERIES_PER_FRAME as usize + query as usize;
@@ -1623,16 +1406,15 @@ impl Device for NullDevice {
     /// Checks the copy as WebGPU would ([`BufferCopy::check`]) and logs it ([`DrawLog::buffer_copies`]); the bytes
     /// move when the encoder is submitted.
     fn buffer_copy(&mut self, encoder: EncoderId, copy: &BufferCopy) -> DeviceResult<()> {
-        if !self.open.contains(&encoder) {
-            return Err(DeviceError::BadHandle);
-        }
-        let (Some(source), Some(destination)) = (
-            self.buffer_shape(copy.source),
-            self.buffer_shape(copy.destination),
-        ) else {
-            return Err(DeviceError::BadHandle);
-        };
-        copy.check(&source, &destination)?;
+        self.recording(encoder)
+            .and_then(|()| {
+                let source = self.buffer_shape(copy.source).ok_or(Rule::DeadHandle)?;
+                let into = self
+                    .buffer_shape(copy.destination)
+                    .ok_or(Rule::DeadHandle)?;
+                copy.check(&source, &into).map_err(|_| Rule::CopyBuffers)
+            })
+            .map_err(|rule| self.refuse(rule, "", copy.destination.0))?;
         self.deferred.push((encoder, Deferred::Copy(*copy)));
         self.log.buffer_copies.push(BufferCopyRecord {
             encoder,
@@ -1648,17 +1430,13 @@ impl Device for NullDevice {
         encoder: EncoderId,
         desc: &ReadbackDesc,
     ) -> DeviceResult<ReadbackId> {
-        if !self.open.contains(&encoder) {
-            return Err(DeviceError::BadHandle);
-        }
-        let source = self
-            .buffer_shape(desc.source)
-            .ok_or(DeviceError::BadHandle)?;
-        desc.check(&source)?;
-        let slot = self
-            .readbacks
-            .free_slot()
-            .ok_or(DeviceError::OutOfMemory)?;
+        self.recording(encoder)
+            .and_then(|()| {
+                let source = self.buffer_shape(desc.source).ok_or(Rule::DeadHandle)?;
+                desc.check(&source).map_err(|_| Rule::ReadbackRange)
+            })
+            .map_err(|rule| self.refuse(rule, "", desc.source.0))?;
+        let slot = self.readbacks.free_slot().ok_or(DeviceError::OutOfMemory)?;
         let id = self.readbacks.request(slot, encoder, desc);
         self.deferred.push((encoder, Deferred::Readback(id)));
         self.log.readbacks.push(ReadbackRecord {
@@ -1703,10 +1481,23 @@ impl Device for NullDevice {
     }
 
     fn submit(&mut self, encoder: EncoderId) -> DeviceResult<()> {
-        let Some(at) = self.open.iter().position(|&open| open == encoder) else {
-            return Err(DeviceError::BadHandle);
+        let Some(at) = self.open.iter().position(|&(open, _)| open == encoder) else {
+            return Err(self.refuse(Rule::ClosedEncoder, "", encoder.0));
         };
-        self.open.swap_remove(at);
+        let (_, destroyed) = self.open.swap_remove(at);
+        let intact = destroyed == self.destroyed
+            || self
+                .used
+                .iter()
+                .all(|(held, group)| *held != encoder || group.intact(self));
+        self.used.retain(|(held, _)| *held != encoder);
+        if !intact {
+            // Nothing of it runs: as on a queue, the encoder is spent and what it recorded never happens.
+            self.deferred.retain(|(held, _)| *held != encoder);
+            self.timed.retain(|pass| pass.encoder != encoder);
+            self.readbacks.discarded(encoder);
+            return Err(self.refuse(Rule::SubmitDestroyed, "", encoder.0));
+        }
         for pass in &mut self.log.passes {
             if pass.encoder == encoder {
                 pass.submitted = true;
@@ -1796,14 +1587,12 @@ impl Device for NullDevice {
     }
 
     fn surface_configure(&mut self, surface: SurfaceId, desc: &SurfaceDesc) -> DeviceResult<()> {
-        let held = self
-            .surfaces
-            .iter_mut()
-            .find(|held| held.id == surface)
-            .ok_or(DeviceError::BadHandle)?;
-        if desc.width == 0 || desc.height == 0 {
-            return Err(DeviceError::BadDescriptor);
-        }
+        let Some(at) = self.surfaces.iter().position(|held| held.id == surface) else {
+            return Err(self.refuse(Rule::DeadHandle, "", surface.0));
+        };
+        must(desc.width > 0 && desc.height > 0, Rule::SurfaceSize)
+            .map_err(|rule| self.refuse(rule, "", surface.0))?;
+        let held = &mut self.surfaces[at];
         held.desc = Some(*desc);
         // The frame under way is given up: it is not presented, and its view is dead.
         held.acquired = None;
@@ -1835,7 +1624,29 @@ impl Device for NullDevice {
     }
 }
 
+/// Why a pipeline failed, in words.
+fn failure(broken: Option<Rule>) -> &'static str {
+    broken.map_or("the shader module has no text", Rule::says)
+}
+
 impl NullDevice {
+    /// `writeBuffer`'s validation of a write of `bytes` bytes.
+    fn buffer_write_check(&self, buffer: BufferId, offset: u64, bytes: u64) -> Checked {
+        let held = self.buffer(buffer).ok_or(Rule::DeadHandle)?;
+        must(
+            held.usage & buffer_usage::COPY_DST != 0,
+            Rule::BufferWriteUsage,
+        )?;
+        must(
+            offset.is_multiple_of(4) && bytes.is_multiple_of(4),
+            Rule::BufferWriteAlignment,
+        )?;
+        must(
+            rules::inside(offset, bytes, held.size),
+            Rule::BufferWriteRange,
+        )
+    }
+
     /// Moves a submitted copy's bytes, where this device keeps both buffers' (a destination without `COPY_SRC` keeps
     /// none; a buffer destroyed since the copy was recorded has none either).
     fn run_copy(&mut self, copy: &BufferCopy) {
@@ -1879,13 +1690,8 @@ impl NullDevice {
         let bytes = &mut self.readback_bytes[slot];
         bytes.clear();
         bytes.resize(desc.size as usize, 0);
-        let source = self
-            .contents
-            .iter()
-            .find(|(id, _)| *id == desc.source)
-            .and_then(|(_, held)| {
-                held.get(desc.offset as usize..(desc.offset + desc.size) as usize)
-            });
+        let source = held!(self.contents, desc.source)
+            .and_then(|held| held.get(desc.offset as usize..(desc.offset + desc.size) as usize));
         if let Some(source) = source {
             bytes.copy_from_slice(source);
         }
@@ -1917,53 +1723,18 @@ impl NullDevice {
         commands: &[PassCommand],
         dynamic_offsets: &[u32],
     ) -> DeviceResult<()> {
-        if !self.open.contains(&encoder) {
-            return Err(DeviceError::BadHandle);
-        }
-        let targets = desc.color.iter().map(|target| target.view);
-        if targets
-            .chain(desc.depth.map(|target| target.view))
-            .chain(resolve.iter().copied().filter(|view| !view.is_null()))
-            .any(|view| !self.target_alive(view))
-        {
-            return Err(DeviceError::BadHandle);
-        }
-        if resolve.len() > desc.color.len() {
-            return Err(DeviceError::BadDescriptor);
-        }
-        for (attachment, &target) in desc.color.iter().zip(resolve) {
-            if target.is_null() {
-                continue;
-            }
-            // a resolve target is one level of one layer, as an attachment is
-            let one = match (
-                self.view(target),
-                self.view(target).and_then(|v| self.texture(v.texture)),
-            ) {
-                (Some(view), Some(texture)) => {
-                    let count = |count: u32, base: u32, whole: u32| {
-                        if count == 0 {
-                            whole.max(1).saturating_sub(base)
-                        } else {
-                            count
-                        }
-                    };
-                    count(view.layer_count, view.base_layer, texture.depth_or_layers) == 1
-                        && count(view.mip_count, view.base_mip, texture.mip_levels) == 1
-                }
-                _ => true,
-            };
-            if !one {
-                return Err(DeviceError::BadDescriptor);
-            }
-            if let (Some(from), Some(into)) = (
-                self.resolve_shape(attachment.view),
-                self.resolve_shape(target),
-            ) {
-                render_device::resolve_check(&from, &into)?;
-            }
-        }
-        let draws = record(self, desc, commands, dynamic_offsets)?;
+        let draws = self
+            .recording(encoder)
+            .and_then(|()| pass::attachments(self, desc, resolve))
+            .and_then(|targets| pass::render(self, desc, &targets, commands, dynamic_offsets))
+            .map_err(|rule| self.refuse(rule, desc.label, encoder.0))?;
+        self.keep_groups(
+            encoder,
+            commands.iter().filter_map(|command| match *command {
+                PassCommand::SetBindGroup { group, .. } => Some(group),
+                _ => None,
+            }),
+        );
         let color_resolve = (0..desc.color.len())
             .map(|at| resolve.get(at).copied().unwrap_or(TextureViewId::NULL))
             .collect();

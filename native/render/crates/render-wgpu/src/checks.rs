@@ -49,7 +49,8 @@ pub(crate) fn format_named(name: &str) -> Option<TextureFormat> {
 }
 
 /// The bytes of one texel as `writeTexture` takes them, or `None` for a format that can't be written from bytes
-/// (WebGPU leaves the layout of `depth24plus` to the implementation).
+/// (WebGPU leaves the layout of `depth24plus` to the implementation, and lets `depth32float` be copied out of and
+/// never into, since the bytes could hold a depth outside 0 to 1).
 pub(crate) fn texel_bytes(format: TextureFormat) -> Option<u32> {
     match format {
         TextureFormat::R8Unorm => Some(1),
@@ -59,10 +60,11 @@ pub(crate) fn texel_bytes(format: TextureFormat) -> Option<u32> {
         | TextureFormat::Bgra8Unorm
         | TextureFormat::Bgra8UnormSrgb
         | TextureFormat::R32Float
-        | TextureFormat::Rg16Float
-        | TextureFormat::Depth32Float => Some(4),
+        | TextureFormat::Rg16Float => Some(4),
         TextureFormat::Rgba16Float => Some(8),
-        TextureFormat::Depth24Plus | TextureFormat::Depth24PlusStencil8 => None,
+        TextureFormat::Depth24Plus
+        | TextureFormat::Depth24PlusStencil8
+        | TextureFormat::Depth32Float => None,
         // `TextureFormat` is non-exhaustive: a format added to the interface is not writable until it is named here.
         _ => None,
     }
@@ -112,7 +114,8 @@ pub(crate) fn buffer_write_fits(whole: u64, offset: u64, len: usize) -> bool {
 }
 
 /// Whether `len` bytes hold what `write` says they do, for texels of `texel` bytes: WebGPU's "validating linear
-/// texture data". An empty write needs no bytes.
+/// texture data". An empty write needs no bytes. A stride that is given (not 0) is checked even where one row or one
+/// image needs none.
 pub(crate) fn texture_write_fits(texel: u32, write: &TextureWrite, len: usize) -> bool {
     let [width, height, depth] = write.size.map(u64::from);
     if width == 0 || height == 0 || depth == 0 {
@@ -121,6 +124,11 @@ pub(crate) fn texture_write_fits(texel: u32, write: &TextureWrite, len: usize) -
     let row = width * u64::from(texel);
     let bytes_per_row = u64::from(write.bytes_per_row);
     let rows_per_image = u64::from(write.rows_per_image);
+    if (bytes_per_row != 0 && bytes_per_row < row)
+        || (rows_per_image != 0 && rows_per_image < height)
+    {
+        return false;
+    }
     if height > 1 && bytes_per_row < row {
         return false;
     }
@@ -135,8 +143,8 @@ pub(crate) fn texture_write_fits(texel: u32, write: &TextureWrite, len: usize) -
 }
 
 /// Whether a view `desc` asks for fits a texture of `levels` mip levels and `layers` layers (CM2, seam S0b): its
-/// levels and layers inside the texture's, a `D2` view of one layer, a cube of six and a cube array of a multiple of
-/// six. The browser would refuse the others with an error the module never hears of, and the pass that drew with the
+/// levels and layers inside the texture's, a `D2` or a `D3` view of one layer, a cube of six and a cube array of a
+/// multiple of six. The browser would refuse the others with an error the module never hears of, and the pass that drew with the
 /// view later with another.
 pub(crate) fn view_fits(levels: u32, layers: u32, desc: &TextureViewDesc<'_>) -> bool {
     let rest = |base: u32, count: u32, whole: u32| {
@@ -152,10 +160,10 @@ pub(crate) fn view_fits(levels: u32, layers: u32, desc: &TextureViewDesc<'_>) ->
     let mips = rest(desc.base_mip, desc.mip_count, levels.max(1));
     let shown = rest(desc.base_layer, desc.layer_count, layers.max(1));
     let shape = match desc.dimension {
-        TextureViewDimension::D2 => shown == 1,
+        TextureViewDimension::D2 | TextureViewDimension::D3 => shown == 1,
         TextureViewDimension::Cube => shown == 6,
         TextureViewDimension::CubeArray => shown.is_multiple_of(6),
-        TextureViewDimension::D2Array | TextureViewDimension::D3 => true,
+        TextureViewDimension::D2Array => true,
     };
     shape
         && inside(desc.base_mip, mips, levels.max(1))
@@ -203,6 +211,13 @@ mod tests {
             ..TextureViewDesc::layers("point", 0, 4)
         };
         assert!(!view_fits(1, 12, &short));
+        // a D3 view of a texture with layers, which is no 3D texture
+        let volume = TextureViewDesc {
+            dimension: TextureViewDimension::D3,
+            ..TextureViewDesc::layers("volume", 0, 0)
+        };
+        assert!(view_fits(1, 1, &volume));
+        assert!(!view_fits(1, 4, &volume));
     }
 
     #[test]
@@ -315,10 +330,18 @@ mod tests {
         assert_eq!(texel_bytes(TextureFormat::R8Unorm), Some(1));
         assert_eq!(texel_bytes(TextureFormat::Depth16Unorm), Some(2));
         assert_eq!(texel_bytes(TextureFormat::Bgra8UnormSrgb), Some(4));
-        assert_eq!(texel_bytes(TextureFormat::Depth32Float), Some(4));
         assert_eq!(texel_bytes(TextureFormat::Rgba16Float), Some(8));
-        assert_eq!(texel_bytes(TextureFormat::Depth24Plus), None);
-        assert_eq!(texel_bytes(TextureFormat::Depth24PlusStencil8), None);
+    }
+
+    #[test]
+    fn a_depth_format_whose_texels_webgpu_takes_no_bytes_for_can_not_be_written() {
+        for format in [
+            TextureFormat::Depth24Plus,
+            TextureFormat::Depth24PlusStencil8,
+            TextureFormat::Depth32Float,
+        ] {
+            assert_eq!(texel_bytes(format), None, "{format:?}");
+        }
     }
 
     #[test]
@@ -377,6 +400,14 @@ mod tests {
         assert!(!texture_write_fits(4, &write([3, 2, 1], 8, 2), 1024));
         assert!(!texture_write_fits(4, &write([3, 2, 2], 16, 1), 1024));
         assert!(!texture_write_fits(4, &write([3, 1, 2], 8, 1), 1024));
+    }
+
+    #[test]
+    fn a_stride_that_is_given_is_checked_even_for_one_row_or_one_image() {
+        assert!(!texture_write_fits(4, &write([3, 1, 1], 8, 0), 1024));
+        assert!(!texture_write_fits(4, &write([3, 2, 1], 16, 1), 1024));
+        assert!(texture_write_fits(4, &write([3, 1, 1], 12, 1), 12));
+        assert!(texture_write_fits(4, &write([3, 2, 1], 16, 0), 28));
     }
 
     #[test]
