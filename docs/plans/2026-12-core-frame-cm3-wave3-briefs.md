@@ -284,3 +284,105 @@ text that uses the old renderer's names is drawn by the core instead of refused 
   (the survey searched), so a fixture's text is written by your tests.
 - **TypeScript only:** no Rust, no template, no worker file. Checks: your Vitest files, the import guards, the
   three compilers.
+
+## Step 1b: Q34 — an allocation the device refuses is named, not counted as sent (Opus; about 2 days, est.). Branch `cm3/q34-scopes`
+
+Launched when one of step 1's three Rust tasks hands back (a slot frees). Base: the same commit as step 1.
+
+**The goal** (register Q34). A browser's out-of-memory on a buffer or a texture arrives as an uncaptured error a
+frame late: the core counts the upload as sent and nobody can name the mesh or the texture. After this task an
+allocation that can fail so is made inside an error scope, its answer read when the device gives it (a frame
+late is fine), and the thing is named once with its size, counted, and **tried again by the bound the page path
+already has** (a mesh since Q27, a texture since Q30): never drawn as if it were there.
+
+- **Where:** a device-trait addition in `render-device`, built by `render-wgpu` (WebGPU's `pushErrorScope` and
+  `popErrorScope` for out-of-memory) and `render-null` (which refuses on a stated budget, so tests can drive
+  it); the callers are the mesh streams (`passes/geometry.rs`) and the texture table (`gpu/textures.rs`, which
+  S0i left you). Read how each already answers a refusal before adding a second way.
+- **Yours:** the three device crates, `passes/geometry.rs`, `gpu/textures.rs`, the texture exports of
+  `render-wasm` if an answer's code is added (a new code is a constant in the answer's own list, not a layout
+  change: the layout does not move). **Not yours:** `kinds/mesh.rs`, `batch/**` (F25), the templates (the
+  vertex seam), the worker's files (W12b: say in your report what the worker must pass on).
+- **Nothing allocated in a steady frame** by the scope's bookkeeping (a fixed ring of pending scopes; a sampled
+  test). A scope still open when the device is lost is dropped with it, said by a test.
+- **Tests:** the null device's budget refuses a buffer and a texture; each is named once, counted, and drawn
+  after room returns; a frame with no refusal has the draw log it had (pinned).
+- **For the laptop:** nothing draws differently; say which line a real out-of-memory would print, and that it
+  cannot be provoked safely there.
+
+## Step 2 (drafted 2026-12-28 while step 1 ran; final when the vertex seam, F25 and Q34 merge)
+
+**Three tasks: D14 part 1 (skinning and morphs), D8b4 with K29 (the clusters' shadows), D17a (terrain and
+details).** Each writes its kind's chunks against the vertex contract as the vertex seam built it; **the
+contract's text, the base and the hotspots' writers are added here by the coordinator when step 1 merges.**
+Nobody is launched from a draft.
+
+- **Hotspots in step 2:** `kinds/mesh.rs` and `passes/geometry.rs`, `frame/meshBytes.ts`,
+  `frame/staticBlockRows.ts`, `frame/worldRows.ts`, `skin/**`, `Palettes.ts`: **D14**. The clusters' files
+  (`clusters/**`, `clusters_{early,late}.rs`, `cluster_shadow_cull.rs`, `kinds/clusters_caster.wgsl` and the
+  cull chunks), `casters/{cascades,mod}.rs`, `render-plan/src/shadows/**`, `frame/clusterRows.ts`: **D8b4**.
+  `terrain/**` (new), `kinds/terrain*.rs`, `kinds/terrain*.wgsl`, `frame/terrain*.ts`: **D17a**, which adds a
+  `CasterSource` and touches neither `casters/mod.rs` nor the planner (a need there goes to D8b4 through the
+  coordinator).
+- **Each drawer's core half is registered** with `registerBuiltinDrawer` in the task's own file (S0i's piece
+  1); nobody edits `CoreRenderHost.ts`.
+
+### D14 part 1 — skinned and morphed meshes (the strongest model; about 5 days, est.). Branch `cm3/d14-skin`
+
+**The goal.** A skinned or morphed mesh is drawn by the core, lit, with correct motion vectors and shadows:
+a compute kernel deforms each skin instance's vertices once a frame into an output range the mesh kind draws
+in place of the rest streams (Unreal's GPU skin cache; Babylon's `skinnedMeshes.ts` and
+`skinning/skinKernel.ts` are what it replaces: morphs first, then 4 or 8 weights normalised, zero weights keep
+the rest pose, the tangent's handedness kept).
+
+- **R138: a previous position is kept** (a second output range; motion vectors are not traded for memory).
+  The frame a skin first appears, and the frame after a device is replaced, its previous is its current.
+- **K30: a hashed cutout hashes the rest position**, so the rest stream is bound beside the deformed one and
+  handed over as the contract's `rest`.
+- **The host:** `SkinHost`'s core half (`feature/host.ts`), the palette's upload (`Palettes.ts` has no caller
+  today), the skin and morph rows' writers, the joint and morph streams in `meshBytes.ts` with storage usage.
+  Crowds keep their own skinning (R125).
+- **A CPU twin with vectors from the old kernel's CPU path** (the survey: the kernel's source cannot be reused
+  from Rust; its behaviour can be pinned by vectors). Nothing here executes the kernel; say what a laptop runs.
+- **Output buffers grow with content:** by Q34's scope, a refused range is named and the mesh draws its rest
+  pose (said once), never garbage.
+- **Not yours:** impostors and the fade twins (D14 part 2, step 3); the worker's palette (W12b part b: say the
+  columns it needs).
+
+### D8b4 — the clusters' shadows, with K29 (the strongest model; about 6 days, est.). Branch `cm3/d8b4-shadows`
+
+**The goal (R133).** Cluster meshes cast into the cascades by clusters, culled by the same kernels with an
+orthographic view and an error of one shadow texel, still and moving casters apart, as Babylon's
+`clusterShadows.ts` does and as Unreal draws Nanite into its shadow views. The plain-mesh fallback goes for a
+cascade row flagged `pass_flags::CLUSTERS` (S0i's contract: one input, every cascade row or none; a change of
+it lets every cascade's cache go).
+
+- **R133's four needs** are the survey's table (the rows flagged by the planner; the frame's and the store's
+  uploads moved before the shadow passes; a still or moving bit in the instance flags and a test by view; room
+  from a pool of shadow slots sized by last frame's counts, not a fixed share a view).
+- **R137:** a kept layer drawn while pages it wanted were absent is redrawn until they were all present once,
+  then kept. Shadow views mark pages wanted, so a thing seen only by its shadow refines.
+- **K29:** the clusters' caster chunk hands over the contract's `rest` (a cluster has no pose: the pulled
+  position), so a hashed cutout's holes do not swim. **K-b turns round:** `clusters_code.rs`' pin that a
+  clustered instance casts by its plain mesh becomes the opposite.
+- **Cascades only.** Local lights' faces and a plain directional map stay plain meshes; say so in
+  `layouts.md` and by a test.
+- **Counters:** words 0 and 1 of `Diagnostics.reserved_kinds` (R141).
+
+### D17a — terrain and its details (the strongest model; about 12 days, est.; two parts in one branch). Branch `cm3/d17a-terrain`
+
+**The goal.** The terrain plugin's patches and details are drawn by the core: the quadtree stays in the plugin
+behind `feature/terrain.ts`; the core has two kinds (tables 28 to 30, keys 9 and 10, the stubs), 16 stitch
+meshes, 8 layers, two splat maps, triplanar on slopes, and details with wind, thinning and distance fade
+(Babylon's `terrain/**` is what it replaces).
+
+- **Textures:** the albedo and normal arrays in the draw's two own slots (S0i's `draw_textures`, slots 10 and
+  11 as arrays); the height and the two splat maps as storage buffers of the kind (the survey's way: a draw has
+  two slots of its own).
+- **R136: shadows choose their patches a cascade, by the shadow's texel**, not the camera's choice, so a kept
+  layer stays a function of its box and its casters (R113). **R137** as for clusters while tiles arrive.
+  Terrain's casters reach the planner through a `CasterSource` (S0i's piece 3).
+- **Part 1 is the terrain's first lit draw with its shadows; part 2 the details.** Commit part 1 whole before
+  starting part 2, and report after part 1 if part 2 will not fit.
+- **The terrain plugin's own tests do not change.** Layer tints already arrive linear by the exact curve
+  (R131 does not touch them).
