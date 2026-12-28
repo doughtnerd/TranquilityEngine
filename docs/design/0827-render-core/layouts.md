@@ -3413,7 +3413,8 @@ list and whose `arg` is the material's row, the pipeline's key, or 0. **`error_t
 writes the words of such an id at `out_ptr` (UTF-8, whole characters) and answers their bytes, 0 for any
 other id. Said once a pipeline (its label and key:
 "the pipeline … was not made: …"), once a pass and material row ("material row 3 is not drawn: the device refused the
-bind group …", "… casts no shadow: …"; the host puts the material's path in the row's place), and once a label for any
+bind group …", "… casts no shadow: …"; the host puts the material's path in the row's place; a worker's host has no paths, and hands the line to the
+page, which does and warns: `warned`, `worker/protocol.ts`), and once a label for any
 other bind group, shader module, fallback texture or sampler (when the next frame begins). After the words comes the
 rule the null device names, the browser's message for a pipeline, else what the `DeviceError` means. The core names
 64; the last place says that the rest is not. **The draws left out** for a refused group are counted with those of a

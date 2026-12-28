@@ -213,7 +213,7 @@ export class WorkerCore {
         this.provider = await createDeviceProvider(this.gpu);
         if (this.disposed) return false;
       }
-      host = this.host = await CoreHost.create([], { device, wholeFrame: true });
+      host = this.host = await CoreHost.create([], { device, wholeFrame: true, warn: (text) => this.post({ type: "warned", text }) });
       if (this.disposed) return false;
       this.drawLog = host.device === "null" ? new DrawLog(host) : null;
       const core = host;

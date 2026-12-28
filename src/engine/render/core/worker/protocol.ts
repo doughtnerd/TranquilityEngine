@@ -254,11 +254,17 @@ export type FromWorker =
       readonly failures: number;
       readonly failure: { readonly kind: "error" | "lost"; readonly message: string } | null;
     }
+  /**
+   * The worker's core reported an error (FX23): the line `CoreHost` would warn of, `text`, for the page's console, once
+   * a kind of error and World. The page puts a material's file in the place of its row (`errorWords.ts`), which only
+   * the page can. At any time, `dispose` included.
+   */
+  | { readonly type: "warned"; readonly text: string }
   /** The worker let go of everything: it may be terminated. */
   | { readonly type: "disposed" };
 
 const TO_WORKER = new Set<string>(["start", "canvas", "resize", "frame", "visibility", "dispose"]);
-const FROM_WORKER = new Set<string>(["ready", "failed", "presenting", "framed", "device", "disposed"]);
+const FROM_WORKER = new Set<string>(["ready", "failed", "presenting", "framed", "device", "warned", "disposed"]);
 
 /** Whether `data` is a message the page sends (the worker ignores anything else posted to it). */
 export function isToWorker(data: unknown): data is ToWorker {

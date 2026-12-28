@@ -19,7 +19,8 @@ import { DRAW_FLAGS, NO_INDEX } from "../../../scene/partition/cellFile";
 import { hlodProxiesOf } from "../../hlod/proxies";
 import { STATIC_ROW, staticBlockRoute, type StaticBlockCell } from "../../staticBlocks";
 import { CAPACITIES, FRAME_SETTINGS, LIGHT, PACKET_FLAGS, PACKET_HEADER, PACKET_SECTION } from "../abi";
-import { MESH_STREAMS, STATUS_OK } from "../abi";
+import { ERROR, MESH_STREAMS, RING_HEADER, STATUS_DEVICE, STATUS_OK, WIRE_HEADER } from "../abi";
+import { RING_DATA } from "../rings";
 import { coreBuffers } from "../coreBuffers";
 import { CoreHost as CoreHostClass, type CoreHost } from "../CoreHost";
 import type { CoreDraw } from "../DrawLog";
@@ -1569,6 +1570,58 @@ describe("the core frame in a worker: mesh bytes, texture levels and answers (W1
     expect(uploadsOf(worker, "texture").flat()).toHaveLength(1);
     expect(warn.mock.calls.map((c) => String(c[0])).filter((l) => l.includes("texture"))).toEqual([]);
     expect(error).not.toHaveBeenCalled();
+  });
+
+  it("what the worker's device refuses names the material's file, as on the page (Q9)", async () => {
+    Assets.clearSources();
+    Assets.addSource(Assets.fromObject({ "s.json": { format: "myco.scene@1", nodes: [] }, "m/brick.material.json": { format: "myco.material@1" } }));
+    const cores: CoreHost[] = [];
+    const create = CoreHostClass.create.bind(CoreHostClass);
+    vi.spyOn(CoreHostClass, "create").mockImplementation(async (feeds, options) => {
+      const host = await create(feeds, options);
+      if (options?.device === "null") cores.push(host);
+      return host;
+    });
+    const world = World.require();
+    scene();
+    GameObject.create("brick").addBehavior(MeshRenderer, { mesh: "builtin:sphere", material: "m/brick.material.json" } as never);
+    const s = surface(world, new FakeWorker());
+    expect(await s.started).toBe(true);
+    await untilDrawn(s, world);
+    await frames(s, world, 2);
+    // The worker core's error ring and its words, stood in for at the module's edge (as `materialRows.test.ts` does:
+    // the null device refuses nothing a true frame asks): one refusal a material row, of rows 1 to 4 and one no feed
+    // wrote. The ring lies in the arguments block, past what a call of the frame writes there.
+    expect(cores).toHaveLength(1);
+    const memory = cores[0]!.memory, own = memory.call, rows = [1, 2, 3, 4, 9999], RING_AT = 2048;
+    let told = false;
+    const call = {
+      ...own,
+      errors_ptr: () => {
+        if (told) return own.errors_ptr();
+        const at = own.args_ptr() + RING_AT, data = new DataView(memory.data.buffer), h = RING_HEADER.fields, f = ERROR.fields;
+        data.setUint32(at + h.head.offset, rows.length * ERROR.stride, true);
+        data.setUint32(at + h.tail.offset, 0, true);
+        data.setUint32(at + h.capacity.offset, 1024, true);
+        rows.forEach((row, i) => {
+          const record = at + RING_DATA + i * ERROR.stride;
+          data.setUint16(record + WIRE_HEADER.opcode, ERROR.opcode, true);
+          data.setUint16(record + f.code.offset, STATUS_DEVICE, true);
+          data.setUint32(record + f.textId.offset, 0x72650000 + row, true);
+          data.setUint32(record + f.arg.offset, row, true);
+        });
+        return at;
+      },
+      errors_ack: () => void (told = true),
+      error_text: (id: number, at: number, room: number) =>
+        new TextEncoder().encodeInto(`material row ${id - 0x72650000} is not drawn: the device refused the bind group gbuffer/material/scene: a rule`, new Uint8Array(memory.data.buffer, at, room)).written,
+    };
+    Object.defineProperty(memory, "call", { value: call });
+    await frames(s, world, 3);
+    const refusals = warn.mock.calls.map((c) => String(c[0])).filter((text) => text.includes("is not drawn: the device refused"));
+    expect(refusals).toHaveLength(rows.length);
+    expect(refusals.filter((text) => text.includes('error: material "m/brick.material.json" is not drawn: the device refused the bind group'))).toHaveLength(1);
+    expect(refusals.at(-1)).toContain("error: material row 9999 is not drawn"); // a row no feed wrote
   });
 
   it("bytes are sent again once after the worker's device is replaced", async () => {

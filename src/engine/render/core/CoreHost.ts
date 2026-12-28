@@ -427,6 +427,11 @@ export interface CoreHostOptions {
    * ({@link CoreHost.disposeKeeping}). Without it a dead host's place goes to whoever asks.
    */
   readonly died?: () => void;
+  /**
+   * Task FX23: takes each line the host would warn of for an error of the core's (`Results.readErrors`), in place of the
+   * console: a core in a worker hands them to its page, which knows its materials by name.
+   */
+  readonly warn?: (text: string) => void;
   /** Task FX17: the place kept for this owner when its last host went ({@link CoreHost.disposeKeeping}); spent by a host made with it. */
   readonly place?: KeptPlace;
 }
@@ -471,7 +476,7 @@ export class CoreHost {
       if (status !== STATUS_OK) throw new Error(`The render core did not start: core_init returned status ${status}.`);
       place.kept = null; // spent: whoever waits goes on waiting, for this host's end
       place.released ??= new Promise((done) => (place.release = done));
-      return (place.current = new CoreHost(feeds, memory, device, options.wholeFrame === true, options.packets === true, options.died ?? null));
+      return (place.current = new CoreHost(feeds, memory, device, options.wholeFrame === true, options.packets === true, options.died ?? null, options.warn));
     }
   }
 
@@ -616,10 +621,11 @@ export class CoreHost {
     readonly packets: boolean,
     /** What tells the owner of this host's death when another host finds it (`CoreHostOptions.died`); null: nobody asked. */
     readonly died: (() => void) | null,
+    warn: ((text: string) => void) | undefined,
   ) {
     this.meshes = new MeshWriter(memory, this.open);
     this.handles = new Handles(memory);
-    this.results = new Results(memory);
+    this.results = new Results(memory, warn);
     this.views = new ViewRequests(memory);
     this.slots = new ImportSlots(memory);
     this.transforms = new Transforms(memory, this.meshes);

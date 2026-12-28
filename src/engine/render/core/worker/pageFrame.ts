@@ -56,6 +56,7 @@ import { WorldScan, WorldWarnings } from "../frame/worldScan";
 import { DRAWABLE, LOD_GROUP } from "../abi";
 import { provideBuffers } from "../coreBuffers";
 import { providePipelines } from "../corePipelines";
+import { materialsNamed } from "../errorWords";
 import { MAX_RESTARTS, RestartBound } from "../restartBound";
 import { PacketFeed, type Packet, type PacketSink } from "./packetFeed";
 import { PageBuffers } from "./pageBuffers";
@@ -351,6 +352,11 @@ export class PageFrame {
   resyncNext(): void {
     this.pipelines.missed();
     this.packets.resyncNext();
+  }
+
+  /** A line the worker's core said, with the material's file in the place of its row (`errorWords.ts`): this half's writers wrote the rows. */
+  named(text: string): string {
+    return this.host ? materialsNamed(this.host.memory, text) : text;
   }
 
   /** The packet {@link frame} last built went to the worker as `frame` message `id`. */

@@ -545,11 +545,20 @@ export class WorkerSurface implements RenderSurface {
     return fallen.started;
   }
 
+  /** A line the worker's core warns of, on the page's console: with a material's file for its row while the page half has it. */
+  private warned(text: string): void {
+    console.warn(this.page?.named(text) ?? text);
+  }
+
   /** A message from `worker`. */
   private message(worker: WorkerLike, data: unknown): void {
     if (!isFromWorker(data)) return;
     if (data.type === "disposed") {
       worker.terminate();
+      return;
+    }
+    if (data.type === "warned") {
+      this.warned(data.text);
       return;
     }
     if (worker !== this.worker) return;
@@ -698,7 +707,9 @@ export class WorkerSurface implements RenderSurface {
     worker.postMessage({ type: "dispose" });
     const timer = setTimeout(() => worker.terminate(), DISPOSE_WAIT_MS);
     worker.onmessage = (event) => {
-      if (!isFromWorker(event.data) || event.data.type !== "disposed") return;
+      if (!isFromWorker(event.data)) return;
+      if (event.data.type === "warned") this.warned(event.data.text);
+      if (event.data.type !== "disposed") return;
       clearTimeout(timer);
       worker.terminate();
     };
