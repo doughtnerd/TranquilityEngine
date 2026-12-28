@@ -828,3 +828,27 @@ templates' own text (`geometry.wgsl`, the casters): a kind writes what a templat
 bent to a kind; `passes/shadows.rs` and `local_shadows.rs` (FX14's C13); part 4 and the lightmap (R133, K12) and
 K8 (wave 3's survey).
 
+### FX17 — the restart after its review (Opus; about 3, est.). Branch `cm3/fx17-restart`
+Ids **D11, D13, D14, D15, D16, D17, D18** (the register's device section; an independent reader traced each in
+FX13's merged code and ran nothing: reproduce first). Yours: `CoreMemory.ts`, `CoreHost.ts` (the slot, the attach),
+`frame/CoreSurface.ts`, `worker/WorkerSurface.ts` and `worker/pageFrame.ts` (D11 only: a dead page-side host is
+caught, the page frame rebuilt with the same bound, the rows sent again), `worker/WorkerCore.ts`,
+`render/deviceState.ts` (D17), with `coreDeath.test.ts`, `coreRestart.test.ts`, the worker's tests.
+- **D13 first** (the one wrong picture): the test is two surfaces on one build, the first drawn and the second
+  waiting, the first's core dies **with an attach that is not synchronous** (D18: the test's own device double
+  answers a tick later, as a GPU does; no flag in the product); the first must draw again and the second go on
+  waiting. The slot is reserved for the restarting surface until its new host exists or it stops (then the waiter
+  is released as today).
+- **D14:** a test double whose attach never settles after the instance's panic block was written (and one that
+  never settles with no panic text): the start or restart ends with the death said, inside a time limit the
+  product owns (say which and why that long: a real device's attach takes seconds on a cold driver, and
+  pipelines compile after it, not in it); `sync` and `render` look at the dead check before `attached`.
+- **D15:** a loss during a restart goes back to the provider, inside the same bound of three.
+- **D16, D17** as the register says. For D17 say what a game reads: `Graphics.deviceState` after the final stop
+  is `"unavailable"` until a surface starts again.
+- The hybrid host (`babylon/BabylonRenderer.ts` about 360) has D11's fault too: report the lines; nothing of
+  Babylon's is edited (the owner's rule) unless the fix is the one call that asks the core's own recovery.
+- Zero allocation in a healthy frame stays shown by `CoreMemory.allocation.test.ts`; no public API change; no
+  test-only member (CLAUDE.md). **Not yours:** everything under `frame/` but `CoreSurface.ts` (FX9, FX14, FX16
+  run there), `Results.ts`, the Rust (nothing in D11 to D18 needs it: say so if you find otherwise).
+
