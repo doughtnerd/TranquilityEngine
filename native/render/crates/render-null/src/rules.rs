@@ -71,6 +71,8 @@ rules! {
     DeadBindGroup => BadHandle, "a bind group set in a pass is alive, and so is every buffer and view it binds";
     NoPipeline => BadHandle, "a draw or dispatch has a pipeline set";
     NoIndexBuffer => BadHandle, "an indexed draw has an index buffer set";
+    NoMemory => OutOfMemory, "there was memory for every buffer and texture a pass uses";
+    ScopeOpen => BadDescriptor, "one memory scope is open at a time";
     SubmitDestroyed => BadHandle, "every buffer and texture a submitted pass's bind groups bind is not destroyed yet";
 
     // Buffers.
@@ -302,6 +304,21 @@ const fn texel_bytes(format: TextureFormat) -> Option<u64> {
         TextureFormat::Rgba16Float => 8,
         _ => return None,
     })
+}
+
+/// The bytes a texture takes of a device's memory: every texel of every level, layer and sample (a depth format whose
+/// texel the specification leaves open counts 4 bytes).
+pub(crate) fn texture_bytes(of: &crate::TextureRecord) -> u64 {
+    let texel = texel_bytes(of.format).unwrap_or(4) * u64::from(of.samples);
+    let level = |mip: u32| {
+        let side = |size: u32| u64::from((size >> mip).max(1));
+        let depth = match of.dimension {
+            TextureDimension::D2 => u64::from(of.depth_or_layers),
+            TextureDimension::D3 => side(of.depth_or_layers),
+        };
+        side(of.width) * side(of.height) * depth
+    };
+    (0..of.mip_levels).map(level).sum::<u64>() * texel
 }
 
 /// "Validating GPUTextureDescriptor", on a device that can do what `caps` says.

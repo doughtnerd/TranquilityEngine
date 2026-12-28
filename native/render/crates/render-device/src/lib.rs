@@ -69,6 +69,13 @@
 //! Every method this seam added has a provided body that refuses ([`DeviceError::NotImplemented`]), as
 //! [`Device::render_pass_resolved`] has, so a recording wrapper that forwards the older calls keeps compiling; a
 //! wrapper that a compute pass runs through forwards these too.
+//!
+//! **Memory scopes (CM3, task Q34)** added the device's word on an allocation. A browser answers a buffer or a texture
+//! it has no memory for as if it had made it, and says so only later: [`Device::scope_open`] and
+//! [`Device::scope_close`] around the allocations of one thing, then [`Device::scope_take`] once a frame until it says
+//! [`ScopeAnswer::Made`] or [`ScopeAnswer::NoMemory`]; [`Device::scope_forget`] where the thing went first. The
+//! bookkeeping every backend shares is [`scopes`]. The provided bodies are a device that says at the call all it has to
+//! say: a scope of its is the null id, and made.
 
 #![no_std]
 
@@ -76,6 +83,7 @@ use core::any::Any;
 
 pub mod groups;
 pub mod readback;
+pub mod scopes;
 pub mod timing;
 
 macro_rules! handle {
@@ -138,6 +146,11 @@ handle!(
 handle!(
     /// A readback on its way or answered ([`Device::readback_request`]). Dead once taken, dropped or cancelled.
     ReadbackId
+);
+handle!(
+    /// The allocations of one thing, whose memory the device answers for later ([`Device::scope_open`]). Dead once
+    /// its answer is taken; the null id is made ([`Device::scope_take`]).
+    ScopeId
 );
 handle!(
     /// A command encoder: passes are recorded into it, then it is submitted.
@@ -344,6 +357,18 @@ pub enum ReadbackState {
     Ready,
     /// Not a live readback: taken, cancelled, dropped (too old, or its source was destroyed), or never one.
     Gone,
+}
+
+/// What a device said of a scope's allocations ([`Device::scope_take`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScopeAnswer {
+    /// Nothing yet: ask again after a later [`Device::poll`].
+    Waiting,
+    /// It had the memory for all of them.
+    Made,
+    /// It had not for one of them at least: every buffer and texture made in the scope is to be destroyed and used for
+    /// nothing. Also the answer of a scope that is over, or another device's.
+    NoMemory,
 }
 
 /// An answered readback that waits to be taken ([`Device::readback_next`]).
@@ -1145,6 +1170,29 @@ pub trait Device {
     /// Moves asynchronous work along: pipelines that have finished become [`PipelineState::Ready`] or `Failed`,
     /// timings and readbacks that have arrived become readable. Called once a frame, before any pass. Never blocks.
     fn poll(&mut self);
+
+    // Memory scopes.
+
+    /// Opens a scope around the allocations that follow, until [`Device::scope_close`]: the device says of them
+    /// together whether it had the memory ([`Device::scope_take`]), and nothing else says it (no uncaptured error).
+    /// One scope is open at a time ([`DeviceError::BadDescriptor`] for a second). [`DeviceError::OutOfMemory`]: too
+    /// many wait for their answer ([`scopes::SCOPES`]); the caller allocates without one, and is told nothing.
+    fn scope_open(&mut self) -> DeviceResult<ScopeId> {
+        Ok(ScopeId::NULL)
+    }
+    /// Closes the open scope. Never waits: the answer comes at a later [`Device::poll`].
+    fn scope_close(&mut self) {}
+    /// What the device has said of `scope`. [`ScopeAnswer::Made`] and [`ScopeAnswer::NoMemory`] are answered once and
+    /// end it. The null id is made.
+    fn scope_take(&mut self, scope: ScopeId) -> ScopeAnswer {
+        if scope.is_null() {
+            ScopeAnswer::Made
+        } else {
+            ScopeAnswer::NoMemory
+        }
+    }
+    /// Gives `scope` up: what was made in it is gone. One that is over, or the null id, does nothing.
+    fn scope_forget(&mut self, _scope: ScopeId) {}
 
     // Buffers.
 
