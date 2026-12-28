@@ -10,7 +10,8 @@ amended in place by wave 1's review (the material's `f0_factor`; nothing read re
 yet): `ABI_VERSION` `0xffbc4a4b`; then to **layout revision 10** by milestone CM2's seam S0a (section 11):
 `ABI_VERSION` `0xfa850107`; then to **layout revision 11** by milestone CM3's seam S0a (section 12):
 `ABI_VERSION` `0x2f5aa420`; then to **layout revision 12** by milestone CM3's seam S0g (section 13):
-`ABI_VERSION` `0x3ea29ab8`.
+`ABI_VERSION` `0x3ea29ab8`, amended in place by CM3's fix round 3 (the packet flag `NEW_PAGE`; nothing shipped
+revision 12 yet): `ABI_VERSION` `0x634ed689`.
 
 - **Authority.** The declarations in `native/render/crates/render-abi/src/tables.rs` (and `exports.rs`) are the
   layout; the generated `src/engine/render/core/abi.generated.ts` and `native/render/include/render.h` are written
@@ -1264,6 +1265,7 @@ Each set's bits, by bit number; `Value` is the mask (`1 << bit`). A set's width 
 |---|---|---|---|
 | 0 | `FULL_RESYNC` | `0x1` | 6 |
 | 1 | `MERGED` | `0x2` | 6 |
+| 2 | `NEW_PAGE` | `0x4` | 12 |
 
 ### `fog_flags`
 
@@ -2388,6 +2390,12 @@ The additions, with the task that reads each:
   `host_refusals` are 0 until the first kernel that reads back (F25, D8b′) and the worker's host passes (W12b) fill
   them. Then 4 words `reserved_kinds`, zero.
 - **`draw_log_flags::INDIRECT`.** An indirect draw's counts are the GPU's, so its entry's are zero; the bit says so.
+- **`packet_flags::NEW_PAGE`** (bit 2; task FX20, added in place: `ABI_VERSION` `0x3ea29ab8` → `0x634ed689`). A full
+  resync from a page half this core has taken no packet of. A page module made again after its death hands out rows
+  from the first at generation 0, so row and generation name another object than the one the worker holds there. The
+  page's feed (`worker/packetFeed.ts`) sets the bit in each whole packet until the worker answers that it applied
+  one; `packet_apply` then makes every live row fresh (so a drawable's plan starts `prev_world` at `world`, and no
+  velocity is made of two objects' places) and takes a row it had retired into use again. A merge keeps the bit.
 - **An annotation, no layout.** `ViewParams.layer_mask` (table 20) lists the occlusion stage beside the lights loop
   as its readers (task O1's whole-frame occlusion reads it). The loops a column lists are in no version: the
   generated file's `loops` changes, `ABI_VERSION` does not.
@@ -3306,7 +3314,9 @@ it takes as a lost device rather than something to patch around).
   again the same way and in the same bound, with no device to replace and the worker living on. The new module hands
   out the dead one's handles again from the first, while the worker maps those to its own textures and buffers: the
   first packet's uploads therefore free, before anything else, every mesh, texture and buffer the worker may hold under
-  them (`PageUploads.succeed`), then the packet is whole. Past the bound the World is drawn on the page, as when its
+  them (`PageUploads.succeed`), then the packet is whole and marked `packet_flags::NEW_PAGE`. A whole packet has a
+  section of every row table, of no row where the page holds none, so the worker keeps nothing the World lost in the
+  frame of the death (task FX20). Past the bound the World is drawn on the page, as when its
   workers ran out.
 - **Before a call that throws.** The backend refuses with `BadDescriptor` what the browser would throw on as the call
   is made, because wgpu's web backend either passes the exception through (`createSampler`) or unwraps it into a panic:

@@ -586,6 +586,8 @@ fn the_new_bits_are_the_ones_section_4_5_and_the_tables_name() {
     // section 4.5: bit 1 of the packet header's flags; bit 0 is the full resync the header always carried
     assert_eq!(packet_flags::MERGED, 1 << 1);
     assert_eq!(packet_flags::FULL_RESYNC, frame_flags::FULL_RESYNC);
+    // revision 12, added by task FX20: a resync of a page this core has taken no packet of
+    assert_eq!(packet_flags::NEW_PAGE, 1 << 2);
     assert_eq!(PacketHeader::STRIDE, 28, "the header did not change");
     // the frame's new switches go after ADR 0829's three
     assert_eq!(

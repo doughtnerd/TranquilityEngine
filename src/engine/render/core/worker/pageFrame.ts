@@ -38,7 +38,8 @@
  * starts again on a new instance with the page module's one core kept for it meanwhile (`CoreHost.disposeKeeping`): new
  * row writers, whose first packet is whole and brings the bytes again. The worker, its core and its device live on. The
  * new module hands out the dead one's handles again from the first, so the next packet's uploads begin by freeing what
- * the worker held under them (`PageUploads.succeed`). Meanwhile {@link PageFrame.running} is false and the surface
+ * the worker held under them (`PageUploads.succeed`), and that packet says that its rows are another page's
+ * (`PACKET_FLAGS.NEW_PAGE`, `packetFeed.ts`). Meanwhile {@link PageFrame.running} is false and the surface
  * builds nothing. The deaths are bounded as the page's own core frame's are (`restartBound.ts`); past the bound this half
  * gives up ({@link PageFrameParts.gaveUp}) and the surface draws on the page, as when its workers ran out.
  */
@@ -265,7 +266,7 @@ export class PageFrame {
     uploads.succeed(this.uploads);
     this.letGo(again);
     this.uploads = uploads;
-    this.packets.resyncNext();
+    this.packets.startAgain();
     if (again) void this.restart();
     else this.parts.gaveUp(`threw or trapped again (${death?.why}), after ${MAX_RESTARTS} restarts in a row`);
   }
@@ -363,6 +364,7 @@ export class PageFrame {
   answered(answers: FrameAnswers, frame: number, views: number): void {
     const host = this.host;
     if (!answers.planned || !host || this.died()) return;
+    this.packets.applied(frame);
     try {
       this.takeAnswers(host, answers, frame, views);
     } catch (err) {

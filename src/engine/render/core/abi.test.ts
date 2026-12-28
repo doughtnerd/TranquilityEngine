@@ -80,11 +80,11 @@ describe("the version check (api-and-models.md section 4.3)", () => {
   it("refuses a module of layout revision 11 against this host of revision 12 (CM3 seam S0g)", () => {
     // what a module built before revision 12 answers from `abi_version()` (`layouts.md` section 12)
     const revision11 = 0x2f5aa420;
-    expect(ABI_VERSION).toBe(0x3ea29ab8);
-    expect(() => checkAbiVersion(revision11)).toThrow("the module reports ABI 0x2f5aa420, this engine was generated for ABI 0x3ea29ab8");
+    expect(ABI_VERSION).toBe(0x634ed689); // 0x3ea29ab8 until `packet_flags::NEW_PAGE` (task FX20)
+    expect(() => checkAbiVersion(revision11)).toThrow("the module reports ABI 0x2f5aa420, this engine was generated for ABI 0x634ed689");
     expect(() => checkAbiVersion(revision11 | 0)).toThrow("npm run build:render");
     // and a revision 12 module against a host generated for revision 11
-    expect(() => checkAbiVersion(ABI_VERSION, revision11)).toThrow("the module reports ABI 0x3ea29ab8");
+    expect(() => checkAbiVersion(ABI_VERSION, revision11)).toThrow("the module reports ABI 0x634ed689");
   });
 });
 

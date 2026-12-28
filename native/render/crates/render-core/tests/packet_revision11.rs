@@ -269,6 +269,76 @@ fn a_packet_carries_each_new_table_to_the_worker() {
     }
 }
 
+/// The worker's live rows of `table`, as its diagnostics count them.
+fn live(core: &mut Core, table: u32) -> u32 {
+    let rows = diagnostics(core);
+    let low = rows.rows_live.get(table as usize).copied();
+    low.unwrap_or_else(|| rows.rows_live_high[table as usize - 16])
+}
+
+#[test]
+fn a_resync_empties_every_row_table_the_page_holds_no_row_of() {
+    let every = scene::ROW_TABLE_IDS;
+    let full = Capacities {
+        batches: 8,
+        meshes: 8,
+        submeshes: 8,
+        materials: 8,
+        lights: 8,
+        probes: 8,
+        fog_volumes: 8,
+        lod_groups: 8,
+        ..capacities()
+    };
+    let resync = render_core::frame_flags::FULL_RESYNC;
+    // a page with the tables' rows reserved and none handed out, and one whose tables have no row at all
+    let none = Capacities { log_rows: LOG_ROWS, ..Capacities::default() };
+    for (what, capacities) in [("no row handed out", &full), ("no row reserved", &none)] {
+        let mut page = core();
+        let mut worker = core();
+        assert_eq!(frame::frame_begin(&mut page, &full, &settings(1, 0, [0; 3])), Status::Ok);
+        for &table in &every {
+            let handle = scene::try_alloc(&mut page.scene, table);
+            write_row(&mut page, table, row(handle), 1);
+        }
+        let bytes = pack(&mut page);
+        worker_frame(&mut worker, &bytes);
+        for &table in &every {
+            assert_eq!(live(&mut worker, table), 1, "table {table}");
+        }
+
+        // the page is made again, and what it held is gone from the World by then
+        let mut page = core();
+        assert_eq!(frame::frame_begin(&mut page, capacities, &settings(2, resync, [0; 3])), Status::Ok);
+        let bytes = pack(&mut page);
+        worker_frame(&mut worker, &bytes);
+        for &table in &every {
+            assert_eq!(live(&mut worker, table), 0, "{what}: table {table} keeps a row of the page before");
+            // SAFETY: read after the plan that published it, before anything is freed again.
+            let freed = unsafe { worker.frame.scene.written(table).freed() }.to_vec();
+            assert_eq!(freed, [1], "{what}: table {table}: the worker's stages hear of the free");
+        }
+
+        // a merge onto that resync holds the rows written after it
+        let mut page = core();
+        assert_eq!(frame::frame_begin(&mut page, &full, &settings(3, resync, [0; 3])), Status::Ok);
+        let older = pack(&mut page);
+        assert_eq!(frame::frame_begin(&mut page, &full, &settings(4, 0, [0; 3])), Status::Ok);
+        for &table in &every {
+            let handle = scene::try_alloc(&mut page.scene, table);
+            write_row(&mut page, table, row(handle), 4);
+        }
+        let newer = pack(&mut page);
+        let mut out = vec![0u8; 1 << 21];
+        let length = packet::merge(&mut page, &older, &newer, &mut out) as usize;
+        assert_ne!(length, 0, "the merge failed");
+        worker_frame(&mut worker, &out[..length]);
+        for &table in &every {
+            assert_eq!(live(&mut worker, table), 1, "{what}: merged: table {table}");
+        }
+    }
+}
+
 #[test]
 fn merged_packets_carry_each_new_table() {
     let mut page = core();

@@ -1734,6 +1734,55 @@ describe("the core frame in a worker: the page half's module dies (task FX17, D1
     expect(error).not.toHaveBeenCalled();
   });
 
+  it("what was destroyed in the frame of the death is not drawn on, though the World holds nothing of its kind any more (D21)", async () => {
+    const world = World.require();
+    scene();
+    const worker = new FakeWorker();
+    const s = surface(world, worker);
+    expect(await s.started).toBe(true);
+    await untilDrawn(s, world);
+    await frames(s, world, 2);
+    expect(geometryDraws(s).length).toBeGreaterThan(0);
+    expect(pacing(s).instances).toBe(6);
+
+    for (const name of ["a", "b", "c"]) GameObject.find(name)!.destroy();
+    trapping = 1;
+    quickFrames(s, world, 1);
+    await settle();
+    await frames(s, world, 6);
+    expect(deaths()).toHaveLength(1);
+    expect(geometryDraws(s)).toEqual([]); // before the fix: the three cubes, for good
+    expect(pacing(s)).toMatchObject({ views: 2, instances: 0 });
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it("the new module's whole packets say that their rows are new to the worker, until the worker has applied one (D24)", async () => {
+    const world = World.require();
+    scene();
+    const worker = new FakeWorker();
+    const s = surface(world, worker);
+    expect(await s.started).toBe(true);
+    await untilDrawn(s, world);
+    await frames(s, world, 2);
+    const flags = () => worker.packetFlags().map((f) => f & (PACKET_FLAGS.FULL_RESYNC | PACKET_FLAGS.NEW_PAGE));
+    const both = PACKET_FLAGS.FULL_RESYNC | PACKET_FLAGS.NEW_PAGE;
+    const sent = flags().length;
+
+    // The worker answers the first packet after the restart as one it dropped: it still has the dead module's rows.
+    let drop = 0;
+    worker.rewrite = (m) => (m.type === "framed" && drop > 0 && drop-- > 0 ? { ...m, dropped: true } : m);
+    drop = 1;
+    trapping = 1;
+    quickFrames(s, world, 1);
+    await settle();
+    await frames(s, world, 4);
+    expect(flags().slice(sent)).toEqual([both, both, 0, 0]);
+    // A resync of the page the worker knows: the same objects, whose motion is kept.
+    drop = 1;
+    await frames(s, world, 3);
+    expect(flags().slice(sent + 4)).toEqual([0, PACKET_FLAGS.FULL_RESYNC, 0]);
+  });
+
   it("is given up after three restarts in a row, and the page draws", async () => {
     const world = World.require();
     scene();

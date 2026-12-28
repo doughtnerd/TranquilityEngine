@@ -203,7 +203,8 @@ impl Handles {
     }
 
     /// Makes a live row [`Slot::Fresh`] again, as if it had just been handed out: its next write is a first write.
-    /// For a row freed and handed out again elsewhere (a merged packet's, `packet::apply`). True when it was live.
+    /// For a row freed and handed out again elsewhere (a merged packet's, or a new page's: `packet::apply`). True when
+    /// it was live.
     #[inline]
     pub fn renew(&mut self, index: u32) -> bool {
         match self.slots.get_mut(index as usize) {
@@ -214,6 +215,22 @@ impl Handles {
             }
             _ => false,
         }
+    }
+
+    /// Returns every retired row to the supply, for a table whose generations start again: another page's packets fill
+    /// it from here on (`packet::apply`, `packet_flags::NEW_PAGE`), and that page has retired nothing. The caller sets
+    /// the rows' generations. Between the write window's open, which emptied the cooling rows, and the next plan.
+    pub fn reinstate(&mut self) {
+        let size = self.ring.len();
+        for (index, slot) in self.slots.iter_mut().enumerate() {
+            if *slot == Slot::Retired {
+                *slot = Slot::Free;
+                // in capacity: a retired row is not in the ring, and the ring has a place for every row
+                self.ring[(self.head + self.ready + self.cooling) % size] = index as u32;
+                self.cooling += 1;
+            }
+        }
+        self.release_cooled();
     }
 
     /// Applies the queued frees (the start of `plan`, R41): each row's generation is bumped in `gens`, and the row
