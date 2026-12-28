@@ -909,3 +909,42 @@ it, with their tests. **Shared with FX18 (running): `materialRows.ts` and `mater
 are B3's lines (`keyOf`, the take and release at a rewrite, `samplingOf`) and B5's check; FX18 has the reload
 and resize path (H6, V3). Keep to those functions, and merge the integration branch before your final checks.
 
+### FX20 — the restart after its second review (Opus; about 2, est.). Branch `cm3/fx20-restart2`
+Ids **D21, D22, D23, D24, D25, D26, D27** (the register's device section; traced by an independent reader who ran
+nothing: reproduce first). Yours: `render/deviceState.ts` with its test (D22 and D23 as one rule: the main
+surface is the newest that still draws; a surface that only waits for the core, or draws no more, is passed over
+while another is followed; `"unavailable"` where none remains; ADR 0833's point 4 says "the newest World
+surface": put the amended sentence for the record in your report, the coordinator writes it),
+`native/render/crates/render-core/src/scene/packet.rs` and `scene/mod.rs` (D21: a full resync sends the whole
+section even at one row or none; D24: the first packet of a new page half says so and every live drawable row
+is renewed, so nothing keeps another object's previous matrix), `worker/pageFrame.ts`, `worker/WorkerCore.ts`
+(D25), `frame/CoreSurface.ts` (D26, the restart's own methods only), the worker's tests and `coreRestart.test.ts`
+(D27: the worker started with the GPU build and the attach double; an attach that lands after the limit; a
+second worker surface waiting on the page slot during a page-half restart). D21 and D24 are tested in Rust
+(`render-core`'s scene tests) and from the page (`pageFrame.test.ts`): a light freed in the frame the page
+module dies is gone from the worker's scene after the resync; a row reused by another object after a restart
+has no velocity. **Not yours:** `frame/` but `CoreSurface.ts`; `passes/*.rs`, `render-null/**`, `Results.ts`
+(FX18); the material and graph files, `viewRows.ts`, `crowdRows.ts` (FX19).
+
+### FX21 — the clusters' streaming after its review (Opus; about 3, est.). Branch `cm3/fx21-pool`
+Ids **K21, K22, K23, K25, K26** (the register's clusters section; traced by an independent reader who ran nothing:
+reproduce first). Yours: `frame/clusterRows.ts`, `clusterRecords.ts`, `native/render/crates/render-core/src/clusters/`
+(but `drops.rs`: FX18 has K24), `passes/kinds/clusters_*.rs`, the clusters' shaders and tests.
+- **K21 first** (the wrong picture): a page is never placed without its dependencies; the test streams a page
+  whose dependency is unheld, undrawn and past its grace under a budget that needs an eviction, and reads what
+  the cut draws.
+- **K22:** a device replaced by one with a smaller limit (the null device's limit set by the test's double):
+  the pool is declared within the limit and pages stream in again; nothing is refused each frame.
+- **K23, K25** as the register says.
+- **K26 (K8):** slot 0 of the cluster kind is constant: one zero vertex at a stride of 0, in the kind's own
+  vertex layout. If `passes/scene.rs`'s `vertex_layout` or the streams' seam must change for it, the change is
+  one field a kind declares ("slot 0 is constant"), used by the crowd's `crowds.corners` too if it is the same
+  case (say whether it is); `passes/scene.rs` is FX18's for the refusals' report only, so ask the coordinator
+  for the line by a message if you need it, and say what the stricter null device's rules make of a stride of 0
+  (WebGPU allows it; the rule must).
+- Also read, since no reviewer has: `clusters/twin.rs` from line 460 and the cluster tests, for a test that
+  compares a kernel only with a twin that shares its formula; report what you find.
+**Not yours:** `Results.ts`, `listShort.ts`, `drops.rs`, `render-null/**`, `passes/scene.rs`, `shadows.rs`,
+`local_shadows.rs`, `staticBlockRows.ts` (FX18); the material and graph files, `viewRows.ts`, `crowdRows.ts`
+(FX19); `CoreSurface.ts`, the worker, `scene/packet.rs` (FX20); in `worldRows.ts` only the cluster lines.
+
