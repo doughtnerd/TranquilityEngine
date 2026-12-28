@@ -154,7 +154,7 @@ rules! {
     TextureWriteRange => BadDescriptor, "a texture write is inside one level of its texture (the whole level, for a depth format)";
     TextureWriteBytes => BadDescriptor, "a texture write's strides hold its rows and its bytes hold its texels";
     CopyTextures => BadDescriptor, "a texture copy is what TextureCopy::extent takes";
-    SamplerLod => BadDescriptor, "a sampler's lod clamp starts at 0 or above and ends no lower than it starts";
+    SamplerLod => BadDescriptor, "a sampler's lod clamp starts at 0 or above and ends no lower than it starts, at a finite number";
     SamplerAnisotropy => BadDescriptor, "a sampler's anisotropy is 1 or more, and above 1 its three filters are linear";
     SurfaceSize => BadDescriptor, "a surface has a size";
 
@@ -411,8 +411,10 @@ pub(crate) fn texture_write_check(
 
 /// `createSampler`'s validation.
 pub(crate) fn sampler_check(desc: &SamplerDesc<'_>) -> Checked {
+    // A clamp that is no finite number is a browser's `TypeError`, thrown as `createSampler` is called (the real
+    // backend refuses it before the call, task FX13): a NaN fails the comparisons, an infinite end is asked about.
     must(
-        desc.lod_min >= 0.0 && desc.lod_max >= desc.lod_min,
+        desc.lod_min >= 0.0 && desc.lod_max >= desc.lod_min && desc.lod_max.is_finite(),
         Rule::SamplerLod,
     )?;
     // the backend asks for 1 where the core says 0

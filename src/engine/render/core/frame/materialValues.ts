@@ -5,7 +5,7 @@
  * their result; nothing here knows of a renderer's objects.
  *
  * Read from Babylon's backend (`render/babylon/materialOverrides.ts`, the library's adapter), each rule with its line:
- * - **Built-in values** ({@link applyBuiltinValues}: a script Material's, a renderer's overrides; sRGB colours, degrees):
+ * - **Built-in values** ({@link SettingsCopy}: a script Material's, a renderer's overrides; sRGB colours, degrees):
  *   only the built-in property names act (`materialResolution.ts` 300 to 308, {@link BUILTIN_PROPERTIES}); `color`
  *   sets the colour with its alpha (138 to 144: the alpha blends only where the material's rule is `auto`, which
  *   resolving the material's rule with the colour's alpha gives), `emission` the emitted colour's rgb (145), the
@@ -23,10 +23,9 @@
  * (`materialOverrides.ts` 145 to 146), drops an HDR sign's glow to 1 the first time a script tints it. Unity's
  * `_EmissionColor` is the whole HDR value; Myco's file splits colour and intensity, and a value keeps the split.
  */
-import { parseHex } from "../../../core/colorSpace";
+import { parseHex, type Rgba } from "../../../core/colorSpace";
 import { Color } from "../../../core/math";
 import type { MaterialSettings } from "../../../scene/material";
-import type { GraphValue } from "../../../scene/shaderGraph";
 import type { MaterialPropertyValue } from "../../meshRenderer";
 
 /**
@@ -46,13 +45,54 @@ export const BUILTIN_PROPERTIES: ReadonlySet<string> = new Set([
 /** The layers a value switches on above 0 (`materialOverrides.ts` 38 to 47); the core frame has no column for them. */
 const LAYERS: readonly string[] = ["clearcoat", "sheen", "iridescence", "anisotropy"];
 
-/** A value's colour (a hex string or an `[r, g, b, a]` list), or null (`materialOverrides.ts` 26 to 29). */
-export function valueColor(v: GraphValue | undefined): Color | null {
-  if (Array.isArray(v)) return Color.from(v as number[]);
-  return typeof v === "string" && parseHex(v) ? Color.from(v) : null;
+/**
+ * Script colour `c` as a material file holds one into `out` (r, g, b, a, sRGB): 0 to 1 in 8 bits (`colorHex`, the form
+ * in which a script's colour reaches Babylon's materials, `materialResolution.ts`' `graphValues`).
+ */
+export function fileColor(c: Color, out: Float64Array): void {
+  out[0] = c.r;
+  out[1] = c.g;
+  out[2] = c.b;
+  out[3] = c.a;
+  // (no function a component: one that is not inlined boxes the number it answers)
+  for (let i = 0; i < 4; i++) {
+    const v = out[i]!;
+    out[i] = Math.round((v > 0 ? (v < 1 ? v : 1) : 0) * 255) / 255;
+  }
 }
 
-/** What {@link applyBuiltinValues} found beyond the settings' own fields. */
+/** The colour {@link readColor} read last: r, g, b and a, sRGB. */
+const COLOR = new Float64Array(4);
+/** Hex texts read before (null: not one): an override that stays is read again whenever another one changes. */
+const hexes = new Map<string, Rgba | null>();
+const HEXES_MOST = 4096;
+
+/** Reads a value's colour (a colour, a vector, a hex string or an `[r, g, b, a]` list; `materialOverrides.ts` 26 to 29) into {@link COLOR}; false: it is none. */
+function readColor(v: MaterialPropertyValue): boolean {
+  if (typeof v === "number") return false;
+  if (typeof v === "string") {
+    let c = hexes.get(v);
+    if (c === undefined) {
+      if (hexes.size >= HEXES_MOST) hexes.clear();
+      hexes.set(v, (c = parseHex(v)));
+    }
+    if (c === null) return false;
+    for (let i = 0; i < 4; i++) COLOR[i] = c[i]!;
+  } else if (v instanceof Color) fileColor(v, COLOR);
+  else if (Array.isArray(v)) {
+    const list = v as readonly number[];
+    for (let i = 0; i < 4; i++) COLOR[i] = list[i] ?? 1;
+  } else {
+    const at = v as { x: number; y: number; z?: number };
+    COLOR[0] = at.x;
+    COLOR[1] = at.y;
+    COLOR[2] = at.z ?? 1;
+    COLOR[3] = 1;
+  }
+  return true;
+}
+
+/** What {@link SettingsCopy.set} found beyond the settings' own fields. */
 export interface ValueEffects {
   /** The thin glass's transmission the material draws with (0: none): its own, or a `transmission` value's. */
   transmission: number;
@@ -60,47 +100,82 @@ export interface ValueEffects {
   layers: boolean;
 }
 
-/** A deep copy of `s`: its colours and lists are its own, so values set on it leave the file's settings alone. */
-export function copySettings(s: MaterialSettings): MaterialSettings {
-  const out: Record<string, unknown> = {};
-  for (const key of Object.keys(s)) {
-    const v = (s as unknown as Record<string, unknown>)[key];
-    out[key] = v instanceof Color ? v.clone() : Array.isArray(v) ? [...v] : v !== null && typeof v === "object" ? { ...v } : v;
-  }
-  return out as unknown as MaterialSettings;
+/**
+ * A copy of `c` whose components are set with nothing made. V8 keeps a field's numbers unboxed while it has held nothing
+ * but numbers; a colour its constructor made has held undefined (its fields are declared before they are set), and each
+ * number set on it is an object.
+ */
+function settableColor(c: Color): Color {
+  const own = Object.create(Color.prototype) as Color;
+  own.r = own.g = own.b = own.a = 0.5; // (first a number that is no whole one: a field that began with those is of another shape)
+  own.r = c.r;
+  own.g = c.g;
+  own.b = c.b;
+  own.a = c.a;
+  return own;
 }
 
 /**
- * Sets built-in `values` (a script Material's or a renderer's, as material-file data: `graphValues`) on `s` in place,
- * and the glass and layers they draw with on `effects`. `effects.transmission` is read first as the material's own
- * glass (`glassTransmission(base)`, `materialOverrides.ts` 107). Names that are not built-in properties do nothing.
+ * A copy of a file's settings that built-in values are set on ({@link set}) and that is brought back to the file's as
+ * often as those change ({@link reset}), with nothing made in either. Its colours are its own, the rest (no value reaches
+ * into a list or a record of the settings) the file's.
  */
-export function applyBuiltinValues(s: MaterialSettings, values: Readonly<Record<string, GraphValue>>, effects: ValueEffects): void {
-  const hair = s.shader === "hair";
-  const fields = s as unknown as Record<string, unknown>;
-  for (const key of Object.keys(values)) {
-    if (!BUILTIN_PROPERTIES.has(key)) continue;
-    const v = values[key];
-    if (key === "texture") {
-      if (typeof v === "string") s.texture = v;
-      continue;
+export class SettingsCopy {
+  readonly settings: MaterialSettings;
+  /**
+   * The built-in properties the settings have, by name, as the file gives them. (Kept beside the settings: a number read
+   * from a field whose name V8 does not know is boxed at every read.)
+   */
+  private readonly file = new Map<string, number | string | Color>();
+
+  constructor(readonly of: MaterialSettings) {
+    const copy: Record<string, unknown> = { ...of };
+    for (const key of Object.keys(copy)) {
+      const v = copy[key];
+      if (BUILTIN_PROPERTIES.has(key) && (typeof v === "number" || typeof v === "string" || v instanceof Color)) this.file.set(key, v);
+      if (v instanceof Color) copy[key] = settableColor(v);
     }
-    if (key === "transmission" && typeof v === "number" && !hair) effects.transmission = v; // glass, set last over the alpha (153)
-    const now = fields[key];
-    if (now instanceof Color) {
-      const c = valueColor(v);
-      if (c === null) continue;
-      if (key === "color") fields[key] = c; // with its alpha (141)
-      else {
-        // rgb alone (`setLinearColor3`)
-        now.r = c.r;
-        now.g = c.g;
-        now.b = c.b;
-      }
-    } else if (typeof now === "number" && typeof v === "number") {
+    this.settings = copy as unknown as MaterialSettings;
+  }
+
+  /** The copy, as the file has it. */
+  reset(): MaterialSettings {
+    this.file.forEach(this.restore);
+    return this.settings;
+  }
+
+  private readonly restore = (v: number | string | Color, key: string): void => {
+    const to = this.settings as unknown as Record<string, unknown>;
+    if (v instanceof Color) {
+      const own = to[key] as Color;
+      own.r = v.r;
+      own.g = v.g;
+      own.b = v.b;
+      own.a = v.a;
+    } else to[key] = v;
+  };
+
+  /**
+   * Sets value `v` of built-in property `key` (a script Material's or a renderer's), and the glass and layers it draws
+   * with on `effects`, whose `transmission` is the material's own glass until a value sets it
+   * (`glassTransmission(base)`, `materialOverrides.ts` 107). A name that is no built-in property does nothing.
+   */
+  set(key: string, v: MaterialPropertyValue, effects: ValueEffects): void {
+    if (key === "transmission" && typeof v === "number" && this.settings.shader !== "hair") effects.transmission = v; // glass, set last over the alpha (153)
+    const file = this.file.get(key);
+    if (file === undefined) return;
+    const fields = this.settings as unknown as Record<string, unknown>;
+    if (file instanceof Color) {
+      if (!readColor(v)) return;
+      const now = fields[key] as Color;
+      now.r = COLOR[0]!;
+      now.g = COLOR[1]!;
+      now.b = COLOR[2]!;
+      if (key === "color") now.a = COLOR[3]!; // with its alpha (141); the others rgb alone (`setLinearColor3`)
+    } else if (typeof file === "number" && typeof v === "number") {
       fields[key] = v;
       if (v > 0 && LAYERS.includes(key)) effects.layers = true;
-    } else if (typeof now === "string" && typeof v === "string") fields[key] = v; // `parallax`
+    } else if (typeof file === "string" && typeof v === "string") fields[key] = v; // `texture`, `parallax`
   }
 }
 

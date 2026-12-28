@@ -8,9 +8,14 @@
  *   function once; the fragment declarations are empty.
  * - A vertex slot sees `vertex: ptr<function, VertexCtx>`, a surface slot `surface: ptr<function, SurfaceCtx>`. The
  *   object-space position and normal reach the fragment stage in the shader's own varyings, `own0.xyz` and `own1.xyz`.
- * - **The material's values are a uniform struct**, `uniforms`, at group 1 binding 9 ({@link coreValueLayout} has its
- *   offsets), and its textures at the material's own slots 4 to 9 ({@link CORE_TEXTURE_FIRST}), in the order of the
- *   compiled uniforms.
+ * - **The material's values are the shader's registered ones** ({@link coreValueLayout} has their types and offsets): no
+ *   text here declares a binding for them, the core's composer does, beside those of the plugins laid over the
+ *   material (`layouts.md` §16). They are read as `plugin.myco_graph.<name>` ({@link CORE_VALUES_OWNER}); a project's own
+ *   WGSL (a Custom Function, a shader asset) reads them by its documented name, `uniforms.<Name>`, whose `uniforms` is
+ *   rewritten ({@link sharedUniforms}). The limit of that: a function of such code cannot call a parameter or a local
+ *   of its own `uniforms` and read a member of it, nor call one `plugin` and read a property where it is in scope.
+ * - **Its textures** are declared here, at the material's own slots 4 to 9 ({@link CORE_TEXTURE_FIRST}) in the order of
+ *   the compiled uniforms: a project's own WGSL names each and its sampler (`Map`, `MapSampler`).
  * - The frame's values are read through functions ({@link FRAME_FUNCTIONS}) declared where the code calls them. **The
  *   shadow casters have no view**: there the time, the target's size, the eye and the view matrix read zero.
  * - The screen's y derivative runs against Babylon's (its targets are drawn the other way up), so the tangent frame
@@ -31,31 +36,39 @@ export const CORE_TEXTURES_MOST = 6;
 /** The most bytes a material's own block holds (`render_shader::geometry::binding::OWN_VALUES_BYTES_MOST`). */
 export const CORE_VALUES_BYTES_MOST = 1024;
 
-/** Group 1's bindings (`render_shader::geometry::binding`): the material's block, its first own texture; a sampler follows its texture. */
-const VALUES_BINDING = 9;
+/**
+ * The owner every graph's and shader asset's code is registered under: its values are members of `plugin.<owner>`
+ * (`render_shader::own`). One name for all (a material draws one of them), and one no plugin takes (`myco_`).
+ */
+export const CORE_VALUES_OWNER = "myco_graph";
+const VALUES = `plugin.${CORE_VALUES_OWNER}`;
+
+/** Group 1's binding of the material's first own texture (`render_shader::geometry::binding`); a sampler follows its texture. */
 const TEXTURE_BINDING = 10;
 
 /** A number property's place in the material's block. */
 export interface CoreValue {
   readonly uniform: CompiledUniform;
+  /** Its WGSL type. */
+  readonly type: "f32" | "vec2f" | "vec3f" | "vec4f";
   /** Bytes from the block's start. */
   readonly offset: number;
   /** How many floats it holds. */
   readonly size: number;
 }
 
-const VALUE_SIZES = { float: 1, vec2: 2, vec3: 3, vec4: 4 } as const;
+const VALUE_SHAPES = { float: [1, "f32"], vec2: [2, "vec2f"], vec3: [3, "vec3f"], vec4: [4, "vec4f"] } as const;
 const align = (n: number, to: number): number => Math.ceil(n / to) * to;
 
-/** Where WGSL's layout puts each number of `uniforms` in the `uniforms` struct, and the struct's bytes (0: no numbers). */
+/** Where WGSL's layout puts each number of `uniforms` in the struct of them, and the struct's bytes (0: no numbers). */
 export function coreValueLayout(uniforms: readonly CompiledUniform[]): { values: CoreValue[]; bytes: number } {
   const values: CoreValue[] = [];
   let end = 0;
   for (const uniform of uniforms) {
     if (uniform.type === "sampler2D") continue;
-    const size = VALUE_SIZES[uniform.type];
+    const [size, type] = VALUE_SHAPES[uniform.type];
     const offset = align(end, (size === 3 ? 4 : size) * 4);
-    values.push({ uniform, offset, size });
+    values.push({ uniform, type, offset, size });
     end = offset + size * 4;
   }
   return { values, bytes: align(end, 16) };
@@ -120,8 +133,16 @@ const calls = (text: string, name: string): boolean => new RegExp(`\\b${name}\\s
 /** The core's text of a graph helper: the tangent frame's y derivative runs as Babylon's. */
 const coreHelper = (h: HelperName): string => (h === "tangentFrame" ? HELPERS_WGSL[h].replaceAll("dpdy(", "-dpdy(") : HELPERS_WGSL[h]);
 
-/** A project's own WGSL with the documented shared uniforms read as the core has them. */
-const sharedUniforms = (code: string): string => code.replace(/\buniforms\s*\.\s*uMycoTime\b/g, "mycoTime()").replace(/\buniforms\s*\.\s*uMycoResolution\b/g, "mycoResolution()");
+/**
+ * A project's own WGSL with the documented shared uniforms read as the core has them: the time and the target's size by
+ * their functions, its properties (`uniforms.<Name>`) where the composer declares them. Babylon's other `uMyco…` names
+ * stay, which `graphPlacement.ts` refuses by them; a member of a struct named `uniforms` is no one's but the struct's.
+ */
+const sharedUniforms = (code: string): string =>
+  code
+    .replace(/\buniforms\s*\.\s*uMycoTime\b/g, "mycoTime()")
+    .replace(/\buniforms\s*\.\s*uMycoResolution\b/g, "mycoResolution()")
+    .replace(/(?<!\.\s*)\buniforms\b(?!\s*:|\s*\.\s*uMyco)/g, VALUES);
 
 const CORE_LANGUAGE: GraphLanguage = {
   id: "wgsl",
@@ -129,21 +150,17 @@ const CORE_LANGUAGE: GraphLanguage = {
   declare: (type, name, expr) => `var ${name}: ${wgslType(type)} = ${expr};`,
   builtin: (stage, b) => (isFrameValue(b) ? FRAME_VALUES_CORE[b] : BUILTINS_CORE[stage][b]),
   uniformName: (index, property) => `uP${index}_${ident(property)}`,
-  readUniform: (name) => `uniforms.${name}`,
+  readUniform: (name) => `${VALUES}.${name}`,
   sample: sampleWgsl,
   hasHelper: (h) => h !== "mainLight",
   limitedIn: "the render core's frame yet",
 };
 
-/** The material's block and textures, bound in the order of `uniforms`. */
-function bindings(uniforms: readonly CompiledUniform[]): string[] {
-  const numbers = uniforms.filter((u) => u.type !== "sampler2D"), textures = uniforms.filter((u) => u.type === "sampler2D");
-  const type = (u: CompiledUniform): string => (u.type === "sampler2D" ? "" : wgslType(u.type));
-  return [
-    ...(numbers.length ? [`struct MycoGraphValues {\n${numbers.map((u) => `  ${u.name}: ${type(u)},\n`).join("")}}`, `@group(1) @binding(${VALUES_BINDING}) var<uniform> uniforms: MycoGraphValues;`] : []),
-    ...textures.flatMap((u, i) => [`@group(1) @binding(${TEXTURE_BINDING + 2 * i}) var ${u.name}: texture_2d<f32>;`, `@group(1) @binding(${TEXTURE_BINDING + 2 * i + 1}) var ${u.name}Sampler: sampler;`]),
-  ];
-}
+/** The material's textures, bound in the order of `uniforms`. */
+const textureBindings = (uniforms: readonly CompiledUniform[]): string[] =>
+  uniforms
+    .filter((u) => u.type === "sampler2D")
+    .flatMap((u, i) => [`@group(1) @binding(${TEXTURE_BINDING + 2 * i}) var ${u.name}: texture_2d<f32>;`, `@group(1) @binding(${TEXTURE_BINDING + 2 * i + 1}) var ${u.name}Sampler: sampler;`]);
 
 /** `parts` with the frame's functions that they or `text` call, after them. */
 function withFrameFunctions(parts: string[], text: string): string {
@@ -170,14 +187,14 @@ const ASSET_CALL = "mycoAssetSurface";
 export const CORE_DIALECT: SurfaceDialect = {
   language: CORE_LANGUAGE,
   graph({ keywords, uniforms, vertex, fragment, fragmentText, vertexText, tangentFrame, offset }) {
-    const parts = ["// Myco shader graph", ...(keywords.length ? [keywordConstantsWgsl(keywords)] : []), ...bindings(uniforms), ...stageFunctions(vertex, fragment)];
+    const parts = ["// Myco shader graph", ...(keywords.length ? [keywordConstantsWgsl(keywords)] : []), ...textureBindings(uniforms), ...stageFunctions(vertex, fragment)];
     return { vertex: withFrameFunctions(parts, [fragmentText, vertexText, offset ?? "", tangentFrame ? "mycoFaceNormal(" : ""].join("\n")), fragment: "", varyings: ownVaryings(fragmentText) };
   },
   asset({ uniforms, structs, code, surface, vertexOffset }) {
     const parts = [
       "// Myco shader asset",
       structs,
-      ...bindings(uniforms),
+      ...textureBindings(uniforms),
       ...(surface || vertexOffset ? [sharedUniforms(code)] : []),
       ...(surface ? [`fn ${ASSET_CALL}(s: MycoSurfaceInput, out: ptr<function, MycoSurface>) {\n  surface(s, out);\n}`, coreHelper("tangentFrame")] : []),
     ];
