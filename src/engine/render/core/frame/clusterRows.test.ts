@@ -8,27 +8,29 @@ import { buildClusterMesh } from "../../../models/clusters/index";
 import type { ClusterMesh } from "../../../models/clusters/types";
 import type { LodSource } from "../../../models/lod/generate";
 import { CLUSTER, GROUP, NODE_CHILDREN, NODE_SLOT } from "../../clusters/layout";
-import { CLUSTER_MODEL, CLUSTER_MODEL_FLAGS, CLUSTER_PAGE, CLUSTER_PAGE_FLAGS } from "../abi";
+import { CLUSTER_MODEL, CLUSTER_MODEL_FLAGS, CLUSTER_PAGE, CLUSTER_PAGE_FLAGS, STATUS_OK } from "../abi";
 import { coreBuffers } from "../coreBuffers";
 import { CoreHost } from "../CoreHost";
 import type { CoreFeed } from "../feeds";
 import { HostBuffers } from "../HostBuffers";
 import { HANDLE_INDEX_MASK } from "../MeshWriter";
 import { clusterRecords, clusterRecordsWords, HEADER_WORDS, PAGE_WORDS, RECORDS_MAGIC } from "./clusterRecords";
-import { ClusterRows, CoreClusterBytes, FETCHES, type ClusterBytes } from "./clusterRows";
+import { ClusterRows, CoreClusterBytes, FETCHES, PAGE_FULL, PAGE_LATER, PAGE_TAKEN, type ClusterBytes } from "./clusterRows";
 
 let host: CoreHost | null = null;
 let rows: ClusterRows;
 let frameNo = 0;
 /** What the pages in the core are to stay under, in bytes; none when undefined (`write`'s argument left out). */
 let budget: number | undefined;
+/** The views' error threshold, in pixels; none said when undefined (`write`'s second argument left out). */
+let threshold: number | undefined;
 
 async function makeHost(bytes?: ClusterBytes): Promise<void> {
   const holder: { rows: ClusterRows | null } = { rows: null };
   const feed: CoreFeed = {
     part: null,
     prepare: (_h, c) => holder.rows?.prepare(c),
-    write: () => (budget === undefined ? holder.rows?.write() : holder.rows?.write(budget)),
+    write: () => (threshold !== undefined ? holder.rows?.write(budget, threshold) : budget === undefined ? holder.rows?.write() : holder.rows?.write(budget)),
     apply() {},
     detach() {},
   };
@@ -45,6 +47,7 @@ function frame(count = 1): void {
 beforeEach(() => {
   frameNo = 0;
   budget = undefined;
+  threshold = undefined;
 });
 
 afterEach(() => {
@@ -134,16 +137,27 @@ interface Port extends ClusterBytes {
   handed: number[][];
   evicted: number[];
   forgotten: number[];
-  /** Pages it refuses, by index; whether it refuses records; what `state` answers. */
+  /** Pages it does not take now (handed again the next frame), by index; whether it refuses records; what `state` answers. */
   refused: Set<number>;
   noRecords: boolean;
   losses: number;
   marks: number;
   wanted: number;
+  /** The bytes of pages its pool holds at most (a page past them is answered `PAGE_FULL`), and the bytes in it. */
+  room: number;
+  held: number;
+  /** What `limit` answers, and how many times it was asked. */
+  limitBytes: number;
+  limits: number;
+  /** Every page handed, taken or not. */
+  asked: number;
+  /** The thresholds it was handed. */
+  thresholds: number[];
 }
 
 /** A port that takes what it is not told to refuse, and remembers what it was handed. */
 function taking(): Port {
+  const sizes = new Map<string, number>();
   const port: Port = {
     refusal: null,
     models: [],
@@ -156,9 +170,30 @@ function taking(): Port {
     losses: 0,
     marks: 0,
     wanted: 0,
+    room: Infinity,
+    held: 0,
+    limitBytes: Infinity,
+    limits: 0,
+    asked: 0,
+    thresholds: [],
     records: (model) => (port.noRecords ? 0 : (port.models.push(model), 7)),
-    page: (_model, index, bytes) => !port.refused.has(index) && (port.pages.push(index), port.handed.push([bytes[0]!, bytes.byteLength]), true),
-    evict: (_model, index) => void port.evicted.push(index),
+    page: (model, index, bytes) => {
+      port.asked++;
+      if (port.refused.has(index)) return PAGE_LATER;
+      if (port.held + bytes.byteLength > port.room) return PAGE_FULL;
+      port.held += bytes.byteLength;
+      sizes.set(`${model}:${index}`, bytes.byteLength);
+      port.pages.push(index);
+      port.handed.push([bytes[0]!, bytes.byteLength]);
+      return PAGE_TAKEN;
+    },
+    evict: (model, index) => {
+      port.held -= sizes.get(`${model}:${index}`) ?? 0;
+      sizes.delete(`${model}:${index}`);
+      port.evicted.push(index);
+    },
+    limit: () => (port.limits++, port.limitBytes),
+    threshold: (pixels) => void port.thresholds.push(pixels),
     forget: (model) => void port.forgotten.push(model),
     state: (out) => {
       out.lost = port.losses;
@@ -626,6 +661,187 @@ function state(): number[] {
 
 const padded = (mesh: ClusterMesh): number => Array.from(mesh.pages.byteLength).reduce((sum, bytes) => sum + Math.ceil(bytes / 4) * 4, 0);
 
+describe("cluster rows: the core's pool (K3)", () => {
+  it("does not hand again a page the pool had no room for until a page leaves, and takes one out for a page a view wants", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const port = taking();
+    port.room = 3 * PAGE; // the pool holds three of the mesh's four pages, whatever the budget
+    await makeHost(port);
+    const m = tall();
+    rows.acquire(m);
+    frame(2);
+    // the root, the level under it and one of the finest are in; the other found the pool full
+    expect(port.pages).toEqual([0, 1, 2]);
+    expect(port.asked).toBe(4);
+    // nothing changed: the page is not copied over and refused again, frame after frame
+    frame(12);
+    expect(port.asked).toBe(4);
+    expect(port.evicted).toEqual([]);
+
+    // a view wants it, and draws pages 0 and 1 and not page 2: page 2 is taken out and page 3 goes in
+    mark(port, m, 30, [3], [0, 1]);
+    frame();
+    expect(port.evicted).toEqual([2]);
+    expect(port.pages).toEqual([0, 1, 2, 3]);
+    expect(resident(rows.modelOf(m))).toEqual([true, true, false, true]);
+    expect(port.asked).toBe(5);
+
+    // page 2 wanted again while the marks draw every page that is in: it is offered once (a page left since the pool
+    // was last full), nothing may go, so it stays out (the mesh draws its coarser clusters there), which is said
+    // once, by the pool; the marks after want it still, and it is not offered again
+    frame(10);
+    mark(port, m, 50, [2], [0, 1, 3]);
+    frame();
+    expect(port.asked).toBe(6);
+    mark(port, m, 51, [2], [0, 1, 3]);
+    frame(3);
+    mark(port, m, 55, [2], [0, 1, 3]);
+    frame(3);
+    expect(port.asked).toBe(6);
+    expect(port.evicted).toEqual([2]);
+    const said = warn.mock.calls.map((call) => String(call[0]));
+    expect(said).toHaveLength(1);
+    expect(said[0]).toMatch(/cluster pages a view wanted found no room in the render core's cluster pool/);
+  });
+
+  it("keeps the pages within the pool's limit when the tier's budget is larger, and says so once", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const port = taking();
+    port.limitBytes = port.room = 2 * PAGE;
+    await makeHost(port);
+    budget = 4 * PAGE; // the tier's: room for the whole mesh
+    const m = tall();
+    rows.acquire(m);
+    frame(2);
+    // the budget in effect is the pool's: the root and the level under it, and nothing is offered past them
+    expect(port.pages).toEqual([0, 1]);
+    expect(port.asked).toBe(2);
+    frame(6);
+    expect(port.asked).toBe(2);
+    expect(port.limits).toBe(1);
+    const said = warn.mock.calls.map((call) => String(call[0]));
+    expect(said).toHaveLength(1);
+    expect(said[0]).toMatch(/the quality tier's clusterMemory \(\d+ MB\) is more than the render core's cluster pool holds on this device/);
+
+    // a page a view wants finds no room within the limit and nothing may go (the marks draw both pages): the port is
+    // not asked, and what is said names the pool, not the tier's budget
+    frame(10);
+    mark(port, m, 30, [2], [0, 1]);
+    frame();
+    expect(port.asked).toBe(2);
+    expect(warn).toHaveBeenCalledTimes(2);
+    expect(String(warn.mock.calls[1]![0])).toMatch(/cluster pages a view wanted found no room in the render core's cluster pool/);
+
+    // a device replaced whose bindings are larger: the limit is asked again, every page is handed again, all four fit
+    port.limitBytes = port.room = 4 * PAGE;
+    host!.attachNullDevice();
+    frame(2);
+    expect(port.limits).toBe(2);
+    expect(port.pages).toEqual([0, 1, 0, 1, 2, 3]);
+    expect(warn).toHaveBeenCalledTimes(2);
+  });
+
+  it("leaves a mesh plain whose coarsest page finds no room in the pool, says so once, and hands it once a page left", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const port = taking();
+    port.room = PAGE;
+    await makeHost(port);
+    const first = tall(), second = tall();
+    rows.acquire(first);
+    frame(2);
+    expect(rows.drawn(first)).toBe(true);
+    rows.acquire(second);
+    frame(8);
+    // the pool refused the first mesh's page 1, a page the root's size, and none has left: the second mesh's root is
+    // not copied over to be refused frame after frame; it draws plain
+    expect(rows.drawn(second)).toBe(false);
+    expect(port.pages).toEqual([0]);
+    expect(port.asked).toBe(2);
+    const said = warn.mock.calls.map((call) => String(call[0]));
+    expect(said).toHaveLength(1);
+    expect(said[0]).toMatch(/a cluster mesh's coarsest pages found no room in the render core's cluster pool.*it draws as a plain mesh/);
+    // the first mesh is given back: its page leaves, and the root goes in
+    rows.release(first);
+    port.held = 0; // (the port's `forget` took the model's pages out)
+    frame(2);
+    expect(rows.drawn(second)).toBe(true);
+    expect(port.pages).toEqual([0, 0]);
+  });
+
+  it("hands a page the core did not take this frame again the next, as before", async () => {
+    const port = taking();
+    await makeHost(port);
+    const m = tall();
+    port.refused.add(1);
+    rows.acquire(m);
+    frame(3);
+    // the root is in; page 1 is offered each frame (the core's staging empties with its frame)
+    expect(port.pages).toEqual([0]);
+    expect(port.asked).toBe(1 + 3);
+    port.refused.clear();
+    frame(2);
+    expect(port.pages).toEqual([0, 1, 2, 3]);
+  });
+});
+
+describe("cluster rows: a steady frame (K6)", () => {
+  it("looks at no page row while the roots alone are over the budget and nothing may go", async () => {
+    const port = taking();
+    await makeHost(port);
+    budget = 0; // roots are handed whatever the budget, and never taken out
+    const a = tall(), b = tall();
+    rows.acquire(a);
+    rows.acquire(b);
+    frame(3);
+    expect(port.pages).toEqual([0, 0]);
+    const table = vi.spyOn(host!, "table");
+    frame(6);
+    expect(table.mock.calls.filter((call) => call[0] === CLUSTER_PAGE)).toEqual([]);
+    expect(port.evicted).toEqual([]);
+    // and a page that comes in over the budget still goes once it may: after its grace, with no other change
+    table.mockRestore();
+    budget = 3 * PAGE;
+    mark(port, a, 9, [1], [0]);
+    frame();
+    expect(port.pages).toEqual([0, 0, 1]);
+    budget = 0;
+    mark(port, a, 10, [], [0]);
+    frame(12);
+    expect(port.evicted).toEqual([1]);
+  });
+});
+
+describe("cluster rows: the views' error threshold (K4)", () => {
+  it("hands the port the threshold when it changes, and again to a core on another device", async () => {
+    const port = taking();
+    await makeHost(port);
+    threshold = 2; // the Low tier's two pixels over no LOD bias
+    const m = tall();
+    rows.acquire(m);
+    frame(4);
+    expect(port.thresholds).toEqual([2]);
+    threshold = 0.5;
+    frame(3);
+    expect(port.thresholds).toEqual([2, 0.5]);
+    host!.attachNullDevice();
+    frame(2);
+    expect(port.thresholds).toEqual([2, 0.5, 0.5]);
+  });
+
+  it("reaches the core's cluster views through its own port", async () => {
+    await makeHost();
+    const call = host!.memory.call;
+    expect(call.cluster_pixel_error(0)).toBe(1);
+    threshold = 1.5 / 0.75; // the Medium tier's pixels over a LOD bias of 0.75
+    rows.acquire(await builtMesh());
+    frame(2);
+    expect(call.cluster_pixel_error(0)).toBe(2);
+    threshold = 0.25;
+    frame();
+    expect(call.cluster_pixel_error(0)).toBe(0.25);
+  });
+});
+
 describe("cluster records", () => {
   it("packs a built mesh as the block the core's store reads", async () => {
     const m = await builtMesh();
@@ -705,6 +921,68 @@ describe("cluster rows over the core's own port", () => {
     expect(used).toBe(padded(m));
     expect(after).toBeGreaterThan(version);
     expect(rows.drawn(m)).toBe(true);
+  });
+
+  it("sets the core's pool limit from its device's limits, at the first frame and for each device after (K3)", async () => {
+    await makeHost();
+    const call = host!.memory.call, MIB = 1024 * 1024;
+    // the null device names no limit: WebGPU's default binding size, which is the core's own
+    expect(host!.deviceLimit("maxStorageBufferBindingSize")).toBe(0);
+    rows.acquire(await builtMesh());
+    frame(2);
+    expect(call.cluster_pool_limit(0)).toBe(128 * MIB);
+    // a device whose largest buffer is smaller than its largest storage binding: the pool is one buffer, bound whole
+    const limits: Record<string, number> = { maxStorageBufferBindingSize: 1024 * MIB, maxBufferSize: 512 * MIB };
+    const limit = vi.spyOn(host!, "deviceLimit").mockImplementation((name) => limits[name] ?? 0);
+    host!.attachNullDevice();
+    frame(2);
+    expect(call.cluster_pool_limit(0)).toBe(512 * MIB);
+    // one that names more than the core addresses: 2 GiB
+    limits.maxStorageBufferBindingSize = limits.maxBufferSize = 4 * 1024 * MIB - 4;
+    host!.attachNullDevice();
+    frame(2);
+    expect(call.cluster_pool_limit(0) >>> 0).toBe(2048 * MIB);
+    // the limit is asked of the device once a device, not each frame
+    const asked = limit.mock.calls.length;
+    frame(5);
+    expect(limit.mock.calls.length).toBe(asked);
+  });
+
+  it("says once when the tier's budget is more than the core's pool holds on its device (K3)", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await makeHost();
+    budget = 1024 * 1024 * 1024; // the Ultra tier's
+    rows.acquire(await builtMesh());
+    frame(6);
+    const said = warn.mock.calls.map((call) => String(call[0]));
+    expect(said).toEqual(["[myco] the quality tier's clusterMemory (1024 MB) is more than the render core's cluster pool holds on this device (128 MB): cluster pages stream within 128 MB"]);
+  });
+
+  it("hands over the following frames the pages the core took no more bytes for in one (K3)", async () => {
+    await makeHost();
+    const m = await builtMesh();
+    // the built mesh's records with pages that come to 40 MiB: more than the core keeps between two frames (32 MiB)
+    const count = m.pages.count, size = Math.ceil((40 * 1024 * 1024) / count / 4) * 4;
+    const big = {
+      ...m,
+      pages: { ...m.pages, byteOffset: Uint32Array.from({ length: count }, (_, i) => i * size), byteLength: new Uint32Array(count).fill(size) },
+      pageBytes: new Uint8Array(count * size),
+    } as ClusterMesh;
+    rows.acquire(big);
+    // (each frame is drawn: the core writes the bytes that wait to its pool when it draws, which empties its staging)
+    const drawn = (): void => {
+      frame();
+      expect(host!.executeFrame(0)).toBe(STATUS_OK);
+    };
+    drawn();
+    // the first frame takes what fits the staging: not every page, and none is taken for refused for good
+    const first = state()[1]!;
+    expect(first).toBeGreaterThan(0);
+    expect(first).toBeLessThan(count);
+    // the rest follow, a staging a frame, with nothing asked of the marks
+    for (let i = 0; i < 4; i++) drawn();
+    expect(state()[1]).toBe(count);
+    expect(rows.drawn(big)).toBe(true);
   });
 
   it("says the core's words when the core refuses a model's records", async () => {

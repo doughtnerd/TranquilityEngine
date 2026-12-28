@@ -27,15 +27,26 @@ const QUEUE_VISIBLE: u32 = 1u;
 const QUEUE_LATE_INSTANCES: u32 = 2u;
 const QUEUE_LATE_NODES: u32 = 3u;
 const QUEUE_LATE_CLUSTERS: u32 = 4u;
-const COUNTERS_WORDS: u32 = 8u;
+const COUNTERS_WORDS: u32 = 16u;
 const COUNTER_VISIBLE_INSTANCES: u32 = 0u;
 const COUNTER_VISIBLE_CLUSTERS: u32 = 1u;
 const COUNTER_TRIANGLES: u32 = 2u;
 const COUNTER_TESTED_CLUSTERS: u32 = 3u;
+// What a view's kernels had no room for, a word a cause and a phase: the early phase's, then the late phase's.
 const COUNTER_DROPPED_NODES: u32 = 4u;
 const COUNTER_DROPPED_CLUSTERS: u32 = 5u;
 const COUNTER_DROPPED_VISIBLE: u32 = 6u;
+const COUNTER_DROPPED_LATE_INSTANCES: u32 = 7u;
+const COUNTER_DROPPED_LATE_NODES: u32 = 8u;
+const COUNTER_DROPPED_LATE_CLUSTERS: u32 = 9u;
+const COUNTER_LATE_DROPPED_NODES: u32 = 10u;
+const COUNTER_LATE_DROPPED_CLUSTERS: u32 = 11u;
+const COUNTER_LATE_DROPPED_VISIBLE: u32 = 12u;
 const DISPATCH_WORDS: u32 = 4u;
+// What the cuts count is one buffer (`counted`): the views' counters from word 0, the scatter's sizes from
+// `COUNTED_SIZES`, the streaming marks from `COUNTED_MARKS`.
+const COUNTED_SIZES: u32 = 256u;
+const COUNTED_MARKS: u32 = 320u;
 const DRAW_ARGS_WORDS: u32 = 4u;
 const MARKS_PER_32: u32 = 2u;
 const MARK_WANTED: u32 = 0u;
@@ -43,7 +54,11 @@ const MARK_DRAWN: u32 = 1u;
 const DRAW_VERTICES: u32 = 384u;
 const WORKGROUP: u32 = 64u;
 const WALK_STACK: u32 = 64u;
-const LIST_HEADER_WORDS: u32 = 131072u;
+// The draw list's header is two planes of `LIST_BINS_MOST` words, a word a bin of the frame in each: a bin's first
+// slot from word 0, its material's geometry flags from `LIST_FLAGS`.
+const LIST_BINS_MOST: u32 = 131072u;
+const LIST_HEADER_WORDS: u32 = 262144u;
+const LIST_FLAGS: u32 = 131072u;
 const PYRAMID_LEVELS_MOST: u32 = 12u;
 
 // A view's block: its record and the kernels' parameters for it (`VIEW_*`, 108 words).
@@ -86,17 +101,6 @@ struct LateState {
     pad2: u32,
 }
 
-struct Model {
-    first_node: u32,
-    first_group: u32,
-    first_cluster: u32,
-    first_page: u32,
-    nodes: u32,
-    groups: u32,
-    clusters: u32,
-    surfaces: u32,
-}
-
 struct NodeSlot {
     sphere: vec4f,
     box_min: vec3f,
@@ -135,7 +139,8 @@ struct ClusterInstance {
     first_bin: u32,
     flags: u32,
     layers: u32,
-    tags: u32,
+    // The first node of its model's hierarchy (`NONE`: the store has not the model).
+    root: u32,
 }
 
 // An item of a queue, and a slot of the draw list: an instance, and a node or a cluster.

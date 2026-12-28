@@ -5,6 +5,7 @@
 // `worldRows.ts` leaves plain (one that refuses decals, one in an `LODGroup`) draw the plain mesh.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parseGraphics } from "../../../core/graphics";
+import { encodePng } from "../../../core/png";
 import { World } from "../../../core/World";
 import { Assets, Engine, GameObject, SceneManager } from "../../../index";
 import { buildClusterMesh } from "../../../models/clusters/index";
@@ -14,10 +15,13 @@ import type { ModelMesh } from "../../../scene/models";
 import { steadyAllocations } from "../../../tests/allocationProfile";
 import { Camera } from "../../camera";
 import { Graphics } from "../../Graphics";
+import { _reloadLightmaps } from "../../lightmaps/worldLightmaps";
 import { LODGroup, MeshRenderer } from "../../meshRenderer";
-import { PASS_NAME_GEOMETRY } from "../abi";
+import { MATERIAL, PASS_NAME_GEOMETRY } from "../abi";
+import type { CoreHost } from "../CoreHost";
 import type { CoreDraw } from "../DrawLog";
 import { CoreSurface } from "./CoreSurface";
+import { registerRowWriter, type RowWriter } from "./hooks";
 import { registerMaterialFeatures } from "./materialResolvers";
 import "./parts";
 
@@ -270,6 +274,145 @@ describe("cluster meshes on the core frame (task D8b″)", () => {
     const sampled = await steadyAllocations(/frame[\\/](clusterRows|clusterRecords|worldRows|viewRows)/, steady, { tries: 40 });
     expect(sampled).toEqual([]);
   }, 120_000);
+
+  it("draws a lightmapped renderer by its plain mesh, which carries its lightmap, beside one drawn by clusters (K2)", async () => {
+    // a scene with a bake: the node "lit" has a place in atlas 0, the node "unlit" has none
+    const texels = Uint8Array.from({ length: 32 }, (_, i) => 1 + i);
+    const png = `data:image/png;base64,${Buffer.from(await encodePng({ width: 4, height: 2, channels: 4, depth: 8, data: texels })).toString("base64")}`;
+    const at = (id: string, x: number): object => ({
+      id,
+      name: id,
+      components: [{ type: "engine.Transform", data: { position: [x, 0, 0] } }, { type: "engine.MeshRenderer", data: { mesh: "builtin:cube", castShadows: false, contributeGI: true } }],
+    });
+    Assets.addSource(
+      Assets.fromObject({
+        "lit.scene.json": { format: "myco.scene@5", nodes: [at("lit", 0), at("unlit", -2.5)] },
+        "lit.lightmaps/lightmaps.json": {
+          format: "myco.lightmaps@1",
+          settings: { filtering: "bilinear" },
+          inputHash: "0",
+          atlases: [{ width: 4, height: 2, light: "light-0.png" }],
+          renderers: { lit: { atlas: 0, scaleOffset: [0.5, 0.25, 0.125, 0.75] } },
+        },
+        "lit.lightmaps/light-0.png": png,
+      }),
+    );
+    _reloadLightmaps();
+    await SceneManager.load("lit.scene.json");
+    const w = World.require();
+    const camera = GameObject.create("camera");
+    camera.transform!.position.set(0, 1, -4);
+    camera.transform!.eulerAngles = [0.2, 0, 0];
+    camera.addBehavior(Camera, { projection: "perspective", fieldOfView: 60, near: 0.1, far: 200 } as never);
+    // both draw the grid, which has a cluster mesh
+    const find = (name: string): MeshRenderer => GameObject.findObjectsOfType(MeshRenderer).find((r) => r.node.name === name)!;
+    const lit = find("lit");
+    lit.mesh = "grid.glb";
+    find("unlit").mesh = "grid.glb";
+    const s = await start(w);
+    let last = { plain: 0, bins: 0, others: 0 };
+    for (let i = 0; i < 12; i++) {
+      last = geometry(await frame(s, w));
+      await new Promise((done) => setTimeout(done, 10));
+    }
+    // the lightmapped grid draws plain (a bin's draw binds no atlas, rectangle or second UV set); the other by its bin
+    expect(last).toEqual({ plain: 1, bins: BIN, others: 0 });
+    // without its place in the bake it draws by clusters like the other
+    lit.contributeGI = false;
+    for (let i = 0; i < 4; i++) last = geometry(await frame(s, w));
+    expect(last).toEqual({ plain: 0, bins: BIN, others: 0 });
+    lit.contributeGI = true;
+    for (let i = 0; i < 4; i++) last = geometry(await frame(s, w));
+    expect(last).toEqual({ plain: 1, bins: BIN, others: 0 });
+  });
+
+  it("asks a steady frame's vertex-code question once a material run, not once a renderer drawn by clusters (K6)", async () => {
+    let host: CoreHost | null = null;
+    const off = registerRowWriter(() => (context): RowWriter => {
+      host = context.host;
+      return { sync() {} };
+    });
+    try {
+      const w = await world();
+      GameObject.create("grid").addBehavior(MeshRenderer, { mesh: "grid.glb", castShadows: false } as never);
+      const s = await start(w);
+      expect(await settled(s, w)).toEqual({ plain: 0, bins: BIN, others: CUBE });
+      /** How many times a steady frame asks the host for the material table. */
+      const looks = async (): Promise<number> => {
+        const table = vi.spyOn(host!, "table");
+        await frame(s, w);
+        const count = table.mock.calls.filter((call) => call[0] === MATERIAL).length;
+        table.mockRestore();
+        return count;
+      };
+      const one = await looks();
+      // seven more renderers of the grid, the same material run: as many rows drawn by clusters, one run to ask of
+      for (let i = 0; i < 7; i++) {
+        const more = GameObject.create(`grid ${i}`);
+        more.transform!.position.set(0, 0, 3 + i * 3);
+        more.addBehavior(MeshRenderer, { mesh: "grid.glb", castShadows: false } as never);
+      }
+      expect((await settled(s, w)).plain).toBe(0);
+      expect(await looks()).toBe(one);
+    } finally {
+      off();
+    }
+  });
+
+  it("hands the core the tier's cluster pixel error over its LOD bias as the views' threshold, when the tier changes too (K4)", async () => {
+    let host: CoreHost | null = null;
+    const off = registerRowWriter(() => (context): RowWriter => {
+      host = context.host;
+      return { sync() {} };
+    });
+    try {
+      const w = await world();
+      GameObject.create("grid").addBehavior(MeshRenderer, { mesh: "grid.glb", castShadows: false } as never);
+      const s = await start(w);
+      await settled(s, w);
+      const threshold = (): number => host!.memory.call.cluster_pixel_error(0);
+      const of = (): number => Math.fround(Graphics.tier.clusterPixelError / Graphics.tier.lodBias);
+      expect(threshold()).toBe(of());
+      // another tier, another threshold from the next frame: Low's is two pixels, High's one, each over its bias
+      const before = of();
+      Graphics._apply(Graphics.quality === "Low" ? "High" : "Low");
+      expect(of()).not.toBe(before);
+      await frame(s, w);
+      expect(threshold()).toBe(of());
+    } finally {
+      off();
+    }
+  });
+
+  it("has room in the cameras' draw list for every bin of every view, both phases (K11)", async () => {
+    // Sixty materials, each on a grid and on a mirrored grid: 120 bins a view (a bin is a material row, mirrored or
+    // not), drawn once a phase in each of 12 cameras. The batches' own count (`listRoom.ts`: a draw a batch a list)
+    // is half of that, and the tables' slack does not cover the rest.
+    const MATERIALS = 60, CAMERAS = 12;
+    const files: Record<string, unknown> = {};
+    for (let i = 0; i < MATERIALS; i++) files[`m${i}.material.json`] = { format: "myco.material@1", shader: "lit", color: `#${(0x100000 + i * 0x000401).toString(16)}` };
+    Assets.addSource(Assets.fromObject(files));
+    const w = await world();
+    for (let i = 1; i < CAMERAS; i++) {
+      const camera = GameObject.create(`camera ${i}`);
+      camera.transform!.position.set(0, 1, -4 - i * 0.1);
+      camera.transform!.eulerAngles = [0.2, 0, 0];
+      camera.addBehavior(Camera, { projection: "perspective", fieldOfView: 60, near: 0.1, far: 200 } as never);
+    }
+    for (let i = 0; i < MATERIALS; i++) {
+      for (const mirrored of [false, true]) {
+        const node = GameObject.create(`grid ${i}${mirrored ? " mirrored" : ""}`);
+        node.transform!.position.set(0, 0, i * 0.01);
+        if (mirrored) node.transform!.scale.set(-1, 1, 1);
+        node.addBehavior(MeshRenderer, { mesh: "grid.glb", materials: [`m${i}.material.json`], castShadows: false } as never);
+      }
+    }
+    const s = await start(w);
+    let last = { plain: 0, bins: 0, others: 0 };
+    for (let i = 0; i < 12; i++) last = await settled(s, w, 0);
+    expect(last).toEqual({ plain: 0, bins: CAMERAS * MATERIALS * 2 * BIN, others: CAMERAS * CUBE });
+    expect(warn!.mock.calls.map((call: unknown[]) => String(call[0])).filter((line: string) => line.includes("cut short") || line.includes("the render core reported"))).toEqual([]);
+  });
 
   it("draws a renderer in an LODGroup by its plain mesh", async () => {
     const w = await world();

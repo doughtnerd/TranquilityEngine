@@ -86,6 +86,7 @@ const PLAIN_EXPORTS = [
   "cluster_records",
   "cluster_page",
   "cluster_pool_limit",
+  "cluster_pixel_error",
   "cluster_state",
   "cluster_refusals",
   "shader_register",

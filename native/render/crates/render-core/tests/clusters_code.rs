@@ -1,11 +1,15 @@
 //! A cluster mesh whose material brings vertex code of its own (ruling R132 as amended), on the null device through
 //! the engine's table of kinds: what a bin's draws compose to in the scene passes, and what casts for the instance.
 //!
-//! - In a view the vertex slots' code is in the bin's module (it runs, for the varyings it writes), and the kind
-//!   writes the clip position, the world position, the motion and the normal after it, from the cluster's own
-//!   instance: a displacement is not applied.
-//! - No shadow pass draws a bin: until the clusters' casters are drawn, the instance casts by its plain mesh, whose
-//!   module has the same code and takes its position from it. That is where surface and shadow differ today.
+//! - In a view the vertex slots' code is in the bin's module (it runs, for the varyings it writes, shown the
+//!   cluster's own instance's matrix: the kind's statements stand around it), and the kind writes the clip position,
+//!   the world position, the motion and the normal after it, from the cluster's own instance: a displacement is not
+//!   applied.
+//! - The clusters' caster chunk does the same (`render-shader`'s `kinds_clusters.rs` composes it into both caster
+//!   templates: the cluster's place is the last statement of the slots), but no shadow pass draws a bin: until the
+//!   clusters' casters are drawn (ruling R133, task D8b4), the instance casts by its plain mesh, whose caster is the
+//!   mesh kind's, has the same code and takes its position from it. That is where surface and shadow still differ,
+//!   and the second test pins it so that D8b4 turns it round.
 
 mod clusters_frame_host;
 mod clusters_host;
@@ -122,9 +126,16 @@ fn a_bins_module_runs_the_materials_vertex_code_and_the_kind_writes_its_position
             for write in WRITES {
                 assert!(text.contains(write), "{label}: the kind does not write `{write}`");
             }
+            // the code is shown the cluster's own instance's matrix, and the cluster's place is what the slots
+            // leave: the kind's statements are the first at `vertex.world` and `previousPosition` and the last at
+            // `vertex.end` (ruling R132 as amended; the review's K-b)
+            let at = |line: &str| text.find(line).unwrap_or_else(|| panic!("{label}: no `{line}`"));
+            assert!(at("myco_kind__vertex_world(&vertex);") < at("ember__vertex_world(&vertex);"), "{label}");
+            assert!(at("myco_kind__previousPosition(&vertex);") < at("ember__previousPosition(&vertex);"), "{label}");
+            assert!(at("ember__vertex_end(&vertex);") < at("myco_kind__vertex_end(&vertex);"), "{label}");
+            assert!(text.contains("(*vertex).pos_world = cluster_slots_place;"), "{label}");
         }
     }
-
 }
 
 #[test]

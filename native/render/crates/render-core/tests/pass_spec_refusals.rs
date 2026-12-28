@@ -131,6 +131,69 @@ fn a_stride_off_the_alignment_is_refused_naming_the_pass_the_binding_and_the_ali
     assert_eq!(pass_spec_host::FILL.check(), Ok(()));
 }
 
+/// A kernel over `$count` storage buffers of its own, each bound once.
+macro_rules! storing {
+    ($name:literal, $label:literal, [$($binding:literal),*]) => {
+        PassSpec {
+            creates: &[$(Create {
+                name: concat!($name, ".", $binding),
+                made: Made::Buffer(BufferDecl::new(SIZE).persistent()),
+            }),*],
+            bindings: &[$(Binding::new(
+                $binding,
+                Source::Graph(concat!($name, ".", $binding)),
+                Bind::StorageWrite,
+            )),*],
+            steps: &[Step {
+                entry: "main",
+                dispatch: Dispatch::Fixed([1, 1, 1]),
+            }],
+            module: "@group(0) @binding(0) var<storage, read_write> out: array<u32>;
+@compute @workgroup_size(1) fn main() { out[0] = 1u; }
+",
+            ..PassSpec::compute($name, $label, SINGLE_RANGE)
+        }
+    };
+}
+
+static EIGHT: PassSpec<'static> = storing!("specEight", "specEight/kernel/main", [0, 1, 2, 3, 4, 5, 6, 7]);
+static NINE: PassSpec<'static> = storing!("specNine", "specNine/kernel/main", [0, 1, 2, 3, 4, 5, 6, 7, 8]);
+
+#[test]
+fn more_storage_buffers_than_every_device_has_is_refused_when_declared_naming_the_pass_and_the_counts() {
+    use render_core::graph::spec::STAGE_STORAGE_MOST;
+    assert_eq!(STAGE_STORAGE_MOST, 8, "WebGPU's default maxStorageBuffersPerShaderStage, and its floor");
+    assert_eq!(
+        render_core::passes::kinds::data::STAGE_STORAGE,
+        STAGE_STORAGE_MOST,
+        "one number for the kernels' stage and the draws'"
+    );
+    // eight is every device's: declared, and run
+    assert_eq!((EIGHT.storage_bindings(), EIGHT.check()), (8, Ok(())));
+    let (_scene, kinds) = warm(&EIGHT, 1);
+    assert_eq!(kinds.0.declared, Status::Ok);
+    assert_eq!(kinds.0.run.refusal(), None);
+    assert!(kinds.0.run.stats().ran > 0);
+
+    // nine: a device at the floor would refuse the layout, so no device is asked
+    let over = Refusal::Storage {
+        pass: "specNine",
+        bindings: 9,
+        most: 8,
+    };
+    assert_eq!((NINE.storage_bindings(), NINE.check()), (9, Err(over)));
+    let (mut scene, mut kinds) = warm(&NINE, 1);
+    assert_eq!(kinds.0.declared, Status::BadArgument);
+    assert_eq!(kinds.0.run.refusal(), Some(over));
+    scene.device.inner.take_log();
+    scene.frame(&mut kinds);
+    let log = scene.device.inner.take_log();
+    assert!(log.computes.iter().all(|pass| pass.label != "specNine/kernel/main"));
+    // a uniform block and a strided storage buffer count as what they are
+    assert_eq!(pass_spec_host::FILL.storage_bindings(), 2);
+    assert_eq!(SHORT.storage_bindings(), 1);
+}
+
 #[test]
 fn a_buffer_short_of_the_frame_s_repetitions_is_refused_by_name_and_counted_each_frame() {
     for (spec, label, binding) in [(&SHORT, LABEL, 1), (&SHORT_DRAW, DRAW_LABEL, 0)] {

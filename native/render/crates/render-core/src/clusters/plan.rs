@@ -29,14 +29,14 @@ use super::layout::*;
 use crate::scene::handles::index_of;
 use crate::FrameContext;
 
-/// The cluster views a frame has at most.
-pub const VIEWS_MOST: usize = 16;
+/// The cluster views a frame has at most (the layout's: the per-view records' places follow from it).
+pub use super::layout::VIEWS_MOST;
 /// The cluster instances a frame has at most.
 pub const INSTANCES_MOST: u32 = 65_536;
 /// The bins a frame has at most: every cluster view has them all, once for each phase, and the draw list's header
 /// has a word for each of those. A surface whose material would make one more has no bin, and is counted
 /// ([`Plan::surfaces_without_bin`]).
-pub const BINS_A_FRAME: u32 = LIST_HEADER_WORDS / (2 * VIEWS_MOST as u32);
+pub const BINS_A_FRAME: u32 = LIST_BINS_MOST / (2 * VIEWS_MOST as u32);
 /// A view's queues' rooms, in items: the clusters the walk pushes, the clusters to draw, and what the early phase
 /// keeps for the late one.
 pub const ROOM_CLUSTERS: u32 = 262_144;
@@ -47,14 +47,24 @@ pub const ROOM_LATE_CLUSTERS: u32 = 65_536;
 /// A view's items, over its queues.
 pub const ITEMS_A_VIEW: u32 =
     ROOM_CLUSTERS + ROOM_VISIBLE + ROOM_LATE_INSTANCES + ROOM_LATE_NODES + ROOM_LATE_CLUSTERS;
-/// An error under this many pixels is not seen (ADR 0781 section 4.4's threshold; from memory, not re-read).
+/// An error under this many pixels is not seen (ADR 0781 section 4.4's threshold; from memory, not re-read), until
+/// the host says another ([`Plan::set_pixel_error`]): the quality tier's `clusterPixelError` over its `lodBias`, as
+/// the TypeScript renderer's views have it (`babylon/clusterDraws.ts`: `pixelError`).
 pub const PIXEL_ERROR: f32 = 1.0;
+/// The bounds a threshold the host sets is kept in: wider than the tiers reach (`clusterPixelError` 0.25 to 8 over
+/// a `lodBias` of 0.1 to 5: 0.05 to 80 pixels; the far end stops at 64, past which a cut is a few triangles a
+/// model whatever the number).
+pub const PIXEL_ERROR_LEAST: f32 = 1.0 / 64.0;
+pub const PIXEL_ERROR_MOST: f32 = 64.0;
 
-/// A bin: the material row its clusters draw with (0: the default material) and whether its instances mirror.
+/// A bin: the material row its clusters draw with (0: the default material), whether its instances mirror, and
+/// the material's `geometry_flags` (0 for the default material), which its draws carry as a mesh's do
+/// (`layout::LIST_FLAGS`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Bin {
     pub material: u32,
     pub mirrored: bool,
+    pub flags: u32,
 }
 
 /// A view's pyramid, as a phase of its cull tests it (`passes/kinds/pyramid.rs`' contract): the size of the depth
@@ -108,13 +118,15 @@ pub struct Plan {
     bin_map: Vec<u32>,
     /// By material row and winding: the frame it was last given a bin in (plus 1), and the bin.
     bin_of: Vec<[u32; 2]>,
-    /// The model table's rows: a record each (row 0 and a row that is not live: zeros).
-    pub model_rows: u32,
+    /// The views' error threshold, in pixels, as the host set it ([`Plan::set_pixel_error`]); 0: none set,
+    /// [`PIXEL_ERROR`].
+    pixel_error: f32,
 }
 
 /// The columns [`Plan::build`] reads.
 struct Columns<'a> {
     flags: &'a [u16],
+    world: &'a [[f32; 16]],
     level_batch: &'a [[u32; 8]],
     batch_mesh: &'a [u32],
     batch_material: &'a [u32],
@@ -125,6 +137,7 @@ struct Columns<'a> {
     model_surfaces: &'a [u16],
     material_surface: &'a [u8],
     material_surface_flags: &'a [u16],
+    material_geometry_flags: &'a [u8],
 }
 
 impl Plan {
@@ -147,6 +160,25 @@ impl Plan {
             // eight surfaces an instance on average; an instance whose entries do not fit is left out and counted
             && grow(&mut self.bin_map, instances * 8 * BIN_MAP_WORDS, false)
             && grow(&mut self.bin_of, materials * 2, true)
+    }
+
+    /// The views' error threshold, in pixels: a cluster whose error projects under it is drawn, not refined.
+    pub fn pixel_error(&self) -> f32 {
+        if self.pixel_error > 0.0 {
+            self.pixel_error
+        } else {
+            PIXEL_ERROR
+        }
+    }
+
+    /// Sets the views' error threshold from the next block written ([`Plan::view`], each frame): `pixels`, kept
+    /// between [`PIXEL_ERROR_LEAST`] and [`PIXEL_ERROR_MOST`]. What is no threshold (zero, negative, not finite)
+    /// changes nothing. Returns the threshold in effect.
+    pub fn set_pixel_error(&mut self, pixels: f32) -> f32 {
+        if pixels.is_finite() && pixels > 0.0 {
+            self.pixel_error = pixels.clamp(PIXEL_ERROR_LEAST, PIXEL_ERROR_MOST);
+        }
+        self.pixel_error()
     }
 
     /// The cluster instances of the frame.
@@ -210,7 +242,6 @@ impl Plan {
         self.first_bin.clear();
         self.bins.clear();
         self.bin_map.clear();
-        self.model_rows = 0;
         let scene = &frame.scene;
         if scene.rows(Pass::DESC.id) == 0
             || scene.rows(View::DESC.id) == 0
@@ -237,6 +268,7 @@ impl Plan {
                 &passes.column(Pass::view)[..pass_rows],
                 Columns {
                     flags: &drawables.column(Drawable::flags)[..drawable_rows],
+                    world: drawables.column(Drawable::world),
                     level_batch: drawables.column(Drawable::level_batch),
                     batch_mesh: batches.column(Batch::mesh),
                     batch_material: batches.column(Batch::material),
@@ -247,11 +279,10 @@ impl Plan {
                     model_surfaces: models.column(ClusterModel::surfaces),
                     material_surface: materials.column(Material::surface),
                     material_surface_flags: materials.column(Material::surface_flags),
+                    material_geometry_flags: materials.column(Material::geometry_flags),
                 },
             )
         };
-        self.model_rows = c.model_flags.len() as u32;
-
         self.instances_of(&c, serial);
 
         // the views: a view once, whichever of its passes is flagged (the views `cluster_views` gives, in its
@@ -321,7 +352,8 @@ impl Plan {
                 self.instances_left_out += 1;
                 continue;
             }
-            let mirrored = flags & drawable_flags::MIRRORED != 0;
+            // its matrix's to say, as for a mesh's range: no host writes `drawable_flags::MIRRORED`
+            let mirrored = c.world.get(row).is_some_and(mirrors);
             let base = index_of(c.batch_material[batch]);
             let count = usize::from(c.batch_material_count[batch]).max(1);
             self.rows.push(row as u32);
@@ -361,7 +393,17 @@ impl Plan {
             return NONE;
         }
         *known = [serial, self.bins.len() as u32];
-        self.bins.push(Bin { material, mirrored });
+        // what a mesh's draw of the material carries in its instance's tags (`passes/kinds/mesh.rs`)
+        let flags = if material == 0 {
+            0
+        } else {
+            u32::from(c.material_geometry_flags[at])
+        };
+        self.bins.push(Bin {
+            material,
+            mirrored,
+            flags,
+        });
         known[1]
     }
 
@@ -415,14 +457,14 @@ impl Plan {
         if flags & drawable_flags::OCCLUDABLE != 0 {
             bits |= INSTANCE_OCCLUDABLE;
         }
-        if flags & drawable_flags::MIRRORED != 0 {
+        if mirrors(world) {
             bits |= INSTANCE_MIRRORED;
         }
         out[INSTANCE_FLAGS] = bits;
         out[INSTANCE_LAYERS] = layers;
-        // the geometry template's flags varying (a material's geometry flags: receives decals, planar receiver):
-        // none yet, as an instance has one word and its surfaces' materials may differ
-        out[INSTANCE_TAGS] = 0;
+        // where its model's hierarchy starts: the store's to say (the frame's upload writes it over this, and hides
+        // an instance whose model the store has not)
+        out[INSTANCE_ROOT] = NONE;
     }
 
     /// Model row `row`'s `data`: the token of the model's records in the core (`crate::clusters::store`), 0 for a
@@ -478,7 +520,7 @@ impl Plan {
         // draws at
         let drawn = f32::from(height) * if scale > 0.0 { scale } else { 1.0 };
         out[VIEW_PIXEL_SCALE] = (drawn * projection[5].abs() * 0.5).to_bits();
-        out[VIEW_PIXEL_ERROR] = PIXEL_ERROR.to_bits();
+        out[VIEW_PIXEL_ERROR] = self.pixel_error().to_bits();
         out[VIEW_NEAR] = near.to_bits();
         out[VIEW_PLANE_COUNT] = 6;
         let orthographic = projection[15] == 1.0;
@@ -560,6 +602,14 @@ pub fn cluster_views(frame: &FrameContext, out: &mut [u32; VIEWS_MOST]) -> usize
         }
     }
     count
+}
+
+/// Whether a matrix mirrors: the determinant of its three axes is negative (as `passes/cascades.rs` asks of a
+/// mesh's instances; a drawable's `MIRRORED` flag is not the host's to write, so it is not read).
+fn mirrors(m: &[f32; 16]) -> bool {
+    let det = m[0] * (m[5] * m[10] - m[6] * m[9]) - m[4] * (m[1] * m[10] - m[2] * m[9])
+        + m[8] * (m[1] * m[6] - m[2] * m[5]);
+    det < 0.0
 }
 
 /// Whether a pass row is a cluster view's.

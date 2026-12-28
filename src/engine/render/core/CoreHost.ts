@@ -493,6 +493,8 @@ export class CoreHost {
 
   private readonly attachHeard: (() => void)[] = [];
   private attaches = 0;
+  /** The limits of the `GPUDevice` the core was last given ({@link deviceLimit}); null: none known. */
+  private limits: Readonly<Record<string, unknown>> | null = null;
   private disposed = false;
   private refused = false;
   /** The write window was opened since the last `plan` (ruling R55): by `frame_open`, or by a `frame_begin` that returned Ok. */
@@ -1031,9 +1033,23 @@ export class CoreHost {
       // The core forgot its imports with the device before: so do the import slots (task B20).
       this.slots.forget();
       this.readErrors();
-      if (status === STATUS_OK) this.attached();
+      if (status === STATUS_OK) {
+        this.limits = (device as { limits?: Readonly<Record<string, unknown>> } | null)?.limits ?? null;
+        this.attached();
+      }
     }
     return status;
+  }
+
+  /**
+   * A limit of the `GPUDevice` the core draws on ({@link attachDevice}), by its WebGPU name (such as
+   * `"maxStorageBufferBindingSize"`); 0 when there is none to say: the null device, a core that draws in a worker (its
+   * device is there), a device that does not list the limit. For what sizes a thing of the core's by its device (the
+   * cluster pool's limit, `frame/clusterRows.ts`). Read when {@link deviceAttaches} moved, not each frame.
+   */
+  deviceLimit(name: string): number {
+    const value = this.limits?.[name];
+    return typeof value === "number" && value > 0 ? value : 0;
   }
 
   /**
@@ -1139,7 +1155,10 @@ export class CoreHost {
     const status = this.memory.call.device_attach_null() >>> 0;
     this.slots.forget();
     this.readErrors();
-    if (status === STATUS_OK) this.attached();
+    if (status === STATUS_OK) {
+      this.limits = null;
+      this.attached();
+    }
     return status;
   }
 

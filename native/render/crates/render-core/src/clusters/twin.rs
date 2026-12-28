@@ -174,8 +174,12 @@ pub fn occluded(view: &[u32], b: &Bounds, late: bool, pyramid: &[f32]) -> bool {
     }
     let width = view[VIEW_PYRAMID_WIDTH];
     let height = view[VIEW_PYRAMID_HEIGHT];
-    // the pyramid's level 0 is half the depth; its row 0 is the top of the picture (clip y = 1)
-    let size = [pyramid_extent(width, 0) as f32, pyramid_extent(height, 0) as f32];
+    // the pyramid's level 0 is half the depth; its row 0 is the top of the picture (clip y = 1). The box is put in
+    // half pixels: pixel `p` is in level 0's texel `min(p >> 1, last)` and in level `l`'s `min(p >> (l + 1), last)`
+    // (the last texel of a row takes an odd edge's extra pixels), so half the picture's size it is, and not the
+    // level's extent, which for an odd size is half a texel short and left a box's last column unread (the
+    // review's K7)
+    let size = [width as f32 * 0.5, height as f32 * 0.5];
     let start = [(least[0] * 0.5 + 0.5) * size[0], (0.5 - most[1] * 0.5) * size[1]];
     let end = [(most[0] * 0.5 + 0.5) * size[0], (0.5 - least[1] * 0.5) * size[1]];
     let across = (end[0] - start[0]).max(end[1] - start[1]);
@@ -242,7 +246,6 @@ pub fn pyramid_build(depth: &[f32], width: u32, height: u32, out: &mut Vec<f32>)
 /// The scene's tables as the kernels bind them.
 #[derive(Clone, Copy, Debug)]
 pub struct Scene<'a> {
-    pub models: &'a [u32],
     pub nodes: &'a [u32],
     pub groups: &'a [u32],
     pub clusters: &'a [u32],
@@ -322,10 +325,17 @@ fn push_group(scene: &Scene<'_>, view: &[u32], queue: u32, room: u32, i: u32, g:
     if group[GROUP_FLAGS] & GROUP_RESIDENT == 0 {
         return;
     }
-    let _ = view;
+    // by cause and phase: the walk's own queue, what the early phase keeps back, what the late walk finds
+    let which = if queue != QUEUE_LATE_CLUSTERS {
+        COUNTER_DROPPED_CLUSTERS
+    } else if view[VIEW_PHASE] == PHASE_LATE {
+        COUNTER_LATE_DROPPED_CLUSTERS
+    } else {
+        COUNTER_DROPPED_LATE_CLUSTERS
+    };
     for k in 0..group[GROUP_CLUSTERS] {
         if !out.push(queue, room, [i, group[GROUP_FIRST_CLUSTER] + k]) {
-            out.counters[COUNTER_DROPPED_CLUSTERS] += 1;
+            out.counters[which] += 1;
         }
     }
 }
@@ -364,7 +374,7 @@ fn walk_from(scene: &Scene<'_>, view: &[u32], room: &Room, i: u32, node: u32, py
                 if leaf {
                     push_group(scene, view, QUEUE_LATE_CLUSTERS, room.late_clusters, i, child & !CHILD_LEAF, out);
                 } else if !out.push(QUEUE_LATE_NODES, room.late_nodes, [i, child]) {
-                    out.counters[COUNTER_DROPPED_NODES] += 1;
+                    out.counters[COUNTER_DROPPED_LATE_NODES] += 1;
                 }
                 continue;
             }
@@ -375,6 +385,8 @@ fn walk_from(scene: &Scene<'_>, view: &[u32], room: &Room, i: u32, node: u32, py
             } else if top < WALK_STACK as usize {
                 stack[top] = child;
                 top += 1;
+            } else if late {
+                out.counters[COUNTER_LATE_DROPPED_NODES] += 1;
             } else {
                 out.counters[COUNTER_DROPPED_NODES] += 1;
             }
@@ -393,8 +405,9 @@ fn walk(scene: &Scene<'_>, view: &[u32], room: &Room, i: u32, pyramid: &[f32], o
     if view[VIEW_BIN_SET] == BIN_SET_SHADOW && flags & INSTANCE_CASTS == 0 {
         return;
     }
-    let model = instance[INSTANCE_MODEL] as usize;
-    if (model + 1) * MODEL_WORDS > scene.models.len() {
+    // its model's root, which the frame's upload wrote from the store: none for a model the store has not
+    let root = instance[INSTANCE_ROOT];
+    if root == NONE {
         return;
     }
     let b = Bounds {
@@ -404,13 +417,12 @@ fn walk(scene: &Scene<'_>, view: &[u32], room: &Room, i: u32, pyramid: &[f32], o
     if !in_planes(view, &b) || !big_enough(view, &b) {
         return;
     }
-    let root = scene.models[model * MODEL_WORDS + MODEL_FIRST_NODE];
     if tests_occlusion(view, flags, scene.late_ran, pyramid)
         && (late || still(instance))
         && occluded(view, &b, late, pyramid)
     {
         if !late && !out.push(QUEUE_LATE_INSTANCES, room.late_instances, [i, root]) {
-            out.counters[COUNTER_DROPPED_NODES] += 1;
+            out.counters[COUNTER_DROPPED_LATE_INSTANCES] += 1;
         }
         return;
     }
@@ -482,7 +494,7 @@ fn cut(scene: &Scene<'_>, view: &[u32], room: &Room, item: [u32; 2], pyramid: &[
         && occluded(view, &to_world(&seen_world(instance, late), lo, hi), late, pyramid)
     {
         if !late && !out.push(QUEUE_LATE_CLUSTERS, room.late_clusters, item) {
-            out.counters[COUNTER_DROPPED_CLUSTERS] += 1;
+            out.counters[COUNTER_DROPPED_LATE_CLUSTERS] += 1;
         }
         return;
     }
@@ -491,7 +503,8 @@ fn cut(scene: &Scene<'_>, view: &[u32], room: &Room, item: [u32; 2], pyramid: &[
         return;
     }
     if !out.push(QUEUE_VISIBLE, view[VIEW_VISIBLE_CAPACITY], item) {
-        out.counters[COUNTER_DROPPED_VISIBLE] += 1;
+        let which = if late { COUNTER_LATE_DROPPED_VISIBLE } else { COUNTER_DROPPED_VISIBLE };
+        out.counters[which] += 1;
         return;
     }
     // the phase's bins: the view's block names the late ones for the late phase
@@ -653,6 +666,13 @@ pub fn octahedral(word: u32) -> [f32; 3] {
     }
     let len = libm::sqrtf(x * x + y * y + z * z);
     [x / len, y / len, z / len]
+}
+
+/// The geometry flags a corner of a bin's draw carries (`cluster_bin_flags`): the word of the draw list's header
+/// for the bin its vertex index is in (a bin's draw starts at vertex `bin * DRAW_VERTICES`), which holds the bin's
+/// material's `geometry_flags`.
+pub fn bin_flags(list: &[u32], vertex_index: u32) -> u32 {
+    list[(LIST_FLAGS + vertex_index / DRAW_VERTICES) as usize]
 }
 
 /// Corner `corner` (0 to [`DRAW_VERTICES`] less 1) of cluster `cluster` (its record's words) from the pool
