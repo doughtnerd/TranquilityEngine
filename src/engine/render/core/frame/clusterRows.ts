@@ -666,6 +666,15 @@ export class ClusterRows {
     this.warn(`cluster pages a view wanted found no room within the quality tier's clusterMemory (${Math.round(this.budget / (1024 * 1024))} MB): the meshes draw their coarser clusters there`);
   }
 
+  /**
+   * Says once, by `material` (its name in quotes, as the caller words it), that the material has vertex code and what
+   * a mesh drawn by clusters does with it (ruling R132): the code runs for what it hands the fragment code, and the
+   * clusters' own position, normal and motion are the ones drawn, so nothing it moves is moved.
+   */
+  tellVertexCode(material: string): void {
+    this.warn(`the material ${material} has vertex code, which moves nothing where its mesh draws by clusters (the code runs for what it hands the fragment code; the mesh's shadow, cast by its plain mesh, still moves by it)`);
+  }
+
   private warn(message: string): void {
     if (this.warned.has(message)) return;
     this.warned.add(message);

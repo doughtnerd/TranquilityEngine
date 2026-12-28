@@ -5,6 +5,12 @@
 // at the draw's instance index, which is not the cluster's instance (a bin's draw has a cluster an instance, of
 // many scene instances), so `kind_varyings` writes every member the template wrote from its instance again, from the
 // cluster's instance. A corner of a triangle the cluster has not gets the position the template's `left_out` gives.
+//
+// A material's vertex code (ruling R132): it runs in the template's vertex slots, before `kind_varyings`, for the
+// varyings it writes (`own0`, `own1`, the UVs), shown the pulled vertex and the draw's instance (not the cluster's:
+// what it derives from the instance's matrix is not the cluster's). What it does to the position, the normal and the
+// motion is written over here, so a displacement is not applied (`tests/clusters_code.rs`; the host says so once by
+// the material's name).
 
 fn kind_vertex(in: ptr<function, VertexIn>, instance: Instance) -> vec3f {
     let pulled = cluster_pull((*in).kind_vertex_index, (*in).instance);

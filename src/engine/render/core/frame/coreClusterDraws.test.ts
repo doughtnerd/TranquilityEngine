@@ -18,6 +18,7 @@ import { LODGroup, MeshRenderer } from "../../meshRenderer";
 import { PASS_NAME_GEOMETRY } from "../abi";
 import type { CoreDraw } from "../DrawLog";
 import { CoreSurface } from "./CoreSurface";
+import { registerMaterialFeatures } from "./materialResolvers";
 import "./parts";
 
 const injected = vi.hoisted(() => new Map<string, readonly unknown[]>());
@@ -219,6 +220,28 @@ describe("cluster meshes on the core frame (task D8b″)", () => {
       Graphics.clusters = true;
     }
     expect(await settled(s, w)).toEqual({ plain: 0, bins: BIN, others: CUBE });
+  });
+
+  it("says once, by the material's name, that vertex code moves nothing where the mesh draws by clusters, and nothing of fragment code", async () => {
+    const layer = (owner: string, slot: "vertex.position" | "albedoBlock", wgsl: string): (() => void) =>
+      registerMaterialFeatures({ name: owner, plugin: { owner, slots: [{ slot, wgsl }] }, claims: (source) => source.kind === "surface" });
+    const told = (): string[] => warn!.mock.calls.map((call: unknown[]) => String(call[0])).filter((line: string) => line.includes("has vertex code"));
+    const removers = [layer("tinted", "albedoBlock", "surface.albedo *= 0.5;")];
+    try {
+      const w = await world();
+      GameObject.create("grid").addBehavior(MeshRenderer, { mesh: "grid.glb", castShadows: false } as never);
+      GameObject.create("grid again").addBehavior(MeshRenderer, { mesh: "grid.glb", castShadows: false } as never);
+      const s = await start(w);
+      expect((await settled(s, w)).bins).toBe(BIN);
+      expect(told()).toEqual([]);
+      // a plugin registered later turns its code on in the rows already made
+      removers.push(layer("swaying", "vertex.position", "vertex.pos_local.x += 0.125;"));
+      expect((await settled(s, w)).bins).toBe(BIN);
+      expect(told()).toHaveLength(1);
+      expect(told()[0]).toMatch(/^\[myco\] the material "[^"]+" of grid\.glb has vertex code, which moves nothing where its mesh draws by clusters/);
+    } finally {
+      for (const remove of removers) remove();
+    }
   });
 
   it("draws a renderer that refuses decals by its plain mesh beside one that draws by clusters", async () => {

@@ -59,7 +59,8 @@
  * and its coarsest pages are in the core (`ClusterRows.drawn`); until then, and whenever the core refuses them, the row
  * draws its plain mesh and levels. The views' passes are flagged `CLUSTERS` while the World holds a cluster mesh
  * (`viewRows.ts`) and `Graphics.clusters` is on (the public switch, read every frame): a pass without the flag draws
- * every row's plain mesh.
+ * every row's plain mesh. A material with vertex code moves nothing where its mesh draws by clusters (ruling R132: the
+ * kind writes its own position after the code), which is said once by the material's name (`tellClusters`).
  * What draws plain on purpose: a renderer that refuses decals (a bin's draw has no bit a renderer), a
  * mesh with a surface whose material is not opaque or cutout (a bin is one of those), a renderer in an `LODGroup` (the
  * cluster plan does not read a group's level yet), a node-space part (its cluster mesh is its model-space twin's,
@@ -104,6 +105,7 @@ import { Occluders, occlusionTier } from "../Occluders";
 import type { CoreHost, FrameCapacities, FrameInputs } from "../CoreHost";
 import { DRAWABLE_LEVELS, HANDLE_INDEX_MASK, NO_VIS_SLOT, type OtherTable } from "../MeshWriter";
 import { materialRunsOf, type MaterialRowState } from "./materialRows";
+import { shaderRegistry } from "./shaderRegistry";
 import type { CoreFrameContext, RowWriter, RowWriterFactory } from "./hooks";
 import { ClusterRows } from "./clusterRows";
 import { worldLightmaps, type LightmapAtlas, type RendererLightmap } from "../../lightmaps/worldLightmaps";
@@ -143,6 +145,11 @@ interface MaterialRun {
   /** One row state a surface, as the material writer resolved it when the run was keyed (part of the key). */
   readonly states: readonly MaterialRowState[];
   readonly transparent: boolean;
+  /**
+   * Task D8b″: four words a surface, its row's words of code (shader, features low and high, shading model) as they
+   * were when a renderer that draws it by clusters was last asked about its vertex code (`tellClusters`).
+   */
+  readonly code: Uint32Array;
   handles: readonly number[];
   users: number;
 }
@@ -411,6 +418,7 @@ class WorldRows implements RowWriter {
       if (groups || layers[entity] !== e.layer || (clusters && this.clustered.has(e))) this.writeFlags(e);
       if (groups) this.writeGroup(e);
     }
+    if (this.clustered.size !== 0) this.clustered.forEach(this.tellClusters);
     // (`Graphics.clusters` off: no pass draws clusters, so every row draws its plain mesh, `CLUSTERED` or not)
     this.views.write(this.clusters.any && Graphics.clusters);
     this.crowds.write(this.views.planned);
@@ -667,6 +675,30 @@ class WorldRows implements RowWriter {
   }
 
   /**
+   * Task D8b″, ruling R132: says, once a material, that its vertex code moves no mesh drawn by clusters. Asked every
+   * frame of each renderer whose rows draw by clusters, and answered again only when a row's words of code moved (a
+   * plugin registered later turns its code on in rows already made). A field, so that walking the map makes no closure.
+   */
+  private readonly tellClusters = (use: ClusterUse, e: Entry): void => {
+    const flagged = use.flagged;
+    for (let i = 0; i < flagged.length; i++) {
+      if (flagged[i] !== 1) continue;
+      const run = e.runs[i]!, handles = run.handles, was = run.code, t = this.host.table(MATERIAL);
+      for (let j = 0; j < handles.length; j++) {
+        const row = handles[j]! & HANDLE_INDEX_MASK, at = j * 4;
+        const shader = t.shader[row]!, low = t.features[row * 2]!, high = t.features[row * 2 + 1]!, lit = t.shadingModel[row]!;
+        if (was[at] === shader && was[at + 1] === low && was[at + 2] === high && was[at + 3] === lit) continue;
+        was[at] = shader;
+        was[at + 1] = low;
+        was[at + 2] = high;
+        was[at + 3] = lit;
+        if (!shaderRegistry(this.host).vertexCode(shader, low, high, lit)) continue;
+        this.clusters.tellVertexCode(run.paths[j] !== "" ? `"${run.paths[j]}"` : `"${run.surfaces[j]!.name}" of ${e.renderer.mesh}`);
+      }
+    }
+  };
+
+  /**
    * Task D8b″: the cluster mesh each of a renderer's model meshes draws by (null: it draws plain), or null when none
    * does. As Babylon's `syncCluster`: a renderer that refuses decals draws plain (a bin's draw carries no bit a
    * renderer), and so does a mesh with a surface no bin draws (a bin is an opaque or cutout material row).
@@ -784,7 +816,7 @@ class WorldRows implements RowWriter {
     }
     let run = this.runs.get(key);
     if (run === undefined) {
-      run = { key, surfaces, paths, states, transparent, handles: NO_RUN, users: 0 };
+      run = { key, surfaces, paths, states, transparent, code: new Uint32Array(states.length * 4), handles: NO_RUN, users: 0 };
       this.runs.set(key, run);
       this.newRuns.push(run);
     }
