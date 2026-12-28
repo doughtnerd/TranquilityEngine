@@ -78,7 +78,7 @@ expected); `clusters3d` (FX12: no storage-buffer validation error, `frame.cluste
 `clusterMemory`; the real device's `limits` path in `CoreHost.deviceLimit` has never run); `static3d` and
 `impostor3d` (FX5's C10: more pipelines made ahead, no hitch at a fade's end).
 
-**After fix round 3, continued (FX9, FX14, FX16, FX18 to FX21; FX22 to FX24 add to this when merged).**
+**After fix round 3, continued (FX9, FX14, FX16, FX18 to FX24).**
 - **FX9 (the host's rows):** `static3d`, `crowds3d`, `lightmap3d`, `basic3d`, `instances3d`, `shadows3d` as
   regressions; specs `render-core-lists`, `render-core-o1`, `render-core-d24`, `render-core-d24b`,
   `render-core-d8c`, `render-core-c20` once more (their row writers changed).
@@ -101,6 +101,24 @@ expected); `clusters3d` (FX12: no storage-buffer validation error, `frame.cluste
   picture unchanged; the buffer `clusters.corners` is 48 bytes (was a vertex a corner); **stride 0 with one
   vertex has never run on a real driver** (K26: if a driver refuses or misdraws it, that is a finding for the
   seam, not for the fixture); `crowds3d` again (its pipelines took the same change), and `render-core-d8b`.
+- **FX22 (the device's rules in the built module):** the first runs of `render-device/src/groups.rs` on a real
+  device: a bind group the module refuses reads `material row N is not drawn: the device refused the bind
+  group …: <rule>` (the page puts the material's file for the row). **Any such line in a fixture that drew
+  before is a finding against the rule, not the fixture** (a rule stricter than the browser's stops a material
+  the browser would draw): copy it whole. What stays the browser's alone (a frame lost, no named line): layout
+  limits, a group against its pipeline, minimum sizes a shader derives, dynamic offsets, read and write
+  conflicts, out of memory. A mesh the device refuses is said by row and tried again each frame.
+- **FX23 (the worker path):** with the project's `Graphics.renderCore.worker` on (as `render-core-w12a` runs it): `static3d`: a streamed cell's
+  proxy stays until the worker's pipelines are made (no frame with neither); a refusal's line names the
+  material's file, on the page's console; after a page half's restart no object draws at another's LOD level
+  or mid-fade. A re-attach that throws: `the render core could not be attached to the replacement GPU
+  device: the attach threw <error>`, then a restart.
+- **FX24:** after `npm run build`, for each `F` of `crowds3d`, `graph3d`, `lightmap3d`:
+  `npm run export -- tools/render-core-frame/fixtures/F --out test-results/F-export`, then
+  `node tools/render-core-frame/run.mjs --project F`: exit 0, no refusals, the report's rows as the last
+  run's. `clusters3d`: no page refused (a refused root draws the mesh plain, with a warning). No fixture has
+  a hashed cutout on a crowd: K30 (the dither holds still on a moving limb) is judged by eye on one made
+  there, or left to wave 3's D14.
 - **K27:** the clusters' WGSL kernels are executed for the first time by these runs (no test executes them: only
   constants, struct words and compilation tie them to the CPU twin): a wrong cut, a missing cluster or a
   flicker at `yaw15` or `low` is read against the twin's formula first.

@@ -143,7 +143,8 @@ describe("a baked scene's lightmaps on the core frame", () => {
       return texture_write(handle, level, at, length);
     });
     await frames(world);
-    await framesUntil(world, () => given.size >= 3);
+    // the atlases' bytes written, and the rows naming them: a decode ends in real time, and its rows follow a frame later
+    await framesUntil(world, () => given.size >= 3 && ["a", "b", "c"].every((name) => rowsOf(name).length > 0 && of(name).lightmapped));
     const [a, b, c, d] = [of("a"), of("b"), of("c"), of("d")];
     expect([a.lightmapped, b.lightmapped, c.lightmapped, d.lightmapped]).toEqual([true, true, true, false]);
     expect([a.st, b.st, c.st]).toEqual([[0.5, 0.25, 0.125, 0.75], [0.25, 0.25, 0, 0], [1, 0.5, 0, 0.5]]);
