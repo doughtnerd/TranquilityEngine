@@ -460,7 +460,8 @@ impl Plan {
         let mut first = 0;
         for slot in 0..self.view_count {
             for bin in self.bins() {
-                out.extend_from_slice(&[first, slot as u32, bin.archetype << 3 | bin.slot, bin.chunks]);
+                let flags = geometry_flags(frame, bin.material);
+                out.extend_from_slice(&[first, slot as u32, bin.archetype << 3 | bin.slot, bin.chunks, flags]);
                 first += if slot < self.cameras { bin.agents } else { bin.casters };
             }
         }
@@ -626,6 +627,16 @@ fn composed(frame: &FrameContext, material: u32) -> bool {
     let at = material as usize;
     surface.get(at).is_some_and(|&s| s == material_surface::OPAQUE || s == material_surface::CUTOUT)
         && flags[at] & surface_flags::CORE_COMPOSES != 0
+}
+
+/// The geometry flags the draws of material row `material` carry, as a mesh's (`passes/kinds/mesh.rs`): the row's, 0
+/// for the default material.
+fn geometry_flags(frame: &FrameContext, material: u32) -> u32 {
+    if material == 0 {
+        return 0;
+    }
+    // SAFETY: as `Agents::of`'s; a bin's material is a row `composed` found in the table.
+    u32::from(unsafe { frame.scene.materials().column(Material::geometry_flags) }[material as usize])
 }
 
 /// Camera view `v`'s eye, origin-relative: the view matrix's translation back through its rotation.

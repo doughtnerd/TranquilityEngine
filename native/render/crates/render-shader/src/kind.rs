@@ -133,6 +133,9 @@ pub struct Hooks {
 /// reads the matrix itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SlotFrame {
+    /// Before every owner's code at `vertex.position`: what the template filled from the bound instance, which is
+    /// not the kind's (`VertexCtx.inst_st`).
+    pub position: &'static str,
     /// Before every owner's code at `vertex.world`: the world position and normal by the kind's own matrix.
     pub world: &'static str,
     /// Before every owner's code at `previousPosition` (the scene templates'): the previous world position.
@@ -187,7 +190,7 @@ impl Hooks {
         true
     }
 
-    /// FNV-1a 64 over the filled hooks (each: its index byte, then its text), after the slot frame's three texts (each
+    /// FNV-1a 64 over the filled hooks (each: its index byte, then its text), after the slot frame's four texts (each
     /// after the byte 0xff) for a kind that has one; 0 when none is filled and it has none.
     pub fn hash(&self) -> u64 {
         if self.is_empty() && self.frame.is_none() {
@@ -195,7 +198,7 @@ impl Hooks {
         }
         let mut hash = crate::fnv1a64(&[]);
         if let Some(frame) = &self.frame {
-            for text in [frame.world, frame.previous, frame.end] {
+            for text in [frame.position, frame.world, frame.previous, frame.end] {
                 hash = fnv1a64_extend(hash, &[0xff]);
                 hash = fnv1a64_extend(hash, text.as_bytes());
             }
@@ -274,11 +277,11 @@ mod tests {
                 .hash()
         );
         // a slot frame: the same chunks, another hash (its modules hold other text)
-        let frame = SlotFrame { world: "w", previous: "p", end: "e" };
+        let frame = SlotFrame { position: "i", world: "w", previous: "p", end: "e" };
         let framed = hooks.around_vertex_code(frame);
         assert_eq!((hooks.slot_frame(), framed.slot_frame()), (None, Some(&frame)));
         assert_eq!(framed.with(Hook::Varyings, "x").slot_frame(), Some(&frame));
         assert_eq!(framed.get(Hook::Surface), Some("s"));
-        assert_eq!(framed.hash(), crate::fnv1a64(b"\xffw\xffp\xffe\x00v\x03s"));
+        assert_eq!(framed.hash(), crate::fnv1a64(b"\xffi\xffw\xffp\xffe\x00v\x03s"));
     }
 }

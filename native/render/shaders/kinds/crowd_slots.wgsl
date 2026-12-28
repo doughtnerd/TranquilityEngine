@@ -22,6 +22,11 @@ fn kind_world() -> mat4x4f {
     return crowd_world;
 }
 
+// First at `vertex.position`: no lightmap rectangle (no agent is lightmapped), for the bound instance's.
+fn crowd_slots_position(vertex: ptr<function, VertexCtx>) {
+    (*vertex).inst_st = vec4f(0.0);
+}
+
 // First at `vertex.world`: the world position and normal by the agent's matrix, for the template's by the
 // bound instance's. The normal is the crowd's own: one that `vertex.position` changed is not kept.
 fn crowd_slots_world(vertex: ptr<function, VertexCtx>) {

@@ -27,6 +27,11 @@ fn kind_world() -> mat4x4f {
     return cluster_slots_matrix;
 }
 
+// First at `vertex.position`: no lightmap rectangle (a lightmapped mesh draws plain), for the bound instance's.
+fn cluster_slots_position(vertex: ptr<function, VertexCtx>) {
+    (*vertex).inst_st = vec4f(0.0);
+}
+
 // First at `vertex.world`: the world position and normal by the cluster's instance's matrix, for the template's by
 // the bound instance's. The normal is the cluster's own: one that `vertex.position` changed is not kept.
 fn cluster_slots_world(vertex: ptr<function, VertexCtx>) {

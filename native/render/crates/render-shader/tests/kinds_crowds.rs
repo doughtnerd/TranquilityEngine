@@ -20,6 +20,7 @@ const CULL: &str = include_str!("../../../shaders/kinds/crowd_cull.wgsl");
 const PULL: &str = include_str!("../../../shaders/kinds/crowd_pull.wgsl");
 const SLOTS: &str = include_str!("../../../shaders/kinds/crowd_slots.wgsl");
 const SLOT_FRAME: SlotFrame = SlotFrame {
+    position: "crowd_slots_position(vertex);",
     world: "crowd_slots_world(vertex);",
     previous: "crowd_slots_previous(vertex);",
     end: "crowd_slots_end(vertex);",
@@ -149,7 +150,7 @@ fn a_tier_runs_a_materials_vertex_code_between_its_own_statements() {
             let text = coded(&shader(&both), template, defines, &hooks, tier);
             let calls: Vec<&str> = text.lines().filter_map(|line| line.trim().strip_suffix("(&vertex);")).collect();
             let scene = [frame::GEOMETRY.name, frame::COLOUR.name].contains(&template.name);
-            let mut expected = vec!["ember__vertex_position", "myco_kind__vertex_world", "ember__vertex_world"];
+            let mut expected = vec!["myco_kind__vertex_position", "ember__vertex_position", "myco_kind__vertex_world", "ember__vertex_world"];
             if scene {
                 expected.extend(["myco_kind__previousPosition", "ember__previousPosition"]);
             }

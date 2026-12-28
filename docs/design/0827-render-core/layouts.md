@@ -3173,8 +3173,8 @@ meaning.
 
 - **A kind that places the vertex itself** gives its hooks statements around a material's vertex code
   (`Hooks::around_vertex_code`, a `SlotFrame`; in the hooks' hash, so in the module's key). The composer places them, in
-  a module that has vertex code, first at `vertex.world` and `previousPosition` and last at `vertex.end`, whatever the
-  owners' layers, in all four templates. The crowds' three kinds are such (`kinds/crowds.rs`, `tier_hooks`;
+  a module that has vertex code, first at `vertex.position` (there `inst_st` is 0: neither kind is lightmapped),
+  `vertex.world` and `previousPosition` and last at `vertex.end`, whatever the owners' layers, in all four templates. The crowds' three kinds are such (`kinds/crowds.rs`, `tier_hooks`;
   `crowd_slots.wgsl`): the code sees the agent's posed vertex in the agent's own space, then the world position, the
   normal and the previous position by the agent's matrix, and what it writes to `own0` and `own1` reaches the surface
   slots in views and casters alike. The crowd's place and normal win: a displacement moves neither surface nor shadow,
@@ -3191,6 +3191,13 @@ meaning.
   its plain mesh, whose caster is the mesh kind's and takes its position from the code, so a displacement still
   moves that shadow and not the surface (`tests/clusters_code.rs` pins it for D8b4 to turn round). `kind_world()`
   is the cluster's instance's matrix (`clusters_slots.wgsl`), so a graph's world-space nodes read it as on a crowd.
+- **What a kind of its own records writes for the instance's** (K14; `render-shader/tests/kinds_instance.rs` reads the
+  list from the template's text). The scene templates read `instances[in.instance]`, and such a kind binds one record
+  for a draw of many instances, so its `kind_varyings` writes every varying the template made of it, under every define:
+  the position, world position, view depth, both clip positions and the normal by its own matrices; the geometry flags
+  from its bin (`Material.geometry_flags`: a word a bin of the clusters' draw list and of the crowds' bins,
+  `CROWD_BIN_FLAGS`); an object-space normal map's frame by its own matrix; the tangent by it; and the crossfade as 0,
+  because no kind of these fades.
 - **A coded cutout on a crowd** follows "The casters of a material with code of its own" above, but for `ATTRIBUTES`:
   what it declares is the vertex slots', and a crowd's UV set comes from its bake.
 - **`SurfaceCtx.albedo` in the casters** is `vec3f(1)` before the first surface slot, as on a mesh with no vertex

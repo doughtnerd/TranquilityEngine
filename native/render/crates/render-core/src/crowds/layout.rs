@@ -100,13 +100,15 @@ pub const CROWD_ARCHETYPE_FLAGS: usize = 9;
 pub const CROWD_ARCHETYPE_WORDS: usize = 10;
 pub const CROWD_ARCHETYPE_CASTS: u32 = 2;
 
-/// A bin of a view: its first slot of the draw list, its view, its archetype and slot, its chunks.
+/// A bin of a view: its first slot of the draw list, its view, its archetype and slot, its chunks, its flags.
 pub const CROWD_BIN_FIRST: usize = 0;
 pub const CROWD_BIN_VIEW: usize = 1;
 /// The archetype row (from bit 3) and the LOD slot (bits 0 to 2).
 pub const CROWD_BIN_PART: usize = 2;
 pub const CROWD_BIN_CHUNKS: usize = 3;
-pub const CROWD_BIN_WORDS: usize = 4;
+/// `Material.geometry_flags` of its material (0 for the default material), which its draws carry as a mesh's do.
+pub const CROWD_BIN_FLAGS: usize = 4;
+pub const CROWD_BIN_WORDS: usize = 5;
 
 /// What a card turns to in a view: xyz a point (w 1) or a direction (w 0).
 pub const CROWD_FACING_WORDS: usize = 4;
