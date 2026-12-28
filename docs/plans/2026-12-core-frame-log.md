@@ -1945,6 +1945,42 @@ their own entries above.
   reason (the guard cannot prove where a script writes). (5) **A flake three agents report is a work item**
   (`coreFrameWorld`: T-d, with FX9): a warning that arrives by a dynamic import is waited for, never timed by a
   count of frames.
+- **Fix round 3 continued (2026-12-28): six more merges, six independent reviews.** Figures as before (the
+  workspace's passed tests / the host's; the host's set grew to the shader graph's, the visibility's and the
+  partition's folders at FX9). Every new test was spot-checked against the sources from before its merge.
+  - **FX9** (the host's rows follow their inputs: H1 to H4, K16, T-d) **with FX14** (host tests reach every
+    pipeline: 110 cells of kind by material by tier; it found crowd-only casters never drawn): 1,559 / 1,093.
+  - **FX17** (the restart after its first review; TypeScript only): host 982 in its own set; 14 tests fail before.
+  - **FX16** (the clusters' and the crowd's leftovers: K13 to K15, K17): 1,565 / 1,120.
+  - **FX18** (a refusal is heard by name; the null device checks a pipeline against its shader by naga's
+    reflection; static blocks wait for their pipelines; reloads followed; about 9 to 11 human-days): 1,585 /
+    1,146 with one flake (T-h, fixed). **The shader-against-layout rule found no core defect**, over the whole
+    workspace and FX14's cells. The shipped module grew 8,050 bytes (2,383,976); the null module about 1 MB
+    (naga, a test build).
+  - **FX20** (the restart after its second review; 4 to 5), **FX21** (the clusters' streaming; about 4), **FX19**
+    (a material's code and values; 4 to 5), one batch: 1,592 / 1,215, node 407, `tsc` clean. FX19 found FX14's
+    cells had all run on the High tier (the tier was set before `Engine.create`, which reset it): Plain and
+    Medium now run. ADR 0833 completed with the rule FX20 built (the main surface is the newest that draws) and
+    with what FX13 added to `"unavailable"`.
+  - **The reviews** (read only, an Opus reader each, three to six minutes, nothing run): of FX13 (D11 to D19), of
+    FX9 (V1 to V6), of FX15 (B1 to B7), of FX12 with FX16 (K21 to K26), of FX17 (D21 to D27), of FX18 (Q1 to
+    Q9), of FX19 with FX20 and FX21 (D30, D31, B11, B12, K30, K31). **Each found a wrong picture, a hole or a
+    per-frame cost the tests had passed**: 51 findings, none refuted so far by its fixer. Running at this entry:
+    FX22 (refusals and reloads), FX23 (the worker path and a page half's restart), FX24 (names, cluster reads,
+    the crowd's hash).
+- **Lessons, fix round 3 continued.** (1) **A read-only review of every merged fix is the cheapest check this
+  build has**: five minutes of a strong reader against days of fixing, and the yield has not fallen in seven
+  rounds; the prompt that works names the files, lists concrete things to look for by mechanism (lifetimes,
+  both paths, what a restart keeps), and asks for a line number with every claim. (2) **Every fix on the page
+  path is asked "and on the worker?"**: V2, V5 and the restart were each fixed on one path and found open on
+  the other (Q2, V7, D21). (3) **A test double that is stricter than the real device hides a gap as surely as a
+  laxer one** (Q4: the null device leaves out one named material where a browser loses the frame): what the
+  double refuses, the real device's own checks refuse, or the limit is written down. (4) **Identity comparisons
+  of values a function builds anew each call** (Q1: a slice of a model's meshes) are found by a test that uses
+  the form real data has (a slice reference), not the simplest one. (5) **A test that waits a fixed count of
+  frames for real-time work** (a PNG decode) fails under the coordinator's own load (T-d, T-h): it waits for
+  the event. (6) **A matrix of tests must show it ran each cell's condition** (FX14's tier): a cell asserts the
+  tier it ran on.
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.

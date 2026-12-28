@@ -78,6 +78,33 @@ expected); `clusters3d` (FX12: no storage-buffer validation error, `frame.cluste
 `clusterMemory`; the real device's `limits` path in `CoreHost.deviceLimit` has never run); `static3d` and
 `impostor3d` (FX5's C10: more pipelines made ahead, no hitch at a fade's end).
 
+**After fix round 3, continued (FX9, FX14, FX16, FX18 to FX21; FX22 to FX24 add to this when merged).**
+- **FX9 (the host's rows):** `static3d`, `crowds3d`, `lightmap3d`, `basic3d`, `instances3d`, `shadows3d` as
+  regressions; specs `render-core-lists`, `render-core-o1`, `render-core-d24`, `render-core-d24b`,
+  `render-core-d8c`, `render-core-c20` once more (their row writers changed).
+- **FX14:** `crowds3d`: a crowd with no other caster in the scene now casts (if a station shows one).
+- **FX16:** `clusters3d`: vertex colours on clusters (a coloured cluster mesh reads its colour); `crowds3d`: the
+  normal target's alpha carries the crowd's flags (no change in the picture; the hair, skin and eye lobes on an
+  agent if the fixture has one).
+- **FX18 (refusals by name):** no line starting `[myco] the render core reported an error:` in any fixture's
+  console (**any such line is a finding: copy it whole**, it names the pipeline or the material and the
+  rule). The browser's own validation errors (uncaptured): note each with its fixture; until FX22 a refused
+  bind group on a real device invalidates the frame's commands without a named line (Q4, V8). `static3d`:
+  a cell reads drawn only after its pipelines are made: no frame with neither proxy nor cell during streaming
+  (step the camera across a cell boundary; on the worker path this hole is still open until FX23: Q2).
+- **FX19:** `graph3d`, `hairskineye3d`, `crowds3d` as regressions (shader ids of assets moved; no picture
+  change expected). No fixture has a hashed cutout on a crowd.
+- **FX20:** the restart cases above: with one surface, ready, lost, ready unchanged; a start that throws during
+  a loss prints `…and the start threw <error>`. In the editor: a tile whose core fails to start does not turn
+  the played game's `Graphics.deviceState` to `"unavailable"`.
+- **FX21:** `clusters3d` (`--stations scene,yaw15,low`): `frame.clusterTriangles` > 0, no validation error, the
+  picture unchanged; the buffer `clusters.corners` is 48 bytes (was a vertex a corner); **stride 0 with one
+  vertex has never run on a real driver** (K26: if a driver refuses or misdraws it, that is a finding for the
+  seam, not for the fixture); `crowds3d` again (its pipelines took the same change), and `render-core-d8b`.
+- **K27:** the clusters' WGSL kernels are executed for the first time by these runs (no test executes them: only
+  constants, struct words and compilation tie them to the CPU twin): a wrong cut, a missing cluster or a
+  flicker at `yaw15` or `low` is read against the twin's formula first.
+
 ## Vitest files to run again there (they fail or flake in the container)
 
 - `npx vitest run src/engine/render/babylon/coreBatchFeed src/engine/render/babylon/coreCascades src/engine/render/babylon/coreCasterFeed`
