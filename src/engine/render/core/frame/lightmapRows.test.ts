@@ -236,9 +236,11 @@ describe("a baked scene's lightmaps on the core frame", () => {
     expect(host!.diagnostics().staleWrites).toBe(0);
   });
 
-  /** The scene drawn, with what the core was given for each texture. */
-  async function rebaking(): Promise<{ world: World; given: Map<number, { size: number[]; bytes: Uint8Array }>; light: (name: string) => Uint8Array | undefined }> {
-    const world = await start(), given = new Map<number, { size: number[]; bytes: Uint8Array }>();
+  /** The scene drawn (and `beside` it another), with what the core was given for each texture. */
+  async function rebaking(beside = ""): Promise<{ world: World; given: Map<number, { size: number[]; bytes: Uint8Array }>; light: (name: string) => Uint8Array | undefined }> {
+    const world = await start();
+    if (beside !== "") await SceneManager.load(beside, { additive: true });
+    const given = new Map<number, { size: number[]; bytes: Uint8Array }>();
     const call = host!.memory.call, texture_alloc = call.texture_alloc!, texture_write = call.texture_write!;
     vi.spyOn(call, "texture_alloc").mockImplementation((width, height, ...rest) => {
       const handle = texture_alloc(width, height, ...rest);
@@ -320,6 +322,34 @@ describe("a baked scene's lightmaps on the core frame", () => {
     await framesUntil(world, () => light("a")?.[0] === 60);
     expect(pair(light("a"))).toBe("new light, new place");
     expect(lines()).toHaveLength(2);
+  }, 60_000);
+
+  it.each(["texture_alloc", "texture_stage"] as const)("keeps a scene's old bake, said once with why, when the core refuses an atlas of the new one (%s), and takes another scene's meanwhile (Q25)", async (refusing) => {
+    files["t.scene.json"] = { format: "myco.scene@5", nodes: [node("t", 5)] };
+    const place = (x: number): object => ({ ...bake({ t: { atlas: 0, scaleOffset: [x, 1, 0, 0] } }), atlases: [{ width: 4, height: 2, light: "light-0.png" }] });
+    files["t.lightmaps/lightmaps.json"] = place(0.5);
+    files["t.lightmaps/light-0.png"] = await url(LIGHT);
+    const { world, light } = await rebaking("t.scene.json");
+    const larger = Uint8Array.from({ length: 8 * 2 * 4 }, (_, i) => 255 - i);
+    const wide = `data:image/png;base64,${Buffer.from(await encodePng({ width: 8, height: 2, channels: 4, depth: 8, data: larger })).toString("base64")}`;
+    const call = host!.memory.call, texture_alloc = call.texture_alloc!, texture_stage = call.texture_stage!;
+    if (refusing === "texture_alloc") vi.spyOn(call, "texture_alloc").mockImplementation((width, ...rest) => (width === 8 ? 0 : texture_alloc(width, ...rest)));
+    else vi.spyOn(call, "texture_stage").mockImplementation((length) => (length === larger.length ? 0 : texture_stage(length)));
+    warn.mockClear();
+    written("light-0.png", wide);
+    written("dir-0.png", await url(DIRECTION));
+    written("light-1.png", await url(FLAT));
+    written("lightmaps.json", MOVED);
+    files["t.lightmaps/light-0.png"] = await url(texels(60));
+    Assets.notifyChanged("t.lightmaps/light-0.png");
+    files["t.lightmaps/lightmaps.json"] = place(0.25);
+    Assets.notifyChanged("t.lightmaps/lightmaps.json");
+    await framesUntil(world, () => light("t")?.[0] === 60);
+    await frames(world, 40);
+    expect([light("t")?.[0], of("t").st[0]]).toEqual([60, 0.25]);
+    expect(pair(light("a"))).toBe("old light, old place");
+    expect(warn.mock.calls.map((w) => String(w[0])).filter((t) => /texture|lightmap/.test(t))).toEqual([expect.stringMatching(/new lightmaps of "s\.scene\.json".*the core refused it at 8 × 2.*draws with those it had/)]);
+    expect(live()).toBe(3); // nothing of the refused one is held
   }, 60_000);
 
   it("lets go of an atlas still being read when its surface goes: nothing reaches the next surface's core (H3)", async () => {

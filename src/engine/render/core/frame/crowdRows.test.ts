@@ -481,6 +481,19 @@ describe("a World's crowds on the core frame (task D8c′)", () => {
     expect(bakes).toHaveLength(2);
   });
 
+  it("takes a bake written by another tool of which only the changed files are announced, the impostor the same (H11)", async () => {
+    const { files, bakes, step } = await running();
+    for (const [path, file] of rebaked(1.5).slice(0, 2)) {
+      files[path] = file;
+      Assets.notifyChanged(path);
+      await step(3);
+    }
+    expect(bakes).toHaveLength(1);
+    await step(60);
+    expect(bakes).toHaveLength(2);
+    expect(said()).toEqual([]);
+  });
+
   it("keeps the bake it draws while a file of it cannot be read, said once; a tier whose file is gone goes (H8)", async () => {
     const { files, bakes, step } = await running();
     for (let i = 0; i < 2; i++) {
