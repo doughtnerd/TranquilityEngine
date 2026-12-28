@@ -204,6 +204,33 @@ fn the_clusters_place_wins_after_a_materials_vertex_code_in_views_and_in_the_cas
     }
 }
 
+/// FX1c's contract for a kind with statements around the vertex code (`render_shader::kind::SlotFrame`): a module
+/// that has such code is given `KIND_WORLD`, and the kind's vertex chunks declare `kind_world()`, the matrix of the
+/// vertex the slots are shown. A graph whose vertex stage reads world positions and normals (the host's own code for
+/// one, D6's golden) reads the cluster's own instance's matrix on a cluster, in all four templates.
+#[test]
+fn a_graphs_world_matrix_is_the_clusters_instances_on_a_cluster() {
+    let golden = include_str!("../../../../../src/engine/render/core/frame/graphPlacement/builtins.wgsl").replace("\r\n", "\n");
+    let slots = golden.split("//@@ slot ").skip(1).map(|part| part.split_once('\n').expect("a slot's name, then its text"));
+    let code: Vec<Code<'_>> = slots.map(|(slot, wgsl)| Code::new(Contribution::new("graph", slot, wgsl, &[]))).collect();
+    let shader = Shader { id: 9, name: "graphs/builtins", model: ShadingModel::Default, keywords: &[], code: &code };
+    let scene = GeometryVariant::new(GeometryVariant::NORMAL | GeometryVariant::UV).defines();
+    let caster = ["NORMAL", "CUTOUT", "FRAGMENT"].map(Define::on);
+    let hooks = kind_hooks();
+    for (template, defines) in [
+        (&frame::GEOMETRY, &scene[..]),
+        (&frame::COLOUR, &scene[..]),
+        (&frame::CASTER, &caster[..]),
+        (&frame::LOCAL_CASTER, &caster[..]),
+    ] {
+        // (`coded` has naga take the module: a `kind_world` nobody declares is refused there)
+        let text = coded(&shader, template, defines, &hooks);
+        let text = text.lines().filter(|line| !line.is_empty()).collect::<Vec<_>>().join("\n");
+        assert!(text.contains("fn mycoWorldMatrix(instance: u32) -> mat4x4f {\n  return kind_world();\n}"), "{}", template.name);
+        assert!(text.contains("fn kind_world() -> mat4x4f {\n    return cluster_slots_matrix;\n}"), "{}", template.name);
+    }
+}
+
 /// The review's K10: a cluster's normal is turned to the world by the templates' `world_normal` (the cofactors: exact
 /// under shear and with a flat axis, ruling R107) in the casters as in the scene passes, by the cluster's own
 /// instance's matrix; no chunk keeps the form that divides each axis by its squared length (up to 62 degrees off

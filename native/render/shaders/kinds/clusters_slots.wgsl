@@ -22,6 +22,11 @@ fn cluster_slots_fill(pulled: ClusterPulled) {
 #endif
 }
 
+// The matrix of the vertex the slots are shown (`SlotFrame`'s contract; a graph's `mycoWorldMatrix`).
+fn kind_world() -> mat4x4f {
+    return cluster_slots_matrix;
+}
+
 // First at `vertex.world`: the world position and normal by the cluster's instance's matrix, for the template's by
 // the bound instance's. The normal is the cluster's own: one that `vertex.position` changed is not kept.
 fn cluster_slots_world(vertex: ptr<function, VertexCtx>) {
