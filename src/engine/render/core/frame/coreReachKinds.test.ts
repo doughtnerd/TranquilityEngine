@@ -14,7 +14,7 @@ import { hlodProxiesOf } from "../../hlod/proxies";
 import { _reloadLightmaps } from "../../lightmaps/worldLightmaps";
 import { LODGroup } from "../../meshRenderer";
 import { STATIC_ROW, STATIC_ROW_FLAGS, staticBlockRoute, type StaticBlockCell } from "../../staticBlocks";
-import { BATCH, BATCH_FLAGS } from "../abi";
+import { BATCH, BATCH_FLAGS, MATERIAL, SURFACE_FLAGS } from "../abi";
 import { CASTER, CoreReach, EVERY, image, material, quad, renderer, SCENE, VIEWS, waves } from "./coreReach.testSupport";
 
 /** Models of the test's own, by reference: what the import pipeline would have made. */
@@ -164,11 +164,20 @@ describe("a crowd by its tiers, in every pass that draws it, refused nothing", (
   const FIXTURE = new URL("../../../../../tools/render-core-frame/fixtures/crowds3d/", import.meta.url);
   const WALKER = "models/walker.glb";
   const crowdFiles = Object.fromEntries(["", ".crowdclips", ".crowdvat", ".crowdimpostor"].map((kind) => [`${WALKER}${kind}`, `data:application/octet-stream;base64,${readFileSync(new URL(`${WALKER}${kind}`, FIXTURE)).toString("base64")}`]));
-  for (const tier of ["High", "Plain"]) {
+  const cases = [["High", "tangent"], ["Plain", "tangent"], ["High", "object"]] as const;
+  for (const [tier, normalSpace] of cases) {
     for (const [name, agents] of [["skinned", 1], ["skinned, its coarser level", 2], ["vertex-animated", 3], ["cards", 4]] as const) {
-      it(`${name} (${tier})`, async () => {
+      const mapped = normalSpace === "object";
+      if (mapped && agents === 4) continue; // (a card has its bake's own normals)
+      it(`${name}${mapped ? ", under a normal map in object space" : ""} (${tier})`, async () => {
         const r = (reach.now = new CoreReach());
-        await r.start(tier, crowdFiles, () => {
+        await r.start(tier, mapped ? { ...crowdFiles, ...(await files()) } : crowdFiles, async () => {
+          if (mapped) {
+            await Promise.all([loadModel(WALKER), loadModel("leaf.gltf")]);
+            const surface = { normalMap: meshesIfLoaded("leaf.gltf")![0]!.surfaces[0]!.normalMap, normalMapSpace: "object" };
+            expect(surface.normalMap).toBeTruthy();
+            injected.set(WALKER, meshesIfLoaded(WALKER)!.map((m) => ({ ...m, surfaces: m.surfaces.map((s) => ({ ...s, ...surface })) })));
+          }
           const archetype = { model: WALKER, tints: Float32Array.of(1, 1, 1), variants: 1, slots: 1, clips: [`asset:${WALKER}#Walk`], palettes: `${WALKER}.crowdclips`, vat: `${WALKER}.crowdvat`, impostor: `${WALKER}.crowdimpostor`, radius: 0.4 };
           const crowd = new CrowdFrame(2, [archetype]);
           for (let i = 0; i < 2; i++) writeAgentRow(crowd.f32, crowd.u32, i, i - 0.5, 0, 0, 0.25, 0, 0, 0.5, 0, 0, 0, agents, 1, 0, AGENT_FLAGS.CASTS);
@@ -178,6 +187,10 @@ describe("a crowd by its tiers, in every pass that draws it, refused nothing", (
         });
         expect(r.refused()).toEqual([]);
         expect(r.reached()).toEqual(EVERY);
+        if (!mapped) return;
+        // (the pipeline's object-space bit is past the ten a draw's key repeats: the material row says the space)
+        for (const pass of VIEWS) expect(r.drewWith(pass, SCENE.NORMAL_MAP), pass).toBe(true);
+        expect(r.host.table(MATERIAL).surfaceFlags.some((flags) => (flags & SURFACE_FLAGS.NORMAL_MAP_OBJECT_SPACE) !== 0)).toBe(true);
       });
     }
   }
