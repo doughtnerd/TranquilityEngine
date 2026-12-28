@@ -1945,7 +1945,7 @@ their own entries above.
   reason (the guard cannot prove where a script writes). (5) **A flake three agents report is a work item**
   (`coreFrameWorld`: T-d, with FX9): a warning that arrives by a dynamic import is waited for, never timed by a
   count of frames.
-- **Fix round 3 continued (2026-12-28): six more merges, six independent reviews.** Figures as before (the
+- **Fix round 3 continued (2026-12-28): six more merges, seven independent reviews.** Figures as before (the
   workspace's passed tests / the host's; the host's set grew to the shader graph's, the visibility's and the
   partition's folders at FX9). Every new test was spot-checked against the sources from before its merge.
   - **FX9** (the host's rows follow their inputs: H1 to H4, K16, T-d) **with FX14** (host tests reach every
@@ -1965,7 +1965,7 @@ their own entries above.
   - **The reviews** (read only, an Opus reader each, three to six minutes, nothing run): of FX13 (D11 to D19), of
     FX9 (V1 to V6), of FX15 (B1 to B7), of FX12 with FX16 (K21 to K26), of FX17 (D21 to D27), of FX18 (Q1 to
     Q9), of FX19 with FX20 and FX21 (D30, D31, B11, B12, K30, K31). **Each found a wrong picture, a hole or a
-    per-frame cost the tests had passed**: 51 findings, none refuted so far by its fixer. Running at this entry:
+    per-frame cost the tests had passed**: 50 findings; of those fixed so far, none was refuted by its fixer. Running at this entry:
     FX22 (refusals and reloads), FX23 (the worker path and a page half's restart), FX24 (names, cluster reads,
     the crowd's hash).
 - **Lessons, fix round 3 continued.** (1) **A read-only review of every merged fix is the cheapest check this
