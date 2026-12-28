@@ -675,6 +675,32 @@ describe("a core call that throws or traps in the worker (task FX13)", () => {
     expect(failed(always.said)).toEqual([{ type: "failed", stage: "start", reason: expect.stringContaining("the GPU device was lost as the core was attached to it, 4 times in a row") as string }]);
   });
 
+  it("starts whatever moment of its first attach the device is lost at, also as the owner has just handed it over (D25)", async () => {
+    // The loss falls `after` turns of the microtask queue behind the core's making; a start takes fewer than the last.
+    const create = CoreHost.create.bind(CoreHost);
+    const failures: string[] = [];
+    for (let after = 0; after < 24; after++) {
+      const gpu = standInGpu();
+      const said: FromWorker[] = [];
+      vi.spyOn(CoreHost, "create").mockImplementation(async (feeds, options) => {
+        const host = await create(feeds, options);
+        void (async () => {
+          for (let i = 0; i < after; i++) await Promise.resolve();
+          gpu.devices[0]!.lose("driver reset");
+        })();
+        return host;
+      });
+      const core = new WorkerCore((m) => void said.push(m), new FakeWorkerClock(), gpu.gpu);
+      await core.handle({ type: "start", protocol: WORKER_PROTOCOL, device: "null" });
+      await core.handle({ type: "canvas", canvas: { width: 0, height: 0 } as unknown as OffscreenCanvas, width: 640, height: 360 });
+      await turns();
+      for (const m of failed(said)) failures.push(`lost ${after} turns on: ${m.reason.split("\n")[0]}`);
+      if (gpu.devices.length !== 2) failures.push(`lost ${after} turns on: ${gpu.devices.length} device(s) made`);
+      await core.handle({ type: "dispose" });
+    }
+    expect(failures).toEqual([]);
+  });
+
   it("is disposed as any worker is, after its core died", async () => {
     const { page, said, frame } = await drawing();
     const packet = page.frame(2);
