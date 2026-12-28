@@ -8,8 +8,9 @@
 //   sine of its angle to the light (a sun's direction; a local light's position from the vertex);
 // - a cascade (caster.wgsl 111 and 203 to 204, `DEPTH_CLAMP`, min z 0, max z 1): `clamp(z + 1.5 × depth bias, 0, 1)`,
 //   the vertex's half bias and the fragment's whole one; casters before the near plane clamp to 0;
-// - a plain map and a spot map (caster.wgsl 111, local_caster.wgsl 128): the clip depth `z / w + 0.5 × depth bias`,
-//   clipped to 0..1;
+// - a plain map (the same shader and clamp since S5 of CM3's reviews, its row holding a third of the Light's bias:
+//   render-plan shadows/mod.rs `CLAMPED_BIAS`): `clamp(z + 0.5 × depth bias, 0, 1)`;
+// - a spot map (local_caster.wgsl 128): the clip depth `z / w + 0.5 × depth bias`, clipped to 0..1;
 // - a point face (local_caster.wgsl 95 to 99, 217): red = `(|p - light| + near) / (near + far) + depth bias`, `p` the
 //   normal-biased point, stored as a half float; the face's depth test keeps the nearest;
 // - back faces culled unless the material is two-sided; a cutout discards where its texture's alpha (sampled bilinearly,
@@ -177,6 +178,9 @@ export function castMap(view, objects, width, height) {
   // the order a texel's nearest is decided in: clip depth (the depth test's), the clamp's for a cascade
   const key = new Float64Array(n).fill(Infinity);
   const perspective = encoding === "spot" || encoding === "point";
+  // a sun's maps clamp their casters to the depth range; `bias`: what a depth map (not a point face's) stores past z
+  const clamped = encoding === "cascade" || encoding === "plain";
+  const bias = (encoding === "cascade" ? 1.5 : 0.5) * view.depthBias;
   const rayOf = (col, row) => {
     const x = ((col + 0.5) * 2) / width - 1, y = ((row + 0.5) * 2) / height - 1;
     const a = unproject(x, y, 0), b = unproject(x, y, 1);
@@ -246,8 +250,8 @@ export function castMap(view, objects, width, height) {
             }
             if (maybe) {
               const zc = plane.z + plane.zx * (px - plane.x) + plane.zy * (py - plane.y), dz = gradient * SNAP_TEXELS;
-              const encode = (zz) => (encoding === "cascade" ? Math.min(1, Math.max(0, zz + 1.5 * view.depthBias)) : zz + 0.5 * view.depthBias);
-              const inside = encoding === "cascade" || (encode(zc) >= 0 && encode(zc) <= 1);
+              const encode = (zz) => (clamped ? Math.min(1, Math.max(0, zz + bias)) : zz + bias);
+              const inside = clamped || (encode(zc) >= 0 && encode(zc) <= 1);
               const k = row * width + col;
               if (inside) {
                 low[k] = Math.min(low[k], encode(zc - dz));
@@ -268,11 +272,11 @@ export function castMap(view, objects, width, height) {
           }
           const z = clip[2] / clip[3];
           let value, order;
-          if (encoding === "cascade") {
-            value = Math.min(1, Math.max(0, z + 1.5 * view.depthBias));
+          if (clamped) {
+            value = Math.min(1, Math.max(0, z + bias));
             order = value;
           } else {
-            const biased = z + 0.5 * view.depthBias;
+            const biased = z + bias;
             // outside the clip volume's depth: clipped (a point face clips by its unbiased depth)
             const clipDepth = encoding === "point" ? z : biased;
             if (clipDepth < 0 || clipDepth > 1) continue;

@@ -79,10 +79,11 @@ test("the comparison over the fixtures' lights (shadows3d, shadowplane3d at the 
   const plain = pick(/normal bias \(plain\)|plain map snap/);
   assert.equal(plain.length, 4);
   for (const r of plain) assert.ok(r.equal && r.stated, rowText(r));
-  // the cascades' half-width: the radius's rounding to 1/16 m, which the design does not state, 0.6 to 8.6 texels at the map's edge
+  // the cascades' half-width: the radius's rounding up to 1/16 m, which the design does not state: never narrower than
+  // the design's, and up to 9 texels at the map's edge
   const fit = pick(/cascade half-width/);
   assert.equal(fit.length, 8);
-  for (const r of fit) assert.ok(!r.equal && !r.stated && r.texels > 0.5 && r.texels < 9, rowText(r));
+  for (const r of fit) assert.ok(!r.stated && r.texels > -1e-3 && r.texels < 9, rowText(r));
   // the zero-bias fixture: every depth bias row equal (nothing to move)
   for (const r of pick(/^shadowplane3d .*depth bias/)) assert.ok(r.equal, rowText(r));
 });

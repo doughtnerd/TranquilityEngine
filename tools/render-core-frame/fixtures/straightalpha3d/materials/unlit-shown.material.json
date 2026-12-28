@@ -1,0 +1,7 @@
+{
+  "format": "myco.material@1",
+  "shader": "unlit",
+  "roughness": 1,
+  "texture": "asset:textures/unlit-shown.png",
+  "alphaMode": "opaque"
+}

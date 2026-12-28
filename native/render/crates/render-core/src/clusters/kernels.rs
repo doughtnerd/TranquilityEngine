@@ -19,8 +19,26 @@ pub const CUT: &str = concat!(
     include_str!("../../../../shaders/kinds/clusters_cut.wgsl"),
 );
 
+/// The late walk (task D8b″): the walk's module and, after it, what the early walk kept back looked at again
+/// (entries `walk_late_instances`, `walk_late_nodes`).
+pub const WALK_LATE: &str = concat!(
+    include_str!("../../../../shaders/kinds/clusters_records.wgsl"),
+    include_str!("../../../../shaders/kinds/clusters_tests.wgsl"),
+    include_str!("../../../../shaders/kinds/clusters_walk.wgsl"),
+    include_str!("../../../../shaders/kinds/clusters_walk_late.wgsl"),
+);
+
+/// The late cut (task D8b″): the cut's module and, after it, a thread a cluster of the late queue (entry
+/// `cut_late`).
+pub const CUT_LATE: &str = concat!(
+    include_str!("../../../../shaders/kinds/clusters_records.wgsl"),
+    include_str!("../../../../shaders/kinds/clusters_tests.wgsl"),
+    include_str!("../../../../shaders/kinds/clusters_cut.wgsl"),
+    include_str!("../../../../shaders/kinds/clusters_cut_late.wgsl"),
+);
+
 /// The bins: each bin's first slot and arguments (entry `prefix`), then each cluster into its bin (entry
-/// `scatter`).
+/// `scatter`). Both phases'.
 pub const BIN: &str = concat!(
     include_str!("../../../../shaders/kinds/clusters_records.wgsl"),
     include_str!("../../../../shaders/kinds/clusters_bin.wgsl"),

@@ -35,7 +35,9 @@ struct Bin {
 @group(0) @binding(8) var<storage, read_write> marks: array<atomic<u32>>;
 // The scatter's sizes: a record a view.
 @group(0) @binding(9) var<storage, read_write> scatter_sizes: array<atomic<u32>>;
+// The depth pyramid (`passes/kinds/pyramid.rs`): the frame before's for the early phase, this frame's for the late.
 @group(0) @binding(10) var<storage, read> pyramid: array<f32>;
+@group(0) @binding(11) var<uniform> late_state: LateState;
 
 fn count(which: u32, n: u32) {
     atomicAdd(&counters[view.index * COUNTERS_WORDS + which], n);
@@ -73,13 +75,9 @@ fn wants_finer(packed: u32, refined: u32, fine_enough: bool) -> bool {
     return refined != NONE && (packed & FINER_RESIDENT) == 0u && !fine_enough;
 }
 
-@compute @workgroup_size(64)
-fn cut(@builtin(global_invocation_id) id: vec3u) {
-    let h = view.first_queue + QUEUE_CLUSTERS;
-    if (id.x >= min(atomicLoad(&queues[h].count), queues[h].capacity)) {
-        return;
-    }
-    let item = items[queues[h].first + id.x];
+// One queued cluster: the early phase's from the queue the walk filled, the late phase's from the queue of what
+// the early phase found behind the pyramid (`clusters_cut_late.wgsl`).
+fn cut_item(item: Item) {
     count(COUNTER_TESTED_CLUSTERS, 1u);
     let late = is_late();
     let instance = item.instance;
@@ -125,4 +123,13 @@ fn cut(@builtin(global_invocation_id) id: vec3u) {
     }
     count(COUNTER_VISIBLE_CLUSTERS, 1u);
     count(COUNTER_TRIANGLES, cluster.packed & TRIANGLES_MASK);
+}
+
+@compute @workgroup_size(64)
+fn cut(@builtin(global_invocation_id) id: vec3u) {
+    let h = view.first_queue + QUEUE_CLUSTERS;
+    if (id.x >= min(atomicLoad(&queues[h].count), queues[h].capacity)) {
+        return;
+    }
+    cut_item(items[queues[h].first + id.x]);
 }

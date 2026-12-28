@@ -261,7 +261,8 @@ class LodGroupRows {
     this.awaiting = true;
     if (!this.inStep) return;
     this.writer.request(host);
-    this.writer.frame(settings, Graphics.tier, source.clock);
+    settings.time = source.clock; // the service's own clock, which the selection's crossfades advance on
+    this.writer.frame(settings, Graphics.tier);
   }
 
   /** A feed's `write`: each group's row whose input changed. */

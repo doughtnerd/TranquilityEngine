@@ -15,16 +15,47 @@ const ROOM: Room = Room {
     late_clusters: 64,
 };
 
-fn cull(model: &Model, instances: &[u32], bins: &[u32], view: &[u32], pyramid: &[f32]) -> Culled {
-    let scene = Scene {
+fn scene<'a>(model: &'a Model, instances: &'a [u32], bins: &'a [u32]) -> Scene<'a> {
+    Scene {
         models: &model.models,
         nodes: &model.nodes,
         groups: &model.groups,
         clusters: &model.clusters,
         instances,
         bin_map: bins,
-    };
-    twin::cull(&scene, view, &ROOM, model.group_count(), pyramid)
+        late_ran: true,
+    }
+}
+
+fn cull(model: &Model, instances: &[u32], bins: &[u32], view: &[u32], pyramid: &[f32]) -> Culled {
+    twin::cull(&scene(model, instances, bins), view, &ROOM, model.group_count(), pyramid)
+}
+
+/// `camera` testing a pyramid of a `width` by `height` depth that starts the buffer.
+fn testing(mut camera: [u32; VIEW_WORDS], width: u32, height: u32) -> [u32; VIEW_WORDS] {
+    camera[VIEW_FLAGS] |= VIEW_OCCLUSION;
+    camera[VIEW_PYRAMID_WIDTH] = width;
+    camera[VIEW_PYRAMID_HEIGHT] = height;
+    camera[VIEW_PYRAMID_FIRST] = 0;
+    camera[VIEW_PYRAMID_TOP] = pyramid_texels(width, height) - 1;
+    camera
+}
+
+/// `camera`'s late block, the one view of a frame: its late bins follow its early ones.
+fn late_of(mut camera: [u32; VIEW_WORDS]) -> [u32; VIEW_WORDS] {
+    camera[VIEW_PHASE] = PHASE_LATE;
+    camera[VIEW_FIRST_BIN] = camera[VIEW_BINS];
+    camera
+}
+
+/// The pyramid of a 64 by 64 depth: `left` metres away in its left half, `right` in its right.
+fn halves(left: f32, right: f32) -> Vec<f32> {
+    let depth: Vec<f32> = (0..64 * 64)
+        .map(|texel| depth_at(if texel % 64 < 32 { left } else { right }))
+        .collect();
+    let mut pyramid = Vec::new();
+    twin::pyramid_build(&depth, 64, 64, &mut pyramid);
+    pyramid
 }
 
 fn drawn(culled: &Culled) -> Vec<u32> {
@@ -148,14 +179,8 @@ fn a_full_queue_drops_and_counts() {
     assert_eq!(culled.list.len(), 3);
     assert_eq!(culled.counters[COUNTER_DROPPED_VISIBLE], 1);
     assert_eq!(culled.args[0][1], 3, "the bin draws what the list holds");
-    let scene = Scene {
-        models: &model.models,
-        nodes: &model.nodes,
-        groups: &model.groups,
-        clusters: &model.clusters,
-        instances: &instance(IDENTITY, 0),
-        bin_map: &bin_map(1),
-    };
+    let (still, bins) = (instance(IDENTITY, 0), bin_map(1));
+    let scene = scene(&model, &still, &bins);
     let tight = Room { clusters: 2, ..ROOM };
     let culled = twin::cull(&scene, &view(CLOSE, 1), &tight, 3, &[]);
     assert_eq!(culled.counters[COUNTER_DROPPED_CLUSTERS], 3);
@@ -198,10 +223,7 @@ fn an_instance_behind_the_pyramid_is_deferred_and_one_in_front_is_drawn() {
     let wall = vec![depth_at(2.0); (width * height) as usize];
     let mut pyramid = Vec::new();
     twin::pyramid_build(&wall, width, height, &mut pyramid);
-    let mut camera = view([1.0, 0.0, 6.0], 1);
-    camera[VIEW_FLAGS] |= VIEW_OCCLUSION;
-    camera[VIEW_PYRAMID_WIDTH] = width;
-    camera[VIEW_PYRAMID_HEIGHT] = height;
+    let camera = testing(view([1.0, 0.0, 6.0], 1), width, height);
     // the model is 5.5 m away at its nearest: behind the wall
     let culled = cull(&model, &instance(IDENTITY, 0), &bin_map(1), &camera, &pyramid);
     assert!(culled.list.is_empty());
@@ -218,6 +240,140 @@ fn an_instance_behind_the_pyramid_is_deferred_and_one_in_front_is_drawn() {
     let mut always = instance(IDENTITY, 0);
     always[INSTANCE_FLAGS] &= !INSTANCE_OCCLUDABLE;
     assert_eq!(drawn(&cull(&model, &always, &bin_map(1), &camera, &pyramid)).len(), 4);
+}
+
+#[test]
+fn an_early_cull_keeps_nothing_back_unless_the_late_kernels_ran_and_the_pyramid_was_written() {
+    let model = Model::two_levels(1);
+    let camera = testing(view([1.0, 0.0, 6.0], 1), 64, 64);
+    let (still, bins) = (instance(IDENTITY, 0), bin_map(1));
+    let wall = halves(2.0, 2.0);
+    let kept_back = |scene: &Scene<'_>, view: &[u32], pyramid: &[f32]| {
+        let culled = twin::cull(scene, view, &ROOM, model.group_count(), pyramid);
+        (culled.queues[QUEUE_LATE_INSTANCES as usize].len(), drawn(&culled).len())
+    };
+    let ran = scene(&model, &still, &bins);
+    assert_eq!(kept_back(&ran, &camera, &wall), (1, 0), "behind the wall: kept back");
+    // the late kernels did not run the frame before: what the early cull kept back, nothing would draw
+    let idle = Scene { late_ran: false, ..ran };
+    assert_eq!(kept_back(&idle, &camera, &wall), (0, 4));
+    // a pyramid never written is zeros, and depth 0 is nearer than anything
+    let unwritten = vec![0.0; wall.len()];
+    assert_eq!(kept_back(&ran, &camera, &unwritten), (0, 4));
+    // the late phase tests whether they ran or not (it is them), but never an unwritten pyramid
+    let late = late_of(camera);
+    let mut culled = twin::cull(&ran, &camera, &ROOM, model.group_count(), &wall);
+    twin::cull_late(&idle, &late, &ROOM, &wall, &mut culled);
+    assert!(drawn(&culled).is_empty(), "still behind the wall");
+    let mut culled = twin::cull(&ran, &camera, &ROOM, model.group_count(), &wall);
+    twin::cull_late(&ran, &late, &ROOM, &unwritten, &mut culled);
+    assert_eq!(drawn(&culled).len(), 4, "nothing to test against: what was kept back is drawn");
+}
+
+#[test]
+fn what_the_early_phase_keeps_back_whole_the_late_phase_draws_once_this_frames_pyramid_shows_it() {
+    let model = Model::two_levels(1);
+    let camera = testing(view([1.0, 0.0, 6.0], 1), 64, 64);
+    let (still, bins) = (instance(IDENTITY, 0), bin_map(1));
+    let scene = scene(&model, &still, &bins);
+    // the frame before, a wall 2 m away hid the model; this frame the wall is gone (50 m)
+    let early = twin::cull(&scene, &camera, &ROOM, model.group_count(), &halves(2.0, 2.0));
+    assert!(early.list.is_empty());
+    assert_eq!(early.args[0][1], 0, "the early bin draws nothing");
+    assert_eq!(early.counters[COUNTER_VISIBLE_INSTANCES], 0);
+    let mut culled = early.clone();
+    twin::cull_late(&scene, &late_of(camera), &ROOM, &halves(50.0, 50.0), &mut culled);
+    assert_eq!(drawn(&culled), [0, 1, 2, 3], "the finest level, as a frame with no wall draws");
+    assert_eq!(culled.counters[COUNTER_VISIBLE_INSTANCES], 1);
+    assert_eq!(culled.counters[COUNTER_VISIBLE_CLUSTERS], 4);
+    assert_eq!(culled.triangles(), 100 + 28 + 64 + 64);
+    // the late bin: the view's second bin of the frame, its slots from the view's first (the early phase drew none)
+    assert_eq!(culled.late_args[0], [DRAW_VERTICES, 4, DRAW_VERTICES, 0]);
+    assert_eq!(culled.late_bins[0][BIN_START], 0);
+    assert_eq!(culled.late_bins[0][BIN_BEFORE], 0);
+    assert_eq!(culled.args[0][1], 0, "the early bin is as it was");
+    assert_eq!(culled.marks, [0, 0b011], "the marks are both phases'");
+
+    // the wall still there: the late phase finds the model behind it again, and nothing is drawn
+    let mut culled = early.clone();
+    twin::cull_late(&scene, &late_of(camera), &ROOM, &halves(2.0, 2.0), &mut culled);
+    assert!(culled.list.is_empty());
+    assert_eq!(culled.late_args[0][1], 0);
+    assert_eq!(culled.counters[COUNTER_VISIBLE_INSTANCES], 0);
+}
+
+#[test]
+fn nodes_groups_and_clusters_kept_back_are_drawn_late_in_bins_that_follow_the_early_ones() {
+    // two surfaces: group 1's clusters (x 2, the right of the picture) draw in bin 1, the rest in bin 0
+    let mut model = Model::two_levels(2);
+    // group 0's leaf under a node of its own: the root's first slot names node 1, whose only child is the leaf
+    let leaf = model.nodes[..NODE_SLOT_WORDS].to_vec();
+    let empty = model.nodes[3 * NODE_SLOT_WORDS..4 * NODE_SLOT_WORDS].to_vec();
+    model.nodes[NODE_CHILD] = 1;
+    model.nodes.extend_from_slice(&leaf);
+    for _ in 1..NODE_CHILDREN {
+        model.nodes.extend_from_slice(&empty);
+    }
+    model.models[MODEL_NODES] = 2;
+    let camera = testing(view([1.0, 0.0, 6.0], 2), 64, 64);
+    let (still, bins) = (instance(IDENTITY, 0), bin_map(2));
+    let scene = scene(&model, &still, &bins);
+    // the frame before: a wall 2 m away over the left half of the picture, where groups 0 and 2 are
+    let early = twin::cull(&scene, &camera, &ROOM, model.group_count(), &halves(2.0, 50.0));
+    assert_eq!(drawn(&early), [2, 3], "the right half's group");
+    assert_eq!(early.counters[COUNTER_VISIBLE_INSTANCES], 1, "the instance reaches into the open half");
+    assert_eq!(early.queues[QUEUE_LATE_NODES as usize], [[0, 1]], "the node over group 0");
+    assert_eq!(early.queues[QUEUE_LATE_CLUSTERS as usize], [[0, 4]], "group 2's leaf: its cluster");
+    assert_eq!([early.args[0][1], early.args[1][1]], [0, 2]);
+
+    // this frame the wall is gone: the node's group is reached, the late queue cut, and the two clusters drawn
+    // in the late bin 0, after the early phase's two in the view's slots
+    let late = late_of(camera);
+    let mut culled = early.clone();
+    twin::cull_late(&scene, &late, &ROOM, &halves(50.0, 50.0), &mut culled);
+    assert_eq!(
+        culled.queues[QUEUE_LATE_CLUSTERS as usize],
+        [[0, 4], [0, 0], [0, 1]],
+        "what the early phase kept back, then what the late walk reached"
+    );
+    assert_eq!(culled.list, [[0, 2], [0, 3], [0, 0], [0, 1]], "the early bins' slots, then the late bins'");
+    assert_eq!(culled.late_bins[0], [2, 2, 2, 2], "two clusters, from slot 2, both scattered, after two");
+    assert_eq!(culled.late_bins[1], [0, 4, 0, 2]);
+    assert_eq!(culled.late_args[0], [DRAW_VERTICES, 2, 2 * DRAW_VERTICES, 0], "the frame's third bin");
+    assert_eq!(culled.late_args[1], [DRAW_VERTICES, 0, 3 * DRAW_VERTICES, 0]);
+    assert_eq!(culled.bins, early.bins, "the early bins are as they were");
+    assert_eq!(culled.counters[COUNTER_VISIBLE_CLUSTERS], 4);
+    // the coarse cluster is cut again: its finer group is drawn
+    assert_eq!(culled.counters[COUNTER_TESTED_CLUSTERS], early.counters[COUNTER_TESTED_CLUSTERS] + 3);
+    assert_eq!(culled.scatter_groups, 1);
+
+    // a cluster the early cut itself finds behind the pyramid (its leaf's box reaches into the open half, its
+    // own does not) is kept back by the cut, and drawn late the same
+    let mut model = Model::two_levels(2);
+    for axis in 0..3 {
+        model.nodes[NODE_BOX_MIN + axis] = (-1.5f32).to_bits();
+        model.nodes[NODE_BOX_MAX + axis] = 1.5f32.to_bits();
+    }
+    // (in front of the model's own box, as a cluster of it is: the walk's box of the leaf starts 4.5 m away)
+    let scene = Scene { nodes: &model.nodes, ..scene };
+    let early = twin::cull(&scene, &camera, &ROOM, model.group_count(), &halves(4.0, 50.0));
+    assert_eq!(drawn(&early), [2, 3]);
+    assert!(early.queues[QUEUE_LATE_NODES as usize].is_empty());
+    assert_eq!(
+        early.queues[QUEUE_LATE_CLUSTERS as usize],
+        [[0, 4], [0, 0], [0, 1]],
+        "group 2's leaf by the walk, then group 0's two clusters by the cut"
+    );
+    let mut culled = early.clone();
+    twin::cull_late(&scene, &late, &ROOM, &halves(50.0, 50.0), &mut culled);
+    assert_eq!(culled.list, [[0, 2], [0, 3], [0, 0], [0, 1]]);
+    assert_eq!(culled.late_args[0][1], 2);
+
+    // a late queue with no room drops and counts
+    let tight = Room { late_clusters: 1, ..ROOM };
+    let early = twin::cull(&scene, &camera, &tight, model.group_count(), &halves(4.0, 50.0));
+    assert_eq!(early.queues[QUEUE_LATE_CLUSTERS as usize], [[0, 4]]);
+    assert_eq!(early.counters[COUNTER_DROPPED_CLUSTERS], 2);
 }
 
 #[test]

@@ -1360,7 +1360,7 @@ function groupAt(name: string, z: number): LODGroup {
   return group;
 }
 
-/** Just enough of the page's image decoder for a material's texture in Node: every image is a 4 × 2 of one colour. */
+/** Just enough of the page's image decoder for a material's texture in Node: every image is an opaque 4 × 2 of one colour. */
 function stubImages(): { decoded: number } {
   const seen = { decoded: 0 };
   vi.stubGlobal("fetch", async () => new Response(new Uint8Array([1, 2, 3, 4])));
@@ -1374,7 +1374,7 @@ function stubImages(): { decoded: number } {
       constructor(readonly width: number, readonly height: number) {}
       getContext() {
         const { width, height } = this;
-        return { translate() {}, scale() {}, drawImage() {}, getImageData: () => ({ data: new Uint8ClampedArray(width * height * 4).fill(200) }) };
+        return { translate() {}, scale() {}, drawImage() {}, getImageData: () => ({ data: new Uint8ClampedArray(width * height * 4).map((_, i) => (i % 4 === 3 ? 255 : 200)) }) };
       }
     },
   );

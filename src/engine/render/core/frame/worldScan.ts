@@ -61,7 +61,6 @@ const KEYS = [
   "lightmaps",
   "lightLayers",
   "materialVariants",
-  "clusters",
   "impostors",
   "morphTargets",
   "msaa",
@@ -220,7 +219,7 @@ export class WorldScan {
     const said = this.said;
     const studio = this.studio && !said.hasSaid("studioLight");
     const mask = said.hasSaid("lightLayers") ? ALL_LAYERS : this.lightMask;
-    if (!studio && mask === ALL_LAYERS && said.hasSaid("materialVariants") && said.hasSaid("lightmaps") && said.hasSaid("clusters") && said.hasSaid("impostors") && said.hasSaid("morphTargets")) return;
+    if (!studio && mask === ALL_LAYERS && said.hasSaid("materialVariants") && said.hasSaid("lightmaps") && said.hasSaid("impostors") && said.hasSaid("morphTargets")) return;
     const renderers = world._componentsOfType(MeshRenderer);
     const layers = world.layers;
     let lightmaps: WorldLightmaps | null = null;
@@ -245,10 +244,8 @@ export class WorldScan {
         for (let m = 0; m < meshes.length; m++) {
           const mesh = meshes[m]!, surfaces = mesh.surfaces;
           const lods = mesh.lods;
-          if (lods !== undefined) {
-            if (lods.clusters !== undefined) this.say("clusters");
-            if (lods.impostor !== undefined) this.say("impostors");
-          }
+          // (a cluster mesh is drawn by clusters, task D8b″: `worldRows.ts`; its shadow is its plain mesh's)
+          if (lods !== undefined && lods.impostor !== undefined) this.say("impostors");
           const morphs = mesh.morphTargets;
           if (morphs !== undefined && morphs.length > 0) this.say("morphTargets");
           if (surfaces.length === 0) lit = true; // the default slot: the default lit material

@@ -3,15 +3,16 @@
 // at the commit "CM3 wave 1: the briefs"). The capture holds no matrix (nothing public says one), so the reference
 // works each view out from what the scene and the held camera say, with the core's stated arithmetic:
 //
-// - a cascade (views.rs `cascade`, 312 to 393): the camera's frustum corners (`Followed::corners`, 253 to 264) cut at
-//   the splits (`splits`, 60 to 95; lambda 0.8, `shadow_max_z` 49), the slice's bounding sphere (radius rounded up to
-//   1/16 m, widened by the guard 0.1), the light's look-at, the casters' box giving the depth range under the depth
-//   clamp (min, at least min + 1), the orthographic projection, the texel snap of the world origin; and the cascade
-//   cache's placement (cache.rs `place` and `holds`, 99 to 142: a kept view stays while its radius, turn, centre slack
-//   and depth range hold), so a view kept from an earlier camera pose is the one the reference uses;
+// - a cascade (views.rs `cascade`): the ball around the camera's slice between two splits (`splits`; lambda 0.8,
+//   `shadow_max_z`), from the lens and the splits (`Followed::ball`; radius rounded up to 1/16 m, widened by the guard
+//   0.1), the light's look-at, the casters' box and a tenth of the radius beyond it giving the depth range under the
+//   depth clamp (min, at least min + 1), the orthographic projection, the texel snap of the world origin; and the
+//   cascade cache's placement (cache.rs `place` and `holds`: a kept view stays while its radius, turn, centre slack
+//   and depth range hold), so a view kept from an earlier camera pose is the one the reference uses. The ball, the
+//   depth range and the placement as fix round 2 of CM3 left them (S2, S3, S4), which is not Babylon's;
 // - a plain map (views.rs `fit_directional_shadow`, `plain_view`, as task C22 left them): the box around the camera's
 //   frustum out to the shadow distance, drawn as wide as the box (no widening), its centre snapped to the drawn map's
-//   texels along the view's own axes, depth 0 to twice the reach;
+//   texels along the view's own axes, depth 0 to twice the reach, its casters clamped to it as a cascade's (S5);
 // - a spot map (views.rs `spot_view` 590, `local_view` 577): from the light along its direction, the cone's whole
 //   angle as a square perspective, near 0.05 (mod.rs `LOCAL_SHADOW_NEAR`), far the range;
 // - a point face (views.rs `point_face` 605, `POINT_FACES`): a quarter-turn perspective along +X, -X, -Y, +Y, +Z, -Z.
@@ -21,7 +22,7 @@
 // enough (radius over distance from the camera at least the tier's threshold); a cascade's moving list alone also tests
 // the camera's shadowed sides (`shadowed_sides`, views.rs 546): its still list and its list of every caster, whose
 // layers the cache keeps, test the box alone (R113, render-core `casters/cascades.rs`).
-import { HALF_Z, UP, add, dot, fromValues, frustumPlanes, invert, lookAtLH, multiply, normalize, orthoOffCenterLH, perspectiveFovLH, round, scale, sub, transformCoordinates, translation } from "./matrix.mjs";
+import { HALF_Z, UP, add, dot, fromValues, frustumPlanes, lookAtLH, multiply, normalize, orthoOffCenterLH, perspectiveFovLH, round, scale, sub, transformCoordinates, translation } from "./matrix.mjs";
 
 const f32 = Math.fround;
 
@@ -42,7 +43,7 @@ export function shadowMaxZ(distance, near, far) {
   return far !== 0 ? far : 10000;
 }
 
-/** `splits` (views.rs 60 to 95): `[{ prev, brk, farZ, length }]` for `count` cascades. */
+/** `splits` (views.rs): `[{ prev, brk, farZ, length }]` for `count` cascades; even ones when the near is not above 0. */
 export function splits(near, cameraFar, maxZ, lambda, count) {
   const far = cameraFar !== 0 ? cameraFar : maxZ;
   const range0 = far - near;
@@ -53,7 +54,8 @@ export function splits(near, cameraFar, maxZ, lambda, count) {
   const n = Math.min(4, Math.max(1, count));
   for (let i = 0; i < n; i++) {
     const p = (i + 1) / n;
-    const d = lambda * (minZ * ratio ** p - (minZ + range * p)) + minZ + range * p;
+    const uniform = minZ + range * p, log = minZ > 0 ? minZ * ratio ** p : uniform;
+    const d = lambda * (log - uniform) + uniform;
     const prev = i === 0 ? 0 : out[i - 1].brk;
     const brk = (d - near) / range0;
     out.push({ prev, brk, farZ: d, length: (brk - prev) * range0 });
@@ -93,14 +95,6 @@ export function cameraProjection(cam, far) {
   return multiply(fromValues([cam.sx, 0, 0, 0, 0, cam.sy, 0, 0, 0, 0, c, 1, 0, 0, d, 0]), HALF_Z);
 }
 
-/** `Followed::corners` (views.rs 253 to 264): NDC corners (near top left, top right, bottom right, bottom left, then far) through the inverse view-projection. */
-export function cameraCorners(cam, far) {
-  const inverse = invert(multiply(cam.view, cameraProjection(cam, far)));
-  const out = [];
-  for (const z of [0, 1]) for (const [x, y] of [[-1, 1], [1, 1], [1, -1], [-1, -1]]) out.push(transformCoordinates([x, y, z], inverse));
-  return out;
-}
-
 /** `light_direction` (views.rs 269 to 275). */
 export function lightDirection(direction) {
   const d = normalize(direction);
@@ -126,23 +120,25 @@ export function casterBox(casters) {
   return lo[0] <= hi[0] ? [lo, hi] : null;
 }
 
-/** `cascade` (views.rs 312 to 393): `{ view, projection, transform, min, max, centre }`. */
-export function cascade(corners, { split, lightDir, mapSize, casters, pcss = false, guard = true }) {
-  const slice = corners.map((p) => [...p]);
-  for (let k = 0; k < 4; k++) {
-    const ray = sub(corners[k + 4], corners[k]);
-    slice[k + 4] = add(scale(ray, split.brk), corners[k]);
-    slice[k] = add(corners[k], scale(ray, split.prev));
-  }
-  let centre = [0, 0, 0];
-  for (const p of slice) centre = add(centre, p);
-  centre = scale(centre, 1 / 8);
-  let radius = 0;
-  for (const p of slice) {
-    const d = sub(p, centre);
-    radius = Math.max(radius, Math.sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]));
-  }
-  radius = Math.ceil(radius * 16) / 16;
+/**
+ * `Followed::ball` (views.rs): the ball around the camera's slice `split`, `{ centre, radius }`: centred on the view
+ * axis halfway along the slice, through the far plane's corners.
+ */
+export function ball(cam, split) {
+  const half = split.length / 2;
+  const forward = [cam.view[2], cam.view[6], cam.view[10]];
+  const across = cam.orthographic ? 1 : split.farZ;
+  const x = across / cam.sx, y = across / cam.sy;
+  return { centre: add(cam.eye, scale(forward, split.farZ - half)), radius: Math.sqrt(x * x + y * y + half * half) };
+}
+
+/**
+ * `cascade` (views.rs) of the camera `cam` (`followedCamera`'s): `{ view, projection, transform, min, max, centre,
+ * casters }`, `casters` the casters' own depths `[nearest, farthest]` in the view, or null.
+ */
+export function cascade(cam, { split, lightDir, mapSize, casters, pcss = false, guard = true }) {
+  const around = ball(cam, split);
+  const centre = around.centre, radius = Math.ceil(around.radius * 16) / 16;
   let min = [-radius, -radius, -radius], max = [radius, radius, radius];
   if (guard) {
     min = scale(min, 1 + CASCADE_GUARD);
@@ -150,7 +146,7 @@ export function cascade(corners, { split, lightDir, mapSize, casters, pcss = fal
   }
   const extents = sub(max, min);
   const view = lookAtLH(add(centre, scale(lightDir, min[2])), centre, UP);
-  let viewMinZ = 0, viewMaxZ = extents[2];
+  let viewMinZ = 0, viewMaxZ = extents[2], depths = null;
   if (casters) {
     const [lo, hi] = casters;
     let cmin = Number.MAX_VALUE, cmax = -Number.MAX_VALUE;
@@ -159,12 +155,14 @@ export function cascade(corners, { split, lightDir, mapSize, casters, pcss = fal
       cmin = Math.min(cmin, z);
       cmax = Math.max(cmax, z);
     }
+    depths = [cmin, cmax];
+    const margin = radius * CASCADE_GUARD;
     if (cmin > viewMaxZ) {
       // every caster beyond the cascade: the extents stay
-    } else if (pcss) viewMinZ = Math.min(cmin, viewMinZ);
+    } else if (pcss) viewMinZ = cmin < 0 ? cmin - margin : 0;
     else {
-      viewMaxZ = Math.min(cmax, viewMaxZ);
-      viewMinZ = Math.max(cmin, viewMinZ);
+      viewMaxZ = Math.min(cmax + margin, viewMaxZ);
+      viewMinZ = Math.max(cmin - margin, viewMinZ);
       viewMaxZ = Math.max(viewMinZ + 1, viewMaxZ);
     }
   }
@@ -174,7 +172,7 @@ export function cascade(corners, { split, lightDir, mapSize, casters, pcss = fal
   const origin = scale(transformCoordinates([0, 0, 0], multiply(view, projection)), mapSize / 2);
   const offset = scale(sub([round(origin[0]), round(origin[1]), round(origin[2])], origin), 2 / mapSize);
   projection = multiply(projection, translation(offset[0], offset[1], 0));
-  return { view, projection, transform: multiply(view, projection), min, max, centre };
+  return { view, projection, transform: multiply(view, projection), min, max, centre, casters: depths };
 }
 
 /** `cascade_planes` (views.rs 397): the cascade's six planes, its near one replaced by one every point is in front of. */
@@ -314,8 +312,9 @@ export const spotView = (position, direction, angle, minZ, maxZ) => localView(po
 export const pointFace = (position, face, minZ, maxZ) => localView(position, POINT_FACES[face % 6], Math.PI / 2, minZ, maxZ);
 
 /**
- * A cascade's cache placement (cache.rs `CachedCascade::place` and `holds`, 99 to 142), the view part only: whether
- * the drawn view stays for this frame's `want` (`{ view, centre, radius, near, far }`), and the view it keeps.
+ * A cascade's cache placement (cache.rs `CachedCascade::place` and `holds`), the view part only: whether the drawn
+ * view stays for this frame's `want` (`{ view, centre, radius, near, far, casters, clamped }`, `casters` the depths
+ * `cascade` gives), and the view it keeps.
  */
 export class CascadePlacement {
   constructor() {
@@ -340,8 +339,10 @@ export class CascadePlacement {
     const slack = this.radius * CASCADE_GUARD;
     const along = (m, a) => x * m[a] + y * m[4 + a] + z * m[8 + a] + m[12 + a];
     if (Math.abs(along(v, 0)) > slack || Math.abs(along(v, 1)) > slack) return false;
-    const depth = along(v, 2);
-    if (depth + this.radius > this.far + 1e-3) return false;
-    return want.near >= 0 || want.near + depth - along(want.view, 2) >= this.near - slack;
+    const depth = along(v, 2), moved = depth - along(want.view, 2);
+    const nearest = want.casters ? want.casters[0] + moved : Infinity, farthest = want.casters ? want.casters[1] + moved : -Infinity;
+    const near = want.clamped ? Math.max(depth - this.radius, nearest) : Math.min(depth - this.radius, nearest);
+    const far = want.clamped ? Math.min(depth + this.radius, farthest) : depth + this.radius;
+    return near >= this.near - 1e-3 && far <= this.far + 1e-3;
   }
 }

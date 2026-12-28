@@ -5,11 +5,14 @@
 // marked written so the core reads them that frame; a free gives the fallback back. What the page sends and when is
 // `WorkerSurface.test.ts`' (W11 cases).
 import { afterEach, describe, expect, it } from "vitest";
-import { MATERIAL, MATERIAL_SURFACE_OPAQUE, STATUS_OK } from "../abi";
+import { CROWD_ARCHETYPE, MATERIAL, MATERIAL_SURFACE_OPAQUE, STATUS_OK } from "../abi";
 import { CoreHost, type FrameCapacities, type FrameInputs } from "../CoreHost";
+import { BUFFER_USAGE } from "../HostBuffers";
 import { HANDLE_INDEX_MASK } from "../MeshWriter";
 import type { Upload } from "./protocol";
 import { WorkerAssets } from "./workerAssets";
+import { WorkerBuffers } from "./workerBuffers";
+import { HandleMap } from "./workerHandles";
 
 function capacities(over: Partial<FrameCapacities> = {}): FrameCapacities {
   return { drawables: 0, batches: 0, meshes: 0, submeshes: 0, materials: 4, views: 0, passes: 0, cascades: 0, visSlots: 0, instances: 0, ranges: 0, casters: 0, arenaBytes: 0, logRows: 0, ...over };
@@ -62,7 +65,7 @@ function logged(host: CoreHost, handle: number): boolean {
 describe("the worker's uploads and texture handles (W11)", () => {
   it("binds a page texture's handle in a material row once its level has made the core's texture, and the fallback after its free", async () => {
     const host = await workerHost();
-    const assets = new WorkerAssets();
+    const assets = new WorkerAssets(new HandleMap());
     // Frame 1: the packet names page textures the worker has no level of yet: the fallback (0).
     expect(host.beginFrame(capacities(), settings(1))).toBe(true);
     const material = host.alloc(MATERIAL.id);
@@ -114,5 +117,32 @@ describe("the worker's uploads and texture handles (W11)", () => {
     expect(columns(host, material)).toEqual([0, both[1], 0, 0]);
     expect(logged(host, material)).toBe(true);
     expect(host.plan().refused).toBe(false);
+  });
+
+  it("forgets the buffers of a replaced device before the first frame's rows are mapped, and names the ones made on the next (D1, D2)", async () => {
+    const host = await workerHost();
+    const buffers = new WorkerBuffers();
+    const assets = new WorkerAssets(buffers.handles);
+    const bake = (buffer: number): Upload => ({ kind: "buffer", buffer, size: 64, usage: BUFFER_USAGE.STORAGE | BUFFER_USAGE.COPY_DST, offset: 0, bytes: null });
+    const clips = (): number => host.memory.views(CROWD_ARCHETYPE).clips[row & HANDLE_INDEX_MASK]!;
+    const frame = (n: number, uploads: readonly Upload[] | null, write?: number): number => {
+      buffers.apply(host, uploads);
+      expect(host.beginFrame(capacities({ crowdArchetypes: 4 }), settings(n))).toBe(true);
+      if (row === 0) row = host.alloc(CROWD_ARCHETYPE.id);
+      if (write !== undefined) host.memory.views(CROWD_ARCHETYPE).clips[host.meshes.markWritten(CROWD_ARCHETYPE, row)] = write;
+      assets.mapRows(host, false);
+      const now = clips();
+      expect(host.plan().refused).toBe(false);
+      return now;
+    };
+    let row = 0;
+    const first = frame(1, [bake(41)], 41);
+    expect(first).not.toBe(0);
+    expect(host.attachNullDevice()).toBe(STATUS_OK); // the device is replaced
+    expect(frame(2, null)).toBe(0);
+    // the page made its buffer again under a new number: the core's is another than the dead one's
+    const second = frame(3, [bake(42)], 42);
+    expect(second).not.toBe(0);
+    expect(second).not.toBe(first);
   });
 });

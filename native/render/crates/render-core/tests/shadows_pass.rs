@@ -980,9 +980,10 @@ fn a_sun_on_a_tier_of_one_cascade_draws_its_plain_map_every_frame_and_the_receiv
         .graph
         .texture(names::SHADOW_CASCADES_SAVED)
         .is_none());
-    // no depth clamp (only Babylon's cascaded generator clamps), drawn upside down as every target
+    // casters nearer the sun than the box clamped to it (S5 of CM3's reviews: right, not as Babylon, whose plain
+    // generator clips them), drawn upside down as every target
     let (_, split, min_z, max_z, flags) = scene.cascade_row(0);
-    assert_eq!(flags, cascade_flags::FLIP_Y);
+    assert_eq!(flags, cascade_flags::FLIP_Y | cascade_flags::DEPTH_CLAMP);
     assert_eq!((split, min_z, max_z), ([0.0, 0.0], 0.0, 1.0));
     for _ in 0..3 {
         let log = scene.frame();

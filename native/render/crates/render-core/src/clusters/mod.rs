@@ -37,7 +37,39 @@
 //! an instance record a draw, which a cluster's draw has no use for: the kind binds a buffer of zeros for the first
 //! and rewrites what the template made of the second (`clusters_scene.wgsl`, `clusters_caster.wgsl`).
 
+//!
+//! # The models' records and pages
+//!
+//! [`store`] (task D8b″): what the boundary's `cluster_records` and `cluster_page` hand in, as the kernels read it.
+//! It is the early kind's (`passes/kinds/clusters_early.rs`, which declares its buffers and writes them); the
+//! boundary reaches it through [`with_store`], a test with a table of its own through [`store_of`].
+//!
+//! # Streaming
+//!
+//! [`streaming`] (task D8b″): the cuts' marks, read back by the early kind after the frame's last cut, become the
+//! cluster page table's `wanted` and `drawn`, from which the host fetches and evicts pages.
+
 pub mod kernels;
 pub mod layout;
 pub mod plan;
+pub mod store;
+pub mod streaming;
 pub mod twin;
+
+use crate::passes::kinds::{BuiltIn, ClustersEarly};
+
+/// The clusters' store in the engine's table of kinds: the early kind's.
+pub fn store_of(kinds: &mut BuiltIn) -> &mut store::Store {
+    // Registry, Skin, ClusterShadowCull, CrowdShadowCull, InstanceCull, then the early kind: a table in another
+    // order does not compile
+    let early: &mut ClustersEarly = &mut kinds.1 .1 .1 .1 .1 .0;
+    early.store_mut()
+}
+
+/// Runs `call` with the store of `core`'s kinds: what the boundary's cluster exports do.
+pub fn with_store<R>(core: &mut crate::Core, call: impl FnOnce(&mut store::Store) -> R) -> R {
+    let mut kinds = core.passes.take_kinds();
+    let out = call(store_of(&mut kinds));
+    core.passes.put_kinds(kinds);
+    out
+}

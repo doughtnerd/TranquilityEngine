@@ -6,8 +6,11 @@
 //! - a cascaded light's cascades are `CascadedShadowGenerator`'s as the engine configures it (`babylon/shadowPasses.ts`:
 //!   stabilised, `lambda` from `FrameSettings.cascade_lambda`, `shadowMaxZ` the tier's `shadow_distance`, the depth clamp
 //!   on unless the light's filter is PCSS, WebGPU's half-Z depth), with the cascade cache's guard ([`views`]), fitted to
-//!   the casters' box the engine gives Babylon ([`CasterBox`]) and the camera's planes as the engine gives them, so every
-//!   cascade's matrix is Babylon's to the bit (task C21, `tests/cascade_bits.rs`); the row's
+//!   the casters' box the engine gives Babylon ([`CasterBox`]). Where Babylon is wrong it is not followed (R107, fix round
+//!   2 of CM3): the ball a cascade is fitted to is a function of the lens and the splits ([`views::Followed::ball`]), its
+//!   depth range is a tenth of the radius deeper than the casters at each end, and an orthographic view's splits (and
+//!   any whose near is not above 0) are even; so a cascade is Babylon's within stated bounds (`tests/cascade_bits.rs`),
+//!   its splits on a perspective view to the bit; the row's
 //!   other values are the hybrid writer's (`babylon/coreCascades.ts`' `writeRows`: the near plane opened, the camera's
 //!   position and the small-caster threshold, the normal bias grown by the cascade's texel, `light_dir`);
 //!   a cascade's planes are its six, then the followed camera's sides the light does not shine in through on a frame
@@ -18,8 +21,9 @@
 //! - a casting directional light that is not cascaded this frame (every one on a tier of one cascade or with no
 //!   `MAIN` view, those past `cascaded_lights` otherwise; at most [`PLAIN_MAPS_MOST`]) has a **plain map**, as
 //!   `lighting.ts`' `fitShadowArea` and a `ShadowGenerator` make it ([`views::fit_directional_shadow`],
-//!   [`views::plain_view`]): a layer of `shadow.cascades` from [`cascade_layers`] on, no depth clamp, drawn whole every
-//!   frame (pass kind 2, `which` all; Babylon caches no plain map), never `CACHED`, no split;
+//!   [`views::plain_view`]): a layer of `shadow.cascades` from [`cascade_layers`] on, drawn whole every frame (pass kind
+//!   2, `which` all; Babylon caches no plain map), never `CACHED`, no split; its casters clamped to its depth range as a
+//!   cascade's are, or, for PCSS, all inside it (S5, not as Babylon, which clips one nearer the sun than the box);
 //! - a spot light's view and a point light's six faces are `ShadowGenerator.getTransformMatrix`'s, near 0.05 m and far
 //!   the light's range (`babylon/lighting.ts`' `LOCAL_SHADOW_NEAR`); without a range, the camera's (a spot light's
 //!   projection as `SpotLight` takes it, its depth values `getDepthMinZ`'s and `getDepthMaxZ`'s; none without a
@@ -62,8 +66,9 @@ use crate::views::math::sqrt;
 use babylon::{frustum_planes, Mat};
 use cache::{decide, CachedCascade, Draw, FaceCache, Wanted};
 use views::{
-    cascade, cascade_planes, fit_directional_shadow, light_direction, plain_view, point_face,
-    shadow_max_z, shadowed_sides, splits, spot_view, CascadeIn, FitIn, Followed, LocalView, Split,
+    cascade, cascade_planes, fit_directional_shadow, light_direction, plain_near, plain_view,
+    point_face, shadow_max_z, shadowed_sides, splits, spot_view, CascadeIn, FitIn, Followed,
+    LocalView, Split,
 };
 
 /// `lighting.ts`' `LOCAL_SHADOW_NEAR`: a local light's shadow camera starts this far from it, in metres.
@@ -94,6 +99,12 @@ pub fn cascade_layers(settings: &FrameSettings) -> u32 {
     let cascades = (settings.shadow_cascades as u32).clamp(1, CASCADES as u32);
     lights * cascades
 }
+
+/// The share of a Light's depth bias a plain map's row holds while its casters are clamped (`DEPTH_CLAMP`, S5). The
+/// caster shader (`shaders/caster.wgsl`) adds half the row's bias in the vertex stage and, where the fragment stage
+/// writes the clamped depth, the whole of it again: 1.5 times the row's, and 0.5 times that of an unclamped map. A third
+/// of the Light's keeps a plain map's bias what it was before it was clamped, half the Light's.
+const CLAMPED_BIAS: f32 = 1.0 / 3.0;
 
 const SLOTS: usize = CASCADED_LIGHTS_MOST as usize;
 const CASCADES: usize = CASCADES_MOST as usize;
@@ -1018,14 +1029,23 @@ pub fn plan_shadow_rows(
         &planner.feed.touched[..],
     );
     let soft = s.tier_flags & tier_flags::SOFT_SHADOWS != 0;
-    let threshold = s.shadow_caster_threshold;
+    // Not on an orthographic view, where a far caster is as large as a near one: the rule holds a radius against a
+    // distance (a near split, which there may be 0 or below it: S7; or the eye's), and would leave out one in plain sight.
+    let threshold = if followed.is_some_and(|c| c.orthographic) {
+        0.0
+    } else {
+        s.shadow_caster_threshold
+    };
 
     // Cascades.
     if let Some(cam) = followed {
-        let lambda = share_or(s.cascade_lambda, DEFAULT_LAMBDA);
+        let lambda = if cam.orthographic {
+            0.0
+        } else {
+            share_or(s.cascade_lambda, DEFAULT_LAMBDA)
+        };
         let max_z = shadow_max_z(s.shadow_distance, cam.near, cam.far);
         let far = if cam.far != 0.0 { cam.far } else { max_z };
-        let corners = cam.corners(far);
         let camera_range = far - cam.near;
         for (slot, &sun) in suns[..sun_count].iter().enumerate() {
             let r = sun as usize;
@@ -1104,7 +1124,7 @@ pub fn plan_shadow_rows(
             };
             for (i, part) in parts[..count].iter().enumerate() {
                 let want = cascade(
-                    &corners,
+                    &cam,
                     &CascadeIn {
                         split: *part,
                         light_dir: dir,
@@ -1122,6 +1142,8 @@ pub fn plan_shadow_rows(
                     radius: want.max[0] / (1.0 + cache::GUARD),
                     near: want.min[2],
                     far: want.max[2],
+                    casters: want.casters,
+                    clamped: !pcss,
                 });
                 let drawn = match (stays, kept.drawn[i]) {
                     (true, Some(was)) => was,
@@ -1236,14 +1258,27 @@ pub fn plan_shadow_rows(
                 ([pr[0] as f64, pr[1] as f64, pr[2] as f64], area / 2.0)
             }
         };
-        let view = plain_view(centre, half, area, raw);
+        // A caster nearer the sun than the box shadows it all the same (S5 of CM3's reviews; a plain `ShadowGenerator`
+        // clips it, R107): clamped to the near plane as a cascade's is, or, for PCSS, which reads how far off it is,
+        // inside a depth range that begins before it.
+        let mut view = plain_view(centre, half, area, raw, 0.0);
+        let mut flags = cascade_flags::FLIP_Y;
+        let depth_bias = if pcss {
+            let depth = view.projection[10];
+            let near = plain_near(&view, half, input.casters);
+            view = plain_view(centre, half, area, raw, near);
+            // the same distance in metres, whatever the range
+            params[0] * (view.projection[10] / depth)
+        } else {
+            flags |= cascade_flags::DEPTH_CLAMP;
+            params[0] * CLAMPED_BIAS
+        };
         let (planes, plane_count) = six(cascade_planes(&view.transform));
         let layer = plain_first + k;
         let row = v.push(&ViewRow {
             light,
             layer: layer as u8,
-            // a plain `ShadowGenerator` has no depth clamp (`SM_DEPTHCLAMP` is the cascaded generator's)
-            flags: cascade_flags::FLIP_Y,
+            flags,
             map_size: size as u16,
             transform: view.transform,
             planes,
@@ -1257,7 +1292,7 @@ pub fn plan_shadow_rows(
                 ],
                 _ => [0.0; 4],
             },
-            depth_bias: params[0],
+            depth_bias,
             normal_bias: cascade_normal_bias(
                 params[1] as f64,
                 1.0 / half,

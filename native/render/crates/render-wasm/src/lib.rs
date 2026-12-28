@@ -74,6 +74,7 @@ mod seam;
 /// The export groups' glue, one file a group (seam T3; see the module's documentation).
 mod exports {
     pub(crate) mod buffers;
+    pub(crate) mod clusters;
     pub(crate) mod drawlog;
     pub(crate) mod graph;
     pub(crate) mod group;
@@ -120,6 +121,9 @@ pub use exports::passes::{pass_declare, pass_free, pass_ran, PASS_RECORD_VERSION
 // The registry of material shaders, plugins and features (seam S0h).
 pub use exports::materials::{
     material_feature, material_plugin_register, material_refusals, material_shader_register,
+};
+pub use exports::clusters::{
+    cluster_page, cluster_pool_limit, cluster_records, cluster_refusals, cluster_state,
 };
 
 /// The source hash `build.rs` embedded.

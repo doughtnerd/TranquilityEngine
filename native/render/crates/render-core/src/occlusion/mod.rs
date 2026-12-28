@@ -38,7 +38,8 @@
 //!    the view's back-off (by `key_hash`, kept while the view is in the frame) is not pausing it. A view
 //!    that ran culled under 10 % of what it tested for [`BACKOFF_FRAMES`] frames in a row pauses for as many, then
 //!    retries for one.
-//! 2. **Occluders.** Every live drawable with a visibility slot that is drawn in the view (below) and whose role is
+//! 2. **Occluders.** Every live drawable with a visibility slot that is drawn in the view (below), and not dissolving
+//!    in from a culled level (its holes show what is behind it: a crossfade with an outgoing level of 255), whose role is
 //!    `auto` or `occluder`, with bounds, an occluder with geometry and an opaque material; an `auto` one only while its
 //!    narrowest world side covers at least [`MIN_OCCLUDER_PIXELS`] buffer pixels. Biggest on screen first (its world
 //!    sphere's radius over its distance; ties by row), each taken while its triangles fit in what is left of the
@@ -644,6 +645,12 @@ struct Columns<'a> {
     core_levels: Option<&'a [u8]>,
     /// Entries a view takes in `core_levels`.
     core_rows: usize,
+    /// The levels a crossfade leaves, and its value: the view inputs' by slot, as `levels`.
+    fade_levels: &'a [u8],
+    fade: &'a [f32],
+    /// The core's of both (`LodOut::fade_levels`, `LodOut::fade`), by row as `core_levels`: read in their place with it.
+    core_fade_levels: &'a [u8],
+    core_fade: &'a [f32],
     /// View inputs a view: the `vis_slots` the frame was given.
     slots: usize,
     /// The views the cull ran for: bit `v` of `vis_mask` is this frame's for `v` below it.
@@ -736,6 +743,21 @@ impl Columns<'_> {
         }
     }
 
+    /// Whether drawable row `row`, a member as `member` says and drawn in view `view`, is dissolving in from a culled
+    /// level: it has holes with nothing of its own behind them, so it does not occlude. Between two drawn levels every
+    /// pixel is one's or the other's, and it does.
+    #[inline]
+    fn dissolving_in(&self, view: usize, row: usize, member: Member) -> bool {
+        let (levels, fades, at) = match (self.core_levels, member) {
+            (Some(_), _) if row >= self.core_rows => return false,
+            (Some(_), _) => (self.core_fade_levels, self.core_fade, view * self.core_rows + row),
+            (None, Member::Slot(slot)) => (self.fade_levels, self.fade, view * self.slots + slot),
+            // no selection at all: drawn at level 0, never fading
+            (None, Member::Lone) => return false,
+        };
+        fades.get(at).is_some_and(|&f| f != 0.0) && levels.get(at) == Some(&LOD_CULLED)
+    }
+
     /// Whether the cull keeps row `row` in view `view` (always, on a frame it did not cull the view).
     #[inline]
     fn kept(&self, view: u32, row: usize) -> bool {
@@ -806,6 +828,11 @@ pub fn run(state: &mut OcclusionState, frame: &mut FrameContext) {
                 None
             },
             core_rows: frame.lod.rows as usize,
+            fade_levels: inputs.column(ViewInputs::fade_levels),
+            fade: inputs.column(ViewInputs::fade),
+            // (empty unless the core selected the levels)
+            core_fade_levels: frame.lod.fade_levels.get(),
+            core_fade: frame.lod.fade.get(),
             slots: if scene.rows(VIEW_INPUTS) as usize >= views as usize * slots {
                 slots
             } else {
@@ -1049,7 +1076,7 @@ fn occlude_view(
         // A member as its selection draws it (a lone row as the batch stage lists it); an HLOD proxy outside the
         // selection as the cull keeps it.
         let drawn = match member {
-            Some(m) => c.selected(v, row, m),
+            Some(m) => c.selected(v, row, m) && !c.dissolving_in(v, row, m),
             None => role == role::PROXY && c.kept(view, row),
         };
         if !drawn || !c.block_whole(row) {

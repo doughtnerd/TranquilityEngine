@@ -375,6 +375,82 @@ describe("a lost device in the worker (W5′)", () => {
   });
 });
 
+describe("a re-attach refused after a loss in the worker (D3)", () => {
+  /** A worker presenting on a stand-in GPU's first device. */
+  async function onGpu() {
+    const page = await pageCore();
+    const gpu = standInGpu();
+    const clock = new FakeWorkerClock();
+    const said: FromWorker[] = [];
+    const core = new WorkerCore((m) => void said.push(m), clock, gpu.gpu);
+    workers.push(core);
+    await core.handle({ type: "start", protocol: WORKER_PROTOCOL, device: "null" });
+    await core.handle({ type: "canvas", canvas: { width: 0, height: 0 } as unknown as OffscreenCanvas, width: 640, height: 360 });
+    /** The page's frame `id`, drawn by the worker. */
+    const frame = async (id: number) => {
+      await core.handle(frameOf(id, page.frame(id)));
+      await clock.vsync(id * 16);
+    };
+    return { gpu, said, frame };
+  }
+
+  it("asks for a refused present surface again on later frames, waiting longer each time, and says so once", async () => {
+    const { gpu, said, frame } = await onGpu();
+    await frame(1);
+    const attach = vi.spyOn(CoreHost.prototype, "presentAttach");
+    const draw = vi.spyOn(CoreHost.prototype, "executeFrame");
+    for (let i = 0; i < 3; i++) attach.mockReturnValueOnce(0);
+    gpu.devices[0]!.lose();
+    await turns();
+    expect(attach).toHaveBeenCalledTimes(1);
+    expect(deviceSaid(said).at(-1)!.state).toBe("ready"); // the core draws: the page sends the frames that ask again
+    const asked: number[] = [];
+    for (let id = 2; id <= 9; id++) {
+      await frame(id);
+      asked.push(attach.mock.calls.length);
+    }
+    // the first try with the next frame, then after 2 and 4 frames; none once the core gave a surface
+    expect(asked).toEqual([2, 2, 3, 3, 3, 3, 4, 4]);
+    const surface = attach.mock.results.at(-1)!.value as number;
+    expect(surface).not.toBe(0);
+    // the frame that got the surface is drawn onto it
+    expect(draw.mock.calls.map(([onto]) => onto)).toEqual([0, 0, 0, 0, 0, 0, surface, surface]);
+    expect(vi.mocked(console.error)).toHaveBeenCalledTimes(1);
+  });
+
+  it("sizes the present surface again on a later frame when the core refused its size", async () => {
+    const { gpu, frame } = await onGpu();
+    await frame(1);
+    const configure = vi.spyOn(CoreHost.prototype, "presentConfigure").mockReturnValueOnce(STATUS_BAD_ARGUMENT);
+    gpu.devices[0]!.lose();
+    await turns();
+    expect(configure).toHaveBeenCalledTimes(1);
+    await frame(2);
+    expect(configure).toHaveBeenCalledTimes(2);
+    expect(configure.mock.calls[1]).toEqual([configure.mock.calls[0]![0], 640, 360]);
+    await frame(3);
+    expect(configure).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ["answers a failure", (attach: ReturnType<typeof vi.spyOn>) => void attach.mockReturnValueOnce(STATUS_BAD_ARGUMENT)],
+    [
+      "throws",
+      (attach: ReturnType<typeof vi.spyOn>) =>
+        void attach.mockImplementationOnce(() => {
+          throw new Error("the module trapped");
+        }),
+    ],
+  ])("fails the worker, so the page starts another, when the core's attach to the replacement %s", async (_, refuse) => {
+    const { gpu, said } = await onGpu();
+    refuse(vi.spyOn(CoreHost.prototype, "attachNullDevice") as never);
+    gpu.devices[0]!.lose();
+    await turns();
+    expect(deviceSaid(said).map((m) => m.state)).toEqual(["lost", "lost"]); // never "ready": the core draws on no device
+    expect(said.filter((m) => m.type === "failed")).toEqual([{ type: "failed", stage: "present", reason: expect.stringContaining("replacement GPU device") as string }]);
+  });
+});
+
 describe("buffers and readbacks through the worker (S0b)", () => {
   /** A worker presenting, whose answers are kept with what each transferred. */
   async function transferring() {

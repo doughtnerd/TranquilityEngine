@@ -53,6 +53,19 @@
  * when it moved hands every mesh row's bytes over again, once each, before the frame's rows are written; a mesh not
  * sent yet is sent once as before.
  *
+ * **Clusters** (task D8b″; Babylon's frame: `meshes.ts`' `syncCluster`). A model mesh with a cluster mesh
+ * (`ModelLods.clusters`) is held as the core's cluster model and page rows (`clusterRows.ts`). A renderer's row of it is
+ * flagged `CLUSTERED`, and the mesh row of its level 0 names the model (`Mesh.cluster_model`), once the model's records
+ * and its coarsest pages are in the core (`ClusterRows.drawn`); until then, and whenever the core refuses them, the row
+ * draws its plain mesh and levels. The views' passes are flagged `CLUSTERS` while the World holds a cluster mesh
+ * (`viewRows.ts`) and `Graphics.clusters` is on (the public switch, read every frame): a pass without the flag draws
+ * every row's plain mesh. A material with vertex code moves nothing where its mesh draws by clusters (ruling R132: the
+ * kind writes its own position after the code), which is said once by the material's name (`tellClusters`).
+ * What draws plain on purpose: a renderer that refuses decals (a bin's draw has no bit a renderer), a
+ * mesh with a surface whose material is not opaque or cutout (a bin is one of those), a renderer in an `LODGroup` (the
+ * cluster plan does not read a group's level yet), a node-space part (its cluster mesh is its model-space twin's,
+ * drawn through a pose the instance has no column for yet), a static block's rows and an HLOD proxy's.
+ *
  * **Lightmaps** (task D5a). A mesh with a place in its scene's bake (`WorldLightmaps.slotsOf`, as Babylon's mesh
  * feature asks) draws from batches of its own, one a lightmap atlas (`LIGHTMAP`, the atlas's row: `lightmapRows.ts`),
  * and its row carries its rectangle. Resolved again when a bake is read, and when its node moves off its place.
@@ -64,6 +77,7 @@
 import type { Component } from "../../../core/Component";
 import type { World } from "../../../core/World";
 import { submeshRows } from "../../../scene/modelRows";
+import type { ClusterMesh } from "../../../models/clusters/types";
 import { DEFAULT_SLOT, materialSlots, meshesIfLoaded, modelLoadVersion, type ModelMesh, type SurfaceInfo } from "../../../scene/models";
 import { MeshRenderer } from "../../meshRenderer";
 import { meshBounds } from "../../visibility/bounds";
@@ -73,6 +87,8 @@ import {
   DRAWABLE,
   DRAWABLE_FLAGS,
   MATERIAL,
+  MATERIAL_SURFACE_CUTOUT,
+  MATERIAL_SURFACE_OPAQUE,
   MATERIAL_SURFACE_TRANSPARENT,
   MESH,
   MESH_FLAGS,
@@ -87,9 +103,11 @@ import { Graphics } from "../../Graphics";
 import { rendererOccluder } from "../../visibility/occlusion/occluders";
 import { Occluders, occlusionTier } from "../Occluders";
 import type { CoreHost, FrameCapacities, FrameInputs } from "../CoreHost";
-import { DRAWABLE_LEVELS, HANDLE_INDEX_MASK, NO_VIS_SLOT } from "../MeshWriter";
+import { DRAWABLE_LEVELS, HANDLE_INDEX_MASK, NO_VIS_SLOT, type OtherTable } from "../MeshWriter";
 import { materialRunsOf, type MaterialRowState } from "./materialRows";
+import { shaderRegistry } from "./shaderRegistry";
 import type { CoreFrameContext, RowWriter, RowWriterFactory } from "./hooks";
+import { ClusterRows } from "./clusterRows";
 import { worldLightmaps, type LightmapAtlas, type RendererLightmap } from "../../lightmaps/worldLightmaps";
 import { LightmapRows, type LightmapRow } from "./lightmapRows";
 import { LodRows } from "./lodRows";
@@ -110,6 +128,14 @@ interface MeshRow {
   users: number;
 }
 
+/** Task D8b″: what a renderer draws by clusters. */
+interface ClusterUse {
+  /** One a model mesh: its cluster mesh, held in `ClusterRows`; null for one that draws plain. */
+  readonly meshes: readonly (ClusterMesh | null)[];
+  /** One a model mesh: 1 while its row is flagged `CLUSTERED`. */
+  readonly flagged: Uint8Array;
+}
+
 /** A run of material rows: a model mesh's surfaces as a renderer resolves them. */
 interface MaterialRun {
   readonly key: string;
@@ -119,6 +145,11 @@ interface MaterialRun {
   /** One row state a surface, as the material writer resolved it when the run was keyed (part of the key). */
   readonly states: readonly MaterialRowState[];
   readonly transparent: boolean;
+  /**
+   * Task D8b″: four words a surface, its row's words of code (shader, features low and high, shading model) as they
+   * were when a renderer that draws it by clusters was last asked about its vertex code (`tellClusters`).
+   */
+  readonly code: Uint32Array;
   handles: readonly number[];
   users: number;
 }
@@ -232,6 +263,12 @@ class WorldRows implements RowWriter {
    * given it), the core frame's (it declares whatever `extraction` says).
    */
   private readonly occluders = new Occluders(true);
+  /** Task D8b″: the cluster meshes the renderers' model meshes draw by, as the core's rows and bytes. */
+  private readonly clusters: ClusterRows;
+  /** The renderers with a cluster mesh. */
+  private readonly clustered = new Map<Entry, ClusterUse>();
+  /** `ClusterRows.version` when the settled renderers' `CLUSTERED` flags were last looked at. */
+  private clusterVersion = 0;
   /** A renderer whose occluder the core holds from this frame on: its first row names it. */
   private readonly occluderDeclared = (owner: object, id: number): void => {
     const e = owner as Entry;
@@ -242,6 +279,7 @@ class WorldRows implements RowWriter {
     const host = (this.host = context.host);
     this.attaches = host.deviceAttaches;
     this.lod = new LodRows(host);
+    this.clusters = new ClusterRows(host);
     this.lightmaps = new LightmapRows(context);
     this.views = new ViewRows(host, () => context.pixelGrid());
     this.answer = new VisibilityAnswer(host, {
@@ -320,7 +358,10 @@ class WorldRows implements RowWriter {
     this.lightmaps.prepare(capacities);
     this.crowds.prepare(capacities, settings); // after the materials' line: its rows are beside theirs
     this.lod.prepare(capacities, settings);
-    this.views.prepare(world, capacities, settings, this.held, this.batches.size);
+    this.clusters.prepare(capacities);
+    // (every drawable these rows hold: with no light that casts, the cameras' passes alone ask for instance room, and
+    // a static block's rows and a proxy's are drawn by them as a renderer's are)
+    this.views.prepare(world, capacities, settings, this.held + this.statics.drawablesHeld + this.proxies.drawablesHeld, this.batches.size);
     // Task O1: the occlusion stage, as Babylon's frame asks for it (`coreViewRows.ts`' `askOcclusion`): while the
     // quality tier occludes (a buffer, a budget, a view) and a camera asks (`OCCLUDE` on its view row, `viewRows.ts`),
     // with the tier's fields in the frame's settings and the arena's room for the declarations waiting.
@@ -336,6 +377,9 @@ class WorldRows implements RowWriter {
     const world = this.world;
     if (world === null) return;
     this.lod.write();
+    // (D8b″) the cluster models' rows, records and pages (streamed within the tier's `clusterMemory`, in megabytes),
+    // before the flags that say they draw
+    this.clusters.write(Graphics.tier.clusterMemory * 1024 * 1024);
     const attaches = this.host.deviceAttaches;
     if (attaches !== this.attaches) {
       this.attaches = attaches;
@@ -361,6 +405,9 @@ class WorldRows implements RowWriter {
     const recheck = this.recheck, groups = recheck || this.lod.version !== this.lodVersion;
     this.recheck = false;
     this.lodVersion = this.lod.version;
+    // (D8b″) a cluster model came in, went or was handed again: the renderers that draw by one are looked at again
+    const clusters = this.clusters.version !== this.clusterVersion && this.clustered.size !== 0;
+    this.clusterVersion = this.clusters.version;
     const entries = this.entries, tVersion = world.tVersion, layers = world.layers;
     for (let i = 0; i < entries.length; i++) {
       const e = entries[i]!;
@@ -368,10 +415,12 @@ class WorldRows implements RowWriter {
       const entity = e.entity;
       if (tVersion[entity] !== e.tv) this.place(world, e);
       // (groups: a renderer that joined or left a crossfading group gets or loses its `FADE` and twins)
-      if (groups || layers[entity] !== e.layer) this.writeFlags(e);
+      if (groups || layers[entity] !== e.layer || (clusters && this.clustered.has(e))) this.writeFlags(e);
       if (groups) this.writeGroup(e);
     }
-    this.views.write();
+    if (this.clustered.size !== 0) this.clustered.forEach(this.tellClusters);
+    // (`Graphics.clusters` off: no pass draws clusters, so every row draws its plain mesh, `CLUSTERED` or not)
+    this.views.write(this.clusters.any && Graphics.clusters);
     this.crowds.write(this.views.planned);
   }
 
@@ -408,6 +457,8 @@ class WorldRows implements RowWriter {
     this.proxies.forget();
     this.crowds.forget();
     this.lod.forget();
+    this.clusters.forget();
+    this.clustered.clear();
     this.forget();
     this.occluders.reset(); // the core's declarations went with its host
   }
@@ -486,6 +537,7 @@ class WorldRows implements RowWriter {
       runs[i]!.users++;
       for (let k = 0; k < DRAWABLE_LEVELS; k++) levels[i]![k]!.users++;
     }
+    this.useClusters(e, sources !== null ? this.clusterMeshes(r, sources, runs) : null);
     this.unuse(e);
     e.fades = fades;
     e.flags = -1; // its `FADE` bit is written again
@@ -577,11 +629,100 @@ class WorldRows implements RowWriter {
       for (let i = 0; i < e.handles.length; i++) if (e.handles[i]) d.setOcclusion(e.handles[i]!, role, i === 0 ? id : 0);
     }
     const layer = world.layers[e.entity]!;
-    if (flags === e.flags && layer === e.layer) return;
+    const use = this.clustered.size !== 0 ? this.clustered.get(e) : undefined;
+    const clusters = use !== undefined && this.flagClusters(e, use);
+    if (flags === e.flags && layer === e.layer && !clusters) return;
     e.flags = flags;
     e.layer = layer;
     const d = this.host.drawables;
-    for (let i = 0; i < e.handles.length; i++) if (e.handles[i]) d.setFlags(e.handles[i]!, flags, (1 << layer) >>> 0, NO_VIS_SLOT, e.sortIds[i]!, r.sortingOffset, 0);
+    for (let i = 0; i < e.handles.length; i++) {
+      if (!e.handles[i]) continue;
+      const rowFlags = use !== undefined && use.flagged[i] === 1 ? flags | DRAWABLE_FLAGS.CLUSTERED : flags;
+      d.setFlags(e.handles[i]!, rowFlags, (1 << layer) >>> 0, NO_VIS_SLOT, e.sortIds[i]!, r.sortingOffset, 0);
+    }
+  }
+
+  /**
+   * Task D8b″: which of a renderer's rows draw by their clusters now, and the cluster model their level 0's mesh row
+   * names. A row does once its cluster model's records and coarsest pages are in the core, its mesh row is made, and the
+   * renderer is in no `LODGroup` (the cluster plan draws an instance whatever level its group chose). True when a
+   * row's answer changed: its flags are written again.
+   */
+  private flagClusters(e: Entry, use: ClusterUse): boolean {
+    const host = this.host, clusters = this.clusters;
+    const grouped = this.lod.groupRowOf(e.renderer) !== 0;
+    let changed = false;
+    for (let i = 0; i < use.meshes.length && i < e.handles.length; i++) {
+      const mesh = use.meshes[i]!;
+      let on = 0;
+      if (mesh !== null && !grouped && e.handles[i] !== 0 && clusters.drawn(mesh)) {
+        const row = e.levels[i]![0]!.mesh.handle, model = clusters.modelOf(mesh) & HANDLE_INDEX_MASK;
+        // (written each time it is looked at, which is when something changed: a model's row may be another by then)
+        // (`markWritten` marks a mesh row as it marks any row table's, but its type lists the tables other writers
+        // fill and not this one, whose only other column writer is `writeMesh`: hence the cast)
+        const at = row !== 0 && model !== 0 ? host.meshes.markWritten(MESH as unknown as OtherTable, row) : 0;
+        if (at !== 0) {
+          host.table(MESH).clusterModel[at] = model;
+          on = 1;
+        }
+      }
+      if (use.flagged[i] !== on) {
+        use.flagged[i] = on;
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  /**
+   * Task D8b″, ruling R132: says, once a material, that its vertex code moves no mesh drawn by clusters. Asked every
+   * frame of each renderer whose rows draw by clusters, and answered again only when a row's words of code moved (a
+   * plugin registered later turns its code on in rows already made). A field, so that walking the map makes no closure.
+   */
+  private readonly tellClusters = (use: ClusterUse, e: Entry): void => {
+    const flagged = use.flagged;
+    for (let i = 0; i < flagged.length; i++) {
+      if (flagged[i] !== 1) continue;
+      const run = e.runs[i]!, handles = run.handles, was = run.code, t = this.host.table(MATERIAL);
+      for (let j = 0; j < handles.length; j++) {
+        const row = handles[j]! & HANDLE_INDEX_MASK, at = j * 4;
+        const shader = t.shader[row]!, low = t.features[row * 2]!, high = t.features[row * 2 + 1]!, lit = t.shadingModel[row]!;
+        if (was[at] === shader && was[at + 1] === low && was[at + 2] === high && was[at + 3] === lit) continue;
+        was[at] = shader;
+        was[at + 1] = low;
+        was[at + 2] = high;
+        was[at + 3] = lit;
+        if (!shaderRegistry(this.host).vertexCode(shader, low, high, lit)) continue;
+        this.clusters.tellVertexCode(run.paths[j] !== "" ? `"${run.paths[j]}"` : `"${run.surfaces[j]!.name}" of ${e.renderer.mesh}`);
+      }
+    }
+  };
+
+  /**
+   * Task D8b″: the cluster mesh each of a renderer's model meshes draws by (null: it draws plain), or null when none
+   * does. As Babylon's `syncCluster`: a renderer that refuses decals draws plain (a bin's draw carries no bit a
+   * renderer), and so does a mesh with a surface no bin draws (a bin is an opaque or cutout material row).
+   */
+  private clusterMeshes(r: MeshRenderer, sources: readonly ModelMesh[], runs: readonly MaterialRun[]): (ClusterMesh | null)[] | null {
+    if (this.clusters.refusal !== null || !r.receiveDecals) return null;
+    let meshes: (ClusterMesh | null)[] | null = null;
+    for (let i = 0; i < sources.length; i++) {
+      const mesh = sources[i]!.lods?.clusters?.mesh;
+      if (mesh === undefined || !binned(runs[i]!, mesh.surfaces)) continue;
+      meshes ??= new Array<ClusterMesh | null>(sources.length).fill(null);
+      meshes[i] = mesh;
+    }
+    return meshes;
+  }
+
+  /** Task D8b″: a renderer's cluster meshes are held (the new ones before the old ones are let go) and remembered. */
+  private useClusters(e: Entry, meshes: readonly (ClusterMesh | null)[] | null): void {
+    const had = this.clustered.get(e);
+    if (meshes === null && had === undefined) return;
+    if (meshes !== null) for (let i = 0; i < meshes.length; i++) if (meshes[i] !== null) this.clusters.acquire(meshes[i]!);
+    if (had !== undefined) for (let i = 0; i < had.meshes.length; i++) if (had.meshes[i] !== null) this.clusters.release(had.meshes[i]!);
+    if (meshes !== null) this.clustered.set(e, { meshes, flagged: new Uint8Array(meshes.length) });
+    else this.clustered.delete(e);
   }
 
   /**
@@ -620,6 +761,7 @@ class WorldRows implements RowWriter {
     for (let i = 0; i < e.handles.length; i++) if (e.handles[i]) d.release(e.handles[i]!);
     this.held -= e.handles.length;
     e.handles.length = e.sortIds.length = 0;
+    this.useClusters(e, null);
     this.unuse(e);
     e.lightmap = null;
     e.sources = null;
@@ -674,7 +816,7 @@ class WorldRows implements RowWriter {
     }
     let run = this.runs.get(key);
     if (run === undefined) {
-      run = { key, surfaces, paths, states, transparent, handles: NO_RUN, users: 0 };
+      run = { key, surfaces, paths, states, transparent, code: new Uint32Array(states.length * 4), handles: NO_RUN, users: 0 };
       this.runs.set(key, run);
       this.newRuns.push(run);
     }
@@ -791,7 +933,8 @@ class WorldRows implements RowWriter {
         const b = meshBounds(m.src), bounds = this.bounds;
         for (let k = 0; k < 6; k++) bounds[k] = b[k]!;
         // No CPU copy (`gpuOnly`): the bytes go to the device and their room is given back at the commit.
-        w.writeMesh(handle, MESH_FLAGS.LIVE, vertexLayout(data), MESH_INDEX_FORMAT_U32, data.positions.length / 3, data.indices.length, bounds, m.submeshes[0]! & HANDLE_INDEX_MASK, count, meshStreams(data));
+        // (the streams count the mesh's own tangents, which stand beside its data: the same value in `send`)
+        w.writeMesh(handle, MESH_FLAGS.LIVE, vertexLayout(data), MESH_INDEX_FORMAT_U32, data.positions.length / 3, data.indices.length, bounds, m.submeshes[0]! & HANDLE_INDEX_MASK, count, meshStreams(data, m.src.tangents));
       }
       if (!m.sent && !(m.sent = this.send(m))) list[kept++] = m;
     }
@@ -809,13 +952,13 @@ class WorldRows implements RowWriter {
 
   /** Hands mesh `m`'s bytes to the core (`meshBytes.ts`'s layout, 32-bit indices after the vertices). False when refused. */
   private send(m: MeshRow): boolean {
-    const host = this.host, data = m.src.data;
-    const vertexBytes = meshVertexBytes(data), indexBytes = data.indices.length * 4;
+    const host = this.host, data = m.src.data, tangents = m.src.tangents;
+    const vertexBytes = meshVertexBytes(data, tangents), indexBytes = data.indices.length * 4;
     if (vertexBytes === 0 || indexBytes === 0) return true; // nothing to draw: nothing to hand over
-    const at = host.meshAlloc(m.handle, vertexBytes, indexBytes, meshLayoutWord(data));
+    const at = host.meshAlloc(m.handle, vertexBytes, indexBytes, meshLayoutWord(data, tangents));
     if (at === 0) return false;
     const buffer = host.buffer();
-    fillMesh(data, new Float32Array(buffer, at, vertexBytes / 4));
+    fillMesh(data, new Float32Array(buffer, at, vertexBytes / 4), tangents);
     new Uint32Array(buffer, at + Math.ceil(vertexBytes / 4) * 4, data.indices.length).set(data.indices);
     host.meshCommit(m.handle);
     return true;
@@ -892,6 +1035,21 @@ class WorldRows implements RowWriter {
 /** A renderer's `occlusion` as the core's `OCCLUSION_ROLE_*` (as `coreMeshRows.ts`); anything else is `AUTO`. */
 function occlusionRole(occlusion: string): number {
   return occlusion === "occluder" ? OCCLUSION_ROLE_OCCLUDER : occlusion === "occludee" ? OCCLUSION_ROLE_OCCLUDEE : occlusion === "none" ? OCCLUSION_ROLE_NONE : OCCLUSION_ROLE_AUTO;
+}
+
+/**
+ * Task D8b″: whether every surface of a cluster mesh (`surfaces` of them, a cluster names one by its slot) has a bin
+ * in `run`: a material row that is opaque or cutout (`render-core`'s `clusters::plan`: a cluster of any other surface
+ * would not be drawn at all).
+ */
+function binned(run: MaterialRun, surfaces: number): boolean {
+  const states = run.states;
+  if (surfaces > states.length) return false;
+  for (let j = 0; j < states.length; j++) {
+    const kind = states[j]!.kind;
+    if (kind !== MATERIAL_SURFACE_OPAQUE && kind !== MATERIAL_SURFACE_CUTOUT) return false;
+  }
+  return true;
 }
 
 /** The alpha texture transform of a row with no alpha texture: scale 1, offset 0. */

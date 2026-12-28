@@ -5,14 +5,19 @@
 
 #![allow(dead_code)]
 
-use crate::clusters_host::Model;
+use crate::clusters_host::{Model, PAGES, PAGE_BYTES};
 use crate::gbuffer_host::common;
 use crate::kinds_host::Scene;
 use render_abi::tables::{cluster_model_flags, cluster_page_flags, pass_flags};
 use render_abi::{
     drawable_flags, ClusterModel, ClusterPage, Drawable, Mesh, Pass as PassRow, View,
 };
-use render_core::passes::kinds::Kinds;
+use render_core::passes::kinds::{BuiltIn, Kinds};
+
+/// Page `page`'s bytes: each byte its place in the page, plus the page.
+pub fn page_bytes(page: usize) -> Vec<u8> {
+    (0..PAGE_BYTES).map(|at| (at + page) as u8).collect()
+}
 use render_core::Status;
 use render_null::DrawLog;
 
@@ -26,9 +31,12 @@ pub const AT: [f32; 3] = [0.0, 0.0, 3.0];
 /// The scene and the rows the clusters were written to.
 pub struct World {
     pub scene: Scene,
-    /// The cluster model's row and the drawable's.
+    /// The cluster model's row, its records' token in the store (0: not handed), and the drawable's row.
     pub model: usize,
+    pub token: u32,
     pub drawable: usize,
+    /// The model's page rows, by page: the coarse level's, then the fine level's.
+    pub pages: [usize; 2],
     /// Whether the geometry pass is flagged `CLUSTERS` in the frames to come.
     pub clusters: bool,
 }
@@ -46,7 +54,26 @@ fn world_at(at: [f32; 3]) -> [f32; 16] {
 impl World {
     /// The scene's first frame ended with `kinds`, then the cluster rows written in its second, which is left
     /// begun: [`World::end`] plans and draws it.
-    pub fn new<K: Kinds>(kinds: &mut K) -> World {
+    pub fn new(kinds: &mut BuiltIn) -> World {
+        let mut world = World::bare(kinds);
+        world.hand(kinds);
+        world
+    }
+
+    /// The model's records and both its pages to the kinds' store, as the boundary's calls hand them, and the
+    /// records' token in the model row.
+    pub fn hand(&mut self, kinds: &mut BuiltIn) {
+        let store = render_core::clusters::store_of(kinds);
+        let block = Model::two_levels(1).block(&PAGES);
+        self.token = store.records(self.model, &block).expect("the records");
+        for page in 0..PAGES.len() {
+            store.page(self.model, page, &page_bytes(page)).expect("the page");
+        }
+        self.data(self.token);
+    }
+
+    /// [`World::new`] before the model's records are in the core: the rows alone, the model row's `data` 0.
+    pub fn bare(kinds: &mut BuiltIn) -> World {
         let mut scene = Scene::new();
         scene.host.capacities.cluster_models = 4;
         scene.host.capacities.cluster_pages = 8;
@@ -74,16 +101,16 @@ impl World {
         put!(table, ClusterModel::clusters, row, 5u32);
         put!(table, ClusterModel::pages, row, 2u32);
         put!(table, ClusterModel::surfaces, row, 1u16);
-        // the model's records are in the core (no test here reads them: the null device runs no kernel)
-        put!(table, ClusterModel::data, row, 1u32);
         // the coarse level's page (pinned) and the fine level's
         let table = ClusterPage::DESC.id;
+        let mut pages = [0usize; 2];
         for (index, (first_group, group_count, level, pinned)) in
             [(2u32, 1u16, 1u8, true), (0, 2, 0, false)].into_iter().enumerate()
         {
             let page = render_core::scene::try_alloc(&mut core.scene, table);
             assert_ne!(page, 0, "no cluster page row");
             let page = common::row(page);
+            pages[index] = page;
             let mut flags = cluster_page_flags::LIVE | cluster_page_flags::RESIDENT;
             if pinned {
                 flags |= cluster_page_flags::PINNED;
@@ -105,7 +132,9 @@ impl World {
         let mut world = World {
             scene,
             model: row,
+            token: 0,
             drawable: common::row(drawable),
+            pages,
             clusters: true,
         };
         world.flags(drawable_flags::VISIBLE | drawable_flags::CLUSTERED | drawable_flags::OCCLUDABLE);
@@ -139,6 +168,16 @@ impl World {
             common::all_groups(),
             log_rows,
         );
+    }
+
+    /// Page `page`'s `wanted` and `drawn`: the core's columns of its row.
+    pub fn page_frames(&mut self, page: usize) -> [u32; 2] {
+        let core = &mut self.scene.host.core;
+        let (table, row) = (ClusterPage::DESC.id, self.pages[page]);
+        [
+            common::read(core, table, ClusterPage::wanted.index(), row),
+            common::read(core, table, ClusterPage::drawn.index(), row),
+        ]
     }
 
     fn flag_pass(&mut self) {

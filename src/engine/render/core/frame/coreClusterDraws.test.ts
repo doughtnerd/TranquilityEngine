@@ -1,0 +1,282 @@
+// Task D8b″: a World's cluster meshes on the core frame (ADR 0834), through what the engine runs: a `CoreSurface` over
+// the core's null-device build with the engine's parts, and the null device's draw log (`diagnostics().draws`). A model
+// mesh with a cluster mesh (`ModelLods.clusters`, made here by the cluster builder) is drawn in the geometry pass by
+// its bins' indirect draws (logged with no count: the arguments are the GPU's) and not by its plain mesh; the renderers
+// `worldRows.ts` leaves plain (one that refuses decals, one in an `LODGroup`) draw the plain mesh.
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { parseGraphics } from "../../../core/graphics";
+import { World } from "../../../core/World";
+import { Assets, Engine, GameObject, SceneManager } from "../../../index";
+import { buildClusterMesh } from "../../../models/clusters/index";
+import type { ClusterMesh } from "../../../models/clusters/types";
+import type { LodSource } from "../../../models/lod/generate";
+import type { ModelMesh } from "../../../scene/models";
+import { steadyAllocations } from "../../../tests/allocationProfile";
+import { Camera } from "../../camera";
+import { Graphics } from "../../Graphics";
+import { LODGroup, MeshRenderer } from "../../meshRenderer";
+import { PASS_NAME_GEOMETRY } from "../abi";
+import type { CoreDraw } from "../DrawLog";
+import { CoreSurface } from "./CoreSurface";
+import { registerMaterialFeatures } from "./materialResolvers";
+import "./parts";
+
+const injected = vi.hoisted(() => new Map<string, readonly unknown[]>());
+
+vi.mock("../../../scene/models", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../../../scene/models")>();
+  return { ...original, meshesIfLoaded: (ref: string) => (injected.get(ref) as readonly ModelMesh[] | undefined) ?? original.meshesIfLoaded(ref) };
+});
+
+/** An n × n quad grid over [-1, 1]² with a height that waves, so its levels simplify with an error. */
+function bumpy(n: number): LodSource {
+  const side = n + 1;
+  const positions = new Float32Array(side * side * 3), normals = new Float32Array(side * side * 3), uvs = new Float32Array(side * side * 2);
+  for (let z = 0; z < side; z++) {
+    for (let x = 0; x < side; x++) {
+      const v = z * side + x;
+      positions.set([(x / n) * 2 - 1, 0.05 * Math.sin(x * 0.7) * Math.cos(z * 0.9), (z / n) * 2 - 1], v * 3);
+      normals.set([0, 1, 0], v * 3);
+      uvs.set([x / n, z / n], v * 2);
+    }
+  }
+  const indices = new Uint32Array(n * n * 6);
+  for (let z = 0, at = 0; z < n; z++) {
+    for (let x = 0; x < n; x++) {
+      const a = z * side + x, b = a + 1, c = a + side, d = c + 1;
+      indices.set([a, c, b, b, c, d], at);
+      at += 6;
+    }
+  }
+  return { streams: { positions, normals, uvs, uvs2: null, colors: null, tangents: null, joints: null, weights: null, influences: 0, morphs: [] }, indices, groups: [] };
+}
+
+let built: { source: LodSource; mesh: ClusterMesh } | null = null;
+
+/** The grid's index count: what a plain draw of it draws. */
+let INDICES = 0;
+
+/**
+ * The geometry pass's indirect draws of one bin: the bin for what the early cull kept, in the pass's first pass, and
+ * the bin again for what the late cull uncovered behind the frame before's depth, in its second.
+ */
+const BIN = 2;
+
+/** `grid.glb`: the grid as one model mesh, with the cluster mesh the builder makes of it. */
+async function injectGrid(): Promise<void> {
+  let made = built;
+  if (made === null) {
+    const source = bumpy(48);
+    const mesh = await buildClusterMesh(source, { maxError: 0, attributes: true, minTriangles: 0 });
+    if (mesh === null) throw new Error("the cluster builder made no mesh of the grid");
+    made = built = { source, mesh };
+  }
+  const { meshesIfLoaded } = await vi.importActual<typeof import("../../../scene/models")>("../../../scene/models");
+  const sphere = meshesIfLoaded("builtin:sphere")![0]!;
+  const { positions, normals, uvs } = made.source.streams;
+  const grid = { ...sphere, name: "grid", data: { ...sphere.data, positions, normals, uvs, indices: made.source.indices, groups: [] } } as ModelMesh & { lods?: unknown };
+  grid.lods = {
+    levels: [{ mesh: grid, error: 0, drawError: 0, triangles: made.source.indices.length / 3 }],
+    occluder: null,
+    bounds: [-1, -0.05, -1, 1, 0.05, 1],
+    pixelError: 1,
+    clusters: { key: "test", mesh: made.mesh },
+  };
+  injected.set("grid.glb", [grid]);
+  INDICES = made.source.indices.length;
+}
+
+function fakeDom(): HTMLElement {
+  const canvas = { style: {}, tabIndex: 0, width: 800, height: 450, clientWidth: 800, clientHeight: 450, remove() {} };
+  vi.stubGlobal("document", { createElement: () => canvas });
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe(): void {}
+      disconnect(): void {}
+    },
+  );
+  return { clientWidth: 800, clientHeight: 450, appendChild() {} } as unknown as HTMLElement;
+}
+
+const tick = (): Promise<void> => new Promise((done) => setTimeout(done, 0));
+const defaults = parseGraphics(undefined).graphics;
+let surface: CoreSurface | null = null;
+let tier = "";
+let warn: ReturnType<typeof vi.spyOn> | null = null;
+
+beforeEach(async () => {
+  warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  tier = Graphics.quality;
+  Assets.clearSources();
+  Assets.addSource(Assets.fromObject({ "s.json": { format: "myco.scene@1", nodes: [] } }));
+  await Engine.create({ headless: true });
+  await injectGrid();
+});
+
+afterEach(() => {
+  surface?.dispose();
+  surface = null;
+  injected.clear();
+  Graphics._configure(defaults);
+  Graphics._apply(tier);
+  Assets.clearSources();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+async function frame(s: CoreSurface, world: World): Promise<CoreDraw[]> {
+  world.advanceClock(1 / 60);
+  s.sync(world);
+  s.render(world);
+  await tick();
+  return [...((s.diagnostics().draws ?? []) as readonly CoreDraw[])];
+}
+
+async function start(w: World): Promise<CoreSurface> {
+  const s = (surface = new CoreSurface(fakeDom(), w.settings, "runtime", { device: "null" }));
+  expect(await s.started).toBe(true);
+  return s;
+}
+
+/** A fresh World: a camera at z −4 looking along +Z at the origin, and a cube beside it (a mesh no cluster draws). */
+async function world(): Promise<World> {
+  await SceneManager.load("s.json");
+  const w = World.require();
+  const camera = GameObject.create("camera");
+  camera.transform!.position.set(0, 1, -4);
+  camera.transform!.eulerAngles = [0.2, 0, 0];
+  camera.addBehavior(Camera, { projection: "perspective", fieldOfView: 60, near: 0.1, far: 200 } as never);
+  const cube = GameObject.create("cube");
+  cube.transform!.position.set(1.5, 0, 0);
+  cube.transform!.scale.set(0.5, 0.5, 0.5);
+  cube.addBehavior(MeshRenderer, { mesh: "builtin:cube", castShadows: false } as never);
+  return w;
+}
+
+/** The built-in cube's draws: one a face group. */
+const CUBE = 6;
+
+/** The geometry pass's draws of a frame: the grid's plain draws, the bins' indirect draws, and the others. */
+function geometry(draws: readonly CoreDraw[]): { plain: number; bins: number; others: number } {
+  let plain = 0, bins = 0, others = 0;
+  for (const d of draws) {
+    if (d.passName !== PASS_NAME_GEOMETRY) continue;
+    if (d.indexed && d.count === INDICES) plain++;
+    else if (!d.indexed && d.count === 0) bins++;
+    else others++;
+  }
+  return { plain, bins, others };
+}
+
+/** Frames until the geometry pass draws (the pipelines are ready from the second frame: the null device's rule), then `more` frames; the last one's draws. */
+async function settled(s: CoreSurface, w: World, more = 3): Promise<{ plain: number; bins: number; others: number }> {
+  let last = { plain: 0, bins: 0, others: 0 };
+  for (let i = 0; i < 8; i++) {
+    last = geometry(await frame(s, w));
+    if (last.plain + last.bins + last.others > 0) break;
+  }
+  for (let i = 0; i < more; i++) last = geometry(await frame(s, w));
+  return last;
+}
+
+describe("cluster meshes on the core frame (task D8b″)", () => {
+  it("draws a model mesh with a cluster mesh by its bin's indirect draw, not by its plain mesh, and the cube beside it as before", async () => {
+    const w = await world();
+    GameObject.create("grid").addBehavior(MeshRenderer, { mesh: "grid.glb", castShadows: false } as never);
+    const s = await start(w);
+    const drawn = await settled(s, w);
+    // one surface, one material row: one bin, drawn once a phase in the camera's pass
+    expect(drawn).toEqual({ plain: 0, bins: BIN, others: CUBE });
+    // nothing was refused on the way (`clusterRows.ts` says a refusal once)
+    expect(warn!.mock.calls.filter((call: unknown[]) => String(call[0]).includes("did not reach the render core"))).toEqual([]);
+  });
+
+  it("draws the plain mesh again once its renderer refuses decals, and its clusters again when it takes them", async () => {
+    const w = await world();
+    const renderer = GameObject.create("grid").addBehavior(MeshRenderer, { mesh: "grid.glb", castShadows: false } as never);
+    const s = await start(w);
+    expect(await settled(s, w)).toEqual({ plain: 0, bins: BIN, others: CUBE });
+    renderer.receiveDecals = false;
+    let last = { plain: 0, bins: 0, others: 0 };
+    for (let i = 0; i < 3; i++) last = geometry(await frame(s, w));
+    expect(last).toEqual({ plain: 1, bins: 0, others: CUBE });
+    // and by its clusters again when it takes decals again: the model's rows, records and pages are made anew
+    renderer.receiveDecals = true;
+    for (let i = 0; i < 3; i++) last = geometry(await frame(s, w));
+    expect(last).toEqual({ plain: 0, bins: BIN, others: CUBE });
+  });
+
+  it("draws every plain mesh while Graphics.clusters is off, and by clusters again once it is on", async () => {
+    const w = await world();
+    GameObject.create("grid").addBehavior(MeshRenderer, { mesh: "grid.glb", castShadows: false } as never);
+    const s = await start(w);
+    expect(await settled(s, w)).toEqual({ plain: 0, bins: BIN, others: CUBE });
+    Graphics.clusters = false;
+    try {
+      expect(await settled(s, w)).toEqual({ plain: 1, bins: 0, others: CUBE });
+    } finally {
+      Graphics.clusters = true;
+    }
+    expect(await settled(s, w)).toEqual({ plain: 0, bins: BIN, others: CUBE });
+  });
+
+  it("says once, by the material's name, that vertex code moves nothing where the mesh draws by clusters, and nothing of fragment code", async () => {
+    const layer = (owner: string, slot: "vertex.position" | "albedoBlock", wgsl: string): (() => void) =>
+      registerMaterialFeatures({ name: owner, plugin: { owner, slots: [{ slot, wgsl }] }, claims: (source) => source.kind === "surface" });
+    const told = (): string[] => warn!.mock.calls.map((call: unknown[]) => String(call[0])).filter((line: string) => line.includes("has vertex code"));
+    const removers = [layer("tinted", "albedoBlock", "surface.albedo *= 0.5;")];
+    try {
+      const w = await world();
+      GameObject.create("grid").addBehavior(MeshRenderer, { mesh: "grid.glb", castShadows: false } as never);
+      GameObject.create("grid again").addBehavior(MeshRenderer, { mesh: "grid.glb", castShadows: false } as never);
+      const s = await start(w);
+      expect((await settled(s, w)).bins).toBe(BIN);
+      expect(told()).toEqual([]);
+      // a plugin registered later turns its code on in the rows already made
+      removers.push(layer("swaying", "vertex.position", "vertex.pos_local.x += 0.125;"));
+      expect((await settled(s, w)).bins).toBe(BIN);
+      expect(told()).toHaveLength(1);
+      expect(told()[0]).toMatch(/^\[myco\] the material "[^"]+" of grid\.glb has vertex code, which moves nothing where its mesh draws by clusters/);
+    } finally {
+      for (const remove of removers) remove();
+    }
+  });
+
+  it("draws a renderer that refuses decals by its plain mesh beside one that draws by clusters", async () => {
+    const w = await world();
+    GameObject.create("grid").addBehavior(MeshRenderer, { mesh: "grid.glb", castShadows: false } as never);
+    const plain = GameObject.create("plain grid");
+    plain.transform!.position.set(-2.5, 0, 0);
+    plain.addBehavior(MeshRenderer, { mesh: "grid.glb", castShadows: false, receiveDecals: false } as never);
+    const s = await start(w);
+    expect(await settled(s, w)).toEqual({ plain: 1, bins: BIN, others: CUBE });
+  });
+
+  it("allocates nothing in a steady frame of a World drawn by clusters (the cluster rows, the World's rows, the views')", async () => {
+    const w = await world();
+    GameObject.create("grid").addBehavior(MeshRenderer, { mesh: "grid.glb", castShadows: false } as never);
+    const s = await start(w);
+    expect(await settled(s, w)).toEqual({ plain: 0, bins: BIN, others: CUBE });
+    const steady = (): void => {
+      w.advanceClock(1 / 60);
+      s.sync(w);
+      s.render(w);
+    };
+    // `WorldRows.sync` is left out: once V8 inlines `LodRows.sync` into it, the function context that method makes on
+    // every call (it holds an arrow function that captures `this`) is charged to `worldRows.ts:sync`. That is about 40
+    // bytes a frame of `lodRows.ts`, which this test is not about; `sync` reads nothing of the clusters.
+    const sampled = await steadyAllocations(/frame[\\/](clusterRows|clusterRecords|worldRows|viewRows)/, steady, { tries: 40 });
+    expect(sampled).toEqual([]);
+  }, 120_000);
+
+  it("draws a renderer in an LODGroup by its plain mesh", async () => {
+    const w = await world();
+    const node = GameObject.create("group");
+    node.addBehavior(LODGroup, { levels: [0.0001], size: 2, fade: "none" } as never);
+    GameObject.create("group mesh", { parent: node }).addBehavior(MeshRenderer, { mesh: "grid.glb", castShadows: false } as never);
+    const s = await start(w);
+    expect(await settled(s, w)).toEqual({ plain: 1, bins: 0, others: CUBE });
+  });
+});

@@ -30,7 +30,7 @@ use core::fmt::Write;
 
 use crate::compose::{Composed, LineRun};
 use crate::context::{
-    Context, AREA, COAT, ENV, GBUFFER, LIGHT, PIXEL, SURFACE, TOTALS, TRANSLUCENCY, VERTEX,
+    writes_own_varying, Context, OWN_LANES, AREA, COAT, ENV, GBUFFER, LIGHT, PIXEL, SURFACE, TOTALS, TRANSLUCENCY, VERTEX,
 };
 use crate::layout::is_identifier;
 use crate::slots::{slot, SlotHalf, SLOT_MARKER};
@@ -209,6 +209,12 @@ pub enum FillError {
         slot: String,
         name: String,
     },
+    /// Two owners' vertex code writes one own varying (`own0`, `own1`): the later would take the earlier's value.
+    OwnVaryingTwice {
+        first: String,
+        second: String,
+        name: &'static str,
+    },
 }
 
 impl core::fmt::Display for FillError {
@@ -227,6 +233,9 @@ impl core::fmt::Display for FillError {
             ),
             FillError::UnlistedRead { owner, slot, name } => {
                 write!(f, "{owner} in `{slot}`: reads `{name}` without listing it in `reads`")
+            }
+            FillError::OwnVaryingTwice { first, second, name } => {
+                write!(f, "{first} and {second} both write `vertex.{name}`, which has one writer")
             }
         }
     }
@@ -280,7 +289,7 @@ impl Lines {
     }
 }
 
-/// Checks `contributions` against the rules (slots, owners, reads), whatever the template.
+/// Checks `contributions` against the rules (slots, owners, reads, one writer an own varying), whatever the template.
 pub fn check_contributions(contributions: &[Contribution<'_>]) -> Result<(), FillError> {
     for (i, c) in contributions.iter().enumerate() {
         let Some(rule) = rule(c.slot) else {
@@ -325,7 +334,35 @@ pub fn check_contributions(contributions: &[Contribution<'_>]) -> Result<(), Fil
             }
         }
     }
+    for (lane, name) in OWN_LANES.into_iter().enumerate() {
+        let mut writers = contributions
+            .iter()
+            .filter(|c| in_vertex_half(c.slot) && writes_own_varying(c.wgsl, lane))
+            .map(|c| c.owner);
+        let Some(first) = writers.next() else {
+            continue;
+        };
+        if let Some(second) = writers.find(|owner| *owner != first) {
+            return Err(FillError::OwnVaryingTwice {
+                first: String::from(first),
+                second: String::from(second),
+                name,
+            });
+        }
+    }
     Ok(())
+}
+
+/// Whether `slot`'s code runs in the vertex stage: its function takes the vertex context. (`vertex.definitions` is
+/// module-scope text, which the surface slots read too.)
+pub(crate) fn in_vertex(slot: &str) -> bool {
+    rule(slot).is_some_and(|r| r.contexts.iter().any(|ctx| ctx.name == VERTEX.name))
+}
+
+/// Whether `slot`'s text may write the vertex context: a vertex slot's, or the vertex half's module-scope text
+/// (a helper the slot's code calls).
+fn in_vertex_half(slot: &str) -> bool {
+    slot == "vertex.definitions" || in_vertex(slot)
 }
 
 /// `composed` with `contributions` placed (the module notes). `contributions` must have passed

@@ -7,7 +7,9 @@
  * changes, by ids this writer hands out: {@link Occluders.occluder} gives an owner (a renderer) its occluder's id,
  * which the caller writes in the owner's drawable row (`Drawable.occluder`, one row a renderer: the core rasterises a
  * row's occluder once for each row that names it), and {@link Occluders.release} gives it back. A geometry is declared
- * once a core, by identity (`occluderGeometry` keeps one object a mesh), whatever renderers use it. The declarations
+ * once a core, by identity (`occluderGeometry` keeps one object a mesh), whatever renderers use it, and given back once
+ * no occluder the core holds names it: declared again with no triangles, which frees its room there, its id handed to
+ * the next. So Worlds that stream proxies in and out hold what is loaded, not what ever was. The declarations
  * wait in a queue until {@link Occluders.flush}, after `beginFrame` and before `plan`, copies each record and its
  * arrays into the frame arena (`arena_ptr`; {@link Occluders.prepare} asks the frame for the room) and calls
  * `occlusion_geometry` / `occlusion_occluder`, which copy them into the stage's store. An occluder declared in a
@@ -68,6 +70,8 @@ const MAX_BUDGET = 200_000;
 const BLOCK_WORDS = 6;
 const NO_WORDS = new Uint32Array(0);
 const NO_GEOMETRIES: readonly OccluderGeometrySource[] = [];
+/** What a geometry given back is declared as: no triangles, no room. */
+const NO_TRIANGLES: OccluderGeometrySource = { positions: new Float32Array(0), indices: new Uint32Array(0), errors: new Float32Array(0), neighbors: new Uint32Array(0), diagonal: 0 };
 
 /** The tier's occlusion fields into the frame's settings, as the layout has them. */
 export function occlusionTier(tier: OcclusionTierInput, out: OcclusionTierFields): void {
@@ -80,6 +84,8 @@ export function occlusionTier(tier: OcclusionTierInput, out: OcclusionTierFields
 interface Declared {
   /** The geometries, by identity: numbered for the core as the occluder is declared (a new core numbers them anew). */
   geometries: readonly OccluderGeometrySource[];
+  /** The geometries the core's occluder names: `geometries` once declared, the list before while a change waits. */
+  held: readonly OccluderGeometrySource[];
   readonly local: Float32Array;
   opaque: boolean;
   /** It was queued at least once (a new declaration is never "the same as before"). */
@@ -95,11 +101,20 @@ interface Declared {
 /** Called by {@link Occluders.flush} for an owner whose occluder the core holds from this frame on, with its id. */
 export type OccluderDeclared = (owner: object, id: number) => void;
 
+/** A geometry numbered for this core: its id, and how many times the occluders the core holds name it. */
+interface Numbered {
+  readonly id: number;
+  uses: number;
+}
+
 /** See the file's header. */
 export class Occluders {
-  /** Geometry ids by geometry, this core's; and the next id. */
-  private geometryIds = new WeakMap<OccluderGeometrySource, number>();
+  /** The geometries numbered for this core, the ids given back, and the next new id. */
+  private numbered = new WeakMap<OccluderGeometrySource, Numbered>();
+  private readonly freeGeometries: number[] = [];
   private nextGeometry = 1;
+  /** Numbered geometries that no occluder the core holds may name: new ones, and those let go. Looked at by each flush. */
+  private readonly unnamed: OccluderGeometrySource[] = [];
   /** Occluder ids by owner, each id's declaration, the ids given back, and the next new id. */
   private ids = new WeakMap<object, number>();
   private readonly declared: (Declared | undefined)[] = [];
@@ -146,7 +161,7 @@ export class Occluders {
       this.ids.set(owner, id);
     }
     let d = this.declared[id];
-    if (!d) d = this.declared[id] = { geometries: NO_GEOMETRIES, local: new Float32Array(6), opaque: false, made: false, live: false, owner, told: null };
+    if (!d) d = this.declared[id] = { geometries: NO_GEOMETRIES, held: NO_GEOMETRIES, local: new Float32Array(6), opaque: false, made: false, live: false, owner, told: null };
     d.owner = owner;
     d.told = declared ?? null;
     let same = d.made && d.opaque === opaque && d.geometries.length === geometries.length;
@@ -192,7 +207,8 @@ export class Occluders {
    * occluder is declared again, its geometries numbered anew, at the next {@link flush}.
    */
   reset(): void {
-    this.geometryIds = new WeakMap();
+    this.numbered = new WeakMap();
+    this.freeGeometries.length = this.unnamed.length = 0;
     this.nextGeometry = 1;
     this.pendingGeometries.length = this.pendingIds.length = this.pendingOccluders.length = 0;
     this.queued.length = 0;
@@ -200,20 +216,22 @@ export class Occluders {
     for (let id = 1; id < this.declared.length; id++) {
       const d = this.declared[id];
       if (!d?.made) continue;
+      d.held = NO_GEOMETRIES;
       d.live = false;
       this.queue(id);
     }
   }
 
-  /** Whether declarations wait for {@link flush}. */
+  /** Whether declarations (a geometry given back among them) wait for {@link flush}. */
   get pending(): boolean {
-    return this.pendingIds.length + this.pendingOccluders.length > 0;
+    return this.pendingIds.length + this.pendingOccluders.length + this.unnamed.length > 0;
   }
 
   /** Arena bytes the largest declaration waiting needs: what {@link prepare} asks the frame for. */
   get bytes(): number {
     this.number();
-    let most = 0;
+    // an occluder declared again may let a geometry go, which is a record of its own
+    let most = this.pending ? OCCLUDER_GEOMETRY.stride : 0;
     for (let k = 0; k < this.pendingGeometries.length; k++) most = Math.max(most, geometryBytes(this.pendingGeometries[k]!));
     for (let k = 0; k < this.pendingOccluders.length; k++) most = Math.max(most, OCCLUDER.stride + 4 * this.declared[this.pendingOccluders[k]!]!.geometries.length);
     return most;
@@ -256,6 +274,7 @@ export class Occluders {
       if (this.waitsOn(d) || OCCLUDER.stride + 4 * d.geometries.length > room || !this.declareOccluder(host, id, d)) this.pendingOccluders[kept++] = id;
       else {
         this.queued[id] = false;
+        this.hold(d);
         if (!d.live) {
           d.live = true;
           const told = d.told ?? declared;
@@ -264,6 +283,7 @@ export class Occluders {
       }
     }
     this.pendingOccluders.length = kept;
+    if (this.unnamed.length > 0 && room >= OCCLUDER_GEOMETRY.stride) this.freeUnnamed(host);
     return !this.pending;
   }
 
@@ -328,14 +348,56 @@ export class Occluders {
 
   /** Geometry `g`'s id, numbered and queued on its first use with this core. */
   private geometryId(g: OccluderGeometrySource): number {
-    let id = this.geometryIds.get(g);
-    if (id === undefined) {
-      id = this.nextGeometry++;
-      this.geometryIds.set(g, id);
+    let n = this.numbered.get(g);
+    if (n === undefined) {
+      n = { id: this.freeGeometries.pop() ?? this.nextGeometry++, uses: 0 };
+      this.numbered.set(g, n);
       this.pendingGeometries.push(g);
-      this.pendingIds.push(id);
+      this.pendingIds.push(n.id);
+      this.unnamed.push(g);
     }
-    return id;
+    return n.id;
+  }
+
+  /** The core's occluder names `d`'s geometries from now on, and no longer the ones it named before. */
+  private hold(d: Declared): void {
+    for (let k = 0; k < d.geometries.length; k++) this.numbered.get(d.geometries[k]!)!.uses++;
+    for (let k = 0; k < d.held.length; k++) {
+      const g = d.held[k]!;
+      if (--this.numbered.get(g)!.uses === 0 && !this.unnamed.includes(g)) this.unnamed.push(g);
+    }
+    d.held = d.geometries;
+  }
+
+  /**
+   * Gives back each geometry no occluder names, neither one the core holds nor one waiting. Its id is used again only
+   * from here on, when nothing in the core names it any more.
+   */
+  private freeUnnamed(host: CoreHost): void {
+    let kept = 0;
+    for (let k = 0; k < this.unnamed.length; k++) {
+      const g = this.unnamed[k]!, n = this.numbered.get(g)!;
+      if (n.uses > 0) continue;
+      const waiting = this.pendingGeometries.indexOf(g);
+      if (this.awaited(g) || (waiting < 0 && !declareGeometry(host, n.id, NO_TRIANGLES))) {
+        this.unnamed[kept++] = g;
+        continue;
+      }
+      if (waiting >= 0) {
+        // never declared: nothing to free
+        this.pendingGeometries.splice(waiting, 1);
+        this.pendingIds.splice(waiting, 1);
+      }
+      this.numbered.delete(g);
+      this.freeGeometries.push(n.id);
+    }
+    this.unnamed.length = kept;
+  }
+
+  /** Whether an occluder still waiting names geometry `g`. */
+  private awaited(g: OccluderGeometrySource): boolean {
+    for (let k = 0; k < this.pendingOccluders.length; k++) if (this.declared[this.pendingOccluders[k]!]!.geometries.includes(g)) return true;
+    return false;
   }
 
   /** Numbers, for this core, every geometry a waiting occluder names (one not numbered yet waits to be declared). */

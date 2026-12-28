@@ -72,7 +72,7 @@ export class LodRows {
     }
     const has = world._componentsOfType(LODGroup).length > 0;
     if (!has && !this.held) return;
-    const membership = (this.membership ??= new VisibilityMembership(world, (index) => this.indexReset(index)));
+    const membership = this.membership ?? this.join(world);
     membership.gather();
     this.held = has;
     if (membership.rebuilds !== this.rebuilds) {
@@ -92,7 +92,7 @@ export class LodRows {
     capacities.lodGroups = Math.max(capacities.lodGroups ?? 0, groups);
     this.writer.reserve(this.host, groups);
     this.writer.request(this.host);
-    this.writer.frame(settings, Graphics.tier, settings.time);
+    this.writer.frame(settings, Graphics.tier); // (`settings.time` is the frame's clock already)
   }
 
   /** Between `frame_begin` and `plan`: rows made for groups that have none, and each row whose input changed written. */
@@ -205,6 +205,14 @@ export class LodRows {
   }
 
   /** The membership handed `index` to a new group or freed it: its row goes back, and the next reconcile takes a new one. */
+  /**
+   * The World's membership, made once. Apart from `sync` on purpose: a closure written inside `sync` is made anew each
+   * frame once the optimiser inlines that method, used or not.
+   */
+  private join(world: World): VisibilityMembership {
+    return (this.membership = new VisibilityMembership(world, (index) => this.indexReset(index)));
+  }
+
   private indexReset(index: number): void {
     if (index < this.indices && this.handles[index] !== 0) {
       this.writer.free(this.host, this.handles[index]!);

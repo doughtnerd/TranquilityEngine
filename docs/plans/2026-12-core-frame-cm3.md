@@ -284,6 +284,31 @@ smoke spec with a case a kind, on the page and in the worker; both browser proje
   come from the slots' result: D14's skinning needs the same, so the survey before wave 3 designs it once), **a
   material with vertex code on such a kind draws and casts as that kind without the vertex code, said once by
   the material's name**; its fragment code runs as on a mesh.
+  **Amended 2026-12-28 (FX1's report):** leaving the whole vertex code out also leaves `own0` and `own1` at 0,
+  which skin, the eye and a graph's object-space position and normal nodes read in the fragment stage: a crowd's
+  characters are the materials most likely to be skin and eyes, and in views those varyings were written before
+  (from the model's undeformed vertex). So the rule is narrower: **on such a kind a material's vertex code runs,
+  in views and in the casters alike, for the varyings it writes; the kind's own position, normal and motion win
+  in both** (the caster does what the scene pass does: the kind writes them after the slots), so a displacement
+  is not applied anywhere, surface and shadow agree, and that is what is said once by the material's name. What
+  the vertex code is shown stays the undeformed model's vertex, and the matrix it is shown is the kind's to fix
+  where that is a small change in the kind's own files (the agent's matrix); the deformed vertex is wave 3's
+  seam.
+- **R133. Clusters' shadows in the cascades are a task of their own in wave 3, D8b4; until it merges a clustered
+  instance casts by its plain mesh and its LOD levels** (D8b″'s report, 2026-12-28: its part 4 was not built).
+  Babylon draws cluster casters into the sun's cascades (`babylon/clusterShadows.ts`: each cascade a shadow view of
+  the cluster cull, the error one shadow texel, one shared bin for opaque surfaces and one a cutout material, twice
+  for still and moving casters), and Unreal draws Nanite into its shadow views the same way, so the core does too.
+  What the task needs that no file has yet, settled in the survey before wave 3 and not in the task: shadow rows
+  the planner flags as holding clusters (`render-plan/src/shadows/**`); the shadow culls declared by the early kind
+  before the shadow passes (a cull set up before its buffers exist is refused today: `CreatedAfterUse`); the
+  casters' still and moving bits handed to a kind (kept cascades, R113); **room by what the frame's shadow views
+  asked for last frame, from one pool, and not a fixed share a view** (a fixed share is about 4.8 MB a view, 77 MB
+  at `VIEWS_MOST`); the level by the layer's texel (orthographic: no distance). The casters' templates also need
+  a hook after the slots, so a kind's position wins there as it does in the scene passes (R132 as amended; FX1b
+  builds it for crowds). **No warning is owed meanwhile:** the shadow is drawn, by geometry within the LOD
+  levels' error of the surface. The `clusters` cannot-draw row is gone with D8b″'s merge; `virtualShadows` names
+  the design's page raster (D8b‴, stage d3), which is where virtual maps are first drawn.
 
 **Wave 1's grants in the coordinator's files (R96), by name:** **C20:** `graph/names.rs` (the local map sizes and
 formats and their tests) and `local_shadows.rs`; nothing in `colour.rs` (no local map is read there until CM4);
@@ -322,8 +347,11 @@ C23, T1 merged and the step closed (the batch in the log). **Wave 2 runs in two 
 [its briefs](2026-12-core-frame-cm3-wave2-briefs.md)):** S0h beside D8b′, then D3′, D6, D5a, D8c′, D18′.
 **Step 1 is closed (S0h, D8b′'s first half); step 2 has D3′ part A merged and its six tasks relaunched in a cloud
 session on 2026-12-27** (the owner's computer went down with them running; the log's entry and the briefs' section
-"Step 2 relaunched in a cloud session"). **Five of the six are merged (D18′, D3′ part B, D5a, D6, D8c′; the log's
-entry); D8b″ is building. The step's GPU batch is owed on the owner's backup laptop.**
+"Step 2 relaunched in a cloud session"). **All six are merged (D18′, D3′ part B, D5a, D6, D8c′, then D8b″ on
+2026-12-28 without its shadows: R133), and the step's reviews found enough to run two fix rounds before its GPU
+batch ([the register](2026-12-core-frame-cm3-review-findings.md): FX1, FX2, FX3, FX7, FX8, FX10 merged; FX1b, FX4,
+FX6, FX11 building; FX5, FX9 and the registry's blocks queued). The step's GPU batch is owed on the owner's backup
+laptop, once, after the fix rounds.**
 
 **Wave 0, the seams.**
 - *Step 1, in parallel:* **S0a** revision 11 (about 3). **S0b** (about 8; the strongest model: one trait across wgpu

@@ -217,6 +217,23 @@ fn each_refusal_is_named_and_counted_and_keeps_nothing() {
             .bytes(),
         &["graphs/ember", "does not compose", "fragment.alpha"],
     );
+    // code that does not compose only under a name a caster defines (`TEMPLATE_*` keeps it from the scene's), in each
+    // caster: said now, and not when a shadow first asks for it; `solid` is a caster whose code reads the attributes
+    let caster_text = |template: &str, name: &str, solid: bool| {
+        let and = if solid { " && !defined(CUTOUT)" } else { "" };
+        format!("#if defined({template}) && defined({name}){and}\n#if EMBER_NOWHERE > 1\n#endif\n#endif\nvertex.pos_local.x += 0.0;")
+    };
+    let shared = ["CUTOUT", "TURN", "HASHED", "FADE", "FRAGMENT", "NORMAL", "ATTRIBUTES", "UV", "UV2", "TANGENT"];
+    for (template, own) in [("TEMPLATE_CASTER", &["CLAMP"][..]), ("TEMPLATE_LOCAL_CASTER", &["POINT", "OVER"])] {
+        for name in shared.iter().chain(own) {
+            let text = caster_text(template, name, false);
+            refuse(&mut registry, record::KIND_SHADER, shader("vertex.position", &text).bytes(), &["graphs/ember", "does not compose", "EMBER_NOWHERE"]);
+        }
+        for name in ["NORMAL", "ATTRIBUTES", "UV", "UV2", "TANGENT"] {
+            let text = caster_text(template, name, true);
+            refuse(&mut registry, record::KIND_SHADER, shader("vertex.position", &text).bytes(), &["graphs/ember", "does not compose", "EMBER_NOWHERE"]);
+        }
+    }
     // a built-in's id, a model that is none, a keyword and an owner that are no names, a plugin with no code
     refuse(&mut registry, record::KIND_SHADER, Record::shader(3, "graphs/low", "low").bytes(), &["shader 3", "built-in"]);
     refuse(&mut registry, record::KIND_SHADER, Record::shader(ID, "graphs/ember", "ember").model(40).bytes(), &["shading model 40"]);

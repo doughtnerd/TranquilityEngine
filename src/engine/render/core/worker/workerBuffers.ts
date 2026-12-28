@@ -24,6 +24,7 @@ import type { CoreHost } from "../CoreHost";
 import { HostBuffers, type ReadbackSink } from "../HostBuffers";
 import type { Upload, WorkerReadback } from "./protocol";
 import { RING, ReusedList, SparePool } from "./reuse";
+import { HandleMap } from "./workerHandles";
 
 /** A readback answered, as one `framed` carries it: one object, filled again {@link RING} frames later. */
 type Answered = { -readonly [K in keyof WorkerReadback]: WorkerReadback[K] };
@@ -45,8 +46,8 @@ export interface WorkerBufferAnswer {
 
 /** See the file's header. One a worker's core. */
 export class WorkerBuffers {
-  /** The page's buffer number → the core's handle. */
-  private readonly handles = new Map<number, number>();
+  /** The page's buffer number → the core's handle: what `workerAssets.ts` maps the rows that name a buffer by. */
+  readonly handles = new HandleMap();
   private buffers: HostBuffers | null = null;
   private host: CoreHost | null = null;
   /** The host's attach count the map is of. */
@@ -98,14 +99,17 @@ export class WorkerBuffers {
     if (spares) for (let i = 0; i < spares.length; i++) this.pool.give(spares[i]!);
   }
 
-  /** The frame's buffers, before its packet: made (once a number), written, freed, in the uploads' order. */
-  apply(host: CoreHost, uploads: readonly Upload[]): void {
-    let buffers: HostBuffers | null = null;
+  /**
+   * The frame's buffers, before its packet: made (once a number), written, freed, in the uploads' order. Called with
+   * null too (a frame that carries none): the buffers of a device since replaced are forgotten before the rows are mapped.
+   */
+  apply(host: CoreHost, uploads: readonly Upload[] | null): void {
+    const buffers = this.of(host);
+    if (!uploads) return;
     for (let i = 0; i < uploads.length; i++) {
       const u = uploads[i]!;
       if (u.kind === "buffer") {
-        buffers ??= this.of(host);
-        let handle = this.handles.get(u.buffer) ?? 0;
+        let handle = this.handles.get(u.buffer);
         if (handle === 0) {
           handle = buffers.alloc(u.size, u.usage);
           if (handle !== 0) this.handles.set(u.buffer, handle);
@@ -115,11 +119,8 @@ export class WorkerBuffers {
         if (handle !== 0) buffers.write(handle, u.offset, this.viewOf(bytes)); // refused: its writes and readbacks answer nothing
         this.ring[this.filling]!.spares.push(bytes); // back to the page, written or not
       } else if (u.kind === "bufferFree") {
-        buffers ??= this.of(host);
-        const handle = this.handles.get(u.buffer);
-        if (handle === undefined) continue;
-        this.handles.delete(u.buffer);
-        buffers.free(handle);
+        const handle = this.handles.take(u.buffer);
+        if (handle !== 0) buffers.free(handle);
       }
     }
   }
@@ -138,7 +139,7 @@ export class WorkerBuffers {
         const u = uploads[i]!;
         if (u.kind !== "readback") continue;
         const handle = this.handles.get(u.buffer);
-        if (handle !== undefined) buffers.request(handle, u.offset, u.size, u.channel);
+        if (handle !== 0) buffers.request(handle, u.offset, u.size, u.channel);
       }
     }
     return this.close();

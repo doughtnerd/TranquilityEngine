@@ -1,12 +1,13 @@
 // The scene reference's projections (task H6) against the views Babylon's generators make for the seeded cases the
-// core's own plan is pinned to (`native/render/testdata/shadows/vectors.txt`, render-plan's `tests/shadow_plan.rs`:
-// no tolerance there): each projection kind, the orthographic cascade, the perspective spot map and the cube face,
-// to the bit; and the cascade cache's placement.
+// core's own plan is pinned to (`native/render/testdata/shadows/vectors.txt`, render-plan's `tests/shadow_plan.rs`):
+// the perspective spot map and the cube face to the bit; the orthographic cascade within the differences the core
+// states (render-plan's `tests/babylon_tie/mod.rs`, whose bounds these are: the ball from the lens and the splits, S4,
+// and the room at both ends of the depth range, S3); and the cascade cache's placement.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { CascadePlacement, bigEnough, boxInPlanes, cameraCorners, cascade, cascadeNormalBias, casterBox, fitDirectionalShadow, kernelTexels, lightDirection, plainView, pointFace, shadowMaxZ, splits, spotView, LOCAL_SHADOW_NEAR } from "./views.mjs";
+import { CascadePlacement, bigEnough, boxInPlanes, cascade, cascadeNormalBias, casterBox, fitDirectionalShadow, kernelTexels, lightDirection, plainView, pointFace, shadowMaxZ, splits, spotView, LOCAL_SHADOW_NEAR } from "./views.mjs";
 import { transformCoordinates, worldMatrix } from "./matrix.mjs";
 
 const VECTORS = readFileSync(fileURLToPath(new URL("../../../native/render/testdata/shadows/vectors.txt", import.meta.url)), "utf8");
@@ -29,7 +30,28 @@ const same = (got, want, what) => {
   for (let i = 0; i < 16; i++) assert.equal(got[i], want[i], `${what}: element ${i} is ${got[i]}, Babylon's ${want[i]}`);
 };
 
-test("each cascade is Babylon's cascaded generator's, to the bit (orthographic projection)", () => {
+/** An orthographic light view's box: along each of the light's axes, that axis and the box's two ends in metres. */
+const ends = (m) => [0, 1, 2].map((a) => {
+  const row = [m[a], m[4 + a], m[8 + a]], s = Math.hypot(...row);
+  return { axis: row.map((v) => v / s), lo: ((a < 2 ? -1 : 0) - m[12 + a]) / s, hi: (1 - m[12 + a]) / s };
+});
+
+/** Asserts that cascade `got` is Babylon's `want` within the stated differences (`off_babylon` of `babylon_tie/mod.rs`). */
+function nearBabylon(got, want, far, size, what) {
+  const g = ends(got), w = ends(want);
+  const wide = (e) => (e.hi - e.lo) / 2, middle = (e) => (e.hi + e.lo) / 2;
+  const radius = wide(w[0]) / 1.1, error = 0.002 * far, fit = 1.1 * (1 / 16 + 0.002 * radius), texel = (2 * wide(w[0])) / size;
+  for (let a = 0; a < 3; a++) for (let k = 0; k < 3; k++) assert.ok(Math.abs(g[a].axis[k] - w[a].axis[k]) <= 1e-6, `${what}: axis ${a}`);
+  for (let a = 0; a < 2; a++) {
+    assert.ok(Math.abs(wide(g[a]) - wide(w[a])) <= fit, `${what}: half-width ${wide(g[a])}, Babylon's ${wide(w[a])}`);
+    assert.ok(Math.abs(middle(g[a]) - middle(w[a])) <= error + texel, `${what}: middle ${middle(g[a])}, Babylon's ${middle(w[a])}`);
+  }
+  for (const out of [w[2].lo - g[2].lo, g[2].hi - w[2].hi]) {
+    assert.ok(out >= -(error + fit) && out <= 0.1 * radius + error + fit, `${what}: the depth range ends ${out} m past Babylon's, radius ${radius}`);
+  }
+}
+
+test("each cascade is Babylon's cascaded generator's within the stated differences (orthographic projection)", () => {
   let cases = 0;
   for (let i = 0; i < lines.length; i++) {
     if (!lines[i].startsWith("cascade_case")) continue;
@@ -43,14 +65,11 @@ test("each cascade is Babylon's cascaded generator's, to the bit (orthographic p
     const dir = sun.slice(0, 3).map(bits);
     const size = 2 ** Number(sun[3]), count = Number(sun[4]), lambda = decimal(bits(sun[5])), distance = bits(sun[6]), pcss = sun[7] === "1";
     const maxZ = shadowMaxZ(distance, followed.near, followed.far);
-    const far = followed.far !== 0 ? followed.far : maxZ;
-    const corners = cameraCorners(followed, far);
     const parts = splits(followed.near, followed.far, maxZ, lambda, count);
     for (let k = 0; k < count; k++) {
       const want = lines[++i].split(" ").slice(2).map(bits);
-      const got = cascade(corners, { split: parts[k], lightDir: lightDirection(dir), mapSize: size, casters: [box.slice(0, 3), box.slice(3, 6)], pcss, guard: true });
-      same(got.transform, want.slice(0, 16), `${lines[i]} (case ${cases})`);
-      assert.equal(Math.fround(got.projection[0]), want[18]);
+      const got = cascade(followed, { split: parts[k], lightDir: lightDirection(dir), mapSize: size, casters: [box.slice(0, 3), box.slice(3, 6)], pcss, guard: true });
+      nearBabylon(got.transform, want.slice(0, 16), parts[k].farZ, size, `cascade ${k} (case ${cases})`);
       // the normal bias the core writes for the cascade (mod.rs `cascade_normal_bias`, PCF at softness 0.3 or PCSS)
       assert.ok(cascadeNormalBias(Math.fround(0.02), got.projection[0], size, kernelTexels(0.3, pcss)) > 0.02);
     }
@@ -101,16 +120,18 @@ test("the plain map's box is centred on the camera's frustum out to the distance
 
 test("the cascade cache keeps its view while the camera moves within the guard, and takes a new one past it", () => {
   const cam = (x) => ({ view: Float32Array.from([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -x, -2, 0, 1]), eye: [x, 2, 0], near: 0.1, far: 1000, sx: Math.fround(0.6), sy: Math.fround(1.07), orthographic: false });
-  const want = (x) => {
+  const want = (x, top = 5) => {
     const c = cam(x);
     const s = splits(c.near, c.far, 40, 0.8, 4)[1];
-    const v = cascade(cameraCorners(c, c.far), { split: s, lightDir: lightDirection([-0.6, -0.55, 0.35]), mapSize: 1024, casters: [[-30, 0, -30], [30, 5, 60]] });
-    return { view: v.view, centre: v.centre, radius: v.max[0] / 1.1, near: v.min[2], far: v.max[2] };
+    const v = cascade(c, { split: s, lightDir: lightDirection([0, -1, 0]), mapSize: 1024, casters: [[-30, 0, -30], [30, top, 60]] });
+    return { view: v.view, centre: v.centre, radius: v.max[0] / 1.1, near: v.min[2], far: v.max[2], casters: v.casters, clamped: true };
   };
   const p = new CascadePlacement();
   assert.equal(p.place(want(0)), false, "the first frame draws");
   assert.equal(p.place(want(0)), true, "the same pose keeps it");
   assert.equal(p.place(want(0.05)), true, "a step inside the slack keeps it");
+  assert.equal(p.place(want(0, 5.05)), true, "a caster that rises within the depth range's room keeps it");
+  assert.equal(p.place(want(0, 9)), false, "one that rises past it: a new range (S3)");
   assert.equal(p.place(want(60)), false, "far away: a new view");
 });
 

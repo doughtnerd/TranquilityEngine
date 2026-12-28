@@ -448,7 +448,7 @@ describe("the core frame's light rows (task F4)", () => {
     frames(s, world, 5);
     const sampled = await steadyAllocations(/lightRows/, () => frames(s, world, 1), { tries: 40 });
     expect(sampled).toEqual([]);
-  });
+  }, 120_000); // a sampled run of 400 frames, up to 40 times: its time is the machine's load, not the product's
 
   it("warns nothing and never throws for a World with no light", async () => {
     const world = World.require();

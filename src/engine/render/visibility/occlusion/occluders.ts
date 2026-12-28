@@ -7,7 +7,9 @@
  * - **Opacity:** only a material in the opaque queue occludes (ADR 0779): a material asset whose `alphaMode` is `"opaque"`, or `"auto"` with
  *   a fully opaque colour, and not glass (cut-outs, blends, glass and hair don't: `materialSurface.ts`); without an asset,
  *   the model's own surfaces, all opaque and none glass. Anything
- *   else (a shader graph named directly, a file that doesn't parse) doesn't occlude.
+ *   else (a shader graph named directly, a file that doesn't parse) doesn't occlude. A renderer of several material
+ *   slots is judged slot by slot, and occludes with its opaque ones' triangles (`occluderParts`): a wall with a window
+ *   hides through its wall.
  * - **Winding:** triangles go to the core as engine meshes wind them (`scene/winding.ts`, ADR 0546), with their edge
  *   neighbours as they are.
  * - **Errors:** stored as fractions of LOD0's bounding-box diagonal; the core gets them in world units, doubled (ADR
@@ -17,7 +19,8 @@
  */
 import { Assets } from "../../../scene/Assets";
 import { parseMaterial } from "../../../scene/material";
-import type { ModelMesh } from "../../../scene/models";
+import { DEFAULT_SLOT, materialSlots, type ModelMesh, type SurfaceInfo } from "../../../scene/models";
+import { modelMaterialMap } from "../../materialResolution";
 import { materialAssetSurface } from "../../materialSurface";
 import { queueOf } from "../../renderQueue";
 import { resolveSurface, surfaceRule } from "../../surfaceRules";
@@ -82,38 +85,108 @@ export function opaqueMaterial(path: string, meshes: readonly ModelMesh[]): bool
     opaqueAssets.set(raw, opaque);
     return opaque;
   }
-  for (const m of meshes) {
-    for (const s of m.surfaces) {
-      // Its opacity below 1 keeps it out even when it says opaque: what shows through it mustn't be hidden.
-      // Glass (KHR_materials_transmission, ADR 0764) is blended and shows what is behind it too.
-      const glass = (s.physical?.transmission ?? 0) > 0;
-      if (queueOf(resolveSurface(surfaceRule(s.alphaMode ?? (s.transparent ? "blend" : "opaque")), { alpha: s.opacity, glass })) !== "opaque" || s.opacity < 1) return false;
-    }
-  }
+  for (const m of meshes) for (const s of m.surfaces) if (!opaqueSurface(s)) return false;
   return true;
 }
 
-/** What a renderer occludes with ({@link rendererOccluder}). */
-export interface RendererOccluder {
-  /** Its meshes' geometries, in order; a mesh with none is left out. */
+/** Whether a model's own surface is opaque. */
+function opaqueSurface(s: SurfaceInfo): boolean {
+  // Its opacity below 1 keeps it out even when it says opaque: what shows through it mustn't be hidden.
+  // Glass (KHR_materials_transmission, ADR 0764) is blended and shows what is behind it too.
+  const glass = (s.physical?.transmission ?? 0) > 0;
+  return queueOf(resolveSurface(surfaceRule(s.alphaMode ?? (s.transparent ? "blend" : "opaque")), { alpha: s.opacity, glass })) === "opaque" && s.opacity >= 1;
+}
+
+/**
+ * The material asset a renderer draws slot `slot`, of the model's surface `surfaceName`, with (empty: that surface
+ * itself): the slot's own, else the renderer's, else the one the model's import settings map the surface to
+ * (`materialResolution.ts`, `slotSources`). `meshRef` is the renderer's `mesh` (empty: no import settings).
+ */
+export function slotMaterialPath(materials: readonly string[], material: string, meshRef: string, slot: number, surfaceName: string): string {
+  return materials[slot] || material || modelMaterialMap(meshRef)?.[surfaceName] || "";
+}
+
+/** The geometries made of some of a mesh's surfaces only, by which ones ({@link opaquePart}'s key). */
+const parts = new WeakMap<ModelMesh, Map<string, OccluderGeometry | null>>();
+
+/**
+ * What `mesh` occludes with when only the surfaces marked in `opaque` (by `materialIndex`) hide what is behind them:
+ * their triangles of the mesh itself, at most {@link SELF_OCCLUDER_TRIANGLES}, else null. Never a cut of its import
+ * stand-in, whose triangles may span surfaces and are only proven to stay within the whole mesh. Cached per mesh and
+ * choice.
+ */
+function opaquePart(mesh: ModelMesh, opaque: readonly boolean[]): OccluderGeometry | null {
+  let made = parts.get(mesh);
+  if (!made) parts.set(mesh, (made = new Map()));
+  const key = opaque.join();
+  const known = made.get(key);
+  if (known !== undefined) return known;
+  let g: OccluderGeometry | null = null;
+  const data = mesh.data;
+  let count = 0;
+  for (const s of data?.groups ?? []) if (opaque[s.materialIndex]) count += s.count;
+  if (data && count > 0 && count / 3 <= SELF_OCCLUDER_TRIANGLES) {
+    const indices = new Uint32Array(count);
+    let n = 0;
+    for (const s of data.groups) {
+      if (!opaque[s.materialIndex]) continue;
+      indices.set(data.indices.subarray(s.start, s.start + s.count), n);
+      n += s.count;
+    }
+    g = { positions: data.positions, indices, errors: new Float32Array(count / 3), neighbors: edgeNeighbors(indices), diagonal: 0 };
+  }
+  made.set(key, g);
+  return g;
+}
+
+/** What a renderer's meshes occlude with, by its materials ({@link occluderParts}). */
+export interface OccluderParts {
+  /** The geometries, in the meshes' order; a mesh with none is left out. */
   readonly geometries: readonly OccluderGeometry[];
-  /** The model-space box of every mesh it draws (`RendererBounds.local`): min x, y, z, max x, y, z. */
-  readonly local: Float32Array;
+  /** Whether any of what it draws is opaque. False: `geometries` are the whole meshes', and occlude nothing. */
   readonly opaque: boolean;
 }
 
 /**
- * What a renderer drawing `meshes` occludes with, as the occlusion pass works it out (`pass.ts`, `occluderFacts` and
- * `RendererBounds.local`): its meshes' occluder geometries, the box of their bounds, and whether its material is opaque
- * (its slot 0 material asset, else its material asset, else the models' own surfaces: `opaqueMaterial`). What the render
- * core is told of a renderer (`core/Occluders.ts`, task B25). Allocates: read it when the renderer changes.
+ * What a renderer drawing `meshes` occludes with: every slot's resolved material decides (C1 of the core frame's
+ * reviews). A mesh whose surfaces are all opaque gives its geometry whole; one with a window, a cut-out or glass among
+ * them gives its opaque surfaces' triangles ({@link opaquePart}); one with nothing opaque gives none.
  */
-export function rendererOccluder(materials: readonly string[], material: string, meshes: readonly ModelMesh[]): RendererOccluder {
+export function occluderParts(materials: readonly string[], material: string, meshes: readonly ModelMesh[], meshRef = ""): OccluderParts {
+  const slots = materialSlots(meshes);
+  const opaque = new Map<SurfaceInfo, boolean>();
+  slots.forEach(({ surface }, i) => {
+    const path = slotMaterialPath(materials, material, meshRef, i, surface.name);
+    opaque.set(surface, path ? opaqueMaterial(path, meshes) : opaqueSurface(surface));
+  });
+  const any = [...opaque.values()].includes(true);
   const geometries: OccluderGeometry[] = [];
+  for (const mesh of meshes) {
+    // a mesh without groups draws its first surface alone; one without surfaces the default slot
+    const surfaces = mesh.surfaces.length === 0 ? [DEFAULT_SLOT] : mesh.data?.groups?.length ? mesh.surfaces : mesh.surfaces.slice(0, 1);
+    const flags = surfaces.map((s) => opaque.get(s)!);
+    const g = !any || !flags.includes(false) ? occluderGeometry(mesh) : flags.includes(true) ? opaquePart(mesh, flags) : null;
+    if (g) geometries.push(g);
+  }
+  return { geometries, opaque: any };
+}
+
+/** What a renderer occludes with ({@link rendererOccluder}). */
+export interface RendererOccluder extends OccluderParts {
+  /** The model-space box of every mesh it draws (`RendererBounds.local`): min x, y, z, max x, y, z. */
+  readonly local: Float32Array;
+}
+
+/**
+ * What a renderer drawing `meshes` occludes with, as the occlusion pass works it out (`pass.ts`, `occluderFacts` and
+ * `RendererBounds.local`): the geometries its materials leave ({@link occluderParts}) and the box of its meshes' bounds.
+ * What the render core is told of a renderer (`core/Occluders.ts`, task B25). `meshRef` is the renderer's `mesh`, for
+ * the materials its import settings name; without it those count as the model's own surfaces. Allocates: read it when
+ * the renderer changes.
+ */
+export function rendererOccluder(materials: readonly string[], material: string, meshes: readonly ModelMesh[], meshRef = ""): RendererOccluder {
   const local = new Float32Array([Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]);
   for (const mesh of meshes) {
-    const g = occluderGeometry(mesh);
-    if (g) geometries.push(g);
     const b = meshBounds(mesh);
     for (let i = 0; i < 3; i++) {
       if (b[i] < local[i]) local[i] = b[i];
@@ -121,7 +194,7 @@ export function rendererOccluder(materials: readonly string[], material: string,
     }
   }
   if (meshes.length === 0) local.fill(0);
-  return { geometries, local, opaque: opaqueMaterial(materials[0] || material, meshes) };
+  return { ...occluderParts(materials, material, meshes, meshRef), local };
 }
 
 /** A renderer's occluder triangles in world space, as the core takes them. */

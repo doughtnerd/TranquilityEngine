@@ -289,6 +289,49 @@ function handBindings(code: readonly ShaderCode[]): Set<number> {
   return found;
 }
 
+/** The slots whose code runs in the vertex stage (`render_shader::fill`'s rules: a statement of the vertex context). */
+const VERTEX_SLOTS: ReadonlySet<SlotName> = new Set<SlotName>(["vertex.position", "vertex.world", "vertex.end", "worldPosition", "previousPosition"]);
+
+/** Whether `code` has a vertex slot's text, and for which shading models (a bit each; 0: it has none, all ones: every model). */
+function vertexModels(code: readonly ShaderCode[]): number {
+  let mask = 0;
+  for (const { slot, models } of code) if (VERTEX_SLOTS.has(slot)) mask |= modelBits(models);
+  return mask;
+}
+
+/** What a registered plugin's or shader's text does beyond its slots. */
+interface CodeFacts {
+  /** The shading models its vertex code is for ({@link vertexModels}). */
+  readonly vertex: number;
+  /** The shading models for which it writes the own varying `own0`, and `own1`. */
+  readonly own: readonly [number, number];
+}
+
+const EVERY_MODEL = 0xffffffff;
+
+function modelBits(models: readonly ShadingModel[] | undefined): number {
+  if (models === undefined || models.length === 0) return EVERY_MODEL;
+  let mask = 0;
+  for (const m of models) mask |= 1 << SHADING_MODELS.indexOf(m);
+  return mask >>> 0;
+}
+
+/** `.own0` or `.own1` (with a component after it) before an assignment, or behind an `&`: written, as `render_shader::context::writes_own_varying` has it. */
+const OWN_WRITTEN = /\.\s*own([01])\b(?:\s*\.\s*\w+|\s*\[[^\]]*\])*\s*(?:[-+*/%&|^]|<<|>>)?=(?!=)|(?<!&)&(?!&)[\s(*]*\w+[\s)]*\.\s*own([01])\b/g;
+
+/** What `code` does, read from its text whatever its `#ifdef`s. */
+function factsOf(code: readonly ShaderCode[]): CodeFacts {
+  const own: [number, number] = [0, 0];
+  for (const { slot, wgsl, models } of code) {
+    if (!VERTEX_SLOTS.has(slot) && slot !== "vertex.definitions") continue;
+    for (const match of wgsl.replace(/\/\/.*|\/\*[\s\S]*?\*\//g, " ").matchAll(OWN_WRITTEN)) {
+      const lane = Number(match[1] ?? match[2]);
+      own[lane] = (own[lane]! | modelBits(models)) >>> 0;
+    }
+  }
+  return { vertex: vertexModels(code), own };
+}
+
 /** The bytes the core's last refusal is read into: a length, then its words. */
 const REFUSAL_BYTES = 1024;
 const REFUSAL_ROOM = new Uint8Array(REFUSAL_BYTES);
@@ -309,9 +352,9 @@ export class ShaderRegistry {
   readonly everywhere = new Uint32Array(2);
 
   /** The shaders registered, by id: the record's bytes and the keywords. */
-  private readonly shaders = new Map<number, { readonly bytes: Uint8Array; readonly keywords: readonly string[]; readonly bindings: ReadonlySet<number> }>();
+  private readonly shaders = new Map<number, { readonly bytes: Uint8Array; readonly keywords: readonly string[]; readonly bindings: ReadonlySet<number>; readonly model: number; readonly facts: CodeFacts }>();
   /** The plugins registered, by owner: the record's bytes, and where its values and textures are. */
-  private readonly plugins = new Map<string, { readonly bytes: Uint8Array; readonly place: PluginPlace }>();
+  private readonly plugins = new Map<string, { readonly bytes: Uint8Array; readonly place: PluginPlace; readonly facts: CodeFacts }>();
   /** What {@link pluginPlace} answered for a contribution. */
   private readonly places = new WeakMap<SlotContribution, PluginPlace | null>();
   /** The plugins' values are from this byte of a material's block on, and their textures in the slots after this one. */
@@ -343,7 +386,8 @@ export class ShaderRegistry {
     const before = this.shaders.get(shader.id);
     if (before !== undefined && same(before.bytes, record)) return true;
     if (!this.cross(who, "material_shader_register", record)) return false;
-    this.shaders.set(shader.id, { bytes: record, keywords: keywords.slice(), bindings: handBindings(shader.code) });
+    const model = SHADING_MODELS.indexOf(shader.model ?? "default");
+    this.shaders.set(shader.id, { bytes: record, keywords: keywords.slice(), bindings: handBindings(shader.code), model, facts: factsOf(shader.code) });
     return true;
   }
 
@@ -380,7 +424,7 @@ export class ShaderRegistry {
     if (!this.cross(who, "material_plugin_register", record)) return false;
     if (layout.bytes !== 0) this.valuesFrom = offset;
     this.slotsAfter -= textures.length;
-    this.plugins.set(contribution.owner, { bytes: record, place: { feature: feature ?? "", offset, layout, slots: new Map(placed.map(({ name, slot }) => [name, slot])) } });
+    this.plugins.set(contribution.owner, { bytes: record, place: { feature: feature ?? "", offset, layout, slots: new Map(placed.map(({ name, slot }) => [name, slot])) }, facts: factsOf(code) });
     return true;
   }
 
@@ -411,6 +455,44 @@ export class ShaderRegistry {
       if (bindings.has(at) || bindings.has(at + 1)) return true;
     }
     return false;
+  }
+
+  /**
+   * Whether a material row of these words has code in the vertex slots: its shader's, or that of a plugin its features
+   * turn on, for the row's shading model. What a crowd draws without (ruling R132; `crowdRows.ts` says so).
+   */
+  vertexCode(shader: number, low: number, high: number, model: number): boolean {
+    const drawn = this.shaders.get(shader), bit = 1 << (model || (drawn?.model ?? 0));
+    if (drawn !== undefined && (drawn.facts.vertex & bit) !== 0) return true;
+    for (const plugin of this.plugins.values()) if ((plugin.facts.vertex & bit) !== 0 && this.isOn(plugin.place.feature, low, high)) return true;
+    return false;
+  }
+
+  /**
+   * Who writes an own varying (`vertex.own0`, `own1`) that `place`'s plugin writes too, in a material row of these
+   * words: the row's shader, or a plugin its features turn on. In words; null when each has one writer. The composer
+   * refuses a module in which one has two, so the plugin is left off such a material, as for {@link declares}.
+   */
+  ownTaken(shader: number, low: number, high: number, model: number, place: PluginPlace): string | null {
+    let mine: CodeFacts | undefined;
+    for (const plugin of this.plugins.values()) if (plugin.place === place) mine = plugin.facts;
+    if (mine === undefined || (mine.own[0] | mine.own[1]) === 0) return null;
+    const drawn = this.shaders.get(shader), bit = 1 << (model || (drawn?.model ?? 0));
+    for (let lane = 0; lane < 2; lane++) {
+      if ((mine.own[lane]! & bit) === 0) continue;
+      if (drawn !== undefined && (drawn.facts.own[lane]! & bit) !== 0) return `its shader's vertex code writes \`own${lane}\`, which the plugin's writes too (a varying has one writer)`;
+      for (const [owner, { place: other, facts }] of this.plugins) {
+        if (other !== place && (facts.own[lane]! & bit) !== 0 && this.isOn(other.feature, low, high)) return `the plugin "${owner}" writes \`own${lane}\` there, which this one writes too (a varying has one writer)`;
+      }
+    }
+    return null;
+  }
+
+  /** Whether the feature `name` is on in a row's features (`low` and `high`); a plugin's with no feature always is. */
+  private isOn(name: string, low: number, high: number): boolean {
+    if (name === "") return true;
+    const bit = this.bits.get(name) ?? -1;
+    return bit >= 0 && ((bit < 32 ? low : high) & (1 << (bit & 31))) !== 0;
   }
 
   /**
@@ -447,12 +529,20 @@ export class ShaderRegistry {
    * turned on in every material row ({@link everywhere}). Returns what takes it back: the features are turned off
    * again, so no pipeline holds the code (the registration itself is for the core's life; the same contribution
    * given again is on again). A contribution the core refuses is warned of and nothing is turned on; so is one with
-   * `uniforms` or `textures`, whose values nothing here gives (a layer's `write` does: `registerMaterialFeatures`).
+   * `uniforms` or `textures`, whose values nothing here gives (a layer's `write` does: `registerMaterialFeatures`),
+   * and one whose vertex code writes `own0` or `own1`, which have one writer in a module.
    */
   contribute(contribution: SlotContribution): () => void {
     const own = ownFeature(contribution.owner);
     if (contribution.uniforms?.length || contribution.textures?.length) {
       this.refuse(`contribution "${contribution.owner}"`, "it declares uniforms or textures: on every material nothing gives them values (a layer of features does, `registerMaterialFeatures`)");
+      return nothing;
+    }
+    // a varying has one writer in a module: on every material it would take every graph's that writes it, and the
+    // composer refuses those whole; a layer's plugin is left off them one by one (`ownTaken`)
+    const { own: lanes } = factsOf(contributionCode(contribution).code);
+    if ((lanes[0] | lanes[1]) !== 0) {
+      this.refuse(`contribution "${contribution.owner}"`, "its vertex code writes `own0` or `own1`: on every material it would leave no graph that writes them drawn (a layer of features is left off those alone, `registerMaterialFeatures`)");
       return nothing;
     }
     if (!this.registerPlugin(contribution, own)) return nothing;

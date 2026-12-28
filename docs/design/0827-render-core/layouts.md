@@ -665,7 +665,9 @@ Twenty records, kinds 1 to 20 of the render family (32). `FrameSettings` and `Ca
 into the args block before `frame_begin`; `PlanSummary` and `Diagnostics` are the core's answers; kinds 4 and 5 are
 the worker packet's; 6 to 10 and 14 to 17 are ring entries, and each ring starts with a `RingHeader` (12);
 `CoreConfig` is read once by `core_init`; `ViewRequest` is what `plan_views` reads, back to back, and
-`OccluderGeometry` and `Occluder` are what `occlusion_geometry` and `occlusion_occluder` read. `FrameSettings` keeps
+`OccluderGeometry` and `Occluder` are what `occlusion_geometry` and `occlusion_occluder` read (a geometry of no
+triangles, and an occluder of no geometries, free what the id held; the host may then use the id again, a geometry's
+once no occluder names it). `FrameSettings` keeps
 its 520 bytes for good: revisions 6 and 7 took its reserved words, and what is left of them is `reserved`.
 
 ### Record 1: `FrameSettings`
@@ -1811,6 +1813,11 @@ Each set's bits, by bit number; `Value` is the mask (`1 << bit`). A set's width 
 | `material_plugin_register` | A1 |
 | `material_feature` | A1 |
 | `material_refusals` | A0 |
+| `cluster_records` | A1 |
+| `cluster_page` | A1 |
+| `cluster_pool_limit` | A0 |
+| `cluster_state` | A0 |
+| `cluster_refusals` | A0 |
 | `shader_register` | A1 |
 | `shader_layout` | A0 |
 | `pipeline_request` | A1 |
@@ -2063,7 +2070,8 @@ name, type, place and index; one record grew at its end (`PlanSummary`), one too
   **`Pass.graph_target`** (15, u8, cold) names which, one of [`SHADOW_TARGET_*`](#5-constants): 1 `shadow.cascades`
   (the cascaded lights' depth array, a layer a cascade; *task C18, no layout change:* after the cascades' layers, a
   layer for each casting directional light not cascaded, its plain map: a kind 2 row, `which` all, cascade view row
-  flags `FLIP_Y` alone, six planes; a cascade's row may hold up to four more planes after its six, the camera's
+  flags `FLIP_Y` and `DEPTH_CLAMP` (`FLIP_Y` alone with PCSS, whose depth range begins before the casters instead: S5
+  of CM3's reviews), six planes; a cascade's row may hold up to four more planes after its six, the camera's
   shadowed sides, `plane_count` up to 10), 2 `shadow.spot` (a layer a spot light), 3 `shadow.point` (a
   layer a point light's face); 0 `IMPORT` for every hybrid row (whose `target_slot` and `source_slot` stay import
   slots) and rows of kinds 0, 1 and 7. On a core frame `target_slot` and `source_slot` are 0 and `target_layer` and
@@ -2073,7 +2081,8 @@ name, type, place and index; one record grew at its end (`PlanSummary`), one too
 - **The cascade's split.** **`CascadeView.split`** (17, f32×2, cold): the cascade's near and far distance in metres
   along the view space +Z of the view the cascades follow (the frame's first view row with `view_flags::MAIN`), so `y`
   is the receiver's `viewFrustumZ` and `y − x` its `frustumLengths`, as Babylon's `CascadedShadowGenerator` gives
-  them. 0 for a local shadow view and on the hybrid frame.
+  them (on an orthographic view, or one whose near is not above 0, the splits are even: S7). 0 for a local shadow
+  view and on the hybrid frame.
 - **The tier's shadow values** (`FrameSettings`, four of the reserved words from byte 280; the reserved words go from
   59 to 55 and the record keeps its 520 bytes): `shadow_map_log2` (u8, the tier's map size as a power of two, 9 to 12;
   0 no shadows), `shadow_cascades` (u8, 1 to 4), `cascaded_lights` (u8, 1 to 4, after the device's `cascadeLimit`), a
@@ -2187,7 +2196,9 @@ The additions, with the task that reads each:
 - **Static blocks and HLOD proxies** (D24). Table 23 `StaticBlock`, one row a loaded cell's block
   (`babylon/staticBlocks.ts`, whose rows each make drawables) or an HLOD proxy (`hlodProxies.ts`, flag `PROXY`):
   `layer_mask` (the block's shown layers, `show(id, layers)`; 0xFFFFFFFF all), `fade` (a proxy's crossfade, signed as
-  `inst_fade`: minus its opacity while it fades, 0 when whole), `bounds`, `caster_texel` (a proxy casts only into a
+  `inst_fade`: minus its opacity `o` while it dissolves in, `1 - o` while it dissolves out, so that a proxy and the finer
+  ones replacing it share no pixel and leave none out, 0 when whole; a hidden proxy whose pipelines are still to be made
+  is listed for a few frames at -10⁻⁶, which keeps no pixel), `bounds`, `caster_texel` (a proxy casts only into a
   cascade whose texel is at least this many metres; 0 every map), `cell` (the host's cell id, or the FNV-1a hash of a
   proxy's key) and `level` (the HLOD layer). The drawable's 32nd and last column, **`Drawable.block`**, names its
   block's row (0 none); the drawable table is now full. **`occlusion_role` 4 `PROXY`** (the role B26 found missing):
@@ -2897,6 +2908,112 @@ held to it by `tests/crowds_wgsl.rs` and `crowdBake.test.ts`.
 frame it is first given in, and plans a frame's draws from the buffers given the frame before. So the host names a new
 buffer in the rows from the frame after it gave it.
 
+### The clusters' records
+
+Task D8b″ (no revision: the cluster model row's `data`, reserved by revision 11, is enough). A cluster model's
+node, group and cluster records and its pages' bytes cross by five exports (`render-wasm/src/exports/clusters.rs`)
+into the store of the engine's cluster kinds (`render-core/src/clusters/store.rs`); the host's caller is
+`src/engine/render/core/frame/clusterRows.ts`, which packs the block with `frame/clusterRecords.ts`.
+
+| Export | Takes | Answers |
+|---|---|---|
+| `cluster_records(model, ptr, len)` | the model row's handle and the block below; `len` 0 forgets the model's records and pages | the token for the row's `data`, never 0; 0 refused |
+| `cluster_page(model, page, ptr, len)` | the page's index in the model and its bytes as the model pipeline built them (version 2, quantised); `len` 0 takes the page out | 1 in (or taken out); 0 refused (or not in) |
+| `cluster_pool_limit(bytes)` | the size the pool never grows past (the device's largest storage binding, or a budget); 0 asks | the limit in effect, between 1 MiB and 2 GiB, a multiple of 4 |
+| `cluster_state(out_ptr, out_len)` | room for the words below | the first word |
+| `cluster_refusals(out_ptr, out_len)` | room for the last refusal's words (their byte length as a `u32`, then UTF-8) | how many calls the store refused |
+
+**The block** (`u32` words, little-endian; floats as their bits). Every index in it is **the model's own**: the
+store adds where it put the model's records, and where it put a page.
+
+| Words | Holds |
+|---|---|
+| 8 | the header: `0x31524c43` ("CLR1"), nodes, groups, clusters, pages, surfaces, 0, 0 |
+| nodes × 8 × 12 | a BVH8 node's eight slots: sphere (4 floats), box least (3), parent error, box most (3), child (a node, `0x80000000 \| group`, or `0xffffffff` empty) |
+| groups × 4 | first cluster, clusters, page, 0 (the store's: bit 0 resident) |
+| clusters × 16 | sphere (4), box least (3), error, box most (3), packed (triangles in bits 0 to 7, surface 8 to 23, level 24 to 30; bit 31 the store's: a finer group is resident), where its vertex block starts **in its page** (words), where its index bytes start **in its page** (bytes), group, the finer group it stands for (`0xffffffff` none) |
+| pages × 2 | first group, groups |
+
+They are `render/clusters/layout.ts`' `NODE_SLOT`, `GROUP` and `CLUSTER` records, which the kernels read
+(`render-core/src/clusters/layout.rs`). A block whose counts do not add up to its length, or that names a node,
+group, cluster or page the model has not, is refused.
+
+**The token** is the row's `data`. An instance whose model row's `data` is not the store's token for that row is
+not walked (hidden in its record, counted): a row whose records are not in, or a row freed and made again.
+
+**`cluster_state`'s words** (nine): pools lost (below), pages in the pool, models whose records are in, the pool's
+bytes, the bytes its pages take, a number that steps whenever records or a page come in or leave; then the frame
+of the latest marks read back (0: none yet), the pages those marks drew and the pages they wanted (Streaming,
+below). A caller with room for fewer words gets the first ones.
+
+**Where the bytes are.** The records are three buffers the graph keeps from frame to frame (`clusters.nodes`,
+`clusters.groups`, `clusters.records`), written by the pass `clustersStore`, which the frame declares whenever the
+store holds anything, drawn or not. A page's bytes are copied into the module's memory by `cluster_page` (which
+needs no device) and written to the pool (`clusters.pool`, or `clusters.pool.grown`) by the next frame's
+`clustersStore`, before any kernel or draw of that frame. **At most 32 MiB of pages wait between two frames**: a
+page past that is refused (`cluster_refusals` counts it) and the host hands it again after the frame.
+
+**The pool grows** by doubling, from 1 MiB to the limit: the frame that grows it declares the pool's other name
+at the new size and one pass, `clustersPoolGrow`, that copies the old pool into it; no page is handed again. A page
+that would take the pool past its limit is refused.
+
+**The pool is lost** with its device (and whenever the graph makes its buffer again): the frame that finds the
+buffer is not the one it last wrote takes every page out whose bytes do not wait, and the first word of
+`cluster_state` steps. The host hands each page again. The records stay: they are in the module's memory, and are
+written whole to a buffer they were not last written to.
+
+**A core frame drawn in a worker** takes no cluster records or pages until task W12b carries them in the frame's
+packet: the page-side module has none of the five exports, the host's port says so by name, and a cluster mesh
+draws as a plain mesh.
+
+**The two phases** (task D8b″; the kinds `clusters_early.rs` and `clusters_late.rs`). A view is culled twice a
+frame, and each of its bins is drawn twice: once for what the early cull kept, once for what the late cull
+uncovered.
+
+| In frame order | Pass | Does |
+|---|---|---|
+| before the geometry pass | `clustersFrame`, `clustersWalk`, `clustersCut`, `clustersBin` | the early cull: tests **the frame before's** pyramid (`clusters.pyramidBefore`) through that frame's view-projection; what is behind it goes to the late queues |
+| | `gbuffer` | each view's early bins, with the rest of the scene |
+| | `pyramid` | this frame's pyramid from the depth laid so far |
+| | `clustersLateWalk`, `clustersLateCut`, `lateFill` | the late cull: the late queues against this frame's pyramid; the late bins' arguments and slots |
+| | `gbufferLate` | a second geometry pass over the same targets (loads, no clear) for records flagged `raster::LATE`: each view's late bins |
+| | `clustersLateState`, `clustersPyramidKeep` | whether the late kernels ran (for the next frame's early kernels), and the pyramid copied into `clusters.pyramidBefore` |
+| the colour pass | `colour` | both phases' bins, depth `Equal` |
+
+- A view's late bins follow every view's early bins: with `v` cluster views of `b` bins, view `s`'s late bin `i`
+  is the frame's bin `(v + s) × b + i`. A frame has `LIST_HEADER_WORDS / (2 × 16)` = 4 096 bins a phase a view at
+  most (`LIST_HEADER_WORDS` is 131 072); a surface past that is left out and counted.
+- A view's block has `VIEW_PYRAMID_TOP` at word 105: the pyramid's coarsest texel for the view. A cull tests
+  only when that texel is not 0 (a pyramid never written is zeros, and depth 0 would hide everything).
+- An early cull tests only when the frame before declared a cull with the same pyramid places, and its kernels
+  only when `clusters.lateState` word 0 is not 0: the late kernels ran the frame before (they alone draw what an
+  early cull keeps back).
+- `clusters.pyramidBefore` is a copy because the graph refuses a pass that names a resource before the pass that
+  makes it; it costs a buffer copy of the pyramid's bytes (`w × h × 4 / 3` a view) a frame and as much memory.
+
+**Streaming** (task D8b″). The cuts of a frame, early and late, of every view, mark two bits a group of the scene
+in `clusters.marks`: a group a cluster was **drawn** from, and the finer group a drawn cluster stands for when that
+group's page is not in (**wanted**). The frame's upload clears the marks.
+
+- **The readback.** The pass `clustersMarks` (a copy pass of the early kind, before the tonemap module, so after
+  the frame's last cut) asks for the marks' bytes (`marks_words(groups) × 4`) on the readback channel of the cut's
+  kernel with index 15. At most two requests are in flight; a frame that finds two unanswered asks for none. A
+  device with no slot left refuses the request, which is counted and asked again the next frame.
+- **The answer** comes a frame or more later. An answer asked for under another layout of the store's records
+  (a model's records came in or left since) is dropped and counted: its group indices are not this layout's. An
+  answer taken sets, for every page of the store with a marked group, the frame it was **wanted** in and the frame
+  it was **drawn** in (frame 0 counts as 1: 0 is "never"), and words 6 to 8 of `cluster_state`.
+- **The rows.** The frame after an answer was taken, `ClusterPage.wanted` and `ClusterPage.drawn` of every live
+  page row whose model's `data` is the store's token hold those frames (core-written columns; the host reads them).
+- **The host** (`frame/clusterRows.ts`) hands a model's roots (its coarsest level's pages) whatever the budget, then
+  pages coarsest first while the pages in the core take less than the quality tier's `clusterMemory`, then a page
+  whose row's `wanted` is the latest marks' frame: the pages it depends on first, at most 16 reads of a
+  `ClusterMesh.pageSource` at once. Over the budget it takes out the resident page drawn longest ago that is no
+  root, that no resident page depends on, that the latest marks did not draw, and that has been in more than eight
+  frames (the answer's delay); when there is none, a wanted page is not handed and a warning says so once a budget.
+- The null device runs no kernel: its marks are zeros, read back and answered all the same.
+- In a worker the page-side module has no `cluster_state`: nothing is streamed (W12b).
+
 ## 16. An owner's own values and textures (no revision; the registry's record is version 2)
 
 Task D5a (ruling R122). A plugin's contribution, and a registered shader, may declare `uniforms` and 2D `textures`.
@@ -2968,3 +3085,40 @@ rectangle is `VertexCtx.inst_st` and the second UV set `VertexCtx.uv2` (`uv` unt
 stream). The host sends an atlas with the PNG's top row first (v 0), linear, one level, its bytes unpremultiplied
 (`frame/lightmapRows.ts`). Nothing reads them until the decode (CM4), which has to fetch at level 0 inside the
 chart itself: the slots' sampler is the material row's, not the atlas's (`POINT`, clamp).
+
+### Kinds and casters against a material's code
+
+Task FX1, step 2's fix round (ruling R132). No row, no binding and no recorded key changed its meaning.
+
+- **A kind that makes the vertex itself** says so on its hooks (`Hooks::without_vertex_code`, in the hooks' hash, so in
+  the module's key). The composer then places none of the five vertex slots' code (`vertex.position`, `vertex.world`,
+  `vertex.end`, `worldPosition`, `previousPosition`) in any of the four templates; `vertex.definitions` stays, since
+  surface code reads it. The crowds' three kinds are such (`kinds/crowds.rs`, `tier_hooks`). `own0` and `own1` read 0
+  there: a graph's object-space position and normal, the skin's and the eye's own varyings. The host says once, by the
+  material's name, that a crowd runs without its vertex code (`crowdRows.ts`).
+- **A coded cutout on a crowd** follows "The casters of a material with code of its own" above, but for `ATTRIBUTES`:
+  what it declares is the vertex slots', and a crowd's UV set comes from its bake.
+- **`SurfaceCtx.albedo` in the casters** is `vec3f(1)` before the first surface slot, as on a mesh with no vertex
+  colours. A mesh's own colours are not bound there: alpha made from one is cut by it in a view, by white in a shadow.
+- **A registration's trial** (`kinds/registry.rs`) composes each caster with four sets of names: none; a cutout; a
+  cutout with every name its passes define; a solid caster with the attributes.
+- **`own0` and `own1` have one writer each in a module.** Two owners whose vertex code writes one are refused by the
+  composer, both named (`FillError::OwnVaryingTwice`). The host leaves a layer's plugin off a material whose shader, or
+  a plugin laid before it, writes a varying it writes (`ShaderRegistry.ownTaken`), and refuses a contribution on every
+  material (`RenderHost.slots.register`) that writes either.
+
+### Resource handles after a device loss and in a worker
+
+Task FX10 (ruling R105).
+
+- **A host buffer's handle never comes back alive on the next device.** It dies with its device, and `buffer_alloc`
+  moves the slot's generation when it fills a slot whose buffer died that way, as `buffer_free` does: a late free or
+  write of the old handle answers `BadArgument`, never another owner's buffer (until 65,536 fills of one slot).
+- **In a worker a column that names a texture or a host buffer is mapped.** The packet carries the page's handle; the
+  worker writes its own core's in its place after `packet_apply` and before `plan` (`worker/workerHandles.ts`), 0 for
+  one it has nothing for yet, and writes the row again when that changes. Mapped: `Material`'s four surface textures,
+  its `textures` and the first word of its `values`; `CrowdArchetype.clips`; `Lightmap.light` and `direction`. **A task
+  that writes another such column adds it to the list in `worker/workerAssets.ts`**: `Terrain.height`, `splat`,
+  `albedo` and `normal` and `TerrainDetail.instances` have no writer yet, and `ClusterModel.data` is a handle of the
+  cluster store, whose bytes no packet carries. Import slots (`Light.cookie`, `Probe.texture`,
+  `FrameSettings.environment_map`) are the hybrid frame's, which has no worker.
