@@ -1021,3 +1021,65 @@ reproduce first). Yours: `shaderGraph/wgslNames.ts` with its test, `frame/graphP
 **Not yours:** `staticBlockRows.ts`, `worldRows.ts`, `passes/mod.rs`, `refused.rs`, `render-null/**`,
 `render-wgpu/**`, `clusters/drops.rs` (FX22); the worker, `render-page/**`, `frame.rs`, `lod/**`,
 `CoreSurface.ts`, `hlodRows.ts` (FX23).
+
+### FX25 — a refused mesh in a worker, the re-attach and what outlives a new page, after their reviews (Opus; about 3, est.). Branch `cm3/fx25-refusedmesh`
+Ids **Q13, Q20, Q15, Q18, Q21, D32, D33, D34, Q12** (traced by independent readers who ran nothing: reproduce
+first). Yours: `worker/**`, `render-page/**`, `CoreHost.ts` (`meshCommit` and what answers it), `assetsMeshes.ts`,
+`render-wgpu/src/backend.rs` (`buffer_create`) and `checks.rs`, `render-wasm/tests/**`,
+`native/render/tests/device.test.mjs`, `frame/CoreSurface.ts`, `render-core/src/occlusion/**`, `frame.rs`
+(what `new_page` reaches), `render-plan/src/shadows/mod.rs` (Q12 only), `crowds/layout.rs` (its text, Q12).
+- **Q13 and Q20 first** (a hole): in a worker, a mesh whose `meshAlloc` or `meshCommit` the worker's core
+  refuses is not sent for the page: the refused handles go back in `framed`, the page clears `sent` for them (so
+  a static block and a proxy wait, and the page path's two warnings can fire), and the worker commits again each
+  `apply` until it is taken, freed or uploaded anew. One test from a real World on the worker surface: the
+  proxy stays while the mesh is refused, and steps back once it is taken. No allocation in a steady frame.
+  The worker protocol goes to 9 with its pin; `layouts.md` says what holds on both paths.
+- **Q15:** the built module's `buffer_create` refuses a size past the device's `maxBufferSize` (as the null
+  device does), so `mesh_commit` answers 0 for it; `layouts.md` and `geometry.rs`' note name only what is refused
+  at once (the browser's out-of-memory stays the browser's). **Q18:** one null-build test in which the device
+  refuses a real mesh and `CoreHost.meshCommit` answers false, then true, through the export.
+- **D33:** a re-attach that threw while the parts load is a failure of the re-attach (`failed(null, err, true)`),
+  the device is dropped before the loop goes on, and three in a row end the World, not two; decide and say
+  whether a throw of `assemble`'s own attach counts the same. The test's attach rejects twice. **D32:** a
+  re-attach answered with a status that is not OK is a failure as D28 is.
+- **D34:** `occlusion::forget` beside `lod::forget`. Then read every stage of the worker's core for what else
+  it keeps by row or by view key across `NEW_PAGE` (the casters' motion memory, `casters/motion.rs`, was not
+  traced by the reviewer; temporal history; visibility slots) and list each with the lines: forgotten, or why
+  it need not be.
+- **Q21:** a `warned` line carries the frame message's id; a line older than the page half's restart keeps
+  "material row N". **Q12:** `big_enough` goes; both texts name `vis_cull::Size`.
+**Not yours:** `frame/staticBlockRows.ts`, `worldRows.ts`, `lightmapRows.ts`, `crowdRows.ts`,
+`clusterRows.ts`, `scene/models.ts`, `shaderGraph/**`, `refused.rs`, `passes/scene.rs`,
+`passes/caster_draws.rs`, `Results.ts`, `render-device/**` (FX26); `deviceState.ts` (D29 is the owner's).
+
+### FX26 — reloads, a refusal said once, and the names' last limit, after their reviews (Opus; about 3, est.). Branch `cm3/fx26-reloads`
+Ids **Q10, Q14, Q11, H8, H9, H10, Q16, Q19, Q17, B13, K32** (traced or suspected by independent readers who ran
+nothing: reproduce first). Yours: `frame/staticBlockRows.ts`, `frame/worldRows.ts`, `frame/lightmapRows.ts`,
+`src/engine/render/lightmaps/worldLightmaps.ts`, `frame/crowdRows.ts`, `src/engine/scene/models.ts`
+(`selectMeshes` and `meshesIfLoaded` only), `render-core/src/refused.rs`, `passes/scene.rs` (`bind_materials`),
+`passes/caster_draws.rs` (`say_material`), `core/Results.ts`, `render-device/src/groups.rs`,
+`shaderGraph/wgslNames.ts` with its users in `frame/graphPlacement.ts` and `frame/graphShaders.ts`,
+`frame/clusterRows.ts`.
+- **Q10, Q14 (reloads that never begin, or begin every time):** a changed model drawn only by static blocks
+  begins to load again (reproduce first: both writers wait for `modelLoadVersion()`); a renderer of one mesh
+  of a model does not resolve again at each model load anywhere (Q1's twin: compare meshes).
+- **H9:** a sliced model reference (`model.glb#Part`) answers the same list while the model is the same, so a
+  running crowd allocates nothing a frame (a sampled test with a limit of its own).
+- **H8, Q11 (a rebake read half-written):** a crowd's bake and a lightmap's files are taken up whole: no frame
+  pairs a new file with an old one, the bake is encoded once a rebake, and a read that fails (not a file that
+  is absent) keeps what was drawn, said once. Tests end reads between the writes. **H10:** reproduce a
+  refused buffer during a crowd's reload; the crowd is not left hidden for good without a word.
+- **Q16, Q19:** a draw's own refusal is said once while it stays refused, whatever another draw of its
+  material row does (the draw's textures in the name's identity); `errorsSaid` is bounded or its text true.
+  The test: two draws of one row, one made every frame, the other refused each time it comes back: one line.
+- **Q17:** decided by reading: a sampled binding whose view selects both aspects of a combined depth-stencil
+  format is invalid (wgpu-core names it `CreateBindGroupError::DepthStencilAspect`; Dawn refuses it too):
+  `sample_type_fits` refuses aspect `All` there, by name. First find every place the core binds such a view
+  (the pooled views are made with `All`): each binds one aspect after this, and no group the core makes today
+  is refused by the new rule (the null device's tests show it).
+- **B13:** a built-in's name that a project's WGSL declares only under a keyword: with the keyword off the
+  call still names the built-in. **K32:** root pages count the bytes in flight as sourced pages do.
+**Not yours:** `worker/**`, `render-page/**`, `CoreHost.ts`, `assetsMeshes.ts`, `render-wgpu/**`,
+`render-wasm/**`, `frame/CoreSurface.ts`, `occlusion/**`, `frame.rs`, `render-plan/**` (FX25);
+`src/plugins/crowds/**` (the bake's writer stays as it is: the reader takes a bake up whole).
+
