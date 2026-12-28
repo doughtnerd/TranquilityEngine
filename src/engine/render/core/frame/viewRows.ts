@@ -335,7 +335,7 @@ export class ViewRows {
 
   /** The host is gone, or the World let go: nothing is held. */
   forget(): void {
-    this.cameras.length = this.ordinals.length = this.keyed.length = this.views.length =this.keys.length = this.entities.length = this.hashes.length = 0;
+    this.cameras.length = this.ordinals.length = this.keyed.length = this.views.length = this.keys.length = this.entities.length = this.hashes.length = 0;
     this.plannedCount = 0;
   }
 

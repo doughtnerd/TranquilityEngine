@@ -228,16 +228,17 @@ describe("the World's rows on the core frame (task F3)", () => {
     GameObject.create("cube").addBehavior(MeshRenderer, { mesh: "builtin:cube" } as never);
     const s = await start(world);
     await frames(s, world, 2);
-    const v = host!.table(VIEW), p = host!.table(PASS);
-    const keys = Array.from(v.keyHash.subarray(0, 3));
+    const viewKeys = (n: number): number[] => Array.from(host!.table(VIEW).keyHash.subarray(0, n));
+    const masks = (n: number): number[] => Array.from(host!.table(PASS).layerMaskLo.subarray(0, n));
+    const keys = viewKeys(3);
     expect(new Set(keys).size).toBe(3);
-    expect(Array.from(p.layerMaskLo.subarray(0, 3))).toEqual([1, 2, 4]); // rows by depth
-    expect(Array.from(p.keyHash.subarray(0, 3))).toEqual(keys);
+    expect(masks(3)).toEqual([1, 2, 4]); // rows by depth
+    expect(Array.from(host!.table(PASS).keyHash.subarray(0, 3))).toEqual(keys);
     // the first one off: the second keeps the key its history is under
     first.enabled = false;
     await frames(s, world, 2);
-    expect(Array.from(v.keyHash.subarray(0, 2))).toEqual([keys[1], keys[2]]);
-    expect(Array.from(p.layerMaskLo.subarray(0, 2))).toEqual([2, 4]);
+    expect(viewKeys(2)).toEqual([keys[1], keys[2]]);
+    expect(masks(2)).toEqual([2, 4]);
   });
 
   it("answers what the core's cull kept, for scripts (the visibility answer)", async () => {
