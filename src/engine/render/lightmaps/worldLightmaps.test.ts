@@ -147,7 +147,7 @@ describe("a World's lightmaps read again", () => {
     expect([alone, framesTo(() => frame(20, 3))]).toEqual([31, 31]);
     // inside a step the second look may come late in a slow frame
     written(JSON_FILE, bake(0.25));
-    const surface = { sync: () => [0, 1].forEach(() => ((now += 40), lightmaps.beginFrame())), render: () => {} };
+    const surface = { sync: () => [0, 1].forEach(() => ((now += 40), lightmaps.beginFrame())), render: () => {} } as never;
     expect(framesTo(() => engine.world.step(0.08, { surface }))).toBe(31);
   });
 
