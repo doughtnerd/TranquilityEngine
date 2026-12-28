@@ -1,5 +1,15 @@
 /* @ts-self-types="./myco_render_null.d.ts" */
 
+export function __wbg_reset_state () {
+    __wbg_instance_id++;
+    cachedUint8ArrayMemory0 = null;
+    if (typeof numBytesDecoded !== 'undefined') numBytesDecoded = 0;
+    __wbg_reinit_scheduled = false;
+    wasmInstance = new WebAssembly.Instance(wasmModule, __wbg_get_imports());
+    wasm = wasmInstance.exports;
+    wasm.__wbindgen_start();
+}
+
 /**
  * `device_attach_web(device, queue, canvas) -> Promise<number>` (A2): gives the core the host's `GPUDevice`,
  * its queue, and a canvas to present to (`undefined`: none). The promise resolves to a status code. (Section
@@ -10,7 +20,9 @@
  * @returns {Promise<any>}
  */
 export function device_attach_web(device, queue, canvas) {
-    const ret = wasm.device_attach_web(device, queue, canvas);
+    let ret;
+    __wbg_call_guard();
+    ret = wasm.device_attach_web(device, queue, canvas);
     return ret;
 }
 
@@ -24,7 +36,9 @@ export function device_attach_web(device, queue, canvas) {
  * @returns {number}
  */
 export function present_surface_attach(canvas) {
-    const ret = wasm.present_surface_attach(canvas);
+    let ret;
+    __wbg_call_guard();
+    ret = wasm.present_surface_attach(canvas);
     return ret >>> 0;
 }
 
@@ -38,7 +52,9 @@ export function present_surface_attach(canvas) {
  * @returns {number}
  */
 export function seam_texture_import(slot, texture, desc_ptr) {
-    const ret = wasm.seam_texture_import(slot, texture, desc_ptr);
+    let ret;
+    __wbg_call_guard();
+    ret = wasm.seam_texture_import(slot, texture, desc_ptr);
     return ret >>> 0;
 }
 
@@ -50,11 +66,14 @@ export function source_hash() {
     let deferred1_0;
     let deferred1_1;
     try {
-        const ret = wasm.source_hash();
+        let ret;
+        __wbg_call_guard();
+        ret = wasm.source_hash();
         deferred1_0 = ret[0];
         deferred1_1 = ret[1];
         return getStringFromWasm0(ret[0], ret[1]);
     } finally {
+        __wbg_call_guard();
         wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
     }
 }
@@ -66,6 +85,7 @@ export function source_hash() {
  * @param {any} source
  */
 export function texture_import(tex, source) {
+    __wbg_call_guard();
     wasm.texture_import(tex, source);
 }
 function __wbg_get_imports() {
@@ -105,6 +125,16 @@ function __wbg_get_imports() {
     };
 }
 
+function __wbg_call_guard() {
+    if (__wbg_reinit_scheduled) {
+        __wbg_reset_state();
+        return;
+    }
+}
+
+
+let __wbg_instance_id = 0;
+
 function getStringFromWasm0(ptr, len) {
     ptr = ptr >>> 0;
     return decodeText(getUint8ArrayMemory0().subarray(ptr, ptr + len));
@@ -117,6 +147,8 @@ function getUint8ArrayMemory0() {
     }
     return cachedUint8ArrayMemory0;
 }
+
+let __wbg_reinit_scheduled = false;
 
 let cachedTextDecoder = new TextDecoder('utf-8', { ignoreBOM: true });
 cachedTextDecoder.decode();
