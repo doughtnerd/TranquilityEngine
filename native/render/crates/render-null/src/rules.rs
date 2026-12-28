@@ -170,6 +170,7 @@ rules! {
     ColorTargetBytes => BadDescriptor, "a pass's and a pipeline's colour targets take at most maxColorAttachmentBytesPerSample bytes a sample";
     PipelineFormats => BadDescriptor, "a pipeline's colour targets have colour formats and its depth target a depth format";
     PipelineSamples => BadDescriptor, "a pipeline has 1 or 4 samples";
+    PipelineNoTarget => BadDescriptor, "a pipeline has a colour target or a depth target";
     BlendFormat => BadDescriptor, "a blended colour target has a blendable format";
     WriteMask => BadDescriptor, "a colour target's write mask is below 16";
     DepthBiasTopology => BadDescriptor, "a pipeline of lines or points has no depth bias";
@@ -583,6 +584,10 @@ pub(crate) fn pipeline_check(desc: &RenderPipelineDesc<'_>) -> Checked {
         Some(_) => desc.color_targets,
         None => &[],
     };
+    must(
+        !targets.is_empty() || desc.depth.is_some(),
+        Rule::PipelineNoTarget,
+    )?;
     must(
         targets.len() <= limits::MAX_COLOR_ATTACHMENTS,
         Rule::ColorTargets,

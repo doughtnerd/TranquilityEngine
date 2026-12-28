@@ -229,6 +229,21 @@ fn a_pipeline_of_2_samples_is_refused() {
 }
 
 #[test]
+fn a_pipeline_of_no_target_is_refused_and_targets_without_a_fragment_stage_are_none() {
+    let mut stage = Stage::new();
+    let desc = RenderPipelineDesc {
+        fragment_entry: None,
+        ..stage.pipeline_desc(&[], &[])
+    };
+    asked(&mut stage, &desc, Some(Rule::PipelineNoTarget));
+    let desc = RenderPipelineDesc {
+        depth: Some(DEPTH),
+        ..desc
+    };
+    asked(&mut stage, &desc, None);
+}
+
+#[test]
 fn blending_a_32_bit_float_is_refused() {
     let mut stage = Stage::new();
     let blend = Blend {
