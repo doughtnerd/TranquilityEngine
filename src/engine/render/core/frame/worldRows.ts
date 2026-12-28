@@ -60,7 +60,9 @@
  * draws its plain mesh and levels. The views' passes are flagged `CLUSTERS` while the World holds a cluster mesh
  * (`viewRows.ts`) and `Graphics.clusters` is on (the public switch, read every frame): a pass without the flag draws
  * every row's plain mesh. A material with vertex code moves nothing where its mesh draws by clusters (ruling R132: the
- * kind writes its own position after the code), which is said once by the material's name (`tellClusters`).
+ * kind writes its own position after the code), which is said once by the material's name (`tellClusters`: asked a
+ * frame of each material run drawn by clusters, not of each renderer). The views' error threshold is the tier's
+ * `clusterPixelError` over its `lodBias`, handed to the core with the tier's `clusterMemory` (`ClusterRows.write`).
  * What draws plain on purpose: a renderer that refuses decals (a bin's draw has no bit a renderer), a
  * mesh with a place in its scene's bake (a bin's draw binds no atlas and no rectangle, and the pull reads no second UV
  * set: by its clusters it would lose its baked light, so it draws from its lightmapped batch until a bin carries one), a
@@ -149,9 +151,16 @@ interface MaterialRun {
   readonly transparent: boolean;
   /**
    * Task D8b″: four words a surface, its row's words of code (shader, features low and high, shading model) as they
-   * were when a renderer that draws it by clusters was last asked about its vertex code (`tellClusters`).
+   * were when the run, drawn by clusters, was last asked about its vertex code (`tellClusters`).
    */
   readonly code: Uint32Array;
+  /**
+   * The renderers' rows that draw by clusters with this run, its place in the list of such runs (-1: not in it), and
+   * the mesh (`MeshRenderer.mesh`) of the first of them, for the name `tellClusters` says a surface's own material by.
+   */
+  clustered: number;
+  clusteredAt: number;
+  clusteredMesh: string;
   handles: readonly number[];
   users: number;
 }
@@ -271,6 +280,8 @@ class WorldRows implements RowWriter {
   private readonly clustered = new Map<Entry, ClusterUse>();
   /** `ClusterRows.version` when the settled renderers' `CLUSTERED` flags were last looked at. */
   private clusterVersion = 0;
+  /** The material runs some renderer's row draws by clusters with (`MaterialRun.clustered` is not 0): what `tellClusters` walks. */
+  private readonly clusterRuns: MaterialRun[] = [];
   /** A renderer whose occluder the core holds from this frame on: its first row names it. */
   private readonly occluderDeclared = (owner: object, id: number): void => {
     const e = owner as Entry;
@@ -381,7 +392,9 @@ class WorldRows implements RowWriter {
     this.lod.write();
     // (D8b″) the cluster models' rows, records and pages (streamed within the tier's `clusterMemory`, in megabytes),
     // before the flags that say they draw
-    this.clusters.write(Graphics.tier.clusterMemory * 1024 * 1024);
+    // and the views' error threshold, as Babylon's views have it (`clusterDraws.ts`): the tier's over its LOD bias
+    const tier = Graphics.tier;
+    this.clusters.write(tier.clusterMemory * 1024 * 1024, tier.clusterPixelError / Math.max(tier.lodBias, 1e-3));
     const attaches = this.host.deviceAttaches;
     if (attaches !== this.attaches) {
       this.attaches = attaches;
@@ -420,7 +433,7 @@ class WorldRows implements RowWriter {
       if (groups || layers[entity] !== e.layer || (clusters && this.clustered.has(e))) this.writeFlags(e);
       if (groups) this.writeGroup(e);
     }
-    if (this.clustered.size !== 0) this.clustered.forEach(this.tellClusters);
+    if (this.clusterRuns.length !== 0) this.tellClusters();
     // (`Graphics.clusters` off: no pass draws clusters, so every row draws its plain mesh, `CLUSTERED` or not)
     this.views.write(this.clusters.any && Graphics.clusters);
     this.crowds.write(this.views.planned);
@@ -461,6 +474,7 @@ class WorldRows implements RowWriter {
     this.lod.forget();
     this.clusters.forget();
     this.clustered.clear();
+    this.clusterRuns.length = 0;
     this.forget();
     this.occluders.reset(); // the core's declarations went with its host
   }
@@ -670,6 +684,7 @@ class WorldRows implements RowWriter {
       }
       if (use.flagged[i] !== on) {
         use.flagged[i] = on;
+        this.runClustered(e, i, on === 1 ? 1 : -1);
         changed = true;
       }
     }
@@ -677,28 +692,52 @@ class WorldRows implements RowWriter {
   }
 
   /**
-   * Task D8b″, ruling R132: says, once a material, that its vertex code moves no mesh drawn by clusters. Asked every
-   * frame of each renderer whose rows draw by clusters, and answered again only when a row's words of code moved (a
-   * plugin registered later turns its code on in rows already made). A field, so that walking the map makes no closure.
+   * Row `i` of renderer `e` starts (`by` 1) or stops (-1) drawing by clusters: its material run is counted in or out
+   * of the runs `tellClusters` walks. Called while `e.runs` are the runs the row was flagged with.
    */
-  private readonly tellClusters = (use: ClusterUse, e: Entry): void => {
-    const flagged = use.flagged;
-    for (let i = 0; i < flagged.length; i++) {
-      if (flagged[i] !== 1) continue;
-      const run = e.runs[i]!, handles = run.handles, was = run.code, t = this.host.table(MATERIAL);
+  private runClustered(e: Entry, i: number, by: 1 | -1): void {
+    const run = e.runs[i], list = this.clusterRuns;
+    if (run === undefined) return;
+    run.clustered += by;
+    if (by === 1 && run.clusteredAt < 0) {
+      run.clusteredAt = list.length;
+      run.clusteredMesh = e.renderer.mesh;
+      list.push(run);
+    } else if (run.clustered === 0 && run.clusteredAt >= 0) {
+      // out of the list: the last run takes its place
+      const last = list.pop()!;
+      if (last !== run) {
+        list[run.clusteredAt] = last;
+        last.clusteredAt = run.clusteredAt;
+      }
+      run.clusteredAt = -1;
+    }
+  }
+
+  /**
+   * Task D8b″, ruling R132: says, once a material, that its vertex code moves no mesh drawn by clusters. Asked every
+   * frame of each material run some row draws by clusters with (`clusterRuns`: a run once, however many renderers
+   * draw with it), and answered again only when a row's words of code moved (a plugin registered later turns its
+   * code on in rows already made).
+   */
+  private tellClusters(): void {
+    const runs = this.clusterRuns, t = this.host.table(MATERIAL);
+    const shaders = t.shader, features = t.features, models = t.shadingModel;
+    for (let r = 0; r < runs.length; r++) {
+      const run = runs[r]!, handles = run.handles, was = run.code;
       for (let j = 0; j < handles.length; j++) {
         const row = handles[j]! & HANDLE_INDEX_MASK, at = j * 4;
-        const shader = t.shader[row]!, low = t.features[row * 2]!, high = t.features[row * 2 + 1]!, lit = t.shadingModel[row]!;
+        const shader = shaders[row]!, low = features[row * 2]!, high = features[row * 2 + 1]!, lit = models[row]!;
         if (was[at] === shader && was[at + 1] === low && was[at + 2] === high && was[at + 3] === lit) continue;
         was[at] = shader;
         was[at + 1] = low;
         was[at + 2] = high;
         was[at + 3] = lit;
         if (!shaderRegistry(this.host).vertexCode(shader, low, high, lit)) continue;
-        this.clusters.tellVertexCode(run.paths[j] !== "" ? `"${run.paths[j]}"` : `"${run.surfaces[j]!.name}" of ${e.renderer.mesh}`);
+        this.clusters.tellVertexCode(run.paths[j] !== "" ? `"${run.paths[j]}"` : `"${run.surfaces[j]!.name}" of ${run.clusteredMesh}`);
       }
     }
-  };
+  }
 
   /**
    * Task D8b″: the cluster mesh each of a renderer's model meshes draws by (null: it draws plain), or null when none
@@ -725,7 +764,13 @@ class WorldRows implements RowWriter {
     const had = this.clustered.get(e);
     if (meshes === null && had === undefined) return;
     if (meshes !== null) for (let i = 0; i < meshes.length; i++) if (meshes[i] !== null) this.clusters.acquire(meshes[i]!);
-    if (had !== undefined) for (let i = 0; i < had.meshes.length; i++) if (had.meshes[i] !== null) this.clusters.release(had.meshes[i]!);
+    if (had !== undefined) {
+      for (let i = 0; i < had.meshes.length; i++) {
+        // (its rows stop drawing by clusters with the runs they were flagged with: `e.runs` are still those)
+        if (had.flagged[i] === 1) this.runClustered(e, i, -1);
+        if (had.meshes[i] !== null) this.clusters.release(had.meshes[i]!);
+      }
+    }
     if (meshes !== null) this.clustered.set(e, { meshes, flagged: new Uint8Array(meshes.length) });
     else this.clustered.delete(e);
   }
@@ -821,7 +866,7 @@ class WorldRows implements RowWriter {
     }
     let run = this.runs.get(key);
     if (run === undefined) {
-      run = { key, surfaces, paths, states, transparent, code: new Uint32Array(states.length * 4), handles: NO_RUN, users: 0 };
+      run = { key, surfaces, paths, states, transparent, code: new Uint32Array(states.length * 4), clustered: 0, clusteredAt: -1, clusteredMesh: "", handles: NO_RUN, users: 0 };
       this.runs.set(key, run);
       this.newRuns.push(run);
     }

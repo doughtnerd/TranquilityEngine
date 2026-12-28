@@ -154,7 +154,9 @@ export interface ClusterCalls {
   cluster_page(model: number, page: number, ptr: number, length: number): number;
   /** A0: the size in bytes the pool never grows past becomes `bytes` (0: unchanged); the limit in effect. */
   cluster_pool_limit(bytes: number): number;
-  /** A0: how many times the pool's bytes were lost (every page is handed again when it steps); with `outLength` of 4 or more, the state's words at `outPtr` (that count, the pages in, the models in, the pool's bytes, the bytes used, a version). */
+  /** A0: the error in pixels under which a cluster is drawn and not refined becomes `pixels` for every cluster view (the tier's `clusterPixelError` over its `lodBias`; 0: unchanged); the threshold in effect. */
+  cluster_pixel_error(pixels: number): number;
+  /** A0: how many times the pool's bytes were lost (every page is handed again when it steps); with `outLength` of 4 or more, the state's words at `outPtr` (that count, the pages in, the models in, the pool's bytes, the bytes used, a version, the marks' frame and their drawn and wanted pages, the pool's limit, the last refusal's code plus 1). */
   cluster_state(outPtr: number, outLength: number): number;
   /** A0: how many calls the store refused; with `outLength` of 4 or more, the last one's words at `outPtr` (their byte length as a `u32`, then as many of the UTF-8 bytes as fit). */
   cluster_refusals(outPtr: number, outLength: number): number;

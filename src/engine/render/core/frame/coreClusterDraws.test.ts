@@ -17,9 +17,11 @@ import { Camera } from "../../camera";
 import { Graphics } from "../../Graphics";
 import { _reloadLightmaps } from "../../lightmaps/worldLightmaps";
 import { LODGroup, MeshRenderer } from "../../meshRenderer";
-import { PASS_NAME_GEOMETRY } from "../abi";
+import { MATERIAL, PASS_NAME_GEOMETRY } from "../abi";
+import type { CoreHost } from "../CoreHost";
 import type { CoreDraw } from "../DrawLog";
 import { CoreSurface } from "./CoreSurface";
+import { registerRowWriter, type RowWriter } from "./hooks";
 import { registerMaterialFeatures } from "./materialResolvers";
 import "./parts";
 
@@ -322,6 +324,64 @@ describe("cluster meshes on the core frame (task D8b″)", () => {
     lit.contributeGI = true;
     for (let i = 0; i < 4; i++) last = geometry(await frame(s, w));
     expect(last).toEqual({ plain: 1, bins: BIN, others: 0 });
+  });
+
+  it("asks a steady frame's vertex-code question once a material run, not once a renderer drawn by clusters (K6)", async () => {
+    let host: CoreHost | null = null;
+    const off = registerRowWriter(() => (context): RowWriter => {
+      host = context.host;
+      return { sync() {} };
+    });
+    try {
+      const w = await world();
+      GameObject.create("grid").addBehavior(MeshRenderer, { mesh: "grid.glb", castShadows: false } as never);
+      const s = await start(w);
+      expect(await settled(s, w)).toEqual({ plain: 0, bins: BIN, others: CUBE });
+      /** How many times a steady frame asks the host for the material table. */
+      const looks = async (): Promise<number> => {
+        const table = vi.spyOn(host!, "table");
+        await frame(s, w);
+        const count = table.mock.calls.filter((call) => call[0] === MATERIAL).length;
+        table.mockRestore();
+        return count;
+      };
+      const one = await looks();
+      // seven more renderers of the grid, the same material run: as many rows drawn by clusters, one run to ask of
+      for (let i = 0; i < 7; i++) {
+        const more = GameObject.create(`grid ${i}`);
+        more.transform!.position.set(0, 0, 3 + i * 3);
+        more.addBehavior(MeshRenderer, { mesh: "grid.glb", castShadows: false } as never);
+      }
+      expect((await settled(s, w)).plain).toBe(0);
+      expect(await looks()).toBe(one);
+    } finally {
+      off();
+    }
+  });
+
+  it("hands the core the tier's cluster pixel error over its LOD bias as the views' threshold, when the tier changes too (K4)", async () => {
+    let host: CoreHost | null = null;
+    const off = registerRowWriter(() => (context): RowWriter => {
+      host = context.host;
+      return { sync() {} };
+    });
+    try {
+      const w = await world();
+      GameObject.create("grid").addBehavior(MeshRenderer, { mesh: "grid.glb", castShadows: false } as never);
+      const s = await start(w);
+      await settled(s, w);
+      const threshold = (): number => host!.memory.call.cluster_pixel_error(0);
+      const of = (): number => Math.fround(Graphics.tier.clusterPixelError / Graphics.tier.lodBias);
+      expect(threshold()).toBe(of());
+      // another tier, another threshold from the next frame: Low's is two pixels, High's one, each over its bias
+      const before = of();
+      Graphics._apply(Graphics.quality === "Low" ? "High" : "Low");
+      expect(of()).not.toBe(before);
+      await frame(s, w);
+      expect(threshold()).toBe(of());
+    } finally {
+      off();
+    }
   });
 
   it("draws a renderer in an LODGroup by its plain mesh", async () => {
