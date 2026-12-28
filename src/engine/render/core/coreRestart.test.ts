@@ -663,6 +663,44 @@ describe("a device lost while the core is started on it (task FX17, D15)", () =>
     }, 120_000);
   }
 
+  /** The coming starts of a core end with `cause`, thrown as the device is lost: a fault that only coincides with a loss. */
+  function failsAsTheDeviceIsLost(cause: Error, times: number): void {
+    const make = creates.getMockImplementation()!;
+    creates.mockImplementation(async (feeds, options) => {
+      if (times-- <= 0) return make(feeds, options);
+      devices.at(-1)!.destroy();
+      await devices.at(-1)!.lost;
+      throw cause;
+    });
+  }
+
+  it("and something else thrown meanwhile: the core is started on the next device, and what was thrown is said (D26)", async () => {
+    const world = World.require();
+    scene();
+    const cause = new RangeError("the module's memory could not be made");
+    failsAsTheDeviceIsLost(cause, 1);
+    const s = await start(world, "gpu");
+    await frames(s, world, 30);
+    expect((await drawsOfAFrame(s, world)).some((d) => d.pass === "colour" && d.indexed)).toBe(true);
+    const losses = warn.mock.calls.filter((c) => String(c[0]).includes("the GPU device was lost as the render core was started on it"));
+    expect(losses).toHaveLength(1);
+    expect(String(losses[0]![0])).toContain("RangeError: the module's memory could not be made"); // before the fix: nowhere
+    expect(losses[0]).toContain(cause); // with its stack
+    expect(error).not.toHaveBeenCalled();
+  }, 120_000);
+
+  it("and something else thrown every time: the error that ends the surface says what it was (D26)", async () => {
+    const world = World.require();
+    const cause = new RangeError("the module's memory could not be made");
+    failsAsTheDeviceIsLost(cause, 10);
+    const s = surface(world, "gpu");
+    expect(await s.started).toBe(false);
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(String(error.mock.calls[0]![0])).toContain("4 times in a row");
+    expect(String(error.mock.calls[0]![0])).toContain("RangeError: the module's memory could not be made");
+    expect(error.mock.calls[0]).toContain(cause);
+  }, 120_000);
+
   it("every time: the surface stops after three in a row, says so, and reads unavailable (D17)", async () => {
     const world = World.require();
     scene();
