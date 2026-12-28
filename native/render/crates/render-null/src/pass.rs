@@ -418,12 +418,17 @@ impl Render<'_> {
         Ok(())
     }
 
-    /// "Valid to draw indexed".
-    fn draws_indexed(&mut self, device: &NullDevice, reads: Reads) -> Checked {
+    /// "Valid to draw indexed", and that the indices a direct draw reads (`end` of them from the first) are inside
+    /// the index buffer.
+    fn draws_indexed(&mut self, device: &NullDevice, end: Option<u64>, reads: Reads) -> Checked {
         let pipeline = self.pipeline.ok_or(Rule::NoPipeline)?;
-        self.index.ok_or(Rule::NoIndexBuffer)?;
+        let (held, format) = self.index.ok_or(Rule::NoIndexBuffer)?;
         self.draws(device, reads)?;
-        must(!pipeline.strip, Rule::StripIndexFormat)
+        must(!pipeline.strip, Rule::StripIndexFormat)?;
+        must(
+            end.is_none_or(|end| end * index_bytes(format) <= held),
+            Rule::IndexBufferTooSmall,
+        )
     }
 }
 
@@ -589,6 +594,7 @@ pub(crate) fn render(
             } => {
                 state.draws_indexed(
                     device,
+                    Some(u64::from(first_index) + u64::from(index_count)),
                     Reads {
                         vertices: None,
                         instances: Some(u64::from(first_instance) + u64::from(instance_count)),
@@ -616,7 +622,7 @@ pub(crate) fn render(
                 });
             }
             PassCommand::DrawIndexedIndirect { buffer, offset } => {
-                state.draws_indexed(device, Reads::default())?;
+                state.draws_indexed(device, None, Reads::default())?;
                 let shape = device.buffer_shape(buffer).ok_or(Rule::DeadHandle)?;
                 indirect_check(&shape, offset, DRAW_INDEXED_INDIRECT_BYTES)
                     .map_err(|_| Rule::IndirectArguments)?;

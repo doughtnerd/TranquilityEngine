@@ -313,6 +313,26 @@ fn indexed(first_index: u32, index_count: u32, instance_count: u32) -> PassComma
 }
 
 #[test]
+fn an_indexed_draw_past_the_end_of_its_index_buffer_is_refused() {
+    let mut stage = Stage::new();
+    let pipeline = stage.pipeline(&[], &[]);
+    let buffer = stage.buffer(64, buffer_usage::INDEX);
+    let bound = |last| {
+        [
+            PassCommand::SetPipeline(pipeline),
+            indices(buffer, IndexFormat::Uint16, 0, 12),
+            last,
+        ]
+    };
+    stage.draw(&bound(indexed(3, 3, 1))).unwrap();
+    refused!(
+        stage.device,
+        Rule::IndexBufferTooSmall,
+        stage.draw(&bound(indexed(3, 4, 1)))
+    );
+}
+
+#[test]
 fn an_indexed_draw_is_checked_for_its_instances_but_not_for_its_vertices() {
     let mut stage = Stage::new();
     let pipeline = stage.pipeline(&[], &STREAMS);

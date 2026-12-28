@@ -92,6 +92,7 @@ rules! {
     IndexBufferUsage => BadDescriptor, "a buffer set as an index buffer has the INDEX usage";
     IndexBufferAlignment => BadDescriptor, "an index buffer's offset is a multiple of its index's size";
     IndexBufferRange => BadDescriptor, "an index buffer's range is inside its buffer";
+    IndexBufferTooSmall => BadDescriptor, "a draw's indices are inside its index buffer's range";
     StripIndexFormat => BadDescriptor, "an indexed draw's pipeline is no strip (the interface has no strip index format)";
     IndirectArguments => BadDescriptor, "an indirect call's arguments are what indirect_check takes";
     IndirectWritten => BadDescriptor, "an indirect dispatch's arguments are in no buffer the dispatch binds as read-write storage";
