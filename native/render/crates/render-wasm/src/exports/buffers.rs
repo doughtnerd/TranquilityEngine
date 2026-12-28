@@ -13,7 +13,8 @@
 //!
 //! **A host buffer** is a handle: `(generation << 16) | (slot + 1)`, never 0, at most [`HOST_BUFFERS`] live. It is
 //! made on the attached device and **dies with it**: after a device is replaced every handle is dead (each call
-//! answers `BadArgument`), and the host makes its buffers again, as it commits its meshes again. Sizes and offsets
+//! answers `BadArgument`), and stays dead when its slot is filled on the next device (a late free of it never reaches
+//! the new owner's buffer), and the host makes its buffers again, as it commits its meshes again. Sizes and offsets
 //! are bytes, multiples of 4; `usage` is bits of `render_device::buffer_usage` (WebGPU's `GPUBufferUsage` values,
 //! without the map bits): a buffer written with [`buffer_write`] has `COPY_DST`, one read back has `COPY_SRC`.
 //!
@@ -64,7 +65,8 @@ struct Slot {
     buffer: BufferId,
     /// The epoch of the device `buffer` is of: on any other device the slot holds nothing.
     epoch: u32,
-    /// Bumped when the slot is freed, so a handle of the buffer before is dead.
+    /// Bumped when the slot is freed, and when it is filled again after its buffer died with its device, so a handle
+    /// of the buffer before is dead.
     generation: u16,
     size: u32,
     usage: u32,
@@ -203,10 +205,12 @@ fn alloc(i: &mut Instance, bytes: u32, usage: u32) -> Option<u32> {
         })
         .ok()?;
     let slot = &mut i.buffers.slots[at];
+    // a buffer that died with its device was never freed: its handle ends here
+    let died = !slot.buffer.is_null();
     *slot = Slot {
         buffer,
         epoch,
-        generation: slot.generation,
+        generation: slot.generation.wrapping_add(u16::from(died)),
         size: bytes,
         usage,
     };

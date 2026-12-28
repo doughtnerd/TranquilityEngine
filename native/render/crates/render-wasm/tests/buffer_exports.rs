@@ -192,6 +192,42 @@ mod on_the_null_device {
     }
 
     #[test]
+    fn a_handle_of_a_replaced_device_never_names_a_buffer_of_the_next_one() {
+        core();
+        let bad = Status::BadArgument.code();
+        let freed = render_wasm::buffer_alloc(16, COPY_SRC | COPY_DST);
+        assert_eq!(render_wasm::buffer_free(freed), Status::Ok.code());
+        let before = [
+            render_wasm::buffer_alloc(16, COPY_SRC | COPY_DST),
+            render_wasm::buffer_alloc(16, COPY_SRC | COPY_DST),
+        ];
+        // two devices in a row, each filling the slots again before the owners of the first hear of it
+        let mut old = before.to_vec();
+        for _ in 0..2 {
+            assert_eq!(render_wasm::device_attach_null(), Status::Ok.code());
+            let now = [
+                render_wasm::buffer_alloc(16, COPY_SRC | COPY_DST),
+                render_wasm::buffer_alloc(16, COPY_SRC | COPY_DST),
+            ];
+            for &handle in &old {
+                assert!(!now.contains(&handle), "{handle:#x} is given out again");
+                assert_eq!(render_wasm::buffer_write(handle, 0, 0, 0), bad);
+                assert_eq!(render_wasm::readback_request(handle, 0, 16, 1), bad);
+                assert_eq!(render_wasm::buffer_free(handle), bad);
+            }
+            // the buffers a late free of the old handles would have ended are live
+            for handle in now {
+                assert_eq!(
+                    render_wasm::buffer_write(handle, 0, 0, 0),
+                    Status::Ok.code()
+                );
+            }
+            old.extend(now);
+        }
+        render_wasm::core_dispose();
+    }
+
+    #[test]
     fn every_readback_slot_in_use_refuses_the_next_request_until_one_is_over() {
         core();
         let buffer = render_wasm::buffer_alloc(16, COPY_SRC);
