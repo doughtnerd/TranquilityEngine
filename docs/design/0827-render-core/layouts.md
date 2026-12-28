@@ -3740,7 +3740,9 @@ fn kind_vertex(in: ptr<function, VertexIn>) -> KindVertex
 
 The text above is built as written, with what follows added or decided. The struct and the function's signature are
 the ones above, word for word, in `geometry.wgsl` (and `colour.wgsl` through it), `caster.wgsl` and
-`local_caster.wgsl`; `render_shader::kind` says the same for a kind's author.
+`local_caster.wgsl`; `render_shader::kind` says the same for a kind's author. Where an earlier subsection of this
+file speaks of `kind_hashed`, `kind_caster_vertex`, a `kind_world` a kind declares, a kind's `*_slots.wgsl`,
+`SlotFrame`, or a `kind_varyings` that writes the template's own varyings again, this one is what stands.
 
 - **What a kind's chunk writes.** `kind/vertex` (scene passes) and `kind/caster_vertex` (casters) each declare
   `fn kind_vertex(in: ptr<function, VertexIn>) -> KindVertex` and whatever it reads. It starts from
