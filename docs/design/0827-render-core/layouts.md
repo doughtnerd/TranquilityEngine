@@ -3421,6 +3421,17 @@ draws left out** for a refused group are counted with those of a
 pipeline not ready (`Diagnostics.pipeline_skipped_draws`); a shadow draw that waits for its cutout texture is not a
 refusal and is not counted. A lost device's refusals are not said.
 
+**A bind group on a browser** (Q4). `createBindGroup` answers a group even where it is invalid, says so in the
+browser's log alone, and drops every submit that uses it. So the web backend holds a group to its layout before it asks,
+by the rules the null device has (`render_device::groups`, one code for both): exactly the layout's bindings, each of
+its kind; a buffer's use, offset alignment, range, least size and largest size; a view's dimension, its texture's use
+and samples, its format's sample type; a sampler's kind. The sizes, the alignments and `float32-filterable` are the
+attached device's own; the null device has WebGPU's defaults. Its words are then those above, on a browser as in a
+test. **What stays the browser's**, said as an uncaptured error (counted by the device's owner) and never by row: a
+layout's own limits, a group against the pipeline it is drawn with, a binding smaller than its shader's variable where
+the layout states no minimum, dynamic offsets, a resource a pass both writes and reads, and buffers and textures there
+was no memory for.
+
 **A mesh the device refuses** (Q3). `mesh_commit(mesh)` answers 0 when the device refused one of the mesh's buffers (one
 past its size limit, no memory), 1 otherwise. The core keeps the bytes and says it once a mesh handle ("mesh row 7 is
 not drawn: the device refused the buffer cascades/casters/vertices: …", `arg` the handle). The host counts such a mesh

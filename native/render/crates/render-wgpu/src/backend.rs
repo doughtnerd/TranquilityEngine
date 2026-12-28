@@ -35,10 +35,16 @@
 //! `maxComputeWorkgroupsPerDimension`. A buffer copy and a readback are checked by the interface's own rules
 //! (`BufferCopy::check`, `ReadbackDesc::check`) before the encoder sees them. Readbacks are in `readback.rs`.
 //!
+//! A bind group is held to its layout before the browser is asked (`render_device::groups`, the null device's rules;
+//! task FX22), and refused by name ([`Device::refusal`]): its bindings, each buffer's use, range and sizes, each view's
+//! dimension, use, samples and sample type, each sampler's kind, within this GPU's own limits.
+//!
 //! What the browser still validates, at the pass's end or the submit, and reports only as an uncaptured error (the
-//! device owner on the host counts those): a draw or dispatch with no pipeline set, a bind group that does not match
-//! the pipeline's layout, and an indirect draw's arguments (their first instance must be 0 without
-//! `indirect-first-instance`; WebGPU checks the counts on the GPU and skips a draw that reads out of range).
+//! device owner on the host counts those): a bind-group layout's own limits, a draw or dispatch with no pipeline set, a
+//! bind group that does not match the pipeline's layout, a binding smaller than its shader's variable where the layout
+//! states no minimum, dynamic offsets (how many, their alignment and range), what a pass both writes and reads, and an
+//! indirect draw's arguments (their first instance must be 0 without `indirect-first-instance`; WebGPU checks the
+//! counts on the GPU and skips a draw that reads out of range).
 
 use core::any::Any;
 use core::num::NonZeroU64;
@@ -48,10 +54,11 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
 
+use render_device::groups::{group_check, Bound, BoundTexture, GroupLimits, SamplerKind};
 use render_device::{
     buffer_usage, indirect_check, shader_stage, storage_binding_valid, texture_usage, AddressMode,
-    BindGroupDesc, BindGroupId, BindGroupLayoutDesc, BindGroupLayoutId, BindingResource,
-    BindingType, Blend, BlendFactor, BufferCopy, BufferDesc, BufferId, BufferShape, Caps,
+    BindGroupDesc, BindGroupId, BindGroupLayoutDesc, BindGroupLayoutEntry, BindGroupLayoutId,
+    BindingResource, BindingType, Blend, BlendFactor, BufferCopy, BufferDesc, BufferId, BufferShape, Caps,
     ColorLoad, CompareFunction, ComputeCommand, ComputePassDesc, ComputePipelineDesc,
     ComputePipelineId, CopyTarget, CullMode, DepthLoad, Device, DeviceError, DeviceResult,
     EncoderId, FilterMode, FrontFace, IndexFormat, PassCommand, PipelineId, PipelineState,
@@ -92,6 +99,15 @@ struct View {
     /// The id of the texture it shows. The view is dead once that id is (the texture was destroyed, or the slot it
     /// was imported into took another).
     texture: u32,
+    /// What a bind group's binding is held to ([`group_check`]).
+    dimension: TextureViewDimension,
+    aspect: TextureAspect,
+}
+
+/// A bind-group layout, with the entries its groups are held to ([`group_check`]).
+struct Layout {
+    layout: wgpu::BindGroupLayout,
+    entries: Vec<BindGroupLayoutEntry>,
 }
 
 struct Group {
@@ -158,10 +174,14 @@ pub struct WgpuDevice {
     views: Pool<View>,
     /// The texture id each import slot holds, sized from `Capacities.import_slots` ([`Self::reserve_import_slots`]).
     slots: ImportSlots,
-    samplers: Pool<wgpu::Sampler>,
+    samplers: Pool<(wgpu::Sampler, SamplerKind)>,
     shaders: Pool<wgpu::ShaderModule>,
-    layouts: Pool<wgpu::BindGroupLayout>,
+    layouts: Pool<Layout>,
     groups: Pool<Group>,
+    /// What this GPU lets a group bind.
+    group_limits: GroupLimits,
+    /// The rule the last call broke ([`Device::refusal`]); emptied as the next begins ([`Self::alive`]).
+    refused: Cell<Option<&'static str>>,
     pipelines: Pool<Pipeline>,
     finished: Finished,
     kernels: Pool<Kernel>,
@@ -348,6 +368,15 @@ impl WgpuDevice {
             shaders: Pool::default(),
             layouts: Pool::default(),
             groups: Pool::default(),
+            // what the browser says of the device, not wgpu's defaults
+            group_limits: GroupLimits {
+                uniform_size: limits.max_uniform_buffer_binding_size,
+                storage_size: limits.max_storage_buffer_binding_size,
+                uniform_alignment: u64::from(limits.min_uniform_buffer_offset_alignment),
+                storage_alignment: u64::from(limits.min_storage_buffer_offset_alignment),
+                float32_filterable,
+            },
+            refused: Cell::new(None),
             pipelines: Pool::default(),
             finished: Rc::default(),
             kernels: Pool::default(),
@@ -398,7 +427,10 @@ impl WgpuDevice {
         self.lost.load(Ordering::Relaxed)
     }
 
+    /// Begins a call that uses the device: what the last one was refused for is over, and on a lost device it is
+    /// refused.
     fn alive(&self) -> DeviceResult<()> {
+        self.refused.set(None);
         if self.is_lost() {
             Err(DeviceError::Lost)
         } else {
@@ -831,6 +863,11 @@ impl Device for WgpuDevice {
         self.epoch
     }
 
+    /// The rule a bind group broke: the one call this device says more of than its error.
+    fn refusal(&self) -> Option<&'static str> {
+        self.refused.get()
+    }
+
     fn poll(&mut self) {
         // wgpu's own poll does nothing on the web: the browser runs the device. What has finished is in the inbox.
         let finished = core::mem::take(&mut *self.finished.borrow_mut());
@@ -993,6 +1030,8 @@ impl Device for WgpuDevice {
         let entry = View {
             view,
             texture: texture.0,
+            dimension: desc.dimension,
+            aspect: desc.aspect,
         };
         match self.views.insert(entry) {
             Some(id) => Ok(TextureViewId(id)),
@@ -1111,7 +1150,7 @@ impl Device for WgpuDevice {
             anisotropy_clamp: desc.anisotropy.max(1),
             border_color: None,
         });
-        match self.samplers.insert(sampler) {
+        match self.samplers.insert((sampler, SamplerKind::of(desc))) {
             Some(id) => Ok(SamplerId(id)),
             None => Err(DeviceError::OutOfMemory),
         }
@@ -1169,6 +1208,10 @@ impl Device for WgpuDevice {
                 label: label(desc.label),
                 entries: &entries,
             });
+        let layout = Layout {
+            layout,
+            entries: desc.entries.to_vec(),
+        };
         match self.layouts.insert(layout) {
             Some(id) => Ok(BindGroupLayoutId(id)),
             None => Err(DeviceError::OutOfMemory),
@@ -1186,10 +1229,11 @@ impl Device for WgpuDevice {
             .get(desc.layout.0)
             .ok_or(DeviceError::BadHandle)?;
         let mut entries = Vec::with_capacity(desc.entries.len());
+        let mut bound = Vec::with_capacity(desc.entries.len());
         let mut views = Vec::new();
         let mut buffers = Vec::new();
         for entry in desc.entries {
-            let resource = match entry.resource {
+            let (resource, held) = match entry.resource {
                 BindingResource::Buffer {
                     buffer,
                     offset,
@@ -1197,33 +1241,58 @@ impl Device for WgpuDevice {
                 } => {
                     buffers.push(buffer.0);
                     let buffer = self.buffers.get(buffer.0).ok_or(DeviceError::BadHandle)?;
-                    let (offset, _) = checks::buffer_range(buffer.size(), offset, size)
-                        .ok_or(DeviceError::BadDescriptor)?;
-                    wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                    let shape = buffer_shape(buffer);
+                    let resource = wgpu::BindingResource::Buffer(wgpu::BufferBinding {
                         buffer,
                         offset,
                         // `None`: to the buffer's end, as a size of 0 asks.
                         size: NonZeroU64::new(size),
-                    })
+                    });
+                    let held = Bound::Buffer {
+                        usage: shape.usage,
+                        whole: shape.size,
+                        offset,
+                        size,
+                    };
+                    (resource, held)
                 }
-                BindingResource::TextureView(view) => {
-                    views.push(view.0);
-                    wgpu::BindingResource::TextureView(
-                        live_view(&self.views, &self.textures, view)?.0,
-                    )
+                BindingResource::TextureView(id) => {
+                    views.push(id.0);
+                    let view = self.views.get(id.0).ok_or(DeviceError::BadHandle)?;
+                    let (resource, texture) = live_view(&self.views, &self.textures, id)?;
+                    let of = copy_target(texture);
+                    let held = Bound::View {
+                        dimension: view.dimension,
+                        aspect: view.aspect,
+                        texture: Some(BoundTexture {
+                            format: of.format,
+                            usage: of.usage,
+                            samples: of.samples,
+                        }),
+                    };
+                    (wgpu::BindingResource::TextureView(resource), held)
                 }
-                BindingResource::Sampler(sampler) => wgpu::BindingResource::Sampler(
-                    self.samplers.get(sampler.0).ok_or(DeviceError::BadHandle)?,
-                ),
+                BindingResource::Sampler(sampler) => {
+                    let (sampler, kind) =
+                        self.samplers.get(sampler.0).ok_or(DeviceError::BadHandle)?;
+                    let held = Bound::Sampler(*kind);
+                    (wgpu::BindingResource::Sampler(sampler), held)
+                }
             };
+            bound.push((entry.binding, held));
             entries.push(wgpu::BindGroupEntry {
                 binding: entry.binding,
                 resource,
             });
         }
+        // the browser would answer a group all the same, and drop each submit that uses it
+        group_check(&layout.entries, &bound, &self.group_limits).map_err(|rule| {
+            self.refused.set(Some(rule.says()));
+            DeviceError::BadDescriptor
+        })?;
         let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: label(desc.label),
-            layout,
+            layout: &layout.layout,
             entries: &entries,
         });
         let group = Group {
@@ -1252,9 +1321,8 @@ impl Device for WgpuDevice {
             .ok_or(DeviceError::BadHandle)?;
         let mut group_layouts = Vec::with_capacity(desc.layouts.len());
         for layout in desc.layouts {
-            group_layouts.push(Some(
-                self.layouts.get(layout.0).ok_or(DeviceError::BadHandle)?,
-            ));
+            let held = self.layouts.get(layout.0).ok_or(DeviceError::BadHandle)?;
+            group_layouts.push(Some(&held.layout));
         }
         let layout = self
             .device
@@ -1412,9 +1480,8 @@ impl Device for WgpuDevice {
             .ok_or(DeviceError::BadHandle)?;
         let mut group_layouts = Vec::with_capacity(desc.layouts.len());
         for layout in desc.layouts {
-            group_layouts.push(Some(
-                self.layouts.get(layout.0).ok_or(DeviceError::BadHandle)?,
-            ));
+            let held = self.layouts.get(layout.0).ok_or(DeviceError::BadHandle)?;
+            group_layouts.push(Some(&held.layout));
         }
         let layout = self
             .device
@@ -2004,6 +2071,8 @@ impl Device for WgpuDevice {
         let entry = View {
             view,
             texture: texture_id,
+            dimension: TextureViewDimension::D2,
+            aspect: TextureAspect::All,
         };
         let Some(view_id) = self.views.insert(entry) else {
             self.textures.remove(texture_id);

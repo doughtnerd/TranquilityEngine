@@ -6,10 +6,10 @@
 //! The functions below are the rules that need a descriptor alone. Those that need the device's objects are in
 //! `lib.rs`.
 
+use render_device::groups::GroupRule;
 use render_device::{
     sample_count_valid, shader_stage, storage_binding_valid, texture_usage, BindGroupLayoutEntry,
-    BindingType, Caps, DeviceError, FilterMode, RenderPipelineDesc, SamplerBinding, SamplerDesc,
-    TextureAspect, TextureDesc, TextureDimension, TextureFormat, TextureSampleType,
+    BindingType, Caps, DeviceError, FilterMode, RenderPipelineDesc, SamplerDesc, TextureAspect, TextureDesc, TextureDimension, TextureFormat, TextureSampleType,
     TextureViewDesc, TextureViewDimension, TextureWrite, Topology, VertexBufferLayout,
     VertexFormat,
 };
@@ -106,7 +106,7 @@ rules! {
     GroupResourceKind => BadDescriptor, "a bind group's resource is of the kind its layout's binding holds";
     GroupBufferUsage => BadDescriptor, "a bound buffer has the UNIFORM or STORAGE usage its binding asks for";
     GroupBufferRange => BadDescriptor, "a buffer binding is inside its buffer and not empty";
-    GroupBufferAlignment => BadDescriptor, "a buffer binding's offset is a multiple of 256";
+    GroupBufferAlignment => BadDescriptor, "a buffer binding's offset is a multiple of the device's least alignment (256 by default)";
     GroupBufferMinSize => BadDescriptor, "a buffer binding is no smaller than its layout's minimum size";
     GroupUniformSize => BadDescriptor, "a uniform buffer binding is within maxUniformBufferBindingSize";
     GroupStorageSize => BadDescriptor, "a storage buffer binding is a multiple of 4 within maxStorageBufferBindingSize";
@@ -198,6 +198,27 @@ rules! {
     FragmentOutputType => BadDescriptor, "a pipeline's fragment stage gives floats for each of a target's components";
     BlendAlpha => BadDescriptor, "a target blended by its source's alpha is given four components";
     FragmentDepth => BadDescriptor, "a pipeline whose fragment stage gives a depth has a depth target";
+}
+
+/// The rules every backend holds a group to (`render_device::groups`), under this device's names.
+impl From<GroupRule> for Rule {
+    fn from(rule: GroupRule) -> Rule {
+        match rule {
+            GroupRule::Entries => Rule::GroupEntries,
+            GroupRule::ResourceKind => Rule::GroupResourceKind,
+            GroupRule::BufferUsage => Rule::GroupBufferUsage,
+            GroupRule::BufferRange => Rule::GroupBufferRange,
+            GroupRule::BufferAlignment => Rule::GroupBufferAlignment,
+            GroupRule::BufferMinSize => Rule::GroupBufferMinSize,
+            GroupRule::UniformSize => Rule::GroupUniformSize,
+            GroupRule::StorageSize => Rule::GroupStorageSize,
+            GroupRule::TextureUsage => Rule::GroupTextureUsage,
+            GroupRule::ViewDimension => Rule::GroupViewDimension,
+            GroupRule::SampleType => Rule::GroupSampleType,
+            GroupRule::Samples => Rule::GroupSamples,
+            GroupRule::Sampler => Rule::GroupSampler,
+        }
+    }
 }
 
 /// What a check answers: nothing, or the rule that was broken.
@@ -441,55 +462,6 @@ pub(crate) fn sampler_check(desc: &SamplerDesc<'_>) -> Checked {
                 .all(|&filter| filter == FilterMode::Linear),
         Rule::SamplerAnisotropy,
     )
-}
-
-/// What a sampler binding checks of a sampler.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct SamplerKind {
-    comparison: bool,
-    filtering: bool,
-}
-
-impl SamplerKind {
-    pub(crate) fn of(desc: &SamplerDesc<'_>) -> Self {
-        SamplerKind {
-            comparison: desc.compare.is_some(),
-            filtering: [desc.mag, desc.min, desc.mip].contains(&FilterMode::Linear),
-        }
-    }
-
-    pub(crate) fn fits(self, binding: SamplerBinding) -> bool {
-        match binding {
-            SamplerBinding::Filtering => !self.comparison,
-            SamplerBinding::NonFiltering => !self.comparison && !self.filtering,
-            SamplerBinding::Comparison => self.comparison,
-        }
-    }
-}
-
-/// Whether a view of `format` showing `aspect` can be bound where a layout asks for `sample` (the "texture format
-/// capabilities" tables). A view of every aspect of a format of both depth and stencil is taken as its depth.
-pub(crate) fn sample_type_fits(
-    format: TextureFormat,
-    aspect: TextureAspect,
-    sample: TextureSampleType,
-    float32_filterable: bool,
-) -> bool {
-    if is_depth(format) {
-        return match aspect {
-            TextureAspect::StencilOnly => sample == TextureSampleType::Uint,
-            _ => matches!(
-                sample,
-                TextureSampleType::Depth | TextureSampleType::Float { filterable: false }
-            ),
-        };
-    }
-    match sample {
-        TextureSampleType::Float { filterable } => {
-            !filterable || format != TextureFormat::R32Float || float32_filterable
-        }
-        _ => false,
-    }
 }
 
 /// `createBindGroupLayout`'s validation of `entries` sorted by binding, and the limits a stage.

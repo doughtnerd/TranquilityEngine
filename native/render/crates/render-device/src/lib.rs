@@ -74,6 +74,7 @@
 
 use core::any::Any;
 
+pub mod groups;
 pub mod readback;
 pub mod timing;
 

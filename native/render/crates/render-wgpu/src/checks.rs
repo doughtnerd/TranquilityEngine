@@ -1,7 +1,8 @@
 //! What the backend settles before wgpu sees a call: the names WebGPU gives texture formats, and the ranges and
 //! sizes that wgpu's web backend does not refuse but panics on (a slice past a buffer's end) or lets the browser throw
 //! on (`writeBuffer` with a length that is not a multiple of 4, `writeTexture` with too few bytes). A panic ends the
-//! module instance, so these are refused here, with [`render_device::DeviceError::BadDescriptor`].
+//! module instance, so these are refused here, with [`render_device::DeviceError::BadDescriptor`]. What a bind group is
+//! held to is every backend's (`render_device::groups`, tested there).
 //!
 //! No wgpu in this file, so it builds and is tested on the host.
 

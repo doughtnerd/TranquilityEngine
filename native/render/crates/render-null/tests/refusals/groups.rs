@@ -1,10 +1,11 @@
 //! Bind-group layouts, bind groups against them, and what a pass sets.
 
+use render_device::groups::GroupRule;
 use render_device::{
     buffer_usage, shader_stage, texture_usage, AddressMode, BindGroupDesc, BindGroupEntry,
     BindGroupLayoutDesc, BindGroupLayoutEntry, BindingResource, BindingType, Caps, CompareFunction,
-    ComputeCommand, Device, FilterMode, PassCommand, SamplerBinding, SamplerDesc, TextureDesc,
-    TextureFormat, TextureSampleType, TextureViewDesc, TextureViewDimension,
+    ComputeCommand, Device, DeviceError, FilterMode, PassCommand, SamplerBinding, SamplerDesc,
+    TextureDesc, TextureFormat, TextureSampleType, TextureViewDesc, TextureViewDimension,
 };
 use render_null::{limits, NullDevice, Rule, DEFAULT_CAPS};
 
@@ -95,6 +96,28 @@ fn a_group_of_fewer_more_or_other_bindings_than_its_layout_is_refused() {
                 entries: &entries,
             })
         );
+    }
+}
+
+#[test]
+fn the_rules_every_device_holds_a_group_to_are_said_in_the_same_words_here() {
+    for rule in [
+        GroupRule::Entries,
+        GroupRule::ResourceKind,
+        GroupRule::BufferUsage,
+        GroupRule::BufferRange,
+        GroupRule::BufferAlignment,
+        GroupRule::BufferMinSize,
+        GroupRule::UniformSize,
+        GroupRule::StorageSize,
+        GroupRule::TextureUsage,
+        GroupRule::ViewDimension,
+        GroupRule::SampleType,
+        GroupRule::Samples,
+        GroupRule::Sampler,
+    ] {
+        assert_eq!(Rule::from(rule).says(), rule.says(), "{rule:?}");
+        assert_eq!(Rule::from(rule).error(), DeviceError::BadDescriptor);
     }
 }
 

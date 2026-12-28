@@ -128,6 +128,7 @@ use alloc::vec::Vec;
 use core::any::Any;
 use core::sync::atomic::{AtomicU32, Ordering};
 
+use render_device::groups::SamplerKind;
 use render_device::readback::{ReadbackRing, READBACK_SLOTS};
 use render_device::timing::{TimingRing, QUERIES_PER_FRAME, QUERY_BYTES, TIMING_FRAMES};
 use render_device::{
@@ -143,7 +144,7 @@ use render_device::{
 
 use bind::{Group, HeldCompute, HeldPipeline, Layout, SharedLayout, VertexNeed};
 use pass::{Region, Target};
-use rules::{must, Checked, SamplerKind};
+use rules::{must, Checked};
 
 /// What a timed pass takes on this device's clock before its draws.
 pub const PASS_NANOS: u64 = 10_000;
