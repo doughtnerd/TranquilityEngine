@@ -9,7 +9,7 @@
 // core's borrow held: every later call trapped (`RefCell already borrowed`), `dispose` threw before it freed the slot,
 // and the next host got `CoreBusyError` for good.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { STATUS_OK } from "./abi";
+import { CORE_CONFIG, STATUS_OK, WIRE_HEADER } from "./abi";
 import { CoreBusyError, CoreHost } from "./CoreHost";
 import { CoreDeadError, CoreMemory } from "./CoreMemory";
 
@@ -197,9 +197,29 @@ describe("a core call that traps (task FX13)", () => {
  * The null module's own exports, to enter the module beside the host as a callback the browser runs does (a pipeline's
  * promise, a mapped buffer): the glue answers them once the module is instantiated.
  */
-async function besideTheHost(): Promise<{ plan(): number }> {
-  const glue = (await import("./wasm/myco_render_null.js")) as unknown as { initSync(): { plan(): number } };
+type Beside = { args_ptr(): number; core_init(config: number, stride: number): number; plan(): number };
+async function besideTheHost(): Promise<Beside> {
+  const glue = (await import("./wasm/myco_render_null.js")) as unknown as { initSync(): Beside };
   return glue.initSync();
+}
+
+/**
+ * An exception thrown through an instance no host has any more (`memory`, whose host was disposed of as usual): what is
+ * held of the module as it goes through stays held, and no call of the product saw it. The module's exports read their
+ * clock only with a core in place, so one is made beside the product first.
+ */
+async function threwInACallback(memory: CoreMemory): Promise<Beside> {
+  const beside = await besideTheHost();
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  const config = beside.args_ptr() >>> 0;
+  memory.sync();
+  memory.u32.fill(0, config >>> 2, (config + CORE_CONFIG.stride + 3) >>> 2);
+  memory.data.setUint16(config + WIRE_HEADER.opcode, CORE_CONFIG.opcode, true);
+  memory.data.setUint16(config + WIRE_HEADER.version, CORE_CONFIG.version, true);
+  expect(beside.core_init(config, CORE_CONFIG.stride)).toBe(STATUS_OK);
+  clockThrowsOnce(new Error("thrown in a callback"));
+  expect(thrownBy(() => beside.plan())).toBeInstanceOf(Error);
+  return beside;
 }
 
 describe("the module's instances (task FX13)", () => {
@@ -229,5 +249,76 @@ describe("the module's instances (task FX13)", () => {
     made.push(next);
     expect(next.memory).not.toBe(first);
     expect(next.frame(clock).refused).toBe(false);
+  });
+
+  it("does not hand the next host an instance that panicked in a callback after the last host went (task FX17, D16)", async () => {
+    const host = await nullHost();
+    const broken = host.memory;
+    host.dispose();
+    const beside = await threwInACallback(broken);
+    expect(thrownBy(() => beside.plan())).toBeInstanceOf(WebAssembly.RuntimeError);
+    expect(broken.dead).toBe(false); // no call and no host saw it
+    const next = await nullHost(); // before the fix: core_init trapped on the held borrow
+    expect(next.memory).not.toBe(broken);
+    expect(next.frame(clock).refused).toBe(false);
+  });
+
+  it("nor one an exception went through, which wrote nothing: the host finds it broken and takes the next (task FX17, D16)", async () => {
+    const host = await nullHost();
+    const broken = host.memory;
+    host.dispose();
+    await threwInACallback(broken);
+    const next = await nullHost();
+    expect(next.memory).not.toBe(broken);
+    expect(next.frame(clock).refused).toBe(false);
+  });
+
+  it("tries again after a new instance could not be made (task FX17, D16)", async () => {
+    const host = await nullHost();
+    trap(host);
+    host.dispose();
+    const refused = new RangeError("WebAssembly.Instance(): Out of memory");
+    vi.spyOn(WebAssembly, "Instance").mockImplementationOnce(function () {
+      throw refused;
+    } as never);
+    expect(await CoreHost.create([], { device: "null" }).catch((err: unknown) => err)).toBe(refused);
+    const next = await nullHost(); // before the fix: the same rejection for the page's life
+    expect(next.frame(clock).refused).toBe(false);
+  });
+
+  it("tries again after the page-side module could not be instantiated (task FX17, D16)", async () => {
+    const host = await CoreHost.create([], { device: "page", wholeFrame: true, packets: true });
+    trap(host);
+    host.dispose();
+    const refused = new RangeError("WebAssembly.instantiate(): Out of memory");
+    vi.spyOn(WebAssembly, "instantiate").mockImplementationOnce(() => Promise.reject(refused));
+    expect(await CoreHost.create([], { device: "page", wholeFrame: true, packets: true }).catch((err: unknown) => err)).toBe(refused);
+    const next = await CoreHost.create([], { device: "page", wholeFrame: true, packets: true });
+    made.push(next);
+    expect(next.frame(clock).refused).toBe(false);
+  });
+});
+
+describe("a build's place kept for the owner of a dead host (task FX17, D13)", () => {
+  it("goes to no one else until it is given back, and then to whoever waited", async () => {
+    const host = await nullHost();
+    trap(host);
+    const place = host.disposeKeeping()!;
+    const refused = (await CoreHost.create([], { device: "null" }).catch((err: unknown) => err)) as CoreBusyError;
+    expect(refused).toBeInstanceOf(CoreBusyError);
+    let free = false;
+    void refused.released.then(() => (free = true));
+
+    const next = await CoreHost.create([], { device: "null", place });
+    made.push(next);
+    place.release(); // spent: nothing
+    await Promise.resolve();
+    expect(free).toBe(false); // it waits for this host's end, as it waited for the first's
+    const kept = next.disposeKeeping()!;
+    await Promise.resolve();
+    expect(free).toBe(false);
+    kept.release();
+    await refused.released;
+    expect((await nullHost()).dead).toBe(false);
   });
 });

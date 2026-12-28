@@ -31,18 +31,29 @@
  * The page-side module holds one staging store (`CoreBusyError`): a second World drawn in a worker waits for the first,
  * as `CoreSurface` does for the browser build, which a World drawn on the page (or a worker that could not start)
  * keeps; the two do not wait for each other.
+ *
+ * **A page module that threw or trapped** (task FX17; `layouts.md`, "A core instance that threw or trapped"): the module
+ * runs nothing between calls, so its death is what a call throws, caught by the step of this half that made it (or
+ * found by the next). The half then says so once, lets go of its parts (none asks anything of the dead instance), and
+ * starts again on a new instance with the page module's one core kept for it meanwhile (`CoreHost.disposeKeeping`): new
+ * row writers, whose first packet is whole and brings the bytes again. The worker, its core and its device live on. The
+ * new module hands out the dead one's handles again from the first, so the next packet's uploads begin by freeing what
+ * the worker held under them (`PageUploads.succeed`). Meanwhile {@link PageFrame.running} is false and the surface
+ * builds nothing. The deaths are bounded as the page's own core frame's are (`restartBound.ts`); past the bound this half
+ * gives up ({@link PageFrameParts.gaveUp}) and the surface draws on the page, as when its workers ran out.
  */
 import type { Component } from "../../../core/Component";
 import type { ProjectSettings } from "../../../core/settings";
 import type { World } from "../../../core/World";
 import type { PixelGrid } from "../../RenderSurface";
-import { CoreBusyError, CoreHost, type FrameCapacities, type FrameClock, type FrameInputs, type PlanResult } from "../CoreHost";
+import { CoreBusyError, CoreHost, type FrameCapacities, type FrameClock, type FrameInputs, type KeptPlace, type PlanResult } from "../CoreHost";
 import type { CoreFeed } from "../feeds";
 import { CoreRenderHost } from "../frame/CoreRenderHost";
 import { coreFrameHooks, type CoreFrameContext, type RowWriter, type RowWriterFactory } from "../frame/hooks";
 import { WorldScan, WorldWarnings } from "../frame/worldScan";
 import { DRAWABLE, LOD_GROUP } from "../abi";
 import { provideBuffers } from "../coreBuffers";
+import { MAX_RESTARTS, RestartBound } from "../restartBound";
 import { PacketFeed, type Packet, type PacketSink } from "./packetFeed";
 import { PageBuffers } from "./pageBuffers";
 import { PageUploads, type TakenUploads } from "./pageUploads";
@@ -65,7 +76,14 @@ export interface PageFrameParts {
   readonly sink: PacketSink;
   /** Settles when the surface is disposed: a start waiting for the page's one core stops waiting then. */
   readonly disposal: Promise<void>;
+  /** The page's core died and runs again (the file's header): the frames in flight are of the one before, and a frame is owed. */
+  restarted(): void;
+  /** The page's core died and will not run again (`why`, a phrase for the console after "the core frame's page half"): this half is done. */
+  gaveUp(why: string): void;
 }
+
+/** What {@link PageFrame.frame} says of a frame there was no core for. */
+const NO_FRAME: PlanResult = { frame: 0, refused: true, fullResync: false, viewCount: 0, passCount: 0, rangeCount: 0, instanceCount: 0, casterCount: 0, movedCount: 0, drawCalls: 0, triangles: 0, stageUs: new Uint32Array(6) };
 
 /** The row tables a loader's counts reserve (`ROW_TABLE_IDS`): drawables, meshes, submeshes, materials. */
 const TABLE_DRAWABLE = 1, TABLE_MESH = 3, TABLE_SUBMESH = 4, TABLE_MATERIAL = 5;
@@ -81,10 +99,22 @@ export class PageFrame {
     const said = new Said();
     const sources = Promise.all(hooks.rowWriters.map((source) => resolve(source, said)));
     const page = new PageFrame(parts, said);
-    let host: CoreHost | null = null;
-    for (let waited = false; !host; ) {
+    const host = await page.take();
+    if (!host) return null;
+    page.factories = await sources;
+    page.begin(host);
+    return page;
+  }
+
+  /** The page's one core for this half, waiting for another surface's to be disposed first; null when this half was let go of meanwhile. */
+  private async take(): Promise<CoreHost | null> {
+    for (let waited = false; ; ) {
       try {
-        host = await CoreHost.create(page.feeds, { device: "page", wholeFrame: true, packets: true });
+        const host = await CoreHost.create(this.feeds, { device: "page", wholeFrame: true, packets: true, died: this.hostDied, place: this.place ?? undefined });
+        this.place = null; // spent on this host
+        if (!this.disposed) return host;
+        host.dispose();
+        return null;
       } catch (err) {
         if (!(err instanceof CoreBusyError)) throw err;
         if (!waited) {
@@ -92,24 +122,27 @@ export class PageFrame {
           console.warn("[myco] Graphics.renderCore.worker is on, and another World's surface has the page's render core module: this World waits for it and starts when that surface is disposed.");
         }
         let disposed = false;
-        await Promise.race([err.released, parts.disposal.then(() => (disposed = true))]);
+        await Promise.race([err.released, this.parts.disposal.then(() => (disposed = true))]);
         if (disposed) return null;
       }
     }
-    const factories = await sources;
-    page.begin(host, factories);
-    return page;
   }
 
-  /** The page's core: its writers and its frame. */
-  private host!: CoreHost;
+  /** The page's core: its writers and its frame. Null while it is started again after a death, and once this half is done. */
+  private host: CoreHost | null = null;
+  /** The page module's one core kept for this half between a core that died and the next. */
+  private place: KeptPlace | null = null;
+  /** The core's deaths in a row (`restartBound.ts`). */
+  private readonly bound = new RestartBound();
+  private disposed = false;
+  private factories: (RowWriterFactory | null)[] = [];
   private renderHost: CoreRenderHost | null = null;
   private readonly cannotDraw = new WorldWarnings();
   private readonly scan: WorldScan;
   private rowWriters: RowWriter[] = [];
   private readonly packets: PacketFeed;
   /** The bytes the row writers handed the page module, and the buffers' calls, for the next packet sent (`pageUploads.ts`). */
-  private readonly uploads = new PageUploads();
+  private uploads = new PageUploads();
   /** The host's buffers in the worker (`pageBuffers.ts`), the port `coreBuffers(host)` answers for this half's host. */
   private buffers: PageBuffers | null = null;
   /** A view of each answers buffer the worker handed back, while the buffer lives: its bytes and its words. */
@@ -133,7 +166,7 @@ export class PageFrame {
         try {
           w.prepare(capacities, settings);
         } catch (err) {
-          this.said.once(w, "row writer's prepare", err);
+          this.threw(w, "row writer's prepare", err);
         }
       }
     },
@@ -145,7 +178,7 @@ export class PageFrame {
         try {
           w.write();
         } catch (err) {
-          this.said.once(w, "row writer's write", err);
+          this.threw(w, "row writer's write", err);
         }
       }
     },
@@ -157,7 +190,7 @@ export class PageFrame {
         try {
           w.apply(summary);
         } catch (err) {
-          this.said.once(w, "row writer's apply", err);
+          this.threw(w, "row writer's apply", err);
         }
       }
     },
@@ -175,7 +208,12 @@ export class PageFrame {
     this.feeds = [this.writers, this.packets];
   }
 
-  private begin(host: CoreHost, factories: (RowWriterFactory | null)[]): void {
+  /** Whether the page's core is there: not while it is started again after a death, nor once this half is done. */
+  get running(): boolean {
+    return this.host !== null;
+  }
+
+  private begin(host: CoreHost): void {
     this.host = host;
     host.memory.tap = this.uploads; // before any writer hands the module a byte
     // before any writer asks for the host's buffers: theirs are the worker's (`coreBuffers.ts`)
@@ -183,18 +221,80 @@ export class PageFrame {
     const parts = this.parts;
     const renderHost = (this.renderHost = new CoreRenderHost({ core: host, settings: parts.settings, cannotDraw: this.cannotDraw, pixelGrid: parts.pixelGrid, world: parts.world }));
     const context: CoreFrameContext = { host, renderHost, cannotDraw: this.cannotDraw, settings: parts.settings, pixelGrid: parts.pixelGrid };
-    for (const factory of factories) {
+    for (const factory of this.factories) {
       if (!factory) continue;
       try {
         this.rowWriters.push(factory(context));
       } catch (err) {
-        this.said.once(factory, "hook's factory", err);
+        this.threw(factory, "hook's factory", err);
       }
     }
   }
 
+  /** What a part threw, said once for the part; on a dead core it is the core's death, which {@link recover} says. */
+  private threw(part: object, step: string, err: unknown): void {
+    if (this.host?.memory.dead) return;
+    this.said.once(part, step, err);
+  }
+
+  /** A step's catch, and its first question: whether the page's core is dead, which is then taken up ({@link recover}). */
+  private died(): boolean {
+    const host = this.host;
+    if (!host?.dead) return false;
+    this.recover(host);
+    return true;
+  }
+
+  private readonly hostDied = (): void => void this.died();
+
+  /**
+   * The page's core `host` is dead (the file's header, "A page module that threw or trapped"): said, this half's parts
+   * let go of, with the page module's one core kept for this half, and started again on a new instance; or, one death
+   * too many in a row, given up.
+   */
+  private recover(host: CoreHost): void {
+    const death = host.memory.death, again = this.bound.failed();
+    if (again) {
+      console.warn(
+        `[myco] Graphics.renderCore.worker is on, and the core frame's page half threw or trapped (${death?.why}): its module instance is dead. It starts again on a new instance, and the worker draws this World again from its rows after a few frames not drawn (restart ${this.bound.inARow} of ${MAX_RESTARTS} in a row).`,
+        death,
+      );
+    }
+    // What the worker still holds under the dead module's handles goes before the next module hands them out again.
+    const uploads = new PageUploads();
+    uploads.succeed(this.uploads);
+    this.letGo(again);
+    this.uploads = uploads;
+    this.packets.resyncNext();
+    if (again) void this.restart();
+    else this.parts.gaveUp(`threw or trapped again (${death?.why}), after ${MAX_RESTARTS} restarts in a row`);
+  }
+
+  private async restart(): Promise<void> {
+    try {
+      const host = await this.take();
+      if (!host) return;
+      this.begin(host);
+    } catch (err) {
+      if (this.disposed) return;
+      this.letGo(false);
+      this.parts.gaveUp(`threw or trapped, and could not be started again (${String(err)})`);
+      return;
+    }
+    this.parts.restarted();
+  }
+
   /** The frame's step 8 (`RenderSurface.sync`): the scan, then every row writer's `sync`. */
   sync(world: World): void {
+    if (!this.host || this.died()) return;
+    try {
+      this.syncRows(world);
+    } catch (err) {
+      if (!this.died()) throw err;
+    }
+  }
+
+  private syncRows(world: World): void {
     if (!this.featuresSaid) {
       this.featuresSaid = true;
       console.warn("[myco] Graphics.renderCore.worker is on: the core frame's worker build draws the World's meshes only; its render features (particles, sprites, UI and the rest) do not reach the worker yet (task W2).");
@@ -206,7 +306,7 @@ export class PageFrame {
       try {
         w.sync(world);
       } catch (err) {
-        this.said.once(w, "row writer's sync", err);
+        this.threw(w, "row writer's sync", err);
       }
     }
   }
@@ -216,14 +316,25 @@ export class PageFrame {
    * was refused, the worker holds as many as it may, or the packet did not fit), and the frame's summary (its number
    * and whether it was refused: the page plans nothing). The packet is the feed's object, filled again by the next frame.
    * With a packet, `uploads` are the bytes handed the page module since the last packet, to post with it (their lists
-   * are handed over); without one they wait for the next.
+   * are handed over); without one they wait for the next. A frame the page's core died in, or was not there for, is
+   * refused with no packet.
    */
   frame(clock: FrameClock): PageFrameResult {
-    const summary = this.host.frame(clock);
-    const result = this.result;
-    result.summary = summary;
-    result.packet = this.packets.collect(this.host, summary);
-    result.uploads = result.packet ? this.uploads.take() : null;
+    const result = this.result, host = this.host;
+    result.summary = NO_FRAME;
+    result.packet = result.uploads = null;
+    if (!host || this.died()) return result;
+    try {
+      const summary = host.frame(clock);
+      const packet = this.packets.collect(host, summary);
+      result.uploads = packet ? this.uploads.take() : null;
+      result.packet = packet;
+      result.summary = summary;
+    } catch (err) {
+      if (!this.died()) throw err;
+      return result;
+    }
+    if (result.packet) this.bound.drew();
     return result;
   }
 
@@ -240,7 +351,7 @@ export class PageFrame {
    * the tables whole.
    */
   deviceReplaced(): void {
-    this.host.deviceReplacedElsewhere();
+    this.host?.deviceReplacedElsewhere(); // (a core being started again hands everything over anyway)
     this.packets.resyncNext();
   }
 
@@ -250,8 +361,17 @@ export class PageFrame {
    * packet carries), then every row writer's `apply`, as after a plan on the page.
    */
   answered(answers: FrameAnswers, frame: number, views: number): void {
-    if (!answers.planned) return;
-    const host = this.host, buffer = answers.buffer;
+    const host = this.host;
+    if (!answers.planned || !host || this.died()) return;
+    try {
+      this.takeAnswers(host, answers, frame, views);
+    } catch (err) {
+      if (!this.died()) throw err;
+    }
+  }
+
+  private takeAnswers(host: CoreHost, answers: FrameAnswers, frame: number, views: number): void {
+    const buffer = answers.buffer;
     let words = this.answerWords.get(buffer), bytes = this.answerBytes.get(buffer);
     if (!words || !bytes) {
       words = new Uint32Array(buffer, 0, buffer.byteLength >>> 2);
@@ -292,7 +412,11 @@ export class PageFrame {
 
   release(c: Component): void {
     for (const w of this.rowWriters) if (w.release) this.step(w, "row writer's release", () => w.release!(c));
-    this.renderHost?.release(c);
+    try {
+      this.renderHost?.release(c);
+    } catch (err) {
+      if (!this.died()) throw err;
+    }
   }
 
   releaseWorld(): void {
@@ -303,10 +427,15 @@ export class PageFrame {
   /** A loader's word that it is about to make `counts` objects (`RenderSurface.reserveObjects`). */
   reserve(counts: { drawables?: number; meshes?: number; submeshes?: number; materials?: number }): void {
     const host = this.host;
-    if (counts.drawables) host.reserve(TABLE_DRAWABLE, counts.drawables);
-    if (counts.meshes) host.reserve(TABLE_MESH, counts.meshes);
-    if (counts.submeshes) host.reserve(TABLE_SUBMESH, counts.submeshes);
-    if (counts.materials) host.reserve(TABLE_MATERIAL, counts.materials);
+    if (!host || this.died()) return; // the next core's first frame's capacities say what is held
+    try {
+      if (counts.drawables) host.reserve(TABLE_DRAWABLE, counts.drawables);
+      if (counts.meshes) host.reserve(TABLE_MESH, counts.meshes);
+      if (counts.submeshes) host.reserve(TABLE_SUBMESH, counts.submeshes);
+      if (counts.materials) host.reserve(TABLE_MATERIAL, counts.materials);
+    } catch (err) {
+      if (!this.died()) throw err;
+    }
   }
 
   /** What the scan said the core frame cannot draw yet, by key, in the order said. */
@@ -316,15 +445,38 @@ export class PageFrame {
 
   /** Lets go of the row writers, the render host and the page's core, in that order. */
   dispose(): void {
-    for (const w of this.rowWriters) if (w.dispose) this.step(w, "part's dispose", () => w.dispose!());
-    this.rowWriters = [];
-    this.renderHost?.dispose();
-    this.renderHost = null;
-    if (this.host.memory.tap === this.uploads) this.host.memory.tap = null;
-    provideBuffers(this.host, null);
-    this.buffers = null;
-    this.uploads.clear();
-    this.host.dispose();
+    this.disposed = true;
+    this.letGo(false);
+  }
+
+  /**
+   * Everything made on the page's core, then the core, which is always given back: for good, or `keep`, to the next core
+   * of this half ({@link place}).
+   */
+  private letGo(keep: boolean): void {
+    const host = this.host;
+    try {
+      for (const w of this.rowWriters) if (w.dispose) this.step(w, "part's dispose", () => w.dispose!());
+      this.rowWriters = [];
+      const renderHost = this.renderHost;
+      this.renderHost = null;
+      if (renderHost) this.step(renderHost, "render host's dispose", () => renderHost.dispose());
+      if (host) {
+        if (host.memory.tap === this.uploads) host.memory.tap = null;
+        provideBuffers(host, null);
+      }
+      this.buffers = null;
+      this.uploads.clear();
+    } finally {
+      this.host = null;
+      if (keep) this.place = host?.disposeKeeping() ?? this.place;
+      else {
+        host?.dispose();
+        const place = this.place;
+        this.place = null;
+        place?.release();
+      }
+    }
   }
 
   /** Runs one part's step; its throw is said once for the part and the frame goes on. */
@@ -332,7 +484,7 @@ export class PageFrame {
     try {
       run();
     } catch (err) {
-      this.said.once(part, what, err);
+      this.threw(part, what, err);
     }
   }
 }

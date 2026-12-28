@@ -11,6 +11,10 @@
 // the surface's calls (in a callback the browser runs) is made through the module's own exports, as
 // `coreDeath.test.ts` makes it. Before the fix each of these left the surface saying an error every frame, drawing
 // nothing for good, and holding the core so that no other surface could ever start.
+//
+// **The attach is a GPU's in its order of events** (task FX17, the register's D18): on a `"gpu"` surface the module's
+// `device_attach_web` is a double that lands the null build's device in the core a task later, as wgpu's attach does,
+// through the host's own `attachDevice`; a test may have it never settle, panic, or lose the device meanwhile.
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { World } from "../../core/World";
 import { Assets, Engine, GameObject, SceneManager } from "../../index";
@@ -19,6 +23,7 @@ import { Fog } from "../components";
 import { Graphics } from "../Graphics";
 import { MeshRenderer } from "../meshRenderer";
 import { CoreHost, type CoreHostOptions } from "./CoreHost";
+import type { CoreCalls } from "./CoreMemory";
 import type { CoreDraw } from "./DrawLog";
 import { CoreSurface } from "./frame/CoreSurface";
 import { registerRowWriter } from "./frame/hooks";
@@ -91,6 +96,42 @@ let unregister: (() => void) | null = null;
 /** How many of the coming frames' plans throw, and whether the clock's next read does. */
 let throwing = 0;
 let armed = false;
+/** The devices a core was given, and how the module answers the next (`device_attach_web`, the module's own export). */
+let attaches = 0;
+let attaching: Attach;
+
+type Attach = (call: CoreCalls, device: unknown) => Promise<number>;
+
+/** The attach as a GPU's: it answers in a later task, with the device landed in the core by then (the null build's own device). */
+const aTickLater: Attach = async (call) => {
+  attaches++;
+  await tick();
+  return call.device_attach_null() >>> 0;
+};
+
+/** An attach the module threw out of in a later microtask: the promise it returned never settles, and no call saw anything. */
+const neverSettles: Attach = () => {
+  attaches++;
+  return new Promise(() => {});
+};
+
+/** The same, and the module panicked: its hook wrote the panic's text (on the console too, as in a browser). */
+const panics: Attach = async () => {
+  attaches++;
+  const beside = await besideTheSurface();
+  armed = true;
+  expect(() => beside.plan()).toThrow(TypeError);
+  expect(() => beside.plan()).toThrow(WebAssembly.RuntimeError);
+  return new Promise(() => {});
+};
+
+/** `first` for the next attach, then {@link aTickLater} for those after it. */
+function nextAttach(first: Attach): void {
+  attaching = (call, device) => {
+    attaching = aTickLater;
+    return first(call, device);
+  };
+}
 
 beforeEach(async () => {
   warn = vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -106,10 +147,14 @@ beforeEach(async () => {
   vi.stubGlobal("navigator", { gpu: gpu.gpu });
   // The core's null build stands in for the browser's: each device the owner hands over is a new null device.
   const create = CoreHost.create.bind(CoreHost);
-  creates = vi.spyOn(CoreHost, "create").mockImplementation((feeds, options?: CoreHostOptions) => create(feeds, { ...options, device: "null" }));
-  vi.spyOn(CoreHost.prototype, "attachDevice").mockImplementation(async function (this: CoreHost) {
-    return this.attachNullDevice();
+  creates = vi.spyOn(CoreHost, "create").mockImplementation(async (feeds, options?: CoreHostOptions) => {
+    const host = await create(feeds, { ...options, device: "null" });
+    const call = host.memory.call;
+    vi.spyOn(call, "device_attach_web").mockImplementation(((device: unknown) => attaching(call, device)) as never);
+    return host;
   });
+  attaches = 0;
+  attaching = aTickLater;
   commits = vi.spyOn(CoreHost.prototype, "meshCommit");
   // The test's doubles: the row writer that arms the clock, last of the writers, and the clock that then throws once.
   throwing = 0;
@@ -407,5 +452,272 @@ describe("the page's one core after a death (task FX13)", () => {
     expect(started).toBe(true);
     await frames(waiting, world, 30);
     expect(await drawsOfAFrame(waiting, world)).toEqual(before);
+  }, 120_000);
+
+  /** A surface drawing `world`, and another that waits for the page's one core. */
+  async function oneDrawsAndOneWaits(world: World) {
+    const s = await start(world, "gpu");
+    await frames(s, world, 30);
+    const before = await drawsOfAFrame(s, world);
+    const waiting = surface(world, "gpu");
+    const state: { started: boolean | null } = { started: null };
+    void waiting.started.then((ok) => (state.started = ok));
+    for (let i = 0; i < 20; i++) await tick();
+    expect(state.started).toBeNull();
+    expect(said().filter((text) => text.includes("another World's surface has the render core"))).toHaveLength(1);
+    return { s, before, waiting, state };
+  }
+
+  it("stays with the surface whose core died: it draws again, and the one that waits goes on waiting until it is disposed (D13)", async () => {
+    const world = World.require();
+    scene();
+    const { s, before, waiting, state } = await oneDrawsAndOneWaits(world);
+    throwing = 1;
+    await frames(s, world);
+    await framesUntilDrawn(s, world, before); // before the fix: never, the waiting surface took the core
+    await frames(s, world, 20);
+    expect(await drawsOfAFrame(s, world)).toEqual(before);
+    expect(state.started).toBeNull();
+    expect(waiting.diagnostics().started).toBe(false);
+
+    s.dispose();
+    for (let i = 0; i < 200 && state.started === null; i++) await tick();
+    expect(state.started).toBe(true);
+    await frames(waiting, world, 30);
+    expect(await drawsOfAFrame(waiting, world)).toEqual(before);
+    expect(said().filter((text) => text.includes("another World's surface has the render core"))).toHaveLength(1);
+    expect(error).not.toHaveBeenCalled();
+  }, 120_000);
+
+  it("goes to the one that waits once the surface whose core died stops for good (D13)", async () => {
+    const world = World.require();
+    scene();
+    const { s, before, waiting, state } = await oneDrawsAndOneWaits(world);
+    throwing = Number.MAX_SAFE_INTEGER;
+    for (let i = 0; i < 400 && error.mock.calls.length === 0; i++) await frames(s, world);
+    throwing = 0;
+    expect(s.diagnostics().started).toBe(false);
+    for (let i = 0; i < 200 && state.started === null; i++) await tick();
+    expect(state.started).toBe(true);
+    await frames(waiting, world, 30);
+    expect(await drawsOfAFrame(waiting, world)).toEqual(before);
+  }, 120_000);
+
+  it("is not taken by a surface made between the death and the frame that finds it (D13)", async () => {
+    const world = World.require();
+    scene();
+    const s = await start(world, "gpu");
+    await frames(s, world, 30);
+    const before = await drawsOfAFrame(s, world);
+    // the module panics in a callback the browser ran: no frame has looked yet
+    const beside = await besideTheSurface();
+    armed = true;
+    expect(() => beside.plan()).toThrow(TypeError);
+    expect(() => beside.plan()).toThrow(WebAssembly.RuntimeError);
+    error.mockClear();
+    const other = surface(world, "gpu");
+    let started = false;
+    void other.started.then((ok) => (started = ok));
+    for (let i = 0; i < 20; i++) await tick();
+    expect(started).toBe(false);
+    await framesUntilDrawn(s, world, before);
+    expect(started).toBe(false);
+    expect(error).not.toHaveBeenCalled();
+  }, 120_000);
+});
+
+/** `run` with the page's intervals moved by the test, `advance` moving them (the product's limit on an attach is one). */
+async function withIntervals(run: (advance: (ms: number) => Promise<void>) => Promise<void>): Promise<void> {
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  try {
+    await run(async (ms) => {
+      await vi.advanceTimersByTimeAsync(ms);
+    });
+  } finally {
+    vi.useRealTimers();
+  }
+}
+
+/** The most the product waits for an attach, in ms (`CoreHost.ts`' limit), as a player waits for it. */
+const ATTACH_LIMIT_MS = 10_000;
+
+describe("an attach to the GPU device that never settles (task FX17, D14)", () => {
+  it("on the replacement of a lost device: the panic is said with its text, and the World drawn again", async () => {
+    const world = World.require();
+    scene();
+    const s = await start(world, "gpu");
+    await frames(s, world, 30);
+    const before = await drawsOfAFrame(s, world);
+    nextAttach(panics);
+    devices[0]!.destroy();
+    for (let i = 0; i < 200 && attaches < 2; i++) await tick();
+    expect(attaches).toBe(2); // the replacement's, on its way for good
+    await framesUntilDrawn(s, world, before); // before the fix: never (no frame looked while the core was not attached)
+    const deaths = warn.mock.calls.map((c) => String(c[0])).filter((text) => text.includes("the render core threw or trapped"));
+    expect(deaths).toHaveLength(1);
+    expect(deaths[0]).toContain("RefCell already borrowed");
+    expect(Graphics.deviceState).toBe("ready");
+  }, 120_000);
+
+  it("at the start: ended by the panic, said, and started again; `started` is true", async () => {
+    const world = World.require();
+    scene();
+    nextAttach(panics);
+    await withIntervals(async (advance) => {
+      const s = surface(world, "gpu");
+      let started: boolean | null = null;
+      void s.started.then((ok) => (started = ok));
+      for (let i = 0; i < 400 && started === null; i++) {
+        await tick();
+        await advance(attaches > 0 ? 10 : 0);
+      }
+      expect(started).toBe(true); // before the fix: it never settled
+      await frames(s, world, 30);
+      expect((await drawsOfAFrame(s, world)).some((d) => d.pass === "colour" && d.indexed)).toBe(true);
+    });
+    expect(warn.mock.calls.map((c) => String(c[0])).filter((text) => text.includes("restart 1 of 3"))).toHaveLength(1);
+    expect(devices[0]!.destroyed).toBe(true);
+  }, 120_000);
+
+  it("with no panic's text: ended by the time limit, no sooner, at a start and at a restart", async () => {
+    const world = World.require();
+    scene();
+    nextAttach(neverSettles);
+    await withIntervals(async (advance) => {
+      const s = surface(world, "gpu");
+      let started: boolean | null = null;
+      void s.started.then((ok) => (started = ok));
+      for (let i = 0; i < 200 && attaches === 0; i++) await tick();
+      expect(attaches).toBe(1);
+      await advance(ATTACH_LIMIT_MS - 1000);
+      for (let i = 0; i < 20; i++) await tick();
+      expect(said().filter((text) => text.includes("the render core threw"))).toEqual([]);
+      await advance(1000);
+      for (let i = 0; i < 200 && started === null; i++) await tick();
+      expect(started).toBe(true);
+      const deaths = (): string[] => said().filter((text) => text.includes("the render core threw or trapped"));
+      expect(deaths()).toHaveLength(1);
+      expect(deaths()[0]).toContain("did not end within 10 s");
+      await frames(s, world, 30);
+      const before = await drawsOfAFrame(s, world);
+
+      nextAttach(neverSettles); // the restart's own attach
+      throwing = 1;
+      await frames(s, world, 30);
+      expect(attaches).toBe(3);
+      await advance(ATTACH_LIMIT_MS);
+      await framesUntilDrawn(s, world, before);
+      expect(deaths().map((text) => /restart \d of 3/.exec(text)?.[0])).toEqual(["restart 1 of 3", "restart 2 of 3", "restart 3 of 3"]);
+    });
+    expect(error).not.toHaveBeenCalled();
+  }, 120_000);
+
+  it("ends at once when the surface is disposed, and leaves the core to the next surface", async () => {
+    const world = World.require();
+    scene();
+    nextAttach(neverSettles);
+    const s = surface(world, "gpu");
+    for (let i = 0; i < 200 && attaches === 0; i++) await tick();
+    s.dispose();
+    let started: boolean | null = null;
+    void s.started.then((ok) => (started = ok));
+    for (let i = 0; i < 20; i++) await tick();
+    expect(started).toBe(false);
+    const next = await start(world, "gpu");
+    await frames(next, world, 30);
+    expect((await drawsOfAFrame(next, world)).some((d) => d.pass === "colour" && d.indexed)).toBe(true);
+    expect(error).not.toHaveBeenCalled();
+  }, 120_000);
+});
+
+describe("a device lost while the core is started on it (task FX17, D15)", () => {
+  /** The device is lost while the core is being attached to it, which then answers `status`. */
+  const losesTheDevice = (status: (call: CoreCalls) => number): Attach => async (call, device) => {
+    attaches++;
+    (device as { destroy(): void }).destroy();
+    await tick();
+    return status(call);
+  };
+
+  for (const [what, status] of [
+    ["lands all the same", (call: CoreCalls) => call.device_attach_null() >>> 0],
+    ["is refused", () => 6],
+  ] as const) {
+    it(`in a restart, where the attach ${what}: the core is started on the next device, and counted in the same bound`, async () => {
+      const world = World.require();
+      scene();
+      const s = await start(world, "gpu");
+      await frames(s, world, 30);
+      const before = await drawsOfAFrame(s, world);
+      nextAttach(losesTheDevice(status));
+      throwing = 1;
+      await frames(s, world);
+      await framesUntilDrawn(s, world, before);
+      await frames(s, world, 10);
+      expect(await drawsOfAFrame(s, world)).toEqual(before);
+      expect(devices.map((d) => d.destroyed)).toEqual([true, true, false]);
+      expect(error).not.toHaveBeenCalled();
+      const restarts = warn.mock.calls.map((c) => /restart \d of 3/.exec(String(c[0]))?.[0]).filter(Boolean);
+      expect(restarts).toEqual(["restart 1 of 3", "restart 2 of 3"]);
+      expect(Graphics.deviceState).toBe("ready");
+    }, 120_000);
+  }
+
+  it("every time: the surface stops after three in a row, says so, and reads unavailable (D17)", async () => {
+    const world = World.require();
+    scene();
+    const s = await start(world, "gpu");
+    await frames(s, world, 30);
+    attaching = losesTheDevice((call) => call.device_attach_null() >>> 0);
+    throwing = 1;
+    for (let i = 0; i < 400 && error.mock.calls.length === 0; i++) await frames(s, world);
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(String(error.mock.calls[0]![0])).toContain("this World draws nothing more");
+    expect(attaches).toBe(4); // the first core's and three restarts'
+    expect(Graphics.deviceState).toBe("unavailable");
+  }, 120_000);
+});
+
+describe("Graphics.deviceState after a surface stopped for good (task FX17, D17)", () => {
+  it("reads unavailable until a surface starts again, and is let go of with the surface", async () => {
+    const world = World.require();
+    scene();
+    const s = await start(world, "gpu");
+    await frames(s, world, 30);
+    throwing = Number.MAX_SAFE_INTEGER;
+    for (let i = 0; i < 400 && error.mock.calls.length === 0; i++) await frames(s, world);
+    throwing = 0;
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(Graphics.deviceState).toBe("unavailable"); // before the fix: "ready"
+    expect(s.diagnostics().device).toMatchObject({ state: "unavailable" });
+    expect(devices.every((d) => d.destroyed)).toBe(true);
+
+    const next = await start(world, "gpu");
+    expect(Graphics.deviceState).toBe("ready");
+    next.dispose();
+    expect(Graphics.deviceState).toBe("unavailable"); // the surface before it is the main one again
+    s.dispose();
+    expect(Graphics.deviceState).toBe("ready");
+  }, 120_000);
+});
+
+describe("a device that is lost as the core's parts are made (task FX17)", () => {
+  it("leaves one present surface, on the replacement", async () => {
+    const world = World.require();
+    scene();
+    const present = vi.spyOn(CoreHost.prototype, "presentAttach");
+    const release = vi.spyOn(CoreHost.prototype, "presentRelease");
+    // the first core's attach answers, and the device is lost before the parts are made on it
+    nextAttach(async (call, device) => {
+      const status = await aTickLater(call, device);
+      queueMicrotask(() => queueMicrotask(() => queueMicrotask(() => queueMicrotask(() => queueMicrotask(() => (device as { destroy(): void }).destroy())))));
+      return status;
+    });
+    const s = await start(world, "gpu");
+    await frames(s, world, 40);
+    expect((await drawsOfAFrame(s, world)).some((d) => d.pass === "colour" && d.indexed)).toBe(true);
+    const live = present.mock.results.filter((r) => r.value !== 0).length - release.mock.calls.length;
+    expect(live).toBe(1);
+    expect(error).not.toHaveBeenCalled();
   }, 120_000);
 });
