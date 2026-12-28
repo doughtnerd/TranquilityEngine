@@ -11,7 +11,6 @@ import { NO_INDEX } from "../../../scene/partition/cellFile";
 import { CrowdFrame, crowdFramesOf } from "../../crowds/frames";
 import { AGENT_FLAGS, writeAgentRow } from "../../crowds/layout";
 import { hlodProxiesOf } from "../../hlod/proxies";
-import { _reloadLightmaps } from "../../lightmaps/worldLightmaps";
 import { LODGroup } from "../../meshRenderer";
 import { STATIC_ROW, STATIC_ROW_FLAGS, staticBlockRoute, type StaticBlockCell } from "../../staticBlocks";
 import { BATCH, BATCH_FLAGS, CROWD_ARCHETYPE, CROWD_ARCHETYPE_FLAGS, MATERIAL, SURFACE_FLAGS } from "../abi";
@@ -243,7 +242,6 @@ describe("a lightmapped renderer, in every pass that draws it, refused nothing",
         "s.lightmaps/light-0.png": png,
         "s.lightmaps/dir-0.png": png,
       };
-      _reloadLightmaps();
       await r.start("High", project, () => {});
       expect(r.refused()).toEqual([]);
       expect(r.reached()).toEqual(EVERY);

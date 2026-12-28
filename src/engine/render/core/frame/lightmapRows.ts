@@ -17,14 +17,16 @@
  *
  * **A new bake** (H7, Q11) of a scene drawn is taken up whole ({@link LightmapRows.follow}): the scene draws with the old
  * one, its file and its images, until every atlas of the new one is on the core's device, and goes on with it where one
- * of them could not be read. When a folder holds a new bake: `lightmaps/bakeWrites.ts`.
+ * of them could not be read or the core refused it (Q25: said, with why). Each scene's on its own: one that waits or is
+ * refused holds no other back. When a folder holds a new bake: `render/bakeWrites.ts`. The table has 65,535 textures, so
+ * the old atlases and the new stand in it side by side.
  *
  * **Counted:** a row and its textures go with the last batch that holds them. A steady frame compares a few numbers.
  */
 import { decodePng } from "../../../core/png";
 import { fetchAssetBytes } from "../../../scene/Assets";
 import type { TextureInfo } from "../../../scene/models";
-import type { LightmapAtlas, WorldLightmaps } from "../../lightmaps/worldLightmaps";
+import type { ComingBake, LightmapAtlas, WorldLightmaps } from "../../lightmaps/worldLightmaps";
 import { LIGHTMAP, LIGHTMAP_FLAGS } from "../abi";
 import type { FrameCapacities } from "../CoreHost";
 import { HANDLE_INDEX_MASK } from "../MeshWriter";
@@ -72,26 +74,18 @@ export class LightmapRows {
   /** The World's lightmaps whose new bakes are taken up here ({@link follow}), and the end of that. */
   private lightmaps: WorldLightmaps | null = null;
   private undefer: (() => void) | null = null;
-  /** The atlases coming, as last asked, and the rows held of them until they are taken up. */
-  private next: readonly LightmapAtlas[] | null = null;
+  /** The bakes coming, as last asked, and the rows held of them until each is taken up or refused. */
+  private next: readonly ComingBake[] = [];
   private readonly coming: Row[] = [];
-  /** The images that could not be read. */
-  private readonly broken = new WeakSet<TextureInfo>();
 
   constructor(private readonly context: CoreFrameContext) {
-    const decode: ImageDecoder = (texture) =>
-      decodeAtlas(texture).catch((e: unknown) => {
-        this.broken.add(texture as TextureInfo);
-        throw e;
-      });
-    this.textures = new MaterialTextures(context, decode, 1);
+    this.textures = new MaterialTextures(context, decodeAtlas, 1, (image) => this.coming.some((row) => row.light === image || row.direction === image));
     this.attaches = context.host.deviceAttaches;
   }
 
   /**
-   * Before the renderers' places are looked at: a new bake of a scene drawn is taken up in the frame that finds each of
-   * its atlases whole or not to be read, and its rows are held meanwhile. A scene with one that could not be read keeps
-   * the bake it has.
+   * Once a frame, before the renderers' places are looked at: a new bake of a scene drawn is taken up in the frame that
+   * finds its atlases whole, and its rows are held meanwhile. One with an atlas the core has given up on is refused.
    */
   follow(lightmaps: WorldLightmaps): void {
     if (lightmaps !== this.lightmaps) {
@@ -104,23 +98,29 @@ export class LightmapRows {
       // (after a take: the batches hold those they draw)
       const before = coming.splice(0);
       this.next = next;
-      if (next !== null) for (const atlas of next) if (this.draws(atlas.scene)) coming.push(this.hold(atlas) as Row);
+      for (const { scene, atlases } of next) if (this.draws(scene)) for (const atlas of atlases) coming.push(this.hold(atlas) as Row);
       for (const row of before) this.drop(row);
     }
-    if (next === null) return;
-    const broken = new Set<string>();
-    for (const row of coming) {
-      if (this.unread(row.light) || this.unread(row.direction)) broken.add(row.atlas.scene);
-      else if (!row.settled) return;
+    for (let i = 0; i < next.length; i++) {
+      const bake = next[i]!;
+      let whole = true, why: string | null = null;
+      for (let k = 0; k < coming.length; k++) {
+        const row = coming[k]!;
+        if (row.atlas.scene !== bake.scene) continue;
+        whole &&= row.settled;
+        why ??= this.failure(row.light) ?? this.failure(row.direction);
+      }
+      if (why !== null) lightmaps.refuse(bake, why);
+      else if (whole) lightmaps.take(bake);
     }
-    lightmaps.take(broken);
   }
 
   /** Its World goes: nothing is taken up for it any more, and what was coming is let go. */
   unfollow(): void {
     for (const row of this.coming.splice(0)) this.drop(row);
     this.undefer?.();
-    this.undefer = this.lightmaps = this.next = null;
+    this.undefer = this.lightmaps = null;
+    this.next = [];
   }
 
   /** Whether a batch draws with an atlas of `scene`. */
@@ -129,8 +129,9 @@ export class LightmapRows {
     return false;
   }
 
-  private unread(image: TextureInfo | null): boolean {
-    return image !== null && this.broken.has(image);
+  /** Why `image` will not come, or null while it may (and for none). */
+  private failure(image: TextureInfo | null): string | null {
+    return image === null ? null : this.textures.failure(image, "data");
   }
 
   /** The row of `atlas`, held once more; made (and its textures asked for) when nothing holds it. */

@@ -11,9 +11,9 @@
  * their textures' means) and each atlas's texels of albedo, alpha and emission read from the textures (the meta pass,
  * `metaPass.ts`), traces each atlas with the bake core (`bakeCore.ts`: native in the desktop editor, wasm in a Web
  * Worker in a browser so the page stays responsive, ADR 0695; wasm inline in Node), encodes the texels as RGBD and
- * direction PNGs, and writes `<scene>.lightmaps/` (stale atlas files go). Then every light probe volume with `refresh: "baked"` is traced from its
- * probes (§4) and written as `.lpv`, the World reads the new bake (`_reloadLightmaps`) and reflection probes capture
- * again so their cubes hold the baked light (§7).
+ * direction PNGs, and writes `<scene>.lightmaps/` (stale atlas files go), which the World reads whole once all of it is
+ * written (`render/bakeWrites.ts`). Then every light probe volume with `refresh: "baked"` is traced from its probes (§4)
+ * and written as `.lpv`, and reflection probes capture again so their cubes hold the baked light (§7).
  *
  * **Clear** deletes `<scene>.lightmaps/`. **Status** compares the scene's current input hash with the bake's.
  */
@@ -30,7 +30,7 @@ import { decodeRGBD, encodeRGBD, rgbdScaleFor } from "../../../engine/render/lig
 import type { LightmapSettings } from "../../../engine/render/lightmaps/settings";
 import { isBlendedQueue, queueOf } from "../../../engine/render/renderQueue";
 import { resolveSurface, surfaceRule } from "../../../engine/render/surfaceRules";
-import { _reloadLightmaps } from "../../../engine/render/lightmaps/worldLightmaps";
+import { _beginBakeWrite } from "../../../engine/render/bakeWrites";
 import { primeProbeVolumeFile, probeVolumeBakePath } from "../../../engine/render/probeVolume/files";
 import { probeGrid, probePosition } from "../../../engine/render/probeVolume/grid";
 import type { LightProbeVolume } from "../../../engine/render/probeVolume/LightProbeVolume";
@@ -589,18 +589,23 @@ export async function bakeLightmaps(options: LightmapBakeOptions): Promise<Light
   }
   const file: LightmapsFile = { settings, inputHash: inputs.inputHash, atlases, renderers };
 
-  // Write: the atlases, the file, then drop what an older bake left.
+  // Write: the atlases, the file, then drop what an older bake left. The World reads them together, when all is done.
   const folder = lightmapsFolderOf(options.scenePath);
   const written: string[] = [];
-  for (const { path, image } of images) {
-    const full = `${folder}/${path}`;
-    await project.writeBinary(full, await encodePng(image));
-    written.push(full);
+  const allWritten = _beginBakeWrite(normalizeAssetPath(folder));
+  try {
+    for (const { path, image } of images) {
+      const full = `${folder}/${path}`;
+      await project.writeBinary(full, await encodePng(image));
+      written.push(full);
+    }
+    const jsonPath = `${folder}/${LIGHTMAPS_FILE}`;
+    await project.writeFile(jsonPath, formatLightmaps(file));
+    written.push(jsonPath);
+    for (const stale of project.files.filter((f) => f.startsWith(`${folder}/`) && /^(light|dir)-\d+\.png$/i.test(f.slice(folder.length + 1)) && !written.includes(f))) await project.deleteFile(stale);
+  } finally {
+    allWritten();
   }
-  const jsonPath = `${folder}/${LIGHTMAPS_FILE}`;
-  await project.writeFile(jsonPath, formatLightmaps(file));
-  written.push(jsonPath);
-  for (const stale of project.files.filter((f) => f.startsWith(`${folder}/`) && /^(light|dir)-\d+\.png$/i.test(f.slice(folder.length + 1)) && !written.includes(f))) await project.deleteFile(stale);
   for (const { volume, path, data } of probeFiles) {
     await project.writeBinary(path, encodeProbeVolume(data));
     written.push(path);
@@ -612,7 +617,6 @@ export async function bakeLightmaps(options: LightmapBakeOptions): Promise<Light
     const why = options.useProbeBake?.(volume, `asset:${path}`) ?? null;
     if (why) problems.push(`Baked ${path}, but couldn't point "${volume.node.name}" at it: ${why}`);
   }
-  _reloadLightmaps();
   // §7: reflection probes capture again, so their cubes hold the baked light.
   for (const probe of inputs.reflectionProbes) probe.capture();
   return { file, written, lightmapped: Object.keys(renderers).length, problems, rays, elapsedMs: performance.now() - started };
@@ -624,8 +628,12 @@ export async function clearLightmaps(project: LightmapProject, scenePath: string
   const folder = lightmapsFolderOf(scenePath);
   const has = project.folders.includes(folder) || project.files.some((f) => f.startsWith(`${folder}/`));
   if (!has) return false;
-  await project.deleteFolder(folder);
-  _reloadLightmaps();
+  const cleared = _beginBakeWrite(normalizeAssetPath(folder));
+  try {
+    await project.deleteFolder(folder);
+  } finally {
+    cleared();
+  }
   return true;
 }
 

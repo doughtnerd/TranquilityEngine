@@ -3,10 +3,14 @@
  * lightmapped `MeshRenderer` mesh samples, read from its scene's `<scene>.lightmaps/lightmaps.json`.
  *
  * - **Which file.** A renderer belongs to the nearest scene node above it (a loaded scene or a sub-scene instance); that
- *   scene file's lightmaps folder holds its bake. Files are read once per scene (synchronously, as JSON assets are) and
- *   again when its folder holds a new bake (`bakeWrites.ts`: the JSON is a bake's last word, not each file). A drawer that
- *   keeps the old bake until the new one's images are there takes it up itself (`defer`, `coming`, `take`: the core
- *   frame's `lightmapRows.ts`); for the others it is drawn at once.
+ *   scene file's lightmaps folder holds its bake. Files are read once per scene, when first asked for (synchronously, as
+ *   JSON assets are; a folder the editor is writing then has none until it is done), and again when its folder holds a
+ *   new bake: at the end of the editor's own, else once its files are quiet (`render/bakeWrites.ts`).
+ * - **When.** Only as a frame begins, so all of a frame's renderers draw one bake: in `beginFrame` (Babylon's mesh
+ *   feature calls it before it asks for any), or in `coming`, called once a frame by a drawer that keeps the old bake
+ *   until the new one's images are there and takes it up itself (`defer`, `take`, `refuse`: the core frame's
+ *   `lightmapRows.ts`). For the others a bake read is drawn at once. Where several surfaces draw one World each counts
+ *   its frames, and the quiet time is as many times shorter.
  * - **Which entry.** By `lightmapNodeKey`: the node ids from just below its scene node down to it, joined by `/`. The
  *   editor's bake writes the same keys (it calls this function on its own World's nodes).
  * - **Static check (§1).** A renderer's world matrix is kept when it first gets its lightmap. If its node moves after
@@ -26,7 +30,7 @@ import type { GameObject } from "../../core/GameObject";
 import type { World } from "../../core/World";
 import { onceWarner, type WarnOnce } from "../../core/onceWarnings";
 import type { MeshRenderer } from "../meshRenderer";
-import { lightmapsGeneration, lightmapsVersion, readLightmapsAgain } from "./bakeWrites";
+import { BakeWatch } from "../bakeWrites";
 import { LIGHTMAPS_FILE, parseLightmaps, type LightmapsFile } from "./format";
 import type { LightmapFiltering } from "./settings";
 
@@ -44,7 +48,7 @@ export interface LightmapAtlas {
   readonly filtering: LightmapFiltering;
   /** What the decoded RGBD texels are multiplied by (the file's `scale`, 1 when absent). */
   readonly scale: number;
-  /** The asset generation it was read in: a later generation's atlases replace it. */
+  /** The World's generation as long as it is drawn ({@link WorldLightmaps.generation}): one of an earlier was replaced. */
   readonly generation: number;
 }
 
@@ -90,24 +94,30 @@ interface SceneBake {
   readonly atlases: readonly (LightmapAtlas | null)[];
 }
 
-/** What reading a scene's folder gave: its bake, null for none; `failed`: it has one, which could not be read. */
-interface SceneRead {
-  readonly bake: SceneBake | null;
-  /** Its folder's `lightmapsVersion` when it was read. */
-  readonly version: number;
-  readonly failed: boolean;
+/** A scene's new bake, read and not drawn yet ({@link WorldLightmaps.coming}). */
+export interface ComingBake {
+  readonly scene: string;
+  /** Its atlases; none where the scene's bake went. */
+  readonly atlases: readonly LightmapAtlas[];
 }
 
-/** The bakes read for a generation not drawn yet ({@link WorldLightmaps.coming}). */
-interface Coming {
-  readonly generation: number;
-  readonly scenes: Map<string, SceneRead>;
-  readonly atlases: readonly LightmapAtlas[];
+interface Coming extends ComingBake {
+  readonly bake: SceneBake | null;
+}
+
+/** A scene asked for: the bake it draws with (null: none), the one coming, and the watch of its folder. */
+interface SceneLightmaps {
+  readonly scene: string;
+  readonly watch: BakeWatch;
+  bake: SceneBake | null;
+  coming: Coming | null;
 }
 
 /** A renderer's resolved lightmap. */
 interface RendererState {
   generation: number;
+  /** Its scene's bake when it was resolved (undefined: not yet). */
+  bake: SceneBake | null | undefined;
   /** Its mesh reference when resolved: another mesh means other charts (it's resolved again). */
   mesh: string;
   /** Its slots, or null when it has none. */
@@ -118,10 +128,17 @@ interface RendererState {
   fellBack: boolean;
 }
 
-/** @internal Make every World read its lightmaps again (the editor, after a bake writes files no asset source reports). */
-export function _reloadLightmaps(): void {
-  readLightmapsAgain();
+/** A static surface's resolved lightmap, as {@link RendererState}. */
+interface SurfaceState {
+  generation: number;
+  bake: SceneBake | null;
+  slot: LightmapSlot | null;
+  matrix: Float32Array | null;
 }
+
+/** The last generation of any World's: Worlds drawn by one surface in turn share its textures, which it frees by it. */
+let generations = 0;
+const NONE_COMING: readonly ComingBake[] = [];
 
 /**
  * The key a renderer's node has in its scene's `lightmaps.json`: its node ids from just below its scene node down to
@@ -158,14 +175,17 @@ function urlOf(path: string): string | null {
 
 /** @internal One World's lightmaps (`worldLightmaps`). */
 export class WorldLightmaps {
-  private scenes = new Map<string, SceneRead>();
+  private readonly scenes = new Map<string, SceneLightmaps>();
+  /** The same scenes, for the frame's look (a Map's iterator allocates). */
+  private readonly list: SceneLightmaps[] = [];
   private readonly renderers = new WeakMap<MeshRenderer, RendererState>();
-  private readonly surfaces = new WeakMap<GameObject, { generation: number; slot: LightmapSlot | null; matrix: Float32Array | null }>();
-  /** The generation {@link scenes} is of, and the next one while a drawer readies it. */
-  private taken = lightmapsGeneration();
-  private next: Coming | null = null;
-  /** Drawers that take a new bake themselves ({@link defer}). */
+  private readonly surfaces = new WeakMap<GameObject, SurfaceState>();
+  private drawn = generations;
+  /** What {@link coming} answers. */
+  private arriving: readonly ComingBake[] = NONE_COMING;
+  /** Drawers that take a new bake themselves ({@link defer}), and the bakes they refused. */
   private deferring = 0;
+  private refused = 0;
   /** Renderers given slots this frame and last frame (`beginFrame`): `active` reads both, so a frame's order doesn't matter. */
   private current = 0;
   private previous = 0;
@@ -175,80 +195,95 @@ export class WorldLightmaps {
     private readonly warnOnce: WarnOnce = onceWarner({ prefix: "[myco] " }),
   ) {}
 
-  /** The asset generation the World's atlases come from: it changes when a bake written is taken up. */
+  /** Moves when another bake is drawn; the same all through a frame. The atlases drawn are all of it. */
   get generation(): number {
-    if (this.deferring === 0) {
-      const now = lightmapsGeneration();
-      if (now !== this.taken) {
-        this.taken = now;
-        this.scenes.clear(); // read again as they are asked for
-      }
-    }
-    return this.taken;
+    return this.drawn;
   }
 
   /**
    * From now a new bake is drawn when {@link take} says so, not at once: a drawer that keeps the old one until the new
-   * one's images are there. Returns the end of it.
+   * one's images are there. Returns the end of it; with the last drawer's what is still coming is drawn at once.
    */
   defer(): () => void {
-    void this.generation;
     this.deferring++;
     return () => {
-      this.deferring--;
-      this.next = null;
+      if (--this.deferring > 0 || this.arriving.length === 0) return;
+      for (const s of this.list) if (s.coming !== null) s.bake = s.coming.bake;
+      this.settle();
+      this.turn();
     };
   }
 
   /**
-   * While it is deferred: the atlases of the new bakes to be taken up ({@link LightmapAtlas.scene} says whose), or null
-   * when there is no new generation. The same list until another bake is written. A scene whose new bake can't be read
-   * keeps the one it has; one whose folder nothing was written in too.
+   * Once a frame, by a drawer that {@link defer}red: the new bakes not drawn yet, each to be answered by {@link take} or
+   * {@link refuse}. The same list until one comes or goes (one goes when its folder changes again before it is taken).
+   * A scene whose new bake can't be read keeps the one it has, and none comes.
    */
-  coming(): readonly LightmapAtlas[] | null {
-    const now = lightmapsGeneration();
-    if (now === this.taken) return null;
-    if (this.next?.generation !== now) {
-      const scenes = new Map<string, SceneRead>(), atlases: LightmapAtlas[] = [];
-      for (const [scene, held] of this.scenes) {
-        const version = lightmapsVersion(lightmapsFolderOf(normalizeAssetPath(scene)));
-        let read = held;
-        if (version !== held.version) {
-          read = this.read(scene, now);
-          if (read.failed && held.bake !== null) read = { bake: held.bake, version, failed: false };
-          else for (const atlas of read.bake?.atlases ?? []) if (atlas !== null) atlases.push(atlas);
-        }
-        scenes.set(scene, read);
-      }
-      this.next = { generation: now, scenes, atlases };
-    }
-    return this.next.atlases;
+  coming(): readonly ComingBake[] {
+    this.look();
+    return this.arriving;
   }
 
-  /**
-   * Draws what is {@link coming} from now on. The scenes of `broken`, an image of whose new bake could not be read, keep
-   * the bake they have, said once a bake.
-   */
-  take(broken: ReadonlySet<string>): void {
-    const next = this.next;
-    if (next === null) return;
-    for (const [scene, held] of this.scenes) {
-      const read = next.scenes.get(scene);
-      if (read === undefined) next.scenes.set(scene, held); // (loaded since, so read since)
-      else if (broken.has(scene)) {
-        next.scenes.set(scene, { ...held, version: read.version });
-        this.warnOnce(`lightmap:broken:${scene}:${next.generation}`, `an image of the new lightmaps of "${scene}" couldn't be read; the scene draws with those it had. Bake the lighting again.`);
-      }
-    }
-    this.scenes = next.scenes;
-    this.taken = next.generation;
-    this.next = null;
+  /** Draws `bake`, one that is {@link coming}, in its scene from now on. */
+  take(bake: ComingBake): void {
+    const s = this.settle(bake);
+    if (s === null) return;
+    s.bake = (bake as Coming).bake;
+    this.turn();
   }
 
-  /** Start a frame's queries (the mesh feature calls it before asking for every renderer). */
+  /** `bake`, one that is {@link coming}, can't be drawn, for `why`: its scene keeps the bake it has, which is said. */
+  refuse(bake: ComingBake, why: string): void {
+    if (this.settle(bake) === null) return;
+    this.warnOnce(`lightmap:refused:${this.refused++}`, `the new lightmaps of "${bake.scene}" couldn't be taken (${why}); the scene draws with those it had. Bake the lighting again.`);
+  }
+
+  /** Start a frame's queries (the mesh feature calls it before asking for every renderer): a new bake is taken up here. */
   beginFrame(): void {
     this.previous = this.current;
     this.current = 0;
+    this.look();
+  }
+
+  /** The frame's look at the folders: reads those that hold a new bake. With nothing heard of, a few comparisons. */
+  private look(): void {
+    let turned = false, moved = false;
+    for (let i = 0; i < this.list.length; i++) {
+      const s = this.list[i]!;
+      if (s.coming !== null && s.watch.pending) {
+        s.coming = null; // its files are being written again
+        moved = true;
+      }
+      if (!s.watch.step()) continue;
+      const { bake, failed } = this.read(s.scene);
+      if (this.deferring === 0) {
+        s.bake = bake;
+        turned = true;
+      } else if (!failed || s.bake === null) {
+        s.coming = { scene: s.scene, atlases: bake?.atlases.filter((a) => a !== null) ?? [], bake };
+        moved = true;
+      }
+    }
+    if (moved) this.arriving = this.list.flatMap((s) => s.coming ?? []);
+    if (turned) this.turn();
+  }
+
+  /** `bake`, or every one, comes no more; the scene it was of, or null when it was not coming. */
+  private settle(bake?: ComingBake): SceneLightmaps | null {
+    let of: SceneLightmaps | null = null;
+    for (const s of this.list) {
+      if (s.coming === null || (bake !== undefined && s.coming !== bake)) continue;
+      s.coming = null;
+      of = s;
+    }
+    if (of !== null) this.arriving = this.list.flatMap((s) => s.coming ?? []);
+    return of;
+  }
+
+  /** Another bake is drawn from now on: the generation moves, and the atlases that stay go on with it. */
+  private turn(): void {
+    this.drawn = ++generations;
+    for (const s of this.list) for (const atlas of s.bake?.atlases ?? []) if (atlas !== null) (atlas as { generation: number }).generation = this.drawn;
   }
 
   /** Whether any renderer draws with a lightmap (this frame or the last): `baked` lights then light nothing at runtime. */
@@ -286,8 +321,9 @@ export class WorldLightmaps {
     const generation = this.generation;
     let s = this.surfaces.get(node);
     if (!s || s.generation !== generation) {
-      s = { generation, slot: this.resolveSurface(node), matrix: null };
-      this.surfaces.set(node, s);
+      const scene = sceneOf(node), bake = scene ? this.bakeOf(scene) : null;
+      if (s?.bake === bake) s.generation = generation; // another scene's bake is new
+      else this.surfaces.set(node, (s = { generation, bake, slot: bake ? this.resolveSurface(node, bake) : null, matrix: null }));
     }
     if (!s.slot) return null;
     const e = node.entity, m = this.world.worldMatrix(e), o = e * 16;
@@ -301,13 +337,11 @@ export class WorldLightmaps {
     return s.slot;
   }
 
-  private resolveSurface(node: GameObject): LightmapSlot | null {
-    const scene = sceneOf(node);
-    const bake = scene ? this.bakeOf(scene) : null;
-    const key = bake ? lightmapNodeKey(node) : null;
-    const entry = key ? bake!.file.renderers[key] : undefined;
+  private resolveSurface(node: GameObject, bake: SceneBake): LightmapSlot | null {
+    const key = lightmapNodeKey(node);
+    const entry = key ? bake.file.renderers[key] : undefined;
     if (!entry || "meshes" in entry) return null;
-    const atlas = bake!.atlases[entry.atlas];
+    const atlas = bake.atlases[entry.atlas];
     return atlas ? { atlas, scaleOffset: Float32Array.from(entry.scaleOffset) } : null;
   }
 
@@ -333,26 +367,26 @@ export class WorldLightmaps {
     const generation = this.generation;
     let s = this.renderers.get(r);
     if (!s) {
-      s = { generation: -1, mesh: "", slots: null, matrix: null, fellBack: false };
+      s = { generation: -1, bake: undefined, mesh: "", slots: null, matrix: null, fellBack: false };
       this.renderers.set(r, s);
     }
     if (s.generation !== generation || s.mesh !== r.mesh) {
-      // A new bake (or another mesh) is read afresh: a renderer that fell back gets the new bake's lightmap.
+      const scene = sceneOf(r.node), bake = scene ? this.bakeOf(scene) : null;
       s.generation = generation;
-      s.mesh = r.mesh;
-      s.slots = this.resolve(r);
-      s.matrix = null; // kept again from where it stands now
-      s.fellBack = false;
+      if (bake !== s.bake || s.mesh !== r.mesh) {
+        // A new bake (or another mesh) is read afresh: a renderer that fell back gets the new bake's lightmap.
+        s.bake = bake;
+        s.mesh = r.mesh;
+        s.slots = bake ? this.resolve(r, bake) : null;
+        s.matrix = null; // kept again from where it stands now
+        s.fellBack = false;
+      }
     }
     return s.fellBack ? null : s;
   }
 
-  /** The renderer's slots from its scene's bake, or null. */
-  private resolve(r: MeshRenderer): RendererLightmap | null {
-    const scene = sceneOf(r.node);
-    if (!scene) return null;
-    const bake = this.bakeOf(scene);
-    if (!bake) return null;
+  /** The renderer's slots from its scene's `bake`, or null. */
+  private resolve(r: MeshRenderer, bake: SceneBake): RendererLightmap | null {
     const key = lightmapNodeKey(r.node);
     const entry = key ? bake.file.renderers[key] : undefined;
     if (!entry) return null;
@@ -364,16 +398,21 @@ export class WorldLightmaps {
     return list.some(Boolean) ? new Slots(list, !("meshes" in entry)) : null;
   }
 
-  /** A scene's bake, read once per asset generation; null when it has none (or it can't be read, warned once). */
+  /** A scene's bake, read when first asked for; null when it has none (or it can't be read, warned once). */
   private bakeOf(scene: string): SceneBake | null {
-    const generation = this.generation;
     let held = this.scenes.get(scene);
-    if (held === undefined) this.scenes.set(scene, (held = this.read(scene, generation)));
+    if (held === undefined) {
+      const folder = lightmapsFolderOf(normalizeAssetPath(scene)), inside = `${folder}/`;
+      const watch = new BakeWatch(folder, (path) => path.startsWith(inside));
+      held = { scene, watch, bake: watch.writing ? null : this.read(scene).bake, coming: null };
+      this.scenes.set(scene, held);
+      this.list.push(held);
+    }
     return held.bake;
   }
 
-  /** Reads the bake of `scene` for `generation`; what is wrong with it is said once. */
-  private read(scene: string, generation: number): SceneRead {
+  /** Reads the bake of `scene`, null for none; `failed`: it has one, which can't be read. What is wrong with it is said once. */
+  private read(scene: string): { readonly bake: SceneBake | null; readonly failed: boolean } {
     let bake: SceneBake | null = null, failed = false;
     const folder = lightmapsFolderOf(normalizeAssetPath(scene));
     const path = `${folder}/${LIGHTMAPS_FILE}`;
@@ -397,12 +436,12 @@ export class WorldLightmaps {
           }
           const directionUrl = a.direction ? urlOf(`${folder}/${a.direction}`) : null;
           if (a.direction && !directionUrl) this.warnOnce(`lightmap:missing:${folder}/${a.direction}`, `"${path}" names "${a.direction}", which isn't in the project; its atlas draws without direction.`);
-          return { scene, index, width: a.width, height: a.height, lightUrl, directionUrl, filtering: file.settings.filtering, scale: a.scale ?? 1, generation };
+          return { scene, index, width: a.width, height: a.height, lightUrl, directionUrl, filtering: file.settings.filtering, scale: a.scale ?? 1, generation: this.drawn };
         });
         bake = { file, atlases };
       }
     }
-    return { bake, version: lightmapsVersion(folder), failed };
+    return { bake, failed };
   }
 }
 

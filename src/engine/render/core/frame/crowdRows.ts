@@ -16,12 +16,12 @@
  * so running crowds do not blink; then every row is `NEW` once (its number may be another agent's, its clips' another's).
  * A replaced device loses the buffer: it is encoded and given again.
  *
- * **Loaded again** (H7). A model whose file or import settings changed, and a bake whose file did (`Assets.onChanged`: a
- * crowd baked again, or for the first time while it runs), go the same way: once loaded, the whole bake is encoded with
- * them, and its rows and the model's new materials come in one frame. Until then the crowd draws what it did, as it does
- * where a new file cannot be read (said once; a tier whose file is gone is no longer drawn). A bake's three files are
- * read once all were heard of, or {@link QUIET_FRAMES} frames after the last word of one, and taken up only together
- * (H8, `crowdBakeFiles.ts`).
+ * **Loaded again** (H7). A model whose file or import settings changed, and a bake whose files did (a crowd baked again,
+ * or for the first time while it runs), go the same way: once loaded, the whole bake is encoded with them, and its rows
+ * and the model's new materials come in one frame. Until then the crowd draws what it did, as it does where a new file
+ * cannot be read (said once; a tier whose file is gone is no longer drawn). A bake's three files are read together (H8,
+ * `crowdBakeFiles.ts`), once: after the end of the editor's Bake crowd, else when they are quiet, counted in
+ * {@link CrowdRows.sync}'s frames (`render/bakeWrites.ts`, which says what a slower writer can still show).
  *
  * **No room** (H10). The new bake is given beside the old. Where the core refuses it and the old one can no longer be
  * drawn (its rows are another layout's), the old one is freed for it: the crowds are hidden for a frame or two. Refused
@@ -44,8 +44,9 @@
  */
 import type { World } from "../../../core/World";
 import type { CrowdImpostor } from "../../../models/crowd/impostor";
-import { Assets, normalizeAssetPath } from "../../../scene/Assets";
+import { normalizeAssetPath } from "../../../scene/assetPath";
 import { DEFAULT_SLOT, loadMeshes, meshesIfLoaded, type ModelMesh, type SurfaceInfo } from "../../../scene/models";
+import { BakeWatch } from "../../bakeWrites";
 import { CrowdAgentTable, type CrowdBakes } from "../../crowds/agents";
 import { crowdFramesOf, type CrowdFrameArchetype, type CrowdFrames, type CrowdViewTest } from "../../crowds/frames";
 import { AGENT_FLAGS, AGENT_WORDS } from "../../crowds/layout";
@@ -74,9 +75,6 @@ const LOD1_DISTANCE = 15;
 /** `CrowdArchetype.meshes`' slots, and a view's planes' floats. */
 const MESH_SLOTS = 5;
 const PLANES = 24;
-/** Every file of a bake heard of (`Model.heard`), and the frames with no word of one after which fewer are read. */
-const ALL_FILES = 7;
-const QUIET_FRAMES = 15;
 const NEW_BIT = (AGENT_FLAGS.NEW << 16) >>> 0;
 const NO_UV_TRANSFORM: readonly number[] = [1, 1, 0, 0];
 const NO_PATHS: readonly string[] = [];
@@ -94,15 +92,12 @@ interface OwnMaterial {
 /** A model the crowds draw. */
 interface Model {
   readonly model: string;
-  /** The files its bakes are read from: palettes, vertex animation, impostor. */
+  /** The files its bakes are read from: palettes (by which their writer names them), vertex animation, impostor. */
   readonly files: readonly [palettes: string, vat: string, impostor: string];
+  /** Of those files: when they are read again. */
+  readonly watch: BakeWatch;
   /** The latest reading of its bakes, by number: an earlier one's answer is not listened to. */
   reading: number;
-  /** The files heard of since the bake read last, a bit each: the clips begin a bake, so they clear the others'. */
-  heard: number;
-  /** A file was heard of and not read since, and the frames since the last word of one. */
-  due: boolean;
-  quiet: number;
   /** The bakes read last, and those the table has. */
   read: CrowdBakes | null;
   bakes: CrowdBakes | null;
@@ -154,19 +149,6 @@ export class CrowdRows {
   private materials = -1;
   private readonly state: MaterialRowState = { kind: 0, flags: 0, alphaCutoff: 0 };
   private readonly said = new Set<string>();
-  /** Ends listening for changed files (`Assets.onChanged`), while there is a crowd. */
-  private unheard: (() => void) | null = null;
-  // (apart from `sync`: a closure there would cost every frame an object)
-  private readonly fileChanged = (path: string): void => {
-    for (const m of this.list) {
-      const file = m.files.indexOf(path);
-      if (file < 0) continue;
-      m.heard = file === 0 ? 1 : m.heard | (1 << file);
-      m.due = true;
-      m.quiet = 0;
-      m.reading++; // (what is being read is of before)
-    }
-  };
   /** The main view's planes (origin-relative), and the test the crowds read (§4.3). */
   private readonly planes = new Float32Array(PLANES);
   private readonly viewTest: CrowdViewTest;
@@ -196,12 +178,11 @@ export class CrowdRows {
       return;
     }
     const table = (this.table ??= new CrowdAgentTable(CROWD_AGENTS_MOST));
-    this.unheard ??= Assets.onChanged(this.fileChanged);
     if (table.syncFrames(frames)) this.follow(table, frames);
     const list = this.list;
     for (let i = 0; i < list.length; i++) {
       const m = list[i]!;
-      if (m.due && (m.heard === ALL_FILES || ++m.quiet > QUIET_FRAMES)) this.read(m);
+      if (m.watch.step()) this.read(m);
       if (m.read === null) continue;
       // (asked each frame: it is what loads a model again whose file changed)
       const meshes = meshesIfLoaded(m.model);
@@ -305,8 +286,6 @@ export class CrowdRows {
   /** Everything forgotten without a call (the core's rows went with it). */
   forget(): void {
     if (this.frames !== null) this.frames.view = null;
-    this.unheard?.();
-    this.unheard = null;
     this.frames = this.table = this.live = this.next = this.encoded = null;
     this.models.clear();
     this.rows.length = this.list.length = 0;
@@ -338,29 +317,27 @@ export class CrowdRows {
 
   private load(a: CrowdFrameArchetype): void {
     const files = [a.palettes, a.vat, a.impostor].map(normalizeAssetPath) as [string, string, string];
-    const m: Model = { model: a.model, files, reading: 0, heard: 0, quiet: 0, due: false, read: null, bakes: null, meshes: null, renewed: false, material: null, card: null };
+    const m: Model = { model: a.model, files, watch: new BakeWatch(files[0], (path) => files.includes(path)), reading: 0, read: null, bakes: null, meshes: null, renewed: false, material: null, card: null };
     this.models.set(a.model, m);
     this.list.push(m);
     void loadMeshes(a.model).catch(() => undefined);
-    this.read(m);
+    if (!m.watch.writing) this.read(m); // (else its writer's end reads it)
   }
 
   /**
-   * Reads `m`'s bake from its files, for {@link sync} to take once whole. Where it cannot be read or is not whole, the
-   * bake it has stays, and that is said; the next word of one of its files reads it again.
+   * Reads `m`'s bake from its files, for {@link sync} to take. Where it cannot be read, the bake it has stays, and that
+   * is said. An answer after another word of the files is not used: they are read again then.
    */
   private read(m: Model): void {
     const reading = ++m.reading, held = m.read;
-    m.due = false;
-    void readCrowdBakes(m.files, held, m.heard === ALL_FILES).then(
+    void readCrowdBakes(m.files, held !== null).then(
       ({ bakes, left }) => {
-        if (m.reading !== reading) return;
-        m.heard = 0;
+        if (m.reading !== reading || m.watch.pending) return;
         m.read = bakes;
         for (const what of left) this.say(`${m.model}: ${what}`);
       },
       (e: unknown) => {
-        if (m.reading !== reading) return;
+        if (m.reading !== reading || m.watch.pending) return;
         const why = (e as Error).message ?? e;
         this.say(held === null ? `${m.model} has no baked clips (${why}); run Bake crowd on its crowd set` : `${m.model} draws the bake it had: ${why}`);
       },

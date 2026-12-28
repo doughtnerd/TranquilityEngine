@@ -11,6 +11,7 @@ import { Light, MeshRenderer } from "../../../engine/render/components";
 import { parseLightmaps, placementOf } from "../../../engine/render/lightmaps/format";
 import { decodeRGBD } from "../../../engine/render/lightmaps/rgbd";
 import { DEFAULT_LIGHTMAP_SETTINGS, type LightmapSettings } from "../../../engine/render/lightmaps/settings";
+import { worldLightmaps } from "../../../engine/render/lightmaps/worldLightmaps";
 import { LightProbeVolume } from "../../../engine/render/probeVolume/LightProbeVolume";
 import { decodeProbeVolume } from "../../../engine/render/probeVolume/lpvFile";
 import { defaultSky, formatSky } from "../../../engine/sky/skyFormat";
@@ -123,6 +124,87 @@ describe("baking lightmaps (ADR 0690)", () => {
     expect([...fs.files.keys()].some((k) => k.includes("room.lightmaps"))).toBe(false);
     expect(lightmapStatus(project.assets, SCENE, "").state).toBe("none");
     expect(await clearLightmaps(project, SCENE)).toBe(false);
+  });
+
+  describe("read by the World that draws the scene", () => {
+    /** Frames of the World, as the mesh feature begins one, and what the ground drew with in each: its image's bytes and rectangle. */
+    const drawing = () => {
+      const lightmaps = worldLightmaps(engine.world), ground = engine.world._componentsOfType(MeshRenderer)[0]!;
+      const seen: string[] = [];
+      const frames = (n: number) => {
+        for (let i = 0; i < n; i++) {
+          lightmaps.beginFrame();
+          const slot = lightmaps.slotsOf(ground)?.slot(0);
+          const now = slot ? `${slot.atlas.lightUrl} ${slot.atlas.directionUrl} ${[...slot.scaleOffset]}` : "none";
+          if (now !== seen[seen.length - 1]) seen.push(now);
+        }
+      };
+      return { seen, frames };
+    };
+    /**
+     * The project, its lightmap files written so slowly that the World draws longer than the quiet time after each (the
+     * light probes' file, written after them, is not the lightmaps').
+     */
+    const slow = (frames: (n: number) => void, broken = ""): LightmapBakeOptions["project"] => {
+      const drawn = async (write: Promise<void>) => (await write, frames(100));
+      return Object.assign(Object.create(project) as EditorProject, {
+        writeBinary: (path: string, bytes: Uint8Array) => {
+          if (path === `${FOLDER}/${broken}`) return Promise.reject(new Error("the disk is full"));
+          return path.startsWith(FOLDER) ? drawn(project.writeBinary(path, bytes)) : project.writeBinary(path, bytes);
+        },
+        writeFile: (path: string, text: string) => drawn(project.writeFile(path, text)),
+        deleteFile: (path: string) => drawn(project.deleteFile(path)),
+        deleteFolder: (path: string) => drawn(project.deleteFolder(path)),
+      });
+    };
+    const FINER: LightmapSettings = { ...SETTINGS, texelsPerUnit: 3.2 };
+
+    it("draws the old bake until the new one is written whole, then that one, however slow its writes and whatever was heard before (Q24)", async () => {
+      await open();
+      const { seen, frames } = drawing();
+      frames(1);
+      await bakeLightmaps(options({ project: slow(frames) }));
+      frames(1); // the frame after the bake's end, not a quiet time later
+      expect(seen).toHaveLength(2);
+      expect(seen[0]).toBe("none");
+      Assets.notifyChanged(`${FOLDER}/lightmaps.json`); // a checkout's word of the JSON alone
+      frames(100);
+      const before = seen.length;
+      await bakeLightmaps(options({ settings: FINER, project: slow(frames) }));
+      expect(seen).toHaveLength(before);
+      frames(1);
+      expect(seen).toHaveLength(before + 1);
+      expect(seen[before]).toContain(project.assets.get(`${FOLDER}/light-0.png`) as string);
+      frames(100);
+      expect(seen).toHaveLength(before + 1);
+    });
+
+    it("reads the folder once more though a write of the bake threw, and the bake after it as ever", async () => {
+      await open();
+      await bakeLightmaps(options());
+      const { seen, frames } = drawing();
+      frames(1);
+      await expect(bakeLightmaps(options({ settings: FINER, project: slow(frames, "dir-0.png") }))).rejects.toThrow("the disk is full");
+      expect(seen).toHaveLength(1);
+      frames(1);
+      expect(seen).toHaveLength(2); // what the disk holds: the new image beside the old ones
+      await bakeLightmaps(options({ settings: FINER, project: slow(frames) }));
+      expect(seen).toHaveLength(2);
+      frames(1);
+      expect(seen).toHaveLength(3);
+      expect(seen[2]).toContain(project.assets.get(`${FOLDER}/dir-0.png`) as string);
+    });
+
+    it("draws without lightmaps once the bake is cleared", async () => {
+      await open();
+      await bakeLightmaps(options());
+      const { seen, frames } = drawing();
+      frames(1);
+      await clearLightmaps(slow(frames) as EditorProject, SCENE);
+      expect(seen).toHaveLength(1);
+      frames(1);
+      expect(seen[1]).toBe("none");
+    });
   });
 
   it("bakes only a mixed light's bounces: a lone plane under it stays dark", async () => {

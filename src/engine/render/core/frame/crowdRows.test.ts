@@ -10,6 +10,10 @@ import { decodeImpostor, encodeImpostor } from "../../../models/crowd/impostor";
 import { decodeVat, encodeVat } from "../../../models/crowd/vat";
 import { Assets, Engine, GameObject, SceneManager } from "../../../index";
 import { steadyAllocations } from "../../../tests/allocationProfile";
+import { bakeCrowd } from "../../../../plugins/crowds/editor/bakeCrowd";
+import { readBakeModel } from "../../../../plugins/crowds/editor/bakePorts";
+import { addArchetype } from "../../../../plugins/crowds/editor/crowdSetEdits";
+import { emptyCrowdSet } from "../../../../plugins/crowds/runtime/format";
 import { Camera } from "../../camera";
 import { Light } from "../../components";
 import { CrowdFrame, crowdFramesOf, type CrowdFrameArchetype } from "../../crowds/frames";
@@ -408,7 +412,7 @@ describe("a World's crowds on the core frame (task D8c′)", () => {
     // a bake that cannot be read leaves the one it has
     files[BAKE] = "data:application/octet-stream;base64,AAAA";
     Assets.notifyChanged(BAKE);
-    for (let i = 0; i < 20; i++) await frame(s, world);
+    for (let i = 0; i < 60; i++) await frame(s, world);
     expect(drawnAgents()).toHaveLength(3);
     expect(said()).toHaveLength(2);
   });
@@ -451,7 +455,34 @@ describe("a World's crowds on the core frame (task D8c′)", () => {
     return { files, s, world, bakes, step };
   }
 
-  it("takes a bake made again up whole, once, though reads end between its files' writes (H8)", async () => {
+  it("takes the editor's Bake crowd up when all of it is written, once, however slow its writes, and what there is when one throws (H8)", async () => {
+    const { files, bakes, step } = await running();
+    const added = addArchetype(emptyCrowdSet(), WALKER), set = { ...added, archetypes: added.archetypes.map((a) => ({ ...a, clips: [{ name: "walk", clip: WALK, speed: 1 }] })) };
+    const full = { throws: "" };
+    const ports = {
+      loadModel: readBakeModel,
+      loadClip: async () => null,
+      writeBinary: async (path: string, bytes: Uint8Array): Promise<void> => {
+        if (path === full.throws) throw new Error("the disk is full");
+        files[path] = `data:application/octet-stream;base64,${Buffer.from(bytes).toString("base64")}`;
+        Assets.notifyChanged(path);
+        await step(60);
+        expect(bakes, `after ${path}`).toHaveLength(full.throws === "" ? 1 : 2);
+      },
+    };
+    expect((await bakeCrowd(set, ports)).files).toEqual([CLIPS, VAT, IMPOSTOR]);
+    await step(10); // its end: no quiet time is waited out
+    expect(bakes).toHaveLength(2);
+    full.throws = IMPOSTOR;
+    await expect(bakeCrowd(set, ports)).rejects.toThrow("the disk is full");
+    await step(10);
+    expect(bakes).toHaveLength(3);
+    await step(60);
+    expect(bakes).toHaveLength(3);
+    expect(said()).toEqual([]);
+  }, 60_000);
+
+  it("takes a bake written by another tool up whole, once, though it writes over some frames (H8)", async () => {
     const { files, bakes, step } = await running();
     for (const [path, file] of rebaked(1.5)) {
       files[path] = file;
@@ -465,20 +496,31 @@ describe("a World's crowds on the core frame (task D8c′)", () => {
     expect(error).not.toHaveBeenCalled();
   });
 
-  it("keeps the bake it draws while the files are of two bakes, however long, and says so once (H8)", async () => {
+  it("reads the files as they stand each time they are quiet: another tool slower than that shows a mix, which its last file sets right", async () => {
     const { files, bakes, step } = await running();
-    const [clips, vat, impostor] = rebaked(1.5);
-    for (const [path, file] of [clips!, vat!]) {
+    let read = 1;
+    for (const [path, file] of rebaked(1.5)) {
       files[path] = file;
       Assets.notifyChanged(path);
-      await step(60);
-      expect(bakes, `after ${path}`).toHaveLength(1);
+      await step(20);
+      expect(bakes, `soon after ${path}`).toHaveLength(read);
+      await step(40);
+      expect(bakes, `after ${path}`).toHaveLength(++read);
     }
-    expect(said()).toEqual([expect.stringContaining(`${VAT} is of another bake than ${CLIPS}`), expect.stringContaining(`${IMPOSTOR} is of another bake than ${CLIPS}`)]);
-    files[impostor![0]] = impostor![1];
-    Assets.notifyChanged(impostor![0]);
-    await step(20);
+    expect(said()).toEqual([]);
+  });
+
+  it("takes a bake written by another tool of which only the changed files are announced, the impostor the same (H11)", async () => {
+    const { files, bakes, step } = await running();
+    for (const [path, file] of rebaked(1.5).slice(0, 2)) {
+      files[path] = file;
+      Assets.notifyChanged(path);
+      await step(3);
+    }
+    expect(bakes).toHaveLength(1);
+    await step(60);
     expect(bakes).toHaveLength(2);
+    expect(said()).toEqual([]);
   });
 
   it("keeps the bake it draws while a file of it cannot be read, said once; a tier whose file is gone goes (H8)", async () => {
@@ -513,9 +555,9 @@ describe("a World's crowds on the core frame (task D8c′)", () => {
       }
       return counts;
     };
-    const counts = await again(1.5, 40);
+    const counts = await again(1.5, 60);
     expect(counts.filter((n) => n === 0).length, "frames hidden").toBeLessThanOrEqual(2);
-    expect(counts[39]).toBe(3);
+    expect(counts[59]).toBe(3);
     expect(drawnWith().bake).not.toBe(bakes[0]);
     expect(said()).toEqual([]);
 
@@ -525,7 +567,7 @@ describe("a World's crowds on the core frame (task D8c′)", () => {
       others.push(buffers.alloc(16, BUFFER_USAGE.COPY_DST));
       return status;
     });
-    expect((await again(2, 40))[39]).toBe(0);
+    expect((await again(2, 60))[59]).toBe(0);
     expect(free).toHaveBeenCalled();
     expect(said()).toEqual([expect.stringContaining("no room for the crowds' bakes")]);
     buffers.free(others.pop()!);
