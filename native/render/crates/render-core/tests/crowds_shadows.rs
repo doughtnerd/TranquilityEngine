@@ -13,8 +13,10 @@ mod gbuffer_host;
 mod kinds_host;
 
 use crowds_frame_host::{agent, computes, indirect, written, Agent, World, WARM};
+use gbuffer_host::common;
 use kinds_host::{CASCADE, POINT, SPOT};
 use render_abi::tables::{crowd_agent_flags, crowd_archetype_flags, shadow_quality};
+use render_abi::{CascadeView, Light};
 use render_core::crowds::layout::*;
 use render_core::crowds::{plan, twin};
 use render_core::passes::kinds::{BuiltIn, Registry};
@@ -240,6 +242,80 @@ fn no_shadow_is_left_after_the_shadows_go_off_and_on_or_the_device_is_lost() {
     }
     let log = world.next(&mut kinds, builtin);
     assert_eq!(drawn(&log, SPOT), (0, 0));
+}
+
+/// Where the crowd stands in the tests below: above every still caster (their tops are at 0.5 m), inside the first
+/// cascade's ball.
+const ABOVE: [f32; 3] = [0.0, 5.0, -4.0];
+/// Its agents' height (`crowds_frame_host`'s archetype).
+const TALL: f32 = 1.8;
+/// The still ground's top (`kinds_host`'s floor).
+const GROUND: f32 = -1.0;
+
+/// [`start`] under a sun straight down.
+fn start_at_noon(agents: Vec<Agent>) -> (World, BuiltIn) {
+    let mut kinds = BuiltIn::default();
+    let mut world = World::new(&mut kinds, agents);
+    let core = &mut world.scene.host.core;
+    let log_rows = world.scene.host.capacities.log_rows;
+    // the scene's sun is its first light
+    common::write(core, Light::DESC.id, Light::direction.index(), 1, [0.0f32, -1.0, 0.0, 0.0], 1, log_rows);
+    world.warm(&mut kinds, builtin);
+    (world, kinds)
+}
+
+/// The first cascade's transform as the frame planned it.
+fn first_cascade(world: &mut World) -> [f32; 16] {
+    common::read(&mut world.scene.host.core, CascadeView::DESC.id, CascadeView::view_projection.index(), 0)
+}
+
+/// The depth of height `y` over [`ABOVE`]'s place in the map `m` (0 its near plane, 1 its far).
+fn depth(m: &[f32; 16], y: f32) -> f32 {
+    ABOVE[0] * m[2] + y * m[6] + ABOVE[2] * m[10] + m[14]
+}
+
+/// Task FX4 (finding S6): the crowd is inside the cascade's depth range, nearer the sun than the ground under it by
+/// more than the shadow bias, so it shadows the ground, itself and what stands between.
+fn shadows_the_ground(world: &mut World, what: &str) {
+    let m = first_cascade(world);
+    let (top, feet, ground) = (depth(&m, ABOVE[1] + TALL), depth(&m, ABOVE[1]), depth(&m, GROUND));
+    assert!(top >= 0.0, "{what}: the crowd's top is before the near plane: {top}");
+    assert!(feet > top && ground > feet + 0.05 && ground <= 1.0, "{what}: {top}, {feet}, {ground}");
+}
+
+#[test]
+fn a_crowd_above_every_still_caster_is_inside_the_cascades_depth_range() {
+    let (mut world, _) = start_at_noon(vec![agent(ABOVE, 2)]);
+    shadows_the_ground(&mut world, "there from the start");
+}
+
+#[test]
+fn a_kept_cascade_follows_a_crowd_that_appears_or_rises_above_it_on_that_frame() {
+    // what the first cascade is with the crowd there from the start: one scene, one map (R113)
+    let (mut fresh, _) = start_at_noon(vec![agent(ABOVE, 2)]);
+    let fresh = first_cascade(&mut fresh);
+    let low = [ABOVE[0], GROUND, ABOVE[2]];
+    for (what, before) in [("appears", Vec::new()), ("rises", vec![agent(low, 2)])] {
+        let (mut world, mut kinds) = start_at_noon(before);
+        let kept = first_cascade(&mut world);
+        world.next(&mut kinds, builtin);
+        assert_eq!(first_cascade(&mut world), kept, "{what}: kept");
+        assert!(depth(&kept, ABOVE[1] + TALL) < 0.0, "{what}: the kept range ends below");
+
+        world.agents = vec![agent(ABOVE, 2)];
+        let log = world.next(&mut kinds, builtin);
+        shadows_the_ground(&mut world, what);
+        assert_eq!(first_cascade(&mut world), fresh, "{what}");
+        assert_ne!(drawn(&log, CASCADE).1, 0, "{what}: the still ground is drawn into the new range");
+        // and kept there: the crowd is drawn over the still casters, which are not drawn again
+        for _ in 0..4 {
+            world.next(&mut kinds, builtin);
+        }
+        let log = world.next(&mut kinds, builtin);
+        assert_eq!(first_cascade(&mut world), fresh, "{what}: kept");
+        assert_eq!(drawn(&log, CASCADE).1, 0, "{what}: kept");
+        assert_ne!(drawn(&log, CASCADE).0, 0, "{what}: the crowd is drawn");
+    }
 }
 
 #[test]

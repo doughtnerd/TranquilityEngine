@@ -41,6 +41,7 @@ use alloc::vec::Vec;
 
 use render_device::Device;
 
+use crate::crowds::plan::CrowdFeed;
 use crate::plan_flags;
 use crate::scene::handles;
 use crate::{
@@ -599,9 +600,9 @@ pub fn plan(core: &mut Core) -> &PlanSummary {
     if frame.switches & frame_flags::LOCAL_CASTERS != 0 {
         feed_local_casters(casters, frame);
     }
-    casters::run_with(casters, frame, |frame| {
+    casters::run_with(casters, frame, |frame, crowds| {
         if core_frame {
-            plan_shadows(frame);
+            plan_shadows(frame, crowds);
         }
     });
 
@@ -624,10 +625,16 @@ pub fn plan(core: &mut Core) -> &PlanSummary {
 
 // --- The core frame's shadow plan (task F8) --------------------------------------------------------------------
 
+/// The world matrix of a box that is in world space already.
+const IDENTITY: [f32; 16] = [
+    1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+];
+
 /// The casters' box (Babylon's casters' bounding info, which tightens each cascade's depth range): each casting
 /// drawable's mesh box under its world matrix, as the engine gives it to Babylon (`render_plan::shadows::CasterBox`,
-/// task C21; not the cull's `world_bounds`, rounded outwards). `None` when nothing casts.
-fn casters_box(frame: &FrameContext) -> Option<([f64; 3], [f64; 3])> {
+/// task C21; not the cull's `world_bounds`, rounded outwards); and the boxes `crowds` found this frame's casting agents
+/// in, which are in no drawable row. `None` when nothing casts.
+fn casters_box(frame: &FrameContext, crowds: &CrowdFeed) -> Option<([f64; 3], [f64; 3])> {
     let drawables = frame.scene.drawables();
     let meshes = frame.scene.meshes();
     let cast = drawable_flags::LIVE | drawable_flags::VISIBLE | drawable_flags::CAST_SHADOW;
@@ -652,6 +659,9 @@ fn casters_box(frame: &FrameContext) -> Option<([f64; 3], [f64; 3])> {
                 cast_box.take(l, w);
             }
         }
+    }
+    for b in crowds.boxes() {
+        cast_box.take(b, &IDENTITY);
     }
     cast_box.get()
 }
@@ -685,7 +695,7 @@ fn plan_casters_row(frame: &mut FrameContext) {
 /// row, then the settings' and the summary's counts of both, so the casters stage and the passes read the plan's
 /// rows as they read the host's. The device epoch is the one the core was last given (`device_attached`, or the last
 /// `execute_frame`'s device): a new device's first frame plans on it.
-fn plan_shadows(frame: &mut FrameContext) {
+fn plan_shadows(frame: &mut FrameContext, crowds: &CrowdFeed) {
     let scene = &frame.scene;
     let input = render_plan::shadows::ShadowIn {
         settings: &frame.settings,
@@ -693,7 +703,7 @@ fn plan_shadows(frame: &mut FrameContext) {
         views: &scene.views(),
         view_rows: view_rows(frame) as u32,
         pass_first: u32::from(frame.settings.pass_count),
-        casters: casters_box(frame),
+        casters: casters_box(frame, crowds),
         epoch: frame.device_epoch,
     };
     let out = render_plan::shadows::plan_shadow_rows(

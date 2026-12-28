@@ -30,8 +30,9 @@
 //!   copy and submesh: the second copy's ids follow the first's in the drawable's chain, so no id names two rows.
 //! - `version`: a new number whenever anything else the row holds, but `instance` and the `moved` flag, may differ
 //!   from the frame before: every row with `moved`; a row whose batch row changed (another caster level), or whose
-//!   batch, batch's mesh or one of its batch's materials was written this frame; and a row whose other flags changed (a mover
-//!   that settled). The feed compares it with the one it holds for the id and reads the rest of the row only then.
+//!   batch, batch's mesh or one of its batch's materials was written this frame; and a row whose other flags changed
+//!   (a mover that settled). The feed compares it with the one it holds for the id and reads the rest of the row only
+//!   then.
 //! - `flags`:
 //!   - `moved`: the matrix or the box may be new, so the feed reads `inst_world[instance]` and `bounds` again. Set
 //!     for a drawable the frame's log names with `TRANSFORM` or `MESH` (every row, on a frame read whole); for one
@@ -94,6 +95,7 @@ use render_abi::{
 };
 
 use crate::batch::PassSpan;
+use crate::crowds::plan::CrowdFeed;
 use crate::scene::handles::index_of;
 use crate::scene::Written;
 use crate::{Capacities, FrameContext, Stage};
@@ -286,8 +288,9 @@ pub struct CastersState {
     /// A shadow list cut short, or a shadowed light the plan left out, was said in the error ring (once for the
     /// stage's life: the module's notes, "Full lists").
     said_short: bool,
-    /// *(Task D8c′.)* The crowds' casting boxes of the frame before (`crate::crowds::plan::CrowdFeed`).
-    crowds: crate::crowds::plan::CrowdFeed,
+    /// *(Task D8c′.)* The crowds' casting boxes: of the frame before until [`run_with`] feeds the shadow plan, this
+    /// frame's from then on.
+    crowds: CrowdFeed,
 }
 
 impl fmt::Debug for CastersState {
@@ -462,7 +465,7 @@ fn take_back(
 
 /// The caster rows, the moved list and the cascade passes. Allocates nothing.
 pub fn run(state: &mut CastersState, frame: &mut FrameContext) {
-    run_with(state, frame, |_| {});
+    run_with(state, frame, |_, _| {});
 }
 
 /// The local maps' mover rule (`localShadows.ts`' `SETTLE_FRAMES`, task C19): `owner` moved within `settle` frames of
@@ -474,11 +477,12 @@ fn local_moving(owner: &owners::Owner, tick: u32, settle: u16) -> bool {
 /// [`run`], with `between` run after the caster rows are classified and before the cascade passes' ranges are built:
 /// on a core frame with shadows on, the frame's caster feed is in the shadow plan's feed ([`motion`]) by then, and
 /// `between` is where the plan writes the shadow rows from it (`frame.rs`), so the cascade cache decides on the frame
-/// a caster starts moving, stops or appears, as Babylon's does. `between`'s time is not the stage's.
+/// a caster starts moving, stops or appears, as Babylon's does. It is given the crowds' feed, whose boxes are this
+/// frame's by then: casters no drawable row holds. `between`'s time is not the stage's.
 pub fn run_with(
     state: &mut CastersState,
     frame: &mut FrameContext,
-    between: impl FnOnce(&mut FrameContext),
+    between: impl FnOnce(&mut FrameContext, &CrowdFeed),
 ) {
     let started = frame.now_micros();
     let scene = frame.scene;
@@ -952,7 +956,7 @@ pub fn run_with(
     // The core frame's shadow plan, from the feed made above (`run_with`): it writes pass rows (table 8) and cascade
     // views (table 9), so every slice of those is taken again after it, and the settings' counts with them.
     frame.stage_end(Stage::Casters, started);
-    between(frame);
+    between(frame, &state.crowds);
     let started = frame.now_micros();
     let settings = frame.settings;
     let pass_count = u32::from(settings.pass_count).min(scene.rows(PASSES)) as usize;
