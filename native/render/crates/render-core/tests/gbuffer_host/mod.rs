@@ -321,6 +321,11 @@ impl Host {
         );
     }
 
+    /// `material`'s `flags` column (`material_flags` bits).
+    pub fn material_flags(&mut self, material: u32, flags: u8) {
+        self.write(MATERIAL, Material::flags.index(), material, flags, ALL);
+    }
+
     /// `material`'s `uv_rotation` column (radians).
     pub fn material_uv_rotation(&mut self, material: u32, radians: f32) {
         self.write(
@@ -351,6 +356,27 @@ impl Host {
         self.write(BATCH, Batch::submesh_first.index(), batch, first, ALL);
         self.write(BATCH, Batch::submesh_count.index(), batch, 1u16, ALL);
         self.write(BATCH, Batch::material_count.index(), batch, 1u16, ALL);
+        batch
+    }
+
+    /// A batch of `mesh`'s cube in two halves (two submeshes, material slots 0 and 1), drawn with the two materials
+    /// `materials`, whose rows are consecutive as a multi-material's are.
+    pub fn two_slot_batch(&mut self, mesh: u32, materials: [u32; 2]) -> u32 {
+        assert_eq!(common::row(materials[1]), common::row(materials[0]) + 1);
+        let batch = self.batch(mesh, materials[0]);
+        let first: u32 = common::read(
+            &mut self.core,
+            BATCH,
+            Batch::submesh_first.index(),
+            common::row(batch),
+        );
+        let second = self.alloc(SUBMESH);
+        assert_eq!(common::row(second), first as usize + 1);
+        self.write(SUBMESH, Submesh::index_start.index(), second, 18u32, ALL);
+        self.write(SUBMESH, Submesh::index_count.index(), second, 18u32, ALL);
+        self.write(SUBMESH, Submesh::material_slot.index(), second, 1u16, ALL);
+        self.write(BATCH, Batch::submesh_count.index(), batch, 2u16, ALL);
+        self.write(BATCH, Batch::material_count.index(), batch, 2u16, ALL);
         batch
     }
 

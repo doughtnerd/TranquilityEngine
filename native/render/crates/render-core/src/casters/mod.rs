@@ -30,7 +30,7 @@
 //!   copy and submesh: the second copy's ids follow the first's in the drawable's chain, so no id names two rows.
 //! - `version`: a new number whenever anything else the row holds, but `instance` and the `moved` flag, may differ
 //!   from the frame before: every row with `moved`; a row whose batch row changed (another caster level), or whose
-//!   batch, batch's mesh or batch's material was written this frame; and a row whose other flags changed (a mover
+//!   batch, batch's mesh or one of its batch's materials was written this frame; and a row whose other flags changed (a mover
 //!   that settled). The feed compares it with the one it holds for the id and reads the rest of the row only then.
 //! - `flags`:
 //!   - `moved`: the matrix or the box may be new, so the feed reads `inst_world[instance]` and `bounds` again. Set
@@ -39,14 +39,15 @@
 //!     own row is not in the log); and for a row that was not in the last frame's list (new, or casting again), so
 //!     a feed that holds only what it was told has every row's matrix.
 //!   - `moving`: [`owners`]' rule (moved within its settle frames), or the drawable is `skinned` or
-//!     `shadow_moves`, or its batch has `fade`, a skinned mesh or a material with `shadow_moves`. A drawable's own
+//!     `shadow_moves`, or its batch has `fade`, a skinned mesh or, in any slot, a material with `shadow_moves` (one
+//!     answer for the drawable, so for each of its rows, as the shadow plan is told of it). A drawable's own
 //!     `fade` makes no mover: it says the drawable can crossfade, and the rows of one that does are its fade
 //!     batches'.
 //!   - `mirrored`: the matrix's upper 3 × 3 has a negative determinant; computed when the log names the row.
-//!   - `cutout`, `hidden`: the batch's material is a cutout; it does not cast (`material_flags::CASTS`). A batch
-//!     row names one material (the proof's subset), a multi-material's first, so only the submeshes of material
-//!     slot 0 take these two; the others are left opaque and shown, and the feed, which knows their materials,
-//!     decides.
+//!   - `cutout`, `hidden`: the batch's first material is a cutout; it does not cast (`material_flags::CASTS`). Only
+//!     the submeshes of material slot 0 take these two; the others are left opaque and shown, and the caster feed's
+//!     reader, which knows their materials, decides. (The shadow plan is not told by these flags: it follows a
+//!     drawable when any material its batch draws with casts.)
 //! - `bounds`: the drawable's `world_bounds`, which the cull stage rounds outwards (R47).
 //! - `instance`, `batch`, `drawable`, `submesh`: where its matrix is in the streams, and what it draws.
 //!
@@ -687,11 +688,12 @@ pub fn run_with(
         let meshes = scene.meshes();
         let submeshes = scene.submeshes();
         // SAFETY: as above.
-        let (b_flags, b_mesh, b_material, b_sub_first, b_sub_count) = unsafe {
+        let (b_flags, b_mesh, b_material, b_material_count, b_sub_first, b_sub_count) = unsafe {
             (
                 batches.column(Batch::flags),
                 batches.column(Batch::mesh),
                 batches.column(Batch::material),
+                batches.column(Batch::material_count),
                 batches.column(Batch::submesh_first),
                 batches.column(Batch::submesh_count),
             )
@@ -763,17 +765,33 @@ pub fn run_with(
             if material & material_flags::CASTS == 0 {
                 of_material |= caster_flags::HIDDEN;
             }
+            // The batch's materials, as the shadow passes draw it (`passes/kinds/mesh.rs`, `caster_range`): each
+            // submesh's row is `material + slot`, or none for a slot past `material_count`. The batch casts when one
+            // does; what one of them does (it moves its casters, it was written) the batch does.
+            let slots = u32::from(b_material_count.get(at).copied().unwrap_or(0)).max(1);
+            let (mut casts, mut shadow_moves, mut edited) = (false, false, false);
+            for sub in 0..sub_count.max(1) as usize {
+                let slot = u32::from(material_slot.get(sub_first + sub).copied().unwrap_or(0));
+                let row = material_row + slot;
+                match material_bits.get(row as usize) {
+                    Some(&bits) if material_row != 0 && slot < slots => {
+                        casts |= bits & material_flags::CASTS != 0;
+                        shadow_moves |= bits & material_flags::SHADOW_MOVES != 0;
+                        edited |= material_marks.has(row);
+                    }
+                    // no material: an opaque one that casts
+                    _ => casts = true,
+                }
+            }
             let always = batch_bits & batch_flags::FADE != 0
-                || material & material_flags::SHADOW_MOVES != 0
+                || shadow_moves
                 || mesh_bits
                     .get(mesh_row as usize)
                     .is_some_and(|bits| bits & mesh_flags::SKINNED != 0);
             // a clustered drawable's clusters draw its mesh levels, so a cascade pass that draws clusters leaves it
             // out; its impostor card is still an instance (batching's rule 1 for a view pass, the same here)
             let impostor = batch_bits & batch_flags::IMPOSTOR != 0;
-            let rewritten = batch_marks.has(batch_row)
-                || mesh_marks.has(mesh_row)
-                || material_marks.has(material_row);
+            let rewritten = batch_marks.has(batch_row) || mesh_marks.has(mesh_row) || edited;
 
             for (j, &drawable) in inst_row[first as usize..(first + count) as usize]
                 .iter()
@@ -809,8 +827,8 @@ pub fn run_with(
                         | clustered;
                 }
                 if let Some(feed) = feed.as_deref_mut() {
-                    // a caster whose material does not cast is in no shadow list: gone, for the feed
-                    if material & material_flags::CASTS != 0 {
+                    // a caster none of whose materials casts is in no shadow list: gone, for the feed
+                    if casts {
                         let instance = motion::Instance {
                             drawable,
                             batch: batch_row,
