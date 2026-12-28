@@ -561,9 +561,6 @@ pub struct BatchState {
     out_instances: u32,
     ranges_left_out: u32,
     instances_left_out: u32,
-    /// The most ranges and instances a run was said to leave out (`Results::push_short`: each said once).
-    said_ranges: u32,
-    said_instances: u32,
     /// Whether any published range has `changed` set.
     any_changed: bool,
 }
@@ -1597,8 +1594,8 @@ pub fn run(state: &mut BatchState, frame: &mut FrameContext) {
     state.any_changed = any_changed;
     // a list cut short is said, by name with the count, once (the module's notes, "Capacities")
     let results = &mut frame.results;
-    results.push_short(short::RANGES, ranges_left_out, &mut state.said_ranges);
-    results.push_short(short::INSTANCES, instances_left_out, &mut state.said_instances);
+    results.push_short(short::RANGES, ranges_left_out);
+    results.push_short(short::INSTANCES, instances_left_out);
     publish(state, frame, pass_count);
 }
 

@@ -326,6 +326,103 @@ fn a_rows_block_and_its_texture_in_slot_5_are_bound_in_all_four_passes() {
     assert_eq!(scene.host.core.frame.pipeline.skipped_draws, 0);
 }
 
+/// What the core has put on the error ring since the last call, each acknowledged: its `text_id`, its argument, and
+/// the words of it.
+fn said(scene: &mut Scene) -> Vec<(u32, u32, String)> {
+    use render_abi::{Error, RingHeader, WireRecord};
+    let results = &mut scene.host.core.frame.results;
+    let ring = render_core::results::errors_ptr(results);
+    // SAFETY: a ring starts with its header record, and its data follows `RING_DATA` bytes after the header.
+    let header = unsafe { std::slice::from_raw_parts(ring, RingHeader::STRIDE as usize) };
+    let header = RingHeader::decode(header).unwrap();
+    assert_eq!(header.lost, 0);
+    assert!(header.head >= header.tail, "the test's few errors never wrap the ring");
+    // SAFETY: as above; the ring holds its records from the tail to the head.
+    let data = unsafe {
+        std::slice::from_raw_parts(
+            ring.add(render_core::results::RING_DATA as usize + header.tail as usize),
+            (header.head - header.tail) as usize,
+        )
+    };
+    let errors: Vec<Error> = data
+        .chunks(Error::STRIDE as usize)
+        .map(|record| Error::decode(record).unwrap())
+        .collect();
+    render_core::results::errors_ack(results, errors.len() as u32);
+    errors
+        .iter()
+        .map(|error| {
+            assert_eq!((error.severity, error.code), (1, Status::Device as u16));
+            let words = results.refused(error.text_id).unwrap_or("(no words)");
+            (error.text_id, error.arg, String::from(words))
+        })
+        .collect()
+}
+
+#[test]
+fn a_row_whose_group_the_device_refuses_is_said_once_by_row_and_rule_and_its_draws_counted() {
+    let (mut scene, row, mut kinds) = start();
+    let plain = frame_of(&mut scene, &mut kinds);
+    give(&mut scene, &mut kinds);
+    assert_eq!(said(&mut scene), []);
+    // from here on the device is given every material group without its last entry, and refuses it; the groups made
+    // before are cached, so only the row that names something new asks for one
+    for (label, pass, who) in [
+        ("gbuffer/material/scene", 0, "is not drawn"),
+        ("shadows/solid/cascades", 2, "casts no shadow"),
+        ("localShadows/solid/maps", 3, "casts no shadow"),
+    ] {
+        scene.device.refuse_group = Some(label);
+        // a block of its own a pass: a group no pass has made yet
+        let refused = with_own(&mut scene, &mut kinds, row, [HANDLE, pass as u32 * 256, 64, 0], [0; 8]);
+        assert!(refused[pass].len() < plain[pass].len(), "{label}: the row's draws are left out");
+        scene.frame(&mut kinds);
+        assert!(scene.host.core.frame.pipeline.skipped_draws > 0, "{label}: and counted");
+        // nine frames refused it: one line, by its row, with what the null device's rule says
+        let lines = said(&mut scene);
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert_eq!(lines[0].1, row as u32, "{lines:?}");
+        assert_eq!(
+            lines[0].2,
+            format!(
+                "material row {row} {who}: the device refused the bind group {label}: {}",
+                render_null::Rule::GroupEntries.says()
+            )
+        );
+        scene.device.refuse_group = None;
+        scene.frame(&mut kinds);
+        scene.frame(&mut kinds);
+        assert_eq!(scene.host.core.frame.pipeline.skipped_draws, 0, "{label}: drawn again");
+        assert_eq!(said(&mut scene), []);
+    }
+}
+
+#[test]
+fn a_pipeline_the_device_refuses_is_said_once_by_label_and_rule() {
+    let mut scene = Scene::new();
+    let mut kinds: Table = And(Registered, BuiltIn::default());
+    assert!(kinds.reserve(&scene.host.capacities));
+    // the colour pass's pipelines are asked for without their layouts: each fails, at a poll of a later frame
+    scene.device.bare_pipelines = Some("colour/");
+    scene.end(&mut kinds);
+    for _ in 0..WARM * 2 {
+        scene.frame(&mut kinds);
+    }
+    let lines = said(&mut scene);
+    assert!(!lines.is_empty());
+    for (_, key, words) in &lines {
+        assert!(words.starts_with("the pipeline colour/"), "{words}");
+        assert!(words.contains(render_null::Rule::BindingMissing.says()), "{words}");
+        assert_eq!(lines.iter().filter(|line| line.1 == *key).count(), 1, "{lines:?}");
+    }
+    let ids: std::collections::BTreeSet<u32> = lines.iter().map(|line| line.0).collect();
+    assert_eq!(ids.len(), lines.len(), "each by an id of its own");
+    for _ in 0..WARM {
+        scene.frame(&mut kinds);
+    }
+    assert_eq!(said(&mut scene), [], "and not again");
+}
+
 #[test]
 fn a_row_that_names_what_is_not_there_is_not_drawn_and_is_named_and_counted() {
     let (mut scene, row, mut kinds) = start();

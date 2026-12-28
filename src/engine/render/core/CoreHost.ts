@@ -1452,7 +1452,12 @@ export class CoreHost {
     return out;
   }
 
-  /** Reads the error ring to its head (`Results.readErrors`): each kind of error is warned of once for this host. */
+  /** The World this host drew was let go: what is warned of once is again for the next (`Results.forgetErrors`; V5). */
+  forgetErrors(): void {
+    this.results.forgetErrors();
+  }
+
+  /** Reads the error ring to its head (`Results.readErrors`): each kind of error is warned of once a World. */
   private readErrors(): void {
     this.results.readErrors();
   }
