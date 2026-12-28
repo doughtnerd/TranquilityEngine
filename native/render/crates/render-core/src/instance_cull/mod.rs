@@ -25,8 +25,8 @@
 //!    each draw the mesh kinds would make an indirect draw of the region's compacted records.
 //! 2. [`FRAME_PASS`] makes the buffers and uploads the frame's records.
 //! 3. [`SPEC`], one compute pass with two dispatches a view (R112): `cull` tests each instance that did not move and
-//!    copies the record of each one kept to its region's next slot of [`CULLED`]; `spread` writes each draw's
-//!    instance count into [`ARGS`].
+//!    may be hidden (`ITEM_STILL`) and copies the record of each one kept to its region's next slot of [`CULLED`];
+//!    `spread` writes each draw's instance count into [`ARGS`].
 //! 4. The scene passes draw the records the kind gave, indirect.
 //!
 //! In a frame the kernel does not run in (its pipelines not made yet, its layout new, the pyramid's kind absent),

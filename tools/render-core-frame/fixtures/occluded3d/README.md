@@ -61,9 +61,9 @@ The harness draws the scene on Babylon's path and on the core's and compares the
    read back a few frames late; a station is held long past that. `frame.drawCalls` does not change (a culled range is
    as many draws as it was).
 3. Once the frame's results carry it (`Diagnostics.gpu_culled_instances`, which nothing fills yet), **42** culled
-   instances a view at a held station, and 0 in the first frame after the page loads, after a resize and after a station
-   is turned to (the view's place did not change, but its camera did: the box of a crate that leaves the old picture
-   is drawn).
+   instances a view at a held station, and 0 in the first frame after the page loads and in the frame after a resize
+   (no pyramid of that view at that size: nothing is tested). Turning to a station does not stop the test: in the
+   frame of the turn a crate whose box crosses the old picture's edge is drawn, the others are tested as before.
 
 With the switch off (today's default) the fixture is a plain instancing scene: every crate is drawn, and point 1 is what
 the run checks.
