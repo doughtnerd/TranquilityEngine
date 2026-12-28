@@ -3239,7 +3239,8 @@ casters' pass, a shadow view's still draw or its movers' draw):
   once a submesh, twice where its instances mirror and do not: counted this way, every draw of every range has a
   record whatever meshes the batches share. A kind's draws that are not ranges (a crowd's bins, a cluster view's
   bins) take records of the same list, and their feeds count them into `ranges` as well.
-- **`Capacities.casters`** (the motion feed): two boxes for each instance of the casters' list.
+- **`Capacities.casters`** (the motion feed): two boxes for each instance of the casters' list. A crowd has no caster
+  row, so the feed adds two boxes for each of `Capacities.crowd_archetypes` (`ShadowPlanner::reserve`).
 
 **The lists.** "True" is whether the room bounds what a host that counts as above can ask for.
 
@@ -3254,7 +3255,7 @@ casters' pass, a shadow view's still draw or its movers' draw):
 | The local lights' draw list and slots (`passes/local_shadows.rs`) | `2 × (ranges + submeshes)` records | yes for ranges, as above | as the cascades' |
 | The views' parts of the draw list; the shadow rows' steps | `views`; `passes` | yes: `frame_begin` refuses a frame that counts more rows than its capacities | the frame is skipped; said (`BadArgument`, text 0) |
 | A device pass's commands (4,096) | fixed | not a bound on draws | the commands so far are one device pass, and the next loads what it drew |
-| The motion feed (`casters`) | `casters` boxes | yes: two an instance of the casters' list | an overflow: every cascade is drawn again |
+| The motion feed (`casters`) | `casters + 2 × crowd_archetypes` boxes | yes: two an instance of the casters' list, two a crowd archetype | an overflow: every cascade is drawn again |
 | A crowd's bins, agents, joints (`crowds/plan.rs`) | fixed (1,024 bins a frame) | fixed limits | left out; said by the crowd kind (`BadArgument`, text 1 to 6) |
 | A cluster frame's views, instances, bins and late queues (`clusters/plan.rs`) | fixed (16 views, 65,536 instances, 4,096 bins, 4,096 late instances) | fixed limits | left out and counted in the kind's plan; said by the cluster kind, once a cause (FX12, K9: `MemoryRefused`, text `0x636c0000` plus the cause's word, the count in `arg`; `clusters/drops.rs`) |
 | The error ring | 16 KiB (1,024 records) | the host reads and acknowledges it every frame | never overwritten: a new error is counted in `errors_lost` |
