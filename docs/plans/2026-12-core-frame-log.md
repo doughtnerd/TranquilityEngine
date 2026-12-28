@@ -1860,6 +1860,60 @@ their own entries above.
   varying or flag bit used twice. A correction to the entry above: a graph's cutout on a mesh with UVs does cut
   its shadow already (`mesh.rs`' coded rule); it is crowds and meshes without UVs that cast solid. **A fix round
   of two tasks runs beside D8b″** (the briefs' last section).
+- **Step 2's reviews and fix rounds (2026-12-27 to 28), before any GPU run.** The owner asked for thoroughness on
+  the renderer's correctness, so after the review of where the five meet, five more reviews were made, each a fresh
+  reader of one area, read-only: shadows (S1 to S8), the scene passes (P1 to P6), culling, LOD and occlusion (C1
+  to C7), the host's rows (H1 to H5), device, graph and worker (D1 to D7). **Every finding and its state is in
+  [the register](2026-12-core-frame-cm3-review-findings.md)**, which is kept true at each merge; this entry holds
+  the figures. The fix tasks' rule was **reproduce first**: a failing test for the stated reason, then the fix,
+  and where Babylon is the unstable one the right result is built, not Babylon's (R107). Every finding merged so
+  far reproduced; several were wider than read (FX10's D2 and D4, FX4's S8).
+  **Merged, in order, each with the whole core folder and the guards, the cargo workspace where Rust changed, the
+  module rebuilt and `--check`ed, `tsc`, and one new test run against the code before:**
+  FX2 (graphs, hair, skin, eye on the host; about 2 human-days; core folder 718 of 720),
+  FX8 (straight-alpha textures decoded by the core's own PNG reader, palettes and 1/2/4-bit greys; fixture
+  `straightalpha3d`; about 2; 735 of 736),
+  FX7 (occluder geometry counted and freed, LOD fades among the occlusion candidates, an HLOD fade's sign and a
+  proxy's readiness; about 4; cargo 1,351 passed, 875 of 876),
+  FX1 (crowd kinds and casters against a material's code, the trial compile tries the casters' names, one writer
+  for `own0`/`own1`; about 3; cargo 1,358, 732 of 733, node 159),
+  FX3 (the shadow planner: S2 to S5 and S7; a still scene redrew 5 passes a frame, now 1; a cascade's size changed
+  on up to 448 of 600 camera steps, now never; about 3; cargo 1,366, 735 of 736, node 406; all ten of its new
+  planner tests fail on the planner before),
+  FX10 (device loss and the worker's handles: D1 to D5; about 3; cargo 1,367, null device 50, 742 of 744),
+  **D8b″** (clusters' second half, about 30 by its report: the records' route, a World's cluster meshes drawn by
+  clusters, the late phase, streaming, `Graphics.clusters`; tangents reach the core; **without its shadows:
+  R133**; cargo **1,394 passed, 0 failed**, null device 53, **core, visibility and guards 905 of 905**, node 408,
+  `tsc` clean: the first run of this stretch with nothing failing).
+  **The coordinator's own fixes at the merges:** a pass's time crossed a call as a fraction (T-a); a test's clock
+  that refilled an array each frame (T-b); `LodRows.sync` held an arrow function, so its context was made every
+  frame once inlined, and `LodWriter.frame` took the clock as a parameter, a boxed fraction a frame (T-c: the
+  steady occluding frame that had failed since the relaunch allocates nothing now); a sampled test with the
+  default 5 s limit (T-f); the `clusters` cannot-draw row removed and `virtualShadows` retasked; the late
+  clusters' kernels added to the shader crate's validation.
+  **Rulings:** R130 (which crowd tiers cast is the plugin's), R131 (the exact sRGB curve, wave 3), R132 and its
+  amendment (a deforming kind runs a material's vertex code for its varyings; the kind's position wins in views
+  and casters), R133 (clusters' shadows in the cascades are task D8b4 of wave 3).
+  **FX11 (the null device refuses what WebGPU refuses: 106 rules by name, about 5 to 6) reported and found one
+  core defect:** the clusters' walk and cut bind 9 and 10 storage buffers in a compute stage, over WebGPU's
+  guaranteed 8 (D9). Its rules also fail about a dozen test fixtures that described what no GPU would accept;
+  FX11b corrects them on the merged tree before the one merge. **Still building:** FX1b (R132's amendment for
+  crowds), FX4 (the casters' feed), FX5 (room), FX6 (the shaders' mathematics), FX11b; the clusters' review;
+  then FX9 (the host's rows), the clusters' fixes, the registry's blocks.
+- **Lessons from the fix rounds.** (1) **A reviewer that reads finds what a test author cannot see, and a fixer
+  that must reproduce first finds how wide it is**: both halves were needed; no finding was fixed from its
+  description alone. (2) **A "known failing test" hides the next one.** T-c was carried as known through six
+  merges and turned out to be two real allocations a frame, the second masked by the first; a test failing on the
+  base gets an owner at once, not a line in a list. (3) **A fraction passed to a function is an allocation
+  wherever the optimiser does not inline the call** (three times now: pass times, the LOD clock, and the probe
+  that finds them boxes every one): pass whole numbers or let the callee read the field. A closure written in a
+  per-frame method is the same trap. (4) **The inlining-off probe needs thousands of warm-up frames**, or it
+  reports the interpreter's boxes; its first answer here was wrong for that reason. (5) **Agents share the
+  scratchpad**: each keeps its logs in a folder of its own (two overwrote each other's). (6) **A task may ask
+  for one named line in another's file and get it at once** (FX4 asked twice: a read-only method, two calls):
+  cheaper than a second task, and the grant is by name so the merge stays clean. (7) **A stricter test double is
+  a review that keeps running**: FX11's rules found in the cargo tests what five readers had not (the clusters'
+  layouts), and what the fixtures themselves got wrong.
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.
