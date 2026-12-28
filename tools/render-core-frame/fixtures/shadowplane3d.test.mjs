@@ -33,7 +33,7 @@ test("shadowplane3d: the hand arithmetic, as the README writes it", () => {
   assert.equal(Math.round(spotDepth(3.5) * 1e10) / 1e10, 0.9928057554);
   assert.equal(toHalf(pointRed(1 / 256, 1 / 256, 1.5)), 0.4365234375);
   assert.equal(toHalf(pointRed(-255 / 256, -255 / 256, 2)), 0.9873046875);
-  for (const s of ["0.9946043165", "0.9928057554", "0.4365234375", "0.9873046875", "**0.5**", "**0**", "219 to 292", "85 to 170"]) assert.ok(readme.includes(s), `the README gives ${s}`);
+  for (const s of ["0.9946043165", "0.9928057554", "0.4365234375", "0.9873046875", ...SUN_DEPTH.flatMap((d) => [d.margin.toFixed(5), d.plane.toFixed(7), d.boxTop.toFixed(7)]), "219 to 292", "85 to 170"]) assert.ok(readme.includes(s), `the README gives ${s}`);
 });
 
 // The reference's maps of the fixture at the scene station, with the scene file's zero biases.
@@ -47,7 +47,7 @@ test("shadowplane3d: every light has zero depth bias and zero normal bias", () =
   assert.deepEqual(scene.lights.map((l) => [l.name, l.depthBias, l.normalBias]), [["Sun", 0, 0], [SPOT.name, 0, 0], [BULB.name, 0, 0]]);
 });
 
-test("shadowplane3d: the reference's sun cascades hold 0.5 where a plane is seen and 0 where a box's top is, at every cascade", () => {
+test("shadowplane3d: the reference's sun cascades hold each cascade's hand number where a plane is seen and where a box's top is", () => {
   for (let k = 0; k < 4; k++) {
     const { reference: r, encoding } = layerReference(scene, capture, { map: "shadow.cascades", light: "Sun", cascade: k, width: SIZES.cascade, height: SIZES.cascade }, cascades);
     assert.equal(encoding, "cascade");
@@ -57,10 +57,10 @@ test("shadowplane3d: the reference's sun cascades hold 0.5 where a plane is seen
       if (who === "clear") assert.equal(r.depth[i], 1);
       else if (who.endsWith("-plane")) {
         seen.plane++;
-        assert.ok(Math.abs(r.depth[i] - SUN_DEPTH.plane) <= DEPTH_TOLERANCE, `cascade ${k} texel ${i} (${who}): ${r.depth[i]}`);
+        assert.ok(Math.abs(r.depth[i] - SUN_DEPTH[k].plane) <= DEPTH_TOLERANCE, `cascade ${k} texel ${i} (${who}): ${r.depth[i]}`);
       } else {
         seen.box++;
-        assert.ok(Math.abs(r.depth[i] - SUN_DEPTH.boxTop) <= DEPTH_TOLERANCE, `cascade ${k} texel ${i} (${who}): ${r.depth[i]}`);
+        assert.ok(Math.abs(r.depth[i] - SUN_DEPTH[k].boxTop) <= DEPTH_TOLERANCE, `cascade ${k} texel ${i} (${who}): ${r.depth[i]}`);
       }
     }
     assert.ok(seen.plane > 1000, `cascade ${k}: ${seen.plane} plane texels`);

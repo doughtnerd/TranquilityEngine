@@ -24,7 +24,7 @@ import { join } from "node:path";
 import { decodeOwnPng } from "../fixtures/basic3d.mjs";
 import { frustumPlanes, rotate, worldMatrix } from "./matrix.mjs";
 import { castMap } from "./rays.mjs";
-import { CascadePlacement, LOCAL_SHADOW_NEAR, bigEnough, boxInPlanes, cameraCorners, cascade, cascadeNormalBias, cascadePlanes, casterBox, fitDirectionalShadow, followedCamera, kernelTexels, layerBigEnough, plainReach, lightDirection, splitNear, plainView, pointFace, shadowMaxZ, shadowedSides, splits, spotView, CASCADE_GUARD, CASCADE_LAMBDA } from "./views.mjs";
+import { CascadePlacement, LOCAL_SHADOW_NEAR, bigEnough, boxInPlanes, cascade, cascadeNormalBias, cascadePlanes, casterBox, fitDirectionalShadow, followedCamera, kernelTexels, layerBigEnough, plainReach, lightDirection, splitNear, plainView, pointFace, shadowMaxZ, shadowedSides, splits, spotView, CASCADE_GUARD, CASCADE_LAMBDA } from "./views.mjs";
 
 const f32 = Math.fround;
 /** The engine's built-in meshes (TypeScript Node runs with its types stripped): the triangles the engine uploads. */
@@ -167,12 +167,10 @@ function tierOf(capture) {
 /** Each cascade's wanted view for the camera `cam`, the casters `placed` and the sun `sun` (mod.rs 960 to 1050). */
 function wantedCascades(cam, placed, sun, tier, size) {
   const maxZ = shadowMaxZ(tier.distance, cam.near, cam.far);
-  const far = cam.far !== 0 ? cam.far : maxZ;
-  const corners = cameraCorners(cam, far);
   const parts = splits(cam.near, cam.far, maxZ, CASCADE_LAMBDA, tier.cascades);
   const box = casterBox(placed.map((c) => ({ local: c.local, world: c.world })));
   const dir = lightDirection(lightRow(sun).direction);
-  return parts.map((split) => cascade(corners, { split, lightDir: dir, mapSize: size, casters: box, pcss: false, guard: true }));
+  return parts.map((split) => cascade(cam, { split, lightDir: dir, mapSize: size, casters: box, pcss: false, guard: true }));
 }
 
 /**
@@ -198,7 +196,7 @@ export function cascadeHistory(scene, captures, sizeOf = () => 1024) {
     const kept = Array.from({ length: tier.cascades }, () => ({ place: new CascadePlacement(), drawn: null }));
     const placeAt = (cam, placed) => {
       wantedCascades(cam, placed, sun, tier, size).forEach((want, i) => {
-        const stays = kept[i].place.place({ view: want.view, centre: want.centre, radius: want.max[0] / (1 + CASCADE_GUARD), near: want.min[2], far: want.max[2] });
+        const stays = kept[i].place.place({ view: want.view, centre: want.centre, radius: want.max[0] / (1 + CASCADE_GUARD), near: want.min[2], far: want.max[2], casters: want.casters, clamped: true });
         if (!stays || !kept[i].drawn) kept[i].drawn = want;
       });
     };

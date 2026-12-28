@@ -6,8 +6,8 @@
 //! - [`cascade`]: `_computeFrustumInWorldSpace`, `_computeCascadeFrustum` and `_computeMatrices` (350 to 496) with
 //!   the engine's `stabilizeCascades = true` (`babylon/shadowPasses.ts`), the depth clamp Babylon defaults to, and the
 //!   cascade cache's guard (`babylon/cascadeCache.ts`: each cascade's extents widened by `CASCADE_GUARD`, which every
-//!   WebGPU World has): the slice's corners, its bounding sphere (radius rounded up to 1/16 m), the light's look-at, the
-//!   casters' depth range, the orthographic projection and the texel snap of the world origin;
+//!   WebGPU World has): the ball around the slice (radius rounded up to 1/16 m), the light's look-at, the casters'
+//!   depth range, the orthographic projection and the texel snap of the world origin;
 //! - [`spot_view`] and [`point_face`]: `ShadowGenerator.getTransformMatrix` with `SpotLight` and `PointLight`'s
 //!   `_setDefaultShadowProjectionMatrix` (a cube's six faces by `PointLight.getShadowDirection`);
 //! - [`fit_directional_shadow`] and [`plain_view`] (task C18): a directional light's plain map, `shadowFit.ts`'
@@ -17,13 +17,16 @@
 //!   [`shadowed_sides`] (ruling R92): `shadowCulling.ts`' `shadowedSides`, the camera's sides a cascade's
 //!   caster lists also test.
 //!
-//! The camera's frustum corners come from inverting its `f32` view-projection, as Babylon finds them (far from exact:
-//! an `f32` perspective with near 0.1 and far 1,000 places its far plane a tenth of a percent off, which moves each
-//! cascade by as much, and Babylon draws that). Babylon's camera is rebuilt from the view row: its view matrix is the
-//! row's `view_matrix` and its projection `PerspectiveFovLH`'s from the row's scales, near and far.
+//! **Not as Babylon in a cascade's fit** (fix round 2 of CM3, ruling R107): the ball around a slice is worked out from the
+//! lens and the splits, not measured on corners found by inverting an `f32` matrix ([`Followed::ball`], S4), so a
+//! cascade's size, and its place to a texel or so, are Babylon's within that inversion's error and no longer to the bit;
+//! and its depth range is a tenth of the radius deeper than the casters at each end (S3). The splits (but an orthographic
+//! view's, and a near's that is not above 0, which are even: S7), the light's look-at, the projection and the snap
+//! are still Babylon's operations. The camera is rebuilt from the view row: its view matrix is the row's `view_matrix`,
+//! its projection `PerspectiveFovLH`'s from the row's scales, near and far.
 
 use super::babylon::{
-    add, ceil, from_values, frustum_planes, invert, look_at_lh, multiply, normalize,
+    add, ceil, from_values, frustum_planes, look_at_lh, multiply, normalize,
     ortho_off_center_lh, perspective_fov_lh, round, scale, sub, transform_coordinates, translation,
     Mat, Vec3, HALF_Z, UP,
 };
@@ -58,7 +61,10 @@ pub fn shadow_max_z(distance: f64, near: f64, far: f64) -> f64 {
     }
 }
 
-/// `_splitFrustum` for `count` cascades (1 to 4), `minDistance` 0 and `maxDistance` 1 (no depth reduction).
+/// `_splitFrustum` for `count` cascades (1 to 4), `minDistance` 0 and `maxDistance` 1 (no depth reduction), the share
+/// `lambda` of the logarithmic split taken over the even one (0: even splits, what an orthographic view is given: its
+/// pixel covers as much at every depth, and its near may be 0 or behind the camera). A near that is not above 0 has no
+/// logarithmic split (Babylon's is NaN there, and so is every cascade: S7 of CM3's reviews): even splits too.
 pub fn splits(near: f64, camera_far: f64, max_z: f64, lambda: f64, count: usize) -> [Split; 4] {
     let far = if camera_far != 0.0 { camera_far } else { max_z };
     let camera_range = far - near;
@@ -81,8 +87,12 @@ pub fn splits(near: f64, camera_far: f64, max_z: f64, lambda: f64, count: usize)
     let n = count.clamp(1, 4);
     for i in 0..n {
         let p = (i + 1) as f64 / n as f64;
-        let log = min_z * super::pow::pow(ratio, p);
         let uniform = min_z + range * p;
+        let log = if min_z > 0.0 {
+            min_z * super::pow::pow(ratio, p)
+        } else {
+            uniform
+        };
         let d = lambda * (log - uniform) + uniform;
         let prev = if i == 0 { min_distance } else { out[i - 1].brk };
         let brk = (d - near) / camera_range;
@@ -248,21 +258,30 @@ impl Followed {
         multiply(&m, &HALF_Z)
     }
 
-    /// The frustum's eight corners in the world as `_computeFrustumInWorldSpace` finds them: Babylon's NDC corners
-    /// (`_FrustumCornersNdcSpace`: the near plane's top left, top right, bottom right, bottom left, then the far
-    /// plane's; near depth 0 on half-Z) through the inverse of the camera's `f32` view-projection, to `far` (the
-    /// camera's far plane, or `shadowMaxZ` for an infinite one).
-    pub fn corners(&self, far: f64) -> [Vec3; 8] {
-        let transform = multiply(&self.view, &self.projection(far));
-        let inverse = invert(&transform);
-        let ndc = [(-1.0, 1.0), (1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)];
-        let mut out = [[0.0; 3]; 8];
-        for (plane, z) in [0.0, 1.0].into_iter().enumerate() {
-            for (k, &(x, y)) in ndc.iter().enumerate() {
-                out[plane * 4 + k] = transform_coordinates([x, y, z], &inverse);
-            }
-        }
-        out
+    /// **The ball a cascade is fitted to** (S4 of CM3's reviews; ruling R107): the one around slice `split` of the view,
+    /// its centre in the world and its radius, centred on the view's axis half way along the slice, where the mean of
+    /// the slice's eight corners is (Babylon's centre).
+    ///
+    /// The radius comes from the projection's scales and the split's distances alone, never from the camera's place or
+    /// turn, as Unreal's `GetShadowSplitBounds` fits a cascade's sphere (from memory, not re-read; its centre is the
+    /// smallest sphere's, further along the axis): the farthest corner is one of the far plane's,
+    /// `half the slice` ahead of the centre and `z / sx`, `z / sy` beside the axis (`1 / sx`, `1 / sy` at every depth on
+    /// an orthographic view). Babylon inverts the camera's `f32` view-projection and measures the corners it gets, whose
+    /// error (a tenth of a percent at near 0.1 and far 1,000) turns with the camera: the cascade changed size from one
+    /// yaw to the next, which moved every texel (shimmer) and let the cascade cache's layer go.
+    pub fn ball(&self, split: &Split) -> (Vec3, f64) {
+        let half = split.length / 2.0;
+        let along = split.far_z - half;
+        let at_far = if self.orthographic {
+            1.0
+        } else {
+            split.far_z
+        };
+        let (x, y) = (at_far / self.sx as f64, at_far / self.sy as f64);
+        // the view's third axis: its forward direction in the world
+        let e = |i: usize| self.view[i] as f64;
+        let centre = add(self.eye, scale([e(2), e(6), e(10)], along));
+        (centre, sqrt(x * x + y * y + half * half))
     }
 }
 
@@ -276,7 +295,7 @@ pub fn light_direction(direction: Vec3) -> Vec3 {
     d
 }
 
-/// What [`cascade`] is given beside the corners.
+/// What [`cascade`] is given beside the camera.
 #[derive(Clone, Copy, Debug)]
 pub struct CascadeIn {
     /// The cascade's slice of the camera's range.
@@ -307,30 +326,15 @@ pub struct Cascade {
     pub max: Vec3,
     /// `_frustumCenter[i]`.
     pub centre: Vec3,
+    /// The casters' own depths in the light's view, nearest then farthest, before any margin or clamp; `None` when
+    /// nothing casts.
+    pub casters: Option<[f64; 2]>,
 }
 
-/// `_computeFrustumInWorldSpace`, `_computeCascadeFrustum` (stabilised) and `_computeMatrices` for one cascade, from
-/// the camera's corners ([`Followed::corners`]).
-pub fn cascade(corners: &[Vec3; 8], c: &CascadeIn) -> Cascade {
-    // the slice's corners: each near corner moved along its ray to the cascade's start, each far one to its end
-    let mut slice = *corners;
-    for k in 0..4 {
-        let ray = sub(corners[k + 4], corners[k]);
-        let near_ray = scale(ray, c.split.prev);
-        slice[k + 4] = add(scale(ray, c.split.brk), corners[k]);
-        slice[k] = add(corners[k], near_ray);
-    }
-    let mut centre = [0.0; 3];
-    for p in &slice {
-        centre = add(centre, *p);
-    }
-    let centre = scale(centre, 1.0 / 8.0);
-    let mut radius = 0.0f64;
-    for p in &slice {
-        let d = sub(*p, centre);
-        let dist = sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
-        radius = if dist > radius { dist } else { radius };
-    }
+/// `_computeCascadeFrustum` (stabilised) and `_computeMatrices` for one cascade of the camera `followed`, around the ball
+/// of its slice ([`Followed::ball`]).
+pub fn cascade(followed: &Followed, c: &CascadeIn) -> Cascade {
+    let (centre, radius) = followed.ball(&c.split);
     let radius = ceil(radius * 16.0) / 16.0;
     let (mut min, mut max) = ([-radius; 3], [radius; 3]);
     if c.guard {
@@ -341,6 +345,11 @@ pub fn cascade(corners: &[Vec3; 8], c: &CascadeIn) -> Cascade {
     let eye = add(centre, scale(c.light_dir, min[2]));
     let view = look_at_lh(eye, centre, UP);
 
+    // The depth range, **a tenth of the radius deeper than the casters' at each end** (S3 of CM3's reviews, ruling
+    // R107; Babylon ends it at them): the cache keeps the range while it covers the casters (`CachedCascade::place`), so
+    // the highest or lowest one bobbing does not place the cascade again on every frame.
+    let margin = radius * CASCADE_GUARD;
+    let mut casters = None;
     let (mut view_min_z, mut view_max_z) = (0.0f64, extents[2]);
     if let Some((lo, hi)) = c.casters {
         let (mut cmin, mut cmax) = (f64::MAX, -f64::MAX);
@@ -354,15 +363,17 @@ pub fn cascade(corners: &[Vec3; 8], c: &CascadeIn) -> Cascade {
             cmin = if z < cmin { z } else { cmin };
             cmax = if z > cmax { z } else { cmax };
         }
+        casters = Some([cmin, cmax]);
         if cmin > view_max_z {
             // every caster is too far from the light to reach the cascade: the extents stay
         } else if c.pcss {
             // no depth clamp: every caster inside the range, which keeps its far end for PCSS's distances
-            view_min_z = if cmin < view_min_z { cmin } else { view_min_z };
+            view_min_z = if cmin < 0.0 { cmin - margin } else { 0.0 };
         } else {
             // the depth clamp (Babylon's default) keeps casters before the near plane, so the range tightens
-            view_max_z = if cmax < view_max_z { cmax } else { view_max_z };
-            view_min_z = if cmin > view_min_z { cmin } else { view_min_z };
+            let (near, far) = (cmin - margin, cmax + margin);
+            view_max_z = if far < view_max_z { far } else { view_max_z };
+            view_min_z = if near > view_min_z { near } else { view_min_z };
             view_max_z = if view_min_z + 1.0 > view_max_z {
                 view_min_z + 1.0
             } else {
@@ -391,6 +402,7 @@ pub fn cascade(corners: &[Vec3; 8], c: &CascadeIn) -> Cascade {
         min,
         max,
         centre,
+        casters,
     }
 }
 
@@ -520,7 +532,10 @@ pub fn fit_directional_shadow(o: &FitIn) -> (Vec3, f64) {
 /// shadows is inside it, and a caster that shadows one lies in the same square, toward the light (an orthographic
 /// light's shadow falls straight along its direction). The widening bought nothing but 1.2 times coarser texels, a map wider
 /// than ADR 0719's "at most `shadowArea`", and a snap off the drawn texels.
-pub fn plain_view(centre: Vec3, half: f64, area: f64, direction: Vec3) -> LocalView {
+///
+/// The depth range begins `near` metres ahead of the light's place: 0 as Babylon's, below it where the map holds casters
+/// nearer the sun than the box ([`plain_near`]).
+pub fn plain_view(centre: Vec3, half: f64, area: f64, direction: Vec3, near: f64) -> LocalView {
     let reach = if half * 2.0 > area / 2.0 {
         half * 2.0
     } else {
@@ -533,13 +548,42 @@ pub fn plain_view(centre: Vec3, half: f64, area: f64, direction: Vec3) -> LocalV
     ];
     let shadow_direction = light_direction(direction);
     let view = look_at_lh(position, add(position, shadow_direction), UP);
-    let projection = ortho_off_center_lh(-half, half, -half, half, 0.0, reach * 2.0);
+    let projection = ortho_off_center_lh(-half, half, -half, half, near, reach * 2.0);
     LocalView {
         view,
         projection,
         transform: multiply(&view, &projection),
         direction: shadow_direction,
     }
+}
+
+/// Where the depth range of a plain map ±`half` wide has to begin for every caster in the map to be inside it (S5 of
+/// CM3's reviews): 0, or a tenth of a metre before the depth at which the casters' box `casters` (min, max) can first be
+/// met inside the map, when that is nearer the sun. `view`: the map's, [`plain_view`]'s.
+///
+/// The box's part beside the map does not count: a wide ground under a slanting sun has corners hundreds of metres up
+/// the light, and a range as deep would coarsen the depths. A ray of the map enters the box no earlier than it enters
+/// each of its three slabs, so the latest of the three slabs' first entries over the map's square bounds it.
+pub fn plain_near(view: &LocalView, half: f64, casters: Option<(Vec3, Vec3)>) -> f64 {
+    let Some((lo, hi)) = casters else { return 0.0 };
+    let e = |i: usize| view.view[i] as f64;
+    let mut enters = f64::NEG_INFINITY;
+    for a in 0..3 {
+        let (right, up, ahead) = (e(a * 4), e(a * 4 + 1), e(a * 4 + 2));
+        if ahead.abs() < 1e-6 {
+            continue;
+        }
+        // the light's place along this axis, and how far beside it the map's rays begin
+        let place = -(e(12) * right + e(13) * up + e(14) * ahead);
+        let beside = half * (right.abs() + up.abs());
+        let to_slab = if ahead > 0.0 {
+            lo[a] - place
+        } else {
+            place - hi[a]
+        };
+        enters = enters.max((to_slab - beside) / ahead.abs());
+    }
+    (enters - 0.1).min(0.0)
 }
 
 /// The sides of the followed camera's view that a light shining along `direction` does not shine in through, moved out
@@ -662,9 +706,8 @@ mod tests {
     fn a_stabilised_cascade_is_square_and_snapped_to_texels() {
         let cam = camera();
         let s = splits(cam.near, cam.far, 100.0, 0.8, 4);
-        let corners = cam.corners(cam.far);
         let c = cascade(
-            &corners,
+            &cam,
             &CascadeIn {
                 split: s[1],
                 light_dir: light_direction([0.3, -1.0, 0.2]),
@@ -805,6 +848,7 @@ mod tests {
             35.32914021241032,
             250.0,
             [0.9945, -0.1045, 0.0],
+            0.0,
         );
         close_to(
             &v.transform,
@@ -827,7 +871,7 @@ mod tests {
                 1.0,
             ],
         );
-        let v = plain_view([3.0, 0.0, -4.0], 12.5, 25.0, [0.0, -1.0, 0.0]);
+        let v = plain_view([3.0, 0.0, -4.0], 12.5, 25.0, [0.0, -1.0, 0.0], 0.0);
         close_to(
             &v.transform,
             [
@@ -849,7 +893,7 @@ mod tests {
                 1.0,
             ],
         );
-        let v = plain_view([100.0, 5.0, 200.0], 20.0, 200.0, [-0.5, -0.7, 0.2]);
+        let v = plain_view([100.0, 5.0, 200.0], 20.0, 200.0, [-0.5, -0.7, 0.2], 0.0);
         close_to(
             &v.transform,
             [

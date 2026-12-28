@@ -33,7 +33,7 @@
 // 480), to say which side the source the design names supports.
 import { castMap, biasedVertices, halfStep } from "./rays.mjs";
 import { captureCamera, cascadeHistory, layerReference, lightRow } from "./scene.mjs";
-import { CASCADE_GUARD, CASCADE_LAMBDA, CascadePlacement, cameraCorners, cascade, cascadeNormalBias, fitDirectionalShadow, kernelTexels, plainReach, plainView, shadowMaxZ, splits } from "./views.mjs";
+import { CASCADE_GUARD, CASCADE_LAMBDA, CascadePlacement, cascade, cascadeNormalBias, fitDirectionalShadow, followedCamera, kernelTexels, plainReach, plainView, shadowMaxZ, splits } from "./views.mjs";
 import { UP, lookAtLH, multiply, orthoOffCenterLH, perspectiveFovLH, transformCoordinates } from "./matrix.mjs";
 
 /**
@@ -60,7 +60,7 @@ export const DESIGN = Object.freeze({
   cascadeFit: Object.freeze({
     source: "ADR 0741 line 21; core-frame.md line 421; layouts.md lines 2017 to 2020",
     stated: "drawn 10 % wider than the slice needs; kept until the view leaves it; split and stabilised as Babylon's generator",
-    unstated: "the bounding radius rounded up to 1/16 m, the depth range (the casters' box, at least 1 m deep), the snap of the world origin to a texel, the kept view's depth tests",
+    unstated: "the bounding radius rounded up to 1/16 m, the depth range (the casters' box and a tenth of the radius beyond it, at least 1 m deep), the snap of the world origin to a texel, the kept view's depth tests",
   }),
   plainFit: Object.freeze({
     source: "ADR 0719 lines 36 to 39 and 42",
@@ -121,6 +121,21 @@ export function sliceOf(corners, split) {
     const n = corners[k], f = corners[k + 4], at = (s) => [n[0] + (f[0] - n[0]) * s, n[1] + (f[1] - n[1]) * s, n[2] + (f[2] - n[2]) * s];
     out[k] = at(split.prev);
     out[k + 4] = at(split.brk);
+  }
+  return out;
+}
+
+/**
+ * The eight corners of the camera's frustum (`cam`: views.mjs `followedCamera`'s) from its near to `far`: near top left,
+ * top right, bottom right, bottom left, then far, each from the eye along the camera's axes by the lens's slopes.
+ */
+export function frustumCorners(cam, far) {
+  const v = cam.view, out = [];
+  for (const z of [cam.near, far]) {
+    for (const [sx, sy] of [[-1, 1], [1, 1], [1, -1], [-1, -1]]) {
+      const x = (sx * z) / cam.sx, y = (sy * z) / cam.sy;
+      out.push([0, 1, 2].map((a) => cam.eye[a] + x * v[a * 4] + y * v[a * 4 + 1] + z * v[a * 4 + 2]));
+    }
   }
   return out;
 }
@@ -193,7 +208,7 @@ const DEPTH_AT = Object.freeze({ cascade: 0.5, plain: 0.5, spot: 0.9946, point: 
  * The depth bias: the copied encoding's move against the design's, for a light of `depthBias` drawn in `encoding`.
  * Babylon's shaders (the design's named source, read for this task) add half the bias in the vertex stage on a half-Z
  * depth target and the whole bias in the fragment stage of a clamped or distance map: 1.5 for a cascade, 0.5 for a
- * plain or spot depth map, 1 for a point face, as copied.
+ * plain or spot depth map, 1 for a point face, as copied (the core's plain map is clamped too, and keeps the 0.5).
  */
 export function compareDepthBias(light, encoding, depthBias) {
   const copied = copiedDepthOffset(encoding, depthBias);
@@ -254,9 +269,10 @@ export function compareCascadeFit(light, k, drawnHalf, radius, size) {
  */
 export function compareCascadeStays(light, view, centre, radius, depth) {
   const kept = new CascadePlacement();
-  kept.place({ view, centre, radius, near: depth[0], far: depth[1] });
+  const want = { view, centre, radius, near: depth[0], far: depth[1], casters: null, clamped: true };
+  kept.place(want);
   const smaller = radius - 1 / 16;
-  const copied = kept.holds({ view, centre, radius: smaller, near: depth[0], far: depth[1] });
+  const copied = kept.holds({ ...want, radius: smaller });
   const design = designCascadeStays([0, 0], radius * (1 + CASCADE_GUARD), [0, 0], smaller);
   const r = row(light, "a kept cascade's stay (the slice 1/16 m smaller)",copied ? "stays" : "redrawn", design ? "stays" : "redrawn", { stated: true });
   r.supports = r.equal ? null : "design: ADR 0741 line 21 keeps a cascade until the view leaves it; the copy redraws on any change of radius (unreachable while the camera's projection holds: the radius follows only its field of view, aspect and splits)";
@@ -315,7 +331,7 @@ export function compareScene(scene, capture, { sizes = { cascade: 1024, spot: 51
     if (light.type === "directional") {
       rows.push(compareDepthBias(label, "cascade", b), compareKernel(label, light.softness));
       const maxZ = shadowMaxZ(tier.shadowDistance, cam.near, cam.far);
-      const corners = cameraCorners(cam, cam.far !== 0 ? cam.far : maxZ);
+      const corners = frustumCorners(cam,cam.far !== 0 ? cam.far : maxZ);
       const parts = splits(cam.near, cam.far, maxZ, CASCADE_LAMBDA, tier.shadowCascades);
       cascades.forEach((c, k) => {
         const texel = 2 / (Math.abs(c.projection[0]) * sizes.cascade);
@@ -363,11 +379,11 @@ export function structuralRows() {
   }
   const pv = plainView([0, 0, 0], 10, 20, [0.3, -0.9, 0.316]);
   rows.push(compareNormalBias("any", { kind: "plain", normalBias: nb, softness: 0.3, projection0: 1 / 10, size: 1024, texel: 2 / (Math.abs(pv.projection[0]) * 1024) }));
-  // a slice whose corners are a box's, 2.7 m from their mean: the copied cascade (views.mjs `cascade`) against 10 % over it
-  const a = 2.7 / Math.sqrt(3), corners = [];
-  for (const z of [-a, a]) for (const [x, y] of [[-a, a], [a, a], [a, -a], [-a, -a]]) corners.push([x, y, z]);
-  const drawn = cascade(corners, { split: { prev: 0, brk: 1 }, lightDir: [0, -1, 1e-13], mapSize: 1024, casters: null });
-  rows.push(compareCascadeFit("any", 0, drawn.max[0], sliceRadius(corners), 1024));
+  // the whole view, 1 m to 1.5 m, of a square 90° camera at the origin: the copied cascade (views.mjs `cascade`) against
+  // 10 % over the corners' radius from their mean, 2.14 m
+  const cam = followedCamera({ position: [0, 0, 0], rotation: [0, 0, 0, 1], fov: 90, aspect: 1, near: 1, far: 1.5 });
+  const drawn = cascade(cam, { split: { prev: 0, brk: 1, farZ: 1.5, length: 0.5 }, lightDir: [0, -1, 1e-13], mapSize: 1024, casters: null });
+  rows.push(compareCascadeFit("any", 0, drawn.max[0], sliceRadius(frustumCorners(cam, 1.5)), 1024));
   const view = lookAtLH([0, 10, 0], [0, 0, 0.0001], UP);
   rows.push(compareCascadeStays("any", view, [0, 0, 10], 2, [0, 20]));
   rows.push(row("any", "local near plane", 0.05, null, { equal: false, stated: false, supports: "not stated: the design gives no near plane for a local light's view" }));

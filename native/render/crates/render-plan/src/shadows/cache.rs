@@ -3,7 +3,8 @@
 //! map, a point light's cube face).
 //!
 //! A cascade keeps what its still casters drew while its light-space box holds ([`CachedCascade::place`]: the same
-//! radius and rotation, the centre within the guard's slack, the depth range still covering it) and no still caster
+//! radius and rotation, the centre within the guard's slack, the depth range still covering the slice's ball or the
+//! casters in it at both ends, which is where it is not the TypeScript's: S2 and S3, R107) and no still caster
 //! that changed reaches it ([`CachedCascade::changed`]); every [`REFRESH_FRAMES`] it draws again, staggered by cascade.
 //! A frame's moving casters are drawn over the kept layer: the layer is saved before the first frame of movers and
 //! restored from the save before each later one, and restored once more the frame after the last.
@@ -27,6 +28,9 @@ pub const REFRESH_FRAMES: u32 = 240;
 pub const BRIEF: u32 = 3;
 /// Texels added around a mover's rectangle (`MARGIN`).
 const MARGIN: f64 = 3.0;
+/// How far past a kept depth range what it has to cover may lie, metres: the rounding of depths read through `f32`
+/// matrices.
+const DEPTH_TOLERANCE: f64 = 1e-3;
 /// The rotation elements of a view matrix (`TURN`).
 const TURN: [usize; 9] = [0, 1, 2, 4, 5, 6, 8, 9, 10];
 
@@ -39,6 +43,10 @@ pub struct Wanted {
     pub radius: f64,
     pub near: f64,
     pub far: f64,
+    /// The casters' own depths in `view`, nearest then farthest; `None` when nothing casts.
+    pub casters: Option<[f64; 2]>,
+    /// The cascade's casters are clamped to its depth range (`cascade_flags::DEPTH_CLAMP`), not clipped by it.
+    pub clamped: bool,
 }
 
 /// What the still casters' part of a layer does this frame (`first()`).
@@ -134,11 +142,26 @@ impl CachedCascade {
         if along(v, 0).abs() > slack || along(v, 1).abs() > slack {
             return false;
         }
+        // The kept depth range, drawn tighter than the ball around the slice where no caster reaches its ends, holds
+        // while it covers what the layer needs at both (S2 and S3 of CM3's reviews; Babylon's cache asks for the ball's
+        // far end whatever the casters, and never looks at the near one while the depth is clamped):
+        // - far: a receiver past every caster is lit or shadowed as one at the range's end, so the nearer of the ball's
+        //   end and the farthest caster (the ball's alone for PCSS, which reads distances);
+        // - near: a caster before the range is flattened onto it, which no receiver of the ball sees while the range
+        //   begins before the ball or before every caster; unclamped, every caster has to be inside.
         let depth = along(v, 2);
-        if depth + self.radius > self.far + 1e-3 {
-            return false;
-        }
-        want.near >= 0.0 || want.near + depth - along(&want.view, 2) >= self.near - slack
+        let (ball_near, ball_far) = (depth - self.radius, depth + self.radius);
+        let moved = depth - along(&want.view, 2);
+        let [nearest, farthest] = match want.casters {
+            Some([near, far]) => [near + moved, far + moved],
+            None => [f64::INFINITY, f64::NEG_INFINITY],
+        };
+        let (near, far) = if want.clamped {
+            (ball_near.max(nearest), ball_far.min(farthest))
+        } else {
+            (ball_near.min(nearest), ball_far)
+        };
+        near >= self.near - DEPTH_TOLERANCE && far <= self.far + DEPTH_TOLERANCE
     }
 
     /// Still casters whose boxes changed this frame (`changed`): a box that reaches the layer makes it stale.
@@ -395,6 +418,8 @@ mod tests {
             radius: 10.0,
             near: 0.0,
             far: 40.0,
+            casters: None,
+            clamped: true,
         }
     }
 

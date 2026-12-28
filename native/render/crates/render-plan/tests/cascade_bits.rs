@@ -1,6 +1,7 @@
-//! A World's cascades against Babylon's to the bit (task C21): the shadow plan's cascade view rows for the reference
-//! harness's `shadows3d` fixture (its camera at the `scene` and `yaw15` stations) and for a far larger scene, against
-//! what Babylon.js 9.32's `CascadedShadowGenerator` holds for the same World.
+//! A World's cascades against Babylon's (task C21): the shadow plan's cascade view rows for the reference harness's
+//! `shadows3d` fixture (its camera at the `scene` and `yaw15` stations) and for a far larger scene, against what
+//! Babylon.js 9.32's `CascadedShadowGenerator` holds for the same World. The casters' box and the splits are Babylon's to
+//! the bit; the matrices were, until the plan stopped following Babylon where it is wrong (`babylon_tie`).
 //!
 //! **How the reference numbers were made** (once, by a scratch Vitest that is not kept): the fixture's World built
 //! through the engine's API (`tools/render-core-frame/fixtures/shadows3d/scenes/main.scene.json`'s camera, sun and
@@ -24,6 +25,9 @@ use render_abi::tables::{
 };
 use render_abi::{Capacities, FrameSettings, Status};
 use render_plan::shadows::{plan_shadows, CasterBox, ShadowIn, ShadowPlanner};
+
+mod babylon_tie;
+use babylon_tie::off_babylon;
 
 #[repr(C, align(64))]
 #[derive(Clone, Copy)]
@@ -463,15 +467,17 @@ fn the_casters_box_is_the_one_the_engine_gives_babylon() {
 }
 
 #[test]
-fn each_cascade_of_a_world_is_babylons_to_the_bit() {
+fn each_cascade_of_a_world_is_babylons_within_the_stated_differences_and_its_split_to_the_bit() {
     let mut wrong = Vec::new();
     for case in &CASES {
         for (i, (got, want)) in plan(case).iter().zip(&case.cascades).enumerate() {
             let (transform, split, normal_bias, min_z, max_z) = *got;
             let want_transform = floats(want.0);
-            if transform.map(f32::to_bits) != want.0 {
+            // right is the slice's ball from the lens and the splits, and a depth range with room at both ends, not
+            // Babylon's bits (`babylon_tie`: which differences, why, and how far)
+            if let Some(what) = off_babylon(&transform, &want_transform, split[1], 1024) {
                 wrong.push(format!(
-                    "{} cascade {i} transform\n  got  {}\n  want {}",
+                    "{} cascade {i} {what}\n  got  {}\n  want {}",
                     case.name,
                     hex(&transform),
                     hex(&want_transform)
@@ -485,10 +491,12 @@ fn each_cascade_of_a_world_is_babylons_to_the_bit() {
                     hex(&floats(want.1))
                 ));
             }
-            // `cascadeNormalBias` with Babylon's projection `m[0]`, PCF's kernel at softness 0.3 (1.5 texels)
-            let scale = f32::from_bits(want.2) as f64;
-            let bias = (0.02f32 as f64 + 1.5 * 2.0 / (scale.abs() * 1024.0)) as f32;
-            if normal_bias.to_bits() != bias.to_bits() {
+            // `cascadeNormalBias` with the drawn map's scale (Babylon's `m[0]` was its own map's), PCF's kernel at
+            // softness 0.3 (1.5 texels)
+            let m = transform.map(f64::from);
+            let scale = (m[0] * m[0] + m[4] * m[4] + m[8] * m[8]).sqrt();
+            let bias = (0.02f32 as f64 + 1.5 * 2.0 / (scale * 1024.0)) as f32;
+            if (normal_bias / bias - 1.0).abs() > 1e-6 {
                 wrong.push(format!(
                     "{} cascade {i} normal bias {normal_bias:e} against {bias:e}",
                     case.name
