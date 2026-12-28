@@ -3364,8 +3364,8 @@ it takes as a lost device rather than something to patch around).
 - **Before a call that throws.** The backend refuses with `BadDescriptor` what the browser would throw on as the call
   is made, because wgpu's web backend either passes the exception through (`createSampler`) or unwraps it into a panic:
   a pass's clears and viewports and a sampler's LOD clamps that are not finite, a buffer's size past the device's
-  `maxBufferSize` (Q15; so never above 2^53 − 1), a write whose bytes do not fit, dynamic offsets past their list (`render-wgpu/src/checks.rs`). The null device refuses
-  the same sampler under `SamplerLod`.
+  `maxBufferSize` (Q15; so never above 2^53 − 1), a write whose bytes do not fit, dynamic offsets past their list
+  (`render-wgpu/src/checks.rs`). The null device refuses the same sampler under `SamplerLod`.
 
 ## 17. The lists of a frame: their room, and what is said when one is cut short (no revision)
 
@@ -3455,9 +3455,9 @@ was no memory for.
 **A mesh the device refuses** (Q3, Q15). `mesh_commit(mesh)` answers 0 when the device refused one of the mesh's buffers
 as it was asked: one past the attached device's `maxBufferSize`, by the same rule on a browser as on the null device
 (which has WebGPU's default, 256 MiB). It answers 1 otherwise, for a buffer a browser found no memory for too: that the
-browser says after the call, as an uncaptured error, and the core never by the mesh's name. The core keeps the bytes and says it once a mesh handle ("mesh row 7 is
-not drawn: the device refused the buffer cascades/casters/vertices: …", `arg` the handle). The host counts such a mesh
-as not sent: it commits again each frame, with no `mesh_alloc`, and a static cell that waits for it is said by its
+browser says after the call, as an uncaptured error, and the core never by the mesh's name. The core keeps the bytes of
+a refused mesh and says it once a mesh handle ("mesh row 7 is not drawn: the device refused the buffer
+cascades/casters/vertices: …", `arg` the handle). The host counts such a mesh as not sent: it commits again each frame, with no `mesh_alloc`, and a static cell that waits for it is said by its
 model's name after 60 frames. **Of a core in a worker** (Q13, Q20) the worker does the asking again, for a mesh whose
 `mesh_commit` or `mesh_alloc` its core refused, and names in every `framed` each mesh refused as of that frame
 (`refusedMeshes`, protocol 9). The page's `meshCommit` answers no until a `framed` that was not `dropped`, of the frame
