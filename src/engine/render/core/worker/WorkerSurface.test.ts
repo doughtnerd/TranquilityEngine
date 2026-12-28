@@ -2057,8 +2057,8 @@ describe("the core frame in a worker: what is said once is said once a World (V7
     room = 2;
     const sent = worker.frames().length;
     devices.at(-1)!.lose("the driver was reset");
-    for (let i = 0; i < 20 && s.diagnostics().device.failures !== 1; i++) await settle();
-    for (let i = 0; i < 20 && s.diagnostics().device.state !== "ready"; i++) await settle();
+    for (let i = 0; i < 20 && s.diagnostics().device?.failures !== 1; i++) await settle();
+    for (let i = 0; i < 20 && s.diagnostics().device?.state !== "ready"; i++) await settle();
     expect(s.diagnostics().device).toMatchObject({ state: "ready", failures: 1 });
     expect(devices).toHaveLength(2);
     expect(worker.frames()).toHaveLength(sent); // the whole loss passed with no frame to carry it
