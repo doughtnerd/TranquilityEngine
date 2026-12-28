@@ -54,13 +54,15 @@ import type { CoreFeed } from "../feeds";
 import { CoreRenderHost } from "../frame/CoreRenderHost";
 import { coreFrameHooks, type CoreFrameContext, type RowWriter, type RowWriterFactory } from "../frame/hooks";
 import { WorldScan, WorldWarnings } from "../frame/worldScan";
-import { DRAWABLE, LOD_GROUP } from "../abi";
+import { DIAGNOSTICS, DRAWABLE, LOD_GROUP } from "../abi";
 import { provideBuffers } from "../coreBuffers";
 import { providePipelines } from "../corePipelines";
 import { materialsNamed } from "../errorWords";
 import { MAX_RESTARTS, RestartBound } from "../restartBound";
+import { provideWorkerCalls } from "../workerCalls";
 import { PacketFeed, type Packet, type PacketSink } from "./packetFeed";
 import { PageBuffers } from "./pageBuffers";
+import { PageCalls } from "./pageCalls";
 import { PageMeshes } from "./pageMeshes";
 import { PagePipelines } from "./pagePipelines";
 import { PageUploads, type TakenUploads } from "./pageUploads";
@@ -87,6 +89,11 @@ export interface PageFrameParts {
   restarted(): void;
   /** The page's core died and will not run again (`why`, a phrase for the console after "the core frame's page half"): this half is done. */
   gaveUp(why: string): void;
+}
+
+/** The host's `diagnostics` call, as this half puts its own in its place. */
+interface DiagnosticsCall {
+  diagnostics(out: number, length: number): number;
 }
 
 /** What {@link PageFrame.frame} says of a frame there was no core for. */
@@ -156,6 +163,8 @@ export class PageFrame {
   private lastOfBefore = 0;
   /** The bytes the row writers handed the page module, and the buffers' calls, for the next packet sent (`pageUploads.ts`). */
   private uploads = new PageUploads(this.meshes);
+  /** The calls only a core has, for the worker's (`pageCalls.ts`), the port `workerCalls(host)` answers for this half's hosts. */
+  private readonly calls = new PageCalls(this.uploads);
   /** The host's buffers in the worker (`pageBuffers.ts`), the port `coreBuffers(host)` answers for this half's host. */
   private buffers: PageBuffers | null = null;
   /** Which frames' pipelines the worker's core has made (`pagePipelines.ts`), the port `corePipelines(host)` answers for this half's hosts. */
@@ -167,6 +176,10 @@ export class PageFrame {
   private readonly answerRows = new WeakMap<ArrayBuffer, Uint32Array>();
   /** The summary the row writers' `apply` is given for a frame the worker answered. */
   private readonly answeredSummary: PlanResult = { frame: 0, refused: false, fullResync: false, viewCount: 0, passCount: 0, rangeCount: 0, instanceCount: 0, casterCount: 0, movedCount: 0, drawCalls: 0, triangles: 0, stageUs: new Uint32Array(6) };
+  /** The worker's count of refused calls, as it last answered ({@link callsRefused}). */
+  private refusals = 0;
+  /** The page module's own `diagnostics`, while {@link answerRefusals}' stands in its place. */
+  private moduleDiagnostics: DiagnosticsCall["diagnostics"] | null = null;
   /** "The worker build runs no render feature yet" was said. */
   private featuresSaid = false;
 
@@ -233,7 +246,9 @@ export class PageFrame {
     host.memory.tap = this.uploads; // before any writer hands the module a byte
     // before any writer asks for the host's buffers: theirs are the worker's (`coreBuffers.ts`)
     provideBuffers(host, (this.buffers = new PageBuffers(host, this.uploads)));
+    provideWorkerCalls(host, this.calls); // nor has the page module what only a core has (`workerCalls.ts`)
     providePipelines(host, this.pipelines); // (nor is a pipeline made here)
+    this.answerRefusals(host);
     const parts = this.parts;
     const renderHost = (this.renderHost = new CoreRenderHost({ core: host, settings: parts.settings, cannotDraw: this.cannotDraw, pixelGrid: parts.pixelGrid, world: parts.world }));
     const context: CoreFrameContext = { host, renderHost, cannotDraw: this.cannotDraw, settings: parts.settings, pixelGrid: parts.pixelGrid };
@@ -279,6 +294,7 @@ export class PageFrame {
     // What the worker still holds under the dead module's handles goes before the next module hands them out again.
     const uploads = new PageUploads(this.meshes);
     uploads.succeed(this.uploads);
+    this.calls.succeed(uploads); // (before the dead module's parts are let go of: what they free then is freed already)
     this.letGo(again);
     this.uploads = uploads;
     this.meshes.clear();
@@ -407,6 +423,7 @@ export class PageFrame {
   deviceReplaced(): void {
     const host = this.host; // (null: a core being started again hands everything over anyway)
     this.meshes.clear();
+    this.calls.again(); // (the registrations: with no host too, whose next writers count on them; the rest is its holders')
     if (host) {
       host.deviceReplacedElsewhere();
       this.buffers?.follow(); // before the next buffer is asked for: what waits for the core before is of dead numbers
@@ -476,6 +493,29 @@ export class PageFrame {
     this.buffers?.refused(refused, impossible);
   }
 
+  /**
+   * How many of this half's calls the worker's core has refused, by its last answer (task W12b; `framed`'s
+   * `hostRefusals`): what `Results.diagnostics().hostRefusals` reads here, as a core's on the page does. The count is
+   * the worker's: one started in its place counts from 0.
+   */
+  callsRefused(count: number): void {
+    this.refusals = count;
+  }
+
+  /** `host`'s `Diagnostics` record says the worker's count, until {@link moduleDiagnostics} is put back: the page module makes none of the calls a core refuses, and writes 0. */
+  private answerRefusals(host: CoreHost): void {
+    const memory = host.memory, call: DiagnosticsCall = memory.call, own = (this.moduleDiagnostics = call.diagnostics);
+    const { offset } = DIAGNOSTICS.fields.hostRefusals;
+    call.diagnostics = (out, length) => {
+      const written = own(out, length);
+      if (written >= offset + 4) {
+        memory.sync();
+        memory.data.setUint32((out >>> 0) + offset, this.refusals, true);
+      }
+      return written;
+    };
+  }
+
   release(c: Component): void {
     for (const w of this.rowWriters) if (w.release) this.step(w, "row writer's release", () => w.release!(c));
     try {
@@ -531,7 +571,11 @@ export class PageFrame {
       if (host) {
         if (host.memory.tap === this.uploads) host.memory.tap = null;
         provideBuffers(host, null);
+        provideWorkerCalls(host, null);
+        // (the module may serve another half after this one)
+        if (this.moduleDiagnostics) (host.memory.call as DiagnosticsCall).diagnostics = this.moduleDiagnostics;
       }
+      this.moduleDiagnostics = null;
       this.buffers = null;
       this.uploads.clear();
     } finally {

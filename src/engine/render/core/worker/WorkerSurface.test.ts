@@ -1710,6 +1710,45 @@ function sectionRows(packet: ArrayBuffer, table: number): number | null {
   return null;
 }
 
+/** The cores made from here on, by the build of the module they are of: the page half's (`"page"`) and the worker's (`"null"`). */
+function coresMade(): Record<"page" | "null", CoreHost[]> {
+  const made: Record<string, CoreHost[]> = { page: [], null: [] };
+  const create = CoreHostClass.create.bind(CoreHostClass);
+  vi.spyOn(CoreHostClass, "create").mockImplementation(async (feeds, options) => {
+    const host = await create(feeds, options);
+    made[options!.device!]?.push(host);
+    return host;
+  });
+  return made as Record<"page" | "null", CoreHost[]>;
+}
+
+describe("the core frame in a worker: what the worker's core refuses of the page's calls (W12b)", { timeout: 60_000 }, () => {
+  it("counts it on the page as a core there does, and names the material whose texture its device never takes (R141, Q42)", async () => {
+    stubImages();
+    Assets.clearSources();
+    Assets.addSource(
+      Assets.fromObject({
+        "s.json": { format: "myco.scene@1", nodes: [] },
+        "m/brick.material.json": { format: "myco.material@1", texture: "t/albedo.png" },
+        "t/albedo.png": "image",
+      }),
+    );
+    const cores = coresMade();
+    const world = World.require();
+    scene();
+    GameObject.create("textured").addBehavior(MeshRenderer, { mesh: "builtin:sphere", material: "m/brick.material.json" } as never);
+    const s = surface(world, new FakeWorker());
+    expect(await s.started).toBe(true);
+    const calls = cores.null[0]!.memory.call as unknown as { texture_write(...args: number[]): number };
+    const writes = vi.spyOn(calls, "texture_write").mockReturnValue(2);
+    await frames(s, world, 8);
+    expect(writes, "refused for good: not tried again").toHaveBeenCalledTimes(1);
+    expect(cores.page[0]!.diagnostics().hostRefusals).toBe(1);
+    const said = warn.mock.calls.map((c) => String(c[0])).filter((l) => l.includes("never takes"));
+    expect(said).toEqual([`[myco] the core frame's worker reported an error: material "m/brick.material.json" names a texture of 4 × 2 that this GPU device never takes: it draws as the fallback. Said once a texture.`]);
+  });
+});
+
 describe("the core frame in a worker: the page half's module dies (task FX17, D11)", { timeout: 60_000 }, () => {
   /**
    * A row writer of the test's, registered as any part's is, whose `write` makes the page module trap (`plan_views`

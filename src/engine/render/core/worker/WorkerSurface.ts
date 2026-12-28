@@ -643,6 +643,7 @@ export class WorkerSurface implements RenderSurface {
     // The readbacks the worker's core answered, for their readers' drain (`pageBuffers.ts`), before the row writers'
     // `apply`, which may drain them.
     if (data.readbacks) this.page?.answeredBuffers(data.readbacks, null);
+    this.page?.callsRefused(data.hostRefusals);
     if (!data.dropped) {
       this.page?.meshesAnswered(data.id, data.refusedMeshes);
       this.page?.buffersRefused(data.refusedBuffers, data.impossibleBuffers);

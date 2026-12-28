@@ -154,6 +154,13 @@ export class TableHandles {
     }
   }
 
+  /** The first row that names the page's handle `page` of what `map` maps; 0 for none. A look at every row: for a message. */
+  rowOf(map: HandleMap, page: number): number {
+    const width = this.cells.length;
+    for (let at = width; at < this.pageIds.length; at++) if (this.pageIds[at] === page && this.cells[at % width]!.map === map) return Math.floor(at / width);
+    return 0;
+  }
+
   /** Whether a map moved since the last call. */
   private moved(): boolean {
     let moved = false;

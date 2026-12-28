@@ -35,7 +35,11 @@ describe("the worker's frames while its core refuses meshes", () => {
 
     const assets = new WorkerAssets(new HandleMap());
     const mesh = (handle: number): Upload => ({ kind: "mesh", mesh: handle, layout: MESH_VERTEX_LAYOUT_POSITION_NORMAL_UV, vertexBytes: 96, indexBytes: 12, bytes: new ArrayBuffer(108) });
-    assets.apply(core, [mesh(NO_BYTES), mesh(NO_BUFFERS), mesh(NEVER)]);
+    // a texture's level the core has no room for now (Q42): staged and written again each frame
+    let writes = 0;
+    (core.memory.call as unknown as { texture_write(): number }).texture_write = () => (writes++, 0);
+    const level: Upload = { kind: "texture", texture: 7, width: 4, height: 2, layers: 1, format: 1, mips: 1, mip: 0, layer: 0, bytes: new ArrayBuffer(32) };
+    assets.apply(core, [mesh(NO_BYTES), mesh(NO_BUFFERS), mesh(NEVER), level]);
     const named = new ReusedList<number>();
     let frames = 0;
     const frame = (): void => {
@@ -47,5 +51,6 @@ describe("the worker's frames while its core refuses meshes", () => {
     expect(await steadyAllocations(/render\/core\/worker\/(workerAssets|reuse)\.ts/, frame, { tries: 40 })).toEqual([]);
     expect([...named.posted()!].sort()).toEqual([NO_BYTES, NO_BUFFERS, NEVER]);
     expect(tries, "one try a frame: the one there may be room for").toBe(2 + frames);
+    expect(writes, "and the level's").toBe(1 + frames);
   });
 });

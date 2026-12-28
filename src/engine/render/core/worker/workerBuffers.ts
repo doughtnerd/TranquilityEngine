@@ -38,6 +38,7 @@ import { HostBuffers, type ReadbackSink } from "../HostBuffers";
 import type { Upload, WorkerReadback } from "./protocol";
 import { RING, ReusedList, SparePool } from "./reuse";
 import { HandleMap } from "./workerHandles";
+import { WorkerRefusals } from "./workerRefusals";
 
 /** A readback answered, as one `framed` carries it: one object, filled again {@link RING} frames later. */
 type Answered = { -readonly [K in keyof WorkerReadback]: WorkerReadback[K] };
@@ -112,6 +113,9 @@ export class WorkerBuffers {
     this.ring[this.filling]!.readbacks.push(r);
   };
 
+  /** @param refusals where a buffer the core refuses is counted (the page says it: `framed` names each) */
+  constructor(private readonly refusals = new WorkerRefusals()) {}
+
   private of(host: CoreHost): HostBuffers {
     if (this.host !== host) {
       this.host = host;
@@ -172,6 +176,7 @@ export class WorkerBuffers {
     if (this.fresh.has(u.buffer)) this.handles.take(u.buffer); // no row was given it yet
     const refused: Waiting = { handle, never: handle === 0 && buffers.allocRefusedForGood, size: u.size, usage: u.usage, writes: [] };
     if (bytes) this.keep(refused, u.offset, bytes);
+    this.refusals.counted();
     this.refused.set(u.buffer, refused);
   }
 

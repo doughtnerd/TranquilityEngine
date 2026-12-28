@@ -69,6 +69,7 @@ import { WORKER_PROTOCOL, type FrameAnswers, type FromWorker, type ToWorker, typ
 import { RING, ReusedList } from "./reuse";
 import { WorkerAssets } from "./workerAssets";
 import { WorkerBuffers, type WorkerBufferAnswer } from "./workerBuffers";
+import { WorkerRefusals } from "./workerRefusals";
 import { UnbuiltUploads } from "./workerUnbuilt";
 
 /** A `frame` message, as the pacer holds it until its animation frame. */
@@ -176,14 +177,16 @@ export class WorkerCore {
   private applied = 0;
   /** `Diagnostics.shaders_made` at the last frame read (a running count). */
   private shadersSeen = 0;
-  /** The page's buffers on the core's device, and the readbacks asked of them (CM3, seam S0b; `workerBuffers.ts`). */
-  private readonly buffers = new WorkerBuffers();
-  /** The page's mesh bytes and texture levels given the core, and its handles in the rows mapped (W11, `workerAssets.ts`). */
-  private readonly assets = new WorkerAssets(this.buffers.handles);
-  /** The uploads of the protocol no builder takes yet, refused by name and counted (seam S0i, `workerUnbuilt.ts`). */
-  private readonly unbuilt = new UnbuiltUploads();
   /** A line for the page's console (`protocol.ts`' `warned`). */
   private readonly warn = (text: string): void => this.post({ type: "warned", text, id: this.applied });
+  /** What the core refused of the page's calls (task W12b, `workerRefusals.ts`). */
+  private readonly refusals = new WorkerRefusals(this.warn);
+  /** The page's buffers on the core's device, and the readbacks asked of them (CM3, seam S0b; `workerBuffers.ts`). */
+  private readonly buffers = new WorkerBuffers(this.refusals);
+  /** The page's mesh bytes and texture levels given the core, and its handles in the rows mapped (W11, `workerAssets.ts`). */
+  private readonly assets = new WorkerAssets(this.buffers.handles, this.refusals);
+  /** The uploads of the protocol no builder takes yet, refused by name and counted (seam S0i, `workerUnbuilt.ts`). */
+  private readonly unbuilt = new UnbuiltUploads();
   /** The null build's draw log, whose draws each answer carries (null on the GPU build, which keeps none). */
   private drawLog: DrawLog | null = null;
   /** A view of each packet buffer received, while it lives (`run`). */
@@ -510,7 +513,7 @@ export class WorkerCore {
     this.buffers.refusedBuffers(slot.refusedBuffers, slot.impossibleBuffers);
     a.refusedBuffers = slot.refusedBuffers.posted();
     a.impossibleBuffers = slot.impossibleBuffers.posted();
-    a.hostRefusals = this.unbuilt.refused;
+    a.hostRefusals = this.unbuilt.refused + this.refusals.count;
     // What it transfers: the packet's buffer, the answers' when it has one, each readback's and each spare's.
     const transfer = slot.transfer;
     transfer.clear();
