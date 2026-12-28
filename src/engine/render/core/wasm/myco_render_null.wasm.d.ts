@@ -84,6 +84,7 @@ export const table_free: (a: number, b: number) => void;
 export const table_stale: (a: number, b: number) => void;
 export const table_try_alloc: (a: number) => number;
 export const texture_alloc: (a: number, b: number, c: number, d: number, e: number) => number;
+export const texture_answer: (a: number) => number;
 export const texture_free: (a: number) => number;
 export const texture_import: (a: number, b: any) => void;
 export const texture_stage: (a: number) => number;
