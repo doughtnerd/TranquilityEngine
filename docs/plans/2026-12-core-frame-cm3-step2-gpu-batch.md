@@ -7,7 +7,9 @@ merge; [the register](2026-12-core-frame-cm3-review-findings.md) says what each 
 
 **First pass run 2026-12-28** on the owner's laptop (AMD Radeon 860M): results in the build log ("Step 2's GPU
 batch, first pass"), the six fixed specs and the two shadow fixtures' second comparison included. Still to run
-there: D19's frame times; the editor checks by hand (FX26, FX27, FX30); Q17's and D37's questions.
+there, when the owner chooses: the editor checks by hand (FX26, FX27, FX30); Q17's and D37's questions.
+**D19's frame times are not measured** (the owner, 2026-12-28: no older build on the laptop; continue building).
+**Step 2 is closed** with that: wave 3 runs.
 
 ## Before anything
 

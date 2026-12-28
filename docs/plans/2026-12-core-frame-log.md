@@ -2128,8 +2128,9 @@ their own entries above.
   - **Compared again under the fixed judge** (`--compare`, the kept captures): `shadows3d` 110 targets equal
     to the scene and no row off it (36 above the noise floor: the pictures and Babylon's own rows);
     `shadowplane3d` 22 equal to the scene; neither run has a problem line.
-  - **Not done in this pass:** D19's frame times (an older commit built there); the editor checks by hand
-    (FX26, FX27, FX30), Q17's and D37's browser questions, K30 by eye.
+  - **Not done, and step 2 closes without them:** D19's frame times (the owner: no older build on the
+    laptop; continue building); the editor checks by hand (FX26, FX27, FX30), Q17's and D37's browser
+    questions and K30 by eye stay on the sheet for a later sitting. Wave 3 started with S0i.
   - **Lessons.** A spec nobody could run is a draft: six of eight "never run" specs failed on their own
     mistakes, each within a minute of a probe. A cache key must hold everything its value is made from: the
     judge's reference took a new input (the passes) and its key did not. And a steadiness test accepts a

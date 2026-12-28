@@ -141,3 +141,124 @@ is enough. Q34 (the survey's "Smaller items") is step 1b's, after you, in the te
 
 **Report first:** the first hour's answer; whether the layout moved; each of the six pieces with the name of the
 test that uses it; every name frozen for the wave, as one list the next briefs can quote.
+
+## Step 1 (drafted 2026-12-28 while S0i ran; final when S0i merges)
+
+**Four tasks, launched together after S0i: the vertex seam, F25, W12b part a, D22.** Their files are disjoint
+after S0i (the survey, section 2). Three build Rust (at most three load-heavy agents at once); D22 is TypeScript
+alone. **Their base and S0i's frozen names are added here by the coordinator when S0i merges**; until then this
+section is a draft and nobody is launched from it.
+
+- **Hotspots and their one writer in step 1** (the survey, section 2, as ruled):
+  - the four templates (`shaders/{geometry,colour,caster,local_caster}.wgsl`), `render-shader/src/{kind,frame,
+    context}.rs`, `shaders/kinds/crowd_*.wgsl`, `shaders/kinds/clusters_{slots,scene,caster,pull}.wgsl`,
+    `crowds/**`, `clusters/kernels.rs`, `frame/crowdRows.ts`, `frame/worldRows.ts`' `tellClusters`: **the vertex
+    seam**;
+  - `instance_cull/**` (new), `kinds/instance_cull.rs`, `kinds/mesh.rs`, `batch/**`, `frame/viewRows.ts`,
+    `CoreHost.ts`' frame flags: **F25**;
+  - `worker/**`, `render-page/**`, `frame/clusterRows.ts`, `frame/shaderRegistry.ts`, `frame/hostPasses.ts`,
+    `Occluders.ts`: **W12b part a**;
+  - `frame/graphPlacement.ts`, `frame/shaderAssetNames.ts` (new): **D22**.
+  - Nobody in step 1 edits `gbuffer.rs`, `colour.rs`, `shadows.rs`, `local_shadows.rs`, `passes/scene.rs`,
+    `pipeline/keys.rs`, `graph/names.rs`, the ABI tables or `worker/protocol.ts`' version: a need there is the
+    first line of a report.
+- **The worker draws what the page draws.** F25 and the vertex seam say in their reports what, if anything, a
+  worker World needs that the packet or an upload does not carry yet; W12b builds it, not they.
+
+### The vertex seam — one struct a kind fills, before any slot (the strongest model; about 5 days, est.). Branch `cm3/vertex-seam`
+
+**The goal.** Today the template fills a material's vertex context from the instance record and a deforming
+kind patches it afterwards in three places, then overwrites the varyings once more; both kinds zero the
+lightmap rectangle on the way. After this task a kind fills `KindVertex` once (the contract S0i wrote into
+`layouts.md`), the template reads it wherever it read `instances[in.instance]`, and every varying is written
+from the slots' result. `kind_varyings` keeps a kind's own varyings and the left-out triangle.
+
+- **An ordinary mesh's composed modules do not change by a byte** (text, hash, goldens), in the scene passes and
+  the three casters. That is the first test you write and the last you run.
+- **R132 stands (R134):** a material's displacement does not move a crowd's or a cluster's vertex; the code runs
+  for its varyings; the said-once line stays. Which result wins is one place in the template, after
+  `vertex.end`, so CM4 changes one line.
+- **Closes, each with a test that fails before:** K18 for clusters (the stored tangent, `STREAM_TANGENT`, read
+  by `clusters_pull.wgsl` and handed over); the lightmap rectangle reaching both kinds' slots (`inst_st` no
+  longer zeroed: K12's rest is CM4's); the rest position a hashed cutout hashes, for scene passes and casters
+  alike (`kind_hashed` becomes the struct's `rest`: K29's half that does not need D8b4). K20 and K18 for
+  crowds need a tangent stream in the bake (`crowds/layout.rs`, `frame/crowdBake.ts`, `crowd_records.wgsl`):
+  build it if the bake's format takes it without a new version of a saved file, else say first what it needs.
+- **`SlotFrame`, `around_vertex_code` and the `KIND_WORLD` define go**; the `Vertex` and `CasterVertex` hooks'
+  contract changes once, here. D14, D8b4 and D17a write their chunks against what you leave: your report's
+  first part is the contract as built, as text they can quote.
+- **Tests:** `render-shader/tests/{kind_hooks,kinds_instance,kinds_clusters,kinds_crowds,geometry_outputs}.rs`,
+  `render-core/tests/{crowds_code,clusters_code,crowds_wgsl,clusters_wgsl}.rs`; every composed variant through
+  naga (the pinned sets); the crowd's and the clusters' pinned draw logs unchanged.
+- **For the laptop:** `crowds3d`, `clusters3d` and `graph3d` as before; a normal-mapped cluster mesh on a
+  mirrored island if a fixture can be made in Node (say what its report must show).
+
+### F25 — instances culled on the GPU against last frame's pyramid (the strongest model; about 6 days, est.). Branch `cm3/f25-cull`
+
+**The goal.** Opaque instanced batches (the host already flags them `GPU_CULLED`) are tested instance by
+instance on the GPU against the kept pyramid (S0i's piece 2; the contract is in the plan under R114: device
+depth, row 0 the top, each texel the farthest of its 2×2), their boxes grown by the camera's motion since that
+frame; what was off the old picture's edge is drawn. The survivors are compacted and drawn indirect.
+
+- **R135: no casters.** A kept shadow layer holds exactly the casters its box reaches (R113) and the CPU's
+  lists are exact. **R139: a frame late is accepted**; there is no second late pass. So a thing uncovered
+  quickly may be missing one frame: say in `layouts.md` what bounds it (the grown box) and what does not.
+- **No pyramid, no cull:** a view's first frame, the frame after a resize or a device replaced, a capture
+  tool's view, a view with `occlusionCulling` off and the tier whose occlusion buffer is off draw every
+  instance (`SEEN_ONLY` stays for those views). Each is a test.
+- **The compaction keeps** each instance's crossfade, lightmap rectangle, mirrored split and the draw's
+  per-draw word; a multi-material batch packs its instances once per value of the geometry flags. A batch with
+  no room is drawn whole and counted, never cut short.
+- **A CPU twin** (`instance_cull/twin.rs`, as the clusters' is) with the kernel's formula, and the constants
+  and struct words tied to the WGSL by tests; the kernel's module through naga. No test here executes the
+  kernel: the laptop's run is its first execution, so a fixture with a wall and instances behind it (in Node,
+  no renderer) and what its report must show are part of the task.
+- **CPU occlusion stays** (task O1) for what it handles; say in `layouts.md` which of the two decides for which
+  rows, and test that a row neither hides is drawn once.
+- **Counters:** `gpu_culled_instances`, `indirect_draws`; the triangles a pass states for its indirect draws
+  (`Drawn::indirect`), with the late read-back where there is one. `Graphics.frameStats`' occlusion figures
+  read what was culled.
+- **Zero steady allocation**, a sampled test over the plan step.
+
+### W12b part a — the worker's registrations, passes, cluster bytes and occluders (Opus; about 5 days, est.). Branch `cm3/w12b-uploads`
+
+**The goal (R140).** A World drawn in a worker draws what the page path draws for everything wave 2 built:
+registered shaders, shader features and plugins; host passes; cluster records, pages and state; occluder
+declarations; and `Results.hostRefusals` read back. Each crosses as **an upload of protocol 12** (S0i named
+them: rare, ordered), not a packet section. Each has a worker-side builder, a page-side sender, a free, and
+what happens after a device is replaced or a worker restarted (everything is sent again, once).
+
+- **Q42:** the worker honours `texture_write`'s answers as the page does since FX30: 0 keeps the level and
+  tries again (as a mesh since Q27), 2 is named to the page in `framed` and said once. **Q43:** the three
+  paused-World cases in `WorkerSurface.ts` (a redraw that builds no packet, a failing status with nothing
+  waiting, a refused present surface): reproduce each first; each ends by Q35's bound (`owedFrames.ts`).
+- **What ends each chain** is written beside it (the lesson of fix round 3): every "tried again" names its
+  bound.
+- **C5 is not yours:** render features do not run in a worker (`pageFrame.ts`, "task W2"); part b decides with
+  the kinds built. Do not start it.
+- **Tests:** `worker/{WorkerSurface,workerAssets,workerTables,pageFrame}.test.ts`, the page crate's tests,
+  `render-core/tests/packet*.rs` only if a section moves (it should not). **For the laptop:** the command that
+  adds `graph3d`, `clusters3d` and `lightmap3d` to `render-core-w12a`'s list is part b's; give the lines a
+  hand run of each in a worker must print.
+
+### D22 — old shader names at load (Sonnet; about 5 days, est.). Branch `cm3/d22-names`
+
+**The goal** (`docs/design/0827-render-core/api-and-models.md` §6.7). A shader asset or a Custom Function's
+text that uses the old renderer's names is drawn by the core instead of refused whole:
+
+- `uniforms.uMycoTime` → `view.time`, `uniforms.uMycoResolution` → `view.size` (R120 named it so; the design's
+  `view.resolution` is the same thing), and the five reachable Babylon names (`scene.view`,
+  `scene.vEyePosition`, `fragmentInputs.vPositionW`, `fragmentInputs.vNormalW`, `finalWorld`) → the slot
+  contexts' names as built (read them from `render-shader/src/context.rs`; do not guess). A token-level pass
+  over the asset's own text (`shaderGraph/wgslNames.ts` has the tool), never a regex over expanded text.
+- **Each rewrite is reported once, with file and line**; any other Babylon name is an error with file and
+  line, and the material draws the default surface (as today's refusal does, but naming the line).
+- **`uMycoMainLightDir` and `uMycoMainLightColor` stay refused by name until CM4** (R120): the line says so.
+- **No name is published** (the owner has not ruled; no public API change in CM3): the report line says which
+  line was rewritten, not "write this instead"; nothing is added to the documentation or to `index.ts`.
+- **Tests:** `graphPlacement.test.ts` (the pinned refusal becomes the rewrite; one case a name, one of two
+  names on a line, one of a name inside a comment or a string left alone, one of an unknown Babylon name);
+  the parameter layouts of every shader asset and graph in `samples/` unchanged. No sample uses the names
+  (the survey searched), so a fixture's text is written by your tests.
+- **TypeScript only:** no Rust, no template, no worker file. Checks: your Vitest files, the import guards, the
+  three compilers.
