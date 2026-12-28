@@ -27,6 +27,27 @@ use render_device::{
 };
 use render_null::NullDevice;
 
+/// The errors on `results`' ring, which nobody has acknowledged since the core was made.
+pub fn errors(results: &mut render_core::results::Results) -> Vec<render_abi::Error> {
+    use render_abi::{RingHeader, WireRecord};
+    let ring = render_core::results::errors_ptr(results);
+    assert!(!ring.is_null());
+    // SAFETY: a ring starts with its header record, and its data follows `RING_DATA` bytes after the header.
+    let header = unsafe { std::slice::from_raw_parts(ring, RingHeader::STRIDE as usize) };
+    let header = RingHeader::decode(header).unwrap();
+    assert_eq!((header.lost, header.tail), (0, 0));
+    // SAFETY: as above; the ring holds `head` bytes from its start (nothing was acknowledged).
+    let data = unsafe {
+        std::slice::from_raw_parts(
+            ring.add(render_core::results::RING_DATA as usize),
+            header.head as usize,
+        )
+    };
+    data.chunks(render_abi::Error::STRIDE as usize)
+        .map(|record| render_abi::Error::decode(record).unwrap())
+        .collect()
+}
+
 pub const DRAWABLE: u32 = 1;
 pub const BATCH: u32 = 2;
 pub const MESH: u32 = 3;
@@ -246,7 +267,7 @@ impl Host {
                 at.add(i).write(index);
             }
         }
-        passes::mesh_commit(&mut self.core.passes, device, mesh);
+        passes::mesh_commit(&mut self.core.passes, &mut self.core.frame.results, device, mesh);
     }
 
     /// A material the core frame can draw, of surface `surface` (`material_surface`) and flags `flags`.

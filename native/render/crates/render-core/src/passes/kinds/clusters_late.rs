@@ -298,10 +298,9 @@ impl Kind for ClustersLate {
         }
         if run.first {
             // what the late phase had no room for, by name with its count (`clusters::drops`)
-            let results = &mut frame.frame.results;
-            self.said.report(self.counted.iter().map(|view| &view.words), drops::LATE, |error| {
-                results.push_error(error);
-            });
+            let now = frame.frame.settings.frame;
+            let views = self.counted.iter().map(|view| (view.frame, &view.words));
+            self.said.report(&mut frame.frame.results, now, views, drops::LATE);
         }
         let mut status = Status::Ok;
         for (spec, spec_run) in [

@@ -67,6 +67,55 @@ fn a_shader_that_does_not_compile_fails_its_pipelines() {
     asked(&mut stage, &desc, Some(Rule::ShaderText));
 }
 
+/// A device lets a shader use an optional feature of WebGPU only where it says so ([`render_device::Caps`]), and no
+/// caps say these.
+#[test]
+fn a_shader_that_uses_a_feature_the_device_does_not_say_it_has_fails_its_pipelines() {
+    let mut stage = Stage::new();
+    let mut check = |text: &str, rule| {
+        shader(&mut stage, text);
+        let desc = stage.pipeline_desc(&[], &[]);
+        asked(&mut stage, &desc, rule);
+    };
+    let fragment = |head: &str, inputs: &str, does: &str| {
+        format!(
+            "{head}
+            @vertex fn vs() -> @builtin(position) vec4f {{ return vec4f(); }}
+            @fragment fn fs({inputs}) -> @location(0) vec4f {{ {does} return vec4f(); }}"
+        )
+    };
+    let refused = Some(Rule::ShaderCompiles);
+    for (head, inputs, does) in [
+        ("enable f16;", "", "let x = 1.5h * 2.0h;"),
+        ("", "", "var x = 1li; x = x + 1li;"),
+        ("", "", "var x = 1.5lf; x = x * 2.0lf;"),
+        ("enable subgroups;", "", "let x = subgroupAdd(1u);"),
+        (
+            "enable primitive_index;",
+            "@builtin(primitive_index) at: u32",
+            "",
+        ),
+        (
+            "@group(0) @binding(0) var maps: binding_array<texture_2d<f32>, 4>;",
+            "",
+            "",
+        ),
+    ] {
+        check(&fragment(head, inputs, does), refused);
+    }
+    // what every WebGPU device has
+    check(&fragment("", "@builtin(sample_index) at: u32", ""), None);
+    let linear = "struct Crossing {
+            @builtin(position) at: vec4f,
+            @location(0) @interpolate(linear) flat_to_screen: vec2f,
+        }
+        @vertex fn vs() -> Crossing { return Crossing(); }
+        @fragment fn fs(in: Crossing) -> @location(0) vec4f { return in.flat_to_screen.xyxy; }";
+    check(linear, None);
+    let cubes = "@group(0) @binding(0) var maps: texture_cube_array<f32>;";
+    check(&fragment(cubes, "", ""), None);
+}
+
 #[test]
 fn a_binding_a_stage_uses_and_no_layout_has_is_refused_by_its_name() {
     let mut stage = Stage::new();

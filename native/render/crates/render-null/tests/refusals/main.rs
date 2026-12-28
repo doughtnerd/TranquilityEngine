@@ -12,9 +12,9 @@ use render_device::{
     buffer_usage, shader_stage, texture_usage, BindGroupDesc, BindGroupEntry, BindGroupId,
     BindGroupLayoutDesc, BindGroupLayoutEntry, BindGroupLayoutId, BindingResource, BindingType,
     BufferDesc, BufferId, ColorAttachment, ColorLoad, ColorTarget, ComputeCommand, ComputePassDesc,
-    ComputePipelineDesc, ComputePipelineId, CullMode, Device, DeviceResult, FrontFace, PassCommand,
-    PipelineId, RenderPassDesc, RenderPipelineDesc, SamplerBinding, ShaderDesc, ShaderId,
-    TextureDesc, TextureDimension, TextureFormat, TextureId, TextureSampleType, TextureViewDesc,
+    ComputePipelineDesc, ComputePipelineId, CullMode, Device, DeviceError, DeviceResult,
+    FrontFace, PassCommand, PipelineId, ReadbackDesc, ReadbackId, RenderPassDesc,
+    RenderPipelineDesc, SamplerBinding, ShaderDesc, ShaderId, SurfaceId, TextureDesc, TextureDimension, TextureFormat, TextureId, TextureSampleType, TextureViewDesc,
     TextureViewDimension, TextureViewId, Topology, VertexBufferLayout,
 };
 use render_null::{NullDevice, Rule};
@@ -293,6 +293,61 @@ impl Stage {
         };
         self.device.compute_pass(encoder, &desc, commands, &[])
     }
+}
+
+/// `Device::refusal` is asked right after a call that answered an error: it says that call's rule, or nothing.
+#[test]
+fn what_a_call_is_refused_for_is_that_call_s_own_and_never_one_s_before() {
+    let mut stage = Stage::new();
+    let source = stage.buffer(16, buffer_usage::COPY_SRC);
+    let desc = ReadbackDesc {
+        source,
+        offset: 0,
+        size: 16,
+        channel: 0,
+        frame: 0,
+    };
+    let wrong = |stage: &mut Stage| {
+        assert!(stage.device.buffer_write(source, 0, &[0; 4]).is_err());
+        assert_eq!(
+            stage.device.refusal(),
+            Some(Rule::BufferWriteUsage.says()),
+            "the refused call's own"
+        );
+    };
+    // calls whose error is no rule of WebGPU's: no slot left, nothing arrived, no such surface
+    let encoder = stage.device.encoder_begin("encoder").unwrap();
+    while stage.device.readback_request(encoder, &desc).is_ok() {}
+    assert_eq!(stage.device.refusal(), None);
+    wrong(&mut stage);
+    assert_eq!(
+        stage.device.readback_request(encoder, &desc),
+        Err(DeviceError::OutOfMemory)
+    );
+    assert_eq!(stage.device.refusal(), None);
+    wrong(&mut stage);
+    let taken = stage.device.readback_take(ReadbackId(0), &mut [0; 16]);
+    assert_eq!(taken, Err(DeviceError::BadHandle));
+    assert_eq!(stage.device.refusal(), None);
+    wrong(&mut stage);
+    assert!(stage.device.surface_format(SurfaceId(0)).is_err());
+    assert_eq!(stage.device.refusal(), None);
+    wrong(&mut stage);
+    assert!(stage.device.surface_acquire(SurfaceId(0)).is_err());
+    assert_eq!(stage.device.refusal(), None);
+    // a call that was taken has nothing to say, a pipeline that will fail among them: its error says it
+    wrong(&mut stage);
+    stage.buffer(16, buffer_usage::VERTEX);
+    assert_eq!(stage.device.refusal(), None);
+    let mut desc = stage.pipeline_desc(&[], &[]);
+    desc.samples = 3;
+    let pipeline = stage.device.render_pipeline_request(&desc).unwrap();
+    assert_eq!(stage.device.refusal(), None);
+    stage.device.poll();
+    let error = stage.device.pipeline_error(pipeline);
+    assert_eq!(error, Some(Rule::PipelineSamples.says()));
+    // every refusal is in the log all the same
+    assert_eq!(stage.device.refusals().len(), 6);
 }
 
 #[test]

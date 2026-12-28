@@ -316,6 +316,22 @@ pub struct Results {
     short_said: [u32; short::LISTS],
     /// What the device refused, in words, for the host to read by an error's `text_id` ([`crate::refused`]).
     pub(crate) names: crate::refused::Names,
+    /// The host's World, counted: one more at each [`Results::forget_said`] ([`SaidIn`]).
+    world: u32,
+}
+
+/// Which World of the host's a memo of what was said is of: whoever keeps one beside [`Results`] (a full key table, a
+/// crowd's limits, the clusters' drops) asks it before it reads the memo, and starts it anew when the World is another.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SaidIn(u32);
+
+impl SaidIn {
+    /// Whether the host's World went since the last call (or since the core started).
+    pub fn moved(&mut self, results: &Results) -> bool {
+        let moved = self.0 != results.world;
+        self.0 = results.world;
+        moved
+    }
 }
 
 impl Default for Results {
@@ -335,6 +351,7 @@ impl Results {
             errors_reported: 0,
             short_said: [0; short::LISTS],
             names: Default::default(),
+            world: 0,
         }
     }
 
@@ -374,11 +391,12 @@ impl Results {
 
     /// The host's World went (`errors_forget`, class A0): what is said once is said again for the next one, a list cut
     /// short ([`Results::push_short`]) and what the device refused, by name ([`Results::push_refused`]: a material's
-    /// row is another's then). The refusals' `text_id`s start again, so the host has read the ring first. The records
-    /// and the counts stay.
+    /// row is another's then), and what a stage or a pass keeps a memo of beside this ([`SaidIn`]). The refusals'
+    /// `text_id`s start again, so the host has read the ring first. The records and the counts stay.
     pub fn forget_said(&mut self) {
         self.short_said = [0; short::LISTS];
         self.names = Default::default();
+        self.world = self.world.wrapping_add(1);
     }
 
     /// The bytes the rings hold.

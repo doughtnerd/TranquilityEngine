@@ -3416,23 +3416,45 @@ any other error (FX9, K16). The values are not in the declarations (no revision)
 names.
 
 **What the device refused, by name** (FX18, P11 and P12; `render-core/src/refused.rs`, `Results::push_refused`): an
-`Error` of `severity` 1, `code` `Device`, whose `text_id` is `0x72650000` plus the refusal's place in the core's own
-list and whose `arg` is the material's row, the pipeline's key, or 0. **`error_text(text_id, out_ptr, out_len)`** (A0)
+`Error` of `severity` 1, `code` `Device`, whose `text_id` is `0x72650000` plus the refusal's number (16 bits, from 0 in
+each World) and whose `arg` is the material's row, the pipeline's key, or 0. **`error_text(text_id, out_ptr, out_len)`** (A0)
 writes the words of such an id at `out_ptr` (UTF-8, whole characters) and answers their bytes, 0 for any
 other id. Said once a pipeline (its label and key:
 "the pipeline … was not made: …"), once a pass and material row ("material row 3 is not drawn: the device refused the
 bind group …", "… casts no shadow: …"; the host puts the material's path in the row's place; a worker's host has no paths, and hands the line to the
 page, which does and warns: `warned`, `worker/protocol.ts`), and once a label for any
 other bind group, shader module, fallback texture or sampler (when the next frame begins). After the words comes the
-rule the null device names, the browser's message for a pipeline, else what the `DeviceError` means. The core names
-64; the last place says that the rest is not. **The draws left out** for a refused group are counted with those of a
+rule the device names, the browser's message for a pipeline, else what the `DeviceError` means. **Once is once for
+the same words** (Q5): another reason for the same row is said too, and a row whose group (or a mesh whose buffers)
+the device has made since is said again if it is refused later, under a new `text_id`. The core keeps 1,024 refusals:
+past that the one refused longest ago gives its place, and more than 1,024 refused at once is said in one line. **The
+draws left out** for a refused group are counted with those of a
 pipeline not ready (`Diagnostics.pipeline_skipped_draws`); a shadow draw that waits for its cutout texture is not a
 refusal and is not counted. A lost device's refusals are not said.
 
+**A bind group on a browser** (Q4). `createBindGroup` answers a group even where it is invalid, says so in the
+browser's log alone, and drops every submit that uses it. So the web backend holds a group to its layout before it asks,
+by the rules the null device has (`render_device::groups`, one code for both): exactly the layout's bindings, each of
+its kind; a buffer's use, offset alignment, range, least size and largest size; a view's dimension, its texture's use
+and samples, its format's sample type; a sampler's kind. The sizes, the alignments and `float32-filterable` are the
+attached device's own; the null device has WebGPU's defaults. Its words are then those above, on a browser as in a
+test. **What stays the browser's**, said as an uncaptured error (counted by the device's owner) and never by row: a
+layout's own limits, a group against the pipeline it is drawn with, a binding smaller than its shader's variable where
+the layout states no minimum, dynamic offsets, a resource a pass both writes and reads, and buffers and textures there
+was no memory for.
+
+**A mesh the device refuses** (Q3). `mesh_commit(mesh)` answers 0 when the device refused one of the mesh's buffers (one
+past its size limit, no memory), 1 otherwise. The core keeps the bytes and says it once a mesh handle ("mesh row 7 is
+not drawn: the device refused the buffer cascades/casters/vertices: …", `arg` the handle). The host counts such a mesh
+as not sent: it commits again each frame, with no `mesh_alloc`, and a static cell that waits for it is said by its
+model's name after 60 frames.
+
 **Once is once a World** (V5). When the host lets its World go (`releaseWorld`) it reads the ring, calls
 **`errors_forget()`** (A0; `Results::forget_said`) and drops its own memory of the codes warned of, so the next World
-on the surface is told of the lists it cuts and of what is refused it. A pipeline that failed is the core's and stays
-failed: it is not said again. A core in a worker is told of the release among the uploads of the first frame sent after it
+on the surface is told of the lists it cuts and of what is refused it. The same call reaches every memo of the core's
+that says a thing once (`results::SaidIn`): a crowd's limits, the clusters' drops (an answer of the World before that
+arrives later is not said), a full key table, a local light drawn smaller or without a map. A pipeline that failed is
+the core's and stays failed: it is not said again. A core in a worker is told of the release among the uploads of the first frame sent after it
 (`worldGone`, `worker/protocol.ts`), device or not, and does the same (V7).
 
 **A fading draw's two keys** (C10). While a batch that crossfades (`batch_flags::FADE`) is in a camera's list, the

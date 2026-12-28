@@ -199,7 +199,8 @@ impl Scene {
                 }
             }
         }
-        passes::mesh_commit(&mut self.host.core.passes, device, mesh);
+        let core = &mut self.host.core;
+        passes::mesh_commit(&mut core.passes, &mut core.frame.results, device, mesh);
         true
     }
 

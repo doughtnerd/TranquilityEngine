@@ -691,6 +691,9 @@ const OWN_REFUSED: u8 = 1 << 7;
 
 /// What is said of a row the device refused the group of (`passes::say_material`).
 const NOT_DRAWN: &str = "is not drawn";
+/// What a refused group with a draw's own textures is kept under: a row has many, and one of them made says nothing
+/// of the row's own.
+const DRAW_NAME: &str = "gbuffer/draw";
 
 /// The variant bits of `MATERIAL_TEXTURES`' maps that `maps` holds (bit `t`: texture `t`).
 fn map_bits(maps: u8) -> u16 {
@@ -1276,6 +1279,7 @@ fn bind_materials<D: Device>(state: &mut SceneState, frame: &mut CoreFrame<'_, D
             Ok((group, maps)) => {
                 state.material_groups[row] = group;
                 state.material_maps[row] = maps;
+                frame.frame.results.made(keys::Pass::Gbuffer.name(), row as u32);
             }
             Err(own::Short::Device) => {
                 // no group: its draws skipped and counted, and the row said on the error ring now
@@ -1303,7 +1307,10 @@ fn bind_materials<D: Device>(state: &mut SceneState, frame: &mut CoreFrame<'_, D
         }
         if (row, textures) != (last.0, last.1) {
             let group = match bind_material(state, frame, materials, row as usize, textures) {
-                Ok((group, _)) => group,
+                Ok((group, _)) => {
+                    frame.frame.results.made(DRAW_NAME, row);
+                    group
+                }
                 Err(short @ own::Short::DrawTexture(_)) => {
                     // a texture of the draw's own is not bound: left out, counted, named at the next plan
                     state.own_refusals += 1;
@@ -1311,7 +1318,7 @@ fn bind_materials<D: Device>(state: &mut SceneState, frame: &mut CoreFrame<'_, D
                     BindGroupId::NULL
                 }
                 Err(own::Short::Device) => {
-                    super::say_material(frame, keys::Pass::Gbuffer.name(), row, NOT_DRAWN);
+                    super::say_material(frame, DRAW_NAME, row, NOT_DRAWN);
                     BindGroupId::NULL
                 }
                 // the row's own is short (said above, with the row)

@@ -587,19 +587,28 @@ pub extern "C" fn mesh_alloc(mesh: u32, vertex_bytes: u32, index_bytes: u32, lay
     })
 }
 
-/// `mesh_commit(mesh)` (A2): uploads a mesh's bytes. Without a device it gives their room back (C8b): a mesh kept
-/// for picking has its copy by then, and the host allocates again for a device that comes later.
+/// `mesh_commit(mesh) -> u32` (A2): uploads a mesh's bytes. Without a device it gives their room back (C8b): a mesh
+/// kept for picking has its copy by then, and the host allocates again for a device that comes later. Returns 0 when
+/// the device refused the bytes, else 1: they are kept then, so the host commits again without `mesh_alloc`, and the
+/// refusal is on the error ring once, by name (`error_text`).
 #[cfg_attr(target_arch = "wasm32", no_mangle)]
-pub extern "C" fn mesh_commit(mesh: u32) {
-    with((), |i| {
+pub extern "C" fn mesh_commit(mesh: u32) -> u32 {
+    with(1, |i| {
         // Before the device takes the bytes: the queries keep a copy of a mesh marked for picking (B10).
         exports::queries::mesh_committing(i, mesh);
         if let Some(device) = i.device.device_mut() {
-            passes::mesh_commit(&mut i.core.passes, device, mesh);
+            let core = &mut i.core;
+            u32::from(passes::mesh_commit(
+                &mut core.passes,
+                &mut core.frame.results,
+                device,
+                mesh,
+            ))
         } else {
             i.core.passes.mesh_unstage(mesh);
+            1
         }
-    });
+    })
 }
 
 /// `shader_register(name_ptr, name_len, src_ptr, src_len) -> u32` (A1): one WGSL module by name. Returns the

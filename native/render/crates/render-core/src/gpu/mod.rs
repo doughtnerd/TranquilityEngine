@@ -199,7 +199,7 @@ pub struct GpuContext {
     attaches: u32,
     /// The last refusal, until its caller takes it ([`Self::take_refused`]).
     refused: Option<Refused>,
-    /// This frame's refusals no caller took, one a label: said by [`run`].
+    /// This frame's refusals no caller took, one a label and reason: said by [`run`].
     unsaid: alloc::vec::Vec<Refused>,
 }
 
@@ -247,9 +247,12 @@ impl GpuContext {
         error
     }
 
-    /// Keeps `refused` for [`run`] to say, unless one of its label is kept.
+    /// Keeps `refused` for [`run`] to say, unless one of its label and reason is kept.
     fn leave(&mut self, refused: Refused) {
-        let known = |held: &Refused| held.label.as_str() == refused.label.as_str();
+        let known = |held: &Refused| {
+            (held.what, held.error, held.rule, held.label.as_str())
+                == (refused.what, refused.error, refused.rule, refused.label.as_str())
+        };
         if self.unsaid.len() < crate::refused::MOST && !self.unsaid.iter().any(known) {
             self.unsaid.push(refused);
         }
@@ -702,6 +705,7 @@ pub fn reserve(state: &mut GpuState, capacities: &Capacities) -> Status {
 /// publishes its counts. Allocates nothing but the words of a refusal said the first time.
 pub fn run(state: &mut GpuState, frame: &mut FrameContext) {
     state.context.next_frame();
+    frame.results.next_refusals();
     state.context.say_refused(&mut frame.results);
     frame.gpu = state.context.publish();
 }

@@ -74,6 +74,7 @@
 
 use core::any::Any;
 
+pub mod groups;
 pub mod readback;
 pub mod timing;
 
@@ -1136,7 +1137,7 @@ pub trait Device {
     fn epoch(&self) -> u32;
 
     /// The rule the call just refused broke, in words, for a log: asked right after a call that answered an error.
-    /// `None` from a device that has nothing to say beyond the [`DeviceError`].
+    /// `None` where the device has nothing to say beyond the [`DeviceError`]: never the rule of a call before.
     fn refusal(&self) -> Option<&'static str> {
         None
     }

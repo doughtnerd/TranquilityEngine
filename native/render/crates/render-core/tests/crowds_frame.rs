@@ -189,6 +189,17 @@ fn an_archetype_past_the_rows_a_frame_draws_is_counted_and_the_others_draw() {
     for (i, hidden) in [(0, 0), (3, 0), (4, CROWD_HIDDEN), (5, CROWD_HIDDEN)] {
         assert_eq!(record(&words, i)[CROWD_AGENT_ARCHETYPE] >> 16 & CROWD_HIDDEN, hidden, "agent {i}");
     }
+    // said once, however many frames; and once more in the host's next World (V7)
+    let agents = |world: &mut World| {
+        let mut errors = gbuffer_host::errors(&mut world.scene.host.core.frame.results);
+        errors.retain(|error| (error.code, error.text_id) == (Status::BadArgument as u16, 1));
+        errors.iter().map(|error| error.arg).collect::<Vec<_>>()
+    };
+    assert_eq!(agents(&mut world), [2]);
+    world.scene.host.core.frame.results.forget_said();
+    world.frame(&mut kinds, last);
+    world.frame(&mut kinds, last);
+    assert_eq!(agents(&mut world), [2, 2]);
 }
 
 /// The frame's records, as uploaded.

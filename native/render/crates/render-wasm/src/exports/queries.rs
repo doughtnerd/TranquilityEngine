@@ -99,8 +99,8 @@ pub(crate) fn mesh_allocated(
 /// streams after them (R108) hold no position. A copy the store refuses (bytes that are not whole vertices, indices
 /// or triangles, an index past the last vertex, memory) is said on the **error ring**, as the core says a refused
 /// argument elsewhere (`frame_begin`'s counts): one `Error` record, its code the status (`BadArgument` or
-/// `MemoryRefused`), its argument the mesh's handle. `mesh_commit` returns nothing, and the queries then answer for
-/// the mesh on its box (`RAY_HIT_BOX`), which the host can tell from a triangle hit, so the record says why.
+/// `MemoryRefused`), its argument the mesh's handle. `mesh_commit` answers for the device alone, and the queries then
+/// answer for the mesh on its box (`RAY_HIT_BOX`), which the host can tell from a triangle hit, so the record says why.
 pub(crate) fn mesh_committing(instance: &mut Instance, mesh: u32) {
     let row = (mesh & query::store::INDEX_MASK) as usize;
     let s = &mut instance.core.scene;

@@ -53,13 +53,19 @@
 //! first), and no caller counts on staged bytes: the cascades' upload commits only once the core has its device, and
 //! after a lost device it allocates and commits every mesh again for the next (`babylon/casterGeometry.ts`). A
 //! commit with a device after that finds nothing to send, as for a mesh never allocated.
+//!
+//! **A commit the device refuses** (Q3: a buffer past its size limit, no memory) is said once by name on the error
+//! ring and answered to the host, which commits again without allocating: the bytes stay staged until a device takes
+//! them, or the mesh is freed or allocated again.
 
 use alloc::vec::Vec;
 
 use render_abi::tables::mesh_vertex_layout;
-use render_device::{buffer_usage, BufferDesc, BufferId, Device};
+use render_device::{buffer_usage, BufferDesc, BufferId, Device, DeviceResult};
 
 use super::kinds::streams::{self, At, MESH_STREAMS};
+use crate::gpu::LabelText;
+use crate::refused::Refused;
 use crate::scene::handles::index_of;
 
 /// The buffers a mesh row has at most: its vertices, its indices, and one a stream (the parts, in this order).
@@ -106,7 +112,7 @@ struct Arena {
 
 impl Arena {
     /// A buffer of part `part` for `bytes` bytes: the smallest free one that [`fits`], else a new one of `bytes`.
-    fn take<D: Device>(&mut self, device: &mut D, part: usize, bytes: u64) -> Option<Held> {
+    fn take<D: Device>(&mut self, device: &mut D, part: usize, bytes: u64) -> DeviceResult<Held> {
         let list = &mut self.free[part];
         let mut best: Option<usize> = None;
         for (at, held) in list.iter().enumerate() {
@@ -117,17 +123,15 @@ impl Arena {
         if let Some(at) = best {
             let held = list.swap_remove(at);
             self.pooled -= held.size;
-            return Some(held);
+            return Ok(held);
         }
         let (label, usage) = part_of(part);
-        let buffer = device
-            .buffer_create(&BufferDesc {
-                label,
-                size: bytes,
-                usage: usage | buffer_usage::COPY_DST,
-            })
-            .ok()?;
-        Some(Held {
+        let buffer = device.buffer_create(&BufferDesc {
+            label,
+            size: bytes,
+            usage: usage | buffer_usage::COPY_DST,
+        })?;
+        Ok(Held {
             buffer,
             size: bytes,
         })
@@ -293,14 +297,15 @@ impl Geometry {
     }
 
     /// `mesh_commit`: `mesh`'s bytes to the device, a buffer of the arena a part. False when nothing was allocated
-    /// for the handle, or the device refused a buffer; the bytes then stay, for another try.
-    pub fn commit<D: Device>(&mut self, device: &mut D, mesh: u32) -> bool {
+    /// for the handle. [`Refused`] when the device refused a buffer, or the bytes of one: the bytes then stay, for
+    /// another try. Every buffer is taken before one is written, so a try that is refused a buffer writes nothing.
+    pub fn commit<D: Device>(&mut self, device: &mut D, mesh: u32) -> Result<bool, Refused> {
         self.attach(device.epoch());
         let Some(entry) = self.entries.get_mut(index_of(mesh) as usize) else {
-            return false;
+            return Ok(false);
         };
         if entry.handle != mesh || entry.staged.is_empty() {
-            return false;
+            return Ok(false);
         }
         self.arena
             .give_all(device, core::mem::replace(&mut entry.old, [Held::NONE; BUFFERS]));
@@ -328,28 +333,39 @@ impl Geometry {
             }
         }
         let mut made = [Held::NONE; BUFFERS];
-        let mut refused = false;
+        let mut taken = Ok(());
         for (part, (held, bytes)) in made.iter_mut().zip(parts).enumerate() {
-            if bytes.is_empty() {
-                continue;
-            }
-            let Some(taken) = self.arena.take(device, part, bytes.len() as u64) else {
-                refused = true;
-                break;
-            };
-            *held = taken;
-            if device.buffer_write(taken.buffer, 0, bytes).is_err() {
-                refused = true;
-                break;
+            if taken.is_ok() && !bytes.is_empty() {
+                taken = match self.arena.take(device, part, bytes.len() as u64) {
+                    Ok(buffer) => {
+                        *held = buffer;
+                        Ok(())
+                    }
+                    Err(error) => Err((part, error)),
+                };
             }
         }
-        if refused {
+        for (part, (held, bytes)) in made.iter().zip(parts).enumerate() {
+            if taken.is_ok() && !bytes.is_empty() {
+                taken = device
+                    .buffer_write(held.buffer, 0, bytes)
+                    .map_err(|error| (part, error));
+            }
+        }
+        if let Err((part, error)) = taken {
+            // the rule first: giving the buffers back asks more of the device
+            let refused = Refused {
+                what: "buffer",
+                label: LabelText::of(part_of(part).0),
+                error,
+                rule: device.refusal(),
+            };
             self.arena.give_all(device, made);
-            return false;
+            return Err(refused);
         }
         entry.held = made;
         entry.staged = Vec::new();
-        true
+        Ok(true)
     }
 
     /// `mesh_free`: mesh `mesh`'s geometry given back, its buffers to the arena (and those of what its row held
@@ -462,6 +478,11 @@ mod tests {
         assert!(!at.is_null());
     }
 
+    /// Commits `mesh` on a device that refuses nothing: whether there were bytes to send.
+    fn commit(geometry: &mut Geometry, device: &mut NullDevice, mesh: u32) -> bool {
+        geometry.commit(device, mesh).unwrap()
+    }
+
     fn buffers(device: &NullDevice) -> usize {
         device.log().made_of(MadeKind::Buffer).count()
     }
@@ -490,7 +511,7 @@ mod tests {
         // nothing is left to give back, nor to send to a device that comes later
         assert!(!geometry.unstage(mesh));
         let mut device = NullDevice::new();
-        assert!(!geometry.commit(&mut device, mesh));
+        assert!(!commit(&mut geometry, &mut device,mesh));
         assert!(device.log().writes.is_empty());
         assert_eq!(buffers(&device), 0);
         assert!(geometry.get(3, mesh).is_none());
@@ -507,8 +528,8 @@ mod tests {
         assert!(!geometry.unstage(handle(9, 1)));
         assert!(geometry.unstage(a));
         let mut device = NullDevice::new();
-        assert!(!geometry.commit(&mut device, a));
-        assert!(geometry.commit(&mut device, b));
+        assert!(!commit(&mut geometry, &mut device,a));
+        assert!(commit(&mut geometry, &mut device,b));
         let sizes: alloc::vec::Vec<u64> = device
             .log()
             .writes
@@ -527,7 +548,7 @@ mod tests {
         assert!(geometry.unstage(mesh));
         stage(&mut geometry, mesh);
         let mut device = NullDevice::new();
-        assert!(geometry.commit(&mut device, mesh));
+        assert!(commit(&mut geometry, &mut device,mesh));
         assert_eq!(buffers(&device), 2);
     }
 
@@ -548,7 +569,7 @@ mod tests {
             .is_null());
         assert!(!geometry.alloc(mesh, vertex_bytes, INDEX_BYTES, layout).is_null());
         let mut device = NullDevice::new();
-        assert!(geometry.commit(&mut device, mesh));
+        assert!(commit(&mut geometry, &mut device,mesh));
         // the parts in order: the vertices, the indices, the tangents, the colours, each its own buffer from byte 0
         let writes: alloc::vec::Vec<(u64, u64)> = device
             .log()
@@ -581,7 +602,7 @@ mod tests {
         let meshes: alloc::vec::Vec<u32> = (1..=8).map(|row| handle(row, 1)).collect();
         for (k, &mesh) in meshes.iter().enumerate() {
             stage_sized(&mut geometry, mesh, 10 * (k as u32 + 1));
-            assert!(geometry.commit(&mut device, mesh));
+            assert!(commit(&mut geometry, &mut device,mesh));
             let got = geometry.get(k as u32 + 1, mesh).expect("committed");
             assert_eq!(
                 device.buffer(got.vertex).expect("made").size,
@@ -616,7 +637,7 @@ mod tests {
             let mesh = handle(row, 2);
             let vertices = 10 * (8 - k as u32) - 1;
             stage_sized(&mut geometry, mesh, vertices);
-            assert!(geometry.commit(&mut device, mesh));
+            assert!(commit(&mut geometry, &mut device,mesh));
             let got = geometry.get(row, mesh).expect("committed");
             assert_eq!(
                 got.vertex,
@@ -633,7 +654,7 @@ mod tests {
         assert!(geometry.free(&mut device, handle(8, 2)));
         let small = handle(9, 1);
         stage_sized(&mut geometry, small, 10);
-        assert!(geometry.commit(&mut device, small));
+        assert!(commit(&mut geometry, &mut device,small));
         assert_eq!(buffers(&device), made + 1, "a vertex buffer; the indices fit");
         let vertex = geometry.get(9, small).expect("committed").vertex;
         assert_eq!(device.buffer(vertex).expect("made").size, 120);
@@ -645,13 +666,13 @@ mod tests {
         let mut device = NullDevice::new();
         let mesh = handle(2, 1);
         stage(&mut geometry, mesh);
-        assert!(geometry.commit(&mut device, mesh));
+        assert!(commit(&mut geometry, &mut device,mesh));
         let first = geometry.get(2, mesh).expect("committed");
         // the row's next mesh of the same sizes takes the buffers its own commit gave back
         let next = handle(2, 2);
         stage(&mut geometry, next);
         assert!(geometry.get(2, next).is_none(), "nothing drawn between the alloc and the commit");
-        assert!(geometry.commit(&mut device, next));
+        assert!(commit(&mut geometry, &mut device,next));
         let second = geometry.get(2, next).expect("committed");
         assert_eq!((second.vertex, second.index), (first.vertex, first.index));
         assert_eq!(buffers(&device), 2);
@@ -668,7 +689,7 @@ mod tests {
         let mut device = NullDevice::new();
         let mesh = handle(1, 1);
         stage(&mut geometry, mesh);
-        assert!(geometry.commit(&mut device, mesh));
+        assert!(commit(&mut geometry, &mut device,mesh));
         assert!(geometry.free(&mut device, mesh));
         assert_eq!(geometry.arena.free.iter().map(Vec::len).sum::<usize>(), 2);
         geometry.attach(device.epoch() + 1);

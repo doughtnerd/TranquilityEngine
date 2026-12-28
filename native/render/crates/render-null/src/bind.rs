@@ -5,14 +5,14 @@ use alloc::string::String;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
+use render_device::groups::{group_check, Bound, BoundTexture, GroupLimits};
 use render_device::{
-    buffer_usage, texture_usage, BindGroupDesc, BindGroupEntry, BindGroupLayoutEntry,
-    BindingResource, BindingType, BufferId, TextureId, Topology, VertexBufferLayout, VertexStep,
-    DYNAMIC_OFFSET_ALIGNMENT,
+    BindGroupDesc, BindGroupEntry, BindGroupLayoutEntry, BindingResource, BufferId, TextureId,
+    Topology, VertexBufferLayout, VertexStep, DYNAMIC_OFFSET_ALIGNMENT,
 };
 
 use crate::pass::writes;
-use crate::rules::{inside, limits, must, sample_type_fits, vertex_bytes, Checked, Rule};
+use crate::rules::{limits, vertex_bytes, Checked, Rule};
 use crate::wgsl::Least;
 use crate::{ComputePipelineRecord, NullDevice, PipelineRecord};
 
@@ -143,100 +143,48 @@ pub(crate) struct HeldCompute {
 /// Checks a bind group and makes what is kept of it.
 pub(crate) fn group(device: &NullDevice, desc: &BindGroupDesc<'_>) -> Checked<Group> {
     let layout = device.layout(desc.layout).ok_or(Rule::DeadHandle)?;
-    let alive = desc.entries.iter().all(|entry| match entry.resource {
-        BindingResource::Buffer { buffer, .. } => device.buffer_alive(buffer),
-        BindingResource::TextureView(view) => device.view(view).is_some(),
-        BindingResource::Sampler(sampler) => device.sampler(sampler).is_some(),
-    });
-    must(alive, Rule::DeadHandle)?;
     let mut bound = desc.entries.to_vec();
     bound.sort_by_key(|entry| entry.binding);
-    must(
-        bound.len() == layout.entries.len()
-            && bound
-                .iter()
-                .zip(&layout.entries)
-                .all(|(entry, asked)| entry.binding == asked.binding),
-        Rule::GroupEntries,
-    )?;
     let mut textures = Vec::new();
-    for (entry, asked) in bound.iter().zip(&layout.entries) {
-        match (entry.resource, asked.ty) {
-            (
-                BindingResource::Buffer {
-                    buffer,
-                    offset,
-                    size,
-                },
-                BindingType::UniformBuffer { min_size, .. }
-                | BindingType::StorageBuffer { min_size, .. },
-            ) => {
-                let uniform = matches!(asked.ty, BindingType::UniformBuffer { .. });
-                let held = device.buffer(buffer).ok_or(Rule::DeadHandle)?;
-                let usage = if uniform {
-                    buffer_usage::UNIFORM
-                } else {
-                    buffer_usage::STORAGE
-                };
-                must(held.usage & usage != 0, Rule::GroupBufferUsage)?;
-                must(
-                    offset.is_multiple_of(DYNAMIC_OFFSET_ALIGNMENT),
-                    Rule::GroupBufferAlignment,
-                )?;
-                let size = if size == 0 {
-                    held.size.saturating_sub(offset)
-                } else {
-                    size
-                };
-                must(
-                    size > 0 && inside(offset, size, held.size),
-                    Rule::GroupBufferRange,
-                )?;
-                must(size >= min_size, Rule::GroupBufferMinSize)?;
-                if uniform {
-                    must(
-                        size <= limits::MAX_UNIFORM_BUFFER_BINDING_SIZE,
-                        Rule::GroupUniformSize,
-                    )?;
-                } else {
-                    must(
-                        size.is_multiple_of(4) && size <= limits::MAX_STORAGE_BUFFER_BINDING_SIZE,
-                        Rule::GroupStorageSize,
-                    )?;
-                }
-            }
-            (
-                BindingResource::TextureView(view),
-                BindingType::Texture {
-                    sample,
-                    dimension,
-                    multisampled,
-                },
-            ) => {
-                let (shown, aspect) = device.view_aspect(view).ok_or(Rule::DeadHandle)?;
-                must(shown.dimension == dimension, Rule::GroupViewDimension)?;
-                if let Some(of) = device.texture(shown.texture) {
-                    must(
-                        of.usage & texture_usage::TEXTURE_BINDING != 0,
-                        Rule::GroupTextureUsage,
-                    )?;
-                    must((of.samples > 1) == multisampled, Rule::GroupSamples)?;
-                    must(
-                        sample_type_fits(of.format, aspect, sample, device.caps.float32_filterable),
-                        Rule::GroupSampleType,
-                    )?;
-                }
+    let mut held = Vec::with_capacity(bound.len());
+    for entry in &bound {
+        let what = match entry.resource {
+            BindingResource::Buffer {
+                buffer,
+                offset,
+                size,
+            } => device.buffer(buffer).map(|of| Bound::Buffer {
+                usage: of.usage,
+                whole: of.size,
+                offset,
+                size,
+            }),
+            BindingResource::TextureView(view) => device.view_aspect(view).map(|(shown, aspect)| {
                 if !device.texture_is_imported(shown.texture) {
                     textures.push(shown.texture);
                 }
-            }
-            (BindingResource::Sampler(sampler), BindingType::Sampler(kind)) => {
-                let held = device.sampler(sampler).ok_or(Rule::DeadHandle)?;
-                must(held.fits(kind), Rule::GroupSampler)?;
-            }
-            _ => return Err(Rule::GroupResourceKind),
-        }
+                Bound::View {
+                    dimension: shown.dimension,
+                    aspect,
+                    texture: device.texture(shown.texture).map(|of| BoundTexture {
+                        format: of.format,
+                        usage: of.usage,
+                        samples: of.samples,
+                    }),
+                }
+            }),
+            BindingResource::Sampler(sampler) => device.sampler(sampler).map(Bound::Sampler),
+        };
+        held.push((entry.binding, what.ok_or(Rule::DeadHandle)?));
     }
+    let limits = GroupLimits {
+        uniform_size: limits::MAX_UNIFORM_BUFFER_BINDING_SIZE,
+        storage_size: limits::MAX_STORAGE_BUFFER_BINDING_SIZE,
+        uniform_alignment: DYNAMIC_OFFSET_ALIGNMENT,
+        storage_alignment: DYNAMIC_OFFSET_ALIGNMENT,
+        float32_filterable: device.caps.float32_filterable,
+    };
+    group_check(&layout.entries, &held, &limits)?;
     Ok(Group {
         layout,
         entries: desc.entries.to_vec(),

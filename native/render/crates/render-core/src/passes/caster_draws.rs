@@ -153,20 +153,28 @@ impl Own {
     }
 }
 
-/// Says that the row `record` is cast with casts no shadow in `pass`, when the device refused its group (the calls
-/// since the caller's `GpuContext::leave_refused`); false when it refused nothing: the group waits for a texture, or
-/// names what is not there ([`Own::entries`]).
+/// Says that the row `record` is cast with casts no shadow, when the device refused its group (the calls since the
+/// caller's `GpuContext::leave_refused`); false when it refused nothing: the group is there (`made`: a refusal of
+/// before is over), waits for a texture, or names what is not there ([`Own::entries`]). `names`: what the pass's
+/// refusals are kept under, a row's group and a group with a draw's own textures (one row has many: one of them made
+/// says nothing of the row's).
 pub(super) fn say_material<D: Device>(
     frame: &mut CoreFrame<'_, D>,
-    pass: &str,
+    names: [&str; 2],
     record: &DrawRecord,
+    made: bool,
 ) -> bool {
     let row = if record.own != 0 {
         record.own
     } else {
         record.material
     };
-    super::say_material(frame, pass, row, "casts no shadow")
+    let name = names[usize::from(record.textures != [0; 2])];
+    if made {
+        frame.frame.results.made(name, row);
+        return false;
+    }
+    super::say_material(frame, name, row, "casts no shadow")
 }
 
 /// The casters' tables of a frame whose casters stage published no list: no range, no row.

@@ -1386,6 +1386,12 @@ fn each_local_light_draws_at_its_own_size_into_its_classs_array_and_one_past_the
         2,
         "said once, not a frame"
     );
+    // the host's World went (V7): the next one's two are said again, once
+    scene.host.core.frame.results.forget_said();
+    scene.frame();
+    scene.frame();
+    let two = [(1, rows[8]), (1, rows[9])];
+    assert_eq!(limited(&mut scene.host), [two, two].concat());
 }
 
 /// Whether every pass and copy of `log` that touches a local map touches `class`'s point arrays alone.
@@ -1862,7 +1868,8 @@ fn commit_again(scene: &mut Scene, mesh: u32) {
             at.add(i).write(index);
         }
     }
-    passes::mesh_commit(&mut scene.host.core.passes, &mut scene.device, mesh);
+    let core = &mut scene.host.core;
+    passes::mesh_commit(&mut core.passes, &mut core.frame.results, &mut scene.device, mesh);
 }
 
 /// A scene with a casting sun, a casting spot light and a casting point light over one casting cube (its mesh shared

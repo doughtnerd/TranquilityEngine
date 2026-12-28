@@ -76,6 +76,16 @@ impl LabelText {
         len: 0,
     };
 
+    /// `label` whole, for an object a module of the core makes without the context, under a name of its own. One
+    /// longer than [`LABEL_BYTES`] is none.
+    pub(crate) fn of(label: &str) -> LabelText {
+        let mut text = LabelText::NONE;
+        if label.len() <= LABEL_BYTES {
+            text.push(label);
+        }
+        text
+    }
+
     fn push(&mut self, part: &str) {
         self.bytes[self.len..self.len + part.len()].copy_from_slice(part.as_bytes());
         self.len += part.len();

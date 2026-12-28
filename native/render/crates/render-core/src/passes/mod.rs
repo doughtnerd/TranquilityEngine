@@ -117,6 +117,8 @@ use crate::graph::{self, GraphState, PassId, PassSpan, PassWork};
 use kinds::{Kinds, Run};
 use crate::pipeline::keys::Pass;
 use crate::pipeline::{self, PipelineState, Pipelines};
+use crate::results::Results;
+use crate::scene::handles::index_of;
 use crate::{Capacities, FrameContext};
 
 pub use sources::CorePipelines;
@@ -562,12 +564,13 @@ pub fn execute_core_frame_with<D: Device, K: Kinds>(
     first
 }
 
-/// Says that what draws with material row `row` is left out of `pass` (`left_out`: "is not drawn", "casts no shadow"),
-/// for what the device just refused of its group ([`crate::refused`]): once a pass and row. A device that is lost
-/// refused nothing of the row's. False when the device refused nothing.
+/// Says that what draws with material row `row` is left out of a pass (`left_out`: "is not drawn", "casts no shadow"),
+/// for what the device just refused of its group ([`crate::refused`]): once a `name` (the pass's, or the one of its
+/// draws' own textures) and row and reason, until the group is made (`Results::made`, with the same name). A device
+/// that is lost refused nothing of the row's. False when the device refused nothing.
 fn say_material<D: Device>(
     frame: &mut CoreFrame<'_, D>,
-    pass: &str,
+    name: &str,
     row: u32,
     left_out: &str,
 ) -> bool {
@@ -576,7 +579,7 @@ fn say_material<D: Device>(
     };
     if refused.error != DeviceError::Lost {
         frame.frame.results.push_refused(
-            pass,
+            name,
             row,
             format_args!("material row {row} {left_out}: {refused}"),
         );
@@ -823,9 +826,29 @@ pub fn mesh_alloc(
 }
 
 /// `mesh_commit` (class A2): uploads `mesh`'s bytes and gives their room back. Until then, and after a refusal
-/// here, a frame that draws the mesh is not ready.
-pub fn mesh_commit<D: Device>(state: &mut PassesState, device: &mut D, mesh: u32) {
-    state.geometry.commit(device, mesh);
+/// here, a frame that draws the mesh is not ready. False when the device refused them: they stay, so the host
+/// commits again without [`mesh_alloc`], and the refusal is on `results`' error ring once, by name (nothing is said
+/// on a device that is lost: it refused nothing of the mesh's). True for a mesh with nothing to send.
+pub fn mesh_commit<D: Device>(
+    state: &mut PassesState,
+    results: &mut Results,
+    device: &mut D,
+    mesh: u32,
+) -> bool {
+    const NAME: &str = "mesh";
+    let Err(refused) = state.geometry.commit(device, mesh) else {
+        results.made(NAME, mesh);
+        return true;
+    };
+    if refused.error != DeviceError::Lost {
+        let row = index_of(mesh);
+        results.push_refused(
+            NAME,
+            mesh,
+            format_args!("mesh row {row} is not drawn: {refused}"),
+        );
+    }
+    false
 }
 
 /// `seam_texture_release`'s body (class A2; layout revision 6, task B20), and what an import over a slot does first:
@@ -910,7 +933,7 @@ mod tests {
         let mesh = handle(3, 1);
         let mut old = NullDevice::new();
         assert!(!mesh_alloc(&mut core.passes, mesh, 36, 12, u32::from(POSITION)).is_null());
-        mesh_commit(&mut core.passes, &mut old, mesh);
+        assert!(mesh_commit(&mut core.passes, &mut core.frame.results, &mut old, mesh));
         let committed = core.passes.geometry.get(3, mesh).expect("committed");
         assert_eq!(old.log().made_of(MadeKind::Buffer).count(), 2);
 

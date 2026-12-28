@@ -292,6 +292,95 @@ describe("a World's static blocks on the core frame (task D24)", () => {
     expect(warn.mock.calls.map((c) => String(c[0]))).toEqual([expect.stringMatching(/static cell .* is drawn without a mesh of tri\.gltf: the core has refused it/)]);
   });
 
+  /** From here on the core's device refuses the triangles' bytes (three indices, where the cube has 36) while `refusing`. */
+  function refuseTriangles(): { refusing: boolean; filled: number; offered: number } {
+    const state = { refusing: true, filled: 0, offered: 0 };
+    const alloc = host!.meshAlloc.bind(host!), commit = host!.meshCommit.bind(host!), triangles = new Set<number>();
+    vi.spyOn(host!, "meshAlloc").mockImplementation((mesh, vertices, indices, layout) => {
+      if (indices === 12) {
+        triangles.add(mesh);
+        state.filled++;
+      }
+      return alloc(mesh, vertices, indices, layout);
+    });
+    vi.spyOn(host!, "meshCommit").mockImplementation((mesh) => {
+      if (!triangles.has(mesh)) return commit(mesh);
+      state.offered++;
+      return state.refusing ? false : commit(mesh);
+    });
+    return state;
+  }
+
+  it("counts a mesh whose buffers the device refuses as one not sent: offered again, said, and drawn once taken (Q3)", async () => {
+    files["tri.gltf"] = triangle();
+    const world = World.require();
+    const route = staticBlockRoute(world);
+    route.bind(["builtin:cube", "red.material.json", "tri.gltf"]);
+    const s = await start(world);
+    await loadModel("tri.gltf");
+    await frames(s, world, 1);
+    const device = refuseTriangles(), warn = vi.mocked(console.warn);
+    warn.mockClear();
+    route.blocks.show(cell(8, [0, 0, 0], true), (1 << 0) | (1 << 3));
+    await frames(s, world, 10);
+    expect([route.blocks.drawn(8), warn.mock.calls.length], "it may still be taken").toEqual([false, 0]);
+    await frames(s, world, 60);
+    expect(route.blocks.drawn(8)).toBe(true);
+    expect(warn.mock.calls.map((c) => String(c[0]))).toEqual([expect.stringMatching(/static cell .* is drawn without a mesh of tri\.gltf: the core has refused it/)]);
+    // offered each frame, its bytes written once
+    expect([device.filled, device.offered >= 60]).toEqual([1, true]);
+    device.refusing = false;
+    await frames(s, world, 1);
+    const taken = device.offered;
+    await frames(s, world, 3);
+    expect(device.offered, "taken: not offered again").toBe(taken);
+  });
+
+  it("says a cell that keeps drawing a model as it was because its reloaded mesh stays refused (Q6)", async () => {
+    files["tri.gltf"] = triangle();
+    const world = World.require();
+    const route = staticBlockRoute(world);
+    route.bind(["builtin:cube", "red.material.json", "tri.gltf"]);
+    const s = await start(world);
+    await loadModel("tri.gltf");
+    await frames(s, world, 1);
+    route.blocks.show(cell(8, [0, 0, 0], true), (1 << 0) | (1 << 3));
+    await frames(s, world, 3);
+    const reload = async (size: number): Promise<void> => {
+      files["tri.gltf"] = triangle(size);
+      Assets.notifyChanged("tri.gltf");
+      await frames(s, world, 1);
+      await loadModel("tri.gltf");
+    };
+    /** How wide the triangle drawn is. */
+    const width = (): number => {
+      const d = host!.table(DRAWABLE), row = blockDrawables().find((r) => d.world[r * 16 + 12] === 4 && host!.table(STATIC_BLOCK).layerMask[d.block[r]!] !== 0)!;
+      return -host!.table(MESH).localBounds[host!.table(BATCH).mesh[d.levelBatch[row * 8]!]! * 6]!;
+    };
+    const device = refuseTriangles(), warn = vi.mocked(console.warn);
+    const said = (): string[] => warn.mock.calls.map((c) => String(c[0]));
+    const kept = /static cell .* draws tri\.gltf as it was before it was loaded again: the core has refused its new mesh/;
+    warn.mockClear();
+    await reload(3);
+    await frames(s, world, 10);
+    expect([width(), said()], "it may still be taken").toEqual([1, []]);
+    await frames(s, world, 120);
+    expect([width(), route.blocks.ready(8)]).toEqual([1, true]);
+    expect(said()).toEqual([expect.stringMatching(kept)]);
+    // the refused mesh gives way to the next one, which the core takes: drawn, and the next refusal is news
+    device.refusing = false;
+    await reload(5);
+    await frames(s, world, 3);
+    expect([width(), said().length]).toEqual([5, 1]);
+    device.refusing = true;
+    await reload(7);
+    await frames(s, world, 70);
+    expect([width(), said()]).toEqual([5, [expect.stringMatching(kept), expect.stringMatching(kept)]]);
+    device.refusing = false;
+    await frames(s, world, 3);
+    expect(width(), "still offered").toBe(7);
+  });
+
   it("says a cell past the static rows' room once, by name, and offers it again without a word (V6)", async () => {
     const world = World.require();
     const route = staticBlockRoute(world);
@@ -402,6 +491,44 @@ describe("a World's static blocks on the core frame (task D24)", () => {
     await frames(s, world, 2);
     expect([live(TABLE_DRAWABLE), live(TABLE_BATCH), live(TABLE_MATERIAL), live(TABLE_MESH), liveBlocks()]).toEqual([0, 0, 0, 0, 0]);
     expect(host!.diagnostics().staleWrites).toBe(0);
+  });
+
+  it("keeps its rows while other models load, those of one mesh of a model and of a model that failed too (Q1)", async () => {
+    files["tri.gltf"] = triangle();
+    files["bad.gltf"] = "data:model/gltf+json;base64,e30=x";
+    const world = World.require();
+    const route = staticBlockRoute(world);
+    // what a partition's build writes for a mesh of a model: the asset's lookup gives an array of its own each time
+    route.bind(["tri.gltf#Tri", "red.material.json", "bad.gltf"]);
+    const s = await start(world);
+    await loadModel("tri.gltf");
+    await expect(loadModel("bad.gltf")).rejects.toThrow();
+    await frames(s, world, 1);
+    route.blocks.show(cell(8, [0, 0, 0], true), (1 << 0) | (1 << 3));
+    await frames(s, world, 3);
+    const rows = blockDrawables();
+    expect([rows.length, liveBlocks(), route.blocks.drawn(8)], "two of the triangle, none of the failed model").toEqual([2, 2, true]);
+
+    const spies = [vi.spyOn(host!, "alloc"), vi.spyOn(host!, "free"), vi.spyOn(host!.drawables, "create"), vi.spyOn(host!.drawables, "release")];
+    for (const name of ["one.gltf", "two.gltf"]) {
+      files[name] = triangle(2);
+      await loadModel(name); // two steps of the load version each, nothing of the cell's among them
+      await frames(s, world, 2);
+    }
+    expect(spies.map((spy) => spy.mock.calls.length), "nothing made or freed").toEqual([0, 0, 0, 0]);
+    expect(blockDrawables()).toEqual(rows);
+
+    // the models themselves loaded again are still followed, by the slice and once the failed one is mended
+    files["tri.gltf"] = triangle(3);
+    files["bad.gltf"] = triangle();
+    Assets.notifyChanged("tri.gltf");
+    Assets.notifyChanged("bad.gltf");
+    await frames(s, world, 1);
+    await Promise.all([loadModel("tri.gltf"), loadModel("bad.gltf")]);
+    await frames(s, world, 3);
+    const d = host!.table(DRAWABLE), after = blockDrawables();
+    expect(after).toHaveLength(3);
+    expect(after.map((row) => -host!.table(MESH).localBounds[host!.table(BATCH).mesh[d.levelBatch[row * 8]!]! * 6]!).sort()).toEqual([1, 3, 3]);
   });
 
   it("draws a slot with the material its model's import settings map it to, and with the surface's own where a path gives none (H2)", async () => {
