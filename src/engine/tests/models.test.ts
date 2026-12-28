@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Assets } from "../index";
 import { defaultImportSettings, formatImportSettings, parseImportSettings } from "../scene/importSettings";
 import { colorHex, defaultMaterialSettings, formatMaterial, parseMaterial } from "../scene/material";
@@ -62,6 +62,17 @@ describe("model assets (ADR 0044)", () => {
     expect(meshesIfLoaded("asset:models/missing.obj")).toEqual([]);
     expect(meshesIfLoaded("builtin:sphere")?.[0].name).toBe("sphere");
     expect(meshesIfLoaded("builtin:teapot")).toEqual([]);
+  });
+
+  it("answers a reference the same list while its model is the same, one mesh of it and an empty answer too (H9)", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    await loadMeshes("asset:models/robot.fbx");
+    for (const ref of ["asset:models/robot.fbx", "asset:models/robot.fbx#Head", "asset:models/robot.fbx#Head#model", "asset:models/robot.fbx#Nope", "asset:models/none.fbx", "builtin:nope", ""]) {
+      const list = meshesIfLoaded(ref);
+      expect(list, ref).not.toBeNull();
+      expect(meshesIfLoaded(ref), ref).toBe(list);
+    }
+    expect(meshesIfLoaded("asset:models/robot.fbx#Head")).toHaveLength(1);
   });
 
   it("keeps an FBX material's emissive factor when it converts it to the default lit material", async () => {

@@ -478,11 +478,11 @@ describe("a World's crowds on the core frame (task D8c′)", () => {
     expect(frames.view).toBeNull();
   });
 
-  it("allocates nothing in a steady frame", async () => {
+  it.each([WALKER, `${WALKER}#Walker`])("allocates nothing in a steady frame (%s: H9)", async (model) => {
     const world = World.require();
     camera();
     const s = await start(world);
-    crowd(world, [1, 2, 3, 4]);
+    crowd(world, [1, 2, 3, 4], 0, archetype({ model }));
     await until(s, world);
     const steady = (): void => {
       world.advanceClock(1 / 60);
@@ -490,7 +490,7 @@ describe("a World's crowds on the core frame (task D8c′)", () => {
       s.render(world);
     };
     for (let i = 0; i < 200; i++) steady();
-    expect(await steadyAllocations(/crowdRows|crowds[\\/]agents/, steady, { tries: 40 })).toEqual([]);
+    expect(await steadyAllocations(/crowdRows|crowds[\\/]agents|scene[\\/]models/, steady, { tries: 40 })).toEqual([]);
     expect(drawnAgents()).toHaveLength(4);
   }, 120_000);
 
