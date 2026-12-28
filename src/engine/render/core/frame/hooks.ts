@@ -23,6 +23,10 @@
  * 4. `execute_frame` on the surface's present surface (`CoreHost.executeFrame`);
  * 5. the frame stats' `frame`, with `execute_frame`'s status, into `Graphics.frameStats`.
  *
+ * **A built-in drawer's core half** (`registerBuiltinDrawer`; CM3 seam S0i) is a slot by drawer key, resolved with the
+ * others while the surface starts and read by the render host's `makeBuiltin` (`CoreRenderHost.ts`): the feature its
+ * factory makes runs where the plugin's feature runs it (the render features' `sync`), not in the list above.
+ *
  * Outside the frame: the presenter hears of its present surface's size (`configured`, after the attach and at every
  * resize) and its release; the warm-up wait answers the surface's readiness questions; the draws answer
  * `diagnostics().draws`; every part's `dispose` runs when the surface is disposed. A part's throw is said once on the
@@ -33,6 +37,7 @@ import type { LoadPhase } from "../../../core/loadProgress";
 import type { ProjectSettings } from "../../../core/settings";
 import type { World } from "../../../core/World";
 import type { WarmContent } from "../../../scene/warmUp";
+import type { BuiltinFeatureKey, BuiltinFeatures, RenderFeature } from "../../feature/host";
 import type { MutableFrameStats } from "../../frameStats";
 import type { PixelGrid, RenderDraw } from "../../RenderSurface";
 import type { CoreHost, FrameCapacities, FrameInputs, PlanResult } from "../CoreHost";
@@ -162,6 +167,21 @@ export interface DrawsPart extends CoreFramePart {
 /** The draws' factory. */
 export type DrawsFactory = (context: CoreFrameContext) => DrawsPart;
 
+// --- Built-in drawers' core halves: tasks D14 (skinning) and D17a (terrain) ------------------------------------------
+
+/**
+ * The core half of one built-in drawer (CM3 seam S0i; `feature/host.ts`'s `BuiltinFeatures`): what
+ * `RenderHost.makeBuiltin(key, options)` answers on the core frame for a key that has one. It is given the surface's
+ * context and the options the plugin's feature handed `makeBuiltin` (the skinning drawer's `feature`, the terrain's
+ * `geometry`), and returns the feature the plugin runs: its `sync` writes the drawer's rows through the context's host.
+ * Empty slot (a key with no entry): the drawer is routed as before, to the "cannot draw yet" table while its row is
+ * there (`CoreRenderHost.ts`, `missingDrawer`: the named line once) and silent once the row has left.
+ */
+export type BuiltinDrawerFactory<K extends BuiltinFeatureKey = BuiltinFeatureKey> = (context: CoreFrameContext, options: BuiltinFeatures[K]) => RenderFeature;
+
+/** Every drawer's source by its key, as a surface reads them when it starts. */
+export type BuiltinDrawerSources = { readonly [K in BuiltinFeatureKey]?: HookSource<BuiltinDrawerFactory<K>> };
+
 // --- The slots ------------------------------------------------------------------------------------------------------
 
 /** Every slot as a surface reads it when it starts ({@link coreFrameHooks}). */
@@ -172,9 +192,12 @@ export interface CoreFrameHooks {
   readonly frameStats: HookSource<FrameStatsFactory> | null;
   readonly warmWait: HookSource<WarmWaitFactory> | null;
   readonly draws: HookSource<DrawsFactory> | null;
+  /** The built-in drawers' core halves, by drawer key; a key that is not here has none. */
+  readonly builtinDrawers: BuiltinDrawerSources;
 }
 
 const rowWriters: HookSource<RowWriterFactory>[] = [];
+const builtinDrawers = new Map<BuiltinFeatureKey, HookSource<BuiltinDrawerFactory>>();
 const single: { presenter: HookSource<PresenterFactory> | null; frameStats: HookSource<FrameStatsFactory> | null; warmWait: HookSource<WarmWaitFactory> | null; draws: HookSource<DrawsFactory> | null } = {
   presenter: null,
   frameStats: null,
@@ -220,8 +243,22 @@ export function registerDraws(source: HookSource<DrawsFactory>): () => void {
   return fill("draws", source);
 }
 
+/**
+ * Gives the built-in drawer `key` its core half (D14: `skinning`; D17a: `terrain`): `makeBuiltin(key, …)` on a surface
+ * started after this answers the feature `source`'s factory makes, in place of the "cannot draw yet" line. One half a
+ * key: throws when the key has one (a second task naming the same drawer is a wiring mistake). Returns the call that
+ * takes it out again.
+ */
+export function registerBuiltinDrawer<K extends BuiltinFeatureKey>(key: K, source: HookSource<BuiltinDrawerFactory<K>>): () => void {
+  if (builtinDrawers.has(key)) throw new Error(`[myco] the core frame's built-in drawer "${key}" has its core half already: one part fills it (hooks.ts).`);
+  builtinDrawers.set(key, source as HookSource<BuiltinDrawerFactory>);
+  return () => {
+    if (builtinDrawers.get(key) === source) builtinDrawers.delete(key);
+  };
+}
+
 /** The slots as they are now: what a surface starting now resolves. A surface that started keeps what it resolved. */
 export function coreFrameHooks(): CoreFrameHooks {
-  return { rowWriters: [...rowWriters], ...single };
+  return { rowWriters: [...rowWriters], ...single, builtinDrawers: Object.fromEntries(builtinDrawers) as BuiltinDrawerSources };
 }
 

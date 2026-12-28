@@ -4,11 +4,13 @@
 // that gives no adapter.
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { World } from "../../../core/World";
+import { defineRenderFeature } from "../../feature/host";
 import { Graphics } from "../../Graphics";
+import { _registerRenderFeature } from "../../renderFeatures";
 import { STATUS_DEVICE, STATUS_NOT_READY, STATUS_OK } from "../abi";
 import { CoreHost } from "../CoreHost";
 import { CoreSurface } from "./CoreSurface";
-import { registerDraws, registerFrameStats, registerPresenter, registerRowWriter, registerWarmWait, type RowWriter } from "./hooks";
+import { registerBuiltinDrawer, registerDraws, registerFrameStats, registerPresenter, registerRowWriter, registerWarmWait, type RowWriter } from "./hooks";
 
 /** The console's line for a surface that waits for the core (the coordinator's browser spec matches on it). */
 const WAITS = "[myco] Graphics.renderCore.frame is on, and another World's surface has the render core: a page has one core frame, so this World waits for it and starts when that surface is disposed.";
@@ -224,6 +226,67 @@ describe("the core frame's surface (seam T12)", () => {
     await s.activationReadiness(world, 0);
     await s.settingsReadiness(world, 0);
     expect(asked).toEqual(["warmUp", "loadReadiness", "activationReadiness", "settingsReadiness"]);
+  });
+
+  it("gives a built-in drawer its registered core half, with the surface's context and the feature's options, and leaves the other drawers' lines as they were (seam S0i)", async () => {
+    const log: string[] = [];
+    const options = { geometry: {} as never, grass: {} as never, feature: () => ({ sync() {}, dispose() {} }) };
+    const world = new World();
+    world.name = "level";
+    removers.push(
+      // as D17a's line would: the half's module imported on demand
+      registerBuiltinDrawer("terrain", async () => (context, given) => {
+        log.push(`made:${context.host instanceof CoreHost}:${context.settings === world.settings}:${given === options}`);
+        return { sync: (w) => log.push(`terrain.sync:${w.name}`), dispose: () => log.push("terrain.dispose") };
+      }),
+      // a plugin's feature that builds two drawers: one with a core half, one without
+      _registerRenderFeature({
+        spec: { name: "s0i.drawers", phase: "content", types: [], lazy: false },
+        builtins: ["terrain", "skinning"],
+        load: async () =>
+          defineRenderFeature((host) => {
+            const terrain = host.makeBuiltin("terrain", options);
+            const skinning = host.makeBuiltin("skinning", { feature: () => ({ sync() {}, dispose() {} }) });
+            return {
+              sync: (w, ctx) => (terrain.sync(w, ctx), skinning.sync(w, ctx)),
+              dispose: () => (terrain.dispose(), skinning.dispose()),
+            };
+          }),
+      }),
+    );
+    const s = surface(world);
+    expect(await s.started).toBe(true);
+    s.sync(world);
+    s.sync(world);
+    expect(log).toEqual(["made:true:true:true", "terrain.sync:level", "terrain.sync:level"]);
+    // the drawer with no half is said once, by its own line; the one with a half is not said at all
+    const lines = warn.mock.calls.map((c) => String(c[0])).filter((line) => line.includes("does not draw"));
+    expect(lines).toEqual(["[myco] the core frame does not draw skinned meshes yet (task D14); drawn without it."]);
+    s.dispose();
+    expect(log.at(-1)).toBe("terrain.dispose");
+    // one half a key
+    expect(() => registerBuiltinDrawer("terrain", () => () => ({ sync() {}, dispose() {} }))).toThrow(/"terrain" has its core half already/);
+  });
+
+  it("routes a drawer whose half's module throws as one with no half, saying the throw once (seam S0i)", async () => {
+    removers.push(
+      registerBuiltinDrawer("terrain", () => {
+        throw new Error("no such module");
+      }),
+      _registerRenderFeature({
+        spec: { name: "s0i.broken", phase: "content", types: [], lazy: false },
+        builtins: ["terrain"],
+        load: async () => defineRenderFeature((host) => host.makeBuiltin("terrain", { geometry: {} as never, grass: {} as never, feature: () => ({ sync() {}, dispose() {} }) })),
+      }),
+    );
+    const world = new World();
+    const s = surface(world);
+    expect(await s.started).toBe(true);
+    s.sync(world);
+    s.sync(world);
+    expect(error).toHaveBeenCalledTimes(1);
+    const lines = warn.mock.calls.map((c) => String(c[0])).filter((line) => line.includes("does not draw"));
+    expect(lines).toEqual(["[myco] the core frame does not draw terrain yet (task D17a); drawn without it."]);
   });
 
   it("refuses a second registration of a one-part slot", () => {
