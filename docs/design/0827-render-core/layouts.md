@@ -3169,9 +3169,9 @@ it takes as a lost device rather than something to patch around).
 - **The surface** (`frame/CoreSurface.ts`) warns once a death, with the panic's text or what was thrown; lets go of
   the parts, the features, the render host and the host; destroys the device and waits for the owner's replacement;
   then makes the core, the features and the parts again as at its start. Every row writer is new and the tables are
-  empty, so **the World is drawn again from its rows**: the game sees a few frames not drawn (six on the null device,
-  plus the device's replacement on a GPU) and, on a GPU, `Graphics.deviceState` going `"lost"` then `"ready"` with a
-  failure counted, as for any lost device. No frame throws at the game. What the surface said it cannot draw is not
+  empty, so **the World is drawn again from its rows**: the game sees a few frames not drawn (the restart's steps each
+  wait for a task of the page: six frames in the null device's test; on a GPU, as long as the device's replacement)
+  and, on a GPU, `Graphics.deviceState` going `"lost"` then `"ready"` with a failure counted, as for any lost device. No frame throws at the game. What the surface said it cannot draw is not
   said again.
 - **Bounded.** Three restarts in a row at most; a restarted core that drew 600 frames (ten seconds at 60 Hz) counts no
   more. The fourth death in a row is said as an error, and the surface then draws nothing more and holds neither the

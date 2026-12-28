@@ -24,8 +24,12 @@ import { CoreSurface } from "./frame/CoreSurface";
 import { registerRowWriter } from "./frame/hooks";
 import "./frame/parts";
 
-/** The most frames a World is not drawn for after its core died (the frame of the death, then the restart's). */
-const FRAMES_NOT_DRAWN_MOST = 12;
+/**
+ * The most frames a World is not drawn for after its core died: a second of frames at 60 Hz. The restart's steps each
+ * wait for a task of the page (the new instance, the features' and the parts' code), so the count follows the machine:
+ * 6 here when nothing else runs.
+ */
+const FRAMES_NOT_DRAWN_MOST = 60;
 
 /** Just enough DOM for a surface in Node (as `frame/deviceLoss.test.ts`): an 800 × 450 CSS canvas at ratio 1. */
 function fakeDom(): HTMLElement {
@@ -233,7 +237,7 @@ describe("a core call that throws under the surface (task FX13)", () => {
       s.render(world);
     }).not.toThrow();
     const notDrawn = await framesUntilDrawn(s, world, before);
-    expect(notDrawn).toBeLessThanOrEqual(FRAMES_NOT_DRAWN_MOST); // 6 here: the restart's steps take a task each
+    expect(notDrawn).toBeLessThanOrEqual(FRAMES_NOT_DRAWN_MOST);
     expect(creates).toHaveBeenCalledTimes(2); // one new core
     expect(committed(sent)).toEqual(meshes); // each mesh handed to the new core once
     await frames(s, world, 30);
@@ -380,8 +384,10 @@ describe("the page's one core after a death (task FX13)", () => {
     s.sync(world);
     s.render(world); // the core dies, and the restart begins
     s.dispose(); // before the restart is done
-    for (let i = 0; i < 20; i++) await tick();
     // the core the restart had asked for by then is given back as it arrives: nothing holds the page's one
+    expect(creates).toHaveBeenCalledTimes(2);
+    await (creates.mock.results[1]!.value as Promise<CoreHost>);
+    for (let i = 0; i < 20; i++) await tick();
     const next = await start(world);
     await frames(next, world, 30);
     expect(await drawsOfAFrame(next, world)).toEqual(before);

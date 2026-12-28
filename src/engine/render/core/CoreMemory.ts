@@ -267,13 +267,16 @@ async function pageModule(): Promise<Raw> {
  * cannot give a second instance: the load rejects and says how to rebuild.
  */
 async function glueModule(device: CoreDevice, again: boolean): Promise<{ glue: Glue; raw: Raw }> {
-  let glue: Glue, source: URL | Uint8Array;
-  if (device === "null") ({ glue, source } = await nullModule());
-  else {
-    glue = await import("./wasm/myco_render.js");
-    source = await wasmModuleSource(new URL("./wasm/myco_render.wasm", import.meta.url));
+  if (!again) {
+    if (device === "null") {
+      const { glue, source } = await nullModule();
+      return { glue, raw: await glue.default({ module_or_path: source }) };
+    }
+    const glue = await import("./wasm/myco_render.js");
+    return { glue, raw: await glue.default({ module_or_path: await wasmModuleSource(new URL("./wasm/myco_render.wasm", import.meta.url)) }) };
   }
-  if (!again) return { glue, raw: await glue.default({ module_or_path: source }) };
+  // The glue kept the compiled module: nothing is fetched or compiled for the next instance.
+  const glue = device === "null" ? ((await import("./wasm/myco_render_null.js")) as unknown as Glue) : await import("./wasm/myco_render.js");
   const reset = (glue as { __wbg_reset_state?: () => void }).__wbg_reset_state;
   if (typeof reset !== "function") throw new Error("The render core's module instance is dead, and this build of its glue cannot make another (it has no __wbg_reset_state): run `npm run build:render`.");
   reset();
