@@ -126,7 +126,9 @@ rules! {
     AttachmentSampled => BadDescriptor, "a texture's layer and level is not both an attachment and bound in one pass";
 
     // Attachments.
+    NoAttachment => BadDescriptor, "a render pass has an attachment";
     AttachmentUsage => BadDescriptor, "an attachment's texture has the RENDER_ATTACHMENT usage";
+    AttachmentView => BadDescriptor, "an attachment's view shows one layer of one level of a 2D texture, every aspect of it";
     AttachmentFormat => BadDescriptor, "a colour attachment has a colour format and a depth attachment a depth format";
     AttachmentSize => BadDescriptor, "a pass's attachments have one size";
     AttachmentSamples => BadDescriptor, "a pass's attachments have one sample count";

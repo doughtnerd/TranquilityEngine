@@ -78,6 +78,10 @@ pub(crate) fn attachments(
         .all(|view| device.target_alive(view));
     must(live, Rule::DeadHandle)?;
     must(
+        !desc.color.is_empty() || desc.depth.is_some(),
+        Rule::NoAttachment,
+    )?;
+    must(
         desc.color.len() <= limits::MAX_COLOR_ATTACHMENTS,
         Rule::ColorTargets,
     )?;
@@ -93,7 +97,7 @@ pub(crate) fn attachments(
             continue;
         };
         must(target.attaches, Rule::AttachmentUsage)?;
-
+        must(target.renderable, Rule::AttachmentView)?;
         must(!is_depth(target.format), Rule::AttachmentFormat)?;
         must(
             *samples.get_or_insert(target.samples) == target.samples,
@@ -133,7 +137,7 @@ pub(crate) fn attachments(
         }
         if let Some(target) = device.target(depth.view) {
             must(target.attaches, Rule::AttachmentUsage)?;
-
+            must(target.renderable, Rule::AttachmentView)?;
             must(is_depth(target.format), Rule::AttachmentFormat)?;
             must(
                 samples.is_none_or(|samples| samples == target.samples),

@@ -2,8 +2,8 @@
 
 use render_device::{
     buffer_usage, shader_stage, texture_usage, BindingResource, ComputeCommand, DepthAttachment,
-    DepthLoad, Device, PassCommand, RenderPassDesc, TextureDesc, TextureFormat, TextureViewDesc,
-    TextureViewId,
+    DepthLoad, Device, PassCommand, RenderPassDesc, TextureAspect, TextureDesc, TextureDimension,
+    TextureFormat, TextureViewDesc, TextureViewDimension, TextureViewId,
 };
 use render_null::Rule;
 
@@ -33,6 +33,16 @@ fn depth_desc() -> TextureDesc<'static> {
 }
 
 #[test]
+fn a_pass_of_no_attachment_is_refused() {
+    let mut stage = Stage::new();
+    refused!(
+        stage.device,
+        Rule::NoAttachment,
+        stage.pass(&pass(&[]), &[])
+    );
+}
+
+#[test]
 fn an_attachment_without_render_attachment_is_refused() {
     let mut stage = Stage::new();
     let usage = texture_usage::TEXTURE_BINDING;
@@ -54,6 +64,64 @@ fn an_attachment_without_render_attachment_is_refused() {
         Rule::AttachmentUsage,
         stage.pass(&depth_of(depth, DepthLoad::Clear(1.0)), &[])
     );
+}
+
+#[test]
+fn an_attachment_of_several_levels_or_layers_of_a_volume_or_of_one_aspect_is_refused() {
+    let mut stage = Stage::new();
+    let chain = TextureDesc {
+        depth_or_layers: 2,
+        mip_levels: 2,
+        ..texture_desc()
+    };
+    let one = TextureViewDesc::layer_mip("view", 0, 0);
+    let volume = TextureDesc {
+        dimension: TextureDimension::D3,
+        depth_or_layers: 4,
+        ..texture_desc()
+    };
+    let both = TextureDesc {
+        format: TextureFormat::Depth24PlusStencil8,
+        ..texture_desc()
+    };
+    for (texture, view) in [
+        (
+            chain,
+            TextureViewDesc {
+                mip_count: 2,
+                ..one
+            },
+        ),
+        (
+            chain,
+            TextureViewDesc {
+                mip_count: 1,
+                ..TextureViewDesc::layers("view", 0, 2)
+            },
+        ),
+        (
+            volume,
+            TextureViewDesc {
+                dimension: TextureViewDimension::D3,
+                ..one
+            },
+        ),
+        (
+            both,
+            TextureViewDesc {
+                aspect: TextureAspect::DepthOnly,
+                ..one
+            },
+        ),
+    ] {
+        let texture = stage.device.texture_create(&texture).unwrap();
+        let view = stage.device.texture_view_create(texture, &view).unwrap();
+        refused!(
+            stage.device,
+            Rule::AttachmentView,
+            stage.pass(&pass(&[attach(view)]), &[])
+        );
+    }
 }
 
 #[test]
