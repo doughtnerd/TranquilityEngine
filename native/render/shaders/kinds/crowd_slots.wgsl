@@ -17,6 +17,11 @@ fn crowd_slots_fill(world: mat4x4f, local: CrowdLocal) {
     crowd_normal = normalize((world * vec4f(local.normal, 0.0)).xyz);
 }
 
+// The matrix of the vertex the slots are shown (`SlotFrame`'s contract; a graph's `mycoWorldMatrix`).
+fn kind_world() -> mat4x4f {
+    return crowd_world;
+}
+
 // First at `vertex.world`: the world position and normal by the agent's matrix, for the template's by the
 // bound instance's. The normal is the crowd's own: one that `vertex.position` changed is not kept.
 fn crowd_slots_world(vertex: ptr<function, VertexCtx>) {

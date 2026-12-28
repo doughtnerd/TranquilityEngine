@@ -60,7 +60,9 @@ fn mycoPixel(world: vec3f) -> vec2f {
 #endif
 }
 fn mycoWorldMatrix(instance: u32) -> mat4x4f {
-#if defined(TEMPLATE_CASTER) || defined(TEMPLATE_LOCAL_CASTER)
+#if defined(KIND_WORLD)
+  return kind_world();
+#elif defined(TEMPLATE_CASTER) || defined(TEMPLATE_LOCAL_CASTER)
   return worlds[instance];
 #else
   return instances[instance].world;
