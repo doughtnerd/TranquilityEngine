@@ -2982,12 +2982,16 @@ group, cluster or page the model has not, is refused.
 **The token** is the row's `data`. An instance whose model row's `data` is not the store's token for that row is
 not walked (hidden in its record, counted): a row whose records are not in, or a row freed and made again.
 
-**`cluster_state`'s words** (eleven): pools lost (below), pages in the pool, models whose records are in, the pool's
+**`cluster_state`'s words** (twelve, then the pages the last one counts): pools lost (below), pages in the pool, models whose records are in, the pool's
 bytes, the bytes its pages take, a number that steps whenever records or a page come in or leave; then the frame
 of the latest marks read back (0: none yet), the pages those marks drew and the pages they wanted (Streaming,
 below); then (FX12) the pool's limit in effect, in bytes, and the store's last refusal as its `Refusal` plus 1 (0:
 none yet; 7, `PoolFull`: the pool has no room until a page leaves; 8, `StagingFull`: handed again after the next
-frame). A caller with room for fewer words gets the first ones.
+frame); then (FX24, K28) how many pages `cluster_page` took are out all the same, because the device refused the write
+of their bytes in the frame's upload, and two words for each of them: its model's row (an index, not a handle) and its
+index in the model. A page is named until `cluster_page` takes it out or hands it again, or its model is forgotten.
+The host takes each out with the pages that rest on it and does not hand it again until every page is; a mesh whose
+root is among them draws plain. A caller with room for fewer words gets the first ones.
 
 **The pool's limit is the device's** (FX12, K3). The host sets it when the core is given a device, and each device
 after: the smaller of the device's `maxStorageBufferBindingSize` and `maxBufferSize` (the pool is one buffer, bound

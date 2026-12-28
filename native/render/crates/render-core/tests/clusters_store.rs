@@ -8,6 +8,10 @@ mod clusters_host;
 use clusters_host::{within, Model, COARSE_ERROR, PAGES, PAGE_BYTES};
 use render_core::clusters::layout::*;
 use render_core::clusters::store::*;
+use render_core::gpu::{self, GpuState, Label, PooledBuffer};
+use render_core::{Capacities, FrameContext};
+use render_device::{buffer_usage, Device};
+use render_null::NullDevice;
 
 fn page() -> Vec<u8> {
     vec![3u8; PAGE_BYTES]
@@ -271,6 +275,51 @@ fn a_page_larger_than_what_may_wait_is_taken_when_nothing_waits() {
     store.page(1, 0, &vec![1u8; STAGED_BYTES_MOST + 4]).expect("alone in the staging");
     assert!(store.resident(1, 0));
     assert_eq!(store.page(1, 1, &page()), Err(Refusal::StagingFull), "the next waits for a frame");
+}
+
+/// A frame's pool of `store`'s size, as the graph makes it.
+fn pool_buffer(gpu: &mut GpuState, device: &mut NullDevice, store: &Store) -> PooledBuffer {
+    let label = Label::new("clusters", "pool", "test");
+    let size = store.pool().expect("a pool").bytes;
+    let usage = buffer_usage::STORAGE | buffer_usage::COPY_DST;
+    gpu.context.buffer(device, label, size, usage).expect("a buffer")
+}
+
+/// The call that handed the page said it is in, so the host counts it until it is told (FX24, K28).
+#[test]
+fn a_page_whose_write_the_device_refuses_is_out_and_named_until_the_host_answers_for_it() {
+    let mut gpu = GpuState::default();
+    assert!(gpu::reserve(&mut gpu, &Capacities::default()).is_ok());
+    gpu::run(&mut gpu, &mut FrameContext::new(|| 0));
+    let mut device = NullDevice::new();
+    let mut store = store(4);
+    let block = Model::two_levels(1).block(&PAGES);
+    store.records(1, &block).expect("a model");
+    store.records(3, &block).expect("another");
+    let refused = |store: &Store| store.refused_pages().collect::<Vec<_>>();
+
+    // one page written, then two more handed and the buffer gone from under their write
+    store.page(3, 0, &page()).expect("the coarse page");
+    let buffer = pool_buffer(&mut gpu, &mut device, &store);
+    assert!(store.upload_pool(&mut device, buffer, None));
+    assert_eq!((store.pages_refused(), refused(&store)), (0, vec![]));
+    store.page(3, 1, &page()).expect("the fine page");
+    store.page(1, 0, &page()).expect("the other model's");
+    device.buffer_destroy(buffer.id);
+    assert!(!store.upload_pool(&mut device, buffer, None));
+    assert_eq!((store.pages_refused(), refused(&store)), (2, vec![(1, 0), (3, 1)]));
+    assert!(store.resident(3, 0) && !store.resident(3, 1) && !store.resident(1, 0));
+
+    // handed again it is in, and taken out it is out: either way it is answered for
+    store.page(3, 1, &page()).expect("handed again");
+    assert_eq!(refused(&store), [(1, 0)]);
+    assert!(!store.evict(1, 0), "it was out already");
+    assert_eq!((store.pages_refused(), refused(&store)), (0, vec![]));
+    // and so is one whose model is forgotten
+    assert!(!store.upload_pool(&mut device, buffer, None));
+    assert_eq!(refused(&store), [(3, 1)]);
+    assert!(store.release(3));
+    assert_eq!((store.pages_refused(), refused(&store)), (0, vec![]));
 }
 
 /// Marks as a readback answers them: `words` written at the start of the store's room.

@@ -40,8 +40,8 @@
  *   and `cluster_state` says which frame's marks they are up to. When that steps and a page was wanted, each page
  *   wanted by those marks is asked for: its dependencies first when one is out (pages load top-down: a page is in only
  *   while the coarser pages its groups were made into are), else itself, from memory or by a read ({@link FETCHES}
- *   reads travel at once at most, and no more than find room together with those on their way). A page that lands is handed to the port when the budget has room for it, or once
- *   room is made.
+ *   reads travel at once at most, and no more than find room together with those on their way). A page that lands is
+ *   handed to the port when the budget has room for it, or once room is made.
  * - *Room is made* by taking out the page drawn longest ago, the finest first among equals: never a root, a page a
  *   resident or travelling page depends on, a page the wanted page itself depends on, a page the latest marks drew, or
  *   one placed in the last {@link GRACE} frames (its `drawn` is not of a frame it was in yet). Where all that may go is
@@ -53,11 +53,14 @@
  * - *What may go is remembered* (that no page may, and how many bytes may in all) until a page comes in, leaves or
  *   travels, the marks step, or the grace of a page that only its grace kept in ends: a frame over its budget with
  *   nothing to take out looks at no page row, nor does a second page that finds no room under the same marks.
- * - *A read that fails* leaves its page out until every page is handed again.
- * - *A mesh whose roots can never all be in* (the read of one failed, or together they are more than the pool's limit)
- *   is given up once, by its name: it draws plain, its roots that are in leave the pool, and nothing of it is handed,
- *   read or walked again until every page is handed again. Where only other meshes' roots leave its own no room, they
- *   wait for one of those to go, and no page is taken out for them meanwhile.
+ * - *A read that fails* leaves its page out until every page is handed again. So does *a page the port took whose
+ *   write the device refused* in the frame after ({@link ClusterBytes.unwritten}): it is out of the core already, and
+ *   leaves here with the pages that rest on it.
+ * - *A mesh whose roots can never all be in* (the read of one failed, the device refused one, or together they are more
+ *   than the pool's limit) is given up once, by its name: it draws plain, its roots that are in leave the pool (with
+ *   what rests on them), and nothing of it is handed, read or walked again until every page is handed again.
+ *   Where only other meshes' roots leave its own no room, they wait for one of those to go, and no page is taken out
+ *   for them meanwhile.
  *
  * **A device replaced, a pool lost.** The core's pool goes with its device, and the core says when it found its
  * pages' bytes gone (`cluster_state`): either way every page is out and the roots, then the rest as above, are
@@ -87,6 +90,8 @@ export interface ClusterState {
   marks: number;
   /** The pages those marks wanted and found out of the pool. */
   wanted: number;
+  /** The pages {@link ClusterBytes.unwritten} has to name. */
+  unwritten: number;
 }
 
 /**
@@ -130,6 +135,12 @@ export interface ClusterBytes {
   forget(model: number): void;
   /** The core's state, into `out`. */
   state(out: ClusterState): void;
+  /**
+   * The pages that were taken ({@link PAGE_TAKEN}) and are out all the same, because the device refused the write of
+   * their bytes: as many as fit in `out`, two words each (the index of the model's row, the page's index). Returns how
+   * many. Each is named until it is taken out ({@link evict}) or handed again.
+   */
+  unwritten(out: Uint32Array): number;
   /** The core's words for its last refusal ("" when it refused nothing). */
   why(): string;
 }
@@ -160,8 +171,10 @@ const BINS_A_FRAME = 4096;
 
 const REFUSAL_BYTES = 256;
 /** `cluster_state`'s words (`render-wasm/src/exports/clusters.rs`): the ones read here, and how many are asked for. */
-const STATE_LOST = 0, STATE_MARKS = 6, STATE_WANTED = 8, STATE_REFUSAL = 10, STATE_WORDS = 11;
-/** `store::Refusal::NoMemory` and `StagingFull` (`render-core/src/clusters/store.rs`): the state's last word says a refusal plus 1. */
+const STATE_LOST = 0, STATE_MARKS = 6, STATE_WANTED = 8, STATE_REFUSAL = 10, STATE_UNWRITTEN = 11, STATE_WORDS = 12;
+/** The pages the device refused that are asked for at once: two words each, after {@link STATE_WORDS}. */
+const UNWRITTEN_AT_ONCE = 16;
+/** `store::Refusal::NoMemory` and `StagingFull` (`render-core/src/clusters/store.rs`): {@link STATE_REFUSAL} says a refusal plus 1. */
 const REFUSAL_NO_MEMORY = 4, REFUSAL_STAGING_FULL = 7;
 /**
  * The pool's limit on a device that names no limit (`store::POOL_BYTES_MOST`: `maxStorageBufferBindingSize`'s default
@@ -175,6 +188,8 @@ const decoder = new TextDecoder();
 export class CoreClusterBytes implements ClusterBytes {
   private readonly asked = new Uint8Array(REFUSAL_BYTES);
   private readonly words = new Uint8Array(STATE_WORDS * 4);
+  /** {@link words} with room for {@link UNWRITTEN_AT_ONCE} pages after them. */
+  private readonly wordsAndPages = new Uint8Array((STATE_WORDS + 2 * UNWRITTEN_AT_ONCE) * 4);
   private view: DataView | null = null;
 
   constructor(private readonly host: CoreHost) {}
@@ -226,7 +241,7 @@ export class CoreClusterBytes implements ClusterBytes {
   }
 
   state(out: ClusterState): void {
-    out.lost = out.marks = out.wanted = 0;
+    out.lost = out.marks = out.wanted = out.unwritten = 0;
     const call = this.calls().cluster_state;
     if (call === undefined) return;
     const at = this.stateAt();
@@ -239,16 +254,26 @@ export class CoreClusterBytes implements ClusterBytes {
     out.lost = view.getUint32(at + STATE_LOST * 4, true);
     out.marks = view.getUint32(at + STATE_MARKS * 4, true);
     out.wanted = view.getUint32(at + STATE_WANTED * 4, true);
+    out.unwritten = view.getUint32(at + STATE_UNWRITTEN * 4, true);
   }
 
-  /** `cluster_state`'s words as the core says them now: their address ({@link view} reads them), 0 when there was no room to be answered in. */
-  private stateAt(): number {
+  unwritten(out: Uint32Array): number {
+    const at = this.stateAt(this.wordsAndPages);
+    if (at === 0) return 0;
+    const view = this.view!;
+    const count = Math.min(view.getUint32(at + STATE_UNWRITTEN * 4, true), UNWRITTEN_AT_ONCE, out.length >> 1);
+    for (let k = 0; k < 2 * count; k++) out[k] = view.getUint32(at + (STATE_WORDS + k) * 4, true);
+    return count;
+  }
+
+  /** `cluster_state`'s words as the core says them now, as many as `words` holds: their address ({@link view} reads them), 0 when there was no room to be answered in. */
+  private stateAt(words = this.words): number {
     const call = this.calls().cluster_state;
     if (call === undefined) return 0;
     // (the words handed over are zeros: a build of the module that says fewer words leaves the rest 0)
-    const at = this.staged(this.words);
+    const at = this.staged(words);
     if (at === 0) return 0;
-    call(at, STATE_WORDS * 4);
+    call(at, words.byteLength);
     const buffer = this.host.buffer();
     if (this.view === null || this.view.buffer !== buffer) this.view = new DataView(buffer);
     return at;
@@ -285,7 +310,7 @@ export class CoreClusterBytes implements ClusterBytes {
 /** Bytes as whole megabytes, for a warning. */
 const megabytes = (bytes: number): number => Math.round(bytes / (1024 * 1024));
 
-/** A page's place: out, its read travelling, in the core, or out because its read failed. */
+/** A page's place: out, its read travelling, in the core, or out because its read failed or the device refused its write. */
 const ABSENT = 0, LOADING = 1, RESIDENT = 2, FAILED = 3;
 /** A read slot: free, its read travelling, or landed and waiting for the next {@link ClusterRows.write}. */
 const SLOT_FREE = 0, SLOT_TRAVELLING = 1, SLOT_LANDED = 2;
@@ -379,7 +404,9 @@ export class ClusterRows {
   private freeUntil = 0;
   /** The core's marks the wanted pages were last asked for from. */
   private marks = 0;
-  private readonly state: ClusterState = { lost: 0, marks: 0, wanted: 0 };
+  private readonly state: ClusterState = { lost: 0, marks: 0, wanted: 0, unwritten: 0 };
+  /** What {@link ClusterBytes.unwritten} answers in. */
+  private readonly named = new Uint32Array(2 * UNWRITTEN_AT_ONCE);
   // The read slots, {@link FETCHES} of them: whose page each reads, its bytes once landed.
   private readonly slotHeld: (Held | null)[] = new Array<Held | null>(FETCHES).fill(null);
   private readonly slotPage = new Int32Array(FETCHES);
@@ -545,7 +572,7 @@ export class ClusterRows {
       this.attaches = attaches;
       this.lost = state.lost;
       this.again();
-    }
+    } else if (state.unwritten !== 0) this.drop();
     if (this.landedSlots !== 0) this.arrive();
     if (this.waiting.size !== 0) {
       for (const mesh of this.waiting) {
@@ -617,6 +644,47 @@ export class ClusterRows {
     this.refusedBytes = Infinity;
     this.versionNow++;
     this.changes++;
+  }
+
+  /**
+   * Takes out here what is out in the core: the pages the port took whose write the device refused, each with the
+   * pages that rest on it. None is handed again until every page is: a device refuses a write for what it is (its
+   * buffer is no more), not for want of room.
+   */
+  private drop(): void {
+    for (let count = this.bytes.unwritten(this.named); count !== 0; count = this.bytes.unwritten(this.named)) {
+      let dropped = false;
+      for (let k = 0; k < count; k++) {
+        const row = this.named[2 * k]!, i = this.named[2 * k + 1]!;
+        const held = this.all.find((one) => (one.model & HANDLE_INDEX_MASK) === row);
+        // (out already: it rested on one named before it)
+        if (held === undefined || held.state[i] === FAILED) continue;
+        dropped = true;
+        if (held.state[i] === RESIDENT) this.takeWith(held, i);
+        if (held.mesh.pages.level[i] === held.mesh.levels - 1) {
+          this.giveUp(held, `the device refused ${held.called}'s coarsest page: it draws as a plain mesh`);
+        } else {
+          held.state[i] = FAILED;
+          this.warn(`the device refused a page of ${held.called}: it draws its coarser clusters there`);
+        }
+      }
+      // (nothing here answers for what is left)
+      if (!dropped) return;
+    }
+  }
+
+  /** {@link take}s resident page `i`, after the resident pages that rest on it. */
+  private takeWith(held: Held, i: number): void {
+    const pages = held.mesh.pages;
+    for (let on = 0; on < pages.count && held.holders[i] !== 0; on++) {
+      if (held.state[on] !== RESIDENT) continue;
+      for (let k = pages.dependencyStart[on]!; k < pages.dependencyStart[on + 1]!; k++) {
+        if (pages.dependencies[k] !== i) continue;
+        this.takeWith(held, on);
+        break;
+      }
+    }
+    this.take(held, i);
   }
 
   /** Makes `held`'s model row and its page rows, none resident. False when a table had no room: nothing is kept. */
@@ -704,12 +772,16 @@ export class ClusterRows {
    */
   private giveUp(held: Held, why: string): void {
     const pages = held.mesh.pages, top = held.mesh.levels - 1;
+    let roots = 0;
     for (let i = 0; i < pages.count; i++) {
       if (pages.level[i] !== top) continue;
-      if (held.state[i] === RESIDENT) this.take(held, i);
+      roots++;
+      if (held.state[i] === RESIDENT) this.takeWith(held, i);
       else if (held.state[i] === LOADING) this.hold(held, i, -1);
       held.state[i] = FAILED;
     }
+    if (held.roots === 0) this.versionNow++;
+    held.roots = roots;
     this.waiting.delete(held.mesh);
     this.warn(why);
   }

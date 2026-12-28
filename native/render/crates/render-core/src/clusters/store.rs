@@ -23,6 +23,8 @@
 //!   upload: the buffer is not the one it last wrote. Every page whose bytes are not waiting is then out, and
 //!   [`Store::pools_lost`] counts it; the host hands its pages again. The records are words in memory and are
 //!   written to a new buffer whole ([`Store::upload`]).
+//! - **A page whose write the device refuses** is out at that upload, after the host was told it is in: it is
+//!   counted and named ([`Store::pages_refused`], [`Store::refused_pages`]) until the host has answered for it.
 //!
 //! - **The streaming marks** a frame's cuts wrote (two bits a group of the scene) come back a frame or more later
 //!   ([`Store::marks`]): the store, which knows each model's pages by group, keeps for each page the last frame it
@@ -225,6 +227,8 @@ struct Page {
     at: Span,
     /// Its bytes wait for the frame's upload.
     staged: bool,
+    /// It is out because the device refused the write of its bytes ([`Store::pages_refused`]).
+    refused: bool,
     /// The last frame whose marks had one of its groups wanted, and drawn ([`Store::marks`]); 0: never.
     wanted: u32,
     drawn: u32,
@@ -355,6 +359,7 @@ pub struct Store {
     last: Option<Refusal>,
     pools_lost: u32,
     pages_in: u32,
+    pages_refused: u32,
 }
 
 impl Default for Store {
@@ -380,6 +385,7 @@ impl Default for Store {
             last: None,
             pools_lost: 0,
             pages_in: 0,
+            pages_refused: 0,
         }
     }
 }
@@ -429,6 +435,22 @@ impl Store {
     /// The pages in the pool, those whose bytes wait for the frame among them.
     pub fn pages_in(&self) -> u32 {
         self.pages_in
+    }
+
+    /// How many pages are out because the device refused the write of their bytes ([`Store::upload_pool`]) and the host
+    /// has not answered for since: handed again ([`Store::page`]), taken out ([`Store::evict`]) or forgotten with
+    /// their model ([`Store::release`]).
+    pub fn pages_refused(&self) -> u32 {
+        self.pages_refused
+    }
+
+    /// Each page [`Store::pages_refused`] counts: its model's row and its index in the model.
+    pub fn refused_pages(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
+        let models: &[Entry] = if self.pages_refused == 0 { &[] } else { &self.entries };
+        models.iter().enumerate().flat_map(|(row, entry)| {
+            let refused = entry.pages.iter().enumerate().filter(|(_, page)| page.refused);
+            refused.map(move |(page, _)| (row, page))
+        })
     }
 
     /// The models whose records are in.
@@ -670,6 +692,7 @@ impl Store {
                 group_count: page[1],
                 at: Span::default(),
                 staged: false,
+                refused: false,
                 wanted: 0,
                 drawn: 0,
             });
@@ -840,13 +863,18 @@ impl Store {
         Ok(())
     }
 
-    /// Takes page `page` of model row `row` out of the pool. Whether it was in.
+    /// Takes page `page` of model row `row` out of the pool. Whether it was in. A page the device refused is out
+    /// already, and is no longer counted as such ([`Store::pages_refused`]).
     pub fn evict(&mut self, row: usize, page: usize) -> bool {
-        let Some(&Page { at, staged, .. }) =
-            self.entries.get(row).and_then(|entry| entry.pages.get(page))
+        let Some(entry) = self
+            .entries
+            .get_mut(row)
+            .and_then(|entry| entry.pages.get_mut(page))
         else {
             return false;
         };
+        let Page { at, staged, .. } = *entry;
+        self.pages_refused -= u32::from(core::mem::take(&mut entry.refused));
         if at.count == 0 {
             return false;
         }
@@ -943,8 +971,8 @@ impl Store {
     /// The frame's upload of the pool: `buffer` is the frame's pool ([`Store::pool`]'s name) and `from` the buffer
     /// the frame copied into it, when it grew. The pages whose bytes wait are written. When the buffer that held the
     /// pages is not the one last written (another device's, a new one), every page whose bytes do not wait is out
-    /// first. Before [`Store::upload`], which writes what this changes. False when the device refused a write (the
-    /// pages it refused are out).
+    /// first. Before [`Store::upload`], which writes what this changes. False when the device refused a write: the
+    /// pages it refused are out, and the host is told which ([`Store::refused_pages`]).
     pub fn upload_pool<D: Device>(
         &mut self,
         device: &mut D,
@@ -979,6 +1007,8 @@ impl Store {
             } else {
                 ok = false;
                 self.take_out(row, page);
+                self.entries[row].pages[page].refused = true;
+                self.pages_refused += 1;
             }
         }
         self.staged.clear();
