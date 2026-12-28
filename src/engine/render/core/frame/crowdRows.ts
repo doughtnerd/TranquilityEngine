@@ -169,6 +169,15 @@ export class CrowdRows {
     }
   }
 
+  /**
+   * The draws one list of a pass makes of this frame's crowds at most (after {@link prepare}; `listRoom.ts`): a bin for
+   * each level of detail of each archetype, drawn once a list. The core draws 1,024 over every view (`crowds/plan.rs`'
+   * `BINS_MOST`) and says what it left out past them.
+   */
+  get bins(): number {
+    return this.count === 0 ? 0 : this.table!.archetypes.length * MESH_SLOTS;
+  }
+
   /** Before `frame_begin`, after the World's other rows: this frame's agents, and room for the rows. */
   prepare(capacities: FrameCapacities, settings: FrameInputs): void {
     const table = this.table, frames = this.frames;

@@ -418,9 +418,10 @@ class WorldRows implements RowWriter {
     this.lod.prepare(capacities, settings);
     // What one list of a pass can hold (`listRoom.ts`): a copy of every drawable these rows hold (a static block's rows
     // and a proxy's are drawn as a renderer's are) and a second of each row that can crossfade; a draw for each submesh
-    // of each batch. The cameras' passes take it once each here, the shadow rows' lists in `lightRows.ts`.
+    // of each batch, and one for each bin of the crowds (which draw in the shadow rows' lists too). The cameras' passes
+    // take it once each here, the shadow rows' lists in `lightRows.ts`.
     room.instances = this.held + this.statics.drawablesHeld + this.proxies.drawablesHeld + this.fading;
-    room.draws = this.batchDraws;
+    room.draws = this.batchDraws + this.crowds.bins;
     this.views.prepare(world, capacities, settings, room.instances, room.draws);
     // (after the views': a cluster view's bins are draws of its camera's list that are no range, counted a camera)
     this.clusters.prepare(capacities, this.binSurfaces, this.views.cameraCount);

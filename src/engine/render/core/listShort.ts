@@ -12,8 +12,8 @@
  *   {@link CROWD_TEXT} plus the reason. These are fixed limits, or rows that name what is not there; no capacity.
  *
  * No layout revision carries these values: they are those modules' and this file's, held together by
- * `frame/coreDrawRoom.test.ts`, which has the core say the first three (`render-core`'s `tests/list_room.rs`,
- * `local_shadows_pass.rs` and `shadows_pass.rs` have it say the rest).
+ * `frame/coreDrawRoom.test.ts`, which has the core say the first three (`render-core`'s `tests/list_room.rs` and
+ * `local_shadows_pass.rs` have it say the rest).
  */
 import { STATUS_BAD_ARGUMENT } from "./abi";
 
