@@ -24,7 +24,7 @@ import { registerRowWriter } from "../frame/hooks";
 import "../frame/parts";
 import type { Gpu, GpuDeviceDescriptor } from "../gpu/webgpu";
 import { HANG_MIN_FRAMES, HANG_MS, workerClock, type WorkerClock } from "./pacing";
-import type { FromWorker, ToWorker, Upload } from "./protocol";
+import { WORKER_PROTOCOL, type FromWorker, type ToWorker, type Upload } from "./protocol";
 import { WorkerCore } from "./WorkerCore";
 import { WorkerSurface, type PageClock, type WorkerLike } from "./WorkerSurface";
 
@@ -1839,6 +1839,73 @@ describe("the core frame in a worker: the page half's module dies (task FX17, D1
     expect(await next.started).toBe(true);
     await untilDrawn(next, world);
     expect(saidOnce(warn, "has the page's render core module")).toBe(0);
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  /**
+   * A worker that says it is ready, presents and answers no frame: for a second surface beside the first, since the
+   * null build's one core, which a {@link FakeWorker} runs in this process, is the first's (each browser worker has its own).
+   */
+  function cannedWorker(): WorkerLike {
+    const answer = (message: FromWorker) => void setTimeout(() => worker.onmessage?.({ data: message }), 0);
+    const worker: WorkerLike = {
+      onmessage: null,
+      onerror: null,
+      onmessageerror: null,
+      postMessage: (message: ToWorker) => {
+        if (message.type === "start") answer({ type: "ready", protocol: WORKER_PROTOCOL });
+        if (message.type === "canvas") answer({ type: "presenting" });
+        if (message.type === "dispose") answer({ type: "disposed" });
+      },
+      terminate: () => {},
+    };
+    return worker;
+  }
+
+  it("keeps the page module from a second surface that waits for it: the first draws again, and the second starts when the first is disposed (D13, D23, D27)", async () => {
+    const world = World.require();
+    scene();
+    const gpu = standInGpu();
+    const worker = new FakeWorker(null, workerClock(), gpu.gpu);
+    const s = surface(world, worker);
+    const clock = page;
+    expect(await s.started).toBe(true);
+    await untilDrawn(s, world);
+    const waiting = surface(world, cannedWorker);
+    page = clock; // the frames below are the first's
+    let started: boolean | null = null;
+    void waiting.started.then((ok) => (started = ok));
+    await settle();
+    await settle();
+    const waits = () => saidOnce(warn, "has the page's render core module");
+    expect([started, waits()]).toEqual([null, 1]);
+
+    const drawn = pacing(s).frames;
+    trapping = 1;
+    quickFrames(s, world, 1);
+    await settle();
+    await frames(s, world, 10);
+    expect(deaths()).toHaveLength(1);
+    expect(pacing(s).frames).toBeGreaterThan(drawn + 5); // the first half took its own place again
+    expect(pacing(s)).toMatchObject({ views: 2, instances: 6, status: STATUS_OK });
+    expect([started, waits()]).toEqual([null, 1]);
+
+    // The one that waits is not the main surface: the loss of the one that draws is read.
+    const release = gpu.hold();
+    gpu.devices.at(-1)!.lose("driver reset");
+    await settle();
+    expect(Graphics.deviceState).toBe("lost");
+    release();
+    await settle();
+    expect(Graphics.deviceState).toBe("ready");
+    await frames(s, world, 3);
+    expect(started).toBeNull();
+
+    s.dispose();
+    await settle();
+    await settle();
+    expect(started).toBe(true);
+    expect(waits()).toBe(1);
     expect(error).not.toHaveBeenCalled();
   });
 

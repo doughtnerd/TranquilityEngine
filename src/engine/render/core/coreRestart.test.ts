@@ -612,6 +612,43 @@ describe("an attach to the GPU device that never settles (task FX17, D14)", () =
     expect(error).not.toHaveBeenCalled();
   }, 120_000);
 
+  it("an attach that answers after the limit gave it up changes nothing: the core made in its place draws on (D27)", async () => {
+    const world = World.require();
+    scene();
+    let land!: (status: number) => void;
+    nextAttach(() => {
+      attaches++;
+      return new Promise((resolve) => (land = resolve));
+    });
+    const present = vi.spyOn(CoreHost.prototype, "presentAttach");
+    await withIntervals(async (advance) => {
+      const s = surface(world, "gpu");
+      let started: boolean | null = null;
+      void s.started.then((ok) => (started = ok));
+      for (let i = 0; i < 200 && attaches === 0; i++) await tick();
+      await advance(ATTACH_LIMIT_MS);
+      for (let i = 0; i < 200 && started === null; i++) await tick();
+      expect(started).toBe(true);
+      await frames(s, world, 30);
+      const before = await drawsOfAFrame(s, world);
+      expect(before.some((d) => d.pass === "colour" && d.indexed)).toBe(true);
+      const count = () => [attaches, creates.mock.calls.length, devices.length, present.mock.calls.length, said().length];
+      const counts = count();
+
+      land(0); // the first instance's own device, long after its core was given up
+      for (let i = 0; i < 20; i++) await tick();
+      await frames(s, world, 10);
+      expect(await drawsOfAFrame(s, world)).toEqual(before);
+      expect(count()).toEqual(counts);
+      expect(Graphics.deviceState).toBe("ready");
+      await advance(2 * ATTACH_LIMIT_MS); // nor does a look at either attach go on
+      await frames(s, world, 10);
+      expect(count()).toEqual(counts);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+    expect(error).not.toHaveBeenCalled();
+  }, 120_000);
+
   it("ends at once when the surface is disposed, and leaves the core to the next surface", async () => {
     const world = World.require();
     scene();

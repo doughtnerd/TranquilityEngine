@@ -646,15 +646,46 @@ describe("a core call that throws or traps in the worker (task FX13)", () => {
     return { said, gpu, attach };
   }
 
-  it("says failed when the attach to the device ends with the core's death (task FX17, D14)", async () => {
-    // `CoreHost.attachDevice` as it ends an attach that never settles: the instance given up, and its death thrown
-    const { said } = await startedWith([
-      (host) => {
-        host.memory.giveUp("its attach to the GPU device did not end within 10 s");
-        return Promise.reject(host.memory.death);
-      },
-    ]);
-    expect(said).toEqual([{ type: "failed", stage: "start", reason: "the render core threw or trapped (its attach to the GPU device did not end within 10 s): its module instance is dead" }]);
+  it("says failed when the module never answers the attach to the device, after ten seconds and no sooner; an answer after that changes nothing (task FX17, D14; FX20, D27)", async () => {
+    // The browser's build, whose attach is the one that answers later: the module's own export never settles, as when an
+    // exception left it in a later task. What ends the wait is the product's (`CoreHost.attachDevice`).
+    let land!: (status: number) => void;
+    let asked = 0;
+    const create = CoreHost.create.bind(CoreHost);
+    vi.spyOn(CoreHost, "create").mockImplementation(async (feeds, options) => {
+      const host = await create(feeds, options);
+      vi.spyOn(host.memory.call, "device_attach_web").mockImplementation((() => {
+        asked++;
+        return new Promise<number>((resolve) => (land = resolve));
+      }) as never);
+      return host;
+    });
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const gpu = standInGpu();
+      const said: FromWorker[] = [];
+      const core = new WorkerCore((m) => void said.push(m), new FakeWorkerClock(), gpu.gpu);
+      workers.push(core);
+      await core.handle({ type: "start", protocol: WORKER_PROTOCOL, device: "gpu" });
+      for (let i = 0; i < 50 && asked === 0; i++) await turns();
+      expect(asked).toBe(1);
+      await vi.advanceTimersByTimeAsync(9000);
+      await turns();
+      expect(said).toEqual([]);
+      await vi.advanceTimersByTimeAsync(1000);
+      await turns();
+      const failure = { type: "failed", stage: "start", reason: "the render core threw or trapped (its attach to the GPU device did not end within 10 s): its module instance is dead" };
+      expect(said).toEqual([failure]);
+      land(STATUS_OK);
+      await turns();
+      expect(said).toEqual([failure]);
+      expect(gpu.devices).toHaveLength(1); // and no device is asked for again
+    } finally {
+      vi.useRealTimers();
+    }
+    // the realm's one core is free
+    const next = await create([], { device: "gpu", wholeFrame: true });
+    next.dispose();
   });
 
   it("goes back to the device's owner for a device lost as the core was attached to it, in a bound of three (task FX17, D15)", async () => {
