@@ -105,10 +105,11 @@ on every row write (now once a core); an eye block kept values the core had refu
 
 | Id | Finding | Status |
 |---|---|---|
-| X9 | The eye's and a graph's value blocks are hand-declared at binding 9, so a plugin with values of its own is left off such a material: declare them through the registry's record (version 2). Needs `materialRows.ts` (values in `out.block` are refused there with a generic message and no wait), both golden tests on `Code::bringing`, `materialBlocks.ts` without its `subarray` a write, `coreWgsl.ts`' names, `layouts.md` §15 to 16; textures stay hand-declared (a user's code names them). About 1.5 human-days | open (after FX1: `materialRows.ts`) |
-| X10 | Still allocating per changed override in `materialRows.ts`: `layerValues`, `graphValues` | open (with X9) |
+| X9 | The eye's and a graph's value blocks are hand-declared at binding 9, so a plugin with values of its own is left off such a material: declare them through the registry's record (version 2). Needs `materialRows.ts` (values in `out.block` are refused there with a generic message and no wait), both golden tests on `Code::bringing`, `materialBlocks.ts` without its `subarray` a write, `coreWgsl.ts`' names, `layouts.md` §15 to 16; textures stay hand-declared (a user's code names them). About 1.5 human-days | merged (FX15): reproduced (a plugin with values was left off a graph and an eye). Both register their values through the record's version 2; binding 9 holds one block, the shader's values from byte 0 and the plugin's from byte 1,024 down. A plugin is still left off, by name, where the material's own values reach its bytes, the material has a texture in its slot, or its shader's text declares a binding by hand; with no buffer left the row waits and that is said once by path |
+| X10 | Still allocating per changed override in `materialRows.ts`: `layerValues`, `graphValues` | merged (FX15), wider than the two functions named (settings copies, hex parsing, boxed colour numbers): 686 to 12,620 bytes a changed frame before, under the sampler's 32 now, in eight cases (`materialRows.allocation.test.ts`: all eight fail on the sources before). Left: a plugin left off a material still builds its message (about 300 bytes) at each rewrite |
 | X11 | No fixture has a graph with a normal map, so X8b's picture is unchecked (and needs tangents from a World: D8b″) | open (a fixture change after D8b″) |
 | X12 | A graph's world-space vertex nodes on a crowd read the instance's world matrix directly (`mycoWorldMatrix` in `shaderGraph/coreWgsl.ts`), so what they hand on is the model's, not the agent's (FX1b's report; the slots' own `vertex.pos_world`, `vertex.normal`, `vertex.prev_world` are right) | merged (FX1c): the composer defines `KIND_WORLD` where a kind has a slot frame; `mycoWorldMatrix` returns the kind's matrix under it. A mesh's text gains two empty lines where its graph reads the world matrix in the vertex stage, nothing else. Limit: a plugin's own text that reads `instances[vertex.instance]` still gets the bound instance's matrix. The clusters need a slot frame to get it (FX12) |
+| X13 | A project's own WGSL reads `uniforms.<Name>`, which the compiler rewrites as text (`shaderGraph/coreWgsl.ts` 143 to 145): a function with a parameter or local called `uniforms` (or `plugin`) that reads a member is rewritten too: refused by naga where no such property exists, and reading the material's property instead where one does (was so before FX15 for `uniforms`; `layouts.md` §15 states the limit) | open, low: refuse such a text by name at registration |
 
 **FX1b merged (`Merge FX1b`; R132 as amended, for crowds):** `without_vertex_code` is gone; `Hooks::around_vertex_code`
 puts a kind's own statements first at `vertex.world` and `previousPosition` and last at `vertex.end`, whatever the
@@ -116,6 +117,11 @@ owners' layers, with no template edited (the clusters use it next: K-b, FX12); a
 views and casters; the casters carry `own0`/`own1` to the fragment code. Its test fails on the sources before.
 Cargo 1,400 passed, null device 53, core folder 768 of 769 (a sampled test's 5 s limit under load: T-f's class, all
 14 such tests of the core folder now have their siblings' limit), node 407, `tsc` clean.
+
+**FX15 merged (`Merge FX15`, about 2 human-days):** cargo 1,551 passed, core and shader-graph folders 808 of 808,
+node 407, `tsc` clean. Goldens moved: the 12 `graphPlacement/*.wgsl` and `eye.txt` (the struct and the binding-9
+lines went; reads are `plugin.myco_graph.*` and `plugin.eye.*`), `hair.txt` and `skin.txt` (an empty values line);
+a graph's shader id changes (the hash includes its values).
 
 ## Host rows, handles, lifetimes (H)
 
