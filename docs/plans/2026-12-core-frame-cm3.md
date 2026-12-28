@@ -309,6 +309,16 @@ smoke spec with a case a kind, on the page and in the worker; both browser proje
   builds it for crowds). **No warning is owed meanwhile:** the shadow is drawn, by geometry within the LOD
   levels' error of the surface. The `clusters` cannot-draw row is gone with D8b″'s merge; `virtualShadows` names
   the design's page raster (D8b‴, stage d3), which is where virtual maps are first drawn.
+- **R134 to R140. Wave 3's rulings (2026-12-28, the answers to the survey's questions C1 to C8, each by the
+  design's goals and Unreal's practice).** **R134:** R132 stays through wave 3: a material's displacement does not
+  move a crowd's or a cluster's vertex (their culling boxes and kept shadows would have to allow for it); a gap
+  recorded for CM4. **R135:** F25 culls no casters: the CPU's caster lists are exact and the kept layers need them
+  exact. **R136:** terrain chooses its patches a cascade, by the shadow's texel (R113 holds: one map a scene).
+  **R137:** a kept shadow layer whose clusters' or terrain's pages are still arriving is redrawn until the pages
+  it wanted were all present once, then kept. **R138:** skinned meshes keep a previous position (motion vectors
+  are not traded for memory). **R139:** an occlusion answer a frame late is accepted for plain meshes (no second
+  late pass). **R140:** shader registrations, host passes and cluster bytes in the worker are W12b's (the worker
+  draws what the page draws). Open until W12b's brief (C5): whether render features run in the worker in CM3.
 
 **Wave 1's grants in the coordinator's files (R96), by name:** **C20:** `graph/names.rs` (the local map sizes and
 formats and their tests) and `local_shadows.rs`; nothing in `colour.rs` (no local map is read there until CM4);
@@ -442,7 +452,8 @@ review; day figures are estimates):*
 compute skinning, morphs, impostors, their lit draws). D17a. D22 (Sonnet lead). W12b.
 **The survey of its files and seams (2026-12-28):** `2026-12-core-frame-cm3-wave3-survey.md`: a seam task first
 (S0i), then the vertex seam with F25, W12b's first part and D22, then D14, D8b4 and D17a; R131 last and alone.
-Its briefs are written after step 2's GPU batch.
+Its briefs: `2026-12-core-frame-cm3-wave3-briefs.md` (S0i's written after the GPU batch's first pass, the rest
+when S0i merges).
 
 **Wave 4, the exit.** F12; F11's two rows; the comparison kind by kind; the review's fixes; the exit entry; the merge.
 
