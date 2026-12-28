@@ -30,6 +30,61 @@ fn sampler(device: &mut NullDevice) -> SamplerId {
 }
 
 #[test]
+fn a_group_the_device_refuses_and_no_pass_names_is_said_by_its_label_once() {
+    let mut device = NullDevice::new();
+    let layout = device
+        .bind_group_layout_create(&BindGroupLayoutDesc {
+            label: "test/bind/layout",
+            entries: &[],
+        })
+        .unwrap();
+    let bound = BindEntry {
+        binding: 0,
+        resource: BindingResource::Sampler(sampler(&mut device)),
+        generation: 1,
+    };
+    let mut state = GpuState::default();
+    let mut frame = FrameContext::new(clock);
+    assert!(gpu::reserve(&mut state, &Capacities::default()).is_ok());
+    for _ in 0..3 {
+        gpu::run(&mut state, &mut frame);
+        // two refused in each frame, neither taken: an entry the layout does not have
+        for asset in ["one", "two"] {
+            let label = Label::new("test", "bind", asset);
+            assert!(state
+                .context
+                .bind_group(&mut device, label, layout, &[bound])
+                .is_err());
+        }
+    }
+    let says = |asset: &str| {
+        format!(
+            "the device refused the bind group test/bind/{asset}: {}",
+            render_null::Rule::GroupEntries.says()
+        )
+    };
+    let words = |place: u32| frame.results.refused(render_core::refused::TEXT + place);
+    assert_eq!(words(0), Some(says("one").as_str()));
+    assert_eq!(words(1), Some(says("two").as_str()));
+    assert_eq!(words(2), None, "each once, in three frames");
+}
+
+#[test]
+fn past_the_most_named_the_last_place_says_the_rest_is_not() {
+    use render_core::refused::{MOST, TEXT};
+    let mut frame = FrameContext::new(clock);
+    for key in 0..MOST as u32 + 40 {
+        frame.results.push_refused("test/pipeline/key", key, format_args!("key {key}"));
+    }
+    assert_eq!(frame.results.refused(TEXT + 62), Some("key 62"));
+    assert_eq!(
+        frame.results.refused(TEXT + 63),
+        Some("more was refused than the 63 named: the rest is not")
+    );
+    assert_eq!(frame.results.refused(TEXT + 64), None);
+}
+
+#[test]
 fn thousands_of_groups_each_answer_their_own_after_collects_and_refills() {
     let mut device = NullDevice::new();
     let layout = device

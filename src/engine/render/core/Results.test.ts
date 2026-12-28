@@ -33,6 +33,7 @@ import {
 } from "./abi";
 import { CoreHost } from "./CoreHost";
 import { MANY_LIGHTS_LANE } from "./counterLanes";
+import { nameMaterialRows } from "./errorWords";
 import { Results } from "./Results";
 import type { AssetReadyRecord, DeviceLostRecord, DeviceRestoredRecord, ReadbackRecord } from "./ResultRecords";
 
@@ -202,8 +203,13 @@ describe("Results.readErrors: what the host says of the error ring", () => {
   const BAD = STATUS_BAD_ARGUMENT, MEMORY = STATUS_MEMORY_REFUSED;
   /** What is warned when the ring holds `errors`: code, text id and argument each. */
   function said(...errors: readonly (readonly [code: number, text: number, arg: number])[]): string[] {
+    return saidWith(() => undefined, ...errors);
+  }
+  /** The same, of a core `setUp` has given what it needs. */
+  function saidWith(setUp: (r: ReturnType<typeof rig>) => void, ...errors: readonly (readonly [code: number, text: number, arg: number])[]): string[] {
     const r = rig();
     Object.assign(r.memory.call, { errors_ptr: r.memory.call.results_ptr, errors_ack: () => undefined });
+    setUp(r);
     const f = ERROR.fields, warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     for (const [code, text, arg] of errors) {
       r.push(ERROR, (at) => {
@@ -228,6 +234,34 @@ describe("Results.readErrors: what the host says of the error ring", () => {
     expect(lines[0]).toContain(`text ${0x636c0008}, argument 5`);
     expect(lines[1]).toContain(`text ${0x636c0009}, argument 7`);
     expect(lines[2]).toContain(`code ${STATUS_DEVICE}`);
+  });
+
+  it("says an error the core has words for in them: a refusal by its material's name, a cluster drop with its count (P11, P12, K16)", () => {
+    const words = new Map([
+      [0x72650000, "the pipeline colour/scene/main was not made: a rule"],
+      [0x72650001, "material row 7 is not drawn: the device refused the bind group gbuffer/material/scene: a rule"],
+      [0x72650002, "material row 8 casts no shadow: the device refused the bind group shadows/cutout/cascades: a rule"],
+      [0x636c0008, "clusters: hidden instances past the late queue of 4,096 a view"],
+    ]);
+    const text = (r: ReturnType<typeof rig>): void => {
+      nameMaterialRows(r.memory, (row) => (row === 7 ? 'material "assets/brick.mat"' : null));
+      Object.assign(r.memory.call, {
+        args_ptr: () => ARGS,
+        error_text: (id: number, at: number, room: number) => {
+          const bytes = new TextEncoder().encode(words.get(id) ?? "").slice(0, room);
+          new Uint8Array(r.data.buffer).set(bytes, at);
+          return bytes.length;
+        },
+      });
+    };
+    const lines = saidWith(text, [STATUS_DEVICE, 0x72650000, 99], [STATUS_DEVICE, 0x72650001, 7], [STATUS_DEVICE, 0x72650002, 8], [MEMORY, 0x636c0008, 42], [MEMORY, 9, 1]);
+    expect(lines).toEqual([
+      expect.stringMatching(/^\[myco\] the render core reported an error: the pipeline colour\/scene\/main was not made: a rule\. /),
+      expect.stringContaining('error: material "assets/brick.mat" is not drawn: the device refused the bind group gbuffer/material/scene: a rule. '),
+      expect.stringContaining("error: material row 8 casts no shadow: "), // a row no feed named
+      expect.stringContaining("clusters: hidden instances past the late queue of 4,096 a view: 42 were left out of the frame. "),
+      expect.stringContaining(`code ${MEMORY}, severity 1, text 9, argument 1`), // no words anywhere
+    ]);
   });
 
   it("says what the crowds left out by reason, and a skipped frame only of the record that says one", () => {

@@ -984,6 +984,10 @@ impl Device for NullDevice {
         self.epoch
     }
 
+    fn refusal(&self) -> Option<&'static str> {
+        self.refusals.last().map(|refusal| refusal.rule.says())
+    }
+
     fn poll(&mut self) {
         self.log.polls += 1;
         // The slots whose read-back arrives at this poll.

@@ -49,8 +49,9 @@ myco-simd = { path = "../common/simd" }
 # WebGL backend, no wgpu-core and no naga in the module; `wgsl` lets a shader module be made from WGSL text, which the
 # browser compiles.
 wgpu = { version = "31.0.1", default-features = false, features = ["webgpu", "wgsl"] }
-# Tests only (render-shader's: what the composer gives parses and validates): the same naga wgpu builds on, from the
-# same fork revision. Never in the module: wgpu's `webgpu` backend has no naga.
+# Tests only: render-shader's (what the composer gives parses and validates) and render-null's, which checks a shader
+# against its pipeline's layouts as WebGPU does, so the null build has it. The same naga wgpu builds on, from the same
+# fork revision. Never in the shipped module: wgpu's `webgpu` backend has no naga.
 naga = { version = "31.0.1", default-features = false, features = ["wgsl-in"] }
 # The boundary's glue for what only a browser can give; build.mjs checks wasm-bindgen-cli against this pin.
 wasm-bindgen = "=0.2.130"

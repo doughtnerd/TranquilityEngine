@@ -310,6 +310,8 @@ pub struct Results {
     errors: Ring,
     /// Errors reported since the core started, kept or lost (`Diagnostics.errors_reported`); wraps.
     errors_reported: u32,
+    /// What the device refused, in words, for the host to read by an error's `text_id` ([`crate::refused`]).
+    pub(crate) names: crate::refused::Names,
 }
 
 impl Default for Results {
@@ -327,6 +329,7 @@ impl Results {
             results: Ring::new(ring_bytes(config.result_ring_bytes, RESULT_RING_BYTES)),
             errors: Ring::new(ring_bytes(config.error_ring_bytes, ERROR_RING_BYTES)),
             errors_reported: 0,
+            names: Default::default(),
         }
     }
 

@@ -689,9 +689,12 @@ fn pack(
 }
 
 /// A material row's bit of `SceneState::material_maps` beside its maps: the row names a block or a texture of its
-/// own (layout revision 12's `values`, `textures`) that is not there, so it has no group and its draws are skipped
-/// and counted ([`follow_bindings`]) until it is.
+/// own (layout revision 12's `values`, `textures`) that is not there, or the device refused its group, so it has no
+/// group and its draws are skipped and counted ([`follow_bindings`]) until it is.
 const OWN_REFUSED: u8 = 1 << 7;
+
+/// What is said of a row the device refused the group of (`passes::say_material`).
+const NOT_DRAWN: &str = "is not drawn";
 
 /// The variant bits of `MATERIAL_TEXTURES`' maps that `maps` holds (bit `t`: texture `t`).
 fn map_bits(maps: u8) -> u16 {
@@ -1282,7 +1285,12 @@ fn bind_materials<D: Device>(state: &mut SceneState, frame: &mut CoreFrame<'_, D
                 state.material_groups[row] = group;
                 state.material_maps[row] = maps;
             }
-            Err(own::Short::Device) => state.material_groups[row] = BindGroupId::NULL,
+            Err(own::Short::Device) => {
+                // no group: its draws skipped and counted, and the row said on the error ring now
+                state.material_groups[row] = BindGroupId::NULL;
+                state.material_maps[row] |= OWN_REFUSED;
+                super::say_material(frame, keys::Pass::Gbuffer.name(), row as u32, NOT_DRAWN);
+            }
             Err(short) => {
                 // what the row names of its own is not there: no group, its draws skipped and counted, and the
                 // row named to the kinds at the next plan
@@ -1310,7 +1318,11 @@ fn bind_materials<D: Device>(state: &mut SceneState, frame: &mut CoreFrame<'_, D
                     state.own_refused = Some((row, short));
                     BindGroupId::NULL
                 }
-                // the row's own is short (said above, with the row) or the device refused
+                Err(own::Short::Device) => {
+                    super::say_material(frame, keys::Pass::Gbuffer.name(), row, NOT_DRAWN);
+                    BindGroupId::NULL
+                }
+                // the row's own is short (said above, with the row)
                 Err(_) => BindGroupId::NULL,
             };
             last = (row, textures, group);
@@ -1566,6 +1578,8 @@ pub(super) fn ready<D: Device>(
                 layout,
                 &entries[..1 + own],
             )
+            // left out: counted, and the group said by its label (`GpuContext::take_refused`)
+            .map_err(|_| frame.pipelines.skip())
             .ok()?;
     }
     Some(ready)

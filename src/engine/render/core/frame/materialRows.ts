@@ -179,6 +179,7 @@ import {
   type PluginColumns,
 } from "./materialResolvers";
 import { coreBuffers } from "../coreBuffers";
+import { nameMaterialRows } from "../errorWords";
 import { MaterialBlocks } from "./materialBlocks";
 import { materialTextures } from "./materialTextures";
 import { SettingsCopy, SLOT_PARTS, slotLayers, slotNumber, slotValue } from "./materialValues";
@@ -598,6 +599,16 @@ class MaterialRows implements RowWriter, MaterialRuns {
     this.shadersSeen = this.shaders.version;
     materialFeaturesFor(SURFACE_SOURCE, this.surfaceLaid);
     writers.set(context.host, this);
+    nameMaterialRows(context.host.memory, (row) => this.nameOf(row));
+  }
+
+  /** The material row `index` of the table was last written for, in words, for the core's errors (`errorWords.ts`); null for a row this writer has none of. */
+  private nameOf(index: number): string | null {
+    if (index === 0) return "the default material";
+    for (const [handle, row] of this.byHandle) {
+      if ((handle & HANDLE_INDEX_MASK) === index) return row.entry?.path ? `material "${normalizeAssetPath(row.entry.path)}"` : "a model's own material";
+    }
+    return null;
   }
 
   // --- The port (F3) ------------------------------------------------------------------------------------------------

@@ -153,6 +153,22 @@ impl Own {
     }
 }
 
+/// Says that the row `record` is cast with casts no shadow in `pass`, when the device refused its group (the calls
+/// since the caller's `GpuContext::leave_refused`); false when it refused nothing: the group waits for a texture, or
+/// names what is not there ([`Own::entries`]).
+pub(super) fn say_material<D: Device>(
+    frame: &mut CoreFrame<'_, D>,
+    pass: &str,
+    record: &DrawRecord,
+) -> bool {
+    let row = if record.own != 0 {
+        record.own
+    } else {
+        record.material
+    };
+    super::say_material(frame, pass, row, "casts no shadow")
+}
+
 /// The casters' tables of a frame whose casters stage published no list: no range, no row.
 pub(super) const NO_TABLES: CasterTables<'static> = CasterTables {
     range_batch: &[],
@@ -441,6 +457,8 @@ pub(super) fn ready<D: Device>(
                 layout,
                 &entries[..2 + kind_buffers],
             )
+            // left out: counted, and the group said by its label (`GpuContext::take_refused`)
+            .map_err(|_| frame.pipelines.skip())
             .ok()?;
     }
     Some(ready)

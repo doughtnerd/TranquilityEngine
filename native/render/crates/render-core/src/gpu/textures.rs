@@ -63,15 +63,15 @@ use render_abi::Status;
 use render_device::{
     shader_stage, AddressMode, BindGroupDesc, BindGroupEntry, BindGroupId, BindGroupLayoutDesc,
     BindGroupLayoutEntry, BindGroupLayoutId, BindingResource, BindingType, ColorAttachment,
-    ColorLoad, ColorTarget, CullMode, Device, DeviceResult, FilterMode, FrontFace, PassCommand,
-    PipelineId, PipelineState, RenderPassDesc, RenderPipelineDesc, SamplerBinding, SamplerDesc,
+    ColorLoad, ColorTarget, CullMode, Device, DeviceError, DeviceResult, FilterMode, FrontFace,
+    PassCommand, PipelineId, PipelineState, RenderPassDesc, RenderPipelineDesc, SamplerBinding, SamplerDesc,
     SamplerId, ShaderId, TextureAspect, TextureDesc, TextureDimension, TextureFormat, TextureId,
     TextureSampleType, TextureViewDesc, TextureViewDimension, TextureViewId, TextureWrite,
     Topology,
 };
 
 use super::bind::Resource;
-use super::{GpuContext, Label};
+use super::{GpuContext, Label, LabelText};
 
 /// The formats `texture_alloc` takes (its `fmt`). Not yet in `render-abi` (a constant for layout revision 9).
 pub mod texture_format {
@@ -434,7 +434,9 @@ impl GpuContext {
     ) -> DeviceResult<MaterialBinding> {
         self.sync(device);
         let bits = (sampler_column >> (which * MATERIAL_SAMPLER_BITS)) & 0xf;
-        let sampler = self.material_sampler(device, bits)?;
+        let sampler = self
+            .material_sampler(device, bits)
+            .map_err(|error| self.refuse_shared("sampler", "sampler", error, device))?;
         if let Some(index) = self.table.resolve(handle) {
             let slot = &self.table.slots[index];
             if slot.ready && !slot.view.is_null() {
@@ -446,13 +448,28 @@ impl GpuContext {
                 });
             }
         }
-        let own = self.fallback(device, which == 1)?;
+        let own = self
+            .fallback(device, which == 1)
+            .map_err(|error| self.refuse_shared("texture", "fallback", error, device))?;
         Ok(MaterialBinding {
             view: own.view,
             generation: own.generation,
             sampler,
             textured: false,
         })
+    }
+
+    /// Keeps that `what`, one every material shares (labelled `frame/material/<name>`), was refused.
+    fn refuse_shared<D: Device>(
+        &mut self,
+        what: &'static str,
+        name: &str,
+        error: DeviceError,
+        device: &D,
+    ) -> DeviceError {
+        let label = Label::new("frame", "material", name).text();
+        let label = label.unwrap_or(LabelText::NONE);
+        self.refuse(what, &label, error, device.refusal())
     }
 
     /// The sampler of `bits` (`material_sampler`'s four), made on first use on this device: the header's table.
