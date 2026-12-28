@@ -174,8 +174,12 @@ pub fn occluded(view: &[u32], b: &Bounds, late: bool, pyramid: &[f32]) -> bool {
     }
     let width = view[VIEW_PYRAMID_WIDTH];
     let height = view[VIEW_PYRAMID_HEIGHT];
-    // the pyramid's level 0 is half the depth; its row 0 is the top of the picture (clip y = 1)
-    let size = [pyramid_extent(width, 0) as f32, pyramid_extent(height, 0) as f32];
+    // the pyramid's level 0 is half the depth; its row 0 is the top of the picture (clip y = 1). The box is put in
+    // half pixels: pixel `p` is in level 0's texel `min(p >> 1, last)` and in level `l`'s `min(p >> (l + 1), last)`
+    // (the last texel of a row takes an odd edge's extra pixels), so half the picture's size it is, and not the
+    // level's extent, which for an odd size is half a texel short and left a box's last column unread (the
+    // review's K7)
+    let size = [width as f32 * 0.5, height as f32 * 0.5];
     let start = [(least[0] * 0.5 + 0.5) * size[0], (0.5 - most[1] * 0.5) * size[1]];
     let end = [(most[0] * 0.5 + 0.5) * size[0], (0.5 - least[1] * 0.5) * size[1]];
     let across = (end[0] - start[0]).max(end[1] - start[1]);

@@ -268,6 +268,55 @@ fn the_pyramid_keeps_the_farthest_depth_and_covers_odd_edges() {
     }
 }
 
+/// The review's K7: with an odd width the test mapped a box onto level 0 by the level's own extent (`w >> 1` texels
+/// for the whole picture) while pixel `p`'s texel is `min(p >> 1, last)`, so a box's last column could fall in a
+/// texel the test did not read.
+#[test]
+fn with_an_odd_width_a_box_is_tested_against_every_texel_its_pixels_are_in() {
+    use twin::Bounds;
+    let (width, height) = (21u32, 8u32);
+    // a wall 2 m away everywhere but one pixel column, which is open to 50 m
+    let pyramid_open_at = |column: u32| {
+        let depth: Vec<f32> = (0..width * height)
+            .map(|texel| depth_at(if texel % width == column { 50.0 } else { 2.0 }))
+            .collect();
+        let mut pyramid = Vec::new();
+        twin::pyramid_build(&depth, width, height, &mut pyramid);
+        pyramid
+    };
+    let camera = testing(view([0.0, 0.0, 0.0], 1), width, height);
+    // a thin box 10 m away whose picture spans `from` to `to` of the width (0 the left edge, 1 the right) and the two
+    // middle rows: the camera looks down -z, and its clip x is x over the distance
+    let boxed = |from: f32, to: f32| Bounds {
+        lo: [(from * 2.0 - 1.0) * 10.0, -0.5, -10.001],
+        hi: [(to * 2.0 - 1.0) * 10.0, 0.5, -10.0],
+    };
+    // pixels 2, 3 and the start of 4 (2.3 to 4.095 of 21): pixel 4 is in level 0's texel 2
+    let ends_in_4 = boxed(0.11, 0.195);
+    assert!(twin::occluded(&camera, &ends_in_4, false, &pyramid_open_at(20)), "behind the wall");
+    assert!(twin::occluded(&camera, &ends_in_4, false, &pyramid_open_at(1)), "open before it");
+    assert!(
+        !twin::occluded(&camera, &ends_in_4, false, &pyramid_open_at(4)),
+        "the box is seen through the open column its last pixels are in"
+    );
+    assert!(twin::occluded(&camera, &ends_in_4, false, &pyramid_open_at(6)), "open beside it");
+    // the register's case, the last column (20, which the last texel takes with 18 and 19): read before and after
+    let ends_at_the_edge = boxed(0.9, 0.99);
+    assert!(!twin::occluded(&camera, &ends_at_the_edge, false, &pyramid_open_at(20)));
+    assert!(twin::occluded(&camera, &ends_at_the_edge, false, &pyramid_open_at(0)));
+    // and wider boxes, at coarser levels (which read more than the box, never less): every column a box covers is
+    // read, whatever the level
+    for (from, to) in [(0.11, 0.3), (0.11, 0.62), (0.3, 0.97)] {
+        let wide = boxed(from, to);
+        let (first, last) = ((from * width as f32) as u32, (to * width as f32) as u32);
+        for column in first..=last {
+            assert!(!twin::occluded(&camera, &wide, false, &pyramid_open_at(column)), "{from} to {to}: column {column}");
+        }
+    }
+    // two texels of level 1 (pixels 4 to 11): open past them, hidden
+    assert!(twin::occluded(&camera, &boxed(0.2, 0.3), false, &pyramid_open_at(16)));
+}
+
 #[test]
 fn an_instance_behind_the_pyramid_is_deferred_and_one_in_front_is_drawn() {
     let model = Model::two_levels(1);
