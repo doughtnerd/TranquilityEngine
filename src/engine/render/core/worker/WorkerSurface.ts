@@ -50,7 +50,8 @@
  * no room for a buffer, which it tries again in a frame only.
  *
  * **Frames owed end** (task FX29; `owedFrames.ts`): of its own, the surface asks for at most 120 in a row while the
- * worker does not draw them or something goes on waiting, and for one on each of at most three devices in a row lost
+ * worker does not draw them (its core or its device failed the frame, or the present surface is refused, which the
+ * worker tries again in a frame only), the page cannot build them, or something goes on waiting, and for one on each of at most three devices in a row lost
  * soon after a frame. Then it stops, once said on the console a reason; the World's next frame of its own, a new size
  * or a new worker begins again, with a whole packet where one was not drawn. A World that draws every frame never
  * comes near it.
@@ -222,8 +223,11 @@ export function domPageClock(): PageClock {
 const START_WAIT_MS = 20_000;
 /** How long a disposed worker has to let go of its device before it is terminated anyway. */
 const DISPOSE_WAIT_MS = 1_000;
-/** `STATUS_OK`, and what the worker says of a frame it did not run (`WorkerCore.NOT_RUN`). */
-const OK = 0, NOT_RUN = -1;
+/**
+ * `STATUS_OK`; what the worker says of a frame it did not run (`WorkerCore.NOT_RUN`); and of one drawn while the core
+ * refuses its canvas or its size (`WorkerCore.NOT_SHOWN`).
+ */
+const OK = 0, NOT_RUN = -1, NOT_SHOWN = 8;
 /** Packet buffers kept for reuse. */
 const POOLED = MAX_FRAMES_IN_FLIGHT + 1;
 /** A game World in the worker has no renderer policy to steer. */
@@ -277,6 +281,8 @@ export class WorkerSurface implements RenderSurface {
   private owedAsked = false;
   /** The surface's own redraw is running ({@link owe}); how many frames it asked for in a row; why it stopped, as said. */
   private asking = false;
+  /** A frame of the World's own built no packet: the surface's next redraw leaves the World a frame to try again itself. */
+  private ownTried = false;
   private readonly asked = new OwedFrames();
   private readonly stopsSaid = new Set<string>();
   /** The page's clock when the last frame was sent, and how long after it the worker's device was lost. */
@@ -637,6 +643,7 @@ export class WorkerSurface implements RenderSurface {
     // The readbacks the worker's core answered, for their readers' drain (`pageBuffers.ts`), before the row writers'
     // `apply`, which may drain them.
     if (data.readbacks) this.page?.answeredBuffers(data.readbacks, null);
+    this.page?.callsRefused(data.hostRefusals);
     if (!data.dropped) {
       this.page?.meshesAnswered(data.id, data.refusedMeshes);
       this.page?.buffersRefused(data.refusedBuffers, data.impossibleBuffers);
@@ -659,14 +666,14 @@ export class WorkerSurface implements RenderSurface {
     const lost = data.dropped || status === NOT_RUN; // its rows are in no picture yet
     const waits = this.page?.waiting() === true;
     if (drew && (data.pipelinesPending > 0 || !waits)) this.asked.again();
-    if (this.owed || ((lost || waits) && this.asked.more())) this.owe();
-    else if (lost || (!drew && waits)) this.stopped(`after ${MOST_ASKED} in a row the worker still does not draw them (its last answer: ${data.dropped ? "the packet refused" : `status ${status}`})`, "What changed last is not shown");
+    if (this.owed || ((!drew || waits) && this.asked.more())) this.owe();
+    else if (!drew) this.stopped(`after ${MOST_ASKED} in a row the worker still does not draw them (its last answer: ${data.dropped ? "the packet refused" : `status ${status}`})`, "What changed last is not shown");
     else if (waits) this.stopped(`after ${MOST_ASKED} in a row the worker still has not taken a mesh or a buffer`, "What is drawn from it is not shown");
     a.frames++;
     if (lost) {
       a.resyncs++;
       this.page?.resyncNext();
-    } else if (status !== OK) this.frameFailed(status);
+    } else if (status !== OK && status !== NOT_SHOWN) this.frameFailed(status); // (the worker said why it cannot show it)
     a.status = status;
     a.views = data.views;
     a.ranges = data.ranges;
@@ -707,6 +714,12 @@ export class WorkerSurface implements RenderSurface {
       this.owedAsked = false;
       const world = this.owner;
       if (!this.owed || !world || this.disposed || !this.room()) return;
+      if (this.ownTried) {
+        // The World's own frame was tried since: the next animation frame, unless the World draws there again.
+        this.ownTried = false;
+        this.owe();
+        return;
+      }
       this.asking = true;
       try {
         world.redraw(this);
@@ -880,7 +893,13 @@ export class WorkerSurface implements RenderSurface {
       this.owed = false;
       this.asked.sent(this.asking);
       this.sentAt = this.clock.now();
-    }
+    } else if (page.running) {
+      // Nothing to send (the page's core refused the frame, or its packet did not fit): a try of its own, counted as one.
+      this.asked.sent(this.asking);
+      if (!this.asking) this.ownTried = true;
+      if (this.asked.more()) this.owe();
+      else this.stopped(`${MOST_ASKED} in a row could not be built on the page (its core had no memory for them, or a part of it threw: said above)`, "What changed last is not shown");
+    } // (else it died in this frame: the frame is owed once it runs again, `pageRestarted`)
     if (summary.refused) return; // a refused frame leaves the stats as they were
     // The surface's keys, as `CoreSurface` fills them: the page's plan and packet are "prepare", the post "passes"; the
     // core's own stats are the worker's last answer's (the file's header).

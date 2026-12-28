@@ -113,11 +113,12 @@ export const WORKER_PROTOCOL = 12;
  * again: a `buffer` write's bytes in the `framed` that answers its frame (`spares`), a readback's bytes with the next
  * `frame` once the page's reader has had them (`spares`), each side keeping them by length.
  *
- * **Named for wave 3, not built yet** (protocol 12, CM3's seam S0i; {@link UNBUILT_UPLOADS}): what the page hands
- * its own core today through calls the page-side module does not have, each named once here so the tasks that build
- * them (W12b, with D14 for the palettes) move no version. **The page sends none of them**, and a worker that is sent
- * one refuses it by its name ("not built: W12b", `workerUnbuilt.ts`), draws the frame without it and counts it in
- * `framed`'s `hostRefusals`. Each carries what the core's own call takes, as the page's writer makes it:
+ * **The calls only a core has** (protocol 12, CM3's seam S0i; built by W12b, `pageCalls.ts` and a `worker*.ts` for
+ * each): what the page hands its own core through calls the page-side module does not have. `pageCalls.ts` says what
+ * becomes of each after a device or a worker was replaced: everything is sent again, once. **`palette` alone is not
+ * built yet** ({@link UNBUILT_UPLOADS}; with D14): the page sends none, and a worker that is sent one refuses it by its
+ * name (`workerUnbuilt.ts`), draws the frame without it and counts it in `framed`'s `hostRefusals`. Each carries what
+ * the core's own call takes, as the page's writer makes it:
  *
  * - `shader`, `plugin`: the registration record `material_shader_register` or `material_plugin_register` reads
  *   (`frame/shaderRegistry.ts`; `layouts.md` section 15), whole. The record holds its own id or owner. A
@@ -195,17 +196,17 @@ export const UPLOAD_BUILT: Readonly<Record<Upload["kind"], boolean>> = {
   bufferFree: true,
   worldGone: true,
   readback: true,
-  shader: false,
-  shaderFeature: false,
-  plugin: false,
-  hostPass: false,
-  hostPassFree: false,
-  clusterRecords: false,
-  clusterRecordsFree: false,
-  clusterPage: false,
-  clusterPageFree: false,
-  occluder: false,
-  occluderFree: false,
+  shader: true,
+  shaderFeature: true,
+  plugin: true,
+  hostPass: true,
+  hostPassFree: true,
+  clusterRecords: true,
+  clusterRecordsFree: true,
+  clusterPage: true,
+  clusterPageFree: true,
+  occluder: true,
+  occluderFree: true,
   palette: false,
 };
 
@@ -330,9 +331,12 @@ export type FromWorker =
    *
    * **The page's calls the worker's side refused** (protocol 12, seam S0i): `hostRefusals`, how many of the calls
    * the page's uploads carried the worker has refused since it started, a running count that only grows: what
-   * `Results.hostRefusals` is for on a page whose core is in a worker, which never sees a call's status. Today it
-   * counts the uploads refused for want of a builder ({@link UPLOAD_BUILT}); task W12b adds what the worker's core
-   * refuses of the calls it builds, and gives the count to the page's `Results`.
+   * `Results.hostRefusals` is for on a page whose core is in a worker, which never sees a call's status. It
+   * counts what the worker's core refuses of the calls it builds (`workerRefusals.ts`) and the uploads refused for want
+   * of a builder ({@link UPLOAD_BUILT}).
+   *
+   * **`status`** is `execute_frame`'s, -1 for a frame the core did not run, and `STATUS_NOT_READY` (`WorkerCore.ts`'
+   * `NOT_SHOWN`) for one it drew while it refuses the present surface: nobody saw it, and the page asks for another.
    */
   | {
       readonly type: "framed";

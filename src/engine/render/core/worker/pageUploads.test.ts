@@ -88,7 +88,7 @@ describe("a texture's layers in the outbox (CM3's seam S0i, protocol 12)", () =>
 });
 
 describe("what the page's outbox sends (protocol 12)", () => {
-  it("is of the kinds the worker has a builder for: none of the uploads named for wave 3", () => {
+  it("is of the kinds the worker has a builder for: no upload is named in the protocol alone", () => {
     const outbox = new PageUploads(new PageMeshes());
     outbox.meshCommitted(1, 0, 8, 8, bytes());
     outbox.meshFreed(2);

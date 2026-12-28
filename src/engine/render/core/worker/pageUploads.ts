@@ -4,7 +4,7 @@
  * `meshCommit`, `worldRows.ts`; a mesh's geometry freed; texture levels through the `texture_*` calls,
  * `materialTextures.ts`), which the module takes and keeps no copy of, and what the page's host code asks of the
  * worker's buffers (`pageBuffers.ts`: buffers made, written and freed, readbacks asked, and the readbacks' buffers handed
- * back). The module's memory hands each byte upload to this outbox as the caller's bytes copied into a buffer of their
+ * back) and of the calls only a core has (`pageCalls.ts`: registrations, host passes, clusters, occluders). The module's memory hands each byte upload to this outbox as the caller's bytes copied into a buffer of their
  * own (`CoreMemory.tap`); the outbox holds them, in the order they were made, until the next frame that is sent, which
  * carries them with its packet ({@link PageUploads.take}) and transfers their buffers: the page keeps nothing.
  *
@@ -64,6 +64,11 @@ export interface TakenUploads {
   spares: readonly ArrayBuffer[] | null;
 }
 
+/** The buffer of bytes `u` carries, if it carries one. */
+function carried(u: Upload): ArrayBuffer | null {
+  return "bytes" in u ? u.bytes : "record" in u ? u.record : null;
+}
+
 /** See the file's header. One a page half. */
 export class PageUploads implements UploadTap {
   private readonly ring: Slot[] = Array.from({ length: RING }, () => ({ uploads: new ReusedList<Upload>(), transfer: new ReusedList<ArrayBuffer>(), spares: new ReusedList<ArrayBuffer>() }));
@@ -91,7 +96,7 @@ export class PageUploads implements UploadTap {
     this.dropMesh(mesh);
     this.meshes.add(mesh);
     this.told.committed(mesh);
-    this.push({ kind: "mesh", mesh, layout, vertexBytes, indexBytes, bytes });
+    this.add({ kind: "mesh", mesh, layout, vertexBytes, indexBytes, bytes }, bytes);
   }
 
   /**
@@ -110,6 +115,9 @@ export class PageUploads implements UploadTap {
       else if (u.kind === "textureFree") textures.add(u.texture);
       else if (u.kind === "bufferFree") buffers.add(u.buffer);
       else if (u.kind === "worldGone") this.worldGone();
+      // (what the worker holds of these kinds, `pageCalls.ts` frees; what they registered, it keeps)
+      else if (u.kind === "hostPassFree" || u.kind === "clusterRecordsFree" || u.kind === "occluderFree") this.add(u, null);
+      else if (u.kind === "shader" || u.kind === "plugin" || u.kind === "shaderFeature") this.add(u, carried(u));
     }
     for (const mesh of meshes) this.meshFreed(mesh);
     for (const texture of textures) this.textureFreed(texture);
@@ -132,13 +140,13 @@ export class PageUploads implements UploadTap {
   textureWritten(texture: number, mip: number, bytes: ArrayBuffer, layer: number): void {
     const shape = this.shapes.get(texture);
     if (!shape) return; // not a texture this outbox saw made: the module refuses such a write
-    this.drop((u) => u.kind === "texture" && u.texture === texture && u.mip === mip && u.layer === layer);
-    this.push({ kind: "texture", texture, width: shape.width, height: shape.height, layers: shape.layers, format: shape.format, mips: shape.mips, mip, layer, bytes });
+    this.withdraw((u) => u.kind === "texture" && u.texture === texture && u.mip === mip && u.layer === layer);
+    this.add({ kind: "texture", texture, width: shape.width, height: shape.height, layers: shape.layers, format: shape.format, mips: shape.mips, mip, layer, bytes }, bytes);
   }
 
   textureFreed(texture: number): void {
     this.shapes.delete(texture);
-    this.drop((u) => u.kind === "texture" && u.texture === texture);
+    this.withdraw((u) => u.kind === "texture" && u.texture === texture);
     this.slot.uploads.push({ kind: "textureFree", texture });
   }
 
@@ -244,26 +252,34 @@ export class PageUploads implements UploadTap {
     slot.spares.clear();
   }
 
-  private push(upload: Extract<Upload, { kind: "mesh" | "texture" }>): void {
+  /** One more upload after those held, with the buffer of bytes it carries (null: none), which is transferred. */
+  add(upload: Upload, bytes: ArrayBuffer | null): void {
     const slot = this.slot;
     slot.uploads.push(upload);
-    slot.transfer.push(upload.bytes);
+    if (bytes) slot.transfer.push(bytes);
   }
 
-  private dropMesh(mesh: number): void {
-    this.drop((u) => u.kind === "mesh" && u.mesh === mesh);
-  }
-
-  /** Takes out the mesh and texture uploads held that `which` names (a later one replaces them), with their buffers. */
-  private drop(which: (u: Upload) => boolean): void {
+  /** Takes out the uploads held that `which` names (freed, or a later one replaces them), with the buffers they carry. */
+  withdraw(which: (u: Upload) => boolean): void {
     const slot = this.slot;
     slot.uploads.filter(
       (u) => !which(u),
       (u) => {
-        if (u.kind !== "mesh" && u.kind !== "texture") return;
-        const bytes = u.bytes;
-        slot.transfer.filter((b) => b !== bytes);
+        const bytes = carried(u);
+        if (bytes) slot.transfer.filter((b) => b !== bytes);
       },
     );
+  }
+
+  /** The bytes the uploads of `kind` held carry. */
+  bytesOf(kind: Upload["kind"]): number {
+    const uploads = this.slot.uploads;
+    let bytes = 0;
+    for (let i = 0; i < uploads.length; i++) if (uploads.at(i).kind === kind) bytes += carried(uploads.at(i))?.byteLength ?? 0;
+    return bytes;
+  }
+
+  private dropMesh(mesh: number): void {
+    this.withdraw((u) => u.kind === "mesh" && u.mesh === mesh);
   }
 }

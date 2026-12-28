@@ -14,11 +14,14 @@ import { CoreHost } from "../CoreHost";
 import type { CoreFeed } from "../feeds";
 import { HostBuffers } from "../HostBuffers";
 import { HANDLE_INDEX_MASK } from "../MeshWriter";
+import { provideWorkerCalls, type WorkerCalls } from "../workerCalls";
 import { clusterRecords, clusterRecordsWords, HEADER_WORDS, PAGE_WORDS, RECORDS_MAGIC } from "./clusterRecords";
 import { ClusterRows, CoreClusterBytes, FETCHES, PAGE_FULL, PAGE_LATER, PAGE_TAKEN, type ClusterBytes } from "./clusterRows";
 
 let host: CoreHost | null = null;
 let rows: ClusterRows;
+/** The rows the host's feed prepares and writes. */
+let holder: { rows: ClusterRows | null } = { rows: null };
 let frameNo = 0;
 /** What the pages in the core are to stay under, in bytes; none when undefined (`write`'s argument left out). */
 let budget: number | undefined;
@@ -26,7 +29,7 @@ let budget: number | undefined;
 let threshold: number | undefined;
 
 async function makeHost(bytes?: ClusterBytes): Promise<void> {
-  const holder: { rows: ClusterRows | null } = { rows: null };
+  holder = { rows: null };
   const feed: CoreFeed = {
     part: null,
     prepare: (_h, c) => holder.rows?.prepare(c),
@@ -1308,6 +1311,93 @@ describe("cluster records", () => {
     ]);
     const pages = clusters + m.clusters.count * CLUSTER.WORDS, last = m.pages.count - 1;
     expect(Array.from(block.subarray(pages + last * PAGE_WORDS))).toEqual([m.pages.firstGroup[last], m.pages.groupCount[last]]);
+  });
+});
+
+describe("cluster rows of a core in a worker, which answers nothing (W12b)", () => {
+  /** What went to the worker, in order: records `r`, a page's index, and `-r`, `-<index>` for the frees. */
+  let sent: string[];
+  /** Whether it takes pages now. */
+  let taking: boolean;
+
+  async function inWorker(): Promise<void> {
+    sent = [];
+    taking = true;
+    await makeHost({} as ClusterBytes); // (replaced below, by rows that choose their own port)
+    provideWorkerCalls(host!, {
+      clusterRecords: () => void sent.push("r"),
+      clusterRecordsFree: () => void sent.push("-r"),
+      clusterPage: (_model, page) => taking && (sent.push(String(page)), true),
+      clusterPageFree: (_model, page) => void sent.push(`-${page}`),
+    } as Partial<WorkerCalls> as WorkerCalls);
+    rows = new ClusterRows(host!);
+    holder.rows = rows;
+  }
+  const taken = (): string[] => sent.splice(0);
+  /** {@link tall}, whose records are written into a block here: of no node, group or cluster, as it has none. */
+  const flat = (from?: Source): ClusterMesh => ({ ...tall(from), bvh: { count: 0 }, groups: { count: 0 }, clusters: { count: 0 } }) as unknown as ClusterMesh;
+
+  it("sends a mesh's records, then every page that has room, the coarsest first, with no view asking", async () => {
+    await inWorker();
+    const m = flat();
+    rows.acquire(m);
+    taking = false;
+    frame();
+    expect(taken()).toEqual(["r"]);
+    expect(rows.drawn(m)).toBe(false);
+    taking = true; // (more than a frame carries: the rest with the frames after)
+    frame();
+    expect(taken()).toEqual(["0", "1", "2", "3"]);
+    expect(rows.drawn(m)).toBe(true);
+    frame(3);
+    expect(taken()).toEqual([]);
+    rows.release(m);
+    expect(taken()).toEqual(["-r"]);
+  });
+
+  it("reads the pages of a mesh whose bytes are a file's, each once what it rests on is in", async () => {
+    await inWorker();
+    const s = source(), m = flat(s);
+    const land = (): number[] => s.reads.splice(0).map((r) => (r.land(new Uint8Array(PAGE)), r.page));
+    rows.acquire(m);
+    frame();
+    expect(land()).toEqual([0]);
+    frame();
+    expect(land()).toEqual([1]);
+    frame();
+    expect(land()).toEqual([2, 3]);
+    frame(3);
+    expect(land()).toEqual([]);
+    expect(taken()).toEqual(["r", "0", "1", "2", "3"]);
+  });
+
+  it("leaves out the finest pages the budget has no room for, said once, and sends them once a mesh leaves", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await inWorker();
+    budget = 5 * PAGE;
+    const m = flat(), other = flat();
+    rows.acquire(m);
+    frame();
+    rows.acquire(other);
+    frame(3);
+    expect(resident(rows.modelOf(m))).toEqual([true, true, true, true]);
+    expect(resident(rows.modelOf(other))).toEqual([true, false, false, false]);
+    expect(warn.mock.calls.filter((c) => String(c[0]).includes("left out"))).toHaveLength(1);
+    rows.release(m);
+    frame(2);
+    expect(resident(rows.modelOf(other))).toEqual([true, true, true, true]);
+  });
+
+  it("sends records and pages again, once, after a device replaced, as the worker may be another", async () => {
+    await inWorker();
+    const m = flat();
+    rows.acquire(m);
+    frame(2);
+    taken();
+    host!.attachNullDevice();
+    frame(3);
+    expect(taken().filter((w) => !w.startsWith("-"))).toEqual(["r", "0", "1", "2", "3"]);
+    expect(rows.drawn(m)).toBe(true);
   });
 });
 

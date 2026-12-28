@@ -21,8 +21,12 @@ import { CoreRenderHost } from "../frame/CoreRenderHost";
 import { coreFrameHooks, type RowWriter } from "../frame/hooks";
 import "../frame/parts";
 import { WorldScan, WorldWarnings } from "../frame/worldScan";
+import { provideWorkerCalls } from "../workerCalls";
 import { PacketFeed, type PacketSink } from "./packetFeed";
+import { PageCalls } from "./pageCalls";
 import { PageFrame } from "./pageFrame";
+import { PageMeshes } from "./pageMeshes";
+import { PageUploads } from "./pageUploads";
 import { workerClock } from "./pacing";
 import { WORKER_PROTOCOL, type FrameAnswers, type FromWorker } from "./protocol";
 import { WorkerCore } from "./WorkerCore";
@@ -129,6 +133,8 @@ async function browserBuildHalf(world: World): Promise<Half> {
   };
   const packets = new PacketFeed(sink());
   const host = await CoreHost.create([feed, packets], { device: "gpu", wholeFrame: true, packets: true });
+  // what the packets' rows name beside them (the occluders' ids) goes to the worker's core from here too (W12b)
+  provideWorkerCalls(host, new PageCalls(new PageUploads(new PageMeshes())));
   const cannotDraw = new WorldWarnings();
   const scan = new WorldScan(cannotDraw);
   const renderHost = new CoreRenderHost({ core: host, settings: world.settings, cannotDraw, pixelGrid: () => GRID, world: () => world });
@@ -146,6 +152,7 @@ async function browserBuildHalf(world: World): Promise<Half> {
     dispose: () => {
       writers.forEach((w) => w.dispose?.());
       renderHost.dispose();
+      provideWorkerCalls(host, null);
       host.dispose();
     },
   };

@@ -14,6 +14,7 @@ import { ReusedList } from "./reuse";
 import { WorkerAssets } from "./workerAssets";
 import { WorkerBuffers } from "./workerBuffers";
 import { HandleMap } from "./workerHandles";
+import { WorkerRefusals } from "./workerRefusals";
 
 function capacities(over: Partial<FrameCapacities> = {}): FrameCapacities {
   return { drawables: 0, batches: 0, meshes: 0, submeshes: 0, materials: 4, views: 0, passes: 0, cascades: 0, visSlots: 0, instances: 0, ranges: 0, casters: 0, arenaBytes: 0, logRows: 0, ...over };
@@ -151,6 +152,91 @@ describe("the worker's uploads and texture handles (W11)", () => {
     assets.mapRows(host, false);
     expect(host.memory.views(MATERIAL).textures[row * 8]).toBe(core);
     expect(host.plan().refused).toBe(false);
+  });
+
+  /** The texture calls of the module, to be watched and answered for. */
+  interface TextureCalls {
+    texture_alloc(width: number, height: number, depth: number, format: number, mips: number): number;
+    texture_stage(length: number): number;
+    texture_write(texture: number, mip: number, ptr: number, length: number, layer: number): number;
+  }
+
+  it("keeps a texture's level the core has no room for and tries it again each frame, until it is taken, freed or handed over anew (Q42)", async () => {
+    const host = await workerHost();
+    const said: string[] = [];
+    const refusals = new WorkerRefusals((text) => void said.push(text));
+    const assets = new WorkerAssets(new HandleMap(), refusals);
+    const calls = host.memory.call as unknown as TextureCalls;
+    const writes = vi.spyOn(calls, "texture_write"), stages = vi.spyOn(calls, "texture_stage");
+    const filled = (texture: number, value: number): Upload => ({ ...(level(texture) as Extract<Upload, { kind: "texture" }>), bytes: new Uint8Array(32).fill(value).buffer });
+    /** The bytes the last write handed the core. */
+    const last = (): number => new Uint8Array(host.buffer(), writes.mock.lastCall![2], 32)[0]!;
+    // not now (0): kept, and tried again by a frame that carries nothing, whole
+    writes.mockReturnValueOnce(0).mockReturnValueOnce(0);
+    assets.apply(host, [filled(PAGE_ALBEDO, 5)]);
+    assets.apply(host, null);
+    expect(writes).toHaveBeenCalledTimes(2);
+    assets.apply(host, null);
+    expect(writes.mock.results.at(-1)!.value).toBe(1);
+    assets.apply(host, null);
+    expect(writes, "taken: nothing is asked again").toHaveBeenCalledTimes(3);
+    // no memory to stage it in: kept too
+    stages.mockReturnValueOnce(0);
+    assets.apply(host, [filled(PAGE_NORMAL, 6)]);
+    expect(writes).toHaveBeenCalledTimes(3);
+    assets.apply(host, null);
+    expect(writes.mock.results.at(-1)!.value).toBe(1);
+    // handed over anew: the later bytes alone
+    writes.mockReturnValueOnce(0).mockReturnValueOnce(0);
+    assets.apply(host, [filled(PAGE_ALBEDO, 7)]);
+    assets.apply(host, [filled(PAGE_ALBEDO, 8)]);
+    const tried = writes.mock.calls.length;
+    assets.apply(host, null);
+    expect(writes).toHaveBeenCalledTimes(tried + 1);
+    expect(last()).toBe(8);
+    // freed: let go of, before anything is tried
+    writes.mockReturnValueOnce(0);
+    assets.apply(host, [filled(PAGE_ALBEDO, 9)]);
+    const before = writes.mock.calls.length;
+    assets.apply(host, [{ kind: "textureFree", texture: PAGE_ALBEDO }]);
+    assets.apply(host, null);
+    expect(writes).toHaveBeenCalledTimes(before);
+    // a call refused for now is a refusal the page is told the count of, once a level however often it is tried
+    expect([refusals.count, said]).toEqual([5, []]);
+  });
+
+  it("lets go of a texture its device refuses for good, and says so once, by its material's row (Q42)", async () => {
+    const host = await workerHost();
+    const said: string[] = [];
+    const refusals = new WorkerRefusals((text) => void said.push(text));
+    const assets = new WorkerAssets(new HandleMap(), refusals);
+    const calls = host.memory.call as unknown as TextureCalls;
+    const writes = vi.spyOn(calls, "texture_write"), allocs = vi.spyOn(calls, "texture_alloc");
+    writes.mockReturnValueOnce(2).mockReturnValueOnce(2);
+    const frame = (n: number, uploads: readonly Upload[] | null, base = 0): void => {
+      assets.apply(host, uploads);
+      expect(host.beginFrame(capacities(), settings(n))).toBe(true);
+      if (base !== 0) packetWrites(host, (material ||= host.alloc(MATERIAL.id)), base, 0);
+      assets.mapRows(host, false);
+      expect(host.plan().refused).toBe(false);
+    };
+    let material = 0;
+    frame(1, [level(PAGE_ALBEDO), { ...(level(PAGE_ALBEDO) as Extract<Upload, { kind: "texture" }>), mip: 1 }], PAGE_ALBEDO);
+    const row = material & HANDLE_INDEX_MASK;
+    // (`warned`: the page puts the material's file in the place of `material row N`, `errorWords.ts`)
+    expect(said).toEqual([`[myco] the core frame's worker reported an error: material row ${row} names a texture of 4 × 2 that this GPU device never takes: it draws as the fallback. Said once a texture.`]);
+    expect(refusals.count).toBe(1);
+    frame(2, null);
+    expect(writes, "no try").toHaveBeenCalledTimes(2);
+    // one past the device's sizes is refused where it is made; no material names it (a lightmap)
+    allocs.mockReturnValueOnce(0);
+    frame(3, [{ ...(level(PAGE_NORMAL) as Extract<Upload, { kind: "texture" }>), layers: 3 }]);
+    expect(said.slice(1)).toEqual(["[myco] the core frame's worker reported an error: a texture of 4 × 2 with 3 layers that this GPU device never takes draws as the fallback. Said once a texture."]);
+    expect(refusals.count).toBe(2);
+    // the page hands it over again (for another device): tried as any other
+    frame(4, [level(PAGE_NORMAL)]);
+    expect(writes.mock.results.at(-1)!.value).toBe(1);
+    expect(said).toHaveLength(2);
   });
 
   it("keeps a mesh the core refused and tries it again each frame, until it is taken, freed or handed over anew (FX25, Q13)", async () => {
