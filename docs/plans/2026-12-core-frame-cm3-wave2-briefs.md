@@ -728,3 +728,28 @@ time while the test steps frames: make the test wait on what it means (the featu
 product already has, never a new test-only one; if the product has none, the surface's `started` or a frame
 loop until the row is written, bounded by frames not by time) and show 20 runs green.
 
+### FX12 — the clusters after their review (the strongest model; about 5, est.). Branch `cm3/fx12-clusters`
+Ids **K1 (= D9) to K9** of the register's clusters section. Yours: `render-core/src/clusters/**`,
+`passes/kinds/clusters*.rs`, `passes/kinds/data.rs` (`STAGE_STORAGE`), `graph/spec/mod.rs` (`check` counts a
+stage's storage bindings, for every spec: say what else it then refuses), the clusters' shaders
+(`native/render/shaders/kinds/clusters_*.wgsl`), `render-wasm`'s clusters' exports, `render-shader/tests/kinds_clusters.rs`,
+and on the host `frame/clusterRows.ts`, `frame/clusterRecords.ts`, and **in `frame/worldRows.ts` only the choice of
+which meshes draw by clusters and `tellClusters`** (FX5 holds that file's capacities: touch no other line), with
+their tests. Everything of "What holds for every task of this round" holds (reproduce first; the right result, not
+Babylon's, where Babylon is the unstable one; no GPU).
+**K1 first:** cherry-pick FX11's rule (`git log --all --oneline --grep "a stage sees at most 8 storage buffers" -1`)
+so the null device refuses the layouts as a GPU at the minimum would, see `clusters_frame`'s tests fail, then fold
+the buffers. The fold is a design choice with a cost (an offset a read): say which arrays share a buffer and why
+those (written by the same kernel, the same lifetime), and keep every kernel's writes disjoint from what it reads in
+the same dispatch (a storage buffer bound read-write and read in one stage is one binding: WebGPU refuses the same
+buffer bound twice with a writable use).
+**K4:** the tier's `clusterPixelError` and the LOD bias reach the cut each frame they change. No table layout
+revision: use the clusters' own exports or a free field of the frame settings, and say which. **K8:** a stride of 0
+is the proposal; if wgpu, naga or the template's vertex layout cannot take it, say what stands in the way and what
+the smallest buffer is that is still valid on every backend (an indirect draw's `first_vertex` is not checked
+against the buffer by WebGPU, but do not lean on that: robustness is not a contract). **K2 and K7** are "to
+reproduce": refuted with the lines that show why is a full answer.
+**Not yours:** part 4 (the clusters' shadows: R133, wave 3), the casters' templates and `kind_caster_vertex`'s
+place (FX1b), `passes/scene.rs`, `batch/**`, `passes/shadows.rs`, `frame/viewRows.ts` (FX5), `render-null/**` and
+the test fixtures FX11b corrects, `passes/kinds/pyramid.rs` unless K7 is there (then that function alone).
+
