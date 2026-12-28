@@ -572,8 +572,11 @@ pub fn plan(core: &mut Core) -> &PlanSummary {
 
     let started = frame.now_micros();
     if frame.scene.new_page {
-        // its group rows are renewed, not freed, so `feed_lod` would not forget them
+        // What a stage keeps from frame to frame by row or by view key: the page's rows are renewed, not freed, so
+        // no feed and no `Written::freed` would have it forgotten.
         lod::forget(lod);
+        occlusion::forget(occlusion);
+        casters::forget(casters);
     }
     if frame.switches & frame_flags::LOD_SELECT != 0 {
         feed_lod(lod, frame, whole & frame_flags::LOD_SELECT != 0);

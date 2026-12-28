@@ -54,7 +54,7 @@
  * Calls the module's `frame_begin`, `arena_ptr`, `packet_apply` and `results_ack` through `CoreHost.memory.call`:
  * `CoreHost.beginFrame` writes its records from the page's own objects, and the worker's records are the packet's.
  */
-import { CAPACITIES, DRAWABLE, FRAME_FLAGS, FRAME_SETTINGS, LOD_GROUP, PACKET_HEADER, PACKET_SECTION, STATUS_BAD_ARGUMENT, STATUS_NO_DEVICE, STATUS_NOT_INITIALISED, STATUS_OK, VIEW, VIEW_KIND_CAMERA, VIEW_KIND_PREVIEW } from "../abi";
+import { CAPACITIES, DRAWABLE, FRAME_FLAGS, FRAME_SETTINGS, LOD_GROUP, PACKET_FLAGS, PACKET_HEADER, PACKET_SECTION, STATUS_BAD_ARGUMENT, STATUS_NO_DEVICE, STATUS_NOT_INITIALISED, STATUS_OK, VIEW, VIEW_KIND_CAMERA, VIEW_KIND_PREVIEW } from "../abi";
 import { createFrameStats } from "../../frameStats";
 import { CoreHost, type PlanResult } from "../CoreHost";
 import type { CoreDevice } from "../CoreMemory";
@@ -106,6 +106,8 @@ function blankAnswer(): Answer {
   };
 }
 
+/** Where a packet's flags are ({@link PACKET_FLAGS}). */
+const PACKET_FLAGS_AT = PACKET_HEADER.fields.flags.offset;
 /** Where the page's `Capacities` and `FrameSettings` are in a packet (`render_core::scene::packet::CAPACITIES_AT`, `SETTINGS_AT`). */
 const PACKET_CAPACITIES_AT = PACKET_HEADER.stride + PACKET_SECTION.stride;
 const PACKET_SETTINGS_AT = PACKET_CAPACITIES_AT + CAPACITIES.stride;
@@ -608,6 +610,8 @@ export class WorkerCore {
     if (!host || this.disposed) return STATUS_NOT_INITIALISED;
     // The page's World went before this frame (V7): said to the core with or without a device, as the page says it once.
     if (uploads) for (let i = 0; i < uploads.length; i++) if (uploads[i]!.kind === "worldGone") host.forgetErrors();
+    // Another page module's first rows (FX25, D34): what was said once of a row was of another object's.
+    if (bytes.length >= PACKET_FRAME_END && u32At(bytes, PACKET_FLAGS_AT) & PACKET_FLAGS.NEW_PAGE) host.forgetErrors();
     if (!this.attached) {
       r.dropped = true; // not applied: the page brings the tables whole once the device is ready (the file's header)
       return STATUS_NO_DEVICE;

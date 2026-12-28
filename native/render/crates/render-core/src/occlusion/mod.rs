@@ -615,6 +615,14 @@ fn backoff_slot(slots: &mut [Backoff], key: u32, frame: u32) -> usize {
     s
 }
 
+/// Forgets what is kept by view key: each view's back-off, and the view the scene view reserved. The keys name other
+/// cameras from this frame on (a page made again, `SceneOut::new_page`), so the next [`run`] starts each view as one
+/// never seen. The drawables' inputs are the host's, written again for every live row of such a frame.
+pub fn forget(state: &mut OcclusionState) {
+    state.backoff.fill(Backoff::default());
+    state.scene_reserved = false;
+}
+
 /// `backOff`: under 10 % of `total` culled for [`BACKOFF_FRAMES`] frames in a row pauses a view for as many, then it
 /// retries for one.
 fn back_off(b: &mut Backoff, culled: u32, total: u32) {

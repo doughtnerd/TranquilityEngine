@@ -2399,7 +2399,11 @@ The additions, with the task that reads each:
   one; `packet_apply` then makes every live row fresh (so a drawable's plan starts `prev_world` at `world`, and no
   velocity is made of two objects' places) and takes a row it had retired into use again. The plan that reads the
   packet forgets every LOD level and crossfade kept by group row and by view key, whose names are given out again too
-  (task FX23), so a group starts at the level its height gives, with no fade. A merge keeps the bit.
+  (task FX23), so a group starts at the level its height gives, with no fade. So it does with every other thing a stage
+  keeps by row or by view key (D34): a view's occlusion back-off and the scene view's reservation, and how each caster
+  row moved, so a caster of the new page is settled as any first seen is. The worker says again what it says once a
+  World, whose lines name rows (`CoreHost.forgetErrors`). What compares values instead (the instance streams, the kept
+  shadow layers, which every caster of either page touches) is right as it is. A merge keeps the bit.
 - **An annotation, no layout.** `ViewParams.layer_mask` (table 20) lists the occlusion stage beside the lights loop
   as its readers (task O1's whole-frame occlusion reads it). The loops a column lists are in no version: the
   generated file's `loops` changes, `ABI_VERSION` does not.
@@ -3359,8 +3363,8 @@ it takes as a lost device rather than something to patch around).
   workers ran out.
 - **Before a call that throws.** The backend refuses with `BadDescriptor` what the browser would throw on as the call
   is made, because wgpu's web backend either passes the exception through (`createSampler`) or unwraps it into a panic:
-  a pass's clears and viewports and a sampler's LOD clamps that are not finite, a buffer's size above 2^53 − 1, a
-  write whose bytes do not fit, dynamic offsets past their list (`render-wgpu/src/checks.rs`). The null device refuses
+  a pass's clears and viewports and a sampler's LOD clamps that are not finite, a buffer's size past the device's
+  `maxBufferSize` (Q15; so never above 2^53 − 1), a write whose bytes do not fit, dynamic offsets past their list (`render-wgpu/src/checks.rs`). The null device refuses
   the same sampler under `SamplerLod`.
 
 ## 17. The lists of a frame: their room, and what is said when one is cut short (no revision)
@@ -3448,8 +3452,10 @@ layout's own limits, a group against the pipeline it is drawn with, a binding sm
 the layout states no minimum, dynamic offsets, a resource a pass both writes and reads, and buffers and textures there
 was no memory for.
 
-**A mesh the device refuses** (Q3). `mesh_commit(mesh)` answers 0 when the device refused one of the mesh's buffers (one
-past its size limit, no memory), 1 otherwise. The core keeps the bytes and says it once a mesh handle ("mesh row 7 is
+**A mesh the device refuses** (Q3, Q15). `mesh_commit(mesh)` answers 0 when the device refused one of the mesh's buffers
+as it was asked: one past the attached device's `maxBufferSize`, by the same rule on a browser as on the null device
+(which has WebGPU's default, 256 MiB). It answers 1 otherwise, for a buffer a browser found no memory for too: that the
+browser says after the call, as an uncaptured error, and the core never by the mesh's name. The core keeps the bytes and says it once a mesh handle ("mesh row 7 is
 not drawn: the device refused the buffer cascades/casters/vertices: …", `arg` the handle). The host counts such a mesh
 as not sent: it commits again each frame, with no `mesh_alloc`, and a static cell that waits for it is said by its
 model's name after 60 frames. **Of a core in a worker** (Q13, Q20) the worker does the asking again, for a mesh whose

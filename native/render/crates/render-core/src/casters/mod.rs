@@ -426,6 +426,15 @@ pub fn reserve(state: &mut CastersState, capacities: &Capacities) -> Status {
     Status::Ok
 }
 
+/// Forgets how each drawable row moved: the rows name other drawables from this frame on (a page made again,
+/// `SceneOut::new_page`), each first seen, so settled, when the next [`run`] reads it. The ids stay with their rows
+/// (every row of that frame is written, so each counts as touched), and [`motion`] tells the shadow plan of both boxes.
+pub fn forget(state: &mut CastersState) {
+    for owner in &mut state.owners {
+        *owner = Owner { head: owner.head, ..owners::EMPTY };
+    }
+}
+
 /// The ids of the drawables that are not among the casters pass's instances this frame go back to the supply. Run
 /// once a frame at most, and only when the supply is empty.
 fn take_back(
