@@ -29,6 +29,7 @@ use crate::graph::spec::{Args, Bind, Binding, Dispatch, Given, PassSpec, Repeat,
 use crate::graph::{BufferDecl, GraphState, PassId};
 use crate::passes::CoreFrame;
 use crate::pipeline::keys::Pass;
+use crate::results::SaidIn;
 use crate::{Capacities, FrameContext, Status};
 
 /// The graph pass that makes the frame's buffers and uploads its records.
@@ -173,8 +174,9 @@ pub struct CrowdShadowCull {
     bake: Given,
     bake_live: bool,
     copied: Given,
-    /// What was left out when it was last reported.
+    /// What was left out when it was last reported, in the host's World `world`.
     said: LeftOut,
+    world: SaidIn,
     /// Times a bake was copied.
     pub bakes_copied: u32,
 }
@@ -217,10 +219,13 @@ impl CrowdShadowCull {
         self.frame_pass = pass.id();
     }
 
-    /// Reports what the frame left out on the error ring, once for each set of counts: `text_id` the reason
+    /// Reports what the frame left out on the error ring, once a World for each set of counts: `text_id` the reason
     /// (1 agents, 2 room, 3 views, 4 bakes, 5 materials, 6 casters: [`LeftOut`]'s order), `arg` how many.
     fn say<D: Device>(&mut self, frame: &mut CoreFrame<'_, D>) {
         let left = self.plan.left_out;
+        if self.world.moved(&frame.frame.results) {
+            self.said = LeftOut::default();
+        }
         if left == self.said {
             return;
         }

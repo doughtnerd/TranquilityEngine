@@ -69,19 +69,101 @@ fn a_group_the_device_refuses_and_no_pass_names_is_said_by_its_label_once() {
     assert_eq!(words(2), None, "each once, in three frames");
 }
 
+/// The words of the refusals said from the `first`th on, in order.
+fn words_from(frame: &FrameContext, first: u32) -> Vec<String> {
+    (first..)
+        .map_while(|place| frame.results.refused(render_core::refused::TEXT + place))
+        .map(String::from)
+        .collect()
+}
+
 #[test]
-fn past_the_most_named_the_last_place_says_the_rest_is_not() {
-    use render_core::refused::{MOST, TEXT};
+fn a_hundred_things_refused_in_a_world_are_each_said_by_name() {
     let mut frame = FrameContext::new(clock);
-    for key in 0..MOST as u32 + 40 {
-        frame.results.push_refused("test/pipeline/key", key, format_args!("key {key}"));
+    for _ in 0..2 {
+        for key in 0..100 {
+            frame.results.push_refused("test/pipeline/key", key, format_args!("key {key}"));
+        }
     }
-    assert_eq!(frame.results.refused(TEXT + 62), Some("key 62"));
+    let named: Vec<String> = (0..100).map(|key| format!("key {key}")).collect();
+    assert_eq!(words_from(&frame, 0), named);
+}
+
+#[test]
+fn another_reason_for_one_name_is_said_too_and_each_once() {
+    let mut frame = FrameContext::new(clock);
+    for rule in ["no room", "a missing entry", "no room", "a missing entry"] {
+        frame.results.push_refused("gbuffer", 3, format_args!("material row 3: {rule}"));
+    }
     assert_eq!(
-        frame.results.refused(TEXT + 63),
-        Some("more was refused than the 63 named: the rest is not")
+        words_from(&frame, 0),
+        ["material row 3: no room", "material row 3: a missing entry"]
     );
-    assert_eq!(frame.results.refused(TEXT + 64), None);
+}
+
+#[test]
+fn what_is_refused_again_after_it_was_made_is_said_again_and_not_while_both_happen_a_frame() {
+    let mut state = GpuState::default();
+    let mut frame = FrameContext::new(clock);
+    assert!(gpu::reserve(&mut state, &Capacities::default()).is_ok());
+    let refuse = |frame: &mut FrameContext| {
+        frame.results.push_refused("gbuffer", 3, format_args!("row 3"));
+    };
+    // one group of the row refused and another made, in every frame, in either order: said once
+    for at in 0..6 {
+        gpu::run(&mut state, &mut frame);
+        if at % 2 == 0 {
+            frame.results.made("gbuffer", 3);
+        }
+        refuse(&mut frame);
+        frame.results.made("gbuffer", 3);
+    }
+    assert_eq!(words_from(&frame, 0), ["row 3"]);
+    // a frame that made it, another row's or not: over, and news when it comes back
+    gpu::run(&mut state, &mut frame);
+    frame.results.made("gbuffer", 4);
+    gpu::run(&mut state, &mut frame);
+    refuse(&mut frame);
+    assert_eq!(words_from(&frame, 1), [""; 0], "row 4 made says nothing of row 3");
+    gpu::run(&mut state, &mut frame);
+    frame.results.made("gbuffer", 3);
+    gpu::run(&mut state, &mut frame);
+    refuse(&mut frame);
+    refuse(&mut frame);
+    assert_eq!(words_from(&frame, 1), ["row 3"]);
+}
+
+#[test]
+fn past_the_most_kept_the_oldest_gives_its_place_and_more_at_once_is_said_once() {
+    use render_core::refused::{MOST, TEXT};
+    let mut state = GpuState::default();
+    let mut frame = FrameContext::new(clock);
+    assert!(gpu::reserve(&mut state, &Capacities::default()).is_ok());
+    let refuse = |frame: &mut FrameContext, keys: std::ops::Range<u32>| {
+        for key in keys {
+            frame.results.push_refused("test/pipeline/key", key, format_args!("key {key}"));
+        }
+    };
+    let most = MOST as u32;
+    refuse(&mut frame, 0..most);
+    // the frames after no longer ask for them: another gives the first's place, under the next id
+    for _ in 0..2 {
+        gpu::run(&mut state, &mut frame);
+    }
+    refuse(&mut frame, most..most + 1);
+    assert_eq!(frame.results.refused(TEXT + most), Some(format!("key {most}").as_str()));
+    let kept = (0..most).filter(|&id| frame.results.refused(TEXT + id).is_some());
+    assert_eq!(kept.count(), MOST - 1);
+    // more in one frame than are kept: every place goes to one of them, and the rest is said not to be
+    for _ in 0..2 {
+        gpu::run(&mut state, &mut frame);
+    }
+    refuse(&mut frame, 5000..5000 + most + 40);
+    gpu::run(&mut state, &mut frame);
+    refuse(&mut frame, 5000..5000 + most + 40);
+    let said = words_from(&frame, most + 1);
+    assert_eq!(said.len(), MOST + 1);
+    assert_eq!(said[MOST], format!("more is refused at once than the {MOST} named: the rest is not"));
 }
 
 #[test]

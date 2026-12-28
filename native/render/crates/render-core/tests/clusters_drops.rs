@@ -1,21 +1,48 @@
 //! What the clusters' culls had no room for is said on the error ring by name with its count (the review's K9;
 //! `render_core::clusters::drops`): once when a cause begins, again when its count has doubled, never while it does
-//! not happen, and never the other phase's words.
+//! not happen, never the other phase's words, and anew for the host's next World (V7).
+
+mod gbuffer_host;
 
 use render_core::clusters::drops::{self, Said};
 use render_core::clusters::layout::*;
-use render_core::Status;
+use render_core::results::{self, Results};
+use render_core::{Capacities, Status};
 
-fn said(state: &mut Said, views: &[[u32; COUNTERS_WORDS]], words: core::ops::Range<usize>) -> Vec<(u32, u32)> {
-    let mut out = Vec::new();
-    state.report(views.iter(), words, |error| {
-        assert_eq!((error.severity, error.code), (1, Status::MemoryRefused as u16));
-        out.push((error.text_id, error.arg));
-    });
-    out
+type Words = [u32; COUNTERS_WORDS];
+
+/// A phase's memo, and the ring it says things on.
+struct Phase {
+    said: Said,
+    results: Results,
+    /// The records read before.
+    read: usize,
+    words: core::ops::Range<usize>,
 }
 
-fn view(counts: &[(usize, u32)]) -> [u32; COUNTERS_WORDS] {
+impl Phase {
+    fn new(words: core::ops::Range<usize>) -> Phase {
+        let mut results = Results::default();
+        assert!(results::reserve(&mut results, &Capacities::default()).is_ok());
+        Phase { said: Said::default(), results, read: 0, words }
+    }
+
+    /// What frame `now` says, of the views' counts of frame `of`.
+    fn say(&mut self, now: u32, of: u32, views: &[Words]) -> Vec<(u32, u32)> {
+        let views = views.iter().map(|words| (of, words));
+        self.said.report(&mut self.results, now, views, self.words.clone());
+        let errors = gbuffer_host::errors(&mut self.results);
+        let new = errors[self.read..].iter().map(|error| {
+            assert_eq!((error.severity, error.code), (1, Status::MemoryRefused as u16));
+            (error.text_id, error.arg)
+        });
+        let new = new.collect();
+        self.read = errors.len();
+        new
+    }
+}
+
+fn view(counts: &[(usize, u32)]) -> Words {
     let mut words = [0u32; COUNTERS_WORDS];
     for &(word, count) in counts {
         words[word] = count;
@@ -25,9 +52,9 @@ fn view(counts: &[(usize, u32)]) -> [u32; COUNTERS_WORDS] {
 
 #[test]
 fn a_queue_cut_short_is_said_once_by_name_with_the_count_over_the_views() {
-    let mut state = Said::default();
+    let mut early = Phase::new(drops::EARLY);
     let quiet = [view(&[(COUNTER_VISIBLE_CLUSTERS, 900), (COUNTER_TRIANGLES, 70_000)]); 2];
-    assert_eq!(said(&mut state, &quiet, drops::EARLY), [], "nothing dropped: nothing said");
+    assert_eq!(early.say(3, 1, &quiet), [], "nothing dropped: nothing said");
 
     // a reveal: two views' late queues overflow
     let reveal = [
@@ -35,29 +62,45 @@ fn a_queue_cut_short_is_said_once_by_name_with_the_count_over_the_views() {
         view(&[(COUNTER_DROPPED_LATE_INSTANCES, 12)]),
     ];
     assert_eq!(
-        said(&mut state, &reveal, drops::EARLY),
+        early.say(6, 4, &reveal),
         [
             (drops::TEXT + COUNTER_DROPPED_LATE_INSTANCES as u32, 42),
             (drops::TEXT + COUNTER_DROPPED_LATE_CLUSTERS as u32, 500),
         ]
     );
     // the same answer again, and a frame with a little more: said already
-    assert_eq!(said(&mut state, &reveal, drops::EARLY), []);
+    assert_eq!(early.say(7, 4, &reveal), []);
     let more = [view(&[(COUNTER_DROPPED_LATE_INSTANCES, 60), (COUNTER_DROPPED_LATE_CLUSTERS, 510)])];
-    assert_eq!(said(&mut state, &more, drops::EARLY), []);
+    assert_eq!(early.say(8, 6, &more), []);
     // twice what was said: said again, with the new count
     let double = [view(&[(COUNTER_DROPPED_LATE_INSTANCES, 84), (COUNTER_DROPPED_LATE_CLUSTERS, 510)])];
     assert_eq!(
-        said(&mut state, &double, drops::EARLY),
+        early.say(9, 7, &double),
         [(drops::TEXT + COUNTER_DROPPED_LATE_INSTANCES as u32, 84)]
     );
     // a frame without it ends the episode: the next one is said anew
-    assert_eq!(said(&mut state, &quiet, drops::EARLY), []);
+    assert_eq!(early.say(10, 8, &quiet), []);
     let again = [view(&[(COUNTER_DROPPED_LATE_INSTANCES, 3)])];
     assert_eq!(
-        said(&mut state, &again, drops::EARLY),
+        early.say(11, 9, &again),
         [(drops::TEXT + COUNTER_DROPPED_LATE_INSTANCES as u32, 3)]
     );
+}
+
+#[test]
+fn the_next_world_is_told_of_its_own_drops_and_not_of_the_one_before_s() {
+    let mut early = Phase::new(drops::EARLY);
+    let dropped = [view(&[(COUNTER_DROPPED_CLUSTERS, 700)])];
+    let said = [(drops::TEXT + COUNTER_DROPPED_CLUSTERS as u32, 700)];
+    assert_eq!(early.say(12, 10, &dropped), said);
+    assert_eq!(early.say(13, 11, &dropped), []);
+    // the host's World goes: the answers of its last frames arrive in the next one's first
+    early.results.forget_said();
+    assert_eq!(early.say(14, 12, &dropped), []);
+    assert_eq!(early.say(15, 13, &dropped), []);
+    // the first answer of a frame of its own
+    assert_eq!(early.say(16, 14, &dropped), said);
+    assert_eq!(early.say(17, 15, &dropped), []);
 }
 
 #[test]
@@ -73,8 +116,8 @@ fn each_phase_says_its_own_causes_by_the_ids_and_rooms_the_host_names() {
         (COUNTER_LATE_DROPPED_CLUSTERS, 8),
         (COUNTER_LATE_DROPPED_VISIBLE, 9),
     ])];
-    let early = said(&mut Said::default(), &both, drops::EARLY);
-    let late = said(&mut Said::default(), &both, drops::LATE);
+    let early = Phase::new(drops::EARLY).say(3, 1, &both);
+    let late = Phase::new(drops::LATE).say(3, 1, &both);
     assert_eq!(early.iter().map(|&(_, count)| count).collect::<Vec<_>>(), [1, 2, 3, 4, 5, 6]);
     assert_eq!(late.iter().map(|&(_, count)| count).collect::<Vec<_>>(), [7, 8, 9]);
     // The ids, in the order the counts above are in, as the host's table has them (`listShort.ts`; `Results.test.ts`

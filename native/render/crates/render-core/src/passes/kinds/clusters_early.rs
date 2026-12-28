@@ -865,10 +865,9 @@ impl Kind for ClustersEarly {
                 }
             });
             // what the early phase had no room for, by name with its count (`clusters::drops`)
-            let results = &mut frame.frame.results;
-            self.said.report(self.counted.iter().map(|view| &view.words), drops::EARLY, |error| {
-                results.push_error(error);
-            });
+            let now = frame.frame.settings.frame;
+            let views = self.counted.iter().map(|view| (view.frame, &view.words));
+            self.said.report(&mut frame.frame.results, now, views, drops::EARLY);
             self.take_marks(frame);
         }
         if run.has(self.grow_pass) {

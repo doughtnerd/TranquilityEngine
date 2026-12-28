@@ -69,7 +69,7 @@ use render_abi::{Error, Status};
 use render_device::{CullMode, FrontFace, RenderPipelineDesc, ShaderId, Topology};
 use render_shader::key::ShaderKey;
 
-use crate::results::Results;
+use crate::results::{Results, SaidIn};
 
 /// Bits of a key that are the pass's own.
 pub const LOCAL_BITS: u32 = 24;
@@ -312,7 +312,7 @@ impl FullKey {
 /// (`Pipelines::request_on`; a key not asked for again stays forgotten there). Nothing is allocated.
 ///
 /// **A full table is said once.** A key the table has no room for ([`FULL_KEYS_MOST`] reached, or no memory) is
-/// `None` and its draw is skipped; [`Self::say_refused`] posts one error for the table's life, through the error
+/// `None` and its draw is skipped; [`Self::say_refused`] posts one error a World of the host's, through the error
 /// ring as the other limits do: `code` [`Status::MemoryRefused`], `arg` [`refused_key`] of the pass's range.
 #[derive(Debug, Default)]
 pub struct KeyTable {
@@ -322,10 +322,11 @@ pub struct KeyTable {
     places: Vec<u32>,
     /// The generation every key held is of; 0 before the first.
     generation: u32,
-    /// A key was refused for want of room.
+    /// A key was refused for want of room since [`Self::say_refused`] was last called.
     refused: bool,
-    /// And it has been said.
+    /// And it has been said in the World `world`.
     said: bool,
+    world: SaidIn,
 }
 
 /// The severity of a table's refusal in the error ring: the pass draws on, without the draws of the keys refused.
@@ -407,10 +408,12 @@ impl KeyTable {
         }
     }
 
-    /// Posts the table's refusal to `results`' error ring, once for the table's life (the type's notes): from the
-    /// pass's `execute`, or wherever its frame is at hand. `id` is the pass's range. Allocates nothing.
+    /// Posts the table's refusal since the last call to `results`' error ring, once a World of the host's (the type's
+    /// notes): from the pass's `execute`, or wherever its frame is at hand. `id` is the pass's range. Allocates
+    /// nothing.
     pub fn say_refused(&mut self, id: u8, results: &mut Results) {
-        if self.refused && !self.said {
+        self.said &= !self.world.moved(results);
+        if core::mem::take(&mut self.refused) && !self.said {
             self.said = true;
             results.push_error(&Error {
                 severity: ERROR_SEVERITY_PASS,
@@ -713,6 +716,15 @@ mod tests {
         assert_eq!(table.key(id, &of(FULL_KEYS_MOST as u64 + 1, 0, 1)), None);
         table.say_refused(id, &mut results);
         assert_eq!(errors(&mut results).len(), 1);
+        // the host's World went (V7): the next one's refusal is said again, once, and not before it has one
+        results.forget_said();
+        table.say_refused(id, &mut results);
+        assert_eq!(errors(&mut results).len(), 1);
+        for _ in 0..2 {
+            assert_eq!(table.key(id, &of(FULL_KEYS_MOST as u64 + 1, 0, 1)), None);
+            table.say_refused(id, &mut results);
+            assert_eq!(errors(&mut results), [said, said]);
+        }
     }
 
     #[test]

@@ -394,6 +394,19 @@ fn a_row_whose_group_the_device_refuses_is_said_once_by_row_and_rule_and_its_dra
         scene.frame(&mut kinds);
         assert_eq!(scene.host.core.frame.pipeline.skipped_draws, 0, "{label}: drawn again");
         assert_eq!(said(&mut scene), []);
+
+        // it drew: refused after that, for the same reason, is news (Q5), under an id of its own
+        scene.device.refuse_group = Some(label);
+        with_own(&mut scene, &mut kinds, row, [HANDLE, 1024 + pass as u32 * 256, 64, 0], [0; 8]);
+        scene.frame(&mut kinds);
+        let again = said(&mut scene);
+        assert_eq!(again.len(), 1, "{again:?}");
+        assert_eq!((again[0].1, &again[0].2), (lines[0].1, &lines[0].2));
+        assert_ne!(again[0].0, lines[0].0);
+        scene.device.refuse_group = None;
+        scene.frame(&mut kinds);
+        scene.frame(&mut kinds);
+        assert_eq!(said(&mut scene), []);
     }
 }
 

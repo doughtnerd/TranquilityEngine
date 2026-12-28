@@ -9,14 +9,17 @@
 //!
 //! **What is said.** An error of severity "pass", code [`Status::MemoryRefused`], whose `text_id` is [`TEXT`] plus
 //! the counter's word (the host has the words of each: `src/engine/render/core/listShort.ts`, held to these ids and
-//! rooms by `tests/clusters_drops.rs` and `Results.test.ts`) and whose `arg` is the count over the frame's views. A cause is said when it begins, and again only when its count has doubled since it was last said, so a
-//! reveal that lasts says a few lines and not one a frame; a frame without it ends the episode. The early kind says
-//! the early phase's words from the early cut's answer and the late kind the late phase's from the late cut's: no
+//! rooms by `tests/clusters_drops.rs` and `Results.test.ts`) and whose `arg` is the count over the frame's views. A
+//! cause is said when it begins, and again only when its count has doubled since it was last said, so a reveal that
+//! lasts says a few lines and not one a frame; a frame without it ends the episode, and so does the host's World going
+//! (`Results::forget_said`), whose last answers arrive in the next one's frames and are not said there. The early kind
+//! says the early phase's words from the early cut's answer and the late kind the late phase's from the late cut's: no
 //! count is said twice.
 
 use core::ops::Range;
 
 use super::layout::*;
+use crate::results::{Results, SaidIn};
 use crate::Status;
 
 /// `text_id`'s base: "cl" in its high half, the counter's word in the low.
@@ -33,25 +36,38 @@ const SEVERITY_PASS: u8 = 1;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Said {
     counts: [u32; COUNTERS_WORDS],
+    world: SaidIn,
+    /// The first frame of the host's World, when another went before it: an answer of an earlier frame is that one's.
+    since: Option<u32>,
 }
 
 impl Said {
-    /// Says what the views' counters (`views`: each view's words, of one answer) show of the causes `words`:
-    /// `say` is given each error to put on the ring. Allocates nothing.
+    /// Says on `results`' error ring, in frame `now`, what the views' counters (`views`: the frame each view's words
+    /// are of, and them) show of the causes `words`. Allocates nothing.
     pub fn report<'a>(
         &mut self,
-        views: impl Iterator<Item = &'a [u32; COUNTERS_WORDS]> + Clone,
+        results: &mut Results,
+        now: u32,
+        views: impl Iterator<Item = (u32, &'a [u32; COUNTERS_WORDS])> + Clone,
         words: Range<usize>,
-        mut say: impl FnMut(&render_abi::Error),
     ) {
+        if self.world.moved(results) {
+            self.counts = [0; COUNTERS_WORDS];
+            self.since = Some(now);
+        }
+        // (frame numbers wrap)
+        let since = self.since;
+        let views = views.filter(|&(of, _)| since.is_none_or(|first| of.wrapping_sub(first) as i32 >= 0));
         for word in words {
-            let count = views.clone().fold(0u32, |sum, view| sum.saturating_add(view[word]));
+            let count = views
+                .clone()
+                .fold(0u32, |sum, (_, view)| sum.saturating_add(view[word]));
             let said = &mut self.counts[word];
             if count == 0 {
                 *said = 0;
             } else if *said == 0 || count / 2 >= *said {
                 *said = count;
-                say(&render_abi::Error {
+                results.push_error(&render_abi::Error {
                     severity: SEVERITY_PASS,
                     code: Status::MemoryRefused as u16,
                     text_id: TEXT + word as u32,

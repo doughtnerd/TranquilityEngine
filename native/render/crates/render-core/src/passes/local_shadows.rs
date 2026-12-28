@@ -148,7 +148,7 @@ use crate::gpu::{BindEntry, Label, PooledBuffer};
 use crate::graph::{self, names, GraphState, PassId, PassWork, Phase, Subresource};
 use crate::pipeline::keys::{self, KeyTable};
 use crate::pipeline::{PipelineSource, Pipelines, NO_SLOT};
-use crate::results::short;
+use crate::results::{short, SaidIn};
 use crate::FrameContext;
 
 // The cascade pass's caster key and raster rules, the same file compiled into this pass (the cascade pass keeps its
@@ -163,6 +163,8 @@ const LOCAL_CASTER: &str = include_str!("../../../../shaders/local_caster.wgsl")
 
 /// The pass's name: its graph passes', its labels' first part.
 const NAME: &str = keys::Pass::LocalShadows.name();
+/// What a refused group of a draw's own textures is kept under (`caster_draws::say_material`).
+const DRAW_NAME: &str = "localShadows/draw";
 /// The render passes and the encoder, as the device labels them.
 const SPOT_LABEL: &str = "localShadows/casters/spot";
 const POINT_LABEL: &str = "localShadows/casters/point";
@@ -314,6 +316,8 @@ pub struct LocalShadowsState {
     /// A light row's `LIMIT_*` bits already posted, and the setup it was last limited in.
     said: Vec<u8>,
     seen: Vec<u32>,
+    /// The host's World `said` is of.
+    said_in: SaidIn,
 }
 
 impl Default for LocalShadowsState {
@@ -351,6 +355,7 @@ impl Default for LocalShadowsState {
             limited: Vec::new(),
             said: Vec::new(),
             seen: Vec::new(),
+            said_in: SaidIn::default(),
         }
     }
 }
@@ -1387,9 +1392,12 @@ pub fn execute<D: Device>(
 }
 
 /// Posts each light the frame's placement limited (the module's notes, "Limits"), the first frame it is limited for
-/// that reason: once a light, until a frame it is not. Allocates nothing.
+/// that reason: once a light, until a frame it is not or the host's World goes. Allocates nothing.
 fn say_limited<D: Device>(state: &mut LocalShadowsState, frame: &mut CoreFrame<'_, D>) {
     let serial = state.serial;
+    if state.said_in.moved(&frame.frame.results) {
+        state.said.fill(0);
+    }
     for &(light, reason) in &state.limited {
         let at = light as usize;
         let (Some(said), Some(seen)) = (state.said.get(at).copied(), state.seen.get_mut(at)) else {
@@ -1709,8 +1717,12 @@ fn perform<D: Device>(
                             material_group(state, frame, draw.material, handle, sampler, &of_row)
                         }),
                     );
-                    refused =
-                        cutout.1.is_none() && caster_draws::say_material(frame, NAME, &draw);
+                    refused = caster_draws::say_material(
+                        frame,
+                        [NAME, DRAW_NAME],
+                        &draw,
+                        cutout.1.is_some(),
+                    );
                 }
                 match cutout.1 {
                     Some(group) => group,

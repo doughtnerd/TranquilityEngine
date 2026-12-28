@@ -564,12 +564,13 @@ pub fn execute_core_frame_with<D: Device, K: Kinds>(
     first
 }
 
-/// Says that what draws with material row `row` is left out of `pass` (`left_out`: "is not drawn", "casts no shadow"),
-/// for what the device just refused of its group ([`crate::refused`]): once a pass and row. A device that is lost
-/// refused nothing of the row's. False when the device refused nothing.
+/// Says that what draws with material row `row` is left out of a pass (`left_out`: "is not drawn", "casts no shadow"),
+/// for what the device just refused of its group ([`crate::refused`]): once a `name` (the pass's, or the one of its
+/// draws' own textures) and row and reason, until the group is made (`Results::made`, with the same name). A device
+/// that is lost refused nothing of the row's. False when the device refused nothing.
 fn say_material<D: Device>(
     frame: &mut CoreFrame<'_, D>,
-    pass: &str,
+    name: &str,
     row: u32,
     left_out: &str,
 ) -> bool {
@@ -578,7 +579,7 @@ fn say_material<D: Device>(
     };
     if refused.error != DeviceError::Lost {
         frame.frame.results.push_refused(
-            pass,
+            name,
             row,
             format_args!("material row {row} {left_out}: {refused}"),
         );
@@ -834,13 +835,15 @@ pub fn mesh_commit<D: Device>(
     device: &mut D,
     mesh: u32,
 ) -> bool {
+    const NAME: &str = "mesh";
     let Err(refused) = state.geometry.commit(device, mesh) else {
+        results.made(NAME, mesh);
         return true;
     };
     if refused.error != DeviceError::Lost {
         let row = index_of(mesh);
         results.push_refused(
-            "mesh",
+            NAME,
             mesh,
             format_args!("mesh row {row} is not drawn: {refused}"),
         );
