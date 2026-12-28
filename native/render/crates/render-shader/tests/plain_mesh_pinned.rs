@@ -1,0 +1,183 @@
+//! The vertex seam's first test (milestone CM3, wave 3): **an ordinary mesh's composed modules do not change by a
+//! byte.** The digests below were computed on the templates as they were before the seam (the commit "CM3 wave 3:
+//! step 1's briefs final, after S0i"), over every module a draw with no kind composes to: the scene passes' and the
+//! casters', with the default key and with a material's code in the vertex and surface slots. They are never pinned
+//! again for a change to what a kind hands the templates: every line such a change adds is inside a kind's
+//! conditionals (`KIND_VERTEX`, `KIND_CASTER_VERTEX`, `KIND_WORLD`), which no module here has.
+//!
+//! `tests/kind_hooks.rs` pins the 400 scene variants that were there before the hooks; this file pins all of them
+//! (the crossfade, the second UV set, the tangents, the object-space map and the hashed cutout too), the variants
+//! with code, and the casters as the composer gives them (render-core's `passes/shader.rs` pins its own resolver's).
+
+use render_shader::fill::Contribution;
+use render_shader::fnv1a64;
+use render_shader::frame::{
+    Code, Plugin, Request, Shaders, Template, CASTER, COLOUR, GEOMETRY, LOCAL_CASTER,
+};
+use render_shader::geometry::GeometryVariant;
+use render_shader::key::ShaderKey;
+use render_shader::kind::Hooks;
+use render_shader::Define;
+
+/// Every canonical geometry variant's text with no kind and the default key, each after its bits (2 bytes, LE).
+const GEOMETRY_ALL: u64 = 0x28bf_d6a4_70de_5dbd;
+/// The same for the colour pass's text.
+const COLOUR_ALL: u64 = 0x1961_e2f8_e687_7fcd;
+/// The geometry and colour texts of [`code_variants`] with [`SCENE_CODE`] placed, in that order.
+const SCENE_WITH_CODE: u64 = 0xde23_09c0_32d6_9f1f;
+/// Both casters' texts, the cascades' first, for every set of their names, each after its set (2 bytes, LE).
+const CASTERS_ALL: u64 = 0xe1b4_68c4_2910_dc7d;
+/// Both casters' texts of [`CASTER_CODE_SETS`] and [`LOCAL_CODE_SETS`] with [`CASTER_CODE`] placed.
+const CASTERS_WITH_CODE: u64 = 0xebcb_5527_ed4c_4e48;
+
+/// A material's code in every vertex slot of the scene templates, with a varying of its own read in the fragment
+/// stage (so `SLOTS_VERTEX`, `SLOTS_SURFACE` and `SLOTS_OWN` all hold).
+const SCENE_CODE: [(&str, &str); 7] = [
+    ("vertex.definitions", "fn plain_scale() -> f32 {\n    return 2.0;\n}"),
+    ("vertex.position", "vertex.pos_local += vertex.normal * plain_scale();"),
+    ("vertex.world", "vertex.pos_world.y += vertex.uv.x + vertex.uv2.y + vertex.tangent.w + vertex.inst_st.z;"),
+    ("worldPosition", "vertex.pos_world.z += f32(vertex.instance);"),
+    ("previousPosition", "vertex.prev_world.y += 0.5;"),
+    ("vertex.end", "vertex.own0 = vec4f(vertex.pos_local, 1.0);\nvertex.own1 = vec4f(vertex.normal, 0.0);"),
+    ("fragment.begin", "surface.alpha *= surface.own0.w + surface.own1.x;"),
+];
+
+/// The same for the casters, which have no previous position.
+const CASTER_CODE: [(&str, &str); 6] = [
+    ("vertex.definitions", "fn plain_scale() -> f32 {\n    return 2.0;\n}"),
+    ("vertex.position", "vertex.pos_local += vertex.normal * plain_scale();"),
+    ("vertex.world", "vertex.pos_world.y += vertex.uv.x + vertex.uv2.y + vertex.tangent.w + vertex.inst_st.z;"),
+    ("worldPosition", "vertex.pos_world.z += f32(vertex.instance);"),
+    ("vertex.end", "vertex.own0 = vec4f(vertex.pos_local, 1.0);\nvertex.own1 = vec4f(vertex.normal, 0.0);"),
+    ("fragment.begin", "surface.alpha *= surface.own0.w + surface.own1.x;"),
+];
+
+fn codes(code: &'static [(&'static str, &'static str)]) -> Vec<Code<'static>> {
+    code.iter()
+        .map(|(slot, text)| Code::new(Contribution::new("plain", slot, text, &[])))
+        .collect()
+}
+
+fn composed(template: &Template<'_>, defines: &[Define<'_>], code: &[Code<'_>]) -> String {
+    let plugins = [Plugin { feature: None, code }];
+    let shaders = Shaders { shaders: &[], features: &[], plugins: &plugins };
+    shaders
+        .compose(&Request { template, defines, hooks: &Hooks::NONE, key: &ShaderKey::new(0) })
+        .unwrap_or_else(|e| panic!("{} {defines:?}: {e}", template.name))
+        .into_text()
+}
+
+fn extend(bytes: &mut Vec<u8>, tag: u16, text: &str) {
+    bytes.extend_from_slice(&tag.to_le_bytes());
+    bytes.extend_from_slice(text.as_bytes());
+}
+
+/// The scene variants the code is composed into: every stream and every bit the vertex stage reads, apart and
+/// together.
+fn code_variants() -> Vec<GeometryVariant> {
+    use GeometryVariant as V;
+    [
+        0,
+        V::NORMAL,
+        V::NORMAL | V::UV,
+        V::NORMAL | V::UV | V::TANGENT | V::UV2,
+        V::NORMAL | V::UV | V::CUTOUT | V::BASE_COLOUR_MAP | V::ALPHA_HASHED,
+        V::NORMAL | V::UV | V::FADE | V::VERTEX_COLOR,
+        V::NORMAL | V::UV | V::NORMAL_MAP | V::NORMAL_MAP_OBJECT_SPACE | V::FADE,
+        V::UV | V::NORMAL_MAP | V::METAL_ROUGHNESS_MAP | V::EMISSIVE_MAP | V::TWO_SIDED,
+        V::ALL_BITS & !V::NORMAL_MAP_OBJECT_SPACE,
+        V::ALL_BITS,
+    ]
+    .into_iter()
+    .map(V::new)
+    .collect()
+}
+
+const CASTER_NAMES: [&str; 7] = ["NORMAL", "CUTOUT", "CLAMP", "FADE", "TURN", "HASHED", "FRAGMENT"];
+const LOCAL_NAMES: [&str; 8] = ["NORMAL", "CUTOUT", "FADE", "TURN", "HASHED", "POINT", "OVER", "FRAGMENT"];
+
+/// The cascades' caster's sets the code is composed into (a material with code has `ATTRIBUTES` where it reads the
+/// mesh's streams).
+const CASTER_CODE_SETS: [&[&str]; 7] = [
+    &[],
+    &["NORMAL"],
+    &["NORMAL", "CUTOUT", "FRAGMENT"],
+    &["NORMAL", "CUTOUT", "TURN", "CLAMP", "FADE", "HASHED", "FRAGMENT"],
+    &["NORMAL", "ATTRIBUTES", "UV", "TANGENT", "UV2"],
+    &["NORMAL", "CUTOUT", "ATTRIBUTES", "TANGENT", "UV2", "FRAGMENT"],
+    &["CUTOUT", "FADE", "ATTRIBUTES", "UV2", "FRAGMENT"],
+];
+const LOCAL_CODE_SETS: [&[&str]; 7] = [
+    &[],
+    &["NORMAL"],
+    &["NORMAL", "CUTOUT", "FRAGMENT"],
+    &["NORMAL", "CUTOUT", "TURN", "FADE", "HASHED", "POINT", "OVER", "FRAGMENT"],
+    &["NORMAL", "ATTRIBUTES", "UV", "TANGENT", "UV2"],
+    &["NORMAL", "CUTOUT", "ATTRIBUTES", "TANGENT", "UV2", "POINT", "FRAGMENT"],
+    &["CUTOUT", "FADE", "ATTRIBUTES", "UV2", "FRAGMENT"],
+];
+
+fn defines_of(names: &[&'static str]) -> Vec<Define<'static>> {
+    names.iter().map(|name| Define::on(name)).collect()
+}
+
+#[test]
+fn an_ordinary_meshs_scene_modules_are_the_bytes_they_were_before_the_vertex_seam() {
+    let (mut geometry, mut colour, mut count) = (Vec::new(), Vec::new(), 0);
+    for variant in GeometryVariant::all() {
+        extend(&mut geometry, variant.bits(), variant.compose().unwrap().text());
+        extend(&mut colour, variant.bits(), render_shader::colour::compose(variant).unwrap().text());
+        count += 1;
+    }
+    let (g, c) = (fnv1a64(&geometry), fnv1a64(&colour));
+    println!("variants {count} geometry {g:#018x} colour {c:#018x}");
+    assert_eq!(g, GEOMETRY_ALL, "a geometry text of a draw with no kind moved");
+    assert_eq!(c, COLOUR_ALL, "a colour text of a draw with no kind moved");
+}
+
+#[test]
+fn an_ordinary_meshs_scene_modules_with_a_materials_code_are_the_bytes_they_were() {
+    let code = codes(&SCENE_CODE);
+    let mut bytes = Vec::new();
+    for variant in code_variants() {
+        for template in [&GEOMETRY, &COLOUR] {
+            let text = composed(template, &variant.defines(), &code);
+            assert!(text.contains("plain__vertex_end(&vertex);"), "{variant:?}: the code is not placed");
+            extend(&mut bytes, variant.bits(), &text);
+        }
+    }
+    let digest = fnv1a64(&bytes);
+    println!("scene with code {digest:#018x}");
+    assert_eq!(digest, SCENE_WITH_CODE, "a scene text with code and no kind moved");
+}
+
+#[test]
+fn an_ordinary_meshs_caster_modules_are_the_bytes_they_were_before_the_vertex_seam() {
+    let mut bytes = Vec::new();
+    for (template, names) in [(&CASTER, &CASTER_NAMES[..]), (&LOCAL_CASTER, &LOCAL_NAMES[..])] {
+        for set in 0..1u16 << names.len() {
+            let on: Vec<&'static str> =
+                names.iter().enumerate().filter(|(at, _)| set & (1 << at) != 0).map(|(_, n)| *n).collect();
+            extend(&mut bytes, set, &composed(template, &defines_of(&on), &[]));
+        }
+    }
+    let digest = fnv1a64(&bytes);
+    println!("casters {digest:#018x}");
+    assert_eq!(digest, CASTERS_ALL, "a caster text of a draw with no kind moved");
+}
+
+#[test]
+fn an_ordinary_meshs_caster_modules_with_a_materials_code_are_the_bytes_they_were() {
+    let code = codes(&CASTER_CODE);
+    let mut bytes = Vec::new();
+    for (template, sets) in [(&CASTER, &CASTER_CODE_SETS), (&LOCAL_CASTER, &LOCAL_CODE_SETS)] {
+        for (at, names) in sets.iter().enumerate() {
+            let text = composed(template, &defines_of(names), &code);
+            assert!(text.contains("plain__vertex_end(&vertex);"), "{names:?}: the code is not placed");
+            extend(&mut bytes, at as u16, &text);
+        }
+    }
+    let digest = fnv1a64(&bytes);
+    println!("casters with code {digest:#018x}");
+    assert_eq!(digest, CASTERS_WITH_CODE, "a caster text with code and no kind moved");
+}
