@@ -405,6 +405,8 @@ function reclaim(place: Place): void {
 const ATTACH_LOOK_MS = 250, ATTACH_LOOKS = 40;
 /** `mesh_commit`'s answer of a mesh a device refused for good (`render-wasm`'s `MESH_REFUSED_FOR_GOOD`). */
 const REFUSED_FOR_GOOD = 2;
+/** `mesh_commit`'s answers of a mesh whose memory the device has yet to vouch for, and had not (`MESH_WAITS`, `MESH_LOST`). */
+const MESH_WAITS = 3, MESH_LOST = 4;
 
 /** How a host is made ({@link CoreHost.create}). */
 export interface CoreHostOptions {
@@ -1214,8 +1216,31 @@ export class CoreHost {
   meshCommit(mesh: number): boolean {
     const answer = this.memory.call.mesh_commit(mesh) as number | undefined; // (the page-side module's answers nothing)
     this.refusedForGood = answer === REFUSED_FOR_GOOD;
+    this.waits = answer === MESH_WAITS;
     this.readErrors();
-    return answer !== 0 && !this.refusedForGood && (this.meshTaken === null || this.meshTaken(mesh));
+    return answer !== 0 && !this.refusedForGood && answer !== MESH_LOST && (this.meshTaken === null || this.meshTaken(mesh));
+  }
+
+  /**
+   * Whether the last {@link meshCommit}, which answered true, is still to hear from the device that it had the memory
+   * (a browser says so a frame or more after it took the bytes, task Q34): {@link meshAnswer} asks what became of it.
+   */
+  get meshWaits(): boolean {
+    return this.waits;
+  }
+  private waits = false;
+
+  /**
+   * Task Q34: what became of mesh row `mesh`, taken by a {@link meshCommit} that {@link meshWaits}; asked once a frame
+   * while it is `"waits"`. `"taken"`: the device has it. `"lost"`: it had no memory for it, and the bytes are gone; the
+   * core said so by the mesh's name, draws it no more, and is given them again ({@link meshAlloc}): it keeps those until
+   * the device has them. `"refused"`: refused as a {@link meshCommit} that answers false.
+   */
+  meshAnswer(mesh: number): "waits" | "taken" | "lost" | "refused" {
+    const answer = this.memory.call.mesh_commit(mesh) as number | undefined;
+    this.refusedForGood = answer === REFUSED_FOR_GOOD;
+    this.readErrors();
+    return answer === MESH_WAITS ? "waits" : answer === MESH_LOST ? "lost" : answer === 0 || this.refusedForGood ? "refused" : "taken";
   }
 
   /**

@@ -76,6 +76,15 @@ impl Group {
                 .all(|&texture| device.texture_alive(texture))
     }
 
+    /// Whether there was memory for everything it binds.
+    pub(crate) fn has_memory(&self, device: &NullDevice) -> bool {
+        self.buffers().all(|buffer| device.has_memory(buffer.0))
+            && self
+                .textures
+                .iter()
+                .all(|&texture| device.has_memory(texture.0))
+    }
+
     /// Whether it can be set: every buffer and every view it binds is alive.
     pub(crate) fn usable(&self, device: &NullDevice) -> bool {
         self.bound.iter().all(|entry| match entry.resource {

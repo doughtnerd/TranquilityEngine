@@ -98,7 +98,8 @@ pub use exports::lists::{batch_writes, batch_written, local_casters};
 pub use exports::occlusion::{occlusion_block, occlusion_geometry, occlusion_occluder};
 pub use exports::skin::skin_palette_ptr;
 pub use exports::textures::{
-    texture_alloc, texture_free, texture_stage, texture_write, TEXTURE_REFUSED_FOR_GOOD,
+    texture_alloc, texture_answer, texture_free, texture_stage, texture_write,
+    TEXTURE_REFUSED_FOR_GOOD,
 };
 
 // The core frame's exports (ADR 0834; seam T11 of `docs/plans/2026-12-core-frame.md`), stubs in their tasks' files
@@ -135,6 +136,14 @@ static SOURCE_HASH: [u8; 16] = *include_bytes!(concat!(env!("OUT_DIR"), "/source
 
 /// What [`mesh_commit`] answers of a mesh a device refused for good (its notes).
 pub const MESH_REFUSED_FOR_GOOD: u32 = 2;
+
+/// What [`mesh_commit`] answers of a mesh whose bytes the device took and has yet to say it had the memory for: the
+/// same call, once a frame, says what became of it (task Q34).
+pub const MESH_WAITS: u32 = 3;
+
+/// What [`mesh_commit`] answers of a mesh whose bytes were gone when the device said it had no memory for them: the
+/// host hands them over again, from `mesh_alloc` (task Q34).
+pub const MESH_LOST: u32 = 4;
 
 /// The size of the argument block at `args_ptr`.
 pub const ARGS_BYTES: usize = 4096;
@@ -599,6 +608,12 @@ pub extern "C" fn mesh_alloc(mesh: u32, vertex_bytes: u32, index_bytes: u32, lay
 /// (`error_text`). 0: it has no room for them now. They are kept, so the host commits again without `mesh_alloc`.
 /// [`MESH_REFUSED_FOR_GOOD`]: it can never hold them (a size past its limit). The core let them go, and each commit
 /// answers so, on any device, until the host allocates the mesh again.
+///
+/// **A browser says later that it has no memory** (task Q34; `render-core`'s `passes/geometry.rs`). [`MESH_WAITS`]:
+/// taken, and drawn, but its word is still to come: the host asks the same again once a frame, until the answer is 1
+/// or it had not. Then the core has named the mesh on the error ring and draws it no more, and the answer is
+/// [`MESH_LOST`] when its bytes were gone (hand them over again, from `mesh_alloc`; the core keeps those until the
+/// device has said yes) or the next try's. A host that never asks again leaves a mesh refused so undrawn.
 #[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub extern "C" fn mesh_commit(mesh: u32) -> u32 {
     with(1, |i| {
@@ -607,7 +622,13 @@ pub extern "C" fn mesh_commit(mesh: u32) -> u32 {
         if let Some(device) = i.device.device_mut() {
             let core = &mut i.core;
             if passes::mesh_commit(&mut core.passes, &mut core.frame.results, device, mesh) {
-                1
+                if core.passes.mesh_waits(mesh) {
+                    MESH_WAITS
+                } else {
+                    1
+                }
+            } else if core.passes.mesh_lost(mesh) {
+                MESH_LOST
             } else if core.passes.mesh_refused_for_good(mesh) {
                 MESH_REFUSED_FOR_GOOD
             } else {

@@ -78,6 +78,15 @@ pub(crate) fn attachments(
         .chain(resolve.iter().copied().filter(|view| !view.is_null()))
         .all(|view| device.target_alive(view));
     must(live, Rule::DeadHandle)?;
+    let memory = desc
+        .color
+        .iter()
+        .map(|target| target.view)
+        .chain(desc.depth.map(|target| target.view))
+        .chain(resolve.iter().copied())
+        .filter_map(|view| device.view(view))
+        .all(|view| device.has_memory(view.texture.0));
+    must(memory, Rule::NoMemory)?;
     must(
         !desc.color.is_empty() || desc.depth.is_some(),
         Rule::NoAttachment,
@@ -251,6 +260,7 @@ impl<'a> Bound<'a> {
         offsets: &'a [u32],
     ) -> Checked<(&'a Group, &'a [u32])> {
         let group = device.live_group(group).ok_or(Rule::DeadBindGroup)?;
+        must(group.has_memory(device), Rule::NoMemory)?;
         let given = (first as usize)
             .checked_add(count as usize)
             .and_then(|end| offsets.get(first as usize..end))
@@ -527,6 +537,7 @@ pub(crate) fn render(
                 size,
             } => {
                 let shape = device.buffer(buffer).ok_or(Rule::DeadHandle)?;
+                must(device.has_memory(buffer.0), Rule::NoMemory)?;
                 must((slot as usize) < VERTEX_SLOTS, Rule::VertexBufferSlot)?;
                 must(
                     shape.usage & render_device::buffer_usage::VERTEX != 0,
@@ -544,6 +555,7 @@ pub(crate) fn render(
                 size,
             } => {
                 let shape = device.buffer(buffer).ok_or(Rule::DeadHandle)?;
+                must(device.has_memory(buffer.0), Rule::NoMemory)?;
                 must(
                     shape.usage & render_device::buffer_usage::INDEX != 0,
                     Rule::IndexBufferUsage,

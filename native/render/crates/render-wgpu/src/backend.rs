@@ -38,7 +38,8 @@
 //! A bind group is held to its layout before the browser is asked (`render_device::groups`, the null device's rules;
 //! task FX22), and refused by name ([`Device::refusal`]): its bindings, each buffer's use, range and sizes, each view's
 //! dimension, use, samples and sample type, each sampler's kind, within this GPU's own limits. So is a buffer to its
-//! `maxBufferSize` (task FX25); one there is no memory for is the browser's to say.
+//! `maxBufferSize` (task FX25); one there is no memory for is the browser's to say, later:
+//! to the scope it was made in ([`Device::scope_open`], task Q34), or, out of one, as an uncaptured error.
 //!
 //! What the browser still validates, at the pass's end or the submit, and reports only as an uncaptured error (the
 //! device owner on the host counts those): a bind-group layout's own limits, a draw or dispatch with no pipeline set, a
@@ -64,7 +65,8 @@ use render_device::{
     ComputePipelineId, CopyTarget, CullMode, DepthLoad, Device, DeviceError, DeviceResult,
     EncoderId, FilterMode, FrontFace, IndexFormat, PassCommand, PipelineId, PipelineState,
     Readback, ReadbackDesc, ReadbackId, ReadbackState, RenderPassDesc, RenderPipelineDesc,
-    SamplerBinding, SamplerDesc, SamplerId, ShaderDesc, ShaderId, SurfaceDesc, SurfaceId,
+    SamplerBinding, SamplerDesc, SamplerId, ScopeAnswer, ScopeId, ShaderDesc, ShaderId, SurfaceDesc,
+    SurfaceId,
     TextureAspect, TextureCopy, TextureDesc, TextureDimension, TextureFormat, TextureId,
     TextureSampleType, TextureViewDesc, TextureViewDimension, TextureViewId, TextureWrite,
     Timestamp, Topology, VertexFormat, VertexStep, DISPATCH_INDIRECT_BYTES,
@@ -72,6 +74,7 @@ use render_device::{
 };
 use wasm_bindgen::{JsCast, JsValue};
 
+use render_device::scopes::ScopeRing;
 use render_device::timing::{TimingRing, QUERIES_PER_FRAME, QUERY_BYTES, TIMING_FRAMES};
 
 use crate::checks;
@@ -191,6 +194,11 @@ pub struct WgpuDevice {
     finished_kernels: FinishedKernels,
     /// Buffer readbacks (`readback.rs`).
     readbacks: Readbacks,
+    /// The memory scopes (task Q34): what is known of each, the one open with its place in the browser's stack, and
+    /// the browser's answers since the last [`Device::poll`].
+    scopes: ScopeRing,
+    scope: Option<(ScopeId, wgpu::ErrorScopeGuard)>,
+    answered: Rc<RefCell<Vec<(ScopeId, bool)>>>,
     /// WebGPU's `maxComputeWorkgroupsPerDimension` of this device: a dispatch past it is refused.
     workgroups_most: u32,
     encoders: Pool<wgpu::CommandEncoder>,
@@ -386,6 +394,9 @@ impl WgpuDevice {
             kernels: Pool::default(),
             finished_kernels: Rc::default(),
             readbacks: Readbacks::new(),
+            scopes: ScopeRing::new(),
+            scope: None,
+            answered: Rc::default(),
             workgroups_most: limits.max_compute_workgroups_per_dimension,
             encoders: Pool::default(),
             surfaces: Pool::default(),
@@ -897,6 +908,47 @@ impl Device for WgpuDevice {
             timing.poll();
         }
         self.readbacks.poll();
+        // (drained in place: the inbox keeps its room, so frames that hand meshes over make no list each)
+        for (scope, made) in self.answered.borrow_mut().drain(..) {
+            self.scopes.answered(scope, made);
+        }
+    }
+
+    /// `pushErrorScope("out-of-memory")`: any other error stays the device owner's to count.
+    fn scope_open(&mut self) -> DeviceResult<ScopeId> {
+        self.alive()?;
+        if self.scope.is_some() {
+            return Err(DeviceError::BadDescriptor);
+        }
+        let id = self.scopes.open().ok_or(DeviceError::OutOfMemory)?;
+        let guard = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        self.scope = Some((id, guard));
+        Ok(id)
+    }
+
+    /// `popErrorScope`, whose promise puts the browser's answer in the inbox. (One rejected, of a device that is lost,
+    /// is no error to wgpu: the scope is dropped with the device all the same.)
+    fn scope_close(&mut self) {
+        let Some((id, guard)) = self.scope.take() else {
+            return;
+        };
+        let error = guard.pop();
+        let answered = Rc::clone(&self.answered);
+        wasm_bindgen_futures::spawn_local(async move {
+            let made = error.await.is_none();
+            answered.borrow_mut().push((id, made));
+        });
+    }
+
+    fn scope_take(&mut self, scope: ScopeId) -> ScopeAnswer {
+        if scope.is_null() {
+            return ScopeAnswer::Made;
+        }
+        self.scopes.take(scope)
+    }
+
+    fn scope_forget(&mut self, scope: ScopeId) {
+        self.scopes.forget(scope);
     }
 
     fn buffer_create(&mut self, desc: &BufferDesc<'_>) -> DeviceResult<BufferId> {

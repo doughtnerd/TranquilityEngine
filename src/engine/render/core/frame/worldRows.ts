@@ -136,6 +136,8 @@ interface MeshRow {
   /** Its bytes are in the core's room for them, not on the device yet: a device that refused them is offered them again. */
   staged: boolean;
   sent: boolean;
+  /** The device had no memory for it once (task Q34): it counts as sent again only when the device says it has it. */
+  short: boolean;
   users: number;
 }
 
@@ -259,6 +261,8 @@ class WorldRows implements RowWriter {
   private readonly batches = new Map<string, BatchRow>();
   /** Rows waiting to be made (or, for a mesh, its bytes to be handed over), and the batches waiting to be written. */
   private readonly newMeshes: MeshRow[] = [];
+  /** The meshes sent whose memory the device has yet to vouch for ({@link hearMeshes}). */
+  private readonly unheard: MeshRow[] = [];
   private readonly newRuns: MaterialRun[] = [];
   private readonly newBatches: BatchRow[] = [];
   /** Live counts: drawable rows wanted, submesh and material rows held. */
@@ -978,7 +982,7 @@ class WorldRows implements RowWriter {
       if (twin !== null) twin.users++; // the batch's hold on its twin
       let m = this.meshes.get(mesh);
       if (m === undefined) {
-        m = { src: mesh, handle: 0, submeshes: NO_RUN, staged: false, sent: false, users: 0 };
+        m = { src: mesh, handle: 0, submeshes: NO_RUN, staged: false, sent: false, short: false, users: 0 };
         this.meshes.set(mesh, m);
         this.newMeshes.push(m);
       }
@@ -1052,6 +1056,7 @@ class WorldRows implements RowWriter {
 
   /** The mesh rows still to be made, and the bytes still to be handed over. */
   private makeMeshes(): void {
+    if (this.unheard.length > 0) this.hearMeshes();
     const host = this.host, w = host.meshes, list = this.newMeshes;
     let kept = 0;
     for (let i = 0; i < list.length; i++) {
@@ -1085,12 +1090,34 @@ class WorldRows implements RowWriter {
   }
 
   /**
+   * What the device said since of the meshes it took (task Q34; `CoreHost.meshAnswer`): one it had no memory for is not
+   * sent after all, and its bytes are handed over again, this frame and until the device has it.
+   */
+  private hearMeshes(): void {
+    const list = this.unheard;
+    let kept = 0;
+    for (let i = 0; i < list.length; i++) {
+      const m = list[i]!;
+      if (m.handle === 0) continue; // dropped meanwhile
+      const answer = this.host.meshAnswer(m.handle);
+      if (answer === "waits") list[kept++] = m;
+      if (answer === "waits" || answer === "taken") continue;
+      m.sent = false;
+      m.short = true;
+      m.staged = answer === "refused";
+      this.newMeshes.push(m);
+    }
+    list.length = kept;
+  }
+
+  /**
    * The core is on another device: every mesh row's bytes are handed over again (`makeMeshes`), once each. So are those
    * the core before refused, or was still taking: that core let them go, or is another worker's.
    */
   private sendAgain(): void {
+    this.unheard.length = 0;
     for (const m of this.meshes.values()) {
-      m.staged = false;
+      m.staged = m.short = false;
       if (m.handle === 0 || !m.sent) continue; // not made or not sent yet: still listed, sent once
       m.sent = false;
       this.newMeshes.push(m);
@@ -1100,6 +1127,8 @@ class WorldRows implements RowWriter {
   /**
    * Hands mesh `m`'s bytes to the core (`meshBytes.ts`'s layout, 32-bit indices after the vertices). False when the
    * core has no room for them, or its device refused them: they are then written once, and committed again each frame.
+   * True for bytes the device took and has yet to say it had the memory for ({@link hearMeshes}), but not of a mesh it
+   * had none for before: the core keeps those, and a commit a frame asks and tries again.
    */
   private send(m: MeshRow): boolean {
     const host = this.host;
@@ -1113,8 +1142,12 @@ class WorldRows implements RowWriter {
       fillMesh(data, new Float32Array(buffer, at, vertexBytes / 4), tangents);
       new Uint32Array(buffer, at + Math.ceil(vertexBytes / 4) * 4, data.indices.length).set(data.indices);
     }
-    m.staged = !host.meshCommit(m.handle);
-    return !m.staged;
+    const taken = host.meshCommit(m.handle), waits = taken && host.meshWaits;
+    m.staged = !taken || (waits && m.short);
+    if (m.staged) return false;
+    m.short = false;
+    if (waits) this.unheard.push(m);
+    return true;
   }
 
   /** The material runs still to be made, each row written from its surface. */
@@ -1177,7 +1210,7 @@ class WorldRows implements RowWriter {
     this.batches.clear();
     this.lightmaps.forget();
     this.baked = -1;
-    this.newMeshes.length = this.newRuns.length = this.newBatches.length = 0;
+    this.unheard.length = this.newMeshes.length = this.newRuns.length = this.newBatches.length = 0;
     this.held = this.submeshesHeld = this.materialsHeld = this.fading = this.batchDraws = 0;
     this.structure = this.cursor = this.loads = this.files = this.lodVersion = this.materials = -1;
     this.recheck = false;

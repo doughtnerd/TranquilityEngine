@@ -336,6 +336,49 @@ describe("a World's static blocks on the core frame (task D24)", () => {
     expect(device.offered, "taken: not offered again").toBe(taken);
   });
 
+  it("hands a mesh over again that a browser says later it had no memory for, and a waiting cell waits until it has (Q34)", async () => {
+    files["tri.gltf"] = triangle();
+    const world = World.require();
+    const route = staticBlockRoute(world);
+    route.bind(["builtin:cube", "red.material.json", "tri.gltf"]);
+    const s = await start(world);
+    await loadModel("tri.gltf");
+    await frames(s, world, 1);
+    // a browser: the bytes are taken (3), and a frame later there was no memory for them (4: they are gone); those handed
+    // over next are kept, and each commit is a try whose answer is still to come (3), until there is room (1)
+    const call = host!.memory.call, alloc = call.mesh_alloc!, commit = call.mesh_commit!, triangles = new Set<number>();
+    const said: number[] = [];
+    let filled = 0, short = true;
+    vi.spyOn(call, "mesh_alloc").mockImplementation((mesh, vertices, indices, layout) => {
+      if (indices === 12) triangles.add(mesh), filled++;
+      return alloc(mesh, vertices, indices, layout);
+    });
+    vi.spyOn(call, "mesh_commit").mockImplementation((mesh) => {
+      if (!triangles.has(mesh)) return commit(mesh);
+      said.push(!short ? 1 : said.length === 2 ? 4 : 3);
+      return said.at(-1)!;
+    });
+    const own = host!.diagnostics.bind(host!);
+    let compiling = 3;
+    vi.spyOn(host!, "diagnostics").mockImplementation(() => {
+      const d = own();
+      if (compiling !== 0) d.pipelinesPending = compiling;
+      return d;
+    });
+    route.blocks.show(cell(8, [0, 0, 0], true), (1 << 0) | (1 << 3));
+    await frames(s, world, 6);
+    // asked once a frame of what became of it; handed over again in the frame that hears it is gone, and from then on
+    // tried by a commit alone
+    expect([said.slice(0, 6), filled]).toEqual([[3, 3, 4, 3, 3, 3], 2]);
+    compiling = 0;
+    await frames(s, world, 6);
+    expect(route.blocks.drawn(8), "not sent until the device has it").toBe(false);
+    short = false;
+    await frames(s, world, 6);
+    expect(route.blocks.drawn(8)).toBe(true);
+    expect([said.filter((answer) => answer === 1).length, filled], "the device has it: not asked again").toEqual([1, 2]);
+  });
+
   it("says a cell that keeps drawing a model as it was because its reloaded mesh stays refused (Q6)", async () => {
     files["tri.gltf"] = triangle();
     const world = World.require();

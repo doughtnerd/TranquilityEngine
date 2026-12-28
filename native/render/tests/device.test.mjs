@@ -28,6 +28,13 @@ const Usage = { COPY_SRC: 1, COPY_DST: 2, TEXTURE_BINDING: 4, RENDER_ATTACHMENT:
 // What a page has and Node has not. wgpu looks for `navigator.gpu` only where the global is a window or a worker,
 // which it tells by the global's `Window` (or `WorkerGlobalScope`) property.
 globalThis.Window = class Window {};
+/** What an error scope answers of an allocation there was no memory for. */
+class GPUOutOfMemoryError {
+  constructor(message) {
+    this.message = message;
+  }
+}
+globalThis.GPUOutOfMemoryError = GPUOutOfMemoryError;
 /** The class the module's `instanceof GPUTexture` check finds. */
 globalThis.GPUTexture = class GPUTexture {
   constructor(shape = {}) {
@@ -325,17 +332,26 @@ const BufferUsage = { COPY_DST: 8, INDEX: 16, VERTEX: 32 };
 /**
  * A device that makes what it is asked for as plain objects and lists them in `made` (`kind`, `descriptor`), lists
  * the queue's buffer writes in `writes`, and leaves each `createRenderPipelineAsync` pending in `pipelines` until
- * the test calls its `resolve` or `reject`.
+ * the test calls its `resolve` or `reject`. While `full` it has no memory for a buffer, which it says as a browser does:
+ * the buffer is made, and the error scope it was made in answers a GPUOutOfMemoryError. `scopes` counts those popped, `open` holds
+ * those open.
  */
 function recordingDevice() {
   const device = standInDevice();
   device.made = [];
   device.writes = [];
   device.pipelines = [];
+  device.full = false;
+  device.open = [];
+  device.scopes = 0;
+  device.pushErrorScope = (filter) => device.open.push({ filter, error: null });
+  device.popErrorScope = () => (device.scopes++, Promise.resolve(device.open.pop().error));
   const make = (kind) => (descriptor) => {
     // `destroy`: the module destroys a buffer or a texture it lets go of
-    const object = { kind, descriptor, destroy() {} };
+    const object = { kind, descriptor, destroyed: 0, destroy: () => void object.destroyed++ };
     device.made.push(object);
+    const scope = device.open.at(-1);
+    if (kind === "Buffer" && device.full && scope?.filter === "out-of-memory") scope.error ??= new GPUOutOfMemoryError("the stand-in is full");
     return object;
   };
   for (const kind of ["BindGroupLayout", "BindGroup", "PipelineLayout", "ShaderModule", "Sampler", "Buffer"]) device[`create${kind}`] = make(kind);
@@ -502,8 +518,58 @@ test("a mesh past the device's maxBufferSize is refused before the browser is as
   assert.equal(await attach(roomy), Status.Ok);
   assert.equal(wasm.mesh_commit(mesh), forGood);
   assert.notEqual(wasm.mesh_alloc(mesh, 36, 6, MESH_VERTEX_LAYOUT_POSITION), 0);
-  assert.equal(wasm.mesh_commit(mesh), 1);
+  assert.equal(wasm.mesh_commit(mesh), 3, "taken; the browser's word on its memory still to come");
   assert.deepEqual(roomy.made.filter((object) => object.kind === "Buffer").map((buffer) => buffer.descriptor.size), [36, 8]);
+  wasm.core_dispose();
+});
+
+test("a mesh the browser says later it had no memory for is asked for again, and written only once the browser has it (Q34)", async () => {
+  page(new StandInGpu());
+  const device = recordingDevice();
+  assert.equal(wasm.core_init(0, 0), Status.Ok);
+  assert.equal(await attach(device), Status.Ok);
+  assert.equal(beginFrame(1, 4), Status.Ok);
+  const mesh = wasm.table_try_alloc(MESH.id);
+  const [waits, lost] = [3, 4]; // `mesh_commit`'s answers: the browser's word to come; it had no memory and the bytes are gone
+  const buffers = () => device.made.filter((object) => object.kind === "Buffer");
+  const hand = () => {
+    assert.notEqual(wasm.mesh_alloc(mesh, 36, 6, MESH_VERTEX_LAYOUT_POSITION), 0);
+    return wasm.mesh_commit(mesh);
+  };
+  device.full = true;
+  assert.equal(hand(), waits);
+  assert.deepEqual([device.scopes, device.open.length, buffers().length, device.writes.length], [1, 0, 2, 2], "one scope a mesh, closed");
+  assert.equal(wasm.execute(), Status.Ok);
+  assert.equal(wasm.mesh_commit(mesh), waits, "the promise has not settled");
+  await settled();
+  assert.equal(wasm.execute(), Status.Ok);
+  assert.equal(wasm.mesh_commit(mesh), lost);
+  assert.deepEqual(buffers().map((buffer) => buffer.destroyed), [1, 1]);
+
+  // handed over again: kept until the browser has said yes, each commit a try
+  assert.equal(hand(), waits);
+  await settled();
+  assert.equal(wasm.execute(), Status.Ok);
+  device.full = false;
+  assert.equal(wasm.mesh_commit(mesh), waits);
+  assert.equal(device.writes.length, 2, "nothing of the tries after the first");
+  await settled();
+  assert.equal(wasm.execute(), Status.Ok);
+  assert.equal(wasm.mesh_commit(mesh), 1);
+  assert.deepEqual([buffers().length, device.writes.length], [6, 4]);
+  assert.deepEqual(device.writes.slice(2).map((write) => write.buffer), buffers().slice(4));
+  assert.deepEqual(buffers().map((buffer) => buffer.destroyed), [1, 1, 1, 1, 0, 0]);
+
+  // a device lost with a scope still to answer: its answer is nobody's
+  assert.equal(hand(), 1, "its buffers are used again: nothing is allocated, so nothing is asked");
+  const other = wasm.table_try_alloc(MESH.id);
+  assert.notEqual(wasm.mesh_alloc(other, 36, 6, MESH_VERTEX_LAYOUT_POSITION), 0);
+  device.full = true;
+  assert.equal(wasm.mesh_commit(other), waits);
+  assert.equal(await attach(recordingDevice()), Status.Ok);
+  await settled();
+  assert.equal(wasm.execute(), Status.Ok);
+  assert.equal(wasm.mesh_commit(other), 1, "neither lost nor waited for: handed over again as every mesh is");
   wasm.core_dispose();
 });
 

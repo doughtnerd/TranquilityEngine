@@ -103,6 +103,8 @@ export class LightmapRows {
   private reserved = 0;
   /** The textures' `taken` when the rows were last looked at. */
   private taken = 0;
+  /** The textures' `gone` when the rows were last told so. */
+  private gone = 0;
   private attaches: number;
   /** The World's lightmaps whose new bakes are taken up here ({@link follow}), and the end of that. */
   private lightmaps: WorldLightmaps | null = null;
@@ -209,9 +211,10 @@ export class LightmapRows {
     if (this.rows.size === 0) return;
     this.textures.step();
     const host = this.context.host, attaches = host.deviceAttaches;
-    if (attaches !== this.attaches) {
-      // the textures went with the device: every row again, without them until they are back
+    if (attaches !== this.attaches || this.textures.gone !== this.gone) {
+      // the textures went with the device, or one had no memory on it: every row again, without them until they are back
       this.attaches = attaches;
+      this.gone = this.textures.gone;
       this.unsettled = this.rows.size;
       this.stale = true;
       for (const row of this.rows.values()) row.settled = false;

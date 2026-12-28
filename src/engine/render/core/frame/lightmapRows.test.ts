@@ -219,6 +219,23 @@ describe("a baked scene's lightmaps on the core frame", () => {
     expect(warn.mock.calls.map((w) => String(w[0])).filter((t) => t.includes("couldn't load the texture"))).toEqual([expect.stringContaining('light 1 of "s.scene.json"\'s lightmaps')]);
   });
 
+  it("names no atlas a browser says later it had no memory for, until the core has it again (Q34)", async () => {
+    const world = await start();
+    const call = host!.memory.call as unknown as Record<"texture_answer", (texture: number) => number>;
+    let gone = 0; // the texture there is no memory for, once it is asked of; until then the word is to come of every one
+    const answers = vi.spyOn(call, "texture_answer").mockImplementation((texture) => (texture === gone ? 2 : 0));
+    await framesUntil(world, () => ["a", "c"].every((name) => rowsOf(name).length > 0 && of(name).light !== 0) && of("a").direction !== 0);
+    const { light, direction } = of("a"), flat = of("c").light;
+    gone = light;
+    surface!.sync(world);
+    surface!.render(world);
+    answers.mockReturnValue(1);
+    // (a draw that names a texture not whole is left out: the renderer would vanish)
+    expect([of("a").light, of("a").direction, of("c").light]).toEqual([0, direction, flat]);
+    await framesUntil(world, () => of("a").light !== 0);
+    expect(of("a").light).toBe(light);
+  }, 60_000);
+
   it("lets a renderer that moves, is turned off or is destroyed go back, and frees an atlas with its last batch", async () => {
     const world = await start();
     await frames(world);

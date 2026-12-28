@@ -885,6 +885,7 @@ impl Cascades {
             self.epoch = device.epoch();
         }
         geometry.attach(device.epoch());
+        geometry.answers(device, &mut frame.results);
         if source.version() != self.shader_version {
             // another text: every module and pipeline of the one before goes
             for module in &mut self.modules {

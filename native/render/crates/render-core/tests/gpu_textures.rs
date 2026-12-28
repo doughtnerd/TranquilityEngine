@@ -10,6 +10,7 @@
 use render_abi::tables::{material_sampler, MATERIAL_SAMPLER_BITS};
 use render_abi::Status;
 use render_core::gpu::{self, full_chain, texture_format, GpuContext, GpuState, GENERATE_MIPS};
+use render_core::results::Results;
 use render_core::{Capacities, FrameContext};
 use render_device::{
     texture_usage, AddressMode, BindingResource, Device, FilterMode, TextureFormat, TextureViewId,
@@ -36,9 +37,11 @@ fn texture_of(device: &NullDevice, view: TextureViewId) -> render_device::Textur
     device.view(view).expect("a live view").texture
 }
 
-/// A frame's end on the device: its pipelines move along, then the context collects (and draws the chains).
+/// A frame on the device: its pipelines and its answers move along and are read, then the context collects (and draws
+/// the chains).
 fn frame(cx: &mut GpuContext, device: &mut NullDevice) {
     device.poll();
+    cx.texture_answers(device, &mut Results::default());
     cx.collect(device, gpu::KEEP_FRAMES);
 }
 

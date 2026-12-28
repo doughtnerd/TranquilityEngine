@@ -59,6 +59,11 @@
  * as it was, where the device holds it from before its file changed. It is tried again when its file changes, and on
  * another device.
  *
+ * **A texture a browser has no memory for** (task Q34) is known only after its level was taken: `texture_answer` is
+ * asked of it once a frame until the device has said. When it had none, the level is gone; the core names the texture
+ * and draws its fallback, and here its image is decoded again, as after a replaced device, and offered each frame until
+ * the core takes it, which it now does only once the device has the memory. {@link MaterialTextures.gone} counts them.
+ *
  * **A replaced device** (task F7): the core keeps every handle across an attach but not the texture (the fallback is
  * bound until its level 0 is written again), and no bytes. Every texture is declared in {@link MaterialTextures.assets}
  * (`assetsTextures.ts`) with a re-fetch key, and the source watches it for the core's own attaches: the frame's step
@@ -113,6 +118,8 @@ const FORMAT_LINEAR = 2;
 const GENERATE_MIPS = 0;
 /** What {@link MaterialTextures} hears of a level written: `texture_write`'s answers, and that it could not be staged. */
 const LATER = 0, TAKEN = 1, REFUSED_FOR_GOOD = 2, NOT_STAGED = -1;
+/** `texture_answer`'s answers (`render_core::gpu::texture_answer`; 1: the device has the texture). */
+const WAITING = 0, AGAIN = 2;
 
 /** Every use a file's texture may be held under. */
 const USAGES: readonly TextureUsage[] = ["color", "data"];
@@ -124,6 +131,8 @@ interface TextureCalls {
   /** 1 when the core took the level, 0 when not and it may yet (no device, no memory now), 2 when this device never does. */
   texture_write(texture: number, mip: number, ptr: number, length: number): number;
   texture_free(texture: number): number;
+  /** What became of the levels taken: {@link WAITING} for the device's word, 1 it has them, {@link AGAIN} once when it had no memory (the page's module of a World drawn in a worker has none: the worker's core hears). */
+  texture_answer?(texture: number): number;
 }
 
 /**
@@ -174,6 +183,8 @@ interface Entry {
   waiting: DecodedImage | null;
   /** Its re-fetch after a replaced device, while the image is being decoded again; else null. */
   refetching: Promise<number | null> | null;
+  /** It is among those the device has yet to say it has the memory for. */
+  unvouched: boolean;
   /** Why it could not be made, or made again on a new device; null while it may come. */
   failed: string | null;
 }
@@ -206,6 +217,8 @@ export class MaterialTextures implements MaterialTextureSource {
   private readonly calls: TextureCalls | null;
   /** The textures whose level 0 the core has not taken yet ({@link Entry.waiting}). */
   private readonly offering: Entry[] = [];
+  /** The textures whose level 0 was taken and whose memory the device has yet to vouch for ({@link hear}). */
+  private readonly unvouched: Entry[] = [];
   /** Whether the missing texture table was said (once a source). */
   private saidNoTable = false;
   /** The core's device the levels were written on (`CoreHost.deviceAttaches`). */
@@ -218,6 +231,9 @@ export class MaterialTextures implements MaterialTextureSource {
 
   /** Levels the core has taken, one more each: while it stands, {@link whole} answers nothing new. */
   taken = 0;
+
+  /** Levels taken and lost since for want of memory, one more each: a texture that was {@link whole} may not be. */
+  gone = 0;
 
   /**
    * `levels`: every texture's `texture_alloc` `mips` (1: level 0 alone, a lightmap's), or absent, by the image's own
@@ -252,7 +268,7 @@ export class MaterialTextures implements MaterialTextureSource {
     let entry = this.byKey[usage].get(key);
     if (entry === undefined) {
       const imported = typeof texture === "string", mips = imported ? this.mipsOf(normalizeAssetPath(texture)) : (this.levels ?? GENERATE_MIPS);
-      entry = { key, texture: this.loadable(texture), usage, read: 0, width: 0, height: 0, handle: 0, device: -1, refs: 0, asset: 0, refetch: this.nextRefetch++, failed: null, imported, mips, made: mips, waiting: null, refetching: null };
+      entry = { key, texture: this.loadable(texture), usage, read: 0, width: 0, height: 0, handle: 0, device: -1, refs: 0, asset: 0, refetch: this.nextRefetch++, failed: null, imported, mips, made: mips, waiting: null, refetching: null, unvouched: false };
       this.byKey[usage].set(key, entry);
       this.byRefetch.set(entry.refetch, entry);
       this.unheard ??= Assets.onChanged(this.fileChanged);
@@ -321,7 +337,9 @@ export class MaterialTextures implements MaterialTextureSource {
       if (this.lost(entry)) {
         entry.failed = why;
         const name = this.called(entry.texture);
-        if (name !== null) console.warn(`[render] the texture ${name} went with the lost device and couldn't be made on the new device (${why}); it draws as the fallback until its file changes`);
+        // (-1: no device was lost; this one had no memory for it)
+        const how = entry.device === -1 ? "isn't on the device and couldn't be made again" : "went with the lost device and couldn't be made on the new device";
+        if (name !== null) console.warn(`[render] the texture ${name} ${how} (${why}); it draws as the fallback until its file changes`);
       } else if (changed) this.sayAsItWas(entry, why);
       return null;
     };
@@ -400,6 +418,7 @@ export class MaterialTextures implements MaterialTextureSource {
       this.attaches = attaches;
       this.deviceReplaced();
     }
+    if (this.unvouched.length > 0) this.hear();
     const offering = this.offering;
     for (let i = offering.length - 1; i >= 0; i--) {
       const entry = offering[i]!, image = entry.waiting!;
@@ -407,14 +426,42 @@ export class MaterialTextures implements MaterialTextureSource {
       if (taken !== TAKEN && taken !== REFUSED_FOR_GOOD) continue;
       this.stopOffering(entry);
       if (taken === TAKEN) {
-        entry.device = attaches;
-        this.taken++;
+        this.wasTaken(entry);
         continue;
       }
       const why = `the device refused it at ${image.width} × ${image.height}`;
       if (entry.device === attaches) this.sayAsItWas(entry, why);
       else this.fail(entry, why);
     }
+  }
+
+  /** The core took `entry`'s level 0. */
+  private wasTaken(entry: Entry): void {
+    entry.device = this.context.host.deviceAttaches;
+    this.taken++;
+    if (entry.unvouched || this.calls!.texture_answer === undefined) return;
+    entry.unvouched = true;
+    this.unvouched.push(entry);
+  }
+
+  /** What the device said since of the textures taken: one it had no memory for is decoded again (the file's header). */
+  private hear(): void {
+    const list = this.unvouched;
+    let kept = 0;
+    for (let i = 0; i < list.length; i++) {
+      const entry = list[i]!;
+      const answer = entry.handle === 0 ? 1 : this.calls!.texture_answer!(entry.handle) >>> 0;
+      if (answer === WAITING) {
+        list[kept++] = entry;
+        continue;
+      }
+      entry.unvouched = false;
+      if (answer !== AGAIN) continue;
+      entry.device = -1;
+      this.gone++;
+      void this.refetch(entry.refetch);
+    }
+    list.length = kept;
   }
 
   /** The core is on another device: the assets hear of a loss and of its restore, which re-fetches every texture. */
@@ -463,16 +510,13 @@ export class MaterialTextures implements MaterialTextureSource {
       return false;
     }
     if (entry.waiting !== null) this.stopOffering(entry); // (the level of the texture it had)
+    entry.handle = handle;
     // not taken (no device yet): offered again at each step until it is
     if (taken !== TAKEN) {
       entry.device = -1;
       entry.waiting = image;
       this.offering.push(entry);
-    } else {
-      entry.device = this.context.host.deviceAttaches;
-      this.taken++;
-    }
-    entry.handle = handle;
+    } else this.wasTaken(entry);
     entry.width = image.width;
     entry.height = image.height;
     entry.made = entry.mips;

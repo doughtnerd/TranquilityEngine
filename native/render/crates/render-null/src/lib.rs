@@ -102,6 +102,11 @@
 //!   shader's variable at each draw and dispatch. [`Refusal::at`] and [`Device::pipeline_error`] name the variable,
 //!   its group and its binding.
 //!
+//! - **memory** (CM3, task Q34): a device given a memory ([`NullDevice::set_memory`]) makes what no longer fits as a
+//!   browser does: the call answers an id, the scope it was made in answers [`ScopeAnswer::NoMemory`] from the next
+//!   [`Device::poll`] on, a write to it is taken and goes nowhere that a pass can read, and a pass that uses it, or a
+//!   group or a view of it, is refused ([`Rule::NoMemory`]; a browser drops the whole submit).
+//!
 //! What it does not: it keeps no texture contents, and no buffer's but those above. A module with no entry point at
 //! all (a comment, where a test is not about its shader) is taken as right, and no shader runs. A
 //! surface here always has a frame: nothing makes it lost or outdated.
@@ -132,6 +137,7 @@ use core::sync::atomic::{AtomicU32, Ordering};
 
 use render_device::groups::SamplerKind;
 use render_device::readback::{ReadbackRing, READBACK_SLOTS};
+use render_device::scopes::ScopeRing;
 use render_device::timing::{TimingRing, QUERIES_PER_FRAME, QUERY_BYTES, TIMING_FRAMES};
 use render_device::{
     buffer_usage, texture_usage, BindGroupDesc, BindGroupEntry, BindGroupId, BindGroupLayoutDesc,
@@ -139,8 +145,8 @@ use render_device::{
     ComputeCommand, ComputePassDesc, ComputePipelineDesc, ComputePipelineId, CopyTarget, CullMode,
     DepthLoad, DepthState, Device, DeviceError, DeviceResult, EncoderId, FrontFace, IndexFormat,
     PassCommand, PipelineId, PipelineState, Readback, ReadbackDesc, ReadbackId, ReadbackState,
-    RenderPassDesc, RenderPipelineDesc, SamplerDesc, SamplerId, ShaderDesc, ShaderId, SurfaceDesc,
-    SurfaceId, TextureAspect, TextureCopy, TextureDesc, TextureDimension, TextureFormat, TextureId,
+    RenderPassDesc, RenderPipelineDesc, SamplerDesc, SamplerId, ScopeAnswer, ScopeId, ShaderDesc,
+    ShaderId, SurfaceDesc, SurfaceId, TextureAspect, TextureCopy, TextureDesc, TextureDimension, TextureFormat, TextureId,
     TextureViewDesc, TextureViewDimension, TextureViewId, TextureWrite, Timestamp,
 };
 
@@ -603,6 +609,15 @@ pub struct NullDevice {
     readbacks: ReadbackRing,
     readback_bytes: [Vec<u8>; READBACK_SLOTS],
     readback_wait: [u32; READBACK_SLOTS],
+    /// The bytes of GPU memory there are; `None`: never short ([`Self::set_memory`]).
+    memory: Option<u64>,
+    /// The live buffers and textures there was no memory for.
+    no_memory: Vec<u32>,
+    /// The memory scopes, shared with every backend; the one open, with whether there was memory for all made in it so
+    /// far; and those closed since the last poll, answered at the next.
+    scopes: ScopeRing,
+    scope: Option<(ScopeId, bool)>,
+    closed: Vec<(ScopeId, bool)>,
 }
 
 /// What an encoder does to buffers' bytes when it is submitted.
@@ -670,6 +685,11 @@ impl NullDevice {
             readbacks: ReadbackRing::new(),
             readback_bytes: [const { Vec::new() }; READBACK_SLOTS],
             readback_wait: [0; READBACK_SLOTS],
+            memory: None,
+            no_memory: Vec::new(),
+            scopes: ScopeRing::new(),
+            scope: None,
+            closed: Vec::new(),
             epoch: EPOCHS
                 .fetch_add(1, Ordering::Relaxed)
                 .wrapping_add(1)
@@ -859,6 +879,54 @@ impl NullDevice {
         })
     }
 
+    /// This device with a GPU memory of `bytes` in all, or `None` (as it is made) for one that never runs out. The
+    /// live buffers and textures it made count towards it, by their own bytes; imported ones and surfaces do not. What
+    /// a later `buffer_create` or `texture_create` has no room for is made as a browser makes it: an id no pass can
+    /// use ([`Rule::NoMemory`]) and no room taken, said to the scope it was made in ([`Device::scope_take`]), or, out
+    /// of one, only in [`Self::refusals`].
+    pub fn set_memory(&mut self, bytes: Option<u64>) {
+        self.memory = bytes;
+    }
+
+    /// The bytes the live buffers and textures this device made take of its memory.
+    fn memory_used(&self) -> u64 {
+        let made = |id: u32| !self.no_memory.contains(&id);
+        let buffers = self.buffers.iter().filter(|(id, _)| made(id.0));
+        let textures = self
+            .textures
+            .iter()
+            .filter(|&&(id, _)| made(id.0) && !self.texture_is_imported(id));
+        let buffers: u64 = buffers.map(|(_, record)| record.size).sum();
+        let textures: u64 = textures
+            .filter_map(|(_, record)| record.as_ref())
+            .map(rules::texture_bytes)
+            .sum();
+        buffers + textures
+    }
+
+    /// Takes `bytes` for object `id`, about to be listed; without the room, the object is one there was no memory for.
+    fn take_memory(&mut self, id: u32, label: &str, bytes: u64) {
+        let Some(memory) = self.memory else {
+            return;
+        };
+        if self.memory_used().saturating_add(bytes) <= memory {
+            return;
+        }
+        self.no_memory.push(id);
+        match &mut self.scope {
+            Some((_, made)) => *made = false,
+            None => {
+                self.refuse(Rule::NoMemory, label, id);
+                self.begin(); // (the call is taken)
+            }
+        }
+    }
+
+    /// Whether object `id`, a buffer or a texture, is one there was memory for.
+    fn has_memory(&self, id: u32) -> bool {
+        !self.no_memory.contains(&id)
+    }
+
     /// The bytes of a live buffer made with `COPY_SRC` (the crate's documentation says what they hold); `None` for
     /// any other buffer, whose bytes this device does not keep.
     pub fn buffer_bytes(&self, buffer: BufferId) -> Option<&[u8]> {
@@ -1034,6 +1102,9 @@ impl Device for NullDevice {
                 self.readbacks.answered(slot);
             }
         }
+        for (scope, made) in self.closed.drain(..) {
+            self.scopes.answered(scope, made);
+        }
         let answer = |state: &mut PipelineState, broken: &Option<String>| {
             if *state == PipelineState::Pending {
                 *state = if broken.is_none() {
@@ -1051,6 +1122,29 @@ impl Device for NullDevice {
         }
     }
 
+    fn scope_open(&mut self) -> DeviceResult<ScopeId> {
+        self.begin();
+        must(self.scope.is_none(), Rule::ScopeOpen).map_err(|rule| self.refuse(rule, "", 0))?;
+        let scope = self.scopes.open().ok_or(DeviceError::OutOfMemory)?;
+        self.scope = Some((scope, true));
+        Ok(scope)
+    }
+
+    fn scope_close(&mut self) {
+        self.closed.extend(self.scope.take());
+    }
+
+    fn scope_take(&mut self, scope: ScopeId) -> ScopeAnswer {
+        if scope.is_null() {
+            return ScopeAnswer::Made;
+        }
+        self.scopes.take(scope)
+    }
+
+    fn scope_forget(&mut self, scope: ScopeId) {
+        self.scopes.forget(scope);
+    }
+
     fn buffer_create(&mut self, desc: &BufferDesc<'_>) -> DeviceResult<BufferId> {
         self.begin();
         // as the real backend: a buffer of no bytes is not one
@@ -1061,6 +1155,7 @@ impl Device for NullDevice {
         .and_then(|()| must(desc.usage != 0, Rule::BufferUsage))
         .map_err(|rule| self.refuse(rule, desc.label, 0))?;
         let buffer = BufferId(self.make(MadeKind::Buffer, desc.label));
+        self.take_memory(buffer.0, desc.label, desc.size);
         self.buffers.push((
             buffer,
             BufferRecord {
@@ -1097,6 +1192,7 @@ impl Device for NullDevice {
     fn buffer_destroy(&mut self, buffer: BufferId) {
         self.buffers.retain(|&(held, _)| held != buffer);
         self.contents.retain(|(held, _)| *held != buffer);
+        self.no_memory.retain(|&held| held != buffer.0);
         self.destroyed = self.destroyed.wrapping_add(1);
         self.readbacks.source_destroyed(buffer);
     }
@@ -1106,7 +1202,9 @@ impl Device for NullDevice {
         self.begin();
         rules::texture_check(desc, &self.caps).map_err(|rule| self.refuse(rule, desc.label, 0))?;
         let texture = TextureId(self.make(MadeKind::Texture, desc.label));
-        self.textures.push((texture, Some(TextureRecord::of(desc))));
+        let record = TextureRecord::of(desc);
+        self.take_memory(texture.0, desc.label, rules::texture_bytes(&record));
+        self.textures.push((texture, Some(record)));
         Ok(texture)
     }
 
@@ -1191,6 +1289,7 @@ impl Device for NullDevice {
     fn texture_destroy(&mut self, texture: TextureId) {
         self.textures.retain(|&(held, _)| held != texture);
         self.imported.retain(|&(_, held)| held != texture);
+        self.no_memory.retain(|&held| held != texture.0);
         self.destroyed = self.destroyed.wrapping_add(1);
     }
 
