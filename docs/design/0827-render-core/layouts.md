@@ -2875,6 +2875,10 @@ does a parameter or a local, there or in a Custom Function, named `plugin`, `myc
 rewrite writes. So `fn plugin`, `struct Material` or a texture property `plugin` are the project's as in Babylon's
 shader. A device's message about the code has the name with that prefix.
 
+**Its keywords** are the material file's with the script Material's (`setKeyword`, of the asset's shared Material or a
+renderer's instance) over them, by name: the row's `keywords`, worked out again when either changes. A keyword the
+shader has not is said once and does nothing.
+
 **Its textures** take the material's own slots from 4 in the order the code names them, at most six (4 to 9), so slots
 10 and 11 stay a draw's own. Their samplers are the image's import settings, in `textureSamplers`; id 0 binds white.
 

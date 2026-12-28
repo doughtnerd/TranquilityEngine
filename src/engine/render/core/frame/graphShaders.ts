@@ -38,6 +38,7 @@ import { allKeywordDefines, keywordDefines, resolveKeywords } from "../../../sce
 import { SHADING_MODELS } from "../../feature/slots";
 import { GEOMETRY_FLAG_RECEIVES_DECALS } from "../../geometryFlags";
 import { Graphics } from "../../Graphics";
+import type { Material } from "../../Material";
 import { compileMaterialShader, readAsset } from "../../materialResolution";
 import type { MaterialPropertyValue } from "../../meshRenderer";
 import type { Surface } from "../../renderQueue";
@@ -84,6 +85,8 @@ interface Drawn {
   readonly textures: readonly Texture[];
   /** The bits (`MaterialColumns.keywords`) of the keywords each material drawn with it chose, by the file's own list of them. */
   readonly chosen: WeakMap<Keywords, Uint32Array>;
+  /** The same with a script Material's keywords over the file's: for the file's list and the Material's `_keywordsVersion` they were made from. */
+  readonly scripted: WeakMap<Material, { readonly chosen: Keywords; readonly version: number; readonly bits: Uint32Array }>;
 }
 
 /** A material file's `keywords`: the same object until the file is read anew. */
@@ -109,7 +112,7 @@ function drawnOf(compiled: CompiledShaderGraph, placed: PlacedGraph): Drawn {
   const id = shaderId(JSON.stringify([placed.model, keywords, placed.uniforms, placed.code]));
   const { values, bytes } = coreValueLayout(compiled.uniforms);
   const textures = compiled.uniforms.filter((u) => u.type === "sampler2D").map((uniform, i) => ({ uniform, slot: CORE_TEXTURE_FIRST + i }));
-  return { compiled, placed, surface: surfaceOfGraph(compiled), keywords, id, key: id.toString(16), values, valueBytes: bytes, textures, chosen: new WeakMap() };
+  return { compiled, placed, surface: surfaceOfGraph(compiled), keywords, id, key: id.toString(16), values, valueBytes: bytes, textures, chosen: new WeakMap(), scripted: new WeakMap() };
 }
 
 // --- Values -----------------------------------------------------------------------------------------------------------
@@ -274,8 +277,8 @@ class GraphShaders implements MaterialResolver {
     if (blended && drawn.surface.depthPrepass) out.surfaceFlags |= SURFACE_FLAGS.DEPTH_PREPASS_TRANSPARENT;
     out.geometryFlags = blended ? 0 : GEOMETRY_FLAG_RECEIVES_DECALS;
     out.reactive = drawn.surface.reactive;
-    const chosen = source.settings?.keywords ?? NO_KEYWORDS;
-    const on = drawn.chosen.get(chosen) ?? this.keywordBits(drawn, chosen, source.path);
+    const chosen = source.settings?.keywords ?? NO_KEYWORDS, script = source.material;
+    const on = script && script._keywords.size !== 0 ? this.scriptedBits(drawn, chosen, script, source.path) : (drawn.chosen.get(chosen) ?? this.keywordBits(drawn, chosen, source.path));
     out.keywords[0] = on[0]!;
     out.keywords[1] = on[1]!;
     return this.textures(drawn, source.values, out, textures);
@@ -290,6 +293,15 @@ class GraphShaders implements MaterialResolver {
       bits[bit >> 5]! |= 1 << (bit & 31);
     }
     drawn.chosen.set(chosen, bits);
+    return bits;
+  }
+
+  /** The bits with a script Material's keywords over the file's, made again when either's changed (a value of the Material's is no such change). */
+  private scriptedBits(drawn: Drawn, chosen: Keywords, script: Material, path: string): Uint32Array {
+    const kept = drawn.scripted.get(script);
+    if (kept !== undefined && kept.chosen === chosen && kept.version === script._keywordsVersion) return kept.bits;
+    const bits = this.keywordBits(drawn, { ...chosen, ...Object.fromEntries(script._keywords) }, path);
+    drawn.scripted.set(script, { chosen, version: script._keywordsVersion, bits });
     return bits;
   }
 
