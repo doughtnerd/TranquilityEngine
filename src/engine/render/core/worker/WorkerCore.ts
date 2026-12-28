@@ -33,8 +33,10 @@
  * it counts and each state it takes (`device`, `protocol.ts` step 7). While the device is lost no packet is applied:
  * each frame is answered `dropped` with `STATUS_NO_DEVICE`, and the page brings the worker whole once it is ready. When
  * the replacement is ready the core is attached to it and the present surface made again on the same canvas (what
- * `CoreSurface` does on the page); only then does the worker say `"ready"`. A worker replaced whole is the page's
- * (`WorkerSurface.ts`).
+ * `CoreSurface` does on the page); only then does the worker say `"ready"`. **Refused there:** a present surface the
+ * core will not make or size is said once and asked for again on later frames, as `CoreSurface` does (the frames of the
+ * wait draw nothing onto the canvas); a core that will not attach has nothing to draw on until the next loss, so the
+ * worker says `failed` and the page starts another. A worker replaced whole is the page's (`WorkerSurface.ts`).
  *
  * **The device's GPU** is the worker's `navigator.gpu` for the `"gpu"` build; a `Gpu` given to the constructor is used
  * instead, by either build (the null build attaches its recording device each time the owner has a device), so a
@@ -100,6 +102,9 @@ const PACKET_FRAME_END = PACKET_SETTINGS_AT + FRAME_SETTINGS.stride;
 /** What `framed` says of a frame `execute_frame` did not run for. */
 export const NOT_RUN = -1;
 
+/** The most frames the worker waits between tries of a present surface the core keeps refusing (`CoreSurface.ts`' own). */
+const PRESENT_BACKOFF_MAX = 64;
+
 /** The little-endian u32 at `at` of `bytes` (the packet's byte order). */
 function u32At(bytes: Uint8Array, at: number): number {
   return (bytes[at]! | (bytes[at + 1]! << 8) | (bytes[at + 2]! << 16) | (bytes[at + 3]! << 24)) >>> 0;
@@ -125,6 +130,12 @@ export class WorkerCore {
   private presenting = false;
   /** The present surface's handle; 0 while none. */
   private surface = 0;
+  /** Frames until the present surface's refused attach or configure is asked for again; -1: nothing to ask again. */
+  private presentRetryIn = -1;
+  /** The wait after the next refusal, in frames: doubled by each, 1 again once the core took a size. */
+  private presentBackoff = 1;
+  /** A refused present surface was said (once a worker). */
+  private presentSaid = false;
   private width = 0;
   private height = 0;
   private disposed = false;
@@ -226,10 +237,11 @@ export class WorkerCore {
     this.post({ type: "presenting" });
   }
 
-  /** The present surface on the canvas, sized; false when the core refused it. */
+  /** The present surface on the canvas, sized; false when the core refused to make it. */
   private attachPresent(): boolean {
     const host = this.host;
     if (!host) return false;
+    this.presentRetryIn = -1;
     const surface = host.presentAttach(this.canvas ?? undefined);
     this.surface = surface;
     if (surface === 0) return false;
@@ -252,7 +264,27 @@ export class WorkerCore {
       if (canvas.width !== width) canvas.width = width;
       if (canvas.height !== height) canvas.height = height;
     }
-    if (host && surface !== 0) host.presentConfigure(surface, width, height);
+    if (!host || surface === 0) return;
+    this.presentRetryIn = -1;
+    const status = host.presentConfigure(surface, width, height);
+    if (status === STATUS_OK) this.presentBackoff = 1;
+    else if (status !== STATUS_NO_DEVICE) this.presentRefused(`present_surface_configure returned status ${status}`); // (a loss: the re-attach configures again)
+  }
+
+  /** The core refused the present surface or its size (`what`): said once, and asked for again after `presentBackoff` frames. */
+  private presentRefused(what: string): void {
+    this.presentRetryIn = this.presentBackoff;
+    this.presentBackoff = Math.min(this.presentBackoff * 2, PRESENT_BACKOFF_MAX);
+    if (this.presentSaid) return;
+    this.presentSaid = true;
+    console.error(`[myco] the core frame's worker cannot present to its canvas yet: ${what}. The canvas stays as it is; the worker tries again on later frames. Said once a worker.`);
+  }
+
+  /** A frame's step, before its draw: a present surface refused earlier asked for again once its wait is over. */
+  private retryPresent(): void {
+    if (this.presentRetryIn < 0 || !this.attached || --this.presentRetryIn > 0) return;
+    if (this.surface !== 0) this.configure();
+    else if (!this.attachPresent()) this.presentRefused("present_surface_attach returned no surface (0)");
   }
 
   /** The core's memory as bytes: made again only when the memory grew. */
@@ -280,6 +312,7 @@ export class WorkerCore {
     r.views = r.ranges = r.instances = r.drawCalls = r.triangles = r.drawListsMs = r.pipelinesMade = r.shadersMade = 0;
     // The frame's own size, given the canvas and the present surface in this task, just before the draw (W9′).
     if (message.width > 0 && message.height > 0 && (message.width !== this.width || message.height !== this.height)) this.resize(message.width, message.height);
+    this.retryPresent();
     // The readbacks' buffers the page is done with, for the readbacks to come (W12a).
     this.buffers.given(message.spares);
     r.code = this.run(message.buffer, message.length, message.uploads);
@@ -602,6 +635,7 @@ export class WorkerCore {
       this.attached = false;
       const surface = this.surface;
       this.surface = 0;
+      this.presentRetryIn = -1; // the re-attach makes it
       if (surface !== 0) host?.presentRelease(surface);
       this.queue = null; // the lost device's queue paces nothing more
       this.gpuWaitEnd?.();
@@ -612,17 +646,23 @@ export class WorkerCore {
     void provider.attachCore(this.attachTo(host)).then(
       (status) => {
         if (this.disposed || this.host !== host || provider.state !== "ready") return;
-        if (status !== STATUS_OK) {
-          console.error(`[myco] the core frame's worker could not attach the render core to the replacement GPU device: status ${status}.`);
-        } else {
-          this.attached = true;
-          if (this.presenting && !this.attachPresent()) console.error("[myco] the core frame's worker could not make its present surface again on the replacement GPU device.");
-        }
-        // The owner's state, as the page path reads it (`CoreSurface` follows the owner, not its own re-attach).
+        if (status !== STATUS_OK) return void this.reattachFailed(`returned status ${status}`);
+        this.attached = true;
+        // The core draws, whatever becomes of the present surface: the page's frames are what asks for it again.
+        if (this.presenting && !this.attachPresent()) this.presentRefused("present_surface_attach returned no surface (0) on the replacement GPU device");
         this.sayDevice("ready");
       },
-      () => {}, // lost again before the attach: the owner's next "ready" tries again
+      (err: unknown) => {
+        // Lost again before the attach: the owner's next "ready" tries again.
+        if (this.disposed || this.host !== host || provider.state !== "ready") return;
+        this.reattachFailed(`failed: ${String(err)}`);
+      },
     );
+  }
+
+  /** The core has no device to draw on though the owner has one, and nothing here would try again: the page starts another worker. */
+  private reattachFailed(what: string): void {
+    this.fail(this.presenting ? "present" : "start", `the render core's attach to the replacement GPU device ${what}`);
   }
 
   /** Lets go of the present surface, the core and the device, then says `disposed`. */
