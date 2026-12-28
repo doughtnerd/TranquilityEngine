@@ -2118,16 +2118,18 @@ their own entries above.
     off give the same picture to the level, 22 against 24 draws, 1,914 against 7,674 triangles), `frame` (its
     pattern did not take the name `D8b‴`), `device` (two shared devices in 11 runs of 16: a scene view made
     after the switch went on has an owner and a device of its own, as designed; the spec now waits for the
-    scene view's device first). Fixed here; **not yet run fixed**: bringing a commit to the laptop is the
-    owner's step.
+    scene view's device first). Fixed here, then **run fixed there** (the owner had `e1188fb2e` merged into
+    the laptop's copy): the six specs 16 passed, 1 skipped, no retries.
   - **The container's sampled failures:** T-i (17 of 17) and T-e (83 of 83) pass on the laptop: the
     container's. T-g: 44 of 45; `coreCascades.test.ts`' steady frame fails three runs of three (about 35 KB
     sampled under `before`): a real allocation in the mixed mode's host, which CM4 removes (D20).
   - **Seen and carried:** `Graphics.frameStats`' cluster figures read 0 on the core's frame (the cut's
     counters are read back and nothing publishes them: K-c, wave 4).
-  - **Not done in this pass:** the six fixed specs and the two shadow fixtures compared again under the fixed
-    judge (both need the commit on the laptop); D19's frame times (an older commit built there); the editor
-    checks by hand (FX26, FX27, FX30), Q17's and D37's browser questions, K30 by eye.
+  - **Compared again under the fixed judge** (`--compare`, the kept captures): `shadows3d` 110 targets equal
+    to the scene and no row off it (36 above the noise floor: the pictures and Babylon's own rows);
+    `shadowplane3d` 22 equal to the scene; neither run has a problem line.
+  - **Not done in this pass:** D19's frame times (an older commit built there); the editor checks by hand
+    (FX26, FX27, FX30), Q17's and D37's browser questions, K30 by eye.
   - **Lessons.** A spec nobody could run is a draft: six of eight "never run" specs failed on their own
     mistakes, each within a minute of a probe. A cache key must hold everything its value is made from: the
     judge's reference took a new input (the passes) and its key did not. And a steadiness test accepts a

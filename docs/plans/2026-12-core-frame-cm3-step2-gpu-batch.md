@@ -6,9 +6,8 @@ GPU (the owner's backup laptop), once, after the fix rounds are merged. The coor
 merge; [the register](2026-12-core-frame-cm3-review-findings.md) says what each item is about.
 
 **First pass run 2026-12-28** on the owner's laptop (AMD Radeon 860M): results in the build log ("Step 2's GPU
-batch, first pass"). Still to run there: `render-core-d3`, `-fx8`, `-d18`, `-o1`, `-frame` and `-device` as fixed
-(register T-m); `shadows3d` and `shadowplane3d` compared again under the fixed judge (T-l; `--compare` reads the
-kept captures); D19's frame times; the editor checks by hand (FX26, FX27, FX30); Q17's and D37's questions.
+batch, first pass"), the six fixed specs and the two shadow fixtures' second comparison included. Still to run
+there: D19's frame times; the editor checks by hand (FX26, FX27, FX30); Q17's and D37's questions.
 
 ## Before anything
 
