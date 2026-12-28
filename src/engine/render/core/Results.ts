@@ -45,7 +45,7 @@
  * `counterLanes.ts` explains why the lanes are chosen there: the layout names no lane of `Counters.values`.
  */
 import type { MutableFrameStats } from "../frameStats";
-import { DIAGNOSTICS, ERROR, STATUS_BAD_ARGUMENT, STATUS_MEMORY_REFUSED } from "./abi";
+import { DIAGNOSTICS, ERROR, STATUS_BAD_ARGUMENT } from "./abi";
 import type { CoreMemory } from "./CoreMemory";
 import { errorWords } from "./errorWords";
 import { FrameStatsWriter } from "./FrameStatsWriter";
@@ -307,14 +307,13 @@ export class Results {
       console.warn(`[myco] the render core reported a list cut short: ${short}. A list is reported once; the core's diagnostics count every report (errorsReported).`);
       return;
     }
-    // what the core itself has words for (`errorWords.ts`): a refusal, by name, or a queue of the clusters' with its count
+    // what the core itself has words for (`errorWords.ts`): a refusal, by name
     const words = text === 0 ? null : errorWords(this.memory, text);
     const what =
-      words !== null
-        ? code === STATUS_MEMORY_REFUSED ? `${words}: ${arg} were left out of the frame` : words
-        : code === STATUS_BAD_ARGUMENT && text === 0
-          ? `frame ${arg} was skipped: its settings count more view, pass or cascade rows than its capacities hold (a feed raised a count and not the capacity)`
-          : `code ${code}, severity ${data.getUint8(at + f.severity.offset)}, text ${text}, argument ${arg}`;
+      words ??
+      (code === STATUS_BAD_ARGUMENT && text === 0
+        ? `frame ${arg} was skipped: its settings count more view, pass or cascade rows than its capacities hold (a feed raised a count and not the capacity)`
+        : `code ${code}, severity ${data.getUint8(at + f.severity.offset)}, text ${text}, argument ${arg}`);
     console.warn(`[myco] the render core reported an error: ${what}. An error of this kind is reported once; the core's diagnostics count every one (errorsReported).`);
   };
 }

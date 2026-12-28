@@ -534,18 +534,12 @@ pub extern "C" fn errors_ack(n: u32) {
 
 /// `error_text(text_id, out_ptr, out_len) -> u32` (A0): the words of an error record's `text_id`, written at
 /// `out_ptr` as UTF-8, as many whole characters as `out_len` bytes hold: what the device refused, by name
-/// (`render_core::refused`), or which of the clusters' queues was too short (`render_core::clusters::drops`). Returns
-/// the bytes written; 0 for an id with no words here (the host has those of a list cut short).
+/// (`render_core::refused`). Returns the bytes written; 0 for an id with no words here (the host has those of a list
+/// cut short and of the clusters' queues).
 #[cfg_attr(target_arch = "wasm32", no_mangle)]
 pub extern "C" fn error_text(text_id: u32, out_ptr: u32, out_len: u32) -> u32 {
     with(0, |i| {
-        let words = i
-            .core
-            .frame
-            .results
-            .refused(text_id)
-            .or_else(|| render_core::clusters::drops::text_of(text_id))
-            .unwrap_or("");
+        let words = i.core.frame.results.refused(text_id).unwrap_or("");
         // SAFETY: the boundary's contract (see `bytes`).
         let out = unsafe { bytes_mut(out_ptr, out_len) };
         let mut fits = words.len().min(out.len());

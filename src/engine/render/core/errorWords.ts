@@ -1,8 +1,8 @@
 /**
  * @internal The words of the core's error records whose text id the core has words for (`error_text`; layouts.md
  * section 17): what the device refused, by name (`render-core`'s `refused.rs`: a pipeline, a material's bind group, any
- * other object), and which of the clusters' queues was too short (`clusters/drops.rs`). The core knows a material by its
- * row; the feed that writes the rows says here which material each is ({@link nameMaterialRows}).
+ * other object). The core knows a material by its row; the feed that writes the rows says here which material each is
+ * ({@link nameMaterialRows}).
  */
 import type { CoreMemory } from "./CoreMemory";
 

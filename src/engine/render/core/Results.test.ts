@@ -231,17 +231,39 @@ describe("Results.readErrors: what the host says of the error ring", () => {
     // two of the clusters' drops (`clusters/drops.rs`: a text id a cause), the first twice; then the same text id under another code
     const lines = said([MEMORY, 0x636c0008, 5], [MEMORY, 0x636c0009, 7], [MEMORY, 0x636c0008, 11], [STATUS_DEVICE, 0x636c0008, 3]);
     expect(lines).toHaveLength(3);
-    expect(lines[0]).toContain(`text ${0x636c0008}, argument 5`);
-    expect(lines[1]).toContain(`text ${0x636c0009}, argument 7`);
+    expect(lines[0]).toContain("5 hidden nodes were left out");
+    expect(lines[1]).toContain("7 hidden clusters were left out");
     expect(lines[2]).toContain(`code ${STATUS_DEVICE}`);
   });
 
-  it("says an error the core has words for in them: a refusal by its material's name, a cluster drop with its count (P11, P12, K16)", () => {
+  it("says what the clusters' culls had no room for by name, with the count and the room (K16, K24)", () => {
+    // the ids and rooms `render-core`'s `tests/clusters_drops.rs` pins
+    const drops = [
+      [0x636c0004, "the cluster walk's stack was cut short: 9 nodes were", "early phase; a stack holds 64"],
+      [0x636c0005, "the clusters' walk queue was cut short: 9 clusters were", "262,144"],
+      [0x636c0006, "the clusters' draw queue was cut short: 9 clusters were", "early phase; a view has room for 131,072"],
+      [0x636c0007, "the clusters' late queue of instances was cut short: 9 hidden instances were", "4,096"],
+      [0x636c0008, "the clusters' late queue of nodes was cut short: 9 hidden nodes were", "16,384"],
+      [0x636c0009, "the clusters' late queue was cut short: 9 hidden clusters were", "65,536"],
+      [0x636c000a, "the cluster walk's stack was cut short: 9 nodes were", "late phase; a stack holds 64"],
+      [0x636c000b, "the clusters' late queue was cut short: 9 uncovered clusters were", "late phase; a view has room for 65,536"],
+      [0x636c000c, "the clusters' draw queue was cut short: 9 clusters were", "late phase; a view has room for 131,072"],
+    ] as const;
+    const lines = said(...drops.map(([id]) => [MEMORY, id, 9] as const));
+    expect(lines).toHaveLength(drops.length);
+    drops.forEach(([, what, room], i) => {
+      expect(lines[i]).toContain(what);
+      expect(lines[i]).toContain(room);
+    });
+    // the counters beside them are no drops
+    expect(said([MEMORY, 0x636c0003, 1], [MEMORY, 0x636c000d, 1]).every((line) => line.includes("severity 1, text "))).toBe(true);
+  });
+
+  it("says an error the core has words for in them: a refusal by its material's name (P11, P12)", () => {
     const words = new Map([
       [0x72650000, "the pipeline colour/scene/main was not made: a rule"],
       [0x72650001, "material row 7 is not drawn: the device refused the bind group gbuffer/material/scene: a rule"],
       [0x72650002, "material row 8 casts no shadow: the device refused the bind group shadows/cutout/cascades: a rule"],
-      [0x636c0008, "clusters: hidden instances past the late queue of 4,096 a view"],
     ]);
     const text = (r: ReturnType<typeof rig>): void => {
       nameMaterialRows(r.memory, (row) => (row === 7 ? 'material "assets/brick.mat"' : null));
@@ -254,12 +276,11 @@ describe("Results.readErrors: what the host says of the error ring", () => {
         },
       });
     };
-    const lines = saidWith(text, [STATUS_DEVICE, 0x72650000, 99], [STATUS_DEVICE, 0x72650001, 7], [STATUS_DEVICE, 0x72650002, 8], [MEMORY, 0x636c0008, 42], [MEMORY, 9, 1]);
+    const lines = saidWith(text, [STATUS_DEVICE, 0x72650000, 99], [STATUS_DEVICE, 0x72650001, 7], [STATUS_DEVICE, 0x72650002, 8], [MEMORY, 9, 1]);
     expect(lines).toEqual([
       expect.stringMatching(/^\[myco\] the render core reported an error: the pipeline colour\/scene\/main was not made: a rule\. /),
       expect.stringContaining('error: material "assets/brick.mat" is not drawn: the device refused the bind group gbuffer/material/scene: a rule. '),
       expect.stringContaining("error: material row 8 casts no shadow: "), // a row no feed named
-      expect.stringContaining("clusters: hidden instances past the late queue of 4,096 a view: 42 were left out of the frame. "),
       expect.stringContaining(`code ${MEMORY}, severity 1, text 9, argument 1`), // no words anywhere
     ]);
   });

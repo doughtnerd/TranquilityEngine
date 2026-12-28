@@ -5,17 +5,21 @@
  * drawn (`frame/listRoom.ts`), so the engine's own frame makes none of a list; one that arrives says which count was
  * short.
  *
- * The records are of code `STATUS_BAD_ARGUMENT`, told apart by their `text_id`, with the count as `arg`:
+ * The records are of code `STATUS_BAD_ARGUMENT` but for the clusters', told apart by their `text_id`, with the count as `arg`:
  *
  * - **A list cut short** (`render-core`'s `results::short`): {@link LIST_SHORT_TEXT} plus the list.
  * - **What the frame's crowds left out** (`passes/kinds/crowd_shadow_cull.rs`' `say`, `crowds/plan.rs`' `LeftOut`):
  *   {@link CROWD_TEXT} plus the reason. These are fixed limits, or rows that name what is not there; no capacity.
  *
+ * - **What a view's cluster culls had no room for** (`clusters/drops.rs`), of code `STATUS_MEMORY_REFUSED`:
+ *   {@link CLUSTERS_TEXT} plus the cause. Fixed rooms as well.
+ *
  * No layout revision carries these values: they are those modules' and this file's, held together by
  * `frame/coreDrawRoom.test.ts`, which has the core say the first three (`render-core`'s `tests/list_room.rs` and
- * `local_shadows_pass.rs` have it say the rest).
+ * `local_shadows_pass.rs` have it say the rest); the clusters' ids and rooms are pinned on both sides, in `render-core`'s
+ * `tests/clusters_drops.rs` and in `Results.test.ts`.
  */
-import { STATUS_BAD_ARGUMENT } from "./abi";
+import { STATUS_BAD_ARGUMENT, STATUS_MEMORY_REFUSED } from "./abi";
 
 /** What was cut (with its verb), what was left out, and why. */
 type Short = readonly [what: string, left: string, why: string];
@@ -48,9 +52,29 @@ const CROWDS: readonly Short[] = [
   ["the crowds' shadows were", "levels of detail", "their shadow takes more than 262,144 instances, so they cast none"],
 ];
 
+/** The error record's `text_id` of the clusters' first cause ("cl", and its counter's word, 4); the causes follow in {@link CLUSTERS}' order. */
+const CLUSTERS_TEXT = 0x636c0004;
+
+/** What a view's cluster culls had no room for, by cause (`COUNTER_DROPPED_*`, then `COUNTER_LATE_DROPPED_*`). */
+const CLUSTERS: readonly Short[] = [
+  ["the cluster walk's stack was", "nodes", "early phase; a stack holds 64"],
+  ["the clusters' walk queue was", "clusters", "a view has room for 262,144"],
+  ["the clusters' draw queue was", "clusters", "early phase; a view has room for 131,072"],
+  ["the clusters' late queue of instances was", "hidden instances", "a view has room for 4,096"],
+  ["the clusters' late queue of nodes was", "hidden nodes", "a view has room for 16,384"],
+  ["the clusters' late queue was", "hidden clusters", "a view has room for 65,536"],
+  ["the cluster walk's stack was", "nodes", "late phase; a stack holds 64"],
+  ["the clusters' late queue was", "uncovered clusters", "late phase; a view has room for 65,536"],
+  ["the clusters' draw queue was", "clusters", "late phase; a view has room for 131,072"],
+];
+
 /** What an error record of `code` and `textId` says was left out, with its count `count`; null for any other record. */
 export function listShortText(code: number, textId: number, count: number): string | null {
-  if (code !== STATUS_BAD_ARGUMENT) return null;
-  const s = LISTS[textId - LIST_SHORT_TEXT] ?? CROWDS[textId - CROWD_TEXT];
+  const s =
+    code === STATUS_BAD_ARGUMENT
+      ? (LISTS[textId - LIST_SHORT_TEXT] ?? CROWDS[textId - CROWD_TEXT])
+      : code === STATUS_MEMORY_REFUSED
+        ? CLUSTERS[textId - CLUSTERS_TEXT]
+        : undefined;
   return s === undefined ? null : `${s[0]} cut short: ${count} ${s[1]} were left out of the frame (${s[2]})`;
 }
