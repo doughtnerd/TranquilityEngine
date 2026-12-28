@@ -235,6 +235,37 @@ describe("a baked scene's lightmaps on the core frame", () => {
     expect(host!.diagnostics().staleWrites).toBe(0);
   });
 
+  it("draws a rebake's atlases, of another size too, as each of its files is written: none of the old light stays (H7)", async () => {
+    const world = await start(), given = new Map<number, { size: number[]; bytes: Uint8Array }>();
+    const call = host!.memory.call, texture_alloc = call.texture_alloc!, texture_write = call.texture_write!;
+    vi.spyOn(call, "texture_alloc").mockImplementation((width, height, ...rest) => {
+      const handle = texture_alloc(width, height, ...rest);
+      given.set(handle, { size: [width, height], bytes: new Uint8Array(0) });
+      return handle;
+    });
+    vi.spyOn(call, "texture_write").mockImplementation((handle, level, at, length) => {
+      given.get(handle)!.bytes = new Uint8Array(host!.memory.memory.buffer, at, length).slice();
+      return texture_write(handle, level, at, length);
+    });
+    const light = (name: string): Uint8Array | undefined => given.get(of(name).light)?.bytes;
+    await framesUntil(world, () => light("a") !== undefined && light("c") !== undefined);
+    expect([light("a"), light("c")]).toEqual([LIGHT, FLAT]);
+
+    // as the editor's bake writes them (`plugins/lightmaps/editor/bake.ts`): each file is announced as it is written,
+    // the images first, frames drawn between
+    const again = texels(60), larger = Uint8Array.from({ length: 8 * 2 * 4 }, (_, i) => 255 - i);
+    files["s.lightmaps/light-0.png"] = await url(again);
+    Assets.notifyChanged("s.lightmaps/light-0.png");
+    await frames(world, 2);
+    files["s.lightmaps/light-1.png"] = `data:image/png;base64,${Buffer.from(await encodePng({ width: 8, height: 2, channels: 4, depth: 8, data: larger })).toString("base64")}`;
+    Assets.notifyChanged("s.lightmaps/light-1.png");
+    await framesUntil(world, () => light("a")?.[0] === again[0] && light("c")?.[0] === larger[0]);
+    expect([light("a"), light("c")]).toEqual([again, larger]);
+    expect(given.get(of("c").light)!.size).toEqual([8, 2]);
+    expect([of("a").lightmapped, of("b").atlas === of("a").atlas, live()]).toEqual([true, true, 2]); // the old rows went
+    expect(warn.mock.calls.filter((w) => /texture/.test(String(w[0])))).toEqual([]);
+  }, 60_000);
+
   it("lets go of an atlas still being read when its surface goes: nothing reaches the next surface's core (H3)", async () => {
     const world = await start();
     const read = globalThis.fetch, waiting: (() => void)[] = [];
