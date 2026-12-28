@@ -440,6 +440,9 @@ review; day figures are estimates):*
 
 **Wave 3.** F25 (the strongest model: the pyramid, an answer a frame late, casters). D14 (the strongest model:
 compute skinning, morphs, impostors, their lit draws). D17a. D22 (Sonnet lead). W12b.
+**The survey of its files and seams (2026-12-28):** `2026-12-core-frame-cm3-wave3-survey.md`: a seam task first
+(S0i), then the vertex seam with F25, W12b's first part and D22, then D14, D8b4 and D17a; R131 last and alone.
+Its briefs are written after step 2's GPU batch.
 
 **Wave 4, the exit.** F12; F11's two rows; the comparison kind by kind; the review's fixes; the exit entry; the merge.
 
