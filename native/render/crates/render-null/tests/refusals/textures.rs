@@ -341,7 +341,14 @@ fn sampler() -> SamplerDesc<'static> {
 #[test]
 fn a_sampler_whose_lod_clamp_is_none_is_refused() {
     let mut stage = Stage::new();
-    for (lod_min, lod_max) in [(-1.0, 4.0), (2.0, 1.0)] {
+    // the last three are numbers a browser throws on as `createSampler` is called (task FX13)
+    for (lod_min, lod_max) in [
+        (-1.0, 4.0),
+        (2.0, 1.0),
+        (f32::NAN, 4.0),
+        (0.0, f32::NAN),
+        (0.0, f32::INFINITY),
+    ] {
         let desc = SamplerDesc {
             lod_min,
             lod_max,

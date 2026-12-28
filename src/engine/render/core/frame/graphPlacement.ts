@@ -3,8 +3,8 @@
  * `docs/design/0827-render-core/layouts.md` section 15): the code of each slot, from a graph compiled in the core's
  * dialect (`shaderGraph/coreWgsl.ts`), and by name what of it the frame cannot draw yet. Pure: no host, no assets.
  *
- * **The slots.** All module-scope text (values, textures, helpers) is at `vertex.definitions`, once: the two stages
- * are one module. The displacement is part of the slot's own text at `vertex.position`: it is added to `pos_local`,
+ * **The slots.** All module-scope text (textures, helpers) is at `vertex.definitions`, once: the two stages are one
+ * module. The numbers it reads are not in it: they are {@link PlacedGraph.uniforms}, which the core's composer declares. The displacement is part of the slot's own text at `vertex.position`: it is added to `pos_local`,
  * so the world position, the motion and the shadow casters all follow it. The surface runs once, at `albedoBlock`
  * (the point where the normal is known, which every template that shades or cuts out holds); what it computes for
  * the later points is carried in private module variables, since each slot is a function of its own. Its normal is read
@@ -20,11 +20,14 @@ import type { CompiledShaderGraph, PhysicalInput } from "../../shaderGraph/compi
 import { CORE_TEXTURES_MOST, CORE_VALUES_BYTES_MOST, coreValueLayout } from "../../shaderGraph/coreWgsl";
 import { MESH_NORMAL } from "./meshNormal";
 import type { ShaderCode } from "./shaderRegistry";
+import type { UniformField } from "./uniformBlock";
 
 /** A graph as the core's shader registry takes it. */
 export interface PlacedGraph {
   readonly model: ShadingModel;
   readonly code: readonly ShaderCode[];
+  /** The numbers its code reads, from byte 0 of the material's block: registered with it, under the owner its text reads them by (`coreWgsl.ts`' `CORE_VALUES_OWNER`). */
+  readonly uniforms: readonly UniformField[];
   /** Outputs and halves the frame does not draw yet, by name; the rest is drawn. */
   readonly refused: readonly string[];
   /** Why none of it can be drawn, or null. */
@@ -93,7 +96,7 @@ fn mycoGraphNormal(pos: vec3f, n: vec3f, uv: vec2f, tangent: vec4f, mapped: vec3
 export function placeGraph(c: CompiledShaderGraph): PlacedGraph {
   const model = MODELS[c.target] ?? "default";
   const fault = faultOf(c);
-  if (fault !== null) return { model, code: [], refused: [], fault, vertexColor: false };
+  if (fault !== null) return { model, code: [], uniforms: [], refused: [], fault, vertexColor: false };
   const f = c.fragment, physical = f.physical ?? {};
   const code: ShaderCode[] = [];
   const add = (slot: ShaderCode["slot"], lines: readonly (string | null)[]): void => {
@@ -156,5 +159,6 @@ export function placeGraph(c: CompiledShaderGraph): PlacedGraph {
     specular ? "surface.albedo = mycoGraphBase * (vec3f(1.0) - mycoGraphSpecular) * (1.0 - surface.metallic);\nsurface.reflectivity = mycoGraphSpecular * (1.0 - surface.metallic) + mycoGraphBase * surface.metallic;" : null,
     f.emission ? "surface.emissive = mycoGraphEmission;" : null,
   ]);
-  return { model, code, refused, fault: null, vertexColor };
+  const uniforms = coreValueLayout(c.uniforms).values.map(({ uniform, type }) => ({ name: uniform.name, type }));
+  return { model, code, uniforms, refused, fault: null, vertexColor };
 }

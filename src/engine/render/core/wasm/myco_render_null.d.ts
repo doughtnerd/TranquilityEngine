@@ -1,6 +1,8 @@
 /* tslint:disable */
 /* eslint-disable */
 
+export function __wbg_reset_state(): void;
+
 /**
  * `device_attach_web(device, queue, canvas) -> Promise<number>` (A2): gives the core the host's `GPUDevice`,
  * its queue, and a canvas to present to (`undefined`: none). The promise resolves to a status code. (Section

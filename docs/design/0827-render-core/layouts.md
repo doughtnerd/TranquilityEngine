@@ -2792,10 +2792,11 @@ their names, so a content id must not take them.
 | texture slots | 5 flow | 5 specular, 6 curvature | 5 iris, 6 sclera |
 | `shading_params[0]` | primary shift, secondary shift, primary roughness, secondary roughness | shape distance r, g, b (mm), secondary roughness | iris radius (UV), iris depth (mm), pupil scale, cornea index of refraction |
 | `shading_params[1]` | transmission, rim tint r, g, b (linear) | lobe mix, translucency, diffuse shading power, 0 | limbal ring r, g, b (linear), its half width (iris radii) |
-| group 1, binding 9 | none | none | `MycoEyeValues`, 32 bytes: `shape: vec4f`, `ring: vec4f`, the two rows above |
+| values (section 16) | none | none | 32 bytes: `shape: vec4f`, `ring: vec4f`, the two rows above |
 
 The templates' `Material` does not declare `shading_params`, so the eye, whose geometry half reads the numbers, has
-them in its values block as well. The eye's block is a 256-byte slice of a host buffer of 64.
+them as values of its own as well: registered with it (owner `eye`, read as `plugin.eye.shape` and `plugin.eye.ring`),
+in the row's one block with its plugins'. Its maps are declared by its own text, each with its keyword.
 
 Without a map its keyword is off and its slot is not read. Hair's rows are always cutouts, and carry
 `SURFACE_FLAGS.HASHED_ALPHA` while the quality tier's anti-aliasing is TAA.
@@ -2857,15 +2858,17 @@ The hybrid never defines `HASHED`, and a set that only `HASHED` reaches is outsi
 the core's dialect (`shaderGraph/coreWgsl.ts`), places it in slots (`frame/graphPlacement.ts`), registers it and fills
 the row's own columns. No layout revision: everything goes through what sections 13 and 15 declare.
 
-**The id** is `9 + FNV-1a(model, keywords, code) mod (2^32 − 9)`: the content's, the same from session to session. Two
-files that compile to one code share an id; an edited graph takes another, and none is ever given back (256 a core).
-The owner is `graph_<id in hex>`.
+**The id** is `9 + FNV-1a(model, keywords, values, code) mod (2^32 − 9)`: the content's, the same from session to
+session. Two files that compile to one code share an id; an edited graph takes another, and none is ever given back (256
+a core). The owner is `myco_graph` for all of them (a material draws one).
 
-**The values' block** (group 1, binding 9): `struct MycoGraphValues`, declared by the graph's own code under the name
-`uniforms`: every number or vector property the code reads as an `f32`, `vec2f`, `vec3f` or `vec4f`, placed by WGSL's
-rules in the order its uniforms were made, a colour linear with its alpha as written. At most 1,024 bytes; none when the
-graph reads no property. The blocks are in host buffers of 65,536 bytes at offsets of 256, one a material source,
-rewritten in place. A plugin's block at the same binding must not be declared beside it.
+**Its values** are registered with it (section 16): every number or vector property the code reads as an `f32`,
+`vec2f`, `vec3f` or `vec4f`, placed by WGSL's rules from the block's first byte in the order its uniforms were made, a
+colour linear with its alpha as written. At most 1,024 bytes; none when the graph reads no property. The code reads
+`plugin.myco_graph.<name>`; a project's own WGSL (a Custom Function, a shader asset) goes on reading `uniforms.<Name>`,
+which the compiler rewrites, so a function of its own cannot call a parameter or a local `uniforms` and read a member of
+it, nor call one `plugin` and read a property where it is in scope. A row whose block the core has no buffer for draws
+the default surface until it has one.
 
 **Its textures** take the material's own slots from 4 in the order the code names them, at most six (4 to 9), so slots
 10 and 11 stay a draw's own. Their samplers are the image's import settings, in `textureSamplers`; id 0 binds white.
@@ -3140,8 +3143,12 @@ the core's life. So all the plugins of a core share 1,024 bytes and six slots; o
 **Who writes the bytes** (`materialRows.ts`, `materialBlocks.ts`): the material writer alone, one block of 1,024
 bytes a row that has values, carved out of shared uniform buffers of 64, 256, 1,024, … blocks. A resolver fills
 `MaterialColumns.block` and `blockBytes`; a layer of features (`registerMaterialFeatures`) names its `plugin` and
-fills it through `write(source, out)`: `out.set(name, value)`, `out.texture(name, texture, usage, sampler?)`. Where a
-material already has the plugin's place, the plugin is left off that material and the host says so by name.
+fills it through `write(source, out)`: `out.set(name, value)`, `out.texture(name, texture, usage, sampler?)`. The eye and
+every graph and shader asset declare their values so, and share the block with a plugin; their textures are still
+declared by their own text (a project's code names them), at the slots their rows take. Where a material already has the
+plugin's place (its values reach the plugin's first byte, it has a texture in, or declares, one of the plugin's slots),
+the plugin is left off that material and the host says so by name. A row whose block the core has no buffer for is said
+once by the material's path and waits for one, its values zero until then (a graph's row draws the default surface).
 `RenderHost.slots.register` refuses a contribution with either: on every material, nothing gives them values.
 
 ### The casters of a material with code of its own
@@ -3234,6 +3241,56 @@ Task FX10 (ruling R105).
   `albedo` and `normal` and `TerrainDetail.instances` have no writer yet, and `ClusterModel.data` is a handle of the
   cluster store, whose bytes no packet carries. Import slots (`Light.cookie`, `Probe.texture`,
   `FrameSettings.environment_map`) are the hybrid frame's, which has no worker.
+
+### A core instance that threw or trapped
+
+Task FX13 (the register's D10). The module is built with `panic = "abort"` and one `RefCell` holds its state, so
+nothing unwinds: after an exception that left through an export (a browser call the core made threw, as
+`createSampler` does on a number that is not finite), a trap, or a Rust panic, the borrow is held for good and every
+later call would panic on it. **Such an instance is dead, and is treated as a lost device is**: a renderer fault takes
+the device with it, the engine starts the renderer again, and the game goes on (Unreal's answer to a GPU crash, which
+it takes as a lost device rather than something to patch around).
+
+- **One place catches it.** Every export is called through `CoreMemory.call`, whose functions are made once at the
+  instance's start: whatever a call throws marks the instance dead, the first death stands (`CoreMemory.death`: what
+  was thrown, and the text the module's panic hook wrote at `panic_ptr`, if any), and the thrown value goes on to the
+  caller. From then on no call enters the module: each throws the death (`CoreDeadError`), except the calls that only
+  give something back (`table_free`, `mesh_free`, `texture_free`, `buffer_free`, `pass_free`,
+  `present_surface_release`, `seam_texture_release`), which answer 0 so that what is built on the core can be let go
+  of to its end. A panic in a callback the browser ran (a pipeline's promise), which no call saw, is found by a read of
+  the panic block (`CoreMemory.panicked`, `CoreHost.dead`: the surface and the worker look once a frame, before they
+  call). The page-side module (`"page"`) has no panic block: its deaths are found by the calls alone.
+- **What is freed and what goes with the instance.** `CoreHost.dispose` asks a dead core nothing and always gives the
+  build's slot back (`CoreBusyError.released` settles). The instance's linear memory and tables go to the garbage
+  collector with the last reference to its `CoreMemory`. Its GPU objects cannot be freed through it, so **the device
+  is destroyed**: on the page the surface calls `GPUDevice.destroy()` on the owner's device, which frees every buffer,
+  texture and pipeline made on it at once and sends the owner down its loss path (a replacement, the restore steps,
+  `"ready"`); in a worker the owner is disposed with the worker. Nothing is leaked past that. On the null device there
+  is nothing to free.
+- **A new instance.** `CoreMemory.load` keeps one live instance a build and makes another after a death: the page-side
+  module from its compiled module; the builds with wasm-bindgen's glue through the glue's `__wbg_reset_state` (built
+  with `--experimental-reset-state-function`, `native/render/build.mjs`), after which a closure of the dead instance
+  that the browser still calls throws instead of running in the new instance's memory. `CoreHost.create` takes a dead
+  host's slot without waiting for its `dispose`.
+- **The surface** (`frame/CoreSurface.ts`) warns once a death, with the panic's text or what was thrown; lets go of
+  the parts, the features, the render host and the host; destroys the device and waits for the owner's replacement;
+  then makes the core, the features and the parts again as at its start. Every row writer is new and the tables are
+  empty, so **the World is drawn again from its rows**: the game sees a few frames not drawn (the restart's steps each
+  wait for a task of the page: six frames in the null device's test; on a GPU, as long as the device's replacement)
+  and, on a GPU, `Graphics.deviceState` going `"lost"` then `"ready"` with a failure counted, as for any lost device. No frame throws at the game. What the surface said it cannot draw is not
+  said again.
+- **Bounded.** Three restarts in a row at most; a restarted core that drew 600 frames (ten seconds at 60 Hz) counts no
+  more. The fourth death in a row is said as an error, and the surface then draws nothing more and holds neither the
+  core nor a device: never a core restarted every frame.
+- **In a worker** (`worker/WorkerCore.ts`) a realm has one instance and the page already replaces a worker that fails:
+  the worker lets go of the core, disposes its device's owner and says `failed` (stage `present` once it presents)
+  with the same text; the frame the death was in is not answered. `WorkerSurface` starts another worker, at most three
+  in a row, then draws on the page (its own rule, unchanged).
+- **Before a call that throws.** The backend refuses with `BadDescriptor` what the browser would throw on as the call
+  is made, because wgpu's web backend either passes the exception through (`createSampler`) or unwraps it into a panic:
+  a pass's clears and viewports and a sampler's LOD clamps that are not finite, a buffer's size above 2^53 − 1, a
+  write whose bytes do not fit, dynamic offsets past their list (`render-wgpu/src/checks.rs`). The null device refuses
+  the same sampler under `SamplerLod`.
 
 ## 17. The lists of a frame: their room, and what is said when one is cut short (no revision)
 

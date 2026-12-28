@@ -552,3 +552,91 @@ describe("the page's packet feed (W1, W4′)", () => {
     expect(new Uint8Array(packet.buffer)[at]).toBe(2);
   });
 });
+
+describe("a core call that throws or traps in the worker (task FX13)", () => {
+  /**
+   * The module's clock (`performance.now`, an import of the module) throws at its next read, once: the read a core call
+   * of the worker makes, as a browser call the core makes throws through the module. The worker's own time is its fake
+   * clock, and the page's packet is made before this is armed.
+   */
+  function clockThrowsOnce(): void {
+    const real = performance.now.bind(performance);
+    let armed = true;
+    vi.spyOn(performance, "now").mockImplementation(() => {
+      if (!armed) return real();
+      armed = false;
+      throw new TypeError("thrown by a browser call inside the core");
+    });
+  }
+
+  /** A worker presenting on a stand-in GPU's first device, and one frame drawn. */
+  async function drawing() {
+    const page = await pageCore();
+    const gpu = standInGpu();
+    const clock = new FakeWorkerClock();
+    const said: FromWorker[] = [];
+    const core = new WorkerCore((m) => void said.push(m), clock, gpu.gpu);
+    workers.push(core);
+    await core.handle({ type: "start", protocol: WORKER_PROTOCOL, device: "null" });
+    await core.handle({ type: "canvas", canvas: { width: 0, height: 0 } as unknown as OffscreenCanvas, width: 640, height: 360 });
+    const frame = async (id: number, packet = page.frame(id)) => {
+      await core.handle(frameOf(id, packet));
+      await clock.vsync(id * 16);
+    };
+    await frame(1);
+    expect(framed(said).map((m) => m.status)).toEqual([STATUS_OK]);
+    /** Why the stand-in's first device was lost, once it is: `"destroyed"` when the worker destroyed it. */
+    const firstDeviceLost = async (): Promise<string | undefined> => (await (gpu.devices[0] as unknown as { lost: Promise<{ reason: string }> }).lost).reason;
+    return { page, said, frame, firstDeviceLost };
+  }
+
+  const failed = (said: FromWorker[]) => said.filter((m): m is Extract<FromWorker, { type: "failed" }> => m.type === "failed");
+
+  it("says failed once with what was thrown, destroys its device, frees the core, and runs no frame after", async () => {
+    const { page, said, frame, firstDeviceLost } = await drawing();
+    const packet = page.frame(2);
+    clockThrowsOnce();
+    await frame(2, packet);
+    // The page puts a new worker in this one's place on `failed` once it presents (`WorkerSurface.ts`).
+    expect(failed(said)).toEqual([{ type: "failed", stage: "present", reason: "the render core threw or trapped (a call into the module threw TypeError: thrown by a browser call inside the core): its module instance is dead" }]);
+    expect(framed(said)).toHaveLength(1); // the frame of the death is not answered: lost with the worker
+    expect(await firstDeviceLost()).toBe("destroyed"); // what the dead instance made on it is freed with it
+    // the realm's one core is free
+    const next = await CoreHost.create([], { device: "null" });
+    hosts.push(next);
+    expect(next.attachNullDevice()).toBe(STATUS_OK);
+    next.dispose();
+    hosts.pop();
+    // a frame that still arrives is answered as not run, and nothing is said again
+    await frame(3);
+    expect(framed(said).map((m) => m.status)).toEqual([STATUS_OK, STATUS_NOT_INITIALISED]);
+    expect(failed(said)).toHaveLength(1);
+    expect(console.error).not.toHaveBeenCalled();
+  });
+
+  it("finds a panic in a callback at its next frame, and says failed with the panic's text", async () => {
+    const { said, frame } = await drawing();
+    // A throw through the module beside the worker's calls, then a second entry that panics on the core's held borrow
+    // (the module's hook writes it on the console, as in a browser): no call of the worker saw either.
+    const glue = (await import("../wasm/myco_render_null.js")) as unknown as { initSync(): { plan(): number } };
+    const beside = glue.initSync();
+    clockThrowsOnce();
+    expect(() => beside.plan()).toThrow(TypeError);
+    expect(() => beside.plan()).toThrow(WebAssembly.RuntimeError);
+    expect(failed(said)).toEqual([]);
+    await frame(2);
+    expect(failed(said)).toEqual([{ type: "failed", stage: "present", reason: expect.stringMatching(/^the render core threw or trapped \(the module panicked: panicked at crates\/render-wasm\/src\/lib\.rs:\d+:\d+:\nRefCell already borrowed\): its module instance is dead$/) as string }]);
+    expect(framed(said)).toHaveLength(1);
+  });
+
+  it("is disposed as any worker is, after its core died", async () => {
+    const { page, said, frame } = await drawing();
+    const packet = page.frame(2);
+    clockThrowsOnce();
+    await frame(2, packet);
+    expect(failed(said)).toHaveLength(1);
+    const core = workers.pop()!;
+    await core.handle({ type: "dispose" });
+    expect(said.at(-1)).toEqual({ type: "disposed" });
+  });
+});

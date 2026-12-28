@@ -33,6 +33,7 @@ import { EYE_SHADING } from "../../eyeShading";
 import { PREINTEGRATED_MAX_CURVATURE } from "../../subsurface";
 import { HAIR_STRAND, SKIN_SURFACE } from "./hairSkinSurface";
 import type { ShaderCode } from "./shaderRegistry";
+import type { UniformField } from "./uniformBlock";
 
 /** The material's own texture slots (`MaterialColumns.textures`, slots 4 to 11) each model's maps take; 4 is the occlusion map's. */
 export const HAIR_FLOW_SLOT = 5;
@@ -41,8 +42,16 @@ export const SKIN_CURVATURE_SLOT = 6;
 export const EYE_IRIS_SLOT = 5;
 export const EYE_SCLERA_SLOT = 6;
 
-/** Bytes of the eye's block (`MaterialColumns.values`): `MycoEyeValues`, two vec4. */
-export const EYE_VALUES_BYTES = 32;
+/**
+ * The eye's own values, from byte 0 of its material's block: registered with its shader, whose code reads them as
+ * `plugin.eye.<name>` (the owner is `eye`). They are the numbers of `shadingParams`, in its order.
+ */
+export const EYE_VALUES: readonly UniformField[] = [
+  // the iris's radius (UV), its depth (mm), the pupil's scale, the cornea's index of refraction
+  { name: "shape", type: "vec4f" },
+  // the limbal ring's colour (linear) and its half width (iris radii)
+  { name: "ring", type: "vec4f" },
+];
 
 /** `code` in the two templates that draw the view (the geometry and colour passes'). */
 const scene = (code: string): string => `#if defined(TEMPLATE_GEOMETRY) || defined(TEMPLATE_COLOUR)\n${code}\n#endif`;
@@ -124,9 +133,6 @@ export const EYE_CODE: readonly ShaderCode[] = [
     source: "eye (fragment.definitions)",
     wgsl: scene(
       [
-        // shape: the iris's radius (UV), its depth (mm), the pupil's scale, the cornea's index of refraction
-        // ring: the limbal ring's colour (linear) and its half width (iris radii)
-        "struct MycoEyeValues {\n  shape: vec4f,\n  ring: vec4f,\n}\n@group(1) @binding(9) var<uniform> mycoEyeValues: MycoEyeValues;",
         texture("KW_IRIS_MAP", "mycoEyeIrisMap", EYE_IRIS_SLOT),
         texture("KW_SCLERA_MAP", "mycoEyeScleraMap", EYE_SCLERA_SLOT),
         EYE_SHADING.text("wgsl"),
@@ -140,7 +146,7 @@ export const EYE_CODE: readonly ShaderCode[] = [
     source: "eye (fragment.begin)",
     wgsl: scene(`#ifdef NORMAL
 let eye_uv = surface.own0.xy;
-mycoEyeResolve(eye_uv, normalize(surface.own1.xyz), surface.view_dir, dpdx(surface.pos_w), dpdy(surface.pos_w), dpdx(eye_uv), dpdy(eye_uv), mycoEyeValues.shape, mycoEyeValues.ring.w);
+mycoEyeResolve(eye_uv, normalize(surface.own1.xyz), surface.view_dir, dpdx(surface.pos_w), dpdy(surface.pos_w), dpdx(eye_uv), dpdy(eye_uv), plugin.eye.shape, plugin.eye.ring.w);
 #endif`),
   },
   {
@@ -154,6 +160,6 @@ var eye_sclera = vec3f(1.0);
 #ifdef KW_SCLERA_MAP
 eye_sclera = textureSample(mycoEyeScleraMap, mycoEyeScleraMapSampler, surface.own0.xy).rgb;
 #endif
-surface.albedo = mix(surface.albedo * mix(eye_sclera, eye_iris, mycoEyeMask), mycoEyeValues.ring.rgb, mycoEyeRing);`),
+surface.albedo = mix(surface.albedo * mix(eye_sclera, eye_iris, mycoEyeMask), plugin.eye.ring.rgb, mycoEyeRing);`),
   },
 ];

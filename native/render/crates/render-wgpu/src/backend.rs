@@ -860,7 +860,7 @@ impl Device for WgpuDevice {
 
     fn buffer_create(&mut self, desc: &BufferDesc<'_>) -> DeviceResult<BufferId> {
         self.alive()?;
-        if desc.size == 0 {
+        if desc.size == 0 || !checks::buffer_size_sayable(desc.size) {
             return Err(DeviceError::BadDescriptor);
         }
         let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
@@ -1092,6 +1092,10 @@ impl Device for WgpuDevice {
 
     fn sampler_create(&mut self, desc: &SamplerDesc<'_>) -> DeviceResult<SamplerId> {
         self.alive()?;
+        // The browser throws on a clamp that is not finite, and nothing of wgpu is between that throw and the module.
+        if !checks::sampler_numbers_finite(desc) {
+            return Err(DeviceError::BadDescriptor);
+        }
         let [u, v, w] = desc.address;
         let sampler = self.device.create_sampler(&wgpu::SamplerDescriptor {
             label: label(desc.label),

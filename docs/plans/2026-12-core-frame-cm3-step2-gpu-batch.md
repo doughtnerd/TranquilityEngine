@@ -54,6 +54,20 @@ maps: FX4's failure handling), `render-core-d24` and `render-core-d24b` (static 
 uploads: FX10), `render-core-lists` (the draw lists: FX5 when merged), `render-core-d2` and `render-core-s0f`
 (the shader key and group 2: FX1, FX6). The fixture `instances3d` as a regression for the instance room.
 
+**A core call that throws (FX13, D10 and D12; never run in a browser).** In `render-core-frame.spec.ts`'s page,
+beside the device-loss case: patch `GPUQueue.prototype.submit` to throw once. Expect one `[myco] the render core
+threw or trapped (… TypeError …) … restart 1 of 3 in a row`, one `the graphics device was lost`,
+`Graphics.deviceState` ready, lost, ready, and the scene back. **No `RangeError` from a synchronous
+`WebAssembly.Instance`** (D12: if there is one, the restart must instantiate asynchronously; a fix task before the
+step closes) and no unhandled "closure from previous WASM instance". Once on the page path and once with the
+worker (`?worker` as `render-core-w12a` runs it).
+
+**After fix round 3:** `graph3d` and `hairskineye3d` again (FX15 moved their value blocks: no picture change
+expected); `clusters3d` (FX12: no storage-buffer validation error, `frame.clusterTriangles > 0`, no
+`MemoryRefused`, no "cut short"; a clamp warning only where the device's binding limit is under the tier's
+`clusterMemory`; the real device's `limits` path in `CoreHost.deviceLimit` has never run); `static3d` and
+`impostor3d` (FX5's C10: more pipelines made ahead, no hitch at a fade's end).
+
 ## Vitest files to run again there (they fail or flake in the container)
 
 - `npx vitest run src/engine/render/babylon/coreBatchFeed src/engine/render/babylon/coreCascades src/engine/render/babylon/coreCasterFeed`
