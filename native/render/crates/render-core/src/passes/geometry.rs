@@ -942,12 +942,10 @@ mod tests {
         let streams = TANGENT | COLOR;
         let vertex_bytes = 3 * (12 + 16 + 16);
         let layout = u32::from(POSITION) | u32::from(streams) << 16;
-        // a size that is not whole vertices of the layout and its streams, and a stream no draw binds: refused
+        // a size that is not whole vertices of the layout and its streams, and a stream nothing reads: refused
         assert!(geometry.alloc(mesh, 3 * 12, INDEX_BYTES, layout).is_null());
-        let skinned = u32::from(POSITION) | u32::from(JOINTS) << 16;
-        assert!(geometry
-            .alloc(mesh, 3 * (12 + 24), INDEX_BYTES, skinned)
-            .is_null());
+        let unknown = u32::from(POSITION) | 0x40 << 16;
+        assert!(geometry.alloc(mesh, 3 * 12, INDEX_BYTES, unknown).is_null());
         assert!(!geometry.alloc(mesh, vertex_bytes, INDEX_BYTES, layout).is_null());
         let mut device = NullDevice::new();
         assert!(commit(&mut geometry, &mut device,mesh));
@@ -973,6 +971,148 @@ mod tests {
             Some([uv2; 3]),
             "a storage read binds nothing"
         );
+    }
+
+    /// The layout word of a mesh of positions with four influences a vertex.
+    const SKINNED: u32 = POSITION as u32 | (render_abi::tables::mesh_streams::JOINTS as u32) << 16;
+    /// Bytes a vertex of it: the position, then four 16-bit joints and four weights.
+    const SKINNED_VERTEX: u32 = 12 + 24;
+
+    fn stage_skinned(geometry: &mut Geometry, mesh: u32, vertices: u32) {
+        let at = geometry.alloc(mesh, vertices * SKINNED_VERTEX, INDEX_BYTES, SKINNED);
+        assert!(!at.is_null());
+    }
+
+    #[test]
+    fn a_skinned_mesh_commits_what_the_kernel_reads_into_the_skin_sources() {
+        use crate::skin::layout::NONE;
+        use crate::skin::sources::{Shape, WORDS_LEAST};
+        use render_abi::tables::mesh_streams::{COLOR, JOINTS, JOINTS_8, MORPHS, TANGENT};
+        use render_abi::tables::mesh_vertex_layout::POSITION_NORMAL;
+        let mut geometry = Geometry::default();
+        let mesh = handle(5, 1);
+        // three vertices of position and normal (24 bytes), tangents (16), colours (16), four influences (24) and
+        // two morph targets (24 each); the targets are the layout word's top byte
+        let streams = TANGENT | COLOR | JOINTS | MORPHS;
+        let layout = u32::from(POSITION_NORMAL) | u32::from(streams) << 16 | 2 << 24;
+        let vertex_bytes = 3 * (24 + 16 + 16 + 24 + 2 * 24);
+        // eight influences without the stream they widen, morphs without targets, targets without morphs, and a
+        // size that is not whole vertices of all of it: refused
+        let plain = u32::from(POSITION_NORMAL);
+        assert!(geometry.alloc(mesh, 3 * 24, INDEX_BYTES, plain | u32::from(JOINTS_8) << 16).is_null());
+        assert!(geometry.alloc(mesh, 3 * 48, INDEX_BYTES, plain | u32::from(MORPHS) << 16).is_null());
+        assert!(geometry.alloc(mesh, 3 * 48, INDEX_BYTES, plain | 1 << 24).is_null());
+        assert!(geometry.alloc(mesh, vertex_bytes - 24, INDEX_BYTES, layout).is_null());
+        assert!(!geometry.alloc(mesh, vertex_bytes, INDEX_BYTES, layout).is_null());
+        assert_eq!(geometry.skin_source(5, mesh), None, "nothing before the commit");
+        let mut device = NullDevice::new();
+        assert!(commit(&mut geometry, &mut device, mesh));
+        // the draws' parts as before (the vertices, the indices, the tangents, the colours: no buffer for the joints
+        // or the morphs), then the kernel's words into the sources: the vertices, the tangents, the joints, the morphs
+        let writes: Vec<(u64, u64)> = device.log().writes.iter().map(|write| (write.offset, write.bytes)).collect();
+        assert_eq!(
+            writes,
+            [(0, 72), (0, 12), (0, 48), (0, 48), (0, 72), (72, 48), (120, 72), (192, 144)]
+        );
+        assert_eq!(buffers(&device), 5);
+        let source = geometry.skin_source(5, mesh).expect("its words");
+        assert_eq!(
+            source.shape,
+            Shape {
+                vertices: 3,
+                stride: 6,
+                normal: 3,
+                influences: 4,
+                targets: 2
+            }
+        );
+        assert_eq!((source.at, source.words), (0, 84));
+        assert_eq!((source.tangents, source.joints, source.morphs), (18, 30, 48));
+        let bound = geometry.skin_bound().expect("the sources");
+        assert_eq!(bound.bytes, u64::from(WORDS_LEAST) * 4);
+        assert_eq!(source.born, bound.generation);
+        let made = device.buffer(bound.buffer).expect("made");
+        assert_ne!(made.usage & render_device::buffer_usage::STORAGE, 0);
+        // a mesh with no joints and no morphs has nothing there; one of positions and joints has no normal
+        let other = handle(6, 1);
+        stage(&mut geometry, other);
+        assert!(commit(&mut geometry, &mut device, other));
+        assert_eq!(geometry.skin_source(6, other), None);
+        let bare = handle(7, 1);
+        stage_skinned(&mut geometry, bare, 3);
+        assert!(commit(&mut geometry, &mut device, bare));
+        let source = geometry.skin_source(7, bare).expect("its words");
+        assert_eq!((source.at, source.shape.normal, source.tangents, source.morphs), (84, NONE, NONE, NONE));
+        // freed: its words' place is the next mesh's that fits
+        assert!(geometry.free(&mut device, mesh));
+        assert_eq!(geometry.skin_source(5, mesh), None);
+        let again = handle(5, 2);
+        stage_skinned(&mut geometry, again, 3);
+        assert!(commit(&mut geometry, &mut device, again));
+        assert_eq!(geometry.skin_source(5, again).expect("its words").at, 0);
+    }
+
+    #[test]
+    fn the_skin_sources_grow_by_a_copy_and_the_buffer_grown_out_of_lives_two_frames_more() {
+        use crate::results::Results;
+        use crate::skin::sources::WORDS_LEAST;
+        let mut geometry = Geometry::default();
+        let mut device = NullDevice::new();
+        let mut results = Results::default();
+        // two meshes of 5000 vertices, nine words each: the second does not fit the first buffer
+        let (first, second) = (handle(1, 1), handle(2, 1));
+        stage_skinned(&mut geometry, first, 5000);
+        assert!(commit(&mut geometry, &mut device, first));
+        let before = geometry.skin_bound().expect("the sources");
+        assert_eq!(before.bytes, u64::from(WORDS_LEAST) * 4);
+        stage_skinned(&mut geometry, second, 5000);
+        assert!(commit(&mut geometry, &mut device, second));
+        let after = geometry.skin_bound().expect("the sources");
+        assert_ne!(after.buffer, before.buffer);
+        assert_ne!(after.generation, before.generation);
+        assert_eq!(after.bytes, 2 * before.bytes);
+        // what the first buffer held was copied, and the first mesh's words are where they were
+        let copies = &device.log().buffer_copies;
+        assert_eq!(copies.len(), 1);
+        let copy = copies[0].copy;
+        assert_eq!((copy.source, copy.destination, copy.size), (before.buffer, after.buffer, 45_000 * 4));
+        let (one, two) = (geometry.skin_source(1, first).unwrap(), geometry.skin_source(2, second).unwrap());
+        assert_eq!((one.at, one.born), (0, before.generation));
+        assert_eq!((two.at, two.born), (45_000, after.generation));
+        // a kernel declared with the buffer before still finds it, for two frames
+        assert!(geometry.skin_holds(before.generation) && geometry.skin_holds(after.generation));
+        device.poll();
+        geometry.answers(&mut device, &mut results);
+        assert!(geometry.skin_holds(before.generation));
+        assert!(device.buffer(before.buffer).is_some());
+        geometry.answers(&mut device, &mut results);
+        assert!(!geometry.skin_holds(before.generation));
+        assert!(device.buffer(before.buffer).is_none(), "destroyed");
+        assert!(geometry.skin_holds(after.generation));
+    }
+
+    #[test]
+    fn skin_sources_the_device_has_no_memory_for_are_given_up_and_another_device_holds_none() {
+        use crate::results::Results;
+        let mut geometry = Geometry::default();
+        let mut device = NullDevice::new();
+        let mut results = Results::default();
+        let mesh = handle(1, 1);
+        stage_skinned(&mut geometry, mesh, 3);
+        // the device says later that it had no memory: the sources are taken as made until then
+        device.set_memory(Some(0));
+        let _ = geometry.commit(&mut device, mesh);
+        let bound = geometry.skin_bound().expect("taken as made");
+        device.poll();
+        geometry.answers(&mut device, &mut results);
+        assert_eq!(geometry.skin_bound(), None);
+        assert_eq!(geometry.skin_source(1, mesh), None);
+        assert!(!geometry.skin_holds(bound.generation));
+        assert!(device.buffer(bound.buffer).is_none(), "destroyed");
+        // another device: the mesh is committed again, and its words are that device's
+        device.set_memory(None);
+        geometry.attach(device.epoch() + 1);
+        assert_eq!(geometry.skin_bound(), None);
     }
 
     #[test]
