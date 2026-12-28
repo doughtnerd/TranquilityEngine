@@ -1,0 +1,376 @@
+{
+  "format": "myco.scene@5",
+  "nodes": [
+    {
+      "id": "camera",
+      "name": "Camera",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              2,
+              -9
+            ]
+          }
+        },
+        {
+          "type": "engine.Camera",
+          "data": {
+            "projection": "perspective",
+            "fieldOfView": 50
+          }
+        },
+        {
+          "type": "engine.PostProcessing",
+          "data": {
+            "toneMapping": "none"
+          }
+        }
+      ]
+    },
+    {
+      "id": "sun",
+      "name": "Sun",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              6,
+              0
+            ],
+            "rotation": [
+              0.2849746,
+              -0.4703967,
+              0.163681,
+              0.818978
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "directional",
+            "color": [
+              1,
+              0.96,
+              0.9,
+              1
+            ],
+            "intensity": 1.4,
+            "castShadows": true,
+            "shadowQuality": "pcf"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ambient",
+      "name": "Ambient Light",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {}
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "ambient",
+            "intensity": 0.3
+          }
+        }
+      ]
+    },
+    {
+      "id": "environment",
+      "name": "Environment",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {}
+        },
+        {
+          "type": "engine.Environment",
+          "data": {
+            "map": "",
+            "intensity": 0,
+            "skybox": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "floor",
+      "name": "floor",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              4
+            ],
+            "scale": [
+              4,
+              1,
+              4
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:plane",
+            "material": "asset:materials/floor.material.json",
+            "castShadows": false,
+            "receiveShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "unlit-hidden",
+      "name": "unlit-hidden",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -2.85,
+              3,
+              0
+            ],
+            "scale": [
+              1.6,
+              1.6,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:quad",
+            "material": "asset:materials/unlit-hidden.material.json",
+            "castShadows": false,
+            "receiveShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "unlit-shown",
+      "name": "unlit-shown",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -2.85,
+              1,
+              0
+            ],
+            "scale": [
+              1.6,
+              1.6,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:quad",
+            "material": "asset:materials/unlit-shown.material.json",
+            "castShadows": false,
+            "receiveShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "emission-hidden",
+      "name": "emission-hidden",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -0.95,
+              3,
+              0
+            ],
+            "scale": [
+              1.6,
+              1.6,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:quad",
+            "material": "asset:materials/emission-hidden.material.json",
+            "castShadows": false,
+            "receiveShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "emission-shown",
+      "name": "emission-shown",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -0.95,
+              1,
+              0
+            ],
+            "scale": [
+              1.6,
+              1.6,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:quad",
+            "material": "asset:materials/emission-shown.material.json",
+            "castShadows": false,
+            "receiveShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "normal-hidden",
+      "name": "normal-hidden",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.95,
+              3,
+              0
+            ],
+            "scale": [
+              1.6,
+              1.6,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:quad",
+            "material": "asset:materials/normal-hidden.material.json",
+            "castShadows": false,
+            "receiveShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "normal-shown",
+      "name": "normal-shown",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.95,
+              1,
+              0
+            ],
+            "scale": [
+              1.6,
+              1.6,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:quad",
+            "material": "asset:materials/normal-shown.material.json",
+            "castShadows": false,
+            "receiveShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "metal-hidden",
+      "name": "metal-hidden",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              2.85,
+              3,
+              0
+            ],
+            "scale": [
+              1.6,
+              1.6,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:quad",
+            "material": "asset:materials/metal-hidden.material.json",
+            "castShadows": false,
+            "receiveShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "metal-shown",
+      "name": "metal-shown",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              2.85,
+              1,
+              0
+            ],
+            "scale": [
+              1.6,
+              1.6,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:quad",
+            "material": "asset:materials/metal-shown.material.json",
+            "castShadows": false,
+            "receiveShadows": false
+          }
+        }
+      ]
+    }
+  ]
+}

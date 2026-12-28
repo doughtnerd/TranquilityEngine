@@ -1,0 +1,8 @@
+{
+  "format": "myco.material@1",
+  "color": "#000000",
+  "roughness": 1,
+  "emission": "#ffffff",
+  "emissionMap": "asset:textures/emission-shown.png",
+  "alphaMode": "opaque"
+}
