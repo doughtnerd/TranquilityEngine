@@ -14,7 +14,7 @@
  * writer slower than that, one file from the next, is read in between: files of two bakes are drawn together**, until
  * the quiet after its last file reads the set again.
  *
- * **The clock is the reader's own frames** ({@link BakeWatch.step}). While none runs (a hidden tab, a paused game)
+ * **The clock is the reader's own frames** ({@link BakeWatch.step}). While none runs (a hidden tab)
  * nothing is read, nor drawn; words heard meanwhile are waited out from the next frame on, and a writer's end is read in
  * that frame. Frames, not time: after a pause a clock would say quiet of a set whose words were still to come.
  *
