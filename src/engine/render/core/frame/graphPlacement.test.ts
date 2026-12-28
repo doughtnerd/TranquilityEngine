@@ -322,6 +322,27 @@ describe("shader graphs in the core frame's slots", () => {
     expect(typed).toContain("textureSample(mycoOwn_f32, mycoOwn_f32Sampler, s.uv)");
   });
 
+  it("refuses a `uniforms` declared at module scope in a conditional's branch with the keywords that keep the branch alone (B8)", () => {
+    const surface = "fn surface(s: MycoSurfaceInput, out: ptr<function, MycoSurface>) {\n  (*out).alpha = uniforms.Gain;\n}";
+    const placed = (before: string) => placeGraph(asset(`${before}\n${surface}`));
+    const declared = "struct Box { Gain: f32 }\nvar<private> uniforms: Box;";
+    const on = new Set(["KW_FROST"]), off = new Set<string>();
+    const faults = (before: string): boolean[] => {
+      const p = placed(before);
+      expect(p.fault).toBeNull();
+      // what draws reads the properties
+      expect(p.code[0]!.wgsl).toContain("(*out).alpha = plugin.myco_graph.Gain;");
+      return [off, on].map((keywords) => p.faultWith(keywords) !== null);
+    };
+    expect(faults(`#ifdef KW_FROST\n${declared}\n#endif`)).toEqual([false, true]);
+    expect(faults(`#ifndef KW_FROST\n${declared}\n#endif`)).toEqual([true, false]);
+    expect(faults(`#if defined(KW_FROST) && !defined(KW_GONE)\n${declared}\n#endif`)).toEqual([false, true]);
+    // a define the placement knows nothing of may be there
+    expect(faults(`#if defined(TWO_SIDED)\n${declared}\n#endif`)).toEqual([true, true]);
+    expect(placed(`#ifdef KW_FROST\n${declared}\n#endif`).faultWith(on)).toMatch(/declares "uniforms" at module scope.*KW_FROST.*rename it/);
+    expect(placeGraph(asset(ASSET_CODE)).faultWith(on)).toBeNull();
+  });
+
   it("refuses by name a `uniforms` that no reading makes right: one at module scope, one under a keyword alone", () => {
     const body = (lines: string, before = ""): string => `${before}fn surface(s: MycoSurfaceInput, out: ptr<function, MycoSurface>) {\n${lines}\n}`;
     const reads = "  (*out).alpha = uniforms.Gain;";

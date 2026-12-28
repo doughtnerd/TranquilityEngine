@@ -383,6 +383,31 @@ describe("shader graphs on the core frame", () => {
     expect(row(a).shader).toBe(id);
   });
 
+  it("draws a shader whose WGSL declares `uniforms` at module scope under a keyword while the keyword is off, and says why once where it is on (B8)", async () => {
+    const code = "#ifdef KW_BOXED\nstruct Box { Gain: f32 }\nvar<private> uniforms: Box;\n#endif\nfn surface(s: MycoSurfaceInput, out: ptr<function, MycoSurface>) {\n  (*out).alpha = uniforms.Gain;\n}";
+    const shader = { format: "myco.shader@1", target: "lit", surface: "transparent", properties: [{ name: "Gain", type: "float", value: 0.5 }], keywords: [{ name: "BOXED" }], wgsl: { code } };
+    const { frames, rows } = await project(
+      { "s/box.shader.json": shader, "m/off.material.json": material({ shader: "s/box.shader.json" }), "m/on.material.json": material({ shader: "s/box.shader.json", keywords: { BOXED: true } }) },
+      ["m/off.material.json", "m/on.material.json"],
+    );
+    const [off, on] = rows as [Slot, Slot];
+    const now = (slot: Slot) => ({ drawn: row(slot).shader >= FIRST_SHADER_ID, kind: slot.state.kind, values: row(slot).values.bytes !== 0 });
+    const DRAWN = { drawn: true, kind: MATERIAL_SURFACE_TRANSPARENT, values: true }, PLAIN = { drawn: false, kind: MATERIAL_SURFACE_OPAQUE, values: false };
+    const said = (path: string): string[] => warnings(`${path}: `).filter((line) => /declares "uniforms" at module scope.*KW_BOXED.*draws the default surface/.test(line));
+    expect([now(off), now(on)]).toEqual([DRAWN, PLAIN]);
+    expect([said("m/off.material.json").length, said("m/on.material.json").length]).toEqual([0, 1]);
+    // a script turns it on, and off again
+    const shared = Material.shared("m/off.material.json");
+    shared.setKeyword("BOXED", true);
+    frames(3);
+    expect(now(off)).toEqual(PLAIN);
+    expect(said("m/off.material.json")).toHaveLength(1);
+    shared.setKeyword("BOXED", false);
+    frames(3);
+    expect(now(off)).toEqual(DRAWN);
+    expect([said("m/off.material.json").length, said("m/on.material.json").length]).toEqual([1, 1]);
+  });
+
   it("draws a file it cannot compile as the default surface, says why once, and draws it once it is there", async () => {
     const { frames, rows } = await project({ "m/a.material.json": material({ shader: "g/late.shadergraph.json" }), "s/raw.shader.json": { format: "myco.shader@1", target: "lit", wgsl: { code: "fn surface(s: MycoSurfaceInput, out: ptr<function, MycoSurface>) { (*out).alpha = fragmentInputs.vMycoUv.x; }" } } }, ["m/a.material.json", "s/raw.shader.json"]);
     const [late, raw] = rows as [Slot, Slot];

@@ -2889,7 +2889,10 @@ function's own. A row whose block the core has no buffer for draws the default s
 samplers with it, begins with `mycoOwn_` in the module (all but its two entry points, `surface` and `vertexOffset`), as
 does a parameter or a local, there or in a Custom Function, named `plugin`, `mycoTime` or `mycoResolution`, which the
 rewrite writes. So `fn plugin`, `struct Material` or a texture property `plugin` are the project's as in Babylon's
-shader. A device's message about the code has the name with that prefix.
+shader. A device's message about the code has the name with that prefix. A word of WGSL's own in its own place stays
+beside a declaration of the same spelling (`@builtin(position)`, `@interpolate(flat)`, `ptr<function, …>`, a texel
+format: FX24). A module-scope `uniforms` is refused by name; one in a conditional's branch only for the materials whose
+keywords keep that branch (`PlacedGraph.faultWith`), which draw the default surface.
 
 **Its keywords** are the material file's with the script Material's (`setKeyword`, of the asset's shared Material or a
 renderer's instance) over them, by name: the row's `keywords`, worked out again when either changes. A keyword the
