@@ -66,7 +66,7 @@ function cards(page: Page): Promise<Record<string, [number, number]>> {
     // the middle of the view in the camera's own pixels
     const middle = camera.worldToScreenPoint(camera.viewportPointToRay(new Vector2(0.5, 0.5)).at(5));
     const out: Record<string, [number, number]> = {};
-    for (const node of w!.sceneNodes) {
+    for (const node of w!.sceneNodes.flatMap((scene) => scene.children)) {
       if (!/-(hidden|shown)$/.test(node.name)) continue;
       const p = camera.worldToScreenPoint(node.transform!.position);
       out[node.name] = [p.x / (2 * middle.x), p.y / (2 * middle.y)];

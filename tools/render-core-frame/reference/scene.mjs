@@ -226,6 +226,19 @@ export function movingAt(capture, c) {
 }
 
 /**
+ * Which of a cascade layer's passes its reference follows, besides the scene and the layer's placement: `"whole"` when
+ * the frame redrew the layer whole (cleared, no movers drawn over it: the capture's `state`, which says which passes
+ * the cache chose, not what they drew), where its movers are held by the box alone; `"moving"` at a step the movers
+ * move at, where the moving pass culls them by the camera's shadowed sides too; `"still"` otherwise. Two captures of
+ * one scene, camera and placement share a reference only when this is the same: the two renderers' differ (Babylon
+ * redraws every layer whole).
+ */
+export function cascadePasses(capture, layer) {
+  if (layer.state?.state === "redrawn" && layer.state.movers === false) return "whole";
+  return MOVING_STEPS.includes(capture.step) ? "moving" : "still";
+}
+
+/**
  * The reference of one captured layer (`layer`: a resolved shadow layer, shadows/lib.mjs: `map`, `light`, `cascade`,
  * `face`, `width`, `height`) of `capture`: `{ reference: { depth, id }, encoding, names, view, notes }`, or null when
  * the reference does not judge it (an unlit slot, a light the scene file does not list). `cascades`:
@@ -255,8 +268,8 @@ export function layerReference(scene, capture, layer, cascades) {
     // the moving pass alone: a mover at a moving step when the frame drew movers over the layer; a layer the frame
     // redrew whole (cleared, no movers drawn over it: the capture's `state`, which says which passes the cache chose,
     // not what they drew) holds its movers by the box
-    const whole = layer.state?.state === "redrawn" && layer.state.movers === false;
-    const moving = (c) => !whole && movingAt(capture, c);
+    const passes = cascadePasses(capture, layer);
+    const moving = (c) => passes === "moving" && movingAt(capture, c);
     const near = splitNear(cam, tier.distance, tier.cascades, layer.cascade);
     objects = placed.filter((c) => boxInPlanes(c.box, box) && layerBigEnough(c.box, near, tier.threshold)
       && (!moving(c) || boxInPlanes(c.box, sides)));

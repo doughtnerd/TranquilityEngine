@@ -2083,6 +2083,55 @@ their own entries above.
   - **The round in figures:** fix round 3 took FX9 to FX30; eleven reviews, 76 findings, each fixed, refuted
     or carried by name. Nothing of step 2 has drawn on a GPU: the laptop's batch is next and is the first
     evidence that is not a null device's.
+- **Step 2's GPU batch, first pass (2026-12-28): the owner's laptop, the first frames of step 2 on a device.**
+  AMD Radeon 860M, Windows, Edge 159 for the harness and Playwright's Chromium for the specs, at `4121731c3`;
+  the build and `build.mjs --check` (hash `fdf6627d…`) pass there. Nothing was changed in the laptop's copy:
+  logs and captures are under its ignored `.myco/gpu-batch/`.
+  - **Fixtures (export, then run): all fourteen ran every load, none `NOT IDLE`, no WebGPU complaint, the
+    core's only warnings the named not-yet lines.** Canvas, core against Babylon, in levels: `basic3d` 0.29
+    to 0.32 (1.2 to 1.3 % over 8; 0.58 at CM2), `shadows3d` 0.023, `static3d` 0.003, `lightmap3d` 0.002,
+    `vertexcolour3d` 0.06, `graph3d` 0.022, `crowds3d` 0.065 (42 agents, tiers 8/8/10/16 on both sides),
+    `clusters3d` 0.003 at `scene` and `yaw15` and 0.0009 at `low`, `impostor3d` 0.20 to 0.25, `instances3d`
+    0.79, `hairskineye3d` 0.62 and `straightalpha3d` 1.4 to 2.1 (the lights of hair, skin and eye, and unlit
+    materials, are named not-yet lines), `cameras3d` as its README says (409 against 410 wide, Babylon's
+    aspect). `shadowplane3d`: the core's four cascades equal to the hand-computed scene.
+  - **K27 settled for these stations:** the clusters' kernels ran for the first time and cut what the twin
+    cuts: `render-core-d8b` has the core's clusters 0.0127 levels from its own plain meshes.
+  - **The one core row off the scene was the harness's.** `shadows3d` printed the core's cascade 2 as 101 to
+    104 texels off at the six moving steps (`mover-local` missing). The judge kept one reference a scene,
+    camera and placement, and a cascade's reference also follows the passes its capture says drew it:
+    Babylon's capture (redrawn whole: the mover held by the box) made it, and the core's (movers drawn over
+    it: the mover outside the camera's shadowed sides, rightly left out) was judged against it. The key now
+    holds the passes (`cascadePasses`); a test with the captured pose gives the same 104 before.
+  - **Not the reference, from this run:** `shadows3d` cascades 0 and 1 and `shadowplane3d` cascades 0 to 2
+    (S3, S4: Babylon's fit and depth range; the core equal to the scene in every capture, Babylon the same
+    texels at other depths or a box placed apart). Fixtures without a scene reference keep their cascade rows
+    as core against Babylon (the lesson of wave 1: a not-the-reference target is judged against the scene or
+    by nothing). With every cascade of the two fixtures set aside the two-renderer proof has no row left: the
+    report now says so, and what the reference stands on.
+  - **Browser specs: 21 tests of the regular specs and 3 of the slow ones passed as written** (`d5a`, `d6`, `d8c`, `d8b`, `c20`, `c21`, `d2`, `d21`, `d24`,
+    `d24b`, `d8a`, `s0f`, `w12a`: worker against page 0.0000 levels; `lists` once on a retry, its nightcity
+    case within its own noise). **Six specs written without a GPU were wrong, the renderer right in each:**
+    `d3` (a reference reads back without its `asset:`), `fx8` and `d18` (`sceneNodes` are the scenes, not
+    their nodes; `d18` also loaded a model as text), `o1` (it photographed the view before anything was
+    drawn: a play's first frames are the background alone while pipelines compile; alone, occlusion on and
+    off give the same picture to the level, 22 against 24 draws, 1,914 against 7,674 triangles), `frame` (its
+    pattern did not take the name `D8b‴`), `device` (two shared devices in 11 runs of 16: a scene view made
+    after the switch went on has an owner and a device of its own, as designed; the spec now waits for the
+    scene view's device first). Fixed here; **not yet run fixed**: bringing a commit to the laptop is the
+    owner's step.
+  - **The container's sampled failures:** T-i (17 of 17) and T-e (83 of 83) pass on the laptop: the
+    container's. T-g: 44 of 45; `coreCascades.test.ts`' steady frame fails three runs of three (about 35 KB
+    sampled under `before`): a real allocation in the mixed mode's host, which CM4 removes (D20).
+  - **Seen and carried:** `Graphics.frameStats`' cluster figures read 0 on the core's frame (the cut's
+    counters are read back and nothing publishes them: K-c, wave 4).
+  - **Not done in this pass:** the six fixed specs and the two shadow fixtures compared again under the fixed
+    judge (both need the commit on the laptop); D19's frame times (an older commit built there); the editor
+    checks by hand (FX26, FX27, FX30), Q17's and D37's browser questions, K30 by eye.
+  - **Lessons.** A spec nobody could run is a draft: six of eight "never run" specs failed on their own
+    mistakes, each within a minute of a probe. A cache key must hold everything its value is made from: the
+    judge's reference took a new input (the passes) and its key did not. And a steadiness test accepts a
+    steady blank: wait for the thing in the picture, then for steadiness.
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.

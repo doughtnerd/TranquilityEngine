@@ -25,24 +25,33 @@ type Switches = { extraction: boolean; casterFeed: boolean; cascades: boolean };
 type Myco = { Graphics: { renderCore: Switches; frameStats: { triangles: number } }; Time: { timeScale: number } };
 const myco = "__myco";
 const devicesKey = "__c1OwnerDevices";
+const requestsKey = "__c1DeviceRequests";
 
-/** Before any page script: keep every device requested with the owner's label, in request order. */
+/** Before any page script: keep every device requested with the owner's label, in request order, and count every request. */
 async function recordOwnerDevices(page: Page): Promise<void> {
-  await page.addInitScript((key) => {
-    const kept: unknown[] = [];
-    (globalThis as unknown as Record<string, unknown>)[key] = kept;
-    const adapterClass = (globalThis as unknown as { GPUAdapter?: { prototype: { requestDevice(d?: { label?: string }): Promise<unknown> } } }).GPUAdapter;
-    if (!adapterClass) return;
-    const request = adapterClass.prototype.requestDevice;
-    adapterClass.prototype.requestDevice = async function (this: unknown, descriptor?: { label?: string }) {
-      const device = await request.call(this, descriptor);
-      if (descriptor?.label === "MycoSharedDevice") kept.push(device);
-      return device;
-    };
-  }, devicesKey);
+  await page.addInitScript(
+    ([key, requests]) => {
+      const kept: unknown[] = [];
+      const g = globalThis as unknown as Record<string, unknown>;
+      g[key] = kept;
+      g[requests] = 0;
+      const adapterClass = (globalThis as unknown as { GPUAdapter?: { prototype: { requestDevice(d?: { label?: string }): Promise<unknown> } } }).GPUAdapter;
+      if (!adapterClass) return;
+      const request = adapterClass.prototype.requestDevice;
+      adapterClass.prototype.requestDevice = async function (this: unknown, descriptor?: { label?: string }) {
+        g[requests] = (g[requests] as number) + 1; // counted when asked: who makes the device is decided by then
+        const device = await request.call(this, descriptor);
+        if (descriptor?.label === "MycoSharedDevice") kept.push(device);
+        return device;
+      };
+    },
+    [devicesKey, requestsKey] as const,
+  );
 }
 
 const ownerDevices = (page: Page) => page.evaluate((key) => ((globalThis as unknown as Record<string, unknown[]>)[key] ?? []).length, devicesKey);
+/** Devices asked of an adapter so far, whoever asked (0 on a page where the requests are not recorded). */
+const deviceRequests = (page: Page) => page.evaluate((key) => ((globalThis as unknown as Record<string, number | undefined>)[key] ?? 0), requestsKey);
 const triangles = (page: Page) => page.evaluate((k) => (globalThis as unknown as Record<string, Myco | undefined>)[k]?.Graphics.frameStats.triangles ?? 0, myco);
 const stopClock = (page: Page) => page.evaluate((k) => void ((globalThis as unknown as Record<string, Myco>)[k].Time.timeScale = 0), myco);
 
@@ -80,11 +89,17 @@ async function afterPresented(page: Page, n: number): Promise<void> {
  * A page has one render core. The editor's scene view was made with the switch off, so its engine doesn't draw on the
  * core's device and the switch alone gives it no use for the core: it leaves it to the game's World, however many frames
  * it draws before the game's first (`renderCoreExtraction.test.ts` has that rule's test).
+ *
+ * "Made with the switch off" has to be waited for: the editor is open before its scene view has made its engine, and a
+ * scene view made after the switch goes on has an owner and a device of its own (one owner per surface), which the
+ * count would take for the game's. Its engine reads the switch before it asks for its device, so once a device has been
+ * asked for, the scene view's choice is made.
  */
 async function playSample(page: Page, sample: string, cascades: boolean): Promise<Locator> {
   await openEditor(page, { sample, timeout: 120_000 });
   if (!cascades) await play(page, { startTimeout: 120_000 });
   else {
+    await expect.poll(() => deviceRequests(page), { timeout: 120_000 }).toBeGreaterThan(0);
     await page.evaluate((k) => {
       (globalThis as unknown as Record<string, Myco>)[k].Graphics.renderCore.cascades = true;
       const button = [...document.querySelectorAll("button")].find((b) => /^Play the open scene/.test(b.title));

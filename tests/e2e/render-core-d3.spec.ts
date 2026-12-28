@@ -75,7 +75,7 @@ async function uncolour(page: Page): Promise<number> {
   const changed = await inLiveWorld(page, null, (w, tools) => {
     type Renderer = { mesh: string };
     const all = new Set<Renderer>();
-    for (const n of w!.sceneNodes) for (const r of tools.componentsOf<Renderer>(n, tools.myco.MeshRenderer)) if (r.mesh.startsWith("asset:models/")) all.add(r);
+    for (const n of w!.sceneNodes) for (const r of tools.componentsOf<Renderer>(n, tools.myco.MeshRenderer)) if (r.mesh.startsWith("models/")) all.add(r); // a reference reads without its "asset:"
     for (const r of all) r.mesh = "builtin:sphere";
     return all.size;
   });

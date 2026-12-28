@@ -14,7 +14,7 @@
 import { channelOf } from "../shadows/lib.mjs";
 import { judgeLayer } from "./judge.mjs";
 import { notReferenceEntry } from "./notReference.mjs";
-import { cascadeHistory, layerReference } from "./scene.mjs";
+import { cascadeHistory, cascadePasses, layerReference } from "./scene.mjs";
 
 /** The maps the proof checks (both renderers agree there). */
 export const PROVEN_ON = Object.freeze(["shadow.cascades", "shadow.plain"]);
@@ -38,7 +38,10 @@ export function judgeShadowRows(rows, captures, scene, { read, sample = null } =
         if (!layer?.file) continue;
         const local = layer.map === "shadow.spot" || layer.map === "shadow.point";
         const drawn = cascades.get(c)?.[layer.cascade ?? 0];
-        const key = [layer.target, layer.width, layer.height, (c.held?.scene ?? []).join(";"), local ? "" : JSON.stringify(c.held?.cameras?.[0] ?? null), layer.map === "shadow.cascades" && drawn ? Array.from(drawn.transform).join(",") : ""].join("|");
+        // everything the reference is made from: a cascade's also from the passes its capture says drew it
+        // (`cascadePasses`), in which the two sides' captures of one scene differ
+        const passes = layer.map === "shadow.cascades" ? cascadePasses(c, layer) : "";
+        const key = [layer.target, layer.width, layer.height, (c.held?.scene ?? []).join(";"), local ? "" : JSON.stringify(c.held?.cameras?.[0] ?? null), layer.map === "shadow.cascades" && drawn ? Array.from(drawn.transform).join(",") : "", passes].join("|");
         let made = memo.get(key);
         if (made === undefined) {
           try {
@@ -81,14 +84,19 @@ export function judgeShadowRows(rows, captures, scene, { read, sample = null } =
 
 /**
  * The proof of the reference (H6's brief: both renderers must agree with it where they agree with each other):
- * `{ checked, babylonOff, coreOff, proven }` over the rows of `PROVEN_ON` maps, each count the layer captures off the
- * scene; `proven` when some were checked and none of Babylon's is off.
+ * `{ checked, babylonOff, coreOff, setAside, proven }` over the rows of `PROVEN_ON` maps, each count the layer captures
+ * off the scene; `setAside` the rows left out because Babylon is not the reference there; `proven` when some were
+ * checked and none of Babylon's is off.
  */
 export function referenceProof(rows) {
-  let checked = 0, babylonOff = 0, coreOff = 0;
+  let checked = 0, babylonOff = 0, coreOff = 0, setAside = 0;
   for (const r of rows) {
+    if (!PROVEN_ON.includes(r.map) || !r.scene) continue;
     // a target where Babylon is not the reference proves nothing of the reference: the two renderers need not agree
-    if (!PROVEN_ON.includes(r.map) || !r.scene || r.notReference) continue;
+    if (r.notReference) {
+      setAside++;
+      continue;
+    }
     for (const s of r.scene.babylon) {
       checked++;
       if (s.off !== 0) babylonOff++;
@@ -98,7 +106,7 @@ export function referenceProof(rows) {
       if (s.off !== 0) coreOff++;
     }
   }
-  return { checked, babylonOff, coreOff, proven: checked > 0 && babylonOff === 0 && coreOff === 0 };
+  return { checked, babylonOff, coreOff, setAside, proven: checked > 0 && babylonOff === 0 && coreOff === 0 };
 }
 
 /**

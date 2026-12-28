@@ -56,7 +56,7 @@ export function reportText(run) {
     const p = referenceProof(run.rows);
     // H7: the reference's copied bias and fit against the design's text (reference/independent.mjs)
     lines.push(designCheckLine());
-    lines.push(p.checked ? `the scene reference proven on the cascades and plain map (both renderers equal to the scene there): ${p.proven ? "yes" : `NO: ${p.babylonOff} of Babylon's layer captures and ${p.coreOff} of the core's are off the scene`}` : "the scene reference proven on the cascades and plain map: not checked (no such layer was captured)");
+    lines.push(p.checked ? `the scene reference proven on the cascades and plain map (both renderers equal to the scene there): ${p.proven ? "yes" : `NO: ${p.babylonOff} of Babylon's layer captures and ${p.coreOff} of the core's are off the scene`}` : p.setAside ? `the scene reference proven on the cascades and plain map: not checked: Babylon is not the reference on any of the ${p.setAside} cascade and plain row(s) of this run (the table above), so no row has two renderers to agree; the reference stands on the design check above and on its own tests (reference/*.test.mjs), and the core's layers are judged against it` : "the scene reference proven on the cascades and plain map: not checked (no such layer was captured)");
   }
   for (const a of run.arms) if (a.warnings) lines.push(`[myco] warnings, ${a.arm === "core" ? "the core's" : "Babylon's"} side: ${a.warnings.length ? a.warnings.map((w) => `"${w.text}" (${w.count}x, load ${w.loads.join(", ")})`).join("; ") : "none"}`);
   if (run.recompared) lines.push(`compared again ${run.recompared.when} from the kept captures of ${run.recompared.from} (--compare), under the current rules`);

@@ -31,7 +31,7 @@ function fixtureFiles(): ProjectFiles {
     for (const entry of readdirSync(dir)) {
       const path = join(dir, entry);
       if (statSync(path).isDirectory()) walk(path);
-      else if (entry !== "README.md") files[relative(root, path).split("\\").join("/")] = /\.(json|gltf|obj)$/.test(entry) ? readFileSync(path, "utf8") : new Uint8Array(readFileSync(path));
+      else if (entry !== "README.md") files[relative(root, path).split("\\").join("/")] = entry.endsWith(".json") ? readFileSync(path, "utf8") : new Uint8Array(readFileSync(path));
     }
   };
   walk(root);
@@ -61,7 +61,7 @@ async function override(page: Page): Promise<void> {
   await inLiveWorld(page, null, (w, tools) => {
     const m = tools.myco;
     const under = (name: string): Set<Renderer> => {
-      const node = w!.sceneNodes.find((n) => n.name === name);
+      const node = w!.sceneNodes.flatMap((scene) => scene.children).find((n) => n.name === name);
       if (!node) throw new Error(`no ${name} in the scene`);
       return new Set(tools.componentsOf<Renderer>(node, m.MeshRenderer));
     };

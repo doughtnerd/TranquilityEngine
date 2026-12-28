@@ -1,6 +1,6 @@
 import { expect, openEditor, test, type Page, type ProjectFiles } from "./fixtures";
 import { inLiveWorld } from "./liveWorld";
-import { pixelsChanged, steadyView } from "./viewCapture";
+import { pixelsChanged, steadyView, type ViewCapture } from "./viewCapture";
 
 // Task O1 (CM3 wave 2, step 0): occlusion in the whole core frame. A wall hides three spheres, each in an LOD group, from
 // the camera; a capsule beside the wall and a cylinder in front of it stay in sight. Played with
@@ -84,6 +84,20 @@ const visibilities = (page: Page) =>
     return out;
   });
 
+/** The share of a capture that is not its top left pixel's colour (the background's: the wall leaves the view's sides free). */
+function drawnShare(shot: ViewCapture): number {
+  let n = 0;
+  for (let i = 0; i < shot.data.length; i += shot.channels) {
+    for (let c = 0; c < 3; c++) {
+      if (Math.abs(shot.data[i + c]! - shot.data[c]!) > 24) {
+        n++;
+        break;
+      }
+    }
+  }
+  return n / (shot.width * shot.height);
+}
+
 test("the core frame hides what the wall hides: fewer draws than with occlusion off, the same picture, nothing said", async ({ page }) => {
   const errors = watch(page);
   await openEditor(page, { files: project(), viewport: { width: 1600, height: 900 }, timeout: 120_000 });
@@ -98,7 +112,6 @@ test("the core frame hides what the wall hides: fewer draws than with occlusion 
   await expect(page.getByRole("button", { name: "Stop", exact: true, description: /^Stop playing/ })).toBeVisible({ timeout: 120_000 });
 
   // High: occluded
-  const occludedShot = await steadyView(gameView(page));
   await expect.poll(() => visibilities(page), { timeout: 60_000 }).toEqual({
     "behind-left": "occluded",
     "behind-middle": "occluded",
@@ -106,6 +119,12 @@ test("the core frame hides what the wall hides: fewer draws than with occlusion 
     beside: "drawn",
     front: "drawn",
   });
+  // the picture once the wall is in it: a play's first frames show the background alone while the pipelines compile, and
+  // two captures of that are as steady as any
+  let occludedShot = await steadyView(gameView(page));
+  await expect
+    .poll(async () => drawnShare((occludedShot = await steadyView(gameView(page)))), { timeout: 60_000 })
+    .toBeGreaterThan(0.3);
   const occluding = await stats(page);
 
   // the camera stops asking: the spheres drawn behind the wall, the picture the same
