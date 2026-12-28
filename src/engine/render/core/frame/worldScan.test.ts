@@ -404,8 +404,8 @@ describe("the World's scan for what the core frame cannot draw yet (task F2)", (
     });
   });
 
-  describe("meshes, partition and LOD groups the core does not draw yet (D8b′, D14, D24)", () => {
-    const NEW_KEYS = ["clusters", "impostors", "morphTargets"];
+  describe("meshes, partition and LOD groups the core does not draw yet (D14, D24)", () => {
+    const NEW_KEYS = ["impostors", "morphTargets"];
     /** Every key a scan of the World says. */
     const scanKeys = (syncs = 1): string[] => {
       const warnings = new WorldWarnings();
@@ -413,7 +413,7 @@ describe("the World's scan for what the core frame cannot draw yet (task F2)", (
       for (let i = 0; i < syncs; i++) scan.sync(World.require());
       return warnings.saidKeys();
     };
-    /** The keys among the three that a scan of the World says. */
+    /** The keys among those that a scan of the World says. */
     const newKeysSaid = (syncs = 1): string[] => scanKeys(syncs).filter((k) => NEW_KEYS.includes(k));
     /** A drawn renderer on a model whose one mesh has `extra` (its LOD data or morph targets). */
     const drawnWith = (extra: Record<string, unknown>): void => {
@@ -423,7 +423,7 @@ describe("the World's scan for what the core frame cannot draw yet (task F2)", (
     };
     const lodsOf = (more: Record<string, unknown>) => ({ levels: [], occluder: null, bounds: [0, 0, 0, 1, 1, 1], pixelError: 1, ...more });
 
-    it("says nothing for a World holding none of the three", () => {
+    it("says nothing for a World holding none of them", () => {
       Graphics._apply("High");
       drawnWith({ lods: lodsOf({}) });
       GameObject.create("group").addBehavior(LODGroup, { fade: "none" } as never);
@@ -431,12 +431,11 @@ describe("the World's scan for what the core frame cannot draw yet (task F2)", (
       expect(vi.mocked(console.warn).mock.calls.filter((c) => /cluster|impostor|morph|static blocks|HLOD|crossfade/.test(String(c[0])))).toHaveLength(0);
     });
 
-    it("says clusters once, for a drawn mesh with a cluster mesh", () => {
+    it("says nothing for a drawn mesh with a cluster mesh: clusters draw it (task D8b″)", () => {
       Graphics._apply("Low");
       drawnWith({ lods: lodsOf({ clusters: { key: "k", mesh: {} } }) });
-      expect(newKeysSaid(SCAN_EVERY * 2)).toEqual(["clusters"]);
-      const lines = vi.mocked(console.warn).mock.calls.map((c) => String(c[0])).filter((l) => l.includes("cluster-rendered meshes"));
-      expect(lines).toEqual(["[myco] the core frame does not draw cluster-rendered meshes (virtualised geometry: the plain mesh and its LOD levels are drawn instead) yet (task D8b′); drawn without it."]);
+      expect(scanKeys(SCAN_EVERY * 2)).not.toContain("clusters");
+      expect(vi.mocked(console.warn).mock.calls.filter((c) => /cluster/.test(String(c[0])))).toHaveLength(0);
     });
 
     it("says impostors once, for a drawn mesh whose model has a baked impostor", () => {
@@ -478,7 +477,7 @@ describe("the World's scan for what the core frame cannot draw yet (task F2)", (
       expect(vi.mocked(console.warn).mock.calls.filter((c) => /crossfade/i.test(String(c[0])))).toHaveLength(0);
     });
 
-    it("says all three still-missing keys, and allocates nothing in a steady scan of a World holding none of them or a few", async () => {
+    it("says both still-missing keys, and allocates nothing in a steady scan of a World holding none of them or a few", async () => {
       Graphics._apply("Low");
       drawnWith({ lods: lodsOf({}), morphTargets: [] });
       const warnings = new WorldWarnings();
@@ -487,7 +486,7 @@ describe("the World's scan for what the core frame cannot draw yet (task F2)", (
       expect(warnings.saidKeys().filter((k) => NEW_KEYS.includes(k))).toEqual([]);
       const sampled = await steadyAllocations(/render\/core\/frame\/(worldScan|cannotDraw)\.ts/, () => scan.sync(World.require()), { frames: SCAN_EVERY * 200, tries: 40 });
       expect(sampled).toEqual([]);
-      // Once each is held, the three are said (a World holding every one).
+      // Once each is held, both are said (a World holding every one, and a cluster mesh, which says nothing).
       injected.clear();
       drawnWith({ lods: lodsOf({ clusters: { key: "k", mesh: {} }, impostor: { level: 1 } }), morphTargets: [{ name: "a", positions: null, normals: null }] });
       for (let i = 0; i < SCAN_EVERY * 3; i++) scan.sync(World.require());

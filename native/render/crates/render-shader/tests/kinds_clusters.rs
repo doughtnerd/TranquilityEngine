@@ -15,6 +15,8 @@ const RECORDS: &str = include_str!("../../../shaders/kinds/clusters_records.wgsl
 const TESTS: &str = include_str!("../../../shaders/kinds/clusters_tests.wgsl");
 const WALK: &str = include_str!("../../../shaders/kinds/clusters_walk.wgsl");
 const CUT: &str = include_str!("../../../shaders/kinds/clusters_cut.wgsl");
+const WALK_LATE: &str = include_str!("../../../shaders/kinds/clusters_walk_late.wgsl");
+const CUT_LATE: &str = include_str!("../../../shaders/kinds/clusters_cut_late.wgsl");
 const BIN: &str = include_str!("../../../shaders/kinds/clusters_bin.wgsl");
 const PYRAMID: &str = include_str!("../../../shaders/kinds/pyramid.wgsl");
 const PULL: &str = include_str!("../../../shaders/kinds/clusters_pull.wgsl");
@@ -38,9 +40,16 @@ fn module(text: &str) -> Result<naga::Module, String> {
 
 #[test]
 fn each_kernel_validates_and_has_its_entry_points() {
-    let kernels: [(&str, String, &[&str]); 4] = [
+    let kernels: [(&str, String, &[&str]); 6] = [
         ("walk", [RECORDS, TESTS, WALK].concat(), &["walk"]),
         ("cut", [RECORDS, TESTS, CUT].concat(), &["cut"]),
+        // The late phase's modules carry the early entry too (task D8b″): the same text and the late file after it.
+        (
+            "walk late",
+            [RECORDS, TESTS, WALK, WALK_LATE].concat(),
+            &["walk", "walk_late_instances", "walk_late_nodes"],
+        ),
+        ("cut late", [RECORDS, TESTS, CUT, CUT_LATE].concat(), &["cut", "cut_late"]),
         ("bin", [RECORDS, BIN].concat(), &["prefix", "scatter"]),
         (
             "pyramid",

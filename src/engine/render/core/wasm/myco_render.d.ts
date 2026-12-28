@@ -49,6 +49,11 @@ export interface InitOutput {
     readonly buffer_free: (a: number) => number;
     readonly buffer_stage: (a: number) => number;
     readonly buffer_write: (a: number, b: number, c: number, d: number) => number;
+    readonly cluster_page: (a: number, b: number, c: number, d: number) => number;
+    readonly cluster_pool_limit: (a: number) => number;
+    readonly cluster_records: (a: number, b: number, c: number) => number;
+    readonly cluster_refusals: (a: number, b: number) => number;
+    readonly cluster_state: (a: number, b: number) => number;
     readonly core_dispose: () => void;
     readonly core_init: (a: number, b: number) => number;
     readonly device_attach_null: () => number;

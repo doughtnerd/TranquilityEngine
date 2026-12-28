@@ -73,7 +73,7 @@ export const CANNOT_DRAW: readonly CannotDrawEntry[] = [
   { key: "contactShadows", what: "contact shadows", task: "D11c" },
   { key: "localLights", what: "point and spot lights", task: "D9′" },
   { key: "areaLights", what: "area lights, light cookies and IES profiles", task: "D9″" },
-  { key: "virtualShadows", what: "virtual shadow maps", task: "D8b″" },
+  { key: "virtualShadows", what: "virtual shadow maps", task: "D8b‴" },
   { key: "manyLights", what: "the many-lights pass", task: "D8c″" },
   { key: "environmentMap", what: "the environment map's lighting and skybox", task: "D13" },
   { key: "fog", what: "fog", task: "D12b" },
@@ -90,7 +90,6 @@ export const CANNOT_DRAW: readonly CannotDrawEntry[] = [
   { key: "lightmaps", what: "lightmaps (baked lights still light at runtime)", task: "CM4" },
   { key: "lightLayers", what: "light layers (a light's culling mask)", task: "CM4" },
   { key: "materialVariants", what: "model material variants", task: "CM5" },
-  { key: "clusters", what: "cluster-rendered meshes (virtualised geometry: the plain mesh and its LOD levels are drawn instead)", task: "D8b′" },
   { key: "impostors", what: "impostor levels of LOD groups (the last mesh level is drawn instead)", task: "D14" },
   { key: "morphTargets", what: "morph targets (meshes are drawn unmorphed)", task: "D14" },
   // The passes the quality tier asks for (`worldScan.ts`).

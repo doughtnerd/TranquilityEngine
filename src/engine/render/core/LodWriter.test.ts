@@ -72,14 +72,15 @@ describe("LodWriter", () => {
     frame(() => w.free(host, 0));
   });
 
-  it("gives the frame the tier's fields and the clock, keeping the other feeds' tier bits", () => {
+  it("gives the frame the tier's fields, keeping the caller's clock and the other feeds' tier bits", () => {
     const w = new LodWriter();
     const s = settings(3) as FrameInputs & LodFrameInputs;
     s.tierFlags = TIER_FLAGS.COOKIES;
-    w.frame(s, { lodBias: 1.5, lodFirstLevel: 1, shadowDistance: 80, lodCrossfade: true }, 12.25);
+    s.time = 12.25;
+    w.frame(s, { lodBias: 1.5, lodFirstLevel: 1, shadowDistance: 80, lodCrossfade: true });
     expect([s.time, s.lodBias, s.lodFirstLevel, s.shadowDistance, s.tierFlags]).toEqual([12.25, 1.5, 1, 80, TIER_FLAGS.COOKIES | TIER_FLAGS.LOD_CROSSFADE]);
-    w.frame(s, { lodBias: 1, lodFirstLevel: 0, shadowDistance: 0, lodCrossfade: false }, 13);
-    expect(s.tierFlags).toBe(TIER_FLAGS.COOKIES);
+    w.frame(s, { lodBias: 1, lodFirstLevel: 0, shadowDistance: 0, lodCrossfade: false });
+    expect([s.time, s.tierFlags]).toEqual([12.25, TIER_FLAGS.COOKIES]);
   });
 
   it("allocates nothing writing a frame's rows", async () => {
@@ -94,7 +95,7 @@ describe("LodWriter", () => {
     const tier = { lodBias: 1, lodFirstLevel: 0, shadowDistance: 50, lodCrossfade: true };
     const write = (): void => {
       w.request(host);
-      w.frame(s, tier, 1);
+      w.frame(s, tier);
       for (let i = 0; i < handles.length; i++) {
         row.x = i;
         w.write(host, handles[i]!, row);

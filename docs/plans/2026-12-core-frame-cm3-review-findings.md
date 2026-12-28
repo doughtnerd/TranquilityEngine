@@ -119,7 +119,26 @@ on every row write (now once a core); an eye block kept values the core had refu
 |---|---|---|
 | T-a | `Results.allocation`: a pass time crossed a call as a fraction and was boxed, a pass a frame (real) | merged (`bdc9b614d`) |
 | T-b | `pageBuffers`: the test's own clock emptied and refilled an array each frame, counted as the pacer's (the test's) | merged (`bdc9b614d`) |
-| T-c | `coreOcclusion`: 40 bytes a frame under `worldRows.ts` `sync` (what it inlines: the LOD rows' `sync` and the membership's `gather` are the first to read) | open |
+| T-c | `coreOcclusion`: bytes a frame under `worldRows.ts`. Two causes, both real: `LodRows.sync` held an arrow function, so its context was made every frame once inlined (found by D8b″ by experiment; now a method, `join`); and the LOD writer's `frame` took the clock as a parameter, a fraction boxed each frame where the call is not inlined (the clock is `settings.time`, which the caller sets) | merged (the coordinator, after D8b″) |
 | T-d | `coreFrameWorld` fails 2 runs in 5: a lazy feature's warning arrives in real time | open |
 | T-f | `lightRows.test.ts`' sampled allocation case had the default 5 s limit and timed out once under a load of 6 (passes alone): given the limit its siblings have | merged |
 | T-e | Babylon's `materialPluginCode` eye snapshot: a double's last digit | open (the laptop says whether it is the container's) |
+
+## Clusters (K): what D8b″ left, and its review
+
+D8b″ merged on 2026-12-28 (`4f7c058f5`, about 30 human-days by its report): the records' route, a World's cluster
+meshes drawn by clusters, the late phase, streaming, `Graphics.clusters`; tangents reach the core and the room for
+static blocks and proxies counts them with no casting light (both asked of it for the register). Every draw is unseen.
+
+| Id | Finding | Status |
+|---|---|---|
+| K-a | Part 4, the clusters' shadows in the cascades, was not built: a clustered instance casts by its plain mesh | R133: task D8b4, wave 3 |
+| K-b | A cluster caster's position is written before the caster's slots (`kind_caster_vertex`), so a material's vertex code moves the plain mesh's shadow while the surface stays (R132 as amended); pinned in `tests/clusters_code.rs` | with FX1b's hook after the slots, then D8b4 |
+| K-c | `drawlog.rs`: the `INDIRECT` flag and the clusters' diagnostics are not written | open (F12 reads the draw log at the exit: wave 4) |
+| K-d | What draws plain on purpose: pose parts, lightmapped meshes, static blocks and proxies, `LODGroup` members, a renderer that refuses decals, a surface that is not opaque or cutout | by design; `LODGroup` members and pose parts are D14's and wave 3's survey |
+| K-e | No clusters in a worker (pages and read-backs do not cross) | W12b |
+| K-f | A reader before the pyramid's pass cannot name `pyramid.depth`; the early cull reads a kept copy (`clusters.pyramidBefore`). F25's early readers meet the same limit | wave 3's survey |
+| K-g | `render-shader/tests/kinds_clusters.rs` did not validate the late kernels | merged (the coordinator: `walk late`, `cut late`) |
+
+The independent review of the merge is running (ids K1 onwards, added when it reports).
+

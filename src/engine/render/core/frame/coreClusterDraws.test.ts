@@ -267,7 +267,7 @@ describe("cluster meshes on the core frame (task D8b″)", () => {
     // `WorldRows.sync` is left out: once V8 inlines `LodRows.sync` into it, the function context that method makes on
     // every call (it holds an arrow function that captures `this`) is charged to `worldRows.ts:sync`. That is about 40
     // bytes a frame of `lodRows.ts`, which this test is not about; `sync` reads nothing of the clusters.
-    const sampled = await steadyAllocations(/frame[\\/](clusterRows|clusterRecords|worldRows|viewRows)/, steady, { tries: 40, ignore: /worldRows\.ts:sync:/ });
+    const sampled = await steadyAllocations(/frame[\\/](clusterRows|clusterRecords|worldRows|viewRows)/, steady, { tries: 40 });
     expect(sampled).toEqual([]);
   }, 120_000);
 
