@@ -61,6 +61,8 @@ pub struct InstanceCull {
     before_count: usize,
     drawn: [Drawn; VIEWS_MOST],
     laid: Option<u32>,
+    /// The device the last frame's records were uploaded to (`Device::epoch`).
+    epoch: Option<u32>,
     /// The buffers a frame whose kernel did not run is written into: the frame pass's, kept for the frame.
     culled: Option<BufferId>,
     args: Option<BufferId>,
@@ -84,6 +86,7 @@ impl Default for InstanceCull {
             before_count: 0,
             drawn: [Drawn::default(); VIEWS_MOST],
             laid: None,
+            epoch: None,
             culled: None,
             args: None,
             counted: Counted::default(),
@@ -363,6 +366,15 @@ impl InstanceCull {
         let (views, items, records, regions, counters) = (id(VIEWS), id(ITEMS), id(RECORDS), id(REGIONS), id(COUNTERS));
         self.culled = id(CULLED);
         self.args = id(ARGS);
+        // a device made again holds no pyramid of the frame before (its buffers are new): no view tests in the
+        // first frame it draws
+        let epoch = frame.device.epoch();
+        if self.epoch != Some(epoch) {
+            self.epoch = Some(epoch);
+            for block in &mut self.blocks {
+                block[VIEW_FLAGS] &= !VIEW_TESTS;
+            }
+        }
         if self.run.pass() == PassId::NONE {
             return self.keep_all(frame);
         }
