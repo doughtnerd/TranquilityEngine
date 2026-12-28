@@ -55,6 +55,15 @@ pub mod short {
     pub const VIEW_DRAWS: u32 = 2;
     /// The cameras' instance records (`passes/scene.rs`, sized from `Capacities.instances`): records left out.
     pub const VIEW_INSTANCES: u32 = 3;
+    /// The casters stage's lists of the shadow passes (tables 10 and 13, after batching's): instances left out, those
+    /// of a range that had no row among them.
+    pub const SHADOW_INSTANCES: u32 = 4;
+    /// The shadow plan's rows (`Capacities.cascades` and `passes`): shadowed lights left out whole.
+    pub const SHADOW_LIGHTS: u32 = 5;
+    /// The cascades' draw list (`passes/shadows.rs`, sized as the cameras'): draws left out.
+    pub const CASCADE_DRAWS: u32 = 6;
+    /// The local lights' draw list (`passes/local_shadows.rs`, sized as the cameras'): draws left out.
+    pub const LOCAL_DRAWS: u32 = 7;
 }
 
 /// Where a ring's data starts, in bytes from its header.

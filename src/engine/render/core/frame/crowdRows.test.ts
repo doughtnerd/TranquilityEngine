@@ -127,10 +127,11 @@ function crowd(world: World, tiers: readonly number[], x = 0, a = archetype()): 
   return f;
 }
 
-function camera(): void {
+/** A camera at (0, 1, -5) looking along +Z, drawing in `rect` (x, y, width, height of the canvas). */
+function camera(rect: readonly [number, number, number, number] = [0, 0, 1, 1]): void {
   const node = GameObject.create("camera");
   node.transform!.position.set(0, 1, -5);
-  node.addBehavior(Camera, { projection: "perspective" });
+  node.addBehavior(Camera, { projection: "perspective", viewportPosition: { x: rect[0], y: rect[1] }, viewportSize: { x: rect[2], y: rect[3] } } as never);
 }
 
 interface AgentRow {
@@ -195,6 +196,18 @@ describe("a World's crowds on the core frame (task D8c′)", () => {
     expect(warn.mock.calls.map((c) => String(c[0])).filter((t) => t.includes("is full"))).toEqual([]);
     expect(error).not.toHaveBeenCalled();
     expect(s.diagnostics().features.coreFrame!.cannotDraw).not.toContain("crowds");
+  });
+
+  it("counts a draw for each level of detail of each archetype in each camera's list: none is left out", async () => {
+    const world = World.require();
+    // the most archetypes a frame draws, in three cameras side by side, and no mesh renderer whose draws leave room
+    for (let i = 0; i < 3; i++) camera([i / 3, 0, 1 / 3, 1]);
+    const s = await start(world);
+    for (let i = 0; i < 64; i++) crowd(world, [1, 3, 4], i * 0.01);
+    await until(s, world);
+    for (let i = 0; i < PIPELINES; i++) await frame(s, world);
+    expect(warn.mock.calls.map((c) => String(c[0])).filter((t) => t.includes("the render core reported"))).toEqual([]);
+    expect(pipelines(s, "geometry")).toHaveLength(3 * 64 * 3); // (the lit pass draws the same list, over the background)
   });
 
   it("casts a crowd's shadow in the sun's cascades", async () => {

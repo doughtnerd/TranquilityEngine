@@ -68,11 +68,9 @@
 //! a spot map, a point light's face) its pass drew on a clear; a list of such a pass (`which` all or still) that lost a
 //! range or instances to a full table is told to the plan (`ShadowPlanner::forget_layers` for a cascade's layer,
 //! `forget_local` for a local face), so the next plan draws the layer again rather than keep it without those casters.
-//! The first time a list is cut, or the plan leaves a shadowed light out for want of rows
-//! (`ShadowPlanner::left_out`), the stage says so once in the error ring: an `Error` of code `Status::BadArgument`
-//! (the capacities the host gave are too short for the frame, as `frame_begin` says of its rows), severity 1, its
-//! argument the frame's number. Once for the stage's life: the host sizes its capacities from what it knows of the
-//! World, and a frame cut short every frame would otherwise fill the ring.
+//! The instances left out, and the shadowed lights the plan left out for want of rows (`ShadowPlanner::left_out`), are
+//! said on the error ring by names of their own with the count (`Results::push_short`: `short::SHADOW_INSTANCES`,
+//! `short::SHADOW_LIGHTS`), once, and again only when a frame leaves out more.
 //!
 //! # Memory
 //!
@@ -96,6 +94,7 @@ use render_abi::{
 
 use crate::batch::PassSpan;
 use crate::crowds::plan::CrowdFeed;
+use crate::results::short;
 use crate::scene::handles::index_of;
 use crate::scene::Written;
 use crate::{Capacities, FrameContext, Stage};
@@ -183,8 +182,6 @@ const PASS_LOCAL_SPOT: u8 = constant("PASS_KIND_LOCAL_SPOT") as u8;
 const PASS_LOCAL_POINT: u8 = constant("PASS_KIND_LOCAL_POINT_FACE") as u8;
 /// The kinds whose ranges the stage builds, the cascades first.
 const SHADOW_VIEWS: [u8; 3] = [PASS_CASCADE, PASS_LOCAL_SPOT, PASS_LOCAL_POINT];
-/// `Error.severity` of a shadow list cut short (the module's notes, "Full lists"): frame_begin's for its rows.
-const ERROR_SEVERITY_SHORT: u8 = 1;
 const TRANSFORM: u8 = group_of(Drawable::world.index());
 const MESH: u8 = group_of(Drawable::mesh.index());
 const FLAGS: u8 = group_of(Drawable::flags.index());
@@ -285,9 +282,10 @@ pub struct CastersState {
     local: local::LocalState,
     /// *(Task J1.)* The core frame's caster feed for the shadow plan ([`motion`]).
     motion: motion::Motion,
-    /// A shadow list cut short, or a shadowed light the plan left out, was said in the error ring (once for the
-    /// stage's life: the module's notes, "Full lists").
-    said_short: bool,
+    /// The most instances the shadow lists, and the most shadowed lights the plan, were said to leave out
+    /// (`Results::push_short`; the module's notes, "Full lists").
+    said_instances: u32,
+    said_lights: u32,
     /// *(Task D8c′.)* The crowds' casting boxes: of the frame before until [`run_with`] feeds the shadow plan, this
     /// frame's from then on.
     crowds: CrowdFeed,
@@ -979,7 +977,6 @@ pub fn run_with(
     }
 
     // 5. The cascade passes: their ranges and instances after batching's.
-    let mut cut_short = false;
     let built = if any_cascade {
         // SAFETY: as above.
         let (plane_count, planes, caster_size, batch_bits) = unsafe {
@@ -1012,7 +1009,6 @@ pub fn run_with(
         let plan = &mut frame.shadow_plan;
         // a list cut short (the module's notes): the layer its pass draws on a clear is not kept as whole
         let mut cut = |pass: usize| {
-            cut_short = true;
             if p_which[pass] == pass_which::MOVING {
                 // drawn again over the kept layer every frame it has movers: nothing kept counts on it
                 return;
@@ -1084,16 +1080,15 @@ pub fn run_with(
     } else {
         cascades::Built::default()
     };
-    // said once (the module's notes): a list cut short, or a shadowed light the plan had no rows for
-    if (cut_short || frame.shadow_plan.left_out() != 0) && !state.said_short {
-        state.said_short = true;
-        frame.results.push_error(&render_abi::Error {
-            severity: ERROR_SEVERITY_SHORT,
-            code: Status::BadArgument as u16,
-            text_id: 0,
-            arg: settings.frame,
-        });
-    }
+    // said once each (the module's notes): instances the passes' lists lost, shadowed lights the plan had no rows for
+    let unplanned = frame.shadow_plan.left_out();
+    let results = &mut frame.results;
+    results.push_short(
+        short::SHADOW_INSTANCES,
+        built.instances_left_out,
+        &mut state.said_instances,
+    );
+    results.push_short(short::SHADOW_LIGHTS, unplanned, &mut state.said_lights);
 
     // 6. The local lights' face lists, over the boxes and bits the row loop left.
     let local = if local_active {

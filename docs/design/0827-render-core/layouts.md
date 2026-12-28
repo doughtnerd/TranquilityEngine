@@ -3304,15 +3304,17 @@ casters' pass, a shadow view's still draw or its movers' draw):
 |---|---|---|---|
 | Pass ranges (table 10), batching's part | `ranges` | yes: one range a batch a pass | the batch is left out whole; said `RANGES` |
 | Instance streams (table 13), batching's part | `instances` | yes: drawables plus rows that can crossfade, a pass | the instances are left out; said `INSTANCES` |
-| The casters stage's ranges and instances, after batching's in the same tables | `ranges`, `instances` | yes: a list a view and the casters' list | cut short, the layer drawn again; said once by the casters stage (`BadArgument`, text 0) |
-| The cameras' draw list, its material groups, the geometry and colour passes' slots (`passes/scene.rs`) | `2 × (ranges + submeshes)` records | yes for ranges, by `ranges` counted a submesh; the submesh rows' share is slack. Yes for a cluster view's bins (FX12, K11: `frame/clusterRows.ts` counts into `ranges`, for each camera up to 16, a row for each surface of the material runs a row may draw by clusters with and a second for its mirrored bin, 4,096 at most: a bin is drawn once a phase, two records). Not for a crowd's bins, which no feed counts yet | the draws are left out; said `VIEW_DRAWS` |
+| The casters stage's ranges and instances, after batching's in the same tables | `ranges`, `instances` | yes: a list a view and the casters' list | the instances are left out, the layer drawn again; said `SHADOW_INSTANCES` (FX9: until then text 0, the skipped frame's) |
+| The cameras' draw list, its material groups, the geometry and colour passes' slots (`passes/scene.rs`) | `2 × (ranges + submeshes)` records | yes for ranges, by `ranges` counted a submesh; the submesh rows' share is slack. Yes for a cluster view's bins (FX12, K11: `frame/clusterRows.ts` counts into `ranges`, for each camera up to 16, a row for each surface of the material runs a row may draw by clusters with and a second for its mirrored bin, 4,096 at most: a bin is drawn once a phase, two records). Yes for a crowd's bins (FX9: `frame/crowdRows.ts`' `bins`, five an archetype, in `listRoom.ts`' `draws`, so in the cameras' lists and the shadow rows') | the draws are left out; said `VIEW_DRAWS` |
 | The cameras' instance records (`passes/scene.rs`) | `instances` | yes while the materials a batch draws with carry one value of the geometry flags (a record holds the flags, so a range packs once a value) | the records are left out; said `VIEW_INSTANCES` |
-| The cascades' draw list and slots (`passes/shadows.rs`), one for every cascade row | `2 × (ranges + submeshes)` records | yes for ranges, as above | the row's layer is not kept and is drawn again; not said |
-| The local lights' draw list and slots (`passes/local_shadows.rs`) | `2 × (ranges + submeshes)` records | yes for ranges, as above | as the cascades' |
+| The cascades' draw list and slots (`passes/shadows.rs`), one for every cascade row | `2 × (ranges + submeshes)` records | yes for ranges and a crowd's bins, as above | the draws are left out, the row's layer is not kept and is drawn again; said `CASCADE_DRAWS` |
+| The local lights' draw list and slots (`passes/local_shadows.rs`) | `2 × (ranges + submeshes)` records | yes for ranges and a crowd's bins, as above | as the cascades'; said `LOCAL_DRAWS` |
+| The shadow plan's rows (`ShadowPlanner::left_out`) | `cascades`, `passes` | yes: a row a layer and its passes | the light is left out whole; said `SHADOW_LIGHTS` |
+| The hybrid frame's cascade seams (`passes/cascades.rs`) | no list: they walk the ranges and their submeshes as they draw | a range a batch a pass is enough, which is what `babylon/coreViewRows.ts` and `coreCascades.ts` count | nothing to cut |
 | The views' parts of the draw list; the shadow rows' steps | `views`; `passes` | yes: `frame_begin` refuses a frame that counts more rows than its capacities | the frame is skipped; said (`BadArgument`, text 0) |
 | A device pass's commands (4,096) | fixed | not a bound on draws | the commands so far are one device pass, and the next loads what it drew |
 | The motion feed (`casters`) | `casters` boxes | yes: two an instance of the casters' list | an overflow: every cascade is drawn again |
-| A crowd's bins, agents, joints (`crowds/plan.rs`) | fixed (1,024 bins a frame) | fixed limits | left out; said by the crowd kind (`BadArgument`, text 1 to 6) |
+| A crowd's bins, agents, joints (`crowds/plan.rs`) | fixed (1,024 bins a frame) | fixed limits | left out; said by the crowd kind (`BadArgument`, text 1 to 6: agents, room, views, bakes, materials, casters), which the host says by name (`listShort.ts`) |
 | A cluster frame's views, instances, bins and late queues (`clusters/plan.rs`) | fixed (16 views, 65,536 instances, 4,096 bins, 4,096 late instances) | fixed limits | left out and counted in the kind's plan; said by the cluster kind, once a cause (FX12, K9: `MemoryRefused`, text `0x636c0000` plus the cause's word, the count in `arg`; `clusters/drops.rs`) |
 | The error ring | 16 KiB (1,024 records) | the host reads and acknowledges it every frame | never overwritten: a new error is counted in `errors_lost` |
 | The results ring | 64 KiB | as the error ring | the oldest records make room, counted in `results_lost` |
@@ -3321,10 +3323,12 @@ casters' pass, a shadow view's still draw or its movers' draw):
 `listShort.ts`): an `Error` of `severity` 1 (the frame was drawn without what was left out), `code` 4
 (`BadArgument`: the capacities count less than the rows ask to be drawn), `text_id` `0x100` plus the list, `arg` the
 count left out. The lists: 0 `RANGES`, 1 `INSTANCES`, 2 `VIEW_DRAWS` (a submesh of a range counted once, whether or
-not its view sees an instance), 3 `VIEW_INSTANCES`. **Said once**: a list says its count the first frame it is cut,
-and again only when a later frame leaves out more, so a list short every frame fills no ring; the host warns once a
-list. The values are not in the declarations (no revision): `tests/list_room.rs` holds the core to them and
-`frame/coreDrawRoom.test.ts` the host's names.
+not its view sees an instance), 3 `VIEW_INSTANCES`, 4 `SHADOW_INSTANCES`, 5 `SHADOW_LIGHTS`, 6 `CASCADE_DRAWS`,
+7 `LOCAL_DRAWS`. **Said once**: a list says its count the first frame it is cut, and again only when a later frame
+leaves out more, so a list short every frame fills no ring; the host warns once a **code and text id**, of a list as of
+any other error (FX9, K16). The values are not in the declarations (no revision): `tests/list_room.rs` and
+`tests/local_shadows_pass.rs` hold the core to them, `frame/coreDrawRoom.test.ts` and `Results.test.ts` the host's
+names.
 
 **A fading draw's two keys** (C10). While a batch that crossfades (`batch_flags::FADE`) is in a camera's list, the
 geometry and the colour pass ask for the key without `GeometryVariant::FADE` beside the fading one, so the frame the

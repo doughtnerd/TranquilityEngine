@@ -5,7 +5,7 @@ import { meshesIfLoaded } from "../../../scene/models";
 import { Graphics } from "../../Graphics";
 import { hlodProxiesOf } from "../../hlod/proxies";
 import { LODGroup, MeshRenderer } from "../../meshRenderer";
-import { BATCH, BATCH_FLAGS, DRAWABLE, DRAWABLE_FLAGS, MATERIAL, OCCLUSION_ROLE_PROXY, STATIC_BLOCK, STATIC_BLOCK_FLAGS, TABLE_BATCH, TABLE_DRAWABLE } from "../abi";
+import { BATCH, BATCH_FLAGS, DRAWABLE, DRAWABLE_FLAGS, MATERIAL, MATERIAL_SURFACE_CUTOUT, MATERIAL_SURFACE_OPAQUE, MATERIAL_SURFACE_TRANSPARENT, OCCLUSION_ROLE_PROXY, STATIC_BLOCK, STATIC_BLOCK_FLAGS, TABLE_BATCH, TABLE_DRAWABLE, TABLE_MATERIAL } from "../abi";
 import type { CoreHost } from "../CoreHost";
 import { renderCoreSwitches } from "../flags";
 import { Occluders } from "../Occluders";
@@ -33,6 +33,8 @@ let host: CoreHost | null = null;
 let unregister: (() => void)[] = [];
 let surface: CoreSurface | null = null;
 let tier = "";
+/** The project's files, served as they are now (a test changes one and calls `Assets.notifyChanged`). */
+let files: Record<string, unknown> = {};
 
 beforeEach(async () => {
   vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -40,7 +42,8 @@ beforeEach(async () => {
   tier = Graphics.quality;
   Graphics._apply("High");
   Assets.clearSources();
-  Assets.addSource(Assets.fromObject({ "s.json": { format: "myco.scene@1", nodes: [] }, "red.material.json": { format: "myco.material@1", shader: "lit", color: "#ff0000" } }));
+  files = { "s.json": { format: "myco.scene@1", nodes: [] }, "red.material.json": { format: "myco.material@1", shader: "lit", color: "#ff0000" } };
+  Assets.addSource(Assets.fromObject(files));
   await Engine.create({ headless: true });
   await SceneManager.load("s.json");
   unregister = [
@@ -219,6 +222,43 @@ describe("a World's HLOD proxies on the core frame (task D24)", () => {
     } finally {
       renderCoreSwitches.extraction = was;
     }
+  });
+
+  it("follows a merged proxy's material file, and occludes only while it is opaque (H1)", async () => {
+    const world = World.require();
+    const proxies = hlodProxiesOf(world);
+    const header = { cell: "1,0,0", layer: "hlod", origin: [0, 0, 20], bounds: [-0.5, -0.5, 19.5, 0.5, 0.5, 20.5], triangles: 12, sourceTriangles: 48, materials: ["late.material.json"], casterTexel: 0 };
+    proxies.decoded.push({ header: header as never, meshes: meshesIfLoaded("builtin:cube")! });
+    proxies.opacity = new Float32Array([1]);
+    proxies.version++;
+    const declared = vi.spyOn(Occluders.prototype, "occluder");
+    const s = await start(world);
+    await frames(s, world, 4);
+    const row = blockDrawables()[0]!;
+    const seen = (): { kind: number; culled: boolean; twin: number; occludes: boolean } => {
+      const d = host!.table(DRAWABLE), b = host!.table(BATCH), batch = d.levelBatch[row * 8]!;
+      expect(b.flags[batch]! & BATCH_FLAGS.LIVE).toBe(BATCH_FLAGS.LIVE);
+      return { kind: host!.table(MATERIAL).surface[d.matFirst[row]!]!, culled: (b.flags[batch]! & BATCH_FLAGS.GPU_CULLED) !== 0, twin: b.flags[b.fadeBatch[batch]!]! & BATCH_FLAGS.FADE, occludes: d.occluder[row] !== 0 };
+    };
+    const twin = BATCH_FLAGS.FADE;
+    expect(seen()).toEqual({ kind: MATERIAL_SURFACE_OPAQUE, culled: true, twin, occludes: true }); // not there yet: the default surface, which is opaque
+    const rows = [live(TABLE_DRAWABLE), live(TABLE_BATCH), live(TABLE_MATERIAL)];
+    const write = async (file: object): Promise<void> => {
+      files["late.material.json"] = { format: "myco.material@1", ...file };
+      Assets.notifyChanged("late.material.json");
+      await frames(s, world, 3);
+    };
+    await write({ color: "#ff0000" });
+    expect(seen()).toEqual({ kind: MATERIAL_SURFACE_OPAQUE, culled: true, twin, occludes: true });
+    await write({ color: "#ff0000", alphaMode: "cutout" });
+    expect(seen()).toEqual({ kind: MATERIAL_SURFACE_CUTOUT, culled: true, twin, occludes: false });
+    await write({ color: "#ff000080" });
+    expect(seen()).toEqual({ kind: MATERIAL_SURFACE_TRANSPARENT, culled: false, twin, occludes: false });
+    expect(blockDrawables()).toEqual([row]);
+    expect([live(TABLE_DRAWABLE), live(TABLE_BATCH), live(TABLE_MATERIAL)]).toEqual(rows);
+    const asked = declared.mock.calls.length;
+    await frames(s, world, 3);
+    expect(declared.mock.calls.length, "a steady frame asks nothing").toBe(asked);
   });
 });
 

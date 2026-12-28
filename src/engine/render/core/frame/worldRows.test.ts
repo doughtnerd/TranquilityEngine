@@ -219,6 +219,28 @@ describe("the World's rows on the core frame (task F3)", () => {
     }
   });
 
+  it("draws each of two cameras on one node as its own view, whose key stays its own (H4)", async () => {
+    const world = World.require();
+    const node = GameObject.create("eyes"), plain = GameObject.create("eye");
+    const first = node.addBehavior(Camera, { cullingMask: 1, depth: 0 } as never) as Camera;
+    node.addBehavior(Camera, { cullingMask: 2, depth: 1 } as never);
+    plain.addBehavior(Camera, { cullingMask: 4, depth: 2 } as never);
+    GameObject.create("cube").addBehavior(MeshRenderer, { mesh: "builtin:cube" } as never);
+    const s = await start(world);
+    await frames(s, world, 2);
+    const viewKeys = (n: number): number[] => Array.from(host!.table(VIEW).keyHash.subarray(0, n));
+    const masks = (n: number): number[] => Array.from(host!.table(PASS).layerMaskLo.subarray(0, n));
+    const keys = viewKeys(3);
+    expect(new Set(keys).size).toBe(3);
+    expect(masks(3)).toEqual([1, 2, 4]); // rows by depth
+    expect(Array.from(host!.table(PASS).keyHash.subarray(0, 3))).toEqual(keys);
+    // the first one off: the second keeps the key its history is under
+    first.enabled = false;
+    await frames(s, world, 2);
+    expect(viewKeys(2)).toEqual([keys[1], keys[2]]);
+    expect(masks(2)).toEqual([2, 4]);
+  });
+
   it("answers what the core's cull kept, for scripts (the visibility answer)", async () => {
     const world = World.require();
     const { a, c, behind } = scene();

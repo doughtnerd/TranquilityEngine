@@ -225,6 +225,24 @@ describe("a baked scene's lightmaps on the core frame", () => {
     expect(host!.diagnostics().staleWrites).toBe(0);
   });
 
+  it("lets go of an atlas still being read when its surface goes: nothing reaches the next surface's core (H3)", async () => {
+    const world = await start();
+    const read = globalThis.fetch, waiting: (() => void)[] = [];
+    vi.stubGlobal("fetch", (url: string) => (String(url).startsWith("data:image/png") ? new Promise<void>((done) => waiting.push(done)).then(() => read(url)) : read(url)));
+    await frames(world);
+    expect(waiting).toHaveLength(3); // the two atlases' images, asked for
+    const calls = [vi.spyOn(host!.memory.call, "texture_alloc")];
+    surface!.dispose();
+    surface = new CoreSurface(fakeDom(), world.settings, "runtime", { device: "null" });
+    expect(await surface.started).toBe(true);
+    calls.push(vi.spyOn(host!.memory.call, "texture_alloc"));
+    warn.mockClear();
+    for (const done of waiting) done();
+    for (let i = 0; i < 5; i++) await new Promise((done) => setTimeout(done, 10));
+    expect(calls.map((c) => c.mock.calls.length)).toEqual([0, 0]);
+    expect(warn.mock.calls).toEqual([]);
+  });
+
   it("names no texture on a new device until it holds the atlases again", async () => {
     const world = await start();
     await frames(world);

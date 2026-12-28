@@ -125,8 +125,15 @@ export class LightmapRows {
     for (const row of this.rows.values()) if (!row.settled && this.settle(row)) this.unsettled--;
   }
 
-  /** The surface's host went, and the rows and textures with it. */
+  /**
+   * The surface's host goes, and the rows with it. The textures are given back first: an image still being read would
+   * otherwise be sent when it lands, to a core that may be another surface's by then (H3).
+   */
   forget(): void {
+    for (const row of this.rows.values()) {
+      if (row.light !== null) this.textures.release(row.light, "data");
+      if (row.direction !== null) this.textures.release(row.direction, "data");
+    }
     this.rows.clear();
     this.unsettled = 0;
   }

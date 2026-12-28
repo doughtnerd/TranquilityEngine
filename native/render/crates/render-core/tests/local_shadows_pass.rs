@@ -16,13 +16,14 @@ mod gbuffer_host;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
-use gbuffer_host::{common, Host, ViewRow, Watched, FAR, IN_DEVICE};
+use gbuffer_host::{common, Host, ViewRow, Watched, BATCH, FAR, IN_DEVICE, SUBMESH};
 use render_abi::tables::{
-    cascade_flags, frame_flags, light_flags, light_kind, material_flags, material_surface,
+    batch_flags, cascade_flags, frame_flags, light_flags, light_kind, material_flags, material_surface,
     pass_name, shadow_filter, shadow_quality, view_flags,
 };
-use render_abi::{drawable_flags, CascadeView, Drawable, Light, View};
+use render_abi::{drawable_flags, Batch, CascadeView, Drawable, Light, Submesh, View};
 use render_core::graph::names;
+use render_core::results::short;
 use render_core::{frame, passes, FrameSettings, Status};
 use render_device::{ColorLoad, CullMode, DepthLoad, Device, FrontFace, TextureFormat, TextureId};
 use render_null::{MadeKind, PassRecord};
@@ -1999,12 +2000,110 @@ fn a_face_whose_list_finds_the_tables_full_is_never_kept_empty_and_the_core_says
         );
         log = scene.frame();
     }
-    let said: Vec<_> = errors(&mut scene.host)
+    // by a name of its own, no longer the skipped frame's (text 0), with the count
+    assert_eq!(said(&mut scene.host), [(short::SHADOW_INSTANCES, 1)]);
+}
+
+/// The lists the core has said were cut short since it was made: the list and the count, in order.
+fn said(host: &mut Host) -> Vec<(u32, u32)> {
+    errors(host)
         .into_iter()
         .filter(|error| error.code == Status::BadArgument as u16)
-        .collect();
-    assert_eq!(said.len(), 1, "said once: {said:?}");
-    assert_eq!(said[0].arg, 1, "in the first frame cut short");
+        .map(|error| {
+            assert_eq!(error.severity, short::SEVERITY);
+            assert!(error.text_id >= short::TEXT, "{error:?}");
+            (error.text_id - short::TEXT, error.arg)
+        })
+        .collect()
+}
+
+#[test]
+fn a_shadowed_light_the_plan_has_no_rows_for_is_said_once_by_a_name_of_its_own() {
+    // the sun's one row fits, the point light's six do not
+    let mut scene = Scene::with(|c| c.cascades = 4);
+    scene.sun();
+    scene.point(POINT_AT);
+    let material = scene.opaque();
+    scene.caster(material, [0.0, 0.0, 0.0], 2.0);
+    scene.end();
+    for _ in 0..4 {
+        scene.frame();
+    }
+    assert_eq!(said(&mut scene.host), [(short::SHADOW_LIGHTS, 1)]);
+}
+
+/// The cube's 36 indices as twelve submeshes of a triangle each.
+const PARTS: u32 = 12;
+const BATCHES: u32 = 10;
+
+/// `lights` over [`BATCHES`] casting batches that share one mesh of [`PARTS`] submeshes, each around every light, in a
+/// frame with a range a batch for each of its `lists` (the count that is wrong: P1's), run for [`PATIENCE`] frames; and
+/// the most draws the passes of `label` made in one of them: what the list holds.
+fn many_parts(lists: u32, label: &str, lights: impl FnOnce(&mut Scene)) -> (Scene, u32) {
+    let mut scene = Scene::with(|c| {
+        c.ranges = BATCHES * lists;
+        c.instances = 1024;
+        c.submeshes = PARTS + 1;
+    });
+    lights(&mut scene);
+    let material = scene.opaque();
+    let mesh = scene.host.cube(&mut scene.device);
+    let log_rows = scene.host.capacities.log_rows;
+    let mut first = 0;
+    for part in 0..PARTS {
+        let submesh = render_core::scene::try_alloc(&mut scene.host.core.scene, SUBMESH);
+        assert_ne!(submesh, 0);
+        let row = common::row(submesh);
+        if part == 0 {
+            first = row as u32;
+        }
+        for (column, value) in [(Submesh::index_start.index(), part * 3), (Submesh::index_count.index(), 3)] {
+            common::write(&mut scene.host.core, SUBMESH, column, row, value, ALL, log_rows);
+        }
+    }
+    for _ in 0..BATCHES {
+        let batch = render_core::scene::try_alloc(&mut scene.host.core.scene, BATCH);
+        assert_ne!(batch, 0);
+        let row = common::row(batch);
+        let core = &mut scene.host.core;
+        common::write(core, BATCH, Batch::flags.index(), row, batch_flags::LIVE, ALL, log_rows);
+        common::write(core, BATCH, Batch::mesh.index(), row, mesh, ALL, log_rows);
+        common::write(core, BATCH, Batch::material.index(), row, material, ALL, log_rows);
+        common::write(core, BATCH, Batch::submesh_first.index(), row, first, ALL, log_rows);
+        common::write(core, BATCH, Batch::submesh_count.index(), row, PARTS as u16, ALL, log_rows);
+        common::write(core, BATCH, Batch::material_count.index(), row, 1u16, ALL, log_rows);
+        let drawable = scene.host.drawable(batch, cube_at([0.0, 0.0, 0.0], 300.0));
+        scene.casts(drawable, true);
+    }
+    let draws = |log: render_null::DrawLog| labelled(&log, label).iter().map(|pass| pass.draws.len() as u32).sum::<u32>();
+    let mut most = draws(scene.end());
+    for _ in 0..PATIENCE {
+        most = most.max(draws(scene.frame()));
+    }
+    (scene, most)
+}
+
+#[test]
+fn a_cascades_draw_list_cut_short_is_said_once_with_the_count() {
+    // the camera's list, the casters' and the sun's one map
+    let (mut scene, drawn) = many_parts(3, "shadows/casters/cascades", |scene| {
+        scene.sun();
+    });
+    assert!(drawn > 0 && drawn < BATCHES * PARTS, "{drawn} draws");
+    // (the camera's list, of the same size, is short of as many)
+    let left_out = BATCHES * PARTS - drawn;
+    assert_eq!(said(&mut scene.host), [(short::VIEW_DRAWS, left_out), (short::CASCADE_DRAWS, left_out)]);
+}
+
+#[test]
+fn a_local_lights_draw_list_cut_short_is_said_once_with_the_count() {
+    // the camera's list, the casters' and the point light's six faces
+    let (mut scene, drawn) = many_parts(8, POINT, |scene| {
+        scene.point(POINT_AT);
+    });
+    // (the faces the list had room for are kept whole and the others drawn after them, so each frame is short of less)
+    assert!(drawn > 0 && drawn < 6 * BATCHES * PARTS, "{drawn} draws");
+    assert_eq!(said(&mut scene.host), [(short::LOCAL_DRAWS, 6 * BATCHES * PARTS - drawn)]);
 }
 
 // --- More rows than the graph's passes -------------------------------------------------------------------------------
