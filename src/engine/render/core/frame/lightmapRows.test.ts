@@ -107,6 +107,15 @@ async function frames(world: World, n = 4): Promise<void> {
   }
 }
 
+/**
+ * Frames until `done` (20 s at most; the test's own expectation then says what is missing): an atlas is decoded in real
+ * time, which on a loaded machine no fixed count of frames waits for.
+ */
+async function framesUntil(world: World, done: () => boolean): Promise<void> {
+  const end = Date.now() + 20_000;
+  while (!done() && Date.now() < end) await frames(world, 1);
+}
+
 const find = (name: string): GameObject => GameObject.findObjectsOfType(MeshRenderer).find((r) => r.node.name === name)!.node;
 const rowsOf = (name: string): number[] => {
   const t = host!.table(DRAWABLE), entity = find(name).entity, rows: number[] = [];
@@ -134,6 +143,7 @@ describe("a baked scene's lightmaps on the core frame", () => {
       return texture_write(handle, level, at, length);
     });
     await frames(world);
+    await framesUntil(world, () => given.size >= 3);
     const [a, b, c, d] = [of("a"), of("b"), of("c"), of("d")];
     expect([a.lightmapped, b.lightmapped, c.lightmapped, d.lightmapped]).toEqual([true, true, true, false]);
     expect([a.st, b.st, c.st]).toEqual([[0.5, 0.25, 0.125, 0.75], [0.25, 0.25, 0, 0], [1, 0.5, 0, 0.5]]);
@@ -149,7 +159,7 @@ describe("a baked scene's lightmaps on the core frame", () => {
     expect(alloc.mock.calls).toEqual(Array.from({ length: 3 }, () => [4, 2, 1, linear, 1]));
     expect(warn.mock.calls.filter((w) => /texture|is full/.test(String(w[0])))).toEqual([]);
     expect(host!.diagnostics().staleWrites).toBe(0);
-  });
+  }, 60_000);
 
   it("names a point-filtered bake, and each mesh of a model by its own placement", async () => {
     const cube = meshesIfLoaded("builtin:cube")![0]!;
