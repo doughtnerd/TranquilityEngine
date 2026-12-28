@@ -66,8 +66,8 @@ use render_shader::geometry::GeometryVariant;
 
 use super::pyramid::{self, Place};
 use super::{
-    key, raster, Buffer, BufferSlot, Call, DataLayout, DrawRecord, Hook, Hooks, Instances, Kind,
-    Run, Setup, ViewPlan, BASE_MAP,
+    key, raster, streams, Buffer, BufferSlot, Call, DataLayout, DrawRecord, Hook, Hooks, Instances,
+    Kind, Run, Setup, StreamLayout, ViewPlan, BASE_MAP,
 };
 use crate::clusters::drops;
 use crate::clusters::kernels;
@@ -131,7 +131,8 @@ pub const PYRAMID: &str = pyramid::PYRAMID;
 /// The pyramid of the frame before, which the early cull tests: persistent, made here with the bytes of this
 /// frame's pyramid, and written by the late kind's copy of [`PYRAMID`] (the module's notes say why a copy).
 pub const PYRAMID_BEFORE: &str = "clusters.pyramidBefore";
-/// The corners' vertex buffer: zeros, [`DRAW_VERTICES`] vertices a bin (a bin's draw starts at its first).
+/// The corners' vertex buffer: one vertex of zeros, which every corner reads wherever its bin's draw starts
+/// ([`StreamLayout::slot_0_constant`]; the chunk pulls the vertex by its index).
 pub const CORNERS: &str = "clusters.corners";
 /// The template's instance record of a cluster draw: one, which the chunks do not read.
 pub const INSTANCE: &str = "clusters.instance";
@@ -565,12 +566,6 @@ impl ClustersEarly {
         // the layout's whatever the frame's views
         let counted = BufferDecl::array(4, (COUNTED_MARKS + marks_words(groups)) as u64)
             .usage(buffer_usage::INDIRECT);
-        // every bin's draws start in the one buffer: at the widest layout one of them reads it by
-        let layout = corner_layout(p.bins().iter().any(|bin| bin.coloured));
-        let corner_bytes = u64::from(mesh_vertex_layout::stride(layout).unwrap_or(0));
-        let corners = BufferDecl::new(bins * u64::from(DRAW_VERTICES) * corner_bytes)
-            .usage(buffer_usage::VERTEX)
-            .persistent();
         let list = u64::from(LIST_HEADER_WORDS)
             + views * u64::from(plan::ROOM_VISIBLE) * VISIBLE_WORDS as u64;
         // every use a frame makes of it, so it stays the buffer it was
@@ -598,7 +593,7 @@ impl ClustersEarly {
             .create_buffer(BINS, words(bins * BIN_WORDS as u64))
             .create_buffer(LIST, words(list))
             .create_buffer(ARGS, args)
-            .create_buffer(CORNERS, corners)
+            .create_buffer(CORNERS, streams::one_vertex())
             .create_buffer(INSTANCE, BufferDecl::new(INSTANCE_BYTES).persistent());
         for name in UPLOADS {
             pass.upload(name);
@@ -922,7 +917,7 @@ impl Kind for ClustersEarly {
         let Some(slot) = self.plan.slot_of(plan.view as u32) else {
             return;
         };
-        // no page was ever in: no cluster has a vertex to pull
+        // no page is in: no cluster has a vertex to pull
         let Some(pool) = self.store.pool() else {
             return;
         };
@@ -1019,6 +1014,10 @@ impl Kind for ClustersEarly {
             // a material's vertex code runs for the varyings it writes, shown the cluster's instance's matrix, and
             // moves nothing, in a view and in a shadow alike (ruling R132 as amended)
             .around_vertex_code(kernels::SLOT_FRAME)
+    }
+
+    fn stream_layout(&self, _streams: u16) -> StreamLayout {
+        StreamLayout::ONE_VERTEX
     }
 
     fn data_layout(&self) -> DataLayout {

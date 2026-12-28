@@ -4,7 +4,7 @@
 //! kind, by which a pipeline takes the chunks and the data layout stated here. No pass, no pipeline keys.
 
 use super::crowds::tier_hooks;
-use super::{key, DataLayout, Hooks, Kind};
+use super::{key, DataLayout, Hooks, Kind, StreamLayout};
 use crate::crowds::kernels;
 
 /// The crowds' vertex-animated tier.
@@ -17,6 +17,10 @@ impl Kind for CrowdAnimated {
 
     fn hooks(&self) -> Hooks {
         tier_hooks(kernels::ANIMATED_VERTEX, kernels::ANIMATED_CASTER)
+    }
+
+    fn stream_layout(&self, _streams: u16) -> StreamLayout {
+        StreamLayout::ONE_VERTEX
     }
 
     /// The draw list, the frame's records, the bake.

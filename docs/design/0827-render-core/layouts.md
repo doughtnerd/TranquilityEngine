@@ -3028,8 +3028,10 @@ uncovered.
 - **Vertex colours** (K13). A bin is coloured when its material multiplies by them (`surface_flags::VERTEX_COLOR`) and
   one of its instances is of a mesh that has them, in its layout or in a stream: its draws have the template's
   `VERTEX_COLOR` and pull the block's colour (`STREAM_COLOR`, four unorm8, linear), white for a block with none.
-  `clusters.corners`, the zeros a bin's draws take their vertices from, is 32 bytes a corner, and 48 (the layout with a
-  colour) in a frame with a coloured bin.
+- **The corners** (K26). `clusters.corners`, the zeros a bin's draws take their vertices from, is one vertex of 48
+  bytes (the layout with a colour) whatever the bins: the kind's `StreamLayout::slot_0_constant` gives slot 0 a stride
+  of 0 in its pipelines, so every corner reads it wherever a bin's draw starts. `crowds.corners` is the same. At a
+  vertex a corner a bin the buffer passed WebGPU's default `maxBufferSize` (256 MiB) at 14 564 bins.
 - A view's block has `VIEW_PYRAMID_TOP` at word 105: the pyramid's coarsest texel for the view. A cull tests
   only when that texel is not 0 (a pyramid never written is zeros, and depth 0 would hide everything).
 - An early cull tests only when the frame before declared a cull with the same pyramid places, and its kernels

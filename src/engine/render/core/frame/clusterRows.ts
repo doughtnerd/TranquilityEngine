@@ -13,9 +13,10 @@
  * core through a {@link ClusterBytes} port: {@link CoreClusterBytes}, the core's `cluster_records` and
  * `cluster_page` exports, unless the module is made with another. The token the core answers for a model's records
  * is the model row's `data` (revision 11's reserved column). A page the port took is flagged resident. A page it did
- * not take is one of two things ({@link ClusterBytes.page}): *not now* (the core keeps a bounded number of bytes
- * between two frames), handed again the next frame; or *no room* (its pool is full), after which no page that large
- * is handed again, copied over to be refused, until a page has left the pool.
+ * not take is one of three things ({@link ClusterBytes.page}): *not now* (the core keeps a bounded number of bytes
+ * between two frames), handed again the next frame; *no memory* in the module to take it with, which is "not now" said
+ * once; or *no room* (its pool is full), after which no page that large is handed again, copied over to be refused,
+ * until a page has left the pool or every page is handed again.
  *
  * **The pool's limit** is the device's: the port says it at the first frame and whenever the core's device is
  * replaced ({@link ClusterBytes.limit}; the core's own port sets the core's limit from the device's largest storage
@@ -42,13 +43,16 @@
  *   reads travel at once at most). A page that lands is handed to the port when the budget has room for it, or once
  *   room is made.
  * - *Room is made* by taking out the page drawn longest ago, the finest first among equals: never a root, a page a
- *   resident or travelling page depends on, a page the latest marks drew, or one placed in the last {@link GRACE}
- *   frames (its `drawn` is not of a frame it was in yet). With no such page the wanted page is not placed (the mesh
- *   draws its coarser clusters there: never a hole) and a warning says so once a budget. Room is made the same way
- *   where the pool, not the budget, has none: for a page a view wanted and for a root (a mesh whose root finds none
- *   draws plain, said once), never for a page of the first fill that no view asked for.
- * - *"No page may go" is remembered* until a page comes in, leaves or travels, the marks step, or the grace of a page
- *   that only its grace kept in ends: a frame over its budget with nothing to take out looks at no page row.
+ *   resident or travelling page depends on, a page the wanted page itself depends on, a page the latest marks drew, or
+ *   one placed in the last {@link GRACE} frames (its `drawn` is not of a frame it was in yet). Where all that may go is
+ *   too little for the wanted page, nothing goes, it is neither read nor placed (the mesh draws its coarser clusters
+ *   there: never a hole) and a warning says so once a budget. Room is made the same way where the pool, not the budget,
+ *   has none: for a page a view wanted and for a root (a mesh whose root finds none draws plain, said once), never for
+ *   a page of the first fill that no view asked for. (Only there may pages go in vain: a pool whose free bytes are
+ *   enough but lie apart is found out by handing the page again after each.)
+ * - *What may go is remembered* (that no page may, and how many bytes may in all) until a page comes in, leaves or
+ *   travels, the marks step, or the grace of a page that only its grace kept in ends: a frame over its budget with
+ *   nothing to take out looks at no page row, nor does a second page that finds no room under the same marks.
  * - *A read that fails* leaves its page out until every page is handed again.
  * - *A mesh whose roots can never all be in* (the read of one failed, or together they are more than the pool's limit)
  *   is given up once, by its name: it draws plain, its roots that are in leave the pool, and nothing of it is handed,
@@ -85,9 +89,12 @@ export interface ClusterState {
   wanted: number;
 }
 
-/** What a port answers of a page handed ({@link ClusterBytes.page}): not now, taken, or no room until a page leaves. */
-export const PAGE_LATER = 0, PAGE_TAKEN = 1, PAGE_FULL = 2;
-export type PageAnswer = typeof PAGE_LATER | typeof PAGE_TAKEN | typeof PAGE_FULL;
+/**
+ * What a port answers of a page handed ({@link ClusterBytes.page}): not now, taken, no room until a page leaves, or no
+ * memory to hand it over with, which a page that leaves gives none back of.
+ */
+export const PAGE_LATER = 0, PAGE_TAKEN = 1, PAGE_FULL = 2, PAGE_NO_MEMORY = 3;
+export type PageAnswer = typeof PAGE_LATER | typeof PAGE_TAKEN | typeof PAGE_FULL | typeof PAGE_NO_MEMORY;
 
 /** How a model's records and a page's bytes reach the core. */
 export interface ClusterBytes {
@@ -101,8 +108,9 @@ export interface ClusterBytes {
   /**
    * Hands the core page `index` of model row `model`: `bytes`, as the model pipeline built the page. {@link PAGE_TAKEN}
    * when it is in; {@link PAGE_LATER} when the core takes no more bytes before its next frame (the page is handed
-   * again after it); {@link PAGE_FULL} when its pool has no room for a page this size (or the module no memory): no
-   * page this large is handed again until one has left.
+   * again after it); {@link PAGE_FULL} when its pool has no room for a page this size: no page this large is handed
+   * again until one has left; {@link PAGE_NO_MEMORY} when the module has no memory to take its bytes with: said once,
+   * then as "not now".
    */
   page(model: number, index: number, bytes: Uint8Array): PageAnswer;
   /**
@@ -129,6 +137,9 @@ export interface ClusterBytes {
 /** Why a core in a worker draws no cluster. */
 export const WORKER_REFUSAL = "cluster bytes: a core frame drawn in a worker takes no cluster model's records or pages yet (task W12b carries them in the frame's packet)";
 
+/** What is said once when the module has no memory for a page's bytes. */
+const NO_MEMORY = "the render core's module has no memory to take a cluster page with: the page is handed again each frame, and its mesh draws its coarser clusters, or as a plain mesh, until it is in";
+
 /** Page reads travelling at once, at most (`render/clusters/streaming.ts`' default). */
 export const FETCHES = 16;
 
@@ -150,8 +161,8 @@ const BINS_A_FRAME = 4096;
 const REFUSAL_BYTES = 256;
 /** `cluster_state`'s words (`render-wasm/src/exports/clusters.rs`): the ones read here, and how many are asked for. */
 const STATE_LOST = 0, STATE_MARKS = 6, STATE_WANTED = 8, STATE_REFUSAL = 10, STATE_WORDS = 11;
-/** `store::Refusal::StagingFull` (`render-core/src/clusters/store.rs`): the state's last word says a refusal plus 1. */
-const REFUSAL_STAGING_FULL = 7;
+/** `store::Refusal::NoMemory` and `StagingFull` (`render-core/src/clusters/store.rs`): the state's last word says a refusal plus 1. */
+const REFUSAL_NO_MEMORY = 4, REFUSAL_STAGING_FULL = 7;
 /**
  * The pool's limit on a device that names no limit (`store::POOL_BYTES_MOST`: `maxStorageBufferBindingSize`'s default
  * in WebGPU, 128 MiB), and the most the core takes (`store::POOL_BYTES_EVER`: a cluster's index bytes are addressed by
@@ -184,11 +195,12 @@ export class CoreClusterBytes implements ClusterBytes {
     const call = this.calls().cluster_page;
     if (call === undefined) return PAGE_FULL;
     const at = this.staged(bytes);
-    // (no room in the module's memory to copy the page to: as a pool with none)
-    if (at === 0) return PAGE_FULL;
+    // (no room in the module's memory to copy the page to)
+    if (at === 0) return PAGE_NO_MEMORY;
     if (call(model, index, at, bytes.byteLength) >>> 0 === 1) return PAGE_TAKEN;
     // the store's last refusal is this one: only bytes waiting for the core's frame are a "not now"
-    return this.word(STATE_REFUSAL) === REFUSAL_STAGING_FULL + 1 ? PAGE_LATER : PAGE_FULL;
+    const refusal = this.word(STATE_REFUSAL) - 1;
+    return refusal === REFUSAL_STAGING_FULL ? PAGE_LATER : refusal === REFUSAL_NO_MEMORY ? PAGE_NO_MEMORY : PAGE_FULL;
   }
 
   limit(): number {
@@ -301,6 +313,8 @@ interface Held {
   readonly holders: Uint32Array;
   /** By page index: the {@link ClusterRows.write} it was placed in. */
   readonly placed: Uint32Array;
+  /** By page index: whether it may go once those that depend on it have ({@link ClusterRows.countFree}: 1, else 0). */
+  readonly mayGo: Uint8Array;
 }
 
 /** See the file's header. One per core host. */
@@ -358,6 +372,11 @@ export class ClusterRows {
   private noVictimMarks = -1;
   /** The {@link write} from which a page that only its grace keeps in may go. */
   private noVictimUntil = 0;
+  /** What {@link countFree} last counted, and what it stands by, as `noVictim*`. */
+  private freeBytes = 0;
+  private freeMoves = -1;
+  private freeMarks = -1;
+  private freeUntil = 0;
   /** The core's marks the wanted pages were last asked for from. */
   private marks = 0;
   private readonly state: ClusterState = { lost: 0, marks: 0, wanted: 0 };
@@ -430,6 +449,7 @@ export class ClusterRows {
       state: new Uint8Array(count),
       holders: new Uint32Array(count),
       placed: new Uint32Array(count),
+      mayGo: new Uint8Array(count),
     };
     this.held.set(mesh, made);
     this.all.push(made);
@@ -592,6 +612,9 @@ export class ClusterRows {
       held.fill = true;
       this.waiting.add(mesh);
     }
+    // what the pool refused was another's to refuse: a page that large is offered to this one (with nothing in, no
+    // page leaves to say so)
+    this.refusedBytes = Infinity;
     this.versionNow++;
     this.changes++;
   }
@@ -669,7 +692,7 @@ export class ClusterRows {
         if (answer !== PAGE_TAKEN) return;
       } else {
         // (not read to be refused: the pool has no room for a page its size and nothing may go)
-        if (pages.byteLength[i]! >= this.refusedBytes && !this.pickVictim()) return this.rootless();
+        if (this.hopeless(held, i)) return this.rootless();
         if (source === undefined || !this.read(held, i, source)) return;
       }
     }
@@ -730,13 +753,13 @@ export class ClusterRows {
       for (let k = pages.dependencyStart[i]!; k < pages.dependencyStart[i + 1]!; k++) this.want(held, pages.dependencies[k]!);
       return;
     }
-    const size = pages.byteLength[i]!;
     if (mesh.pageBytes !== null) {
-      if (!this.room(size)) this.full(this.clamped);
+      if (!this.room(held, i)) this.full(this.clamped);
       else if (this.placeEvicting(held, i, null) === PAGE_FULL) this.full(true);
     } else if (mesh.pageSource !== undefined) {
-      // (not read to be refused: the pool has no room for a page its size and nothing may go)
-      if (size >= this.refusedBytes && !this.pickVictim()) this.full(true);
+      // (not read to find no room: neither within the budget nor in the pool)
+      if (!this.enough(held, i, this.budget)) this.full(this.clamped);
+      else if (this.hopeless(held, i)) this.full(true);
       else this.read(held, i, mesh.pageSource);
     }
   }
@@ -773,7 +796,7 @@ export class ClusterRows {
         this.abandon(held, i, FAILED);
         this.warn(`${held.called}'s page could not be read: it draws its coarser clusters there`);
       } else if (!this.dependenciesIn(held, i)) this.abandon(held, i, ABSENT);
-      else if (!root && !this.room(mesh.pages.byteLength[i]!)) {
+      else if (!root && !this.room(held, i)) {
         this.abandon(held, i, ABSENT);
         this.full(this.clamped);
       } else {
@@ -797,7 +820,8 @@ export class ClusterRows {
   /**
    * Hands the port page `i` (`bytes`; null: from the mesh's memory) and counts it in when it is taken. Not taken:
    * nothing changes, but that a page the pool had no room for ({@link PAGE_FULL}) is remembered by its size, and no
-   * page that large is handed (copied over to be refused) until a page has left.
+   * page that large is handed (copied over to be refused) until a page has left. A module with no memory for its bytes
+   * is no full pool: the answer is then {@link PAGE_LATER}, and it is said once.
    */
   private place(held: Held, i: number, bytes: Uint8Array | null): PageAnswer {
     const mesh = held.mesh, size = mesh.pages.byteLength[i]!;
@@ -805,7 +829,9 @@ export class ClusterRows {
     const answer = this.bytes.page(held.model, i, bytes ?? this.inMemory(mesh, i));
     if (answer !== PAGE_TAKEN) {
       if (answer === PAGE_FULL) this.refusedBytes = size;
-      return answer;
+      if (answer !== PAGE_NO_MEMORY) return answer;
+      this.warn(NO_MEMORY);
+      return PAGE_LATER;
     }
     if (held.state[i] !== LOADING) this.hold(held, i, 1);
     held.state[i] = RESIDENT;
@@ -826,7 +852,7 @@ export class ClusterRows {
   private placeEvicting(held: Held, i: number, bytes: Uint8Array | null): PageAnswer {
     let answer = this.place(held, i, bytes);
     // (asked before anything is held for it: "nothing may go" stands from frame to frame, and costs no look at a row)
-    if (answer !== PAGE_FULL || !this.pickVictim()) return answer;
+    if (answer !== PAGE_FULL || this.hopeless(held, i)) return answer;
     // (a travelling page holds what it depends on already)
     const travelling = held.state[i] === LOADING;
     if (!travelling) this.hold(held, i, 1);
@@ -858,13 +884,82 @@ export class ClusterRows {
     if (pages.level[i] === held.mesh.levels - 1) this.pinnedBytes += bytes;
   }
 
-  /** Takes pages out until `bytes` more fit the budget. False when not enough can go. */
-  private room(bytes: number): boolean {
-    while (this.residentBytes + bytes > this.budget) {
-      if (!this.pickVictim()) return false;
-      this.take(this.victim!, this.victimPage);
+  /**
+   * Takes pages out until page `i`, which is out or travels, fits the budget: never one it depends on, and none at all
+   * when all that may go is too little ({@link enough}). False when it does not fit.
+   */
+  private room(held: Held, i: number): boolean {
+    const most = this.budget - held.mesh.pages.byteLength[i]!;
+    if (this.residentBytes <= most) return true;
+    if (!this.enough(held, i, this.budget)) return false;
+    // (a travelling page holds what it depends on already)
+    const travelling = held.state[i] === LOADING;
+    if (!travelling) this.hold(held, i, 1);
+    while (this.residentBytes > most && this.pickVictim()) this.take(this.victim!, this.victimPage);
+    if (!travelling) this.hold(held, i, -1);
+    return this.residentBytes <= most;
+  }
+
+  /** Whether page `i` fits within `limit` bytes of pages once every page that may go for it has gone. Takes nothing out. */
+  private enough(held: Held, i: number, limit: number): boolean {
+    const over = this.residentBytes + held.mesh.pages.byteLength[i]! - limit;
+    if (over <= 0) return true;
+    const all = this.countFree();
+    if (all < over) return false;
+    const kept = this.freeUnder(held, i, 1, 2);
+    this.freeUnder(held, i, 2, 1);
+    return all - kept >= over;
+  }
+
+  /** Whether the pool refused a page of page `i`'s size or less since one left it, and all that may go is too little for it: it is neither handed nor read. */
+  private hopeless(held: Held, i: number): boolean {
+    return held.mesh.pages.byteLength[i]! >= this.refusedBytes && (!this.pickVictim() || !this.enough(held, i, this.poolLimit));
+  }
+
+  /**
+   * The bytes of every page that {@link pickVictim} would take out were it asked until it had none ({@link Held.mayGo}
+   * says which). One look at the page rows, remembered as "no page may go" is: until a page moves, the marks step, or
+   * a page's grace ends.
+   */
+  private countFree(): number {
+    const marks = this.marks, frames = this.frames, all = this.all;
+    if (this.freeMoves === this.moves && this.freeMarks === marks && frames < this.freeUntil) return this.freeBytes;
+    const drawn = this.host.table(CLUSTER_PAGE).drawn;
+    let soonest = Infinity, bytes = 0;
+    for (let h = 0; h < all.length; h++) {
+      const held = all[h]!, level = held.mesh.pages.level, top = held.mesh.levels - 1, handles = held.pages;
+      for (let i = 0; i < handles.length; i++) {
+        held.mayGo[i] = 0;
+        if (held.state[i] !== RESIDENT || level[i] === top || drawn[handles[i]! & HANDLE_INDEX_MASK]! >= marks) continue;
+        const until = held.placed[i]! + GRACE + 1;
+        if (frames >= until) held.mayGo[i] = 1;
+        else soonest = Math.min(soonest, until);
+      }
     }
-    return true;
+    for (let h = 0; h < all.length; h++) {
+      const held = all[h]!, sizes = held.mesh.pages.byteLength;
+      // what a page that stays (or is on its way) depends on stays
+      for (let i = 0; i < held.mayGo.length; i++) if (held.mayGo[i] === 0 && (held.state[i] === RESIDENT || held.state[i] === LOADING)) this.freeUnder(held, i, 1, 0);
+      for (let i = 0; i < held.mayGo.length; i++) if (held.mayGo[i] !== 0) bytes += sizes[i]!;
+    }
+    this.freeMoves = this.moves;
+    this.freeMarks = marks;
+    this.freeUntil = soonest;
+    return (this.freeBytes = bytes);
+  }
+
+  /** Marks `to` each page under page `i` (its dependencies, and theirs) that {@link Held.mayGo} marks `from`. Their bytes. */
+  private freeUnder(held: Held, i: number, from: number, to: number): number {
+    const p = held.mesh.pages;
+    let bytes = 0;
+    for (let k = p.dependencyStart[i]!; k < p.dependencyStart[i + 1]!; k++) {
+      const on = p.dependencies[k]!;
+      // (one with another mark was met already, or stays, and so does all under it)
+      if (held.mayGo[on] !== from) continue;
+      held.mayGo[on] = to;
+      bytes += p.byteLength[on]! + this.freeUnder(held, on, from, to);
+    }
+    return bytes;
   }
 
   /**

@@ -840,6 +840,10 @@ pub struct StreamLayout {
     pub stride: u32,
     pub attributes: [VertexAttribute; 4],
     pub count: u8,
+    /// Slot 0 is one vertex that every corner reads (a stride of 0 in the pipeline), wherever a draw starts: of a
+    /// kind whose chunk makes its vertices from the vertex index, and whose buffer at slot 0 only fills the
+    /// template's inputs. The buffer is [`streams::one_vertex`]'s, whatever the kind draws.
+    pub slot_0_constant: bool,
 }
 
 impl StreamLayout {
@@ -852,6 +856,13 @@ impl StreamLayout {
             offset: 0,
         }; 4],
         count: 0,
+        slot_0_constant: false,
+    };
+
+    /// No stream, and slot 0 the one vertex every corner reads ([`Self::slot_0_constant`]).
+    pub const ONE_VERTEX: StreamLayout = StreamLayout {
+        slot_0_constant: true,
+        ..StreamLayout::NONE
     };
 
     /// The attributes.
@@ -946,7 +957,8 @@ pub trait Kind {
         false
     }
 
-    /// The vertex buffer of the kind's own stream, for a draw with the stream mask `streams`.
+    /// The vertex buffer of the kind's own stream, for a draw with the stream mask `streams`, and whether slot 0 is
+    /// one vertex for every corner ([`StreamLayout::slot_0_constant`]).
     fn stream_layout(&self, _streams: u16) -> StreamLayout {
         StreamLayout::NONE
     }

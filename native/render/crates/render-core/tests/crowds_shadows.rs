@@ -96,6 +96,13 @@ fn a_casting_crowd_is_drawn_over_the_kept_still_casters_every_frame() {
             // one cull dispatch a shadow row in one pass (R112)
             assert_eq!(computes(&log, CULL).len(), 1);
             assert_ne!(shown(&mut world, &log, SPOT), 0, "tier {tier} casts");
+            // a caster's corners are the one zero vertex too (finding K26)
+            for label in [CASCADE, SPOT, POINT] {
+                for draw in indirect(&log, label) {
+                    let strides = &world.scene.device.inner.pipeline(draw.pipeline).unwrap().vertex_strides;
+                    assert_eq!(strides[0], 0, "{label}, tier {tier}");
+                }
+            }
         }
         let log = world.next(&mut kinds, builtin);
         assert_ne!(shown(&mut world, &log, CASCADE), 0, "tier {tier} casts");

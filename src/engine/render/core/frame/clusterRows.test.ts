@@ -220,6 +220,15 @@ function mark(port: Port, mesh: ClusterMesh, frame: number, wanted: number[], dr
   port.wanted = wanted.length;
 }
 
+/** The page row of `mesh`'s page `index`. */
+function pageRow(mesh: ClusterMesh, index: number): number {
+  const p = host!.table(CLUSTER_PAGE), model = rows.modelOf(mesh);
+  for (let at = 1; at < p.flags.length; at++) {
+    if ((p.flags[at]! & CLUSTER_PAGE_FLAGS.LIVE) !== 0 && p.model[at] === model && p.index[at] === index) return at;
+  }
+  throw new Error(`the mesh has no page ${index}`);
+}
+
 /** Whether each page of the model is flagged resident, by page index. */
 function resident(model: number): boolean[] {
   const p = host!.table(CLUSTER_PAGE), found: boolean[] = [];
@@ -784,6 +793,190 @@ describe("cluster rows: the core's pool (K3)", () => {
   });
 });
 
+describe("cluster rows: a page is never placed without its dependencies (K21)", () => {
+  /**
+   * Two regions, A and B, each {@link PAGE} bytes a page: page 0 is the root (a cluster a region), pages 1 and 2 the
+   * level below (A's and B's), page 3 the finest, both regions'. It depends on both pages it was made from.
+   */
+  function joined(): ClusterMesh {
+    const m = tall();
+    const pages = { ...m.pages, level: Uint8Array.of(2, 1, 1, 0), dependencyStart: Uint32Array.of(0, 0, 1, 2, 4), dependencies: Uint32Array.of(0, 0, 1, 2) };
+    return { ...m, pages } as ClusterMesh;
+  }
+  /** Each cluster of {@link joined}: its page, its region, and the page of the group that refines it (-1: none). */
+  const CLUSTERS: [page: number, region: string, finer: number][] = [
+    [0, "A", 1],
+    [0, "B", 2],
+    [1, "A", 3],
+    [2, "B", 3],
+    [3, "A", -1],
+    [3, "B", -1],
+  ];
+  /**
+   * What a cut draws with every error seen (the kernels' rule: a cluster of a page that is in is drawn unless the
+   * group that refines it is in): the regions, one entry a cluster drawn. Each region once is the surface; twice, two
+   * surfaces drawn over each other.
+   */
+  const cut = (inCore: boolean[]): string[] => CLUSTERS.filter(([page, , finer]) => inCore[page] && !(finer >= 0 && inCore[finer])).map(([, region]) => region);
+
+  it("keeps the pages a wanted page depends on when room is made for it", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const port = taking();
+    await makeHost(port);
+    budget = 3 * PAGE;
+    const m = joined();
+    rows.acquire(m);
+    frame(12);
+    expect(port.pages).toEqual([0, 1, 2]);
+    // a view near A wants page 3 and draws nothing of B: page 2 is undrawn, held by no page and past its grace, the
+    // one page that may go, and page 3 depends on it
+    mark(port, m, 20, [3], [0, 1]);
+    frame();
+    const inCore = resident(rows.modelOf(m));
+    expect(cut(inCore).sort()).toEqual(["A", "B"]);
+    expect(inCore).toEqual([true, true, true, false]);
+    expect(port.evicted).toEqual([]);
+
+    // with another page that may go, that one goes, whatever was drawn longer ago
+    budget = 4 * PAGE;
+    const other = mesh(true);
+    other.pages.byteOffset.set([0, 0]);
+    other.pages.byteLength.set([0, PAGE]);
+    rows.acquire(other);
+    frame(12);
+    expect(port.pages).toEqual([0, 1, 2, 0, 1]);
+    // (drawn later than page 2 ever was: by its frame alone page 2 would go first)
+    host!.table(CLUSTER_PAGE).drawn[pageRow(other, 1)] = 30;
+    mark(port, m, 40, [3], [0, 1]);
+    frame();
+    expect(port.evicted).toEqual([1]);
+    expect(resident(rows.modelOf(other))).toEqual([true, false]);
+    expect(resident(rows.modelOf(m))).toEqual([true, true, true, true]);
+    expect(cut(resident(rows.modelOf(m))).sort()).toEqual(["A", "B"]);
+  });
+});
+
+describe("cluster rows: what goes for a page that does not fit (K23)", () => {
+  /** {@link mesh} with a finer page of `size` bytes. */
+  function large(size: number, from?: Source): ClusterMesh {
+    const m = mesh(from === undefined);
+    m.pages.byteOffset.set([0, PAGE]);
+    m.pages.byteLength.set([PAGE, size]);
+    return (from === undefined ? { ...m, pageBytes: new Uint8Array(PAGE + size) } : { ...m, pageSource: from }) as ClusterMesh;
+  }
+
+  it("takes nothing out for a page that all that may go leaves too little room for", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const port = taking();
+    await makeHost(port);
+    budget = 5 * PAGE;
+    const cache = tall(), m = large(4 * PAGE);
+    rows.acquire(cache);
+    frame();
+    rows.acquire(m);
+    frame(12);
+    expect(port.pages).toEqual([0, 1, 2, 3, 0]);
+    // the camera turned to the other mesh: pages 1, 2 and 3 of the first may go, three pages where four are wanted
+    for (let n = 20; n < 24; n++) {
+      mark(port, m, n, [1], [0]);
+      frame();
+    }
+    expect(port.evicted).toEqual([]);
+    expect(port.asked).toBe(5);
+    expect(resident(rows.modelOf(cache))).toEqual([true, true, true, true]);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0]![0])).toMatch(/within the quality tier's clusterMemory/);
+    // a budget they do leave room in: all three go (the finest first), and the page is in
+    budget = 6 * PAGE;
+    mark(port, m, 30, [1], [0]);
+    frame();
+    expect(port.evicted).toEqual([2, 3, 1]);
+    expect(resident(rows.modelOf(m))).toEqual([true, true]);
+  });
+
+  it("reads no page that would find no room once it landed", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const port = taking();
+    await makeHost(port);
+    budget = 5 * PAGE;
+    const from = source(), m = large(4 * PAGE, from), cache = tall();
+    rows.acquire(cache);
+    rows.acquire(m);
+    frame();
+    from.reads[0]!.land(new Uint8Array(PAGE));
+    frame(12);
+    for (let n = 20; n < 24; n++) {
+      mark(port, m, n, [1], [0]);
+      frame();
+      from.reads[from.reads.length - 1]!.land(new Uint8Array(4 * PAGE));
+      frame();
+    }
+    expect(from.reads.map((read) => read.page)).toEqual([0]);
+    expect(port.evicted).toEqual([]);
+  });
+
+  it("takes nothing out for a root that all that may go leaves too little room for in the pool", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const port = taking();
+    port.limitBytes = port.room = 5 * PAGE;
+    await makeHost(port);
+    const cache = tall();
+    rows.acquire(cache);
+    frame(12);
+    // pages 2 and 3 may go; the root is three pages, and one page is free
+    mark(port, cache, 20, [], [0, 1]);
+    frame();
+    const m = mesh(true);
+    m.pages.byteLength.set([4 * PAGE, 0]);
+    rows.acquire({ ...m, pageBytes: new Uint8Array(4 * PAGE) } as ClusterMesh);
+    frame(4);
+    expect(port.evicted).toEqual([]);
+    expect(resident(rows.modelOf(cache))).toEqual([true, true, true, true]);
+  });
+});
+
+describe("cluster rows: a refusal that is not the pool's (K25)", () => {
+  it("hands a page again to a replaced device's pool, whatever the last one refused", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const port = taking();
+    port.room = 0;
+    await makeHost(port);
+    const m = tall();
+    rows.acquire(m);
+    frame(3);
+    expect(port.asked).toBe(1);
+    // nothing was in, so nothing leaves with the device
+    port.room = Infinity;
+    host!.attachNullDevice();
+    frame();
+    expect(rows.drawn(m)).toBe(true);
+    expect(port.pages).toEqual([0, 1, 2, 3]);
+  });
+
+  it("does not take a module with no memory for a page for a full pool: the page is handed again, and it is said once", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await makeHost();
+    const m = await builtMesh();
+    const buffers = coreBuffers(host!);
+    if (!(buffers instanceof HostBuffers)) throw new Error("the host's buffers are not the module's");
+    const staged = buffers.staged.bind(buffers), least = Math.min(...m.pages.byteLength);
+    // (the records' block is the one larger than any page)
+    const records = clusterRecordsWords(m) * 4, sizes = new Set(m.pages.byteLength);
+    expect(sizes.has(records)).toBe(false);
+    const none = vi.spyOn(buffers, "staged").mockImplementation((bytes) => (bytes.byteLength >= least && sizes.has(bytes.byteLength) ? 0 : staged(bytes)));
+    rows.acquire(m);
+    frame(3);
+    expect(rows.drawn(m)).toBe(false);
+    none.mockRestore();
+    // memory came back: no page left the pool, and none has to
+    frame();
+    expect(rows.drawn(m)).toBe(true);
+    const said = warn.mock.calls.map((call) => String(call[0]));
+    expect(said).toHaveLength(1);
+    expect(said[0]).toMatch(/no memory/);
+  });
+});
+
 describe("cluster rows: a root that can never be placed (K17)", () => {
   /** {@link tall}'s four pages as two levels: pages 0 and 1 the roots, pages 2 and 3 the finest, one on each. */
   function twoRoots(from?: Source): ClusterMesh {
@@ -1048,6 +1241,36 @@ describe("cluster rows over the core's own port", () => {
     const asked = limit.mock.calls.length;
     frame(5);
     expect(limit.mock.calls.length).toBe(asked);
+  });
+
+  it("makes the pool anew within the limit of a device that allows less than the one before (K22)", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    await makeHost();
+    const MIB = 1024 * 1024, m = await builtMesh(), count = m.pages.count, size = Math.ceil((40 * MIB) / count / 4) * 4;
+    const big = {
+      ...m,
+      pages: { ...m.pages, byteOffset: Uint32Array.from({ length: count }, (_, i) => i * size), byteLength: new Uint32Array(count).fill(size) },
+      pageBytes: new Uint8Array(count * size),
+    } as ClusterMesh;
+    rows.acquire(big);
+    const drawn = (): void => {
+      frame();
+      expect(host!.executeFrame(0)).toBe(STATUS_OK);
+    };
+    for (let i = 0; i < 4; i++) drawn();
+    expect(state()[1]).toBe(count);
+    expect(state()[3]).toBeGreaterThanOrEqual(40 * MIB);
+    // the replacement's largest binding is 16 MiB (the null device names no limit: the host's answer is doubled)
+    const limits: Record<string, number> = { maxStorageBufferBindingSize: 16 * MIB, maxBufferSize: 256 * MIB };
+    vi.spyOn(host!, "deviceLimit").mockImplementation((name) => limits[name] ?? 0);
+    host!.attachNullDevice();
+    for (let i = 0; i < 4; i++) {
+      drawn();
+      expect(state()[3]).toBeLessThanOrEqual(16 * MIB);
+    }
+    // and the pages stream into it again, as many as it holds
+    expect(rows.drawn(big)).toBe(true);
+    expect(state()[1]).toBe(Math.floor((16 * MIB) / size));
   });
 
   it("says once when the tier's budget is more than the core's pool holds on its device (K3)", async () => {

@@ -77,6 +77,9 @@ fn a_crowd_draws_each_tier_with_one_indirect_draw_the_twins_culls_fill() {
         assert_eq!(world.bound(&draw.bind_groups, 2, 8), world.bound(groups, 0, 2), "its list");
         assert_eq!(world.bound(&draw.bind_groups, 2, 9), world.bound(groups, 0, 1), "the frame's records");
         assert!(draw.index_format.is_none());
+        // every corner is the one zero vertex, whatever the bins (finding K26)
+        assert_eq!(world.scene.device.inner.pipeline(draw.pipeline).unwrap().vertex_strides[0], 0);
+        assert_eq!(world.scene.device.inner.buffer(draw.vertex_buffers[0]).expect("the corners").size, 48);
         let at = (offset / 4) as usize;
         let [count, instances, first, first_instance] = args[at..at + 4] else { unreachable!() };
         assert_eq!(first_instance, 0);

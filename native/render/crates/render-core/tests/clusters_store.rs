@@ -236,6 +236,32 @@ fn a_page_with_no_model_no_room_or_too_many_bytes_waiting_is_refused_and_counted
     assert_eq!(store.pages_in(), 2, "a page handed again replaces itself");
 }
 
+/// Finding K22: the pool never shrank, so a device replaced by one with a smaller limit was declared the old one's
+/// pool, which it refuses each frame, though every page had been taken out.
+#[test]
+fn a_pool_with_no_page_in_starts_again_within_the_limit_it_has_now() {
+    let mut store = store(1);
+    store.records(1, &Model::two_levels(1).block(&PAGES)).expect("the model");
+    store.set_pool_limit(POOL_BYTES_FIRST * 8);
+    let large = vec![1u8; POOL_BYTES_FIRST as usize * 3];
+    store.page(1, 0, &large).expect("a pool of four times the first size");
+    store.page(1, 1, &page()).expect("the fine page");
+    assert_eq!(store.pool().expect("a pool").bytes, POOL_BYTES_FIRST * 4);
+
+    // the replacement allows the first size alone: the host takes every page out, then hands them again
+    store.set_pool_limit(POOL_BYTES_FIRST);
+    assert!(store.evict(1, 0));
+    assert_eq!(store.pool().expect("a page is in").bytes, POOL_BYTES_FIRST * 4, "the pages stay where they are");
+    assert!(store.evict(1, 1));
+    assert_eq!((store.pool(), store.pool_used()), (None, 0), "no page: no pool");
+    assert_eq!(store.page(1, 0, &large), Err(Refusal::PoolFull), "more than the limit");
+    store.page(1, 0, &page()).expect("the coarse page");
+    store.page(1, 1, &page()).expect("the fine page");
+    let pool = store.pool().expect("a pool");
+    assert_eq!((pool.bytes, pool.from), (POOL_BYTES_FIRST, None), "nothing to copy: no page was in");
+    assert_eq!(cluster(&store, 4)[CLUSTER_VERTEX], within(4)[0], "from the pool's start");
+}
+
 /// A page larger than the staging would be refused "until the next frame" at every frame there is (K17).
 #[test]
 fn a_page_larger_than_what_may_wait_is_taken_when_nothing_waits() {
