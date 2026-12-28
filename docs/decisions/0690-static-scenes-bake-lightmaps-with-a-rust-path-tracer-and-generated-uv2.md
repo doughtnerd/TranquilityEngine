@@ -208,8 +208,12 @@ loads its lightmaps, and the editor shows "Lighting is out of date".
     beside the matrices (thin batches and their per-pass sources).
   - *Warm-up (§7).* The warm key's field is `lightmapped: "flat" | "directional"`; the warm-up draws placeholder 1 × 1
     atlases (`WARM_LIGHTMAP_ATLASES`), since the variant depends only on whether there's a direction texture.
-  - *Reloading.* Any asset change under a `.lightmaps/` folder makes every World read its bake again;
-    `_reloadLightmaps()` does the same for the editor after a bake writes files no asset source reports.
+  - *Reloading.* A bake is read again as a whole set (`render/bakeWrites.ts`; changed while building, 2026-12-28,
+    when reading at every file's change drew new atlases under old rectangles): the editor's writers hold
+    `_beginBakeWrite` open around their writes, and the set is read in the first frame after its end; any other
+    change under a `.lightmaps/` folder is read once nothing was heard of the folder for 30 frames. Before:
+    any asset change under the folder made every World read its bake again, and `_reloadLightmaps()` did the same
+    after the editor's bake.
 
 **8. Editor and code.**
 - **Plugin `myco.lightmaps`:** the Lighting panel (settings, **Bake**, progress, cancel, Clear, out-of-date state,
@@ -245,7 +249,7 @@ loads its lightmaps, and the editor shows "Lighting is out of date".
     comes along the normal.
   - *Running.* `loadBakeCore()` on the page: native in Tauri, otherwise the wasm stepped tile by tile with yields (not a
     Worker). Progress shows atlas/volume, tiles, rays/s from finished atlases, elapsed time. Cancel writes nothing.
-  - *§7.* After a bake: `_reloadLightmaps()`, then `capture()` on each non-`baked` reflection probe. That runs at once, so
+  - *§7.* After a bake: the end of its write bracket (`_beginBakeWrite`; before 2026-12-28 `_reloadLightmaps()`), then `capture()` on each non-`baked` reflection probe. That runs at once, so
     a capture can come before the new atlases have loaded; the order when a game loads a scene isn't changed.
   - *Out of date.* The panel recomputes `sceneInputs(…).inputHash` on every project change (mesh version = file size).
 - **As built (debug views, 2026-12-07):**
