@@ -17,7 +17,6 @@ const ROOM: Room = Room {
 
 fn scene<'a>(model: &'a Model, instances: &'a [u32], bins: &'a [u32]) -> Scene<'a> {
     Scene {
-        models: &model.models,
         nodes: &model.nodes,
         groups: &model.groups,
         clusters: &model.clusters,

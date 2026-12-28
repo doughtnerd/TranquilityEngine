@@ -134,12 +134,31 @@ fn a_world_with_clusters_culls_before_the_geometry_pass_and_draws_each_bin_indir
     assert!(walk.dispatches[0].indirect.is_none());
     assert_eq!(cut.dispatches.len(), 1);
     let (cut_sizes, cut_at) = cut.dispatches[0].indirect.expect("the cut is sized by the walk");
-    assert_eq!(cut_sizes, bound(&world, walk, 8), "the sizes the walk wrote");
+    assert_eq!(cut_sizes, bound(&world, walk, 7), "the sizes the walk wrote");
     assert_eq!(cut_at, 0, "view 0's record");
     assert_eq!(bin.dispatches.len(), 2);
     assert_eq!(bin.dispatches[0].groups, [1, 1, 1], "the bins' starts");
-    let (scatter_sizes, _) = bin.dispatches[1].indirect.expect("the scatter is sized by the cut");
-    assert_eq!(scatter_sizes, bound(&world, cut, 9), "the sizes the cut wrote");
+    let (scatter_sizes, scatter_at) = bin.dispatches[1].indirect.expect("the scatter is sized by the cut");
+    assert_eq!(scatter_sizes, bound(&world, cut, 7), "what the cut counted: its sizes are in it");
+    assert_eq!(scatter_at, (COUNTED_SIZES * 4) as u64, "view 0's record, after the views' counters");
+    // the fold (the review's K1): the cut is sized from a buffer of its own, which the cut does not bind, and the
+    // scatter from the one the cut wrote, which the bins' kernel does not bind (a buffer a pass binds for writing
+    // cannot size a dispatch of that pass)
+    let binds_buffer = |pass: &ComputeRecord, buffer: BufferId| {
+        let group = pass.dispatches[0].bind_groups[0];
+        let entries = world.scene.device.inner.bind_group(group).expect("a bind group");
+        entries.iter().any(|entry| {
+            matches!(entry.resource, BindingResource::Buffer { buffer: bound, .. } if bound == buffer)
+        })
+    };
+    assert!(binds_buffer(walk, cut_sizes) && !binds_buffer(cut, cut_sizes));
+    assert!(binds_buffer(walk, scatter_sizes) && !binds_buffer(bin, scatter_sizes));
+    // the frame wrote every view's part of what is counted empty: zeros, then view 0's size of no workgroup
+    let counted = written(&writes, scatter_sizes);
+    assert_eq!(counted.len(), COUNTED_MARKS + marks_words(3), "the counters, the sizes, three groups' marks");
+    assert!(counted.iter().all(|&word| word == 0));
+    assert_eq!(written_at(&writes, scatter_sizes, scatter_at), [0, 1, 1, 0]);
+    assert_eq!(written(&writes, cut_sizes), [0, 1, 1, 0]);
     // the pipelines are the kernels' entry points
     let device = &world.scene.device.inner;
     let entry = |pass: &ComputeRecord, step: usize| {
@@ -176,12 +195,12 @@ fn a_world_with_clusters_culls_before_the_geometry_pass_and_draws_each_bin_indir
     assert_eq!(f32::from_bits(instances[INSTANCE_WORLD + 14]), clusters_frame_host::AT[2]);
     assert_ne!(instances[INSTANCE_FLAGS] & INSTANCE_OCCLUDABLE, 0);
     let shape = Model::two_levels(1);
-    // the model's record by its row, as the frame uploads it
-    let mut models = vec![0; (world.model + 1) * MODEL_WORDS];
-    models[world.model * MODEL_WORDS..].copy_from_slice(&shape.models[..MODEL_WORDS]);
-    let at_row = (world.model * MODEL_WORDS * 4) as u64;
-    let uploaded_model = written_at(&writes, bound(&world, walk, 2), at_row);
-    assert_eq!(uploaded_model, shape.models[..MODEL_WORDS]);
+    // the model's root is in its instance's record, as the store says it (no table of models is bound)
+    assert_eq!(instances[INSTANCE_ROOT], shape.models[MODEL_FIRST_NODE]);
+    assert_eq!(
+        store_of(&mut kinds).model(world.model, world.token).map(|held| held[MODEL_FIRST_NODE]),
+        Some(instances[INSTANCE_ROOT])
+    );
     // the model's nodes, groups and clusters are the store's, both pages in: what the fixture's model is with
     // every group resident
     let held = store_of(&mut kinds);
@@ -207,7 +226,6 @@ fn a_world_with_clusters_culls_before_the_geometry_pass_and_draws_each_bin_indir
     }
     let culled = twin::cull(
         &twin::Scene {
-            models: &models,
             nodes,
             groups,
             clusters,
@@ -309,8 +327,13 @@ fn the_late_phase_culls_after_the_pyramid_and_its_bins_are_drawn_in_the_geometry
     assert_eq!(bin.dispatches.len(), 2);
     let early_cut = computes(&log, CUT_LABEL)[0];
     let (scatter_sizes, _) = bin.dispatches[1].indirect.expect("the scatter is sized by the cuts");
-    assert_eq!(scatter_sizes, bound(&world, early_cut, 9));
-    assert_eq!(scatter_sizes, bound(&world, cut, 9), "both cuts raise the one record");
+    assert_eq!(scatter_sizes, bound(&world, early_cut, 7));
+    assert_eq!(scatter_sizes, bound(&world, cut, 7), "both cuts raise the one record");
+    assert_eq!(
+        bin.dispatches[1].indirect,
+        computes(&log, BIN_LABEL)[0].dispatches[1].indirect,
+        "the late scatter is sized where the early one was"
+    );
     let device = &world.scene.device.inner;
     let entry = |pass: &ComputeRecord, step: usize| {
         device
@@ -327,20 +350,20 @@ fn the_late_phase_culls_after_the_pyramid_and_its_bins_are_drawn_in_the_geometry
     // the late kernels read the frame's records, the early kernels' queues and this frame's pyramid
     let early_walk = computes(&log, WALK_LABEL)[0];
     let pyramid = computes(&log, PYRAMID_LABEL)[0];
-    for binding in 1..=8 {
+    for binding in 1..=7 {
         assert_eq!(bound(&world, walk, binding), bound(&world, early_walk, binding), "walk {binding}");
     }
-    for binding in 1..=9 {
+    for binding in 1..=7 {
         assert_eq!(bound(&world, cut, binding), bound(&world, early_cut, binding), "cut {binding}");
     }
     let texels = bound(&world, pyramid, 2);
-    assert_eq!(bound(&world, walk, 9), texels);
-    assert_eq!(bound(&world, cut, 10), texels);
+    assert_eq!(bound(&world, walk, 8), texels);
+    assert_eq!(bound(&world, cut, 8), texels);
     // the early kernels read the frame before's: a buffer the frame's pyramid is copied into whole, after
     // every pass that reads either
-    let before = bound(&world, early_walk, 9);
+    let before = bound(&world, early_walk, 8);
     assert_ne!(before, texels);
-    assert_eq!(bound(&world, early_cut, 10), before);
+    assert_eq!(bound(&world, early_cut, 8), before);
     let bytes = u64::from(pyramid_texels(640, 360)) * 4;
     let copies: Vec<_> = log.buffer_copies.iter().map(|record| record.copy).collect();
     assert_eq!(
@@ -371,10 +394,10 @@ fn the_late_phase_culls_after_the_pyramid_and_its_bins_are_drawn_in_the_geometry
     }
 
     // the late state: one buffer for both phases' kernels, written after the late kernels ran
-    let state = bound(&world, walk, 10);
-    assert_eq!(state, bound(&world, early_walk, 10));
-    assert_eq!(state, bound(&world, cut, 11));
-    assert_eq!(state, bound(&world, early_cut, 11));
+    let state = bound(&world, walk, 9);
+    assert_eq!(state, bound(&world, early_walk, 9));
+    assert_eq!(state, bound(&world, cut, 9));
+    assert_eq!(state, bound(&world, early_cut, 9));
     assert_eq!(written(&writes, state), [1, 0, 0, 0], "the three late kernels ran");
     assert_eq!(late(&kinds).frames_ran(), ran + 1);
     assert!(early(&kinds).early_tests());
@@ -603,8 +626,8 @@ fn the_records_and_pages_handed_in_are_written_where_the_kernels_and_the_draws_r
 
     // each table whole, in the buffer its kernels bind
     for (table, buffer) in [
-        (TABLE_NODES, bound(&world, walk, 3)),
-        (TABLE_GROUPS, bound(&world, walk, 4)),
+        (TABLE_NODES, bound(&world, walk, 2)),
+        (TABLE_GROUPS, bound(&world, walk, 3)),
         (TABLE_CLUSTERS, bound(&world, cut, 2)),
     ] {
         assert_eq!(written(&writes, buffer), store.words(table), "table {table}");
@@ -652,8 +675,7 @@ fn a_model_row_whose_data_is_not_the_store_s_token_is_hidden_and_counted() {
     let walk = computes(&log, WALK_LABEL)[0];
     let instances = written(&writes, bound(&world, walk, 1));
     assert_ne!(instances[INSTANCE_FLAGS] & INSTANCE_HIDDEN, 0, "the walk skips it");
-    let models = written(&writes, bound(&world, walk, 2));
-    assert!(models.iter().all(|&word| word == 0), "no model record: {models:?}");
+    assert_eq!(instances[INSTANCE_ROOT], NONE, "no model record: no root to walk from");
 
     world.data(world.token);
     let log = world.next(&mut kinds);
@@ -764,15 +786,15 @@ fn records_handed_in_before_any_instance_is_seen_wait_in_the_store_s_own_pass() 
     assert_eq!(store.pools_lost(), 0);
     let groups = le(store.words(TABLE_GROUPS));
     let (held, _) = holder(&writes, &groups).expect("the groups were written");
-    assert_eq!(bound(&world, computes(&log, WALK_LABEL)[0], 4), held);
+    assert_eq!(bound(&world, computes(&log, WALK_LABEL)[0], 3), held);
     assert!(binds(&world, indirect(&log, GEOMETRY)[0], pool));
 }
 
-/// The readbacks of `buffer` asked for in `log`.
-fn readbacks(log: &DrawLog, buffer: BufferId) -> Vec<render_null::ReadbackRecord> {
+/// The readbacks of `buffer` from byte `at` asked for in `log`.
+fn readbacks(log: &DrawLog, buffer: BufferId, at: u64) -> Vec<render_null::ReadbackRecord> {
     log.readbacks
         .iter()
-        .filter(|asked| asked.desc.source == buffer)
+        .filter(|asked| asked.desc.source == buffer && asked.desc.offset == at)
         .copied()
         .collect()
 }
@@ -784,13 +806,21 @@ fn the_marks_are_read_back_after_the_frame_s_last_cut_and_reach_the_store() {
     world.warm(&mut kinds);
     let log = world.next(&mut kinds);
 
-    // the buffer both cuts mark in, read back whole (three groups: a word of each mark) once the late cut is in
+    // the buffer both cuts mark in: its marks read back whole (three groups: a word of each mark) once the late
+    // cut is in, from where they start in what the cuts count
     let (early_cut, late_cut) = (computes(&log, CUT_LABEL)[0], computes(&log, LATE_CUT_LABEL)[0]);
-    let marks = bound(&world, early_cut, 8);
-    assert_eq!(bound(&world, late_cut, 8), marks);
-    let asked = readbacks(&log, marks);
+    let marks = bound(&world, early_cut, 7);
+    assert_eq!(bound(&world, late_cut, 7), marks);
+    let marks_at = (COUNTED_MARKS * 4) as u64;
+    let asked = readbacks(&log, marks, marks_at);
     assert_eq!(asked.len(), 1, "one request a frame");
-    assert_eq!((asked[0].desc.offset, asked[0].desc.size), (0, 8));
+    assert_eq!((asked[0].desc.offset, asked[0].desc.size), (marks_at, 8));
+    // the counters are the same buffer's first words, read back after each phase's cut
+    let counters = readbacks(&log, marks, 0);
+    assert!(!counters.is_empty() && counters.len() <= 2, "{counters:?}");
+    assert!(counters
+        .iter()
+        .all(|asked| asked.desc.size == (plan::VIEWS_MOST * COUNTERS_WORDS * 4) as u64));
     let late_cut_at = log
         .computes
         .iter()
@@ -801,7 +831,7 @@ fn the_marks_are_read_back_after_the_frame_s_last_cut_and_reach_the_store() {
     let frame = asked[0].desc.frame;
 
     // the frame after asks for its own; the answers come while two at most are on their way, and none is refused
-    let next = readbacks(&world.next(&mut kinds), marks);
+    let next = readbacks(&world.next(&mut kinds), marks, marks_at);
     assert_eq!(next.len(), 1);
     assert_eq!(next[0].desc.frame, frame + 1);
     for _ in 0..4 {

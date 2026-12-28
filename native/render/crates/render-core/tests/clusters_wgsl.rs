@@ -42,6 +42,8 @@ const LAYOUT: &[(&str, u32)] = &[
     ("COUNTER_DROPPED_CLUSTERS", l::COUNTER_DROPPED_CLUSTERS as u32),
     ("COUNTER_DROPPED_VISIBLE", l::COUNTER_DROPPED_VISIBLE as u32),
     ("DISPATCH_WORDS", l::DISPATCH_WORDS as u32),
+    ("COUNTED_SIZES", l::COUNTED_SIZES as u32),
+    ("COUNTED_MARKS", l::COUNTED_MARKS as u32),
     ("DRAW_ARGS_WORDS", l::DRAW_ARGS_WORDS as u32),
     ("MARKS_PER_32", l::MARKS_PER_32 as u32),
     ("MARK_WANTED", l::MARK_WANTED),
@@ -139,7 +141,6 @@ fn struct_words(text: &str, name: &str) -> usize {
 fn a_records_struct_has_the_layouts_words() {
     let records = kernels::RECORDS;
     assert_eq!(struct_words(records, "View"), l::VIEW_WORDS);
-    assert_eq!(struct_words(records, "Model"), l::MODEL_WORDS);
     assert_eq!(struct_words(records, "NodeSlot"), l::NODE_SLOT_WORDS);
     assert_eq!(struct_words(records, "Group"), l::GROUP_WORDS);
     assert_eq!(struct_words(records, "Cluster"), l::CLUSTER_WORDS);

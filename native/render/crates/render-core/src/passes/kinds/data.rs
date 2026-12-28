@@ -70,8 +70,9 @@ use super::Kinds;
 pub const FIRST: u32 = 8;
 /// The buffers a kind has at most: bindings 8 to 11.
 pub const MOST: usize = 4;
-/// The storage buffers a shader stage may read (WebGPU's default `maxStorageBuffersPerShaderStage`).
-pub const STAGE_STORAGE: usize = 8;
+/// The storage buffers a shader stage may read (WebGPU's default `maxStorageBuffersPerShaderStage`): the number a
+/// pass spec's stage is held to as well (`graph::spec::PassSpec::check`).
+pub const STAGE_STORAGE: usize = crate::graph::spec::STAGE_STORAGE_MOST;
 /// The storage buffers a family's own layouts may show one stage, so that a kind's [`MOST`] still fit beside them.
 pub const OWN_STORAGE_MOST: usize = STAGE_STORAGE - MOST;
 

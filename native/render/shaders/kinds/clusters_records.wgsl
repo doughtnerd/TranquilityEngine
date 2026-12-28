@@ -36,6 +36,10 @@ const COUNTER_DROPPED_NODES: u32 = 4u;
 const COUNTER_DROPPED_CLUSTERS: u32 = 5u;
 const COUNTER_DROPPED_VISIBLE: u32 = 6u;
 const DISPATCH_WORDS: u32 = 4u;
+// What the cuts count is one buffer (`counted`): the views' counters from word 0, the scatter's sizes from
+// `COUNTED_SIZES`, the streaming marks from `COUNTED_MARKS`.
+const COUNTED_SIZES: u32 = 128u;
+const COUNTED_MARKS: u32 = 192u;
 const DRAW_ARGS_WORDS: u32 = 4u;
 const MARKS_PER_32: u32 = 2u;
 const MARK_WANTED: u32 = 0u;
@@ -86,17 +90,6 @@ struct LateState {
     pad2: u32,
 }
 
-struct Model {
-    first_node: u32,
-    first_group: u32,
-    first_cluster: u32,
-    first_page: u32,
-    nodes: u32,
-    groups: u32,
-    clusters: u32,
-    surfaces: u32,
-}
-
 struct NodeSlot {
     sphere: vec4f,
     box_min: vec3f,
@@ -135,7 +128,8 @@ struct ClusterInstance {
     first_bin: u32,
     flags: u32,
     layers: u32,
-    tags: u32,
+    // The first node of its model's hierarchy (`NONE`: the store has not the model).
+    root: u32,
 }
 
 // An item of a queue, and a slot of the draw list: an instance, and a node or a cluster.

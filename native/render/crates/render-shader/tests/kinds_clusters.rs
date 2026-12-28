@@ -38,6 +38,18 @@ fn module(text: &str) -> Result<naga::Module, String> {
     Ok(module)
 }
 
+/// WebGPU's default `maxStorageBuffersPerShaderStage`, the least a device has.
+const STAGE_STORAGE: usize = 8;
+
+/// The storage buffers a module declares.
+fn storage_buffers(module: &naga::Module) -> usize {
+    module
+        .global_variables
+        .iter()
+        .filter(|(_, variable)| matches!(variable.space, naga::AddressSpace::Storage { .. }))
+        .count()
+}
+
 #[test]
 fn each_kernel_validates_and_has_its_entry_points() {
     let kernels: [(&str, String, &[&str]); 6] = [
@@ -62,6 +74,10 @@ fn each_kernel_validates_and_has_its_entry_points() {
     ];
     for (name, text, entries) in kernels {
         let module = module(&text).unwrap_or_else(|error| panic!("{name}: {error}"));
+        // every binding of a kernel is its one stage's: no more storage buffers than every device has (the
+        // review's K1; `render_core::graph::spec::STAGE_STORAGE_MOST`)
+        let storage = storage_buffers(&module);
+        assert!(storage <= STAGE_STORAGE, "{name}: {storage} storage buffers in the compute stage");
         for entry in entries {
             assert!(
                 module

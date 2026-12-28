@@ -66,7 +66,7 @@ pub const LEVEL_MASK: u32 = 0x7f;
 pub const FINER_RESIDENT: u32 = 0x8000_0000;
 
 /// An instance: world matrix, last frame's, lightmap scale and offset, world box, the scale its model's errors are
-/// multiplied by, its model, its first entry of the bin map, flags, layers, and the scene instance's tags.
+/// multiplied by, its model, its first entry of the bin map, flags, layers, and the root of its model's hierarchy.
 pub const INSTANCE_WORDS: usize = 48;
 pub const INSTANCE_WORLD: usize = 0;
 pub const INSTANCE_PREVIOUS: usize = 16;
@@ -78,8 +78,11 @@ pub const INSTANCE_MODEL: usize = 43;
 pub const INSTANCE_FIRST_BIN: usize = 44;
 pub const INSTANCE_FLAGS: usize = 45;
 pub const INSTANCE_LAYERS: usize = 46;
-/// The scene instance's `tags.x` (the geometry template's `flags` varying): `layout.ts`' padding word.
-pub const INSTANCE_TAGS: usize = 47;
+/// The first node of the instance's model in the scene's node table (the model record's `MODEL_FIRST_NODE`, which
+/// the frame's upload reads from the store for it): where its thread starts its walk. `layout.ts`' padding word.
+/// The kernels so bind no table of models: a model's record has nothing else a kernel reads, and a table of its
+/// own was a ninth storage buffer of the walk's stage (`graph::spec::STAGE_STORAGE_MOST`).
+pub const INSTANCE_ROOT: usize = 47;
 pub const INSTANCE_CASTS: u32 = 1;
 pub const INSTANCE_OCCLUDABLE: u32 = 2;
 pub const INSTANCE_HIDDEN: u32 = 4;
@@ -191,10 +194,26 @@ pub const COUNTER_TESTED_CLUSTERS: usize = 3;
 pub const COUNTER_DROPPED_NODES: usize = 4;
 pub const COUNTER_DROPPED_CLUSTERS: usize = 5;
 pub const COUNTER_DROPPED_VISIBLE: usize = 6;
-/// A view's dispatch record in each of the two dispatch buffers (the cut's sizes, written by the walk; the
-/// scatter's, written by the cut): three workgroup counts and a word of padding. The host writes `[0, 1, 1, 0]`
+/// A view's dispatch record in each of the two places that size a dispatch (the cut's sizes, written by the walk;
+/// the scatter's, written by the cut): three workgroup counts and a word of padding. The host writes `[0, 1, 1, 0]`
 /// each frame and a kernel raises the first.
 pub const DISPATCH_WORDS: usize = 4;
+
+/// The cluster views a frame has at most (`plan::VIEWS_MOST`): what sizes the per-view records below.
+pub const VIEWS_MOST: usize = 16;
+/// **What the cuts count, in one buffer** (`clusters.counted`): the views' counters, then the scatter's sizes, then
+/// the streaming marks, each from a fixed word. All three are atomic words the frame's upload clears and the cuts
+/// of both phases write, and none is read by a kernel that writes another buffer in their place, so one binding
+/// serves where three took three of a stage's eight storage buffers (`graph::spec::STAGE_STORAGE_MOST`; the walk
+/// counts in the same buffer). The bins' kernel binds none of it and sizes its scatter from it; the counters are
+/// read back from its first [`COUNTED_SIZES`] words and the marks from [`COUNTED_MARKS`] on. The cut's own sizes
+/// stay a buffer of their own: the cut binds this one for writing, and a buffer a pass writes cannot size a
+/// dispatch of the same pass.
+pub const COUNTED_COUNTERS: usize = 0;
+/// The first word of the scatter's sizes: a [`DISPATCH_WORDS`] record a view.
+pub const COUNTED_SIZES: usize = VIEWS_MOST * COUNTERS_WORDS;
+/// The first word of the marks ([`marks_words`] of them).
+pub const COUNTED_MARKS: usize = COUNTED_SIZES + VIEWS_MOST * DISPATCH_WORDS;
 /// The bins a frame has at most, over every view and both phases (a view's bins twice: the early phase's, then
 /// after every view's the late phase's): the draw list starts with as many words, a bin's first slot each (the
 /// vertex stage reads its bin's there), and its slots follow. 4096 bins a view, twice, for 16 views.

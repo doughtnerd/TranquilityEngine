@@ -29,8 +29,8 @@ use super::layout::*;
 use crate::scene::handles::index_of;
 use crate::FrameContext;
 
-/// The cluster views a frame has at most.
-pub const VIEWS_MOST: usize = 16;
+/// The cluster views a frame has at most (the layout's: the per-view records' places follow from it).
+pub use super::layout::VIEWS_MOST;
 /// The cluster instances a frame has at most.
 pub const INSTANCES_MOST: u32 = 65_536;
 /// The bins a frame has at most: every cluster view has them all, once for each phase, and the draw list's header
@@ -108,8 +108,6 @@ pub struct Plan {
     bin_map: Vec<u32>,
     /// By material row and winding: the frame it was last given a bin in (plus 1), and the bin.
     bin_of: Vec<[u32; 2]>,
-    /// The model table's rows: a record each (row 0 and a row that is not live: zeros).
-    pub model_rows: u32,
 }
 
 /// The columns [`Plan::build`] reads.
@@ -210,7 +208,6 @@ impl Plan {
         self.first_bin.clear();
         self.bins.clear();
         self.bin_map.clear();
-        self.model_rows = 0;
         let scene = &frame.scene;
         if scene.rows(Pass::DESC.id) == 0
             || scene.rows(View::DESC.id) == 0
@@ -250,8 +247,6 @@ impl Plan {
                 },
             )
         };
-        self.model_rows = c.model_flags.len() as u32;
-
         self.instances_of(&c, serial);
 
         // the views: a view once, whichever of its passes is flagged (the views `cluster_views` gives, in its
@@ -420,9 +415,9 @@ impl Plan {
         }
         out[INSTANCE_FLAGS] = bits;
         out[INSTANCE_LAYERS] = layers;
-        // the geometry template's flags varying (a material's geometry flags: receives decals, planar receiver):
-        // none yet, as an instance has one word and its surfaces' materials may differ
-        out[INSTANCE_TAGS] = 0;
+        // where its model's hierarchy starts: the store's to say (the frame's upload writes it over this, and hides
+        // an instance whose model the store has not)
+        out[INSTANCE_ROOT] = NONE;
     }
 
     /// Model row `row`'s `data`: the token of the model's records in the core (`crate::clusters::store`), 0 for a

@@ -242,7 +242,6 @@ pub fn pyramid_build(depth: &[f32], width: u32, height: u32, out: &mut Vec<f32>)
 /// The scene's tables as the kernels bind them.
 #[derive(Clone, Copy, Debug)]
 pub struct Scene<'a> {
-    pub models: &'a [u32],
     pub nodes: &'a [u32],
     pub groups: &'a [u32],
     pub clusters: &'a [u32],
@@ -393,8 +392,9 @@ fn walk(scene: &Scene<'_>, view: &[u32], room: &Room, i: u32, pyramid: &[f32], o
     if view[VIEW_BIN_SET] == BIN_SET_SHADOW && flags & INSTANCE_CASTS == 0 {
         return;
     }
-    let model = instance[INSTANCE_MODEL] as usize;
-    if (model + 1) * MODEL_WORDS > scene.models.len() {
+    // its model's root, which the frame's upload wrote from the store: none for a model the store has not
+    let root = instance[INSTANCE_ROOT];
+    if root == NONE {
         return;
     }
     let b = Bounds {
@@ -404,7 +404,6 @@ fn walk(scene: &Scene<'_>, view: &[u32], room: &Room, i: u32, pyramid: &[f32], o
     if !in_planes(view, &b) || !big_enough(view, &b) {
         return;
     }
-    let root = scene.models[model * MODEL_WORDS + MODEL_FIRST_NODE];
     if tests_occlusion(view, flags, scene.late_ran, pyramid)
         && (late || still(instance))
         && occluded(view, &b, late, pyramid)

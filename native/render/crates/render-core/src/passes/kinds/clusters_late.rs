@@ -31,9 +31,9 @@ use render_abi::tables::pass_name;
 use render_device::{ComputePipelineDesc, Device, ShaderId};
 
 use super::clusters_early::{
-    read, read_write, uniform, view_block, write, Counted, ARGS, BINS, BIN_MAP, COUNTERS,
-    CUT_SIZES, GROUPS, INSTANCES, ITEMS, LATE_STATE, LATE_VIEWS, LIST, MARKS, MODELS, NODES,
-    PYRAMID, PYRAMID_BEFORE, QUEUES, RECORDS, SCATTER_SIZES,
+    read, read_write, uniform, view_block, write, Counted, ARGS, BINS, BIN_MAP, COUNTED,
+    CUT_SIZES, GROUPS, INSTANCES, ITEMS, LATE_STATE, LATE_VIEWS, LIST, NODES, PYRAMID,
+    PYRAMID_BEFORE, QUEUES, RECORDS, SIZES_AT,
 };
 use super::pyramid::{self, Place};
 use super::{key, Kind, Run, Setup, LATE_AFTER};
@@ -73,15 +73,14 @@ pub static WALK: PassSpec<'static> = PassSpec {
     bindings: &[
         view_block(0, LATE_VIEWS),
         read(1, INSTANCES),
-        read(2, MODELS),
-        read(3, NODES),
-        read(4, GROUPS),
-        read_write(5, QUEUES),
-        read_write(6, ITEMS),
-        read_write(7, COUNTERS),
-        read_write(8, CUT_SIZES),
-        read(9, PYRAMID),
-        uniform(10, LATE_STATE),
+        read(2, NODES),
+        read(3, GROUPS),
+        read_write(4, QUEUES),
+        read_write(5, ITEMS),
+        read_write(6, COUNTED),
+        read_write(7, CUT_SIZES),
+        read(8, PYRAMID),
+        uniform(9, LATE_STATE),
     ],
     steps: &[
         Step {
@@ -108,18 +107,16 @@ pub static CUT: PassSpec<'static> = PassSpec {
         read_write(4, QUEUES),
         read_write(5, ITEMS),
         read_write(6, BINS),
-        read_write(7, COUNTERS),
-        read_write(8, MARKS),
-        read_write(9, SCATTER_SIZES),
-        read(10, PYRAMID),
-        uniform(11, LATE_STATE),
+        read_write(7, COUNTED),
+        read(8, PYRAMID),
+        uniform(9, LATE_STATE),
     ],
     steps: &[Step {
         entry: "cut_late",
         dispatch: room(ROOM_LATE_CLUSTERS),
     }],
     readbacks: &[Readback {
-        name: COUNTERS,
+        name: COUNTED,
         range: BufferRange::new(0, COUNTERS_BYTES),
         in_flight: 2,
     }],
@@ -149,9 +146,10 @@ pub static BIN: PassSpec<'static> = PassSpec {
         },
         Step {
             entry: "scatter",
+            // the sizes both cuts raised, in a buffer this pass does not bind
             dispatch: Dispatch::Indirect {
-                source: Source::Graph(SCATTER_SIZES),
-                offset: 0,
+                source: Source::Graph(COUNTED),
+                offset: SIZES_AT,
                 stride: (DISPATCH_WORDS * 4) as u64,
             },
         },
@@ -378,5 +376,24 @@ impl Kind for ClustersLate {
         } else {
             self.bin.describe_compute(&BIN, key, shader, make)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BIN, CUT, WALK};
+    use crate::graph::spec::STAGE_STORAGE_MOST;
+
+    /// Every late kernel is inside what every device binds a stage (the review's K1: the walk bound 9 storage
+    /// buffers and the cut 10, which a device at WebGPU's floor refuses whole).
+    #[test]
+    fn the_late_kernels_bind_eight_storage_buffers_at_most() {
+        for spec in [&WALK, &CUT, &BIN] {
+            assert_eq!(spec.check(), Ok(()), "{}", spec.name);
+        }
+        assert_eq!(
+            [&WALK, &CUT, &BIN].map(|spec| spec.storage_bindings()),
+            [STAGE_STORAGE_MOST; 3]
+        );
     }
 }

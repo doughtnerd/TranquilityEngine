@@ -45,7 +45,7 @@ struct ClusterInstance {
     first_bin: u32,
     flags: u32,
     layers: u32,
-    tags: u32,
+    root: u32,
 }
 
 // The draw list (a bin's first slot each, then the slots), the instances, the clusters and the pool.

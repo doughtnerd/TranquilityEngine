@@ -2991,12 +2991,37 @@ uncovered.
 - `clusters.pyramidBefore` is a copy because the graph refuses a pass that names a resource before the pass that
   makes it; it costs a buffer copy of the pyramid's bytes (`w × h × 4 / 3` a view) a frame and as much memory.
 
+**What a kernel binds** (fix round 2, K1). WebGPU guarantees eight storage buffers a shader stage, and a device made
+with its adapter's limits may have more, so a kernel that binds nine runs on one machine and is refused whole on
+another. No clusters kernel binds more than eight, and `PassSpec::check` refuses any spec that does
+(`Refusal::Storage`, naming the pass and both counts; `STAGE_STORAGE_MOST`).
+
+| Kernel (both phases) | Storage buffers | Sized by |
+|---|---|---|
+| the walk | instances, nodes, groups, queues, items, `clusters.counted`, `clusters.cutSizes`, the pyramid: 8 | the instances (early); the late queues' rooms (late) |
+| the cut | instances, cluster records, bin map, queues, items, bins, `clusters.counted`, the pyramid: 8 | `clusters.cutSizes` (early); the late queue's room (late) |
+| the bins | instances, cluster records, bin map, queues, items, bins, the draw list, the arguments: 8 | `clusters.counted`, at `COUNTED_SIZES` |
+
+- **`clusters.counted`** is what the kernels count, three arrays of atomic words in one buffer: the views' counters
+  (16 views × `COUNTERS_WORDS`, from word 0; read back), the scatter's dispatch sizes (16 × 4 words, from word
+  `COUNTED_SIZES`), and the streaming marks (from word `COUNTED_MARKS`; read back). The frame's upload clears all of
+  it and writes each view's size as `[0, 1, 1, 0]`. They share a buffer because the cuts alone write the last two and
+  no kernel that binds it is sized by it: the bins' kernel reads its scatter's size from it and binds none of it.
+- **`clusters.cutSizes`** stays a buffer of its own: the cut binds `clusters.counted` for writing, and a buffer a pass
+  binds for writing cannot size a dispatch of the same pass.
+- **No table of models.** An instance's record holds its model's first node (word 47, `INSTANCE_ROOT`; `0xffffffff`
+  when the store has not the model), which the frame's upload reads from the store: it is all a kernel read of a
+  model's record.
+- The view and the late state are uniform blocks, which count against another limit (12 a stage).
+
 **Streaming** (task D8b″). The cuts of a frame, early and late, of every view, mark two bits a group of the scene
-in `clusters.marks`: a group a cluster was **drawn** from, and the finer group a drawn cluster stands for when that
-group's page is not in (**wanted**). The frame's upload clears the marks.
+in the marks of `clusters.counted` (from its word `COUNTED_MARKS`): a group a cluster was **drawn** from, and the
+finer group a drawn cluster stands for when that group's page is not in (**wanted**). The frame's upload clears the
+marks.
 
 - **The readback.** The pass `clustersMarks` (a copy pass of the early kind, before the tonemap module, so after
-  the frame's last cut) asks for the marks' bytes (`marks_words(groups) × 4`) on the readback channel of the cut's
+  the frame's last cut) asks for the marks' bytes (`marks_words(groups) × 4`, from byte `COUNTED_MARKS × 4` of
+  `clusters.counted`) on the readback channel of the cut's
   kernel with index 15. At most two requests are in flight; a frame that finds two unanswered asks for none. A
   device with no slot left refuses the request, which is counted and asked again the next frame.
 - **The answer** comes a frame or more later. An answer asked for under another layout of the store's records

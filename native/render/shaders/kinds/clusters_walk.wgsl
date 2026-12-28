@@ -20,20 +20,22 @@ struct Queue {
 
 @group(0) @binding(0) var<uniform> view: View;
 @group(0) @binding(1) var<storage, read> instances: array<ClusterInstance>;
-@group(0) @binding(2) var<storage, read> models: array<Model>;
-@group(0) @binding(3) var<storage, read> nodes: array<NodeSlot>;
-@group(0) @binding(4) var<storage, read> groups: array<Group>;
-@group(0) @binding(5) var<storage, read_write> queues: array<Queue>;
-@group(0) @binding(6) var<storage, read_write> items: array<Item>;
-@group(0) @binding(7) var<storage, read_write> counters: array<atomic<u32>>;
-// The cut's sizes: a record a view.
-@group(0) @binding(8) var<storage, read_write> cut_sizes: array<atomic<u32>>;
+@group(0) @binding(2) var<storage, read> nodes: array<NodeSlot>;
+@group(0) @binding(3) var<storage, read> groups: array<Group>;
+@group(0) @binding(4) var<storage, read_write> queues: array<Queue>;
+@group(0) @binding(5) var<storage, read_write> items: array<Item>;
+// What the kernels count (`COUNTED_*`): the walk writes the views' counters, its first words.
+@group(0) @binding(6) var<storage, read_write> counted: array<atomic<u32>>;
+// The cut's sizes: a record a view. A buffer of their own: the cut is sized from it, and binds `counted` to write.
+@group(0) @binding(7) var<storage, read_write> cut_sizes: array<atomic<u32>>;
 // The depth pyramid (`passes/kinds/pyramid.rs`): the frame before's for the early phase, this frame's for the late.
-@group(0) @binding(9) var<storage, read> pyramid: array<f32>;
-@group(0) @binding(10) var<uniform> late_state: LateState;
+@group(0) @binding(8) var<storage, read> pyramid: array<f32>;
+@group(0) @binding(9) var<uniform> late_state: LateState;
+// Eight storage buffers: every device's most a stage (`graph::spec::STAGE_STORAGE_MOST`). A model's root is in
+// its instances' records, so no table of models is bound.
 
 fn count(which: u32, n: u32) {
-    atomicAdd(&counters[view.index * COUNTERS_WORDS + which], n);
+    atomicAdd(&counted[view.index * COUNTERS_WORDS + which], n);
 }
 
 // Room for `n` items in the view's queue `q`: where they go, and how many fit.
@@ -141,15 +143,14 @@ fn walk(@builtin(global_invocation_id) id: vec3u) {
     if (view.bin_set == BIN_SET_SHADOW && (flags & INSTANCE_CASTS) == 0u) {
         return;
     }
-    let model = instances[i].model;
-    if (model >= arrayLength(&models)) {
+    let root = instances[i].root;
+    if (root == NONE) {
         return;
     }
     let b = Bounds(instances[i].box_min, instances[i].box_max);
     if (!in_planes(b) || !big_enough(b)) {
         return;
     }
-    let root = models[model].first_node;
     if (tests_occlusion(flags) && (late || still(i)) && occluded(b)) {
         if (!late && !push_item(QUEUE_LATE_INSTANCES, i, root)) {
             count(COUNTER_DROPPED_NODES, 1u);
