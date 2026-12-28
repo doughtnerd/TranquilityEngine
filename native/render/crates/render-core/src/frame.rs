@@ -571,6 +571,10 @@ pub fn plan(core: &mut Core) -> &PlanSummary {
     frame.unfed = 0;
 
     let started = frame.now_micros();
+    if frame.scene.new_page {
+        // its group rows are renewed, not freed, so `feed_lod` would not forget them
+        lod::forget(lod);
+    }
     if frame.switches & frame_flags::LOD_SELECT != 0 {
         feed_lod(lod, frame, whole & frame_flags::LOD_SELECT != 0);
     }

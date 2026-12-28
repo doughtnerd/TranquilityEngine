@@ -2397,7 +2397,9 @@ The additions, with the task that reads each:
   from the first at generation 0, so row and generation name another object than the one the worker holds there. The
   page's feed (`worker/packetFeed.ts`) sets the bit in each whole packet until the worker answers that it applied
   one; `packet_apply` then makes every live row fresh (so a drawable's plan starts `prev_world` at `world`, and no
-  velocity is made of two objects' places) and takes a row it had retired into use again. A merge keeps the bit.
+  velocity is made of two objects' places) and takes a row it had retired into use again. The plan that reads the
+  packet forgets every LOD level and crossfade kept by group row and by view key, whose names are given out again too
+  (task FX23), so a group starts at the level its height gives, with no fade. A merge keeps the bit.
 - **An annotation, no layout.** `ViewParams.layer_mask` (table 20) lists the occlusion stage beside the lights loop
   as its readers (task O1's whole-frame occlusion reads it). The loops a column lists are in no version: the
   generated file's `loops` changes, `ABI_VERSION` does not.

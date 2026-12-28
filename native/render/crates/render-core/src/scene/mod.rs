@@ -231,6 +231,8 @@ pub struct SceneState {
     reserves: Rc<Cell<u32>>,
     /// The worker packet's merge scratch and counters (task B17), sized with the tables.
     packets: packet::PacketState,
+    /// A packet of a new page was applied since the last [`run`] (see [`SceneOut::new_page`]).
+    new_page: bool,
 }
 
 impl Default for SceneState {
@@ -248,6 +250,7 @@ impl Default for SceneState {
             log_overflows: 0,
             grow_count: 0,
             packets: packet::PacketState::default(),
+            new_page: false,
         }
     }
 }
@@ -343,11 +346,16 @@ pub struct SceneOut {
     /// for the empty value, which holds nothing that can go stale.
     reserves_at: *const Cell<u32>,
     reserves: u32,
+    /// The frame's rows are the first of a page made again after its death (`packet_flags::NEW_PAGE`): every row and
+    /// every view key may name another object than it did last frame, live rows too, so a stage forgets what it keeps
+    /// by them. No row of theirs is among a table's freed ones ([`Written::freed`]).
+    pub new_page: bool,
 }
 
 impl Default for SceneOut {
     fn default() -> Self {
         SceneOut {
+            new_page: false,
             blocks: [ptr::null_mut(); TABLES + 1],
             rows: [0; TABLES + 1],
             written: [Written::default(); TABLES + 1],
@@ -827,6 +835,7 @@ pub fn run(state: &mut SceneState, frame: &mut FrameContext) {
     }
     out.reserves_at = Rc::as_ptr(&state.reserves);
     out.reserves = state.reserves.get();
+    out.new_page = core::mem::take(&mut state.new_page);
     frame.scene = out;
     frame.stage_end(Stage::Log, started);
 }
