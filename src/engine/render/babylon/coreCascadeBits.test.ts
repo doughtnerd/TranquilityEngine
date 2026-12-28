@@ -1,4 +1,8 @@
-// A World's cascades on the core frame equal Babylon's to the bit (task C21, ADR 0834): the reference harness's
+// A World's cascades on the core frame against Babylon's (task C21, ADR 0834): their splits and depth values equal to
+// the bit, their matrices within the differences the core states since fix round 2 of CM3 (ruling R107; the bounds are
+// `native/render/crates/render-plan/tests/babylon_tie/mod.rs`'): the ball around a cascade's slice comes from the lens
+// and the splits, not from corners measured through an inverted f32 matrix, whose error turned with the camera (S4),
+// and the depth range has a tenth of the radius to spare past the casters at each end (S3). The reference harness's
 // `shadows3d` World (its camera at the `scene` and `yaw15` stations, and with a far larger scene added at a shadow
 // distance of 300), drawn by a `CoreSurface` over the core's null-device build (the wasm32 build of the plan, so its
 // numbers are the browser's), against Babylon's `CascadedShadowGenerator` for the same World on its NullEngine, set up
@@ -111,9 +115,9 @@ const FAR_LARGER: readonly Caster[] = [
 const FOV = 55;
 const FAR = 1000;
 
-/** A cascade's numbers: its view-projection, split, and depth range, each as f32 bits. */
+/** A cascade's numbers: its view-projection, and its split and depth values as f32 bits. */
 interface Row {
-  transform: string[];
+  transform: number[];
   split: string[];
   depth: string[];
 }
@@ -136,7 +140,7 @@ beforeEach(async () => {
       apply: () => {
         const c = context.host.table(CASCADE_VIEW);
         rows = [0, 1, 2, 3].map((i) => ({
-          transform: Array.from(c.viewProjection.subarray(i * 16, i * 16 + 16), bits),
+          transform: Array.from(c.viewProjection.subarray(i * 16, i * 16 + 16)),
           split: Array.from(c.split.subarray(i * 2, i * 2 + 2), bits),
           depth: [bits(c.minZ[i]!), bits(c.maxZ[i]!)],
         }));
@@ -251,7 +255,7 @@ function babylonRows(world: World, built: ReturnType<typeof build>, distance: nu
   return [0, 1, 2, 3].map((i) => {
     const c = g._cascades[i]!;
     return {
-      transform: Array.from(g._transformMatrices[i]!.m, bits),
+      transform: Array.from(g._transformMatrices[i]!.m),
       split: [bits(c.prevBreakDistance * range + near), bits(c.breakDistance * range + near)],
       // `DirectionalLight.getDepthMinZ` and `getDepthMaxZ` on half-Z
       depth: [bits(0), bits(1)],
@@ -259,12 +263,46 @@ function babylonRows(world: World, built: ReturnType<typeof build>, distance: nu
   });
 }
 
+/** Each cascade's far split in metres, back from its bits. */
+const splitFars = (r: readonly Row[]): number[] =>
+  r.map((c) => {
+    word.setUint32(0, parseInt(c.split[1]!, 16), true);
+    return word.getFloat32(0, true);
+  });
+
+/** An orthographic light view's box: along each of the light's axes, that axis and the box's two ends in metres. */
+const ends = (m: readonly number[]) =>
+  [0, 1, 2].map((a) => {
+    const row = [m[a]!, m[4 + a]!, m[8 + a]!];
+    const s = Math.hypot(...row);
+    const lo = ((a < 2 ? -1 : 0) - m[12 + a]!) / s, hi = (1 - m[12 + a]!) / s;
+    return { axis: row.map((v) => v / s), lo, hi, half: (hi - lo) / 2, middle: (hi + lo) / 2 };
+  });
+
+/** What of the core's cascade `got` is further from Babylon's `want` than the file's head allows; `far` its far split. */
+function offBabylon(got: readonly number[], want: readonly number[], far: number): string[] {
+  const g = ends(got), w = ends(want), out: string[] = [];
+  const radius = w[0]!.half / (1 + CASCADE_GUARD), texel = (2 * w[0]!.half) / 1024;
+  const error = 0.002 * far, fit = (1 + CASCADE_GUARD) * (1 / 16 + 0.002 * radius);
+  g.forEach((e, a) => {
+    const b = w[a]!;
+    if (e.axis.some((v, k) => !(Math.abs(v - b.axis[k]!) <= 1e-6))) out.push(`axis ${a}: ${e.axis} against ${b.axis}`);
+    if (a === 2) return;
+    if (!(Math.abs(e.half - b.half) <= fit)) out.push(`half-width ${a}: ${e.half} against ${b.half}`);
+    if (!(Math.abs(e.middle - b.middle) <= error + texel)) out.push(`middle ${a}: ${e.middle} against ${b.middle}`);
+  });
+  for (const past of [w[2]!.lo - g[2]!.lo, g[2]!.hi - w[2]!.hi]) {
+    if (!(past >= -(error + fit) && past <= CASCADE_GUARD * radius + error + fit)) out.push(`the depth range ends ${past} m past Babylon's, radius ${radius}`);
+  }
+  return out;
+}
+
 describe("a World's cascades on the core frame (task C21)", () => {
   it.each([
     ["the shadows3d fixture at its scene station", SHADOWS3D, 0, 40],
     ["the shadows3d fixture at its yaw15 station", SHADOWS3D, 15, 40],
     ["a far larger scene at a shadow distance of 300", [...SHADOWS3D, ...FAR_LARGER], 0, 300],
-  ] as const)("%s: every cascade's matrix, split and depth range is Babylon's to the bit", async (_name, casters, yaw, distance) => {
+  ] as const)("%s: every cascade's split and depth values are Babylon's to the bit, its matrix within the stated differences", async (_name, casters, yaw, distance) => {
     shadowTier(distance);
     const world = World.require();
     const built = build(casters, yaw);
@@ -279,7 +317,10 @@ describe("a World's cascades on the core frame (task C21)", () => {
     }
     expect(rows).toHaveLength(4);
     // one line a number group, so a difference reads as the cascade and the words that differ
-    const lines = (r: readonly Row[]): string[] => r.flatMap((c, i) => [`${i} transform ${c.transform.join(" ")}`, `${i} split ${c.split.join(" ")}`, `${i} depth ${c.depth.join(" ")}`]);
-    expect(lines(rows)).toEqual(lines(babylonRows(world, built, distance)));
+    const lines = (r: readonly Row[]): string[] => r.flatMap((c, i) => [`${i} split ${c.split.join(" ")}`, `${i} depth ${c.depth.join(" ")}`]);
+    const babylon = babylonRows(world, built, distance);
+    expect(lines(rows)).toEqual(lines(babylon));
+    const parts = splitFars(babylon);
+    expect(rows.map((r, i) => offBabylon(r.transform, babylon[i]!.transform, parts[i]!))).toEqual([[], [], [], []]);
   });
 });
