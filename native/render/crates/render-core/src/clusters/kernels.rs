@@ -1,6 +1,9 @@
 //! The clusters' WGSL (task D8b′; `native/render/shaders/kinds/`): each kernel's module and each chunk of the
 //! clusters' vertex stages, put together from their parts. A kernel's module is the records, then the tests where it
-//! uses them, then its own file; a chunk is the pull, then the stage's own file.
+//! uses them, then its own file; a chunk is the pull, what stands around a material's vertex code, then the stage's
+//! own file.
+
+use render_shader::kind::SlotFrame;
 
 /// The records and constants: [`super::layout`] in WGSL.
 pub const RECORDS: &str = include_str!("../../../../shaders/kinds/clusters_records.wgsl");
@@ -51,9 +54,18 @@ pub const PYRAMID: &str = include_str!("../../../../shaders/kinds/pyramid.wgsl")
 /// its corner.
 pub const VERTEX_INPUTS: &str = "    @builtin(vertex_index) kind_vertex_index: u32,\n";
 
+/// What the clusters put around a material's vertex code (`clusters_slots.wgsl`; ruling R132 as amended): the
+/// cluster's own instance's matrix, now and before, and the cluster's own place last, in views and casters alike.
+pub const SLOT_FRAME: SlotFrame = SlotFrame {
+    world: "cluster_slots_world(vertex);",
+    previous: "cluster_slots_previous(vertex);",
+    end: "cluster_slots_end(vertex);",
+};
+
 /// The clusters' `kind/vertex` chunk (the scene passes).
 pub const VERTEX: &str = concat!(
     include_str!("../../../../shaders/kinds/clusters_pull.wgsl"),
+    include_str!("../../../../shaders/kinds/clusters_slots.wgsl"),
     include_str!("../../../../shaders/kinds/clusters_scene.wgsl"),
 );
 
@@ -64,6 +76,7 @@ pub const VARYINGS: &str = "    // (the clusters add no varying; `kind_varyings`
 /// The clusters' `kind/caster_vertex` chunk (the shadow maps).
 pub const CASTER_VERTEX: &str = concat!(
     include_str!("../../../../shaders/kinds/clusters_pull.wgsl"),
+    include_str!("../../../../shaders/kinds/clusters_slots.wgsl"),
     include_str!("../../../../shaders/kinds/clusters_caster.wgsl"),
 );
 

@@ -7,8 +7,12 @@
 
 use naga::valid::{Capabilities, ValidationFlags, Validator};
 use naga::ShaderStage;
+use render_shader::context::ShadingModel;
+use render_shader::fill::Contribution;
+use render_shader::frame::{self, Code, Request, Shader, Shaders, Template};
 use render_shader::geometry::GeometryVariant;
-use render_shader::kind::{Hook, Hooks};
+use render_shader::key::ShaderKey;
+use render_shader::kind::{Hook, Hooks, SlotFrame};
 use render_shader::{compose, Define};
 
 const RECORDS: &str = include_str!("../../../shaders/kinds/clusters_records.wgsl");
@@ -20,8 +24,15 @@ const CUT_LATE: &str = include_str!("../../../shaders/kinds/clusters_cut_late.wg
 const BIN: &str = include_str!("../../../shaders/kinds/clusters_bin.wgsl");
 const PYRAMID: &str = include_str!("../../../shaders/kinds/pyramid.wgsl");
 const PULL: &str = include_str!("../../../shaders/kinds/clusters_pull.wgsl");
+const SLOTS: &str = include_str!("../../../shaders/kinds/clusters_slots.wgsl");
 const SCENE: &str = include_str!("../../../shaders/kinds/clusters_scene.wgsl");
 const CASTER: &str = include_str!("../../../shaders/kinds/clusters_caster.wgsl");
+/// `render_core::clusters::kernels::SLOT_FRAME`'s texts.
+const SLOT_FRAME: SlotFrame = SlotFrame {
+    world: "cluster_slots_world(vertex);",
+    previous: "cluster_slots_previous(vertex);",
+    end: "cluster_slots_end(vertex);",
+};
 
 const VERTEX_INPUTS: &str = "    @builtin(vertex_index) kind_vertex_index: u32,\n";
 const VARYINGS: &str = "    // (the clusters add no varying; `kind_varyings` rewrites the template's)\n";
@@ -94,14 +105,142 @@ fn each_kernel_validates_and_has_its_entry_points() {
 fn scene_hooks() -> Hooks {
     Hooks::NONE
         .with(Hook::VertexInputs, VERTEX_INPUTS)
-        .with(Hook::Vertex, chunk(&[PULL, SCENE]))
+        .with(Hook::Vertex, chunk(&[PULL, SLOTS, SCENE]))
         .with(Hook::Varyings, VARYINGS)
 }
 
 fn caster_hooks() -> Hooks {
     Hooks::NONE
         .with(Hook::VertexInputs, VERTEX_INPUTS)
-        .with(Hook::CasterVertex, chunk(&[PULL, CASTER]))
+        .with(Hook::CasterVertex, chunk(&[PULL, SLOTS, CASTER]))
+}
+
+/// The kind's hooks as `passes/kinds/clusters_early.rs` gives them: every chunk, and the statements around a
+/// material's vertex code.
+fn kind_hooks() -> Hooks {
+    scene_hooks()
+        .with(Hook::CasterVertex, chunk(&[PULL, SLOTS, CASTER]))
+        .around_vertex_code(SLOT_FRAME)
+}
+
+/// `shader`'s module in `template` for the clusters' kind, which naga takes.
+fn coded(shader: &Shader<'_>, template: &Template<'_>, defines: &[Define<'_>], hooks: &Hooks) -> String {
+    let shaders = Shaders { shaders: &[*shader], features: &[], plugins: &[] };
+    let key = ShaderKey::new(shader.id);
+    let text = shaders
+        .compose(&Request { template, defines, hooks, key: &key })
+        .unwrap_or_else(|e| panic!("{}: {e}", template.name))
+        .into_text();
+    if let Err(error) = module(&text) {
+        panic!("{}: {error}", template.name);
+    }
+    text
+}
+
+/// Ruling R132 as amended, the review's K-b: a material's vertex code runs between the clusters' own statements in
+/// all four templates, whatever layer its owner gives it, so the cluster's place wins after the slots in a shadow as
+/// in a view; surface code alone composes to what it would with no such statements.
+#[test]
+fn the_clusters_place_wins_after_a_materials_vertex_code_in_views_and_in_the_casters() {
+    const SURFACE: [Code<'static>; 2] = [
+        Code::new(Contribution::new("ember", "vertex.definitions", "fn ember_gain(a: f32) -> f32 {\n    return a * 0.5;\n}", &[])),
+        Code::new(Contribution::new("ember", "albedoBlock", "surface.alpha = ember_gain(surface.alpha) + surface.own0.x;", &[])),
+    ];
+    // the lowest and the highest layer an owner may give
+    let vertex = |slot, wgsl, layer| Code::new(Contribution { layer, ..Contribution::new("ember", slot, wgsl, &[]) });
+    let shader = |code| Shader { id: 9, name: "graphs/ember", model: ShadingModel::Default, keywords: &[], code };
+    let surface = SURFACE.to_vec();
+    let both = [
+        SURFACE[0],
+        vertex("vertex.position", "vertex.pos_local.x += ember_gain(1.0);", 0),
+        vertex("vertex.world", "vertex.own1 = vec4f(vertex.pos_world, 1.0);", 0),
+        vertex("previousPosition", "vertex.prev_world.y += 1.0;", 0),
+        vertex("vertex.end", "vertex.own0 = vec4f(vertex.normal, 0.0);\nvertex.pos_world.y += 1.0;", u32::MAX),
+        SURFACE[1],
+    ]
+    .to_vec();
+    let scene = GeometryVariant::new(GeometryVariant::NORMAL | GeometryVariant::UV | GeometryVariant::CUTOUT).defines();
+    let caster = ["NORMAL", "CUTOUT", "FRAGMENT"].map(Define::on);
+    let hooks = kind_hooks();
+    let chunks = scene_hooks().with(Hook::CasterVertex, chunk(&[PULL, SLOTS, CASTER]));
+    for (template, defines) in [
+        (&frame::GEOMETRY, &scene[..]),
+        (&frame::COLOUR, &scene[..]),
+        (&frame::CASTER, &caster[..]),
+        (&frame::LOCAL_CASTER, &caster[..]),
+    ] {
+        let name = template.name;
+        let without = coded(&shader(&surface), template, defines, &hooks);
+        assert!(without.contains("surface.own0.x;"), "{name}");
+        // surface code alone: none of the clusters' statements
+        assert_eq!(without, coded(&shader(&surface), template, defines, &chunks), "{name}");
+        assert!(!without.contains("fn cluster_slots"), "{name}");
+        // with vertex code: the calls of the slots' function, in order
+        let text = coded(&shader(&both), template, defines, &hooks);
+        let calls: Vec<&str> = text.lines().filter_map(|line| line.trim().strip_suffix("(&vertex);")).collect();
+        let in_view = [frame::GEOMETRY.name, frame::COLOUR.name].contains(&name);
+        let mut expected = vec!["ember__vertex_position", "myco_kind__vertex_world", "ember__vertex_world"];
+        if in_view {
+            expected.extend(["myco_kind__previousPosition", "ember__previousPosition"]);
+        }
+        expected.extend(["ember__vertex_end", "myco_kind__vertex_end"]);
+        assert_eq!(calls, expected, "{name}");
+        // what they do: the cluster's instance's matrix first, the cluster's place last
+        for line in [
+            "(*vertex).pos_world = (cluster_slots_matrix * vec4f((*vertex).pos_local, 1.0)).xyz;",
+            "(*vertex).pos_world = cluster_slots_place;",
+            "(*vertex).normal = cluster_slots_normal;",
+        ] {
+            assert!(text.contains(line), "{name}: {line}");
+        }
+        // the stage fills them from the corner it pulled, and hands the slots the pulled vertex in the cluster's own
+        // space (a caster with no vertex code moves it to the world itself: its worlds are the identity)
+        assert!(text.contains("cluster_slots_fill(pulled);"), "{name}: the place is never filled");
+        assert!(text.contains("(*in).position = pulled.position;"), "{name}: the slots are not shown the model's vertex");
+        if !in_view {
+            assert!(!text.contains("(*in).position = (of_cluster * vec4f(pulled.position, 1.0)).xyz;"), "{name}");
+            assert!(without.contains("(*in).position = (of_cluster * vec4f(pulled.position, 1.0)).xyz;"), "{name}");
+        }
+    }
+}
+
+/// The review's K10: a cluster's normal is turned to the world by the templates' `world_normal` (the cofactors: exact
+/// under shear and with a flat axis, ruling R107) in the casters as in the scene passes, by the cluster's own
+/// instance's matrix; no chunk keeps the form that divides each axis by its squared length (up to 62 degrees off
+/// under shear, not a number without scale: `geometry_outputs.rs` holds `world_normal` to the moved surface).
+#[test]
+fn a_clusters_normal_is_turned_by_the_templates_world_normal_in_every_chunk() {
+    for (name, text) in [("pull", PULL), ("slots", SLOTS), ("scene", SCENE), ("caster", CASTER)] {
+        let code: String = text.lines().filter(|line| !line.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n");
+        assert!(!code.contains("/ vec3f(dot("), "{name}: a normal divided by its axes' squared lengths");
+        assert!(!code.contains("normalize(axes *"), "{name}");
+    }
+    let caster: String = CASTER.lines().filter(|line| !line.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n");
+    assert!(caster.contains("(*in).normal = world_normal(of_cluster, pulled.normal);"));
+    assert!(SCENE.contains("(*out).normal = world_normal(world, in.normal);"));
+    assert!(SLOTS.contains("cluster_slots_normal = world_normal(cluster_slots_matrix, pulled.normal);"));
+}
+
+/// An object-space normal map's frame (three flat columns, the geometry flags in the first's w: the variant has no
+/// `flags` varying) is the cluster's own instance's, written with the rest of what the template made of the bound
+/// instance.
+#[test]
+fn the_scene_chunk_writes_an_object_space_normal_maps_frame_from_the_clusters_instance() {
+    use GeometryVariant as V;
+    let hooks = scene_hooks();
+    let variant = V::new(V::NORMAL | V::UV | V::MAPS | V::NORMAL_MAP_OBJECT_SPACE);
+    let geometry = variant.compose_with(&hooks).unwrap_or_else(|e| panic!("{e}")).into_text();
+    if let Err(error) = module(&geometry) {
+        panic!("geometry: {error}");
+    }
+    let colour = render_shader::colour::compose_with(variant, &hooks).unwrap_or_else(|e| panic!("{e}")).into_text();
+    if let Err(error) = module(&colour) {
+        panic!("colour: {error}");
+    }
+    for text in [&geometry, &colour] {
+        assert!(text.contains("let object = object_frame(world);"));
+        assert!(text.contains("(*out).object_x = vec4f(object[0], f32(flags));"));
+    }
 }
 
 #[test]

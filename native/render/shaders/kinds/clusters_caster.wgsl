@@ -1,16 +1,18 @@
-// The clusters' vertex stage in the shadow maps (task D8b'): the second part of the clusters' `kind/caster_vertex`
-// chunk, after `clusters_pull.wgsl`.
+// The clusters' vertex stage in the shadow maps (task D8b'): the last part of the clusters' `kind/caster_vertex`
+// chunk, after `clusters_pull.wgsl` and `clusters_slots.wgsl`.
 //
 // The caster templates transform the vertex by `worlds[instance_index]`, which is not the cluster's instance (a
-// bin's draw has a cluster an instance), and have no hook after it; so the vertex is moved to world space here, by
-// the cluster's instance, and the kind binds worlds that are all the identity. The three corners of a triangle the
-// cluster has not are one point, which has no area.
+// bin's draw has a cluster an instance); so the kind binds worlds that are all the identity and the vertex is moved
+// to world space here, by the cluster's instance, with the normal by the templates' `world_normal` as in the scene
+// passes (the cofactors, ruling R107). The three corners of a triangle the cluster has not are one point, which has
+// no area.
 //
-// Not drawn yet (the clusters' shadow cull is not built: a clustered instance casts by its plain mesh). Before it is,
-// ruling R132 asks for what the scene passes do: the kind's position and normal written after the material's vertex
-// slots, so that a displacement moves the shadow no more than the surface. Here the slots run after this function,
-// in world space, and what they leave is the caster's position: that needs a hook of the caster templates after
-// their slots, which is the templates' owner's to add.
+// With a material's vertex code (ruling R132 as amended) the slots are shown the pulled vertex in the cluster's own
+// space, as in the scene passes, and the cluster's place and normal are written after them (`clusters_slots.wgsl`):
+// a displacement moves the shadow no more than the surface.
+//
+// Not drawn yet (the clusters' shadow cull is not built, ruling R133: a clustered instance casts by its plain mesh,
+// whose caster is the mesh kind's and has none of this).
 
 fn kind_caster_vertex(in: ptr<function, VertexIn>, world: mat4x4f) {
     let pulled = cluster_pull((*in).kind_vertex_index, (*in).instance);
@@ -18,12 +20,19 @@ fn kind_caster_vertex(in: ptr<function, VertexIn>, world: mat4x4f) {
         (*in).position = vec3f(0.0);
         return;
     }
-    let cluster_world = cluster_instances[pulled.instance].world;
-    (*in).position = (cluster_world * vec4f(pulled.position, 1.0)).xyz;
+#ifdef SLOTS_VERTEX
+    // the slots see the cluster's own space; `cluster_slots_end` gives the world's
+    cluster_slots_fill(pulled);
+    (*in).position = pulled.position;
 #ifdef NORMAL
-    let axes = mat3x3f(cluster_world[0].xyz, cluster_world[1].xyz, cluster_world[2].xyz);
-    let scaled = pulled.normal / vec3f(dot(axes[0], axes[0]), dot(axes[1], axes[1]), dot(axes[2], axes[2]));
-    (*in).normal = normalize(axes * scaled);
+    (*in).normal = pulled.normal;
+#endif
+#else
+    let of_cluster = cluster_instances[pulled.instance].world;
+    (*in).position = (of_cluster * vec4f(pulled.position, 1.0)).xyz;
+#ifdef NORMAL
+    (*in).normal = world_normal(of_cluster, pulled.normal);
+#endif
 #endif
 #ifdef CUTOUT
     (*in).uv = pulled.uv;

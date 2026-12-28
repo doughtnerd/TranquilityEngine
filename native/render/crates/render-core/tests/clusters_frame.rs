@@ -835,6 +835,46 @@ fn a_bin_s_draws_are_given_its_material_s_geometry_flags_a_word_a_bin_in_both_ph
     assert_eq!(flags, [3, 3], "the early bin's and the late bin's");
 }
 
+#[test]
+fn a_bin_of_a_hashed_cutout_is_drawn_hashed_as_a_mesh_of_the_material_is() {
+    use render_abi::tables::{material_surface, surface_flags};
+    use render_abi::Material;
+    let mut kinds = BuiltIn::default();
+    let mut world = World::new(&mut kinds);
+    world.warm(&mut kinds);
+    let hashed = |world: &World, log: &DrawLog| -> Vec<bool> {
+        let bins = indirect(log, GEOMETRY);
+        assert!(!bins.is_empty());
+        bins.iter()
+            .map(|draw| world.scene.device.module_text(draw.pipeline).contains("out.hashed_position = in.position;"))
+            .collect()
+    };
+    let log = world.next(&mut kinds);
+    assert!(hashed(&world, &log).iter().all(|&is| !is), "an opaque material's bin");
+    // the material becomes a cutout tested against a hashed threshold (`surface_flags::HASHED_ALPHA`)
+    let material = world.scene.made.material_handle;
+    let row = gbuffer_host::common::row(material);
+    let log_rows = world.scene.host.capacities.log_rows;
+    world.begin();
+    gbuffer_host::common::write(
+        &mut world.scene.host.core,
+        Material::DESC.id,
+        Material::surface.index(),
+        row,
+        material_surface::CUTOUT,
+        gbuffer_host::common::all_groups(),
+        log_rows,
+    );
+    world.scene.host.material_surface_flags(material, surface_flags::CORE_COMPOSES | surface_flags::HASHED_ALPHA);
+    assert_eq!(world.end(&mut kinds), render_core::Status::Ok);
+    for _ in 0..clusters_frame_host::WARM {
+        world.frame(&mut kinds);
+    }
+    let log = world.next(&mut kinds);
+    assert!(hashed(&world, &log).iter().all(|&is| is), "the bin's module has no hashed threshold");
+    assert_eq!(world.scene.host.core.frame.pipeline.skipped_draws, 0);
+}
+
 /// The readbacks of `buffer` from byte `at` asked for in `log`.
 fn readbacks(log: &DrawLog, buffer: BufferId, at: u64) -> Vec<render_null::ReadbackRecord> {
     log.readbacks

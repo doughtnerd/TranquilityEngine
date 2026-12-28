@@ -934,6 +934,15 @@ impl Kind for ClustersEarly {
                 if c.material_surface_flags[at] & surface_flags::NORMAL_MAP_GREEN_DOWN != 0 {
                     variant |= GeometryVariant::NORMAL_MAP_GREEN_DOWN;
                 }
+                // as a mesh of the material (`passes/kinds/mesh.rs`): an object-space normal map's frame is the
+                // cluster's instance's (`clusters_scene.wgsl`), a hashed cutout's threshold is made from the
+                // pulled vertex. (Not the mesh's colours: the pull reads no colour stream.)
+                if c.material_surface_flags[at] & surface_flags::NORMAL_MAP_OBJECT_SPACE != 0 {
+                    variant |= GeometryVariant::NORMAL_MAP_OBJECT_SPACE;
+                }
+                if c.material_surface_flags[at] & surface_flags::HASHED_ALPHA != 0 {
+                    variant |= GeometryVariant::ALPHA_HASHED;
+                }
                 maps = plan.maps(material);
                 for (texture, handles) in c.material_textures.iter().enumerate() {
                     if handles.get(at).is_none_or(|&handle| handle == 0) {
@@ -981,6 +990,9 @@ impl Kind for ClustersEarly {
             .with(Hook::Vertex, kernels::VERTEX)
             .with(Hook::Varyings, kernels::VARYINGS)
             .with(Hook::CasterVertex, kernels::CASTER_VERTEX)
+            // a material's vertex code runs for the varyings it writes, shown the cluster's instance's matrix, and
+            // moves nothing, in a view and in a shadow alike (ruling R132 as amended)
+            .around_vertex_code(kernels::SLOT_FRAME)
     }
 
     fn data_layout(&self) -> DataLayout {

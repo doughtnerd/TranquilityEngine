@@ -3139,6 +3139,14 @@ meaning.
   `vertex.world` is the crowd's, not what `vertex.position` made of it; a card's vertex is the card's. **Open:** a
   graph's world-space nodes in the vertex stage read the bound matrix themselves (`coreWgsl.ts`, `mycoWorldMatrix`:
   `instances[instance].world`, `worlds[instance]`), which on a crowd is not the agent's; what they hand on is wrong.
+- **The clusters are such too** (fix round 2, K-b; `kinds/clusters_early.rs`' hooks, `clusters_slots.wgsl`): the code
+  sees the pulled vertex in the cluster's own space, then the world position, the normal and the previous position
+  by the cluster's own instance's matrix (not the bound instance's, which is not the cluster's), and the cluster's
+  place and normal are the last statement of the slots in the two casters as in the scene passes. **What draws
+  today:** the scene passes' bins. No shadow pass draws a bin until task D8b4 (R133); a clustered instance casts by
+  its plain mesh, whose caster is the mesh kind's and takes its position from the code, so a displacement still
+  moves that shadow and not the surface (`tests/clusters_code.rs` pins it for D8b4 to turn round). The same open
+  point about a graph's world-space nodes holds for a cluster.
 - **A coded cutout on a crowd** follows "The casters of a material with code of its own" above, but for `ATTRIBUTES`:
   what it declares is the vertex slots', and a crowd's UV set comes from its bake.
 - **`SurfaceCtx.albedo` in the casters** is `vec3f(1)` before the first surface slot, as on a mesh with no vertex
