@@ -350,6 +350,14 @@ fn a_view_whose_place_or_projection_changed_tests_nothing_for_a_frame() {
     let block = *world.kind().block(0);
     assert_eq!(block[VIEW_FLAGS] & VIEW_TESTS, VIEW_TESTS, "the frame after");
     assert_eq!([block[VIEW_PYRAMID_WIDTH], block[VIEW_PYRAMID_HEIGHT]], [320, 360]);
+    // another far plane: the frame before's depth is not unprojected with this frame's projection
+    world.scene.host.views[0].far = 250.0;
+    world.culled();
+    assert_eq!(world.kind().block(0)[VIEW_FLAGS] & VIEW_TESTS, 0, "the frame the projection changed");
+    world.culled();
+    let block = *world.kind().block(0);
+    assert_eq!(block[VIEW_FLAGS] & VIEW_TESTS, VIEW_TESTS);
+    assert_eq!(f32::from_bits(block[VIEW_UNPROJECT_B]), 25.0);
     // a frame the GPU does not cull in between: the pyramid kept after it is not the frame before's
     world.frame_with(false, 0, |_| {});
     world.culled();

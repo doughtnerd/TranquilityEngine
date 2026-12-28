@@ -335,8 +335,13 @@ const ROW_FIELDS: Readonly<Record<RowTableId, RowField>> = {
 type RowField = "drawables" | "batches" | "meshes" | "submeshes" | "materials" | "lights" | "lodGroups" | "skinInstances" | "staticBlocks" | "clusterModels" | "clusterPages" | "crowdArchetypes" | "terrains" | "terrainDetails" | "lightmaps";
 /** The length of an array by row table id. */
 const BY_ID = ROW_TABLE_IDS[ROW_TABLE_IDS.length - 1] + 1;
-/** The frame flags a feed may ask for ({@link CoreHost.requestStages}): the stages of layout revision 7. */
-const STAGE_FLAGS = FRAME_FLAGS.LOD_SELECT | FRAME_FLAGS.OCCLUSION | FRAME_FLAGS.LIGHTS | FRAME_FLAGS.LOCAL_CASTERS;
+/**
+ * The frame flags a feed may ask for ({@link CoreHost.requestStages}): the stages of layout revision 7, and revision
+ * 11's GPU instance cull (task F25), which only a core frame is given ({@link CORE_FRAME_STAGES}).
+ */
+const STAGE_FLAGS = FRAME_FLAGS.LOD_SELECT | FRAME_FLAGS.OCCLUSION | FRAME_FLAGS.LIGHTS | FRAME_FLAGS.LOCAL_CASTERS | FRAME_FLAGS.GPU_CULLING;
+/** The stages the core reads on its own frame only: a hybrid frame is never sent them, asked or not. */
+const CORE_FRAME_STAGES = FRAME_FLAGS.GPU_CULLING;
 const LIST_FIELDS = ["views", "passes", "cascades", "visSlots", "instances", "ranges", "casters", "arenaBytes"] as const;
 /** Layout revision 11's lists (tables 22, 27, 29): the `FrameCapacities` field of each, and the `FrameInputs` field of its rows this frame. */
 const LATER_LISTS = [["morphWeights", "morphWeightCount"], ["crowdAgents", "crowdAgentCount"], ["terrainPatches", "terrainPatchCount"]] as const;
@@ -814,7 +819,8 @@ export class CoreHost {
     if (hybrid && renderCoreSwitches.cascades) flags |= FRAME_FLAGS.CASCADES;
     if (this.wholeFrame) flags |= FRAME_FLAGS.CORE_FRAME;
     // The stages the feeds asked for since the last beginFrame: theirs to read while extraction is on (ADR 0829).
-    if (this.wholeFrame || (hybrid && renderCoreSwitches.extraction)) flags |= this.stages;
+    if (this.wholeFrame) flags |= this.stages;
+    else if (renderCoreSwitches.extraction) flags |= this.stages & ~CORE_FRAME_STAGES;
     this.stages = 0;
     data.setUint32(settingsAt + f.frame.offset, settings.frame, true);
     data.setUint32(settingsAt + f.flags.offset, flags, true);
@@ -953,9 +959,12 @@ export class CoreHost {
   /**
    * Has the core run `stages` this frame: bits of `FRAME_FLAGS` among `LOD_SELECT`, `OCCLUSION`, `LIGHTS` and
    * `LOCAL_CASTERS` (any other bit is ignored; `LOCAL_CASTERS` is read with `LIGHTS`, so a feed that wants the local
-   * caster lists asks for both). They are set in the `FrameSettings.flags` of the next {@link beginFrame}, only while
-   * `Graphics.renderCore.extraction` is on, and are asked for that one frame: a feed asks again each frame it wants
-   * them, in its `prepare` (a request after `beginFrame` is the next frame's). Several feeds' requests add up.
+   * caster lists asks for both), and `GPU_CULLING` (task F25: the core culls the instances of the batches the GPU culls
+   * against the depth of the frame before, in the views whose pass is not `SEEN_ONLY`), which is set on a core frame
+   * only. They are set in the `FrameSettings.flags` of the next {@link beginFrame}, only while
+   * `Graphics.renderCore.extraction` is on or the frame is the core's, and are asked for that one frame: a feed asks
+   * again each frame it wants them, in its `prepare` (a request after `beginFrame` is the next frame's). Several
+   * feeds' requests add up.
    * Allocates nothing and calls nothing of the module.
    */
   requestStages(stages: number): void {
