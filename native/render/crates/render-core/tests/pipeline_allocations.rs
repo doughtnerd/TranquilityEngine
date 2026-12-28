@@ -8,7 +8,10 @@ use std::cell::Cell;
 use render_core::gpu::{self, GpuState, Label};
 use render_core::pipeline::{self, PipelineSource, PipelineState, NO_SLOT};
 use render_core::{Capacities, FrameContext, Status};
-use render_device::{CullMode, Device, FrontFace, RenderPipelineDesc, ShaderId, Topology};
+use render_device::{
+    CompareFunction, CullMode, DepthState, Device, FrontFace, RenderPipelineDesc, ShaderId,
+    TextureFormat, Topology,
+};
 use render_null::NullDevice;
 
 thread_local! {
@@ -54,6 +57,16 @@ fn clock() -> u64 {
     NOW.with(Cell::get)
 }
 
+/// The pipelines' one target: they draw depth alone.
+const DEPTH: DepthState = DepthState {
+    format: TextureFormat::Depth32Float,
+    write: true,
+    compare: CompareFunction::LessEqual,
+    bias: 0,
+    bias_slope_scale: 0.0,
+    bias_clamp: 0.0,
+};
+
 struct Source;
 
 impl PipelineSource for Source {
@@ -61,7 +74,9 @@ impl PipelineSource for Source {
         u64::from(key % 4)
     }
     fn module_text(&self, key: u32, text: &mut String) -> bool {
-        text.push_str("// a module\n");
+        text.push_str(
+            "@vertex fn vertex_all() -> @builtin(position) vec4f { return vec4f(0.0); }\n// ",
+        );
         text.push(char::from(b'a' + (key % 4) as u8));
         text.push('\n');
         true
@@ -85,7 +100,7 @@ impl PipelineSource for Source {
             topology: Topology::TriangleList,
             cull: CullMode::Back,
             front_face: FrontFace::Ccw,
-            depth: None,
+            depth: Some(DEPTH),
             color_targets: &[],
             samples: 1,
         })

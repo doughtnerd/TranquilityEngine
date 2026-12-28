@@ -129,7 +129,7 @@ fn every_format_is_made_and_kept_as_asked() {
                 height: 360,
                 depth_or_layers: 2,
                 mip_levels: 3,
-                samples: 4,
+                samples: 1,
                 dimension: TextureDimension::D2,
                 format,
                 usage: texture_usage::RENDER_ATTACHMENT,
@@ -143,7 +143,7 @@ fn every_format_is_made_and_kept_as_asked() {
                 height: 360,
                 depth_or_layers: 2,
                 mip_levels: 3,
-                samples: 4,
+                samples: 1,
                 dimension: TextureDimension::D2,
                 usage: texture_usage::RENDER_ATTACHMENT,
             })
@@ -378,7 +378,10 @@ fn a_pass_into_the_surface_matches_the_surface_format() {
         device.render_pass(encoder, &pass, &draws(other, 1), &[]),
         Err(DeviceError::BadDescriptor)
     );
-    assert_eq!(device.render_pass(encoder, &pass, &draws(present, 1), &[]), Ok(()));
+    assert_eq!(
+        device.render_pass(encoder, &pass, &draws(present, 1), &[]),
+        Ok(())
+    );
     device.submit(encoder).unwrap();
     device.frame_end().unwrap();
     assert_eq!(device.log().presents.len(), 1);
@@ -386,7 +389,12 @@ fn a_pass_into_the_surface_matches_the_surface_format() {
 
 /// One frame as the core draws it: poll, then a timed pass a tag with `draws[tag]` draws each, submitted, then the
 /// frame's end. Returns the timings taken after the poll.
-fn frame(device: &mut NullDevice, view: TextureViewId, pipeline: PipelineId, counts: &[u32]) -> Vec<Timestamp> {
+fn frame(
+    device: &mut NullDevice,
+    view: TextureViewId,
+    pipeline: PipelineId,
+    counts: &[u32],
+) -> Vec<Timestamp> {
     device.poll();
     let mut out = [Timestamp::default(); 16];
     let taken = device.timestamps_take(&mut out);
@@ -430,13 +438,25 @@ fn timed_passes_read_back_on_the_device_clock_frames_late() {
     assert_eq!(
         taken,
         vec![
-            Timestamp { tag: 1, nanos: PASS_NANOS + 3 * DRAW_NANOS },
-            Timestamp { tag: 2, nanos: PASS_NANOS },
+            Timestamp {
+                tag: 1,
+                nanos: PASS_NANOS + 3 * DRAW_NANOS
+            },
+            Timestamp {
+                tag: 2,
+                nanos: PASS_NANOS
+            },
         ]
     );
     // and from then on one frame's each frame
     let taken = frame(&mut device, view, pipeline, &[5]);
-    assert_eq!(taken, vec![Timestamp { tag: 1, nanos: PASS_NANOS + 5 * DRAW_NANOS }]);
+    assert_eq!(
+        taken,
+        vec![Timestamp {
+            tag: 1,
+            nanos: PASS_NANOS + 5 * DRAW_NANOS
+        }]
+    );
 }
 
 #[test]

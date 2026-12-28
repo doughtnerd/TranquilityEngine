@@ -3,11 +3,12 @@
 //! polled; a pass that sets a pipeline which is not ready is refused).
 
 use render_device::{
-    buffer_usage, texture_usage, BindGroupDesc, BindGroupEntry, BindGroupLayoutDesc,
-    BindingResource, BufferDesc, CompareFunction, CullMode, DepthAttachment, DepthLoad, DepthState,
-    Device, DeviceError, FrontFace, IndexFormat, PassCommand, PipelineState, RenderPassDesc,
-    RenderPipelineDesc, ShaderDesc, TextureDesc, TextureDimension, TextureFormat, TextureViewDesc,
-    TextureViewDimension, Topology,
+    buffer_usage, shader_stage, texture_usage, BindGroupDesc, BindGroupEntry, BindGroupLayoutDesc,
+    BindGroupLayoutEntry, BindingResource, BindingType, BufferDesc, CompareFunction, CullMode,
+    DepthAttachment, DepthLoad, DepthState, Device, DeviceError, FrontFace, IndexFormat,
+    PassCommand, PipelineState, RenderPassDesc, RenderPipelineDesc, ShaderDesc, TextureDesc,
+    TextureDimension, TextureFormat, TextureSampleType, TextureViewDesc, TextureViewDimension,
+    Topology,
 };
 use render_null::{NullDevice, ViewRecord, WriteRecord};
 
@@ -301,7 +302,15 @@ fn a_pass_that_names_something_of_a_texture_that_is_gone_is_refused() {
     let layout = device
         .bind_group_layout_create(&BindGroupLayoutDesc {
             label: "material",
-            entries: &[],
+            entries: &[BindGroupLayoutEntry {
+                binding: 1,
+                visibility: shader_stage::FRAGMENT,
+                ty: BindingType::Texture {
+                    sample: TextureSampleType::Float { filterable: true },
+                    dimension: TextureViewDimension::D2,
+                    multisampled: false,
+                },
+            }],
         })
         .unwrap();
     let entries = [BindGroupEntry {

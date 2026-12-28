@@ -461,9 +461,11 @@ const TO_LINEAR_SPACE: f64 = 2.2;
 
 /// An sRGB channel as Babylon's clear task puts it into a camera's HDR colour (`geometryPasses.ts` 81:
 /// `convertColorToLinearSpace`, so `clearTextureTask.js` 83-85 calls `toLinearSpaceToRef` with no `exact`): its 2.2
-/// power, in doubles as the TypeScript computes it, not the exact sRGB curve.
+/// power, in doubles as the TypeScript computes it, not the exact sRGB curve. Always finite, since the browser throws
+/// on a clear that is not: a channel below 0 (its power is no number) or not a number is 0.
 fn to_linear(channel: f32) -> f64 {
-    libm::pow(f64::from(channel), TO_LINEAR_SPACE)
+    let channel = if channel > 0.0 { channel } else { 0.0 };
+    libm::pow(f64::from(channel.min(f32::MAX)), TO_LINEAR_SPACE)
 }
 
 /// A view's fill from its `clear` and `backdrop` columns: transparent black under a backdrop, its colour (alpha 1)
@@ -1603,5 +1605,9 @@ mod tests {
             Some([0.0; 4])
         );
         assert_eq!(background_of([0.2, 0.3, 0.4, 0.0], [0.0; 4]), None);
+        // what has no power to raise to is black, and the largest channel's is a number
+        let odd = background_of([-0.5, f32::NAN, f32::INFINITY, 1.0], [0.0; 4]).expect("a fill");
+        assert_eq!(odd[..2], [0.0; 2]);
+        assert!(odd[2].is_finite(), "{odd:?}");
     }
 }
