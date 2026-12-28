@@ -565,6 +565,12 @@ fn a_device_lost_and_restored_culls_and_draws_the_same() {
     let before = world.next(&mut kinds);
 
     world.scene.restore();
+    // the host hands its pages again: with none in there is no pool, and no draw that would read one (K22)
+    world.frame(&mut kinds);
+    assert!(store_of(&mut kinds).pool().is_none());
+    for page in 0..PAGES.len() {
+        store_of(&mut kinds).page(world.model, page, &page_bytes(page)).expect("the page");
+    }
     for _ in 0..clusters_frame_host::WARM {
         world.frame(&mut kinds);
     }
@@ -726,6 +732,41 @@ fn a_page_past_the_pool_s_size_grows_it_with_one_copy_and_no_page_handed_again()
     assert_eq!(log.buffer_copies.len(), 1, "the pyramid's alone");
     assert!(binds(&world, indirect(&log, GEOMETRY)[0], new));
     assert_eq!(store_of(&mut kinds).pools_lost(), 0);
+}
+
+/// Finding K22, over the frames: a pool every page left is not declared, and the pages handed after are written to
+/// one of their own size, with no copy from the old one and none of them found lost.
+#[test]
+fn a_pool_every_page_left_is_made_anew_for_the_pages_after() {
+    let mut kinds = BuiltIn::default();
+    let mut world = World::new(&mut kinds);
+    world.warm(&mut kinds);
+    let large = vec![9u8; POOL_BYTES_FIRST as usize];
+    store_of(&mut kinds).page(world.model, 1, &large).expect("the pool grows");
+    world.frame(&mut kinds);
+    assert_eq!(store_of(&mut kinds).pool().expect("a pool").bytes, POOL_BYTES_FIRST * 2);
+
+    // at once, as the host hands them after a device is replaced; then with frames that have no page between
+    for between in [0, 3] {
+        store_of(&mut kinds).evict(world.model, 0);
+        store_of(&mut kinds).evict(world.model, 1);
+        assert!(store_of(&mut kinds).pool().is_none());
+        for _ in 0..between {
+            assert!(indirect(&world.next(&mut kinds), GEOMETRY).is_empty(), "no page: nothing to pull");
+        }
+        for page in 0..PAGES.len() {
+            store_of(&mut kinds).page(world.model, page, &page_bytes(page)).expect("the page");
+        }
+        let log = world.next(&mut kinds);
+        let writes = world.scene.device.take_writes();
+        assert_eq!(log.buffer_copies.len(), 1, "the pyramid's alone");
+        let (pool, _) = holder(&writes, &page_bytes(0)).expect("page 0");
+        assert_eq!(world.scene.device.inner.buffer(pool).expect("the pool").size, POOL_BYTES_FIRST);
+        assert!(binds(&world, indirect(&log, GEOMETRY)[0], pool));
+        world.frame(&mut kinds);
+        let store = store_of(&mut kinds);
+        assert_eq!((store.pages_in(), store.pools_lost()), (2, 0));
+    }
 }
 
 #[test]

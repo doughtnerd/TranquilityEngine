@@ -15,7 +15,10 @@
 //! - **The pool** is a buffer of the frame graph's, kept across frames, of [`Store::pool`]'s size: it doubles from
 //!   [`POOL_BYTES_FIRST`] up to [`Store::pool_limit`] as pages need room. A larger pool is another buffer (the
 //!   graph makes a buffer of another size anew), so the pool has two names and the frame that grows it copies the
-//!   old one into the new on the GPU ([`PoolFrame::from`]): no page is asked for again.
+//!   old one into the new on the GPU ([`PoolFrame::from`]): no page is asked for again. It never shrinks while a
+//!   page is in; once the last one leaves there is no pool, and the next page's starts again at the first size,
+//!   within the limit there is then (the host takes every page out when the device is replaced, whose limit may be
+//!   smaller than the pool had grown to).
 //! - **A pool whose bytes are gone** (a device replaced, a frame that could not keep the buffer) is found by the
 //!   upload: the buffer is not the one it last wrote. Every page whose bytes are not waiting is then out, and
 //!   [`Store::pools_lost`] counts it; the host hands its pages again. The records are words in memory and are
@@ -444,7 +447,8 @@ impl Store {
     }
 
     /// Sets the pool's limit: the device's largest storage binding, or less. Kept between [`POOL_BYTES_FIRST`] and
-    /// [`POOL_BYTES_EVER`], a multiple of 4; a pool already larger keeps its size and grows no more.
+    /// [`POOL_BYTES_EVER`], a multiple of 4; a pool already larger keeps its size and grows no more until its
+    /// last page leaves, and is then made within the limit.
     pub fn set_pool_limit(&mut self, bytes: u64) -> u64 {
         self.pool_limit = bytes.clamp(POOL_BYTES_FIRST, POOL_BYTES_EVER) & !3;
         self.pool_limit
@@ -455,7 +459,7 @@ impl Store {
         self.pool_spans.used() * 4
     }
 
-    /// The pool's buffers for the frame about to be declared; `None` while no page was ever in.
+    /// The pool's buffers for the frame about to be declared; `None` while no page is in.
     pub fn pool(&self) -> Option<PoolFrame> {
         let wanted = self.pool_spans.end;
         if wanted == 0 {
@@ -863,6 +867,12 @@ impl Store {
         entry.staged = false;
         self.pool_spans.give(at);
         self.pages_in -= 1;
+        if self.pages_in == 0 {
+            // nothing in it to keep: the next page's pool is one of its own size, within the limit as it is then (a
+            // device replaced may allow less than the pool grew to), with no buffer to copy
+            self.pool_spans = Spans::default();
+            self.pool_words = 0;
+        }
         self.residency(row, page, None);
         self.version = self.version.wrapping_add(1);
     }

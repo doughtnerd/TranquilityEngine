@@ -922,7 +922,7 @@ impl Kind for ClustersEarly {
         let Some(slot) = self.plan.slot_of(plan.view as u32) else {
             return;
         };
-        // no page was ever in: no cluster has a vertex to pull
+        // no page is in: no cluster has a vertex to pull
         let Some(pool) = self.store.pool() else {
             return;
         };
