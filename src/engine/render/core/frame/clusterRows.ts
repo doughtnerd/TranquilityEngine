@@ -135,6 +135,14 @@ export const FETCHES = 16;
  */
 export const GRACE = 8;
 
+/**
+ * The views a frame draws clusters in at most, and the bins a frame has at most, each drawn in every cluster view
+ * (`render-core`'s `clusters::layout::VIEWS_MOST` and `clusters::plan::BINS_A_FRAME`): what bounds the room
+ * {@link ClusterRows.prepare} counts for the bins.
+ */
+const CLUSTER_VIEWS = 16;
+const BINS_A_FRAME = 4096;
+
 const REFUSAL_BYTES = 256;
 /** `cluster_state`'s words (`render-wasm/src/exports/clusters.rs`): the ones read here, and how many are asked for. */
 const STATE_LOST = 0, STATE_MARKS = 6, STATE_WANTED = 8, STATE_REFUSAL = 10, STATE_WORDS = 11;
@@ -452,9 +460,17 @@ export class ClusterRows {
     return held !== undefined && held.data !== 0 && held.roots === 0;
   }
 
-  /** Before `frame_begin`: the tables' rows reserved and counted. */
-  prepare(capacities: FrameCapacities): void {
+  /**
+   * Before `frame_begin`: the tables' rows reserved and counted, and the room the cluster views' bins take in the
+   * cameras' draw list (`listRoom.ts`: a kind's draws that are no range are its feed's to count into
+   * `Capacities.ranges`, which gives a list two records a row). `surfaces`: the material rows that may be drawn by
+   * clusters this frame, flagged yet or not; `cameras`: the cameras the frame draws. A material row is a bin, and a
+   * second where an instance mirrors; a cluster view draws each bin once a phase, so two records: a row of `ranges`
+   * a bin a view, within what the core's cluster plan has at most of each.
+   */
+  prepare(capacities: FrameCapacities, surfaces = 0, cameras = 0): void {
     if (this.models === 0) return;
+    capacities.ranges += Math.min(2 * surfaces, BINS_A_FRAME) * Math.min(cameras, CLUSTER_VIEWS);
     capacities.clusterModels = Math.max(capacities.clusterModels ?? 0, this.models);
     capacities.clusterPages = Math.max(capacities.clusterPages ?? 0, this.pages);
     if (this.models > this.reservedModels && this.host.reserve(TABLE_CLUSTER_MODEL, this.models - this.reservedModels)) this.reservedModels = this.models;

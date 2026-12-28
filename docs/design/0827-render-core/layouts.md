@@ -3248,7 +3248,7 @@ casters' pass, a shadow view's still draw or its movers' draw):
 | Pass ranges (table 10), batching's part | `ranges` | yes: one range a batch a pass | the batch is left out whole; said `RANGES` |
 | Instance streams (table 13), batching's part | `instances` | yes: drawables plus rows that can crossfade, a pass | the instances are left out; said `INSTANCES` |
 | The casters stage's ranges and instances, after batching's in the same tables | `ranges`, `instances` | yes: a list a view and the casters' list | cut short, the layer drawn again; said once by the casters stage (`BadArgument`, text 0) |
-| The cameras' draw list, its material groups, the geometry and colour passes' slots (`passes/scene.rs`) | `2 × (ranges + submeshes)` records | yes for ranges, by `ranges` counted a submesh; the submesh rows' share is slack. Not for a crowd's bins, which no feed counts yet | the draws are left out; said `VIEW_DRAWS` |
+| The cameras' draw list, its material groups, the geometry and colour passes' slots (`passes/scene.rs`) | `2 × (ranges + submeshes)` records | yes for ranges, by `ranges` counted a submesh; the submesh rows' share is slack. Yes for a cluster view's bins (FX12, K11: `frame/clusterRows.ts` counts into `ranges`, for each camera up to 16, a row for each surface of the material runs a row may draw by clusters with and a second for its mirrored bin, 4,096 at most: a bin is drawn once a phase, two records). Not for a crowd's bins, which no feed counts yet | the draws are left out; said `VIEW_DRAWS` |
 | The cameras' instance records (`passes/scene.rs`) | `instances` | yes while the materials a batch draws with carry one value of the geometry flags (a record holds the flags, so a range packs once a value) | the records are left out; said `VIEW_INSTANCES` |
 | The cascades' draw list and slots (`passes/shadows.rs`), one for every cascade row | `2 × (ranges + submeshes)` records | yes for ranges, as above | the row's layer is not kept and is drawn again; not said |
 | The local lights' draw list and slots (`passes/local_shadows.rs`) | `2 × (ranges + submeshes)` records | yes for ranges, as above | as the cascades' |
@@ -3256,7 +3256,7 @@ casters' pass, a shadow view's still draw or its movers' draw):
 | A device pass's commands (4,096) | fixed | not a bound on draws | the commands so far are one device pass, and the next loads what it drew |
 | The motion feed (`casters`) | `casters` boxes | yes: two an instance of the casters' list | an overflow: every cascade is drawn again |
 | A crowd's bins, agents, joints (`crowds/plan.rs`) | fixed (1,024 bins a frame) | fixed limits | left out; said by the crowd kind (`BadArgument`, text 1 to 6) |
-| A cluster frame's views, instances, bins and late queues (`clusters/plan.rs`) | fixed (16 views, 65,536 instances, 4,096 bins, 4,096 late instances) | fixed limits | left out and counted in the kind's plan; not said (the register's K9) |
+| A cluster frame's views, instances, bins and late queues (`clusters/plan.rs`) | fixed (16 views, 65,536 instances, 4,096 bins, 4,096 late instances) | fixed limits | left out and counted in the kind's plan; said by the cluster kind, once a cause (FX12, K9: `MemoryRefused`, text `0x636c0000` plus the cause's word, the count in `arg`; `clusters/drops.rs`) |
 | The error ring | 16 KiB (1,024 records) | the host reads and acknowledges it every frame | never overwritten: a new error is counted in `errors_lost` |
 | The results ring | 64 KiB | as the error ring | the oldest records make room, counted in `results_lost` |
 

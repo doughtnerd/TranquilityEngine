@@ -162,6 +162,8 @@ interface MaterialRun {
   clustered: number;
   clusteredAt: number;
   clusteredMesh: string;
+  /** The renderers' rows that may draw by clusters with this run, flagged or not yet (`binRun`). */
+  binned: number;
   handles: readonly number[];
   users: number;
 }
@@ -215,6 +217,8 @@ interface Entry {
 }
 
 const NO_RUN: readonly number[] = [];
+/** The runs of a renderer that draws nothing by clusters from now on (`useClusters`). */
+const NO_RUNS: readonly MaterialRun[] = [];
 
 /** See the file's header. */
 export const worldRows: RowWriterFactory = (context) => new WorldRows(context);
@@ -290,6 +294,8 @@ class WorldRows implements RowWriter {
   private clusterVersion = 0;
   /** The material runs some renderer's row draws by clusters with (`MaterialRun.clustered` is not 0): what `tellClusters` walks. */
   private readonly clusterRuns: MaterialRun[] = [];
+  /** The surfaces of the material runs some row may draw by clusters with (`binRun`): a bin each a cluster view may draw, mirrored and not. */
+  private binSurfaces = 0;
   /** A renderer whose occluder the core holds from this frame on: its first row names it. */
   private readonly occluderDeclared = (owner: object, id: number): void => {
     const e = owner as Entry;
@@ -382,13 +388,14 @@ class WorldRows implements RowWriter {
     this.lightmaps.prepare(capacities);
     this.crowds.prepare(capacities, settings); // after the materials' line: its rows are beside theirs
     this.lod.prepare(capacities, settings);
-    this.clusters.prepare(capacities);
     // What one list of a pass can hold (`listRoom.ts`): a copy of every drawable these rows hold (a static block's rows
     // and a proxy's are drawn as a renderer's are) and a second of each row that can crossfade; a draw for each submesh
     // of each batch. The cameras' passes take it once each here, the shadow rows' lists in `lightRows.ts`.
     room.instances = this.held + this.statics.drawablesHeld + this.proxies.drawablesHeld + this.fading;
     room.draws = this.batchDraws;
     this.views.prepare(world, capacities, settings, room.instances, room.draws);
+    // (after the views': a cluster view's bins are draws of its camera's list that are no range, counted a camera)
+    this.clusters.prepare(capacities, this.binSurfaces, this.views.cameraCount);
     // Task O1: the occlusion stage, as Babylon's frame asks for it (`coreViewRows.ts`' `askOcclusion`): while the
     // quality tier occludes (a buffer, a budget, a view) and a camera asks (`OCCLUDE` on its view row, `viewRows.ts`),
     // with the tier's fields in the frame's settings and the arena's room for the declarations waiting.
@@ -489,6 +496,7 @@ class WorldRows implements RowWriter {
     this.clusters.forget();
     this.clustered.clear();
     this.clusterRuns.length = 0;
+    this.binSurfaces = 0;
     this.forget();
     this.occluders.reset(); // the core's declarations went with its host
   }
@@ -567,7 +575,7 @@ class WorldRows implements RowWriter {
       runs[i]!.users++;
       for (let k = 0; k < DRAWABLE_LEVELS; k++) levels[i]![k]!.users++;
     }
-    this.useClusters(e, sources !== null ? this.clusterMeshes(r, sources, runs, lightmap) : null);
+    this.useClusters(e, sources !== null ? this.clusterMeshes(r, sources, runs, lightmap) : null, runs);
     this.unuse(e);
     // (its rows that can crossfade: those it had while it faded go, those it has now it fades come)
     this.fading += (fades ? levels.length : 0) - (e.fades ? e.handles.length : 0);
@@ -775,20 +783,44 @@ class WorldRows implements RowWriter {
     return meshes;
   }
 
-  /** Task D8b″: a renderer's cluster meshes are held (the new ones before the old ones are let go) and remembered. */
-  private useClusters(e: Entry, meshes: readonly (ClusterMesh | null)[] | null): void {
+  /**
+   * Task D8b″: a renderer's cluster meshes are held (the new ones before the old ones are let go) and remembered.
+   * `runs`: the material runs of the rows `meshes` are of (the renderer's from now on; `e.runs` are still those it had).
+   */
+  private useClusters(e: Entry, meshes: readonly (ClusterMesh | null)[] | null, runs: readonly MaterialRun[]): void {
     const had = this.clustered.get(e);
     if (meshes === null && had === undefined) return;
-    if (meshes !== null) for (let i = 0; i < meshes.length; i++) if (meshes[i] !== null) this.clusters.acquire(meshes[i]!);
+    if (meshes !== null) {
+      for (let i = 0; i < meshes.length; i++) {
+        if (meshes[i] === null) continue;
+        this.clusters.acquire(meshes[i]!);
+        this.binRun(runs[i], 1);
+      }
+    }
     if (had !== undefined) {
       for (let i = 0; i < had.meshes.length; i++) {
         // (its rows stop drawing by clusters with the runs they were flagged with: `e.runs` are still those)
         if (had.flagged[i] === 1) this.runClustered(e, i, -1);
-        if (had.meshes[i] !== null) this.clusters.release(had.meshes[i]!);
+        if (had.meshes[i] === null) continue;
+        this.clusters.release(had.meshes[i]!);
+        this.binRun(e.runs[i], -1);
       }
     }
     if (meshes !== null) this.clustered.set(e, { meshes, flagged: new Uint8Array(meshes.length) });
     else this.clustered.delete(e);
+  }
+
+  /**
+   * A row that may draw by clusters with material run `run` comes (`by` 1) or goes (-1): the run's surfaces are
+   * counted while it has such a row, each a bin a cluster view may draw (`ClusterRows.prepare`). Counted from the rows
+   * that may, not from those flagged: a row is flagged between `frame_begin` and `plan`, after the frame's room is said.
+   */
+  private binRun(run: MaterialRun | undefined, by: 1 | -1): void {
+    if (run === undefined) return;
+    const before = run.binned;
+    run.binned += by;
+    if (before === 0) this.binSurfaces += run.surfaces.length;
+    else if (run.binned === 0) this.binSurfaces -= run.surfaces.length;
   }
 
   /**
@@ -829,7 +861,7 @@ class WorldRows implements RowWriter {
     if (e.fades) this.fading -= e.handles.length;
     e.fades = false;
     e.handles.length = e.sortIds.length = 0;
-    this.useClusters(e, null);
+    this.useClusters(e, null, NO_RUNS);
     this.unuse(e);
     e.lightmap = null;
     e.sources = null;
@@ -884,7 +916,7 @@ class WorldRows implements RowWriter {
     }
     let run = this.runs.get(key);
     if (run === undefined) {
-      run = { key, surfaces, paths, states, transparent, code: new Uint32Array(states.length * 4), clustered: 0, clusteredAt: -1, clusteredMesh: "", handles: NO_RUN, users: 0 };
+      run = { key, surfaces, paths, states, transparent, code: new Uint32Array(states.length * 4), clustered: 0, clusteredAt: -1, clusteredMesh: "", binned: 0, handles: NO_RUN, users: 0 };
       this.runs.set(key, run);
       this.newRuns.push(run);
     }

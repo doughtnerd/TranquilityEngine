@@ -384,6 +384,36 @@ describe("cluster meshes on the core frame (task D8b″)", () => {
     }
   });
 
+  it("has room in the cameras' draw list for every bin of every view, both phases (K11)", async () => {
+    // Sixty materials, each on a grid and on a mirrored grid: 120 bins a view (a bin is a material row, mirrored or
+    // not), drawn once a phase in each of 12 cameras. The batches' own count (`listRoom.ts`: a draw a batch a list)
+    // is half of that, and the tables' slack does not cover the rest.
+    const MATERIALS = 60, CAMERAS = 12;
+    const files: Record<string, unknown> = {};
+    for (let i = 0; i < MATERIALS; i++) files[`m${i}.material.json`] = { format: "myco.material@1", shader: "lit", color: `#${(0x100000 + i * 0x000401).toString(16)}` };
+    Assets.addSource(Assets.fromObject(files));
+    const w = await world();
+    for (let i = 1; i < CAMERAS; i++) {
+      const camera = GameObject.create(`camera ${i}`);
+      camera.transform!.position.set(0, 1, -4 - i * 0.1);
+      camera.transform!.eulerAngles = [0.2, 0, 0];
+      camera.addBehavior(Camera, { projection: "perspective", fieldOfView: 60, near: 0.1, far: 200 } as never);
+    }
+    for (let i = 0; i < MATERIALS; i++) {
+      for (const mirrored of [false, true]) {
+        const node = GameObject.create(`grid ${i}${mirrored ? " mirrored" : ""}`);
+        node.transform!.position.set(0, 0, i * 0.01);
+        if (mirrored) node.transform!.scale.set(-1, 1, 1);
+        node.addBehavior(MeshRenderer, { mesh: "grid.glb", materials: [`m${i}.material.json`], castShadows: false } as never);
+      }
+    }
+    const s = await start(w);
+    let last = { plain: 0, bins: 0, others: 0 };
+    for (let i = 0; i < 12; i++) last = await settled(s, w, 0);
+    expect(last).toEqual({ plain: 0, bins: CAMERAS * MATERIALS * 2 * BIN, others: CAMERAS * CUBE });
+    expect(warn!.mock.calls.map((call: unknown[]) => String(call[0])).filter((line: string) => line.includes("cut short") || line.includes("the render core reported"))).toEqual([]);
+  });
+
   it("draws a renderer in an LODGroup by its plain mesh", async () => {
     const w = await world();
     const node = GameObject.create("group");
