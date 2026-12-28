@@ -4,7 +4,7 @@
 // (`native/render/crates/render-shader/tests/graph_goldens.rs`), so a golden is code that compiles.
 import { afterEach, describe, expect, it } from "vitest";
 import { Assets } from "../../../index";
-import { defaultShaderGraph, SHADER_GRAPH_TARGETS, type GraphNode, type ShaderGraph, type ShaderGraphTarget } from "../../../scene/shaderGraph";
+import { defaultShaderGraph, parseShaderGraph, SHADER_GRAPH_TARGETS,type GraphNode, type ShaderGraph, type ShaderGraphTarget } from "../../../scene/shaderGraph";
 import { parseShaderAsset } from "../../../scene/shaderAsset";
 import { allKeywordDefines } from "../../../scene/shaderKeywords";
 import { compileShaderGraph, type CompiledShaderGraph } from "../../shaderGraph/compile";
@@ -281,7 +281,7 @@ describe("shader graphs in the core frame's slots", () => {
     expect(tinted.problems.join()).toMatch(/Vertex colour.*the render core's frame yet/);
 
     const body = (line: string): string => `fn surface(s: MycoSurfaceInput, out: ptr<function, MycoSurface>) {\n  ${line}\n}`;
-    expect(placeGraph(asset(body("(*out).alpha = fragmentInputs.vMycoUv.x;"))).fault).toMatch(/"fragmentInputs\.vMycoUv".*D22/);
+    expect(placeGraph(asset(body("(*out).alpha = fragmentInputs.vMycoUv.x;"))).fault).toMatch(/"fragmentInputs\.vMycoUv", which is a name of the Babylon renderer's shaders$/);
     expect(placeGraph(asset(body("(*out).baseColor = uniforms.uMycoMainLightColor.rgb;"))).fault).toMatch(/"uniforms\.uMycoMainLightColor".*CM4/);
 
     // A shader asset declares every property of its own.
@@ -289,6 +289,74 @@ describe("shader graphs in the core frame's slots", () => {
     expect([placeGraph(many(6)).fault, placeGraph(many(7)).fault]).toEqual([null, expect.stringMatching(/reads 7 textures; .* has 6/)]);
     const wide = (length: number) => asset(body("(*out).alpha = 1.0;"), { properties: Array.from({ length }, (_, i) => ({ name: `V${i}`, type: "vector4", value: [0, 0, 0, 0] })) });
     expect([placeGraph(wide(64)).fault, placeGraph(wide(65)).fault]).toEqual([null, expect.stringMatching(/take 1040 bytes; .* has 1024/)]);
+  });
+
+  const surfaceOf = (line: string): string => `fn surface(s: MycoSurfaceInput, out: ptr<function, MycoSurface>) {\n  ${line}\n}`;
+  const placedText = (code: string): string => {
+    const p = placeGraph(asset(code));
+    expect(p.fault).toBeNull();
+    return p.code.map((s) => `//@@ ${s.slot}\n${s.wgsl}`).join("\n");
+  };
+  const slot = (text: string, name: string): string => text.split("//@@ ").find((part) => part.startsWith(`${name}\n`)) ?? "";
+
+  // (each name, what the function that reads it says in its place, and what else the module then has)
+  const REWRITTEN: readonly (readonly [string, string, readonly string[]])[] = [
+    ["uniforms.uMycoTime", "mycoTime()", ["fn mycoTime() -> f32"]],
+    ["uniforms.uMycoResolution", "mycoResolution()", ["return view.size;"]],
+    ["scene.view", "mycoViewMatrix()", ["return view.view;"]],
+    ["scene.vEyePosition", "vec4f(mycoEye(), -1.0)", ["return view.eye.xyz;"]],
+    ["fragmentInputs.vPositionW", "mycoOldPosW", ["var<private> mycoOldPosW: vec3f;"]],
+    ["fragmentInputs.vNormalW", "mycoOldNormalW", ["var<private> mycoOldNormalW: vec3f;"]],
+    ["finalWorld", "mycoOldWorld", ["var<private> mycoOldWorld: mat4x4f;", "fn mycoWorldMatrix(instance: u32) -> mat4x4f"]],
+  ];
+  for (const [old, core, module] of REWRITTEN) {
+    it(`writes the old renderer's ${old} as the core has it (D22)`, () => {
+      const text = placedText(`fn read() {\n  let v = ${old}; // ${old}\n}\n${surfaceOf("read();")}`);
+      expect(text).toContain(`let v = ${core}; // ${old}`);
+      for (const part of module) expect(text).toContain(part);
+    });
+  }
+
+  it("fills what stands for the old names where their code runs: the surface's before its code, the matrix before the vertex's (D22)", () => {
+    const code = `fn vertexOffset(v: MycoVertex) -> vec3f { return finalWorld[1].xyz; }\n${surfaceOf("(*out).baseColor = fragmentInputs.vPositionW + fragmentInputs.vNormalW;")}`;
+    const text = placedText(code);
+    expect(slot(text, "vertex.position")).toMatch(/^vertex\.position\nmycoOldWorld = mycoWorldMatrix\(vertex\.instance\);\nlet mycoOffset/);
+    expect(slot(text, "albedoBlock")).toMatch(/^albedoBlock\nmycoOldPosW = surface\.pos_w;\nmycoOldNormalW = surface\.normal_w;\nvar mycoS/);
+    expect(text.match(/fn mycoWorldMatrix\(/g)).toHaveLength(1);
+    expect(placedText(surfaceOf("(*out).alpha = 1.0;"))).not.toContain("mycoOld");
+  });
+
+  it("rewrites two names on a line, in a Custom Function too, and leaves a comment's and a project's own (D22)", () => {
+    const fn = { name: "Old", inputs: [], outputs: [{ name: "o", type: "vec3" }], wgsl: "/* scene.view */\no = fragmentInputs.vPositionW + (scene.view * finalWorld)[3].xyz;" };
+    const p = placeGraph(compile(graph("lit", {}, [node("fn", "customFunction", { function: fn as never })], [["fn.o", "output.emission"]])));
+    expect(p.fault).toBeNull();
+    const text = p.code.map((s) => s.wgsl).join("\n");
+    expect(text).toContain("/* scene.view */\no = mycoOldPosW + (mycoViewMatrix() * mycoOldWorld)[3].xyz;");
+    expect(placedText(`var<private> finalWorld: f32;\nvar<private> mycoEye: vec4f;\n${surfaceOf("(*out).alpha = finalWorld * scene.vEyePosition.w * mycoEye.x;")}`)).toContain("(*out).alpha = mycoOwn_finalWorld * vec4f(mycoEye(), -1.0).w * mycoOwn_mycoEye.x;");
+  });
+
+  it("refuses an old name the core has nothing for by name, and says where it stands (D22)", () => {
+    const fault = placeGraph(asset(surfaceOf("(*out).alpha = scene.ambient + finalWorld[0].x;")), [{ name: "scene.ambient", at: "s/frost.wgsl:2", rewritten: false }]).fault;
+    expect(fault).toBe(`its WGSL reads "scene.ambient" at s/frost.wgsl:2, which is a name of the Babylon renderer's shaders`);
+  });
+
+  it("lays out the parameters of every sample's shader asset and graph as Babylon's compile has them (D22)", () => {
+    const files = import.meta.glob<string>("../../../../../samples/*/shaders/*", { query: "?raw", import: "default", eager: true });
+    const project: Record<string, string> = {};
+    for (const [path, text] of Object.entries(files)) project[path.slice(path.indexOf("shaders/"))] = text;
+    Assets.addSource(Assets.fromObject(Object.fromEntries(Object.entries(project).map(([path, text]) => [path, path.endsWith(".json") ? JSON.parse(text) : text]))));
+    const made = Object.keys(project).filter((path) => /\.(shader|shadergraph)\.json$/.test(path));
+    expect(made.length).toBeGreaterThanOrEqual(5);
+    for (const path of made) {
+      const raw = JSON.parse(project[path]!);
+      const layout = (dialect?: typeof CORE_DIALECT) => {
+        const c = path.endsWith(".shader.json")
+          ? compileShaderAsset(parseShaderAsset(raw, path).shader, { wgsl: project[path.replace(".shader.json", ".wgsl")] }, [], dialect)
+          : compileShaderGraph(parseShaderGraph(raw, path).graph, { dialect });
+        return coreValueLayout(c.uniforms);
+      };
+      expect(layout(CORE_DIALECT), path).toEqual(layout());
+    }
   });
 
   it("lays numbers out as WGSL's uniform layout does", () => {

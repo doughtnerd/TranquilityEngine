@@ -30,6 +30,7 @@ import type { Builtin, FrameValue, ShaderStage } from "./nodes";
 import type { SurfaceDialect } from "./surfaceDialect";
 import { isFrameValue, sampleWgsl, wgslType } from "./wgsl";
 import { anyHolds, termsAt, type Term } from "./wgslConditionals";
+import { OLD_NAME_PLACED, rewriteOldNames } from "./oldNames";
 import { HELPERS_WGSL, type HelperName } from "./wgslHelpers";
 import { replaceNames, wgslNames } from "./wgslNames";
 
@@ -137,7 +138,7 @@ const calls = (text: string, name: string): boolean => new RegExp(`\\b${name}\\s
 const coreHelper = (h: HelperName): string => (h === "tangentFrame" ? HELPERS_WGSL[h].replaceAll("dpdy(", "-dpdy(") : HELPERS_WGSL[h]);
 
 /** What {@link projectCode} puts in a project's code by name. */
-const PLACED = new Set(["plugin", "mycoTime", "mycoResolution"]);
+const PLACED = new Set(["plugin", "mycoTime", "mycoResolution", ...OLD_NAME_PLACED]);
 /** What a project's own names begin with where they could meet the core's. */
 const OWN = "mycoOwn_";
 /** What the compiler's own text calls in a shader asset by the asset's name for it. */
@@ -147,9 +148,11 @@ const ownAtModule = (name: string): boolean => !ASSET_ENTRIES.has(name) && name 
 
 /**
  * A project's own WGSL as the core's module can hold it.
- * - **The documented shared uniforms** are read as the core has them: the time and the target's size by their functions,
- *   the properties (`uniforms.<Name>`) where the composer declares them. A parameter or a local named `uniforms` is the
- *   function's own, as WGSL says. Babylon's other `uMyco…` names stay, which `graphPlacement.ts` refuses by them.
+ * - **The old renderer's names the core has** (the shared time and target size, the view matrix, the eye, a surface's
+ *   world position and normal, the world matrix) are written as the core has them (`oldNames.ts`); the others stay, which
+ *   `graphPlacement.ts` refuses by them.
+ * - **The properties** (`uniforms.<Name>`) are read where the composer declares them. A parameter or a local named
+ *   `uniforms` is the function's own, as WGSL says.
  * - **Its names give way to the core's**: one it declares that hides what is written here (`plugin`, `mycoTime`) begins
  *   with {@link OWN}, and with `textures` (a shader asset's whole text, which reads its textures of these names) so does
  *   every one it declares at module scope, where the templates and the composer declare theirs. A word of the language's
@@ -176,7 +179,7 @@ function projectCode(code: string, textures: readonly string[] | null): string {
   const branches = new Map<string, Term[][]>();
   for (const n of names) if (n.use === "module" && n.branch) branches.set(n.name, [...(branches.get(n.name) ?? []), termsAt(code, n.start)]);
   for (const name of [...names.filter((n) => n.use === "module" && !n.branch).map((n) => n.name), ...(textures ?? [])]) branches.delete(name);
-  return replaceNames(code, (n) => {
+  const projected = replaceNames(code, (n) => {
     if (n.use === "member" || n.use === "language") return null;
     if (own.has(n.name)) {
       const declared = n.use === "global" ? branches.get(n.name) : undefined;
@@ -184,13 +187,11 @@ function projectCode(code: string, textures: readonly string[] | null): string {
       if (kept === false) return null;
       return kept === true ? OWN + n.name : `\n#if ${kept}\n${OWN}${n.name}\n#else\n${n.name}\n#endif\n`;
     }
-    return n.name === "uniforms" && (n.use === "free" || n.use === "global") && !/^\s*\.\s*uMyco(?!(?:Time|Resolution)\b)/.test(code.slice(n.end)) ? VALUES : null;
-  })
-    .replace(SHARED_TIME, "mycoTime()")
-    .replace(SHARED_RESOLUTION, "mycoResolution()");
+    return n.name === "uniforms" && (n.use === "free" || n.use === "global") && !/^\s*\.\s*uMyco/.test(code.slice(n.end)) ? VALUES : null;
+  });
+  // After the project's own names have given way: what is written here is the core's.
+  return rewriteOldNames(projected);
 }
-const SHARED_TIME = /\bplugin\.myco_graph\s*\.\s*uMycoTime\b/g;
-const SHARED_RESOLUTION = /\bplugin\.myco_graph\s*\.\s*uMycoResolution\b/g;
 
 const CORE_LANGUAGE: GraphLanguage = {
   id: "wgsl",

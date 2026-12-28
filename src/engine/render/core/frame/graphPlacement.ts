@@ -12,17 +12,20 @@
  *
  * **What is refused** ({@link PlacedGraph.refused}; each a phrase with who brings it) is left out and the rest drawn:
  * an output whose slot has no point in the templates, a target's lighting. {@link PlacedGraph.fault} is a graph that
- * cannot be drawn at all: a fog graph, more values or textures than a material holds, a project's own WGSL written
- * over Babylon's names, or one whose `uniforms` could be its own or its properties. {@link PlacedGraph.faultWith} is
+ * cannot be drawn at all: a fog graph, more values or textures than a material holds, a project's own WGSL that reads a
+ * name of Babylon's the frame has nothing for (those it has are rewritten: `shaderGraph/oldNames.ts`), or one whose
+ * `uniforms` could be its own or its properties. {@link PlacedGraph.faultWith} is
  * what only some of its keywords bring: the materials that turn them on cannot be drawn, the others are.
  */
 import type { ShadingModel } from "../../feature/slots";
 import type { CompiledShaderGraph, PhysicalInput } from "../../shaderGraph/compile";
-import { CORE_TEXTURES_MOST, CORE_VALUES_BYTES_MOST, coreValueLayout } from "../../shaderGraph/coreWgsl";
+import { CORE_TEXTURES_MOST, CORE_VALUES_BYTES_MOST, coreValueLayout, FRAME_FUNCTIONS } from "../../shaderGraph/coreWgsl";
+import { OLD_VALUES, oldNames } from "../../shaderGraph/oldNames";
 import { KEYWORD_PREFIX } from "../../../scene/shaderKeywords";
 import { mayKeep } from "../../shaderGraph/wgslConditionals";
 import { wgslNames } from "../../shaderGraph/wgslNames";
 import { MESH_NORMAL } from "./meshNormal";
+import type { OldNameSite } from "./shaderAssetNames";
 import type { ShaderCode } from "./shaderRegistry";
 import type { UniformField } from "./uniformBlock";
 
@@ -64,18 +67,22 @@ const TARGET_REFUSALS: Partial<Record<CompiledShaderGraph["target"], string>> = 
 /** The physical inputs whose slots no template holds, by the layer they belong to. */
 const PHYSICAL_LAYERS: Partial<Record<PhysicalInput, string>> = { clearcoat: "clear coat", sheenColor: "sheen", iridescence: "iridescence", anisotropy: "anisotropy" };
 
-/** Names only Babylon's shaders have, which a project's own WGSL (a Custom Function, a shader asset) may use. */
-const BABYLON_NAME = /^(?:(fragmentInputs|fragmentOutputs|vertexInputs|vertexOutputs|scene)\s*\.\s*\w+|finalWorld\b|uniforms\s*\.\s*uMyco\w+|mycoL2D\w+)/;
-
-/** What of a project's own WGSL cannot be drawn, by the names it reads and declares, or null. */
-function faultOfNames(code: string): string | null {
+/**
+ * What of a project's own WGSL cannot be drawn, by the names it reads and declares, or null. `code` is the compiled
+ * text, where the old renderer's names the core has are written as the core's already (`shaderGraph/oldNames.ts`):
+ * each one left is refused, with the places `sites` has for it in the project's files.
+ */
+function faultOfNames(code: string, sites: readonly OldNameSite[]): string | null {
   for (const n of wgslNames(code)) {
     if (n.name === "uniforms" && n.use === "module" && !n.branch) return `its WGSL (or a texture property) declares "uniforms" at module scope, which is what its properties are read by: rename it`;
     if (n.name === "uniforms" && n.use === "conditional") return `its WGSL declares "uniforms" under a keyword and reads it after the #endif, where it is the function's own with the keyword and the properties without: rename the function's own`;
-    const babylon = n.use === "free" ? BABYLON_NAME.exec(code.slice(n.start)) : null;
-    if (babylon) return `its WGSL reads "${babylon[0]}", which ${/uMycoMainLight/.test(babylon[0]) ? "the render core's frame has from CM4" : "is a name of the Babylon renderer's shaders (task D22)"}`;
   }
-  return null;
+  const refused = [...new Set(oldNames(code).flatMap((n) => (n.to === null ? [n.name] : [])))].map((name) => {
+    const places = sites.filter((s) => s.name === name).map((s) => s.at);
+    const why = name.startsWith("uniforms.uMycoMainLight") ? "the render core's frame draws from CM4" : "is a name of the Babylon renderer's shaders";
+    return `"${name}"${places.length === 0 ? "" : ` at ${places.join(" and ")}`}, which ${why}`;
+  });
+  return refused.length === 0 ? null : `its WGSL reads ${refused.join("; ")}`;
 }
 
 const NO_FAULT = (): null => null;
@@ -99,14 +106,14 @@ function faultWithKeywords(code: string): PlacedGraph["faultWith"] {
 /** A project's own WGSL in a compiled graph, with the compiler's around it. */
 const textOf = (c: CompiledShaderGraph): string => `${c.vertex.declarations}\n${c.vertex.body}\n${c.fragment.body}`;
 
-function faultOf(c: CompiledShaderGraph): string | null {
+function faultOf(c: CompiledShaderGraph, sites: readonly OldNameSite[]): string | null {
   if (c.target === "fog") return "a fog graph shades no surface; the core frame's fog is task D12b's";
   if (c.noWgsl) return "it has no WGSL code";
   const textures = c.uniforms.filter((u) => u.type === "sampler2D").length;
   if (textures > CORE_TEXTURES_MOST) return `it reads ${textures} textures; a material of the render core's frame has ${CORE_TEXTURES_MOST} of its own`;
   const { bytes } = coreValueLayout(c.uniforms);
   if (bytes > CORE_VALUES_BYTES_MOST) return `its properties take ${bytes} bytes; a material of the render core's frame has ${CORE_VALUES_BYTES_MOST}`;
-  return faultOfNames(textOf(c));
+  return faultOfNames(textOf(c), sites);
 }
 
 /**
@@ -127,10 +134,10 @@ fn mycoGraphNormal(pos: vec3f, n: vec3f, uv: vec2f, tangent: vec4f, mapped: vec3
 #endif
 }`;
 
-/** `c`, compiled in the core's dialect, as slot code: see the file's header. */
-export function placeGraph(c: CompiledShaderGraph): PlacedGraph {
+/** `c`, compiled in the core's dialect, as slot code: see the file's header. `sites`: where its old names stand, for the fault. */
+export function placeGraph(c: CompiledShaderGraph, sites: readonly OldNameSite[] = []): PlacedGraph {
   const model = MODELS[c.target] ?? "default";
-  const fault = faultOf(c);
+  const fault = faultOf(c, sites);
   if (fault !== null) return { model, code: [], uniforms: [], refused: [], fault, faultWith: NO_FAULT, vertexColor: false };
   const f = c.fragment, physical = f.physical ?? {};
   const code: ShaderCode[] = [];
@@ -151,8 +158,15 @@ export function placeGraph(c: CompiledShaderGraph): PlacedGraph {
   const specular = !!(physical.ior || physical.specularIntensity || physical.specularColor);
   const clip = f.hair ? (f.alphaClip ?? HAIR_CLIP) : f.alphaClip;
   const mapped = f.normal !== null && !c.target.startsWith("sprite-");
+  // The variables the old renderer's names are written as, where the code reads them.
+  const read = new Set(wgslNames(textOf(c)).flatMap((n) => (n.use === "free" || n.use === "global" ? [n.name] : [])));
+  const old = OLD_VALUES.filter((v) => read.has(v.name));
+  const filled = (stage: "vertex" | "surface"): (string | null)[] => old.filter((v) => v.stage === stage).map((v) => `${v.name} = ${v.from};`);
+  const world = old.some((v) => v.name === "mycoOldWorld") && !c.vertex.declarations.includes("fn mycoWorldMatrix(");
   add("vertex.definitions", [
     c.vertex.declarations,
+    ...old.map((v) => `var<private> ${v.name}: ${v.type};`),
+    world ? FRAME_FUNCTIONS.mycoWorldMatrix! : null,
     mapped ? GRAPH_NORMAL : null,
     clip ? "var<private> mycoGraphClip: f32;" : null,
     metalRough ? "var<private> mycoGraphMetalRough: vec2f;" : null,
@@ -161,7 +175,7 @@ export function placeGraph(c: CompiledShaderGraph): PlacedGraph {
     physical.transmission ? "var<private> mycoGraphTransmission: f32;" : null,
   ]);
 
-  add("vertex.position", [c.vertex.body, c.vertex.offset ? `vertex.pos_local = vertex.pos_local + (${c.vertex.offset});` : null, c.vertex.varyings]);
+  add("vertex.position", [...filled("vertex"), c.vertex.body,c.vertex.offset ? `vertex.pos_local = vertex.pos_local + (${c.vertex.offset});` : null, c.vertex.varyings]);
 
   const body = [f.eye?.prelude ?? "", f.body].filter(Boolean).join("\n");
   const vertexColor = /\bmycoVColor\b/.test(body);
@@ -169,6 +183,7 @@ export function placeGraph(c: CompiledShaderGraph): PlacedGraph {
   add("albedoBlock", [
     // The resolver's row is white with no texture: the base colour here is the vertex colour alone.
     vertexColor ? "let mycoVColor: vec4f = vec4f(surface.albedo, 1.0);" : null,
+    ...filled("surface"),
     body,
     `surface.albedo = ${f.baseColor};`,
     `surface.alpha = ${f.alpha};`,
