@@ -459,39 +459,18 @@ fn box_in_planes(b: &[f32; 6], planes: &[[f64; 4]]) -> bool {
     })
 }
 
-/// Whether box `b` is big enough to cast from where `size` looks (a cascade view's `caster_size`: the eye, then the
-/// threshold; none above 0 is no rule): its bounding sphere's radius at least the threshold times its centre's distance
-/// from the eye. `shadowCulling.ts`' `bigEnough`, in `vis-cull`'s single precision, so a mover the plan counts is one the
-/// cascade's moving list draws.
-fn big_enough(b: &[f32; 6], size: [f32; 4]) -> bool {
-    let t = size[3];
-    if t <= 0.0 {
-        return true;
-    }
-    let (ex, ey, ez) = (
-        (b[3] - b[0]) * 0.5,
-        (b[4] - b[1]) * 0.5,
-        (b[5] - b[2]) * 0.5,
-    );
-    let (dx, dy, dz) = (
-        b[0] + ex - size[0],
-        b[1] + ey - size[1],
-        b[2] + ez - size[2],
-    );
-    ex * ex + ey * ey + ez * ez >= t * t * (dx * dx + dy * dy + dz * dz)
-}
-
 /// **The small-caster rule of a cascade layer** (R113a): whether a caster of world box `b` (min x, y, z, max
 /// x, y, z) is big enough for the cascade whose split begins `near` metres along the followed view (the row's
 /// `split[0]`), at the tier's `threshold` (radius over distance, `FrameSettings.shadow_caster_threshold`; not above 0:
 /// no rule). A function of the layer and the caster alone: the caster's radius (half its box's diagonal) at least
-/// `threshold × near`, the eye-based rule ([`big_enough`]) at the cascade's design distance, its near split: the
+/// `threshold × near`, the eye-based rule (`vis_cull::Size`) at the cascade's design distance, its near split: the
 /// nearest receiver that reads this layer, where a shadow the layer holds is seen at its largest. A caster today's rule
 /// keeps within the slice (its distance at least `near`) is kept; one whose shadow, read at `near` or beyond, is under
 /// the threshold is dropped. In the layer's texels: the radius at least `threshold × near × map size / (2 ×
 /// half-width)`. The camera's eye, which moves within the cache's guard while the layer is kept, plays no part. The
 /// rule of every pass of a cascade, the moving one too (a mover drawn over the kept layer and the same mover in the
-/// layer drawn whole are one shadow); a plain map, drawn every frame and never kept, keeps [`big_enough`].
+/// layer drawn whole are one shadow). A plain map, drawn every frame and never kept, is held to the eye-based rule: its
+/// row's `caster_size` is the eye and the threshold, which the casters stage culls its list by (`vis_cull::Size`).
 ///
 /// `r² ≥ (t × near)²` in 32-bit arithmetic as the core's casters stage computes it (`render-core`
 /// `casters/cascades.rs`), so the plan and the core agree to the bit.
