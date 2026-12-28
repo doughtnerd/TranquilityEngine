@@ -7,10 +7,10 @@
 // (`CoreViewRows.prepare`), so the test lists a view that occludes or one that does not.
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { Scene as BabylonScene } from "@babylonjs/core/scene.js";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { _startWorldService } from "../../core/worldServices";
 import { Assets, Engine, GameObject, Material, SceneManager } from "../../index";
-import { loadMeshes } from "../../scene/models";
+import { loadMeshes, loadModel } from "../../scene/models";
 import { Camera, LODGroup, MeshRenderer } from "../components";
 import { DRAWABLE, DRAWABLE_FLAGS } from "../core/abi";
 import { CoreHost } from "../core/CoreHost";
@@ -124,6 +124,47 @@ describe("the mesh rows' occluder column (task B25)", () => {
     frame(true);
     expect(occluderOf(rowsOf(c)[0]!)).toBe(idOfA);
     expect(occluderOf(rb!), "the other renderer's row is as it was").toBeGreaterThan(0);
+  });
+
+  it("declares a mesh its model's import settings make glass as one that hides nothing (C8)", async () => {
+    // a glTF of one triangle whose surface "Pane" is opaque, mapped to a glass material by its import settings
+    const bin = Buffer.concat([Buffer.from(new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]).buffer), Buffer.from(new Uint16Array([0, 1, 2]).buffer)]);
+    const json = {
+      asset: { version: "2.0" },
+      scene: 0,
+      scenes: [{ nodes: [0] }],
+      nodes: [{ mesh: 0 }],
+      meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1, material: 0 }] }],
+      materials: [{ name: "Pane" }],
+      accessors: [
+        { bufferView: 0, componentType: 5126, count: 3, type: "VEC3", min: [0, 0, 0], max: [1, 1, 0] },
+        { bufferView: 1, componentType: 5123, count: 3, type: "SCALAR" },
+      ],
+      bufferViews: [
+        { buffer: 0, byteOffset: 0, byteLength: 36 },
+        { buffer: 0, byteOffset: 36, byteLength: 6 },
+      ],
+      buffers: [{ uri: `data:application/octet-stream;base64,${bin.toString("base64")}`, byteLength: bin.length }],
+    };
+    const gltf = `data:model/gltf+json;base64,${Buffer.from(JSON.stringify(json)).toString("base64")}`;
+    Assets.addSource(
+      Assets.fromObject({
+        "pane.gltf": gltf,
+        "pane.gltf.meta.json": { format: "myco.import@1", materials: { Pane: "glass.material.json" } },
+        "plain.gltf": gltf,
+        "glass.material.json": { format: "myco.material@1", shader: "physical", transmission: 1 },
+      }),
+    );
+    await Promise.all([loadModel("pane.gltf"), loadModel("plain.gltf")]);
+    const declared = vi.spyOn(rows.occluders, "occluder");
+    renderCoreSwitches.extraction = true;
+    group("g", 5, ["pane.gltf"]);
+    frame(true);
+    expect(declared.mock.calls.map((c) => c[3])).toEqual([false]);
+    group("h", 7, ["plain.gltf"]);
+    frame(true);
+    expect(declared.mock.calls.at(-1)![3]).toBe(true);
+    declared.mockRestore();
   });
 
   it("names none while the stage is not asked for or extraction is off, and names them the frame both hold", () => {

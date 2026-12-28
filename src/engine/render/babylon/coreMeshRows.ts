@@ -99,7 +99,7 @@ import { queueOfMaterial, surfaceOfMaterial } from "./queues";
 
 /** What the rows read of a renderer's entry in the mesh feature (`MeshEntry`), and the one field they keep on it. */
 export interface RowEntry {
-  readonly renderer: { readonly isActiveAndEnabled: boolean; readonly occlusion: string; readonly materials: readonly string[]; readonly material: string; readonly node: { readonly entity: number } };
+  readonly renderer: { readonly isActiveAndEnabled: boolean; readonly occlusion: string; readonly mesh: string; readonly materials: readonly string[]; readonly material: string; readonly node: { readonly entity: number } };
   /** Per model mesh, the batch it wants at LOD0. The same object while the draw is the same. */
   readonly keys: readonly DrawKey[];
   readonly sources: readonly ModelMesh[] | null;
@@ -604,7 +604,7 @@ export class CoreMeshRows {
     const sources = e.sources, keys = e.keys;
     // What it occludes with, declared before `frame_begin` sizes the arena, so its rows name it this frame (B25).
     if (sources) {
-      const o = rendererOccluder(e.renderer.materials, e.renderer.material, sources);
+      const o = rendererOccluder(e.renderer.materials, e.renderer.material, sources, e.renderer.mesh);
       this.occluders.occluder(e, o.geometries, o.local, o.opaque);
     }
     const n = Math.min(drawableRows(sources), keys.length);

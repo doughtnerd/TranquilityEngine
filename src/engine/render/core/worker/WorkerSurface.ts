@@ -68,6 +68,11 @@
  * console warning. The page's own core frame is also the fallback when the first worker cannot start, on the page
  * canvas itself.
  *
+ * **A page half whose module dies** (task FX17; `pageFrame.ts` says how it starts again) is this surface's to wait for:
+ * nothing is built meanwhile, the worker lives on with the frame it shows, `Graphics.deviceState` stays `"ready"` (no
+ * device is lost), and once the half runs again the frames in flight are dropped and a frame is owed. When its restarts
+ * ran out, the page's own core frame draws, as when the workers' did.
+ *
  * Imports nothing of Babylon and nothing under `render/babylon/` (`src/engine/tests/coreFramePath.test.ts`).
  */
 import type { Component } from "../../../core/Component";
@@ -87,6 +92,7 @@ import type { RenderPolicyPort } from "../../renderPolicy";
 import { appliedPixelRatio, noRenderDiagnostics, type ObjectCounts, type PixelGrid, type ReadinessReport, type RenderDiagnostics, type RenderDraw, type RenderSurface } from "../../RenderSurface";
 import { surfaceOf } from "../../webSurface";
 import type { CoreDevice } from "../CoreMemory";
+import { HEALTHY_FRAMES, MAX_RESTARTS } from "../restartBound";
 import { CanvasStandIn } from "./canvasStandIn";
 import type { PacketSink } from "./packetFeed";
 import { MAX_FRAMES_IN_FLIGHT, PagePacer } from "./pacing";
@@ -206,13 +212,6 @@ export function domPageClock(): PageClock {
 const START_WAIT_MS = 20_000;
 /** How long a disposed worker has to let go of its device before it is terminated anyway. */
 const DISPOSE_WAIT_MS = 1_000;
-/**
- * Workers started in a row in place of one that died or hung before the page draws instead (the file's header). Three,
- * as the device owner's three requests for a lost device: a fault that survives three fresh workers is the machine's.
- */
-const MAX_RESTARTS = 3;
-/** Frames a restarted worker answers before its restart no longer counts toward {@link MAX_RESTARTS} (ten seconds at 60 Hz). */
-const HEALTHY_FRAMES = 600;
 /** `STATUS_OK`, and what the worker says of a frame it did not run (`WorkerCore.NOT_RUN`). */
 const OK = 0, NOT_RUN = -1;
 /** Packet buffers kept for reuse. */
@@ -381,7 +380,7 @@ export class WorkerSurface implements RenderSurface {
         if (this.fallen) return await this.fallen.started;
       }
       const { PageFrame } = await pageModule;
-      const page = await PageFrame.start({ settings: this.settings, pixelGrid: () => this.pixelGrid(), world: () => this.owner, sink: this.sink, disposal: this.disposal });
+      const page = await PageFrame.start({ settings: this.settings, pixelGrid: () => this.pixelGrid(), world: () => this.owner, sink: this.sink, disposal: this.disposal, restarted: () => this.pageRestarted(), gaveUp: (why) => this.fallBackLate(`page half ${why}`) });
       if (this.disposed || this.fallen) {
         page?.dispose();
         return this.fallen ? await this.fallen.started : false;
@@ -391,6 +390,7 @@ export class WorkerSurface implements RenderSurface {
     } catch (err) {
       console.error("[myco] Graphics.renderCore.worker is on, and the core frame could not start in its worker for this World: it draws nothing.", err);
       this.stopWorker();
+      this.followed.set("unavailable"); // nothing will be drawn: what a game reads, until this surface is disposed
       return false;
     }
   }
@@ -446,7 +446,7 @@ export class WorkerSurface implements RenderSurface {
     for (;;) {
       if (this.disposed || this.fallen) return;
       if (this.attempts >= MAX_RESTARTS) {
-        this.fallBackLate(reason);
+        this.fallBackLate(`worker ${reason}, after ${MAX_RESTARTS} restarts in a row`);
         return;
       }
       this.attempts++;
@@ -489,12 +489,13 @@ export class WorkerSurface implements RenderSurface {
   }
 
   /**
-   * The restarts ran out (`reason`, the last failure): said once, and the page's own core frame draws from now on, on a
-   * canvas laid over the page canvas (which input still listens to). The page half lets go of the page's one core first,
-   * for the fallback to take.
+   * The worker's restarts, or the page half's, ran out (`what`: which, and its last failure): said once, and the page's
+   * own core frame draws from now on, on a canvas laid over the page canvas (which input still listens to). The page
+   * half lets go of the page's one core first, for the fallback to take.
    */
-  private fallBackLate(reason: string): void {
-    console.warn(`[myco] Graphics.renderCore.worker is on, and the core frame's worker ${reason}, after ${MAX_RESTARTS} restarts in a row: this World's core frame draws on the page instead.`);
+  private fallBackLate(what: string): void {
+    if (this.disposed || this.fallen) return;
+    console.warn(`[myco] Graphics.renderCore.worker is on, and the core frame's ${what}: this World's core frame draws on the page instead.`);
     this.killWorker();
     this.followed.dispose(); // the fallback's own device is followed from now on
     this.page?.dispose();
@@ -503,6 +504,15 @@ export class WorkerSurface implements RenderSurface {
     const canvas = this.stand.fresh(this.bufferWidth, this.bufferHeight);
     canvas.style.objectFit = "";
     this.fallen = this.options.fallback(canvas);
+  }
+
+  /**
+   * The page half's core died and runs again (`pageFrame.ts`): the frames in flight were the one before's (their answers
+   * name its rows), its first packet is whole, and the World is owed that frame.
+   */
+  private pageRestarted(): void {
+    this.pacer.dropInFlight();
+    this.owe();
   }
 
   /** The worker's next answer to `start`, or why none came (within `waitMs`; 0: no limit). */
@@ -629,7 +639,7 @@ export class WorkerSurface implements RenderSurface {
 
   /** Whether a frame built now would be sent: the worker presents and has room, the page is shown and the canvas has a size. */
   private room(): boolean {
-    return this.page !== null && this.presenting && !this.deviceHeld && this.worker !== null && this.pacer.room() && !this.clock.hidden() && this.drawable();
+    return this.page !== null && this.page.running && this.presenting && !this.deviceHeld && this.worker !== null && this.pacer.room() && !this.clock.hidden() && this.drawable();
   }
 
   /** The canvas is laid out with a size (not `display: none`, not zero-sized): a frame for it has views to draw. */

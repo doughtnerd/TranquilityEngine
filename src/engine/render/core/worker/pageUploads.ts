@@ -19,7 +19,8 @@
  *
  * **Sent again**: never by the outbox itself. After a device replaced in the worker, or a worker started again, the page
  * host's `CoreHost.deviceReplacedElsewhere` moves `deviceAttaches`, and the writers hand their bytes over again, as on
- * the page path after a replaced device (`WorkerSurface.ts`).
+ * the page path after a replaced device (`WorkerSurface.ts`). After the page module itself died, the outbox of the next
+ * one begins by freeing what this one left in the worker ({@link PageUploads.succeed}).
  *
  * **A steady frame allocates nothing here:** a frame with nothing to carry costs nothing, and one that carries only the
  * steady traffic (a buffer written, a readback asked, a readback's buffer handed back, each frame) reuses its records
@@ -65,6 +66,9 @@ export class PageUploads implements UploadTap {
   /** The slot being filled. */
   private filling = 0;
   private readonly shapes = new Map<number, TextureShape>();
+  /** The mesh rows whose bytes, and the buffers whose making, went through here and were not freed since. */
+  private readonly meshes = new Set<number>();
+  private readonly buffers = new Set<number>();
   /** The records of the steady kinds, kept to be filled again. */
   private readonly freeBuffers = new ReusedList<BufferUpload>();
   private readonly freeFrees = new ReusedList<BufferFreeUpload>();
@@ -78,12 +82,34 @@ export class PageUploads implements UploadTap {
 
   meshCommitted(mesh: number, layout: number, vertexBytes: number, indexBytes: number, bytes: ArrayBuffer): void {
     this.dropMesh(mesh);
+    this.meshes.add(mesh);
     this.push({ kind: "mesh", mesh, layout, vertexBytes, indexBytes, bytes });
+  }
+
+  /**
+   * This outbox takes the place of `before`, whose page module died (task FX17; `pageFrame.ts`): the module after it
+   * hands out the same handles and numbers from the first again, and the worker still maps them to what they named. So
+   * the first uploads here free, in the worker, whatever `before` may have left in it: what it sent and did not free,
+   * and what it freed and had not sent yet. A free of what the worker does not hold does nothing.
+   */
+  succeed(before: PageUploads): void {
+    const meshes = new Set(before.meshes), textures = new Set(before.shapes.keys()), buffers = new Set(before.buffers);
+    const unsent = before.slot.uploads;
+    for (let i = 0; i < unsent.length; i++) {
+      const u = unsent.at(i);
+      if (u.kind === "meshFree") meshes.add(u.mesh);
+      else if (u.kind === "textureFree") textures.add(u.texture);
+      else if (u.kind === "bufferFree") buffers.add(u.buffer);
+    }
+    for (const mesh of meshes) this.meshFreed(mesh);
+    for (const texture of textures) this.textureFreed(texture);
+    for (const buffer of buffers) this.bufferFree(buffer);
   }
 
   /** Mesh row `mesh`'s geometry was freed (`mesh_free`): its bytes not sent yet are not sent, and the worker frees its own. */
   meshFreed(mesh: number): void {
     this.dropMesh(mesh);
+    this.meshes.delete(mesh);
     this.slot.uploads.push({ kind: "meshFree", mesh });
   }
 
@@ -112,6 +138,7 @@ export class PageUploads implements UploadTap {
     u.usage = usage;
     u.offset = offset;
     u.bytes = bytes;
+    this.buffers.add(buffer);
     const slot = this.slot;
     slot.uploads.push(u);
     if (bytes) slot.transfer.push(bytes);
@@ -121,6 +148,7 @@ export class PageUploads implements UploadTap {
   bufferFree(buffer: number): void {
     const u = this.freeFrees.length > 0 ? this.freeFrees.pop() : ({ kind: "bufferFree" } as BufferFreeUpload);
     u.buffer = buffer;
+    this.buffers.delete(buffer);
     this.slot.uploads.push(u);
   }
 
@@ -162,6 +190,8 @@ export class PageUploads implements UploadTap {
   clear(): void {
     for (const slot of this.ring) this.recycle(slot);
     this.shapes.clear();
+    this.meshes.clear();
+    this.buffers.clear();
   }
 
   /** A slot posted {@link RING} frames ago, emptied for filling again: its steady records go back to be reused. */

@@ -20,6 +20,7 @@ import { Environment, Fog, LensFlare, Light, Light2D, ParticleSystem, PlanarRefl
 import { CrowdFrame, crowdFramesOf } from "../../crowds/frames";
 import { Graphics } from "../../Graphics";
 import { MeshRenderer } from "../../meshRenderer";
+import { _registeredRenderFeatures } from "../../renderFeatures";
 import { LightProbeVolume } from "../../probeVolume/LightProbeVolume";
 import { WaterSurface } from "../../water/WaterSurface";
 import { CANNOT_DRAW } from "./cannotDraw";
@@ -64,6 +65,10 @@ beforeEach(async () => {
   Assets.addSource(Assets.fromObject({ "s.json": { format: "myco.scene@1", nodes: [] }, "a.sky.json": JSON.parse(formatSky(defaultSky())) }));
   await Engine.create({ headless: true });
   await SceneManager.load("s.json");
+  // The lazy features' modules, read by their own registrations' loaders: a surface still loads each on its World's
+  // need, but from here on that takes turns of the event loop, which the frames below give it, and no reading of files
+  // (some 50 of them, as long as the machine takes: the frames were over before it, two runs in five; T-d).
+  await Promise.all(_registeredRenderFeatures().map((f) => f.load()));
 });
 
 afterEach(() => {

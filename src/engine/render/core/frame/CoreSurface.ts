@@ -51,9 +51,12 @@
  * (`Graphics.deviceState` reads lost, then ready: what a game sees of the restart); then takes a new instance of the
  * module on a new host, attaches it to the replacement device and makes the parts again, as at the start. The row
  * writers are new, so the World is drawn again from its rows after a few frames not drawn; what the surface said it
- * cannot draw is not said again. {@link MAX_DEATHS} deaths in a row (a restarted core counts no more once it drew
- * {@link HEALTHY_FRAMES} frames) end it: the surface says so as an error and draws nothing more, never a core
- * restarted every frame.
+ * cannot draw is not said again. The page's one core stays this surface's meanwhile (`CoreHost.disposeKeeping`): one
+ * that waits for it goes on waiting. A core that dies as it is started, an attach to the device that never ends among
+ * them (`CoreHost.attachDevice` ends it), and a device lost before the core is attached to it, are failures as the first
+ * was, at the first start too: past {@link MAX_RESTARTS} in a row (`restartBound.ts`) the surface says so as an error
+ * and draws nothing more, never a core restarted every frame; whoever waits then gets the core, and
+ * `Graphics.deviceState` reads `"unavailable"` until this surface is disposed or a newer one starts.
  *
  * Imports nothing of Babylon and nothing under `render/babylon/` (`src/engine/tests/coreFramePath.test.ts`).
  */
@@ -65,7 +68,7 @@ import type { World, WorldKind } from "../../../core/World";
 import type { WarmContent } from "../../../scene/warmUp";
 import { CanvasCssSize } from "../../canvasCssSize";
 import { fitCanvas } from "../../canvasFit";
-import { deviceReportOf, followDeviceOwner } from "../../deviceState";
+import { deviceReportOf, followDevice, followDeviceOwner } from "../../deviceState";
 import { ViewportHandle, type EditorViewport } from "../../editorViewport";
 import type { SurfaceHandle } from "../../feature/surfaceHandle";
 import { Graphics } from "../../Graphics";
@@ -74,9 +77,11 @@ import type { RenderPolicyPort } from "../../renderPolicy";
 import { appliedPixelRatio, noRenderDiagnostics, type ObjectCounts, type PixelGrid, type ReadinessReport, type RenderDiagnostics, type RenderSurface } from "../../RenderSurface";
 import { surfaceOf } from "../../webSurface";
 import type { AssetMemory } from "../assets";
-import type { CoreDevice, CoreHost, FrameCapacities, FrameInputs, PlanResult } from "../CoreHost";
+import type { CoreDevice, CoreHost, FrameCapacities, FrameInputs, KeptPlace, PlanResult } from "../CoreHost";
+import type { CoreDeadError } from "../CoreMemory";
 import type { CoreFeed } from "../feeds";
 import type { DeviceProvider } from "../gpu/DeviceOwner";
+import { MAX_RESTARTS, RestartBound } from "../restartBound";
 import type { CannotDraw } from "./cannotDraw";
 import type { CoreFeatureSet } from "./coreFeatures";
 import type { CoreRenderHost } from "./CoreRenderHost";
@@ -144,10 +149,6 @@ const NO_DEVICE = 6, NOT_READY = 8;
 const PRESENT_BACKOFF_MAX = 64;
 /** What the frame stats are told `execute_frame` returned on a frame it did not run. */
 const NOT_RUN = -1;
-/** The most times in a row a surface starts its core again after it threw or trapped; the next death ends the surface's drawing (the worker's `MAX_RESTARTS`). */
-const MAX_DEATHS = 3;
-/** Frames a restarted core draws before its death no longer counts toward {@link MAX_DEATHS} (ten seconds at 60 Hz; the worker's `HEALTHY_FRAMES`). */
-const HEALTHY_FRAMES = 600;
 /** The row tables a loader's counts reserve (`ROW_TABLE_IDS`): drawables, meshes, submeshes, materials. */
 const TABLE_DRAWABLE = 1, TABLE_MESH = 3, TABLE_SUBMESH = 4, TABLE_MATERIAL = 5;
 /** A game World on the core frame has no renderer policy to steer (the editor's play mode sets none it reads yet). */
@@ -215,15 +216,18 @@ export class CoreSurface implements RenderSurface {
   private presentBackoff = 1;
   /** "A re-attach failed" was said for this surface. */
   private reattachSaid = false;
-  /** What a start makes the core and its parts from, kept for the starts after a death (`build`). */
+  /** What a start makes the core and its parts from, kept for the starts after a death ({@link bring}). */
   private kit: CoreKit | null = null;
-  /** The owner's state is listened to (once, whatever the starts). */
-  private stateHeard = false;
-  /** Deaths of the core in a row, the frames the core drew since the last, and whether a death is being recovered from. */
-  private deaths = 0;
-  private healthy = 0;
+  /** The page's one core kept for this surface between a core that failed and the next; null otherwise. */
+  private place: KeptPlace | null = null;
+  /** The surface's device as `Graphics.deviceState` follows it: the owner's, or none to be had. */
+  private followed: { release(): void; drawsNoMore?(): void } | null = null;
+  /** The generation of the owner's device the core being made is attached to (`DeviceProvider.generation`). */
+  private attachedTo = 0;
+  /** The core's failures in a row, and whether one is being recovered from. */
+  private readonly bound = new RestartBound();
   private restarting = false;
-  /** {@link build} is at work: the core is set, its parts not all made yet. */
+  /** {@link bring} is at work: the core is being made, or its parts. */
   private building = false;
   /** Settles when the surface is disposed: a start waiting for the core stops waiting then. */
   private readonly disposal: Promise<void>;
@@ -326,30 +330,58 @@ export class CoreSurface implements RenderSurface {
         try {
           this.provider = await createDeviceProvider();
         } catch (err) {
-          console.error("[myco] Graphics.renderCore.frame is on, and WebGPU gave no device for the core frame: this World draws nothing.", err);
+          if (!this.disposed) {
+            console.error("[myco] Graphics.renderCore.frame is on, and WebGPU gave no device for the core frame: this World draws nothing.", err);
+            const none = (this.followed = followDevice(this));
+            none.set("unavailable");
+          }
           return false;
         }
         if (this.disposed) return this.stop();
-        followDeviceOwner(this, this.provider);
+        this.followed = followDeviceOwner(this, this.provider);
+        this.provider.onStateChange((state) => this.deviceState(state));
       }
-      return await this.build(this.kit);
+      return await this.bring(this.kit);
     } catch (err) {
-      console.error("[myco] Graphics.renderCore.frame is on, and the render core could not start for this World: it draws nothing.", err);
-      this.stop();
-      return false;
+      if (!this.disposed) console.error("[myco] Graphics.renderCore.frame is on, and the render core could not start for this World: it draws nothing.", err);
+      return this.stop();
     }
   }
 
   /**
-   * The core and everything made on it, from `kit`: at the start, and again after each death of the core (the file's
-   * header, "A core that threw or trapped"). True once the core is attached and its parts are made; false when the
-   * surface was disposed meanwhile (everything let go of). Throws what the core's making or its attach threw: the
-   * caller says it and stops the surface.
+   * The core made and everything on it, from `kit`: at the start, and again after a death of the core (the file's
+   * header, "A core that threw or trapped"). A core that dies as it is made, and a device lost before the core is
+   * attached to it, are failures as a death in a frame is ({@link failed}): counted in the same bound, and the core made
+   * again. True once it is attached and its parts are made; false when the surface was disposed meanwhile or this was
+   * one failure too many (said), with everything let go of. Throws what stopped it otherwise: the caller says it and
+   * stops the surface.
    */
-  private async build(kit: CoreKit): Promise<boolean> {
+  private async bring(kit: CoreKit): Promise<boolean> {
     this.building = true;
     try {
-      return await this.assemble(kit);
+      for (;;) {
+        this.attachedTo = this.provider?.generation ?? 0;
+        try {
+          if (!(await this.assemble(kit))) return false;
+          if (!this.host?.dead) {
+            this.restarting = false;
+            return true;
+          }
+        } catch (err) {
+          if (this.disposed) return this.stop();
+          if (!this.host?.dead) {
+            // Nothing of the core's: the device went under it (its state, or by now another device's), or it is final.
+            const provider = this.provider;
+            if (!provider || provider.state === "unavailable" || (provider.state === "ready" && provider.generation === this.attachedTo)) throw err;
+            if (!this.failed(null)) return false;
+            continue;
+          }
+        }
+        const host = this.host!;
+        if (!this.failed(host.memory.death)) return false;
+        await this.dropDevice();
+        if (this.disposed) return this.stop();
+      }
     } finally {
       this.building = false;
     }
@@ -361,7 +393,7 @@ export class CoreSurface implements RenderSurface {
     let taken: CoreHost | null = null;
     for (let waited = false; !taken; ) {
       try {
-        taken = await CoreHost.create([this.feed], { device: this.device, wholeFrame: true });
+        taken = await CoreHost.create([this.feed], { device: this.device, wholeFrame: true, died: this.hostDied, place: this.place ?? undefined });
       } catch (err) {
         if (!(err instanceof CoreBusyError)) throw err;
         if (!waited) {
@@ -377,15 +409,25 @@ export class CoreSurface implements RenderSurface {
     }
     const core = taken;
     this.host = core;
+    this.place = null; // spent on this host
     const provider = this.provider;
-    const status = provider ? await provider.attachCore((device, queue) => core.attachDevice(device, queue)) : core.attachNullDevice();
-    if (this.disposed) return this.stop();
-    if (status !== OK) throw new Error(`the core's device attach returned status ${status}`);
-    this.attached = true;
-    if (provider && !this.stateHeard) {
-      this.stateHeard = true;
-      provider.onStateChange((state) => this.deviceState(state));
+    if (provider) {
+      // The device in use, or the replacement of one lost meanwhile (as this surface waited for the core).
+      await provider.provide();
+      if (this.disposed) return this.stop();
+      const generation = (this.attachedTo = provider.generation);
+      const status = await provider.attachCore((device, queue) => core.attachDevice(device, queue));
+      if (this.disposed) return this.stop();
+      // A device lost under the attach: whatever it answered is of a device that is gone. `provide` waits for the next.
+      if (status !== OK) await provider.provide();
+      if (this.disposed) return this.stop();
+      if (provider.state !== "ready" || provider.generation !== generation) throw new Error("the GPU device was lost as the render core was attached to it");
+      if (status !== OK) throw new Error(`the core's device attach returned ${this.statusName(status)}`);
+    } else {
+      const status = core.attachNullDevice();
+      if (status !== OK) throw new Error(`the core's device attach returned ${this.statusName(status)}`);
     }
+    this.attached = true;
 
     // Said once for each World the surface draws: forgotten with the scan when the surface lets its World go. Kept
     // through a core started again, so what was said is not said again.
@@ -406,7 +448,8 @@ export class CoreSurface implements RenderSurface {
     this.frameStats = this.make(frameStats, context);
     this.warmWait = this.make(warmWait, context);
     this.draws = this.make(draws, context);
-    this.attachPresent();
+    // A device lost while the parts' code loaded: its replacement's attach (`followDevice`) attaches the canvas.
+    if (this.attached) this.attachPresent();
     this.applyQuality();
     return true;
   }
@@ -461,58 +504,68 @@ export class CoreSurface implements RenderSurface {
    * of, and unless this was one death too many in a row, the device replaced and the core started again.
    */
   private recover(host: CoreHost): void {
-    // While the core is being made (`build`), a death found by a frame is left to the frame after the making ends.
-    if (this.restarting || this.building || this.host !== host) return;
-    this.restarting = true;
-    const death = host.memory.death;
-    const why = death?.panic ? `the module panicked: ${death.panic}` : `a call into the module threw ${death?.cause instanceof Error ? `${death.cause.name}: ${death.cause.message}` : String(death?.cause)}`;
-    this.healthy = 0;
-    const last = ++this.deaths > MAX_DEATHS;
-    if (last) {
-      console.error(`[myco] the render core threw or trapped again (${why}), ${this.deaths} times in a row: the core frame is not started again, and this World draws nothing more.`, death);
-    } else {
-      console.warn(
-        `[myco] the render core threw or trapped (${why}): its module instance is dead. The core frame starts again on a new instance${this.provider ? " and a new GPU device" : ""}, and draws this World again from its rows after a few frames not drawn (restart ${this.deaths} of ${MAX_DEATHS} in a row).`,
-        death,
-      );
-    }
-    if (last) {
-      this.stop();
-      this.restarting = false;
-      return;
-    }
-    this.dropCore();
-    void this.restart();
+    // While the core is being made, its death is `bring`'s to take up, wherever it is found.
+    if (this.building || this.host !== host) return;
+    if (this.failed(host.memory.death)) void this.restart();
   }
 
-  /** The core started again after a death: the device replaced first (a GPU's), then {@link build}. A failure ends the surface's drawing, said as an error. */
+  /** What the core's host calls when another surface asks for the page's one core and finds this one's dead: taken up here, and the core stays this surface's. */
+  private readonly hostDied = (): void => {
+    const host = this.host;
+    if (host?.dead) this.recover(host);
+  };
+
+  /**
+   * The core failed: it died (`death`), or its device was lost before it was attached (null). Said, counted in a row, and
+   * everything built on it let go of: with the page's one core **kept for this surface** while it is started again
+   * (true), so that no surface waiting for it takes it (task FX17), or, one failure too many, for good (false).
+   */
+  private failed(death: CoreDeadError | null): boolean {
+    this.restarting = true; // what the parts throw as they are let go of is this failure's
+    const again = this.bound.failed(), count = this.bound.inARow;
+    const what = death ? `the render core threw or trapped${again ? "" : " again"} (${death.why})` : "the GPU device was lost as the render core was started on it";
+    if (!again) {
+      console.error(`[myco] ${what}, ${count} times in a row: the core frame is not started again, and this World draws nothing more.`, ...(death ? [death] : []));
+      this.stop();
+      this.restarting = false;
+      return false;
+    }
+    const next = death ? `: its module instance is dead. The core frame starts again on a new instance${this.provider ? " and a new GPU device" : ""}, and` : ": it starts again on the next device, and";
+    console.warn(`[myco] ${what}${next} draws this World again from its rows after a few frames not drawn (restart ${count} of ${MAX_RESTARTS} in a row).`, ...(death ? [death] : []));
+    this.dropCore(true);
+    return true;
+  }
+
+  /** The core started again after a death in a frame: the device replaced first (a GPU's), then {@link bring}. What stops it ends the surface's drawing, said as an error. */
   private async restart(): Promise<void> {
     try {
-      const kit = this.kit, provider = this.provider;
-      if (!kit) throw new Error("the surface never loaded the core's code");
-      if (provider) {
-        // The dead instance's buffers, textures and pipelines are on a device that lives, and nothing can ask that
-        // instance to free them: the device goes with the instance (a renderer fault is taken as a lost device), which
-        // frees them at once, and the owner's loss path brings the replacement the new core is attached to.
-        const grant = provider.grant;
-        if (grant) {
-          grant.device.destroy();
-          await grant.device.lost; // the owner hears of it first, so `provide` below waits for the replacement
-        }
-        await provider.provide();
-        if (this.disposed) return;
-      }
-      await this.build(kit);
-      this.restarting = false;
+      if (this.provider) await this.dropDevice();
+      if (this.disposed) return;
+      if (!this.kit) throw new Error("the surface never loaded the core's code");
+      await this.bring(this.kit);
     } catch (err) {
       if (this.disposed) return;
-      this.restarting = false;
-      // The new core died as it was started: one more death in a row, bounded as the others.
-      const host = this.host;
-      if (host?.dead) return this.recover(host);
       console.error("[myco] the render core could not be started again after it threw or trapped: this World draws nothing more.", err);
       this.stop();
+      this.restarting = false;
     }
+  }
+
+  /**
+   * Destroys the device a dead core was on, and waits for its replacement. The dead instance's buffers, textures and
+   * pipelines are on a device that lives, and nothing can ask that instance to free them: the device goes with the
+   * instance (a renderer fault is taken as a lost device), which frees them at once, and the owner's loss path brings
+   * the replacement the new core is attached to. Rejects when none comes.
+   */
+  private async dropDevice(): Promise<void> {
+    const provider = this.provider;
+    if (!provider) return;
+    const grant = provider.grant;
+    if (grant) {
+      grant.device.destroy();
+      await grant.device.lost; // the owner hears of it first, so `provide` below waits for the replacement
+    }
+    await provider.provide();
   }
 
   /** The owner's device changed state: frames stop while it is lost, and the core follows a replacement. */
@@ -543,9 +596,12 @@ export class CoreSurface implements RenderSurface {
     }
     const host = this.host, provider = this.provider;
     if (!host || !provider || this.disposed) return;
+    if (!this.renderHost) return; // the core is being attached for the first time: `assemble` takes the replacement up
+    const generation = provider.generation;
     void provider.attachCore((device, queue) => host.attachDevice(device, queue)).then(
       (status) => {
-        if (this.disposed || this.host !== host) return;
+        // Of a device lost again meanwhile: the owner's next "ready" attaches the core to the next.
+        if (this.disposed || this.host !== host || provider.state !== "ready" || provider.generation !== generation) return;
         if (status !== OK) {
           if (!this.reattachSaid) {
             this.reattachSaid = true;
@@ -554,6 +610,7 @@ export class CoreSurface implements RenderSurface {
           return;
         }
         this.attached = true;
+        if (!this.features) return; // the parts are being made: `assemble` attaches the canvas at its end
         try {
           this.attachPresent();
         } catch (err) {
@@ -679,9 +736,11 @@ export class CoreSurface implements RenderSurface {
   sync(world: World): void {
     this.claim(world);
     const host = this.host;
-    if (!host || !this.attached) return;
-    // A death no step caught (a part's own catch took the throw, or the module panicked in a callback): found here.
+    if (!host) return;
+    // A death no step caught (a part's own catch took the throw, or the module panicked in a callback): found here,
+    // attached or not (the panic may be the attach's own).
     if (host.dead) return this.recover(host);
+    if (!this.attached) return;
     try {
       this.syncRows(world);
     } catch (err) {
@@ -712,8 +771,9 @@ export class CoreSurface implements RenderSurface {
   render(world: World): void {
     this.claim(world);
     const host = this.host;
-    if (!host || !this.attached) return;
+    if (!host) return;
     if (host.dead) return this.recover(host);
+    if (!this.attached) return;
     try {
       this.renderFrame(world, host);
     } catch (err) {
@@ -754,8 +814,7 @@ export class CoreSurface implements RenderSurface {
     }
     const status = summary.refused ? NOT_RUN : host.executeFrame(this.presentSurface);
     if (status !== OK && status !== NOT_RUN) this.frameFailed(status);
-    // A core started again after a death that has drawn long enough: its death no longer counts toward the bound.
-    else if (this.deaths !== 0 && status === OK && ++this.healthy >= HEALTHY_FRAMES) this.deaths = 0;
+    else if (status === OK) this.bound.drew();
     const stats = this.frameStats;
     if (stats) {
       try {
@@ -844,16 +903,23 @@ export class CoreSurface implements RenderSurface {
     this.canvas.remove();
   }
 
-  /** Lets go of the parts, the core and the device, in that order. False: what a start that ends here returns. */
+  /**
+   * Lets go of the parts, the core (whose place whoever waits for it then takes) and the device, in that order. A
+   * surface that is not disposed draws nothing more from here: `Graphics.deviceState` reads `"unavailable"` until it is,
+   * or a newer surface starts. False: what a start that ends here returns.
+   */
   private stop(): false {
     try {
-      this.dropCore();
+      this.dropCore(false);
     } finally {
       this.scan = null;
-      // The owner's disposal ends `Graphics.deviceState`'s following of it (`followDeviceOwner`).
-      const provider = this.provider;
+      const place = this.place, provider = this.provider, followed = this.followed;
+      this.place = null;
       this.provider = null;
+      if (!this.disposed) followed?.drawsNoMore?.();
+      place?.release();
       provider?.dispose();
+      if (this.disposed) followed?.release();
     }
     return false;
   }
@@ -862,9 +928,9 @@ export class CoreSurface implements RenderSurface {
    * Lets go of everything built on the core, then of the core: the present surface, the parts, the features, the render
    * host, the host. **The host is always disposed** (which gives the page's one core back), whatever a step before it
    * throws: a part's throw is said once and the rest still goes. A dead core is asked nothing: what it held went with
-   * its instance.
+   * its instance. `keep`: the page's one core stays this surface's, which is about to make the next ({@link place}).
    */
-  private dropCore(): void {
+  private dropCore(keep: boolean): void {
     const host = this.host;
     try {
       const surface = this.presentSurface;
@@ -916,7 +982,8 @@ export class CoreSurface implements RenderSurface {
     } finally {
       this.attached = false;
       this.host = null;
-      host?.dispose();
+      if (keep) this.place = host?.disposeKeeping() ?? this.place;
+      else host?.dispose();
     }
   }
 

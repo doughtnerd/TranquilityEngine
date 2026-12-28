@@ -34,6 +34,11 @@ export interface CellRowsPort {
    * buffers go back to the pool. Called by the partition runtime, not by activation; optional.
    */
   release?(key: CellKey): void;
+  /**
+   * Whether nothing the cell shows is still to be drawn (its rows drawn and their pipelines warmed, or it has none):
+   * the proxy over the cell stays until then (§2.1). Asked for each active cell a frame; absent: always.
+   */
+  drawn?(key: CellKey): boolean;
 }
 
 /** A cell's static colliders on one fixed body. */

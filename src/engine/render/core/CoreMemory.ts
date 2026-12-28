@@ -238,6 +238,9 @@ export type CoreBuild = CoreDevice | "page";
  */
 const builds: Partial<Record<CoreBuild, { loading: Promise<CoreMemory>; memory: CoreMemory | null }>> = {};
 
+/** The builds whose glue holds an instance (live or dead): the next one is made through its reset (`glueModule`). */
+const instanced = new Set<CoreBuild>();
+
 /** The null build's glue and module: reached only by `load("null")`, so a page bundles its fetch in a chunk it never loads. */
 async function nullModule(): Promise<{ glue: Glue; source: URL | Uint8Array }> {
   const glue = (await import("./wasm/myco_render_null.js")) as unknown as Glue;
@@ -257,8 +260,14 @@ async function pageModule(): Promise<Raw> {
     const bytes = source instanceof URL ? await (await fetch(source)).arrayBuffer() : source;
     return WebAssembly.compile(bytes as BufferSource);
   })();
-  const instance = await WebAssembly.instantiate(await pageCompiled, {});
-  return instance.exports as unknown as Raw;
+  const compiling = pageCompiled;
+  try {
+    const instance = await WebAssembly.instantiate(await compiling, {});
+    return instance.exports as unknown as Raw;
+  } catch (err) {
+    if (pageCompiled === compiling) pageCompiled = null; // the next load fetches and compiles again
+    throw err;
+  }
 }
 
 /**
@@ -289,12 +298,14 @@ async function glueModule(device: CoreDevice, again: boolean): Promise<{ glue: G
 /**
  * What every call on a dead instance throws (the file's header, "An instance that threw or trapped is dead"): `cause`
  * is what came out of the module first, `panic` the module's panic text (`panic_ptr`), empty when it wrote none (an
- * exception a browser call threw through it, a trap that is no Rust panic).
+ * exception a browser call threw through it, a trap that is no Rust panic). `why` is the death in a phrase, for whoever
+ * says it on the console.
  */
 export class CoreDeadError extends Error {
   constructor(
     readonly panic: string,
     cause: unknown,
+    readonly why: string = panic ? `the module panicked: ${panic}` : `a call into the module threw ${describe(cause)}`,
   ) {
     super(`The render core's module instance is dead: a call into it threw or trapped${panic ? ` (${panic})` : ""}, so nothing more can be asked of it. First thrown: ${describe(cause)}`, { cause });
     this.name = "CoreDeadError";
@@ -336,19 +347,21 @@ export class CoreMemory {
    * let go of (whoever still holds its `CoreMemory` gets {@link CoreDeadError} from every call), and the build's glue,
    * which keeps one instance, serves the new one from then on. Rejects when the module was built for another layout
    * than this engine (`checkAbiVersion`: the message names both and the command to rebuild), and when a dead instance
-   * cannot be replaced.
+   * cannot be replaced; a load that rejected is not kept, so the next call tries again.
    */
   static load(device: CoreBuild = "gpu"): Promise<CoreMemory> {
     const held = builds[device];
-    if (held && !held.memory?.dead) return held.loading;
-    const again = held !== undefined;
+    // Looked up in the panic block, not only among the deaths a call saw: a callback may have panicked while the
+    // instance had no host to look (after the last one's `dispose`).
+    if (held && !held.memory?.panicked()) return held.loading;
     const made = async (): Promise<CoreMemory> => {
       if (device === "page") {
         const raw = await pageModule();
         checkAbiVersion(raw.abi_version());
         return new CoreMemory(NO_GLUE, raw);
       }
-      const { glue, raw } = await glueModule(device, again);
+      const { glue, raw } = await glueModule(device, instanced.has(device));
+      instanced.add(device);
       checkAbiVersion(raw.abi_version());
       return new CoreMemory(glue, raw);
     };
@@ -356,7 +369,10 @@ export class CoreMemory {
     builds[device] = slot;
     void slot.loading.then(
       (memory) => (slot.memory = memory),
-      () => {}, // the caller hears the rejection through `loading`
+      () => {
+        // The caller hears the rejection through `loading`; it is not the build's answer for the page's life.
+        if (builds[device] === slot) delete builds[device];
+      },
     );
     return slot.loading;
   }
@@ -519,6 +535,14 @@ export class CoreMemory {
       this.died(err);
     }
     return true;
+  }
+
+  /**
+   * Gives the instance up as {@link dead} for something it did not do (`why`, a phrase): a call that answers later never
+   * answered, so an exception left it where no call saw it (the attach, `CoreHost.attachDevice`). Nothing once it is dead.
+   */
+  giveUp(why: string): void {
+    if (this.gone === null) this.gone = new CoreDeadError("", new Error(why), why);
   }
 
   /** Marks the instance dead for `thrown`, what came out of the module (once: the first death stands). Returns `thrown`, for the caller to throw on. */

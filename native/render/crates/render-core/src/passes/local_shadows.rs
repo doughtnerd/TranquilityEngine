@@ -148,6 +148,7 @@ use crate::gpu::{BindEntry, Label, PooledBuffer};
 use crate::graph::{self, names, GraphState, PassId, PassWork, Phase, Subresource};
 use crate::pipeline::keys::{self, KeyTable};
 use crate::pipeline::{PipelineSource, Pipelines, NO_SLOT};
+use crate::results::short;
 use crate::FrameContext;
 
 // The cascade pass's caster key and raster rules, the same file compiled into this pass (the cascade pass keeps its
@@ -273,6 +274,10 @@ pub struct LocalShadowsState {
     draws: Vec<DrawRecord>,
     slots: Vec<u32>,
     kind_buffers: kinds::Buffers,
+    /// The draws this frame's list had no room for, and the most of them a frame was said to leave out
+    /// (`Results::push_short`).
+    draws_left_out: u32,
+    said_draws: u32,
     /// The full keys asked for so far (`pipeline::keys`: a key's number names one of these).
     keys: KeyTable,
     /// The last key asked for and its slot.
@@ -327,6 +332,8 @@ impl Default for LocalShadowsState {
             draws: Vec::new(),
             slots: Vec::new(),
             kind_buffers: kinds::Buffers::default(),
+            draws_left_out: 0,
+            said_draws: 0,
             keys: KeyTable::default(),
             asked: (u32::MAX, NO_SLOT),
             uniforms: Vec::new(),
@@ -536,6 +543,10 @@ fn parts(table: &KeyTable, key: u32) -> Option<(u32, u32, Of)> {
 /// frame a mover first moves, its draws would be skipped then, and the face would hold its still casters alone in the
 /// frame the mover first moves; Babylon makes its movers' pipelines before any mover with its warm-up draws
 /// (`localShadows.ts`, ADR 0816 §3), so the core makes them with the face's own.
+///
+/// **A fading draw's key without the fade is asked for beside it**, and that one's movers' (the correctness review's
+/// C13; `scene::unfaded` for the scene passes): made while the caster crossfades, so its shadow is drawn in the frame
+/// it no longer does.
 fn slot_of(state: &mut LocalShadowsState, pipelines: &mut Pipelines, bits: u32, of: Of) -> u32 {
     if state.generation == 0 || !key::bits_are_valid(bits) {
         return NO_SLOT;
@@ -545,9 +556,19 @@ fn slot_of(state: &mut LocalShadowsState, pipelines: &mut Pipelines, bits: u32, 
     };
     if state.asked.0 != key || state.asked.1 == NO_SLOT {
         state.asked = (key, pipelines.request_on(key, NO_SLOT, state.epoch));
-        if bits & (key::POINT | key::OVER) == key::POINT {
-            if let Some(over) = key_of(&mut state.keys, state.generation, bits | key::OVER, of) {
-                pipelines.request_on(over, NO_SLOT, state.epoch);
+        let point = bits & (key::POINT | key::OVER) == key::POINT;
+        let fades = bits & caster_key::FADE != 0;
+        let whole = bits & !caster_key::FADE;
+        for (wanted, beside) in [
+            (point, bits | key::OVER),
+            (fades, whole),
+            (fades && point, whole | key::OVER),
+        ] {
+            if !wanted {
+                continue;
+            }
+            if let Some(key) = key_of(&mut state.keys, state.generation, beside, of) {
+                pipelines.request_on(key, NO_SLOT, state.epoch);
             }
         }
     }
@@ -593,7 +614,8 @@ fn write_material(state: &mut LocalShadowsState, c: &Columns<'_>, row: u32) {
 
 /// Plans draw row `row`'s casters into `state.draws` through the frame's kinds (`caster_draws::plan_row`: each range
 /// of its list, each a submesh, a range of both handednesses twice; then the kinds' casters that are not ranges),
-/// with the view's bits `of_view`, asking for their keys. Returns how many it planned.
+/// with the view's bits `of_view`, asking for their keys. Returns how many it planned, and how many the frame's list
+/// had no room for.
 #[allow(clippy::too_many_arguments)]
 fn plan_draws<K: Kinds>(
     state: &mut LocalShadowsState,
@@ -605,7 +627,7 @@ fn plan_draws<K: Kinds>(
     row: usize,
     view: usize,
     of_view: u32,
-) -> u32 {
+) -> (u32, u32) {
     let before = state.draws.len();
     let planned = caster_draws::plan_row(
         kinds,
@@ -737,6 +759,7 @@ pub fn setup<K: Kinds>(
     state.draws.clear();
     state.slots.clear();
     state.kind_buffers.clear();
+    state.draws_left_out = 0;
     state.asked = (u32::MAX, NO_SLOT);
     state.uniform_rows = 0;
     state.material_low = 0;
@@ -955,7 +978,7 @@ pub fn setup<K: Kinds>(
             }
             step.first = state.draws.len() as u32;
             step.uniform = write_uniform(state, &c, view);
-            step.count = plan_draws(
+            let (count, left_out) = plan_draws(
                 state,
                 kinds,
                 &c,
@@ -966,7 +989,9 @@ pub fn setup<K: Kinds>(
                 view,
                 of_view,
             );
-            step.full = state.draws.len() == state.draws.capacity();
+            step.count = count;
+            step.full = left_out != 0;
+            state.draws_left_out += left_out;
             let place = light_place(&c, light);
             step.name = pass_name::SHADOW_FIRST + place.min(pass_name::SHADOW_MOST - 1);
             // the graph buffers the row's records name (a kind's own)
@@ -1329,6 +1354,12 @@ pub fn execute<D: Device>(
     state
         .keys
         .say_refused(keys::Pass::LocalShadows.id(), &mut frame.frame.results);
+    // and draws the frame's list had no room for (their faces are drawn again: `Step::full`), once with the count
+    frame.frame.results.push_short(
+        short::LOCAL_DRAWS,
+        state.draws_left_out,
+        &mut state.said_draws,
+    );
     if run.first {
         say_limited(state, frame);
     }

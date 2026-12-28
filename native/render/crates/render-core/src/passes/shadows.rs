@@ -167,6 +167,7 @@ use crate::gpu::{BindEntry, Label, PooledBuffer};
 use crate::graph::{self, names, GraphState, PassId, PassWork, Phase, Subresource};
 use crate::pipeline::keys::{self, KeyTable};
 use crate::pipeline::{PipelineSource, Pipelines, NO_SLOT};
+use crate::results::short;
 use crate::FrameContext;
 
 mod caster;
@@ -270,6 +271,10 @@ pub struct ShadowsState {
     draws: Vec<DrawRecord>,
     slots: Vec<u32>,
     kind_buffers: kinds::Buffers,
+    /// The draws this frame's list had no room for, and the most of them a frame was said to leave out
+    /// (`Results::push_short`).
+    draws_left_out: u32,
+    said_draws: u32,
     /// The full keys asked for so far (`pipeline::keys`: a key's number names one of these).
     keys: KeyTable,
     /// The last key asked for and its slot: a run of draws with one key asks the manager once.
@@ -319,6 +324,8 @@ impl Default for ShadowsState {
             draws: Vec::new(),
             slots: Vec::new(),
             kind_buffers: kinds::Buffers::default(),
+            draws_left_out: 0,
+            said_draws: 0,
             keys: KeyTable::default(),
             asked: (u32::MAX, NO_SLOT),
             uniforms: Vec::new(),
@@ -510,6 +517,9 @@ fn parts(table: &KeyTable, key: u32) -> Option<(u32, u32, Of)> {
 /// on the epoch of the device the layouts are of ([`Pipelines::request_on`]): in the frame a new device is first
 /// serviced, `setup` still holds the generation of the device before (the layouts are made in `execute`, after the
 /// service), and such a key is never described with those dead layouts on the new device (the manager's notes).
+///
+/// **A fading draw's key without the fade is asked for beside it** (the correctness review's C13; `scene::unfaded`
+/// for the scene passes): made while the caster crossfades, so its shadow is drawn in the frame it no longer does.
 fn slot_of(state: &mut ShadowsState, pipelines: &mut Pipelines, bits: u32, of: Of) -> u32 {
     if state.generation == 0 || !caster::bits_are_valid(bits) {
         return NO_SLOT;
@@ -519,6 +529,12 @@ fn slot_of(state: &mut ShadowsState, pipelines: &mut Pipelines, bits: u32, of: O
     };
     if state.asked.0 != key || state.asked.1 == NO_SLOT {
         state.asked = (key, pipelines.request_on(key, NO_SLOT, state.epoch));
+        if bits & caster_key::FADE != 0 {
+            let whole = bits & !caster_key::FADE;
+            if let Some(whole) = self::key(&mut state.keys, state.generation, whole, of) {
+                pipelines.request_on(whole, NO_SLOT, state.epoch);
+            }
+        }
     }
     state.asked.1
 }
@@ -564,7 +580,7 @@ fn write_material(state: &mut ShadowsState, c: &Columns<'_>, row: u32) {
 
 /// Plans cascade row `row`'s casters into `state.draws` through the frame's kinds (`caster_draws::plan_row`: each
 /// range of its list, each a submesh, a range of both handednesses twice; then the kinds' casters that are not
-/// ranges), asking for their keys. Returns how many it planned.
+/// ranges), asking for their keys. Returns how many it planned, and how many the frame's list had no room for.
 #[allow(clippy::too_many_arguments)]
 fn plan_draws<K: Kinds>(
     state: &mut ShadowsState,
@@ -575,7 +591,7 @@ fn plan_draws<K: Kinds>(
     pipelines: &mut Pipelines,
     row: usize,
     view: usize,
-) -> u32 {
+) -> (u32, u32) {
     let flags = c.view_flags[view];
     let mut of_view = 0;
     if flags & cascade_flags::DEPTH_CLAMP != 0 {
@@ -720,6 +736,7 @@ pub fn setup<K: Kinds>(
     state.draws.clear();
     state.slots.clear();
     state.kind_buffers.clear();
+    state.draws_left_out = 0;
     state.asked = (u32::MAX, NO_SLOT);
     state.uniform_rows = 0;
     state.material_low = 0;
@@ -895,7 +912,7 @@ pub fn setup<K: Kinds>(
         if !step.copy {
             step.first = state.draws.len() as u32;
             step.uniform = write_uniform(state, &c, view);
-            step.count = plan_draws(
+            let (count, left_out) = plan_draws(
                 state,
                 kinds,
                 &c,
@@ -905,7 +922,9 @@ pub fn setup<K: Kinds>(
                 row,
                 view,
             );
-            step.full = state.draws.len() == state.draws.capacity();
+            step.count = count;
+            step.full = left_out != 0;
+            state.draws_left_out += left_out;
             let place = light_place(&c, c.view_light[view]);
             step.name = pass_name::SHADOW_FIRST + place.min(pass_name::SHADOW_MOST - 1);
             // the graph buffers the row's records name (a kind's own)
@@ -1239,6 +1258,12 @@ pub fn execute<D: Device>(
     state
         .keys
         .say_refused(keys::Pass::Shadows.id(), &mut frame.frame.results);
+    // and draws the frame's list had no room for (their layers are drawn again: `Step::full`), once with the count
+    frame.frame.results.push_short(
+        short::CASCADE_DRAWS,
+        state.draws_left_out,
+        &mut state.said_draws,
+    );
     // the layers left for a later frame (the module's notes, "Room"): the plan draws them again rather than keep them
     let deferred = core::mem::take(&mut state.deferred);
     if deferred != 0 {

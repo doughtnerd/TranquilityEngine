@@ -1914,6 +1914,37 @@ their own entries above.
   cheaper than a second task, and the grant is by name so the merge stays clean. (7) **A stricter test double is
   a review that keeps running**: FX11's rules found in the cargo tests what five readers had not (the clusters'
   layouts), and what the fixtures themselves got wrong.
+- **Fix rounds 2 and 3 as merged (2026-12-28), each with the whole check batch after it** (the Rust workspace,
+  the null-device tests, the core folder with the guards, `tsc`, the node tests; every new test spot-checked
+  against the sources before its merge). Figures are the workspace's passed tests / the host's.
+  - **FX6** (views' rectangles and the shaders' frames; about 4 human-days): 1,400 / 769. **FX1b** (a graph's
+    vertex code on crowds): 1,400 / 769. **FX4** (shadow passes; 2 to 3): 1,409 / 769.
+  - **FX1c, FX11 with FX11b, FX5** (one batch): 1,532 / 783. FX11 (5 to 6, and its second part): the null device
+    refuses what WebGPU refuses, 106 rules each by name; it found the clusters' kernels over 8 storage buffers a
+    stage, a NaN clear colour and a whole array used as an attachment. FX5 (about 4): the room for every draw and
+    instance counted by the host from a true bound; a cut list is said by name with its count (a mesh of 300
+    submeshes drew 1,122 of 1,200 without a word before).
+  - **FX12** (the clusters after their review; about 14): 1,550 / 797. Every kernel binds 8; the pool's limit is
+    the device's; the cut follows the tier; mirrored instances' winding (found by the fixer). K8 left (a seam);
+    five more findings by reading (K13 to K17: FX16, FX9).
+  - **FX15** (a material's value blocks through the registry; about 2): 1,551 / 808. A changed override allocated
+    686 to 12,620 bytes a frame before.
+  - **FX13** (the host survives a core call that throws or traps; about 3): 1,553 / 827. The instance is dead, the
+    device taken as lost, the World drawn again from its rows; three restarts in a row at most. The glue is built
+    with wasm-bindgen's `--experimental-reset-state-function` (the module's bytes are the same); whether a
+    browser allows the synchronous instance on the main thread is the laptop's to say (D12).
+  - **Running at this entry:** FX9 (the host's rows), FX14 (host tests reach every pipeline), FX16 (the clusters'
+    and the crowd's leftovers).
+- **Lessons, fix rounds 2 and 3.** (1) **A capacity bug hides behind pooled slack**: the tables add about 257
+  rows, so a test of "one too many" passes; a room test uses several hundred. (2) **A brief that names a
+  mechanism the code does not have costs a day** ("the provider that hands out instances": there was none); a
+  brief written from a review says which lines the reviewer read. (3) **A fixer that reads beyond its findings
+  pays for itself** (FX12's five, FX5's three): every fix brief asks for "what else you read and what you saw".
+  (4) **Scripts that write files keep slipping in** (five agents this round, each by heredoc or `sed -i` inside
+  its own worktree, each owned up): no harm found, the diffs were read; the rule stays in every brief with the
+  reason (the guard cannot prove where a script writes). (5) **A flake three agents report is a work item**
+  (`coreFrameWorld`: T-d, with FX9): a warning that arrives by a dynamic import is waited for, never timed by a
+  count of frames.
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.

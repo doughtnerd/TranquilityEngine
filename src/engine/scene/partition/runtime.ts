@@ -166,6 +166,8 @@ export class PartitionRuntime {
   /** Public cell records by manifest index. */
   readonly cells: readonly PartitionCell[];
   private readonly byKey = new Map<CellKey, PartitionCell>();
+  /** The cells' keys by manifest index. */
+  private readonly cellKeys: CellKey[] = [];
   private readonly sources: StreamingSources;
   private readonly camera: PointSource | null;
   private readonly physics: PartitionPhysics | null;
@@ -180,7 +182,8 @@ export class PartitionRuntime {
   /** The renderer's HLOD selection, and what it asks (made once: nothing per frame). */
   private readonly hlodView: PartitionHlodView | null;
   private readonly hlodInput: PartitionHlodInput = {
-    cellShown: (cell) => this.service.cellState(cell) === CellStateCode.ACTIVE,
+    // (active, and its rows drawn: a proxy that left before they were would leave a hole; C9)
+    cellShown: (cell) => this.service.cellState(cell) === CellStateCode.ACTIVE && (this.rows?.drawn?.(this.cellKeys[cell]!) ?? true),
     proxyReady: (hlod) => this.service.hlodState(hlod) === CellStateCode.LOADED,
     proxyBytes: (hlod) => this.opened.hlod?.loader.proxy(hlod) ?? null,
     cellLeaving: (cell) => this.service.cellLeaving(cell),
@@ -237,7 +240,9 @@ export class PartitionRuntime {
     this.cells = this.manifest.cells.map((c) => {
       const b = c.bounds;
       const cell: PartitionCell = Object.freeze({ key: c.key, bounds: Object.freeze({ min: Object.freeze({ x: b[0], y: b[1], z: b[2] }), max: Object.freeze({ x: b[3], y: b[4], z: b[5] }) }) });
-      this.byKey.set(parseCellKey(c.key), cell);
+      const key = parseCellKey(c.key);
+      this.cellKeys.push(key);
+      this.byKey.set(key, cell);
       return cell;
     });
     this.service.onCellActivated((key) => this.emit(this.state.activated, key));

@@ -237,9 +237,8 @@ impl Kind for Crowds {
             if shader != ShaderWords::default() {
                 record = record.with_own(bin.material);
             }
-            if !plan.push(record) {
-                return;
-            }
+            // (a caster the list is full for is left out and counted there)
+            plan.push(record);
         }
     }
 

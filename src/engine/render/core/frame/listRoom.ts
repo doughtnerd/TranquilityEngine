@@ -12,12 +12,14 @@
  *   block's value, in one copy).
  * - **`draws`**: the draws one list makes of its ranges at most, before mirroring: a list holds a batch row in at most
  *   one range, and a range is drawn once for each submesh of its batch, so it is the sum over the batch rows of their
- *   submeshes. It is never less than the batch rows, so it is also room for a list's range rows.
+ *   submeshes; and the draws it makes of the crowds, which are no range: one for each bin (`crowdRows.ts`' `bins`), in
+ *   the cameras' lists and the shadow rows' alike. It is never less than the batch rows, so it is also room for a
+ *   list's range rows.
  *
  * **Where they go.** `Capacities.instances` takes `instances` a list. `Capacities.ranges` takes `draws` a list: the
  * core gives its draw lists two records a range row (`render-core`'s `passes/scene.rs`, `draws_of`: a range whose
  * instances mirror and do not is drawn twice), so counting a range row for each submesh is what makes that room hold
- * every draw. A kind's draws that are not ranges (a crowd's bins, a cluster view's) are that kind's feed's to add.
+ * every draw. A cluster view's bins, draws of its camera's list alone, are its own feed's to add (`clusterRows.ts`).
  *
  * A host with no World rows feed (a test of one writer) has both at 0: a reader then falls back on the row tables'
  * capacities, which is what there was to go by before.
@@ -28,7 +30,7 @@ import type { CoreHost } from "../CoreHost";
 export interface ListRoom {
   /** Instance stream entries one list holds at most. */
   instances: number;
-  /** Draws one list makes of its ranges at most, before mirroring; never less than the batch rows. */
+  /** Draws one list makes of its ranges and the crowds' bins at most, before mirroring; never less than the batch rows. */
   draws: number;
 }
 

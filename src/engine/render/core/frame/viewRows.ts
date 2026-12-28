@@ -84,6 +84,9 @@ const LEAST_EXPOSURE = 1.1754943508222875e-38;
 export class ViewRows {
   /** This frame's cameras, in the World's order (the planner orders them), and what each slot last saw. */
   private readonly cameras: Camera[] = [];
+  /** Which of its node's cameras each is (0 for the first), and the one its key was made for. */
+  private readonly ordinals: number[] = [];
+  private readonly keyed: number[] = [];
   private readonly views: (VisibilityView | null)[] = [];
   private readonly keys: string[] = [];
   private readonly entities: number[] = [];
@@ -170,6 +173,11 @@ export class ViewRows {
       }
       if (n < cameras.length) cameras[n] = c;
       else cameras.push(c);
+      // its place among its node's cameras, enabled or not, so that turning one off moves no other's key (H4)
+      let ordinal = 0;
+      for (let j = 0; j < i; j++) if (all[j]!.gameObject === c.gameObject) ordinal++;
+      if (n < this.ordinals.length) this.ordinals[n] = ordinal;
+      else this.ordinals.push(ordinal);
       n++;
     }
     if (cameras.length !== n) cameras.length = n;
@@ -217,12 +225,15 @@ export class ViewRows {
       const size = viewPixelSize(this.size, rect, targetWidth, targetHeight);
       const v = (this.views[i] = cameraView(c, Math.max(1, size.width), Math.max(1, size.height), undefined, this.views[i] ?? null));
       // The view's key: `cameraView`'s (the node's id), or for a node with no id (made at run time) its entity's, so
-      // two cameras never share a key and the planner's history (previous view-projection) is each camera's own.
-      const node = c.gameObject;
-      if (this.keys[i] !== v.key || this.entities[i] !== node.entity) {
+      // two cameras never share a key and the planner's history (previous view-projection) is each camera's own. A
+      // node's second camera and those after it have their place on the node behind it.
+      const node = c.gameObject, ordinal = this.ordinals[i]!;
+      if (this.keys[i] !== v.key || this.entities[i] !== node.entity || this.keyed[i] !== ordinal) {
         this.keys[i] = v.key;
         this.entities[i] = node.entity;
-        this.hashes[i] = fnv1aUtf16(node.id !== "" ? v.key : `#${node.entity}/camera`);
+        this.keyed[i] = ordinal;
+        const key = node.id !== "" ? v.key : `#${node.entity}/camera`;
+        this.hashes[i] = fnv1aUtf16(ordinal === 0 ? key : `${key}#${ordinal}`);
       }
       r.keyHash = this.hashes[i]!;
       r.owner = c.gameObject.entity;
@@ -324,7 +335,7 @@ export class ViewRows {
 
   /** The host is gone, or the World let go: nothing is held. */
   forget(): void {
-    this.cameras.length = this.views.length = this.keys.length = this.entities.length = this.hashes.length = 0;
+    this.cameras.length = this.ordinals.length = this.keyed.length = this.views.length = this.keys.length = this.entities.length = this.hashes.length = 0;
     this.plannedCount = 0;
   }
 

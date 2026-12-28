@@ -828,3 +828,54 @@ templates' own text (`geometry.wgsl`, the casters): a kind writes what a templat
 bent to a kind; `passes/shadows.rs` and `local_shadows.rs` (FX14's C13); part 4 and the lightmap (R133, K12) and
 K8 (wave 3's survey).
 
+### FX17 — the restart after its review (Opus; about 3, est.). Branch `cm3/fx17-restart`
+Ids **D11, D13, D14, D15, D16, D17, D18** (the register's device section; an independent reader traced each in
+FX13's merged code and ran nothing: reproduce first). Yours: `CoreMemory.ts`, `CoreHost.ts` (the slot, the attach),
+`frame/CoreSurface.ts`, `worker/WorkerSurface.ts` and `worker/pageFrame.ts` (D11 only: a dead page-side host is
+caught, the page frame rebuilt with the same bound, the rows sent again), `worker/WorkerCore.ts`,
+`render/deviceState.ts` (D17), with `coreDeath.test.ts`, `coreRestart.test.ts`, the worker's tests.
+- **D13 first** (the one wrong picture): the test is two surfaces on one build, the first drawn and the second
+  waiting, the first's core dies **with an attach that is not synchronous** (D18: the test's own device double
+  answers a tick later, as a GPU does; no flag in the product); the first must draw again and the second go on
+  waiting. The slot is reserved for the restarting surface until its new host exists or it stops (then the waiter
+  is released as today).
+- **D14:** a test double whose attach never settles after the instance's panic block was written (and one that
+  never settles with no panic text): the start or restart ends with the death said, inside a time limit the
+  product owns (say which and why that long: a real device's attach takes seconds on a cold driver, and
+  pipelines compile after it, not in it); `sync` and `render` look at the dead check before `attached`.
+- **D15:** a loss during a restart goes back to the provider, inside the same bound of three.
+- **D16, D17** as the register says. For D17 say what a game reads: `Graphics.deviceState` after the final stop
+  is `"unavailable"` until a surface starts again.
+- The hybrid host (`babylon/BabylonRenderer.ts` about 360) has D11's fault too: report the lines; nothing of
+  Babylon's is edited (the owner's rule) unless the fix is the one call that asks the core's own recovery.
+- Zero allocation in a healthy frame stays shown by `CoreMemory.allocation.test.ts`; no public API change; no
+  test-only member (CLAUDE.md). **Not yours:** everything under `frame/` but `CoreSurface.ts` (FX9, FX14, FX16
+  run there), `Results.ts`, the Rust (nothing in D11 to D18 needs it: say so if you find otherwise).
+
+### FX18 — a refusal is heard by name; the null device checks a shader against its layouts (Opus; about 4, est.). Branch `cm3/fx18-heard`
+Ids **P11, P12, P13, P14, H6**, and K16's leftover (the register). Reproduce first; FX14 showed P11 and P12 with
+planted faults and removed them, the rest were read.
+- **P14 first, because it can find more:** the null device refuses a pipeline whose shader's bindings do not match
+  its layouts (group, binding, kind: uniform, storage and its access, texture's sample type and dimension,
+  sampler's kind; a binding the shader uses that the layout lacks; vertex inputs against the vertex layout's
+  locations and formats; fragment outputs against the targets), by naga's reflection of the module the pipeline
+  is made from, as WebGPU does at `createRenderPipeline`/`createComputePipeline`. A rule with a name, a refusal
+  test each way (`render-null/tests/refusals/`), then the whole workspace and the host's `coreReach*` cells run
+  under it: **every refusal is a core defect, listed first in your report**, fixed where it is a few lines with
+  its failing test, else given a register row. naga is in the workspace already; if `render-null` cannot take
+  it without a new dependency for the shipped modules (the null build is a test build: say what its size
+  becomes), stop and report the choice instead of adding it.
+- **P11, P12:** a refused material group, pipeline or bind group is said once, by name (the material's path or
+  the pipeline's label, the rule's name where the null device gave one), through the error ring's text ids as
+  the lists' names are (FX9's `Results.ts`: once a code and text id); the draw left out is counted where the
+  frame's other left-out draws are. K16's leftover: a cluster drop reads its name, not "code 5, text N".
+- **P13:** the first static block and HLOD row has its room before it is asked for (no refused create, no
+  frame's delay): the failing test counts `createRefused`.
+- **H6:** each of its four as its own test; a reloaded image of another size and a reloaded model's meshes on a
+  static block are the two that draw wrong. "Refuted" with the lines is a full answer.
+Yours: `render-null/**`, `Results.ts`, `listShort.ts`, the error ring's text ids on both sides, `passes/scene.rs`,
+`shadows.rs`, `local_shadows.rs` (the refusal's report only), `frame/staticBlockRows.ts`, `hlodRows.ts`,
+`materialTextures.ts`, `materialRows.ts` (H6's rewrite only), `crowdRows.ts` (H6's check only), with their
+tests. **Not yours:** everything named `clusters*` beyond the drop's name in `Results.ts`, the crowd kind's shader
+chunks (FX16); `CoreMemory.ts`, `CoreHost.ts`, `CoreSurface.ts`, the worker (FX17).
+

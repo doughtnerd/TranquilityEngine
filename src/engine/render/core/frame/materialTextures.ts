@@ -62,6 +62,12 @@
  * device: once a texture a replacement, however many come. An image still waiting to be taken is offered as it is, and
  * one being decoded is not decoded twice. Nothing is said: a texture comes back when its fetch does.
  *
+ * **A file that changes** (`Assets.onChanged`: edited on disk, imported again, another language's variant; H5) is
+ * decoded again and written into the texture it has, so the rows that draw it need no write; the read asked for last
+ * is the one that counts, whichever lands last. An image that could not be read before is made then. One that can't be
+ * read now, or is of another size (the core's textures keep theirs, and the rows hold this one's handle), leaves the
+ * texture as it was, which is said each time. Listened for while a texture is held, so a source let go hears nothing.
+ *
  * **Without a texture table** (a module whose export list has no `texture_stage` and `texture_free`: before layout
  * revision 9 lists them) every texture answers 0 and the first asked warns once.
  */
@@ -95,6 +101,9 @@ const FORMAT_LINEAR = 2;
 /** `texture_alloc`'s `mips` for the full chain, made by the core (`GENERATE_MIPS`). */
 const GENERATE_MIPS = 0;
 
+/** Every use a file's texture may be held under. */
+const USAGES: readonly TextureUsage[] = ["color", "data"];
+
 /** The texture table's exports (`render-wasm/src/exports/textures.rs`). */
 interface TextureCalls {
   texture_alloc(width: number, height: number, depth: number, format: number, mips: number): number;
@@ -117,8 +126,14 @@ function textureCalls(host: CoreHost): TextureCalls | null {
 /** One texture asked for: its image, its use, its core handle once sent, and who holds it. */
 interface Entry {
   readonly key: string;
-  readonly texture: MaterialTextureRef;
+  /** What is decoded for it: its project path once its file changed (a model's own bytes are the file's of before). */
+  texture: MaterialTextureRef;
   readonly usage: TextureUsage;
+  /** Counts the times its image was asked for: a read that is not the last asked for is dropped when it lands. */
+  read: number;
+  /** The size of the core's texture (0 until made). */
+  width: number;
+  height: number;
   /** The core's `TextureId`; 0 until sent (and after a failure). */
   handle: number;
   /** The core's device its level 0 was taken on ({@link MaterialTextures.whole}); -1: none yet. */
@@ -174,6 +189,8 @@ export class MaterialTextures implements MaterialTextureSource {
   /** The assets' watch of the core's device: its loss listener and its restore step (`TextureAssets.watch`). */
   private readonly lossListeners: LossListener[] = [];
   private readonly restoreSteps: (() => unknown)[] = [];
+  /** Ends the hearing of changed files, while a texture is held; else null. */
+  private unheard: (() => void) | null = null;
 
   /** Levels the core has taken, one more each: while it stands, {@link whole} answers nothing new. */
   taken = 0;
@@ -207,9 +224,10 @@ export class MaterialTextures implements MaterialTextureSource {
     let entry = this.byKey.get(key);
     if (entry === undefined) {
       const mips = this.levels ?? (typeof texture === "string" && !Assets.importSettings(normalizeAssetPath(texture)).mipmaps ? 1 : GENERATE_MIPS);
-      entry = { key, texture: this.loadable(texture), usage, handle: 0, device: -1, refs: 0, asset: 0, refetch: this.nextRefetch++, failed: false, mips, waiting: null, refetching: null };
+      entry = { key, texture: this.loadable(texture), usage, read: 0, width: 0, height: 0, handle: 0, device: -1, refs: 0, asset: 0, refetch: this.nextRefetch++, failed: false, mips, waiting: null, refetching: null };
       this.byKey.set(key, entry);
       this.byRefetch.set(entry.refetch, entry);
+      this.unheard ??= Assets.onChanged(this.fileChanged);
       this.load(entry);
     }
     entry.refs++;
@@ -233,6 +251,10 @@ export class MaterialTextures implements MaterialTextureSource {
     if (entry.waiting !== null) this.stopOffering(entry);
     this.byKey.delete(entry.key);
     this.byRefetch.delete(entry.refetch);
+    if (this.byKey.size === 0) {
+      this.unheard?.();
+      this.unheard = null;
+    }
     if (entry.asset !== 0) this.assets.free(entry.asset);
     if (entry.handle !== 0) {
       this.calls?.texture_free(entry.handle);
@@ -251,21 +273,45 @@ export class MaterialTextures implements MaterialTextureSource {
     if (entry === undefined || entry.handle === 0) return Promise.resolve(null);
     if (entry.waiting !== null) return Promise.resolve(entry.handle);
     if (entry.refetching !== null) return entry.refetching;
-    const handle = entry.handle;
-    const done = (entry.refetching = this.decode(entry.texture).then(
+    return this.readAgain(entry, false);
+  };
+
+  /** Decodes made texture `entry`'s image again and offers it to its handle; `changed`: its file did, so why not is said. */
+  private readAgain(entry: Entry, changed: boolean): Promise<number | null> {
+    const handle = entry.handle, read = ++entry.read;
+    const kept = (why: string): null => {
+      if (changed) console.warn(`[render] the texture ${nameOf(entry.texture)} changed, and the core frame draws it as it was (${why})`);
+      return null;
+    };
+    const done: Promise<number | null> = (entry.refetching = this.decode(entry.texture).then(
       (image) => {
-        if (entry.refetching === done) entry.refetching = null;
-        if (this.byRefetch.get(key) !== entry || entry.handle !== handle) return null;
+        if (entry.read !== read) return entry.refetching ?? handle; // asked for again since
+        entry.refetching = null;
+        if (this.byRefetch.get(entry.refetch) !== entry || entry.handle !== handle) return null;
+        if (image.width !== entry.width || image.height !== entry.height) return kept(`it is ${image.width} × ${image.height} now and was ${entry.width} × ${entry.height}: load the scene again to see it`);
         if (entry.waiting === null) this.offering.push(entry);
         entry.waiting = image;
         return handle;
       },
-      () => {
-        if (entry.refetching === done) entry.refetching = null;
-        return null;
+      (err: unknown) => {
+        if (entry.read !== read) return entry.refetching ?? handle;
+        entry.refetching = null;
+        return this.byRefetch.get(entry.refetch) === entry ? kept((err as Error)?.message ?? String(err)) : null;
       },
     ));
     return done;
+  }
+
+  /** The project file at `path` changed: each texture read from it is decoded again (the file's header). */
+  private readonly fileChanged = (path: string): void => {
+    for (const usage of USAGES) {
+      const entry = this.byKey.get(`p:${path}:${usage}`);
+      if (entry === undefined) continue;
+      entry.texture = path;
+      entry.failed = false;
+      if (entry.handle !== 0) void this.readAgain(entry, true);
+      else this.load(entry);
+    }
   };
 
   /**
@@ -322,9 +368,10 @@ export class MaterialTextures implements MaterialTextureSource {
 
   /** Decodes `entry`'s image and sends it; the rows waiting are written again when it lands. */
   private load(entry: Entry): void {
+    const read = ++entry.read;
     this.decode(entry.texture).then(
       (image) => {
-        if (this.byKey.get(entry.key) !== entry) return; // released meanwhile
+        if (this.byKey.get(entry.key) !== entry || entry.read !== read) return; // released, or its file changed, meanwhile
         const calls = this.calls!;
         const handle = calls.texture_alloc(image.width, image.height, 1, entry.usage === "color" ? FORMAT_SRGB : FORMAT_LINEAR, entry.mips) >>> 0;
         const taken = handle === 0 ? -1 : this.write(handle, image);
@@ -341,11 +388,13 @@ export class MaterialTextures implements MaterialTextureSource {
           this.taken++;
         }
         entry.handle = handle;
+        entry.width = image.width;
+        entry.height = image.height;
         entry.asset = this.assets.declare(handle, chainBytes(image.width, image.height, entry.mips), entry.refetch);
         this.version++;
       },
       (err: unknown) => {
-        if (this.byKey.get(entry.key) === entry) this.fail(entry, (err as Error)?.message ?? String(err));
+        if (this.byKey.get(entry.key) === entry && entry.read === read) this.fail(entry, (err as Error)?.message ?? String(err));
       },
     );
   }

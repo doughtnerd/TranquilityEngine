@@ -235,6 +235,14 @@ export class StaticBlocks {
     const id = this.ids.get(key);
     return id !== undefined && this.shown.has(id) && this.sink.ready(id);
   }
+
+  /** Whether nothing the cell shows is still to be drawn: {@link ready}, or it has no block, or shows no layer of it. */
+  drawn(key: number): boolean {
+    const id = this.ids.get(key);
+    if (id !== undefined) return !this.shown.has(id) || this.held.get(id)!.layers === 0 || this.sink.ready(id);
+    for (let i = 0; i < this.waiting.length; i++) if (this.waiting[i]!.key === key) return this.waitingLayers[i] === 0;
+    return true;
+  }
 }
 
 /**
@@ -276,6 +284,11 @@ export class StaticBlockRoute implements StaticBlockSink {
   /** Once a frame, by the apply half's owner: refused blocks are offered again. Allocates nothing while none waits. */
   frame(): void {
     if (this.blocks.waitingBlocks > 0 && this.sink) this.blocks.retry();
+  }
+
+  /** {@link StaticBlocks.drawn} for the attached apply half; true with none (no renderer: nothing waits to be drawn). */
+  drawn(key: number): boolean {
+    return this.sink === null || this.blocks.drawn(key);
   }
 
   add(block: StaticBlockAdd): boolean {

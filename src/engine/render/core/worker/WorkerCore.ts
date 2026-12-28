@@ -62,6 +62,7 @@ import { DrawLog } from "../DrawLog";
 import { FrameStatsWriter } from "../FrameStatsWriter";
 import { createDeviceProvider, type DeviceFailure, type DeviceProvider, type DeviceState } from "../gpu/DeviceOwner";
 import type { Gpu } from "../gpu/webgpu";
+import { MAX_RESTARTS } from "../restartBound";
 import { WorkerPacer, workerClock, type WorkerClock } from "./pacing";
 import { WORKER_PROTOCOL, type FrameAnswers, type FromWorker, type ToWorker, type Upload, type WorkerDraw } from "./protocol";
 import { RING, ReusedList } from "./reuse";
@@ -216,7 +217,7 @@ export class WorkerCore {
       this.drawLog = host.device === "null" ? new DrawLog(host) : null;
       const core = host;
       const provider = this.provider;
-      const status = provider ? await provider.attachCore(this.attachTo(core)) : core.attachNullDevice();
+      const status = provider ? await this.firstAttach(core, provider) : core.attachNullDevice();
       if (this.disposed) return false;
       if (status !== STATUS_OK) return this.fail("start", `the core's device attach returned status ${status}`);
       this.attached = true;
@@ -234,6 +235,23 @@ export class WorkerCore {
   }
 
   /**
+   * The core attached to the owner's device before anything here listens to its losses: the attach's status, of a device
+   * still there. One lost meanwhile goes back to the owner for the next, {@link MAX_RESTARTS} times (task FX17); rejects
+   * past them, and when the owner has no more.
+   */
+  private async firstAttach(core: CoreHost, provider: DeviceProvider): Promise<number> {
+    for (let losses = 0; losses <= MAX_RESTARTS; losses++) {
+      await provider.provide();
+      if (this.disposed) return STATUS_NOT_INITIALISED;
+      const generation = provider.generation;
+      const status = await provider.attachCore(this.attachTo(core));
+      if (status !== STATUS_OK && !this.disposed) await provider.provide(); // a device lost under a refused attach: its owner has heard by now
+      if (this.disposed || (provider.state === "ready" && provider.generation === generation)) return status;
+    }
+    throw new Error(`the GPU device was lost as the core was attached to it, ${MAX_RESTARTS + 1} times in a row`);
+  }
+
+  /**
    * A catch's question, and a frame's first (task FX13; the file's header, "A core that threw or trapped"): whether the
    * core's module instance is dead. If so the worker lets go of it without asking it anything, destroys its device
    * (which frees what the dead instance made on it) and says `failed` once, with the module's panic text where it wrote
@@ -242,9 +260,7 @@ export class WorkerCore {
   private coreDied(): boolean {
     const host = this.host;
     if (!host?.dead) return false;
-    const death = host.memory.death;
-    const cause = death?.cause;
-    const why = death?.panic ? `the module panicked: ${death.panic}` : `a call into the module threw ${cause instanceof Error ? `${cause.name}: ${cause.message}` : String(cause)}`;
+    const why = host.memory.death?.why;
     this.host = null;
     this.surface = 0;
     this.attached = false;
@@ -709,9 +725,11 @@ export class WorkerCore {
       return;
     }
     if (!host || !provider || this.disposed) return;
+    const generation = provider.generation;
     void provider.attachCore(this.attachTo(host)).then(
       (status) => {
-        if (this.disposed || this.host !== host || provider.state !== "ready") return;
+        // (of a device lost again meanwhile: the owner's next "ready" attaches the core to the next)
+        if (this.disposed || this.host !== host || provider.state !== "ready" || provider.generation !== generation) return;
         if (status !== STATUS_OK) return void this.reattachFailed(`returned status ${status}`);
         this.attached = true;
         // The core draws, whatever becomes of the present surface: the page's frames are what asks for it again.

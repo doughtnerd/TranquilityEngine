@@ -89,6 +89,16 @@ export function opaqueMaterial(path: string, meshes: readonly ModelMesh[]): bool
   return true;
 }
 
+/** Whether `path` names a shader graph directly: it may move or cut its surface, so it never occludes ({@link opaqueMaterial}). */
+export function namesGraph(path: string): boolean {
+  if (!path) return false;
+  try {
+    return typeof Assets.get(path) === "string";
+  } catch {
+    return false; // not there (yet)
+  }
+}
+
 /** Whether a model's own surface is opaque. */
 function opaqueSurface(s: SurfaceInfo): boolean {
   // Its opacity below 1 keeps it out even when it says opaque: what shows through it mustn't be hidden.
@@ -111,9 +121,10 @@ const parts = new WeakMap<ModelMesh, Map<string, OccluderGeometry | null>>();
 
 /**
  * What `mesh` occludes with when only the surfaces marked in `opaque` (by `materialIndex`) hide what is behind them:
- * their triangles of the mesh itself, at most {@link SELF_OCCLUDER_TRIANGLES}, else null. Never a cut of its import
- * stand-in, whose triangles may span surfaces and are only proven to stay within the whole mesh. Cached per mesh and
- * choice.
+ * their triangles of the mesh itself. Of more than {@link SELF_OCCLUDER_TRIANGLES}, the largest that many (any of a
+ * mesh's own triangles hide only what the mesh hides), or null when those are less than half of the opaque area: a
+ * sieve costs the budget and hides next to nothing. Never a cut of its import stand-in, whose triangles may span
+ * surfaces and are only proven to stay within the whole mesh. Cached per mesh and choice.
  */
 function opaquePart(mesh: ModelMesh, opaque: readonly boolean[]): OccluderGeometry | null {
   let made = parts.get(mesh);
@@ -125,18 +136,39 @@ function opaquePart(mesh: ModelMesh, opaque: readonly boolean[]): OccluderGeomet
   const data = mesh.data;
   let count = 0;
   for (const s of data?.groups ?? []) if (opaque[s.materialIndex]) count += s.count;
-  if (data && count > 0 && count / 3 <= SELF_OCCLUDER_TRIANGLES) {
-    const indices = new Uint32Array(count);
+  if (data && count > 0) {
+    let indices: Uint32Array | null = new Uint32Array(count);
     let n = 0;
     for (const s of data.groups) {
       if (!opaque[s.materialIndex]) continue;
       indices.set(data.indices.subarray(s.start, s.start + s.count), n);
       n += s.count;
     }
-    g = { positions: data.positions, indices, errors: new Float32Array(count / 3), neighbors: edgeNeighbors(indices), diagonal: 0 };
+    if (count / 3 > SELF_OCCLUDER_TRIANGLES) indices = largest(data.positions, indices, SELF_OCCLUDER_TRIANGLES);
+    if (indices) g = { positions: data.positions, indices, errors: new Float32Array(indices.length / 3), neighbors: edgeNeighbors(indices), diagonal: 0 };
   }
   made.set(key, g);
   return g;
+}
+
+/** The `most` largest triangles of `indices`, in their order; null when they are less than half of its area. */
+function largest(positions: ArrayLike<number>, indices: Uint32Array, most: number): Uint32Array | null {
+  const count = Math.floor(indices.length / 3), areas = new Float64Array(count);
+  let all = 0;
+  for (let t = 0; t < count; t++) {
+    const a = indices[t * 3]! * 3, b = indices[t * 3 + 1]! * 3, c = indices[t * 3 + 2]! * 3;
+    const ux = positions[b]! - positions[a]!, uy = positions[b + 1]! - positions[a + 1]!, uz = positions[b + 2]! - positions[a + 2]!;
+    const vx = positions[c]! - positions[a]!, vy = positions[c + 1]! - positions[a + 1]!, vz = positions[c + 2]! - positions[a + 2]!;
+    all += areas[t] = Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx) / 2;
+  }
+  const taken = Array.from(areas.keys()).sort((a, b) => areas[b]! - areas[a]! || a - b).slice(0, most).sort((a, b) => a - b);
+  const out = new Uint32Array(taken.length * 3);
+  let area = 0;
+  taken.forEach((t, i) => {
+    area += areas[t]!;
+    out.set(indices.subarray(t * 3, t * 3 + 3), i * 3);
+  });
+  return area > 0 && area * 2 >= all ? out : null;
 }
 
 /** What a renderer's meshes occlude with, by its materials ({@link occluderParts}). */
@@ -153,19 +185,22 @@ export interface OccluderParts {
  * them gives its opaque surfaces' triangles ({@link opaquePart}); one with nothing opaque gives none.
  */
 export function occluderParts(materials: readonly string[], material: string, meshes: readonly ModelMesh[], meshRef = ""): OccluderParts {
-  const slots = materialSlots(meshes);
   const opaque = new Map<SurfaceInfo, boolean>();
-  slots.forEach(({ surface }, i) => {
+  materialSlots(meshes).forEach(({ surface }, i) => {
     const path = slotMaterialPath(materials, material, meshRef, i, surface.name);
     opaque.set(surface, path ? opaqueMaterial(path, meshes) : opaqueSurface(surface));
   });
-  const any = [...opaque.values()].includes(true);
+  return partsWhere(meshes, meshes.map((m) => (m.surfaces.length === 0 ? [DEFAULT_SLOT] : m.surfaces).map((s) => opaque.get(s)!)));
+}
+
+/** {@link occluderParts} by what each mesh's surfaces are: `opaque[mesh][surface]` (a mesh of none: its default slot). */
+function partsWhere(meshes: readonly ModelMesh[], opaque: readonly (readonly boolean[])[]): OccluderParts {
+  // a mesh without groups draws its first surface alone
+  const flags = meshes.map((m, i) => (m.data?.groups?.length ? opaque[i]! : opaque[i]!.slice(0, 1)));
+  const any = flags.some((f) => f.includes(true));
   const geometries: OccluderGeometry[] = [];
-  for (const mesh of meshes) {
-    // a mesh without groups draws its first surface alone; one without surfaces the default slot
-    const surfaces = mesh.surfaces.length === 0 ? [DEFAULT_SLOT] : mesh.data?.groups?.length ? mesh.surfaces : mesh.surfaces.slice(0, 1);
-    const flags = surfaces.map((s) => opaque.get(s)!);
-    const g = !any || !flags.includes(false) ? occluderGeometry(mesh) : flags.includes(true) ? opaquePart(mesh, flags) : null;
+  for (let i = 0; i < meshes.length; i++) {
+    const g = !any || !flags[i]!.includes(false) ? occluderGeometry(meshes[i]!) : flags[i]!.includes(true) ? opaquePart(meshes[i]!, flags[i]!) : null;
     if (g) geometries.push(g);
   }
   return { geometries, opaque: any };
@@ -185,6 +220,20 @@ export interface RendererOccluder extends OccluderParts {
  * the renderer changes.
  */
 export function rendererOccluder(materials: readonly string[], material: string, meshes: readonly ModelMesh[], meshRef = ""): RendererOccluder {
+  return { ...occluderParts(materials, material, meshes, meshRef), local: boxOf(meshes) };
+}
+
+/**
+ * {@link rendererOccluder} for a renderer whose surfaces' materials were resolved already (the core frame's rows, whose
+ * script Materials and property overrides no asset path tells of): `opaque[mesh][surface]` says whether that surface
+ * is drawn opaque (one entry for a mesh of no surfaces: the default slot's).
+ */
+export function drawnOccluder(meshes: readonly ModelMesh[], opaque: readonly (readonly boolean[])[]): RendererOccluder {
+  return { ...partsWhere(meshes, opaque), local: boxOf(meshes) };
+}
+
+/** The model-space box of the meshes' bounds. */
+function boxOf(meshes: readonly ModelMesh[]): Float32Array {
   const local = new Float32Array([Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]);
   for (const mesh of meshes) {
     const b = meshBounds(mesh);
@@ -194,7 +243,7 @@ export function rendererOccluder(materials: readonly string[], material: string,
     }
   }
   if (meshes.length === 0) local.fill(0);
-  return { ...occluderParts(materials, material, meshes, meshRef), local };
+  return local;
 }
 
 /** A renderer's occluder triangles in world space, as the core takes them. */

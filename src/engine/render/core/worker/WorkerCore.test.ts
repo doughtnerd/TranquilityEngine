@@ -629,6 +629,52 @@ describe("a core call that throws or traps in the worker (task FX13)", () => {
     expect(framed(said)).toHaveLength(1);
   });
 
+  /** A worker started on a stand-in GPU whose core's next attaches are `attaches`, one each (then the null build's own). */
+  async function startedWith(attaches: ((host: CoreHost, devices: ReturnType<typeof standInGpu>["devices"]) => unknown)[]) {
+    const gpu = standInGpu();
+    const said: FromWorker[] = [];
+    const real = CoreHost.prototype.attachNullDevice;
+    const attach = vi.spyOn(CoreHost.prototype, "attachNullDevice").mockImplementation(function (this: CoreHost) {
+      const first = attaches.shift();
+      return first ? (first(this, gpu.devices) as number) : real.call(this);
+    });
+    const core = new WorkerCore((m) => void said.push(m), new FakeWorkerClock(), gpu.gpu);
+    workers.push(core);
+    await core.handle({ type: "start", protocol: WORKER_PROTOCOL, device: "null" });
+    // the canvas waits for the start, whatever came of it
+    await core.handle({ type: "canvas", canvas: { width: 0, height: 0 } as unknown as OffscreenCanvas, width: 640, height: 360 });
+    return { said, gpu, attach };
+  }
+
+  it("says failed when the attach to the device ends with the core's death (task FX17, D14)", async () => {
+    // `CoreHost.attachDevice` as it ends an attach that never settles: the instance given up, and its death thrown
+    const { said } = await startedWith([
+      (host) => {
+        host.memory.giveUp("its attach to the GPU device did not end within 10 s");
+        return Promise.reject(host.memory.death);
+      },
+    ]);
+    expect(said).toEqual([{ type: "failed", stage: "start", reason: "the render core threw or trapped (its attach to the GPU device did not end within 10 s): its module instance is dead" }]);
+  });
+
+  it("goes back to the device's owner for a device lost as the core was attached to it, in a bound of three (task FX17, D15)", async () => {
+    const losing = (status: number) => async (_host: CoreHost, devices: { lose(message?: string): void }[]) => {
+      devices.at(-1)!.lose("driver reset");
+      await turns();
+      return status;
+    };
+    const once = await startedWith([losing(STATUS_OK), losing(STATUS_NO_DEVICE)]);
+    expect(once.said).toEqual([{ type: "ready", protocol: WORKER_PROTOCOL }, { type: "presenting" }]);
+    expect(once.attach).toHaveBeenCalledTimes(3);
+    expect(once.gpu.devices).toHaveLength(3);
+    await workers.pop()!.handle({ type: "dispose" });
+
+    vi.restoreAllMocks();
+    const always = await startedWith([losing(STATUS_OK), losing(STATUS_OK), losing(STATUS_OK), losing(STATUS_OK)]);
+    expect(always.attach).toHaveBeenCalledTimes(4);
+    expect(failed(always.said)).toEqual([{ type: "failed", stage: "start", reason: expect.stringContaining("the GPU device was lost as the core was attached to it, 4 times in a row") as string }]);
+  });
+
   it("is disposed as any worker is, after its core died", async () => {
     const { page, said, frame } = await drawing();
     const packet = page.frame(2);

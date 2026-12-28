@@ -3,7 +3,7 @@
  * half of `render/staticBlocks.ts` (a `StaticBlockSink`) that makes a streamed cell's draw rows into drawables of the
  * mesh kinds, as `render/babylon/staticBlocks.ts` makes them into drawables of Babylon's mesh batches. Owned by
  * `worldRows.ts`, which hands it the World's shared rows (a model mesh's mesh, submesh, material and batch rows, made
- * once whoever draws them) through {@link StaticShared}.
+ * once whoever draws them) through `StaticShared` (`heldDraws.ts`).
  *
  * **Rows.** A block (a loaded cell) has one **static block row** (table 23) a content layer its rows are on, and one
  * **drawable** a model mesh of each draw row, named by its row's block row (`Drawable.block`). The drawable is
@@ -27,8 +27,12 @@
  * **Ready** (the HLOD crossfade waits for it, §2.1): shown, every row made and written, and every mesh's bytes handed
  * to the core.
  *
- * **Not here** (reported, not built): the statics section (decals, lights, distance-field rows, probes), cluster
- * instances, and a material file loaded after a block was added (its runs keep the answer they had).
+ * **Materials that change** (`heldDraws.ts`): a material file loaded after its block was added, changed on disk or
+ * changed by a script gives the rows that draw it the batch a renderer's rows would have
+ * ({@link StaticBlockRows.materialsChanged}). A block stays shown, and `ready`, while its rows are written again.
+ *
+ * **Not here** (reported, not built): the statics section (decals, lights, distance-field rows, probes) and cluster
+ * instances.
  *
  * A steady frame walks nothing but the bounds' origin check: the blocks waiting to be written are a list.
  */
@@ -40,41 +44,14 @@ import { STATIC_ROW, staticRowLayer, staticRowMatrix, type StaticBlockAdd, type 
 import { BATCH_FLAGS, DRAWABLE_FLAGS, OCCLUSION_ROLE_NONE, STATIC_BLOCK, STATIC_BLOCK_FLAGS } from "../abi";
 import type { CoreHost, FrameCapacities } from "../CoreHost";
 import { DRAWABLE_LEVELS, HANDLE_INDEX_MASK, NO_VIS_SLOT } from "../MeshWriter";
+import { HeldDraws, type HeldDraw, type StaticPaths, type StaticShared } from "./heldDraws";
 
 /** Drawables the static blocks of a World may hold at once (as Babylon's apply half: `STATIC_ROW_CAPACITY`). */
 export const STATIC_ROW_CAPACITY = 65_536;
 
-/** A draw row's materials as the slot rule reads them: a renderer's `material` and `materials`. */
-export interface StaticPaths {
-  readonly material: string;
-  readonly materials: readonly string[];
-}
-
-/** A shared batch row, as the static rows read it. */
-export interface StaticBatch {
-  readonly handle: number;
-  readonly mesh: { readonly handle: number; readonly sent: boolean };
-  readonly run: { readonly handles: readonly number[] };
-}
-
-/** The World's shared rows (`worldRows.ts`). */
-export interface StaticShared {
-  /**
-   * The batch model mesh `src` (of the model whose meshes are `meshes`) draws with, its slots resolved from `paths`,
-   * under the batch flags `flags` (`LIVE | THIN` and the shadow bits; the writer adds `GPU_CULLED` unless a material
-   * blends): held for the caller, made where missing (its rows are written by the shared writer's frame). `fades`:
-   * with its crossfade twin (`BATCH_FLAGS.FADE`), for drawables whose block fades (HLOD proxies).
-   */
-  hold(src: ModelMesh, meshes: readonly ModelMesh[], paths: StaticPaths, flags: number, fades: boolean): StaticBatch;
-  /** Lets go of a batch {@link hold} gave. */
-  drop(batch: StaticBatch): void;
-  /** A new drawable's `sort_id`, from the same count the renderers' come from. */
-  sortId(): number;
-}
-
 /** One drawable: a model mesh of a draw row. */
 interface Part {
-  readonly batch: StaticBatch;
+  readonly draw: HeldDraw;
   /** Its content layer's place in the block's `layers`. */
   readonly layer: number;
   readonly flags: number;
@@ -104,6 +81,8 @@ interface Block {
   shown: number;
   /** Every row made and written. */
   made: boolean;
+  /** `ready` answered yes since its rows were made. */
+  ready: boolean;
   /** Its block rows are to be written again (shown, hidden, made, or the origin moved). */
   dirty: boolean;
   /** In the list of blocks to write. */
@@ -141,11 +120,15 @@ export class StaticBlockRows implements StaticBlockSink {
   private readonly levelRows = new Uint32Array(DRAWABLE_LEVELS);
   private readonly casterRows = new Uint32Array(DRAWABLE_LEVELS);
   private readonly box = new Float32Array(6);
+  /** What the parts draw with, followed as their materials change. */
+  private readonly draws: HeldDraws;
 
   constructor(
     private readonly host: CoreHost,
     private readonly shared: StaticShared,
-  ) {}
+  ) {
+    this.draws = new HeldDraws(shared);
+  }
 
   add(add: StaticBlockAdd): boolean {
     const { words, rows, assets } = add;
@@ -159,7 +142,7 @@ export class StaticBlockRows implements StaticBlockSink {
         parts += meshes.length;
       }
       if (this.drawables + parts > STATIC_ROW_CAPACITY) return false;
-      const block: Block = { id: add.id, cell: add.cell, parts: [], layers: [], matrices: new Float64Array(parts * 16), shown: 0, made: false, dirty: true, queued: false, removed: false };
+      const block: Block = { id: add.id, cell: add.cell, parts: [], layers: [], matrices: new Float64Array(parts * 16), shown: 0, made: false, ready: false, dirty: true, queued: false, removed: false };
       for (let r = 0; r < rows; r++) this.addRow(block, add, statics, r);
       this.blocks.set(block.id, block);
       this.list.push(block);
@@ -197,8 +180,14 @@ export class StaticBlockRows implements StaticBlockSink {
   ready(id: StaticBlockId): boolean {
     const b = this.blocks.get(id);
     if (!b || b.shown === 0 || !b.made) return false;
-    for (let i = 0; i < b.parts.length; i++) if (!b.parts[i]!.batch.mesh.sent) return false;
-    return true;
+    if (b.ready) return true; // (asked each frame for every active cell: once is enough)
+    for (let i = 0; i < b.parts.length; i++) if (!b.parts[i]!.draw.batch.mesh.sent) return false;
+    return (b.ready = true);
+  }
+
+  /** The material writer's answers moved (`MaterialRuns.version`), before {@link prepare}: each draw's batch is asked for again. */
+  materialsChanged(): void {
+    this.draws.follow();
   }
 
   /** Drawables and block rows the blocks hold (made or to be made). */
@@ -228,6 +217,13 @@ export class StaticBlockRows implements StaticBlockSink {
 
   /** The blocks waiting: their rows made where they can be, and written. After the shared rows' writes. */
   write(): void {
+    if (this.draws.advance()) {
+      for (let i = 0; i < this.list.length; i++) {
+        const parts = this.list[i]!.parts;
+        for (let j = 0; j < parts.length; j++) if (parts[j]!.draw.moved && parts[j]!.handle !== 0) this.writeDraw(parts[j]!);
+      }
+      this.draws.settle();
+    }
     const pending = this.pending;
     let kept = 0;
     for (let i = 0; i < pending.length; i++) {
@@ -255,6 +251,7 @@ export class StaticBlockRows implements StaticBlockSink {
     this.blocks.clear();
     this.list.length = 0;
     this.pending.length = 0;
+    this.draws.forget();
     this.drawables = this.blockRows = 0;
   }
 
@@ -263,14 +260,14 @@ export class StaticBlockRows implements StaticBlockSink {
   private addRow(block: Block, add: StaticBlockAdd, statics: CellStaticsSection | null, r: number): void {
     const { words, assets } = add;
     const o = r * STATIC_ROW.WORDS;
-    const meshes = meshesIfLoaded(assets[words[o + STATIC_ROW.ASSET]!] ?? "")!;
+    const mesh = assets[words[o + STATIC_ROW.ASSET]!] ?? "", meshes = meshesIfLoaded(mesh)!;
     const flags = words[o + STATIC_ROW.FLAGS]!;
     const material = words[o + STATIC_ROW.MATERIAL]!;
     let paths: StaticPaths;
     if (flags & DRAW_FLAGS.MATERIAL_SET) {
       const set = statics?.materialSets[material] ?? NO_SET;
-      paths = { material: "", materials: set.map((i) => (i === NO_INDEX ? "" : (assets[i] ?? ""))) };
-    } else paths = { material: material !== NO_INDEX ? (assets[material] ?? "") : "", materials: NO_PATHS };
+      paths = { mesh, material: "", materials: set.map((i) => (i === NO_INDEX ? "" : (assets[i] ?? ""))) };
+    } else paths = { mesh, material:material !== NO_INDEX ? (assets[material] ?? "") : "", materials: NO_PATHS };
     const casts = (flags & DRAW_FLAGS.CASTS) !== 0, receives = (flags & DRAW_FLAGS.RECEIVES) !== 0;
     const role = (flags & DRAW_FLAGS.OCCLUSION_MASK) >>> DRAW_FLAGS.OCCLUSION_SHIFT;
     const renderLayer = (flags & DRAW_FLAGS.LAYER_MASK) >>> DRAW_FLAGS.LAYER_SHIFT;
@@ -297,8 +294,8 @@ export class StaticBlockRows implements StaticBlockSink {
       // world space, doubles: the core subtracts its render origin (`Transforms.writeWorld`)
       staticRowMatrix(add.floats, r, add.origin, ORIGIN, block.matrices, at);
       unionBox(meshBounds(src), block.matrices, at, box);
-      const batch = this.shared.hold(src, meshes, paths, batchFlags, false);
-      block.parts.push({ batch, layer, flags: drawFlags, layerMask: (1 << renderLayer) >>> 0, role, casts, sortId: this.shared.sortId(), at, handle: 0 });
+      const draw = this.draws.hold(src, meshes, paths, batchFlags, false);
+      block.parts.push({ draw, layer, flags: drawFlags, layerMask: (1 << renderLayer) >>> 0, role, casts, sortId: this.shared.sortId(), at, handle: 0 });
     }
   }
 
@@ -312,11 +309,10 @@ export class StaticBlockRows implements StaticBlockSink {
       if (l.handle === 0) done = false;
     }
     if (!done) return false;
-    const levelRows = this.levelRows, casterRows = this.casterRows;
     for (let i = 0; i < b.parts.length; i++) {
       const p = b.parts[i]!;
       if (p.handle !== 0) continue;
-      const batch = p.batch;
+      const batch = p.draw.batch;
       if (batch.handle === 0 || batch.run.handles.length === 0) {
         done = false;
         continue;
@@ -327,17 +323,22 @@ export class StaticBlockRows implements StaticBlockSink {
         continue;
       }
       p.handle = handle;
-      const batchRow = batch.handle & HANDLE_INDEX_MASK;
-      levelRows.fill(batchRow);
-      casterRows.fill(p.casts ? batchRow : 0);
-      d.setLevels(handle, levelRows, casterRows, batch.mesh.handle & HANDLE_INDEX_MASK);
-      d.setMaterials(handle, batch.run.handles[0]! & HANDLE_INDEX_MASK, batch.run.handles.length);
+      this.writeDraw(p);
       d.setFlags(handle, p.flags, p.layerMask, NO_VIS_SLOT, p.sortId, 0, 0);
       d.setOcclusion(handle, p.role, 0);
       w.setBlock(handle, b.layers[p.layer]!.handle & HANDLE_INDEX_MASK);
       host.transforms.writeWorld(handle, b.matrices, p.at);
     }
     return done;
+  }
+
+  /** What `p`'s drawable draws with: its batch at every level and as a caster, and its material rows. */
+  private writeDraw(p: Part): void {
+    const d = this.host.drawables, batch = p.draw.batch, row = batch.handle & HANDLE_INDEX_MASK;
+    this.levelRows.fill(row);
+    this.casterRows.fill(p.casts ? row : 0);
+    d.setLevels(p.handle, this.levelRows, this.casterRows, batch.mesh.handle & HANDLE_INDEX_MASK);
+    d.setMaterials(p.handle, batch.run.handles[0]! & HANDLE_INDEX_MASK, batch.run.handles.length);
   }
 
   /** The block's rows of table 23: its layers shown or not, its bounds for the render origin. */
@@ -367,7 +368,7 @@ export class StaticBlockRows implements StaticBlockSink {
       const p = b.parts[i]!;
       if (p.handle !== 0) host.drawables.release(p.handle);
       p.handle = 0;
-      this.shared.drop(p.batch);
+      this.draws.drop(p.draw);
     }
     for (let i = 0; i < b.layers.length; i++) {
       const l = b.layers[i]!;
