@@ -1981,6 +1981,31 @@ their own entries above.
   frames for real-time work** (a PNG decode) fails under the coordinator's own load (T-d, T-h): it waits for
   the event. (6) **A matrix of tests must show it ran each cell's condition** (FX14's tier): a cell asserts the
   tier it ran on.
+- **Fix round 3, third batch (2026-12-28): FX23, FX24 and FX22 merged; two more reviews.** One batch for the
+  three: 1,613 / 1,267, null device 54, node 408 (2 skipped: they need a web export), `tsc` clean. 34 of their
+  new tests fail on the sources from before their merges. The shipped module 2,407,651 bytes (the device's
+  group rules now run in it); worker protocol 8; `mesh_commit` answers a refusal.
+  - **FX23** (4 to 5 human-days): a new page's packet forgets LOD levels and fades (D30; D31 refuted as
+    written and closed by it); a cell and a proxy in a worker wait for the worker's pipelines (Q2); a worker's
+    refusal names the file (Q9); a re-attach that throws is said, counted, started again (D28).
+  - **FX24** (about 3): the name pass keeps the language's own words in every context of the grammar and reads
+    Unicode names (B11, B12); a `uniforms` under a keyword (B8); a refused cluster page told to the host
+    (K28); reads in flight counted (K31); the crowd's hash before the pose (K30); a running crowd follows its
+    model and bakes (H7; the lightmap half refuted: a rebake was already followed).
+  - **FX22** (4 to 5): static blocks compare meshes (Q1); a refused mesh is not sent (Q3); the built module
+    refuses a bind group by the null device's rules, shared in `render-device` (Q4); a refusal's identity is
+    its words (Q5); a World's end reaches every memo (V7).
+  - **The reviews** (two readers, three and four minutes): 13 more findings (Q13, Q15 to Q21, D33, D34, H8 to
+    H10; Q12 decided: dead code). The worst: the refused-mesh fix holds on the page path only (Q13, Q20); on
+    the built module the mesh refusals it names never happen at once (Q15); the re-attach fix, while the parts
+    load, tries the device that just threw again and stops after one restart (D33). **63 findings from nine
+    reviews**; two were refuted by their fixers (D31 as written, H7's lightmap half). Running: FX25 (the
+    worker's refused mesh, the re-attach, what outlives a new page), FX26 (reloads, a refusal said once, the
+    names' last limit).
+  - **Lesson.** The same one a third time, so it is now a rule of the briefs: **a fix names both paths in its
+    acceptance** (Q3 was fixed on the page and its text in `layouts.md` claimed both; the brief had not asked
+    for the worker). And: **a test whose double fails once proves one failure** (D33's attach rejected once;
+    the bound was never reached on that path): a retry loop's test fails every time, and counts.
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.
