@@ -15,7 +15,7 @@ import { Light } from "../../components";
 import { Graphics } from "../../Graphics";
 import { LODGroup, MeshRenderer } from "../../meshRenderer";
 import { PASS_NAME_COLOUR, PASS_NAME_GEOMETRY, PASS_NAME_SHADOW_FIRST, PASS_NAME_SHADOW_MOST } from "../abi";
-import type { CoreHost } from "../CoreHost";
+import type { CoreHost, FrameCapacities } from "../CoreHost";
 import type { CoreDraw } from "../DrawLog";
 import { CoreSurface } from "./CoreSurface";
 import { registerRowWriter, type RowWriter } from "./hooks";
@@ -73,6 +73,8 @@ let surface: CoreSurface | null = null;
 let off: (() => void) | null = null;
 let tier = "";
 let warned: string[] = [];
+/** A feed that counts wrong, for the tests of a list cut short: changes the capacities the engine's feeds counted. */
+let miscount: ((capacities: FrameCapacities) => void) | null = null;
 
 beforeEach(async () => {
   warned = [];
@@ -85,9 +87,16 @@ beforeEach(async () => {
   await Engine.create({ headless: true });
   await SceneManager.load("s.json");
   await loadModel("parts.gltf");
+  miscount = null;
+  // (registered after the engine's parts, so its `prepare` runs after theirs)
   off = registerRowWriter(() => (context): RowWriter => {
     host = context.host;
-    return { sync() {} };
+    return {
+      sync() {},
+      prepare(capacities) {
+        miscount?.(capacities);
+      },
+    };
   });
 });
 
@@ -186,6 +195,39 @@ describe("room for the draws of batches that share a mesh of several submeshes",
     expect(cascades).toBeGreaterThan(1);
     expect(most).toBe(cascades * 2 * PARTS);
     expect(reported()).toEqual([]);
+  });
+});
+
+describe("a list cut short all the same (a feed that counts less than it asks to be drawn)", () => {
+  it("says the cameras' draw list by name with the count, once, when ranges count a batch once (P1's count)", async () => {
+    camera("camera");
+    fourBatches();
+    miscount = (capacities) => (capacities.ranges = 4);
+    const draws = await drawn();
+    const left = 4 * PARTS - of(draws, PASS_NAME_GEOMETRY).length;
+    expect(left).toBeGreaterThan(0);
+    expect(reported()).toEqual([expect.stringContaining(`the cameras' draw list was cut short: ${left} draws were left out`)]);
+  });
+
+  it("says the passes' range table and instance streams by name with the count, once each", async () => {
+    camera("camera");
+    fourBatches();
+    miscount = (capacities) => (capacities.ranges = 3);
+    await drawn();
+    // a batch of the four has no range, and its one instance goes with it (the three that are left draw whole)
+    expect(reported()).toEqual([
+      expect.stringContaining("the passes' range table was cut short: 1 ranges (with their instances) were left out"),
+      expect.stringContaining("the passes' instance streams were cut short: 1 instances were left out"),
+    ]);
+  });
+
+  it("says the passes' instance streams alone when instances count less than the drawables", async () => {
+    camera("camera");
+    fourBatches();
+    miscount = (capacities) => (capacities.instances = 1);
+    const draws = await drawn();
+    expect(of(draws, PASS_NAME_GEOMETRY).length).toBe(PARTS);
+    expect(reported()).toEqual([expect.stringContaining("the passes' instance streams were cut short: 3 instances were left out")]);
   });
 });
 

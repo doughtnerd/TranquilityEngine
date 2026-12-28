@@ -173,6 +173,15 @@
 //! a pass lists no instance past the streams' room (the rows it reaches last are the ones left out), and a batch that
 //! has no row of table 10 left is left out whole.
 //!
+//! **The room that is true** (the correctness review's C3; `layouts.md` section 17): a list of a pass holds at most
+//! one range a live batch row, and at most one instance a drawable row plus one more for each row that can fade
+//! between two levels (rule 1 lists such a row twice: once in each level's fade twin); a block's row and a proxy's
+//! fade in one copy. So a host that counts, for each pass row, its batch rows into `ranges` and its drawable rows
+//! plus the rows flagged `FADE` into `instances` has nothing left out. **A list cut short all the same is said**:
+//! one record on the error ring for each of the two lists, by name with the count
+//! ([`crate::results::Results::push_short`], [`short::RANGES`] and [`short::INSTANCES`]), once (again only when a
+//! later frame leaves out more).
+//!
 //! # Memory
 //!
 //! [`reserve`] grows the scratch from the capacities; [`run`] allocates nothing.
@@ -187,6 +196,7 @@ use render_abi::{
 
 use crate::lod::{LevelSource, LodOut};
 use crate::occlusion::OcclusionOut;
+use crate::results::short;
 use crate::{frame_flags, Capacities, FrameContext, Stage};
 
 mod copies;
@@ -551,6 +561,9 @@ pub struct BatchState {
     out_instances: u32,
     ranges_left_out: u32,
     instances_left_out: u32,
+    /// The most ranges and instances a run was said to leave out (`Results::push_short`: each said once).
+    said_ranges: u32,
+    said_instances: u32,
     /// Whether any published range has `changed` set.
     any_changed: bool,
 }
@@ -1582,6 +1595,10 @@ pub fn run(state: &mut BatchState, frame: &mut FrameContext) {
     state.ranges_left_out = ranges_left_out;
     state.instances_left_out = instances_left_out;
     state.any_changed = any_changed;
+    // a list cut short is said, by name with the count, once (the module's notes, "Capacities")
+    let results = &mut frame.results;
+    results.push_short(short::RANGES, ranges_left_out, &mut state.said_ranges);
+    results.push_short(short::INSTANCES, instances_left_out, &mut state.said_instances);
     publish(state, frame, pass_count);
 }
 

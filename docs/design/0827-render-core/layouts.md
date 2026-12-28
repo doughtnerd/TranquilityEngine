@@ -3128,3 +3128,60 @@ Task FX10 (ruling R105).
   `albedo` and `normal` and `TerrainDetail.instances` have no writer yet, and `ClusterModel.data` is a handle of the
   cluster store, whose bytes no packet carries. Import slots (`Light.cookie`, `Probe.texture`,
   `FrameSettings.environment_map`) are the hybrid frame's, which has no worker.
+
+## 17. The lists of a frame: their room, and what is said when one is cut short (no revision)
+
+Task FX5 (the correctness review's P1, C5, C3 and C10). No field, offset or `ABI_VERSION` changes: what changes is
+**what a host counts into two capacities**, and that a list cut short is no longer silent.
+
+**The rule.** A list's room is a bound that is true, counted by the host from what it asks to be drawn, never
+guessed. Where a list is cut short all the same, the core leaves the rest out, counts it, and says it once on the
+error ring by name with the count; the host warns once.
+
+**What a host counts** (the engine's host: `frame/listRoom.ts`, kept by `frame/worldRows.ts` as rows change, added
+once for each list by `frame/viewRows.ts` and `frame/lightRows.ts`). For one list of a pass (a camera's pass, the
+casters' pass, a shadow view's still draw or its movers' draw):
+
+- **`Capacities.instances`**: an entry for each live drawable row, **and a second for each row that can crossfade**
+  between two LOD levels (`drawable_flags::FADE` for a group's sake: batching's rule 1 lists such a row in each
+  level's fade twin). A static block's row and an HLOD proxy's fade in one copy.
+- **`Capacities.ranges`**: for each live batch row, **one for each submesh of its mesh** (never less than one a
+  batch, so the range rows fit too). The draw lists below hold two records a row of `ranges`, and a range is drawn
+  once a submesh, twice where its instances mirror and do not: counted this way, every draw of every range has a
+  record whatever meshes the batches share. A kind's draws that are not ranges (a crowd's bins, a cluster view's
+  bins) take records of the same list, and their feeds count them into `ranges` as well.
+- **`Capacities.casters`** (the motion feed): two boxes for each instance of the casters' list.
+
+**The lists.** "True" is whether the room bounds what a host that counts as above can ask for.
+
+| List | Room | True | Past it |
+|---|---|---|---|
+| Pass ranges (table 10), batching's part | `ranges` | yes: one range a batch a pass | the batch is left out whole; said `RANGES` |
+| Instance streams (table 13), batching's part | `instances` | yes: drawables plus rows that can crossfade, a pass | the instances are left out; said `INSTANCES` |
+| The casters stage's ranges and instances, after batching's in the same tables | `ranges`, `instances` | yes: a list a view and the casters' list | cut short, the layer drawn again; said once by the casters stage (`BadArgument`, text 0) |
+| The cameras' draw list, its material groups, the geometry and colour passes' slots (`passes/scene.rs`) | `2 × (ranges + submeshes)` records | yes for ranges, by `ranges` counted a submesh; the submesh rows' share is slack. Not for a crowd's bins, which no feed counts yet | the draws are left out; said `VIEW_DRAWS` |
+| The cameras' instance records (`passes/scene.rs`) | `instances` | yes while the materials a batch draws with carry one value of the geometry flags (a record holds the flags, so a range packs once a value) | the records are left out; said `VIEW_INSTANCES` |
+| The cascades' draw list and slots (`passes/shadows.rs`), one for every cascade row | `2 × (ranges + submeshes)` records | yes for ranges, as above | the row's layer is not kept and is drawn again; not said |
+| The local lights' draw list and slots (`passes/local_shadows.rs`) | `2 × (ranges + submeshes)` records | yes for ranges, as above | as the cascades' |
+| The views' parts of the draw list; the shadow rows' steps | `views`; `passes` | yes: `frame_begin` refuses a frame that counts more rows than its capacities | the frame is skipped; said (`BadArgument`, text 0) |
+| A device pass's commands (4,096) | fixed | not a bound on draws | the commands so far are one device pass, and the next loads what it drew |
+| The motion feed (`casters`) | `casters` boxes | yes: two an instance of the casters' list | an overflow: every cascade is drawn again |
+| A crowd's bins, agents, joints (`crowds/plan.rs`) | fixed (1,024 bins a frame) | fixed limits | left out; said by the crowd kind (`BadArgument`, text 1 to 6) |
+| A cluster frame's views, instances, bins and late queues (`clusters/plan.rs`) | fixed (16 views, 65,536 instances, 4,096 bins, 4,096 late instances) | fixed limits | left out and counted in the kind's plan; not said (the register's K9) |
+| The error ring | 16 KiB (1,024 records) | the host reads and acknowledges it every frame | never overwritten: a new error is counted in `errors_lost` |
+| The results ring | 64 KiB | as the error ring | the oldest records make room, counted in `results_lost` |
+
+**The record of a list cut short** (`render-core`'s `results::short`, `Results::push_short`; the host's
+`listShort.ts`): an `Error` of `severity` 1 (the frame was drawn without what was left out), `code` 4
+(`BadArgument`: the capacities count less than the rows ask to be drawn), `text_id` `0x100` plus the list, `arg` the
+count left out. The lists: 0 `RANGES`, 1 `INSTANCES`, 2 `VIEW_DRAWS` (a submesh of a range counted once, whether or
+not its view sees an instance), 3 `VIEW_INSTANCES`. **Said once**: a list says its count the first frame it is cut,
+and again only when a later frame leaves out more, so a list short every frame fills no ring; the host warns once a
+list. The values are not in the declarations (no revision): `tests/list_room.rs` holds the core to them and
+`frame/coreDrawRoom.test.ts` the host's names.
+
+**A fading draw's two keys** (C10). While a batch that crossfades (`batch_flags::FADE`) is in a camera's list, the
+geometry and the colour pass ask for the key without `GeometryVariant::FADE` beside the fading one, so the frame the
+row stops fading its pipeline is already made. A fading range the view sees no instance of is in the plan for its
+keys alone (a record of no instance: nothing is drawn of it), so a row that fades in off screen is ready when the
+camera turns to it.

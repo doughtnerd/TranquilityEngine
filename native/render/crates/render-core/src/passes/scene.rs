@@ -69,6 +69,7 @@ use crate::gpu::{BindEntry, Label, PooledBuffer};
 use crate::graph::{GraphState, PassBuilder, PassId};
 use crate::pipeline::keys;
 use crate::pipeline::NO_SLOT;
+use crate::results::short;
 use crate::FrameContext;
 
 /// The bytes between two rows of a uniform buffer read at a dynamic offset (WebGPU's
@@ -134,6 +135,31 @@ pub(super) fn fallback(record: &DrawRecord) -> Option<u32> {
     record
         .has_fallback()
         .then(|| local_of(record.variant, record.required, handed_of(record)))
+}
+
+/// The local value of `record` when it no longer fades, `None` for a record that does not fade: the planned one
+/// without `GeometryVariant::FADE`. **A pass asks for this key beside the fading one** (the correctness review's
+/// C10), so its pipeline is made while the draw fades: the frame the fade ends (an HLOD proxy at opacity 1, a level
+/// change done) the row lists in the batch that does not fade, and its draw's key is then one already asked for,
+/// not one first asked for with a hole on screen until it is made.
+pub(super) fn unfaded(record: &DrawRecord) -> Option<u32> {
+    (record.variant & GeometryVariant::FADE != 0).then(|| {
+        local_of(
+            record.variant & !GeometryVariant::FADE,
+            record.maps,
+            handed_of(record),
+        )
+    })
+}
+
+/// Whether `record` is in the plan for its keys alone: a draw of a fading range the view sees no instance of
+/// (`kinds/mesh.rs`). The passes ask for its keys as for any draw ([`planned`], [`unfaded`]) and draw nothing of
+/// it, so a row that fades in off screen (a proxy warming, FX7's wait on `pipelines_pending`) has its pipelines made
+/// before the camera turns to it.
+pub(super) fn warms(record: &DrawRecord) -> bool {
+    // (a direct draw of no instance of the packed records: an indirect draw's instances are its arguments')
+    record.call() == kinds::Call::Direct
+        && record.instances() == (kinds::Instances::Packed { first: 0, count: 0 })
 }
 
 // A scene pass's full key of a local value is put together in `shader_key` (`shader_key::scene`).
@@ -212,6 +238,12 @@ pub struct SceneState {
     draws: Vec<DrawRecord>,
     view_draws: Vec<ViewDraws>,
     buffers: Buffers,
+    /// What this frame's plan left out for want of room: draws the list was full for, instance records the buffer
+    /// was full for; and the most of each a plan was said to leave out ([`plan`] says each once).
+    draws_left_out: u32,
+    instances_left_out: u32,
+    said_draws: u32,
+    said_instances: u32,
     /// Counts plans, never 0 after the first: what `material_frame` and `material_bound` are stamped with.
     serial: u32,
     /// The plan [`prepare`] last ran for, and what it answered: the view's and the instances' groups, or `None`.
@@ -255,6 +287,10 @@ impl Default for SceneState {
             draws: Vec::new(),
             view_draws: Vec::new(),
             buffers: Buffers::default(),
+            draws_left_out: 0,
+            instances_left_out: 0,
+            said_draws: 0,
+            said_instances: 0,
             serial: 0,
             prepared: 0,
             groups: None,
@@ -372,8 +408,19 @@ pub(super) fn fill<T: Clone>(list: &mut Vec<T>, len: usize, value: T) -> bool {
     true
 }
 
-/// The most draws a frame of `capacities` plans: a range is drawn once a submesh, twice a submesh of a range whose
-/// instances mirror and do not.
+/// The room a frame of `capacities` has for the draws of one list of draws (the cameras' here, the cascades' in
+/// `shadows.rs`, the local lights' in `local_shadows.rs`): **two records for each row of `Capacities.ranges`**, and
+/// as many again for each submesh row.
+///
+/// What makes it a bound that is true (the correctness review's P1 and C5; `layouts.md` section 17) is the host's
+/// count, not this sum: a range is drawn once for each submesh of its batch, twice where its instances mirror and do
+/// not, so a host that counts into `ranges`, for each list of a pass, **each batch row once for each of its
+/// submeshes** has room for every draw of every range whatever meshes the batches share (the engine's host does:
+/// `frame/listRoom.ts`). The submesh rows' share is slack, for a host that counts a row a range (a batch of one
+/// submesh each, as the tests' hosts are); it bounds nothing where batches share a mesh of several submeshes, which is
+/// what was wrong with relying on it. A kind's draws that are not ranges (a crowd's bins, a cluster view's bins) take
+/// room in the same list: their feeds count them into `ranges` too. A draw the list has no room for all the same
+/// is left out, counted and said ([`plan`]).
 pub(super) fn draws_of(capacities: &Capacities) -> usize {
     2 * (capacities.ranges as usize + capacities.submeshes as usize)
 }
@@ -584,7 +631,9 @@ fn write_view(
 /// Packs the instances `first..first + count` of the streams that view bit `bit` sees (every one with `bit` 0) into
 /// instance records from `state.instance_count` on, with the geometry flags `flags` and, when `fades`, each
 /// instance's crossfade (`inst_fade`) and, when `lightmapped`, its lightmap rectangle (`inst_st`, ruling R121). Returns
-/// the first record, how many were packed, and which kinds of handedness they have.
+/// the first record, how many were packed, and which kinds of handedness they have. An instance the records have no
+/// room for is left out and counted (`SceneState::instances_left_out`, said by [`plan`]): the room is
+/// `Capacities.instances`, which holds every instance the batch stage listed, packed once.
 #[allow(clippy::too_many_arguments)]
 fn pack(
     state: &mut SceneState,
@@ -610,7 +659,8 @@ fn pack(
             }
         }
         if state.instance_count == room {
-            break;
+            state.instances_left_out += 1;
+            continue;
         }
         let world = &c.inst_world[entry];
         kinds |= if kinds::mirrors(world) {
@@ -699,10 +749,12 @@ impl ViewPlan<'_> {
     }
 
     /// Adds a draw of the view, after those added so far; its material row's record is written for the frame. False
-    /// when the frame's list is full (the draw is left out).
+    /// when the frame's list is full: the draw is left out and counted, and the frame says so ([`plan`]), so a kind
+    /// need do nothing with the answer but stop.
     pub fn push(&mut self, record: DrawRecord) -> bool {
         write_material(self.scene, self.frame, record.material);
         if self.is_full() {
+            self.leave_out();
             return false;
         }
         self.scene.draws.push(record);
@@ -712,6 +764,12 @@ impl ViewPlan<'_> {
     /// Whether the frame's list has no room left.
     pub fn is_full(&self) -> bool {
         self.scene.draws.len() == self.scene.draws.capacity()
+    }
+
+    /// Counts a draw the kind did not make because the list [`Self::is_full`] (it saw so before packing the draw's
+    /// instances, and so never called [`Self::push`]).
+    pub fn leave_out(&mut self) {
+        self.scene.draws_left_out += 1;
     }
 
     /// The slot of a buffer of the kind's own, for a record to name.
@@ -768,7 +826,30 @@ fn plan_pass<K: Kinds>(
 /// Plans the frame's draws once, for both scene passes (no device, no pipeline): for each view with a geometry pass
 /// row, its draws ([`plan_pass`]) when it wants geometry targets, and its record. Allocates nothing. A frame with no
 /// surface size plans nothing.
+///
+/// **A list cut short is said.** The draw list and the instance records are sized from the frame's capacities
+/// ([`draws_of`], `Capacities.instances`), which a host counts from what it asks to be drawn; a plan that finds one
+/// full all the same leaves the rest out, counts it, and says it on the error ring by name with the count
+/// (`Results::push_short`, `short::VIEW_DRAWS` and `short::VIEW_INSTANCES`), once (again only when a later frame
+/// leaves out more).
 pub fn plan<K: Kinds>(
+    state: &mut SceneState,
+    kinds: &mut K,
+    graph: &GraphState,
+    frame: &mut FrameContext,
+) {
+    plan_draws(state, kinds, graph, frame);
+    let results = &mut frame.results;
+    results.push_short(short::VIEW_DRAWS, state.draws_left_out, &mut state.said_draws);
+    results.push_short(
+        short::VIEW_INSTANCES,
+        state.instances_left_out,
+        &mut state.said_instances,
+    );
+}
+
+/// [`plan`]'s lists.
+fn plan_draws<K: Kinds>(
     state: &mut SceneState,
     kinds: &mut K,
     graph: &GraphState,
@@ -779,6 +860,8 @@ pub fn plan<K: Kinds>(
     state.view_draws.clear();
     state.view_rows = 0;
     state.instance_count = 0;
+    state.draws_left_out = 0;
+    state.instances_left_out = 0;
     state.material_low = 0;
     state.material_high = 0;
     state.serial = state.serial.wrapping_add(1).max(1);

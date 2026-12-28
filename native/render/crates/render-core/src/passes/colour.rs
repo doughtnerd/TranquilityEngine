@@ -649,6 +649,8 @@ pub fn setup(
             NO_SLOT,
         );
     }
+    // the key without the fade last asked for beside a fading draw (once a run of draws with the same one)
+    let mut unfaded = (u32::MAX, Of::default());
     for draw in scene.draws() {
         if state.slots.len() == state.slots.capacity() {
             break;
@@ -665,6 +667,23 @@ pub fn setup(
             NO_SLOT
         };
         state.slots.push(slot);
+        // A fading draw's key without the fade, asked for beside it (`scene::unfaded`, the correctness review's
+        // C10): made while the draw fades, so the frame it no longer does draws at once.
+        if let (true, Some(local)) = (ready && any_depth, scene::unfaded(draw)) {
+            let of = Of::record(draw);
+            if unfaded != (local, of) && state.generation != 0 {
+                unfaded = (local, of);
+                key_slot(
+                    &mut state.keys,
+                    state.generation,
+                    state.epoch,
+                    pipelines,
+                    local,
+                    of,
+                    NO_SLOT,
+                );
+            }
+        }
     }
 
     let format = names::format(names::SCENE_COLOUR).unwrap_or(TextureFormat::Rgba16Float);
@@ -1325,6 +1344,10 @@ fn draw_set<D: Device>(
         let mut bound = scene::Bound::new(groups[1]);
         for at in view.first as usize..(view.first + view.count) as usize {
             let draw = &draws[at];
+            // in the plan for its keys alone: nothing to draw, and nothing skipped to count
+            if scene::warms(draw) {
+                continue;
+            }
             // resolved once a draw, so each draw skipped is counted
             let pipeline = frame
                 .pipelines
