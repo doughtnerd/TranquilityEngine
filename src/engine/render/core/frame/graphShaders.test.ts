@@ -419,7 +419,7 @@ describe("shader graphs on the core frame", () => {
     expect(row(late).shader).toBeGreaterThanOrEqual(FIRST_SHADER_ID);
   });
 
-  it("draws WGSL over the old renderer's names, and says each rewritten line once with its file and line (D22)", async () => {
+  it("draws WGSL over the old renderer's names, and says each rewritten line of Babylon's once with its file and line; a documented shared uniform is rewritten unsaid (D22, R142)", async () => {
     const wgsl = "fn surface(s: MycoSurfaceInput, out: ptr<function, MycoSurface>) {\n  // scene.view\n  (*out).baseColor = fragmentInputs.vPositionW + fragmentInputs.vNormalW;\n  (*out).alpha = uniforms.uMycoTime;\n}";
     const { frames, rows } = await project(
       {
@@ -433,7 +433,7 @@ describe("shader graphs on the core frame", () => {
     frames(2);
     expect(row(rows[0]!).shader).toBeGreaterThanOrEqual(FIRST_SHADER_ID);
     const said = (name: string, line: number): string => `[myco] s/old.wgsl:${line}: "${name}", a name of the Babylon renderer's shaders, was rewritten for the render core's frame.`;
-    expect(warnings("s/old.wgsl")).toEqual([said("fragmentInputs.vPositionW", 3), said("fragmentInputs.vNormalW", 3), said("uniforms.uMycoTime", 4)]);
+    expect(warnings("s/old.wgsl")).toEqual([said("fragmentInputs.vPositionW", 3), said("fragmentInputs.vNormalW", 3)]);
   });
 
   it("refuses an old name the frame has nothing for with its file and line, and draws the default surface (D22)", async () => {

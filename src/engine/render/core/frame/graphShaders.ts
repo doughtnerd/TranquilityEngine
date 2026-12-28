@@ -398,7 +398,9 @@ class GraphShaders implements MaterialResolver {
     const sites = oldNameSites(raw, where, shaderAsset, compiled.dependencies, readAsset);
     const placed = placeGraph(compiled, sites);
     if (placed.fault !== null) return none(deps, placed.fault);
-    for (const { name, at, rewritten } of sites) if (rewritten) this.warn(`${name}|${at}`, `${at}: "${name}", a name of the Babylon renderer's shaders, was rewritten for the render core's frame.`);
+    // The documented shared uniforms (`uniforms.uMycoTime`, `uniforms.uMycoResolution`) are the names a project is told
+    // to write and there is no other to write yet (ruling R142): rewritten, and nothing said. Babylon's own are said.
+    for (const { name, at, rewritten } of sites) if (rewritten && !name.startsWith("uniforms.")) this.warn(`${name}|${at}`, `${at}: "${name}", a name of the Babylon renderer's shaders, was rewritten for the render core's frame.`);
     if (placed.refused.length !== 0) {
       const what = placed.refused.join("; ");
       this.warn(`${where}|${what}`, `${where}: the render core's frame does not draw ${what} yet; the rest of it is drawn.`);

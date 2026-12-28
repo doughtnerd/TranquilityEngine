@@ -2158,6 +2158,21 @@ their own entries above.
   - **For a GPU, when one next runs:** `clusters3d`, `crowds3d` and `shadows3d` as in the first pass (0.003,
     0.065, 0.023 at `scene`), and `render-core-d8b`, `-d8c`, `-w12a`: nothing drawn should change.
   - **Estimate against actual:** about 6 days estimated; one agent, about two and a half hours.
+- **Wave 3 step 1, D22 merged (2026-12-28): the old renderer's shader names at load.** A shader asset's or a
+  Custom Function's text over Babylon's names is drawn, not refused whole: `scene.view`, `scene.vEyePosition`,
+  `fragmentInputs.vPositionW` and `.vNormalW`, `finalWorld` and the two shared uniforms are written as the
+  core's (a token pass by WGSL's scopes, `shaderGraph/oldNames.ts`; a comment, a name of the project's own and
+  a struct's member are left alone); Babylon's five are said once with file and line; any other old name
+  (`mesh.*` among them) refuses the material with file and line, and the two main light names say CM4.
+  - **Ruled:** R142 (the documented shared uniforms are rewritten unsaid; the coordinator changed the one line
+    and its test after the merge).
+  - **Checks:** naga composes the new golden with every rewritten name into the four templates
+    (`graph_goldens`, 2 passed); the core frame's Vitest folder with the four guards 58 files, 656 passed; the
+    three compilers and the file names clean.
+  - **Carried (register T-o):** `fragmentInputs.*` read in vertex code gives zero, not an error;
+    `scene.vEyePosition.w` is -1 in a mirror's view too; a caster reads zero for the eye, the view and the
+    time. Never drawn: no sample uses the names.
+  - **Estimate against actual:** 5 days estimated; one agent, eleven minutes.
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.
