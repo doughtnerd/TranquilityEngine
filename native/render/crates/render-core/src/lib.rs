@@ -83,6 +83,7 @@ pub mod refused;
 pub mod results;
 pub mod scene;
 pub mod skin;
+pub mod terrain;
 
 pub use frame::{Clock, FrameArena, FrameContext, Stage};
 pub use render_abi::Status;
