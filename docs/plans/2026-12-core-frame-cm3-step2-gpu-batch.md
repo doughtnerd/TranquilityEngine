@@ -1,0 +1,73 @@
+# CM3, wave 2, step 2: the GPU batch
+
+Everything of step 2 and its fix rounds was built in a cloud session with no GPU: unit tests on the null device,
+naga, `cargo test`, `tsc`. **No draw of it has been seen.** This is the one batch that runs on a machine with a
+GPU (the owner's backup laptop), once, after the fix rounds are merged. The coordinator keeps it true as tasks
+merge; [the register](2026-12-core-frame-cm3-review-findings.md) says what each item is about.
+
+## Before anything
+
+1. A clone on `claude/quirky-bell-s3hug7` at the integration branch's head; `npm ci`; `npm run test:e2e:install`.
+2. `NODE_OPTIONS=--max-old-space-size=8192 npm run build` (typecheck, player, editor, engine).
+3. `node native/render/build.mjs --check` prints `hash ok` (the committed modules are the sources').
+4. The harness's default browser is `msedge`; `--browser chromium` elsewhere. Copy the harness's output out of
+   `test-results/` before any Playwright run (Playwright clears the folder).
+
+## Fixtures, each: export, then run
+
+`npm run export -- tools/render-core-frame/fixtures/<name> --out test-results/<name>-export`, then
+`node tools/render-core-frame/run.mjs --project <name>`.
+
+| Fixture | What to read | Expected |
+|---|---|---|
+| `basic3d` | the regression | unchanged within tolerance (FX6) |
+| `shadows3d` | the regression | pictures as before; `shadow.cascades` rows differ from Babylon's (FX3: the fit, the texel grid, the depth range), `shadow.plain` only where a caster is nearer the sun than the box |
+| `shadowplane3d` | the hand-computed depths (recomputed by FX3) | its own proof rows pass |
+| `cameras3d` | split views | inset at 845,29, 409×245 (Babylon 844,30, 409×244); overlay at 26,446, 384×245 (Babylon 25,448, 384×244); own-target rows say `sizes differ`; borders differ by up to two pixels (FX6: edges rounded once) |
+| `static3d` | static blocks, HLOD | unchanged after FX7 |
+| `lightmap3d` | D5a | lightmapped surfaces as Babylon's |
+| `vertexcolour3d` | D3′ part B | as Babylon's |
+| `graph3d` | D6, FX2 | as Babylon's; a graph's normal in the mesh's tangent frame |
+| `hairskineye3d` | D18′, FX2, FX6 | skin highlights closer to Babylon (F90 follows the factor) |
+| `straightalpha3d` | FX8 | geometry matches Babylon; only the two unlit cards differ in colour |
+| `crowds3d` | D8c′, FX1, FX1b, FX4 | 42 agents, tiers 8/8/10/16, no `NOT IDLE`; the cascade's depth range holds the crowd |
+| `clusters3d` | D8b″ (and FX12 when merged) | `node tools/render-core-frame/run.mjs --project clusters3d --stations scene,yaw15,low` prints `station low:` and `ok frame.clusterTriangles … > 0`; images agree with Babylon, the cluster counters differ by design |
+
+**Differences from Babylon that are right (R107), to be written as not-the-reference entries from this run's
+evidence, not before:** every fixture's `shadow.cascades` rows (Babylon measures a cascade's ball through an
+inverted f32 matrix, so its size changes as the camera turns, and ends the depth range at the casters: S3, S4);
+`cameras3d`'s rectangles (P6); the clusters' counters (Babylon: a 512 × 256 linear pyramid and level queues; the
+core: a view-sized pyramid and two phases); normals under shear, HLOD fades and occluders where a fixture shows
+them.
+
+## Browser specs
+
+`npx playwright test --project=chromium <spec>` for `render-core-d18`, `render-core-d3`, `render-core-d5a`,
+`render-core-d6`, `render-core-d8c`, `render-core-d8b` (prints `[render-core-d8b] clusters3d: core against
+Babylon: …`; never run before), `render-core-fx8` (1 passed; four `[render-core-fx8] Babylon:` and four `the
+core frame:` lines; twins within 16; `emission hidden` within 24 of 200,100,50; `unlit hidden` not black), and
+the core frame's smoke spec (`render-core-frame`). D3′ part A's "changes no picture" check.
+
+**Earlier specs whose code the fix rounds changed, run once as regressions:** `render-core-c20` (local shadow
+maps: FX4's failure handling), `render-core-d24` and `render-core-d24b` (static blocks, HLOD fades: FX7),
+`render-core-o1` (occlusion: FX7), `render-core-device` (device loss: FX10), `render-core-w12a` (the worker's
+uploads: FX10), `render-core-lists` (the draw lists: FX5 when merged), `render-core-d2` and `render-core-s0f`
+(the shader key and group 2: FX1, FX6). The fixture `instances3d` as a regression for the instance room.
+
+## Vitest files to run again there (they fail or flake in the container)
+
+- `npx vitest run src/engine/render/babylon/coreBatchFeed src/engine/render/babylon/coreCascades src/engine/render/babylon/coreCasterFeed`
+  (T-g: five sampled allocation tests).
+- `npx vitest run src/engine/render/core/frame/coreFrameWorld.test.ts` five times (T-d: a flake in the container).
+- Babylon's `materialPluginCode` eye snapshot (T-e: a double's last digit).
+- `MYCO_WORKER_BUILD=<a web export's folder> node --test native/render/tests/*.mjs` (two cases are skipped
+  without it).
+
+## What no fixture shows (a picture nobody has seen even after this batch)
+
+Shear and a flat axis (P2), specular 0 (P5), an overflowing texel (P4), an odd-width split other than
+`cameras3d`'s, a mid-fade capture between two HLOD layers (C2), a graph with a normal map on a mesh with
+tangents (X11), a multi-material caster (S1), a crowd under a material with vertex code (R132), device loss on
+a real device (D1 to D5), an adapter with 8 storage buffers a stage (K1), Dawn's handling of `first_vertex` on
+an indirect draw (R126). Each is pinned by a unit test or by naga; the survey before wave 3 says which of them
+get a fixture.
