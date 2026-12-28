@@ -545,9 +545,9 @@ export class WorkerSurface implements RenderSurface {
     return fallen.started;
   }
 
-  /** A line the worker's core warns of, on the page's console: with a material's file for its row while the page half has it. */
-  private warned(text: string): void {
-    console.warn(this.page?.named(text) ?? text);
+  /** A line the worker's core warns of, on the page's console: with a material's file for its row while the page half that wrote it is there. */
+  private warned(data: Extract<FromWorker, { type: "warned" }>): void {
+    console.warn(this.page?.named(data.text, data.id) ?? data.text);
   }
 
   /** A message from `worker`. */
@@ -558,7 +558,7 @@ export class WorkerSurface implements RenderSurface {
       return;
     }
     if (data.type === "warned") {
-      this.warned(data.text);
+      this.warned(data);
       return;
     }
     if (worker !== this.worker) return;
@@ -614,6 +614,7 @@ export class WorkerSurface implements RenderSurface {
     // The readbacks the worker's core answered, for their readers' drain (`pageBuffers.ts`), before the row writers'
     // `apply`, which may drain them.
     if (data.readbacks) this.page?.answeredBuffers(data.readbacks, null);
+    if (!data.dropped) this.page?.meshesAnswered(data.id, data.refusedMeshes);
     if (data.status === OK && !data.dropped) this.page?.drew(data.id, data.pipelinesPending);
     // The plan's answers a game reads (W11), into the page module's columns, then the row writers' `apply`.
     if (answers?.planned && !data.dropped) this.page?.answered(answers, data.frame, data.views);
@@ -708,7 +709,7 @@ export class WorkerSurface implements RenderSurface {
     const timer = setTimeout(() => worker.terminate(), DISPOSE_WAIT_MS);
     worker.onmessage = (event) => {
       if (!isFromWorker(event.data)) return;
-      if (event.data.type === "warned") this.warned(event.data.text);
+      if (event.data.type === "warned") this.warned(event.data);
       if (event.data.type !== "disposed") return;
       clearTimeout(timer);
       worker.terminate();

@@ -46,13 +46,14 @@ import type { CoreDraw } from "../DrawLog";
  * 5: CM3's seam S0b (a frame's buffers and readback requests among its uploads; `framed`'s readbacks). 6: CM3's task
  * W12a (the `meshFree` upload; a frame's `spares` and `framed`'s `spares`, the buffers each side hands back to be
  * used again, so a steady frame that writes and reads back buffers allocates none on either thread). 7: CM3's task FX20
- * (the `worldGone` upload). 8: CM3's task FX23 (`framed`'s `pipelinesPending`; the `warned` message).
+ * (the `worldGone` upload). 8: CM3's task FX23 (`framed`'s `pipelinesPending`; the `warned` message). 9: CM3's task
+ * FX25 (`framed`'s `refusedMeshes`; `warned`'s `id`).
  *
  * **A mismatch is refused on both sides, loudly:** a worker told another version at `start` answers `failed` with both
  * numbers and makes nothing (`WorkerCore.ts`); a page whose worker answers `ready` with another version does not hand
  * it the canvas, says both numbers on the console and draws on the page (`WorkerSurface.ts`).
  */
-export const WORKER_PROTOCOL = 8;
+export const WORKER_PROTOCOL = 9;
 
 /**
  * **What a frame hands the worker's core besides its rows** (task W11): the bytes the page's row writers hand the core
@@ -62,7 +63,8 @@ export const WORKER_PROTOCOL = 8;
  *
  * - `mesh`: mesh row `mesh`'s bytes (its handle, the same on the page and in the worker: the packet writes the page's
  *   rows by their handles), `vertexBytes` of vertices in vertex layout `layout`, then `indexBytes` of indices from the
- *   next 4-byte boundary, as `mesh_alloc`'s room lays them out. The worker allocates and commits them. **A mesh of
+ *   next 4-byte boundary, as `mesh_alloc`'s room lays them out. The worker allocates and commits them; what its core
+ *   refuses it keeps and tries again each frame, and says so in each `framed` (`refusedMeshes`). **A mesh of
  *   several streams** (layout revision 11, ruling R108; the core's `passes/geometry.rs` and
  *   `passes/kinds/streams.rs`) crosses as one upload, unchanged: `layout`'s low 16 bits are the `mesh_vertex_layout`,
  *   its high 16 the `mesh_streams` bits of the streams that follow the interleaved vertices (only `TANGENT` 16 bytes a
@@ -216,6 +218,13 @@ export type FromWorker =
    * `readbacks` (CM3, seam S0b), the readbacks the core answered since the last `framed`, oldest request first
    * (null: none), each buffer transferred; `spares` (W12a; null: none), the bytes of the frame's `buffer` uploads,
    * written into the core and handed back (transferred) for the page's next writes of that length.
+   *
+   * **The meshes the worker's core has not taken** (FX25): `refusedMeshes`, the handle of every mesh uploaded up to this
+   * frame, and not freed since, whose last bytes the worker's core refuses as this frame is drawn (its device the
+   * buffers, or the core the room); null: none. It is the state, said whole each frame, not the change. So a mesh whose
+   * bytes went with frame `id` or an earlier one, and which is not listed, was taken; the page then counts it as sent
+   * (`pageMeshes.ts`), and not before. Nothing is said of a mesh whose bytes ride a later frame, whatever its handle
+   * had before, and nothing at all where `dropped` is true: the frame's uploads may not have been applied.
    */
   | {
       readonly type: "framed";
@@ -242,6 +251,7 @@ export type FromWorker =
       readonly draws: readonly WorkerDraw[] | null;
       readonly readbacks: readonly WorkerReadback[] | null;
       readonly spares: readonly ArrayBuffer[] | null;
+      readonly refusedMeshes: readonly number[] | null;
     }
   /**
    * Step 7 (W5′): the worker's device owner counted a failure (`failure`: an error no error scope caught, or a loss; a
@@ -257,9 +267,11 @@ export type FromWorker =
   /**
    * The worker's core reported an error (FX23): the line `CoreHost` would warn of, `text`, for the page's console, once
    * a kind of error and World. The page puts a material's file in the place of its row (`errorWords.ts`), which only
-   * the page can. At any time, `dispose` included.
+   * the page can. `id` (FX25) is the last `frame` message whose packet the worker had handed its core by then (0: none):
+   * the line's rows are that frame's, so a page whose module died since does not name them. At any time, `dispose`
+   * included.
    */
-  | { readonly type: "warned"; readonly text: string }
+  | { readonly type: "warned"; readonly text: string; readonly id: number }
   /** The worker let go of everything: it may be terminated. */
   | { readonly type: "disposed" };
 

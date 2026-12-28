@@ -1862,6 +1862,47 @@ describe("the core frame in a worker: the page half's module dies (task FX17, D1
     expect(flags().slice(sent + 4)).toEqual([0, PACKET_FLAGS.FULL_RESYNC, 0]);
   });
 
+  it("a line of the worker's about the dead module's rows keeps the row, and one about the next module's names the material (FX25, Q21)", async () => {
+    Assets.clearSources();
+    Assets.addSource(Assets.fromObject({ "s.json": { format: "myco.scene@1", nodes: [] }, "m/brick.material.json": { format: "myco.material@1" } }));
+    const world = World.require();
+    scene();
+    GameObject.create("brick").addBehavior(MeshRenderer, { mesh: "builtin:sphere", material: "m/brick.material.json" } as never);
+    // The line the worker's core has for a refused material row, said as the worker says it: with the frame it drew last.
+    let post: ((text: string) => void) | null = null;
+    const create = CoreHostClass.create.bind(CoreHostClass);
+    vi.spyOn(CoreHostClass, "create").mockImplementation(async (feeds, options) => {
+      if (options?.device === "null") post = options.warn!;
+      return create(feeds, options);
+    });
+    const worker = new FakeWorker();
+    const s = surface(world, worker);
+    expect(await s.started).toBe(true);
+    await untilDrawn(s, world);
+    await frames(s, world, 2);
+    const lines = (): string[] => warn.mock.calls.map((c) => String(c[0])).filter((text) => text.includes("is not drawn"));
+    const refuse = (): void => [1, 2, 3, 4].forEach((row) => post!(`error: material row ${row} is not drawn: a rule`));
+    refuse();
+    await settle();
+    expect(lines().filter((text) => text.includes('material "m/brick.material.json"'))).toHaveLength(1);
+
+    trapping = 1;
+    quickFrames(s, world, 1); // the page module dies
+    await settle();
+    warn.mockClear();
+    const sent = worker.sentIds.length;
+    quickFrames(s, world, 1); // the next module's rows are written, and their packet is on its way
+    expect(worker.sentIds).toHaveLength(sent + 1);
+    refuse(); // so these rows are the dead one's
+    await settle();
+    expect(lines()).toEqual([1, 2, 3, 4].map((row) => `error: material row ${row} is not drawn: a rule`));
+    await frames(s, world, 3);
+    warn.mockClear();
+    refuse();
+    await settle();
+    expect(lines().filter((text) => text.includes('material "m/brick.material.json"'))).toHaveLength(1);
+  });
+
   it("is given up after three restarts in a row, and the page draws", async () => {
     const world = World.require();
     scene();
@@ -2108,9 +2149,9 @@ describe("the core frame in a worker: a static cell and its HLOD proxy wait for 
     return { world, route, proxies, s };
   }
 
-  function decode(proxies: ReturnType<typeof hlodProxiesOf>): void {
+  function decode(proxies: ReturnType<typeof hlodProxiesOf>, mesh = "builtin:cube"): void {
     const header = { cell: "0,0,0", layer: "hlod", origin: [0, 0, 3], bounds: [-0.5, -0.5, 2.5, 0.5, 0.5, 3.5], triangles: 12, sourceTriangles: 48, materials: [""], casterTexel: 2 };
-    proxies.decoded.push({ header: header as never, meshes: meshesIfLoaded("builtin:cube")! });
+    proxies.decoded.push({ header: header as never, meshes: meshesIfLoaded(mesh)! });
     proxies.opacity = new Float32Array([0]);
     proxies.version++;
   }
@@ -2186,6 +2227,117 @@ describe("the core frame in a worker: a static cell and its HLOD proxy wait for 
     compiling = 0;
     await frames(s, world, 3);
     expect(route.blocks.drawn(7)).toBe(true);
+  });
+
+  describe("nor before the worker's core took their mesh (task FX25, Q13 and Q20)", () => {
+    /** The call of the worker's core that refuses a mesh's bytes meanwhile: the device's (`commit`) or the core's own room for them (`alloc`). */
+    let refusing: "commit" | "alloc" | null = null;
+    /** The meshes the worker's core took, in order (`mesh_commit` answered well). */
+    let took: number[] = [];
+
+    beforeEach(() => {
+      refusing = null;
+      took = [];
+      const alloc = CoreHostClass.prototype.meshAlloc, commit = CoreHostClass.prototype.meshCommit;
+      vi.spyOn(CoreHostClass.prototype, "meshAlloc").mockImplementation(function (this: CoreHost, ...args) {
+        return this.device === "null" && refusing === "alloc" ? 0 : alloc.apply(this, args);
+      });
+      vi.spyOn(CoreHostClass.prototype, "meshCommit").mockImplementation(function (this: CoreHost, mesh) {
+        if (this.device !== "null") return commit.call(this, mesh);
+        if (refusing === "commit") return false; // as the core answers a device's refusal: the bytes stay with it
+        const taken = commit.call(this, mesh);
+        if (taken) took.push(mesh);
+        return taken;
+      });
+    });
+
+    /** A World drawn by a worker for a while, whose cells' mesh (a sphere) nothing drew yet. */
+    async function drawn(spawn: FakeWorker | (() => WorkerLike)) {
+      const world = World.require();
+      scene();
+      const route = staticBlockRoute(world), proxies = hlodProxiesOf(world);
+      route.bind(["builtin:sphere"]);
+      const s = surface(world, spawn);
+      expect(await s.started).toBe(true);
+      await untilDrawn(s, world);
+      await frames(s, world, 2);
+      took = [];
+      return { world, route, proxies, s };
+    }
+
+    function decodeSphere(proxies: ReturnType<typeof hlodProxiesOf>): void {
+      decode(proxies, "builtin:sphere");
+    }
+
+    for (const what of ["commit", "alloc"] as const) {
+      it(`its mesh_${what} refused: the proxy stays for as long, and steps back once a later frame's was taken`, async () => {
+        const worker = new FakeWorker();
+        const { world, route, proxies, s } = await drawn(worker);
+        refusing = what;
+        const sent = worker.frames().length;
+        route.blocks.show(cubeCell(7), 1);
+        decodeSphere(proxies);
+        const states: boolean[] = [];
+        for (let i = 0; i < 8; i++) {
+          await frames(s, world, 1);
+          states.push(route.blocks.drawn(7), proxies.drawable!(0));
+        }
+        expect(states, "neither is ready: the worker has no vertex of them").toEqual(states.map(() => false));
+        refusing = null;
+        await frames(s, world, 6);
+        expect([route.blocks.drawn(7), proxies.drawable!(0)]).toEqual([true, true]);
+        // the worker kept the bytes: they crossed once, and its core took them once
+        expect(meshUploadsOf(worker).slice(sent).flat()).toHaveLength(1);
+        expect(took).toHaveLength(1);
+        expect(error).not.toHaveBeenCalled();
+      });
+    }
+
+    it("a worker started in place of one that refused it: the bytes are sent to it once, and the cell is drawn", async () => {
+      const workers: FakeWorker[] = [];
+      const { world, route, s } = await drawn(() => {
+        const made = new FakeWorker();
+        workers.push(made);
+        return made;
+      });
+      refusing = "commit";
+      route.blocks.show(cubeCell(7), 1);
+      await frames(s, world, 4);
+      expect(route.blocks.drawn(7)).toBe(false);
+      refusing = null;
+      workers[0]!.onerror!({ message: "crash" });
+      await settle();
+      await frames(s, world, 8);
+      expect(workers).toHaveLength(2);
+      const again = meshUploadsOf(workers[1]!);
+      expect(again[0]).toHaveLength(2); // the cubes' and the cell's, with its first packet
+      expect(again.slice(1).flat()).toEqual([]);
+      expect(new Set(took).size).toBe(2);
+      expect(route.blocks.drawn(7)).toBe(true);
+      expect(error).not.toHaveBeenCalled();
+    });
+
+    it("the worker's device replaced with the mesh's answer on its way: the bytes are sent again, once", async () => {
+      const gpu = standInGpu();
+      const worker = new FakeWorker(null, workerClock(), gpu.gpu);
+      const { world, route, s } = await drawn(worker);
+      const sent = worker.frames().length;
+      worker.hold = true;
+      route.blocks.show(cubeCell(7), 1);
+      await frames(s, world, 1);
+      expect(meshUploadsOf(worker).slice(sent).flat()).toHaveLength(1);
+      gpu.devices[0]!.lose("driver reset");
+      await settle();
+      expect(Graphics.deviceState).toBe("ready");
+      worker.release(); // the answer of the frame on the lost device: it says nothing of the replacement's core
+      await settle();
+      expect(route.blocks.drawn(7)).toBe(false);
+      took = [];
+      await frames(s, world, 8);
+      expect(meshUploadsOf(worker).slice(sent + 1).flat()).toHaveLength(2); // the cubes' and the cell's
+      expect(took).toHaveLength(2);
+      expect(route.blocks.drawn(7)).toBe(true);
+    });
   });
 });
 

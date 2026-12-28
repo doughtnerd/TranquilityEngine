@@ -156,12 +156,16 @@ export class PageBuffers implements CoreBuffers {
     for (let i = 0; i < spares.length; i++) this.spares.give(spares[i]!);
   }
 
-  /** The core's device was replaced, or a new worker took the old one's place: every number is dead, and every readback on its way with it. */
-  private follow(): void {
+  /**
+   * The core's device was replaced, or a new worker took the old one's place: every number is dead, and every readback
+   * on its way with it; what the outbox still holds of them is not sent (the worker would make a buffer nobody frees).
+   */
+  follow(): void {
     const attaches = this.host.deviceAttaches;
     if (attaches === this.attaches) return;
     this.attaches = attaches;
     this.live.clear();
+    this.outbox.buffersGone();
     const inbox = this.inbox;
     for (let i = 0; i < inbox.length; i++) {
       const r = inbox.at(i);

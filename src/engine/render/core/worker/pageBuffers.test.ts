@@ -15,6 +15,7 @@ import { BUFFER_USAGE, HostBuffers } from "../HostBuffers";
 import type { WorkerClock } from "./pacing";
 import { PacketFeed, type PacketSink } from "./packetFeed";
 import { PageBuffers } from "./pageBuffers";
+import { PageMeshes } from "./pageMeshes";
 import { PageUploads } from "./pageUploads";
 import { WORKER_PROTOCOL, type FromWorker } from "./protocol";
 import { WorkerCore } from "./WorkerCore";
@@ -87,7 +88,7 @@ async function pageAndWorker() {
   const packets = new PacketFeed(sink);
   const page = await CoreHost.create([arena, packets], { device: "page", packets: true });
   hosts.push(page);
-  const uploads = new PageUploads();
+  const uploads = new PageUploads(new PageMeshes());
   const port = new PageBuffers(page, uploads);
   provideBuffers(page, port);
   const clock = new StepClock();
@@ -123,7 +124,7 @@ async function pageAndWorker() {
 
 describe("a mesh's geometry freed on the page (W12a)", () => {
   it("goes as a meshFree with the next frame, in place of its bytes when they had not gone yet", () => {
-    const uploads = new PageUploads();
+    const uploads = new PageUploads(new PageMeshes());
     uploads.meshCommitted(5, 3, 32, 12, new ArrayBuffer(44));
     uploads.meshCommitted(6, 3, 32, 12, new ArrayBuffer(44));
     uploads.meshFreed(5); // committed and freed in one frame: its bytes never cross
@@ -230,6 +231,19 @@ describe("the host's buffers through the worker (W12a)", { timeout: 120_000 }, (
     });
     for (let n = 0; n < 4; n++) frame(() => void buffers.drain((channel, _f, heap, at) => void seen.push(channel, heap[at]!)));
     expect(seen).toEqual([2, 2]);
+  });
+
+  it("what was asked of a buffer and had not gone when the worker's device was replaced never goes (FX25)", async () => {
+    const { page, uploads } = await pageAndWorker();
+    const buffers = coreBuffers(page) as PageBuffers;
+    const old = buffers.alloc(16, RW);
+    buffers.write(old, 0, new Uint8Array(4));
+    buffers.request(old, 0, 4, 1);
+    page.deviceReplacedElsewhere();
+    buffers.follow();
+    expect(uploads.take()).toBeNull();
+    const next = buffers.alloc(16, RW);
+    expect(uploads.take()!.uploads!.map((u) => [u.kind, "buffer" in u ? u.buffer : -1])).toEqual([["buffer", next]]);
   });
 
   it("a steady frame that writes a buffer and reads it back allocates nothing on either side", async () => {

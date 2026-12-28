@@ -3422,7 +3422,8 @@ writes the words of such an id at `out_ptr` (UTF-8, whole characters) and answer
 other id. Said once a pipeline (its label and key:
 "the pipeline … was not made: …"), once a pass and material row ("material row 3 is not drawn: the device refused the
 bind group …", "… casts no shadow: …"; the host puts the material's path in the row's place; a worker's host has no paths, and hands the line to the
-page, which does and warns: `warned`, `worker/protocol.ts`), and once a label for any
+page, which does and warns: `warned`, `worker/protocol.ts`, with the frame whose rows the line is about, so rows of a
+page module that died since keep their number, Q21), and once a label for any
 other bind group, shader module, fallback texture or sampler (when the next frame begins). After the words comes the
 rule the device names, the browser's message for a pipeline, else what the `DeviceError` means. **Once is once for
 the same words** (Q5): another reason for the same row is said too, and a row whose group (or a mesh whose buffers)
@@ -3447,7 +3448,13 @@ was no memory for.
 past its size limit, no memory), 1 otherwise. The core keeps the bytes and says it once a mesh handle ("mesh row 7 is
 not drawn: the device refused the buffer cascades/casters/vertices: …", `arg` the handle). The host counts such a mesh
 as not sent: it commits again each frame, with no `mesh_alloc`, and a static cell that waits for it is said by its
-model's name after 60 frames.
+model's name after 60 frames. **Of a core in a worker** (Q13, Q20) the worker does the asking again, for a mesh whose
+`mesh_commit` or `mesh_alloc` its core refused, and names in every `framed` each mesh refused as of that frame
+(`refusedMeshes`, protocol 9). The page's `meshCommit` answers no until a `framed` that was not `dropped`, of the frame
+that carried the mesh's last bytes or a later one, does not name it (`worker/pageMeshes.ts`): a mesh counts as sent one
+or two frames later than on the page's own surface. An answer to an earlier frame says nothing of bytes sent since, nor
+of a freed mesh. A device replaced, or a worker started again, with such a mesh on its way: every mesh's bytes are
+handed over again, that one's too.
 
 **Once is once a World** (V5). When the host lets its World go (`releaseWorld`) it reads the ring, calls
 **`errors_forget()`** (A0; `Results::forget_said`) and drops its own memory of the codes warned of, so the next World
