@@ -144,6 +144,16 @@ export interface PluginPlace {
   readonly layout: UniformLayout;
   /** The material texture slot of each of its textures, by name. */
   readonly slots: ReadonlyMap<string, number>;
+  /** Those slots, in the textures' order. */
+  readonly taken: readonly number[];
+}
+
+/** A registered plugin: the record's bytes, where its values and textures are, and what its text does. */
+interface RegisteredPlugin {
+  readonly owner: string;
+  readonly bytes: Uint8Array;
+  readonly place: PluginPlace;
+  readonly facts: CodeFacts;
 }
 
 /** What {@link contributionCode} answers: the code the core takes, and what it refuses of the contribution, a sentence a fault. */
@@ -353,8 +363,9 @@ export class ShaderRegistry {
 
   /** The shaders registered, by id: the record's bytes and the keywords. */
   private readonly shaders = new Map<number, { readonly bytes: Uint8Array; readonly keywords: readonly string[]; readonly bindings: ReadonlySet<number>; readonly model: number; readonly facts: CodeFacts }>();
-  /** The plugins registered, by owner: the record's bytes, and where its values and textures are. */
-  private readonly plugins = new Map<string, { readonly bytes: Uint8Array; readonly place: PluginPlace; readonly facts: CodeFacts }>();
+  /** The plugins registered, by owner, and in the order they were (what is asked whenever a row is written walks these). */
+  private readonly plugins = new Map<string, RegisteredPlugin>();
+  private readonly pluginList: RegisteredPlugin[] = [];
   /** What {@link pluginPlace} answered for a contribution. */
   private readonly places = new WeakMap<SlotContribution, PluginPlace | null>();
   /** The plugins' values are from this byte of a material's block on, and their textures in the slots after this one. */
@@ -424,7 +435,12 @@ export class ShaderRegistry {
     if (!this.cross(who, "material_plugin_register", record)) return false;
     if (layout.bytes !== 0) this.valuesFrom = offset;
     this.slotsAfter -= textures.length;
-    this.plugins.set(contribution.owner, { bytes: record, place: { feature: feature ?? "", offset, layout, slots: new Map(placed.map(({ name, slot }) => [name, slot])) }, facts: factsOf(code) });
+    const place: PluginPlace = { feature: feature ?? "", offset, layout, slots: new Map(placed.map(({ name, slot }) => [name, slot])), taken: placed.map(({ slot }) => slot) };
+    const plugin: RegisteredPlugin = { owner: contribution.owner, bytes: record, place, facts: factsOf(code) };
+    // (one owner twice: only where the core took other content under its name)
+    if (before === undefined) this.pluginList.push(plugin);
+    else this.pluginList[this.pluginList.indexOf(before)] = plugin;
+    this.plugins.set(contribution.owner, plugin);
     return true;
   }
 
@@ -450,8 +466,8 @@ export class ShaderRegistry {
     const bindings = this.shaders.get(shader)?.bindings;
     if (bindings === undefined || bindings.size === 0) return false;
     if (place.layout.bytes !== 0 && bindings.has(VALUES_BINDING)) return true;
-    for (const slot of place.slots.values()) {
-      const at = OWN_TEXTURE_BINDING + 2 * (slot - FIRST_OWN_SLOT);
+    for (let t = 0; t < place.taken.length; t++) {
+      const at = OWN_TEXTURE_BINDING + 2 * (place.taken[t]! - FIRST_OWN_SLOT);
       if (bindings.has(at) || bindings.has(at + 1)) return true;
     }
     return false;
@@ -476,14 +492,16 @@ export class ShaderRegistry {
    * refuses a module in which one has two, so the plugin is left off such a material, as for {@link declares}.
    */
   ownTaken(shader: number, low: number, high: number, model: number, place: PluginPlace): string | null {
+    const plugins = this.pluginList;
     let mine: CodeFacts | undefined;
-    for (const plugin of this.plugins.values()) if (plugin.place === place) mine = plugin.facts;
+    for (let i = 0; i < plugins.length; i++) if (plugins[i]!.place === place) mine = plugins[i]!.facts;
     if (mine === undefined || (mine.own[0] | mine.own[1]) === 0) return null;
     const drawn = this.shaders.get(shader), bit = 1 << (model || (drawn?.model ?? 0));
     for (let lane = 0; lane < 2; lane++) {
       if ((mine.own[lane]! & bit) === 0) continue;
       if (drawn !== undefined && (drawn.facts.own[lane]! & bit) !== 0) return `its shader's vertex code writes \`own${lane}\`, which the plugin's writes too (a varying has one writer)`;
-      for (const [owner, { place: other, facts }] of this.plugins) {
+      for (let i = 0; i < plugins.length; i++) {
+        const { owner, place: other, facts } = plugins[i]!;
         if (other !== place && (facts.own[lane]! & bit) !== 0 && this.isOn(other.feature, low, high)) return `the plugin "${owner}" writes \`own${lane}\` there, which this one writes too (a varying has one writer)`;
       }
     }

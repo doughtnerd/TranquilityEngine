@@ -1,8 +1,7 @@
 // A material whose value animates has its row written every frame: the core frame's own resolvers (`graphShaders.ts`,
 // `hairSkinEye.ts`) make no object in that. Asked through their port (`MaterialResolver.write`) on a started surface over
-// the null device, not through frames: there `materialRows.ts` allocates for a changed override itself (a copy of the
-// settings, a record of the values), so only a resolver's own file could be sampled, and not what it calls. Here every
-// engine file is.
+// the null device, with every engine file sampled; through frames, with the material rows that call them, they are
+// `materialRows.allocation.test.ts`'s.
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Color } from "../../../core/math";
 import { World } from "../../../core/World";

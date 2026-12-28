@@ -85,8 +85,8 @@ const SLICES = 64;
 /** Babylon's index of refraction (`PBRBaseMaterial.indexOfRefraction`), which the template's 0.04 stands for. */
 const BASE_IOR = 1.5;
 
-/** An sRGB colour's channel as the material rows make it linear (`materialRows.ts`' `linear`, Babylon's 2.2 power). */
-const linear = (c: number): number => Math.pow(c, 2.2);
+/** The power that makes an sRGB colour's channel linear, as the material rows do (`materialRows.ts`' `GAMMA`, Babylon's). */
+const GAMMA = 2.2;
 
 const said = new Set<string>();
 function warnOnce(message: string): void {
@@ -204,11 +204,11 @@ function eyeValuesOf(host: CoreHost): EyeValues {
 
 // --- The columns ------------------------------------------------------------------------------------------------------
 
-/** A colour's r, g and b, linear, at `at`. */
+/** A colour's r, g and b, linear, at `at`. (The power here and not in a function: one that is not inlined boxes the number it is handed.) */
 function putColor(out: Float32Array, at: number, c: Color): void {
-  out[at] = linear(c.r);
-  out[at + 1] = linear(c.g);
-  out[at + 2] = linear(c.b);
+  out[at] = Math.pow(c.r, GAMMA);
+  out[at + 1] = Math.pow(c.g, GAMMA);
+  out[at + 2] = Math.pow(c.b, GAMMA);
 }
 
 /** Number `name` as the slot's override or the renderer's sets it, or `value`. */
@@ -301,9 +301,9 @@ function writeSkin(source: MaterialSource, s: MaterialSettings, out: MaterialCol
   putF0(source, s, taken, out);
   if (taken.profile === null) {
     const c = s.scatteringColor;
-    inlineColor[0] = linear(c.r);
-    inlineColor[1] = linear(c.g);
-    inlineColor[2] = linear(c.b);
+    inlineColor[0] = Math.pow(c.r, GAMMA);
+    inlineColor[1] = Math.pow(c.g, GAMMA);
+    inlineColor[2] = Math.pow(c.b, GAMMA);
     inlineProfile.multiplier = s.scatteringRadius;
   }
   const profile = taken.profile ?? inlineProfile;

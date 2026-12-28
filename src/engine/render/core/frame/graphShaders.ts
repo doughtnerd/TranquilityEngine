@@ -26,18 +26,20 @@
 import { srgbToLinear } from "../../../core/colorSpace";
 import type { ShaderLevel } from "../../../core/graphics";
 import { fnv1a } from "../../../core/hash";
+import { Color } from "../../../core/math";
 import { onceWarner } from "../../../core/onceWarnings";
 import { Assets } from "../../../scene/Assets";
 import { normalizeAssetPath } from "../../../scene/assetPath";
 import type { MaterialSettings } from "../../../scene/material";
 import type { SurfaceInfo } from "../../../scene/models";
 import { isShaderAssetPath } from "../../../scene/shaderAsset";
-import { propertyOverride, propertySize, type GraphPropertyType, type GraphValue } from "../../../scene/shaderGraph";
+import { propertyOverride, propertySize, type GraphPropertyType } from "../../../scene/shaderGraph";
 import { allKeywordDefines, keywordDefines, resolveKeywords } from "../../../scene/shaderKeywords";
 import { SHADING_MODELS } from "../../feature/slots";
 import { GEOMETRY_FLAG_RECEIVES_DECALS } from "../../geometryFlags";
 import { Graphics } from "../../Graphics";
 import { compileMaterialShader, readAsset } from "../../materialResolution";
+import type { MaterialPropertyValue } from "../../meshRenderer";
 import type { Surface } from "../../renderQueue";
 import type { CompiledShaderGraph, CompiledUniform } from "../../shaderGraph/compile";
 import { CORE_DIALECT, CORE_TEXTURE_FIRST, CORE_VALUES_BYTES_MOST, coreValueLayout, type CoreValue } from "../../shaderGraph/coreWgsl";
@@ -50,6 +52,7 @@ import { BUFFER_USAGE } from "../HostBuffers";
 import { placeGraph, type PlacedGraph } from "./graphPlacement";
 import type { RowWriterFactory } from "./hooks";
 import { registerMaterialResolver, type MaterialColumns, type MaterialResolver, type MaterialResolverTextures, type MaterialRowState, type MaterialSource } from "./materialResolvers";
+import { fileColor } from "./materialValues";
 import { RowImages } from "./rowImages";
 import { FIRST_SHADER_ID, shaderRegistry } from "./shaderRegistry";
 
@@ -112,27 +115,61 @@ function drawnOf(compiled: CompiledShaderGraph, placed: PlacedGraph): Drawn {
 
 // --- Values -----------------------------------------------------------------------------------------------------------
 
-type Values = Readonly<Record<string, GraphValue>> | null;
+type Values = MaterialSource["values"];
+/** The script colour being written, sRGB. */
+const COLOR = new Float64Array(4);
 
-/** Whether `v` is a list of the numbers a property of `type` takes (`propertyOverride`'s rule, which copies the list). */
-function listSuits(type: GraphPropertyType, v: unknown): v is readonly number[] {
-  if (!Array.isArray(v) || type === "float" || type === "texture") return false;
-  if (v.length !== propertySize(type) && !(type === "color" && v.length === 3)) return false;
-  for (let i = 0; i < v.length; i++) {
-    const x: unknown = v[i];
+/**
+ * The numbers of `v` as a property of `type` takes them (a colour linear) into `out` at `at`; false, with nothing
+ * written, when `v` does not suit it (`propertyOverride`'s rule, for a script's colours and vectors too).
+ */
+function writeOverride(type: GraphPropertyType, v: MaterialPropertyValue, out: Float32Array, at: number): boolean {
+  if (type === "texture") return false;
+  if (typeof v === "number") {
     // (finite, asked by a subtraction: `Number.isFinite` boxes what it is given)
-    if (typeof x !== "number" || x - x !== 0) return false;
+    if (type !== "float" || v - v !== 0) return false;
+    out[at] = v;
+    return true;
   }
+  const color = type === "color";
+  if (typeof v === "string") {
+    const c = color ? hexColor(v) : null;
+    if (c === null) return false;
+    for (let i = 0; i < 4; i++) out[at + i] = c[i]!;
+    return true;
+  }
+  if (v instanceof Color) {
+    if (!color) return false;
+    fileColor(v, COLOR);
+    for (let i = 0; i < 3; i++) out[at + i] = srgbToLinear(COLOR[i]!);
+    out[at + 3] = COLOR[3]!;
+    return true;
+  }
+  if (type === "float") return false;
+  if (Array.isArray(v)) {
+    const list = v as readonly number[];
+    if (list.length !== propertySize(type) && !(color && list.length === 3)) return false;
+    for (let i = 0; i < list.length; i++) {
+      const x: unknown = list[i];
+      if (typeof x !== "number" || x - x !== 0) return false;
+    }
+    for (let i = 0; i < list.length; i++) out[at + i] = color && i < 3 ? srgbToLinear(list[i]!) : list[i]!;
+    if (color && list.length === 3) out[at + 3] = 1;
+    return true;
+  }
+  const { x, y, z } = v as { x: number; y: number; z?: number };
+  if (z === undefined) {
+    if (type !== "vector2" || x - x !== 0 || y - y !== 0) return false;
+    out[at] = x;
+    out[at + 1] = y;
+    return true;
+  }
+  if ((type !== "vector3" && !color) || x - x !== 0 || y - y !== 0 || z - z !== 0) return false;
+  out[at] = color ? srgbToLinear(x) : x;
+  out[at + 1] = color ? srgbToLinear(y) : y;
+  out[at + 2] = color ? srgbToLinear(z) : z;
+  if (color) out[at + 3] = 1;
   return true;
-}
-
-/** What `u` draws with: the material's value when it suits the property's type, else the graph's default. */
-function valueOf(u: CompiledUniform, values: Values): GraphValue {
-  const own = u.property && u.propertyType ? values?.[u.property] : undefined;
-  if (own === undefined) return u.value;
-  const type = u.propertyType!;
-  if (listSuits(type, own) || (type === "color" && typeof own === "string" && hexColor(own) !== null)) return own;
-  return propertyOverride(type, own) ?? u.value;
 }
 
 /** Hex colours read before, linear (null: not one): a graph's defaults and a file's values, read again at every rewrite of a row. */
@@ -148,11 +185,12 @@ function hexColor(hex: string): readonly number[] | null {
   return c;
 }
 
-/** A property's numbers (colours linear) into `out` at `at`. */
+/** A property's numbers (colours linear) into `out` at `at`: the material's value when it suits the property's type, else the graph's default. */
 function writeNumbers(u: CompiledUniform, values: Values, size: number, out: Float32Array, at: number): void {
-  const v = valueOf(u, values), list = Array.isArray(v);
+  const own = u.property && u.propertyType ? values?.[u.property] : undefined;
+  if (own !== undefined && writeOverride(u.propertyType!, own, out, at)) return;
+  const v = u.value, list = Array.isArray(v);
   if (u.propertyType === "color") {
-    // A script's colour is a list of sRGB numbers, a file's a hex text.
     if (list) {
       for (let i = 0; i < 3; i++) out[at + i] = srgbToLinear(v[i]!);
       out[at + 3] = v.length > 3 ? v[3]! : 1;

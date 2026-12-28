@@ -66,7 +66,6 @@
  */
 import type { MaterialSettings } from "../../../scene/material";
 import type { SurfaceInfo, TextureInfo } from "../../../scene/models";
-import type { GraphValue } from "../../../scene/shaderGraph";
 import type { TextureUsage } from "../../feature/services";
 import type { SlotContribution } from "../../feature/slots";
 import type { MaterialPropertyValue } from "../../meshRenderer";
@@ -110,8 +109,13 @@ export interface MaterialSource {
   readonly settings: MaterialSettings | null;
   /** The shader graph or shader asset (`graph`), else null. */
   readonly graph: string | null;
-  /** The script Material's and the renderer's values over the asset's `properties`, as material-file data (`graph`); null when none. */
-  readonly values: Readonly<Record<string, GraphValue>> | null;
+  /**
+   * The script Material's and the renderer's values, over the asset's `properties` for a `graph`; null when none. A
+   * property of the asset is material-file data (a colour a hex text), a value as the script set it (a `Color` or a list
+   * of sRGB numbers, a vector): its colour draws as a file's does, 0 to 1 in 8 bits (`materialValues.ts`' `fileColor`).
+   * A name whose value is undefined has none.
+   */
+  readonly values: Readonly<Record<string, MaterialPropertyValue | undefined>> | null;
   /** The renderer's overrides of this slot (`setMaterialProperty(name, value, slot)`: linear colours), or null. */
   readonly slotValues: ReadonlyMap<string, MaterialPropertyValue> | null;
 }
@@ -284,11 +288,12 @@ export function materialFeaturesCount(): number {
   return layers.length;
 }
 
-/** The registered layers that claim `source`, in registration order, into `out` (emptied first); how many. */
+/** The registered layers that claim `source`, in registration order, into `out` in place of what it held; how many. */
 export function materialFeaturesFor(source: MaterialSource, out: MaterialFeatures[]): number {
-  out.length = 0;
-  for (let i = 0; i < layers.length; i++) if (layers[i]!.claims(source)) out.push(layers[i]!);
-  return out.length;
+  let n = 0;
+  for (let i = 0; i < layers.length; i++) if (layers[i]!.claims(source)) out[n++] = layers[i]!;
+  if (out.length !== n) out.length = n; // (emptied first, the list would make its elements again at every call)
+  return n;
 }
 
 /** The first registered resolver that claims `source`, or null. */
