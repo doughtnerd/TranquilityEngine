@@ -753,6 +753,86 @@ describe("a device lost while the core is started on it (task FX17, D15)", () =>
   }, 120_000);
 });
 
+describe("an attach to a replacement device that rejects, the core alive and the device there (task FX23, D28)", () => {
+  const cause = new TypeError("the device could not be taken over");
+  const rejects: Attach = async () => {
+    attaches++;
+    await tick();
+    throw cause;
+  };
+
+  it("once: said with its cause, and the World drawn again on another device, in the same bound", async () => {
+    const world = World.require();
+    scene();
+    const s = await start(world, "gpu");
+    await frames(s, world, 30);
+    const before = await drawsOfAFrame(s, world);
+    nextAttach(rejects);
+    devices.at(-1)!.destroy();
+    await frames(s, world, 2); // the loss is heard: what is drawn from here is on another device
+    await framesUntilDrawn(s, world, before); // before the fix: never, and nothing said
+    const lines = warn.mock.calls.filter((c) => String(c[0]).includes("could not be attached to the replacement GPU device"));
+    expect(lines).toHaveLength(1);
+    expect(String(lines[0]![0])).toContain("TypeError: the device could not be taken over");
+    expect(String(lines[0]![0])).toContain("restart 1 of 3");
+    expect(lines[0]).toContain(cause);
+    expect(error).not.toHaveBeenCalled();
+    expect(Graphics.deviceState).toBe("ready");
+  }, 120_000);
+
+  it("every time: the surface stops after three in a row, says so with the cause, and reads unavailable", async () => {
+    const world = World.require();
+    scene();
+    const s = await start(world, "gpu");
+    await frames(s, world, 30);
+    // each restart's own attach answers; the replacement's after it, once more lost, does not
+    for (let i = 0; i < 4 && error.mock.calls.length === 0; i++) {
+      nextAttach(rejects);
+      devices.at(-1)!.destroy();
+      for (let n = 0; n < 40; n++) await frames(s, world);
+    }
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(String(error.mock.calls[0]![0])).toContain("4 times in a row");
+    expect(String(error.mock.calls[0]![0])).toContain("this World draws nothing more");
+    expect(error.mock.calls[0]).toContain(cause);
+    expect(Graphics.deviceState).toBe("unavailable");
+  }, 120_000);
+
+  it("as the core's parts are made: the start ends no blank World, and the cause is said", async () => {
+    const world = World.require();
+    scene();
+    nextAttach(async (call, device) => {
+      const status = await aTickLater(call, device);
+      nextAttach(rejects);
+      queueMicrotask(() => queueMicrotask(() => queueMicrotask(() => queueMicrotask(() => queueMicrotask(() => (device as { destroy(): void }).destroy())))));
+      return status;
+    });
+    const s = await start(world, "gpu");
+    await frames(s, world, 40);
+    expect((await drawsOfAFrame(s, world)).some((d) => d.pass === "colour" && d.indexed)).toBe(true);
+    expect(warn.mock.calls.filter((c) => c.includes(cause))).toHaveLength(1);
+    expect(error).not.toHaveBeenCalled();
+  }, 120_000);
+
+  it("of a device lost again meanwhile: nothing is said or counted, and the core is attached to the next", async () => {
+    const world = World.require();
+    scene();
+    const s = await start(world, "gpu");
+    await frames(s, world, 30);
+    const before = await drawsOfAFrame(s, world);
+    nextAttach(async (_call, device) => {
+      (device as { destroy(): void }).destroy();
+      await tick();
+      throw cause;
+    });
+    devices.at(-1)!.destroy();
+    await frames(s, world, 2);
+    await framesUntilDrawn(s, world, before);
+    expect(said().filter((text) => text.includes("restart"))).toEqual([]);
+    expect(creates).toHaveBeenCalledTimes(1);
+  }, 120_000);
+});
+
 describe("Graphics.deviceState after a surface stopped for good (task FX17, D17)", () => {
   it("reads unavailable until a surface starts again, and is let go of with the surface", async () => {
     const world = World.require();

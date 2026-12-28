@@ -38,8 +38,9 @@
  * report of the assets handed to the core (`Assets.memory()`), the features built and what was said it cannot draw.
  *
  * **A lost device** is the core's alone (ADR 0834 decision 8): while the owner's state is not `"ready"` no frame runs;
- * when a replacement is ready the core is attached to it and the present surface made again (a re-attach that fails is
- * said once on the console, and the surface waits for the owner's next replacement).
+ * when a replacement is ready the core is attached to it and the present surface made again. A re-attach the core
+ * refuses is said once on the console, and the surface waits for the owner's next replacement; one that throws with the
+ * core alive is a failure as the core's death is (below): said with its cause, and the core started again.
  *
  * **A core that threw or trapped** (task FX13; `layouts.md`, "A core instance that threw or trapped"): the core's module
  * instance is dead (`CoreMemory.ts`), and the surface treats it as a renderer fault that takes the device with it, as a
@@ -234,6 +235,8 @@ export class CoreSurface implements RenderSurface {
   private followed: (Pick<FollowedSurface, "release"> & Partial<FollowedSurface>) | null = null;
   /** The generation of the owner's device the core being made is attached to (`DeviceProvider.generation`). */
   private attachedTo = 0;
+  /** What a re-attach to the device now in use threw while the core's parts were being made: {@link bring}'s to take up. */
+  private attachThrew: { readonly err: unknown } | null = null;
   /** The core's failures in a row, and whether one is being recovered from. */
   private readonly bound = new RestartBound();
   private restarting = false;
@@ -371,8 +374,11 @@ export class CoreSurface implements RenderSurface {
     try {
       for (;;) {
         this.attachedTo = this.provider?.generation ?? 0;
+        this.attachThrew = null;
         try {
           if (!(await this.assemble(kit))) return false;
+          const threw = this.threwAttaching(); // (never the generation above: that attach is `assemble`'s)
+          if (threw && !this.host?.dead) throw threw.err;
           if (!this.host?.dead) {
             this.restarting = false;
             return true;
@@ -396,6 +402,11 @@ export class CoreSurface implements RenderSurface {
     } finally {
       this.building = false;
     }
+  }
+
+  /** {@link attachThrew}, read anew: it is written while {@link assemble} waits. */
+  private threwAttaching(): { readonly err: unknown } | null {
+    return this.attachThrew;
   }
 
   private async assemble(kit: CoreKit): Promise<boolean> {
@@ -533,11 +544,16 @@ export class CoreSurface implements RenderSurface {
    * everything built on it let go of: with the page's one core **kept for this surface** while it is started again
    * (true), so that no surface waiting for it takes it (task FX17), or, one failure too many, for good (false). `beside`:
    * what a start threw while its device was lost, which need not be the loss's doing; null for nothing but the loss.
+   * `reattach`: neither; `beside` is what the attach to the replacement of a lost device threw (task FX23).
    */
-  private failed(death: CoreDeadError | null, beside: unknown = null): boolean {
+  private failed(death: CoreDeadError | null, beside: unknown = null, reattach = false): boolean {
     this.restarting = true; // what the parts throw as they are let go of is this failure's
     const again = this.bound.failed(), count = this.bound.inARow;
-    const what = death ? `the render core threw or trapped${again ? "" : " again"} (${death.why})` : `the GPU device was lost as the render core was started on it${beside ? `, and the start threw ${String(beside)}` : ""}`;
+    const what = death
+      ? `the render core threw or trapped${again ? "" : " again"} (${death.why})`
+      : reattach
+        ? `the render core could not be attached to the replacement GPU device: the attach threw ${String(beside)}`
+        : `the GPU device was lost as the render core was started on it${beside ? `, and the start threw ${String(beside)}` : ""}`;
     const cause = death ?? beside, causes = cause ? [cause] : [];
     if (!again) {
       console.error(`[myco] ${what}, ${count} times in a row: the core frame is not started again, and this World draws nothing more.`, ...causes);
@@ -545,7 +561,7 @@ export class CoreSurface implements RenderSurface {
       this.restarting = false;
       return false;
     }
-    const next = death ? `: its module instance is dead. The core frame starts again on a new instance${this.provider ? " and a new GPU device" : ""}, and` : ": it starts again on the next device, and";
+    const next = reattach ? ". The core frame starts again on another device, and" : death ? `: its module instance is dead. The core frame starts again on a new instance${this.provider ? " and a new GPU device" : ""}, and` : ": it starts again on the next device, and";
     console.warn(`[myco] ${what}${next} draws this World again from its rows after a few frames not drawn (restart ${count} of ${MAX_RESTARTS} in a row).`, ...causes);
     this.dropCore(true);
     return true;
@@ -560,7 +576,7 @@ export class CoreSurface implements RenderSurface {
       await this.bring(this.kit);
     } catch (err) {
       if (this.disposed) return;
-      console.error("[myco] the render core could not be started again after it threw or trapped: this World draws nothing more.", err);
+      console.error("[myco] the render core could not be started again after it failed: this World draws nothing more.", err);
       this.stop();
       this.restarting = false;
     }
@@ -613,6 +629,7 @@ export class CoreSurface implements RenderSurface {
     if (!host || !provider || this.disposed) return;
     if (!this.renderHost) return; // the core is being attached for the first time: `assemble` takes the replacement up
     const generation = provider.generation;
+    this.attachThrew = null; // of a device before this one
     void provider.attachCore((device, queue) => host.attachDevice(device, queue)).then(
       (status) => {
         // Of a device lost again meanwhile: the owner's next "ready" attaches the core to the next.
@@ -634,8 +651,14 @@ export class CoreSurface implements RenderSurface {
       },
       // Lost again before the attach: the owner's next "ready" tries again. Or the attach threw in the core, which is
       // then dead: no frame runs to find that (the core is not attached), so it is taken up here.
-      () => {
-        if (this.host === host && host.dead) this.recover(host);
+      // Or it threw with the core alive and the device still there (task FX23): no "ready" is to come for either, so the
+      // core is started again on another device, or, while its parts are being made, `bring` takes it up as they are.
+      (err: unknown) => {
+        if (this.disposed || this.host !== host) return;
+        if (host.dead) return this.recover(host);
+        if (provider.state !== "ready" || provider.generation !== generation) return;
+        if (this.building) this.attachThrew = { err };
+        else if (this.failed(null, err, true)) void this.restart();
       },
     );
   }
