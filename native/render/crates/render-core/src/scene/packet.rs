@@ -28,7 +28,9 @@
 //! - A row table read whole (its log overflowed, or the frame is a full resync) is one section flagged `WHOLE`:
 //!   every row below the page's high-water mark, no indices, the columns `dirty` (every group for a live row, 0 for
 //!   any other), `gen`, and every column TypeScript writes. The page holds no row at or above that mark, so the
-//!   worker frees any it holds live there.
+//!   worker frees any it holds live there. A table the page has handed out no row of is such a section of 0 rows, its
+//!   header alone: a full resync has a section of **every** row table, so the worker keeps no row of a page before
+//!   this one (task FX20).
 //! - The tables TypeScript rewrites each frame ([`frame_rows`]): the view inputs and the view, pass and cascade rows
 //!   (tables 6 to 9), then the overlay's two lists (17 and 18: `FrameSettings.overlay_vertex_count` and
 //!   `overlay_range_count` rows, the rows the editor filled, layout revision 7) and the views' parameters (20:
@@ -37,6 +39,9 @@
 //!   `WHOLE` section each, the frame's rows of every column TypeScript writes; a
 //!   table with no row this frame has no section. The merge takes the later packet's sections of these whole
 //!   ([`merge`]).
+//!
+//! The columns come from the family's descriptors, read into tables of numbers when this compiles: a descriptor read
+//! at run time would keep every column's name and documentation in the module.
 //!
 //! # Merging (task B17)
 //!
@@ -48,8 +53,14 @@
 //! the first time: every group, and for a drawable `prev_world = world` (R36), written by the plan, not the packet.
 //! Its free is not among the frees the worker's plan reports, exactly as for a row of a table read whole.
 //!
-//! The columns come from the family's descriptors, read into tables of numbers when this compiles: a descriptor read
-//! at run time would keep every column's name and documentation in the module.
+//! # A new page (task FX20)
+//!
+//! A page whose module died starts again on an empty one, whose handles count from the first row at generation 0: its
+//! rows name other objects than the ones the worker holds under the same rows and generations. The page's host flags
+//! its resync `packet_flags::NEW_PAGE` until the worker has applied one, and [`apply`] then takes no row of it for the
+//! object it held there: every generation is the packet's, a row retired here is in use again, and every live row is
+//! fresh again (as a merged packet's re-used row is), so a drawable has no previous matrix of another's. A resync
+//! without the flag is of the same objects, whose motion is kept.
 //!
 //! # What a packet cannot do to the worker
 //!
@@ -441,6 +452,10 @@ impl Packet<'_> {
         columns: u32,
         state: Option<(&RowTable, u8)>,
     ) -> Option<()> {
+        if rows == 0 {
+            // the header alone (a store with no row has no column to read)
+            return self.close(table as u32 + 1, 0, columns, SECTION, section_flags::WHOLE);
+        }
         let start = self.at;
         let mut at = start + SECTION;
         for column in 0..store.columns() {
@@ -489,14 +504,13 @@ impl Packet<'_> {
         let store = &state.stores[table];
         let row_table = &state.rows[slot];
         let reserved = store.rows().min(row_table.handles.rows());
-        if reserved == 0 {
-            return Some(());
-        }
         if written.whole {
-            let rows = row_table.handles.high_water().min(reserved) as usize;
-            if rows <= 1 {
-                return Some(());
-            }
+            // A table with no row handed out (or none reserved) is a section all the same, of no row: the worker may
+            // hold rows of the page before this one, and frees them by it.
+            let rows = match row_table.handles.high_water().min(reserved) as usize {
+                0 | 1 => 0,
+                rows => rows,
+            };
             let columns = (1 << DIRTY) | (1 << GEN) | COLUMNS[table].ts;
             return self.whole(
                 store,
@@ -507,9 +521,13 @@ impl Packet<'_> {
             );
         }
 
+        if reserved == 0 {
+            return Some(());
+        }
+
         // SAFETY: between the scene's stage, which published these, and the next `frame_begin`; the host does not
         // free a row inside a call into the core.
-        let (rows, masks, freed) = unsafe { (written.rows(), written.masks(), written.freed()) };
+        let (rows, masks, freed) =unsafe { (written.rows(), written.masks(), written.freed()) };
 
         // the rows freed: a zero mask and the generation the free left
         if !freed.is_empty() {
@@ -924,9 +942,15 @@ fn apply_rows(
 }
 
 /// A row table's `WHOLE` section: the page's rows replace this core's, row for row. Returns the rows it refused.
+///
+/// `new_page`: the section is of a page this core has taken no packet of (`packet_flags::NEW_PAGE`), so each of its
+/// rows is another object than the one held here, which the generations cannot tell (both pages count from 0). The
+/// rows' generations start again, a row retired here is one the page may use, and a live row is made fresh, so this
+/// core's plan reads it as a row written for the first time (for a drawable `prev_world = world`, R36).
 fn apply_whole_rows(
     store: &Store,
     row_table: &mut RowTable,
+    new_page: bool,
     section: &PacketSection,
     body: &[u8],
 ) -> u32 {
@@ -938,6 +962,10 @@ fn apply_whole_rows(
     // SAFETY: as in `apply_rows`.
     let (dirty, gens) = unsafe { (store.slice::<u8>(DIRTY), store.slice::<u16>(GEN)) };
     let mut refused = 0;
+    if new_page {
+        gens.fill(0);
+        row_table.handles.reinstate();
+    }
     for (row, &state) in states.iter().enumerate().take(rows).skip(1) {
         let generation = get_u16(generations, 2 * row);
         // no page row holds a generation past the last, nor a live one at it: a damaged packet's, refused
@@ -947,6 +975,9 @@ fn apply_whole_rows(
         }
         if state != 0 {
             hand_out(row_table, gens, row);
+            if new_page {
+                row_table.handles.renew(row as u32);
+            }
             match row_table.handles.slot(row as u32) {
                 Slot::Fresh | Slot::Live => {
                     gens[row] = generation;
@@ -1058,6 +1089,7 @@ pub fn apply(core: &mut Core, packet: &[u8]) -> bool {
     };
     let resync = settings.flags & frame_flags::FULL_RESYNC != 0;
     let merged = header.flags & packet_flags::MERGED != 0;
+    let new_page = header.flags & packet_flags::NEW_PAGE != 0;
     let SceneState {
         stores,
         rows,
@@ -1082,7 +1114,7 @@ pub fn apply(core: &mut Core, packet: &[u8]) -> bool {
             continue;
         };
         let refused = if section.flags & section_flags::WHOLE != 0 {
-            let refused = apply_whole_rows(store, row_table, &section, body);
+            let refused = apply_whole_rows(store, row_table, new_page, &section, body);
             let log = row_table.log.ptr().cast::<u32>();
             // the page's log overflowed: so does this one, and the plan reads the table whole as the page's did
             if !resync && !log.is_null() {

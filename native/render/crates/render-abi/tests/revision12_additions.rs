@@ -10,8 +10,8 @@
 //! map's slot; `surface_flags::NORMAL_MAP_OBJECT_SPACE`); `#3` the frame's texture filtering
 //! (`FrameSettings.texture_anisotropy`, `texture_mip_bias`, two reserved words); `#4` the host's passes (the record
 //! `pass_declare` reads, `PASS_RECORD_*`; the key range `KEY_RANGE_HOST`); `#5` the counters (`Diagnostics`:
-//! revision 11's four reserved words named, four appended); `#6` `draw_log_flags::INDIRECT`. Revision 12 adds no
-//! table, no record and no export.
+//! revision 11's four reserved words named, four appended); `#6` `draw_log_flags::INDIRECT`; `#7`
+//! `packet_flags::NEW_PAGE` (task FX20, in place). Revision 12 adds no table, no record and no export.
 
 #[path = "../../../../common/wire/tests/support/c_check.rs"]
 mod c_check;
@@ -159,6 +159,7 @@ const CONSTANTS: &[(u32, &str, u32)] = &[
 const BITS: &[(u32, &str, &str, u32)] = &[
     (2, "surface_flags", "NORMAL_MAP_OBJECT_SPACE", 0x20),
     (6, "draw_log_flags", "INDIRECT", 0x10),
+    (7, "packet_flags", "NEW_PAGE", 0x4),
 ];
 
 #[test]
@@ -433,7 +434,8 @@ fn revision_12_adds_no_table_no_record_and_no_export_and_is_another_version() {
     assert_ne!(ABI_VERSION, REVISION_11);
     // the view's layers name both their readers (task O1's occlusion beside the lights loop): an annotation, which
     // is in no version (the `ABI_VERSION` `layouts.md` names, which `layouts_doc.rs` compares, stands with it)
-    assert_eq!(ABI_VERSION, 0x3ea2_9ab8);
+    // (0x3ea2_9ab8 until `packet_flags::NEW_PAGE`, task FX20)
+    assert_eq!(ABI_VERSION, 0x634e_d689);
     let layers = render_abi::ViewParams::DESC
         .columns
         .iter()

@@ -8,7 +8,8 @@
 //!
 //! # The merged packet
 //!
-//! - **The header**: the newer packet's frame; `packet_flags::MERGED`; `FULL_RESYNC` when either packet had it.
+//! - **The header**: the newer packet's frame; `packet_flags::MERGED`; `FULL_RESYNC` when either packet had it,
+//!   and `NEW_PAGE` likewise.
 //! - **The frame section**: the newer packet's `Capacities` and `FrameSettings`, with `frame_flags::FULL_RESYNC`
 //!   added when the older packet's frame had it, so the worker's plan reads the tables whole as it would have.
 //! - **A row table**, by what the two packets carry of it:
@@ -619,7 +620,8 @@ fn merge_into(state: &mut SceneState, older: &[u8], newer: &[u8], out: &mut [u8]
         magic: MAGIC,
         abi_version: ABI_VERSION,
         frame: newer_header.frame,
-        flags: ((older_header.flags | newer_header.flags) & packet_flags::FULL_RESYNC)
+        flags: ((older_header.flags | newer_header.flags)
+            & (packet_flags::FULL_RESYNC | packet_flags::NEW_PAGE))
             | packet_flags::MERGED,
         section_count: packet.sections,
         reserved: 0,

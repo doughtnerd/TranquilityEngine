@@ -428,6 +428,11 @@ wire_flags! {
         /// The packet holds the rows of an unread packet it replaced: their masks OR-ed, the later values kept.
         /// Set by the page's merge, task B17; until it lands no packet has it.
         MERGED = 1;
+        /// Revision 12, added by task FX20. The packet is a full resync from a page half this core has taken no packet
+        /// of yet (its module died and was made again): its rows are other objects than the ones this core holds at
+        /// the same places, whatever their generations, so nothing of theirs is kept (`prev_world` among it). Set by
+        /// the page's packet feed (`worker/packetFeed.ts`) until a packet that carried it was applied.
+        NEW_PAGE = 2;
     }
 }
 
@@ -3150,7 +3155,7 @@ wire_record! {
         abi_version: u32,
         /// The frame number.
         frame: u32,
-        /// Bits of `packet_flags` (revision 6 named the set): `FULL_RESYNC`, `MERGED`.
+        /// Bits of `packet_flags` (revision 6 named the set): `FULL_RESYNC`, `MERGED`, `NEW_PAGE`.
         flags: u32,
         /// Sections that follow.
         section_count: u16,

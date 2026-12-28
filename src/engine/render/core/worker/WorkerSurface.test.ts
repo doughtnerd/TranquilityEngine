@@ -10,10 +10,11 @@ import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } fr
 import { World } from "../../../core/World";
 import { Assets, Engine, GameObject, SceneManager } from "../../../index";
 import { Camera } from "../../camera";
+import { Light } from "../../components";
 import { Graphics } from "../../Graphics";
 import { LODGroup, MeshRenderer } from "../../meshRenderer";
 import type { RenderSurface } from "../../RenderSurface";
-import { CAPACITIES, FRAME_SETTINGS, PACKET_FLAGS, PACKET_HEADER, PACKET_SECTION } from "../abi";
+import { CAPACITIES, FRAME_SETTINGS, LIGHT, PACKET_FLAGS, PACKET_HEADER, PACKET_SECTION } from "../abi";
 import { MESH_STREAMS, STATUS_OK } from "../abi";
 import { coreBuffers } from "../coreBuffers";
 import { CoreHost as CoreHostClass, type CoreHost } from "../CoreHost";
@@ -23,7 +24,7 @@ import { registerRowWriter } from "../frame/hooks";
 import "../frame/parts";
 import type { Gpu, GpuDeviceDescriptor } from "../gpu/webgpu";
 import { HANG_MIN_FRAMES, HANG_MS, workerClock, type WorkerClock } from "./pacing";
-import type { FromWorker, ToWorker, Upload } from "./protocol";
+import { WORKER_PROTOCOL, type FromWorker, type ToWorker, type Upload } from "./protocol";
 import { WorkerCore } from "./WorkerCore";
 import { WorkerSurface, type PageClock, type WorkerLike } from "./WorkerSurface";
 
@@ -1637,6 +1638,16 @@ describe("the core frame in a worker: mesh bytes, texture levels and answers (W1
   });
 });
 
+/** The rows of `table`'s first section in a packet, or null where it has none. */
+function sectionRows(packet: ArrayBuffer, table: number): number | null {
+  const view = new DataView(packet), header = PACKET_HEADER.fields, section = PACKET_SECTION.fields;
+  const end = view.getUint32(header.byteLength.offset, true);
+  for (let at = PACKET_HEADER.stride; at < end; at += view.getUint32(at + section.byteLength.offset, true)) {
+    if (view.getUint32(at + section.table.offset, true) === table) return view.getUint32(at + section.rows.offset, true);
+  }
+  return null;
+}
+
 describe("the core frame in a worker: the page half's module dies (task FX17, D11)", { timeout: 60_000 }, () => {
   /**
    * A row writer of the test's, registered as any part's is, whose `write` makes the page module trap (`plan_views`
@@ -1734,6 +1745,66 @@ describe("the core frame in a worker: the page half's module dies (task FX17, D1
     expect(error).not.toHaveBeenCalled();
   });
 
+  it("the World's last light, destroyed in the frame of the death, goes in the worker too: the whole packet has the lights' section, empty (D21)", async () => {
+    const world = World.require();
+    scene();
+    const node = GameObject.create("lamp");
+    const light = node.addBehavior(Light, { type: "point", range: 5 } as never) as Light;
+    const worker = new FakeWorker();
+    // The light rows each packet carries, read as it is posted: null, no section of theirs (the worker keeps its rows).
+    const lights: (number | null)[] = [];
+    worker.outgoing = (message) => {
+      if (message.type === "frame") lights.push(sectionRows(message.buffer, LIGHT.id));
+      return message;
+    };
+    const s = surface(world, worker);
+    expect(await s.started).toBe(true);
+    await untilDrawn(s, world);
+    await frames(s, world, 2);
+    expect(lights[0]).toBeGreaterThan(0);
+    const sent = lights.length;
+
+    s.release(light); // as the engine does when a light goes (`Light._onDetach`)
+    GameObject.destroy(node);
+    world.applyDestroys();
+    trapping = 1;
+    quickFrames(s, world, 1); // the page module dies before it could say so
+    await settle();
+    await frames(s, world, 3);
+    expect(deaths()).toHaveLength(1);
+    expect(lights.slice(sent)[0]).toBe(0); // before the fix: null, and the worker lit the World with it for good
+    // What a worker does with such a section is `render-core/tests/packet_revision11.rs`'s.
+    expect(pacing(s)).toMatchObject({ resyncs: 0, instances: 6, status: STATUS_OK });
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it("the new module's whole packets say that their rows are new to the worker, until the worker has applied one (D24)", async () => {
+    const world = World.require();
+    scene();
+    const worker = new FakeWorker();
+    const s = surface(world, worker);
+    expect(await s.started).toBe(true);
+    await untilDrawn(s, world);
+    await frames(s, world, 2);
+    const flags = () => worker.packetFlags().map((f) => f & (PACKET_FLAGS.FULL_RESYNC | PACKET_FLAGS.NEW_PAGE));
+    const both = PACKET_FLAGS.FULL_RESYNC | PACKET_FLAGS.NEW_PAGE;
+    const sent = flags().length;
+
+    // The worker answers the first packet after the restart as one it dropped: it still has the dead module's rows.
+    let drop = 0;
+    worker.rewrite = (m) => (m.type === "framed" && drop > 0 && drop-- > 0 ? { ...m, dropped: true } : m);
+    drop = 1;
+    trapping = 1;
+    quickFrames(s, world, 1);
+    await settle();
+    await frames(s, world, 4);
+    expect(flags().slice(sent)).toEqual([both, both, 0, 0]);
+    // A resync of the page the worker knows: the same objects, whose motion is kept.
+    drop = 1;
+    await frames(s, world, 3);
+    expect(flags().slice(sent + 4)).toEqual([0, PACKET_FLAGS.FULL_RESYNC, 0]);
+  });
+
   it("is given up after three restarts in a row, and the page draws", async () => {
     const world = World.require();
     scene();
@@ -1771,6 +1842,73 @@ describe("the core frame in a worker: the page half's module dies (task FX17, D1
     expect(error).not.toHaveBeenCalled();
   });
 
+  /**
+   * A worker that says it is ready, presents and answers no frame: for a second surface beside the first, since the
+   * null build's one core, which a {@link FakeWorker} runs in this process, is the first's (each browser worker has its own).
+   */
+  function cannedWorker(): WorkerLike {
+    const answer = (message: FromWorker) => void setTimeout(() => worker.onmessage?.({ data: message }), 0);
+    const worker: WorkerLike = {
+      onmessage: null,
+      onerror: null,
+      onmessageerror: null,
+      postMessage: (message: ToWorker) => {
+        if (message.type === "start") answer({ type: "ready", protocol: WORKER_PROTOCOL });
+        if (message.type === "canvas") answer({ type: "presenting" });
+        if (message.type === "dispose") answer({ type: "disposed" });
+      },
+      terminate: () => {},
+    };
+    return worker;
+  }
+
+  it("keeps the page module from a second surface that waits for it: the first draws again, and the second starts when the first is disposed (D13, D23, D27)", async () => {
+    const world = World.require();
+    scene();
+    const gpu = standInGpu();
+    const worker = new FakeWorker(null, workerClock(), gpu.gpu);
+    const s = surface(world, worker);
+    const clock = page;
+    expect(await s.started).toBe(true);
+    await untilDrawn(s, world);
+    const waiting = surface(world, cannedWorker);
+    page = clock; // the frames below are the first's
+    let started: boolean | null = null;
+    void waiting.started.then((ok) => (started = ok));
+    await settle();
+    await settle();
+    const waits = () => saidOnce(warn, "has the page's render core module");
+    expect([started, waits()]).toEqual([null, 1]);
+
+    const drawn = pacing(s).frames;
+    trapping = 1;
+    quickFrames(s, world, 1);
+    await settle();
+    await frames(s, world, 10);
+    expect(deaths()).toHaveLength(1);
+    expect(pacing(s).frames).toBeGreaterThan(drawn + 5); // the first half took its own place again
+    expect(pacing(s)).toMatchObject({ views: 2, instances: 6, status: STATUS_OK });
+    expect([started, waits()]).toEqual([null, 1]);
+
+    // The one that waits is not the main surface: the loss of the one that draws is read.
+    const release = gpu.hold();
+    gpu.devices.at(-1)!.lose("driver reset");
+    await settle();
+    expect(Graphics.deviceState).toBe("lost");
+    release();
+    await settle();
+    expect(Graphics.deviceState).toBe("ready");
+    await frames(s, world, 3);
+    expect(started).toBeNull();
+
+    s.dispose();
+    await settle();
+    await settle();
+    expect(started).toBe(true);
+    expect(waits()).toBe(1);
+    expect(error).not.toHaveBeenCalled();
+  });
+
   it("a page half that cannot be made at the start reads unavailable (D17)", async () => {
     const world = World.require();
     const instantiate = WebAssembly.instantiate.bind(WebAssembly) as (m: unknown, i: unknown) => Promise<unknown>;
@@ -1785,6 +1923,71 @@ describe("the core frame in a worker: the page half's module dies (task FX17, D1
     expect(error).toHaveBeenCalledTimes(1);
     s.dispose();
     expect(Graphics.deviceState).toBe("ready");
+  });
+});
+
+describe("the core frame in a worker: what is said once is said once a World (V7)", { timeout: 60_000 }, () => {
+  /** A list the worker's core cut short, by the page's own miscount of its instances: `room` is what the packet says. */
+  let room = 1;
+  let unregister: (() => void) | null = null;
+  beforeEach(() => {
+    room = 1;
+    unregister = registerRowWriter(() => () => ({ sync: () => {}, prepare: (capacities) => void (capacities.instances = room) }));
+  });
+  afterEach(() => unregister?.());
+
+  const cut = (): string[] => warn.mock.calls.map((c) => String(c[0])).filter((text) => text.includes("the passes' instance streams were cut short"));
+
+  /** The surface with its first World drawn, a list of it cut short and said, once. */
+  async function drawnShort(worker: FakeWorker): Promise<WorkerSurface> {
+    const world = World.require();
+    scene();
+    const s = surface(world, worker);
+    expect(await s.started).toBe(true);
+    await untilDrawn(s, world);
+    await frames(s, world, 6);
+    expect(cut()).toHaveLength(1);
+    return s;
+  }
+
+  /** The next World, after the last one ended, in the same engine. */
+  async function nextWorld(): Promise<World> {
+    await Engine.create({ headless: true });
+    await SceneManager.load("s.json");
+    scene();
+    return World.require();
+  }
+
+  it("says a list the worker's core cut again for the next World on the surface, however little it is short by then", async () => {
+    const worker = new FakeWorker();
+    const s = await drawnShort(worker);
+    const first = World.require();
+    s.releaseWorld();
+    const second = await nextWorld();
+    expect(second).not.toBe(first);
+    room = 2; // one fewer left out than of the World before, which the core says only once it forgot that one
+    await frames(s, second, 8);
+    expect(cut()).toHaveLength(2);
+    // Told once, with the first frame of the World after: a steady frame carries nothing.
+    expect(uploadsOf(worker, "worldGone").flat()).toHaveLength(1);
+    expect(worker.frames().at(-1)!.uploads).toBeNull();
+  });
+
+  it("tells a worker whose device is away as the next World's first frame arrives", async () => {
+    vi.spyOn(console, "info").mockImplementation(() => {});
+    const { gpu, devices } = standInGpu();
+    const worker = new FakeWorker(null, workerClock(), gpu);
+    const s = await drawnShort(worker);
+    s.releaseWorld();
+    const second = await nextWorld();
+    room = 2;
+    devices.at(-1)!.lose("the driver was reset");
+    quickFrames(s, second, 1); // sent before the page hears of the loss: its rows are dropped, and it is the one that tells
+    await settle();
+    await frames(s, second, 10);
+    expect(cut()).toHaveLength(2);
+    expect(uploadsOf(worker, "worldGone").flat()).toHaveLength(1);
+    expect(s.diagnostics().device).toMatchObject({ state: "ready", failures: 1 });
   });
 });
 

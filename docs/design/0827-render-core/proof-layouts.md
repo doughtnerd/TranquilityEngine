@@ -523,7 +523,10 @@ differs from the text above). Every number is little-endian and every part start
   any other), `gen`, and every column TypeScript writes. The worker takes the generations as given, frees what the
   page no longer holds, and reads the table whole in its own `plan`. The page holds no row at or above its high-water
   mark, so the worker also frees every row it holds live there (a page made anew that resyncs the worker it found
-  has a lower mark than the page before it). A `FULL_RESYNC` packet fills a new worker.
+  has a lower mark than the page before it). A table the page has handed out no row of is such a section with
+  `rows = 0`, its 24 B header alone, so a `FULL_RESYNC` packet has a section of every row table and the worker keeps no
+  row the page does not hold (CM3's task FX20; until then such a table had no section). A `FULL_RESYNC` packet fills a
+  new worker.
 - **(P8) Tables 6 to 9** (view inputs, views, passes, cascades): one `WHOLE` section each, the frame's rows
   (`view_count * vis_slots`, `view_count`, `pass_count`, `cascade_count`) of every column TypeScript writes. The view
   inputs are therefore in every packet whole, whatever changed.

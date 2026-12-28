@@ -13,6 +13,13 @@
  * nothing written meanwhile is lost. (The surface's pacing, task W4′, `pacing.ts`, builds no frame at all without room,
  * so that branch is a guard.) Each packet copied out carries the pacing bound in `FrameSettings.max_frames_in_flight`.
  *
+ * **A new page** (task FX20). A page module made again after its death hands out its rows from the first at generation 0,
+ * so the worker cannot tell them from the objects it holds there. Until the worker answers that it applied one, each
+ * whole packet is marked `PACKET_FLAGS.NEW_PAGE`, and the worker's core keeps nothing of the rows it had (a drawable's
+ * previous matrix among it, which would be another object's: a false velocity). A resync of a page the worker knows is
+ * not marked: its rows are the same objects, whose motion is kept. The feed starts so ({@link PacketFeed.startAgain}
+ * puts it back), and a packet the worker dropped is no answer.
+ *
  * **Room:** the arena is asked for {@link FIRST_ROOM} bytes, doubled after a packet that did not fit (up to
  * {@link MOST_ROOM}); the host keeps the largest capacity a frame asked for.
  *
@@ -22,12 +29,15 @@
  * transfer arrives as a new object, so with a worker each frame makes that one view of it; no frame makes a buffer
  * once the surface's pool holds them.
  */
-import { CAPACITIES, FRAME_SETTINGS, PACKET_HEADER, PACKET_SECTION } from "../abi";
+import { CAPACITIES, FRAME_SETTINGS, PACKET_FLAGS, PACKET_HEADER, PACKET_SECTION } from "../abi";
 import type { CoreHost, FrameCapacities, FrameInputs, PlanResult } from "../CoreHost";
 import type { CoreFeed } from "../feeds";
 
 /** Where a packet's `FrameSettings.max_frames_in_flight` is (`render_core::scene::packet::SETTINGS_AT` plus the field's offset). */
 const MOST_IN_FLIGHT_AT = PACKET_HEADER.stride + PACKET_SECTION.stride + CAPACITIES.stride + FRAME_SETTINGS.fields.maxFramesInFlight.offset;
+
+/** The low byte of a packet's `PacketHeader.flags`, which holds every bit of `PACKET_FLAGS`. */
+const FLAGS_AT = PACKET_HEADER.fields.flags.offset;
 
 /** The arena's first size for a packet: a mid-sized scene's whole tables (`render_core::scene::packet::pack`'s rule). */
 const FIRST_ROOM = 1 << 20;
@@ -56,6 +66,10 @@ export class PacketFeed implements CoreFeed {
   private room = FIRST_ROOM;
   /** The next frame is a full resync. */
   private resync = true;
+  /** The worker has applied no packet of this page module yet: a whole packet is marked `NEW_PAGE`. */
+  private newPage = true;
+  /** The frame of the first packet marked so since the last {@link resyncNext}; -1: none yet. */
+  private newPageSent = -1;
   private readonly packet: Packet = { buffer: new ArrayBuffer(0), length: 0 };
   /** The last packet's bytes in the module's memory, at {@link heapAt}: made again when the memory, the arena or the length moved. */
   private heap: Uint8Array | null = null;
@@ -117,6 +131,11 @@ export class PacketFeed implements CoreFeed {
     bytes.set(this.heap);
     // The page core writes no frames-in-flight byte (the page build reads none): the packet's copy carries the bound.
     if (length > MOST_IN_FLIGHT_AT) bytes[MOST_IN_FLIGHT_AT] = this.sink.mostInFlight;
+    // Nor does it know what the worker has applied: a whole packet of a page new to the worker is marked in the copy.
+    if (this.newPage && bytes[FLAGS_AT]! & PACKET_FLAGS.FULL_RESYNC) {
+      bytes[FLAGS_AT] = bytes[FLAGS_AT]! | PACKET_FLAGS.NEW_PAGE;
+      if (this.newPageSent < 0) this.newPageSent = summary.frame;
+    }
     this.packet.buffer = buffer;
     this.packet.length = length;
     return this.packet;
@@ -125,5 +144,17 @@ export class PacketFeed implements CoreFeed {
   /** The next packet brings the worker whole to the page's rows (a worker that dropped one). */
   resyncNext(): void {
     this.resync = true;
+    this.newPageSent = -1; // the packet that said so may be the one dropped: the next says it again
+  }
+
+  /** The page's module is another one from here on, whose rows are new to the worker (the file's header, "A new page"). */
+  startAgain(): void {
+    this.newPage = true;
+    this.resyncNext();
+  }
+
+  /** The worker applied frame `frame`'s packet (its answers come in the frames' order). */
+  applied(frame: number): void {
+    if (this.newPage && this.newPageSent >= 0 && frame >= this.newPageSent) this.newPage = false;
   }
 }

@@ -612,6 +612,43 @@ describe("an attach to the GPU device that never settles (task FX17, D14)", () =
     expect(error).not.toHaveBeenCalled();
   }, 120_000);
 
+  it("an attach that answers after the limit gave it up changes nothing: the core made in its place draws on (D27)", async () => {
+    const world = World.require();
+    scene();
+    let land!: (status: number) => void;
+    nextAttach(() => {
+      attaches++;
+      return new Promise((resolve) => (land = resolve));
+    });
+    const present = vi.spyOn(CoreHost.prototype, "presentAttach");
+    await withIntervals(async (advance) => {
+      const s = surface(world, "gpu");
+      let started: boolean | null = null;
+      void s.started.then((ok) => (started = ok));
+      for (let i = 0; i < 200 && attaches === 0; i++) await tick();
+      await advance(ATTACH_LIMIT_MS);
+      for (let i = 0; i < 200 && started === null; i++) await tick();
+      expect(started).toBe(true);
+      await frames(s, world, 30);
+      const before = await drawsOfAFrame(s, world);
+      expect(before.some((d) => d.pass === "colour" && d.indexed)).toBe(true);
+      const count = () => [attaches, creates.mock.calls.length, devices.length, present.mock.calls.length, said().length];
+      const counts = count();
+
+      land(0); // the first instance's own device, long after its core was given up
+      for (let i = 0; i < 20; i++) await tick();
+      await frames(s, world, 10);
+      expect(await drawsOfAFrame(s, world)).toEqual(before);
+      expect(count()).toEqual(counts);
+      expect(Graphics.deviceState).toBe("ready");
+      await advance(2 * ATTACH_LIMIT_MS); // nor does a look at either attach go on
+      await frames(s, world, 10);
+      expect(count()).toEqual(counts);
+      expect(vi.getTimerCount()).toBe(0);
+    });
+    expect(error).not.toHaveBeenCalled();
+  }, 120_000);
+
   it("ends at once when the surface is disposed, and leaves the core to the next surface", async () => {
     const world = World.require();
     scene();
@@ -663,6 +700,44 @@ describe("a device lost while the core is started on it (task FX17, D15)", () =>
     }, 120_000);
   }
 
+  /** The coming starts of a core end with `cause`, thrown as the device is lost: a fault that only coincides with a loss. */
+  function failsAsTheDeviceIsLost(cause: Error, times: number): void {
+    const make = creates.getMockImplementation()!;
+    creates.mockImplementation(async (feeds, options) => {
+      if (times-- <= 0) return make(feeds, options);
+      devices.at(-1)!.destroy();
+      await devices.at(-1)!.lost;
+      throw cause;
+    });
+  }
+
+  it("and something else thrown meanwhile: the core is started on the next device, and what was thrown is said (D26)", async () => {
+    const world = World.require();
+    scene();
+    const cause = new RangeError("the module's memory could not be made");
+    failsAsTheDeviceIsLost(cause, 1);
+    const s = await start(world, "gpu");
+    await frames(s, world, 30);
+    expect((await drawsOfAFrame(s, world)).some((d) => d.pass === "colour" && d.indexed)).toBe(true);
+    const losses = warn.mock.calls.filter((c) => String(c[0]).includes("the GPU device was lost as the render core was started on it"));
+    expect(losses).toHaveLength(1);
+    expect(String(losses[0]![0])).toContain("RangeError: the module's memory could not be made"); // before the fix: nowhere
+    expect(losses[0]).toContain(cause); // with its stack
+    expect(error).not.toHaveBeenCalled();
+  }, 120_000);
+
+  it("and something else thrown every time: the error that ends the surface says what it was (D26)", async () => {
+    const world = World.require();
+    const cause = new RangeError("the module's memory could not be made");
+    failsAsTheDeviceIsLost(cause, 10);
+    const s = surface(world, "gpu");
+    expect(await s.started).toBe(false);
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(String(error.mock.calls[0]![0])).toContain("4 times in a row");
+    expect(String(error.mock.calls[0]![0])).toContain("RangeError: the module's memory could not be made");
+    expect(error.mock.calls[0]).toContain(cause);
+  }, 120_000);
+
   it("every time: the surface stops after three in a row, says so, and reads unavailable (D17)", async () => {
     const world = World.require();
     scene();
@@ -697,6 +772,82 @@ describe("Graphics.deviceState after a surface stopped for good (task FX17, D17)
     next.dispose();
     expect(Graphics.deviceState).toBe("unavailable"); // the surface before it is the main one again
     s.dispose();
+    expect(Graphics.deviceState).toBe("ready");
+  }, 120_000);
+});
+
+describe("Graphics.deviceState with several surfaces (task FX20, D22 and D23)", () => {
+  /** `Graphics.deviceState` over the coming frames of `world` on `s`, each value once as it changes. */
+  async function statesOver(s: CoreSurface, world: World, n: number): Promise<string[]> {
+    const states: string[] = [Graphics.deviceState];
+    for (let i = 0; i < n; i++) {
+      s.sync(world);
+      s.render(world);
+      for (let t = 0; t < 2; t++) {
+        await Promise.resolve();
+        if (states.at(-1) !== Graphics.deviceState) states.push(Graphics.deviceState);
+      }
+      await tick();
+      if (states.at(-1) !== Graphics.deviceState) states.push(Graphics.deviceState);
+    }
+    return states;
+  }
+
+  it("a tile that waits for the core is passed over: the game's loss is read, the tile's is not, until the tile draws (D23)", async () => {
+    const world = World.require();
+    scene();
+    const s = await start(world, "gpu");
+    await frames(s, world, 30);
+    const waiting = surface(world, "gpu");
+    let started: boolean | null = null;
+    void waiting.started.then((ok) => (started = ok));
+    for (let i = 0; i < 20; i++) await tick();
+    expect(started).toBeNull();
+    expect(devices).toHaveLength(2);
+
+    // the device of the game that draws; its replacement is held back, so that the state can be read meanwhile
+    const adapter = await (navigator as unknown as { gpu: { requestAdapter(): Promise<{ requestDevice(): Promise<unknown> }> } }).gpu.requestAdapter();
+    const request = adapter.requestDevice;
+    let give!: () => void;
+    const held = new Promise<void>((done) => (give = done));
+    adapter.requestDevice = async () => {
+      await held;
+      return request();
+    };
+    devices[0]!.destroy();
+    expect(await statesOver(s, world, 5)).toEqual(["ready", "lost"]); // before the fix: "ready", the waiting tile's
+    give();
+    adapter.requestDevice = request;
+    expect(await statesOver(s, world, 20)).toEqual(["lost", "ready"]);
+
+    // the waiting tile's own device
+    devices[1]!.destroy();
+    expect(await statesOver(s, world, 20)).toEqual(["ready"]);
+
+    // the tile draws once the game is gone, and is the main surface then
+    s.dispose();
+    for (let i = 0; i < 200 && started === null; i++) await tick();
+    expect(started).toBe(true);
+    devices.at(-1)!.destroy();
+    expect(await statesOver(waiting, world, 20)).toEqual(["ready", "lost", "ready"]);
+    expect(error).not.toHaveBeenCalled();
+  }, 120_000);
+
+  it("a tile that gets no device is passed over beside a game that draws, and is what is read once it is alone (D22)", async () => {
+    const world = World.require();
+    scene();
+    const s = await start(world, "gpu");
+    await frames(s, world, 30);
+    vi.stubGlobal("navigator", { gpu: { requestAdapter: async () => null } });
+    const tile = surface(world, "gpu");
+    expect(await tile.started).toBe(false);
+    expect(tile.diagnostics().device).toMatchObject({ state: "unavailable" });
+    expect(Graphics.deviceState).toBe("ready"); // before the fix: "unavailable", over a game that draws
+    await frames(s, world, 5);
+    expect(Graphics.deviceState).toBe("ready");
+    s.dispose();
+    expect(Graphics.deviceState).toBe("unavailable"); // only failed surfaces are left
+    tile.dispose();
     expect(Graphics.deviceState).toBe("ready");
   }, 120_000);
 });

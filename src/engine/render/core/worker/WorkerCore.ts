@@ -236,16 +236,26 @@ export class WorkerCore {
 
   /**
    * The core attached to the owner's device before anything here listens to its losses: the attach's status, of a device
-   * still there. One lost meanwhile goes back to the owner for the next, {@link MAX_RESTARTS} times (task FX17); rejects
-   * past them, and when the owner has no more.
+   * still there. One lost meanwhile, from the moment the owner hands it over (task FX20), goes back to the owner for the
+   * next, {@link MAX_RESTARTS} times (task FX17); rejects past them, when the owner has no more, and with what the attach
+   * threw where the core died of it or the device stayed.
    */
   private async firstAttach(core: CoreHost, provider: DeviceProvider): Promise<number> {
     for (let losses = 0; losses <= MAX_RESTARTS; losses++) {
       await provider.provide();
       if (this.disposed) return STATUS_NOT_INITIALISED;
       const generation = provider.generation;
-      const status = await provider.attachCore(this.attachTo(core));
+      let status: number = STATUS_NO_DEVICE, thrown: { readonly err: unknown } | null = null;
+      try {
+        status = await provider.attachCore(this.attachTo(core));
+      } catch (err) {
+        // The owner had no device to give any more (lost as `provide` handed it over), or the attach threw on one that
+        // went under it. A dead core's throw is its death's, and one on a device that stays is final: below.
+        if (core.dead) throw err;
+        thrown = { err };
+      }
       if (status !== STATUS_OK && !this.disposed) await provider.provide(); // a device lost under a refused attach: its owner has heard by now
+      if (thrown && !this.disposed && provider.state === "ready" && provider.generation === generation) throw thrown.err;
       if (this.disposed || (provider.state === "ready" && provider.generation === generation)) return status;
     }
     throw new Error(`the GPU device was lost as the core was attached to it, ${MAX_RESTARTS + 1} times in a row`);
@@ -588,6 +598,8 @@ export class WorkerCore {
     if (!bytes || bytes.length !== wanted) this.packetViews.set(buffer, (bytes = new Uint8Array(buffer, 0, wanted)));
     r.frame = bytes.length >= PACKET_HEADER.stride ? u32At(bytes, PACKET_HEADER.fields.frame.offset) : 0;
     if (!host || this.disposed) return STATUS_NOT_INITIALISED;
+    // The page's World went before this frame (V7): said to the core with or without a device, as the page says it once.
+    if (uploads) for (let i = 0; i < uploads.length; i++) if (uploads[i]!.kind === "worldGone") host.forgetErrors();
     if (!this.attached) {
       r.dropped = true; // not applied: the page brings the tables whole once the device is ready (the file's header)
       return STATUS_NO_DEVICE;

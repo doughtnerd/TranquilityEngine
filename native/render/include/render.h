@@ -23,7 +23,7 @@ extern "C" {
 #define RENDER_FAMILY_ID 32u
 #define RENDER_FAMILY_VERSION 1u
 /** The 32-bit FNV-1a hash of every descriptor below; the core's abi_version() returns the same number. */
-#define RENDER_ABI_VERSION 0x3ea29ab8u
+#define RENDER_ABI_VERSION 0x634ed689u
 /** The header every record starts with: the opcode (uint16_t, the family id in the high byte), then the family's version (uint16_t). */
 #define RENDER_WIRE_HEADER_BYTES 4u
 #define RENDER_WIRE_HEADER_OPCODE 0u
@@ -1163,6 +1163,13 @@ typedef char render_check_scalars[(sizeof(float) == 4 && sizeof(double) == 8 && 
  * Set by the page's merge, task B17; until it lands no packet has it.
  */
 #define RENDER_PACKET_FLAGS_MERGED 0x2u
+/**
+ * Revision 12, added by task FX20. The packet is a full resync from a page half this core has taken no packet
+ * of yet (its module died and was made again): its rows are other objects than the ones this core holds at
+ * the same places, whatever their generations, so nothing of theirs is kept (`prev_world` among it). Set by
+ * the page's packet feed (`worker/packetFeed.ts`) until a packet that carried it was applied.
+ */
+#define RENDER_PACKET_FLAGS_NEW_PAGE 0x4u
 
 /**
  * Revision 6. Bits of `FrameSettings.fog_flags`: how the scene's `Fog` component (ADR 0071, 0110, 0675, 0701)
@@ -2385,7 +2392,7 @@ typedef struct RenderPacketHeader {
     uint32_t abi_version;
     /** The frame number. */
     uint32_t frame;
-    /** Bits of `packet_flags` (revision 6 named the set): `FULL_RESYNC`, `MERGED`. */
+    /** Bits of `packet_flags` (revision 6 named the set): `FULL_RESYNC`, `MERGED`, `NEW_PAGE`. */
     uint32_t flags;
     /** Sections that follow. */
     uint16_t section_count;

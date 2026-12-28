@@ -11,7 +11,9 @@ mod common;
 
 use common::*;
 use render_abi::tables::section_flags;
-use render_abi::{drawable_flags, Drawable, PacketHeader, PacketSection, WireRecord, FAMILY};
+use render_abi::{
+    drawable_flags, packet_flags, Drawable, PacketHeader, PacketSection, WireRecord, FAMILY,
+};
 use render_core::scene::handles::{generation_of, handle, index_of, LAST_GENERATION};
 use render_core::scene::packet;
 use render_core::{frame, frame_flags, scene, Capacities, Core, FrameSettings, Status};
@@ -680,6 +682,114 @@ fn a_full_resync_from_a_page_made_anew_frees_the_rows_the_worker_holds_above_the
         read_rows(&worker, DRAWABLE).0,
         read_rows(&page.core, DRAWABLE).0
     );
+}
+
+/// `packet`, a resync, as the page's feed sends it while the worker has applied none of this page module's packets
+/// (`worker/packetFeed.ts`): flagged `NEW_PAGE`.
+fn of_a_new_page(mut packet: Vec<u8>) -> Vec<u8> {
+    let mut header = PacketHeader::decode(&packet).unwrap();
+    header.flags |= packet_flags::NEW_PAGE;
+    header.encode_into(&mut packet).unwrap();
+    packet
+}
+
+#[test]
+fn a_row_of_a_new_page_has_no_previous_matrix_of_the_object_that_had_it() {
+    let (mut old_page, mut worker, old) = page_and_worker(4);
+    // the page is made again, and hands the same rows to other objects, at the same generations
+    let mut page = Host::new(0);
+    let mut new = Vec::new();
+    let bytes = page_frame(&mut page, &settings(2, frame_flags::FULL_RESYNC), |host| {
+        for i in 0..2 {
+            new.push(create(&mut host.core, 50.0 + i as f32));
+        }
+    });
+    assert_eq!(new[..], old[..2]);
+    assert!(worker_frame(&mut worker, &of_a_new_page(bytes)));
+    for (i, &handle) in new.iter().enumerate() {
+        assert_eq!(world(&mut worker, handle), matrix(50.0 + i as f32));
+        assert_eq!(
+            prev_world(&mut worker, handle),
+            matrix(50.0 + i as f32),
+            "the drawable of the page before is no part of this one's motion"
+        );
+    }
+    let live = diagnostics(&mut worker).rows_live[DRAWABLE as usize];
+    assert_eq!(live, 2, "each row is live once, and the others are gone");
+    assert_eq!(diagnostics(&mut worker).stale_writes, 0);
+
+    // the frame after is an ordinary one: a row that moves has its motion
+    let bytes = page_frame(&mut page, &settings(3, 0), |host| {
+        write_world(&mut host.core, new[0], 60.0, LOG_ROWS);
+    });
+    assert!(worker_frame(&mut worker, &bytes));
+    assert_eq!(world(&mut worker, new[0]), matrix(60.0));
+    assert_eq!(prev_world(&mut worker, new[0]), matrix(50.0));
+
+    // and a resync of the page the worker knows keeps the motion of what moved in it
+    let bytes = page_frame(&mut page, &settings(4, frame_flags::FULL_RESYNC), |host| {
+        write_world(&mut host.core, new[0], 70.0, LOG_ROWS);
+    });
+    assert!(worker_frame(&mut worker, &bytes));
+    assert_eq!(prev_world(&mut worker, new[0]), matrix(60.0));
+    // (the page that died sends nothing more)
+    let _ = &mut old_page;
+}
+
+#[test]
+fn a_row_the_worker_retired_is_a_new_pages_to_use() {
+    // a page that made and freed objects until the first row's generations ran out
+    let mut page = Host::new(0);
+    let mut worker = core();
+    for number in 1..=LAST_GENERATION as u32 * 2 {
+        let bytes = page_frame(&mut page, &settings(number, 0), |host| {
+            match host.live[0].pop() {
+                Some(handle) => scene::free(&mut host.core.scene, DRAWABLE, handle),
+                None => {
+                    let handle = create(&mut host.core, 1.0);
+                    host.live[0].push(handle);
+                }
+            }
+        });
+        assert!(worker_frame(&mut worker, &bytes));
+    }
+    assert_eq!(
+        read::<u16>(&mut worker, DRAWABLE, 1, 1),
+        LAST_GENERATION,
+        "row 1 is retired"
+    );
+
+    let mut page = Host::new(0);
+    let mut first = 0;
+    let bytes = page_frame(&mut page, &settings(5000, frame_flags::FULL_RESYNC), |host| {
+        first = create(&mut host.core, 2.0);
+    });
+    assert_eq!((index_of(first), generation_of(first)), (1, 0));
+    assert!(worker_frame(&mut worker, &of_a_new_page(bytes)));
+    assert_eq!(world(&mut worker, first), matrix(2.0));
+    assert_eq!(diagnostics(&mut worker).rows_live[DRAWABLE as usize], 1);
+    assert_eq!(diagnostics(&mut worker).stale_writes, 0);
+}
+
+#[test]
+fn a_merged_packet_of_a_new_page_still_says_so() {
+    let (_, mut worker, old) = page_and_worker(3);
+    let mut page = Host::new(0);
+    let mut new = 0;
+    let bytes = page_frame(&mut page, &settings(2, frame_flags::FULL_RESYNC), |host| {
+        new = create(&mut host.core, 50.0);
+    });
+    let older = of_a_new_page(bytes);
+    let newer = page_frame(&mut page, &settings(3, 0), |host| {
+        write_world(&mut host.core, new, 51.0, LOG_ROWS);
+    });
+    let mut merged = vec![0u8; 1 << 20];
+    let length = packet::merge(&mut page.core, &older, &newer, &mut merged) as usize;
+    assert_ne!(length, 0, "the merge failed");
+    merged.truncate(length);
+    assert_eq!(new, old[0]);
+    assert!(worker_frame(&mut worker, &merged));
+    assert_eq!(prev_world(&mut worker, new), matrix(51.0));
 }
 
 #[test]

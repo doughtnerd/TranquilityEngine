@@ -5,8 +5,17 @@
  *
  * **Which device** (point 4): a World's surface's, never a preview's or a thumbnail's (those keep their own devices and
  * are never followed here; `babylon/createEngine.ts` follows only an engine made with `worldSurface`). With several
- * World surfaces alive (the editor's scene view and the game it plays) the newest is the main one; when it goes, the one
- * before it is again. With none, the state is `"ready"`.
+ * World surfaces alive (the editor's scene view and the game it plays, a game and its tiles) **the main one is the newest
+ * that still draws** ({@link Standing}; point 4 as task FX20 amends it), because the field answers a game's question,
+ * "is what I draw on there?", and a surface that draws nothing cannot answer it for one that does:
+ * - one that draws, its device lost and being replaced included, comes before every other;
+ * - then one that is starting, then one that only waits for the page's one render core (another surface has it): each is
+ *   read where no surface draws, and passed over beside one that does, so a tile's start, wait or own lost device is
+ *   not the game's;
+ * - one that draws no more (no device to be had, a start that failed, stopped after too many failures, its device gone
+ *   for good) comes last: `"unavailable"` is read only where no other surface is followed.
+ *
+ * Among equals the newest is the main one; when it goes, the one before it is again. With none, the state is `"ready"`.
  *
  * **Its sources** (point 3). Each World surface's device is followed through a {@link FollowedDevice}, set by whoever
  * owns the device:
@@ -17,8 +26,8 @@
  *   (e)).
  *
  * **A surface that draws nothing more** though it is not disposed (its core could not be started, or died too many times
- * in a row: `core/frame/CoreSurface.ts`) reads `"unavailable"` until it is, or until a newer surface: to a game that is
- * what a device gone for good is ({@link FollowedSurface.drawsNoMore}).
+ * in a row: `core/frame/CoreSurface.ts`) is `"unavailable"` until it is: to a game that is what a device gone for good is
+ * ({@link FollowedSurface.drawsNoMore}).
  *
  * **No reason in the state** (point 5, ADR 0010): the browser's reason for a loss goes to the console and to the
  * renderer's diagnostics ({@link deviceReportOf}), with the failures counted on that device.
@@ -49,12 +58,30 @@ export interface FollowedDevice {
   release(): void;
 }
 
+/** How far a surface is a World's drawing: the main surface is the newest of the highest standing (the file's header). */
+const enum Standing {
+  /** It draws nothing more, though it is not disposed. */
+  Ended,
+  /** It waits for the page's one render core, which another surface has. */
+  Waiting,
+  /** It is being started. */
+  Starting,
+  /** It draws, or will again once its device is replaced or its renderer started again. */
+  Drawing,
+}
+
 class Followed implements FollowedDevice, DeviceReport {
   state: DeviceStateValue = "ready";
   failures = 0;
   lastLoss = "";
+  /** The standing its surface said; a device gone for good ends it whatever that was ({@link standing}). */
+  said = Standing.Drawing;
 
   constructor(readonly surface: object) {}
+
+  get standing(): Standing {
+    return this.state === "unavailable" ? Standing.Ended : this.said;
+  }
 
   set(state: DeviceStateValue): void {
     this.state = state;
@@ -73,22 +100,32 @@ class Followed implements FollowedDevice, DeviceReport {
   }
 }
 
-/** The World surfaces' devices followed now, oldest first: the last is the main surface's. */
+/** The World surfaces' devices followed now, oldest first. */
 const followed: Followed[] = [];
 
-/**
- * Starts following the device of a World surface (`surface`: the object its diagnostics are asked of by, the engine);
- * it is the main surface's from now until it is released or a newer one is followed. Its state starts `"ready"`.
- */
-export function followDevice(surface: object): FollowedDevice {
+function follow(surface: object): Followed {
   const device = new Followed(surface);
   followed.push(device);
   return device;
 }
 
-/** `Graphics.deviceState`: the main surface's device's state, `"ready"` with no surface. */
+/**
+ * Starts following the device of a World surface that draws (`surface`: the object its diagnostics are asked of by, the
+ * engine); it is the main surface's from now until it is released, gone for good, or a newer one that draws is followed.
+ * Its state starts `"ready"`.
+ */
+export function followDevice(surface: object): FollowedDevice {
+  return follow(surface);
+}
+
+/** `Graphics.deviceState`: the main surface's device's state (the file's header says which that is), `"ready"` with no surface. */
 export function mainDeviceState(): DeviceStateValue {
-  return followed.length ? followed[followed.length - 1].state : "ready";
+  let main: Followed | null = null;
+  for (let i = followed.length - 1; i >= 0; i--) {
+    const device = followed[i];
+    if (main === null || device.standing > main.standing) main = device;
+  }
+  return main === null ? "ready" : main.state;
 }
 
 /**
@@ -108,11 +145,16 @@ export interface OwnedDevice {
   onFailure(listener: (failure: { readonly kind: "error" | "lost"; readonly message: string }) => void): () => void;
 }
 
-/** A World surface whose device owner is followed ({@link followDeviceOwner}), as the surface itself ends it. */
+/** A World surface whose device owner is followed ({@link followDeviceOwner}), as the surface itself says where it stands. */
 export interface FollowedSurface {
+  /** The surface draws from now on (its start is done): it is the main one, unless a newer one draws. */
+  draws(): void;
+  /** The surface waits for the page's one render core: it is passed over while another surface draws or starts. */
+  waits(): void;
   /**
-   * The surface lives on and draws nothing more (its renderer could not be started, or was given up): the state is
-   * `"unavailable"` from now on, whatever becomes of the owner, until {@link release} or a newer surface.
+   * The surface lives on and draws nothing more (its renderer could not be started, or was given up): its state is
+   * `"unavailable"` from now on, whatever becomes of the owner, until {@link release}; it is read where no other
+   * surface is followed.
    */
   drawsNoMore(): void;
   /** The surface is gone. Needed only after {@link drawsNoMore}: otherwise the owner's disposal says it. */
@@ -122,10 +164,12 @@ export interface FollowedSurface {
 /**
  * Follows the device the render core's owner holds for `surface` (ADR 0833 point 3): the field is the owner's state, and
  * the owner's disposal (with its surface) ends it, unless the surface said that it stays and draws nothing more. The
- * owner's failures are counted as the owner counts them.
+ * owner's failures are counted as the owner counts them. `starting`: the surface does not draw yet, and says when it does
+ * ({@link FollowedSurface.draws}).
  */
-export function followDeviceOwner(surface: object, owner: OwnedDevice): FollowedSurface {
-  const device = followDevice(surface);
+export function followDeviceOwner(surface: object, owner: OwnedDevice, starting = false): FollowedSurface {
+  const device = follow(surface);
+  if (starting) device.said = Standing.Starting;
   const stop = () => {
     stopStates();
     stopFailures();
@@ -141,6 +185,12 @@ export function followDeviceOwner(surface: object, owner: OwnedDevice): Followed
   const stopStates = owner.onStateChange(apply);
   apply(owner.state);
   return {
+    draws() {
+      device.said = Standing.Drawing;
+    },
+    waits() {
+      device.said = Standing.Waiting;
+    },
     drawsNoMore() {
       stop();
       device.set("unavailable");

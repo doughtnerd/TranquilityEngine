@@ -83,7 +83,7 @@ import type { World, WorldKind } from "../../../core/World";
 import type { WarmContent } from "../../../scene/warmUp";
 import { CanvasCssSize } from "../../canvasCssSize";
 import { fitCanvas } from "../../canvasFit";
-import { deviceReportOf, followDeviceOwner } from "../../deviceState";
+import { deviceReportOf, followDeviceOwner, type FollowedSurface } from "../../deviceState";
 import { ViewportHandle, type EditorViewport } from "../../editorViewport";
 import type { SurfaceHandle } from "../../feature/surfaceHandle";
 import { Graphics } from "../../Graphics";
@@ -284,6 +284,8 @@ export class WorkerSurface implements RenderSurface {
   private readonly stand: CanvasStandIn;
   /** The worker's GPU device as `Graphics.deviceState` follows it (`workerDevice.ts`). */
   private readonly followed = new WorkerDevice();
+  /** Where this surface stands among those followed: starting, until its page half runs (`deviceState.ts`). */
+  private readonly standing: FollowedSurface;
   /** The worker's device is not ready (lost, or gone for good): nothing is built. */
   private deviceHeld = false;
   /** A new worker is being started in place of one that died or hung. */
@@ -349,7 +351,7 @@ export class WorkerSurface implements RenderSurface {
     this.fill = kind === "editor";
     this.device = options.device ?? "gpu";
     this.clock = options.clock ?? domPageClock();
-    followDeviceOwner(this, this.followed);
+    this.standing = followDeviceOwner(this, this.followed, true);
     this.pacer = new PagePacer(() => this.clock.now(), MAX_FRAMES_IN_FLIGHT);
     this.resizeObserver = new ResizeObserver(() => this.resize());
     this.resizeObserver.observe(container);
@@ -386,11 +388,12 @@ export class WorkerSurface implements RenderSurface {
         return this.fallen ? await this.fallen.started : false;
       }
       this.page = page;
+      if (page) this.standing.draws();
       return page !== null;
     } catch (err) {
       console.error("[myco] Graphics.renderCore.worker is on, and the core frame could not start in its worker for this World: it draws nothing.", err);
       this.stopWorker();
-      this.followed.set("unavailable"); // nothing will be drawn: what a game reads, until this surface is disposed
+      this.followed.set("unavailable"); // nothing will be drawn: what a game reads where no other surface is followed
       return false;
     }
   }
