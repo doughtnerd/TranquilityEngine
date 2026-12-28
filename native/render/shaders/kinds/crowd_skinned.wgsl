@@ -35,6 +35,11 @@ fn crowd_local(corner: CrowdCorner, before: bool) -> CrowdLocal {
         vec3f(dot(row0.xyz, normal), dot(row1.xyz, normal), dot(row2.xyz, normal)));
 }
 
+// The vertex before its pose: where the hashed cutout is read, so that its texels stay on a limb that moves.
+fn crowd_rest(corner: CrowdCorner) -> vec3f {
+    return crowd_baked3(crowd_vertex_at(corner));
+}
+
 fn crowd_yaw(corner: CrowdCorner, before: bool) -> f32 {
     return crowd_f32(corner.agent + select(CROWD_AGENT_HEADING, CROWD_AGENT_HEADING_BEFORE, before));
 }

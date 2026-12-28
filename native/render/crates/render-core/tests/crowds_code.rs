@@ -129,8 +129,9 @@ fn a_coded_cutout_with_no_texture_cuts_a_crowds_shadow_and_one_without_code_does
 }
 
 /// Finding K19: the kind never asked for the hashed cutout, so a hashed material's crowd was cut by the plain test.
-/// Its threshold is read at the vertex in the agent's own space in every pass, with vertex code and without, so its
-/// texels stay on an agent that walks and its shadow is cut where the agent is.
+/// Its threshold is read at the vertex before its pose (`crowd_rest`, FX24's K30), in the agent's own space, in every
+/// pass, with vertex code and without, so its texels stay on an agent that walks and on a limb that swings, and its
+/// shadow is cut where the agent is.
 #[test]
 fn a_crowds_hashed_cutout_is_hashed_in_a_view_and_in_every_shadow_in_the_agents_own_space() {
     use render_abi::tables::{surface_flags, texture_format};
@@ -150,8 +151,12 @@ fn a_crowds_hashed_cutout_is_hashed_in_a_view_and_in_every_shadow_in_the_agents_
                 assert_eq!(modules(&texts), 3, "{label}: a module a kind");
                 for text in &texts {
                     assert_eq!(text.contains("let hashed = hashed_threshold("), hashed, "{label}, {shader}");
-                    let own = if SCENE.contains(&label) { "(*in).position = local.position;" } else { "kind_hashed = vec4f(local.position, 1.0);" };
-                    assert!(!hashed || text.contains(own), "{label}, {shader}: {own}");
+                    let own = if SCENE.contains(&label) {
+                        "(*out).hashed_position = crowd_rest(crowd_at);"
+                    } else {
+                        "kind_hashed = vec4f(crowd_rest(corner), 1.0);"
+                    };
+                    assert_eq!(text.contains(own), hashed, "{label}, {shader}: {own}");
                 }
             }
         }

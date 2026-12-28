@@ -19,6 +19,11 @@ fn crowd_local(corner: CrowdCorner, before: bool) -> CrowdLocal {
     return CrowdLocal(vec3f(x, y, 0.0), vec3f(0.0, 0.0, 1.0));
 }
 
+// Where the hashed cutout is read: a card has no pose.
+fn crowd_rest(corner: CrowdCorner) -> vec3f {
+    return crowd_local(corner, false).position;
+}
+
 // The yaw to what the view looks from; straight above or below, any will do.
 fn crowd_eye_yaw(to: vec3f) -> f32 {
     if (abs(to.x) + abs(to.z) < 1e-6) {

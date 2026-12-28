@@ -2839,7 +2839,7 @@ green would point the wrong way.
 | 13 | `object_x` | `NORMAL_MAP_OBJECT_SPACE` | the normal matrix's first column (`object_frame`: the instance matrix's cofactors, up to a scale), flat; in w the draw's geometry flags as a number |
 | 14 | `object_y` | `NORMAL_MAP_OBJECT_SPACE` | its second, and in w the crossfade in place of varying 8's own location |
 | 4 | `object_z` | `NORMAL_MAP_OBJECT_SPACE` | its third, in place of `flags` (FX6: under shear, or with an axis of no scale, it does not follow from the other two; no varying more, three numbers more) |
-| 15 | `hashed_position` | `ALPHA_HASHED` | the vertex's object-space position after a kind's vertex hook, before any slot |
+| 15 | `hashed_position` | `ALPHA_HASHED` | the vertex's object-space position after a kind's vertex hook, before any slot; a kind that poses its vertex writes the one before the pose (`kind_varyings`: a crowd's `crowd_rest`) |
 
 13 to 15 are of the kinds' varyings (from 13 on): **a kind that takes 13 or 14, or writes `flags`, can have no
 object-space map, and one that takes 15 no hashed cutout.** No kind of today that does is given either.
@@ -2861,10 +2861,11 @@ with the same statements from the same varying, so they keep the same texels.
 caster's module bits (`caster.rs`, `MODULE_BITS`). Their salt is 0: a light's record holds no dither index, and a map
 kept over frames could not follow one. `CasterTables` holds the column `material_surface_flags`, read for the flag.
 **A crowd** sets both from its material as a mesh does (`kinds/crowds.rs`, K19; its cards draw with their impostor's
-material, a plain cutout). Its caster vertex hook moves the vertex to the world, so it gives the agent's own space to
-the templates' `kind_hashed` (a private `vec4f` they declare under `HASHED`, w 1 once written), which varying 15 is
-then written from: the threshold is read at the scene passes' position, and a shadow's holes stay on an agent that
-walks. A kind that writes none is hashed at the position its hook leaves (the clusters', in the world: a kind that
+material, a plain cutout). The place is the vertex **before its pose** (`crowd_rest`, FX24's K30), in the agent's own
+space, in every pass, so the texels stay on an agent that walks and on a limb that swings. The scene passes' hook
+writes varying 15 with it (`kind_varyings`). The caster vertex hook gives it to the templates' `kind_hashed` (a private
+`vec4f` they declare under `HASHED`, w 1 once written), which varying 15 is then written from. A skinned mesh is to
+keep the same rule when its skinning lands (D14): today no vertex is posed before `in.position` is read. A kind that writes none is hashed at the position its hook leaves (the clusters', in the world: a kind that
 casts and moves its vertices is to write it).
 The hybrid never defines `HASHED`, and a set that only `HASHED` reaches is outside the resolver's pinned digests.
 

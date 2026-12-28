@@ -245,6 +245,27 @@ fn a_vertex_animated_agents_vertices_are_the_bakes_between_its_frames() {
     assert_eq!(got[2].unwrap().world, [2.0, 0.0, 7.0]);
 }
 
+/// Read at the posed vertex, a limb's dither would crawl over it as it moves (FX24, K30).
+#[test]
+fn a_vertexs_hashed_cutout_is_read_at_one_place_whatever_the_agents_pose() {
+    let bake = bake();
+    for (tier, of, slot) in [(Tier::Skinned, 1, 0), (Tier::Animated, 3, 3), (Tier::Card, 4, 4)] {
+        let posed = |phases: u32, heading: f32| {
+            let mut a = agent([10.0, 0.0, 0.0], of);
+            (a.phases, a.heading) = (phases, heading);
+            pulled(tier, &frame(&[a], [0.0; 4]), &bake, slot)
+        };
+        let (one, other) = (posed(0, 0.0), posed(0x4000, 1.0));
+        let drawn = |got: &[Option<twin::Pulled>]| got.iter().flatten().copied().collect::<Vec<_>>();
+        let (one, other) = (drawn(&one), drawn(&other));
+        assert!(tier == Tier::Card || one.iter().zip(&other).any(|(a, b)| a.world != b.world), "{tier:?}: two poses");
+        for (corner, (a, b)) in one.iter().zip(&other).enumerate() {
+            assert_eq!(a.hashed, b.hashed, "{tier:?}, corner {corner}");
+        }
+        assert!(one.iter().any(|a| a.hashed != one[0].hashed), "{tier:?}: a place a vertex");
+    }
+}
+
 #[test]
 fn a_card_turns_to_what_the_view_looks_from_and_shows_the_direction_it_is_seen_from() {
     let bake = bake();
