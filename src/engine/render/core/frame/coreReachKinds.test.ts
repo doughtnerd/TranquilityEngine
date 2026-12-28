@@ -15,6 +15,7 @@ import { _reloadLightmaps } from "../../lightmaps/worldLightmaps";
 import { LODGroup } from "../../meshRenderer";
 import { STATIC_ROW, STATIC_ROW_FLAGS, staticBlockRoute, type StaticBlockCell } from "../../staticBlocks";
 import { BATCH, BATCH_FLAGS, CROWD_ARCHETYPE, CROWD_ARCHETYPE_FLAGS, MATERIAL, SURFACE_FLAGS } from "../abi";
+import { HANDLE_INDEX_MASK } from "../MeshWriter";
 import { CASTER, CoreReach, EVERY, image, material, quad, renderer, SCENE, VIEWS, waves } from "./coreReach.testSupport";
 
 /** Models of the test's own, by reference: what the import pipeline would have made. */
@@ -198,8 +199,8 @@ describe("a crowd by its tiers, in every pass that draws it, refused nothing", (
           // material's row every pass draws with other pipelines, whose ten bits are the same, and where it was not
           // there every pass draws with those it had. (`crowds_code.rs` says what the bit makes of each draw.)
           const was = Object.fromEntries(EVERY.map((pass) => [pass, r.pipelines(pass)]));
-          const hairRow = r.host.meshes.markWritten(MATERIAL, archetypes.material[row]!);
-          r.host.table(MATERIAL).surfaceFlags[hairRow]! &= ~SURFACE_FLAGS.HASHED_ALPHA;
+          // (the crowds' draws are made from the column anew each frame: no mark is needed)
+          r.host.table(MATERIAL).surfaceFlags[archetypes.material[row]! & HANDLE_INDEX_MASK]! &= ~SURFACE_FLAGS.HASHED_ALPHA;
           await r.redraw();
           const echo = (keys: readonly number[]): number[] => keys.map((key) => key & 0x3ff).sort();
           for (const pass of EVERY) {
