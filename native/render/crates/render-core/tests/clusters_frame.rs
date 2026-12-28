@@ -134,12 +134,31 @@ fn a_world_with_clusters_culls_before_the_geometry_pass_and_draws_each_bin_indir
     assert!(walk.dispatches[0].indirect.is_none());
     assert_eq!(cut.dispatches.len(), 1);
     let (cut_sizes, cut_at) = cut.dispatches[0].indirect.expect("the cut is sized by the walk");
-    assert_eq!(cut_sizes, bound(&world, walk, 8), "the sizes the walk wrote");
+    assert_eq!(cut_sizes, bound(&world, walk, 7), "the sizes the walk wrote");
     assert_eq!(cut_at, 0, "view 0's record");
     assert_eq!(bin.dispatches.len(), 2);
     assert_eq!(bin.dispatches[0].groups, [1, 1, 1], "the bins' starts");
-    let (scatter_sizes, _) = bin.dispatches[1].indirect.expect("the scatter is sized by the cut");
-    assert_eq!(scatter_sizes, bound(&world, cut, 9), "the sizes the cut wrote");
+    let (scatter_sizes, scatter_at) = bin.dispatches[1].indirect.expect("the scatter is sized by the cut");
+    assert_eq!(scatter_sizes, bound(&world, cut, 7), "what the cut counted: its sizes are in it");
+    assert_eq!(scatter_at, (COUNTED_SIZES * 4) as u64, "view 0's record, after the views' counters");
+    // the fold (the review's K1): the cut is sized from a buffer of its own, which the cut does not bind, and the
+    // scatter from the one the cut wrote, which the bins' kernel does not bind (a buffer a pass binds for writing
+    // cannot size a dispatch of that pass)
+    let binds_buffer = |pass: &ComputeRecord, buffer: BufferId| {
+        let group = pass.dispatches[0].bind_groups[0];
+        let entries = world.scene.device.inner.bind_group(group).expect("a bind group");
+        entries.iter().any(|entry| {
+            matches!(entry.resource, BindingResource::Buffer { buffer: bound, .. } if bound == buffer)
+        })
+    };
+    assert!(binds_buffer(walk, cut_sizes) && !binds_buffer(cut, cut_sizes));
+    assert!(binds_buffer(walk, scatter_sizes) && !binds_buffer(bin, scatter_sizes));
+    // the frame wrote every view's part of what is counted empty: zeros, then view 0's size of no workgroup
+    let counted = written(&writes, scatter_sizes);
+    assert_eq!(counted.len(), COUNTED_MARKS + marks_words(3), "the counters, the sizes, three groups' marks");
+    assert!(counted.iter().all(|&word| word == 0));
+    assert_eq!(written_at(&writes, scatter_sizes, scatter_at), [0, 1, 1, 0]);
+    assert_eq!(written(&writes, cut_sizes), [0, 1, 1, 0]);
     // the pipelines are the kernels' entry points
     let device = &world.scene.device.inner;
     let entry = |pass: &ComputeRecord, step: usize| {
@@ -176,12 +195,12 @@ fn a_world_with_clusters_culls_before_the_geometry_pass_and_draws_each_bin_indir
     assert_eq!(f32::from_bits(instances[INSTANCE_WORLD + 14]), clusters_frame_host::AT[2]);
     assert_ne!(instances[INSTANCE_FLAGS] & INSTANCE_OCCLUDABLE, 0);
     let shape = Model::two_levels(1);
-    // the model's record by its row, as the frame uploads it
-    let mut models = vec![0; (world.model + 1) * MODEL_WORDS];
-    models[world.model * MODEL_WORDS..].copy_from_slice(&shape.models[..MODEL_WORDS]);
-    let at_row = (world.model * MODEL_WORDS * 4) as u64;
-    let uploaded_model = written_at(&writes, bound(&world, walk, 2), at_row);
-    assert_eq!(uploaded_model, shape.models[..MODEL_WORDS]);
+    // the model's root is in its instance's record, as the store says it (no table of models is bound)
+    assert_eq!(instances[INSTANCE_ROOT], shape.models[MODEL_FIRST_NODE]);
+    assert_eq!(
+        store_of(&mut kinds).model(world.model, world.token).map(|held| held[MODEL_FIRST_NODE]),
+        Some(instances[INSTANCE_ROOT])
+    );
     // the model's nodes, groups and clusters are the store's, both pages in: what the fixture's model is with
     // every group resident
     let held = store_of(&mut kinds);
@@ -207,7 +226,6 @@ fn a_world_with_clusters_culls_before_the_geometry_pass_and_draws_each_bin_indir
     }
     let culled = twin::cull(
         &twin::Scene {
-            models: &models,
             nodes,
             groups,
             clusters,
@@ -309,8 +327,13 @@ fn the_late_phase_culls_after_the_pyramid_and_its_bins_are_drawn_in_the_geometry
     assert_eq!(bin.dispatches.len(), 2);
     let early_cut = computes(&log, CUT_LABEL)[0];
     let (scatter_sizes, _) = bin.dispatches[1].indirect.expect("the scatter is sized by the cuts");
-    assert_eq!(scatter_sizes, bound(&world, early_cut, 9));
-    assert_eq!(scatter_sizes, bound(&world, cut, 9), "both cuts raise the one record");
+    assert_eq!(scatter_sizes, bound(&world, early_cut, 7));
+    assert_eq!(scatter_sizes, bound(&world, cut, 7), "both cuts raise the one record");
+    assert_eq!(
+        bin.dispatches[1].indirect,
+        computes(&log, BIN_LABEL)[0].dispatches[1].indirect,
+        "the late scatter is sized where the early one was"
+    );
     let device = &world.scene.device.inner;
     let entry = |pass: &ComputeRecord, step: usize| {
         device
@@ -327,20 +350,20 @@ fn the_late_phase_culls_after_the_pyramid_and_its_bins_are_drawn_in_the_geometry
     // the late kernels read the frame's records, the early kernels' queues and this frame's pyramid
     let early_walk = computes(&log, WALK_LABEL)[0];
     let pyramid = computes(&log, PYRAMID_LABEL)[0];
-    for binding in 1..=8 {
+    for binding in 1..=7 {
         assert_eq!(bound(&world, walk, binding), bound(&world, early_walk, binding), "walk {binding}");
     }
-    for binding in 1..=9 {
+    for binding in 1..=7 {
         assert_eq!(bound(&world, cut, binding), bound(&world, early_cut, binding), "cut {binding}");
     }
     let texels = bound(&world, pyramid, 2);
-    assert_eq!(bound(&world, walk, 9), texels);
-    assert_eq!(bound(&world, cut, 10), texels);
+    assert_eq!(bound(&world, walk, 8), texels);
+    assert_eq!(bound(&world, cut, 8), texels);
     // the early kernels read the frame before's: a buffer the frame's pyramid is copied into whole, after
     // every pass that reads either
-    let before = bound(&world, early_walk, 9);
+    let before = bound(&world, early_walk, 8);
     assert_ne!(before, texels);
-    assert_eq!(bound(&world, early_cut, 10), before);
+    assert_eq!(bound(&world, early_cut, 8), before);
     let bytes = u64::from(pyramid_texels(640, 360)) * 4;
     let copies: Vec<_> = log.buffer_copies.iter().map(|record| record.copy).collect();
     assert_eq!(
@@ -371,10 +394,10 @@ fn the_late_phase_culls_after_the_pyramid_and_its_bins_are_drawn_in_the_geometry
     }
 
     // the late state: one buffer for both phases' kernels, written after the late kernels ran
-    let state = bound(&world, walk, 10);
-    assert_eq!(state, bound(&world, early_walk, 10));
-    assert_eq!(state, bound(&world, cut, 11));
-    assert_eq!(state, bound(&world, early_cut, 11));
+    let state = bound(&world, walk, 9);
+    assert_eq!(state, bound(&world, early_walk, 9));
+    assert_eq!(state, bound(&world, cut, 9));
+    assert_eq!(state, bound(&world, early_cut, 9));
     assert_eq!(written(&writes, state), [1, 0, 0, 0], "the three late kernels ran");
     assert_eq!(late(&kinds).frames_ran(), ran + 1);
     assert!(early(&kinds).early_tests());
@@ -603,8 +626,8 @@ fn the_records_and_pages_handed_in_are_written_where_the_kernels_and_the_draws_r
 
     // each table whole, in the buffer its kernels bind
     for (table, buffer) in [
-        (TABLE_NODES, bound(&world, walk, 3)),
-        (TABLE_GROUPS, bound(&world, walk, 4)),
+        (TABLE_NODES, bound(&world, walk, 2)),
+        (TABLE_GROUPS, bound(&world, walk, 3)),
         (TABLE_CLUSTERS, bound(&world, cut, 2)),
     ] {
         assert_eq!(written(&writes, buffer), store.words(table), "table {table}");
@@ -652,8 +675,7 @@ fn a_model_row_whose_data_is_not_the_store_s_token_is_hidden_and_counted() {
     let walk = computes(&log, WALK_LABEL)[0];
     let instances = written(&writes, bound(&world, walk, 1));
     assert_ne!(instances[INSTANCE_FLAGS] & INSTANCE_HIDDEN, 0, "the walk skips it");
-    let models = written(&writes, bound(&world, walk, 2));
-    assert!(models.iter().all(|&word| word == 0), "no model record: {models:?}");
+    assert_eq!(instances[INSTANCE_ROOT], NONE, "no model record: no root to walk from");
 
     world.data(world.token);
     let log = world.next(&mut kinds);
@@ -764,15 +786,187 @@ fn records_handed_in_before_any_instance_is_seen_wait_in_the_store_s_own_pass() 
     assert_eq!(store.pools_lost(), 0);
     let groups = le(store.words(TABLE_GROUPS));
     let (held, _) = holder(&writes, &groups).expect("the groups were written");
-    assert_eq!(bound(&world, computes(&log, WALK_LABEL)[0], 4), held);
+    assert_eq!(bound(&world, computes(&log, WALK_LABEL)[0], 3), held);
     assert!(binds(&world, indirect(&log, GEOMETRY)[0], pool));
 }
 
-/// The readbacks of `buffer` asked for in `log`.
-fn readbacks(log: &DrawLog, buffer: BufferId) -> Vec<render_null::ReadbackRecord> {
+#[test]
+fn a_bin_s_draws_are_given_its_material_s_geometry_flags_a_word_a_bin_in_both_phases() {
+    use render_abi::Material;
+    let mut kinds = BuiltIn::default();
+    let mut world = World::new(&mut kinds);
+    world.warm(&mut kinds);
+    let flags_of = |world: &mut World, kinds: &mut BuiltIn| -> (BufferId, Vec<u32>, DrawLog) {
+        let log = world.next(kinds);
+        let writes = world.scene.device.take_writes();
+        // the draw list: the bins' kernel writes it, and its header's second plane is the frame's
+        let list = bound(world, computes(&log, BIN_LABEL)[0], 7);
+        let early = written_at(&writes, list, u64::from(LIST_FLAGS) * 4);
+        let late = written_at(&writes, list, u64::from(LIST_FLAGS + 1) * 4);
+        (list, [early, late].concat(), log)
+    };
+    // one view of one bin: the frame's bin 0 is its early bin, bin 1 its late one; the fixture's material has no
+    // geometry flag
+    let (list, flags, log) = flags_of(&mut world, &mut kinds);
+    assert_eq!(flags, [0, 0]);
+    // the bins' draws read the list the flags are in, in the geometry pass and in the colour pass
+    for label in [GEOMETRY, COLOUR] {
+        for draw in indirect(&log, label) {
+            assert!(binds(&world, draw, list), "{label}");
+        }
+    }
+
+    // the material receives decals and is a planar receiver (`Material.geometry_flags`' bits 0 and 1, what a mesh
+    // draw's instance carries in `tags.x`): the word of each of its bins says so from the next frame
+    let material = gbuffer_host::common::row(world.scene.made.material_handle);
+    let log_rows = world.scene.host.capacities.log_rows;
+    world.begin();
+    gbuffer_host::common::write(
+        &mut world.scene.host.core,
+        Material::DESC.id,
+        Material::geometry_flags.index(),
+        material,
+        3u8,
+        gbuffer_host::common::all_groups(),
+        log_rows,
+    );
+    assert_eq!(world.end(&mut kinds), render_core::Status::Ok);
+    let (_, flags, _) = flags_of(&mut world, &mut kinds);
+    assert_eq!(flags, [3, 3], "the early bin's and the late bin's");
+}
+
+/// Found by FX12 while reproducing K11: no host sets `drawable_flags::MIRRORED` (the declaration says so: the core
+/// derives it from the matrix), and the cluster plan read that bit, so an instance whose matrix mirrors was binned and
+/// drawn as one that does not: its front faces culled. Whether an instance mirrors is its matrix's to say, as for a
+/// mesh's range (`passes/cascades.rs`' `mirrors`).
+#[test]
+fn an_instance_whose_matrix_mirrors_is_binned_and_drawn_mirrored_whatever_its_flags_say() {
+    use render_abi::Drawable;
+    let mut kinds = BuiltIn::default();
+    let mut world = World::new(&mut kinds);
+    world.warm(&mut kinds);
+    let look = |world: &mut World, kinds: &mut BuiltIn| {
+        let log = world.next(kinds);
+        let writes = world.scene.device.take_writes();
+        let instances = written(&writes, bound(world, computes(&log, WALK_LABEL)[0], 1));
+        let mirrored = instances[INSTANCE_FLAGS] & INSTANCE_MIRRORED != 0;
+        let bins: Vec<bool> = early(kinds).plan().bins().iter().map(|bin| bin.mirrored).collect();
+        let pipelines: Vec<_> = indirect(&log, GEOMETRY).iter().map(|draw| draw.pipeline).collect();
+        (mirrored, bins, pipelines)
+    };
+    let (mirrored, bins, plain) = look(&mut world, &mut kinds);
+    assert!(!mirrored);
+    assert_eq!(bins, [false]);
+    assert_eq!(plain.len(), 2, "the early bin's draw and the late bin's");
+
+    // the instance's X axis turned round: a negative determinant, and no flag written
+    let mut matrix = [0.0f32; 16];
+    (matrix[0], matrix[5], matrix[10], matrix[15]) = (-1.0, 1.0, 1.0, 1.0);
+    matrix[12..15].copy_from_slice(&clusters_frame_host::AT);
+    let log_rows = world.scene.host.capacities.log_rows;
+    world.begin();
+    gbuffer_host::common::write(
+        &mut world.scene.host.core,
+        Drawable::DESC.id,
+        Drawable::world.index(),
+        world.drawable,
+        matrix,
+        gbuffer_host::common::group("TRANSFORM"),
+        log_rows,
+    );
+    assert_eq!(world.end(&mut kinds), render_core::Status::Ok);
+    // (the frames a new pipeline takes on the null device)
+    world.warm(&mut kinds);
+    let (mirrored, bins, drawn) = look(&mut world, &mut kinds);
+    assert!(mirrored, "the instance's record says it mirrors");
+    assert_eq!(bins, [true], "its bin is the mirrored one of its material");
+    assert_eq!(drawn.len(), 2);
+    assert!(drawn.iter().all(|pipeline| !plain.contains(pipeline)), "drawn with the other winding's pipeline");
+}
+
+#[test]
+fn a_view_s_error_threshold_is_the_one_the_host_set_from_the_frame_it_is_set() {
+    let mut kinds = BuiltIn::default();
+    let mut world = World::new(&mut kinds);
+    world.warm(&mut kinds);
+    // the threshold of the view's two blocks: the walk's uniform (early) and the late walk's
+    let thresholds = |world: &mut World, kinds: &mut BuiltIn| -> [f32; 2] {
+        let log = world.next(kinds);
+        let writes = world.scene.device.take_writes();
+        [WALK_LABEL, LATE_WALK_LABEL].map(|label| {
+            let views = bound(world, computes(&log, label)[0], 0);
+            f32::from_bits(written(&writes, views)[VIEW_PIXEL_ERROR])
+        })
+    };
+    // a host that said nothing: an error under a pixel is not seen
+    assert_eq!(thresholds(&mut world, &mut kinds), [plan::PIXEL_ERROR; 2]);
+    assert_eq!(plan::PIXEL_ERROR, 1.0);
+    // the Low tier's 2 pixels over a LOD bias of 0.5: 4 pixels, in the next frame's blocks, both phases
+    assert_eq!(render_core::clusters::set_pixel_error_of(&mut kinds, 4.0), 4.0);
+    assert_eq!(thresholds(&mut world, &mut kinds), [4.0; 2]);
+    // a finer threshold than a pixel is kept as given (the kernels compare, they do not round)
+    assert_eq!(render_core::clusters::set_pixel_error_of(&mut kinds, 0.25), 0.25);
+    assert_eq!(thresholds(&mut world, &mut kinds), [0.25; 2]);
+    // what is not a threshold changes nothing and answers the one in effect; one outside the bounds is brought in
+    for not in [0.0, -1.0, f32::NAN, f32::INFINITY] {
+        assert_eq!(render_core::clusters::set_pixel_error_of(&mut kinds, not), 0.25);
+    }
+    assert_eq!(
+        render_core::clusters::set_pixel_error_of(&mut kinds, 1.0e-6),
+        plan::PIXEL_ERROR_LEAST
+    );
+    assert_eq!(
+        render_core::clusters::set_pixel_error_of(&mut kinds, 1.0e6),
+        plan::PIXEL_ERROR_MOST
+    );
+    assert_eq!(thresholds(&mut world, &mut kinds), [plan::PIXEL_ERROR_MOST; 2]);
+}
+
+#[test]
+fn a_bin_of_a_hashed_cutout_is_drawn_hashed_as_a_mesh_of_the_material_is() {
+    use render_abi::tables::{material_surface, surface_flags};
+    use render_abi::Material;
+    let mut kinds = BuiltIn::default();
+    let mut world = World::new(&mut kinds);
+    world.warm(&mut kinds);
+    let hashed = |world: &World, log: &DrawLog| -> Vec<bool> {
+        let bins = indirect(log, GEOMETRY);
+        assert!(!bins.is_empty());
+        bins.iter()
+            .map(|draw| world.scene.device.module_text(draw.pipeline).contains("out.hashed_position = in.position;"))
+            .collect()
+    };
+    let log = world.next(&mut kinds);
+    assert!(hashed(&world, &log).iter().all(|&is| !is), "an opaque material's bin");
+    // the material becomes a cutout tested against a hashed threshold (`surface_flags::HASHED_ALPHA`)
+    let material = world.scene.made.material_handle;
+    let row = gbuffer_host::common::row(material);
+    let log_rows = world.scene.host.capacities.log_rows;
+    world.begin();
+    gbuffer_host::common::write(
+        &mut world.scene.host.core,
+        Material::DESC.id,
+        Material::surface.index(),
+        row,
+        material_surface::CUTOUT,
+        gbuffer_host::common::all_groups(),
+        log_rows,
+    );
+    world.scene.host.material_surface_flags(material, surface_flags::CORE_COMPOSES | surface_flags::HASHED_ALPHA);
+    assert_eq!(world.end(&mut kinds), render_core::Status::Ok);
+    for _ in 0..clusters_frame_host::WARM {
+        world.frame(&mut kinds);
+    }
+    let log = world.next(&mut kinds);
+    assert!(hashed(&world, &log).iter().all(|&is| is), "the bin's module has no hashed threshold");
+    assert_eq!(world.scene.host.core.frame.pipeline.skipped_draws, 0);
+}
+
+/// The readbacks of `buffer` from byte `at` asked for in `log`.
+fn readbacks(log: &DrawLog, buffer: BufferId, at: u64) -> Vec<render_null::ReadbackRecord> {
     log.readbacks
         .iter()
-        .filter(|asked| asked.desc.source == buffer)
+        .filter(|asked| asked.desc.source == buffer && asked.desc.offset == at)
         .copied()
         .collect()
 }
@@ -784,13 +978,21 @@ fn the_marks_are_read_back_after_the_frame_s_last_cut_and_reach_the_store() {
     world.warm(&mut kinds);
     let log = world.next(&mut kinds);
 
-    // the buffer both cuts mark in, read back whole (three groups: a word of each mark) once the late cut is in
+    // the buffer both cuts mark in: its marks read back whole (three groups: a word of each mark) once the late
+    // cut is in, from where they start in what the cuts count
     let (early_cut, late_cut) = (computes(&log, CUT_LABEL)[0], computes(&log, LATE_CUT_LABEL)[0]);
-    let marks = bound(&world, early_cut, 8);
-    assert_eq!(bound(&world, late_cut, 8), marks);
-    let asked = readbacks(&log, marks);
+    let marks = bound(&world, early_cut, 7);
+    assert_eq!(bound(&world, late_cut, 7), marks);
+    let marks_at = (COUNTED_MARKS * 4) as u64;
+    let asked = readbacks(&log, marks, marks_at);
     assert_eq!(asked.len(), 1, "one request a frame");
-    assert_eq!((asked[0].desc.offset, asked[0].desc.size), (0, 8));
+    assert_eq!((asked[0].desc.offset, asked[0].desc.size), (marks_at, 8));
+    // the counters are the same buffer's first words, read back after each phase's cut
+    let counters = readbacks(&log, marks, 0);
+    assert!(!counters.is_empty() && counters.len() <= 2, "{counters:?}");
+    assert!(counters
+        .iter()
+        .all(|asked| asked.desc.size == (plan::VIEWS_MOST * COUNTERS_WORDS * 4) as u64));
     let late_cut_at = log
         .computes
         .iter()
@@ -801,7 +1003,7 @@ fn the_marks_are_read_back_after_the_frame_s_last_cut_and_reach_the_store() {
     let frame = asked[0].desc.frame;
 
     // the frame after asks for its own; the answers come while two at most are on their way, and none is refused
-    let next = readbacks(&world.next(&mut kinds), marks);
+    let next = readbacks(&world.next(&mut kinds), marks, marks_at);
     assert_eq!(next.len(), 1);
     assert_eq!(next[0].desc.frame, frame + 1);
     for _ in 0..4 {

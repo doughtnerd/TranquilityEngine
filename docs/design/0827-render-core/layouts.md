@@ -1816,6 +1816,7 @@ Each set's bits, by bit number; `Value` is the mask (`1 << bit`). A set's width 
 | `cluster_records` | A1 |
 | `cluster_page` | A1 |
 | `cluster_pool_limit` | A0 |
+| `cluster_pixel_error` | A0 |
 | `cluster_state` | A0 |
 | `cluster_refusals` | A0 |
 | `shader_register` | A1 |
@@ -2917,7 +2918,7 @@ buffer in the rows from the frame after it gave it.
 ### The clusters' records
 
 Task D8b″ (no revision: the cluster model row's `data`, reserved by revision 11, is enough). A cluster model's
-node, group and cluster records and its pages' bytes cross by five exports (`render-wasm/src/exports/clusters.rs`)
+node, group and cluster records and its pages' bytes cross by the cluster exports (`render-wasm/src/exports/clusters.rs`; six with FX12's `cluster_pixel_error`)
 into the store of the engine's cluster kinds (`render-core/src/clusters/store.rs`); the host's caller is
 `src/engine/render/core/frame/clusterRows.ts`, which packs the block with `frame/clusterRecords.ts`.
 
@@ -2926,6 +2927,7 @@ into the store of the engine's cluster kinds (`render-core/src/clusters/store.rs
 | `cluster_records(model, ptr, len)` | the model row's handle and the block below; `len` 0 forgets the model's records and pages | the token for the row's `data`, never 0; 0 refused |
 | `cluster_page(model, page, ptr, len)` | the page's index in the model and its bytes as the model pipeline built them (version 2, quantised); `len` 0 takes the page out | 1 in (or taken out); 0 refused (or not in) |
 | `cluster_pool_limit(bytes)` | the size the pool never grows past (the device's largest storage binding, or a budget); 0 asks | the limit in effect, between 1 MiB and 2 GiB, a multiple of 4 |
+| `cluster_pixel_error(pixels)` (an `f32`) | the error in pixels under which a cluster view draws a cluster and does not refine it; 0, a negative or a value that is not finite asks | the threshold in effect (an `f32`), between 1/64 and 64; 1 until one is set |
 | `cluster_state(out_ptr, out_len)` | room for the words below | the first word |
 | `cluster_refusals(out_ptr, out_len)` | room for the last refusal's words (their byte length as a `u32`, then UTF-8) | how many calls the store refused |
 
@@ -2947,10 +2949,24 @@ group, cluster or page the model has not, is refused.
 **The token** is the row's `data`. An instance whose model row's `data` is not the store's token for that row is
 not walked (hidden in its record, counted): a row whose records are not in, or a row freed and made again.
 
-**`cluster_state`'s words** (nine): pools lost (below), pages in the pool, models whose records are in, the pool's
+**`cluster_state`'s words** (eleven): pools lost (below), pages in the pool, models whose records are in, the pool's
 bytes, the bytes its pages take, a number that steps whenever records or a page come in or leave; then the frame
 of the latest marks read back (0: none yet), the pages those marks drew and the pages they wanted (Streaming,
-below). A caller with room for fewer words gets the first ones.
+below); then (FX12) the pool's limit in effect, in bytes, and the store's last refusal as its `Refusal` plus 1 (0:
+none yet; 7, `PoolFull`: the pool has no room until a page leaves; 8, `StagingFull`: handed again after the next
+frame). A caller with room for fewer words gets the first ones.
+
+**The pool's limit is the device's** (FX12, K3). The host sets it when the core is given a device, and each device
+after: the smaller of the device's `maxStorageBufferBindingSize` and `maxBufferSize` (the pool is one buffer, bound
+whole), at most 2 GiB; a device that names neither (the null device) has WebGPU's default binding size, 128 MiB,
+which is also the store's own until the host says. The host keeps the pages it hands within the smaller of the
+quality tier's `clusterMemory` and this limit, and says once when the tier's is the larger. A page refused
+`PoolFull` (fragmentation, or roots past the limit) is not handed again until a page has left; for a page a view
+wanted, or a root, the host takes out pages that may go until it fits.
+
+**The views' threshold is the tier's** (FX12, K4): the quality tier's `clusterPixelError` over its `lodBias` (as
+the TypeScript renderer's views: `babylon/clusterDraws.ts`), which the host hands through `cluster_pixel_error`
+when it changes; the frame's view blocks (`VIEW_PIXEL_ERROR`, both phases) carry it from the next core frame.
 
 **Where the bytes are.** The records are three buffers the graph keeps from frame to frame (`clusters.nodes`,
 `clusters.groups`, `clusters.records`), written by the pass `clustersStore`, which the frame declares whenever the
@@ -2969,7 +2985,7 @@ buffer is not the one it last wrote takes every page out whose bytes do not wait
 written whole to a buffer they were not last written to.
 
 **A core frame drawn in a worker** takes no cluster records or pages until task W12b carries them in the frame's
-packet: the page-side module has none of the five exports, the host's port says so by name, and a cluster mesh
+packet: the page-side module has none of these exports, the host's port says so by name, and a cluster mesh
 draws as a plain mesh.
 
 **The two phases** (task D8b″; the kinds `clusters_early.rs` and `clusters_late.rs`). A view is culled twice a
@@ -2987,8 +3003,14 @@ uncovered.
 | the colour pass | `colour` | both phases' bins, depth `Equal` |
 
 - A view's late bins follow every view's early bins: with `v` cluster views of `b` bins, view `s`'s late bin `i`
-  is the frame's bin `(v + s) × b + i`. A frame has `LIST_HEADER_WORDS / (2 × 16)` = 4 096 bins a phase a view at
-  most (`LIST_HEADER_WORDS` is 131 072); a surface past that is left out and counted.
+  is the frame's bin `(v + s) × b + i`. A frame has `LIST_BINS_MOST / (2 × 16)` = 4 096 bins a phase a view at
+  most (`LIST_BINS_MOST` is 131 072); a surface past that is left out and counted.
+- **The draw list's header** (`clusters.list`, `LIST_HEADER_WORDS` = 262 144 words before the slots) is two planes of
+  `LIST_BINS_MOST` words, a word a bin of the frame in each. From word 0: the bin's first slot, which the bins'
+  kernel writes. From word `LIST_FLAGS` (131 072): the bin's material's `Material.geometry_flags` (0 for the default
+  material), which the frame's upload writes for every view's bins of both phases (fix round 2, K5). A bin's draw
+  gives that word as the template's `flags` varying, where a mesh's draw gives its instance's `tags.x` (receives
+  decals, planar receiver): a cluster instance has surfaces of several materials, so the word is the bin's.
 - A view's block has `VIEW_PYRAMID_TOP` at word 105: the pyramid's coarsest texel for the view. A cull tests
   only when that texel is not 0 (a pyramid never written is zeros, and depth 0 would hide everything).
 - An early cull tests only when the frame before declared a cull with the same pyramid places, and its kernels
@@ -2997,12 +3019,61 @@ uncovered.
 - `clusters.pyramidBefore` is a copy because the graph refuses a pass that names a resource before the pass that
   makes it; it costs a buffer copy of the pyramid's bytes (`w × h × 4 / 3` a view) a frame and as much memory.
 
+**What a kernel binds** (fix round 2, K1). WebGPU guarantees eight storage buffers a shader stage, and a device made
+with its adapter's limits may have more, so a kernel that binds nine runs on one machine and is refused whole on
+another. No clusters kernel binds more than eight, and `PassSpec::check` refuses any spec that does
+(`Refusal::Storage`, naming the pass and both counts; `STAGE_STORAGE_MOST`).
+
+| Kernel (both phases) | Storage buffers | Sized by |
+|---|---|---|
+| the walk | instances, nodes, groups, queues, items, `clusters.counted`, `clusters.cutSizes`, the pyramid: 8 | the instances (early); the late queues' rooms (late) |
+| the cut | instances, cluster records, bin map, queues, items, bins, `clusters.counted`, the pyramid: 8 | `clusters.cutSizes` (early); the late queue's room (late) |
+| the bins | instances, cluster records, bin map, queues, items, bins, the draw list, the arguments: 8 | `clusters.counted`, at `COUNTED_SIZES` |
+
+- **`clusters.counted`** is what the kernels count, three arrays of atomic words in one buffer: the views' counters
+  (16 views × `COUNTERS_WORDS`, from word 0; read back), the scatter's dispatch sizes (16 × 4 words, from word
+  `COUNTED_SIZES`), and the streaming marks (from word `COUNTED_MARKS`; read back). The frame's upload clears all of
+  it and writes each view's size as `[0, 1, 1, 0]`. They share a buffer because the cuts alone write the last two and
+  no kernel that binds it is sized by it: the bins' kernel reads its scatter's size from it and binds none of it.
+- **`clusters.cutSizes`** stays a buffer of its own: the cut binds `clusters.counted` for writing, and a buffer a pass
+  binds for writing cannot size a dispatch of the same pass.
+- **No table of models.** An instance's record holds its model's first node (word 47, `INSTANCE_ROOT`; `0xffffffff`
+  when the store has not the model), which the frame's upload reads from the store: it is all a kernel read of a
+  model's record.
+- The view and the late state are uniform blocks, which count against another limit (12 a stage).
+
+**What a view's culls have room for, and what is said past it** (fix round 2, K9). A view's queues and a walk's
+stack are fixed rooms; what does not fit is not drawn in its frame (the frame after tests it again: a hole of one
+frame where a wall just left), is counted in the view's counters by cause and phase (16 words a view since this
+round), and is put on the error ring by name with the count over the frame's views: severity "pass", code
+`MemoryRefused`, `text_id` `0x636c0000` plus the counter's word, `arg` the count (`clusters/drops.rs`, whose
+`text_of` gives each line). A cause is said when it begins and again when its count has doubled; a frame without
+it ends the episode.
+
+| Counter word | Phase | What had no room | Room |
+|---|---|---|---|
+| 4 | early | nodes on a walk's stack | 64 a thread (`WALK_STACK`) |
+| 5 | early | clusters the walk reaches | 262 144 a view |
+| 6 | early | clusters to draw | 131 072 a view, both phases together |
+| 7 | early | instances kept back whole for the late phase | 4 096 a view |
+| 8 | early | nodes kept back | 16 384 a view |
+| 9 | early | clusters kept back | 65 536 a view |
+| 10 | late | nodes on a walk's stack | 64 a thread |
+| 11 | late | clusters the late walk uncovers (the same queue as word 9's) | 65 536 a view |
+| 12 | late | clusters to draw | 131 072 a view, both phases together |
+
+The early kind says words 4 to 9 from the early cut's answer and the late kind 10 to 12 from the late cut's.
+Words 0 to 3 are the instances walked, the clusters drawn, their triangles and the clusters tested; 13 to 15 are
+free.
+
 **Streaming** (task D8b″). The cuts of a frame, early and late, of every view, mark two bits a group of the scene
-in `clusters.marks`: a group a cluster was **drawn** from, and the finer group a drawn cluster stands for when that
-group's page is not in (**wanted**). The frame's upload clears the marks.
+in the marks of `clusters.counted` (from its word `COUNTED_MARKS`): a group a cluster was **drawn** from, and the
+finer group a drawn cluster stands for when that group's page is not in (**wanted**). The frame's upload clears the
+marks.
 
 - **The readback.** The pass `clustersMarks` (a copy pass of the early kind, before the tonemap module, so after
-  the frame's last cut) asks for the marks' bytes (`marks_words(groups) × 4`) on the readback channel of the cut's
+  the frame's last cut) asks for the marks' bytes (`marks_words(groups) × 4`, from byte `COUNTED_MARKS × 4` of
+  `clusters.counted`) on the readback channel of the cut's
   kernel with index 15. At most two requests are in flight; a frame that finds two unanswered asks for none. A
   device with no slot left refuses the request, which is counted and asked again the next frame.
 - **The answer** comes a frame or more later. An answer asked for under another layout of the store's records
@@ -3017,6 +3088,9 @@ group's page is not in (**wanted**). The frame's upload clears the marks.
   `ClusterMesh.pageSource` at once. Over the budget it takes out the resident page drawn longest ago that is no
   root, that no resident page depends on, that the latest marks did not draw, and that has been in more than eight
   frames (the answer's delay); when there is none, a wanted page is not handed and a warning says so once a budget.
+  "None may go" is remembered until a page moves, the marks step or a page's eight frames end, so a frame over its
+  budget with nothing to take out reads no page row. The budget in effect is the smaller of the tier's and the
+  pool's limit (above).
 - The null device runs no kernel: its marks are zeros, read back and answered all the same.
 - In a worker the page-side module has no `cluster_state`: nothing is streamed (W12b).
 
@@ -3109,6 +3183,14 @@ meaning.
   that reads the matrix itself (a graph's world-space nodes in the vertex stage: `coreWgsl.ts`, `mycoWorldMatrix`)
   reads `kind_world()` under `KIND_WORLD`, which the composer defines with the statements and the kind's chunks
   declare; a plugin's text that reads `instances[vertex.instance]` gets the bound instance's, not the agent's.
+- **The clusters are such too** (fix round 2, K-b; `kinds/clusters_early.rs`' hooks, `clusters_slots.wgsl`): the code
+  sees the pulled vertex in the cluster's own space, then the world position, the normal and the previous position
+  by the cluster's own instance's matrix (not the bound instance's, which is not the cluster's), and the cluster's
+  place and normal are the last statement of the slots in the two casters as in the scene passes. **What draws
+  today:** the scene passes' bins. No shadow pass draws a bin until task D8b4 (R133); a clustered instance casts by
+  its plain mesh, whose caster is the mesh kind's and takes its position from the code, so a displacement still
+  moves that shadow and not the surface (`tests/clusters_code.rs` pins it for D8b4 to turn round). `kind_world()`
+  is the cluster's instance's matrix (`clusters_slots.wgsl`), so a graph's world-space nodes read it as on a crowd.
 - **A coded cutout on a crowd** follows "The casters of a material with code of its own" above, but for `ATTRIBUTES`:
   what it declares is the vertex slots', and a crowd's UV set comes from its bake.
 - **`SurfaceCtx.albedo` in the casters** is `vec3f(1)` before the first surface slot, as on a mesh with no vertex
@@ -3166,7 +3248,7 @@ casters' pass, a shadow view's still draw or its movers' draw):
 | Pass ranges (table 10), batching's part | `ranges` | yes: one range a batch a pass | the batch is left out whole; said `RANGES` |
 | Instance streams (table 13), batching's part | `instances` | yes: drawables plus rows that can crossfade, a pass | the instances are left out; said `INSTANCES` |
 | The casters stage's ranges and instances, after batching's in the same tables | `ranges`, `instances` | yes: a list a view and the casters' list | cut short, the layer drawn again; said once by the casters stage (`BadArgument`, text 0) |
-| The cameras' draw list, its material groups, the geometry and colour passes' slots (`passes/scene.rs`) | `2 × (ranges + submeshes)` records | yes for ranges, by `ranges` counted a submesh; the submesh rows' share is slack. Not for a crowd's bins, which no feed counts yet | the draws are left out; said `VIEW_DRAWS` |
+| The cameras' draw list, its material groups, the geometry and colour passes' slots (`passes/scene.rs`) | `2 × (ranges + submeshes)` records | yes for ranges, by `ranges` counted a submesh; the submesh rows' share is slack. Yes for a cluster view's bins (FX12, K11: `frame/clusterRows.ts` counts into `ranges`, for each camera up to 16, a row for each surface of the material runs a row may draw by clusters with and a second for its mirrored bin, 4,096 at most: a bin is drawn once a phase, two records). Not for a crowd's bins, which no feed counts yet | the draws are left out; said `VIEW_DRAWS` |
 | The cameras' instance records (`passes/scene.rs`) | `instances` | yes while the materials a batch draws with carry one value of the geometry flags (a record holds the flags, so a range packs once a value) | the records are left out; said `VIEW_INSTANCES` |
 | The cascades' draw list and slots (`passes/shadows.rs`), one for every cascade row | `2 × (ranges + submeshes)` records | yes for ranges, as above | the row's layer is not kept and is drawn again; not said |
 | The local lights' draw list and slots (`passes/local_shadows.rs`) | `2 × (ranges + submeshes)` records | yes for ranges, as above | as the cascades' |
@@ -3174,7 +3256,7 @@ casters' pass, a shadow view's still draw or its movers' draw):
 | A device pass's commands (4,096) | fixed | not a bound on draws | the commands so far are one device pass, and the next loads what it drew |
 | The motion feed (`casters`) | `casters` boxes | yes: two an instance of the casters' list | an overflow: every cascade is drawn again |
 | A crowd's bins, agents, joints (`crowds/plan.rs`) | fixed (1,024 bins a frame) | fixed limits | left out; said by the crowd kind (`BadArgument`, text 1 to 6) |
-| A cluster frame's views, instances, bins and late queues (`clusters/plan.rs`) | fixed (16 views, 65,536 instances, 4,096 bins, 4,096 late instances) | fixed limits | left out and counted in the kind's plan; not said (the register's K9) |
+| A cluster frame's views, instances, bins and late queues (`clusters/plan.rs`) | fixed (16 views, 65,536 instances, 4,096 bins, 4,096 late instances) | fixed limits | left out and counted in the kind's plan; said by the cluster kind, once a cause (FX12, K9: `MemoryRefused`, text `0x636c0000` plus the cause's word, the count in `arg`; `clusters/drops.rs`) |
 | The error ring | 16 KiB (1,024 records) | the host reads and acknowledges it every frame | never overwritten: a new error is counted in `errors_lost` |
 | The results ring | 64 KiB | as the error ring | the oldest records make room, counted in `results_lost` |
 

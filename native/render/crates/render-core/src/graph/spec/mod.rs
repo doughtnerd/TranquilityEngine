@@ -49,6 +49,10 @@
 //!   the largest value the specification lets a device state for either, so a stride that is a multiple of it is
 //!   valid on every device. The number is the device seam's (`render_device::DYNAMIC_OFFSET_ALIGNMENT`, beside
 //!   `DISPATCH_GROUPS_MOST`: `render_device::Caps` holds neither limit), and the null device checks offsets by it.
+//! - **more storage buffers than every device has is refused when declared** ([`Refusal::Storage`], naming the pass
+//!   and both counts): WebGPU guarantees [`STAGE_STORAGE_MOST`] a shader stage, a device made with its adapter's
+//!   limits may have more, and a layout past a device's limit is refused whole, so the kernels would run on one
+//!   machine and never on another.
 //! - **a buffer too small for what the frame binds of it is refused for that frame** ([`Refusal::Short`],
 //!   [`Stats::buffers_short`]): repetition `n` reads `n × stride + size` bytes. The work does not run (all or
 //!   nothing, as with its pipelines). A buffer the kind gives ([`Source::Given`]) is checked like a graph buffer, by
@@ -90,6 +94,11 @@ pub const ROWS: usize = 4;
 /// `minUniformBufferOffsetAlignment` and `minStorageBufferOffsetAlignment`, the largest a device may state; [the
 /// module's notes](self)). The recording device refuses an offset by the same number.
 pub use render_device::DYNAMIC_OFFSET_ALIGNMENT;
+/// The storage buffers a spec binds at most: WebGPU's default `maxStorageBuffersPerShaderStage`, which is also the
+/// least a device may have, so a spec inside it runs on every adapter. A spec's bindings are all one stage's (the
+/// compute stage, or the fragment stage of a full-screen spec), and a buffer bound at two bindings counts twice, as
+/// a GPU counts it. `passes::kinds::data::STAGE_STORAGE` is this number for the draws' stages.
+pub const STAGE_STORAGE_MOST: usize = 8;
 
 /// Why a spec does not run: when declared ([`PassSpec::check`]) or in a frame ([`SpecRun::refusal`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -102,6 +111,13 @@ pub enum Refusal {
         pass: &'static str,
         binding: u32,
         alignment: u64,
+    },
+    /// Pass `pass` binds `bindings` storage buffers in its stage, more than `most` ([`STAGE_STORAGE_MOST`]): a
+    /// device at WebGPU's floor would refuse its layout, and its kernels would never run.
+    Storage {
+        pass: &'static str,
+        bindings: usize,
+        most: usize,
     },
     /// This frame, the buffer bound at binding `binding` of pass `pass` holds `size` bytes and its last repetition
     /// reads to byte `needed`.
@@ -369,17 +385,40 @@ impl<'a> PassSpec<'a> {
     }
 
     /// Whether the spec is one the runner can run: its counts inside the limits, its bindings in binding order, its
-    /// steps of its work, its targets a full-screen spec's, its strides multiples of [`DYNAMIC_OFFSET_ALIGNMENT`]. A
+    /// steps of its work, its targets a full-screen spec's, its storage buffers [`STAGE_STORAGE_MOST`] at most, its
+    /// strides multiples of [`DYNAMIC_OFFSET_ALIGNMENT`]. A
     /// spec that is not declares nothing and its `setup` answers `BadArgument` ([`Self::check`] says why).
     pub fn is_valid(&self) -> bool {
         self.check().is_ok()
     }
 
-    /// [`Self::is_valid`], with the reason when it is not: [`Refusal::Unaligned`] for the first binding whose stride
-    /// a GPU would refuse ([the module's notes](self)), [`Refusal::Invalid`] for any other rule.
+    /// The storage buffers the spec's stage binds: what a GPU counts against `maxStorageBuffersPerShaderStage`.
+    pub fn storage_bindings(&self) -> usize {
+        self.bindings
+            .iter()
+            .filter(|binding| {
+                matches!(
+                    binding.bind,
+                    Bind::StorageRead | Bind::StorageWrite | Bind::StorageReadWrite
+                )
+            })
+            .count()
+    }
+
+    /// [`Self::is_valid`], with the reason when it is not: [`Refusal::Storage`] for more storage buffers than every
+    /// device has ([`STAGE_STORAGE_MOST`]), [`Refusal::Unaligned`] for the first binding whose stride a GPU would
+    /// refuse ([the module's notes](self)), [`Refusal::Invalid`] for any other rule.
     pub fn check(&self) -> Result<(), Refusal> {
         if !self.is_whole() {
             return Err(Refusal::Invalid { pass: self.name });
+        }
+        let storage = self.storage_bindings();
+        if storage > STAGE_STORAGE_MOST {
+            return Err(Refusal::Storage {
+                pass: self.name,
+                bindings: storage,
+                most: STAGE_STORAGE_MOST,
+            });
         }
         match self
             .bindings
@@ -395,7 +434,7 @@ impl<'a> PassSpec<'a> {
         }
     }
 
-    /// Every rule of [`Self::is_valid`] but the strides' alignment.
+    /// Every rule of [`Self::is_valid`] but the storage buffers' count and the strides' alignment.
     fn is_whole(&self) -> bool {
         let counts = !self.steps.is_empty()
             && self.steps.len() <= STEPS_MOST

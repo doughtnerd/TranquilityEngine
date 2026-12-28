@@ -31,16 +31,16 @@ struct Bin {
 @group(0) @binding(4) var<storage, read_write> queues: array<Queue>;
 @group(0) @binding(5) var<storage, read_write> items: array<Item>;
 @group(0) @binding(6) var<storage, read_write> bins: array<Bin>;
-@group(0) @binding(7) var<storage, read_write> counters: array<atomic<u32>>;
-@group(0) @binding(8) var<storage, read_write> marks: array<atomic<u32>>;
-// The scatter's sizes: a record a view.
-@group(0) @binding(9) var<storage, read_write> scatter_sizes: array<atomic<u32>>;
+// What the cut counts, in one buffer (`COUNTED_*`): the views' counters, then the scatter's sizes (a record a
+// view), then the streaming marks. Three arrays of atomic words the cut alone writes past the counters, so they
+// take one of the stage's eight storage buffers (`graph::spec::STAGE_STORAGE_MOST`), not three.
+@group(0) @binding(7) var<storage, read_write> counted: array<atomic<u32>>;
 // The depth pyramid (`passes/kinds/pyramid.rs`): the frame before's for the early phase, this frame's for the late.
-@group(0) @binding(10) var<storage, read> pyramid: array<f32>;
-@group(0) @binding(11) var<uniform> late_state: LateState;
+@group(0) @binding(8) var<storage, read> pyramid: array<f32>;
+@group(0) @binding(9) var<uniform> late_state: LateState;
 
 fn count(which: u32, n: u32) {
-    atomicAdd(&counters[view.index * COUNTERS_WORDS + which], n);
+    atomicAdd(&counted[view.index * COUNTERS_WORDS + which], n);
 }
 
 fn reserve(q: u32, n: u32) -> vec2u {
@@ -55,7 +55,7 @@ fn reserve(q: u32, n: u32) -> vec2u {
 }
 
 fn mark(group: u32, which: u32) {
-    atomicOr(&marks[(group >> 5u) * MARKS_PER_32 + which], 1u << (group & 31u));
+    atomicOr(&counted[COUNTED_MARKS + (group >> 5u) * MARKS_PER_32 + which], 1u << (group & 31u));
 }
 
 fn bin_of(instance: u32, packed: u32) -> u32 {
@@ -97,7 +97,7 @@ fn cut_item(item: Item) {
         if (!late) {
             let deferred = reserve(QUEUE_LATE_CLUSTERS, 1u);
             if (deferred.y == 0u) {
-                count(COUNTER_DROPPED_CLUSTERS, 1u);
+                count(COUNTER_DROPPED_LATE_CLUSTERS, 1u);
                 return;
             }
             items[deferred.x] = item;
@@ -110,13 +110,13 @@ fn cut_item(item: Item) {
     }
     let room = reserve(QUEUE_VISIBLE, 1u);
     if (room.y == 0u) {
-        count(COUNTER_DROPPED_VISIBLE, 1u);
+        count(select(COUNTER_DROPPED_VISIBLE, COUNTER_LATE_DROPPED_VISIBLE, late), 1u);
         return;
     }
     items[room.x] = item;
     atomicAdd(&bins[view.first_bin + bin].count, 1u);
     let end = room.x - queues[view.first_queue + QUEUE_VISIBLE].first + 1u;
-    atomicMax(&scatter_sizes[view.index * DISPATCH_WORDS], (end + WORKGROUP - 1u) / WORKGROUP);
+    atomicMax(&counted[COUNTED_SIZES + view.index * DISPATCH_WORDS], (end + WORKGROUP - 1u) / WORKGROUP);
     mark(cluster.group, MARK_DRAWN);
     if (wants_finer(cluster.packed, cluster.refined, fine_enough)) {
         mark(cluster.refined, MARK_WANTED);

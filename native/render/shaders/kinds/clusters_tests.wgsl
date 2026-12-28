@@ -127,7 +127,9 @@ fn occluded(b: Bounds) -> bool {
     }
     let width = view.pyramid_width;
     let height = view.pyramid_height;
-    let size = vec2f(f32(pyramid_extent(width, 0u)), f32(pyramid_extent(height, 0u)));
+    // in half pixels: pixel `p` is in level `l`'s texel `min(p >> (l + 1), last)`, so half the picture's size, and
+    // not level 0's extent (half a texel short for an odd size: a box's last column went unread)
+    let size = vec2f(f32(width), f32(height)) * 0.5;
     let start = vec2f(least.x * 0.5 + 0.5, 0.5 - most.y * 0.5) * size;
     let end = vec2f(most.x * 0.5 + 0.5, 0.5 - least.y * 0.5) * size;
     let across = max(end.x - start.x, end.y - start.y);

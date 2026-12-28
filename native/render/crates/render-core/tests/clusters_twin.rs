@@ -17,7 +17,6 @@ const ROOM: Room = Room {
 
 fn scene<'a>(model: &'a Model, instances: &'a [u32], bins: &'a [u32]) -> Scene<'a> {
     Scene {
-        models: &model.models,
         nodes: &model.nodes,
         groups: &model.groups,
         clusters: &model.clusters,
@@ -188,6 +187,60 @@ fn a_full_queue_drops_and_counts() {
 }
 
 #[test]
+fn what_the_late_queues_have_no_room_for_is_counted_by_cause_and_phase() {
+    let model = Model::two_levels(1);
+    let (width, height) = (64, 64);
+    let wall = vec![depth_at(2.0); (width * height) as usize];
+    let mut pyramid = Vec::new();
+    twin::pyramid_build(&wall, width, height, &mut pyramid);
+    let camera = testing(view([1.0, 0.0, 6.0], 1), width, height);
+    let (still, bins) = (instance(IDENTITY, 0), bin_map(1));
+    let scene = scene(&model, &still, &bins);
+    let only = |culled: &Culled, which: usize| {
+        let mut dropped = culled.counters;
+        dropped[..COUNTER_DROPPED_NODES].fill(0);
+        let mut want = [0u32; COUNTERS_WORDS];
+        want[which] = dropped[which];
+        dropped == want && dropped[which] != 0
+    };
+    // the instance is behind the wall and the late instances' queue has no room: one instance, by its own name
+    let tight = Room { late_instances: 0, ..ROOM };
+    let culled = twin::cull(&scene, &camera, &tight, model.group_count(), &pyramid);
+    assert_eq!(culled.counters[COUNTER_DROPPED_LATE_INSTANCES], 1);
+    assert_eq!(culled.dropped[QUEUE_LATE_INSTANCES as usize], 1);
+    assert!(only(&culled, COUNTER_DROPPED_LATE_INSTANCES), "{:?}", culled.counters);
+
+    // a moving instance is walked: its root's children are behind the wall, and the late queues have no room
+    let mut moving = instance(IDENTITY, 0);
+    moving[INSTANCE_PREVIOUS + 12] = 0.5f32.to_bits();
+    let scene = Scene { instances: &moving, ..scene };
+    let tight = Room { late_clusters: 0, late_nodes: 0, ..ROOM };
+    let culled = twin::cull(&scene, &camera, &tight, model.group_count(), &pyramid);
+    let (nodes, clusters) = (
+        culled.counters[COUNTER_DROPPED_LATE_NODES],
+        culled.counters[COUNTER_DROPPED_LATE_CLUSTERS],
+    );
+    assert!(nodes + clusters > 0, "{:?}", culled.counters);
+    assert_eq!(nodes, culled.dropped[QUEUE_LATE_NODES as usize]);
+    assert_eq!(clusters, culled.dropped[QUEUE_LATE_CLUSTERS as usize]);
+    assert_eq!(culled.counters[COUNTER_DROPPED_NODES], 0, "the walk's stack had room");
+    assert_eq!(culled.counters[COUNTER_DROPPED_CLUSTERS], 0, "the walk's own queue had room");
+
+    // the late phase's drops are the late phase's words: the wall gone, what was kept back is drawn late, into a
+    // visible queue with no room left
+    let culled_early = twin::cull(&Scene { instances: &still, ..scene }, &camera, &ROOM, model.group_count(), &pyramid);
+    assert_eq!(culled_early.queues[QUEUE_LATE_INSTANCES as usize].len(), 1);
+    let open = vec![depth_at(50.0); (width * height) as usize];
+    twin::pyramid_build(&open, width, height, &mut pyramid);
+    let mut late = late_of(camera);
+    late[VIEW_VISIBLE_CAPACITY] = 0;
+    let mut culled = culled_early;
+    twin::cull_late(&Scene { instances: &still, ..scene }, &late, &ROOM, &pyramid, &mut culled);
+    assert!(culled.counters[COUNTER_LATE_DROPPED_VISIBLE] > 0, "{:?}", culled.counters);
+    assert_eq!(culled.counters[COUNTER_DROPPED_VISIBLE], 0);
+}
+
+#[test]
 fn the_pyramid_keeps_the_farthest_depth_and_covers_odd_edges() {
     // 5 x 3: level 0 is 2 x 1, its last texel takes the odd column and both texels take the odd row
     let mut depth = vec![0.25f32; 15];
@@ -213,6 +266,55 @@ fn the_pyramid_keeps_the_farthest_depth_and_covers_odd_edges() {
         }
         assert_eq!(pyramid_extent(width, levels - 1).max(pyramid_extent(height, levels - 1)), 1);
     }
+}
+
+/// The review's K7: with an odd width the test mapped a box onto level 0 by the level's own extent (`w >> 1` texels
+/// for the whole picture) while pixel `p`'s texel is `min(p >> 1, last)`, so a box's last column could fall in a
+/// texel the test did not read.
+#[test]
+fn with_an_odd_width_a_box_is_tested_against_every_texel_its_pixels_are_in() {
+    use twin::Bounds;
+    let (width, height) = (21u32, 8u32);
+    // a wall 2 m away everywhere but one pixel column, which is open to 50 m
+    let pyramid_open_at = |column: u32| {
+        let depth: Vec<f32> = (0..width * height)
+            .map(|texel| depth_at(if texel % width == column { 50.0 } else { 2.0 }))
+            .collect();
+        let mut pyramid = Vec::new();
+        twin::pyramid_build(&depth, width, height, &mut pyramid);
+        pyramid
+    };
+    let camera = testing(view([0.0, 0.0, 0.0], 1), width, height);
+    // a thin box 10 m away whose picture spans `from` to `to` of the width (0 the left edge, 1 the right) and the two
+    // middle rows: the camera looks down -z, and its clip x is x over the distance
+    let boxed = |from: f32, to: f32| Bounds {
+        lo: [(from * 2.0 - 1.0) * 10.0, -0.5, -10.001],
+        hi: [(to * 2.0 - 1.0) * 10.0, 0.5, -10.0],
+    };
+    // pixels 2, 3 and the start of 4 (2.3 to 4.095 of 21): pixel 4 is in level 0's texel 2
+    let ends_in_4 = boxed(0.11, 0.195);
+    assert!(twin::occluded(&camera, &ends_in_4, false, &pyramid_open_at(20)), "behind the wall");
+    assert!(twin::occluded(&camera, &ends_in_4, false, &pyramid_open_at(1)), "open before it");
+    assert!(
+        !twin::occluded(&camera, &ends_in_4, false, &pyramid_open_at(4)),
+        "the box is seen through the open column its last pixels are in"
+    );
+    assert!(twin::occluded(&camera, &ends_in_4, false, &pyramid_open_at(6)), "open beside it");
+    // the register's case, the last column (20, which the last texel takes with 18 and 19): read before and after
+    let ends_at_the_edge = boxed(0.9, 0.99);
+    assert!(!twin::occluded(&camera, &ends_at_the_edge, false, &pyramid_open_at(20)));
+    assert!(twin::occluded(&camera, &ends_at_the_edge, false, &pyramid_open_at(0)));
+    // and wider boxes, at coarser levels (which read more than the box, never less): every column a box covers is
+    // read, whatever the level
+    for (from, to) in [(0.11, 0.3), (0.11, 0.62), (0.3, 0.97)] {
+        let wide = boxed(from, to);
+        let (first, last) = ((from * width as f32) as u32, (to * width as f32) as u32);
+        for column in first..=last {
+            assert!(!twin::occluded(&camera, &wide, false, &pyramid_open_at(column)), "{from} to {to}: column {column}");
+        }
+    }
+    // two texels of level 1 (pixels 4 to 11): open past them, hidden
+    assert!(twin::occluded(&camera, &boxed(0.2, 0.3), false, &pyramid_open_at(16)));
 }
 
 #[test]
@@ -373,7 +475,8 @@ fn nodes_groups_and_clusters_kept_back_are_drawn_late_in_bins_that_follow_the_ea
     let tight = Room { late_clusters: 1, ..ROOM };
     let early = twin::cull(&scene, &camera, &tight, model.group_count(), &halves(4.0, 50.0));
     assert_eq!(early.queues[QUEUE_LATE_CLUSTERS as usize], [[0, 4]]);
-    assert_eq!(early.counters[COUNTER_DROPPED_CLUSTERS], 2);
+    assert_eq!(early.counters[COUNTER_DROPPED_LATE_CLUSTERS], 2, "by the late queue's own name");
+    assert_eq!(early.counters[COUNTER_DROPPED_CLUSTERS], 0, "the walk's own queue had room");
 }
 
 #[test]
@@ -410,4 +513,23 @@ fn a_corner_is_pulled_from_its_block() {
     assert_eq!(second.normal, [1.0, 0.0, 0.0]);
     assert_eq!(second.uv, [0.75, 1.0]);
     assert_eq!(twin::pull(&pool, &cluster, 3), None, "the cluster has one triangle");
+}
+
+#[test]
+fn a_corner_carries_its_bins_geometry_flags_from_the_draw_lists_header() {
+    // bins 0, 1 and 5 of a frame; a bin's draw starts at vertex `bin * DRAW_VERTICES` (R126)
+    let mut list = vec![0u32; LIST_HEADER_WORDS as usize];
+    list[LIST_FLAGS as usize] = 1;
+    list[LIST_FLAGS as usize + 1] = 2;
+    list[LIST_FLAGS as usize + 5] = 3;
+    // the bins' first slots are the header's other plane
+    list[1] = 77;
+    for (bin, flags) in [(0, 1), (1, 2), (2, 0), (5, 3)] {
+        for corner in [0, 1, DRAW_VERTICES - 1] {
+            assert_eq!(twin::bin_flags(&list, bin * DRAW_VERTICES + corner), flags, "bin {bin}");
+        }
+    }
+    // a frame's bins fit both planes: every view's, both phases'
+    assert_eq!(LIST_HEADER_WORDS, 2 * LIST_BINS_MOST);
+    assert_eq!(LIST_FLAGS + LIST_BINS_MOST, LIST_HEADER_WORDS);
 }

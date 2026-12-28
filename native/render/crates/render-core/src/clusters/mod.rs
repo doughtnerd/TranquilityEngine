@@ -49,6 +49,7 @@
 //! [`streaming`] (task D8b″): the cuts' marks, read back by the early kind after the frame's last cut, become the
 //! cluster page table's `wanted` and `drawn`, from which the host fetches and evicts pages.
 
+pub mod drops;
 pub mod kernels;
 pub mod layout;
 pub mod plan;
@@ -58,12 +59,31 @@ pub mod twin;
 
 use crate::passes::kinds::{BuiltIn, ClustersEarly};
 
-/// The clusters' store in the engine's table of kinds: the early kind's.
-pub fn store_of(kinds: &mut BuiltIn) -> &mut store::Store {
+/// The early cluster kind in the engine's table of kinds.
+fn early_of(kinds: &mut BuiltIn) -> &mut ClustersEarly {
     // Registry, Skin, ClusterShadowCull, CrowdShadowCull, InstanceCull, then the early kind: a table in another
     // order does not compile
-    let early: &mut ClustersEarly = &mut kinds.1 .1 .1 .1 .1 .0;
-    early.store_mut()
+    &mut kinds.1 .1 .1 .1 .1 .0
+}
+
+/// The clusters' store in the engine's table of kinds: the early kind's.
+pub fn store_of(kinds: &mut BuiltIn) -> &mut store::Store {
+    early_of(kinds).store_mut()
+}
+
+/// Sets the error threshold of every cluster view of the engine's table of kinds, in pixels (the quality tier's
+/// `clusterPixelError` over its `lodBias`; [`plan::Plan::set_pixel_error`] has the bounds and what changes
+/// nothing). Returns the threshold in effect.
+pub fn set_pixel_error_of(kinds: &mut BuiltIn, pixels: f32) -> f32 {
+    early_of(kinds).set_pixel_error(pixels)
+}
+
+/// [`set_pixel_error_of`] for `core`'s kinds: what the boundary's `cluster_pixel_error` does.
+pub fn set_pixel_error(core: &mut crate::Core, pixels: f32) -> f32 {
+    let mut kinds = core.passes.take_kinds();
+    let out = set_pixel_error_of(&mut kinds, pixels);
+    core.passes.put_kinds(kinds);
+    out
 }
 
 /// Runs `call` with the store of `core`'s kinds: what the boundary's cluster exports do.

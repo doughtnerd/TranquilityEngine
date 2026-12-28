@@ -2,7 +2,8 @@
 //! and how a bin is drawn). Before the geometry pass, in frame order:
 //!
 //! 1. [`FRAME_PASS`]: the frame's records, written from the scene's rows (`crate::clusters::plan`): the views'
-//!    blocks, the instances, the models, the bin map, and the cull's queues, counters, sizes, bins and marks, empty.
+//!    blocks, the instances (each with its model's root), the bin map, and the cull's queues, sizes and bins and
+//!    what the kernels count ([`COUNTED`]: the counters, the scatter's sizes, the marks), empty.
 //! 2. [`WALK`], [`CUT`] and [`BIN`]: three compute passes, each **one dispatch a view inside one pass** (R112): the
 //!    hierarchies walked to the groups to cut, the clusters cut and counted by bin, the bins' draw arguments and the
 //!    draw list.
@@ -39,7 +40,7 @@
 //!   filled, and the colour pass with the rest.
 //!
 //! **Streaming** (task D8b″; `crate::clusters::streaming`). The cuts of both phases mark the groups they drew and
-//! the finer groups they found out of the pool ([`MARKS`]). [`MARKS_PASS`], declared before the tonemap's module (so
+//! the finer groups they found out of the pool ([`COUNTED`]'s marks). [`MARKS_PASS`], declared before the tonemap's module (so
 //! after the late kind's cut, whichever frame has one) reads the marks back, at most [`MARKS_IN_FLIGHT`] requests on
 //! their way at once. An answer is handed to the store, which keeps each page's last frame wanted and drawn, and the
 //! cluster page table's `wanted` and `drawn` are written from it in the kind's first run of the frame that finds
@@ -68,6 +69,7 @@ use super::{
     key, raster, Buffer, BufferSlot, Call, DataLayout, DrawRecord, Hook, Hooks, Instances, Kind,
     Run, Setup, ViewPlan, BASE_MAP,
 };
+use crate::clusters::drops;
 use crate::clusters::kernels;
 use crate::clusters::layout::*;
 use crate::clusters::plan::{self, Phase, Plan, Tested};
@@ -99,8 +101,6 @@ pub const MARKS_IN_FLIGHT: usize = 2;
 pub const VIEWS: &str = "clusters.views";
 /// The instances' records (`INSTANCE_*`).
 pub const INSTANCES: &str = "clusters.instances";
-/// The models' records (`MODEL_*`), by model row.
-pub const MODELS: &str = "clusters.models";
 /// The bin map (`BIN_MAP_WORDS` words an entry).
 pub const BIN_MAP: &str = "clusters.binMap";
 /// The scene's node, group and cluster records: persistent, the store's words. The pages' bytes are the pool,
@@ -111,17 +111,17 @@ pub const RECORDS: &str = "clusters.records";
 /// The queues' headers and their items.
 pub const QUEUES: &str = "clusters.queues";
 pub const ITEMS: &str = "clusters.items";
-/// The views' counters (`COUNTER_*`): [`plan::VIEWS_MOST`] records, read back.
-pub const COUNTERS: &str = "clusters.counters";
-/// The cut's and the scatter's dispatch sizes, a record a view.
+/// What the kernels count, in one buffer (`COUNTED_*`, where the layout says why): the views' counters
+/// (`COUNTER_*`, [`plan::VIEWS_MOST`] records, read back), the scatter's dispatch sizes (a record a view), and the
+/// streaming marks (`MARK_*`, two bits a group, read back).
+pub const COUNTED: &str = "clusters.counted";
+/// The cut's dispatch sizes, a record a view: the walk writes them and the cut is sized by them.
 pub const CUT_SIZES: &str = "clusters.cutSizes";
-pub const SCATTER_SIZES: &str = "clusters.scatterSizes";
-/// The bins (`BIN_*`), the draw list and the bins' draw arguments.
+/// The bins (`BIN_*`), the draw list (its header's flags are the frame's upload, the rest the bins' kernel's) and
+/// the bins' draw arguments.
 pub const BINS: &str = "clusters.bins";
 pub const LIST: &str = "clusters.list";
 pub const ARGS: &str = "clusters.args";
-/// The streaming marks (`MARK_*`), two bits a group.
-pub const MARKS: &str = "clusters.marks";
 /// The views' late blocks: [`VIEWS`] again with `VIEW_PHASE` late, this frame's pyramid and the views' late bins.
 pub const LATE_VIEWS: &str = "clusters.lateViews";
 /// What the late kind tells the next frame's early kernels (`LATE_STATE_*`): persistent, made here, written there.
@@ -142,6 +142,9 @@ const CORNER_BYTES: u64 = 32;
 const INSTANCE_BYTES: u64 = 144;
 /// The counters' bytes: what is read back.
 const COUNTERS_BYTES: u64 = (plan::VIEWS_MOST * COUNTERS_WORDS * 4) as u64;
+/// Where the scatter's sizes and the marks start in [`COUNTED`], in bytes.
+pub(super) const SIZES_AT: u64 = (COUNTED_SIZES * 4) as u64;
+const MARKS_AT: u64 = (COUNTED_MARKS * 4) as u64;
 /// The instances a write of [`INSTANCES`] carries.
 const CHUNK: usize = 256;
 
@@ -177,15 +180,14 @@ pub static WALK: PassSpec<'static> = PassSpec {
     bindings: &[
         view_block(0, VIEWS),
         read(1, INSTANCES),
-        read(2, MODELS),
-        read(3, NODES),
-        read(4, GROUPS),
-        read_write(5, QUEUES),
-        write(6, ITEMS),
-        read_write(7, COUNTERS),
-        read_write(8, CUT_SIZES),
-        read(9, PYRAMID_BEFORE),
-        uniform(10, LATE_STATE),
+        read(2, NODES),
+        read(3, GROUPS),
+        read_write(4, QUEUES),
+        write(5, ITEMS),
+        read_write(6, COUNTED),
+        read_write(7, CUT_SIZES),
+        read(8, PYRAMID_BEFORE),
+        uniform(9, LATE_STATE),
     ],
     steps: &[Step {
         entry: "walk",
@@ -209,11 +211,9 @@ pub static CUT: PassSpec<'static> = PassSpec {
         read_write(4, QUEUES),
         read_write(5, ITEMS),
         read_write(6, BINS),
-        read_write(7, COUNTERS),
-        read_write(8, MARKS),
-        read_write(9, SCATTER_SIZES),
-        read(10, PYRAMID_BEFORE),
-        uniform(11, LATE_STATE),
+        read_write(7, COUNTED),
+        read(8, PYRAMID_BEFORE),
+        uniform(9, LATE_STATE),
     ],
     steps: &[Step {
         entry: "cut",
@@ -224,7 +224,7 @@ pub static CUT: PassSpec<'static> = PassSpec {
         },
     }],
     readbacks: &[Readback {
-        name: COUNTERS,
+        name: COUNTED,
         range: BufferRange::new(0, COUNTERS_BYTES),
         in_flight: 2,
     }],
@@ -253,9 +253,10 @@ pub static BIN: PassSpec<'static> = PassSpec {
         },
         Step {
             entry: "scatter",
+            // the sizes the cut raised, in a buffer this pass does not bind
             dispatch: Dispatch::Indirect {
-                source: Source::Graph(SCATTER_SIZES),
-                offset: 0,
+                source: Source::Graph(COUNTED),
+                offset: SIZES_AT,
                 stride: (DISPATCH_WORDS * 4) as u64,
             },
         },
@@ -325,6 +326,8 @@ pub struct ClustersEarly {
     pub marks_dropped: u32,
     /// Requests for the marks the device had no readback slot for: asked again the frame after.
     pub marks_refused: u32,
+    /// What the early phase had no room for, as last said on the error ring.
+    said: drops::Said,
 }
 
 impl ClustersEarly {
@@ -344,6 +347,12 @@ impl ClustersEarly {
     /// The models' records and pages in the core.
     pub fn store(&self) -> &Store {
         &self.store
+    }
+
+    /// Sets the views' error threshold (`Plan::set_pixel_error`): the frame's blocks carry it from the next frame
+    /// declared. For the boundary's call (`crate::clusters::set_pixel_error`).
+    pub fn set_pixel_error(&mut self, pixels: f32) -> f32 {
+        self.plan.set_pixel_error(pixels)
     }
 
     /// The store, for the boundary's calls (`crate::clusters::with_store`).
@@ -492,7 +501,7 @@ impl ClustersEarly {
         let asked = graph::readback(
             frame.graph,
             self.marks_pass,
-            MARKS,
+            COUNTED,
             device,
             encoder,
             marks_channel(),
@@ -546,6 +555,10 @@ impl ClustersEarly {
         let groups = self.store.counts()[TABLE_GROUPS];
         let args = BufferDecl::array(4, bins * DRAW_ARGS_WORDS as u64).usage(buffer_usage::INDIRECT);
         let sizes = BufferDecl::array(4, views * DISPATCH_WORDS as u64).usage(buffer_usage::INDIRECT);
+        // the counters and the scatter's sizes of every view a frame may have, then the marks: their places are
+        // the layout's whatever the frame's views
+        let counted = BufferDecl::array(4, (COUNTED_MARKS + marks_words(groups)) as u64)
+            .usage(buffer_usage::INDIRECT);
         let corners = BufferDecl::new(bins * u64::from(DRAW_VERTICES) * CORNER_BYTES)
             .usage(buffer_usage::VERTEX)
             .persistent();
@@ -565,20 +578,17 @@ impl ClustersEarly {
             .create_buffer(LATE_STATE, state)
             .create_buffer(PYRAMID_BEFORE, before)
             .create_buffer(INSTANCES, words(instances * INSTANCE_WORDS as u64))
-            .create_buffer(MODELS, words(u64::from(p.model_rows) * MODEL_WORDS as u64))
             .create_buffer(BIN_MAP, words(p.bin_map().len() as u64))
             .create_buffer(QUEUES, words(views * u64::from(QUEUES_A_VIEW) * QUEUE_WORDS as u64))
             .create_buffer(
                 ITEMS,
                 words(views * u64::from(plan::ITEMS_A_VIEW) * WORK_ITEM_WORDS as u64),
             )
-            .create_buffer(COUNTERS, BufferDecl::new(COUNTERS_BYTES))
+            .create_buffer(COUNTED, counted)
             .create_buffer(CUT_SIZES, sizes)
-            .create_buffer(SCATTER_SIZES, sizes)
             .create_buffer(BINS, words(bins * BIN_WORDS as u64))
             .create_buffer(LIST, words(list))
             .create_buffer(ARGS, args)
-            .create_buffer(MARKS, words(marks_words(groups) as u64))
             .create_buffer(CORNERS, corners)
             .create_buffer(INSTANCE, BufferDecl::new(INSTANCE_BYTES).persistent());
         for name in UPLOADS {
@@ -614,6 +624,10 @@ impl ClustersEarly {
             }
         };
 
+        // what the kernels count starts at nothing (the counters, the scatter's sizes, the marks), before the views'
+        // sizes are written over their part of it
+        let groups = self.store.counts()[TABLE_GROUPS];
+        clear(&mut put, upload::COUNTED, (COUNTED_MARKS + marks_words(groups)) as u64);
         let views = self.plan.view_count;
         let mut block = [0u32; VIEW_WORDS];
         let mut queues = [0u32; QUEUE_WORDS * QUEUES_A_VIEW as usize];
@@ -636,7 +650,7 @@ impl ClustersEarly {
             // a dispatch of no workgroup until the kernel before it says how many
             let size = [0u32, 1, 1, 0];
             put(upload::CUT_SIZES, (slot * DISPATCH_WORDS * 4) as u64, &size);
-            put(upload::SCATTER_SIZES, (slot * DISPATCH_WORDS * 4) as u64, &size);
+            put(upload::COUNTED, SIZES_AT + (slot * DISPATCH_WORDS * 4) as u64, &size);
         }
 
         // the models' tokens, as their rows hold them: a row whose token is not the store's has no records here
@@ -651,9 +665,13 @@ impl ClustersEarly {
             for i in first..first + count {
                 self.plan.instance(context, i, &mut record);
                 let model = record[INSTANCE_MODEL] as usize;
-                if !self.store.holds(model, token(model)) {
-                    record[INSTANCE_FLAGS] |= INSTANCE_HIDDEN;
-                    self.instances_stale += 1;
+                // where its model's hierarchy starts, from the store: the kernels bind no table of models
+                match self.store.model(model, token(model)) {
+                    Some(held) => record[INSTANCE_ROOT] = held[MODEL_FIRST_NODE],
+                    None => {
+                        record[INSTANCE_FLAGS] |= INSTANCE_HIDDEN;
+                        self.instances_stale += 1;
+                    }
                 }
                 self.scratch.extend_from_slice(&record);
             }
@@ -661,18 +679,21 @@ impl ClustersEarly {
             first += count;
         }
 
-        for row in 0..self.plan.model_rows as usize {
-            let model = self.store.model(row, token(row)).unwrap_or([0; MODEL_WORDS]);
-            put(upload::MODELS, (row * MODEL_WORDS * 4) as u64, &model);
-        }
         put(upload::BIN_MAP, 0, self.plan.bin_map());
+        // the bins' geometry flags, in the draw list's header (`LIST_FLAGS`): the frame's bins are every view's
+        // early bins and then every view's late ones, each time the plan's bins in their order
+        self.scratch.clear();
+        self.scratch.extend(self.plan.bins().iter().map(|bin| bin.flags));
+        let each = self.scratch.len();
+        for repeat in 0..2 * views {
+            let at = LIST_FLAGS as usize + repeat * each;
+            put(upload::LIST, (at * 4) as u64, &self.scratch);
+        }
 
         let bins = self.bins_total();
-        clear(&mut put, upload::COUNTERS, COUNTERS_BYTES / 4);
         clear(&mut put, upload::BINS, bins * BIN_WORDS as u64);
         // no bin draws until the bins' kernel has run this frame
         clear(&mut put, upload::ARGS, bins * DRAW_ARGS_WORDS as u64);
-        clear(&mut put, upload::MARKS, marks_words(self.store.counts()[TABLE_GROUPS]) as u64);
         if ok {
             Status::Ok
         } else {
@@ -682,23 +703,20 @@ impl ClustersEarly {
 }
 
 /// The buffers [`FRAME_PASS`] writes, and their places in [`UPLOADS`].
-const UPLOADS: [&str; 12] = [
-    VIEWS, INSTANCES, MODELS, BIN_MAP, QUEUES, COUNTERS, CUT_SIZES, SCATTER_SIZES, BINS, ARGS, MARKS,
-    LATE_VIEWS,
+const UPLOADS: [&str; 10] = [
+    VIEWS, INSTANCES, BIN_MAP, QUEUES, COUNTED, CUT_SIZES, BINS, ARGS, LATE_VIEWS, LIST,
 ];
 mod upload {
     pub const VIEWS: usize = 0;
     pub const INSTANCES: usize = 1;
-    pub const MODELS: usize = 2;
-    pub const BIN_MAP: usize = 3;
-    pub const QUEUES: usize = 4;
-    pub const COUNTERS: usize = 5;
-    pub const CUT_SIZES: usize = 6;
-    pub const SCATTER_SIZES: usize = 7;
-    pub const BINS: usize = 8;
-    pub const ARGS: usize = 9;
-    pub const MARKS: usize = 10;
-    pub const LATE_VIEWS: usize = 11;
+    pub const BIN_MAP: usize = 2;
+    pub const QUEUES: usize = 3;
+    pub const COUNTED: usize = 4;
+    pub const CUT_SIZES: usize = 5;
+    pub const BINS: usize = 6;
+    pub const ARGS: usize = 7;
+    pub const LATE_VIEWS: usize = 8;
+    pub const LIST: usize = 9;
 }
 
 /// Words as the bytes a buffer holds (the targets are little-endian: wasm, and the hosts the tests run on).
@@ -759,7 +777,7 @@ impl Kind for ClustersEarly {
             if self.culled == Some(setup.frame.settings.frame) && bytes != 0 {
                 let mut pass = setup.graph.add_pass(MARKS_PASS);
                 pass.work(PassWork::Copy)
-                    .readback_at(MARKS, BufferRange::new(0, bytes));
+                    .readback_at(COUNTED, BufferRange::new(MARKS_AT, bytes));
                 self.marks_pass = pass.id();
             }
             return;
@@ -841,6 +859,11 @@ impl Kind for ClustersEarly {
                         ]);
                     }
                 }
+            });
+            // what the early phase had no room for, by name with its count (`clusters::drops`)
+            let results = &mut frame.frame.results;
+            self.said.report(self.counted.iter().map(|view| &view.words), drops::EARLY, |error| {
+                results.push_error(error);
             });
             self.take_marks(frame);
         }
@@ -925,6 +948,15 @@ impl Kind for ClustersEarly {
                 if c.material_surface_flags[at] & surface_flags::NORMAL_MAP_GREEN_DOWN != 0 {
                     variant |= GeometryVariant::NORMAL_MAP_GREEN_DOWN;
                 }
+                // as a mesh of the material (`passes/kinds/mesh.rs`): an object-space normal map's frame is the
+                // cluster's instance's (`clusters_scene.wgsl`), a hashed cutout's threshold is made from the
+                // pulled vertex. (Not the mesh's colours: the pull reads no colour stream.)
+                if c.material_surface_flags[at] & surface_flags::NORMAL_MAP_OBJECT_SPACE != 0 {
+                    variant |= GeometryVariant::NORMAL_MAP_OBJECT_SPACE;
+                }
+                if c.material_surface_flags[at] & surface_flags::HASHED_ALPHA != 0 {
+                    variant |= GeometryVariant::ALPHA_HASHED;
+                }
                 maps = plan.maps(material);
                 for (texture, handles) in c.material_textures.iter().enumerate() {
                     if handles.get(at).is_none_or(|&handle| handle == 0) {
@@ -972,6 +1004,9 @@ impl Kind for ClustersEarly {
             .with(Hook::Vertex, kernels::VERTEX)
             .with(Hook::Varyings, kernels::VARYINGS)
             .with(Hook::CasterVertex, kernels::CASTER_VERTEX)
+            // a material's vertex code runs for the varyings it writes, shown the cluster's instance's matrix, and
+            // moves nothing, in a view and in a shadow alike (ruling R132 as amended)
+            .around_vertex_code(kernels::SLOT_FRAME)
     }
 
     fn data_layout(&self) -> DataLayout {
@@ -1013,5 +1048,58 @@ impl Kind for ClustersEarly {
         } else {
             self.bin.describe_compute(&BIN, key, shader, make)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use alloc::vec::Vec;
+
+    use super::{BIN, COUNTED, CUT, CUT_SIZES, WALK};
+    use crate::graph::spec::{Bind, Dispatch, PassSpec, Source, STAGE_STORAGE_MOST};
+
+    /// Every early kernel is inside what every device binds a stage (the review's K1: the walk bound 9 storage
+    /// buffers and the cut 10, which a device at WebGPU's floor refuses whole).
+    #[test]
+    fn the_early_kernels_bind_eight_storage_buffers_at_most() {
+        for spec in [&WALK, &CUT, &BIN] {
+            assert_eq!(spec.check(), Ok(()), "{}", spec.name);
+        }
+        assert_eq!(
+            [&WALK, &CUT, &BIN].map(|spec| spec.storage_bindings()),
+            [STAGE_STORAGE_MOST; 3]
+        );
+    }
+
+    /// A buffer a pass binds for writing cannot size a dispatch of the same pass (WebGPU's usage scope): the cut
+    /// is sized from a buffer it does not bind, and so is the scatter.
+    #[test]
+    fn no_kernel_is_sized_from_a_buffer_it_binds() {
+        let sized_from = |spec: &PassSpec<'static>| -> Vec<&'static str> {
+            spec.steps
+                .iter()
+                .filter_map(|step| match step.dispatch {
+                    Dispatch::Indirect {
+                        source: Source::Graph(name),
+                        ..
+                    } => Some(name),
+                    _ => None,
+                })
+                .collect()
+        };
+        let binds = |spec: &PassSpec<'static>, name: &'static str| {
+            spec.bindings
+                .iter()
+                .any(|binding| binding.bind != Bind::Uniform && binding.source == Source::Graph(name))
+        };
+        assert_eq!(sized_from(&CUT), [CUT_SIZES]);
+        assert_eq!(sized_from(&BIN), [COUNTED]);
+        for spec in [&WALK, &CUT, &BIN] {
+            for name in sized_from(spec) {
+                assert!(!binds(spec, name), "{} binds {name}", spec.name);
+            }
+        }
+        // and each is written by the kernel before it
+        assert!(binds(&WALK, CUT_SIZES) && binds(&CUT, COUNTED));
     }
 }

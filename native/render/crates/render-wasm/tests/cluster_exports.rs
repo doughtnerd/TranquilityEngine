@@ -20,8 +20,25 @@ fn before_core_init_nothing_is_taken_and_nothing_is_counted() {
     assert_eq!(render_wasm::cluster_records(handle(1), 0, 64), 0);
     assert_eq!(render_wasm::cluster_page(handle(1), 0, 0, 64), 0);
     assert_eq!(render_wasm::cluster_pool_limit(1 << 24), 0);
+    assert_eq!(render_wasm::cluster_pixel_error(2.0), 0.0);
     assert_eq!(render_wasm::cluster_state(0, 0), 0);
     assert_eq!(render_wasm::cluster_refusals(0, 0), 0);
+}
+
+#[test]
+fn the_views_error_threshold_is_the_one_set_kept_in_its_bounds_and_zero_asks() {
+    use render_core::clusters::plan::{PIXEL_ERROR, PIXEL_ERROR_LEAST, PIXEL_ERROR_MOST};
+    assert_eq!(render_wasm::core_init(0, 0), Status::Ok.code());
+    // 0 asks, and changes nothing: a pixel until the host says another
+    assert_eq!(render_wasm::cluster_pixel_error(0.0), PIXEL_ERROR);
+    // the Medium tier's 1.5 pixels over a LOD bias of 0.75
+    assert_eq!(render_wasm::cluster_pixel_error(2.0), 2.0);
+    assert_eq!(render_wasm::cluster_pixel_error(0.0), 2.0);
+    assert_eq!(render_wasm::cluster_pixel_error(f32::NAN), 2.0);
+    assert_eq!(render_wasm::cluster_pixel_error(-3.0), 2.0);
+    assert_eq!(render_wasm::cluster_pixel_error(1.0e-9), PIXEL_ERROR_LEAST);
+    assert_eq!(render_wasm::cluster_pixel_error(1.0e9), PIXEL_ERROR_MOST);
+    render_wasm::core_dispose();
 }
 
 #[test]
