@@ -99,11 +99,15 @@ struct Group {
     /// The views it was made with. The group is dead once one of them is (its texture was destroyed, or the slot it
     /// was imported into took another): the browser would refuse the pass at submit, and say so only in its log.
     views: Vec<u32>,
+    /// The buffers it was made with: dead with one of them, as with a view.
+    buffers: Vec<u32>,
 }
 
 enum Pipeline {
     Pending,
-    Ready(wgpu::RenderPipeline),
+    /// With whether it draws a strip, which is made with no index format (the interface has none to give), so it
+    /// draws no indices.
+    Ready(wgpu::RenderPipeline, bool),
     /// With what the browser said.
     Failed(String),
 }
@@ -124,7 +128,7 @@ struct Surface {
 }
 
 /// Pipelines whose creation has finished since the last [`Device::poll`]: the id and what became of it.
-type Finished = Rc<RefCell<Vec<(u32, Result<wgpu::RenderPipeline, String>)>>>;
+type Finished = Rc<RefCell<Vec<(u32, Result<(wgpu::RenderPipeline, bool), String>)>>>;
 
 enum Kernel {
     Pending,
@@ -725,7 +729,7 @@ impl WgpuDevice {
     fn check(&self, command: &PassCommand, dynamic_offsets: &[u32]) -> DeviceResult<()> {
         match *command {
             PassCommand::SetPipeline(pipeline) => match self.pipelines.get(pipeline.0) {
-                Some(Pipeline::Ready(_)) => Ok(()),
+                Some(Pipeline::Ready(..)) => Ok(()),
                 _ => Err(DeviceError::BadHandle),
             },
             PassCommand::SetBindGroup {
@@ -782,6 +786,9 @@ impl WgpuDevice {
         for &view in &group.views {
             live_view(&self.views, &self.textures, TextureViewId(view))?;
         }
+        for &buffer in &group.buffers {
+            self.buffers.get(buffer).ok_or(DeviceError::BadHandle)?;
+        }
         checks::dynamic_offsets(offset_first, offset_count, dynamic_offsets.len())
             .map(|_| ())
             .ok_or(DeviceError::BadDescriptor)
@@ -831,7 +838,7 @@ impl Device for WgpuDevice {
             // A pipeline destroyed while it was being made has no entry to fill.
             if let Some(pipeline) = self.pipelines.get_mut(id) {
                 *pipeline = match result {
-                    Ok(made) => Pipeline::Ready(made),
+                    Ok((made, strip)) => Pipeline::Ready(made, strip),
                     Err(message) => Pipeline::Failed(message),
                 };
             }
@@ -930,7 +937,9 @@ impl Device for WgpuDevice {
         self.alive()?;
         let texture = self.textures.get(texture.0).ok_or(DeviceError::BadHandle)?;
         let texel = checks::texel_bytes(texture.format).ok_or(DeviceError::BadDescriptor)?;
-        if !checks::texture_write_fits(texel, write, data.len()) {
+        if !checks::texture_region_fits(&copy_target(texture), write)
+            || !checks::texture_write_fits(texel, write, data.len())
+        {
             return Err(DeviceError::BadDescriptor);
         }
         let [x, y, z] = write.origin;
@@ -1174,6 +1183,7 @@ impl Device for WgpuDevice {
             .ok_or(DeviceError::BadHandle)?;
         let mut entries = Vec::with_capacity(desc.entries.len());
         let mut views = Vec::new();
+        let mut buffers = Vec::new();
         for entry in desc.entries {
             let resource = match entry.resource {
                 BindingResource::Buffer {
@@ -1181,6 +1191,7 @@ impl Device for WgpuDevice {
                     offset,
                     size,
                 } => {
+                    buffers.push(buffer.0);
                     let buffer = self.buffers.get(buffer.0).ok_or(DeviceError::BadHandle)?;
                     let (offset, _) = checks::buffer_range(buffer.size(), offset, size)
                         .ok_or(DeviceError::BadDescriptor)?;
@@ -1211,7 +1222,12 @@ impl Device for WgpuDevice {
             layout,
             entries: &entries,
         });
-        match self.groups.insert(Group { group, views }) {
+        let group = Group {
+            group,
+            views,
+            buffers,
+        };
+        match self.groups.insert(group) {
             Some(id) => Ok(BindGroupId(id)),
             None => Err(DeviceError::OutOfMemory),
         }
@@ -1350,8 +1366,12 @@ impl Device for WgpuDevice {
             .insert(Pipeline::Pending)
             .ok_or(DeviceError::OutOfMemory)?;
         let finished = Rc::clone(&self.finished);
+        let strip = desc.topology == Topology::TriangleStrip;
         wasm_bindgen_futures::spawn_local(async move {
-            let result = making.await.map_err(|error| error.to_string());
+            let result = making
+                .await
+                .map(|made| (made, strip))
+                .map_err(|error| error.to_string());
             finished.borrow_mut().push((id, result));
         });
         Ok(PipelineId(id))
@@ -1360,7 +1380,7 @@ impl Device for WgpuDevice {
     fn render_pipeline_state(&self, pipeline: PipelineId) -> PipelineState {
         match self.pipelines.get(pipeline.0) {
             Some(Pipeline::Pending) => PipelineState::Pending,
-            Some(Pipeline::Ready(_)) => PipelineState::Ready,
+            Some(Pipeline::Ready(..)) => PipelineState::Ready,
             Some(Pipeline::Failed(_)) | None => PipelineState::Failed,
         }
     }
@@ -1481,6 +1501,12 @@ impl Device for WgpuDevice {
         for command in commands {
             self.check(command, dynamic_offsets)?;
         }
+        let strip = |id: PipelineId| {
+            matches!(self.pipelines.get(id.0), Some(Pipeline::Ready(_, true)))
+        };
+        if checks::draws_an_indexed_strip(commands, strip) {
+            return Err(DeviceError::BadDescriptor);
+        }
         let shape = |texture: &Texture| render_device::ResolveShape {
             format: texture.format,
             samples: texture.texture.sample_count(),
@@ -1572,7 +1598,7 @@ impl Device for WgpuDevice {
         for command in commands {
             match *command {
                 PassCommand::SetPipeline(pipeline) => {
-                    if let Some(Pipeline::Ready(pipeline)) = self.pipelines.get(pipeline.0) {
+                    if let Some(Pipeline::Ready(pipeline, _)) = self.pipelines.get(pipeline.0) {
                         pass.set_pipeline(pipeline);
                     }
                 }

@@ -6,8 +6,8 @@
 //! No wgpu in this file, so it builds and is tested on the host.
 
 use render_device::{
-    DeviceError, PresentMode, SurfaceDesc, TextureFormat, TextureViewDesc, TextureViewDimension,
-    TextureWrite,
+    texture_usage, CopyTarget, DeviceError, PassCommand, PipelineId, PresentMode, SurfaceDesc,
+    TextureDimension, TextureFormat, TextureViewDesc, TextureViewDimension, TextureWrite,
 };
 
 /// Whether a canvas can be configured as `desc` asks, on a device whose largest texture side is `max_side`: the
@@ -140,6 +140,47 @@ pub(crate) fn texture_write_fits(texel: u32, write: &TextureWrite, len: usize) -
         + u128::from(bytes_per_row) * u128::from(height - 1)
         + u128::from(row);
     needed <= len as u128
+}
+
+/// Whether `write` names a part of `of` that can be written: a texture of one sample made with `COPY_DST`, a level it
+/// has, a box inside that level (an array's layers, a volume's slices), and the whole of the level's sides for a depth
+/// format.
+pub(crate) fn texture_region_fits(of: &CopyTarget, write: &TextureWrite) -> bool {
+    if of.usage & texture_usage::COPY_DST == 0 || of.samples > 1 || write.mip >= of.mips.max(1) {
+        return false;
+    }
+    let level = |side: u32| side.checked_shr(write.mip).unwrap_or(0).max(1);
+    let sides = [
+        level(of.width),
+        level(of.height),
+        match of.dimension {
+            TextureDimension::D2 => of.layers.max(1),
+            TextureDimension::D3 => level(of.layers),
+        },
+    ];
+    let whole = of.format != TextureFormat::Depth16Unorm || write.size[..2] == sides[..2];
+    whole
+        && (0..3).all(|at| {
+            let end = write.origin[at].checked_add(write.size[at]);
+            end.is_some_and(|end| end <= sides[at])
+        })
+}
+
+/// Whether a pass draws indices with a pipeline `strip` says draws strips. WebGPU refuses it of a pipeline made with
+/// no `stripIndexFormat`, which is every one here: the browser would drop the whole pass's encoder at its finish.
+pub(crate) fn draws_an_indexed_strip(
+    commands: &[PassCommand],
+    strip: impl Fn(PipelineId) -> bool,
+) -> bool {
+    let mut set = false;
+    commands.iter().any(|command| match *command {
+        PassCommand::SetPipeline(pipeline) => {
+            set = strip(pipeline);
+            false
+        }
+        PassCommand::DrawIndexed { .. } | PassCommand::DrawIndexedIndirect { .. } => set,
+        _ => false,
+    })
 }
 
 /// Whether a view `desc` asks for fits a texture of `levels` mip levels and `layers` layers (CM2, seam S0b): its
@@ -415,6 +456,85 @@ mod tests {
         assert!(texture_write_fits(4, &write([0, 2, 1], 0, 0), 0));
         assert!(texture_write_fits(4, &write([3, 0, 1], 0, 0), 0));
         assert!(texture_write_fits(4, &write([3, 2, 0], 0, 0), 0));
+    }
+
+    /// A texture of 16 × 8 with 3 levels, and 4 layers or slices.
+    fn target(dimension: TextureDimension) -> CopyTarget {
+        CopyTarget {
+            format: TextureFormat::Rgba8Unorm,
+            width: 16,
+            height: 8,
+            layers: 4,
+            mips: 3,
+            samples: 1,
+            usage: texture_usage::COPY_DST | texture_usage::TEXTURE_BINDING,
+            dimension,
+        }
+    }
+
+    fn part(mip: u32, origin: [u32; 3], size: [u32; 3]) -> TextureWrite {
+        TextureWrite {
+            mip,
+            origin,
+            ..write(size, 0, 0)
+        }
+    }
+
+    #[test]
+    fn a_write_is_inside_a_level_its_texture_has() {
+        let array = target(TextureDimension::D2);
+        assert!(texture_region_fits(&array, &part(0, [0; 3], [16, 8, 4])));
+        assert!(texture_region_fits(&array, &part(2, [2, 1, 3], [2, 1, 1])));
+        // a volume's slices halve with its levels, an array's layers do not
+        let volume = target(TextureDimension::D3);
+        assert!(texture_region_fits(&array, &part(1, [0; 3], [8, 4, 4])));
+        assert!(texture_region_fits(&volume, &part(1, [0; 3], [8, 4, 2])));
+        assert!(!texture_region_fits(&volume, &part(1, [0; 3], [8, 4, 4])));
+
+        assert!(!texture_region_fits(&array, &part(3, [0; 3], [1, 1, 1])), "a level it has not");
+        assert!(!texture_region_fits(&array, &part(1, [0; 3], [16, 8, 1])), "level 0's size");
+        assert!(!texture_region_fits(&array, &part(0, [1, 0, 0], [16, 8, 1])));
+        assert!(!texture_region_fits(&array, &part(0, [0, 0, 4], [16, 8, 1])));
+        assert!(!texture_region_fits(&array, &part(0, [u32::MAX, 0, 0], [2, 1, 1])));
+    }
+
+    #[test]
+    fn a_write_needs_copy_dst_one_sample_and_a_depths_whole_level() {
+        let array = target(TextureDimension::D2);
+        let all = part(0, [0; 3], [16, 8, 1]);
+        let sampled = CopyTarget {
+            usage: texture_usage::TEXTURE_BINDING,
+            ..array
+        };
+        assert!(!texture_region_fits(&sampled, &all));
+        assert!(!texture_region_fits(&CopyTarget { samples: 4, ..array }, &all));
+        let depth = CopyTarget {
+            format: TextureFormat::Depth16Unorm,
+            ..array
+        };
+        assert!(texture_region_fits(&depth, &all));
+        assert!(!texture_region_fits(&depth, &part(0, [0; 3], [8, 8, 1])));
+    }
+
+    #[test]
+    fn an_indexed_draw_of_a_strip_is_found_and_a_strip_s_plain_draw_is_not() {
+        let set = |id| PassCommand::SetPipeline(PipelineId(id));
+        let indexed = PassCommand::DrawIndexed {
+            first_index: 0,
+            index_count: 4,
+            base_vertex: 0,
+            first_instance: 0,
+            instance_count: 1,
+        };
+        let plain = PassCommand::Draw {
+            first_vertex: 0,
+            vertex_count: 4,
+            first_instance: 0,
+            instance_count: 1,
+        };
+        let found = |commands: &[PassCommand]| draws_an_indexed_strip(commands, |id| id.0 == 1);
+        assert!(!found(&[set(1), plain, set(2), indexed]));
+        assert!(found(&[set(2), indexed, set(1), indexed]));
     }
 
     #[test]
