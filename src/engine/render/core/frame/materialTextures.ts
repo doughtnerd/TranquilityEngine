@@ -43,8 +43,9 @@
  * reused with a new generation). A load still on its way when the last reference goes is dropped when it lands.
  *
  * **Until it arrives** a texture answers 0, which the template reads as the fallback; when it arrives the source's
- * `version` moves and `materialRows.ts` writes the rows still waiting again. A texture that fails to load stays 0 and
- * warns once.
+ * `version` moves and `materialRows.ts` writes the rows still waiting again. A texture that fails to load, or that the
+ * core refuses, stays 0 and warns once; {@link MaterialTextures.failure} answers why, for an owner that draws something
+ * else meanwhile (a lightmap's) and says it itself.
  *
  * **A level the core did not take** (`texture_write` answers 0: no device yet, as when an image is decoded before the
  * surface's first device attaches) is kept, with its handle given out (the core binds the fallback until the texture
@@ -165,7 +166,8 @@ interface Entry {
   waiting: DecodedImage | null;
   /** Its re-fetch after a replaced device, while the image is being decoded again; else null. */
   refetching: Promise<number | null> | null;
-  failed: boolean;
+  /** Why it could not be made, or made again on a new device; null while it may come. */
+  failed: string | null;
 }
 
 /** A lost device as the textures' assets watch one (`TextureAssets.watch`): told by the source itself. */
@@ -209,11 +211,15 @@ export class MaterialTextures implements MaterialTextureSource {
   /** Levels the core has taken, one more each: while it stands, {@link whole} answers nothing new. */
   taken = 0;
 
-  /** `levels`: every texture's `texture_alloc` `mips` (1: level 0 alone, a lightmap's), or absent, by the image's own settings. */
+  /**
+   * `levels`: every texture's `texture_alloc` `mips` (1: level 0 alone, a lightmap's), or absent, by the image's own
+   * settings. `saidByOwner`: whether an image that could not be made is its owner's to say ({@link failure}).
+   */
   constructor(
     private readonly context: CoreFrameContext,
     private readonly decode: ImageDecoder,
     private readonly levels?: 1,
+    private readonly saidByOwner: (texture: MaterialTextureRef) => boolean = () => false,
   ) {
     this.calls = textureCalls(context.host);
     this.attaches = context.host.deviceAttaches;
@@ -238,7 +244,7 @@ export class MaterialTextures implements MaterialTextureSource {
     let entry = this.byKey[usage].get(key);
     if (entry === undefined) {
       const imported = typeof texture === "string", mips = imported ? this.mipsOf(normalizeAssetPath(texture)) : (this.levels ?? GENERATE_MIPS);
-      entry = { key, texture: this.loadable(texture), usage, read: 0, width: 0, height: 0, handle: 0, device: -1, refs: 0, asset: 0, refetch: this.nextRefetch++, failed: false, imported, mips, made: mips, waiting: null, refetching: null };
+      entry = { key, texture: this.loadable(texture), usage, read: 0, width: 0, height: 0, handle: 0, device: -1, refs: 0, asset: 0, refetch: this.nextRefetch++, failed: null, imported, mips, made: mips, waiting: null, refetching: null };
       this.byKey[usage].set(key, entry);
       this.byRefetch.set(entry.refetch, entry);
       this.unheard ??= Assets.onChanged(this.fileChanged);
@@ -256,6 +262,15 @@ export class MaterialTextures implements MaterialTextureSource {
   whole(texture: MaterialTextureRef, usage: TextureUsage): number {
     const entry = this.byKey[usage].get(keyOf(texture));
     return entry !== undefined && entry.device === this.context.host.deviceAttaches ? entry.handle : 0;
+  }
+
+  /**
+   * Why `texture` read as `usage` is not {@link whole} and will not be until its file changes: its image can't be read,
+   * or the core refused it. Null while it may come. As {@link whole}, it takes, asks for and allocates nothing.
+   */
+  failure(texture: MaterialTextureRef, usage: TextureUsage): string | null {
+    const entry = this.byKey[usage].get(keyOf(texture));
+    return entry === undefined || entry.device === this.context.host.deviceAttaches ? null : entry.failed;
   }
 
   /** Gives back one reference to `texture` read as `usage`; the last frees the core's texture. */
@@ -293,9 +308,12 @@ export class MaterialTextures implements MaterialTextureSource {
   /** Decodes made texture `entry`'s image again and offers it to its handle; `changed`: its file did, so why not is said. */
   private readAgain(entry: Entry, changed: boolean): Promise<number | null> {
     const handle = entry.handle, read = ++entry.read;
+    entry.failed = null;
     const kept = (why: string): null => {
-      if (this.lost(entry)) console.warn(`[render] the texture ${nameOf(entry.texture)} went with the lost device and couldn't be made on the new device (${why}); it draws as the fallback until its file changes`);
-      else if (changed) console.warn(`[render] the texture ${nameOf(entry.texture)} changed, and the core frame draws it as it was (${why})`);
+      if (this.lost(entry)) {
+        entry.failed = why;
+        console.warn(`[render] the texture ${nameOf(entry.texture)} went with the lost device and couldn't be made on the new device (${why}); it draws as the fallback until its file changes`);
+      } else if (changed) console.warn(`[render] the texture ${nameOf(entry.texture)} changed, and the core frame draws it as it was (${why})`);
       return null;
     };
     const done: Promise<number | null> = (entry.refetching = this.decode(entry.texture).then(
@@ -351,7 +369,7 @@ export class MaterialTextures implements MaterialTextureSource {
         if (entry.handle === 0) continue; // made with it when its image lands
       }
       entry.texture = path;
-      entry.failed = false;
+      entry.failed = null;
       if (entry.handle !== 0) void this.readAgain(entry, true);
       else this.load(entry);
     }
@@ -411,7 +429,7 @@ export class MaterialTextures implements MaterialTextureSource {
     this.decode(entry.texture).then(
       (image) => {
         if (this.byRefetch.get(entry.refetch) !== entry || entry.read !== read) return; // released, or its file changed, meanwhile
-        if (!this.make(entry, image)) this.fail(entry, "the core refused it");
+        if (!this.make(entry, image)) this.fail(entry, `the core refused it at ${image.width} × ${image.height}`);
       },
       (err: unknown) => {
         if (this.byRefetch.get(entry.refetch) === entry && entry.read === read) this.fail(entry, (err as Error)?.message ?? String(err));
@@ -463,8 +481,9 @@ export class MaterialTextures implements MaterialTextureSource {
   }
 
   private fail(entry: Entry, why: string): void {
-    if (entry.failed) return;
-    entry.failed = true;
+    if (entry.failed !== null) return;
+    entry.failed = why;
+    if (this.saidByOwner(entry.texture)) return;
     console.warn(`[render] couldn't load the texture ${nameOf(entry.texture)} for the core frame (${why}); it draws as the fallback`);
   }
 }

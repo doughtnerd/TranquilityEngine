@@ -13,6 +13,8 @@ import { bakeImpostor, encodeImpostor, type ImpostorBakeMesh } from "../../../en
 import { bakeClipPalettes, reduceSkeleton, remapWeights } from "../../../engine/models/crowd/palettes";
 import { crowdClipName, trackPoseSampler, type SampledClip } from "../../../engine/models/crowd/trackSampler";
 import { bakeVat, encodeVat } from "../../../engine/models/crowd/vat";
+import { _beginBakeWrite } from "../../../engine/render/bakeWrites";
+import { normalizeAssetPath } from "../../../engine/scene/assetPath";
 import { crowdBakePaths } from "../runtime/crowdService";
 import type { CrowdSet } from "../runtime/types";
 import { withBakedClips, type BakedClipInfo } from "./crowdSetEdits";
@@ -101,9 +103,18 @@ async function bakeModel(model: string, refs: readonly string[], ports: CrowdBak
     await ports.writeBinary(path, bytes);
     files.push(path);
   };
-  await write(paths.palettes, encodeCrowdClips({ palettes, reduced: { palettes: farPalettes, kept: reduced.kept } }));
-  await write(paths.vat, encodeVat(bakeVat(farPalettes, farMesh)));
-  await write(paths.impostor, encodeImpostor(bakeImpostor(farPalettes, farMesh)));
+  // All three made before the first is written: one that can't be leaves the bake there was. A running crowd reads them
+  // together, when they are all written.
+  const clips = encodeCrowdClips({ palettes, reduced: { palettes: farPalettes, kept: reduced.kept } });
+  const vat = encodeVat(bakeVat(farPalettes, farMesh)), impostor = encodeImpostor(bakeImpostor(farPalettes, farMesh));
+  const written = _beginBakeWrite(normalizeAssetPath(paths.palettes));
+  try {
+    await write(paths.palettes, clips);
+    await write(paths.vat, vat);
+    await write(paths.impostor, impostor);
+  } finally {
+    written();
+  }
   return new Map(palettes.clips.map((c) => [c.name, { duration: c.duration, speed: c.speed }]));
 }
 

@@ -141,11 +141,17 @@ describe("baking lightmaps (ADR 0690)", () => {
       };
       return { seen, frames };
     };
-    /** The project, drawing long enough after each write for anything left to a guess to be read. */
+    /**
+     * The project, its lightmap files written so slowly that the World draws longer than the quiet time after each (the
+     * light probes' file, written after them, is not the lightmaps').
+     */
     const slow = (frames: (n: number) => void, broken = ""): LightmapBakeOptions["project"] => {
       const drawn = async (write: Promise<void>) => (await write, frames(100));
       return Object.assign(Object.create(project) as EditorProject, {
-        writeBinary: (path: string, bytes: Uint8Array) => (path.endsWith(broken || " ") ? Promise.reject(new Error("the disk is full")) : drawn(project.writeBinary(path, bytes))),
+        writeBinary: (path: string, bytes: Uint8Array) => {
+          if (path === `${FOLDER}/${broken}`) return Promise.reject(new Error("the disk is full"));
+          return path.startsWith(FOLDER) ? drawn(project.writeBinary(path, bytes)) : project.writeBinary(path, bytes);
+        },
         writeFile: (path: string, text: string) => drawn(project.writeFile(path, text)),
         deleteFile: (path: string) => drawn(project.deleteFile(path)),
         deleteFolder: (path: string) => drawn(project.deleteFolder(path)),

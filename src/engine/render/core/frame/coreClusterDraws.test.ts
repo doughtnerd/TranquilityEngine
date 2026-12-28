@@ -15,7 +15,6 @@ import type { ModelMesh } from "../../../scene/models";
 import { steadyAllocations } from "../../../tests/allocationProfile";
 import { Camera } from "../../camera";
 import { Graphics } from "../../Graphics";
-import { _reloadLightmaps } from "../../lightmaps/worldLightmaps";
 import { LODGroup, MeshRenderer } from "../../meshRenderer";
 import { MATERIAL, PASS_NAME_GEOMETRY } from "../abi";
 import type { CoreHost } from "../CoreHost";
@@ -297,7 +296,6 @@ describe("cluster meshes on the core frame (task D8b″)", () => {
         "lit.lightmaps/light-0.png": png,
       }),
     );
-    _reloadLightmaps();
     await SceneManager.load("lit.scene.json");
     const w = World.require();
     const camera = GameObject.create("camera");
