@@ -292,6 +292,50 @@ describe("a World's static blocks on the core frame (task D24)", () => {
     expect(warn.mock.calls.map((c) => String(c[0]))).toEqual([expect.stringMatching(/static cell .* is drawn without a mesh of tri\.gltf: the core has refused it/)]);
   });
 
+  /** From here on the core's device refuses the triangles' bytes (three indices, where the cube has 36) while `refusing`. */
+  function refuseTriangles(): { refusing: boolean; filled: number; offered: number } {
+    const state = { refusing: true, filled: 0, offered: 0 };
+    const alloc = host!.meshAlloc.bind(host!), commit = host!.meshCommit.bind(host!), triangles = new Set<number>();
+    vi.spyOn(host!, "meshAlloc").mockImplementation((mesh, vertices, indices, layout) => {
+      if (indices === 12) {
+        triangles.add(mesh);
+        state.filled++;
+      }
+      return alloc(mesh, vertices, indices, layout);
+    });
+    vi.spyOn(host!, "meshCommit").mockImplementation((mesh) => {
+      if (!triangles.has(mesh)) return commit(mesh);
+      state.offered++;
+      return state.refusing ? false : commit(mesh);
+    });
+    return state;
+  }
+
+  it("counts a mesh whose buffers the device refuses as one not sent: offered again, said, and drawn once taken (Q3)", async () => {
+    files["tri.gltf"] = triangle();
+    const world = World.require();
+    const route = staticBlockRoute(world);
+    route.bind(["builtin:cube", "red.material.json", "tri.gltf"]);
+    const s = await start(world);
+    await loadModel("tri.gltf");
+    await frames(s, world, 1);
+    const device = refuseTriangles(), warn = vi.mocked(console.warn);
+    warn.mockClear();
+    route.blocks.show(cell(8, [0, 0, 0], true), (1 << 0) | (1 << 3));
+    await frames(s, world, 10);
+    expect([route.blocks.drawn(8), warn.mock.calls.length], "it may still be taken").toEqual([false, 0]);
+    await frames(s, world, 60);
+    expect(route.blocks.drawn(8)).toBe(true);
+    expect(warn.mock.calls.map((c) => String(c[0]))).toEqual([expect.stringMatching(/static cell .* is drawn without a mesh of tri\.gltf: the core has refused it/)]);
+    // offered each frame, its bytes written once
+    expect([device.filled, device.offered >= 60]).toEqual([1, true]);
+    device.refusing = false;
+    await frames(s, world, 1);
+    const taken = device.offered;
+    await frames(s, world, 3);
+    expect(device.offered, "taken: not offered again").toBe(taken);
+  });
+
   it("says a cell past the static rows' room once, by name, and offers it again without a word (V6)", async () => {
     const world = World.require();
     const route = staticBlockRoute(world);

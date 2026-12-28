@@ -58,7 +58,13 @@ fn commit_again(host: &mut Host, device: &mut Watched, mesh: u32) {
             at.add(i).write(index);
         }
     }
-    passes::mesh_commit(&mut host.core.passes, device, mesh);
+    commit(host, device, mesh);
+}
+
+/// Commits `mesh`'s bytes on `device`: whether it took them.
+fn commit(host: &mut Host, device: &mut Watched, mesh: u32) -> bool {
+    let core = &mut host.core;
+    passes::mesh_commit(&mut core.passes, &mut core.frame.results, device, mesh)
 }
 
 /// The indexed draws of the last render pass labelled `label` the device recorded since its log was taken.
@@ -192,6 +198,42 @@ fn a_loss_before_anything_was_made_posts_nothing() {
     assert_eq!(errors(&mut host), []);
     assert_eq!(failed(&host), 0);
     assert_eq!(frames, 3);
+}
+
+#[test]
+fn a_mesh_the_device_refuses_is_said_by_name_once_and_drawn_at_the_commit_it_takes() {
+    let mut first = Watched::new();
+    let (mut host, mesh) = drawing(&mut first);
+    let mut device = Watched::new();
+    device.refuse_writes = true;
+    host.begin();
+    commit_again(&mut host, &mut device, mesh);
+    let said = errors(&mut host);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert_eq!(said[0].arg, mesh);
+    assert_eq!(
+        host.core.frame.results.refused(said[0].text_id),
+        Some(
+            format!(
+                "mesh row {} is not drawn: the device refused the buffer cascades/casters/vertices: the device has \
+                 no memory for it",
+                render_core::scene::handles::index_of(mesh)
+            )
+            .as_str()
+        )
+    );
+    // its bytes are kept for another try, which is a commit alone: refused again (nothing more said), then taken
+    assert!(!commit(&mut host, &mut device, mesh));
+    assert_eq!(errors(&mut host).len(), 1);
+    device.refuse_writes = false;
+    assert!(commit(&mut host, &mut device, mesh));
+    host.plan();
+    host.execute(&mut device);
+    for _ in 0..3 {
+        host.frame(&mut device);
+    }
+    assert_eq!(drawn(&device, COLOUR_LABEL), 1);
+    assert!(commit(&mut host, &mut device, mesh), "nothing left to hand over");
 }
 
 /// The pipeline key of the cube's draw in the last render pass labelled `label`.

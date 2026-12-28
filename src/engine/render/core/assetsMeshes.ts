@@ -240,7 +240,7 @@ export class MeshAssets<D extends MeshPositions = MeshPositions> {
     format.fill(data, new Float32Array(buffer, at, vertexBytes / 4));
     const indexAt = at + padded(vertexBytes);
     (wide ? new Uint32Array(buffer, indexAt, count) : new Uint16Array(buffer, indexAt, count)).set(data.indices);
-    port.meshCommit(handle);
+    if (!port.meshCommit(handle)) return false; // the device refused them: handed over again the next time
     this.sent.set(handle, {
       data,
       residency,

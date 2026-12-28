@@ -1862,7 +1862,8 @@ fn commit_again(scene: &mut Scene, mesh: u32) {
             at.add(i).write(index);
         }
     }
-    passes::mesh_commit(&mut scene.host.core.passes, &mut scene.device, mesh);
+    let core = &mut scene.host.core;
+    passes::mesh_commit(&mut core.passes, &mut core.frame.results, &mut scene.device, mesh);
 }
 
 /// A scene with a casting sun, a casting spot light and a casting point light over one casting cube (its mesh shared

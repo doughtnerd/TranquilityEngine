@@ -3418,6 +3418,12 @@ rule the null device names, the browser's message for a pipeline, else what the 
 pipeline not ready (`Diagnostics.pipeline_skipped_draws`); a shadow draw that waits for its cutout texture is not a
 refusal and is not counted. A lost device's refusals are not said.
 
+**A mesh the device refuses** (Q3). `mesh_commit(mesh)` answers 0 when the device refused one of the mesh's buffers (one
+past its size limit, no memory), 1 otherwise. The core keeps the bytes and says it once a mesh handle ("mesh row 7 is
+not drawn: the device refused the buffer cascades/casters/vertices: …", `arg` the handle). The host counts such a mesh
+as not sent: it commits again each frame, with no `mesh_alloc`, and a static cell that waits for it is said by its
+model's name after 60 frames.
+
 **Once is once a World** (V5). When the host lets its World go (`releaseWorld`) it reads the ring, calls
 **`errors_forget()`** (A0; `Results::forget_said`) and drops its own memory of the codes warned of, so the next World
 on the surface is told of the lists it cuts and of what is refused it. A pipeline that failed is the core's and stays

@@ -765,7 +765,7 @@ memory (`MAY_GROW`); **A2** also creates GPU objects (and so is in `MAY_GROW` to
 | `results_ptr`, `results_ack`, `errors_ptr`, `errors_ack` | `() -> u32`, `(n: u32)` | A0 | §3.6; `panic_ptr` returns the 4 KiB panic buffer |
 | `asset_declare` | `(kind: u32, desc_ptr: u32) -> u32` | A1 | mesh, texture; flags `keptForPicking`, `keptGenerated`, `refetch` (§5.4) |
 | `mesh_alloc` | `(vertex_bytes: u32, index_bytes: u32, layout: u32) -> u32` | A1 | returns a write pointer for the decoder to fill in place |
-| `mesh_commit` | `(mesh: u32)` | A2 | uploads |
+| `mesh_commit` | `(mesh: u32) -> u32` | A2 | uploads; 0 when the device refused (the bytes stay, commit again) |
 | `texture_alloc` | `(w: u32, h: u32, d: u32, fmt: u32, mips: u32) -> u32` | A2 | |
 | `texture_write` | `(tex: u32, mip: u32, ptr: u32, len: u32)` | A2 | |
 | `texture_import` | `(tex: u32, source: externref)` | A2 | web glue only: `copyExternalImageToTexture` from canvas or `ImageBitmap` (`uiTextureUpload.ts`) |

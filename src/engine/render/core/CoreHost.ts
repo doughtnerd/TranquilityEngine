@@ -1178,10 +1178,16 @@ export class CoreHost {
     return this.memory.call.mesh_alloc(mesh, vertexBytes, indexBytes, layout) >>> 0;
   }
 
-  /** Task P7b: mesh row `mesh`'s bytes to the device, and their room given back (`mesh_commit`). */
-  meshCommit(mesh: number): void {
-    this.memory.call.mesh_commit(mesh);
+  /**
+   * Task P7b: mesh row `mesh`'s bytes to the device, and their room given back (`mesh_commit`). False when the device
+   * refused them (said once by the core on the error ring): the core keeps the bytes, so another try is this call
+   * alone, with no {@link meshAlloc}. (The page's module of a core in a worker answers nothing: it has no device, and
+   * its worker's core says a refusal itself.)
+   */
+  meshCommit(mesh: number): boolean {
+    const taken = (this.memory.call.mesh_commit(mesh) as number | undefined) !== 0;
     this.readErrors();
+    return taken;
   }
 
   /**

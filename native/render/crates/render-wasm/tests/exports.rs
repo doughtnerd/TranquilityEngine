@@ -29,7 +29,7 @@ fn before_core_init_a_status_says_so_and_an_address_or_a_count_is_zero() {
     render_wasm::results_ack(1);
     render_wasm::errors_ack(1);
     render_wasm::packet_apply(0, 0);
-    render_wasm::mesh_commit(1);
+    assert_eq!(render_wasm::mesh_commit(1), 1, "refused nothing");
     render_wasm::core_dispose();
 }
 

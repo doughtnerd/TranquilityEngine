@@ -131,6 +131,8 @@ interface MeshRow {
   readonly src: ModelMesh;
   handle: number;
   submeshes: readonly number[];
+  /** Its bytes are in the core's room for them, not on the device yet: a device that refused them is offered them again. */
+  staged: boolean;
   sent: boolean;
   users: number;
 }
@@ -956,7 +958,7 @@ class WorldRows implements RowWriter {
       if (twin !== null) twin.users++; // the batch's hold on its twin
       let m = this.meshes.get(mesh);
       if (m === undefined) {
-        m = { src: mesh, handle: 0, submeshes: NO_RUN, sent: false, users: 0 };
+        m = { src: mesh, handle: 0, submeshes: NO_RUN, staged: false, sent: false, users: 0 };
         this.meshes.set(mesh, m);
         this.newMeshes.push(m);
       }
@@ -1071,18 +1073,24 @@ class WorldRows implements RowWriter {
     }
   }
 
-  /** Hands mesh `m`'s bytes to the core (`meshBytes.ts`'s layout, 32-bit indices after the vertices). False when refused. */
+  /**
+   * Hands mesh `m`'s bytes to the core (`meshBytes.ts`'s layout, 32-bit indices after the vertices). False when the
+   * core has no room for them, or its device refused them: they are then written once, and committed again each frame.
+   */
   private send(m: MeshRow): boolean {
-    const host = this.host, data = m.src.data, tangents = m.src.tangents;
-    const vertexBytes = meshVertexBytes(data, tangents), indexBytes = data.indices.length * 4;
-    if (vertexBytes === 0 || indexBytes === 0) return true; // nothing to draw: nothing to hand over
-    const at = host.meshAlloc(m.handle, vertexBytes, indexBytes, meshLayoutWord(data, tangents));
-    if (at === 0) return false;
-    const buffer = host.buffer();
-    fillMesh(data, new Float32Array(buffer, at, vertexBytes / 4), tangents);
-    new Uint32Array(buffer, at + Math.ceil(vertexBytes / 4) * 4, data.indices.length).set(data.indices);
-    host.meshCommit(m.handle);
-    return true;
+    const host = this.host;
+    if (!m.staged) {
+      const data = m.src.data, tangents = m.src.tangents;
+      const vertexBytes = meshVertexBytes(data, tangents), indexBytes = data.indices.length * 4;
+      if (vertexBytes === 0 || indexBytes === 0) return true; // nothing to draw: nothing to hand over
+      const at = host.meshAlloc(m.handle, vertexBytes, indexBytes, meshLayoutWord(data, tangents));
+      if (at === 0) return false;
+      const buffer = host.buffer();
+      fillMesh(data, new Float32Array(buffer, at, vertexBytes / 4), tangents);
+      new Uint32Array(buffer, at + Math.ceil(vertexBytes / 4) * 4, data.indices.length).set(data.indices);
+    }
+    m.staged = !host.meshCommit(m.handle);
+    return !m.staged;
   }
 
   /** The material runs still to be made, each row written from its surface. */

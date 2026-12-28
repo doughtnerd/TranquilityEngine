@@ -990,7 +990,8 @@ fn mesh_geometry_is_refused_or_committed() {
     assert!(passes::mesh_alloc(state, mesh, 0, 72, u32::from(FULL)).is_null());
     assert!(passes::mesh_alloc(state, mesh, 768, 71, u32::from(FULL)).is_null());
     // a commit of nothing does nothing
-    passes::mesh_commit(state, &mut device, mesh);
+    let results = &mut scene.host.core.frame.results;
+    assert!(passes::mesh_commit(state, results, &mut device, mesh));
     assert!(device.log().writes.is_empty());
     // the room is 4-byte words: the vertex bytes, then the index bytes
     let room = passes::mesh_alloc(state, mesh, 768, 72, u32::from(FULL));

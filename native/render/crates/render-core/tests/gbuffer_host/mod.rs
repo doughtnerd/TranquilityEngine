@@ -246,7 +246,7 @@ impl Host {
                 at.add(i).write(index);
             }
         }
-        passes::mesh_commit(&mut self.core.passes, device, mesh);
+        passes::mesh_commit(&mut self.core.passes, &mut self.core.frame.results, device, mesh);
     }
 
     /// A material the core frame can draw, of surface `surface` (`material_surface`) and flags `flags`.
