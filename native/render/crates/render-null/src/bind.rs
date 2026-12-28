@@ -141,25 +141,19 @@ pub(crate) fn group(device: &NullDevice, desc: &BindGroupDesc<'_>) -> Checked<Gr
     let alive = desc.entries.iter().all(|entry| match entry.resource {
         BindingResource::Buffer { buffer, .. } => device.buffer_alive(buffer),
         BindingResource::TextureView(view) => device.view(view).is_some(),
-        BindingResource::Sampler(sampler) => !sampler.is_null(),
+        BindingResource::Sampler(sampler) => device.sampler(sampler).is_some(),
     });
     must(alive, Rule::DeadHandle)?;
     let mut bound = desc.entries.to_vec();
     bound.sort_by_key(|entry| entry.binding);
-    let same = bound.len() == layout.entries.len()
-        && bound
-            .iter()
-            .zip(&layout.entries)
-            .all(|(entry, asked)| entry.binding == asked.binding);
-    if !same {
-        // of other bindings than its layout: nothing more is checked of it
-        return Ok(Group {
-            layout,
-            entries: desc.entries.to_vec(),
-            bound: Vec::new(),
-            textures: Vec::new(),
-        });
-    }
+    must(
+        bound.len() == layout.entries.len()
+            && bound
+                .iter()
+                .zip(&layout.entries)
+                .all(|(entry, asked)| entry.binding == asked.binding),
+        Rule::GroupEntries,
+    )?;
     let mut textures = Vec::new();
     for (entry, asked) in bound.iter().zip(&layout.entries) {
         match (entry.resource, asked.ty) {

@@ -74,6 +74,31 @@ fn a_multisampled_binding_of_a_filterable_float_or_of_an_array_is_refused() {
 }
 
 #[test]
+fn a_group_of_fewer_more_or_other_bindings_than_its_layout_is_refused() {
+    let mut stage = Stage::new();
+    let buffer = stage.buffer(256, UNIFORM);
+    let layout = stage.layout(COMPUTE, &[uniform(false, 0), uniform(false, 0)]);
+    for bindings in [&[0][..], &[0, 1, 2], &[0, 2], &[1, 1]] {
+        let entries: Vec<_> = bindings
+            .iter()
+            .map(|&binding| BindGroupEntry {
+                binding,
+                resource: whole(buffer),
+            })
+            .collect();
+        refused!(
+            stage.device,
+            Rule::GroupEntries,
+            stage.device.bind_group_create(&BindGroupDesc {
+                label: "group",
+                layout,
+                entries: &entries,
+            })
+        );
+    }
+}
+
+#[test]
 fn a_group_s_entries_may_come_in_any_order() {
     let mut stage = Stage::new();
     let (block, list) = (stage.buffer(256, UNIFORM), stage.buffer(256, STORAGE));

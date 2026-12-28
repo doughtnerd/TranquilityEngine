@@ -102,6 +102,7 @@ rules! {
     LayoutBinding => BadDescriptor, "a bind-group layout's binding numbers are unique and below maxBindingsPerBindGroup";
     StorageVisibility => BadDescriptor, "a read-write storage buffer is not seen from the vertex stage";
     MultisampledBinding => BadDescriptor, "a multisampled texture binding is 2D and not of a filterable float";
+    GroupEntries => BadDescriptor, "a bind group has exactly the bindings of its layout";
     GroupResourceKind => BadDescriptor, "a bind group's resource is of the kind its layout's binding holds";
     GroupBufferUsage => BadDescriptor, "a bound buffer has the UNIFORM or STORAGE usage its binding asks for";
     GroupBufferRange => BadDescriptor, "a buffer binding is inside its buffer and not empty";
