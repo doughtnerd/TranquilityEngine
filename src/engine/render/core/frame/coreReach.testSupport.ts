@@ -41,10 +41,17 @@ export const CASTER = { CUTOUT: 1 << 1, FADE: 1 << 3, TURN: 1 << 4, DOUBLE_SIDED
 
 type Files = Record<string, unknown>;
 
+/** `bytes` in base64, for a data URL. (No `Buffer`: the engine's files are built without Node's types.) */
+function base64(bytes: Uint8Array): string {
+  let text = "";
+  for (let i = 0; i < bytes.length; i++) text += String.fromCharCode(bytes[i]!);
+  return btoa(text);
+}
+
 /** A 4 × 4 image whose alpha is a chequer, as a file of the project. */
 export async function image(): Promise<string> {
   const data = Uint8Array.from({ length: 64 }, (_, i) => (i % 4 === 3 ? ((i >> 2) + (i >> 4)) % 2 * 255 : 40 + i));
-  return `data:image/png;base64,${Buffer.from(await encodePng({ width: 4, height: 4, channels: 4, depth: 8, data })).toString("base64")}`;
+  return `data:image/png;base64,${base64(await encodePng({ width: 4, height: 4, channels: 4, depth: 8, data }))}`;
 }
 
 /** The file of a material: `fields` over the format's defaults. */
@@ -81,9 +88,11 @@ export function quad(having: readonly ("tangents" | "uv2" | "colours")[] = [], m
     ...(having.includes("uv2") ? [{ name: "TEXCOORD_1", type: "VEC2", values: [0, 0, 1, 0, 1, 1, 0, 1] }] : []),
     ...(having.includes("colours") ? [{ name: "COLOR_0", type: "VEC4", values: four([1, 0.5, 0.25, 1]) }] : []),
   ];
-  const parts = [...streams.map((s) => Buffer.from(new Float32Array(s.values).buffer)), Buffer.from(new Uint16Array([0, 1, 2, 0, 2, 3]).buffer)];
-  const bin = Buffer.concat(parts);
+  const parts = [...streams.map((s) => new Uint8Array(new Float32Array(s.values).buffer)), new Uint8Array(new Uint16Array([0, 1, 2, 0, 2, 3]).buffer)];
+  const bin = new Uint8Array(parts.reduce((sum, p) => sum + p.length, 0));
   let offset = 0;
+  for (const p of parts) bin.set(p, (offset += p.length) - p.length);
+  offset = 0;
   const gltf = {
     asset: { version: "2.0" },
     scene: 0,
@@ -97,9 +106,9 @@ export function quad(having: readonly ("tangents" | "uv2" | "colours")[] = [], m
       { bufferView: streams.length, componentType: 5123, count: 6, type: "SCALAR" },
     ],
     bufferViews: parts.map((p) => ({ buffer: 0, byteOffset: (offset += p.length) - p.length, byteLength: p.length })),
-    buffers: [{ uri: `data:application/octet-stream;base64,${bin.toString("base64")}`, byteLength: bin.length }],
+    buffers: [{ uri: `data:application/octet-stream;base64,${base64(bin)}`, byteLength: bin.length }],
   };
-  return `data:model/gltf+json;base64,${Buffer.from(JSON.stringify(gltf)).toString("base64")}`;
+  return `data:model/gltf+json;base64,${base64(new TextEncoder().encode(JSON.stringify(gltf)))}`;
 }
 
 /** A renderer of `mesh` at `x`, half a metre up at the World's middle (of `parent`, when it has one), with `props` of its own. */
