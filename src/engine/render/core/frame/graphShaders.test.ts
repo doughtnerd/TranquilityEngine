@@ -419,6 +419,32 @@ describe("shader graphs on the core frame", () => {
     expect(row(late).shader).toBeGreaterThanOrEqual(FIRST_SHADER_ID);
   });
 
+  it("draws WGSL over the old renderer's names, and says each rewritten line once with its file and line (D22)", async () => {
+    const wgsl = "fn surface(s: MycoSurfaceInput, out: ptr<function, MycoSurface>) {\n  // scene.view\n  (*out).baseColor = fragmentInputs.vPositionW + fragmentInputs.vNormalW;\n  (*out).alpha = uniforms.uMycoTime;\n}";
+    const { frames, rows } = await project(
+      {
+        "s/old.shader.json": { format: "myco.shader@1", target: "lit", wgsl: "asset:s/old.wgsl" },
+        "s/old.wgsl": wgsl,
+        "m/a.material.json": material({ shader: "s/old.shader.json" }),
+        "m/b.material.json": material({ shader: "s/old.shader.json" }),
+      },
+      ["m/a.material.json", "m/b.material.json"],
+    );
+    frames(2);
+    expect(row(rows[0]!).shader).toBeGreaterThanOrEqual(FIRST_SHADER_ID);
+    const said = (name: string, line: number): string => `[myco] s/old.wgsl:${line}: "${name}", a name of the Babylon renderer's shaders, was rewritten for the render core's frame.`;
+    expect(warnings("s/old.wgsl")).toEqual([said("fragmentInputs.vPositionW", 3), said("fragmentInputs.vNormalW", 3), said("uniforms.uMycoTime", 4)]);
+  });
+
+  it("refuses an old name the frame has nothing for with its file and line, and draws the default surface (D22)", async () => {
+    const wgsl = "fn surface(s: MycoSurfaceInput, out: ptr<function, MycoSurface>) {\n  (*out).baseColor = mesh.world[3].xyz;\n  (*out).emission = uniforms.uMycoMainLightColor;\n}";
+    const { rows } = await project({ "s/no.shader.json": { format: "myco.shader@1", target: "lit", wgsl: { code: wgsl } } }, ["s/no.shader.json"]);
+    expect(row(rows[0]!).shader).toBe(0);
+    expect(warnings("s/no.shader.json")).toEqual([
+      `[myco] s/no.shader.json: its WGSL reads "mesh.world" at s/no.shader.json (line 2 of its WGSL), which is a name of the Babylon renderer's shaders; "uniforms.uMycoMainLightColor" at s/no.shader.json (line 3 of its WGSL), which the render core's frame draws from CM4. Its materials draw the default surface.`,
+    ]);
+  });
+
   it("writes every block again on the next device, and takes a block back when nobody draws with it", async () => {
     // blocks as large as they come: 1,024 bytes, 64 to a page
     const properties = Array.from({ length: 64 }, (_, i) => ({ name: `V${i}`, type: "vector4", value: [0, 0, 0, i] }));

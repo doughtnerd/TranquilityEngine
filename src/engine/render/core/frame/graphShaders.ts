@@ -53,6 +53,7 @@ import type { RowWriterFactory } from "./hooks";
 import { registerMaterialResolver, type MaterialColumns, type MaterialResolver, type MaterialResolverTextures, type MaterialRowState, type MaterialSource } from "./materialResolvers";
 import { fileColor } from "./materialValues";
 import { RowImages } from "./rowImages";
+import { oldNameSites } from "./shaderAssetNames";
 import { FIRST_SHADER_ID, shaderRegistry } from "./shaderRegistry";
 
 // --- A graph file, compiled and placed --------------------------------------------------------------------------------
@@ -394,8 +395,10 @@ class GraphShaders implements MaterialResolver {
       return none([], (err as Error).message.replace(/\.$/, ""));
     }
     const deps = compiled.dependencies.map((p) => [p, readAsset(p)] as const);
-    const placed = placeGraph(compiled);
+    const sites = oldNameSites(raw, where, shaderAsset, compiled.dependencies, readAsset);
+    const placed = placeGraph(compiled, sites);
     if (placed.fault !== null) return none(deps, placed.fault);
+    for (const { name, at, rewritten } of sites) if (rewritten) this.warn(`${name}|${at}`, `${at}: "${name}", a name of the Babylon renderer's shaders, was rewritten for the render core's frame.`);
     if (placed.refused.length !== 0) {
       const what = placed.refused.join("; ");
       this.warn(`${where}|${what}`, `${where}: the render core's frame does not draw ${what} yet; the rest of it is drawn.`);
