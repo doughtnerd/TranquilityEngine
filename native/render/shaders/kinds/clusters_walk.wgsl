@@ -28,7 +28,9 @@ struct Queue {
 @group(0) @binding(7) var<storage, read_write> counters: array<atomic<u32>>;
 // The cut's sizes: a record a view.
 @group(0) @binding(8) var<storage, read_write> cut_sizes: array<atomic<u32>>;
+// The depth pyramid (`passes/kinds/pyramid.rs`): the frame before's for the early phase, this frame's for the late.
 @group(0) @binding(9) var<storage, read> pyramid: array<f32>;
+@group(0) @binding(10) var<uniform> late_state: LateState;
 
 fn count(which: u32, n: u32) {
     atomicAdd(&counters[view.index * COUNTERS_WORDS + which], n);

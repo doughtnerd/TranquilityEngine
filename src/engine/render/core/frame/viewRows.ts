@@ -72,6 +72,9 @@ const CORE_FRAME_GEOMETRY_TARGETS = GEOMETRY_TARGETS.VIEW_DEPTH | GEOMETRY_TARGE
 /** A PostProcessing component's curve as `View.tone_curve` has it (the tone map shader's and Babylon's codes). */
 const TONE_CURVE: Readonly<Record<ToneMappingName, number>> = { none: TONE_CURVE_NONE, aces: TONE_CURVE_ACES, agx: TONE_CURVE_AGX, neutral: TONE_CURVE_NEUTRAL };
 
+/** The views a frame draws clusters in at most: `render-core`'s `clusters::plan::VIEWS_MOST` (it takes the first that many flagged passes). */
+const CLUSTER_VIEWS_MOST = 16;
+
 /** The least normal `f32`: what an exposure of 0 is written as, since 0 in `View.exposure` reads 1. */
 const LEAST_EXPOSURE = 1.1754943508222875e-38;
 
@@ -89,6 +92,7 @@ export class ViewRows {
   private plannedCount = 0;
   private warnedMany = false;
   private warnedPlan = false;
+  private warnedClusters = false;
   private readonly rect: ViewportRect = { x: 0, y: 0, width: 1, height: 1 };
   private readonly request: ViewRequest = {
     keyHash: 0,
@@ -175,11 +179,19 @@ export class ViewRows {
     capacities.ranges += batches * n;
   }
 
-  /** Between `frame_begin` and `plan`: the requests planned into view rows, and a geometry pass row a view. */
-  write(): void {
+  /**
+   * Between `frame_begin` and `plan`: the requests planned into view rows, and a geometry pass row a view. `clusters`:
+   * the World holds a cluster mesh (task D8b″), so the views' passes draw clusters (`PASS_FLAGS.CLUSTERS`).
+   */
+  write(clusters = false): void {
     const host = this.host, cameras = this.cameras, n = cameras.length;
     this.plannedCount = 0;
     if (n === 0) return;
+    const flagged = clusters;
+    if (clusters && n > CLUSTER_VIEWS_MOST && !this.warnedClusters) {
+      this.warnedClusters = true;
+      console.warn(`[myco] the core frame draws clusters in ${CLUSTER_VIEWS_MOST} cameras a frame: the cameras past that draw a cluster mesh's plain mesh. Said once.`);
+    }
     if (this.firstView !== 0) {
       // The planner writes from row 0; a writer before this one took rows there.
       this.notPlanned();
@@ -265,7 +277,9 @@ export class ViewRows {
         // Babylon's frame flags a view the GPU does not cull (`coreViewRows.ts`, `MeshBatches.culledOnGpu`). The core
         // frame culls no view on the GPU yet (task F25, which clears it for the views it culls): without it, an
         // occluded row of a `GPU_CULLED` batch would be listed for a GPU test that never runs.
-        pass.flags[p] = PASS_FLAGS.SEEN_ONLY;
+        // `CLUSTERS` (task D8b″): the pass draws a `CLUSTERED` drawable by its cluster model's pages and leaves it
+        // out of its mesh lists (`render-core`'s `clusters::plan`), for the first `CLUSTER_VIEWS_MOST` views.
+        pass.flags[p] = flagged && row < CLUSTER_VIEWS_MOST ? PASS_FLAGS.SEEN_ONLY | PASS_FLAGS.CLUSTERS : PASS_FLAGS.SEEN_ONLY;
         pass.view[p] = row;
         pass.layerMaskLo[p] = mask & 0xffff;
         pass.layerMaskHi[p] = mask >>> 16;

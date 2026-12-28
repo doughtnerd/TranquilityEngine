@@ -10,7 +10,7 @@
 // the cluster has not is given no area by the stage that calls this (`drawn`).
 
 const DRAW_VERTICES: u32 = 384u;
-const LIST_HEADER_WORDS: u32 = 4096u;
+const LIST_HEADER_WORDS: u32 = 131072u;
 const TRIANGLES_MASK: u32 = 255u;
 const BLOCK_HEADER_WORDS: u32 = 9u;
 const BLOCK_STREAMS: u32 = 0u;

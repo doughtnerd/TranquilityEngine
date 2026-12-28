@@ -6,6 +6,10 @@
 // `indirect-first-instance` feature); the core's device draws every indirect draw from instance 0, so a bin's
 // arguments start it at a first *vertex* of its own instead (`first_bin * DRAW_VERTICES`), by which the vertex stage
 // knows its bin and reads the bin's first slot from the draw list's header.
+//
+// Both phases run these two entries (task D8b''): the late phase with the view's late block, whose bins are the
+// view's late ones. Its clusters follow the early phase's in the visible queue and in the view's slots, and its
+// scatter leaves the early phase's alone (`drawn_before`).
 
 struct Queue {
     count: u32,
@@ -49,13 +53,29 @@ fn bin_of(instance: u32, packed: u32) -> u32 {
     return NONE;
 }
 
+// The clusters of the view the phase before this one put in the visible queue: none for the early phase; for the
+// late phase (the view's late block, whose bins are the late ones) the queue's items less the late bins' own.
+fn drawn_before() -> u32 {
+    if (view.phase != PHASE_LATE) {
+        return 0u;
+    }
+    var own = 0u;
+    for (var b = 0u; b < view.bins; b++) {
+        own += atomicLoad(&bins[view.first_bin + b].count);
+    }
+    let h = view.first_queue + QUEUE_VISIBLE;
+    return max(min(queues[h].count, queues[h].capacity), own) - own;
+}
+
 @compute @workgroup_size(1)
 fn prefix() {
-    var running = view.visible_first;
+    let before = drawn_before();
+    var running = view.visible_first + before;
     for (var b = 0u; b < view.bins; b++) {
         let g = view.first_bin + b;
         let n = atomicLoad(&bins[g].count);
         bins[g].start = running;
+        bins[g].before = before;
         atomicStore(&bins[g].cursor, 0u);
         list[g] = running;
         let at = g * DRAW_ARGS_WORDS;
@@ -70,7 +90,11 @@ fn prefix() {
 @compute @workgroup_size(64)
 fn scatter(@builtin(global_invocation_id) id: vec3u) {
     let h = view.first_queue + QUEUE_VISIBLE;
-    if (id.x >= min(queues[h].count, queues[h].capacity)) {
+    if (id.x >= min(queues[h].count, queues[h].capacity) || view.bins == 0u) {
+        return;
+    }
+    // the phase before's clusters are in their own bins' slots already
+    if (id.x < bins[view.first_bin].before) {
         return;
     }
     let item = items[queues[h].first + id.x];

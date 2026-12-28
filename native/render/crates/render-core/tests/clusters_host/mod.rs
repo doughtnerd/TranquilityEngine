@@ -91,6 +91,39 @@ impl Model {
         model
     }
 
+    /// The model's records as they cross to the core (`clusters::store`): the header, the nodes, the groups, the
+    /// clusters, and `pages` (each a first group and a group count). No page is in; cluster `i`'s vertex block starts
+    /// [`within`]`(i)[0]` words into its page and its index bytes `within(i)[1]` bytes.
+    pub fn block(&self, pages: &[[u32; 2]]) -> Vec<u32> {
+        use render_core::clusters::store::*;
+        let clusters = (self.clusters.len() / CLUSTER_WORDS) as u32;
+        let mut block = vec![0u32; HEADER_WORDS];
+        block[0] = RECORDS_MAGIC;
+        block[HEADER_NODES] = (self.nodes.len() / RECORD_WORDS[TABLE_NODES]) as u32;
+        block[HEADER_GROUPS] = self.group_count();
+        block[HEADER_CLUSTERS] = clusters;
+        block[HEADER_PAGES] = pages.len() as u32;
+        block[HEADER_SURFACES] = self.models[MODEL_SURFACES];
+        block.extend_from_slice(&self.nodes);
+        for (g, group) in self.groups.chunks_exact(GROUP_WORDS).enumerate() {
+            let page = pages
+                .iter()
+                .position(|page| (page[0]..page[0] + page[1]).contains(&(g as u32)))
+                .expect("every group has a page");
+            block.extend_from_slice(&[group[GROUP_FIRST_CLUSTER], group[GROUP_CLUSTERS], page as u32, 0]);
+        }
+        for (i, cluster) in self.clusters.chunks_exact(CLUSTER_WORDS).enumerate() {
+            let mut cluster: [u32; CLUSTER_WORDS] = cluster.try_into().expect("a cluster");
+            cluster[CLUSTER_PACKED] &= !FINER_RESIDENT;
+            [cluster[CLUSTER_VERTEX], cluster[CLUSTER_INDEX]] = within(i as u32);
+            block.extend_from_slice(&cluster);
+        }
+        for page in pages {
+            block.extend_from_slice(page);
+        }
+        block
+    }
+
     /// Takes group 0's page out of the pool: the group is not resident, and the cluster it refines says so.
     pub fn evict_finest(&mut self) {
         self.groups[GROUP_FLAGS] &= !GROUP_RESIDENT;
@@ -101,6 +134,16 @@ impl Model {
         (self.groups.len() / GROUP_WORDS) as u32
     }
 }
+
+/// Where cluster `i` of [`Model::block`]'s model starts in its page: its vertex block in words, its index bytes.
+pub fn within(i: u32) -> [u32; 2] {
+    [16 * i, 1024 + 8 * i]
+}
+
+/// The pages of [`Model::two_levels`] as the host cuts them: the coarse level's group (pinned), then the two finest.
+pub const PAGES: [[u32; 2]; 2] = [[2, 1], [0, 2]];
+/// A page's bytes in the tests.
+pub const PAGE_BYTES: usize = 4096;
 
 pub const IDENTITY: [f32; 16] = [
     1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,

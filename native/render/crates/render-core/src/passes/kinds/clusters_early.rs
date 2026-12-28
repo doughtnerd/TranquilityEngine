@@ -10,43 +10,91 @@
 //! Then one indirect draw a bin a view in the geometry pass ([`Kind::view_draws`]), and the same in the colour pass,
 //! which tests the depth they laid `Equal` (R104), through the same chunks.
 //!
-//! **What this does not do yet** (the task's report says each): a view tests no occlusion, so everything the
-//! frustum, the size and the error keep is drawn in this one phase (the geometry pass draws a kind's records once:
-//! a late phase needs it to draw them again after the pyramid); the model's node, group and cluster records and its
-//! pages' bytes have no way into [`NODES`], [`GROUPS`], [`RECORDS`] and [`POOL`] (a model is drawn once
-//! `ClusterModel.data` says they are in, and nothing sets it); no cluster casts a shadow; the marks are written
-//! and not read back (the streaming's requests).
+//! **The models' records and their pages** (task D8b″) are the kind's [`Store`] (`crate::clusters::store`), which
+//! the boundary's `cluster_records` and `cluster_page` fill (`crate::clusters::with_store`). While the store holds
+//! anything, [`STORE_PASS`] is declared before everything above, every frame, drawn or not: it keeps [`NODES`],
+//! [`GROUPS`], [`RECORDS`] and the pool (`Store::pool`'s name) declared, so the graph keeps their bytes, and writes
+//! what changed since the frame before; a frame whose pool grows copies the old pool into the new first
+//! ([`GROW_PASS`], declared after it and performed before its writes: both are this kind's, in one run, and a page
+//! written before the copy would be copied over). An instance whose model row's `data` is not the store's token
+//! for the row is hidden in its record and counted ([`ClustersEarly::instances_stale`]).
 //!
-//! A frame with no cluster view or no cluster instance declares nothing. The limits are `crate::clusters::plan`'s
-//! (views, instances, bins a frame, a view's queues) and are counted there and in the kernels' counters, which are
-//! read back a frame late ([`ClustersEarly::counters`]).
+//! **The two phases** (task D8b″). This kind holds the frame's plan and records, so it writes both phases' view
+//! blocks and gives both phases' draws; the late kernels are `clusters_late.rs`' (after the pyramid), which finds
+//! what it reads by name.
+//!
+//! - *Early* (here): a view tests the pyramid **the frame before** laid, through that frame's view-projection
+//!   and where each instance was. It reads it from [`PYRAMID_BEFORE`], a buffer of this kind's that the late kind
+//!   copies the frame's pyramid into at the end of its work: the pyramid's own buffer does hold the frame before's
+//!   depth until this frame's pyramid pass, but the graph refuses a pass that uses a resource before the pass
+//!   that makes it (`GraphErrorKind::CreatedAfterUse`), and the pyramid's pass is after the geometry pass. What
+//!   is behind it is kept back in the late queues; the rest is drawn in the geometry pass. A view tests only when
+//!   its place in the pyramid is the frame before's ([`pyramid::lay_out`], which this kind runs as the pyramid's
+//!   does, and remembers), and its kernels only when the late kernels ran the frame before ([`LATE_STATE`], which
+//!   the late kind writes: what an early cull keeps back is drawn by them alone) and the pyramid was ever written
+//!   (its coarsest texel is not 0: `clusters::layout::VIEW_PYRAMID_TOP`).
+//! - *Late*: the view's late block ([`LATE_VIEWS`]) tests this frame's pyramid; what it uncovers is counted in
+//!   the view's late bins, which follow every view's early ones, and drawn by this kind's **late records**
+//!   (`raster::LATE`): the geometry pass draws them in a second pass over its targets after the late bins are
+//!   filled, and the colour pass with the rest.
+//!
+//! **Streaming** (task D8b″; `crate::clusters::streaming`). The cuts of both phases mark the groups they drew and
+//! the finer groups they found out of the pool ([`MARKS`]). [`MARKS_PASS`], declared before the tonemap's module (so
+//! after the late kind's cut, whichever frame has one) reads the marks back, at most [`MARKS_IN_FLIGHT`] requests on
+//! their way at once. An answer is handed to the store, which keeps each page's last frame wanted and drawn, and the
+//! cluster page table's `wanted` and `drawn` are written from it in the kind's first run of the frame that finds
+//! the answer. Marks asked for under another `Store::layout` than the store's when they are answered are of other
+//! groups: dropped and counted ([`ClustersEarly::marks_dropped`]), as is an answer that is not the marks' size.
+//!
+//! **What this does not do yet** (the task's report says each): no cluster casts a shadow.
+//!
+//! A frame with no cluster view, no cluster instance or no view with a pixel declares no cull. The limits are
+//! `crate::clusters::plan`'s (views, instances, bins a frame, a view's queues) and are counted there and in the
+//! kernels' counters, which are read back a frame late ([`ClustersEarly::counters`]: the early phase's; the frame's
+//! are the late kind's).
 
 use alloc::vec::Vec;
 
 use render_abi::tables::{
     material_flags, material_surface, mesh_vertex_layout, pass_name, surface_flags,
 };
-use render_device::{buffer_usage, ComputePipelineDesc, Device, ShaderId};
+use render_device::{
+    buffer_usage, ComputePipelineDesc, Device, DeviceError, ReadbackId, ReadbackState, ShaderId,
+};
 use render_shader::geometry::GeometryVariant;
 
+use super::pyramid::{self, Place};
 use super::{
     key, raster, Buffer, BufferSlot, Call, DataLayout, DrawRecord, Hook, Hooks, Instances, Kind,
     Run, Setup, ViewPlan, BASE_MAP,
 };
 use crate::clusters::kernels;
 use crate::clusters::layout::*;
-use crate::clusters::plan::{self, Plan};
+use crate::clusters::plan::{self, Phase, Plan, Tested};
+use crate::clusters::store::{PoolFrame, Store, RECORD_WORDS, TABLE_CLUSTERS, TABLE_GROUPS, TABLE_NODES};
+use crate::clusters::streaming;
 use crate::gpu::Label;
 use crate::graph::spec::{
     Args, Bind, Binding, Dispatch, PassSpec, Readback, Repeat, Source, SpecRun, Step,
 };
-use crate::graph::{BufferDecl, BufferRange, GraphState, PassId};
+use crate::graph::{self, BufferDecl, BufferRange, GraphState, PassId, PassWork};
 use crate::passes::CoreFrame;
 use crate::pipeline::keys::Pass;
 use crate::{Capacities, FrameContext, Status};
 
 /// The graph pass that makes the frame's buffers and uploads its records.
 pub const FRAME_PASS: &str = "clustersFrame";
+/// The graph pass that keeps the store's buffers and writes what changed in them.
+pub const STORE_PASS: &str = "clustersStore";
+/// The graph pass that copies the pool into the larger one, in a frame that grows it.
+pub const GROW_PASS: &str = "clustersPoolGrow";
+/// The graph pass that reads the frame's marks back (the module's notes, "Streaming").
+pub const MARKS_PASS: &str = "clustersMarks";
+/// The module of the core frame [`MARKS_PASS`] is declared before: every cut of the frame is declared by then.
+pub const MARKS_BEFORE: Pass = Pass::Tonemap;
+/// The requests for the marks on their way at once, at most: an answer takes a frame at least, so one alone would
+/// give marks every other frame at best.
+pub const MARKS_IN_FLIGHT: usize = 2;
 /// The views' blocks (`VIEW_*`), [`VIEW_STRIDE`] bytes apart.
 pub const VIEWS: &str = "clusters.views";
 /// The instances' records (`INSTANCE_*`).
@@ -55,11 +103,11 @@ pub const INSTANCES: &str = "clusters.instances";
 pub const MODELS: &str = "clusters.models";
 /// The bin map (`BIN_MAP_WORDS` words an entry).
 pub const BIN_MAP: &str = "clusters.binMap";
-/// The scene's node, group and cluster records and its pages' bytes: persistent, and filled by nothing yet.
+/// The scene's node, group and cluster records: persistent, the store's words. The pages' bytes are the pool,
+/// whose name is the store's (`Store::pool`).
 pub const NODES: &str = "clusters.nodes";
 pub const GROUPS: &str = "clusters.groups";
 pub const RECORDS: &str = "clusters.records";
-pub const POOL: &str = "clusters.pool";
 /// The queues' headers and their items.
 pub const QUEUES: &str = "clusters.queues";
 pub const ITEMS: &str = "clusters.items";
@@ -74,8 +122,15 @@ pub const LIST: &str = "clusters.list";
 pub const ARGS: &str = "clusters.args";
 /// The streaming marks (`MARK_*`), two bits a group.
 pub const MARKS: &str = "clusters.marks";
-/// What the early culls read as last frame's pyramid while no view tests it.
-pub const NO_PYRAMID: &str = "clusters.noPyramid";
+/// The views' late blocks: [`VIEWS`] again with `VIEW_PHASE` late, this frame's pyramid and the views' late bins.
+pub const LATE_VIEWS: &str = "clusters.lateViews";
+/// What the late kind tells the next frame's early kernels (`LATE_STATE_*`): persistent, made here, written there.
+pub const LATE_STATE: &str = "clusters.lateState";
+/// The depth pyramid the late cull tests (`pyramid.rs`' contract): the pyramid kind's, read by name.
+pub const PYRAMID: &str = pyramid::PYRAMID;
+/// The pyramid of the frame before, which the early cull tests: persistent, made here with the bytes of this
+/// frame's pyramid, and written by the late kind's copy of [`PYRAMID`] (the module's notes say why a copy).
+pub const PYRAMID_BEFORE: &str = "clusters.pyramidBefore";
 /// The corners' vertex buffer: zeros, [`DRAW_VERTICES`] vertices a bin (a bin's draw starts at its first).
 pub const CORNERS: &str = "clusters.corners";
 /// The template's instance record of a cluster draw: one, which the chunks do not read.
@@ -94,19 +149,24 @@ pub const WALK_LABEL: &str = "clustersWalk/kernel/hierarchy";
 pub const CUT_LABEL: &str = "clustersCut/kernel/clusters";
 pub const BIN_LABEL: &str = "clustersBin/kernel/draws";
 
-const fn view_block(binding: u32) -> Binding {
-    Binding::new(binding, Source::Graph(VIEWS), Bind::Uniform).each(VIEW_BYTES, VIEW_STRIDE)
+/// A view's block of `views` ([`VIEWS`], [`LATE_VIEWS`]): a repetition's.
+pub(super) const fn view_block(binding: u32, views: &'static str) -> Binding {
+    Binding::new(binding, Source::Graph(views), Bind::Uniform).each(VIEW_BYTES, VIEW_STRIDE)
 }
 
-const fn read(binding: u32, name: &'static str) -> Binding {
+pub(super) const fn uniform(binding: u32, name: &'static str) -> Binding {
+    Binding::new(binding, Source::Graph(name), Bind::Uniform)
+}
+
+pub(super) const fn read(binding: u32, name: &'static str) -> Binding {
     Binding::new(binding, Source::Graph(name), Bind::StorageRead)
 }
 
-const fn read_write(binding: u32, name: &'static str) -> Binding {
+pub(super) const fn read_write(binding: u32, name: &'static str) -> Binding {
     Binding::new(binding, Source::Graph(name), Bind::StorageReadWrite)
 }
 
-const fn write(binding: u32, name: &'static str) -> Binding {
+pub(super) const fn write(binding: u32, name: &'static str) -> Binding {
     Binding::new(binding, Source::Graph(name), Bind::StorageWrite)
 }
 
@@ -115,7 +175,7 @@ pub static WALK: PassSpec<'static> = PassSpec {
     first_key: 0,
     timing: pass_name::CLUSTERS_EARLY,
     bindings: &[
-        view_block(0),
+        view_block(0, VIEWS),
         read(1, INSTANCES),
         read(2, MODELS),
         read(3, NODES),
@@ -124,7 +184,8 @@ pub static WALK: PassSpec<'static> = PassSpec {
         write(6, ITEMS),
         read_write(7, COUNTERS),
         read_write(8, CUT_SIZES),
-        read(9, NO_PYRAMID),
+        read(9, PYRAMID_BEFORE),
+        uniform(10, LATE_STATE),
     ],
     steps: &[Step {
         entry: "walk",
@@ -141,7 +202,7 @@ pub static WALK: PassSpec<'static> = PassSpec {
 pub static CUT: PassSpec<'static> = PassSpec {
     first_key: 8,
     bindings: &[
-        view_block(0),
+        view_block(0, VIEWS),
         read(1, INSTANCES),
         read(2, RECORDS),
         read(3, BIN_MAP),
@@ -151,7 +212,8 @@ pub static CUT: PassSpec<'static> = PassSpec {
         read_write(7, COUNTERS),
         read_write(8, MARKS),
         read_write(9, SCATTER_SIZES),
-        read(10, NO_PYRAMID),
+        read(10, PYRAMID_BEFORE),
+        uniform(11, LATE_STATE),
     ],
     steps: &[Step {
         entry: "cut",
@@ -174,7 +236,7 @@ pub static CUT: PassSpec<'static> = PassSpec {
 pub static BIN: PassSpec<'static> = PassSpec {
     first_key: 16,
     bindings: &[
-        view_block(0),
+        view_block(0, VIEWS),
         read(1, INSTANCES),
         read(2, RECORDS),
         read(3, BIN_MAP),
@@ -204,6 +266,12 @@ pub static BIN: PassSpec<'static> = PassSpec {
 
 const SPECS: [&PassSpec<'static>; 3] = [&WALK, &CUT, &BIN];
 
+/// The channel the marks are read back under: one of the cut's own (a spec's channels are sixteen), past the
+/// indices a spec's readbacks take (`graph::spec::READBACKS_MOST`), so the cut's `answers` never takes it.
+fn marks_channel() -> u32 {
+    CUT.channel(0xF)
+}
+
 /// What a view's cull counted, a frame or more ago (`COUNTER_*`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Counted {
@@ -219,14 +287,44 @@ pub struct ClustersEarly {
     walk: SpecRun,
     cut: SpecRun,
     bin: SpecRun,
-    /// This frame's [`FRAME_PASS`].
+    /// The models' records and pages.
+    store: Store,
+    /// This frame's [`FRAME_PASS`], [`STORE_PASS`] and [`GROW_PASS`].
     frame_pass: PassId,
+    store_pass: PassId,
+    grow_pass: PassId,
+    /// The pool's buffers this frame, as declared.
+    pool: Option<PoolFrame>,
+    /// The pyramid's places this frame ([`pyramid::lay_out`]), and those of the last frame that declared a cull.
+    places: [Place; plan::VIEWS_MOST],
+    place_count: usize,
+    places_before: [Place; plan::VIEWS_MOST],
+    places_before_count: usize,
+    /// The bytes of this frame's pyramid: [`PYRAMID_BEFORE`]'s.
+    pyramid_bytes: u64,
+    /// The last frame that declared a cull.
+    culled: Option<u32>,
+    /// Whether this frame's early blocks test the pyramid: the frame before declared a cull with these places.
+    early_tests: bool,
+    /// Instances of the frame whose model row's `data` is not the store's token: hidden.
+    pub instances_stale: u32,
     /// The instance records a write carries.
     scratch: Vec<u32>,
     /// The counters last read back, by cluster view.
     counted: [Counted; plan::VIEWS_MOST],
     /// Readbacks of the counters the device dropped or answered short.
     pub readbacks_dropped: u32,
+    /// This frame's [`MARKS_PASS`].
+    marks_pass: PassId,
+    /// The marks asked for and not taken yet, and the store's layout each was asked under.
+    marks_asked: [ReadbackId; MARKS_IN_FLIGHT],
+    marks_layout: [u32; MARKS_IN_FLIGHT],
+    /// The frame of the marks the page rows were last written from.
+    marks_written: u32,
+    /// Marks answered and not taken: asked for under another layout of the store, or not the marks' size.
+    pub marks_dropped: u32,
+    /// Requests for the marks the device had no readback slot for: asked again the frame after.
+    pub marks_refused: u32,
 }
 
 impl ClustersEarly {
@@ -243,9 +341,199 @@ impl ClustersEarly {
         self.counted.get(slot).copied().unwrap_or_default()
     }
 
-    /// The bins of every cluster view: the frame's.
+    /// The models' records and pages in the core.
+    pub fn store(&self) -> &Store {
+        &self.store
+    }
+
+    /// The store, for the boundary's calls (`crate::clusters::with_store`).
+    pub fn store_mut(&mut self) -> &mut Store {
+        &mut self.store
+    }
+
+    /// Declares the store's buffers, their uploads, and the pool's copy in a frame that grows it.
+    fn declare_store(&mut self, graph: &mut GraphState) {
+        // sized in powers of two, so a model more seldom makes a table anew; with every usage a frame may make of
+        // them, so a frame that draws no cluster keeps the same buffers
+        let table = |records: u32, words: usize| {
+            BufferDecl::array(4, u64::from(records.max(1).next_power_of_two()) * words as u64)
+                .usage(buffer_usage::STORAGE)
+                .persistent()
+        };
+        let pool_decl = |bytes: u64| {
+            BufferDecl::new(bytes)
+                .usage(buffer_usage::STORAGE | buffer_usage::COPY_SRC | buffer_usage::COPY_DST)
+                .persistent()
+        };
+        self.pool = self.store.pool();
+        let [nodes, groups, clusters] = self.store.counts();
+        // one pass makes every buffer of the store, the pool it grows from too: a buffer is its maker's (the graph
+        // names it by the pass that makes it), and the pool must stay the buffer it was
+        let mut pass = graph.add_pass(STORE_PASS);
+        pass.create_buffer(NODES, table(nodes, RECORD_WORDS[TABLE_NODES]))
+            .create_buffer(GROUPS, table(groups, RECORD_WORDS[TABLE_GROUPS]))
+            .create_buffer(RECORDS, table(clusters, RECORD_WORDS[TABLE_CLUSTERS]))
+            .upload(NODES)
+            .upload(GROUPS)
+            .upload(RECORDS);
+        if let Some(pool) = self.pool {
+            pass.create_buffer(pool.name, pool_decl(pool.bytes)).upload(pool.name);
+            if let Some((from, from_bytes)) = pool.from {
+                pass.create_buffer(from, pool_decl(from_bytes));
+            }
+        }
+        self.store_pass = pass.id();
+        if let Some(PoolFrame {
+            name,
+            from: Some((from, from_bytes)),
+            ..
+        }) = self.pool
+        {
+            let mut pass = graph.add_pass(GROW_PASS);
+            pass.work(PassWork::Copy)
+                .copy_buffer(from, BufferRange::new(0, from_bytes), name, 0);
+            self.grow_pass = pass.id();
+        }
+    }
+
+    /// The pool's copy into the larger one: [`GROW_PASS`]'s work, in an encoder of its own.
+    fn grow<D: Device>(&mut self, frame: &mut CoreFrame<'_, D>) -> Status {
+        let device = &mut *frame.device;
+        let Ok(encoder) = device.encoder_begin(GROW_PASS) else {
+            return Status::Device;
+        };
+        let copied = graph::copy(frame.graph, self.grow_pass, device, encoder);
+        match (copied, device.submit(encoder)) {
+            (Ok(_), Ok(())) => Status::Ok,
+            _ => Status::Device,
+        }
+    }
+
+    /// Writes what the store holds that its buffers do not: [`STORE_PASS`]'s work.
+    fn upload_store<D: Device>(&mut self, frame: &mut CoreFrame<'_, D>) -> Status {
+        let Some(targets) = frame.graph.targets(self.store_pass) else {
+            return Status::Ok;
+        };
+        let mut ok = true;
+        if let Some(pool) = self.pool {
+            // the pool it grows from is the copy's source: with no such buffer nothing was copied, and the upload
+            // finds the pages' bytes gone
+            let grow = frame.graph.targets(self.grow_pass);
+            let from = pool
+                .from
+                .and_then(|(name, _)| grow.as_ref().and_then(|grow| grow.buffer(name)));
+            if let Some(buffer) = targets.buffer(pool.name) {
+                ok &= self.store.upload_pool(frame.device, buffer, from);
+            }
+        }
+        let buffers = [NODES, GROUPS, RECORDS].map(|name| targets.buffer(name));
+        ok &= self.store.upload(frame.device, buffers);
+        if ok {
+            Status::Ok
+        } else {
+            Status::Device
+        }
+    }
+
+    /// Takes the marks the device has answered, oldest first, into the store; then writes the page rows' `wanted`
+    /// and `drawn` when the store's marks are newer than the rows'. The module's notes, "Streaming".
+    fn take_marks<D: Device>(&mut self, frame: &mut CoreFrame<'_, D>) {
+        let channel = marks_channel();
+        for _ in 0..MARKS_IN_FLIGHT {
+            let Some(answer) = frame.device.readback_next_in(channel, channel) else {
+                break;
+            };
+            let place = self.marks_asked.iter().position(|&id| id == answer.id);
+            let layout = place.map(|place| self.marks_layout[place]);
+            if let Some(place) = place {
+                self.marks_asked[place] = ReadbackId::NULL;
+            }
+            if layout != Some(self.store.layout()) || answer.size as usize != self.store.marks_bytes() {
+                frame.device.readback_cancel(answer.id);
+                self.marks_dropped += 1;
+                continue;
+            }
+            let device = &mut *frame.device;
+            let taken = self
+                .store
+                .marks(answer.frame, |room| device.readback_take(answer.id, room).ok());
+            if taken.is_none() {
+                frame.device.readback_cancel(answer.id);
+                self.marks_dropped += 1;
+            }
+        }
+        let (_, marked) = self.store.marked();
+        if marked != self.marks_written {
+            streaming::publish(&*frame.frame, &self.store);
+            self.marks_written = marked;
+        }
+    }
+
+    /// Asks for the frame's marks: [`MARKS_PASS`]'s work, in an encoder of its own, after the frame's cuts were
+    /// submitted. Nothing while [`MARKS_IN_FLIGHT`] requests are on their way.
+    fn ask_marks<D: Device>(&mut self, frame: &mut CoreFrame<'_, D>) -> Status {
+        let device = &mut *frame.device;
+        let mut free = None;
+        for (place, id) in self.marks_asked.iter_mut().enumerate() {
+            // a request the device dropped gives its place back
+            if !id.is_null() && device.readback_state(*id) == ReadbackState::Gone {
+                *id = ReadbackId::NULL;
+            }
+            if id.is_null() && free.is_none() {
+                free = Some(place);
+            }
+        }
+        let Some(place) = free else {
+            return Status::Ok;
+        };
+        let Ok(encoder) = device.encoder_begin(MARKS_PASS) else {
+            return Status::Device;
+        };
+        let asked = graph::readback(
+            frame.graph,
+            self.marks_pass,
+            MARKS,
+            device,
+            encoder,
+            marks_channel(),
+            frame.frame.settings.frame,
+        );
+        let mut status = Status::Ok;
+        match asked {
+            Ok(Some(id)) => {
+                self.marks_asked[place] = id;
+                self.marks_layout[place] = self.store.layout();
+            }
+            Ok(None) => {}
+            // every readback slot of the device is in use
+            Err(DeviceError::OutOfMemory) => self.marks_refused += 1,
+            Err(_) => status = Status::Device,
+        }
+        match device.submit(encoder) {
+            Ok(()) => status,
+            Err(_) => Status::Device,
+        }
+    }
+
+    /// Whether this frame's early blocks test the frame before's pyramid (the module's notes say when).
+    pub fn early_tests(&self) -> bool {
+        self.early_tests
+    }
+
+    /// The bins of every cluster view, both phases': the frame's.
     fn bins_total(&self) -> u64 {
-        (self.plan.view_count * self.plan.bins().len()) as u64
+        u64::from(self.plan.bins_total())
+    }
+
+    /// Where view row `view`'s pyramid is this frame.
+    fn tested(&self, view: u32) -> Option<Tested> {
+        self.places[..self.place_count]
+            .iter()
+            .find(|place| place.view == view)
+            .map(|place| Tested {
+                size: [place.rect[2], place.rect[3]],
+                first: place.first,
+            })
     }
 
     /// Declares the frame's buffers and their uploads.
@@ -255,7 +543,7 @@ impl ClustersEarly {
         let bins = self.bins_total().max(1);
         let instances = u64::from(p.instances());
         let words = |count: u64| BufferDecl::array(4, count.max(1));
-        let persistent = |count: u64| words(count).persistent();
+        let groups = self.store.counts()[TABLE_GROUPS];
         let args = BufferDecl::array(4, bins * DRAW_ARGS_WORDS as u64).usage(buffer_usage::INDIRECT);
         let sizes = BufferDecl::array(4, views * DISPATCH_WORDS as u64).usage(buffer_usage::INDIRECT);
         let corners = BufferDecl::new(bins * u64::from(DRAW_VERTICES) * CORNER_BYTES)
@@ -263,15 +551,22 @@ impl ClustersEarly {
             .persistent();
         let list = u64::from(LIST_HEADER_WORDS)
             + views * u64::from(plan::ROOM_VISIBLE) * VISIBLE_WORDS as u64;
+        // every use a frame makes of it, so it stays the buffer it was
+        let state = BufferDecl::new((LATE_STATE_WORDS * 4) as u64)
+            .usage(buffer_usage::UNIFORM | buffer_usage::COPY_DST)
+            .persistent();
+        // the size of the pyramid it is a copy of (a frame with no pyramid copies nothing into it)
+        let before = BufferDecl::new(self.pyramid_bytes.max(4))
+            .usage(buffer_usage::STORAGE | buffer_usage::COPY_DST)
+            .persistent();
         let mut pass = graph.add_pass(FRAME_PASS);
         pass.create_buffer(VIEWS, BufferDecl::new(views * VIEW_STRIDE))
+            .create_buffer(LATE_VIEWS, BufferDecl::new(views * VIEW_STRIDE))
+            .create_buffer(LATE_STATE, state)
+            .create_buffer(PYRAMID_BEFORE, before)
             .create_buffer(INSTANCES, words(instances * INSTANCE_WORDS as u64))
             .create_buffer(MODELS, words(u64::from(p.model_rows) * MODEL_WORDS as u64))
             .create_buffer(BIN_MAP, words(p.bin_map().len() as u64))
-            .create_buffer(NODES, persistent(u64::from(p.nodes) * NODE_SLOT_WORDS as u64))
-            .create_buffer(GROUPS, persistent(u64::from(p.groups) * GROUP_WORDS as u64))
-            .create_buffer(RECORDS, persistent(u64::from(p.clusters) * CLUSTER_WORDS as u64))
-            .create_buffer(POOL, persistent(p.pool_bytes.div_ceil(4)))
             .create_buffer(QUEUES, words(views * u64::from(QUEUES_A_VIEW) * QUEUE_WORDS as u64))
             .create_buffer(
                 ITEMS,
@@ -283,8 +578,7 @@ impl ClustersEarly {
             .create_buffer(BINS, words(bins * BIN_WORDS as u64))
             .create_buffer(LIST, words(list))
             .create_buffer(ARGS, args)
-            .create_buffer(MARKS, words(marks_words(p.groups) as u64))
-            .create_buffer(NO_PYRAMID, words(4))
+            .create_buffer(MARKS, words(marks_words(groups) as u64))
             .create_buffer(CORNERS, corners)
             .create_buffer(INSTANCE, BufferDecl::new(INSTANCE_BYTES).persistent());
         for name in UPLOADS {
@@ -324,8 +618,19 @@ impl ClustersEarly {
         let mut block = [0u32; VIEW_WORDS];
         let mut queues = [0u32; QUEUE_WORDS * QUEUES_A_VIEW as usize];
         for slot in 0..views {
-            self.plan.view(context, slot, &mut block);
+            let pyramid = self.tested(self.plan.views[slot].view);
+            let early = Phase {
+                late: false,
+                pyramid: pyramid.filter(|_| self.early_tests),
+            };
+            self.plan.view(context, slot, early, &mut block);
             put(upload::VIEWS, slot as u64 * VIEW_STRIDE, &block);
+            let late = Phase {
+                late: true,
+                pyramid,
+            };
+            self.plan.view(context, slot, late, &mut block);
+            put(upload::LATE_VIEWS, slot as u64 * VIEW_STRIDE, &block);
             Plan::queues(slot, &mut queues);
             put(upload::QUEUES, (slot * queues.len() * 4) as u64, &queues);
             // a dispatch of no workgroup until the kernel before it says how many
@@ -334,23 +639,30 @@ impl ClustersEarly {
             put(upload::SCATTER_SIZES, (slot * DISPATCH_WORDS * 4) as u64, &size);
         }
 
+        // the models' tokens, as their rows hold them: a row whose token is not the store's has no records here
+        let token = |row: usize| Plan::token(context, row);
         let instances = self.plan.instances() as usize;
         let mut record = [0u32; INSTANCE_WORDS];
         let mut first = 0;
+        self.instances_stale = 0;
         while first < instances {
             let count = (instances - first).min(CHUNK);
             self.scratch.clear();
             for i in first..first + count {
                 self.plan.instance(context, i, &mut record);
+                let model = record[INSTANCE_MODEL] as usize;
+                if !self.store.holds(model, token(model)) {
+                    record[INSTANCE_FLAGS] |= INSTANCE_HIDDEN;
+                    self.instances_stale += 1;
+                }
                 self.scratch.extend_from_slice(&record);
             }
             put(upload::INSTANCES, (first * INSTANCE_WORDS * 4) as u64, &self.scratch);
             first += count;
         }
 
-        let mut model = [0u32; MODEL_WORDS];
         for row in 0..self.plan.model_rows as usize {
-            Plan::model(context, row, &mut model);
+            let model = self.store.model(row, token(row)).unwrap_or([0; MODEL_WORDS]);
             put(upload::MODELS, (row * MODEL_WORDS * 4) as u64, &model);
         }
         put(upload::BIN_MAP, 0, self.plan.bin_map());
@@ -360,8 +672,7 @@ impl ClustersEarly {
         clear(&mut put, upload::BINS, bins * BIN_WORDS as u64);
         // no bin draws until the bins' kernel has run this frame
         clear(&mut put, upload::ARGS, bins * DRAW_ARGS_WORDS as u64);
-        clear(&mut put, upload::MARKS, marks_words(self.plan.groups) as u64);
-        clear(&mut put, upload::NO_PYRAMID, 4);
+        clear(&mut put, upload::MARKS, marks_words(self.store.counts()[TABLE_GROUPS]) as u64);
         if ok {
             Status::Ok
         } else {
@@ -373,7 +684,7 @@ impl ClustersEarly {
 /// The buffers [`FRAME_PASS`] writes, and their places in [`UPLOADS`].
 const UPLOADS: [&str; 12] = [
     VIEWS, INSTANCES, MODELS, BIN_MAP, QUEUES, COUNTERS, CUT_SIZES, SCATTER_SIZES, BINS, ARGS, MARKS,
-    NO_PYRAMID,
+    LATE_VIEWS,
 ];
 mod upload {
     pub const VIEWS: usize = 0;
@@ -387,7 +698,7 @@ mod upload {
     pub const BINS: usize = 8;
     pub const ARGS: usize = 9;
     pub const MARKS: usize = 10;
-    pub const NO_PYRAMID: usize = 11;
+    pub const LATE_VIEWS: usize = 11;
 }
 
 /// Words as the bytes a buffer holds (the targets are little-endian: wasm, and the hosts the tests run on).
@@ -408,7 +719,8 @@ impl Kind for ClustersEarly {
             return true;
         }
         let room = CHUNK * INSTANCE_WORDS;
-        self.plan.reserve(capacities)
+        self.store.reserve(capacities.cluster_models)
+            && self.plan.reserve(capacities)
             && self
                 .scratch
                 .try_reserve_exact(room.saturating_sub(self.scratch.len()))
@@ -419,25 +731,76 @@ impl Kind for ClustersEarly {
     }
 
     fn passes_wanted(&self, before: Pass, _graph: &GraphState, frame: &FrameContext) -> usize {
-        if before == Self::BEFORE && Plan::wanted(frame) {
-            1 + SPECS.iter().map(|spec| spec.passes()).sum::<usize>()
-        } else {
-            0
+        if before == Pass::Colour {
+            // the geometry pass's second pass of each view this kind gives late records in (`raster::LATE`)
+            let mut rows = [0u32; plan::VIEWS_MOST];
+            return plan::cluster_views(frame, &mut rows);
         }
+        if before == MARKS_BEFORE {
+            return usize::from(Plan::wanted(frame) && self.store.held());
+        }
+        if before != Self::BEFORE {
+            return 0;
+        }
+        let mut passes = 0;
+        if self.store.held() {
+            passes += 1 + usize::from(self.store.pool().is_some_and(|pool| pool.from.is_some()));
+        }
+        if Plan::wanted(frame) {
+            passes += 1 + SPECS.iter().map(|spec| spec.passes()).sum::<usize>();
+        }
+        passes
     }
 
     fn setup(&mut self, before: Pass, setup: &mut Setup<'_>) {
+        if before == MARKS_BEFORE {
+            // the marks of a frame that declared a cull, once every cut that writes them is declared
+            let bytes = self.store.marks_bytes() as u64;
+            if self.culled == Some(setup.frame.settings.frame) && bytes != 0 {
+                let mut pass = setup.graph.add_pass(MARKS_PASS);
+                pass.work(PassWork::Copy)
+                    .readback_at(MARKS, BufferRange::new(0, bytes));
+                self.marks_pass = pass.id();
+            }
+            return;
+        }
         if before != Self::BEFORE {
             return;
         }
+        self.marks_pass = PassId::NONE;
         self.frame_pass = PassId::NONE;
+        self.store_pass = PassId::NONE;
+        self.grow_pass = PassId::NONE;
+        self.pool = None;
         self.plan.build(setup.frame);
-        if !self.plan.draws() {
+        if self.store.held() {
+            self.declare_store(setup.graph);
+        }
+        let (places, texels) = pyramid::lay_out(setup.graph, setup.frame, &mut self.places);
+        self.place_count = places;
+        self.pyramid_bytes = texels * 4;
+        self.early_tests = false;
+        // nothing to walk while no model's records are in
+        let draws = self.plan.draws() && self.store.models() != 0;
+        if draws && places == 0 {
+            // no view the pyramid has a place for (none with a pixel): its kind makes no pyramid for the late
+            // kernels to bind, and nothing would be seen. The frame's buffers are made all the same, for the records
+            // `view_draws` gave before it could know: their bins' arguments stay zeros, and nothing is drawn.
+            self.declare(setup.graph);
+        }
+        if !draws || places == 0 {
             self.walk.idle();
             self.cut.idle();
             self.bin.idle();
             return;
         }
+        let frame = setup.frame.settings.frame;
+        self.early_tests = self.culled == Some(frame.wrapping_sub(1))
+            && self.places_before_count == places
+            && self.places_before[..places] == self.places[..places];
+        self.culled = Some(frame);
+        self.places_before = self.places;
+        self.places_before_count = places;
         self.declare(setup.graph);
         let mut repeats = [Repeat::ONCE; plan::VIEWS_MOST];
         for repeat in &mut repeats[..self.plan.view_count] {
@@ -479,6 +842,19 @@ impl Kind for ClustersEarly {
                     }
                 }
             });
+            self.take_marks(frame);
+        }
+        if run.has(self.grow_pass) {
+            let status = self.grow(frame);
+            if status != Status::Ok {
+                return status;
+            }
+        }
+        if run.has(self.store_pass) {
+            let status = self.upload_store(frame);
+            if status != Status::Ok {
+                return status;
+            }
         }
         if run.has(self.frame_pass) {
             let status = self.upload(frame);
@@ -497,6 +873,12 @@ impl Kind for ClustersEarly {
                 status = this;
             }
         }
+        if run.has(self.marks_pass) {
+            let this = self.ask_marks(frame);
+            if status == Status::Ok {
+                status = this;
+            }
+        }
         status
     }
 
@@ -508,7 +890,15 @@ impl Kind for ClustersEarly {
         let Some(slot) = self.plan.slot_of(plan.view as u32) else {
             return;
         };
+        // no page was ever in: no cluster has a vertex to pull
+        let Some(pool) = self.store.pool() else {
+            return;
+        };
+        if self.store.models() == 0 {
+            return;
+        }
         let first_bin = self.plan.views[slot].first_bin;
+        let late_first_bin = self.plan.late_first_bin(slot);
         let corners = plan.buffer(Buffer::Graph(CORNERS));
         let instance = plan.buffer(Buffer::Graph(INSTANCE));
         let args = plan.buffer(Buffer::Graph(ARGS));
@@ -516,7 +906,7 @@ impl Kind for ClustersEarly {
             plan.buffer(Buffer::Graph(LIST)),
             plan.buffer(Buffer::Graph(INSTANCES)),
             plan.buffer(Buffer::Graph(RECORDS)),
-            plan.buffer(Buffer::Graph(POOL)),
+            plan.buffer(Buffer::Graph(pool.name)),
         ];
         let c = plan.tables;
         for (b, bin) in self.plan.bins().iter().enumerate() {
@@ -549,30 +939,30 @@ impl Kind for ClustersEarly {
                     maps |= BASE_MAP;
                 }
             }
-            let global = first_bin + b as u32;
-            plan.push(
-                DrawRecord::own(Self::KEY, corners, BufferSlot::NONE)
-                    .with_vertices(mesh_vertex_layout::POSITION_NORMAL_UV, 0, false)
-                    .with_instances(Instances::Buffers {
-                        buffers: [instance, BufferSlot::NONE],
-                        first: 0,
-                        count: 1,
-                    })
-                    // the bin's clusters are counted on the GPU: the triangles drawn are the counters', read back
-                    .with_call(Call::Indirect {
-                        buffer: args,
-                        offset: global * (DRAW_ARGS_WORDS * 4) as u32,
-                        triangles: 0,
-                    })
-                    .with_surface(
-                        material,
-                        variant,
-                        if bin.mirrored { raster::MIRRORED } else { 0 },
-                    )
-                    .with_shader(c.material_shader.words(at))
-                    .with_maps(maps, if needs_base { BASE_MAP } else { 0 })
-                    .with_data(&data),
-            );
+            // the bin's clusters are counted on the GPU: the triangles drawn are the counters', read back
+            let call = |global: u32| Call::Indirect {
+                buffer: args,
+                offset: global * (DRAW_ARGS_WORDS * 4) as u32,
+                triangles: 0,
+            };
+            let winding = if bin.mirrored { raster::MIRRORED } else { 0 };
+            let early = DrawRecord::own(Self::KEY, corners, BufferSlot::NONE)
+                .with_vertices(mesh_vertex_layout::POSITION_NORMAL_UV, 0, false)
+                .with_instances(Instances::Buffers {
+                    buffers: [instance, BufferSlot::NONE],
+                    first: 0,
+                    count: 1,
+                })
+                .with_call(call(first_bin + b as u32))
+                .with_surface(material, variant, winding)
+                .with_shader(c.material_shader.words(at))
+                .with_maps(maps, if needs_base { BASE_MAP } else { 0 })
+                .with_data(&data);
+            plan.push(early);
+            // the bin again for what the late phase uncovers: the view's late bin, drawn after it is filled
+            let mut late = early.with_call(call(late_first_bin + b as u32));
+            late.raster |= raster::LATE;
+            plan.push(late);
         }
     }
 

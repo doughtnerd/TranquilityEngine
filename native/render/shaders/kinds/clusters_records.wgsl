@@ -43,7 +43,7 @@ const MARK_DRAWN: u32 = 1u;
 const DRAW_VERTICES: u32 = 384u;
 const WORKGROUP: u32 = 64u;
 const WALK_STACK: u32 = 64u;
-const LIST_HEADER_WORDS: u32 = 4096u;
+const LIST_HEADER_WORDS: u32 = 131072u;
 const PYRAMID_LEVELS_MOST: u32 = 12u;
 
 // A view's block: its record and the kernels' parameters for it (`VIEW_*`, 108 words).
@@ -73,6 +73,14 @@ struct View {
     unproject_a: f32,
     unproject_b: f32,
     pyramid_first: u32,
+    pyramid_top: u32,
+    pad1: u32,
+    pad2: u32,
+}
+
+// What the late phase tells the next frame's early phase (`LATE_STATE_*`, 4 words): whether its kernels ran.
+struct LateState {
+    ran: u32,
     pad0: u32,
     pad1: u32,
     pad2: u32,

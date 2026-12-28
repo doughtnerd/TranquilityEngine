@@ -137,11 +137,21 @@ pub const VIEW_UNPROJECT_A: usize = 102;
 pub const VIEW_UNPROJECT_B: usize = 103;
 /// The first texel of the view's pyramid in the pyramid buffer.
 pub const VIEW_PYRAMID_FIRST: usize = 104;
+/// The view's coarsest texel in the pyramid buffer (its last level's one texel: the farthest depth of the whole
+/// view). 0 there says the pyramid was never written, and no box is tested against it: a buffer just made is
+/// zeros, and depth 0 would hide everything.
+pub const VIEW_PYRAMID_TOP: usize = 105;
 pub const VIEW_ORTHOGRAPHIC: u32 = 1;
 pub const VIEW_OCCLUSION: u32 = 2;
 
 pub const PHASE_EARLY: u32 = 0;
 pub const PHASE_LATE: u32 = 1;
+
+/// What the late phase tells the next frame's early phase (a uniform block, written by the host of the late
+/// kernels after they ran): whether they ran. An early cull keeps back what is behind the pyramid only when they
+/// did, since what it keeps back is drawn by them alone.
+pub const LATE_STATE_WORDS: usize = 4;
+pub const LATE_STATE_RAN: usize = 0;
 
 /// A queue: how many items were pushed (past `capacity`: dropped, and counted), where its items start, its room.
 pub const QUEUE_WORDS: usize = 8;
@@ -162,8 +172,9 @@ pub const QUEUE_LATE_CLUSTERS: u32 = 4;
 pub const WORK_ITEM_WORDS: usize = 2;
 /// A slot of the draw list: an instance and a cluster.
 pub const VISIBLE_WORDS: usize = 2;
-/// A bin of a view: its clusters this phase, its first slot of the draw list, the scatter's cursor, and the clusters
-/// the phases before this one drew (the late phase's draws start after them).
+/// A bin of a view in one phase: its clusters, its first slot of the draw list, the scatter's cursor, and the
+/// clusters of the view the phase before this one drew, over all its bins (the late phase's slots start after
+/// them, and its scatter leaves the first that many of the visible queue alone).
 pub const BIN_WORDS: usize = 4;
 pub const BIN_COUNT: usize = 0;
 pub const BIN_START: usize = 1;
@@ -184,9 +195,10 @@ pub const COUNTER_DROPPED_VISIBLE: usize = 6;
 /// scatter's, written by the cut): three workgroup counts and a word of padding. The host writes `[0, 1, 1, 0]`
 /// each frame and a kernel raises the first.
 pub const DISPATCH_WORDS: usize = 4;
-/// The bins a frame has at most, over every view: the draw list starts with as many words, a bin's first slot
-/// each (the vertex stage reads its bin's there), and its slots follow.
-pub const LIST_HEADER_WORDS: u32 = 4096;
+/// The bins a frame has at most, over every view and both phases (a view's bins twice: the early phase's, then
+/// after every view's the late phase's): the draw list starts with as many words, a bin's first slot each (the
+/// vertex stage reads its bin's there), and its slots follow. 4096 bins a view, twice, for 16 views.
+pub const LIST_HEADER_WORDS: u32 = 131_072;
 
 /// The marks: two words for every 32 groups, the groups a view wants finer and the groups it drew.
 pub const MARKS_PER_32: usize = 2;

@@ -142,11 +142,36 @@ export interface MaterialCalls {
 }
 
 /**
+ * A cluster model's records and its pages' bytes into the core (CM3 task D8b″;
+ * `render-wasm/src/exports/clusters.rs`, which gives each call's contract), with their arguments named. The block
+ * `cluster_records` reads is the store's (`layouts.md` section 15, "The clusters' records").
+ * `frame/clusterRows.ts` is their caller. Absent from the page-side module of the worker build (it has no store).
+ */
+export interface ClusterCalls {
+  /** A1: takes in the records of the cluster model whose row `model` is the handle of, from the block at `ptr` (`length` bytes); the token for the row's `data` (never 0), 0 when refused. `length` 0 forgets the model's records and pages. Needs no device. */
+  cluster_records(model: number, ptr: number, length: number): number;
+  /** A1: puts page `page` (its index in the model) of model `model` in the pool, from the `length` bytes at `ptr`; 1 when it is in, 0 when refused. `length` 0 takes it out. The next core frame writes the bytes to the device. */
+  cluster_page(model: number, page: number, ptr: number, length: number): number;
+  /** A0: the size in bytes the pool never grows past becomes `bytes` (0: unchanged); the limit in effect. */
+  cluster_pool_limit(bytes: number): number;
+  /** A0: how many times the pool's bytes were lost (every page is handed again when it steps); with `outLength` of 4 or more, the state's words at `outPtr` (that count, the pages in, the models in, the pool's bytes, the bytes used, a version). */
+  cluster_state(outPtr: number, outLength: number): number;
+  /** A0: how many calls the store refused; with `outLength` of 4 or more, the last one's words at `outPtr` (their byte length as a `u32`, then as many of the UTF-8 bytes as fit). */
+  cluster_refusals(outPtr: number, outLength: number): number;
+}
+
+/**
  * Every export of the module (`api-and-models.md` section 5.1), by its name there. A pointer comes back as the
  * signed `i32` WebAssembly returns: read it with `>>> 0`.
  */
 export type CoreCalls = Pick<
-  Omit<Raw, keyof GlueCalls | keyof Revision7Calls | keyof BufferCalls | keyof PassCalls | keyof MaterialCalls> & GlueCalls & Revision7Calls & BufferCalls & PassCalls & MaterialCalls,
+  Omit<Raw, keyof GlueCalls | keyof Revision7Calls | keyof BufferCalls | keyof PassCalls | keyof MaterialCalls | keyof ClusterCalls> &
+    GlueCalls &
+    Revision7Calls &
+    BufferCalls &
+    PassCalls &
+    MaterialCalls &
+    ClusterCalls,
   ExportName
 >;
 

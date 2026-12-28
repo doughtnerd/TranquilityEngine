@@ -119,11 +119,22 @@ pub fn metres(view: &[u32], depth: f32) -> f32 {
     }
 }
 
-/// Whether the view tests the instance against the pyramid (`testsOcclusion`).
-pub fn tests_occlusion(view: &[u32], flags: u32) -> bool {
-    view[VIEW_FLAGS] & VIEW_OCCLUSION != 0
-        && flags & INSTANCE_OCCLUDABLE != 0
-        && view[VIEW_PYRAMID_WIDTH] != 0
+/// Whether the view tests the instance against the pyramid (`testsOcclusion`): the view's block says so, the
+/// instance may be hidden, an early cull only when the late kernels ran the frame before (`late_ran`: what it
+/// keeps back is drawn by them alone), and only against a pyramid that was written (its coarsest texel is not 0).
+pub fn tests_occlusion(view: &[u32], flags: u32, late_ran: bool, pyramid: &[f32]) -> bool {
+    if view[VIEW_FLAGS] & VIEW_OCCLUSION == 0
+        || flags & INSTANCE_OCCLUDABLE == 0
+        || view[VIEW_PYRAMID_WIDTH] == 0
+    {
+        return false;
+    }
+    if view[VIEW_PHASE] != PHASE_LATE && !late_ran {
+        return false;
+    }
+    pyramid
+        .get(view[VIEW_PYRAMID_TOP] as usize)
+        .is_some_and(|&depth| depth != 0.0)
 }
 
 /// Whether the box is behind the pyramid everywhere it covers (`occluded`). `pyramid` is the whole pyramid buffer;
@@ -237,6 +248,8 @@ pub struct Scene<'a> {
     pub clusters: &'a [u32],
     pub instances: &'a [u32],
     pub bin_map: &'a [u32],
+    /// The late state's `LATE_STATE_RAN`: whether the late kernels ran the frame before.
+    pub late_ran: bool,
 }
 
 /// The room of a view's queues, in items.
@@ -256,11 +269,15 @@ pub struct Culled {
     pub queues: [Vec<[u32; 2]>; QUEUES_A_VIEW as usize],
     pub dropped: [u32; QUEUES_A_VIEW as usize],
     pub counters: [u32; COUNTERS_WORDS],
-    /// By bin of the view: count, start (a slot of the draw list), cursor, before.
+    /// By bin of the view: count, start (a slot of the draw list), cursor, before. The early phase's.
     pub bins: Vec<[u32; BIN_WORDS]>,
     /// By bin of the view: its indirect arguments.
     pub args: Vec<[u32; DRAW_ARGS_WORDS]>,
-    /// The view's slots of the draw list, from its `VIEW_VISIBLE_FIRST`: bin after bin.
+    /// The view's late bins and their arguments ([`cull_late`]).
+    pub late_bins: Vec<[u32; BIN_WORDS]>,
+    pub late_args: Vec<[u32; DRAW_ARGS_WORDS]>,
+    /// The view's slots of the draw list, from its `VIEW_VISIBLE_FIRST`: the early phase's, bin after bin, then
+    /// the late phase's.
     pub list: Vec<[u32; 2]>,
     /// The cut's and the scatter's workgroups (x; y and z are 1).
     pub cut_groups: u32,
@@ -318,7 +335,7 @@ fn walk_from(scene: &Scene<'_>, view: &[u32], room: &Room, i: u32, node: u32, py
     let late = view[VIEW_PHASE] == PHASE_LATE;
     let instance = instance_of(scene, i);
     let world = mat(instance, INSTANCE_WORLD);
-    let occlusion = tests_occlusion(view, instance[INSTANCE_FLAGS]);
+    let occlusion = tests_occlusion(view, instance[INSTANCE_FLAGS], scene.late_ran, pyramid);
     let mut stack = [0u32; WALK_STACK as usize];
     let mut top = 1usize;
     stack[0] = node;
@@ -388,7 +405,10 @@ fn walk(scene: &Scene<'_>, view: &[u32], room: &Room, i: u32, pyramid: &[f32], o
         return;
     }
     let root = scene.models[model * MODEL_WORDS + MODEL_FIRST_NODE];
-    if tests_occlusion(view, flags) && (late || still(instance)) && occluded(view, &b, late, pyramid) {
+    if tests_occlusion(view, flags, scene.late_ran, pyramid)
+        && (late || still(instance))
+        && occluded(view, &b, late, pyramid)
+    {
         if !late && !out.push(QUEUE_LATE_INSTANCES, room.late_instances, [i, root]) {
             out.counters[COUNTER_DROPPED_NODES] += 1;
         }
@@ -396,6 +416,28 @@ fn walk(scene: &Scene<'_>, view: &[u32], room: &Room, i: u32, pyramid: &[f32], o
     }
     out.counters[COUNTER_VISIBLE_INSTANCES] += 1;
     walk_from(scene, view, room, i, root, pyramid, out);
+}
+
+/// The late walk's thread for an instance the early walk kept back whole (`walk_late_instances`): its box
+/// against this frame's pyramid, then its hierarchy from the root the item names.
+fn walk_late_instance(scene: &Scene<'_>, view: &[u32], room: &Room, item: [u32; 2], pyramid: &[f32], out: &mut Culled) {
+    let instance = instance_of(scene, item[0]);
+    let b = Bounds {
+        lo: vec3(instance, INSTANCE_BOX_MIN),
+        hi: vec3(instance, INSTANCE_BOX_MAX),
+    };
+    if tests_occlusion(view, instance[INSTANCE_FLAGS], scene.late_ran, pyramid)
+        && occluded(view, &b, true, pyramid)
+    {
+        return;
+    }
+    out.counters[COUNTER_VISIBLE_INSTANCES] += 1;
+    walk_from(scene, view, room, item[0], item[1], pyramid, out);
+}
+
+/// The late walk's thread for a node the early walk kept back (`walk_late_nodes`): its children again.
+fn walk_late_node(scene: &Scene<'_>, view: &[u32], room: &Room, item: [u32; 2], pyramid: &[f32], out: &mut Culled) {
+    walk_from(scene, view, room, item[0], item[1], pyramid, out);
 }
 
 /// The bin of the view an instance's cluster draws in ([`NONE`]: none).
@@ -436,7 +478,7 @@ fn cut(scene: &Scene<'_>, view: &[u32], room: &Room, item: [u32; 2], pyramid: &[
     if !in_planes(view, &to_world(&mat(instance, INSTANCE_WORLD), lo, hi)) {
         return;
     }
-    if tests_occlusion(view, instance[INSTANCE_FLAGS])
+    if tests_occlusion(view, instance[INSTANCE_FLAGS], scene.late_ran, pyramid)
         && occluded(view, &to_world(&seen_world(instance, late), lo, hi), late, pyramid)
     {
         if !late && !out.push(QUEUE_LATE_CLUSTERS, room.late_clusters, item) {
@@ -452,7 +494,9 @@ fn cut(scene: &Scene<'_>, view: &[u32], room: &Room, item: [u32; 2], pyramid: &[
         out.counters[COUNTER_DROPPED_VISIBLE] += 1;
         return;
     }
-    out.bins[bin as usize][BIN_COUNT] += 1;
+    // the phase's bins: the view's block names the late ones for the late phase
+    let bins = if late { &mut out.late_bins } else { &mut out.bins };
+    bins[bin as usize][BIN_COUNT] += 1;
     let group = cluster[CLUSTER_GROUP];
     out.marks[mark_word(0, group, MARK_DRAWN) as usize] |= mark_bit(group);
     if wants_finer(packed, refined, fine_enough) {
@@ -465,12 +509,23 @@ fn cut(scene: &Scene<'_>, view: &[u32], room: &Room, item: [u32; 2], pyramid: &[
 /// The bins' starts and arguments (`prefix`): bin after bin from the view's first slot; a bin's draw is
 /// [`DRAW_VERTICES`] vertices an instance, its first vertex the bin's place in the frame times that (the vertex
 /// stage finds its bin by it: the device draws an indirect draw from instance 0).
+///
+/// The late phase's bins (the view's late block) start after the early phase's clusters, which are the first of
+/// the visible queue ([`drawn_before`]).
 fn prefix(view: &[u32], out: &mut Culled) {
-    let mut running = view[VIEW_VISIBLE_FIRST];
-    for (b, bin) in out.bins.iter_mut().enumerate() {
+    let late = view[VIEW_PHASE] == PHASE_LATE;
+    let before = drawn_before(view, out);
+    let mut running = view[VIEW_VISIBLE_FIRST] + before;
+    let (bins, args) = if late {
+        (&mut out.late_bins, &mut out.late_args)
+    } else {
+        (&mut out.bins, &mut out.args)
+    };
+    for (b, bin) in bins.iter_mut().enumerate() {
         bin[BIN_START] = running;
+        bin[BIN_BEFORE] = before;
         bin[BIN_CURSOR] = 0;
-        out.args[b] = [
+        args[b] = [
             DRAW_VERTICES,
             bin[BIN_COUNT],
             (view[VIEW_FIRST_BIN] + b as u32) * DRAW_VERTICES,
@@ -480,18 +535,34 @@ fn prefix(view: &[u32], out: &mut Culled) {
     }
 }
 
-/// The scatter (`scatter`): each cluster to draw into its bin's next slot.
+/// The clusters of the view the phase before this one put in the visible queue (`drawn_before`): none for the
+/// early phase; for the late phase the queue's items less the late bins' own.
+fn drawn_before(view: &[u32], out: &Culled) -> u32 {
+    if view[VIEW_PHASE] != PHASE_LATE {
+        return 0;
+    }
+    let own: u32 = out.late_bins.iter().map(|bin| bin[BIN_COUNT]).sum();
+    let queued = out.queues[QUEUE_VISIBLE as usize].len() as u32;
+    queued.max(own) - own
+}
+
+/// The scatter (`scatter`): each cluster to draw into its bin's next slot. The late phase's leaves the early
+/// phase's clusters, the first of the queue, where they are.
 fn scatter(scene: &Scene<'_>, view: &[u32], out: &mut Culled) {
+    let late = view[VIEW_PHASE] == PHASE_LATE;
     let total = out.queues[QUEUE_VISIBLE as usize].len();
-    out.list.clear();
     out.list.resize(total, [NONE, NONE]);
-    for t in 0..total {
+    let bins = if late { &mut out.late_bins } else { &mut out.bins };
+    let Some(before) = bins.first().map(|bin| bin[BIN_BEFORE] as usize) else {
+        return;
+    };
+    for t in before..total {
         let item = out.queues[QUEUE_VISIBLE as usize][t];
         let instance = instance_of(scene, item[0]);
         let packed = scene.clusters[item[1] as usize * CLUSTER_WORDS + CLUSTER_PACKED];
         let bin = bin_of(scene, view, instance, packed) as usize;
-        let at = out.bins[bin][BIN_START] + out.bins[bin][BIN_CURSOR];
-        out.bins[bin][BIN_CURSOR] += 1;
+        let at = bins[bin][BIN_START] + bins[bin][BIN_CURSOR];
+        bins[bin][BIN_CURSOR] += 1;
         out.list[(at - view[VIEW_VISIBLE_FIRST]) as usize] = item;
     }
 }
@@ -517,6 +588,38 @@ pub fn cull(scene: &Scene<'_>, view: &[u32], room: &Room, groups: u32, pyramid: 
     prefix(view, &mut out);
     scatter(scene, view, &mut out);
     out
+}
+
+/// A view's late phase, in the late kernels' order: the instances and the nodes the early walk kept back, the
+/// late queue's clusters (what the early cut kept back and what those walks reached), the late bins' prefix and
+/// scatter. `view` is the view's **late** block and `pyramid` this frame's pyramid: the depth the early phase's
+/// draws laid. `out` is what [`cull`] answered for the view, and is added to: the counters, the marks, the
+/// visible queue and the draw list are both phases', the bins and their arguments the late phase's own
+/// ([`Culled::late_bins`]).
+pub fn cull_late(scene: &Scene<'_>, view: &[u32], room: &Room, pyramid: &[f32], out: &mut Culled) {
+    let bins = view[VIEW_BINS] as usize;
+    out.late_bins.clear();
+    out.late_bins.resize(bins, [0; BIN_WORDS]);
+    out.late_args.clear();
+    out.late_args.resize(bins, [0; DRAW_ARGS_WORDS]);
+    if view[VIEW_PHASE] != PHASE_LATE {
+        return;
+    }
+    for t in 0..out.queues[QUEUE_LATE_INSTANCES as usize].len() {
+        let item = out.queues[QUEUE_LATE_INSTANCES as usize][t];
+        walk_late_instance(scene, view, room, item, pyramid, out);
+    }
+    for t in 0..out.queues[QUEUE_LATE_NODES as usize].len() {
+        let item = out.queues[QUEUE_LATE_NODES as usize][t];
+        walk_late_node(scene, view, room, item, pyramid, out);
+    }
+    for t in 0..out.queues[QUEUE_LATE_CLUSTERS as usize].len() {
+        let item = out.queues[QUEUE_LATE_CLUSTERS as usize][t];
+        cut(scene, view, room, item, pyramid, out);
+    }
+    out.scatter_groups = (out.queues[QUEUE_VISIBLE as usize].len() as u32).div_ceil(WORKGROUP);
+    prefix(view, out);
+    scatter(scene, view, out);
 }
 
 /// A vertex of a cluster's draw as the vertex pull decodes it (`clusters_vertex.wgsl`): position, normal, UV.
