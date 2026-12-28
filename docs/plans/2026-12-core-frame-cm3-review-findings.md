@@ -57,8 +57,16 @@ Status words: **open**, **task** (which), **merged**, **refuted**, **owner** (wa
 
 ## Where the five merges meet (X): the first review, in the fix round FX1 and FX2
 
-In the log's entry "The review of where the five meet": X1 crowds and vertex code (R132), X2 a coded cutout on a
-crowd, X3 the casters' albedo, X4 `own0`/`own1` one writer, X8a the trial compile (FX1: building).
+**FX1 merged (`6de77c1b3`, about 3 human-days):** X1 a crowd's material draws and casts without its vertex code
+(a flag on the kind's hooks in the composer, one filter for all four templates), said once a material; X2 a coded
+cutout on a crowd cuts its shadow (the mesh kind's rule); X3 the casters give a material's code a white albedo;
+X4 `own0`/`own1` have one writer (the composer names both owners, the host leaves the plugin off, and a slot
+contribution that writes either is refused at `slots.register`); X8a the trial compile tries four sets a caster
+(`HASHED`, the attribute names, `CLAMP`, `TURN`, `OVER`). Each new test failed on the base's sources.
+**X1 is being amended (R132's amendment):** without the vertex code `own0`/`own1` read 0 on a crowd (skin, the
+eye, a graph's object-space nodes); the vertex code is to run for its varyings with the kind's position winning
+in views and casters alike. **Left:** a mesh's own vertex colours are not bound in the casters (a graph cutout by
+vertex colour casts as if white); `HASHED` is never set for crowds, in views or shadows.
 
 **FX2 merged (`5914c37c2`, about 2 human-days):** X5 a graph refused a buffer warns once by path and waits; X6 an
 animated value: 1,757 / 4,084 / 20,246 / 20,924 bytes a rewritten row (graph, hair, skin, eye) down to about 18 /
