@@ -104,16 +104,31 @@ export interface OwnedDevice {
   onFailure(listener: (failure: { readonly kind: "error" | "lost"; readonly message: string }) => void): () => void;
 }
 
+/** A World surface whose device owner is followed ({@link followDeviceOwner}), as the surface itself ends it. */
+export interface FollowedSurface {
+  /**
+   * The surface lives on and draws nothing more (its renderer could not be started, or was given up): the state is
+   * `"unavailable"` from now on, whatever becomes of the owner, until {@link release} or a newer surface.
+   */
+  drawsNoMore(): void;
+  /** The surface is gone. Needed only after {@link drawsNoMore}: otherwise the owner's disposal says it. */
+  release(): void;
+}
+
 /**
  * Follows the device the render core's owner holds for `surface` (ADR 0833 point 3): the field is the owner's state, and
- * the owner's disposal (with its surface) ends it. The owner's failures are counted as the owner counts them.
+ * the owner's disposal (with its surface) ends it, unless the surface said that it stays and draws nothing more. The
+ * owner's failures are counted as the owner counts them.
  */
-export function followDeviceOwner(surface: object, owner: OwnedDevice): void {
+export function followDeviceOwner(surface: object, owner: OwnedDevice): FollowedSurface {
   const device = followDevice(surface);
+  const stop = () => {
+    stopStates();
+    stopFailures();
+  };
   const apply = (state: OwnedDevice["state"]) => {
     if (state === "disposed") {
-      stopStates();
-      stopFailures();
+      stop();
       device.release();
     } else device.set(state);
   };
@@ -121,4 +136,14 @@ export function followDeviceOwner(surface: object, owner: OwnedDevice): void {
   const stopFailures = owner.onFailure((failure) => device.failed(failure.kind, failure.message, owner.failures));
   const stopStates = owner.onStateChange(apply);
   apply(owner.state);
+  return {
+    drawsNoMore() {
+      stop();
+      device.set("unavailable");
+    },
+    release() {
+      stop();
+      device.release();
+    },
+  };
 }

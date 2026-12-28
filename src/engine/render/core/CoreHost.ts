@@ -6,7 +6,8 @@
  *
  * **One host a page.** The module holds one core, so one renderer has the host: {@link CoreHost.create} rejects with
  * a {@link CoreBusyError} while another host lives, whose `released` promise settles when that host is disposed, so
- * the renderer that was refused asks again then. {@link CoreHost.dispose} drops the core. The module's null-device
+ * the renderer that was refused asks again then. {@link CoreHost.dispose} drops the core; {@link CoreHost.disposeKeeping}
+ * drops it and keeps the place for the owner's next host (task FX17). The module's null-device
  * build (`CoreHostOptions.device`, seam T15) is another instance, with its own core and its own one host.
  *
  * **The core frame** (ADR 0834; `frame/CoreSurface.ts`) adds the calls of seams T11 and T15: the null device's attach,
@@ -84,6 +85,7 @@ import {
   PASS_RANGE,
   PLAN_FLAGS,
   PLAN_SUMMARY,
+  STATUS_NOT_INITIALISED,
   STATUS_OK,
   TABLE_CLUSTER_MODEL,
   TABLE_CLUSTER_PAGE,
@@ -348,12 +350,54 @@ const WHAT: Record<CorePart, string> = {
   cascades: "the renderer draws the cascades itself",
 };
 
-/** Each build's host (a build's module holds one core), and what settles when it goes. */
-const hosts: Record<CoreBuild, { current: CoreHost | null; released: Promise<void> | null; release: (() => void) | null }> = {
-  gpu: { current: null, released: null, release: null },
-  null: { current: null, released: null, release: null },
-  page: { current: null, released: null, release: null },
-};
+/**
+ * A build's one place for a host, kept for the owner of a host that went ({@link CoreHost.disposeKeeping}) until it has
+ * made the next with it (`CoreHostOptions.place`) or gives it back.
+ */
+export interface KeptPlace {
+  /** Gives the place back: whoever waits for it (`CoreBusyError.released`) is told. Nothing once a host was made with it. */
+  release(): void;
+}
+
+/** A build's place: its host (a build's module holds one core) or whom it is kept for, and what settles when it is free. */
+interface Place {
+  current: CoreHost | null;
+  kept: KeptPlace | null;
+  released: Promise<void> | null;
+  release: (() => void) | null;
+}
+
+const EMPTY_PLACE = (): Place => ({ current: null, kept: null, released: null, release: null });
+const places: Record<CoreBuild, Place> = { gpu: EMPTY_PLACE(), null: EMPTY_PLACE(), page: EMPTY_PLACE() };
+
+/** `place` is free: whoever waits for it is told. */
+function free(place: Place): void {
+  place.current = place.kept = place.released = null;
+  const done = place.release;
+  place.release = null;
+  done?.();
+}
+
+/**
+ * A host found dead as another is asked for: its owner starts it again, which keeps the place (`CoreHostOptions.died`),
+ * or it holds nothing any more, and its place is given back whether or not its owner has noticed.
+ */
+function reclaim(place: Place): void {
+  const host = place.current;
+  if (!host?.dead) return;
+  if (host.died) host.died();
+  else host.dispose();
+}
+
+/**
+ * How often, and how many times, a device attach that has not answered is looked at ({@link CoreHost.attachDevice}): a
+ * quarter of a second, and ten seconds in all. What the module awaits in an attach is only its own device handed back to
+ * it (`render-wgpu/src/web.rs`: the owner requested the device before, and pipelines are made after), so an attach that
+ * works answers within a few of the page's tasks; ten seconds is what the page gives a silent worker (`worker/pacing.ts`'
+ * `HANG_MS`), and half of what it gives one to start (`WorkerSurface.ts`), so a worker says why before it is given up.
+ * The looks are counted, not the time: a page that was blocked, throttled or asleep waits for longer, never shorter.
+ */
+const ATTACH_LOOK_MS = 250, ATTACH_LOOKS = 40;
 
 /** How a host is made ({@link CoreHost.create}). */
 export interface CoreHostOptions {
@@ -377,6 +421,14 @@ export interface CoreHostOptions {
    * applies; {@link CoreHost.packetLength} says how long the packet is. Default false.
    */
   readonly packets?: boolean;
+  /**
+   * Task FX17: the owner starts its core again when the module's instance dies. Called when another host is asked for
+   * while this one is dead and its owner has not noticed yet; the owner then takes it up as it does when it notices
+   * ({@link CoreHost.disposeKeeping}). Without it a dead host's place goes to whoever asks.
+   */
+  readonly died?: () => void;
+  /** Task FX17: the place kept for this owner when its last host went ({@link CoreHost.disposeKeeping}); spent by a host made with it. */
+  readonly place?: KeptPlace;
 }
 
 /** See the file's header. */
@@ -390,6 +442,14 @@ export class CoreHost {
    */
   static async create(feeds: readonly CoreFeed[], options: CoreHostOptions = {}): Promise<CoreHost> {
     const device = options.device ?? "gpu";
+    const place = places[device];
+    const refuse = (): void => {
+      reclaim(place);
+      if (place.current || (place.kept && place.kept !== options.place)) throw new CoreBusyError(place.released!);
+    };
+    // Before the module is asked for: a build whose instance is dead gets its next one here, which is the owner's to ask
+    // for while its place is kept.
+    refuse();
     // The module and the feeds' code load side by side; once loaded, each is a settled promise, so a host made again
     // waits for no task.
     const loads: Promise<void>[] = [];
@@ -397,21 +457,23 @@ export class CoreHost {
       const load = feeds[i]!.load?.();
       if (load) loads.push(load);
     }
-    const slot = hosts[device];
-    // A host whose instance died holds nothing any more (task FX13): its slot is given back here, whether or not its
-    // owner has noticed, so the build's next instance has no host when it is asked for below.
-    if (slot.current?.dead) slot.current.dispose();
-    const [memory] = await Promise.all([CoreMemory.load(device), ...loads]);
-    if (slot.current?.dead) slot.current.dispose();
-    if (slot.current) throw new CoreBusyError(slot.released!);
-    const config = memory.call.args_ptr() >>> 0;
-    memory.sync();
-    memory.u32.fill(0, config >>> 2, (config + CORE_CONFIG.stride + 3) >>> 2); // every field 0: the defaults
-    writeHeader(memory.data, config, CORE_CONFIG);
-    const status = memory.call.core_init(config, CORE_CONFIG.stride);
-    if (status !== STATUS_OK) throw new Error(`The render core did not start: core_init returned status ${status}.`);
-    slot.released = new Promise((done) => (slot.release = done));
-    return (slot.current = new CoreHost(feeds, memory, device, options.wholeFrame === true, options.packets === true));
+    for (let retried = false; ; retried = true) {
+      const [memory] = await Promise.all([CoreMemory.load(device), ...loads]);
+      refuse();
+      let status: number;
+      try {
+        status = startCore(memory);
+      } catch (err) {
+        // The instance was broken before this host: a callback threw in it after the last one went, which nothing saw
+        // (task FX17). It is known to be dead now, and the build's next instance is asked for, once.
+        if (!memory.dead || retried) throw err;
+        continue;
+      }
+      if (status !== STATUS_OK) throw new Error(`The render core did not start: core_init returned status ${status}.`);
+      place.kept = null; // spent: whoever waits goes on waiting, for this host's end
+      place.released ??= new Promise((done) => (place.release = done));
+      return (place.current = new CoreHost(feeds, memory, device, options.wholeFrame === true, options.packets === true, options.died ?? null));
+    }
   }
 
   /** The scene's rows: tables 1 to 5. */
@@ -553,6 +615,8 @@ export class CoreHost {
      * plans nothing, so what only a planning module takes (occluder declarations) is not sent to it.
      */
     readonly packets: boolean,
+    /** What tells the owner of this host's death when another host finds it (`CoreHostOptions.died`); null: nobody asked. */
+    readonly died: (() => void) | null,
   ) {
     this.meshes = new MeshWriter(memory, this.open);
     this.handles = new Handles(memory);
@@ -1036,9 +1100,15 @@ export class CoreHost {
    * the core gets no canvas). Resolves to the core's status code (0: attached). Asked again after the device is lost
    * and replaced: the core forgets everything of the device before (its geometry, its imported textures, its
    * pipelines), which the caller hands over again. A call on the may-grow list, when it resolves.
+   *
+   * **It always ends** (task FX17). The module attaches in later microtasks, where a panic or a browser call that throws
+   * leaves the promise it returned unsettled for good. While it is out, one timer looks at the module's panic block, and
+   * gives the instance up after {@link ATTACH_LOOKS} looks: either way the instance is {@link dead} and this rejects with
+   * its death. On a host disposed meanwhile it resolves at once (`STATUS_NOT_INITIALISED`), and the instance, which may
+   * be another host's by then, is left alone.
    */
   async attachDevice(device: unknown, queue: unknown): Promise<number> {
-    const status = (await this.memory.call.device_attach_web(device, queue, undefined)) >>> 0;
+    const status = (await this.untilAttached(this.memory.call.device_attach_web(device, queue, undefined))) >>> 0;
     if (!this.disposed) {
       // The core forgot its imports with the device before: so do the import slots (task B20).
       this.slots.forget();
@@ -1050,6 +1120,44 @@ export class CoreHost {
     }
     return status;
   }
+
+  /** `attach`'s answer, or why none comes ({@link attachDevice}, "It always ends"). */
+  private untilAttached(attach: Promise<number>): Promise<number> {
+    return new Promise((resolve, reject) => {
+      const memory = this.memory;
+      let looks = 0;
+      const end = (): void => {
+        clearInterval(timer);
+        this.attaching.delete(dropped);
+      };
+      const dropped = (): void => {
+        end();
+        resolve(STATUS_NOT_INITIALISED);
+      };
+      const timer = setInterval(() => {
+        if (!memory.panicked()) {
+          if (++looks < ATTACH_LOOKS) return;
+          memory.giveUp(`its attach to the GPU device did not end within ${(ATTACH_LOOK_MS * ATTACH_LOOKS) / 1000} s`);
+        }
+        end();
+        reject(memory.death);
+      }, ATTACH_LOOK_MS);
+      this.attaching.add(dropped);
+      attach.then(
+        (status) => {
+          end();
+          resolve(status);
+        },
+        (err: unknown) => {
+          end();
+          reject(err);
+        },
+      );
+    });
+  }
+
+  /** What ends the wait of each device attach that has not answered yet, at the host's disposal. */
+  private readonly attaching = new Set<() => void>();
 
   /**
    * A limit of the `GPUDevice` the core draws on ({@link attachDevice}), by its WebGPU name (such as
@@ -1278,9 +1386,10 @@ export class CoreHost {
   }
 
   /**
-   * Drops the core and tells the feeds. Every handle and view taken from this host is dead. **The slot is always given
-   * back**, so the next host can be made: a feed whose `detach` throws is said and the others still hear, and a core
-   * whose instance is dead (or dies in this call) is not asked to drop anything: its memory goes with the instance.
+   * Drops the core and tells the feeds. Every handle and view taken from this host is dead. **The place is always given
+   * back** (or kept for this owner: {@link disposeKeeping}), so the next host can be made: a feed whose `detach` throws
+   * is said and the others still hear, and a core whose instance is dead (or dies in this call) is not asked to drop
+   * anything: its memory goes with the instance.
    */
   dispose(): void {
     if (this.disposed) return;
@@ -1300,15 +1409,41 @@ export class CoreHost {
     } catch (err) {
       if (!memory.dead) throw err;
     } finally {
-      const slot = hosts[this.device];
-      if (slot.current === this) {
-        slot.current = null;
-        slot.released = null;
-        const done = slot.release;
-        slot.release = null;
-        done?.();
+      for (const dropped of [...this.attaching]) dropped();
+      const place = places[this.device];
+      if (place.current === this) {
+        if (this.keeping) {
+          place.current = null;
+          place.kept = this.keeping;
+        } else free(place);
       }
     }
+  }
+
+  /** The place this host's owner keeps, while {@link disposeKeeping} disposes of it. */
+  private keeping: KeptPlace | null = null;
+
+  /**
+   * Task FX17: {@link dispose}, with the build's place kept for this host's owner, who makes the next one (a core that
+   * died, or whose device was lost as it was started) after waiting for a device: whoever waits for the place
+   * (`CoreBusyError.released`) goes on waiting, and a host asked for meanwhile without the answer (`CoreHostOptions.place`)
+   * is refused as while this one lived. The owner gives it back when it makes no other. Null when this host had no place
+   * any more.
+   */
+  disposeKeeping(): KeptPlace | null {
+    const place = places[this.device];
+    if (this.disposed || place.current !== this) {
+      this.dispose();
+      return null;
+    }
+    const kept: KeptPlace = {
+      release: () => {
+        if (place.kept === kept) free(place);
+      },
+    };
+    this.keeping = kept;
+    this.dispose();
+    return kept;
   }
 
   private list<T extends CoreTable>(out: CoreList<T>, table: T, count: number): CoreList<T> {
@@ -1329,6 +1464,15 @@ export class CoreHost {
     this.partsSaid.add(part);
     console.warn(`[myco] Graphics.renderCore.${part} is on and its feed is not built (task ${TASK[part]}): ${WHAT[part]}.`);
   }
+}
+
+/** `core_init` with every field of its record 0 (the defaults); its status. */
+function startCore(memory: CoreMemory): number {
+  const config = memory.call.args_ptr() >>> 0;
+  memory.sync();
+  memory.u32.fill(0, config >>> 2, (config + CORE_CONFIG.stride + 3) >>> 2);
+  writeHeader(memory.data, config, CORE_CONFIG);
+  return memory.call.core_init(config, CORE_CONFIG.stride);
 }
 
 function noCapacities(): FrameCapacities {
