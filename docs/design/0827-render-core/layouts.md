@@ -3305,7 +3305,9 @@ it takes as a lost device rather than something to patch around).
   before the core is attached to it, count as the death did, and go back to the owner for the next device. The fourth
   failure in a row is said as an error, and the surface then draws nothing more and holds neither the core (a surface
   that waits for it starts) nor a device: never a core restarted every frame. **`Graphics.deviceState` then reads
-  `"unavailable"`**, until that surface is disposed or a newer one starts; so it does after a start that failed.
+  `"unavailable"`** where no other surface is followed; so it does after a start that failed. Beside a surface that
+  draws it reads that one's: the main surface is the newest that still draws, then one that starts, then one that waits
+  for the core, then one that draws no more (task FX20; `deviceState.ts`).
 - **In a worker** (`worker/WorkerCore.ts`) a realm has one instance and the page already replaces a worker that fails:
   the worker lets go of the core, disposes its device's owner and says `failed` (stage `present` once it presents)
   with the same text; the frame the death was in is not answered. `WorkerSurface` starts another worker, at most three

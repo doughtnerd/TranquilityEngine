@@ -55,8 +55,11 @@
  * that waits for it goes on waiting. A core that dies as it is started, an attach to the device that never ends among
  * them (`CoreHost.attachDevice` ends it), and a device lost before the core is attached to it, are failures as the first
  * was, at the first start too: past {@link MAX_RESTARTS} in a row (`restartBound.ts`) the surface says so as an error
- * and draws nothing more, never a core restarted every frame; whoever waits then gets the core, and
- * `Graphics.deviceState` reads `"unavailable"` until this surface is disposed or a newer one starts.
+ * and draws nothing more, never a core restarted every frame; whoever waits then gets the core.
+ *
+ * **`Graphics.deviceState`** follows the newest surface that draws (`deviceState.ts` has the rule). This one says that it
+ * is starting, that it waits for the core, that it draws (once its parts are made; a restart does not take that back),
+ * and that it draws nothing more: `"unavailable"`, read where no other surface is followed.
  *
  * Imports nothing of Babylon and nothing under `render/babylon/` (`src/engine/tests/coreFramePath.test.ts`).
  */
@@ -68,7 +71,7 @@ import type { World, WorldKind } from "../../../core/World";
 import type { WarmContent } from "../../../scene/warmUp";
 import { CanvasCssSize } from "../../canvasCssSize";
 import { fitCanvas } from "../../canvasFit";
-import { deviceReportOf, followDevice, followDeviceOwner } from "../../deviceState";
+import { deviceReportOf, followDevice, followDeviceOwner, type FollowedSurface } from "../../deviceState";
 import { ViewportHandle, type EditorViewport } from "../../editorViewport";
 import type { SurfaceHandle } from "../../feature/surfaceHandle";
 import { Graphics } from "../../Graphics";
@@ -221,7 +224,7 @@ export class CoreSurface implements RenderSurface {
   /** The page's one core kept for this surface between a core that failed and the next; null otherwise. */
   private place: KeptPlace | null = null;
   /** The surface's device as `Graphics.deviceState` follows it: the owner's, or none to be had. */
-  private followed: { release(): void; drawsNoMore?(): void } | null = null;
+  private followed: (Pick<FollowedSurface, "release"> & Partial<FollowedSurface>) | null = null;
   /** The generation of the owner's device the core being made is attached to (`DeviceProvider.generation`). */
   private attachedTo = 0;
   /** The core's failures in a row, and whether one is being recovered from. */
@@ -338,7 +341,7 @@ export class CoreSurface implements RenderSurface {
           return false;
         }
         if (this.disposed) return this.stop();
-        this.followed = followDeviceOwner(this, this.provider);
+        this.followed = followDeviceOwner(this, this.provider, true);
         this.provider.onStateChange((state) => this.deviceState(state));
       }
       return await this.bring(this.kit);
@@ -398,6 +401,7 @@ export class CoreSurface implements RenderSurface {
         if (!(err instanceof CoreBusyError)) throw err;
         if (!waited) {
           waited = true;
+          this.followed?.waits?.();
           console.warn("[myco] Graphics.renderCore.frame is on, and another World's surface has the render core: a page has one core frame, so this World waits for it and starts when that surface is disposed.");
         }
         await Promise.race([err.released, this.disposal]);
@@ -451,6 +455,7 @@ export class CoreSurface implements RenderSurface {
     // A device lost while the parts' code loaded: its replacement's attach (`followDevice`) attaches the canvas.
     if (this.attached) this.attachPresent();
     this.applyQuality();
+    this.followed?.draws?.();
     return true;
   }
 
@@ -905,8 +910,8 @@ export class CoreSurface implements RenderSurface {
 
   /**
    * Lets go of the parts, the core (whose place whoever waits for it then takes) and the device, in that order. A
-   * surface that is not disposed draws nothing more from here: `Graphics.deviceState` reads `"unavailable"` until it is,
-   * or a newer surface starts. False: what a start that ends here returns.
+   * surface that is not disposed draws nothing more from here, and `Graphics.deviceState` is told so. False: what a start
+   * that ends here returns.
    */
   private stop(): false {
     try {

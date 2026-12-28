@@ -128,4 +128,84 @@ describe("Graphics.deviceState (ADR 0833, task C13)", () => {
     first.owner.dispose();
     expect(Graphics.deviceState).toBe("ready");
   });
+
+  describe("with several surfaces, the newest that still draws (point 4 as task FX20 amends it)", () => {
+    /** A surface that starts on an owner of its own, and the device it has. */
+    async function starting() {
+      const { gpu, devices, state } = standInGpu();
+      const owner = await createDeviceProvider(gpu);
+      owners.push(owner);
+      const surface = {};
+      return { followed: followDeviceOwner(surface, owner, true), surface, devices, state, owner };
+    }
+    /** Its device lost, with the replacement `after` a second (the first request is refused). */
+    async function lose(of: { devices: { destroy(): void }[]; state: { refuse: number } }): Promise<void> {
+      of.state.refuse = 1;
+      of.devices.at(-1)!.destroy();
+      await vi.advanceTimersByTimeAsync(0);
+    }
+
+    it("a surface that starts, waits, or draws no more is passed over beside one that draws, whose loss is read", async () => {
+      const game = await starting();
+      game.followed.draws();
+      const tile = await starting();
+      for (const say of [() => undefined, () => tile.followed.waits(), () => tile.followed.drawsNoMore()]) {
+        say();
+        expect(Graphics.deviceState).toBe("ready");
+        await lose(game);
+        expect(Graphics.deviceState).toBe("lost");
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(Graphics.deviceState).toBe("ready");
+      }
+      expect(deviceReportOf(tile.surface)).toMatchObject({ state: "unavailable" }); // its own report says it
+      tile.followed.release(); // (its owner's disposal no longer does)
+      expect(deviceReportOf(tile.surface)).toBeNull();
+    });
+
+    it("the loss of a surface that starts or waits is not the game's; once it draws, it is", async () => {
+      const game = await starting();
+      game.followed.draws();
+      const tile = await starting();
+      await lose(tile);
+      expect(Graphics.deviceState).toBe("ready");
+      tile.followed.waits();
+      expect(Graphics.deviceState).toBe("ready");
+      tile.followed.draws();
+      expect(Graphics.deviceState).toBe("lost");
+    });
+
+    it("where none draws: one that starts before one that waits before one that draws no more, whatever their order", async () => {
+      const waits = await starting();
+      waits.followed.waits();
+      const starts = await starting();
+      const ended = await starting();
+      ended.followed.drawsNoMore();
+      expect(Graphics.deviceState).toBe("ready");
+      await lose(starts);
+      expect(Graphics.deviceState).toBe("lost");
+      starts.owner.dispose();
+      expect(Graphics.deviceState).toBe("ready"); // the one that waits
+      await lose(waits);
+      expect(Graphics.deviceState).toBe("lost");
+      waits.owner.dispose();
+      expect(Graphics.deviceState).toBe("unavailable"); // only the one that draws no more is left
+      ended.followed.release();
+      expect(Graphics.deviceState).toBe("ready");
+    });
+
+    it("a newer surface whose device is gone for good gives way to an older one that draws", async () => {
+      const older = await starting();
+      older.followed.draws();
+      const newer = await starting();
+      newer.followed.draws();
+      newer.state.refuse = 3;
+      newer.devices[0]!.destroy();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(Graphics.deviceState).toBe("lost");
+      await vi.advanceTimersByTimeAsync(6000);
+      expect(Graphics.deviceState).toBe("ready");
+      older.owner.dispose();
+      expect(Graphics.deviceState).toBe("unavailable");
+    });
+  });
 });

@@ -701,6 +701,82 @@ describe("Graphics.deviceState after a surface stopped for good (task FX17, D17)
   }, 120_000);
 });
 
+describe("Graphics.deviceState with several surfaces (task FX20, D22 and D23)", () => {
+  /** `Graphics.deviceState` over the coming frames of `world` on `s`, each value once as it changes. */
+  async function statesOver(s: CoreSurface, world: World, n: number): Promise<string[]> {
+    const states: string[] = [Graphics.deviceState];
+    for (let i = 0; i < n; i++) {
+      s.sync(world);
+      s.render(world);
+      for (let t = 0; t < 2; t++) {
+        await Promise.resolve();
+        if (states.at(-1) !== Graphics.deviceState) states.push(Graphics.deviceState);
+      }
+      await tick();
+      if (states.at(-1) !== Graphics.deviceState) states.push(Graphics.deviceState);
+    }
+    return states;
+  }
+
+  it("a tile that waits for the core is passed over: the game's loss is read, the tile's is not, until the tile draws (D23)", async () => {
+    const world = World.require();
+    scene();
+    const s = await start(world, "gpu");
+    await frames(s, world, 30);
+    const waiting = surface(world, "gpu");
+    let started: boolean | null = null;
+    void waiting.started.then((ok) => (started = ok));
+    for (let i = 0; i < 20; i++) await tick();
+    expect(started).toBeNull();
+    expect(devices).toHaveLength(2);
+
+    // the device of the game that draws; its replacement is held back, so that the state can be read meanwhile
+    const adapter = await (navigator as unknown as { gpu: { requestAdapter(): Promise<{ requestDevice(): Promise<unknown> }> } }).gpu.requestAdapter();
+    const request = adapter.requestDevice;
+    let give!: () => void;
+    const held = new Promise<void>((done) => (give = done));
+    adapter.requestDevice = async () => {
+      await held;
+      return request();
+    };
+    devices[0]!.destroy();
+    expect(await statesOver(s, world, 5)).toEqual(["ready", "lost"]); // before the fix: "ready", the waiting tile's
+    give();
+    adapter.requestDevice = request;
+    expect(await statesOver(s, world, 20)).toEqual(["lost", "ready"]);
+
+    // the waiting tile's own device
+    devices[1]!.destroy();
+    expect(await statesOver(s, world, 20)).toEqual(["ready"]);
+
+    // the tile draws once the game is gone, and is the main surface then
+    s.dispose();
+    for (let i = 0; i < 200 && started === null; i++) await tick();
+    expect(started).toBe(true);
+    devices.at(-1)!.destroy();
+    expect(await statesOver(waiting, world, 20)).toEqual(["ready", "lost", "ready"]);
+    expect(error).not.toHaveBeenCalled();
+  }, 120_000);
+
+  it("a tile that gets no device is passed over beside a game that draws, and is what is read once it is alone (D22)", async () => {
+    const world = World.require();
+    scene();
+    const s = await start(world, "gpu");
+    await frames(s, world, 30);
+    vi.stubGlobal("navigator", { gpu: { requestAdapter: async () => null } });
+    const tile = surface(world, "gpu");
+    expect(await tile.started).toBe(false);
+    expect(tile.diagnostics().device).toMatchObject({ state: "unavailable" });
+    expect(Graphics.deviceState).toBe("ready"); // before the fix: "unavailable", over a game that draws
+    await frames(s, world, 5);
+    expect(Graphics.deviceState).toBe("ready");
+    s.dispose();
+    expect(Graphics.deviceState).toBe("unavailable"); // only failed surfaces are left
+    tile.dispose();
+    expect(Graphics.deviceState).toBe("ready");
+  }, 120_000);
+});
+
 describe("a device that is lost as the core's parts are made (task FX17)", () => {
   it("leaves one present surface, on the replacement", async () => {
     const world = World.require();
