@@ -45,7 +45,13 @@ use crate::scene::handles::index_of;
 /// [`CASTER_TURN`] and [`CASTER_COLOUR`].
 const CASTER_HASHED: u32 = 1 << 11;
 
-/// Plans `range`'s draws in a view, as draws of kind `kind`.
+/// The packings of one range [`view_range`] remembers: one for each value of the geometry flags (two bits today:
+/// receives decals, planar receiver).
+const PACKINGS: usize = 4;
+
+/// Plans `range`'s draws in a view, as draws of kind `kind`. A draw the frame's list has no room for is left out
+/// and counted (a submesh of the range, whether or not the view sees an instance of it), and the frame says so
+/// (`scene::plan`).
 pub(super) fn view_range(kind: u8, range: &Range, plan: &mut ViewPlan<'_>) {
     let c = plan.tables;
     let (first, count) = (range.first, range.count);
@@ -96,8 +102,12 @@ pub(super) fn view_range(kind: u8, range: &Range, plan: &mut ViewPlan<'_>) {
     let material_base = index_of(c.batch_material[batch]);
     let material_count = u32::from(c.batch_material_count[batch]).max(1);
     let submesh_first = c.batch_submesh_first[batch] as usize;
-    // the range's records, once packed, and the geometry flags they carry
-    let mut packed: Option<(u32, u32, u8, u32)> = None;
+    // the range's records, packed once for each value of the geometry flags its submeshes' materials carry (a record
+    // holds the flags), and the flags each packing carries. The engine's materials give every surface drawn here one
+    // value, so its ranges pack once, which is what `Capacities.instances` has room for; a batch whose materials
+    // differ packs once a value, not once a change of value along its submeshes
+    let mut packed = [(0u32, 0u32, 0u8, 0u32); PACKINGS];
+    let mut packings = 0usize;
     for submesh in submesh_first..submesh_first + c.batch_submesh_count[batch] as usize {
         let (Some(&index_start), Some(&index_count), Some(&slot)) = (
             c.submesh_start.get(submesh),
@@ -167,21 +177,48 @@ pub(super) fn view_range(kind: u8, range: &Range, plan: &mut ViewPlan<'_>) {
                 maps |= BASE_MAP;
             }
         }
-        // the records: this range's, packed again only for a submesh whose geometry flags differ
-        let (first_instance, instances, kinds) = match packed {
-            Some((start, packed_count, kinds, packed_flags)) if packed_flags == flags => {
-                (start, packed_count, kinds)
-            }
-            _ => {
+        // no room for a draw: left out and counted (`ViewPlan::leave_out`; the frame says so), before its instances
+        // take records no draw would read
+        if plan.is_full() {
+            plan.leave_out();
+            continue;
+        }
+        // the records: this range's with these flags, packed the first time a submesh asks for them
+        let known = packed[..packings]
+            .iter()
+            .find(|&&(.., packed_flags)| packed_flags == flags);
+        let (first_instance, instances, kinds) = match known {
+            Some(&(start, packed_count, kinds, _)) => (start, packed_count, kinds),
+            None => {
                 // each record with its fade where the batch fades and its lightmap rectangle where it is
                 // lightmapped (`VertexCtx.inst_st`, R121)
                 let batch_bits = c.batch_flags.get(batch).copied().unwrap_or(0);
                 let (start, packed_count, kinds) = plan.pack_batch(first, count, flags, batch_bits);
-                packed = Some((start, packed_count, kinds, flags));
+                // (past `PACKINGS` values the last is forgotten: packed again if asked for again)
+                packings = (packings + 1).min(PACKINGS);
+                packed[packings - 1] = (start, packed_count, kinds, flags);
                 (start, packed_count, kinds)
             }
         };
+        // the draw's record but its instances and its side
+        let record = DrawRecord::mesh(kind, mesh_row as u32, mesh_handle)
+            .with_vertices(layout, stream_mask, index_u32)
+            .with_indices(index_start, index_count)
+            .with_shader(c.material_shader.words(material as usize))
+            .with_textures(c.lightmap_textures(batch))
+            .with_maps(maps, if needs_base { BASE_MAP } else { 0 });
         if instances == 0 {
+            // A fading range the view sees no instance of is in the plan for its keys alone (`scene::warms`: no
+            // instance, nothing drawn): a row that fades in off screen (an HLOD proxy warming) has its pipelines
+            // made before the camera turns to it (the correctness review's C10). Any other range the view does
+            // not see plans nothing.
+            if fades {
+                plan.push(
+                    record
+                        .with_instances(Instances::Packed { first: 0, count: 0 })
+                        .with_surface(material, variant, 0),
+                );
+            }
             continue;
         }
         let split = if kinds == handed::PLAIN | handed::MIRRORED {
@@ -198,18 +235,14 @@ pub(super) fn view_range(kind: u8, range: &Range, plan: &mut ViewPlan<'_>) {
             } else {
                 0
             };
+            // (a draw the list is full for is left out and counted there)
             plan.push(
-                DrawRecord::mesh(kind, mesh_row as u32, mesh_handle)
-                    .with_vertices(layout, stream_mask, index_u32)
-                    .with_indices(index_start, index_count)
+                record
                     .with_instances(Instances::Packed {
                         first: first_instance,
                         count: instances,
                     })
-                    .with_surface(material, variant, split | mirrored)
-                    .with_shader(c.material_shader.words(material as usize))
-                    .with_textures(c.lightmap_textures(batch))
-                    .with_maps(maps, if needs_base { BASE_MAP } else { 0 }),
+                    .with_surface(material, variant, split | mirrored),
             );
         }
     }

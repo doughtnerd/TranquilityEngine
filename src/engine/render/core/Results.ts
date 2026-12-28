@@ -48,6 +48,7 @@ import type { MutableFrameStats } from "../frameStats";
 import { DIAGNOSTICS, ERROR, STATUS_BAD_ARGUMENT } from "./abi";
 import type { CoreMemory } from "./CoreMemory";
 import { FrameStatsWriter } from "./FrameStatsWriter";
+import { listShort, listShortText } from "./listShort";
 import { ResultDecoder, type ResultSink } from "./ResultRecords";
 import { readRing, type RingVisitor } from "./rings";
 
@@ -131,6 +132,8 @@ export interface PlanCounts {
 export class Results {
   /** The kinds of error (their codes) already warned of. */
   private readonly errorsSaid = new Set<number>();
+  /** The lists cut short already warned of: bit `list` of `listShort.ts`. */
+  private listsSaid = 0;
   private readonly report: CoreDiagnostics = {
     staleWrites: 0,
     createRefused: 0,
@@ -209,7 +212,8 @@ export class Results {
 
   /**
    * Reads the error ring to its head and acknowledges what it read, so the ring never fills with errors already
-   * seen. Each kind of error (its code) is warned of once for this object; `diagnostics().errorsReported` counts every
+   * seen. Each kind of error (its code) is warned of once for this object, and each list of a frame that was cut
+   * short once, by name with the count (`listShort.ts`); `diagnostics().errorsReported` counts every
    * error the core reported, however often its code was (layout revision 12), and `errorsLost` those the ring could
    * not hold.
    */
@@ -281,9 +285,17 @@ export class Results {
     if (opcode !== ERROR.opcode) return;
     const f = ERROR.fields;
     const code = data.getUint16(at + f.code.offset, true);
+    const arg = data.getUint32(at + f.arg.offset, true);
+    // a list of a frame cut short (`listShort.ts`): each list said once, by name with the count
+    const list = listShort(code, data.getUint32(at + f.textId.offset, true));
+    if (list >= 0) {
+      if (this.listsSaid & (1 << list)) return;
+      this.listsSaid |= 1 << list;
+      console.warn(`[myco] the render core reported a list cut short: ${listShortText(list, arg)}. A list is reported once; the core's diagnostics count every report (errorsReported).`);
+      return;
+    }
     if (this.errorsSaid.has(code)) return;
     this.errorsSaid.add(code);
-    const arg = data.getUint32(at + f.arg.offset, true);
     const what =
       code === STATUS_BAD_ARGUMENT
         ? `frame ${arg} was skipped: its settings count more view, pass or cascade rows than its capacities hold (a feed raised a count and not the capacity)`

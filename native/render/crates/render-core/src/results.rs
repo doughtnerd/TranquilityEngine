@@ -36,6 +36,27 @@ use render_abi::{CoreConfig, Diagnostics, Error, RingHeader, Status, WireRecord,
 
 use crate::{passes, scene, Capacities, Core};
 
+/// The lists of a frame that say they were cut short ([`Results::push_short`]; `layouts.md` section 17 has every
+/// list of a frame, its room and what happens past it). A list's room is counted by the host from what it asks to be
+/// drawn, so none of these is said by a host whose counts are true; one that is said names which capacity was short.
+/// The host's names for them are `src/engine/render/core/listShort.ts`' (no layout revision: the values are this
+/// module's and that file's, held together by `coreDrawRoom.test.ts`).
+pub mod short {
+    /// The error record's `severity`: the frame was drawn, without what the list left out.
+    pub const SEVERITY: u8 = 1;
+    /// The error record's `text_id` is this plus the list: a block of its own under `Status::BadArgument`, clear of
+    /// the ids the other writers of that code use (0, and a crowd's 1 to 6).
+    pub const TEXT: u32 = 0x100;
+    /// The batch stage's pass ranges (table 10, `Capacities.ranges`): ranges left out, with their instances.
+    pub const RANGES: u32 = 0;
+    /// The batch stage's instance streams (table 13, `Capacities.instances`): instances left out.
+    pub const INSTANCES: u32 = 1;
+    /// The cameras' draw list (`passes/scene.rs`, sized from `Capacities.ranges` and `submeshes`): draws left out.
+    pub const VIEW_DRAWS: u32 = 2;
+    /// The cameras' instance records (`passes/scene.rs`, sized from `Capacities.instances`): records left out.
+    pub const VIEW_INSTANCES: u32 = 3;
+}
+
 /// Where a ring's data starts, in bytes from its header.
 pub const RING_DATA: u32 = 32;
 /// The results ring's size when the configuration gives none.
@@ -313,6 +334,24 @@ impl Results {
     pub fn push_error(&mut self, error: &Error) -> bool {
         self.errors_reported = self.errors_reported.wrapping_add(1);
         self.errors.push(error, false)
+    }
+
+    /// Says on the error ring that list `list` (one of [`short`]'s) was cut short by `count` entries this frame:
+    /// one record, `severity` [`short::SEVERITY`], `code` `Status::BadArgument` (the frame's capacities count less than
+    /// its rows ask to be drawn), `text_id` [`short::TEXT`]` + list`, `arg` the count. **Said once**: `said` is the
+    /// most the caller's list was said to be short of (the caller keeps it across frames, 0 at first), and a count
+    /// that is not more says nothing, so a list short every frame fills no ring. Allocates nothing.
+    pub fn push_short(&mut self, list: u32, count: u32, said: &mut u32) {
+        if count <= *said {
+            return;
+        }
+        *said = count;
+        self.push_error(&Error {
+            severity: short::SEVERITY,
+            code: Status::BadArgument as u16,
+            text_id: short::TEXT + list,
+            arg: count,
+        });
     }
 
     /// The bytes the rings hold.
