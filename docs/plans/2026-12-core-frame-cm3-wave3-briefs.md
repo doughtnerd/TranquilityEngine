@@ -310,12 +310,26 @@ already has** (a mesh since Q27, a texture since Q30): never drawn as if it were
 - **For the laptop:** nothing draws differently; say which line a real out-of-memory would print, and that it
   cannot be provoked safely there.
 
-## Step 2 (drafted 2026-12-28 while step 1 ran; final when the vertex seam, F25 and Q34 merge)
+## Step 2 (final: the vertex seam merged 2026-12-28)
 
 **Three tasks: D14 part 1 (skinning and morphs), D8b4 with K29 (the clusters' shadows), D17a (terrain and
-details).** Each writes its kind's chunks against the vertex contract as the vertex seam built it; **the
-contract's text, the base and the hotspots' writers are added here by the coordinator when step 1 merges.**
-Nobody is launched from a draft.
+details).** They start as slots free (three load-heavy agents at most): **D17a and D8b4 from the commit titled
+"CM3 wave 3: step 2's briefs final, after the vertex seam"; D14 part 1 after F25 and Q34 have merged** (it takes
+`kinds/mesh.rs` from F25 and `passes/geometry.rs` from Q34), from the commit the coordinator names then.
+
+- **The vertex contract is built.** Read `docs/design/0827-render-core/layouts.md` section 18 whole, and above
+  all its last part, "The vertex contract as built": a kind's chunk declares
+  `fn kind_vertex(in: ptr<function, VertexIn>) -> KindVertex` under `kind/vertex` (scene passes) and
+  `kind/caster_vertex` (casters), starts from `var kind: KindVertex;` or from the templates' `kind_bound(*in)`
+  (the bound instance's vertex), writes the struct's members and `(*in).uv`, `(*in).colour`, `(*in).uv2`, and
+  writes no varying. `#define KIND_OWN_TANGENT` is for a kind that binds no tangent stream. The handedness is
+  tested by `project` on `kind.world`. R132's one place is in `project` after `slots_vertex`. **Nobody in step
+  2 edits the four templates, `render-shader/src/{kind,frame,context}.rs` or another kind's chunks**: a need
+  there is the first line of a report. The clusters' and the crowds' chunks as they now stand are the models.
+- **A new fixture** appends one line to `tools/render-core-frame/fixtures/index.mjs` and moves the count in
+  `index.test.mjs` by one (17 after the vertex seam; the coordinator settles the count at each merge).
+- **The laptop's cluster counters read 0 on the core's frame** (register K-c, wave 4): no report asks a GPU
+  run for `frame.clusterTriangles` above 0.
 
 - **Hotspots in step 2:** `kinds/mesh.rs` and `passes/geometry.rs`, `frame/meshBytes.ts`,
   `frame/staticBlockRows.ts`, `frame/worldRows.ts`, `skin/**`, `Palettes.ts`: **D14**. The clusters' files

@@ -331,6 +331,9 @@ smoke spec with a case a kind, on the page and in the worker; both browser proje
   counters, the passes that ran (`HostPasses.ran`) and the textures and cluster pages still waiting (so a paused
   World is asked for their frames); an upload carries the clusters' pixel error; a cluster mesh whose records
   the worker refuses is drawn by its plain mesh, as the page path draws it. With `palette` and C5.
+  **R144 (the vertex seam's question):** K20 is closed as not built: no engine path gives a crowd an
+  object-space normal map (Unreal has none on a deforming mesh; Babylon's turns by the mesh's matrix too), and
+  the contract gains a member for a pose's turn when a path needs one.
   **S0i merged 2026-12-28** (`layouts.md` section 18 holds its frozen names and the vertex
   contract as corrected against the code); C5 goes to W12b part b.
 

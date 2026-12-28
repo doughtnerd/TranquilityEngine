@@ -2191,6 +2191,23 @@ their own entries above.
     411 pass, 2 skipped; the file names clean. Spot-checked: with the refusal count's hand-over taken out, two
     worker tests fail.
   - **Estimate against actual:** 5 days estimated; one agent, 65 minutes.
+- **Wave 3 step 1, the vertex seam merged (2026-12-28): a kind says its vertex once.** `KindVertex` and
+  `kind_vertex(in)` in the scene templates and the two casters'; the templates read it wherever they read the
+  bound instance, fill the slots' context from it and write every built-in varying from the slots' result;
+  the kinds' `*_slots.wgsl`, `kind_hashed`, `kind_caster_vertex` and `SlotFrame` are gone. **An ordinary
+  mesh's modules are pinned byte for byte** (`plain_mesh_pinned.rs`, written before the first edit).
+  - **Decided by the task:** a split range's handedness is tested by `project` on the kind's matrix, after
+    `kind_vertex`. **Kept against the contract's draft:** `KIND_WORLD`, now the composer's and declared by the
+    templates (a graph's `mycoWorldMatrix` reads it).
+  - **Closed:** K18 for clusters (the stored tangent is pulled) and the crowds' skinned tiers (a tangent in
+    the bake's part record, no saved-file version); the rest position a hashed cutout hashes (K30, and K29's
+    half that needs no cluster shadows); the lightmap rectangle reaches a kind's slots (0 until K12).
+    **Not built:** K20 (R144); a vertex animation's tangent (`.crowdvat` would need a new version).
+  - **Found:** K33 (a graph's normal map on a tangent-less mesh in a mixed bin gives the vertex normal).
+  - **For a GPU:** `crowds3d`, `clusters3d`, `graph3d` as before the seam; the new `clustertangents3d` (three
+    normal-mapped cluster balls, one mirrored: the domes agree with Babylon's; its report's
+    `frame.clusterTriangles` is not to be asked above 0, K-c).
+  - **Estimate against actual:** about 5 days estimated; one agent, a little over two hours.
 - **Two tasks that meet at a table need one end-to-end test owned by someone.** F8 wrote the rows, C17 read them,
   each tested alone against the frozen contract, and the merge drew nothing. A seam that freezes a contract also
   commits one failing end-to-end test both tasks must turn green.
